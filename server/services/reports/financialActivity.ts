@@ -22,6 +22,7 @@ const EXPENSE_ROLES = new Set([
   "ROUNDING_DIFF",
   "ASSET_DISPOSAL_LOSS",
   "PURCHASE_PRICE_VARIANCE",
+  "SADAQAH_EXPENSE",
   "LOSSES",
   "OTHER_EXPENSE",
 ]);
@@ -45,6 +46,7 @@ interface VoucherActivityRow {
   representedExpense: number;
   returnSettlement: number;
   accrualSettlement: number;
+  charitySettlement: number;
 }
 
 function rowsOf(result: unknown): VoucherActivityRow[] {
@@ -66,7 +68,12 @@ export function voucherFinancialEffect(row: VoucherActivityRow): {
 } {
   const zero = { expense: "0.00", revenue: "0.00" };
   // These sources already recognise their result elsewhere. Paying/refunding is settlement.
-  if (row.representedExpense || row.returnSettlement || row.accrualSettlement)
+  if (
+    row.representedExpense ||
+    row.returnSettlement ||
+    row.accrualSettlement ||
+    row.charitySettlement
+  )
     return zero;
   if (row.postingIntentJson != null || row.postingIntentHash != null) {
     const intent = verifyPostingIntentEvidence({
@@ -128,7 +135,8 @@ export async function readLegacyVoucherActivity(
       EXISTS(SELECT 1 FROM accountingEntries ret WHERE ret.receiptId = r.id
         AND ret.entryType = 'RETURN' AND ret.supplierId IS NULL) AS returnSettlement,
       EXISTS(SELECT 1 FROM accrualObligationEvents aoe WHERE aoe.receiptId = r.id
-        AND aoe.eventType IN ('PAYMENT_SETTLED','SETTLEMENT_REVERSED')) AS accrualSettlement
+        AND aoe.eventType IN ('PAYMENT_SETTLED','SETTLEMENT_REVERSED')) AS accrualSettlement,
+      EXISTS(SELECT 1 FROM charityDisbursements cd WHERE cd.receiptId = r.id) AS charitySettlement
     FROM accountingEntries ae
     INNER JOIN receipts r ON r.id = ae.receiptId
     LEFT JOIN voucherCategories vc ON vc.id = r.voucherCategoryId
@@ -176,7 +184,8 @@ export async function readLegacyVoucherActivity(
       original &&
       (original.representedExpense ||
         original.returnSettlement ||
-        original.accrualSettlement)
+        original.accrualSettlement ||
+        original.charitySettlement)
     )
       continue;
     let effect = voucherFinancialEffect(row);

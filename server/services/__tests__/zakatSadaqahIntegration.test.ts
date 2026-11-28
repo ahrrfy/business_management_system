@@ -1,0 +1,822 @@
+import { eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+import * as s from "../../../drizzle/schema";
+import { getDb } from "../../db";
+import { extractInsertId } from "../../lib/insertId";
+import { CHART_ACCOUNTS } from "../accounting/chartSeed";
+import {
+  approveStatutoryProfile,
+  getStatutoryActivationReadiness,
+  seedIraqiUnifiedProfile,
+} from "../accounting/statutoryAccounting";
+import { postEntry } from "../ledgerService";
+import {
+  POSTING_POLICY_HASH,
+  createPostingIntent,
+  creditLine,
+  debitLine,
+} from "../accounting/postingEngine";
+import { money, toDateStr, toDbMoney } from "../money";
+import {
+  getFinancialPosition,
+  getProfitAndLoss,
+} from "../reportsFinancialService";
+import { withTx, type Actor } from "../tx";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
+import {
+  approveMonthlySadaqahRun,
+  disburseMonthlySadaqahRun,
+  getZakatSadaqahOverview,
+  prepareMonthlySadaqahRun,
+  upsertCharityBeneficiary,
+  upsertSadaqahRule,
+} from "../zakatSadaqah/sadaqahService";
+import {
+  approveZakatAssessment,
+  disburseZakatAssessment,
+  previewZakatWorksheet,
+  saveZakatAssessmentDraft,
+} from "../zakatSadaqah/zakatService";
+
+function db() {
+  const value = getDb();
+  if (!value) throw new Error("DATABASE_URL not set");
+  return value;
+}
+
+const OWNER_ACTOR: Actor = {
+  userId: 1,
+  role: "admin",
+  branchId: 1,
+  isOwner: true,
+};
+
+const ACCOUNTANT_ACTOR: Actor = {
+  userId: 2,
+  role: "accountant",
+  branchId: 1,
+  isOwner: false,
+};
+
+async function seedTestCompany(mode: "OFF" | "ACTIVE" = "ACTIVE") {
+  await db().insert(s.branches).values({
+    id: 1,
+    name: "الفرع الرئيسي",
+    code: "MAIN",
+    type: "MAIN",
+  });
+  await db().insert(s.users).values([
+    {
+      id: 1,
+      openId: "owner-zakat-test",
+      name: "المالك",
+      role: "admin",
+      branchId: 1,
+      isActive: true,
+      isOwner: true,
+      loginMethod: "local",
+    },
+    {
+      id: 2,
+      openId: "acc-zakat-test",
+      name: "المحاسب",
+      role: "accountant",
+      branchId: 1,
+      isActive: true,
+      isOwner: false,
+      loginMethod: "local",
+    },
+  ]);
+
+  await db().insert(s.accounts).values(CHART_ACCOUNTS);
+  await db()
+    .insert(s.monthCloseSequence)
+    .values({ id: 1, status: "NEEDS_BOOTSTRAP", version: 0 })
+    .onDuplicateKeyUpdate({ set: { id: 1 } });
+  const cycleId = mode === "ACTIVE" ? "zakat-sadaqah-cycle-1" : null;
+  const openingHash = mode === "ACTIVE" ? "0".repeat(64) : null;
+  const approvedAt = mode === "ACTIVE" ? new Date() : null;
+  const activeSettings = {
+    mode,
+    shadowCycleId: cycleId,
+    shadowOpeningHash: openingHash,
+    policyApprovalReference: mode === "ACTIVE" ? "POL-ZAKAT-2026" : null,
+    policyAccountantName: mode === "ACTIVE" ? "مراقب الحسابات المعتمد" : null,
+    policyApprovedAt: approvedAt,
+    policyApprovedBy: mode === "ACTIVE" ? 1 : null,
+    policyApprovalCycleId: cycleId,
+    policyApprovalOpeningHash: openingHash,
+    policyApprovalPolicyHash: mode === "ACTIVE" ? POSTING_POLICY_HASH : null,
+  };
+  await db()
+    .insert(s.doubleEntrySettings)
+    .values({
+      id: 1,
+      ...activeSettings,
+    })
+    .onDuplicateKeyUpdate({
+      set: activeSettings,
+    });
+
+  // تمويل خزينة الفرع بمبلغ 20,000,000 د.ع لتغطية الصرف النقدي الخيري
+  await db().insert(s.receipts).values({
+    branchId: 1,
+    shiftId: null,
+    cashBucket: "TREASURY",
+    direction: "IN",
+    amount: "20000000.00",
+    paymentMethod: "CASH",
+    status: "COMPLETED",
+    approvalStatus: "APPROVED",
+    approvedBy: 1,
+    approvedAt: new Date(),
+    executedBy: 1,
+    executedAt: new Date(),
+    createdBy: 1,
+  });
+}
+
+async function createTestInvoiceWithLedger(params: {
+  invoiceNumber: string;
+  total: string;
+  cost: string;
+  paidAmount: string;
+  status: "PAID" | "PENDING" | "PARTIALLY_PAID" | "RETURNED" | "CANCELLED";
+  deliveryParcelStatus?: "ASSIGNED" | "DELIVERED" | "RETURNED";
+  deliveryMoneyStatus?: "UNSETTLED" | "SETTLED" | "CANCELLED";
+  effectiveDate?: Date;
+}) {
+  return withTx(async (tx) => {
+    const invDate = params.effectiveDate ?? new Date();
+    const [res] = await tx.insert(s.invoices).values({
+      invoiceNumber: params.invoiceNumber,
+      sourceType: "POS",
+      branchId: 1,
+      subtotal: params.total,
+      total: params.total,
+      costTotal: params.cost,
+      paidAmount: params.paidAmount,
+      returnedTotal: params.status === "RETURNED" ? params.total : "0.00",
+      status: params.status,
+      invoiceDate: invDate,
+      paymentDate: params.status === "PAID" ? invDate : null,
+      paymentMethod: "CASH",
+    });
+    const invoiceId = extractInsertId(res);
+
+    const revD = money(params.total);
+    const costD = money(params.cost);
+    const profitD = revD.minus(costD);
+
+    const saleComponents = {
+      roleDebits: { AR: revD, COGS: costD },
+      roleCredits: { SALES_STATIONERY: revD, INVENTORY: costD },
+    };
+    await postEntry(tx, {
+      entryType: "SALE",
+      branchId: 1,
+      invoiceId,
+      revenue: revD,
+      cost: costD,
+      profit: profitD,
+      amount: revD,
+      entryDate: invDate,
+      dedupeKey: `SALE:${invoiceId}`,
+      postingIntent: createPostingIntent(
+        "SALE_INVENTORY",
+        "SALE",
+        [
+          debitLine("AR", revD),
+          creditLine("SALES_STATIONERY", revD),
+          ...(costD.gt(0)
+            ? [debitLine("COGS", costD), creditLine("INVENTORY", costD)]
+            : []),
+        ],
+        saleComponents,
+      ),
+      postingSourceComponents: saleComponents,
+    });
+
+    if (params.deliveryParcelStatus) {
+      const [partyRes] = await tx.insert(s.deliveryParties).values({
+        name: `مندوب ${params.invoiceNumber}`,
+        partyType: "INDIVIDUAL",
+        phone: "07701234567",
+      });
+      const partyId = extractInsertId(partyRes);
+      await tx.insert(s.deliveryConsignments).values({
+        consignmentNumber: `CN-${params.invoiceNumber}`,
+        branchId: 1,
+        partyId,
+        invoiceId,
+        sourceType: "INVOICE",
+        sourceId: invoiceId,
+        codAmount: params.total,
+        collectedAmount:
+          params.deliveryMoneyStatus === "SETTLED" ? params.total : "0.00",
+        parcelStatus: params.deliveryParcelStatus,
+        moneyStatus: params.deliveryMoneyStatus ?? "UNSETTLED",
+      });
+    }
+
+    await syncInvoiceSadaqahInTx(tx, invoiceId, OWNER_ACTOR.userId, {
+      effectiveDate: invDate,
+    });
+    return invoiceId;
+  });
+}
+
+describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
+  it("keeps 100% zero side effects when no Sadaqah rule is active and covers all Iraqi Unified Chart roles", async () => {
+    await seedTestCompany("ACTIVE");
+    const seeded = await withTx(async (tx) => {
+      const res = await seedIraqiUnifiedProfile(tx, OWNER_ACTOR.userId);
+      await approveStatutoryProfile(
+        tx,
+        {
+          profileId: res.profileId,
+          accountantName: "مراقب الحسابات المعتمد",
+          approvalReference: "IRAQI-UAS-2026-01",
+        },
+        OWNER_ACTOR.userId,
+      );
+      return res;
+    });
+    expect(seeded.accountsImported).toBeGreaterThan(0);
+    const readiness = await getStatutoryActivationReadiness();
+    expect(readiness.ok).toBe(true);
+    expect(readiness.unmappedAccounts).toEqual([]);
+    expect(readiness.unresolvedJournalRoles).toEqual([]);
+
+    const invId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-NO-RULE-1",
+      total: "100000.00",
+      cost: "60000.00",
+      paidAmount: "100000.00",
+      status: "PAID",
+    });
+
+    const allocs = await db()
+      .select()
+      .from(s.sadaqahInvoiceAllocations)
+      .where(eq(s.sadaqahInvoiceAllocations.invoiceId, invId));
+    expect(allocs).toHaveLength(0);
+  });
+
+  it("enforces Profit Guard (1000/250/250 -> 0; 5% -> 12.50 / 95%), Completed-Sale Gate, Open-Month Return Reversal, and Disbursed Carryover", async () => {
+    await seedTestCompany("OFF");
+    const today = toDateStr();
+    const currentMonth = today.slice(0, 7);
+
+    // 1. تفعيل قاعدة المبلغ الثابت (250 د.ع فوق 500 د.ع): فاتورة 1000 وربح 250 => 0.00 د.ع (حماية الربح)
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "FIXED_AMOUNT",
+        minInvoiceAmount: "500.00",
+        ratePercent: "0.00",
+        fixedAmount: "250.00",
+      },
+      OWNER_ACTOR,
+    );
+
+    const protectedInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-GUARD-FIXED-1",
+      total: "1000.00",
+      cost: "750.00",
+      paidAmount: "1000.00",
+      status: "PAID",
+    });
+
+    const [protectedAlloc] = await db()
+      .select()
+      .from(s.sadaqahInvoiceAllocations)
+      .where(eq(s.sadaqahInvoiceAllocations.invoiceId, protectedInvId));
+    expect(protectedAlloc?.status).toBe("PROTECTED_ZERO");
+    expect(protectedAlloc?.allocatedAmount).toBe("0.00");
+
+    // 2. التبديل إلى نسبة 5% من الربح: فاتورة 1000 وربح 250 => 12.50 صدقة و 237.50 (95%) للشركة
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "PROFIT_PERCENTAGE",
+        minInvoiceAmount: "500.00",
+        ratePercent: "5.00",
+        fixedAmount: "0.00",
+      },
+      OWNER_ACTOR,
+    );
+
+    // فاتورة آجلة غير مسددة بالكامل => لا تحتسب حتى تكتمل
+    const pendingInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-CREDIT-PENDING-1",
+      total: "1000.00",
+      cost: "750.00",
+      paidAmount: "400.00",
+      status: "PARTIALLY_PAID",
+    });
+    const pendingAllocs = await db()
+      .select()
+      .from(s.sadaqahInvoiceAllocations)
+      .where(eq(s.sadaqahInvoiceAllocations.invoiceId, pendingInvId));
+    expect(pendingAllocs).toHaveLength(0);
+
+    // شحنة توصيل بالطريق => لا تحتسب حتى تُسلّم وتُسوّى
+    const inFlightInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-DELIVERY-INFLIGHT-1",
+      total: "1000.00",
+      cost: "750.00",
+      paidAmount: "1000.00",
+      status: "PAID",
+      deliveryParcelStatus: "ASSIGNED",
+      deliveryMoneyStatus: "UNSETTLED",
+    });
+    const inFlightAllocs = await db()
+      .select()
+      .from(s.sadaqahInvoiceAllocations)
+      .where(eq(s.sadaqahInvoiceAllocations.invoiceId, inFlightInvId));
+    expect(inFlightAllocs).toHaveLength(0);
+
+    // فاتورتان تامتا البيع (كل واحدة ربحها 250 => صدقة 12.50 لكل فاتورة، المجموع 25.00)
+    const paidInv1 = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-PAID-PCT-1",
+      total: "1000.00",
+      cost: "750.00",
+      paidAmount: "1000.00",
+      status: "PAID",
+    });
+    const paidInv2 = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-PAID-PCT-2",
+      total: "1000.00",
+      cost: "750.00",
+      paidAmount: "1000.00",
+      status: "PAID",
+    });
+
+    const plBeforeReturn = await getProfitAndLoss({ from: today, to: today });
+    const sadLineBefore = plBeforeReturn.current.expenseLines.find(
+      (l) => l.key === "SADAQAH",
+    );
+    expect(sadLineBefore?.amount).toBe("25.00");
+
+    // 3. عودة الفاتورة الأولى في الشهر المفتوح قبل الصرف => تسقط صدقتها فوراً (يعود الرصيد 12.50)
+    await withTx(async (tx) => {
+      await tx
+        .update(s.invoices)
+        .set({ status: "RETURNED", returnedTotal: "1000.00" })
+        .where(eq(s.invoices.id, paidInv1));
+      await syncInvoiceSadaqahInTx(tx, paidInv1, OWNER_ACTOR.userId);
+    });
+
+    const plAfterOpenReturn = await getProfitAndLoss({ from: today, to: today });
+    const sadLineAfterOpenReturn = plAfterOpenReturn.current.expenseLines.find(
+      (l) => l.key === "SADAQAH",
+    );
+    expect(sadLineAfterOpenReturn?.amount).toBe("12.50");
+
+    const posBeforeDisb = await getFinancialPosition();
+    expect(posBeforeDisb.sadaqahPayable).toBe("12.50");
+
+    // 4. تجهيز واعتماد وصرف مسيّر الشهر بمبلغ 12.50 (فصل المهام: المحاسب يجهز مسيّر فرعه، ولا يملك اعتماد مسيّره بنفسه)
+    const prepared = await prepareMonthlySadaqahRun(
+      { month: currentMonth, branchId: 1 },
+      ACCOUNTANT_ACTOR,
+    );
+    expect(prepared.netPayable).toBe("12.50");
+
+    await expect(
+      approveMonthlySadaqahRun({ runId: prepared.runId }, ACCOUNTANT_ACTOR),
+    ).rejects.toThrow();
+
+    const benef = await upsertCharityBeneficiary(
+      { name: "عوائل متعففة — بغداد", category: "POOR_FAMILIES" },
+      OWNER_ACTOR,
+    );
+
+    const disb = await disburseMonthlySadaqahRun(
+      {
+        month: currentMonth,
+        runId: prepared.runId,
+        branchId: 1,
+        beneficiaryId: benef.id,
+        amount: "12.50",
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        clientRequestId: "sad-disb-req-1",
+      },
+      OWNER_ACTOR,
+    );
+    expect(disb.runStatus).toBe("DISBURSED");
+    expect(disb.voucherNumber).toMatch(/^PV-1-/);
+
+    // التحقق من صفر ازدواج المصروف في قائمة الدخل وتصفير التزام الصدقة في الميزانية
+    const plAfterDisb = await getProfitAndLoss({ from: today, to: today });
+    expect(plAfterDisb.current.totalExpenses).toBe("12.50");
+    const posAfterDisb = await getFinancialPosition();
+    expect(posAfterDisb.sadaqahPayable).toBe("0.00");
+
+    // 5. عودة الفاتورة الثانية *بعد* صرف مسيّر شهرها => يبقى المسيّر DISBURSED ويُسجّل Carryover 12.50 للشهر التالي!
+    await withTx(async (tx) => {
+      await tx
+        .update(s.invoices)
+        .set({ status: "RETURNED", returnedTotal: "1000.00" })
+        .where(eq(s.invoices.id, paidInv2));
+      await syncInvoiceSadaqahInTx(tx, paidInv2, OWNER_ACTOR.userId);
+    });
+
+    const carries = await db().select().from(s.sadaqahCarryovers);
+    expect(carries).toHaveLength(1);
+    expect(carries[0]?.deltaAmount).toBe("12.50");
+    const posAfterCarryover = await getFinancialPosition();
+    expect(posAfterCarryover.sadaqahPrepaidAsset).toBe("12.50");
+
+    // فاتورة في الشهر التالي بربح 1000 وصدقة 5% = 50.00 => يُخصم منها 12.50 مرحّل تلقائياً ليصبح الصافي 37.50!
+    const nextMonthDate = new Date();
+    nextMonthDate.setUTCMonth(nextMonthDate.getUTCMonth() + 1, 5);
+    const nextMonth = toDateStr(nextMonthDate).slice(0, 7);
+
+    await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-NEXT-MONTH-1",
+      total: "4000.00",
+      cost: "3000.00",
+      paidAmount: "4000.00",
+      status: "PAID",
+      effectiveDate: nextMonthDate,
+    });
+
+    const nextRun = await prepareMonthlySadaqahRun(
+      { month: nextMonth },
+      OWNER_ACTOR,
+    );
+    expect(nextRun.grossAllocated).toBe("50.00");
+    expect(nextRun.carryoverDeducted).toBe("12.50");
+    expect(nextRun.netPayable).toBe("37.50");
+
+    const overview = await getZakatSadaqahOverview({ month: nextMonth });
+    expect(overview.sadaqahKpi.openCarryover).toBe("12.50");
+  });
+
+  it("computes Annual Zakat with default SELLING_PRICE switchable to WAVG_COST, deducts automatically from Equity (never P&L), and settles installments", async () => {
+    await seedTestCompany("ACTIVE");
+    const today = toDateStr();
+
+    // بذر مخزون مملوك (100 قطعة × كلفة 50,000 = 5,000,000؛ سعر بيع مفرد 80,000 = 8,000,000)
+    // + بضاعة أمانة غير مباعة (تُستثنى شرعاً) + أصل ثابت تشغيلي (عروض قنية تُستثنى شرعاً)
+    const [catRes] = await db()
+      .insert(s.categories)
+      .values({ name: "قرطاسية" });
+    const catId = extractInsertId(catRes);
+
+    const [ownedProdRes] = await db().insert(s.products).values({
+      name: "ورق طباعة مملوك",
+      categoryId: catId,
+      isConsignment: false,
+      isService: false,
+      isBundle: false,
+    });
+    const ownedProdId = extractInsertId(ownedProdRes);
+    const [ownedVarRes] = await db().insert(s.productVariants).values({
+      productId: ownedProdId,
+      sku: "OWN-A4-V1",
+      costPrice: "50000.00",
+    });
+    const ownedVarId = extractInsertId(ownedVarRes);
+    const [ownedUnitRes] = await db().insert(s.productUnits).values({
+      variantId: ownedVarId,
+      unitName: "كرتون",
+      conversionFactor: "1.0000",
+      isBaseUnit: true,
+    });
+    const ownedUnitId = extractInsertId(ownedUnitRes);
+    await db().insert(s.productPrices).values({
+      productUnitId: ownedUnitId,
+      priceTier: "RETAIL",
+      price: "80000.00",
+    });
+    await db().insert(s.branchStock).values({
+      branchId: 1,
+      variantId: ownedVarId,
+      quantity: 100,
+    });
+
+    // بضاعة أمانة غير مباعة (50 × 40,000 = 2,000,000 — معفاة شرعاً)
+    const [consigProdRes] = await db().insert(s.products).values({
+      name: "كتب أمانة",
+      categoryId: catId,
+      isConsignment: true,
+      isService: false,
+      isBundle: false,
+    });
+    const [consigVarRes] = await db().insert(s.productVariants).values({
+      productId: extractInsertId(consigProdRes),
+      sku: "CON-BK-V1",
+      costPrice: "40000.00",
+    });
+    await db().insert(s.branchStock).values({
+      branchId: 1,
+      variantId: extractInsertId(consigVarRes),
+      quantity: 50,
+    });
+
+    // أصل ثابت تشغيلي (ماكينة طباعة بـ 10,000,000 — معفاة شرعاً كعروض قنية)
+    await db().insert(s.fixedAssets).values({
+      branchId: 1,
+      code: "FA-PRINT-1",
+      name: "ماكينة طباعة رقمية",
+      category: "printing",
+      purchaseDate: today,
+      purchaseValue: "10000000.00",
+      salvageValue: "0.00",
+      usefulLifeYears: 5,
+      accumulatedDepreciation: "0.00",
+      status: "active",
+      isActive: true,
+    });
+
+    // 1. معاينة افتراضية بسعر البيع السائد (20,000,000 نقد خزينة + 8,000,000 مخزون بسعر البيع = 28,000,000)
+    const previewSelling = await previewZakatWorksheet({
+      asOfDate: today,
+      calendarType: "HIJRI",
+      goldPrice24kIqd: "100000.00", // النصاب = 8,500,000 د.ع
+    });
+    expect(previewSelling.calculation.inventoryValuationMode).toBe(
+      "SELLING_PRICE",
+    );
+    expect(previewSelling.calculation.selectedInventoryValue).toBe(
+      "8000000.00",
+    );
+    expect(previewSelling.calculation.alternativeInventoryValue).toBe(
+      "5000000.00",
+    );
+    expect(previewSelling.snapshot.exemptFixedAssetsNbv).toBe("10000000.00");
+    expect(previewSelling.snapshot.exemptUnsoldConsignmentValue).toBe(
+      "2000000.00",
+    );
+    expect(previewSelling.calculation.netZakatableBase).toBe("28000000.00");
+    expect(previewSelling.calculation.isAboveNisab).toBe(true);
+    expect(previewSelling.calculation.zakatDueAmount).toBe("700000.00"); // 2.5% of 28,000,000
+
+    // 2. حفظ المسودة ثم التبديل قبل الاعتماد إلى WAVG_COST (20,000,000 + 5,000,000 = 25,000,000 => زكاة 625,000)
+    const savedDraft = await saveZakatAssessmentDraft(
+      {
+        label: "شهادة زكاة الحول الأول",
+        asOfDate: today,
+        calendarType: "HIJRI",
+        inventoryValuationMode: "SELLING_PRICE",
+        equitySourceRole: "RETAINED_EARNINGS",
+        goldPrice24kIqd: "100000.00",
+      },
+      OWNER_ACTOR,
+    );
+    expect(savedDraft.calculation.zakatDueAmount).toBe("700000.00");
+
+    const switchedDraft = await saveZakatAssessmentDraft(
+      {
+        id: savedDraft.id,
+        label: "شهادة زكاة الحول الأول",
+        asOfDate: today,
+        calendarType: "HIJRI",
+        inventoryValuationMode: "WAVG_COST",
+        equitySourceRole: "RETAINED_EARNINGS",
+        goldPrice24kIqd: "100000.00",
+      },
+      OWNER_ACTOR,
+    );
+    expect(switchedDraft.calculation.zakatDueAmount).toBe("625000.00");
+
+    // 3. الاعتماد النهائي: خصم تلقائي من حقوق الملكية (صفر أثر على قائمة الدخل P&L!)
+    const posBeforeZakat = await getFinancialPosition({ verify: false });
+    const plBeforeZakat = await getProfitAndLoss({ from: today, to: today });
+
+    const approved = await approveZakatAssessment(
+      { id: savedDraft.id },
+      OWNER_ACTOR,
+    );
+    expect(approved.status).toBe("APPROVED");
+    expect(approved.accrualEntryId).toBeGreaterThan(0);
+
+    const plAfterZakat = await getProfitAndLoss({ from: today, to: today });
+    expect(plAfterZakat.current.netProfit).toBe(
+      plBeforeZakat.current.netProfit,
+    );
+    expect(plAfterZakat.current.totalExpenses).toBe(
+      plBeforeZakat.current.totalExpenses,
+    );
+
+    const posAfterZakat = await getFinancialPosition({ verify: false });
+    expect(posAfterZakat.zakatPayable).toBe("625000.00");
+    expect(
+      toDbMoney(money(posBeforeZakat.equity).minus(money(posAfterZakat.equity))),
+    ).toBe("625000.00");
+
+    // 4. سداد الزكاة على دفعتين (400,000 ثم 225,000) والتحقق من انخفاض المخصص لصفر دون المساس بالربح أو تكرار الخصم من حقوق الملكية
+    const disb1 = await disburseZakatAssessment(
+      {
+        assessmentId: savedDraft.id,
+        branchId: 1,
+        beneficiaryName: "صندوق الزكاة — الدفعة الأولى",
+        amount: "400000.00",
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        clientRequestId: "zakat-disb-1",
+      },
+      OWNER_ACTOR,
+    );
+    expect(disb1.status).toBe("PARTIALLY_PAID");
+    expect(disb1.remainingUnpaid).toBe("225000.00");
+
+    const posMidZakat = await getFinancialPosition({ verify: false });
+    expect(posMidZakat.zakatPayable).toBe("225000.00");
+    expect(posMidZakat.equity).toBe(posAfterZakat.equity);
+
+    const disb2 = await disburseZakatAssessment(
+      {
+        assessmentId: savedDraft.id,
+        branchId: 1,
+        beneficiaryName: "صندوق الزكاة — الدفعة الختامية",
+        amount: "225000.00",
+        paymentMethod: "TRANSFER",
+        referenceNumber: "BNK-ZK-9981",
+        clientRequestId: "zakat-disb-2",
+      },
+      OWNER_ACTOR,
+    );
+    expect(disb2.status).toBe("PAID");
+    expect(disb2.remainingUnpaid).toBe("0.00");
+
+    const posFinal = await getFinancialPosition({ verify: false });
+    expect(posFinal.zakatPayable).toBe("0.00");
+    expect(posFinal.equity).toBe(posAfterZakat.equity);
+  });
+
+  it("protects profit when invoice carries GIFT_OUT cost and preserves accrued pool when rule is paused", async () => {
+    await seedTestCompany("OFF");
+    const today = toDateStr();
+
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "FIXED_AMOUNT",
+        minInvoiceAmount: "500.00",
+        ratePercent: "0.00",
+        fixedAmount: "250.00",
+      },
+      OWNER_ACTOR,
+    );
+
+    // فاتورة صافيها 1000 وكلفتها المباشرة 700 (هامش بيع 300) ولكن عليها هدية ترويجية GIFT_OUT كلفتها 100
+    // => صافي الربح الحقيقي = 200 <= 250 => صمام حماية الربح يعفيها تماماً (0.00)!
+    const giftProtectedInvId = await withTx(async (tx) => {
+      const now = new Date();
+      const [res] = await tx.insert(s.invoices).values({
+        invoiceNumber: "INV-GIFT-GUARD-1",
+        sourceType: "POS",
+        branchId: 1,
+        subtotal: "1000.00",
+        total: "1000.00",
+        costTotal: "700.00",
+        paidAmount: "1000.00",
+        returnedTotal: "0.00",
+        status: "PAID",
+        invoiceDate: now,
+        paymentDate: now,
+        paymentMethod: "CASH",
+      });
+      const invoiceId = extractInsertId(res);
+      await postEntry(tx, {
+        entryType: "SALE",
+        branchId: 1,
+        invoiceId,
+        revenue: money("1000.00"),
+        cost: money("700.00"),
+        profit: money("300.00"),
+        amount: money("1000.00"),
+        entryDate: now,
+        dedupeKey: `SALE:${invoiceId}`,
+        postingIntent: createPostingIntent(
+          "SALE_INVENTORY",
+          "SALE",
+          [
+            debitLine("AR", money("1000.00")),
+            creditLine("SALES_STATIONERY", money("1000.00")),
+            debitLine("COGS", money("700.00")),
+            creditLine("INVENTORY", money("700.00")),
+          ],
+          {
+            roleDebits: { AR: money("1000.00"), COGS: money("700.00") },
+            roleCredits: {
+              SALES_STATIONERY: money("1000.00"),
+              INVENTORY: money("700.00"),
+            },
+          },
+        ),
+      });
+      await postEntry(tx, {
+        entryType: "GIFT_OUT",
+        branchId: 1,
+        invoiceId,
+        revenue: money(0),
+        cost: money("100.00"),
+        profit: money("-100.00"),
+        amount: money("100.00"),
+        entryDate: now,
+        dedupeKey: `GIFT:INV:${invoiceId}`,
+        postingIntent: createPostingIntent(
+          "GIFT_OUT_PROMO",
+          "GIFT_OUT",
+          [
+            debitLine("GIFTS_PROMO", money("100.00")),
+            creditLine("INVENTORY", money("100.00")),
+          ],
+          {
+            roleDebits: { GIFTS_PROMO: money("100.00") },
+            roleCredits: { INVENTORY: money("100.00") },
+          },
+        ),
+      });
+      await syncInvoiceSadaqahInTx(tx, invoiceId, OWNER_ACTOR.userId);
+      return invoiceId;
+    });
+
+    const [giftAlloc] = await db()
+      .select()
+      .from(s.sadaqahInvoiceAllocations)
+      .where(eq(s.sadaqahInvoiceAllocations.invoiceId, giftProtectedInvId));
+    expect(giftAlloc?.realizedProfit).toBe("200.00");
+    expect(giftAlloc?.status).toBe("PROTECTED_ZERO");
+    expect(giftAlloc?.allocatedAmount).toBe("0.00");
+
+    // فاتورة رابحة أخرى (هامش 400 > 250) تستحق 250.00، ثم نوقف القاعدة => يبقى الصندوق المتجمع 250.00 مصوناً!
+    await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-PROFIT-400",
+      total: "1000.00",
+      cost: "600.00",
+      paidAmount: "1000.00",
+      status: "PAID",
+    });
+    expect((await getFinancialPosition()).sadaqahPayable).toBe("250.00");
+
+    await upsertSadaqahRule(
+      {
+        isActive: false,
+        mode: "FIXED_AMOUNT",
+        minInvoiceAmount: "500.00",
+        ratePercent: "0.00",
+        fixedAmount: "250.00",
+        retroactiveCurrentMonth: true,
+      },
+      OWNER_ACTOR,
+    );
+    const runAfterPause = await prepareMonthlySadaqahRun(
+      { month: today.slice(0, 7) },
+      OWNER_ACTOR,
+    );
+    expect(runAfterPause.netPayable).toBe("250.00");
+    expect((await getFinancialPosition()).sadaqahPayable).toBe("250.00");
+  });
+
+  it("starts officially from 2026-11 (blocks earlier months and auto-includes all completed 2026-11 sales for end-of-month disbursement)", async () => {
+    await seedTestCompany("OFF");
+
+    // فاتورة في تشرين الأول 2026-10 (قبل بدء المنظومة) + فاتورة في بداية تشرين الثاني 2026-11-05 (قبل تفعيل القاعدة)
+    await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-OCT-2026-OLD",
+      total: "100000.00",
+      cost: "60000.00",
+      paidAmount: "100000.00",
+      status: "PAID",
+      effectiveDate: new Date("2026-10-15T10:00:00Z"),
+    });
+    await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-NOV-2026-EARLY",
+      total: "100000.00",
+      cost: "60000.00",
+      paidAmount: "100000.00",
+      status: "PAID",
+      effectiveDate: new Date("2026-11-05T10:00:00Z"),
+    });
+
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "PROFIT_PERCENTAGE",
+        minInvoiceAmount: "50000.00",
+        ratePercent: "5.00",
+        fixedAmount: "0.00",
+      },
+      OWNER_ACTOR,
+    );
+
+    // رفض إنشاء مسيّر لشهر 2026-10 السابق لبدء المنظومة
+    await expect(
+      prepareMonthlySadaqahRun({ month: "2026-10" }, OWNER_ACTOR),
+    ).rejects.toThrow();
+
+    // قراءة نظرة شهر 2026-11 تلتقط تلقائياً فاتورة 2026-11-05 (ربح 40,000 × 5% = 2,000 د.ع) وتحدد موعد الصرف 2026-11-30
+    const novOverview = await getZakatSadaqahOverview({ month: "2026-11" });
+    expect(novOverview.effectiveStartMonth).toBe("2026-11");
+    expect(novOverview.disbursementDueDate).toBe("2026-11-30");
+    expect(novOverview.sadaqahKpi.monthNetPayable).toBe("2000.00");
+    expect(novOverview.sadaqahKpi.qualifiedInvoicesCount).toBe(1);
+  });
+});

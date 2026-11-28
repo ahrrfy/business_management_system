@@ -1,4 +1,5 @@
 import { autoSettleCustomerAccountTx } from "../reconciliation/autoSettlementService";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import {
   customerReceiptAllocatedAmountTx,
   loadHistoricalCreditAllocatedForInvoiceTx,
@@ -751,6 +752,7 @@ export async function correctSaleInTx(
 
     // ── ٥) وسم الأصل SUPERSEDED وتصفيره (لم يُرتجَع، بل استُبدِل) ──
     await tx.update(invoices).set({ status: "SUPERSEDED", paidAmount: "0", returnedTotal: "0" }).where(eq(invoices.id, input.originalInvoiceId));
+    await syncInvoiceSadaqahInTx(tx, input.originalInvoiceId, actor.userId);
 
     // ── ٧) إعادة الترحيل بالبيانات المصحّحة (المدفوع مُرحَّلٌ سلفاً؛ الفائض يُقصَر بـallowPreCollectedOverpay) ──
     const correctionReqId = input.clientRequestId ? `${input.clientRequestId}:corr` : null;

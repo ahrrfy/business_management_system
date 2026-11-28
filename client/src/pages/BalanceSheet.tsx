@@ -66,6 +66,7 @@ export default function BalanceSheet() {
       { label: "المخزون (بالتكلفة)", v: p.inventory },
       { label: "الأصول الثابتة (بالتكلفة)", v: p.fixedAssets },
       { label: "سلف مستحقة على الموظفين", v: p.employeeAdvanceReceivable },
+      { label: "رصيد صدقات مسترد مرحّل للمقاصة", v: p.sadaqahPrepaidAsset },
       { label: "مستحق لنا على الفروع الأخرى", v: p.dueFromBranches },
     ].filter((r) => !D(r.v).isZero());
     const liabilities = [
@@ -96,6 +97,8 @@ export default function BalanceSheet() {
       { label: "ضريبة رواتب مستحقة التحويل", v: p.payrollTaxPayable },
       { label: "ضمان اجتماعي مستحق التحويل", v: p.socialSecurityPayable },
       { label: "مخصص نهاية الخدمة", v: p.eosProvision },
+      { label: "صندوق الصدقات المستحقة للصرف", v: p.sadaqahPayable },
+      { label: "مخصص فريضة الزكاة المستحقة", v: p.zakatPayable },
       { label: "مستحق علينا للفروع الأخرى", v: p.dueToBranches },
     ].filter((r) => !D(r.v).isZero());
     return { assets, liabilities };

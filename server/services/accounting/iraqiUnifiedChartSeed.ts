@@ -558,6 +558,26 @@ export const IRAQI_UNIFIED_ACCOUNTS: ImportedStatutoryAccount[] = [
     sortOrder: 2691,
     notes: "إيراد خدمات مؤجل حتى إثبات إنجاز الخدمة والاعتراف بالإيراد",
   },
+  {
+    code: "2685",
+    name: "صندوق الصدقات المستحقة للصرف",
+    type: "LIABILITY",
+    normalBalance: "CREDIT",
+    parentCode: "26",
+    isPosting: true,
+    sortOrder: 2685,
+    notes: "قرار المالك: وعاء التزام الصدقات المستقطعة من أرباح الفواتير التامة حتى صرفها الشهري",
+  },
+  {
+    code: "2692",
+    name: "مخصص فريضة الزكاة الشرعية المستحقة",
+    type: "LIABILITY",
+    normalBalance: "CREDIT",
+    parentCode: "269",
+    isPosting: true,
+    sortOrder: 2692,
+    notes: "قرار المالك: التزام الزكاة السنوية المقتطعة تلقائياً من حقوق الملكية حتى تمام أدائها",
+  },
 
   // ==========================================
   // 3. الاستخدامات (المصروفات) — طبيعتها مدينة DEBIT
@@ -744,6 +764,16 @@ export const IRAQI_UNIFIED_ACCOUNTS: ImportedStatutoryAccount[] = [
     parentCode: "3",
     isPosting: false,
     sortOrder: 380,
+  },
+  {
+    code: "381",
+    name: "الصدقات والتكافل المجتمعي (مصروف مؤسسي)",
+    type: "EXPENSE",
+    normalBalance: "DEBIT",
+    parentCode: "38",
+    isPosting: true,
+    sortOrder: 381,
+    notes: "قرار المالك: مصروف تحويلي مؤسسي للصدقات الجارية المستقطعة من الفواتير التامة",
   },
   {
     code: "383",
@@ -937,9 +967,12 @@ export const SYSTEM_ROLE_TO_IRAQI_UNIFIED_CODE: Record<string, string> = {
   INVESTMENT_PAYABLE: "228", // أموال تشغيل واستثمار بالمشاركة
   OTHER_LIABILITY: "269", // التزامات أخرى
   DEFERRED_REVENUE: "2691", // إيراد خدمات مؤجل حتى إثبات الإكمال
+  SADAQAH_PAYABLE: "2685", // صندوق الصدقات المستحقة للصرف
+  ZAKAT_PAYABLE: "2692", // مخصص الزكاة الشرعية المستحقة
 
   // المصروفات والاستخدامات
   COGS: "321", // تكلفة المبيعات
+  SADAQAH_EXPENSE: "381", // الصدقات والتكافل المجتمعي (مصروف مؤسسي)
   SALARIES: "311", // الرواتب والأجور
   SOCIAL_SECURITY_EXPENSE: "315", // حصة الضمان الاجتماعي
   EOS_EXPENSE: "317", // مصروف مخصص نهاية الخدمة

@@ -1,4 +1,5 @@
 import { loadWorkOrderDepositReceiptSet } from "./depositReceiptSet";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 // READY → DELIVERED: إنشاء فاتورة (sourceType=WORKORDER) + دفعة اختيارية + قيد SALE + تسوية الذمم.
 import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, isNull, notLike, or, sql } from "drizzle-orm";
@@ -1076,6 +1077,8 @@ export async function deliverWorkOrderInTx(
         input.clientRequestId ??
         `workOrder.deliver:${wo.id}:v${Number(wo.version ?? 0)}`,
     });
+
+    await syncInvoiceSadaqahInTx(tx, invoiceId, actor.userId);
 
     if (input.clientRequestId) {
       await recordIdempotencyKey(tx, "workOrder.deliver", input.clientRequestId, invoiceId, requestFingerprint);

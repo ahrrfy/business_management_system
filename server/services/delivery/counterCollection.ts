@@ -1,4 +1,5 @@
 import { creditCollectionChoiceTx } from "./creditCollectionTerms";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 // السداد الكاونتريّ على إرسالية **ثبت تسليمُها** — يفكّ فخّ «متبقٍّ بلا مدخل نقدي» (٢٢/٨).
 //
 // السياق: طردٌ وصل العميل فعلاً (كشف شركةٍ بتحصيلٍ جزئيّ، أو ختمُ تسليمٍ مستنديّ) ثم جاء
@@ -310,6 +311,9 @@ export async function registerCounterCollectionTx(
       refKey: input.refKey,
     },
   });
+  if (cn.invoiceId != null) {
+    await syncInvoiceSadaqahInTx(tx, Number(cn.invoiceId), input.actorUserId);
+  }
   let acknowledgementCnId = cn.id;
   let acknowledgementVersion = cn.codClaimVersion + 1;
   if (fulfillment) {

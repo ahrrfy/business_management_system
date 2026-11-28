@@ -1,4 +1,5 @@
 // إلغاء فاتورة بيع كاملاً — قرار المالك ١٢/٨/٢٦.
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 //
 // **قاعدة الإلغاء الحاكمة:** «الفاتورة كأنّها لم تكن»:
 //   ١) عكسٌ كامل: revenue/cost/tax يُعكَسان في الدفتر بقيد RETURN سالبٍ يزنُ ما تبقى غيرَ مُرتجَع.
@@ -871,6 +872,8 @@ export async function cancelSaleInTx(
         cancelledAt,
       })
       .where(eq(invoices.id, input.invoiceId));
+
+    await syncInvoiceSadaqahInTx(tx, input.invoiceId, actor.userId);
 
     if (input.clientRequestId?.trim()) {
       // recordIdempotencyKey ذرّي: INSERT وحيد يرمي ER_DUP_ENTRY عند ازدواج (سباقٌ نظيف).

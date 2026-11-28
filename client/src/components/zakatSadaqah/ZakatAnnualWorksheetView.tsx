@@ -1,0 +1,700 @@
+import { useMemo, useState } from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { CheckCircle2, Printer, Save } from "lucide-react";
+import { DataTable } from "@/components/data-table/DataTable";
+import { MoneyInput } from "@/components/form/MoneyInput";
+import { AppSelect } from "@/components/ui/AppSelect";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { SubmitButton } from "@/components/ui/SubmitButton";
+import { confirm } from "@/lib/confirm";
+import { fmtDate } from "@/lib/date";
+import { D, fmtAr } from "@/lib/money";
+import { notify } from "@/lib/notify";
+import { printReportDoc } from "@/lib/printing/reportDoc";
+import { trpc, type RouterOutputs } from "@/lib/trpc";
+import { ACTION_LABELS } from "@shared/actionLabels";
+import type { ZakatWorksheetLine } from "@shared/zakatCalculator";
+import {
+  ZAKAT_CALENDAR_TERMS,
+  ZAKAT_EQUITY_SOURCE_TERMS,
+  ZAKAT_VALUATION_TERMS,
+  zakatAssessmentStatusCompact,
+  zakatCalendarCompact,
+  zakatEquitySourceCompact,
+  zakatValuationCompact,
+  type ZakatCalendarType,
+  type ZakatEquitySourceRole,
+  type ZakatInventoryValuationMode,
+} from "@shared/zakatSadaqahTerms";
+import type { DisburseTarget } from "./DisburseCharityDialog";
+
+type AssessmentRow = RouterOutputs["zakatSadaqah"]["listZakatAssessments"][number];
+
+interface ZakatAnnualWorksheetViewProps {
+  canManage: boolean;
+  onRequestDisburse: (target: DisburseTarget) => void;
+}
+
+export function ZakatAnnualWorksheetView({
+  canManage,
+  onRequestDisburse,
+}: ZakatAnnualWorksheetViewProps) {
+  const utils = trpc.useUtils();
+  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
+
+  const [draftId, setDraftId] = useState<number | null>(null);
+  const [label, setLabel] = useState(
+    `شهادة زكاة رأس المال السنوية — ${todayStr.slice(0, 4)}`,
+  );
+  const [asOfDate, setAsOfDate] = useState(todayStr);
+  const [calendarType, setCalendarType] = useState<ZakatCalendarType>("HIJRI");
+  const [inventoryValuationMode, setInventoryValuationMode] =
+    useState<ZakatInventoryValuationMode>("SELLING_PRICE");
+  const [equitySourceRole, setEquitySourceRole] =
+    useState<ZakatEquitySourceRole>("RETAINED_EARNINGS");
+  const [goldPrice24kIqd, setGoldPrice24kIqd] = useState("135000");
+  const [manualInvAdj, setManualInvAdj] = useState("0");
+  const [doubtfulAr, setDoubtfulAr] = useState("0");
+
+  const validGold =
+    /^\d+(\.\d{1,2})?$/.test(goldPrice24kIqd) &&
+    /[1-9]/.test(goldPrice24kIqd) &&
+    /^-?\d+(\.\d{1,2})?$/.test(manualInvAdj || "0") &&
+    /^\d+(\.\d{1,2})?$/.test(doubtfulAr || "0");
+
+  const previewQuery = trpc.zakatSadaqah.zakatPreview.useQuery(
+    {
+      asOfDate,
+      calendarType,
+      goldPrice24kIqd,
+      inventoryValuationMode,
+      manualInventoryAdjustmentIqd: manualInvAdj || "0",
+      doubtfulReceivablesDeductionIqd: doubtfulAr || "0",
+      equitySourceRole,
+    },
+    { enabled: validGold },
+  );
+
+  const assessmentsQuery = trpc.zakatSadaqah.listZakatAssessments.useQuery();
+
+  const saveDraftMutation = trpc.zakatSadaqah.saveZakatDraft.useMutation({
+    onSuccess: async (res) => {
+      setDraftId(res.id);
+      notify.ok(
+        ACTION_LABELS.saved,
+        `حُفظت مسودة الشهادة (${res.assessmentNumber}) — يمكنك تبديل تقييم المخزون قبل الاعتماد النهائي.`,
+      );
+      await Promise.all([
+        utils.zakatSadaqah.overview.invalidate(),
+        utils.zakatSadaqah.listZakatAssessments.invalidate(),
+      ]);
+    },
+    onError: (err) => notify.err(err),
+  });
+
+  const approveMutation = trpc.zakatSadaqah.approveAssessment.useMutation({
+    onSuccess: async (res) => {
+      setDraftId(null);
+      notify.ok(
+        ACTION_LABELS.approved,
+        `اعتُمدت الشهادة (${res.assessmentNumber}) وخُصمت الفريضة تلقائياً من حقوق الملكية.`,
+      );
+      await Promise.all([
+        utils.zakatSadaqah.overview.invalidate(),
+        utils.zakatSadaqah.listZakatAssessments.invalidate(),
+        utils.reports.financialPosition.invalidate(),
+      ]);
+    },
+    onError: (err) => notify.err(err),
+  });
+
+  const calc = previewQuery.data?.calculation;
+  const snap = previewQuery.data?.snapshot;
+
+  const lineColumns = useMemo<ColumnDef<ZakatWorksheetLine>[]>(
+    () => [
+      {
+        accessorKey: "iraqiAccountCode",
+        header: "الرمز",
+        cell: ({ row }) => (
+          <Badge variant="outline" className="text-[11px] px-1.5">
+            {row.original.iraqiAccountCode}
+          </Badge>
+        ),
+      },
+      {
+        accessorKey: "label",
+        header: "البند الزكوي",
+        meta: { wrap: true },
+        cell: ({ row }) => (
+          <div className="space-y-0.5 py-0.5 max-w-xl whitespace-normal">
+            <div className="font-semibold text-xs sm:text-sm leading-snug">
+              {row.original.label}
+            </div>
+            <div className="text-[11px] text-muted-foreground leading-snug">
+              {row.original.note}
+            </div>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "amount",
+        header: "القيمة (د.ع)",
+        meta: { align: "end" },
+        cell: ({ row }) => (
+          <span className="font-bold tabular-nums">
+            {fmtAr(row.original.amount)}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const certColumns = useMemo<ColumnDef<AssessmentRow>[]>(
+    () => [
+      {
+        accessorKey: "assessmentNumber",
+        header: "الشهادة",
+        cell: ({ row }) => (
+          <span className="font-bold tabular-nums">
+            {row.original.assessmentNumber}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "asOfDate",
+        header: "الحول",
+        meta: { align: "center" },
+        cell: ({ row }) => (
+          <span className="tabular-nums">
+            {fmtDate(new Date(`${row.original.asOfDate}T00:00:00Z`))}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "inventoryValuationMode",
+        header: "تقييم المخزون",
+        meta: { wrap: true },
+        cell: ({ row }) => (
+          <span className="text-xs block max-w-[130px] whitespace-normal">
+            {zakatValuationCompact(row.original.inventoryValuationMode)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "netZakatableBase",
+        header: "صافي الوعاء",
+        meta: { align: "end" },
+        cell: ({ row }) => (
+          <span className="tabular-nums">
+            {fmtAr(row.original.netZakatableBase)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "zakatDueAmount",
+        header: "الزكاة الواجبة",
+        meta: { align: "end" },
+        cell: ({ row }) => (
+          <span className="font-bold tabular-nums">
+            {fmtAr(row.original.zakatDueAmount)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "remainingUnpaid",
+        header: "المتبقي",
+        meta: { align: "end" },
+        cell: ({ row }) => (
+          <span className="tabular-nums">
+            {fmtAr(row.original.remainingUnpaid)}
+          </span>
+        ),
+      },
+      {
+        accessorKey: "status",
+        header: "الحالة",
+        meta: { align: "center" },
+        cell: ({ row }) => {
+          const isFullySettled = row.original.status === "PAID";
+          const certBadgeVariant = isFullySettled ? "default" : "secondary";
+          return (
+            <Badge variant={certBadgeVariant}>
+              {zakatAssessmentStatusCompact(row.original.status)}
+            </Badge>
+          );
+        },
+      },
+      {
+        id: "actions",
+        header: "الإجراء",
+        meta: { align: "center" },
+        cell: ({ row }) => {
+          const c = row.original;
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {canManage &&
+                (c.status === "DRAFT" || c.status === "PENDING_APPROVAL") && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setDraftId(c.id);
+                        setLabel(c.label);
+                        setAsOfDate(c.asOfDate);
+                        setCalendarType(c.calendarType);
+                        setInventoryValuationMode(c.inventoryValuationMode);
+                        setEquitySourceRole(c.equitySourceRole);
+                        setGoldPrice24kIqd(c.goldPrice24kIqd);
+                        setManualInvAdj(c.manualInventoryAdjustmentIqd);
+                        setDoubtfulAr(c.doubtfulReceivablesDeductionIqd);
+                      }}
+                    >
+                      {ACTION_LABELS.edit}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={approveMutation.isPending}
+                      onClick={async () => {
+                        const ok = await confirm({
+                          variant: "warning",
+                          title: `اعتماد الشهادة ${c.assessmentNumber} وخصمها من حقوق الملكية؟`,
+                          description: `سيُخصم مبلغ (${fmtAr(c.zakatDueAmount)}) تلقائياً من (${zakatEquitySourceCompact(c.equitySourceRole)}) إلى مخصص الزكاة المستحقة دون المساس بالمصروفات التشغيلية.`,
+                          confirmText: ACTION_LABELS.approve,
+                        });
+                        if (ok) approveMutation.mutate({ id: c.id });
+                      }}
+                    >
+                      <CheckCircle2 className="size-3.5 me-1" />
+                      {ACTION_LABELS.approve}
+                    </Button>
+                  </>
+                )}
+              {canManage && D(c.remainingUnpaid).gt(0) && c.status !== "DRAFT" && (
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    onRequestDisburse({
+                      kind: "ZAKAT_ASSESSMENT",
+                      assessmentId: c.id,
+                      assessmentNumber: c.assessmentNumber,
+                      suggestedAmount: c.remainingUnpaid,
+                      title: `أداء دفعة زكاة — ${c.assessmentNumber}`,
+                    })
+                  }
+                >
+                  صرف دفعة
+                </Button>
+              )}
+            </div>
+          );
+        },
+      },
+    ],
+    [approveMutation, canManage, onRequestDisburse],
+  );
+
+  function handlePrintWorksheet() {
+    if (!calc) return;
+    const rows = [
+      ...calc.assetLines.map((l) => ({
+        section: "موجودات زكوية (+)",
+        code: l.iraqiAccountCode,
+        label: l.label,
+        amount: fmtAr(l.amount),
+      })),
+      ...calc.liabilityLines.map((l) => ({
+        section: "حسميات حالة (-)",
+        code: l.iraqiAccountCode,
+        label: l.label,
+        amount: fmtAr(l.amount),
+      })),
+      ...calc.exemptLines.map((l) => ({
+        section: "معفيات شرعية (0)",
+        code: l.iraqiAccountCode,
+        label: l.label,
+        amount: fmtAr(l.amount),
+      })),
+    ];
+    printReportDoc({
+      title: label,
+      headerExtra: [
+        { label: "تاريخ الحول", value: calc.asOfDate },
+        { label: "التقويم والنسبة", value: zakatCalendarCompact(calc.calendarType) },
+        {
+          label: "تقويم المخزون",
+          value: zakatValuationCompact(calc.inventoryValuationMode),
+        },
+        { label: "النصاب الشرعي (85غ ذهب)", value: fmtAr(calc.nisabAmountIqd) },
+      ],
+      note: `تُقتطع فريضة الزكاة تلقائياً من حقوق الملكية (${zakatEquitySourceCompact(calc.equitySourceRole)}) التزاماً بالمعيار الشرعي (35) ولا تُحمّل كمصروف تشغيلي.`,
+      columns: [
+        { key: "section", label: "التصنيف" },
+        { key: "code", label: "الدليل العراقي" },
+        { key: "label", label: "البند" },
+        { key: "amount", label: "المبلغ", align: "left" },
+      ],
+      rows,
+      showIndex: false,
+      summary: [
+        { label: "إجمالي الموجودات الزكوية", value: fmtAr(calc.totalZakatableAssets) },
+        {
+          label: "إجمالي الالتزامات المحسومة",
+          value: fmtAr(calc.totalDeductibleLiabilities),
+        },
+        { label: "صافي الوعاء الزكوي", value: fmtAr(calc.netZakatableBase) },
+        {
+          label: "مقدار الزكاة الواجبة",
+          value: fmtAr(calc.zakatDueAmount),
+          large: true,
+          bold: true,
+        },
+      ],
+    });
+  }
+
+  const renderZakatLineMobileCard = (line: ZakatWorksheetLine) => (
+    <div className="rounded-lg border bg-card p-3 space-y-1 text-xs">
+      <div className="flex items-start justify-between gap-2">
+        <div className="space-y-0.5">
+          <Badge variant="outline" className="text-[10px] px-1.5">
+            {line.iraqiAccountCode}
+          </Badge>
+          <div className="font-bold text-sm leading-snug pt-0.5">
+            {line.label}
+          </div>
+        </div>
+        <span className="font-extrabold tabular-nums text-sm shrink-0">
+          {fmtAr(line.amount)}
+        </span>
+      </div>
+      <p className="text-muted-foreground leading-snug">{line.note}</p>
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardContent className="p-4 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold">
+                ورقة عمل احتساب الزكاة السنوية وشهادة الوعاء الزكوي
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                تقييم عروض التجارة المملوكة بسعر البيع السائد افتراضياً مع إتاحة
+                التبديل الفوري إلى التكلفة المرجحة (WAVG) قبل الاعتماد.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!calc}
+                onClick={handlePrintWorksheet}
+              >
+                <Printer className="size-3.5 me-1.5" />
+                {ACTION_LABELS.print} A4
+              </Button>
+              {canManage && (
+                <SubmitButton
+                  type="button"
+                  size="sm"
+                  pending={saveDraftMutation.isPending}
+                  pendingText={ACTION_LABELS.saving}
+                  disabled={!validGold}
+                  onClick={() =>
+                    saveDraftMutation.mutate({
+                      id: draftId,
+                      label,
+                      asOfDate,
+                      calendarType,
+                      inventoryValuationMode,
+                      equitySourceRole,
+                      goldPrice24kIqd,
+                      manualInventoryAdjustmentIqd: manualInvAdj || "0",
+                      doubtfulReceivablesDeductionIqd: doubtfulAr || "0",
+                      refreshSnapshot: true,
+                    })
+                  }
+                >
+                  <Save className="size-3.5 me-1.5" />
+                  {draftId ? "تحديث المسودة" : "حفظ مسودة الشهادة"}
+                </SubmitButton>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="zakat-gold">سعر غرام الذهب عيار 24 (د.ع)</Label>
+              <MoneyInput
+                id="zakat-gold"
+                value={goldPrice24kIqd}
+                onChange={setGoldPrice24kIqd}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="zakat-date">تاريخ تمام الحول</Label>
+              <Input
+                id="zakat-date"
+                type="date"
+                value={asOfDate}
+                onChange={(e) => e.target.value && setAsOfDate(e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="zakat-calendar">أساس الحول والنسبة</Label>
+              <AppSelect
+                id="zakat-calendar"
+                value={calendarType}
+                onValueChange={(v) => setCalendarType(v as ZakatCalendarType)}
+              >
+                <option value="HIJRI">{ZAKAT_CALENDAR_TERMS.HIJRI.compact}</option>
+                <option value="GREGORIAN">
+                  {ZAKAT_CALENDAR_TERMS.GREGORIAN.compact}
+                </option>
+              </AppSelect>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="zakat-equity">بند حقوق الملكية المخصوم منه</Label>
+              <AppSelect
+                id="zakat-equity"
+                value={equitySourceRole}
+                onValueChange={(v) =>
+                  setEquitySourceRole(v as ZakatEquitySourceRole)
+                }
+              >
+                <option value="RETAINED_EARNINGS">
+                  {ZAKAT_EQUITY_SOURCE_TERMS.RETAINED_EARNINGS.compact} (افتراضي)
+                </option>
+                <option value="OWNER_CURRENT">
+                  {ZAKAT_EQUITY_SOURCE_TERMS.OWNER_CURRENT.compact}
+                </option>
+              </AppSelect>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            {(["SELLING_PRICE", "WAVG_COST"] as const).map((valMode) => {
+              const selected = inventoryValuationMode === valMode;
+              const liveAmount =
+                valMode === "SELLING_PRICE"
+                  ? snap?.ownedInventoryAtSellingPrice
+                  : snap?.ownedInventoryAtWavgCost;
+              return (
+                <button
+                  key={valMode}
+                  type="button"
+                  onClick={() => setInventoryValuationMode(valMode)}
+                  className={`rounded-md border p-3 text-start transition-colors ${
+                    selected
+                      ? "border-primary bg-primary/10"
+                      : "hover:bg-muted/40"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-sm">
+                      {ZAKAT_VALUATION_TERMS[valMode].compact}
+                      {valMode === "SELLING_PRICE" ? " (الافتراضي)" : ""}
+                    </span>
+                    <span className="font-extrabold tabular-nums">
+                      {liveAmount ? fmtAr(liveAmount) : "—"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {ZAKAT_VALUATION_TERMS[valMode].tooltip}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="zakat-label">عنوان الشهادة</Label>
+              <Input
+                id="zakat-label"
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="zakat-inv-adj">
+                تسوية تقويم مخزون يدوية (+/- د.ع)
+              </Label>
+              <MoneyInput
+                id="zakat-inv-adj"
+                value={manualInvAdj}
+                onChange={setManualInvAdj}
+                allowNegative
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="zakat-doubtful">
+                حسم ديون عملاء غير مرجوة التحصيل (د.ع)
+              </Label>
+              <MoneyInput
+                id="zakat-doubtful"
+                value={doubtfulAr}
+                onChange={setDoubtfulAr}
+              />
+            </div>
+          </div>
+
+          {calc && (
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 rounded-md bg-muted/50 p-3.5">
+              <div>
+                <div className="text-xs text-muted-foreground">
+                  النصاب الشرعي (85 غرام ذهب)
+                </div>
+                <div className="font-bold tabular-nums mt-0.5">
+                  {fmtAr(calc.nisabAmountIqd)}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-muted-foreground">
+                  إجمالي الموجودات الزكوية
+                </div>
+                <div className="font-bold tabular-nums mt-0.5">
+                  {fmtAr(calc.totalZakatableAssets)}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-muted-foreground">
+                  صافي الوعاء الزكوي الخاضع
+                </div>
+                <div className="font-bold tabular-nums mt-0.5">
+                  {fmtAr(calc.netZakatableBase)}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-muted-foreground flex items-center gap-1.5">
+                  <span>فريضة الزكاة الواجبة</span>
+                  <Badge variant={calc.isAboveNisab ? "default" : "secondary"}>
+                    {calc.isAboveNisab ? "بلغ النصاب" : "دون النصاب"}
+                  </Badge>
+                </div>
+                <div className="text-lg font-extrabold tabular-nums text-primary mt-0.5">
+                  {fmtAr(calc.zakatDueAmount)}
+                </div>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {calc && (
+        <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4">
+          <Card>
+            <CardContent className="p-4 space-y-2">
+              <h3 className="text-sm font-bold">
+                (+) الموجودات الزكوية ({fmtAr(calc.totalZakatableAssets)})
+              </h3>
+              <DataTable
+                columns={lineColumns}
+                data={calc.assetLines}
+                emptyText="لا توجد موجودات زكوية."
+                searchable={false}
+                bounded={false}
+                embedded
+                mobileCardRenderer={renderZakatLineMobileCard}
+              />
+            </CardContent>
+          </Card>
+
+          <div className="space-y-4">
+            <Card>
+              <CardContent className="p-4 space-y-2">
+                <h3 className="text-sm font-bold">
+                  (-) الالتزامات الحالة المحسومة (
+                  {fmtAr(calc.totalDeductibleLiabilities)})
+                </h3>
+                <DataTable
+                  columns={lineColumns}
+                  data={calc.liabilityLines}
+                  emptyText="لا توجد التزامات حالة."
+                  searchable={false}
+                  bounded={false}
+                  embedded
+                  mobileCardRenderer={renderZakatLineMobileCard}
+                />
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent className="p-4 space-y-2">
+                <h3 className="text-sm font-bold">
+                  (0) البنود المعفاة شرعاً والمستبعدة آلياً (للإفصاح)
+                </h3>
+                <DataTable
+                  columns={lineColumns}
+                  data={calc.exemptLines}
+                  emptyText="لا توجد بنود مستبعدة."
+                  searchable={false}
+                  bounded={false}
+                  embedded
+                  mobileCardRenderer={renderZakatLineMobileCard}
+                />
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      <Card>
+        <CardContent className="p-4 space-y-2">
+          <h3 className="text-sm font-bold">سجل شهادات الزكاة السنوية</h3>
+          <DataTable
+            columns={certColumns}
+            data={assessmentsQuery.data ?? []}
+            loading={assessmentsQuery.isLoading}
+            searchable={false}
+            bounded={false}
+            emptyText="لا توجد شهادات زكاة محفوظة بعد؛ راجع ورقة العمل أعلاه واضغط «حفظ مسودة الشهادة»."
+            mobileCardRenderer={(c) => {
+              const isSettled = c.status === "PAID";
+              const cardBadgeVariant = isSettled ? "default" : "secondary";
+              return (
+                <div className="rounded-lg border bg-card p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-sm tabular-nums">
+                      {c.assessmentNumber}
+                    </span>
+                    <Badge variant={cardBadgeVariant}>
+                      {zakatAssessmentStatusCompact(c.status)}
+                    </Badge>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-1 border-t">
+                    <div>
+                      <span className="text-muted-foreground">الحول: </span>
+                      <strong className="tabular-nums">
+                        {fmtDate(new Date(`${c.asOfDate}T00:00:00Z`))}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">الزكاة الواجبة: </span>
+                      <strong className="tabular-nums text-primary">
+                        {fmtAr(c.zakatDueAmount)}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+              );
+            }}
+          />
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

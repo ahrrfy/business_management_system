@@ -3,6 +3,7 @@
  * الطلب غير المعتمد صفر الأثر، والحقيقة النقدية مشتقة من أدلة IN/OUT لا من رأس الفاتورة.
  */
 import { TRPCError } from "@trpc/server";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { appErrorMessage } from "@shared/errors";
 import { assertNoActiveAftercareForInvoiceTx } from "../fulfillment/aftercareSources";
 import { and, desc, eq, inArray, isNull, like, notLike, or, sql } from "drizzle-orm";
@@ -884,6 +885,8 @@ export async function reverseWorkOrderDeliveryInTx(
     cancelledAt: reversedAt, cancelledBy: actor.userId,
     kanbanState: "NORMAL", blockedReason: null,
   }).where(eq(workOrders.id, workOrderId));
+
+  await syncInvoiceSadaqahInTx(tx, invoiceId, actor.userId);
 
   await recordWorkOrderEvent(tx, {
     workOrderId, eventType: "REVERSED",

@@ -1,6 +1,7 @@
 // إنشاء فاتورة بيع ذرّياً: idempotency + تسعير/تحويل الأسطر + بوّابة أقل-من-التكلفة +
 // تقريب نقدي IQD + حدّ الائتمان + خصم المخزون + قيد SALE + الدفعة/الذمم.
 import Decimal from "decimal.js";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import {
@@ -3247,6 +3248,8 @@ async function createSaleInTxInner(
       consignmentNumber: d.consignmentNumber,
     };
   }
+
+  await syncInvoiceSadaqahInTx(tx, invoiceId, actor.userId);
 
   // كوبونات العودة التلقائية (Bounce-Back Coupons) على فواتير الكاشير:
   let bounceBackCoupon: CreateSaleResult["bounceBackCoupon"] = null;

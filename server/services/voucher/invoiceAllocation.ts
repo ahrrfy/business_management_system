@@ -1,4 +1,5 @@
 import { activeDeliveryInvoiceIdsTx } from "../delivery/guards";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 /** Locked single-invoice allocation kernel. Generic receipts use the persisted
  * FIFO portions in customerReceiptSettlement.ts; explicitly selected invoices
  * retain their strict remaining-amount guard. No cash, GL or AR is posted here.
@@ -188,5 +189,6 @@ export async function allocateVoucherToInvoiceTx(
     .where(eq(invoices.id, input.invoiceId));
 
   if (input.installmentEffect) await applyInstallmentReceiptEffectTx(tx, inv, input.amount, input.installmentEffect);
+  await syncInvoiceSadaqahInTx(tx, input.invoiceId, null);
   return { paidAmount: toDbMoney(newPaid), status, allocated: true };
 }

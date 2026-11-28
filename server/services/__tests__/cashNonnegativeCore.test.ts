@@ -768,6 +768,7 @@ describe("cash-nonnegative-core — عقد أبواب CASH OUT", () => {
       "digitalCards/walletOpsService.ts",
       "voucher/approval.ts",
       "employeeSpotBonusService.ts",
+      "zakatSadaqah/disbursementHelper.ts",
     ];
     for (const relative of externalLifecycleFiles) {
       const source = readFileSync(path.join(root, relative), "utf8");

@@ -1,4 +1,5 @@
 import { lockEconomicInventoryScope, readEconomicVariant } from "../inventory/economicOwnership";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { returnFulfillmentRequestConsignmentTx } from "../fulfillment/requestSources";
 import { routeAftercareDeliveryResultTx } from "../fulfillment/aftercareDelivery";
 import { loadRefundCaps } from "../returns/refundCaps";
@@ -1167,6 +1168,9 @@ export async function returnConsignment(
       actorUserId: actor.userId,
       payload: { invoiceId: Number(cn.invoiceId) },
     });
+    if (cn.invoiceId != null) {
+      await syncInvoiceSadaqahInTx(tx, Number(cn.invoiceId), actor.userId);
+    }
     if (actor.clientRequestId)
       await recordIdempotencyKey(
         tx,

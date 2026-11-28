@@ -1,0 +1,66 @@
+---
+name: zakat-sadaqah-governance
+description: Use when implementing, modifying, or auditing Zakat, Sadaqah, invoice-linked charity pools, Sharia commercial inventory valuation, or related Iraqi Unified Accounting System entries and financial statements in AlRoya BMS.
+---
+
+# Zakat & Sadaqah Governance (AlRoya BMS)
+
+## Overview
+
+Enforces the owner-locked Sharia, operational, and Iraqi Unified Accounting invariants for monthly invoice-linked Sadaqah and annual capital Zakat in AlRoya BMS. Every IQD accrued or disbursed must satisfy the five-part money trail (`CLAUDE.md` §5) using `decimal.js` inside `withTx`.
+
+## When to Use
+
+- Touching `shared/sadaqahRuleEngine.ts`, `shared/zakatCalculator.ts`, `server/services/zakatSadaqah/**`, or `/zakat-sadaqah` UI.
+- Modifying invoice lifecycle paths (`sale/*`, `returns/*`, `workOrder/deliver|reverseDelivery`, `delivery/*`, `voucher/invoiceAllocation.ts`) that affect completed-sale Sadaqah sync.
+- Editing Chart of Accounts, `postingEngine.ts`, `reportsFinancialService.ts`, or `statutoryReports.ts` for charity or Zakat balances.
+
+## Core Invariants (Non-Negotiable Contract)
+
+### 1. Sadaqah Deduction & Profit Guard (`حماية الربح افتراضياً`)
+- **Eligibility threshold** (`minInvoiceAmount`) checks **net merchandise/service sale value** (`total - returnedTotal - deliveryFee`, excluding pass-through delivery fees).
+- **Realized invoice profit** (`realizedProfit`) = net revenue minus owned COGS, consignment supplier share, and invoice gift cost. If `realizedProfit <= 0` ⇒ **`0.00` IQD**.
+- **`FIXED_AMOUNT` mode**: All-or-nothing profit protection. If `fixedAmount >= realizedProfit` ⇒ **`0.00` IQD** (`PROTECTED_ZERO`). **NEVER** clamp or take `min(fixedAmount, profit * cap)`. An invoice of `1,000` with `250` profit and `250` fixed Sadaqah yields **`0.00`**.
+- **`PROFIT_PERCENTAGE` mode**: Percentage (`0 < ratePercent < 100`) is multiplied against **`realizedProfit`** (never gross/net invoice total): `allocated = round2(realizedProfit * ratePercent / 100)`, leaving `(100 - ratePercent)%` of profit for the company.
+
+### 2. Completed Sales Only (`الفواتير التامة البيع فقط`), Launch Month (`2026-11`), & Return Carryover
+- **Official Effective Start Month**: **`2026-11`** (`SADAQAH_EFFECTIVE_START_MONTH`). Pre-November months (`< 2026-11`) never accrue Sadaqah; all completed sales in `2026-11` (`2026-11-01` onwards, including invoices completed earlier in `2026-11` before rule activation) are automatically included and scheduled for disbursement at month-end (`2026-11-30`).
+- An invoice accrues Sadaqah **if and only if** ALL hold:
+  1. `invoices.status === 'PAID'` (`!CANCELLED && !RETURNED && !SUPERSEDED`, and NOT `PENDING` or `PARTIALLY_PAID` — **no partial-payment proration**).
+  2. Work orders are `DELIVERED`.
+  3. Any linked `deliveryConsignments` shipment is settled/delivered (never while `DISPATCHED` / `IN_TRANSIT` or returned).
+- **Returns / Reversals**:
+  - Open (undisbursed) month: re-evaluate live invoice; if net drops below threshold or profit drops `<= fixedAmount`, reverse the accrued Sadaqah to `0.00` atomically.
+  - Already-disbursed month: **never mutate closed/disbursed runs**; insert a negative carryover record (`sadaqah_carryovers`) deducted automatically from the next monthly run, and expose any resulting debit balance on `SADAQAH_PAYABLE` as `sadaqahPrepaidAsset` in `getFinancialPosition` so Assets − Liabilities matches P&L to the dinar.
+  - Rule changes / pausing (`isActive = false`): never retroactively wipe already-accrued open-month pools or generate carryovers on unreturned `DISBURSED` invoices unless `retroactiveCurrentMonth` (`forceCurrentRule`) is explicitly invoked on an open month with an active rule.
+
+### 3. Accounting Separation & Dual-Engine Sync
+- **Sadaqah = Institutional Transfer Expense**:
+  - Accrual: `Dr SADAQAH_EXPENSE (5690 / Iraqi 381) / Cr SADAQAH_PAYABLE (2685 / Iraqi 2685)`.
+  - Disbursement: `Dr SADAQAH_PAYABLE / Cr CASH|TREASURY_CASH|CARD_BANK|PAYMENT_WALLET` (`receipts` + `PAYMENT_OUT_SADAQAH_SETTLEMENT` — **zero duplicate expense** in `reportsFinancialService.ts` or `financialActivity.ts`).
+- **Zakat = Capital Charge on Equity (Never Operating Expense)**:
+  - Accrual upon certificate approval: `Dr RETAINED_EARNINGS (3200 / Iraqi 216) or OWNER_CURRENT (3300 / Iraqi 221) / Cr ZAKAT_PAYABLE (2692 / Iraqi 2692)`. Never post Zakat to `5000` Expenses.
+  - Payment (lump-sum or installments): `Dr ZAKAT_PAYABLE / Cr Cash/Bank/Wallet` until `Σ = 0`.
+- **Mandatory 5-file Role Sync**: Any role change must stay synchronized across `chartSeed.ts`, `iraqiUnifiedChartSeed.ts`, `postingEngine.ts`, `doubleEntryRoleLabels.ts`, and `reportsFinancialService.ts` (for `OFF`-mode derived Balance Sheet & P&L).
+
+### 4. Zakat Base (AAOIFI Standard 35)
+- **Nisab**: `85 × goldPrice24kIqd`. **Rate**: `2.5%` Hijri (354d) or `2.5775%` Gregorian (365/366d).
+- **Included Assets**: Cash/Treasury/Transit/Bank/Wallets/Telecom/DigitalWallets/Exchange + Collectible AR & Courier Float & Advances + Owned Merchandise (`isConsignment = false`, `isService = false`, `isBundle = false`, clamping `GREATEST(quantity, 0)` + in-transit stock) + `WORK_IN_PROGRESS`.
+- **Inventory Valuation**: Defaults to **Current Selling Price** (`SELLING_PRICE`), switchable/adjustable to `WAVG_COST` **before** certificate approval.
+- **Excluded Assets**: `FIXED_ASSETS` (`عروض القنية` — printing machines, furniture) and un-sold `isConsignment` stock.
+- **Deductible Due Liabilities**: `AP`, `GRNI`, `CONSIGNMENT_PAYABLE`, customer advances/`DEFERRED_REVENUE`, held/due delivery fees, accrued salaries/taxes/SS/expenses, unpaid `SADAQAH_PAYABLE`, and currently due loan/exchange payables (excluding long-term non-due `EOS_PROVISION`).
+
+## Rationalizations Rejected
+
+| Excuse | Reality |
+|---|---|
+| "Clamping fixed Sadaqah to 50% of profit (`125`) is safer than `0`" | Violates owner policy. Fixed `250` on `250` profit MUST yield **`0.00`**. |
+| "Prorate Sadaqah on `PARTIALLY_PAID` credit invoices" | Violates `الفواتير التامة البيع فقط`. Only `PAID` + delivered sales qualify. |
+| "Post Zakat to `OTHER_EXPENSE` so it shows on P&L" | Violates owner policy. Zakat is a capital charge deducted automatically from Equity. |
+| "Adding roles to `chartSeed.ts` is enough" | Breaks `postingProfiles.test.ts`, Iraqi statutory reports, and `OFF`-mode `BalanceSheet`. Sync all 5 files. |
+
+## Red Flags — STOP Immediately If You See:
+- `parseFloat` or `Number()` on IQD amounts, rates, or gold weight.
+- Percentage Sadaqah multiplied by `invoices.total` instead of `realizedProfit`.
+- Zakat inventory query missing `isConsignment = false` or `GREATEST(quantity, 0)`.
+- Mutating a `DISBURSED` `sadaqah_monthly_runs` row instead of writing `sadaqah_carryovers`.

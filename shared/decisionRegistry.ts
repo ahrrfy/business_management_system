@@ -1662,6 +1662,43 @@ const FULFILLMENT_WORK: Record<string, DecisionSpec> = {
   "delivery.fulfillment.charges.approve": spec({ kind: "delivery.fulfillment.charges.approve", title: "مراجعة أجر أو استحقاق", why: "الأجر المتجاوز للسقف أو استحقاق الطرف الخارجي يجب أن يراجع قبل إنشاء المطالبة والتكلفة أو قبضها.", decidesOn: ["العميل والمبلغ", "نوع الأجر", "التكلفة والمستفيد عند التفويض", "سبب الاستحقاق"], approver: "INDEPENDENT_REVIEWER", withdrawable: false, procedure: { router: "delivery.fulfillment.charges", name: "approve" }, mode: "OPEN_ONLY", href: id => `/reception/workflow?section=collect&action=charges&chargeId=${id}` }),
 };
 
+const ZAKAT_SADAQAH: Record<string, DecisionSpec> = {
+  "zakatSadaqah.run.approve": spec({
+    kind: "zakatSadaqah.run.approve",
+    title: "اعتماد مسير الصدقة الشهري",
+    why: "الاعتماد يثبت صافي الصدقة المستحقة للصرف بعد خصم اي مرتجعات مرحلة من اشهر سابقة ويفتح الصرف النقدي او المصرفي للمستحقين بلا تعديل لاحق.",
+    decidesOn: [
+      "شهر الاستحقاق",
+      "اجمالي الصدقات المتجمعة من الفواتير التامة",
+      "قيمة المرتجعات المرحلة المحسومة",
+      "صافي المبلغ الجاهز للصرف",
+      "من جهز المسير",
+    ],
+    approver: "INDEPENDENT_REVIEWER",
+    withdrawable: false,
+    procedure: { router: "zakatSadaqah", name: "approveRun" },
+    mode: "OPEN_ONLY",
+    href: (id) => `/zakat-sadaqah?tab=sadaqah&runId=${id}`,
+  }),
+  "zakatSadaqah.assessment.approve": spec({
+    kind: "zakatSadaqah.assessment.approve",
+    title: "اعتماد شهادة الزكاة السنوية",
+    why: "الاعتماد يقتطع فريضة الزكاة تلقائيا من حقوق الملكية وينشئ التزاما واجب الاداء في مخصص الزكاة المستحقة وفق تقييم المخزون وسعر الذهب المعتمد.",
+    decidesOn: [
+      "تاريخ الحول ونوع التقويم",
+      "سعر غرام الذهب والنصاب الشرعي",
+      "طريقة تقويم المخزون المملوك",
+      "صافي الوعاء الزكوي ومبلغ الزكاة الواجب",
+      "بند حقوق الملكية المحمل عليه",
+    ],
+    approver: "INDEPENDENT_REVIEWER",
+    withdrawable: false,
+    procedure: { router: "zakatSadaqah", name: "approveAssessment" },
+    mode: "OPEN_ONLY",
+    href: (id) => `/zakat-sadaqah?tab=zakat&certId=${id}`,
+  }),
+};
+
 export const DECISION_REGISTRY: Record<DecisionKind, DecisionSpec> = {
   ...PURCHASING,
   ...INVENTORY,
@@ -1673,6 +1710,7 @@ export const DECISION_REGISTRY: Record<DecisionKind, DecisionSpec> = {
   ...DIGITAL_CARDS,
   ...CONTENT,
   ...FULFILLMENT_WORK,
+  ...ZAKAT_SADAQAH,
 };
 
 /** يُرجع مواصفةَ القرار، أو `undefined` لمفتاحٍ غير مُسجَّل. */

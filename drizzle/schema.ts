@@ -19540,3 +19540,4 @@ export type ShelfLookupLog = typeof shelfLookupLogs.$inferSelect;
 export type InsertShelfLookupLog = typeof shelfLookupLogs.$inferInsert;
 
 export * from "./digitalSettlementSchema";
+export * from "./zakatSadaqahSchema";
