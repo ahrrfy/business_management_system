@@ -12,20 +12,23 @@
  */
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { eq, and, sql } from "drizzle-orm";
-import { customers, deliveryParties, invoiceItems, invoices, onlineOrderItems, onlineOrders, deliveryConsignments, couponReservations, products, productVariants, promotions } from "../../../drizzle/schema";
-import { inArray } from "drizzle-orm";
+import { asc, eq, and, sql, inArray } from "drizzle-orm";
+import { customers, deliveryParties, invoiceItems, invoices, onlineOrderItems, onlineOrders, deliveryConsignments, couponReservations, productPrices, productUnits, products, productVariants, promotions } from "../../../drizzle/schema";
 import { loadBundleUnitCosts } from "../bundleService";
+import { resolveContractPrices } from "../contractPriceService";
 import { getDb } from "../../db";
 import { dispatchInvoiceInTx } from "../delivery/dispatchInvoice";
 import { createSaleInTx, notifySaleCustomerAfterCommit } from "../sale/create";
 import { returnSale } from "../returnService";
+import { loadPromotionRuleSnapshot, snapshotToEngineRules } from "../salesPromotionService";
 import { withTx, type Actor } from "../tx";
 import {
   loadVariantAvailability,
   lockProductUnitsForOnlineAllocation,
 } from "../catalog/variantAvailability";
-import { money } from "../money";
+import { money, round2 } from "../money";
+import { evaluateCartPromotions, type EvaluationItem } from "@shared/promotionEngine";
+import { todayYmdBaghdad } from "../../../shared/promotionScheduling";
 import { stripDocPrefix } from "@shared/documentNumber";
 import { consumeReservedCoupon, lockCouponForSale, prelockCouponForOnlineDispatch } from "../couponService";
 import { enqueueStorefrontOrderStatusPush } from "./storefrontPushCampaignService";
@@ -331,6 +334,167 @@ export async function dispatchOnlineOrder(input: DispatchOnlineOrderInput, actor
           : undefined,
       };
       const sale = await createSaleInTx(tx, saleInput, actor);
+      if (cur.pricingBenefitType === "OFFER" || (cur.pricingBenefitType === "COUPON" && lockedCoupon)) {
+        const createdInvItems = await tx
+          .select({
+            id: invoiceItems.id,
+            productUnitId: invoiceItems.productUnitId,
+            quantity: invoiceItems.quantity,
+            total: invoiceItems.total,
+          })
+          .from(invoiceItems)
+          .where(eq(invoiceItems.invoiceId, sale.invoiceId))
+          .orderBy(asc(invoiceItems.id));
+        const unitIds = Array.from(new Set(items.map((it) => Number(it.productUnitId))));
+        const unitMetaRows = unitIds.length > 0
+          ? await tx
+              .select({
+                unitId: productUnits.id,
+                isBaseUnit: productUnits.isBaseUnit,
+                variantId: productVariants.id,
+                productId: products.id,
+                categoryId: products.categoryId,
+                isBundle: products.isBundle,
+                isService: products.isService,
+                retailPrice: productPrices.price,
+              })
+              .from(productUnits)
+              .innerJoin(productVariants, eq(productUnits.variantId, productVariants.id))
+              .innerJoin(products, eq(productVariants.productId, products.id))
+              .leftJoin(
+                productPrices,
+                and(
+                  eq(productPrices.productUnitId, productUnits.id),
+                  eq(productPrices.priceTier, "RETAIL"),
+                ),
+              )
+              .where(inArray(productUnits.id, unitIds))
+          : [];
+        const metaByUnitId = new Map(unitMetaRows.map((r) => [Number(r.unitId), r]));
+        const contractPrices = await resolveContractPrices(tx, Number(cur.customerId), unitIds);
+        const linePricing = items.map((it, idx) => {
+          const uid = Number(it.productUnitId);
+          const meta = metaByUnitId.get(uid);
+          const contractStr = contractPrices.get(uid);
+          const hasContractPrice = contractStr != null;
+          const baseRetail = round2(money(contractStr ?? meta?.retailPrice ?? it.unitPrice));
+          const custDelta = round2(money(it.customizationSnapshot?.unitPriceDelta ?? 0));
+          const retailWithCust = round2(baseRetail.plus(custDelta));
+          const retailLineGross = round2(retailWithCust.times(money(it.quantity)));
+          const actualLineTotal = round2(money(it.total));
+          const realizedDisc = Decimal.max(money(0), round2(retailLineGross.minus(actualLineTotal)));
+          return {
+            idx,
+            item: it,
+            invItem: createdInvItems[idx],
+            meta,
+            hasContractPrice,
+            baseRetail,
+            retailLineGross,
+            realizedDisc,
+          };
+        });
+
+        if (cur.pricingBenefitType === "COUPON" && lockedCoupon) {
+          for (const lp of linePricing) {
+            if (!lp.invItem || !lp.realizedDisc.gt(0)) continue;
+            await tx
+              .update(invoiceItems)
+              .set({
+                promotionId: lockedCoupon.promotionId,
+                promotionDiscount: lp.realizedDisc.toFixed(2),
+              })
+              .where(eq(invoiceItems.id, lp.invItem.id));
+          }
+        } else if (cur.pricingBenefitType === "OFFER") {
+          const orderYmd = todayYmdBaghdad(cur.createdAt);
+          const autoSnapshot = await loadPromotionRuleSnapshot(tx, {
+            branchId,
+            customerTier: "RETAIL",
+            todayYmd: orderYmd,
+            includeStoreManaged: true,
+            evaluationChannel: "STORE",
+            requiredApplicationMode: "AUTO",
+          });
+          const retailSubtotal = round2(
+            linePricing.reduce((sum, lp) => sum.plus(lp.retailLineGross), money(0)),
+          );
+          const engineItems: EvaluationItem[] = linePricing.map((lp) => ({
+            lineKey: String(lp.idx),
+            productId: Number(lp.meta?.productId ?? 0),
+            variantId: Number(lp.item.variantId),
+            productUnitId: Number(lp.item.productUnitId),
+            categoryId: lp.meta?.categoryId == null ? null : Number(lp.meta.categoryId),
+            unitPrice: lp.baseRetail.toFixed(2),
+            quantity: String(lp.item.quantity),
+            isBaseUnit: lp.meta?.isBaseUnit !== false,
+            isBundle: Boolean(lp.meta?.isBundle),
+            isService: Boolean(lp.meta?.isService),
+            hasContractPrice: lp.hasContractPrice,
+          }));
+          const autoEngineRules = snapshotToEngineRules(autoSnapshot)
+            .filter(
+              (r) =>
+                !r.minOrderSpend ||
+                money(r.minOrderSpend).lte(0) ||
+                retailSubtotal.gte(money(r.minOrderSpend)),
+            )
+            .map((r) => ({ ...r, minOrderSpend: "0.00" }));
+          const autoEval = evaluateCartPromotions(engineItems, autoEngineRules, {
+            branchId,
+            customerTier: "RETAIL",
+            channel: "STORE",
+            todayYmd: orderYmd,
+          });
+          let fallbackPromoId: number | null = null;
+          let fallbackFreeShipPromoId: number | null = null;
+          if (cur.pricingBenefitLabel) {
+            const labelNames = cur.pricingBenefitLabel
+              .split(" + ")
+              .map((s) => s.trim())
+              .filter(Boolean);
+            if (labelNames.length > 0) {
+              const matchedPromos = await tx
+                .select({
+                  id: promotions.id,
+                  type: promotions.type,
+                  freeShipping: promotions.freeShipping,
+                })
+                .from(promotions)
+                .where(inArray(promotions.name, labelNames));
+              const merchPromo = matchedPromos.find((p) => p.type !== "FREE_SHIPPING") ?? matchedPromos[0];
+              const shipPromo = matchedPromos.find((p) => p.type === "FREE_SHIPPING" || p.freeShipping);
+              if (merchPromo) fallbackPromoId = Number(merchPromo.id);
+              if (shipPromo) fallbackFreeShipPromoId = Number(shipPromo.id);
+            }
+          }
+          for (const lp of linePricing) {
+            if (!lp.invItem) continue;
+            const alloc = autoEval.lineAllocations.get(String(lp.idx));
+            const resolvedPromoId =
+              (alloc && alloc.discountAmount.gt(0) ? alloc.promotionId : null) ?? fallbackPromoId;
+            if (resolvedPromoId != null && lp.realizedDisc.gt(0)) {
+              await tx
+                .update(invoiceItems)
+                .set({
+                  promotionId: resolvedPromoId,
+                  promotionDiscount: lp.realizedDisc.toFixed(2),
+                })
+                .where(eq(invoiceItems.id, lp.invItem.id));
+            }
+          }
+          if (cur.deliveryFree === true && cur.freeShippingPromotionId == null) {
+            const resolvedShipPromoId =
+              autoEval.freeShippingPromotion?.promotionId ?? fallbackFreeShipPromoId;
+            if (resolvedShipPromoId != null) {
+              await tx
+                .update(invoices)
+                .set({ freeShippingPromotionId: resolvedShipPromoId })
+                .where(eq(invoices.id, sale.invoiceId));
+            }
+          }
+        }
+      }
       if (lockedCoupon) {
         let discountAmount = "0.00";
         if (money(cur.couponDiscount).gt(0)) {

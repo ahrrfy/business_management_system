@@ -32,6 +32,7 @@ import { CustomerDossierDrawer } from "@/components/crm/CustomerDossierDrawer";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { normalizeSearchText } from "@shared/searchNormalize";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { todayYmdBaghdad } from "@shared/promotionScheduling";
 
 type ContractRow = RouterOutputs["customers"]["contractPricesPage"]["rows"][number];
 
@@ -208,6 +209,7 @@ export default function ContractPrices() {
               key: "toggle",
               kind: "approve",
               label: row.original.isActive ? "تعطيل" : "تفعيل",
+              disabled: setActive.isPending || remove.isPending,
               onSelect: () => setActive.mutate({ id: row.original.id, isActive: !row.original.isActive }),
               gate: { roles: ["manager"], module: "crm", level: "FULL" },
             },
@@ -216,6 +218,7 @@ export default function ContractPrices() {
               kind: "delete",
               label: "حذف",
               variant: "destructive",
+              disabled: setActive.isPending || remove.isPending,
               onSelect: () => void onRemove(row.original),
               gate: { roles: ["manager"], module: "crm", level: "FULL" },
             },
@@ -224,7 +227,7 @@ export default function ContractPrices() {
       ),
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [setActive, customerId]);
+  ], [setActive.isPending, remove.isPending, customerId]);
 
   async function onRemove(r: ContractRow) {
     if (
@@ -247,10 +250,11 @@ export default function ContractPrices() {
       return;
     }
 
+    const baghdadYmd = todayYmdBaghdad();
     printReportDoc({
       title: "ملحق الأسعار الخاصة والتعاقدية",
-      docNum: `CTR-${customerId}-${fmtDate(new Date()).replace(/\//g, "")}`,
-      docDate: fmtDate(new Date()),
+      docNum: `CTR-${customerId}-${baghdadYmd.replace(/-/g, "")}`,
+      docDate: fmtDate(baghdadYmd),
       headerExtra: [
         { label: "الجهة / العميل", value: customer.data.name },
         { label: "رقم الهاتف", value: customer.data.phone || "—" },
@@ -291,7 +295,7 @@ export default function ContractPrices() {
       return;
     }
     void exportRows<ContractRow>(filteredRows, {
-      filename: `أسعار-خاصة-${customer.data.name}-${fmtDate(new Date())}`,
+      filename: `أسعار-خاصة-${customer.data.name}-${todayYmdBaghdad()}`,
       title: `ملحق الأسعار الخاصة والتعاقدية — ${customer.data.name}`,
       format,
       columns: [

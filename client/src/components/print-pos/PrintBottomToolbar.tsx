@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { normalizeNumberInput } from "@shared/numberNormalize";
 import { ACTION_LABELS } from "@shared/actionLabels";
-import { roundCashIQD } from "@/lib/money";
+import { D, roundCashIQD } from "@/lib/money";
 import { METHOD_LABEL } from "@/lib/paymentMethod";
 import { CopyButton } from "@/components/CopyButton";
 import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
@@ -55,10 +55,17 @@ export interface PrintBottomToolbarProps {
   splitMode?: boolean;
   onToggleSplitMode?: () => void;
   splitTotalPaid?: number;
+  splitTotalPaidExact?: string;
   splitLegsValid?: boolean;
 }
 
 const fmt = (n: number) => Number(n || 0).toLocaleString("en-US");
+const fmtDecimalExact = (val: ReturnType<typeof D>) => {
+  const fixed = val.toDecimalPlaces(2).toFixed(2).replace(/\.?0+$/, "");
+  const [intPart, fracPart] = fixed.split(".");
+  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return fracPart ? `${grouped}.${fracPart}` : grouped;
+};
 const riqd = (n: number) => roundCashIQD(n).toNumber();
 
 function Method({
@@ -136,6 +143,7 @@ export function PrintBottomToolbar({
   splitMode = false,
   onToggleSplitMode,
   splitTotalPaid = 0,
+  splitTotalPaidExact,
   splitLegsValid = false,
 }: PrintBottomToolbarProps) {
   const [displayPay, setDisplayPay] = useState(payInput);
@@ -150,13 +158,16 @@ export function PrintBottomToolbar({
   }, [payInput]);
 
   const cartLen = cart.length;
-  const paid = splitMode ? splitTotalPaid : Number(payInput || 0);
+  const splitPaidD = splitMode ? D(splitTotalPaidExact ?? splitTotalPaid) : D(0);
+  const paid = splitMode ? splitPaidD.toNumber() : Number(payInput || 0);
   const cashTotal = !splitMode && method === "CASH" ? riqd(total) : total;
+  const cashTotalD = D(cashTotal);
   const change = paid - cashTotal;
-  const credit = cashTotal - paid;
+  const creditD = splitMode ? cashTotalD.minus(splitPaidD) : D(cashTotal - paid);
+  const credit = creditD.toNumber();
   const isChange = !splitMode && paid > 0 && paid >= cashTotal;
   const isOwing = splitMode
-    ? paid + 0.005 < cashTotal
+    ? splitPaidD.plus(0.005).lt(cashTotalD)
     : payInput !== "" && paid < cashTotal;
   const hasZeroLine = cart.some((c) => c.price <= 0);
 
@@ -213,10 +224,10 @@ export function PrintBottomToolbar({
         >
           <span style={{ fontSize: 12.5, fontWeight: 700, opacity: 0.9 }}>الإجمالي:</span>
           <span style={{ fontSize: 21, fontWeight: 900, direction: "ltr", letterSpacing: "-0.5px" }}>
-            {fmt(method === "CASH" ? cashTotal : total)}
+            {fmt(!splitMode && method === "CASH" ? cashTotal : total)}
           </span>
           <span style={{ fontSize: 11, opacity: 0.85 }}>د.ع</span>
-          {method === "CASH" && cashTotal !== total && (
+          {!splitMode && method === "CASH" && cashTotal !== total && (
             <span
               style={{
                 fontSize: 10.5,
@@ -233,84 +244,116 @@ export function PrintBottomToolbar({
           )}
         </div>
 
-        {/* حقل المستلم وزر ملء الكل */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 5,
-            background: C.muted,
-            border: `1.5px solid ${C.border}`,
-            borderRadius: 9,
-            padding: "0 8px",
-            height: 42,
-            flexShrink: 0,
-          }}
-        >
-          <span style={{ fontSize: 12, color: C.mutedFg, fontWeight: 700, whiteSpace: "nowrap" }}>
-            {editingInvoice ? "دفعة إضافية:" : "المستلم:"}
-          </span>
-          <input
-            type="text"
-            inputMode="decimal"
-            value={displayPay}
-            onChange={(e) => {
-              const src = e.target.value;
-              setDisplayPay(src);
-              if (src === "") {
-                setPayInput("");
-                return;
-              }
-              if (!/^[\d.,،٫]*$/.test(src)) return;
-              const result = normalizeNumberInput(src);
-              if (result.ambiguous) return;
-              const n = result.normalized;
-              if (!n) return;
-              if (!/^\d+\.?\d*$|^\d*\.\d+$/.test(n)) return;
-              if (!Number.isFinite(Number(n))) return;
-              setPayInput(n);
-            }}
-            onFocus={(e) => e.currentTarget.select()}
-            placeholder="0"
-            aria-label="المبلغ المستلم"
+        {/* حقل المستلم المفرد أو ملخص مجموع أرجل الدفع المقسم */}
+        {splitMode ? (
+          <div
+            data-testid="print-pos-split-paid-summary"
             style={{
-              width: 85,
-              border: "none",
-              outline: "none",
-              background: "transparent",
-              fontSize: 16,
-              fontWeight: 900,
-              direction: "ltr",
-              textAlign: "center",
-              fontFamily: "inherit",
-              color: payInput ? (isOwing ? C.amber : C.primary) : C.fg,
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => setPayInput(String(cashTotal))}
-            disabled={!cartLen}
-            title="ملء المبلغ الإجمالي"
-            style={{
-              height: 26,
-              minHeight: 0,
-              padding: "0 8px",
-              border: `1px solid ${C.primary}`,
-              borderRadius: 6,
-              background: C.primarySoft,
-              color: C.primary,
-              fontFamily: "inherit",
-              fontSize: 11.5,
-              fontWeight: 800,
-              cursor: cartLen ? "pointer" : "not-allowed",
-              opacity: cartLen ? 1 : 0.5,
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              background: C.muted,
+              border: `1.5px solid ${C.border}`,
+              borderRadius: 9,
+              padding: "0 10px",
+              height: 42,
               flexShrink: 0,
-              whiteSpace: "nowrap",
             }}
           >
-            = الكل
-          </button>
-        </div>
+            <span style={{ fontSize: 12, color: C.mutedFg, fontWeight: 700, whiteSpace: "nowrap" }}>
+              مجموع الدفعات:
+            </span>
+            <span
+              style={{
+                fontSize: 16,
+                fontWeight: 900,
+                direction: "ltr",
+                fontFamily: "inherit",
+                color: isOwing ? C.amber : C.primary,
+              }}
+            >
+              {fmtDecimalExact(splitPaidD)} د.ع
+            </span>
+          </div>
+        ) : (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 5,
+              background: C.muted,
+              border: `1.5px solid ${C.border}`,
+              borderRadius: 9,
+              padding: "0 8px",
+              height: 42,
+              flexShrink: 0,
+            }}
+          >
+            <span style={{ fontSize: 12, color: C.mutedFg, fontWeight: 700, whiteSpace: "nowrap" }}>
+              {editingInvoice ? "دفعة إضافية:" : "المستلم:"}
+            </span>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={displayPay}
+              onChange={(e) => {
+                const src = e.target.value;
+                setDisplayPay(src);
+                if (src === "") {
+                  setPayInput("");
+                  return;
+                }
+                if (!/^[\d.,،٫]*$/.test(src)) return;
+                const result = normalizeNumberInput(src);
+                if (result.ambiguous) return;
+                const n = result.normalized;
+                if (!n) return;
+                if (!/^\d+\.?\d*$|^\d*\.\d+$/.test(n)) return;
+                if (!Number.isFinite(Number(n))) return;
+                setPayInput(n);
+              }}
+              onFocus={(e) => e.currentTarget.select()}
+              placeholder="0"
+              aria-label="المبلغ المستلم"
+              style={{
+                width: 85,
+                border: "none",
+                outline: "none",
+                background: "transparent",
+                fontSize: 16,
+                fontWeight: 900,
+                direction: "ltr",
+                textAlign: "center",
+                fontFamily: "inherit",
+                color: payInput ? (isOwing ? C.amber : C.primary) : C.fg,
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => setPayInput(String(cashTotal))}
+              disabled={!cartLen}
+              title="ملء المبلغ الإجمالي"
+              style={{
+                height: 26,
+                minHeight: 0,
+                padding: "0 8px",
+                border: `1px solid ${C.primary}`,
+                borderRadius: 6,
+                background: C.primarySoft,
+                color: C.primary,
+                fontFamily: "inherit",
+                fontSize: 11.5,
+                fontWeight: 800,
+                cursor: cartLen ? "pointer" : "not-allowed",
+                opacity: cartLen ? 1 : 0.5,
+                flexShrink: 0,
+                whiteSpace: "nowrap",
+              }}
+            >
+              = الكل
+            </button>
+          </div>
+        )}
 
         {/* شارة الباقي للعميل */}
         {cartLen > 0 && !!payInput && isChange && (
@@ -338,7 +381,7 @@ export function PrintBottomToolbar({
         )}
 
         {/* شارة المتبقي الآجل */}
-        {cartLen > 0 && !!payInput && isOwing && (
+        {cartLen > 0 && (splitMode ? splitPaidD.gt(0) : !!payInput) && isOwing && (
           <div
             style={{
               display: "flex",
@@ -356,7 +399,7 @@ export function PrintBottomToolbar({
               المتبقي (آجل):
             </span>
             <span style={{ fontSize: 15, fontWeight: 900, color: "var(--sem-warn, #d97706)", direction: "ltr" }}>
-              {fmt(credit)} د.ع
+              {splitMode ? fmtDecimalExact(creditD) : fmt(credit)} د.ع
             </span>
             <CopyButton value={credit} title="نسخ المتبقي" successMessage="تم نسخ المتبقي" />
             {!splitMode && onToggleSplitMode && !editingInvoice && Number(payInput) > 0 && credit > 0 && (

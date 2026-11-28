@@ -705,6 +705,7 @@ export const storefrontRouter = router({
           });
         }
         const locationHeader = response.headers.get("location");
+        await response.body?.cancel().catch(() => {});
         if (locationHeader && response.status >= 300 && response.status < 400) {
           const nextUrl = new URL(locationHeader, currentUrl).toString();
           const redirectCoords = parseGeoCoordinates(nextUrl);

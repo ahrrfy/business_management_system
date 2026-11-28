@@ -168,9 +168,15 @@ export function summarizeRows(rows) {
       counts.deterministicEvidence[
         EVIDENCE_COUNT_KEYS[classification.evidence]
       ] += 1;
+      if (classification.evidence === "entry_actor_source_conflict") {
+        counts.actorAttribution.conflictingEvidence += 1;
+      }
     } else {
       counts.actorAttribution.unresolved += 1;
-      if (classification.evidence === "conflicting_evidence") {
+      if (
+        classification.evidence === "conflicting_evidence" ||
+        classification.evidence === "entry_actor_source_conflict"
+      ) {
         counts.actorAttribution.conflictingEvidence += 1;
       } else {
         counts.actorAttribution.noExplicitEvidence += 1;
@@ -236,7 +242,19 @@ export function runSelfTest() {
   assert.equal(JSON.stringify(redacted).includes("PII_SENTINEL"), false);
   assert.equal(JSON.stringify(redacted).includes('"9"'), false);
 
-  return 6;
+  const conflictSummary = summarizeRows([
+    {
+      entryType: "SALE",
+      missingCreatedBy: 0,
+      missingNameSnapshot: 1,
+      entryCreatedBy: 5,
+      invoiceCreatedBy: 7,
+    },
+  ]);
+  assert.equal(conflictSummary.counts.deterministicEvidence.entryActorSourceConflict, 1);
+  assert.equal(conflictSummary.counts.actorAttribution.conflictingEvidence, 1);
+
+  return 8;
 }
 
 async function readRowsFromDatabase() {

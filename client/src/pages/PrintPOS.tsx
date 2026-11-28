@@ -536,7 +536,7 @@ export default function PrintPOS() {
       const rec=buildPrintPosReceipt(r,p,me.data?.name??undefined,shift?.id??null);
       setReceipt(rec);
       setLastInv({ num: r.invoiceNumber, total: p?.cashTotal ?? 0 });
-      patchTab(p?.tabId??tab.id,{cart:[],payInput:"",extraCharges:undefined,checkoutRequestId:undefined,selUid:null,paymentRef:"",externalPayment:null,splitMode:false,splitLegs:[],invoiceDiscountType:"percent",invoiceDiscountValue:""});
+      patchTab(p?.tabId??tab.id,{cart:[],payInput:"",extraCharges:undefined,checkoutRequestId:undefined,customerId:null,contactName:"",contactPhone:"",channel:"WALK_IN",selUid:null,paymentRef:"",externalPayment:null,splitMode:false,splitLegs:[],invoiceDiscountType:"percent",invoiceDiscountValue:""});
       setClientRequestId(crypto.randomUUID());
       const printed = await printAuthorizedReceipt(rec).catch((error) => { notify.err(error); return { ok: false as const, via: "browser" as const }; });
       setMessage({
@@ -668,7 +668,8 @@ export default function PrintPOS() {
         printDate: fmtDate(now),
         printTime: fmtTime(now),
         cashierName: me.data?.name ?? undefined,
-        customerName: selectedCustomer?.name ?? (tab.contactName || undefined),
+        customerName: selectedCustomer?.name ?? (tab.contactName.trim() || undefined),
+        customerPhone: tab.contactPhone.trim() || selectedCustomer?.whatsapp || selectedCustomer?.phone || undefined,
         shiftId: shift?.id ?? null,
         lines: cart.map((c) => ({ name: c.svc.productName, unit: c.svc.unitName, qty: c.qty, price: c.price, total: c.price * c.qty })),
         subtotal: rawTotal,
@@ -685,18 +686,7 @@ export default function PrintPOS() {
       };
       setReceipt(rec);
       setLastInv({ num: r.correctedInvoiceNumber, total: Number(r.total) });
-      patch({
-        editingInvoice: null,
-        cart: [],
-        payInput: "",
-        contactName: "",
-        contactPhone: "",
-        selUid: null,
-        paymentRef: "",
-        externalPayment: null,
-        invoiceDiscountType: "percent",
-        invoiceDiscountValue: "",
-      });
+      patch({ editingInvoice: null, cart: [], payInput: "", customerId: null, contactName: "", contactPhone: "", channel: "WALK_IN", selUid: null, paymentRef: "", externalPayment: null, splitMode: false, splitLegs: [], invoiceDiscountType: "percent", invoiceDiscountValue: "" });
       setClientRequestId(crypto.randomUUID());
       const printed = await printAuthorizedReceipt(rec).catch((error) => { notify.err(error); return { ok: false as const, via: "browser" as const }; });
       setMessage({
@@ -804,7 +794,8 @@ export default function PrintPOS() {
       branchId,
       shiftId: shift.id,
       customerId: tab.customerId,
-      customerName: selectedCustomer?.name,
+      customerName: selectedCustomer?.name ?? (tab.contactName.trim() || undefined),
+      customerPhone: tab.contactPhone.trim() || selectedCustomer?.whatsapp || selectedCustomer?.phone || undefined,
       cashierName: me.data?.name ?? undefined,
       receiptNumber,
       clientRequestId,
@@ -829,7 +820,7 @@ export default function PrintPOS() {
     }
     setReceipt(rec);
     setLastInv({ num: receiptNumber, total: cashTotal });
-    setCart([]); setPayInput(""); patch({ selUid: null, paymentRef: "", externalPayment: null, invoiceDiscountType: "percent", invoiceDiscountValue: "" });
+    setCart([]); setPayInput(""); patch({ customerId: null, contactName: "", contactPhone: "", channel: "WALK_IN", selUid: null, paymentRef: "", externalPayment: null, splitMode: false, splitLegs: [], invoiceDiscountType: "percent", invoiceDiscountValue: "" });
     setClientRequestId(crypto.randomUUID());
     setMessage({
       kind: "ok",
@@ -894,7 +885,7 @@ export default function PrintPOS() {
 
     if (isSplitPayment) {
       if (!splitLegsValid) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: splitNonCashOverpay ? "مجموع الدفعات غير النقدية يتجاوز إجمالي الفاتورة." : "أكمل مبالغ الدفعات وثبّت مراجع الدفعات غير النقدية أولاً." }); return; }
-      const splitSub = buildPrintSplitSubmitPayload({ cart, splitLegs, total, rawTotal, invoiceDiscount: invoiceDiscountAmount, isReservation: Boolean(isReservation), customerName: selectedCustomer?.name ?? (tab.contactName || undefined) });
+      const splitSub = buildPrintSplitSubmitPayload({ cart, splitLegs, total, rawTotal, invoiceDiscount: invoiceDiscountAmount, isReservation: Boolean(isReservation), customerName: selectedCustomer?.name ?? (tab.contactName.trim() || undefined), customerPhone: tab.contactPhone.trim() || selectedCustomer?.whatsapp || selectedCustomer?.phone || undefined });
       if (isReservation && tab.customerId == null && !tab.contactName.trim() && !tab.contactPhone.trim()) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "الدفع عند الاستلام يتطلّب تحديد عميل مسجل أو إدخال اسم/هاتف الزبون." }); return; }
       if (!isReservation && splitSub.isCredit && tab.customerId == null) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "البيع الآجل يتطلّب اختيار عميل مسجّل ذو ذمة وحساب." }); return; }
       pendingRef.current = {...splitSub.pendingSnapshot,tabId:tab.id};
@@ -936,7 +927,8 @@ export default function PrintPOS() {
     pendingRef.current = {
       tabId:tab.id,
       lines: cart.map((c) => ({ name: c.svc.productName, unit: c.svc.unitName, qty: c.qty, price: c.price, total: c.price * c.qty })),
-      customerName: selectedCustomer?.name ?? (tab.contactName || undefined),
+      customerName: selectedCustomer?.name ?? (tab.contactName.trim() || undefined),
+      customerPhone: tab.contactPhone.trim() || selectedCustomer?.whatsapp || selectedCustomer?.phone || undefined,
       method,
       cashTotal: finalTotal,
       rawTotal,
@@ -1267,6 +1259,7 @@ export default function PrintPOS() {
         splitMode={Boolean(tab.splitMode)}
         onToggleSplitMode={toggleSplitMode}
         splitTotalPaid={splitTotalPaidD.toNumber()}
+        splitTotalPaidExact={splitTotalPaidD.toString()}
         splitLegsValid={splitLegsValid}
       />
 
@@ -1289,8 +1282,8 @@ export default function PrintPOS() {
           onPrintLabel={() =>
             triggerPrintPosShippingLabel({
               receipt,
-              contactName: tab.contactName,
-              contactPhone: tab.contactPhone,
+              contactName: receipt.customerName || tab.contactName,
+              contactPhone: receipt.customerPhone || tab.contactPhone,
               printAuthorizedDocument: printAuthorizedDocument as any,
               onError: (text) => setMessage({ kind: "err", text }),
             })

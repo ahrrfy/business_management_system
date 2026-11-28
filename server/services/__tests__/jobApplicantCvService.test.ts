@@ -155,6 +155,29 @@ describe("job applicant CV validation", () => {
         base64: activePdf.toString("base64"),
       }),
     ).toThrow(/عناصر تفاعلية/);
+
+    const hexObfuscatedPdf = Buffer.from(
+      "%PDF-1.7\n1 0 obj << /#4A#53 (alert(1)) >>\nendobj",
+      "ascii",
+    );
+    expect(() =>
+      prepareJobApplicantCv({
+        fileName: "hex.pdf",
+        mimeType: PDF_MIME,
+        base64: hexObfuscatedPdf.toString("base64"),
+      }),
+    ).toThrow(/عناصر تفاعلية/);
+
+    const cleanScannedAndPortfolioPdf = Buffer.from(
+      "%PDF-1.7\n1 0 obj << /Type /Annot /Subtype /Link /A << /S /URI /URI (https://github.com/candidate/js) >> >>\nendobj\n2 0 obj << /Length 28 >>\nstream\n\x00/JS /AA /OpenAction binary\nendstream\nendobj\n%%EOF",
+      "latin1",
+    );
+    const preparedClean = prepareJobApplicantCv({
+      fileName: "scanned-cv.pdf",
+      mimeType: PDF_MIME,
+      base64: cleanScannedAndPortfolioPdf.toString("base64"),
+    });
+    expect(preparedClean.mimeType).toBe(PDF_MIME);
   });
 
   it("rejects DOCM content types and embedded VBA even with a .docx name", () => {

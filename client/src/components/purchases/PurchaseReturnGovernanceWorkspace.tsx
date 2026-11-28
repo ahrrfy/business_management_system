@@ -48,7 +48,7 @@ export type ReversalSource = {
   }>;
 };
 
-type EvidenceType =
+type ReturnEvidenceType =
   | "RETURN_NOTE"
   | "SUPPLIER_ACKNOWLEDGEMENT"
   | "DOCUMENT_IMAGE"
@@ -56,13 +56,32 @@ type EvidenceType =
   | "EMAIL"
   | "OTHER";
 
-const EVIDENCE_OPTIONS: Array<{ value: EvidenceType; label: string }> = [
-  { value: "RETURN_NOTE", label: "مذكرة إرجاع" },
-  { value: "SUPPLIER_ACKNOWLEDGEMENT", label: "إقرار المورد" },
+type ReversalEvidenceType =
+  | "SUPPLIER_ACKNOWLEDGEMENT"
+  | "SIGNED_APPROVAL"
+  | "DOCUMENT_IMAGE"
+  | "PDF"
+  | "EMAIL"
+  | "OTHER";
+
+type EvidenceType = ReturnEvidenceType | ReversalEvidenceType;
+
+const RETURN_EVIDENCE_OPTIONS: Array<{ value: ReturnEvidenceType; label: string }> = [
+  { value: "RETURN_NOTE", label: "مذكرة ارجاع" },
+  { value: "SUPPLIER_ACKNOWLEDGEMENT", label: "اقرار المورد" },
   { value: "DOCUMENT_IMAGE", label: "صورة مستند" },
   { value: "PDF", label: "ملف PDF" },
-  { value: "EMAIL", label: "بريد إلكتروني" },
-  { value: "OTHER", label: "دليل آخر" },
+  { value: "EMAIL", label: "بريد الكتروني" },
+  { value: "OTHER", label: "دليل اخر" },
+];
+
+const REVERSAL_EVIDENCE_OPTIONS: Array<{ value: ReversalEvidenceType; label: string }> = [
+  { value: "SUPPLIER_ACKNOWLEDGEMENT", label: "اقرار المورد" },
+  { value: "SIGNED_APPROVAL", label: "موافقة موقعة" },
+  { value: "DOCUMENT_IMAGE", label: "صورة مستند" },
+  { value: "PDF", label: "ملف PDF" },
+  { value: "EMAIL", label: "بريد الكتروني" },
+  { value: "OTHER", label: "دليل اخر" },
 ];
 
 function quantityLines(
@@ -127,7 +146,7 @@ export function PurchaseReturnGovernanceWorkspace({
     requestKey: string;
     settlement: "CREDIT" | "CASH";
     paymentMethod: "CASH" | "CARD" | "TRANSFER" | "WALLET";
-    evidenceType: EvidenceType;
+    evidenceType: ReturnEvidenceType;
     evidenceReference: string;
     reason: string;
     lines: Array<{ matchAllocationId: number; baseQuantity: number }>;
@@ -210,7 +229,7 @@ export function PurchaseReturnGovernanceWorkspace({
           ),
           settlement,
           paymentMethod,
-          evidenceType,
+          evidenceType: evidenceType as ReturnEvidenceType,
           evidenceReference: evidenceReference.trim(),
           reason: reason.trim(),
           lines: selectedLines.map((line) => ({
@@ -225,8 +244,6 @@ export function PurchaseReturnGovernanceWorkspace({
       return;
     }
     if (mode === "REVERSAL" && selectedReversal) {
-      const reversalEvidence =
-        evidenceType === "RETURN_NOTE" ? "OTHER" : evidenceType;
       try {
         await onRequestReversal({
           purchaseReturnId: selectedReversal.purchaseReturnId,
@@ -234,7 +251,7 @@ export function PurchaseReturnGovernanceWorkspace({
           requestKey: newGovernanceKey(
             `purchase-return-reversal-${selectedReversal.purchaseReturnId}`,
           ),
-          evidenceType: reversalEvidence,
+          evidenceType: evidenceType as ReversalEvidenceType,
           evidenceReference: evidenceReference.trim(),
           reason: reason.trim(),
           lines: selectedLines.map((line) => ({
@@ -485,7 +502,7 @@ export function PurchaseReturnGovernanceWorkspace({
                     setEvidenceType(value as EvidenceType)
                   }
                 >
-                  {EVIDENCE_OPTIONS.map((option) => (
+                  {(mode === "REVERSAL" ? REVERSAL_EVIDENCE_OPTIONS : RETURN_EVIDENCE_OPTIONS).map((option) => (
                     <option key={option.value} value={option.value}>
                       {option.label}
                     </option>

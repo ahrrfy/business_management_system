@@ -93,6 +93,48 @@ function cellPrimitive(v: unknown): string | number | null | undefined {
   return undefined;
 }
 
+function extractNodePlainText(node: React.ReactNode): string {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(extractNodePlainText).join(" ");
+  if (React.isValidElement(node)) {
+    const props = node.props as { children?: React.ReactNode; "aria-hidden"?: boolean };
+    if (props?.["aria-hidden"] === true) return "";
+    return extractNodePlainText(props?.children);
+  }
+  return "";
+}
+
+function resolveRowCellCopyValue<T>(
+  row: import("@tanstack/react-table").Row<T>,
+  col: import("@tanstack/react-table").Column<T, unknown>,
+  renderedNode?: React.ReactNode,
+): string | number | null | undefined {
+  const direct = cellPrimitive(row.getValue(col.id));
+  if (direct !== undefined) return direct;
+  const meta = col.columnDef.meta;
+  if (meta?.kind === "actions") return undefined;
+  if (typeof meta?.exportValue === "function") {
+    const exp = cellPrimitive(meta.exportValue(row.original));
+    if (exp !== undefined) return exp;
+  }
+  if (renderedNode !== undefined) {
+    const txt = extractNodePlainText(renderedNode).replace(/\s+/g, " ").trim();
+    return txt || undefined;
+  }
+  const targetCell = row.getAllCells().find((c) => c.column.id === col.id);
+  if (targetCell && typeof col.columnDef.cell === "function") {
+    try {
+      const node = col.columnDef.cell(targetCell.getContext());
+      const txt = extractNodePlainText(node).replace(/\s+/g, " ").trim();
+      return txt || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 // عَقد التَحديد المُتَعَدِّد الاختِياري — يَتَوافَق مَع useRowSelection في SelectionBar.
 export type DataTableSelection<K> = {
   selected: Set<K>;
@@ -554,7 +596,7 @@ export function DataTable<T, K = string>({
   const columnValuesByColId = useMemo<Record<string, (string | number | null | undefined)[]>>(() => {
     const out: Record<string, (string | number | null | undefined)[]> = {};
     for (const col of leafCols) {
-      out[col.id] = visibleRows.map((r) => cellPrimitive(r.getValue(col.id)));
+      out[col.id] = visibleRows.map((r) => resolveRowCellCopyValue(r, col));
     }
     return out;
   }, [leafCols, visibleRows]);
@@ -881,8 +923,9 @@ export function DataTable<T, K = string>({
                         )}
                         {row.getVisibleCells().map((cell) => {
                           const colId = cell.column.id;
-                          const cellVal = cellPrimitive(cell.getValue());
-                          const rowValues = leafCols.map((c) => cellPrimitive(row.getValue(c.id)));
+                          const renderedCell = flexRender(cell.column.columnDef.cell, cell.getContext());
+                          const cellVal = resolveRowCellCopyValue(row, cell.column, renderedCell);
+                          const rowValues = leafCols.map((c) => resolveRowCellCopyValue(row, c, c.id === colId ? renderedCell : undefined));
                           return (
                             <td
                               key={cell.id}
@@ -901,11 +944,11 @@ export function DataTable<T, K = string>({
                               >
                                 {resolveColumnPresentation(cell.column).kind === "money" ? (
                                   <LiveValue value={cellVal} identity={getRowId?.(row.original) ?? (row.original as { id?: unknown })?.id ?? row.original}>
-                                    <bdi dir="ltr">{flexRender(cell.column.columnDef.cell, cell.getContext())}</bdi>
+                                    <bdi dir="ltr">{renderedCell}</bdi>
                                   </LiveValue>
                                 ) : columnUsesLtrIsolate(cell.column) ? (
-                                  <bdi dir="ltr">{flexRender(cell.column.columnDef.cell, cell.getContext())}</bdi>
-                                ) : flexRender(cell.column.columnDef.cell, cell.getContext())}
+                                  <bdi dir="ltr">{renderedCell}</bdi>
+                                ) : renderedCell}
                               </CopyContextMenu>
                             </td>
                           );
@@ -1031,8 +1074,9 @@ export function DataTable<T, K = string>({
                     )}
                     {row.getVisibleCells().map((cell) => {
                       const colId = cell.column.id;
-                      const cellVal = cellPrimitive(cell.getValue());
-                      const rowValues = leafCols.map((c) => cellPrimitive(row.getValue(c.id)));
+                      const renderedCell = flexRender(cell.column.columnDef.cell, cell.getContext());
+                      const cellVal = resolveRowCellCopyValue(row, cell.column, renderedCell);
+                      const rowValues = leafCols.map((c) => resolveRowCellCopyValue(row, c, c.id === colId ? renderedCell : undefined));
                       return (
                         <td
                           key={cell.id}
@@ -1051,11 +1095,11 @@ export function DataTable<T, K = string>({
                           >
                             {resolveColumnPresentation(cell.column).kind === "money" ? (
                               <LiveValue value={cellVal} identity={getRowId?.(row.original) ?? (row.original as { id?: unknown })?.id ?? row.original}>
-                                <bdi dir="ltr">{flexRender(cell.column.columnDef.cell, cell.getContext())}</bdi>
+                                <bdi dir="ltr">{renderedCell}</bdi>
                               </LiveValue>
                             ) : columnUsesLtrIsolate(cell.column) ? (
-                              <bdi dir="ltr">{flexRender(cell.column.columnDef.cell, cell.getContext())}</bdi>
-                            ) : flexRender(cell.column.columnDef.cell, cell.getContext())}
+                              <bdi dir="ltr">{renderedCell}</bdi>
+                            ) : renderedCell}
                           </CopyContextMenu>
                         </td>
                       );

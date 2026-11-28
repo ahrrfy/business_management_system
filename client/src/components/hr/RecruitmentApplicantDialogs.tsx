@@ -336,7 +336,9 @@ export function PaperDialog({
       preferredBranch: preferredBranch.trim() || undefined, employmentType: (employmentType || undefined) as never,
       shiftPreference: (shiftPreference || undefined) as never, expectedSalary: expectedSalary.trim() || undefined,
       availableFrom: availableFrom.trim() || undefined, portfolioUrl: portfolioUrl.trim() || undefined,
-      interviewDate: interviewDate.trim() || undefined, hrNotes: notes.trim() || undefined,
+      interviewDate: interviewDate.trim() || undefined,
+      notes: notes.trim() || undefined,
+      hrNotes: notes.trim() || undefined,
       source, stage: stage as never, rating, cv,
     });
   }

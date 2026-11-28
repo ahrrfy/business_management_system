@@ -114,8 +114,9 @@ export default function ReportsTools() {
       }
       case "arAging": {
         const ar = await utils.reports.arAging.fetch(branchArg ? { branchId: branchArg } : undefined);
+        const arMeta = [{ label: "النطاق الزمني", value: "ارصدة حية حالية" }, { label: "الفرع", value: branchLabel }];
         return {
-          sheetName: SHEET_LABEL.arAging, title: SHEET_LABEL.arAging, meta, rows: ar as any[],
+          sheetName: SHEET_LABEL.arAging, title: SHEET_LABEL.arAging, meta: arMeta, rows: ar as any[],
           columns: [
             { key: "customerName", header: "العميل" },
             moneyCol("d0_30", "0-30"), moneyCol("d31_60", "31-60"), moneyCol("d61_90", "61-90"), moneyCol("d91p", "+90"),
@@ -125,8 +126,9 @@ export default function ReportsTools() {
       }
       case "apAging": {
         const ap = await utils.reports.apAging.fetch(branchArg ? { branchId: branchArg } : undefined);
+        const apMeta = [{ label: "النطاق الزمني", value: "ارصدة حية حالية" }, { label: "الفرع", value: branchLabel }];
         return {
-          sheetName: SHEET_LABEL.apAging, title: SHEET_LABEL.apAging, meta, rows: ap as any[],
+          sheetName: SHEET_LABEL.apAging, title: SHEET_LABEL.apAging, meta: apMeta, rows: ap as any[],
           columns: [
             { key: "supplierName", header: "المورّد" },
             moneyCol("d0_30", "0-30"), moneyCol("d31_60", "31-60"), moneyCol("d61_90", "61-90"), moneyCol("d91p", "+90"),
@@ -301,21 +303,38 @@ function QualityCheck({ enabled }: { enabled: boolean }) {
   const q = trpc.reports.reconcile.useQuery(undefined, { enabled, staleTime: 30_000 });
   if (!enabled) return null;
 
+  const doubleEntryIssues = q.data
+    ? q.data.doubleEntry.gapCount +
+      q.data.doubleEntry.missingCount +
+      q.data.doubleEntry.scopeMismatchCount +
+      q.data.doubleEntry.unreconstructableCount +
+      q.data.doubleEntry.sourceMismatchCount +
+      q.data.doubleEntry.imbalancedJournalCount
+    : 0;
   const checks = q.data
     ? [
         { label: "أرصدة العملاء", count: q.data.customers.length },
         { label: "أرصدة الموردين", count: q.data.suppliers.length },
+        { label: "عهدة التوصيل", count: q.data.delivery.length },
         { label: "المخزون", count: q.data.inventory.length },
         { label: "الدفتر والربح", count: q.data.ledger.length },
+        { label: "طلبات المتجر", count: q.data.onlineOrders?.length ?? 0 },
+        { label: "ايتام قيود الدفتر", count: q.data.journalOrphans?.length ?? 0 },
+        { label: "استلام غير مفوتر (GRNI)", count: q.data.unbilledGoodsReceipts?.length ?? 0 },
+        { label: "سلف وذمم الموظفين", count: q.data.employeeAdvances?.length ?? 0 },
+        { label: "الدفتر المزدوج", count: doubleEntryIssues },
       ]
     : [];
 
   return (
     <Card>
       <CardContent className="space-y-3 p-5">
-        <h2 className="flex items-center gap-2 text-sm font-semibold">
-          <ShieldCheck className="size-4 text-primary" aria-hidden /> فحص جودة البيانات (تدقيق التوافق)
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-semibold">
+            <ShieldCheck className="size-4 text-primary" aria-hidden /> فحص جودة البيانات (تدقيق التوافق)
+          </h2>
+          <span className="text-[11px] text-muted-foreground">نطاق الفحص: على مستوى الشركة كاملة (ارصدة حية)</span>
+        </div>
         {q.isLoading ? (
           <p className="text-sm text-muted-foreground">جارٍ الفحص…</p>
         ) : (

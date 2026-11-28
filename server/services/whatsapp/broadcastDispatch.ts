@@ -37,6 +37,7 @@ import {
   customers,
   waBroadcastRecipients,
   waBroadcasts,
+  waOutbox,
   waTemplates,
   type WaBroadcast,
 } from "../../../drizzle/schema";
@@ -300,9 +301,25 @@ async function maybeCompleteBroadcast(broadcastId: number): Promise<void> {
     const pending = await tx
       .select({ id: waBroadcastRecipients.id })
       .from(waBroadcastRecipients)
-      .where(and(eq(waBroadcastRecipients.broadcastId, broadcastId), eq(waBroadcastRecipients.recipientStatus, "PENDING")))
+      .where(
+        and(
+          eq(waBroadcastRecipients.broadcastId, broadcastId),
+          inArray(waBroadcastRecipients.recipientStatus, ["PENDING", "QUEUED"]),
+        ),
+      )
       .limit(1);
     if (pending.length > 0) return;
+    const unsettledOutbox = await tx
+      .select({ id: waOutbox.id })
+      .from(waOutbox)
+      .where(
+        and(
+          eq(waOutbox.campaignId, broadcastId),
+          inArray(waOutbox.status, ["QUEUED", "SENDING", "UNKNOWN"]),
+        ),
+      )
+      .limit(1);
+    if (unsettledOutbox.length > 0) return;
     // إعادة فحص RUNNING تحت القفل — سباق نادر: أُوقفت/أُلغيت الحملة يدوياً بين خطوات هذه الدورة.
     const row = (await tx.select({ status: waBroadcasts.broadcastStatus }).from(waBroadcasts).where(eq(waBroadcasts.id, broadcastId)).for("update").limit(1))[0];
     if (!row || row.status !== "RUNNING") return;

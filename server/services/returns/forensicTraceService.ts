@@ -26,8 +26,26 @@ import {
   workOrders,
 } from "../../../drizzle/schema";
 import { getDb } from "../../db";
+import { DEAD_INVOICE_STATUSES } from "../../../shared/invoiceStatus";
+import { phoneMatchSuffix } from "../../lib/similarMatch";
 import { normalizedMatchAny } from "../catalog/barcodeAliases";
 import type { Actor } from "../tx";
+
+function parseBaghdadDayStart(raw: string): Date {
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return new Date(`${trimmed}T00:00:00.000+03:00`);
+  }
+  return new Date(trimmed);
+}
+
+function parseBaghdadDayEnd(raw: string): Date {
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return new Date(`${trimmed}T23:59:59.999+03:00`);
+  }
+  return new Date(trimmed);
+}
 
 export type ForensicSearchMode = "ITEM_BARCODE" | "CARD_LAST4" | "CUSTOMER_PHONE" | "DATE_SHIFT";
 export type ForensicInvoiceScope = "sales" | "reception" | "print";
@@ -178,7 +196,7 @@ export async function forensicTraceInvoices(
 
     const [lowestPriceRow] = await db
       .select({
-        minPrice: sql<string>`MIN(${invoiceItems.unitPrice})`,
+        minPrice: sql<string | null>`MIN(ROUND(${invoiceItems.total} / COALESCE(NULLIF(${invoiceItems.baseQuantity}, 0), NULLIF(${invoiceItems.quantity}, 0)), 2))`,
       })
       .from(invoiceItems)
       .innerJoin(invoices, eq(invoiceItems.invoiceId, invoices.id))
@@ -186,6 +204,9 @@ export async function forensicTraceInvoices(
       .where(
         and(
           inArray(invoiceItems.variantId, variantIds),
+          eq(invoiceItems.isGift, false),
+          notInArray(invoices.status, [...DEAD_INVOICE_STATUSES]),
+          sql`COALESCE(NULLIF(${invoiceItems.baseQuantity}, 0), NULLIF(${invoiceItems.quantity}, 0)) > 0`,
           gte(invoices.createdAt, sixtyDaysAgo),
           scopedBranchId != null ? eq(invoices.branchId, scopedBranchId) : sql`1=1`,
           channelCond
@@ -202,8 +223,8 @@ export async function forensicTraceInvoices(
         total: invoices.total,
         paidAmount: invoices.paidAmount,
         status: invoices.status,
-        customerName: customers.name,
-        customerPhone: customers.phone,
+        customerName: sql<string | null>`COALESCE(${customers.name}, NULLIF(${invoices.contactName}, ''), NULLIF(${deliveryConsignments.recipientName}, ''))`,
+        customerPhone: sql<string | null>`COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${invoices.contactPhone}, ''), NULLIF(${deliveryConsignments.recipientPhone}, ''))`,
         cashierName: users.name,
         variantId: invoiceItems.variantId,
         soldQuantity: invoiceItems.quantity,
@@ -215,6 +236,13 @@ export async function forensicTraceInvoices(
       .innerJoin(invoices, eq(invoiceItems.invoiceId, invoices.id))
       .leftJoin(shifts, eq(invoices.shiftId, shifts.id))
       .leftJoin(customers, eq(invoices.customerId, customers.id))
+      .leftJoin(
+        deliveryConsignments,
+        and(
+          eq(deliveryConsignments.invoiceId, invoices.id),
+          ne(deliveryConsignments.status, "CANCELLED"),
+        ),
+      )
       .leftJoin(users, eq(invoices.createdBy, users.id))
       .where(
         and(
@@ -327,13 +355,20 @@ export async function forensicTraceInvoices(
         total: invoices.total,
         paidAmount: invoices.paidAmount,
         status: invoices.status,
-        customerName: customers.name,
-        customerPhone: customers.phone,
+        customerName: sql<string | null>`COALESCE(${customers.name}, NULLIF(${invoices.contactName}, ''), NULLIF(${deliveryConsignments.recipientName}, ''))`,
+        customerPhone: sql<string | null>`COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${invoices.contactPhone}, ''), NULLIF(${deliveryConsignments.recipientPhone}, ''))`,
         cashierName: users.name,
       })
       .from(invoices)
       .leftJoin(shifts, eq(invoices.shiftId, shifts.id))
       .leftJoin(customers, eq(invoices.customerId, customers.id))
+      .leftJoin(
+        deliveryConsignments,
+        and(
+          eq(deliveryConsignments.invoiceId, invoices.id),
+          ne(deliveryConsignments.status, "CANCELLED"),
+        ),
+      )
       .leftJoin(users, eq(invoices.createdBy, users.id))
       .where(
         and(
@@ -366,6 +401,17 @@ export async function forensicTraceInvoices(
   // ٣) عدسة العميل ورقم الهاتف (CUSTOMER_PHONE)
   // ═════════════════════════════════════════════════════════════════════
   if (input.mode === "CUSTOMER_PHONE") {
+    const suffix = phoneMatchSuffix(q);
+    const suffixConds = suffix
+      ? [
+          sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+          sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone2}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+          sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone3}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+          sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.whatsapp}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+          sql`RIGHT(REGEXP_REPLACE(COALESCE(${invoices.contactPhone}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+          sql`RIGHT(REGEXP_REPLACE(COALESCE(${deliveryConsignments.recipientPhone}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+        ]
+      : [];
     const invoiceRows = await db
       .select({
         invoiceId: invoices.id,
@@ -375,17 +421,35 @@ export async function forensicTraceInvoices(
         total: invoices.total,
         paidAmount: invoices.paidAmount,
         status: invoices.status,
-        customerName: customers.name,
-        customerPhone: customers.phone,
+        customerName: sql<string | null>`COALESCE(${customers.name}, NULLIF(${invoices.contactName}, ''), NULLIF(${deliveryConsignments.recipientName}, ''))`,
+        customerPhone: sql<string | null>`COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${invoices.contactPhone}, ''), NULLIF(${deliveryConsignments.recipientPhone}, ''))`,
         cashierName: users.name,
       })
       .from(invoices)
       .leftJoin(shifts, eq(invoices.shiftId, shifts.id))
-      .innerJoin(customers, eq(invoices.customerId, customers.id))
+      .leftJoin(customers, eq(invoices.customerId, customers.id))
+      .leftJoin(
+        deliveryConsignments,
+        and(
+          eq(deliveryConsignments.invoiceId, invoices.id),
+          ne(deliveryConsignments.status, "CANCELLED"),
+        ),
+      )
       .leftJoin(users, eq(invoices.createdBy, users.id))
       .where(
         and(
-          or(like(customers.phone, `%${q}%`), like(customers.name, `%${q}%`)),
+          or(
+            like(customers.phone, `%${q}%`),
+            like(customers.phone2, `%${q}%`),
+            like(customers.phone3, `%${q}%`),
+            like(customers.whatsapp, `%${q}%`),
+            like(customers.name, `%${q}%`),
+            like(invoices.contactPhone, `%${q}%`),
+            like(invoices.contactName, `%${q}%`),
+            like(deliveryConsignments.recipientPhone, `%${q}%`),
+            like(deliveryConsignments.recipientName, `%${q}%`),
+            ...suffixConds
+          ),
           gte(invoices.createdAt, cutoffDate),
           scopedBranchId != null ? eq(invoices.branchId, scopedBranchId) : sql`1=1`,
           channelCond
@@ -417,8 +481,10 @@ export async function forensicTraceInvoices(
   // ═════════════════════════════════════════════════════════════════════
   if (input.mode === "DATE_SHIFT") {
     const shiftId = input.shiftId ? Number(input.shiftId) : null;
-    const dateFrom = input.dateFrom ? new Date(input.dateFrom) : cutoffDate;
-    const dateTo = input.dateTo ? new Date(input.dateTo) : new Date();
+    const parsedFrom = input.dateFrom ? parseBaghdadDayStart(input.dateFrom) : cutoffDate;
+    const parsedTo = input.dateTo ? parseBaghdadDayEnd(input.dateTo) : new Date();
+    const dateFrom = Number.isNaN(parsedFrom.getTime()) ? cutoffDate : parsedFrom;
+    const dateTo = Number.isNaN(parsedTo.getTime()) ? new Date() : parsedTo;
 
     const invoiceRows = await db
       .select({
@@ -429,13 +495,20 @@ export async function forensicTraceInvoices(
         total: invoices.total,
         paidAmount: invoices.paidAmount,
         status: invoices.status,
-        customerName: customers.name,
-        customerPhone: customers.phone,
+        customerName: sql<string | null>`COALESCE(${customers.name}, NULLIF(${invoices.contactName}, ''), NULLIF(${deliveryConsignments.recipientName}, ''))`,
+        customerPhone: sql<string | null>`COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${invoices.contactPhone}, ''), NULLIF(${deliveryConsignments.recipientPhone}, ''))`,
         cashierName: users.name,
       })
       .from(invoices)
       .leftJoin(shifts, eq(invoices.shiftId, shifts.id))
       .leftJoin(customers, eq(invoices.customerId, customers.id))
+      .leftJoin(
+        deliveryConsignments,
+        and(
+          eq(deliveryConsignments.invoiceId, invoices.id),
+          ne(deliveryConsignments.status, "CANCELLED"),
+        ),
+      )
       .leftJoin(users, eq(invoices.createdBy, users.id))
       .where(
         and(
@@ -491,11 +564,8 @@ export async function universalBarcodeScan(
   const scopedBranchId = actor.role === "admin" || !actor.branchId ? null : actor.branchId;
   const channelCond = buildInvoiceChannelCondition(actor.invoiceScope);
 
-  // ١) هل هي فاتورة بيع؟ (INV-XXXX أو رقم مباشر)
-  if (
-    actor.invoiceScope !== null &&
-    (trimmed.startsWith("INV-") || (/^\d+$/.test(trimmed) && trimmed.length <= 8))
-  ) {
+  // ١) هل هي فاتورة بيع ببادئة صريحة؟ (INV-XXXX)
+  if (actor.invoiceScope !== null && /^INV-/i.test(trimmed)) {
     const inv = (
       await db
         .select({
@@ -508,10 +578,7 @@ export async function universalBarcodeScan(
         .leftJoin(shifts, eq(invoices.shiftId, shifts.id))
         .where(
           and(
-            or(
-              eq(invoices.invoiceNumber, trimmed),
-              /^\d+$/.test(trimmed) ? eq(invoices.id, Number(trimmed)) : sql`1=0`
-            ),
+            eq(invoices.invoiceNumber, trimmed),
             scopedBranchId != null ? eq(invoices.branchId, scopedBranchId) : sql`1=1`,
             channelCond
           )
@@ -673,6 +740,43 @@ export async function universalBarcodeScan(
         barcode: unitMatch.barcode,
       },
     };
+  }
+
+  // ٦) مطابقة رقم الفاتورة الخام بعد استبعاد باركودات الأصناف لمنع التصادم مع الرموز القصيرة
+  if (actor.invoiceScope !== null && /^\d+$/.test(trimmed) && trimmed.length <= 8) {
+    const inv = (
+      await db
+        .select({
+          id: invoices.id,
+          invoiceNumber: invoices.invoiceNumber,
+          total: invoices.total,
+          status: invoices.status,
+        })
+        .from(invoices)
+        .leftJoin(shifts, eq(invoices.shiftId, shifts.id))
+        .where(
+          and(
+            or(
+              eq(invoices.invoiceNumber, trimmed),
+              eq(invoices.id, Number(trimmed))
+            ),
+            scopedBranchId != null ? eq(invoices.branchId, scopedBranchId) : sql`1=1`,
+            channelCond
+          )
+        )
+        .limit(1)
+    )[0];
+
+    if (inv) {
+      return {
+        recognized: true,
+        kind: "INVOICE",
+        id: Number(inv.id),
+        number: inv.invoiceNumber,
+        title: `فاتورة بيع #${inv.invoiceNumber}`,
+        extra: { total: String(inv.total), status: inv.status },
+      };
+    }
   }
 
   return { recognized: false, kind: "UNKNOWN", number: trimmed };

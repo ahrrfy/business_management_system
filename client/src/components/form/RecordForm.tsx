@@ -120,7 +120,16 @@ export function RecordForm({
   const shown = outcomeProp !== undefined ? outcomeProp : outcome;
 
   return (
-    <div data-slot="record-form" data-mode={mode} className={cn("space-y-4", className)}>
+    <div
+      data-slot="record-form"
+      data-mode={mode}
+      className={cn("space-y-4", className)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && event.target instanceof HTMLTextAreaElement) {
+          event.stopPropagation();
+        }
+      }}
+    >
       {editable ? (
         children
       ) : (

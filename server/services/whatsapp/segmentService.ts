@@ -21,7 +21,8 @@
  * يفرض `requireOptIn=true` دائماً بصرف النظر عن معايير المُنشئ، أو بجعله الافتراضي في واجهة T5.3.
  * راجع التقرير الختامي لهذه الشريحة لتفصيل القرار المطلوب من المالك/القائد.
  */
-import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, notInArray, sql, type SQL } from "drizzle-orm";
+import { VOIDED_INVOICE_STATUSES } from "@shared/invoiceStatus";
 import { customers, invoices } from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
 import { requireDb } from "../tx";
@@ -112,7 +113,7 @@ function baseWhereConditions(criteria: SegmentCriteria): SQL[] {
 function invoiceJoinCondition(criteria: SegmentCriteria) {
   const parts = [
     eq(invoices.customerId, customers.id),
-    sql`${invoices.status} NOT IN ('CANCELLED','RETURNED')`,
+    notInArray(invoices.status, [...VOIDED_INVOICE_STATUSES, "RETURNED"]),
   ];
   if (criteria.branchId != null) parts.push(eq(invoices.branchId, criteria.branchId));
   return and(...parts);

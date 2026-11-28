@@ -16,6 +16,7 @@ import {
   stocktakeItems,
   stocktakeSessions,
   users,
+  variantBranchThresholds,
 } from "../../../drizzle/schema";
 import { requireDb } from "../tx";
 import {
@@ -825,8 +826,8 @@ export async function listPickerVariants(input: PickerVariantsInput): Promise<Pi
       variantName: productVariants.variantName,
       color: productVariants.color,
       size: productVariants.size,
-      minStock: productVariants.minStock,
-      reorderPoint: productVariants.reorderPoint,
+      minStock: sql<number | null>`COALESCE(${variantBranchThresholds.minStock}, ${productVariants.minStock})`,
+      reorderPoint: sql<number | null>`COALESCE(${variantBranchThresholds.reorderPoint}, ${productVariants.reorderPoint})`,
       productName: products.name,
       lastCountedAt: branchStock.lastCountedAt,
     })
@@ -836,6 +837,13 @@ export async function listPickerVariants(input: PickerVariantsInput): Promise<Pi
     .leftJoin(
       branchStock,
       and(eq(branchStock.variantId, productVariants.id), eq(branchStock.branchId, branchId)),
+    )
+    .leftJoin(
+      variantBranchThresholds,
+      and(
+        eq(variantBranchThresholds.variantId, productVariants.id),
+        eq(variantBranchThresholds.branchId, branchId),
+      ),
     )
     .where(and(...conds))
     .orderBy(asc(products.name), asc(productVariants.sku), asc(productVariants.id))

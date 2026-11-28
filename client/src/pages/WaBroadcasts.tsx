@@ -206,7 +206,7 @@ const EMPTY_SEGMENT_FORM: SegmentFormState = {
   recencyDays: "",
   minInvoices: "",
   minSpend: "",
-  strictPreview: false,
+  strictPreview: true,
 };
 
 function buildSegmentCriteria(f: SegmentFormState, isAdmin: boolean): SegmentCriteriaInput {
@@ -222,7 +222,7 @@ function buildSegmentCriteria(f: SegmentFormState, isAdmin: boolean): SegmentCri
     balanceMin: f.balanceMin.trim() || undefined,
     balanceMax: f.balanceMax.trim() || undefined,
     rfm: Object.keys(rfm).length ? rfm : undefined,
-    requireOptIn: f.strictPreview || undefined,
+    requireOptIn: true,
   };
 }
 
@@ -353,24 +353,30 @@ function SegmentBuilder({
 function LivePreviewCard({ criteria }: { criteria: SegmentCriteriaInput }) {
   const debounced = useDebouncedValue(criteria, 350);
   const previewQ = trpc.broadcasts.preview.useQuery({ segment: debounced });
+  const excludedUnverified = previewQ.data?.excludedUnverifiedCount ?? 0;
   return (
     <Card className="bg-muted/30">
       <CardContent className="p-3 flex flex-wrap items-center gap-5">
         <div className="flex items-center gap-1.5">
           <Users aria-hidden className="size-4 text-muted-foreground" />
           <span className="text-lg font-bold tabular-nums">{previewQ.isFetching ? "…" : fmtCount(previewQ.data?.audienceCount)}</span>
-          <span className="text-xs text-muted-foreground">مستلم مطابق للشريحة</span>
+          <span className="text-xs text-muted-foreground">مستلم مؤهل للإرسال (OPTED_IN)</span>
         </div>
         <div className="flex items-center gap-1.5">
           <Coins aria-hidden className="size-4 text-muted-foreground" />
           <span className="text-lg font-bold tabular-nums">{previewQ.isFetching ? "…" : formatIqd(previewQ.data?.costEstimate ?? "0")}</span>
           <span className="text-xs text-muted-foreground">كلفة تقديرية</span>
         </div>
-        {previewQ.isError && <span className="text-xs text-destructive">تعذّر حساب المعاينة.</span>}
+        {!previewQ.isFetching && excludedUnverified > 0 && (
+          <span className="text-xs text-[var(--sem-warn)] tabular-nums">
+            استبعد {fmtCount(excludedUnverified)} عميل غير موثق الموافقة (UNKNOWN)
+          </span>
+        )}
+        {previewQ.isError && <span className="text-xs text-destructive">تعذر حساب المعاينة.</span>}
       </CardContent>
       <div className="px-3 pb-3 flex items-start gap-1.5 text-[11px] text-muted-foreground">
         <Info aria-hidden className="size-3.5 shrink-0 mt-0.5" />
-        <span>سيُرسَل فعلياً للموافقين على التسويق فقط (OPTED_IN) دائماً — هذه المعاينة قد تشمل غير المؤكَّدين ما لم تُفعِّل «معيار الإرسال الفعلي» أعلاه.</span>
+        <span>يحسب الجمهور والكلفة التقديرية حصرا للعملاء الموثقين بالموافقة التسويقية (OPTED_IN) مطابقا للارسال الفعلي.</span>
       </div>
     </Card>
   );

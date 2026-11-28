@@ -30,7 +30,10 @@ export function exportReconcileReport({
   ) => ({
     sheetName: title,
     title: `تدقيق التوافق المالي — ${title}`,
-    meta: [{ label: "تاريخ الفحص", value: fmtDateTime(data.runAt) }],
+    meta: [
+      { label: "تاريخ الفحص", value: fmtDateTime(data.runAt) },
+      { label: "النطاق", value: "على مستوى الشركة حاليا (كل الفروع والفترات الحية)" },
+    ],
     columns: [
       { key: "id", header: "المعرّف" },
       ...(names
@@ -75,6 +78,7 @@ export function exportReconcileReport({
     sheet("طلبات المتجر × الإرساليات", data.onlineOrders ?? []),
     // Tier-3 #5 (٢٧/٨): محور أيتام journalLines — role/accountId + note شارحٌ للخيار المُقترَح.
     sheet("أيتام قيود الدفتر", data.journalOrphans ?? []),
+    sheet("استلام غير مفوتر GRNI", data.unbilledGoodsReceipts ?? []),
     sheet("سلف وذمم الموظفين", data.employeeAdvances ?? []),
     {
       sheetName: "الدفتر المزدوج",

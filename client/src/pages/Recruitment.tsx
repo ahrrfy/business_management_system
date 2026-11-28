@@ -66,7 +66,7 @@ function adjacentStage(stage: ApplicantStage, direction: "previous" | "next"): A
  * الشركة: صفحة التقديم خدمة عامة للناس (سياسة الدومينَين). كان يُبنى من `window.location.origin`
  * فيُنسَخ رابطُ نظامٍ داخليّ ويُنشر في إعلانات التوظيف.
  */
-const PUBLIC_PATH = "/apply";
+// رابط معرض الوظائف العام يُجلب عبر careersUrl()
 
 export default function Recruitment() {
   const [, setLocation] = useLocation();
@@ -194,7 +194,11 @@ export default function Recruitment() {
         </TabsList>
 
         <TabsContent value="vacancies" className="mt-4">
-          <VacanciesTab publicUrl={publicUrl} />
+          <VacanciesTab
+            publicUrl={publicUrl}
+            branches={recOptsQ.data?.branches ?? []}
+            canChooseCompanyWide={canChooseCompanyWide}
+          />
         </TabsContent>
 
         <TabsContent value="applicants" className="mt-3 space-y-3">
@@ -417,7 +421,10 @@ export default function Recruitment() {
           <PaperDialog
             open={paperOpen}
             onClose={() => setPaperOpen(false)}
-            onSaved={() => void utils.recruitment.list.invalidate()}
+            onSaved={() => {
+              void utils.recruitment.list.invalidate();
+              void utils.recruitment.vacancyCounts.invalidate();
+            }}
             vacancies={vacancyOptsQ.data ?? []}
             branches={recOptsQ.data?.branches ?? []}
             canChooseCompanyWide={canChooseCompanyWide}
@@ -450,6 +457,7 @@ type Vacancy = {
   department: string | null;
   employmentType: string;
   location: string | null;
+  branchId: number | null;
   summary: string | null;
   description: string | null;
   requirements: string | null;
@@ -460,7 +468,15 @@ type Vacancy = {
   sortOrder: number;
 };
 
-function VacanciesTab({ publicUrl }: { publicUrl: string }) {
+function VacanciesTab({
+  publicUrl,
+  branches,
+  canChooseCompanyWide,
+}: {
+  publicUrl: string;
+  branches: { id: number; name: string }[];
+  canChooseCompanyWide: boolean;
+}) {
   const utils = trpc.useUtils();
   const { can } = useCatalogPeopleOperationAccess();
   const canCreateVacancy = can("recruitment.vacancyCreate");
@@ -515,7 +531,7 @@ function VacanciesTab({ publicUrl }: { publicUrl: string }) {
               <Copy className="size-3.5" /> نسخ
             </Button>
             <Button size="sm" variant="outline" className="h-8 text-xs" asChild>
-              <a href={PUBLIC_PATH} target="_blank" rel="noopener noreferrer">
+              <a href={publicUrl} target="_blank" rel="noopener noreferrer">
                 <ExternalLink className="size-3.5" /> فتح المعرض
               </a>
             </Button>
@@ -633,6 +649,8 @@ function VacanciesTab({ publicUrl }: { publicUrl: string }) {
       {editing && (
         <VacancyDialog
           vacancy={editing === "new" ? null : editing}
+          branches={branches}
+          canChooseCompanyWide={canChooseCompanyWide}
           onClose={() => setEditing(null)}
           onSaved={() => {
             void utils.recruitment.vacancyList.invalidate();
@@ -645,12 +663,32 @@ function VacanciesTab({ publicUrl }: { publicUrl: string }) {
 }
 
 /* ====================== نافذة إنشاء/تعديل وظيفة ====================== */
-function VacancyDialog({ vacancy, onClose, onSaved }: { vacancy: Vacancy | null; onClose: () => void; onSaved: () => void }) {
+function VacancyDialog({
+  vacancy,
+  branches,
+  canChooseCompanyWide,
+  onClose,
+  onSaved,
+}: {
+  vacancy: Vacancy | null;
+  branches: { id: number; name: string }[];
+  canChooseCompanyWide: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const isEdit = !!vacancy;
   const [title, setTitle] = useState(vacancy?.title ?? "");
   const [department, setDepartment] = useState(vacancy?.department ?? "");
   const [employmentType, setEmploymentType] = useState(vacancy?.employmentType ?? "full_time");
   const [location, setLocation] = useState(vacancy?.location ?? "");
+  const [branchId, setBranchId] = useState(
+    vacancy?.branchId != null
+      ? String(vacancy.branchId)
+      : !canChooseCompanyWide && branches[0]
+        ? String(branches[0].id)
+        : "",
+  );
+  const [sortOrder, setSortOrder] = useState(String(vacancy?.sortOrder ?? 0));
   const [openings, setOpenings] = useState(String(vacancy?.openings ?? 1));
   const [summary, setSummary] = useState(vacancy?.summary ?? "");
   const [description, setDescription] = useState(vacancy?.description ?? "");
@@ -684,11 +722,16 @@ function VacancyDialog({ vacancy, onClose, onSaved }: { vacancy: Vacancy | null;
     if (isPublished && requirements.trim().length < 10) {
       return notify.err("لا يمكن نشر الوظيفة قبل كتابة المتطلبات الأساسية بوضوح");
     }
+    const resolvedBranchId = canChooseCompanyWide
+      ? (branchId ? Number(branchId) : null)
+      : (branchId ? Number(branchId) : vacancy?.branchId ?? undefined);
     const payload = {
       title: title.trim(),
       department: department.trim() || undefined,
       employmentType: employmentType as never,
       location: location.trim() || undefined,
+      branchId: resolvedBranchId,
+      sortOrder: Math.max(0, Math.min(9999, parseInt(sortOrder, 10) || 0)),
       openings: Math.max(1, parseInt(openings, 10) || 1),
       summary: summary.trim() || undefined,
       description: description.trim() || undefined,
@@ -739,12 +782,32 @@ function VacancyDialog({ vacancy, onClose, onSaved }: { vacancy: Vacancy | null;
             </AppSelect>
           </div>
           <div className="space-y-1.5">
-            <Label>المكان / الفرع</Label>
+            <Label>فرع المتابعة الادارية</Label>
+            <AppSelect
+              className={selectClsSm + " w-full"}
+              value={branchId}
+              onValueChange={setBranchId}
+              disabled={!canChooseCompanyWide}
+            >
+              {canChooseCompanyWide && <option value="">عام للشركة (كل الفروع)</option>}
+              {branches.map((b) => (
+                <option key={b.id} value={String(b.id)}>
+                  {b.name}
+                </option>
+              ))}
+            </AppSelect>
+          </div>
+          <div className="space-y-1.5">
+            <Label>المكان المعلن</Label>
             <Input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="مثال: الفرع الرئيسي" />
           </div>
           <div className="space-y-1.5">
             <Label>عدد الشواغر</Label>
             <Input type="number" min={1} value={openings} onChange={(e) => setOpenings(e.target.value)} dir="ltr" className="text-right" />
+          </div>
+          <div className="space-y-1.5">
+            <Label>ترتيب العرض</Label>
+            <Input type="number" min={0} max={9999} value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} dir="ltr" className="text-right" />
           </div>
           <div className="space-y-1.5 sm:col-span-2 lg:col-span-3">
             <Label>سطر تشويقي (يظهر على البطاقة)</Label>

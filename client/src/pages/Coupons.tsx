@@ -21,7 +21,7 @@ import { printCouponCards, type CouponPrintLayout } from "@/lib/printing/couponC
 import { printGiftVoucherDoc } from "@/lib/printing/giftVoucherPrint";
 import { downloadPdfFromBase64 } from "@/lib/printing/couponCardPdf";
 import { formatPromotionSummary } from "@shared/promotionEngine";
-import { formatActiveDays, type PromotionDesignMeta } from "@shared/promotionScheduling";
+import { formatActiveDays, todayYmdBaghdad, type PromotionDesignMeta } from "@shared/promotionScheduling";
 import { storefrontUrl } from "@/lib/siteHosts";
 import { CustomerDossierDrawer } from "@/components/crm/CustomerDossierDrawer";
 import { WhatsAppShare } from "@/components/WhatsAppShare";
@@ -53,7 +53,7 @@ const COUPON_STATUS_CLASSES: Record<string, string> = {
   VOID: "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)] border-[var(--sem-neg)]/30",
 };
 
-function today() { return new Date().toISOString().slice(0, 10); }
+function today() { return todayYmdBaghdad(); }
 function displayDate(value: unknown) {
   if (!value) return "—";
   const date = value instanceof Date ? value : new Date(String(value));
@@ -254,6 +254,7 @@ export default function Coupons() {
       ? ` (${offerSummary})`
       : "";
     const terms = [
+      design.subtitle,
       design.terms,
       isAmountPerUnit
         ? `خصم ترويجي بقيمة ${fmtAr(offer.discountAmount)} د.ع لكل قطعة أو وحدة مؤهلة مشمولة بالعرض.`
@@ -309,6 +310,7 @@ export default function Coupons() {
       ? ` (${offerSummary})`
       : "";
     const terms = [
+      design.subtitle,
       design.terms,
       isAmountPerUnit
         ? `خصم ترويجي بقيمة ${fmtAr(offer.discountAmount)} د.ع لكل قطعة أو وحدة مؤهلة مشمولة بالعرض.`
