@@ -39,7 +39,7 @@ it("keeps an existing mapping visible when the employee is outside current optio
 it("allows explicit unlinking and reports the correct enrollment identity", async () => {
   await render(); const select = document.querySelector("select")!;
   await act(async () => { select.value = ""; select.dispatchEvent(new Event("change", { bubbles: true })); });
-  expect(props.onMapUser).toHaveBeenCalledWith(12, null);
+  expect(props.onMapUser).toHaveBeenCalledWith(12, null, null);
 });
 it("disables cancel and hides the close control while a device save is pending", async () => {
   await act(async () => root.render(<HrDeviceFormDialog open onClose={props.onClose} editId={1} form={emptyForm} setForm={vi.fn()} branches={[]} isPending onSubmit={vi.fn()} />));

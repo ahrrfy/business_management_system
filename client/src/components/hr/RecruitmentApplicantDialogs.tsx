@@ -114,21 +114,15 @@ export function ApplicantDetailDialog({
   async function handleCvDownload() {
     if (!a?.cvFileKey || isDownloading) return;
     setIsDownloading(true);
-    try {
-      await downloadApplicantCv(a.cvFileKey, a.name);
-      notify.ok("بدأ تنزيل السيرة الذاتية");
-    } catch (error) {
-      notify.err(error);
-    } finally {
-      setIsDownloading(false);
-    }
+    try { await downloadApplicantCv(a.cvFileKey, a.name); notify.ok("بدأ تنزيل السيرة الذاتية"); }
+    catch (error) { notify.err(error); }
+    finally { setIsDownloading(false); }
   }
 
   function handleQuickRating(nextRating: number) {
     if (!a) return;
     const r = rating === nextRating ? 0 : nextRating;
-    setRating(r);
-    saveReview.mutate({ id: a.id, rating: r });
+    setRating(r); saveReview.mutate({ id: a.id, rating: r });
   }
 
   return (
@@ -336,9 +330,7 @@ export function PaperDialog({
       preferredBranch: preferredBranch.trim() || undefined, employmentType: (employmentType || undefined) as never,
       shiftPreference: (shiftPreference || undefined) as never, expectedSalary: expectedSalary.trim() || undefined,
       availableFrom: availableFrom.trim() || undefined, portfolioUrl: portfolioUrl.trim() || undefined,
-      interviewDate: interviewDate.trim() || undefined,
-      notes: notes.trim() || undefined,
-      hrNotes: notes.trim() || undefined,
+      interviewDate: interviewDate.trim() || undefined, notes: notes.trim() || undefined, hrNotes: notes.trim() || undefined,
       source, stage: stage as never, rating, cv,
     });
   }

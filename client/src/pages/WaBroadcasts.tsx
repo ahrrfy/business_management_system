@@ -40,6 +40,7 @@ import { ACTION_LABELS } from "@shared/actionLabels";
 import { OutboxReconciliationAction } from "@/components/whatsapp/OutboxReconciliationDialog";
 import {
   BroadcastTemplatePicker,
+  buildBroadcastPreviewText,
   isBroadcastVarMapped,
 } from "@/components/whatsapp/BroadcastTemplatePicker";
 import { PageHeader } from "@/components/PageHeader";
@@ -632,6 +633,7 @@ function BroadcastDetailDialog({
   broadcastId,
   myId,
   canManage,
+  templates,
   templatesMap,
   branchesMap,
   usersMap,
@@ -640,6 +642,7 @@ function BroadcastDetailDialog({
   broadcastId: number;
   myId: number | undefined;
   canManage: boolean;
+  templates: WaTemplateRow[];
   templatesMap: Map<number, string>;
   branchesMap: Map<number, string>;
   usersMap: Map<number, string>;
@@ -721,6 +724,8 @@ function BroadcastDetailDialog({
   const d: BroadcastDetailData = detailQ.data;
   const isSelfCreator = myId != null && d.createdBy === myId;
   const nameOf = (uid: number | null) => (uid == null ? "—" : usersMap.get(uid) ?? (myId === uid ? "أنت" : `مستخدم #${uid}`));
+  const selectedTemplate = templates.find((t) => Number(t.id) === d.templateId) ?? null;
+  const preview = buildBroadcastPreviewText(selectedTemplate, {});
 
   return (
     <Dialog
@@ -769,6 +774,24 @@ function BroadcastDetailDialog({
             <InfoRow label="اكتملت" value={fmtDateTime(d.completedAt)} />
           )}
         </div>
+
+        {preview && (
+          <div className="space-y-1.5 rounded-md border bg-muted/20 p-2.5">
+            <div className="text-xs whitespace-pre-wrap">{preview}</div>
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="text-xs h-7 gap-1 text-[var(--sem-pos)] hover:text-[var(--sem-pos)] hover:bg-[var(--sem-pos-bg)]"
+                onClick={() => openWhatsApp(null, sanitizeForWhatsApp(preview))}
+                title="معاينة النص في واتساب"
+              >
+                <Play aria-hidden className="size-3" /> معاينة في واتساب
+              </Button>
+            </div>
+          </div>
+        )}
 
         {canManage && (
           <div className="flex flex-wrap items-center gap-2 border-t pt-3">
@@ -1096,6 +1119,7 @@ export default function WaBroadcasts() {
           broadcastId={detailId}
           myId={myId}
           canManage={canManage}
+          templates={templatesAll.data ?? []}
           templatesMap={templatesMap}
           branchesMap={branchesMap}
           usersMap={usersMap}
