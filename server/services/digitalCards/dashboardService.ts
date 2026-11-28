@@ -209,7 +209,67 @@ export async function providerBalances(db: DB, branchId: number | null) {
  * المستحقّ لمزوّدي الآجل. **مصدره `suppliers.currentBalance`** لا مجموع اللقطات:
  * الرصيد يعكس المدفوعات أيضاً، والمبيعاتُ وحدها لا تُظهر ما سُدِّد.
  */
-export async function postpaidDues(db: DB) {
+export async function postpaidDues(
+  db: DB,
+  branchId: number | null = null,
+  includeCost = true,
+) {
+  if (branchId != null) {
+    const branchDueExpr = sql<string>`COALESCE((
+      SELECT SUM(CASE
+        WHEN ae.entryType IN ('PURCHASE', 'OPENING', 'DIGITAL_POSTPAID_LIABILITY') THEN ae.amount
+        WHEN ae.entryType IN ('SUPPLIER_PAYMENT', 'PURCHASE_RETURN', 'DIGITAL_POSTPAID_REVERSAL') THEN -ae.amount
+        WHEN ae.entryType = 'PAYMENT_OUT' THEN -ae.amount
+        WHEN ae.entryType = 'PAYMENT_IN' THEN ae.amount
+        ELSE 0
+      END)
+      FROM accountingEntries ae
+      WHERE ae.supplierId = ${suppliers.id}
+        AND ae.branchId = ${branchId}
+    ), 0)`;
+    const rows = await db
+      .select({
+        providerId: digitalProviders.id,
+        supplierId: suppliers.id,
+        providerName: suppliers.name,
+        settlementCycle: digitalProviders.settlementCycle,
+        branchDue: branchDueExpr,
+      })
+      .from(digitalProviders)
+      .innerJoin(suppliers, eq(digitalProviders.supplierId, suppliers.id))
+      .where(
+        and(
+          eq(digitalProviders.settlementMode, "POSTPAID"),
+          eq(digitalProviders.isActive, true),
+          sql`EXISTS (
+            SELECT 1 FROM digitalOfferings o
+            INNER JOIN digitalOfferingBranches ob ON ob.offeringId = o.id
+            WHERE o.providerId = ${digitalProviders.id}
+              AND ob.branchId = ${branchId}
+              AND ob.isActive = TRUE
+          )`,
+        ),
+      )
+      .orderBy(desc(branchDueExpr));
+
+    let total = money(0);
+    const providers = rows.map((r) => {
+      const dueDec = money(r.branchDue ?? 0);
+      total = total.plus(dueDec);
+      return {
+        providerId: Number(r.providerId),
+        supplierId: Number(r.supplierId),
+        providerName: r.providerName,
+        settlementCycle: r.settlementCycle,
+        due: includeCost ? toDbMoney(dueDec) : null,
+      };
+    });
+    return {
+      providers,
+      totalDue: includeCost ? toDbMoney(total) : null,
+    };
+  }
+
   const rows = await db
     .select({
       providerId: digitalProviders.id,
@@ -231,9 +291,9 @@ export async function postpaidDues(db: DB) {
       supplierId: Number(r.supplierId),
       providerName: r.providerName,
       settlementCycle: r.settlementCycle,
-      due: r.currentBalance,
+      due: includeCost ? r.currentBalance : null,
     })),
-    totalDue: toDbMoney(total),
+    totalDue: includeCost ? toDbMoney(total) : null,
   };
 }
 

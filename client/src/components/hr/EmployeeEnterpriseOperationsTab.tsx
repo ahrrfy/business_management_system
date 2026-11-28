@@ -258,10 +258,24 @@ export function EmployeeEnterpriseOperationsTab({
   });
 
   const payCashBonusMut = trpc.hrEnterprise.spotBonuses.payCash.useMutation({
+    onSuccess: async (res) => {
+      if ((res as { status?: string })?.status === "PENDING_APPROVAL") {
+        notify.ok(
+          "تم تسجيل سند صرف المكافأة بانتظار اعتماد المالك لتجاوز سقف الصرف",
+        );
+      } else {
+        notify.ok(
+          "تم صرف المكافأة الفورية وإنشاء سند الصرف والقيد المحاسبي",
+        );
+      }
+      await utils.hrEnterprise.spotBonuses.list.invalidate({ employeeId });
+    },
+    onError: (err) => notify.err(err),
+  });
+
+  const cancelBonusMut = trpc.hrEnterprise.spotBonuses.cancel.useMutation({
     onSuccess: async () => {
-      notify.ok(
-        "تم صرف المكافأة الفورية نقداً وإنشاء سند الصرف والقيد المحاسبي",
-      );
+      notify.ok("تم إلغاء المكافأة الفورية");
       await utils.hrEnterprise.spotBonuses.list.invalidate({ employeeId });
     },
     onError: (err) => notify.err(err),
@@ -719,7 +733,7 @@ export function EmployeeEnterpriseOperationsTab({
                               <Button
                                 variant="outline"
                                 size="sm"
-                                className="h-7 text-xs text-emerald-600 hover:text-emerald-700"
+                                className="h-7 text-xs text-primary"
                                 disabled={
                                   !can("hrEnterprise.spotBonuses.payCash") ||
                                   payCashBonusMut.isPending
@@ -731,7 +745,7 @@ export function EmployeeEnterpriseOperationsTab({
                                       : "DRAWER";
                                   const ok = await confirm({
                                     title: "صرف مكافأة استثنائية",
-                                    description: `هل أنت متأكد من صرف المكافأة #${b.id} نقداً (${cashBucket === "TREASURY" ? "من الخزينة" : "من الدرج"}) بمبلغ ${iqd(b.amount)} د.ع؟`,
+                                    description: `هل أنت متأكد من صرف المكافأة #${b.id} (${cashBucket === "TREASURY" ? "من الخزينة" : "من الدرج"}) بمبلغ ${iqd(b.amount)} د.ع؟`,
                                     confirmText:
                                       cashBucket === "TREASURY"
                                         ? "صرف من الخزينة"
@@ -749,6 +763,28 @@ export function EmployeeEnterpriseOperationsTab({
                                   : "صرف من الدرج"}
                               </Button>
                             )}
+                          {(b.status === "DRAFT" || b.status === "APPROVED") && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 text-xs text-destructive hover:text-destructive"
+                              disabled={
+                                !can("hrEnterprise.spotBonuses.approve") ||
+                                cancelBonusMut.isPending
+                              }
+                              onClick={async () => {
+                                const ok = await confirm({
+                                  title: "إلغاء المكافأة الفورية",
+                                  description: `هل أنت متأكد من إلغاء المكافأة #${b.id}؟`,
+                                  confirmText: "إلغاء المكافأة",
+                                  variant: "danger",
+                                });
+                                if (ok) cancelBonusMut.mutate({ id: b.id });
+                              }}
+                            >
+                              إلغاء
+                            </Button>
+                          )}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -1140,7 +1176,7 @@ export function EmployeeEnterpriseOperationsTab({
                   onValueChange={(v: any) => setBonusDisbursementType(v)}
                 >
                   <option value="CASH_TREASURY">
-                    سند صرف مباشر من الخزينة (صندوق الفرع)
+                    صرف نقدي مباشر (درج الوردية أو الخزينة)
                   </option>
                   <option value="PAYROLL_ADDITION">
                     إضافة لبند مكافآت مسير الرواتب الشهري

@@ -648,6 +648,7 @@ function ManagerBadgeAndPinCard() {
   const me = trpc.auth.me.useQuery();
   const [pin, setPin] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
+  const [badgePassword, setBadgePassword] = useState("");
   const [issuedBarcode, setIssuedBarcode] = useState<string | null>(null);
 
   const changePinMut = trpc.users.changeMyPin.useMutation({
@@ -663,8 +664,9 @@ function ManagerBadgeAndPinCard() {
   const genBadgeMut = trpc.users.generateMyBadgeBarcode.useMutation({
     onSuccess: async (res) => {
       setIssuedBarcode(res.barcode);
+      setBadgePassword("");
       await utils.auth.me.invalidate();
-      notify.ok("تم إصدار شارة الباركود بنجاح — اطبعها الآن إذ لا يُعرض الرمز لاحقاً");
+      notify.ok("تم إصدار شارة الباركود بنجاح — اطبعها الآن إذ لا يعرض الرمز فيما بعد");
     },
     onError: (err) => notify.err(err.message || "فشل إصدار شارة الباركود"),
   });
@@ -672,6 +674,7 @@ function ManagerBadgeAndPinCard() {
   const clearBadgeMut = trpc.users.clearMyBadgeBarcode.useMutation({
     onSuccess: async () => {
       setIssuedBarcode(null);
+      setBadgePassword("");
       await utils.auth.me.invalidate();
       notify.ok("تم إلغاء شارة الباركود بنجاح");
     },
@@ -778,6 +781,17 @@ function ManagerBadgeAndPinCard() {
             )}
           </div>
 
+          <div className="space-y-1.5 max-w-sm">
+            <Label htmlFor="badge-current-pw">كلمة المرور الحالية لتأكيد الشارة</Label>
+            <PasswordInput
+              id="badge-current-pw"
+              value={badgePassword}
+              onChange={setBadgePassword}
+              placeholder="أدخل كلمة المرور الحالية"
+              autoComplete="current-password"
+            />
+          </div>
+
           {hasBadge ? (
             <div className="space-y-2">
               {!issuedBarcode && (
@@ -842,14 +856,14 @@ function ManagerBadgeAndPinCard() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={genBadgeMut.isPending}
+                  disabled={genBadgeMut.isPending || !badgePassword.trim()}
                   onClick={async () => {
                     const ok = await confirmDialog({
                       title: "تجديد شارة الباركود",
-                      description: "سيؤدي هذا إلى توليد باركود جديد وإبطال الباركود المطبوع حالياً. هل تريد المتابعة؟",
+                      description: "سيؤدي هذا إلى توليد باركود جديد وإبطال الباركود المطبوع الآن. هل تريد المتابعة؟",
                       confirmText: "تجديد الباركود",
                     });
-                    if (ok) genBadgeMut.mutate();
+                    if (ok) genBadgeMut.mutate({ currentPassword: badgePassword });
                   }}
                 >
                   <RefreshCw className="size-3.5 ml-1" aria-hidden />
@@ -860,7 +874,7 @@ function ManagerBadgeAndPinCard() {
                   variant="outline"
                   size="sm"
                   className="text-destructive hover:text-destructive"
-                  disabled={clearBadgeMut.isPending}
+                  disabled={clearBadgeMut.isPending || !badgePassword.trim()}
                   onClick={async () => {
                     const ok = await confirmDialog({
                       title: "إلغاء شارة الباركود",
@@ -868,7 +882,7 @@ function ManagerBadgeAndPinCard() {
                       confirmText: "إلغاء الشارة",
                       variant: "danger",
                     });
-                    if (ok) clearBadgeMut.mutate();
+                    if (ok) clearBadgeMut.mutate({ currentPassword: badgePassword });
                   }}
                 >
                   <Trash2 className="size-3.5 ml-1" aria-hidden />
@@ -881,8 +895,8 @@ function ManagerBadgeAndPinCard() {
               <Button
                 type="button"
                 size="sm"
-                disabled={genBadgeMut.isPending}
-                onClick={() => genBadgeMut.mutate()}
+                disabled={genBadgeMut.isPending || !badgePassword.trim()}
+                onClick={() => genBadgeMut.mutate({ currentPassword: badgePassword })}
               >
                 <ScanLine className="size-3.5 ml-1" aria-hidden />
                 {genBadgeMut.isPending ? ACTION_LABELS.processing : "إصدار شارة باركود جديدة"}

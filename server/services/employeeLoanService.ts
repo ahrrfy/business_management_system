@@ -5,13 +5,24 @@ import { appErrorMessage } from "@shared/errors";
 import { fullEmployeeName } from "@shared/hr";
 import { levelSatisfies } from "@shared/permissions";
 import {
+  isExpenseWithinCap,
+  isPaymentVoucherWithinCap,
+} from "@shared/atomicPermissions";
+import {
   accountingEntries,
   employeeAdvances,
+  employeeDocuments,
   employeeLoanRequests,
   employees,
   idempotencyKeys,
   receipts,
+  shifts,
 } from "../../drizzle/schema";
+import { isRolloutOn } from "../config/rolloutFlags";
+import { assertValidImageDataUrl } from "../lib/imageValidation";
+import { planApproval } from "./approval/ownerGate";
+import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
+import { lockBranchMonthCloseGate } from "./reports/monthCloseGate";
 import { getDb } from "../db";
 import { withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { money, toDbMoney } from "./money";
@@ -79,6 +90,7 @@ export interface RequestLoanInput {
   installmentsCount?: number | null;
   monthlyDeduction?: string | number | null;
   reason?: string | null;
+  attachmentUrl?: string | null;
   clientRequestId: string;
 }
 
@@ -281,6 +293,16 @@ export async function requestEmployeeLoan(
     const branchId = capacity.branchId;
     assertLegacyBranchMatchesEmployee(input.branchId, branchId);
 
+    const actorAuthority = await loadCurrentOperationalAuthorityTx(
+      tx,
+      actor.userId,
+    );
+    const rawAttachment = input.attachmentUrl?.trim() || null;
+    if (rawAttachment && rawAttachment.startsWith("data:")) {
+      assertValidImageDataUrl(rawAttachment, 3_000_000, false);
+    }
+    const initialStatus = actorAuthority.isOwner ? ("APPROVED" as const) : ("PENDING" as const);
+
     const [res] = await tx.insert(employeeLoanRequests).values({
       employeeId: input.employeeId,
       branchId,
@@ -290,13 +312,26 @@ export async function requestEmployeeLoan(
       payrollPeriod: period,
       clientRequestId,
       reason: input.reason?.trim() || null,
-      status: "PENDING",
+      status: initialStatus,
       createdById: actor.userId,
+      ...(actorAuthority.isOwner
+        ? { reviewedById: actor.userId, reviewedAt: sql`NOW()` }
+        : {}),
     });
+    if (rawAttachment) {
+      await tx.insert(employeeDocuments).values({
+        employeeId: input.employeeId,
+        documentType: "OTHER",
+        title: `مرفق طلب سلفة #${res.insertId}`,
+        documentNumber: `LOAN-REQ-ATT:${res.insertId}`,
+        fileUrl: rawAttachment,
+        createdById: actor.userId,
+      });
+    }
 
     return {
       id: res.insertId,
-      status: "PENDING" as const,
+      status: initialStatus,
       payrollPeriod: period,
       maxAvailable: capacity.maxAvailable,
       replayed: false,
@@ -365,7 +400,30 @@ export async function reviewEmployeeLoanRequest(
       });
     }
 
-    if (lr.createdById === actor.userId) {
+    const actorAuthority = await loadCurrentOperationalAuthorityTx(
+      tx,
+      actor.userId,
+    );
+    const [beneficiary] = await tx
+      .select({ userId: employees.userId })
+      .from(employees)
+      .where(eq(employees.id, lr.employeeId))
+      .limit(1);
+    if (
+      !actorAuthority.isOwner &&
+      beneficiary?.userId != null &&
+      Number(beneficiary.userId) === actor.userId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرح باعتماد السلفة ذاتيا",
+          why: "منع تعارض المصالح يحظر على المستفيد اعتماد طلب سلفته بنفسه لغير المالك",
+          doThis: "اطلب من مدير مفوض اخر او المالك مراجعة واعتماد الطلب",
+        }),
+      });
+    }
+    if (!actorAuthority.isOwner && lr.createdById === actor.userId) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: appErrorMessage({
@@ -813,6 +871,21 @@ export async function disburseEmployeeLoan(
         cashBucket: "DRAWER",
         shiftId,
       });
+      const [lockedShift] = await tx
+        .select({ userId: shifts.userId })
+        .from(shifts)
+        .where(eq(shifts.id, shiftId))
+        .limit(1);
+      if (!lockedShift || Number(lockedShift.userId) !== actor.userId) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر صرف السلفة من درج مستخدم اخر",
+            why: "الوردية المفتوحة لا تتبع حساب المنفذ الحالي",
+            doThis: "افتح ورديتك الخاصة واصرف السلفة من درجك المباشر",
+          }),
+        });
+      }
     } catch (error) {
       if (error instanceof TRPCError && error.code === "PRECONDITION_FAILED") {
         throw new TRPCError({
@@ -881,9 +954,15 @@ export async function disburseEmployeeLoan(
     }
     assertAdvanceWithinCapacity(loanAmount, capacity);
 
+    const actorAuthority = await loadCurrentOperationalAuthorityTx(
+      tx,
+      actor.userId,
+    );
+
     const [emp] = await tx
       .select({
         id: employees.id,
+        userId: employees.userId,
         firstName: employees.firstName,
         fatherName: employees.fatherName,
         grandfatherName: employees.grandfatherName,
@@ -907,6 +986,21 @@ export async function disburseEmployeeLoan(
       });
     }
 
+    if (
+      !actorAuthority.isOwner &&
+      emp.userId != null &&
+      Number(emp.userId) === actor.userId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرح بصرف السلفة ذاتيا",
+          why: "منع تعارض المصالح يحظر على المستفيد صرف سلفته لنفسه لغير المالك",
+          doThis: "اطلب من امين صندوق اخر او المالك تنفيذ الصرف النقدي",
+        }),
+      });
+    }
+
     const empName = fullEmployeeName(emp);
 
     const branchId = lr.branchId ?? emp?.branchId ?? actor.branchId;
@@ -921,7 +1015,51 @@ export async function disburseEmployeeLoan(
       });
     }
 
+    await lockBranchMonthCloseGate(tx, Number(branchId));
     const cashBucket = "DRAWER" as const;
+
+    const [attDoc] = await tx
+      .select({ fileUrl: employeeDocuments.fileUrl })
+      .from(employeeDocuments)
+      .where(
+        and(
+          eq(employeeDocuments.employeeId, lr.employeeId),
+          eq(employeeDocuments.documentNumber, `LOAN-REQ-ATT:${lr.id}`),
+        ),
+      )
+      .limit(1);
+    const attachmentUrl = attDoc?.fileUrl ?? null;
+
+    if (lr.receiptId != null && !actorAuthority.isOwner) {
+      const [existingPending] = await tx
+        .select({ id: receipts.id, status: receipts.status, approvalStatus: receipts.approvalStatus })
+        .from(receipts)
+        .where(eq(receipts.id, Number(lr.receiptId)))
+        .for("share")
+        .limit(1);
+      if (existingPending && existingPending.status === "PENDING" && existingPending.approvalStatus === "PENDING_APPROVAL") {
+        return {
+          id,
+          advanceId: null,
+          receiptId: Number(existingPending.id),
+          status: "PENDING_APPROVAL" as const,
+          pendingApproval: true,
+          replayed: true,
+        };
+      }
+    }
+
+    const withinCap =
+      actorAuthority.isOwner ||
+      (isPaymentVoucherWithinCap(toDbMoney(loanAmount), actorAuthority.caps) &&
+        isExpenseWithinCap(toDbMoney(loanAmount), actorAuthority.caps));
+    const ownerPlan = planApproval({
+      actor: { isOwner: actorAuthority.isOwner },
+      trigger: "MONEY_OUT",
+    });
+    const requiresPendingApproval =
+      !actorAuthority.isOwner &&
+      (!withinCap || (isRolloutOn("ownerOnlyApproval") && !ownerPlan.executeNow));
 
     // حراسة توفر النقد المادي ومنع الصرف من رصيد سالب أو يوم نقد مغلق
     await assertCashOutAvailable(tx, {
@@ -957,8 +1095,69 @@ export async function disburseEmployeeLoan(
       });
     }
 
+    if (requiresPendingApproval) {
+      const [pendingRes] = await tx.insert(receipts).values({
+        branchId,
+        shiftId,
+        cashBucket,
+        direction: "OUT",
+        amount: toDbMoney(loanAmount),
+        paymentMethod: "CASH",
+        referenceNumber,
+        voucherNumber,
+        voucherDate,
+        status: "PENDING",
+        approvalStatus: "PENDING_APPROVAL",
+        approvedBy: null,
+        approvedAt: null,
+        createdBy: lr.createdById,
+        partyType: "OTHER",
+        counterpartyName: empName,
+        description: `صرف سلفة موظف #${lr.id} — ${empName}`,
+        attachmentUrl,
+        internalNote: encodeSystemPaymentRequest(systemRequest),
+      });
+      const pendingReceiptId = extractInsertId(pendingRes);
+      await recordIdempotencyKey(
+        tx,
+        "voucher.create",
+        `ADVANCE:${sourceClientRequestId}`,
+        pendingReceiptId,
+      );
+      const pendingSig = computeSignature({
+        id: pendingReceiptId,
+        amount: toDbMoney(loanAmount),
+        partyType: "OTHER",
+        partyId: null,
+        paymentMethod: "CASH",
+        voucherDate: voucherDateYmd,
+        voucherNumber,
+        createdBy: Number(lr.createdById),
+        approvedBy: null,
+        branchId,
+      });
+      await tx
+        .update(receipts)
+        .set({ signatureHash: pendingSig })
+        .where(eq(receipts.id, pendingReceiptId));
+      await tx
+        .update(employeeLoanRequests)
+        .set({ receiptId: pendingReceiptId })
+        .where(eq(employeeLoanRequests.id, lr.id));
+      return {
+        id,
+        advanceId: null,
+        receiptId: pendingReceiptId,
+        status: "PENDING_APPROVAL" as const,
+        pendingApproval: true,
+        replayed: false,
+      };
+    }
+
     // 1. إنشاء سند الصرف النقدي مع envelope ومصدر idempotency نظاميين كي تصنّفه
     // بوابة تفعيل الدفتر كسلفة موظف ولا تحوّله إلى OTHER غير مصنّف.
+    const effectiveApprovedBy = lr.reviewedById ?? actor.userId;
+    const effectiveApprovedAt = lr.reviewedAt ?? new Date();
     const [receiptRes] = await tx.insert(receipts).values({
       branchId,
       shiftId,
@@ -971,14 +1170,15 @@ export async function disburseEmployeeLoan(
       voucherDate,
       status: "COMPLETED",
       approvalStatus: "APPROVED",
-      approvedBy: lr.reviewedById,
-      approvedAt: lr.reviewedAt,
+      approvedBy: effectiveApprovedBy,
+      approvedAt: effectiveApprovedAt,
       executedBy: actor.userId,
       executedAt: new Date(),
       createdBy: lr.createdById,
       partyType: "OTHER",
       counterpartyName: empName,
       description: `صرف سلفة موظف #${lr.id} — ${empName}`,
+      attachmentUrl,
       internalNote: encodeSystemPaymentRequest(systemRequest),
     });
     const receiptId = extractInsertId(receiptRes);
@@ -997,7 +1197,7 @@ export async function disburseEmployeeLoan(
       voucherDate: voucherDateYmd,
       voucherNumber,
       createdBy: Number(lr.createdById),
-      approvedBy: lr.reviewedById == null ? null : Number(lr.reviewedById),
+      approvedBy: Number(effectiveApprovedBy),
       branchId,
     });
     await tx

@@ -9,7 +9,12 @@ import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Card, CardContent } from "@/components/ui/card";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  canUserCrossBranches,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { MonthPicker, thisMonth } from "@/components/form/MonthPicker";
 import { PageHeader } from "@/components/PageHeader";
 
@@ -18,6 +23,7 @@ import { exportRows } from "@/lib/export";
 import { toExcelMoney } from "@/lib/payrollAccrual";
 import { monthlyAttendanceExportRows } from "@/lib/reportFinancialPresentation";
 import { iqd } from "@/lib/hr/ui";
+import { D } from "@/lib/money";
 import { printMonthlyAttendance } from "@/lib/printing/printMonthlyAttendance";
 import { trpc } from "@/lib/trpc";
 import { CalendarDays, FileSpreadsheet, Printer, TriangleAlert } from "lucide-react";
@@ -37,15 +43,19 @@ export default function MonthlyAttendanceReport() {
   const [period, setPeriod] = useState(thisMonth());
   // فلتر الفرع — للمرتفعين العابرين للفروع فقط (الخادم يدعمه أصلاً؛ hr/READ لا يحمل عزل
   // فروعٍ لأيّ دور، فهذا تضييقٌ اختياريّ لا صلاحيةٌ جديدة، نظير AttendanceReport.tsx).
-  const [branchId, setBranchId] = useState<number | "">("");
+  const [branchId, setBranchId] = useState<string>("");
   const me = trpc.auth.me.useQuery();
-  const isElevated = me.data?.role === "admin" || me.data?.role === "manager";
-  const branches = trpc.branches.list.useQuery(undefined, { enabled: isElevated });
-  // بحث محلّي (اسم/قسم/وظيفة) — الشهر كلّه محمَّلٌ أصلاً دفعة واحدة (كل الموظفين)، فلا حاجة
-  // لبحثٍ خادميّ؛ يُصفّي الجدول فقط، والمجاميع أعلاه/بالتذييل تبقى مجموع الشهر كاملاً (لا تكذب).
+  const canSelectAnyBranch =
+    canUserCrossBranches(me.data) ||
+    ((me.data?.role === "accountant" || me.data?.role === "auditor") &&
+      me.data?.branchId == null);
+  const branchActor = canSelectAnyBranch && me.data ? { ...me.data, role: "admin" } : me.data;
+  const branches = trpc.branches.list.useQuery();
+  const effectiveBranchId = resolveScopedBranchFilter(branchActor, branchId);
+  const branchLabel = resolveScopedBranchLabel(branchActor, branches.data, branchId, "كل الفروع");
   const [search, setSearch] = useState("");
 
-  const q = trpc.attendance.monthlyReport.useQuery({ period, branchId: isElevated && branchId ? branchId : undefined });
+  const q = trpc.attendance.monthlyReport.useQuery({ period, branchId: effectiveBranchId });
   const d = q.data;
   const filteredRows = useMemo(() => {
     const t = search.trim();
@@ -56,6 +66,41 @@ export default function MonthlyAttendanceReport() {
       norm(r.employeeName).includes(nt) || norm(r.department ?? "").includes(nt) || norm(r.position ?? "").includes(nt),
     );
   }, [d?.rows, search]);
+
+  const filteredTotals = useMemo(() => {
+    if (!d) return null;
+    if (!search.trim()) return d.totals;
+    let payableHours = D(0);
+    let overtimeHours = D(0);
+    let restWorkedHours = D(0);
+    let totalDue = D(0);
+    let absentDays = 0;
+    let reviewDays = 0;
+    let exempt = 0;
+    let withoutSchedule = 0;
+    for (const r of filteredRows) {
+      payableHours = payableHours.plus(D(r.payableHours || 0));
+      overtimeHours = overtimeHours.plus(D(r.overtimeHours || 0));
+      restWorkedHours = restWorkedHours.plus(D(r.restWorkedHours || 0));
+      totalDue = totalDue.plus(D(r.totalDue || 0));
+      absentDays += Number(r.absentDays || 0);
+      reviewDays += Number(r.reviewDays || 0);
+      if (r.dueBasis === "exempt") exempt += 1;
+      if ((r as { withoutSchedule?: boolean }).withoutSchedule) withoutSchedule += 1;
+    }
+    return {
+      ...d.totals,
+      employees: filteredRows.length,
+      payableHours: payableHours.toFixed(2),
+      overtimeHours: overtimeHours.toFixed(2),
+      restWorkedHours: restWorkedHours.toFixed(2),
+      totalDue: totalDue.toFixed(2),
+      absentDays,
+      reviewDays,
+      exempt,
+      withoutSchedule,
+    };
+  }, [d, filteredRows, search]);
   /**
    * أعمدة الحضور الشهريّ + ذيل المجاميع.
    * ⚠️ «المجموع (N موظفاً)» كان خليّةً مدموجة بـ`colSpan={3}`؛ الذيل هنا لكل عمود،
@@ -71,7 +116,7 @@ export default function MonthlyAttendanceReport() {
           {row.original.position && <div className="text-[11px] text-muted-foreground">{row.original.position}</div>}
         </div>
       ),
-      footer: () => (d ? `المجموع (${d.totals.employees} موظفاً)` : null),
+      footer: () => (filteredTotals ? `المجموع (${filteredTotals.employees} موظف)` : null),
       meta: { kind: "text", wrap: true },
     },
     {
@@ -85,28 +130,28 @@ export default function MonthlyAttendanceReport() {
       id: "payableHours", header: "صافي الساعات المحتسَبة",
       accessorFn: (r) => Number(r.payableHours),
       cell: ({ row }) => <span className="font-medium">{h2(row.original.payableHours)}</span>,
-      footer: () => (d ? h2(d.totals.payableHours) : null),
+      footer: () => (filteredTotals ? h2(filteredTotals.payableHours) : null),
       meta: { kind: "number" },
     },
     {
       id: "absentDays", header: "أيام غياب",
       accessorFn: (r) => Number(r.absentDays),
       cell: ({ row }) => row.original.absentDays || "—",
-      footer: () => (d ? (d.totals.absentDays || "—") : null),
+      footer: () => (filteredTotals ? (filteredTotals.absentDays || "—") : null),
       meta: { kind: "number" },
     },
     {
       id: "overtimeHours", header: "ساعات إضافي",
       accessorFn: (r) => Number(r.overtimeHours),
       cell: ({ row }) => Number(row.original.overtimeHours) > 0 ? h2(row.original.overtimeHours) : "—",
-      footer: () => (d ? h2(d.totals.overtimeHours) : null),
+      footer: () => (filteredTotals ? h2(filteredTotals.overtimeHours) : null),
       meta: { kind: "number" },
     },
     {
       id: "restWorkedHours", header: "عمل يوم راحة",
       accessorFn: (r) => Number(r.restWorkedHours),
       cell: ({ row }) => Number(row.original.restWorkedHours) > 0 ? h2(row.original.restWorkedHours) : "—",
-      footer: () => (d ? h2(d.totals.restWorkedHours) : null),
+      footer: () => (filteredTotals ? h2(filteredTotals.restWorkedHours) : null),
       meta: { kind: "number" },
     },
     { id: "hourlyRate", header: "سعر الساعة", accessorFn: (r) => Number(r.hourlyRate), cell: ({ row }) => iqd(row.original.hourlyRate), meta: { kind: "money" } },
@@ -128,7 +173,7 @@ export default function MonthlyAttendanceReport() {
           )}
         </div>
       ),
-      footer: () => (d ? <span className="font-bold">{iqd(d.totals.totalDue)}</span> : null),
+      footer: () => (filteredTotals ? <span className="font-bold">{iqd(filteredTotals.totalDue)}</span> : null),
       meta: { kind: "money" },
     },
     {
@@ -137,10 +182,10 @@ export default function MonthlyAttendanceReport() {
       cell: ({ row }) => row.original.reviewDays > 0
         ? <span className="font-medium text-[var(--sem-warn)]">{row.original.reviewDays}</span>
         : "—",
-      footer: () => (d ? (d.totals.reviewDays || "—") : null),
+      footer: () => (filteredTotals ? (filteredTotals.reviewDays || "—") : null),
       meta: { kind: "number" },
     },
-  ], [d]);
+  ], [filteredTotals]);
 
   return (
     <div className="space-y-4">
@@ -160,17 +205,15 @@ export default function MonthlyAttendanceReport() {
             {/* منتقي شهرٍ بأسهم — بلا سقف ١٢ شهراً القديم (كان قائمة منسدلة لآخر ١٢ شهراً فقط،
                 والخادم لا يفرض هذا الحدّ إطلاقاً). max=الشهر الجاري يمنع فتح شهرٍ مستقبليّ فارغ. */}
             <MonthPicker value={period} onChange={setPeriod} max={thisMonth()} ariaLabel="الشهر" />
-            {isElevated && (
-              <AppSelect
-                aria-label="الفرع"
-                className="h-9 w-40"
-                value={branchId === "" ? "" : String(branchId)}
-                onValueChange={(v) => setBranchId(v ? Number(v) : "")}
-              >
-                <option value="">كل الفروع</option>
-                {(branches.data ?? []).map((b) => <option key={b.id} value={String(b.id)}>{b.name}</option>)}
-              </AppSelect>
-            )}
+            <ScopedBranchSelect
+              ariaLabel="الفرع"
+              className="h-9 w-40"
+              user={branchActor}
+              branches={branches.data}
+              value={branchId}
+              onValueChange={setBranchId}
+              allOptionLabel="كل الفروع"
+            />
             <UnifiedSearchInput
               debounceMs={0}
               className="w-56"
@@ -191,23 +234,24 @@ export default function MonthlyAttendanceReport() {
             <Button
               variant="outline"
               size="sm"
-              disabled={!d || d.rows.length === 0}
-              onClick={() => d && printMonthlyAttendance({ period: d.period, rows: d.rows as never, totals: d.totals })}
+              disabled={!d || filteredRows.length === 0 || !filteredTotals}
+              onClick={() => d && filteredTotals && printMonthlyAttendance({ period: d.period, rows: filteredRows as never, totals: filteredTotals })}
             >
               <Printer aria-hidden className="size-3.5" /> طباعة
             </Button>
             <Button
               variant="outline"
               size="sm"
-              disabled={!d || d.rows.length === 0}
-              onClick={() => d && exportRows(monthlyAttendanceExportRows(d.rows), {
-                filename: `تقرير الحضور الشهريّ ${d.period}`,
-                title: `تقرير الحضور الشهريّ — ${monthLabel(d.period)}`,
+              disabled={!d || filteredRows.length === 0 || !filteredTotals}
+              onClick={() => d && filteredTotals && exportRows(monthlyAttendanceExportRows(filteredRows), {
+                filename: `تقرير الحضور الشهري ${d.period}`,
+                title: `تقرير الحضور الشهري — ${monthLabel(d.period)}`,
                 meta: [
-                  { label: "الموظفون", value: String(d.totals.employees) },
-                  { label: "صافي الساعات المحتسَبة", value: d.totals.payableHours },
-                  { label: "العمل الإضافي", value: d.totals.overtimeHours },
-                  { label: "أيام غياب", value: String(d.totals.absentDays) },
+                  { label: "الفرع", value: branchLabel },
+                  { label: "الموظفون", value: String(filteredTotals.employees) },
+                  { label: "صافي الساعات المحتسبة", value: filteredTotals.payableHours },
+                  { label: "العمل الاضافي", value: filteredTotals.overtimeHours },
+                  { label: "ايام غياب", value: String(filteredTotals.absentDays) },
                 ],
                 columns: [
                   { key: "employeeName", header: "الموظف" },
@@ -243,7 +287,7 @@ export default function MonthlyAttendanceReport() {
                   },
                   { key: "reviewDays", header: "أيام بانتظار مراجعة" },
                 ],
-                totalsRow: { totalDue: toExcelMoney(d.totals.totalDue), overtimeHours: Number(d.totals.overtimeHours), absentDays: d.totals.absentDays },
+                totalsRow: { totalDue: toExcelMoney(filteredTotals.totalDue), overtimeHours: Number(filteredTotals.overtimeHours), absentDays: filteredTotals.absentDays },
               })}
             >
               <FileSpreadsheet aria-hidden className="size-3.5" /> تصدير Excel

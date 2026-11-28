@@ -101,6 +101,9 @@ const INITIAL_FORM: PromoFormState = {
 export default function StorePromotionsManager() {
   const [loc, navigate] = useLocation();
   const utils = trpc.useUtils();
+  const meQ = trpc.auth.me.useQuery();
+  const canManageStorePromotions =
+    meQ.data?.role === "admin" || meQ.data?.isOwner === true;
   const [includeInactive, setIncludeInactive] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "LIVE" | "INACTIVE">("ALL");
@@ -549,7 +552,7 @@ export default function StorePromotionsManager() {
           const promo = row.original;
           return (
             <div className="flex items-center justify-center gap-1">
-              {promo.isActive && (
+              {canManageStorePromotions && promo.isActive && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -558,12 +561,12 @@ export default function StorePromotionsManager() {
                     navigate(`${basePath}?tab=banners&studioPromo=${promo.id}`);
                   }}
                   className="size-8 p-0 text-primary hover:bg-primary/10"
-                  title="تصميم بنر إعلاني احترافي لهذا العرض"
+                  title="تصميم بنر اعلاني احترافي لهذا العرض"
                 >
                   <Palette aria-hidden className="size-4" />
                 </Button>
               )}
-              {promo.storeOwned && (
+              {canManageStorePromotions && promo.storeOwned && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -575,7 +578,7 @@ export default function StorePromotionsManager() {
                 </Button>
               )}
 
-              {promo.storeOwned && (
+              {canManageStorePromotions && promo.storeOwned && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -601,11 +604,16 @@ export default function StorePromotionsManager() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [deactivateM.isPending, reactivateM.isPending]
+    [canManageStorePromotions, deactivateM.isPending, reactivateM.isPending]
   );
 
   return (
     <div className="space-y-3">
+      {!canManageStorePromotions && (
+        <div className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          ادارة عروض المتجر العام وعتبات الشحن المجاني متاحة لمسؤول النظام او المالك فقط (وضع قراءة فقط).
+        </div>
+      )}
       {/* بطاقة عتبة التوصيل المجاني */}
       <Card className="border-primary/20 bg-gradient-to-l from-primary/5 via-card to-card">
         <CardHeader className="pb-2">
@@ -656,6 +664,7 @@ export default function StorePromotionsManager() {
                   value={activeThresholdBaghdad}
                   onChange={(val) => setThresholdBaghdadInput(val)}
                   decimals={0}
+                  disabled={!canManageStorePromotions}
                   placeholder="مثال: 35,000 (فارغ للتعطيل)"
                   ariaLabel="حد الشحن المجاني داخل بغداد"
                 />
@@ -671,6 +680,7 @@ export default function StorePromotionsManager() {
                   value={activeThresholdGov}
                   onChange={(val) => setThresholdGovInput(val)}
                   decimals={0}
+                  disabled={!canManageStorePromotions}
                   placeholder="مثال: 60,000 (فارغ للتعطيل)"
                   ariaLabel="حد الشحن المجاني لكافة المحافظات"
                 />
@@ -679,6 +689,7 @@ export default function StorePromotionsManager() {
                 </span>
               </div>
             </div>
+            {canManageStorePromotions && (
             <div className="flex items-center gap-2 pt-0.5">
               <Button
                 size="sm"
@@ -712,6 +723,7 @@ export default function StorePromotionsManager() {
                 </Button>
               )}
             </div>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -807,10 +819,12 @@ export default function StorePromotionsManager() {
             </label>
           </div>
 
-          <Button onClick={openCreateModal} className="gap-1.5 font-bold">
-            <Plus aria-hidden className="size-4" />
-            إضافة عرض جديد
-          </Button>
+          {canManageStorePromotions && (
+            <Button onClick={openCreateModal} className="gap-1.5 font-bold">
+              <Plus aria-hidden className="size-4" />
+              إضافة عرض جديد
+            </Button>
+          )}
         </CardHeader>
 
         <CardContent>

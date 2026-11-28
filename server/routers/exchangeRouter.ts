@@ -18,6 +18,7 @@ import {
   updateExchangeHouse,
   withdrawFromExchange,
 } from "../services/exchangeHouseService";
+import { canCrossBranches } from "../lib/branchAuthority";
 import { requireAtomicPermission, router, treasuryManagerProcedure, treasuryManagerReadProcedure } from "../trpc";
 import { isDupEntry } from "@shared/errorMap.ar";
 
@@ -76,6 +77,7 @@ export const exchangeRouter = router({
     }),
 
   update: treasuryManagerProcedure
+    .use(requireAtomicPermission("treasury.exchange.create"))
     .input(
       z.object({
         id: z.number().int().positive(),
@@ -106,6 +108,7 @@ export const exchangeRouter = router({
     }),
 
   setActive: treasuryManagerProcedure
+    .use(requireAtomicPermission("treasury.exchange.create"))
     .input(z.object({ id: z.number().int().positive(), isActive: z.boolean() }))
     .mutation(async ({ input, ctx }) => {
       const res = await setExchangeActive(input.id, input.isActive, actorOf(ctx, 0));
@@ -114,6 +117,7 @@ export const exchangeRouter = router({
     }),
 
   deposit: treasuryManagerProcedure
+    .use(requireAtomicPermission("treasury.exchange.create"))
     .input(
       z.object({
         exchangeHouseId: z.number().int().positive(),
@@ -141,6 +145,7 @@ export const exchangeRouter = router({
     }),
 
   withdraw: treasuryManagerProcedure
+    .use(requireAtomicPermission("treasury.exchange.create"))
     .input(
       z.object({
         exchangeHouseId: z.number().int().positive(),
@@ -168,6 +173,7 @@ export const exchangeRouter = router({
     }),
 
   buyUsd: treasuryManagerProcedure
+    .use(requireAtomicPermission("treasury.exchange.exchange_rate"))
     .input(
       z.object({
         exchangeHouseId: z.number().int().positive(),
@@ -242,6 +248,7 @@ export const exchangeRouter = router({
     }),
 
   reverse: treasuryManagerProcedure
+    .use(requireAtomicPermission("treasury.exchange.settle"))
     .input(z.object({ txnId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
       const branchId = ctx.user.branchId == null ? 0 : Number(ctx.user.branchId);
@@ -257,23 +264,28 @@ export const exchangeRouter = router({
 
   // اعتماد ثانٍ (SOD، تدقيق ٢٥/٧) لإيداع الدولار المباشر المعلّق: طابور المعلّقات + الاعتماد.
   pendingDeposits: treasuryManagerReadProcedure
+    .use(requireAtomicPermission("treasury.exchange.view"))
     .input(z.object({ exchangeHouseId: z.number().int().positive().optional() }).optional())
     .query(async ({ input, ctx }) => {
-      // عزل مدير الفرع (قرار المالك ١٢/٨): المدير يرى طابور فرعه فقط؛ المالك/الأدمن null = كلّ الفروع.
-      // غير الأدمن بلا فرع مُسنَد ⇒ رفضٌ صريح بدل الفلترة على فرع 0 (طابور فارغٌ زوراً — P2 Codex).
-      if (ctx.user.role !== "admin" && ctx.user.branchId == null) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم" });
+      const centralUnassigned =
+        canCrossBranches(ctx.user) ||
+        (ctx.user.role === "accountant" && ctx.user.branchId == null);
+      if (!centralUnassigned && ctx.user.branchId == null) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مسند لهذا المستخدم" });
       }
-      const restrictBranchId = ctx.user.role === "admin" ? null : Number(ctx.user.branchId);
+      const restrictBranchId = centralUnassigned && ctx.user.branchId == null ? null : (canCrossBranches(ctx.user) ? null : Number(ctx.user.branchId));
       return listPendingExchangeDeposits(input?.exchangeHouseId, restrictBranchId);
     }),
 
   approveDeposit: treasuryManagerProcedure
+    .use(requireAtomicPermission("treasury.exchange.settle"))
     .input(z.object({ txnId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
-      // عزل مدير الفرع (قرار المالك ١٢/٨): غير الأدمن بلا فرع مُسنَد يُرفَض صراحةً (لا يعتمد على فرع 0 — P2 Codex).
-      if (ctx.user.role !== "admin" && ctx.user.branchId == null) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم" });
+      const centralUnassigned =
+        canCrossBranches(ctx.user) ||
+        (ctx.user.role === "accountant" && ctx.user.branchId == null);
+      if (!centralUnassigned && ctx.user.branchId == null) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مسند لهذا المستخدم" });
       }
       const branchId = ctx.user.branchId == null ? 0 : Number(ctx.user.branchId);
       const res = await approveExchangeDeposit(input.txnId, actorOf(ctx, branchId));
@@ -292,6 +304,7 @@ export const exchangeRouter = router({
     .query(async ({ input }) => getExchangeStatement(input)),
 
   reconcile: treasuryManagerReadProcedure
+    .use(requireAtomicPermission("treasury.exchange.settle"))
     .input(
       z.object({
         exchangeHouseId: z.number().int().positive(),

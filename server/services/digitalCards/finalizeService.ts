@@ -1000,9 +1000,14 @@ export async function reprintDetails(db: DB, invoiceId: number, branchId?: numbe
 }
 
 /** تفاصيل البيع الرقميّ لفاتورة — للطباعة والتقارير. */
-export async function getSaleDetails(db: DB, invoiceId: number, branchId?: number | null) {
+export async function getSaleDetails(
+  db: DB,
+  invoiceId: number,
+  branchId?: number | null,
+  options?: { includeCost?: boolean },
+) {
   await assertInvoiceBranch(db, invoiceId, branchId);
-  return db
+  const rows = await db
     .select({
       id: digitalSaleDetails.id,
       invoiceItemId: digitalSaleDetails.invoiceItemId,
@@ -1028,6 +1033,14 @@ export async function getSaleDetails(db: DB, invoiceId: number, branchId?: numbe
       ...(branchId == null ? [] : [eq(invoices.branchId, branchId)]),
     ))
     .orderBy(asc(digitalSaleDetails.id));
+  if (options?.includeCost === false) {
+    return rows.map((row) => ({
+      ...row,
+      providerShare: null,
+      profit: null,
+    }));
+  }
+  return rows;
 }
 
 async function assertInvoiceBranch(runner: DB | Tx, invoiceId: number, branchId?: number | null): Promise<void> {

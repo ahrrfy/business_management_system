@@ -24,7 +24,7 @@ const TABS: HubTab[] = [
   { value: "orders", label: "الطلبات", Component: OrderFulfillment },
   { value: "categories", label: "الفئات", gate: { adminOnly: true }, Component: StoreCategories },
   { value: "catalog", label: "الكتالوج والعرض", gate: { managerOnly: true }, Component: StoreCatalog },
-  { value: "promotions", label: "العروض والتوصيل المجاني", gate: { managerOnly: true }, Component: StorePromotionsManager },
+  { value: "promotions", label: "العروض والتوصيل المجاني", gate: { adminOnly: true }, Component: StorePromotionsManager },
   { value: "analytics", label: "التحليلات", gate: { managerOnly: true }, Component: StoreAnalytics },
   { value: "banners", label: "البنرات", gate: { adminOnly: true }, Component: BannerManager },
   { value: "loyalty", label: "الولاء", gate: { adminOnly: true }, Component: LoyaltyManager },

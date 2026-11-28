@@ -10,7 +10,7 @@
 // النسخة = بصمة محتوى: count + SUM(CRC32) على الحقول المُصدَّرة بالضبط لكل جدول — تتغيّر
 // إذا-وفقط-إذا تغيّر ما يصل العميل (تفصيل المبدأ فوق catalogVersionParts أدناه).
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   branchStock,
   customers,
@@ -54,13 +54,35 @@ function toYmdStr(v: Date | string | null | undefined): string | null {
 // لا اعتماد على updatedAt إطلاقاً (دقّته ثانية واحدة، وتعديلٌ في نفس ثانية الإدراج يفلت منه؛
 // وproductUnits/البدائل بلا updatedAt أصلاً). النتيجة: النسخة تتغيّر إذا-وفقط-إذا تغيّر ما
 // يصل العميل فعلاً.
-async function catalogVersionParts(db: NonNullable<ReturnType<typeof getDb>>): Promise<string> {
-  const posAutoPromoWhere = and(
+function posAutoPromoPredicate(branchId?: number | null) {
+  return and(
     eq(promotions.isActive, true),
     eq(promotions.applicationMode, "AUTO"),
     eq(promotions.isStoreManaged, false),
     inArray(promotions.channel, ["ALL", "POS_ONLY"]),
+    ...(branchId != null ? [or(isNull(promotions.branchId), eq(promotions.branchId, branchId))!] : []),
   );
+}
+
+function customerBranchPredicate(branchId?: number | null) {
+  if (branchId == null) return undefined;
+  return sql`(
+    EXISTS (SELECT 1 FROM invoices iv WHERE iv.customerId = ${customers.id} AND iv.branchId = ${branchId})
+    OR EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.customerId = ${customers.id} AND ae.branchId = ${branchId})
+    OR EXISTS (SELECT 1 FROM workOrders wo WHERE wo.customerId = ${customers.id} AND wo.branchId = ${branchId})
+  )`;
+}
+
+export interface OfflineSnapshotScopeOptions {
+  branchId?: number | null;
+  includePhones?: boolean;
+}
+
+async function catalogVersionParts(
+  db: NonNullable<ReturnType<typeof getDb>>,
+  branchId?: number | null,
+): Promise<string> {
+  const posAutoPromoWhere = posAutoPromoPredicate(branchId);
   const [prod] = await db
     .select({
       cnt: sql<number>`count(*)`,
@@ -133,7 +155,8 @@ async function catalogVersionParts(db: NonNullable<ReturnType<typeof getDb>>): P
     // وsearchText للقطة، لتتطابق تسمية الكاشير أوفلاين مع الكاشير أونلاين تماماً + تضمين الحقلين في الـCRC.
     // v7: فلترة لقطة الأوفلاين ومخزونها وفق stockUsage القابل للبيع فقط + إدخال stockUsage في CRC.
     // v8 (M4 / F24): تضمين العروض الترويجية النشطة (ALL, POS_ONLY) وأهدافها وشرائحها في بصمة الـCRC.
-    "v8",
+    "v9",
+    branchId == null ? "all" : `b${branchId}`,
     prod.cnt, prod.crc,
     vars.cnt, vars.crc,
     prices.cnt, prices.crc,
@@ -145,21 +168,36 @@ async function catalogVersionParts(db: NonNullable<ReturnType<typeof getDb>>): P
   ].join("|");
 }
 
-async function customersVersionPart(db: NonNullable<ReturnType<typeof getDb>>): Promise<string> {
+async function customersVersionPart(
+  db: NonNullable<ReturnType<typeof getDb>>,
+  opts: OfflineSnapshotScopeOptions = {},
+): Promise<string> {
+  const includePhones = opts.includePhones !== false;
+  const branchPred = customerBranchPredicate(opts.branchId);
+  const phoneExpr = includePhones ? sql`coalesce(${customers.phone}, '')` : sql`''`;
   const [c] = await db
     .select({
       cnt: sql<number>`count(*)`,
-      crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${customers.id}, ${customers.name}, coalesce(${customers.phone}, ''), coalesce(${customers.defaultPriceTier}, ''), ${customers.isActive}))), 0)`,
+      crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${customers.id}, ${customers.name}, ${phoneExpr}, coalesce(${customers.defaultPriceTier}, ''), ${customers.isActive}))), 0)`,
     })
-    .from(customers);
-  return ["v1", c.cnt, c.crc].join("|");
+    .from(customers)
+    .where(branchPred);
+  return [
+    "v2",
+    opts.branchId == null ? "all" : `b${opts.branchId}`,
+    includePhones ? "ph1" : "ph0",
+    c.cnt,
+    c.crc,
+  ].join("|");
 }
 
-export async function buildOfflineVersions(): Promise<OfflineVersions> {
+export async function buildOfflineVersions(
+  opts: OfflineSnapshotScopeOptions = {},
+): Promise<OfflineVersions> {
   const db = requireDbOrThrow();
   const [catalogVersion, customersVersion] = await Promise.all([
-    catalogVersionParts(db),
-    customersVersionPart(db),
+    catalogVersionParts(db, opts.branchId),
+    customersVersionPart(db, opts),
   ]);
   return { catalogVersion, customersVersion };
 }
@@ -168,11 +206,13 @@ export async function buildOfflineVersions(): Promise<OfflineVersions> {
  *  (`isPrintService`) والعميل يعرضها حسب وضع الشاشة — نفس فلسفة `posVisibility`.
  *  الكتالوج والأسعار مشتركة على مستوى الشركة (مثل posList) — المحجوب فرعياً هو المخزون
  *  فقط وله لقطته المنفصلة `buildStockSnapshot`. */
-export async function buildCatalogSnapshot(): Promise<OfflineCatalogSnapshot> {
+export async function buildCatalogSnapshot(
+  opts: { branchId?: number | null } = {},
+): Promise<OfflineCatalogSnapshot> {
   const db = requireDbOrThrow();
 
   const [version, base, priceRows, aliasRows, promoRows] = await Promise.all([
-    catalogVersionParts(db),
+    catalogVersionParts(db, opts.branchId),
     db
       .select({
         productUnitId: productUnits.id,
@@ -225,14 +265,7 @@ export async function buildCatalogSnapshot(): Promise<OfflineCatalogSnapshot> {
     db
       .select()
       .from(promotions)
-      .where(
-        and(
-          eq(promotions.isActive, true),
-          eq(promotions.applicationMode, "AUTO"),
-          eq(promotions.isStoreManaged, false),
-          inArray(promotions.channel, ["ALL", "POS_ONLY"]),
-        ),
-      ),
+      .where(posAutoPromoPredicate(opts.branchId)),
   ]);
 
   const promoIds = promoRows.map((p) => Number(p.id));
@@ -447,10 +480,14 @@ export async function buildStockSnapshot(branchId: number): Promise<OfflineStock
   return rows;
 }
 
-export async function buildCustomersSnapshot(): Promise<OfflineCustomersSnapshot> {
+export async function buildCustomersSnapshot(
+  opts: OfflineSnapshotScopeOptions = {},
+): Promise<OfflineCustomersSnapshot> {
   const db = requireDbOrThrow();
+  const includePhones = opts.includePhones !== false;
+  const branchPred = customerBranchPredicate(opts.branchId);
   const [version, rows] = await Promise.all([
-    customersVersionPart(db),
+    customersVersionPart(db, opts),
     db
       .select({
         id: customers.id,
@@ -459,16 +496,19 @@ export async function buildCustomersSnapshot(): Promise<OfflineCustomersSnapshot
         defaultPriceTier: customers.defaultPriceTier,
       })
       .from(customers)
-      .where(eq(customers.isActive, true)),
+      .where(branchPred ? and(eq(customers.isActive, true), branchPred) : eq(customers.isActive, true)),
   ]);
   return {
     version,
-    rows: rows.map((r) => ({
-      id: Number(r.id),
-      name: r.name,
-      phone: r.phone,
-      defaultPriceTier: (r.defaultPriceTier as OfflinePriceTier | null) ?? null,
-      searchText: normalizeSearchText([r.name, r.phone].filter(Boolean).join(" ")),
-    })),
+    rows: rows.map((r) => {
+      const phone = includePhones ? r.phone : null;
+      return {
+        id: Number(r.id),
+        name: r.name,
+        phone,
+        defaultPriceTier: (r.defaultPriceTier as OfflinePriceTier | null) ?? null,
+        searchText: normalizeSearchText([r.name, phone].filter(Boolean).join(" ")),
+      };
+    }),
   };
 }

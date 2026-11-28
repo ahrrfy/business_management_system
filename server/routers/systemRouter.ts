@@ -94,13 +94,18 @@ export const systemRouter = router({
         name: z.string().max(180),
         scope: z.enum(["sql", "entry"]).optional(),
         password: z.string().max(256).optional(),
+        confirm: z.string().max(180).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
       const scope = input.scope ?? "sql";
       const hasPassword = typeof input.password === "string" && input.password.length > 0;
+      const hasConfirm = typeof input.confirm === "string" && input.confirm.trim().length > 0;
       if (scope === "entry" && hasPassword) {
         await assertPassword(ctx, input.password!);
+      }
+      if (scope === "entry" && hasConfirm) {
+        await assertConfirm(input.confirm!);
       }
       let ok: boolean;
       try {
@@ -108,6 +113,7 @@ export const systemRouter = router({
           scope,
           isOwner: ctx.user.isOwner === true,
           passwordVerified: scope === "entry" && hasPassword,
+          confirmVerified: scope === "entry" ? hasConfirm : undefined,
           actorId: ctx.user.id,
         });
       } catch (error) {

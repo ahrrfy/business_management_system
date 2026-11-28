@@ -207,6 +207,17 @@ export const hrEnterpriseRouter = router({
       .mutation(({ input, ctx }) =>
         bonusSvc.paySpotBonusCash(toActor(ctx), input),
       ),
+
+    cancel: hrWrite
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          reason: z.string().trim().max(255).nullish(),
+        }),
+      )
+      .mutation(({ input, ctx }) =>
+        bonusSvc.cancelSpotBonus(toActor(ctx), input),
+      ),
   }),
 
   // —— التنقلات الإدارية بين الفروع والأقسام ——

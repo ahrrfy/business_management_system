@@ -56,6 +56,7 @@ import {
   shortHash,
 } from "./lib/imageStore";
 import { logger } from "./logger";
+import { digitalImageHash } from "./services/digitalCards/imageHelpers";
 import { resolveKioskDevice } from "./services/kioskDeviceService";
 import { inspectStorefrontContext } from "./services/storefrontContextService";
 import { findStorefrontCustomizationAssetForStaff } from "./services/storefrontCustomizationAssetService";
@@ -248,21 +249,51 @@ export function orderCustomizationAssetUrl(assetKey: string): string {
  * ⚠️ **للعلنيّ فقط `public` بلا `Vary`:** إضافتها هناك تُجزّئ الكاش المشترك بلا مقابل (الردّ لا
  * يعتمد على الكوكي أصلاً) فتُضعف مكسب #212/#213.
  */
+function isStudioTempUser(user: { openId?: string | null } | null | undefined): boolean {
+  return typeof user?.openId === "string" && user.openId.startsWith("studio-temp:");
+}
+
+function staffImageModuleAllowed(
+  user: AuthUser,
+  operations: readonly string[],
+  modules: readonly (keyof PermissionMap)[],
+): boolean {
+  if (isStudioTempUser(user)) return false;
+  if (user.isOwner === true || user.role === "admin") return true;
+  if (hasOperationPolicy(user)) {
+    return operations.some((op) => operationDecision(user, op).allowed);
+  }
+  const perms = resolvePermissions(
+    user.role as RoleKey,
+    (user.permissionsOverride as PermissionMap | null) ?? null,
+  );
+  return modules.some((m) => (perms[m] ?? "NONE") !== "NONE");
+}
+
 function sendImage(
   req: Request,
   res: Response,
   dataUrl: string | null,
   visibility: "public" | "private",
   requestedWidth: PublicProductImageWidth | null = null,
+  expectedVersion?: string,
 ): Response {
   const img = decodeDataUrl(dataUrl);
   if (!img) return res.status(404).end();
 
-  const etag = `"${imageHash(dataUrl!)}"`;
+  const currentHash = expectedVersion ?? imageHash(dataUrl!);
+  const etag = `"${currentHash}"`;
+  const hasMatchingVersion =
+    typeof req.query.v === "string" && req.query.v === currentHash;
 
   // ترويسات التخبئة **قبل** فحص 304: الردّ ٣٠٤ يجب أن يحمل ما يحمله ٢٠٠ منها (خصوصاً `Vary`)
   // وإلّا حدّث الكاش مُدخَله من ردٍّ لا يصف تجزئته. (RFC 7232 §4.1)
-  res.setHeader("Cache-Control", `${visibility}, max-age=${ONE_YEAR}, immutable`);
+  res.setHeader(
+    "Cache-Control",
+    hasMatchingVersion
+      ? `${visibility}, max-age=${ONE_YEAR}, immutable`
+      : `${visibility}, max-age=0, must-revalidate`,
+  );
   if (visibility === "private") res.setHeader("Vary", "Cookie");
   res.setHeader("ETag", etag);
   if (requestedWidth != null) res.setHeader("X-Image-Variant", "original-fallback");
@@ -579,12 +610,17 @@ async function sendStoredProductImage(
  *
  * الكوكي تُرسَل تلقائياً مع طلب `<img>` لأنه **نفس الأصل** ⇒ لا يلزم تعديل الواجهة.
  */
-async function kioskViewerAllowed(req: Request): Promise<boolean> {
+async function kioskViewerStatus(req: Request): Promise<200 | 401 | 403> {
+  if ((await resolveKioskDevice(req)) != null) return 200;
   const auth = await authenticateExpressRequest(req);
-  if (auth.ok) return true;
-  if ((await resolveKioskDevice(req)) != null) return true;
-
-  return false;
+  if (!auth.ok) return auth.status;
+  return staffImageModuleAllowed(
+    auth.user,
+    ["kiosk.catalog", "kiosk.devices.list", "catalog.list", "catalog.posList"],
+    ["products", "pos", "sales", "store"],
+  )
+    ? 200
+    : 403;
 }
 
 type BannerImageSlot = { url: string; mobileUrl?: string | null; sortOrder?: number; isActive?: boolean; effectiveFrom?: string | null; effectiveTo?: string | null };
@@ -732,6 +768,23 @@ export function imageRouter(): Router {
     try {
       const auth = await authenticateExpressRequest(req);
       if (!auth.ok) return res.status(auth.status).end();
+      if (
+        !staffImageModuleAllowed(
+          auth.user,
+          [
+            "catalog.list",
+            "catalog.get",
+            "catalog.posList",
+            "inventory.stockStatus",
+            "storeAdmin.catalog.list",
+            "storeAdmin.orders.detail",
+            "productStudio.campaigns.list",
+          ],
+          ["products", "inventory", "store", "pos", "sales", "purchases", "workorders"],
+        )
+      ) {
+        return res.status(403).end();
+      }
       const row = (
         await db
           .select({
@@ -773,6 +826,7 @@ export function imageRouter(): Router {
 
     try {
       const { user } = await getSessionContext(req);
+      if (isStudioTempUser(user)) return res.status(403).end();
       let identity: PortalIdentity;
       try {
         identity = await resolvePortalIdentity(
@@ -845,7 +899,8 @@ export function imageRouter(): Router {
     if (!db) return res.status(503).end();
 
     try {
-      if (!(await kioskViewerAllowed(req))) return res.status(401).end();
+      const viewerStatus = await kioskViewerStatus(req);
+      if (viewerStatus !== 200) return res.status(viewerStatus).end();
 
       const row = (
         await db
@@ -903,6 +958,10 @@ export function imageRouter(): Router {
       }
 
       const user = rawUser as AuthUser;
+      if (isStudioTempUser(user)) {
+        preventCachingStoredImageFailure(res);
+        return res.status(403).end();
+      }
       if (user.isOwner) normalizeOwnerAuthority(user);
       else await resolveCustomRole(user);
 
@@ -1006,6 +1065,20 @@ export function imageRouter(): Router {
     try {
       const auth = await authenticateExpressRequest(req);
       if (!auth.ok) return res.status(auth.status).end();
+      if (
+        !staffImageModuleAllowed(
+          auth.user,
+          [
+            "digitalCards.providers.list",
+            "digitalCards.offerings.list",
+            "digitalCards.pos.listCards",
+            "digitalCards.sales.saleDetails",
+          ],
+          ["digital_cards", "pos", "sales", "reports"],
+        )
+      ) {
+        return res.status(403).end();
+      }
       const row = (
         await db
           .select({ logoUrl: digitalProviders.logoUrl })
@@ -1013,7 +1086,15 @@ export function imageRouter(): Router {
           .where(eq(digitalProviders.id, id))
           .limit(1)
       )[0];
-      return sendImage(req, res, row?.logoUrl?.trim() || null, "private");
+      const logoUrl = row?.logoUrl?.trim() || null;
+      return sendImage(
+        req,
+        res,
+        logoUrl,
+        "private",
+        null,
+        logoUrl ? digitalImageHash(logoUrl) : undefined,
+      );
     } catch (e) {
       logger.error({ err: e, digitalProviderId: id }, "img: digital provider image fetch failed");
       return res.status(500).end();
@@ -1031,6 +1112,20 @@ export function imageRouter(): Router {
     try {
       const auth = await authenticateExpressRequest(req);
       if (!auth.ok) return res.status(auth.status).end();
+      if (
+        !staffImageModuleAllowed(
+          auth.user,
+          [
+            "digitalCards.offerings.list",
+            "digitalCards.providers.list",
+            "digitalCards.pos.listCards",
+            "digitalCards.sales.saleDetails",
+          ],
+          ["digital_cards", "pos", "sales", "reports"],
+        )
+      ) {
+        return res.status(403).end();
+      }
       const row = (
         await db
           .select({
@@ -1042,8 +1137,18 @@ export function imageRouter(): Router {
           .where(eq(digitalOfferings.id, id))
           .limit(1)
       )[0];
-      const effective = row?.imageUrl?.trim() || row?.providerLogoUrl?.trim() || null;
-      return sendImage(req, res, effective, "private");
+      const ownTrimmed = row?.imageUrl?.trim() || null;
+      const providerTrimmed = row?.providerLogoUrl?.trim() || null;
+      const effective = ownTrimmed || providerTrimmed;
+      const variant = ownTrimmed ? "custom" : "inherited";
+      return sendImage(
+        req,
+        res,
+        effective,
+        "private",
+        null,
+        effective ? digitalImageHash(effective, variant) : undefined,
+      );
     } catch (e) {
       logger.error({ err: e, digitalOfferingId: id }, "img: digital offering image fetch failed");
       return res.status(500).end();

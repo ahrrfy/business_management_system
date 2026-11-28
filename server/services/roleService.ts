@@ -11,7 +11,7 @@
  */
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import {
   ALL_PERMISSION_MODULE_KEYS,
   ALL_ROLES,
@@ -37,9 +37,10 @@ import {
   dailyOperationPaths,
 } from "@shared/roleOperationPresets";
 import { nanoid } from "nanoid";
-import { roles, users } from "../../drizzle/schema";
+import { roles, userSessions, users } from "../../drizzle/schema";
 import { getDb } from "../db";
-import { withTx, type Actor } from "./tx";
+import { evictUserRealtimeStreams } from "../realtime";
+import { enqueuePostCommit, withTx, type Actor } from "./tx";
 import { extractInsertId } from "../lib/insertId";
 import {
   assertOperationPolicyRevision,
@@ -334,10 +335,27 @@ export async function updateRole(input: UpdateRoleInput, _actor: Actor) {
       );
     // تغيير الدور يُبطل جلسات أصحابه (الصلاحيات/الفئة قد تغيّرت) كي يُعاد تحميل السياق.
     const affectedUserIds = Array.from(locked.users.values())
-      .filter((user) => user.customRoleId === input.id).map((user) => user.id);
-    if (affectedUserIds.length)
-      await tx.update(users).set({ sessionsValidFrom: new Date() })
+      .filter((user) => user.customRoleId === input.id)
+      .map((user) => user.id);
+    if (affectedUserIds.length) {
+      const now = new Date();
+      await tx
+        .update(users)
+        .set({ sessionsValidFrom: now })
         .where(inArray(users.id, affectedUserIds));
+      await tx
+        .update(userSessions)
+        .set({ revokedAt: now })
+        .where(
+          and(
+            inArray(userSessions.userId, affectedUserIds),
+            isNull(userSessions.revokedAt),
+          ),
+        );
+      enqueuePostCommit(tx, () => {
+        for (const uid of affectedUserIds) evictUserRealtimeStreams(uid);
+      });
+    }
     return { id: input.id, changed: true, operationPolicyRevision };
   });
 }
@@ -355,7 +373,30 @@ export async function setRoleActive(id: number, isActive: boolean, _actor: Actor
     await tx.update(roles).set({ isActive }).where(eq(roles.id, id));
     // ش٢: تغيير حالة الدور يُبطل جلسات أصحابه (تناظرٌ مع updateRole:201 الذي يُبطلها عند تعديل الخريطة).
     // تعطيلٌ ⇒ يُعاد تحميل السياق فيهبطون فشلاً مغلقاً؛ تفعيلٌ ⇒ يستعيدون صلاحيات الدور فوراً بلا كاش قديم.
-    await tx.update(users).set({ sessionsValidFrom: new Date() }).where(eq(users.customRoleId, id));
+    const affectedUsers = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.customRoleId, id));
+    const affectedUserIds = affectedUsers.map((u) => Number(u.id));
+    if (affectedUserIds.length) {
+      const now = new Date();
+      await tx
+        .update(users)
+        .set({ sessionsValidFrom: now })
+        .where(inArray(users.id, affectedUserIds));
+      await tx
+        .update(userSessions)
+        .set({ revokedAt: now })
+        .where(
+          and(
+            inArray(userSessions.userId, affectedUserIds),
+            isNull(userSessions.revokedAt),
+          ),
+        );
+      enqueuePostCommit(tx, () => {
+        for (const uid of affectedUserIds) evictUserRealtimeStreams(uid);
+      });
+    }
     return { id, isActive };
   });
 }

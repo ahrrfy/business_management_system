@@ -433,8 +433,9 @@ export const userRouter = router({
 
   /** توليد باركود الشارة ذاتياً للمدير/المسؤول (من شاشة «حسابي») */
   generateMyBadgeBarcode: selfServiceProcedure
-    .mutation(async ({ ctx }) => {
-      const res = await generateMyBadgeBarcode(ctx.user.id);
+    .input(z.object({ currentPassword: z.string().min(1) }))
+    .mutation(async ({ ctx, input }) => {
+      const res = await generateMyBadgeBarcode(ctx.user.id, input.currentPassword);
       await logAudit(ctx, {
         action: "user.generateMyBadgeBarcode",
         entityType: "user",
@@ -444,10 +445,10 @@ export const userRouter = router({
       return res;
     }),
 
-  /** مسح باركود الشارة ذاتياً (من شاشة «حسابي») */
   clearMyBadgeBarcode: selfServiceProcedure
-    .mutation(async ({ ctx }) => {
-      const res = await clearMyBadgeBarcode(ctx.user.id);
+    .input(z.object({ currentPassword: z.string().min(1) }))
+    .mutation(async ({ ctx, input }) => {
+      const res = await clearMyBadgeBarcode(ctx.user.id, input.currentPassword);
       await logAudit(ctx, {
         action: "user.clearMyBadgeBarcode",
         entityType: "user",

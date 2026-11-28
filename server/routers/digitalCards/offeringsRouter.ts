@@ -1,8 +1,9 @@
 // العروض (البطاقات/الاشتراكات) — راوتر البطاقات الرقمية والاشتراكات.
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { z } from "zod";
 import { nonNegMoneyString } from "../../lib/schemas";
-import { offeringService } from "../../services/digitalCards";
+import { offeringService, pricingService } from "../../services/digitalCards";
 import { withTx } from "../../services/tx";
 import { digitalCardsAdminReadProcedure, digitalCardsManagerProcedure, router } from "../../trpc";
 import { actorOf, idInput, requireDb, scopedBranchOf } from "./shared";
@@ -63,11 +64,59 @@ export const offeringsRouter = router({
         categoryId: z.number().int().positive().nullish(),
         productId: z.number().int().positive().nullish(),
         branches: z.array(offeringBranchSchema).min(1),
+        initialPrice: z
+          .object({
+            businessDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+            providerShare: nonNegMoneyString,
+            sellPrice: nonNegMoneyString,
+          })
+          .optional(),
       }),
     )
-    .mutation(async ({ input, ctx }) =>
-      withTx((tx) => offeringService.createOffering(tx, input, actorOf(ctx))),
-    ),
+    .mutation(async ({ input, ctx }) => {
+      if (scopedBranchOf(ctx) != null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر انشاء البطاقة الرقمية",
+            why: "تعريف البطاقات في الكتالوج المركزي محصور بالادارة العامة او المالك",
+            doThis: "اطلب من مسؤول النظام اضافة البطاقة وربطها بفرعك",
+          }),
+        });
+      }
+      const actor = actorOf(ctx);
+      return withTx(async (tx) => {
+        const created = await offeringService.createOffering(tx, input, actor);
+        if (input.initialPrice) {
+          for (const b of input.branches) {
+            const { batchId } = await pricingService.createOrGetDraft(
+              tx,
+              {
+                branchId: b.branchId,
+                providerId: input.providerId,
+                businessDate: input.initialPrice.businessDate,
+              },
+              actor,
+            );
+            await pricingService.saveDraft(
+              tx,
+              {
+                batchId,
+                lines: [
+                  {
+                    offeringId: created.offeringId,
+                    providerShare: input.initialPrice.providerShare,
+                    sellPrice: input.initialPrice.sellPrice,
+                  },
+                ],
+              },
+              actor,
+            );
+          }
+        }
+        return created;
+      });
+    }),
 
   update: digitalCardsManagerProcedure
     .input(
@@ -91,14 +140,26 @@ export const offeringsRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) =>
-      withTx((tx) => offeringService.updateOffering(tx, input, actorOf(ctx))),
+      withTx((tx) =>
+        offeringService.updateOffering(tx, input, actorOf(ctx), scopedBranchOf(ctx)),
+      ),
     ),
 
   toggle: digitalCardsManagerProcedure
     .input(z.object({ id: z.number().int().positive(), isActive: z.boolean() }))
-    .mutation(async ({ input, ctx }) =>
-      withTx((tx) => offeringService.updateOffering(tx, input, actorOf(ctx))),
-    ),
+    .mutation(async ({ input, ctx }) => {
+      if (scopedBranchOf(ctx) != null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر تغيير حالة البطاقة المركزية",
+            why: "تعطيل او تفعيل البطاقة على مستوى الشركة محصور بالادارة العامة او المالك",
+            doThis: "راجع مسؤول النظام لتغيير حالة البطاقة في الكتالوج العام",
+          }),
+        });
+      }
+      return withTx((tx) => offeringService.updateOffering(tx, input, actorOf(ctx), null));
+    }),
 
   reorder: digitalCardsManagerProcedure
     .input(

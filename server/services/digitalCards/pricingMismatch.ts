@@ -1,5 +1,6 @@
 /** أسعار بداية اليوم (ش٤) — بلاغ «السعر لدى الجهاز مختلف» (§٧.٥ من وثيقة التصميم). */
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, desc, eq, sql } from "drizzle-orm";
 import {
   branches,
@@ -114,7 +115,7 @@ export async function listMismatchReports(
 /** رفض البلاغ (لا يمسّ أيّ سعر). */
 export async function rejectMismatch(
   tx: Tx,
-  input: { reportId: number; notes?: string | null },
+  input: { reportId: number; notes?: string | null; scopedBranchId?: number | null },
   actor: Actor,
 ): Promise<void> {
   const [report] = await tx
@@ -123,6 +124,19 @@ export async function rejectMismatch(
     .where(eq(digitalPriceChangeReports.id, input.reportId))
     .for("update");
   if (!report) throw new TRPCError({ code: "NOT_FOUND", message: "البلاغ غير موجود" });
+  if (
+    input.scopedBranchId != null &&
+    Number(report.branchId) !== input.scopedBranchId
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر رفض بلاغ فرق السعر",
+        why: "بلاغ فرق السعر يخص فرعا اخر خارج نطاق صلاحيتك",
+        doThis: "راجع بلاغات فروق الاسعار الخاصة بفرعك فقط",
+      }),
+    });
+  }
   if (report.status !== "OPEN") {
     throw new TRPCError({ code: "CONFLICT", message: "البلاغ عولِج مسبقاً" });
   }
@@ -144,7 +158,13 @@ export async function rejectMismatch(
  */
 export async function approveMismatch(
   tx: Tx,
-  input: { reportId: number; businessDate: string; sellPrice: string; notes?: string | null },
+  input: {
+    reportId: number;
+    businessDate: string;
+    sellPrice: string;
+    notes?: string | null;
+    scopedBranchId?: number | null;
+  },
   actor: Actor,
 ): Promise<{ reportId: number; batchId: number; priceVersionId: number }> {
   const [report] = await tx
@@ -153,6 +173,19 @@ export async function approveMismatch(
     .where(eq(digitalPriceChangeReports.id, input.reportId))
     .for("update");
   if (!report) throw new TRPCError({ code: "NOT_FOUND", message: "البلاغ غير موجود" });
+  if (
+    input.scopedBranchId != null &&
+    Number(report.branchId) !== input.scopedBranchId
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر اعتماد بلاغ فرق السعر",
+        why: "بلاغ فرق السعر يخص فرعا اخر خارج نطاق صلاحيتك",
+        doThis: "اعتمد بلاغات فروق الاسعار الخاصة بفرعك فقط",
+      }),
+    });
+  }
   if (report.status !== "OPEN") {
     throw new TRPCError({ code: "CONFLICT", message: "البلاغ عولِج مسبقاً" });
   }

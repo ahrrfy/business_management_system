@@ -50,12 +50,22 @@ const advanceRepaymentEvidence = z.object({
   clientRequestId: z.string().trim().min(8).max(80).regex(/^[A-Za-z0-9._:-]+$/),
 });
 
-function scopedPayrollBranch(user: {
-  isOwner?: boolean | null;
-  role: string;
-  branchId?: number | null;
-}): number | undefined {
+function scopedPayrollBranch(
+  user: {
+    isOwner?: boolean | null;
+    role: string;
+    branchId?: number | null;
+  },
+  allowCentralRead = false,
+): number | undefined {
   if (user.isOwner || user.role === "admin") return undefined;
+  if (
+    allowCentralRead &&
+    user.branchId == null &&
+    (user.role === "accountant" || user.role === "auditor")
+  ) {
+    return undefined;
+  }
   const branchId = Number(user.branchId ?? 0);
   if (!Number.isInteger(branchId) || branchId <= 0) {
     throw new TRPCError({ code: "FORBIDDEN", message: "نطاق الفرع مطلوب." });
@@ -682,14 +692,14 @@ export const payrollRouter = router({
         .optional(),
     )
     .query(({ input, ctx }) => {
-      const branchId = scopedPayrollBranch(ctx.user);
+      const branchId = scopedPayrollBranch(ctx.user, true);
       return adv.listAdvances(branchId == null ? input : { ...(input ?? {}), branchId });
     }),
 
   advanceBalance: hrRead
     .input(z.object({ employeeId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
-      const branchId = scopedPayrollBranch(ctx.user);
+      const branchId = scopedPayrollBranch(ctx.user, true);
       const [balance, capacity] = await Promise.all([
         adv.employeeBalance(input.employeeId, branchId),
         getEmployeeAdvanceCapacity({
@@ -834,6 +844,7 @@ export const payrollRouter = router({
           installmentsCount: input.installmentsCount,
           monthlyDeduction: input.monthlyDeduction,
           reason: input.note,
+          attachmentUrl: input.attachmentUrl,
           clientRequestId: input.clientRequestId,
         },
       );

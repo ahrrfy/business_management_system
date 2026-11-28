@@ -5,6 +5,12 @@ import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/form/PasswordInput";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { OperationPermissionMatrix } from "@/components/form/OperationPermissionMatrix";
+import { OperationalCapsPanel } from "@/components/permissions/OperationalCapsPanel";
+import {
+  resolveOperationalCaps,
+  type OperationalCaps,
+} from "@shared/atomicPermissions";
+import { dailyOperationPaths } from "@shared/roleOperationPresets";
 import {
   buildOperationPolicyFromLegacy,
   resolveOperationPolicy,
@@ -53,16 +59,14 @@ export interface AccountFieldsValue {
   permsOverride: PermissionMap;
   mustChangePassword: boolean;
   operationPolicy?: OperationPolicy | null;
+  operationalCaps?: OperationalCaps | null;
 }
 
-/** قيمة ابتدائية فارغة لحساب جديد.
- *  ش٣ — قلب الافتراضي الآمن: كان الافتراضي «cashier» العام (pos+sales+workorders=FULL ⇒ الأقسام
- *  الثلاثة) فيسهل أن يُنشأ حسابٌ يرى كلَّ شيء بلا قصد. الآن «user» (قراءة محدودة) — يستحيل أن يفتح
- *  حسابٌ الأقسام إلا بإسنادٍ صريح لدورٍ قياسيّ (كاشير تجزئة/طباعة/موظف استقبال)، ومعاينة الأثر تُظهره. */
 export const emptyAccountValue: AccountFieldsValue = {
   name: "", email: "", username: "", password: "", passwordConfirm: "",
   phone: "", jobTitle: "", hiredAt: "",
   role: "user", customRoleId: null, branchId: "", permsOverride: {}, mustChangePassword: true,
+  operationalCaps: null,
 };
 
 /** تحويل الاسم العربي إلى بريد مقترح @alroya.local. */
@@ -143,6 +147,17 @@ export function AccountFields({
   const selectedCustomRole = value.customRoleId
     ? customRoles.find((row) => row.id === value.customRoleId)
     : null;
+  const effectiveBaseRole = (selectedCustomRole?.baseRole as RoleKey) ?? value.role;
+  const inheritedOperationalCaps = useMemo(
+    () =>
+      resolveOperationalCaps(
+        String(selectedCustomRole?.key ?? effectiveBaseRole),
+        selectedCustomRole?.operationalCaps as OperationalCaps | null,
+        null,
+        effectiveBaseRole,
+      ),
+    [selectedCustomRole, effectiveBaseRole],
+  );
   const inheritedOperationPolicy = useMemo(() => {
     const base = (selectedCustomRole?.baseRole as RoleKey) ?? value.role;
     const modules = applyPermissionOverrides(
@@ -239,6 +254,7 @@ export function AccountFields({
         role: (selected?.baseRole as RoleKey) ?? "user",
         permsOverride: {},
         operationPolicy: null,
+        operationalCaps: null,
       });
     } else {
       onChange({
@@ -246,6 +262,7 @@ export function AccountFields({
         role: val as RoleKey,
         permsOverride: {},
         operationPolicy: null,
+        operationalCaps: null,
       });
     }
   }
@@ -434,7 +451,36 @@ export function AccountFields({
             value={value.operationPolicy ?? null}
             inherited={inheritedOperationPolicy}
             onChange={(operationPolicy) => onChange({ operationPolicy })}
+            dailyOperationPaths={dailyOperationPaths(
+              String(selectedCustomRole?.key ?? effectiveBaseRole),
+              effectiveBaseRole,
+            )}
+            operationalCaps={value.operationalCaps ?? null}
+            inheritedOperationalCaps={inheritedOperationalCaps}
+            onOperationalCapsChange={(operationalCaps) =>
+              onChange({ operationalCaps })
+            }
           />
+          <div className="mt-4 space-y-2 border-t pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-medium">السقوف الفردية</p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={value.operationalCaps == null}
+                onClick={() => onChange({ operationalCaps: null })}
+              >
+                وراثة جميع سقوف الدور
+              </Button>
+            </div>
+            <OperationalCapsPanel
+              caps={value.operationalCaps ?? null}
+              inheritedCaps={inheritedOperationalCaps}
+              inheritOnClear
+              onChange={(operationalCaps) => onChange({ operationalCaps })}
+            />
+          </div>
         </CardContent>
       </Card>
     </div>

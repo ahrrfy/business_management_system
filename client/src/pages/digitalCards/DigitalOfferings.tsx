@@ -177,6 +177,9 @@ function OfferingAssignmentsCell({
 export default function DigitalOfferings() {
   const digitalAccess = useDigitalGiftOperationAccess();
   const utils = trpc.useUtils();
+  const me = trpc.auth.me.useQuery();
+  const canManageCentralCatalog =
+    me.data?.role === "admin" || me.data?.isOwner === true;
   const list = digitalAccess.query("digitalCards.offerings.list", trpc.digitalCards.offerings.list.useQuery(undefined, { enabled: digitalAccess.can("digitalCards.offerings.list") }));
   const providers = digitalAccess.query("digitalCards.providers.list", trpc.digitalCards.providers.list.useQuery(undefined, { enabled: digitalAccess.can("digitalCards.providers.list") }));
   const branches = digitalAccess.query("branches.list", trpc.branches.list.useQuery(undefined, { enabled: digitalAccess.can("branches.list") }));
@@ -253,8 +256,12 @@ export default function DigitalOfferings() {
   const createMut = trpc.digitalCards.offerings.create.useMutation({
     onSuccess: () => {
       invalidate();
+      void utils.digitalCards.pricing.getMorningSheet.invalidate();
       setFormOpen(false);
-      notify.ok("أُضيفت البطاقة", "لن تظهر في الكاشير قبل نشر سعر لها.");
+      notify.ok(
+        "حفظت البطاقة واسعارها كمسودة",
+        "راجعها ثم ثبتها وانشرها من شاشة اسعار اليوم.",
+      );
     },
     onError: (e) => notify.err(e),
   });
@@ -390,42 +397,16 @@ export default function DigitalOfferings() {
     if (!fInitialCost.trim() || !fInitialSellPrice.trim()) {
       return notify.err("أدخل تكلفة الشراء وسعر البيع الأول للبطاقة");
     }
-    createMut.mutate(
-      {
-        providerId,
-        ...shared,
-        ...(imageUrl ? { imageUrl } : {}),
+    createMut.mutate({
+      providerId,
+      ...shared,
+      ...(imageUrl ? { imageUrl } : {}),
+      initialPrice: {
+        businessDate: todayYmd(),
+        providerShare: fInitialCost,
+        sellPrice: fInitialSellPrice,
       },
-      {
-        onSuccess: async (created) => {
-          try {
-            await Promise.all(
-              fBranchIds.map((branchId) =>
-                initialPriceMut.mutateAsync({
-                  branchId,
-                  providerId,
-                  businessDate: todayYmd(),
-                  lines: [
-                    {
-                      offeringId: created.offeringId,
-                      providerShare: fInitialCost,
-                      sellPrice: fInitialSellPrice,
-                    },
-                  ],
-                }),
-              ),
-            );
-            void utils.digitalCards.pricing.getMorningSheet.invalidate();
-            notify.ok(
-              "حُفظت البطاقة وأسعارها كمسوّدة",
-              "راجعها ثم ثبّتها وانشرها من شاشة أسعار اليوم.",
-            );
-          } catch {
-            // يظهر خطأ الحفظ من mutation؛ تبقى البطاقة صالحة للتسعير لاحقاً.
-          }
-        },
-      },
-    );
+    });
   }
 
   async function toggle(o: OfferingRow) {
@@ -650,7 +631,7 @@ export default function DigitalOfferings() {
               disabled: toggleMut.isPending,
               disabledReason: "توجد عملية تحديث قيد التنفيذ",
               onSelect: () => void toggle(row.original),
-              hidden: !digitalAccess.can("digitalCards.offerings.toggle"),
+              hidden: !canManageCentralCatalog || !digitalAccess.can("digitalCards.offerings.toggle"),
               gate: digitalAccess.canonical ? undefined : { roles: ["manager"], module: "digital_cards", level: "FULL" },
             },
           ]}
@@ -668,7 +649,7 @@ export default function DigitalOfferings() {
           <Button
             size="sm"
             onClick={openAdd}
-            disabled={!digitalAccess.can("digitalCards.offerings.create") || !digitalAccess.can("digitalCards.pricing.saveDraft") || activeProviders.length === 0}
+            disabled={!canManageCentralCatalog || !digitalAccess.can("digitalCards.offerings.create") || !digitalAccess.can("digitalCards.pricing.saveDraft") || activeProviders.length === 0}
           >
             <Plus className="size-4" /> بطاقة جديدة
           </Button>
