@@ -59,6 +59,9 @@ vi.mock("@/lib/trpc", () => ({
       approveRequest: {
         useMutation: (options: any) => { state.approvalOptions = options; return { isPending: false, mutate: vi.fn() }; },
       },
+      rejectRequest: {
+        useMutation: () => ({ isPending: false, mutate: vi.fn(), mutateAsync: vi.fn() }),
+      },
       withdrawRequest: {
         useMutation: (options: any) => ({
           isPending: false,

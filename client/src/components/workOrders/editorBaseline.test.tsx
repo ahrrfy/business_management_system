@@ -183,7 +183,7 @@ it("preserves typed input when latest revision becomes terminal and reload is de
   expect(container.querySelector("input")!.value).toBe("typed");
   vi.mocked(confirm).mockResolvedValueOnce(false); await click("تحميل الأحدث وإلغاء تعديلاتي");
   expect(container.querySelector("input")!.value).toBe("typed");
-  await click("تحميل الأحدث وإلغاء تعديلاتي"); expect(container.textContent).toContain("هذا الطلب مُسلَّم أو مُلغى");
+  await click("تحميل الأحدث وإلغاء تعديلاتي"); expect(container.textContent).toContain("هذا الطلب مسلم او ملغى");
 });
 it("rehydrates the same dialog after closing and opening, and resets the reason", async () => {
   await render(dialog()); await input(container.querySelector("input")!, "typed");

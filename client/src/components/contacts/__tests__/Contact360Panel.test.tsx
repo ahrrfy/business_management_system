@@ -138,6 +138,7 @@ const customer = {
     waConsent: "UNKNOWN",
   },
   invoices: [],
+  openTasks: [],
   conversations: [],
 };
 const supplier = {

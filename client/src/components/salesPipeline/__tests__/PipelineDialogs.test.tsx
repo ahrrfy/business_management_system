@@ -11,6 +11,21 @@ import {
 import { dateOnly } from "../pipelineFormSession";
 import type { LeadRow, OpportunityRow, PipelineOptions } from "../types";
 
+vi.mock("@/lib/trpc", () => ({
+  trpc: {
+    salesPipeline: {
+      options: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          isFetching: false,
+          isError: false,
+          refetch: vi.fn(),
+        }),
+      },
+    },
+  },
+}));
 vi.mock("@/components/ui/dialog", () => ({
   useDialogComposition: () => ({
     isComposing: () => false,
