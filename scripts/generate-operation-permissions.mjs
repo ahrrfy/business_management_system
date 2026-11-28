@@ -1764,6 +1764,10 @@ Object.assign(WORDS, {
   acquire: "حجز",
   heartbeat: "نبضات",
   lock: "قفل",
+  after: "بعد",
+  recreate: "اعادة انشاء",
+  three: "ثلاثية",
+  way: "مطابقة",
 });
 
 function labelFor(path, kind) {

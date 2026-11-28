@@ -53,7 +53,7 @@ type DeliveryWriteOffRequestActor = Actor & { requestAuthorized?: boolean };
 type DeliveryWriteOffReviewActor = Actor & { reviewAuthorized?: boolean };
 
 function assertRequestWriteOffAuthority(actor: DeliveryWriteOffRequestActor): void {
-  if (actor.role !== "admin" && actor.role !== "manager" && actor.requestAuthorized !== true) {
+  if (actor.isOwner !== true && actor.role !== "admin" && actor.role !== "manager" && actor.requestAuthorized !== true) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({

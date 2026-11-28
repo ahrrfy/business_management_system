@@ -67,7 +67,7 @@ export default function ContractPrices() {
   const isElevatedRole = canUserCrossBranches(me.data);
   const noAssignedBranch = me.data != null && me.data.branchId == null;
   const needsBranchChoice = noAssignedBranch && isElevatedRole && pickedBranch == null;
-  const branchId = Number(me.data?.branchId ?? pickedBranch ?? (branches.data?.[0]?.id ?? 1));
+  const branchId = me.data?.branchId ?? pickedBranch ?? null;
 
   const [customerId, setCustomerId] = useState<number | null>(null);
   const [dossierCustomerId, setDossierCustomerId] = useState<number | null>(null);
@@ -424,7 +424,7 @@ export default function ContractPrices() {
             {/* ── إضافة/تحديث سطر تعاقدي ── */}
             <div className="rounded-lg border bg-muted/20 p-3 space-y-3">
               <div className="text-sm font-bold">إضافة سعر تعاقدي</div>
-              {needsBranchChoice ? (
+              {needsBranchChoice || branchId == null ? (
                 <p className="text-xs text-[var(--sem-warn)]">اختر الفرع أعلاه أولاً لتفعيل البحث عن المنتج.</p>
               ) : picked == null ? (
                 <ProductSearchBar

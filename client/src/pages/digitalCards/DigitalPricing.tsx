@@ -1,4 +1,5 @@
 import { useDigitalGiftOperationAccess } from "@/lib/digitalGiftOperationAccess";
+import { ACTION_LABELS } from "@shared/actionLabels";
 // شاشة «أسعار الكروت اليوم» (ش٤). حقلان واضحان لكل صفّ: تكلفة المزوّد وسعر البيع.
 // الهامش وحراس الخسارة يأتيان **من الخادم** عبر معاينة مشتقّة من دالة النشر نفسها —
 // عمداً لا تُعاد قواعد القرار المالي هنا (§٧.٣ من وثيقة التصميم).
@@ -1000,7 +1001,7 @@ export default function DigitalPricing() {
               }
               onClick={submitMismatchApproval}
             >
-              {approveMut.isPending ? "جار الاعتماد..." : "اعتماد ونشر فورا"}
+              {approveMut.isPending ? ACTION_LABELS.approving : "اعتماد ونشر فورا"}
             </Button>
           </DialogFooter>
         </DialogContent>

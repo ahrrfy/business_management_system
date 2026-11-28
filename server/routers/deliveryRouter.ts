@@ -1357,16 +1357,6 @@ export const deliveryRouter = router({
   writeOff: deliveryManagerProcedure
     .input(deliveryWriteOffInput)
     .mutation(async ({ input, ctx }) => {
-      if (ctx.user.role !== "admin" && ctx.user.role !== "manager" && ctx.user.isOwner !== true) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: appErrorMessage({
-            what: "تعذر فتح طلب شطب عهدة COD",
-            why: "رفع طلب شطب عهدة COD محصور بمدير الفرع او المالك او الادمن",
-            doThis: "اطلب من مدير الفرع او الادمن رفع طلب الشطب من شاشة جهات التوصيل",
-          }),
-        });
-      }
       await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
       const branchId = effectiveBranch(ctx, input.branchId);
       const res = await retryOnDeadlock(() => requestDeliveryCodWriteOff({
