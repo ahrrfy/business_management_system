@@ -41,6 +41,7 @@ import { useLocation } from "wouter";
 import { selectClsSm } from "@/lib/ui/formStyles";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
+import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import {
   ApplicantDetailDialog,
   PaperDialog,
@@ -83,6 +84,11 @@ export default function Recruitment() {
   const vacancyOptsQ = trpc.recruitment.vacancyList.useQuery();
   const recOptsQ = trpc.recruitment.formOptions.useQuery();
   const me = trpc.auth.me.useQuery();
+  const { can } = useCatalogPeopleOperationAccess();
+  const canCreateApplicant = can("recruitment.create");
+  const canUpdateStage = can("recruitment.updateStage");
+  const canSetRating = can("recruitment.setRating");
+  const canConvertEmployee = can("employees.create");
   const canChooseCompanyWide = me.data?.role === "admin" || Boolean((me.data as { isOwner?: boolean } | null)?.isOwner);
 
   const input = useMemo(
@@ -213,9 +219,11 @@ export default function Recruitment() {
                   ({externalCount} عبر الرابط · {paperCount} ورقية/مؤرشفة)
                 </span>
               </div>
-              <Button size="sm" className="h-8 text-xs" onClick={() => setPaperOpen(true)} title="إدخال استمارة ورقية يدوياً للمتقدّم">
-                <Plus className="size-3.5" /> إدخال استمارة ورقية
-              </Button>
+              {canCreateApplicant && (
+                <Button size="sm" className="h-8 text-xs" onClick={() => setPaperOpen(true)} title="إدخال استمارة ورقية يدويا للمتقدم">
+                  <Plus className="size-3.5" /> إدخال استمارة ورقية
+                </Button>
+              )}
             </CardContent>
           </Card>
 
@@ -285,6 +293,7 @@ export default function Recruitment() {
                       }}
                       onDrop={(event) => {
                         event.preventDefault();
+                        if (!canUpdateStage) return;
                         const transferredId = Number(event.dataTransfer.getData("text/plain"));
                         const applicantId = Number.isInteger(transferredId) && transferredId > 0 ? transferredId : draggedApplicantId;
                         const applicant = rows.find((row) => row.id === applicantId);
@@ -309,7 +318,7 @@ export default function Recruitment() {
                           return (
                             <article
                               key={a.id}
-                              draggable={!move.isPending && a.convertedEmployeeId == null}
+                              draggable={canUpdateStage && !move.isPending && a.convertedEmployeeId == null}
                               onDragStart={(event) => {
                                 event.dataTransfer.effectAllowed = "move";
                                 event.dataTransfer.setData("text/plain", String(a.id));
@@ -356,7 +365,7 @@ export default function Recruitment() {
                                     <UserPlus className="size-3.5" /> عُيِّن كموظف (#{a.convertedEmployeeId})
                                   </Button>
                                 </div>
-                              ) : a.stage === "accepted" ? (
+                              ) : a.stage === "accepted" && canConvertEmployee ? (
                                 <div className="mt-2">
                                   <Button
                                     size="sm"
@@ -368,7 +377,7 @@ export default function Recruitment() {
                                   </Button>
                                 </div>
                               ) : null}
-                              {a.convertedEmployeeId == null && (previous || next) && (
+                              {canUpdateStage && a.convertedEmployeeId == null && (previous || next) && (
                                 <div className="mt-3 flex gap-2">
                                   {previous && (
                                     <Button size="sm" variant="outline" className="h-8 flex-1 px-2 text-xs" disabled={move.isPending} onClick={() => void moveApplicantTo(a, previous)} title={`نقل إلى ${applicantStageLabel(previous)}`}>
@@ -383,7 +392,7 @@ export default function Recruitment() {
                                   )}
                                 </div>
                               )}
-                              {a.convertedEmployeeId == null && a.stage !== "rejected" && a.stage !== "archived" && (
+                              {canUpdateStage && a.convertedEmployeeId == null && a.stage !== "rejected" && a.stage !== "archived" && (
                                 <div className="mt-2 flex gap-2 border-t pt-2">
                                   <Button size="sm" variant="ghost" className="h-7 flex-1 text-xs text-destructive" disabled={move.isPending} onClick={() => void moveApplicantTo(a, "rejected")}>رفض</Button>
                                   <Button size="sm" variant="ghost" className="h-7 flex-1 text-xs text-muted-foreground" disabled={move.isPending} onClick={() => void moveApplicantTo(a, "archived")}>أرشفة</Button>
@@ -417,6 +426,8 @@ export default function Recruitment() {
             id={detailId}
             onClose={() => setDetailId(null)}
             vacancies={vacancyOptsQ.data ?? []}
+            canSetRating={canSetRating}
+            canConvertEmployee={canConvertEmployee}
             onConvertToEmployee={(applicantId) => {
               setDetailId(null);
               setLocation(`/hr/employees/new?applicantId=${applicantId}`);
@@ -451,6 +462,11 @@ type Vacancy = {
 
 function VacanciesTab({ publicUrl }: { publicUrl: string }) {
   const utils = trpc.useUtils();
+  const { can } = useCatalogPeopleOperationAccess();
+  const canCreateVacancy = can("recruitment.vacancyCreate");
+  const canUpdateVacancy = can("recruitment.vacancyUpdate");
+  const canPublishVacancy = can("recruitment.vacancyPublish");
+  const canDeleteVacancy = can("recruitment.vacancyDelete");
   const list = trpc.recruitment.vacancyList.useQuery();
   const counts = trpc.recruitment.vacancyCounts.useQuery();
   const rows = (list.data ?? []) as Vacancy[];
@@ -507,9 +523,11 @@ function VacanciesTab({ publicUrl }: { publicUrl: string }) {
               ({rows.length} وظيفة · {publishedCount} منشورة)
             </span>
           </div>
-          <Button size="sm" className="h-8 text-xs" onClick={() => setEditing("new")}>
-            <Plus className="size-3.5" /> وظيفة جديدة
-          </Button>
+          {canCreateVacancy && (
+            <Button size="sm" className="h-8 text-xs" onClick={() => setEditing("new")}>
+              <Plus className="size-3.5" /> وظيفة جديدة
+            </Button>
+          )}
         </CardContent>
       </Card>
 
@@ -520,9 +538,11 @@ function VacanciesTab({ publicUrl }: { publicUrl: string }) {
           <CardContent className="py-10 text-center">
             <Briefcase className="size-8 mx-auto text-muted-foreground/50" />
             <p className="text-sm text-muted-foreground mt-3">لا وظائف بعد. أضِف أول وظيفة لتظهر في المعرض العام.</p>
-            <Button className="mt-4" onClick={() => setEditing("new")}>
-              <Plus className="size-4" /> وظيفة جديدة
-            </Button>
+            {canCreateVacancy && (
+              <Button className="mt-4" onClick={() => setEditing("new")}>
+                <Plus className="size-4" /> وظيفة جديدة
+              </Button>
+            )}
           </CardContent>
         </Card>
       )}
@@ -570,14 +590,17 @@ function VacanciesTab({ publicUrl }: { publicUrl: string }) {
                   </span>
                 </div>
                 <div className="flex items-center justify-between pt-1 border-t">
-                  <label className={`flex items-center gap-2 text-xs text-muted-foreground pt-2 ${requiresDetails ? "cursor-not-allowed" : "cursor-pointer"}`}>
-                    <Switch checked={publiclyPublished} disabled={publish.isPending || requiresDetails} onCheckedChange={(c) => publish.mutate({ id: v.id, isPublished: c })} />
+                  <label className={`flex items-center gap-2 text-xs text-muted-foreground pt-2 ${requiresDetails || !canPublishVacancy ? "cursor-not-allowed" : "cursor-pointer"}`}>
+                    <Switch checked={publiclyPublished} disabled={!canPublishVacancy || publish.isPending || requiresDetails} onCheckedChange={(c) => publish.mutate({ id: v.id, isPublished: c })} />
                     {requiresDetails ? "أكمل التفاصيل للنشر" : "نشر في المعرض"}
                   </label>
                   <div className="flex items-center gap-1 pt-2">
-                    <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => setEditing(v)}>
-                      <Pencil className="size-3.5" /> تعديل
-                    </Button>
+                    {canUpdateVacancy && (
+                      <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => setEditing(v)}>
+                        <Pencil className="size-3.5" /> تعديل
+                      </Button>
+                    )}
+                    {canDeleteVacancy && (
                     <Button
                       size="sm"
                       variant="ghost"
@@ -598,6 +621,7 @@ function VacanciesTab({ publicUrl }: { publicUrl: string }) {
                     >
                       <Trash2 className="size-3.5" />
                     </Button>
+                    )}
                   </div>
                 </div>
               </CardContent>

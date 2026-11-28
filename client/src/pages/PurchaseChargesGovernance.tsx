@@ -10,7 +10,7 @@ import {
   type PurchaseChargeSource,
 } from "@/components/purchases/PurchaseChargesGovernanceWorkspace";
 import { governanceDecisionMessage } from "@/components/purchases/purchaseGovernanceUiPolicy";
-import { AppSelect } from "@/components/ui/AppSelect";
+import { ScopedBranchSelect, canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { fmt } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterInputs } from "@/lib/trpc";
@@ -20,15 +20,21 @@ export default function PurchaseChargesGovernance() {
   const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
   const [pickedBranchId, setPickedBranchId] = useState("");
+  const canCross = canUserCrossBranches(me.data);
   useEffect(() => {
-    if (me.data?.branchId != null) setPickedBranchId(String(me.data.branchId));
-  }, [me.data?.branchId]);
-  const branchId =
-    me.data?.branchId != null
+    if (!pickedBranchId && me.data?.branchId != null) {
+      setPickedBranchId(String(me.data.branchId));
+    }
+  }, [me.data?.branchId, pickedBranchId]);
+  const branchId = canCross
+    ? pickedBranchId
+      ? Number(pickedBranchId)
+      : me.data?.branchId != null
+        ? Number(me.data.branchId)
+        : null
+    : me.data?.branchId != null
       ? Number(me.data.branchId)
-      : pickedBranchId
-        ? Number(pickedBranchId)
-        : null;
+      : null;
   const queryBranchId = branchId === null ? 0 : branchId;
   const enabled = queryBranchId > 0;
   const sourcesQuery = trpc.purchaseCharges.sources.useQuery(
@@ -173,21 +179,17 @@ export default function PurchaseChargesGovernance() {
         backHref="/purchases"
         backLabel="المشتريات"
         actions={
-          me.data?.branchId == null ? (
-            <AppSelect
-              value={pickedBranchId}
-              onValueChange={setPickedBranchId}
-              className="w-52"
-              aria-label="الفرع"
-            >
-              <option value="">اختر الفرع</option>
-              {(branches.data ?? []).map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.name}
-                </option>
-              ))}
-            </AppSelect>
-          ) : undefined
+          <ScopedBranchSelect
+            user={me.data}
+            branches={branches.data}
+            value={pickedBranchId || (branchId != null ? String(branchId) : "")}
+            onValueChange={setPickedBranchId}
+            allowAllOption={branchId == null}
+            allOptionValue=""
+            allOptionLabel="اختر الفرع"
+            className="w-52"
+            ariaLabel="الفرع"
+          />
         }
       />
       <DecideInInboxNotice />

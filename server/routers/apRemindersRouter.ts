@@ -10,8 +10,10 @@ import {
   logReminderSkipped,
   sendViaApi,
 } from "../services/apRemindersService";
+import { appErrorMessage } from "@shared/errors";
+import { canCrossBranches } from "../lib/branchAuthority";
 import { logAudit } from "../services/auditService";
-import { router, suppliersManagerProcedure } from "../trpc";
+import { canSeeCostForUser, router, suppliersManagerProcedure } from "../trpc";
 
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صالح");
 const moneyStr = z.string().min(1);
@@ -25,11 +27,25 @@ const optionalBranch = z.number().int().positive().optional();
  * ⚠️ نطاق القراءة = نطاق الكتابة عمداً: قراءةٌ مجمَّعة (null) مع كتابةٍ مثبَّتة على فرع واحد تجعل
  * صفوف الفروع الأخرى غير قابلة للتنفيذ. التجميع (branchId=null) متاح على مستوى الخدمة فقط.
  */
+const apRemindersCostProtectedProcedure = suppliersManagerProcedure.use(({ ctx, next }) => {
+  if (!canSeeCostForUser(ctx.user)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر عرض تذكيرات ذمم الموردين",
+        why: "أرصدة الموردين المالية محجوبة عن صلاحية حسابك",
+        doThis: "تواصل مع المحاسب أو مدير الفرع لمتابعة ذمم الموردين",
+      }),
+    });
+  }
+  return next();
+});
+
 function scopedBranch(
-  ctx: { user: { role: string; branchId?: number | null } },
+  ctx: { user: { role: string; isOwner?: boolean | null; branchId?: number | null } },
   inputBranchId?: number,
 ): number {
-  if (ctx.user.role === "admin") {
+  if (canCrossBranches(ctx.user)) {
     const resolved = inputBranchId ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
     if (resolved == null) {
       throw new TRPCError({
@@ -55,11 +71,11 @@ export const apRemindersRouter = router({
    *  أصلاً — مرآة `openingScope` في arRemindersRouter). **قراءة فقط**: الكتابة (logSent/sendViaApi/
    *  logSkipped) تبقى دائماً على فرعٍ واحدٍ محدَّد (assertSupplierHasBranchPO يتحقّق من أمر شراء في ذلك
    *  الفرع تحديداً) — لا معنى لكتابة «كل الفروع» فلا نمنحها هنا. */
-  queue: suppliersManagerProcedure
+  queue: apRemindersCostProtectedProcedure
     .input(z.object({ branchId: optionalBranch, allBranches: z.boolean().optional() }).optional())
     .query(({ ctx, input }) => {
       if (input?.allBranches) {
-        if (ctx.user.role !== "admin") {
+        if (!canCrossBranches(ctx.user)) {
           throw new TRPCError({ code: "FORBIDDEN", message: "عرض كل الفروع متاح للأدمن فقط." });
         }
         return getReminderQueue({ branchId: null });
@@ -69,7 +85,7 @@ export const apRemindersRouter = router({
 
   /** سجلّ آخر ٣٠ يوماً من التذكيرات في فرع المستخدم (admin يعبُر بـbranchId صريح).
    *  `allBranches` (أدمن حصراً) ⇒ سجلّ مجمَّع عبر كل الفروع — مرآة queue.allBranches. */
-  history: suppliersManagerProcedure
+  history: apRemindersCostProtectedProcedure
     .input(
       z
         .object({
@@ -81,7 +97,7 @@ export const apRemindersRouter = router({
     )
     .query(({ ctx, input }) => {
       if (input?.allBranches) {
-        if (ctx.user.role !== "admin") {
+        if (!canCrossBranches(ctx.user)) {
           throw new TRPCError({ code: "FORBIDDEN", message: "عرض كل الفروع متاح للأدمن فقط." });
         }
         return getReminderHistory({ branchId: null, limit: input?.limit });
@@ -90,7 +106,7 @@ export const apRemindersRouter = router({
     }),
 
   /** تسجيل تذكير أُرسِل — يستدعيه الزبون فور عودة المستخدم من فتح wa.me وتأكيده الإرسال. */
-  logSent: suppliersManagerProcedure
+  logSent: apRemindersCostProtectedProcedure
     .input(
       z.object({
         supplierId: z.number().int().positive(),
@@ -122,7 +138,7 @@ export const apRemindersRouter = router({
 
   /** إرسال تذكير عبر قالب Meta معتمَد (T4.2 — خلف مفتاح flowArReminder، افتراضياً OFF؛ مرآة
    *  arRemindersRouter.sendViaApi) بدل فتح wa.me يدوياً. */
-  sendViaApi: suppliersManagerProcedure
+  sendViaApi: apRemindersCostProtectedProcedure
     .input(
       z.object({
         supplierId: z.number().int().positive(),
@@ -151,7 +167,7 @@ export const apRemindersRouter = router({
     }),
 
   /** تسجيل تخطٍّ — قرار مؤقّت بعدم الإرسال، أو وعدنا بالسداد يوم كذا. */
-  logSkipped: suppliersManagerProcedure
+  logSkipped: apRemindersCostProtectedProcedure
     .input(
       z.object({
         supplierId: z.number().int().positive(),

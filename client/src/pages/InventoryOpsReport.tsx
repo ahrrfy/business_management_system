@@ -10,6 +10,11 @@ import { trpc } from "@/lib/trpc";
 import { ReportShell, type KpiItem } from "@/components/reports/ReportShell";
 import { Card, CardContent } from "@/components/ui/card";
 import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { Input } from "@/components/ui/input";
 import { LoadingState, ErrorState } from "@/components/PageState";
 import { DataTable } from "@/components/data-table/DataTable";
@@ -46,6 +51,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 export default function InventoryOpsReport() {
+  const me = trpc.auth.me.useQuery();
   const [view, setView] = useState<View>("reorder");
   const [branchId, setBranchId] = useState<number | "">("");
   const [deadDays, setDeadDays] = useState(90);
@@ -54,18 +60,19 @@ export default function InventoryOpsReport() {
   const monthAgo = useMemo(() => { const d = new Date(); d.setDate(d.getDate() - 90); return ymd(d); }, []);
   const [from, setFrom] = useState(monthAgo);
   const [to, setTo] = useState(today);
-  const branchArg = branchId ? Number(branchId) : undefined;
+  const branchArg = resolveScopedBranchFilter(me.data, branchId);
+  const ready = me.data != null;
 
   // فلترا بحث/فئة محلّيان — يعملان فوق الصفوف المحمَّلة من الخادم بالفعل (لا استعلاماً جديداً).
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
 
   const branches = trpc.branches.list.useQuery();
-  const reorder = trpc.reports.stockStatus.useQuery({ branchId: branchArg, onlyAlerts: true }, { enabled: view === "reorder", staleTime: 60_000 });
-  const dead = trpc.reports.deadStockValue.useQuery({ branchId: branchArg, sinceDays: deadDays }, { enabled: view === "dead", staleTime: 60_000 });
-  const risk = trpc.reports.reorderRisk.useQuery({ branchId: branchArg, sinceDays: riskDays }, { enabled: view === "risk", staleTime: 60_000 });
-  const variance = trpc.reports.stocktakeVariance.useQuery({ branchId: branchArg, from, to }, { enabled: view === "variance", staleTime: 60_000 });
-  const negatives = trpc.reports.negativeStock.useQuery({ branchId: branchArg }, { enabled: view === "negatives", staleTime: 60_000 });
+  const reorder = trpc.reports.stockStatus.useQuery({ branchId: branchArg, onlyAlerts: true }, { enabled: ready && view === "reorder", staleTime: 60_000 });
+  const dead = trpc.reports.deadStockValue.useQuery({ branchId: branchArg, sinceDays: deadDays }, { enabled: ready && view === "dead", staleTime: 60_000 });
+  const risk = trpc.reports.reorderRisk.useQuery({ branchId: branchArg, sinceDays: riskDays }, { enabled: ready && view === "risk", staleTime: 60_000 });
+  const variance = trpc.reports.stocktakeVariance.useQuery({ branchId: branchArg, from, to }, { enabled: ready && view === "variance", staleTime: 60_000 });
+  const negatives = trpc.reports.negativeStock.useQuery({ branchId: branchArg }, { enabled: ready && view === "negatives", staleTime: 60_000 });
 
   type AnyRowLocal = Record<string, unknown>;
   /** بحث بالمنتج/المتغيّر + فئة — الفئة تُطبَّق فقط للعروض التي تحمل categoryName. */
@@ -120,7 +127,7 @@ export default function InventoryOpsReport() {
     return negatives.refetch();
   }
 
-  const branchLabel = branchId ? (branches.data?.find((b) => b.id === branchId)?.name ?? String(branchId)) : "الكل";
+  const branchLabel = resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل");
 
   const kpis: KpiItem[] = useMemo(() => {
     if (view === "reorder" && reorder.data) {
@@ -346,10 +353,13 @@ export default function InventoryOpsReport() {
             </AppSelect>
           </FilterField>
           <FilterField label="الفرع">
-            <AppSelect value={branchId === "" ? "" : String(branchId)} onValueChange={(v) => setBranchId(v ? Number(v) : "")}>
-              <option value="">الكل</option>
-              {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
-            </AppSelect>
+            <ScopedBranchSelect
+              user={me.data}
+              branches={branches.data}
+              value={branchId === "" ? "" : String(branchId)}
+              onValueChange={(v) => setBranchId(v ? Number(v) : "")}
+              allOptionLabel="الكل"
+            />
           </FilterField>
           {view === "dead" && (
             <FilterField label="راكد منذ">

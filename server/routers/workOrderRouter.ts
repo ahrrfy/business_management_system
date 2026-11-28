@@ -520,6 +520,28 @@ function workOrdersFullAccess(user: OperationUser, scopePath = "workOrders.list"
   return hasModuleAccess(user.role, (user.permissionsOverride as never) ?? null, "workorders", "FULL");
 }
 
+function assertWorkOrderRecordOwnerScope(
+  wo: { createdBy: number | null; assignedTo: number | null },
+  ctx: { user: OperationUser; scopedOwnerId: number | null },
+  scopePath: string,
+): void {
+  if (ctx.scopedOwnerId == null) return;
+  const isCreator = wo.createdBy != null && Number(wo.createdBy) === ctx.scopedOwnerId;
+  const isAssignee = wo.assignedTo != null && Number(wo.assignedTo) === ctx.scopedOwnerId;
+  const canInspectUnassignedQueue =
+    wo.assignedTo == null && !hasOperationPolicy(ctx.user) && workOrdersFullAccess(ctx.user, scopePath);
+  if (!isCreator && !isAssignee && !canInspectUnassignedQueue) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا تملك صلاحية عرض أمر الشغل هذا",
+        why: "نطاق صلاحيتك محصور بأوامر الشغل التي أنشأتها أو المسندة إليك فقط",
+        doThis: "استعرض أوامرك الخاصة أو اطلب من مشرف الفرع مراجعة الأمر",
+      }),
+    });
+  }
+}
+
 /**
  * أيحقّ لهذا الفاعل رؤيةُ **أرصدة الأدراج** بالأرقام؟ (مراجعة Codex P2)
  *
@@ -1057,6 +1079,7 @@ export const workOrderRouter = router({
     if (!wo) return null;
     // §٧ IDOR: لا تكشف وجود أمر فرع آخر لغير المدير.
     if (ctx.scopedBranchId != null && Number(wo.branchId) !== ctx.scopedBranchId) return null;
+    assertWorkOrderRecordOwnerScope(wo, ctx, "workOrders.get");
     // §٧ defense-in-depth: نفس حجب list — تُصفَّر معلومة الإرسالية/الجهة عمّن لا يرى «store» READ.
     const seeDelivery = canSeeDeliveryForUser(ctx.user);
     const deliveryInfo = seeDelivery
@@ -1859,10 +1882,15 @@ export const workOrderRouter = router({
     const db = getDb();
     if (!db) return [];
     const wo = (
-      await db.select({ branchId: workOrders.branchId }).from(workOrders).where(eq(workOrders.id, input.workOrderId)).limit(1)
+      await db
+        .select({ branchId: workOrders.branchId, createdBy: workOrders.createdBy, assignedTo: workOrders.assignedTo })
+        .from(workOrders)
+        .where(eq(workOrders.id, input.workOrderId))
+        .limit(1)
     )[0];
     if (!wo) return [];
     if (ctx.scopedBranchId != null && Number(wo.branchId) !== ctx.scopedBranchId) return [];
+    assertWorkOrderRecordOwnerScope(wo, ctx, "workOrders.timeline");
     const rows = await db
       .select({
         id: auditLogs.id,
@@ -1891,10 +1919,15 @@ export const workOrderRouter = router({
     const db = getDb();
     if (!db) return [];
     const wo = (
-      await db.select({ branchId: workOrders.branchId }).from(workOrders).where(eq(workOrders.id, input.workOrderId)).limit(1)
+      await db
+        .select({ branchId: workOrders.branchId, createdBy: workOrders.createdBy, assignedTo: workOrders.assignedTo })
+        .from(workOrders)
+        .where(eq(workOrders.id, input.workOrderId))
+        .limit(1)
     )[0];
     if (!wo) return [];
     if (ctx.scopedBranchId != null && Number(wo.branchId) !== ctx.scopedBranchId) return [];
+    assertWorkOrderRecordOwnerScope(wo, ctx, "workOrders.eventTimeline");
     const rows = await db
       .select({
         id: workOrderEvents.id,

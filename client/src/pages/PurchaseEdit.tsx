@@ -36,6 +36,7 @@ import {
   priceDecimalsMessage,
 } from "@shared/moneyPrecision";
 import { variantDisplayName } from "@shared/variantDisplay";
+import { canViewOperationData } from "@shared/operationPermissions";
 import {
   D,
   fmtAr,
@@ -229,6 +230,7 @@ function editorFingerprint(
 
 export default function PurchaseEdit() {
   const me = trpc.auth.me.useQuery();
+  const showCost = Boolean(me.data && canViewOperationData(me.data, "purchaseCost"));
   const params = useParams();
   const purchaseOrderId = Number(params.id);
   const [, navigate] = useLocation();
@@ -428,7 +430,7 @@ export default function PurchaseEdit() {
       supplierId: state.entityId ?? undefined,
       items: insightItems,
     },
-    { enabled: state.branchId > 0 && insightItems.length > 0 },
+    { enabled: showCost && state.branchId > 0 && insightItems.length > 0 },
   );
 
   const update = trpc.purchases.updateOrder.useMutation({
@@ -874,7 +876,7 @@ export default function PurchaseEdit() {
             branchId={state.branchId}
             tier={state.tier}
             invoiceType={INVOICE_TYPE}
-            showCost={true}
+            showCost={showCost}
             purchaseCurrency={state.currency}
             purchaseRate={state.agreedRate}
             purchasePriceInsights={priceInsights.data}

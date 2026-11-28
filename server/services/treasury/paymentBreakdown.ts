@@ -31,7 +31,7 @@ function periodRange(period: DashboardPeriod): { from: Date; to: Date } {
 
 export async function getPaymentMethodBreakdown(
   input: { period?: DashboardPeriod; branchId?: number },
-  scope: { scopedBranchId: number | null; role: string },
+  scope: { scopedBranchId: number | null; role: string; userId?: number },
 ): Promise<MethodSlice[]> {
   const db = getDb();
   if (!db) return [];
@@ -40,7 +40,11 @@ export async function getPaymentMethodBreakdown(
   const { from, to } = periodRange(period);
   const effectiveBranch = scope.scopedBranchId ?? input.branchId ?? null;
   const branchFilter = effectiveBranch != null ? sql`AND r.branchId = ${effectiveBranch}` : sql``;
-  const bucketFilter = isCashier(scope.role) ? sql`AND (r.cashBucket = 'DRAWER' OR r.cashBucket IS NULL)` : sql``;
+  const bucketFilter = isCashier(scope.role)
+    ? scope.userId != null
+      ? sql`AND ((r.cashBucket = 'DRAWER' AND r.shiftId IN (SELECT s_own.id FROM shifts s_own WHERE s_own.userId = ${scope.userId})) OR (r.cashBucket IS NULL AND r.createdBy = ${scope.userId}))`
+      : sql`AND 1 = 0`
+    : sql``;
 
   const rows = rowsOf(
     await db.execute(sql`

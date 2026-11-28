@@ -14,6 +14,8 @@
  * أثراً رجعياً، وهذا الكشف يُطبَع ويُصدَّر ويُرسَل للموظف على واتساب ⇒ رقمٌ يخالف ما
  * قبضه بيده. النواةُ تبقى تعمل: صفوفُ الأيام تشرح **كيف** حُسِب، واللقطة تحكم **بكم**.
  * ========================================================================== */
+import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import {
   attendance,
@@ -269,7 +271,14 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
    * تُقرأ «لا موظف بهذا المعرّف» وتُخفي المحاولة. الرفض يُظهرها في السجلّ.
    */
   if (input.scopedBranchId != null && Number(emp.branchId) !== Number(input.scopedBranchId)) {
-    throw new Error("هذا الموظف من فرعٍ آخر — لا صلاحية لك على كشف حضوره");
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا صلاحية لعرض كشف حضور هذا الموظف",
+        why: "الموظف يتبع فرعا آخر خارج نطاق صلاحيات فرعك الحالي",
+        doThis: "اختر موظفا تابعا لفرعك أو راجع الإدارة العامة",
+      }),
+    });
   }
 
   // نافذة عمله داخل الشهر. employmentEndOverride هو حد «حتى اليوم» في حاسبة السلفة؛

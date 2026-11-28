@@ -146,8 +146,11 @@ export function useEmployeeStatement({
     : "";
   const wa = whatsappLink(phone);
 
+  const canCorrectAttendance = can("attendance.record") && !isSelfRecordBlocked;
+
   return {
     can,
+    canCorrectAttendance,
     utils,
     period,
     setPeriod,

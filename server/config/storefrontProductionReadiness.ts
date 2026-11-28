@@ -26,10 +26,7 @@ function strongBarcodeSecret(raw: string | undefined): boolean {
 export function storefrontProductionIssues(
   env: NodeJS.ProcessEnv = process.env,
 ): StorefrontProductionIssue[] {
-  if (
-    env.NODE_ENV !== "production" ||
-    env.STOREFRONT_ORDERING_ENABLED !== "1"
-  ) {
+  if (env.NODE_ENV !== "production") {
     return [];
   }
 

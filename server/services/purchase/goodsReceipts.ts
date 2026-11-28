@@ -1527,7 +1527,7 @@ export async function listGoodsReceipts(
   input: { branchId: number; purchaseOrderId?: number; limit?: number },
   actor: Actor,
 ) {
-  if (actor.role !== "admin" && actor.branchId !== input.branchId)
+  if (actor.role !== "admin" && !actor.isOwner && actor.branchId !== input.branchId)
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({

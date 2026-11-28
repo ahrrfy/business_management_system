@@ -197,7 +197,7 @@ export function AttendanceStatementTable({
                     )}
                 </td>
                 <td className="p-2 text-center">
-                  {!snap && (
+                  {!snap && model.canCorrectAttendance && (
                     <button
                       className="text-primary hover:underline inline-flex items-center gap-1 font-medium"
                       /*

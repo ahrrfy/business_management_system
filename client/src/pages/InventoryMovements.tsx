@@ -2,6 +2,11 @@ import { INVENTORY_MOVEMENT_LABEL as MTYPE_LABEL } from "@shared/inventoryTerms"
 import { CopyInline } from "@/components/CopyButton";
 import { FilterField, FilterShell, SearchField } from "@/components/list";
 import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  canUserCrossBranches,
+  resolveScopedBranchFilter,
+} from "@/components/form/ScopedBranchSelect";
 import { ATTRIBUTION_LABELS } from "@shared/uiContracts";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { variantDisplayName } from "@shared/variantDisplay";
@@ -279,18 +284,12 @@ const movementColumns: ColumnDef<RichRow, unknown>[] = [
 export default function InventoryMovements() {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
-  const role = me.data?.role ?? "";
-  const canPickBranch = role === "admin" || role === "manager";
-  const myBranch = me.data?.branchId ?? 1;
+  const canPickBranch = canUserCrossBranches(me.data);
 
   /* ----- filters ----- */
-  const branches = trpc.branches.list.useQuery(undefined, { enabled: canPickBranch });
+  const branches = trpc.branches.list.useQuery();
   const [pickedBranch, setPickedBranch] = useState<number | "">("");
-  const branchId = canPickBranch
-    ? pickedBranch === ""
-      ? undefined
-      : Number(pickedBranch)
-    : myBranch;
+  const branchId = resolveScopedBranchFilter(me.data, pickedBranch);
 
   const [movementType, setMovementType] = useState<"" | MovementType>("");
   // ‎?q= أو ?variantId= من URL (نمط CustomerStatement): wouter يقصّ الاستعلام، فنقرأ
@@ -315,7 +314,7 @@ export default function InventoryMovements() {
    * البحث محسوبٌ هنا لأنّه أحد الفلاتر السبعة المرئية (لا حقلَ بحثٍ عامّاً منفصلاً).
    */
   const activeFilterCount =
-    (pickedBranch !== "" ? 1 : 0) +
+    (canPickBranch && pickedBranch !== "" ? 1 : 0) +
     (movementType ? 1 : 0) +
     (q ? 1 : 0) +
     (fromDate ? 1 : 0) +
@@ -430,24 +429,18 @@ export default function InventoryMovements() {
         activeCount={activeFilterCount}
         onReset={resetFilters}
       >
-          {canPickBranch && (
-            <FilterField label="الفرع">
-              <AppSelect
-                value={pickedBranch === "" ? "" : String(pickedBranch)}
-                onValueChange={(v) => {
-                  setPickedBranch(v ? Number(v) : "");
-                  setPage(0);
-                }}
-              >
-                <option value="">— كل الفروع —</option>
-                {(branches.data ?? []).map((b) => (
-                  <option key={Number(b.id)} value={Number(b.id)}>
-                    {b.name}
-                  </option>
-                ))}
-              </AppSelect>
-            </FilterField>
-          )}
+          <FilterField label="الفرع">
+            <ScopedBranchSelect
+              user={me.data}
+              branches={branches.data}
+              value={pickedBranch === "" ? "" : String(pickedBranch)}
+              onValueChange={(v) => {
+                setPickedBranch(v ? Number(v) : "");
+                setPage(0);
+              }}
+              allOptionLabel="— كل الفروع —"
+            />
+          </FilterField>
           <FilterField label="نوع الحركة">
             <AppSelect
               value={movementType}

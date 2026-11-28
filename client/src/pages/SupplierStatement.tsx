@@ -21,6 +21,7 @@ import { notify } from "@/lib/notify";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
 import { usePrintAudit } from "@/hooks/usePrintAudit";
 import { D, fmt } from "@/lib/money";
+import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import { treasuryOperationAllowed } from "@/lib/treasuryOperationAccess";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -252,6 +253,11 @@ export default function SupplierStatement() {
     me.data,
     "vouchers.create",
     me.data?.role === "manager" || me.data?.role === "accountant" || Boolean(me.data?.isOwner),
+  );
+  const canAutoSettle = canLifecycleOperation(
+    me.data,
+    "suppliers.autoSettle",
+    Boolean(me.data?.isOwner) || me.data?.role === "admin" || me.data?.role === "manager",
   );
   const refreshAll = () => {
     void utils.reports.supplierStatement.invalidate();
@@ -754,15 +760,17 @@ export default function SupplierStatement() {
                       </p>
                     </div>
                   </div>
-                  <Button
-                    size="sm"
-                    className="shrink-0 gap-1.5"
-                    disabled={autoSettleM.isPending}
-                    onClick={() => autoSettleM.mutate({ supplierId })}
-                  >
-                    <RefreshCw className={`h-4 w-4 ${autoSettleM.isPending ? "animate-spin" : ""}`} />
-                    تسوية الأوامر تلقائياً
-                  </Button>
+                  {canAutoSettle && (
+                    <Button
+                      size="sm"
+                      className="shrink-0 gap-1.5"
+                      disabled={autoSettleM.isPending}
+                      onClick={() => autoSettleM.mutate({ supplierId })}
+                    >
+                      <RefreshCw className={`h-4 w-4 ${autoSettleM.isPending ? "animate-spin" : ""}`} />
+                      تسوية الأوامر تلقائياً
+                    </Button>
+                  )}
                 </div>
               )}
 

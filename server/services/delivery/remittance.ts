@@ -1011,7 +1011,7 @@ export async function recordDeliveryRemittanceInTx(
           return previewCommission(
             tx as never,
             Number(input.partyId),
-            feesTotal.div(Math.max(1, work.length)).toNumber(),
+            money(w.cn.deliveryFee ?? "0").toNumber(),
             w.orderTotal.toNumber(),
           );
         }),

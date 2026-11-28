@@ -171,14 +171,15 @@ function normalizeInput(input: SettlePurchaseUsdDirectInput): NormalizedInput {
 }
 
 function assertPurchaseBranch(po: PurchaseOrderRow, actor: Actor): void {
-  if (actor.role !== "admin" && actor.branchId == null) {
+  const elevated = actor.role === "admin" || actor.isOwner === true;
+  if (!elevated && actor.branchId == null) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "لا فرع مُسنَد لمنشئ طلب تسديد USD",
     });
   }
   if (
-    actor.role !== "admin" &&
+    !elevated &&
     actor.branchId != null &&
     Number(po.branchId) !== Number(actor.branchId)
   ) {

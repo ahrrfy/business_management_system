@@ -72,10 +72,11 @@ export function Stars({ rating }: { rating: number | null }) {
 
 /* ====================== حوار تفاصيل المتقدّم ====================== */
 export function ApplicantDetailDialog({
-  id, onClose, vacancies, onConvertToEmployee, onOpenEmployee,
+  id, onClose, vacancies, onConvertToEmployee, onOpenEmployee, canSetRating = true, canConvertEmployee = true,
 }: {
   id: number | null; onClose: () => void; vacancies: { id: number; title: string }[];
   onConvertToEmployee: (applicantId: number) => void; onOpenEmployee?: (employeeId: number) => void;
+  canSetRating?: boolean; canConvertEmployee?: boolean;
 }) {
   const utils = trpc.useUtils();
   const q = trpc.recruitment.get.useQuery({ id: id ?? 0 }, { enabled: id != null });
@@ -150,10 +151,10 @@ export function ApplicantDetailDialog({
                 </div>
               </div>
               {a.convertedEmployeeId != null ? (
-                <Button size="sm" variant="secondary" onClick={() => onOpenEmployee?.(a.convertedEmployeeId!)}><UserPlus className="size-4" /> عُيِّن كموظف (#{a.convertedEmployeeId})</Button>
-              ) : (
+                <Button size="sm" variant="secondary" onClick={() => onOpenEmployee?.(a.convertedEmployeeId!)}><UserPlus className="size-4" /> عين كموظف (#{a.convertedEmployeeId})</Button>
+              ) : canConvertEmployee ? (
                 <Button size="sm" variant="default" onClick={() => onConvertToEmployee(a.id)}><UserPlus className="size-4" /> تعيين كموظف</Button>
-              )}
+              ) : null}
             </header>
             <section className="space-y-2">
               <h3 className="flex items-center gap-2 text-sm font-semibold"><Phone aria-hidden className="size-4 text-muted-foreground" /> البيانات الشخصية والتواصل</h3>
@@ -203,23 +204,25 @@ export function ApplicantDetailDialog({
                   <span className="text-xs font-medium text-muted-foreground">التقييم الأولي (اضغط للتعديل)</span>
                   <div className="flex items-center gap-1">
                     {[1, 2, 3, 4, 5].map((n) => (
-                      <button key={n} type="button" onClick={() => handleQuickRating(n)} disabled={saveReview.isPending} className="p-0.5 text-[var(--sem-warn)] hover:scale-110 transition-transform" aria-label={`${n} نجوم`}>
+                      <button key={n} type="button" onClick={() => canSetRating && handleQuickRating(n)} disabled={!canSetRating || saveReview.isPending} className="p-0.5 text-[var(--sem-warn)] hover:scale-110 transition-transform disabled:opacity-60" aria-label={`${n} نجوم`}>
                         <Star className="size-4" style={{ fill: n <= rating ? "currentColor" : "transparent" }} />
                       </button>
                     ))}
                   </div>
                 </div>
                 <div className="grid sm:grid-cols-3 gap-3">
-                  <div className="space-y-1"><Label className="text-xs">المرحلة الحالية</Label><AppSelect className={selectClsSm + " w-full"} value={stage} onValueChange={(next) => setStage(next as ApplicantStage)} disabled={a.convertedEmployeeId != null}>{APPLICANT_STAGES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}</AppSelect></div>
-                  <div className="space-y-1"><Label className="text-xs">موعد المقابلة</Label><Input type="date" value={interviewDate} onChange={(e) => setInterviewDate(e.target.value)} /></div>
-                  <div className="space-y-1"><Label className="text-xs">سبب الرفض / الاعتذار (عند الرفض)</Label><Input value={rejectionReason} onChange={(e) => setRejectionReason(e.target.value)} placeholder="اختياري — يُحفظ في سجل المتقدّم" maxLength={500} /></div>
+                  <div className="space-y-1"><Label className="text-xs">المرحلة الحالية</Label><AppSelect className={selectClsSm + " w-full"} value={stage} onValueChange={(next) => setStage(next as ApplicantStage)} disabled={!canSetRating || a.convertedEmployeeId != null}>{APPLICANT_STAGES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}</AppSelect></div>
+                  <div className="space-y-1"><Label className="text-xs">موعد المقابلة</Label><Input type="date" value={interviewDate} onChange={(e) => setInterviewDate(e.target.value)} disabled={!canSetRating} /></div>
+                  <div className="space-y-1"><Label className="text-xs">سبب الرفض / الاعتذار (عند الرفض)</Label><Input value={rejectionReason} onChange={(e) => setRejectionReason(e.target.value)} placeholder="اختياري — يحفظ في سجل المتقدم" maxLength={500} disabled={!canSetRating} /></div>
                 </div>
-                <div className="space-y-1"><Label className="text-xs">ملاحظات الموارد البشرية والمقابلة</Label><Textarea value={hrNotes} onChange={(e) => setHrNotes(e.target.value)} rows={3} placeholder="ملاحظات المقابلة، التقييم الفني، أو توصيات التوظيف…" /></div>
-                <div className="flex justify-end">
-                  <Button size="sm" onClick={() => saveReview.mutate({ id: a.id, rating, stage, hrNotes: hrNotes.trim() || null, interviewDate: interviewDate.trim() || null, rejectionReason: rejectionReason.trim() || null })} disabled={saveReview.isPending}>
-                    {saveReview.isPending ? ACTION_LABELS.saving : "حفظ التقييم والملاحظات"}
-                  </Button>
-                </div>
+                <div className="space-y-1"><Label className="text-xs">ملاحظات الموارد البشرية والمقابلة</Label><Textarea value={hrNotes} onChange={(e) => setHrNotes(e.target.value)} rows={3} placeholder="ملاحظات المقابلة، التقييم الفني، أو توصيات التوظيف…" disabled={!canSetRating} /></div>
+                {canSetRating && (
+                  <div className="flex justify-end">
+                    <Button size="sm" onClick={() => saveReview.mutate({ id: a.id, rating, stage, hrNotes: hrNotes.trim() || null, interviewDate: interviewDate.trim() || null, rejectionReason: rejectionReason.trim() || null })} disabled={saveReview.isPending}>
+                      {saveReview.isPending ? ACTION_LABELS.saving : "حفظ التقييم والملاحظات"}
+                    </Button>
+                  </div>
+                )}
               </div>
             </section>
           </div>

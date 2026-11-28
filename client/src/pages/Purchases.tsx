@@ -231,10 +231,20 @@ export default function Purchases() {
   // `reports:READ` صراحةً كان يرى الرابط ثمّ يُدفَع خارج التبويب. البوّابة الصحيحة الوحيدة
   // هنا: **الدور** (لا `moduleAccessAllowed`). حين يُحدَّث الوجهةُ لتحترم reports، ترجع
   // البوّابةُ إليها؛ إلى ذلك الحين نُطابق `managerOnly` بالحرف.
-  const canOpenSupplierStatement = canLifecycleOperation(me.data, "reports.supplierStatement", me.data?.role === "admin" || me.data?.role === "manager");
+  const legacySupplierStatementAccess =
+    Boolean(me.data?.isOwner) ||
+    (!!me.data?.role &&
+      moduleAccessAllowed(
+        me.data.role as RoleKey,
+        (me.data.permissionsOverride ?? null) as PermissionMap | null,
+        "reports",
+        "READ",
+        ["manager", "accountant", "auditor"],
+      ));
+  const canOpenSupplierStatement = canLifecycleOperation(me.data, "reports.supplierStatement", legacySupplierStatementAccess);
   const canViewIntegrity = canLifecycleOperation(me.data, "purchases.integrityReport", legacyManagePurchases);
   const integrityBranchId =
-    me.data?.role === "admin"
+    canCrossBranches
       ? f.branchId
         ? Number(f.branchId)
         : undefined
@@ -565,28 +575,28 @@ export default function Purchases() {
                 {
                   key: "total",
                   header: "الإجمالي",
-                  map: (r) => Number(r.total ?? 0),
+                  map: (r) => (r.total == null ? "—" : Number(r.total)),
                 },
                 {
                   key: "usdTotal",
                   header: "فاتورة المورد $",
-                  map: (r) => Number(r.usdTotal ?? 0),
+                  map: (r) => (r.total == null ? "—" : Number(r.usdTotal ?? 0)),
                 },
                 {
                   key: "agreedRate",
                   header: "سعر التثبيت",
-                  map: (r) => Number(r.agreedRate ?? 0),
+                  map: (r) => (r.total == null ? "—" : Number(r.agreedRate ?? 0)),
                 },
                 {
                   key: "paidAmount",
                   header: "المدفوع (عملة الفاتورة)",
-                  map: (r) => D(getPurchaseSettlement(r).paidAmount).toNumber(),
+                  map: (r) => (r.total == null ? "—" : D(getPurchaseSettlement(r).paidAmount).toNumber()),
                 },
                 { key: "agreedCurrency", header: "عملة الفاتورة" },
-                { key: "remainingAmount", header: "المتبقي (عملة الفاتورة)", map: (r) => D(getPurchaseSettlement(r).remainingAmount).toNumber() },
-                { key: "returnedAmount", header: "تخفيض الذمة (عملة الفاتورة)", map: (r) => D(getPurchaseSettlement(r).returnedAmount).toNumber() },
-                { key: "paymentStatus", header: "حالة السداد", map: (r) => getPurchaseSettlement(r).statusLabel },
-                { key: "settlementReview", header: "مراجعة دليل السداد", map: (r) => getPurchaseSettlement(r).requiresReview ? "تحتاج مراجعة" : "" },
+                { key: "remainingAmount", header: "المتبقي (عملة الفاتورة)", map: (r) => (r.total == null ? "—" : D(getPurchaseSettlement(r).remainingAmount).toNumber()) },
+                { key: "returnedAmount", header: "تخفيض الذمة (عملة الفاتورة)", map: (r) => (r.total == null ? "—" : D(getPurchaseSettlement(r).returnedAmount).toNumber()) },
+                { key: "paymentStatus", header: "حالة السداد", map: (r) => (r.total == null ? "—" : getPurchaseSettlement(r).statusLabel) },
+                { key: "settlementReview", header: "مراجعة دليل السداد", map: (r) => (r.total == null ? "" : getPurchaseSettlement(r).requiresReview ? "تحتاج مراجعة" : "") },
                 {
                   key: "settlementType",
                   header: "التسوية",
@@ -700,11 +710,16 @@ export default function Purchases() {
                 id: "supplierInvoice",
                 header: "فاتورة المورد",
                 accessorFn: (p) =>
-                  p.agreedCurrency === "USD"
-                    ? `${fmt(p.usdTotal)} $`
-                    : `${fmt(p.total)} د.ع`,
+                  p.total == null
+                    ? "—"
+                    : p.agreedCurrency === "USD"
+                      ? `${fmt(p.usdTotal)} $`
+                      : `${fmt(p.total)} د.ع`,
                 meta: { kind: "money" },
                 cell: ({ row }) => {
+                  if (row.original.total == null) {
+                    return <span className="text-muted-foreground">—</span>;
+                  }
                   const isUsd = row.original.agreedCurrency === "USD";
                   if (isUsd) {
                     return (
@@ -736,12 +751,16 @@ export default function Purchases() {
                 // مباشرةً) بينما كل عمود مالٍ مجاورٍ (الإجمالي/فاتورة المورد) يمرّ عبر fmt() — تناقضٌ بصريّ
                 // يكسر إيقاع الجدول (جولة بصرية ٣/٩). fmt() يلفّ نفس Decimal بتنسيق en-US الموحَّد.
                 accessorFn: (p) => {
+                  if (p.total == null) return "—";
                   const settlement = getPurchaseSettlement(p);
                   return `${fmt(settlement.remainingAmount)} ${p.agreedCurrency === "USD" ? "$" : "د.ع"}`;
                 },
                 meta: { kind: "money" },
                 // ٢٤/٨ (تدقيق): `title` يشرح صيغة الرقم — «المتبقّي = الإجمالي − المدفوع».
                 cell: ({ row }) => {
+                  if (row.original.total == null) {
+                    return <span className="text-muted-foreground">—</span>;
+                  }
                   const isUsd = row.original.agreedCurrency === "USD";
                   const settlement = getPurchaseSettlement(row.original);
                   const rem = D(settlement.remainingAmount);
@@ -836,9 +855,14 @@ export default function Purchases() {
                   const needsConfirmation = p.status === "DRAFT";
                   const awaitingApproval = p.status === "SENT";
                   const hasPendingControl = pendingOrderIds.has(Number(p.id));
-                  const settlement = getPurchaseSettlement(p);
-                  const rem = D(settlement.remainingAmount);
-                  const isSettled = rem.lte(0);
+                  const costHidden = p.total == null;
+                  const settlement = costHidden ? null : getPurchaseSettlement(p);
+                  const isSettled = costHidden
+                    ? Boolean((p as { isFullySettled?: boolean }).isFullySettled)
+                    : D(settlement!.remainingAmount).lte(0);
+                  const requiresSettlementReview = costHidden
+                    ? Boolean((p as { settlementRequiresReview?: boolean }).settlementRequiresReview)
+                    : Boolean(settlement?.requiresReview);
                   const activeControl = pendingOrderControlMap.get(Number(p.id));
                   const currentUserId = me.data?.id;
                   const isOwner = me.data?.isOwner === true;
@@ -873,7 +897,7 @@ export default function Purchases() {
                           entityLabel: "أمر شراء",
                           reference: p.poNumber,
                           partyName: p.supplierName,
-                          title: `إجمالي الأمر: ${fmt(p.total)} د.ع`,
+                          title: costHidden ? undefined : `إجمالي الأمر: ${fmt(p.total)} د.ع`,
                           dueAt: p.orderDate,
                           status: PO_STATUS[p.status] ?? p.status,
                           nextAction:
@@ -923,8 +947,8 @@ export default function Purchases() {
                               ? "سداد الفاتورة النقدية الان"
                               : "سداد فوري للمورد",
                           hidden: p.status !== "RECEIVED" || isSettled,
-                          disabled: settlement.requiresReview,
-                          disabledReason: settlement.requiresReview ? "راجع دليل السداد قبل طلب دفعة جديدة" : undefined,
+                          disabled: requiresSettlementReview,
+                          disabledReason: requiresSettlementReview ? "راجع دليل السداد قبل طلب دفعة جديدة" : undefined,
                           onSelect: () => setQuickPaymentTarget(p),
                           gate: {
                             roles: ["manager", "purchasing"],
@@ -1021,8 +1045,8 @@ export default function Purchases() {
                           kind: "view",
                           label: "كشف حساب المورد",
                           href: `/suppliers-statement?id=${p.supplierId}`,
-                          hidden: p.supplierId == null,
-                          gate: { module: "suppliers", level: "READ" , operations: ["reports.supplierStatement"] },
+                          hidden: p.supplierId == null || !canOpenSupplierStatement,
+                          gate: { roles: ["manager", "accountant", "auditor"], module: "reports", level: "READ", operations: ["reports.supplierStatement"] },
                         },
                         {
                           key: "preturn",

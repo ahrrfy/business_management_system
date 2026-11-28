@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { EmptyState } from "@/components/EmptyState";
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "@/components/ui/table";
@@ -35,6 +36,8 @@ const RULE_TYPE_LABEL: Record<string, string> = {
 
 export default function DeliveryPricingZones() {
   const utils = trpc.useUtils();
+  const me = trpc.auth.me.useQuery();
+  const canManagePricing = canUserCrossBranches(me.data);
   const zones = trpc.delivery.listZones.useQuery();
   const [selectedZoneId, setSelectedZoneId] = useState<number | null>(null);
   const [zoneForm, setZoneForm] = useState<{
@@ -127,6 +130,7 @@ export default function DeliveryPricingZones() {
             )}
           </div>
 
+          {canManagePricing ? (
           <div className="rounded-lg border p-3">
             <h4 className="mb-3 text-sm font-extrabold">{zoneForm.id ? "تعديل المنطقة" : "منطقة جديدة"}</h4>
             <div className="space-y-3">
@@ -185,6 +189,11 @@ export default function DeliveryPricingZones() {
               </div>
             </div>
           </div>
+          ) : (
+            <div className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground leading-relaxed">
+              مناطق وقواعد التسعير مشتركة بين المتجر وكافة الفروع، وتعديلها أو حذفها متاح للإدارة العامة فقط.
+            </div>
+          )}
         </div>
 
         {/* ─── قواعد المنطقة المُختارة ─── */}
@@ -192,11 +201,11 @@ export default function DeliveryPricingZones() {
           {selectedZoneId == null ? (
             <EmptyState
               icon={Banknote}
-              title="اختر منطقةً"
-              description="اختر منطقةً من العمود اليمنى لعرض قواعد تسعيرها ومعاينة الأجرة."
+              title="اختر منطقة"
+              description="اختر منطقة من القائمة لعرض قواعد تسعيرها ومعاينة الأجرة."
             />
           ) : (
-            <PricingRulesPanel zoneId={selectedZoneId} />
+            <PricingRulesPanel zoneId={selectedZoneId} canManage={canManagePricing} />
           )}
         </div>
       </div>
@@ -204,7 +213,7 @@ export default function DeliveryPricingZones() {
   );
 }
 
-function PricingRulesPanel({ zoneId }: { zoneId: number }) {
+function PricingRulesPanel({ zoneId, canManage }: { zoneId: number; canManage: boolean }) {
   const utils = trpc.useUtils();
   const rules = trpc.delivery.listPricingRules.useQuery({ zoneId });
   const [form, setForm] = useState<{
@@ -273,7 +282,7 @@ function PricingRulesPanel({ zoneId }: { zoneId: number }) {
                 <TableHead className="text-left">إضافيّ</TableHead>
                 <TableHead className="text-left">الحدود</TableHead>
                 <TableHead className="text-center">الحالة</TableHead>
-                <TableHead className="text-center">إجراء</TableHead>
+                {canManage && <TableHead className="text-center">إجراء</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -293,6 +302,7 @@ function PricingRulesPanel({ zoneId }: { zoneId: number }) {
                       ? <Badge variant="secondary" className="bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]">فعّالة</Badge>
                       : <Badge variant="outline">معطَّلة</Badge>}
                   </TableCell>
+                  {canManage && (
                   <TableCell className="text-center">
                     <div className="flex justify-center gap-1">
                       <Button size="sm" variant="outline" onClick={() => setForm({
@@ -306,6 +316,7 @@ function PricingRulesPanel({ zoneId }: { zoneId: number }) {
                       <Button size="sm" variant="destructive" onClick={() => del.mutate({ id: Number(r.id) })} disabled={del.isPending}>حذف</Button>
                     </div>
                   </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
@@ -318,6 +329,7 @@ function PricingRulesPanel({ zoneId }: { zoneId: number }) {
       )}
 
       {/* نموذج قاعدة جديدة/تعديل */}
+      {canManage && (
       <div className="rounded-lg border p-4">
         <h4 className="mb-3 text-sm font-extrabold">{form.id ? "تعديل القاعدة" : "قاعدة جديدة"}</h4>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -358,6 +370,7 @@ function PricingRulesPanel({ zoneId }: { zoneId: number }) {
           )}
         </div>
       </div>
+      )}
 
       {rows.length > 0 && (
         <div className="rounded-lg border p-4">

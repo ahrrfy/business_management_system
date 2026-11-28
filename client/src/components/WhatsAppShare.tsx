@@ -21,6 +21,8 @@ interface Props {
   iconOnly?: boolean;
   appearance?: "outline" | "solid";
   disabledReason?: string;
+  disabled?: boolean;
+  onAfterOpen?: () => void;
 }
 
 /** زر "إرسال واتساب" — يفتح تطبيق واتساب مباشرةً مع رجوع آمن إلى wa.me. */
@@ -35,8 +37,11 @@ export function WhatsAppShare({
   iconOnly = false,
   appearance = "outline",
   disabledReason = "لا يوجد رقم واتساب صالح — أضف الرقم إلى بيانات الطرف أولاً",
+  disabled = false,
+  onAfterOpen,
 }: Props) {
   const targetPhone = preferredWhatsAppPhone(whatsapp, phone, ...alternativePhones);
+  const isDisabled = disabled || !targetPhone;
   const solid = appearance === "solid";
   return (
     <Button
@@ -46,9 +51,13 @@ export function WhatsAppShare({
         ? { backgroundColor: "var(--brand-whatsapp)", borderColor: "var(--brand-whatsapp)", color: "white" }
         : { borderColor: "color-mix(in oklch, var(--brand-whatsapp) 50%, transparent)", color: "var(--brand-whatsapp)" }}
       className={`gap-1.5 hover:brightness-110 ${solid ? "shadow-sm" : ""} ${className ?? ""}`}
-      onClick={() => targetPhone && openWhatsApp(targetPhone, message)}
+      onClick={() => {
+        if (isDisabled || !targetPhone) return;
+        openWhatsApp(targetPhone, message);
+        onAfterOpen?.();
+      }}
       type="button"
-      disabled={!targetPhone}
+      disabled={isDisabled}
       title={!targetPhone ? disabledReason : label}
       aria-label={iconOnly ? (!targetPhone ? `${label}: ${disabledReason}` : label) : undefined}
     >
