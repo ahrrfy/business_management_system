@@ -33,7 +33,10 @@ import {
   executeCharityDisbursementInTx,
   type CharityPaymentMethod,
 } from "./disbursementHelper";
-import { postZakatEquityAccrualEntryTx } from "./posting";
+import {
+  assertRolesPostingReadinessTx,
+  postZakatEquityAccrualEntryTx,
+} from "./posting";
 
 function rowsOf(res: unknown): Array<Record<string, unknown>> {
   const data = (res as unknown[][])?.[0] ?? res;
@@ -41,15 +44,25 @@ function rowsOf(res: unknown): Array<Record<string, unknown>> {
 }
 
 /**
- * يبني لقطة المركز الزكوي الحيّة من دفاتر النظام والمخزون المملوك (بالتقييمين: سعر البيع السائد ومتوسط التكلفة).
+ * يبني لقطة المركز الزكوي الحيّة يوم الجرد الفعلي من دفاتر النظام والمخزون المملوك
+ * (بالتقييمين: سعر البيع السائد ومتوسط التكلفة)، شاملاً القروض الحسنة والـ GRNI غير المفوترة.
  */
 export async function readLiveZakatSnapshot(
   asOfDate?: string,
 ): Promise<ZakatSystemSnapshot> {
-  const effectiveAsOf = asOfDate?.trim() || toDateStr();
-  const isToday = effectiveAsOf === toDateStr();
+  const todayStr = toDateStr();
+  const effectiveAsOf = asOfDate?.trim() || todayStr;
+  if (effectiveAsOf !== todayStr) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "التقاط المركز الزكوي الفوري متاح لتاريخ اليوم الفعلي فقط",
+        why: `جرد عروض التجارة بأسعار البيع السائدة وأوامر الشغل قيد التنفيذ يعتمد الأرصدة الفورية (${todayStr}) ولا يُعاد تركيبه بأثر رجعي لتاريخ (${effectiveAsOf})`,
+        doThis: "التقط مسودة الشهادة بتاريخ اليوم لتجميد اللقطة في السجل ثم راجعها واعتمدها",
+      }),
+    });
+  }
   const fp = await getFinancialPosition({
-    asOf: isToday ? undefined : effectiveAsOf,
     verify: false,
   });
 
@@ -226,9 +239,68 @@ export async function readLiveZakatSnapshot(
       FROM accrualObligations
       WHERE status IN ('ACCRUED_UNPAID', 'PAYMENT_PENDING', 'PAYABLE_UNSETTLED')
         AND kind <> 'ASSET_ACQUISITION_SUPPLIER'
-        ${!isToday ? sql`AND DATE(recognizedAt) <= ${effectiveAsOf}` : sql``}
     `),
   );
+
+  // 3-ب. القروض والسلف الحسنة القابلة للتحصيل (LOAN_RECEIVABLE) + بضاعة مستلمة غير مفوترة بعد (GRNI)
+  const [deModeRow] = rowsOf(
+    await db.execute(sql`
+      SELECT mode, shadowCycleId AS cycleId FROM doubleEntrySettings WHERE id = 1 LIMIT 1
+    `),
+  ) as Array<{ mode?: string; cycleId?: string | null }>;
+  const activeCycleId =
+    deModeRow?.cycleId &&
+    (deModeRow.mode === "ACTIVE" || deModeRow.mode === "SHADOW")
+      ? deModeRow.cycleId
+      : null;
+
+  const [loanReceivableRow] = activeCycleId
+    ? rowsOf(
+        await db.execute(sql`
+          SELECT CAST(COALESCE(SUM(jl.debit - jl.credit), 0) AS CHAR) AS val
+          FROM journalLines jl
+          INNER JOIN journalEntries je ON je.id = jl.journalId
+          WHERE je.status = 'POSTED'
+            AND je.cycleId = ${activeCycleId}
+            AND jl.role = 'LOAN_RECEIVABLE'
+        `),
+      )
+    : rowsOf(
+        await db.execute(sql`
+          SELECT CAST(COALESCE(SUM(CASE WHEN r.direction = 'OUT' THEN r.amount ELSE -r.amount END), 0) AS CHAR) AS val
+          FROM receipts r
+          INNER JOIN voucherCategories vc ON vc.id = r.voucherCategoryId
+          WHERE vc.postingRole = 'LOAN_RECEIVABLE'
+            AND r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
+            AND r.receiptApprovalStatus = 'APPROVED'
+        `),
+      );
+
+  const [unbilledGrniRow] = activeCycleId
+    ? rowsOf(
+        await db.execute(sql`
+          SELECT CAST(COALESCE(SUM(jl.credit - jl.debit), 0) AS CHAR) AS val
+          FROM journalLines jl
+          INNER JOIN journalEntries je ON je.id = jl.journalId
+          WHERE je.status = 'POSTED'
+            AND je.cycleId = ${activeCycleId}
+            AND jl.role = 'GRNI'
+        `),
+      )
+    : rowsOf(
+        await db.execute(sql`
+          SELECT CAST(COALESCE(SUM(CASE
+            WHEN ae.dedupeKey LIKE 'GRNI:RECEIPT:%' THEN ae.amount
+            WHEN ae.dedupeKey LIKE 'GRNI:RECEIPT_REVERSAL:%' THEN -ae.amount
+            WHEN ae.dedupeKey LIKE 'GRNI:SUPPLIER_INVOICE:%' THEN -ae.cost
+            WHEN ae.dedupeKey LIKE 'GRNI:SUPPLIER_INVOICE_REVERSAL:%' THEN ae.cost
+            ELSE 0
+          END), 0) AS CHAR) AS val
+          FROM accountingEntries ae
+          WHERE ae.entryType = 'ADJUST'
+            AND ae.dedupeKey LIKE 'GRNI:%'
+        `),
+      );
 
   // 4. فصل النقد بالدرج عن الخزينة المركزية بشفافية إن أمكن، مع تطابق تام لإجمالي cash في الميزانية
   const [treasuryCashRow] = rowsOf(
@@ -240,7 +312,6 @@ export async function readLiveZakatSnapshot(
         AND r.cashBucket = 'TREASURY'
         AND r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
         AND r.receiptApprovalStatus = 'APPROVED'
-        ${!isToday ? sql`AND COALESCE(ae.entryDate, DATE(r.createdAt)) <= ${effectiveAsOf}` : sql``}
     `),
   );
   const totalCashD = Decimal.max(0, money(fp.cash));
@@ -284,7 +355,9 @@ export async function readLiveZakatSnapshot(
           .plus(Decimal.max(0, money(fp.employeeAdvanceReceivable))),
       ),
     ),
-    goodLoansReceivable: "0.00",
+    goodLoansReceivable: toDbMoney(
+      round2(Decimal.max(0, money(String(loanReceivableRow?.val ?? "0")))),
+    ),
     ownedInventoryAtSellingPrice: toDbMoney(round2(invSellingD)),
     ownedInventoryAtWavgCost: toDbMoney(round2(invCostD)),
     workInProgressAtCost: toDbMoney(
@@ -293,9 +366,9 @@ export async function readLiveZakatSnapshot(
 
     supplierApAndGrni: toDbMoney(
       round2(
-        Decimal.max(0, money(fp.apCredit)).plus(
-          Decimal.max(0, money(fp.cashPurchaseClearingCredit)),
-        ),
+        Decimal.max(0, money(fp.apCredit))
+          .plus(Decimal.max(0, money(fp.cashPurchaseClearingCredit)))
+          .plus(Decimal.max(0, money(String(unbilledGrniRow?.val ?? "0")))),
       ),
     ),
     consignmentPayable: "0.00", // مدمج ضمن ذمم الموردين الدائنة في هذا النظام لمنع الازدواج
@@ -347,6 +420,7 @@ export async function readLiveZakatSnapshot(
 }
 
 export async function previewZakatWorksheet(input: {
+  draftId?: number | null;
   asOfDate?: string;
   calendarType: ZakatCalendarType;
   goldPrice24kIqd: string;
@@ -366,7 +440,23 @@ export async function previewZakatWorksheet(input: {
       }),
     });
   }
-  const snapshot = await readLiveZakatSnapshot(input.asOfDate);
+  let snapshot: ZakatSystemSnapshot | null = null;
+  if (input.draftId != null) {
+    const db = getDb();
+    if (db) {
+      const [existing] = await db
+        .select({ snapshotJson: zakatAssessments.snapshotJson })
+        .from(zakatAssessments)
+        .where(eq(zakatAssessments.id, input.draftId))
+        .limit(1);
+      if (existing) {
+        snapshot = existing.snapshotJson;
+      }
+    }
+  }
+  if (!snapshot) {
+    snapshot = await readLiveZakatSnapshot(input.asOfDate);
+  }
   const calculation = computeZakatAssessment(snapshot, {
     calendarType: input.calendarType,
     goldPrice24kIqd: input.goldPrice24kIqd,
@@ -417,10 +507,8 @@ export async function saveZakatAssessmentDraft(
   }
 
   const label = input.label.trim() || `شهادة الزكاة السنوية — ${input.asOfDate ?? toDateStr()}`;
-  const liveSnapshot = await readLiveZakatSnapshot(input.asOfDate);
 
   return withTx(async (tx) => {
-    let snapshotToUse = liveSnapshot;
     let existingRow: typeof zakatAssessments.$inferSelect | null = null;
 
     if (input.id != null) {
@@ -455,10 +543,12 @@ export async function saveZakatAssessmentDraft(
         });
       }
       existingRow = found;
-      if (input.refreshSnapshot === false) {
-        snapshotToUse = found.snapshotJson;
-      }
     }
+
+    const snapshotToUse =
+      existingRow && input.refreshSnapshot === false
+        ? existingRow.snapshotJson
+        : await readLiveZakatSnapshot(input.asOfDate);
 
     const options: ZakatCalculationOptions = {
       calendarType: input.calendarType,
@@ -621,6 +711,11 @@ export async function approveZakatAssessmentTx(
   const zakatDueD = round2(money(cert.zakatDueAmount));
   let accrualEntryId: number | null = null;
   if (zakatDueD.gt(0)) {
+    await assertRolesPostingReadinessTx(
+      tx,
+      [cert.equitySourceRole, "ZAKAT_PAYABLE"],
+      "اعتماد شهادة الزكاة السنوية",
+    );
     accrualEntryId = await postZakatEquityAccrualEntryTx(tx, {
       assessmentId: Number(cert.id),
       equitySourceRole: cert.equitySourceRole,

@@ -1,4 +1,13 @@
+import { TRPCError } from "@trpc/server";
 import type Decimal from "decimal.js";
+import { and, eq, inArray } from "drizzle-orm";
+import {
+  accounts,
+  doubleEntrySettings,
+  statutoryAccountingProfiles,
+  statutoryAccountMappings,
+} from "../../../drizzle/schema";
+import { appErrorMessage } from "@shared/errors";
 import type { Tx } from "../../db";
 import {
   createPostingIntent,
@@ -11,6 +20,96 @@ import { postEntry } from "../ledgerService";
 import { money, round2 } from "../money";
 import { paymentAssetRole, type PostingCashBucket } from "../sale/paymentPosting";
 import type { ZakatEquitySourceRole } from "../../../shared/zakatSadaqahTerms";
+
+/**
+ * يتحقق من جاهزية الحسابات التشغيلية وخريطة الدليل النظامي المعتمد (في حال تفعيل القيد المزدوج ACTIVE/SHADOW)
+ * قبل تفعيل قواعد الصدقة أو اعتماد الزكاة، لمنع فشل القيود اللاحقة على المبيعات أو حقوق الملكية.
+ */
+export async function assertRolesPostingReadinessTx(
+  tx: Tx,
+  roles: readonly AccountRole[],
+  featureTitle: string,
+): Promise<void> {
+  const uniqueRoles = Array.from(new Set(roles));
+  const internalRows = await tx
+    .select({
+      id: accounts.id,
+      code: accounts.code,
+      systemRole: accounts.systemRole,
+    })
+    .from(accounts)
+    .where(
+      and(eq(accounts.isActive, true), inArray(accounts.systemRole, uniqueRoles)),
+    );
+  const internalByRole = new Map(
+    internalRows
+      .filter((r) => r.systemRole)
+      .map((r) => [r.systemRole!, r]),
+  );
+  const missingRoles = uniqueRoles.filter((r) => !internalByRole.has(r));
+  if (missingRoles.length > 0) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: `تعذر ${featureTitle} لغياب حسابات تشغيلية مطلوبة`,
+        why: `شجرة الحسابات لا تحتوي على حساب نشط للأدوار (${missingRoles.join("، ")})`,
+        doThis: "تحقق من تطبيق ترحيل قاعدة البيانات 0436 وتفعيل حسابات الزكاة والصدقة",
+      }),
+    });
+  }
+
+  const [deSettings] = await tx
+    .select({ mode: doubleEntrySettings.mode })
+    .from(doubleEntrySettings)
+    .where(eq(doubleEntrySettings.id, 1))
+    .limit(1);
+  if (
+    !deSettings ||
+    (deSettings.mode !== "ACTIVE" && deSettings.mode !== "SHADOW")
+  ) {
+    return;
+  }
+
+  const [activeProfile] = await tx
+    .select({
+      id: statutoryAccountingProfiles.id,
+      version: statutoryAccountingProfiles.version,
+    })
+    .from(statutoryAccountingProfiles)
+    .where(eq(statutoryAccountingProfiles.status, "ACTIVE"))
+    .for("share")
+    .limit(1);
+  if (!activeProfile) {
+    return;
+  }
+
+  const mappingRows = await tx
+    .select({ internalAccountId: statutoryAccountMappings.internalAccountId })
+    .from(statutoryAccountMappings)
+    .where(
+      and(
+        eq(statutoryAccountMappings.profileId, activeProfile.id),
+        inArray(
+          statutoryAccountMappings.internalAccountId,
+          internalRows.map((r) => Number(r.id)),
+        ),
+      ),
+    );
+  const mappedIds = new Set(mappingRows.map((r) => Number(r.internalAccountId)));
+  const unmappedCodes = internalRows
+    .filter((r) => !mappedIds.has(Number(r.id)))
+    .map((r) => r.code);
+  if (unmappedCodes.length > 0) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: `تعذر ${featureTitle} قبل ترقية ربط الدليل المحاسبي النظامي`,
+        why: `الإصدار النظامي المعتمد حالياً (v${activeProfile.version}) يفتقد ربط الحسابات المستحدثة (${unmappedCodes.join("، ")}) بينما القيد المزدوج مفعّل`,
+        doThis: "نفّذ ترقية إصدار الدليل العراقي الموحد واعتمده لتغطية حسابات الزكاة والصدقة أولاً",
+      }),
+    });
+  }
+}
 
 function positiveComponents(
   debitRole: AccountRole,

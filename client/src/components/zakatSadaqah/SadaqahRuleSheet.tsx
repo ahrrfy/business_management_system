@@ -57,6 +57,7 @@ export function SadaqahRuleSheet({
 
   const [sampleSale, setSampleSale] = useState("100000");
   const [sampleProfit, setSampleProfit] = useState("25000");
+  const [needsStatutoryUpgrade, setNeedsStatutoryUpgrade] = useState(false);
 
   useEffect(() => {
     if (!ruleQuery.data) return;
@@ -95,8 +96,23 @@ export function SadaqahRuleSheet({
     { enabled: open && previewInputValid },
   );
 
+  const upgradeStatutoryMutation =
+    trpc.zakatSadaqah.upgradeStatutoryProfile.useMutation({
+      onSuccess: (res) => {
+        setNeedsStatutoryUpgrade(false);
+        notify.ok(
+          ACTION_LABELS.saved,
+          res.status === "ACTIVE"
+            ? `تمت ترقية واعتماد الدليل النظامي (الإصدار v${res.version}) بنجاح.`
+            : `أُنشئت مسودة الترقية (الإصدار v${res.version})؛ اعتمدها من شاشة الامتثال المحاسبي.`,
+        );
+      },
+      onError: (err) => notify.err(err),
+    });
+
   const saveMutation = trpc.zakatSadaqah.upsertRule.useMutation({
     onSuccess: async () => {
+      setNeedsStatutoryUpgrade(false);
       notify.ok(ACTION_LABELS.saved, "تم تحديث قاعدة الصدقة الجارية بنجاح.");
       await Promise.all([
         utils.zakatSadaqah.overview.invalidate(),
@@ -106,7 +122,12 @@ export function SadaqahRuleSheet({
       ]);
       onOpenChange(false);
     },
-    onError: (err) => notify.err(err),
+    onError: (err) => {
+      if (err.data?.code === "PRECONDITION_FAILED") {
+        setNeedsStatutoryUpgrade(true);
+      }
+      notify.err(err);
+    },
   });
 
   function submitRule() {
@@ -151,6 +172,22 @@ export function SadaqahRuleSheet({
 
         <form onSubmit={onSubmit} className="flex flex-col flex-1 min-h-0">
           <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3.5">
+            {needsStatutoryUpgrade && (
+              <div className="rounded-md border border-warning/40 bg-warning/10 p-3 space-y-2 text-xs">
+                <p className="font-semibold">
+                  يتطلب القيد المزدوج المفعّل ترقية إصدار الدليل العراقي الموحد لربط حسابات الصدقة والزكاة الجديدة.
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={upgradeStatutoryMutation.isPending}
+                  onClick={() => upgradeStatutoryMutation.mutate({})}
+                >
+                  تجهيز مسودة ترقية الدليل النظامي الآن
+                </Button>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-3 rounded-md border bg-muted/40 p-3">
               <div className="space-y-0.5">
                 <Label htmlFor="sadaqah-active-switch" className="font-bold">

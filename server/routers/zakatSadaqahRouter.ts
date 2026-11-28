@@ -21,7 +21,9 @@ import {
   companyBranchScope,
   resolveTargetBranch,
 } from "../services/companyBranchScope";
-import type { Actor } from "../services/tx";
+import { logAuditTx } from "../services/auditService";
+import { upgradeIraqiUnifiedProfile } from "../services/accounting/statutoryAccounting";
+import { withTx, type Actor } from "../services/tx";
 import {
   approveMonthlySadaqahRun,
   disburseMonthlySadaqahRun,
@@ -261,6 +263,7 @@ export const zakatSadaqahRouter = router({
   zakatPreview: reportViewerProcedure
     .input(
       z.object({
+        draftId: z.number().int().positive().nullish(),
         asOfDate: ymdDate.optional(),
         calendarType: z.enum(ZAKAT_CALENDAR_TYPES),
         goldPrice24kIqd: positiveMoneyString,
@@ -275,6 +278,43 @@ export const zakatSadaqahRouter = router({
     .query(({ input, ctx }) => {
       assertCompanyWideAccess(ctx.user, "معاينة شهادة الزكاة السنوية");
       return previewZakatWorksheet(input);
+    }),
+
+  upgradeStatutoryProfile: treasuryGlobalProcedure
+    .input(
+      z
+        .object({
+          accountantName: z.string().trim().min(2).max(150).optional(),
+          approvalReference: z.string().trim().min(2).max(255).optional(),
+        })
+        .optional(),
+    )
+    .mutation(({ input, ctx }) => {
+      assertCompanyWideAccess(
+        ctx.user,
+        "ترقية الدليل المحاسبي النظامي لحسابات الزكاة والصدقة",
+      );
+      const approval =
+        input?.accountantName && input?.approvalReference
+          ? {
+              accountantName: input.accountantName,
+              approvalReference: input.approvalReference,
+            }
+          : undefined;
+      return withTx(async (tx) => {
+        const res = await upgradeIraqiUnifiedProfile(
+          tx,
+          Number(ctx.user.id),
+          approval,
+        );
+        await logAuditTx(tx, actorOf(ctx.user), {
+          action: "zakatSadaqah.upgradeStatutoryProfile",
+          entityType: "statutoryAccountingProfile",
+          entityId: res.profileId,
+          newValue: res,
+        });
+        return res;
+      });
     }),
 
   listZakatAssessments: reportViewerProcedure.query(({ ctx }) => {

@@ -1816,6 +1816,7 @@ Object.assign(WORDS, {
   lock: "قفل",
   zakat: "الزكاة",
   sadaqah: "الصدقة",
+  upgrade: "ترقية",
   live: "المباشر",
   assessment: "الشهادة",
   assessments: "الشهادات",

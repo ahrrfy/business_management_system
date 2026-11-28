@@ -68,6 +68,7 @@ export function ZakatAnnualWorksheetView({
 
   const previewQuery = trpc.zakatSadaqah.zakatPreview.useQuery(
     {
+      draftId,
       asOfDate,
       calendarType,
       goldPrice24kIqd,
@@ -421,7 +422,7 @@ export function ZakatAnnualWorksheetView({
                       goldPrice24kIqd,
                       manualInventoryAdjustmentIqd: manualInvAdj || "0",
                       doubtfulReceivablesDeductionIqd: doubtfulAr || "0",
-                      refreshSnapshot: true,
+                      refreshSnapshot: draftId == null || asOfDate === todayStr,
                     })
                   }
                 >
@@ -443,12 +444,13 @@ export function ZakatAnnualWorksheetView({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="zakat-date">تاريخ تمام الحول</Label>
+              <Label htmlFor="zakat-date">تاريخ الجرد الفوري (يوم الحول)</Label>
               <Input
                 id="zakat-date"
                 type="date"
                 value={asOfDate}
-                onChange={(e) => e.target.value && setAsOfDate(e.target.value)}
+                readOnly
+                disabled
               />
             </div>
 

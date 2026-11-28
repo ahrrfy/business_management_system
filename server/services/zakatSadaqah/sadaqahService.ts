@@ -43,6 +43,7 @@ import {
   buildInvoiceSadaqahFactTx,
   reconcileMonthSadaqahPoolInTx,
 } from "./invoiceHook";
+import { assertRolesPostingReadinessTx } from "./posting";
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -195,6 +196,14 @@ export async function upsertSadaqahRule(
   const targetBranchScope = input.branchScopeId ?? null;
 
   return withTx(async (tx) => {
+    if (input.isActive) {
+      await assertRolesPostingReadinessTx(
+        tx,
+        ["SADAQAH_EXPENSE", "SADAQAH_PAYABLE"],
+        "تفعيل قاعدة الصدقة الجارية",
+      );
+    }
+
     const scopeWhere =
       targetBranchScope != null
         ? eq(sadaqahRules.branchScopeId, targetBranchScope)
@@ -766,10 +775,6 @@ export async function approveMonthlySadaqahRunTx(
     });
   }
 
-  if (run.status === "APPROVED" || run.status === "DISBURSED") {
-    return run;
-  }
-
   const scope = companyBranchScope(actor);
   if (!isBranchInScope(scope, run.branchId)) {
     throw new TRPCError({
@@ -780,6 +785,10 @@ export async function approveMonthlySadaqahRunTx(
         doThis: "اطلب من المالك أو الإدارة العامة اعتماد المسيّر العابر للفروع",
       }),
     });
+  }
+
+  if (run.status === "APPROVED" || run.status === "DISBURSED") {
+    return run;
   }
 
   await assertIndependentOrOwnerApproverTx(

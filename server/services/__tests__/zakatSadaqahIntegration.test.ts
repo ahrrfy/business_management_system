@@ -7,7 +7,9 @@ import { CHART_ACCOUNTS } from "../accounting/chartSeed";
 import {
   approveStatutoryProfile,
   getStatutoryActivationReadiness,
+  getVerifiedStatutoryProfileDetails,
   seedIraqiUnifiedProfile,
+  upgradeIraqiUnifiedProfile,
 } from "../accounting/statutoryAccounting";
 import { postEntry } from "../ledgerService";
 import {
@@ -861,7 +863,15 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
     expect(storedCompanyRule?.branchScopeId).toBeNull();
     expect(storedCompanyRule?.fixedAmount).toBe("100.00");
 
-    // 2) عزل بيانات الزكاة على مستوى الشركة عن النظرة المقصورة على فرع + تاريخ حول تاريخي على accrualObligations.recognizedAt
+    // 2) رفض التواريخ التاريخية في الالتقاط الفوري للزكاة + شمول LOAN_RECEIVABLE وGRNI غير المفوترة وعزل نظرة الفروع
+    await expect(
+      previewZakatWorksheet({
+        asOfDate: "2020-01-01",
+        calendarType: "HIJRI",
+        goldPrice24kIqd: "100000.00",
+      }),
+    ).rejects.toThrow();
+
     await db().insert(s.fixedAssets).values({
       id: 1,
       code: "AST-ZK-1",
@@ -885,19 +895,67 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
       clientRequestId: "req-hist-zakat-1",
       sourceHash: "f".repeat(64),
       recognizedBy: 1,
-      recognizedAt: new Date("2026-11-10T08:00:00Z"),
+      recognizedAt: new Date(),
     });
-    const histPreview = await previewZakatWorksheet({
-      asOfDate: "2026-11-15",
+
+    // قرض حسن قابل للتحصيل (LOAN_RECEIVABLE = 500,000) + استلام بضاعة غير مفوترة (GRNI = 150,000)
+    await withTx(async (tx) => {
+      const loanSrc = {
+        roleDebits: { LOAN_RECEIVABLE: money("500000.00") },
+        roleCredits: { TREASURY_CASH: money("500000.00") },
+      };
+      await postEntry(tx, {
+        entryType: "PAYMENT_OUT",
+        branchId: 1,
+        amount: money("500000.00"),
+        createdBy: 1,
+        dedupeKey: "LOAN:TEST:1",
+        postingIntent: createPostingIntent(
+          "PAYMENT_OUT_CATEGORY",
+          "PAYMENT_OUT",
+          [
+            debitLine("LOAN_RECEIVABLE", money("500000.00")),
+            creditLine("TREASURY_CASH", money("500000.00")),
+          ],
+          loanSrc,
+        ),
+        postingSourceComponents: loanSrc,
+      });
+      const grniSrc = {
+        roleDebits: { INVENTORY: money("150000.00") },
+        roleCredits: { GRNI: money("150000.00") },
+      };
+      await postEntry(tx, {
+        entryType: "ADJUST",
+        branchId: 1,
+        amount: money("150000.00"),
+        cost: money("150000.00"),
+        createdBy: 1,
+        dedupeKey: "GRNI:RECEIPT:1",
+        postingIntent: createPostingIntent(
+          "PURCHASE_GRNI_RECEIPT",
+          "ADJUST",
+          [
+            debitLine("INVENTORY", money("150000.00")),
+            creditLine("GRNI", money("150000.00")),
+          ],
+          grniSrc,
+        ),
+        postingSourceComponents: grniSrc,
+      });
+    });
+
+    const livePreview = await previewZakatWorksheet({
       calendarType: "HIJRI",
       goldPrice24kIqd: "100000.00",
     });
-    expect(histPreview.snapshot.accruedUnpaidExpenses).toBe("25000.00");
+    expect(livePreview.snapshot.accruedUnpaidExpenses).toBe("25000.00");
+    expect(livePreview.snapshot.goodLoansReceivable).toBe("500000.00");
+    expect(livePreview.snapshot.supplierApAndGrni).toBe("150000.00");
 
     await saveZakatAssessmentDraft(
       {
         label: "شهادة زكاة سرية للشركة",
-        asOfDate: "2026-11-15",
         calendarType: "HIJRI",
         inventoryValuationMode: "SELLING_PRICE",
         equitySourceRole: "RETAINED_EARNINGS",
@@ -938,6 +996,13 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
     );
     expect(novRun.netPayable).toBe("100.00");
     await approveMonthlySadaqahRun({ runId: novRun.runId }, OWNER_ACTOR);
+    // مدير فرع 2 لا يستطيع قراءة أو إعادة اعتماد مسيّر الشركة المعتمد خارج نطاقه
+    await expect(
+      approveMonthlySadaqahRun(
+        { runId: novRun.runId },
+        { userId: 2, role: "manager", branchId: 2, isOwner: false },
+      ),
+    ).rejects.toThrow();
     await disburseMonthlySadaqahRun(
       {
         month: "2026-11",
@@ -1075,5 +1140,106 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
         OWNER_ACTOR,
       ),
     ).rejects.toThrow();
+  });
+
+  it("blocks enabling Sadaqah on an unmapped legacy ACTIVE statutory profile and upgrades cleanly to v2 without mutating v1", async () => {
+    await seedTestCompany("ACTIVE");
+
+    // محاكاة منشأة قائمة قبل هجرة 0436: اعتماد الإصدار v1 قبل وجود حسابات الزكاة والصدقة الثلاثة في الدليل
+    const legacyCodes = new Set(["2685", "2692", "5690"]);
+    const savedCharityAccounts = await db()
+      .select()
+      .from(s.accounts)
+      .where(eq(s.accounts.isActive, true));
+    const charityAccountsOnly = savedCharityAccounts.filter((a) =>
+      legacyCodes.has(a.code),
+    );
+    for (const acc of charityAccountsOnly) {
+      await db()
+        .update(s.accounts)
+        .set({ isActive: false })
+        .where(eq(s.accounts.id, acc.id));
+    }
+
+    const v1ProfileId = await withTx(async (tx) => {
+      const seeded = await seedIraqiUnifiedProfile(tx, OWNER_ACTOR.userId);
+      // إزالة الحسابات النظامية الثلاثة 2685/2692/381 لمحاكاة إصدار v1 قديم قبل الترقية
+      for (const stCode of ["2685", "2692", "381"]) {
+        await tx
+          .delete(s.statutoryAccounts)
+          .where(eq(s.statutoryAccounts.code, stCode));
+      }
+      await approveStatutoryProfile(
+        tx,
+        {
+          profileId: seeded.profileId,
+          accountantName: "مراقب الحسابات المعتمد",
+          approvalReference: "LEGACY-UAS-V1",
+        },
+        OWNER_ACTOR.userId,
+      );
+      return seeded.profileId;
+    });
+
+    // تفعيل الحسابات التشغيلية الثلاثة كما تفعل هجرة 0436 على المنشأة القائمة
+    for (const acc of charityAccountsOnly) {
+      await db()
+        .update(s.accounts)
+        .set({ isActive: true })
+        .where(eq(s.accounts.id, acc.id));
+    }
+
+    // بوابة الجاهزية ترفض تفعيل الصدقة قبل ترقية ربط الدليل النظامي لمنع فشل الفواتير اللاحقة
+    await expect(
+      upsertSadaqahRule(
+        {
+          isActive: true,
+          mode: "FIXED_AMOUNT",
+          minInvoiceAmount: "500.00",
+          ratePercent: "0.00",
+          fixedAmount: "50.00",
+        },
+        OWNER_ACTOR,
+      ),
+    ).rejects.toThrow();
+
+    // ترقية الدليل النظامي تنشئ الإصدار v2 وتعتمد الربط الكامل مع بقاء بصمة v1 المتقاعد سليمة 100%
+    const upgraded = await withTx((tx) =>
+      upgradeIraqiUnifiedProfile(tx, OWNER_ACTOR.userId, {
+        accountantName: "مراقب الحسابات المعتمد",
+        approvalReference: "UPGRADE-UAS-V2-0436",
+      }),
+    );
+    expect(upgraded.version).toBe(2);
+    expect(upgraded.status).toBe("ACTIVE");
+    expect(upgraded.upgraded).toBe(true);
+
+    const verifiedBoth = await getVerifiedStatutoryProfileDetails(db(), [
+      v1ProfileId,
+      upgraded.profileId,
+    ]);
+    expect(verifiedBoth).toHaveLength(2);
+    expect((await getStatutoryActivationReadiness()).ok).toBe(true);
+
+    // بعد الترقية يعمل تفعيل الصدقة وترحيل المبيعات بسلاسة تامة
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "FIXED_AMOUNT",
+        minInvoiceAmount: "500.00",
+        ratePercent: "0.00",
+        fixedAmount: "50.00",
+      },
+      OWNER_ACTOR,
+    );
+    await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-POST-UPGRADE-OK",
+      total: "2000.00",
+      cost: "1000.00",
+      paidAmount: "2000.00",
+      status: "PAID",
+      effectiveDate: new Date("2026-11-25T10:00:00Z"),
+    });
+    expect((await getFinancialPosition()).sadaqahPayable).toBe("50.00");
   });
 });
