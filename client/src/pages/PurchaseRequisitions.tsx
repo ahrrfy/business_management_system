@@ -14,6 +14,7 @@ import { MoneyInput } from "@/components/form/MoneyInput";
 import { PurchaseCancellationDialog } from "@/components/purchases/PurchaseCancellationDialog";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorState, LoadingState } from "@/components/PageState";
+import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
 import {
@@ -612,7 +613,7 @@ export default function PurchaseRequisitions() {
                   <AppSelect
                     id="requisition-branch"
                     value={draft.branchId ? String(draft.branchId) : ""}
-                    disabled={!editingAllowed || typeof editorId === "number"}
+                    disabled={!editingAllowed || typeof editorId === "number" || !canUserCrossBranches(me.data)}
                     onValueChange={(value) =>
                       setDraft((current) => ({
                         ...current,

@@ -9,7 +9,7 @@ import {
   type LiveIntegritySummary,
   type PurchaseIntegrityRow,
 } from "@/components/purchases/PurchaseIntegrityWorkspace";
-import { AppSelect } from "@/components/ui/AppSelect";
+import { ScopedBranchSelect, canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 
@@ -21,15 +21,21 @@ export default function PurchaseIntegrityCases() {
   const [cutoffDate, setCutoffDate] = useState(
     new Date().toISOString().slice(0, 10),
   );
+  const canCross = canUserCrossBranches(me.data);
   useEffect(() => {
-    if (me.data?.branchId != null) setPickedBranchId(String(me.data.branchId));
-  }, [me.data?.branchId]);
-  const branchId =
-    me.data?.branchId != null
+    if (!pickedBranchId && me.data?.branchId != null) {
+      setPickedBranchId(String(me.data.branchId));
+    }
+  }, [me.data?.branchId, pickedBranchId]);
+  const branchId = canCross
+    ? pickedBranchId
+      ? Number(pickedBranchId)
+      : me.data?.branchId != null
+        ? Number(me.data.branchId)
+        : null
+    : me.data?.branchId != null
       ? Number(me.data.branchId)
-      : pickedBranchId
-        ? Number(pickedBranchId)
-        : null;
+      : null;
   const queryBranchId = branchId === null ? 0 : branchId;
   const enabled = queryBranchId > 0;
   const casesQuery = trpc.purchaseIntegrity.list.useQuery(
@@ -163,21 +169,17 @@ export default function PurchaseIntegrityCases() {
         backHref="/purchases"
         backLabel="المشتريات"
         actions={
-          me.data?.branchId == null ? (
-            <AppSelect
-              value={pickedBranchId}
-              onValueChange={setPickedBranchId}
-              className="w-52"
-              aria-label="الفرع"
-            >
-              <option value="">اختر الفرع</option>
-              {(branches.data ?? []).map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.name}
-                </option>
-              ))}
-            </AppSelect>
-          ) : undefined
+          <ScopedBranchSelect
+            user={me.data}
+            branches={branches.data}
+            value={pickedBranchId || (branchId != null ? String(branchId) : "")}
+            onValueChange={setPickedBranchId}
+            allowAllOption={branchId == null}
+            allOptionValue=""
+            allOptionLabel="اختر الفرع"
+            className="w-52"
+            ariaLabel="الفرع"
+          />
         }
       />
       <DecideInInboxNotice />

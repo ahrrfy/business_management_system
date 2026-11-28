@@ -66,6 +66,8 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
+import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 
 const selectCls =
   "h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
@@ -73,6 +75,16 @@ const selectCls =
 
 export default function HrDevices() {
   const utils = trpc.useUtils();
+  const me = trpc.auth.me.useQuery();
+  const { can } = useCatalogPeopleOperationAccess();
+  const canProcessFolds = canUserCrossBranches(me.data) && can("hrDevices.processFolds");
+  const canCreateDevice = can("hrDevices.create");
+  const canApproveDevice = can("hrDevices.approveDevice");
+  const canUpdateDevice = can("hrDevices.update");
+  const canMapUsers = can("hrDevices.mapUser");
+  const canEnqueueCommand = can("hrDevices.enqueueCommand");
+  const canDeleteDevice = can("hrDevices.deleteDevice");
+  const canManageOrigins = can("hrDevices.trustOrigin") && can("hrDevices.dismissOrigin");
   // تحديث دوري: أثناء توجيه جهاز على الحائط تتحول حالته هنا «متصل» خلال ثوانٍ بلا إنعاش يدوي.
   const list = trpc.hrDevices.list.useQuery(undefined, {
     refetchInterval: 15_000,
@@ -583,7 +595,7 @@ export default function HrDevices() {
       kind: "approve",
       label: "اعتماد الجهاز",
       icon: BadgeCheck,
-      hidden: d.enabled,
+      hidden: d.enabled || !canApproveDevice,
       gate: { module: "hr", level: "FULL" },
       disabled: approve.isPending,
       disabledReason: "جارٍ اعتماد الجهاز",
@@ -593,6 +605,7 @@ export default function HrDevices() {
       key: "edit",
       kind: "edit",
       label: "تعديل بيانات الجهاز",
+      hidden: !canUpdateDevice,
       disabled: create.isPending || update.isPending,
       icon: Pencil,
       gate: { module: "hr", level: "FULL" },
@@ -603,7 +616,7 @@ export default function HrDevices() {
       kind: "edit",
       label: "ربط الموظفين",
       icon: Link2,
-      hidden: !d.enabled,
+      hidden: !d.enabled || !canMapUsers,
       gate: { module: "hr", level: "FULL" },
       onSelect: () => setMapDeviceId(d.id),
     },
@@ -612,7 +625,7 @@ export default function HrDevices() {
       kind: "export",
       label: "سحب سجل البصمات",
       icon: DownloadCloud,
-      hidden: !d.enabled,
+      hidden: !d.enabled || !canEnqueueCommand,
       gate: { module: "hr", level: "FULL" },
       disabled: command.isPending,
       disabledReason: "الجهاز ينفّذ أمراً آخر",
@@ -623,7 +636,7 @@ export default function HrDevices() {
       kind: "export",
       label: "سحب مستخدمي الجهاز",
       icon: Users,
-      hidden: !d.enabled,
+      hidden: !d.enabled || !canEnqueueCommand,
       gate: { module: "hr", level: "FULL" },
       disabled: command.isPending,
       disabledReason: "الجهاز ينفّذ أمراً آخر",
@@ -634,7 +647,7 @@ export default function HrDevices() {
       kind: "edit",
       label: "مزامنة ساعة الجهاز",
       icon: Clock3,
-      hidden: !d.enabled,
+      hidden: !d.enabled || !canEnqueueCommand,
       gate: { module: "hr", level: "FULL" },
       disabled: command.isPending,
       disabledReason: "الجهاز ينفّذ أمراً آخر",
@@ -646,7 +659,7 @@ export default function HrDevices() {
       label: "حذف الجهاز",
       icon: Trash2,
       variant: "destructive",
-      hidden: d.enabled,
+      hidden: d.enabled || !canDeleteDevice,
       gate: { module: "hr", level: "FULL" },
       disabled: del.isPending,
       disabledReason: ACTION_LABELS.deleting,
@@ -706,16 +719,20 @@ export default function HrDevices() {
         description="إدارة الأجهزة ومتابعة وصول البصمات وحالات الربط."
         actions={
           <div className="flex gap-2">
-            <Button
-              variant="outline"
-              disabled={processFolds.isPending}
-              onClick={() => processFolds.mutate()}
-            >
-              <ListChecks className="size-4" /> معالجة البصمات الآن
-            </Button>
-            <Button disabled={create.isPending || update.isPending} onClick={() => setOpenAdd(true)}>
-              <Plus className="size-4" /> جهاز جديد
-            </Button>
+            {canProcessFolds && (
+              <Button
+                variant="outline"
+                disabled={processFolds.isPending}
+                onClick={() => processFolds.mutate()}
+              >
+                <ListChecks className="size-4" /> معالجة البصمات الآن
+              </Button>
+            )}
+            {canCreateDevice && (
+              <Button disabled={create.isPending || update.isPending} onClick={() => setOpenAdd(true)}>
+                <Plus className="size-4" /> جهاز جديد
+              </Button>
+            )}
           </div>
         }
       />
@@ -952,6 +969,9 @@ export default function HrDevices() {
         <HrDeviceDetailCard
           selectedDevice={selectedDevice}
           selectedOrigin={selectedOrigin}
+          canApprove={canApproveDevice}
+          canMapUsers={canMapUsers}
+          canManageOrigins={canManageOrigins}
           actionsForDevice={actionsForDevice}
           onApprove={(id) => approve.mutate({ id })}
           isApprovePending={approve.isPending}

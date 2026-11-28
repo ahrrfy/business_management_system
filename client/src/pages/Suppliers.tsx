@@ -55,7 +55,17 @@ export default function Suppliers() {
   // `managerOnly: true` ولا يحترم `permissionsOverride` (نمط ٢٤/٨ في Purchases). البوّابةُ
   // الصحيحة الوحيدة هي الدور الصريح لا `moduleAccessAllowed("reports","READ")` — التمرير
   // بالـoverride يُظهر رابطاً يُدفَع خارج التبويب صامتاً.
-  const canOpenStatement = canLifecycleOperation(me.data, "reports.supplierStatement", isElevated);
+  const legacyStatementAccess =
+    Boolean(me.data?.isOwner) ||
+    (!!me.data?.role &&
+      moduleAccessAllowed(
+        me.data.role as RoleKey,
+        (me.data.permissionsOverride ?? null) as PermissionMap | null,
+        "reports",
+        "READ",
+        ["manager", "accountant", "auditor"],
+      ));
+  const canOpenStatement = canLifecycleOperation(me.data, "reports.supplierStatement", legacyStatementAccess);
   // فلاتر في querystring — تعيش مع فتح تفاصيل المورّد والرجوع، ويمكن مشاركتها رابطاً.
   const [filters, setFilters, resetFilters] = useUrlFilters({ q: "", inactive: "", kind: "", page: "0" });
   // تصحيح قيم URL (Codex P2): querystring يمكن أن يحمل قيماً باطلة (مشاركة/تعديل يدوي) ⇒
@@ -246,17 +256,19 @@ export default function Suppliers() {
         const isActive = !!s.isActive;
         return (
           <div className="flex items-center justify-end gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="size-7 text-primary hover:bg-primary/10"
-              onClick={() => setDossierSupplierId(id)}
-              title="ملف المورد 360°"
-              aria-label={`ملف المورد 360° للمورد ${s.name}`}
-            >
-              <User className="size-3.5" aria-hidden />
-            </Button>
+            {canOpenStatement && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="size-7 text-primary hover:bg-primary/10"
+                onClick={() => setDossierSupplierId(id)}
+                title="ملف المورد 360°"
+                aria-label={`ملف المورد 360° للمورد ${s.name}`}
+              >
+                <User className="size-3.5" aria-hidden />
+              </Button>
+            )}
             <RowActions
               contact={{
                 phone: s.phone,
@@ -279,8 +291,9 @@ export default function Suppliers() {
                   kind: "view",
                   label: "ملف المورد 360°",
                   icon: User,
+                  hidden: !canOpenStatement,
                   onSelect: () => setDossierSupplierId(id),
-                  gate: { module: "suppliers", level: "READ" },
+                  gate: { roles: ["manager", "accountant", "auditor"], module: "reports", level: "READ", operations: ["reports.supplierStatement"] },
                 },
                 {
                   key: "edit",
@@ -295,7 +308,8 @@ export default function Suppliers() {
                   kind: "view",
                   label: "كشف حساب",
                   href: `/suppliers-statement?id=${id}`,
-                  gate: { module: "suppliers", level: "READ" },
+                  hidden: !canOpenStatement,
+                  gate: { roles: ["manager", "accountant", "auditor"], module: "reports", level: "READ", operations: ["reports.supplierStatement"] },
                 },
                 {
                   key: "pay",

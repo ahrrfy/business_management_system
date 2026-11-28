@@ -21,6 +21,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { FilterField, ListToolbar, RowActions } from "@/components/list";
 import { selectClsSm } from "@/lib/ui/formStyles";
+import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 
 
 const STATUS_CLS: Record<string, string> = {
@@ -52,6 +53,12 @@ const PAGE_SIZE = 25;
 
 export default function Leaves() {
   const utils = trpc.useUtils();
+  const me = trpc.auth.me.useQuery();
+  const { can } = useCatalogPeopleOperationAccess();
+  const canAccrueMonthly = Boolean(me.data?.isOwner) && can("leaves.accrueMonth");
+  const canCreateLeave = can("leaves.create");
+  const canDecideLeave = can("leaves.decide");
+  const canCancelLeave = can("leaves.cancel");
   const [status, setStatus] = useState("");
   const [type, setType] = useState("");
   const [query, setQuery] = useState("");
@@ -253,7 +260,7 @@ export default function Leaves() {
             actions={[
               {
                 key: "approve", kind: "approve", label: "موافقة",
-                hidden: l.status !== "pending", disabled: decide.isPending,
+                hidden: !canDecideLeave || l.status !== "pending", disabled: decide.isPending,
                 disabledReason: "توجد عملية قرار قيد التنفيذ",
                 onSelect: () => void (async () => {
                   if (!(await confirm({ variant: "info", title: "الموافقة على الإجازة", description: `الموافقة على إجازة «${l.employeeName || "الموظف"}» (${l.days} يوم) وخصم رصيدها؟`, confirmText: "موافقة" }))) return;
@@ -263,7 +270,7 @@ export default function Leaves() {
               },
               {
                 key: "reject", kind: "reverse", label: "رفض", variant: "destructive",
-                hidden: l.status !== "pending", disabled: decide.isPending,
+                hidden: !canDecideLeave || l.status !== "pending", disabled: decide.isPending,
                 disabledReason: "توجد عملية قرار قيد التنفيذ",
                 onSelect: () => void (async () => {
                   if (!(await confirm({ variant: "warning", title: "رفض الطلب", description: `رفض طلب إجازة «${l.employeeName || "الموظف"}» (${l.days} يوم)؟`, confirmText: "رفض" }))) return;
@@ -273,7 +280,7 @@ export default function Leaves() {
               },
               {
                 key: "cancel", kind: "reverse", label: "إلغاء الإجازة", variant: "destructive",
-                hidden: l.status !== "approved", disabled: cancel.isPending,
+                hidden: !canCancelLeave || l.status !== "approved", disabled: cancel.isPending,
                 disabledReason: "توجد عملية إلغاء قيد التنفيذ",
                 onSelect: () => void (async () => {
                   if (!(await confirm({ variant: "danger", title: "إلغاء الإجازة", description: `إلغاء إجازة «${l.employeeName || "الموظف"}» (${l.days} يوم) واسترداد الأيام؟ يؤثّر على السجلّات.`, confirmText: "إلغاء الإجازة" }))) return;
@@ -287,7 +294,7 @@ export default function Leaves() {
       },
       meta: { kind: "actions" },
     },
-  ], [decide.isPending, cancel.isPending]);
+  ], [decide.isPending, cancel.isPending, canDecideLeave, canCancelLeave]);
 
   // طباعة A4 بهوية المستند بدل window.print() (كان يطبع الشاشة ببطاقات المؤشّرات والتبويبات
   // وشريط الأدوات وأزرار الموافقة/الرفض). الصفوف هي المعروضة نفسها في تبويب «الطلبات»
@@ -344,10 +351,14 @@ export default function Leaves() {
         description="طلبات الإجازات وأرصدتها — سنوية، مرضية، أمومة، بدون راتب."
         actions={
           <div className="flex items-center gap-2">
-            <Button variant="outline" onClick={() => setAccrueOpen(true)}>
-              <CalendarDays className="size-4" /> تدوير الإجازات الشهرية
-            </Button>
-            <Button onClick={() => setOpen(true)}><Plus className="size-4" /> طلب إجازة جديد</Button>
+            {canAccrueMonthly && (
+              <Button variant="outline" onClick={() => setAccrueOpen(true)}>
+                <CalendarDays className="size-4" /> تدوير الإجازات الشهرية
+              </Button>
+            )}
+            {canCreateLeave && (
+              <Button onClick={() => setOpen(true)}><Plus className="size-4" /> طلب إجازة جديد</Button>
+            )}
           </div>
         }
       />

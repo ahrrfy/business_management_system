@@ -12,8 +12,12 @@
  * ⚠️ لا استهلاكَ ماليٌّ في هذه الشريحة — الدالّة جاهزةٌ لاستعمالٍ لاحق (auto-posting/auto-settlement).
  */
 
+import Decimal from "decimal.js";
+
 export interface CourierCommissionRuleInput {
   id: number;
+  partyId?: number | null;
+  branchId?: number | null;
   ruleType: string;
   flatAmount?: string | number | null;
   percentValue?: string | number | null;
@@ -40,71 +44,78 @@ export interface CommissionQuote {
   };
 }
 
-const toNum = (v: string | number | null | undefined): number => {
-  if (v == null) return 0;
-  if (typeof v === "number") return Number.isFinite(v) ? v : 0;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : 0;
+const toDec = (v: string | number | null | undefined): Decimal => {
+  if (v == null || v === "") return new Decimal(0);
+  try {
+    const d = new Decimal(v);
+    return d.isFinite() ? d : new Decimal(0);
+  } catch {
+    return new Decimal(0);
+  }
 };
+
+const round2Num = (d: Decimal): number => d.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber();
+
+const specificityRank = (r: CourierCommissionRuleInput): number =>
+  (r.partyId != null ? 0 : 2) + (r.branchId != null ? 0 : 1);
 
 export function computeCourierCommission(
   rules: CourierCommissionRuleInput[],
   ctx: CommissionContext = {},
 ): CommissionQuote | null {
-  const active = rules.filter((r) => r.isActive);
+  const active = rules
+    .filter((r) => r.isActive)
+    .sort((a, b) => specificityRank(a) - specificityRank(b));
   if (active.length === 0) return null;
   const rule = active[0]!;
 
-  const flat = toNum(rule.flatAmount);
-  const pct = toNum(rule.percentValue);
-  const fee = toNum(ctx.deliveryFee);
-  const orderTotal = toNum(ctx.orderTotal);
+  const flat = toDec(rule.flatAmount);
+  const pct = toDec(rule.percentValue);
+  const fee = toDec(ctx.deliveryFee);
+  const orderTotal = toDec(ctx.orderTotal);
 
-  let commission = 0;
+  let commissionDec = new Decimal(0);
   const breakdown: CommissionQuote["breakdown"] = {};
 
   switch (rule.ruleType) {
     case "FLAT_PER_DELIVERY":
-      commission = flat;
-      breakdown.flatPart = flat;
+      commissionDec = flat;
+      breakdown.flatPart = round2Num(flat);
       break;
     case "PERCENT_OF_FEE": {
-      const p = (pct / 100) * fee;
-      commission = p;
-      breakdown.percentPart = p;
+      const p = pct.div(100).times(fee);
+      commissionDec = p;
+      breakdown.percentPart = round2Num(p);
       break;
     }
     case "PERCENT_OF_ORDER": {
-      const p = (pct / 100) * orderTotal;
-      commission = p;
-      breakdown.percentPart = p;
+      const p = pct.div(100).times(orderTotal);
+      commissionDec = p;
+      breakdown.percentPart = round2Num(p);
       break;
     }
     case "HYBRID": {
-      const p = (pct / 100) * fee;
-      commission = flat + p;
-      breakdown.flatPart = flat;
-      breakdown.percentPart = p;
+      const p = pct.div(100).times(fee);
+      commissionDec = flat.plus(p);
+      breakdown.flatPart = round2Num(flat);
+      breakdown.percentPart = round2Num(p);
       break;
     }
     default:
-      // نوعٌ مجهول ⇒ نرجع null بدل احتساب صامتٍ خاطئ.
       return null;
   }
 
-  // الحدّ الأدنى المضمون للمندوب — يُبقي الاحتساب عادلاً على السلال الصغيرة.
-  const minG = rule.minGuarantee != null ? toNum(rule.minGuarantee) : null;
-  if (minG != null && commission < minG) {
-    commission = minG;
+  const minG = rule.minGuarantee != null && rule.minGuarantee !== "" ? toDec(rule.minGuarantee) : null;
+  if (minG != null && commissionDec.lt(minG)) {
+    commissionDec = minG;
     breakdown.minApplied = true;
   }
 
-  // السقف — يحمي المكتبة في الطلبات الكبيرة (خصوصاً PERCENT_OF_ORDER).
-  const maxC = rule.maxCap != null ? toNum(rule.maxCap) : null;
-  if (maxC != null && commission > maxC) {
-    commission = maxC;
+  const maxC = rule.maxCap != null && rule.maxCap !== "" ? toDec(rule.maxCap) : null;
+  if (maxC != null && commissionDec.gt(maxC)) {
+    commissionDec = maxC;
     breakdown.maxApplied = true;
   }
 
-  return { commission, ruleId: rule.id, breakdown };
+  return { commission: round2Num(commissionDec), ruleId: rule.id, breakdown };
 }

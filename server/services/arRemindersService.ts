@@ -624,10 +624,89 @@ export type SendViaApiResult =
  * (صفّ outbox قُيِّد) يُسجَّل التذكير بـ`sentVia='API'`؛ أي تخطٍّ (مفتاح مطفأ/لا تكامل/…) **لا يسجّل
  * شيئاً** — الواجهة تُبلَّغ بالسبب فتقرّر (الرجوع لمسار wa.me اليدوي القائم يبقى متاحاً دون أي تغيير).
  */
+async function assertReminderEligibleAndCooledDown(
+  input: SendViaApiInput,
+  actor: { branchId: number },
+): Promise<void> {
+  if (money(input.totalUnpaidSnapshot).lte(0)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "قيمة الذمة غير صالحة لإرسال التذكير",
+        why: "يجب أن يكون الرصيد الآجل المستحق أكبر من صفر",
+        doThis: "حدث قائمة التذكيرات وتأكد من وجود ذمة مستحقة على العميل",
+      }),
+    });
+  }
+  if (input.daysOverdue < 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "عدد أيام التأخر غير صالح",
+        why: "لا يمكن إرسال تذكير بعدد أيام تأخر سالب",
+        doThis: "حدث قائمة التذكيرات وأعد المحاولة",
+      }),
+    });
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.oldestInvoiceDate)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تاريخ أقدم فاتورة غير صالح",
+        why: "صيغة التاريخ المرسلة لا تطابق التنسيق القياسي YYYY-MM-DD",
+        doThis: "حدث الشاشة وأعد إرسال التذكير من قائمة اليوم",
+      }),
+    });
+  }
+  if (input.isAllBranches) {
+    await assertCustomerBelongsToCompany(input.customerId);
+  } else if (input.isOpeningBalance) {
+    await assertOpeningBalanceDebtor(input.customerId);
+  } else {
+    await assertCustomerHasBranchInvoice(input.customerId, actor.branchId);
+  }
+
+  const db = requireDb();
+  const scopeCond =
+    input.isAllBranches || input.isOpeningBalance
+      ? eq(arReminders.customerId, input.customerId)
+      : and(
+          eq(arReminders.customerId, input.customerId),
+          sql`(${arReminders.branchId} = ${actor.branchId} OR COALESCE(${arReminders.messageBody}, '') LIKE '[ALL_BRANCHES]%' OR COALESCE(${arReminders.skipReason}, '') LIKE '[ALL_BRANCHES]%')`,
+        );
+  const [last] = await db
+    .select({
+      createdAt: arReminders.createdAt,
+      promisedDate: arReminders.promisedDate,
+    })
+    .from(arReminders)
+    .where(scopeCond)
+    .orderBy(desc(arReminders.id))
+    .limit(1);
+  if (last) {
+    const today = todayUTC();
+    const isPromiseDue = Boolean(last.promisedDate && last.promisedDate <= today);
+    const isFuturePromise = Boolean(last.promisedDate && last.promisedDate > today);
+    const cooldownMs = REMINDER_COOLDOWN_DAYS * 86_400_000;
+    const inCooldown = !isPromiseDue && Date.now() - new Date(last.createdAt).getTime() < cooldownMs;
+    if (isFuturePromise || inCooldown) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "لا يمكن إرسال تذكير مكرر خلال فترة التهدئة",
+          why: "تم تسجيل تذكير أو تأجيل موعد سداد لهذا العميل خلال آخر 7 أيام",
+          doThis: "راجع سجل التذكيرات وانتظر انتهاء فترة التهدئة أو حلول تاريخ الوعد المسجل",
+        }),
+      });
+    }
+  }
+}
+
 export async function sendViaApi(
   input: SendViaApiInput,
   actor: { userId: number; branchId: number },
 ): Promise<SendViaApiResult> {
+  await assertReminderEligibleAndCooledDown(input, actor);
   const db = requireDb();
   const cust = (
     await db

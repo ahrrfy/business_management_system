@@ -14,6 +14,7 @@ import { createHmac, timingSafeEqual } from "crypto";
 import Decimal from "decimal.js";
 import { docBarcode, stripDocPrefix } from "@shared/documentNumber";
 import { money, round2 } from "./money";
+import { logger } from "../logger";
 import { getDb } from "../db";
 import { eq, or } from "drizzle-orm";
 import {
@@ -388,8 +389,8 @@ function enforceVerifyScope(
   }
   if (
     options?.branchScopeId != null &&
-    res.branchId != null &&
-    res.branchId !== options.branchScopeId
+    res.docType !== "CUST" &&
+    (res.branchId == null || res.branchId !== options.branchScopeId)
   ) {
     return null;
   }
@@ -422,10 +423,8 @@ export async function verifyPayload(
           amount,
           branchId: Number.isNaN(parsedBranch) ? undefined : parsedBranch,
         };
-        if (docType === "PO" && options?.allowPurchaseOrders === false) {
-          return { valid: false };
-        }
-        return signedRes;
+        const scopedSigned = enforceVerifyScope(signedRes, options);
+        return scopedSigned ?? { valid: false };
       }
       // حمولة موقّعة فاسدة/مزوّرة لا تسقط أبداً إلى قاعدة البيانات
       return { valid: false };
@@ -493,13 +492,14 @@ export async function verifyPayload(
 
       const cnRes = enforceVerifyScope(await lookupConsignmentByCode(db, cleanCode), options);
       if (cnRes) return cnRes;
-    } catch {
-      // أي خطأ استعلام في DB يُعيد valid: false بأمان
+    } catch (err) {
+      logger.warn({ err }, "barcodeService.verifyPayload db lookup error");
       return { valid: false };
     }
 
     return { valid: false };
-  } catch {
+  } catch (err) {
+    logger.error({ err }, "barcodeService.verifyPayload unexpected error");
     return { valid: false };
   }
 }

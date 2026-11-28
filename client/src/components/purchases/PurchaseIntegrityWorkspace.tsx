@@ -450,6 +450,7 @@ export function PurchaseIntegrityWorkspace({
           const allowed = canReviewGovernanceRequest(
             currentUserId,
             item.resolutionRequestedBy,
+            operationUser?.isOwner,
           );
           return (
             <div className="flex flex-wrap gap-1">

@@ -32,7 +32,7 @@ export type GoodsReceiptListRow = {
   receiptNumber: string;
   version: number;
   status: "POSTED" | "PARTIALLY_REVERSED" | "REVERSED";
-  totalAmount: string;
+  totalAmount: string | null;
   receivedAt: string | Date;
 };
 
@@ -169,7 +169,7 @@ export function GoodsReceiptReversalGovernanceWorkspace({
         header: "القيمة",
         cell: ({ row }) => (
           <span dir="ltr" className="font-semibold">
-            {fmt(row.original.totalAmount)} د.ع
+            {row.original.totalAmount == null ? "—" : `${fmt(row.original.totalAmount)} د.ع`}
           </span>
         ),
       },

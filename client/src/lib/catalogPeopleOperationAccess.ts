@@ -12,25 +12,29 @@ import {
 export function catalogPeopleOperationAllowed(
   user: OperationUser | null | undefined,
   path: string,
-  legacyAllowed = true,
+  legacyAllowed?: boolean,
 ): boolean {
   if (!user) return false;
   const operation = getOperationPermission(path);
+  const resolvedLegacy =
+    legacyAllowed !== undefined
+      ? legacyAllowed
+      : operationDecision(user, path).allowed;
   if (operation && !operation.delegable) {
     return operation.reservedKind === "AUTHORITY"
-      ? legacyAllowed && operationDecision(user, path).allowed
-      : legacyAllowed;
+      ? resolvedLegacy && operationDecision(user, path).allowed
+      : resolvedLegacy;
   }
   return hasOperationPolicy(user) || user.isOwner === true
     ? operationDecision(user, path).allowed
-    : legacyAllowed;
+    : resolvedLegacy;
 }
 
 export function useCatalogPeopleOperationAccess() {
   const me = trpc.auth.me.useQuery();
   const user = me.data as OperationUser | null | undefined;
   const can = useCallback(
-    (path: string, legacyAllowed = true) =>
+    (path: string, legacyAllowed?: boolean) =>
       catalogPeopleOperationAllowed(user, path, legacyAllowed),
     [user],
   );

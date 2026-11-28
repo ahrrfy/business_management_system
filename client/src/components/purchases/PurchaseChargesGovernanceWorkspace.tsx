@@ -52,7 +52,7 @@ export type PurchaseChargeSource = {
   id: number;
   label: string;
   supplierId: number | null;
-  amount: string;
+  amount: string | null;
 };
 
 export type PurchaseChargeListRow = {
@@ -62,7 +62,7 @@ export type PurchaseChargeListRow = {
   status: "DRAFT" | "POSTED" | "REVERSED";
   chargeType: string;
   settlement: "PAID" | "PAYABLE";
-  amount: string;
+  amount: string | null;
   expenseDate: string | Date;
 };
 
@@ -205,7 +205,7 @@ export function PurchaseChargesGovernanceWorkspace({
         header: "المبلغ",
         cell: ({ row }) => (
           <span dir="ltr" className="font-semibold">
-            {fmt(row.original.amount)} د.ع
+            {row.original.amount == null ? "—" : `${fmt(row.original.amount)} د.ع`}
           </span>
         ),
       },
@@ -492,7 +492,7 @@ export function PurchaseChargesGovernanceWorkspace({
                     <div className="text-sm">
                       <p>{source.label}</p>
                       <p className="text-xs text-muted-foreground">
-                        القيمة المرجعية {fmt(source.amount)} د.ع
+                        القيمة المرجعية {source.amount == null ? "—" : `${fmt(source.amount)} د.ع`}
                       </p>
                     </div>
                     <MoneyInput

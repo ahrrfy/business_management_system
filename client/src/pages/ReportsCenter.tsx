@@ -193,7 +193,7 @@ const SECTION_ROLES: Record<string, RoleKey[]> = {
   financial:  ["admin", "manager", "accountant", "auditor"],
   sales:      ["admin", "manager", "accountant", "auditor"],
   ar:         ["admin", "manager", "accountant", "auditor"],
-  ap:         ["admin", "manager", "accountant", "purchasing", "auditor"],
+  ap:         ["admin", "manager", "accountant", "auditor"],
   inventory:  ["admin", "manager", "accountant", "warehouse", "purchasing", "auditor"],
   treasury:   ["admin", "manager", "accountant", "auditor"],
   production: ["admin", "manager", "auditor"],

@@ -4,6 +4,11 @@
 // - تحديد صفوف ثم «إنشاء مسوّدة أمر شراء» بحوار اختيار المورّد وكميات مقترحة قابلة للتعديل.
 import { PageHeader } from "@/components/PageHeader";
 import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  canUserCrossBranches,
+  resolveScopedBranchFilter,
+} from "@/components/form/ScopedBranchSelect";
 import { TableEmptyRow } from "@/components/PageState";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
 import { Button } from "@/components/ui/button";
@@ -32,7 +37,7 @@ import { fmtInt, formatQuantity } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { FileEdit, ShoppingCart } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { selectClsFull } from "@/lib/ui/formStyles";
 import { ACTION_LABELS } from "@shared/actionLabels";
@@ -49,15 +54,14 @@ export default function ReorderAlerts() {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const role = me.data?.role ?? "";
-  const isAdmin = role === "admin";
-  const canPickBranch = isAdmin || role === "manager";
+  const isAdmin = canUserCrossBranches(me.data);
+  const canPickBranch = isAdmin;
   const canWrite = isAdmin || role === "manager" || role === "warehouse";
-  const myBranch = me.data?.branchId ?? null;
 
-  const branches = trpc.branches.list.useQuery(undefined, { enabled: canPickBranch });
-  // admin: null = كل الفروع (الافتراضي)؛ manager: فرعه (الخادم يرفض غيره).
+  const branches = trpc.branches.list.useQuery();
+  // admin/isOwner: null = كل الفروع (الافتراضي)؛ غيرهما: فرعه المسند حصراً.
   const [pickedBranch, setPickedBranch] = useState<number | null>(null);
-  const branchId = isAdmin ? pickedBranch : canPickBranch ? pickedBranch ?? myBranch : myBranch;
+  const branchId = resolveScopedBranchFilter(me.data, pickedBranch) ?? null;
 
   // بحث محلي (اسم/متغيّر/SKU) داخل الصفحة المحمَّلة — ترقيمٌ خادميّ (limit/offset) يمنع اقتطاع
   // ٢٠٠ الصامت السابق: طابور أكبر أصبح ظاهراً بلافتة «تحميل المزيد» بدل جدولٍ يبدو مكتملاً.
@@ -288,21 +292,17 @@ export default function ReorderAlerts() {
       <Card>
         <CardHeader><CardTitle className="text-base">الفلاتر</CardTitle></CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
-          {canPickBranch && (
-            <div className="space-y-1">
-              <Label>الفرع</Label>
-              <AppSelect
-                className="h-9"
-                value={String(branchId ?? "")}
-                onValueChange={(next) => { setPickedBranch(next === "" ? null : Number(next)); setPage(0); }}
-              >
-                {isAdmin && <option value="">كل الفروع</option>}
-                {(branches.data ?? []).map((b) => (
-                  <option key={Number(b.id)} value={Number(b.id)}>{b.name}</option>
-                ))}
-              </AppSelect>
-            </div>
-          )}
+          <div className="space-y-1">
+            <Label>الفرع</Label>
+            <ScopedBranchSelect
+              className="h-9"
+              user={me.data}
+              branches={branches.data}
+              value={String(pickedBranch ?? "")}
+              onValueChange={(next) => { setPickedBranch(next === "" ? null : Number(next)); setPage(0); }}
+              allOptionLabel="كل الفروع"
+            />
+          </div>
           <div className="space-y-1">
             <Label>بحث (اسم/متغيّر/SKU) — في الصفحة المحمَّلة</Label>
             <UnifiedSearchInput barcode={false} debounceMs={0} value={search} onChange={setSearch} placeholder="مثال: ورق A4" />
@@ -546,6 +546,7 @@ export default function ReorderAlerts() {
 
       {canWrite && (
         <BranchOverridesPanel
+          canPickBranch={canPickBranch}
           branchId={branchId}
           overrides={overridesList.data ?? []}
           isLoading={overridesList.isLoading}
@@ -664,6 +665,7 @@ type OverrideRow = {
  * ⇒ لا يمكن إسناد أوّل override له من الشاشة القديمة. زرّ «أضف override» يفتح حواراً بـSKU/فرع/قيم.
  */
 function BranchOverridesPanel(props: {
+  canPickBranch: boolean;
   branchId: number | null;
   overrides: OverrideRow[];
   isLoading: boolean;
@@ -680,6 +682,11 @@ function BranchOverridesPanel(props: {
   const [addOpen, setAddOpen] = useState(false);
   const [addSku, setAddSku] = useState("");
   const [addBranchId, setAddBranchId] = useState<number | null>(props.branchId);
+  useEffect(() => {
+    if (!props.canPickBranch && props.branchId != null) {
+      setAddBranchId(props.branchId);
+    }
+  }, [props.canPickBranch, props.branchId]);
   const [addMin, setAddMin] = useState("");
   const [addReorder, setAddReorder] = useState("");
   const branches = trpc.branches.list.useQuery();
@@ -821,11 +828,14 @@ function BranchOverridesPanel(props: {
               <Label>الفرع</Label>
               <AppSelect className="h-9 border-input px-3 text-sm"
                 value={String(addBranchId ?? "")}
+                disabled={!props.canPickBranch}
                 onValueChange={(next) => setAddBranchId(next === "" ? null : Number(next))}>
-                <option value="">— اختر الفرع —</option>
-                {(branches.data ?? []).map((b) => (
-                  <option key={Number(b.id)} value={Number(b.id)}>{b.name}</option>
-                ))}
+                {props.canPickBranch && <option value="">— اختر الفرع —</option>}
+                {(branches.data ?? [])
+                  .filter((b) => props.canPickBranch || Number(b.id) === Number(props.branchId))
+                  .map((b) => (
+                    <option key={Number(b.id)} value={Number(b.id)}>{b.name}</option>
+                  ))}
               </AppSelect>
             </div>
             <div className="space-y-1">

@@ -1,14 +1,30 @@
 import { sql, type SQL } from "drizzle-orm";
-import { suppliers } from "../../drizzle/schema";
+import {
+  accountingEntries,
+  consignmentNotes,
+  journalEntries,
+  journalLines,
+  purchaseOrders,
+  suppliers,
+} from "../../drizzle/schema";
 import { getDb } from "../db";
 import { normalizeSearchText } from "../../shared/searchNormalize";
 import { phoneSuffix10 } from "../lib/phone";
 import { escLike } from "../lib/sqlLike";
+import { supplierApEffectSql } from "./ledger/supplierApEffect";
+
+const AE = {
+  entryType: sql`ae.entryType`,
+  amount: sql`ae.amount`,
+  liabilityAccount: sql`ae.purchaseLiabilityAccount`,
+  dedupeKey: sql`ae.dedupeKey`,
+} as const;
 
 export interface SupplierSummaryInput {
   q?: string;
   includeInactive?: boolean;
   kind?: "REGULAR" | "CONSIGNOR";
+  branchId?: number;
 }
 
 export interface SupplierSummary {

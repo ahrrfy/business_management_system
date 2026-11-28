@@ -390,6 +390,7 @@ export async function listAttendance(filters?: AttendanceFilters & { limit?: num
   const rows = await db
     .select({
       ...getTableColumns(attendance),
+      employeeUserId: employees.userId,
       firstName: employees.firstName,
       fatherName: employees.fatherName,
       grandfatherName: employees.grandfatherName,
@@ -830,6 +831,7 @@ export async function formOptions(scopedBranchId?: number | null) {
   const rows = await db
     .select({
       id: employees.id,
+      userId: employees.userId,
       firstName: employees.firstName,
       fatherName: employees.fatherName,
       grandfatherName: employees.grandfatherName,
@@ -837,8 +839,6 @@ export async function formOptions(scopedBranchId?: number | null) {
       payType: employees.payType,
     })
     .from(employees)
-    // عزل الفرع: القائمة تغذّي فلتر السجلّ **ونموذج التسجيل اليدوي** ⇒ تسريبُها هنا
-    // يمنح مديرَ فرعٍ معرّفاتِ موظفي غيره فيكتب لهم حضوراً (قرار المالك ١٢/٨).
     .where(
       and(
         eq(employees.employmentStatus, "active"),
@@ -846,7 +846,7 @@ export async function formOptions(scopedBranchId?: number | null) {
       ),
     )
     .orderBy(employees.firstName);
-  return rows.map((e) => ({ id: e.id, name: fullEmployeeName(e), payType: e.payType }));
+  return rows.map((e) => ({ id: e.id, userId: e.userId ?? null, name: fullEmployeeName(e), payType: e.payType }));
 }
 
 /* ─────────────────── إعدادات احتساب الحضور (صفّ مفرد) ─────────────────── */

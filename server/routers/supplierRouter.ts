@@ -14,7 +14,7 @@ import {
   listSuppliers,
   updateSupplier,
 } from "../services/supplierService";
-import { managerProcedure, protectedProcedure, router, suppliersManagerProcedure, suppliersReadProcedure } from "../trpc";
+import { canSeeCostForUser, managerProcedure, protectedProcedure, router, suppliersManagerProcedure, suppliersReadProcedure } from "../trpc";
 import { getSupplierSummary } from "../services/supplierOperationsService";
 import { withTx } from "../services/tx";
 import {
@@ -41,14 +41,22 @@ export const supplierRouter = router({
         q: z.string().max(200).optional(),
         includeInactive: z.boolean().default(false),
         kind: z.enum(["REGULAR", "CONSIGNOR"]).optional(),
+        branchId: z.number().int().positive().optional(),
       }).optional(),
     )
-    .query(({ input }) => getSupplierSummary(input ?? {})),
+    .query(({ input, ctx }) => {
+      const crossBranch = canCrossBranches(ctx.user);
+      const branchId = crossBranch
+        ? input?.branchId
+        : resolveActorBranchId(ctx, input?.branchId);
+      return getSupplierSummary({ ...(input ?? {}), branchId });
+    }),
 
   /** قائمة بسيطة سريعة — لشاشة المشتريات والقوائم (مدير/أدمن فقط). */
   list: suppliersReadProcedure.query(async ({ ctx }) => {
+    const canSeeFinancials = canSeeCostForUser(ctx.user);
     const { rows } = await listSuppliers({ includeInactive: false, limit: 500, skipTotal: true });
-    return rows.map((r) => maskSupplierSensitive(r, ctx.user.role));
+    return rows.map((r) => maskSupplierSensitive(r, ctx.user.role, { canSeeFinancials }));
   }),
 
   search: suppliersReadProcedure
@@ -66,15 +74,17 @@ export const supplierRouter = router({
         .optional()
     )
     .query(async ({ input, ctx }) => {
+      const canSeeFinancials = canSeeCostForUser(ctx.user);
       const res = await listSuppliers(input ?? {});
-      return { ...res, rows: res.rows.map((r) => maskSupplierSensitive(r, ctx.user.role)) };
+      return { ...res, rows: res.rows.map((r) => maskSupplierSensitive(r, ctx.user.role, { canSeeFinancials })) };
     }),
 
   get: suppliersReadProcedure
     .input(z.object({ supplierId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
+      const canSeeFinancials = canSeeCostForUser(ctx.user);
       const row = await getSupplier(input.supplierId);
-      return maskBankFields(maskSupplierSensitive(row, ctx.user.role), ctx.user.role);
+      return maskBankFields(maskSupplierSensitive(row, ctx.user.role, { canSeeFinancials }), ctx.user.role);
     }),
 
   /** dup-detect (٢٠/٧): مرشّحو تكرار محتمَل لشاشة الإضافة — تحذير حيّ قبل الحفظ (لا حجب).
@@ -176,8 +186,18 @@ export const supplierRouter = router({
       const before = await getSupplier(input.supplierId);
       // تعديل رصيدٍ افتتاحيٍّ قائم أخطر من ضبطه ابتداءً (يُزيح الرصيد الجاري) ⇒ للأدمن/المدير وحدهما.
       // غير المرتفعين يعدّلون بقية الحقول بلا مسّ الرصيد (openingBalance=undefined ⇒ يتخطّاه updateSupplier).
-      const elevated = ctx.user.role === "admin" || ctx.user.role === "manager";
-      const safeInput = elevated ? input : { ...input, openingBalance: undefined, openingBalanceDirection: undefined };
+      const canEditFinancials =
+        canSeeCostForUser(ctx.user) &&
+        (ctx.user.role === "admin" || ctx.user.role === "manager" || Boolean((ctx.user as { isOwner?: boolean }).isOwner));
+      const safeInput = canEditFinancials
+        ? input
+        : {
+            ...input,
+            openingBalance: undefined,
+            openingBalanceDirection: undefined,
+            iban: undefined,
+            bankName: undefined,
+          };
       const res = await updateSupplier(safeInput, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1 });
       await logAudit(ctx, {
         action: "supplier.update",
@@ -189,9 +209,11 @@ export const supplierRouter = router({
           taxId: before.taxId, productTypes: before.productTypes, paymentTerms: before.paymentTerms,
           supplierCategory: before.supplierCategory, leadTimeDays: before.leadTimeDays,
           minOrderAmount: before.minOrderAmount, rating: before.rating,
-          iban: before.iban, bankName: before.bankName, notes: before.notes,
+          iban: canEditFinancials ? before.iban : null,
+          bankName: canEditFinancials ? before.bankName : null,
+          notes: before.notes,
         } : null,
-        newValue: input,
+        newValue: safeInput,
       });
       return res;
     }),
@@ -232,26 +254,65 @@ export const supplierRouter = router({
   autoSettle: suppliersManagerProcedure
     .input(z.object({ supplierId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
+      const crossBranch = canCrossBranches(ctx.user);
+      if (ctx.user.role === "warehouse") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا تملك صلاحية تسوية حسابات الموردين",
+            why: "تسوية حساب المورد محصورة بالأدوار المالية المخولة ضمن الفرع المخصص",
+            doThis: "تواصل مع مدير الفرع أو المحاسب لإجراء التسوية",
+          }),
+        });
+      }
+      const scopedBranchId = crossBranch
+        ? undefined
+        : resolveActorBranchId(ctx);
       const actor = {
         userId: ctx.user.id,
         branchId: ctx.user.branchId ?? 1,
         role: ctx.user.role,
         isOwner: !!(ctx.user as { isOwner?: boolean }).isOwner,
       };
-      return withTx((tx) => autoSettleSupplierAccountTx(tx, input.supplierId, actor));
+      const res = await withTx((tx) =>
+        autoSettleSupplierAccountTx(tx, input.supplierId, actor, { branchId: scopedBranchId }),
+      );
+      await logAudit(ctx, {
+        action: "supplier.autoSettle",
+        entityType: "supplier",
+        entityId: input.supplierId,
+        newValue: { branchId: scopedBranchId ?? null, settledOrdersCount: res.settledOrdersCount, totalSettledAmount: res.totalSettledAmount },
+      });
+      return res;
     }),
 
   /** تسوية شاملة لكافة أوامر شراء الموردين تلقائياً (رصيد صفري أو سدادات غير مخصصة). */
   autoSettleAll: suppliersManagerProcedure
     .input(z.object({ limit: z.number().int().positive().max(500).default(100) }).optional())
     .mutation(async ({ input, ctx }) => {
+      if (!canCrossBranches(ctx.user)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا تملك صلاحية التسوية الشاملة لجميع الموردين",
+            why: "التسوية الشاملة تمس ذمم كل الفروع وهي محصورة بمدير النظام أو المالك",
+            doThis: "نفذ تسوية المورد الفردية ضمن فرعك أو اطلب التنفيذ من مدير النظام",
+          }),
+        });
+      }
       const actor = {
         userId: ctx.user.id,
         branchId: ctx.user.branchId ?? 1,
         role: ctx.user.role,
         isOwner: !!(ctx.user as { isOwner?: boolean }).isOwner,
       };
-      return withTx((tx) => autoSettleAllSuppliersTx(tx, actor, input?.limit ?? 100));
+      const res = await withTx((tx) => autoSettleAllSuppliersTx(tx, actor, input?.limit ?? 100));
+      await logAudit(ctx, {
+        action: "supplier.autoSettleAll",
+        entityType: "supplier",
+        newValue: res,
+      });
+      return res;
     }),
 
   /** مسح الحالات المحاسبية الشاذة على حسابات الموردين وأوامر الشراء وسندات القبض (مقيد بصلاحية الطرف والبيانات المالية). */

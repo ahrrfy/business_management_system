@@ -290,6 +290,7 @@ export const UnifiedSearchInput = React.forwardRef<HTMLInputElement, UnifiedSear
         <input
           {...inputProps}
           ref={internalRef}
+          data-slash-search={enableF2 && !disabled ? "1" : undefined}
           id={id}
           type="text"
           role={role ?? inputProps?.role}

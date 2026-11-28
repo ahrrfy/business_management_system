@@ -117,7 +117,7 @@ export default function ARReminders() {
   const utils = trpc.useUtils();
 
   const me = trpc.auth.me.useQuery();
-  const isAdmin = me.data?.role === "admin";
+  const isAdmin = me.data?.role === "admin" || Boolean(me.data?.isOwner);
   const branches = trpc.branches.list.useQuery(undefined, { enabled: isAdmin });
   const accountBranchId = dashboardActionBranchId(me.data?.branchId);
   const requestedBranchId = useMemo(
@@ -248,20 +248,15 @@ export default function ARReminders() {
     });
   }
 
-  function handleSend(row: QueueRow) {
-    if (!row.phone) {
-      notify.err("لا رقم هاتف مسجَّل لهذا العميل — أضف الهاتف من صفحة العميل أولاً.");
-      return;
-    }
-    const message = buildReminderMessage(row);
-    // نفتح واتساب ثم نُسجِّل الإرسال. المستخدم في واتساب سيؤكّد الإرسال يدوياً؛ التسجيل هنا يعني
-    // «قرَّرَ الإرسال» (تفتح النافذة)، لا أنّه ضغط زرّ الإرسال داخل واتساب — لكن هذا مقبول لأن
-    // البديل (تأكيد لاحق) يفتح باب نسيان التسجيل مع التبريد المفقود ⇒ إغراق العميل بتذكيرات.
-    openWhatsApp(row.phone, message);
-    const targetBranch = row.branchId ?? writeBranchId ?? accountBranchId ?? branches.data?.[0]?.id;
+  function resolveRowTargetBranch(row: Pick<QueueRow, "branchId">): number | undefined {
+    return row.branchId ?? writeBranchId ?? accountBranchId ?? branches.data?.[0]?.id;
+  }
+
+  function recordManualReminder(row: QueueRow, message: string): boolean {
+    const targetBranch = resolveRowTargetBranch(row);
     if (!targetBranch) {
-      notify.err("تعذّر تحديد الفرع — يُرجى تحديد فرع أو الانتظار حتى اكتمال تحميل الفروع.");
-      return;
+      notify.err("تعذر تحديد الفرع — يرجى تحديد فرع أو الانتظار حتى اكتمال تحميل الفروع.");
+      return false;
     }
     const isAll = effectiveScope === "all";
     logSent.mutate({
@@ -274,6 +269,21 @@ export default function ARReminders() {
       isAllBranches: isAll || undefined,
       branchId: targetBranch,
     });
+    return true;
+  }
+
+  function handleSend(row: QueueRow) {
+    if (!row.phone) {
+      notify.err("لا رقم هاتف مسجل لهذا العميل — أضف الهاتف من صفحة العميل أولا.");
+      return;
+    }
+    if (!resolveRowTargetBranch(row)) {
+      notify.err("تعذر تحديد الفرع — يرجى تحديد فرع أو الانتظار حتى اكتمال تحميل الفروع.");
+      return;
+    }
+    const message = buildReminderMessage(row);
+    openWhatsApp(row.phone, message);
+    recordManualReminder(row, message);
   }
 
   function handleSendViaApi(row: QueueRow) {
@@ -441,6 +451,8 @@ export default function ARReminders() {
           agingBracket={agingBracket}
           setAgingBracket={setAgingBracket}
           onSend={handleSend}
+          onSendLoggedOnly={(r) => { recordManualReminder(r, buildReminderMessage(r)); }}
+          canResolveBranch={(r) => Boolean(resolveRowTargetBranch(r))}
           onSendViaApi={handleSendViaApi}
           onSkip={setSkipTarget}
           onPrint={printTodayList}
@@ -536,6 +548,8 @@ function QueueTab({
   agingBracket,
   setAgingBracket,
   onSend,
+  onSendLoggedOnly,
+  canResolveBranch,
   onSendViaApi,
   onSkip,
   onPrint,
@@ -554,6 +568,8 @@ function QueueTab({
   agingBracket: "" | "7-30" | "31-60" | "61-90" | "90+";
   setAgingBracket: (v: "" | "7-30" | "31-60" | "61-90" | "90+") => void;
   onSend: (row: QueueRow) => void;
+  onSendLoggedOnly: (row: QueueRow) => void;
+  canResolveBranch: (row: QueueRow) => boolean;
   onSendViaApi: (row: QueueRow) => void;
   onSkip: (row: QueueRow) => void;
   onPrint: () => void;
@@ -626,6 +642,8 @@ function QueueTab({
                 iconOnly
                 label={`واتساب ${r.customerName}`}
                 className="h-6 w-6 p-0"
+                disabled={sendingId === r.customerId || !canResolveBranch(r)}
+                onAfterOpen={() => onSendLoggedOnly(r)}
               />
               <Button
                 type="button"

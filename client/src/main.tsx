@@ -56,7 +56,13 @@ function GlobalOverlays() {
     (typeof navigator !== "undefined" && !navigator.onLine);
   const hostname =
     typeof window !== "undefined" ? window.location.hostname : "";
+  const cleanPath = (loc || "/").split("?", 1)[0].split("#", 1)[0] || "/";
+  const isBlockedOverlayRoute =
+    /^\/(login|kiosk|cfd|price-checker|price-check|shelf-lookup|verify|store|apply|legal|count|s\/w)(\/|$)/.test(
+      cleanPath,
+    );
   const mountCommandPalette =
+    !isBlockedOverlayRoute &&
     !shouldBootStandalonePublicShell(loc, hostname) &&
     shouldMountGlobalStudioTools({ location: loc, offline });
   return (

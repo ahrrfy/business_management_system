@@ -41,6 +41,7 @@ import {
   usePurchaseNewHydrationEffects,
 } from "@/components/purchases/PurchaseNewOrderSections";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { canViewOperationData } from "@shared/operationPermissions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -156,6 +157,7 @@ export default function PurchaseNew() {
 
   /* ─── server data ──────────────────────────────────────────────── */
   const me = trpc.auth.me.useQuery();
+  const showCost = Boolean(me.data && canViewOperationData(me.data, "purchaseCost"));
   const branches = trpc.branches.list.useQuery();
   const requisition = trpc.purchases.requisition.useQuery(
     { requisitionId: requisitionId ?? 1 },
@@ -348,7 +350,7 @@ export default function PurchaseNew() {
       supplierId: state.entityId ?? undefined,
       items: insightItems,
     },
-    { enabled: state.branchId > 0 && insightItems.length > 0 },
+    { enabled: showCost && state.branchId > 0 && insightItems.length > 0 },
   );
 
   // اسم المورّد للطباعة: الحالة تحمل المعرّف وحده (`entityId`) بينما ورقةُ أمر الشراء تُسلَّم
@@ -987,7 +989,7 @@ export default function PurchaseNew() {
             branchId={state.branchId}
             tier={state.tier}
             invoiceType={INVOICE_TYPE}
-            showCost={true}
+            showCost={showCost}
             purchaseCurrency={state.currency}
             purchaseRate={state.agreedRate}
             purchasePriceInsights={priceInsights.data}

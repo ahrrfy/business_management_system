@@ -137,11 +137,12 @@ const supplierPaymentsSharedSourcesProcedure = branchScopedProcedure.use(
 );
 
 const actor = (ctx: {
-  user: { id: number; branchId?: number | null; role?: string };
+  user: { id: number; branchId?: number | null; role?: string; isOwner?: boolean | null };
 }) => ({
   userId: ctx.user.id,
   branchId: Number(ctx.user.branchId ?? 0),
   role: ctx.user.role,
+  isOwner: Boolean(ctx.user.isOwner),
 });
 const key = z.string().trim().min(1).max(120);
 const reason = z.string().trim().min(3).max(500);

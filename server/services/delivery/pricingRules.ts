@@ -9,7 +9,7 @@
  *  - يضع قاعدةً واحدةً على الأقلّ لكلّ منطقة (FLAT_FEE في البداية — PER_KM/WEIGHT جاهزةٌ للتوسّع).
  *  - المستهلك (كاشير الاستقبال مستقبلاً) يستدعي `previewDeliveryQuote` لعرض أجرةٍ اقتراحية.
  */
-import { and, asc, eq } from "drizzle-orm";
+import { asc, desc, eq, sql } from "drizzle-orm";
 import { deliveryPricingRules, deliveryZones } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { withTx } from "../tx";
@@ -28,7 +28,10 @@ export async function listPricingRulesForZone(tx: Tx, zoneId: number) {
     .select()
     .from(deliveryPricingRules)
     .where(eq(deliveryPricingRules.zoneId, zoneId))
-    .orderBy(asc(deliveryPricingRules.id));
+    .orderBy(
+      sql`CASE WHEN ${deliveryPricingRules.branchId} IS NOT NULL THEN 0 ELSE 1 END`,
+      desc(deliveryPricingRules.id),
+    );
 }
 
 export interface SaveDeliveryZoneInput {
@@ -118,6 +121,7 @@ export async function previewDeliveryQuote(
   const rows = await listPricingRulesForZone(tx, zoneId);
   const asInput: DeliveryPricingRuleInput[] = rows.map((r) => ({
     id: Number(r.id),
+    branchId: r.branchId != null ? Number(r.branchId) : null,
     ruleType: r.ruleType,
     baseFee: r.baseFee,
     perKmFee: r.perKmFee ?? null,

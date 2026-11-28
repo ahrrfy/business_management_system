@@ -127,6 +127,28 @@ export default function PurchaseOrderDetail() {
     "purchases.revisePaymentSource",
     legacyEdit,
   );
+  const overrideMap =
+    (
+      me.data as
+        | { permissionsOverride?: Record<string, "NONE" | "READ" | "FULL"> | null }
+        | undefined
+    )?.permissionsOverride ?? null;
+  const canWriteSupplier = canLifecycleOperation(
+    me.data,
+    "suppliers.update",
+    Boolean(me.data?.isOwner) ||
+      me.data?.role === "admin" ||
+      (["manager", "warehouse", "purchasing"].includes(me.data?.role ?? "") &&
+        hasModuleAccess(me.data?.role ?? "", overrideMap, "suppliers", "FULL")),
+  );
+  const canOpenSupplierStatement = canLifecycleOperation(
+    me.data,
+    "reports.supplierStatement",
+    Boolean(me.data?.isOwner) ||
+      me.data?.role === "admin" ||
+      (["manager", "accountant", "auditor"].includes(me.data?.role ?? "") &&
+        hasModuleAccess(me.data?.role ?? "", overrideMap, "reports", "READ")),
+  );
 
   const [isSettleShippingOpen, setIsSettleShippingOpen] = useState(false);
   const [isRevisePaymentOpen, setIsRevisePaymentOpen] = useState(false);
@@ -563,9 +585,13 @@ export default function PurchaseOrderDetail() {
         </CardHeader>
         <CardContent className="grid grid-cols-2 gap-2.5 px-4 pb-3.5 pt-0 md:grid-cols-4">
           <Field label="المورّد">
-            {d.supplierId ? (
+            {d.supplierId && (canWriteSupplier || canOpenSupplierStatement) ? (
               <Link
-                href={`/suppliers/${d.supplierId}/edit`}
+                href={
+                  canWriteSupplier
+                    ? `/suppliers/${d.supplierId}/edit`
+                    : `/suppliers-statement?id=${d.supplierId}`
+                }
                 className="text-primary underline-offset-2 hover:underline"
               >
                 {d.supplierName ?? `#${d.supplierId}`}

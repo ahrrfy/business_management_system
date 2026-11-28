@@ -10,9 +10,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { QuickVoucherSheet } from "@/components/vouchers/QuickVoucherSheet";
 import { VoucherDetailDrawer } from "@/components/vouchers/VoucherDetailDrawer";
 import { fmtDate } from "@/lib/date";
+import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import { D, fmt } from "@/lib/money";
 import { trpc } from "@/lib/trpc";
 import { treasuryOperationAllowed } from "@/lib/treasuryOperationAccess";
+import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { openWhatsApp, toIraqiIntl } from "@/lib/whatsapp";
 import { balanceDirectionLabel } from "@shared/balanceTrail";
 import {
@@ -58,8 +60,27 @@ function SupplierDossierSession({
   const [selectedPoId, setSelectedPoId] = useState<number | null>(null);
   const [selectedVoucherId, setSelectedVoucherId] = useState<number | null>(null);
 
+  const legacyStatementAccess =
+    Boolean(me.data?.isOwner) ||
+    (!!me.data?.role &&
+      moduleAccessAllowed(
+        me.data.role as RoleKey,
+        (me.data.permissionsOverride ?? null) as PermissionMap | null,
+        "reports",
+        "READ",
+        ["manager", "accountant", "auditor"],
+      ));
+  const canReadStatement = canLifecycleOperation(
+    me.data,
+    "reports.supplierStatement",
+    legacyStatementAccess,
+  );
+
   const supplierQ = trpc.suppliers.get.useQuery({ supplierId }, { enabled: open && supplierId > 0 });
-  const stmtQ = trpc.reports.supplierStatement.useQuery({ supplierId }, { enabled: open && supplierId > 0 });
+  const stmtQ = trpc.reports.supplierStatement.useQuery(
+    { supplierId },
+    { enabled: open && supplierId > 0 && me.data != null && canReadStatement },
+  );
 
   const s = stmtQ.data?.supplier ?? supplierQ.data;
   const summary = stmtQ.data?.summary;
@@ -108,8 +129,9 @@ function SupplierDossierSession({
             </div>
           </SheetHeader>
 
-          {stmtQ.isLoading && !s && <LoadingState />}
-          {stmtQ.isError && <ErrorState message={stmtQ.error.message} onRetry={() => void stmtQ.refetch()} />}
+          {(supplierQ.isLoading || (canReadStatement && stmtQ.isLoading)) && !s && <LoadingState />}
+          {canReadStatement && stmtQ.isError && <ErrorState message={stmtQ.error.message} onRetry={() => void stmtQ.refetch()} />}
+          {!canReadStatement && supplierQ.isError && <ErrorState message={supplierQ.error.message} onRetry={() => void supplierQ.refetch()} />}
 
           {s && (
             <div className="mt-4 space-y-4">
@@ -126,12 +148,14 @@ function SupplierDossierSession({
                     </Button>
                   </>
                 )}
-                <Button asChild type="button" size="sm" variant="outline" className="gap-1 text-xs">
-                  <Link href={`/suppliers-statement?id=${supplierId}`}>
-                    <FileText aria-hidden className="size-3.5" />
-                    <span>كشف الحساب الكامل</span>
-                  </Link>
-                </Button>
+                {canReadStatement && (
+                  <Button asChild type="button" size="sm" variant="outline" className="gap-1 text-xs">
+                    <Link href={`/suppliers-statement?id=${supplierId}`}>
+                      <FileText aria-hidden className="size-3.5" />
+                      <span>كشف الحساب الكامل</span>
+                    </Link>
+                  </Button>
+                )}
                 {intlPhone && (
                   <Button asChild type="button" size="sm" variant="outline" className="gap-1 text-xs">
                     <a href={`tel:${intlPhone}`}>
@@ -148,8 +172,11 @@ function SupplierDossierSession({
                 )}
               </div>
 
-              <AccountHealthBanner partyType="SUPPLIER" partyId={supplierId} onResolved={refreshAll} />
+              {canReadStatement && (
+                <AccountHealthBanner partyType="SUPPLIER" partyId={supplierId} onResolved={refreshAll} />
+              )}
 
+              {canReadStatement && (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
                 <Card className="p-2.5 space-y-0.5">
                   <div className="text-muted-foreground">الرصيد الحالي (د.ع)</div>
@@ -185,6 +212,7 @@ function SupplierDossierSession({
                   <div className="text-[11px] text-muted-foreground">{s.city ?? "—"}</div>
                 </Card>
               </div>
+              )}
 
               {stmtQ.data && (
                 <Tabs defaultValue="orders" className="w-full">

@@ -9,7 +9,7 @@
  * كلّ العمليّات محكومةٌ في `withTx` بمنطقٍ بسيط (لا فروع متزامنة). الفهرس `idx_courier_commission_party`
  * يخدم القراءة السريعة عند المعاينة والتسوية اللاحقة.
  */
-import { eq, isNull, or } from "drizzle-orm";
+import { desc, eq, isNull, or, sql } from "drizzle-orm";
 import { courierCommissionRules } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { withTx } from "../tx";
@@ -24,7 +24,19 @@ export async function listCommissionRulesForParty(tx: Pick<Tx, "select">, partyI
   return tx
     .select()
     .from(courierCommissionRules)
-    .where(or(eq(courierCommissionRules.partyId, partyId), isNull(courierCommissionRules.partyId)));
+    .where(or(eq(courierCommissionRules.partyId, partyId), isNull(courierCommissionRules.partyId)))
+    .orderBy(
+      sql`CASE WHEN ${courierCommissionRules.partyId} IS NOT NULL THEN 0 ELSE 1 END`,
+      sql`CASE WHEN ${courierCommissionRules.branchId} IS NOT NULL THEN 0 ELSE 1 END`,
+      desc(courierCommissionRules.id),
+    );
+}
+
+export async function getCommissionRuleById(id: number) {
+  return withTx(async (tx) => {
+    const rows = await tx.select().from(courierCommissionRules).where(eq(courierCommissionRules.id, id)).limit(1);
+    return rows[0] ?? null;
+  });
 }
 
 /** كلّ القواعد (للإدارة العامّة). */
@@ -102,6 +114,8 @@ export async function createCommissionPreviewer(tx: Pick<Tx, "select">, partyId:
 export function commissionPreviewerFromRows(rows: Awaited<ReturnType<typeof listCommissionRulesForParty>>) {
   const asInput: CourierCommissionRuleInput[] = rows.map((r) => ({
     id: Number(r.id),
+    partyId: r.partyId != null ? Number(r.partyId) : null,
+    branchId: r.branchId != null ? Number(r.branchId) : null,
     ruleType: r.ruleType,
     flatAmount: r.flatAmount ?? null,
     percentValue: r.percentValue ?? null,

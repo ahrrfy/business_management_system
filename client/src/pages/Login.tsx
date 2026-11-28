@@ -8,6 +8,7 @@ import { saveOfflineProfile } from "@/lib/offline/pinLock";
 import { studioOfflineProfileInput } from "@/lib/productStudio/coldOfflinePolicy";
 import { saveStudioDraftIdentity } from "@/lib/productStudio/studioDrafts";
 import { resetSessionForLogin } from "@/lib/offline/sessionBoundary";
+import { PASSWORD_MIN_LEN, isStrongPassword } from "@shared/const";
 import { trpc } from "@/lib/trpc";
 import { useQueryClient } from "@tanstack/react-query";
 import { INTERNAL_ORIGIN, isPublicHost } from "@/lib/siteHosts";
@@ -482,8 +483,13 @@ export default function Login() {
                       setError("كلمتا المرور غير متطابقتين.");
                       return;
                     }
-                    if (newPassword.length < 8) {
-                      setError("يجب أن تتكون كلمة المرور من 8 محارف على الأقل.");
+                    const tooShort = newPassword.length < PASSWORD_MIN_LEN;
+                    if (!isStrongPassword(newPassword)) {
+                      setError(
+                        tooShort
+                          ? "كلمة المرور يجب أن تتكون من 8 خانات على الأقل وتحتوي على حرف إنجليزي كبير أو رمز خاص."
+                          : "كلمة المرور تحتاج إلى حرف إنجليزي كبير (A-Z) أو رمز خاص واحد على الأقل."
+                      );
                       return;
                     }
                     resetPassword.mutate({
@@ -551,44 +557,47 @@ export default function Login() {
                         />
 
                         {/* مقياس دقيق لقوة وتعقيد كلمة المرور بنمط أبل */}
-                        {newPassword && (
-                          <div className="space-y-1.5 pt-1">
-                            <div className="flex items-center justify-between text-[11px] text-slate-400">
-                              <span>قوة كلمة المرور:</span>
-                              <span className="font-semibold text-slate-200">
-                                {newPassword.length < 8
-                                  ? "قصيرة جداً (أقل من 8 محارف)"
-                                  : newPassword.length < 12
-                                  ? "جيدة ومقبولة"
-                                  : "قوية ومحصنة"}
-                              </span>
+                        {newPassword && (() => {
+                          const hasMinLen = newPassword.length >= PASSWORD_MIN_LEN;
+                          const meetsPolicy = isStrongPassword(newPassword);
+                          const isExtraStrong = meetsPolicy && newPassword.length >= 12 && /[0-9]/.test(newPassword);
+                          return (
+                            <div className="space-y-1.5 pt-1">
+                              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                                <span>قوة كلمة المرور:</span>
+                                <span className="font-semibold text-slate-200">
+                                  {!hasMinLen
+                                    ? "قصيرة (أقل من 8 خانات)"
+                                    : !meetsPolicy
+                                    ? "غير مقبولة (تحتاج إلى حرف كبير A-Z أو رمز خاص)"
+                                    : !isExtraStrong
+                                    ? "جيدة ومقبولة"
+                                    : "قوية ومحصنة"}
+                                </span>
+                              </div>
+                              <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden flex gap-1.5">
+                                <div
+                                  className={cn(
+                                    "h-full rounded-full flex-1 transition-all",
+                                    hasMinLen ? (meetsPolicy ? "bg-blue-500" : "bg-[var(--sem-warn)]") : "bg-white/10"
+                                  )}
+                                />
+                                <div
+                                  className={cn(
+                                    "h-full rounded-full flex-1 transition-all",
+                                    meetsPolicy ? "bg-blue-500" : "bg-white/10"
+                                  )}
+                                />
+                                <div
+                                  className={cn(
+                                    "h-full rounded-full flex-1 transition-all",
+                                    isExtraStrong ? "bg-blue-500" : "bg-white/10"
+                                  )}
+                                />
+                              </div>
                             </div>
-                            <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden flex gap-1.5">
-                              <div
-                                className={cn(
-                                  "h-full rounded-full flex-1 transition-all",
-                                  newPassword.length >= 8 ? "bg-blue-500" : "bg-white/10"
-                                )}
-                              />
-                              <div
-                                className={cn(
-                                  "h-full rounded-full flex-1 transition-all",
-                                  newPassword.length >= 10 && /[0-9]/.test(newPassword)
-                                    ? "bg-blue-500"
-                                    : "bg-white/10"
-                                )}
-                              />
-                              <div
-                                className={cn(
-                                  "h-full rounded-full flex-1 transition-all",
-                                  newPassword.length >= 12 && /[^a-zA-Z0-9]/.test(newPassword)
-                                    ? "bg-blue-500"
-                                    : "bg-white/10"
-                                )}
-                              />
-                            </div>
-                          </div>
-                        )}
+                          );
+                        })()}
                       </div>
 
                       <div className="space-y-1.5">

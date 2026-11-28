@@ -60,5 +60,9 @@ describe("storefront production Turnstile gate", () => {
       ...production,
       BARCODE_SECRET: "example-secret-that-must-never-pass-1234567890",
     })).toEqual(["BARCODE_SECRET_MISSING_OR_WEAK"]);
+    expect(storefrontProductionIssues({
+      NODE_ENV: "production",
+      STOREFRONT_ORDERING_ENABLED: "0",
+    })).toEqual(["BARCODE_SECRET_MISSING_OR_WEAK"]);
   });
 });

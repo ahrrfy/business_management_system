@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { hasLocalScanner } from "./CommandPalette";
+import { hasLocalScanner, isCommandPaletteBlockedRoute } from "./CommandPalette";
 
 describe("hasLocalScanner", () => {
   it("يمنح تبويب الأرصدة ماسحه المحلي كي لا يسرق البحث الشامل باركود التسوية", () => {
@@ -33,5 +33,15 @@ describe("hasLocalScanner", () => {
     expect(source).toContain("barcodeInput.handleKeyDown(e");
     expect(source).toContain("playReadyBeep()");
     expect(source).toContain("immediateTerm");
+  });
+
+  it("يحجب لوحة الأوامر على المسارات العامة ومسارات الدخول والأكشاك والتحقق", () => {
+    expect(isCommandPaletteBlockedRoute("/login")).toBe(true);
+    expect(isCommandPaletteBlockedRoute("/kiosk")).toBe(true);
+    expect(isCommandPaletteBlockedRoute("/cfd")).toBe(true);
+    expect(isCommandPaletteBlockedRoute("/price-checker")).toBe(true);
+    expect(isCommandPaletteBlockedRoute("/verify/abc")).toBe(true);
+    expect(isCommandPaletteBlockedRoute("/store")).toBe(true);
+    expect(isCommandPaletteBlockedRoute("/invoices")).toBe(false);
   });
 });

@@ -6,7 +6,11 @@ import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useMemo } from "react";
 import { FilterField } from "@/components/list";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ReportShell, type KpiItem } from "@/components/reports/ReportShell";
 import { Card, CardContent } from "@/components/ui/card";
@@ -22,9 +26,14 @@ const NOTE =
   "التقييم بالتكلفة الحالية المحفوظة لكل وحدة أساس. المجموع المالي يشمل البضاعة المملوكة بالطريق، والأمانة إفصاح خارجه. العدد والكمية في الإجماليات للرصيد المستقر فقط.";
 
 export default function InventoryValuation() {
+  const me = trpc.auth.me.useQuery();
   const [branchId, setBranchId] = useState<number | "">("");
   const branches = trpc.branches.list.useQuery();
-  const q = trpc.reports.inventoryValuation.useQuery({ branchId: branchId ? Number(branchId) : undefined });
+  const effectiveBranchId = resolveScopedBranchFilter(me.data, branchId);
+  const q = trpc.reports.inventoryValuation.useQuery(
+    { branchId: effectiveBranchId },
+    { enabled: me.data != null },
+  );
 
   const rows = q.data?.rows ?? [];
   const totals = q.data?.totals;
@@ -45,11 +54,11 @@ export default function InventoryValuation() {
       ]
     : [];
 
-  const branchLabel = branchId ? (branches.data?.find((b) => b.id === branchId)?.name ?? String(branchId)) : "الكل";
+  const branchLabel = resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل");
 
   function onExport() {
     exportRows(exportData, {
-      filename: `تقييم-المخزون${branchId ? `-${branchLabel}` : ""}`,
+      filename: `تقييم-المخزون${effectiveBranchId ? `-${branchLabel}` : ""}`,
       columns: [
         { key: "categoryName", header: "الفئة" },
         { key: "scope", header: "نطاق القيمة" },
@@ -134,10 +143,13 @@ export default function InventoryValuation() {
       printDisabled={!q.data}
       filters={
         <FilterField label="الفرع">
-          <AppSelect value={branchId === "" ? "" : String(branchId)} onValueChange={(v) => setBranchId(v ? Number(v) : "")}>
-            <option value="">الكل</option>
-            {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
-          </AppSelect>
+          <ScopedBranchSelect
+            user={me.data}
+            branches={branches.data}
+            value={branchId === "" ? "" : String(branchId)}
+            onValueChange={(v) => setBranchId(v ? Number(v) : "")}
+            allOptionLabel="الكل"
+          />
         </FilterField>
       }
     >

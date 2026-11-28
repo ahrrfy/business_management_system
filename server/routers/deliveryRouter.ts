@@ -104,16 +104,15 @@ function governanceActorOf(ctx: { user: { id: number; branchId?: number | null; 
   const actor = actorOf(ctx);
   return { ...actor, branchId: actor.branchId ?? 0, reviewAuthorized: true as const };
 }
-function effectiveBranch(ctx: { user: { role?: string; branchId?: number | null } }, requested?: number | null) {
-  // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يختاران فرعاً (owner مُطبَّع ⇒ admin)؛
-  // مدير الفرع يُثبَّت على فرعه المُسنَد (يُتجاهَل requested) — كان `|| manager` يُمرِّر أيّ فرع (ثغرة writeOff).
-  const crossBranch = ctx.user.role === "admin";
+function isCrossBranchDeliveryUser(user: { role?: string; isOwner?: boolean | null }): boolean {
+  return user.role === "admin" || user.isOwner === true;
+}
+function effectiveBranch(ctx: { user: { role?: string; isOwner?: boolean | null; branchId?: number | null } }, requested?: number | null) {
+  const crossBranch = isCrossBranchDeliveryUser(ctx.user);
   return crossBranch ? (requested ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : 0)) : Number(ctx.user.branchId);
 }
-// نطاق فرع الفاعل لفحص الملكية (مثيل ctx.scopedBranchId لكن على بوابات الكتابة التي لا توفّره):
-// المالك/الأدمن عابرا الفروع ⇒ null؛ مدير الفرع وغيره مقيَّدون بفرعهم (قرار المالك ١٢/٨؛ requireOwnBranch يضمن branchId).
-function scopedBranchOf(ctx: { user: { role?: string; branchId?: number | null } }): number | null {
-  const crossBranch = ctx.user.role === "admin";
+function scopedBranchOf(ctx: { user: { role?: string; isOwner?: boolean | null; branchId?: number | null } }): number | null {
+  const crossBranch = isCrossBranchDeliveryUser(ctx.user);
   return crossBranch ? null : ctx.user.branchId != null ? Number(ctx.user.branchId) : null;
 }
 
@@ -1502,7 +1501,8 @@ export const deliveryRouter = router({
   // ومعاينة العمولة لكلّ إرسالية. القيدُ المحاسبيّ التلقائيّ يأتي في Slice I بعد إذن المالك.
   listCommissionRules: deliveryManagerProcedure
     .input(z.object({ partyId: z.number().int().positive() }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
+      await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
       const db = getDb();
       if (!db) return [];
       return db.transaction(async (tx) => {
@@ -1526,14 +1526,76 @@ export const deliveryRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      if (input.partyId) await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
-      const { saveCommissionRule } = await import("../services/delivery/commissionRules");
-      const res = await saveCommissionRule(input);
+      const scopedBranchId = scopedBranchOf(ctx);
+      const { getCommissionRuleById, saveCommissionRule } = await import("../services/delivery/commissionRules");
+      if (input.id != null) {
+        const existing = await getCommissionRuleById(input.id);
+        if (!existing) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: appErrorMessage({
+              what: "قاعدة العمولة غير موجودة",
+              why: "لم يتم العثور على سجل قاعدة العمولة المطلوب تعديله",
+              doThis: "حدث الصفحة وتحقق من بقاء القاعدة قبل إعادة المحاولة",
+            }),
+          });
+        }
+        if (scopedBranchId != null) {
+          if (existing.partyId == null || (existing.branchId != null && Number(existing.branchId) !== scopedBranchId)) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: appErrorMessage({
+                what: "لا صلاحية لتعديل قاعدة العمولة",
+                why: "هذه القاعدة عامة للشركة أو تابعة لفرع آخر خارج نطاق فرعك",
+                doThis: "عدل قواعد جهات التوصيل المخصصة لفرعك فقط أو راجع الإدارة العامة",
+              }),
+            });
+          }
+          const existingParty = await assertPartyInScope(Number(existing.partyId), scopedBranchId);
+          if (existingParty.branchId == null) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: appErrorMessage({
+                what: "لا صلاحية لتعديل عمولة جهة توصيل مشتركة",
+                why: "جهة التوصيل المشتركة بين الفروع تدار قواعد عمولتها مركزيا من الإدارة العامة",
+                doThis: "اطلب تعديل القاعدة من المدير العام أو المالك",
+              }),
+            });
+          }
+        }
+      }
+      let ruleBranchId: number | null = null;
+      if (input.partyId == null) {
+        if (scopedBranchId != null) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "لا صلاحية لإدارة قواعد العمولة العامة",
+              why: "القواعد الافتراضية العامة تسري على جميع الفروع ومقصورة على الإدارة العامة",
+              doThis: "اختر جهة توصيل مخصصة لفرعك أو اطلب من الإدارة العامة ضبط القاعدة الافتراضية",
+            }),
+          });
+        }
+      } else {
+        const party = await assertPartyInScope(input.partyId, scopedBranchId);
+        if (scopedBranchId != null && party.branchId == null) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "لا صلاحية لضبط عمولة جهة توصيل مشتركة",
+              why: "جهة التوصيل هذه مشتركة على مستوى الشركة وتدار قواعدها مركزيا",
+              doThis: "اختر جهة توصيل تابعة لفرعك أو راجع الإدارة العامة",
+            }),
+          });
+        }
+        ruleBranchId = party.branchId != null ? Number(party.branchId) : null;
+      }
+      const res = await saveCommissionRule({ ...input, branchId: ruleBranchId });
       await logAudit(ctx, {
         action: input.id ? "delivery.updateCommissionRule" : "delivery.createCommissionRule",
         entityType: "courierCommissionRule",
         entityId: res.id,
-        newValue: input as never,
+        newValue: { ...input, branchId: ruleBranchId } as never,
       });
       return res;
     }),
@@ -1541,7 +1603,42 @@ export const deliveryRouter = router({
   deleteCommissionRule: deliveryManagerProcedure
     .input(z.object({ id: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
-      const { deleteCommissionRule } = await import("../services/delivery/commissionRules");
+      const scopedBranchId = scopedBranchOf(ctx);
+      const { deleteCommissionRule, getCommissionRuleById } = await import("../services/delivery/commissionRules");
+      const existing = await getCommissionRuleById(input.id);
+      if (!existing) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "قاعدة العمولة غير موجودة",
+            why: "لم يتم العثور على سجل قاعدة العمولة المطلوب حذفه",
+            doThis: "حدث الصفحة وتحقق من السجلات الحالية",
+          }),
+        });
+      }
+      if (scopedBranchId != null) {
+        if (existing.partyId == null || (existing.branchId != null && Number(existing.branchId) !== scopedBranchId)) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "لا صلاحية لحذف قاعدة العمولة",
+              why: "هذه القاعدة عامة للشركة أو تابعة لفرع آخر خارج نطاق صلاحياتك",
+              doThis: "احذف قواعد جهات التوصيل التابعة لفرعك فقط أو راجع الإدارة العامة",
+            }),
+          });
+        }
+        const existingParty = await assertPartyInScope(Number(existing.partyId), scopedBranchId);
+        if (existingParty.branchId == null) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "لا صلاحية لحذف عمولة جهة توصيل مشتركة",
+              why: "قواعد الجهات المشتركة بين الفروع تدار مركزيا من الإدارة العامة",
+              doThis: "اطلب الحذف من المدير العام أو المالك",
+            }),
+          });
+        }
+      }
       const res = await deleteCommissionRule(input.id);
       await logAudit(ctx, { action: "delivery.deleteCommissionRule", entityType: "courierCommissionRule", entityId: input.id, newValue: null });
       return res;
@@ -1549,7 +1646,8 @@ export const deliveryRouter = router({
 
   previewCommission: deliveryReadProcedure
     .input(z.object({ partyId: z.number().int().positive(), deliveryFee: z.number(), orderTotal: z.number() }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
+      await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
       const db = getDb();
       if (!db) return null;
       return db.transaction(async (tx) => {
@@ -1580,7 +1678,7 @@ export const deliveryRouter = router({
       });
     }),
 
-  saveZone: deliveryManagerProcedure
+  saveZone: deliveryAdminProcedure
     .input(
       z.object({
         id: z.number().int().positive().nullish(),
@@ -1598,7 +1696,7 @@ export const deliveryRouter = router({
       return res;
     }),
 
-  deleteZone: deliveryManagerProcedure
+  deleteZone: deliveryAdminProcedure
     .input(z.object({ id: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
       const { deleteDeliveryZone } = await import("../services/delivery/pricingRules");
@@ -1607,7 +1705,7 @@ export const deliveryRouter = router({
       return res;
     }),
 
-  savePricingRule: deliveryManagerProcedure
+  savePricingRule: deliveryAdminProcedure
     .input(
       z.object({
         id: z.number().int().positive().nullish(),
@@ -1629,7 +1727,7 @@ export const deliveryRouter = router({
       return res;
     }),
 
-  deletePricingRule: deliveryManagerProcedure
+  deletePricingRule: deliveryAdminProcedure
     .input(z.object({ id: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
       const { deletePricingRule } = await import("../services/delivery/pricingRules");
@@ -1694,9 +1792,7 @@ export const deliveryRouter = router({
       const { commissionComparison } = await import("../services/delivery/commissionComparison");
       // `reportViewerProcedure` لا يوفّر `scopedBranchId` صراحةً — نشتقّه بنفس مبدأ
       // `scopedBranchOf` (المالك/الأدمن يعبُران، غيرهم مثبَّت على فرعهم).
-      const scopedBranchId = ctx.user.role === "admin"
-        ? null
-        : ctx.user.branchId != null ? Number(ctx.user.branchId) : null;
+      const scopedBranchId = scopedBranchOf(ctx);
       return commissionComparison({
         scopedBranchId,
         fromDate: input?.fromDate,

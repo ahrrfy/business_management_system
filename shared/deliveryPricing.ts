@@ -16,6 +16,7 @@ import Decimal from "decimal.js";
 
 export interface DeliveryPricingRuleInput {
   id: number;
+  branchId?: number | null;
   ruleType: string;
   baseFee: string | number;
   perKmFee?: string | number | null;
@@ -56,7 +57,9 @@ export function computeDeliveryFee(
   rules: DeliveryPricingRuleInput[],
   ctx: DeliveryQuoteContext = {},
 ): DeliveryQuote | null {
-  const active = rules.filter((r) => r.isActive);
+  const active = rules
+    .filter((r) => r.isActive)
+    .sort((a, b) => (a.branchId != null ? 0 : 1) - (b.branchId != null ? 0 : 1));
   if (active.length === 0) return null;
   const rule = active[0]!;
 
