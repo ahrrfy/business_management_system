@@ -115,7 +115,7 @@ function validateRuleConfig(input: {
   return { minD, rateD, fixedD };
 }
 
-export async function getSadaqahRule() {
+export async function getSadaqahRule(branchScopeId?: number | null) {
   const db = getDb();
   if (!db) {
     return {
@@ -126,16 +126,28 @@ export async function getSadaqahRule() {
       minInvoiceAmount: "50000.00",
       ratePercent: "5.00",
       fixedAmount: "0.00",
-      branchScopeId: null as number | null,
+      branchScopeId: branchScopeId ?? (null as number | null),
       version: 0,
       updatedAt: null as Date | null,
     };
   }
-  const [row] = await db
-    .select()
-    .from(sadaqahRules)
-    .orderBy(desc(sadaqahRules.id))
-    .limit(1);
+  let row: typeof sadaqahRules.$inferSelect | undefined;
+  if (branchScopeId != null) {
+    [row] = await db
+      .select()
+      .from(sadaqahRules)
+      .where(eq(sadaqahRules.branchScopeId, branchScopeId))
+      .orderBy(desc(sadaqahRules.id))
+      .limit(1);
+  }
+  if (!row) {
+    [row] = await db
+      .select()
+      .from(sadaqahRules)
+      .where(isNull(sadaqahRules.branchScopeId))
+      .orderBy(desc(sadaqahRules.id))
+      .limit(1);
+  }
   if (!row) {
     return {
       id: null as number | null,
@@ -145,7 +157,7 @@ export async function getSadaqahRule() {
       minInvoiceAmount: "50000.00",
       ratePercent: "5.00",
       fixedAmount: "0.00",
-      branchScopeId: null as number | null,
+      branchScopeId: branchScopeId ?? (null as number | null),
       version: 0,
       updatedAt: null as Date | null,
     };
@@ -180,11 +192,18 @@ export async function upsertSadaqahRule(
   const { minD, rateD, fixedD } = validateRuleConfig(input);
   const ruleName =
     input.name?.trim() || "قاعدة الصدقة الجارية على المبيعات التامة";
+  const targetBranchScope = input.branchScopeId ?? null;
 
   return withTx(async (tx) => {
+    const scopeWhere =
+      targetBranchScope != null
+        ? eq(sadaqahRules.branchScopeId, targetBranchScope)
+        : isNull(sadaqahRules.branchScopeId);
+
     const [existing] = await tx
       .select()
       .from(sadaqahRules)
+      .where(scopeWhere)
       .orderBy(desc(sadaqahRules.id))
       .for("update")
       .limit(1);
@@ -201,7 +220,7 @@ export async function upsertSadaqahRule(
         minInvoiceAmount: toDbMoney(minD),
         ratePercent: toDbMoney(rateD),
         fixedAmount: toDbMoney(fixedD),
-        branchScopeId: input.branchScopeId ?? null,
+        branchScopeId: targetBranchScope,
         version: 1,
         updatedBy: actor.userId,
       });
@@ -218,7 +237,7 @@ export async function upsertSadaqahRule(
           minInvoiceAmount: toDbMoney(minD),
           ratePercent: toDbMoney(rateD),
           fixedAmount: toDbMoney(fixedD),
-          branchScopeId: input.branchScopeId ?? null,
+          branchScopeId: targetBranchScope,
           version: nextVersion,
           updatedBy: actor.userId,
         })
@@ -383,6 +402,113 @@ export async function previewSadaqahRuleImpact(input: {
   };
 }
 
+/**
+ * يحاكي توزيع أرصدة الترحيل السالب (Carryovers) بترتيب الأقدم (FIFO) عبر جميع المسيّرات
+ * المعتمدة والمصروفة (مع استثناء مسيّر محدد عند إعادة تقييمه أو تحديثه)، لضمان عدم ضياع
+ * الاستهلاك السابق للمسيّرات الأقدم وعدم خصم الرصيد نفسه مرتين.
+ */
+async function simulateCarryoversTx(
+  tx: Tx,
+  options?: { excludeRunId?: number | null; lockForUpdate?: boolean },
+) {
+  const carryQuery = tx
+    .select({
+      id: sadaqahCarryovers.id,
+      branchId: sadaqahCarryovers.branchId,
+      deltaAmount: sadaqahCarryovers.deltaAmount,
+      appliedAmount: sadaqahCarryovers.appliedAmount,
+      appliedInRunId: sadaqahCarryovers.appliedInRunId,
+    })
+    .from(sadaqahCarryovers)
+    .orderBy(sadaqahCarryovers.id);
+  const allCarries = options?.lockForUpdate
+    ? await carryQuery.for("update")
+    : await carryQuery;
+
+  const runsQuery = tx
+    .select({
+      id: sadaqahMonthlyRuns.id,
+      branchId: sadaqahMonthlyRuns.branchId,
+      status: sadaqahMonthlyRuns.status,
+      carryoverDeducted: sadaqahMonthlyRuns.carryoverDeducted,
+    })
+    .from(sadaqahMonthlyRuns)
+    .where(sql`${sadaqahMonthlyRuns.status} IN ('APPROVED', 'DISBURSED')`)
+    .orderBy(sadaqahMonthlyRuns.id);
+  const committedRuns = options?.lockForUpdate
+    ? await runsQuery.for("update")
+    : await runsQuery;
+
+  const usedMap = new Map<number, Decimal>();
+  const lastRunMap = new Map<number, number | null>();
+  for (const c of allCarries) {
+    usedMap.set(Number(c.id), money(0));
+    lastRunMap.set(Number(c.id), null);
+  }
+
+  for (const r of committedRuns) {
+    const rId = Number(r.id);
+    if (options?.excludeRunId != null && rId === Number(options.excludeRunId)) {
+      continue;
+    }
+    let remToConsume = round2(money(r.carryoverDeducted));
+    if (remToConsume.lte(0)) continue;
+
+    for (const c of allCarries) {
+      if (remToConsume.lte(0)) break;
+      if (r.branchId != null && Number(c.branchId) !== Number(r.branchId)) {
+        continue;
+      }
+      const cId = Number(c.id);
+      const used = usedMap.get(cId) ?? money(0);
+      const avail = Decimal.max(0, round2(money(c.deltaAmount).minus(used)));
+      if (avail.lte(0)) continue;
+      const take = Decimal.min(avail, remToConsume);
+      usedMap.set(cId, round2(used.plus(take)));
+      lastRunMap.set(cId, rId);
+      remToConsume = round2(remToConsume.minus(take));
+    }
+  }
+
+  return allCarries.map((c) => {
+    const cId = Number(c.id);
+    const usedByCommitted = usedMap.get(cId) ?? money(0);
+    const remainingAvailable = Decimal.max(
+      0,
+      round2(money(c.deltaAmount).minus(usedByCommitted)),
+    );
+    return {
+      id: cId,
+      branchId: Number(c.branchId),
+      deltaAmount: String(c.deltaAmount),
+      currentAppliedAmount: String(c.appliedAmount),
+      currentAppliedInRunId:
+        c.appliedInRunId != null ? Number(c.appliedInRunId) : null,
+      simulatedAppliedAmount: toDbMoney(usedByCommitted),
+      simulatedAppliedInRunId: lastRunMap.get(cId) ?? null,
+      remainingAvailable,
+    };
+  });
+}
+
+async function syncCarryoversLedgerTx(tx: Tx): Promise<void> {
+  const simulated = await simulateCarryoversTx(tx, { lockForUpdate: true });
+  for (const item of simulated) {
+    if (
+      item.currentAppliedAmount !== item.simulatedAppliedAmount ||
+      item.currentAppliedInRunId !== item.simulatedAppliedInRunId
+    ) {
+      await tx
+        .update(sadaqahCarryovers)
+        .set({
+          appliedAmount: item.simulatedAppliedAmount,
+          appliedInRunId: item.simulatedAppliedInRunId,
+        })
+        .where(eq(sadaqahCarryovers.id, item.id));
+    }
+  }
+}
+
 async function computeRunSnapshotTx(
   tx: Tx,
   month: string,
@@ -424,37 +550,23 @@ async function computeRunSnapshotTx(
     )
     .orderBy(sadaqahInvoiceAllocations.id);
 
-  const carryRows = await tx
-    .select({
-      id: sadaqahCarryovers.id,
-      deltaAmount: sadaqahCarryovers.deltaAmount,
-      appliedAmount: sadaqahCarryovers.appliedAmount,
-      appliedInRunId: sadaqahCarryovers.appliedInRunId,
-    })
-    .from(sadaqahCarryovers)
-    .where(
-      and(
-        ...(branchId != null
-          ? [eq(sadaqahCarryovers.branchId, branchId)]
-          : []),
-        existingRun
-          ? sql`(${sadaqahCarryovers.appliedInRunId} IS NULL OR ${sadaqahCarryovers.appliedInRunId} = ${existingRun.id} OR ${sadaqahCarryovers.appliedAmount} < ${sadaqahCarryovers.deltaAmount})`
-          : sql`${sadaqahCarryovers.appliedAmount} < ${sadaqahCarryovers.deltaAmount}`,
-      ),
-    )
-    .orderBy(sadaqahCarryovers.id);
+  const simulatedCarries = await simulateCarryoversTx(tx, {
+    excludeRunId: existingRun ? Number(existingRun.id) : null,
+  });
+  const carryRows = simulatedCarries.filter(
+    (c) =>
+      (branchId == null || c.branchId === branchId) &&
+      c.remainingAvailable.gt(0),
+  );
 
   const grossD = allocRows.reduce(
     (sum, r) => sum.plus(money(r.allocatedAmount)),
     money(0),
   );
-  const pendingCarryD = carryRows.reduce((sum, c) => {
-    const rem =
-      existingRun && Number(c.appliedInRunId) === Number(existingRun.id)
-        ? money(c.deltaAmount)
-        : Decimal.max(0, money(c.deltaAmount).minus(money(c.appliedAmount)));
-    return sum.plus(rem);
-  }, money(0));
+  const pendingCarryD = carryRows.reduce(
+    (sum, c) => sum.plus(c.remainingAvailable),
+    money(0),
+  );
 
   const totals = computeMonthlySadaqahRunTotals({
     grossAllocated: toDbMoney(grossD),
@@ -466,7 +578,9 @@ async function computeRunSnapshotTx(
     scopeKey,
     totals,
     allocs: allocRows.map((a) => `${a.id}:${a.allocatedAmount}:r${a.revision}`),
-    carries: carryRows.map((c) => `${c.id}:${c.deltaAmount}:${c.appliedAmount}`),
+    carries: carryRows.map(
+      (c) => `${c.id}:${c.deltaAmount}:${toDbMoney(c.remainingAvailable)}`,
+    ),
   });
   const snapshotHash = createHash("sha256").update(canonical).digest("hex");
 
@@ -561,6 +675,13 @@ export async function prepareMonthlySadaqahRunTx(
             : snap.existingRun.notes,
       })
       .where(eq(sadaqahMonthlyRuns.id, runId));
+
+    // تحرير ارتباطات التخصيصات وأرصدة المقاصة المرحّلة عند إعادة مسيّر معتمد غير مدفوع إلى بانتظار الاعتماد
+    await tx
+      .update(sadaqahInvoiceAllocations)
+      .set({ settledInRunId: null })
+      .where(eq(sadaqahInvoiceAllocations.settledInRunId, runId));
+    await syncCarryoversLedgerTx(tx);
   }
 
   return {
@@ -683,35 +804,12 @@ export async function approveMonthlySadaqahRunTx(
     });
   }
 
-  // ربط التخصيصات المؤهلة بهذا المسيّر وتطبيق مقاصة الـ Carryovers بترتيب الأقدم
+  // ربط التخصيصات المؤهلة بهذا المسيّر ومزامنة استهلاك أرصدة الـ Carryovers بترتيب الأقدم (FIFO)
   for (const alloc of snap.allocRows) {
     await tx
       .update(sadaqahInvoiceAllocations)
       .set({ settledInRunId: runId })
       .where(eq(sadaqahInvoiceAllocations.id, Number(alloc.id)));
-  }
-
-  let carryRemainingToApply = money(snap.totals.carryoverDeducted);
-  for (const carry of snap.carryRows) {
-    if (carryRemainingToApply.lte(0)) break;
-    const alreadyApplied =
-      Number(carry.appliedInRunId) === runId
-        ? money(0)
-        : money(carry.appliedAmount);
-    const available = Decimal.max(
-      0,
-      money(carry.deltaAmount).minus(alreadyApplied),
-    );
-    if (available.lte(0)) continue;
-    const consume = Decimal.min(available, carryRemainingToApply);
-    carryRemainingToApply = round2(carryRemainingToApply.minus(consume));
-    await tx
-      .update(sadaqahCarryovers)
-      .set({
-        appliedAmount: toDbMoney(alreadyApplied.plus(consume)),
-        appliedInRunId: runId,
-      })
-      .where(eq(sadaqahCarryovers.id, Number(carry.id)));
   }
 
   const nextStatus =
@@ -720,11 +818,18 @@ export async function approveMonthlySadaqahRunTx(
   await tx
     .update(sadaqahMonthlyRuns)
     .set({
+      grossAllocated: snap.totals.grossAllocated,
+      carryoverDeducted: snap.totals.carryoverDeducted,
+      netPayable: snap.totals.netPayable,
+      remainingCarryoverOut: snap.totals.remainingCarryoverOut,
+      qualifiedInvoiceCount: snap.qualifiedInvoiceCount,
       status: nextStatus,
       approvedBy: actor.userId,
       approvedAt: new Date(),
     })
     .where(eq(sadaqahMonthlyRuns.id, runId));
+
+  await syncCarryoversLedgerTx(tx);
 
   await logAuditTx(tx, actor, {
     action: "zakatSadaqah.approveRun",
@@ -738,6 +843,87 @@ export async function approveMonthlySadaqahRunTx(
       carryoverDeducted: snap.totals.carryoverDeducted,
     },
   });
+
+  const [updated] = await tx
+    .select()
+    .from(sadaqahMonthlyRuns)
+    .where(eq(sadaqahMonthlyRuns.id, runId))
+    .limit(1);
+  return updated!;
+}
+
+/**
+ * يعيد التحقق من سلامة التخصيصات والمقاصة للمسيّر المعتمد قبل السماح بصرفه،
+ * حتى لا يُصرف مبلغ لم تعد فواتيره قائمة بسبب مرتجع أو إلغاء وقع بين الاعتماد والصرف.
+ */
+async function revalidateApprovedSadaqahRunTx(
+  tx: Tx,
+  runId: number,
+  actorUserId: number | null,
+) {
+  const [run] = await tx
+    .select()
+    .from(sadaqahMonthlyRuns)
+    .where(eq(sadaqahMonthlyRuns.id, runId))
+    .for("update")
+    .limit(1);
+  if (!run || run.status !== "APPROVED") {
+    return run!;
+  }
+
+  const branchId = run.branchId != null ? Number(run.branchId) : null;
+  await reconcileMonthSadaqahPoolInTx(tx, run.month, actorUserId, branchId);
+  const snap = await computeRunSnapshotTx(tx, run.month, branchId);
+
+  const alreadyPaidD = round2(money(run.paidAmount));
+  const grossD = round2(money(snap.totals.grossAllocated));
+  const availCarryD = round2(
+    money(snap.totals.carryoverDeducted).plus(
+      money(snap.totals.remainingCarryoverOut),
+    ),
+  );
+
+  // لا نخصم من المقاصة أكثر مما يبقي صافي المسيّر >= ما دُفع فعلياً، والباقي يظل متاحاً للشهر القادم
+  const maxDeductibleCarryD = Decimal.max(0, round2(grossD.minus(alreadyPaidD)));
+  const effectiveCarryDeductedD = Decimal.min(availCarryD, maxDeductibleCarryD);
+  const rawNetAfterCarryD = round2(grossD.minus(effectiveCarryDeductedD));
+  const effectiveRemainingCarryOutD = Decimal.max(
+    0,
+    round2(availCarryD.minus(effectiveCarryDeductedD)),
+  );
+  const effectiveNetPayableD = Decimal.max(alreadyPaidD, rawNetAfterCarryD);
+
+  if (alreadyPaidD.isZero()) {
+    await tx
+      .update(sadaqahInvoiceAllocations)
+      .set({ settledInRunId: null })
+      .where(eq(sadaqahInvoiceAllocations.settledInRunId, runId));
+  }
+  for (const alloc of snap.allocRows) {
+    await tx
+      .update(sadaqahInvoiceAllocations)
+      .set({ settledInRunId: runId })
+      .where(eq(sadaqahInvoiceAllocations.id, Number(alloc.id)));
+  }
+
+  const nextStatus = effectiveNetPayableD.lte(alreadyPaidD)
+    ? "DISBURSED"
+    : "APPROVED";
+
+  await tx
+    .update(sadaqahMonthlyRuns)
+    .set({
+      grossAllocated: toDbMoney(grossD),
+      carryoverDeducted: toDbMoney(effectiveCarryDeductedD),
+      netPayable: toDbMoney(effectiveNetPayableD),
+      remainingCarryoverOut: toDbMoney(effectiveRemainingCarryOutD),
+      qualifiedInvoiceCount: snap.qualifiedInvoiceCount,
+      snapshotHash: snap.snapshotHash,
+      status: nextStatus,
+    })
+    .where(eq(sadaqahMonthlyRuns.id, runId));
+
+  await syncCarryoversLedgerTx(tx);
 
   const [updated] = await tx
     .select()
@@ -835,11 +1021,7 @@ export async function disburseMonthlySadaqahRun(
       });
     }
 
-    if (run.status === "DRAFT" || run.status === "PENDING_APPROVAL") {
-      run = await approveMonthlySadaqahRunTx(tx, Number(run.id), actor);
-    }
-
-    // فحص تكرار طلب الصرف أولاً قبل رفض حالة DISBURSED
+    // فحص تكرار طلب الصرف أولاً قبل إعادة التحقق أو رفض حالة DISBURSED
     const [existingDisb] = await tx
       .select()
       .from(charityDisbursements)
@@ -873,6 +1055,16 @@ export async function disburseMonthlySadaqahRun(
           Decimal.max(0, money(run.netPayable).minus(money(run.paidAmount))),
         ),
       };
+    }
+
+    if (run.status === "DRAFT" || run.status === "PENDING_APPROVAL") {
+      run = await approveMonthlySadaqahRunTx(tx, Number(run.id), actor);
+    } else if (run.status === "APPROVED") {
+      run = await revalidateApprovedSadaqahRunTx(
+        tx,
+        Number(run.id),
+        actor.userId,
+      );
     }
 
     const remainingD = round2(
@@ -1199,6 +1391,7 @@ export async function listCharityDisbursements(input?: {
 export async function getZakatSadaqahOverview(input?: {
   month?: string;
   branchId?: number;
+  includeCompanyZakat?: boolean;
 }) {
   const rawMonth = assertValidMonth(input?.month ?? toDateStr().slice(0, 7));
   const month =
@@ -1207,7 +1400,9 @@ export async function getZakatSadaqahOverview(input?: {
       : rawMonth;
   const disbursementDueDate = monthDisbursementDueDate(month);
   const yearPrefix = `${month.slice(0, 4)}-`;
-  const rule = await getSadaqahRule();
+  const allowCompanyZakat =
+    input?.includeCompanyZakat ?? input?.branchId == null;
+  const rule = await getSadaqahRule(input?.branchId ?? null);
   const db = getDb();
 
   if (!db) {
@@ -1357,11 +1552,14 @@ export async function getZakatSadaqahOverview(input?: {
     )
     .limit(1);
 
-  const [latestZakat] = await db
-    .select()
-    .from(zakatAssessments)
-    .orderBy(desc(zakatAssessments.id))
-    .limit(1);
+  let latestZakat: typeof zakatAssessments.$inferSelect | undefined;
+  if (allowCompanyZakat) {
+    [latestZakat] = await db
+      .select()
+      .from(zakatAssessments)
+      .orderBy(desc(zakatAssessments.id))
+      .limit(1);
+  }
 
   const [ytdRow] = await db
     .select({
@@ -1375,6 +1573,9 @@ export async function getZakatSadaqahOverview(input?: {
           charityDisbursements.executedAt,
           new Date(`${yearPrefix}01T00:00:00Z`),
         ),
+        ...(!allowCompanyZakat
+          ? [eq(charityDisbursements.kind, "SADAQAH_RUN")]
+          : []),
         ...(input?.branchId != null
           ? [eq(charityDisbursements.branchId, input.branchId)]
           : []),
@@ -1389,13 +1590,15 @@ export async function getZakatSadaqahOverview(input?: {
   const openCarryD = money(carryRow?.openCarry ?? "0.00");
   const totalUnpaidPoolD = Decimal.max(
     0,
-    money(allAccruedRow?.totalAccrued ?? "0")
-      .minus(money(allPaidSadaqahRow?.totalPaid ?? "0"))
-      .minus(openCarryD),
+    money(allAccruedRow?.totalAccrued ?? "0").minus(
+      money(allPaidSadaqahRow?.totalPaid ?? "0"),
+    ),
   );
 
   const sadaqahYtdD = money(ytdRow?.sadaqahYtd ?? "0");
-  const zakatYtdD = money(ytdRow?.zakatYtd ?? "0");
+  const zakatYtdD = allowCompanyZakat
+    ? money(ytdRow?.zakatYtd ?? "0")
+    : money(0);
 
   return {
     month,

@@ -28741,7 +28741,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/zakatSadaqahRouter.ts:303"
+      "loc": "server/routers/zakatSadaqahRouter.ts:306"
     },
     {
       "surface": "trpc",
@@ -28760,7 +28760,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/zakatSadaqahRouter.ts:222"
+      "loc": "server/routers/zakatSadaqahRouter.ts:225"
     },
     {
       "surface": "trpc",
@@ -28779,7 +28779,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/zakatSadaqahRouter.ts:228"
+      "loc": "server/routers/zakatSadaqahRouter.ts:231"
     },
     {
       "surface": "trpc",
@@ -28798,7 +28798,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/zakatSadaqahRouter.ts:310"
+      "loc": "server/routers/zakatSadaqahRouter.ts:313"
     },
     {
       "surface": "trpc",
@@ -28817,7 +28817,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/zakatSadaqahRouter.ts:118"
+      "loc": "server/routers/zakatSadaqahRouter.ts:119"
     },
     {
       "surface": "trpc",
@@ -28836,7 +28836,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/zakatSadaqahRouter.ts:168"
+      "loc": "server/routers/zakatSadaqahRouter.ts:171"
     },
     {
       "surface": "trpc",
@@ -28855,7 +28855,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/zakatSadaqahRouter.ts:340"
+      "loc": "server/routers/zakatSadaqahRouter.ts:343"
     },
     {
       "surface": "trpc",
@@ -28874,7 +28874,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/zakatSadaqahRouter.ts:360"
+      "loc": "server/routers/zakatSadaqahRouter.ts:363"
     },
     {
       "surface": "trpc",
@@ -28893,7 +28893,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/zakatSadaqahRouter.ts:190"
+      "loc": "server/routers/zakatSadaqahRouter.ts:193"
     },
     {
       "surface": "trpc",
@@ -28912,7 +28912,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/zakatSadaqahRouter.ts:277"
+      "loc": "server/routers/zakatSadaqahRouter.ts:280"
     },
     {
       "surface": "trpc",
@@ -28950,7 +28950,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/zakatSadaqahRouter.ts:202"
+      "loc": "server/routers/zakatSadaqahRouter.ts:205"
     },
     {
       "surface": "trpc",
@@ -28969,7 +28969,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/zakatSadaqahRouter.ts:120"
+      "loc": "server/routers/zakatSadaqahRouter.ts:123"
     },
     {
       "surface": "trpc",
@@ -28988,7 +28988,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/zakatSadaqahRouter.ts:282"
+      "loc": "server/routers/zakatSadaqahRouter.ts:285"
     },
     {
       "surface": "trpc",
@@ -29007,7 +29007,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/zakatSadaqahRouter.ts:344"
+      "loc": "server/routers/zakatSadaqahRouter.ts:347"
     },
     {
       "surface": "trpc",
@@ -29026,7 +29026,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/zakatSadaqahRouter.ts:140"
+      "loc": "server/routers/zakatSadaqahRouter.ts:143"
     },
     {
       "surface": "trpc",
@@ -29045,7 +29045,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/zakatSadaqahRouter.ts:258"
+      "loc": "server/routers/zakatSadaqahRouter.ts:261"
     }
   ],
   "express": [

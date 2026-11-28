@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import { and, desc, eq, gte, lt, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, ne, or, sql } from "drizzle-orm";
 import {
   accountingEntries,
   deliveryConsignments,
@@ -30,34 +30,116 @@ export interface ActiveSadaqahRuleRow extends SadaqahRuleConfig {
   version: number;
 }
 
+function nextYearMonth(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  if (m >= 12) {
+    return `${String(y + 1).padStart(4, "0")}-01`;
+  }
+  return `${String(y).padStart(4, "0")}-${String(m + 1).padStart(2, "0")}`;
+}
+
+export async function hasAnyActiveSadaqahRuleTx(tx: Tx): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: sadaqahRules.id })
+    .from(sadaqahRules)
+    .where(eq(sadaqahRules.isActive, true))
+    .limit(1);
+  return row != null;
+}
+
 export async function readActiveSadaqahRuleTx(
   tx: Tx,
   branchId?: number | null,
 ): Promise<ActiveSadaqahRuleRow | null> {
-  const rows = await tx
+  if (branchId != null) {
+    const [branchRule] = await tx
+      .select()
+      .from(sadaqahRules)
+      .where(eq(sadaqahRules.branchScopeId, branchId))
+      .orderBy(desc(sadaqahRules.id))
+      .limit(1);
+    if (branchRule) {
+      if (!branchRule.isActive) return null;
+      return {
+        id: Number(branchRule.id),
+        name: branchRule.name,
+        isActive: branchRule.isActive,
+        mode: branchRule.mode,
+        minInvoiceAmount: String(branchRule.minInvoiceAmount),
+        ratePercent: String(branchRule.ratePercent),
+        fixedAmount: String(branchRule.fixedAmount),
+        branchScopeId:
+          branchRule.branchScopeId != null
+            ? Number(branchRule.branchScopeId)
+            : null,
+        version: Number(branchRule.version),
+      };
+    }
+  }
+
+  const [companyRule] = await tx
     .select()
     .from(sadaqahRules)
-    .where(eq(sadaqahRules.isActive, true))
+    .where(
+      and(
+        isNull(sadaqahRules.branchScopeId),
+        eq(sadaqahRules.isActive, true),
+      ),
+    )
     .orderBy(desc(sadaqahRules.id))
-    .limit(5);
-  if (rows.length === 0) return null;
-  const scoped =
-    branchId != null
-      ? rows.find((r) => r.branchScopeId != null && Number(r.branchScopeId) === Number(branchId)) ??
-        rows.find((r) => r.branchScopeId == null)
-      : rows[0];
-  if (!scoped) return null;
+    .limit(1);
+  if (!companyRule) return null;
   return {
-    id: Number(scoped.id),
-    name: scoped.name,
-    isActive: scoped.isActive,
-    mode: scoped.mode,
-    minInvoiceAmount: String(scoped.minInvoiceAmount),
-    ratePercent: String(scoped.ratePercent),
-    fixedAmount: String(scoped.fixedAmount),
-    branchScopeId: scoped.branchScopeId != null ? Number(scoped.branchScopeId) : null,
-    version: Number(scoped.version),
+    id: Number(companyRule.id),
+    name: companyRule.name,
+    isActive: companyRule.isActive,
+    mode: companyRule.mode,
+    minInvoiceAmount: String(companyRule.minInvoiceAmount),
+    ratePercent: String(companyRule.ratePercent),
+    fixedAmount: String(companyRule.fixedAmount),
+    branchScopeId: null,
+    version: Number(companyRule.version),
   };
+}
+
+/**
+ * يضمن إسناد الاستحقاق الجديد إلى شهر مفتوح غير مصروف، بحيث لا تعلق الفواتير الآجلة
+ * المحصّلة متأخراً في شهر أُغلق وصُرف مسيّره بالفعل.
+ */
+async function resolveOpenAccrualMonthTx(
+  tx: Tx,
+  preferredMonth: string,
+  branchId: number,
+): Promise<string> {
+  let candidate =
+    preferredMonth < SADAQAH_EFFECTIVE_START_MONTH
+      ? SADAQAH_EFFECTIVE_START_MONTH
+      : preferredMonth;
+  const branchScopeKey = `BRANCH:${branchId}`;
+
+  for (let i = 0; i < 24; i += 1) {
+    const closedRuns = await tx
+      .select({
+        id: sadaqahMonthlyRuns.id,
+        status: sadaqahMonthlyRuns.status,
+        paidAmount: sadaqahMonthlyRuns.paidAmount,
+      })
+      .from(sadaqahMonthlyRuns)
+      .where(
+        and(
+          eq(sadaqahMonthlyRuns.month, candidate),
+          sql`${sadaqahMonthlyRuns.scopeKey} IN ('COMPANY', ${branchScopeKey})`,
+        ),
+      );
+    const isLocked = closedRuns.some(
+      (r) => r.status === "DISBURSED" || money(r.paidAmount).gt(0),
+    );
+    if (!isLocked) {
+      return candidate;
+    }
+    candidate = nextYearMonth(candidate);
+  }
+  return candidate;
 }
 
 export async function buildInvoiceSadaqahFactTx(
@@ -67,6 +149,7 @@ export async function buildInvoiceSadaqahFactTx(
   fact: InvoiceSadaqahFact;
   invoiceNumber: string;
   invoiceDateMonth: string;
+  completionMonth: string;
 } | null> {
   const [inv] = await tx
     .select({
@@ -81,6 +164,7 @@ export async function buildInvoiceSadaqahFactTx(
       costTotal: invoices.costTotal,
       cashRoundingAdjustment: invoices.cashRoundingAdjustment,
       invoiceDate: invoices.invoiceDate,
+      paymentDate: invoices.paymentDate,
     })
     .from(invoices)
     .where(eq(invoices.id, invoiceId))
@@ -88,14 +172,19 @@ export async function buildInvoiceSadaqahFactTx(
   if (!inv) return null;
 
   let workOrderDelivered = true;
+  let woDeliveredAt: Date | null = null;
   if (inv.sourceType === "WORKORDER") {
     const [wo] = await tx
-      .select({ status: workOrders.status })
+      .select({
+        status: workOrders.status,
+        deliveredAt: workOrders.deliveredAt,
+      })
       .from(workOrders)
       .where(eq(workOrders.invoiceId, invoiceId))
       .limit(1);
     if (wo) {
       workOrderDelivered = wo.status === "DELIVERED";
+      woDeliveredAt = wo.deliveredAt ?? null;
     } else if (inv.status === "CANCELLED" || inv.status === "RETURNED") {
       workOrderDelivered = false;
     }
@@ -105,6 +194,8 @@ export async function buildInvoiceSadaqahFactTx(
     .select({
       parcelStatus: deliveryConsignments.parcelStatus,
       moneyStatus: deliveryConsignments.moneyStatus,
+      settledAt: deliveryConsignments.settledAt,
+      courierDeliveredAt: deliveryConsignments.courierDeliveredAt,
     })
     .from(deliveryConsignments)
     .where(
@@ -116,6 +207,7 @@ export async function buildInvoiceSadaqahFactTx(
 
   let hasUnsettledDelivery = false;
   let isReturnedDelivery = false;
+  let latestConsignmentCompletedAt: Date | null = null;
   if (consignments.length > 0) {
     // إذا وُجدت شحنة غير ملغاة: يجب أن تكون آخر شحنة مسلمة وموردة بالكامل.
     const anyDeliveredAndSettled = consignments.some(
@@ -143,6 +235,16 @@ export async function buildInvoiceSadaqahFactTx(
       )
     ) {
       isReturnedDelivery = true;
+    }
+    for (const c of consignments) {
+      const candidateTs = c.settledAt ?? c.courierDeliveredAt ?? null;
+      if (
+        candidateTs &&
+        (!latestConsignmentCompletedAt ||
+          candidateTs.getTime() > latestConsignmentCompletedAt.getTime())
+      ) {
+        latestConsignmentCompletedAt = candidateTs;
+      }
     }
   }
 
@@ -213,6 +315,18 @@ export async function buildInvoiceSadaqahFactTx(
     }
   }
 
+  const completionDate = [
+    inv.invoiceDate,
+    inv.paymentDate,
+    woDeliveredAt,
+    latestConsignmentCompletedAt,
+  ].reduce<Date>((latest, candidate) => {
+    if (!candidate) return latest;
+    return candidate.getTime() > latest.getTime() ? candidate : latest;
+  }, inv.invoiceDate ?? new Date());
+  const invoiceDateMonth = toDateStr(inv.invoiceDate).slice(0, 7);
+  const completionMonth = toDateStr(completionDate).slice(0, 7);
+
   return {
     fact: {
       invoiceId: Number(inv.id),
@@ -226,7 +340,8 @@ export async function buildInvoiceSadaqahFactTx(
       realizedProfit: toDbMoney(round2(profitD)),
     },
     invoiceNumber: inv.invoiceNumber,
-    invoiceDateMonth: toDateStr(inv.invoiceDate).slice(0, 7),
+    invoiceDateMonth,
+    completionMonth,
   };
 }
 
@@ -253,11 +368,7 @@ export async function syncInvoiceSadaqahInTx(
     .for("update")
     .limit(1);
 
-  const activeRule = await readActiveSadaqahRuleTx(
-    tx,
-    existing ? Number(existing.branchId) : null,
-  );
-  if (!existing && !activeRule) {
+  if (!existing && !(await hasAnyActiveSadaqahRuleTx(tx))) {
     return;
   }
 
@@ -265,40 +376,59 @@ export async function syncInvoiceSadaqahInTx(
   if (!built) return;
 
   const nowDate = options?.effectiveDate ?? new Date();
-  const candidateMonth = options?.effectiveDate
-    ? toDateStr(nowDate).slice(0, 7)
-    : built.invoiceDateMonth >= SADAQAH_EFFECTIVE_START_MONTH
-      ? built.invoiceDateMonth
-      : toDateStr(nowDate).slice(0, 7);
+  const baseCompletionMonth = built.completionMonth;
 
-  // لا تُحتسب الصدقة بأثر رجعي لأي فاتورة يسبق شهرها تاريخ بدء المنظومة الرسمي (2026-11)
-  if (!existing && candidateMonth < SADAQAH_EFFECTIVE_START_MONTH) {
+  // لا تُحتسب الصدقة بأثر رجعي لأي فاتورة اكتمل بيعها قبل تاريخ بدء المنظومة الرسمي (2026-11)
+  if (!existing && baseCompletionMonth < SADAQAH_EFFECTIVE_START_MONTH) {
     return;
   }
 
-  const effectiveRule =
-    activeRule ??
-    (await readActiveSadaqahRuleTx(tx, built.fact.branchId));
+  const effectiveRule = await readActiveSadaqahRuleTx(tx, built.fact.branchId);
   if (!existing && !effectiveRule) {
     return;
   }
 
-  // فحص هل دُفعت صدقة هذه الفاتورة فعلاً ضمن مسيّر شهري مصروف (DISBURSED)؟
+  // فحص هل دُفعت صدقة هذه الفاتورة فعلاً ضمن مسيّر شهري مصروف (DISBURSED) أو مصروف جزئياً؟
   let settledDisbursedRun: { id: number; month: string } | null = null;
+  let partiallyPaidApprovedRun: {
+    id: number;
+    month: string;
+    grossAllocated: string;
+    netPayable: string;
+    paidAmount: string;
+  } | null = null;
   if (existing?.settledInRunId != null) {
     const [run] = await tx
       .select({
         id: sadaqahMonthlyRuns.id,
         month: sadaqahMonthlyRuns.month,
         status: sadaqahMonthlyRuns.status,
+        grossAllocated: sadaqahMonthlyRuns.grossAllocated,
+        netPayable: sadaqahMonthlyRuns.netPayable,
+        paidAmount: sadaqahMonthlyRuns.paidAmount,
       })
       .from(sadaqahMonthlyRuns)
       .where(eq(sadaqahMonthlyRuns.id, Number(existing.settledInRunId)))
+      .for("update")
       .limit(1);
     if (run && run.status === "DISBURSED") {
       settledDisbursedRun = { id: Number(run.id), month: run.month };
+    } else if (
+      run &&
+      run.status === "APPROVED" &&
+      money(run.paidAmount).gt(0)
+    ) {
+      partiallyPaidApprovedRun = {
+        id: Number(run.id),
+        month: run.month,
+        grossAllocated: String(run.grossAllocated),
+        netPayable: String(run.netPayable),
+        paidAmount: String(run.paidAmount),
+      };
     }
   }
+
+  const lockedSettledRun = settledDisbursedRun ?? partiallyPaidApprovedRun;
 
   const netSaleNowD = money(built.fact.netSaleAmount);
   const profitNowD = money(built.fact.realizedProfit);
@@ -317,7 +447,7 @@ export async function syncInvoiceSadaqahInTx(
   let evaluation = evaluateInvoiceSadaqah(built.fact, effectiveRule);
 
   // حارس عدم الأثر الرجعي وحماية المسيّرات المصروفة والصندوق المتجمع:
-  // 1) الفواتير المرتبطة بمسيّر DISBURSED لا تتأثر إطلاقاً بتعديل/إيقاف القاعدة لاحقاً؛
+  // 1) الفواتير المرتبطة بمسيّر DISBURSED أو مصروف جزئياً لا تتأثر إطلاقاً بتعديل/إيقاف القاعدة لاحقاً؛
   //    فقط عودة الفاتورة أو انخفاض ربحها الفعلي يولّد استرداداً مرحّلاً (Carryover).
   // 2) الفواتير المقيّمة سابقاً في شهر مفتوح تحتفظ بتقييمها الأصلي ما لم تتغير الفاتورة نفسها
   //    أو يطلب المالك صراحةً إعادة التقييم (`forceCurrentRule: true`) مع قاعدة مفعلة.
@@ -356,7 +486,7 @@ export async function syncInvoiceSadaqahInTx(
         companyShareOfProfitPct: "0.00",
         reasonAr: "حماية الربح: صافي ربح الفاتورة غير موجب فلا يُقتطع منها شيء.",
       };
-    } else if (settledDisbursedRun) {
+    } else if (lockedSettledRun) {
       if (sameFinancials || profitNowD.gte(money(existing.realizedProfit))) {
         return;
       }
@@ -429,10 +559,8 @@ export async function syncInvoiceSadaqahInTx(
   const newAllocD = money(evaluation.allocatedAmount);
   const deltaD = round2(newAllocD.minus(prevAllocD));
 
-  const currentOperationalMonth = candidateMonth;
-
-  // إذا كان الشهر الأصلي قد صُرف مسيّره فعلاً، لا نرفع التخصيص التاريخي للفاتورة بعد الصرف،
-  // ولكن إذا انخفض أو سقط التخصيص بسبب مرتجع/إلغاء نسجّل Carryover سالب للشهر القادم!
+  // إذا كان الشهر الأصلي قد صُرف مسيّره فعلاً (كلياً أو جزئياً)، لا نرفع التخصيص التاريخي بعد الصرف،
+  // وإذا انخفض أو سقط التخصيص بسبب مرتجع/إلغاء نخصم غير المصروف أولاً ونسجّل الفائض المنصرف Carryover للشهر القادم!
   if (settledDisbursedRun) {
     if (deltaD.lt(0)) {
       const absReversal = round2(deltaD.abs());
@@ -465,6 +593,73 @@ export async function syncInvoiceSadaqahInTx(
           realizedProfit: built.fact.realizedProfit,
           allocatedAmount: toDbMoney(newAllocD),
           status: evaluation.status,
+          lastAccountingEntryId: entryId,
+          revision: nextRev,
+          reasonSnapshot: evaluation.reasonAr.slice(0, 500),
+        })
+        .where(eq(sadaqahInvoiceAllocations.id, Number(existing!.id)));
+    }
+    return;
+  }
+
+  if (partiallyPaidApprovedRun) {
+    if (deltaD.lt(0)) {
+      const absReversal = round2(deltaD.abs());
+      const nextRev = Number(existing!.revision) + 1;
+      const entryId = await postSadaqahReversalEntryTx(tx, {
+        branchId: built.fact.branchId,
+        invoiceId,
+        revision: nextRev,
+        absAmount: absReversal,
+        createdBy: actorUserId,
+        entryDate: nowDate,
+        notes: `عكس/استرداد صدقة فاتورة ${built.invoiceNumber} أثناء مسيّر مصروف جزئياً`,
+      });
+      const paidD = round2(money(partiallyPaidApprovedRun.paidAmount));
+      const curNetD = round2(money(partiallyPaidApprovedRun.netPayable));
+      const curGrossD = round2(money(partiallyPaidApprovedRun.grossAllocated));
+      const unpaidRoomD = Decimal.max(0, round2(curNetD.minus(paidD)));
+      const absorbByUnpaidD = Decimal.min(absReversal, unpaidRoomD);
+      const overpaidCarryD = round2(absReversal.minus(absorbByUnpaidD));
+      const nextNetD = round2(curNetD.minus(absorbByUnpaidD));
+      const nextGrossD = Decimal.max(0, round2(curGrossD.minus(absReversal)));
+      const nextRunStatus = nextNetD.lte(paidD) ? "DISBURSED" : "APPROVED";
+
+      await tx
+        .update(sadaqahMonthlyRuns)
+        .set({
+          grossAllocated: toDbMoney(nextGrossD),
+          netPayable: toDbMoney(nextNetD),
+          status: nextRunStatus,
+        })
+        .where(eq(sadaqahMonthlyRuns.id, partiallyPaidApprovedRun.id));
+
+      if (overpaidCarryD.gt(0)) {
+        await tx.insert(sadaqahCarryovers).values({
+          invoiceId,
+          branchId: built.fact.branchId,
+          originRunId: partiallyPaidApprovedRun.id,
+          originMonth: partiallyPaidApprovedRun.month,
+          deltaAmount: toDbMoney(overpaidCarryD),
+          appliedAmount: "0.00",
+          appliedInRunId: null,
+          accountingEntryId: entryId,
+          reason: `عودة/إلغاء الفاتورة ${built.invoiceNumber} بما يتجاوز المتبقي غير المصروف من مسيّر شهر ${partiallyPaidApprovedRun.month}`,
+          createdBy: actorUserId,
+        });
+      }
+
+      await tx
+        .update(sadaqahInvoiceAllocations)
+        .set({
+          netSaleAmount: built.fact.netSaleAmount,
+          realizedProfit: built.fact.realizedProfit,
+          allocatedAmount: toDbMoney(newAllocD),
+          status: evaluation.status,
+          settledInRunId:
+            newAllocD.gt(0) || overpaidCarryD.gt(0) || nextRunStatus === "DISBURSED"
+              ? partiallyPaidApprovedRun.id
+              : null,
           lastAccountingEntryId: entryId,
           revision: nextRev,
           reasonSnapshot: evaluation.reasonAr.slice(0, 500),
@@ -509,11 +704,21 @@ export async function syncInvoiceSadaqahInTx(
     });
   }
 
-  // تحديد شهر الاستحقاق: إذا كان التخصيص يحمل رصيداً سابقاً يبقى في شهره، وإلا شهر القيد الحالي
-  const accrualMonth =
+  // تحديد شهر الاستحقاق:
+  // - إذا كان التخصيص مرتبطاً بمسيّر معتمد غير مصروف ويحمل رصيداً سابقاً يبقى في شهره،
+  // - أما الاستحقاقات الجديدة أو غير المرتبطة بمسيّر فتُسند إلى شهر تمام البيع/التحصيل المفتوح القابل للصرف.
+  const preferredAccrualMonth =
     existing && prevAllocD.gt(0)
       ? existing.accrualMonth
-      : currentOperationalMonth;
+      : baseCompletionMonth;
+  const accrualMonth =
+    existing?.settledInRunId != null && prevAllocD.gt(0)
+      ? existing.accrualMonth
+      : await resolveOpenAccrualMonthTx(
+          tx,
+          preferredAccrualMonth,
+          built.fact.branchId,
+        );
 
   if (!existing) {
     const res = await tx.insert(sadaqahInvoiceAllocations).values({
@@ -571,10 +776,14 @@ export async function reconcileMonthSadaqahPoolInTx(
   const [y, m] = month.split("-").map(Number);
   const start = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
   const endExclusive = new Date(Date.UTC(y, m, 1, 0, 0, 0));
+  const systemStart = new Date(`${SADAQAH_EFFECTIVE_START_MONTH}-01T00:00:00Z`);
 
-  const activeRule = await readActiveSadaqahRuleTx(tx, branchId ?? null);
+  const anyRuleActive =
+    branchId != null
+      ? (await readActiveSadaqahRuleTx(tx, branchId)) != null
+      : await hasAnyActiveSadaqahRuleTx(tx);
 
-  // نجمع الفواتير المسجلة في هذا الشهر + كافة فواتير الشهر التامة غير المقيدة بعد (بما فيها فواتير شهر 2026-11 كاملة منذ بداية الشهر)
+  // نجمع الفواتير المسجلة في هذا الشهر + كافة فواتير الشهر التامة غير المقيدة بعد (بما فيها التحصيلات الآجلة المتأخرة)
   const existingAllocInvoices = await tx
     .select({ invoiceId: sadaqahInvoiceAllocations.invoiceId })
     .from(sadaqahInvoiceAllocations)
@@ -591,19 +800,36 @@ export async function reconcileMonthSadaqahPoolInTx(
     existingAllocInvoices.map((r) => Number(r.invoiceId)),
   );
 
-  if (activeRule) {
+  if (anyRuleActive) {
     const monthInvoices = await tx
       .select({ id: invoices.id })
       .from(invoices)
+      .leftJoin(
+        sadaqahInvoiceAllocations,
+        eq(sadaqahInvoiceAllocations.invoiceId, invoices.id),
+      )
       .where(
         and(
-          gte(
-            sql`COALESCE(${invoices.paymentDate}, ${invoices.invoiceDate})`,
-            start,
-          ),
-          lt(
-            sql`COALESCE(${invoices.paymentDate}, ${invoices.invoiceDate})`,
-            endExclusive,
+          or(
+            and(
+              gte(
+                sql`COALESCE(${invoices.paymentDate}, ${invoices.invoiceDate})`,
+                start,
+              ),
+              lt(
+                sql`COALESCE(${invoices.paymentDate}, ${invoices.invoiceDate})`,
+                endExclusive,
+              ),
+            ),
+            and(
+              eq(invoices.status, "PAID"),
+              gte(invoices.invoiceDate, systemStart),
+              lt(invoices.invoiceDate, endExclusive),
+              or(
+                isNull(sadaqahInvoiceAllocations.id),
+                eq(sadaqahInvoiceAllocations.status, "NOT_COMPLETED"),
+              ),
+            ),
           ),
           ...(branchId != null ? [eq(invoices.branchId, branchId)] : []),
         ),

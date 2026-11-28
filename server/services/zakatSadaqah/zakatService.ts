@@ -226,7 +226,7 @@ export async function readLiveZakatSnapshot(
       FROM accrualObligations
       WHERE status IN ('ACCRUED_UNPAID', 'PAYMENT_PENDING', 'PAYABLE_UNSETTLED')
         AND kind <> 'ASSET_ACQUISITION_SUPPLIER'
-        ${!isToday ? sql`AND DATE(createdAt) <= ${effectiveAsOf}` : sql``}
+        ${!isToday ? sql`AND DATE(recognizedAt) <= ${effectiveAsOf}` : sql``}
     `),
   );
 

@@ -112,10 +112,13 @@ export const zakatSadaqahRouter = router({
       getZakatSadaqahOverview({
         month: input?.month,
         branchId: ctx.scopedBranchId ?? input?.branchId,
+        includeCompanyZakat: canCrossBranches(ctx.user),
       }),
     ),
 
-  getRule: reportViewerProcedure.query(() => getSadaqahRule()),
+  getRule: reportViewerProcedure.query(({ ctx }) =>
+    getSadaqahRule(ctx.scopedBranchId ?? null),
+  ),
 
   previewRule: reportViewerProcedure
     .input(
