@@ -1,4 +1,5 @@
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
+import { newClientRequestId } from "@/lib/countQueue";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -83,15 +84,15 @@ export function EmployeePenaltiesTab({
     validPayout && payoutMatches && evidenceStatement.trim().length >= 10 && evidenceReference.trim().length >= 5 && confirmedSourceHash === preview.sourceHash && !historicalMutation.isPending;
 
   const openHistorical = (id: number, number: string) => {
-    if (typeof globalThis.crypto?.randomUUID !== "function") {
-      notify.err("تعذّر تجهيز طلب الإقرار. أعد فتح النظام من اتصال آمن ثم حاول مجدداً.");
-      return;
-    }
+    const generatedKey =
+      typeof globalThis.crypto?.randomUUID === "function"
+        ? globalThis.crypto.randomUUID()
+        : newClientRequestId();
     setReportedPayout("");
     setEvidenceStatement("");
     setEvidenceReference("");
     setConfirmedSourceHash(null);
-    setHistoricalRequestKey(globalThis.crypto.randomUUID());
+    setHistoricalRequestKey(generatedKey);
     setHistoricalTarget({ id, decisionNumber: number });
   };
 

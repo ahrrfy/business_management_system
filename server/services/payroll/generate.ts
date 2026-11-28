@@ -38,7 +38,7 @@ import { applyDueEmployeeContracts } from "../employeeContractService";
 import { projectPayrollWageBasisTx } from "../hr/payrollWageBasis";
 import { type Actor, requireDb, withTx } from "../tx";
 import { baghdadToday } from "../businessDay";
-import { assertPeriod, capPenaltyDeduction, computeNet, countDaysWithin, expandSpans, recomputeRunTotals } from "./helpers";
+import { assertPeriod, capPenaltyDeduction, computeNet, countScheduledDaysWithin, expandSpans, recomputeRunTotals } from "./helpers";
 import { getRun } from "./queries";
 import { encodeTerminationWageCoverage } from "./terminationCoverage";
 import { buildPayrollLegalPolicyEvidence } from "./legalSnapshot";
@@ -734,19 +734,30 @@ export async function generatePayroll(period: string, actor: Actor) {
       // أيام الإجازة بلا راتب **داخل نافذة العمل** فقط — ما يقع خارجها استُبعد بالتناسب أصلاً.
       // في نموذج الحضور الخصمُ مطبَّقٌ أصلاً داخل computeAttendancePay (يوم الإجازة بلا
       // راتب لا يُحتسب ساعاته) ⇒ لا يُخصم هنا ثانيةً.
+      const empLeaveSchedule =
+        e.workSchedule && typeof e.workSchedule === "object"
+          ? (e.workSchedule as WorkSchedule)
+          : defaultSchedule;
       const unpaidLeaveDays =
         monthly && !zeroGross && !onAttendancePath
-          ? countDaysWithin(unpaidLeaveSpans.get(Number(e.id)) ?? [], employmentStart, employmentEnd)
+          ? countScheduledDaysWithin(
+              unpaidLeaveSpans.get(Number(e.id)) ?? [],
+              employmentStart,
+              employmentEnd,
+              empLeaveSchedule,
+            )
           : 0;
+      const scheduledActiveDays =
+        monthly && !zeroGross && !onAttendancePath
+          ? countScheduledDaysWithin(
+              [{ from: employmentStart, to: employmentEnd }],
+              employmentStart,
+              employmentEnd,
+              empLeaveSchedule,
+            )
+          : activeDays;
       const dailyRate = round2(money(e.salary ?? 0).div(30));
-      /*
-       * المعدّل اليوميّ = الراتب ÷ ٣٠ (قرار مالك، الشائع إقليمياً). لكنّ مقام التناسب الوظيفيّ
-       * هو أيام الشهر الفعلية، والاختلاف كان يُنتج تناقضاً في الأشهر القصيرة: شباط (٢٨ يوماً)
-       * كاملاً بإجازة بلا راتب ⇒ التناسب = ٢٨/٢٨ = ١ فيُدفع الراتب كاملاً، والخصم ٢٨×(الراتب÷٣٠)
-       * = ٩٣٪ فقط ⇒ يتقاضى ٧٪ من راتبه عن شهرٍ لم يعمل فيه يوماً واحداً.
-       * الحسم: إذا استغرقت الإجازة نافذة العمل كلّها فالخصم = الأجر كاملاً مهما قال المعدّل.
-       */
-      const fullyOnLeave = activeDays > 0 && unpaidLeaveDays >= activeDays;
+      const fullyOnLeave = scheduledActiveDays > 0 && unpaidLeaveDays >= scheduledActiveDays;
       const leaveDeduction = fullyOnLeave
         ? gross
         : unpaidLeaveDays > 0
@@ -922,15 +933,7 @@ export async function generatePayroll(period: string, actor: Actor) {
 
     return { runId, attendanceFlagged, unmappedPunchesCount };
   }).then(async ({ runId, attendanceFlagged, unmappedPunchesCount }) => {
-    const resolvedActor = await withTx((tx) => resolveApprovalActor(tx, actor));
-    // أيام الحضور المفتوحة تعني أن الساعات الناقصة لم تُحتسب بعد؛ تبقى التشغيلة مسودة
-    // ليصححها المالك، ثم يعتمدها، ولا تتحول تلقائيا إلى راتب ناقص.
-    if (resolvedActor.isOwner && attendanceFlagged.length === 0) {
-      await approveRun(runId, { ...actor, isOwner: true, role: "admin" });
-    }
     const run = await getRun(runId);
-    // يُرافق النتيجةَ لا الرأسَ المخزَّن: حالةٌ لحظة التوليد تُعرَض ثم تزول بالتصحيح، ولا
-    // معنى لتخزينها فتشيخ. الشاشة تعرضها فور التوليد، وملاحظةُ البند أثرُها الدائم.
     return { ...run, attendanceFlagged, unmappedPunchesCount };
   });
 }

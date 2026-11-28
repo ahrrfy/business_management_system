@@ -180,13 +180,24 @@ export async function getAttendanceReport(opts: {
   const empCond = opts.employeeId ? sql`AND a.employeeId = ${opts.employeeId}` : sql``;
   const branchCond = opts.branchId ? sql`AND e.branchId = ${opts.branchId}` : sql``;
 
+  const settingsRows = rowsOf(
+    await db.execute(sql`
+      SELECT COALESCE(attendancePayEnabled, 0) AS attendancePayEnabled
+      FROM hrAttendanceSettings
+      WHERE id = 1
+      LIMIT 1
+    `),
+  );
+  const attendancePayEnabled = Boolean(Number(settingsRows[0]?.attendancePayEnabled ?? 0));
+
   const raw = rowsOf(
     await db.execute(sql`
       SELECT
         DATE_FORMAT(a.attendanceDate, '%Y-%m-%d') AS date,
-        TRIM(CONCAT_WS(' ', e.firstName, e.fatherName, e.lastName)) AS employeeName,
+        TRIM(CONCAT_WS(' ', e.firstName, e.fatherName, e.grandfatherName, e.lastName)) AS employeeName,
         a.attendanceStatus AS status,
         e.payType AS payType,
+        COALESCE(e.attendanceExempt, 0) AS attendanceExempt,
         CAST(COALESCE(a.hours, 0) AS CHAR) AS hours,
         CAST(COALESCE(a.amount, 0) AS CHAR) AS amount
       FROM attendance a
@@ -198,15 +209,20 @@ export async function getAttendanceReport(opts: {
     `),
   );
 
+  const rowCountsForWage = (r: any): boolean =>
+    String(r.payType) === "hourly" ||
+    (attendancePayEnabled && !Boolean(Number(r.attendanceExempt ?? 0)));
+
   const rows: AttendanceReportRow[] = raw.map((r) => {
     const key = String(r.status);
+    const effectiveAmount = rowCountsForWage(r) ? money(r.amount ?? 0) : money(0);
     return {
       date: String(r.date),
       employeeName: r.employeeName ? String(r.employeeName) : "—",
       status: ATTENDANCE_STATUS_AR[key] ?? key,
       statusKey: key,
       hours: toDbMoney(money(r.hours ?? 0)),
-      amount: toDbMoney(money(r.amount ?? 0)),
+      amount: toDbMoney(effectiveAmount),
     };
   });
 
@@ -216,13 +232,7 @@ export async function getAttendanceReport(opts: {
   let absent = 0;
   for (const r of raw) {
     hours = hours.add(money(r.hours ?? 0));
-    /*
-     * الأجر يُجمَع للموظف **الساعيّ** وحده. صفوف الحضور تحمل `amount` محسوباً من سعر
-     * الساعة لكل موظف يبصم — بمن فيهم الشهريّ الذي لا يُدفَع بالساعة إطلاقاً (المسيّر
-     * يتجاهل حضوره ويأخذ راتبه الثابت). فكان التقرير يُظهر «إجمالي أجر» يجمع مبالغ
-     * وهمية لا تُصرف، ورقمين متناقضين لأجر الشهر نفسه بين هذا التقرير والمسيّر.
-     */
-    if (String(r.payType) === "hourly") amount = amount.add(money(r.amount ?? 0));
+    if (rowCountsForWage(r)) amount = amount.add(money(r.amount ?? 0));
     const key = String(r.status);
     if (key === "PRESENT" || key === "LATE") present += 1;
     else if (key === "ABSENT") absent += 1;

@@ -20,6 +20,8 @@ export interface PayrollReturnInput {
   reason: string;
   returnedAt?: string | null;
   referenceNumber?: string | null;
+  cashBucket?: "TREASURY" | "DRAWER" | null;
+  shiftId?: number | null;
 }
 
 export type PayrollRemittanceKind = "INCOME_TAX" | "SOCIAL_SECURITY";

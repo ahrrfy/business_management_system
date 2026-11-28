@@ -34,7 +34,9 @@ export interface DeviceLink {
   enrollId: number;
   deviceUserName: string | null;
   cardNo: string | null;
+  isAdmin?: boolean;
   effectiveFrom: string | null;
+  effectiveTo?: string | null;
   syncedAt: Date | string | null;
 }
 
@@ -140,7 +142,10 @@ export function DeviceLinkCard({
                       الرقم في الجهاز: <span dir="ltr" className="font-mono tabular-nums">{l.enrollId}</span>
                     </span>
                     {l.deviceUserName && <span>· الاسم في الجهاز: {l.deviceUserName}</span>}
-                    <span>· يُحتسب من: {l.effectiveFrom ? fmtDate(l.effectiveFrom) : "بلا حدّ"}</span>
+                    {l.cardNo && <span>· البطاقة: <span dir="ltr" className="font-mono">{l.cardNo}</span></span>}
+                    {l.isAdmin && <span>· مشرف جهاز</span>}
+                    <span>· يحتسب من: {l.effectiveFrom ? fmtDate(l.effectiveFrom) : "بلا حد"}</span>
+                    {l.effectiveTo && <span>· حتى: {fmtDate(l.effectiveTo)}</span>}
                   </div>
                 </div>
                 <Button

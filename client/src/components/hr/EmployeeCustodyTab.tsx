@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { fmtDate } from "@/lib/date";
+import { baghdadTodayYmd } from "@shared/hr";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { Package, Plus, RotateCcw, ShieldAlert } from "lucide-react";
@@ -37,7 +38,7 @@ export function EmployeeCustodyTab({ employeeId, branchId }: { employeeId: numbe
   const [serialNumber, setSerialNumber] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [conditionAtHandover, setConditionAtHandover] = useState("جيد جداً — بحالة المصنع");
-  const [handoverDate, setHandoverDate] = useState(new Date().toISOString().slice(0, 10));
+  const [handoverDate, setHandoverDate] = useState(() => baghdadTodayYmd());
   const [expectedReturnDate, setExpectedReturnDate] = useState("");
   const [notes, setNotes] = useState("");
 

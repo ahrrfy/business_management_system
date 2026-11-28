@@ -6,7 +6,7 @@ import { TRPCError } from "@trpc/server";
 import { assertOperationAuthorityTx, canonicalOperationAllowed, loadOperationUserTx } from "../authorization/operationAuthority";
 import type Decimal from "decimal.js";
 import { and, eq, inArray } from "drizzle-orm";
-import { branches, customers, giftCampaigns, giftVoucherLines, giftVouchers, productVariants } from "../../../drizzle/schema";
+import { branches, customers, giftCampaigns, giftVoucherLines, giftVouchers, products, productVariants } from "../../../drizzle/schema";
 import { appErrorMessage } from "@shared/errors";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
@@ -81,6 +81,24 @@ async function convertLines(tx: Tx, lines: OutboundGiftLineInput[]): Promise<Con
           what: "تعذّر منح الهدية لمنتج خدميّ",
           why: "المنتج الخدميّ بلا مخزونٍ يُخصَم منه ولا كلفةٍ يُقيَّد بها الهدية",
           doThis: "امنح صنفاً مخزنياً بدلاً منه، أو استعمل «قسيمة خصم» على فاتورة الخدمة",
+        }),
+      });
+    }
+    const consRow = (
+      await tx
+        .select({ isConsignment: products.isConsignment })
+        .from(productVariants)
+        .innerJoin(products, eq(productVariants.productId, products.id))
+        .where(eq(productVariants.id, ln.variantId))
+        .limit(1)
+    )[0];
+    if (consRow?.isConsignment) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر منح هدية من صنف امانة",
+          why: "صنف الامانة مملوك للمودع وليس ضمن مخزون الشركة المملوك فلا يجوز صرفه كهدية على حساب المخزون",
+          doThis: "عالج الصنف عبر سندات الامانة او تملكه بفاتورة شراء قبل صرفه كهدية",
         }),
       });
     }
@@ -451,6 +469,21 @@ export async function approveGift(giftId: number, actor: Actor): Promise<Approve
       });
     }
     const variantIds = Array.from(new Set(lineRows.map((l) => Number(l.variantId)))).sort((a, b) => a - b);
+    const consVariants = await tx
+      .select({ isConsignment: products.isConsignment })
+      .from(productVariants)
+      .innerJoin(products, eq(productVariants.productId, products.id))
+      .where(inArray(productVariants.id, variantIds));
+    if (consVariants.some((r) => Boolean(r.isConsignment))) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر اعتماد هدية تحتوي صنف امانة",
+          why: "صنف الامانة مملوك للمودع ولا يجوز تخفيض حساب مخزون الشركة به عبر سندات الهدايا",
+          doThis: "الغ سند الهدية المعلق وعالج بضاعة الامانة عبر سندات الامانة او تملكها اولا",
+        }),
+      });
+    }
     // mutex المتغيّرات ثم branchStock (الترتيب الحاكم).
     await ensureAndLockBranchStock(tx, variantIds, Number(gift.branchId));
     const costMap = await lockCosts(tx, variantIds);

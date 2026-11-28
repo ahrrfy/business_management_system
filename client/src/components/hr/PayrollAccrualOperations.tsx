@@ -1,4 +1,5 @@
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
+import { newClientRequestId } from "@/lib/countQueue";
 import { ImageUploader, type ImageItem } from "@/components/form/ImageUploader";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
@@ -89,7 +90,9 @@ export function PayrollAccrualOperations({
   const me = trpc.auth.me.useQuery();
   const branchesQ = trpc.branches.list.useQuery(undefined, { enabled: can("branches.list") });
   const obligationsQ = trpc.payroll.obligations.useQuery(undefined, { enabled: can("payroll.obligations") });
+  const statutorySummaryQ = trpc.payroll.statutoryObligationSummary.useQuery(undefined, { enabled: can("payroll.statutoryObligationSummary") });
   const remittancesQ = trpc.payroll.remittances.useQuery(undefined, { enabled: can("payroll.remittances") });
+  const [createRemitOpen, setCreateRemitOpen] = useState(false);
   const [action, setAction] = useState<{
     type: "REJECT" | "PAY" | "RETURN" | "RETURN_SALARY";
     request?: Remittance;
@@ -122,6 +125,7 @@ export function PayrollAccrualOperations({
       utils.payroll.get.invalidate({ id: Number(run.id) }),
       utils.payroll.list.invalidate(),
       utils.payroll.obligations.invalidate(),
+      utils.payroll.statutoryObligationSummary.invalidate(),
       utils.payroll.remittances.invalidate(),
     ]);
     await onChanged();
@@ -211,8 +215,16 @@ export function PayrollAccrualOperations({
 
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-          <div><CardTitle>تحويل الضريبة والضمان</CardTitle><p className="mt-1 text-xs text-muted-foreground">طلب موثق يصنعه موظف، يعتمده مالك مستقل، ثم يُدفع ويُخصّص على أقدم الالتزامات.</p></div>
-          <span className="rounded-md border bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">إنشاء الطلب من موظف الفرع؛ المالك يراجع ويعتمد بفصل مهام.</span>
+          <div><CardTitle>تحويل الضريبة والضمان</CardTitle><p className="mt-1 text-xs text-muted-foreground">طلب موثق لتوريد الضريبة والضمان الاجتماعي يخصص على اقدم الالتزامات المفتوحة.</p></div>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              onClick={() => setCreateRemitOpen(true)}
+              disabled={!can("payroll.createRemittance") || statutorySummaryQ.isLoading || (statutorySummaryQ.data ?? []).length === 0}
+            >
+              <FilePlus2 className="size-4" /> انشاء طلب تحويل
+            </Button>
+          </div>
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex flex-wrap gap-2 text-xs">
@@ -254,6 +266,13 @@ export function PayrollAccrualOperations({
         </CardContent>
       </Card>
 
+      <CreateRemittanceDialog
+        open={createRemitOpen}
+        onClose={() => setCreateRemitOpen(false)}
+        branches={branchesQ.data ?? []}
+        obligations={statutorySummaryQ.data ?? []}
+        onDone={refreshAll}
+      />
       <PayrollFinancialActionDialog action={action} onClose={() => setAction(null)} onDone={refreshAll} />
     </div>
   );
@@ -291,7 +310,7 @@ export function PayrollRemittanceRequestPanel() {
         <CardTitle>طلبات تحويل الضريبة والضمان</CardTitle>
         <p className="mt-1 text-xs text-muted-foreground">تظهر التزامات فرعك القانونية فقط. إنشاء الطلب لا يخرج نقداً؛ ينتظر اعتماد مالك مستقل.</p>
       </div>
-      {!owner && <Button size="sm" onClick={() => setCreateOpen(true)} disabled={statutorySummaryQ.isLoading || statutoryOpen.length === 0}><FilePlus2 className="size-4" /> إنشاء طلب تحويل</Button>}
+      <Button size="sm" onClick={() => setCreateOpen(true)} disabled={!can("payroll.createRemittance") || statutorySummaryQ.isLoading || statutoryOpen.length === 0}><FilePlus2 className="size-4" /> انشاء طلب تحويل</Button>
     </CardHeader>
     <CardContent className="space-y-3">
       {(statutorySummaryQ.isError || remittancesQ.isError) && <p className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">تعذر تحميل الالتزامات أو الطلبات. تحقق من صلاحية الموارد البشرية وأعد المحاولة.</p>}
@@ -310,7 +329,7 @@ export function PayrollRemittanceRequestPanel() {
           {!remittancesQ.isLoading && (remittancesQ.data ?? []).length === 0 && <tr><td colSpan={6} className="p-5 text-center text-muted-foreground">لا طلبات تحويل لفرعك.</td></tr>}
         </tbody></table>
       </ScrollTableShell>
-      {!owner && statutoryOpen.length === 0 && !statutorySummaryQ.isLoading && <p className="text-xs text-muted-foreground">لا التزام ضريبة أو ضمان مفتوح يمكن إنشاء طلب تحويل له حالياً.</p>}
+      {statutoryOpen.length === 0 && !statutorySummaryQ.isLoading && <p className="text-xs text-muted-foreground">لا التزام ضريبة او ضمان مفتوح يمكن انشاء طلب تحويل له حاليا.</p>}
     </CardContent>
     <CreateRemittanceDialog open={createOpen} onClose={() => setCreateOpen(false)} branches={selectableBranches} obligations={statutoryOpen} onDone={refresh} />
   </Card>;
@@ -337,11 +356,19 @@ function CreateRemittanceDialog({
   const [authority, setAuthority] = useState("");
   const [reference, setReference] = useState("");
   const [documents, setDocuments] = useState<ImageItem[]>([]);
-  const requestId = useRef(crypto.randomUUID());
+  const isOwner = me.data?.isOwner === true;
+  const requestId = useRef(newClientRequestId());
   const create = trpc.payroll.createRemittance.useMutation({
     onSuccess: async (result) => {
-      notify.ok(result.replayed ? "الطلب موجود مسبقاً ولم يتكرر" : "تم إنشاء طلب التحويل بانتظار اعتماد مستقل");
-      requestId.current = crypto.randomUUID();
+      const autoApproved = (result as { status?: string }).status === "APPROVED" || isOwner;
+      notify.ok(
+        result.replayed
+          ? "الطلب موجود مسبقا ولم يتكرر"
+          : autoApproved
+            ? "تم انشاء طلب التحويل واعتماده تلقائيا للمالك؛ جاهز للدفع"
+            : "تم انشاء طلب التحويل بانتظار اعتماد مالك نشط",
+      );
+      requestId.current = newClientRequestId();
       setAmount(""); setAuthority(""); setReference(""); setDocuments([]);
       onClose(); await onDone();
     },
@@ -362,7 +389,7 @@ function CreateRemittanceDialog({
       <div><Label htmlFor="remit-authority">الجهة المستلمة</Label><Input id="remit-authority" value={authority} onChange={(event) => setAuthority(event.target.value)} maxLength={200} placeholder="الجهة الضريبية أو دائرة الضمان" /></div>
       <div><Label htmlFor="remit-ref">رقم الكتاب/المطالبة</Label><Input id="remit-ref" value={reference} onChange={(event) => setReference(event.target.value)} maxLength={100} dir="ltr" /></div>
       <div><Label>المستند المؤيد (إلزامي)</Label><ImageUploader value={documents} onChange={setDocuments} maxItems={1} maxSizeMB={2} singlePrimary={false} hint="صورة كتاب الجهة أو المطالبة الرسمية." /></div>
-      <p className="rounded-md border bg-muted/30 p-2 text-xs text-muted-foreground">إنشاء الطلب لا يخرج نقداً. يلزم مالك مستقل للاعتماد ثم الدفع.</p>
+      <p className="rounded-md border bg-muted/30 p-2 text-xs text-muted-foreground">{isOwner ? "بصفتك المالك النشط يعتمد طلب التحويل تلقائيا فور الحفظ بلا خروج نقدي حتى تنفذ الدفع." : "انشاء الطلب لا يخرج نقدا. يلزم مالك نشط للاعتماد ثم الدفع."}</p>
     </div>
     <DialogFooter><Button variant="outline" onClick={onClose}>إلغاء</Button><Button disabled={!can("payroll.createRemittance") || (!valid || create.isPending)} onClick={() => create.mutate({ kind, payingBranchId: Number(selectedBranch), amount: D(amount).toFixed(2), authorityName: authority.trim(), referenceNumber: reference.trim(), supportingDocumentUrl: documents[0]!.dataUrl!, clientRequestId: requestId.current })}>{create.isPending ? "جارٍ الإنشاء…" : "إنشاء الطلب"}</Button></DialogFooter>
   </DialogContent></Dialog>;

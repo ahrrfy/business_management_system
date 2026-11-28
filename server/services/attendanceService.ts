@@ -551,7 +551,6 @@ export async function recomputeMonthRates(
   const period = String(input.period).slice(0, 7);
   let refoldedDays = 0;
   let cleanedGhostDays = 0;
-  let healedSchedules = 0;
 
   if (!existingTx && !input.skipRunLockCheck) {
     const db = requireDb();
@@ -738,7 +737,7 @@ export async function recomputeMonthRates(
         .where(eq(attendance.id, r.id));
       updated += 1;
     }
-    return { period, scanned: rows.length, updated, refoldedDays, cleanedGhostDays, healedSchedules };
+    return { period, scanned: rows.length, updated, refoldedDays, cleanedGhostDays };
   };
 
   return existingTx ? runBody(existingTx) : withTx(runBody);
@@ -753,7 +752,7 @@ export async function recomputeMonthRates(
 export async function healAndRefoldMonthAttendance(
   period: string,
   opts?: { employeeId?: number; scopedBranchId?: number | null; projectedWages?: ReadonlyMap<number, PayrollWageRow> },
-): Promise<{ period: string; refoldedDays: number; cleanedGhostDays: number; updatedRates: number; healedSchedules: number }> {
+): Promise<{ period: string; refoldedDays: number; cleanedGhostDays: number; updatedRates: number }> {
   const p = String(period).slice(0, 7);
   const db = requireDb();
 
@@ -763,10 +762,8 @@ export async function healAndRefoldMonthAttendance(
     .where(and(eq(payrollRuns.period, p), inArray(payrollRuns.status, ["approved", "paid"])))
     .limit(1);
   if (lockedRun) {
-    return { period: p, refoldedDays: 0, cleanedGhostDays: 0, updatedRates: 0, healedSchedules: 0 };
+    return { period: p, refoldedDays: 0, cleanedGhostDays: 0, updatedRates: 0 };
   }
-
-  const healedSchedules = 0;
 
   // ١) إعادة طيّ البصمات الخام للشهر (تغلق الورديات العابرة لمنتصف الليل وتسترد الساعات)
   const foldRes = await refoldMonthFingerprintAttendance(p, opts);
@@ -791,7 +788,6 @@ export async function healAndRefoldMonthAttendance(
     refoldedDays: foldRes.refoldedDays,
     cleanedGhostDays: foldRes.cleanedGhostDays,
     updatedRates,
-    healedSchedules,
   };
 }
 

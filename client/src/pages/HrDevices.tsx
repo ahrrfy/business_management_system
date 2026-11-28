@@ -264,6 +264,7 @@ export default function HrDevices() {
         !q ||
         [
           d.name,
+          d.deviceCode,
           d.serialNumber,
           d.ip,
           d.branchName,

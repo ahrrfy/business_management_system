@@ -250,17 +250,7 @@ export interface AttendancePayResult {
   }>;
 }
 
-/**
- * لا يُتجاهل أيّ سعر ساعةٍ صريح مخزَّن في جدول الدوام بناءً على تخمينٍ رقميّ:
- * زرّ الواجهة «اشتقاق سعر الساعة تلقائياً من الراتب» يضبط `rate: null` صراحةً،
- * أمّا أيّ رقمٍ موجبٍ في `workSchedule[day].rate` فهو سعرٌ صريحٌ يُحترَم كما أُدخل.
- */
-export function isBrowserRoundedScheduleRate(
-  _schedule: WorkSchedule | null | undefined,
-  _salary: number | string | null | undefined,
-): boolean {
-  return false;
-}
+
 
 /**
  * يحسب أجر الشهريّ على أساس الحضور بالساعات.
@@ -299,8 +289,6 @@ export function computeAttendancePay(input: AttendancePayInput): AttendancePayRe
   const stdHours = standardMonthlyHours(input.schedule, input.monthStart ?? input.employmentStart);
   const derivedRate = stdHours.gt(0) ? input.salary.div(stdHours) : new Decimal(0);
   const isHourly = input.payType === "hourly";
-  const ignoreBrowserRoundedScheduleRate =
-    !isHourly && isBrowserRoundedScheduleRate(input.schedule, input.salary.toNumber());
 
   let payable = new Decimal(0);
   let basePay = new Decimal(0);
@@ -330,7 +318,7 @@ export function computeAttendancePay(input: AttendancePayInput): AttendancePayRe
       }
       return derivedRate;
     }
-    if (!ignoreBrowserRoundedScheduleRate && day.rate != null && Number.isFinite(day.rate) && Number(day.rate) > 0) {
+    if (day.rate != null && Number.isFinite(day.rate) && Number(day.rate) > 0) {
       return new Decimal(Number(day.rate));
     }
     if (derivedRate.gt(0)) {

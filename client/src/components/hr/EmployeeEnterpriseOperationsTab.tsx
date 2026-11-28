@@ -29,6 +29,7 @@ import { currentBaghdadMonth } from "@/lib/businessMonth";
 import { baghdadTodayYmd } from "@shared/hr";
 import { fmtDate } from "@/lib/date";
 import { iqd } from "@/lib/hr/ui";
+import { newClientRequestId } from "@/lib/countQueue";
 import { D, fmtAr, moneyInput } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -114,7 +115,7 @@ export function EmployeeEnterpriseOperationsTab({
   // Loan State
   const [loanAmount, setLoanAmount] = useState("");
   const [loanReason, setLoanReason] = useState("");
-  const loanRequestIdRef = useRef(crypto.randomUUID());
+  const loanRequestIdRef = useRef(newClientRequestId());
   const effectiveUserId = currentUserId ?? me.data?.id;
   const advanceCapacity = advanceCapacityQ.data?.capacity;
   const loanMaxAvailable = D(advanceCapacity?.maxAvailable ?? 0);
@@ -128,7 +129,7 @@ export function EmployeeEnterpriseOperationsTab({
     setLoanAmount("");
     setLoanReason("");
     setLoanPeriod(currentBaghdadMonth());
-    loanRequestIdRef.current = crypto.randomUUID();
+    loanRequestIdRef.current = newClientRequestId();
   }, [employeeId]);
 
   // Transfer State
@@ -154,7 +155,7 @@ export function EmployeeEnterpriseOperationsTab({
   const createLoanMut = trpc.hrEnterprise.loans.request.useMutation({
     onSuccess: async () => {
       const createdPeriod = currentBaghdadMonth();
-      loanRequestIdRef.current = crypto.randomUUID();
+      loanRequestIdRef.current = newClientRequestId();
       notify.ok(
         "تم تسجيل طلب السلفة بلا أثر نقدي؛ ينتظر الاعتماد ثم الصرف من درج الوردية",
       );
@@ -386,7 +387,7 @@ export function EmployeeEnterpriseOperationsTab({
                 <TableBody>
                   {loansQ.data.map((loan) => (
                     <TableRow
-                      key={`${loan.financiallyDisbursed ? "advance" : "request"}-${loan.id}`}
+                      key={loan.rowKey}
                     >
                       <TableCell
                         dir="ltr"
@@ -817,7 +818,7 @@ export function EmployeeEnterpriseOperationsTab({
                     className="text-sm font-bold tabular-nums mt-1"
                     dir="ltr"
                   >
-                    {iqd(Number(basicSalary ?? 0) + Number(allowances ?? 0))}
+                    {iqd(D(basicSalary ?? 0).plus(D(allowances ?? 0)).toFixed(2))}
                   </div>
                 </div>
 

@@ -210,6 +210,12 @@ export function HrDeviceDetailCard({
                   </dd>
                 </div>
                 <div className="flex justify-between gap-3">
+                  <dt className="text-muted-foreground">آخر بصمة مستلمة</dt>
+                  <dd dir="ltr" className="font-mono">
+                    {selectedDevice.lastPunchAt ?? "—"}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-3">
                   <dt className="text-muted-foreground">آخر مزامنة</dt>
                   <dd>{fmtRelativeTime(selectedDevice.lastHandshakeAt)}</dd>
                 </div>
@@ -217,6 +223,12 @@ export function HrDeviceDetailCard({
                   <dt className="text-muted-foreground">مستخدمو الجهاز</dt>
                   <dd className="tabular-nums">
                     {selectedDevice.usersCount ?? 0}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted-foreground">سجلات ذاكرة الجهاز</dt>
+                  <dd className="tabular-nums">
+                    {(selectedDevice.recordsCount ?? 0).toLocaleString("en-US")}
                   </dd>
                 </div>
               </dl>
@@ -265,6 +277,14 @@ export function HrDeviceDetailCard({
                 معلومات الجهاز
               </h3>
               <dl className="space-y-2 text-xs">
+                {selectedDevice.deviceCode && (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted-foreground">رمز الجهاز</dt>
+                    <dd className="max-w-44 truncate font-mono" dir="ltr">
+                      {selectedDevice.deviceCode}
+                    </dd>
+                  </div>
+                )}
                 <div className="flex justify-between gap-3">
                   <dt className="text-muted-foreground">الرقم التسلسلي</dt>
                   <dd className="max-w-44 truncate font-mono" dir="ltr">

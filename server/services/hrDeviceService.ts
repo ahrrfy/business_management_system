@@ -439,6 +439,7 @@ export async function listDeviceUsers(deviceId: number, scope: CompanyBranchScop
       cardNo: hrDeviceUsers.cardNo,
       employeeId: hrDeviceUsers.employeeId,
       effectiveFrom: hrDeviceUsers.effectiveFrom,
+      effectiveTo: hrDeviceUsers.effectiveTo,
       syncedAt: hrDeviceUsers.syncedAt,
       hasBackup: sql<number>`CASE WHEN ${hrDeviceUsers.backupData} IS NOT NULL THEN 1 ELSE 0 END`,
       firstName: employees.firstName,
@@ -478,7 +479,9 @@ export async function listEmployeeDeviceLinks(employeeId: number, scope: Company
       enrollId: hrDeviceUsers.enrollId,
       deviceUserName: hrDeviceUsers.name,
       cardNo: hrDeviceUsers.cardNo,
+      isAdmin: hrDeviceUsers.isAdmin,
       effectiveFrom: hrDeviceUsers.effectiveFrom,
+      effectiveTo: hrDeviceUsers.effectiveTo,
       syncedAt: hrDeviceUsers.syncedAt,
     })
     .from(hrDeviceUsers)

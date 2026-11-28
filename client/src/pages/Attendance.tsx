@@ -114,13 +114,11 @@ type RangeKey = (typeof RANGES)[number]["key"];
 /** تاريخ اليوم **بتوقيت الجهاز** لا UTC: تواريخ البصمات توقيتُ حائطٍ محليّ، وقبل الثالثة
  *  فجراً كان UTC يُرجع «أمس» فيفتح السجلّ على يومٍ فارغ. */
 function todayLocal(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return baghdadTodayYmd();
 }
 function shiftDays(ymd: string, n: number): string {
   const [y, m, d] = ymd.split("-").map(Number);
-  const t = new Date(y, m - 1, d + n);
-  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
 /** حدّا المدى لكل نطاق — `null` يعني «بلا حدّ» (الشهر يُمرَّر بـperiod). */
 function rangeBounds(key: RangeKey, from: string, to: string): { dateFrom?: string; dateTo?: string } {

@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { fmtDate } from "@/lib/date";
+import { baghdadTodayYmd } from "@shared/hr";
 import { iqd } from "@/lib/hr/ui";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
@@ -54,7 +55,7 @@ export function EmployeeContractsTab({
   const [terminateReason, setTerminateReason] = useState("");
   const [contractType, setContractType] = useState<string>("FIXED_TERM");
   const [contractNumber, setContractNumber] = useState("");
-  const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
+  const [startDate, setStartDate] = useState(() => baghdadTodayYmd());
   const [endDate, setEndDate] = useState("");
   const [probationEndDate, setProbationEndDate] = useState("");
   const [jobTitle, setJobTitle] = useState(resolvedDefaultJobTitle);

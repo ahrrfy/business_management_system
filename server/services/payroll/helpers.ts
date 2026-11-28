@@ -6,6 +6,7 @@ import Decimal from "decimal.js";
 import { eq } from "drizzle-orm";
 import { payrollItems, payrollRuns } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
+import { isScheduleWorkingDay, type HrWorkSchedule } from "@shared/hr";
 import { daysBetween } from "../hr/attendancePay";
 import { money, round2, toDbMoney } from "../money";
 
@@ -290,6 +291,20 @@ export function countDaysWithin(
 
 function nextDay(ymd: string): string {
   return new Date(Date.parse(`${ymd}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+}
+
+export function countScheduledDaysWithin(
+  spans: Array<{ from: string; to: string }>,
+  windowFrom: string,
+  windowTo: string,
+  schedule?: HrWorkSchedule | null,
+): number {
+  if (windowTo < windowFrom) return 0;
+  let count = 0;
+  for (const d of Array.from(expandSpans(spans, windowFrom, windowTo))) {
+    if (isScheduleWorkingDay(d, schedule)) count += 1;
+  }
+  return count;
 }
 
 /** يفرد فترات الإجازة إلى مجموعة تواريخ مقصوصة عند نافذة العمل (لنموذج الحضور). */

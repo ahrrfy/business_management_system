@@ -17,7 +17,12 @@ import { sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import { getDb } from "../db";
 import { canSeeCostForUser, catalogAnomaliesReadProcedure, catalogAnomaliesManagerProcedure, router } from "../trpc";
-import { detectAll } from "../services/catalogAnomalies/detectors";
+import {
+  countActiveAnomalyOverrides,
+  detectAll,
+  loadActiveAnomalyOverrides,
+} from "../services/catalogAnomalies/detectors";
+import { baghdadToday } from "../services/businessDay";
 import {
   COST_CHANGE_REVERT_WINDOW_DAYS,
   revertCatalogCostChange,
@@ -48,19 +53,21 @@ export const catalogAnomaliesRouter = router({
       const d = getDb();
       if (!d) return { findings: [], counts: { blocker: 0, warning: 0, info: 0 }, overriddenCount: 0, total: 0, hasMore: false, truncatedLenses: [] as string[] };
       const canViewCost = canSeeCostForUser(ctx.user);
-      // ١) شغّل الكواشف الست.
-      let findings = await detectAll(d, input.limitPerLens);
+      const todayYmd = baghdadToday();
+      // 1) شغل الكواشف الست مع دفع فلترة الاستثناءات داخل SQL قبل تطبيق LIMIT.
+      let findings = await detectAll(d, input.limitPerLens, {
+        includeOverridden: input.includeOverridden,
+        todayYmd,
+      });
       if (!canViewCost) {
         findings = findings.filter((f) => f.code === "L5");
       }
-      // عدسةٌ بلغ عدد نتائجها الخام سقف limitPerLens ⇒ الأرجح أنها اقُتطعت عند مصدر الكشف
-      // نفسه (قبل أي فلترة/استثناء) — نُبلغ الواجهة كي تعرض لافتة بدل جدولٍ يوهم بالاكتمال.
       const rawCountByCode = new Map<string, number>();
       for (const f of findings) rawCountByCode.set(f.code, (rawCountByCode.get(f.code) ?? 0) + 1);
       const truncatedLenses = Array.from(rawCountByCode.entries())
         .filter(([, n]) => n >= input.limitPerLens)
         .map(([code]) => code);
-      // ٢) فلترة اختيارية بالعدسة/الحدّة.
+      // 2) فلترة اختيارية بالعدسة/الحدة.
       if (input.codes && input.codes.length > 0) {
         const codeSet = new Set(input.codes);
         findings = findings.filter((f) => codeSet.has(f.code));
@@ -69,30 +76,27 @@ export const catalogAnomaliesRouter = router({
         const sevSet = new Set(input.severities);
         findings = findings.filter((f) => sevSet.has(f.severity));
       }
-      // ٣) اقرأ استثناءات المستخدم (LEFT JOIN منطقيّ في التطبيق لتفادي N+1).
-      const variantIds = findings.map((f) => f.variantId);
-      let overrides: Array<{ variantId: number; code: string; kind: string; excludeUntil: Date | string | null }> = [];
-      if (variantIds.length > 0) {
-        const rows = await d.execute(sql`
-          SELECT variantId, code, kind, excludeUntil
-          FROM catalogAnomalyOverrides
-          WHERE variantId IN (${sql.join(variantIds.map((id) => sql`${id}`), sql`, `)})
-            AND (excludeUntil IS NULL OR excludeUntil >= CURDATE())
-        `);
-        overrides = (rows as unknown as [Array<{ variantId: number; code: string; kind: string; excludeUntil: Date | string | null }>, unknown])[0];
-      }
-      const overrideMap = new Map<string, { kind: string; excludeUntil: Date | string | null }>();
-      for (const o of overrides) {
-        overrideMap.set(`${o.variantId}:${o.code}`, { kind: o.kind, excludeUntil: o.excludeUntil });
-      }
-      // ٤) طبّق الاستثناءات: القصديّ/المتجاهَل يُستبعد من الطابور النشط إن لم يُطلَب.
+      // 3) استثناءات المستخدم الفعالة بتوقيت بغداد.
+      const overrideMap = input.includeOverridden
+        ? await loadActiveAnomalyOverrides(
+            d,
+            findings.map((f) => f.variantId),
+            todayYmd,
+          )
+        : new Map<string, { kind: string; excludeUntil: Date | string | null }>();
       let overriddenCount = 0;
-      const active = findings.filter((f) => {
-        const ov = overrideMap.get(`${f.variantId}:${f.code}`);
-        if (!ov) return true;
-        overriddenCount++;
-        return input.includeOverridden;
-      });
+      const active = findings;
+      if (input.includeOverridden) {
+        for (const f of findings) {
+          if (overrideMap.has(`${f.variantId}:${f.code}`)) overriddenCount++;
+        }
+      } else {
+        overriddenCount = await countActiveAnomalyOverrides(d, {
+          codes: input.codes,
+          canViewCost,
+          todayYmd,
+        });
+      }
       // ٥) الفرز: blocker → warning → info، وضمن كلٍّ بالنسبة تنازلياً.
       const sevOrder: Record<string, number> = { blocker: 0, warning: 1, info: 2 };
       active.sort((a, b) => {

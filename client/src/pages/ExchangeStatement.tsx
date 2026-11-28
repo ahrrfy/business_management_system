@@ -275,17 +275,11 @@ export default function ExchangeStatement() {
         ],
         rows: txns,
         totalsRow: {
-          txnNumber: "الإجمالي / الرصيد الختامي",
-          iqdAmount: txns
-            .filter((t) => t.status === "ACTIVE")
-            .reduce((acc, t) => acc + Number(t.iqdAmount || 0), 0),
-          usdAmount: txns
-            .filter((t) => t.status === "ACTIVE")
-            .reduce((acc, t) => acc + Number(t.usdAmount || 0), 0),
-          fxDiff: Number(sum.totalFxDiff),
-          commissionIqd: Number(sum.totalFeesIqd),
-          balanceIqdAfter: Number(sum.currentBalanceIqd),
-          balanceUsdAfter: Number(sum.currentBalanceUsd),
+          txnNumber: "الرصيد الختامي واجمالي الفروق والعمولات",
+          fxDiff: D(sum.totalFxDiff || 0).toNumber(),
+          commissionIqd: D(sum.totalFeesIqd || 0).toNumber(),
+          balanceIqdAfter: D(sum.currentBalanceIqd || 0).toNumber(),
+          balanceUsdAfter: D(sum.currentBalanceUsd || 0).toNumber(),
         },
       },
     ];

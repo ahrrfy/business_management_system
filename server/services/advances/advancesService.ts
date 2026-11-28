@@ -91,6 +91,7 @@ export interface ListAdvancesFilters {
 }
 
 export interface AdvanceProjection {
+  rowKey: string;
   id: number;
   requestId: number | null;
   employeeId: number;
@@ -283,6 +284,7 @@ export async function listAdvances(filters?: ListAdvancesFilters) {
         status: "LEGACY_UNCLASSIFIED",
         workflowStatus: "LEGACY_VOUCHER_PENDING",
         financiallyDisbursed: false,
+        rowKey: `receipt:${Number(pr.id)}`,
         requestId: null,
         receiptId: Number(pr.id),
         note: reqNote,
@@ -388,6 +390,7 @@ export async function listAdvances(filters?: ListAdvancesFilters) {
           ? "EXPIRED"
           : request.status;
       requestRows.push({
+        rowKey: `request:${Number(request.id)}`,
         id: Number(request.id),
         requestId: Number(request.id),
         employeeId: Number(request.employeeId),
@@ -423,6 +426,7 @@ export async function listAdvances(filters?: ListAdvancesFilters) {
 
   const materializedRows: AdvanceProjection[] = rows.map((row) => ({
     ...row,
+    rowKey: `advance:${Number(row.id)}`,
     id: Number(row.id),
     employeeId: Number(row.employeeId),
     branchId: Number(row.branchId),

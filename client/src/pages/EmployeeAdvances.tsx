@@ -793,6 +793,7 @@ export default function EmployeeAdvances() {
               و`externalFiltersActive` = «للقائمة الأصل صفوفٌ لكن المعروض فارغ» ⇒ الفراغُ سببه
               البحث لا خلوّ السجلّ — نفس تمييز الرسالتين في الجدول الخامّ. */}
           <DataTable<AdvanceRow>
+            getRowId={(r) => r.rowKey}
             columns={columns}
             data={filtered}
             searchable={false}

@@ -17,10 +17,23 @@ import {
   ne,
   sql,
 } from "drizzle-orm";
-import { fullEmployeeName, leaveTypeIsPaid } from "@shared/hr";
+import {
+  fullEmployeeName,
+  getScheduleWorkingDates,
+  leaveTypeIsPaid,
+  type HrWorkSchedule,
+} from "@shared/hr";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { attendance, employees, leaveRequests, payrollRuns } from "../../drizzle/schema";
+import {
+  attendance,
+  employees,
+  hrAttendancePunches,
+  leaveRequests,
+  payrollRuns,
+  users,
+} from "../../drizzle/schema";
+import { refoldMonthFingerprintAttendance } from "./hrDevices/attendanceFold";
 import type { Tx } from "../db";
 import { requireDb, withTx, type Actor } from "./tx";
 import { extractInsertId } from "../lib/insertId";
@@ -32,32 +45,47 @@ import { withIdempotency } from "./idempotency";
 import Decimal from "decimal.js";
 import { money, round2 } from "./money";
 
-/** قائمة تواريخ أيام العمل بين تاريخين "YYYY-MM-DD" (شاملاً الطرفين) بتقويم UTC ثابت باستثناء الجمعة والسبت وفق المادة (70) من قانون العمل العراقي. */
-export function getLeaveWorkingDates(from: string, to: string): string[] {
-  const [fy, fm, fd] = from.split("-").map(Number);
-  const [ty, tm, td] = to.split("-").map(Number);
-  const start = new Date(Date.UTC(fy, fm - 1, fd));
-  const end = new Date(Date.UTC(ty, tm - 1, td));
-  if (end < start) return [];
-  const dates: string[] = [];
-  const cur = new Date(start);
-  while (cur <= end) {
-    const day = cur.getUTCDay(); // 0 = Sun, ..., 5 = Fri, 6 = Sat
-    if (day !== 5 && day !== 6) {
-      dates.push(cur.toISOString().slice(0, 10));
-    }
-    cur.setUTCDate(cur.getUTCDate() + 1);
-  }
-  return dates;
+export function getLeaveWorkingDates(
+  from: string,
+  to: string,
+  schedule?: HrWorkSchedule | null,
+): string[] {
+  return getScheduleWorkingDates(from, to, schedule);
 }
 
-/** عدد أيام العمل شاملاً الطرفين من تاريخين "YYYY-MM-DD" باستثناء الجمعة (5) والسبت (6) وفق المادة (70) من قانون العمل العراقي. */
-export function workingDaysInclusive(from: string, to: string): number {
-  return getLeaveWorkingDates(from, to).length;
+export function workingDaysInclusive(
+  from: string,
+  to: string,
+  schedule?: HrWorkSchedule | null,
+): number {
+  return getLeaveWorkingDates(from, to, schedule).length;
 }
 
-/** للتوافق مع المستدعين القدامى — يحسب أيام العمل وفق المادة 70 */
 export const daysInclusive = workingDaysInclusive;
+
+function nextDayIso(ymd: string): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+}
+
+function monthsCoveringRange(from: string, to: string): string[] {
+  const startMonth = String(from).slice(0, 7);
+  const endMonth = String(to).slice(0, 7);
+  if (!startMonth || !endMonth || endMonth < startMonth) return [];
+  const out: string[] = [];
+  let [y, m] = startMonth.split("-").map(Number);
+  for (let i = 0; i < 24; i++) {
+    const cur = `${y}-${String(m).padStart(2, "0")}`;
+    out.push(cur);
+    if (cur >= endMonth) break;
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  return out;
+}
 
 export interface LeaveFilters {
   employeeId?: number;
@@ -88,6 +116,8 @@ export async function listLeaves(filters?: LeaveFilters) {
   const rows = await db
     .select({
       ...getTableColumns(leaveRequests),
+      employeeUserId: employees.userId,
+      workSchedule: employees.workSchedule,
       firstName: employees.firstName,
       fatherName: employees.fatherName,
       grandfatherName: employees.grandfatherName,
@@ -95,9 +125,11 @@ export async function listLeaves(filters?: LeaveFilters) {
       colorTag: employees.colorTag,
       photoUrl: employees.photoUrl,
       department: employees.department,
+      decidedByName: users.name,
     })
     .from(leaveRequests)
     .leftJoin(employees, eq(leaveRequests.employeeId, employees.id))
+    .leftJoin(users, eq(leaveRequests.decidedBy, users.id))
     .where(where)
     .orderBy(desc(leaveRequests.requestedAt));
 
@@ -131,37 +163,69 @@ function isRealIsoDay(value: string): boolean {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
-function validatedLeaveDays(input: LeaveInput): number {
+function validateLeaveRange(input: LeaveInput): void {
   if (!isRealIsoDay(input.fromDate) || !isRealIsoDay(input.toDate)) {
-    throw new Error("تاريخ الإجازة غير صالح");
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تاريخ الاجازة غير صالح",
+        why: "احد التاريخين المدخلين لا يمثل يوما تقويميا صحيحا بصيغة YYYY-MM-DD",
+        doThis: "اختر تاريخ بداية وتاريخ نهاية صحيحين من التقويم",
+      }),
+    });
   }
-  if (input.toDate < input.fromDate)
-    throw new Error("تاريخ النهاية يجب ألا يسبق تاريخ البداية");
-  const days = daysInclusive(input.fromDate, input.toDate);
-  if (days <= 0) throw new Error("عدد الأيام يجب أن يكون أكبر من صفر");
-  return days;
+  if (input.toDate < input.fromDate) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "نطاق تواريخ الاجازة معكوس",
+        why: "تاريخ النهاية يسبق تاريخ البداية في الطلب",
+        doThis: "اجعل تاريخ النهاية مساويا لتاريخ البداية او لاحقا له",
+      }),
+    });
+  }
 }
 
-/**
- * The insert half of a leave request. Keeping this inside a caller-owned
- * transaction lets the native self-service path bind its idempotency record
- * to exactly the same locked employee row and write.
- */
-async function createLeaveInTx(tx: Tx, input: LeaveInput, days: number): Promise<number> {
-  // قفل صفّ الموظف يجعل طلبَين متزامنَين على نفس الموظف يتسلسلان: الثاني ينتظر التزام
-  // الأول فيرى تداخله ⇒ يُرفض. (employees.id FK من leaveRequests فهو موجود قطعاً عند
-  // أي طلب صالح؛ نقفله مع تأكيد الوجود.)
+async function createLeaveInTx(tx: Tx, input: LeaveInput): Promise<number> {
   const [emp] = await tx
-    .select({ id: employees.id, branchId: employees.branchId })
+    .select({
+      id: employees.id,
+      branchId: employees.branchId,
+      employmentStatus: employees.employmentStatus,
+      workSchedule: employees.workSchedule,
+    })
     .from(employees)
     .where(eq(employees.id, input.employeeId))
     .for("update")
     .limit(1);
   if (!emp) throw new Error("الموظف غير موجود");
-  // عزل الفرع على الكتابة: طلبُ إجازةٍ لموظف فرعٍ آخر يخصم رصيده ويغيّر أجره في مسيّرٍ
-  // لا يملكه الفاعل. يُفحص **بعد** القفل فلا يتغيّر فرعُه بين الفحص والكتابة.
   if (input.scopedBranchId != null && Number(emp.branchId) !== Number(input.scopedBranchId)) {
-    throw new Error("لا يمكن تسجيل إجازة لموظف من فرعٍ آخر");
+    throw new Error("لا يمكن تسجيل اجازة لموظف من فرع آخر");
+  }
+  if (emp.employmentStatus === "terminated") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "لا يمكن تسجيل اجازة لموظف منتهي الخدمة",
+        why: "حالة التوظيف الحالية للموظف هي منتهي الخدمة ولا تقبل طلبات اجازة جديدة",
+        doThis: "اختر موظفا على راس العمل او اعد تفعيل خدمة الموظف رسميا اولا",
+      }),
+    });
+  }
+  const empSchedule =
+    emp.workSchedule && typeof emp.workSchedule === "object"
+      ? (emp.workSchedule as HrWorkSchedule)
+      : null;
+  const days = workingDaysInclusive(input.fromDate, input.toDate, empSchedule);
+  if (days <= 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "عدد ايام العمل في نطاق الاجازة يساوي صفرا",
+        why: "التواريخ المحددة تقع بالكامل في ايام الاستراحة الاسبوعية وفق جدول دوام الموظف",
+        doThis: "حدد نطاق تواريخ يضم يوم دوام فعلي واحد على الاقل للموظف",
+      }),
+    });
   }
 
   // منع التداخل: لا طلب آخر (قيد الموافقة أو موافق عليه) يتقاطع مع هذه الفترة لنفس الموظف
@@ -198,8 +262,8 @@ async function createLeaveInTx(tx: Tx, input: LeaveInput, days: number): Promise
  *  ذرّي: قفل صفّ الموظف ضمن withTx يُسلسل الطلبات المتزامنة فيُرفض الثاني عبر فحص التداخل
  *  ⇒ يسدّ سباق TOCTOU الذي كان يولّد ازدواج طلب وخصم رصيد مرّتين بعد الموافقة على كليهما. */
 export async function createLeave(input: LeaveInput, actor?: Actor) {
-  const days = validatedLeaveDays(input);
-  const id = await withTx((tx) => createLeaveInTx(tx, input, days));
+  validateLeaveRange(input);
+  const id = await withTx((tx) => createLeaveInTx(tx, input));
   if (actor) {
     await autoDecideForActiveOwner(actor, { kind: "hr.leave.decide", id });
   }
@@ -214,7 +278,7 @@ export async function createLeave(input: LeaveInput, actor?: Actor) {
  * another employee's result.
  */
 export async function createMobileSelfLeave(input: LeaveInput & { clientRequestId: string }) {
-  const days = validatedLeaveDays(input);
+  validateLeaveRange(input);
   const result = await withTx((tx) =>
     withIdempotency(
       tx,
@@ -228,7 +292,7 @@ export async function createMobileSelfLeave(input: LeaveInput & { clientRequestI
           reason: input.reason?.trim() || null,
         },
       },
-      async () => ({ refId: await createLeaveInTx(tx, input, days) }),
+      async () => ({ refId: await createLeaveInTx(tx, input) }),
     ),
   );
   const [leave] = await listLeavesByIds(result.refId);
@@ -243,6 +307,8 @@ async function listLeavesByIds(id: number) {
   const rows = await db
     .select({
       ...getTableColumns(leaveRequests),
+      employeeUserId: employees.userId,
+      workSchedule: employees.workSchedule,
       firstName: employees.firstName,
       fatherName: employees.fatherName,
       grandfatherName: employees.grandfatherName,
@@ -250,9 +316,11 @@ async function listLeavesByIds(id: number) {
       colorTag: employees.colorTag,
       photoUrl: employees.photoUrl,
       department: employees.department,
+      decidedByName: users.name,
     })
     .from(leaveRequests)
     .leftJoin(employees, eq(leaveRequests.employeeId, employees.id))
+    .leftJoin(users, eq(leaveRequests.decidedBy, users.id))
     .where(eq(leaveRequests.id, id))
     .limit(1);
   return rows.map((r) => ({ ...r, employeeName: fullEmployeeName(r) }));
@@ -320,9 +388,12 @@ export async function decideLeave(
     }
 
     // HR-PAY-03 (فصل المهام): لا يجوز للمستخدم البتّ في إجازة موظفٍ مرتبطٍ بحسابه (موافقة ذاتية)
-    // — يَكسر منح إجازةٍ مدفوعة لنفسه وخصم رصيده ذاتياً بلا مُقرِّر مستقلّ.
     const [reqEmp] = await tx
-      .select({ userId: employees.userId, branchId: employees.branchId })
+      .select({
+        userId: employees.userId,
+        branchId: employees.branchId,
+        workSchedule: employees.workSchedule,
+      })
       .from(employees)
       .where(eq(employees.id, lv.employeeId))
       .limit(1);
@@ -380,7 +451,11 @@ export async function decideLeave(
       if (leaveBranchId == null) {
         throw new Error("لا يمكن تحديد فرع الموظف لتسجيل الحضور");
       }
-      const dates = getLeaveWorkingDates(String(lv.fromDate), String(lv.toDate));
+      const empSchedule =
+        reqEmp?.workSchedule && typeof reqEmp.workSchedule === "object"
+          ? (reqEmp.workSchedule as HrWorkSchedule)
+          : null;
+      const dates = getLeaveWorkingDates(String(lv.fromDate), String(lv.toDate), empSchedule);
       for (const dateStr of dates) {
         const [existing] = await tx
           .select({ id: attendance.id })
@@ -464,36 +539,32 @@ export async function decideLeaveAndNotify(
  * رصيد الموظف المناسب. لأنّ خصم الموافقة دقيق (بحارس كفاية، بلا قصّ) فالاسترداد = days بالضبط.
  * الأمومة/بدون راتب لم تُخصَم فلا تُستردّ. القفل على صفّ الإجازة يمنع الإلغاء المزدوج.
  */
-export async function cancelLeave(id: number, actor: { userId: number; scopedBranchId?: number | null }) {
-  return withTx(async (tx) => {
+export async function cancelLeave(
+  id: number,
+  actor: { userId: number; scopedBranchId?: number | null; isOwner?: boolean },
+) {
+  const committed = await withTx(async (tx) => {
     const [lv] = await tx
       .select()
       .from(leaveRequests)
       .where(eq(leaveRequests.id, id))
       .for("update")
       .limit(1);
-    if (!lv) throw new Error("طلب الإجازة غير موجود");
+    if (!lv) throw new Error("طلب الاجازة غير موجود");
     if (lv.status !== "approved")
-      throw new Error("لا يُلغى إلا طلب إجازة موافق عليه");
+      throw new Error("لا يلغى الا طلب اجازة موافق عليه");
 
-    /*
-     * فصل مهام على الإلغاء أيضاً — كان مفروضاً على البتّ (decideLeave) وغائباً هنا،
-     * فالمسار مفتوحٌ بالكامل: الموظف يأخذ إجازته المعتمَدة فعلاً ثم يُلغيها بنفسه بعد
-     * العودة فيستردّ رصيدها ويُسقط خصمها من الراتب — إجازةٌ أُخذت ولم تُحتسب.
-     */
     const [reqEmp] = await tx
       .select({ userId: employees.userId, branchId: employees.branchId })
       .from(employees)
       .where(eq(employees.id, lv.employeeId))
       .limit(1);
-    // عزل الفرع: البتّ يُغيّر أجرَ الموظف في مسيّر فرعه — لا يبتّ فيه من هو خارج ذلك الفرع.
-    // الطلب يُطلَب بمعرّفه، فالرفض صريحٌ لا صامت كي تظهر المحاولة.
     if (actor.scopedBranchId != null && Number(reqEmp?.branchId) !== Number(actor.scopedBranchId)) {
-      throw new Error("طلب الإجازة يخصّ موظفاً من فرعٍ آخر — لا صلاحية لك عليه");
+      throw new Error("طلب الإجازة يخص موظفا من فرع آخر — لا صلاحية لك عليه");
     }
-    if (reqEmp?.userId != null && Number(reqEmp.userId) === actor.userId) {
+    if (!actor.isOwner && reqEmp?.userId != null && Number(reqEmp.userId) === actor.userId) {
       throw new Error(
-        "لا يجوز إلغاء إجازتك بنفسك — يلزم مُقرِّر آخر (فصل المهام).",
+        "لا يجوز إلغاء إجازتك بنفسك — يلزم مقرر آخر (فصل المهام).",
       );
     }
     await assertNoLockedPayroll(tx, String(lv.fromDate), String(lv.toDate));
@@ -515,17 +586,37 @@ export async function cancelLeave(id: number, actor: { userId: number; scopedBra
         .where(eq(employees.id, lv.employeeId));
     }
 
-    const dates = getLeaveWorkingDates(String(lv.fromDate), String(lv.toDate));
-    if (dates.length > 0) {
+    const fromStr = String(lv.fromDate);
+    const toStr = String(lv.toDate);
+    await tx
+      .delete(attendance)
+      .where(
+        and(
+          eq(attendance.employeeId, lv.employeeId),
+          gte(attendance.attendanceDate, fromStr),
+          lte(attendance.attendanceDate, toStr),
+          eq(attendance.source, "leave"),
+        ),
+      );
+
+    const punchFrom = `${fromStr} 00:00:00`;
+    const punchTo = `${nextDayIso(toStr)} 23:59:59`;
+    const existingPunches = await tx
+      .select({ id: hrAttendancePunches.id })
+      .from(hrAttendancePunches)
+      .where(
+        and(
+          eq(hrAttendancePunches.employeeId, lv.employeeId),
+          gte(hrAttendancePunches.punchAt, punchFrom),
+          lte(hrAttendancePunches.punchAt, punchTo),
+        ),
+      )
+      .limit(500);
+    if (existingPunches.length > 0) {
       await tx
-        .delete(attendance)
-        .where(
-          and(
-            eq(attendance.employeeId, lv.employeeId),
-            inArray(attendance.attendanceDate, dates),
-            eq(attendance.source, "leave"),
-          ),
-        );
+        .update(hrAttendancePunches)
+        .set({ processedAt: null, processNote: null })
+        .where(inArray(hrAttendancePunches.id, existingPunches.map((p) => Number(p.id))));
     }
 
     await tx
@@ -536,7 +627,54 @@ export async function cancelLeave(id: number, actor: { userId: number; scopedBra
         decidedAt: new Date(),
       })
       .where(eq(leaveRequests.id, id));
-  }).then(async () => (await listLeavesByIds(id))[0] ?? null); // القراءة بعد الـcommit.
+
+    return {
+      employeeId: Number(lv.employeeId),
+      fromDate: fromStr,
+      toDate: toStr,
+      hasPunches: existingPunches.length > 0,
+    };
+  });
+
+  if (committed.hasPunches) {
+    for (const period of monthsCoveringRange(committed.fromDate, committed.toDate)) {
+      await refoldMonthFingerprintAttendance(period, {
+        employeeId: committed.employeeId,
+        scopedBranchId: actor.scopedBranchId,
+      }).catch(() => undefined);
+    }
+  }
+
+  return (await listLeavesByIds(id))[0] ?? null;
+}
+
+export async function cancelOrWithdrawLeave(
+  id: number,
+  actor: { userId: number; scopedBranchId?: number | null; isOwner?: boolean },
+) {
+  const db = requireDb();
+  const [lv] = await db
+    .select({
+      id: leaveRequests.id,
+      employeeId: leaveRequests.employeeId,
+      status: leaveRequests.status,
+      userId: employees.userId,
+      branchId: employees.branchId,
+    })
+    .from(leaveRequests)
+    .leftJoin(employees, eq(leaveRequests.employeeId, employees.id))
+    .where(eq(leaveRequests.id, id))
+    .limit(1);
+  if (
+    lv &&
+    lv.status === "pending" &&
+    lv.userId != null &&
+    Number(lv.userId) === actor.userId &&
+    (actor.scopedBranchId == null || Number(lv.branchId) === Number(actor.scopedBranchId))
+  ) {
+    return withdrawPendingLeave(id, Number(lv.employeeId));
+  }
+  return cancelLeave(id, actor);
 }
 
 async function withdrawPendingLeaveInTx(tx: Tx, id: number, employeeId: number): Promise<number> {
@@ -620,6 +758,9 @@ export async function balances(scopedBranchId?: number | null) {
       fatherName: employees.fatherName,
       grandfatherName: employees.grandfatherName,
       lastName: employees.lastName,
+      position: employees.position,
+      employmentStatus: employees.employmentStatus,
+      workSchedule: employees.workSchedule,
       colorTag: employees.colorTag,
       photoUrl: employees.photoUrl,
       department: employees.department,
@@ -627,10 +768,10 @@ export async function balances(scopedBranchId?: number | null) {
       sickLeaveBalance: employees.sickLeaveBalance,
     })
     .from(employees)
-    // عزل الفرع: هذه القائمة تعرض أرصدة الموظفين وتغذّي شاشة الإجازات وتقريرها.
     .where(
       and(
         eq(employees.isActive, true),
+        inArray(employees.employmentStatus, ["active", "leave"]),
         scopedBranchId != null ? eq(employees.branchId, scopedBranchId) : undefined,
       ),
     )
@@ -639,6 +780,12 @@ export async function balances(scopedBranchId?: number | null) {
   return rows.map((r) => ({
     id: r.id,
     name: fullEmployeeName(r),
+    position: r.position,
+    employmentStatus: r.employmentStatus,
+    workSchedule:
+      r.workSchedule && typeof r.workSchedule === "object"
+        ? (r.workSchedule as HrWorkSchedule)
+        : null,
     colorTag: r.colorTag,
     photoUrl: r.photoUrl,
     department: r.department,

@@ -303,7 +303,7 @@ export async function assertAftercareCapsTx(
         movement.variantId !== line.componentVariantId ||
         movement.movementType !== "OUT" ||
         !(
-          (movement.referenceType === "INVOICE" &&
+          ((movement.referenceType === "INVOICE" || movement.referenceType === "PRINT_SALE") &&
             movement.referenceId === source.invoice.id) ||
           (movement.referenceType === "WORK_ORDER" &&
             item.workOrderId != null &&

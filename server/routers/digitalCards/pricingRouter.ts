@@ -194,6 +194,7 @@ export const pricingRouter = router({
         reportId: z.number().int().positive(),
         businessDate: ymd,
         sellPrice: nonNegMoneyString,
+        newSellPrice: nonNegMoneyString.nullish(),
         notes: z.string().max(500).nullish(),
       }),
     )

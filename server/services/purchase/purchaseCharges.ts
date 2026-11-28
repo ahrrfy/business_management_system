@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   accountingEntries,
@@ -32,10 +33,11 @@ import {
   lockCashSourceForUpdate,
 } from "../cash/cashAvailability";
 import { postEntry } from "../ledgerService";
-import { money, round2, sumMoney, toDbMoney } from "../money";
+import { money, round2, sumMoney, toDateStr, toDbMoney } from "../money";
 import { paymentAssetRole } from "../sale/paymentPosting";
 import { shiftIdForCashTx } from "../shiftService";
 import { withTx, type Actor } from "../tx";
+import { computeSignature, nextVoucherNumber } from "../voucher/helpers";
 import { sha256, stableCanonical } from "./grniAccounting";
 import { assertPurchaseBranch } from "./internal";
 import { assertExpectedVersion, assertIndependentPurchaseReviewer } from "./returnGovernance";
@@ -198,6 +200,35 @@ export async function createPurchaseCharge(input: CreatePurchaseChargeInput, act
     const replay = (await tx.select().from(purchaseCharges).where(eq(purchaseCharges.clientRequestId, clientRequestId)).limit(1))[0];
     if (replay) { assertPurchaseBranch(replay, actor); if (!payloadHashMatches(payloadHash, replay.payloadHash)) throw new TRPCError({ code: "CONFLICT", message: "مفتاح الطلب مستعمل بمصروف مختلف" }); return { purchaseChargeId: Number(replay.id), status: replay.status, idempotent: true as const }; }
     assertPurchaseBranch({ branchId: input.branchId }, actor);
+    if (input.payeeSupplierId != null) {
+      const payeeSupplier = (
+        await tx
+          .select({ id: suppliers.id, isActive: suppliers.isActive })
+          .from(suppliers)
+          .where(eq(suppliers.id, input.payeeSupplierId))
+          .limit(1)
+      )[0];
+      if (!payeeSupplier) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "تعذر حفظ مصروف الشراء",
+            why: `المورد المستفيد رقم ${input.payeeSupplierId} غير موجود في سجل الموردين`,
+            doThis: "اختر موردا موجودا ونشطا من قائمة الموردين او اترك حقل المورد فارغا للمصاريف العامة",
+          }),
+        });
+      }
+      if (!payeeSupplier.isActive) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر حفظ مصروف الشراء",
+            why: `المورد المستفيد رقم ${input.payeeSupplierId} معطل حاليا ولا يقبل حركات جديدة`,
+            doThis: "فعل حساب المورد اولا من شاشة الموردين او اختر موردا نشطا",
+          }),
+        });
+      }
+    }
     const account = (await tx.select().from(accounts).where(eq(accounts.id, input.expenseAccountId)).for("update").limit(1))[0];
     if (!account) throw new TRPCError({ code: "NOT_FOUND", message: "حساب المصروف غير موجود" });
     assertExpenseOnlyAccount(account, input.settlement);
@@ -302,7 +333,12 @@ export async function decidePurchaseChargeControl(input: DecidePurchaseChargeCon
           assertNonPhysicalOutReceipt({ classification: "NON_CASH_METHOD", paymentMethod: method, cashBucket: null, approvalStatus: "APPROVED", operation: "ترحيل مصروف شراء" });
         }
         const executedAt = new Date();
-        const receipt = await tx.insert(receipts).values({ branchId: Number(charge.branchId), shiftId: instrument.shiftId, cashBucket: instrument.cashBucket, direction: "OUT", amount: charge.amount, paymentMethod: method, referenceNumber: charge.externalReference ?? charge.chargeNumber, partyType: charge.payeeSupplierId == null ? "OTHER" : "SUPPLIER", partyId: charge.payeeSupplierId, description: `${charge.chargeType} — ${charge.evidenceReference}`, status: "COMPLETED", approvalStatus: "APPROVED", approvedBy: actor.userId, approvedAt: executedAt, createdBy: Number(charge.createdBy), executedBy: Number(charge.createdBy), executedAt }); receiptId = extractInsertId(receipt);
+        const voucherDate = toDateStr(executedAt);
+        const voucherNumber = await nextVoucherNumber(tx, "PAYMENT", Number(charge.branchId));
+        const partyType = charge.payeeSupplierId == null ? ("OTHER" as const) : ("SUPPLIER" as const);
+        const receipt = await tx.insert(receipts).values({ branchId: Number(charge.branchId), shiftId: instrument.shiftId, cashBucket: instrument.cashBucket, direction: "OUT", amount: charge.amount, paymentMethod: method, referenceNumber: charge.externalReference ?? charge.chargeNumber, voucherNumber, voucherDate: new Date(`${voucherDate}T00:00:00.000Z`), partyType, partyId: charge.payeeSupplierId, description: `${charge.chargeType} — ${charge.evidenceReference}`, status: "COMPLETED", approvalStatus: "APPROVED", approvedBy: actor.userId, approvedAt: executedAt, createdBy: Number(charge.createdBy), executedBy: Number(charge.createdBy), executedAt }); receiptId = extractInsertId(receipt);
+        const signatureHash = computeSignature({ id: receiptId, amount: toDbMoney(charge.amount), partyType, partyId: charge.payeeSupplierId ?? null, paymentMethod: method, voucherDate, voucherNumber, createdBy: Number(charge.createdBy), approvedBy: actor.userId, branchId: Number(charge.branchId) });
+        await tx.update(receipts).set({ signatureHash }).where(eq(receipts.id, receiptId));
         const source = { roleDebits: { [role]: amount }, roleCredits: { [asset]: amount } };
         // The receipt identifies the recipient; company expenses never settle supplier AP.
         await postEntry(tx, { entryType: "PAYMENT_OUT", branchId: Number(charge.branchId), receiptId, amount, paymentMethod: method, entryDate, createdBy: Number(charge.createdBy), dedupeKey, notes: charge.evidenceReference, postingIntent: createPostingIntent("PAYMENT_OUT_EXPENSE", "PAYMENT_OUT", [debitLine(role, amount), creditLine(asset, amount)], source), postingSourceComponents: source });
@@ -317,7 +353,12 @@ export async function decidePurchaseChargeControl(input: DecidePurchaseChargeCon
       if (charge.settlement === "PAID") {
         const method = charge.paymentMethod!; const asset = paymentAssetRole(method, instrument.cashBucket, "IN");
         const now = new Date();
-        const receipt = await tx.insert(receipts).values({ branchId: Number(charge.branchId), shiftId: instrument.shiftId, cashBucket: instrument.cashBucket, direction: "IN", amount: charge.amount, paymentMethod: method, referenceNumber: `REV:${charge.chargeNumber}`, partyType: charge.payeeSupplierId == null ? "OTHER" : "SUPPLIER", partyId: charge.payeeSupplierId, description: `عكس ${charge.chargeType}`, status: "COMPLETED", approvalStatus: "APPROVED", approvedBy: actor.userId, approvedAt: now, createdBy: actor.userId, executedBy: actor.userId, executedAt: now }); receiptId = extractInsertId(receipt);
+        const voucherDate = toDateStr(now);
+        const voucherNumber = await nextVoucherNumber(tx, "RECEIPT", Number(charge.branchId));
+        const partyType = charge.payeeSupplierId == null ? ("OTHER" as const) : ("SUPPLIER" as const);
+        const receipt = await tx.insert(receipts).values({ branchId: Number(charge.branchId), shiftId: instrument.shiftId, cashBucket: instrument.cashBucket, direction: "IN", amount: charge.amount, paymentMethod: method, referenceNumber: `REV:${charge.chargeNumber}`, voucherNumber, voucherDate: new Date(`${voucherDate}T00:00:00.000Z`), partyType, partyId: charge.payeeSupplierId, description: `عكس ${charge.chargeType}`, status: "COMPLETED", approvalStatus: "APPROVED", approvedBy: actor.userId, approvedAt: now, createdBy: actor.userId, executedBy: actor.userId, executedAt: now }); receiptId = extractInsertId(receipt);
+        const signatureHash = computeSignature({ id: receiptId, amount: toDbMoney(charge.amount), partyType, partyId: charge.payeeSupplierId ?? null, paymentMethod: method, voucherDate, voucherNumber, createdBy: actor.userId, approvedBy: actor.userId, branchId: Number(charge.branchId) });
+        await tx.update(receipts).set({ signatureHash }).where(eq(receipts.id, receiptId));
         const source = { roleDebits: { [asset]: amount }, roleCredits: { [role]: amount } };
         await postEntry(tx, { entryType: "PAYMENT_IN", branchId: Number(charge.branchId), receiptId, amount, paymentMethod: method, entryDate: new Date(), createdBy: actor.userId, dedupeKey, notes: request.reason, postingIntent: createPostingIntent("PAYMENT_IN_OTHER", "PAYMENT_IN", [debitLine(asset, amount), creditLine(role, amount)], source), postingSourceComponents: source });
       } else {

@@ -625,7 +625,7 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
     liveBasis === "hourly"
       ? round2(actualPaid).toFixed(2)
       : liveBasis === "attendance"
-        ? round2(money(pay.basePay).plus(money(pay.overtimePay))).toFixed(2)
+        ? round2(money(pay.basePay).plus(proratedAllowances).plus(money(pay.overtimePay))).toFixed(2)
         : fixedPay.toFixed(2);
 
   const { snapshot, hasDraftRun } = await loadPayrollSnapshot(db, input.employeeId, p, {

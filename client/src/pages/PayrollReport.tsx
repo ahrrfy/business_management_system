@@ -128,8 +128,10 @@ export default function PayrollReport() {
     ssEmployee: sum(accruedRows, (row) => row.totalSocialSecurityEmployee),
     ssEmployer: sum(accruedRows, (row) => row.totalSocialSecurityEmployer),
     eos: sum(accruedRows, (row) => row.totalEndOfServiceAccrual),
-    advanceDeduction:
-      advanceSummaryQ?.data?.totals.totalAdvanceDeduction ?? "0.00",
+    advanceDeduction: sum(
+      accruedRows,
+      (row) => advanceDeductionByRun.get(Number(row.id)) ?? "0.00",
+    ),
   };
   const legalOutstanding = outstanding
     .filter((row) => row.kind !== "SALARY_NET")

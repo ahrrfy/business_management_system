@@ -1,4 +1,5 @@
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
+import { newClientRequestId } from "@/lib/countQueue";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
 import { Button } from "@/components/ui/button";
@@ -220,7 +221,7 @@ export function EmployeeAdvanceRepaymentPanel() {
       <div className="flex items-center gap-2">
         {owner && <span className="rounded-md border px-3 py-1.5 text-xs">طابور المراجعة: <b dir="ltr">{pendingCount}</b></span>}
         <Button size="sm" variant="outline" onClick={exportRepaymentLedger} disabled={requests.length === 0}><FileSpreadsheet className="size-4" aria-hidden /> تصدير سجل الحركات</Button>
-        {!owner && <Button size="sm" onClick={() => setDialog({ kind: "REPAYMENT" })} disabled={!can("payroll.requestAdvanceRepayment") || employeeBalances.length === 0}><HandCoins className="size-4" aria-hidden /> تسجيل قبض سداد</Button>}
+        <Button size="sm" onClick={() => setDialog({ kind: "REPAYMENT" })} disabled={!can("payroll.requestAdvanceRepayment") || employeeBalances.length === 0}><HandCoins className="size-4" aria-hidden /> تسجيل قبض سداد</Button>
       </div>
     </CardHeader>
     <CardContent className="space-y-3">
@@ -239,7 +240,7 @@ export function EmployeeAdvanceRepaymentPanel() {
           <tbody>
             {requests.map((request) => {
               const allocations = ledgerByRequest.get(Number(request.id)) ?? [];
-              const canRequestReturn = !owner && request.requestKind === "REPAYMENT" && request.status === "APPROVED" && !activeReturnOf.has(Number(request.id));
+              const canRequestReturn = request.requestKind === "REPAYMENT" && request.status === "APPROVED" && !activeReturnOf.has(Number(request.id));
               return <tr key={request.id} className="border-t align-top">
                 <td className="p-2"><div className="font-medium">{requestKindLabel(request.requestKind)}</div><div>{request.employeeName || `موظف #${request.employeeId}`}</div><div className="text-muted-foreground">طلب #{request.id}{request.originalRequestId ? ` ← أصل #${request.originalRequestId}` : ""} · {String(request.transactionDate).slice(0, 10)}</div></td>
                 <td className="p-2 font-bold"><bdi dir="ltr" className="tabular-nums">{iqd(request.amount)}</bdi> د.ع</td>
@@ -266,7 +267,7 @@ export function EmployeeAdvanceRepaymentPanel() {
         </table>
       </ScrollTableShell>
       {owner
-        ? <p className="flex items-center gap-1 text-xs text-muted-foreground"><ShieldCheck className="size-3.5" aria-hidden /> المالك يراجع الطلبات فقط هنا؛ إنشاء الطلب يترك لصانع فرعي كي لا ينشأ مسار اعتماد ذاتي مسدود.</p>
+        ? <p className="flex items-center gap-1 text-xs text-muted-foreground"><ShieldCheck className="size-3.5" aria-hidden /> يمكنك بصفتك المالك النشط تسجيل قبض السداد وطلب الاعادة مع الاعتماد التلقائي الفوري، او مراجعة طلبات الفريق المعلقة.</p>
         : <p className="flex items-center gap-1 text-xs text-muted-foreground"><ShieldCheck className="size-3.5" aria-hidden /> ترى أرصدة وطلبات فرعك فقط. لا تعرض هذه اللوحة أجور الموظفين أو تفاصيل مسيّرات الرواتب.</p>}
     </CardContent>
 
@@ -289,6 +290,8 @@ function RepaymentEvidenceDialog({
   onDone: () => Promise<void> | void;
 }) {
   const { can } = useCatalogPeopleOperationAccess();
+  const me = trpc.auth.me.useQuery(undefined, { enabled: open });
+  const isOwner = me.data?.isOwner === true;
   const [employeeScopeKey, setEmployeeScopeKey] = useState("");
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState<PaymentMethod>("TRANSFER");
@@ -296,7 +299,7 @@ function RepaymentEvidenceDialog({
   const [lastFour, setLastFour] = useState("");
   const [transactionDate, setTransactionDate] = useState(baghdadTodayYmd());
   const [evidenceNote, setEvidenceNote] = useState("");
-  const requestId = useRef(crypto.randomUUID());
+  const requestId = useRef(newClientRequestId());
   const returning = mode?.kind === "RETURN";
   const selected = returning
     ? { employeeId: Number(mode.request.employeeId), employeeName: mode.request.employeeName, branchId: Number(mode.request.branchId), branchName: null, employmentStatus: null, remaining: mode.request.amount }
@@ -308,15 +311,29 @@ function RepaymentEvidenceDialog({
   );
   const create = trpc.payroll.requestAdvanceRepayment.useMutation({
     onSuccess: async (result) => {
-      notify.ok(result.replayed ? "الطلب محفوظ سابقاً ولم يتكرر" : "تم إنشاء طلب قبض السداد بلا أثر مالي حتى اعتماد مالك مستقل");
-      requestId.current = crypto.randomUUID(); onClose(); await onDone();
+      const autoApproved = (result as { status?: string }).status === "APPROVED" || isOwner;
+      notify.ok(
+        result.replayed
+          ? "الطلب محفوظ سابقا ولم يتكرر"
+          : autoApproved
+            ? "تم تسجيل واعتماد قبض السداد وتحديث رصيد السلفة فورا"
+            : "تم انشاء طلب قبض السداد بلا اثر مالي حتى اعتماد مالك مستقل",
+      );
+      requestId.current = newClientRequestId(); onClose(); await onDone();
     },
     onError: (error) => notify.err(error),
   });
   const createReturn = trpc.payroll.requestAdvanceRepaymentReturn.useMutation({
     onSuccess: async (result) => {
-      notify.ok(result.replayed ? "طلب الإعادة محفوظ سابقاً ولم يتكرر" : "تم إنشاء طلب إعادة السداد بانتظار اعتماد وصرف مستقل");
-      requestId.current = crypto.randomUUID(); onClose(); await onDone();
+      const autoApproved = (result as { status?: string }).status === "APPROVED" || isOwner;
+      notify.ok(
+        result.replayed
+          ? "طلب الاعادة محفوظ سابقا ولم يتكرر"
+          : autoApproved
+            ? "تم انشاء واعتماد اعادة السداد وصرفها فورا"
+            : "تم انشاء طلب اعادة السداد بانتظار اعتماد وصرف مستقل",
+      );
+      requestId.current = newClientRequestId(); onClose(); await onDone();
     },
     onError: (error) => notify.err(error),
   });
@@ -350,7 +367,7 @@ function RepaymentEvidenceDialog({
       {method === "CASH" && <p className={`rounded-md border p-2 text-xs ${shiftQ.data?.id ? "text-money-positive" : "text-destructive"}`}>{shiftQ.isLoading ? "جارٍ التحقق من الوردية…" : shiftQ.data?.id ? `سترتبط الحركة بدرج ورديتك المفتوحة #${shiftQ.data.id}. يجب أن تبقى مفتوحة حتى اعتماد الطلب.` : "لا توجد وردية مفتوحة متاحة؛ اختر وسيلة غير نقدية أو افتح وردية موثقة."}</p>}
       <div><Label htmlFor="advrep-date">تاريخ الحركة الفعلي</Label><Input id="advrep-date" type="date" value={transactionDate} max={baghdadTodayYmd()} onChange={(event) => setTransactionDate(event.target.value)} dir="ltr" /></div>
       <div><Label htmlFor="advrep-note">وصف دليل الحركة (10 أحرف على الأقل)</Label><Input id="advrep-note" value={evidenceNote} onChange={(event) => setEvidenceNote(event.target.value)} minLength={10} maxLength={500} placeholder="مثال: إشعار تحويل مصرفي مطابق ومراجع" /></div>
-      <p className="rounded-md border bg-muted/30 p-2 text-xs text-muted-foreground">الحفظ ينشئ طلباً صفري الأثر. عند اعتماد مالك مستقل فقط ينشأ الإيصال والقيد والتخصيص؛ وطلب الإعادة ينشئ سند صرف حقيقياً بعد تأكيد صريح.</p>
+      <p className="rounded-md border bg-muted/30 p-2 text-xs text-muted-foreground">{isOwner ? "بصفتك المالك النشط يعتمد الطلب تلقائيا فور الحفظ وينشأ الايصال والقيد وتحديث السلفة في خطوة واحدة." : "الحفظ ينشئ طلبا صفري الاثر. عند اعتماد مالك نشط ينشأ الايصال والقيد والتخصيص."}</p>
     </div>
     <DialogFooter><Button variant="outline" onClick={onClose}>إلغاء</Button><Button disabled={!can(returning ? "payroll.requestAdvanceRepaymentReturn" : "payroll.requestAdvanceRepayment") || !valid || busy} onClick={() => {
       if (!selected || !mode) return;

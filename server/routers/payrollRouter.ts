@@ -462,6 +462,8 @@ export const payrollRouter = router({
       reason: z.string().trim().min(5).max(255),
       returnedAt: ymd.nullish(),
       referenceNumber: z.string().trim().max(100).nullish(),
+      cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+      shiftId: z.number().int().positive().nullish(),
     }))
     .mutation(async ({ input, ctx }) => {
       const result = await svc.returnSalaryPayment(input, {

@@ -162,6 +162,7 @@ export async function approveMismatch(
     reportId: number;
     businessDate: string;
     sellPrice: string;
+    newSellPrice?: string | null;
     notes?: string | null;
     scopedBranchId?: number | null;
   },
@@ -245,7 +246,22 @@ export async function approveMismatch(
     });
   }
 
-  // دُفعة جديدة تحمل الأسعار النافذة كما هي، والبطاقة المُبلَّغ عنها بالحصة الجديدة.
+  const targetSellPrice =
+    input.newSellPrice != null && input.newSellPrice.trim() !== ""
+      ? input.newSellPrice.trim()
+      : priceState.sellPrice;
+  if (money(targetSellPrice).lt(money(report.reportedProviderShare))) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذر اعتماد بلاغ فرق السعر",
+        why: `سعر البيع المحدد (${targetSellPrice}) اقل من تكلفة المزود الجديدة (${report.reportedProviderShare})`,
+        doThis: "ادخل سعر بيع يساوي تكلفة المزود الجديدة او يفوقها لتحقيق الحد الادنى للهامش",
+      }),
+    });
+  }
+
+  // دفعة جديدة تحمل الاسعار النافذة كما هي، والبطاقة المبلغ عنها بالحصة وسعر البيع المعتمدين.
   const { batchId } = await copyPrevious(tx, scope, actor);
   await saveDraft(
     tx,
@@ -254,7 +270,7 @@ export async function approveMismatch(
       lines: [{
         offeringId: Number(report.offeringId),
         providerShare: report.reportedProviderShare,
-        sellPrice: priceState.sellPrice,
+        sellPrice: targetSellPrice,
       }],
     },
     actor,
@@ -265,7 +281,11 @@ export async function approveMismatch(
     .where(eq(digitalPriceVersions.batchId, batchId));
   await publish(
     tx,
-    { batchId, expectedOfferingIds: batchVersions.map((line) => Number(line.offeringId)) },
+    {
+      batchId,
+      expectedOfferingIds: batchVersions.map((line) => Number(line.offeringId)),
+      mismatchApprovedOfferingId: Number(report.offeringId),
+    },
     actor,
   );
 

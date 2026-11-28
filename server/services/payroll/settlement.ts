@@ -956,6 +956,8 @@ export async function returnSalaryPayment(
       .select({
         paymentMethod: receipts.paymentMethod,
         amount: receipts.amount,
+        cashBucket: receipts.cashBucket,
+        shiftId: receipts.shiftId,
         branchId: payrollObligations.branchIdSnapshot,
       })
       .from(payrollAccountingEvents)
@@ -967,16 +969,50 @@ export async function returnSalaryPayment(
       .where(eq(payrollAccountingEvents.id, input.accountingEventId))
       .limit(1);
     let prelockedCashBranchId: number | null = null;
+    let prelockedCashBucket: "TREASURY" | "DRAWER" | null = null;
+    let prelockedShiftId: number | null = null;
     if (
       !returnPreview &&
       cashPreview?.paymentMethod === "CASH" &&
       money(cashPreview.amount ?? 0).gt(0)
     ) {
       prelockedCashBranchId = Number(cashPreview.branchId);
+      const desiredBucket =
+        input.cashBucket ??
+        (cashPreview.cashBucket === "DRAWER" ? "DRAWER" : "TREASURY");
+      if (desiredBucket === "DRAWER") {
+        const candidateShiftId = input.shiftId ?? cashPreview.shiftId ?? null;
+        if (candidateShiftId == null) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "تعذر اعادة الراتب الى درج الوردية",
+              why: "معرف الوردية غير محدد لاستقبال النقد المرتجع في الدرج",
+              doThis: "اختر وردية مفتوحة للفرع او استلم النقد في الخزينة الرئيسية",
+            }),
+          });
+        }
+        const [shiftRow] = await tx
+          .select({ id: shifts.id, status: shifts.status, branchId: shifts.branchId })
+          .from(shifts)
+          .where(eq(shifts.id, Number(candidateShiftId)))
+          .limit(1);
+        if (input.cashBucket === "DRAWER" || shiftRow?.status === "OPEN") {
+          prelockedCashBucket = "DRAWER";
+          prelockedShiftId = Number(candidateShiftId);
+        } else {
+          // الوردية الاصلية اغلقت ورحل رصيدها، فيقبض المرتجع في الخزينة ما لم يحدد المستخدم وردية مفتوحة.
+          prelockedCashBucket = "TREASURY";
+          prelockedShiftId = null;
+        }
+      } else {
+        prelockedCashBucket = "TREASURY";
+        prelockedShiftId = null;
+      }
       await lockMaterializedCashReceiptSourceForWrite(tx, {
         branchId: prelockedCashBranchId,
-        shiftId: null,
-        cashBucket: "TREASURY",
+        shiftId: prelockedShiftId,
+        cashBucket: prelockedCashBucket,
         paymentMethod: "CASH",
         status: "COMPLETED",
         approvalStatus: "APPROVED",
@@ -1136,11 +1172,27 @@ export async function returnSalaryPayment(
       returnedYmd,
       reason,
     };
+    const resolvedOrigBucket =
+      savedEvidence?.cashBucket ??
+      (original.receipt?.cashBucket === "DRAWER" ? "DRAWER" : "TREASURY");
+    const resolvedOrigShiftId =
+      savedEvidence?.shiftId ??
+      (original.receipt?.shiftId != null ? Number(original.receipt.shiftId) : null);
+    const returnCashBucket: "TREASURY" | "DRAWER" | null =
+      method === "CASH"
+        ? (prelockedCashBucket ??
+            (input.cashBucket ?? resolvedOrigBucket))
+        : null;
+    const returnShiftId: number | null =
+      method === "CASH" && returnCashBucket === "DRAWER"
+        ? (prelockedShiftId ?? input.shiftId ?? resolvedOrigShiftId)
+        : null;
     const posting = payrollSettlementPosting({
       kind: "SALARY",
       direction: "IN",
       paymentMethod: method,
       amount: money(actualPayout),
+      cashBucket: returnCashBucket,
       entitlementAmount: savedEvidence
         ? money(savedEvidence.entitlementSettled)
         : undefined,
@@ -1153,8 +1205,8 @@ export async function returnSalaryPayment(
           sourceKey,
           reason,
           originalSourceHash: original.event.sourceHash,
-          cashBucket: method === "CASH" ? "TREASURY" : null,
-          shiftId: null,
+          cashBucket: returnCashBucket,
+          shiftId: returnShiftId,
           referenceNumber,
           paymentYmd: returnedYmd,
           postingProfile: "PAYMENT_IN_PAYROLL_NET_RETURN",
@@ -1270,8 +1322,8 @@ export async function returnSalaryPayment(
     const receiptResult = receiptAmount.gt(0)
       ? await tx.insert(receipts).values({
           branchId,
-          shiftId: null,
-          cashBucket: method === "CASH" ? "TREASURY" : null,
+          shiftId: returnShiftId,
+          cashBucket: returnCashBucket,
           direction: "IN",
           amount: toDbMoney(receiptAmount),
           paymentMethod: method,
