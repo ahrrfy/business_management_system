@@ -650,7 +650,8 @@ function MorningBrief({
   // promisedToday مجموعة جزئية من arRemindersDue؛ لا نعدّها مرّتين في إجمالي البنود.
   const total =
     (canViewReceivableBrief ? brief.arRemindersDue : 0) +
-    (canViewWorkOrders ? brief.overdueWorkOrders : 0);
+    (canViewWorkOrders ? brief.overdueWorkOrders : 0) +
+    (brief.myOpenTasks ?? 0);
   // كل الأصفار ⇒ لا حاجة لبانر «برنامج اليوم» — تنظيف بصريّ حين لا شيء يستحقّ الفعل.
   if (total === 0 && !remindersDegraded) return null;
 
@@ -723,6 +724,17 @@ function MorningBrief({
             accent="var(--sem-neg)"
             iconBg="var(--sem-neg-bg)"
             icon={<WOIco color="var(--sem-neg)" />}
+          />
+        )}
+        {(brief.myOpenTasks ?? 0) > 0 && (
+          <BriefCard
+            href="/my-work"
+            label="مهام وقرارات بانتظارك"
+            count={brief.myOpenTasks}
+            sub={brief.overdueTasks > 0 ? `منها ${fmtAr(brief.overdueTasks)} متاخرة عن السقف التشغيلي` : "افتح صندوق العمل لحسم القرارات المعلقة"}
+            accent="var(--sem-info)"
+            iconBg="var(--sem-info-bg)"
+            icon={<WOIco color="var(--sem-info)" />}
           />
         )}
       </div>

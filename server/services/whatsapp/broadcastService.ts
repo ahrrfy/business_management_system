@@ -12,6 +12,7 @@
  * Meta) أعلى من الحاجة لمرونة تصحيح إداري فردي.
  */
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
   waBroadcastRecipients,
@@ -121,8 +122,70 @@ export interface CreateBroadcastResult {
   costEstimate: string;
 }
 
+function resolveTemplateExpectedVarCount(template: {
+  variableCount?: number | null;
+  bodyText?: string | null;
+}): number {
+  let maxPlaceholder = 0;
+  const body = template.bodyText ?? "";
+  const regex = /\{\{\s*(\d+)\s*\}\}/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(body)) !== null) {
+    const idx = Number(match[1]);
+    if (Number.isInteger(idx) && idx > maxPlaceholder) maxPlaceholder = idx;
+  }
+  return Math.max(Number(template.variableCount ?? 0), maxPlaceholder);
+}
+
+function assertBroadcastVarsMapValid(
+  template: { variableCount?: number | null; bodyText?: string | null },
+  varsMapJson: Record<string, string> | null | undefined,
+): void {
+  if (varsMapJson == null) return;
+  const expectedCount = resolveTemplateExpectedVarCount(template);
+  const keys = Object.keys(varsMapJson);
+  if (expectedCount === 0 && keys.length > 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "متغيرات القالب غير متطابقة",
+        why: "القالب المختار لا يقبل اي متغيرات ديناميكية بينما ارسلت خريطة متغيرات",
+        doThis: "اختر قالبا متوافقا او امسح ربط المتغيرات ثم اعد الحفظ",
+      }),
+    });
+  }
+  for (let i = 1; i <= expectedCount; i++) {
+    const raw = varsMapJson[String(i)];
+    const invalidStatic = raw?.startsWith("static:") && raw.slice("static:".length).trim().length === 0;
+    if (!raw || raw.trim().length === 0 || invalidStatic) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "ربط متغيرات القالب غير مكتمل",
+          why: `المتغير رقم {{${i}}} في القالب بلا قيمة مربوطة او بقيمة ثابتة فارغة`,
+          doThis: "حدد حقل العميل او اكتب قيمة نصية ثابتة لكل متغير في القالب قبل المتابعة",
+        }),
+      });
+    }
+  }
+  for (const key of keys) {
+    const idx = Number(key);
+    if (!Number.isInteger(idx) || idx < 1 || idx > expectedCount) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "عدد متغيرات القالب غير مطابق",
+          why: `المفتاح {{${key}}} خارج نطاق متغيرات القالب المعتمد (1..${expectedCount})`,
+          doThis: "اعد اختيار القالب وضبط المتغيرات بالترتيب الصحيح ثم احفظ الحملة",
+        }),
+      });
+    }
+  }
+}
+
 export async function createBroadcast(input: CreateBroadcastInput, actor: Actor): Promise<CreateBroadcastResult> {
   const template = await assertMarketingTemplate(input.templateId, requireDb());
+  assertBroadcastVarsMapValid(template, input.varsMapJson);
   const { audienceCount, costEstimate } = await previewAudience(input.segment);
   const broadcastId = await withTx(async (tx) => {
     const res = await tx.insert(waBroadcasts).values({
@@ -169,7 +232,18 @@ export async function launchBroadcast(broadcastId: number, actor: Actor): Promis
     // يُصدَم بـFORBIDDEN لا برسالة BAD_REQUEST تسرّب أن البثّ موجود وبأيّ حالة.
     assertBroadcastBranchAccess(actor, row.branchId == null ? null : Number(row.branchId));
     if (row.broadcastStatus !== "DRAFT" && row.broadcastStatus !== "APPROVED") {
-      throw new TRPCError({ code: "BAD_REQUEST", message: `لا يمكن إطلاق بثّ بحالة ${row.broadcastStatus}` });
+      throw new TRPCError({ code: "BAD_REQUEST", message: `لا يمكن اطلاق بث بحالة ${row.broadcastStatus}` });
+    }
+
+    const tplRow = (
+      await tx
+        .select({ variableCount: waTemplates.variableCount, bodyText: waTemplates.bodyText })
+        .from(waTemplates)
+        .where(eq(waTemplates.id, row.templateId))
+        .limit(1)
+    )[0];
+    if (tplRow) {
+      assertBroadcastVarsMapValid(tplRow, row.varsMapJson as Record<string, string> | null);
     }
 
     const criteria = row.segmentJson as SegmentCriteria;
@@ -236,8 +310,17 @@ export async function approveBroadcast(broadcastId: number, actor: Actor): Promi
       });
     }
 
-    // إعادة فحص العدد حيّاً وقت الاعتماد (اللقطة عند PENDING_APPROVAL قد تكون قديمة) — نمط
-    // إعادة فحص سقف تسوية بضاعة الأمانة عند اعتماد السند (server/services/voucher/approval.ts).
+    const tplRowApprove = (
+      await tx
+        .select({ variableCount: waTemplates.variableCount, bodyText: waTemplates.bodyText })
+        .from(waTemplates)
+        .where(eq(waTemplates.id, row.templateId))
+        .limit(1)
+    )[0];
+    if (tplRowApprove) {
+      assertBroadcastVarsMapValid(tplRowApprove, row.varsMapJson as Record<string, string> | null);
+    }
+
     const criteria = row.segmentJson as SegmentCriteria;
     assertSegmentBranchMatchesActor(actor, criteria);
     const audienceCount = await resolveSegmentCount(criteria, tx);

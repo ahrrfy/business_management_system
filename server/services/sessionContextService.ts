@@ -35,10 +35,13 @@ import { asc } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import { INBOUND_ENABLED_PAYMENT_METHODS } from "@shared/inboundPaymentPolicy";
 import {
+  assertMatchesDerived,
   composeSessionContext,
+  SessionContextConflictError,
   type SessionActor,
   type SessionBranch,
   type SessionContext,
+  type SessionContextClaim,
   type SessionPriceTier,
 } from "@shared/sessionContext";
 import { branches } from "../../drizzle/schema";
@@ -58,6 +61,29 @@ export interface SessionContextRequest {
   scopedOwnerId: number | null;
   /** لحظةُ الاشتقاق — تُمرَّر صراحةً كي يُثبَت اليومُ التشغيليّ في الاختبار بلا ساعةٍ حيّة. */
   now: Date;
+  claim?: SessionContextClaim;
+}
+
+export function assertSessionClaimMatchesDerived(
+  claim: SessionContextClaim,
+  derived: SessionContext,
+): void {
+  try {
+    assertMatchesDerived(claim, derived);
+  } catch (err) {
+    if (err instanceof SessionContextConflictError) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعارض في سياق الجلسة المرسل من الشاشة",
+          why: err.message.replace(/[\u064B-\u065F\u0670]/g, ""),
+          doThis: "حدث الصفحة لاعتماد الفرع واليوم التشغيلي المشتقين من الخادم ثم اعد المحاولة",
+        }),
+        cause: err,
+      });
+    }
+    throw err;
+  }
 }
 
 /** ردُّ الخادم: السياقُ الموثَّق + قائمةُ الاختيار الخادميّة (للشاشة حين لا فرعَ نشط أو عند التجاوز). */
@@ -123,6 +149,9 @@ export async function deriveSessionContext(
     },
     request.now,
   );
+  if (request.claim) {
+    assertSessionClaimMatchesDerived(request.claim, context);
+  }
 
   const activeBranches: SessionBranch[] = rows
     .filter((r) => r.isActive !== false)

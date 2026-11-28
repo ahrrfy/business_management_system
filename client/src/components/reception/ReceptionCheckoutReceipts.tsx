@@ -14,6 +14,7 @@ import { D, fmt, round2 } from "@/lib/money";
 import { fmtDate, fmtTime } from "@/lib/date";
 import { receptionCheckoutReceiptMeta } from "@/lib/printing/receptionReceiptMeta";
 import {
+  allocateProportionalDiscount,
   effectivePrice,
   lineTotal,
   PAY_METHOD_LABEL,
@@ -48,6 +49,8 @@ export interface ReceptionCheckoutReceiptsInput {
   me: { data: RouterOutputs["auth"]["me"] | undefined };
   hasCarrierInvoice: boolean;
   invoiceDiscountAmountD: import("decimal.js").Decimal;
+  saleInvoiceDiscountD?: import("decimal.js").Decimal;
+  printInvoiceDiscountD?: import("decimal.js").Decimal;
   customWithDeposits: {
     c: import("@/components/reception/cartMath").CartLine;
     depositStr: string;
@@ -84,9 +87,25 @@ export function buildReceptionCheckoutReceipts({
   me,
   hasCarrierInvoice,
   invoiceDiscountAmountD,
+  saleInvoiceDiscountD,
+  printInvoiceDiscountD,
   customWithDeposits,
   effectiveWoDelivery,
 }: ReceptionCheckoutReceiptsInput) {
+  const regularGrossD = regularLines.reduce(
+    (s, c) => s.plus(D(lineTotal(c))),
+    D(0),
+  );
+  const printGrossD = printLines.reduce(
+    (s, c) => s.plus(D(lineTotal(c))),
+    D(0),
+  );
+  const [fallbackSaleDiscD, fallbackPrintDiscD] = allocateProportionalDiscount(
+    invoiceDiscountAmountD,
+    [regularGrossD, printGrossD],
+  );
+  const effectiveSaleDiscD = saleInvoiceDiscountD ?? fallbackSaleDiscD;
+  const effectivePrintDiscD = printInvoiceDiscountD ?? fallbackPrintDiscD;
   const receiptsToPrint: ReceiptBrowserData[] = [];
   const workOrdersToPrint: WorkOrderReceiptData[] = [];
   const receiptCustomerName =
@@ -153,13 +172,6 @@ export function buildReceptionCheckoutReceipts({
         }
       : null;
   if (result.regularSale) {
-    // ٢٣/٨ — Codex P1: خصمُ رأس الفاتورة يُطبع صراحةً على الإيصال. لولا هذا يظهر subtotal
-    // = total (الصافي) بينما الأسطر تُظهر أسعارها الخام ⇒ الإيصال لا يُطابق حسابياً والزبون يسأل
-    // عن الفارق. `subtotal` صار الخام (`regularSumRawD`)، `discount` يعلن الخصم، والصافي `total`.
-    const regularGrossD = regularLines.reduce(
-      (s, c) => s.plus(D(lineTotal(c))),
-      D(0),
-    );
     const serverPromo = (
       result.regularSale as {
         promotionSummary?: {
@@ -194,7 +206,7 @@ export function buildReceptionCheckoutReceipts({
     const hasReceptionPromo =
       merchSavingsD.gt(0) || isFreeShipPromo || localOfferNames.size > 0;
     const totalReceptionSavingsD = round2(
-      merchSavingsD.plus(invoiceDiscountAmountD).plus(waivedShipD),
+      merchSavingsD.plus(effectiveSaleDiscD).plus(waivedShipD),
     );
     const effectiveReceiptDelivery =
       receiptDelivery && isFreeShipPromo
@@ -206,8 +218,8 @@ export function buildReceptionCheckoutReceipts({
       invoiceId: result.regularSale.invoiceId,
       items: regularLines.map(receiptLine),
       subtotal: round2(regularGrossD).toFixed(2),
-      discount: invoiceDiscountAmountD.gt(0)
-        ? invoiceDiscountAmountD.toFixed(2)
+      discount: effectiveSaleDiscD.gt(0)
+        ? round2(effectiveSaleDiscD).toFixed(2)
         : null,
       total: saleAmount,
       paid: regularSettlement!.paid,
@@ -225,7 +237,7 @@ export function buildReceptionCheckoutReceipts({
         ? {
             offerNames: Array.from(localOfferNames),
             merchandiseSavings: merchSavingsD.gt(0) ? round2(merchSavingsD).toFixed(2) : null,
-            invoiceDiscount: invoiceDiscountAmountD.gt(0) ? invoiceDiscountAmountD.toFixed(2) : null,
+            invoiceDiscount: effectiveSaleDiscD.gt(0) ? round2(effectiveSaleDiscD).toFixed(2) : null,
             freeShipping: isFreeShipPromo,
             waivedDeliveryAmount: waivedShipD.gt(0) ? round2(waivedShipD).toFixed(2) : null,
             totalSavings: totalReceptionSavingsD.gt(0) ? totalReceptionSavingsD.toFixed(2) : null,
@@ -239,7 +251,10 @@ export function buildReceptionCheckoutReceipts({
       receiptNumber: result.printSale.invoiceNumber,
       invoiceId: result.printSale.invoiceId,
       items: printLines.map(receiptLine),
-      subtotal: printAmount,
+      subtotal: round2(printGrossD).toFixed(2),
+      discount: effectivePrintDiscD.gt(0)
+        ? round2(effectivePrintDiscD).toFixed(2)
+        : null,
       total: printAmount,
       paid: printSettlement!.paid,
       change: result.regularSale ? null : printedChange,

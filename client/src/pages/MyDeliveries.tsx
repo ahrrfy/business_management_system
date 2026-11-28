@@ -342,6 +342,7 @@ export default function MyDeliveries() {
                   onAcknowledge={() => acknowledgeClaim(row)}
                   onPartial={() => setPartialTarget(row)}
                   onFail={() => setFailTarget(row)}
+                  onTransition={(toStatus) => transitionParcel(row, toStatus)}
                   readOnly={readOnly}
                 />
               ))
@@ -498,7 +499,7 @@ function courierParcelBadge(parcelStatus: string | null | undefined) {
   return { label: CONSIGNMENT_VIEW_AR[key], cls: CONSIGNMENT_VIEW_CLS[key] };
 }
 
-function DeliveryCard({ row, busy, onConfirm, onPartial, onFail, onAcknowledge, readOnly }: { row: DeliveryRow; busy: boolean; onConfirm: () => void; onPartial: () => void; onFail: () => void; onAcknowledge: () => void; readOnly: boolean }) {
+function DeliveryCard({ row, busy, onConfirm, onPartial, onFail, onAcknowledge, onTransition, readOnly }: { row: DeliveryRow; busy: boolean; onConfirm: () => void; onPartial: () => void; onFail: () => void; onAcknowledge: () => void; onTransition: (toStatus: "ACCEPTED" | "PICKED_UP" | "OUT_FOR_DELIVERY") => void; readOnly: boolean }) {
   const needsClaimAck = row.kind === "consignment" && row.codClaimVersion != null && row.codClaimVersion > 1 && row.codClaimVersion > (row.courierAckClaimVersion ?? 0) && Number(row.codDue) > 0;
   const phone = row.customerPhone;
   const waMsg = `مرحباً${row.customerName ? " " + row.customerName : ""}، أنا مندوب توصيل الرؤية العربية بخصوص طلبك ${row.orderNumber}. أنا في الطريق إليك.`;
@@ -611,6 +612,37 @@ function DeliveryCard({ row, busy, onConfirm, onPartial, onFail, onAcknowledge, 
         {/* أزرار الإجراء المباشرة الصريحة */}
         {!readOnly && (
           <div className="ms-auto flex flex-wrap items-center gap-1.5">
+            {row.kind === "consignment" && row.status === "ASSIGNED" && (
+              <button
+                type="button"
+                onClick={() => onTransition("ACCEPTED")}
+                disabled={busy}
+                className="flex items-center gap-1 rounded-lg border border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] px-2.5 py-1.5 text-xs font-bold text-[var(--sem-info)] transition hover:opacity-90 disabled:opacity-50"
+              >
+                <Truck aria-hidden className="size-3.5" /> قبول المهمة
+              </button>
+            )}
+            {row.kind === "consignment" && (row.status === "ASSIGNED" || row.status === "ACCEPTED") && (
+              <button
+                type="button"
+                onClick={() => onTransition("PICKED_UP")}
+                disabled={busy}
+                className="flex items-center gap-1 rounded-lg border border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] px-2.5 py-1.5 text-xs font-bold text-[var(--sem-info)] transition hover:opacity-90 disabled:opacity-50"
+              >
+                <PackageCheck aria-hidden className="size-3.5" /> استلمت الطرد
+              </button>
+            )}
+            {row.kind === "consignment" && row.status === "PICKED_UP" && (
+              <button
+                type="button"
+                onClick={() => onTransition("OUT_FOR_DELIVERY")}
+                disabled={busy}
+                className="flex items-center gap-1 rounded-lg border border-[var(--sem-pos)]/40 bg-[var(--sem-pos-bg)] px-2.5 py-1.5 text-xs font-bold text-[var(--sem-pos)] transition hover:opacity-90 disabled:opacity-50"
+              >
+                <Truck aria-hidden className="size-3.5" /> خرجت للتوصيل
+              </button>
+            )}
+
             {/* تعذّر التسليم */}
             {(row.kind === "online" || (row.kind === "consignment" && row.status !== "FAILED")) && (
               <button

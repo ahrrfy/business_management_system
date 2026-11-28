@@ -106,7 +106,7 @@ export async function listStocktakeSessions(opts: ListStocktakesOpts = {}) {
 }
 
 /** نشاط كل عدّاد داخل قائمة الجرد المشتركة؛ counted هو ما أدخله فعلياً ولا توجد حصة ملكية. */
-async function loadAssignmentProgress(db: DbLike, sessionId: number) {
+async function loadAssignmentProgress(db: DbLike, sessionId: number, sessionTotal = 0) {
   const asg = await db
     .select({
       id: stocktakeAssignments.id,
@@ -149,8 +149,7 @@ async function loadAssignmentProgress(db: DbLike, sessionId: number) {
     userId: a.userId == null ? null : Number(a.userId),
     zone: a.zone,
     status: a.status,
-    // A worker has no product quota in the open shared count.
-    total: 0,
+    total: sessionTotal,
     counted: countedByAsg.get(Number(a.id)) ?? 0,
     lastActivityAt: a.lastActivityAt,
     submittedAt: a.submittedAt,
@@ -163,8 +162,8 @@ export async function getStocktakeSession(sessionId: number, opts: { restrictBra
   const db = requireDb();
   const s = await loadSessionHeader(db, sessionId);
   assertBranchAccess(Number(s.branchId), opts.restrictBranchId);
-  const assignments = await loadAssignmentProgress(db, sessionId);
   const { total, counted } = await loadStocktakeProgress(db, sessionId);
+  const assignments = await loadAssignmentProgress(db, sessionId, total);
   return {
     session: {
       id: Number(s.id),
@@ -208,8 +207,8 @@ export async function monitorStocktakeSession(
   const db = requireDb();
   const s = await loadSessionHeader(db, sessionId);
   assertBranchAccess(Number(s.branchId), opts.restrictBranchId);
-  const assignments = await loadAssignmentProgress(db, sessionId);
   const progress = await loadStocktakeProgress(db, sessionId);
+  const assignments = await loadAssignmentProgress(db, sessionId, progress.total);
 
   const q = opts.q?.trim() ?? "";
   // تهريب محارف LIKE من مدخل المستخدم — «%» المُدخلة تطابق نصاً لا كل شيء.

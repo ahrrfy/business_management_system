@@ -1343,10 +1343,14 @@ export async function updateOnlineOrder(
             .limit(1)
         )[0];
 
-        if (promo?.freeShipping || promo?.type === "FREE_SHIPPING") {
+        if (
+          promo?.freeShipping ||
+          promo?.type === "FREE_SHIPPING" ||
+          money(promo?.shippingDiscountAmount ?? 0).gt(0)
+        ) {
           couponShippingPromotionId = Number(promo.id);
           couponShipping = {
-            freeShipping: true,
+            freeShipping: Boolean(promo.freeShipping) || promo.type === "FREE_SHIPPING",
             shippingDiscountAmount: promo.shippingDiscountAmount ? String(promo.shippingDiscountAmount) : "0.00",
           };
         }

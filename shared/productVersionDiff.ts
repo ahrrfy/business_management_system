@@ -177,6 +177,33 @@ export function diffProductSnapshots(
     const unitNames = Array.from(new Set([...Object.keys(a.unitBarcodes), ...Object.keys(b.unitBarcodes)]));
     for (const name of unitNames)
       push(rows, `variant:${id}.barcode:${name}`, `${prefix} — باركود «${name}»`, "text", a.unitBarcodes[name], b.unitBarcodes[name]);
+    if (Array.isArray(a.units) || Array.isArray(b.units)) {
+      const ownA = new Map((a.units ?? []).map((u) => [u.unitName, u]));
+      const ownB = new Map((b.units ?? []).map((u) => [u.unitName, u]));
+      const allOwnNames = Array.from(new Set([...Array.from(ownA.keys()), ...Array.from(ownB.keys())]));
+      for (const name of allOwnNames) {
+        const ua = ownA.get(name);
+        const ub = ownB.get(name);
+        const tplA = unitsA.get(name);
+        const tplB = unitsB.get(name);
+        if (!ua && ub && !tplB) {
+          rows.push({ path: `variant:${id}.unit:${name}`, label: `${prefix} — الوحدة «${name}»`, before: null, after: "مضافة" });
+          continue;
+        }
+        if (ua && !ub && !tplA) {
+          rows.push({ path: `variant:${id}.unit:${name}`, label: `${prefix} — الوحدة «${name}»`, before: "موجودة", after: "محذوفة" });
+          continue;
+        }
+        if (ua && ub) {
+          for (const [uKey, uLabel, uKind] of UNIT_FIELDS) {
+            if (uKey === "retail" && ua.isBaseUnit && ub.isBaseUnit) continue;
+            const sameAsTemplate = tplA && tplB && ua[uKey] === tplA[uKey] && ub[uKey] === tplB[uKey];
+            if (sameAsTemplate) continue;
+            push(rows, `variant:${id}.unit:${name}.${uKey}`, `${prefix} — الوحدة «${name}» — ${uLabel}`, uKind, ua[uKey], ub[uKey]);
+          }
+        }
+      }
+    }
   });
   varsB.forEach((b, id) => {
     if (!varsA.has(id)) rows.push({ path: `variant:${id}`, label: variantLabel(b), before: null, after: "مضاف" });

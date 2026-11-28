@@ -33,6 +33,7 @@ import {
   updateProductWithVariants,
 } from "../services/productEditService";
 // م٦ (D5): حارسا حدّ العقد صارا مشتركَين في الخدمة كي يمرّ بهما مسارُ الاستعادة أيضاً.
+import { verifyManagerApproval } from "./saleRouter";
 import {
   assertCostChangeReasonOrThrow,
   assertVariantSanityOrThrow,
@@ -634,6 +635,8 @@ export const catalogRouter = router({
         brand: z.string().optional().nullable(),
         modelName: z.string().optional().nullable(),
         sku: z.string().optional().nullable(),
+        showName: z.boolean().optional(),
+        showPrice: z.boolean().optional(),
         preset: z.enum(["50x30", "50x25", "60x40", "artwork", "a4"]).optional(),
         widthMm: z.number().min(10).max(300).optional(),
         heightMm: z.number().min(10).max(300).optional(),
@@ -661,6 +664,8 @@ export const catalogRouter = router({
               brand: z.string().optional().nullable(),
               modelName: z.string().optional().nullable(),
               sku: z.string().optional().nullable(),
+              showName: z.boolean().optional(),
+              showPrice: z.boolean().optional(),
               count: z.number().int().min(1).max(500),
             }),
           )
@@ -669,6 +674,8 @@ export const catalogRouter = router({
         layout: z.enum(["individual_pages", "a4_grid"]).optional(),
         widthMm: z.number().min(10).max(300).optional(),
         heightMm: z.number().min(10).max(300).optional(),
+        showName: z.boolean().optional(),
+        showPrice: z.boolean().optional(),
       }),
     )
     .mutation(async ({ input }) => {
@@ -1093,9 +1100,15 @@ export const catalogRouter = router({
         unitTemplate: z.array(updateUnitTemplateSchema).min(1),
         variants: z.array(editVariantSchema).min(1),
         // product-image-edit: صور المنتج العامّة (variantId=NULL). غياب الحقل ⇒ لا تُمَسّ؛ مصفوفة ⇒ توفيق.
-        images: z.array(editImageSchema).max(10).optional(),
+        images: z.array(editImageSchema).max(200).optional(),
         // م٦ ق٨: سببُ التعديل — يُلحق بلقطة `recordVersions` ويظهر في سجلّ النسخ. اختياريّ.
         updateReason: z.string().max(500).nullish(),
+        managerApproval: z
+          .object({
+            email: z.string().trim().min(1),
+            password: z.string().min(1),
+          })
+          .optional(),
         recipeChange: productRecipeChangeSchema.optional(),
       }),
     )
@@ -1128,7 +1141,15 @@ export const catalogRouter = router({
         assertVariantSanityOrThrow(v.color || v.sku, v.costPrice, pricings);
       }
       const before = await getProductForVariantEdit(input.productId);
-      // priceSanity L1.7: حارس السبب — إن تغيّرت التكلفة بنسبة ≥ ٥×، السبب المكتوب إلزاميّ.
+      let approvedByManagerId: number | null = null;
+      if (input.managerApproval) {
+        approvedByManagerId = await verifyManagerApproval(
+          input.managerApproval,
+          ctx,
+          ctx.user.branchId ?? undefined,
+        );
+      }
+      // priceSanity L1.7: حارس السبب + اعتماد المدير المستقل للتغيير الكارثي.
       for (const v of input.variants) {
         const oldVariant = before?.variants.find((ov) => ov.id === v.id);
         if (oldVariant) {
@@ -1137,6 +1158,7 @@ export const catalogRouter = router({
             oldVariant.costPrice,
             v.costPrice,
             v.costChangeReason,
+            { actorUserId: ctx.user.id, approvedByManagerId },
           );
         }
       }

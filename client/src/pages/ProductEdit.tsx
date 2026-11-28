@@ -17,6 +17,7 @@ import {
 } from "@/components/form/product/productFormModel";
 import { hydrateProductImages } from "@/lib/productImages";
 import SimpleProductEditForm from "@/components/product/SimpleProductEditForm";
+import { ProductVersionHistory } from "@/components/product/ProductVersionHistory";
 import { BarcodeAliasDialog } from "@/components/product/BarcodeAliasDialog";
 import { ProductRecipeSaveContext, useProductRecipeFormSave } from "@/components/product/productRecipeDraft";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -306,6 +307,13 @@ export default function ProductEdit() {
           categories={categoriesQ.data ?? []}
           takenInDb={takenInDb}
           onOpenAliasDialog={setAliasDialog}
+        />
+        <ProductVersionHistory
+          productId={productId}
+          onRestored={() => {
+            setHydrated(false);
+            void product.refetch();
+          }}
         />
         </fieldset>
       </RecordForm>

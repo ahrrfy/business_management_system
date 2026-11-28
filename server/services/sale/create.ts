@@ -2012,13 +2012,37 @@ async function createSaleInTxInner(
     money(0),
   );
 
+  let couponPartialShippingSavedD = money(0);
+  if (
+    lockedCoupon &&
+    !authoritativeFreeShippingPromo &&
+    money(lockedCoupon.shippingDiscountAmount ?? 0).gt(0)
+  ) {
+    const requestedShipDisc = round2(Decimal.max(0, money(lockedCoupon.shippingDiscountAmount ?? 0)));
+    if (!shippingRef && !effectiveDeliveryFreeInput && rawInputDeliveryFeeD.gt(0)) {
+      couponPartialShippingSavedD = round2(Decimal.min(rawInputDeliveryFeeD, requestedShipDisc));
+      const reducedFee = round2(Decimal.max(0, rawInputDeliveryFeeD.minus(couponPartialShippingSavedD)));
+      effectiveDeliveryFeeStr = reducedFee.toFixed(2);
+      if (reducedFee.lte(0)) {
+        effectiveDeliveryFreeInput = true;
+        effectiveDeliveryWaivedStr = rawInputDeliveryFeeD.toFixed(2);
+      }
+    } else if (shippingRef && resolvedCourierFeeD.gt(0)) {
+      couponPartialShippingSavedD = round2(Decimal.min(resolvedCourierFeeD, requestedShipDisc));
+    }
+  }
+
+  const finalDeliveryFeeCheckD = round2(money(effectiveDeliveryFeeStr ?? "0"));
   const couponAppliedFreeShipping =
-    authoritativeFreeShippingPromo?.source === "COUPON" &&
-    (couponShippingWaivedD.gt(0) ||
-      (shippingRef != null && effectiveCourierFeeCollection === "SHOP"));
+    (authoritativeFreeShippingPromo?.source === "COUPON" &&
+      (couponShippingWaivedD.gt(0) ||
+        (shippingRef != null && effectiveCourierFeeCollection === "SHOP"))) ||
+    couponPartialShippingSavedD.gt(0) ||
+    (Boolean(lockedCoupon && money(lockedCoupon.shippingDiscountAmount ?? 0).gt(0)) &&
+      finalDeliveryFeeCheckD.lt(rawInputDeliveryFeeD));
 
   if (lockedCoupon && totalCouponDiscount.lte(0) && !couponAppliedFreeShipping) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "الكوبون صالح لكنه لا ينطبق على أصناف الفاتورة" });
+    throw new TRPCError({ code: "BAD_REQUEST", message: "الكوبون صالح لكنه لا ينطبق على اصناف الفاتورة" });
   }
 
   let couponDiscount = totalCouponDiscount;

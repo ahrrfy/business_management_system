@@ -444,6 +444,7 @@ export function assertCostChangeReasonOrThrow(
   oldCost: string | number | null | undefined,
   newCost: string | number,
   reason: string | null | undefined,
+  approval?: { actorUserId: number; approvedByManagerId?: number | null },
 ): void {
   const sev = classifySeverity(newCost, { oldCost: oldCost ?? null });
   if (sev === "blocker" || sev === "catastrophic") {
@@ -452,9 +453,24 @@ export function assertCostChangeReasonOrThrow(
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
-          what: `[${variantLabel}] تغيير التكلفة كبير جداً (من ${oldCost ?? "؟"} إلى ${newCost})`,
-          why: "التغيّر يبلغ خمسة أضعاف القيمة السابقة أو أكثر (priceSanity L1.7) فلا يمرّ بلا سببٍ مكتوب — حالة SINARLINE",
-          doThis: "اكتب سبباً من 10 محارف فأكثر في حقل «سبب تغيير التكلفة» ثم احفظ",
+          what: `[${variantLabel}] تغيير التكلفة كبير جدا (من ${oldCost ?? "؟"} الى ${newCost})`,
+          why: "التغير يبلغ خمسة اضعاف القيمة السابقة صعودا او هبوطا فلا يمر بلا سبب رقابي مكتوب",
+          doThis: "اكتب سببا من 10 محارف فاكثر في حقل سبب تغيير التكلفة ثم احفظ",
+        }),
+      });
+    }
+  }
+  if (sev === "catastrophic" && approval) {
+    if (
+      approval.approvedByManagerId == null ||
+      approval.approvedByManagerId === approval.actorUserId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: `[${variantLabel}] تغيير التكلفة الكارثي (من ${oldCost ?? "؟"} الى ${newCost}) يحتاج اعتماد مدير ثان مستقل`,
+          why: "القفزة او الانهيار يتجاوز عشرة اضعاف التكلفة السابقة ولا يقبل باعتماد منفذ التعديل وحده",
+          doThis: "ادخل بيانات اعتماد مدير مستقل مختلف عن حسابك الحالي ثم اعد الحفظ",
         }),
       });
     }

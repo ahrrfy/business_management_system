@@ -1,16 +1,19 @@
 import { money } from "@/components/storefront/storefrontCartMath";
 import { type Panel } from "@/components/storefront/storefrontCatalogModel";
 import { StorefrontPanelShell } from "@/components/storefront/StorefrontPanelShell";
+import { StorefrontQuoteTrackingSection } from "@/components/storefront/StorefrontQuoteTrackingSection";
 import { formatQuantity } from "@/lib/money";
 import { type GuestTrackingOrder } from "@/lib/storefrontGuestTracking";
-import { type RouterOutputs } from "@/lib/trpc";
+import { trpc, type RouterOutputs } from "@/lib/trpc";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import {
   orderStatusChipClass,
   orderStatusLabelForCustomer,
 } from "@shared/onlineOrderStatus";
-import { Loader2, MessageCircle, Search, Star } from "lucide-react";
-import React from "react";
+import { Loader2, MessageCircle, Search, Star, XCircle } from "lucide-react";
+import React, { useEffect, useState } from "react";
 import { formatStorefrontReservationDeadline } from "./storefrontCatalogModel";
+
 export interface StorefrontTrackingPanelProps {
   setPanel: React.Dispatch<React.SetStateAction<Panel>>;
   trustedTrackingOrders: GuestTrackingOrder[];
@@ -30,6 +33,7 @@ export interface StorefrontTrackingPanelProps {
     options?: { openReview?: boolean; orderNumber?: string | null },
   ) => void;
 }
+
 export function StorefrontTrackingPanel({
   setPanel,
   trustedTrackingOrders,
@@ -44,12 +48,36 @@ export function StorefrontTrackingPanel({
   trackResult,
   openProduct,
 }: StorefrontTrackingPanelProps) {
+  const [confirmCancelOrder, setConfirmCancelOrder] = useState(false);
+  const [cancelOrderError, setCancelOrderError] = useState<string | null>(null);
+  const [cancelOrderSuccess, setCancelOrderSuccess] = useState<string | null>(null);
+  const cancelOrderM = trpc.storefront.cancelOrderByToken.useMutation();
+
+  useEffect(() => {
+    setConfirmCancelOrder(false);
+    setCancelOrderError(null);
+  }, [trackResult?.orderNumber, trackResult?.status]);
+
+  async function handleCancelPendingOrder() {
+    const clean = trackToken.trim();
+    if (clean.length < 60 || clean.length > 160) return;
+    setCancelOrderError(null);
+    setCancelOrderSuccess(null);
+    try {
+      await cancelOrderM.mutateAsync({ trackingToken: clean });
+      setConfirmCancelOrder(false);
+      setCancelOrderSuccess("تم الغاء الطلب بنجاح وتحرير الحجز.");
+      await doTrack(clean);
+    } catch (err) {
+      setCancelOrderError(err instanceof Error ? err.message : "تعذر الغاء الطلب حاليا.");
+    }
+  }
+
   return (
-    <StorefrontPanelShell title="تتبّع طلبك" onClose={() => setPanel(null)}>
+    <StorefrontPanelShell title="تتبع طلبك" onClose={() => setPanel(null)}>
       <div className="space-y-4">
         <p className="text-sm text-slate-600 dark:text-slate-300">
-          استخدم طلباً محفوظاً بأمان على هذا الجهاز، أو ألصق رمز التتبّع من
-          تأكيد الطلب.
+          استخدم طلبا محفوظا بامان على هذا الجهاز، او الصق رمز التتبع من تأكيد الطلب او عرض السعر.
         </p>
         {trustedTrackingOrders.length > 0 && (
           <section
@@ -80,8 +108,7 @@ export function StorefrontTrackingPanel({
                     {order.orderNumber}
                   </span>
                   <span className="text-xs text-slate-600 dark:text-slate-300">
-                    صالح حتى{" "}
-                    {formatStorefrontReservationDeadline(order.expiresAt)}
+                    صالح حتى {formatStorefrontReservationDeadline(order.expiresAt)}
                   </span>
                 </button>
               ))}
@@ -101,7 +128,7 @@ export function StorefrontTrackingPanel({
               htmlFor="storefront-track-token"
               className="text-xs font-bold text-slate-600 dark:text-slate-300"
             >
-              رمز التتبّع{" "}
+              رمز التتبع{" "}
               <span aria-hidden="true" className="text-rose-700">
                 *
               </span>
@@ -125,7 +152,7 @@ export function StorefrontTrackingPanel({
                   ? "storefront-track-token-error"
                   : "storefront-track-token-help"
               }
-              placeholder="ألصق الرمز الكامل هنا"
+              placeholder="الصق الرمز الكامل هنا"
               className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-[var(--store-brand)] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             />
             {trackError ? (
@@ -141,7 +168,7 @@ export function StorefrontTrackingPanel({
                 id="storefront-track-token-help"
                 className="text-xs text-slate-600 dark:text-slate-300"
               >
-                لا نطلب رقم الهاتف ولا نخزّن بياناتك الشخصية للتتبّع.
+                لا نطلب رقم الهاتف ولا نخزن بياناتك الشخصية للتتبع.
               </p>
             )}
           </div>
@@ -155,7 +182,7 @@ export function StorefrontTrackingPanel({
             ) : (
               <Search aria-hidden className="size-4" />
             )}
-            تتبّع الطلب
+            تتبع الطلب
           </button>
           {settings?.whatsappNumber && (
             <a
@@ -164,27 +191,24 @@ export function StorefrontTrackingPanel({
               rel="noreferrer"
               className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold text-slate-700 hover:border-[var(--store-brand)] hover:text-[var(--store-brand)] dark:border-slate-700 dark:text-slate-200"
             >
-              <MessageCircle aria-hidden className="size-4" /> تواصل مع الدعم
-              إذا فقدت الرمز
+              <MessageCircle aria-hidden className="size-4" /> تواصل مع الدعم اذا فقدت الرمز
             </a>
           )}
         </form>
 
-        {trackState === "notfound" && (
-          <div
-            role="alert"
-            className="rounded-xl bg-[var(--sem-warn-bg)] p-4 text-center text-sm font-bold text-[var(--sem-warn)] ring-1 ring-[var(--sem-warn)]/40"
-          >
-            رمز التتبّع غير صالح أو انتهت صلاحيته. استخدم الرمز من تأكيد الطلب
-            أو تواصل مع الدعم.
-          </div>
-        )}
+        <StorefrontQuoteTrackingSection
+          trackToken={trackToken}
+          trackState={trackState}
+          hasOrderResult={Boolean(trackResult)}
+          setTrackState={setTrackState}
+        />
+
         {trackState === "error" && (
           <div
             role="alert"
             className="rounded-xl bg-[var(--sem-neg-bg)] p-4 text-center text-sm font-bold text-[var(--sem-neg)] ring-1 ring-[var(--sem-neg)]/40"
           >
-            تعذّر جلب الحالة الآن — حاول مرّةً أخرى.
+            تعذر جلب الحالة الان — حاول مرة اخرى.
           </div>
         )}
 
@@ -216,7 +240,7 @@ export function StorefrontTrackingPanel({
                     رمز تسليم الشحنة للمندوب (Handshake PIN)
                   </p>
                   <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
-                    سلّم هذا الرمز للمندوب يداً بيد عند استلام شحنتك
+                    سلم هذا الرمز للمندوب يدا بيد عند استلام شحنتك
                   </p>
                 </div>
                 <span
@@ -249,10 +273,10 @@ export function StorefrontTrackingPanel({
                             orderNumber: trackResult.orderNumber,
                           });
                         }}
-                        className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-amber-600 hover:text-amber-700 dark:text-amber-400 hover:underline"
+                        className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-[var(--sem-warn)] hover:underline"
                       >
                         <Star aria-hidden className="size-3 fill-current" />
-                        <span>أضف تقييمك وتجربتك لهذا المنتج</span>
+                        <span>اضف تقييمك وتجربتك لهذا المنتج</span>
                       </button>
                     )}
                   </div>
@@ -266,7 +290,7 @@ export function StorefrontTrackingPanel({
               ))}
             </div>
             <div className="flex justify-between border-t border-slate-100 pt-2 text-sm dark:border-slate-800">
-              <span className="text-slate-500">أجرة التوصيل</span>
+              <span className="text-slate-500">اجرة التوصيل</span>
               <span
                 className={
                   trackResult.deliveryFree
@@ -281,7 +305,7 @@ export function StorefrontTrackingPanel({
               </span>
             </div>
             <div className="flex justify-between text-base font-extrabold">
-              <span className="text-slate-900 dark:text-white">الإجمالي</span>
+              <span className="text-slate-900 dark:text-white">الاجمالي</span>
               <span
                 className="tabular-nums text-[var(--store-brand)]"
                 dir="ltr"
@@ -289,6 +313,54 @@ export function StorefrontTrackingPanel({
                 {money(trackResult.total)} د.ع
               </span>
             </div>
+            {cancelOrderSuccess && (
+              <div className="rounded-xl bg-[var(--sem-pos-bg)] p-3 text-xs font-bold text-[var(--sem-pos)]">
+                {cancelOrderSuccess}
+              </div>
+            )}
+            {cancelOrderError && (
+              <div role="alert" className="rounded-xl bg-[var(--sem-neg-bg)] p-3 text-xs font-bold text-[var(--sem-neg)]">
+                {cancelOrderError}
+              </div>
+            )}
+            {trackResult.status === "PENDING" && trackToken.trim().length >= 60 && (
+              <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
+                {!confirmCancelOrder ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCancelOrder(true)}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--sem-neg)]/40 bg-[var(--sem-neg-bg)] px-3 py-2 text-xs font-extrabold text-[var(--sem-neg)] transition hover:opacity-90"
+                  >
+                    <XCircle aria-hidden className="size-4" />
+                    الغاء الطلب قبل بدء التجهيز
+                  </button>
+                ) : (
+                  <div className="space-y-2 rounded-xl border border-[var(--sem-neg)]/40 bg-[var(--sem-neg-bg)] p-3">
+                    <p className="text-xs font-bold text-[var(--sem-neg)]">
+                      هل تؤكد الغاء الطلب رقم {trackResult.orderNumber}؟ لا يمكن التراجع بعد الالغاء.
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={cancelOrderM.isPending}
+                        onClick={() => void handleCancelPendingOrder()}
+                        className="flex-1 rounded-lg bg-[var(--sem-neg)] px-3 py-1.5 text-xs font-extrabold text-background disabled:opacity-50"
+                      >
+                        {cancelOrderM.isPending ? ACTION_LABELS.cancelling : "تأكيد الغاء الطلب"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={cancelOrderM.isPending}
+                        onClick={() => setConfirmCancelOrder(false)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        تراجع
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -83,6 +83,7 @@ import {
 import { evaluateManagerApprovalAuthority } from "../services/userService";
 import { logAudit, logAuditTx } from "../services/auditService";
 import { processPayment } from "../services/saleService";
+import { loadInvoiceExchangeAudit } from "../services/sale/controlRequests";
 import { applyCustomerHistoricalCreditTx, applyCustomerReceiptCreditTx,
   computeCustomerBranchScopeTx, findCustomerCreditAuditByRequestIdTx } from "../services/customerReceiptSettlement";
 import { activeDeliveryInvoiceIdsTx } from "../services/delivery/guards";
@@ -2973,7 +2974,10 @@ export const saleRouter = router({
       // حقل تفويض داخلي للاستعلام فقط؛ لا يكون جزءاً من عقد تفاصيل الفاتورة.
       const { workOrderCreatedBy: _workOrderCreatedBy, ...invoiceForView } =
         inv;
-      const refundCaps = await loadRefundCaps(db, Number(inv.id));
+      const [refundCaps, exchangeAudit] = await Promise.all([
+        loadRefundCaps(db, Number(inv.id)),
+        loadInvoiceExchangeAudit(Number(inv.id)),
+      ]);
       const refundPreview = {
         refundablePaidAmount: refundCaps.pool.toFixed(2),
         refundableByMethod: Object.fromEntries(
@@ -3015,6 +3019,7 @@ export const saleRouter = router({
           payments,
           returns,
           correctionAudit,
+          exchangeAudit,
           qrPayload,
           nextAction,
           nextActionReason,
@@ -3027,6 +3032,7 @@ export const saleRouter = router({
         payments,
         returns,
         correctionAudit,
+        exchangeAudit,
         qrPayload,
         nextAction,
         nextActionReason,

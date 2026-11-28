@@ -1397,6 +1397,7 @@ export async function loadPromotionRuleSnapshot(
       tieredMode: promotions.tieredMode,
     })
     .from(promotions)
+    .leftJoin(crmCampaigns, eq(promotions.campaignId, crmCampaigns.id))
     .where(
       and(
         eq(promotions.isActive, true),
@@ -1406,6 +1407,14 @@ export async function loadPromotionRuleSnapshot(
         or(isNull(promotions.effectiveTo), sql`${promotions.effectiveTo} >= DATE(${input.todayYmd})`)!,
         or(isNull(promotions.branchId), eq(promotions.branchId, input.branchId))!,
         or(isNull(promotions.customerTier), eq(promotions.customerTier, input.customerTier))!,
+        or(
+          isNull(promotions.campaignId),
+          and(
+            eq(crmCampaigns.status, "ACTIVE"),
+            or(isNull(crmCampaigns.startsOn), sql`${crmCampaigns.startsOn} <= DATE(${input.todayYmd})`),
+            or(isNull(crmCampaigns.endsOn), sql`${crmCampaigns.endsOn} >= DATE(${input.todayYmd})`),
+          ),
+        )!,
         channelCondition,
       ),
     )

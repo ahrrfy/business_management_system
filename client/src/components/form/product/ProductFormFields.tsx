@@ -40,6 +40,7 @@ import { trpc } from "@/lib/trpc";
 import { RefreshCw } from "lucide-react";
 import { ProductVariantsFields } from "@/components/form/product/ProductVariantsFields";
 import { ProductOpenCommitmentsNotice } from "@/components/product/ProductOpenCommitmentsNotice";
+import { classifySeverity } from "@shared/priceSanity";
 import {
   STOCK_USAGES,
   STOCK_USAGE_DESCRIPTIONS,
@@ -273,9 +274,48 @@ export function ProductFormFields({
               id="product-cost"
               value={model.costPrice}
               onChange={(costPrice) => set({ costPrice })}
-              placeholder={facts?.isBundle ? "محسوبة آلياً" : "150"}
-              disabled={!!facts?.isBundle}
+              placeholder={facts?.isBundle || model.isBundle ? "محسوبة آلياً" : "150"}
+              disabled={!!facts?.isBundle || model.isBundle}
             />
+            {isEdit &&
+              !facts?.isBundle &&
+              !model.isBundle &&
+              model.originalSharedCost !== undefined &&
+              model.costPrice.trim() !== model.originalSharedCost.trim() && (() => {
+                const sev = classifySeverity(model.costPrice, { oldCost: model.originalSharedCost });
+                const mandatory = sev === "blocker" || sev === "catastrophic";
+                return (
+                  <div className="mt-1.5 space-y-1.5">
+                    <Input
+                      value={model.costChangeReason}
+                      onChange={(e) => set({ costChangeReason: e.target.value })}
+                      placeholder={mandatory ? "سبب تعديل التكلفة الجوهري (الزامي — 10 احرف فاكثر)" : "سبب تعديل التكلفة (للتدقيق)"}
+                      className="h-8 text-xs"
+                      dir="auto"
+                    />
+                    {sev === "catastrophic" && (
+                      <div className="space-y-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2">
+                        <p className="text-[11px] font-bold text-[var(--sem-warn)]">تغيير تكلفة كارثي — يتطلب اعتماد مدير ثان مستقل:</p>
+                        <Input
+                          value={model.managerApprovalEmail ?? ""}
+                          onChange={(e) => set({ managerApprovalEmail: e.target.value })}
+                          placeholder="البريد او اسم المستخدم للمدير المعتمد"
+                          className="h-7 text-xs"
+                          dir="ltr"
+                        />
+                        <Input
+                          type="password"
+                          value={model.managerApprovalPassword ?? ""}
+                          onChange={(e) => set({ managerApprovalPassword: e.target.value })}
+                          placeholder="كلمة مرور المدير المعتمد"
+                          className="h-7 text-xs"
+                          dir="ltr"
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             {!facts?.isBundle && (
               <ProductCostCoach
                 costPrice={model.costPrice}
@@ -331,7 +371,7 @@ export function ProductFormFields({
               <span className="text-xs text-muted-foreground">{model.isActive ? "مفعّل" : "معطّل"}</span>
             </div>
           </Field>
-          {!model.isService && !facts?.isBundle && !model.consignment.isConsignment && (
+          {!model.isService && !model.isBundle && !facts?.isBundle && !model.consignment.isConsignment && (
             <Field
               label="تصنيف الاستخدام المخزني"
               hint={STOCK_USAGE_DESCRIPTIONS[model.stockUsage]}
@@ -363,7 +403,7 @@ export function ProductFormFields({
           <Field
             label="النشر في المتجر الإلكتروني"
             hint={
-              model.isService || !isSellableStockUsage(model.stockUsage)
+              model.isService || (!model.isBundle && !facts?.isBundle && !isSellableStockUsage(model.stockUsage))
                 ? "غير متاح للخدمات أو الأصناف غير المخصّصة للبيع."
                 : model.showInStore
                   ? "معروض في المتجر عند استيفاء جاهزية السعر والصورة."
@@ -372,12 +412,12 @@ export function ProductFormFields({
           >
             <div className="flex h-9 items-center gap-2">
               <Switch
-                checked={model.showInStore && !model.isService && isSellableStockUsage(model.stockUsage)}
+                checked={model.showInStore && !model.isService && (model.isBundle || Boolean(facts?.isBundle) || isSellableStockUsage(model.stockUsage))}
                 onCheckedChange={(showInStore) => set({ showInStore })}
-                disabled={model.isService || !isSellableStockUsage(model.stockUsage)}
+                disabled={model.isService || (!model.isBundle && !facts?.isBundle && !isSellableStockUsage(model.stockUsage))}
               />
               <span className="text-xs text-muted-foreground">
-                {model.showInStore && !model.isService && isSellableStockUsage(model.stockUsage) ? "منشور" : "مخفيّ"}
+                {model.showInStore && !model.isService && (model.isBundle || Boolean(facts?.isBundle) || isSellableStockUsage(model.stockUsage)) ? "منشور" : "مخفيّ"}
               </span>
             </div>
           </Field>

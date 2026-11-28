@@ -170,25 +170,39 @@ const CUSTOMER_FIELD_RESOLVERS: Record<string, (c: CustomerFields) => string> = 
   phoneE164: (c) => c.phone ?? "",
 };
 
-function buildBodyParams(varsMap: Record<string, string> | null | undefined, customer: CustomerFields | undefined): string[] {
-  if (!varsMap || !customer) return [];
-  const keys = Object.keys(varsMap)
-    .map((k) => Number(k))
-    .filter((n) => Number.isFinite(n))
-    .sort((a, b) => a - b);
-  return keys.map((k) => {
-    const field = varsMap[String(k)];
-    const resolver = field ? CUSTOMER_FIELD_RESOLVERS[field] : undefined;
+export function buildBodyParams(
+  varsMap: Record<string, string> | null | undefined,
+  customer: CustomerFields | undefined,
+  variableCount = 0,
+): string[] {
+  if (!customer) return [];
+  const numericKeys = varsMap
+    ? Object.keys(varsMap)
+        .map((k) => Number(k))
+        .filter((n) => Number.isInteger(n) && n >= 1)
+    : [];
+  const maxKey = numericKeys.length > 0 ? Math.max(...numericKeys) : 0;
+  const totalVars = Math.max(Number(variableCount) || 0, maxKey);
+  if (totalVars <= 0) return [];
+
+  return Array.from({ length: totalVars }, (_, idx) => {
+    const field = varsMap?.[String(idx + 1)];
+    if (!field) return "";
+    if (field.startsWith("static:")) {
+      return field.slice("static:".length);
+    }
+    const resolver = CUSTOMER_FIELD_RESOLVERS[field];
     return resolver ? resolver(customer) : "";
   });
 }
 
-// ── التقطير المقنَّن: التقاط دفعة + إعادة فحص opt-out + enqueue ─────────────────────────────────
+// ── التقطير المقنن: التقاط دفعة + اعادة فحص opt-out + enqueue ─────────────────────────────────
 
 async function throttleAndEnqueue(
   broadcast: WaBroadcast,
   sendingBranchId: number,
   templateName: string,
+  templateVariableCount: number,
 ): Promise<void> {
   const throttle = Math.max(1, Number(broadcast.throttlePerMinute) || 10);
   await withTx(async (tx) => {
@@ -255,6 +269,7 @@ async function throttleAndEnqueue(
           currentBalance: cust.currentBalance,
           phone: cust.phone,
         },
+        templateVariableCount,
       );
       const { id: outboxId } = await enqueueOutbox(
         {
@@ -378,11 +393,22 @@ async function dripOneBroadcast(broadcast: WaBroadcast): Promise<void> {
   if (sendingBranchId == null) {
     logger.warn({ broadcastId: broadcast.id }, "wa-broadcast: لا تكامل واتساب نشط لحلّ فرع الإرسال — تخطّي التقطير هذه الدورة");
   } else {
-    const template = (await requireDb().select({ name: waTemplates.name }).from(waTemplates).where(eq(waTemplates.id, broadcast.templateId)).limit(1))[0];
+    const template = (
+      await requireDb()
+        .select({ name: waTemplates.name, variableCount: waTemplates.variableCount })
+        .from(waTemplates)
+        .where(eq(waTemplates.id, broadcast.templateId))
+        .limit(1)
+    )[0];
     if (!template) {
-      logger.error({ broadcastId: broadcast.id, templateId: broadcast.templateId }, "wa-broadcast: القالب المرتبط بالحملة لم يعُد موجوداً — تخطّي التقطير هذه الدورة");
+      logger.error({ broadcastId: broadcast.id, templateId: broadcast.templateId }, "wa-broadcast: القالب المرتبط بالحملة لم يعد موجودا — تخطي التقطير هذه الدورة");
     } else {
-      await throttleAndEnqueue(broadcast, sendingBranchId, template.name);
+      await throttleAndEnqueue(
+        broadcast,
+        sendingBranchId,
+        template.name,
+        Number(template.variableCount ?? 0),
+      );
     }
   }
 

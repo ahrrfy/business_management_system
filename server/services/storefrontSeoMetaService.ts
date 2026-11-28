@@ -175,7 +175,7 @@ export async function resolveStorefrontSeoMeta(
               },
               author: {
                 "@type": "Person",
-                name: item.reviewerName || "عميل موثق",
+                name: item.isVerifiedPurchase ? "متسوق موثق" : "متسوق",
               },
               reviewBody: item.comment,
               datePublished: item.createdAt ? new Date(item.createdAt).toISOString().split("T")[0] : undefined,

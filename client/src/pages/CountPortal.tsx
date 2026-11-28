@@ -808,7 +808,7 @@ export default function CountPortal() {
   /* ── تكليف مسلَّم: شاشة شكر (ثم قائمة للقراءة فقط عند الطلب) ── */
   const movedToReview = finished?.sessionMovedToReview === true || sessionStatus === "REVIEW";
   if (submittedAssignment && !showListAfterSubmit) {
-    const waNotify = Boolean((st.session as unknown as { waNotify?: boolean }).waNotify);
+    const waNotify = Boolean(st.session.waNotify);
     const sessionProgress = st.progress.session;
     const waMsg = [
       `سلّمت عدّي — جلسة الجرد «${st.session.name}» (${st.session.code})`,

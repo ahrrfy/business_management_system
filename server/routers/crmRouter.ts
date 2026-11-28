@@ -417,7 +417,8 @@ export const crmRouter = router({
           };
         });
         const effectiveFreeShipping = Boolean(evaluated.freeShippingPromotion);
-        if (!lines.length && !evaluated.freeShippingPromotion) {
+        const hasPartialShippingDiscount = money(coupon.shippingDiscountAmount ?? 0).gt(0);
+        if (!lines.length && !evaluated.freeShippingPromotion && !hasPartialShippingDiscount) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: appErrorMessage({

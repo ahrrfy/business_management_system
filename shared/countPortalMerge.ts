@@ -58,6 +58,7 @@ export type PortalDynamic = {
     blind: boolean;
     /** أسلوب العدّ: SCAN_REQUIRED تُلزم الواجهةَ فتحَ البطاقة بمسحٍ فقط؛ FREE = النقر الحر. */
     countMethod: string;
+    waNotify?: boolean;
   };
   assignment: { id: number; name: string; zone: string | null; status: string };
   progress: { mine: { counted: number; total: number }; session: { counted: number; total: number } };

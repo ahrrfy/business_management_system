@@ -476,6 +476,9 @@ export async function storefrontCustomerBenefits(
     throw new TRPCError({ code: "UNAUTHORIZED", message: "لم تعد جلسة العميل صالحة؛ أعد تحقق الهاتف" });
   }
 
+  const { sweepExpiredLoyaltyPoints } = await import("./storeAdmin/loyaltyService");
+  await sweepExpiredLoyaltyPoints({ customerId: Number(customer.id), now: options?.now }).catch(() => undefined);
+
   const program = (await db
     .select()
     .from(loyaltyPrograms)

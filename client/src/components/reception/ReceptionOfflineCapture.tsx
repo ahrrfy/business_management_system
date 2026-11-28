@@ -13,6 +13,7 @@ import { stripRecipeSelectionMeta } from "@shared/recipeVariantSelection";
 import { notify } from "@/lib/notify";
 import { fmtDate, fmtTime } from "@/lib/date";
 import {
+  allocateProportionalDiscount,
   effectivePrice,
   isCustomKind,
   lineTotal,
@@ -175,6 +176,19 @@ export async function ReceptionOfflineCapture(
     return false;
   }
 
+  const regularGrossD = regularLines.reduce(
+    (sum, c) => sum.plus(D(lineTotal(c))),
+    D(0),
+  );
+  const printGrossD = printLines.reduce(
+    (sum, c) => sum.plus(D(lineTotal(c))),
+    D(0),
+  );
+  const [saleInvoiceDiscountD, printInvoiceDiscountD] =
+    allocateProportionalDiscount(invoiceDiscountAmountD, [
+      regularGrossD,
+      printGrossD,
+    ]);
   const receiptNumber = await allocateOfflineReceiptNumber(branchId);
   const payload: OfflineReceptionPayload = {
     branchId,
@@ -188,7 +202,6 @@ export async function ReceptionOfflineCapture(
     regularSale:
       regularLines.length > 0
         ? {
-            // السعر الملتقَط إلزاميّ: النقد قُبض بالسعر المطبوع — لا إعادة تسعيرٍ صامتة عند الترحيل.
             lines: regularLines.map((c) => {
               const promoInfo = officialReceptionPromoInfo(c);
               const strippedLineSelections = stripRecipeSelectionMeta(c.recipeSelections);
@@ -220,15 +233,9 @@ export async function ReceptionOfflineCapture(
                 ...selectionsPatch,
               };
             }),
-            // ٢٣/٨ — الصافي = الأسطر الخام − خصمُ رأس الفاتورة الملتقَط. الخادم يعيد الحساب بنفس المدخلات
-            // عند الترحيل (replayOfflineReception → checkoutReception → createSaleInTx) فينتج نفس الرقم.
-            amount: round2(
-              regularLines
-                .reduce((sum, c) => sum.plus(D(lineTotal(c))), D(0))
-                .minus(invoiceDiscountAmountD),
-            ).toFixed(2),
-            ...(invoiceDiscountAmountD.gt(0)
-              ? { invoiceDiscount: invoiceDiscountAmountD.toFixed(2) }
+            amount: round2(regularGrossD.minus(saleInvoiceDiscountD)).toFixed(2),
+            ...(saleInvoiceDiscountD.gt(0)
+              ? { invoiceDiscount: saleInvoiceDiscountD.toFixed(2) }
               : {}),
           }
         : null,
@@ -245,9 +252,10 @@ export async function ReceptionOfflineCapture(
                 ...(strippedPrintSelections?.length ? { recipeSelections: strippedPrintSelections } : {}),
               };
             }),
-            amount: round2(
-              printLines.reduce((sum, c) => sum.plus(D(lineTotal(c))), D(0)),
-            ).toFixed(2),
+            amount: round2(printGrossD.minus(printInvoiceDiscountD)).toFixed(2),
+            ...(printInvoiceDiscountD.gt(0)
+              ? { invoiceDiscount: printInvoiceDiscountD.toFixed(2) }
+              : {}),
           }
         : null,
     clientRequestId: reqIdRef.current,

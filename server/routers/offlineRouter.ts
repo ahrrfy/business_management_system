@@ -661,7 +661,7 @@ export const offlineRouter = router({
                 }),
               )
               .min(1),
-            amount: positiveMoneyString,
+            amount: nonNegMoneyString,
             invoiceDiscount: nonNegMoneyString.optional(),
           })
           .nullish(),
@@ -680,7 +680,8 @@ export const offlineRouter = router({
                 }),
               )
               .min(1),
-            amount: positiveMoneyString,
+            amount: nonNegMoneyString,
+            invoiceDiscount: nonNegMoneyString.optional(),
           })
           .nullish(),
         clientRequestId: z.string().min(8).max(50),

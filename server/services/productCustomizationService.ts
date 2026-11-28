@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, count, eq, inArray, like, ne, or } from "drizzle-orm";
+import { and, asc, count, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
   productCustomizationFields,
@@ -318,6 +318,23 @@ export async function getProductCustomizationTemplate(productId: number): Promis
   return mapTemplate(db, productId);
 }
 
+function escLike(raw: string): string {
+  return raw.replace(/([!%_])/g, "!$1");
+}
+
+function categorySubtreePredicate(rootCategoryId: number) {
+  const rootId = Number(rootCategoryId);
+  return sql`${products.categoryId} in (
+    with recursive category_tree (id) as (
+      select ${rootId}
+      union all
+      select ${categories.id} from ${categories}
+      inner join category_tree on ${categories.parentId} = category_tree.id
+    )
+    select id from category_tree
+  )`;
+}
+
 export async function searchProductCustomizationTargets(input: {
   q?: string;
   categoryId?: number | null;
@@ -329,14 +346,14 @@ export async function searchProductCustomizationTargets(input: {
   const q = input.q?.trim() ?? "";
   if (!q && input.categoryId == null) return { items: [], total: 0, withTemplate: 0 };
   const conditions = [eq(products.isActive, true)];
-  if (input.categoryId != null) conditions.push(eq(products.categoryId, input.categoryId));
+  if (input.categoryId != null) conditions.push(categorySubtreePredicate(input.categoryId));
   if (input.excludeProductId != null) conditions.push(ne(products.id, input.excludeProductId));
   if (q) {
-    const term = `%${q}%`;
+    const term = `%${escLike(q)}%`;
     conditions.push(or(
-      like(products.name, term),
-      like(products.internalName, term),
-      like(products.storeTitle, term),
+      sql`${products.name} LIKE ${term} ESCAPE '!'`,
+      sql`${products.internalName} LIKE ${term} ESCAPE '!'`,
+      sql`${products.storeTitle} LIKE ${term} ESCAPE '!'`,
     )!);
   }
   const where = and(...conditions);
@@ -352,18 +369,13 @@ export async function searchProductCustomizationTargets(input: {
       .where(where)
       .orderBy(asc(products.name))
       .limit(Math.min(Math.max(input.limit ?? CUSTOMIZATION_TARGET_SEARCH_DEFAULT_LIMIT, 1), CUSTOMIZATION_TARGET_SEARCH_MAX_LIMIT));
-  const totals = input.categoryId == null
-    ? [{
-        total: items.length,
-        withTemplate: items.filter((item) => item.templateId != null).length,
-      }]
-    : await db.select({
-        total: count(),
-        withTemplate: count(productCustomizationTemplates.id),
-      })
-        .from(products)
-        .leftJoin(productCustomizationTemplates, eq(productCustomizationTemplates.productId, products.id))
-        .where(where);
+  const totals = await db.select({
+      total: count(),
+      withTemplate: count(productCustomizationTemplates.id),
+    })
+      .from(products)
+      .leftJoin(productCustomizationTemplates, eq(productCustomizationTemplates.productId, products.id))
+      .where(where);
   return {
     items: items.map((item) => ({
       productId: Number(item.productId),
@@ -518,7 +530,7 @@ export async function copyProductCustomizationTemplate(
       .where(input.scope === "CATEGORY"
         ? or(
             eq(products.id, input.sourceProductId),
-            and(eq(products.isActive, true), eq(products.categoryId, Number(input.categoryId))),
+            and(eq(products.isActive, true), categorySubtreePredicate(Number(input.categoryId))),
           )
         : inArray(products.id, [input.sourceProductId, ...requestedIds]))
       .orderBy(asc(products.id))
@@ -529,7 +541,7 @@ export async function copyProductCustomizationTemplate(
     const candidateTargetIds = lockedProducts
       .filter((product) => product.isActive === true)
       .filter((product) => input.scope === "CATEGORY"
-        ? Number(product.categoryId) === Number(input.categoryId)
+        ? Number(product.id) !== input.sourceProductId
         : requestedIds.includes(Number(product.id)))
       .map((product) => Number(product.id))
       .filter((productId) => productId !== input.sourceProductId);

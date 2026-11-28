@@ -395,7 +395,7 @@ export default function StocktakeNew() {
 
   /* ─── شاشة النجاح: الروابط ورموز الدخول ─── */
   if (created && canOperation("stocktakes.create")) {
-    return <CreatedLinksScreen created={created} sessionName={name.trim() || `${SCOPE_TYPE_LABEL[scopeType]} — ${branchName}`} />;
+    return <CreatedLinksScreen created={created} sessionName={name.trim() || `${SCOPE_TYPE_LABEL[scopeType]} — ${branchName}`} waNotify={waNotify} />;
   }
 
   const steps = ["النطاق والفرع", "عمّال الجرد وتقسيم المناطق", "إعدادات التدقيق والتأكيد"];
@@ -1181,7 +1181,7 @@ export default function StocktakeNew() {
 
 /* ───────────── شاشة النجاح: الروابط ورموز الدخول ───────────── */
 
-function CreatedLinksScreen({ created, sessionName }: { created: CreateResult; sessionName: string }) {
+function CreatedLinksScreen({ created, sessionName, waNotify }: { created: CreateResult; sessionName: string; waNotify: boolean }) {
   const countLink = internalUrl(`/count/${created.code}`); // بوّابة عدّ داخلية ⇒ دومين الشركة حتماً
 
   async function copyText(text: string, okMsg: string) {
@@ -1272,14 +1272,11 @@ function CreatedLinksScreen({ created, sessionName }: { created: CreateResult; s
                   >
                     نسخ
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="text-[var(--sem-pos)]"
-                    onClick={() => openWhatsApp(null, waMessage(a))}
-                  >
-                    واتساب
-                  </Button>
+                  {waNotify && (
+                    <Button size="sm" variant="outline" className="text-[var(--sem-pos)]" onClick={() => openWhatsApp(null, waMessage(a))}>
+                      واتساب
+                    </Button>
+                  )}
                 </div>
               </div>
             ))}

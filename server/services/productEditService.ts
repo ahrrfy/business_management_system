@@ -497,11 +497,17 @@ async function upsertVariantUnits(
  * الرئيسية: تُحترَم `isPrimary` المُرسَلة، وإلّا فالأولى رئيسيّة ضمن الصور القائمة.
  */
 async function reconcileProductImages(tx: Tx, productId: number, desired: UpdateProductImageInput[]) {
-  const items = desired.slice(0, 10); // نفس سقف الإنشاء (١٠ صور)
+  const items = desired;
   const existing = await tx
     .select({ id: productImages.id, url: productImages.url })
     .from(productImages)
-    .where(and(eq(productImages.productId, productId), isNull(productImages.variantId)));
+    .where(
+      and(
+        eq(productImages.productId, productId),
+        isNull(productImages.variantId),
+        eq(productImages.reviewStatus, "APPROVED"),
+      ),
+    );
   const existingIds = new Set(existing.map((r) => Number(r.id)));
   const anyPrimary = items.some((it) => it.isPrimary);
   const keep = new Set<number>();
@@ -934,9 +940,9 @@ export async function updateProductWithVariantsTx(tx: Tx, input: UpdateProductVa
       .set({
         name,
         productType: effectiveProductType,
-        brand: input.brand?.trim() || null,
-        modelName: input.modelName?.trim() || null,
-        description: input.description?.trim() || null,
+        ...(input.brand !== undefined ? { brand: input.brand?.trim() || null } : {}),
+        ...(input.modelName !== undefined ? { modelName: input.modelName?.trim() || null } : {}),
+        ...(input.description !== undefined ? { description: input.description?.trim() || null } : {}),
         ...(input.internalName !== undefined ? { internalName: input.internalName?.trim() || null } : {}),
         ...channelLabels.patch,
         ...(input.seoTitle !== undefined ? { seoTitle: input.seoTitle?.trim() || null } : {}),
@@ -1006,8 +1012,8 @@ export async function updateProductWithVariantsTx(tx: Tx, input: UpdateProductVa
         color: resolvedColor,
         size: resolvedSize,
         costPrice: toDbMoney(v.costPrice),
-        minStock: v.minStock != null ? Math.max(0, Math.trunc(v.minStock)) : 0,
-        reorderPoint: v.reorderPoint != null ? Math.max(0, Math.trunc(v.reorderPoint)) : 0,
+        minStock: v.minStock !== undefined && v.minStock !== null ? Math.max(0, Math.trunc(v.minStock)) : (existingRow?.minStock ?? 0),
+        reorderPoint: v.reorderPoint !== undefined && v.reorderPoint !== null ? Math.max(0, Math.trunc(v.reorderPoint)) : (existingRow?.reorderPoint ?? 0),
         isActive: !!resolvedVariantActive,
       };
       const colorHexPatch = v.colorHex !== undefined ? { colorHex: v.colorHex?.trim() || null } : {};
@@ -1048,7 +1054,7 @@ export async function updateProductWithVariantsTx(tx: Tx, input: UpdateProductVa
             rejectLegacyCatalogMediaWrite();
           }
         } else if (existing.length > 0) {
-          await tx.delete(productImages).where(eq(productImages.variantId, variantId));
+          await tx.delete(productImages).where(eq(productImages.id, Number(existing[0].id)));
         }
       }
     }

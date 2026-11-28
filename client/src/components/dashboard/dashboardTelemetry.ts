@@ -94,6 +94,7 @@ export function getModuleTelemetry(
       }
       return undefined;
 
+    case "myWork":
     case "tasks":
       if (source.myOpenTasks && source.myOpenTasks > 0) {
         return {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Download, FileText, Phone, Plus, Printer, Sparkles, Ticket, UserCheck, XCircle } from "lucide-react";
+import { useLocation } from "wouter";
+import { ArrowUpLeft, Download, FileText, Phone, Plus, Printer, Sparkles, Ticket, UserCheck, XCircle } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -71,11 +72,19 @@ function Kpi({ label, value, note }: { label: string; value: string | number; no
 }
 
 export default function Coupons() {
+  const [, setLocation] = useLocation();
   const utils = trpc.useUtils();
   const programs = trpc.crm.coupons.programs.useQuery();
   const campaigns = trpc.crm.campaigns.list.useQuery();
-  const offers = trpc.salesPromotions.list.useQuery({ includeInactive: false });
-  const couponOffers = useMemo(() => (offers.data ?? []).filter((offer) => offer.applicationMode === "COUPON"), [offers.data]);
+  const offers = trpc.salesPromotions.list.useQuery({ includeInactive: true });
+  const couponOffers = useMemo(
+    () => (offers.data ?? []).filter((offer) => offer.applicationMode === "COUPON" && offer.isActive !== false),
+    [offers.data],
+  );
+  const directAutoOffers = useMemo(
+    () => (offers.data ?? []).filter((offer) => offer.applicationMode === "AUTO"),
+    [offers.data],
+  );
   const offerById = useMemo(() => new Map((offers.data ?? []).map((offer) => [offer.id, offer])), [offers.data]);
 
   const [showForm, setShowForm] = useState(false);
@@ -705,6 +714,56 @@ export default function Coupons() {
       />
     </CardContent></Card>
 
+    {directAutoOffers.length > 0 && (
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+          <div>
+            <CardTitle className="text-base">العروض المباشرة التلقائية (بدون كود)</CardTitle>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              العروض المنشأة بنمط الخصم المباشر التلقائي من المحرر الموحد وتدار تفصيليا في تبويب العروض والتخفيضات.
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="gap-1.5"
+            onClick={() => setLocation("/crm?tab=offers")}
+          >
+            <ArrowUpLeft className="size-4" />
+            ادارة العروض المباشرة
+          </Button>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {directAutoOffers.slice(0, 12).map((offer) => (
+              <div
+                key={offer.id}
+                className="flex items-center justify-between gap-2 rounded-lg border p-3 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="truncate font-semibold">{offer.name}</div>
+                  <div className="mt-0.5 truncate text-muted-foreground">
+                    {formatPromotionSummary(offer as any)}
+                  </div>
+                </div>
+                <Badge
+                  variant="outline"
+                  className={
+                    offer.isActive
+                      ? "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)] border-[var(--sem-pos)]/30"
+                      : "bg-muted text-muted-foreground border-border"
+                  }
+                >
+                  {offer.isActive ? "نشط" : "موقوف"}
+                </Badge>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+    )}
+
     {selectedProgram && <div className="grid gap-4 xl:grid-cols-[0.8fr_1.5fr]">
       <div className="space-y-4">
         {selectedProgram.isFirstOrderSelfService ? <Card><CardHeader><CardTitle className="text-base">إصدار ذاتي للطلب الأول</CardTitle></CardHeader><CardContent className="space-y-2 text-sm"><Badge variant="outline">طلب العميل الأول</Badge><p>يصدر الرمز الشخصي عندما يطلبه العميل الموثق من تطبيق المتجر قبل إنشاء أول طلب له.</p><p className="text-xs text-muted-foreground">لا توجد دفعات يدوية أو بطاقات مطبوعة لهذا البرنامج؛ لكل عميل رمز واحد واستخدام واحد فقط.</p></CardContent></Card> : <><Card><CardHeader><CardTitle className="text-base">إصدار دفعة متعددة — {selectedProgram.name}</CardTitle></CardHeader><CardContent className="space-y-4"><div className="space-y-2"><div className="flex items-center justify-between"><span className="text-xs font-bold text-foreground">الكمية السريعة</span><div className="flex gap-1">{[10, 25, 50, 100, 200].map((c) => (<Button key={c} type="button" size="sm" variant={count === String(c) ? "default" : "outline"} className="h-6 text-[11px] px-2 font-mono" onClick={() => setCount(String(c))}>{c}</Button>))}</div></div><div className="grid grid-cols-2 gap-3"><Field label="عدد الكوبونات"><Input type="number" min={1} max={500} value={count} onChange={(event) => setCount(event.target.value)} /></Field><Field label="تخصيص لعميل (اختياري)"><UnifiedSearchInput barcode={false} debounceMs={0} value={customerId == null ? customerQuery : customerName} onChange={(v) => { setCustomerId(null); setCustomerName(""); setCustomerQuery(v); }} placeholder="ابحث بالاسم أو الهاتف" /></Field></div></div>
@@ -754,7 +813,10 @@ export default function Coupons() {
     <PromotionBuilder
       open={showUnifiedBuilder}
       onOpenChange={setShowUnifiedBuilder}
-      onSuccess={() => void programs.refetch()}
+      onSuccess={() => {
+        void programs.refetch();
+        void offers.refetch();
+      }}
     />
   </div>;
 }

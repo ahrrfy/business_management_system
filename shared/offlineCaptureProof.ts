@@ -329,6 +329,9 @@ export function normalizePayloadForCaptureProofV5(
         prn && Array.isArray(prn.lines)
           ? {
               amount: normalizeMoneyStr(prn.amount),
+              ...(prn.invoiceDiscount != null
+                ? { invoiceDiscount: normalizeMoneyStr(prn.invoiceDiscount) }
+                : {}),
               lines: prn.lines.map((rawLine) => {
                 const l = (rawLine ?? {}) as Record<string, unknown>;
                 const recipeSelections = normalizeRecipeSelectionsForProof(l.recipeSelections);
