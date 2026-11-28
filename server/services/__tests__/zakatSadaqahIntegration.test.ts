@@ -628,8 +628,14 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
     expect(disb1.remainingUnpaid).toBe("225000.00");
 
     const posMidZakat = await getFinancialPosition({ verify: false });
+    const posMidZakatBr1 = await getFinancialPosition({
+      branchId: 1,
+      verify: false,
+    });
     expect(posMidZakat.zakatPayable).toBe("225000.00");
     expect(posMidZakat.equity).toBe(posAfterZakat.equity);
+    expect(posMidZakatBr1.zakatPayable).toBe("0.00");
+    expect(posMidZakatBr1.dueFromBranches).toBe("400000.00");
 
     const disb2 = await disburseZakatAssessment(
       {
@@ -647,7 +653,14 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
     expect(disb2.remainingUnpaid).toBe("0.00");
 
     const posFinal = await getFinancialPosition({ verify: false });
+    const posFinalBr1 = await getFinancialPosition({
+      branchId: 1,
+      verify: false,
+    });
     expect(posFinal.zakatPayable).toBe("0.00");
+    expect(posFinal.dueFromBranches).toBe("0.00");
+    expect(posFinalBr1.zakatPayable).toBe("0.00");
+    expect(posFinalBr1.dueFromBranches).toBe("625000.00");
     expect(posFinal.equity).toBe(posAfterZakat.equity);
   });
 
@@ -1731,6 +1744,50 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
           ],
         ),
       });
+
+      // حيازة نقد أجنبي فعلي مسحوب من الصيرفة (FOREIGN_CASH_USD = 145,000 د.ع لـ 100 دولار)
+      await tx.insert(s.exchangeHouses).values({
+        id: 1,
+        name: "صيرفة الرافدين",
+        balanceIqd: "0.00",
+        balanceUsd: "0.00",
+        balanceUsdCarryingIqd: "0.00",
+        usdCostRate: "1450.0000",
+      });
+      await tx.insert(s.exchangeTransactions).values({
+        txnNumber: "EX-1-20261128-0001",
+        exchangeHouseId: 1,
+        branchId: 1,
+        type: "WITHDRAW",
+        currency: "USD",
+        iqdAmount: "145000.00",
+        usdAmount: "100.00",
+        exchangeRate: "1450.0000",
+        status: "ACTIVE",
+        createdBy: 1,
+      });
+      const fxWithSrc = {
+        roleDebits: { FOREIGN_CASH_USD: money("145000.00") },
+        roleCredits: { EXCHANGE_WALLET_USD: money("145000.00") },
+      };
+      await postEntry(tx, {
+        entryType: "EXCHANGE_WITHDRAW",
+        branchId: 1,
+        exchangeHouseId: 1,
+        amount: money("145000.00"),
+        createdBy: 1,
+        dedupeKey: "FX:USD:WITHDRAW:TEST:1",
+        postingIntent: createPostingIntent(
+          "EXCHANGE_WITHDRAW_USD_CASH",
+          "EXCHANGE_WITHDRAW",
+          [
+            debitLine("FOREIGN_CASH_USD", money("145000.00")),
+            creditLine("EXCHANGE_WALLET_USD", money("145000.00")),
+          ],
+          fxWithSrc,
+        ),
+        postingSourceComponents: fxWithSrc,
+      });
     });
 
     const zakatPreviewWithLoan = await previewZakatWorksheet({
@@ -1743,9 +1800,9 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
     expect(zakatPreviewWithLoan.snapshot.accruedUnpaidExpenses).toBe(
       "45000.00",
     );
-    // خزينة الفرع 1 البدائية (20,000,000) ناقص صرف الصدقة (250) ناقص التحويل المرسل (250,000) زائد النقد بالطريق (250,000) = 19,999,750.00!
+    // خزينة الفرع 1 البدائية (20,000,000) ناقص صرف الصدقة (250) ناقص التحويل المرسل (250,000) زائد النقد بالطريق (250,000) زائد حيازة الدولار النقدية (145,000) = 20,144,750.00!
     expect(zakatPreviewWithLoan.snapshot.treasuryAndTransit).toBe(
-      "19999750.00",
+      "20144750.00",
     );
 
     // اختبار ثبات استهلاك الترحيل (carryoverAllocationsJson) عند اختلاف ترتيب إنشاء المسيّر العام والفرعي عن ترتيب اعتمادهما:

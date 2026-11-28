@@ -4,6 +4,7 @@ import Decimal from "decimal.js";
 import { desc, eq, sql } from "drizzle-orm";
 import {
   charityDisbursements,
+  exchangeTransactions,
   users,
   zakatAssessments,
 } from "../../../drizzle/schema";
@@ -362,6 +363,31 @@ export async function readLiveZakatSnapshot(
       WHERE cashTransferStatus = 'IN_TRANSIT'
     `),
   );
+  const [foreignCashUsdRow] = activeCycleId
+    ? rowsOf(
+        await db.execute(sql`
+          SELECT CAST(COALESCE(SUM(jl.debit - jl.credit), 0) AS CHAR) AS val
+          FROM journalLines jl
+          INNER JOIN journalEntries je ON je.id = jl.journalId
+          WHERE je.status = 'POSTED'
+            AND je.cycleId = ${activeCycleId}
+            AND jl.role = 'FOREIGN_CASH_USD'
+        `),
+      )
+    : rowsOf(
+        await db.execute(sql`
+          SELECT CAST(COALESCE(SUM(CASE
+            WHEN ${exchangeTransactions.type} IN ('FX_BUY', 'WITHDRAW') THEN ${exchangeTransactions.iqdAmount}
+            WHEN ${exchangeTransactions.type} = 'DEPOSIT' THEN -${exchangeTransactions.iqdAmount}
+            ELSE 0
+          END), 0) AS CHAR) AS val
+          FROM ${exchangeTransactions}
+          WHERE ${exchangeTransactions.status} = 'ACTIVE'
+            AND ${exchangeTransactions.currency} = 'USD'
+            AND ${exchangeTransactions.branchId} IS NOT NULL
+            AND ${exchangeTransactions.type} IN ('FX_BUY', 'WITHDRAW', 'DEPOSIT')
+        `),
+      );
   const totalCashD = Decimal.max(0, money(fp.cash));
   const treasuryCashD = Decimal.min(
     totalCashD,
@@ -371,6 +397,10 @@ export async function readLiveZakatSnapshot(
     0,
     money(String(cashInTransitRow?.val ?? "0")),
   );
+  const foreignCashUsdD = Decimal.max(
+    0,
+    money(String(foreignCashUsdRow?.val ?? "0")),
+  );
   const drawerCashD = Decimal.max(0, totalCashD.minus(treasuryCashD));
 
   // 5. صندوق الصدقة المتجمع غير المصروف من الميزانية
@@ -379,7 +409,9 @@ export async function readLiveZakatSnapshot(
   return {
     asOfDate: effectiveAsOf,
     cashAndDrawers: toDbMoney(round2(drawerCashD)),
-    treasuryAndTransit: toDbMoney(round2(treasuryCashD.plus(inTransitCashD))),
+    treasuryAndTransit: toDbMoney(
+      round2(treasuryCashD.plus(inTransitCashD).plus(foreignCashUsdD)),
+    ),
     bankAndCards: toDbMoney(
       round2(
         Decimal.max(0, money(fp.card))
@@ -778,7 +810,7 @@ export async function approveZakatAssessmentTx(
   if (zakatDueD.gt(0)) {
     await assertRolesPostingReadinessTx(
       tx,
-      [cert.equitySourceRole, "ZAKAT_PAYABLE"],
+      [cert.equitySourceRole, "ZAKAT_PAYABLE", "INTERBRANCH_CLEARING"],
       "اعتماد شهادة الزكاة السنوية",
     );
     accrualEntryId = await postZakatEquityAccrualEntryTx(tx, {

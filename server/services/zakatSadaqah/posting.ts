@@ -516,6 +516,58 @@ export async function postZakatSettlementEntryTx(
   },
 ): Promise<number> {
   const positive = round2(input.amount.abs());
+
+  // نقل التزام الزكاة المسدّد من نطاق الشركة العام (branchId: null) إلى فرع التمويل عبر جاري الفروع
+  const outComponents = positiveComponents(
+    "ZAKAT_PAYABLE",
+    "INTERBRANCH_CLEARING",
+    positive,
+  );
+  await postEntry(tx, {
+    entryType: "ADJUST",
+    postingIntent: createPostingIntent(
+      "ADJUST_ZAKAT_INTERBRANCH_OUT",
+      "ADJUST",
+      signedPostingLines("ZAKAT_PAYABLE", "INTERBRANCH_CLEARING", positive),
+      outComponents,
+    ),
+    postingSourceComponents: outComponents,
+    branchId: null,
+    revenue: money(0),
+    cost: money(0),
+    profit: money(0),
+    amount: positive,
+    dedupeKey: `ZAKAT_INTERBRANCH_OUT:${input.dedupeSuffix}`,
+    entryDate: input.entryDate,
+    createdBy: input.createdBy,
+    notes: `${input.notes} (تخفيض مخصص الزكاة العام مقابل تمويل الفرع #${input.branchId})`,
+  });
+
+  const inComponents = positiveComponents(
+    "INTERBRANCH_CLEARING",
+    "ZAKAT_PAYABLE",
+    positive,
+  );
+  await postEntry(tx, {
+    entryType: "ADJUST",
+    postingIntent: createPostingIntent(
+      "ADJUST_ZAKAT_INTERBRANCH_IN",
+      "ADJUST",
+      signedPostingLines("INTERBRANCH_CLEARING", "ZAKAT_PAYABLE", positive),
+      inComponents,
+    ),
+    postingSourceComponents: inComponents,
+    branchId: input.branchId,
+    revenue: money(0),
+    cost: money(0),
+    profit: money(0),
+    amount: positive,
+    dedupeKey: `ZAKAT_INTERBRANCH_IN:${input.dedupeSuffix}`,
+    entryDate: input.entryDate,
+    createdBy: input.createdBy,
+    notes: `${input.notes} (إثبات التزام الزكاة على فرع التمويل #${input.branchId} مقابل جاري المركز العام)`,
+  });
+
   const sourceComponents = zakatSettlementSourceComponents(
     input.paymentMethod,
     input.cashBucket,

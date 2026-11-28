@@ -921,6 +921,8 @@ export async function readOperationalBalanceSnapshot(
           OR ${accountingEntries.dedupeKey} LIKE 'ZAKAT_ACCRUAL:%'
           OR ${accountingEntries.dedupeKey} LIKE 'ZAKAT_REVERSAL:%'
           OR ${accountingEntries.dedupeKey} LIKE 'ZAKAT_SETTLEMENT:%'
+          OR ${accountingEntries.dedupeKey} LIKE 'ZAKAT_INTERBRANCH_IN:%'
+          OR ${accountingEntries.dedupeKey} LIKE 'ZAKAT_INTERBRANCH_OUT:%'
         )
         AND ${accountingEntries.entryDate} <= ${asOf}`,
       ),
@@ -1688,6 +1690,35 @@ export async function readOperationalBalanceSnapshot(
         null,
         amt,
         "accountingEntries.ZAKAT_SETTLEMENT",
+      );
+    } else if (key.startsWith("ZAKAT_INTERBRANCH_OUT:")) {
+      add(
+        "ZAKAT_PAYABLE",
+        null,
+        amt,
+        "accountingEntries.ZAKAT_INTERBRANCH_OUT",
+      );
+      add(
+        "INTERBRANCH_CLEARING",
+        null,
+        amt.negated(),
+        "accountingEntries.ZAKAT_INTERBRANCH_OUT",
+      );
+    } else if (
+      key.startsWith("ZAKAT_INTERBRANCH_IN:") &&
+      row.branchId != null
+    ) {
+      add(
+        "ZAKAT_PAYABLE",
+        null,
+        amt.negated(),
+        "accountingEntries.ZAKAT_INTERBRANCH_IN",
+      );
+      add(
+        "INTERBRANCH_CLEARING",
+        Number(row.branchId),
+        amt,
+        "accountingEntries.ZAKAT_INTERBRANCH_IN",
       );
     }
   }

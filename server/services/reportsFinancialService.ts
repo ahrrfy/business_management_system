@@ -1893,7 +1893,7 @@ export async function getFinancialPosition(
         ? (rowsOf(
             await db.execute(sql`
           SELECT CAST(COALESCE(SUM(CASE
-            WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%' THEN ae.amount
+            WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%' OR ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_IN:%' THEN ae.amount
             WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%' THEN -ae.amount
             ELSE 0
           END), 0) AS CHAR) AS balance
@@ -1901,6 +1901,7 @@ export async function getFinancialPosition(
           WHERE (
             ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%'
             OR ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%'
+            OR ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_IN:%'
           )
             AND ae.branchId = ${bId}
             ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
@@ -1944,6 +1945,8 @@ export async function getFinancialPosition(
             WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%' THEN -ae.amount
             WHEN ae.dedupeKey LIKE 'ZAKAT_ACCRUAL:%' OR ae.dedupeKey LIKE 'ZAKAT_REVERSAL:%' THEN ae.amount
             WHEN ae.dedupeKey LIKE 'ZAKAT_SETTLEMENT:%' THEN -ae.amount
+            WHEN ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_IN:%' THEN ae.amount
+            WHEN ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_OUT:%' THEN -ae.amount
             ELSE 0
           END), 0) AS CHAR) AS balance
         FROM accountingEntries ae
@@ -1956,6 +1959,8 @@ export async function getFinancialPosition(
           OR ae.dedupeKey LIKE 'ZAKAT_ACCRUAL:%'
           OR ae.dedupeKey LIKE 'ZAKAT_REVERSAL:%'
           OR ae.dedupeKey LIKE 'ZAKAT_SETTLEMENT:%'
+          OR ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_IN:%'
+          OR ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_OUT:%'
         )
           ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
           ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
