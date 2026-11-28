@@ -101,14 +101,16 @@ function SectionCard({
   title,
   subtitle,
   count,
+  failed,
   children,
 }: {
   title: string;
   subtitle?: string;
   count?: number;
+  failed?: boolean;
   children: React.ReactNode;
 }) {
-  if (typeof count === "number" && count === 0) {
+  if (!failed && typeof count === "number" && count === 0) {
     return (
       <Card>
         <details className="group">
@@ -130,19 +132,30 @@ function SectionCard({
     );
   }
   return (
-    <Card>
+    <Card className={failed ? "border-destructive/40" : undefined}>
       <CardHeader className="py-2.5 px-3.5">
         <CardTitle className="flex items-center justify-between text-sm">
           <span>{title}</span>
-          {typeof count === "number" && count > 0 && (
+          {failed ? (
+            <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-semibold text-destructive">
+              تعذر الفحص
+            </span>
+          ) : typeof count === "number" && count > 0 ? (
             <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-semibold text-destructive tabular-nums">
               {count}
             </span>
-          )}
+          ) : null}
         </CardTitle>
         {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
       </CardHeader>
-      <CardContent className="p-0 overflow-x-auto">{children}</CardContent>
+      <CardContent className="p-0 overflow-x-auto">
+        {failed && (
+          <p className="border-b bg-destructive/5 px-3.5 py-2.5 text-xs font-medium text-destructive">
+            تعذر تشغيل استعلام هذا الكاشف الرقابي — لا تعد النتيجة سليمة حتى معالجة الخطأ وإعادة التحديث.
+          </p>
+        )}
+        {children}
+      </CardContent>
     </Card>
   );
 }
@@ -159,6 +172,7 @@ export default function AnomalyWatch() {
     branchId: resolveScopedBranchFilter(me.data, branchId),
   });
   const aw: AW | undefined = q.data;
+  const failedSet = new Set(aw?.failedSources ?? []);
 
   const kpis: KpiItem[] = aw
     ? [
@@ -315,8 +329,8 @@ export default function AnomalyWatch() {
       rows: [
         {
           detector: "فجوات تسلسل الترقيم",
-          flaggedCount: fmtAr(aw.kpis.sequenceGapDays),
-          detail: aw.kpis.sequenceGapDays > 0 ? "تحذير حرج — أيام بفجوات ترقيم" : "سليم (0)",
+          flaggedCount: failedSet.has("D6") ? "تعذر الفحص" : fmtAr(aw.kpis.sequenceGapDays),
+          detail: failedSet.has("D6") ? "تعطل مصدر الكاشف" : aw.kpis.sequenceGapDays > 0 ? "تحذير حرج — أيام بفجوات ترقيم" : "سليم (0)",
         },
         {
           detector: "بيع دون الكلفة",
@@ -428,12 +442,28 @@ export default function AnomalyWatch() {
         <p className="p-8 text-center text-sm text-muted-foreground">لا بيانات.</p>
       ) : (
         <div className="space-y-4">
+          {aw.sourceErrors.length > 0 && (
+            <div role="alert" className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3.5 text-xs text-destructive">
+              <div className="flex items-start gap-2">
+                <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0" />
+                <div className="space-y-1">
+                  <p className="font-bold">تعذر تشغيل بعض الكواشف الرقابية — لا تعد الأقسام المتعطلة سليمة</p>
+                  <p>المصادر المتأثرة: {aw.sourceErrors.join(" · ")}</p>
+                </div>
+              </div>
+              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void q.refetch()}>
+                إعادة المحاولة
+              </Button>
+            </div>
+          )}
+
           {/* D6 — الأخطر أولاً حين يقع */}
-          {aw.sequenceGaps.rows.length > 0 && (
+          {(aw.sequenceGaps.rows.length > 0 || failedSet.has("D6")) && (
             <SectionCard
               title="فجوات تسلسل الترقيم — تحذير حرج"
               subtitle="الترقيم لا يثقب من التطبيق إطلاقاً؛ الفجوة تعني حذف صفوف من قاعدة البيانات مباشرةً."
               count={aw.sequenceGaps.rows.length}
+              failed={failedSet.has("D6")}
             >
               <DataTable<AW["sequenceGaps"]["rows"][number]>
                 {...DETECTOR_TABLE}
@@ -460,6 +490,7 @@ export default function AnomalyWatch() {
             title="بيع دون الكلفة"
             subtitle="أسطر بيع صافيها أقل من كلفتها وقت البيع (لقطة الكلفة التاريخية). الهدايا مجهولة الكلفة مستثناة."
             count={aw.kpis.belowCostLines}
+            failed={failedSet.has("D1A") || failedSet.has("D1B")}
           >
             {aw.belowCost.cashiers.length === 0 ? (
               <p className="p-6 text-center text-sm text-muted-foreground">لا بيع دون الكلفة في الفترة.</p>
@@ -499,6 +530,7 @@ export default function AnomalyWatch() {
             title="الخصومات اليدوية حسب الكاشير"
             subtitle={`المؤشر: نسبة ≥ ضعفَي متوسط النطاق (${aw.discounts.scopeAvgRatePct}%) و≥ ٥٪. خصم العروض آليّ ويُعرض للسياق فقط.`}
             count={aw.kpis.flaggedDiscountCashiers}
+            failed={failedSet.has("D2")}
           >
             <DataTable<AW["discounts"]["rows"][number]>
               {...DETECTOR_TABLE}
@@ -522,6 +554,7 @@ export default function AnomalyWatch() {
             title="تركّز المرتجعات"
             subtitle={`نسبة مرتجعات مبيعات كل بائع (متوسط النطاق ${aw.returns.scopeAvgRatePct}%). «معالجو الإرجاع» من سجلّ التدقيق — قد ينقص.`}
             count={aw.kpis.flaggedReturnSellers}
+            failed={failedSet.has("D3A") || failedSet.has("D3B")}
           >
             <DataTable<AW["returns"]["sellers"][number]>
               {...DETECTOR_TABLE}
@@ -557,6 +590,7 @@ export default function AnomalyWatch() {
             title="عجوزات الورديات"
             subtitle="المؤشر: ورديتا عجزٍ فأكثر بالفترة أو إجمالي عجز ≥ ٢٥٬٠٠٠ د.ع. الفائض يُعرض أيضاً (قد يدل على بيع غير مسجَّل)."
             count={aw.kpis.flaggedShortageCashiers}
+            failed={failedSet.has("D4")}
           >
             <DataTable<AW["shiftShortages"]["rows"][number]>
               {...DETECTOR_TABLE}
@@ -579,6 +613,7 @@ export default function AnomalyWatch() {
             title="السندات المعكوسة"
             subtitle="سندات قبض/صرف عُكست بالفترة. المؤشر: عاكسٌ عكس سندَين فأكثر."
             count={aw.kpis.reversedVouchers}
+            failed={failedSet.has("D5")}
           >
             <DataTable<AW["reversedVouchers"]["rows"][number]>
               {...DETECTOR_TABLE}
@@ -602,6 +637,7 @@ export default function AnomalyWatch() {
             title="تركّز سحوبات بضاعة الأمانة"
             subtitle="سندات سحب/استبدال بضاعة أمانة تُعيدها لمودِعها بلا فاعلٍ ثانٍ. المؤشر: مُنشئٌ أنشأ ٣ سندات فأكثر بالفترة."
             count={aw.kpis.flaggedConsignWithdrawers}
+            failed={failedSet.has("D7")}
           >
             <DataTable<AW["consignWithdrawals"]["rows"][number]>
               {...DETECTOR_TABLE}
@@ -623,6 +659,7 @@ export default function AnomalyWatch() {
             title="طلبات محفوظة مموّلة أُلغيت بلا تثبيت"
             subtitle="طلبٌ قُبض عليه عربون ثم رُدَّ وأُلغي بلا فاتورة — كل مستندٍ سليمٌ فردياً، والتكرار هو الإشارة. المؤشر: مُنشئٌ له طلبان فأكثر بالفترة."
             count={aw.kpis.flaggedCancelledFundedDrafters}
+            failed={failedSet.has("D8")}
           >
             <DataTable<AW["cancelledFundedDrafts"]["rows"][number]>
               {...DETECTOR_TABLE}
@@ -644,6 +681,7 @@ export default function AnomalyWatch() {
             title="تركّز قبض رصيد زين"
             subtitle="رصيد الاتصال بلا قسيمة جهازٍ ولا سجلّ مصرف — تركّزه لدى موظفٍ إشارةُ «نقدٌ قُبض وسُجِّل رصيداً». المؤشر: ≥٣٠٪ من وارده وبمبلغ ≥١٠٠ ألف بالفترة."
             count={aw.kpis.flaggedTelecomCollectors}
+            failed={failedSet.has("D9")}
           >
             <DataTable<AW["telecomShares"]["rows"][number]>
               {...DETECTOR_TABLE}
@@ -666,6 +704,7 @@ export default function AnomalyWatch() {
             title="طلبات محفوظة مموّلة معلّقة أكثر من يوم"
             subtitle="مالُ زبونٍ مقبوضٌ عربوناً وطلبُه ما زال معلّقاً بلا فاتورةٍ ولا إلغاء — كل صفٍّ إنذارٌ يُتابَع (تثبيتٌ أو ردّ). لقطة حاضرة لا تتقيّد بالفترة."
             count={aw.kpis.fundedStaleDrafts}
+            failed={failedSet.has("D10")}
           >
             <div className="border-b bg-muted/20 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-muted-foreground">
@@ -746,6 +785,7 @@ export default function AnomalyWatch() {
             title="تركّز التسديد على فواتير الغير"
             subtitle="القبض على فاتورة أنشأها زميلٌ مشروعٌ بنطاق الفرع — تكرارُه المكثّف لدى موظفٍ إشارةُ التفافٍ على مساءلة الدرج. المؤشر: ≥٥ تسديداتٍ بالفترة."
             count={aw.kpis.flaggedOthersCollectors}
+            failed={failedSet.has("D11")}
           >
             <DataTable<AW["othersCollections"]["rows"][number]>
               {...DETECTOR_TABLE}
@@ -766,6 +806,7 @@ export default function AnomalyWatch() {
             title="خفض إجمالي طلبٍ بعد قبض عربونه"
             subtitle="خفضُ الطلب فوق المحتجز مشروعٌ — تكرارُه لدى موظفٍ إشارةُ تلاعبٍ بالأسعار بعد القبض. المؤشر: ≥٣ أحداثٍ بالفترة (من سجلّ التدقيق — best-effort)."
             count={aw.kpis.flaggedFundedReducers}
+            failed={failedSet.has("D12")}
           >
             <DataTable<AW["fundedReductions"]["rows"][number]>
               {...DETECTOR_TABLE}
@@ -785,6 +826,7 @@ export default function AnomalyWatch() {
             title="عُهد توصيل متقادمة"
             subtitle="نقدٌ بيد مندوب/شركة لم يُورَّد: العلم عند عمر ≥١٤ يوماً لأقدم إرسالية مفتوحة، أو عهدة ≥٢٠٠ ألف. لقطة حالةٍ راهنة — لا تتقيد بفترة التقرير."
             count={aw.kpis.flaggedDeliveryCustody}
+            failed={failedSet.has("D13")}
           >
             <DataTable<AW["deliveryCustodyAging"]["rows"][number]>
               {...DETECTOR_TABLE}
@@ -806,6 +848,7 @@ export default function AnomalyWatch() {
             title="توريدات توصيل بعجز متكرّر"
             subtitle="توريدُ أقلَّ من المتوقّع مرةً قد يكون ظرفاً؛ تكرارُه لنفس الجهة (≥٣ بالفترة) نمطُ «سلّم أقل» يستوجب المتابعة."
             count={aw.kpis.flaggedDeliveryShortRemits}
+            failed={failedSet.has("D14")}
           >
             <DataTable<AW["deliveryShortRemits"]["rows"][number]>
               {...DETECTOR_TABLE}

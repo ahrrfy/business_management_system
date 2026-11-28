@@ -97,6 +97,7 @@ export default function VoucherFormShared(props: VoucherFormProps) {
     hardBlock,
     supplierAdvanceRefundBlocked,
     treasuryNotice,
+    isOwner,
     awaitsOwnerDisbursement,
     recent,
     balanceWarn,
@@ -328,9 +329,9 @@ export default function VoucherFormShared(props: VoucherFormProps) {
           className={submitColor}
           title={hardBlock ? "افتح وردية قبل سند نقدي للكاشير" : "Ctrl+S"}
         >
-          {voucherCreateActionLabel(direction, create.isPending)}
+          {voucherCreateActionLabel(direction, create.isPending, direction === "OUT" && !isOwner)}
         </Button>
-        {isReceipt && (
+        {(isReceipt || isOwner) && (
           <>
             <Button
               variant="outline"

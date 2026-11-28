@@ -1298,13 +1298,13 @@ export async function createVoucherTx(
         resultBalanceAfter = toDbMoney(money(supBefore.currentBalance).plus(amount));
         resultExcessUnallocated = "0.00";
       }
-    } else if (input.partyType === "DELIVERY_PARTY" && input.partyId) {
+    } else if (input.partyType === "DELIVERY_PARTY" && input.partyId && direction === "IN") {
       const [dpBefore] = await tx
         .select({ currentBalance: deliveryParties.currentBalance })
         .from(deliveryParties)
         .where(eq(deliveryParties.id, input.partyId))
         .for("update");
-      const delta = direction === "IN" ? amount.neg() : amount;
+      const delta = amount.neg();
       await adjustDeliveryBalance(
         tx,
         input.partyId,
@@ -1315,18 +1315,16 @@ export async function createVoucherTx(
         resultBalanceAfter = toDbMoney(money(dpBefore.currentBalance).plus(delta));
         resultExcessUnallocated = "0.00";
       }
-      if (direction === "IN") {
-        await appendDeliveryLedgerEntry(tx, {
-          eventKey: `VOUCHER:${receiptId}:COD_REMITTED:${Date.now()}`,
-          partyId: input.partyId,
-          branchId: input.branchId,
-          entryType: "COD_REMITTED",
-          amount: toDbMoney(amount),
-          notes: description,
-          actorUserId: actor.userId,
-          occurredAt: new Date(voucherDate),
-        });
-      }
+      await appendDeliveryLedgerEntry(tx, {
+        eventKey: `VOUCHER:${receiptId}:COD_REMITTED`,
+        partyId: input.partyId,
+        branchId: input.branchId,
+        entryType: "COD_REMITTED",
+        amount: toDbMoney(amount),
+        notes: description,
+        actorUserId: actor.userId,
+        occurredAt: new Date(voucherDate),
+      });
     }
 
     if (resultBalanceBefore != null && resultBalanceAfter != null && input.partyId != null) {

@@ -13,6 +13,7 @@
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   branchStock,
+  customerContractPrices,
   customers,
   productPrices,
   products,
@@ -27,6 +28,7 @@ import { loadVariantAvailability } from "../catalog/variantAvailability";
 import type {
   OfflineCatalogRow,
   OfflineCatalogSnapshot,
+  OfflineContractPriceRow,
   OfflineCustomersSnapshot,
   OfflinePriceTier,
   OfflineStockRow,
@@ -136,6 +138,14 @@ async function catalogVersionParts(
     .from(promotionTiers)
     .innerJoin(promotions, eq(promotionTiers.promotionId, promotions.id))
     .where(posAutoPromoWhere);
+  const [contractCrc] = await db
+    .select({
+      cnt: sql<number>`count(*)`,
+      crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${customerContractPrices.id}, ${customerContractPrices.customerId}, ${customerContractPrices.productUnitId}, ${customerContractPrices.price}, ${customerContractPrices.isActive}))), 0)`,
+    })
+    .from(customerContractPrices)
+    .innerJoin(customers, eq(customerContractPrices.customerId, customers.id))
+    .where(and(eq(customerContractPrices.isActive, true), eq(customers.isActive, true)));
   return [
     // بادئة نسخة الاشتقاق: تُرفَع يدوياً عند أي تغيير في **صيغة** اللقطة (حقول/searchText…)
     // — بصمة الـCRC تلتقط تغيّر البيانات فقط، لا تغيّر الكود المُشتِق.
@@ -155,7 +165,7 @@ async function catalogVersionParts(
     // وsearchText للقطة، لتتطابق تسمية الكاشير أوفلاين مع الكاشير أونلاين تماماً + تضمين الحقلين في الـCRC.
     // v7: فلترة لقطة الأوفلاين ومخزونها وفق stockUsage القابل للبيع فقط + إدخال stockUsage في CRC.
     // v8 (M4 / F24): تضمين العروض الترويجية النشطة (ALL, POS_ONLY) وأهدافها وشرائحها في بصمة الـCRC.
-    "v9",
+    "v10",
     branchId == null ? "all" : `b${branchId}`,
     prod.cnt, prod.crc,
     vars.cnt, vars.crc,
@@ -165,6 +175,7 @@ async function catalogVersionParts(
     promo.cnt, promo.crc,
     promoTargets.cnt, promoTargets.crc,
     promoTiers.cnt, promoTiers.crc,
+    contractCrc.cnt, contractCrc.crc,
   ].join("|");
 }
 
@@ -211,7 +222,7 @@ export async function buildCatalogSnapshot(
 ): Promise<OfflineCatalogSnapshot> {
   const db = requireDbOrThrow();
 
-  const [version, base, priceRows, aliasRows, promoRows] = await Promise.all([
+  const [version, base, priceRows, aliasRows, promoRows, activeContractRows] = await Promise.all([
     catalogVersionParts(db, opts.branchId),
     db
       .select({
@@ -266,6 +277,26 @@ export async function buildCatalogSnapshot(
       .select()
       .from(promotions)
       .where(posAutoPromoPredicate(opts.branchId)),
+    db
+      .select({
+        customerId: customerContractPrices.customerId,
+        productUnitId: customerContractPrices.productUnitId,
+        price: customerContractPrices.price,
+      })
+      .from(customerContractPrices)
+      .innerJoin(customers, eq(customerContractPrices.customerId, customers.id))
+      .innerJoin(productUnits, eq(customerContractPrices.productUnitId, productUnits.id))
+      .innerJoin(productVariants, eq(productUnits.variantId, productVariants.id))
+      .innerJoin(products, eq(productVariants.productId, products.id))
+      .where(
+        and(
+          eq(customerContractPrices.isActive, true),
+          eq(customers.isActive, true),
+          eq(productUnits.isActive, true),
+          eq(productVariants.isActive, true),
+          eq(products.isActive, true),
+        ),
+      ),
   ]);
 
   const promoIds = promoRows.map((p) => Number(p.id));
@@ -434,7 +465,19 @@ export async function buildCatalogSnapshot(
     };
   });
 
-  return { version, generatedAt: new Date().toISOString(), rows, promotions: exportedPromotions };
+  const exportedContractPrices: OfflineContractPriceRow[] = activeContractRows.map((c) => ({
+    customerId: Number(c.customerId),
+    productUnitId: Number(c.productUnitId),
+    price: String(c.price),
+  }));
+
+  return {
+    version,
+    generatedAt: new Date().toISOString(),
+    rows,
+    promotions: exportedPromotions,
+    contractPrices: exportedContractPrices,
+  };
 }
 
 export async function buildStockSnapshot(branchId: number): Promise<OfflineStockRow[]> {

@@ -51,6 +51,7 @@ import { adjustCustomerBalance, computeInvoiceStatus, postEntry } from "./ledger
 import { createPostingIntent, creditLine, debitLine, signedPostingLines } from "./accounting/postingEngine";
 import { money, round2, roundCashIQD, toDbMoney } from "./money";
 import { resolveInvoiceNumberTx } from "./sale/invoiceNumbering";
+import { resolveContractPrices } from "./contractPriceService";
 import { getUnitPrice, resolveTier, tryGetUnitPrice, type PriceTier } from "./pricing";
 import { withTx, type Actor } from "./tx";
 import { consumeApproval, validateApproval } from "./creditApprovalService";
@@ -742,6 +743,14 @@ export async function createPrintSaleInTx(
     // H6 (انجراف القناتين): كانت قناة الطباعة تحرس **تحت التكلفة** وحدها، بينما مسار البيع يحرس
     // الانحراف عن السعر المرجعيّ أيضاً ⇒ سياستان مختلفتان لنفس القرار الماليّ على شاشتين. توحيدُهما
     // هنا يُغلق الباب الخلفيّ: تنازلٌ سعريّ كبيرٌ فوق التكلفة كان يمرّ بلا اعتمادٍ ولا وسمٍ تدقيقيّ.
+    const contractPrices = input.customerId
+      ? await resolveContractPrices(
+          tx,
+          input.customerId,
+          input.lines.map((l) => l.productUnitId),
+        )
+      : new Map<number, string>();
+
     let manualDiscountGateTriggered = false;
     let maxManualLineDiscountPct = 0;
     let sumManualLineDiscountsD = money(0);
@@ -750,13 +759,13 @@ export async function createPrintSaleInTx(
     for (let idx = 0; idx < input.lines.length; idx++) {
       const l = input.lines[idx]!;
       const { baseQuantity } = await convertToBaseQuantity(tx, l.productUnitId, l.quantity, l.variantId);
-      // H6: مرجعُ القياس هو سعر القائمة (غير رامٍ) — القناة تُسعَّر يدوياً بطبيعتها، لكنّ وجود
-      // مرجعٍ يجعل الانحراف قابلاً للقياس. بلا مرجع ⇒ لا بوّابة (تلك حالة H7 لا H6).
-      const listRef = await tryGetUnitPrice(tx, l.productUnitId, tier);
+      const contractPriceStr = contractPrices.get(l.productUnitId);
+      const contractRef = contractPriceStr != null ? money(contractPriceStr) : null;
+      const listRef = contractRef ?? (await tryGetUnitPrice(tx, l.productUnitId, tier));
       const unitPrice =
         l.unitPriceOverride != null && l.unitPriceOverride !== ""
           ? money(l.unitPriceOverride)
-          : (listRef ?? (await getUnitPrice(tx, l.productUnitId, tier)));
+          : (contractRef ?? listRef ?? (await getUnitPrice(tx, l.productUnitId, tier)));
       const lineRes = computeLineTotal({
         unitPrice,
         quantity: money(l.quantity),

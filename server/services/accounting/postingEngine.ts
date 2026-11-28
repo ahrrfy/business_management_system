@@ -122,6 +122,7 @@ export type PostingProfile =
   | "PAYMENT_IN_TREASURY"
   | "PAYMENT_IN_COURIER"
   | "PAYMENT_IN_DELIVERY_PARTY"
+  | "PAYMENT_IN_COURIER_PAYABLE_REVERSAL"
   | "PAYMENT_IN_PAYROLL_NET_RETURN"
   | "PAYMENT_IN_PAYROLL_TAX_RETURN"
   | "PAYMENT_IN_PAYROLL_SS_RETURN"
@@ -136,6 +137,7 @@ export type PostingProfile =
   | "PAYMENT_OUT_EMPLOYEE_ADVANCE"
   | "PAYMENT_OUT_EMPLOYEE_ADVANCE_REPAYMENT_RETURN"
   | "PAYMENT_OUT_COURIER"
+  | "PAYMENT_OUT_DELIVERY_FLOAT_REVERSAL"
   | "PAYMENT_OUT_PAYROLL_NET"
   | "PAYMENT_OUT_PAYROLL_TAX_REMIT"
   | "PAYMENT_OUT_PAYROLL_SS_REMIT"
@@ -190,6 +192,8 @@ export type PostingProfile =
   | "ADJUST_TERMINATION_ADVANCE_TRANSFER_REVERSAL"
   | "ADJUST_CUSTOMER_AR_INTERBRANCH_OUT"
   | "ADJUST_CUSTOMER_AR_INTERBRANCH_IN"
+  | "ADJUST_FIXED_ASSET_INTERBRANCH_OUT"
+  | "ADJUST_FIXED_ASSET_INTERBRANCH_IN"
   | "ADJUST_EXPENSE_ACCRUAL"
   | "ADJUST_EXPENSE_ACCRUAL_REVERSAL"
   | "ADJUST_FIXED_ASSET_ACCRUAL"
@@ -300,6 +304,7 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "PAYMENT_IN_TREASURY",
     "PAYMENT_IN_COURIER",
     "PAYMENT_IN_DELIVERY_PARTY",
+    "PAYMENT_IN_COURIER_PAYABLE_REVERSAL",
     "PAYMENT_IN_PAYROLL_NET_RETURN",
     "PAYMENT_IN_PAYROLL_TAX_RETURN",
     "PAYMENT_IN_PAYROLL_SS_RETURN",
@@ -319,6 +324,7 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "PAYMENT_OUT_EMPLOYEE_ADVANCE",
     "PAYMENT_OUT_EMPLOYEE_ADVANCE_REPAYMENT_RETURN",
     "PAYMENT_OUT_COURIER",
+    "PAYMENT_OUT_DELIVERY_FLOAT_REVERSAL",
     "PAYMENT_OUT_PAYROLL_NET",
     "PAYMENT_OUT_PAYROLL_TAX_REMIT",
     "PAYMENT_OUT_PAYROLL_SS_REMIT",
@@ -386,6 +392,8 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "ADJUST_TERMINATION_ADVANCE_TRANSFER_REVERSAL",
     "ADJUST_CUSTOMER_AR_INTERBRANCH_OUT",
     "ADJUST_CUSTOMER_AR_INTERBRANCH_IN",
+    "ADJUST_FIXED_ASSET_INTERBRANCH_OUT",
+    "ADJUST_FIXED_ASSET_INTERBRANCH_IN",
     "ADJUST_EXPENSE_ACCRUAL",
     "ADJUST_EXPENSE_ACCRUAL_REVERSAL",
     "ADJUST_FIXED_ASSET_ACCRUAL",
@@ -1294,6 +1302,17 @@ export const PROFILE_POLICIES = Object.freeze({
       requireRoleComponents: [...CASH_ASSETS, "DELIVERY_FLOAT"],
     },
   ),
+  PAYMENT_IN_COURIER_PAYABLE_REVERSAL: profilePolicy(
+    "PAYMENT_IN",
+    CASH_ASSETS,
+    ["COURIER_PAYABLE"],
+    {
+      sourceAssertions: [
+        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", CASH_ASSETS),
+      ],
+      requireRoleComponents: [...CASH_ASSETS, "COURIER_PAYABLE"],
+    },
+  ),
   PAYMENT_IN_PAYROLL_NET_RETURN: profilePolicy(
     "PAYMENT_IN",
     [...CASH_ASSETS, "ROUNDING_DIFF"],
@@ -1512,6 +1531,17 @@ export const PROFILE_POLICIES = Object.freeze({
         "DELIVERY_EXPENSE",
         ...CASH_ASSETS,
       ],
+    },
+  ),
+  PAYMENT_OUT_DELIVERY_FLOAT_REVERSAL: profilePolicy(
+    "PAYMENT_OUT",
+    ["DELIVERY_FLOAT"],
+    CASH_ASSETS,
+    {
+      sourceAssertions: [
+        sourceAssertion("amount", "CREDIT_MINUS_DEBIT", CASH_ASSETS),
+      ],
+      requireRoleComponents: ["DELIVERY_FLOAT", ...CASH_ASSETS],
     },
   ),
   PAYMENT_OUT_OTHER: profilePolicy(
@@ -2199,6 +2229,40 @@ export const PROFILE_POLICIES = Object.freeze({
         sourceAssertion("amount", "DEBIT_MINUS_CREDIT", ["INTERBRANCH_CLEARING"]),
       ],
       requireRoleComponents: ["INTERBRANCH_CLEARING", "AR"],
+    },
+  ),
+  ADJUST_FIXED_ASSET_INTERBRANCH_OUT: profilePolicy(
+    "ADJUST",
+    ["INTERBRANCH_CLEARING", "ACCUMULATED_DEPRECIATION"],
+    ["FIXED_ASSETS"],
+    {
+      reversible: false,
+      requiredCreditRoles: ["FIXED_ASSETS"],
+      sourceAssertions: [
+        sourceAssertion("amount", "CREDIT_MINUS_DEBIT", ["FIXED_ASSETS"]),
+      ],
+      requireRoleComponents: [
+        "FIXED_ASSETS",
+        "ACCUMULATED_DEPRECIATION",
+        "INTERBRANCH_CLEARING",
+      ],
+    },
+  ),
+  ADJUST_FIXED_ASSET_INTERBRANCH_IN: profilePolicy(
+    "ADJUST",
+    ["FIXED_ASSETS"],
+    ["INTERBRANCH_CLEARING", "ACCUMULATED_DEPRECIATION"],
+    {
+      reversible: false,
+      requiredDebitRoles: ["FIXED_ASSETS"],
+      sourceAssertions: [
+        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", ["FIXED_ASSETS"]),
+      ],
+      requireRoleComponents: [
+        "FIXED_ASSETS",
+        "ACCUMULATED_DEPRECIATION",
+        "INTERBRANCH_CLEARING",
+      ],
     },
   ),
   ADJUST_EXPENSE_ACCRUAL: profilePolicy(

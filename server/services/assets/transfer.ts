@@ -1,15 +1,28 @@
 // مناقلة أصل ثابت بين فروع الشركة وتحديث الموقع والعهدة.
 import { TRPCError } from "@trpc/server";
+import Decimal from "decimal.js";
 import { and, eq, isNull } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
+  accrualObligations,
   assetCustodyLog,
   branches,
   employees,
   fixedAssets,
 } from "../../../drizzle/schema";
+import {
+  createPostingIntent,
+  creditLine,
+  debitLine,
+  type PostingSourceComponents,
+} from "../accounting/postingEngine";
+
+type PostingLineInput = ReturnType<typeof debitLine>;
 import { companyBranchScope } from "../companyBranchScope";
-import { toDateStr } from "../money";
+import { postEntry } from "../ledgerService";
+import { money, toDateStr } from "../money";
+import { nextCounterValue } from "../numbering";
+import { assertPeriodOpen } from "../periodLockService";
 import type { Actor } from "../tx";
 import { withTx } from "../tx";
 import { loadForUpdate } from "./helpers";
@@ -43,6 +56,48 @@ export async function transferAssetBranch(
           what: "تعذرت مناقلة الأصل",
           why: "الأصل مُستبعَد أو خارج الخدمة نهائياً",
           doThis: "اختر أصلاً نشطاً لنقله بين الفروع",
+        }),
+      });
+    }
+
+    const transferDateObj = new Date(`${today}T00:00:00.000Z`);
+    if (Number.isNaN(transferDateObj.getTime())) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذرت مناقلة الأصل",
+          why: "تاريخ المناقلة المدخل غير صالح",
+          doThis: "أدخل تاريخا صحيحا بصيغة YYYY-MM-DD ثم أعد المحاولة",
+        }),
+      });
+    }
+    await assertPeriodOpen(tx, transferDateObj);
+
+    const obligations = await tx
+      .select({
+        id: accrualObligations.id,
+        kind: accrualObligations.kind,
+        status: accrualObligations.status,
+      })
+      .from(accrualObligations)
+      .where(eq(accrualObligations.assetId, input.assetId))
+      .for("update");
+    const unsettledAcquisition = obligations.find(
+      (ob) =>
+        (ob.kind === "ASSET_ACQUISITION_CASH" ||
+          ob.kind === "ASSET_ACQUISITION_SUPPLIER") &&
+        ob.status !== "PAID" &&
+        ob.status !== "RECOGNITION_REVERSED" &&
+        ob.status !== "REFUNDED",
+    );
+    if (unsettledAcquisition) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذرت مناقلة الأصل الثابت بين الفروع",
+          why: "يوجد على الأصل التزام استحواذ غير مسوى أو سند صرف معلق في فرع الاستحواذ الأصلي",
+          doThis:
+            "أكمل تسوية واعتماد التزام شراء الأصل في فرعه الحالي أولا ثم أعد المناقلة",
         }),
       });
     }
@@ -150,6 +205,84 @@ export async function transferAssetBranch(
         toDate: null,
         note: `استلام عهدة بموجب مناقلة إلى فرع ${targetBranch.name}: ${input.reason}`,
       });
+    }
+
+    if (a.branchId != null) {
+      const sourceBranchId = Number(a.branchId);
+      const grossCost = money(a.purchaseValue ?? "0");
+      const accumDepr = Decimal.min(
+        Decimal.max(money(a.accumulatedDepreciation ?? "0"), 0),
+        grossCost,
+      );
+      const nbv = Decimal.max(grossCost.minus(accumDepr), 0);
+      if (grossCost.gt(0)) {
+        const transferSeq = await nextCounterValue(
+          tx as any,
+          `asset_branch_transfer_${input.assetId}`,
+        );
+        const outLines: PostingLineInput[] = [];
+        const outDebits: Partial<Record<"ACCUMULATED_DEPRECIATION" | "INTERBRANCH_CLEARING", Decimal>> = {};
+        if (accumDepr.gt(0)) {
+          outLines.push(debitLine("ACCUMULATED_DEPRECIATION", accumDepr));
+          outDebits.ACCUMULATED_DEPRECIATION = accumDepr;
+        }
+        if (nbv.gt(0)) {
+          outLines.push(debitLine("INTERBRANCH_CLEARING", nbv));
+          outDebits.INTERBRANCH_CLEARING = nbv;
+        }
+        outLines.push(creditLine("FIXED_ASSETS", grossCost));
+        const outSource: PostingSourceComponents = {
+          roleDebits: outDebits,
+          roleCredits: { FIXED_ASSETS: grossCost },
+        };
+        await postEntry(tx, {
+          entryType: "ADJUST",
+          branchId: sourceBranchId,
+          amount: grossCost,
+          entryDate: transferDateObj,
+          createdBy: actor.userId,
+          dedupeKey: `ASSET_XFER_OUT:${input.assetId}:${transferSeq}`,
+          notes: `مناقلة أصل ثابت ${a.code} صادرة إلى فرع ${targetBranch.name}: ${input.reason}`,
+          postingSourceComponents: outSource,
+          postingIntent: createPostingIntent(
+            "ADJUST_FIXED_ASSET_INTERBRANCH_OUT",
+            "ADJUST",
+            outLines,
+            outSource,
+          ),
+        });
+
+        const inLines: PostingLineInput[] = [debitLine("FIXED_ASSETS", grossCost)];
+        const inCredits: Partial<Record<"ACCUMULATED_DEPRECIATION" | "INTERBRANCH_CLEARING", Decimal>> = {};
+        if (accumDepr.gt(0)) {
+          inLines.push(creditLine("ACCUMULATED_DEPRECIATION", accumDepr));
+          inCredits.ACCUMULATED_DEPRECIATION = accumDepr;
+        }
+        if (nbv.gt(0)) {
+          inLines.push(creditLine("INTERBRANCH_CLEARING", nbv));
+          inCredits.INTERBRANCH_CLEARING = nbv;
+        }
+        const inSource: PostingSourceComponents = {
+          roleDebits: { FIXED_ASSETS: grossCost },
+          roleCredits: inCredits,
+        };
+        await postEntry(tx, {
+          entryType: "ADJUST",
+          branchId: input.targetBranchId,
+          amount: grossCost,
+          entryDate: transferDateObj,
+          createdBy: actor.userId,
+          dedupeKey: `ASSET_XFER_IN:${input.assetId}:${transferSeq}`,
+          notes: `مناقلة أصل ثابت ${a.code} واردة إلى فرع ${targetBranch.name}: ${input.reason}`,
+          postingSourceComponents: inSource,
+          postingIntent: createPostingIntent(
+            "ADJUST_FIXED_ASSET_INTERBRANCH_IN",
+            "ADJUST",
+            inLines,
+            inSource,
+          ),
+        });
+      }
     }
 
     // تحديث الفرع والموقع والعهدة على الأصل

@@ -1528,6 +1528,7 @@ export async function updateOnlineOrder(
         {
           lock: true,
           allowStaffCatalogUnits: true,
+          customerId: order.customerId ? Number(order.customerId) : null,
           deliveryContext: {
             actualDeliveryFee,
             freeShippingThreshold: freeThreshold,

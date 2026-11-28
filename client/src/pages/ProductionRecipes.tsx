@@ -129,7 +129,7 @@ export default function ProductionRecipes() {
     setName(r.name);
     setOut({ variantId: r.outputVariantId, productName: r.outputProductName ?? `#${r.outputVariantId}`, sku: r.outputSku ?? "", costPriceBase: String(r.outputCostPrice ?? "0"), units: [], unitId: r.outputProductUnitId, unitName: r.outputUnitName ?? "" });
     setLabor(String(r.laborPerOutputBase ?? "0"));
-    setWastePct(String(Math.round(Number(r.wasteStdPct ?? 0) * 100 * 100) / 100));
+    setWastePct(D(r.wasteStdPct ?? 0).times(100).toDecimalPlaces(2).toString());
     setComps((r.lines ?? []).map((l: any) => {
       const units: CompUnit[] = (l.units ?? []).map((u: any) => ({ productUnitId: u.productUnitId, unitName: u.unitName, conversionFactor: String(u.conversionFactor), isBaseUnit: u.isBaseUnit }));
       // أعِد بناء الوحدة المخزّنة: إن وُجد inputProductUnitId استعمله، وإلّا الوحدة الأساس (معامل 1).

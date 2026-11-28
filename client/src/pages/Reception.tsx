@@ -437,13 +437,13 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       return;
     }
     let cancelled = false;
-    void offlineSearchCatalog(debounced, effectiveTier, branchId, { limit: 15, includePrintServices: true }).then((rows) => {
+    void offlineSearchCatalog(debounced, effectiveTier, branchId, { limit: 15, includePrintServices: true, customerId: customer.customerId }).then((rows) => {
       if (!cancelled) setOfflineResults(rows as PosRow[]);
     });
     return () => {
       cancelled = true;
     };
-  }, [offline, debounced, effectiveTier]);
+  }, [offline, debounced, effectiveTier, branchId, customer.customerId]);
   const results = !canAction("catalog.posList") ? [] : offline ? offlineResults : (searchResults.data ?? []);
   const resultsEmpty = results.length === 0 && debounced.trim().length >= 2 && !(offline || searchResults.isFetching);
   // ش٠ — حارس سباق البحث (نمط POS searchSettled): Enter لا يضيف أول نتيجة إلا بعد استقرار

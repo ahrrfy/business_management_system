@@ -348,7 +348,7 @@ export default function ReservationsHub({ embedded = false, fixedBranchId, curre
       const accepted = await confirm({
         variant: "info", title: "تأكيد إجمالي التنفيذ الحالي",
         description: <span className="block space-y-2 text-sm">
-          {pricing.lines.map((line) => <span className="block" key={line.lineId}>{line.productName} — {line.unitName} × {formatQuantity(line.baseQuantity)}: {fmt(line.unitPrice)} د.ع للوحدة، الإجمالي {fmt(line.lineTotal)} د.ع</span>)}
+          {pricing.lines.map((line) => <span className="block" key={line.lineId}>{line.productName} — {line.unitName} × {formatQuantity(line.quantity)}: {fmt(line.unitPrice)} د.ع للوحدة{line.quotedUnitPrice != null && line.quotedUnitPrice !== line.unitPrice ? ` (سعر الحجز: ${fmt(line.quotedUnitPrice)} د.ع)` : ""}، الإجمالي {fmt(line.lineTotal)} د.ع</span>)}
           <span className="block font-bold">إجمالي التنفيذ الحالي: {fmt(pricing.total)} د.ع</span>
           <span className="block">مرجع الحجز: {pricing.referenceTotal == null ? "غير مكتمل" : `${fmt(pricing.referenceTotal)} د.ع`}؛ الفرق: {pricing.difference == null ? "غير محدد" : `${fmt(pricing.difference)} د.ع`}.</span>
           <span className="block">المبلغ المقبوض الآن: {fmt(payment?.amount ?? "0")} د.ع. أسعار الحجز مرجعية؛ ستصدر الفاتورة بالإجمالي الحالي أعلاه.</span>

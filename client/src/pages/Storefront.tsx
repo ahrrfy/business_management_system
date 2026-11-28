@@ -4,7 +4,7 @@ import { StorefrontHeader } from "@/components/storefront/StorefrontHeader";
 import { type BannerItem } from "@/components/storefront/StorefrontInlineStrip";
 import { storefrontVariantMedia } from "@/components/storefront/StorefrontMedia";
 import { type StorefrontProductForCartAction,recommendationNeedsSelection,storefrontProductCanBeOrdered } from "@/components/storefront/StorefrontRecommendations";
-import { type CartLine,type StorefrontCartSelection,addStorefrontCartLine,addStorefrontCartLines,applyStorefrontProductQuantityDelta,money,reconcileStorefrontCartPricing,reconcileStorefrontCartQuote,recordStorefrontCartChange,setStorefrontCartQuantity,summarizeStorefrontProductCartQuantities } from "@/components/storefront/storefrontCartMath";
+import { type CartLine,type StorefrontCartSelection,addStorefrontCartLine,addStorefrontCartLines,applyStorefrontProductQuantityDelta,computeStorefrontCartTotals,money,reconcileStorefrontCartPricing,reconcileStorefrontCartQuote,recordStorefrontCartChange,resolveQuotedUnitPricesForCartLines,setStorefrontCartQuantity,summarizeStorefrontProductCartQuantities } from "@/components/storefront/storefrontCartMath";
 import { type AvailabilityFilter,type CatalogSort,type Panel,type PriceFilter,type ShareFeedbackTone,STOREFRONT_FIVE_COL_MEDIA_QUERY,collectStorefrontFailures,hasStorefrontAnalyticsConsent,shouldAutoLoadStorefrontNextPage,storefrontCatalogPageLimit } from "@/components/storefront/storefrontCatalogModel";
 import { type StorefrontCustomization,type StorefrontCustomizationField,buildStorefrontCustomizationPayload,customizationCartKey,getStorefrontCustomizationConfig } from "@/components/storefront/storefrontCustomizationModel";
 import { type CustomizationStudioUploadState,isCustomizationUploadBlockingAddToCart } from "@/components/storefront/storefrontCustomizationUpload";
@@ -34,7 +34,7 @@ import { StorefrontFloatingCart } from "@/components/storefront/StorefrontFloati
 import { useOrderTrackingRefresh } from "@/hooks/useOrderTrackingRefresh";
 import { useStorefrontCoupon } from "@/hooks/useStorefrontCoupon";
 import { useStorefrontUrlSync } from "@/hooks/useStorefrontUrlSync";
-import { formatQuantity } from "@/lib/money";
+import { D,formatQuantity,round2 } from "@/lib/money";
 import { type RouterOutputs,trpc } from "@/lib/trpc";
 import { deliveryFeeFor } from "@shared/governorates";
 import { getStorefrontSearchSuggestions } from "@shared/storefrontSearchNormalize";
@@ -447,34 +447,38 @@ function StorefrontContent() {
     refetchOnWindowFocus: false,
   });
   const privateQuoteM = trpc.storefront.quoteOrderPrivate.useMutation();
+  const [privateQuoteResolvedKey, setPrivateQuoteResolvedKey] = useState<string | null>(null);
   const privateQuoteInput = useMemo(() => privateQuoteRequired ? ({
     ...(appliedCouponCode ? { couponCode: appliedCouponCode } : {}),
     governorate: form.governorate,
     lines: storefrontQuoteLines,
   }) : null, [appliedCouponCode, form.governorate, privateQuoteRequired, storefrontQuoteLines]);
+  const privateQuoteInputKey = useMemo(() => (privateQuoteInput ? JSON.stringify(privateQuoteInput) : null), [privateQuoteInput]);
   useEffect(() => {
-    if (panel !== "checkout" || cart.size === 0 || !privateQuoteInput) {
+    setPrivateQuoteResolvedKey(null);
+    if (panel !== "checkout" || cart.size === 0 || !privateQuoteInput || !privateQuoteInputKey) {
       privateQuoteM.reset();
       return;
     }
+    const targetKey = privateQuoteInputKey;
     privateQuoteM.reset();
-    privateQuoteM.mutate(privateQuoteInput);
-  // mutation functions are stable; request identity is the intentional trigger.
+    privateQuoteM.mutate(privateQuoteInput, { onSuccess: () => setPrivateQuoteResolvedKey(targetKey) });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cart.size, panel, privateQuoteInput]);
-
+  }, [cart.size, panel, privateQuoteInputKey]);
+  const freshPrivateQuoteData = privateQuoteRequired && privateQuoteInputKey != null && privateQuoteResolvedKey === privateQuoteInputKey ? privateQuoteM.data : undefined;
+  const privateQuoteAwaitingFresh = privateQuoteRequired && panel === "checkout" && cart.size > 0 && privateQuoteInputKey != null && privateQuoteResolvedKey !== privateQuoteInputKey && !privateQuoteM.isError;
   useEffect(() => {
     if (!appliedCouponCode) return;
     if (privateQuoteM.isError) {
       invalidateCoupon();
-    } else if (privateQuoteM.data) {
+    } else if (freshPrivateQuoteData) {
       persistValidCoupon(appliedCouponCode);
     }
-  }, [appliedCouponCode, privateQuoteM.data, privateQuoteM.isError, persistValidCoupon, invalidateCoupon]);
+  }, [appliedCouponCode, freshPrivateQuoteData, privateQuoteM.isError, persistValidCoupon, invalidateCoupon]);
 
   const quoteQ = {
-    data: privateQuoteRequired ? privateQuoteM.data : publicQuoteQ.data,
-    isFetching: privateQuoteRequired ? privateQuoteM.isPending : publicQuoteQ.isFetching,
+    data: privateQuoteRequired ? freshPrivateQuoteData : publicQuoteQ.data,
+    isFetching: privateQuoteRequired ? (privateQuoteM.isPending || privateQuoteAwaitingFresh) : publicQuoteQ.isFetching,
     isError: privateQuoteRequired ? privateQuoteM.isError : publicQuoteQ.isError,
     error: privateQuoteRequired ? privateQuoteM.error : publicQuoteQ.error,
   };
@@ -509,7 +513,7 @@ function StorefrontContent() {
           productUnitId: item.productUnitId,
           productId: item.productId,
           name: item.name,
-          price: Number(item.price).toFixed(2),
+          price: round2(D(item.price)).toFixed(2),
           imageUrl: item.imageUrl,
           unitName: item.unitName,
           variantLabel: cleanVariant,
@@ -617,17 +621,18 @@ function StorefrontContent() {
             })),
           };
           const currentRequiresPrivateQuote = Boolean(appliedCouponCode) || currentQuoteInput.lines.some((line) => line.customization != null);
+          const privateReq = { ...currentQuoteInput, ...(appliedCouponCode ? { couponCode: appliedCouponCode } : {}) };
           const quoted = currentRequiresPrivateQuote
-            ? await privateQuoteM.mutateAsync({ ...currentQuoteInput, ...(appliedCouponCode ? { couponCode: appliedCouponCode } : {}) })
+            ? await privateQuoteM.mutateAsync(privateReq).then((res) => { setPrivateQuoteResolvedKey(JSON.stringify(privateReq)); return res; })
             : await utils.storefront.quoteOrder.fetch(currentQuoteInput);
           const refreshedQuote = reconcileStorefrontCartQuote(cartRef.current, quoted.lines);
-          const totalChanged = failedAttempt == null ||
-            Number(quoted.total).toFixed(2) !== Number(failedAttempt.expectedGrandTotal).toFixed(2);
+          const totalChanged = failedAttempt == null || !round2(D(quoted.total)).eq(round2(D(failedAttempt.expectedGrandTotal)));
           if (refreshedQuote.unresolved === 0 && (refreshedQuote.priceChanged > 0 || totalChanged)) {
             cartRef.current = refreshedQuote.cart;
             setCart(refreshedQuote.cart);
+            const effectiveCouponAfterConflict = quoted.couponSuperseded ? null : appliedCouponCode;
             acceptedQuoteRef.current = {
-              fingerprint: storefrontCheckoutFingerprint(refreshedQuote.cart, formRef.current, appliedCouponCode),
+              fingerprint: storefrontCheckoutFingerprint(refreshedQuote.cart, formRef.current, effectiveCouponAfterConflict),
               total: quoted.total,
             };
             setCheckoutSafetyError(
@@ -951,16 +956,12 @@ function StorefrontContent() {
   const lastAddedItem = useMemo(() => cartLines[cartLines.length - 1] ?? null, [cartLines]);
   const cartHasCustomization = cartLines.some((line) => Boolean(line.customization));
   const cartCount = cartLines.reduce((s, l) => s + l.qty, 0);
-  const cartSubtotal = cartLines.reduce((s, l) => s + Number(l.price) * l.qty, 0);
   const deliveryFee = deliveryFeeFor(form.governorate);
   const freeThreshold = storefrontShippingThreshold(form.governorate, settingsQ.data?.freeShippingThreshold, settingsQ.data?.freeShippingThresholdGovernorates);
-  const qualifiesFree = freeThreshold > 0 && cartSubtotal >= freeThreshold;
-  const effectiveDeliveryFee = qualifiesFree ? 0 : deliveryFee;
-  const remainingForFree = freeThreshold > 0 ? Math.max(freeThreshold - cartSubtotal, 0) : 0;
-  const cartTotal = cartSubtotal + effectiveDeliveryFee;
-  const quotedSubtotal = quoteQ.data?.subtotal ?? cartSubtotal.toFixed(2);
-  const quotedDeliveryFee = quoteQ.data?.deliveryFee ?? effectiveDeliveryFee.toFixed(2);
-  const quotedTotal = quoteQ.data?.total ?? cartTotal.toFixed(2);
+  const { cartSubtotal, cartSubtotalFixed, qualifiesFree, effectiveDeliveryFeeFixed, cartTotalFixed } = computeStorefrontCartTotals(cartLines, deliveryFee, freeThreshold);
+  const quotedSubtotal = quoteQ.data?.subtotal ?? cartSubtotalFixed;
+  const quotedDeliveryFee = quoteQ.data?.deliveryFee ?? effectiveDeliveryFeeFixed;
+  const quotedTotal = quoteQ.data?.total ?? cartTotalFixed;
   const quotedCouponDiscount = quoteQ.data?.couponDiscount ?? "0.00";
   const couponSuperseded = Boolean(quoteQ.data?.couponSuperseded);
   const couponForCheckout = couponSuperseded ? null : appliedCouponCode;
@@ -1160,7 +1161,7 @@ function StorefrontContent() {
             ? `sf-${crypto.randomUUID()}`
             : `sf-${Date.now()}-${Math.floor(Math.random() * 1e9)}`,
           fingerprint,
-          expectedGrandTotal: acceptedQuote?.total ?? (quoteQ.data?.total ?? cartTotal.toFixed(2)),
+          expectedGrandTotal: acceptedQuote?.total ?? (quoteQ.data?.total ?? cartTotalFixed),
           createdAt: Date.now(),
         };
     // fail-closed قبل الشبكة: الرد الضائع آمن فقط إذا بقي نفس المفتاح بعد reload/PWA.
@@ -1171,6 +1172,7 @@ function StorefrontContent() {
     checkoutAttemptRef.current = attempt;
     setCheckoutAttempt(attempt);
     orderInFlightRef.current = true;
+    const quotedUnitPrices = resolveQuotedUnitPricesForCartLines(cartLines, quoteQ.data?.lines);
     createOrder.mutate({
       couponCode: couponForCheckout || undefined,
       customerName: name,
@@ -1180,11 +1182,11 @@ function StorefrontContent() {
       latitude: form.latitude ?? undefined,
       longitude: form.longitude ?? undefined,
       notes: form.notes.trim() || undefined,
-      lines: cartLines.map((l, index) => ({
+      lines: cartLines.map((l) => ({
         productUnitId: l.productUnitId,
         quantity: l.qty,
         customization: buildStorefrontCustomizationPayload(l.customization),
-        expectedUnitPrice: quoteQ.data?.lines[index]?.unitPrice ?? Number(l.price).toFixed(2),
+        expectedUnitPrice: quotedUnitPrices.get(l.cartKey) ?? round2(D(l.price)).toFixed(2),
       })),
       expectedGrandTotal: attempt.expectedGrandTotal,
       clientRequestId: attempt.clientRequestId,

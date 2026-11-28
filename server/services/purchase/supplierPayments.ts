@@ -540,12 +540,18 @@ function cashSourceError(
   });
 }
 
-async function treasurySourceAllowed(tx: Tx, actor: Actor): Promise<boolean> {
+async function treasurySourceAllowed(
+  tx: Tx,
+  actor: Actor,
+  operationKey:
+    | "supplierPayments.decidePayment"
+    | "supplierPayments.decideRefund" = "supplierPayments.decidePayment",
+): Promise<boolean> {
   // Listing the maker's own drawers is an input dependency, not treasury
   // custody. Treasury remains tied to the independent approval operation.
   const canonical = canonicalOperationAllowed(
     await loadOperationUserTx(tx, actor.userId),
-    "supplierPayments.decidePayment",
+    operationKey,
   );
   if (canonical !== undefined) return canonical;
   const [user] = await tx
@@ -1480,7 +1486,19 @@ export async function decideSupplierPaymentInTx(
   actor: Actor,
   capability?: SupplierPaymentTreasuryDecisionCapability,
 ) {
-  assertSupplierPaymentTreasuryDecisionAuthority(actor, capability);
+  if (
+    capability !== SUPPLIER_PAYMENT_TREASURY_DECISION_CAPABILITY &&
+    !(await treasurySourceAllowed(tx, actor, "supplierPayments.decidePayment"))
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر حسم طلب سداد المورد",
+        why: "قرار سداد المورد يتطلب صلاحية الخزينة الكاملة السارية على الحساب",
+        doThis: "اطلب المراجعة من مستخدم يملك صلاحية الخزينة الكاملة",
+      }),
+    });
+  }
   const decisionKey = required(input.decisionKey, "مفتاح القرار", 120);
   const reviewReason = required(input.reviewReason, "سبب القرار", 500);
   const hash = decisionPayloadHash(input.requestId, input.action, reviewReason);
@@ -1561,13 +1579,24 @@ export async function decideSupplierPaymentInTx(
     },
   });
   if (request.status !== "PENDING") {
-    if (request.decisionKey === decisionKey && request.decisionHash === hash)
+    if (request.decisionKey === decisionKey && request.decisionHash === hash) {
+      const existingPayment =
+        request.status === "APPROVED"
+          ? (
+              await tx
+                .select({ id: supplierPayments.id })
+                .from(supplierPayments)
+                .where(eq(supplierPayments.requestId, input.requestId))
+                .limit(1)
+            )[0]
+          : null;
       return {
         requestId: input.requestId,
         status: request.status,
-        supplierPaymentId: null,
+        supplierPaymentId: existingPayment ? Number(existingPayment.id) : null,
         idempotent: true as const,
       };
+    }
     throw new TRPCError({
       code: "CONFLICT",
       message: "حُسم طلب الدفع مسبقاً",
@@ -2344,11 +2373,23 @@ export async function decideSupplierPaymentRefund(
   actor: Actor,
   capability?: SupplierPaymentTreasuryDecisionCapability,
 ) {
-  assertSupplierPaymentTreasuryDecisionAuthority(actor, capability);
   const decisionKey = required(input.decisionKey, "مفتاح القرار", 120);
   const reviewReason = required(input.reviewReason, "سبب القرار", 500);
   const hash = decisionPayloadHash(input.requestId, input.action, reviewReason);
   return withTx(async (tx) => {
+    if (
+      capability !== SUPPLIER_PAYMENT_TREASURY_DECISION_CAPABILITY &&
+      !(await treasurySourceAllowed(tx, actor, "supplierPayments.decideRefund"))
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر حسم طلب استرداد دفعة المورد",
+          why: "قرار استرداد دفعة المورد يتطلب صلاحية الخزينة الكاملة السارية على الحساب",
+          doThis: "اطلب المراجعة من مستخدم يملك صلاحية الخزينة الكاملة",
+        }),
+      });
+    }
     const preview = (
       await tx
         .select()
@@ -2439,13 +2480,24 @@ export async function decideSupplierPaymentRefund(
       },
     });
     if (request.status !== "PENDING") {
-      if (request.decisionKey === decisionKey && request.decisionHash === hash)
+      if (request.decisionKey === decisionKey && request.decisionHash === hash) {
+        const existingRefund =
+          request.status === "APPROVED"
+            ? (
+                await tx
+                  .select({ id: supplierPaymentRefunds.id })
+                  .from(supplierPaymentRefunds)
+                  .where(eq(supplierPaymentRefunds.requestId, input.requestId))
+                  .limit(1)
+              )[0]
+            : null;
         return {
           requestId: input.requestId,
           status: request.status,
-          refundId: null,
+          refundId: existingRefund ? Number(existingRefund.id) : null,
           idempotent: true as const,
         };
+      }
       throw new TRPCError({
         code: "CONFLICT",
         message: "حُسم طلب الاسترداد مسبقاً",
@@ -2996,7 +3048,7 @@ export async function listSupplierPaymentSources(
         WHEN ${supplierInvoices.currency} = 'IQD' THEN ${remainingAmount}
         WHEN ${supplierInvoices.agreedRate} > 0 THEN GREATEST(
           ${supplierInvoices.usdTotal}
-          - ROUND(${supplierInvoices.usdTotal} * LEAST(GREATEST(${netCreditReturns},0), ${supplierInvoices.totalAmount}) / ${supplierInvoices.totalAmount}, 2)
+          - CASE WHEN ${supplierInvoices.totalAmount} > 0 THEN ROUND(${supplierInvoices.usdTotal} * LEAST(GREATEST(${netCreditReturns},0), ${supplierInvoices.totalAmount}) / ${supplierInvoices.totalAmount}, 2) ELSE 0 END
           - ROUND(${supplierInvoices.legacySettledAmount} / ${supplierInvoices.agreedRate}, 2)
           - ${book.creditedCurrencyAmount}
           - (${postedCurrencyAmount})
@@ -3022,6 +3074,15 @@ export async function listSupplierPaymentSources(
                 INNER JOIN purchaseOrderRevisions por ON por.id = pori.revisionId
                 WHERE sil.supplierInvoiceId = ${supplierInvoices.id}
                   AND por.purchaseOrderId = ${input.purchaseOrderId}
+              )`,
+              sql`EXISTS (
+                SELECT 1
+                FROM supplierInvoiceMatchRuns simr
+                INNER JOIN supplierInvoiceMatchAllocations sima ON sima.matchRunId = simr.id
+                INNER JOIN goodsReceiptItems gri ON gri.id = sima.goodsReceiptItemId
+                INNER JOIN purchaseOrderItems poi ON poi.id = gri.purchaseOrderItemId
+                WHERE simr.supplierInvoiceId = ${supplierInvoices.id}
+                  AND poi.purchaseOrderId = ${input.purchaseOrderId}
               )`,
             ),
         eq(supplierInvoices.status, "POSTED"),
@@ -3072,30 +3133,57 @@ export async function listSupplierPaymentSources(
 
       let invoicePoMap = new Map<number, number[]>();
       if (ids.length > 0) {
-        const invoicePoRows = await tx
-          .select({
-            supplierInvoiceId: supplierInvoiceLines.supplierInvoiceId,
-            purchaseOrderId: purchaseOrderRevisions.purchaseOrderId,
-          })
-          .from(supplierInvoiceLines)
-          .innerJoin(
-            purchaseOrderRevisionItems,
-            eq(
-              purchaseOrderRevisionItems.id,
-              supplierInvoiceLines.purchaseOrderRevisionItemId,
-            ),
-          )
-          .innerJoin(
-            purchaseOrderRevisions,
-            eq(
-              purchaseOrderRevisions.id,
-              purchaseOrderRevisionItems.revisionId,
-            ),
-          )
-          .where(inArray(supplierInvoiceLines.supplierInvoiceId, ids));
+        const [invoicePoRows, matchedPoRows] = await Promise.all([
+          tx
+            .select({
+              supplierInvoiceId: supplierInvoiceLines.supplierInvoiceId,
+              purchaseOrderId: purchaseOrderRevisions.purchaseOrderId,
+            })
+            .from(supplierInvoiceLines)
+            .innerJoin(
+              purchaseOrderRevisionItems,
+              eq(
+                purchaseOrderRevisionItems.id,
+                supplierInvoiceLines.purchaseOrderRevisionItemId,
+              ),
+            )
+            .innerJoin(
+              purchaseOrderRevisions,
+              eq(
+                purchaseOrderRevisions.id,
+                purchaseOrderRevisionItems.revisionId,
+              ),
+            )
+            .where(inArray(supplierInvoiceLines.supplierInvoiceId, ids)),
+          tx
+            .select({
+              supplierInvoiceId: supplierInvoiceMatchRuns.supplierInvoiceId,
+              purchaseOrderId: purchaseOrderItems.purchaseOrderId,
+            })
+            .from(supplierInvoiceMatchAllocations)
+            .innerJoin(
+              supplierInvoiceMatchRuns,
+              eq(
+                supplierInvoiceMatchRuns.id,
+                supplierInvoiceMatchAllocations.matchRunId,
+              ),
+            )
+            .innerJoin(
+              goodsReceiptItems,
+              eq(
+                goodsReceiptItems.id,
+                supplierInvoiceMatchAllocations.goodsReceiptItemId,
+              ),
+            )
+            .innerJoin(
+              purchaseOrderItems,
+              eq(purchaseOrderItems.id, goodsReceiptItems.purchaseOrderItemId),
+            )
+            .where(inArray(supplierInvoiceMatchRuns.supplierInvoiceId, ids)),
+        ]);
 
         const tempMap = new Map<number, Set<number>>();
-        for (const r of invoicePoRows) {
+        for (const r of [...invoicePoRows, ...matchedPoRows]) {
           const invId = Number(r.supplierInvoiceId);
           const poId = Number(r.purchaseOrderId);
           if (!tempMap.has(invId)) tempMap.set(invId, new Set<number>());
