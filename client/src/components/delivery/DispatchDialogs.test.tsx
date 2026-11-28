@@ -11,8 +11,11 @@ import { InvoiceDispatchDialog } from "./InvoiceDispatchDialog";
 import { CreditCollectionTermsEditor } from "./CreditCollectionTermsEditor";
 
 const mocks = vi.hoisted(() => ({ parties: [] as unknown[], ready: [] as unknown[], candidates: undefined as unknown, notify: vi.fn(), barcode: vi.fn(), label: vi.fn(), slip: vi.fn(), departure: vi.fn(), readyContact: vi.fn(), invoiceDispatch: vi.fn(), reassign: vi.fn() }));
+function makeUtilsProxy(): unknown {
+  return new Proxy({}, { get: (_t, p) => (p === "invalidate" ? vi.fn() : makeUtilsProxy()) });
+}
 vi.mock("@/lib/trpc", () => ({ trpc: {
-  useUtils: () => ({ sales: { invalidate: vi.fn() }, delivery: { invalidate: vi.fn() } }),
+  useUtils: () => makeUtilsProxy(),
   auth: { me: { useQuery: () => ({ data: null }) } },
   delivery: {
     readyForDispatch: { useQuery: () => ({ data: mocks.ready }) },

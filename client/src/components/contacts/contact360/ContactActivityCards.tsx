@@ -8,9 +8,9 @@ import { invoiceStatusLabel } from "@shared/invoiceStatus";
 import { SectionCard } from "./ContactSection";
 import type { Contact360Data } from "./types";
 export function InvoicesCard({
-  invoices,
+  invoices = [],
 }: {
-  invoices: Extract<Contact360Data, { kind: "customer" }>["invoices"];
+  invoices?: Extract<Contact360Data, { kind: "customer" }>["invoices"];
 }) {
   return (
     <SectionCard icon={Receipt} title="آخر الفواتير">
@@ -48,9 +48,9 @@ export function InvoicesCard({
 /* ═══════════ المحادثات ═══════════ */
 
 export function ConversationsCard({
-  conversations,
+  conversations = [],
 }: {
-  conversations: Contact360Data["conversations"];
+  conversations?: Contact360Data["conversations"];
 }) {
   return (
     <SectionCard icon={MessageSquare} title="المحادثات">
@@ -91,9 +91,9 @@ export function ConversationsCard({
 }
 
 export function OpenTasksCard({
-  openTasks,
+  openTasks = [],
 }: {
-  openTasks: Extract<Contact360Data, { kind: "customer" }>["openTasks"];
+  openTasks?: Extract<Contact360Data, { kind: "customer" }>["openTasks"];
 }) {
   return (
     <SectionCard icon={ClipboardList} title="المهام واوامر الشغل المفتوحة">

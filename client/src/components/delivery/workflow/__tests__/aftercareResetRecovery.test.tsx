@@ -72,7 +72,9 @@ vi.mock("@/lib/trpc", () => {
   };
 });
 vi.mock("@/hooks/useOperationPermission", () => ({
-  useOperationPermission: () => ({ allowed: false }),
+  useOperationPermission: (path: string) => ({
+    allowed: path === "vouchers.approve",
+  }),
 }));
 vi.mock("@/lib/confirm", () => ({ confirm: vi.fn(async () => true) }));
 vi.mock("@/lib/printing/brand", () => ({ preopenDocumentWindow: () => null }));

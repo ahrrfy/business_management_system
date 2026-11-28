@@ -201,6 +201,7 @@ vi.mock("@/components/ui/tabs", () => {
 });
 vi.mock("@/components/purchases/PurchaseOrderGovernance", () => ({
   PurchaseOrderGovernance: () => null,
+  PurchaseOrderEmergencyBanner: () => null,
 }));
 vi.mock("@/components/purchases/QuickSupplierPaymentDialog", () => ({
   QuickSupplierPaymentDialog: () => null,
@@ -1247,7 +1248,7 @@ describe("عرض سداد الشراء المثبت", () => {
       }),
     );
     expect(sentBannerHtml).toContain(
-      "بانتظار الاعتماد — يمكنك رفض الطلب لإعادة تعديل سعر الصرف",
+      "بانتظار الاعتماد — يمكنك رفض الطلب لاعادة تعديل سعر الصرف",
     );
 
     const drawerSrc = readFileSync(

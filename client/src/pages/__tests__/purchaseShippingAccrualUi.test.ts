@@ -69,7 +69,7 @@ describe("شحن وتسوية فاتورة الشراء بعد إلغاء الا
     expect(chargesPage).toContain(
       "const result = await create.mutateAsync(input);",
     );
-    expect(chargesPage).toContain("return requestControl.mutateAsync({");
+    expect(chargesPage).toContain("const res = await requestControl.mutateAsync({");
     expect(charges).toContain(
       "إنشاء المصروف يحفظ مسودة وتوزيعاً فقط. الترحيل أو العكس يحتاج طلباً",
     );
