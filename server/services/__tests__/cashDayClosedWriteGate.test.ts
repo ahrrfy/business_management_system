@@ -81,6 +81,7 @@ const RECEIPT_INSERT_INVENTORY: Readonly<Record<string, number>> = {
   "workOrder/create.ts": 1,
   "workOrder/deliver.ts": 2,
   "workOrder/deliveryFeeRefund.ts": 2,
+  "zakatSadaqah/disbursementHelper.ts": 1,
 };
 
 const NON_PHYSICAL_ONLY_WRITERS = new Set([

@@ -7,6 +7,7 @@
 // الفاتورة وذمّة العميل — لأنّ دلالته «المندوب حصّل من الزبون وضيّع النقد»: الزبون بريء،
 // والخسارة على المكتبة، ولا إرسالية زومبي تبقى في شاشة التوريد تقبل توريداً يقلب الرصيد سالباً.
 import { effectiveDeliveryLedgerEntrySql } from "./legacyLedger";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 import { fulfillmentError } from "../fulfillment/core";
@@ -885,6 +886,7 @@ export async function writeOffDeliveryShortfallInTx(
       })
       .where(eq(deliveryConsignments.id, Number(cn.id)));
     await deactivateReleasedFulfillmentItemForConsignmentTx(tx, cn);
+    await syncInvoiceSadaqahInTx(tx, invoiceId, actor.userId);
     // **الخسارة الحقيقية = ما كان مالاً فعلاً** (٢٢/٨ — كان القيد يمرّر cost=amount كاملاً
     // فيضخّم P&L بالجزء الوهمي، وسقفُ recoverDeliveryWriteOff — المبنيُّ على Σcost — يسمح
     // تبعاً باسترداد نقدٍ لم يوجد). مكوّناها:

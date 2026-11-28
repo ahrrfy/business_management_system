@@ -10,7 +10,7 @@
 //    لأنه تسويةُ التزامٍ لا مصروفُ فترة (تكلفته اعتُرف بها وقت البيع) ⇒ لا ازدواج.
 import { effectiveDeliveryLedgerEntrySql } from "./delivery/legacyLedger";
 import { sql } from "drizzle-orm";
-import { getDb } from "../db";
+import { getDb, type DB, type Tx } from "../db";
 import { money, toDbMoney } from "./money";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "./cash/cashAvailability";
 import {
@@ -86,6 +86,7 @@ const JOURNAL_EXPENSE_ROLES = new Set([
   "ROUNDING_DIFF",
   "ASSET_DISPOSAL_LOSS",
   "PURCHASE_PRICE_VARIANCE",
+  "SADAQAH_EXPENSE",
   "LOSSES",
   "OTHER_EXPENSE",
 ]);
@@ -103,6 +104,7 @@ const JOURNAL_ROLE_AR: Record<string, string> = {
   ROUNDING_DIFF: "فروق التقريب",
   ASSET_DISPOSAL_LOSS: "خسائر استبعاد الأصول",
   PURCHASE_PRICE_VARIANCE: "فروق أسعار الشراء",
+  SADAQAH_EXPENSE: "الصدقات والتكافل المجتمعي",
   LOSSES: "خسائر",
   OTHER_EXPENSE: "مصروفات أخرى",
 };
@@ -451,6 +453,19 @@ export async function plSnapshot(
     `),
   )[0] ?? { amount: "0" };
 
+  // الصدقة الجارية المؤسسية المستقطعة تلقائياً من أرباح الفواتير التامة البيع (وعكوس مرتجعاتها).
+  // الزكاة السنوية لا تدخل هنا إطلاقاً لأنها تُخصم من حقوق الملكية مباشرة.
+  const sadaqahRow = rowsOf(
+    await db.execute(sql`
+      SELECT CAST(COALESCE(SUM(ae.cost), 0) AS CHAR) AS amount
+      FROM accountingEntries ae
+      WHERE ae.entryType = 'ADJUST'
+        AND (ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%' OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%')
+        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
+        ${branchAe}
+    `),
+  )[0] ?? { amount: "0" };
+
   // Recognise quality/outsource costs at issue/accrual, never again at payment.
   const fulfillmentCostRows = rowsOf(
     await db.execute(sql`
@@ -548,6 +563,16 @@ export async function plSnapshot(
       amount: toDbMoney(digitalWriteoffExpense),
     });
     totalExpenses = totalExpenses.add(digitalWriteoffExpense);
+  }
+
+  const sadaqahExpense = money(sadaqahRow.amount ?? 0);
+  if (!sadaqahExpense.isZero()) {
+    expenseLines.push({
+      key: "SADAQAH",
+      label: "الصدقات والتكافل المجتمعي",
+      amount: toDbMoney(sadaqahExpense),
+    });
+    totalExpenses = totalExpenses.add(sadaqahExpense);
   }
 
   // خسائر شحن/كمرك مرتجعات الشراء — سطر مستقلّ يَخفض صافي الربح (الشحن الوارد غير مسترد عند الإرجاع).
@@ -1031,6 +1056,12 @@ export interface FinancialPosition {
   socialSecurityPayable: string;
   /** صافي مخصص نهاية الخدمة القائم. */
   eosProvision: string;
+  /** رصيد صندوق الصدقات المستحقة للصرف (التزام جاري بانتظار الصرف الشهري). */
+  sadaqahPayable: string;
+  /** رصيد صدقات مسترد مرحّل للمقاصة (طبيعة مدينة عند إرجاع فاتورة بعد صرف مسيّر شهرها). */
+  sadaqahPrepaidAsset: string;
+  /** رصيد مخصص فريضة الزكاة المستحقة (مقتطع من حقوق الملكية بانتظار الأداء). */
+  zakatPayable: string;
   /** رصيد السلف المستحق على الموظفين (طبيعة مدينة). */
   employeeAdvanceReceivable: string;
   dueFromBranches: string;
@@ -1057,9 +1088,14 @@ export interface FinancialPosition {
 }
 
 export async function getFinancialPosition(
-  opts: { branchId?: number; verify?: boolean; asOf?: string } = {},
+  opts: {
+    branchId?: number;
+    verify?: boolean;
+    asOf?: string;
+    executor?: DB | Tx;
+  } = {},
 ): Promise<FinancialPosition> {
-  const db = getDb();
+  const db = opts.executor ?? getDb();
   const zero = "0";
   const empty: FinancialPosition = {
     cash: zero,
@@ -1094,6 +1130,9 @@ export async function getFinancialPosition(
     payrollTaxPayable: zero,
     socialSecurityPayable: zero,
     eosProvision: zero,
+    sadaqahPayable: zero,
+    sadaqahPrepaidAsset: zero,
+    zakatPayable: zero,
     employeeAdvanceReceivable: zero,
     dueFromBranches: zero,
     dueToBranches: zero,
@@ -1299,7 +1338,12 @@ export async function getFinancialPosition(
   // نفس منطق `readInventoryValuation` — نُبقيه SQL خامّاً هنا كي يحترم فلترَ الفرع/التاريخ نفسه (bId).
   // فلترُ الفرع على in-transit = فرعُ المصدر (البضاعةُ في عهدته حتى تسلَّمها الوجهة، نمطُ قيد «عجز النقل»).
   const historicalInventory = asOf
-    ? await db.transaction((tx) => readValuationAt(tx, asOf, bId), { accessMode: "read only", isolationLevel: "repeatable read" })
+    ? opts.executor
+      ? await readValuationAt(opts.executor as Tx, asOf, bId)
+      : await (db as DB).transaction((tx) => readValuationAt(tx, asOf, bId), {
+          accessMode: "read only",
+          isolationLevel: "repeatable read",
+        })
     : null;
   const inv = historicalInventory ? { v: historicalInventory.totalValue } : rowsOf(
     await db.execute(sql`
@@ -1845,10 +1889,97 @@ export async function getFinancialPosition(
           ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}
       `),
         )[0] as { balance?: string } | undefined)
-      : undefined;
+      : bId
+        ? (rowsOf(
+            await db.execute(sql`
+          SELECT CAST(COALESCE(SUM(CASE
+            WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%' OR ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_IN:%' THEN ae.amount
+            WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%' THEN -ae.amount
+            ELSE 0
+          END), 0) AS CHAR) AS balance
+          FROM accountingEntries ae
+          WHERE (
+            ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%'
+            OR ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%'
+            OR ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_IN:%'
+          )
+            AND ae.branchId = ${bId}
+            ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+        `),
+          )[0] as { balance?: string } | undefined)
+        : undefined;
   const interbranchNet = money(interbranchRow?.balance ?? 0);
   const dueFromBranches = interbranchNet.gt(0) ? interbranchNet : money(0);
   const dueToBranches = interbranchNet.lt(0) ? interbranchNet.abs() : money(0);
+
+  // التزامات الزكاة والصدقة المستحقة غير المصروفة بعد (من اليومية عند التفعيل، ومن القيود المؤرخة في وضع OFF)
+  const charityLiabilityRows =
+    payrollMode?.cycleId &&
+    (payrollMode.mode === "ACTIVE" || payrollMode.mode === "SHADOW")
+      ? (rowsOf(
+          await db.execute(sql`
+        SELECT
+          jl.role AS role,
+          CAST(COALESCE(SUM(jl.credit - jl.debit), 0) AS CHAR) AS balance
+        FROM journalLines jl
+        INNER JOIN journalEntries je ON je.id = jl.journalId
+        WHERE je.status = 'POSTED'
+          AND je.cycleId = ${payrollMode.cycleId}
+          AND jl.role IN ('SADAQAH_PAYABLE', 'ZAKAT_PAYABLE')
+          ${bId ? sql`AND je.branchId = ${bId}` : sql``}
+          ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}
+        GROUP BY jl.role
+      `),
+        ) as Array<{ role: string; balance: string }>)
+      : (rowsOf(
+          await db.execute(sql`
+        SELECT
+          CASE
+            WHEN ae.dedupeKey LIKE 'SADAQAH_%' THEN 'SADAQAH_PAYABLE'
+            ELSE 'ZAKAT_PAYABLE'
+          END AS role,
+          CAST(COALESCE(SUM(CASE
+            WHEN ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%' OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%' THEN ae.amount
+            WHEN ae.dedupeKey LIKE 'SADAQAH_SETTLEMENT:%' THEN -ae.amount
+            WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%' THEN ae.amount
+            WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%' THEN -ae.amount
+            WHEN ae.dedupeKey LIKE 'ZAKAT_ACCRUAL:%' OR ae.dedupeKey LIKE 'ZAKAT_REVERSAL:%' THEN ae.amount
+            WHEN ae.dedupeKey LIKE 'ZAKAT_SETTLEMENT:%' THEN -ae.amount
+            WHEN ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_IN:%' THEN ae.amount
+            WHEN ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_OUT:%' THEN -ae.amount
+            ELSE 0
+          END), 0) AS CHAR) AS balance
+        FROM accountingEntries ae
+        WHERE (
+          ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%'
+          OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%'
+          OR ae.dedupeKey LIKE 'SADAQAH_SETTLEMENT:%'
+          OR ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%'
+          OR ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%'
+          OR ae.dedupeKey LIKE 'ZAKAT_ACCRUAL:%'
+          OR ae.dedupeKey LIKE 'ZAKAT_REVERSAL:%'
+          OR ae.dedupeKey LIKE 'ZAKAT_SETTLEMENT:%'
+          OR ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_IN:%'
+          OR ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_OUT:%'
+        )
+          ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+          ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+        GROUP BY role
+      `),
+        ) as Array<{ role: string; balance: string }>);
+  const charityByRole = new Map(
+    charityLiabilityRows.map((row) => [
+      String(row.role),
+      money(row.balance ?? 0),
+    ]),
+  );
+  const rawSadaqahPayable = charityByRole.get("SADAQAH_PAYABLE") ?? money(0);
+  const rawZakatPayable = charityByRole.get("ZAKAT_PAYABLE") ?? money(0);
+  const sadaqahPayable = rawSadaqahPayable.gt(0) ? rawSadaqahPayable : money(0);
+  const sadaqahPrepaidAsset = rawSadaqahPayable.lt(0)
+    ? rawSadaqahPayable.abs()
+    : money(0);
+  const zakatPayable = rawZakatPayable.gt(0) ? rawZakatPayable : money(0);
 
   // الأصول = نقد + مدينون + سُلف للموردين (ذمة لنا) + مخزون + أصول ثابتة + رصيدنا لدى الصرّافين
   //          + عهدة مناديب التوصيل (مالُ فواتيرَ بالطريق).
@@ -1867,6 +1998,7 @@ export async function getFinancialPosition(
     .add(exchangeDebit)
     .add(deliveryFloat)
     .add(employeeAdvanceReceivable)
+    .add(sadaqahPrepaidAsset)
     .add(dueFromBranches);
   // الخصوم = دائنون + سُلف العملاء على الذمم + عرابين أوامر الشغل (FIN-05) + ما نَدين به للصرّافين
   //          + أمانات أجور توصيل معلّقة (١٠/٨ — نقدها داخل «النقد» والتزامها للمندوب).
@@ -1885,6 +2017,8 @@ export async function getFinancialPosition(
     .add(payrollTaxPayable)
     .add(socialSecurityPayable)
     .add(eosProvision)
+    .add(sadaqahPayable)
+    .add(zakatPayable)
     .add(dueToBranches);
   const equity = totalAssets.sub(totalLiabilities);
 
@@ -1947,6 +2081,9 @@ export async function getFinancialPosition(
     payrollTaxPayable: toDbMoney(payrollTaxPayable),
     socialSecurityPayable: toDbMoney(socialSecurityPayable),
     eosProvision: toDbMoney(eosProvision),
+    sadaqahPayable: toDbMoney(sadaqahPayable),
+    sadaqahPrepaidAsset: toDbMoney(sadaqahPrepaidAsset),
+    zakatPayable: toDbMoney(zakatPayable),
     employeeAdvanceReceivable: toDbMoney(employeeAdvanceReceivable),
     dueFromBranches: toDbMoney(dueFromBranches),
     dueToBranches: toDbMoney(dueToBranches),

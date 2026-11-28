@@ -6,6 +6,7 @@ import { withdrawSupplierVoucherSettlementTx } from "./supplierSettlement";
 import { asc, eq, inArray } from "drizzle-orm";
 import {
   accountingEntries,
+  charityDisbursements,
   invoices,
   purchaseOrders,
   receipts,
@@ -73,6 +74,21 @@ export async function cancelVoucher(
     }
     const [componentRefund] = await tx.select({ id: componentRightsRefunds.id }).from(componentRightsRefunds).where(eq(componentRightsRefunds.receiptId, receiptId)).limit(1);
     if (componentRefund) throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذّر عكس رد مصدر مرتبط", why: "هذا الإيصال يسند حق عميل أصلي وعكسه العام لا يثبت أن مزود الدفع أعاد المال فعلياً", doThis: "راجع تسوية النقص والتعويض وإثبات الدفع الأصلي مع المسؤول؛ صحّح أي حركة مالية فعلية بمستندها دون محو حق العميل" }) });
+    const [charityDisb] = await tx
+      .select({ id: charityDisbursements.id })
+      .from(charityDisbursements)
+      .where(eq(charityDisbursements.receiptId, receiptId))
+      .limit(1);
+    if (charityDisb || preview.internalNote?.startsWith("CHARITY_DISBURSEMENT:")) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء سند صرف الزكاة أو الصدقة من شاشة السندات العامة",
+          why: "هذا السند مرتبط بسجل صرف خيري ومسيّر صدقة أو شهادة زكاة وقيد تسوية محاسبي مستقل",
+          doThis: "راجع سجل دفعات الزكاة والصدقة في الوحدة المصدرية؛ لا يجوز إلغاء السند العام بمعزل عن التزام الصدقة أو الزكاة",
+        }),
+      });
+    }
       if (preview.internalNote?.startsWith("COMPONENT_REFUND_PENDING:"))
         throw new TRPCError({
           code: "CONFLICT",

@@ -40,6 +40,9 @@ export const ROLE_LABELS: Record<string, string> = {
   DELIVERY_REVENUE: "إيراد التوصيل",
   COGS: "تكلفة البضاعة المباعة",
   OPENING_EQUITY: "حقوق الرصيد الافتتاحي",
+  SADAQAH_EXPENSE: "الصدقات والتكافل المجتمعي",
+  SADAQAH_PAYABLE: "صندوق الصدقات المستحقة",
+  ZAKAT_PAYABLE: "مخصص الزكاة المستحقة",
 };
 
 export function doubleEntryRoleLabel(role: string): string {

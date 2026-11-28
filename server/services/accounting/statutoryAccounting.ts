@@ -3,6 +3,7 @@ import { TRPCError } from "@trpc/server";
 import {
   and,
   asc,
+  desc,
   eq,
   inArray,
   isNotNull,
@@ -847,6 +848,266 @@ export async function seedIraqiUnifiedProfile(
     status: "DRAFT",
     accountsImported: IRAQI_UNIFIED_ACCOUNTS.length,
     mappedAccounts: mappings.length,
+  };
+}
+
+/**
+ * مسار الترقية الآمن لدليل النظام المحاسبي الموحد العراقي للمنشآت القائمة:
+ * - يحافظ على ثبات وبصمة الإصدارات المعتمدة/المتقاعدة السابقة بلا أي تعديل رجعي.
+ * - إذا كان أحدث إصدار مسودة (DRAFT): يكمل الحسابات والروابط الناقصة فقط دون مساس بتعديلات المحاسب.
+ * - إذا كان أحدث إصدار معتمداً (ACTIVE) أو متقاعداً (RETIRED) وتوجد حسابات تشغيلية مستحدثة بلا ربط:
+ *   ينشئ إصداراً جديداً (version + 1) ينسخ الدليل والروابط المعتمدة السابقة ويضيف الحسابات والروابط الجديدة،
+ *   مع خيار اعتماده فوراً عند تمرير مصادقة مراقب الحسابات.
+ */
+export async function upgradeIraqiUnifiedProfile(
+  tx: Tx,
+  actorId: number,
+  approval?: {
+    accountantName: string;
+    approvalReference: string;
+  },
+): Promise<{
+  profileId: number;
+  version: number;
+  status: string;
+  upgraded: boolean;
+  mappedAccounts: number;
+}> {
+  const latest = (
+    await tx
+      .select()
+      .from(statutoryAccountingProfiles)
+      .where(
+        eq(statutoryAccountingProfiles.profileKey, IRAQI_UNIFIED_PROFILE_KEY),
+      )
+      .orderBy(desc(statutoryAccountingProfiles.version))
+      .for("update")
+      .limit(1)
+  )[0];
+
+  if (!latest) {
+    const seeded = await seedIraqiUnifiedProfile(tx, actorId);
+    if (approval) {
+      await approveStatutoryProfile(
+        tx,
+        {
+          profileId: seeded.profileId,
+          accountantName: approval.accountantName,
+          approvalReference: approval.approvalReference,
+        },
+        actorId,
+      );
+      return {
+        profileId: seeded.profileId,
+        version: 1,
+        status: "ACTIVE",
+        upgraded: true,
+        mappedAccounts: seeded.mappedAccounts,
+      };
+    }
+    return {
+      profileId: seeded.profileId,
+      version: 1,
+      status: seeded.status,
+      upgraded: true,
+      mappedAccounts: seeded.mappedAccounts,
+    };
+  }
+
+  const latestId = Number(latest.id);
+  const currentReadiness = await profileReadiness(tx, latestId);
+
+  if (
+    latest.status === "ACTIVE" &&
+    currentReadiness &&
+    currentReadiness.unmappedAccounts.length === 0 &&
+    currentReadiness.unresolvedJournalRoles.length === 0
+  ) {
+    return {
+      profileId: latestId,
+      version: latest.version,
+      status: latest.status,
+      upgraded: false,
+      mappedAccounts: currentReadiness.mappedAccounts,
+    };
+  }
+
+  let targetDraftId: number;
+  let targetVersion: number;
+
+  if (latest.status === "DRAFT") {
+    targetDraftId = latestId;
+    targetVersion = latest.version;
+  } else {
+    targetVersion = latest.version + 1;
+    const created = await createStatutoryProfile(
+      tx,
+      {
+        profileKey: IRAQI_UNIFIED_PROFILE_KEY,
+        version: targetVersion,
+        name: IRAQI_UNIFIED_PROFILE_NAME,
+        authorityReference: IRAQI_UNIFIED_AUTHORITY_REF,
+        effectiveFrom: new Date().toISOString().slice(0, 10),
+      },
+      actorId,
+    );
+    targetDraftId = created.id;
+
+    // نسخ حسابات وروابط الإصدار السابق للحفاظ على أي تخصيص اعتمده المحاسب سابقاً
+    const prevAccounts = await tx
+      .select()
+      .from(statutoryAccounts)
+      .where(eq(statutoryAccounts.profileId, latestId))
+      .orderBy(asc(statutoryAccounts.sortOrder), asc(statutoryAccounts.id));
+
+    const prevCodeById = new Map<number, string>();
+    const newIdByCode = new Map<string, number>();
+    for (const acc of prevAccounts) {
+      prevCodeById.set(Number(acc.id), acc.code);
+      const ins = await tx.insert(statutoryAccounts).values({
+        profileId: targetDraftId,
+        code: acc.code,
+        name: acc.name,
+        type: acc.type,
+        normalBalance: acc.normalBalance,
+        parentId: null,
+        isPosting: acc.isPosting,
+        sortOrder: acc.sortOrder,
+        notes: acc.notes,
+      });
+      newIdByCode.set(acc.code, extractInsertId(ins));
+    }
+    for (const acc of prevAccounts) {
+      if (acc.parentId == null) continue;
+      const parentCode = prevCodeById.get(Number(acc.parentId));
+      const newParentId = parentCode ? newIdByCode.get(parentCode) : undefined;
+      const newChildId = newIdByCode.get(acc.code);
+      if (newParentId != null && newChildId != null) {
+        await tx
+          .update(statutoryAccounts)
+          .set({ parentId: newParentId })
+          .where(eq(statutoryAccounts.id, newChildId));
+      }
+    }
+
+    const prevMappings = await tx
+      .select()
+      .from(statutoryAccountMappings)
+      .where(eq(statutoryAccountMappings.profileId, latestId));
+    for (const m of prevMappings) {
+      const code = prevCodeById.get(Number(m.statutoryAccountId));
+      const newStatId = code ? newIdByCode.get(code) : undefined;
+      if (newStatId != null) {
+        await tx.insert(statutoryAccountMappings).values({
+          profileId: targetDraftId,
+          internalAccountId: Number(m.internalAccountId),
+          statutoryAccountId: newStatId,
+          rationale: m.rationale,
+          createdBy: actorId,
+        });
+      }
+    }
+  }
+
+  // استكمال أي حسابات نظامية جديدة في IRAQI_UNIFIED_ACCOUNTS غير موجودة في المسودة المستهدفة
+  const draftStatRows = await tx
+    .select({ id: statutoryAccounts.id, code: statutoryAccounts.code })
+    .from(statutoryAccounts)
+    .where(eq(statutoryAccounts.profileId, targetDraftId));
+  const statIdByCode = new Map(
+    draftStatRows.map((r) => [r.code, Number(r.id)]),
+  );
+
+  const newlyInsertedRows: ImportedStatutoryAccount[] = [];
+  for (const [idx, seedRow] of Array.from(IRAQI_UNIFIED_ACCOUNTS.entries())) {
+    const code = seedRow.code.trim();
+    if (statIdByCode.has(code)) continue;
+    const ins = await tx.insert(statutoryAccounts).values({
+      profileId: targetDraftId,
+      code,
+      name: seedRow.name.trim(),
+      type: seedRow.type,
+      normalBalance: seedRow.normalBalance,
+      parentId: null,
+      isPosting: seedRow.isPosting ?? true,
+      sortOrder: seedRow.sortOrder ?? idx,
+      notes: seedRow.notes?.trim() || null,
+    });
+    statIdByCode.set(code, extractInsertId(ins));
+    newlyInsertedRows.push(seedRow);
+  }
+  for (const seedRow of newlyInsertedRows) {
+    const parentCode = seedRow.parentCode?.trim();
+    if (!parentCode) continue;
+    const parentId = statIdByCode.get(parentCode);
+    const childId = statIdByCode.get(seedRow.code.trim());
+    if (parentId != null && childId != null) {
+      await tx
+        .update(statutoryAccounts)
+        .set({ parentId })
+        .where(eq(statutoryAccounts.id, childId));
+    }
+  }
+
+  // استكمال ربط الحسابات التشغيلية النشطة غير المربوطة بعد
+  const existingMapRows = await tx
+    .select({ internalAccountId: statutoryAccountMappings.internalAccountId })
+    .from(statutoryAccountMappings)
+    .where(eq(statutoryAccountMappings.profileId, targetDraftId));
+  const mappedInternalSet = new Set(
+    existingMapRows.map((r) => Number(r.internalAccountId)),
+  );
+
+  const activeInternalRows = await tx
+    .select({ id: accounts.id, systemRole: accounts.systemRole })
+    .from(accounts)
+    .where(and(eq(accounts.isActive, true), isNotNull(accounts.systemRole)));
+
+  for (const internal of activeInternalRows) {
+    const internalId = Number(internal.id);
+    if (!internal.systemRole || mappedInternalSet.has(internalId)) continue;
+    const targetStatCode =
+      SYSTEM_ROLE_TO_IRAQI_UNIFIED_CODE[internal.systemRole];
+    const targetStatId = targetStatCode
+      ? statIdByCode.get(targetStatCode)
+      : undefined;
+    if (targetStatId != null) {
+      await tx.insert(statutoryAccountMappings).values({
+        profileId: targetDraftId,
+        internalAccountId: internalId,
+        statutoryAccountId: targetStatId,
+        rationale: `ربط آلي بترقية النظام المحاسبي الموحد العراقي لدور ${internal.systemRole}`,
+        createdBy: actorId,
+      });
+      mappedInternalSet.add(internalId);
+    }
+  }
+
+  if (approval) {
+    await approveStatutoryProfile(
+      tx,
+      {
+        profileId: targetDraftId,
+        accountantName: approval.accountantName,
+        approvalReference: approval.approvalReference,
+      },
+      actorId,
+    );
+    return {
+      profileId: targetDraftId,
+      version: targetVersion,
+      status: "ACTIVE",
+      upgraded: true,
+      mappedAccounts: mappedInternalSet.size,
+    };
+  }
+
+  return {
+    profileId: targetDraftId,
+    version: targetVersion,
+    status: "DRAFT",
+    upgraded: true,
+    mappedAccounts: mappedInternalSet.size,
   };
 }
 

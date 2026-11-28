@@ -81,6 +81,8 @@ export const CONFIRMED_OPERATIONAL_ROLES = [
   "ACCRUED_EXPENSES",
   "GRNI",
   "CAPITAL",
+  "SADAQAH_PAYABLE",
+  "ZAKAT_PAYABLE",
 ] as const;
 
 export type ConfirmedOperationalRole =
@@ -135,6 +137,7 @@ export const BRANCH_OPERATIONAL_ROLES = new Set<ConfirmedOperationalRole>([
   "EOS_PROVISION",
   "ACCRUED_EXPENSES",
   "CAPITAL",
+  "SADAQAH_PAYABLE",
 ]);
 
 export interface ShadowOpeningBlocker {
@@ -561,6 +564,7 @@ export async function readOperationalBalanceSnapshot(
     systemRequestRows,
     purchaseOrderRows,
     maintenanceRows,
+    charityEntryRows,
   ] = await Promise.all([
     db.select({ balance: customers.currentBalance }).from(customers),
     db
@@ -900,6 +904,28 @@ export async function readOperationalBalanceSnapshot(
         cost: assetMaintenance.cost,
       })
       .from(assetMaintenance),
+    db
+      .select({
+        branchId: accountingEntries.branchId,
+        amount: accountingEntries.amount,
+        dedupeKey: accountingEntries.dedupeKey,
+      })
+      .from(accountingEntries)
+      .where(
+        sql`(
+          ${accountingEntries.dedupeKey} LIKE 'SADAQAH_ACCRUAL:%'
+          OR ${accountingEntries.dedupeKey} LIKE 'SADAQAH_REVERSAL:%'
+          OR ${accountingEntries.dedupeKey} LIKE 'SADAQAH_SETTLEMENT:%'
+          OR ${accountingEntries.dedupeKey} LIKE 'SADAQAH_INTERBRANCH_IN:%'
+          OR ${accountingEntries.dedupeKey} LIKE 'SADAQAH_INTERBRANCH_OUT:%'
+          OR ${accountingEntries.dedupeKey} LIKE 'ZAKAT_ACCRUAL:%'
+          OR ${accountingEntries.dedupeKey} LIKE 'ZAKAT_REVERSAL:%'
+          OR ${accountingEntries.dedupeKey} LIKE 'ZAKAT_SETTLEMENT:%'
+          OR ${accountingEntries.dedupeKey} LIKE 'ZAKAT_INTERBRANCH_IN:%'
+          OR ${accountingEntries.dedupeKey} LIKE 'ZAKAT_INTERBRANCH_OUT:%'
+        )
+        AND ${accountingEntries.entryDate} <= ${asOf}`,
+      ),
   ]);
 
   for (const row of customerRows)
@@ -1593,6 +1619,108 @@ export async function readOperationalBalanceSnapshot(
       money(row.amount).negated(),
       "accountingEntries.TREASURY_FUNDING",
     );
+  }
+
+  for (const row of charityEntryRows) {
+    const key = row.dedupeKey ?? "";
+    const amt = money(row.amount);
+    if (
+      (key.startsWith("SADAQAH_ACCRUAL:") ||
+        key.startsWith("SADAQAH_REVERSAL:")) &&
+      row.branchId != null
+    ) {
+      add(
+        "SADAQAH_PAYABLE",
+        Number(row.branchId),
+        amt.negated(),
+        "accountingEntries.SADAQAH_ACCRUAL_NET",
+      );
+    } else if (key.startsWith("SADAQAH_SETTLEMENT:") && row.branchId != null) {
+      add(
+        "SADAQAH_PAYABLE",
+        Number(row.branchId),
+        amt,
+        "accountingEntries.SADAQAH_SETTLEMENT",
+      );
+    } else if (
+      key.startsWith("SADAQAH_INTERBRANCH_OUT:") &&
+      row.branchId != null
+    ) {
+      add(
+        "SADAQAH_PAYABLE",
+        Number(row.branchId),
+        amt,
+        "accountingEntries.SADAQAH_INTERBRANCH_OUT",
+      );
+      add(
+        "INTERBRANCH_CLEARING",
+        Number(row.branchId),
+        amt.negated(),
+        "accountingEntries.SADAQAH_INTERBRANCH_OUT",
+      );
+    } else if (
+      key.startsWith("SADAQAH_INTERBRANCH_IN:") &&
+      row.branchId != null
+    ) {
+      add(
+        "SADAQAH_PAYABLE",
+        Number(row.branchId),
+        amt.negated(),
+        "accountingEntries.SADAQAH_INTERBRANCH_IN",
+      );
+      add(
+        "INTERBRANCH_CLEARING",
+        Number(row.branchId),
+        amt,
+        "accountingEntries.SADAQAH_INTERBRANCH_IN",
+      );
+    } else if (
+      key.startsWith("ZAKAT_ACCRUAL:") ||
+      key.startsWith("ZAKAT_REVERSAL:")
+    ) {
+      add(
+        "ZAKAT_PAYABLE",
+        null,
+        amt.negated(),
+        "accountingEntries.ZAKAT_ACCRUAL_NET",
+      );
+    } else if (key.startsWith("ZAKAT_SETTLEMENT:")) {
+      add(
+        "ZAKAT_PAYABLE",
+        null,
+        amt,
+        "accountingEntries.ZAKAT_SETTLEMENT",
+      );
+    } else if (key.startsWith("ZAKAT_INTERBRANCH_OUT:")) {
+      add(
+        "ZAKAT_PAYABLE",
+        null,
+        amt,
+        "accountingEntries.ZAKAT_INTERBRANCH_OUT",
+      );
+      add(
+        "INTERBRANCH_CLEARING",
+        null,
+        amt.negated(),
+        "accountingEntries.ZAKAT_INTERBRANCH_OUT",
+      );
+    } else if (
+      key.startsWith("ZAKAT_INTERBRANCH_IN:") &&
+      row.branchId != null
+    ) {
+      add(
+        "ZAKAT_PAYABLE",
+        null,
+        amt.negated(),
+        "accountingEntries.ZAKAT_INTERBRANCH_IN",
+      );
+      add(
+        "INTERBRANCH_CLEARING",
+        Number(row.branchId),
+        amt,
+        "accountingEntries.ZAKAT_INTERBRANCH_IN",
+      );
+    }
   }
 
   for (const row of exchangeRows) {

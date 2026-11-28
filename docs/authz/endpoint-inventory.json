@@ -1,14 +1,14 @@
 {
   "summary": {
     "generatedFrom": "static scan (read-only)",
-    "trpcTotal": 1501,
+    "trpcTotal": 1523,
     "byKind": {
-      "mutation": 809,
-      "query": 692
+      "mutation": 819,
+      "query": 704
     },
     "byAuthority": {
-      "module-gate": 783,
-      "module-map": 500,
+      "module-gate": 803,
+      "module-map": 502,
       "admin": 65,
       "none": 46,
       "raw-role": 33,
@@ -20,21 +20,21 @@
       "operation-gate": 1
     },
     "bySensitivity": {
-      "LOW": 687,
-      "MEDIUM": 596,
-      "HIGH": 218
+      "LOW": 698,
+      "MEDIUM": 605,
+      "HIGH": 220
     },
     "byModule": {
-      "store": 191,
+      "store": 196,
       "(none)": 163,
       "hr": 141,
-      "reports": 109,
-      "treasury": 89,
+      "reports": 118,
+      "treasury": 98,
       "inventory": 83,
       "products": 82,
       "digital_cards": 76,
       "purchases": 73,
-      "productStudio": 67,
+      "productStudio": 66,
       "workorders": 57,
       "crm": 52,
       "sales": 37,
@@ -64,8 +64,8 @@
       "workorders|store": 1
     },
     "flagCounts": {
-      "LOCAL_GATE": 257,
-      "SENSITIVE_ACTION": 218,
+      "LOCAL_GATE": 259,
+      "SENSITIVE_ACTION": 220,
       "NO_BRANCH_SCOPE": 189,
       "ADMIN_ONLY": 69,
       "RAW_ROLE_GATE": 43,
@@ -77,18 +77,18 @@
     "expressRoutes": 22,
     "expressMounts": 15,
     "jobs": 26,
-    "routerFiles": 118,
-    "proposedPermissions": 1246,
+    "routerFiles": 119,
+    "proposedPermissions": 1263,
     "proposedDomains": {
-      "store": 191,
+      "store": 196,
       "hr": 148,
-      "treasury": 116,
-      "reports": 112,
+      "treasury": 125,
+      "reports": 121,
       "inventory": 99,
       "catalog": 97,
       "purchasing": 93,
       "sales": 83,
-      "productstudio": 66,
+      "productstudio": 65,
       "workorders": 59,
       "crm": 57,
       "iam": 47,
@@ -545,7 +545,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:89"
+      "loc": "server/routers/assetsRouter.ts:90"
     },
     {
       "surface": "trpc",
@@ -564,7 +564,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:429"
+      "loc": "server/routers/assetsRouter.ts:431"
     },
     {
       "surface": "trpc",
@@ -583,7 +583,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:380"
+      "loc": "server/routers/assetsRouter.ts:382"
     },
     {
       "surface": "trpc",
@@ -602,7 +602,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/assetsRouter.ts:117"
+      "loc": "server/routers/assetsRouter.ts:119"
     },
     {
       "surface": "trpc",
@@ -621,7 +621,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:146"
+      "loc": "server/routers/assetsRouter.ts:148"
     },
     {
       "surface": "trpc",
@@ -640,7 +640,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:70"
+      "loc": "server/routers/assetsRouter.ts:71"
     },
     {
       "surface": "trpc",
@@ -659,7 +659,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:69"
+      "loc": "server/routers/assetsRouter.ts:70"
     },
     {
       "surface": "trpc",
@@ -678,7 +678,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: delete",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/assetsRouter.ts:443"
+      "loc": "server/routers/assetsRouter.ts:445"
     },
     {
       "surface": "trpc",
@@ -697,7 +697,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:71"
+      "loc": "server/routers/assetsRouter.ts:72"
     },
     {
       "surface": "trpc",
@@ -716,7 +716,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:408"
+      "loc": "server/routers/assetsRouter.ts:410"
     },
     {
       "surface": "trpc",
@@ -735,7 +735,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:72"
+      "loc": "server/routers/assetsRouter.ts:73"
     },
     {
       "surface": "trpc",
@@ -754,7 +754,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:63"
+      "loc": "server/routers/assetsRouter.ts:64"
     },
     {
       "surface": "trpc",
@@ -773,7 +773,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:354"
+      "loc": "server/routers/assetsRouter.ts:356"
     },
     {
       "surface": "trpc",
@@ -792,7 +792,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:234"
+      "loc": "server/routers/assetsRouter.ts:236"
     },
     {
       "surface": "trpc",
@@ -811,7 +811,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:50"
+      "loc": "server/routers/assetsRouter.ts:51"
     },
     {
       "surface": "trpc",
@@ -830,7 +830,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:297"
+      "loc": "server/routers/assetsRouter.ts:299"
     },
     {
       "surface": "trpc",
@@ -849,7 +849,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:230"
+      "loc": "server/routers/assetsRouter.ts:232"
     },
     {
       "surface": "trpc",
@@ -868,7 +868,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:73"
+      "loc": "server/routers/assetsRouter.ts:74"
     },
     {
       "surface": "trpc",
@@ -887,7 +887,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: reject",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/assetsRouter.ts:128"
+      "loc": "server/routers/assetsRouter.ts:130"
     },
     {
       "surface": "trpc",
@@ -906,7 +906,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:95"
+      "loc": "server/routers/assetsRouter.ts:96"
     },
     {
       "surface": "trpc",
@@ -925,7 +925,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: settle",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/assetsRouter.ts:85"
+      "loc": "server/routers/assetsRouter.ts:86"
     },
     {
       "surface": "trpc",
@@ -944,7 +944,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:368"
+      "loc": "server/routers/assetsRouter.ts:370"
     },
     {
       "surface": "trpc",
@@ -963,7 +963,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:400"
+      "loc": "server/routers/assetsRouter.ts:402"
     },
     {
       "surface": "trpc",
@@ -982,7 +982,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:270"
+      "loc": "server/routers/assetsRouter.ts:272"
     },
     {
       "surface": "trpc",
@@ -1001,7 +1001,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/assetsRouter.ts:309"
+      "loc": "server/routers/assetsRouter.ts:311"
     },
     {
       "surface": "trpc",
@@ -1267,7 +1267,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/authRouter.ts:853"
+      "loc": "server/routers/authRouter.ts:855"
     },
     {
       "surface": "trpc",
@@ -1286,7 +1286,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE|UNAUTHENTICATED",
-      "loc": "server/routers/authRouter.ts:236"
+      "loc": "server/routers/authRouter.ts:237"
     },
     {
       "surface": "trpc",
@@ -1305,7 +1305,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE|UNAUTHENTICATED",
-      "loc": "server/routers/authRouter.ts:819"
+      "loc": "server/routers/authRouter.ts:820"
     },
     {
       "surface": "trpc",
@@ -1324,7 +1324,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "READ_WITHOUT_MODULE_GATE|UNAUTHENTICATED",
-      "loc": "server/routers/authRouter.ts:160"
+      "loc": "server/routers/authRouter.ts:161"
     },
     {
       "surface": "trpc",
@@ -1343,7 +1343,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "READ_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/authRouter.ts:978"
+      "loc": "server/routers/authRouter.ts:981"
     },
     {
       "surface": "trpc",
@@ -1362,7 +1362,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "ADMIN_ONLY",
-      "loc": "server/routers/authRouter.ts:1008"
+      "loc": "server/routers/authRouter.ts:1011"
     },
     {
       "surface": "trpc",
@@ -1381,7 +1381,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: reset",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/authRouter.ts:214"
+      "loc": "server/routers/authRouter.ts:215"
     },
     {
       "surface": "trpc",
@@ -1400,7 +1400,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: revoke",
       "flags": "WRITE_WITHOUT_MODULE_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/authRouter.ts:950"
+      "loc": "server/routers/authRouter.ts:952"
     },
     {
       "surface": "trpc",
@@ -1419,7 +1419,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: revoke",
       "flags": "WRITE_WITHOUT_MODULE_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/authRouter.ts:992"
+      "loc": "server/routers/authRouter.ts:995"
     },
     {
       "surface": "trpc",
@@ -1438,7 +1438,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/authRouter.ts:701"
+      "loc": "server/routers/authRouter.ts:702"
     },
     {
       "surface": "trpc",
@@ -1457,7 +1457,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/authRouter.ts:770"
+      "loc": "server/routers/authRouter.ts:771"
     },
     {
       "surface": "trpc",
@@ -1476,7 +1476,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/authRouter.ts:688"
+      "loc": "server/routers/authRouter.ts:689"
     },
     {
       "surface": "trpc",
@@ -1495,7 +1495,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/authRouter.ts:669"
+      "loc": "server/routers/authRouter.ts:670"
     },
     {
       "surface": "trpc",
@@ -1514,7 +1514,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "READ_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/authRouter.ts:664"
+      "loc": "server/routers/authRouter.ts:665"
     },
     {
       "surface": "trpc",
@@ -1533,7 +1533,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE|UNAUTHENTICATED",
-      "loc": "server/routers/authRouter.ts:474"
+      "loc": "server/routers/authRouter.ts:475"
     },
     {
       "surface": "trpc",
@@ -1552,7 +1552,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "READ_WITHOUT_MODULE_GATE|UNAUTHENTICATED",
-      "loc": "server/routers/barcodeRouter.ts:27"
+      "loc": "server/routers/barcodeRouter.ts:28"
     },
     {
       "surface": "trpc",
@@ -3547,7 +3547,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE",
-      "loc": "server/routers/commissionsRouter.ts:227"
+      "loc": "server/routers/commissionsRouter.ts:232"
     },
     {
       "surface": "trpc",
@@ -3566,7 +3566,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/commissionsRouter.ts:204"
+      "loc": "server/routers/commissionsRouter.ts:209"
     },
     {
       "surface": "trpc",
@@ -3585,7 +3585,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/commissionsRouter.ts:238"
+      "loc": "server/routers/commissionsRouter.ts:243"
     },
     {
       "surface": "trpc",
@@ -3604,7 +3604,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/commissionsRouter.ts:111"
+      "loc": "server/routers/commissionsRouter.ts:116"
     },
     {
       "surface": "trpc",
@@ -3623,7 +3623,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE",
-      "loc": "server/routers/commissionsRouter.ts:61"
+      "loc": "server/routers/commissionsRouter.ts:66"
     },
     {
       "surface": "trpc",
@@ -3642,7 +3642,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/commissionsRouter.ts:187"
+      "loc": "server/routers/commissionsRouter.ts:192"
     },
     {
       "surface": "trpc",
@@ -3661,7 +3661,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/commissionsRouter.ts:165"
+      "loc": "server/routers/commissionsRouter.ts:170"
     },
     {
       "surface": "trpc",
@@ -3680,7 +3680,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/commissionsRouter.ts:65"
+      "loc": "server/routers/commissionsRouter.ts:70"
     },
     {
       "surface": "trpc",
@@ -3699,7 +3699,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/commissionsRouter.ts:124"
+      "loc": "server/routers/commissionsRouter.ts:129"
     },
     {
       "surface": "trpc",
@@ -3718,7 +3718,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE",
-      "loc": "server/routers/commissionsRouter.ts:182"
+      "loc": "server/routers/commissionsRouter.ts:187"
     },
     {
       "surface": "trpc",
@@ -3737,7 +3737,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE",
-      "loc": "server/routers/commissionsRouter.ts:140"
+      "loc": "server/routers/commissionsRouter.ts:145"
     },
     {
       "surface": "trpc",
@@ -3756,7 +3756,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/commissionsRouter.ts:291"
+      "loc": "server/routers/commissionsRouter.ts:296"
     },
     {
       "surface": "trpc",
@@ -3775,7 +3775,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE",
-      "loc": "server/routers/commissionsRouter.ts:58"
+      "loc": "server/routers/commissionsRouter.ts:63"
     },
     {
       "surface": "trpc",
@@ -3794,7 +3794,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE",
-      "loc": "server/routers/commissionsRouter.ts:180"
+      "loc": "server/routers/commissionsRouter.ts:185"
     },
     {
       "surface": "trpc",
@@ -3813,7 +3813,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "READ_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/commissionsRouter.ts:296"
+      "loc": "server/routers/commissionsRouter.ts:301"
     },
     {
       "surface": "trpc",
@@ -3832,7 +3832,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE",
-      "loc": "server/routers/commissionsRouter.ts:301"
+      "loc": "server/routers/commissionsRouter.ts:306"
     },
     {
       "surface": "trpc",
@@ -3851,7 +3851,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: reject",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/commissionsRouter.ts:257"
+      "loc": "server/routers/commissionsRouter.ts:262"
     },
     {
       "surface": "trpc",
@@ -3870,7 +3870,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: remove",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/commissionsRouter.ts:276"
+      "loc": "server/routers/commissionsRouter.ts:281"
     },
     {
       "surface": "trpc",
@@ -3889,7 +3889,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/commissionsRouter.ts:144"
+      "loc": "server/routers/commissionsRouter.ts:149"
     },
     {
       "surface": "trpc",
@@ -3908,7 +3908,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/commissionsRouter.ts:97"
+      "loc": "server/routers/commissionsRouter.ts:102"
     },
     {
       "surface": "trpc",
@@ -3927,7 +3927,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/commissionsRouter.ts:80"
+      "loc": "server/routers/commissionsRouter.ts:85"
     },
     {
       "surface": "trpc",
@@ -3946,7 +3946,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/consignmentRouter.ts:83"
+      "loc": "server/routers/consignmentRouter.ts:84"
     },
     {
       "surface": "trpc",
@@ -3965,7 +3965,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/consignmentRouter.ts:66"
+      "loc": "server/routers/consignmentRouter.ts:67"
     },
     {
       "surface": "trpc",
@@ -3984,7 +3984,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/consignmentRouter.ts:184"
+      "loc": "server/routers/consignmentRouter.ts:185"
     },
     {
       "surface": "trpc",
@@ -4003,7 +4003,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: settle",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/consignmentRouter.ts:156"
+      "loc": "server/routers/consignmentRouter.ts:157"
     },
     {
       "surface": "trpc",
@@ -4022,7 +4022,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/consignmentRouter.ts:54"
+      "loc": "server/routers/consignmentRouter.ts:55"
     },
     {
       "surface": "trpc",
@@ -4041,7 +4041,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/consignmentRouter.ts:33"
+      "loc": "server/routers/consignmentRouter.ts:34"
     },
     {
       "surface": "trpc",
@@ -4060,7 +4060,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/consignmentRouter.ts:104"
+      "loc": "server/routers/consignmentRouter.ts:105"
     },
     {
       "surface": "trpc",
@@ -4079,7 +4079,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/consignmentRouter.ts:129"
+      "loc": "server/routers/consignmentRouter.ts:130"
     },
     {
       "surface": "trpc",
@@ -8886,7 +8886,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/employeeRouter.ts:111"
+      "loc": "server/routers/employeeRouter.ts:113"
     },
     {
       "surface": "trpc",
@@ -8905,7 +8905,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/employeeRouter.ts:154"
+      "loc": "server/routers/employeeRouter.ts:156"
     },
     {
       "surface": "trpc",
@@ -8924,7 +8924,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "ADMIN_ONLY",
-      "loc": "server/routers/employeeRouter.ts:230"
+      "loc": "server/routers/employeeRouter.ts:232"
     },
     {
       "surface": "trpc",
@@ -8943,7 +8943,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|HANDLER_ROLE_CHECK|ADMIN_ONLY",
-      "loc": "server/routers/employeeRouter.ts:173"
+      "loc": "server/routers/employeeRouter.ts:175"
     },
     {
       "surface": "trpc",
@@ -8962,7 +8962,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: delete",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/employeeRouter.ts:327"
+      "loc": "server/routers/employeeRouter.ts:329"
     },
     {
       "surface": "trpc",
@@ -8981,7 +8981,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/employeeRouter.ts:152"
+      "loc": "server/routers/employeeRouter.ts:154"
     },
     {
       "surface": "trpc",
@@ -9000,7 +9000,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/employeeRouter.ts:146"
+      "loc": "server/routers/employeeRouter.ts:148"
     },
     {
       "surface": "trpc",
@@ -9019,7 +9019,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "ADMIN_ONLY",
-      "loc": "server/routers/employeeRouter.ts:248"
+      "loc": "server/routers/employeeRouter.ts:250"
     },
     {
       "surface": "trpc",
@@ -9038,7 +9038,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "ADMIN_ONLY",
-      "loc": "server/routers/employeeRouter.ts:212"
+      "loc": "server/routers/employeeRouter.ts:214"
     },
     {
       "surface": "trpc",
@@ -9057,7 +9057,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/employeeRouter.ts:124"
+      "loc": "server/routers/employeeRouter.ts:126"
     },
     {
       "surface": "trpc",
@@ -9076,7 +9076,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/employeeRouter.ts:285"
+      "loc": "server/routers/employeeRouter.ts:287"
     },
     {
       "surface": "trpc",
@@ -9095,7 +9095,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "ADMIN_ONLY",
-      "loc": "server/routers/employeeRouter.ts:221"
+      "loc": "server/routers/employeeRouter.ts:223"
     },
     {
       "surface": "trpc",
@@ -9114,7 +9114,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/employeeRouter.ts:252"
+      "loc": "server/routers/employeeRouter.ts:254"
     },
     {
       "surface": "trpc",
@@ -9133,7 +9133,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/employeeRouter.ts:321"
+      "loc": "server/routers/employeeRouter.ts:323"
     },
     {
       "surface": "trpc",
@@ -9437,7 +9437,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/expenseRouter.ts:239"
+      "loc": "server/routers/expenseRouter.ts:240"
     },
     {
       "surface": "trpc",
@@ -9456,7 +9456,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/expenseRouter.ts:403"
+      "loc": "server/routers/expenseRouter.ts:405"
     },
     {
       "surface": "trpc",
@@ -9475,7 +9475,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/expenseRouter.ts:271"
+      "loc": "server/routers/expenseRouter.ts:273"
     },
     {
       "surface": "trpc",
@@ -9494,7 +9494,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/expenseRouter.ts:150"
+      "loc": "server/routers/expenseRouter.ts:151"
     },
     {
       "surface": "trpc",
@@ -9513,7 +9513,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/expenseRouter.ts:488"
+      "loc": "server/routers/expenseRouter.ts:490"
     },
     {
       "surface": "trpc",
@@ -9532,7 +9532,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/expenseRouter.ts:71"
+      "loc": "server/routers/expenseRouter.ts:72"
     },
     {
       "surface": "trpc",
@@ -9551,7 +9551,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/expenseRouter.ts:306"
+      "loc": "server/routers/expenseRouter.ts:308"
     },
     {
       "surface": "trpc",
@@ -9570,7 +9570,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/expenseRouter.ts:429"
+      "loc": "server/routers/expenseRouter.ts:431"
     },
     {
       "surface": "trpc",
@@ -9589,7 +9589,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/expenseRouter.ts:451"
+      "loc": "server/routers/expenseRouter.ts:453"
     },
     {
       "surface": "trpc",
@@ -9608,7 +9608,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/expenseRouter.ts:64"
+      "loc": "server/routers/expenseRouter.ts:65"
     },
     {
       "surface": "trpc",
@@ -9627,7 +9627,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/expenseRouter.ts:185"
+      "loc": "server/routers/expenseRouter.ts:186"
     },
     {
       "surface": "trpc",
@@ -9646,7 +9646,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/expenseRouter.ts:174"
+      "loc": "server/routers/expenseRouter.ts:175"
     },
     {
       "surface": "trpc",
@@ -9665,7 +9665,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: reject",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/expenseRouter.ts:467"
+      "loc": "server/routers/expenseRouter.ts:469"
     },
     {
       "surface": "trpc",
@@ -9684,7 +9684,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: reject",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/expenseRouter.ts:282"
+      "loc": "server/routers/expenseRouter.ts:284"
     },
     {
       "surface": "trpc",
@@ -9703,7 +9703,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/expenseRouter.ts:248"
+      "loc": "server/routers/expenseRouter.ts:249"
     },
     {
       "surface": "trpc",
@@ -9722,7 +9722,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/expenseRouter.ts:137"
+      "loc": "server/routers/expenseRouter.ts:138"
     },
     {
       "surface": "trpc",
@@ -9741,7 +9741,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: refund",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/expenseRouter.ts:293"
+      "loc": "server/routers/expenseRouter.ts:295"
     },
     {
       "surface": "trpc",
@@ -9760,7 +9760,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/expenseRouter.ts:120"
+      "loc": "server/routers/expenseRouter.ts:121"
     },
     {
       "surface": "trpc",
@@ -9779,7 +9779,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/expenseRouter.ts:224"
+      "loc": "server/routers/expenseRouter.ts:225"
     },
     {
       "surface": "trpc",
@@ -9798,7 +9798,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/expenseRouter.ts:69"
+      "loc": "server/routers/expenseRouter.ts:70"
     },
     {
       "surface": "trpc",
@@ -9817,7 +9817,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/expenseRouter.ts:95"
+      "loc": "server/routers/expenseRouter.ts:96"
     },
     {
       "surface": "trpc",
@@ -12306,7 +12306,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/installmentRouter.ts:48"
+      "loc": "server/routers/installmentRouter.ts:49"
     },
     {
       "surface": "trpc",
@@ -12325,7 +12325,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/installmentRouter.ts:262"
+      "loc": "server/routers/installmentRouter.ts:264"
     },
     {
       "surface": "trpc",
@@ -12344,7 +12344,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/installmentRouter.ts:281"
+      "loc": "server/routers/installmentRouter.ts:283"
     },
     {
       "surface": "trpc",
@@ -12363,7 +12363,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/installmentRouter.ts:110"
+      "loc": "server/routers/installmentRouter.ts:111"
     },
     {
       "surface": "trpc",
@@ -12382,7 +12382,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/installmentRouter.ts:141"
+      "loc": "server/routers/installmentRouter.ts:142"
     },
     {
       "surface": "trpc",
@@ -12401,7 +12401,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/installmentRouter.ts:333"
+      "loc": "server/routers/installmentRouter.ts:335"
     },
     {
       "surface": "trpc",
@@ -12420,7 +12420,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/installmentRouter.ts:327"
+      "loc": "server/routers/installmentRouter.ts:329"
     },
     {
       "surface": "trpc",
@@ -12439,7 +12439,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/installmentRouter.ts:76"
+      "loc": "server/routers/installmentRouter.ts:77"
     },
     {
       "surface": "trpc",
@@ -12458,7 +12458,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/installmentRouter.ts:304"
+      "loc": "server/routers/installmentRouter.ts:306"
     },
     {
       "surface": "trpc",
@@ -12477,7 +12477,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/installmentRouter.ts:195"
+      "loc": "server/routers/installmentRouter.ts:196"
     },
     {
       "surface": "trpc",
@@ -12496,7 +12496,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/installmentRouter.ts:55"
+      "loc": "server/routers/installmentRouter.ts:56"
     },
     {
       "surface": "trpc",
@@ -13959,7 +13959,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE",
-      "loc": "server/routers/offlineRouter.ts:244"
+      "loc": "server/routers/offlineRouter.ts:249"
     },
     {
       "surface": "trpc",
@@ -13978,7 +13978,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE",
-      "loc": "server/routers/offlineRouter.ts:252"
+      "loc": "server/routers/offlineRouter.ts:257"
     },
     {
       "surface": "trpc",
@@ -13997,7 +13997,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/offlineRouter.ts:755"
+      "loc": "server/routers/offlineRouter.ts:765"
     },
     {
       "surface": "trpc",
@@ -14016,7 +14016,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/offlineRouter.ts:777"
+      "loc": "server/routers/offlineRouter.ts:787"
     },
     {
       "surface": "trpc",
@@ -14035,7 +14035,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/offlineRouter.ts:256"
+      "loc": "server/routers/offlineRouter.ts:261"
     },
     {
       "surface": "trpc",
@@ -14054,7 +14054,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/offlineRouter.ts:733"
+      "loc": "server/routers/offlineRouter.ts:743"
     },
     {
       "surface": "trpc",
@@ -14073,7 +14073,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/offlineRouter.ts:723"
+      "loc": "server/routers/offlineRouter.ts:733"
     },
     {
       "surface": "trpc",
@@ -14092,7 +14092,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/offlineRouter.ts:441"
+      "loc": "server/routers/offlineRouter.ts:451"
     },
     {
       "surface": "trpc",
@@ -14111,7 +14111,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: print",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/offlineRouter.ts:474"
+      "loc": "server/routers/offlineRouter.ts:484"
     },
     {
       "surface": "trpc",
@@ -14130,7 +14130,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/offlineRouter.ts:555"
+      "loc": "server/routers/offlineRouter.ts:565"
     },
     {
       "surface": "trpc",
@@ -14149,7 +14149,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/offlineRouter.ts:665"
+      "loc": "server/routers/offlineRouter.ts:675"
     },
     {
       "surface": "trpc",
@@ -14168,7 +14168,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/offlineRouter.ts:314"
+      "loc": "server/routers/offlineRouter.ts:319"
     },
     {
       "surface": "trpc",
@@ -14187,7 +14187,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/offlineRouter.ts:279"
+      "loc": "server/routers/offlineRouter.ts:284"
     },
     {
       "surface": "trpc",
@@ -14206,7 +14206,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE",
-      "loc": "server/routers/offlineRouter.ts:246"
+      "loc": "server/routers/offlineRouter.ts:251"
     },
     {
       "surface": "trpc",
@@ -14225,7 +14225,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE",
-      "loc": "server/routers/offlineRouter.ts:242"
+      "loc": "server/routers/offlineRouter.ts:247"
     },
     {
       "surface": "trpc",
@@ -14244,7 +14244,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:682"
+      "loc": "server/routers/payrollRouter.ts:689"
     },
     {
       "surface": "trpc",
@@ -14263,7 +14263,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/payrollRouter.ts:851"
+      "loc": "server/routers/payrollRouter.ts:858"
     },
     {
       "surface": "trpc",
@@ -14282,7 +14282,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: grant",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/payrollRouter.ts:804"
+      "loc": "server/routers/payrollRouter.ts:811"
     },
     {
       "surface": "trpc",
@@ -14301,7 +14301,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:716"
+      "loc": "server/routers/payrollRouter.ts:723"
     },
     {
       "surface": "trpc",
@@ -14320,7 +14320,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:712"
+      "loc": "server/routers/payrollRouter.ts:719"
     },
     {
       "surface": "trpc",
@@ -14339,7 +14339,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:699"
+      "loc": "server/routers/payrollRouter.ts:706"
     },
     {
       "surface": "trpc",
@@ -14358,7 +14358,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:652"
+      "loc": "server/routers/payrollRouter.ts:659"
     },
     {
       "surface": "trpc",
@@ -14377,7 +14377,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/payrollRouter.ts:383"
+      "loc": "server/routers/payrollRouter.ts:393"
     },
     {
       "surface": "trpc",
@@ -14396,7 +14396,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/payrollRouter.ts:768"
+      "loc": "server/routers/payrollRouter.ts:775"
     },
     {
       "surface": "trpc",
@@ -14415,7 +14415,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/payrollRouter.ts:532"
+      "loc": "server/routers/payrollRouter.ts:539"
     },
     {
       "surface": "trpc",
@@ -14434,7 +14434,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:289"
+      "loc": "server/routers/payrollRouter.ts:299"
     },
     {
       "surface": "trpc",
@@ -14453,7 +14453,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:329"
+      "loc": "server/routers/payrollRouter.ts:339"
     },
     {
       "surface": "trpc",
@@ -14472,7 +14472,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:272"
+      "loc": "server/routers/payrollRouter.ts:282"
     },
     {
       "surface": "trpc",
@@ -14491,7 +14491,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/payrollRouter.ts:424"
+      "loc": "server/routers/payrollRouter.ts:434"
     },
     {
       "surface": "trpc",
@@ -14510,7 +14510,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:242"
+      "loc": "server/routers/payrollRouter.ts:252"
     },
     {
       "surface": "trpc",
@@ -14529,7 +14529,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:500"
+      "loc": "server/routers/payrollRouter.ts:507"
     },
     {
       "surface": "trpc",
@@ -14548,7 +14548,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:232"
+      "loc": "server/routers/payrollRouter.ts:242"
     },
     {
       "surface": "trpc",
@@ -14567,7 +14567,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:343"
+      "loc": "server/routers/payrollRouter.ts:353"
     },
     {
       "surface": "trpc",
@@ -14586,7 +14586,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:223"
+      "loc": "server/routers/payrollRouter.ts:233"
     },
     {
       "surface": "trpc",
@@ -14605,7 +14605,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:283"
+      "loc": "server/routers/payrollRouter.ts:293"
     },
     {
       "surface": "trpc",
@@ -14624,7 +14624,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:303"
+      "loc": "server/routers/payrollRouter.ts:313"
     },
     {
       "surface": "trpc",
@@ -14643,7 +14643,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:597"
+      "loc": "server/routers/payrollRouter.ts:604"
     },
     {
       "surface": "trpc",
@@ -14662,7 +14662,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:221"
+      "loc": "server/routers/payrollRouter.ts:231"
     },
     {
       "surface": "trpc",
@@ -14700,7 +14700,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|HANDLER_ROLE_CHECK|ADMIN_ONLY",
-      "loc": "server/routers/payrollRouter.ts:462"
+      "loc": "server/routers/payrollRouter.ts:472"
     },
     {
       "surface": "trpc",
@@ -14719,7 +14719,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:397"
+      "loc": "server/routers/payrollRouter.ts:407"
     },
     {
       "surface": "trpc",
@@ -14738,7 +14738,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:558"
+      "loc": "server/routers/payrollRouter.ts:565"
     },
     {
       "surface": "trpc",
@@ -14757,7 +14757,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: reject",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/payrollRouter.ts:786"
+      "loc": "server/routers/payrollRouter.ts:793"
     },
     {
       "surface": "trpc",
@@ -14776,7 +14776,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: reject",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/payrollRouter.ts:545"
+      "loc": "server/routers/payrollRouter.ts:552"
     },
     {
       "surface": "trpc",
@@ -14795,7 +14795,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:487"
+      "loc": "server/routers/payrollRouter.ts:495"
     },
     {
       "surface": "trpc",
@@ -14814,7 +14814,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:728"
+      "loc": "server/routers/payrollRouter.ts:735"
     },
     {
       "surface": "trpc",
@@ -14833,7 +14833,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:750"
+      "loc": "server/routers/payrollRouter.ts:757"
     },
     {
       "surface": "trpc",
@@ -14852,7 +14852,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:576"
+      "loc": "server/routers/payrollRouter.ts:583"
     },
     {
       "surface": "trpc",
@@ -14871,7 +14871,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:439"
+      "loc": "server/routers/payrollRouter.ts:449"
     },
     {
       "surface": "trpc",
@@ -14890,7 +14890,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:480"
+      "loc": "server/routers/payrollRouter.ts:490"
     },
     {
       "surface": "trpc",
@@ -14909,7 +14909,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:228"
+      "loc": "server/routers/payrollRouter.ts:238"
     },
     {
       "surface": "trpc",
@@ -14928,7 +14928,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:362"
+      "loc": "server/routers/payrollRouter.ts:372"
     },
     {
       "surface": "trpc",
@@ -14947,7 +14947,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:602"
+      "loc": "server/routers/payrollRouter.ts:609"
     },
     {
       "surface": "trpc",
@@ -15479,7 +15479,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/printPosRouter.ts:451"
+      "loc": "server/routers/printPosRouter.ts:452"
     },
     {
       "surface": "trpc",
@@ -15574,7 +15574,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/printPosRouter.ts:567"
+      "loc": "server/routers/printPosRouter.ts:568"
     },
     {
       "surface": "trpc",
@@ -15612,7 +15612,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/printPosRouter.ts:372"
+      "loc": "server/routers/printPosRouter.ts:373"
     },
     {
       "surface": "trpc",
@@ -15650,7 +15650,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/printPosRouter.ts:286"
+      "loc": "server/routers/printPosRouter.ts:287"
     },
     {
       "surface": "trpc",
@@ -16505,7 +16505,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/productStudioRouter.ts:466"
+      "loc": "server/routers/productStudioRouter.ts:463"
     },
     {
       "surface": "trpc",
@@ -16562,7 +16562,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: reject",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/productStudioRouter.ts:475"
+      "loc": "server/routers/productStudioRouter.ts:472"
     },
     {
       "surface": "trpc",
@@ -17137,25 +17137,6 @@
     {
       "surface": "trpc",
       "router": "productStudioRouter",
-      "proposedPermission": "productstudio.product_studio.delete",
-      "name": "purgeProductStudioLegacyData",
-      "kind": "mutation",
-      "procedure": "productStudioManagerProcedure",
-      "authority": "module-gate",
-      "module": "productStudio",
-      "level": "FULL",
-      "roles": "manager",
-      "gateRoles": "manager",
-      "inheritedAuthority": null,
-      "branch": "asserted",
-      "sensitivity": "HIGH",
-      "sensitivityWhy": "فعل حسّاس: purge",
-      "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/productStudioRouter.ts:433"
-    },
-    {
-      "surface": "trpc",
-      "router": "productStudioRouter",
       "proposedPermission": "productstudio.product_studio.quick_ai_transform",
       "name": "quickAiTransform",
       "kind": "mutation",
@@ -17170,7 +17151,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/productStudioRouter.ts:454"
+      "loc": "server/routers/productStudioRouter.ts:451"
     },
     {
       "surface": "trpc",
@@ -17208,7 +17189,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/productStudioRouter.ts:436"
+      "loc": "server/routers/productStudioRouter.ts:433"
     },
     {
       "surface": "trpc",
@@ -17455,7 +17436,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/productStudioRouter.ts:485"
+      "loc": "server/routers/productStudioRouter.ts:482"
     },
     {
       "surface": "trpc",
@@ -21274,7 +21255,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/returnRouter.ts:4890"
+      "loc": "server/routers/returnRouter.ts:4803"
     },
     {
       "surface": "trpc",
@@ -21293,7 +21274,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/returnRouter.ts:2503"
+      "loc": "server/routers/returnRouter.ts:2406"
     },
     {
       "surface": "trpc",
@@ -21350,7 +21331,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/returnRouter.ts:2433"
+      "loc": "server/routers/returnRouter.ts:2336"
     },
     {
       "surface": "trpc",
@@ -21692,7 +21673,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/saleRouter.ts:3045"
+      "loc": "server/routers/saleRouter.ts:3050"
     },
     {
       "surface": "trpc",
@@ -21711,7 +21692,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/saleRouter.ts:3028"
+      "loc": "server/routers/saleRouter.ts:3033"
     },
     {
       "surface": "trpc",
@@ -21730,7 +21711,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:1016"
+      "loc": "server/routers/saleRouter.ts:1021"
     },
     {
       "surface": "trpc",
@@ -21749,7 +21730,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:1030"
+      "loc": "server/routers/saleRouter.ts:1035"
     },
     {
       "surface": "trpc",
@@ -21768,7 +21749,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:1145"
+      "loc": "server/routers/saleRouter.ts:1150"
     },
     {
       "surface": "trpc",
@@ -21787,7 +21768,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:1976"
+      "loc": "server/routers/saleRouter.ts:1981"
     },
     {
       "surface": "trpc",
@@ -21806,7 +21787,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:2163"
+      "loc": "server/routers/saleRouter.ts:2168"
     },
     {
       "surface": "trpc",
@@ -21825,7 +21806,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:1243"
+      "loc": "server/routers/saleRouter.ts:1248"
     },
     {
       "surface": "trpc",
@@ -21844,7 +21825,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:2549"
+      "loc": "server/routers/saleRouter.ts:2554"
     },
     {
       "surface": "trpc",
@@ -21863,7 +21844,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:1099"
+      "loc": "server/routers/saleRouter.ts:1104"
     },
     {
       "surface": "trpc",
@@ -21882,7 +21863,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:1073"
+      "loc": "server/routers/saleRouter.ts:1078"
     },
     {
       "surface": "trpc",
@@ -21901,7 +21882,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:2217"
+      "loc": "server/routers/saleRouter.ts:2222"
     },
     {
       "surface": "trpc",
@@ -21920,7 +21901,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:2339"
+      "loc": "server/routers/saleRouter.ts:2344"
     },
     {
       "surface": "trpc",
@@ -21939,7 +21920,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:2487"
+      "loc": "server/routers/saleRouter.ts:2492"
     },
     {
       "surface": "trpc",
@@ -21958,7 +21939,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:1056"
+      "loc": "server/routers/saleRouter.ts:1061"
     },
     {
       "surface": "trpc",
@@ -21977,7 +21958,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:1514"
+      "loc": "server/routers/saleRouter.ts:1519"
     },
     {
       "surface": "trpc",
@@ -21996,7 +21977,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:2072"
+      "loc": "server/routers/saleRouter.ts:2077"
     },
     {
       "surface": "trpc",
@@ -22015,7 +21996,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:2456"
+      "loc": "server/routers/saleRouter.ts:2461"
     },
     {
       "surface": "trpc",
@@ -22034,7 +22015,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/saleRouter.ts:1189"
+      "loc": "server/routers/saleRouter.ts:1194"
     },
     {
       "surface": "trpc",
@@ -23763,7 +23744,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/storeAdminRouter.ts:894"
+      "loc": "server/routers/storeAdminRouter.ts:969"
     },
     {
       "surface": "trpc",
@@ -23782,7 +23763,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:647"
+      "loc": "server/routers/storeAdminRouter.ts:720"
     },
     {
       "surface": "trpc",
@@ -23801,7 +23782,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:283"
+      "loc": "server/routers/storeAdminRouter.ts:294"
     },
     {
       "surface": "trpc",
@@ -23820,7 +23801,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/storeAdminRouter.ts:906"
+      "loc": "server/routers/storeAdminRouter.ts:981"
     },
     {
       "surface": "trpc",
@@ -23839,7 +23820,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:248"
+      "loc": "server/routers/storeAdminRouter.ts:259"
     },
     {
       "surface": "trpc",
@@ -23858,7 +23839,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: print",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/storeAdminRouter.ts:465"
+      "loc": "server/routers/storeAdminRouter.ts:485"
     },
     {
       "surface": "trpc",
@@ -23877,7 +23858,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:193"
+      "loc": "server/routers/storeAdminRouter.ts:204"
     },
     {
       "surface": "trpc",
@@ -23896,7 +23877,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:545"
+      "loc": "server/routers/storeAdminRouter.ts:618"
     },
     {
       "surface": "trpc",
@@ -23915,7 +23896,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:604"
+      "loc": "server/routers/storeAdminRouter.ts:677"
     },
     {
       "surface": "trpc",
@@ -23934,7 +23915,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:733"
+      "loc": "server/routers/storeAdminRouter.ts:806"
     },
     {
       "surface": "trpc",
@@ -23953,7 +23934,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:882"
+      "loc": "server/routers/storeAdminRouter.ts:957"
     },
     {
       "surface": "trpc",
@@ -23972,7 +23953,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:762"
+      "loc": "server/routers/storeAdminRouter.ts:836"
     },
     {
       "surface": "trpc",
@@ -23991,7 +23972,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:196"
+      "loc": "server/routers/storeAdminRouter.ts:207"
     },
     {
       "surface": "trpc",
@@ -24010,7 +23991,45 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:432"
+      "loc": "server/routers/storeAdminRouter.ts:443"
+    },
+    {
+      "surface": "trpc",
+      "router": "storeAdminRouter",
+      "proposedPermission": "store.store_admin.generate_copy",
+      "name": "generateCopy",
+      "kind": "mutation",
+      "procedure": "storeGlobalAdminProcedure",
+      "authority": "module-gate",
+      "module": "store",
+      "level": "FULL",
+      "roles": "manager",
+      "gateRoles": "manager",
+      "inheritedAuthority": null,
+      "branch": "required",
+      "sensitivity": "MEDIUM",
+      "sensitivityWhy": "كتابة",
+      "flags": "LOCAL_GATE",
+      "loc": "server/routers/storeAdminRouter.ts:577"
+    },
+    {
+      "surface": "trpc",
+      "router": "storeAdminRouter",
+      "proposedPermission": "store.store_admin.generate_image",
+      "name": "generateImage",
+      "kind": "mutation",
+      "procedure": "storeGlobalAdminProcedure",
+      "authority": "module-gate",
+      "module": "store",
+      "level": "FULL",
+      "roles": "manager",
+      "gateRoles": "manager",
+      "inheritedAuthority": null,
+      "branch": "required",
+      "sensitivity": "MEDIUM",
+      "sensitivityWhy": "كتابة",
+      "flags": "LOCAL_GATE",
+      "loc": "server/routers/storeAdminRouter.ts:593"
     },
     {
       "surface": "trpc",
@@ -24029,7 +24048,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:575"
+      "loc": "server/routers/storeAdminRouter.ts:648"
     },
     {
       "surface": "trpc",
@@ -24048,7 +24067,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:968"
+      "loc": "server/routers/storeAdminRouter.ts:1043"
     },
     {
       "surface": "trpc",
@@ -24067,7 +24086,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:367"
+      "loc": "server/routers/storeAdminRouter.ts:378"
     },
     {
       "surface": "trpc",
@@ -24086,7 +24105,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:849"
+      "loc": "server/routers/storeAdminRouter.ts:924"
     },
     {
       "surface": "trpc",
@@ -24105,7 +24124,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:152"
+      "loc": "server/routers/storeAdminRouter.ts:163"
     },
     {
       "surface": "trpc",
@@ -24124,7 +24143,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:544"
+      "loc": "server/routers/storeAdminRouter.ts:562"
     },
     {
       "surface": "trpc",
@@ -24143,7 +24162,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:603"
+      "loc": "server/routers/storeAdminRouter.ts:676"
     },
     {
       "surface": "trpc",
@@ -24162,7 +24181,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:659"
+      "loc": "server/routers/storeAdminRouter.ts:732"
     },
     {
       "surface": "trpc",
@@ -24181,7 +24200,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:724"
+      "loc": "server/routers/storeAdminRouter.ts:797"
     },
     {
       "surface": "trpc",
@@ -24200,7 +24219,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:834"
+      "loc": "server/routers/storeAdminRouter.ts:909"
     },
     {
       "surface": "trpc",
@@ -24219,7 +24238,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:881"
+      "loc": "server/routers/storeAdminRouter.ts:956"
     },
     {
       "surface": "trpc",
@@ -24238,7 +24257,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:915"
+      "loc": "server/routers/storeAdminRouter.ts:990"
     },
     {
       "surface": "trpc",
@@ -24257,7 +24276,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:925"
+      "loc": "server/routers/storeAdminRouter.ts:1000"
     },
     {
       "surface": "trpc",
@@ -24276,7 +24295,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:644"
+      "loc": "server/routers/storeAdminRouter.ts:717"
     },
     {
       "surface": "trpc",
@@ -24295,7 +24314,26 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:351"
+      "loc": "server/routers/storeAdminRouter.ts:362"
+    },
+    {
+      "surface": "trpc",
+      "router": "storeAdminRouter",
+      "proposedPermission": "store.store_admin.metrics",
+      "name": "metrics",
+      "kind": "query",
+      "procedure": "storeReadProcedure",
+      "authority": "module-map",
+      "module": "store",
+      "level": "READ",
+      "roles": "",
+      "gateRoles": "",
+      "inheritedAuthority": null,
+      "branch": "scoped",
+      "sensitivity": "LOW",
+      "sensitivityWhy": "قراءة",
+      "flags": "",
+      "loc": "server/routers/storeAdminRouter.ts:563"
     },
     {
       "surface": "trpc",
@@ -24314,7 +24352,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:916"
+      "loc": "server/routers/storeAdminRouter.ts:991"
     },
     {
       "surface": "trpc",
@@ -24333,7 +24371,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:176"
+      "loc": "server/routers/storeAdminRouter.ts:187"
     },
     {
       "surface": "trpc",
@@ -24352,7 +24390,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:848"
+      "loc": "server/routers/storeAdminRouter.ts:923"
     },
     {
       "surface": "trpc",
@@ -24371,7 +24409,26 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:428"
+      "loc": "server/routers/storeAdminRouter.ts:439"
+    },
+    {
+      "surface": "trpc",
+      "router": "storeAdminRouter",
+      "proposedPermission": "store.store_admin.pending_notification_print",
+      "name": "pendingNotificationPrint",
+      "kind": "query",
+      "procedure": "storeFulfillProcedure",
+      "authority": "module-gate",
+      "module": "store",
+      "level": "FULL",
+      "roles": "manager|cashier|sales_rep",
+      "gateRoles": "manager|cashier|sales_rep",
+      "inheritedAuthority": null,
+      "branch": "required",
+      "sensitivity": "HIGH",
+      "sensitivityWhy": "أثر خارجي: print",
+      "flags": "SENSITIVE_ACTION",
+      "loc": "server/routers/storeAdminRouter.ts:476"
     },
     {
       "surface": "trpc",
@@ -24390,7 +24447,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:937"
+      "loc": "server/routers/storeAdminRouter.ts:1012"
     },
     {
       "surface": "trpc",
@@ -24409,7 +24466,26 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:973"
+      "loc": "server/routers/storeAdminRouter.ts:1048"
+    },
+    {
+      "surface": "trpc",
+      "router": "storeAdminRouter",
+      "proposedPermission": "store.store_admin.products",
+      "name": "products",
+      "kind": "query",
+      "procedure": "storeReadProcedure",
+      "authority": "module-map",
+      "module": "store",
+      "level": "READ",
+      "roles": "",
+      "gateRoles": "",
+      "inheritedAuthority": null,
+      "branch": "scoped",
+      "sensitivity": "LOW",
+      "sensitivityWhy": "قراءة",
+      "flags": "",
+      "loc": "server/routers/storeAdminRouter.ts:566"
     },
     {
       "surface": "trpc",
@@ -24428,7 +24504,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:847"
+      "loc": "server/routers/storeAdminRouter.ts:922"
     },
     {
       "surface": "trpc",
@@ -24447,7 +24523,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:770"
+      "loc": "server/routers/storeAdminRouter.ts:844"
     },
     {
       "surface": "trpc",
@@ -24466,7 +24542,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:264"
+      "loc": "server/routers/storeAdminRouter.ts:275"
     },
     {
       "surface": "trpc",
@@ -24485,7 +24561,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: print",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/storeAdminRouter.ts:489"
+      "loc": "server/routers/storeAdminRouter.ts:499"
     },
     {
       "surface": "trpc",
@@ -24504,7 +24580,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: remove",
       "flags": "LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/storeAdminRouter.ts:566"
+      "loc": "server/routers/storeAdminRouter.ts:639"
     },
     {
       "surface": "trpc",
@@ -24523,7 +24599,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: remove",
       "flags": "LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/storeAdminRouter.ts:620"
+      "loc": "server/routers/storeAdminRouter.ts:693"
     },
     {
       "surface": "trpc",
@@ -24542,7 +24618,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:636"
+      "loc": "server/routers/storeAdminRouter.ts:709"
     },
     {
       "surface": "trpc",
@@ -24561,7 +24637,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:867"
+      "loc": "server/routers/storeAdminRouter.ts:942"
     },
     {
       "surface": "trpc",
@@ -24580,7 +24656,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:899"
+      "loc": "server/routers/storeAdminRouter.ts:974"
     },
     {
       "surface": "trpc",
@@ -24599,7 +24675,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:677"
+      "loc": "server/routers/storeAdminRouter.ts:750"
     },
     {
       "surface": "trpc",
@@ -24618,7 +24694,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:707"
+      "loc": "server/routers/storeAdminRouter.ts:780"
     },
     {
       "surface": "trpc",
@@ -24637,7 +24713,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:201"
+      "loc": "server/routers/storeAdminRouter.ts:212"
     },
     {
       "surface": "trpc",
@@ -24656,7 +24732,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:945"
+      "loc": "server/routers/storeAdminRouter.ts:1020"
     },
     {
       "surface": "trpc",
@@ -24675,7 +24751,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:695"
+      "loc": "server/routers/storeAdminRouter.ts:768"
     },
     {
       "surface": "trpc",
@@ -24694,7 +24770,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:628"
+      "loc": "server/routers/storeAdminRouter.ts:701"
     },
     {
       "surface": "trpc",
@@ -24713,7 +24789,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:684"
+      "loc": "server/routers/storeAdminRouter.ts:757"
     },
     {
       "surface": "trpc",
@@ -24732,7 +24808,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:814"
+      "loc": "server/routers/storeAdminRouter.ts:889"
     },
     {
       "surface": "trpc",
@@ -24751,7 +24827,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:372"
+      "loc": "server/routers/storeAdminRouter.ts:383"
     },
     {
       "surface": "trpc",
@@ -24770,7 +24846,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:551"
+      "loc": "server/routers/storeAdminRouter.ts:624"
     },
     {
       "surface": "trpc",
@@ -24789,7 +24865,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:576"
+      "loc": "server/routers/storeAdminRouter.ts:649"
     },
     {
       "surface": "trpc",
@@ -24808,7 +24884,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:612"
+      "loc": "server/routers/storeAdminRouter.ts:685"
     },
     {
       "surface": "trpc",
@@ -24827,7 +24903,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:778"
+      "loc": "server/routers/storeAdminRouter.ts:852"
     },
     {
       "surface": "trpc",
@@ -24846,7 +24922,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storeAdminRouter.ts:976"
+      "loc": "server/routers/storeAdminRouter.ts:1051"
     },
     {
       "surface": "trpc",
@@ -24865,7 +24941,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storeAdminRouter.ts:315"
+      "loc": "server/routers/storeAdminRouter.ts:326"
     },
     {
       "surface": "trpc",
@@ -24884,7 +24960,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storefrontRouter.ts:649"
+      "loc": "server/routers/storefrontRouter.ts:657"
     },
     {
       "surface": "trpc",
@@ -24903,7 +24979,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storefrontRouter.ts:635"
+      "loc": "server/routers/storefrontRouter.ts:643"
     },
     {
       "surface": "trpc",
@@ -24941,7 +25017,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/storefrontRouter.ts:681"
+      "loc": "server/routers/storefrontRouter.ts:689"
     },
     {
       "surface": "trpc",
@@ -24960,7 +25036,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/storefrontRouter.ts:670"
+      "loc": "server/routers/storefrontRouter.ts:678"
     },
     {
       "surface": "trpc",
@@ -24979,7 +25055,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "UNAUTHENTICATED",
-      "loc": "server/routers/storefrontRouter.ts:451"
+      "loc": "server/routers/storefrontRouter.ts:459"
     },
     {
       "surface": "trpc",
@@ -25055,7 +25131,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: share",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/storefrontRouter.ts:392"
+      "loc": "server/routers/storefrontRouter.ts:400"
     },
     {
       "surface": "trpc",
@@ -25074,7 +25150,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE|UNAUTHENTICATED",
-      "loc": "server/routers/storefrontRouter.ts:511"
+      "loc": "server/routers/storefrontRouter.ts:519"
     },
     {
       "surface": "trpc",
@@ -25093,7 +25169,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storefrontRouter.ts:573"
+      "loc": "server/routers/storefrontRouter.ts:581"
     },
     {
       "surface": "trpc",
@@ -25112,7 +25188,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: share",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/storefrontRouter.ts:382"
+      "loc": "server/routers/storefrontRouter.ts:390"
     },
     {
       "surface": "trpc",
@@ -25188,7 +25264,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "UNAUTHENTICATED",
-      "loc": "server/routers/storefrontRouter.ts:403"
+      "loc": "server/routers/storefrontRouter.ts:411"
     },
     {
       "surface": "trpc",
@@ -25207,7 +25283,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "UNAUTHENTICATED",
-      "loc": "server/routers/storefrontRouter.ts:387"
+      "loc": "server/routers/storefrontRouter.ts:395"
     },
     {
       "surface": "trpc",
@@ -25226,7 +25302,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "LOCAL_GATE",
-      "loc": "server/routers/storefrontRouter.ts:756"
+      "loc": "server/routers/storefrontRouter.ts:764"
     },
     {
       "surface": "trpc",
@@ -25264,7 +25340,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "READ_WITHOUT_MODULE_GATE|UNAUTHENTICATED",
-      "loc": "server/routers/storefrontRouter.ts:319"
+      "loc": "server/routers/storefrontRouter.ts:327"
     },
     {
       "surface": "trpc",
@@ -25283,7 +25359,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "UNAUTHENTICATED",
-      "loc": "server/routers/storefrontRouter.ts:324"
+      "loc": "server/routers/storefrontRouter.ts:332"
     },
     {
       "surface": "trpc",
@@ -25302,7 +25378,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "UNAUTHENTICATED",
-      "loc": "server/routers/storefrontRouter.ts:456"
+      "loc": "server/routers/storefrontRouter.ts:464"
     },
     {
       "surface": "trpc",
@@ -25321,7 +25397,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storefrontRouter.ts:467"
+      "loc": "server/routers/storefrontRouter.ts:475"
     },
     {
       "surface": "trpc",
@@ -25359,7 +25435,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storefrontRouter.ts:483"
+      "loc": "server/routers/storefrontRouter.ts:491"
     },
     {
       "surface": "trpc",
@@ -25378,7 +25454,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "READ_WITHOUT_MODULE_GATE|UNAUTHENTICATED",
-      "loc": "server/routers/storefrontRouter.ts:408"
+      "loc": "server/routers/storefrontRouter.ts:416"
     },
     {
       "surface": "trpc",
@@ -25435,7 +25511,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storefrontRouter.ts:686"
+      "loc": "server/routers/storefrontRouter.ts:694"
     },
     {
       "surface": "trpc",
@@ -25454,7 +25530,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "UNAUTHENTICATED",
-      "loc": "server/routers/storefrontRouter.ts:307"
+      "loc": "server/routers/storefrontRouter.ts:313"
     },
     {
       "surface": "trpc",
@@ -25492,7 +25568,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "UNAUTHENTICATED",
-      "loc": "server/routers/storefrontRouter.ts:417"
+      "loc": "server/routers/storefrontRouter.ts:425"
     },
     {
       "surface": "trpc",
@@ -25511,7 +25587,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storefrontRouter.ts:329"
+      "loc": "server/routers/storefrontRouter.ts:337"
     },
     {
       "surface": "trpc",
@@ -25530,7 +25606,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storefrontRouter.ts:347"
+      "loc": "server/routers/storefrontRouter.ts:355"
     },
     {
       "surface": "trpc",
@@ -25606,7 +25682,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storefrontRouter.ts:665"
+      "loc": "server/routers/storefrontRouter.ts:673"
     },
     {
       "surface": "trpc",
@@ -25625,7 +25701,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storefrontRouter.ts:654"
+      "loc": "server/routers/storefrontRouter.ts:662"
     },
     {
       "surface": "trpc",
@@ -25644,7 +25720,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storefrontRouter.ts:501"
+      "loc": "server/routers/storefrontRouter.ts:509"
     },
     {
       "surface": "trpc",
@@ -25663,7 +25739,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storefrontRouter.ts:630"
+      "loc": "server/routers/storefrontRouter.ts:638"
     },
     {
       "surface": "trpc",
@@ -25682,7 +25758,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/storefrontRouter.ts:619"
+      "loc": "server/routers/storefrontRouter.ts:627"
     },
     {
       "surface": "trpc",
@@ -26898,7 +26974,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/userRouter.ts:452"
+      "loc": "server/routers/userRouter.ts:464"
     },
     {
       "surface": "trpc",
@@ -26917,7 +26993,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "WRITE_WITHOUT_MODULE_GATE",
-      "loc": "server/routers/userRouter.ts:355"
+      "loc": "server/routers/userRouter.ts:367"
     },
     {
       "surface": "trpc",
@@ -26974,7 +27050,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/userRouter.ts:434"
+      "loc": "server/routers/userRouter.ts:446"
     },
     {
       "surface": "trpc",
@@ -26993,7 +27069,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/userRouter.ts:483"
+      "loc": "server/routers/userRouter.ts:495"
     },
     {
       "surface": "trpc",
@@ -27012,7 +27088,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/userRouter.ts:397"
+      "loc": "server/routers/userRouter.ts:409"
     },
     {
       "surface": "trpc",
@@ -27088,7 +27164,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/userRouter.ts:415"
+      "loc": "server/routers/userRouter.ts:427"
     },
     {
       "surface": "trpc",
@@ -27107,7 +27183,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/userRouter.ts:470"
+      "loc": "server/routers/userRouter.ts:482"
     },
     {
       "surface": "trpc",
@@ -27240,7 +27316,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: revoke",
       "flags": "ADMIN_ONLY|SENSITIVE_ACTION",
-      "loc": "server/routers/userRouter.ts:341"
+      "loc": "server/routers/userRouter.ts:348"
     },
     {
       "surface": "trpc",
@@ -27316,7 +27392,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/userRouter.ts:374"
+      "loc": "server/routers/userRouter.ts:386"
     },
     {
       "surface": "trpc",
@@ -27392,7 +27468,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:339"
+      "loc": "server/routers/voucherRouter.ts:342"
     },
     {
       "surface": "trpc",
@@ -27411,7 +27487,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/voucherRouter.ts:186"
+      "loc": "server/routers/voucherRouter.ts:188"
     },
     {
       "surface": "trpc",
@@ -27430,7 +27506,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:899"
+      "loc": "server/routers/voucherRouter.ts:902"
     },
     {
       "surface": "trpc",
@@ -27449,7 +27525,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/voucherRouter.ts:294"
+      "loc": "server/routers/voucherRouter.ts:297"
     },
     {
       "surface": "trpc",
@@ -27468,7 +27544,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:98"
+      "loc": "server/routers/voucherRouter.ts:99"
     },
     {
       "surface": "trpc",
@@ -27487,7 +27563,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:526"
+      "loc": "server/routers/voucherRouter.ts:529"
     },
     {
       "surface": "trpc",
@@ -27506,7 +27582,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:384"
+      "loc": "server/routers/voucherRouter.ts:387"
     },
     {
       "surface": "trpc",
@@ -27525,7 +27601,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:347"
+      "loc": "server/routers/voucherRouter.ts:350"
     },
     {
       "surface": "trpc",
@@ -27544,7 +27620,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:319"
+      "loc": "server/routers/voucherRouter.ts:322"
     },
     {
       "surface": "trpc",
@@ -27563,7 +27639,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:515"
+      "loc": "server/routers/voucherRouter.ts:518"
     },
     {
       "surface": "trpc",
@@ -27582,7 +27658,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:775"
+      "loc": "server/routers/voucherRouter.ts:778"
     },
     {
       "surface": "trpc",
@@ -27601,7 +27677,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:358"
+      "loc": "server/routers/voucherRouter.ts:361"
     },
     {
       "surface": "trpc",
@@ -27620,7 +27696,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: reject",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/voucherRouter.ts:220"
+      "loc": "server/routers/voucherRouter.ts:222"
     },
     {
       "surface": "trpc",
@@ -27639,7 +27715,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:583"
+      "loc": "server/routers/voucherRouter.ts:586"
     },
     {
       "surface": "trpc",
@@ -27658,7 +27734,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:252"
+      "loc": "server/routers/voucherRouter.ts:254"
     },
     {
       "surface": "trpc",
@@ -27677,7 +27753,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:735"
+      "loc": "server/routers/voucherRouter.ts:738"
     },
     {
       "surface": "trpc",
@@ -27696,7 +27772,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:84"
+      "loc": "server/routers/voucherRouter.ts:85"
     },
     {
       "surface": "trpc",
@@ -27715,7 +27791,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:604"
+      "loc": "server/routers/voucherRouter.ts:607"
     },
     {
       "surface": "trpc",
@@ -27734,7 +27810,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:626"
+      "loc": "server/routers/voucherRouter.ts:629"
     },
     {
       "surface": "trpc",
@@ -27753,7 +27829,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:93"
+      "loc": "server/routers/voucherRouter.ts:94"
     },
     {
       "surface": "trpc",
@@ -27772,7 +27848,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:847"
+      "loc": "server/routers/voucherRouter.ts:850"
     },
     {
       "surface": "trpc",
@@ -27791,7 +27867,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/voucherRouter.ts:651"
+      "loc": "server/routers/voucherRouter.ts:654"
     },
     {
       "surface": "trpc",
@@ -27867,7 +27943,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/workOrderRouter.ts:2573"
+      "loc": "server/routers/workOrderRouter.ts:2666"
     },
     {
       "surface": "trpc",
@@ -27886,7 +27962,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/workOrderRouter.ts:608"
+      "loc": "server/routers/workOrderRouter.ts:622"
     },
     {
       "surface": "trpc",
@@ -27905,7 +27981,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:1722"
+      "loc": "server/routers/workOrderRouter.ts:1795"
     },
     {
       "surface": "trpc",
@@ -27924,7 +28000,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:1638"
+      "loc": "server/routers/workOrderRouter.ts:1711"
     },
     {
       "surface": "trpc",
@@ -27943,7 +28019,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:2379"
+      "loc": "server/routers/workOrderRouter.ts:2472"
     },
     {
       "surface": "trpc",
@@ -27962,7 +28038,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/workOrderRouter.ts:2513"
+      "loc": "server/routers/workOrderRouter.ts:2606"
     },
     {
       "surface": "trpc",
@@ -27981,7 +28057,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:2625"
+      "loc": "server/routers/workOrderRouter.ts:2718"
     },
     {
       "surface": "trpc",
@@ -28000,7 +28076,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:2286"
+      "loc": "server/routers/workOrderRouter.ts:2377"
     },
     {
       "surface": "trpc",
@@ -28019,7 +28095,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:531"
+      "loc": "server/routers/workOrderRouter.ts:545"
     },
     {
       "surface": "trpc",
@@ -28038,7 +28114,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:594"
+      "loc": "server/routers/workOrderRouter.ts:608"
     },
     {
       "surface": "trpc",
@@ -28057,7 +28133,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:838"
+      "loc": "server/routers/workOrderRouter.ts:854"
     },
     {
       "surface": "trpc",
@@ -28076,7 +28152,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:1953"
+      "loc": "server/routers/workOrderRouter.ts:2026"
     },
     {
       "surface": "trpc",
@@ -28095,7 +28171,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:2312"
+      "loc": "server/routers/workOrderRouter.ts:2403"
     },
     {
       "surface": "trpc",
@@ -28114,7 +28190,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:2100"
+      "loc": "server/routers/workOrderRouter.ts:2173"
     },
     {
       "surface": "trpc",
@@ -28133,7 +28209,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:1817"
+      "loc": "server/routers/workOrderRouter.ts:1890"
     },
     {
       "surface": "trpc",
@@ -28152,7 +28228,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:933"
+      "loc": "server/routers/workOrderRouter.ts:959"
     },
     {
       "surface": "trpc",
@@ -28171,7 +28247,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:1158"
+      "loc": "server/routers/workOrderRouter.ts:1187"
     },
     {
       "surface": "trpc",
@@ -28190,7 +28266,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:644"
+      "loc": "server/routers/workOrderRouter.ts:658"
     },
     {
       "surface": "trpc",
@@ -28209,7 +28285,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:2672"
+      "loc": "server/routers/workOrderRouter.ts:2765"
     },
     {
       "surface": "trpc",
@@ -28228,7 +28304,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:2305"
+      "loc": "server/routers/workOrderRouter.ts:2396"
     },
     {
       "surface": "trpc",
@@ -28247,7 +28323,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:2588"
+      "loc": "server/routers/workOrderRouter.ts:2681"
     },
     {
       "surface": "trpc",
@@ -28266,7 +28342,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:587"
+      "loc": "server/routers/workOrderRouter.ts:601"
     },
     {
       "surface": "trpc",
@@ -28285,7 +28361,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:1844"
+      "loc": "server/routers/workOrderRouter.ts:1917"
     },
     {
       "surface": "trpc",
@@ -28304,7 +28380,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:2609"
+      "loc": "server/routers/workOrderRouter.ts:2702"
     },
     {
       "surface": "trpc",
@@ -28323,7 +28399,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: reject",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/workOrderRouter.ts:626"
+      "loc": "server/routers/workOrderRouter.ts:640"
     },
     {
       "surface": "trpc",
@@ -28342,7 +28418,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:1743"
+      "loc": "server/routers/workOrderRouter.ts:1816"
     },
     {
       "surface": "trpc",
@@ -28361,7 +28437,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:545"
+      "loc": "server/routers/workOrderRouter.ts:559"
     },
     {
       "surface": "trpc",
@@ -28380,7 +28456,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:2632"
+      "loc": "server/routers/workOrderRouter.ts:2725"
     },
     {
       "surface": "trpc",
@@ -28399,7 +28475,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:2115"
+      "loc": "server/routers/workOrderRouter.ts:2206"
     },
     {
       "surface": "trpc",
@@ -28418,7 +28494,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:2259"
+      "loc": "server/routers/workOrderRouter.ts:2350"
     },
     {
       "surface": "trpc",
@@ -28437,7 +28513,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:1758"
+      "loc": "server/routers/workOrderRouter.ts:1831"
     },
     {
       "surface": "trpc",
@@ -28456,7 +28532,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:2176"
+      "loc": "server/routers/workOrderRouter.ts:2267"
     },
     {
       "surface": "trpc",
@@ -28475,7 +28551,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:2298"
+      "loc": "server/routers/workOrderRouter.ts:2389"
     },
     {
       "surface": "trpc",
@@ -28494,7 +28570,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:1785"
+      "loc": "server/routers/workOrderRouter.ts:1858"
     },
     {
       "surface": "trpc",
@@ -28513,7 +28589,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:2216"
+      "loc": "server/routers/workOrderRouter.ts:2307"
     },
     {
       "surface": "trpc",
@@ -28532,7 +28608,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/workOrderRouter.ts:634"
+      "loc": "server/routers/workOrderRouter.ts:648"
     },
     {
       "surface": "trpc",
@@ -28647,6 +28723,348 @@
       "sensitivityWhy": "فعل حسّاس: reopen",
       "flags": "SENSITIVE_ACTION",
       "loc": "server/routers/yearEndRouter.ts:95"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "treasury.zakat_sadaqah.approve",
+      "name": "approveAssessment",
+      "kind": "mutation",
+      "procedure": "treasuryGlobalProcedure",
+      "authority": "module-gate",
+      "module": "treasury",
+      "level": "FULL",
+      "roles": "manager|accountant",
+      "gateRoles": "manager|accountant",
+      "inheritedAuthority": null,
+      "branch": "none",
+      "sensitivity": "HIGH",
+      "sensitivityWhy": "فعل حسّاس: approve",
+      "flags": "SENSITIVE_ACTION",
+      "loc": "server/routers/zakatSadaqahRouter.ts:346"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "treasury.zakat_sadaqah.approve",
+      "name": "approveRun",
+      "kind": "mutation",
+      "procedure": "treasuryGlobalProcedure",
+      "authority": "module-gate",
+      "module": "treasury",
+      "level": "FULL",
+      "roles": "manager|accountant",
+      "gateRoles": "manager|accountant",
+      "inheritedAuthority": null,
+      "branch": "none",
+      "sensitivity": "HIGH",
+      "sensitivityWhy": "فعل حسّاس: approve",
+      "flags": "SENSITIVE_ACTION",
+      "loc": "server/routers/zakatSadaqahRouter.ts:227"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "treasury.zakat_sadaqah.disburse_run",
+      "name": "disburseRun",
+      "kind": "mutation",
+      "procedure": "treasuryManagerProcedure",
+      "authority": "module-gate",
+      "module": "treasury",
+      "level": "FULL",
+      "roles": "manager|accountant",
+      "gateRoles": "manager|accountant",
+      "inheritedAuthority": null,
+      "branch": "required",
+      "sensitivity": "MEDIUM",
+      "sensitivityWhy": "كتابة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:233"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "treasury.zakat_sadaqah.disburse_zakat",
+      "name": "disburseZakat",
+      "kind": "mutation",
+      "procedure": "treasuryManagerProcedure",
+      "authority": "module-gate",
+      "module": "treasury",
+      "level": "FULL",
+      "roles": "manager|accountant",
+      "gateRoles": "manager|accountant",
+      "inheritedAuthority": null,
+      "branch": "required",
+      "sensitivity": "MEDIUM",
+      "sensitivityWhy": "كتابة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:353"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "reports.zakat_sadaqah.view",
+      "name": "getRule",
+      "kind": "query",
+      "procedure": "reportViewerProcedure",
+      "authority": "module-gate",
+      "module": "reports",
+      "level": "READ",
+      "roles": "manager|accountant|auditor",
+      "gateRoles": "manager|accountant|auditor",
+      "inheritedAuthority": null,
+      "branch": "asserted",
+      "sensitivity": "LOW",
+      "sensitivityWhy": "قراءة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:121"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "reports.zakat_sadaqah.list",
+      "name": "listAllocations",
+      "kind": "query",
+      "procedure": "reportViewerProcedure",
+      "authority": "module-gate",
+      "module": "reports",
+      "level": "READ",
+      "roles": "manager|accountant|auditor",
+      "gateRoles": "manager|accountant|auditor",
+      "inheritedAuthority": null,
+      "branch": "asserted",
+      "sensitivity": "LOW",
+      "sensitivityWhy": "قراءة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:173"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "reports.zakat_sadaqah.list",
+      "name": "listBeneficiaries",
+      "kind": "query",
+      "procedure": "reportViewerProcedure",
+      "authority": "module-gate",
+      "module": "reports",
+      "level": "READ",
+      "roles": "manager|accountant|auditor",
+      "gateRoles": "manager|accountant|auditor",
+      "inheritedAuthority": null,
+      "branch": "asserted",
+      "sensitivity": "LOW",
+      "sensitivityWhy": "قراءة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:383"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "reports.zakat_sadaqah.list",
+      "name": "listDisbursements",
+      "kind": "query",
+      "procedure": "reportViewerProcedure",
+      "authority": "module-gate",
+      "module": "reports",
+      "level": "READ",
+      "roles": "manager|accountant|auditor",
+      "gateRoles": "manager|accountant|auditor",
+      "inheritedAuthority": null,
+      "branch": "asserted",
+      "sensitivity": "LOW",
+      "sensitivityWhy": "قراءة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:403"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "reports.zakat_sadaqah.list",
+      "name": "listMonthlyRuns",
+      "kind": "query",
+      "procedure": "reportViewerProcedure",
+      "authority": "module-gate",
+      "module": "reports",
+      "level": "READ",
+      "roles": "manager|accountant|auditor",
+      "gateRoles": "manager|accountant|auditor",
+      "inheritedAuthority": null,
+      "branch": "asserted",
+      "sensitivity": "LOW",
+      "sensitivityWhy": "قراءة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:195"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "reports.zakat_sadaqah.list",
+      "name": "listZakatAssessments",
+      "kind": "query",
+      "procedure": "reportViewerProcedure",
+      "authority": "module-gate",
+      "module": "reports",
+      "level": "READ",
+      "roles": "manager|accountant|auditor",
+      "gateRoles": "manager|accountant|auditor",
+      "inheritedAuthority": null,
+      "branch": "asserted",
+      "sensitivity": "LOW",
+      "sensitivityWhy": "قراءة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:320"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "reports.zakat_sadaqah.overview",
+      "name": "overview",
+      "kind": "query",
+      "procedure": "reportViewerProcedure",
+      "authority": "module-gate",
+      "module": "reports",
+      "level": "READ",
+      "roles": "manager|accountant|auditor",
+      "gateRoles": "manager|accountant|auditor",
+      "inheritedAuthority": null,
+      "branch": "asserted",
+      "sensitivity": "LOW",
+      "sensitivityWhy": "قراءة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:104"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "treasury.zakat_sadaqah.prepare_run",
+      "name": "prepareRun",
+      "kind": "mutation",
+      "procedure": "treasuryGlobalProcedure",
+      "authority": "module-gate",
+      "module": "treasury",
+      "level": "FULL",
+      "roles": "manager|accountant",
+      "gateRoles": "manager|accountant",
+      "inheritedAuthority": null,
+      "branch": "none",
+      "sensitivity": "MEDIUM",
+      "sensitivityWhy": "كتابة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:207"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "reports.zakat_sadaqah.view",
+      "name": "previewRule",
+      "kind": "query",
+      "procedure": "reportViewerProcedure",
+      "authority": "module-gate",
+      "module": "reports",
+      "level": "READ",
+      "roles": "manager|accountant|auditor",
+      "gateRoles": "manager|accountant|auditor",
+      "inheritedAuthority": null,
+      "branch": "asserted",
+      "sensitivity": "LOW",
+      "sensitivityWhy": "قراءة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:125"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "treasury.zakat_sadaqah.update",
+      "name": "saveZakatDraft",
+      "kind": "mutation",
+      "procedure": "treasuryGlobalProcedure",
+      "authority": "module-gate",
+      "module": "treasury",
+      "level": "FULL",
+      "roles": "manager|accountant",
+      "gateRoles": "manager|accountant",
+      "inheritedAuthority": null,
+      "branch": "none",
+      "sensitivity": "MEDIUM",
+      "sensitivityWhy": "كتابة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:325"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "treasury.zakat_sadaqah.upgrade_statutory_profile",
+      "name": "upgradeStatutoryProfile",
+      "kind": "mutation",
+      "procedure": "treasuryGlobalProcedure",
+      "authority": "module-gate",
+      "module": "treasury",
+      "level": "FULL",
+      "roles": "manager|accountant",
+      "gateRoles": "manager|accountant",
+      "inheritedAuthority": null,
+      "branch": "none",
+      "sensitivity": "MEDIUM",
+      "sensitivityWhy": "كتابة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:283"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "treasury.zakat_sadaqah.upsert_beneficiary",
+      "name": "upsertBeneficiary",
+      "kind": "mutation",
+      "procedure": "treasuryGlobalProcedure",
+      "authority": "module-gate",
+      "module": "treasury",
+      "level": "FULL",
+      "roles": "manager|accountant",
+      "gateRoles": "manager|accountant",
+      "inheritedAuthority": null,
+      "branch": "none",
+      "sensitivity": "MEDIUM",
+      "sensitivityWhy": "كتابة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:387"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "treasury.zakat_sadaqah.upsert_rule",
+      "name": "upsertRule",
+      "kind": "mutation",
+      "procedure": "treasuryGlobalProcedure",
+      "authority": "module-gate",
+      "module": "treasury",
+      "level": "FULL",
+      "roles": "manager|accountant",
+      "gateRoles": "manager|accountant",
+      "inheritedAuthority": null,
+      "branch": "none",
+      "sensitivity": "MEDIUM",
+      "sensitivityWhy": "كتابة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:145"
+    },
+    {
+      "surface": "trpc",
+      "router": "zakatSadaqahRouter",
+      "proposedPermission": "reports.zakat_sadaqah.zakat_preview",
+      "name": "zakatPreview",
+      "kind": "query",
+      "procedure": "reportViewerProcedure",
+      "authority": "module-gate",
+      "module": "reports",
+      "level": "READ",
+      "roles": "manager|accountant|auditor",
+      "gateRoles": "manager|accountant|auditor",
+      "inheritedAuthority": null,
+      "branch": "asserted",
+      "sensitivity": "LOW",
+      "sensitivityWhy": "قراءة",
+      "flags": "",
+      "loc": "server/routers/zakatSadaqahRouter.ts:263"
     }
   ],
   "express": [
@@ -28655,7 +29073,7 @@
       "method": "GET",
       "path": "/status",
       "file": "server/printRoute.ts",
-      "line": 146,
+      "line": 153,
       "authority": "raw-role",
       "roles": "admin|manager|open-shift",
       "sensitivity": "HIGH",
@@ -28666,7 +29084,7 @@
       "method": "POST",
       "path": "/raw",
       "file": "server/printRoute.ts",
-      "line": 158,
+      "line": 165,
       "authority": "raw-role",
       "roles": "admin|manager|open-shift",
       "sensitivity": "HIGH",
@@ -28677,7 +29095,7 @@
       "method": "POST",
       "path": "/test",
       "file": "server/printRoute.ts",
-      "line": 227,
+      "line": 234,
       "authority": "raw-role",
       "roles": "admin|manager|open-shift",
       "sensitivity": "HIGH",
@@ -28688,7 +29106,7 @@
       "method": "GET",
       "path": "/banner/:id/:slot",
       "file": "server/imageRoute.ts",
-      "line": 620,
+      "line": 622,
       "authority": "public",
       "roles": "public",
       "sensitivity": "LOW",
@@ -28699,7 +29117,7 @@
       "method": "GET",
       "path": "/product/:id",
       "file": "server/imageRoute.ts",
-      "line": 717,
+      "line": 719,
       "authority": "public",
       "roles": "public",
       "sensitivity": "LOW",
@@ -28710,7 +29128,7 @@
       "method": "GET",
       "path": "/inventory-product/:id",
       "file": "server/imageRoute.ts",
-      "line": 724,
+      "line": 726,
       "authority": "none",
       "roles": "session",
       "sensitivity": "MEDIUM",
@@ -28721,7 +29139,7 @@
       "method": "GET",
       "path": "/count-product/:sessionCode/:id",
       "file": "server/imageRoute.ts",
-      "line": 766,
+      "line": 768,
       "authority": "token",
       "roles": "count-session|assigned-user",
       "sensitivity": "MEDIUM",
@@ -28732,7 +29150,7 @@
       "method": "GET",
       "path": "/kiosk-product/:id",
       "file": "server/imageRoute.ts",
-      "line": 839,
+      "line": 841,
       "authority": "device",
       "roles": "kiosk",
       "sensitivity": "MEDIUM",
@@ -28743,7 +29161,7 @@
       "method": "GET",
       "path": "/digital-provider/:id",
       "file": "server/imageRoute.ts",
-      "line": 999,
+      "line": 1001,
       "authority": "public",
       "roles": "public",
       "sensitivity": "LOW",
@@ -28754,7 +29172,7 @@
       "method": "GET",
       "path": "/digital-offering/:id",
       "file": "server/imageRoute.ts",
-      "line": 1024,
+      "line": 1026,
       "authority": "public",
       "roles": "public",
       "sensitivity": "LOW",
@@ -28787,7 +29205,7 @@
       "method": "GET",
       "path": "/whatsapp",
       "file": "server/routes/channelWebhooks.ts",
-      "line": 133,
+      "line": 134,
       "authority": "hmac",
       "roles": "integration",
       "sensitivity": "MEDIUM",
@@ -28798,7 +29216,7 @@
       "method": "POST",
       "path": "/whatsapp",
       "file": "server/routes/channelWebhooks.ts",
-      "line": 161,
+      "line": 162,
       "authority": "hmac",
       "roles": "integration",
       "sensitivity": "MEDIUM",
@@ -28809,7 +29227,7 @@
       "method": "GET",
       "path": "/instagram",
       "file": "server/routes/channelWebhooks.ts",
-      "line": 221,
+      "line": 231,
       "authority": "hmac",
       "roles": "integration",
       "sensitivity": "MEDIUM",
@@ -28820,7 +29238,7 @@
       "method": "POST",
       "path": "/instagram",
       "file": "server/routes/channelWebhooks.ts",
-      "line": 229,
+      "line": 239,
       "authority": "hmac",
       "roles": "integration",
       "sensitivity": "MEDIUM",
@@ -28831,7 +29249,7 @@
       "method": "POST",
       "path": "/store",
       "file": "server/routes/channelWebhooks.ts",
-      "line": 281,
+      "line": 300,
       "authority": "hmac",
       "roles": "integration",
       "sensitivity": "MEDIUM",
@@ -28842,7 +29260,7 @@
       "method": "GET",
       "path": "/:messageId",
       "file": "server/routes/waMedia.ts",
-      "line": 49,
+      "line": 50,
       "authority": "none",
       "roles": "session",
       "sensitivity": "HIGH",
@@ -28853,7 +29271,7 @@
       "method": "GET",
       "path": "/:publicKey",
       "file": "server/routes/jobApplicantCv.ts",
-      "line": 19,
+      "line": 20,
       "authority": "unknown",
       "roles": "",
       "sensitivity": "",
@@ -28886,7 +29304,7 @@
       "method": "GET",
       "path": "/healthz",
       "file": "server/index.ts",
-      "line": 468,
+      "line": 473,
       "authority": "public",
       "roles": "public",
       "sensitivity": "LOW",
@@ -28897,7 +29315,7 @@
       "method": "MOUNT",
       "path": "/api/trpc",
       "file": "server/index.ts",
-      "line": 501,
+      "line": 538,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28908,7 +29326,7 @@
       "method": "MOUNT",
       "path": "/api/trpc",
       "file": "server/index.ts",
-      "line": 543,
+      "line": 580,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28919,7 +29337,7 @@
       "method": "MOUNT",
       "path": "/api/trpc",
       "file": "server/index.ts",
-      "line": 556,
+      "line": 593,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28930,7 +29348,7 @@
       "method": "MOUNT",
       "path": "/api/trpc",
       "file": "server/index.ts",
-      "line": 747,
+      "line": 784,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28940,39 +29358,6 @@
       "surface": "express-mount",
       "method": "MOUNT",
       "path": "/api/trpc",
-      "file": "server/index.ts",
-      "line": 755,
-      "authority": "mount",
-      "roles": "",
-      "sensitivity": "",
-      "note": "نقطة تركيب (tenancy/csrf middleware)"
-    },
-    {
-      "surface": "express-mount",
-      "method": "MOUNT",
-      "path": "/api/trpc",
-      "file": "server/index.ts",
-      "line": 772,
-      "authority": "mount",
-      "roles": "",
-      "sensitivity": "",
-      "note": "نقطة تركيب (tenancy/csrf middleware)"
-    },
-    {
-      "surface": "express-mount",
-      "method": "MOUNT",
-      "path": "/api/trpc",
-      "file": "server/index.ts",
-      "line": 773,
-      "authority": "mount",
-      "roles": "",
-      "sensitivity": "",
-      "note": "نقطة تركيب (tenancy/csrf middleware)"
-    },
-    {
-      "surface": "express-mount",
-      "method": "MOUNT",
-      "path": "/api/print",
       "file": "server/index.ts",
       "line": 792,
       "authority": "mount",
@@ -28983,9 +29368,42 @@
     {
       "surface": "express-mount",
       "method": "MOUNT",
+      "path": "/api/trpc",
+      "file": "server/index.ts",
+      "line": 809,
+      "authority": "mount",
+      "roles": "",
+      "sensitivity": "",
+      "note": "نقطة تركيب (tenancy/csrf middleware)"
+    },
+    {
+      "surface": "express-mount",
+      "method": "MOUNT",
+      "path": "/api/trpc",
+      "file": "server/index.ts",
+      "line": 810,
+      "authority": "mount",
+      "roles": "",
+      "sensitivity": "",
+      "note": "نقطة تركيب (tenancy/csrf middleware)"
+    },
+    {
+      "surface": "express-mount",
+      "method": "MOUNT",
+      "path": "/api/print",
+      "file": "server/index.ts",
+      "line": 829,
+      "authority": "mount",
+      "roles": "",
+      "sensitivity": "",
+      "note": "نقطة تركيب (tenancy/csrf middleware)"
+    },
+    {
+      "surface": "express-mount",
+      "method": "MOUNT",
       "path": "/api/img",
       "file": "server/index.ts",
-      "line": 795,
+      "line": 832,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -28996,7 +29414,7 @@
       "method": "MOUNT",
       "path": "/api/backups",
       "file": "server/index.ts",
-      "line": 814,
+      "line": 851,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -29007,7 +29425,7 @@
       "method": "MOUNT",
       "path": "/api/wa/media",
       "file": "server/index.ts",
-      "line": 818,
+      "line": 855,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -29018,7 +29436,7 @@
       "method": "MOUNT",
       "path": "/api/hr/applicant-cv",
       "file": "server/index.ts",
-      "line": 822,
+      "line": 859,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -29029,7 +29447,7 @@
       "method": "MOUNT",
       "path": "/api/studio",
       "file": "server/index.ts",
-      "line": 827,
+      "line": 864,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -29040,7 +29458,7 @@
       "method": "MOUNT",
       "path": "/api/webhooks",
       "file": "server/index.ts",
-      "line": 841,
+      "line": 878,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -29051,7 +29469,7 @@
       "method": "MOUNT",
       "path": "/api/realtime",
       "file": "server/index.ts",
-      "line": 842,
+      "line": 879,
       "authority": "mount",
       "roles": "",
       "sensitivity": "",
@@ -29067,7 +29485,7 @@
     {
       "kind": "cron",
       "file": "server/index.ts",
-      "line": 965
+      "line": 999
     },
     {
       "kind": "interval",
@@ -29082,17 +29500,17 @@
     {
       "kind": "interval",
       "file": "server/realtime/sseManager.ts",
-      "line": 49
+      "line": 52
     },
     {
       "kind": "interval",
       "file": "server/routers/authRouter.ts",
-      "line": 78
+      "line": 79
     },
     {
       "kind": "interval",
       "file": "server/routers/saleRouter.ts",
-      "line": 197
+      "line": 198
     },
     {
       "kind": "interval",

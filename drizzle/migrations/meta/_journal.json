@@ -2745,6 +2745,13 @@
       "when": 1788148893000,
       "tag": "0435_remediate_fulfillment_active_locks",
       "breakpoints": true
+    },
+    {
+      "idx": 436,
+      "version": "5",
+      "when": 1788148894000,
+      "tag": "0436_add_zakat_sadaqah_system",
+      "breakpoints": true
     }
   ]
 }

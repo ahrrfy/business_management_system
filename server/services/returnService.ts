@@ -1,4 +1,5 @@
 import { lockEconomicInventoryScope, readEconomicVariant } from "./inventory/economicOwnership";
+import { syncInvoiceSadaqahInTx } from "./zakatSadaqah/invoiceHook";
 import { effectiveDeliveryLedgerEntrySql } from "./delivery/legacyLedger";
 import { reverseAutoOffsetShopDeliveryFeeTx } from "./delivery/shopFeeAutoOffset";
 import { deactivateReleasedFulfillmentItemForConsignmentTx } from "./fulfillment/itemLifecycle";
@@ -3016,6 +3017,8 @@ export async function returnSaleInTx(
       clientRequestId: input.clientRequestId,
     });
   }
+
+  await syncInvoiceSadaqahInTx(tx, input.invoiceId, actor.userId);
 
   // Idempotency: سجّل المفتاح بعد نجاح الكتابة (refId = الفاتورة).
   if (input.clientRequestId) {
