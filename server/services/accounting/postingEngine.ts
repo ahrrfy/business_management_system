@@ -2471,6 +2471,7 @@ export const PROFILE_POLICIES = Object.freeze({
       sourceAssertions: [
         sourceAssertion("amount", "DEBIT_MINUS_CREDIT", EXPENSE_ROLES),
       ],
+      requireRoleComponents: [...EXPENSE_ROLES, "INVENTORY"],
     },
   ),
   WASTAGE_INVENTORY: profilePolicy("WASTAGE", ["LOSSES"], ["INVENTORY"], {

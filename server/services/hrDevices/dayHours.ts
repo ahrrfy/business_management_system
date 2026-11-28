@@ -194,8 +194,7 @@ export function computeDayHours(
             hourOf(d2Effective[0]) < dawnCutoff &&
             (d2Effective.length % 2 === 1 ||
               wallMs(d2Effective[1]) - wallMs(d2Effective[0]) > capMs ||
-              wallMs(d2Effective[1]) - wallMs(d2Effective[0]) >=
-                8 * 3_600_000)
+              (hourOf(d2Effective[0]) < 4 && hourOf(d2Effective[1]) >= 12))
           ) {
             d2Effective = d2Effective.slice(1);
           }
@@ -216,8 +215,7 @@ export function computeDayHours(
           prevDawnWasPriorCheckout =
             prevEffective.length % 2 === 1 ||
             wallMs(secondPrev) - wallMs(firstPrev) > capMs ||
-            (hourOf(secondPrev) >= 12 &&
-              wallMs(secondPrev) - wallMs(firstPrev) >= 8 * 3_600_000);
+            (hourOf(firstPrev) < 4 && hourOf(secondPrev) >= 12);
         }
         if (prevDawnWasPriorCheckout) {
           prevEffective = prevEffective.slice(1);

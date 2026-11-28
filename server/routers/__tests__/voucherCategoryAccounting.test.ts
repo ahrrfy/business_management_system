@@ -71,8 +71,9 @@ describe("voucher category accounting router contract", () => {
     expect(source).toContain("update: treasuryGlobalProcedure");
     expect(source).toContain("setActive: treasuryGlobalProcedure");
     expect(source).toContain("restoreDefaults: treasuryGlobalProcedure");
-    // كل ما يكتب في `receipts` يبقى مقصوراً بالفرع: الدمج ينقل سندات فئةٍ إلى أخرى.
-    expect(source).toContain("merge: treasuryManagerProcedure");
+    // الدمج يمر عبر البوابة العامة لتمكين محاسب الادارة العامة (بلا فرع مسند) مع حظر المستخدم المقيد بفرع واحد.
+    expect(source).toContain("merge: treasuryGlobalProcedure");
+    expect(source).toContain("if (!canCrossBranches(ctx.user) && ctx.user.branchId != null)");
     expect(source).toContain("assignHistoricalCategory: treasuryManagerProcedure");
     // ولا تخفيف في القدرة نفسها: نفس الوحدة ونفس المستوى ونفس قائمة الأدوار.
     const trpcSource = readFileSync(

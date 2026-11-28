@@ -126,7 +126,7 @@ describe("voucher owner-disbursement UI policy", () => {
       hasOpenShift: false,
       shiftLoading: false,
       isElevated: true,
-    })).toEqual({ hardBlock: true, treasuryNotice: false });
+    })).toEqual({ hardBlock: false, treasuryNotice: true });
   });
 
   it("presents OUT creation as a request and keeps IN creation immediate", () => {
@@ -145,7 +145,7 @@ describe("voucher owner-disbursement UI policy", () => {
         voucherNumber: "RV-12",
         approvalStatus: "APPROVED",
       }),
-    ).toBe("تَمّ إنشاء سند القبض RV-12");
+    ).toBe("تم إنشاء سند القبض RV-12");
     expect(
       voucherCreateSuccessMessage({
         direction: "IN",

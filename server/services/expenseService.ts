@@ -714,6 +714,14 @@ async function createStockExpenseTx(
     .where(eq(expenses.id, expenseId));
 
   // قيد غير نقدي بالكلفة: نثرية = مصروف، تلف = خسارة (revenue=0، profit سالب).
+  const internalUseRole = expenseRole(input.category);
+  const stockSourceComponents: PostingSourceComponents | undefined =
+    stockReason === "WASTAGE"
+      ? undefined
+      : {
+          roleDebits: { [internalUseRole]: amount },
+          roleCredits: { INVENTORY: amount },
+        };
   await postEntry(tx, {
     entryType: stockReason,
     branchId: input.branchId,
@@ -727,11 +735,13 @@ async function createStockExpenseTx(
         : "INTERNAL_USE_INVENTORY",
       stockReason,
       signedPostingLines(
-        stockReason === "WASTAGE" ? "LOSSES" : expenseRole(input.category),
+        stockReason === "WASTAGE" ? "LOSSES" : internalUseRole,
         "INVENTORY",
         amount,
       ),
+      stockSourceComponents,
     ),
+    postingSourceComponents: stockSourceComponents,
     dedupeKey: `${stockReason}:${expenseId}`,
     entryDate: new Date(expDate),
     notes: `${stockReason === "WASTAGE" ? "تلف/هدر" : "نثرية داخلية"}${input.description?.trim() ? ": " + input.description.trim() : ""}`,
@@ -2406,6 +2416,15 @@ export async function cancelExpense(expenseId: number, actor: Actor) {
         .set({ status: "CANCELLED" })
         .where(eq(expenses.id, expenseId));
       const reason = exp.stockReason === "WASTAGE" ? "WASTAGE" : "INTERNAL_USE";
+      const absStockAmount = round2(money(exp.amount).abs());
+      const internalUseRole = expenseRole(exp.category as ExpenseCategory);
+      const stockSourceComponents: PostingSourceComponents | undefined =
+        reason === "WASTAGE"
+          ? undefined
+          : {
+              roleDebits: { INVENTORY: absStockAmount },
+              roleCredits: { [internalUseRole]: absStockAmount },
+            };
       await postEntry(tx, {
         entryType: reason,
         branchId: Number(exp.branchId),
@@ -2417,11 +2436,13 @@ export async function cancelExpense(expenseId: number, actor: Actor) {
           reason === "WASTAGE" ? "WASTAGE_INVENTORY" : "INTERNAL_USE_INVENTORY",
           reason,
           signedPostingLines(
-            reason === "WASTAGE" ? "LOSSES" : expenseRole(exp.category as ExpenseCategory),
+            reason === "WASTAGE" ? "LOSSES" : internalUseRole,
             "INVENTORY",
             money(exp.amount).neg(),
           ),
+          stockSourceComponents,
         ),
+        postingSourceComponents: stockSourceComponents,
         dedupeKey: null,
         notes: `إلغاء ${reason === "WASTAGE" ? "تلف" : "نثرية"} #${expenseId}`,
         createdBy: actor.userId,
