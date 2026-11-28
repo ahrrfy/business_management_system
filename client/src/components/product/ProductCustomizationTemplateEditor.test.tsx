@@ -23,6 +23,33 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/confirm", () => ({ confirm: mocks.confirm }));
+vi.mock("@/components/ui/AppSelect", () => ({
+  AppSelect: ({
+    children,
+    onValueChange,
+    value,
+    className,
+    disabled,
+    "aria-label": ariaLabel,
+  }: {
+    children?: React.ReactNode;
+    onValueChange: (value: string) => void;
+    value: string;
+    className?: string;
+    disabled?: boolean;
+    "aria-label"?: string;
+  }) => (
+    <select
+      value={value}
+      className={className}
+      disabled={disabled}
+      aria-label={ariaLabel}
+      onChange={(event) => onValueChange(event.target.value)}
+    >
+      {children}
+    </select>
+  ),
+}));
 vi.mock("@/components/search/UnifiedSearchInput", () => ({
   UnifiedSearchInput: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
     <input aria-label="بحث المنتجات" value={value} onChange={(event) => onChange(event.target.value)} />
