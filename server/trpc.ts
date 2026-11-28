@@ -277,6 +277,7 @@ function assertTwoFactorEnrolled(user: { role: string; totpEnabledAt?: Date | st
 }
 
 const PASSWORD_CHANGE_EXEMPT_PATHS = new Set<string>([
+  ...Array.from(PUBLIC_AUTH_ENTRY_PATHS),
   "auth.me",
   "auth.logout",
   "auth.changePassword",
@@ -299,16 +300,23 @@ function assertPasswordChanged(
     code: "FORBIDDEN",
     message: appErrorMessage({
       what: "يلزم تغيير كلمة المرور المؤقتة قبل المتابعة",
-      why: "حسابك مسجّل حالياً بكلمة مرور مؤقتة لا تتيح تشغيل شاشات النظام قبل استبدالها",
-      doThis: "انتقل إلى صفحة حسابي وعيّن كلمة مرور دائمة جديدة ثم تابع عملك",
+      why: "حسابك مسجل حاليا بكلمة مرور مؤقتة لا تتيح تشغيل شاشات النظام قبل استبدالها",
+      doThis: "انتقل الى صفحة حسابي وعين كلمة مرور دائمة جديدة ثم تابع عملك",
     }),
   });
 }
 
+export function assertSessionSecurityReady(
+  user: { role: string; mustChangePassword?: boolean | null; totpEnabledAt?: Date | string | null },
+  path: string,
+): void {
+  assertPasswordChanged(user, path);
+  assertTwoFactorEnrolled(user, path);
+}
+
 const requireUser = t.middleware(async ({ ctx, next, path }) => {
   if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
-  assertPasswordChanged(ctx.user, path);
-  assertTwoFactorEnrolled(ctx.user, path);
+  assertSessionSecurityReady(ctx.user, path);
   return next({ ctx: { ...ctx, user: ctx.user } });
 });
 
@@ -381,7 +389,7 @@ const requireAdmin = t.middleware(async ({ ctx, next, path }) => {
   if (!ctx.user || ctx.user.role !== "admin") {
     throw new TRPCError({ code: "FORBIDDEN", message: NOT_ADMIN_ERR_MSG });
   }
-  assertTwoFactorEnrolled(ctx.user, path);
+  assertSessionSecurityReady(ctx.user, path);
   return next({ ctx: { ...ctx, user: ctx.user } });
 });
 
@@ -400,7 +408,7 @@ export function requireRole(...allowed: string[]) {
     if (!canonicalOperationAllowed(ctx.user, path) && ctx.user.role !== "admin" && !allowed.includes(ctx.user.role)) {
       throw new TRPCError({ code: "FORBIDDEN", message: FORBIDDEN_MSG });
     }
-    assertTwoFactorEnrolled(ctx.user, path);
+    assertSessionSecurityReady(ctx.user, path);
     return next({ ctx: { ...ctx, user: ctx.user } });
   });
 }
@@ -414,7 +422,7 @@ export function requireAtomicPermission(key: AtomicPermissionKey) {
   return t.middleware(async ({ ctx, next, path }) => {
     if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
     if (canonicalOperationAllowed(ctx.user, path)) {
-      assertTwoFactorEnrolled(ctx.user, path);
+      assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }
     const atomic = (ctx.user as any).resolvedAtomicPermissions as AtomicPermissionsMap | undefined;
@@ -429,7 +437,7 @@ export function requireAtomicPermission(key: AtomicPermissionKey) {
       });
     }
     if (ctx.user.role === "admin") {
-      assertTwoFactorEnrolled(ctx.user, path);
+      assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }
     if (atomic) {
@@ -443,7 +451,7 @@ export function requireAtomicPermission(key: AtomicPermissionKey) {
           }),
         });
       }
-      assertTwoFactorEnrolled(ctx.user, path);
+      assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }
     // Fallback توافقي عند غياب الخريطة الذرية
@@ -469,7 +477,7 @@ export function requireAtomicPermission(key: AtomicPermissionKey) {
         });
       }
     }
-    assertTwoFactorEnrolled(ctx.user, path);
+    assertSessionSecurityReady(ctx.user, path);
     return next({ ctx: { ...ctx, user: ctx.user } });
   });
 }
@@ -488,11 +496,11 @@ export function requireModule(moduleKey: string, minLevel: AccessLevel) {
         isRefundRailPreflight ? "refundRails.preflight" : path,
       )
     ) {
-      assertTwoFactorEnrolled(ctx.user, path);
+      assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }
     if (ctx.user.role === "admin") {
-      assertTwoFactorEnrolled(ctx.user, path);
+      assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }
     const override = (ctx.user as any).permissionsOverride as Record<string, AccessLevel> | null;
@@ -503,7 +511,7 @@ export function requireModule(moduleKey: string, minLevel: AccessLevel) {
       (minLevel === "READ" && level === "READ") ||
       (isRefundRailPreflight && returnOperationsAllowed(ctx.user));
     if (!allowed) throw new TRPCError({ code: "FORBIDDEN", message: FORBIDDEN_MSG });
-    assertTwoFactorEnrolled(ctx.user, path);
+    assertSessionSecurityReady(ctx.user, path);
     return next({ ctx: { ...ctx, user: ctx.user } });
   });
 }
@@ -522,11 +530,11 @@ function requireModuleGate(allowedRoles: readonly string[], moduleKey: string, m
   return t.middleware(async ({ ctx, next, path }) => {
     if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
     if (canonicalOperationAllowed(ctx.user, path)) {
-      assertTwoFactorEnrolled(ctx.user, path);
+      assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }
     if (ctx.user.role === "admin") {
-      assertTwoFactorEnrolled(ctx.user, path);
+      assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }
 
@@ -538,7 +546,7 @@ function requireModuleGate(allowedRoles: readonly string[], moduleKey: string, m
     if (!gateAllowed) {
       throw new TRPCError({ code: "FORBIDDEN", message: FORBIDDEN_MSG });
     }
-    assertTwoFactorEnrolled(ctx.user, path);
+    assertSessionSecurityReady(ctx.user, path);
     return next({ ctx: { ...ctx, user: ctx.user } });
   });
 }

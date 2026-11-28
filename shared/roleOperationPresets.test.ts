@@ -58,9 +58,7 @@ describe("role operation presets", () => {
         expect(policy.grants[`operation.${path}`], `${role.key}:${path}`).toBe(true);
       }
       for (const path of RECEPTION_RETURN_REQUEST_OPERATIONS) {
-        expect(policy.grants[`operation.${path}`], `${role.key}:${path}`).toBe(
-          role.key === "reception_clerk",
-        );
+        expect(policy.grants[`operation.${path}`], `${role.key}:${path}`).toBe(true);
       }
       expect(policy.grants["operation.returns.executePurchaseReturnCart"]).toBe(false);
     }

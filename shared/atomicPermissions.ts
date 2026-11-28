@@ -3051,6 +3051,11 @@ const MANAGER_KEYS: AtomicPermissionKey[] = [
   "treasury.expense.approve",
   "treasury.transfer.execute",
   "treasury.shift.reconcile",
+  "treasury.exchange.view",
+  "treasury.exchange.create",
+  "treasury.exchange.exchange_rate",
+  "treasury.exchange.settle",
+  "treasury.exchange.statement",
   "fieldsales.visit.record",
   "fieldsales.quote.create",
   "fieldsales.quote.discount",
@@ -3108,6 +3113,11 @@ const ACCOUNTANT_KEYS: AtomicPermissionKey[] = [
   "treasury.transfer.execute",
   "treasury.shift.reconcile",
   "treasury.period.lock",
+  "treasury.exchange.view",
+  "treasury.exchange.create",
+  "treasury.exchange.exchange_rate",
+  "treasury.exchange.settle",
+  "treasury.exchange.statement",
   "fieldsales.statement.view",
   "fieldsales.price_tier.view",
   "delivery.cod.settle",
@@ -3273,6 +3283,7 @@ const AUDITOR_KEYS: AtomicPermissionKey[] = [
   "purchasing.supplier_invoice_approval.view",
   "purchasing.integrity.view",
   "treasury.cashbox.view",
+  "treasury.exchange.view",
   "fieldsales.statement.view",
   "fieldsales.price_tier.view",
   "delivery.parcel.view",
@@ -3960,80 +3971,125 @@ export function checkSodConflicts(
 }
 
 // ============================================================================
-// ٨. دوال التحقق من السقوف الرقمية (Caps Enforcement Helpers)
+// ٨. دوال التحقق من السقوف الرقمية (Caps Enforcement Helpers — Decimal Exact)
 // ============================================================================
 
-function parseMoneyAmount(amount: string | number): number {
+import Decimal from "decimal.js";
+
+const STRICT_MONEY_INPUT_RE = /^\d+(\.\d+)?$/;
+
+function parseMoneyDecimal(amount: string | number): Decimal | null {
   if (typeof amount === "number") {
-    return isNaN(amount) || !isFinite(amount) ? -1 : amount;
+    if (Number.isNaN(amount) || !Number.isFinite(amount) || amount < 0) return null;
+    try {
+      return new Decimal(amount);
+    } catch {
+      return null;
+    }
   }
-  if (typeof amount !== "string" || !amount.trim()) return -1;
-  const num = Number(amount);
-  return isNaN(num) || !isFinite(num) ? -1 : num;
+  if (typeof amount !== "string") return null;
+  const trimmed = amount.trim();
+  if (!trimmed || !STRICT_MONEY_INPUT_RE.test(trimmed)) return null;
+  try {
+    const dec = new Decimal(trimmed);
+    return dec.isFinite() && !dec.isNegative() ? dec : null;
+  } catch {
+    return null;
+  }
 }
 
 export function isDiscountPercentWithinCap(
   percent: number,
   caps?: OperationalCaps | null,
 ): boolean {
-  if (isNaN(percent) || !isFinite(percent) || percent < 0 || percent > 100) return false;
+  if (typeof percent !== "number" || Number.isNaN(percent) || !Number.isFinite(percent) || percent < 0 || percent > 100) {
+    return false;
+  }
   if (!caps || caps.maxDiscountPercent === null || caps.maxDiscountPercent === undefined) return true;
-  return percent <= caps.maxDiscountPercent;
+  if (
+    typeof caps.maxDiscountPercent !== "number" ||
+    Number.isNaN(caps.maxDiscountPercent) ||
+    !Number.isFinite(caps.maxDiscountPercent) ||
+    caps.maxDiscountPercent < 0
+  ) {
+    return false;
+  }
+  return new Decimal(percent).lte(new Decimal(caps.maxDiscountPercent));
 }
 
 export function isDiscountAmountWithinCap(
   amountIqd: string | number,
   caps?: OperationalCaps | null,
 ): boolean {
-  const num = parseMoneyAmount(amountIqd);
-  if (num < 0) return false;
+  const num = parseMoneyDecimal(amountIqd);
+  if (!num) return false;
   if (!caps || caps.maxDiscountAmountIqd === null || caps.maxDiscountAmountIqd === undefined) return true;
-  const cap = parseMoneyAmount(caps.maxDiscountAmountIqd);
-  return num <= cap;
+  const cap = parseMoneyDecimal(caps.maxDiscountAmountIqd);
+  if (!cap) return false;
+  return num.lte(cap);
 }
 
 export function isCreditSaleWithinCap(
   creditAmountIqd: string | number,
   caps?: OperationalCaps | null,
 ): boolean {
-  const num = parseMoneyAmount(creditAmountIqd);
-  if (num < 0) return false;
+  const num = parseMoneyDecimal(creditAmountIqd);
+  if (!num) return false;
   if (!caps || caps.maxCreditSaleLimitIqd === null || caps.maxCreditSaleLimitIqd === undefined) return true;
-  const cap = parseMoneyAmount(caps.maxCreditSaleLimitIqd);
-  return num <= cap;
+  const cap = parseMoneyDecimal(caps.maxCreditSaleLimitIqd);
+  if (!cap) return false;
+  return num.lte(cap);
 }
 
 export function isPaymentVoucherWithinCap(
   voucherAmountIqd: string | number,
   caps?: OperationalCaps | null,
 ): boolean {
-  const num = parseMoneyAmount(voucherAmountIqd);
-  if (num < 0) return false;
+  const num = parseMoneyDecimal(voucherAmountIqd);
+  if (!num) return false;
   if (!caps || caps.maxPaymentVoucherAmountIqd === null || caps.maxPaymentVoucherAmountIqd === undefined) return true;
-  const cap = parseMoneyAmount(caps.maxPaymentVoucherAmountIqd);
-  return num <= cap;
+  const cap = parseMoneyDecimal(caps.maxPaymentVoucherAmountIqd);
+  if (!cap) return false;
+  return num.lte(cap);
 }
 
 export function isExpenseWithinCap(
   expenseAmountIqd: string | number,
   caps?: OperationalCaps | null,
 ): boolean {
-  const num = parseMoneyAmount(expenseAmountIqd);
-  if (num < 0) return false;
+  const num = parseMoneyDecimal(expenseAmountIqd);
+  if (!num) return false;
   if (!caps || caps.maxExpenseVoucherAmountIqd === null || caps.maxExpenseVoucherAmountIqd === undefined) return true;
-  const cap = parseMoneyAmount(caps.maxExpenseVoucherAmountIqd);
-  return num <= cap;
+  const cap = parseMoneyDecimal(caps.maxExpenseVoucherAmountIqd);
+  if (!cap) return false;
+  return num.lte(cap);
 }
 
 export function isRefundWithinCap(
   refundAmountIqd: string | number,
   caps?: OperationalCaps | null,
 ): boolean {
-  const num = parseMoneyAmount(refundAmountIqd);
-  if (num < 0) return false;
+  const num = parseMoneyDecimal(refundAmountIqd);
+  if (!num) return false;
   if (!caps || caps.maxRefundAmountIqd === null || caps.maxRefundAmountIqd === undefined) return true;
-  const cap = parseMoneyAmount(caps.maxRefundAmountIqd);
-  return num <= cap;
+  const cap = parseMoneyDecimal(caps.maxRefundAmountIqd);
+  if (!cap) return false;
+  return num.lte(cap);
+}
+
+export function isServiceChargeWithinCap(
+  chargeAmountIqd: string | number,
+  caps?: OperationalCaps | null,
+  isOwner = false,
+): boolean {
+  const num = parseMoneyDecimal(chargeAmountIqd);
+  if (!num) return false;
+  if (num.eq(0)) return true;
+  if (isOwner) return true;
+  if (!caps || caps.maxServiceChargeAmountIqd == null) return false;
+  const cap = parseMoneyDecimal(caps.maxServiceChargeAmountIqd);
+  if (!cap || !cap.gt(0)) return false;
+  return num.lte(cap);
 }
 
 

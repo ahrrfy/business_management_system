@@ -32,7 +32,7 @@ export const ROLE_DAILY_OPERATION_PATHS: Readonly<Record<string, readonly string
     "returns.create", "returns.withdrawRequest", "returns.executeSalesReturnCart", "returns.getOpenRefundDrawers",
     "returns.getInvoice", "returns.inspectInvoiceForReturn", "returns.lookupItemForReturn",
     "returns.universalScan", "returns.forensicTrace",
-    "refundRails.preflight",
+    "returns.request", "returns.requests", "refundRails.preflight",
     "invoicePrinting.requestPrint", "invoicePrinting.requestReprint", "shifts.close",
   ],
   print_cashier: [
@@ -43,7 +43,7 @@ export const ROLE_DAILY_OPERATION_PATHS: Readonly<Record<string, readonly string
     "returns.executeSalesReturnCart", "returns.getOpenRefundDrawers", "returns.getInvoice",
     "returns.inspectInvoiceForReturn", "returns.lookupItemForReturn",
     "returns.universalScan", "returns.forensicTrace",
-    "refundRails.preflight",
+    "returns.request", "returns.requests", "refundRails.preflight",
     "invoicePrinting.requestPrint", "invoicePrinting.requestReprint", "shifts.close",
   ],
   reception_clerk: [

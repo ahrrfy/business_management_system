@@ -34,7 +34,8 @@ import { Redirect, Route, Switch, useLocation } from "wouter";
 import { RedirectKeepQuery } from "@/components/RedirectKeepQuery";
 import { isPublicHost, redirectTargetUrl, resolveHostRedirect } from "@/lib/siteHosts";
 import { STUDIO_ACCESS_ROLES } from "@shared/permissions";
-import { AUDIT_LOGS_GATE, BARCODE_WORKFLOW_STATION_GATE, CLOSING_ENTRY_GATE, EDITOR_OPERATION_GATES, INVOICE_CORRECTION_GATE, INVOICE_LIST_GATE, PURCHASE_RETURNS_GOVERNANCE_GATE, RECEPTION_STATION_GATE, RETURNS_WORKSPACE_GATE, SALE_CREATION_OPERATION_GATE, WORK_ORDERS_HUB_GATE } from "@/lib/navVisibility";
+import { AUDIT_LOGS_GATE, CLOSING_ENTRY_GATE, EDITOR_OPERATION_GATES, INVOICE_CORRECTION_GATE, INVOICE_LIST_GATE, PURCHASE_RETURNS_GOVERNANCE_GATE, RECEPTION_STATION_GATE, RETURNS_WORKSPACE_GATE, SALE_CREATION_OPERATION_GATE, SUPPLIER_PAYMENTS_GOVERNANCE_GATE, WORK_ORDERS_HUB_GATE } from "@/lib/navVisibility";
+import { RECEPTION_HANDOVER_GATE, RECEPTION_INVOICES_GATE, RECEPTION_WORKFLOW_GATE } from "@/lib/receptionOperationsHub";
 import { QuranAudioProvider, pauseGlobalQuranAudio } from "@/components/quran/QuranAudioContext";
 
 const Login = lazy(() => import("@/pages/Login"));
@@ -490,7 +491,7 @@ export default function App() {
       <Route path="/purchases/supplier-invoices"><Redirect to="/purchases" /></Route>
       <Route path="/purchases/returns-governance"><Shell><RequireRole canonicalGate={PURCHASE_RETURNS_GOVERNANCE_GATE} roles={["manager", "purchasing"]} module="purchases" level="FULL"><PurchaseReturnsGovernance /></RequireRole></Shell></Route>
       <Route path="/purchase-requisitions"><Redirect to="/purchases?tab=requisitions" /></Route>
-      <Route path="/purchases/supplier-payments"><Shell><RequireRole roles={["manager", "purchasing"]} module="purchases" level="FULL"><SupplierPaymentsGovernance /></RequireRole></Shell></Route>
+      <Route path="/purchases/supplier-payments"><Shell><RequireRole gate={SUPPLIER_PAYMENTS_GOVERNANCE_GATE}><SupplierPaymentsGovernance /></RequireRole></Shell></Route>
       <Route path="/purchases/charges"><Shell><RequireRole roles={["manager", "purchasing"]} module="purchases" level="FULL"><PurchaseChargesGovernance /></RequireRole></Shell></Route>
       <Route path="/purchases/integrity"><Shell><RequireRole roles={["manager", "purchasing"]} module="purchases" level="FULL"><PurchaseIntegrityCases /></RequireRole></Shell></Route>
       <Route path="/purchases/goods-receipt-reversals"><Shell><RequireRole roles={["manager", "purchasing"]} module="purchases" level="FULL"><GoodsReceiptReversalGovernance /></RequireRole></Shell></Route>
@@ -531,9 +532,9 @@ export default function App() {
       {/* الروابط التاريخية تبقى صالحة وتحفظ section/invoice وأي سياق وارد. */}
         {/* استعادة الشاشات المستقلة لمحطة الاستقبال بناءً على طلب المستخدم */}
         <Route path="/reception/orders"><Shell><RequireRole gate={RECEPTION_STATION_GATE}><ReceptionOrdersPage /></RequireRole></Shell></Route>
-        <Route path="/reception/invoices"><Shell><RequireRole gate={RECEPTION_STATION_GATE}><ReceptionInvoicesPage /></RequireRole></Shell></Route>
-        <Route path="/reception/workflow"><Shell><RequireRole gate={BARCODE_WORKFLOW_STATION_GATE}><ReceptionWorkflowPage /></RequireRole></Shell></Route>
-        <Route path="/reception/handover"><Shell><RequireRole gate={RECEPTION_STATION_GATE}><ReceptionHandoverPage /></RequireRole></Shell></Route>
+        <Route path="/reception/invoices"><Shell><RequireRole gate={RECEPTION_INVOICES_GATE}><ReceptionInvoicesPage /></RequireRole></Shell></Route>
+        <Route path="/reception/workflow"><Shell><RequireRole gate={RECEPTION_WORKFLOW_GATE}><ReceptionWorkflowPage /></RequireRole></Shell></Route>
+        <Route path="/reception/handover"><Shell><RequireRole gate={RECEPTION_HANDOVER_GATE}><ReceptionHandoverPage /></RequireRole></Shell></Route>
         <Route path="/reception/drafts"><Shell><RequireRole gate={RECEPTION_STATION_GATE}><ReceptionDraftsPage /></RequireRole></Shell></Route>
       <Route path="/production"><Redirect to="/work-orders?tab=production" /></Route>
       <Route path="/production/new"><Shell><RequireRole operations={["production.create"]} roles={["manager"]} module="inventory" level="FULL"><ProductionNew /></RequireRole></Shell></Route>
