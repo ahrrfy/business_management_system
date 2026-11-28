@@ -276,6 +276,28 @@ export async function readLiveZakatSnapshot(
         `),
       );
 
+  const [loanPayableRow] = activeCycleId
+    ? rowsOf(
+        await db.execute(sql`
+          SELECT CAST(COALESCE(SUM(jl.credit - jl.debit), 0) AS CHAR) AS val
+          FROM journalLines jl
+          INNER JOIN journalEntries je ON je.id = jl.journalId
+          WHERE je.status = 'POSTED'
+            AND je.cycleId = ${activeCycleId}
+            AND jl.role = 'LOAN_PAYABLE'
+        `),
+      )
+    : rowsOf(
+        await db.execute(sql`
+          SELECT CAST(COALESCE(SUM(CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END), 0) AS CHAR) AS val
+          FROM receipts r
+          INNER JOIN voucherCategories vc ON vc.id = r.voucherCategoryId
+          WHERE vc.postingRole = 'LOAN_PAYABLE'
+            AND r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
+            AND r.receiptApprovalStatus = 'APPROVED'
+        `),
+      );
+
   const [unbilledGrniRow] = activeCycleId
     ? rowsOf(
         await db.execute(sql`
@@ -403,7 +425,11 @@ export async function readLiveZakatSnapshot(
     ),
     unpaidSadaqahPool: toDbMoney(round2(Decimal.max(0, money(unpaidSadaqahPool)))),
     exchangeAndShortTermPayables: toDbMoney(
-      round2(Decimal.max(0, money(fp.exchangeCredit))),
+      round2(
+        Decimal.max(0, money(fp.exchangeCredit)).plus(
+          Decimal.max(0, money(String(loanPayableRow?.val ?? "0"))),
+        ),
+      ),
     ),
 
     exemptFixedAssetsNbv: toDbMoney(

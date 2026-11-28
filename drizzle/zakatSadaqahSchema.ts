@@ -148,6 +148,22 @@ export const sadaqahInvoiceAllocations = mysqlTable(
     branchId: bigint("branchId", { mode: "number" }).notNull(),
     ruleId: bigint("ruleId", { mode: "number" }),
     ruleVersion: int("ruleVersion"),
+    ruleModeSnapshot: mysqlEnum("sadaqahAllocRuleMode", [
+      "PROFIT_PERCENTAGE",
+      "FIXED_AMOUNT",
+    ]),
+    minInvoiceSnapshot: decimal("minInvoiceSnapshot", {
+      precision: 15,
+      scale: 2,
+    }),
+    ratePercentSnapshot: decimal("ratePercentSnapshot", {
+      precision: 6,
+      scale: 2,
+    }),
+    fixedAmountSnapshot: decimal("fixedAmountSnapshot", {
+      precision: 15,
+      scale: 2,
+    }),
     accrualMonth: varchar("accrualMonth", { length: 7 }).notNull(),
     netSaleAmount: decimal("netSaleAmount", { precision: 15, scale: 2 })
       .default("0.00")

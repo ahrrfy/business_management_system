@@ -3,6 +3,7 @@ import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 import { and, desc, eq, gte, isNull, lt, sql } from "drizzle-orm";
 import {
+  accountingEntries,
   branches,
   charityBeneficiaries,
   charityDisbursements,
@@ -43,7 +44,11 @@ import {
   buildInvoiceSadaqahFactTx,
   reconcileMonthSadaqahPoolInTx,
 } from "./invoiceHook";
-import { assertRolesPostingReadinessTx } from "./posting";
+import {
+  assertRolesPostingReadinessTx,
+  postSadaqahInterbranchTransferTx,
+} from "./posting";
+import { getFinancialPosition } from "../reportsFinancialService";
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -199,7 +204,7 @@ export async function upsertSadaqahRule(
     if (input.isActive) {
       await assertRolesPostingReadinessTx(
         tx,
-        ["SADAQAH_EXPENSE", "SADAQAH_PAYABLE"],
+        ["SADAQAH_EXPENSE", "SADAQAH_PAYABLE", "INTERBRANCH_CLEARING"],
         "تفعيل قاعدة الصدقة الجارية",
       );
     }
@@ -1122,6 +1127,140 @@ export async function disburseMonthlySadaqahRun(
       actor,
     );
 
+    // عند صرف مسيّر موحّد للشركة من خزينة فرع تمويل واحد، نبرئ التزام الفروع المنشئة عبر INTERBRANCH_CLEARING
+    if (run.branchId == null) {
+      const fundingBranchId = Number(input.branchId);
+      const allocByBranchRows = await tx
+        .select({
+          branchId: sadaqahInvoiceAllocations.branchId,
+          gross: sql<string>`CAST(COALESCE(SUM(${sadaqahInvoiceAllocations.allocatedAmount}), 0) AS CHAR)`,
+        })
+        .from(sadaqahInvoiceAllocations)
+        .where(
+          and(
+            eq(sadaqahInvoiceAllocations.settledInRunId, Number(run.id)),
+            eq(sadaqahInvoiceAllocations.status, "ELIGIBLE_ACCRUED"),
+          ),
+        )
+        .groupBy(sadaqahInvoiceAllocations.branchId)
+        .orderBy(sadaqahInvoiceAllocations.branchId);
+
+      const branchNet = new Map<number, Decimal>();
+      for (const r of allocByBranchRows) {
+        branchNet.set(Number(r.branchId), round2(money(r.gross)));
+      }
+
+      // خصم أرصدة الترحيل المستهلكة في هذا المسيّر من فروعها المنشئة أولاً ثم بالتسلسل
+      let carryLeft = round2(money(run.carryoverDeducted));
+      if (carryLeft.gt(0)) {
+        const carryRows = await tx
+          .select({
+            branchId: sadaqahCarryovers.branchId,
+            appliedAmount: sadaqahCarryovers.appliedAmount,
+          })
+          .from(sadaqahCarryovers)
+          .where(eq(sadaqahCarryovers.appliedInRunId, Number(run.id)))
+          .orderBy(sadaqahCarryovers.id);
+        for (const cr of carryRows) {
+          if (carryLeft.lte(0)) break;
+          const b = Number(cr.branchId);
+          const cur = branchNet.get(b) ?? money(0);
+          if (cur.lte(0)) continue;
+          const take = Decimal.min(carryLeft, cur, round2(money(cr.appliedAmount)));
+          if (take.gt(0)) {
+            branchNet.set(b, round2(cur.minus(take)));
+            carryLeft = round2(carryLeft.minus(take));
+          }
+        }
+        for (const [b, cur] of Array.from(branchNet.entries())) {
+          if (carryLeft.lte(0)) break;
+          if (cur.lte(0)) continue;
+          const take = Decimal.min(carryLeft, cur);
+          branchNet.set(b, round2(cur.minus(take)));
+          carryLeft = round2(carryLeft.minus(take));
+        }
+      }
+
+      // طرح الدفعات الجزئية السابقة المسددة على هذا المسيّر لكل فرع
+      const priorDisbs = await tx
+        .select({
+          id: charityDisbursements.id,
+          branchId: charityDisbursements.branchId,
+          amount: charityDisbursements.amount,
+        })
+        .from(charityDisbursements)
+        .where(
+          and(
+            eq(charityDisbursements.sadaqahRunId, Number(run.id)),
+            sql`${charityDisbursements.id} <> ${disb.disbursementId}`,
+          ),
+        );
+      if (priorDisbs.length > 0) {
+        const priorIbOuts = await tx
+          .select({
+            branchId: accountingEntries.branchId,
+            amount: accountingEntries.amount,
+            dedupeKey: accountingEntries.dedupeKey,
+          })
+          .from(accountingEntries)
+          .where(
+            sql`${accountingEntries.dedupeKey} LIKE ${`SADAQAH_INTERBRANCH_OUT:RUN:${Number(run.id)}:D%`}`,
+          );
+        for (const pd of priorDisbs) {
+          const pdPrefix = `SADAQAH_INTERBRANCH_OUT:RUN:${Number(run.id)}:D${Number(pd.id)}:B`;
+          let ibSum = money(0);
+          for (const ib of priorIbOuts) {
+            if ((ib.dedupeKey ?? "").startsWith(pdPrefix) && ib.branchId != null) {
+              const b = Number(ib.branchId);
+              const amt = round2(money(ib.amount));
+              ibSum = round2(ibSum.plus(amt));
+              branchNet.set(
+                b,
+                Decimal.max(0, round2((branchNet.get(b) ?? money(0)).minus(amt))),
+              );
+            }
+          }
+          const ownSettled = Decimal.max(0, round2(money(pd.amount).minus(ibSum)));
+          if (ownSettled.gt(0)) {
+            const fb = Number(pd.branchId);
+            branchNet.set(
+              fb,
+              Decimal.max(
+                0,
+                round2((branchNet.get(fb) ?? money(0)).minus(ownSettled)),
+              ),
+            );
+          }
+        }
+      }
+
+      // توزيع الدفعة الحالية: تسوية حصة فرع التمويل نفسه أولاً، ثم نقل حصص الفروع الأخرى عبر حساب جاري الفروع
+      let leftToAllocate = payAmountD;
+      const ownRemaining = branchNet.get(fundingBranchId) ?? money(0);
+      if (ownRemaining.gt(0)) {
+        const ownShare = Decimal.min(leftToAllocate, ownRemaining);
+        leftToAllocate = round2(leftToAllocate.minus(ownShare));
+      }
+      for (const [origBranchId, rem] of Array.from(branchNet.entries()).sort(
+        (a, b) => a[0] - b[0],
+      )) {
+        if (leftToAllocate.lte(0)) break;
+        if (origBranchId === fundingBranchId || rem.lte(0)) continue;
+        const share = Decimal.min(leftToAllocate, rem);
+        if (share.gt(0)) {
+          await postSadaqahInterbranchTransferTx(tx, {
+            originBranchId: origBranchId,
+            fundingBranchId,
+            amount: share,
+            dedupeSuffix: `RUN:${Number(run.id)}:D${disb.disbursementId}:B${origBranchId}`,
+            createdBy: actor.userId,
+            notes: `تسوية صدقة شهر (${run.month}) بين الفروع — مسيّر #${Number(run.id)}`,
+          });
+          leftToAllocate = round2(leftToAllocate.minus(share));
+        }
+      }
+    }
+
     const nextPaidD = round2(money(run.paidAmount).plus(payAmountD));
     const nextStatus = nextPaidD.gte(money(run.netPayable))
       ? "DISBURSED"
@@ -1521,31 +1660,10 @@ export async function getZakatSadaqahOverview(input?: {
       ),
     );
 
-  const [allAccruedRow] = await db
-    .select({
-      totalAccrued: sql<string>`CAST(COALESCE(SUM(${sadaqahInvoiceAllocations.allocatedAmount}), 0) AS CHAR)`,
-    })
-    .from(sadaqahInvoiceAllocations)
-    .where(
-      and(
-        eq(sadaqahInvoiceAllocations.status, "ELIGIBLE_ACCRUED"),
-        ...(branchFilter ? [branchFilter] : []),
-      ),
-    );
-
-  const [allPaidSadaqahRow] = await db
-    .select({
-      totalPaid: sql<string>`CAST(COALESCE(SUM(${charityDisbursements.amount}), 0) AS CHAR)`,
-    })
-    .from(charityDisbursements)
-    .where(
-      and(
-        eq(charityDisbursements.kind, "SADAQAH_RUN"),
-        ...(input?.branchId != null
-          ? [eq(charityDisbursements.branchId, input.branchId)]
-          : []),
-      ),
-    );
+  const finPos = await getFinancialPosition({
+    branchId: input?.branchId,
+    verify: false,
+  });
 
   const [currentRun] = await db
     .select()
@@ -1597,12 +1715,7 @@ export async function getZakatSadaqahOverview(input?: {
   });
 
   const openCarryD = money(carryRow?.openCarry ?? "0.00");
-  const totalUnpaidPoolD = Decimal.max(
-    0,
-    money(allAccruedRow?.totalAccrued ?? "0").minus(
-      money(allPaidSadaqahRow?.totalPaid ?? "0"),
-    ),
-  );
+  const totalUnpaidPoolD = Decimal.max(0, money(finPos.sadaqahPayable ?? "0"));
 
   const sadaqahYtdD = money(ytdRow?.sadaqahYtd ?? "0");
   const zakatYtdD = allowCompanyZakat

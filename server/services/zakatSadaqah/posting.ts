@@ -364,6 +364,78 @@ export async function postSadaqahSettlementEntryTx(
   });
 }
 
+/**
+ * ينقل التزام الصدقة المستحقة من الفرع المنشئ إلى فرع التمويل عبر INTERBRANCH_CLEARING
+ * عند صرف مسيّر صدقة موحّد للشركة من خزينة فرع واحد، ليبقى رصيد كل فرع متطابقاً 100%.
+ */
+export async function postSadaqahInterbranchTransferTx(
+  tx: Tx,
+  input: {
+    originBranchId: number;
+    fundingBranchId: number;
+    amount: Decimal;
+    dedupeSuffix: string;
+    createdBy: number;
+    entryDate?: Date;
+    notes: string;
+  },
+): Promise<void> {
+  const positive = round2(input.amount.abs());
+  if (!positive.gt(0) || input.originBranchId === input.fundingBranchId) {
+    return;
+  }
+
+  const outComponents = positiveComponents(
+    "SADAQAH_PAYABLE",
+    "INTERBRANCH_CLEARING",
+    positive,
+  );
+  await postEntry(tx, {
+    entryType: "ADJUST",
+    postingIntent: createPostingIntent(
+      "ADJUST_SADAQAH_INTERBRANCH_OUT",
+      "ADJUST",
+      signedPostingLines("SADAQAH_PAYABLE", "INTERBRANCH_CLEARING", positive),
+      outComponents,
+    ),
+    postingSourceComponents: outComponents,
+    branchId: input.originBranchId,
+    revenue: money(0),
+    cost: money(0),
+    profit: money(0),
+    amount: positive,
+    dedupeKey: `SADAQAH_INTERBRANCH_OUT:${input.dedupeSuffix}`,
+    entryDate: input.entryDate,
+    createdBy: input.createdBy,
+    notes: `${input.notes} (نقل التزام الصدقة من الفرع #${input.originBranchId} إلى فرع الصرف #${input.fundingBranchId})`,
+  });
+
+  const inComponents = positiveComponents(
+    "INTERBRANCH_CLEARING",
+    "SADAQAH_PAYABLE",
+    positive,
+  );
+  await postEntry(tx, {
+    entryType: "ADJUST",
+    postingIntent: createPostingIntent(
+      "ADJUST_SADAQAH_INTERBRANCH_IN",
+      "ADJUST",
+      signedPostingLines("INTERBRANCH_CLEARING", "SADAQAH_PAYABLE", positive),
+      inComponents,
+    ),
+    postingSourceComponents: inComponents,
+    branchId: input.fundingBranchId,
+    revenue: money(0),
+    cost: money(0),
+    profit: money(0),
+    amount: positive,
+    dedupeKey: `SADAQAH_INTERBRANCH_IN:${input.dedupeSuffix}`,
+    entryDate: input.entryDate,
+    createdBy: input.createdBy,
+    notes: `${input.notes} (استلام التزام صدقة الفرع #${input.originBranchId} للتسديد من فرع الصرف #${input.fundingBranchId})`,
+  });
+}
+
 export async function postZakatEquityAccrualEntryTx(
   tx: Tx,
   input: {

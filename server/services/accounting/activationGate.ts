@@ -5,6 +5,7 @@ import {
   accrualCorrectionRequests,
   accrualObligationEvents,
   accrualObligations,
+  charityDisbursements,
   deliveryRemittances,
   doubleEntrySettings,
   employeeAdvances,
@@ -387,6 +388,7 @@ export async function canActivate(options?: {
     unclassifiedOtherRows,
     allReceiptRows,
     deliveryRemittanceRows,
+    charityDisbursementRows,
   ] = executor
     ? await Promise.all([
         executor
@@ -460,8 +462,13 @@ export async function canActivate(options?: {
             receiptOutId: deliveryRemittances.receiptOutId,
           })
           .from(deliveryRemittances),
+        executor
+          .select({
+            receiptId: charityDisbursements.receiptId,
+          })
+          .from(charityDisbursements),
       ])
-    : [[], [], [], [], [], []];
+    : [[], [], [], [], [], [], []];
   const usedCategoryIds = new Set(
     usedCategoryRows
       .map((row) => row.categoryId)
@@ -485,6 +492,9 @@ export async function canActivate(options?: {
         .map(Number),
     ),
   );
+  const charityDisbursementReceiptIds = new Set(
+    charityDisbursementRows.map((row) => Number(row.receiptId)),
+  );
   const systemPaymentRows = allReceiptRows.filter(
     (row) =>
       hasSystemPaymentRequestEnvelope(row.internalNote) ||
@@ -496,7 +506,8 @@ export async function canActivate(options?: {
     .filter(
       (row) =>
         !systemPaymentReceiptIdSet.has(Number(row.id)) &&
-        !deliveryRemittanceReceiptIds.has(Number(row.id)),
+        !deliveryRemittanceReceiptIds.has(Number(row.id)) &&
+        !charityDisbursementReceiptIds.has(Number(row.id)),
     )
     .map((row) => Number(row.id));
   const canonicalAdvanceRequests = systemPaymentRows

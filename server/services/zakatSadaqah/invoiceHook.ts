@@ -455,6 +455,29 @@ export async function syncInvoiceSadaqahInTx(
     const sameFinancials =
       netSaleNowD.eq(money(existing.netSaleAmount)) &&
       profitNowD.eq(money(existing.realizedProfit));
+    const wasIncompleteOrDropped =
+      existing.status === "NOT_COMPLETED" ||
+      existing.status === "RETURNED_DROPPED";
+
+    // استرجاع معلمات القاعدة التاريخية التي حكمت التخصيص الأصلي (للحفاظ على نمط المبلغ الثابت وحماية الربح)
+    const historicalRule: SadaqahRuleConfig | null =
+      existing.ruleModeSnapshot != null
+        ? {
+            isActive: true,
+            mode: existing.ruleModeSnapshot,
+            minInvoiceAmount: String(existing.minInvoiceSnapshot ?? "0.00"),
+            ratePercent: String(existing.ratePercentSnapshot ?? "0.00"),
+            fixedAmount: String(
+              existing.fixedAmountSnapshot ??
+                (existing.ruleModeSnapshot === "FIXED_AMOUNT"
+                  ? existing.allocatedAmount
+                  : "0.00"),
+            ),
+            branchScopeId: null,
+          }
+        : effectiveRule
+          ? { ...effectiveRule, isActive: true, branchScopeId: null }
+          : null;
 
     if (isVoidOrReturned) {
       evaluation = {
@@ -486,68 +509,58 @@ export async function syncInvoiceSadaqahInTx(
         companyShareOfProfitPct: "0.00",
         reasonAr: "حماية الربح: صافي ربح الفاتورة غير موجب فلا يُقتطع منها شيء.",
       };
-    } else if (lockedSettledRun) {
+    } else if (lockedSettledRun || !effectiveRule) {
       if (sameFinancials || profitNowD.gte(money(existing.realizedProfit))) {
         return;
       }
-      // مرتجع جزئي بعد صرف المسيّر: خفض التخصيص بنسبة انخفاض الربح الفعلي فقط دون تأثر بتغير القاعدة
-      const prevProfitD = money(existing.realizedProfit);
-      const scaledAlloc =
-        prevProfitD.gt(0) && prevAllocD.gt(0)
-          ? Decimal.min(
-              prevAllocD,
-              round2(prevAllocD.times(profitNowD).div(prevProfitD)),
-            )
-          : money(0);
-      const belowMin =
-        effectiveRule != null &&
-        netSaleNowD.lte(money(effectiveRule.minInvoiceAmount));
-      const finalScaled = belowMin ? money(0) : scaledAlloc;
-      evaluation = {
-        eligible: finalScaled.gt(0),
-        status: finalScaled.gt(0) ? "ELIGIBLE_ACCRUED" : "BELOW_THRESHOLD",
-        allocatedAmount: toDbMoney(finalScaled),
-        companyRetainedProfit: toDbMoney(round2(profitNowD.minus(finalScaled))),
-        sadaqahShareOfProfitPct: profitNowD.gt(0)
-          ? toDbMoney(round2(finalScaled.times(100).div(profitNowD)))
-          : "0.00",
-        companyShareOfProfitPct: profitNowD.gt(0)
-          ? toDbMoney(
-              round2(
-                new Decimal(100).minus(finalScaled.times(100).div(profitNowD)),
-              ),
-            )
-          : "100.00",
-        reasonAr: "تعديل نسبي لاستحقاق الفاتورة بعد مرتجع جزئي تالٍ للصرف.",
-      };
-    } else if (!effectiveRule) {
-      // إيقاف القاعدة يوقف الفواتير الجديدة فقط ولا يمسح الصندوق المتجمع للفواتير المكتملة السليمة
-      if (sameFinancials || profitNowD.gte(money(existing.realizedProfit))) {
-        return;
+      // مرتجع جزئي بعد صرف المسيّر أو أثناء إيقاف القاعدة: نعيد تطبيق معلمات القاعدة الأصلية وحماية الربح الخاصة بنمطها
+      if (historicalRule) {
+        const reEval = evaluateInvoiceSadaqah(built.fact, historicalRule);
+        const cappedAlloc = Decimal.min(
+          prevAllocD,
+          money(reEval.allocatedAmount),
+        );
+        evaluation = {
+          ...reEval,
+          eligible: cappedAlloc.gt(0),
+          status: cappedAlloc.gt(0)
+            ? "ELIGIBLE_ACCRUED"
+            : reEval.status === "ELIGIBLE_ACCRUED"
+              ? "PROTECTED_ZERO"
+              : reEval.status,
+          allocatedAmount: toDbMoney(cappedAlloc),
+          companyRetainedProfit: toDbMoney(
+            round2(profitNowD.minus(cappedAlloc)),
+          ),
+        };
+      } else {
+        const prevProfitD = money(existing.realizedProfit);
+        const scaledAlloc =
+          prevProfitD.gt(0) && prevAllocD.gt(0)
+            ? Decimal.min(
+                prevAllocD,
+                round2(prevAllocD.times(profitNowD).div(prevProfitD)),
+              )
+            : money(0);
+        evaluation = {
+          eligible: scaledAlloc.gt(0),
+          status: scaledAlloc.gt(0) ? "ELIGIBLE_ACCRUED" : "PROTECTED_ZERO",
+          allocatedAmount: toDbMoney(scaledAlloc),
+          companyRetainedProfit: toDbMoney(
+            round2(profitNowD.minus(scaledAlloc)),
+          ),
+          sadaqahShareOfProfitPct: "0.00",
+          companyShareOfProfitPct: "100.00",
+          reasonAr: "تعديل استحقاق الصدقة تبعاً لمرتجع جزئي.",
+        };
       }
-      const prevProfitD = money(existing.realizedProfit);
-      const scaledAlloc =
-        prevProfitD.gt(0) && prevAllocD.gt(0)
-          ? Decimal.min(
-              prevAllocD,
-              round2(prevAllocD.times(profitNowD).div(prevProfitD)),
-            )
-          : money(0);
-      evaluation = {
-        eligible: scaledAlloc.gt(0),
-        status: scaledAlloc.gt(0) ? "ELIGIBLE_ACCRUED" : "PROTECTED_ZERO",
-        allocatedAmount: toDbMoney(scaledAlloc),
-        companyRetainedProfit: toDbMoney(round2(profitNowD.minus(scaledAlloc))),
-        sadaqahShareOfProfitPct: "0.00",
-        companyShareOfProfitPct: "100.00",
-        reasonAr: "تخفيض استحقاق الصدقة تبعاً لمرتجع جزئي أثناء إيقاف القاعدة.",
-      };
     } else if (!options?.forceCurrentRule) {
-      if (sameFinancials) {
+      if (sameFinancials && !wasIncompleteOrDropped) {
         return;
       }
-      // إذا كانت الفاتورة محمية مسبقاً بصفر وانخفض ربحها بمرتجع جزئي، تظل محمية بصفر دون أثر رجعي لقاعدة جديدة
+      // إذا كانت الفاتورة المكتملة محمية مسبقاً بصفر/تحت العتبة وانخفض ربحها بمرتجع جزئي، تظل محمية بصفر دون أثر رجعي لقاعدة جديدة
       if (
+        !wasIncompleteOrDropped &&
         existing.status !== "ELIGIBLE_ACCRUED" &&
         profitNowD.lte(money(existing.realizedProfit))
       ) {
@@ -726,6 +739,10 @@ export async function syncInvoiceSadaqahInTx(
       branchId: built.fact.branchId,
       ruleId: effectiveRule?.id ?? null,
       ruleVersion: effectiveRule?.version ?? null,
+      ruleModeSnapshot: effectiveRule?.mode ?? null,
+      minInvoiceSnapshot: effectiveRule?.minInvoiceAmount ?? null,
+      ratePercentSnapshot: effectiveRule?.ratePercent ?? null,
+      fixedAmountSnapshot: effectiveRule?.fixedAmount ?? null,
       accrualMonth,
       netSaleAmount: built.fact.netSaleAmount,
       realizedProfit: built.fact.realizedProfit,
@@ -738,11 +755,31 @@ export async function syncInvoiceSadaqahInTx(
     });
     extractInsertId(res);
   } else {
+    const shouldRefreshRuleSnapshot =
+      effectiveRule != null &&
+      (options?.forceCurrentRule === true ||
+        existing.ruleModeSnapshot == null ||
+        existing.status === "NOT_COMPLETED" ||
+        existing.status === "RETURNED_DROPPED");
     await tx
       .update(sadaqahInvoiceAllocations)
       .set({
-        ruleId: effectiveRule?.id ?? existing.ruleId,
-        ruleVersion: effectiveRule?.version ?? existing.ruleVersion,
+        ruleId: shouldRefreshRuleSnapshot ? effectiveRule.id : existing.ruleId,
+        ruleVersion: shouldRefreshRuleSnapshot
+          ? effectiveRule.version
+          : existing.ruleVersion,
+        ruleModeSnapshot: shouldRefreshRuleSnapshot
+          ? effectiveRule.mode
+          : existing.ruleModeSnapshot,
+        minInvoiceSnapshot: shouldRefreshRuleSnapshot
+          ? effectiveRule.minInvoiceAmount
+          : existing.minInvoiceSnapshot,
+        ratePercentSnapshot: shouldRefreshRuleSnapshot
+          ? effectiveRule.ratePercent
+          : existing.ratePercentSnapshot,
+        fixedAmountSnapshot: shouldRefreshRuleSnapshot
+          ? effectiveRule.fixedAmount
+          : existing.fixedAmountSnapshot,
         accrualMonth,
         netSaleAmount: built.fact.netSaleAmount,
         realizedProfit: built.fact.realizedProfit,

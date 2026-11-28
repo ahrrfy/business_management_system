@@ -1879,7 +1879,24 @@ export async function getFinancialPosition(
           ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}
       `),
         )[0] as { balance?: string } | undefined)
-      : undefined;
+      : bId
+        ? (rowsOf(
+            await db.execute(sql`
+          SELECT CAST(COALESCE(SUM(CASE
+            WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%' THEN ae.amount
+            WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%' THEN -ae.amount
+            ELSE 0
+          END), 0) AS CHAR) AS balance
+          FROM accountingEntries ae
+          WHERE (
+            ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%'
+            OR ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%'
+          )
+            AND ae.branchId = ${bId}
+            ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+        `),
+          )[0] as { balance?: string } | undefined)
+        : undefined;
   const interbranchNet = money(interbranchRow?.balance ?? 0);
   const dueFromBranches = interbranchNet.gt(0) ? interbranchNet : money(0);
   const dueToBranches = interbranchNet.lt(0) ? interbranchNet.abs() : money(0);
@@ -1913,6 +1930,8 @@ export async function getFinancialPosition(
           CAST(COALESCE(SUM(CASE
             WHEN ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%' OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%' THEN ae.amount
             WHEN ae.dedupeKey LIKE 'SADAQAH_SETTLEMENT:%' THEN -ae.amount
+            WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%' THEN ae.amount
+            WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%' THEN -ae.amount
             WHEN ae.dedupeKey LIKE 'ZAKAT_ACCRUAL:%' OR ae.dedupeKey LIKE 'ZAKAT_REVERSAL:%' THEN ae.amount
             WHEN ae.dedupeKey LIKE 'ZAKAT_SETTLEMENT:%' THEN -ae.amount
             ELSE 0
@@ -1922,6 +1941,8 @@ export async function getFinancialPosition(
           ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%'
           OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%'
           OR ae.dedupeKey LIKE 'SADAQAH_SETTLEMENT:%'
+          OR ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%'
+          OR ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%'
           OR ae.dedupeKey LIKE 'ZAKAT_ACCRUAL:%'
           OR ae.dedupeKey LIKE 'ZAKAT_REVERSAL:%'
           OR ae.dedupeKey LIKE 'ZAKAT_SETTLEMENT:%'

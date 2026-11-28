@@ -1242,4 +1242,304 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
     });
     expect((await getFinancialPosition()).sadaqahPayable).toBe("50.00");
   });
+
+  it("re-accrues Sadaqah after payment reversal and carries OFF-mode charity liabilities into SHADOW_OPENING", async () => {
+    const { previewShadowOpening } = await import("../accounting/shadowOpening");
+
+    // استحقاق صدقة وزكاة في وضع OFF ثم التحقق من حمل أرصدة 2685 و2692 في SHADOW_OPENING دون انحراف
+    await seedTestCompany("OFF");
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "FIXED_AMOUNT",
+        minInvoiceAmount: "500.00",
+        ratePercent: "0.00",
+        fixedAmount: "250.00",
+      },
+      OWNER_ACTOR,
+    );
+
+    // 1) فاتورة مسددة -> إلغاء تحصيلها (PENDING / NOT_COMPLETED) -> إعادة سدادها بنفـس المبالغ تعيد الاستحقاق 250.00!
+    const bounceInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-PAY-REVERSAL-REACCRUE",
+      total: "2000.00",
+      cost: "1000.00",
+      paidAmount: "2000.00",
+      status: "PAID",
+    });
+    expect((await getFinancialPosition()).sadaqahPayable).toBe("250.00");
+
+    await withTx(async (tx) => {
+      await tx
+        .update(s.invoices)
+        .set({ status: "PENDING", paidAmount: "0.00", paymentDate: null })
+        .where(eq(s.invoices.id, bounceInvId));
+      await syncInvoiceSadaqahInTx(tx, bounceInvId, OWNER_ACTOR.userId);
+    });
+    expect((await getFinancialPosition()).sadaqahPayable).toBe("0.00");
+
+    await withTx(async (tx) => {
+      await tx
+        .update(s.invoices)
+        .set({
+          status: "PAID",
+          paidAmount: "2000.00",
+          paymentDate: new Date(),
+        })
+        .where(eq(s.invoices.id, bounceInvId));
+      await syncInvoiceSadaqahInTx(tx, bounceInvId, OWNER_ACTOR.userId);
+    });
+    expect((await getFinancialPosition()).sadaqahPayable).toBe("250.00");
+
+    // اعتماد شهادة زكاة في وضع OFF والانتقال للمعاينة الافتتاحية SHADOW_OPENING
+    const offZakatDraft = await saveZakatAssessmentDraft(
+      {
+        label: "زكاة وضع OFF للقطع الافتتاحي",
+        calendarType: "HIJRI",
+        inventoryValuationMode: "SELLING_PRICE",
+        equitySourceRole: "RETAINED_EARNINGS",
+        goldPrice24kIqd: "100000.00",
+      },
+      ACCOUNTANT_ACTOR,
+    );
+    await approveZakatAssessment(
+      { id: offZakatDraft.id },
+      OWNER_ACTOR,
+    );
+    const offFinPos = await getFinancialPosition();
+    expect(Number(offFinPos.zakatPayable)).toBeGreaterThan(0);
+
+    const openingPreview = await previewShadowOpening({ cycleId: "cutover-0436" });
+    const sadaqahOpeningLine = openingPreview.lines.find(
+      (l) => l.role === "SADAQAH_PAYABLE" && l.branchId === 1,
+    );
+    const zakatOpeningLine = openingPreview.lines.find(
+      (l) => l.role === "ZAKAT_PAYABLE" && l.branchId === null,
+    );
+    expect(sadaqahOpeningLine?.credit).toBe("250.00");
+    expect(zakatOpeningLine?.credit).toBe(offFinPos.zakatPayable);
+  });
+
+  it("enforces post-disbursement fixed-amount profit guard, LOAN_PAYABLE Zakat deduction, and interbranch company-run settlement", async () => {
+    const { reconcileDoubleEntryOperational } = await import(
+      "../accounting/doubleEntryOperationalReconcile"
+    );
+
+    await seedTestCompany("ACTIVE");
+    await db().insert(s.branches).values({
+      id: 2,
+      name: "فرع المنصور",
+      code: "MNS",
+      type: "SALES",
+    });
+
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "FIXED_AMOUNT",
+        minInvoiceAmount: "500.00",
+        ratePercent: "0.00",
+        fixedAmount: "250.00",
+      },
+      OWNER_ACTOR,
+    );
+
+    // فاتورة في الفرع 2 (مبيعات 2000، كلفة 1000، ربح 1000 > 250 => صدقة ثابتة 250.00 د.ع على الفرع 2)
+    const branch2InvId = await withTx(async (tx) => {
+      const eff = new Date("2026-11-12T10:00:00Z");
+      const [res] = await tx.insert(s.invoices).values({
+        invoiceNumber: "INV-BR2-FIXED-GUARD",
+        sourceType: "POS",
+        branchId: 2,
+        subtotal: "2000.00",
+        total: "2000.00",
+        costTotal: "1000.00",
+        paidAmount: "2000.00",
+        returnedTotal: "0.00",
+        status: "PAID",
+        invoiceDate: eff,
+        paymentDate: eff,
+        paymentMethod: "CASH",
+      });
+      const invId = extractInsertId(res);
+      const src = {
+        roleDebits: { AR: money("2000.00"), COGS: money("1000.00") },
+        roleCredits: {
+          SALES_STATIONERY: money("2000.00"),
+          INVENTORY: money("1000.00"),
+        },
+      };
+      await postEntry(tx, {
+        entryType: "SALE",
+        branchId: 2,
+        invoiceId: invId,
+        revenue: money("2000.00"),
+        cost: money("1000.00"),
+        profit: money("1000.00"),
+        amount: money("2000.00"),
+        entryDate: eff,
+        dedupeKey: `SALE:${invId}`,
+        postingIntent: createPostingIntent(
+          "SALE_INVENTORY",
+          "SALE",
+          [
+            debitLine("AR", money("2000.00")),
+            creditLine("SALES_STATIONERY", money("2000.00")),
+            debitLine("COGS", money("1000.00")),
+            creditLine("INVENTORY", money("1000.00")),
+          ],
+          src,
+        ),
+        postingSourceComponents: src,
+      });
+      await syncInvoiceSadaqahInTx(tx, invId, OWNER_ACTOR.userId, {
+        effectiveDate: eff,
+      });
+      return invId;
+    });
+
+    expect((await getFinancialPosition({ branchId: 2 })).sadaqahPayable).toBe(
+      "250.00",
+    );
+
+    // صرف مسيّر الشركة الموحّد (250.00 د.ع) من خزينة الفرع 1 يصفّر التزام الفرع 2 عبر جاري الفروع ولا ينشئ أصل صدقة وهمي في الفرع 1!
+    const novCoRun = await prepareMonthlySadaqahRun(
+      { month: "2026-11" },
+      ACCOUNTANT_ACTOR,
+    );
+    await approveMonthlySadaqahRun({ runId: novCoRun.runId }, OWNER_ACTOR);
+    await disburseMonthlySadaqahRun(
+      {
+        month: "2026-11",
+        runId: novCoRun.runId,
+        branchId: 1,
+        beneficiaryName: "مصرف خيري معتمد",
+        amount: "250.00",
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        clientRequestId: "disb-interbranch-co-run-1",
+      },
+      OWNER_ACTOR,
+    );
+
+    const posBr1 = await getFinancialPosition({ branchId: 1 });
+    const posBr2 = await getFinancialPosition({ branchId: 2 });
+    const posCo = await getFinancialPosition();
+    expect(posBr1.sadaqahPayable).toBe("0.00");
+    expect(posBr1.sadaqahPrepaidAsset).toBe("0.00");
+    expect(posBr1.dueFromBranches).toBe("250.00");
+    expect(posBr2.sadaqahPayable).toBe("0.00");
+    expect(posBr2.dueToBranches).toBe("250.00");
+    expect(posCo.sadaqahPayable).toBe("0.00");
+    expect(posCo.dueFromBranches).toBe("0.00");
+    expect(posCo.dueToBranches).toBe("0.00");
+
+    const ovBr2 = await getZakatSadaqahOverview({
+      month: "2026-11",
+      branchId: 2,
+      includeCompanyZakat: false,
+    });
+    expect(ovBr2.sadaqahKpi.totalUnpaidPoolAllMonths).toBe("0.00");
+
+    // مرتجع جزئي (1400 مبيعات، 600 كلفة => ربح المرتجع -800) يبقي صافي الفاتورة 600 (>= 500) ويخفض الربح إلى 200 (<= 250) بعد الصرف
+    // => صمام حماية الربح التاريخي (PROTECTED_ZERO) يسقط الاستحقاق إلى 0.00 بالكامل ويولّد ترحيلاً كاملاً 250.00 د.ع!
+    await withTx(async (tx) => {
+      const retDate = new Date("2026-11-28T12:00:00Z");
+      await tx
+        .update(s.invoices)
+        .set({ returnedTotal: "1400.00" })
+        .where(eq(s.invoices.id, branch2InvId));
+      const retSrc = {
+        roleDebits: {
+          SALES_STATIONERY: money("1400.00"),
+          INVENTORY: money("600.00"),
+        },
+        roleCredits: { AR: money("1400.00"), COGS: money("600.00") },
+      };
+      await postEntry(tx, {
+        entryType: "RETURN",
+        branchId: 2,
+        invoiceId: branch2InvId,
+        revenue: money("-1400.00"),
+        cost: money("-600.00"),
+        profit: money("-800.00"),
+        amount: money("-1400.00"),
+        entryDate: retDate,
+        dedupeKey: `RET:BR2:${branch2InvId}:1`,
+        postingIntent: createPostingIntent(
+          "RETURN_SALE_INVENTORY",
+          "RETURN",
+          [
+            debitLine("SALES_STATIONERY", money("1400.00")),
+            creditLine("AR", money("1400.00")),
+            debitLine("INVENTORY", money("600.00")),
+            creditLine("COGS", money("600.00")),
+          ],
+          retSrc,
+        ),
+        postingSourceComponents: retSrc,
+      });
+      await syncInvoiceSadaqahInTx(tx, branch2InvId, OWNER_ACTOR.userId, {
+        effectiveDate: retDate,
+      });
+    });
+
+    const [updatedBr2Alloc] = await db()
+      .select()
+      .from(s.sadaqahInvoiceAllocations)
+      .where(eq(s.sadaqahInvoiceAllocations.invoiceId, branch2InvId));
+    expect(updatedBr2Alloc?.allocatedAmount).toBe("0.00");
+    expect(updatedBr2Alloc?.status).toBe("PROTECTED_ZERO");
+
+    const carries = await db().select().from(s.sadaqahCarryovers);
+    expect(carries).toHaveLength(1);
+    expect(carries[0]?.deltaAmount).toBe("250.00");
+
+    // قرض مستحق قصير الأجل (LOAN_PAYABLE = 300,000 د.ع) يدخل ضمن الخصوم الحسمية في وعاء الزكاة + مطابقة اليومية
+    await withTx(async (tx) => {
+      const loanInSrc = {
+        roleDebits: { TREASURY_CASH: money("300000.00") },
+        roleCredits: { LOAN_PAYABLE: money("300000.00") },
+      };
+      await postEntry(tx, {
+        entryType: "PAYMENT_IN",
+        branchId: 1,
+        amount: money("300000.00"),
+        createdBy: 1,
+        dedupeKey: "LOAN_PAYABLE:TEST:1",
+        postingIntent: createPostingIntent(
+          "PAYMENT_IN_CATEGORY",
+          "PAYMENT_IN",
+          [
+            debitLine("TREASURY_CASH", money("300000.00")),
+            creditLine("LOAN_PAYABLE", money("300000.00")),
+          ],
+          loanInSrc,
+        ),
+        postingSourceComponents: loanInSrc,
+      });
+    });
+
+    const zakatPreviewWithLoan = await previewZakatWorksheet({
+      calendarType: "HIJRI",
+      goldPrice24kIqd: "100000.00",
+    });
+    expect(zakatPreviewWithLoan.snapshot.exchangeAndShortTermPayables).toBe(
+      "300000.00",
+    );
+
+    // التحقق من توازن قيود اليومية لفرعي الصدقة وجاري الفروع عبر reconcileDoubleEntryOperational
+    const recon = await reconcileDoubleEntryOperational({
+      cycleId: "zakat-sadaqah-cycle-1",
+    });
+    expect(recon.journalIntegrity.isBalanced).toBe(true);
+    const charityOrIbDrift = recon.rows.filter(
+      (r) =>
+        (r.role === "SADAQAH_PAYABLE" ||
+          r.role === "ZAKAT_PAYABLE" ||
+          r.role === "INTERBRANCH_CLEARING") &&
+        !r.matches,
+    );
+    expect(charityOrIbDrift).toHaveLength(0);
+  });
 });
