@@ -215,8 +215,8 @@ describe("exact Product Studio delegation reaches business authority", () => {
         version: 1,
         grants: {
           "operation.productStudio.tasks": true,
-          "operation.productStudio.claimByBarcode": true,
-          "operation.productStudio.submitCandidate": true,
+          "operation.productStudio.quickSaveBarcodeProductImage": true,
+          "operation.productStudio.quickBarcodeLookup": true,
         },
       },
     });
@@ -254,23 +254,14 @@ describe("exact Product Studio delegation reaches business authority", () => {
     ).toBe(false);
   });
 
-  it("a composite drain does not obtain distribution implicitly", async () => {
-    const delegated = actor("productStudio.drainCampaignBacklog");
-    mocks.assertOperationAuthorityTx
-      .mockResolvedValueOnce(true)
-      .mockRejectedValueOnce(new Error("distribution denied"));
+  it("a quick-capture grant does not obtain approval implicitly", async () => {
+    const delegated = actor("productStudio.quickSaveBarcodeProductImage");
     await expect(
       assertStudioOperationTx(
         {} as Tx,
         delegated,
-        "productStudio.distributeCampaignTasks",
+        "productStudio.approve",
       ),
-    ).rejects.toThrow("distribution denied");
-    expect(
-      mocks.assertOperationAuthorityTx.mock.calls.map((call) => call[2]),
-    ).toEqual([
-      "productStudio.drainCampaignBacklog",
-      "productStudio.distributeCampaignTasks",
-    ]);
+    ).rejects.toThrow(/التفويض الحالي لا يطابق/);
   });
 });

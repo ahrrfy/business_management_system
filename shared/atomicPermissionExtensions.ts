@@ -1115,6 +1115,7 @@ export const ENTERPRISE_ATOMIC_DEFINITIONS: AtomicPermissionDefinition[] = [
     descriptionAr: "تحرير مستند عكس استلام وإثبات عيوب الشحنة الموردة",
     sensitivity: "high",
     legacyModule: "purchases",
+    sodGroup: "goods_receipt_reversal",
   },
   {
     key: "purchasing.goods_receipt_reversal.approve",
@@ -1128,6 +1129,7 @@ export const ENTERPRISE_ATOMIC_DEFINITIONS: AtomicPermissionDefinition[] = [
     descriptionAr: "الموافقة الرقابية على خصم الكميات من المخزون وإلغاء التزام المورد",
     sensitivity: "critical",
     legacyModule: "purchases",
+    sodGroup: "goods_receipt_reversal",
   },
 
   // 19. purchasing.supplier_invoice_approval (اعتمادات وتدقيق فواتير الموردين)

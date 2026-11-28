@@ -39,7 +39,7 @@ function fakeTx(results: unknown[][]): Tx {
 
 describe("transactional operation service bridge", () => {
   it("loads a reclassified stored role in the session and locked recheck without adding authority", async () => {
-    const protectedKey = "operation.storeAdmin.thematicCollections.update";
+    const protectedKey = "operation.storeAdmin.settings.update";
     const cleanPolicy: OperationPolicy = {
       ...policy("sales.reissue", "returns.create", "returns.executeSalesReturnCart"),
       grants: { ...policy("sales.reissue", "returns.create", "returns.executeSalesReturnCart").grants, "operation.sales.cancel": false },
@@ -65,7 +65,7 @@ describe("transactional operation service bridge", () => {
       expect(operationDecision(locked, "sales.reissue")).toMatchObject({ allowed: true, scope: "OWN" });
       expect(operationDecision(locked, "returns.create").allowed).toBe(true);
       expect(operationDecision(locked, "sales.cancel").allowed).toBe(false);
-      expect(operationDecision(locked, "storeAdmin.thematicCollections.update").allowed).toBe(false);
+      expect(operationDecision(locked, "storeAdmin.settings.update").allowed).toBe(false);
       await expect(assertOperationAuthorityTx(fakeTx([[{ customRoleId: 3 }], [role], [user]]),
         { userId: user.id, branchId: 1 }, "sales.reissue", false)).resolves.toBe(true);
       expect(operationPolicySchema.safeParse(savedPolicy).success).toBe(false);

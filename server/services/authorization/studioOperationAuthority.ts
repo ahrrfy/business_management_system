@@ -164,13 +164,13 @@ export async function canStudioPhotographTx(
   const user = await loadOperationUserTx(tx, userId);
   const capture = canonicalOperationAllowed(
     user,
-    "productStudio.submitCandidate",
+    "productStudio.quickSaveBarcodeProductImage",
   );
   if (capture !== undefined) {
     return (
       capture &&
       canonicalOperationAllowed(user, "productStudio.tasks") === true &&
-      canonicalOperationAllowed(user, "productStudio.claimByBarcode") === true
+      canonicalOperationAllowed(user, "productStudio.quickBarcodeLookup") === true
     );
   }
   return hasModuleAccess(

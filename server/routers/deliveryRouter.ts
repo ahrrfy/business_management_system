@@ -1356,7 +1356,7 @@ export const deliveryRouter = router({
     }),
 
   // ينشئ طلب شطب صفر الأثر. لا يتغير رصيد/إرسالية/فاتورة قبل اعتماد مراجع مستقل مخول.
-  writeOff: deliveryManagerProcedure
+  writeOff: deliveryAdminProcedure
     .input(deliveryWriteOffInput)
     .mutation(async ({ input, ctx }) => {
       await assertPartyInScope(input.partyId, scopedBranchOf(ctx));

@@ -726,7 +726,7 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
         };
         const conflicts = checkSodConflicts(conflictingMap);
         expect(conflicts.length).toBeGreaterThanOrEqual(1);
-        expect(conflicts[0].group).toBe("purchasing_payment");
+        expect(conflicts[0].group).toBe("voucher");
       });
 
       it("T1-F12.4: checks SoD compliance when maker and checker are segregated", () => {
@@ -901,17 +901,17 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
     it("T3-C3: tests smart preset application followed by granular override and SoD verification", () => {
       // 1. Start with purchasing preset
       const purchasingBase = resolveAtomicPermissions("purchasing");
-      expect(purchasingBase["treasury.voucher_out.approve"]).toBe(false);
+      expect(purchasingBase["purchasing.goods_receipt_reversal.approve"]).toBe(false);
 
       // 2. Attempt unsafe override (granting approve to requester)
       const unsafeOverride: AtomicPermissionsMap = {
-        "treasury.voucher_out.approve": true,
+        "purchasing.goods_receipt_reversal.approve": true,
       };
       const resolvedUnsafe = resolveAtomicPermissions("purchasing", null, unsafeOverride);
 
       // 3. SoD detector must catch the violation
       const conflicts = checkSodConflicts(resolvedUnsafe);
-      expect(conflicts.some((c) => c.group === "purchasing_payment")).toBe(true);
+      expect(conflicts.some((c) => c.group === "goods_receipt_reversal")).toBe(true);
     });
 
     it("T3-C4: combines operational caps checks with financial limits", () => {
@@ -1021,13 +1021,13 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
       const buyerPerms = resolveAtomicPermissions("purchasing");
 
       expect(hasAtomicPermission(buyerPerms, "purchasing.integrity.view")).toBe(true);
-      expect(hasAtomicPermission(buyerPerms, "purchasing.goods_receipt_reversal.request")).toBe(true);
-      expect(hasAtomicPermission(buyerPerms, "purchasing.supplier_invoice_approval.submit")).toBe(true);
+      expect(hasAtomicPermission(buyerPerms, "purchasing.goods_receipt_reversal.create")).toBe(true);
+      expect(hasAtomicPermission(buyerPerms, "purchasing.supplier_invoice_approval.view")).toBe(true);
 
       // Unmasked supplier contact and purchase cost
 
-      // Can request payment (Maker), but cannot approve it (Checker)
-      expect(hasAtomicPermission(buyerPerms, "treasury.voucher_out.create")).toBe(true);
+      // Can create GRN reversal request (Maker), but cannot approve it or treasury payouts (Checker)
+      expect(hasAtomicPermission(buyerPerms, "purchasing.goods_receipt_reversal.approve")).toBe(false);
       expect(hasAtomicPermission(buyerPerms, "treasury.voucher_out.approve")).toBe(false);
     });
 

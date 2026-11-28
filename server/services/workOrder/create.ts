@@ -38,6 +38,7 @@ import {
 } from "../accounting/postingEngine";
 import { money, round2, toDbMoney } from "../money";
 import { assertPosPaymentMethodEnabled } from "../posPaymentPolicy";
+import { logAuditTx } from "../auditService";
 import { assertTelecomCollectAllowed } from "../reception/telecom";
 import { type Actor, withTx } from "../tx";
 import { nextWorkOrderNumber } from "./helpers";
@@ -949,6 +950,21 @@ export async function createWorkOrderInTx(
     reason: "إنشاء أمر الشغل",
     createdBy: actor.userId,
   });
+
+  await logAuditTx(
+    tx,
+    { user: { id: actor.userId, role: actor.role ?? "cashier", branchId: input.branchId } },
+    {
+      action: "workOrder.create",
+      entityType: "workOrder",
+      entityId: workOrderId,
+      newValue: {
+        orderNumber,
+        branchId: input.branchId,
+        status: "RECEIVED",
+      },
+    },
+  );
 
   return { workOrderId, orderNumber };
 }
