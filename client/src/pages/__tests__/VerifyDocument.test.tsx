@@ -21,8 +21,8 @@ describe("VerifyDocument — عقد الواجهة والتوجيه العام",
 
   it("يُفكّك الروابط الكاملة والرموز المشفرة تلقائياً", () => {
     expect(pageContent).toContain('docIdentifier.startsWith("http://")');
-    expect(pageContent).toContain('docIdentifier.includes("%")');
-    expect(pageContent).toContain("decodeURIComponent(docIdentifier)");
+    expect(pageContent).toContain('docIdentifier.startsWith("https://")');
+    expect(pageContent).toContain("decodeURIComponent(val)");
   });
 
   it("يوفّر نموذج إدخال يدوي للبحث عند زيارة /verify بدون معاملات", () => {

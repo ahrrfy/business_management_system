@@ -75,7 +75,7 @@ describe("عقد سقف الإنتاج وقابلية قسمة الدفعة", ()
       const idx = router.indexOf(handler + ":");
       expect(idx).toBeGreaterThan(-1);
       const body = router.slice(idx, idx + 1400);
-      expect(body).toContain('const elevated = ctx.user.role === "admin"');
+      expect(body).toContain("const elevated = canCrossBranches(ctx.user);");
       expect(body).toContain("Number(ctx.user.branchId ?? 0)");
     }
     // ولا يُمرَّر input خامّاً بعد اليوم.
@@ -93,7 +93,8 @@ describe("عقد سقف الإنتاج وقابلية قسمة الدفعة", ()
     expect(requiredBatchMultiple(["1"])).toBe(1);
     expect(requiredBatchMultiple(["0.00001", "0.99999"])).toBe(0);
     expect(capacity).toContain("const multiple = requiredBatchMultiple(coefficients)");
-    expect(capacity).toContain("coefficients = recLines.map");
+    expect(capacity).toContain("const effectiveLines = recLines.map");
+    expect(capacity).toContain("coefficients = effectiveLines.map");
   });
 
   it("P2: لا يُعلَن سقفٌ لوصفةٍ معطّلة — الترحيل يرفضها", () => {

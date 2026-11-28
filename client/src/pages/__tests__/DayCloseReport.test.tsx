@@ -189,10 +189,11 @@ describe("عقد صلاحيات وحالات تحميل المطابقة الي�
   it("يعتمد نطاق الفرع الذي فرضه الخادم للعنوان والجرد", () => {
     const source = readPage("DayCloseReport.tsx");
 
-    expect(source).toContain('const effectiveBranchId: number | "" = dc?.branchId ?? branchId');
+    expect(source).toContain("const scopedFilterBranchId = resolveScopedBranchFilter(me.data, branchId);");
+    expect(source).toContain('const effectiveBranchId: number | "" = dc?.branchId ?? scopedFilterBranchId ?? ""');
     expect(source).toContain('{ branchId: Number(effectiveBranchId || 0), businessDate: date }');
     expect(source).toContain('{ enabled: effectiveBranchId !== "" && treasuryOperationAllowed(me.data, "treasury.dailyCashReconciliation", true) }');
-    expect(source).toContain('const branchLabel = effectiveBranchId');
+    expect(source).toContain('const branchLabel = resolveScopedBranchLabel(me.data, branches.data, effectiveBranchId, "كل الفروع")');
     expect(source).toContain('const dailyPanel = effectiveBranchId === ""');
   });
 

@@ -72,12 +72,13 @@ describe("المكوّن المشترك — الحقول الثمانية الت
 
   it("المساعداتُ التي تحتاج سجلاً محفوظاً تُعرض بوجود المعرّف لا بالوضع", () => {
     expect(FIELDS).toContain("{productId != null && (");
-    expect(FIELDS).toContain("<ProductCustomizationTemplateEditor productId={productId}");
-    expect(FIELDS).toContain("<ProductRelatedProductsEditor productId={productId} />");
+    expect(FIELDS).toMatch(/<ProductCustomizationTemplateEditor\s+productId=\{productId\}/);
+    expect(FIELDS).toMatch(/<ProductRelatedProductsEditor\s+productId=\{productId\}/);
   });
 
   it("الفروقُ المشروعة بين الوضعين تمرّ بـmode لا بنسخةٍ ثانية", () => {
-    expect(VARIANT_FIELDS).toContain("stockEditable={isCreate}");
+    expect(VARIANT_FIELDS).toContain("stockEditable={false}");
+    expect(VARIANT_FIELDS).toContain("hideStock={isCreate}");
     expect(VARIANT_FIELDS).toContain("localAliases={isCreate}");
     expect(VARIANT_FIELDS).toContain("priceHistory={!isCreate}");
   });
