@@ -561,6 +561,7 @@ export default function App() {
       <Route path="/hr/leaves"><Redirect to="/hr?tab=leaves" /></Route>
       <Route path="/hr/recruitment"><Redirect to="/hr?tab=recruitment" /></Route>
       <Route path="/hr/devices"><Redirect to="/hr?tab=devices" /></Route>
+      <Route path="/hr/advances"><Redirect to="/hr?tab=advances" /></Route>
       <Route path="/hr/promotions"><Redirect to="/hr?tab=promotions" /></Route>
       {/* أُدمجت في وحدة الخزينة (TreasuryHub) — إعادة توجيه تَحفظ الروابط القديمة */}
       <Route path="/expenses"><Redirect to="/treasury?tab=expenses" /></Route>
@@ -571,7 +572,7 @@ export default function App() {
       {/* «محاسب» ينشئ السندات (المسارات أعلاه) وبوّابةُ الخادم لفئاتها تشمله (treasuryGlobalProcedure)،
           لكن حارس المسار كان يُسقطه ⇒ «لا تملك صلاحية» على الشاشة الوحيدة التي تُنشئ الفئة الإلزامية. */}
       <Route path="/voucher-categories"><Shell><RequireRole roles={["admin","manager","accountant"]} module="treasury" level="FULL"><VoucherCategories /></RequireRole></Shell></Route>
-      <Route path="/expense-categories"><Shell><RequireRole roles={["admin","manager","accountant"]} module="expenses" level="FULL"><ExpenseCategories /></RequireRole></Shell></Route>
+      <Route path="/expense-categories"><Redirect to="/treasury?tab=expense-categories" /></Route>
       <Route path="/shifts"><Redirect to="/treasury?tab=shifts" /></Route>
       <Route path="/treasury"><Shell><TreasuryHub /></Shell></Route>
       <Route path="/card-account"><Shell><RequireRole operations={["cardAccount.summary"]} roles={["admin","manager","accountant","auditor"]} module="reports"><CardAccount /></RequireRole></Shell></Route>
