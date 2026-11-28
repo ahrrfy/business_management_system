@@ -118,6 +118,13 @@ export default function SimpleProductForm({
   const [brand, setBrand] = useState("");
   const [modelName, setModelName] = useState("");
   const [description, setDescription] = useState("");
+  const [internalName, setInternalName] = useState("");
+  const [storeTitle, setStoreTitle] = useState("");
+  const [seoTitle, setSeoTitle] = useState("");
+  const [shortTitle, setShortTitle] = useState("");
+  const [posLabel, setPosLabel] = useState("");
+  const [invoiceLabel, setInvoiceLabel] = useState("");
+  const [marketingCopy, setMarketingCopy] = useState("");
   const [categoryId, setCategoryId] = useState<number | "">("");
   const [sku, setSku] = useState("");
 
@@ -145,7 +152,7 @@ export default function SimpleProductForm({
   const [consignment, setConsignment] = useState<ConsignmentValue>({ isConsignment: false, consignorId: null });
 
   // لقطةُ الاتّساخ المرجعية: الحالةُ الأوّلية، ثمّ **ما أُرسل فعلاً** بعد حفظٍ ناجح (سباق Codex #978).
-  const formSignature = JSON.stringify({ name, productType, brand, modelName, description, categoryId, sku, units, costPrice, stockByBranch, minStock, reorderPoint, isCustomizable, isActive, stockUsage, showInStore, consignment });
+  const formSignature = JSON.stringify({ name, productType, brand, modelName, description, internalName, storeTitle, seoTitle, shortTitle, posLabel, invoiceLabel, marketingCopy, categoryId, sku, units, costPrice, stockByBranch, minStock, reorderPoint, isCustomizable, isActive, stockUsage, showInStore, consignment });
   const liveSigRef = useRef(formSignature);
   liveSigRef.current = formSignature;
   const [initialSignature] = useState(formSignature);
@@ -357,6 +364,13 @@ export default function SimpleProductForm({
       brand: brand.trim() || null,
       modelName: modelName.trim() || null,
       description: description.trim() || null,
+      internalName: internalName.trim() || null,
+      storeTitle: storeTitle.trim() || null,
+      seoTitle: seoTitle.trim() || null,
+      shortTitle: shortTitle.trim() || null,
+      posLabel: posLabel.trim() || null,
+      invoiceLabel: invoiceLabel.trim() || null,
+      marketingCopy: marketingCopy.trim() || null,
       categoryId: categoryId === "" ? undefined : Number(categoryId),
       isCustomizable,
       isService: false,
@@ -423,6 +437,13 @@ export default function SimpleProductForm({
       setBrand("");
       setModelName("");
       setDescription("");
+      setInternalName("");
+      setStoreTitle("");
+      setSeoTitle("");
+      setShortTitle("");
+      setPosLabel("");
+      setInvoiceLabel("");
+      setMarketingCopy("");
       setCategoryId("");
       setSku("");
       setUnits(resetUnits);
@@ -442,6 +463,13 @@ export default function SimpleProductForm({
           brand: "",
           modelName: "",
           description: "",
+          internalName: "",
+          storeTitle: "",
+          seoTitle: "",
+          shortTitle: "",
+          posLabel: "",
+          invoiceLabel: "",
+          marketingCopy: "",
           categoryId: "",
           sku: "",
           units: resetUnits,
@@ -535,8 +563,14 @@ export default function SimpleProductForm({
             <AiProductContentAssistant
               facts={aiProductFacts}
               onApply={(draft) => {
-                setName(draft.seoTitle);
+                if (!name.trim()) setName(draft.seoTitle || draft.shortTitle);
                 setDescription(draft.description);
+                setSeoTitle(draft.seoTitle);
+                setStoreTitle(draft.seoTitle);
+                setShortTitle(draft.shortTitle);
+                setPosLabel(draft.posLabel);
+                setInvoiceLabel(draft.invoiceLabel);
+                setMarketingCopy(draft.marketingCopy);
               }}
             />
           </Field>

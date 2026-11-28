@@ -26,7 +26,7 @@ import {
 import { money, toDateStr, toDbMoney } from "../money";
 import { requireDb } from "../tx";
 import { escLike } from "../../lib/sqlLike";
-import { utcDayStart, utcNextDayStart } from "../businessDay";
+import { baghdadDayRangeUtc } from "../businessDay";
 import {
   assertPlanBranch,
   type BranchRestriction,
@@ -46,10 +46,17 @@ export async function listPlans(filter: ListPlansFilter) {
     if (filter.customerId != null)
       wheres.push(eq(installmentPlans.customerId, filter.customerId));
     if (filter.status) wheres.push(eq(installmentPlans.status, filter.status));
-    if (filter.from)
-      wheres.push(gte(installmentPlans.createdAt, utcDayStart(filter.from)));
-    if (filter.to)
-      wheres.push(lt(installmentPlans.createdAt, utcNextDayStart(filter.to)));
+    if (filter.from && filter.to) {
+      const range = baghdadDayRangeUtc(filter.from, filter.to);
+      wheres.push(
+        gte(installmentPlans.createdAt, range.start),
+        lt(installmentPlans.createdAt, range.endExclusive),
+      );
+    } else if (filter.from) {
+      wheres.push(gte(installmentPlans.createdAt, baghdadDayRangeUtc(filter.from, filter.from).start));
+    } else if (filter.to) {
+      wheres.push(lt(installmentPlans.createdAt, baghdadDayRangeUtc(filter.to, filter.to).endExclusive));
+    }
     const q = filter.q?.trim();
     if (q) {
       const pattern = `%${escLike(q)}%`;

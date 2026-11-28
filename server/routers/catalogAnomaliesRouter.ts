@@ -16,6 +16,7 @@ import { z } from "zod";
 import { sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import { getDb } from "../db";
+import { canCrossBranches } from "../lib/branchAuthority";
 import { canSeeCostForUser, catalogAnomaliesReadProcedure, catalogAnomaliesManagerProcedure, router } from "../trpc";
 import {
   countActiveAnomalyOverrides,
@@ -248,6 +249,11 @@ export const catalogAnomaliesRouter = router({
       const d = getDb();
       if (!d) return [];
       const canViewCost = canSeeCostForUser(ctx.user);
+      const crossBranches = canCrossBranches(ctx.user);
+      const actorBranchId = Number(ctx.user.branchId ?? 0);
+      const foreignStockExpr = crossBranches
+        ? sql`0`
+        : sql`(COALESCE(p.isConsignment, 0) = 0 AND EXISTS (SELECT 1 FROM branchStock bs WHERE bs.variantId = pal.variantId AND bs.quantity <> 0 AND bs.branchId <> ${actorBranchId}))`;
       // ترتيب الحدّة: catastrophic > blocker > warning > info
       const sevRank: Record<string, number> = { info: 0, warning: 1, blocker: 2, catastrophic: 3 };
       const minRank = sevRank[input.minSeverity];
@@ -257,13 +263,19 @@ export const catalogAnomaliesRouter = router({
                pal.reason, pal.actorUserId, u.name AS actorName, pal.reverted, pal.revertedAt, pal.createdAt,
                v.sku, p.name AS productName,
                CASE
+                 WHEN pal.reverted = 1 THEN 0
                  WHEN pal.changeKind <> 'cost' THEN 0
                  WHEN pal.createdAt < DATE_SUB(NOW(), INTERVAL ${COST_CHANGE_REVERT_WINDOW_DAYS} DAY) THEN 0
+                 WHEN v.costPrice IS NOT NULL AND v.costPrice <> pal.newValue THEN 0
+                 WHEN ${foreignStockExpr} THEN 0
                  ELSE 1
                END AS directRevertAllowed,
                CASE
+                 WHEN pal.reverted = 1 THEN NULL
                  WHEN pal.changeKind <> 'cost' THEN 'NON_COST'
                  WHEN pal.createdAt < DATE_SUB(NOW(), INTERVAL ${COST_CHANGE_REVERT_WINDOW_DAYS} DAY) THEN 'EXPIRED'
+                 WHEN v.costPrice IS NOT NULL AND v.costPrice <> pal.newValue THEN 'ALREADY_CHANGED'
+                 WHEN ${foreignStockExpr} THEN 'STOCK_ON_HAND'
                  ELSE NULL
                END AS revertBlockReason
         FROM priceAnomalyLog pal
@@ -293,7 +305,7 @@ export const catalogAnomaliesRouter = router({
         sku: string | null;
         productName: string | null;
         directRevertAllowed: number;
-        revertBlockReason: "NON_COST" | "EXPIRED" | "STOCK_ON_HAND" | null;
+        revertBlockReason: "NON_COST" | "EXPIRED" | "ALREADY_CHANGED" | "STOCK_ON_HAND" | null;
       }>, unknown])[0];
     }),
 

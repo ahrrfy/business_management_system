@@ -23,6 +23,8 @@ import BundleForm from "@/components/product/BundleForm";
 import ServiceForm from "@/components/product/ServiceForm";
 import SimpleProductForm from "@/components/product/SimpleProductForm";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { hasUnsavedChanges } from "@/hooks/useUnsavedGuard";
+import { confirm } from "@/lib/confirm";
 import { trpc } from "@/lib/trpc";
 
 /**
@@ -170,7 +172,24 @@ export default function ProductNew() {
           <button
             key={t.v}
             type="button"
-            onClick={() => setMode(t.v)}
+            onClick={async () => {
+              if (t.v === mode) return;
+              if (isDirty || hasUnsavedChanges()) {
+                const ok = await confirm({
+                  variant: "warning",
+                  title: "تغيير نوع البند؟",
+                  description: "لديك مدخلات غير محفوظة في النموذج الحالي ستفقد عند تبديل التبويب. هل تريد المتابعة؟",
+                  confirmText: "متابعة بلا حفظ",
+                });
+                if (!ok) return;
+                if (mode === "variants") {
+                  const fresh = emptyProductFormModel();
+                  setModel(fresh);
+                  setSavedSignature(productFormSignature(fresh));
+                }
+              }
+              setMode(t.v);
+            }}
             className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition-colors ${
               mode === t.v ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
             }`}

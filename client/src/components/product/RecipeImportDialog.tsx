@@ -31,6 +31,7 @@ export interface ImportedRecipeLine {
   qtyPerOutputBase: string;
   unitName?: string;
   notes?: string | null;
+  allowVariantChoice?: boolean;
 }
 
 export interface ImportedRecipeData {
@@ -95,6 +96,7 @@ export function RecipeImportDialog({
           qtyPerOutputBase: l.qtyPerOutputBase,
           unitName: l.unitName,
           notes: l.notes,
+          allowVariantChoice: Boolean((l as { allowVariantChoice?: boolean }).allowVariantChoice),
         })),
       });
       if (res !== false) {

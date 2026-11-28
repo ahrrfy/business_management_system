@@ -175,7 +175,7 @@ export default function ExpenseNew() {
     "OWN_DRAWER",
   );
   const [expenseDate, setExpenseDate] = useState(
-    new Date().toISOString().slice(0, 10),
+    new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10),
   );
   const [description, setDescription] = useState("");
   const [referenceNumber, setReferenceNumber] = useState("");

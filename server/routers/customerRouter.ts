@@ -131,34 +131,13 @@ export const customerRouter = router({
         .optional(),
     )
     .query(async ({ input, ctx }) => {
-      const city = input?.city?.trim();
-      if (!city) {
-        const res = await listCustomers(input ?? {});
-        return {
-          ...res,
-          rows: res.rows.map((r) => maskCustomerSensitive(r, ctx.user.role)),
-        };
-      }
-      // فلترة المدينة غير مدعومة في listCustomers (خدمة عملاء لا تخصّ هذه الشريحة) — نجلب حتى سقف
-      // الخدمة الأقصى (٢٠٠٠، محدود أصلاً) ونُصفّي/نُرقّم يدوياً هنا كي لا نمسّ customerService.ts.
-      // city مستبعَدة صراحةً (destructure) لا `city: undefined` — الأخيرة إبقاءٌ للمفتاح يفشل فحص
-      // TypeScript الزائد (listCustomers لا تعرف city) رغم أن القيمة undefined غير مؤذية وقت التشغيل.
-      const cityNeedle = city.toLowerCase();
-      const { city: _cityIgnored, ...listInput } = input ?? {};
-      const superset = await listCustomers({
-        ...listInput,
-        limit: 2000,
-        offset: 0,
+      const res = await listCustomers({
+        ...input,
+        city: input?.city?.trim() || undefined,
       });
-      const filtered = superset.rows.filter((r) =>
-        (r.city ?? "").toLowerCase().includes(cityNeedle),
-      );
-      const limit = input?.limit ?? 100;
-      const offset = input?.offset ?? 0;
-      const page = filtered.slice(offset, offset + limit);
       return {
-        rows: page.map((r) => maskCustomerSensitive(r, ctx.user.role)),
-        total: filtered.length,
+        ...res,
+        rows: res.rows.map((r) => maskCustomerSensitive(r, ctx.user.role)),
       };
     }),
 

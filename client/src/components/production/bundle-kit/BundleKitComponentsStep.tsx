@@ -325,8 +325,21 @@ export function BundleKitComponentsStep({
                         value={batch?.scrapQty ?? 0}
                         onChange={(e) => {
                           const val = parseInt(digitsArabicToLatin(e.target.value), 10);
+                          const nextScrap = Number.isFinite(val) && val >= 0 ? val : 0;
+                          const prevScrap = batch?.scrapQty ?? 0;
+                          const prevBatchQty = batch?.batchQty ?? c.suggestedBatchQty;
+                          const prevGoodQty = Math.max(0, prevBatchQty - prevScrap);
+                          const mult = Math.max(1, c.requiredBatchMultiple || 1);
+                          const baseGood = prevGoodQty > 0 ? prevGoodQty : Math.max(1, Math.ceil(c.shortageQty));
+                          const adjustedBatchQty =
+                            prevBatchQty > 0 && prevGoodQty <= Math.max(1, Math.ceil(c.shortageQty))
+                              ? Math.ceil((baseGood + nextScrap) / mult) * mult
+                              : prevBatchQty <= nextScrap && prevBatchQty > 0
+                                ? Math.ceil((nextScrap + 1) / mult) * mult
+                                : prevBatchQty;
                           onBatchChange(c.variantId, {
-                            scrapQty: Number.isFinite(val) && val >= 0 ? val : 0,
+                            scrapQty: nextScrap,
+                            ...(adjustedBatchQty !== prevBatchQty ? { batchQty: adjustedBatchQty } : {}),
                           });
                         }}
                       />

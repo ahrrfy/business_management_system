@@ -988,7 +988,7 @@ export async function createRecipeInTx(
       laborPerOutputBase: round2(
         money(input.laborPerOutputBase ?? "0"),
       ).toFixed(2),
-      wasteStdPct: money(input.wasteStdPct ?? "0").toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+      wasteStdPct: money(input.wasteStdPct ?? "0").toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toFixed(6),
       notes: input.notes?.trim() || null,
       isActive: active,
       createdBy: actor.userId,
@@ -1091,7 +1091,7 @@ export async function updateRecipeInTx(tx: Tx, id: number, input: CreateRecipeIn
           laborPerOutputBase: round2(
             money(input.laborPerOutputBase ?? "0"),
           ).toFixed(2),
-          wasteStdPct: money(input.wasteStdPct ?? "0").toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+          wasteStdPct: money(input.wasteStdPct ?? "0").toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toFixed(6),
           notes: nextHeadNotes,
         })
         .where(eq(productionRecipes.id, id));

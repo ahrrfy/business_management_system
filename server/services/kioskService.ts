@@ -7,7 +7,7 @@
  * شرط التوفّر (المخزون > 0) يُطبَّق خادمياً للبنر دون كشف الكمية نفسها.
  */
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import { branchStock, categories, productImages, productPrices, productUnits, productVariants, products, storeBanners } from "../../drizzle/schema";
+import { branches, branchStock, categories, productImages, productPrices, productUnits, productVariants, products, storeBanners } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { decodeDataUrl, kioskProductImageUrl } from "../imageRoute";
 import { shortHash } from "../lib/imageStore";
@@ -28,9 +28,13 @@ export interface KioskPromo {
 
 /** خيار وحدة بديلة (عبوة/درزن/كرتون) للسلعة المعروضة. */
 export interface KioskUnitOption {
+  productUnitId?: number;
   unitName: string;
   conversionFactor: number;
   price: string | null;
+  originalPrice?: string | null;
+  discountPercent?: string | null;
+  promotionName?: string | null;
   barcode: string | null;
 }
 
@@ -40,6 +44,7 @@ export interface KioskProduct {
   productName: string;
   brand: string | null;
   category: string | null;
+  branchName?: string | null;
   variantName: string | null;
   unitName: string;
   /** سعر هذه الوحدة بفئة المفرد (RETAIL)؛ null = لا سعر مفرد مُعرَّف. */
@@ -253,46 +258,86 @@ export async function kioskLookup(barcode: string, branchId: number): Promise<Ki
   );
   const prod = toKioskProduct(rows[0], imgRow);
 
-  // ١. فحص العروض والخصومات النشطة لفئة المفرد (نقطة العرض = نقطة الفرض)
-  if (prod.price) {
+  // ١. جلب اسم الفرع الفعلي وفحص العروض والخصومات النشطة لفئة المفرد
+  try {
+    const [bRow] = await db
+      .select({ name: branches.name })
+      .from(branches)
+      .where(eq(branches.id, branchId))
+      .limit(1);
+    prod.branchName = bRow?.name ?? null;
+  } catch {
+    prod.branchName = null;
+  }
+
+  const todayYmd = todayYmdBaghdad();
+  const resolveUnitPromo = async (
+    unitId: number,
+    isBaseUnit: boolean,
+    rawPrice: string | null,
+  ): Promise<{
+    price: string | null;
+    originalPrice?: string | null;
+    discountPercent?: string | null;
+    promotionName?: string | null;
+  }> => {
+    if (!rawPrice) return { price: null };
     try {
-      const todayYmd = todayYmdBaghdad();
       const promo = await resolvePromotionForLine(db as any, {
         branchId,
         customerTier: RETAIL,
         todayYmd,
         productId: owner.productId,
         variantId: owner.variantId,
-        productUnitId: Number(rows[0].productUnitId),
-        isBaseUnit: Boolean(rows[0].isBaseUnit),
+        productUnitId: unitId,
+        isBaseUnit,
         isBundle: Boolean(rows[0].isBundle),
         categoryId: rows[0].categoryId != null ? Number(rows[0].categoryId) : null,
-        unitPrice: prod.price,
-        lineAmount: prod.price,
+        unitPrice: rawPrice,
+        lineAmount: rawPrice,
         quantity: 1,
         hasContractPrice: false,
       });
       if (promo) {
-        const original = money(prod.price);
+        const original = money(rawPrice);
         const discount = money(promo.discountForUnit);
         if (discount.gt(0)) {
-          prod.originalPrice = prod.price;
           const effective = original.minus(discount);
-          prod.price = toDbMoney(effective.isNegative() ? new Decimal(0) : effective);
           const pct = discount.div(original).mul(100).round();
-          prod.discountPercent = String(pct.toNumber());
-          prod.promotionName = promo.promotionName;
+          return {
+            price: toDbMoney(effective.isNegative() ? new Decimal(0) : effective),
+            originalPrice: rawPrice,
+            discountPercent: String(pct.toNumber()),
+            promotionName: promo.promotionName,
+          };
         }
       }
     } catch {
-      // إخفاق صامت لحساب الخصم لضمان عرض السعر الأساسي دائماً
+      // اخفاق صامت لحساب الخصم لضمان عرض السعر الاساسي دائما
+    }
+    return { price: rawPrice };
+  };
+
+  if (prod.price) {
+    const mainPricing = await resolveUnitPromo(
+      Number(rows[0].productUnitId),
+      Boolean(rows[0].isBaseUnit),
+      prod.price,
+    );
+    prod.price = mainPricing.price;
+    if (mainPricing.originalPrice) {
+      prod.originalPrice = mainPricing.originalPrice;
+      prod.discountPercent = mainPricing.discountPercent;
+      prod.promotionName = mainPricing.promotionName;
     }
   }
 
-  // ٢. جلب خيارات العبوات والوحدات المتعددة لنفس المتغير (قطعة/درزن/كرتون)
+  // ٢. جلب خيارات العبوات والوحدات المتعددة لنفس المتغير مع حساب العرض لكل وحدة
   try {
     const sisterUnits = await db
       .select({
+        id: productUnits.id,
+        isBaseUnit: productUnits.isBaseUnit,
         unitName: productUnits.unitName,
         conversionFactor: productUnits.conversionFactor,
         price: productPrices.price,
@@ -307,15 +352,32 @@ export async function kioskLookup(barcode: string, branchId: number): Promise<Ki
       .orderBy(asc(productUnits.conversionFactor));
 
     if (sisterUnits.length > 1) {
-      prod.availableUnits = sisterUnits.map((u) => ({
-        unitName: u.unitName,
-        conversionFactor: Number(u.conversionFactor ?? 1),
-        price: u.price ?? null,
-        barcode: u.barcode ?? null,
-      }));
+      prod.availableUnits = await Promise.all(
+        sisterUnits.map(async (u) => {
+          const uPricing = await resolveUnitPromo(
+            Number(u.id),
+            Boolean(u.isBaseUnit),
+            u.price ?? null,
+          );
+          return {
+            productUnitId: Number(u.id),
+            unitName: u.unitName,
+            conversionFactor: Number(u.conversionFactor ?? 1),
+            price: uPricing.price,
+            ...(uPricing.originalPrice
+              ? {
+                  originalPrice: uPricing.originalPrice,
+                  discountPercent: uPricing.discountPercent,
+                  promotionName: uPricing.promotionName,
+                }
+              : {}),
+            barcode: u.barcode ?? null,
+          };
+        }),
+      );
     }
   } catch {
-    // إخفاق صامت للوحدات البديلة
+    // اخفاق صامت للوحدات البديلة
   }
 
   return prod;

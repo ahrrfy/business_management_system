@@ -12,7 +12,7 @@ import { bundleComponents, invoiceItems, productRelatedProducts, products, produ
 import { logAudit } from "../services/auditService";
 import { resolveBarcodeOwner } from "../services/catalog/barcodeAliases";
 import { barcodeString } from "../lib/schemas";
-import { getBundleDefinitions, replaceBundleComponents } from "../services/bundleService";
+import { getBundleDefinitions, previewBundleImpact, replaceBundleComponents, searchBundleComponents } from "../services/bundleService";
 import { getDb } from "../db";
 import { withTx } from "../services/tx";
 import { canSeeCostForUser, productsManagerProcedure, productsReadProcedure, router } from "../trpc";
@@ -93,47 +93,7 @@ export const bundlesRouter = router({
         limit: z.number().int().positive().max(50).default(20),
       }),
     )
-    .query(async ({ input }) => {
-      const db = getDb();
-      if (!db) return { items: [] };
-      const q = (input.q ?? "").trim();
-      const hasQ = q.length >= 1;
-      const hasCat = input.categoryId != null;
-      if (!hasQ && !hasCat) return { items: [] };
-      const term = `%${q}%`;
-      const conds = [
-        eq(products.isBundle, false),
-        eq(products.isService, false),
-        eq(products.isConsignment, false),
-        eq(products.isActive, true),
-        eq(productVariants.isActive, true),
-        sql`(${products.productType} IS NULL OR ${products.productType} <> 'DIGITAL_CARD')`,
-        sql`(${products.stockUsage} IS NULL OR ${products.stockUsage} IN ('SALE_ONLY', 'SALE_AND_MATERIAL'))`,
-      ];
-      if (hasCat) conds.push(eq(products.categoryId, Number(input.categoryId)));
-      if (hasQ) conds.push(sql`(${products.name} LIKE ${term} OR ${productVariants.sku} LIKE ${term})`);
-      const rows = await db
-        .select({
-          variantId: productVariants.id,
-          productId: productVariants.productId,
-          productName: products.name,
-          sku: productVariants.sku,
-          costPrice: productVariants.costPrice,
-        })
-        .from(productVariants)
-        .innerJoin(products, eq(productVariants.productId, products.id))
-        .where(and(...conds))
-        .limit(input.limit);
-      return {
-        items: rows.map((r) => ({
-          variantId: Number(r.variantId),
-          productId: Number(r.productId),
-          productName: r.productName,
-          sku: r.sku,
-          costPrice: String(r.costPrice ?? "0"),
-        })),
-      };
-    }),
+    .query(({ input }) => searchBundleComponents(input)),
 
   /** بحث بمكوّنٍ عبر الباركود (لقارئ الباركود اليدوي). يمرّ على الأساسيّ والبديل معاً عبر
    *  `resolveBarcodeOwner`. يعيد المتغيّر إن كان مؤهّلاً (لا بكج/خدمة، نشط). */
@@ -277,19 +237,5 @@ export const bundlesRouter = router({
    *  ليقرّر بوعي أن تعديل الوصفة قد يؤثّر على مرتجعات لاحقة لتلك الفواتير. لا يكتب شيئاً. */
   previewImpact: productsReadProcedure
     .input(z.object({ bundleVariantId: z.number().int().positive() }))
-    .query(async ({ input }) => {
-      const db = getDb();
-      if (!db) return { affectedInvoiceLineCount: 0, totalInvoiceLineCount: 0 };
-      const [agg] = await db
-        .select({
-          totalCount: sql<number>`COUNT(*)`,
-          affectedCount: sql<number>`COALESCE(SUM(CASE WHEN COALESCE(${invoiceItems.returnedBaseQuantity}, 0) < ${invoiceItems.baseQuantity} THEN 1 ELSE 0 END), 0)`,
-        })
-        .from(invoiceItems)
-        .where(eq(invoiceItems.variantId, input.bundleVariantId));
-      return {
-        affectedInvoiceLineCount: Number(agg?.affectedCount ?? 0),
-        totalInvoiceLineCount: Number(agg?.totalCount ?? 0),
-      };
-    }),
+    .query(({ input }) => previewBundleImpact(input.bundleVariantId)),
 });

@@ -106,28 +106,28 @@ export function resolveChannelLabelsOnUpdate(
   const posLabel =
     input.posLabel !== undefined
       ? input.posLabel?.trim() || null
-      : isNameUpdated
+      : isNameUpdated && !existing.posLabel?.trim()
         ? newName.slice(0, 120)
         : undefined;
 
   const invoiceLabel =
     input.invoiceLabel !== undefined
       ? input.invoiceLabel?.trim() || null
-      : isNameUpdated
+      : isNameUpdated && !existing.invoiceLabel?.trim()
         ? newName.slice(0, 255)
         : undefined;
 
   const storeTitle =
     input.storeTitle !== undefined
       ? input.storeTitle?.trim() || null
-      : isNameUpdated
+      : isNameUpdated && !existing.storeTitle?.trim()
         ? newName.slice(0, 255)
         : undefined;
 
   const shortTitle =
     input.shortTitle !== undefined
       ? input.shortTitle?.trim() || null
-      : isNameUpdated
+      : isNameUpdated && !existing.shortTitle?.trim()
         ? newName.slice(0, 160)
         : undefined;
 

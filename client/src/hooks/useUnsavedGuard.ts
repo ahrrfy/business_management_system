@@ -83,6 +83,10 @@ function currentPath(): string {
   );
 }
 
+export function hasUnsavedChanges(): boolean {
+  return dirty.size > 0;
+}
+
 function anyDirty(): boolean {
   return dirty.size > 0;
 }

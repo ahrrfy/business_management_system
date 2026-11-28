@@ -98,7 +98,7 @@ export async function createProductionInTx(
       goodQty: spoilage ? spoilage.good : null,
       scrapQty: spoilage ? spoilage.scrap : 0,
       abnormalLoss: "0",
-      wasteStdPct: spoilage ? round2(spoilage.wasteStdPct).toFixed(2) : "0",
+      wasteStdPct: spoilage ? spoilage.wasteStdPct.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toFixed(6) : "0",
       notes: finalNotes,
       linkedWorkOrderId: input.linkedWorkOrderId ?? null,
       linkedRecipeId,

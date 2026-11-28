@@ -369,7 +369,11 @@ export async function analyzeBundleRequirements(
       allVariantIdsToProbe
     );
 
-    // ⑤ بناء مصفوفة المكونات واحتساب العجز وجبر المضاعف
+    // ⑤ بناء مصفوفة المكونات واحتساب العجز وجبر المضاعف (مع مراعاة التالف المتوقع scrapQty)
+    const userBatchMap = input.batches
+      ? new Map(input.batches.map((b) => [Number(b.variantId), b]))
+      : null;
+
     const components: ComponentRequirementDto[] = [];
     for (const c of compRows) {
       const variantId = c.componentVariantId;
@@ -389,16 +393,18 @@ export async function analyzeBundleRequirements(
       const recLines = recipe ? (linesByRecipeId.get(recipe.id) ?? []) : [];
       const coefficients = recLines.map((l) => String(l.qtyPerOutputBase));
       const requiredMultiple = isManufactured ? requiredBatchMultiple(coefficients) : 1;
+      const expectedScrapQty = Math.max(0, Number(userBatchMap?.get(variantId)?.scrapQty ?? 0));
 
       let suggestedBatchQty = 0;
       let surplusBufferQty = 0;
 
       if (isManufactured && shortageQty > 0) {
+        const neededBatchBeforeMultiple = shortageQty + expectedScrapQty;
         suggestedBatchQty =
           requiredMultiple > 1
-            ? Math.ceil(shortageQty / requiredMultiple) * requiredMultiple
-            : Math.ceil(shortageQty);
-        surplusBufferQty = Math.max(0, subtractQuantities(suggestedBatchQty, shortageQty));
+            ? Math.ceil(neededBatchBeforeMultiple / requiredMultiple) * requiredMultiple
+            : Math.ceil(neededBatchBeforeMultiple);
+        surplusBufferQty = Math.max(0, subtractQuantities(suggestedBatchQty - expectedScrapQty, shortageQty));
       }
 
       const laborPerUnit = recipe ? String(recipe.laborPerOutputBase ?? "0.00") : "0.00";
@@ -444,10 +450,6 @@ export async function analyzeBundleRequirements(
       originalMaterialName?: string | null;
       originalSku?: string | null;
     }
-
-    const userBatchMap = input.batches
-      ? new Map(input.batches.map((b) => [Number(b.variantId), b]))
-      : null;
 
     const getEffectiveBatchQty = (comp: (typeof components)[number]): number => {
       if (!userBatchMap) return comp.suggestedBatchQty;
@@ -556,7 +558,7 @@ export async function analyzeBundleRequirements(
       number,
       {
         name: string;
-        consumers: Array<{ compQty: number; onHand: number; qtyPerOutput: Decimal }>;
+        consumers: Array<{ compQty: number; onHand: number; scrapQty: number; qtyPerOutput: Decimal }>;
       }
     >();
     for (const comp of components) {
@@ -576,14 +578,15 @@ export async function analyzeBundleRequirements(
       }
       const compQty = Math.max(1, comp.componentBaseQuantity);
       const onHand = input.mode === "FULL_QUANTITY" ? 0 : Math.max(0, comp.onHandStock);
+      const scrapQty = Math.max(0, Number(userBatchMap?.get(comp.variantId)?.scrapQty ?? 0));
       for (const [matId, matEntry] of Array.from(qtyByMat.entries())) {
         const cur = rawMaterialConsumers.get(matId);
         if (cur) {
-          cur.consumers.push({ compQty, onHand, qtyPerOutput: matEntry.qtyPerOutput });
+          cur.consumers.push({ compQty, onHand, scrapQty, qtyPerOutput: matEntry.qtyPerOutput });
         } else {
           rawMaterialConsumers.set(matId, {
             name: matEntry.name,
-            consumers: [{ compQty, onHand, qtyPerOutput: matEntry.qtyPerOutput }],
+            consumers: [{ compQty, onHand, scrapQty, qtyPerOutput: matEntry.qtyPerOutput }],
           });
         }
       }
@@ -611,7 +614,7 @@ export async function analyzeBundleRequirements(
           for (const c of entry.consumers) {
             const mfgNeeded = Math.max(0, mid * c.compQty - c.onHand);
             if (mfgNeeded > 0) {
-              needed = needed.plus(c.qtyPerOutput.times(mfgNeeded));
+              needed = needed.plus(c.qtyPerOutput.times(mfgNeeded + c.scrapQty));
             }
           }
           if (needed.lte(availDec)) {

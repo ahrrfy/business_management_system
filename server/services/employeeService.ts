@@ -14,7 +14,8 @@ import type { Tx } from "../db";
 import { requireDb, withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { toDbMoney } from "./money";
 import { extractInsertId } from "../lib/insertId";
-import { escapeLike } from "../lib/sqlLike";
+import { escLike, escapeLike } from "../lib/sqlLike";
+import { phoneSuffix10 } from "../lib/phone";
 import { assertNotLastActiveAdmin, createUserTx, type CreateUserInput } from "./userService";
 import { assertCanDisablePrivilegedUser } from "./userAdminPolicy";
 import { getEmployeeUsage, isFkBlocked, usageBlockMessage } from "./entityUsage";
@@ -61,17 +62,32 @@ export async function listEmployees(filters?: EmployeeFilters, scope: CompanyBra
   if (filters?.status) conds.push(eq(employees.employmentStatus, filters.status as never));
   if (filters?.payType) conds.push(eq(employees.payType, filters.payType as never));
   if (filters?.q) {
-    const t = `%${escapeLike(filters.q.trim())}%`;
-    conds.push(
-      or(
-        like(employees.firstName, t),
-        like(employees.fatherName, t),
-        like(employees.lastName, t),
-        like(employees.phone, t),
-        like(employees.nationalId, t),
-        like(employees.position, t),
-      ),
-    );
+    const qNorm = filters.q
+      .trim()
+      .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+      .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
+      .replace(/\s+/g, " ");
+    const t = `%${escapeLike(qNorm)}%`;
+    const tEsc = `%${escLike(qNorm)}%`;
+    const orConds = [
+      like(employees.firstName, t),
+      like(employees.fatherName, t),
+      like(employees.grandfatherName, t),
+      like(employees.lastName, t),
+      sql`CONCAT_WS(' ', NULLIF(${employees.firstName}, ''), NULLIF(${employees.fatherName}, ''), NULLIF(${employees.grandfatherName}, ''), NULLIF(${employees.lastName}, '')) LIKE ${tEsc} ESCAPE '!'`,
+      sql`CONCAT_WS(' ', NULLIF(${employees.firstName}, ''), NULLIF(${employees.fatherName}, ''), NULLIF(${employees.lastName}, '')) LIKE ${tEsc} ESCAPE '!'`,
+      sql`CONCAT_WS(' ', NULLIF(${employees.firstName}, ''), NULLIF(${employees.lastName}, '')) LIKE ${tEsc} ESCAPE '!'`,
+      like(employees.department, t),
+      like(employees.email, t),
+      like(employees.phone, t),
+      like(employees.nationalId, t),
+      like(employees.position, t),
+    ];
+    const suf = phoneSuffix10(qNorm);
+    if (suf) {
+      orConds.push(sql`${employees.phone} LIKE ${`%${escLike(suf)}`} ESCAPE '!'`);
+    }
+    conds.push(or(...orConds));
   }
   const where = conds.length ? and(...conds) : undefined;
   const limit = Math.min(filters?.limit ?? 50, 200);

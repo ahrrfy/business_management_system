@@ -95,7 +95,7 @@ export function MarginBadge({ cost, sell, className }: { cost: number | string; 
       dir="rtl"
       className={cn(
         "inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums",
-        m.loss ? "bg-destructive/10 text-destructive" : "bg-[var(--sem-pos-bg)]0/15 text-[var(--sem-pos)]",
+        m.loss ? "bg-destructive/10 text-destructive" : "bg-[var(--sem-pos-bg)] text-[var(--sem-pos)]",
         className
       )}
     >

@@ -439,11 +439,50 @@ async function resolveBannerSourceFacts(input: GenerateBannerCopyInput): Promise
       }
 
       const tgts = await db
-        .select({ productId: promotionTargets.productId, categoryId: promotionTargets.categoryId })
+        .select({
+          productId: promotionTargets.productId,
+          categoryId: promotionTargets.categoryId,
+          variantId: promotionTargets.variantId,
+          productUnitId: promotionTargets.productUnitId,
+        })
         .from(promotionTargets)
         .where(eq(promotionTargets.promotionId, promo.id))
         .limit(60);
-      const tgtProductIds = tgts.map((t) => Number(t.productId ?? 0)).filter((n) => n > 0);
+      const directProductIds = tgts.map((t) => Number(t.productId ?? 0)).filter((n) => n > 0);
+      const tgtVariantIds = tgts.map((t) => Number(t.variantId ?? 0)).filter((n) => n > 0);
+      const tgtUnitIds = tgts.map((t) => Number(t.productUnitId ?? 0)).filter((n) => n > 0);
+      const resolvedParentProductIds: number[] = [...directProductIds];
+      if (tgtVariantIds.length > 0) {
+        const vRows = await db
+          .select({ productId: productVariants.productId })
+          .from(productVariants)
+          .innerJoin(products, eq(products.id, productVariants.productId))
+          .where(
+            and(
+              inArray(productVariants.id, tgtVariantIds),
+              eq(productVariants.isActive, true),
+              eq(products.isActive, true),
+            ),
+          );
+        for (const v of vRows) resolvedParentProductIds.push(Number(v.productId));
+      }
+      if (tgtUnitIds.length > 0) {
+        const uRows = await db
+          .select({ productId: productVariants.productId })
+          .from(productUnits)
+          .innerJoin(productVariants, eq(productVariants.id, productUnits.variantId))
+          .innerJoin(products, eq(products.id, productVariants.productId))
+          .where(
+            and(
+              inArray(productUnits.id, tgtUnitIds),
+              eq(productUnits.isActive, true),
+              eq(productVariants.isActive, true),
+              eq(products.isActive, true),
+            ),
+          );
+        for (const u of uRows) resolvedParentProductIds.push(Number(u.productId));
+      }
+      const tgtProductIds = Array.from(new Set(resolvedParentProductIds.filter((n) => n > 0)));
       const tgtCategoryIds = tgts.map((t) => Number(t.categoryId ?? 0)).filter((n) => n > 0);
       if (tgtProductIds.length > 0) {
         itemCount = tgtProductIds.length;

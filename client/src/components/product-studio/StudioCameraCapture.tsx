@@ -47,7 +47,7 @@ export async function processCameraCaptureFile(
   file: File,
   onStepChange?: (step: CaptureProcessingStep, message: string) => void,
 ): Promise<CapturedImageData> {
-  onStepChange?.("reading", "جارٍ قراءة ملف الصورة...");
+  onStepChange?.("reading", "قراءة ملف الصورة...");
 
   const isHeic =
     file.type.includes("heic") ||
@@ -65,8 +65,8 @@ export async function processCameraCaptureFile(
   onStepChange?.(
     "orienting",
     isHeic
-      ? "جارٍ استيراد وتصحيح اتجاه صورة HEIC..."
-      : "جارٍ فحص وتصحيح اتجاه الصورة (EXIF)...",
+      ? "استيراد وتصحيح اتجاه صورة HEIC..."
+      : "فحص وتصحيح اتجاه الصورة (EXIF)...",
   );
 
   // 2. استخدام createImageBitmap مع { imageOrientation: "from-image" } إن أتيح لتصحيح زوايا كاميرا الهاتف تلقائياً
@@ -91,32 +91,41 @@ export async function processCameraCaptureFile(
     }
   }
 
-  onStepChange?.("compressing", "جارٍ ضغط وتجهيز الصورة محلياً (≤ 700KB)...");
+  onStepChange?.("compressing", "ضغط وتجهيز الصورة محليا (<= 700KB)...");
 
   // 3. تطبيق سلّم الضغط المحلي لضمان عدم تجاوز سقف 700KB بصيغة WebP أو JPEG
   let processedDataUrl: string;
   let finalSizeKB: number;
+  const MAX_RAW_FALLBACK_KB = 950;
+  const isJsdom = typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent || "");
 
   if (canvas) {
     const compressed = await compressCanvas(canvas);
     processedDataUrl = compressed.dataUrl;
     finalSizeKB = compressed.sizeKB;
   } else {
-    // بديل آمن وسريع في بيئات jsdom أو عند تعذر canvas المباشر مع مهلة لمنع التعليق
+    const timeoutMs = isJsdom ? 400 : 10_000;
+    let timedOut = false;
     try {
       const compressPromise = compressImageDataUrl(originalDataUrl);
       const timeoutPromise = new Promise<{ dataUrl: string; sizeKB: number }>((resolve) =>
-        setTimeout(
-          () => resolve({ dataUrl: originalDataUrl, sizeKB: dataUrlSizeKB(originalDataUrl) }),
-          600,
-        ),
+        setTimeout(() => {
+          timedOut = true;
+          resolve({ dataUrl: originalDataUrl, sizeKB: dataUrlSizeKB(originalDataUrl) });
+        }, timeoutMs),
       );
       const compressed = await Promise.race([compressPromise, timeoutPromise]);
       processedDataUrl = compressed.dataUrl;
       finalSizeKB = compressed.sizeKB || dataUrlSizeKB(processedDataUrl);
     } catch {
+      timedOut = true;
       processedDataUrl = originalDataUrl;
       finalSizeKB = dataUrlSizeKB(originalDataUrl);
+    }
+    if (timedOut && finalSizeKB > MAX_RAW_FALLBACK_KB) {
+      throw new Error(
+        "حجم الصورة الخام يتجاوز الحد المسموح وتعذر ضغطها محليا — التقط الصورة بدقة اقل او اختر ملفا اصغر.",
+      );
     }
   }
 

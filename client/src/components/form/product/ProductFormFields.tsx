@@ -36,6 +36,7 @@ const ProductCustomizationTemplateEditor = lazy(() =>
 );
 import { ColorDot, Field } from "@/components/product/variantBits";
 import { categoryOptionElements, type CategoryLite } from "@/lib/categoryTree";
+import { clampInt } from "@/lib/variants";
 import { trpc } from "@/lib/trpc";
 import { RefreshCw } from "lucide-react";
 import { ProductVariantsFields } from "@/components/form/product/ProductVariantsFields";
@@ -67,8 +68,12 @@ export type ProductFormFacts = {
   bundleVariantId?: number | null;
   /** مجموعُ الرصيد عبر الفروع — يقفل وسم الأمانة حين لا يكون صفراً. */
   totalStock?: number;
+  /** وجود اي رصيد فرعي غير صفري (موجب او سالب) في اي فرع. */
+  hasNonZeroStock?: boolean;
   /** الاستخدام المخزنيّ المحفوظ للمنتج عند فتح شاشة التعديل. */
   savedStockUsage?: StockUsage | null;
+  /** ابلاغ النموذج الاب باتساخ المحررات الفرعية (التخصيص / العلاقات). */
+  onSubEditorDirtyChange?: (key: "customization" | "related", dirty: boolean) => void;
 };
 
 export type ProductFormFieldsProps = {
@@ -140,7 +145,19 @@ export function ProductFormFields({
   const isEdit = mode === "edit";
   const primaryImage = model.images.find((i) => i.isPrimary) ?? model.images[0];
   const activeCount = model.variants.filter((v) => v.isActive).length;
-  const consignmentLocked = (facts?.totalStock ?? 0) > 0;
+  const hasAnyBranchStock =
+    facts?.hasNonZeroStock ??
+    (isEdit &&
+      model.variants.some(
+        (v) =>
+          v.id.startsWith("db:") &&
+          Object.values(v.stockByBranch ?? {}).some((q) => Number(q) !== 0),
+      ));
+  const consignmentLocked = isEdit && hasAnyBranchStock;
+  const sharedCostLocked =
+    !!facts?.isBundle ||
+    model.isBundle ||
+    (isEdit && hasAnyBranchStock && !model.consignment.isConsignment && !facts?.isConsignment);
   const costLabel = model.consignment.isConsignment || facts?.isConsignment ? "حصة المودِع (د.ع)" : "سعر التكلفة (د.ع)";
   const backorderBlocked = model.isService || !!facts?.isBundle || model.consignment.isConsignment;
 
@@ -164,8 +181,16 @@ export function ProductFormFields({
         productId={productId}
         facts={aiProductFacts}
         onApply={(draft) =>
-          // «الفارغ فقط» للاسم — لا يُطمَس اسمٌ كتبه الموظّف؛ الوصفُ يُستبدل (هو ما طُلب توليده).
-          set({ description: draft.description, ...(model.productName.trim() ? {} : { productName: draft.seoTitle || draft.shortTitle }) })
+          set({
+            description: draft.description,
+            seoTitle: draft.seoTitle,
+            storeTitle: draft.seoTitle,
+            shortTitle: draft.shortTitle,
+            posLabel: draft.posLabel,
+            invoiceLabel: draft.invoiceLabel,
+            marketingCopy: draft.marketingCopy,
+            ...(model.productName.trim() ? {} : { productName: draft.seoTitle || draft.shortTitle }),
+          })
         }
       />
 
@@ -275,8 +300,13 @@ export function ProductFormFields({
               value={model.costPrice}
               onChange={(costPrice) => set({ costPrice })}
               placeholder={facts?.isBundle || model.isBundle ? "محسوبة آلياً" : "150"}
-              disabled={!!facts?.isBundle || model.isBundle}
+              disabled={sharedCostLocked}
             />
+            {isEdit && hasAnyBranchStock && !model.consignment.isConsignment && !facts?.isConsignment && !facts?.isBundle && !model.isBundle && (
+              <p className="mt-1 text-[11px] font-medium leading-normal text-[var(--sem-warn)]">
+                مقفل لوجود رصيد مخزني فعلي. لتعديل التكلفة مع اثبات القيود المحاسبية استعمل اعادة تقييم التكلفة من شاشة المخزون.
+              </p>
+            )}
             {isEdit &&
               !facts?.isBundle &&
               !model.isBundle &&
@@ -327,8 +357,26 @@ export function ProductFormFields({
               />
             )}
           </Field>
-          <Field label="الحد الأدنى الافتراضي" hint="يُطبَّق على المتغيّرات الجديدة.">
-            <NumberInput value={model.defaultMin} onChange={(defaultMin) => set({ defaultMin })} className="text-center" ariaLabel="الحد الأدنى الافتراضي" />
+          <Field label="الحد الادنى الافتراضي" hint="لتعبئة الحد الادنى لكافة المتغيرات وتلقائيا للجديدة.">
+            <div className="flex items-center gap-1.5">
+              <NumberInput value={model.defaultMin} onChange={(defaultMin) => set({ defaultMin })} className="text-center" ariaLabel="الحد الادنى الافتراضي" />
+              {model.variants.length > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0 px-2.5 text-xs"
+                  onClick={() => {
+                    const nextMin = String(clampInt(model.defaultMin || "0"));
+                    onChange((m) => ({
+                      variants: m.variants.map((v) => ({ ...v, minStock: nextMin })),
+                    }));
+                  }}
+                >
+                  تعبئة للكل
+                </Button>
+              )}
+            </div>
           </Field>
           <Field label="خِدمة (بِلا مَخزون)" hint={isEdit ? "لا يَخصُم مَخزوناً ولا يَنزل سالباً. تحويلُ سلعةٍ برصيد إلى خدمة يُرفَض." : "لخدمةٍ بوصفةٍ وموادّ استعمل تبويب «خِدمة»؛ هنا التبديل للتصنيف فقط."}>
             <div className="flex h-9 items-center gap-2">
@@ -452,9 +500,16 @@ export function ProductFormFields({
       {productId != null && (
         <>
           <Suspense fallback={null}>
-            <ProductCustomizationTemplateEditor productId={productId} enabled={model.isCustomizable} />
+            <ProductCustomizationTemplateEditor
+              productId={productId}
+              enabled={model.isCustomizable}
+              onDirtyChange={(d) => facts?.onSubEditorDirtyChange?.("customization", d)}
+            />
           </Suspense>
-          <ProductRelatedProductsEditor productId={productId} />
+          <ProductRelatedProductsEditor
+            productId={productId}
+            onDirtyChange={(d) => facts?.onSubEditorDirtyChange?.("related", d)}
+          />
         </>
       )}
 

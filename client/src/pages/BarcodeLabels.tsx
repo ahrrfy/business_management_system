@@ -451,6 +451,39 @@ export default function BarcodeLabels() {
    * نجلب صفوفها **حيّةً** بمسار التسعير نفسه ثم نمرّرها على `addRows` — لا مسار بناءٍ ثانٍ لعنصر
    * الطابور، ولا سعرٌ منسوخ من الشاشة الباعثة. تُقرَأ مرّةً وتُمحى (لا تتكرّر مع إعادة التحميل).
    */
+  const queryProductPrefillRef = useRef(false);
+  useEffect(() => {
+    if (queryProductPrefillRef.current || branchId == null) return;
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const rawPid = params.get("productId");
+    const pid = rawPid ? Number(rawPid) : 0;
+    if (!Number.isInteger(pid) || pid <= 0) return;
+    queryProductPrefillRef.current = true;
+    params.delete("productId");
+    const nextSearch = params.toString();
+    const cleanUrl = window.location.pathname + (nextSearch ? `?${nextSearch}` : "") + window.location.hash;
+    window.history.replaceState(window.history.state, "", cleanUrl);
+    const bId = branchId;
+    const fetchTier = tier;
+    void (async () => {
+      try {
+        const rows = await utils.catalog.labelsByProductIds.fetch({
+          branchId: bId,
+          tier: fetchTier,
+          productIds: [pid],
+        });
+        const added = addRows(rows, fetchTier);
+        if (added > 0) {
+          setInfo(`اضيف ${added} صفا من الصنف المحفوظ الى طابور الطباعة.`);
+        }
+      } catch {
+        setError("تعذر جلب وحدات الصنف لطباعة الملصق — ابحث عنه واضفه يدويا.");
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [branchId]);
+
   const seedConsumedRef = useRef(false);
   useEffect(() => {
     if (seedConsumedRef.current || branchId == null) return;

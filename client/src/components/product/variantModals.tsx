@@ -192,11 +192,11 @@ export function LabelPrintModal({
       const barcode = (v.unitBarcodes[u.id] || "").trim();
       if (!barcode) continue;
       const key = `${v.id}:${u.id}`;
-      const def = u.isBase ? String(variantStockTotal(v.stockByBranch)) : "0";
+      const def = u.isBase ? String(Math.max(0, variantStockTotal(v.stockByBranch))) : "0";
       labels.push({ key, variant: v, unit: u, barcode, qty: qtyOverride[key] ?? def });
     }
   }
-  const totalCopies = labels.reduce((s, l) => s + (parseInt(l.qty, 10) || 0), 0);
+  const totalCopies = labels.reduce((s, l) => s + Math.max(0, parseInt(l.qty, 10) || 0), 0);
 
   const priceFor = (l: PrintLabel) =>
     l.unit.isBase && l.variant.priceOverride && l.variant.retail.trim()
@@ -205,7 +205,7 @@ export function LabelPrintModal({
 
   function doPrint() {
     const items: LabelRenderItem[] = labels.flatMap((l) => {
-      const n = parseInt(l.qty, 10) || 0;
+      const n = Math.max(0, parseInt(l.qty, 10) || 0);
       // نفس دالّة صفحة الملصقات — مصدر واحد لاسم الملصق فلا يتفرّق الموضعان مجدّداً.
       const fullName = labelName({
         productName: baseName,

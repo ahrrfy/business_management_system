@@ -70,6 +70,8 @@ export interface StudioProductCardStatusProps {
   activeJob?: StudioActiveJob | null;
   lock?: StudioProductLock | null;
   selectedAction?: "ADD" | "REPLACE" | null;
+  selectedReplaceImageId?: number | null;
+  onSelectReplaceImage?: (imageId: number) => void;
   onSelectAction?: (action: "ADD" | "REPLACE") => void;
   onStartCapture?: () => void;
   onManualSearch?: () => void;
@@ -104,6 +106,8 @@ export function StudioProductCardStatus({
   activeJob = null,
   lock = null,
   selectedAction = null,
+  selectedReplaceImageId = null,
+  onSelectReplaceImage,
   onSelectAction,
   onStartCapture,
   onManualSearch,
@@ -344,10 +348,22 @@ export function StudioProductCardStatus({
             >
               {images.map((img, idx) => {
                 const src = resolveStudioImageSrc(img);
+                const defaultReplaceId = images.find((i) => i.isPrimary)?.id ?? images[0]?.id ?? null;
+                const isReplaceSelected =
+                  selectedAction === "REPLACE" &&
+                  (selectedReplaceImageId ?? defaultReplaceId) === img.id;
                 return (
                 <div
                   key={img.id || idx}
-                  className="relative shrink-0 rounded-lg border border-border bg-muted/40 p-0.5 group overflow-hidden"
+                  onClick={() => {
+                    if (img.id) onSelectReplaceImage?.(img.id);
+                  }}
+                  title="انقر لتحديد هذه الصورة للاستبدال"
+                  className={`relative shrink-0 rounded-lg border p-0.5 group overflow-hidden cursor-pointer transition-all ${
+                    isReplaceSelected
+                      ? "border-primary ring-2 ring-primary/40 bg-primary/5"
+                      : "border-border bg-muted/40"
+                  }`}
                 >
                   {src ? (
                     <img
@@ -403,6 +419,12 @@ export function StudioProductCardStatus({
                 variant={selectedAction === "REPLACE" ? "default" : "outline"}
                 size="sm"
                 onClick={() => {
+                  const fallbackId =
+                    selectedReplaceImageId ??
+                    images.find((i) => i.isPrimary)?.id ??
+                    images[0]?.id ??
+                    null;
+                  if (fallbackId != null) onSelectReplaceImage?.(fallbackId);
                   onSelectAction?.("REPLACE");
                   onStartCapture?.();
                 }}

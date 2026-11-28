@@ -135,7 +135,7 @@ export default function ProductionRecipes() {
     setName(r.name);
     setOut({ variantId: r.outputVariantId, productName: r.outputProductName ?? `#${r.outputVariantId}`, sku: r.outputSku ?? "", costPriceBase: String(r.outputCostPrice ?? "0"), units: [], unitId: r.outputProductUnitId, unitName: r.outputUnitName ?? "" });
     setLabor(String(r.laborPerOutputBase ?? "0"));
-    setWastePct(D(r.wasteStdPct ?? 0).times(100).toDecimalPlaces(2).toString());
+    setWastePct(D(r.wasteStdPct ?? 0).times(100).toDecimalPlaces(4).toString());
     setNotes(String(r.notes ?? ""));
     setComps((r.lines ?? []).map((l: any) => {
       const units: CompUnit[] = (l.units ?? []).map((u: any) => ({ productUnitId: u.productUnitId, unitName: u.unitName, conversionFactor: String(u.conversionFactor), isBaseUnit: u.isBaseUnit }));
@@ -237,7 +237,7 @@ export default function ProductionRecipes() {
       outputVariantId: out!.variantId,
       outputProductUnitId: out!.unitId,
       laborPerOutputBase: D(labor).toFixed(2),
-      wasteStdPct: D(wastePct).div(100).toFixed(2),
+      wasteStdPct: D(wastePct).div(100).toFixed(6),
       notes: notes.trim() || null,
       ...(createAsInactive ? { isActive: false } : {}),
       lines: comps.map((c) => ({

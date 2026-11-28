@@ -437,6 +437,10 @@ function normalizedStudioVariantNameSql() {
 
 export async function listStudioProducts(actor: ProductStudioActor, input: StudioProductSearchInput = {}) {
   assertStudioOperationBinding(actor, "productStudio.products");
+  return queryStudioProductsInternal(actor, input);
+}
+
+async function queryStudioProductsInternal(actor: ProductStudioActor, input: StudioProductSearchInput = {}) {
   const db = requireDb();
   const q = normalizeSearchText(input.search ?? "").slice(0, 80);
   const barcodeQuery = canonicalizeBarcodeInput(input.search ?? "");
@@ -5836,6 +5840,21 @@ export async function approveStudioTask(
       });
     }
 
+    const [submittedAudit] = await tx
+      .select({ newValue: auditLogs.newValue })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.action, "productStudio.quickCapture.submittedForReview"),
+          eq(auditLogs.entityId, String(taskId)),
+        ),
+      )
+      .orderBy(desc(auditLogs.id))
+      .limit(1);
+    const requestedSetAsPrimary = Boolean(
+      (submittedAudit?.newValue as { setAsPrimary?: boolean } | null)?.setAsPrimary,
+    );
+
     let imageId: number;
     let existingOriginalKey: string | null = null;
     let replacedImageId: number | null = null;
@@ -5890,6 +5909,14 @@ export async function approveStudioTask(
       }
       imageId = Number(image.id);
       existingOriginalKey = image.originalKey;
+      if (requestedSetAsPrimary) {
+        const scope = and(
+          eq(productImages.productId, task.productId),
+          task.variantId == null ? isNull(productImages.variantId) : eq(productImages.variantId, task.variantId),
+        );
+        await tx.update(productImages).set({ isPrimary: false }).where(scope);
+        await tx.update(productImages).set({ isPrimary: true }).where(eq(productImages.id, imageId));
+      }
     } else {
       const replaceTarget =
         replaceImageId != null
@@ -5984,7 +6011,7 @@ export async function approveStudioTask(
         await tx.delete(productImages).where(eq(productImages.id, replaceTarget.id));
         replacedImageId = Number(replaceTarget.id);
       }
-      const replacePreservesPrimary = Boolean(replaceTarget?.isPrimary);
+      const replacePreservesPrimary = Boolean(replaceTarget?.isPrimary) || requestedSetAsPrimary;
       if (replacePreservesPrimary) {
         const otherPrimaries = remainingImages.filter((image) => image.isPrimary).map((image) => Number(image.id));
         if (otherPrimaries.length > 0) {
@@ -6997,12 +7024,36 @@ export async function quickBarcodeLookup(
         barcode?: string | null;
         productId?: number | null;
         variantId?: number | null;
+        search?: string | null;
       },
 ) {
   assertStudioOperationBinding(actor, "productStudio.quickBarcodeLookup");
   const rawBarcode = typeof barcodeInput === "string" ? barcodeInput : (barcodeInput.barcode ?? "");
   const inputProductId = typeof barcodeInput === "string" ? null : (barcodeInput.productId ?? null);
   const inputVariantId = typeof barcodeInput === "string" ? null : (barcodeInput.variantId ?? null);
+  const rawSearch = typeof barcodeInput === "string" ? "" : (barcodeInput.search ?? "").trim();
+
+  if (rawSearch && !rawBarcode.trim() && (inputProductId == null || Number(inputProductId) <= 0)) {
+    const found = await queryStudioProductsInternal(actor, { search: rawSearch });
+    return {
+      found: false as const,
+      product: null,
+      images: [],
+      activeJob: null,
+      lock: { isLocked: false },
+      canAutoApprove: false,
+      userRole: actor.role,
+      userId: actor.userId,
+      searchResults: found.rows.map((r) => ({
+        productId: Number(r.productId),
+        productName: r.productName,
+        variantId: r.variantId == null ? null : Number(r.variantId),
+        variantName: r.variantName ?? null,
+        sku: r.unitName ?? null,
+        barcode: r.matchedBarcode ?? null,
+      })),
+    };
+  }
   const db = requireDb();
 
   let productId: number;
@@ -7218,13 +7269,14 @@ export async function quickBarcodeLookup(
     )
     .limit(1);
 
-  const lockStatus = currentLock
+  const effectiveLock = resolveEffectivePhotographyLock(currentLock, productId, variantId, now);
+  const lockStatus = effectiveLock
     ? {
-        isLocked: currentLock.userId !== actor.userId,
-        activePhotographerName: currentLock.userName,
+        isLocked: effectiveLock.userId !== actor.userId,
+        activePhotographerName: effectiveLock.userName,
         remainingSeconds: Math.max(
           1,
-          Math.ceil((currentLock.expiresAt.getTime() - now.getTime()) / 1000),
+          Math.ceil((effectiveLock.expiresAt.getTime() - now.getTime()) / 1000),
         ),
       }
     : {
@@ -7727,13 +7779,17 @@ export async function quickSaveBarcodeProductImage(
         );
       }
 
-      // تحرير القفل المؤقت تلقائياً عند نجاح الحفظ للمستخدم الحالي حصراً
+      // تحرير القفل المؤقت تلقائيا عند نجاح الحفظ للمستخدم الحالي حصرا
+      clearAuxiliaryVariantLock(input.productId, input.variantId ?? null, actor.userId);
       await tx
         .delete(productPhotographyLocks)
         .where(
           and(
             eq(productPhotographyLocks.productId, input.productId),
             eq(productPhotographyLocks.userId, actor.userId),
+            ...(input.variantId != null
+              ? [or(isNull(productPhotographyLocks.variantId), eq(productPhotographyLocks.variantId, input.variantId))]
+              : []),
           ),
         );
 
@@ -7932,6 +7988,8 @@ export async function quickSaveBarcodeProductImage(
           productId: input.productId,
           variantId: input.variantId ?? null,
           mode: input.mode,
+          setAsPrimary: Boolean(input.setAsPrimary),
+          replaceImageId: replaceSourceImageId,
           barcode: input.barcode?.slice(0, 64) ?? null,
         }),
       );
@@ -7946,13 +8004,17 @@ export async function quickSaveBarcodeProductImage(
         );
       }
 
-      // تحرير القفل المؤقت تلقائياً عند نجاح الحفظ للمستخدم الحالي حصراً
+      // تحرير القفل المؤقت تلقائيا عند نجاح الحفظ للمستخدم الحالي حصرا
+      clearAuxiliaryVariantLock(input.productId, input.variantId ?? null, actor.userId);
       await tx
         .delete(productPhotographyLocks)
         .where(
           and(
             eq(productPhotographyLocks.productId, input.productId),
             eq(productPhotographyLocks.userId, actor.userId),
+            ...(input.variantId != null
+              ? [or(isNull(productPhotographyLocks.variantId), eq(productPhotographyLocks.variantId, input.variantId))]
+              : []),
           ),
         );
 
@@ -7974,6 +8036,58 @@ export async function quickSaveBarcodeProductImage(
  * ضمن نفس معالج Node.js أو جلسات الاختبار المتوازية (Promise.all).
  */
 const productLockMutexes = new Map<number, Promise<void>>();
+const auxiliaryVariantLocks = new Map<
+  string,
+  { userId: number; userName: string; expiresAt: Date }
+>();
+
+function auxVariantKey(productId: number, variantId: number): string {
+  return `${productId}:${variantId}`;
+}
+
+function pruneExpiredAuxVariantLocks(now: Date): void {
+  auxiliaryVariantLocks.forEach((v, k) => {
+    if (v.expiresAt <= now) auxiliaryVariantLocks.delete(k);
+  });
+}
+
+function clearAuxiliaryVariantLock(productId: number, variantId: number | null | undefined, userId?: number): void {
+  if (variantId != null) {
+    const key = auxVariantKey(productId, Number(variantId));
+    const cur = auxiliaryVariantLocks.get(key);
+    if (cur && (userId == null || cur.userId === userId)) auxiliaryVariantLocks.delete(key);
+    return;
+  }
+  const prefix = `${productId}:`;
+  auxiliaryVariantLocks.forEach((v, k) => {
+    if (k.startsWith(prefix) && (userId == null || v.userId === userId)) {
+      auxiliaryVariantLocks.delete(k);
+    }
+  });
+}
+
+function resolveEffectivePhotographyLock(
+  dbLock: { variantId: number | null; userId: number; userName: string; expiresAt: Date } | undefined,
+  productId: number,
+  variantId: number | null,
+  now: Date,
+): { userId: number; userName: string; expiresAt: Date } | null {
+  pruneExpiredAuxVariantLocks(now);
+  if (dbLock && dbLock.expiresAt > now) {
+    if (
+      variantId == null ||
+      dbLock.variantId == null ||
+      Number(dbLock.variantId) === Number(variantId)
+    ) {
+      return dbLock;
+    }
+  }
+  if (variantId != null) {
+    const aux = auxiliaryVariantLocks.get(auxVariantKey(productId, Number(variantId)));
+    if (aux && aux.expiresAt > now) return aux;
+  }
+  return null;
+}
 
 async function withProductLockMutex<T>(productId: number, fn: () => Promise<T>): Promise<T> {
   while (productLockMutexes.has(productId)) {
@@ -8027,9 +8141,31 @@ export async function acquireOrCheckLock(
         .limit(1)
         .for("update");
 
+      pruneExpiredAuxVariantLocks(now);
       if (existingLock && existingLock.expiresAt > now) {
+        const differentVariant =
+          input.variantId != null &&
+          existingLock.variantId != null &&
+          Number(existingLock.variantId) !== Number(input.variantId);
+        if (differentVariant) {
+          const key = auxVariantKey(input.productId, Number(input.variantId));
+          const existingAux = auxiliaryVariantLocks.get(key);
+          if (existingAux && existingAux.expiresAt > now && existingAux.userId !== actor.userId) {
+            return {
+              acquired: false,
+              activePhotographerName: existingAux.userName,
+              remainingSeconds: Math.max(1, Math.ceil((existingAux.expiresAt.getTime() - Date.now()) / 1000)),
+            };
+          }
+          let auxUserName = actor.name || actor.email;
+          if (!auxUserName) {
+            const [uRow] = await tx.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, actor.userId)).limit(1);
+            auxUserName = uRow?.name || uRow?.email || "Photographer";
+          }
+          auxiliaryVariantLocks.set(key, { userId: actor.userId, userName: auxUserName, expiresAt });
+          return { acquired: true, remainingSeconds: 90 };
+        }
         if (existingLock.userId === actor.userId) {
-          // نفس المستخدم: تجديد القفل لـ 90 ثانية
           await tx
             .update(productPhotographyLocks)
             .set({
@@ -8044,7 +8180,6 @@ export async function acquireOrCheckLock(
             remainingSeconds: 90,
           };
         } else {
-          // مستخدم آخر: القفل محجوز سلفاً
           const remainingSeconds = Math.max(
             1,
             Math.ceil((existingLock.expiresAt.getTime() - Date.now()) / 1000),
@@ -8055,6 +8190,9 @@ export async function acquireOrCheckLock(
             remainingSeconds,
           };
         }
+      }
+      if (existingLock && existingLock.expiresAt <= now) {
+        await tx.delete(productPhotographyLocks).where(eq(productPhotographyLocks.productId, input.productId));
       }
 
       // 3. استخراج اسم المصور
@@ -8150,6 +8288,29 @@ export async function heartbeatLock(
       .for("update");
 
     if (!existingLock) {
+      if (input.variantId != null) {
+        pruneExpiredAuxVariantLocks(now);
+        const key = auxVariantKey(input.productId, Number(input.variantId));
+        const aux = auxiliaryVariantLocks.get(key);
+        if (aux && aux.userId === actor.userId && aux.expiresAt > now) {
+          aux.expiresAt = newExpiresAt;
+          return { renewed: true };
+        }
+      }
+      return { renewed: false };
+    }
+    if (
+      input.variantId != null &&
+      existingLock.variantId != null &&
+      Number(existingLock.variantId) !== Number(input.variantId)
+    ) {
+      pruneExpiredAuxVariantLocks(now);
+      const key = auxVariantKey(input.productId, Number(input.variantId));
+      const aux = auxiliaryVariantLocks.get(key);
+      if (aux && aux.userId === actor.userId && aux.expiresAt > now) {
+        aux.expiresAt = newExpiresAt;
+        return { renewed: true };
+      }
       return { renewed: false };
     }
 
@@ -8191,7 +8352,26 @@ export async function releaseLock(
         .limit(1)
         .for("update");
 
+      pruneExpiredAuxVariantLocks(now);
+      if (input.variantId != null) {
+        const key = auxVariantKey(input.productId, Number(input.variantId));
+        const aux = auxiliaryVariantLocks.get(key);
+        if (aux && aux.expiresAt > now) {
+          if (aux.userId !== actor.userId) return { released: false };
+          auxiliaryVariantLocks.delete(key);
+          return { released: true };
+        }
+      }
+
       if (!existingLock) {
+        return { released: true };
+      }
+
+      if (
+        input.variantId != null &&
+        existingLock.variantId != null &&
+        Number(existingLock.variantId) !== Number(input.variantId)
+      ) {
         return { released: true };
       }
 
@@ -8199,6 +8379,7 @@ export async function releaseLock(
         return { released: false };
       }
 
+      clearAuxiliaryVariantLock(input.productId, input.variantId ?? null, actor.userId);
       await tx
         .delete(productPhotographyLocks)
         .where(eq(productPhotographyLocks.productId, input.productId));

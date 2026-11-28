@@ -46,6 +46,9 @@ export default function CustomerNotes() {
   const [noteQuery, setNoteQuery] = useState("");
   const [offset, setOffset] = useState(0);
   const NOTES_LIMIT = 20;
+  const DUE_LIMIT = 50;
+  const [dueOffset, setDueOffset] = useState(0);
+  const [dueQuery, setDueQuery] = useState("");
 
   const me = trpc.auth.me.useQuery();
   const role = me.data?.role;
@@ -60,7 +63,7 @@ export default function CustomerNotes() {
   const canResolve = can("customerNotes.resolve", legacyWrite);
   const canUpdate = can("customerNotes.update", legacyManage);
   const canDelete = can("customerNotes.delete", legacyManage);
-  const canManage = can("customerNotes.dueToday", legacyManage);
+  const canManage = can("customerNotes.dueTodayPage", legacyManage) || can("customerNotes.dueToday", legacyManage);
 
   // فرع كتابة الملاحظة: customerNoteRouter.create يكتب branchId فعلياً على الصفّ — الأدمن/المدير
   // بلا فرع مُسنَد يختار صراحةً بدل تثبيتٍ صامت (نمط PR #288). كاشير/مندوب مبيعات لهما فرع دائماً
@@ -114,19 +117,27 @@ export default function CustomerNotes() {
     },
     { enabled: can("customerNotes.list") && (effectiveCustomerId > 0) }
   );
-  const dueToday = trpc.customerNotes.dueToday.useQuery(undefined, { enabled: can("customerNotes.dueToday") && (canManage) });
+  const dueToday = trpc.customerNotes.dueTodayPage.useQuery(
+    { limit: DUE_LIMIT, offset: dueOffset, q: dueQuery.trim() || undefined },
+    { enabled: canManage },
+  );
 
   const invalidateList = () => {
     if (effectiveCustomerId > 0) {
       void utils.customerNotes.list.invalidate({ customerId: effectiveCustomerId });
     }
   };
+  const invalidateDueToday = () =>
+    Promise.all([
+      utils.customerNotes.dueTodayPage.invalidate(),
+      utils.customerNotes.dueToday.invalidate(),
+    ]);
 
   const createMut = trpc.customerNotes.create.useMutation({
     onSuccess: async () => {
       await invalidateList();
-      await utils.customerNotes.dueToday.invalidate();
-      notify.ok("تمت إضافة الملاحظة");
+      await invalidateDueToday();
+      notify.ok("تمت اضافة الملاحظة");
     },
     onError: (e) => notify.err(e),
   });
@@ -134,6 +145,7 @@ export default function CustomerNotes() {
   const updateMut = trpc.customerNotes.update.useMutation({
     onSuccess: async () => {
       await invalidateList();
+      await invalidateDueToday();
       setEditing(null);
       notify.ok("تم تعديل الملاحظة");
     },
@@ -143,7 +155,7 @@ export default function CustomerNotes() {
   const resolveMut = trpc.customerNotes.resolve.useMutation({
     onSuccess: async () => {
       await invalidateList();
-      await utils.customerNotes.dueToday.invalidate();
+      await invalidateDueToday();
     },
     onError: (e) => notify.err(e),
     onSettled: () => setBusyId(null),
@@ -152,25 +164,44 @@ export default function CustomerNotes() {
   const deleteMut = trpc.customerNotes.delete.useMutation({
     onSuccess: async () => {
       await invalidateList();
-      await utils.customerNotes.dueToday.invalidate();
+      await invalidateDueToday();
       notify.ok("تم حذف الملاحظة");
     },
     onError: (e) => notify.err(e),
     onSettled: () => setBusyId(null),
   });
 
-  function handleCreate(v: CustomerNoteFormValue) {
-    if (!effectiveCustomerId) return;
+  async function handleCreate(v: CustomerNoteFormValue): Promise<boolean> {
+    if (!effectiveCustomerId) return false;
     if (effectiveNoteBranchId == null) {
-      notify.err("اختر الفرع أولاً قبل إضافة الملاحظة");
-      return;
+      notify.err("اختر الفرع اولا قبل اضافة الملاحظة");
+      return false;
     }
-    createMut.mutate({ customerId: effectiveCustomerId, note: v.note, followUpDate: v.followUpDate, branchId: effectiveNoteBranchId });
+    try {
+      await createMut.mutateAsync({
+        customerId: effectiveCustomerId,
+        note: v.note,
+        followUpDate: v.followUpDate,
+        branchId: effectiveNoteBranchId,
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
-  function handleUpdate(v: CustomerNoteFormValue) {
-    if (!editing) return;
-    updateMut.mutate({ noteId: editing.id, note: v.note, followUpDate: v.followUpDate });
+  async function handleUpdate(v: CustomerNoteFormValue): Promise<boolean> {
+    if (!editing) return false;
+    try {
+      await updateMut.mutateAsync({
+        noteId: editing.id,
+        note: v.note,
+        followUpDate: v.followUpDate,
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   function handleToggleResolved(n: CustomerNoteRow) {
@@ -190,7 +221,9 @@ export default function CustomerNotes() {
   const notes = (notesQuery.data?.rows ?? []) as CustomerNoteRow[];
   const notesTotal = notesQuery.data?.total ?? 0;
   const notesPages = Math.max(1, Math.ceil(notesTotal / NOTES_LIMIT));
-  const dueTodayRows = (dueToday.data ?? []) as Array<{ id: number; customerId: number; customerName: string; customerPhone: string | null; note: string; followUpDate: string }>;
+  const dueTodayRows = (dueToday.data?.rows ?? []) as Array<{ id: number; customerId: number; customerName: string; customerPhone: string | null; note: string; followUpDate: string }>;
+  const dueTodayTotal = dueToday.data?.total ?? 0;
+  const dueTodayPages = Math.max(1, Math.ceil(dueTodayTotal / DUE_LIMIT));
 
   return (
     <div className="space-y-4">
@@ -215,13 +248,25 @@ export default function CustomerNotes() {
       )}
 
       {/* لوحة تذكيرات اليوم — لكل العملاء، مدير فأعلى فقط (رؤية شاملة عبر عملاء متعددين). */}
-      {canManage && dueTodayRows.length > 0 && (
+      {canManage && (dueTodayTotal > 0 || dueQuery.trim() !== "") && (
         <Card className="border-[var(--status-pending)]/40">
-          <CardHeader>
+          <CardHeader className="space-y-2">
             <CardTitle className="text-base flex items-center gap-2">
-              تذكيرات اليوم والمتأخرة
-              <Badge variant="warning">{dueTodayRows.length}</Badge>
+              تذكيرات اليوم والمتاخرة
+              <Badge variant="warning">{dueTodayTotal}</Badge>
             </CardTitle>
+            <UnifiedSearchInput
+              value={dueQuery}
+              onChange={(v) => {
+                setDueQuery(v);
+                setDueOffset(0);
+              }}
+              barcode={false}
+              debounceMs={0}
+              size="compact"
+              placeholder="بحث في تذكيرات اليوم (عميل/ملاحظة)..."
+              className="max-w-sm"
+            />
           </CardHeader>
           <CardContent className="space-y-2">
             {dueTodayRows.map((r) => (
@@ -282,6 +327,27 @@ export default function CustomerNotes() {
                 </div>
               </div>
             ))}
+            {dueTodayPages > 1 && (
+              <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+                <button
+                  type="button"
+                  className="rounded-md border px-2 py-1 disabled:opacity-40"
+                  disabled={dueOffset <= 0}
+                  onClick={() => setDueOffset((o) => Math.max(0, o - DUE_LIMIT))}
+                >
+                  ← السابق
+                </button>
+                <span>صفحة {Math.floor(dueOffset / DUE_LIMIT) + 1} من {dueTodayPages}</span>
+                <button
+                  type="button"
+                  className="rounded-md border px-2 py-1 disabled:opacity-40"
+                  disabled={dueOffset + DUE_LIMIT >= dueTodayTotal}
+                  onClick={() => setDueOffset((o) => o + DUE_LIMIT)}
+                >
+                  التالي →
+                </button>
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

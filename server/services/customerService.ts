@@ -105,6 +105,7 @@ export interface UpdateCustomerInput extends Partial<CreateCustomerInput> {
 
 export interface ListCustomersInput {
   q?: string;
+  city?: string;
   customerType?: CustomerType;
   priceTier?: PriceTier;
   includeInactive?: boolean;
@@ -1024,6 +1025,10 @@ export async function listCustomers(input: ListCustomersInput = {}) {
     conds.push(eq(customers.customerType, input.customerType));
   if (input.priceTier)
     conds.push(eq(customers.defaultPriceTier, input.priceTier));
+  if (input.city?.trim()) {
+    const cityPat = `%${escLike(input.city.trim().toLowerCase())}%`;
+    conds.push(sql`LOWER(COALESCE(${customers.city}, '')) LIKE ${cityPat} ESCAPE '!'`);
+  }
   if (input.q?.trim()) {
     const raw = input.q.trim();
     const q = `%${escLike(raw)}%`;

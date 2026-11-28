@@ -62,6 +62,7 @@ export function useProductContentDraft({
   const [cacheHit, setCacheHit] = useState(false);
   const [imagesUsed, setImagesUsed] = useState(0);
   const [savedDraftId, setSavedDraftId] = useState<number | null>(null);
+  const lastGenMetaRef = useRef<{ cacheKey: string; promptVersion: string; model: string } | null>(null);
   const [pending, setPending] = useState<Record<Operation, boolean>>({
     generate: false,
     validate: false,
@@ -135,6 +136,11 @@ export function useProductContentDraft({
       setSourceFingerprint(fingerprint);
       setCacheHit(result.cacheHit);
       setImagesUsed(result.imagesUsed ?? 0);
+      lastGenMetaRef.current = {
+        cacheKey: result.cacheKey,
+        promptVersion: result.promptVersion,
+        model: result.model,
+      };
       setSavedDraftId(null);
       if (
         productId &&
@@ -191,8 +197,40 @@ export function useProductContentDraft({
       fingerprint = factsFingerprint;
     try {
       const result = await validate.mutateAsync({ facts, draft: visibleDraft });
-      if (active(token, fingerprint) && latest.current.draftKey === key)
+      if (active(token, fingerprint) && latest.current.draftKey === key) {
         setChecked({ key, result });
+        if (
+          productId &&
+          result.ok &&
+          lengthBlockers(visibleDraft).length === 0 &&
+          lastGenMetaRef.current &&
+          latest.current.can("catalog.saveContentDraft")
+        ) {
+          setBusy("save", true);
+          setError("save", null, key);
+          try {
+            const saved = await save.mutateAsync({
+              productId,
+              sourceFacts: facts,
+              sourceFactsHash: lastGenMetaRef.current.cacheKey,
+              content: contentOf(visibleDraft),
+              validation: result,
+              promptVersion: lastGenMetaRef.current.promptVersion,
+              model: lastGenMetaRef.current.model,
+            });
+            void utils.catalog.listContentDrafts.invalidate({ productId });
+            if (active(token, fingerprint) && latest.current.draftKey === key) {
+              setSavedDraftId(saved.draftId);
+            }
+          } catch (saveErr) {
+            if (active(token, fingerprint) && latest.current.draftKey === key) {
+              setError("save", saveErr, key);
+            }
+          } finally {
+            setBusy("save", false);
+          }
+        }
+      }
     } catch (error) {
       if (active(token, fingerprint) && latest.current.draftKey === key)
         setError("validate", error, key);

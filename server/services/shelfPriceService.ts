@@ -17,7 +17,9 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import Decimal from "decimal.js";
 import {
+  branches,
   branchStock,
+  bundleComponents,
   categories,
   productImages,
   productPrices,
@@ -74,6 +76,9 @@ export interface ShelfUnitOption {
   unitName: string;
   conversionFactor: number;
   price: string | null;
+  originalPrice?: string | null;
+  discountPercent?: string | null;
+  promotionName?: string | null;
   barcode: string | null;
 }
 
@@ -84,6 +89,7 @@ export type ShelfPriceLookupSuccess = {
   productName: string;
   brand: string | null;
   category: string | null;
+  branchName?: string | null;
   unitName: string;
   barcode: string | null;
   price: string | null;
@@ -228,58 +234,134 @@ export async function lookupShelfPrice(
     approvedImgs[0] ??
     null;
 
-  // ٤. حساب التوفر (inStock: نعم/لا) دون كشف أرقام المخزون الدقيقة
+  // ٤. جلب اسم الفرع الفعلي وحساب التوفر (مع اشتقاق توفر البكج من ارصدة مكوناته)
+  let branchName: string | null = null;
+  if (branchId != null) {
+    try {
+      const [bRow] = await db
+        .select({ name: branches.name })
+        .from(branches)
+        .where(eq(branches.id, branchId))
+        .limit(1);
+      branchName = bRow?.name ?? null;
+    } catch {
+      branchName = null;
+    }
+  }
+
   const stockQty = row.stockQuantity != null ? Number(row.stockQuantity) : 0;
   const factor = Number(row.conversionFactor ?? 1);
-  const inStock = Boolean(row.isService || stockQty >= factor);
+  let inStock = false;
+  if (row.isService) {
+    inStock = true;
+  } else if (row.isBundle) {
+    if (branchId != null) {
+      try {
+        const compRows = await db
+          .select({
+            componentBaseQuantity: bundleComponents.componentBaseQuantity,
+            compActive: productVariants.isActive,
+            prodActive: products.isActive,
+            compIsService: products.isService,
+            compStock: branchStock.quantity,
+          })
+          .from(bundleComponents)
+          .innerJoin(productVariants, eq(bundleComponents.componentVariantId, productVariants.id))
+          .innerJoin(products, eq(productVariants.productId, products.id))
+          .leftJoin(
+            branchStock,
+            and(
+              eq(branchStock.variantId, bundleComponents.componentVariantId),
+              eq(branchStock.branchId, branchId),
+            ),
+          )
+          .where(eq(bundleComponents.bundleVariantId, Number(row.variantId)));
+
+        if (compRows.length > 0 && compRows.every((c) => c.compActive && c.prodActive)) {
+          const minBundles = compRows.reduce((acc, c) => {
+            if (c.compIsService) return acc;
+            const avail = Math.max(0, Number(c.compStock ?? 0));
+            const req = Math.max(1, Number(c.componentBaseQuantity ?? 1));
+            return Math.min(acc, Math.floor(avail / req));
+          }, Infinity);
+          const availableBundles = Number.isFinite(minBundles) ? minBundles : 0;
+          inStock = availableBundles >= factor;
+        }
+      } catch {
+        inStock = false;
+      }
+    }
+  } else {
+    inStock = stockQty >= factor;
+  }
 
   // ٥. التحقق من العروض الترويجية الحية لفئة المفرد RETAIL
-  let effectivePrice = row.price ?? null;
-  let originalPrice: string | null = null;
-  let discountPercent: string | null = null;
-  let promotionName: string | null = null;
-
-  if (effectivePrice && branchId != null) {
+  const todayYmd = todayYmdBaghdad();
+  const applyUnitPromo = async (
+    unitId: number,
+    isBaseUnit: boolean,
+    rawPrice: string | null,
+  ): Promise<{
+    price: string | null;
+    originalPrice: string | null;
+    discountPercent: string | null;
+    promotionName: string | null;
+  }> => {
+    if (!rawPrice || branchId == null) {
+      return { price: rawPrice, originalPrice: null, discountPercent: null, promotionName: null };
+    }
     try {
-      const todayYmd = todayYmdBaghdad();
       const promo = await resolvePromotionForLine(db as any, {
         branchId,
         customerTier: RETAIL,
         todayYmd,
         productId: owner.productId,
         variantId: owner.variantId,
-        productUnitId: Number(row.productUnitId),
-        isBaseUnit: Boolean(row.isBaseUnit),
+        productUnitId: unitId,
+        isBaseUnit,
         isBundle: Boolean(row.isBundle),
         categoryId: row.categoryId != null ? Number(row.categoryId) : null,
-        unitPrice: effectivePrice,
-        lineAmount: effectivePrice,
+        unitPrice: rawPrice,
+        lineAmount: rawPrice,
         hasContractPrice: false,
       });
-
       if (promo) {
-        const original = money(effectivePrice);
+        const original = money(rawPrice);
         const discount = money(promo.discountForUnit);
         if (discount.gt(0)) {
-          originalPrice = effectivePrice;
           const discounted = positiveDiff(original, discount);
-          effectivePrice = toDbMoney(discounted);
           const pct = discount.div(original).mul(100).round();
-          discountPercent = String(pct.toNumber());
-          promotionName = promo.promotionName;
+          return {
+            price: toDbMoney(discounted),
+            originalPrice: rawPrice,
+            discountPercent: String(pct.toNumber()),
+            promotionName: promo.promotionName,
+          };
         }
       }
     } catch {
-      // إخفاق صامت لحساب الخصم لضمان عرض السعر الأساسي دائماً
+      // اخفاق صامت لحساب الخصم لضمان عرض السعر الاساسي دائما
     }
-  }
+    return { price: rawPrice, originalPrice: null, discountPercent: null, promotionName: null };
+  };
 
-  // ٦. جلب الوحدات الشقيقة لنفس المتغير (قطعة / دستة / كرتون) وأسعارها المفردة
+  const mainPricing = await applyUnitPromo(
+    Number(row.productUnitId),
+    Boolean(row.isBaseUnit),
+    row.price ?? null,
+  );
+  const effectivePrice = mainPricing.price;
+  const originalPrice = mainPricing.originalPrice;
+  const discountPercent = mainPricing.discountPercent;
+  const promotionName = mainPricing.promotionName;
+
+  // ٦. جلب الوحدات الشقيقة لنفس المتغير مع تطبيق العروض الترويجية لكل وحدة
   let availableUnits: ShelfUnitOption[] = [];
   try {
     const siblingRows = await db
       .select({
         productUnitId: productUnits.id,
+        isBaseUnit: productUnits.isBaseUnit,
         unitName: productUnits.unitName,
         conversionFactor: productUnits.conversionFactor,
         price: productPrices.price,
@@ -301,13 +383,25 @@ export async function lookupShelfPrice(
       )
       .orderBy(asc(productUnits.conversionFactor));
 
-    availableUnits = siblingRows.map((u) => ({
-      productUnitId: Number(u.productUnitId),
-      unitName: u.unitName,
-      conversionFactor: Number(u.conversionFactor ?? 1),
-      price: u.price ?? null,
-      barcode: u.barcode ?? null,
-    }));
+    availableUnits = await Promise.all(
+      siblingRows.map(async (u) => {
+        const uPricing = await applyUnitPromo(
+          Number(u.productUnitId),
+          Boolean(u.isBaseUnit),
+          u.price ?? null,
+        );
+        return {
+          productUnitId: Number(u.productUnitId),
+          unitName: u.unitName,
+          conversionFactor: Number(u.conversionFactor ?? 1),
+          price: uPricing.price,
+          originalPrice: uPricing.originalPrice,
+          discountPercent: uPricing.discountPercent,
+          promotionName: uPricing.promotionName,
+          barcode: u.barcode ?? null,
+        };
+      }),
+    );
   } catch {
     availableUnits = [];
   }
@@ -322,7 +416,7 @@ export async function lookupShelfPrice(
     }
   }
 
-  // ٨. النتيجة المحصنة أمنياً: لا تكلفة، لا مخزون تفصيلي، لا موردين، لا أسعار جملة
+  // ٨. النتيجة المحصنة امنيا
   return {
     found: true,
     productId: Number(row.productId),
@@ -330,6 +424,7 @@ export async function lookupShelfPrice(
     productName: row.productName,
     brand: row.brand ?? null,
     category: row.category ?? null,
+    branchName,
     unitName: row.unitName,
     barcode: row.barcode ?? owner.primaryBarcode ?? code,
     price: effectivePrice,

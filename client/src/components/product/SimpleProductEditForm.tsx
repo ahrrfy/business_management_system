@@ -24,6 +24,7 @@ import { UnitPriceHistory } from "@/components/product/UnitPriceHistory";
 import { ProductVersionHistory } from "@/components/product/ProductVersionHistory";
 import { ProductCustomizationTemplateEditor } from "@/components/product/ProductCustomizationTemplateEditor";
 import { ProductRelatedProductsEditor } from "@/components/product/ProductRelatedProductsEditor";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { classifySeverity } from "@shared/priceSanity";
 import { RecordForm } from "@/components/form/RecordForm";
 import { trpc } from "@/lib/trpc";
@@ -149,6 +150,14 @@ export default function SimpleProductEditForm({
   const [brand, setBrand] = useState("");
   const [modelName, setModelName] = useState("");
   const [description, setDescription] = useState("");
+  const [internalName, setInternalName] = useState("");
+  const [storeTitle, setStoreTitle] = useState("");
+  const [seoTitle, setSeoTitle] = useState("");
+  const [shortTitle, setShortTitle] = useState("");
+  const [posLabel, setPosLabel] = useState("");
+  const [invoiceLabel, setInvoiceLabel] = useState("");
+  const [marketingCopy, setMarketingCopy] = useState("");
+  const [subDirty, setSubDirty] = useState({ customization: false, related: false });
   const [categoryId, setCategoryId] = useState<number | "">("");
   const [sku, setSku] = useState("");
   const [costPrice, setCostPrice] = useState("");
@@ -195,6 +204,13 @@ export default function SimpleProductEditForm({
       setBrand(d.brand ?? "");
       setModelName(d.modelName ?? "");
       setDescription(d.description ?? "");
+      setInternalName(d.internalName ?? "");
+      setStoreTitle(d.storeTitle ?? "");
+      setSeoTitle(d.seoTitle ?? "");
+      setShortTitle(d.shortTitle ?? "");
+      setPosLabel(d.posLabel ?? "");
+      setInvoiceLabel(d.invoiceLabel ?? "");
+      setMarketingCopy(d.marketingCopy ?? "");
       setCategoryId(d.categoryId ?? "");
       setIsCustomizable(d.isCustomizable);
       setAllowAutoCartRecommendations(d.allowAutoCartRecommendations);
@@ -284,13 +300,13 @@ export default function SimpleProductEditForm({
   const formSig = useMemo(
     // Codex #1010: هويّةُ الأمانة (الوسم + المودِع) جزءٌ من الحالة القابلة للتحرير — بلا إدراجها كان تغييرُها
     // وحده يُبقي `dirty=false` فتضيع بلا تحذيرٍ عند المغادرة. (`consignorName` عرضٌ فلا يدخل البصمة.)
-    () => JSON.stringify({ name, productType, brand, modelName, description, categoryId, sku, costPrice, minStock, reorderPoint, isCustomizable, allowAutoCartRecommendations, isActive, stockUsage, showInStore, allowBackorder, isConsignment: consignment.isConsignment, consignorId: consignment.consignorId, units, imagesSig }),
-    [name, productType, brand, modelName, description, categoryId, sku, costPrice, minStock, reorderPoint, isCustomizable, allowAutoCartRecommendations, isActive, stockUsage, showInStore, allowBackorder, consignment.isConsignment, consignment.consignorId, units, imagesSig]
+    () => JSON.stringify({ name, productType, brand, modelName, description, internalName, storeTitle, seoTitle, shortTitle, posLabel, invoiceLabel, marketingCopy, categoryId, sku, costPrice, minStock, reorderPoint, isCustomizable, allowAutoCartRecommendations, isActive, stockUsage, showInStore, allowBackorder, isConsignment: consignment.isConsignment, consignorId: consignment.consignorId, units, imagesSig }),
+    [name, productType, brand, modelName, description, internalName, storeTitle, seoTitle, shortTitle, posLabel, invoiceLabel, marketingCopy, categoryId, sku, costPrice, minStock, reorderPoint, isCustomizable, allowAutoCartRecommendations, isActive, stockUsage, showInStore, allowBackorder, consignment.isConsignment, consignment.consignorId, units, imagesSig]
   );
   useEffect(() => {
     if (hydrated && baseline.current === null) baseline.current = formSig;
   }, [hydrated, formSig]);
-  const dirty = (hydrated && baseline.current !== null && formSig !== baseline.current) || recipeSave.isDirty;
+  const dirty = (hydrated && baseline.current !== null && formSig !== baseline.current) || recipeSave.isDirty || subDirty.customization || subDirty.related;
   // الانتقال للتحرير المتقدّم يعيد التحميل من الخادم ⇒ نؤكّد قبل تجاهل تعديلات غير محفوظة.
   const goAdvanced = async () => {
     if (
@@ -346,7 +362,13 @@ export default function SimpleProductEditForm({
     setUnits((u) => [...u, { id: unitSeq.current++, name: "", factor: "", isBase: false, sellInStore: false, barcode: "", retail: "", wholesale: "", government: "" }]);
   const patchUnit = (id: number, patch: Partial<EditUnit>) =>
     setUnits((u) => u.map((x) => (x.id === id ? { ...x, ...patch } : x)));
-  const removeUnit = (id: number) => setUnits((u) => (u.length <= 1 ? u : u.filter((x) => x.id !== id)));
+  const removeUnit = (id: number) =>
+    setUnits((u) => {
+      if (u.length <= 1) return u;
+      const next = u.filter((x) => x.id !== id);
+      if (!next.some((x) => x.isBase)) next[0] = { ...next[0], isBase: true, factor: "1" };
+      return next;
+    });
   const setBaseUnit = (id: number) => setUnits((u) => u.map((x) => ({ ...x, isBase: x.id === id })));
 
   function validate(): string | null {
@@ -444,6 +466,13 @@ export default function SimpleProductEditForm({
       brand: brand.trim() || null,
       modelName: modelName.trim() || null,
       description: description.trim() || null,
+      internalName: internalName.trim() || null,
+      storeTitle: storeTitle.trim() || null,
+      seoTitle: seoTitle.trim() || null,
+      shortTitle: shortTitle.trim() || null,
+      posLabel: posLabel.trim() || null,
+      invoiceLabel: invoiceLabel.trim() || null,
+      marketingCopy: marketingCopy.trim() || null,
       categoryId: categoryId === "" ? null : Number(categoryId),
       isConsignment: consignment.isConsignment,
       consignorId: consignment.consignorId,
@@ -510,7 +539,7 @@ export default function SimpleProductEditForm({
     return res;
   }
 
-  if (product.isLoading) return <div className="p-10 text-center text-muted-foreground">جارٍ التحميل…</div>;
+  if (product.isLoading) return <div className="p-10 text-center text-muted-foreground">{ACTION_LABELS.loading}</div>;
   if (!product.data) return <div className="p-10 text-center text-muted-foreground">المنتج غير موجود.</div>;
 
   const totalStock = Object.values(currentStock).reduce((s, q) => s + (q || 0), 0);
@@ -554,7 +583,7 @@ export default function SimpleProductEditForm({
             setConsignment(val);
             if (val.isConsignment) setAllowBackorder(false);
           }}
-          disabled={totalStock !== 0}
+          disabled={hasStock}
           disabledHint="لا يمكن تغيير وسم الأمانة والرصيد غير صفري — صفِّر المخزون أولاً."
         />
       )}
@@ -599,8 +628,14 @@ export default function SimpleProductEditForm({
         facts={aiProductFacts}
         productId={productId}
         onApply={(draft) => {
-          setName(draft.seoTitle || draft.shortTitle);
+          if (!name.trim()) setName(draft.seoTitle || draft.shortTitle);
           setDescription(draft.description);
+          setSeoTitle(draft.seoTitle);
+          setStoreTitle(draft.seoTitle);
+          setShortTitle(draft.shortTitle);
+          setPosLabel(draft.posLabel);
+          setInvoiceLabel(draft.invoiceLabel);
+          setMarketingCopy(draft.marketingCopy);
         }}
       />
 
@@ -933,9 +968,16 @@ export default function SimpleProductEditForm({
       />
 
       {isCustomizable && (
-        <ProductCustomizationTemplateEditor productId={productId} enabled={isCustomizable} />
+        <ProductCustomizationTemplateEditor
+          productId={productId}
+          enabled={isCustomizable}
+          onDirtyChange={(d) => setSubDirty((prev) => (prev.customization === d ? prev : { ...prev, customization: d }))}
+        />
       )}
-      <ProductRelatedProductsEditor productId={productId} />
+      <ProductRelatedProductsEditor
+        productId={productId}
+        onDirtyChange={(d) => setSubDirty((prev) => (prev.related === d ? prev : { ...prev, related: d }))}
+      />
 
       <ProductRecipeSection
         productId={productId}

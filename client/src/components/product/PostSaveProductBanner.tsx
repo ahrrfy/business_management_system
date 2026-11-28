@@ -48,7 +48,7 @@ export function PostSaveProductBanner({
           </Link>
         </Button>
         <Button asChild size="sm" variant="outline" className="h-7 px-2 text-xs">
-          <Link href={`/barcode-labels?productId=${saved.productId}`}>
+          <Link href={`/catalog/barcodes?productId=${saved.productId}`}>
             <Barcode aria-hidden className="size-3.5" />
             طباعة ملصق باركود
           </Link>

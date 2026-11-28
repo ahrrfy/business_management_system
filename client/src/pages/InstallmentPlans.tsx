@@ -17,6 +17,8 @@ import { D, fmt } from "@/lib/money";
 import { getDeviceCode } from "@/lib/offline/outbox";
 import { POS_METHODS, type PosPaymentMethod } from "@/lib/paymentMethod";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { useOperationPermission } from "@/hooks/useOperationPermission";
+import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { exportRows } from "@/lib/export";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
@@ -69,7 +71,13 @@ type PayTarget = {
 
 const EMPTY_CUSTOMER: SmartCustomerValue = { customerId: null, name: "", phone: null, isNew: false };
 
-const todayYmd = () => new Date().toISOString().slice(0, 10);
+const BAGHDAD_OFFSET_MS = 3 * 60 * 60 * 1000;
+const toBaghdadYmd = (val: Date | string = new Date()) => {
+  const d = val instanceof Date ? val : new Date(val);
+  if (Number.isNaN(d.getTime())) return String(val).slice(0, 10);
+  return new Date(d.getTime() + BAGHDAD_OFFSET_MS).toISOString().slice(0, 10);
+};
+const todayYmd = () => toBaghdadYmd(new Date());
 const addDays = (ymd: string, days: number) => {
   const d = new Date(`${ymd}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
@@ -82,7 +90,9 @@ export default function InstallmentPlans() {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const isAdmin = me.data?.role === "admin";
-  const branches = trpc.branches.list.useQuery(undefined, { enabled: isAdmin });
+  const canCrossBranches = canUserCrossBranches(me.data);
+  const canCreatePlan = useOperationPermission("installments.create").allowed;
+  const branches = trpc.branches.list.useQuery(undefined, { enabled: canCrossBranches });
 
   // فلاتر القائمة
   const [branchFilter, setBranchFilter] = useState<number | undefined>(undefined);
@@ -181,9 +191,11 @@ export default function InstallmentPlans() {
         title="الأقساط"
         description="جدولة تحصيل ذمّة العميل بدفعات مجدولة — سداد كل قسط يُنشئ سند قبض حقيقياً موثقاً."
         actions={
-          <Button onClick={() => setCreateOpen(true)} className="gap-1.5">
-            <Plus className="size-4" aria-hidden /> خطة أقساط جديدة
-          </Button>
+          canCreatePlan ? (
+            <Button onClick={() => setCreateOpen(true)} className="gap-1.5">
+              <Plus className="size-4" aria-hidden /> خطة اقساط جديدة
+            </Button>
+          ) : undefined
         }
       />
 
@@ -309,7 +321,7 @@ export default function InstallmentPlans() {
                   { key: "paidAmount", header: "المدفوع", money: true, map: (r) => Number(r.paidAmount) },
                   { key: "status", header: "الحالة", map: (r) => PLAN_STATUS_AR[r.status]?.label ?? r.status },
                   { key: "nextDueDate", header: "القسط القادم", map: (r) => r.nextDueDate ?? "" },
-                  { key: "createdAt", header: "أُنشئت", map: (r) => (r.createdAt ? new Date(r.createdAt).toISOString().slice(0, 10) : "") },
+                  { key: "createdAt", header: "انشئت", map: (r) => (r.createdAt ? toBaghdadYmd(r.createdAt) : "") },
                 ],
               },
             )
@@ -343,7 +355,7 @@ export default function InstallmentPlans() {
                   { key: "paidAmount", header: "المدفوع", money: true, map: (r) => Number(r.paidAmount) },
                   { key: "status", header: "الحالة", map: (r) => PLAN_STATUS_AR[r.status]?.label ?? r.status },
                   { key: "nextDueDate", header: "القسط القادم", map: (r) => r.nextDueDate ?? "" },
-                  { key: "createdAt", header: "أُنشئت", map: (r) => (r.createdAt ? new Date(r.createdAt).toISOString().slice(0, 10) : "") },
+                  { key: "createdAt", header: "انشئت", map: (r) => (r.createdAt ? toBaghdadYmd(r.createdAt) : "") },
                 ],
               },
             )
@@ -369,14 +381,16 @@ export default function InstallmentPlans() {
       />
 
       {/* حوار الإنشاء */}
-      <CreatePlanDialog
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        isAdmin={isAdmin}
-        branches={branches.data ?? []}
-        myBranchId={me.data?.branchId != null ? Number(me.data.branchId) : null}
-        onCreated={async () => { setCreateOpen(false); await invalidateAll(); }}
-      />
+      {canCreatePlan && (
+        <CreatePlanDialog
+          open={createOpen}
+          onClose={() => setCreateOpen(false)}
+          canCrossBranches={canCrossBranches}
+          branches={branches.data ?? []}
+          myBranchId={me.data?.branchId != null ? Number(me.data.branchId) : null}
+          onCreated={async () => { setCreateOpen(false); await invalidateAll(); }}
+        />
+      )}
 
       {/* حوار التفاصيل */}
       {detailPlanId != null && (
@@ -488,14 +502,14 @@ interface DraftLine {
 function CreatePlanDialog({
   open,
   onClose,
-  isAdmin,
+  canCrossBranches,
   branches,
   myBranchId,
   onCreated,
 }: {
   open: boolean;
   onClose: () => void;
-  isAdmin: boolean;
+  canCrossBranches: boolean;
   branches: { id: number; name: string }[];
   myBranchId: number | null;
   onCreated: () => Promise<void> | void;
@@ -511,7 +525,7 @@ function CreatePlanDialog({
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [createClientRequestId, setCreateClientRequestId] = useState(() => crypto.randomUUID());
 
-  const effectiveBranch = isAdmin ? (branchId ?? branches[0]?.id ?? null) : myBranchId;
+  const effectiveBranch = canCrossBranches ? (branchId ?? myBranchId ?? branches[0]?.id ?? null) : myBranchId;
   const invoiceOptions = trpc.sales.list.useQuery(
     {
       customerId: customer.customerId ?? undefined,
@@ -632,7 +646,7 @@ function CreatePlanDialog({
                 <p className="text-xs text-destructive">اختر عميلاً قائماً — خطة الأقساط تتطلب عميلاً مسجَّلاً.</p>
               )}
             </div>
-            {isAdmin && (
+            {canCrossBranches && (
               <div className="space-y-1">
                 <Label>الفرع *</Label>
                 <AppSelect
@@ -650,6 +664,11 @@ function CreatePlanDialog({
                   ))}
                 </AppSelect>
               </div>
+            )}
+            {!canCrossBranches && effectiveBranch == null && (
+              <p className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive sm:col-span-2">
+                لا يمكن انشاء خطة اقساط لان حسابك غير مسند الى فرع — راجع الادارة لاسناد الفرع لحسابك.
+              </p>
             )}
             <div className="space-y-1 sm:col-span-2">
               <Label>الفاتورة المستحقّة *</Label>
@@ -678,8 +697,8 @@ function CreatePlanDialog({
               {invoiceOptions.isError && (
                 <p className="text-xs text-destructive">تعذّر تحميل فواتير العميل؛ أعد المحاولة قبل إنشاء الخطة.</p>
               )}
-              {customer.customerId != null && !invoiceOptions.isLoading && !invoiceOptions.isError && (invoiceOptions.data ?? []).length === 0 && (
-                <p className="text-xs text-muted-foreground">لا توجد فاتورة حيّة بمبلغ متبقٍّ لهذا العميل في الفرع المحدد.</p>
+              {effectiveBranch != null && customer.customerId != null && !invoiceOptions.isLoading && !invoiceOptions.isError && (invoiceOptions.data ?? []).length === 0 && (
+                <p className="text-xs text-muted-foreground">لا توجد فاتورة حية بمبلغ متبق لهذا العميل في الفرع المحدد.</p>
               )}
             </div>
             <div className="space-y-1">
@@ -845,8 +864,8 @@ function PayLineDialog({
       if (r.status === "UNALLOCATED") { notify.info("السند منفذ على حساب العميل؛ لم يخصص للقسط"); }
       else if (r.status === "PENDING_APPROVAL") {
         notify.ok(
-          `أُنشئ السند ${r.voucherNumber} بانتظار اعتماد مدير ثانٍ`,
-          "القسط يبقى معلَّقاً حتى الاعتماد — بعد الاعتماد من شاشة السندات أعد «سداد» لوسمه مسدَّداً.",
+          `انشئ السند ${r.voucherNumber} بانتظار اعتماد مدير ثان`,
+          "القسط يبقى معلقا حتى اعتماد السند، ويوسم مسددا تلقائيا فور اعتماده من شاشة السندات دون اعادة السداد.",
         );
       } else {
         notify.ok(`سُدِّد القسط — سند قبض ${r.voucherNumber}`, r.planCompleted ? "اكتملت كل أقساط الخطة." : undefined);
