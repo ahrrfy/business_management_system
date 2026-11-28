@@ -365,13 +365,15 @@ describe("Milestone 2 Challenger 1: Adversarial Verification", () => {
 
     it("backend issueInstantGift mutation enforces cashier limit and atomic transaction", () => {
       const routerContent = fs.readFileSync(CUSTOMER_ROUTER_FILE, "utf-8");
-      // Cashier gift cap of 50,000 IQD
-      expect(routerContent).toContain("const CASHIER_GIFT_CAP = new Decimal(50000);");
-      expect(routerContent).toContain("!isElevatedRole && amountDec.greaterThan(CASHIER_GIFT_CAP)");
+      expect(routerContent).toContain("issueInstantGift: customersCashierProcedure");
+      expect(routerContent).toContain("return issueCustomerInstantGift(input, actor);");
 
       const serviceContent = fs.readFileSync(FEEDBACK_SERVICE_FILE, "utf-8");
-      // Must wrap in database transaction
+      // Must wrap in database transaction and enforce live operational authority caps
       expect(serviceContent).toContain("return withTx(async (tx) => {");
+      expect(serviceContent).toContain("loadCurrentOperationalAuthorityTx(tx, actor.userId)");
+      expect(serviceContent).toContain("authority.caps.maxDiscountAmountIqd");
+      expect(serviceContent).toContain("amountDec.gt(maxCap)");
       // Must check feedback belongs to customer (IDOR protection)
       expect(serviceContent).toContain("eq(customerFeedback.id, input.feedbackId)");
       expect(serviceContent).toContain("eq(customerFeedback.customerId, input.customerId)");

@@ -34,6 +34,10 @@ import {
   users,
 } from "../../drizzle/schema";
 import { refoldMonthFingerprintAttendance } from "./hrDevices/attendanceFold";
+import {
+  lockLeaveEligibleEmployeeTx,
+  queryLeaveEligibleEmployeeBalances,
+} from "./hr/leaveEmployeeEligibility";
 import type { Tx } from "../db";
 import { requireDb, withTx, type Actor } from "./tx";
 import { extractInsertId } from "../lib/insertId";
@@ -187,30 +191,10 @@ function validateLeaveRange(input: LeaveInput): void {
 }
 
 async function createLeaveInTx(tx: Tx, input: LeaveInput): Promise<number> {
-  const [emp] = await tx
-    .select({
-      id: employees.id,
-      branchId: employees.branchId,
-      employmentStatus: employees.employmentStatus,
-      workSchedule: employees.workSchedule,
-    })
-    .from(employees)
-    .where(eq(employees.id, input.employeeId))
-    .for("update")
-    .limit(1);
+  const emp = await lockLeaveEligibleEmployeeTx(tx, input.employeeId);
   if (!emp) throw new Error("الموظف غير موجود");
   if (input.scopedBranchId != null && Number(emp.branchId) !== Number(input.scopedBranchId)) {
     throw new Error("لا يمكن تسجيل اجازة لموظف من فرع آخر");
-  }
-  if (emp.employmentStatus === "terminated") {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: appErrorMessage({
-        what: "لا يمكن تسجيل اجازة لموظف منتهي الخدمة",
-        why: "حالة التوظيف الحالية للموظف هي منتهي الخدمة ولا تقبل طلبات اجازة جديدة",
-        doThis: "اختر موظفا على راس العمل او اعد تفعيل خدمة الموظف رسميا اولا",
-      }),
-    });
   }
   const empSchedule =
     emp.workSchedule && typeof emp.workSchedule === "object"
@@ -750,48 +734,7 @@ export async function withdrawLatestMobileSelfLeave(input: {
 
 /** أرصدة الإجازات لكل موظف على رأس العمل: {id, name, annualLeaveBalance, sickLeaveBalance, department}. */
 export async function balances(scopedBranchId?: number | null) {
-  const db = requireDb();
-  const rows = await db
-    .select({
-      id: employees.id,
-      firstName: employees.firstName,
-      fatherName: employees.fatherName,
-      grandfatherName: employees.grandfatherName,
-      lastName: employees.lastName,
-      position: employees.position,
-      employmentStatus: employees.employmentStatus,
-      workSchedule: employees.workSchedule,
-      colorTag: employees.colorTag,
-      photoUrl: employees.photoUrl,
-      department: employees.department,
-      annualLeaveBalance: employees.annualLeaveBalance,
-      sickLeaveBalance: employees.sickLeaveBalance,
-    })
-    .from(employees)
-    .where(
-      and(
-        eq(employees.isActive, true),
-        inArray(employees.employmentStatus, ["active", "leave"]),
-        scopedBranchId != null ? eq(employees.branchId, scopedBranchId) : undefined,
-      ),
-    )
-    .orderBy(employees.firstName);
-
-  return rows.map((r) => ({
-    id: r.id,
-    name: fullEmployeeName(r),
-    position: r.position,
-    employmentStatus: r.employmentStatus,
-    workSchedule:
-      r.workSchedule && typeof r.workSchedule === "object"
-        ? (r.workSchedule as HrWorkSchedule)
-        : null,
-    colorTag: r.colorTag,
-    photoUrl: r.photoUrl,
-    department: r.department,
-    annualLeaveBalance: Number(r.annualLeaveBalance ?? 0),
-    sickLeaveBalance: Number(r.sickLeaveBalance ?? 0),
-  }));
+  return queryLeaveEligibleEmployeeBalances(scopedBranchId);
 }
 
 /**

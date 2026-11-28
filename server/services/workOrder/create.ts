@@ -953,7 +953,7 @@ export async function createWorkOrderInTx(
 
   await logAuditTx(
     tx,
-    { user: { id: actor.userId, role: actor.role ?? "cashier", branchId: input.branchId } },
+    { userId: actor.userId, branchId: input.branchId },
     {
       action: "workOrder.create",
       entityType: "workOrder",
