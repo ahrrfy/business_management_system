@@ -693,6 +693,23 @@ function SettingsTab({ party, canManage, canRecover, onChanged }: { party: Party
               <MoneyInput value={form.floatLimit} onChange={(v) => setForm({ ...form, floatLimit: v })} className="mt-1 h-10 text-end tabular-nums" ariaLabel="سقف العهدة" />
             </label>
           </div>
+          <label className="block text-sm font-bold">عتبة تاخير الطرد المفتوح SLA (بالايام — 0 لايقاف الحجب)
+            <Input
+              type="number"
+              min={0}
+              max={365}
+              dir="ltr"
+              value={String(form.maxOpenParcelAgeDays)}
+              onChange={(e) => {
+                const raw = e.target.value.trim();
+                const n = raw === "" ? 0 : Math.max(0, Math.min(365, Math.trunc(Number(raw) || 0)));
+                setForm({ ...form, maxOpenParcelAgeDays: n });
+              }}
+              className="mt-1 h-10 tabular-nums"
+              aria-label="عتبة تاخير الطرد المفتوح بالايام"
+            />
+            <span className="mt-1 block text-xs font-normal text-muted-foreground">يرفض الخادم اسناد طرود جديدة للجهة عند تجاوز هذا العمر بلا توريد او ارجاع (اضبط 0 لتجاوز الحجب التلقائي لهذه الجهة).</span>
+          </label>
           <div className="grid gap-2.5 sm:grid-cols-2">
             <label className="block text-sm font-bold">رقم الهوية
               <Input value={form.nationalId} onChange={(e) => setForm({ ...form, nationalId: e.target.value })} className="mt-1 h-10" />

@@ -624,11 +624,12 @@ export const customerRouter = router({
       z
         .object({
           customerId: z.number().int().positive().optional(),
+          branchId: z.number().int().positive().optional(),
           limit: z.number().int().positive().max(100).default(20),
         })
         .optional(),
     )
-    .query(async ({ input }) => listCustomerFeedback(input)),
+    .query(async ({ input, ctx }) => listCustomerFeedback(input, ctx.user)),
 
   /**
    * تسجيل تقييم أو شكوى للعميل مع تحليل المشاعر التلقائي

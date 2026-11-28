@@ -8,13 +8,15 @@
 //   • الحدّ الأدنى: إن كان total=0 لهذا المستخدم ⇒ نتخطّى (لا نُشتّت بلا سبب — يطابق سلوك MorningBrief).
 //   • القنوات: صندوق التطبيق + Web Push المتين + FCM الأصلي؛ عدم وجود VAPID لا يلغي الصندوق الداخلي.
 import cron, { type ScheduledTask } from "node-cron";
-import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
-import { branches, payrollObligations, users } from "../../drizzle/schema";
+import { and, asc, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { branches, payrollObligations, pushDailyClaim, users } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { isBackgroundOperationActive, runBackgroundJob } from "../lib/backgroundJobRunner";
 import { getDashboardMetrics } from "./reports/dashboard";
 import { createAppNotification } from "./appNotificationService";
 import { baghdadToday } from "./businessDay";
+import { applyDueEmployeeTransfersTx } from "./employeeTransferService";
+import { withTx } from "./tx";
 
 export async function notifyUpcomingPayrollDue(
   now = new Date(),
@@ -218,6 +220,17 @@ export async function runMorningBriefPush(): Promise<MorningPushRunResult> {
     result.skippedAlreadySent += payroll.skippedAlreadySent;
   } catch {
     result.failed++;
+  }
+  try {
+    const pruneCutoff = baghdadToday(new Date(Date.now() - 30 * 24 * 60 * 60 * 1_000));
+    await db.delete(pushDailyClaim).where(lt(pushDailyClaim.claimDay, pruneCutoff));
+  } catch {
+    // تقليم السجل التاريخي لا يوقف دورة الاشعارات
+  }
+  try {
+    await withTx((tx) => applyDueEmployeeTransfersTx(tx));
+  } catch {
+    // تنفيذ التنقلات المستحقة محمي بذاته
   }
   return result;
 }

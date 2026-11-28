@@ -1,9 +1,18 @@
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { conversationMessages, conversations, customers, users, workOrders } from "../../drizzle/schema";
 import { getDb } from "../db";
 import type { Tx } from "../db";
+import { phoneMatchSuffix } from "../lib/similarMatch";
+import { logger } from "../logger";
+import { sendInstagramDirectMessage } from "./integrationService";
 import { withTx, type Actor } from "./tx";
+import {
+  baghdadYmdCompact,
+  checkAutomationGate,
+  enqueueAndDispatch,
+} from "./whatsapp";
 
 /**
  * صَندوق الوارد المُوحَّد — شَريحة #5.
@@ -323,4 +332,152 @@ export async function setConversationStatus(conversationId: number, status: "OPE
     await tx.update(conversations).set({ status }).where(eq(conversations.id, conversationId));
     return { conversationId, status };
   });
+}
+
+export async function assertConversationCustomerNotOptedOut(
+  customerId: number | null | undefined,
+  channelHandle: string,
+): Promise<void> {
+  const db = getDb();
+  if (!db) return;
+  if (customerId != null) {
+    const [cust] = await db
+      .select({ waConsent: customers.waConsent })
+      .from(customers)
+      .where(eq(customers.id, Number(customerId)))
+      .limit(1);
+    if (cust?.waConsent === "OPTED_OUT") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن مراسلة هذا العميل عبر واتساب",
+          why: "العميل مسجل كرافض لاستلام رسائل واتساب (OPTED_OUT)",
+          doThis: "استخدم وسيلة تواصل اخرى او انتظر اعادة اشتراك العميل صراحة",
+        }),
+      });
+    }
+  }
+  const suffix = phoneMatchSuffix(channelHandle);
+  if (suffix) {
+    const [byPhone] = await db
+      .select({ waConsent: customers.waConsent })
+      .from(customers)
+      .where(
+        and(
+          eq(customers.waConsent, "OPTED_OUT"),
+          or(
+            sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.whatsapp}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+            sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+          ),
+        ),
+      )
+      .limit(1);
+    if (byPhone?.waConsent === "OPTED_OUT") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن مراسلة هذا الرقم عبر واتساب",
+          why: "صاحب الرقم مسجل كرافض لاستلام رسائل واتساب (OPTED_OUT)",
+          doThis: "تجنب مراسلة المنسحبين لحماية حساب واتساب الرسمي للشركة",
+        }),
+      });
+    }
+  }
+}
+
+export async function dispatchOutboundChannelMessage(params: {
+  branchId: number;
+  conversationId: number;
+  channel: ChannelKind;
+  channelHandle: string;
+  body: string | null;
+  mediaUrl: string | null;
+  mediaType: string | null;
+  authorUserId: number;
+}) {
+  if (params.channel === "PHONE" || params.channel === "WALK_IN" || params.channel === "OTHER") {
+    return addMessage({
+      conversationId: params.conversationId,
+      direction: "OUT",
+      body: params.body,
+      mediaUrl: params.mediaUrl,
+      mediaType: params.mediaType,
+      authorUserId: params.authorUserId,
+    });
+  }
+  if (params.channel === "INSTAGRAM") {
+    const text = params.body?.trim() ?? "";
+    if (!text || params.mediaUrl) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "ارسال الوسائط المباشر غير مدعوم على هذه القناة حاليا",
+          why: "يدعم ربط انستغرام ارسال الرسائل النصية المباشرة فقط",
+          doThis: "ارسل ردا نصيا للعميل او سجل المرفق كملاحظة داخلية",
+        }),
+      });
+    }
+    const sent = await sendInstagramDirectMessage(params.branchId, params.channelHandle, text);
+    return addMessage({
+      conversationId: params.conversationId,
+      direction: "OUT",
+      body: text,
+      externalId: sent.externalId,
+      authorUserId: params.authorUserId,
+      deliveryStatus: "SENT",
+    });
+  }
+  throw new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message: appErrorMessage({
+      what: "الارسال المباشر غير مفعل لهذه القناة",
+      why: `لا يوجد ناقل ارسال خارجي نشط لقناة ${params.channel} في هذا الفرع`,
+      doThis: "فعل تكامل القناة من شاشة الاعدادات او دون ملاحظة داخلية بدلا من رسالة صادرة",
+    }),
+  });
+}
+
+export async function maybeTriggerCsatOnResolve(conversationId: number): Promise<void> {
+  try {
+    const db = getDb();
+    if (!db) return;
+    const [conv] = await db
+      .select({
+        id: conversations.id,
+        branchId: conversations.branchId,
+        channel: conversations.channel,
+        channelHandle: conversations.channelHandle,
+        customerId: conversations.customerId,
+        lastInboundAt: conversations.lastInboundAt,
+      })
+      .from(conversations)
+      .where(eq(conversations.id, conversationId))
+      .limit(1);
+    if (!conv || conv.channel !== "WHATSAPP") return;
+    const gate = await checkAutomationGate("csatOnResolve", Number(conv.branchId));
+    if (!gate.ok) return;
+    const windowOpen =
+      conv.lastInboundAt != null &&
+      Date.now() - conv.lastInboundAt.getTime() < 24 * 3600 * 1000;
+    if (!windowOpen) return;
+    await assertConversationCustomerNotOptedOut(conv.customerId, conv.channelHandle);
+    const toPhoneE164 = conv.channelHandle.startsWith("+")
+      ? conv.channelHandle
+      : `+${conv.channelHandle}`;
+    await enqueueAndDispatch({
+      dedupeKey: `CSAT:${conversationId}:${baghdadYmdCompact()}`,
+      branchId: Number(conv.branchId),
+      conversationId,
+      toPhoneE164,
+      kind: "SESSION_TEXT",
+      payloadJson: {
+        text: "شكرا لتواصلك معنا. كيف تقيم مستوى الخدمة من 1 (غير راض) الى 5 (ممتاز)؟ ارسل رقما من 1 الى 5.",
+      },
+    });
+  } catch (e) {
+    logger.warn(
+      { err: e instanceof Error ? e.message : String(e), conversationId },
+      "csatOnResolve: تعذر جدولة استبيان الرضا عند ارشفة المحادثة",
+    );
+  }
 }

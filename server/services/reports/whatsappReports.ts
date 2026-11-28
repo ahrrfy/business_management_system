@@ -31,8 +31,16 @@
 // النِسَب المئوية (SLA/الحل من أوّل تواصل/إعادة الفتح/قمع الحملة) عبر decimal.js أيضاً (نمط
 // `pct` في courierPerformance.ts) تفادياً لانحراف الفاصلة العائمة.
 import Decimal from "decimal.js";
-import { and, eq, isNull, or, sql } from "drizzle-orm";
-import { users, waBroadcastRecipients, waBroadcasts } from "../../../drizzle/schema";
+import { and, eq, inArray, isNotNull, isNull, like, or, sql } from "drizzle-orm";
+import {
+  conversationMessages,
+  conversations,
+  customerFeedback,
+  users,
+  waBroadcastRecipients,
+  waBroadcasts,
+  waOutbox,
+} from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { localDayStart, localNextDayStart } from "../dateRange";
 import { money, toDbMoney } from "../money";
@@ -176,7 +184,102 @@ function finalizeBucket(kind: string, b: TaskAccBucket): TaskResponseMetrics {
 
 export async function taskResponseReport(input: WhatsappReportInput): Promise<TaskResponseReportResult> {
   const emptyOverall = finalizeBucket("ALL", newBucket());
-  return { from: input.from, to: input.to, overall: emptyOverall, byKind: [] };
+  const db = getDb();
+  if (!db) return { from: input.from, to: input.to, overall: emptyOverall, byKind: [] };
+
+  const start = localDayStart(input.from);
+  const endExclusive = localNextDayStart(input.to);
+  const conds = [
+    sql`${conversations.createdAt} >= ${start}`,
+    sql`${conversations.createdAt} < ${endExclusive}`,
+  ];
+  if (input.branchId) conds.push(eq(conversations.branchId, input.branchId));
+
+  const convRows = await db
+    .select({
+      id: conversations.id,
+      channel: conversations.channel,
+      status: conversations.status,
+      createdAt: conversations.createdAt,
+      updatedAt: conversations.updatedAt,
+      lastMessageAt: conversations.lastMessageAt,
+    })
+    .from(conversations)
+    .where(and(...conds))
+    .limit(MAX_SCAN);
+
+  if (convRows.length === 0) {
+    return { from: input.from, to: input.to, overall: emptyOverall, byKind: [] };
+  }
+
+  const convIds = convRows.map((c) => Number(c.id));
+  const msgStats = await db
+    .select({
+      conversationId: conversationMessages.conversationId,
+      firstInAt: sql<Date | string | null>`MIN(CASE WHEN ${conversationMessages.direction} = 'IN' THEN ${conversationMessages.createdAt} END)`,
+      firstOutAt: sql<Date | string | null>`MIN(CASE WHEN ${conversationMessages.direction} = 'OUT' THEN ${conversationMessages.createdAt} END)`,
+    })
+    .from(conversationMessages)
+    .where(inArray(conversationMessages.conversationId, convIds))
+    .groupBy(conversationMessages.conversationId);
+
+  const msgByConv = new Map<number, { firstInAt: Date | null; firstOutAt: Date | null }>();
+  for (const m of msgStats) {
+    msgByConv.set(Number(m.conversationId), {
+      firstInAt: m.firstInAt ? new Date(m.firstInAt) : null,
+      firstOutAt: m.firstOutAt ? new Date(m.firstOutAt) : null,
+    });
+  }
+
+  const overallBucket = newBucket();
+  const kindBuckets = new Map<string, TaskAccBucket>();
+
+  for (const c of convRows) {
+    const kind = String(c.channel || "WHATSAPP");
+    let kb = kindBuckets.get(kind);
+    if (!kb) {
+      kb = newBucket();
+      kindBuckets.set(kind, kb);
+    }
+    const st = msgByConv.get(Number(c.id));
+    const anchor = st?.firstInAt && st.firstInAt < c.createdAt ? st.firstInAt : c.createdAt;
+    const firstOut = st?.firstOutAt ?? null;
+    const frMin =
+      firstOut && firstOut.getTime() >= anchor.getTime()
+        ? diffMinutes(anchor, firstOut)
+        : null;
+    const isResolved = c.status === "ARCHIVED" || c.status === "CLOSED";
+    const resolvedAnchor = c.updatedAt ?? c.lastMessageAt ?? c.createdAt;
+    const resMin =
+      isResolved && resolvedAnchor.getTime() >= anchor.getTime()
+        ? diffMinutes(anchor, resolvedAnchor)
+        : null;
+
+    for (const b of [overallBucket, kb]) {
+      b.totalTasks++;
+      if (frMin != null) b.firstResponseMinutes.push(frMin);
+      if (isResolved) {
+        b.resolvedCount++;
+        b.firstContactResolutionCount++;
+        b.slaEligible++;
+        if (resMin != null) {
+          b.resolutionMinutes.push(resMin);
+          if (resMin <= 24 * 60) b.slaMet++;
+        }
+      }
+    }
+  }
+
+  const byKind = Array.from(kindBuckets.entries())
+    .map(([kind, b]) => finalizeBucket(kind, b))
+    .sort((a, b) => b.totalTasks - a.totalTasks);
+
+  return {
+    from: input.from,
+    to: input.to,
+    overall: finalizeBucket("ALL", overallBucket),
+    byKind,
+  };
 }
 
 // ═══════════════════════════════════ ٢) أحجام العمل لكل موظف ═══════════════════════════════════
@@ -202,7 +305,132 @@ export interface AgentVolumeReportResult {
 }
 
 export async function agentVolumeReport(input: WhatsappReportInput): Promise<AgentVolumeReportResult> {
-  return { from: input.from, to: input.to, rows: [] };
+  const db = getDb();
+  if (!db) return { from: input.from, to: input.to, rows: [] };
+
+  const start = localDayStart(input.from);
+  const endExclusive = localNextDayStart(input.to);
+  const conds = [
+    sql`${conversations.createdAt} >= ${start}`,
+    sql`${conversations.createdAt} < ${endExclusive}`,
+    isNotNull(conversations.assignedTo),
+  ];
+  if (input.branchId) conds.push(eq(conversations.branchId, input.branchId));
+
+  const convRows = await db
+    .select({
+      id: conversations.id,
+      assignedTo: conversations.assignedTo,
+      userName: users.name,
+      customerId: conversations.customerId,
+      status: conversations.status,
+      createdAt: conversations.createdAt,
+      updatedAt: conversations.updatedAt,
+      lastMessageAt: conversations.lastMessageAt,
+    })
+    .from(conversations)
+    .innerJoin(users, eq(conversations.assignedTo, users.id))
+    .where(and(...conds))
+    .limit(MAX_SCAN);
+
+  if (convRows.length === 0) {
+    return { from: input.from, to: input.to, rows: [] };
+  }
+
+  const customerIds = Array.from(
+    new Set(convRows.map((r) => r.customerId).filter((v): v is number => v != null).map(Number)),
+  );
+  const csatByCustomer = new Map<number, number[]>();
+  if (customerIds.length > 0) {
+    const fbConds = [
+      inArray(customerFeedback.customerId, customerIds),
+      sql`${customerFeedback.createdAt} >= ${start}`,
+      sql`${customerFeedback.createdAt} < ${endExclusive}`,
+    ];
+    if (input.branchId) fbConds.push(eq(customerFeedback.branchId, input.branchId));
+    const fbRows = await db
+      .select({
+        customerId: customerFeedback.customerId,
+        rating: customerFeedback.rating,
+      })
+      .from(customerFeedback)
+      .where(and(...fbConds));
+    for (const f of fbRows) {
+      const cid = Number(f.customerId);
+      const arr = csatByCustomer.get(cid) ?? [];
+      arr.push(Number(f.rating));
+      csatByCustomer.set(cid, arr);
+    }
+  }
+
+  const byAgent = new Map<
+    number,
+    {
+      userName: string;
+      assigned: number;
+      resolved: number;
+      open: number;
+      resMins: number[];
+      csatScores: number[];
+      seenCustomers: Set<number>;
+    }
+  >();
+
+  for (const r of convRows) {
+    const uid = Number(r.assignedTo);
+    let ag = byAgent.get(uid);
+    if (!ag) {
+      ag = {
+        userName: r.userName ?? `موظف #${uid}`,
+        assigned: 0,
+        resolved: 0,
+        open: 0,
+        resMins: [],
+        csatScores: [],
+        seenCustomers: new Set(),
+      };
+      byAgent.set(uid, ag);
+    }
+    ag.assigned++;
+    if (r.status === "ARCHIVED" || r.status === "CLOSED") {
+      ag.resolved++;
+      const endTs = r.updatedAt ?? r.lastMessageAt ?? r.createdAt;
+      if (endTs.getTime() >= r.createdAt.getTime()) {
+        ag.resMins.push(diffMinutes(r.createdAt, endTs));
+      }
+    } else {
+      ag.open++;
+    }
+    if (r.customerId != null) {
+      const cid = Number(r.customerId);
+      if (!ag.seenCustomers.has(cid)) {
+        ag.seenCustomers.add(cid);
+        const scores = csatByCustomer.get(cid);
+        if (scores) ag.csatScores.push(...scores);
+      }
+    }
+  }
+
+  const rows: AgentVolumeRow[] = Array.from(byAgent.entries())
+    .map(([userId, a]) => ({
+      userId,
+      userName: a.userName,
+      assigned: a.assigned,
+      resolved: a.resolved,
+      open: a.open,
+      avgResolutionMinutes: avgMinutes(a.resMins),
+      avgCsat:
+        a.csatScores.length > 0
+          ? new Decimal(a.csatScores.reduce((s, x) => s + x, 0))
+              .div(a.csatScores.length)
+              .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+              .toFixed(2)
+          : null,
+      csatCount: a.csatScores.length,
+    }))
+    .sort((a, b) => b.assigned - a.assigned);
+
+  return { from: input.from, to: input.to, rows };
 }
 
 // ══════════════════════════════════════ ٣) تقرير CSAT ══════════════════════════════════════
@@ -228,14 +456,78 @@ export interface CsatReportResult {
 
 export async function csatReport(input: WhatsappReportInput): Promise<CsatReportResult> {
   const emptyDist: CsatDistributionEntry[] = [1, 2, 3, 4, 5].map((score) => ({ score, count: 0 }));
+  const db = getDb();
+  if (!db) {
+    return {
+      from: input.from,
+      to: input.to,
+      requested: 0,
+      answered: 0,
+      responseRatePct: "0.00",
+      average: null,
+      distribution: emptyDist,
+    };
+  }
+
+  const start = localDayStart(input.from);
+  const endExclusive = localNextDayStart(input.to);
+
+  const outboxConds = [
+    like(waOutbox.dedupeKey, "CSAT:%"),
+    sql`${waOutbox.createdAt} >= ${start}`,
+    sql`${waOutbox.createdAt} < ${endExclusive}`,
+  ];
+  if (input.branchId) outboxConds.push(eq(waOutbox.branchId, input.branchId));
+
+  const [reqRow] = await db
+    .select({ cnt: sql<number>`COUNT(*)` })
+    .from(waOutbox)
+    .where(and(...outboxConds));
+
+  const fbConds = [
+    sql`${customerFeedback.createdAt} >= ${start}`,
+    sql`${customerFeedback.createdAt} < ${endExclusive}`,
+  ];
+  if (input.branchId) fbConds.push(eq(customerFeedback.branchId, input.branchId));
+
+  const fbRows = await db
+    .select({ rating: customerFeedback.rating })
+    .from(customerFeedback)
+    .where(and(...fbConds))
+    .limit(MAX_SCAN);
+
+  const counts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  let sum = 0;
+  let answered = 0;
+  for (const r of fbRows) {
+    const s = Math.max(1, Math.min(5, Math.round(Number(r.rating))));
+    counts[s] = (counts[s] ?? 0) + 1;
+    sum += s;
+    answered++;
+  }
+  const requested = Math.max(Number(reqRow?.cnt ?? 0), answered);
+  if (requested === 0 && answered === 0) {
+    return {
+      from: input.from,
+      to: input.to,
+      requested: 0,
+      answered: 0,
+      responseRatePct: "0.00",
+      average: null,
+      distribution: emptyDist,
+    };
+  }
   return {
     from: input.from,
     to: input.to,
-    requested: 0,
-    answered: 0,
-    responseRatePct: "0.00",
-    average: null,
-    distribution: emptyDist,
+    requested,
+    answered,
+    responseRatePct: pct(answered, requested),
+    average:
+      answered > 0
+        ? new Decimal(sum).div(answered).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2)
+        : null,
+    distribution: [1, 2, 3, 4, 5].map((score) => ({ score, count: counts[score] ?? 0 })),
   };
 }
 

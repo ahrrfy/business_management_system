@@ -29,7 +29,7 @@ import { exportRows } from "@/lib/export";
 import { EmpAvatar, iqd } from "@/lib/hr/ui";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
-import { D, round2 } from "@/lib/money";
+import { D, moneyInput, round2 } from "@/lib/money";
 import { PAY_TYPES, payTypeLabel, payrollItemNeedsAttention } from "@shared/hr";
 import { printPayslip, printBatchPayslips, type PayslipData } from "@/lib/printing/printPayslip";
 import { payrollStatusLabel as accrualStatusLabel, toExcelMoney } from "@/lib/payrollAccrual";
@@ -382,6 +382,7 @@ export default function Payroll() {
       itemSnapshotHash: item.snapshotHash,
       payTypeLabel: payTypeLabel(item.payType),
       baseSalary: item.payType === "monthly" ? round2(D(item.gross).minus(D(item.allowances))).toFixed(2) : null,
+      allowances: item.allowances,
       hours: item.hours,
       gross: item.gross,
       overtime: item.overtime,
@@ -1034,8 +1035,9 @@ function EditItemDialog({
     setNote(item.note ?? "");
   }
 
-  // الصافي يشمل العمولة الملتقطة (قراءة فقط هنا — تُعدَّل بإعادة احتساب التشغيلة قبل التوليد).
-  const newNet = item ? round2(D(item.gross).plus(D(overtime || 0)).plus(D(item.commission || 0)).minus(D(deductions || 0))).toFixed(2) : "0";
+  const otValid = !/[.,-]$/.test(overtime.trim()) && moneyInput(overtime).gte(0);
+  const dedValid = !/[.,-]$/.test(deductions.trim()) && moneyInput(deductions).gte(0);
+  const newNet = item ? round2(D(item.gross).plus(moneyInput(overtime)).plus(D(item.commission || 0)).minus(moneyInput(deductions))).toFixed(2) : "0";
 
   return (
     <Dialog open={!!item} onOpenChange={(o) => !o && onClose()}>
@@ -1080,8 +1082,8 @@ function EditItemDialog({
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>إلغاء</Button>
           <Button
-            onClick={() => onSave(round2(D(overtime || 0)).toFixed(2), round2(D(deductions || 0)).toFixed(2), note)}
-            disabled={saving}
+            onClick={() => onSave(round2(moneyInput(overtime)).toFixed(2), round2(moneyInput(deductions)).toFixed(2), note)}
+            disabled={saving || !otValid || !dedValid}
           >
             {saving ? ACTION_LABELS.saving : "حفظ"}
           </Button>

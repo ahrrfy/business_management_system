@@ -941,6 +941,7 @@ export async function getRecipe(id: number) {
       executionKind,
       canRunProduction: canRunProductionFor(head) && linesOut.length > 0,
       isActive: head.isActive === true,
+      recipeFingerprint: await storedRecipeFingerprint(tx, id),
       lines: linesOut,
     };
   });
@@ -1072,6 +1073,16 @@ export async function updateRecipeInTx(tx: Tx, id: number, input: CreateRecipeIn
     }
 
     try {
+      const existingNotesByVariant = new Map<number, Array<string | null>>();
+      for (const prevLine of current.lines) {
+        const list = existingNotesByVariant.get(prevLine.inputVariantId) ?? [];
+        list.push(prevLine.notes ?? null);
+        existingNotesByVariant.set(prevLine.inputVariantId, list);
+      }
+      const nextHeadNotes =
+        input.notes === undefined
+          ? current.head.notes
+          : input.notes?.trim() || null;
       await tx
         .update(productionRecipes)
         .set({
@@ -1081,7 +1092,7 @@ export async function updateRecipeInTx(tx: Tx, id: number, input: CreateRecipeIn
             money(input.laborPerOutputBase ?? "0"),
           ).toFixed(2),
           wasteStdPct: money(input.wasteStdPct ?? "0").toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
-          notes: input.notes?.trim() || null,
+          notes: nextHeadNotes,
         })
         .where(eq(productionRecipes.id, id));
       await tx
@@ -1089,16 +1100,24 @@ export async function updateRecipeInTx(tx: Tx, id: number, input: CreateRecipeIn
         .where(eq(productionRecipeLines.recipeId, id));
       if (input.lines.length > 0) {
         await tx.insert(productionRecipeLines).values(
-          input.lines.map((line) => ({
-            recipeId: id,
-            inputVariantId: line.inputVariantId,
-            inputProductUnitId: line.inputProductUnitId ?? null,
-            qtyPerOutputBase: money(line.qtyPerOutputBase)
-              .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
-              .toFixed(4),
-            allowVariantChoice: Boolean(line.allowVariantChoice),
-            notes: line.notes?.trim() || null,
-          })),
+          input.lines.map((line) => {
+            const prevQueue = existingNotesByVariant.get(line.inputVariantId);
+            const preservedLineNote =
+              prevQueue && prevQueue.length > 0 ? prevQueue.shift() ?? null : null;
+            return {
+              recipeId: id,
+              inputVariantId: line.inputVariantId,
+              inputProductUnitId: line.inputProductUnitId ?? null,
+              qtyPerOutputBase: money(line.qtyPerOutputBase)
+                .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+                .toFixed(4),
+              allowVariantChoice: Boolean(line.allowVariantChoice),
+              notes:
+                line.notes === undefined
+                  ? preservedLineNote
+                  : line.notes?.trim() || null,
+            };
+          }),
         );
       }
       return { recipeId: id, recipeFingerprint: await storedRecipeFingerprint(tx, id) };

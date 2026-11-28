@@ -16,6 +16,7 @@ import {
 } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { normalizeIraqPhoneE164 } from "../lib/phone";
+import { phoneMatchSuffix } from "../lib/similarMatch";
 import {
   generateOfficialDocumentPdf,
   officialDocumentFilename,
@@ -327,9 +328,40 @@ export async function getDocumentDeliveryReadiness(
       mode: "MANUAL",
       phone,
       filename,
-      reason: "العميل مسجّل كرافض لاستلام رسائل واتساب.",
+      reason: "العميل مسجل كرافض لاستلام رسائل واتساب.",
       templateName: null,
     };
+  }
+  const suffix = phoneMatchSuffix(phone);
+  if (suffix) {
+    const db = getDb();
+    if (db) {
+      const [optedOutByPhone] = await db
+        .select({ id: customers.id })
+        .from(customers)
+        .where(
+          and(
+            eq(customers.waConsent, "OPTED_OUT"),
+            or(
+              sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.whatsapp}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+              sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+              sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone2}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+              sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone3}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+            ),
+          ),
+        )
+        .limit(1);
+      if (optedOutByPhone) {
+        return {
+          automaticAvailable: false,
+          mode: "MANUAL",
+          phone,
+          filename,
+          reason: "الرقم المدخل مسجل كرافض لاستلام رسائل واتساب.",
+          templateName: null,
+        };
+      }
+    }
   }
   if (!(await getActiveWaIntegration(document.branchId))) {
     return {

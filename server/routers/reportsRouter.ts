@@ -929,9 +929,16 @@ export const reportsRouter = router({
    * المصدر صراحةً كي لا يُعرَض LIVE بوصفه تاريخياً.
    */
   inventoryValuationAt: reportsBranchScoped
-    .input(z.object({ cutoffDate: ymdStr }))
+    .input(
+      z.object({
+        cutoffDate: ymdStr,
+        branchId: z.number().int().positive().optional(),
+      }),
+    )
     .query(async ({ input, ctx }) => {
-      return withTx((tx) => readValuationAt(tx, input.cutoffDate, scopedBranchId(ctx)));
+      return withTx((tx) =>
+        readValuationAt(tx, input.cutoffDate, scopedBranchId(ctx, input.branchId)),
+      );
     }),
 
   /** التدفّق النقدي (أساس نقدي مباشر) — صافي المقبوضات حسب اتّجاه/طريقة الدفع. manager + عزل الفرع. */
@@ -2058,17 +2065,19 @@ export const reportsRouter = router({
         .optional(),
     )
     .query(async ({ input }) => {
-      const [{ reconcileDoubleEntry }, { canActivate }] = await Promise.all([
+      const [{ reconcileDoubleEntry }, { canActivate }, { getOperationalAuditLogs }] = await Promise.all([
         import("../services/reconcileService"),
         import("../services/accounting/activationGate"),
+        import("../services/reports/operationalAuditService"),
       ]);
       const month = input?.month ?? currentBaghdadMonth();
-      const [details, doubleEntry, activation] = await Promise.all([
+      const [details, doubleEntry, activation, operationalAudit] = await Promise.all([
         getFinancialReconciliationDetails(),
         reconcileDoubleEntry({ month, branchId: input?.branchId ?? null }),
         canActivate({ requireStatutoryCompliance: true }),
+        getOperationalAuditLogs(input?.branchId ?? null),
       ]);
-      return { ...details, doubleEntry, activation };
+      return { ...details, doubleEntry, activation, operationalAudit };
     }),
 
   /** الانتقالات كلها مدققة؛ ACTIVE حصراً عبر البوابة، وOFF طوارئ بسببٍ إلزامي بلا حذف اليومية. */

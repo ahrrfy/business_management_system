@@ -17,14 +17,17 @@
  * لا ذرّيٌّ عبر كامل الحدث، لكن **كل خطوة idempotent بذاتها** (dedup بـexternalId/dedupeKey) ⇒
  * إعادة معالجة حدثٍ فشل جزئياً تُكمل بأمان بلا ازدواج (الخطوات المكتملة سلفاً تصير no-op).
  */
-import { and, asc, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, like, lt, or, sql } from "drizzle-orm";
 import { isDupEntry } from "@shared/errorMap.ar";
 import {
   channelIntegrations,
   conversationMessages,
   conversations,
+  customerFeedback,
   customers,
+  users,
   waHubSettings,
+  waKeywordRules,
   waOutbox,
   waWebhookEvents,
 } from "../../../drizzle/schema";
@@ -35,7 +38,7 @@ import { addMessage, upsertConversation } from "../conversationService";
 import { requireDb, withTx } from "../tx";
 import { syncBroadcastRecipientFromOutbox } from "./broadcastDispatch";
 import { resolveWaSender } from "./contactResolver";
-import { baghdadYmdCompact, checkAutomationGate, isOutsideBusinessHours } from "./flowNotify";
+import { baghdadYmdCompact, checkAutomationGate, getWaHubSettings, isOutsideBusinessHours } from "./flowNotify";
 import { enqueueAndDispatch, enqueueOutbox } from "./outboxService";
 
 // ── أشكال حمولة Cloud API (تفكيك متسامح — أي حقل غائب لا يرمي) ──────────────────────────────
@@ -336,7 +339,128 @@ async function maybeSendWelcomeReply(params: {
   }
 }
 
-// ── CSAT — التقاط ردّ الزرّ التفاعلي (T4.2 §د) ───────────────────────────────────────────────────
+// ── CSAT — التقاط ردّ الزرّ التفاعلي والفرز الآلي ───────────────────────────────────────────────────
+
+async function maybeApplyInboundTriage(params: {
+  conversationId: number;
+  branchId: number;
+  messageBody: string;
+}): Promise<void> {
+  try {
+    const settings = await getWaHubSettings();
+    if (settings.killSwitch || !settings.autoTaskEnabled || settings.triageMode === "MANUAL") return;
+    const db = requireDb();
+    const [conv] = await db
+      .select({ assignedTo: conversations.assignedTo })
+      .from(conversations)
+      .where(eq(conversations.id, params.conversationId))
+      .limit(1);
+    if (!conv || conv.assignedTo != null) return;
+
+    const normalized = (params.messageBody ?? "").trim().toLowerCase();
+    const rules = await db
+      .select({
+        pattern: waKeywordRules.pattern,
+        matchKind: waKeywordRules.matchKind,
+      })
+      .from(waKeywordRules)
+      .where(
+        and(
+          eq(waKeywordRules.isActive, true),
+          or(isNull(waKeywordRules.branchId), eq(waKeywordRules.branchId, params.branchId)),
+        ),
+      )
+      .orderBy(desc(waKeywordRules.priority));
+
+    const matchedRule = rules.find((r) => {
+      const pat = (r.pattern ?? "").trim().toLowerCase();
+      return Boolean(pat) && normalized.includes(pat);
+    });
+    if (settings.triageMode === "KEYWORD_ONLY" && !matchedRule) return;
+
+    const [agent] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          eq(users.isActive, true),
+          eq(users.branchId, params.branchId),
+          inArray(users.role, ["cashier", "sales_rep", "manager"]),
+        ),
+      )
+      .orderBy(asc(users.id))
+      .limit(1);
+    if (!agent) return;
+
+    await db
+      .update(conversations)
+      .set({ assignedTo: Number(agent.id) })
+      .where(and(eq(conversations.id, params.conversationId), isNull(conversations.assignedTo)));
+  } catch (e) {
+    logger.warn({ err: e instanceof Error ? e.message : String(e) }, "wa-webhook: تعذر تطبيق الفرز الالي للمحادثة");
+  }
+}
+
+async function maybeCaptureCsatReply(params: {
+  conversationId: number;
+  branchId: number;
+  customerId: number | null;
+  messageBody: string;
+}): Promise<void> {
+  if (!params.customerId) return;
+  try {
+    const trimmed = (params.messageBody ?? "").trim();
+    if (!/^[1-5]$/.test(trimmed)) return;
+    const rating = Number(trimmed);
+    const db = requireDb();
+    const [prompt] = await db
+      .select({ id: waOutbox.id, createdAt: waOutbox.createdAt })
+      .from(waOutbox)
+      .where(
+        and(
+          eq(waOutbox.conversationId, params.conversationId),
+          like(waOutbox.dedupeKey, "CSAT:%"),
+        ),
+      )
+      .orderBy(desc(waOutbox.id))
+      .limit(1);
+    if (!prompt) return;
+
+    const [existing] = await db
+      .select({ id: customerFeedback.id })
+      .from(customerFeedback)
+      .where(
+        and(
+          eq(customerFeedback.customerId, params.customerId),
+          eq(customerFeedback.category, "GENERAL"),
+          sql`${customerFeedback.createdAt} >= ${prompt.createdAt}`,
+        ),
+      )
+      .limit(1);
+    if (existing) return;
+
+    const [actorUser] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.isActive, true))
+      .orderBy(asc(users.id))
+      .limit(1);
+    if (!actorUser) return;
+
+    await db.insert(customerFeedback).values({
+      customerId: params.customerId,
+      branchId: params.branchId,
+      rating,
+      category: "GENERAL",
+      sentiment: rating >= 4 ? "POSITIVE" : rating === 3 ? "NEUTRAL" : "NEGATIVE",
+      comment: `رد استبيان CSAT عبر واتساب (${rating}/5)`,
+      issueStatus: rating <= 2 ? "NEW" : rating === 3 ? "IN_PROGRESS" : "RESOLVED",
+      createdBy: Number(actorUser.id),
+    });
+  } catch (e) {
+    logger.warn({ err: e instanceof Error ? e.message : String(e) }, "wa-webhook: تعذر تسجيل رد استبيان CSAT");
+  }
+}
 
 
 
@@ -393,6 +517,8 @@ async function processInboundMessages(value: WaWebhookValue, branchId: number): 
       // بنك جهات الاتصال (S3، ٢٣/٧/٢٦): كلمة إلغاء اشتراك في الوارد ⇒ waConsent='OPTED_OUT' على
       // العميل المربوط. الدالة محميّة بذاتها (try/catch داخلي) — لا حاجة لغلافٍ هنا.
       await maybeCaptureOptOut(linkedCustomerId, desc.body);
+      await maybeCaptureCsatReply({ conversationId: conv.id, branchId, customerId: linkedCustomerId, messageBody: desc.body });
+      await maybeApplyInboundTriage({ conversationId: conv.id, branchId, messageBody: desc.body });
 
       // الأتمتة الخلفية (T4.2): الردّ الآلي (ترحيب/خارج الدوام) + التقاط تقييم CSAT — كلّها خلف
       // مفاتيح OFF افتراضياً ومحميّة بذاتها (try/catch داخلي في كل دالة) — لا تُفشِل الاستقبال أبداً.

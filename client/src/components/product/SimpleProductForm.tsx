@@ -372,9 +372,7 @@ export default function SimpleProductForm({
           minStock: clampInt(minStock),
           reorderPoint: clampInt(reorderPoint),
           isActive,
-          openingStockByBranch: branches
-            .map((b) => ({ branchId: b.id, qty: clampInt(stockByBranch[b.id] || "0") }))
-            .filter((x) => x.qty > 0),
+          openingStockByBranch: [],
           units: unitsPayload,
         },
       ],
@@ -804,24 +802,10 @@ export default function SimpleProductForm({
               </div>
             </Field>
           </div>
-          <div className="flex flex-wrap gap-3 border-t pt-4">
-            {branchesQ.isLoading ? (
-              <p className="text-xs text-muted-foreground py-2">جارٍ تحميل الفروع…</p>
-            ) : branches.length === 0 ? (
-              <p className="text-xs text-muted-foreground py-2">لا توجد فروع مُعرَّفة — أضِف فرعاً أولاً.</p>
-            ) : (
-              branches.map((b) => (
-                <Field key={b.id} label={`مخزون · ${b.name}`}>
-                  <NumberInput
-                    value={stockByBranch[b.id] || ""}
-                    onChange={(val) => setStockByBranch((s) => ({ ...s, [b.id]: val }))}
-                    className="w-28 text-center"
-                    placeholder="0"
-                    ariaLabel={`مخزون افتتاحي — ${b.name}`}
-                  />
-                </Field>
-              ))
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+            <div className="rounded-md border bg-[var(--sem-info-bg)] px-3 py-2 text-xs text-[var(--sem-info)] max-w-2xl">
+              يعرف الصنف الجديد برصيد افتتاحي صفري وفق القاعدة المحاسبية. بعد الحفظ يمكنك تثبيت الرصيد الفعلي عبر فاتورة شراء او جرد افتتاحي معتمد او تسوية مخزون.
+            </div>
             <Field label="الحالة">
               <div className="flex items-center gap-2 h-9">
                 <Switch checked={isActive} onCheckedChange={setIsActive} />

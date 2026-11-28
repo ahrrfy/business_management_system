@@ -16,7 +16,10 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
 export interface CustomerSearchPickerProps {
-  onSelectCustomer: (customerId: number) => void;
+  onSelectCustomer: (
+    customerId: number,
+    customer?: { id: number; name: string; phone?: string | null },
+  ) => void;
   className?: string;
   placeholder?: string;
 }
@@ -79,7 +82,11 @@ export function CustomerSearchPicker({
                   key={c.id}
                   type="button"
                   onClick={() => {
-                    onSelectCustomer(c.id);
+                    onSelectCustomer(c.id, {
+                      id: c.id,
+                      name: c.name,
+                      phone: c.phone,
+                    });
                     setQuery("");
                     setIsOpen(false);
                   }}

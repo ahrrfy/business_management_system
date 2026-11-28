@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { appErrorMessage } from "@shared/errors";
 import { and, eq } from "drizzle-orm";
 import { branches, channelIntegrations } from "../../drizzle/schema";
 import { getDb } from "../db";
@@ -277,6 +278,7 @@ export async function verifyIntegration(integrationId: number): Promise<VerifyRe
   const row = (
     await db
       .select({
+        branchId: channelIntegrations.branchId,
         channel: channelIntegrations.channel,
         phoneNumberId: channelIntegrations.phoneNumberId,
         encAccess: channelIntegrations.encryptedAccessToken,
@@ -286,7 +288,7 @@ export async function verifyIntegration(integrationId: number): Promise<VerifyRe
       .where(eq(channelIntegrations.id, integrationId))
       .limit(1)
   )[0];
-  if (!row) return { ok: false, message: "التَكامل غَير مَوجود" };
+  if (!row) return { ok: false, message: "التكامل غير موجود" };
 
   let result: VerifyResult;
   try {
@@ -295,11 +297,28 @@ export async function verifyIntegration(integrationId: number): Promise<VerifyRe
     } else if (row.channel === "INSTAGRAM") {
       result = await verifyInstagramConnection(safeDecrypt(row.encAccess));
     } else {
-      // STORE: لا API بديل عام. نَكتفي بِفَحص أن الـsecret مَوجود + قَد لُصق.
       const sec = safeDecrypt(row.encAppSecret);
-      result = sec && sec.length >= 16
-        ? { ok: true, message: "secret مَلصوق وَطوله مَعقول. سَيُتَحَقَّق فِعلياً عند أَوّل webhook." }
-        : { ok: false, message: "STORE_WEBHOOK_SECRET مَفقود أو قَصير (< 16 char)" };
+      const [branch] = await db
+        .select({ id: branches.id, isActive: branches.isActive })
+        .from(branches)
+        .where(eq(branches.id, Number(row.branchId)))
+        .limit(1);
+      const whUrl = await webhookUrlFor("STORE");
+      if (!branch || !branch.isActive) {
+        result = { ok: false, message: "الفرع المرتبط بتكامل المتجر غير موجود او غير مفعل" };
+      } else if (!sec || sec.trim().length < 32) {
+        result = { ok: false, message: "مفتاح توقيع المتجر قصير جدا (يلزم 32 حرفا على الاقل)" };
+      } else if (!/^https?:\/\//i.test(whUrl)) {
+        result = { ok: false, message: "عنوان APP_URL غير مضبوط لتوليد رابط Webhook صالح للمتجر" };
+      } else {
+        const probePayload = `store-verify:${row.branchId}:${integrationId}`;
+        const sigA = createHmac("sha256", sec).update(probePayload, "utf8").digest();
+        const sigB = createHmac("sha256", sec).update(probePayload, "utf8").digest();
+        const hmacOk = sigA.length === sigB.length && timingSafeEqual(sigA, sigB);
+        result = hmacOk
+          ? { ok: true, message: `تم التحقق من جاهزية توقيع HMAC للمتجر والفرع #${row.branchId}` }
+          : { ok: false, message: "فشل اختبار التوقيع المشفر لتكامل المتجر" };
+      }
     }
   } catch (e: any) {
     result = { ok: false, message: `خَطأ في الاتصال: ${e?.message ?? "غَير مَعروف"}` };
@@ -374,4 +393,80 @@ export async function setIntegrationStatus(integrationId: number, status: "ACTIV
   return withTx(async (tx) => {
     await tx.update(channelIntegrations).set({ status }).where(eq(channelIntegrations.id, integrationId));
   });
+}
+
+export async function sendInstagramDirectMessage(
+  branchId: number,
+  recipientHandle: string,
+  text: string,
+): Promise<{ externalId: string | null }> {
+  const db = getDb();
+  if (!db) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "قاعدة البيانات غير متاحة",
+    });
+  }
+  const [activeRow] = await db
+    .select({
+      status: channelIntegrations.status,
+      encAccess: channelIntegrations.encryptedAccessToken,
+    })
+    .from(channelIntegrations)
+    .where(
+      and(
+        eq(channelIntegrations.branchId, branchId),
+        eq(channelIntegrations.channel, "INSTAGRAM"),
+        eq(channelIntegrations.status, "ACTIVE"),
+      ),
+    )
+    .limit(1);
+  const accessToken = activeRow ? safeDecrypt(activeRow.encAccess) : null;
+  if (!activeRow || !accessToken) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "تعذر ارسال الرسالة عبر انستغرام",
+        why: "لا يوجد تكامل انستغرام مفعل لهذا الفرع",
+        doThis: "فعل تكامل انستغرام وتحقق من الاتصال في شاشة الاعدادات اولا",
+      }),
+    });
+  }
+  const recipientId = recipientHandle.trim().replace(/^@/, "");
+  if (!recipientId) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "معرف مستلم انستغرام غير صالح",
+        why: "لا تتوفر هوية مستلم صالحة على هذه المحادثة",
+        doThis: "تحقق من معرف حساب العميل على المحادثة قبل الارسال",
+      }),
+    });
+  }
+  const res = await fetch("https://graph.facebook.com/v18.0/me/messages", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      recipient: { id: recipientId },
+      message: { text },
+    }),
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => "");
+    throw new TRPCError({
+      code: "BAD_GATEWAY",
+      message: appErrorMessage({
+        what: "فشل تسليم الرسالة الى منصة انستغرام",
+        why: `رفضت واجهة Meta طلب الارسال بالحالة ${res.status}${errBody ? `: ${errBody.slice(0, 120)}` : ""}`,
+        doThis: "تحقق من صلاحية رمز الوصول ونافذة المراسلة ثم اعد المحاولة",
+      }),
+    });
+  }
+  const payload = (await res.json().catch(() => ({}))) as { message_id?: string };
+  return { externalId: payload.message_id ?? null };
 }

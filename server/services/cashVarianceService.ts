@@ -1439,7 +1439,14 @@ export async function listCashVarianceCases(
       )
       .where(baseWhere))[0]?.count ?? 0);
     const pageRows = await runner
-      .select({ case: cashVarianceCases, latestEvent: cashVarianceCaseEvents })
+      .select({
+        case: cashVarianceCases,
+        latestEvent: cashVarianceCaseEvents,
+        evidenceFileName: cashVarianceEvidenceDocuments.fileName,
+        evidenceMimeType: cashVarianceEvidenceDocuments.contentType,
+        evidenceSha256: cashVarianceEvidenceDocuments.contentHash,
+        evidenceByteLength: sql<number | null>`OCTET_LENGTH(${cashVarianceEvidenceDocuments.content})`,
+      })
       .from(cashVarianceCases)
       .innerJoin(latestVersions, eq(latestVersions.caseId, cashVarianceCases.id))
       .innerJoin(
@@ -1449,6 +1456,10 @@ export async function listCashVarianceCases(
           eq(cashVarianceCaseEvents.version, latestVersions.version),
         ),
       )
+      .leftJoin(
+        cashVarianceEvidenceDocuments,
+        eq(cashVarianceEvidenceDocuments.id, cashVarianceCases.evidenceDocumentId),
+      )
       .where(and(baseWhere, cursorWhere))
       .orderBy(
         oldestFirst ? asc(cashVarianceCases.createdAt) : desc(cashVarianceCases.createdAt),
@@ -1457,11 +1468,21 @@ export async function listCashVarianceCases(
       .limit(limit + 1);
     const hasMore = pageRows.length > limit;
     const page = hasMore ? pageRows.slice(0, limit) : pageRows;
-    const rows = page.map(({ case: row, latestEvent }) => ({
+    const rows = page.map(({ case: row, latestEvent, evidenceFileName, evidenceMimeType, evidenceSha256, evidenceByteLength }) => ({
       ...row,
       status: latestEvent.eventType,
       version: Number(latestEvent.version),
       latestEvent,
+      evidenceDocument:
+        evidenceFileName && evidenceMimeType && evidenceSha256
+          ? {
+              id: Number(row.evidenceDocumentId),
+              fileName: evidenceFileName,
+              mimeType: evidenceMimeType,
+              byteLength: Number(evidenceByteLength ?? 0),
+              sha256: evidenceSha256,
+            }
+          : null,
     }));
     const last = page.at(-1)?.case;
     return {
@@ -1475,7 +1496,11 @@ export async function listCashVarianceCases(
   }, { gate: "NONE" });
 }
 
-export async function getCashVarianceCase(caseId: number, actor: Actor) {
+export async function getCashVarianceCase(
+  caseId: number,
+  actor: Actor,
+  options?: { includeEvidenceContent?: boolean },
+) {
   return withTx(async (tx) => {
     await assertCashVarianceOperation(tx, actor, "treasury.cashVariance.get");
     const row = (
@@ -1498,12 +1523,39 @@ export async function getCashVarianceCase(caseId: number, actor: Actor) {
     if (!latest) {
       throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "سجل حالة فرق النقد غير مكتمل" });
     }
+    const evMeta = (
+      await tx
+        .select({
+          id: cashVarianceEvidenceDocuments.id,
+          fileName: cashVarianceEvidenceDocuments.fileName,
+          mimeType: cashVarianceEvidenceDocuments.contentType,
+          sha256: cashVarianceEvidenceDocuments.contentHash,
+          byteLength: sql<number>`OCTET_LENGTH(${cashVarianceEvidenceDocuments.content})`,
+          ...(options?.includeEvidenceContent ? { content: cashVarianceEvidenceDocuments.content } : {}),
+        })
+        .from(cashVarianceEvidenceDocuments)
+        .where(eq(cashVarianceEvidenceDocuments.id, Number(row.evidenceDocumentId)))
+        .limit(1)
+    )[0];
+    const rawBuf = options?.includeEvidenceContent && evMeta && "content" in evMeta && evMeta.content != null
+      ? Buffer.from(evMeta.content as Buffer)
+      : null;
     return {
       ...row,
       status: latest.eventType,
       version: Number(latest.version),
       latestEvent: latest,
       events,
+      evidenceDocument: evMeta
+        ? {
+            id: Number(evMeta.id),
+            fileName: evMeta.fileName,
+            mimeType: evMeta.mimeType,
+            byteLength: Number(evMeta.byteLength ?? 0),
+            sha256: evMeta.sha256,
+            dataUrl: rawBuf ? `data:${evMeta.mimeType};base64,${rawBuf.toString("base64")}` : null,
+          }
+        : null,
       decisionPolicy: cashVarianceDecisionPolicy(row, latest.eventType, actor),
     };
   }, { gate: "NONE" });

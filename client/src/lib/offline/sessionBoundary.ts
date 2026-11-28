@@ -14,7 +14,10 @@ import {
   PREFLIGHT_INTENT_IDB_KEY_PREFIX,
   clearActiveOfflineCaptureGrant,
 } from "./outbox";
+import { setCountQueueActorScope } from "@/lib/countQueue";
 import { lockOfflineSession } from "./pinLock";
+
+const FINANCIAL_INTENT_KEY_PREFIX = "financial-intent:v1:";
 
 type SessionBoundaryDependencies = {
   loadStudioIdentity: () => Promise<StudioDraftIdentity | null>;
@@ -64,6 +67,7 @@ export async function resetSessionForLogin(
   nextScope: StudioTenantScope,
   dependencies: SessionBoundaryDependencies = studioDraftDependencies,
 ): Promise<void> {
+  setCountQueueActorScope(nextScope.userId);
   await resetSessionQueryCache(queryClient);
   await Promise.resolve().then(() => dependencies.purgeReceptionSnapshots()).catch(() => undefined);
   const previousIdentity = await dependencies.loadStudioIdentity().catch(() => null);
@@ -92,20 +96,28 @@ function isMissingIndexedDbError(err: unknown): boolean {
 }
 
 export function purgeLogoutBrowserArtifacts(): void {
+  setCountQueueActorScope(null);
   if (typeof window === "undefined") return;
   try {
     window.sessionStorage?.clear?.();
   } catch {}
   if (typeof localStorage === "undefined") return;
   try {
+    const preservedFinancialEntries: Array<[string, string]> = [];
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const key = localStorage.key(i);
-      if (
-        key &&
-        (key.startsWith("alroya.posTabs.v2") || key === "barcodeLabels.queue.v1")
-      ) {
+      if (!key) continue;
+      if (key.startsWith(FINANCIAL_INTENT_KEY_PREFIX)) {
+        const val = localStorage.getItem(key);
+        if (val != null) preservedFinancialEntries.push([key, val]);
+        continue;
+      }
+      if (key.startsWith("alroya.posTabs.v2") || key === "barcodeLabels.queue.v1") {
         localStorage.removeItem(key);
       }
+    }
+    for (const [k, v] of preservedFinancialEntries) {
+      if (localStorage.getItem(k) == null) localStorage.setItem(k, v);
     }
   } catch {}
 }
@@ -146,7 +158,12 @@ export async function resetSessionForLogout(
           ? await offlineDb.meta.toArray().catch(() => [])
           : [];
       const extraPreserved = allMeta
-        .filter((r) => typeof r?.key === "string" && r.key.startsWith(PREFLIGHT_INTENT_IDB_KEY_PREFIX))
+        .filter(
+          (r) =>
+            typeof r?.key === "string" &&
+            (r.key.startsWith(PREFLIGHT_INTENT_IDB_KEY_PREFIX) ||
+              r.key.startsWith(FINANCIAL_INTENT_KEY_PREFIX)),
+        )
         .map((r) => r.key);
       return offlineDb.meta
         .where("key")

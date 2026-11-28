@@ -39,6 +39,7 @@ import { normalizeArabicSearch } from "../../shared/storefrontSearchNormalize";
 import { decodeDataUrl, productImageUrl, withPublicProductImageWidth } from "../imageRoute";
 import type { PublicProductImageWidth } from "../lib/imageStore";
 import { withTx } from "./tx";
+import { baghdadDateStr } from "./businessDay";
 import { money, toDbMoney } from "./money";
 import { loadPromotionRuleSnapshot, resolvePromotionFromSnapshot } from "./salesPromotionService";
 import { formatPromotionSummary, type PromotionType } from "@shared/promotionEngine";
@@ -1703,12 +1704,9 @@ export async function storefrontOffers(branchIdInput?: number): Promise<Storefro
     const id = Number(r.id);
     const catIds = catsByOffer.get(id) ?? [];
     const prodIds = prodsByOffer.get(id) ?? [];
-    const effectiveToYmd =
-      r.effectiveTo instanceof Date
-        ? r.effectiveTo.toISOString().slice(0, 10)
-        : r.effectiveTo
-          ? String(r.effectiveTo).slice(0, 10)
-          : null;
+    const effectiveToYmd = r.effectiveTo
+      ? baghdadDateStr(r.effectiveTo as Date | string)
+      : null;
     return {
       id,
       name: r.name,
