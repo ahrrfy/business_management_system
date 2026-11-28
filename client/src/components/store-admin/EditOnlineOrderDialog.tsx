@@ -469,7 +469,7 @@ export function EditOnlineOrderDialog({
     [detailFrame?.items, items],
   );
 
-  function handleSave() {
+  async function handleSave() {
     if (!orderId || detailFrame?.id !== orderId || !detailFrame.baselineFingerprint || hasConflict) return;
     if (items.length === 0) {
       notify.err("يجب أن يحتوي الطلب على صنف واحد على الأقل");
@@ -478,8 +478,43 @@ export function EditOnlineOrderDialog({
     // Verify all items have valid productUnitId
     const invalidItem = items.find((it) => !it.productUnitId || it.productUnitId <= 0);
     if (invalidItem) {
-      notify.err(`الصنف «${invalidItem.productName}» ليس له معرّف وحدة بيع صحيح`);
+      notify.err(`الصنف «${invalidItem.productName}» ليس له معرف وحدة بيع صحيح`);
       return;
+    }
+
+    let finalLat = latitude;
+    let finalLng = longitude;
+    const pendingMapInput = mapLinkDraft.trim();
+    if (pendingMapInput) {
+      const direct = parseGeoCoordinates(pendingMapInput);
+      if (direct) {
+        finalLat = direct.lat;
+        finalLng = direct.lng;
+        setLatitude(direct.lat);
+        setLongitude(direct.lng);
+        setMapLinkDraft("");
+      } else {
+        const shortUrl = extractShortMapUrl(pendingMapInput);
+        if (shortUrl && resolveUrlM) {
+          setResolvingMapLink(true);
+          try {
+            const resolved = await resolveUrlM.mutateAsync({ url: shortUrl });
+            finalLat = resolved.lat;
+            finalLng = resolved.lng;
+            setLatitude(resolved.lat);
+            setLongitude(resolved.lng);
+            setMapLinkDraft("");
+          } catch (err) {
+            notify.err(err);
+            return;
+          } finally {
+            setResolvingMapLink(false);
+          }
+        } else {
+          notify.err("تعذر استخراج إحداثيات صحيحة من رابط الخريطة المدخل — صحح الرابط أو امسحه قبل الحفظ");
+          return;
+        }
+      }
     }
 
     updateMutation.mutate({
@@ -490,8 +525,8 @@ export function EditOnlineOrderDialog({
       governorate,
       shippingAddress: shippingAddress.trim() || null,
       notes: notes.trim() || null,
-      latitude: latitude != null ? String(latitude) : null,
-      longitude: longitude != null ? String(longitude) : null,
+      latitude: finalLat != null ? String(finalLat) : null,
+      longitude: finalLng != null ? String(finalLng) : null,
       items:
         itemsLocked || !itemsModified
           ? undefined
@@ -926,8 +961,8 @@ export function EditOnlineOrderDialog({
           </Button>
           <Button
             type="button"
-            onClick={handleSave}
-            disabled={updateMutation.isPending || isLoading || items.length === 0 || hasConflict || !detailFrame?.baselineFingerprint || detailFrame.id !== orderId}
+            onClick={() => void handleSave()}
+            disabled={resolvingMapLink || updateMutation.isPending || isLoading || items.length === 0 || hasConflict || !detailFrame?.baselineFingerprint || detailFrame.id !== orderId}
             className="gap-2"
           >
             {updateMutation.isPending && <Loader2 className="size-4 animate-spin" />}

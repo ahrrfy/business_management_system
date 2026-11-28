@@ -1146,10 +1146,18 @@ export async function createPurchaseOrder(
         }),
       });
     }
+    const resolvedOrderDate =
+      input.orderDate && /^\d{4}-\d{2}-\d{2}$/.test(input.orderDate)
+        ? new Date(`${input.orderDate}T12:00:00.000Z`)
+        : new Date();
     const expectedDeliveryDate =
-      sup.leadTimeDays != null && Number(sup.leadTimeDays) > 0
-        ? new Date(Date.now() + Number(sup.leadTimeDays) * 86_400_000)
-        : null;
+      input.expectedDeliveryDate && /^\d{4}-\d{2}-\d{2}$/.test(input.expectedDeliveryDate)
+        ? new Date(`${input.expectedDeliveryDate}T00:00:00.000Z`)
+        : input.expectedDeliveryDate === null
+          ? null
+          : sup.leadTimeDays != null && Number(sup.leadTimeDays) > 0
+            ? new Date(resolvedOrderDate.getTime() + Number(sup.leadTimeDays) * 86_400_000)
+            : null;
     const settlementType = input.settlementType ?? "CREDIT";
     if (agreedCurrency === "USD" && settlementType === "CASH") {
       throw new TRPCError({
@@ -1173,6 +1181,7 @@ export async function createPurchaseOrder(
       poNumber,
       supplierId: input.supplierId,
       branchId: input.branchId,
+      orderDate: resolvedOrderDate,
       subtotal: subtotal.toFixed(2),
       taxAmount: tax.toFixed(2),
       taxRatePercent: taxRate.toFixed(2),
@@ -1206,6 +1215,7 @@ export async function createPurchaseOrder(
       purchaseOrderId,
       actorUserId: actor.userId,
       reason: input.revisionReason?.trim() || "إنشاء أمر الشراء",
+      dueDate: settlementType === "CREDIT" ? (input.dueDate ?? null) : null,
       cashSource: declaredCashSource,
       tender: declaredTender,
     });
@@ -1553,11 +1563,23 @@ export async function updatePurchaseOrder(
 
     const previousRevisionId =
       po.currentRevisionId == null ? null : Number(po.currentRevisionId);
+    const nextOrderDate =
+      input.orderDate && /^\d{4}-\d{2}-\d{2}$/.test(input.orderDate)
+        ? new Date(`${input.orderDate}T12:00:00.000Z`)
+        : po.orderDate;
+    const nextExpectedDeliveryDate =
+      input.expectedDeliveryDate !== undefined
+        ? input.expectedDeliveryDate && /^\d{4}-\d{2}-\d{2}$/.test(input.expectedDeliveryDate)
+          ? new Date(`${input.expectedDeliveryDate}T00:00:00.000Z`)
+          : null
+        : po.expectedDeliveryDate;
     await tx
       .update(purchaseOrders)
       .set({
         supplierId: input.supplierId,
         settlementType: effectiveSettlementType,
+        orderDate: nextOrderDate,
+        expectedDeliveryDate: nextExpectedDeliveryDate,
         subtotal: subtotal.toFixed(2),
         taxAmount: tax.toFixed(2),
         taxRatePercent: taxRate.toFixed(2),
@@ -1620,6 +1642,7 @@ export async function updatePurchaseOrder(
       purchaseOrderId: input.purchaseOrderId,
       actorUserId: actor.userId,
       reason: input.revisionReason,
+      dueDate: effectiveSettlementType === "CREDIT" ? (input.dueDate ?? null) : null,
       cashSource: declaredCashSource,
       tender: declaredTender,
     });

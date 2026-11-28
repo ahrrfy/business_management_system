@@ -13,6 +13,28 @@ function foldEasternDigits(s: string): string {
     .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06f0));
 }
 
+// ────────────────────────────── كاش أسماء الفروع ──────────────────────────────
+
+const BRANCH_CACHE_TTL_MS = 60_000;
+let cachedBranches: { expiresAt: number; byId: Map<number, string> } | null = null;
+
+async function getBranchNameMap(
+  db: NonNullable<ReturnType<typeof getDb>>,
+): Promise<Map<number, string>> {
+  const now = Date.now();
+  if (cachedBranches && cachedBranches.expiresAt > now) {
+    return cachedBranches.byId;
+  }
+  const rows = await db.select({ id: branches.id, name: branches.name }).from(branches);
+  const byId = new Map<number, string>(rows.map((r) => [Number(r.id), r.name]));
+  cachedBranches = { expiresAt: now + BRANCH_CACHE_TTL_MS, byId };
+  return byId;
+}
+
+export function invalidateSearchBranchCache(): void {
+  cachedBranches = null;
+}
+
 // ────────────────────────────── الموظفون (HR) ──────────────────────────────
 
 async function searchEmployees(
@@ -52,32 +74,35 @@ async function searchEmployees(
     }
     conds.push(or(...orConds));
   }
-  const rows = await db
-    .select({
-      id: employees.id,
-      firstName: employees.firstName,
-      fatherName: employees.fatherName,
-      grandfatherName: employees.grandfatherName,
-      lastName: employees.lastName,
-      position: employees.position,
-      department: employees.department,
-      phone: employees.phone,
-      branchName: branches.name,
-    })
-    .from(employees)
-    .leftJoin(branches, eq(branches.id, employees.branchId))
-    .where(and(...conds))
-    .orderBy(asc(employees.firstName), desc(employees.id))
-    .limit(limit);
+  const [rows, branchMap] = await Promise.all([
+    db
+      .select({
+        id: employees.id,
+        firstName: employees.firstName,
+        fatherName: employees.fatherName,
+        grandfatherName: employees.grandfatherName,
+        lastName: employees.lastName,
+        position: employees.position,
+        department: employees.department,
+        phone: employees.phone,
+        branchId: employees.branchId,
+      })
+      .from(employees)
+      .where(and(...conds))
+      .orderBy(asc(employees.firstName), desc(employees.id))
+      .limit(limit),
+    getBranchNameMap(db),
+  ]);
 
   return rows.map((r) => {
     const name = fullEmployeeName(r);
+    const branchName = r.branchId != null ? branchMap.get(Number(r.branchId)) : null;
     return {
       type: "EMPLOYEE" as const,
       id: r.id,
       title: name,
       subtitle: [r.position, r.department].filter(Boolean).join(" · ") || r.phone || null,
-      meta: [`EMP-${r.id}`, r.branchName].filter(Boolean).join(" · "),
+      meta: [`EMP-${r.id}`, branchName].filter(Boolean).join(" · "),
       route: `/hr/employees/${r.id}`,
       rank: code ? 0 : name.toLowerCase().startsWith(query.toLowerCase()) ? 1 : 2,
     };

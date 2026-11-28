@@ -15,6 +15,7 @@ import {
   listPurchaseTenderSources,
   readPurchaseTenderTx,
 } from "../services/purchase/tender";
+import { readPurchaseRevisionDueDateTx } from "../services/purchase/revisions";
 import {
   accrualObligations,
   accrualObligationEvents,
@@ -329,6 +330,9 @@ export const purchaseRouter = router({
         .object({
           supplierId: z.number().int().positive(),
           branchId: z.number().int().positive(),
+          orderDate: ymd.optional(),
+          expectedDeliveryDate: ymd.nullish(),
+          dueDate: ymd.nullish(),
           // PROC-03: نسبة الضريبة مُقيّدة [٠،١٠٠] على حدّ الثقة (كانت z.string() بلا قيد ⇒ ضريبة سالبة).
           taxRatePercent: percentString.optional(),
           settlementType: z.enum(["CASH", "CREDIT"]).optional(),
@@ -429,6 +433,9 @@ export const purchaseRouter = router({
         expectedVersion: z.number().int().positive(),
         revisionReason: z.string().trim().min(3).max(500),
         supplierId: z.number().int().positive(),
+        orderDate: ymd.optional(),
+        expectedDeliveryDate: ymd.nullish(),
+        dueDate: ymd.nullish(),
         settlementType: z.enum(["CASH", "CREDIT"]).optional(),
         tender: purchaseTenderSchema.nullish(),
         cashSource: z
@@ -1637,6 +1644,10 @@ export const purchaseRouter = router({
         };
       }
 
+      const dueDate = await readPurchaseRevisionDueDateTx(
+        db,
+        po.currentRevisionId == null ? null : Number(po.currentRevisionId),
+      );
       // حجب التكلفة عن غير المدير — نمط saleRouter.get:371. usdTotal/agreedRate تكلفة أيضاً (بعملة أخرى).
       if (!canSeeCostForUser(ctx.user)) {
         // 0204: الخصم وسعرُ ما قبله **تكلفةٌ أيضاً** (يكشفان بنية سعر المورّد) ⇒ يُحجبان مع البقيّة.
@@ -1677,6 +1688,7 @@ export const purchaseRouter = router({
         );
         return {
           ...poMasked,
+          dueDate,
           tender: null,
           legacyCashSource: null,
           goodsPaymentSummary: null,
@@ -1723,6 +1735,7 @@ export const purchaseRouter = router({
       );
       return {
         ...po,
+        dueDate,
         tender,
         legacyCashSource,
         goodsPaymentSummary,

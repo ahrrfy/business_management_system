@@ -46,6 +46,29 @@ export type PurchaseRevisionAllocationDraft = {
   allocatedBaseQuantity: number;
 };
 
+export async function readPurchaseRevisionDueDateTx(
+  db: Pick<Tx, "select">,
+  revisionId: number | null | undefined,
+): Promise<string | null> {
+  if (revisionId == null || !Number.isInteger(revisionId) || revisionId <= 0) {
+    return null;
+  }
+  const [rev] = await db
+    .select({ payloadCanonical: purchaseOrderRevisions.payloadCanonical })
+    .from(purchaseOrderRevisions)
+    .where(eq(purchaseOrderRevisions.id, revisionId))
+    .limit(1);
+  if (!rev?.payloadCanonical) return null;
+  try {
+    const parsed = JSON.parse(rev.payloadCanonical) as { dueDate?: unknown };
+    return typeof parsed?.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dueDate)
+      ? parsed.dueDate
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * ينشئ لقطة ثابتة من projection الحالي. يجب أن يكون المستدعي قد قفل صف الأمر؛ بذلك يكون
  * رقم النسخة والبنود والـprojection وثيقةً ذرية واحدة ولا يمكن لمحررين إنشاء الرقم نفسه.
@@ -58,6 +81,7 @@ export async function createPurchaseOrderRevisionTx(
     reason: string;
     origin?: "NATIVE" | "LEGACY";
     allowHistoricalCycle?: boolean;
+    dueDate?: string | null;
     tender?: PurchaseTenderInput | null;
     cashSource?: {
       mode: "DRAWER" | "TREASURY";
@@ -128,11 +152,23 @@ export async function createPurchaseOrderRevisionTx(
       id: purchaseOrderRevisions.id,
       revisionNo: purchaseOrderRevisions.revisionNo,
       payloadHash: purchaseOrderRevisions.payloadHash,
+      payloadCanonical: purchaseOrderRevisions.payloadCanonical,
     })
     .from(purchaseOrderRevisions)
     .where(eq(purchaseOrderRevisions.purchaseOrderId, input.purchaseOrderId))
     .orderBy(desc(purchaseOrderRevisions.revisionNo))
     .limit(1);
+  let previousDueDate: string | null = null;
+  if (latest?.payloadCanonical) {
+    try {
+      const parsed = JSON.parse(latest.payloadCanonical) as { dueDate?: unknown };
+      if (typeof parsed.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dueDate)) {
+        previousDueDate = parsed.dueDate;
+      }
+    } catch {
+      /* ignore malformed legacy revision json */
+    }
+  }
 
   const items = rows.map((row, index) => {
     const desc = variantDescriptor({
@@ -170,13 +206,21 @@ export async function createPurchaseOrderRevisionTx(
       unitNameSnapshot: row.unitName == null ? null : String(row.unitName),
     };
   });
+  const effectiveDueDate =
+    po.settlementType === "CASH"
+      ? null
+      : input.dueDate !== undefined
+        ? input.dueDate
+        : previousDueDate;
   const payload = {
     supplierId: Number(po.supplierId),
     branchId: Number(po.branchId),
     agreedCurrency: po.agreedCurrency,
     agreedRate: po.agreedRate == null ? null : String(po.agreedRate),
     settlementType: po.settlementType,
+    orderDate: dateValue(po.orderDate),
     expectedDeliveryDate: dateValue(po.expectedDeliveryDate),
+    ...(effectiveDueDate ? { dueDate: effectiveDueDate } : {}),
     subtotal: String(po.subtotal),
     taxRatePercent: String(po.taxRatePercent),
     taxAmount: String(po.taxAmount),

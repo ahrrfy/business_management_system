@@ -152,7 +152,6 @@ export function OfferLivePreviewSimulator({
 
   // Compute live preview using contract function backed by promotionEngine
   const preview = useMemo(() => {
-    const hasExplicitNonBaseUnit = mergedSelectedProducts.some((p) => !p.isBaseUnit);
     const primaryTargets = deriveSimulatorTargetCollections(
       formData.scope === "PRODUCTS" && selectedProducts.length > 0
         ? selectedProducts
@@ -196,7 +195,7 @@ export function OfferLivePreviewSimulator({
         : undefined,
       tieredMode: formData.tieredMode,
       tiers: formData.tiers,
-      applyToBaseUnitOnly: hasExplicitNonBaseUnit ? false : formData.applyToBaseUnitOnly,
+      applyToBaseUnitOnly: formData.applyToBaseUnitOnly,
       ...primaryTargets,
       minSpend: safePositiveDecimal(formData.minOrderSpend),
     };
@@ -231,11 +230,7 @@ export function OfferLivePreviewSimulator({
             : undefined,
           tieredMode: er.tieredMode,
           tiers: er.tiers,
-          applyToBaseUnitOnly: hasExplicitNonBaseUnit
-            ? false
-            : useOwn
-            ? er.applyToBaseUnitOnly
-            : formData.applyToBaseUnitOnly,
+          applyToBaseUnitOnly: useOwn ? er.applyToBaseUnitOnly : formData.applyToBaseUnitOnly,
           ...erTargets,
         };
       }),

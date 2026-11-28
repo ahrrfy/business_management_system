@@ -10,6 +10,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { appErrorMessage } from "@shared/errors";
 import { canCrossBranches } from "../lib/branchAuthority";
+import { logAudit } from "../services/auditService";
 import { requireAtomicPermission, router, storeManagerProcedure } from "../trpc";
 import {
   getShelfBeneficiariesStats,
@@ -71,24 +72,54 @@ export const shelfAnalyticsRouter = router({
    */
   purgeLogs: storeManagerProcedure
     .use(requireAtomicPermission("inventory.shelf_analytics.optimize"))
-    .mutation(async ({ ctx }) => {
+    .input(
+      z
+        .object({
+          branchId: z.number().int().positive().optional(),
+        })
+        .optional(),
+    )
+    .mutation(async ({ input, ctx }) => {
       const canCross =
         (ctx as { canCrossBranches?: boolean }).canCrossBranches ?? canCrossBranches(ctx.user);
       const userBranchId =
         (ctx as { scopedBranchId?: number | null }).scopedBranchId ??
         (ctx.user.branchId != null ? Number(ctx.user.branchId) : undefined);
-      if (!canCross && !userBranchId) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: appErrorMessage({
-            what: "تعذر مسح سجلات استعلامات الرفوف",
-            why: "لا يوجد فرع مسند لحسابك لتحديد نطاق التصفير.",
-            doThis: "تواصل مع مدير النظام لإسناد الفرع لحسابك.",
-          }),
-        });
+      if (!canCross) {
+        if (!userBranchId) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "تعذر مسح سجلات استعلامات الرفوف",
+              why: "لا يوجد فرع مسند لحسابك لتحديد نطاق التصفير.",
+              doThis: "تواصل مع مدير النظام لإسناد الفرع لحسابك.",
+            }),
+          });
+        }
+        if (input?.branchId !== undefined && Number(input.branchId) !== Number(userBranchId)) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "لا يمكن مسح سجلات استعلامات فرع اخر",
+              why: "صلاحيتك مقيدة بفرعك المسند.",
+              doThis: "اختر فرعك المسند فقط قبل تصفير السجل.",
+            }),
+          });
+        }
       }
+      const effectiveBranchId = canCross ? input?.branchId : userBranchId;
       const deletedCount = await purgeShelfLookupLogs({
-        branchId: canCross ? undefined : userBranchId,
+        branchId: effectiveBranchId,
+      });
+      await logAudit(ctx, {
+        action: "shelfAnalytics.purgeLogs",
+        entityType: "shelfLookupLog",
+        entityId: effectiveBranchId ?? undefined,
+        newValue: {
+          branchId: effectiveBranchId ?? null,
+          scope: effectiveBranchId != null ? "BRANCH" : "ALL_BRANCHES",
+          deletedCount,
+        },
       });
       return { success: true, count: deletedCount };
     }),

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearch } from "wouter";
 import { HandCoins } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { LoadingState } from "@/components/PageState";
@@ -27,7 +28,25 @@ export default function SupplierPaymentsGovernance() {
   const branches = trpc.branches.list.useQuery();
   const canReadSuppliers = !!me.data && canLifecycleOperation(me.data, "suppliers.list", true);
   const suppliers = trpc.suppliers.list.useQuery(undefined, { enabled: canReadSuppliers });
+  const searchStr = useSearch();
+  const initialQueryParams = useMemo(() => {
+    const sp = new URLSearchParams(searchStr);
+    const sId = Number(sp.get("supplierId"));
+    const poId = Number(sp.get("purchaseOrderId"));
+    return {
+      supplierId: Number.isInteger(sId) && sId > 0 ? String(sId) : "",
+      purchaseOrderId: Number.isInteger(poId) && poId > 0 ? poId : null,
+    };
+  }, [searchStr]);
   const [pickedBranchId, setPickedBranchId] = useState("");
+  const [selectedSupplierFilter, setSelectedSupplierFilter] = useState(
+    initialQueryParams.supplierId,
+  );
+  useEffect(() => {
+    if (initialQueryParams.supplierId) {
+      setSelectedSupplierFilter(initialQueryParams.supplierId);
+    }
+  }, [initialQueryParams.supplierId]);
 
   const canSwitchBranch =
     me.data?.branchId == null ||
@@ -235,21 +254,36 @@ export default function SupplierPaymentsGovernance() {
         backHref="/purchases"
         backLabel="المشتريات"
         actions={
-          canSwitchBranch ? (
+          <div className="flex flex-wrap items-center gap-2">
             <AppSelect
-              value={pickedBranchId}
-              onValueChange={setPickedBranchId}
-              className="w-52"
-              aria-label="الفرع"
+              value={selectedSupplierFilter}
+              onValueChange={setSelectedSupplierFilter}
+              className="w-56"
+              aria-label="المورد"
             >
-              <option value="">اختر الفرع</option>
-              {(branches.data ?? []).map((row) => (
-                <option key={row.id} value={row.id}>
+              <option value="">كل الموردين</option>
+              {(suppliers.data ?? []).map((row) => (
+                <option key={row.id} value={String(row.id)}>
                   {row.name}
                 </option>
               ))}
             </AppSelect>
-          ) : undefined
+            {canSwitchBranch ? (
+              <AppSelect
+                value={pickedBranchId}
+                onValueChange={setPickedBranchId}
+                className="w-52"
+                aria-label="الفرع"
+              >
+                <option value="">اختر الفرع</option>
+                {(branches.data ?? []).map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {row.name}
+                  </option>
+                ))}
+              </AppSelect>
+            ) : null}
+          </div>
         }
       />
       <DecideInInboxNotice />
@@ -265,9 +299,31 @@ export default function SupplierPaymentsGovernance() {
       ) : (
         <SupplierPaymentsGovernanceWorkspace
           branchId={branchId}
-          paymentSources={paymentSources}
-          refundSources={refundSources}
-          pendingPayments={pendingPayments}
+          selectedSupplierId={
+            selectedSupplierFilter ? Number(selectedSupplierFilter) : null
+          }
+          initialPurchaseOrderId={initialQueryParams.purchaseOrderId}
+          paymentSources={
+            selectedSupplierFilter
+              ? paymentSources.filter(
+                  (row) => row.supplierId === Number(selectedSupplierFilter),
+                )
+              : paymentSources
+          }
+          refundSources={
+            selectedSupplierFilter
+              ? refundSources.filter(
+                  (row) => row.supplierId === Number(selectedSupplierFilter),
+                )
+              : refundSources
+          }
+          pendingPayments={
+            selectedSupplierFilter
+              ? pendingPayments.filter(
+                  (row) => row.reference === `SUP-${Number(selectedSupplierFilter)}`,
+                )
+              : pendingPayments
+          }
           pendingRefunds={pendingRefunds}
           currentUserId={me.data?.id}
           isOwner={me.data?.isOwner === true}

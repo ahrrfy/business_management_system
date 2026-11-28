@@ -74,6 +74,9 @@ export function bypassUnsavedGuard(): void {
   bypassNextHistoryPush = true;
   dirty.clear();
   uninstall();
+  queueMicrotask(() => {
+    bypassNextHistoryPush = false;
+  });
 }
 
 function currentPath(): string {
@@ -226,6 +229,20 @@ function targetPathFromHistoryUrl(
   }
 }
 
+function targetPathnameFromHistoryUrl(
+  url: string | URL | null | undefined,
+): string | null {
+  if (url === undefined || url === null) return null;
+  if (typeof window === "undefined") return null;
+  try {
+    const resolved = new URL(String(url), window.location.href);
+    if (resolved.origin !== window.location.origin) return null;
+    return resolved.pathname;
+  } catch {
+    return null;
+  }
+}
+
 type HistoryStateFn = History["pushState"] | History["replaceState"];
 
 /**
@@ -257,9 +274,15 @@ function makeHistoryInterceptor(original: HistoryStateFn): HistoryStateFn {
       return;
     }
     const target = targetPathFromHistoryUrl(url);
-    if (target === null || target === currentPath()) {
-      // لا نعترض: URL غيرُ محلّي، أو نفس المسار (نمطُ replaceState الشائع في React).
+    const targetPathname = targetPathnameFromHistoryUrl(url);
+    if (
+      target === null ||
+      target === currentPath() ||
+      targetPathname === window.location.pathname
+    ) {
+      // لا نعترض: URL غير محلي، أو تحديث معاملات الفلاتر/التبويبات (search/hash) داخل نفس المسار pathname.
       original.call(this, state, title, url);
+      if (target !== null) lastPath = target;
       return;
     }
     void promptLeaveUnsaved().then((ok) => {

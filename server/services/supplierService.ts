@@ -599,6 +599,8 @@ export async function listSuppliers(input: ListSuppliersInput = {}) {
       id: suppliers.id,
       name: suppliers.name,
       phone: suppliers.phone,
+      phone2: suppliers.phone2,
+      phone3: suppliers.phone3,
       whatsapp: suppliers.whatsapp,
       city: suppliers.city,
       paymentTerms: suppliers.paymentTerms,

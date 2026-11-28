@@ -25,9 +25,11 @@ function resolvePublicOrigin(req: Request): string {
   if (envOrigin) return envOrigin.replace(/\/+$/, "");
 
   const host = req.get("host");
-  if (host && !host.includes("localhost") && !host.includes("127.0.0.1")) {
-    const proto = req.protocol === "https" || req.get("x-forwarded-proto") === "https" ? "https" : "http";
-    return `${proto}://${host}`;
+  if (host && isPublicStorefrontHost(host)) {
+    const cleanHost = host.split(",", 1)[0]!.trim().split(":", 1)[0]!.trim().toLowerCase();
+    if (isPublicStorefrontHost(cleanHost)) {
+      return `https://${cleanHost}`;
+    }
   }
   return "https://alarabiya.online";
 }
@@ -339,7 +341,7 @@ export async function resolveStorefrontSeoMeta(
       url: `${baseOrigin}/store`,
       potentialAction: {
         "@type": "SearchAction",
-        target: `${baseOrigin}/store?search={search_term_string}`,
+        target: `${baseOrigin}/store?q={search_term_string}`,
         "query-input": "required name=search_term_string",
       },
     };

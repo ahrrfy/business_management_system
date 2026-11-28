@@ -8,8 +8,8 @@
  * 4. تعديل العروض القائمة بالكامل وتحديث أهدافها وتواريخها وقيمها.
  * 5. تعطيل وإعادة تفعيل العروض بنقرة واحدة مع حماية العروض الخاصة بالمتاجر الأخرى أو العامة.
  */
-import { useMemo, useState } from "react";
-import { useLocation } from "wouter";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useLocation } from "wouter";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   AlertCircle,
@@ -17,6 +17,7 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Layers,
   Loader2,
   Package,
@@ -187,8 +188,25 @@ export default function StorePromotionsManager() {
   const [productSearchInput, setProductSearchInput] = useState("");
 
   const categoriesQ = trpc.storeAdmin.categories.list.useQuery(undefined, {
-    enabled: showForm && form.scope === "CATEGORIES",
+    enabled: showForm || canManageStorePromotions,
   });
+
+  useEffect(() => {
+    if (!showForm || !categoriesQ.data?.length) return;
+    setForm((prev) => {
+      let changed = false;
+      const nextTargets = prev.targets.map((t) => {
+        if (t.kind !== "category") return t;
+        const found = categoriesQ.data?.find((c) => c.id === t.id);
+        if (found && found.name !== t.label) {
+          changed = true;
+          return { ...t, label: found.name };
+        }
+        return t;
+      });
+      return changed ? { ...prev, targets: nextTargets } : prev;
+    });
+  }, [showForm, categoriesQ.data]);
   const catalogSearchQ = trpc.storeAdmin.catalog.list.useQuery(
     { q: productSearchInput.trim(), limit: 8 },
     { enabled: showForm && form.scope === "PRODUCTS" && productSearchInput.trim().length >= 2 }
@@ -203,8 +221,12 @@ export default function StorePromotionsManager() {
   }
 
   function openEditModal(promo: StorePromotion) {
-    if (promo.type !== "PERCENT" && promo.type !== "AMOUNT" && promo.type !== "FIXED_PRICE") {
-      notify.err("هذا العرض متقدم (باقة/كميات)؛ يرجى تعديله من شاشة العروض والتخفيضات المركزية.");
+    if (
+      promo.hasComplexTargets ||
+      (promo.type !== "PERCENT" && promo.type !== "AMOUNT" && promo.type !== "FIXED_PRICE")
+    ) {
+      notify.warn("هذا العرض يستخدم أهدافا متقدمة (متغيرات/وحدات/شرائح)؛ افتحه في محرر العروض المتقدم.");
+      navigate(`/crm?tab=offers&promoId=${promo.id}`);
       return;
     }
     const initialTargets: TargetItem[] = (promo.targets ?? []).map((t) => {
@@ -383,7 +405,7 @@ export default function StorePromotionsManager() {
         if (!matchName && !matchDesc) return false;
       }
       if (statusFilter === "LIVE" && !p.liveNow) return false;
-      if (statusFilter === "INACTIVE" && (p.isActive && p.liveNow)) return false;
+      if (statusFilter === "INACTIVE" && p.isActive) return false;
       return true;
     });
   }, [promotionsList, searchQuery, statusFilter]);
@@ -566,7 +588,20 @@ export default function StorePromotionsManager() {
                   <Palette aria-hidden className="size-4" />
                 </Button>
               )}
-              {canManageStorePromotions && promo.storeOwned && (
+              {canManageStorePromotions && (promo.hasComplexTargets || !promo.storeOwned) ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  asChild
+                  className="h-8 gap-1 px-2 text-[11px] text-primary hover:bg-primary/10"
+                  title="هذا العرض يتضمن أهدافا متقدمة أو شريحة مخصصة — افتحه في المحرر المتقدم"
+                >
+                  <Link href={`/crm?tab=offers&promoId=${promo.id}`}>
+                    <ExternalLink aria-hidden className="size-3.5" />
+                    <span>محرر متقدم</span>
+                  </Link>
+                </Button>
+              ) : canManageStorePromotions && promo.storeOwned ? (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -576,7 +611,7 @@ export default function StorePromotionsManager() {
                 >
                   <Pencil aria-hidden className="size-4" />
                 </Button>
-              )}
+              ) : null}
 
               {canManageStorePromotions && promo.storeOwned && (
                 <Button

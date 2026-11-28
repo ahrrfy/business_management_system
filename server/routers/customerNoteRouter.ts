@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CUSTOMER_FOLLOW_UP_KINDS, CUSTOMER_FOLLOW_UP_OUTCOMES } from "@shared/customerFollowUp";
 import type { AuthUser } from "../context";
 import {
   createCustomerNote,
@@ -72,6 +73,8 @@ export const customerNoteRouter = router({
         customerId: z.number().int().positive(),
         note: z.string().min(1).max(2000),
         followUpDate,
+        kind: z.enum(CUSTOMER_FOLLOW_UP_KINDS).optional(),
+        outcome: z.enum(CUSTOMER_FOLLOW_UP_OUTCOMES).optional(),
         // مدير الفرع يُثبّت خادمياً على فرعه؛ الأدمن/المالك يحددان الفرع صراحةً.
         // لا fallback صامتاً إلى الفرع ١ لأي حساب بلا فرع.
         branchId: z.number().int().positive().optional(),
@@ -80,7 +83,13 @@ export const customerNoteRouter = router({
     .mutation(async ({ input, ctx }) => {
       const branchId = resolveTargetBranch(companyBranchScope(ctx.user), input.branchId, { required: true });
       const r = await createCustomerNote(
-        { customerId: input.customerId, note: input.note, followUpDate: input.followUpDate },
+        {
+          customerId: input.customerId,
+          note: input.note,
+          followUpDate: input.followUpDate,
+          kind: input.kind,
+          outcome: input.outcome,
+        },
         actorOf(ctx.user, branchId!)
       );
       await logAudit(ctx, { action: "customerNote.create", entityType: "customerNote", entityId: r.id, newValue: { customerId: input.customerId } });

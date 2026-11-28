@@ -1,6 +1,6 @@
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import type { OperationUser } from "@shared/operationPermissions";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ReceiptText, RotateCcw } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ACTION_LABELS } from "@shared/actionLabels";
@@ -285,8 +285,15 @@ export function PurchaseChargesGovernanceWorkspace({
     [],
   );
 
+  const draftAttemptRef = useRef<{
+    fingerprint: string;
+    clientRequestId: string;
+    requestKey: string;
+  } | null>(null);
+
   function resetCreate() {
     if (requestPending) return;
+    draftAttemptRef.current = null;
     setCreateOpen(false);
     setAccountId("");
     setPayeeSupplierId("");
@@ -302,7 +309,32 @@ export function PurchaseChargesGovernanceWorkspace({
   async function submitCreate() {
     if (!can("purchaseCharges.create")) return;
     if (!createValid) return;
-    const clientRequestId = newGovernanceKey("purchase-charge");
+    const createFingerprint = JSON.stringify({
+      branchId,
+      payeeSupplierId: payeeSupplierId ? Number(payeeSupplierId) : null,
+      expenseAccountId: Number(accountId),
+      chargeType,
+      settlement,
+      paymentMethod: method,
+      amount: total,
+      expenseDate,
+      externalReference: externalReference.trim() || null,
+      evidenceType,
+      evidenceReference: evidenceReference.trim(),
+      allocations: allocated.map(({ source, amount }) => ({
+        kind: source.kind,
+        id: source.id,
+        amount,
+      })),
+    });
+    if (draftAttemptRef.current?.fingerprint !== createFingerprint) {
+      draftAttemptRef.current = {
+        fingerprint: createFingerprint,
+        clientRequestId: newGovernanceKey("purchase-charge"),
+        requestKey: newGovernanceKey("purchase-charge-post"),
+      };
+    }
+    const { clientRequestId, requestKey } = draftAttemptRef.current;
     try {
       await onCreateAndRequestPost(
         {
@@ -328,7 +360,7 @@ export function PurchaseChargesGovernanceWorkspace({
           })),
         },
         {
-          requestKey: newGovernanceKey("purchase-charge-post"),
+          requestKey,
           evidenceReference: evidenceReference.trim(),
           reason: reason.trim(),
         },

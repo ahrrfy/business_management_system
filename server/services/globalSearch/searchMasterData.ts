@@ -1,5 +1,5 @@
 // بحث البيانات الرئيسية العابرة للفروع: المنتجات (+الباركود) والعملاء والموردون.
-import { and, asc, desc, eq, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { branchStock, customers, productPrices, productUnits, productVariants, products, suppliers } from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { escLike } from "../../lib/sqlLike";
@@ -173,27 +173,38 @@ async function searchCustomers(
   if (kind === "BARCODE" && !/^\d{7,14}$/.test(query)) return []; // الباركود غير العددي ليس عميلاً
   if (kind === "DOC_NUMBER" && !/^\d+$/.test(query)) return []; // مُعرّف وثيقة كامل ⇒ ليس عميلاً
 
-  const like_ = `%${escLike(query)}%`;
+  const prefixLike = `${escLike(query)}%`;
   // D2 (١/٧): الاسم يُطابَق عبر searchNorm المُطبَّع عربياً (نفس نمط شاشة العملاء).
   const likeFolded = `%${escLike(normalizeSearchText(query))}%`;
   const sfx = phoneSuffix10(query);
 
-  const orConds = [
-    sql`coalesce(${customers.searchNorm}, '') LIKE ${likeFolded} ESCAPE '!'`,
-    sql`${customers.phone} LIKE ${like_} ESCAPE '!'`,
-    sql`${customers.phone2} LIKE ${like_} ESCAPE '!'`,
-    sql`${customers.phone3} LIKE ${like_} ESCAPE '!'`,
-    sql`${customers.whatsapp} LIKE ${like_} ESCAPE '!'`,
-    sql`${customers.legacyCode} LIKE ${like_} ESCAPE '!'`,
-  ];
+  const orConds =
+    kind === "PHONE"
+      ? []
+      : [
+          sql`coalesce(${customers.searchNorm}, '') LIKE ${likeFolded} ESCAPE '!'`,
+          sql`${customers.legacyCode} LIKE ${prefixLike} ESCAPE '!'`,
+        ];
 
   if (sfx) {
-    const sfxLike = `%${escLike(sfx)}%`;
+    const phoneExactVariants = Array.from(
+      new Set([query, sfx, `0${sfx}`, `+964${sfx}`, `964${sfx}`, `00964${sfx}`]),
+    );
+    const sfxTail = `%${escLike(sfx)}`;
     orConds.push(
-      sql`${customers.phone} LIKE ${sfxLike} ESCAPE '!'`,
-      sql`${customers.phone2} LIKE ${sfxLike} ESCAPE '!'`,
-      sql`${customers.phone3} LIKE ${sfxLike} ESCAPE '!'`,
-      sql`${customers.whatsapp} LIKE ${sfxLike} ESCAPE '!'`,
+      inArray(customers.phone, phoneExactVariants),
+      inArray(customers.whatsapp, phoneExactVariants),
+      sql`${customers.phone} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${customers.phone2} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${customers.phone3} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${customers.whatsapp} LIKE ${sfxTail} ESCAPE '!'`,
+    );
+  } else if (/\d{3,}/.test(query)) {
+    orConds.push(
+      sql`${customers.phone} LIKE ${prefixLike} ESCAPE '!'`,
+      sql`${customers.phone2} LIKE ${prefixLike} ESCAPE '!'`,
+      sql`${customers.phone3} LIKE ${prefixLike} ESCAPE '!'`,
+      sql`${customers.whatsapp} LIKE ${prefixLike} ESCAPE '!'`,
     );
   }
 
@@ -244,28 +255,50 @@ async function searchSuppliers(
   if (kind === "BARCODE") return [];
   if (kind === "DOC_NUMBER" && !/^\d+$/.test(query)) return [];
 
-  const like_ = `%${escLike(query)}%`;
+  const prefixLike = `${escLike(query)}%`;
   // D2 (١/٧): الاسم يُطابَق عبر searchNorm المُطبَّع عربياً (نفس نمط شاشة الموردين).
   const likeFolded = `%${escLike(normalizeSearchText(query))}%`;
+  const sfx = phoneSuffix10(query);
+  const orConds =
+    kind === "PHONE"
+      ? []
+      : [
+          sql`coalesce(${suppliers.searchNorm}, '') LIKE ${likeFolded} ESCAPE '!'`,
+          sql`${suppliers.legacyCode} LIKE ${prefixLike} ESCAPE '!'`,
+        ];
+  if (sfx) {
+    const phoneExactVariants = Array.from(
+      new Set([query, sfx, `0${sfx}`, `+964${sfx}`, `964${sfx}`, `00964${sfx}`]),
+    );
+    const sfxTail = `%${escLike(sfx)}`;
+    orConds.push(
+      inArray(suppliers.phone, phoneExactVariants),
+      inArray(suppliers.whatsapp, phoneExactVariants),
+      sql`${suppliers.phone} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${suppliers.phone2} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${suppliers.phone3} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${suppliers.whatsapp} LIKE ${sfxTail} ESCAPE '!'`,
+    );
+  } else if (/\d{3,}/.test(query)) {
+    orConds.push(
+      sql`${suppliers.phone} LIKE ${prefixLike} ESCAPE '!'`,
+      sql`${suppliers.phone2} LIKE ${prefixLike} ESCAPE '!'`,
+      sql`${suppliers.phone3} LIKE ${prefixLike} ESCAPE '!'`,
+      sql`${suppliers.whatsapp} LIKE ${prefixLike} ESCAPE '!'`,
+    );
+  }
+
   const rows = await db
     .select({
       id: suppliers.id,
       name: suppliers.name,
       phone: suppliers.phone,
+      whatsapp: suppliers.whatsapp,
       city: suppliers.city,
       legacyCode: suppliers.legacyCode,
     })
     .from(suppliers)
-    .where(and(
-      eq(suppliers.isActive, true),
-      or(
-        sql`coalesce(${suppliers.searchNorm}, '') LIKE ${likeFolded} ESCAPE '!'`,
-        sql`${suppliers.phone} LIKE ${like_} ESCAPE '!'`,
-        sql`${suppliers.phone2} LIKE ${like_} ESCAPE '!'`,
-        sql`${suppliers.phone3} LIKE ${like_} ESCAPE '!'`,
-        sql`${suppliers.legacyCode} LIKE ${like_} ESCAPE '!'`,
-      ),
-    ))
+    .where(and(eq(suppliers.isActive, true), or(...orConds)))
     .orderBy(asc(suppliers.name), desc(suppliers.id))
     .limit(limit);
 
@@ -273,10 +306,15 @@ async function searchSuppliers(
     type: "SUPPLIER" as const,
     id: r.id,
     title: r.name,
-    subtitle: [r.phone, r.city].filter(Boolean).join(" · ") || null,
+    subtitle: [r.phone || r.whatsapp, r.city].filter(Boolean).join(" · ") || null,
     meta: r.legacyCode ? `قديم: ${r.legacyCode}` : null,
     route: `/suppliers/${r.id}/edit`,
-    rank: r.name.toLowerCase().startsWith(query.toLowerCase()) ? 1 : 2,
+    rank:
+      kind === "PHONE"
+        ? 0
+        : r.name.toLowerCase().startsWith(query.toLowerCase())
+          ? 1
+          : 2,
   }));
 }
 

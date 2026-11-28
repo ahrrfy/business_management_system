@@ -13,11 +13,17 @@ export interface StorefrontLabelPanelProps {
   setPanel: React.Dispatch<React.SetStateAction<Panel>>;
   labelLoading: boolean;
   labelData: RouterOutputs["storefront"]["labelSummary"] | undefined;
+  labelFailed?: boolean;
+  labelErrorMessage?: string;
+  onRetryLabel?: () => void;
 }
 export function StorefrontLabelPanel({
   setPanel,
   labelLoading,
   labelData,
+  labelFailed,
+  labelErrorMessage,
+  onRetryLabel,
 }: StorefrontLabelPanelProps) {
   return (
     <StorefrontPanelShell
@@ -85,9 +91,20 @@ export function StorefrontLabelPanel({
           </div>
         </div>
       ) : (
-        <p className="py-10 text-center text-sm font-bold text-destructive">
-          تعذر فتح معلومات هذا الملصق.
-        </p>
+        <div role="alert" className="space-y-3 py-10 text-center">
+          <p className="text-sm font-bold text-destructive">
+            {(labelFailed && labelErrorMessage) || "تعذر فتح معلومات هذا الملصق أو انتهت صلاحية الرمز الممسوح."}
+          </p>
+          {onRetryLabel && (
+            <button
+              type="button"
+              onClick={onRetryLabel}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-extrabold text-slate-800 shadow-xs transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            >
+              إعادة المحاولة
+            </button>
+          )}
+        </div>
       )}
     </StorefrontPanelShell>
   );

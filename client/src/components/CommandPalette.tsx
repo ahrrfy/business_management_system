@@ -27,6 +27,7 @@ import { CameraScanner } from "@/components/scan/CameraScanner";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
 import { useBarcodeInput } from "@/hooks/useBarcodeInput";
 import { playReadyBeep } from "@/lib/notifyBeep";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { normalizeArabicSearch } from "@shared/storefrontSearchNormalize";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
@@ -64,7 +65,7 @@ export function hasLocalScanner(
   return false;
 }
 
-type SearchResult = RouterOutputs["globalSearch"]["search"][number];
+type SearchResult = RouterOutputs["globalSearch"]["search"]["results"][number];
 type EntityType = SearchResult["type"];
 
 type PageItem = { label: string; href: string; icon: React.ComponentType<{ className?: string }>; keywords?: string; gate?: RoleGate };
@@ -240,9 +241,11 @@ export function CommandPalette() {
     { enabled: open && term.length > 0, placeholderData: keepPreviousData, staleTime: 30_000 },
   );
 
+  const searchItems = results.data?.results;
+  const isPartialSearch = results.data?.isPartial === true;
   const grouped = useMemo(() => {
     const map = new Map<EntityType, SearchResult[]>();
-    for (const r of results.data ?? []) {
+    for (const r of searchItems ?? []) {
       const arr = map.get(r.type) ?? [];
       arr.push(r);
       map.set(r.type, arr);
@@ -250,7 +253,7 @@ export function CommandPalette() {
     return ENTITY_ORDER
       .map((type) => ({ type, items: map.get(type) ?? [] }))
       .filter((g) => g.items.length);
-  }, [results.data]);
+  }, [searchItems]);
 
   const me = trpc.auth.me.useQuery(undefined, { enabled: open });
   const allowedPages = useMemo(() => {
@@ -360,7 +363,16 @@ export function CommandPalette() {
             {term && results.isLoading && (
               <div className="px-4 py-8 text-center text-sm text-muted-foreground flex flex-col items-center justify-center gap-2">
                 <div className="size-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                <span>جارٍ فحص الباركود والبحث في سجلات النظام…</span>
+                <span>{ACTION_LABELS.loading}</span>
+              </div>
+            )}
+
+            {term && !results.isLoading && isPartialSearch && (
+              <div
+                role="status"
+                className="mx-2 my-1.5 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3 py-1.5 text-xs font-medium text-[var(--sem-warn)]"
+              >
+                انتهت مهلة بعض أقسام البحث — النتائج المعروضة جزئية، يمكنك تضييق عبارة البحث لإعادة المحاولة.
               </div>
             )}
 

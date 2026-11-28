@@ -62,6 +62,9 @@ export interface CreatePurchaseOrderInput extends PurchaseDocumentInput {
   tender?: PurchaseTenderInput | null;
   supplierId: number;
   branchId: number;
+  orderDate?: string | null;
+  expectedDeliveryDate?: string | null;
+  dueDate?: string | null;
   /** CASH settles supplier AP atomically upon invoice posting; CREDIT leaves AP open on supplier account. */
   settlementType?: PurchaseSettlementType;
   /** Explicit cash source for CASH purchase orders (maker's open shift drawer or main treasury). */
@@ -84,6 +87,9 @@ export interface UpdatePurchaseOrderInput extends PurchaseDocumentInput {
   tender?: PurchaseTenderInput | null;
   purchaseOrderId: number;
   supplierId: number;
+  orderDate?: string | null;
+  expectedDeliveryDate?: string | null;
+  dueDate?: string | null;
   settlementType?: PurchaseSettlementType;
   cashSource?: PurchaseCashSourceInput | null;
   notes?: string | null;
