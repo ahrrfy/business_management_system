@@ -10,13 +10,7 @@
     "hrEnterprise.update",
     "productStudio.approve",
     "productStudio.reject",
-    "purchaseIntegrity.get",
-    "purchases.controlRequest",
-    "purchases.requestControl",
-    "returns.rejectRequest",
-    "storefront.acceptQuoteRequestByToken",
     "storefront.acceptQuoteRequestPrivate",
-    "storefront.cancelOrderByToken",
     "storefront.cancelOrderPrivate",
     "storefront.claimFirebaseCustomer",
     "storefront.customerBenefitsPrivate",
@@ -27,7 +21,6 @@
     "storefront.submitProductReview",
     "storefront.trackOrderPrivate",
     "storefront.trackPushInteraction",
-    "storefront.trackQuoteRequestByToken",
     "storefront.trackQuoteRequestPrivate",
     "suppliers.autoSettleAll"
   ]

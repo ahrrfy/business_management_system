@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { D, round2 } from "@/lib/money";
 import type { OrderDeliveryValue } from "./ReceptionTypes";
@@ -184,12 +185,11 @@ export function ReceptionOrderDeliveryDialog({
           </div>
           <div className="space-y-1">
             <Label htmlFor="rec-dlv-phone" className="text-xs">هاتف المستلم</Label>
-            <Input
+            <IntlPhoneInput
               id="rec-dlv-phone"
-              dir="ltr"
               value={recipientPhone}
-              onChange={(e) => setRecipientPhone(e.target.value)}
-              placeholder="07XXXXXXXXX"
+              onChange={setRecipientPhone}
+              ariaLabel="هاتف المستلم"
             />
           </div>
         </div>

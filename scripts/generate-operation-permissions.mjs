@@ -1768,6 +1768,10 @@ Object.assign(WORDS, {
   recreate: "اعادة انشاء",
   three: "ثلاثية",
   way: "مطابقة",
+  deletions: "حذف",
+  expired: "المنتهية",
+  payslips: "قسائم الراتب",
+  sweep: "تصفية",
 });
 
 function labelFor(path, kind) {

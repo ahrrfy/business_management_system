@@ -66,9 +66,10 @@ function getDocumentStatusBadge(docType?: string, status?: string | null) {
   }
 
   if (docType === "PO") {
+    const isCancelledPo = status === "CANCELLED";
     return {
       label: purchaseOrderStatusLabel(status),
-      variant: status === "CANCELLED" ? ("destructive" as const) : ("secondary" as const),
+      variant: isCancelledPo ? ("destructive" as const) : ("secondary" as const),
     };
   }
 
