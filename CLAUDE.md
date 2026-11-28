@@ -19,7 +19,7 @@
 client/src/pages (٢٦٥ صفحة، wouter + TanStack Query)
    └─ client/src/lib/trpc.ts ──POST /api/trpc──▶ server/routers.ts (برميل يجمع ٩٤ راوتراً)
         └─ server/routers/*  : تحقّق zod + اختيار الإجراء المُبوَّب (بلا منطق أعمال)
-             └─ server/services/*  : منطق الأعمال داخل withTx (٧٩١ ملفاً/حزمة)
+             └─ server/services/*  : منطق الأعمال داخل withTx (٧٩٢ ملفاً/حزمة)
                   └─ drizzle/schema.ts (٣٥٥ جدولاً، ١٩٥٤٣ سطراً) ──▶ MySQL 8
 ```
 
