@@ -883,7 +883,7 @@ describe("StudioContinuousWorkflow & Components Test Suite", () => {
       expect(mockSave).toHaveBeenCalledWith(
         expect.objectContaining({
           productId: 101,
-          mode: "FLATTEN",
+          mode: "ORIGINAL",
         }),
       );
     });
@@ -947,7 +947,7 @@ describe("StudioContinuousWorkflow & Components Test Suite", () => {
       expect(mockSave).toHaveBeenCalledWith(
         expect.objectContaining({
           productId: 101,
-          mode: "AI",
+          mode: "ORIGINAL",
         }),
       );
     });

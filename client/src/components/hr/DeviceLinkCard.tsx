@@ -1,4 +1,5 @@
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
+import { ACTION_LABELS } from "@shared/actionLabels";
 /* ============================================================================
  * بطاقة ربط الموظف بجهاز الحضور (client/src/components/hr/DeviceLinkCard.tsx)
  *
@@ -98,6 +99,7 @@ export function DeviceLinkCard({
   // معطلة صراحةً. undefined (تحميل/خطأ) لا يخفي البطاقة بلا يقين.
   if (bridge.data?.enabled === false) return null;
 
+  const onlineSet = new Set(bridge.data?.onlineDeviceIds ?? []);
   const activeDevices = (devices.data ?? []).filter((d) => d.enabled);
   const alreadyLinkedDeviceIds = new Set(links.map((l) => l.deviceId));
   const selectable = activeDevices.filter((d) => !alreadyLinkedDeviceIds.has(d.id));
@@ -131,6 +133,11 @@ export function DeviceLinkCard({
                   <div className="font-medium flex items-center gap-2">
                     <span>{l.deviceName}</span>
                     {l.branchName && <span className="text-xs text-muted-foreground">({l.branchName})</span>}
+                    {l.deviceEnabled && onlineSet.has(l.deviceId) && (
+                      <span className="rounded-full bg-[var(--sem-pos-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--sem-pos)]">
+                        متصل الآن
+                      </span>
+                    )}
                     {!l.deviceEnabled && (
                       <span className="rounded-full border px-1.5 py-0.5 text-[10px] text-muted-foreground">
                         جهاز غير معتمَد
@@ -204,6 +211,7 @@ export function DeviceLinkCard({
                   <option key={d.id} value={String(d.id)}>
                     {d.name}
                     {d.branchName ? ` (${d.branchName})` : ""}
+                    {onlineSet.has(d.id) ? " — متصل الآن" : ""}
                   </option>
                 ))}
               </select>
@@ -276,7 +284,7 @@ export function DeviceLinkCard({
                 })
               }
             >
-              {map.isPending ? "جارٍ الربط…" : "ربط"}
+              {map.isPending ? ACTION_LABELS.saving : "ربط"}
             </Button>
           </DialogFooter>
         </DialogContent>

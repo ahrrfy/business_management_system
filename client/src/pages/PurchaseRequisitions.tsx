@@ -128,6 +128,8 @@ export default function PurchaseRequisitions() {
     { enabled: filterBranchId > 0 },
   );
   const pendingControls = trpc.purchases.pendingControls.useQuery({
+    documentType: "REQUISITION",
+    branchId: filterBranchId > 0 ? filterBranchId : undefined,
     limit: 200,
   });
   const pendingRequisitionIds = useMemo(

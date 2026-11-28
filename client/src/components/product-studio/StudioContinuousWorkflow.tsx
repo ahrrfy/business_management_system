@@ -19,6 +19,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { createProductDisplayThumbnail } from "@/lib/productImageThumbnail";
+import { normalizeAiStudioImage } from "@/lib/imageStudio/aiStudio";
 import { dataUrlSizeKB } from "@/components/form/imageCompression";
 import { CameraScanner } from "@/components/scan/CameraScanner";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
@@ -50,6 +51,7 @@ export interface StudioContinuousWorkflowProps {
     activeJob?: StudioActiveJob | null;
     lock?: StudioProductLock | null;
     canAutoApprove?: boolean;
+    proAvailable?: boolean;
     isUnregistered?: boolean;
     lookupError?: StudioLookupError | null;
   } | null;
@@ -87,20 +89,25 @@ export function StudioContinuousWorkflow({
     captured: CapturedImageData;
     aiEnhancedDataUrl: string | null;
     aiEnhancedSizeKB: number | null;
+    removebgDataUrl: string | null;
+    removebgSizeKB: number | null;
     isAiEnhancing: boolean;
     fallbackApplied: boolean;
-    previewMode: "AI" | "ORIGINAL";
+    previewMode: "AI" | "REMOVEBG" | "ORIGINAL";
   };
 
   const [capturedQueue, setCapturedQueue] = useState<QueuedCaptureItem[]>([]);
   const [activeQueueIndex, setActiveQueueIndex] = useState<number>(0);
   const [isSaving, setIsSaving] = useState(false);
+  const [isRemovebgPreview, setIsRemovebgPreview] = useState(false);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
 
   const activeItem = capturedQueue[activeQueueIndex] ?? null;
   const capturedImage = activeItem?.captured ?? null;
   const aiEnhancedDataUrl = activeItem?.aiEnhancedDataUrl ?? null;
   const aiEnhancedSizeKB = activeItem?.aiEnhancedSizeKB ?? null;
+  const removebgDataUrl = activeItem?.removebgDataUrl ?? null;
+  const removebgSizeKB = activeItem?.removebgSizeKB ?? null;
   const previewMode = activeItem?.previewMode ?? "AI";
   const isAiEnhancing = capturedQueue.some((it) => it.isAiEnhancing);
   const fallbackApplied = activeItem?.fallbackApplied ?? false;
@@ -157,6 +164,12 @@ export function StudioContinuousWorkflow({
   const lockData = mockLookupData
     ? mockLookupData.lock
     : realLookupQuery.data?.lock;
+  const aiConfigQuery = trpc.imageStudio?.aiConfig?.useQuery?.(undefined, {
+    enabled: mockLookupData === null,
+  });
+  const proAvailable = mockLookupData?.proAvailable != null
+    ? Boolean(mockLookupData.proAvailable)
+    : Boolean(aiConfigQuery?.data?.proAvailable);
   const canAutoApprove = mockLookupData
     ? Boolean(mockLookupData.canAutoApprove)
     : Boolean(realLookupQuery.data?.canAutoApprove);
@@ -230,12 +243,34 @@ export function StudioContinuousWorkflow({
     };
   }, []);
 
-  // تنفيذ المعالجة الذكية بالذكاء الاصطناعي مع الحماية والبديل المحلي الآمن
+  const normalizeIfBrowserCanvasReady = async (
+    rawDataUrl: string,
+    enhance: boolean,
+    fallbackSizeKB?: number,
+  ): Promise<{ dataUrl: string; sizeKB: number }> => {
+    const isJsdom =
+      typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent || "");
+    if (!isJsdom && typeof document !== "undefined") {
+      try {
+        const normalized = await normalizeAiStudioImage(rawDataUrl, { enhance });
+        return { dataUrl: normalized.dataUrl, sizeKB: normalized.sizeKB };
+      } catch {
+        /* في حال تعذر فك الترميز على المتصفح نحتفظ بالناتج الأصلي إن كان ضمن الحد */
+      }
+    }
+    return {
+      dataUrl: rawDataUrl,
+      sizeKB: fallbackSizeKB || dataUrlSizeKB(rawDataUrl),
+    };
+  };
+
   const triggerAiEnhancement = async (
     itemId: string,
     sourceDataUrl: string,
     productId?: number,
     barcode?: string | null,
+    targetMode: "AI" | "REMOVEBG" = "AI",
+    previewFlag: boolean = isRemovebgPreview,
   ) => {
     const gen = captureGenRef.current;
     const patchItem = (patch: Partial<QueuedCaptureItem>) => {
@@ -247,52 +282,68 @@ export function StudioContinuousWorkflow({
     patchItem({ isAiEnhancing: true, fallbackApplied: false });
 
     try {
-      if (mockOnAiTransform) {
-        const res = await mockOnAiTransform({
-          imageDataUrl: sourceDataUrl,
-          mode: "AI",
-          productId,
-          barcode,
-        });
+      const transformInput = {
+        imageDataUrl: sourceDataUrl,
+        mode: targetMode,
+        ...(targetMode === "REMOVEBG" ? { isPreview: previewFlag } : {}),
+        productId,
+        barcode: barcode || undefined,
+      };
+      if (mockOnAiTransform || aiTransformMutation) {
+        const res = mockOnAiTransform
+          ? await mockOnAiTransform({
+              imageDataUrl: sourceDataUrl,
+              mode: targetMode,
+              ...(targetMode === "REMOVEBG" ? { isPreview: previewFlag } : {}),
+              productId,
+              barcode,
+            })
+          : await aiTransformMutation!.mutateAsync(transformInput);
         if (captureGenRef.current !== gen) return;
-        const enhancedUrl = res?.imageDataUrl || sourceDataUrl;
-        patchItem({
-          aiEnhancedDataUrl: enhancedUrl,
-          aiEnhancedSizeKB: res?.sizeKB || dataUrlSizeKB(enhancedUrl),
-          fallbackApplied: Boolean(res?.fallbackApplied),
-        });
-      } else if (aiTransformMutation) {
-        const res = await aiTransformMutation.mutateAsync({
-          imageDataUrl: sourceDataUrl,
-          mode: "AI",
-          productId,
-          barcode: barcode || undefined,
-        });
+        const didFallback = Boolean(res?.fallbackApplied);
+        const rawUrl = res?.imageDataUrl || sourceDataUrl;
+        const normalized = didFallback
+          ? { dataUrl: sourceDataUrl, sizeKB: dataUrlSizeKB(sourceDataUrl) }
+          : await normalizeIfBrowserCanvasReady(rawUrl, targetMode === "AI", res?.sizeKB);
         if (captureGenRef.current !== gen) return;
-        const enhancedUrl = res?.imageDataUrl || sourceDataUrl;
-        patchItem({
-          aiEnhancedDataUrl: enhancedUrl,
-          aiEnhancedSizeKB: dataUrlSizeKB(enhancedUrl),
-          fallbackApplied: Boolean(res?.fallbackApplied),
-        });
+        if (didFallback) {
+          patchItem({
+            aiEnhancedDataUrl: null,
+            aiEnhancedSizeKB: null,
+            fallbackApplied: true,
+            previewMode: "ORIGINAL",
+          });
+        } else if (targetMode === "REMOVEBG") {
+          patchItem({
+            removebgDataUrl: normalized.dataUrl,
+            removebgSizeKB: normalized.sizeKB,
+            fallbackApplied: false,
+          });
+        } else {
+          patchItem({
+            aiEnhancedDataUrl: normalized.dataUrl,
+            aiEnhancedSizeKB: normalized.sizeKB,
+            fallbackApplied: false,
+          });
+        }
       } else {
         if (captureGenRef.current !== gen) return;
-        // بديل محلي سريع في غياب الطفرة
         patchItem({
-          aiEnhancedDataUrl: sourceDataUrl,
-          aiEnhancedSizeKB: dataUrlSizeKB(sourceDataUrl),
+          aiEnhancedDataUrl: null,
+          aiEnhancedSizeKB: null,
           fallbackApplied: true,
+          previewMode: "ORIGINAL",
         });
       }
     } catch (err: unknown) {
       if (captureGenRef.current !== gen) return;
-      // الاستمرارية عند تعطل الذكاء الاصطناعي (Graceful Fallback):
-      // لا يتوقف العمل ولا تضيع الصورة عند تعطل المزود
       console.warn("AI studio enhancement fallback applied:", err);
       patchItem({
-        aiEnhancedDataUrl: sourceDataUrl,
-        aiEnhancedSizeKB: dataUrlSizeKB(sourceDataUrl),
+        ...(targetMode === "REMOVEBG"
+          ? { removebgDataUrl: null, removebgSizeKB: null }
+          : { aiEnhancedDataUrl: null, aiEnhancedSizeKB: null }),
         fallbackApplied: true,
+        previewMode: "ORIGINAL",
       });
     } finally {
       if (captureGenRef.current === gen) {
@@ -362,6 +413,8 @@ export function StudioContinuousWorkflow({
       captured: data,
       aiEnhancedDataUrl: null,
       aiEnhancedSizeKB: null,
+      removebgDataUrl: null,
+      removebgSizeKB: null,
       isAiEnhancing: true,
       fallbackApplied: false,
       previewMode: "AI",
@@ -398,7 +451,7 @@ export function StudioContinuousWorkflow({
   };
 
   // التبديل بين وضع الذكاء الاصطناعي والصورة الأصلية للصورة النشطة
-  const handleTogglePreviewMode = (mode: "AI" | "ORIGINAL") => {
+  const handleTogglePreviewMode = (mode: "AI" | "REMOVEBG" | "ORIGINAL") => {
     if (!activeItem) return;
     setCapturedQueue((prev) =>
       prev.map((it) =>
@@ -411,6 +464,30 @@ export function StudioContinuousWorkflow({
         activeItem.captured.processedDataUrl,
         productData?.id,
         submittedBarcode || productData?.barcode,
+        "AI",
+      );
+    } else if (mode === "REMOVEBG" && !activeItem.removebgDataUrl && !activeItem.isAiEnhancing) {
+      void triggerAiEnhancement(
+        activeItem.id,
+        activeItem.captured.processedDataUrl,
+        productData?.id,
+        submittedBarcode || productData?.barcode,
+        "REMOVEBG",
+        isRemovebgPreview,
+      );
+    }
+  };
+
+  const handleToggleRemovebgPreview = (nextPreview: boolean) => {
+    setIsRemovebgPreview(nextPreview);
+    if (activeItem && activeItem.previewMode === "REMOVEBG" && !activeItem.isAiEnhancing) {
+      void triggerAiEnhancement(
+        activeItem.id,
+        activeItem.captured.processedDataUrl,
+        productData?.id,
+        submittedBarcode || productData?.barcode,
+        "REMOVEBG",
+        nextPreview,
       );
     }
   };
@@ -454,10 +531,23 @@ export function StudioContinuousWorkflow({
     try {
       for (let i = 0; i < capturedQueue.length; i++) {
         const item = capturedQueue[i];
-        const isAi = item.previewMode === "AI";
-        const finalProcessedUrl = isAi
-          ? item.aiEnhancedDataUrl || item.captured.processedDataUrl
-          : item.captured.processedDataUrl;
+        const effectiveMode: "AI" | "PRO" | "ORIGINAL" =
+          item.previewMode === "AI" && !item.fallbackApplied && item.aiEnhancedDataUrl
+            ? "AI"
+            : item.previewMode === "REMOVEBG" && !item.fallbackApplied && item.removebgDataUrl
+              ? "PRO"
+              : "ORIGINAL";
+        const rawSelectedUrl =
+          effectiveMode === "AI"
+            ? item.aiEnhancedDataUrl!
+            : effectiveMode === "PRO"
+              ? item.removebgDataUrl!
+              : item.captured.processedDataUrl;
+        const normalizedSelected =
+          rawSelectedUrl.length > 1_250_000
+            ? (await normalizeIfBrowserCanvasReady(rawSelectedUrl, effectiveMode === "AI")).dataUrl
+            : rawSelectedUrl;
+        const finalProcessedUrl = normalizedSelected;
 
         // توليد مصغرة خفيفة
         let thumbnailDataUrl: string;
@@ -481,7 +571,7 @@ export function StudioContinuousWorkflow({
           originalDataUrl: safeOriginalDataUrl,
           processedDataUrl: finalProcessedUrl,
           thumbnailDataUrl,
-          mode: (isAi ? "AI" : "FLATTEN") as "AI" | "FLATTEN",
+          mode: effectiveMode,
           setAsPrimary:
             i === 0 && (selectedAction === "REPLACE" || imagesData.length === 0),
           clientRequestId,
@@ -500,6 +590,8 @@ export function StudioContinuousWorkflow({
         void utils.productStudio.invalidate();
         void utils.catalog.adminList.invalidate();
         void utils.catalog.posList.invalidate();
+        void utils.storeAdmin?.catalog?.list?.invalidate?.();
+        void utils.catalog?.getForVariantEdit?.invalidate?.();
       }
 
       onProductHandled?.(productData.id);
@@ -820,7 +912,9 @@ export function StudioContinuousWorkflow({
               const thumbSrc =
                 item.previewMode === "AI"
                   ? item.aiEnhancedDataUrl || item.captured.processedDataUrl
-                  : item.captured.processedDataUrl;
+                  : item.previewMode === "REMOVEBG"
+                    ? item.removebgDataUrl || item.captured.processedDataUrl
+                    : item.captured.processedDataUrl;
               const isSelected = idx === activeQueueIndex;
               return (
                 <div
@@ -881,12 +975,16 @@ export function StudioContinuousWorkflow({
             previewUrl={
               previewMode === "AI"
                 ? aiEnhancedDataUrl || capturedImage.processedDataUrl
-                : capturedImage.processedDataUrl
+                : previewMode === "REMOVEBG"
+                  ? removebgDataUrl || capturedImage.processedDataUrl
+                  : capturedImage.processedDataUrl
             }
             sizeKB={
               previewMode === "AI"
                 ? aiEnhancedSizeKB || capturedImage.sizeKB
-                : capturedImage.sizeKB
+                : previewMode === "REMOVEBG"
+                  ? removebgSizeKB || capturedImage.sizeKB
+                  : capturedImage.sizeKB
             }
             originalUrl={capturedImage.originalDataUrl}
             originalSizeKB={capturedImage.sizeKB}
@@ -895,6 +993,9 @@ export function StudioContinuousWorkflow({
             fallbackApplied={fallbackApplied}
             previewMode={previewMode}
             onTogglePreviewMode={handleTogglePreviewMode}
+            proAvailable={proAvailable}
+            isRemovebgPreview={isRemovebgPreview}
+            onToggleRemovebgPreview={handleToggleRemovebgPreview}
             canAutoApprove={canAutoApprove}
             submitLabel={
               capturedQueue.length > 1

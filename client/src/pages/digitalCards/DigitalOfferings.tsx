@@ -40,8 +40,9 @@ import { fmtAr } from "@/lib/money";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
-import { Columns3, Plus, RotateCcw } from "lucide-react";
+import { ArrowDown, ArrowUp, Columns3, Plus, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useSearch } from "wouter";
 
 type OfferingRow = RouterOutputs["digitalCards"]["offerings"]["list"][number];
 type OfferingType = OfferingRow["offeringType"];
@@ -184,6 +185,26 @@ export default function DigitalOfferings() {
   const providers = digitalAccess.query("digitalCards.providers.list", trpc.digitalCards.providers.list.useQuery(undefined, { enabled: digitalAccess.can("digitalCards.providers.list") }));
   const branches = digitalAccess.query("branches.list", trpc.branches.list.useQuery(undefined, { enabled: digitalAccess.can("branches.list") }));
   const wallets = digitalAccess.query("digitalCards.wallets.list", trpc.digitalCards.wallets.list.useQuery({ isActive: true }, { enabled: digitalAccess.can("digitalCards.wallets.list") }));
+  const search = useSearch();
+  const [filterProviderId, setFilterProviderId] = useState<string>("");
+  const [unlinkedOnly, setUnlinkedOnly] = useState<boolean>(false);
+  const [orderBranchId, setOrderBranchId] = useState<number | null>(null);
+  useEffect(() => {
+    const sp = new URLSearchParams(search);
+    const b = sp.get("branchId");
+    const p = sp.get("providerId") ?? sp.get("provider");
+    const f = sp.get("filter");
+    if (b && /^\d+$/.test(b)) setOrderBranchId(Number(b));
+    if (p && /^\d+$/.test(p)) setFilterProviderId(p);
+    setUnlinkedOnly(f === "unlinked");
+  }, [search]);
+  useEffect(() => {
+    if (orderBranchId == null && (branches.data?.length ?? 0) > 0) {
+      const defaultBranch = me.data?.branchId ?? branches.data?.[0]?.id ?? null;
+      if (defaultBranch != null) setOrderBranchId(Number(defaultBranch));
+    }
+  }, [orderBranchId, branches.data, me.data?.branchId]);
+
   const rows = list.data ?? [];
   const [query, setQuery] = useState("");
   const [visibleColumns, setVisibleColumns] = useState<OfferingColumnVisibility>(loadColumnVisibility);
@@ -205,26 +226,38 @@ export default function DigitalOfferings() {
 
   const visibleRows = useMemo(() => {
     const q = query.trim().toLocaleLowerCase("ar");
-    return q
-      ? rows.filter((o) =>
-          [
-            o.productName,
-            o.supplierName,
-            OFFERING_TYPE[o.offeringType],
-            PRICING_MODE[o.pricingMode],
-            ...o.assignments.flatMap((assignment) => [
-              assignment.deviceCode,
-              assignment.walletName,
-              assignment.branchName,
-            ]),
-          ].some((v) =>
-            String(v ?? "")
-              .toLocaleLowerCase("ar")
-              .includes(q),
-          ),
-        )
-      : rows;
-  }, [rows, query]);
+    const filtered = rows.filter((o) => {
+      if (filterProviderId && String(o.providerId) !== filterProviderId) return false;
+      if (unlinkedOnly) {
+        const hasUnlinked =
+          o.assignments.length === 0 ||
+          (o.settlementMode === "PREPAID" && o.assignments.some((a) => a.walletId == null));
+        if (!hasUnlinked) return false;
+      }
+      if (!q) return true;
+      return [
+        o.productName,
+        o.supplierName,
+        OFFERING_TYPE[o.offeringType],
+        PRICING_MODE[o.pricingMode],
+        ...o.assignments.flatMap((assignment) => [
+          assignment.deviceCode,
+          assignment.walletName,
+          assignment.branchName,
+        ]),
+      ].some((v) =>
+        String(v ?? "")
+          .toLocaleLowerCase("ar")
+          .includes(q),
+      );
+    });
+    if (orderBranchId == null) return filtered;
+    return [...filtered].sort((a, b) => {
+      const oa = a.assignments.find((x) => x.branchId === orderBranchId)?.displayOrder ?? 9999;
+      const ob = b.assignments.find((x) => x.branchId === orderBranchId)?.displayOrder ?? 9999;
+      return oa !== ob ? oa - ob : a.id - b.id;
+    });
+  }, [rows, query, filterProviderId, unlinkedOnly, orderBranchId]);
 
   const activeProviders = (providers.data ?? []).filter((p) => p.isActive);
 
@@ -234,6 +267,7 @@ export default function DigitalOfferings() {
   const [fName, setFName] = useState("");
   const [fType, setFType] = useState<OfferingType>("TELECOM_CARD");
   const [fRequiresStudent, setFRequiresStudent] = useState(false);
+  const [fSubscriptionDurationDays, setFSubscriptionDurationDays] = useState("");
   const [fFaceValue, setFFaceValue] = useState("");
   const [fPricingMode, setFPricingMode] = useState<PricingMode>("FIXED_MARGIN");
   const [fFixedMargin, setFFixedMargin] = useState("0");
@@ -277,6 +311,30 @@ export default function DigitalOfferings() {
     onSuccess: () => invalidate(),
     onError: (e) => notify.err(e),
   });
+  const reorderMut = trpc.digitalCards.offerings.reorder.useMutation({
+    onSuccess: () => {
+      invalidate();
+      notify.ok("حفظ ترتيب عرض البطاقات في الفرع");
+    },
+    onError: (e) => notify.err(e),
+  });
+
+  function moveOffering(offeringId: number, direction: -1 | 1) {
+    if (orderBranchId == null || !digitalAccess.can("digitalCards.offerings.reorder")) return;
+    const branchAssigned = visibleRows.filter((r) =>
+      r.assignments.some((a) => a.branchId === orderBranchId),
+    );
+    const idx = branchAssigned.findIndex((r) => r.id === offeringId);
+    const targetIdx = idx + direction;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= branchAssigned.length) return;
+    const reordered = [...branchAssigned];
+    const [moved] = reordered.splice(idx, 1);
+    reordered.splice(targetIdx, 0, moved);
+    reorderMut.mutate({
+      branchId: orderBranchId,
+      order: reordered.map((r, i) => ({ offeringId: r.id, displayOrder: i })),
+    });
+  }
   const initialPriceMut = trpc.digitalCards.pricing.saveDraft.useMutation({
     onError: (e) => notify.err(e),
   });
@@ -292,6 +350,7 @@ export default function DigitalOfferings() {
     setFName("");
     setFType("TELECOM_CARD");
     setFRequiresStudent(false);
+    setFSubscriptionDurationDays("");
     setFFaceValue("");
     setFPricingMode("FIXED_MARGIN");
     setFFixedMargin("0");
@@ -312,6 +371,7 @@ export default function DigitalOfferings() {
     setFName(o.productName);
     setFType(o.offeringType);
     setFRequiresStudent(o.requiresStudentData);
+    setFSubscriptionDurationDays(o.subscriptionDurationDays != null ? String(o.subscriptionDurationDays) : "");
     setFFaceValue(o.faceValue ?? "");
     setFPricingMode(o.pricingMode);
     setFFixedMargin(o.fixedMargin);
@@ -329,6 +389,9 @@ export default function DigitalOfferings() {
   const detailForId = detail.data?.id;
   useEffect(() => {
     if (editId != null && detailForId === editId) {
+      if (detail.data?.subscriptionDurationDays !== undefined) {
+        setFSubscriptionDurationDays(detail.data.subscriptionDurationDays != null ? String(detail.data.subscriptionDurationDays) : "");
+      }
       setFBranchIds(detail.data?.branches.map((b) => b.branchId) ?? []);
       setFWalletByBranch(Object.fromEntries(
         (detail.data?.branches ?? []).map((b) => [b.branchId, b.walletId != null ? String(b.walletId) : ""]),
@@ -364,10 +427,15 @@ export default function DigitalOfferings() {
       }
     }
 
+    const parsedDuration = fSubscriptionDurationDays.trim() ? Number(fSubscriptionDurationDays.trim()) : null;
+    if (parsedDuration != null && (!Number.isInteger(parsedDuration) || parsedDuration < 1 || parsedDuration > 3650)) {
+      return notify.err("مدة الاشتراك بالايام يجب ان تكون رقما صحيحا بين 1 و 3650");
+    }
     const shared = {
       name,
       offeringType: fType,
       requiresStudentData: fRequiresStudent,
+      subscriptionDurationDays: fType === "EDUCATIONAL_SUBSCRIPTION" ? parsedDuration : null,
       faceValue: fFaceValue.trim() || null,
       pricingMode: fPricingMode,
       fixedMargin: fFixedMargin || "0",
@@ -616,6 +684,24 @@ export default function DigitalOfferings() {
         <RowActions
           actions={[
             {
+              key: "moveUp",
+              kind: "other",
+              label: "تحريك لاعلى",
+              icon: ArrowUp,
+              disabled: reorderMut.isPending,
+              onSelect: () => moveOffering(row.original.id, -1),
+              hidden: orderBranchId == null || !digitalAccess.can("digitalCards.offerings.reorder") || !row.original.assignments.some((a) => a.branchId === orderBranchId),
+            },
+            {
+              key: "moveDown",
+              kind: "other",
+              label: "تحريك لاسفل",
+              icon: ArrowDown,
+              disabled: reorderMut.isPending,
+              onSelect: () => moveOffering(row.original.id, 1),
+              hidden: orderBranchId == null || !digitalAccess.can("digitalCards.offerings.reorder") || !row.original.assignments.some((a) => a.branchId === orderBranchId),
+            },
+            {
               key: "edit",
               kind: "edit",
               label: "تعديل",
@@ -676,7 +762,7 @@ export default function DigitalOfferings() {
               onChange: setQuery,
               placeholder: "البطاقة، المزوّد، النوع أو قاعدة التسعير…",
             }}
-            onResetFilters={() => setQuery("")}
+            onResetFilters={() => { setQuery(""); setFilterProviderId(""); setUnlinkedOnly(false); }}
             onRefresh={() => void list.refetch()}
             refreshing={list.isFetching}
             onPrint={printOfferings}
@@ -717,6 +803,21 @@ export default function DigitalOfferings() {
               ],
             }}
           >
+            {(branches.data?.length ?? 0) > 0 && (
+              <div className="w-44">
+                <AppSelect
+                  aria-label="فرع ترتيب العرض"
+                  value={orderBranchId == null ? "" : String(orderBranchId)}
+                  onValueChange={(v) => setOrderBranchId(v ? Number(v) : null)}
+                >
+                  {(branches.data ?? []).map((b) => (
+                    <option key={b.id} value={String(b.id)}>
+                      ترتيب: {b.name}
+                    </option>
+                  ))}
+                </AppSelect>
+              </div>
+            )}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="outline" size="sm">
@@ -852,9 +953,39 @@ export default function DigitalOfferings() {
                   القيمة المطبوعة على الكرت — للعرض والتمييز فقط، لا تُسعّر بها.
                 </p>
               </div>
-              <div className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
-                الأسعار تُحدّد مباشرةً من حقلي التكلفة وسعر البيع أدناه، دون
-                قواعد تسعير أو تقريب معقّدة.
+              <div className="space-y-1">
+                <label className="text-sm font-medium" htmlFor="do-pricing-mode">
+                  قاعدة التسعير والهامش
+                </label>
+                <AppSelect
+                  id="do-pricing-mode"
+                  value={fPricingMode}
+                  disabled={!canManageCentralCatalog}
+                  onValueChange={(v) => setFPricingMode(v as PricingMode)}
+                >
+                  {Object.entries(PRICING_MODE).map(([k, v]) => (
+                    <option key={k} value={k}>{v}</option>
+                  ))}
+                </AppSelect>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-4">
+              <div className="space-y-1">
+                <label className="text-xs font-medium">الربح الثابت</label>
+                <MoneyInput value={fFixedMargin} onChange={setFFixedMargin} ariaLabel="الربح الثابت" disabled={!canManageCentralCatalog} />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">نسبة الهامش (%)</label>
+                <MoneyInput value={fMarginPercent} onChange={setFMarginPercent} ariaLabel="نسبة الهامش" disabled={!canManageCentralCatalog} />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">اقل ربح مسموح</label>
+                <MoneyInput value={fMinimumMargin} onChange={setFMinimumMargin} ariaLabel="اقل ربح مسموح" disabled={!canManageCentralCatalog} />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">خطوة التقريب</label>
+                <MoneyInput value={fRoundingStep} onChange={setFRoundingStep} ariaLabel="خطوة التقريب" disabled={!canManageCentralCatalog} />
               </div>
             </div>
 
@@ -942,9 +1073,25 @@ export default function DigitalOfferings() {
             </label>
 
             {fType === "EDUCATIONAL_SUBSCRIPTION" && (
-              <div className="rounded-lg border bg-muted/20 p-3">
+              <div className="rounded-lg border bg-muted/20 p-3 space-y-2">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium" htmlFor="do-sub-days">
+                    مدة الاشتراك المرجعية بالايام (اختياري)
+                  </label>
+                  <Input
+                    id="do-sub-days"
+                    type="number"
+                    min={1}
+                    max={3650}
+                    dir="ltr"
+                    disabled={!canManageCentralCatalog}
+                    value={fSubscriptionDurationDays}
+                    onChange={(e) => setFSubscriptionDurationDays(e.target.value)}
+                    placeholder="مثال: 30 او 365"
+                  />
+                </div>
                 <p className="text-xs text-muted-foreground">
-                  النظام يسجّل البيع ورقم الاشتراك وبيانات الطالب فقط. انتهاء الاشتراك وحدوده تديرها المنصة التعليمية.
+                  النظام يسجل البيع ورقم الاشتراك وبيانات الطالب ومدة الاشتراك المرجعية للعرض والتدقيق.
                 </p>
               </div>
             )}

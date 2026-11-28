@@ -74,6 +74,8 @@ export function GoodsReceiptReversalGovernanceWorkspace({
   selectedReceiptId,
   onSelectReceipt,
   detailItems,
+  detailReversals,
+  detailAccountingLinks,
   detailLoading,
   onRequestReversal,
   onRecreateAfterReversal,
@@ -96,6 +98,19 @@ export function GoodsReceiptReversalGovernanceWorkspace({
   selectedReceiptId: number | null;
   onSelectReceipt: (receiptId: number | null) => void;
   detailItems: GoodsReceiptDetailItem[];
+  detailReversals?: Array<{
+    id: number;
+    reversalNumber: string;
+    totalAmount: string;
+    reason: string;
+    createdAt: string | Date;
+  }>;
+  detailAccountingLinks?: Array<{
+    id: number;
+    linkType: string;
+    accountingEntryId: number;
+    amount: string;
+  }>;
   detailLoading: boolean;
   onRequestReversal: (input: {
     goodsReceiptId: number;
@@ -332,7 +347,7 @@ export function GoodsReceiptReversalGovernanceWorkspace({
           <div className="space-y-4">
             {detailLoading ? (
               <p className="text-sm text-muted-foreground">
-                جار تحميل بنود الاذن...
+                {ACTION_LABELS.loading}
               </p>
             ) : (
               <div className="space-y-2 rounded-md border p-3">
@@ -371,6 +386,30 @@ export function GoodsReceiptReversalGovernanceWorkspace({
                   <p role="alert" className="text-sm text-destructive">
                     لا كمية متاحة للعكس على هذا الاذن — كل بنودها مربوطة بفاتورة مورد مطابقة او مرتجع سابق.
                   </p>
+                ) : null}
+                {(detailReversals?.length ?? 0) > 0 ? (
+                  <div className="mt-2 border-t pt-2 space-y-1 text-xs">
+                    <p className="font-semibold">مستندات العكس المسجلة:</p>
+                    {detailReversals!.map((rev) => (
+                      <div key={rev.id} className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
+                        <bdi dir="ltr" className="font-mono text-foreground">{rev.reversalNumber}</bdi>
+                        <span dir="ltr">{fmt(rev.totalAmount)} د.ع</span>
+                        <span>{fmtDate(rev.createdAt)}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                {(detailAccountingLinks?.length ?? 0) > 0 ? (
+                  <div className="mt-2 border-t pt-2 space-y-1 text-xs">
+                    <p className="font-semibold">روابط القيود المحاسبية (GRNI):</p>
+                    {detailAccountingLinks!.map((lnk) => (
+                      <div key={lnk.id} className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
+                        <span>{lnk.linkType === "GRNI_RECOGNITION" ? "ترحيل استلام" : lnk.linkType === "GRNI_REVERSAL" ? "عكس استلام" : "قيد شراء"}</span>
+                        <bdi dir="ltr" className="font-mono">قيد #{lnk.accountingEntryId}</bdi>
+                        <span dir="ltr">{fmt(lnk.amount)} د.ع</span>
+                      </div>
+                    ))}
+                  </div>
                 ) : null}
               </div>
             )}

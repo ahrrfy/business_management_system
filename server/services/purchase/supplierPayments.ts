@@ -2911,14 +2911,22 @@ export async function listPendingSupplierPaymentRequests(
           ),
         )
         .orderBy(asc(supplierPaymentRequests.requestedAt));
+      const supplierIds = Array.from(new Set(rows.map((r) => Number(r.supplierId))));
+      const supplierRows = supplierIds.length
+        ? await tx
+            .select({ id: suppliers.id, name: suppliers.name })
+            .from(suppliers)
+            .where(inArray(suppliers.id, supplierIds))
+        : [];
+      const supplierMap = new Map(supplierRows.map((s) => [Number(s.id), s.name]));
       return rows.map((row) => {
         let cashSource: CashSource | null = null;
         try {
           cashSource = storedCashSource(row) ?? null;
         } catch {
-          /* قديم أو دليل تالف: يُعرض لإعادة تقديمه. */
+          /* قديم او دليل تالف */
         }
-        return { ...row, cashSource };
+        return { ...row, supplierName: supplierMap.get(Number(row.supplierId)) ?? null, cashSource };
       });
     },
     { gate: "NONE" },
@@ -2969,6 +2977,22 @@ export async function listPendingSupplierPaymentRefundRequests(
       const hasMore = rows.length > input.limit;
       const page = hasMore ? rows.slice(0, input.limit) : rows;
       const last = page.at(-1);
+      const paymentIds = Array.from(new Set(page.map((r) => Number(r.supplierPaymentId))));
+      const paymentSupplierRows = paymentIds.length
+        ? await tx
+            .select({
+              paymentId: supplierPayments.id,
+              paymentNumber: supplierPayments.paymentNumber,
+              supplierId: supplierPayments.supplierId,
+              supplierName: suppliers.name,
+            })
+            .from(supplierPayments)
+            .leftJoin(suppliers, eq(supplierPayments.supplierId, suppliers.id))
+            .where(inArray(supplierPayments.id, paymentIds))
+        : [];
+      const paymentMetaMap = new Map(
+        paymentSupplierRows.map((p) => [Number(p.paymentId), p]),
+      );
       return {
         rows: page.map((row) => {
           let cashSource: RefundCashSource | null = null;
@@ -2984,7 +3008,14 @@ export async function listPendingSupplierPaymentRefundRequests(
           } catch {
             // Approval rejects legacy or corrupt cash evidence; the queue remains rejectable.
           }
-          return { ...row, cashSource };
+          const pMeta = paymentMetaMap.get(Number(row.supplierPaymentId));
+          return {
+            ...row,
+            supplierId: pMeta ? Number(pMeta.supplierId) : null,
+            supplierName: pMeta?.supplierName ?? null,
+            paymentNumber: pMeta?.paymentNumber ?? null,
+            cashSource,
+          };
         }),
         hasMore,
         nextCursor:
@@ -3129,7 +3160,19 @@ export async function listSupplierPaymentSources(
       if (!page.length)
         return { rows: [], hasMore: false, nextCursor: null, total };
       const ids = page.map((row) => Number(row.id));
-      const reservations = await invoiceReservations(tx, ids);
+      const pageSupplierIds = Array.from(new Set(page.map((row) => Number(row.supplierId))));
+      const [reservations, pageSuppliers] = await Promise.all([
+        invoiceReservations(tx, ids),
+        pageSupplierIds.length
+          ? tx
+              .select({ id: suppliers.id, name: suppliers.name })
+              .from(suppliers)
+              .where(inArray(suppliers.id, pageSupplierIds))
+          : Promise.resolve([]),
+      ]);
+      const pageSupplierNameById = new Map(
+        pageSuppliers.map((s) => [Number(s.id), s.name]),
+      );
 
       let invoicePoMap = new Map<number, number[]>();
       if (ids.length > 0) {
@@ -3228,6 +3271,7 @@ export async function listSupplierPaymentSources(
           invoiceNumber: invoice.invoiceNumber,
           externalInvoiceNumber: invoice.externalInvoiceNumber,
           supplierId: Number(invoice.supplierId),
+          supplierName: pageSupplierNameById.get(Number(invoice.supplierId)) ?? null,
           branchId: Number(invoice.branchId),
           version: Number(invoice.version),
           currency: invoice.currency,
@@ -3334,6 +3378,16 @@ export async function listSupplierPaymentRefundSources(
       const page = hasMore ? payments.slice(0, limit) : payments;
       if (!page.length)
         return { rows: [], hasMore: false, nextCursor: null, total };
+      const refundSupplierIds = Array.from(new Set(page.map((row) => Number(row.supplierId))));
+      const refundSuppliers = refundSupplierIds.length
+        ? await tx
+            .select({ id: suppliers.id, name: suppliers.name })
+            .from(suppliers)
+            .where(inArray(suppliers.id, refundSupplierIds))
+        : [];
+      const refundSupplierNameById = new Map(
+        refundSuppliers.map((s) => [Number(s.id), s.name]),
+      );
       const allocations = await tx
         .select()
         .from(supplierPaymentAllocations)
@@ -3358,6 +3412,7 @@ export async function listSupplierPaymentRefundSources(
           id: Number(payment.id),
           paymentNumber: payment.paymentNumber,
           supplierId: Number(payment.supplierId),
+          supplierName: refundSupplierNameById.get(Number(payment.supplierId)) ?? null,
           branchId: Number(payment.branchId),
           version: Number(payment.version),
           status: payment.status,

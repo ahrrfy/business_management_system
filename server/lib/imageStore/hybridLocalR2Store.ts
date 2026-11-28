@@ -197,23 +197,66 @@ export class HybridLocalR2ImageStore implements ImageStore {
     await writeAtomicFsyncFile(this.outboxFilePath(entry.opId), buf, 0o600);
   }
 
-  async listOutboxEntries(): Promise<HybridMediaOutboxEntry[]> {
+  private async quarantineCorruptOutboxFile(fileName: string, err: unknown): Promise<void> {
+    const srcPath = path.join(this.outboxRoot, fileName);
+    const quarantineDir = path.join(this.localRoot, "quarantine");
     try {
-      const names = await fs.readdir(this.outboxRoot);
-      const entries: HybridMediaOutboxEntry[] = [];
-      for (const name of names) {
-        if (!name.endsWith(".json") || name.startsWith(".tmp-")) continue;
-        const raw = await fs.readFile(path.join(this.outboxRoot, name), "utf8");
-        const parsed = JSON.parse(raw) as HybridMediaOutboxEntry;
-        if (parsed && parsed.version === 1 && typeof parsed.opId === "string") {
-          entries.push(parsed);
-        }
+      await fs.mkdir(quarantineDir, { recursive: true, mode: 0o700 });
+      const dstPath = path.join(quarantineDir, `${fileName}.${this.now()}.corrupt`);
+      await fs.rename(srcPath, dstPath);
+      console.warn("[HybridLocalR2ImageStore] Quarantined corrupt outbox file", { fileName, error: safeOutboxErrorCode(err) });
+    } catch (moveErr) {
+      if ((moveErr as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        console.warn("[HybridLocalR2ImageStore] Failed to quarantine corrupt outbox file", { fileName });
       }
-      entries.sort((a, b) => a.createdAtMs - b.createdAtMs);
-      return entries;
+    }
+  }
+
+  async listOutboxEntries(): Promise<HybridMediaOutboxEntry[]> {
+    let names: string[];
+    try {
+      names = await fs.readdir(this.outboxRoot);
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return [];
       throw err;
+    }
+    const entries: HybridMediaOutboxEntry[] = [];
+    for (const name of names) {
+      if (!name.endsWith(".json") || name.startsWith(".tmp-")) continue;
+      try {
+        const raw = await fs.readFile(path.join(this.outboxRoot, name), "utf8");
+        const parsed = JSON.parse(raw) as HybridMediaOutboxEntry;
+        if (parsed && parsed.version === 1 && typeof parsed.opId === "string" && typeof parsed.key === "string") {
+          entries.push(parsed);
+        } else {
+          await this.quarantineCorruptOutboxFile(name, new Error("INVALID_OUTBOX_SCHEMA"));
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+          continue;
+        }
+        if (err instanceof SyntaxError) {
+          await this.quarantineCorruptOutboxFile(name, err);
+          continue;
+        }
+        throw err;
+      }
+    }
+    entries.sort((a, b) => a.createdAtMs - b.createdAtMs);
+    return entries;
+  }
+
+  private async hasDirectPendingUploadForKey(key: string): Promise<boolean> {
+    const primaryPath = this.resolveSafeUnder(this.objectsRoot, key);
+    try {
+      const body = await fs.readFile(primaryPath);
+      const sha = createHash("sha256").update(body).digest("hex");
+      const directOpId = computeStableOpId("PUT", key, sha);
+      const raw = await fs.readFile(this.outboxFilePath(directOpId), "utf8");
+      const parsed = JSON.parse(raw) as HybridMediaOutboxEntry;
+      return parsed?.status === "PENDING_UPLOAD";
+    } catch {
+      return false;
     }
   }
 
@@ -449,10 +492,13 @@ export class HybridLocalR2ImageStore implements ImageStore {
 
   async delete(key: string): Promise<void> {
     assertSafeHybridKey(key);
-    const entries = await this.listOutboxEntries();
-    const hasPendingUpload = entries.some(
-      (e) => e.key === key && e.status === "PENDING_UPLOAD",
-    );
+    const [entries, directPending] = await Promise.all([
+      this.listOutboxEntries(),
+      this.hasDirectPendingUploadForKey(key),
+    ]);
+    const hasPendingUpload =
+      directPending ||
+      entries.some((e) => e.key === key && e.status === "PENDING_UPLOAD");
     if (hasPendingUpload) {
       throw new Error("HybridLocalR2ImageStore: رفض حذف ملف محلي له عملية رفع معلّقة في الطابور.");
     }
@@ -524,7 +570,43 @@ export class HybridLocalR2ImageStore implements ImageStore {
         /* already absent */
       }
     }
+
+    for (const e of entries) {
+      if (e.status !== "SYNCED_VERIFIED") continue;
+      const syncedTime = e.syncedAtMs ?? e.updatedAtMs ?? e.createdAtMs;
+      if (syncedTime >= cutoffMs) continue;
+      if (e.operation === "DELETE" || !params.protectedDbKeys.has(e.key)) {
+        await fs.unlink(this.outboxFilePath(e.opId)).catch(() => {});
+      }
+    }
+    try {
+      const outboxNames = await fs.readdir(this.outboxRoot);
+      for (const name of outboxNames) {
+        if (!name.startsWith(".tmp-")) continue;
+        const fullTmp = path.join(this.outboxRoot, name);
+        const st = await fs.stat(fullTmp).catch(() => null);
+        if (st && st.mtimeMs < cutoffMs) {
+          await fs.unlink(fullTmp).catch(() => {});
+        }
+      }
+    } catch {
+      /* ignore missing outboxRoot */
+    }
     return { deletedSyncedKeys, preservedPendingKeys };
+  }
+
+  resilienceSnapshot() {
+    const candidate = this.remote as { resilienceSnapshot?: () => unknown };
+    return typeof candidate.resilienceSnapshot === "function"
+      ? candidate.resilienceSnapshot()
+      : null;
+  }
+
+  recordPublicFallback(): void {
+    const candidate = this.remote as { recordPublicFallback?: () => void };
+    if (typeof candidate.recordPublicFallback === "function") {
+      candidate.recordPublicFallback();
+    }
   }
 
   async computeLagSnapshot(thresholds?: HybridMediaLagThresholds): Promise<HybridMediaLagSnapshot> {

@@ -153,12 +153,18 @@ export function getImageStore(): ImageStore {
 
 /** metrics محلية للـworker؛ null إذا لم يكن R2 قد أُنشئ بعد. */
 export function getImageStoreResilienceSnapshot(): R2ResilienceSnapshot | null {
-  return cached instanceof R2ImageStore ? cached.resilienceSnapshot() : null;
+  if (cached instanceof R2ImageStore) return cached.resilienceSnapshot();
+  if (cached instanceof HybridLocalR2ImageStore) {
+    return (cached.resilienceSnapshot() as R2ResilienceSnapshot | null) ?? null;
+  }
+  return null;
 }
 
 /** يعدّ سقوط العرض العام فقط، ولا ينشئ السائق أو يكشف شيئاً إن لم يكن R2 مُهيأً. */
 export function recordImageStorePublicFallback(): void {
-  if (cached instanceof R2ImageStore) cached.recordPublicFallback();
+  if (cached instanceof R2ImageStore || cached instanceof HybridLocalR2ImageStore) {
+    cached.recordPublicFallback();
+  }
 }
 
 /** يبدأ عامل تصريف طابور الوسائط الهجين دورياً عند تفعيل hybrid_local_r2. */
@@ -171,6 +177,8 @@ export function startHybridImageOutboxWorker(): () => void {
 
   let stopped = false;
   let inFlight = false;
+  let lastLagCheckAt = 0;
+  let lastMaintenanceAt = 0;
   const runPass = async () => {
     if (stopped || inFlight) return;
     inFlight = true;
@@ -178,6 +186,36 @@ export function startHybridImageOutboxWorker(): () => void {
       const res = await store.drainPendingOutbox();
       if (res.synced > 0 || res.failedPermanent > 0) {
         logger.info({ component: "hybrid_r2_image_store", ...res }, "hybrid media outbox drain pass");
+      }
+      const nowMs = Date.now();
+      if (nowMs - lastLagCheckAt >= 5 * 60_000) {
+        lastLagCheckAt = nowMs;
+        const lag = await store.computeLagSnapshot();
+        if (lag.alertLevel !== "HEALTHY") {
+          logger.warn({ component: "hybrid_r2_image_store", lag }, "hybrid media outbox lag alert");
+        }
+      }
+      if (nowMs - lastMaintenanceAt >= 60 * 60_000) {
+        lastMaintenanceAt = nowMs;
+        const { getDb } = await import("../../db");
+        const db = getDb();
+        if (db) {
+          const report = await store.reconcileWithDatabase(db);
+          if (report.verdict === "CRITICAL_MEDIA_GAP") {
+            logger.error({ component: "hybrid_r2_image_store", verdict: report.verdict, missingCount: report.missingEverywhereKeys.length, mismatchCount: report.integrityMismatchKeys.length }, "hybrid media DB reconciliation detected gap");
+          }
+          const protectedDbKeys = new Set<string>([
+            ...report.syncedLocalAndR2Keys,
+            ...report.localPresentPendingR2UploadKeys,
+            ...report.localMirrorPresentUnverifiedR2Keys,
+            ...report.missingEverywhereKeys,
+            ...report.integrityMismatchKeys,
+          ]);
+          await store.pruneStaleTempAndUnreferencedSyncedCache({
+            maxAgeMs: 24 * 3_600_000,
+            protectedDbKeys,
+          });
+        }
       }
     } catch (err) {
       logger.warn({ component: "hybrid_r2_image_store", err }, "hybrid media outbox drain pass failed");

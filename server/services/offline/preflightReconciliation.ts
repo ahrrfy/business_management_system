@@ -785,10 +785,18 @@ export async function lookupPreflightSaleOutcomeService(
   try {
     const txOutcome = await withTx(
       async (tx) => {
+        const preflightOperation =
+          input.kind === "PRINT_SALE"
+            ? "printSale.create"
+            : input.kind === "RECEPTION"
+              ? "reception.checkout"
+              : input.kind === "RETURN"
+                ? "sale.return"
+                : "sale.create";
         const lockQuery =
           input.mode === "FENCE_IF_UNCOMMITTED"
-            ? sql`SELECT refId, payloadHash FROM idempotencyKeys WHERE operation = 'sale.create' AND clientRequestId = ${input.clientRequestId} LIMIT 1 FOR UPDATE NOWAIT`
-            : sql`SELECT refId, payloadHash FROM idempotencyKeys WHERE operation = 'sale.create' AND clientRequestId = ${input.clientRequestId} LIMIT 1 FOR SHARE NOWAIT`;
+            ? sql`SELECT refId, payloadHash FROM idempotencyKeys WHERE operation = ${preflightOperation} AND clientRequestId = ${input.clientRequestId} LIMIT 1 FOR UPDATE NOWAIT`
+            : sql`SELECT refId, payloadHash FROM idempotencyKeys WHERE operation = ${preflightOperation} AND clientRequestId = ${input.clientRequestId} LIMIT 1 FOR SHARE NOWAIT`;
         const rawLockRes = await tx.execute(lockQuery);
         const lockRows = (
           Array.isArray(rawLockRes) && Array.isArray(rawLockRes[0])
@@ -866,7 +874,6 @@ export async function lookupPreflightSaleOutcomeService(
           }
           if (
             !existing &&
-            rec?.channel === "RETAIL" &&
             recoveryRow?.recoveryStatus === "POSTED" &&
             recoveryRow.invoiceId != null
           ) {
@@ -944,31 +951,21 @@ export async function lookupPreflightSaleOutcomeService(
               };
             }
           }
-          if (!existing && input.kind === "RETURN") {
-            const [retKey] = await tx
-              .select({ refId: idempotencyKeys.refId })
-              .from(idempotencyKeys)
-              .where(
-                and(
-                  eq(idempotencyKeys.operation, "sale.return"),
-                  eq(idempotencyKeys.clientRequestId, input.clientRequestId),
-                ),
-              )
+          if (!existing && idempRow && Number(idempRow.refId) > 0) {
+            const [committedByIdemp] = await tx
+              .select({
+                id: invoices.id,
+                invoiceNumber: invoices.invoiceNumber,
+                total: invoices.total,
+                shiftId: invoices.shiftId,
+                branchId: invoices.branchId,
+                createdBy: invoices.createdBy,
+              })
+              .from(invoices)
+              .where(eq(invoices.id, Number(idempRow.refId)))
               .limit(1);
-            if (retKey && Number(retKey.refId) > 0) {
-              const [retInv] = await tx
-                .select({
-                  id: invoices.id,
-                  invoiceNumber: invoices.invoiceNumber,
-                  total: invoices.total,
-                  shiftId: invoices.shiftId,
-                  branchId: invoices.branchId,
-                  createdBy: invoices.createdBy,
-                })
-                .from(invoices)
-                .where(eq(invoices.id, Number(retKey.refId)))
-                .limit(1);
-              if (retInv) existing = { ...retInv, total: String(retInv.total) };
+            if (committedByIdemp) {
+              existing = { ...committedByIdemp, total: String(committedByIdemp.total) };
             }
           }
         }
@@ -1062,13 +1059,13 @@ export async function lookupPreflightSaleOutcomeService(
         }
         await tx.insert(idempotencyKeys).values([
           {
-            operation: "sale.create",
+            operation: preflightOperation,
             clientRequestId: input.clientRequestId,
             refId: -1,
             payloadHash: normalizedExpectedHash,
           },
           {
-            operation: "sale.create.semhash",
+            operation: `${preflightOperation}.semhash`,
             clientRequestId: input.clientRequestId,
             refId: -1,
             payloadHash: normalizedExpectedHash,
@@ -1465,15 +1462,12 @@ export async function dismissOutboxItemService(
       .from(invoices)
       .where(
         or(
-          and(
-            eq(invoices.sourceType, "POS"),
-            inArray(invoices.sourceId, [
-              input.clientRequestId,
-              replacementId,
-              `${input.clientRequestId}-sale`,
-              `${input.clientRequestId}-print`,
-            ]),
-          ),
+          inArray(invoices.sourceId, [
+            input.clientRequestId,
+            replacementId,
+            `${input.clientRequestId}-sale`,
+            `${input.clientRequestId}-print`,
+          ]),
           and(
             eq(invoices.branchId, effectiveBranchId),
             eq(invoices.offlineReceiptNumber, input.offlineReceiptNumber),
@@ -1516,7 +1510,6 @@ export async function dismissOutboxItemService(
         throwForeignBranchIdempotencyError();
       }
       if (
-        rec.channel === "RETAIL" &&
         rec.recoveryStatus === "POSTED" &&
         rec.invoiceId != null
       ) {
@@ -1551,39 +1544,49 @@ export async function dismissOutboxItemService(
       }
     }
 
-    if (input.kind === "RETURN") {
-      const [retKey] = await tx
-        .select({ refId: idempotencyKeys.refId })
-        .from(idempotencyKeys)
-        .where(
-          and(
-            eq(idempotencyKeys.operation, "sale.return"),
-            eq(idempotencyKeys.clientRequestId, input.clientRequestId),
-          ),
-        )
-        .limit(1);
-      if (retKey && Number(retKey.refId) > 0) {
-        return {
-          status: "ALREADY_COMMITTED" as const,
-          invoiceId: Number(retKey.refId),
-          invoiceNumber: "",
-          message: "المرتجع مُرحَّل مسبقاً على الخادم",
-        };
-      }
-    }
+    const dismissOperation =
+      input.kind === "PRINT_SALE"
+        ? "printSale.create"
+        : input.kind === "RECEPTION"
+          ? "reception.checkout"
+          : input.kind === "RETURN"
+            ? "sale.return"
+            : "sale.create";
 
-    const [saleKey] = await tx
+    const [idempKey] = await tx
       .select({ refId: idempotencyKeys.refId })
       .from(idempotencyKeys)
       .where(
         and(
-          eq(idempotencyKeys.operation, "sale.create"),
+          eq(idempotencyKeys.operation, dismissOperation),
           eq(idempotencyKeys.clientRequestId, input.clientRequestId),
         ),
       )
       .for("update")
       .limit(1);
-    if (saleKey && Number(saleKey.refId) === 0) {
+    if (idempKey && Number(idempKey.refId) > 0) {
+      const [committedInv] = await tx
+        .select({
+          id: invoices.id,
+          invoiceNumber: invoices.invoiceNumber,
+          branchId: invoices.branchId,
+        })
+        .from(invoices)
+        .where(eq(invoices.id, Number(idempKey.refId)))
+        .limit(1);
+      if (committedInv && Number(committedInv.branchId) !== effectiveBranchId) {
+        throwForeignBranchIdempotencyError();
+      }
+      return {
+        status: "ALREADY_COMMITTED" as const,
+        invoiceId: Number(idempKey.refId),
+        invoiceNumber: committedInv?.invoiceNumber ?? "",
+        message: committedInv?.invoiceNumber
+          ? `الفاتورة ${committedInv.invoiceNumber} مرحلة مسبقا على الخادم`
+          : "العملية مرحلة مسبقا على الخادم",
+      };
+    }
+    if (idempKey && Number(idempKey.refId) === 0) {
       throw new TRPCError({
         code: "CONFLICT",
         message: appErrorMessage({
@@ -1662,11 +1665,11 @@ export async function dismissOutboxItemService(
       );
     }
 
-    if (input.kind === "SALE" && !saleKey) {
+    if (!idempKey) {
       await tx
         .insert(idempotencyKeys)
         .values({
-          operation: "sale.create",
+          operation: dismissOperation,
           clientRequestId: input.clientRequestId,
           refId: -1,
           payloadHash: null,

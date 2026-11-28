@@ -7,13 +7,18 @@ import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { MySqlColumn } from "drizzle-orm/mysql-core";
 import {
+  branchStock,
+  bundleComponents,
   categories,
+  onlineOrderItems,
+  onlineOrders,
   productImages,
   productPrices,
   productUnitBarcodes,
   productUnits,
   productVariants,
   products,
+  reservationStock,
 } from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { inventoryProductImageUrl } from "../../imageRoute";
@@ -22,7 +27,8 @@ import { ARABIC_FOLD_PAIRS, normalizeSearchText, tokenizeSearchQuery } from "../
 import { withTx, type Actor } from "../tx";
 import { requestStockAdjustment } from "../inventory/adjustmentApproval";
 import { rejectLegacyCatalogMediaWrite } from "../catalog/mediaWriteGuard";
-import { type StorefrontReadinessReason } from "../storefrontEligibilityService";
+import { invalidateProductStudioCaches } from "../productStudioCache";
+import { storefrontPublishableCondition, type StorefrontReadinessReason } from "../storefrontEligibilityService";
 import {
   loadStorefrontReadiness,
   type StorefrontReadinessVariant,
@@ -48,6 +54,8 @@ export interface StoreCatalogRow {
   variants: StorefrontReadinessVariant[];
   hasImage: boolean;
   imageUrl: string | null;
+  displayImageId: number | null;
+  displayImageSource: "PRODUCT_PRIMARY" | "PRODUCT_FALLBACK" | "VARIANT" | null;
 }
 
 export interface StoreCatalogListInput {
@@ -292,6 +300,14 @@ export async function listStoreCatalog(
       variants: state?.variants ?? [],
       hasImage: img != null,
       imageUrl,
+      displayImageId: img ? Number(img.id) : null,
+      displayImageSource: img
+        ? img.variantId != null
+          ? "VARIANT"
+          : img.isPrimary
+            ? "PRODUCT_PRIMARY"
+            : "PRODUCT_FALLBACK"
+        : null,
     };
   });
 
@@ -309,25 +325,100 @@ export async function listStoreCatalog(
 
   // العدد الحقيقي «الظاهر فعلياً» — نفس شرط sellable في storefrontService، بنفس فلترة الفئة/البحث
   // (لا فلاتر العرض featuredOnly/hiddenOnly/missingImageOnly — تلك أدوات تصفّح للمدير لا معيار بيع).
-  const eligibilityConds: SQL[] = [];
+  const eligibilityConds: SQL[] = [storefrontPublishableCondition()];
   if (input.categoryId === 0 || input.categoryId === null) eligibilityConds.push(isNull(products.categoryId));
   else if (input.categoryId != null) eligibilityConds.push(eq(products.categoryId, input.categoryId));
   if (searchCond) eligibilityConds.push(searchCond);
-  const eligibilityProducts = await db
-    .selectDistinct({ productId: products.id })
-    .from(products)
-    .where(eligibilityConds.length ? and(...eligibilityConds) : undefined);
-  const eligibility = await loadStorefrontReadiness({
-    branchId: input.branchId,
-    productIds: eligibilityProducts.map((row) => Number(row.productId)),
-  });
-  const eligibilityRows = Array.from(eligibility.values());
 
+  const activeOnlineOrderCond = sql`
+    ${onlineOrders.branchId} = ${input.branchId}
+    AND ${onlineOrders.invoiceId} IS NULL
+    AND (
+      ${onlineOrders.status} IN ('CONFIRMED', 'PROCESSING')
+      OR (
+        ${onlineOrders.status} = 'PENDING'
+        AND COALESCE(${onlineOrders.reservationExpiresAt}, DATE_ADD(${onlineOrders.orderDate}, INTERVAL 24 HOUR)) > CURRENT_TIMESTAMP(3)
+      )
+    )
+  `;
+  const availableBaseExpr = sql`GREATEST(
+    0,
+    COALESCE(${branchStock.quantity}, 0)
+    - GREATEST(0, COALESCE(${reservationStock.reservedBase}, 0))
+    - COALESCE((
+        SELECT SUM(GREATEST(0, ${onlineOrderItems.baseQuantity}))
+        FROM ${onlineOrderItems}
+        INNER JOIN ${onlineOrders} ON ${onlineOrderItems.onlineOrderId} = ${onlineOrders.id}
+        WHERE ${activeOnlineOrderCond}
+          AND ${onlineOrderItems.variantId} = ${productVariants.id}
+      ), 0)
+    - COALESCE((
+        SELECT SUM(GREATEST(0, ${onlineOrderItems.baseQuantity}) * GREATEST(0, ${bundleComponents.componentBaseQuantity}))
+        FROM ${onlineOrderItems}
+        INNER JOIN ${onlineOrders} ON ${onlineOrderItems.onlineOrderId} = ${onlineOrders.id}
+        INNER JOIN ${productVariants} bpv ON bpv.id = ${onlineOrderItems.variantId}
+        INNER JOIN ${products} bp ON bp.id = bpv.productId AND bp.isBundle = TRUE
+        INNER JOIN ${bundleComponents} ON ${bundleComponents.bundleVariantId} = ${onlineOrderItems.variantId}
+        WHERE ${activeOnlineOrderCond}
+          AND ${bundleComponents.componentVariantId} = ${productVariants.id}
+      ), 0)
+  )`;
+
+  const [nonBundleSummaryRows, publishableBundles] = await Promise.all([
+    db
+      .select({
+        publishableTotal: sql<number>`COUNT(DISTINCT ${products.id})`,
+        sellableTotal: sql<number>`COUNT(DISTINCT CASE WHEN ${products.isService} = TRUE OR (${branchStock.quantity} IS NOT NULL AND ${branchStock.quantity} >= 0 AND ${availableBaseExpr} >= ${productUnits.conversionFactor}) THEN ${products.id} ELSE NULL END)`,
+      })
+      .from(products)
+      .leftJoin(categories, eq(categories.id, products.categoryId))
+      .innerJoin(productVariants, eq(productVariants.productId, products.id))
+      .innerJoin(productUnits, eq(productUnits.variantId, productVariants.id))
+      .innerJoin(
+        productPrices,
+        and(eq(productPrices.productUnitId, productUnits.id), eq(productPrices.priceTier, "RETAIL")),
+      )
+      .leftJoin(
+        branchStock,
+        and(eq(branchStock.variantId, productVariants.id), eq(branchStock.branchId, input.branchId)),
+      )
+      .leftJoin(
+        reservationStock,
+        and(eq(reservationStock.variantId, productVariants.id), eq(reservationStock.branchId, input.branchId)),
+      )
+      .where(and(eq(products.isBundle, false), ...eligibilityConds)),
+    db
+      .selectDistinct({ productId: products.id })
+      .from(products)
+      .leftJoin(categories, eq(categories.id, products.categoryId))
+      .innerJoin(productVariants, eq(productVariants.productId, products.id))
+      .innerJoin(productUnits, eq(productUnits.variantId, productVariants.id))
+      .innerJoin(
+        productPrices,
+        and(eq(productPrices.productUnitId, productUnits.id), eq(productPrices.priceTier, "RETAIL")),
+      )
+      .where(and(eq(products.isBundle, true), ...eligibilityConds)),
+  ]);
+
+  let bundlePublishable = 0;
+  let bundleSellable = 0;
+  if (publishableBundles.length > 0) {
+    const bundleReadiness = await loadStorefrontReadiness({
+      branchId: input.branchId,
+      productIds: publishableBundles.map((row) => Number(row.productId)),
+    });
+    for (const state of Array.from(bundleReadiness.values())) {
+      if (state.publishable) bundlePublishable += 1;
+      if (state.inStock) bundleSellable += 1;
+    }
+  }
+
+  const summary = nonBundleSummaryRows[0];
   return {
     rows,
     total,
-    publishableTotal: eligibilityRows.filter((row) => row.publishable).length,
-    sellableTotal: eligibilityRows.filter((row) => row.inStock).length,
+    publishableTotal: Number(summary?.publishableTotal ?? 0) + bundlePublishable,
+    sellableTotal: Number(summary?.sellableTotal ?? 0) + bundleSellable,
   };
 }
 
@@ -415,10 +506,9 @@ export async function setProductStoreVisible(
 }
 
 /** إزالة الصورة الرئيسية القديمة فقط؛ نشر/استبدال الصور الجديدة حصراً عبر Product Studio/R2. */
-export async function setProductPrimaryImage(input: { productId: number; url: string | null }) {
+export async function setProductPrimaryImage(input: { productId: number; url: string | null; imageId?: number | null }) {
   if (input.url) rejectLegacyCatalogMediaWrite();
   return withTx(async (tx) => {
-    // نفس قفل approveStudioTask وترتيبه: يمنع إزالة صورة بالتزامن مع نشر الاستوديو.
     const [cur] = await tx
       .select({ id: products.id })
       .from(products)
@@ -426,22 +516,66 @@ export async function setProductPrimaryImage(input: { productId: number; url: st
       .limit(1)
       .for("update");
     if (!cur) throw new TRPCError({ code: "NOT_FOUND", message: "المنتج غير موجود" });
-    await tx.delete(productImages).where(and(eq(productImages.productId, input.productId), isNull(productImages.variantId), eq(productImages.isPrimary, true)));
-    const [nextParent] = await tx
-      .select({ id: productImages.id })
-      .from(productImages)
-      .where(and(eq(productImages.productId, input.productId), isNull(productImages.variantId), eq(productImages.reviewStatus, "APPROVED")))
-      .orderBy(asc(productImages.sortOrder), asc(productImages.id))
-      .limit(1);
-    if (nextParent) {
-      await tx.update(productImages).set({ isPrimary: true }).where(eq(productImages.id, nextParent.id));
+
+    const [displayedTarget] = input.imageId != null
+      ? await tx
+          .select({ id: productImages.id, variantId: productImages.variantId, isPrimary: productImages.isPrimary })
+          .from(productImages)
+          .where(and(eq(productImages.productId, input.productId), eq(productImages.id, input.imageId)))
+          .limit(1)
+          .for("update")
+      : await tx
+          .select({ id: productImages.id, variantId: productImages.variantId, isPrimary: productImages.isPrimary })
+          .from(productImages)
+          .where(and(eq(productImages.productId, input.productId), eq(productImages.reviewStatus, "APPROVED")))
+          .orderBy(
+            desc(productImages.isPrimary),
+            sql`CASE WHEN ${productImages.variantId} IS NULL THEN 0 ELSE 1 END`,
+            asc(productImages.sortOrder),
+            asc(productImages.id),
+          )
+          .limit(1)
+          .for("update");
+
+    if (displayedTarget) {
+      await tx.delete(productImages).where(eq(productImages.id, displayedTarget.id));
+      if (displayedTarget.isPrimary) {
+        const [nextSameScope] = await tx
+          .select({ id: productImages.id })
+          .from(productImages)
+          .where(
+            and(
+              eq(productImages.productId, input.productId),
+              displayedTarget.variantId == null
+                ? isNull(productImages.variantId)
+                : eq(productImages.variantId, displayedTarget.variantId),
+              eq(productImages.reviewStatus, "APPROVED"),
+            ),
+          )
+          .orderBy(asc(productImages.sortOrder), asc(productImages.id))
+          .limit(1);
+        if (nextSameScope) {
+          await tx.update(productImages).set({ isPrimary: true }).where(eq(productImages.id, nextSameScope.id));
+        }
+      }
+    } else {
+      await tx
+        .delete(productImages)
+        .where(and(eq(productImages.productId, input.productId), isNull(productImages.variantId), eq(productImages.isPrimary, true)));
     }
+
+    invalidateProductStudioCaches(1, [input.productId]);
+
     const [remainingAny] = await tx
       .select({ id: productImages.id })
       .from(productImages)
       .where(and(eq(productImages.productId, input.productId), eq(productImages.reviewStatus, "APPROVED")))
       .limit(1);
-    return { productId: input.productId, hasImage: remainingAny != null };
+    return {
+      productId: input.productId,
+      removedImageId: displayedTarget ? Number(displayedTarget.id) : null,
+      hasImage: remainingAny != null,
+    };
   });
 }
 

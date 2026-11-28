@@ -173,6 +173,19 @@ export default function GoodsReceiptReversalGovernance() {
           selectedReceiptId={selectedReceiptId}
           onSelectReceipt={setSelectedReceiptId}
           detailItems={detailItems}
+          detailReversals={(detailQuery.data?.reversals ?? []).map((r) => ({
+            id: Number(r.id),
+            reversalNumber: r.reversalNumber,
+            totalAmount: String(r.totalAmount),
+            reason: r.reason,
+            createdAt: r.postedAt,
+          }))}
+          detailAccountingLinks={(detailQuery.data?.accountingLinks ?? []).map((l) => ({
+            id: Number(l.id),
+            linkType: l.linkType,
+            accountingEntryId: Number(l.accountingEntryId),
+            amount: String(l.amount),
+          }))}
           detailLoading={detailQuery.isLoading}
           onRequestReversal={(input) => requestReversal.mutateAsync(input)}
           onRecreateAfterReversal={(input) => recreateAfterReversal.mutateAsync(input)}

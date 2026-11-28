@@ -13,7 +13,7 @@ import { TRPCError } from "@trpc/server";
 import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { apReminders, suppliers, purchaseOrders } from "../../drizzle/schema";
 import { requireDb } from "./tx";
-import { getAPAging } from "./reports/apAging";
+import { getAPAging, parseSupplierPaymentTermsDays } from "./reports/apAging";
 import { money, toDbMoney } from "./money";
 import { flowNotify } from "./whatsapp";
 
@@ -80,13 +80,18 @@ export async function getReminderQueue(opts: { branchId: number | null }): Promi
     .map((r) => {
       const unpaid = money(r.unpaidTotal);
       const balance = money(r.currentBalance);
+      const requiredDays =
+        r.creditTermDays != null
+          ? Math.max(REMINDER_MIN_DAYS_OVERDUE, Number(r.creditTermDays))
+          : Math.max(REMINDER_MIN_DAYS_OVERDUE, parseSupplierPaymentTermsDays(r.paymentTerms, REMINDER_MIN_DAYS_OVERDUE));
       return {
         row: r,
         dueAmount: toDbMoney(unpaid.lt(balance) ? unpaid : balance),
         daysOverdue: daysBetween(r.oldestPoDate!, today),
+        requiredDays,
       };
     })
-    .filter((x) => x.daysOverdue >= REMINDER_MIN_DAYS_OVERDUE);
+    .filter((x) => x.daysOverdue >= x.requiredDays);
 
   if (eligible.length === 0) return [];
 

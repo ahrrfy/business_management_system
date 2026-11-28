@@ -5,6 +5,7 @@ import Decimal from "decimal.js";
 import { and, asc, desc, eq, inArray, like, sql } from "drizzle-orm";
 import {
   branchStock,
+  goodsReceiptAccountingLinks,
   goodsReceiptItems,
   goodsReceiptReversalItems,
   goodsReceiptReversalRequestItems,
@@ -41,6 +42,7 @@ import {
   sha256,
   stableCanonical,
 } from "./grniAccounting";
+import { syncRequisitionReceiptProgressTx } from "./requisitions";
 import { assertPurchaseBranch } from "./internal";
 import { payloadHashMatches } from "../idempotency";
 
@@ -799,6 +801,15 @@ export async function createGoodsReceiptInTx(
       .update(purchaseOrders)
       .set({ status: fullyReceived ? "RECEIVED" : "CONFIRMED" })
       .where(eq(purchaseOrders.id, input.purchaseOrderId));
+    const receiptDeltaByRevItem = new Map<number, number>();
+    for (const { line, snapshot } of work) {
+      const accepted = Number(line.acceptedBaseQuantity ?? 0);
+      if (accepted > 0 && snapshot?.id != null) {
+        const revItemId = Number(snapshot.id);
+        receiptDeltaByRevItem.set(revItemId, (receiptDeltaByRevItem.get(revItemId) ?? 0) + accepted);
+      }
+    }
+    await syncRequisitionReceiptProgressTx(tx, input.purchaseOrderRevisionId, receiptDeltaByRevItem);
     await postGoodsReceiptGrniTx(tx, {
       goodsReceiptId,
       purchaseOrderId: input.purchaseOrderId,
@@ -1550,6 +1561,33 @@ export async function decideGoodsReceiptReversal(
       .update(purchaseOrders)
       .set({ status: "CONFIRMED" })
       .where(eq(purchaseOrders.id, Number(receipt.purchaseOrderId)));
+    if (receipt.purchaseOrderRevisionId != null) {
+      const poItemsForRev = await tx
+        .select({ id: purchaseOrderItems.id, variantId: purchaseOrderItems.variantId, productUnitId: purchaseOrderItems.productUnitId })
+        .from(purchaseOrderItems)
+        .where(eq(purchaseOrderItems.purchaseOrderId, Number(receipt.purchaseOrderId)));
+      const revItems = await tx
+        .select({ id: purchaseOrderRevisionItems.id, variantId: purchaseOrderRevisionItems.variantId, productUnitId: purchaseOrderRevisionItems.productUnitId })
+        .from(purchaseOrderRevisionItems)
+        .where(eq(purchaseOrderRevisionItems.revisionId, Number(receipt.purchaseOrderRevisionId)));
+      const poItemById = new Map(poItemsForRev.map((p) => [Number(p.id), p]));
+      const negativeDelta = new Map<number, number>();
+      for (const { row, quantity: qty } of financialItems) {
+        if (qty <= 0) continue;
+        const poItem = poItemById.get(Number(row.receiptItem.purchaseOrderItemId));
+        if (!poItem) continue;
+        const matchedRevItem = revItems.find(
+          (ri) =>
+            Number(ri.variantId) === Number(poItem.variantId) &&
+            Number(ri.productUnitId) === Number(poItem.productUnitId),
+        );
+        if (matchedRevItem) {
+          const revItemId = Number(matchedRevItem.id);
+          negativeDelta.set(revItemId, (negativeDelta.get(revItemId) ?? 0) - qty);
+        }
+      }
+      await syncRequisitionReceiptProgressTx(tx, Number(receipt.purchaseOrderRevisionId), negativeDelta);
+    }
     await postGoodsReceiptReversalTx(tx, {
       goodsReceiptId: Number(receipt.id),
       reversalId,
@@ -1645,12 +1683,24 @@ export async function getGoodsReceipt(goodsReceiptId: number, actor: Actor) {
           item.variantName ||
           null,
       }));
-      const reversalRequests = await tx
-        .select()
-        .from(goodsReceiptReversalRequests)
-        .where(eq(goodsReceiptReversalRequests.goodsReceiptId, goodsReceiptId))
-        .orderBy(asc(goodsReceiptReversalRequests.requestedAt));
-      return { receipt, items, reversalRequests };
+      const [reversalRequests, reversals, accountingLinks] = await Promise.all([
+        tx
+          .select()
+          .from(goodsReceiptReversalRequests)
+          .where(eq(goodsReceiptReversalRequests.goodsReceiptId, goodsReceiptId))
+          .orderBy(asc(goodsReceiptReversalRequests.requestedAt)),
+        tx
+          .select()
+          .from(goodsReceiptReversals)
+          .where(eq(goodsReceiptReversals.goodsReceiptId, goodsReceiptId))
+          .orderBy(asc(goodsReceiptReversals.postedAt)),
+        tx
+          .select()
+          .from(goodsReceiptAccountingLinks)
+          .where(eq(goodsReceiptAccountingLinks.goodsReceiptId, goodsReceiptId))
+          .orderBy(asc(goodsReceiptAccountingLinks.createdAt)),
+      ]);
+      return { receipt, items, reversalRequests, reversals, accountingLinks };
     },
     { gate: "NONE" },
   );

@@ -6066,7 +6066,7 @@ export async function approveStudioTask(
       }),
     );
     await recordAdminOverride(tx, actor, taskId, "approve", overrideReason, task.assignedTo);
-    invalidateProductStudioCaches(1, [Number(task.productId)]);
+    invalidateProductStudioCaches(Number((actor as { companyId?: number | null }).companyId ?? 1) || 1, [Number(task.productId)]);
     // إشعار الاعتماد للمصوّر — دورةٌ مغلقةٌ لسلسلة الإشعارات (أُسنِد/رُفض/اعتُمد).
     // قبله كان المصوّر يعرف الاعتماد بتحديث «السجلّ» يدوياً — احتكاكٌ مجانيّ لصمت الخادم.
     const assigneeRole = task.assignedTo == null
@@ -7715,7 +7715,7 @@ export async function quickSaveBarcodeProductImage(
           barcode: input.barcode?.slice(0, 64) ?? null,
         }),
       );
-      invalidateProductStudioCaches(1, [input.productId]);
+      invalidateProductStudioCaches(Number((actor as { companyId?: number | null }).companyId ?? 1) || 1, [input.productId]);
 
       if (clientRequestId) {
         await recordIdempotencyKey(
@@ -8218,6 +8218,7 @@ export async function quickAiTransform(
   input: {
     imageDataUrl: string;
     mode?: "AI" | "REMOVEBG";
+    isPreview?: boolean;
     productId?: number;
     barcode?: string | null;
     adminOverrideReason?: string | null;
@@ -8226,6 +8227,7 @@ export async function quickAiTransform(
   imageDataUrl: string;
   provider: string;
   model?: string;
+  isPreview?: boolean;
   fallbackApplied?: boolean;
   fallbackReason?: string;
 }> {
@@ -8324,12 +8326,13 @@ export async function quickAiTransform(
         service: "REMOVEBG",
         userId: actor.userId,
         branchId: actor.branchId,
-        run: () => callRemovebg(removebgKey, imageBase64),
+        run: () => callRemovebg(removebgKey, imageBase64, input.isPreview ? { size: "preview" } : {}),
       });
 
       return {
         imageDataUrl: `data:image/png;base64,${result.cutout.toString("base64")}`,
         provider: "REMOVEBG",
+        isPreview: Boolean(result.isPreview || input.isPreview),
       };
     } catch (e) {
       if (e instanceof ImageStudioGuardError) {
@@ -8577,7 +8580,7 @@ export async function setProductImagePrimaryStatus(
       },
     });
 
-    invalidateProductStudioCaches(companyId, [input.productId]);
+    invalidateProductStudioCaches(Number((actor as { companyId?: number | null }).companyId ?? companyId) || 1, [input.productId]);
 
     return {
       success: true,
@@ -8830,7 +8833,7 @@ export async function bulkApproveStudioTasks(
     }
 
     if (affectedProductIds.size > 0) {
-      invalidateProductStudioCaches(companyId, Array.from(affectedProductIds));
+      invalidateProductStudioCaches(Number((actor as { companyId?: number | null }).companyId ?? companyId) || 1, Array.from(affectedProductIds));
     }
 
     return {

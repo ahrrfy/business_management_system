@@ -1,4 +1,5 @@
 import { ErrorState } from "@/components/PageState";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
@@ -245,7 +246,52 @@ export default function ConsignmentSettlements() {
                   </Link>
                 ),
               },
-              { id: "owed", header: "المستحق له", meta: { kind: "money" }, cell: ({ row }) => fmt(row.original.owed) },
+              {
+                id: "owed",
+                header: "المستحق له",
+                meta: { kind: "money" },
+                cell: ({ row }) => (
+                  <div className="space-y-0.5">
+                    <div>{fmt(row.original.owed)}</div>
+                    {row.original.exceedsAutoSettle ? (
+                      <Badge variant="default" className="text-[10px] px-1.5 py-0">
+                        تجاوز سقف التسوية
+                      </Badge>
+                    ) : null}
+                  </div>
+                ),
+              },
+              {
+                id: "policy",
+                header: "سياسة التسوية والركود",
+                cell: ({ row }) => {
+                  const cycle =
+                    row.original.settlementCycle === "WEEKLY"
+                      ? "اسبوعية"
+                      : row.original.settlementCycle === "BIWEEKLY"
+                        ? "نصف شهرية"
+                        : row.original.settlementCycle === "MONTHLY"
+                          ? "شهرية"
+                          : row.original.settlementCycle === "ON_DEMAND"
+                            ? "عند الطلب"
+                            : row.original.settlementCycle || "شهرية";
+                  return (
+                    <div className="space-y-0.5 text-xs">
+                      <div>الدورة: {cycle}</div>
+                      {row.original.autoSettleThreshold && D(row.original.autoSettleThreshold).gt(0) ? (
+                        <div className="text-muted-foreground">
+                          حد التسوية: {fmt(row.original.autoSettleThreshold)} د.ع
+                        </div>
+                      ) : null}
+                      {row.original.abandonedVariantCount && row.original.abandonedVariantCount > 0 ? (
+                        <Badge variant="destructive" className="text-[10px] px-1.5 py-0">
+                          راكد ({row.original.abandonedVariantCount} صنف &gt; {row.original.abandonedAfterMonths ?? 12} شهر)
+                        </Badge>
+                      ) : null}
+                    </div>
+                  );
+                },
+              },
               {
                 id: "remaining",
                 header: "بضاعة متبقية",

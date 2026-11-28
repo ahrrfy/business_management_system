@@ -79,7 +79,9 @@ const PUBLIC_IMAGE_PATH = /^\/api\/img\/(?:(?:company\/[^/]+\/)?product\/\d+|ban
 
 export function isAllowedOnPublicStorefrontHost(method: string, path: string): boolean {
   if (!path.startsWith("/api/")) return false;
-  const isPublicImage = (method === "GET" || method === "HEAD") && PUBLIC_IMAGE_PATH.test(path);
+  const isPublicReadMethod = method === "GET" || method === "HEAD";
+  if (isPublicReadMethod && path === "/api/feeds/google-merchant.xml") return true;
+  const isPublicImage = isPublicReadMethod && PUBLIC_IMAGE_PATH.test(path);
   const trpcPath = path.match(/^\/api\/trpc\/([^/]+)$/)?.[1];
   const isPublicTrpc = !!trpcPath && trpcPath.split(",").every(isPublicStorefrontProcedure);
   return isPublicImage || isPublicTrpc;

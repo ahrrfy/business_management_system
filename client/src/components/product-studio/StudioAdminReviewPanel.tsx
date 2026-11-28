@@ -249,6 +249,8 @@ export function StudioAdminReviewPanel({
       utils.productStudio.invalidate();
       utils.catalog.adminList.invalidate();
       utils.catalog.posList.invalidate();
+      void utils.storeAdmin?.catalog?.list?.invalidate?.();
+      void utils.catalog?.getForVariantEdit?.invalidate?.();
 
       handleClearSelection();
     } catch (err: any) {

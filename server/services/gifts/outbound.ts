@@ -120,10 +120,59 @@ async function convertLines(tx: Tx, lines: OutboundGiftLineInput[]): Promise<Con
  * يتزامن إنشاءُ هديةٍ مع اعتماد أخرى لنفس الحملة/الصنف). يرمي إن كانت الحملة غير موجودة أو مغلقة، ويعيد
  * budgetCost (أو null) لاستعماله لاحقاً في المرحلة ٢ بعد معرفة تكلفة الهدية.
  */
+function toCampaignYmd(val: Date | string | null | undefined): string | null {
+  if (!val) return null;
+  if (typeof val === "string") return val.slice(0, 10);
+  return val.toISOString().slice(0, 10);
+}
+
+function todayBaghdadYmd(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Baghdad",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function assertCampaignDateWindow(
+  camp: { startDate: Date | string | null; endDate: Date | string | null },
+  whatLabel: string,
+): void {
+  const today = todayBaghdadYmd();
+  const startYmd = toCampaignYmd(camp.startDate);
+  if (startYmd && today < startYmd) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: whatLabel,
+        why: `الحملة لم تبدا بعد وتاريخ بدايتها المحدد هو ${startYmd}`,
+        doThis: "انتظر حلول تاريخ بدء الحملة او اختر حملة سارية حاليا",
+      }),
+    });
+  }
+  const endYmd = toCampaignYmd(camp.endDate);
+  if (endYmd && today > endYmd) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: whatLabel,
+        why: `انتهت فترة صلاحية الحملة بتاريخ ${endYmd}`,
+        doThis: "اختر حملة سارية من شاشة حملات الهدايا او انشئ حملة جديدة",
+      }),
+    });
+  }
+}
+
 async function lockCampaignRow(tx: Tx, campaignId: number): Promise<string | null> {
   const camp = (
     await tx
-      .select({ status: giftCampaigns.status, budgetCost: giftCampaigns.budgetCost })
+      .select({
+        status: giftCampaigns.status,
+        budgetCost: giftCampaigns.budgetCost,
+        startDate: giftCampaigns.startDate,
+        endDate: giftCampaigns.endDate,
+      })
       .from(giftCampaigns)
       .where(eq(giftCampaigns.id, campaignId))
       .for("update")
@@ -133,9 +182,9 @@ async function lockCampaignRow(tx: Tx, campaignId: number): Promise<string | nul
     throw new TRPCError({
       code: "NOT_FOUND",
       message: appErrorMessage({
-        what: "تعذّر ربط الهدية بالحملة",
-        why: `الحملة رقم ${campaignId} غير موجودة أو أُزيلت`,
-        doThis: "افتح شاشة «حملات الهدايا» واختر حملةً نشطة، أو أنشئ حملةً جديدة",
+        what: "تعذر ربط الهدية بالحملة",
+        why: `الحملة رقم ${campaignId} غير موجودة او ازيلت`,
+        doThis: "افتح شاشة حملات الهدايا واختر حملة نشطة او انشئ حملة جديدة",
       }),
     });
   }
@@ -143,12 +192,13 @@ async function lockCampaignRow(tx: Tx, campaignId: number): Promise<string | nul
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
-        what: "تعذّر ربط الهدية بالحملة",
-        why: `الحملة مغلقة (حالتها ${camp.status})، ولا تُربَط بها هدايا جديدة`,
-        doThis: "اختر حملةً نشطة من «حملات الهدايا»، أو اطلب من المدير إعادة فتح الحملة أو إنشاء حملة جديدة",
+        what: "تعذر ربط الهدية بالحملة",
+        why: `الحملة مغلقة (حالتها ${camp.status}) ولا تربط بها هدايا جديدة`,
+        doThis: "اختر حملة نشطة من حملات الهدايا او انشئ حملة جديدة",
       }),
     });
   }
+  assertCampaignDateWindow(camp, "تعذر ربط الهدية بالحملة");
   return camp.budgetCost;
 }
 
@@ -384,7 +434,11 @@ export interface ApproveGiftResult {
 }
 
 /** اعتماد هدية صادرة معلَّقة (SOD-04). يعيد فحص التكلفة تحت القفل (قد تتغيّر WAVG بين الإنشاء والاعتماد). */
-export async function approveGift(giftId: number, actor: Actor): Promise<ApproveGiftResult> {
+export async function approveGift(
+  giftId: number,
+  actor: Actor,
+  options?: { allowBudgetOverride?: boolean },
+): Promise<ApproveGiftResult> {
   const isAdmin = actor.role === "admin";
 
   return withTx(async (tx) => {
@@ -442,18 +496,38 @@ export async function approveGift(giftId: number, actor: Actor): Promise<Approve
         }),
       });
     }
-    // الحملة قد تُغلَق بين الإنشاء والاعتماد — غير الأدمن لا يعتمد هديةً لحملةٍ أُغلقت (admin يصحّح إدارياً).
-    if (gift.campaignId != null && !isAdmin) {
-      const camp = (await tx.select({ status: giftCampaigns.status }).from(giftCampaigns).where(eq(giftCampaigns.id, Number(gift.campaignId))).for("update").limit(1))[0];
-      if (camp && camp.status !== "ACTIVE") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: appErrorMessage({
-            what: "تعذّر اعتماد الهدية",
-            why: `الحملة المرتبطة بهذا السند أُغلقت (حالتها ${camp.status}) بين الإنشاء والاعتماد`,
-            doThis: "اطلب من المالك/الأدمن اعتماد السند إدارياً، أو ألغِ السند وأنشئ هديّةً بحملةٍ نشطة",
-          }),
-        });
+    let lockedCampaign: {
+      status: string;
+      budgetCost: string | null;
+      startDate: Date | string | null;
+      endDate: Date | string | null;
+    } | null = null;
+    if (gift.campaignId != null) {
+      lockedCampaign = (
+        await tx
+          .select({
+            status: giftCampaigns.status,
+            budgetCost: giftCampaigns.budgetCost,
+            startDate: giftCampaigns.startDate,
+            endDate: giftCampaigns.endDate,
+          })
+          .from(giftCampaigns)
+          .where(eq(giftCampaigns.id, Number(gift.campaignId)))
+          .for("update")
+          .limit(1)
+      )[0] ?? null;
+      if (!isAdmin && lockedCampaign) {
+        if (lockedCampaign.status !== "ACTIVE") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذر اعتماد الهدية",
+              why: `الحملة المرتبطة بهذا السند اغلقت (حالتها ${lockedCampaign.status}) بين الانشاء والاعتماد`,
+              doThis: "اطلب من الادمن اعتماد السند اداريا او الغ السند وانشئ هدية بحملة نشطة",
+            }),
+          });
+        }
+        assertCampaignDateWindow(lockedCampaign, "تعذر اعتماد الهدية");
       }
     }
 
@@ -504,6 +578,25 @@ export async function approveGift(giftId: number, actor: Actor): Promise<Approve
         .where(eq(giftVoucherLines.id, Number(l.id)));
     }
     const totalCost = round2(total);
+
+    if (gift.campaignId != null && lockedCampaign) {
+      const overBudget = await checkCampaignBudget(
+        tx,
+        Number(gift.campaignId),
+        lockedCampaign.budgetCost,
+        totalCost,
+      );
+      if (overBudget && !isAdmin && !options?.allowBudgetOverride) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذر اعتماد الهدية لتجاوز سقف ميزانية الحملة",
+            why: "اعتماد هذا السند يرفع اجمالي تكلفة الهدايا المنصرفة فوق ميزانية الحملة المعتمدة",
+            doThis: "فعل خيار التجاوز الصريح لسقف الميزانية في نافذة المراجعة او الغ السند المعلق",
+          }),
+        });
+      }
+    }
 
     await applyOutboundEffect(
       tx,

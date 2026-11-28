@@ -88,9 +88,23 @@ export default function DigitalPricing() {
     newSellPrice: string;
     notes: string;
   } | null>(null);
+  const initialParams = new URLSearchParams(search);
+  const [missingTodayOnly, setMissingTodayOnly] = useState<boolean>(
+    initialParams.get("filter") === "missingToday",
+  );
+  useEffect(() => {
+    const sp = new URLSearchParams(search);
+    if (sp.has("filter")) {
+      setMissingTodayOnly(sp.get("filter") === "missingToday");
+    }
+    const b = positiveId(sp.get("branchId"));
+    const p = positiveId(sp.get("providerId") ?? sp.get("provider"));
+    if (b != null) setBranchId(b);
+    if (p != null) setProviderId(p);
+  }, [search]);
   const initialScope = useRef({
-    branchId: positiveId(new URLSearchParams(search).get("branchId")),
-    providerId: positiveId(new URLSearchParams(search).get("providerId")),
+    branchId: positiveId(initialParams.get("branchId")),
+    providerId: positiveId(initialParams.get("providerId") ?? initialParams.get("provider")),
   });
   const scopeInitialized = useRef(false);
 
@@ -168,6 +182,10 @@ export default function DigitalPricing() {
   }, [sheet.data?.batch?.id]);
 
   const rows = useMemo(() => sheet.data?.rows ?? [], [sheet.data?.rows]);
+  const displayedRows = useMemo(
+    () => (missingTodayOnly ? rows.filter((r) => r.currentSellPrice == null) : rows),
+    [rows, missingTodayOnly],
+  );
   const filledPriceLines = useMemo<PriceLine[]>(
     () =>
       rows.flatMap((row) => {
@@ -745,7 +763,16 @@ export default function DigitalPricing() {
               : ""}
             {sheet.data?.batch ? " — مسوّدة محفوظة" : ""}
           </span>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {missingTodayOnly && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setMissingTodayOnly(false)}
+              >
+                عرض كل البطاقات ({rows.length})
+              </Button>
+            )}
             {draftBatchId != null && (
               <Button
                 variant="outline"
@@ -798,7 +825,7 @@ export default function DigitalPricing() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => {
+                {displayedRows.map((r) => {
                   const p = previewById.get(r.offeringId);
                   return (
                     <tr key={r.offeringId} className="border-t">
@@ -877,10 +904,10 @@ export default function DigitalPricing() {
                     </td>
                   </tr>
                 )}
-                {!sheet.isLoading && rows.length === 0 && (
+                {!sheet.isLoading && displayedRows.length === 0 && (
                   <TableEmptyRow
                     colSpan={6}
-                    message="لا بطاقات فعّالة لهذا المزوّد في هذا الفرع."
+                    message={missingTodayOnly && rows.length > 0 ? "كل بطاقات هذا المزود مسعرة اليوم." : "لا بطاقات فعالة لهذا المزود في هذا الفرع."}
                   />
                 )}
               </tbody>

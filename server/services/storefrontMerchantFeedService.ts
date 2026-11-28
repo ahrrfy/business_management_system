@@ -1,7 +1,12 @@
+import { deliveryFeeFor } from "@shared/governorates";
 import { and, asc, desc, eq } from "drizzle-orm";
-import { categories, productImages, productPrices, productUnits, productVariants, products } from "../../drizzle/schema";
+import { categories, productImages, productPrices, productUnits, productVariants, products, storeSettings } from "../../drizzle/schema";
 import { getDb } from "../db";
+import { inventoryProductImageUrl } from "../imageRoute";
+import { money, toDbMoney } from "./money";
+import { loadStorefrontReadiness } from "./storeAdmin/storefrontReadinessService";
 import { storefrontPublishableCondition } from "./storefrontEligibilityService";
+import { resolveStorefrontBranchId } from "./storefrontService";
 
 let cachedFeedXml: string | null = null;
 let cacheExpiresAt = 0;
@@ -43,10 +48,7 @@ export async function generateGoogleMerchantFeedXml(customOrigin?: string): Prom
 
   const db = getDb();
   if (!db) {
-    const fallback = buildFallbackMerchantFeed(baseOrigin);
-    cachedFeedXml = fallback;
-    cacheExpiresAt = now + CACHE_TTL_MS;
-    return fallback;
+    return buildFallbackMerchantFeed(baseOrigin);
   }
 
   try {
@@ -68,21 +70,45 @@ export async function generateGoogleMerchantFeedXml(customOrigin?: string): Prom
       .where(storefrontPublishableCondition())
       .orderBy(desc(products.updatedAt));
 
-    // استخراج أول صورة معتمدة لكل منتج لتضمينها في خلاصة جوجل للتسوق
-    const approvedImages = await db
-      .select({
-        productId: productImages.productId,
-        url: productImages.url,
-      })
-      .from(productImages)
-      .where(eq(productImages.reviewStatus, "APPROVED"))
-      .orderBy(desc(productImages.isPrimary), asc(productImages.sortOrder), asc(productImages.id));
+    const [branchId, settingsRows, approvedImages] = await Promise.all([
+      resolveStorefrontBranchId(undefined),
+      db
+        .select({
+          freeShippingThreshold: storeSettings.freeShippingThreshold,
+          freeShippingThresholdGovernorates: storeSettings.freeShippingThresholdGovernorates,
+        })
+        .from(storeSettings)
+        .where(eq(storeSettings.id, 1))
+        .limit(1),
+      db
+        .select({
+          id: productImages.id,
+          productId: productImages.productId,
+          url: productImages.url,
+          objectKey: productImages.objectKey,
+          contentHash: productImages.contentHash,
+        })
+        .from(productImages)
+        .where(eq(productImages.reviewStatus, "APPROVED"))
+        .orderBy(desc(productImages.isPrimary), asc(productImages.sortOrder), asc(productImages.id)),
+    ]);
+    const storeCfg = settingsRows[0];
+    const baghdadBaseFee = money(deliveryFeeFor("baghdad"));
+    const freeBaghdadThreshold =
+      storeCfg?.freeShippingThreshold != null ? money(storeCfg.freeShippingThreshold) : null;
 
     const imageMap = new Map<number, string>();
     for (const img of approvedImages) {
       const pid = Number(img.productId);
-      if (!imageMap.has(pid) && img.url) {
-        imageMap.set(pid, img.url);
+      if (imageMap.has(pid)) continue;
+      const resolvedUrl =
+        inventoryProductImageUrl(Number(img.id), {
+          url: img.url,
+          objectKey: img.objectKey,
+          contentHash: img.contentHash,
+        }) ?? img.url;
+      if (resolvedUrl && !resolvedUrl.startsWith("data:")) {
+        imageMap.set(pid, resolvedUrl);
       }
     }
 
@@ -113,9 +139,23 @@ export async function generateGoogleMerchantFeedXml(customOrigin?: string): Prom
       }
     }
 
+    const readiness = await loadStorefrontReadiness({
+      branchId,
+      productIds: Array.from(productMap.keys()),
+    });
+
     const items: string[] = [];
 
     for (const prod of Array.from(productMap.values())) {
+      const prodReadiness = readiness.get(prod.productId);
+      if (prodReadiness && !prodReadiness.publishable) continue;
+      const availability = prodReadiness?.inStock ? "in_stock" : "out_of_stock";
+      const effectivePrice = prodReadiness?.preferredUnit?.retailPrice ?? prod.price;
+      const itemMoney = money(effectivePrice);
+      const shippingFee =
+        freeBaghdadThreshold != null && itemMoney.gte(freeBaghdadThreshold)
+          ? "0.00"
+          : toDbMoney(baghdadBaseFee);
       const link = `${baseOrigin}/store/product/${prod.productId}`;
       const imgUrl = imageMap.get(prod.productId);
       let imageLink = `${baseOrigin}/icon-512.png`;
@@ -131,8 +171,8 @@ export async function generateGoogleMerchantFeedXml(customOrigin?: string): Prom
       <g:description>${escapeXml(prod.description)}</g:description>
       <g:link>${escapeXml(link)}</g:link>
       <g:image_link>${escapeXml(imageLink)}</g:image_link>
-      <g:availability>in_stock</g:availability>
-      <g:price>${prod.price} IQD</g:price>
+      <g:availability>${availability}</g:availability>
+      <g:price>${effectivePrice} IQD</g:price>
       <g:brand>المكتبة العربية</g:brand>
       <g:condition>new</g:condition>
       <g:identifier_exists>no</g:identifier_exists>
@@ -140,7 +180,7 @@ export async function generateGoogleMerchantFeedXml(customOrigin?: string): Prom
       <g:shipping>
         <g:country>IQ</g:country>
         <g:service>Standard Delivery</g:service>
-        <g:price>5000 IQD</g:price>
+        <g:price>${shippingFee} IQD</g:price>
       </g:shipping>
     </item>`);
     }
@@ -159,10 +199,7 @@ ${items.join("\n")}
     cacheExpiresAt = now + CACHE_TTL_MS;
     return xml;
   } catch {
-    const fallback = buildFallbackMerchantFeed(baseOrigin);
-    cachedFeedXml = fallback;
-    cacheExpiresAt = now + CACHE_TTL_MS;
-    return fallback;
+    return buildFallbackMerchantFeed(baseOrigin);
   }
 }
 

@@ -8,7 +8,7 @@ import { logger } from "../../logger";
 import { isBackgroundOperationActive, runBackgroundJob } from "../../lib/backgroundJobRunner";
 import { createAppNotification } from "../appNotificationService";
 import { withTx } from "../tx";
-import { STALE_ESCALATED_EVENT, sweepStaleConsignments } from "./staleSweep";
+import { AUTO_FAILED_SLA_EVENT, STALE_ESCALATED_EVENT, sweepStaleConsignments } from "./staleSweep";
 
 const BATCH_SIZE = 40;
 
@@ -76,7 +76,7 @@ async function recipientsFor(row: {
 }): Promise<RecipientPlan> {
   // تصعيد الجمود يذهب لمديري الفرع **دائماً**: جوهره «الجهة صامتة» — فإشعار أعضائها الصامتين
   // أنفسِهم (إن وُجدوا) لا يُحرّك شيئاً، والحسم فعلُ موظّفٍ من شاشة «قيد التوصيل».
-  if (row.eventType === STALE_ESCALATED_EVENT) {
+  if (row.eventType === STALE_ESCALATED_EVENT || row.eventType === AUTO_FAILED_SLA_EVENT) {
     return { userIds: await branchManagerIds(row.branchId), route: TRANSIT_ROUTE };
   }
   if (row.assignedUserId != null && (row.topic === "delivery.assigned" || row.topic === "delivery.reassigned" || row.topic === "delivery.out_for_delivery")) {
@@ -148,7 +148,7 @@ async function processRow(id: number): Promise<void> {
       assignedUserId: row.assignedUserId != null ? Number(row.assignedUserId) : null,
       branchId: Number(row.branchId),
     });
-    const isStale = row.eventType === STALE_ESCALATED_EVENT;
+    const isStale = row.eventType === STALE_ESCALATED_EVENT || row.eventType === AUTO_FAILED_SLA_EVENT;
     const notice = formatDeliveryNotificationText({
       eventType: row.eventType,
       topic: row.topic,

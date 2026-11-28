@@ -23,7 +23,8 @@ import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { AlertTriangle, Plus } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearch } from "wouter";
 import {
   WalletAdjustDialog, WalletMoveDialog, WalletReconcileDialog, WalletStatementDialog,
 } from "./WalletOpsDialogs";
@@ -36,12 +37,35 @@ export default function DigitalWallets() {
   const list = digitalAccess.query("digitalCards.wallets.list", trpc.digitalCards.wallets.list.useQuery(undefined, { enabled: digitalAccess.can("digitalCards.wallets.list") }));
   const providers = digitalAccess.query("digitalCards.providers.list", trpc.digitalCards.providers.list.useQuery(undefined, { enabled: digitalAccess.can("digitalCards.providers.list") }));
   const branches = digitalAccess.query("branches.list", trpc.branches.list.useQuery(undefined, { enabled: digitalAccess.can("branches.list") }));
+  const search = useSearch();
+  const [filterBranchId, setFilterBranchId] = useState<string>("");
+  const [filterProviderId, setFilterProviderId] = useState<string>("");
+  const [lowBalanceOnly, setLowBalanceOnly] = useState<boolean>(false);
+  useEffect(() => {
+    const sp = new URLSearchParams(search);
+    const b = sp.get("branchId");
+    const p = sp.get("providerId") ?? sp.get("provider");
+    const f = sp.get("filter");
+    if (b && /^\d+$/.test(b)) setFilterBranchId(b);
+    if (p && /^\d+$/.test(p)) setFilterProviderId(p);
+    setLowBalanceOnly(f === "lowBalance");
+  }, [search]);
+
+  const lowBalance = digitalAccess.query("digitalCards.wallets.lowBalance", trpc.digitalCards.wallets.lowBalance.useQuery(undefined, { enabled: digitalAccess.can("digitalCards.wallets.lowBalance") }));
+
   const rows = list.data ?? [];
   const [query, setQuery] = useState("");
   const visibleRows = useMemo(() => {
     const q = query.trim().toLocaleLowerCase("ar");
-    return q ? rows.filter((w) => [w.name, w.code, w.providerName, w.branchName].some((v) => String(v ?? "").toLocaleLowerCase("ar").includes(q))) : rows;
-  }, [rows, query]);
+    const lowIds = new Set((lowBalance.data ?? []).map((l) => Number(l.walletId)));
+    return rows.filter((w) => {
+      if (filterBranchId && String(w.branchId) !== filterBranchId) return false;
+      if (filterProviderId && String(w.providerId) !== filterProviderId) return false;
+      if (lowBalanceOnly && !lowIds.has(Number(w.id))) return false;
+      if (!q) return true;
+      return [w.name, w.code, w.providerName, w.branchName].some((v) => String(v ?? "").toLocaleLowerCase("ar").includes(q));
+    });
+  }, [rows, query, filterBranchId, filterProviderId, lowBalanceOnly, lowBalance.data]);
 
   // المحافظ للمزوّدين مسبقي الدفع فقط — الخادم يرفض غيرهم، والواجهة لا تعرضهم أصلاً.
   const prepaidProviders = (providers.data ?? []).filter((p) => p.settlementMode === "PREPAID" && p.isActive);
@@ -52,14 +76,24 @@ export default function DigitalWallets() {
   const [reconciling, setReconciling] = useState<WalletRow | null>(null);
   const [viewing, setViewing] = useState<WalletRow | null>(null);
 
-  const lowBalance = digitalAccess.query("digitalCards.wallets.lowBalance", trpc.digitalCards.wallets.lowBalance.useQuery(undefined, { enabled: digitalAccess.can("digitalCards.wallets.lowBalance") }));
-
   const [formOpen, setFormOpen] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [fProviderId, setFProviderId] = useState("");
   const [fBranchId, setFBranchId] = useState("");
   const [fCode, setFCode] = useState("");
   const [fName, setFName] = useState("");
+  const walletDetail = digitalAccess.query(
+    "digitalCards.wallets.get",
+    trpc.digitalCards.wallets.get.useQuery(
+      { id: editId ?? 0 },
+      { enabled: digitalAccess.can("digitalCards.wallets.get") && formOpen && editId != null },
+    ),
+  );
+  useEffect(() => {
+    if (editId != null && walletDetail.data?.id === editId) {
+      setFName(walletDetail.data.name);
+    }
+  }, [editId, walletDetail.data]);
 
   function invalidate() {
     void utils.digitalCards.wallets.list.invalidate();

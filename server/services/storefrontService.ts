@@ -417,13 +417,17 @@ export function storefrontDerivedRankingMetrics() {
 }
 
 /** اختبار فقط: يمنع تسرّب ترتيب مشتق بين حالات الاختبار التي تغيّر المخزون مباشرةً. */
-export function resetStorefrontDerivedRankingCacheForTests(): void {
+export function invalidateStorefrontCatalogCaches(): void {
   storefrontRankingCache.clear();
   hydratedCandidatesCache.clear();
   candidateOrderCache.clear();
   candidateSearchCache.clear();
   categoriesCache.clear();
   soldCountsCache.clear();
+}
+
+export function resetStorefrontDerivedRankingCacheForTests(): void {
+  invalidateStorefrontCatalogCaches();
 }
 
 /**

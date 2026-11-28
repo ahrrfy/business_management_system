@@ -64,6 +64,14 @@ export type PurchaseChargeListRow = {
   settlement: "PAID" | "PAYABLE";
   amount: string | null;
   expenseDate: string | Date;
+  payeeSupplierName?: string | null;
+  allocations?: Array<{
+    id: number;
+    poNumber: string | null;
+    receiptNumber: string | null;
+    invoiceNumber: string | null;
+    allocatedAmount: string | null;
+  }>;
 };
 
 export type ExpenseAccountOption = { id: number; label: string };
@@ -84,6 +92,7 @@ export function PurchaseChargesGovernanceWorkspace({
   sources,
   charges,
   expenseAccounts,
+  suppliers,
   pendingControls,
   currentUserId,
   isOwner,
@@ -151,6 +160,7 @@ export function PurchaseChargesGovernanceWorkspace({
     kind: "POST" | "REVERSE";
   } | null>(null);
   const [accountId, setAccountId] = useState("");
+  const [payeeSupplierId, setPayeeSupplierId] = useState("");
   const [chargeType, setChargeType] = useState<ChargeType>("SHIPPING");
   const settlement = "PAID" as const;
   const [method, setMethod] = useState<Method>("TRANSFER");
@@ -196,9 +206,38 @@ export function PurchaseChargesGovernanceWorkspace({
       },
       {
         accessorKey: "settlement",
-        header: "التسوية",
-        cell: ({ row }) =>
-          row.original.settlement === "PAID" ? "مدفوع" : "مستحق",
+        header: "التسوية / المستفيد",
+        cell: ({ row }) => (
+          <div>
+            <div>{row.original.settlement === "PAID" ? "مدفوع" : "مستحق"}</div>
+            {row.original.payeeSupplierName ? (
+              <div className="text-xs text-muted-foreground">{row.original.payeeSupplierName}</div>
+            ) : null}
+          </div>
+        ),
+      },
+      {
+        id: "allocations",
+        header: "التوزيع على المستندات",
+        cell: ({ row }) => {
+          const allocs = row.original.allocations ?? [];
+          if (allocs.length === 0) return "—";
+          return (
+            <div className="space-y-0.5 text-xs">
+              {allocs.map((a) => {
+                const ref = a.poNumber || a.receiptNumber || a.invoiceNumber || `#${a.id}`;
+                return (
+                  <div key={a.id} className="flex items-center gap-1.5">
+                    <bdi dir="ltr" className="font-mono">{ref}</bdi>
+                    {a.allocatedAmount != null ? (
+                      <span dir="ltr" className="text-muted-foreground">({fmt(a.allocatedAmount)} د.ع)</span>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          );
+        },
       },
       {
         accessorKey: "amount",
@@ -250,6 +289,7 @@ export function PurchaseChargesGovernanceWorkspace({
     if (requestPending) return;
     setCreateOpen(false);
     setAccountId("");
+    setPayeeSupplierId("");
     setChargeType("SHIPPING");
     setMethod("TRANSFER");
     setExternalReference("");
@@ -268,7 +308,7 @@ export function PurchaseChargesGovernanceWorkspace({
         {
           branchId,
           clientRequestId,
-          payeeSupplierId: null,
+          payeeSupplierId: payeeSupplierId ? Number(payeeSupplierId) : null,
           expenseAccountId: Number(accountId),
           chargeType,
           settlement,
@@ -428,6 +468,21 @@ export function PurchaseChargesGovernanceWorkspace({
                   {Object.entries(TYPE_LABEL).map(([value, label]) => (
                     <option key={value} value={value}>
                       {label}
+                    </option>
+                  ))}
+                </AppSelect>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="purchase-charge-supplier">المورد / الناقل المستفيد (اختياري)</Label>
+                <AppSelect
+                  id="purchase-charge-supplier"
+                  value={payeeSupplierId}
+                  onValueChange={setPayeeSupplierId}
+                >
+                  <option value="">مصروف شركة عام (بدون مورد محدد)</option>
+                  {suppliers.map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {row.label}
                     </option>
                   ))}
                 </AppSelect>

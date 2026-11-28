@@ -3,8 +3,10 @@
 import { ExternalLink } from "lucide-react";
 import { lazyWithRetry as lazy } from "@/lib/lazyWithRetry";
 import { PageTabs, type HubTab } from "@/components/PageTabs";
+import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { Button } from "@/components/ui/button";
 import { storefrontUrl } from "@/lib/siteHosts";
+import { trpc } from "@/lib/trpc";
 
 const StoreDashboard = lazy(() => import("@/pages/store/StoreDashboard"));
 const OrderFulfillment = lazy(() => import("@/pages/OrderFulfillment"));
@@ -35,11 +37,19 @@ const TABS: HubTab[] = [
 ];
 
 export default function StoreHub() {
-  // زرّ ثابت في كل التبويبات: يفتح متجر الزبون كما يراه الناس تماماً — على الدومين العام
-  // (alarabiya.online) لا على دومين النظام، بتبويب جديد كي لا تُفقَد اللوحة.
+  const meQ = trpc.auth.me.useQuery();
+  const settingsQ = trpc.storeAdmin.settings.get.useQuery();
+  const canAccessFulfillmentCatalog =
+    !meQ.data ||
+    canUserCrossBranches(meQ.data) ||
+    settingsQ.data?.fulfillmentBranchId == null ||
+    Number(meQ.data.branchId) === Number(settingsQ.data.fulfillmentBranchId);
+  const visibleTabs = canAccessFulfillmentCatalog
+    ? TABS
+    : TABS.filter((t) => t.value !== "catalog");
   return (
     <PageTabs
-      tabs={TABS}
+      tabs={visibleTabs}
       ariaLabel="أقسام المتجر"
       actions={
         <Button

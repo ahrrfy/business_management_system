@@ -1343,14 +1343,24 @@ export async function listPendingPurchaseOrderControls(
    * `order: "ASC"` = الأقدم أوّلاً (صندوق القرارات): القصّ بالأحدث يُسقط أكثر الطلبات
    * تأخّراً بالضبط حين يكثر المعلَّق (Codex على #1004). المؤشّر `cursor` يخصّ النزول فقط.
    */
-  page: { limit: number; cursor?: number | null; order?: "ASC" | "DESC"; scan?: import("../decisions/scan").ScanPosition | null },
+  page: {
+    limit: number;
+    cursor?: number | null;
+    order?: "ASC" | "DESC";
+    purchaseOrderId?: number | null;
+    branchId?: number | null;
+    scan?: import("../decisions/scan").ScanPosition | null;
+  },
 ) {
   const db = requireDb();
   const requesterUser = alias(users, "po_control_requester");
   const creatorUser = alias(users, "po_control_creator");
+  const elevated = actor.role === "admin" || actor.isOwner === true;
   const branchCondition =
-    actor.role === "admin"
-      ? undefined
+    elevated
+      ? page.branchId != null
+        ? eq(purchaseOrderControlRequests.branchId, page.branchId)
+        : undefined
       : eq(purchaseOrderControlRequests.branchId, actor.branchId);
   return db
     .select({
@@ -1395,6 +1405,9 @@ export async function listPendingPurchaseOrderControls(
     .where(
       and(
         eq(purchaseOrderControlRequests.status, "PENDING"),
+        page.purchaseOrderId != null
+          ? eq(purchaseOrderControlRequests.purchaseOrderId, page.purchaseOrderId)
+          : undefined,
         scanAfter(purchaseOrderControlRequests.id, page.scan),
         branchCondition,
         page.cursor == null
