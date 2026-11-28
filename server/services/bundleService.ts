@@ -19,18 +19,26 @@
 //   B6  الحدّ الأدنى: كل بكج يجب أن يحوي مكوّناً واحداً على الأقلّ (لا معنى لبكج فارغ).
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import {
   bundleComponents,
+  invoiceItemBundleComponents,
+  invoiceItems,
+  invoices,
+  productUnitBarcodes,
+  productUnits,
   productVariants,
   products,
 } from "../../drizzle/schema";
-import type { DB, Tx } from "../db";
+import { getDb, type DB, type Tx } from "../db";
 import { extractInsertId } from "../lib/insertId";
+import { escLike } from "../lib/sqlLike";
 import { money, toDbMoney } from "./money";
 import { assertNoActiveOnlineOrderBundleChange } from "./catalog/variantAvailability";
 import { assertNoActiveDigitalInventoryBinding } from "./digitalCards/inventoryBindingGuard";
 import { appErrorMessage } from "@shared/errors";
+import { canonicalizeBarcodeInput } from "@shared/barcodeNormalize";
+import { DEAD_INVOICE_STATUSES, VOIDED_INVOICE_STATUSES } from "@shared/invoiceStatus";
 import { isSellableStockUsage } from "@shared/stockUsage";
 
 function bundleChangeError(why: string): string {
@@ -244,6 +252,135 @@ export async function classifyVariants(
     else map.set(vid, "STOCKED");
   }
   return map;
+}
+
+export async function searchBundleComponents(input: {
+  q?: string;
+  categoryId?: number | null;
+  limit: number;
+}) {
+  const db = getDb();
+  if (!db) return { items: [] };
+  const q = (input.q ?? "").trim();
+  const hasQ = q.length >= 1;
+  const hasCat = input.categoryId != null;
+  if (!hasQ && !hasCat) return { items: [] };
+
+  const conds = [
+    eq(products.isBundle, false),
+    eq(products.isService, false),
+    eq(products.isConsignment, false),
+    eq(products.isActive, true),
+    eq(productVariants.isActive, true),
+    sql`(${products.productType} IS NULL OR ${products.productType} <> 'DIGITAL_CARD')`,
+    sql`(${products.stockUsage} IS NULL OR ${products.stockUsage} IN ('SALE_ONLY', 'SALE_AND_MATERIAL'))`,
+  ];
+  if (hasCat) conds.push(eq(products.categoryId, Number(input.categoryId)));
+
+  const normCode = hasQ ? canonicalizeBarcodeInput(q).toLowerCase() : "";
+  if (hasQ) {
+    const like = `%${escLike(q)}%`;
+    conds.push(
+      or(
+        sql`${products.name} LIKE ${like} ESCAPE '!'`,
+        sql`${productVariants.sku} LIKE ${like} ESCAPE '!'`,
+        sql`${productVariants.variantName} LIKE ${like} ESCAPE '!'`,
+        sql`EXISTS (
+          SELECT 1 FROM ${productUnits} pu_bc
+          WHERE pu_bc.variantId = ${productVariants.id}
+            AND pu_bc.isActive = 1
+            AND (
+              pu_bc.barcode LIKE ${like} ESCAPE '!'
+              ${normCode ? sql`OR pu_bc.barcodeNormalized = ${normCode}` : sql``}
+            )
+        )`,
+        sql`EXISTS (
+          SELECT 1 FROM ${productUnitBarcodes} ba_bc
+          INNER JOIN ${productUnits} pu_al ON ba_bc.productUnitId = pu_al.id
+          WHERE pu_al.variantId = ${productVariants.id}
+            AND pu_al.isActive = 1
+            AND (
+              ba_bc.barcode LIKE ${like} ESCAPE '!'
+              ${normCode ? sql`OR ba_bc.barcodeNormalized = ${normCode}` : sql``}
+            )
+        )`,
+      )!,
+    );
+  }
+
+  const exactOrder = normCode
+    ? sql`CASE
+        WHEN EXISTS (
+          SELECT 1 FROM ${productUnits} pu_ex
+          WHERE pu_ex.variantId = ${productVariants.id}
+            AND pu_ex.isActive = 1
+            AND pu_ex.barcodeNormalized = ${normCode}
+        ) THEN 0
+        WHEN EXISTS (
+          SELECT 1 FROM ${productUnitBarcodes} ba_ex
+          INNER JOIN ${productUnits} pu_ex2 ON ba_ex.productUnitId = pu_ex2.id
+          WHERE pu_ex2.variantId = ${productVariants.id}
+            AND pu_ex2.isActive = 1
+            AND ba_ex.barcodeNormalized = ${normCode}
+        ) THEN 1
+        WHEN LOWER(${productVariants.sku}) = ${normCode} THEN 2
+        ELSE 3
+      END`
+    : sql`0`;
+
+  const rows = await db
+    .select({
+      variantId: productVariants.id,
+      productId: productVariants.productId,
+      productName: products.name,
+      variantName: productVariants.variantName,
+      sku: productVariants.sku,
+      costPrice: productVariants.costPrice,
+    })
+    .from(productVariants)
+    .innerJoin(products, eq(productVariants.productId, products.id))
+    .where(and(...conds))
+    .orderBy(exactOrder, asc(products.name))
+    .limit(input.limit);
+
+  return {
+    items: rows.map((r) => ({
+      variantId: Number(r.variantId),
+      productId: Number(r.productId),
+      productName: r.variantName ? `${r.productName} (${r.variantName})` : r.productName,
+      sku: r.sku,
+      costPrice: String(r.costPrice ?? "0"),
+    })),
+  };
+}
+
+export async function previewBundleImpact(bundleVariantId: number) {
+  const db = getDb();
+  if (!db) return { affectedInvoiceLineCount: 0, totalInvoiceLineCount: 0 };
+  const [agg] = await db
+    .select({
+      totalCount: sql<number>`COUNT(*)`,
+      affectedCount: sql<number>`COALESCE(SUM(CASE
+        WHEN ${invoices.status} NOT IN (${sql.join(DEAD_INVOICE_STATUSES.map((s) => sql`${s}`), sql`, `)})
+          AND COALESCE(${invoiceItems.returnedBaseQuantity}, 0) < ${invoiceItems.baseQuantity}
+          AND NOT EXISTS (
+            SELECT 1 FROM ${invoiceItemBundleComponents} iibc
+            WHERE iibc.invoiceItemId = ${invoiceItems.id}
+          )
+        THEN 1 ELSE 0 END), 0)`,
+    })
+    .from(invoiceItems)
+    .innerJoin(invoices, eq(invoiceItems.invoiceId, invoices.id))
+    .where(
+      and(
+        eq(invoiceItems.variantId, bundleVariantId),
+        notInArray(invoices.status, [...VOIDED_INVOICE_STATUSES]),
+      ),
+    );
+  return {
+    affectedInvoiceLineCount: Number(agg?.affectedCount ?? 0),
+    totalInvoiceLineCount: Number(agg?.totalCount ?? 0),
+  };
 }
 
 /**

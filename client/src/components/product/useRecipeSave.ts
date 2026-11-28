@@ -63,7 +63,11 @@ export function useRecipeSave({
       variant: "danger",
     });
     if (!ok) return;
-    await deleteMut.mutateAsync({ id: currentRecipe.id });
+    try {
+      await deleteMut.mutateAsync({ id: currentRecipe.id });
+    } catch (error) {
+      notify.err(error);
+    }
   }
 
   return { handleSave, handleDelete };

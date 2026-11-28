@@ -259,6 +259,7 @@ export function ProductVariantsFields({
             onScan={onScan}
             onColorCommit={commitColorRename}
             stockEditable={false}
+            isConsignment={model.consignment.isConsignment}
             localAliases={isCreate}
             priceHistory={!isCreate}
             emptyHint={isCreate ? undefined : "لا متغيّرات — أضِف عبر المولّد أعلاه."}

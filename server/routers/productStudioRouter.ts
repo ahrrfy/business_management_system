@@ -132,7 +132,14 @@ export const productStudioRouter = router({
     )
     .mutation(({ ctx, input }) => rejectStudioTask(actor(ctx, "productStudio.reject"), input.taskId, input.reason, input.adminOverrideReason, input.expectedRevision)),
   quickBarcodeLookup: productStudioReadProcedure
-    .input(z.object({ barcode: optionalBarcodeString, productId: z.number().int().positive().optional(), variantId: z.number().int().positive().nullable().optional() }))
+    .input(
+      z.object({
+        barcode: optionalBarcodeString,
+        productId: z.number().int().positive().optional(),
+        variantId: z.number().int().positive().nullable().optional(),
+        search: z.string().trim().max(80).optional(),
+      }),
+    )
     .query(({ ctx, input }) => quickBarcodeLookup(actor(ctx, "productStudio.quickBarcodeLookup"), input)),
   acquireOrCheckLock: productStudioWriteProcedure
     .input(

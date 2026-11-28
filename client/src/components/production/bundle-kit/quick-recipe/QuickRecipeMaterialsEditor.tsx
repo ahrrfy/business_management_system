@@ -21,6 +21,7 @@ export function QuickRecipeMaterialsEditor({
     trimmedSearchMaterial,
     materialsQ,
     handleAddMaterial,
+    handleSubmitMaterialSearch,
     searchMaterial,
     setSearchMaterial,
     setShowSearchDropdown,
@@ -144,14 +145,11 @@ export function QuickRecipeMaterialsEditor({
       {/* شريط البحث لإضافة مادة خام إضافية */}
       <div ref={searchContainerRef} className="relative">
         <UnifiedSearchInput
+          barcode={true}
           debounceMs={0}
-          aria-label="البحث عن مادة خام لإضافتها"
-          onSubmit={(submitted) => {
-            if (isSearching || submitted.trim() !== trimmedSearchMaterial)
-              return;
-            const first = (materialsQ.data ?? [])[0];
-            if (first) handleAddMaterial({ ...first, costPrice: first.costPrice ?? "0.00" });
-          }}
+          aria-label="البحث عن مادة خام لاضافتها"
+          onScan={(code) => void handleSubmitMaterialSearch(code)}
+          onSubmit={(submitted) => void handleSubmitMaterialSearch(submitted)}
           value={searchMaterial}
           onChange={(val) => {
             setSearchMaterial(val);

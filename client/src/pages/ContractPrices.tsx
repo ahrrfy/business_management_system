@@ -3,7 +3,7 @@ import { PRICE_TIER_LABELS as TIER_LABEL } from "@shared/terms";
 // منتقي عميل → جدول أسعاره التعاقدية (نشطة/معطَّلة) → إضافة سطر: بحث منتج (وحدة قياس محدَّدة
 // من نتيجة البحث نفسها — كل صف نتيجة = متغيّر×وحدة) ثم سعر MoneyInput. السعر التعاقدي النشط
 // يتقدّم على سعر الفئة في POS وفي فرض الخادم معاً (resolveContractPrices واحدة للنقطتين).
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { fmt, fmtInt } from "@/lib/money";
@@ -33,7 +33,7 @@ import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { normalizeSearchText } from "@shared/searchNormalize";
 import { ACTION_LABELS } from "@shared/actionLabels";
 
-type ContractRow = RouterOutputs["customers"]["contractPricesList"][number];
+type ContractRow = RouterOutputs["customers"]["contractPricesPage"]["rows"][number];
 
 
 const fmtMoney = (v: string) => fmt(v);
@@ -77,11 +77,22 @@ export default function ContractPrices() {
   );
   const tier = (customer.data?.defaultPriceTier ?? "RETAIL") as PriceTier;
 
-  const list = trpc.customers.contractPricesList.useQuery(
-    { customerId: customerId ?? 0 },
-    { enabled: customerId != null },
+  const list = trpc.customers.contractPricesPage.useInfiniteQuery(
+    { customerId: customerId ?? 0, limit: 100 },
+    {
+      enabled: customerId != null,
+      getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    },
   );
-  const rows = list.data ?? [];
+  useEffect(() => {
+    if (list.hasNextPage && !list.isFetchingNextPage && !list.isError) {
+      void list.fetchNextPage();
+    }
+  }, [list.hasNextPage, list.isFetchingNextPage, list.isError, list.fetchNextPage]);
+  const rows = useMemo(
+    () => list.data?.pages.flatMap((p) => p.rows) ?? [],
+    [list.data],
+  );
 
   // بحث/فلتر محلي بجدول الأسعار التعاقدية (منتج/SKU/ملاحظة) — القائمة كاملة لعميل واحد فمعالجتها
   // محلية بلا حاجة لجولة خادم إضافية.
@@ -106,6 +117,7 @@ export default function ContractPrices() {
   }
 
   const invalidate = () => {
+    void utils.customers.contractPricesPage.invalidate();
     void utils.customers.contractPricesList.invalidate();
     void utils.catalog.posList.invalidate();
     void utils.catalog.byBarcode.invalidate();

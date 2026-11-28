@@ -47,6 +47,7 @@ import {
   logUnitPriceChanges,
   snapshotProductBeforeUpdate,
 } from "./catalog/productUpdateGuards";
+import { syncLatestPriceAnomalyLogTx } from "./costRevaluation";
 import { toDbMoney } from "./money";
 import type { PriceTier } from "./pricing";
 import { withTx, type Actor } from "./tx";
@@ -1026,6 +1027,9 @@ export async function updateProductWithVariantsTx(tx: Tx, input: UpdateProductVa
           tx, variantId, { by: "name", unitName: newBaseName }, owned.costPrice, vals.costPrice, actor, v.costChangeReason,
         );
         await tx.update(productVariants).set({ ...vals, ...colorHexPatch }).where(eq(productVariants.id, variantId));
+        if (owned.costPrice !== vals.costPrice) {
+          await syncLatestPriceAnomalyLogTx(tx, variantId, actor.userId, v.costChangeReason);
+        }
         if (p.isService && !willBeService) {
           stockEnsureVariantIds.push(variantId);
         }

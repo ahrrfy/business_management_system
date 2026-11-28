@@ -376,8 +376,9 @@ export async function updateProductTx(tx: Tx, input: UpdateProductInput, actor: 
         { variantKind: ownedV.variantKind, variantName: nextVariantName, color: nextColor, size: nextSize },
         nextColor || nextSize || v.sku,
       );
+      const nextVariantCost = toDbMoney(v.costPrice);
       await assertBaseUnitStableAndRevalueCost(
-        tx, v.id, { by: "id", unitId: baseU?.id ?? null }, ownedV.costPrice, toDbMoney(v.costPrice), actor, v.costChangeReason,
+        tx, v.id, { by: "id", unitId: baseU?.id ?? null }, ownedV.costPrice, nextVariantCost, actor, v.costChangeReason,
       );
       await tx
         .update(productVariants)
@@ -386,10 +387,14 @@ export async function updateProductTx(tx: Tx, input: UpdateProductInput, actor: 
           variantName: nextVariantName,
           color: nextColor,
           size: nextSize,
-          costPrice: toDbMoney(v.costPrice),
+          costPrice: nextVariantCost,
           ...(isSingleSimpleProduct && input.isActive !== undefined ? { isActive: effectiveProductIsActive } : {}),
         })
         .where(eq(productVariants.id, v.id));
+      if (ownedV.costPrice !== nextVariantCost) {
+        const { syncLatestPriceAnomalyLogTx } = await import("../costRevaluation");
+        await syncLatestPriceAnomalyLogTx(tx, v.id, actor.userId, v.costChangeReason);
+      }
       // تحقّق معامل التحويل خادمياً (تدقيق ١٧/٧): الأساس ١، غير الأساس عدد صحيح > ١.
       assertValidUnitFactors(v.units);
 

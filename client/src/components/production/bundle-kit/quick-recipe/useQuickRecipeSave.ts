@@ -94,7 +94,7 @@ export function useQuickRecipeSave({
       notify.warn("تكلفة العمالة غير صالحة، يرجى إدخال رقم عشري صحيح");
       return;
     }
-    const waste = moneyInput(draft.wasteStdPct).div(100);
+    const waste = moneyInput(draft.wasteStdPct).div(100).toDecimalPlaces(6);
     if (waste.lt(0) || waste.gte(1)) {
       notify.warn("نسبة الهدر يجب أن تكون بين 0% وأقل من 100%");
       return;

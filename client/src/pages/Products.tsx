@@ -32,12 +32,13 @@ import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { confirm } from "@/lib/confirm";
 import { formatTableAsTSV } from "@/lib/copy/formatters";
 import { fmtDateTime } from "@/lib/date";
-import { PRODUCT_FIELDS } from "@/lib/importFields";
+import { PRODUCT_FIELDS, PRODUCT_IMPORT_META } from "@/lib/importFields";
 import type { ProductImportRow } from "@/lib/importTypes";
 import { notify } from "@/lib/notify";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { fmtAr, formatQuantity } from "@/lib/money";
+import { toLabelItem } from "@/lib/printing/labelItem";
 import { printLabel } from "@/lib/printing/print";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { AlternativeStockCard } from "@/components/stocktake/AlternativeStockBreakdown";
@@ -293,12 +294,23 @@ export default function Products() {
       return;
     }
     void printLabel(
-      picked.map((r) => ({
-        name: r.variantName ? `${r.productName} — ${r.variantName}` : r.productName,
-        sku: r.sku ?? "",
-        price: r.price,
-        barcode: r.barcode ?? "",
-      })),
+      picked.map((r) =>
+        toLabelItem(
+          {
+            productName: r.productName,
+            variantName: r.variantName,
+            variantKind: (r as { variantKind?: string | null }).variantKind,
+            color: r.color,
+            colorHex: r.colorHex,
+            size: (r as { size?: string | null }).size,
+            unitName: (r as { unitName?: string | null }).unitName,
+            sku: r.sku ?? "",
+            price: r.price,
+          },
+          r.barcode ?? "",
+          "RETAIL",
+        ),
+      ),
     );
   }
 
@@ -350,19 +362,29 @@ export default function Products() {
         title="استيراد منتجات من Excel/CSV"
         entityName="منتج"
         fields={PRODUCT_FIELDS}
-        onImport={async (importRows) => {
+        meta={PRODUCT_IMPORT_META}
+        onImport={async (importRows, ctx) => {
           const res = await importMut.mutateAsync({
             rows: importRows.map((r) => ({ ...r, rowNumber: r.rowNumber })),
-            options: { onExisting: "skip" },
+            options: {
+              onExisting: "skip",
+              ...(ctx?.options ?? {}),
+              ...(branchId != null ? { branchId } : {}),
+            },
           });
           return res;
         }}
         onDone={(s) => {
-          if (s.committed && s.created > 0) {
-            notify.ok(`تم: ${s.created} منتج جديد، ${s.skipped} متخطّى`);
+          if (s.committed && (s.created > 0 || s.updated > 0)) {
+            notify.ok(`تم: ${s.created} منتج جديد، ${s.updated} محدث، ${s.skipped} متخطى`);
           }
-          utils.catalog.adminList.invalidate();
-          utils.catalog.posList.invalidate();
+          if (s.created > 0 || s.updated > 0) {
+            void utils.catalog.invalidate();
+            void utils.inventory.invalidate();
+          } else {
+            void utils.catalog.adminList.invalidate();
+            void utils.catalog.posList.invalidate();
+          }
         }}
       />
 

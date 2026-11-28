@@ -146,7 +146,6 @@ function PurchaseReturnPortalScoped({
   const [pendingRequestId, setPendingRequestId] = useState<number | null>(
     restored?.requestId ?? null,
   );
-  const [purchaseBarcode, setPurchaseBarcode] = useState("");
   const [purchaseCart, setPurchaseCart] = useState<PurchaseCartItem[]>(
     () =>
       restored?.proposal.items.map((item, i) => ({
@@ -193,8 +192,6 @@ function PurchaseReturnPortalScoped({
     return openDrawers.find((d) => d.shiftId === selectedShiftId) ?? null;
   }, [openDrawers, selectedShiftId]);
 
-  const purchaseBarcodeRef = useRef<HTMLInputElement>(null);
-
   const suppliersQuery = trpc.suppliers.list.useQuery(undefined, {
     enabled: canReadSuppliers,
   });
@@ -239,7 +236,11 @@ function PurchaseReturnPortalScoped({
     const costStr = String(line.price || line.costBase || "0");
 
     setPurchaseCart((prev) => {
-      const existingIdx = prev.findIndex((i) => i.variantId === variantId);
+      const existingIdx = prev.findIndex(
+        (i) =>
+          i.variantId === variantId &&
+          (i.productUnitId ?? null) === (line.productUnitId ?? null),
+      );
       if (existingIdx >= 0) {
         const target = prev[existingIdx];
         const updated = [...prev];
@@ -249,7 +250,7 @@ function PurchaseReturnPortalScoped({
         setLastAddedId(itemToPlace.id);
         return [itemToPlace, ...updated];
       }
-      const newId = `${variantId}-${Date.now()}`;
+      const newId = `${variantId}-${line.productUnitId ?? "base"}-${Date.now()}`;
       setLastAddedId(newId);
       return [
         {
@@ -467,7 +468,9 @@ function PurchaseReturnPortalScoped({
       sessionStorage.removeItem(storageKey);
       submittedInput.current = null;
       setFrozen(false);
-      purchaseBarcodeRef.current?.focus();
+      window.document
+        .querySelector<HTMLInputElement>("input[data-product-search='1']")
+        ?.focus();
     } catch (e: any) {
       notify.err(e.message || "تعذر تنفيذ مرتجع المشتريات");
     } finally {

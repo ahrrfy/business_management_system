@@ -1,7 +1,7 @@
 import { trpc } from "@/lib/trpc";
 import { fmt, D, formatQuantity } from "@/lib/money";
 import { fmtDate } from "@/lib/date";
-import { invoiceStatusLabel } from "@shared/invoiceStatus";
+import { invoiceStatusLabel, isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { sourceTypeLabel } from "@/lib/labels";
 import { LoadingState, ErrorState } from "@/components/PageState";
 import { Button } from "@/components/ui/button";
@@ -17,8 +17,11 @@ export function InvoiceDrilldownView({ invoiceId }: { invoiceId: number }) {
   const inv = q.data;
   if (!inv) return <p className="text-sm text-muted-foreground text-center py-4">تعذّر العثور على الفاتورة.</p>;
 
-  const remaining = D(inv.total).minus(D(inv.paidAmount)).minus(D(inv.returnedTotal ?? "0"));
-  const isPaid = remaining.lte(0);
+  const isDead = isDeadInvoiceStatus(inv.status);
+  const remaining = isDead
+    ? D(0)
+    : D(inv.total).minus(D(inv.paidAmount)).minus(D(inv.returnedTotal ?? "0"));
+  const isPaid = !isDead && remaining.lte(0);
 
   return (
     <div className="space-y-4 pt-2 text-sm">
@@ -37,7 +40,7 @@ export function InvoiceDrilldownView({ invoiceId }: { invoiceId: number }) {
           <div className="mt-0.5">
             <span
               className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${
-                isPaid ? "badge-status-active" : "badge-status-pending"
+                isDead ? "bg-muted text-muted-foreground" : isPaid ? "badge-status-active" : "badge-status-pending"
               }`}
             >
               {isPaid ? <CheckCircle2 className="size-3" /> : <Clock className="size-3" />}

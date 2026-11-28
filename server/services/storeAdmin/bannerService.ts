@@ -4,7 +4,15 @@
  * مستقلّة عن بنرات «عروض اليوم» المشتقّة من promotions (تُعرَض بجانبها في المتجر).
  */
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import { promotions, promotionTargets, storeBanners } from "../../../drizzle/schema";
+import {
+  branchStock,
+  products,
+  productUnits,
+  productVariants,
+  promotions,
+  promotionTargets,
+  storeBanners,
+} from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import { withTx } from "../tx";
@@ -120,10 +128,81 @@ async function resolveLivePromoIds(
             promotionId: promotionTargets.promotionId,
             categoryId: promotionTargets.categoryId,
             productId: promotionTargets.productId,
+            variantId: promotionTargets.variantId,
+            productUnitId: promotionTargets.productUnitId,
           })
           .from(promotionTargets)
           .where(inArray(promotionTargets.promotionId, scopedIds))
       : [];
+
+  const targetVariantIds = Array.from(
+    new Set(targetRows.map((t) => Number(t.variantId ?? 0)).filter((n) => n > 0)),
+  );
+  const targetUnitIds = Array.from(
+    new Set(targetRows.map((t) => Number(t.productUnitId ?? 0)).filter((n) => n > 0)),
+  );
+
+  const liveVariantIds = new Set<number>();
+  if (targetVariantIds.length > 0) {
+    const vRows = await db
+      .select({
+        variantId: productVariants.id,
+        isService: products.isService,
+        stockQty: branchStock.quantity,
+      })
+      .from(productVariants)
+      .innerJoin(products, eq(products.id, productVariants.productId))
+      .leftJoin(
+        branchStock,
+        and(eq(branchStock.variantId, productVariants.id), eq(branchStock.branchId, branchId)),
+      )
+      .where(
+        and(
+          inArray(productVariants.id, targetVariantIds),
+          eq(productVariants.isActive, true),
+          eq(products.isActive, true),
+          eq(products.showInStore, true),
+        ),
+      );
+    for (const v of vRows) {
+      if (v.isService || v.stockQty == null || Number(v.stockQty) > 0) {
+        liveVariantIds.add(Number(v.variantId));
+      }
+    }
+  }
+
+  const liveUnitIds = new Set<number>();
+  if (targetUnitIds.length > 0) {
+    const uRows = await db
+      .select({
+        unitId: productUnits.id,
+        factor: productUnits.conversionFactor,
+        isService: products.isService,
+        stockQty: branchStock.quantity,
+      })
+      .from(productUnits)
+      .innerJoin(productVariants, eq(productVariants.id, productUnits.variantId))
+      .innerJoin(products, eq(products.id, productVariants.productId))
+      .leftJoin(
+        branchStock,
+        and(eq(branchStock.variantId, productVariants.id), eq(branchStock.branchId, branchId)),
+      )
+      .where(
+        and(
+          inArray(productUnits.id, targetUnitIds),
+          eq(productUnits.isActive, true),
+          eq(productVariants.isActive, true),
+          eq(products.isActive, true),
+          eq(products.showInStore, true),
+        ),
+      );
+    for (const u of uRows) {
+      const reqQty = Math.max(1, Number(u.factor ?? 1));
+      if (u.isService || u.stockQty == null || Number(u.stockQty) >= reqQty) {
+        liveUnitIds.add(Number(u.unitId));
+      }
+    }
+  }
 
   const hasValidTarget = new Set<number>();
   for (const r of dayEligible) {
@@ -135,7 +214,15 @@ async function resolveLivePromoIds(
     const matching = targetRows.filter((t) => Number(t.promotionId) === id);
     if (r.scope === "CATEGORIES" && matching.some((t) => Number(t.categoryId ?? 0) > 0)) {
       hasValidTarget.add(id);
-    } else if (r.scope !== "CATEGORIES" && matching.some((t) => Number(t.productId ?? 0) > 0)) {
+    } else if (
+      r.scope !== "CATEGORIES" &&
+      matching.some(
+        (t) =>
+          Number(t.productId ?? 0) > 0 ||
+          liveVariantIds.has(Number(t.variantId ?? 0)) ||
+          liveUnitIds.has(Number(t.productUnitId ?? 0)),
+      )
+    ) {
       hasValidTarget.add(id);
     }
   }

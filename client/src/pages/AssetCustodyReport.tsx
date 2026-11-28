@@ -93,8 +93,8 @@ export default function AssetCustodyReport() {
   if (q.error) return <ErrorState message={q.error.message} onRetry={() => q.refetch()} />;
   const d = q.data!;
 
-  const totalAssets = d.byEmployee.reduce((s, e) => s + e.count, 0);
-  const totalValue = d.byEmployee.reduce((s, e) => s + e.value, 0);
+  const totalAssets = filteredByEmployee.reduce((s, e) => s + e.count, 0);
+  const totalValue = filteredByEmployee.reduce((s, e) => s + e.value, 0);
 
   // قائمة مسطّحة (بعد الفلترة) للتصدير/الطباعة — الكل لا الصفحة المعروضة فقط (لا ترقيم هنا أصلاً).
   const flat = [
@@ -147,10 +147,10 @@ export default function AssetCustodyReport() {
   return (
     <div className="space-y-2.5">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-        <StatCard label="موظفون لديهم عهد" value={iqd(d.byEmployee.length)} icon={Users} />
+        <StatCard label="موظفون لديهم عهد" value={iqd(filteredByEmployee.length)} icon={Users} />
         <StatCard label="أصول تحت العهدة" value={iqd(totalAssets)} icon={ShieldCheck} />
         <StatCard label="إجمالي القيمة الدفترية" value={iqd(totalValue)} icon={Wallet} sub="د.ع" />
-        <StatCard label="أصول بلا عهدة" value={iqd(d.unassigned.length)} icon={Package} />
+        <StatCard label="أصول بلا عهدة" value={iqd(filteredUnassigned.length)} icon={Package} />
       </div>
 
       <Card>

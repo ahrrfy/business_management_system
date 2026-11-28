@@ -64,6 +64,7 @@ const personsRouter = router({
       z.object({
         customerId: z.number().int().positive().optional(),
         supplierId: z.number().int().positive().optional(),
+        includeInactive: z.boolean().optional(),
       }),
     )
     .query(({ input, ctx }) => {
@@ -105,6 +106,7 @@ const personsRouter = router({
         phone: z.string().max(25).nullish(),
         role: z.string().max(60).nullish(),
         isPrimary: z.boolean().optional(),
+        isActive: z.boolean().optional(),
         notes: z.string().max(255).nullish(),
         branchId: z.number().int().positive().optional(),
       }),

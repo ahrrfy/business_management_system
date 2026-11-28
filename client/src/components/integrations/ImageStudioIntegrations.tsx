@@ -25,7 +25,9 @@ import {
  * أمانة صارمة: remove.bg قصّ لا توليد (بكسلات المنتج تبقى).
  */
 export function ImageStudioIntegrationCard() {
-  const settings = trpc.imageStudio.settings.useQuery();
+  const me = trpc.auth.me.useQuery();
+  const isAdmin = Boolean(me.data?.isOwner || me.data?.role === "admin");
+  const settings = trpc.imageStudio.settings.useQuery(undefined, { enabled: isAdmin });
   const utils = trpc.useUtils();
   const [keyDraft, setKeyDraft] = useState("");
   const update = trpc.imageStudio.updateSettings.useMutation({
@@ -36,6 +38,7 @@ export function ImageStudioIntegrationCard() {
     onSuccess: (r) => { (r.ok ? notify.ok : notify.warn)(r.ok ? "المفتاح صالح" : "فشل الفحص", r.message); utils.imageStudio.settings.invalidate(); },
     onError: (e) => notify.err(e),
   });
+  if (me.isLoading || !isAdmin) return null;
   if (settings.isError) {
     return <ErrorState message="تعذّر تحميل إعدادات remove.bg." onRetry={() => void settings.refetch()} />;
   }
@@ -144,7 +147,9 @@ export function ImageStudioIntegrationCard() {
  * لمراجعة/اعتماد بشريّ في نموذج المنتج قبل استبدال الأصل، والأصل يبقى دائماً. معطّل افتراضياً.
  */
 export function AiImageStudioIntegrationCard() {
-  const aiSettings = trpc.imageStudio.aiSettings.useQuery();
+  const me = trpc.auth.me.useQuery();
+  const isAdmin = Boolean(me.data?.isOwner || me.data?.role === "admin");
+  const aiSettings = trpc.imageStudio.aiSettings.useQuery(undefined, { enabled: isAdmin });
   const utils = trpc.useUtils();
   const [keyDraft, setKeyDraft] = useState("");
   const [modelDraft, setModelDraft] = useState<string | null>(null);
@@ -163,6 +168,7 @@ export function AiImageStudioIntegrationCard() {
     onSuccess: (r) => { (r.ok ? notify.ok : notify.warn)(r.ok ? "المفتاح صالح" : "فشل الفحص", r.message); utils.imageStudio.aiSettings.invalidate(); },
     onError: (e) => notify.err(e),
   });
+  if (me.isLoading || !isAdmin) return null;
   if (aiSettings.isError) {
     return <ErrorState message="تعذّر تحميل إعدادات خدمة الصور التوليدية." onRetry={() => void aiSettings.refetch()} />;
   }

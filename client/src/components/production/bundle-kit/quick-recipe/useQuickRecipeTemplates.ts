@@ -78,9 +78,9 @@ export function useQuickRecipeTemplates({
       const rawWaste = moneyInput(recipeData.wasteStdPct ?? "0");
       const wastePercent =
         rawWaste.gt(0) && rawWaste.lt(1)
-          ? round2(rawWaste.mul(100)).toString()
+          ? rawWaste.mul(100).toDecimalPlaces(4).toString()
           : rawWaste.gte(1)
-            ? round2(rawWaste).toString()
+            ? rawWaste.toDecimalPlaces(4).toString()
             : "0";
       draft.setWasteStdPct(wastePercent);
       const sourceNotes = (recipeData.notes || "").trim();

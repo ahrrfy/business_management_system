@@ -1,8 +1,10 @@
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { KIND_DEFAULTS, PRESET_BUTTONS } from "@shared/customizationTemplateTerms";
 import { CustomizationFieldEditor } from "./CustomizationFieldEditor";
 import { fieldFromApi, parseOptions } from "./customizationTemplateApiModel";
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
+import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -23,15 +25,35 @@ import {
 
 type CopyTarget = { productId: number; productName: string; categoryName: string | null; hasTemplate: boolean };
 
-export function ProductCustomizationTemplateEditor(props: { productId: number; enabled: boolean }) {
+export function ProductCustomizationTemplateEditor(props: {
+  productId: number;
+  enabled: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   return <CustomizationTemplateSession key={props.productId} {...props} />;
 }
 
-function CustomizationTemplateSession({ productId, enabled }: { productId: number; enabled: boolean }) {
+function CustomizationTemplateSession({
+  productId,
+  enabled,
+  onDirtyChange,
+}: {
+  productId: number;
+  enabled: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const mounted = useRef(true);
   const enabledRef = useRef(enabled);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
   enabledRef.current = enabled;
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      onDirtyChangeRef.current?.(false);
+    };
+  }, []);
   const operationLock = useRef(false);
   const [operationPending, setOperationPending] = useState(false);
   const beginOperation = () => {
@@ -78,7 +100,10 @@ function CustomizationTemplateSession({ productId, enabled }: { productId: numbe
   const save = trpc.catalog.saveCustomizationTemplate.useMutation({
     onSuccess: (result) => {
       if (!mounted.current) return;
-      if (submittedSaveVersionRef.current === editVersionRef.current) dirtyRef.current = false;
+      if (submittedSaveVersionRef.current === editVersionRef.current) {
+        dirtyRef.current = false;
+        onDirtyChangeRef.current?.(false);
+      }
       setLoadedTemplateId(result.id);
       setStatus("تم حفظ قالب التخصيص بنجاح.");
       void query.refetch();
@@ -88,7 +113,10 @@ function CustomizationTemplateSession({ productId, enabled }: { productId: numbe
   const copyTemplate = trpc.catalog.copyCustomizationTemplate.useMutation({
     onSuccess: (result) => {
       if (!mounted.current) return;
-      if (submittedCopyVersionRef.current === editVersionRef.current) dirtyRef.current = false;
+      if (submittedCopyVersionRef.current === editVersionRef.current) {
+        dirtyRef.current = false;
+        onDirtyChangeRef.current?.(false);
+      }
       setLoadedTemplateId(result.sourceTemplateId);
       setStatus(`تم نسخ القالب إلى ${result.copied} منتج${result.skipped ? `، وتخطي ${result.skipped} له قالب سابق` : ""}.`);
       setSelectedTargets([]);
@@ -125,6 +153,7 @@ function CustomizationTemplateSession({ productId, enabled }: { productId: numbe
       return;
     }
     dirtyRef.current = false;
+    onDirtyChangeRef.current?.(false);
     editVersionRef.current = 0;
     setHydratedProductId(productId);
     if (query.data) {
@@ -151,7 +180,11 @@ function CustomizationTemplateSession({ productId, enabled }: { productId: numbe
   );
   const searchResults = (searchTargetsQ.data?.items ?? []).filter((item) => item.productId !== productId && !selectedIds.has(item.productId));
 
-  const markDirty = () => { dirtyRef.current = true; editVersionRef.current += 1; };
+  const markDirty = () => {
+    if (!dirtyRef.current) onDirtyChangeRef.current?.(true);
+    dirtyRef.current = true;
+    editVersionRef.current += 1;
+  };
   const updateField = (index: number, patch: Partial<EditorField>) => {
     markDirty();
     setFields((current) => {
@@ -296,7 +329,7 @@ function CustomizationTemplateSession({ productId, enabled }: { productId: numbe
     return <Card className="border-destructive/40"><CardHeader><CardTitle className="text-base">تعذّر تحميل قالب التخصيص</CardTitle><CardDescription>{query.error.message}</CardDescription></CardHeader><CardContent><Button type="button" variant="outline" onClick={() => void query.refetch()}>إعادة المحاولة</Button></CardContent></Card>;
   }
   if (hydratedProductId !== productId) {
-    return <Card className="border-dashed"><CardHeader><CardTitle className="text-base">حقول يملؤها الزبون</CardTitle><CardDescription>جارٍ تحميل قالب التخصيص…</CardDescription></CardHeader></Card>;
+    return <Card className="border-dashed"><CardHeader><CardTitle className="text-base">حقول يملؤها الزبون</CardTitle><CardDescription>{ACTION_LABELS.loading}</CardDescription></CardHeader></Card>;
   }
 
   return (
@@ -317,7 +350,7 @@ function CustomizationTemplateSession({ productId, enabled }: { productId: numbe
       <CardContent className="space-y-5">
         <section className="space-y-3 rounded-md border bg-background p-3">
           <div className="grid gap-3 md:grid-cols-3">
-            <label className="text-xs font-bold">الغرض من التخصيص<select value={kind} onChange={(event) => changeKind(event.target.value as CustomizationKind)} className="mt-1.5 h-9 w-full rounded-md border bg-background px-2 text-sm"><option value="GENERAL">طلب عام — الأنسب لمعظم المنتجات</option><option value="PRINT">طباعة أو تصميم</option><option value="GIFT">هدية</option></select></label>
+            <label className="text-xs font-bold">الغرض من التخصيص<AppSelect value={kind} onValueChange={(val) => changeKind(val as CustomizationKind)} className="mt-1.5 h-9 w-full px-2 text-sm"><option value="GENERAL">طلب عام — الانسب لمعظم المنتجات</option><option value="PRINT">طباعة او تصميم</option><option value="GIFT">هدية</option></AppSelect></label>
             <label className="text-xs font-bold md:col-span-2">العنوان الذي يراه الزبون<Input value={title} onChange={(event) => { markDirty(); setTitle(event.target.value); }} className="mt-1.5" placeholder="مثال: تفاصيل تخصيص الختم" /></label>
           </div>
           <label className="block text-xs font-bold">تعليمات قصيرة للزبون<Textarea value={description} onChange={(event) => { markDirty(); setDescription(event.target.value); }} className="mt-1.5 min-h-16" placeholder="مثال: اكتب النص الذي تريد طباعته على الختم" /></label>
@@ -347,15 +380,15 @@ function CustomizationTemplateSession({ productId, enabled }: { productId: numbe
             <div className="flex flex-wrap gap-4 text-sm"><label className="flex items-center gap-2"><input type="radio" name={`copy-scope-${productId}`} checked={copyScope === "PRODUCTS"} onChange={() => setCopyScope("PRODUCTS")} /> منتجات محددة</label><label className="flex items-center gap-2"><input type="radio" name={`copy-scope-${productId}`} checked={copyScope === "CATEGORY"} onChange={() => setCopyScope("CATEGORY")} /> فئة كاملة</label></div>
             {copyScope === "PRODUCTS" ? <div className="space-y-2">
               <UnifiedSearchInput value={targetQuery} onChange={setTargetQuery} placeholder="ابحث عن المنتج بالاسم…" aria-label="بحث عن منتجات لنسخ التخصيص" debounceMs={200} size="default" />
-              {targetQuery.trim() && <div className="max-h-48 overflow-y-auto rounded-md border">{searchTargetsQ.isError ? <p role="alert" className="p-3 text-sm text-destructive">تعذّر البحث عن المنتجات. <Button type="button" variant="outline" size="sm" onClick={() => void searchTargetsQ.refetch()}>إعادة المحاولة</Button></p> : searchTargetsQ.isLoading ? <p className="p-3 text-sm text-muted-foreground">جارٍ البحث…</p> : searchResults.length ? searchResults.map((item) => <button key={item.productId} type="button" onClick={() => { setSelectedTargets((current) => [...current, item]); setTargetQuery(""); }} className="flex min-h-11 w-full items-center justify-between border-b px-3 py-2 text-start text-sm last:border-0 hover:bg-muted"><span><b>{item.productName}</b>{item.categoryName && <span className="ms-2 text-muted-foreground">{item.categoryName}</span>}</span><span className={item.hasTemplate ? "text-[var(--sem-warn)]" : "text-primary"}>{item.hasTemplate ? "له قالب" : "إضافة"}</span></button>) : <p className="p-3 text-sm text-muted-foreground">لا توجد نتائج جديدة.</p>}</div>}
+              {targetQuery.trim() && <div className="max-h-48 overflow-y-auto rounded-md border">{searchTargetsQ.isError ? <p role="alert" className="p-3 text-sm text-destructive">تعذّر البحث عن المنتجات. <Button type="button" variant="outline" size="sm" onClick={() => void searchTargetsQ.refetch()}>إعادة المحاولة</Button></p> : searchTargetsQ.isLoading ? <p className="p-3 text-sm text-muted-foreground">{ACTION_LABELS.loading}</p> : searchResults.length ? searchResults.map((item) => <button key={item.productId} type="button" onClick={() => { setSelectedTargets((current) => [...current, item]); setTargetQuery(""); }} className="flex min-h-11 w-full items-center justify-between border-b px-3 py-2 text-start text-sm last:border-0 hover:bg-muted"><span><b>{item.productName}</b>{item.categoryName && <span className="ms-2 text-muted-foreground">{item.categoryName}</span>}</span><span className={item.hasTemplate ? "text-[var(--sem-warn)]" : "text-primary"}>{item.hasTemplate ? "له قالب" : "إضافة"}</span></button>) : <p className="p-3 text-sm text-muted-foreground">لا توجد نتائج جديدة.</p>}</div>}
               {selectedTargets.length > 0 && <div className="flex flex-wrap gap-2">{selectedTargets.map((target) => <span key={target.productId} className="inline-flex min-h-11 items-center gap-1 rounded-md border bg-muted ps-3 text-sm">{target.productName}{target.hasTemplate && <b className="text-[var(--sem-warn)]">له قالب</b>}<button type="button" className="flex size-11 items-center justify-center" onClick={() => setSelectedTargets((current) => current.filter((item) => item.productId !== target.productId))} aria-label={`إزالة ${target.productName}`}><X className="size-4" /></button></span>)}</div>}
-            </div> : <label className="block text-sm font-bold">الفئة المستهدفة<select value={targetCategoryId} onChange={(event) => setTargetCategoryId(event.target.value)} className="mt-1.5 h-9 w-full rounded-md border bg-background px-2 text-sm"><option value="">اختر الفئة</option>{(categoriesQ.data ?? []).map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select>{categoryPreviewQ.isError && <p role="alert" className="text-destructive">تعذّر تحديث معاينة الفئة. <Button type="button" variant="outline" onClick={() => void categoryPreviewQ.refetch()}>إعادة المحاولة</Button></p>}{targetCategoryId && !categoryPreviewQ.isError && <span className="mt-2 block font-normal text-muted-foreground">سيُفحص {categoryPreviewQ.data?.total ?? "…"} منتج نشط غير المنتج الحالي، منها {categoryPreviewQ.data?.withTemplate ?? "…"} لديها قالب سابق.</span>}</label>}
+            </div> : <label className="block text-sm font-bold">الفئة المستهدفة<AppSelect value={targetCategoryId} onValueChange={setTargetCategoryId} className="mt-1.5 h-9 w-full px-2 text-sm"><option value="">اختر الفئة</option>{(categoriesQ.data ?? []).map((category) => <option key={category.id} value={String(category.id)}>{category.name}</option>)}</AppSelect>{categoryPreviewQ.isError && <p role="alert" className="text-destructive">تعذّر تحديث معاينة الفئة. <Button type="button" variant="outline" onClick={() => void categoryPreviewQ.refetch()}>إعادة المحاولة</Button></p>}{targetCategoryId && !categoryPreviewQ.isError && <span className="mt-2 block font-normal text-muted-foreground">سيُفحص {categoryPreviewQ.data?.total ?? "…"} منتج نشط غير المنتج الحالي، منها {categoryPreviewQ.data?.withTemplate ?? "…"} لديها قالب سابق.</span>}</label>}
             <label className="flex items-start gap-2 rounded-md border border-[var(--sem-warn)]/30 bg-[var(--sem-warn-bg)] p-3 text-sm"><input type="checkbox" checked={overwriteExisting} onChange={(event) => setOverwriteExisting(event.target.checked)} className="mt-0.5" /><span><b>استبدال القوالب الموجودة</b><br />اتركه غير محدد لحماية أي تخصيص أعدّه الموظفون سابقاً.</span></label>
-            <Button type="button" onClick={handleCopy} disabled={!can("catalog.copyCustomizationTemplate") || (operationPending || copyTemplate.isPending || (copyScope === "CATEGORY" && (categoryPreviewQ.isError || categoryPreviewQ.isFetching)) || fields.length === 0 || (copyScope === "PRODUCTS" ? selectedTargets.length === 0 : !targetCategoryId || !categoryPreviewQ.isSuccess))}><Copy className="size-4" /> {copyTemplate.isPending ? "جارٍ الحفظ والنسخ…" : copyScope === "PRODUCTS" ? `حفظ ونسخ إلى ${selectedTargets.length} منتج` : "حفظ ونسخ إلى الفئة"}</Button>
+            <Button type="button" onClick={handleCopy} disabled={!can("catalog.copyCustomizationTemplate") || (operationPending || copyTemplate.isPending || (copyScope === "CATEGORY" && (categoryPreviewQ.isError || categoryPreviewQ.isFetching)) || fields.length === 0 || (copyScope === "PRODUCTS" ? selectedTargets.length === 0 : !targetCategoryId || !categoryPreviewQ.isSuccess))}><Copy className="size-4" /> {copyTemplate.isPending ? ACTION_LABELS.saving : copyScope === "PRODUCTS" ? `حفظ ونسخ إلى ${selectedTargets.length} منتج` : "حفظ ونسخ إلى الفئة"}</Button>
           </div>}
         </fieldset>
 
-        <div className="flex flex-wrap items-center justify-between gap-3"><span className="text-sm text-muted-foreground" role="status">{status}</span><Button type="button" onClick={handleSave} disabled={!can("catalog.saveCustomizationTemplate") || (operationPending || save.isPending || fields.length === 0)}><Save className="size-4" /> {save.isPending ? "جارٍ الحفظ…" : "حفظ قالب التخصيص"}</Button></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><span className="text-sm text-muted-foreground" role="status">{status}</span><Button type="button" onClick={handleSave} disabled={!can("catalog.saveCustomizationTemplate") || (operationPending || save.isPending || fields.length === 0)}><Save className="size-4" /> {save.isPending ? ACTION_LABELS.saving : "حفظ قالب التخصيص"}</Button></div>
       </CardContent>
     </Card>
   );

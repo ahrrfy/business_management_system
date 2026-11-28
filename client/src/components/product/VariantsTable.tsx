@@ -327,7 +327,7 @@ function VariantRow({
             onClick={() => patch({ isActive: !v.isActive })}
             title={v.isActive ? "مفعّل — انقر للتعطيل" : "معطّل — انقر للتفعيل"}
             aria-label={v.isActive ? "تعطيل المتغيّر" : "تفعيل المتغيّر"}
-            className={cn("h-3.5 w-3.5 rounded-full inline-block transition-colors", v.isActive ? "bg-[var(--sem-pos-bg)]0" : "bg-muted-foreground/40")}
+            className={cn("h-3.5 w-3.5 rounded-full inline-block transition-colors", v.isActive ? "bg-[var(--sem-pos)]" : "bg-muted-foreground/40")}
           />
         </td>
         <td className="px-2 py-2">

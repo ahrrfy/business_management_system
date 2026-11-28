@@ -483,7 +483,7 @@ export const PRODUCT_FIELDS: ImportField<ProductImportRow>[] = [
  *  (Products.tsx لا تمرّر ctx.options بعد — مفتاح يظهر بلا أثر خادمي = وعد كاذب). */
 export const PRODUCT_IMPORT_META: ImportMeta = {
   batchGroupByKey: "productName",
-  supportsServerOptions: false,
+  supportsServerOptions: true,
   // barcode/unit: فحص تكرار الباركود للملف كاملاً (مرآة كشف الخادم الذي يعمل داخل النداء الواحد فقط).
   skuConflictKeys: { sku: "sku", fallback: "barcode", owner: "productName", barcode: "barcode", unit: "unitName" },
 };

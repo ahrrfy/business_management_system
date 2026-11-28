@@ -31,6 +31,7 @@ export function useQuickRecipeDraft({
   const trimmedSearchMaterial = debouncedSearchMaterial.trim();
   const isDebouncing = searchMaterial.trim() !== trimmedSearchMaterial;
 
+  const utils = trpc.useUtils?.();
   const fallbackProductQ = trpc.production.recipes.forProduct.useQuery(
     { productId: targetComponent?.productId ?? 0 },
     {
@@ -138,6 +139,31 @@ export function useQuickRecipeDraft({
     setSearchMaterial("");
     setShowSearchDropdown(false);
   }
+  async function handleSubmitMaterialSearch(submitted: string) {
+    const code = submitted.trim();
+    if (!code) return;
+    if (code === trimmedSearchMaterial && !isSearching) {
+      const first = (materialsQ.data ?? [])[0];
+      if (first) {
+        handleAddMaterial({ ...first, costPrice: first.costPrice ?? "0.00" });
+        return;
+      }
+    }
+    if (utils?.production?.recipes?.materials?.fetch) {
+      try {
+        const fetched = await utils.production.recipes.materials.fetch({
+          query: code,
+          limit: 12,
+        });
+        const first = fetched?.[0];
+        if (first) {
+          handleAddMaterial({ ...first, costPrice: first.costPrice ?? "0.00" });
+        }
+      } catch {
+        // تجاهل الخطا العابر عند المسح السريع
+      }
+    }
+  }
   function handleRemoveLine(index: number) {
     setLines((previous) => previous.filter((_, i) => i !== index));
   }
@@ -181,6 +207,7 @@ export function useQuickRecipeDraft({
     effectiveBaseUnitName,
     handleResetToEmpty,
     handleAddMaterial,
+    handleSubmitMaterialSearch,
     handleRemoveLine,
     handleLineQtyChange,
     costs,

@@ -19,12 +19,11 @@ export function ProductOpenCommitmentsNotice({
   nextStockUsage: StockUsage;
 }) {
   const { can } = useCatalogPeopleOperationAccess();
-  const effectiveSaved = savedStockUsage ?? "SALE_ONLY";
   const usageChanged =
     productId != null &&
     productId > 0 &&
     savedStockUsage !== undefined &&
-    effectiveSaved !== nextStockUsage;
+    savedStockUsage !== nextStockUsage;
 
   const commitmentsQ = trpc.catalog.openCommitments.useQuery(
     { productId: productId ?? 0 },

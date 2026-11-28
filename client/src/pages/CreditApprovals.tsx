@@ -308,7 +308,10 @@ function ApprovalsLog() {
       notify.ok("أُلغيت الموافقة");
       setCancelTarget(null);
       setCancelReason("");
-      await utils.creditApproval.list.invalidate();
+      await Promise.all([
+        utils.creditApproval.list.invalidate(),
+        utils.creditApproval.listForCustomer.invalidate(),
+      ]);
     },
     onError: (e) => notify.err(e),
   });

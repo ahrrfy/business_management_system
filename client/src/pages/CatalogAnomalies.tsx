@@ -33,6 +33,7 @@ import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/p
 import { D, fmt } from "@/lib/money";
 
 type Severity = "blocker" | "warning" | "info";
+type LogSeverity = Severity | "catastrophic";
 type LensCode = "L1" | "L2" | "L3" | "L4" | "L5" | "L6";
 type Finding = RouterOutputs["catalogAnomalies"]["list"]["findings"][number];
 
@@ -47,7 +48,8 @@ const LENS_LABELS: Record<LensCode, string> = {
 
 // توكنز دلالية (tokens.css) بدل الألوان الخام — يتوافق مع حارس check-no-raw-status-colors:
 //   blocker → sem-neg (أحمر)  ·  warning → sem-warn (كهرمانيّ)  ·  info → sem-info (أزرق)
-const SEVERITY_BADGE: Record<Severity, { className: string; label: string; icon: React.ReactNode }> = {
+const SEVERITY_BADGE: Record<LogSeverity, { className: string; label: string; icon: React.ReactNode }> = {
+  catastrophic: { className: "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)] border-[var(--sem-neg)]/50 font-bold", label: "كارثي", icon: <XCircle className="size-3" aria-hidden /> },
   blocker: { className: "bg-[var(--sem-neg-bg)] text-[var(--sem-neg)] border-[var(--sem-neg)]/30", label: "حاجز", icon: <XCircle className="size-3" aria-hidden /> },
   warning: { className: "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)] border-[var(--sem-warn)]/30", label: "تحذير", icon: <AlertTriangle className="size-3" aria-hidden /> },
   info: { className: "bg-[var(--sem-info-bg)] text-[var(--sem-info)] border-[var(--sem-info)]/30", label: "إخبار", icon: <CheckCircle2 className="size-3" aria-hidden /> },
@@ -78,9 +80,10 @@ function costChangeText(r: CostLogRow): string {
 
 /** تسمية حالة الاستعادة كما تُقرأ — تُطابق ما يعرضه العمود مهما كان شكلُه (شارة/زرّ/رابط). */
 function revertStateLabel(r: CostLogRow, canWrite: boolean): string {
-  if (r.reverted) return "مستعادٌ سابقاً";
+  if (r.reverted) return "مستعاد سابقا";
   if (canWrite && Number(r.directRevertAllowed) === 1) return "استعادة";
-  if (canWrite && r.revertBlockReason === "STOCK_ON_HAND") return "طلب إعادة تقييم";
+  if (canWrite && r.revertBlockReason === "STOCK_ON_HAND") return "طلب اعادة تقييم";
+  if (canWrite && r.revertBlockReason === "ALREADY_CHANGED") return "تغيرت لاحقا";
   if (canWrite && r.revertBlockReason === "EXPIRED") return "انتهت المهلة";
   if (canWrite && r.revertBlockReason === "NON_COST") return "غير مدعوم";
   return "نشط";
@@ -154,12 +157,15 @@ export default function CatalogAnomalies() {
 
   const markIntentional = trpc.catalogAnomalies.markIntentional.useMutation({
     onSuccess: () => { utils.catalogAnomalies.list.invalidate(); setMarkDialog(null); },
+    onError: (e) => notify.err(e),
   });
   const markIgnored = trpc.catalogAnomalies.markIgnored.useMutation({
     onSuccess: () => { utils.catalogAnomalies.list.invalidate(); setMarkDialog(null); },
+    onError: (e) => notify.err(e),
   });
   const clearOverride = trpc.catalogAnomalies.clearOverride.useMutation({
     onSuccess: () => utils.catalogAnomalies.list.invalidate(),
+    onError: (e) => notify.err(e),
   });
 
   const filtered = (listQ.data?.findings ?? []).filter((f) => {
@@ -502,25 +508,31 @@ function CostChangeLogSection({ legacyWrite }: { legacyWrite: boolean }) {
         accessorFn: (r) => costChangeText(r),
         // kind: "number" يعزل اتّجاه الأرقام؛ align: "start" يحفظ محاذاة العمود كما كانت.
         meta: { kind: "number", align: "start", width: "wide" },
-        cell: ({ row }) => {
-          const oldV = Number(row.original.oldValue);
-          const newV = Number(row.original.newValue);
-          const ratio = oldV > 0 ? newV / oldV : 0;
-          return (
-            <span className="text-xs">
-              {oldV.toLocaleString("en-US")} → {newV.toLocaleString("en-US")}{" "}
-              <span className="text-muted-foreground">({ratio.toFixed(2)}×)</span>
-            </span>
-          );
-        },
+        cell: ({ row }) => (
+          <div className="space-y-0.5">
+            <span className="text-xs">{costChangeText(row.original)}</span>
+            {row.original.reason && (
+              <span className="block max-w-xs truncate text-[11px] text-muted-foreground" title={row.original.reason}>
+                السبب: {row.original.reason}
+              </span>
+            )}
+          </div>
+        ),
       },
       {
         id: "severity",
         header: "الحدّة",
-        accessorFn: (r) => SEVERITY_BADGE[r.severity as Severity]?.label ?? r.severity,
-        cell: ({ row }) => (
-          <span className="text-xs">{SEVERITY_BADGE[row.original.severity as Severity]?.label ?? row.original.severity}</span>
-        ),
+        accessorFn: (r) => SEVERITY_BADGE[r.severity as LogSeverity]?.label ?? r.severity,
+        cell: ({ row }) => {
+          const sev = SEVERITY_BADGE[row.original.severity as LogSeverity];
+          return sev ? (
+            <Badge variant="outline" className={sev.className}>
+              {sev.icon} {sev.label}
+            </Badge>
+          ) : (
+            <span className="text-xs">{row.original.severity}</span>
+          );
+        },
       },
       {
         id: "actor",
@@ -535,11 +547,10 @@ function CostChangeLogSection({ legacyWrite }: { legacyWrite: boolean }) {
         accessorFn: (r) => revertStateLabel(r, canWrite),
         cell: ({ row }) => {
           const r = row.original;
-          const oldV = Number(r.oldValue);
           return (
             <span className="text-xs">
               {r.reverted ? (
-                <Badge variant="secondary" className="text-[10px]">مستعادٌ سابقاً</Badge>
+                <Badge variant="secondary" className="text-[10px]">مستعاد سابقا</Badge>
               ) : canWrite && Number(r.directRevertAllowed) === 1 ? (
                 <Button
                   size="sm"
@@ -549,7 +560,7 @@ function CostChangeLogSection({ legacyWrite }: { legacyWrite: boolean }) {
                     const ok = await confirm({
                       variant: "warning",
                       title: "استعادة تكلفة سابقة",
-                      description: `استعادة التكلفة إلى ${oldV.toLocaleString("en-US")} د.ع؟`,
+                      description: `استعادة التكلفة الى ${fmt(r.oldValue)} د.ع؟`,
                       confirmText: "استعادة",
                     });
                     if (ok) revert.mutate({ logId: r.id });
@@ -559,8 +570,10 @@ function CostChangeLogSection({ legacyWrite }: { legacyWrite: boolean }) {
                 </Button>
               ) : canWrite && r.revertBlockReason === "STOCK_ON_HAND" ? (
                 <Link href="/inventory" className="text-xs text-primary underline-offset-4 hover:underline">
-                  طلب إعادة تقييم
+                  طلب اعادة تقييم
                 </Link>
+              ) : canWrite && r.revertBlockReason === "ALREADY_CHANGED" ? (
+                <span className="text-muted-foreground">تغيرت لاحقا</span>
               ) : canWrite && r.revertBlockReason === "EXPIRED" ? (
                 <span className="text-muted-foreground">انتهت المهلة</span>
               ) : canWrite && r.revertBlockReason === "NON_COST" ? (

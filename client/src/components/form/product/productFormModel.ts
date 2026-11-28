@@ -52,6 +52,13 @@ export type ProductFormModel = {
   brand: string;
   modelName: string;
   description: string;
+  internalName: string;
+  storeTitle: string;
+  seoTitle: string;
+  shortTitle: string;
+  posLabel: string;
+  invoiceLabel: string;
+  marketingCopy: string;
   categoryId: number | "";
   /** بادئةُ SKU للمتغيّرات الجديدة. */
   baseSku: string;
@@ -94,6 +101,13 @@ export function emptyProductFormModel(): ProductFormModel {
     brand: "",
     modelName: "",
     description: "",
+    internalName: "",
+    storeTitle: "",
+    seoTitle: "",
+    shortTitle: "",
+    posLabel: "",
+    invoiceLabel: "",
+    marketingCopy: "",
     categoryId: "",
     baseSku: "",
     costPrice: "",
@@ -174,6 +188,13 @@ export function productFormModelFromDocument(d: ProductEditDocument): ProductFor
     brand: d.brand ?? "",
     modelName: d.modelName ?? "",
     description: d.description ?? "",
+    internalName: d.internalName ?? "",
+    storeTitle: d.storeTitle ?? "",
+    seoTitle: d.seoTitle ?? "",
+    shortTitle: d.shortTitle ?? "",
+    posLabel: d.posLabel ?? "",
+    invoiceLabel: d.invoiceLabel ?? "",
+    marketingCopy: d.marketingCopy ?? "",
     categoryId: d.categoryId ?? "",
     baseSku,
     costPrice: sharedCost,
@@ -235,7 +256,7 @@ export function allBarcodes(m: ProductFormModel): string[] {
  * لا بمحتواها — data URL بمئات الكيلوبايتات لا يُقارَن نصّاً كلَّ تصيير.
  */
 export function productFormSignature(m: ProductFormModel): string {
-  const { images, ...rest } = m;
+  const { images, defaultMin: _defaultMin, ...rest } = m;
   return JSON.stringify({
     ...rest,
     images: images.map((i) => `${i.id}:${i.isPrimary ? 1 : 0}:${i.dataUrl.length}`),
@@ -335,6 +356,13 @@ export function buildCreateProductPayload(
     brand: m.brand.trim() || null,
     modelName: m.modelName.trim() || null,
     description: m.description.trim() || null,
+    internalName: m.internalName.trim() || null,
+    storeTitle: m.storeTitle.trim() || null,
+    seoTitle: m.seoTitle.trim() || null,
+    shortTitle: m.shortTitle.trim() || null,
+    posLabel: m.posLabel.trim() || null,
+    invoiceLabel: m.invoiceLabel.trim() || null,
+    marketingCopy: m.marketingCopy.trim() || null,
     categoryId: m.categoryId === "" ? undefined : Number(m.categoryId),
     isCustomizable: m.isCustomizable,
     isService: m.isService,
@@ -358,6 +386,8 @@ export function buildCreateProductPayload(
       const overrideCost = v.priceOverride && v.costPrice.trim() ? v.costPrice.trim() : m.costPrice.trim();
       return {
         sku: v.sku.trim(),
+        variantKind: v.variantKind ?? "VARIANT",
+        variantName: v.variantName?.trim() || undefined,
         color: v.color.trim() || undefined,
         colorHex: v.colorHex || undefined,
         size: v.size.trim() || undefined,
@@ -417,6 +447,13 @@ export function buildUpdateProductPayload(m: ProductFormModel, productId: number
     brand: m.brand.trim() || null,
     modelName: m.modelName.trim() || null,
     description: m.description.trim() || null,
+    internalName: m.internalName.trim() || null,
+    storeTitle: m.storeTitle.trim() || null,
+    seoTitle: m.seoTitle.trim() || null,
+    shortTitle: m.shortTitle.trim() || null,
+    posLabel: m.posLabel.trim() || null,
+    invoiceLabel: m.invoiceLabel.trim() || null,
+    marketingCopy: m.marketingCopy.trim() || null,
     categoryId: m.categoryId === "" ? null : Number(m.categoryId),
     isCustomizable: m.isCustomizable,
     allowAutoCartRecommendations: m.allowAutoCartRecommendations,
@@ -476,6 +513,8 @@ export function buildUpdateProductPayload(m: ProductFormModel, productId: number
 export function makeVariant(m: ProductFormModel, color: string, size: string): ClientVariant {
   return {
     id: `new|${color}|${size}|${Math.random().toString(36).slice(2, 8)}`,
+    variantKind: "VARIANT",
+    variantName: null,
     color,
     colorHex: null,
     size,

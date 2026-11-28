@@ -1071,7 +1071,7 @@ const quoteRequestsRouter = router({
   setStatus: storeFulfillProcedure
     .input(z.object({
       requestId: z.number().int().positive(),
-      status: z.enum(["PENDING", "CONTACTED", "CLOSED", "CANCELLED"]),
+      status: z.enum(["PENDING", "CONTACTED", "QUOTED", "CLOSED", "CANCELLED"]),
       staffNote: z.string().trim().max(2_000).nullish(),
     }))
     .mutation(async ({ input, ctx }) => {
