@@ -1495,6 +1495,154 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
     expect(carries).toHaveLength(1);
     expect(carries[0]?.deltaAmount).toBe("250.00");
 
+    // التحقق من عدم الأثر الرجعي عند تعديل نسبة القاعدة (10% -> 20% دون أثر رجعي) ثم حدوث مرتجع جزئي في شهر مفتوح،
+    // وكذلك سقوط الاستحقاق عند مرتجع سلعة بسعر الكلفة يخفض صافي المبيعات دون العتبة رغم ثبات الربح!
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "PROFIT_PERCENTAGE",
+        minInvoiceAmount: "1000.00",
+        ratePercent: "10.00",
+        fixedAmount: "0.00",
+        retroactiveCurrentMonth: false,
+      },
+      OWNER_ACTOR,
+    );
+    const openHistInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-OPEN-HIST-RATE-10",
+      total: "2000.00",
+      cost: "1000.00",
+      paidAmount: "2000.00",
+      status: "PAID",
+      effectiveDate: new Date("2026-12-05T10:00:00Z"),
+    });
+    const zeroMarginThrInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-ZERO-MARGIN-RET-THR",
+      total: "1100.00",
+      cost: "500.00",
+      paidAmount: "1100.00",
+      status: "PAID",
+      effectiveDate: new Date("2026-12-06T10:00:00Z"),
+    });
+
+    // رفع النسبة إلى 20% بدون أثر رجعي، ثم مرتجع جزئي يخفض ربح فاتورة الـ 10% من 1000 إلى 900 => تظل 90.00 (10%) وليس 180.00 (20%)!
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "PROFIT_PERCENTAGE",
+        minInvoiceAmount: "1000.00",
+        ratePercent: "20.00",
+        fixedAmount: "0.00",
+        retroactiveCurrentMonth: false,
+      },
+      OWNER_ACTOR,
+    );
+    await withTx(async (tx) => {
+      const retDate = new Date("2026-12-10T12:00:00Z");
+      await tx
+        .update(s.invoices)
+        .set({ returnedTotal: "200.00" })
+        .where(eq(s.invoices.id, openHistInvId));
+      const retSrc = {
+        roleDebits: {
+          SALES_STATIONERY: money("200.00"),
+          INVENTORY: money("100.00"),
+        },
+        roleCredits: { AR: money("200.00"), COGS: money("100.00") },
+      };
+      await postEntry(tx, {
+        entryType: "RETURN",
+        branchId: 1,
+        invoiceId: openHistInvId,
+        revenue: money("-200.00"),
+        cost: money("-100.00"),
+        profit: money("-100.00"),
+        amount: money("-200.00"),
+        entryDate: retDate,
+        dedupeKey: `RET:HIST:${openHistInvId}:1`,
+        postingIntent: createPostingIntent(
+          "RETURN_SALE_INVENTORY",
+          "RETURN",
+          [
+            debitLine("SALES_STATIONERY", money("200.00")),
+            creditLine("AR", money("200.00")),
+            debitLine("INVENTORY", money("100.00")),
+            creditLine("COGS", money("100.00")),
+          ],
+          retSrc,
+        ),
+        postingSourceComponents: retSrc,
+      });
+      await syncInvoiceSadaqahInTx(tx, openHistInvId, OWNER_ACTOR.userId, {
+        effectiveDate: retDate,
+      });
+    });
+    const [openHistAlloc] = await db()
+      .select()
+      .from(s.sadaqahInvoiceAllocations)
+      .where(eq(s.sadaqahInvoiceAllocations.invoiceId, openHistInvId));
+    expect(openHistAlloc?.allocatedAmount).toBe("90.00");
+    expect(openHistAlloc?.ratePercentSnapshot).toBe("10.00");
+
+    // إيقاف القاعدة مؤقتاً ثم مرتجع بند مبيع بسعر الكلفة (200 مبيعات، 200 كلفة => ربح المرتجع 0) يخفض صافي المبيعات من 1100 إلى 900 (< 1000) => يسقط التخصيص إلى 0.00!
+    await upsertSadaqahRule(
+      {
+        isActive: false,
+        mode: "PROFIT_PERCENTAGE",
+        minInvoiceAmount: "1000.00",
+        ratePercent: "20.00",
+        fixedAmount: "0.00",
+        retroactiveCurrentMonth: false,
+      },
+      OWNER_ACTOR,
+    );
+    await withTx(async (tx) => {
+      const retDate = new Date("2026-12-12T12:00:00Z");
+      await tx
+        .update(s.invoices)
+        .set({ returnedTotal: "200.00" })
+        .where(eq(s.invoices.id, zeroMarginThrInvId));
+      const retSrc = {
+        roleDebits: {
+          SALES_STATIONERY: money("200.00"),
+          INVENTORY: money("200.00"),
+        },
+        roleCredits: { AR: money("200.00"), COGS: money("200.00") },
+      };
+      await postEntry(tx, {
+        entryType: "RETURN",
+        branchId: 1,
+        invoiceId: zeroMarginThrInvId,
+        revenue: money("-200.00"),
+        cost: money("-200.00"),
+        profit: money("0.00"),
+        amount: money("-200.00"),
+        entryDate: retDate,
+        dedupeKey: `RET:ZM:${zeroMarginThrInvId}:1`,
+        postingIntent: createPostingIntent(
+          "RETURN_SALE_INVENTORY",
+          "RETURN",
+          [
+            debitLine("SALES_STATIONERY", money("200.00")),
+            creditLine("AR", money("200.00")),
+            debitLine("INVENTORY", money("200.00")),
+            creditLine("COGS", money("200.00")),
+          ],
+          retSrc,
+        ),
+        postingSourceComponents: retSrc,
+      });
+      await syncInvoiceSadaqahInTx(tx, zeroMarginThrInvId, OWNER_ACTOR.userId, {
+        effectiveDate: retDate,
+      });
+    });
+    const [zmAlloc] = await db()
+      .select()
+      .from(s.sadaqahInvoiceAllocations)
+      .where(eq(s.sadaqahInvoiceAllocations.invoiceId, zeroMarginThrInvId));
+    expect(zmAlloc?.allocatedAmount).toBe("0.00");
+    expect(zmAlloc?.status).toBe("BELOW_THRESHOLD");
+
     // قرض مستحق قصير الأجل (LOAN_PAYABLE = 300,000 د.ع) يدخل ضمن الخصوم الحسمية في وعاء الزكاة + مطابقة اليومية
     await withTx(async (tx) => {
       const loanInSrc = {

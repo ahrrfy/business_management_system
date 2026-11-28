@@ -510,16 +510,19 @@ export async function syncInvoiceSadaqahInTx(
         reasonAr: "حماية الربح: صافي ربح الفاتورة غير موجب فلا يُقتطع منها شيء.",
       };
     } else if (lockedSettledRun || !effectiveRule) {
-      if (sameFinancials || profitNowD.gte(money(existing.realizedProfit))) {
+      if (sameFinancials || prevAllocD.lte(0)) {
         return;
       }
-      // مرتجع جزئي بعد صرف المسيّر أو أثناء إيقاف القاعدة: نعيد تطبيق معلمات القاعدة الأصلية وحماية الربح الخاصة بنمطها
+      // مرتجع جزئي بعد صرف المسيّر أو أثناء إيقاف القاعدة: نعيد فحص العتبة وحماية الربح وفق القاعدة التاريخية حتى لو لم ينخفض الهامش (مرتجع بسعر الكلفة)
       if (historicalRule) {
         const reEval = evaluateInvoiceSadaqah(built.fact, historicalRule);
         const cappedAlloc = Decimal.min(
           prevAllocD,
           money(reEval.allocatedAmount),
         );
+        if (cappedAlloc.gte(prevAllocD)) {
+          return;
+        }
         evaluation = {
           ...reEval,
           eligible: cappedAlloc.gt(0),
@@ -534,6 +537,9 @@ export async function syncInvoiceSadaqahInTx(
           ),
         };
       } else {
+        if (profitNowD.gte(money(existing.realizedProfit))) {
+          return;
+        }
         const prevProfitD = money(existing.realizedProfit);
         const scaledAlloc =
           prevProfitD.gt(0) && prevAllocD.gt(0)
@@ -558,13 +564,22 @@ export async function syncInvoiceSadaqahInTx(
       if (sameFinancials && !wasIncompleteOrDropped) {
         return;
       }
-      // إذا كانت الفاتورة المكتملة محمية مسبقاً بصفر/تحت العتبة وانخفض ربحها بمرتجع جزئي، تظل محمية بصفر دون أثر رجعي لقاعدة جديدة
+      // إذا كانت الفاتورة المكتملة محمية مسبقاً بصفر/تحت العتبة وانخفضت بمرتجع جزئي، تظل محمية بصفر دون أثر رجعي لقاعدة جديدة
       if (
         !wasIncompleteOrDropped &&
         existing.status !== "ELIGIBLE_ACCRUED" &&
-        profitNowD.lte(money(existing.realizedProfit))
+        profitNowD.lte(money(existing.realizedProfit)) &&
+        netSaleNowD.lte(money(existing.netSaleAmount))
       ) {
         return;
+      }
+      // في التعديلات والمرتجعات الجزئية العادية داخل الشهر المفتوح (بدون تفعيل خيار الأثر الرجعي)، نطبق القاعدة التاريخية المحفوظة للفاتورة
+      if (
+        !wasIncompleteOrDropped &&
+        existing.ruleModeSnapshot != null &&
+        historicalRule
+      ) {
+        evaluation = evaluateInvoiceSadaqah(built.fact, historicalRule);
       }
     }
   }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { CheckCircle2, Printer, Save } from "lucide-react";
 import { DataTable } from "@/components/data-table/DataTable";
@@ -156,6 +156,75 @@ export function ZakatAnnualWorksheetView({
     [],
   );
 
+  const renderCertificateActions = useCallback(
+    (c: AssessmentRow) => {
+      const canEditOrApprove =
+        canManage && (c.status === "DRAFT" || c.status === "PENDING_APPROVAL");
+      const canPay =
+        canManage && D(c.remainingUnpaid).gt(0) && c.status !== "DRAFT";
+      if (!canEditOrApprove && !canPay) return null;
+      return (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {canEditOrApprove && (
+            <>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setDraftId(c.id);
+                  setLabel(c.label);
+                  setAsOfDate(c.asOfDate);
+                  setCalendarType(c.calendarType);
+                  setInventoryValuationMode(c.inventoryValuationMode);
+                  setEquitySourceRole(c.equitySourceRole);
+                  setGoldPrice24kIqd(c.goldPrice24kIqd);
+                  setManualInvAdj(c.manualInventoryAdjustmentIqd);
+                  setDoubtfulAr(c.doubtfulReceivablesDeductionIqd);
+                }}
+              >
+                {ACTION_LABELS.edit}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={approveMutation.isPending}
+                onClick={async () => {
+                  const ok = await confirm({
+                    variant: "warning",
+                    title: `اعتماد الشهادة ${c.assessmentNumber} وخصمها من حقوق الملكية؟`,
+                    description: `سيُخصم مبلغ (${fmtAr(c.zakatDueAmount)}) تلقائياً من (${zakatEquitySourceCompact(c.equitySourceRole)}) إلى مخصص الزكاة المستحقة دون المساس بالمصروفات التشغيلية.`,
+                    confirmText: ACTION_LABELS.approve,
+                  });
+                  if (ok) approveMutation.mutate({ id: c.id });
+                }}
+              >
+                <CheckCircle2 className="size-3.5 me-1" />
+                {ACTION_LABELS.approve}
+              </Button>
+            </>
+          )}
+          {canPay && (
+            <Button
+              size="sm"
+              onClick={() =>
+                onRequestDisburse({
+                  kind: "ZAKAT_ASSESSMENT",
+                  assessmentId: c.id,
+                  assessmentNumber: c.assessmentNumber,
+                  suggestedAmount: c.remainingUnpaid,
+                  title: `أداء دفعة زكاة — ${c.assessmentNumber}`,
+                })
+              }
+            >
+              صرف دفعة
+            </Button>
+          )}
+        </div>
+      );
+    },
+    [approveMutation, canManage, onRequestDisburse],
+  );
+
   const certColumns = useMemo<ColumnDef<AssessmentRow>[]>(
     () => [
       {
@@ -235,71 +304,10 @@ export function ZakatAnnualWorksheetView({
         id: "actions",
         header: "الإجراء",
         meta: { align: "center" },
-        cell: ({ row }) => {
-          const c = row.original;
-          return (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {canManage &&
-                (c.status === "DRAFT" || c.status === "PENDING_APPROVAL") && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        setDraftId(c.id);
-                        setLabel(c.label);
-                        setAsOfDate(c.asOfDate);
-                        setCalendarType(c.calendarType);
-                        setInventoryValuationMode(c.inventoryValuationMode);
-                        setEquitySourceRole(c.equitySourceRole);
-                        setGoldPrice24kIqd(c.goldPrice24kIqd);
-                        setManualInvAdj(c.manualInventoryAdjustmentIqd);
-                        setDoubtfulAr(c.doubtfulReceivablesDeductionIqd);
-                      }}
-                    >
-                      {ACTION_LABELS.edit}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={approveMutation.isPending}
-                      onClick={async () => {
-                        const ok = await confirm({
-                          variant: "warning",
-                          title: `اعتماد الشهادة ${c.assessmentNumber} وخصمها من حقوق الملكية؟`,
-                          description: `سيُخصم مبلغ (${fmtAr(c.zakatDueAmount)}) تلقائياً من (${zakatEquitySourceCompact(c.equitySourceRole)}) إلى مخصص الزكاة المستحقة دون المساس بالمصروفات التشغيلية.`,
-                          confirmText: ACTION_LABELS.approve,
-                        });
-                        if (ok) approveMutation.mutate({ id: c.id });
-                      }}
-                    >
-                      <CheckCircle2 className="size-3.5 me-1" />
-                      {ACTION_LABELS.approve}
-                    </Button>
-                  </>
-                )}
-              {canManage && D(c.remainingUnpaid).gt(0) && c.status !== "DRAFT" && (
-                <Button
-                  size="sm"
-                  onClick={() =>
-                    onRequestDisburse({
-                      kind: "ZAKAT_ASSESSMENT",
-                      assessmentId: c.id,
-                      assessmentNumber: c.assessmentNumber,
-                      suggestedAmount: c.remainingUnpaid,
-                      title: `أداء دفعة زكاة — ${c.assessmentNumber}`,
-                    })
-                  }
-                >
-                  صرف دفعة
-                </Button>
-              )}
-            </div>
-          );
-        },
+        cell: ({ row }) => renderCertificateActions(row.original),
       },
     ],
-    [approveMutation, canManage, onRequestDisburse],
+    [renderCertificateActions],
   );
 
   function handlePrintWorksheet() {
@@ -667,6 +675,7 @@ export function ZakatAnnualWorksheetView({
             mobileCardRenderer={(c) => {
               const isSettled = c.status === "PAID";
               const cardBadgeVariant = isSettled ? "default" : "secondary";
+              const actions = renderCertificateActions(c);
               return (
                 <div className="rounded-lg border bg-card p-3 space-y-2 text-xs">
                   <div className="flex items-center justify-between gap-2">
@@ -690,7 +699,14 @@ export function ZakatAnnualWorksheetView({
                         {fmtAr(c.zakatDueAmount)}
                       </strong>
                     </div>
+                    <div>
+                      <span className="text-muted-foreground">المتبقي: </span>
+                      <strong className="tabular-nums">
+                        {fmtAr(c.remainingUnpaid)}
+                      </strong>
+                    </div>
                   </div>
+                  {actions && <div className="pt-2 border-t">{actions}</div>}
                 </div>
               );
             }}
