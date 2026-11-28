@@ -4,7 +4,9 @@ import { PRICE_TIER_LABELS as TIER_LABEL } from "@shared/terms";
 // من نتيجة البحث نفسها — كل صف نتيجة = متغيّر×وحدة) ثم سعر MoneyInput. السعر التعاقدي النشط
 // يتقدّم على سعر الفئة في POS وفي فرض الخادم معاً (resolveContractPrices واحدة للنقطتين).
 import { useMemo, useState } from "react";
+import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { AppSelect } from "@/components/ui/AppSelect";
+import { fmt, fmtInt } from "@/lib/money";
 import { Download, FileSignature, FileSpreadsheet, Phone, Plus, Printer, User, X } from "lucide-react";
 import CustomerPicker from "@/components/CustomerPicker";
 import { PageHeader } from "@/components/PageHeader";
@@ -34,8 +36,7 @@ import { ACTION_LABELS } from "@shared/actionLabels";
 type ContractRow = RouterOutputs["customers"]["contractPricesList"][number];
 
 
-const fmtMoney = (v: string) =>
-  Number(v).toLocaleString("ar-IQ-u-nu-latn", { maximumFractionDigits: 2 });
+const fmtMoney = (v: string) => fmt(v);
 
 /**
  * فرزُ عمود «آخر تحديث» يلزمه مقارِنٌ صريح: `accessorFn` يُرجع **نصّ العرض**
@@ -63,10 +64,10 @@ export default function ContractPrices() {
   // فرع المستخدم المُسنَد يُستعمَل صامتاً؛ الأدمن/المدير بلا فرع يختار صراحةً قبل تفعيل البحث
   // (بدل فرعٍ ١ صامت يُبنى عليه معاينة سعر/مخزون من فرعٍ قد لا يقصده).
   const [pickedBranch, setPickedBranch] = useState<number | null>(null);
-  const isElevatedRole = me.data?.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط
+  const isElevatedRole = canUserCrossBranches(me.data);
   const noAssignedBranch = me.data != null && me.data.branchId == null;
   const needsBranchChoice = noAssignedBranch && isElevatedRole && pickedBranch == null;
-  const branchId = Number(me.data?.branchId ?? pickedBranch ?? 1);
+  const branchId = Number(me.data?.branchId ?? pickedBranch ?? (branches.data?.[0]?.id ?? 1));
 
   const [customerId, setCustomerId] = useState<number | null>(null);
   const [dossierCustomerId, setDossierCustomerId] = useState<number | null>(null);
@@ -104,7 +105,12 @@ export default function ContractPrices() {
     setNote("");
   }
 
-  const invalidate = () => utils.customers.contractPricesList.invalidate();
+  const invalidate = () => {
+    void utils.customers.contractPricesList.invalidate();
+    void utils.catalog.posList.invalidate();
+    void utils.catalog.byBarcode.invalidate();
+    void utils.offline.versions.invalidate();
+  };
 
   const upsert = trpc.customers.contractPriceUpsert.useMutation({
     onSuccess: (r) => {
@@ -256,7 +262,7 @@ export default function ContractPrices() {
       summary: [
         {
           label: "عدد المواد المشمولة بالاتفاق",
-          value: `${active.length.toLocaleString("ar-IQ-u-nu-latn")} مادة`,
+          value: `${fmtInt(active.length)} مادة`,
           bold: true,
         },
       ],

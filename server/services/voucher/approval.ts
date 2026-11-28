@@ -462,6 +462,24 @@ function approvedVoucherPostingPlan(args: {
         );
   }
   if (args.partyType === "DELIVERY_PARTY") {
+    if (args.originalDirectionForCancellation === "IN") {
+      return twoRolePostingPlan(
+        "PAYMENT_OUT_DELIVERY_FLOAT_REVERSAL",
+        "PAYMENT_OUT",
+        "DELIVERY_FLOAT",
+        assetRole,
+        args.amount,
+      );
+    }
+    if (args.originalDirectionForCancellation === "OUT") {
+      return twoRolePostingPlan(
+        "PAYMENT_IN_COURIER_PAYABLE_REVERSAL",
+        "PAYMENT_IN",
+        assetRole,
+        "COURIER_PAYABLE",
+        args.amount,
+      );
+    }
     return args.direction === "IN"
       ? twoRolePostingPlan(
           "PAYMENT_IN_DELIVERY_PARTY",
@@ -2642,29 +2660,33 @@ export async function approveVoucherTx(
       }
     }
   } else if (effectivePartyType === "DELIVERY_PARTY" && partyId) {
-    const [dpBefore] = await tx
-      .select({ currentBalance: deliveryParties.currentBalance })
-      .from(deliveryParties)
-      .where(eq(deliveryParties.id, partyId))
-      .for("update");
-    const dpDelta = direction === "IN" ? amount.neg() : amount;
-    await adjustDeliveryBalance(
-      tx,
-      partyId,
-      dpDelta,
-    );
-    if (dpBefore) {
-      approvalBalanceBefore = toDbMoney(dpBefore.currentBalance);
-      approvalBalanceAfter = toDbMoney(money(dpBefore.currentBalance).plus(dpDelta));
-      approvalExcessUnallocated = "0.00";
-    }
-    if (direction === "IN") {
+    const affectsDeliveryCustodyFloat =
+      (direction === "IN" && !cancellationOriginal) ||
+      (direction === "OUT" && cancellationOriginal?.direction === "IN");
+    if (affectsDeliveryCustodyFloat) {
+      const [dpBefore] = await tx
+        .select({ currentBalance: deliveryParties.currentBalance })
+        .from(deliveryParties)
+        .where(eq(deliveryParties.id, partyId))
+        .for("update");
+      const dpDelta = direction === "IN" ? amount.neg() : amount;
+      await adjustDeliveryBalance(tx, partyId, dpDelta);
+      if (dpBefore) {
+        approvalBalanceBefore = toDbMoney(dpBefore.currentBalance);
+        approvalBalanceAfter = toDbMoney(
+          money(dpBefore.currentBalance).plus(dpDelta),
+        );
+        approvalExcessUnallocated = "0.00";
+      }
       await appendDeliveryLedgerEntry(tx, {
-        eventKey: `VOUCHER:${receiptId}:COD_REMITTED:${Date.now()}`,
+        eventKey:
+          direction === "IN"
+            ? `VOUCHER:${receiptId}:COD_REMITTED`
+            : `VOUCHER:${receiptId}:COD_REMITTED_REVERSAL`,
         partyId,
         branchId,
         entryType: "COD_REMITTED",
-        amount: toDbMoney(amount),
+        amount: toDbMoney(direction === "IN" ? amount : amount.neg()),
         notes: r.description,
         actorUserId: actor.userId,
         occurredAt: approvedAt,

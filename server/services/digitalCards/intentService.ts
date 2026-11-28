@@ -678,21 +678,6 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
     needByWallet.set(r.walletId, list);
   }
   const walletIds = Array.from(needByWallet.keys()).sort((a, b) => a - b);
-  const walletIdsByProvider = new Map<number, Set<number>>();
-  for (const r of resolved) {
-    if (r.walletId == null) continue;
-    const set = walletIdsByProvider.get(r.providerId) ?? new Set<number>();
-    set.add(r.walletId);
-    walletIdsByProvider.set(r.providerId, set);
-  }
-  for (const [providerId, ids] of Array.from(walletIdsByProvider.entries())) {
-    if (ids.size > 1) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: `لا تُجمع بطاقات المزوّد ${providerId} من محافظ متعددة في عملية واحدة`,
-      });
-    }
-  }
 
   const expiresAt = new Date(Date.now() + INTENT_TTL_MINUTES * 60_000);
   const checkoutBase = await prepareCheckoutSnapshot(tx, input, actor);
@@ -1008,8 +993,12 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
       .where(eq(digitalWallets.id, walletId))
       .for("update");
     if (!wallet) throw new TRPCError({ code: "NOT_FOUND", message: "المحفظة غير موجودة" });
-    const expectedProviderId = resolved.find((r) => r.walletId === walletId)?.providerId;
-    if (expectedProviderId == null || Number(wallet.providerId) !== expectedProviderId || Number(wallet.branchId) !== input.branchId) {
+    const walletLines = resolved.filter((r) => r.walletId === walletId);
+    if (
+      walletLines.length === 0 ||
+      walletLines.some((r) => r.providerId !== Number(wallet.providerId)) ||
+      Number(wallet.branchId) !== input.branchId
+    ) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: `المحفظة «${wallet.name}» لا تطابق مزوّد البطاقة وفرعها`,

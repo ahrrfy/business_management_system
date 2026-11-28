@@ -1178,6 +1178,7 @@ export default function Shifts() {
           legacyEvidenceNote: note,
           legacyClientRequestId: reqId,
           closeCounted: counted,
+          countedBreakdown,
           varianceReasonCode,
           varianceReason,
         }) => {
@@ -1200,6 +1201,7 @@ export default function Shifts() {
           closeShiftM.mutate({
             shiftId: sId,
             countedCash: counted,
+            countedBreakdown,
             varianceReasonCode,
             varianceReason,
           });

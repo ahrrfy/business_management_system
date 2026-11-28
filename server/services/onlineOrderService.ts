@@ -58,6 +58,7 @@ import {
   type EvaluationItem,
 } from "@shared/promotionEngine";
 import { requireStorefrontContext } from "./storefrontContextService";
+import { resolveContractPrices } from "./contractPriceService";
 import { withTx } from "./tx";
 import {
   lockCouponForSale,
@@ -1183,6 +1184,7 @@ export async function priceOnlineOrderLines(
     coupon?: LockedCoupon | null;
     deliveryContext?: OnlineOrderDeliveryContext | null;
     allowStaffCatalogUnits?: boolean;
+    customerId?: number | null;
   },
 ): Promise<PricedOnlineOrderLines> {
   const unitIds = Array.from(
@@ -1237,6 +1239,12 @@ export async function priceOnlineOrderLines(
   const byUnit = new Map(rows.map((row) => [Number(row.productUnitId), row]));
   const todayYmd = todayYmdBaghdad();
 
+  const contractPrices =
+    options.customerId != null && options.customerId > 0
+      ? await resolveContractPrices(tx, options.customerId, unitIds, {
+          forUpdate: options.lock,
+        })
+      : new Map<number, string>();
   const customizationBatch = await loadOnlineOrderCustomizationBatch(tx, lines);
   const autoPromoSnapshot = await loadPromotionRuleSnapshot(tx, {
     branchId,
@@ -1264,6 +1272,7 @@ export async function priceOnlineOrderLines(
     PricedOnlineOrderLine & {
       isBaseUnit: boolean;
       isService: boolean;
+      hasContractPrice: boolean;
       baseRetailUnitPrice: string;
       automaticLineDiscount: string;
       automaticPromotionName: string | null;
@@ -1328,7 +1337,9 @@ export async function priceOnlineOrderLines(
         }),
       });
     }
-    const retail = round2(row.price);
+    const contractPriceStr = contractPrices.get(Number(row.productUnitId));
+    const hasContractPrice = contractPriceStr != null;
+    const retail = round2(contractPriceStr ?? row.price);
     const retailWithCustomization = round2(retail.plus(resolvedCustomization.priceDelta));
     if (!retailWithCustomization.isFinite() || retailWithCustomization.gt(MAX_ONLINE_ORDER_MONEY)) {
       throw customizationInputError(
@@ -1349,6 +1360,7 @@ export async function priceOnlineOrderLines(
       isBundle: row.isBundle === true,
       isService: row.isService === true,
       isBaseUnit: row.isBaseUnit !== false,
+      hasContractPrice,
       productUnitId: Number(row.productUnitId),
       quantity,
       baseQuantity: base.toNumber(),
@@ -1360,7 +1372,9 @@ export async function priceOnlineOrderLines(
       automaticPromotionName: null,
       couponLineDiscount: "0.00",
       wholesaleUnitPrice:
-        row.wholesalePrice == null ? null : round2(row.wholesalePrice).toFixed(2),
+        hasContractPrice || row.wholesalePrice == null
+          ? null
+          : round2(row.wholesalePrice).toFixed(2),
       // تُملأ بعد مقارنة مرشحي الجملة/العرض/الكوبون على مستوى السلة كاملة.
       discountPerUnit: "0.00",
       couponDiscountPerUnit: "0.00",
@@ -1421,7 +1435,7 @@ export async function priceOnlineOrderLines(
     isBaseUnit: item.isBaseUnit,
     isBundle: item.isBundle,
     isService: item.isService,
-    hasContractPrice: false,
+    hasContractPrice: item.hasContractPrice,
   }));
 
   const autoEngineRules = snapshotToEngineRules(autoPromoSnapshot)
@@ -1915,6 +1929,7 @@ export async function quoteOnlineOrder(
         {
           lock: false,
           coupon: lockedCoupon,
+          customerId: input.authenticatedCustomer?.customerId ?? null,
           deliveryContext: {
             actualDeliveryFee,
             freeShippingThreshold: freeThreshold,
@@ -2222,9 +2237,11 @@ async function createOnlineOrderAttempt(
 
     // ② لقطة تسعير أولية لبناء متطلبات الأقفال. التثبيت المالي الوحيد أدناه يعيد
     // تشغيل المحرك نفسه بقراءة current مقفلة بعد قفل الوحدات.
+    const pricingCustomerId = input.authenticatedCustomer?.customerId ?? customerId;
     const initialPricing = await priceOnlineOrderLines(tx, branchId, normalizedLines, {
       lock: false,
       coupon: lockedCoupon,
+      customerId: pricingCustomerId,
       deliveryContext,
     });
     const items = initialPricing.items;
@@ -2244,7 +2261,7 @@ async function createOnlineOrderAttempt(
       tx,
       branchId,
       normalizedLines,
-      { lock: true, coupon: lockedCoupon, deliveryContext },
+      { lock: true, coupon: lockedCoupon, customerId: pricingCustomerId, deliveryContext },
     );
     const currentItems = currentPricing.items;
     requestedBaseByVariant.clear();

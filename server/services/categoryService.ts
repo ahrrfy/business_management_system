@@ -18,6 +18,7 @@
  * نفحص التكرار مسبقاً برسالة عربية واضحة، والقيد هو الحارس الأخير.
  */
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { categories, products } from "../../drizzle/schema";
 import { getDb } from "../db";
@@ -196,25 +197,71 @@ async function hasChildren(exec: any, id: number): Promise<boolean> {
  * ومفعَّل بنيوياً كفئة رئيسية (parentId=null له هو)، وليس الفئة نفسها، وليس فئة فرعية بالفعل
  * (يمنع عمقاً > مستويين). لا تُستدعى إن كان parentId=null (ترقية لرئيسية — مسموحة دائماً).
  */
-async function assertValidParent(exec: any, parentId: number, selfId: number | null) {
+async function assertValidParent(exec: any, parentId: number, selfId: number | null, lock = false) {
   if (selfId != null && parentId === selfId) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن أن تكون الفئة أباً لنفسها." });
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذر ربط الفئة بالأب المحدد",
+        why: "لا يمكن أن تكون الفئة أبا لنفسها",
+        doThis: "اختر فئة رئيسية أخرى أو اتركها فئة رئيسية مستقلة",
+      }),
+    });
   }
-  const parent = (
-    await exec.select({ id: categories.id, parentId: categories.parentId }).from(categories).where(eq(categories.id, parentId)).limit(1)
-  )[0];
-  if (!parent) throw new TRPCError({ code: "BAD_REQUEST", message: "الفئة الرئيسية المحدَّدة غير موجودة." });
+  const baseQuery = exec
+    .select({ id: categories.id, parentId: categories.parentId })
+    .from(categories)
+    .where(eq(categories.id, parentId))
+    .limit(1);
+  const parent = (lock ? await baseQuery.for("update") : await baseQuery)[0];
+  if (!parent) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذر ربط الفئة بالأب المحدد",
+        why: "الفئة الرئيسية المحددة غير موجودة",
+        doThis: "حدث قائمة الفئات واختر فئة رئيسية موجودة",
+      }),
+    });
+  }
+  let ancestorId: number | null = parent.parentId == null ? null : Number(parent.parentId);
+  const visited = new Set<number>([Number(parent.id)]);
+  while (ancestorId != null) {
+    if ((selfId != null && ancestorId === selfId) || visited.has(ancestorId)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر تحديث هيكل الفئة",
+          why: "الربط المقترح ينشئ حلقة دائرية في شجرة الفئات",
+          doThis: "اختر فئة رئيسية لا تتبع هذه الفئة مباشرة أو غير مباشرة",
+        }),
+      });
+    }
+    visited.add(ancestorId);
+    const ancQuery = exec
+      .select({ id: categories.id, parentId: categories.parentId })
+      .from(categories)
+      .where(eq(categories.id, ancestorId))
+      .limit(1);
+    const anc = (lock ? await ancQuery.for("update") : await ancQuery)[0];
+    ancestorId = anc?.parentId == null ? null : Number(anc.parentId);
+  }
   if (parent.parentId != null) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن إنشاء فئة فرعية تحت فئة فرعية أخرى (الحدّ الأقصى مستويان)." });
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذر إنشاء فئة فرعية",
+        why: "لا يمكن ربط فئة فرعية تحت فئة فرعية أخرى لأن الحد الأقصى مستويان",
+        doThis: "اختر فئة رئيسية في المستوى الأول",
+      }),
+    });
   }
 }
 
-/** يتحقّق من عدم وجود فئة أخرى بنفس الاسم (غير حسّاس للحالة)، مع استثناء معرّف اختياري. */
-async function assertNameFree(name: string, excludeId?: number) {
-  const db = getDb();
-  if (!db) return;
+async function assertNameFree(exec: any, name: string, excludeId?: number) {
+  if (!exec) return;
   const clash = (
-    await db
+    await exec
       .select({ id: categories.id })
       .from(categories)
       .where(
@@ -224,7 +271,16 @@ async function assertNameFree(name: string, excludeId?: number) {
       )
       .limit(1)
   )[0];
-  if (clash) throw new TRPCError({ code: "CONFLICT", message: `الفئة «${name}» موجودة مسبقاً.` });
+  if (clash) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذر حفظ اسم الفئة",
+        why: `الفئة «${name}» موجودة مسبقا`,
+        doThis: "أدخل اسما مختلفا غير مستخدم لفئة أخرى",
+      }),
+    });
+  }
 }
 
 export async function createCategory(
@@ -234,8 +290,17 @@ export async function createCategory(
   const db = getDb();
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
   const name = input.name.trim();
-  if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: "اسم الفئة مطلوب." });
-  await assertNameFree(name);
+  if (!name) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذر إنشاء الفئة",
+        why: "اسم الفئة مطلوب",
+        doThis: "أدخل اسما واضحا للفئة ثم أعد الحفظ",
+      }),
+    });
+  }
+  await assertNameFree(db, name);
   if (input.parentId != null) await assertValidParent(db, input.parentId, null);
   const res = await db.insert(categories).values({ name, description: input.description?.trim() || null, parentId: input.parentId ?? null });
   invalidateCategoriesAdminCache();
@@ -246,40 +311,78 @@ export async function updateCategory(
   input: { id: number; name?: string; description?: string | null; isActive?: boolean; parentId?: number | null },
   _actor: Actor,
 ) {
-  const db = getDb();
-  if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
-  const cur = (await db.select().from(categories).where(eq(categories.id, input.id)).limit(1))[0];
-  if (!cur) throw new TRPCError({ code: "NOT_FOUND", message: "الفئة غير موجودة." });
+  const changed = await withTx(async (tx) => {
+    const prelockIds = Array.from(
+      new Set([input.id, ...(input.parentId != null ? [input.parentId] : [])]),
+    ).sort((a, b) => a - b);
+    await tx
+      .select({ id: categories.id })
+      .from(categories)
+      .where(inArray(categories.id, prelockIds))
+      .orderBy(asc(categories.id))
+      .for("update");
 
-  const patch: { name?: string; description?: string | null; isActive?: boolean; parentId?: number | null } = {};
-  if (input.name != null) {
-    const name = input.name.trim();
-    if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: "اسم الفئة مطلوب." });
-    if (name !== cur.name) {
-      await assertNameFree(name, input.id);
-      patch.name = name;
+    const cur = (
+      await tx.select().from(categories).where(eq(categories.id, input.id)).for("update").limit(1)
+    )[0];
+    if (!cur) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذر تحديث الفئة",
+          why: "الفئة المطلوبة غير موجودة",
+          doThis: "حدث قائمة الفئات ثم حاول مجددا",
+        }),
+      });
     }
-  }
-  if (input.description !== undefined) patch.description = input.description?.trim() || null;
-  if (input.isActive != null) patch.isActive = input.isActive;
 
-  if (input.parentId !== undefined) {
-    const nextParentId = input.parentId;
-    if (nextParentId !== (cur.parentId ?? null)) {
-      if (nextParentId == null) {
-        // ترقية لفئة رئيسية: مسموحة دائماً (حتى لو كانت تحوي فرعيات هي نفسها — تبقى فرعياتها كما هي).
-      } else {
-        await assertValidParent(db, nextParentId, input.id);
-        if (await hasChildren(db, input.id)) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن جعل فئة تحوي فئات فرعية، فئةً فرعيةً لأخرى. انقل/احذف فرعياتها أولاً." });
-        }
+    const patch: { name?: string; description?: string | null; isActive?: boolean; parentId?: number | null } = {};
+    if (input.name != null) {
+      const name = input.name.trim();
+      if (!name) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر تحديث الفئة",
+            why: "اسم الفئة مطلوب",
+            doThis: "أدخل اسما واضحا للفئة ثم أعد الحفظ",
+          }),
+        });
       }
-      patch.parentId = nextParentId;
+      if (name !== cur.name) {
+        await assertNameFree(tx, name, input.id);
+        patch.name = name;
+      }
     }
-  }
+    if (input.description !== undefined) patch.description = input.description?.trim() || null;
+    if (input.isActive != null) patch.isActive = input.isActive;
 
-  if (Object.keys(patch).length) {
-    await db.update(categories).set(patch).where(eq(categories.id, input.id));
+    if (input.parentId !== undefined) {
+      const nextParentId = input.parentId;
+      if (nextParentId !== (cur.parentId ?? null)) {
+        if (nextParentId != null) {
+          await assertValidParent(tx, nextParentId, input.id, true);
+          if (await hasChildren(tx, input.id)) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: "تعذر تحويل الفئة إلى فئة فرعية",
+                why: "هذه الفئة تحتوي فئات فرعية ولا يتجاوز الهيكل مستويين",
+                doThis: "انقل أو احذف الفئات الفرعية التابعة لها أولا ثم أعد المحاولة",
+              }),
+            });
+          }
+        }
+        patch.parentId = nextParentId;
+      }
+    }
+
+    if (Object.keys(patch).length === 0) return false;
+    await tx.update(categories).set(patch).where(eq(categories.id, input.id));
+    return true;
+  });
+
+  if (changed) {
     invalidateCategoriesAdminCache();
   }
   return { id: input.id };

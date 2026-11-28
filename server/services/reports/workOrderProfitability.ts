@@ -134,18 +134,22 @@ export async function workOrderProfitability(
         c.name AS customerName,
         b.name AS branchName,
         DATE_FORMAT(wo.deliveredAt, '%Y-%m-%d') AS deliveredDate,
-        wo.invoiceId AS invoiceId,
+        COALESCE(inv.id, wo.invoiceId) AS invoiceId,
         inv.invoiceNumber AS invoiceNumber,
+        inv.invoiceStatus AS invStatus,
         CAST(COALESCE(wo.salePrice, 0) AS CHAR) AS salePrice,
         CAST(inv.total AS CHAR) AS invTotal,
         CAST(inv.taxAmount AS CHAR) AS invTax,
+        CAST(inv.returnedTotal AS CHAR) AS invReturnedTotal,
+        CAST(inv.cashRoundingAdjustment AS CHAR) AS invCashRounding,
         CAST(COALESCE(wo.materialsCost, 0) AS CHAR) AS materialsCost,
         CAST(COALESCE(wo.laborCost, 0) AS CHAR) AS quotedLaborCost,
         wo.workSeconds AS workSeconds
       FROM workOrders wo
       LEFT JOIN customers c ON c.id = wo.customerId
       LEFT JOIN branches b ON b.id = wo.branchId
-      LEFT JOIN invoices inv ON inv.id = wo.invoiceId
+      LEFT JOIN invoices origInv ON origInv.id = wo.invoiceId
+      LEFT JOIN invoices inv ON inv.id = COALESCE(origInv.correctedByInvoiceId, origInv.id)
       WHERE ${scope}
       ORDER BY wo.deliveredAt DESC, wo.id DESC
       LIMIT ${limit} OFFSET ${offset}
@@ -153,11 +157,32 @@ export async function workOrderProfitability(
   );
 
   const allRows: WorkOrderProfitabilityRow[] = raw.map((r) => {
-    // الإيراد الصافي قبل الضريبة — من الفاتورة المرتبطة إن وُجدت (total − taxAmount)،
-    // وإلا salePrice (أوامر قديمة سُلِّمت قبل ربط الفاتورة).
-    const revenue = r.invTotal != null
-      ? round2(money(r.invTotal).minus(money(r.invTax ?? 0)))
-      : round2(money(r.salePrice ?? 0));
+    let revenue: Decimal;
+    if (r.invTotal == null) {
+      revenue = round2(Decimal.max(0, money(r.salePrice ?? 0)));
+    } else if (
+      r.invStatus === "CANCELLED" ||
+      r.invStatus === "RETURNED" ||
+      r.invStatus === "SUPERSEDED"
+    ) {
+      revenue = money(0);
+    } else {
+      const grossExRounding = Decimal.max(
+        0,
+        money(r.invTotal).minus(money(r.invCashRounding ?? 0)),
+      );
+      const remainingGross = Decimal.max(
+        0,
+        grossExRounding.minus(money(r.invReturnedTotal ?? 0)),
+      );
+      const tax = money(r.invTax ?? 0);
+      if (tax.lte(0) || grossExRounding.lte(0)) {
+        revenue = round2(remainingGross);
+      } else {
+        const netBeforeReturn = Decimal.max(0, grossExRounding.minus(tax));
+        revenue = round2(remainingGross.times(netBeforeReturn).div(grossExRounding));
+      }
+    }
     const materials = round2(money(r.materialsCost ?? 0));
     const quotedLabor = round2(money(r.quotedLaborCost ?? 0));
 
@@ -190,7 +215,14 @@ export async function workOrderProfitability(
   });
 
   // Aggregate the complete filter with the same per-row rounding, independently of pagination.
-  const revenueSql = sql`ROUND(COALESCE(inv.total - COALESCE(inv.taxAmount, 0), wo.salePrice, 0), 2)`;
+  const grossExRoundSql = sql`GREATEST(COALESCE(inv.total, 0) - COALESCE(inv.cashRoundingAdjustment, 0), 0)`;
+  const remGrossSql = sql`GREATEST(${grossExRoundSql} - COALESCE(inv.returnedTotal, 0), 0)`;
+  const revenueSql = sql`CASE
+    WHEN inv.id IS NULL THEN ROUND(GREATEST(COALESCE(wo.salePrice, 0), 0), 2)
+    WHEN inv.invoiceStatus IN ('CANCELLED', 'RETURNED', 'SUPERSEDED') THEN 0
+    WHEN COALESCE(inv.taxAmount, 0) <= 0 OR ${grossExRoundSql} <= 0 THEN ROUND(${remGrossSql}, 2)
+    ELSE ROUND(${remGrossSql} * GREATEST(${grossExRoundSql} - COALESCE(inv.taxAmount, 0), 0) / NULLIF(${grossExRoundSql}, 0), 2)
+  END`;
   const materialsSql = sql`ROUND(COALESCE(wo.materialsCost, 0), 2)`;
   const laborSql = rate != null
     ? sql`CASE WHEN wo.workSeconds IS NULL THEN 0 ELSE ROUND(CAST(${toDbMoney(rate)} AS DECIMAL(15,2)) * wo.workSeconds / 3600, 2) END`
@@ -203,7 +235,9 @@ export async function workOrderProfitability(
       CAST(COALESCE(SUM(CASE WHEN wo.workSeconds IS NULL THEN 0 ELSE ROUND(wo.workSeconds / 3600, 2) END), 0) AS CHAR) AS hours,
       CAST(COALESCE(SUM(${laborSql}), 0) AS CHAR) AS labor,
       CAST(COALESCE(SUM(${revenueSql} - ${materialsSql} - ${laborSql}), 0) AS CHAR) AS profit
-    FROM workOrders wo LEFT JOIN invoices inv ON inv.id = wo.invoiceId
+    FROM workOrders wo
+    LEFT JOIN invoices origInv ON origInv.id = wo.invoiceId
+    LEFT JOIN invoices inv ON inv.id = COALESCE(origInv.correctedByInvoiceId, origInv.id)
     WHERE ${scope}
   `))[0] ?? {};
   const totalsAcc = {

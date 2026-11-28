@@ -81,7 +81,8 @@ import {
   adjustSupplierBalanceUsd,
   postEntry,
 } from "../ledgerService";
-import { money, round2, sumMoney, toDbMoney, toDbQty } from "../money";
+import { money, round2, sumMoney, toDateStr, toDbMoney, toDbQty } from "../money";
+import { computeSignature, nextVoucherNumber } from "../voucher/helpers";
 import { paymentAssetRole } from "../sale/paymentPosting";
 import { shiftIdForCashTx, resolveBranchCashShiftTx } from "../shiftService";
 import { withTx, type Actor } from "../tx";
@@ -483,6 +484,150 @@ async function netInvoiceCreditReturns(
     currentRead: true,
   });
   return money(formalCredits.get(invoiceId) ?? 0);
+}
+
+async function assertInvoiceReturnSettlementCapacity(
+  tx: Tx,
+  invoice: typeof supplierInvoices.$inferSelect,
+  settlement: "CREDIT" | "CASH",
+  requestedTotal: Decimal,
+  excludeRequestId?: number,
+): Promise<void> {
+  const invoiceId = Number(invoice.id);
+  const lockedAllocations = await tx
+    .select({
+      allocatedAmount: supplierPaymentAllocations.allocatedAmount,
+      refundedAmount: supplierPaymentAllocations.refundedAmount,
+    })
+    .from(supplierPaymentAllocations)
+    .where(eq(supplierPaymentAllocations.supplierInvoiceId, invoiceId))
+    .orderBy(asc(supplierPaymentAllocations.id))
+    .for("update");
+  const bookTotals = await loadSupplierBookInvoiceTotals(tx, [invoiceId], {
+    currentRead: true,
+  });
+  const book = bookTotals.get(invoiceId);
+  const paidNative = lockedAllocations.reduce(
+    (sum, row) => sum.plus(row.allocatedAmount).minus(row.refundedAmount),
+    money(0),
+  );
+  const grossPaid = paidNative
+    .plus(invoice.legacySettledAmount)
+    .plus(book?.paidAmount ?? 0);
+
+  const postedReturns = await tx
+    .select({
+      id: purchaseReturns.id,
+      settlement: purchaseReturns.settlement,
+      totalAmount: purchaseReturns.totalAmount,
+    })
+    .from(purchaseReturns)
+    .where(eq(purchaseReturns.supplierInvoiceId, invoiceId))
+    .orderBy(asc(purchaseReturns.id))
+    .for("update");
+  const postedReversals = postedReturns.length
+    ? await tx
+        .select({
+          purchaseReturnId: purchaseReturnReversals.purchaseReturnId,
+          totalAmount: purchaseReturnReversals.totalAmount,
+        })
+        .from(purchaseReturnReversals)
+        .where(
+          inArray(
+            purchaseReturnReversals.purchaseReturnId,
+            postedReturns.map((row) => Number(row.id)),
+          ),
+        )
+        .orderBy(asc(purchaseReturnReversals.id))
+        .for("update")
+    : [];
+  const reversedByReturnId = new Map<number, Decimal>();
+  for (const rev of postedReversals) {
+    const rId = Number(rev.purchaseReturnId);
+    reversedByReturnId.set(
+      rId,
+      (reversedByReturnId.get(rId) ?? money(0)).plus(rev.totalAmount),
+    );
+  }
+  const postedCashReturns = postedReturns
+    .filter((row) => row.settlement === "CASH")
+    .reduce(
+      (sum, row) =>
+        sum.plus(
+          Decimal.max(
+            money(row.totalAmount).minus(
+              reversedByReturnId.get(Number(row.id)) ?? 0,
+            ),
+            0,
+          ),
+        ),
+      money(0),
+    );
+
+  const pendingRequests = await tx
+    .select({
+      id: purchaseReturnRequests.id,
+      settlement: purchaseReturnRequests.settlement,
+      requestedTotalAmount: purchaseReturnRequests.requestedTotalAmount,
+    })
+    .from(purchaseReturnRequests)
+    .where(
+      and(
+        eq(purchaseReturnRequests.supplierInvoiceId, invoiceId),
+        eq(purchaseReturnRequests.status, "PENDING"),
+      ),
+    )
+    .orderBy(asc(purchaseReturnRequests.id))
+    .for("update");
+  const otherPending = pendingRequests.filter(
+    (row) => excludeRequestId == null || Number(row.id) !== excludeRequestId,
+  );
+  const pendingCash = otherPending
+    .filter((row) => row.settlement === "CASH")
+    .reduce((sum, row) => sum.plus(row.requestedTotalAmount), money(0));
+  const pendingCredit = otherPending
+    .filter((row) => row.settlement === "CREDIT")
+    .reduce((sum, row) => sum.plus(row.requestedTotalAmount), money(0));
+
+  if (settlement === "CASH") {
+    const netRefundablePaid = Decimal.max(
+      grossPaid.minus(postedCashReturns).minus(pendingCash),
+      0,
+    );
+    if (requestedTotal.gt(netRefundablePaid)) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذر اعتماد استرداد نقدي لمرتجع الشراء",
+          why: `مبلغ الاسترداد المطلوب (${toDbMoney(requestedTotal)} د.ع) يتجاوز الصافي المسدد فعلا على الفاتورة (${toDbMoney(netRefundablePaid)} د.ع)`,
+          doThis:
+            "اختر تسوية آجلة من الرصيد غير المسدد على الفاتورة أو قيد مبلغ الاسترداد النقدي بحدود ما سدد فعلا للمورد",
+        }),
+      });
+    }
+    return;
+  }
+
+  const formalCredit = await netInvoiceCreditReturns(tx, invoiceId);
+  const unpaidOpen = Decimal.max(
+    money(invoice.totalAmount)
+      .minus(grossPaid)
+      .minus(formalCredit)
+      .minus(book?.creditedAmount ?? 0)
+      .minus(pendingCredit),
+    0,
+  );
+  if (requestedTotal.gt(unpaidOpen)) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "تعذر اعتماد مقاصة آجلة لمرتجع الشراء على هذه الفاتورة",
+        why: `مبلغ المقاصة المطلوب (${toDbMoney(requestedTotal)} د.ع) يتجاوز الرصيد المفتوح غير المسدد على الفاتورة (${toDbMoney(unpaidOpen)} د.ع)`,
+        doThis:
+          "استخدم تسوية استرداد نقدي للمبالغ المسددة على الفاتورة أو سجل رصيدا دائنا بحساب المورد عبر مسار الاستثناء المعتمد",
+      }),
+    });
+  }
 }
 
 async function refreshInvoiceCreditState(
@@ -1160,6 +1305,13 @@ export async function requestPurchaseReturn(
     });
     net = round2(net);
     tax = round2(tax);
+    await assertNoPendingSupplierPayment(tx, Number(invoice.id));
+    await assertInvoiceReturnSettlementCapacity(
+      tx,
+      invoice,
+      input.settlement,
+      round2(net.plus(tax)),
+    );
     let requestId: number;
     try {
       const result = await tx.insert(purchaseReturnRequests).values({
@@ -1555,8 +1707,16 @@ async function decidePurchaseReturnAuthorized(
         idempotent: false as const,
       };
     }
-    if (!exception && request.settlement === "CREDIT")
+    if (!exception) {
       await assertNoPendingSupplierPayment(tx, Number(invoice!.id));
+      await assertInvoiceReturnSettlementCapacity(
+        tx,
+        invoice!,
+        request.settlement,
+        money(request.requestedTotalAmount),
+        Number(request.id),
+      );
+    }
     const matchRun = exception
       ? null
       : (
@@ -2073,6 +2233,12 @@ async function decidePurchaseReturnAuthorized(
           code: "INTERNAL_SERVER_ERROR",
           message: "تعذر قفل مصدر استرداد المورد",
         });
+      const refundVoucherNumber = await nextVoucherNumber(
+        tx,
+        "RECEIPT",
+        Number(request.branchId),
+      );
+      const refundVoucherDate = toDateStr();
       const receipt = await tx.insert(receipts).values({
         branchId: Number(request.branchId),
         shiftId: cash?.shiftId ?? null,
@@ -2080,6 +2246,8 @@ async function decidePurchaseReturnAuthorized(
         direction: "IN",
         amount: toDbMoney(total),
         paymentMethod: request.paymentMethod,
+        voucherNumber: refundVoucherNumber,
+        voucherDate: new Date(`${refundVoucherDate}T00:00:00.000Z`),
         referenceNumber: `PURCHASE-RETURN:${purchaseReturnId}`,
         partyType: "SUPPLIER",
         partyId: Number(request.supplierId),
@@ -2091,6 +2259,22 @@ async function decidePurchaseReturnAuthorized(
         createdBy: actor.userId,
       });
       cashReceiptId = extractInsertId(receipt);
+      const refundSignatureHash = computeSignature({
+        id: cashReceiptId,
+        amount: toDbMoney(total),
+        partyType: "SUPPLIER",
+        partyId: Number(request.supplierId),
+        paymentMethod: request.paymentMethod,
+        voucherDate: refundVoucherDate,
+        voucherNumber: refundVoucherNumber,
+        createdBy: actor.userId,
+        approvedBy: actor.userId,
+        branchId: Number(request.branchId),
+      });
+      await tx
+        .update(receipts)
+        .set({ signatureHash: refundSignatureHash })
+        .where(eq(receipts.id, cashReceiptId));
       const asset = paymentAssetRole(
         request.paymentMethod,
         cash?.cashBucket ?? null,
@@ -2886,6 +3070,40 @@ async function decidePurchaseReturnReversalAuthorized(
         .orderBy(asc(purchaseReturnItems.id))
         .for("update");
       const itemById = new Map(items.map((row) => [Number(row.id), row]));
+      const reversalPoItemIds = Array.from(
+        new Set(
+          items.flatMap((row) =>
+            row.purchaseOrderItemId == null ? [] : [Number(row.purchaseOrderItemId)],
+          ),
+        ),
+      ).sort((a, b) => a - b);
+      const reversalGrnItemIds = Array.from(
+        new Set(
+          items.flatMap((row) =>
+            row.goodsReceiptItemId == null ? [] : [Number(row.goodsReceiptItemId)],
+          ),
+        ),
+      ).sort((a, b) => a - b);
+      if (reversalPoItemIds.length) {
+        const lockedPoItems = await tx
+          .select({ id: purchaseOrderItems.id })
+          .from(purchaseOrderItems)
+          .where(inArray(purchaseOrderItems.id, reversalPoItemIds))
+          .orderBy(asc(purchaseOrderItems.id))
+          .for("update");
+        if (lockedPoItems.length !== reversalPoItemIds.length)
+          returnConflict("أحد بنود أمر الشراء المرتبطة بالمرتجع لم يعد موجودا");
+      }
+      if (reversalGrnItemIds.length) {
+        const lockedGrnItems = await tx
+          .select({ id: goodsReceiptItems.id })
+          .from(goodsReceiptItems)
+          .where(inArray(goodsReceiptItems.id, reversalGrnItemIds))
+          .orderBy(asc(goodsReceiptItems.id))
+          .for("update");
+        if (lockedGrnItems.length !== reversalGrnItemIds.length)
+          returnConflict("أحد بنود إذن الاستلام المرتبطة بالمرتجع لم يعد موجودا");
+      }
       const reversed = await tx
         .select({
           itemId: purchaseReturnReversalItems.purchaseReturnItemId,
@@ -3316,8 +3534,8 @@ async function decidePurchaseReturnReversalAuthorized(
           totalAmount: toDbMoney(lineTotal),
           inventoryMovementId: movement.movementId,
         });
-        if (item.purchaseOrderItemId != null)
-          await tx
+        if (item.purchaseOrderItemId != null) {
+          const poUpdated = await tx
             .update(purchaseOrderItems)
             .set({
               returnedBaseQuantity: sql`${purchaseOrderItems.returnedBaseQuantity} - ${row.baseQuantity}`,
@@ -3328,8 +3546,11 @@ async function decidePurchaseReturnReversalAuthorized(
                 sql`${purchaseOrderItems.returnedBaseQuantity} >= ${row.baseQuantity}`,
               ),
             );
-        if (item.goodsReceiptItemId != null)
-          await tx
+          if (extractAffectedRows(poUpdated) !== 1)
+            returnConflict("رصيد المرتجع المسجل على بند أمر الشراء لا يكفي لإتمام العكس");
+        }
+        if (item.goodsReceiptItemId != null) {
+          const grnUpdated = await tx
             .update(goodsReceiptItems)
             .set({
               returnedBaseQuantity: sql`${goodsReceiptItems.returnedBaseQuantity} - ${row.baseQuantity}`,
@@ -3340,6 +3561,9 @@ async function decidePurchaseReturnReversalAuthorized(
                 sql`${goodsReceiptItems.returnedBaseQuantity} >= ${row.baseQuantity}`,
               ),
             );
+          if (extractAffectedRows(grnUpdated) !== 1)
+            returnConflict("رصيد المرتجع المسجل على بند إذن الاستلام لا يكفي لإتمام العكس");
+        }
       }
       if (total.gt(0))
         await adjustSupplierBalance(

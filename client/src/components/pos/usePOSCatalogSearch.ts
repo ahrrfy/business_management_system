@@ -56,7 +56,7 @@ export function usePOSCatalogSearch({
     }
     let cancelled = false;
     setOfflineSearching(true);
-    void offlineSearchCatalog(debouncedSearch, effectiveTier, branchId, { limit: 20 })
+    void offlineSearchCatalog(debouncedSearch, effectiveTier, branchId, { limit: 20, customerId })
       .then((rows) => {
         if (!cancelled) {
           setOfflineResults(rows as PosRow[]);
@@ -69,7 +69,7 @@ export function usePOSCatalogSearch({
     return () => {
       cancelled = true;
     };
-  }, [debouncedSearch, branchId, effectiveTier, offline]);
+  }, [debouncedSearch, branchId, effectiveTier, customerId, offline]);
 
   const lookupBarcode = useCallback(
     async (code: string) => {
@@ -77,7 +77,7 @@ export function usePOSCatalogSearch({
       try {
         let row: unknown;
         if (offline) {
-          row = await offlineFindByBarcode(code, effectiveTier, branchId);
+          row = await offlineFindByBarcode(code, effectiveTier, branchId, { customerId });
         } else {
           try {
             row = await utils.catalog.byBarcode.fetch({
@@ -87,14 +87,12 @@ export function usePOSCatalogSearch({
               customerId,
             });
           } catch (fetchErr) {
-            if (!customerId) {
-              const lastSync = await getLastSyncAt();
-              const isFresh = Boolean(
-                lastSync && Date.now() - new Date(lastSync).getTime() <= OFFLINE_CACHE_MAX_AGE_MS,
-              );
-              if (isFresh) {
-                row = await offlineFindByBarcode(code, effectiveTier, branchId);
-              }
+            const lastSync = await getLastSyncAt();
+            const isFresh = Boolean(
+              lastSync && Date.now() - new Date(lastSync).getTime() <= OFFLINE_CACHE_MAX_AGE_MS,
+            );
+            if (isFresh) {
+              row = await offlineFindByBarcode(code, effectiveTier, branchId, { customerId });
             }
             if (!row) throw fetchErr;
           }

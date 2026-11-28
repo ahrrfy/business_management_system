@@ -19,6 +19,7 @@
 import { sql } from "drizzle-orm";
 import Decimal from "decimal.js";
 import { getDb } from "../../db";
+import { logger } from "../../logger";
 import { money, toDbMoney } from "../money";
 import { localDayStart, localNextDayStart } from "../dateRange";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "../cash/cashAvailability";
@@ -257,6 +258,8 @@ export interface AnomalyWatchResult {
   fundedReductions: { rows: FundedReducedRow[] };
   deliveryCustodyAging: { rows: DeliveryCustodyAgingRow[] };
   deliveryShortRemits: { rows: DeliveryShortRemitRow[] };
+  sourceErrors: string[];
+  failedSources: string[];
 }
 
 const UNKNOWN_USER = "غير معروف";
@@ -317,6 +320,8 @@ export async function getAnomalyWatch(opts: {
     fundedReductions: { rows: [] },
     deliveryCustodyAging: { rows: [] },
     deliveryShortRemits: { rows: [] },
+    sourceErrors: [],
+    failedSources: [],
   };
   if (!db) return empty;
 
@@ -330,10 +335,18 @@ export async function getAnomalyWatch(opts: {
   const branchAudit = branchId ? sql`AND a.branchId = ${branchId}` : sql``;
   const branchConsign = branchId ? sql`AND n.branchId = ${branchId}` : sql``;
 
-  const safe = async <T>(p: Promise<T>, fallback: T): Promise<T> => {
+  const sourceErrors: string[] = [];
+  const failedSources: string[] = [];
+  const safe = async <T>(sourceKey: string, sourceLabel: string, p: Promise<T>, fallback: T): Promise<T> => {
     try {
       return await p;
-    } catch {
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err.message : String(err), sourceKey },
+        "anomalyWatch detector query failed",
+      );
+      failedSources.push(sourceKey);
+      sourceErrors.push(`${sourceLabel} (${sourceKey})`);
       return fallback;
     }
   };
@@ -341,7 +354,7 @@ export async function getAnomalyWatch(opts: {
   // ── D1أ: بيع دون الكلفة — تجميع لكل كاشير ──
   // السطر دون الكلفة: total (صافي السطر بعد كل الخصومات) < lineCost المجمّد، والكلفة معروفة (> 0)
   // كي لا تُعلَّم الخدمات/الهدايا مجهولة الكلفة. CANCELLED مستبعدة (لا وجود لها من التطبيق أصلاً).
-  const belowCostCashiersP = safe(
+  const belowCostCashiersP = safe("D1A", "بيع دون الكلفة حسب الكاشير", 
     db.execute(sql`
       SELECT i.createdBy AS userId, u.name AS userName,
         COUNT(*) AS lineCount,
@@ -349,7 +362,7 @@ export async function getAnomalyWatch(opts: {
       FROM invoiceItems ii
       JOIN invoices i ON i.id = ii.invoiceId
       LEFT JOIN users u ON u.id = i.createdBy
-      WHERE i.invoiceStatus <> 'CANCELLED'
+      WHERE i.invoiceStatus NOT IN ('CANCELLED', 'SUPERSEDED')
         AND i.invoiceDate >= ${fromTs} AND i.invoiceDate < ${toTs}
         AND ii.lineCost > 0
         AND ii.total < ii.lineCost
@@ -361,7 +374,7 @@ export async function getAnomalyWatch(opts: {
   );
 
   // ── D1ب: أسوأ الأسطر دون الكلفة ──
-  const belowCostLinesP = safe(
+  const belowCostLinesP = safe("D1B", "أسوأ أسطر البيع دون الكلفة", 
     db.execute(sql`
       SELECT i.id AS invoiceId, i.invoiceNumber,
         DATE_FORMAT(i.invoiceDate, '%Y-%m-%d') AS invoiceDate,
@@ -375,7 +388,7 @@ export async function getAnomalyWatch(opts: {
       JOIN productVariants v ON v.id = ii.variantId
       JOIN products p ON p.id = v.productId
       LEFT JOIN users u ON u.id = i.createdBy
-      WHERE i.invoiceStatus <> 'CANCELLED'
+      WHERE i.invoiceStatus NOT IN ('CANCELLED', 'SUPERSEDED')
         AND i.invoiceDate >= ${fromTs} AND i.invoiceDate < ${toTs}
         AND ii.lineCost > 0
         AND ii.total < ii.lineCost
@@ -389,7 +402,7 @@ export async function getAnomalyWatch(opts: {
   // ── D2: الخصومات لكل كاشير ──
   // gross = قيمة البيع قبل كل الخصومات = subtotal (صافي الأسطر) + إجمالي خصوم الأسطر (ii.discountAmount يشمل اليدوي والعرض معاً).
   // الخصم اليدوي = خصم رأس الفاتورة + جزء خصم السطر غير المغطّى بعرضٍ رسميّ (ii.discountAmount - ii.promotionDiscount).
-  const discountsP = safe(
+  const discountsP = safe("D2", "الخصومات اليدوية حسب الكاشير", 
     db.execute(sql`
       SELECT t.userId, u.name AS userName,
         COUNT(*) AS invoiceCount,
@@ -403,7 +416,7 @@ export async function getAnomalyWatch(opts: {
           i.subtotal + COALESCE(SUM(ii.discountAmount), 0) AS gross
         FROM invoices i
         LEFT JOIN invoiceItems ii ON ii.invoiceId = i.id
-        WHERE i.invoiceStatus <> 'CANCELLED'
+        WHERE i.invoiceStatus NOT IN ('CANCELLED', 'SUPERSEDED')
           AND i.invoiceDate >= ${fromTs} AND i.invoiceDate < ${toTs}
           ${branchInv}
         GROUP BY i.id, i.createdBy, i.discountAmount, i.subtotal
@@ -416,7 +429,7 @@ export async function getAnomalyWatch(opts: {
   );
 
   // ── D3أ: المرتجعات على بائع الفاتورة الأصلية ──
-  const returnSellersP = safe(
+  const returnSellersP = safe("D3A", "المرتجعات على بائع الفاتورة", 
     db.execute(sql`
       SELECT i.createdBy AS userId, u.name AS userName,
         COUNT(*) AS invoiceCount,
@@ -424,7 +437,7 @@ export async function getAnomalyWatch(opts: {
         CAST(COALESCE(SUM(i.returnedTotal), 0) AS CHAR) AS returnedTotal
       FROM invoices i
       LEFT JOIN users u ON u.id = i.createdBy
-      WHERE i.invoiceStatus <> 'CANCELLED'
+      WHERE i.invoiceStatus NOT IN ('CANCELLED', 'SUPERSEDED')
         AND i.invoiceDate >= ${fromTs} AND i.invoiceDate < ${toTs}
         ${branchInv}
       GROUP BY i.createdBy, u.name
@@ -442,7 +455,7 @@ export async function getAnomalyWatch(opts: {
    * صفر صفوفٍ أبداً مهما تركّزت المرتجعات على شخصٍ بعينه. وكان اختبارُه أخضرَ لأنّه يُدرج
    * صفَّ التدقيق بيده بنفس النصّ الميت — حارسٌ يقرأ ما كتبه هو لا ما يكتبه النظام.
    */
-  const returnProcessorsP = safe(
+  const returnProcessorsP = safe("D3B", "معالجو الإرجاع", 
     db.execute(sql`
       SELECT a.userId, u.name AS userName, COUNT(*) AS opsCount
       FROM auditLogs a
@@ -457,7 +470,7 @@ export async function getAnomalyWatch(opts: {
   );
 
   // ── D4: عجوزات/فوائض الورديات لكل كاشير ──
-  const shortagesP = safe(
+  const shortagesP = safe("D4", "عجوزات وفوائض الورديات", 
     db.execute(sql`
       SELECT s.userId, u.name AS userName,
         COUNT(*) AS closedShifts,
@@ -478,7 +491,7 @@ export async function getAnomalyWatch(opts: {
   );
 
   // ── D5: السندات المعكوسة (تاريخ العكس = createdAt لسند التعويض CANCEL-VCH-{id}) ──
-  const reversedP = safe(
+  const reversedP = safe("D5", "السندات المعكوسة", 
     db.execute(sql`
       SELECT r.id AS receiptId, r.voucherNumber, r.direction,
         CAST(r.amount AS CHAR) AS amount,
@@ -508,7 +521,7 @@ export async function getAnomalyWatch(opts: {
   //
   // في الصيغة الجديدة `ymd` هو تاريخُ الفاتورة لا جزءٌ من الرقم، والفجوة تُقاس على المدى
   // (max−min+1) لا على البدء من ١: العدّاد عالميّ فلا يبدأ كلّ يومٍ من الواحد.
-  const gapsP = safe(
+  const gapsP = safe("D6", "فجوات تسلسل الترقيم", 
     db.execute(sql`
       SELECT t.branchId, b.name AS branchName, t.ymd,
         COUNT(*) AS actualCount, MAX(t.seq) AS maxSeq, MIN(t.seq) AS minSeq
@@ -636,7 +649,7 @@ export async function getAnomalyWatch(opts: {
   // ── D7: تركّز سحوبات بضاعة الأمانة لكل مُنشئ ──
   // السحب/الاستبدال يعيد بضاعة المودِع بلا فاعلٍ ثانٍ (SOD أحاديّ) ⇒ يُعدّ ويُرتَّب لكل مُنشئ.
   // العدّ على أسطر OUT (الاستبدال يحمل أسطر IN مودَعة أيضاً — لا تُحسب سحباً). القيمة بلقطة الحصة (توثيقية).
-  const consignWithdrawP = safe(
+  const consignWithdrawP = safe("D7", "تركز سحوبات بضاعة الأمانة", 
     db.execute(sql`
       SELECT n.createdBy AS userId, u.name AS userName,
         COUNT(DISTINCT n.id) AS noteCount,
@@ -661,7 +674,7 @@ export async function getAnomalyWatch(opts: {
   // (ب) قبضٌ رُدَّ **كاملاً** على مسوّدة غير مثبّتة أياً كانت حالتها (لرادّ المال — هو من مسّه).
   const branchDraft = branchId ? sql`AND d.branchId = ${branchId}` : sql``;
   const branchDraft2 = branchId ? sql`AND d2.branchId = ${branchId}` : sql``;
-  const cancelledFundedP = safe(
+  const cancelledFundedP = safe("D8", "طلبات محفوظة ممولة ألغيت بلا تثبيت", 
     db.execute(sql`
       SELECT a.userId AS userId, u.name AS userName,
         COUNT(DISTINCT a.draftId) AS draftCount,
@@ -696,7 +709,7 @@ export async function getAnomalyWatch(opts: {
 
   // ── D9 (ش٥): نسبة رصيد زين من وارد كل موظف — TELECOM بلا مُثبِتٍ خارجيّ، وتركّزه لدى
   // موظفٍ (فوق أرضية مبلغ) إشارةُ «نقدٌ قُبض وسُجِّل رصيداً» فالدرج يُغلق بفارغ صفرٍ زوراً.
-  const telecomShareP = safe(
+  const telecomShareP = safe("D9", "تركز قبض رصيد زين", 
     db.execute(sql`
       SELECT r.createdBy AS userId, u.name AS userName,
         CAST(COALESCE(SUM(CASE WHEN r.paymentMethod = 'TELECOM' THEN r.amount ELSE 0 END), 0) AS CHAR) AS telecomIn,
@@ -717,7 +730,7 @@ export async function getAnomalyWatch(opts: {
 
   // ── D10 (ش٦): مسوّدات مموّلة OPEN معلّقة > ٢٤ ساعة — مال زبونٍ محتجزٌ بلا مستند نهائيّ.
   //    كاشف حالةٍ راهنة (لا يتقيّد بنطاق التاريخ): كل صفٍّ إنذارٌ بذاته.
-  const fundedStaleP = safe(
+  const fundedStaleP = safe("D10", "طلبات محفوظة ممولة معلقة أكثر من يوم", 
     db.execute(sql`
       SELECT x.draftId, x.draftNumber, x.userId, u.name AS userName,
         CAST(x.heldNet AS CHAR) AS heldNet, x.ageHours
@@ -745,7 +758,7 @@ export async function getAnomalyWatch(opts: {
 
   // ── D11 (ش٦): تركّز التسديدات على فواتير الغير — موظفٌ يكثر قبضُه على فواتير أنشأها غيره
   //    (القبض مشروعٌ بنطاق الفرع §٩.٣، لكنّ تركّزه إشارةُ التفافٍ على مساءلة الدرج/العمولة).
-  const othersCollectP = safe(
+  const othersCollectP = safe("D11", "تركز التسديد على فواتير الغير", 
     db.execute(sql`
       SELECT r.createdBy AS userId, u.name AS userName,
         COUNT(*) AS receiptCount,
@@ -767,7 +780,7 @@ export async function getAnomalyWatch(opts: {
 
   // ── D12 (ش٦): خفض إجماليٍّ بعد قبض — من حدث تدقيق reception.fundedTotalReduced (يكتبه
   //    syncDraft داخل المعاملة) مجمَّعاً بالفاعل. best-effort كنمط D3(ب) الموثَّق.
-  const fundedReducedP = safe(
+  const fundedReducedP = safe("D12", "خفض إجمالي طلب بعد قبض عربونه", 
     db.execute(sql`
       SELECT a.userId AS userId, u.name AS userName, COUNT(*) AS eventCount
       FROM auditLogs a
@@ -784,7 +797,7 @@ export async function getAnomalyWatch(opts: {
   // ── D13 (توصيل): عهدة جهةٍ متقادمة — لقطة راهنة (نمط D10): كل جهةٍ رصيدها موجب مع عمر
   //    أقدم إرساليةٍ مفتوحة. عهدة المتجر بلا إرساليات ⇒ oldestDays قد يكون NULL والرصيد موجباً
   //    (تُعلَّم بالمبلغ وحده عند تجاوزه الحدّ — نقدٌ محصَّل بيد المندوب بلا توريد).
-  const deliveryCustodyP = safe(
+  const deliveryCustodyP = safe("D13", "عهد توصيل متقادمة", 
     db.execute(sql`
       SELECT p.id AS partyId, p.name AS partyName,
         CAST(p.currentBalance AS CHAR) AS balance,
@@ -806,7 +819,7 @@ export async function getAnomalyWatch(opts: {
   );
 
   // ── D14 (توصيل): توريدات بعجز متكرّرة لنفس الجهة بالفترة — «سلّم أقل» المزمن.
-  const deliveryShortP = safe(
+  const deliveryShortP = safe("D14", "توريدات توصيل بعجز متكرر", 
     db.execute(sql`
       SELECT r.partyId AS partyId, p.name AS partyName,
         COUNT(*) AS remitCount,
@@ -1099,5 +1112,7 @@ export async function getAnomalyWatch(opts: {
     fundedReductions: { rows: fundedReducedRows },
     deliveryCustodyAging: { rows: deliveryCustodyRows },
     deliveryShortRemits: { rows: deliveryShortRows },
+    sourceErrors,
+    failedSources,
   };
 }

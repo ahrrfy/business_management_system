@@ -1,5 +1,6 @@
 import { noteInteraction } from "@/lib/interactionDraft";
-import { fmtInt } from "@/lib/money";
+import { D, fmtInt, round2 } from "@/lib/money";
+import { serializeStorefrontCustomizationIdentity } from "@/pages/store/storefrontCustomization";
 import { normalizeArabicSearch } from "@shared/storefrontSearchNormalize";
 import {
   type StorefrontCustomization,
@@ -76,13 +77,13 @@ export function reconcileStorefrontCartPricing(
       unavailable += 1;
       continue;
     }
-    const currentPrice = (
-      Number(currentBasePrice) + Number(line.customization?.priceDelta ?? 0)
+    const currentPrice = round2(
+      D(currentBasePrice).plus(D(line.customization?.priceDelta ?? 0)),
     ).toFixed(2);
-    if (Number(currentPrice).toFixed(2) !== Number(line.price).toFixed(2)) {
+    if (currentPrice !== round2(D(line.price)).toFixed(2)) {
       cart.set(line.cartKey, {
         ...line,
-        price: Number(currentPrice).toFixed(2),
+        price: currentPrice,
       });
       priceChanged += 1;
     }
@@ -90,27 +91,123 @@ export function reconcileStorefrontCartPricing(
   return { cart, priceChanged, unavailable, unresolved };
 }
 
+export interface QuotedStorefrontLine {
+  productUnitId: number;
+  quantity: number;
+  unitPrice: string;
+  customization?: {
+    templateId: number;
+    values?: Record<string, string> | Array<{ fieldKey: string; value: string }>;
+    logoAssetKey?: string | null;
+    previewAssetKey?: string | null;
+  } | null;
+}
+
+function quotedLineIdentityKey(quoted: QuotedStorefrontLine): string {
+  if (!quoted.customization) {
+    return customizationCartKey(quoted.productUnitId);
+  }
+  const rawValues = quoted.customization.values;
+  const values = Array.isArray(rawValues)
+    ? Object.fromEntries(rawValues.map((entry) => [entry.fieldKey, entry.value]))
+    : (rawValues ?? {});
+  return `${quoted.productUnitId}:${serializeStorefrontCustomizationIdentity({
+    templateId: quoted.customization.templateId,
+    values,
+    logoAssetKey: quoted.customization.logoAssetKey ?? undefined,
+    previewAssetKey: quoted.customization.previewAssetKey ?? undefined,
+  })}`;
+}
+
+function findMatchingQuotedLineIndex(
+  line: CartLine,
+  quotedLines: readonly QuotedStorefrontLine[],
+  usedIndices: Set<number>,
+): number {
+  for (let idx = 0; idx < quotedLines.length; idx += 1) {
+    if (usedIndices.has(idx)) continue;
+    const candidate = quotedLines[idx]!;
+    if (quotedLineIdentityKey(candidate) === line.cartKey) {
+      return idx;
+    }
+  }
+  const fallbackCandidates: number[] = [];
+  for (let idx = 0; idx < quotedLines.length; idx += 1) {
+    if (usedIndices.has(idx)) continue;
+    const candidate = quotedLines[idx]!;
+    if (
+      candidate.customization === undefined &&
+      candidate.productUnitId === line.productUnitId &&
+      candidate.quantity === line.qty
+    ) {
+      fallbackCandidates.push(idx);
+    }
+  }
+  return fallbackCandidates.length === 1 ? fallbackCandidates[0]! : -1;
+}
+
+export function resolveQuotedUnitPricesForCartLines(
+  cartLines: readonly CartLine[],
+  quotedLines?: readonly QuotedStorefrontLine[] | null,
+): Map<string, string> {
+  const prices = new Map<string, string>();
+  if (!quotedLines?.length) return prices;
+  const usedIndices = new Set<number>();
+  for (const line of cartLines) {
+    const matchedIdx = findMatchingQuotedLineIndex(line, quotedLines, usedIndices);
+    if (matchedIdx < 0) continue;
+    const quoted = quotedLines[matchedIdx]!;
+    if (quoted.quantity !== line.qty) continue;
+    usedIndices.add(matchedIdx);
+    prices.set(line.cartKey, round2(D(quoted.unitPrice)).toFixed(2));
+  }
+  return prices;
+}
+
+export function computeStorefrontCartTotals(
+  cartLines: readonly CartLine[],
+  deliveryFee: number | string,
+  freeThreshold: number | string,
+) {
+  const subtotalDec = round2(
+    cartLines.reduce((sum, line) => sum.plus(D(line.price).times(line.qty)), D(0)),
+  );
+  const feeDec = round2(D(deliveryFee));
+  const thresholdDec = round2(D(freeThreshold));
+  const qualifiesFree = thresholdDec.gt(0) && subtotalDec.gte(thresholdDec);
+  const effectiveDeliveryDec = qualifiesFree ? D(0) : feeDec;
+  const remainingDec = thresholdDec.gt(0)
+    ? round2(subtotalDec.gte(thresholdDec) ? D(0) : thresholdDec.minus(subtotalDec))
+    : D(0);
+  const totalDec = round2(subtotalDec.plus(effectiveDeliveryDec));
+  return {
+    cartSubtotal: subtotalDec.toNumber(),
+    cartSubtotalFixed: subtotalDec.toFixed(2),
+    qualifiesFree,
+    effectiveDeliveryFeeFixed: effectiveDeliveryDec.toFixed(2),
+    remainingForFree: remainingDec.toNumber(),
+    cartTotalFixed: totalDec.toFixed(2),
+  };
+}
+
 export function reconcileStorefrontCartQuote(
   current: Map<string, CartLine>,
-  quotedLines: Array<{
-    productUnitId: number;
-    quantity: number;
-    unitPrice: string;
-  }>,
+  quotedLines: QuotedStorefrontLine[],
 ): { cart: Map<string, CartLine>; priceChanged: number; unresolved: number } {
   const cart = new Map(current);
   let priceChanged = 0;
   let unresolved = 0;
-  const currentLines = Array.from(current.values());
-  for (let index = 0; index < currentLines.length; index += 1) {
-    const line = currentLines[index]!;
-    const quoted = quotedLines[index];
+  const usedIndices = new Set<number>();
+  for (const line of Array.from(current.values())) {
+    const matchedIdx = findMatchingQuotedLineIndex(line, quotedLines, usedIndices);
+    const quoted = matchedIdx >= 0 ? quotedLines[matchedIdx] : undefined;
     if (!quoted || quoted.quantity !== line.qty) {
       unresolved += 1;
       continue;
     }
-    const price = Number(quoted.unitPrice).toFixed(2);
-    if (price !== Number(line.price).toFixed(2)) {
+    usedIndices.add(matchedIdx);
+    const price = round2(D(quoted.unitPrice)).toFixed(2);
+    if (price !== round2(D(line.price)).toFixed(2)) {
       cart.set(line.cartKey, { ...line, price });
       priceChanged += 1;
     }

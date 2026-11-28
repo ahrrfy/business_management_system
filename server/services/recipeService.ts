@@ -137,7 +137,7 @@ function validateRecipeShape(input: CreateRecipeInput) {
     });
   }
   if (input.wasteStdPct != null && String(input.wasteStdPct).trim() !== "") {
-    const w = round2(money(input.wasteStdPct));
+    const w = money(input.wasteStdPct);
     if (w.isNegative() || w.gte(1))
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -987,7 +987,7 @@ export async function createRecipeInTx(
       laborPerOutputBase: round2(
         money(input.laborPerOutputBase ?? "0"),
       ).toFixed(2),
-      wasteStdPct: round2(money(input.wasteStdPct ?? "0")).toFixed(2),
+      wasteStdPct: money(input.wasteStdPct ?? "0").toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
       notes: input.notes?.trim() || null,
       isActive: active,
       createdBy: actor.userId,
@@ -1080,7 +1080,7 @@ export async function updateRecipeInTx(tx: Tx, id: number, input: CreateRecipeIn
           laborPerOutputBase: round2(
             money(input.laborPerOutputBase ?? "0"),
           ).toFixed(2),
-          wasteStdPct: round2(money(input.wasteStdPct ?? "0")).toFixed(2),
+          wasteStdPct: money(input.wasteStdPct ?? "0").toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
           notes: input.notes?.trim() || null,
         })
         .where(eq(productionRecipes.id, id));
@@ -1319,12 +1319,19 @@ export async function substituteRecipeMaterial(
       const dateStr = new Date().toISOString().split("T")[0];
       const auditNote = `[استبدال مادة بتاريخ ${dateStr} بواسطة مستخدم #${actor.userId}: استبدال المادة #${input.originalVariantId} بالبديل #${input.substituteVariantId} (كمية: ${formattedQty})${input.reason ? ` — سبب: ${input.reason}` : ""}]`;
       const currentNotes = initial.head.notes?.trim() || "";
-      const updatedNotes = currentNotes ? `${currentNotes}\n${auditNote}` : auditNote;
+      let rotatedNotes = currentNotes ? `${currentNotes}\n${auditNote}` : auditNote;
+      if (rotatedNotes.length > 2000) {
+        const noteLines = rotatedNotes.split("\n");
+        while (noteLines.length > 1 && noteLines.join("\n").length > 2000) {
+          noteLines.shift();
+        }
+        rotatedNotes = noteLines.join("\n").slice(-2000);
+      }
 
       await tx
         .update(productionRecipes)
         .set({
-          notes: updatedNotes.slice(0, 2000),
+          notes: rotatedNotes,
           updatedAt: new Date(),
         })
         .where(eq(productionRecipes.id, input.recipeId));
@@ -1499,6 +1506,7 @@ export async function recipePreview(args: {
           outputProductUnitId: productionRecipes.outputProductUnitId,
           outputName: products.name,
           laborPerOutputBase: productionRecipes.laborPerOutputBase,
+          wasteStdPct: productionRecipes.wasteStdPct,
           isActive: productionRecipes.isActive,
         })
         .from(productionRecipes)
@@ -1571,6 +1579,16 @@ export async function recipePreview(args: {
         availMap.set(Number(s.variantId), Number(s.qty));
     }
 
+    const rawWaste = money(head.wasteStdPct ?? "0");
+    const wasteFraction = rawWaste.gt(0)
+      ? rawWaste.lt(1)
+        ? rawWaste
+        : rawWaste.lt(100)
+          ? rawWaste.div(100)
+          : new Decimal(0)
+      : new Decimal(0);
+    const wasteMultiplier = new Decimal(1).plus(wasteFraction);
+
     let materialsCost = new Decimal(0);
     const inputs = recLines.map((l: any) => {
       const perOut = new Decimal(l.qtyPerOutputBase);
@@ -1579,7 +1597,7 @@ export async function recipePreview(args: {
       const unitCost = round2(
         money(costMap.get(Number(l.inputVariantId)) ?? "0"),
       );
-      const lineCost = round2(unitCost.times(baseQuantity));
+      const lineCost = round2(unitCost.times(baseQuantity).times(wasteMultiplier));
       materialsCost = materialsCost.plus(lineCost);
       return {
         variantId: Number(l.inputVariantId),

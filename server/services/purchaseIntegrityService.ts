@@ -948,14 +948,23 @@ export async function getPurchaseIntegrityReport(
             entry.receiptBranchId === Number(order.branchId) &&
             entry.receiptPartyType === "SUPPLIER" &&
             entry.receiptPartyId === Number(order.supplierId);
-          if (entry.entryType === "PAYMENT_OUT" && supplierScoped) {
-            if (entry.receiptId != null) {
+          if (
+            (entry.entryType === "PAYMENT_OUT" ||
+              entry.entryType === "EXCHANGE_SETTLE") &&
+            supplierScoped
+          ) {
+            if (entry.entryType === "PAYMENT_OUT" && entry.receiptId != null) {
               const receiptId = Number(entry.receiptId);
               const linked = duplicateOutByReceipt.get(receiptId) ?? [];
               linked.push(entry);
               duplicateOutByReceipt.set(receiptId, linked);
             }
-            if (
+            const exchangeReversalEntry =
+              entry.entryType === "EXCHANGE_SETTLE" && amount.lt(0);
+            if (exchangeReversalEntry) {
+              amounts.approvedPaymentOut =
+                amounts.approvedPaymentOut.plus(amount);
+            } else if (
               receiptApproved &&
               entry.receiptDirection === "OUT" &&
               safeMoney(entry.receiptAmount)?.eq(entry.sourceAmount ?? amount)
@@ -1340,9 +1349,13 @@ export async function getPurchaseIntegrityReport(
       }
 
       const orderSummaries = orderRows.map((order) => {
-        const amounts = amountsByOrder.get(Number(order.id)) ?? emptyAmounts();
+        const poId = Number(order.id);
+        const amounts = amountsByOrder.get(poId) ?? emptyAmounts();
+        const priorPaid = money(
+          settlementEvidence.get(poId)?.bookPaidAmountIqd ?? "0",
+        );
         return {
-          purchaseOrderId: Number(order.id),
+          purchaseOrderId: poId,
           poNumber: order.poNumber,
           supplierId: Number(order.supplierId),
           supplierName: order.supplierName,
@@ -1355,7 +1368,9 @@ export async function getPurchaseIntegrityReport(
           validPendingPoPay: toDbMoney(amounts.validPending),
           storedPaidAmount: toDbMoney(money(order.paidAmount)),
           linkedPaidAmountGl: toDbMoney(
-            amounts.approvedPaymentOut.minus(amounts.paymentCancellationIn),
+            amounts.approvedPaymentOut
+              .minus(amounts.paymentCancellationIn)
+              .plus(priorPaid),
           ),
           bookBalance: toDbMoney(amounts.bookBalance),
           findingCodes: findingCodesByOrder.get(Number(order.id)) ?? [],
