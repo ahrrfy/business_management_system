@@ -243,6 +243,7 @@ export const customerRouter = router({
           userId: ctx.user.id,
           branchId,
           role: ctx.user.role,
+          isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
         },
       );
       if (result.created && result.customerId != null) {
@@ -253,7 +254,7 @@ export const customerRouter = router({
           newValue: {
             name: result.name,
             phone: result.phone,
-            deferredEligible: true,
+            deferredEligible: result.deferredEligible,
           },
         });
       }
@@ -314,15 +315,16 @@ export const customerRouter = router({
       // الحقول المالية عن هذا المسار الجديد. كاشير الاستقبال لا يملك سلطة إدخال رصيد افتتاحي
       // عبر بوّابة workorders — سيكشف باباً ماليّاً غير مقصود. نجرّد openingBalance/Direction
       // لكل مَن لا يملك crm=FULL كذلك (المدير/الأدمن كما كان).
-      const elevated = ctx.user.role === "admin" || ctx.user.role === "manager";
+      const isOwner = Boolean((ctx.user as { isOwner?: boolean }).isOwner);
+      const elevated = isOwner || ctx.user.role === "admin" || ctx.user.role === "manager";
       const hasCrmWrite = userHasCrmWriteAccess(ctx.user);
       const safeInput = elevated
         ? input
         : hasCrmWrite
-          ? { ...input, creditLimit: "0" }
+          ? { ...input, creditLimit: "0.00" }
           : {
               ...input,
-              creditLimit: "0",
+              creditLimit: "0.00",
               openingBalance: undefined,
               openingBalanceDirection: undefined,
             };
@@ -330,6 +332,8 @@ export const customerRouter = router({
       const r = await createCustomer(safeInput, {
         userId: ctx.user.id,
         branchId,
+        role: ctx.user.role,
+        isOwner,
       });
       // إعادة تشغيل idempotent = لا كتابة جديدة ⇒ لا نكرّر سجلّ التدقيق.
       if (!r.idempotentReplay) {
@@ -380,17 +384,21 @@ export const customerRouter = router({
       const before = await getCustomer(input.customerId);
       // تعديل رصيدٍ افتتاحيٍّ قائم (يُزيح الرصيد الجاري) للأدمن/المدير وحدهما — غير المرتفعين يعدّلون
       // بقية الحقول بلا مسّ الرصيد (openingBalance=undefined ⇒ يتخطّاه updateCustomer).
-      const elevated = ctx.user.role === "admin" || ctx.user.role === "manager";
+      const isOwner = Boolean((ctx.user as { isOwner?: boolean }).isOwner);
+      const elevated = isOwner || ctx.user.role === "admin" || ctx.user.role === "manager";
       const safeInput = elevated
         ? input
         : {
             ...input,
+            creditLimit: undefined,
             openingBalance: undefined,
             openingBalanceDirection: undefined,
           };
       const res = await updateCustomer(safeInput, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
+        role: ctx.user.role,
+        isOwner,
       });
       await logAudit(ctx, {
         action: "customer.update",
@@ -423,7 +431,7 @@ export const customerRouter = router({
           district: input.district,
           customerType: input.customerType,
           defaultPriceTier: input.defaultPriceTier,
-          creditLimit: input.creditLimit,
+          creditLimit: safeInput.creditLimit,
           notes: input.notes,
         },
       });
@@ -693,23 +701,6 @@ export const customerRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      // سقف مالي للكاشير (50,000 د.ع) — ما زاد يتطلب صلاحية مدير أو أدمن
-      const isElevatedRole = isElevated(ctx.user.role);
-      const amountDec = new Decimal(input.amount);
-      const CASHIER_GIFT_CAP = new Decimal(50000);
-
-      if (!isElevatedRole && amountDec.greaterThan(CASHIER_GIFT_CAP)) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: appErrorMessage({
-            what: "تجاوز السقف المالي المسموح لقسائم الترضية",
-            why: `سقف قسائم الهدية للكاشير هو 50,000 د.ع. المبلغ المطلوب (${amountDec.toFixed(0)} د.ع) يتطلب اعتماد مدير.`,
-            doThis:
-              "اطلب من مدير الفرع إصدار القسيمة أو قلل المبلغ إلى 50,000 د.ع أو أقل.",
-          }),
-        });
-      }
-
       const actor = {
         userId: ctx.user.id,
         branchId: ctx.user.branchId ?? null,

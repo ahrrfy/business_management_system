@@ -190,6 +190,7 @@ export const productStudioRouter = router({
     .input(
       z.object({
         taskIds: z.array(z.number().int().positive()).min(1).max(500),
+        primaryTaskIds: z.array(z.number().int().positive()).max(500).optional(),
         adminOverrideReason,
       }),
     )

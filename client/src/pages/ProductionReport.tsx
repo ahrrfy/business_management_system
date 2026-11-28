@@ -4,7 +4,11 @@ import { useState, useMemo } from "react";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { FilterField } from "@/components/list";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ReportShell, type KpiItem } from "@/components/reports/ReportShell";
@@ -22,11 +26,12 @@ export default function ProductionReport() {
   const [branchId, setBranchId] = useState<number | "">("");
   const [search, setSearch] = useState("");
 
+  const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
   const q = trpc.reports.productionReport.useQuery({
     from: period.from,
     to: period.to,
-    branchId: branchId ? Number(branchId) : undefined,
+    branchId: resolveScopedBranchFilter(me.data, branchId),
   });
 
   const allRows = q.data?.rows ?? [];
@@ -63,10 +68,16 @@ export default function ProductionReport() {
     : [];
 
   const periodLabel = `${period.from} — ${period.to}`;
+  const branchLabel = resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل");
 
   function onExport() {
     exportRows(rows, {
       filename: `تقرير-الإنتاج-${period.from}-${period.to}`,
+      title: "تقرير الإنتاج",
+      meta: [
+        { label: "الفترة", value: periodLabel },
+        { label: "الفرع", value: branchLabel },
+      ],
       columns: [
         { key: "docNumber", header: "رقم المستند", map: (r) => r.docNumber ?? "—" },
         { key: "date", header: "التاريخ" },
@@ -85,7 +96,7 @@ export default function ProductionReport() {
       title: "تقرير الإنتاج",
       headerExtra: [
         { label: "الفترة", value: periodLabel },
-        { label: "الفرع", value: branchId ? (branches.data?.find((b) => b.id === branchId)?.name ?? String(branchId)) : "الكل" },
+        { label: "الفرع", value: branchLabel },
       ],
       columns: [
         { key: "doc", label: "رقم المستند" },
@@ -155,10 +166,13 @@ export default function ProductionReport() {
         <div className="flex flex-wrap items-end gap-3">
           <PeriodFilter value={period} onChange={setPeriod} />
           <FilterField label="الفرع">
-            <AppSelect value={branchId === "" ? "" : String(branchId)} onValueChange={(v) => setBranchId(v ? Number(v) : "")}>
-              <option value="">الكل</option>
-              {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
-            </AppSelect>
+            <ScopedBranchSelect
+              user={me.data}
+              branches={branches.data}
+              value={branchId === "" ? "" : String(branchId)}
+              onValueChange={(v) => setBranchId(v ? Number(v) : "")}
+              allOptionLabel="الكل"
+            />
           </FilterField>
           <FilterField label="بحث">
             <UnifiedSearchInput

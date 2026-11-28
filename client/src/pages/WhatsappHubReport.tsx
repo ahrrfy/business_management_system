@@ -7,7 +7,11 @@
 //   ٤) أداء الحملات — قمع أُرسل→سُلّم→قُرئ لكل حملة + الكلفة التقديرية مقابل الفعلية.
 // لا اعتماديات جديدة — القمع/التوزيع بأشرطة CSS بسيطة (لا مكتبة رسوم).
 import { useMemo, useState } from "react";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { Input } from "@/components/ui/input";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ReportShell, type KpiItem, type KpiTone } from "@/components/reports/ReportShell";
@@ -239,15 +243,16 @@ export default function WhatsappHubReport() {
   const [branchId, setBranchId] = useState<number | "">("");
   const [tab, setTab] = useState<TabKey>("response");
 
+  const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
-  const input = { from, to, branchId: branchId ? Number(branchId) : undefined };
+  const input = { from, to, branchId: resolveScopedBranchFilter(me.data, branchId) };
 
   const taskResponseQ = trpc.reports.whatsappTaskResponse.useQuery(input, { staleTime: 60_000 });
   const agentVolumeQ = trpc.reports.whatsappAgentVolume.useQuery(input, { staleTime: 60_000 });
   const csatQ = trpc.reports.whatsappCsat.useQuery(input, { staleTime: 60_000 });
   const campaignQ = trpc.reports.whatsappCampaignPerformance.useQuery(input, { staleTime: 60_000 });
 
-  const branchLabel = branchId ? (branches.data?.find((b) => b.id === branchId)?.name ?? String(branchId)) : "الكل";
+  const branchLabel = resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل");
   const branchName = (id: number | null): string => {
     if (id == null) return "عام (كل الفروع)";
     return branches.data?.find((b) => b.id === id)?.name ?? String(id);
@@ -562,10 +567,14 @@ export default function WhatsappHubReport() {
           </div>
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
-              <option value="">الكل</option>
-              {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
-            </AppSelect>
+            <ScopedBranchSelect
+              className="h-9"
+              user={me.data}
+              branches={branches.data}
+              value={String(branchId)}
+              onValueChange={(next) => setBranchId(next ? Number(next) : "")}
+              allOptionLabel="الكل"
+            />
           </div>
         </div>
       }

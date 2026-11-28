@@ -1,7 +1,11 @@
 // تقرير طلبات خدمة العملاء — توزيع الحالات (كلها بما فيها الملغاة) + قنوات الاستلام + ربحية المُسلَّم.
 // المصدر: reports.workOrdersReport. عرض + تصدير Excel (توزيع الحالات) + طباعة A4.
 import { useMemo, useState } from "react";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ReportShell, type KpiItem } from "@/components/reports/ReportShell";
 import { PeriodFilter, DEFAULT_PERIOD, type PeriodValue } from "@/components/reports/PeriodFilter";
@@ -40,11 +44,12 @@ export default function WorkOrdersReport() {
   const [period, setPeriod] = useState<PeriodValue>(DEFAULT_PERIOD);
   const [branchId, setBranchId] = useState<number | "">("");
 
+  const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
   const q = trpc.reports.workOrdersReport.useQuery({
     from: period.from,
     to: period.to,
-    branchId: branchId ? Number(branchId) : undefined,
+    branchId: resolveScopedBranchFilter(me.data, branchId),
   });
 
   const statusRows = q.data?.statusDistribution ?? [];
@@ -90,13 +95,16 @@ export default function WorkOrdersReport() {
   );
 
   const periodLabel = `${period.from} — ${period.to}`;
-  const branchLabel = branchId
-    ? (branches.data?.find((b) => b.id === branchId)?.name ?? String(branchId))
-    : "الكل";
+  const branchLabel = resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل");
 
   function onExport() {
     exportRows(statusRows, {
       filename: `تقرير-طلبات-خدمة-العملاء-${period.from}-${period.to}`,
+      title: "تقرير اوامر الشغل",
+      meta: [
+        { label: "الفترة", value: periodLabel },
+        { label: "الفرع", value: branchLabel },
+      ],
       columns: [
         { key: "label", header: "الحالة" },
         { key: "count", header: "عدد الأوامر", map: (r) => r.count },
@@ -143,10 +151,14 @@ export default function WorkOrdersReport() {
           <PeriodFilter value={period} onChange={setPeriod} />
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
-              <option value="">الكل</option>
-              {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
-            </AppSelect>
+            <ScopedBranchSelect
+              className="h-9"
+              user={me.data}
+              branches={branches.data}
+              value={String(branchId)}
+              onValueChange={(next) => setBranchId(next ? Number(next) : "")}
+              allOptionLabel="الكل"
+            />
           </div>
         </div>
       }

@@ -953,7 +953,7 @@ export async function getRecipe(id: number) {
 export async function createRecipeInTx(
   tx: Tx,
   input: CreateRecipeInput,
-  actor: Actor,
+  actor: { userId: number; branchId?: number | null },
   options: CreateRecipeOptions = {},
 ) {
   const name = validateRecipeShape(input);
@@ -1016,7 +1016,7 @@ export async function createRecipeInTx(
 /** إنشاء وصفة؛ النسخ يمرّر input.isActive=false كي لا يبدّل وصفة التنفيذ ضمناً. */
 export async function createRecipe(
   input: CreateRecipeInput,
-  actor: Actor,
+  actor: { userId: number; branchId?: number | null },
   options: CreateRecipeOptions = {},
 ) {
   return withTx((tx) => createRecipeInTx(tx, input, actor, options));

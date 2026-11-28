@@ -11,6 +11,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  ScopedBranchSelect,
+  canUserCrossBranches,
+  resolveScopedBranchFilter,
+} from "@/components/form/ScopedBranchSelect";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import type {
@@ -56,7 +61,13 @@ export function BundleKitProductionDialog({
 }: BundleKitProductionDialogProps) {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
-  const effectiveBranchId = branchId ?? me.data?.branchId ?? null;
+  const canCross = canUserCrossBranches(me.data);
+  const branchesQ = trpc.branches.list.useQuery(undefined, { enabled: open && canCross && branchId == null });
+  const [pickedBranchId, setPickedBranchId] = useState<string>("");
+  const effectiveBranchId =
+    branchId != null && Number(branchId) > 0
+      ? Number(branchId)
+      : (resolveScopedBranchFilter(me.data, pickedBranchId || me.data?.branchId) ?? null);
 
   const [selectedBundleId, setSelectedBundleId] = useState<number | null>(initialBundleVariantId ?? null);
   const [bundleQuantity, setBundleQuantity] = useState<number>(10);
@@ -128,7 +139,10 @@ export function BundleKitProductionDialog({
     }
   }, [open, initialBundleVariantId, bundlesListQ.data]);
 
-  const openWOs = trpc.workOrders.list.useQuery({ statuses: ["RECEIVED", "IN_PROGRESS", "READY"], branchId: effectiveBranchId ?? undefined, q: debouncedWoSearch.trim() || undefined, limit: 200 }, { enabled: open });
+  const openWOs = trpc.workOrders.list.useQuery(
+    { statuses: ["RECEIVED", "IN_PROGRESS", "READY"], branchId: effectiveBranchId ?? undefined, q: debouncedWoSearch.trim() || undefined, limit: 200 },
+    { enabled: open && effectiveBranchId != null },
+  );
   const analysisQ = trpc.production.bundles.analyzeRequirements.useQuery(
     {
       bundleVariantId: selectedBundleId ?? 0,
@@ -138,7 +152,7 @@ export function BundleKitProductionDialog({
       materialSubstitutions: materialSubstitutions.length > 0 ? materialSubstitutions : undefined,
       batches: debouncedCustomBatches,
     },
-    { enabled: open && selectedBundleId != null && bundleQuantity > 0, staleTime: 3_000 }
+    { enabled: open && effectiveBranchId != null && selectedBundleId != null && bundleQuantity > 0, staleTime: 3_000 },
   );
 
   useEffect(() => {
@@ -310,6 +324,10 @@ export function BundleKitProductionDialog({
   }
 
   function handleConfirmProduce() {
+    if (effectiveBranchId == null) {
+      notify.err("حدد فرع التشغيل اولا قبل توليد اوامر الانتاج");
+      return;
+    }
     if (produceMut.isPending || !selectedBundleId || !validateActiveBatches()) return;
     const activeBatches = batches.filter((b) => b.selected && b.batchQty > 0);
     produceMut.mutate({
@@ -397,7 +415,25 @@ export function BundleKitProductionDialog({
         </DialogHeader>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {step < 4 && (
+          {branchId == null && canCross && step < 4 && (
+            <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 p-3 text-xs">
+              <span className="font-medium">فرع التشغيل:</span>
+              <ScopedBranchSelect
+                user={me.data}
+                branches={branchesQ.data}
+                value={effectiveBranchId != null ? String(effectiveBranchId) : pickedBranchId}
+                onValueChange={(v) => setPickedBranchId(v)}
+                allOptionLabel="— اختر الفرع —"
+                className="h-8 w-48"
+              />
+            </div>
+          )}
+          {effectiveBranchId == null && (
+            <div className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
+              {canCross ? "اختر فرع التشغيل اعلاه لتحليل ارصدة المواد ومكونات البكج." : "لا يوجد فرع مسند لحسابك لتشغيل انتاج مكونات البكج."}
+            </div>
+          )}
+          {effectiveBranchId != null && step < 4 && (
             <BundleKitParametersBar
               bundlesList={bundlesListQ.data ?? []}
               selectedBundleId={selectedBundleId}

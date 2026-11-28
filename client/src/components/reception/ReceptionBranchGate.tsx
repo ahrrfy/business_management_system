@@ -1,6 +1,17 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, createContext, useContext, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { AppSelect } from "@/components/ui/AppSelect";
+import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
+
+const ReceptionBranchContext = createContext<number | null>(null);
+
+export function useReceptionBranchId(fallbackBranchId?: number | null): number | null {
+  const gated = useContext(ReceptionBranchContext);
+  if (gated != null && Number.isSafeInteger(gated) && gated > 0) return gated;
+  return fallbackBranchId != null && Number(fallbackBranchId) > 0
+    ? Number(fallbackBranchId)
+    : null;
+}
 import { ErrorState, LoadingState } from "@/components/PageState";
 import { receptionOperationAllowed } from "@/lib/receptionOperationAccess";
 import { trpc } from "@/lib/trpc";
@@ -17,10 +28,7 @@ export function ReceptionBranchGate({
     companyId: number | null;
     branchId: number;
   } | null>(null);
-  const canChoose =
-    me.data?.isOwner === true ||
-    me.data?.role === "admin" ||
-    me.data?.role === "manager";
+  const canChoose = canUserCrossBranches(me.data);
   const canReadBranches = receptionOperationAllowed(me.data, "branches.list");
   const branches = trpc.branches.list.useQuery(undefined, {
     enabled:
@@ -48,11 +56,12 @@ export function ReceptionBranchGate({
     me.data?.branchId != null ? Number(me.data.branchId) : selectedBranch;
   if (branchId != null && Number.isSafeInteger(branchId) && branchId > 0)
     return (
-      <Fragment
+      <ReceptionBranchContext.Provider
         key={`${me.data?.id}:${me.data?.companyId ?? "single"}:${branchId}`}
+        value={branchId}
       >
-        {children(branchId)}
-      </Fragment>
+        <Fragment>{children(branchId)}</Fragment>
+      </ReceptionBranchContext.Provider>
     );
   return (
     <div

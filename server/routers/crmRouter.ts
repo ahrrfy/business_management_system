@@ -26,11 +26,17 @@ import { extractInsertId } from "../lib/insertId";
 import { nonNegMoneyString, percentString } from "../lib/schemas";
 import { logAudit, logAuditTx } from "../services/auditService";
 import {
+  assertBelowCostTargets,
   getProductCategoryIds,
   loadPromotionRuleSnapshot,
   resolveCouponPromotionForLine,
   snapshotToEngineRules,
 } from "../services/salesPromotionService";
+import { canCrossBranches } from "../lib/branchAuthority";
+import {
+  loadCurrentOperationalAuthorityTx,
+  type CurrentOperationalAuthority,
+} from "../services/authorization/currentOperationalAuthority";
 import {
   loadCouponProgramPerformance,
   loadIssuedCouponDetails,
@@ -58,22 +64,92 @@ const promotionDesignSchema = z.object({
   bounceBackHeadline: z.string().trim().max(100).optional().nullable(),
 }).optional();
 
-type UserCtx = { user: { id: number; role: string; branchId?: number | null } };
+type UserCtx = { user: { id: number; role: string; branchId?: number | null; isOwner?: boolean } };
 
 function ownBranch(ctx: UserCtx, requested?: number | null): number | null {
-  if (ctx.user.role === "admin") return requested ?? null;
+  if (canCrossBranches(ctx.user)) return requested ?? null;
   const branchId = ctx.user.branchId == null ? null : Number(ctx.user.branchId);
-  if (branchId == null) throw new TRPCError({ code: "FORBIDDEN", message: "لا يوجد فرع مُسنَد للمستخدم" });
+  if (branchId == null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا يوجد فرع مسند للمستخدم",
+        why: "ادارة الحملات والكوبونات لغير الادارة العليا تتطلب فرعا مسندا",
+        doThis: "اطلب من مدير النظام اسناد فرع لحسابك ثم اعد المحاولة",
+      }),
+    });
+  }
   if (requested != null && Number(requested) !== branchId) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن إدارة حملة أو كوبون لفرع آخر" });
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا يمكن ادارة حملة او كوبون لفرع اخر",
+        why: "صلاحيتك مقيدة بفرعك التشغيلي المسند",
+        doThis: "اختر فرعك الحالي او راجع مدير النظام",
+      }),
+    });
   }
   return branchId;
 }
 
 function visibleBranch(ctx: UserCtx) {
-  if (ctx.user.role === "admin") return undefined;
+  if (canCrossBranches(ctx.user)) return undefined;
   const branchId = ownBranch(ctx);
   return or(isNull(crmCampaigns.branchId), eq(crmCampaigns.branchId, branchId!));
+}
+
+function assertCouponDiscountWithinCaps(
+  authority: CurrentOperationalAuthority,
+  opts: {
+    type: string;
+    discountPercent?: string | null;
+    discountAmount?: string | null;
+    maxDiscountAmount?: string | null;
+  },
+): void {
+  if (authority.isOwner) return;
+  if (opts.type === "PERCENT") {
+    const pct = money(opts.discountPercent ?? "0");
+    if (authority.caps.maxDiscountPercent !== null) {
+      const maxPct = new Decimal(authority.caps.maxDiscountPercent);
+      if (pct.gt(maxPct)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "نسبة خصم الكوبون تتجاوز سقف صلاحيتك",
+            why: `نسبة الخصم المطلوبة (${pct.toFixed(2)}%) تتجاوز الحد الاقصى المسموح لحسابك (${maxPct.toFixed(2)}%)`,
+            doThis: "قلل نسبة الخصم ضمن سقف صلاحيتك او اطلب من المدير الاعلى انشاء البرنامج",
+          }),
+        });
+      }
+    }
+    if (authority.caps.maxDiscountAmountIqd !== null) {
+      const capAmt = money(authority.caps.maxDiscountAmountIqd);
+      if (!opts.maxDiscountAmount || money(opts.maxDiscountAmount).lte(0) || money(opts.maxDiscountAmount).gt(capAmt)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "سقف خصم الكوبون يتجاوز السقف المالي المسموح لحسابك",
+            why: `اقصى مبلغ خصم مسموح لحسابك هو ${capAmt.toFixed(2)} د.ع ويجب تثبيته كسقف للكوبون النسبي`,
+            doThis: "اضبط سقف الخصم الاقصى بما لا يتجاوز صلاحيتك المالية او اطلب اعتماد المدير الاعلى",
+          }),
+        });
+      }
+    }
+  } else if (opts.type === "AMOUNT" && authority.caps.maxDiscountAmountIqd !== null) {
+    const amt = money(opts.discountAmount ?? "0");
+    const capAmt = money(authority.caps.maxDiscountAmountIqd);
+    if (amt.gt(capAmt)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "مبلغ خصم الكوبون يتجاوز السقف المالي لحسابك",
+          why: `قيمة الخصم المطلوبة (${amt.toFixed(2)} د.ع) تتجاوز الحد الاقصى المسموح لحسابك (${capAmt.toFixed(2)} د.ع)`,
+          doThis: "قلل مبلغ الخصم ضمن سقف صلاحيتك او اطلب من المدير الاعلى انشاء البرنامج",
+        }),
+      });
+    }
+  }
 }
 
 function normalizeCode(value: string): string {
@@ -490,10 +566,17 @@ export const crmRouter = router({
       }
       const branchId = ownBranch(ctx, input.branchId);
       const programId = await withTx(async (tx) => {
+        const authority = await loadCurrentOperationalAuthorityTx(tx, ctx.user.id);
         const promotion = (await tx.select().from(promotions).where(eq(promotions.id, input.promotionId)).limit(1))[0];
         if (!promotion) throw new TRPCError({ code: "NOT_FOUND", message: "العرض المرتبط غير موجود" });
         if (promotion.applicationMode !== "COUPON") throw new TRPCError({ code: "BAD_REQUEST", message: "يجب أن يكون نمط العرض «كوبون»" });
         if (promotion.branchId != null && Number(promotion.branchId) !== branchId) throw new TRPCError({ code: "BAD_REQUEST", message: "فرع العرض لا يطابق فرع برنامج الكوبونات" });
+        assertCouponDiscountWithinCaps(authority, {
+          type: promotion.type,
+          discountPercent: promotion.discountPercent != null ? String(promotion.discountPercent) : null,
+          discountAmount: promotion.discountAmount != null ? String(promotion.discountAmount) : null,
+          maxDiscountAmount: promotion.maxDiscountAmount != null ? String(promotion.maxDiscountAmount) : null,
+        });
         if (input.campaignId != null) await getCampaignForWrite(tx, input.campaignId, ctx);
         return extractInsertId(await tx.insert(couponPrograms).values({
           campaignId: input.campaignId ?? promotion.campaignId ?? null,
@@ -613,6 +696,29 @@ export const crmRouter = router({
       const branchId = ownBranch(ctx, input.branchId);
 
       const dbResult = await withTx(async (tx) => {
+        const authority = await loadCurrentOperationalAuthorityTx(tx, ctx.user.id);
+        assertCouponDiscountWithinCaps(authority, {
+          type: input.type,
+          discountPercent: input.discountPercent ?? null,
+          discountAmount: input.discountAmount ?? null,
+          maxDiscountAmount: input.maxDiscountAmount ?? null,
+        });
+        await assertBelowCostTargets(tx, {
+          scope: input.scope,
+          type: input.type,
+          allowBelowCost: false,
+          applyToBaseUnitOnly: true,
+          customerTier: input.customerTier,
+          discountPercent: input.discountPercent,
+          discountAmount: input.discountAmount,
+          maxDiscountAmount: input.maxDiscountAmount ?? null,
+          targets:
+            input.scope === "CATEGORIES"
+              ? (input.targetCategoryIds ?? []).map((categoryId) => ({ categoryId }))
+              : input.scope === "PRODUCTS"
+                ? (input.targetProductIds ?? []).map((productId) => ({ productId }))
+                : undefined,
+        });
         const targetStatus = input.status;
         if (input.campaignId != null) {
           const campaign = await getCampaignForWrite(tx, input.campaignId, ctx);

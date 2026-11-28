@@ -60,6 +60,7 @@ import {
   type OpeningDirection,
 } from "./openingBalance";
 import { assertPeriodOpen } from "./periodLockService";
+import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
 import {
   majorityTokenHitJs,
   majorityTokenMatch,
@@ -134,16 +135,61 @@ function normPhone(s: string | null | undefined): string | null {
  * التعبير عن عميل بلا سقف من الواجهة. مسار الكاشير يمرّر "0" صراحةً (لا null) لضمان
  * ألّا يصير عميلٌ ينشئه الكاشير «بلا حدّ» بغير قصد.
  */
-function normalizeCreditLimit(input: string | null | undefined): string | null {
-  if (input === null) return null; // صريح: بلا حدّ.
+export function normalizeCreditLimit(
+  input: string | null | undefined,
+  options?: { allowUnlimitedNull?: boolean },
+): string | null {
+  if (input === null) {
+    return options?.allowUnlimitedNull === false ? "0.00" : null;
+  }
   const c = input?.trim();
-  if (!c) return null; // فارغ أو غير مُحدّد ⇒ الافتراضي بلا حدّ (يقبل الفواتير بدون ائتمان).
-  if (!/^\d+(\.\d{1,2})?$/.test(c))
+  if (!c) return "0.00";
+  if (!/^\d+(\.\d{1,2})?$/.test(c)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: "سقف الائتمان غير صالح",
+      message: appErrorMessage({
+        what: "سقف الائتمان غير صالح",
+        why: "القيمة المدخلة لسقف الائتمان ليست مبلغا رقميا صالحا",
+        doThis: "ادخل مبلغا رقميا موجبا او صفرا لحظر البيع الاجل",
+      }),
     });
-  return c;
+  }
+  return money(c).toFixed(2);
+}
+
+async function assertActorCreditLimitCapTx(
+  tx: any,
+  actor: Actor,
+  normalizedCreditLimit: string | null,
+): Promise<void> {
+  if (normalizedCreditLimit !== null && money(normalizedCreditLimit).lte(0)) {
+    return;
+  }
+  const authority = await loadCurrentOperationalAuthorityTx(tx, actor.userId);
+  if (authority.isOwner) return;
+  const capStr = authority.caps.maxCreditSaleLimitIqd;
+  if (capStr === null) return;
+  if (normalizedCreditLimit === null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "غير مصرح بفتح ائتمان غير محدود للعميل",
+        why: "منح سقف ائتمان مفتوح بلا حد محصور بالمالك ومدير النظام المخول",
+        doThis: "حدد سقفا رقميا ضمن صلاحيتك او اطلب اعتماد المالك",
+      }),
+    });
+  }
+  const cap = money(capStr);
+  if (money(normalizedCreditLimit).gt(cap)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "سقف الائتمان يتجاوز صلاحية حسابك",
+        why: `السقف المطلوب (${money(normalizedCreditLimit).toFixed(2)} د.ع) يتجاوز الحد الاقصى المسموح لحسابك (${cap.toFixed(2)} د.ع)`,
+        doThis: "اخفض سقف الائتمان ضمن حدود صلاحيتك او اطلب من المدير الاعلى تعديله",
+      }),
+    });
+  }
 }
 
 async function assertUniquePhone(
@@ -179,7 +225,7 @@ async function assertUniquePhone(
  */
 export async function createCustomer(
   input: CreateCustomerInput,
-  _actor: Actor,
+  actor: Actor,
 ) {
   const clientRequestId = input.clientRequestId?.trim() || null;
   try {
@@ -212,6 +258,7 @@ export async function createCustomer(
       await assertUniquePhone(tx, phone);
 
       const creditLimit = normalizeCreditLimit(input.creditLimit);
+      await assertActorCreditLimitCapTx(tx, actor, creditLimit);
       // رصيد افتتاحي موقَّع (العميل: موجب = «لنا عليه»). "0.00" حين لا رصيد.
       const openingBalance = signedOpeningBalance(
         "CUSTOMER",
@@ -395,8 +442,21 @@ export async function resolveReceptionCustomerByPhone(
     // كي يبيع بلا الحاجة للحيلة (Slice O أعطاه COD، وهذا يُكمِله لبيعٍ آجل حقيقيّ لو أراد).
     // القيد أُلغي — كلّ من يملك بوابة إنشاء عميل الاستقبال يستطيع تمرير الحدّ الآن.
     // undefined = الافتراض null (بلا حدّ — يقبل الفواتير بدون ائتمان) · قيمة = يُخزَّن كما هو.
-    const creditLimit =
-      input.creditLimit !== undefined ? input.creditLimit : null;
+    const hasExplicitLimit = input.creditLimit !== undefined && input.creditLimit !== null && input.creditLimit.trim() !== "";
+    if (hasExplicitLimit && money(input.creditLimit!).gt(0)) {
+      const canSetCredit = actor.isOwner === true || actor.role === "admin" || actor.role === "manager";
+      if (!canSetCredit) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "غير مصرح بتعيين سقف ائتمان للعميل",
+            why: "انشاء عميل استقبال بسقف ائتمان موجب محصور بالمدير او مدير النظام",
+            doThis: "اترك حد الائتمان صفرا للبيع النقدي او اطلب من المدير ضبط حد الائتمان",
+          }),
+        });
+      }
+    }
+    const creditLimit = hasExplicitLimit ? input.creditLimit!.trim() : "0.00";
     const created = await createCustomer(
       {
         name,
@@ -587,8 +647,9 @@ export async function updateCustomer(input: UpdateCustomerInput, actor: Actor) {
       patch.defaultPriceTier = input.defaultPriceTier;
     if (input.notes !== undefined) patch.notes = input.notes?.trim() || null;
     if (input.creditLimit !== undefined) {
-      // نفس دلالة الإنشاء: null صريح ⇒ بلا حدّ؛ فارغ ⇒ "0" حظر؛ رقم ⇒ يُتحقَّق.
-      patch.creditLimit = normalizeCreditLimit(input.creditLimit);
+      const normalizedLimit = normalizeCreditLimit(input.creditLimit);
+      await assertActorCreditLimitCapTx(tx, actor, normalizedLimit);
+      patch.creditLimit = normalizedLimit;
     }
 
     // تصحيح الرصيد الافتتاحي (إدخال أوّليّ خاطئ) — يُحدَّث قيد OPENING ويُطبَّق الفارق على الرصيد الجاري

@@ -5,6 +5,21 @@ import { isPublicHost, isPublicPath } from "@/lib/siteHosts";
  * استوديو صور المنتجات يتطلب اتصالاً بالخادم والمخزن السحابي؛ وضع العمل دون اتصال محصور بنقطة البيع فقط.
  */
 export const COLD_OFFLINE_STUDIO_PATH = "/catalog/image-studio";
+export const STUDIO_APP_PATH = "/inventory/studio";
+export const LEGACY_PRODUCT_STUDIO_PATH = "/catalog/product-studio";
+export const STUDIO_ROUTE_PATHS = [
+  STUDIO_APP_PATH,
+  COLD_OFFLINE_STUDIO_PATH,
+  LEGACY_PRODUCT_STUDIO_PATH,
+] as const;
+
+export function isProductStudioRoute(location: string): boolean {
+  const rawPath = (location || "/").split(/[?#]/, 1)[0] || "/";
+  const cleanPath = rawPath.length > 1 ? rawPath.replace(/\/+$/, "") || "/" : rawPath;
+  return STUDIO_ROUTE_PATHS.some(
+    (studioPath) => cleanPath === studioPath || cleanPath.startsWith(`${studioPath}/`),
+  );
+}
 
 export function isColdOfflineStudioRoute(_location: string): boolean {
   return false;

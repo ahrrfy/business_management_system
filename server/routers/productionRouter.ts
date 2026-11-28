@@ -56,7 +56,7 @@ import {
 } from "@shared/recipeSubstitutionTypes";
 import { logAudit } from "../services/auditService";
 import { listMaterialsForRecipe } from "../services/catalog/productExtras";
-import { inventoryManagerProcedure, productsReadProcedure, router } from "../trpc";
+import { canSeeCostForUser, inventoryManagerProcedure, productsReadProcedure, router } from "../trpc";
 import { isDupEntry } from "@shared/errorMap.ar";
 import { canonicalOperationAllowed } from "../services/authorization/operationAuthority";
 import { productRecipeDefinitionSchema, productRecipeFingerprintSchema } from "@shared/productRecipeSave";
@@ -355,8 +355,18 @@ export const productionRouter = router({
     .query(({ input, ctx }) => {
       // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن وحدهما يحترمان branchId المُرسَل (تقارير عبر-الفروع)؛
       // مدير الفرع وغيره مقصورون بفرعهم المُسنَد.
-      const elevated = ctx.user.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط
-      const branchId = elevated ? input?.branchId : Number(ctx.user.branchId ?? 0) || undefined;
+      const elevated = canCrossBranches(ctx.user);
+      if (!elevated && ctx.user.branchId == null) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذر عرض مستندات الانتاج",
+            why: "لا يوجد فرع مسند لحسابك لتصفية مستندات الانتاج",
+            doThis: "اطلب من مسؤول النظام اسناد فرع لحسابك ثم اعد المحاولة",
+          }),
+        });
+      }
+      const branchId = elevated ? input?.branchId : Number(ctx.user.branchId);
       return listProductionsFiltered({
         branchId,
         status: input?.status,
@@ -370,9 +380,25 @@ export const productionRouter = router({
 
   get: inventoryManagerProcedure
     .input(z.object({ productionOrderId: z.number().int().positive() }))
-    .query(({ input, ctx }) =>
-      getProduction(input.productionOrderId, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1, role: ctx.user.role })
-    ),
+    .query(({ input, ctx }) => {
+      const elevated = canCrossBranches(ctx.user);
+      if (!elevated && ctx.user.branchId == null) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذر قراءة مستند الانتاج",
+            why: "لا يوجد فرع مسند لحسابك للتحقق من تبعية مستند الانتاج",
+            doThis: "اطلب من مسؤول النظام اسناد فرع لحسابك ثم اعد المحاولة",
+          }),
+        });
+      }
+      return getProduction(input.productionOrderId, {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : 0,
+        role: ctx.user.role,
+        isOwner: ctx.user.isOwner,
+      });
+    }),
 
   /** معاينة «تشغيل بوصفة» حيّةً (بلا حركة): أشرطة المخزون + تفريق الهدر + أثر WAVG. */
   runPreview: inventoryManagerProcedure
@@ -390,10 +416,24 @@ export const productionRouter = router({
       // عزل مدير الفرع (قرار المالك ١٢/٨) — كان هذا المسار يمرّر branchId خامّاً، فيكشف
       // **أرصدة فرعٍ آخر** في أشرطة المتاح لمدير فرعٍ يبدّل الرقم بطلبٍ مباشر. نفس تعبير
       // `elevated` المستعمل في list/create أعلاه كي لا تنحرف السياسة داخل الراوتر الواحد.
-      const elevated = ctx.user.role === "admin";
+      const elevated = canCrossBranches(ctx.user);
       const branchId = elevated
         ? Number(input.branchId ?? ctx.user.branchId ?? 0) || null
         : Number(ctx.user.branchId ?? 0) || null;
+      if (!branchId) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذر معاينة تشغيل الوصفة",
+            why: elevated
+              ? "لم يتم اختيار فرع التشغيل لمعاينة ارصدة المواد"
+              : "لا يوجد فرع مسند لحسابك لمعاينة ارصدة المواد",
+            doThis: elevated
+              ? "اختر الفرع المستهدف من شاشة الانتاج ثم اعد المحاولة"
+              : "اطلب من مسؤول النظام اسناد فرع لحسابك ثم اعد المحاولة",
+          }),
+        });
+      }
       return runPreview({ ...input, branchId });
     }),
 
@@ -411,7 +451,7 @@ export const productionRouter = router({
       })
     )
     .query(({ input, ctx }) => {
-      const elevated = ctx.user.role === "admin";
+      const elevated = canCrossBranches(ctx.user);
       const branchId = elevated
         ? Number(input.branchId ?? ctx.user.branchId ?? 0)
         : Number(ctx.user.branchId ?? 0);
@@ -448,7 +488,7 @@ export const productionRouter = router({
     .mutation(async ({ input, ctx }) => {
       // عزل الفرع (تدقيق ١٧/٧): createProduction كان يستعمل input.branchId مباشرةً (ترقيم/استهلاك/إنتاج)
       // ⇒ دورٌ مُنح inventory=FULL (غير مدير) يُنتج/يستهلك في فرعٍ آخر. غير admin/manager يُجبَر على فرعه.
-      const elevated = ctx.user.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط
+      const elevated = canCrossBranches(ctx.user);
       const assignedBranchId = ctx.user.branchId == null ? null : Number(ctx.user.branchId);
       if (!elevated && assignedBranchId == null) {
         throw new TRPCError({
@@ -517,7 +557,23 @@ export const productionRouter = router({
   cancel: inventoryManagerProcedure
     .input(z.object({ productionOrderId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
-      const res = await cancelProduction(input.productionOrderId, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1, role: ctx.user.role });
+      const elevated = canCrossBranches(ctx.user);
+      if (!elevated && ctx.user.branchId == null) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذر الغاء مستند الانتاج",
+            why: "لا يوجد فرع مسند لحسابك للتحقق من تبعية مستند الانتاج",
+            doThis: "اطلب من مسؤول النظام اسناد فرع لحسابك ثم اعد المحاولة",
+          }),
+        });
+      }
+      const res = await cancelProduction(input.productionOrderId, {
+        userId: ctx.user.id,
+        branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : 0,
+        role: ctx.user.role,
+        isOwner: ctx.user.isOwner,
+      });
       await logAudit(ctx, { action: "production.cancel", entityType: "production", entityId: input.productionOrderId });
       return res;
     }),
@@ -541,7 +597,12 @@ export const productionRouter = router({
           limit: z.number().int().positive().max(200).default(100),
         }),
       )
-      .query(({ input }) => listMaterialsForRecipe(input.query, input.limit)),
+      .query(async ({ input, ctx }) => {
+        const rows = await listMaterialsForRecipe(input.query, input.limit);
+        return canSeeCostForUser(ctx.user)
+          ? rows
+          : rows.map((r) => ({ ...r, costPrice: null }));
+      }),
 
     /** وصفة منتج محدد (خدمة أو مادي) مع متغيّره الأساس ووحدته للعرض المباشر في بطاقة المنتج */
     forProduct: productsReadProcedure
@@ -605,16 +666,43 @@ export const productionRouter = router({
         }),
       )
       .query(({ input, ctx }) => {
-        const elevated = ctx.user.role === "admin";
+        const elevated = canCrossBranches(ctx.user);
         const effectiveBranchId = elevated
           ? Number(input.branchId ?? ctx.user.branchId ?? 0) || null
           : Number(ctx.user.branchId ?? 0) || null;
-        return checkRecipeMaterialsAvailability({ branchId: effectiveBranchId ?? 0, lines: input.lines });
+        if (!effectiveBranchId) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "تعذر فحص توفر مواد الوصفة",
+              why: elevated
+                ? "لم يتم تحديد الفرع المطلوب فحص ارصدته"
+                : "لا يوجد فرع مسند لحسابك لفحص ارصدة المواد",
+              doThis: elevated
+                ? "اختر الفرع من الشاشة ثم اعد المحاولة"
+                : "اطلب من مسؤول النظام اسناد فرع لحسابك ثم اعد المحاولة",
+            }),
+          });
+        }
+        return checkRecipeMaterialsAvailability({ branchId: effectiveBranchId, lines: input.lines });
       }),
 
     create: inventoryManagerProcedure.input(recipeInput).mutation(async ({ input, ctx }) => {
       try {
-        const res = await createRecipe(input, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1 });
+        if (!canCrossBranches(ctx.user) && ctx.user.branchId == null) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "تعذر انشاء الوصفة",
+              why: "لا يوجد فرع مسند لحسابك لتوثيق عملية الانشاء",
+              doThis: "اطلب من مسؤول النظام اسناد فرع لحسابك ثم اعد المحاولة",
+            }),
+          });
+        }
+        const res = await createRecipe(input, {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
+        });
         await logAudit(ctx, { action: "production.recipe.create", entityType: "productionRecipe", entityId: res.recipeId, newValue: { name: input.name } });
         return res;
       } catch (e: any) {
@@ -704,7 +792,7 @@ export const productionRouter = router({
     analyzeMultiRecipe: inventoryManagerProcedure
       .input(analyzeMultiRecipeRequirementsInputSchema)
       .query(async ({ input, ctx }) => {
-        const elevated = ctx.user.role === "admin";
+        const elevated = canCrossBranches(ctx.user);
         const assignedBranchId = ctx.user.branchId == null ? null : Number(ctx.user.branchId);
         if (!elevated && assignedBranchId == null) {
           throw new TRPCError({
@@ -736,7 +824,7 @@ export const productionRouter = router({
     produceMultiRecipe: inventoryManagerProcedure
       .input(produceMultiRecipeInputSchema)
       .mutation(async ({ input, ctx }) => {
-        const elevated = ctx.user.role === "admin";
+        const elevated = canCrossBranches(ctx.user);
         const assignedBranchId = ctx.user.branchId == null ? null : Number(ctx.user.branchId);
         if (!elevated && assignedBranchId == null) {
           throw new TRPCError({
@@ -808,7 +896,7 @@ export const productionRouter = router({
     analyzeRequirements: inventoryManagerProcedure
       .input(analyzeBundleRequirementsInputSchema)
       .query(async ({ input, ctx }) => {
-        const elevated = ctx.user.role === "admin";
+        const elevated = canCrossBranches(ctx.user);
         const assignedBranchId = ctx.user.branchId == null ? null : Number(ctx.user.branchId);
         if (!elevated && assignedBranchId == null) {
           throw new TRPCError({
@@ -840,7 +928,7 @@ export const productionRouter = router({
     produceComponents: inventoryManagerProcedure
       .input(produceBundleComponentsInputSchema)
       .mutation(async ({ input, ctx }) => {
-        const elevated = ctx.user.role === "admin";
+        const elevated = canCrossBranches(ctx.user);
         const assignedBranchId = ctx.user.branchId == null ? null : Number(ctx.user.branchId);
         if (!elevated && assignedBranchId == null) {
           throw new TRPCError({

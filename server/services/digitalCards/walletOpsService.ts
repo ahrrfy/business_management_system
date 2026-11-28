@@ -38,6 +38,7 @@ import {
   finalizeOwnerSystemVoucherTx,
 } from "../voucher/create";
 import { resolveApprovalActor } from "../approval/ownerGate";
+import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
 import { assertInboundPaymentMethodEnabled } from "../inboundPaymentPolicy";
 import { createPostingIntent, creditLine, debitLine } from "../accounting/postingEngine";
 
@@ -200,8 +201,18 @@ export async function deposit(
     .where(eq(digitalProviders.id, Number(w.providerId)))
     .limit(1);
 
-  if (input.paymentMethod === "CASH") {
-    // المزوّد أمين خارجي؛ لا نزيد المحفظة ولا نخرج نقداً قبل owner/maker-checker.
+  const authority = await loadCurrentOperationalAuthorityTx(tx, actor.userId);
+  const transferExceedsVoucherCap =
+    input.paymentMethod !== "CASH" &&
+    !authority.isOwner &&
+    authority.caps.maxPaymentVoucherAmountIqd !== null &&
+    amount.gt(money(authority.caps.maxPaymentVoucherAmountIqd));
+
+  if (input.paymentMethod === "CASH" || transferExceedsVoucherCap) {
+    // المزود امين خارجي؛ النقد دائما او الحوالة المتجاوزة لسقف الصرف تتطلب اعتماد مالك ثان (Maker-Checker).
+    const pendingNotes = input.paymentMethod !== "CASH" && depositBankReference
+      ? [input.notes?.trim(), `مرجع الحوالة: ${depositBankReference}`].filter(Boolean).join(" — ")
+      : (input.notes ?? null);
     const pendingRes = await tx.insert(digitalWalletTransactions).values({
       walletId: input.walletId,
       branchId: Number(w.branchId),
@@ -214,16 +225,16 @@ export async function deposit(
       receiptId: null,
       status: "PENDING_APPROVAL",
       createdBy: actor.userId,
-      notes: input.notes ?? null,
+      notes: pendingNotes,
     });
     const transactionId = extractInsertId(pendingRes);
     const request = await createSystemPaymentRequestTx(tx, {
       branchId: Number(w.branchId),
       amount: toDbMoney(amount),
-      paymentMethod: "CASH",
+      paymentMethod: input.paymentMethod,
       partyType: "OTHER",
-      counterpartyName: prov?.supplierName ?? "مزوّد البطاقات الرقمية",
-      description: `طلب إيداع رصيد في محفظة «${w.name}»`,
+      counterpartyName: prov?.supplierName ?? "مزود البطاقات الرقمية",
+      description: `طلب ايداع رصيد في محفظة «${w.name}»${depositBankReference ? ` (مرجع: ${depositBankReference})` : ""}`,
       referenceNumber: `DIGITAL-WALLET-DEP-${transactionId}`,
       clientRequestId: `digital-wallet-deposit-${transactionId}`,
     }, actor, {
@@ -243,7 +254,9 @@ export async function deposit(
     );
     await auditLog(tx, actor, "digitalCards.wallet.depositRequested", input.walletId, {
       amount: toDbMoney(amount),
+      paymentMethod: input.paymentMethod,
       requestReceiptId: request.receiptId,
+      exceededVoucherCap: transferExceedsVoucherCap,
     });
     return {
       transactionId,
@@ -322,6 +335,8 @@ export async function deposit(
   });
   return { ...mv, receiptId };
 }
+
+export const recordTopup = deposit;
 
 /* ────────── السحب ────────── */
 

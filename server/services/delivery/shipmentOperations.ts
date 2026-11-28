@@ -335,6 +335,7 @@ export async function confirmShipmentDelivery(
               kind: "STAFF_CONFIRMED",
               collectedAmount: toDbMoney(allocations[index]),
               shortfallReason: input.shortfallReason,
+              handshakeOtp: (input as { handshakeOtp?: string }).handshakeOtp,
             },
           },
           actor,

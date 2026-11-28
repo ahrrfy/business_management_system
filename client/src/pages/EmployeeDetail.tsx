@@ -294,7 +294,12 @@ export default function EmployeeDetail() {
         </TabsContent>
 
         <TabsContent value="contracts">
-          <EmployeeContractsTab employeeId={id} />
+          <EmployeeContractsTab
+            employeeId={id}
+            defaultSalary={e.salary}
+            defaultAllowances={e.allowances}
+            defaultJobTitle={e.position}
+          />
         </TabsContent>
 
         <TabsContent value="custody">

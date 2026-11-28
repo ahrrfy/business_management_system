@@ -447,7 +447,7 @@ export async function commitDraft(input: CommitDraftInput, actor: Actor & { role
     )[0];
     if (!draft) throw new TRPCError({ code: "NOT_FOUND", message: "المسوّدة غير موجودة" });
     // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران (owner مُطبَّع ⇒ admin)؛ المدير مقيَّدٌ بفرعه.
-    const elevated = actor.role === "admin";
+    const elevated = actor.role === "admin" || actor.isOwner === true;
     if (!elevated && (actor.branchId == null || Number(draft.branchId) !== Number(actor.branchId))) {
       throw new TRPCError({ code: "FORBIDDEN", message: "المسوّدة تخصّ فرعاً آخر" });
     }

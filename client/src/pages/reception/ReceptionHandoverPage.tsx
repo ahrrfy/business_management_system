@@ -36,6 +36,7 @@ import { isPosPaymentMethodEnabled, posPaymentRejectionMessage } from "@shared/p
 import { paymentMethodLabel } from "@/lib/paymentMethod";
 import { cn } from "@/lib/utils";
 import { ManagerApprovalDialog } from "@/components/reception/ManagerApprovalDialog";
+import { useReceptionBranchId } from "@/components/reception/ReceptionBranchGate";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { useInvoiceReceiptPrinter } from "@/hooks/useInvoiceReceiptPrinter";
 import { useInvoiceActionPermissions } from "@/hooks/useInvoiceActionPermissions";
@@ -122,7 +123,7 @@ export default function ReceptionHandoverPage() {
   const utils = trpc.useUtils();
 
   const me = trpc.auth.me.useQuery();
-  const branchId = me.data?.branchId;
+  const branchId = useReceptionBranchId(me.data?.branchId);
   const { printAuthorizedDocument } = useInvoiceReceiptPrinter(me.data, me.data?.id);
   const printHandoverInvoice = useCallback(async (invoiceId: number, reprint: boolean, win: Window | null) => {
     try {

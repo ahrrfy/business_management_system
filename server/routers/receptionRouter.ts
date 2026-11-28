@@ -32,6 +32,7 @@ import { verifyManagerApproval } from "./saleRouter";
 import { managerApprovalSchema } from "@shared/managerApproval";
 import { retryOnDeadlock } from "../lib/retryDeadlock";
 import { retryOnDup } from "../lib/retryDup";
+import { canCrossBranches } from "../lib/branchAuthority";
 import { router, workordersCashierProcedure, workordersExecProcedure,
   receptionDuplicateReadProcedure,
 } from "../trpc";
@@ -44,12 +45,24 @@ import {withTx} from "../services/tx";
 
 /** عزل الفرع (نمط deliveryRouter.effectiveBranch): المرتفعون يعبرون بـbranchId صريح؛
  *  غيرهم يُجبَرون على فرعهم، وغيابه = FORBIDDEN. */
-function effectiveBranch(ctx: { user: { role?: string | null; branchId?: number | null } }, requested?: number | null,
+function effectiveBranch(
+  ctx: { user: { role?: string | null; isOwner?: boolean | null; branchId?: number | null } },
+  requested?: number | null,
 ) {
-  const elevated = ctx.user.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران
-  if (elevated) return (
-      requested ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : null)
-    );
+  const elevated = canCrossBranches(ctx.user);
+  if (elevated) {
+    return requested ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
+  }
+  if (requested != null && ctx.user.branchId != null && Number(requested) !== Number(ctx.user.branchId)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر تنفيذ العملية على فرع اخر",
+        why: "حسابك مقيد بفرعه المسند ولا يملك صلاحية عبور الفروع",
+        doThis: "استخدم الفرع المسند لحسابك او راجع مسؤول النظام",
+      }),
+    });
+  }
   return ctx.user.branchId != null ? Number(ctx.user.branchId) : null;
 }
 
@@ -265,6 +278,7 @@ export const receptionRouter = router({
         userId: ctx.user.id,
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
+        isOwner: ctx.user.isOwner,
       };
       const result = await collectOnReceptionInvoice(input, actor as never);
       // إفصاح «قَبَضَها» (§٩.٣): كل تسديدٍ يسمّي فاعله ووردية درجه — الرقابة اللاحقة أرخص من المنع.
@@ -305,6 +319,7 @@ export const receptionRouter = router({
         userId: ctx.user.id,
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
+        isOwner: ctx.user.isOwner,
       };
       const result = await retryOnDeadlock(() =>
         collectDeposit(
@@ -354,6 +369,7 @@ export const receptionRouter = router({
         userId: ctx.user.id,
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
+        isOwner: ctx.user.isOwner,
       };
       // اعتماد المدير (اختياريّ): يُتحقَّق بالمُتحقِّق القانونيّ الوحيد verifyManagerApproval
       // (حدّ معدّل + توقيت ثابت + SOD «لا اعتماد ذاتيّ» + عزل فرع). تُمرّر الهوية للخدمة
@@ -400,6 +416,7 @@ export const receptionRouter = router({
         userId: ctx.user.id,
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
+        isOwner: ctx.user.isOwner,
       };
       return listDraftPayments(input.draftId, actor as never);
     }),
@@ -416,10 +433,13 @@ export const receptionRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const branchId = effectiveBranch(ctx, input.branchId);
-      if (!branchId) throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم",
-        });
+      if (!branchId) throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
+        what: "تعذر تحديد فرع الاستقبال",
+        why: "لا يوجد فرع مسند او مختار لتنفيذ عملية حفظ المسودة",
+        doThis: "اختر فرع الاستقبال اولا او اطلب من المدير اسناد فرع لحسابك",
+      }) });
       assertDraftImages(input.lines);
-      const actor = { userId: ctx.user.id, branchId, role: ctx.user.role };
+      const actor = { userId: ctx.user.id, branchId, role: ctx.user.role, isOwner: ctx.user.isOwner };
       const res = await retryOnDup(() => promoteDraft({ branchId, shiftId: input.shiftId, clientRequestId: input.clientRequestId, header: input.header, lines: input.lines,
         }, actor as never,
         auditMetadataFromContext(ctx),
@@ -442,8 +462,7 @@ export const receptionRouter = router({
   draftGet: workordersExecProcedure
     .input(z.object({ draftId: z.number().int().positive() }))
     .query(({ input, ctx }) => {
-      const actor = { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null, role: ctx.user.role,
-      };
+      const actor = { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null, role: ctx.user.role, isOwner: ctx.user.isOwner };
       return getDraft(input.draftId, actor as never);
     }),
 
@@ -461,9 +480,12 @@ export const receptionRouter = router({
     )
     .query(({ input, ctx }) => {
       const branchId = effectiveBranch(ctx, input.branchId);
-      if (!branchId) throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم",
-        });
-      const actor = { userId: ctx.user.id, branchId, role: ctx.user.role };
+      if (!branchId) throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
+        what: "تعذر عرض مسودات الاستقبال",
+        why: "لا يوجد فرع مسند او مختار لعرض المسودات",
+        doThis: "اختر فرع الاستقبال اولا او راجع مسؤول النظام لاسناد فرع",
+      }) });
+      const actor = { userId: ctx.user.id, branchId, role: ctx.user.role, isOwner: ctx.user.isOwner };
       return listDrafts({ ...input, branchId }, actor as never);
     }),
 
@@ -477,8 +499,7 @@ export const receptionRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       assertDraftImages(input.lines);
-      const actor = { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null, role: ctx.user.role,
-      };
+      const actor = { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null, role: ctx.user.role, isOwner: ctx.user.isOwner };
       const res = await syncDraft(input, actor as never);
       // I22: تدقيقٌ بقبل/بعد للمبالغ والعناوين فقط — لا designImages/printSpec في الحمولة أبداً.
       await logAudit(ctx, {
@@ -562,9 +583,15 @@ export const receptionRouter = router({
           }),
         });
       }
-      const elevated = ctx.user.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران
+      const elevated = canCrossBranches(ctx.user);
       if (!elevated && ctx.user.branchId == null) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم",
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذر تثبيت مسودة الاستقبال",
+            why: "لا يوجد فرع مسند لهذا الحساب",
+            doThis: "اطلب من مسؤول النظام اسناد فرع لحسابك ثم اعد المحاولة",
+          }),
         });
       }
       let approvedBy: number | null = null;
@@ -572,13 +599,14 @@ export const receptionRouter = router({
         approvedBy = await verifyManagerApproval(
           input.managerApproval,
           ctx,
-          ctx.user.branchId != null ? Number(ctx.user.branchId) : 0,
+          elevated ? undefined : (ctx.user.branchId != null ? Number(ctx.user.branchId) : undefined),
         );
       }
       const actor = {
         userId: ctx.user.id,
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
+        isOwner: ctx.user.isOwner,
       };
       // ش٥ (مراجعة عدائية ٦/٨): سلّتا زين متزامنتان تتصادمان حتماً على قفل فجوة نطاق TELECOM
       // (فحص الكود الأحاديّ على نطاقٍ فارغ) — retryOnDeadlock يعيد الخاسرة نظيفةً (المفاتيح
@@ -631,8 +659,7 @@ export const receptionRouter = router({
     }),
     )
     .mutation(async ({ input, ctx }) => {
-      const actor = { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null, role: ctx.user.role,
-      };
+      const actor = { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null, role: ctx.user.role, isOwner: ctx.user.isOwner };
       const res = await cancelDraft(input, actor as never);
       await logAudit(ctx, {
         action: "reception.draftCancel",

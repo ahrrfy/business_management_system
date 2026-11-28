@@ -1,6 +1,7 @@
 import { type Dispatch, type SetStateAction } from "react";
 import { ChevronDown, ChevronUp, SlidersHorizontal, X } from "lucide-react";
 import { AppSelect } from "@/components/ui/AppSelect";
+import { ScopedBranchSelect, type BranchScopedActor } from "@/components/form/ScopedBranchSelect";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -26,6 +27,7 @@ export interface ExpenseFiltersProps {
   setAdvancedOpen: Dispatch<SetStateAction<boolean>>;
   activeChips: { key: string; label: string; clear: () => void }[];
   resetFilters: () => void;
+  user?: BranchScopedActor | null;
   branches: RouterOutputs["branches"]["list"];
   categories: RouterOutputs["expenses"]["categories"]["list"];
 }
@@ -36,6 +38,7 @@ export function ExpenseFilters({
   setAdvancedOpen,
   activeChips,
   resetFilters,
+  user,
   branches,
   categories,
 }: ExpenseFiltersProps) {
@@ -123,19 +126,15 @@ export function ExpenseFilters({
             <Label htmlFor="expense-branch" className="text-xs">
               الفرع
             </Label>
-            <AppSelect
+            <ScopedBranchSelect
               id="expense-branch"
               className="h-9"
+              user={user}
+              branches={branches}
               value={String(branchId)}
               onValueChange={(value) => setBranchId(value ? Number(value) : "")}
-            >
-              <option value="">كل الفروع</option>
-              {branches.map((branch) => (
-                <option key={branch.id} value={branch.id}>
-                  {branch.name}
-                </option>
-              ))}
-            </AppSelect>
+              allOptionLabel="كل الفروع"
+            />
           </div>
           <div className="space-y-1">
             <Label htmlFor="expense-status" className="text-xs">

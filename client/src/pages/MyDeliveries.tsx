@@ -142,6 +142,7 @@ export default function MyDeliveries() {
     onSuccess: (res) => {
       notify.ok(`تم تسجيل تسليم ${res.consignmentNumber}`);
       setPartialTarget(null);
+      setOnlineDeliveryTarget(null);
       void utils.courier.myDeliveries.invalidate();
     },
     onError: (e) => {
@@ -187,8 +188,12 @@ export default function MyDeliveries() {
     if (row.kind === "consignment") {
       const payload = viewedConsignmentClaim(row);
       if (!payload) {
-        notify.warn("تعذّر تأكيد التسليم", "حدّث توصيلاتي لعرض المطالبة ومبالغ فواتيرها الحالية.");
+        notify.warn("تعذر تأكيد التسليم", "حدث توصيلاتي لعرض المطالبة ومبالغ فواتيرها الحالية.");
         void utils.courier.myDeliveries.invalidate();
+        return;
+      }
+      if (row.requiresHandshakeOtp) {
+        setOnlineDeliveryTarget(row);
         return;
       }
       const isFree = row.deliveryFree || row.feeCollection === "SHOP";
@@ -211,17 +216,22 @@ export default function MyDeliveries() {
     setOnlineDeliveryTarget(row);
   }
 
-  function doPartialConfirm(row: DeliveryRow, collectedAmount: string, reason?: ShortfallReason, collectionEvidence?: string) {
+  function doPartialConfirm(row: DeliveryRow, collectedAmount: string, reason?: ShortfallReason, collectionEvidence?: string, handshakeOtp?: string) {
     const viewedClaim = viewedConsignmentClaim(row);
     if (!viewedClaim) {
       setPartialTarget(null);
-      notify.warn("تعذّر تأكيد التسليم", "حدّث توصيلاتي لعرض المطالبة ومبالغ فواتيرها الحالية.");
+      notify.warn("تعذر تأكيد التسليم", "حدث توصيلاتي لعرض المطالبة ومبالغ فواتيرها الحالية.");
       void utils.courier.myDeliveries.invalidate();
       return;
     }
     setConfirmingKey(rowKey(row));
-    const payload = { ...viewedClaim,
-      collectedAmount, ...(collectionEvidence ? { collectionEvidence } : {}), ...(reason ? { shortfallReason: reason } : {}) };
+    const payload = {
+      ...viewedClaim,
+      collectedAmount,
+      ...(collectionEvidence ? { collectionEvidence } : {}),
+      ...(reason ? { shortfallReason: reason } : {}),
+      ...(handshakeOtp ? { handshakeOtp } : {}),
+    };
     confirmCnM.mutate({ ...payload, clientRequestId: requestKey("actualCollection", payload) });
   }
 
@@ -411,7 +421,9 @@ export default function MyDeliveries() {
           row={partialTarget}
           pending={confirmCnM.isPending}
           onCancel={() => !confirmCnM.isPending && setPartialTarget(null)}
-          onConfirm={(amount, reason, evidence) => doPartialConfirm(partialTarget, amount, reason, evidence)}
+          onConfirm={(amount, reason, evidence, handshakeOtp) =>
+            doPartialConfirm(partialTarget, amount, reason, evidence, handshakeOtp)
+          }
         />
       )}
 
@@ -429,10 +441,23 @@ export default function MyDeliveries() {
       {onlineDeliveryTarget && (
         <OnlineDeliveryModal
           row={onlineDeliveryTarget}
-          pending={confirmM.isPending}
-          onCancel={() => !confirmM.isPending && setOnlineDeliveryTarget(null)}
+          pending={confirmM.isPending || confirmCnM.isPending}
+          onCancel={() => !(confirmM.isPending || confirmCnM.isPending) && setOnlineDeliveryTarget(null)}
           onConfirm={(handshakeOtp) => {
+            if (!handshakeOtp) return;
             setConfirmingKey(rowKey(onlineDeliveryTarget));
+            if (onlineDeliveryTarget.kind === "consignment") {
+              const payload = viewedConsignmentClaim(onlineDeliveryTarget);
+              if (!payload) {
+                setOnlineDeliveryTarget(null);
+                notify.warn("تعذر تأكيد التسليم", "حدث توصيلاتي لعرض المطالبة ومبالغ فواتيرها الحالية.");
+                void utils.courier.myDeliveries.invalidate();
+                return;
+              }
+              const reqPayload = { ...payload, handshakeOtp };
+              confirmCnM.mutate({ ...reqPayload, clientRequestId: requestKey("confirm", reqPayload) });
+              return;
+            }
             confirmM.mutate({ onlineOrderId: onlineDeliveryTarget.id, handshakeOtp });
           }}
         />
@@ -637,13 +662,15 @@ function PartialModal({
   row: DeliveryRow;
   pending: boolean;
   onCancel: () => void;
-  onConfirm: (amount: string, reason?: ShortfallReason, evidence?: string) => void;
+  onConfirm: (amount: string, reason?: ShortfallReason, evidence?: string, handshakeOtp?: string) => void;
 }) {
   const dueD = D(row.codDue ?? row.orderTotal ?? 0);
   const due = dueD.toFixed(2);
   const isRequest = row.fulfillmentRequestId != null || row.sourceType === "FULFILLMENT_REQUEST";
+  const requiresOtp = Boolean(row.requiresHandshakeOtp);
   const [amountStr, setAmountStr] = useState("");
   const [evidence, setEvidence] = useState("");
+  const [otp, setOtp] = useState("");
   const [reason, setReason] = useState<ShortfallReason>("PARTIAL_REFUSAL");
 
   useEffect(() => {
@@ -657,7 +684,9 @@ function PartialModal({
   const validMoney = /^(?:\d+|\d*\.\d{1,2})$/.test(amountStr);
   const actual = validMoney ? D(amountStr) : D(0);
   const excess = actual.gt(dueD) ? actual.minus(dueD) : D(0);
-  const isValidAmount = validMoney && actual.gte(0) && (isRequest || actual.lt(dueD)) && (!excess.gt(0) || evidence.trim().length >= 5);
+  const cleanOtp = otp.trim();
+  const isValidOtp = !requiresOtp || /^\d{4}$/.test(cleanOtp);
+  const isValidAmount = validMoney && actual.gte(0) && (isRequest || actual.lt(dueD)) && (!excess.gt(0) || evidence.trim().length >= 5) && isValidOtp;
   const shortage = actual.lt(dueD) ? dueD.minus(actual).toFixed(2) : "0.00";
 
   return (
@@ -740,6 +769,21 @@ function PartialModal({
               ))}
             </div>
           </div>
+          {requiresOtp && (
+            <div>
+              <label className="mb-1 block text-xs font-bold text-foreground">
+                رمز تسليم العميل السري (PIN - 4 ارقام) <span className="text-destructive">*</span>
+              </label>
+              <Input
+                value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                placeholder="ادخل الرمز المكون من 4 ارقام من العميل"
+                maxLength={4}
+                dir="ltr"
+                className="text-center font-mono font-bold tracking-widest"
+              />
+            </div>
+          )}
         </div>
 
         <div className="mt-5 flex items-center justify-end gap-2">
@@ -753,7 +797,7 @@ function PartialModal({
           </button>
           <button
             type="button"
-            onClick={() => isValidAmount && onConfirm(actual.toFixed(2), actual.lt(dueD) ? reason : undefined, evidence.trim() || undefined)}
+            onClick={() => isValidAmount && onConfirm(actual.toFixed(2), actual.lt(dueD) ? reason : undefined, evidence.trim() || undefined, requiresOtp ? cleanOtp : undefined)}
             disabled={pending || !isValidAmount}
             className="flex items-center gap-1.5 rounded-lg bg-[var(--sem-warn)] px-4 py-2 text-sm font-bold text-background transition hover:bg-[var(--sem-warn-hover)] disabled:opacity-50"
           >
@@ -847,7 +891,7 @@ function OnlineDeliveryModal({
   }, [pending, onCancel]);
 
   const cleanOtp = otp.trim();
-  const isValidOtp = cleanOtp.length === 0 || cleanOtp.length === 4;
+  const isValidOtp = /^\d{4}$/.test(cleanOtp);
 
   return (
     <div
@@ -891,7 +935,7 @@ function OnlineDeliveryModal({
               <KeyRound aria-hidden className="size-3.5 text-primary" />
               رمز تسليم العميل (PIN)
             </span>
-            <span className="text-[11px] font-normal text-muted-foreground">(اختياري للضرورة)</span>
+            <span className="text-[11px] font-semibold text-destructive">(الزامي - 4 ارقام)</span>
           </label>
           <input
             type="text"

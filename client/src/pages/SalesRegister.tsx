@@ -3,7 +3,11 @@
 import { useMemo, useState } from "react";
 import { ActorCell } from "@/components/data-table/ActorCell";
 import { ATTRIBUTION_LABELS } from "@shared/uiContracts";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { Link, useLocation } from "wouter";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ReportShell, type KpiItem } from "@/components/reports/ReportShell";
@@ -125,11 +129,13 @@ export default function SalesRegister() {
     [navigate],
   );
 
+  const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
+  const effectiveBranchId = resolveScopedBranchFilter(me.data, branchId);
   const q = trpc.reports.salesRegister.useQuery({
     from: period.from,
     to: period.to,
-    branchId: branchId ? Number(branchId) : undefined,
+    branchId: effectiveBranchId,
     q: query.trim() || undefined,
     limit: PAGE,
     offset: page * PAGE,
@@ -155,11 +161,12 @@ export default function SalesRegister() {
 
   // فلتر الاستعلام الحالي (بلا limit/offset) — يُكرَّر عبر offset لجلب كامل المطابق لا الصفحة فقط
   // (يُستعمل في التصدير والطباعة معاً حتى يبقى المطبوع مطابقاً للمُصدَّر لا الصفحة المعروضة فقط).
+  const branchLabel = resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل");
   function currentFilter() {
     return {
       from: period.from,
       to: period.to,
-      branchId: branchId ? Number(branchId) : undefined,
+      branchId: effectiveBranchId,
       q: query.trim() || undefined,
     };
   }
@@ -175,7 +182,12 @@ export default function SalesRegister() {
         { pageSize: 500 },
       );
       exportRows(all, {
-        filename: `سجلّ-المبيعات-${period.from}-${period.to}`,
+        filename: `سجل-المبيعات-${period.from}-${period.to}`,
+        title: "سجل المبيعات المفصل",
+        meta: [
+          { label: "الفترة", value: periodLabel },
+          { label: "الفرع", value: branchLabel },
+        ],
         columns: [
           { key: "invoiceDate", header: "التاريخ" },
           { key: "invoiceNumber", header: "الفاتورة" },
@@ -210,7 +222,7 @@ export default function SalesRegister() {
         title: "سجلّ المبيعات المفصّل",
         headerExtra: [
           { label: "الفترة", value: periodLabel },
-          { label: "الفرع", value: branchId ? (branches.data?.find((b) => b.id === branchId)?.name ?? String(branchId)) : "الكل" },
+          { label: "الفرع", value: branchLabel },
         ],
         columns: [
           { key: "date", label: "التاريخ" },
@@ -263,10 +275,14 @@ export default function SalesRegister() {
           <PeriodFilter value={period} onChange={changePeriod} />
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(value) => { setBranchId(value ? Number(value) : ""); setPage(0); }}>
-              <option value="">الكل</option>
-              {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
-            </AppSelect>
+            <ScopedBranchSelect
+              className="h-9"
+              user={me.data}
+              branches={branches.data}
+              value={String(branchId)}
+              onValueChange={(value) => { setBranchId(value ? Number(value) : ""); setPage(0); }}
+              allOptionLabel="الكل"
+            />
           </div>
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-muted-foreground">بحث</label>

@@ -1,6 +1,12 @@
 import { FilterField, ListToolbar, RowActions } from "@/components/list";
 import { treasuryOperationAllowed } from "@/lib/treasuryOperationAccess";
 import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  canUserCrossBranches,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { LoadingState } from "@/components/PageState";
 import { DataTable } from "@/components/data-table/DataTable";
 import { Button } from "@/components/ui/button";
@@ -139,8 +145,9 @@ export default function Shifts() {
   // (admin أي فرع، manager فرعه فقط)؛ الكاشير لا يرى الزرّ أصلاً (والخادم يرفضه لو حاول).
   const canCloseShift = treasuryOperationAllowed(me.data, "shifts.close", me.data?.role === "admin" || me.data?.role === "manager");
   const branches = trpc.branches.list.useQuery();
+  const effectiveBranchId = resolveScopedBranchFilter(me.data, branchId);
   const list = trpc.shifts.list.useQuery({
-    branchId: branchId ? Number(branchId) : undefined,
+    branchId: effectiveBranchId,
     status: status || undefined,
     shiftType: shiftType || undefined,
     varianceState: varianceState || undefined,
@@ -457,7 +464,7 @@ export default function Shifts() {
   }
 
   const activeFilterCount = [
-    branchId,
+    canUserCrossBranches(me.data) ? branchId : "",
     status !== "OPEN" ? (status || "ALL") : "",
     shiftType,
     varianceState,
@@ -498,7 +505,7 @@ export default function Shifts() {
       headerExtra: [
         {
           label: "الفرع",
-          value: branchId ? branchName(Number(branchId)) : "كل الفروع",
+          value: resolveScopedBranchLabel(me.data, branches.data, branchId, "كل الفروع"),
         },
         {
           label: "الفترة",
@@ -731,8 +738,10 @@ export default function Shifts() {
                   </AppSelect>
                 </FilterField>
                 <FilterField label="الفرع">
-                  <AppSelect
+                  <ScopedBranchSelect
                     className="h-9"
+                    user={me.data}
+                    branches={branches.data}
                     value={String(branchId)}
                     onValueChange={(value) =>
                       setFilter(
@@ -740,14 +749,8 @@ export default function Shifts() {
                         value ? Number(value) : "",
                       )
                     }
-                  >
-                    <option value="">كل الفروع</option>
-                    {(branches.data ?? []).map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </AppSelect>
+                    allOptionLabel="كل الفروع"
+                  />
                 </FilterField>
                 <FilterField label="من تاريخ">
                   <Input
@@ -787,7 +790,7 @@ export default function Shifts() {
                   (offset, limit) =>
                     utils.shifts.list
                       .fetch({
-                        branchId: branchId ? Number(branchId) : undefined,
+                        branchId: effectiveBranchId,
                         status: status || undefined,
                         shiftType: shiftType || undefined,
                         varianceState: varianceState || undefined,

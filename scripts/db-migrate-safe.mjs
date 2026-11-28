@@ -17,7 +17,7 @@ const MIN_SIZE = 2048;
 let newest = null;
 try {
   for (const name of readdirSync(backupDir)) {
-    if (!name.startsWith(`${db}-`) || !name.endsWith(".sql")) continue;
+    if (!name.startsWith(`${db}-`) || !name.endsWith(".sql") || name.endsWith(".drill.sql")) continue;
     const st = statSync(join(backupDir, name));
     if (!newest || st.mtimeMs > newest.mtimeMs) newest = { name, mtimeMs: st.mtimeMs, size: st.size };
   }

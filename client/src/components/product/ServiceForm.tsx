@@ -193,7 +193,7 @@ export default function ServiceForm() {
     return lines.reduce((sum, l) => {
       if (l.variantId === "" || !l.picked) return sum;
       const q = parseFloat(l.qty) || 0;
-      return sum + (parseFloat(l.picked.costPrice) || 0) * q;
+      return sum + (parseFloat(l.picked.costPrice ?? "0") || 0) * q;
     }, 0);
   }, [consumesMaterials, lines]);
   const totalCost = (parseFloat(directCost) || 0) + materialsCost;

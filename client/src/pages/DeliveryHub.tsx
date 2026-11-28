@@ -1030,16 +1030,15 @@ function InTransitTab() {
           row={staffConfirmTarget}
           pending={staffConfirm.isPending}
           onCancel={() => setStaffConfirmTarget(null)}
-          onConfirm={(collectedAmount, evidence, shortfallReason) => {
+          onConfirm={(collectedAmount, evidence, shortfallReason, handshakeOtp) => {
             confirmPrintRef.current = { win: preopenDocumentWindow(), row: staffConfirmTarget, collectedAmount, reference: evidence };
             staffConfirm.mutate({
               consignmentId: staffConfirmTarget.id,
               collectedAmount,
               evidence,
               clientRequestId: crypto.randomUUID(),
-              // Slice DFP1 (٣٠/٨/٢٦): سببُ العجز يُرسَل فقط حين وقع عجز — للحفاظ على توافق الحمولة
-              // للحالة السائدة (تحصيل كامل بلا سبب مطلوب). الخادم يرفضه إن لزم وغاب.
               ...(shortfallReason ? { shortfallReason } : {}),
+              ...(handshakeOtp ? { handshakeOtp } : {}),
             });
           }}
         />

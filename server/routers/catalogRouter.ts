@@ -18,7 +18,6 @@ import {
   listLabelsByProductIds,
   listLabelsByUnitIds,
   listMaterialsForRecipe,
-  listProductImages,
   listProductsAdmin,
   listStockByUnitIds,
   listUnitsForVariant,
@@ -527,7 +526,7 @@ export const catalogRouter = router({
         // قرار المالك: هذان الحقلان لهذه القائمة حصراً للمالك (admin) ومدير الفرع.
         // لا نعتمد على إخفاء الواجهة؛ الخدمة تعيد null لكل دور آخر.
         {
-          includeSensitivePrices: ctx.user.role === "admin" || ctx.user.role === "manager",
+          includeSensitivePrices: canSeeCostForUser(ctx.user),
         },
       ),
     ),
@@ -934,12 +933,12 @@ export const catalogRouter = router({
         limit: z.number().int().positive().max(200).default(100),
       }),
     )
-    .query(({ input }) => listMaterialsForRecipe(input.query, input.limit)),
-
-  /** v3-add-screens: صور منتج للعرض. */
-  productImages: productsReadProcedure
-    .input(z.object({ productId: z.number().int().positive() }))
-    .query(({ input }) => listProductImages(input.productId)),
+    .query(async ({ input, ctx }) => {
+      const rows = await listMaterialsForRecipe(input.query, input.limit);
+      return canSeeCostForUser(ctx.user)
+        ? rows
+        : rows.map((r) => ({ ...r, costPrice: null }));
+    }),
 
   /** قالب التخصيص المنظم لصفحة إدارة المنتج — يقرأه المدير فقط. */
   customizationTemplate: productsManagerProcedure
@@ -1038,7 +1037,16 @@ export const catalogRouter = router({
   // product-variants: قراءة منتج بكامل متغيّراته للتعديل (يكشف costPrice ⇒ مدير فأعلى).
   getForVariantEdit: productsManagerProcedure
     .input(z.object({ productId: z.number().int().positive() }))
-    .query(({ input }) => getProductForVariantEdit(input.productId)),
+    .query(async ({ input, ctx }) => {
+      const doc = await getProductForVariantEdit(input.productId);
+      if (!doc || canSeeCostForUser(ctx.user)) return doc;
+      return {
+        ...doc,
+        consignorId: null,
+        consignorName: null,
+        variants: doc.variants.map((v) => ({ ...v, costPrice: "" })),
+      };
+    }),
 
   // product-variants: تعديل منتج بنموذج المتغيّرات (تحديث/إضافة/تعطيل) ⇒ مدير فأعلى.
   updateProductVariants: productsManagerProcedure
@@ -1270,7 +1278,10 @@ export const catalogRouter = router({
         excludeProductId: z.number().int().positive().optional(),
       }),
     )
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
+      if (!canSeeCostForUser(ctx.user)) {
+        return { n: 0, minCost: null, maxCost: null, medianCost: null };
+      }
       const d = getDb();
       if (!d) return { n: 0, minCost: null, maxCost: null, medianCost: null };
       // فلترة اختيارية: brand أو productType يضيفان دقّةً حين تكون الفئة عريضة.
@@ -1323,7 +1334,8 @@ export const catalogRouter = router({
    */
   lastPurchaseCost: productsManagerProcedure
     .input(z.object({ variantId: z.number().int().positive() }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
+      if (!canSeeCostForUser(ctx.user)) return null;
       const d = getDb();
       if (!d) return null;
       const rows = await d.execute(sql`
