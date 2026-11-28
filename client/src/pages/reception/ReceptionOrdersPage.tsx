@@ -10,6 +10,8 @@ import { useSearch } from "wouter";
 import { ClipboardList } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import ReceptionOrderQueue from "@/components/reception/ReceptionOrderQueue";
+import { useReceptionBranchId } from "@/components/reception/ReceptionBranchGate";
+import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import StationPageHeader from "@/components/StationPageHeader";
 
 export default function ReceptionOrdersPage() {
@@ -18,11 +20,12 @@ export default function ReceptionOrdersPage() {
   const params = useMemo(() => new URLSearchParams(searchStr), [searchStr]);
   const shelfAudit = params.get("shelfAudit") === "1";
   const urlBranchRaw = Number(params.get("branchId"));
+  const gatedBranchId = useReceptionBranchId(me.data?.branchId);
   const adminBranchId =
-    me.data?.role === "admin" && Number.isSafeInteger(urlBranchRaw) && urlBranchRaw > 0
+    canUserCrossBranches(me.data) && Number.isSafeInteger(urlBranchRaw) && urlBranchRaw > 0
       ? urlBranchRaw
       : null;
-  const branchId = adminBranchId ?? (me.data?.branchId != null ? Number(me.data.branchId) : null);
+  const branchId = adminBranchId ?? gatedBranchId;
   // Polling كل ٢٠ث لبقاء الشارة عند العنوان مطابقةً للطابور — مرآةً لـReceptionOrderQueue (١٥ث)
   // مع تخفيفٍ للتقليل من ازدواج الاستعلامات. refetchOnWindowFocus لاصطياد الفنيّ الذي عاد للتبويب.
   const counts = trpc.workOrders.counts.useQuery(

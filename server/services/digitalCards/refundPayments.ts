@@ -15,6 +15,25 @@ import { createPostingIntent, creditLine, debitLine } from "../accounting/postin
 import type { Actor } from "../tx";
 import { loadRefundCaps } from "../returns/refundCaps";
 import { digitalInvoiceReturnAmounts } from "../returns/cashRounding";
+import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
+
+async function assertActorRefundCapTx(tx: Tx, actor: Actor, amountStr: string): Promise<void> {
+  const amt = money(amountStr);
+  if (amt.lte(0)) return;
+  const authority = await loadCurrentOperationalAuthorityTx(tx, actor.userId);
+  if (authority.isOwner || authority.caps.maxRefundAmountIqd === null) return;
+  const cap = money(authority.caps.maxRefundAmountIqd);
+  if (amt.gt(cap)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تجاوز السقف المالي المسموح لرد قيمة البطاقات الرقمية",
+        why: `مبلغ الاسترداد (${amt.toFixed(2)} د.ع) يتجاوز سقف الاسترداد المسموح لحسابك (${cap.toFixed(2)} د.ع)`,
+        doThis: "اطلب من المدير او المالك تنفيذ عملية رد البطاقة الرقمية",
+      }),
+    });
+  }
+}
 
 function refundError(why: string): never {
   throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
@@ -134,6 +153,7 @@ export async function reserveDigitalCardRefund(tx: Tx, context: DigitalRefundCon
     return { refundId: Number(existing.id), reserved: true as const, evidenced: existing.status !== "RESERVED",
       newReservation: false, grantToken: null, reservationExpiresAt: existing.reservationExpiresAt };
   }
+  await assertActorRefundCapTx(tx, actor, context.amount);
   const grantToken = randomUUID();
   const reservationExpiresAt = new Date(Date.now() + 120_000);
   const inserted = await tx.insert(digitalRefundPayments).values({ branchId: context.branchId, invoiceId: context.invoiceId,
@@ -205,6 +225,15 @@ export async function recordDigitalRefundEvidence(tx: Tx, context: DigitalRefund
 export async function executeDigitalRefund(tx: Tx, context: DigitalRefundContext, tender: DigitalRefundTender, actor: Actor,
   liabilityRole: "AR" | "OTHER_LIABILITY" = "AR") {
   if (money(context.amount).isZero()) return null;
+  const [priorCompleted] = await tx
+    .select({ id: digitalRefundPayments.id, receiptId: digitalRefundPayments.receiptId, status: digitalRefundPayments.status })
+    .from(digitalRefundPayments)
+    .where(eq(digitalRefundPayments.operationKey, context.operationKey))
+    .limit(1);
+  if (priorCompleted?.status === "COMPLETED") {
+    return { refundId: Number(priorCompleted.id), receiptId: Number(priorCompleted.receiptId), replay: true };
+  }
+  await assertActorRefundCapTx(tx, actor, context.amount);
   const row = await reserveRefund(tx, context, tender, actor, tender.method === "CASH");
   if (row.status === "COMPLETED") return { refundId: Number(row.id), receiptId: Number(row.receiptId), replay: true };
   if (tender.method === "CARD" && Number(row.confirmedBy) !== actor.userId && !(await resolveApprovalActor(tx, actor, { current: true })).isOwner) refundError("اعتمد رد البطاقة بحساب الموظف الذي أكد نجاحه أو بمعالجة المالك");

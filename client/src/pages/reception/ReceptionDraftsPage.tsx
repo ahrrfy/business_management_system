@@ -25,6 +25,7 @@ import { notify } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
 import { useLocation, useSearch } from "wouter";
 import { ReceptionDuplicateAlert } from "@/components/reception/ReceptionDuplicateAlert";
+import { useReceptionBranchId } from "@/components/reception/ReceptionBranchGate";
 import { ManagerApprovalDialog } from "@/components/reception/ManagerApprovalDialog";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
 import { printOrderCancellationReceipt } from "@/lib/printing/cashierLifecycleReceipts";
@@ -36,7 +37,7 @@ type RefundVars = RouterInputs["reception"]["refundDeposit"];
 export default function ReceptionDraftsPage() {
   const [, navigate] = useLocation();
   const me = trpc.auth.me.useQuery();
-  const branchId = me.data?.branchId != null ? Number(me.data.branchId) : null;
+  const branchId = useReceptionBranchId(me.data?.branchId);
   const isElevated = me.data?.role === "admin" || me.data?.role === "manager";
 
   const searchStr = useSearch();
@@ -348,9 +349,14 @@ export function DraftDetailsModal({
   const [, navigate] = useLocation();
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
+  const activeBranchId = useReceptionBranchId(me.data?.branchId);
   const draftQ = trpc.reception.draftGet.useQuery({ draftId });
   const paymentsQ = trpc.reception.paymentsOf.useQuery({ draftId });
-  const shiftQ = trpc.shifts.current.useQuery({ shiftType: "RECEPTION" });
+  const shiftBranchId = draftQ.data?.branchId != null ? Number(draftQ.data.branchId) : activeBranchId;
+  const shiftQ = trpc.shifts.current.useQuery(
+    { branchId: shiftBranchId ?? undefined, shiftType: "RECEPTION" },
+    { enabled: shiftBranchId != null },
+  );
 
   const [refundPaymentId, setRefundPaymentId] = useState<number | null>(null);
   const [refundAmount, setRefundAmount] = useState("");

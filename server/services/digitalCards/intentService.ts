@@ -49,7 +49,10 @@ import {
   lineDiscountExceedsThreshold,
 } from "../billing";
 import { GIFT_APPROVAL_THRESHOLD } from "../gifts/outbound";
+import Decimal from "decimal.js";
 import { money, sumMoney, toDbMoney } from "../money";
+import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
+import { assertDigitalDiscountWithinCaps } from "./mixedCartService";
 import { assertPeriodOpen } from "../periodLockService";
 import type { Actor } from "../tx";
 import {
@@ -754,6 +757,24 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
       digitalManualDiscount ||
       invoiceDiscountExceedsThreshold(referenceGross, invoiceNet);
     const giftApprovalNeeded = giftCostTotal.gt(money(GIFT_APPROVAL_THRESHOLD));
+    const manualInvoiceDiscount = Decimal.max(
+      money(0),
+      referenceGross.minus(invoiceNet),
+    );
+    if (manualInvoiceDiscount.gt(0)) {
+      const discountApproverId =
+        checkoutBase.priceOverrideApproved === true &&
+        checkoutBase.priceApprovedBy != null
+          ? checkoutBase.priceApprovedBy
+          : actor.userId;
+      const discountAuthority = await loadCurrentOperationalAuthorityTx(tx, discountApproverId);
+      assertDigitalDiscountWithinCaps(
+        discountAuthority,
+        referenceGross,
+        manualInvoiceDiscount,
+        "الفاتورة المختلطة",
+      );
+    }
     if (
       (belowCost || manualDiscount || giftApprovalNeeded) &&
       checkoutBase.priceOverrideApproved !== true
@@ -807,6 +828,25 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
   let creditLimitPreflight: { customerId: number; branchId: number; amount: string } | undefined;
   if (input.paymentMethod === "CREDIT") {
     const customerId = input.customerId!;
+    const creditAuthorizerId =
+      input.creditApprovalCapability === VERIFIED_DIGITAL_CREDIT_APPROVAL &&
+      input.creditApprovedBy != null
+        ? input.creditApprovedBy
+        : actor.userId;
+    const creditAuthority = await loadCurrentOperationalAuthorityTx(tx, creditAuthorizerId);
+    if (!creditAuthority.isOwner && creditAuthority.caps.maxCreditSaleLimitIqd !== null) {
+      const creditCap = money(creditAuthority.caps.maxCreditSaleLimitIqd);
+      if (money(expectedTotal).gt(creditCap)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تجاوز سقف البيع الاجل المسموح في البطاقات الرقمية",
+            why: `قيمة الفاتورة الاجلة (${money(expectedTotal).toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المعتمد (${creditCap.toFixed(2)} د.ع)`,
+            doThis: "اطلب اعتماد مدير يملك سقف ائتمان كاف او حول الدفع الى نقدي او بطاقة",
+          }),
+        });
+      }
+    }
     if (
       input.creditApprovalCapability === VERIFIED_DIGITAL_CREDIT_APPROVAL &&
       input.creditApprovedBy != null

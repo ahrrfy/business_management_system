@@ -4,7 +4,11 @@
 import { useMemo, useState } from "react";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { Link } from "wouter";
 import { ExternalLink } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -31,11 +35,12 @@ export default function ExpensesReport() {
   const [period, setPeriod] = useState<PeriodValue>(DEFAULT_PERIOD);
   const [branchId, setBranchId] = useState<number | "">("");
   const [tab, setTab] = useState<Tab>("category");
+  const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
   const q = trpc.reports.expensesReport.useQuery({
     from: period.from,
     to: period.to,
-    branchId: branchId ? Number(branchId) : undefined,
+    branchId: resolveScopedBranchFilter(me.data, branchId),
     payeeLimit: PAYEE_LIMIT,
   });
   const er: ER | undefined = q.data;
@@ -48,7 +53,7 @@ export default function ExpensesReport() {
       ]
     : [];
 
-  const branchLabel = branchId ? (branches.data?.find((b) => b.id === branchId)?.name ?? String(branchId)) : "الكل";
+  const branchLabel = resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل");
 
   const activeRows = useMemo(() => {
     if (!er) return [] as { label: string; amount: string; count: number }[];
@@ -62,6 +67,11 @@ export default function ExpensesReport() {
     const isCat = tab === "category";
     exportRows(activeRows, {
       filename: `المصروفات-${isCat ? "حسب-الفئة" : "حسب-جهة-الصرف"}-${period.from}-${period.to}`,
+      title: isCat ? "تقرير المصروفات - حسب الفئة" : "تقرير المصروفات - حسب جهة الصرف",
+      meta: [
+        { label: "الفترة", value: `${period.from} — ${period.to}` },
+        { label: "الفرع", value: branchLabel },
+      ],
       columns: [
         { key: "label", header: isCat ? "الفئة" : "جهة الصرف" },
         { key: "amount", header: "المبلغ", map: (r) => Number(r.amount) },
@@ -142,10 +152,14 @@ export default function ExpensesReport() {
           <PeriodFilter value={period} onChange={setPeriod} />
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(value) => setBranchId(value ? Number(value) : "")}>
-              <option value="">الكل</option>
-              {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
-            </AppSelect>
+            <ScopedBranchSelect
+              className="h-9"
+              user={me.data}
+              branches={branches.data}
+              value={String(branchId)}
+              onValueChange={(value) => setBranchId(value ? Number(value) : "")}
+              allOptionLabel="الكل"
+            />
           </div>
         </div>
       }

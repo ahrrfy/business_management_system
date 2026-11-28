@@ -53,7 +53,7 @@ export const courierRouter = router({
     .input(
       z.object({
         onlineOrderId: z.number().int().positive(),
-        handshakeOtp: z.string().trim().length(4).optional(),
+        handshakeOtp: z.string().trim().regex(/^\d{4}$/, "رمز التسليم السري يجب ان يتكون من 4 ارقام"),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -115,6 +115,7 @@ export const courierRouter = router({
         })).min(1).max(30).optional(),
         collectedAmount: nonNegMoneyString.optional(),
         collectionEvidence: z.string().trim().min(5).max(2000).optional(),
+        handshakeOtp: z.string().trim().regex(/^\d{4}$/, "رمز التسليم السري يجب ان يتكون من 4 ارقام").optional(),
         shortfallReason: z
           .enum(
             SHORTFALL_REASONS as unknown as [
@@ -142,6 +143,7 @@ export const courierRouter = router({
           expectedClaimAmount: input.expectedClaimAmount ?? null,
           expectedConsignmentClaims: input.expectedConsignmentClaims ?? null,
           shortfallReason: input.shortfallReason ?? null,
+          ...(input.handshakeOtp ? { handshakeOtpVerified: true } : {}),
         },
       });
       return res;

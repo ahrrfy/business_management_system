@@ -22,10 +22,27 @@ const CONTRACT_TYPE_LABELS: Record<string, string> = {
   SEASONAL: "عمل موسمي",
 };
 
-export function EmployeeContractsTab({ employeeId }: { employeeId: number }) {
+export function EmployeeContractsTab({
+  employeeId,
+  defaultSalary,
+  defaultAllowances,
+  defaultJobTitle,
+}: {
+  employeeId: number;
+  defaultSalary?: string | number | null;
+  defaultAllowances?: string | number | null;
+  defaultJobTitle?: string | null;
+}) {
   const { can } = useCatalogPeopleOperationAccess();
   const utils = trpc.useUtils();
   const q = trpc.hrEnterprise.contracts.list.useQuery({ employeeId }, { enabled: can("hrEnterprise.contracts.list") });
+  const empQ = trpc.employees.get.useQuery(
+    { id: employeeId },
+    { enabled: can("employees.get") && (defaultAllowances === undefined || defaultJobTitle === undefined) },
+  );
+  const resolvedDefaultSalary = defaultSalary !== undefined ? String(defaultSalary ?? "") : String(empQ.data?.salary ?? "");
+  const resolvedDefaultAllowances = defaultAllowances !== undefined ? String(defaultAllowances ?? "0") : String(empQ.data?.allowances ?? "0");
+  const resolvedDefaultJobTitle = defaultJobTitle !== undefined ? String(defaultJobTitle ?? "") : String(empQ.data?.position ?? "");
   const [open, setOpen] = useState(false);
   const [renewOpen, setRenewOpen] = useState(false);
   const [terminateOpen, setTerminateOpen] = useState(false);
@@ -40,9 +57,9 @@ export function EmployeeContractsTab({ employeeId }: { employeeId: number }) {
   const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
   const [endDate, setEndDate] = useState("");
   const [probationEndDate, setProbationEndDate] = useState("");
-  const [jobTitle, setJobTitle] = useState("");
-  const [basicSalary, setBasicSalary] = useState("");
-  const [allowances, setAllowances] = useState("0");
+  const [jobTitle, setJobTitle] = useState(resolvedDefaultJobTitle);
+  const [basicSalary, setBasicSalary] = useState(resolvedDefaultSalary);
+  const [allowances, setAllowances] = useState(resolvedDefaultAllowances);
   const [terms, setTerms] = useState("");
   const cancellingScheduled = selectedContract?.status === "DRAFT" && selectedContract.approvedAt != null;
 
@@ -60,7 +77,10 @@ export function EmployeeContractsTab({ employeeId }: { employeeId: number }) {
   const approveMut = trpc.hrEnterprise.contracts.approve.useMutation({
     onSuccess: async (result) => {
       notify.ok(result.status === "SCHEDULED" ? "تم اعتماد العقد؛ يبدأ تطبيقه عند حلول تاريخ السريان" : "تم تفعيل واعتماد العقد بنجاح");
-      await utils.hrEnterprise.contracts.list.invalidate({ employeeId });
+      await Promise.all([
+        utils.hrEnterprise.contracts.list.invalidate({ employeeId }),
+        utils.employees.get.invalidate({ id: employeeId }),
+      ]);
     },
     onError: (err) => notify.err(err),
   });
@@ -80,7 +100,10 @@ export function EmployeeContractsTab({ employeeId }: { employeeId: number }) {
       notify.ok(result.cancelledScheduled ? "تم إلغاء العقد المؤجل دون تغيير الأجر الحالي" : "تم إنهاء العقد بنجاح");
       setTerminateOpen(false);
       setSelectedContract(null);
-      await utils.hrEnterprise.contracts.list.invalidate({ employeeId });
+      await Promise.all([
+        utils.hrEnterprise.contracts.list.invalidate({ employeeId }),
+        utils.employees.get.invalidate({ id: employeeId }),
+      ]);
     },
     onError: (err) => notify.err(err),
   });
@@ -100,7 +123,7 @@ export function EmployeeContractsTab({ employeeId }: { employeeId: number }) {
       probationEndDate: probationEndDate || undefined,
       jobTitle: jobTitle.trim() || undefined,
       basicSalary: basicSalary || undefined,
-      allowances: allowances || undefined,
+      allowances: allowances !== "" ? allowances : resolvedDefaultAllowances,
       terms: terms.trim() || undefined,
     });
   };
@@ -137,7 +160,17 @@ export function EmployeeContractsTab({ employeeId }: { employeeId: number }) {
             حوكمة عقود العمل وتتبع فترات التجربة القانونية (الحد الأقصى 3 أشهر بموجب المادة 33 من قانون العمل العراقي).
           </p>
         </div>
-        <Button size="sm" onClick={() => setOpen(true)} className="gap-1.5" disabled={!can("hrEnterprise.contracts.create")}>
+        <Button
+          size="sm"
+          onClick={() => {
+            setBasicSalary(resolvedDefaultSalary);
+            setAllowances(resolvedDefaultAllowances);
+            setJobTitle(resolvedDefaultJobTitle);
+            setOpen(true);
+          }}
+          className="gap-1.5"
+          disabled={!can("hrEnterprise.contracts.create")}
+        >
           <Plus className="h-4 w-4" />
           تسجيل عقد جديد
         </Button>
@@ -289,16 +322,27 @@ export function EmployeeContractsTab({ employeeId }: { employeeId: number }) {
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="contract-probation">
-                  تاريخ نهاية فترة التجربة (أقصاها 3 أشهر بموجب المادة 33)
-                </Label>
-                <Input
-                  id="contract-probation"
-                  type="date"
-                  value={probationEndDate}
-                  onChange={(e) => setProbationEndDate(e.target.value)}
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="contract-job-title">المسمى الوظيفي في العقد</Label>
+                  <Input
+                    id="contract-job-title"
+                    placeholder="مثال: محاسب فرع"
+                    value={jobTitle}
+                    onChange={(e) => setJobTitle(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="contract-probation">
+                    نهاية التجربة (اقصاها 3 اشهر)
+                  </Label>
+                  <Input
+                    id="contract-probation"
+                    type="date"
+                    value={probationEndDate}
+                    onChange={(e) => setProbationEndDate(e.target.value)}
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

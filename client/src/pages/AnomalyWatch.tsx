@@ -4,7 +4,11 @@
 // تركّز سحوبات بضاعة الأمانة (ضابط تعويضيّ لـSOD السحب أحاديّ الفاعل).
 // الجداول تعرض الجميع والأعلام ترتّب لا تحجب. تصدير Excel متعدد الأوراق (ورقة لكل كاشف).
 import { useState } from "react";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { AlertTriangle, ExternalLink, Eye } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DraftDetailsModal } from "@/pages/reception/ReceptionDraftsPage";
@@ -147,11 +151,12 @@ export default function AnomalyWatch() {
   const [period, setPeriod] = useState<PeriodValue>(WEEK_PERIOD);
   const [branchId, setBranchId] = useState<number | "">("");
   const [activeDraftActionId, setActiveDraftActionId] = useState<number | null>(null);
+  const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
   const q = trpc.reports.anomalyWatch.useQuery({
     from: period.from,
     to: period.to,
-    branchId: branchId ? Number(branchId) : undefined,
+    branchId: resolveScopedBranchFilter(me.data, branchId),
   });
   const aw: AW | undefined = q.data;
 
@@ -170,7 +175,7 @@ export default function AnomalyWatch() {
       ]
     : [];
 
-  const branchLabel = branchId ? (branches.data?.find((b) => b.id === branchId)?.name ?? String(branchId)) : "الكل";
+  const branchLabel = resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل");
 
   function onExport() {
     if (!aw) return;
@@ -403,10 +408,14 @@ export default function AnomalyWatch() {
           <PeriodFilter value={period} onChange={setPeriod} />
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
-              <option value="">الكل</option>
-              {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
-            </AppSelect>
+            <ScopedBranchSelect
+              className="h-9"
+              user={me.data}
+              branches={branches.data}
+              value={String(branchId)}
+              onValueChange={(next) => setBranchId(next ? Number(next) : "")}
+              allOptionLabel="الكل"
+            />
           </div>
         </div>
       }

@@ -1141,6 +1141,7 @@ export const deliveryRouter = router({
          * اختياريّ في المخطّط لأنّ التحصيل الكامل لا يحتاجه؛ الخدمة تُلزمه ديناميكياً.
          */
         shortfallReason: z.enum(SHORTFALL_REASONS as readonly [string, ...string[]]).optional(),
+        handshakeOtp: z.string().trim().regex(/^\d{4}$/, "رمز التسليم السري يجب ان يتكون من 4 ارقام").optional(),
     }))
     .mutation(async ({ input, ctx }) => {
       const res = await retryOnDeadlock(async () => input.wholeShipment
@@ -1154,6 +1155,7 @@ export const deliveryRouter = router({
           collectedAmount: input.collectedAmount,
           evidence: input.evidence,
           shortfallReason: input.shortfallReason ?? null,
+          ...(input.handshakeOtp ? { handshakeOtpVerified: true } : {}),
         },
       });
       return res;

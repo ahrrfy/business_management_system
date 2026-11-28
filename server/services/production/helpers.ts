@@ -67,10 +67,17 @@ async function nextProductionNumber(tx: any, branchId: number): Promise<string> 
 /** عزل الفرع (قرار المالك ١٢/٨: عزل مدير الفرع): المالك/الأدمن فقط يعبُران (owner مُطبَّع ⇒ admin)؛
  *  المدير مقيَّدٌ بفرعه المُسنَد. */
 function assertProductionBranch(po: { branchId: number | string }, actor: Actor & { role?: string }) {
-  const elevated = actor.role === "admin";
+  const elevated = actor.role === "admin" || actor.isOwner === true;
   if (elevated) return;
-  if (Number(po.branchId) !== actor.branchId) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "المستند لا يخصّ فرعك" });
+  if (!actor.branchId || Number(po.branchId) !== Number(actor.branchId)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر الوصول الى مستند الانتاج",
+        why: "المستند يخص فرعا غير الفرع المسند لحسابك",
+        doThis: "افتح مستندات الفرع المسند لك فقط او راجع مسؤول النظام",
+      }),
+    });
   }
 }
 

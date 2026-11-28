@@ -2,6 +2,11 @@
 // عرض + تصدير Excel + طباعة A4 (ReportShell + printReportDoc).
 import { useMemo, useState } from "react";
 import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { type ColumnDef } from "@tanstack/react-table";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ReportShell, type KpiItem } from "@/components/reports/ReportShell";
@@ -33,11 +38,12 @@ export default function SalesByDimension() {
   const [branchId, setBranchId] = useState<number | "">("");
   const [dimension, setDimension] = useState<Dimension>("cashier");
 
+  const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
   const q = trpc.reports.salesByDimension.useQuery({
     from: period.from,
     to: period.to,
-    branchId: branchId ? Number(branchId) : undefined,
+    branchId: resolveScopedBranchFilter(me.data, branchId),
     dimension,
   });
 
@@ -171,6 +177,7 @@ export default function SalesByDimension() {
       title: `المبيعات حسب ${dimLabel}`,
       meta: [
         { label: "الفترة", value: periodLabel },
+        { label: "الفرع", value: resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل") },
         { label: "أساس الربحية", value: reportBasis },
         { label: "إيراد التوصيل المستقل", value: fmtAr(totals?.deliveryRevenue ?? "0") },
       ],
@@ -203,7 +210,7 @@ export default function SalesByDimension() {
       title: `المبيعات حسب ${dimLabel}`,
       headerExtra: [
         { label: "الفترة", value: periodLabel },
-        { label: "الفرع", value: branchId ? (branches.data?.find((b) => b.id === branchId)?.name ?? String(branchId)) : "الكل" },
+        { label: "الفرع", value: resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل") },
         { label: "المحور", value: dimLabel },
         { label: "إيراد التوصيل المستقل", value: fmtAr(totals?.deliveryRevenue ?? "0") },
       ],
@@ -284,10 +291,14 @@ export default function SalesByDimension() {
           </div>
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(value) => setBranchId(value ? Number(value) : "")}>
-              <option value="">الكل</option>
-              {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
-            </AppSelect>
+            <ScopedBranchSelect
+              className="h-9"
+              user={me.data}
+              branches={branches.data}
+              value={String(branchId)}
+              onValueChange={(value) => setBranchId(value ? Number(value) : "")}
+              allOptionLabel="الكل"
+            />
           </div>
         </div>
       }

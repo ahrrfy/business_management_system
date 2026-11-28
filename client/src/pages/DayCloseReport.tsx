@@ -4,7 +4,11 @@
 import { shiftTypeLabel } from "@/lib/labels";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, AlertTriangle, Wallet, Building2, Clock, ArrowLeftRight, ChevronLeft, ChevronRight, Vault, LockKeyhole, RotateCcw } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -124,14 +128,13 @@ export default function DayCloseReport() {
   const me = trpc.auth.me.useQuery();
   const utils = trpc.useUtils();
 
+  const scopedFilterBranchId = resolveScopedBranchFilter(me.data, branchId);
   const q = trpc.reports.dayCloseReconciliation.useQuery({
     date,
-    branchId: branchId ? Number(branchId) : undefined,
+    branchId: scopedFilterBranchId,
   }, { enabled: treasuryOperationAllowed(me.data, "reports.dayCloseReconciliation", true) });
   const dc: DC | undefined = q.data;
-  // الراوتر يفرض فرع المدير حتى لو ترك محدّد «كل الفروع» فارغاً. اعتمد النطاق
-  // الموثّق في نتيجة الخادم للعنوان والجرد، لا قيمة المحدّد غير الموثوقة.
-  const effectiveBranchId: number | "" = dc?.branchId ?? branchId;
+  const effectiveBranchId: number | "" = dc?.branchId ?? scopedFilterBranchId ?? "";
   const dailyQ = trpc.treasury.dailyCashReconciliation.useQuery(
     { branchId: Number(effectiveBranchId || 0), businessDate: date },
     { enabled: effectiveBranchId !== "" && treasuryOperationAllowed(me.data, "treasury.dailyCashReconciliation", true) },
@@ -182,9 +185,7 @@ export default function DayCloseReport() {
     onError: (error) => notify.err(error),
   });
 
-  const branchLabel = effectiveBranchId
-    ? branches.data?.find((b) => b.id === effectiveBranchId)?.name ?? String(effectiveBranchId)
-    : "كل الفروع";
+  const branchLabel = resolveScopedBranchLabel(me.data, branches.data, effectiveBranchId, "كل الفروع");
 
   const driftTone = (drift: string | null): "positive" | "negative" | "warning" | "default" => {
     if (drift == null) return "default";
@@ -591,18 +592,14 @@ export default function DayCloseReport() {
           </div>
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect
+            <ScopedBranchSelect
               className="h-9"
+              user={me.data}
+              branches={branches.data}
               value={String(effectiveBranchId)}
               onValueChange={(next) => setBranchId(next ? Number(next) : "")}
-            >
-              <option value="">كل الفروع</option>
-              {branches.data?.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </AppSelect>
+              allOptionLabel="كل الفروع"
+            />
           </div>
         </div>
       }

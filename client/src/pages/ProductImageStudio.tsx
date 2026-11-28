@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Camera,
   CheckCircle2,
@@ -78,14 +78,17 @@ export default function ProductImageStudio({
   const userRole = mockUserRole ?? user?.role;
   const canManage = useMemo(() => {
     if (mockCanManage !== undefined) return mockCanManage;
-    if (userRole === "admin" || userRole === "manager") return true;
+    if (user?.isOwner === true || userRole === "admin" || userRole === "manager") return true;
     if (user && hasOperationPolicy(user)) {
       return OPERATION_PERMISSIONS.some(
         (operation) =>
           operation.domain === "productStudio" &&
-          ["productStudio.approve", "productStudio.bulkApproveStudioTasks"].includes(
-            operation.path,
-          ) &&
+          [
+            "productStudio.approve",
+            "productStudio.bulkApproveStudioTasks",
+            "productStudio.managerImages",
+            "productStudio.listTemporaryStudioPhotographers",
+          ].includes(operation.path) &&
           operationDecision(user, operation.path).allowed,
       );
     }
@@ -103,8 +106,8 @@ export default function ProductImageStudio({
     if (requestedTab === "export" && canExport) return "export";
     return "workflow";
   });
+  const syncedInitialUrlTabRef = useRef(false);
 
-  // إعادة التوجيه للتبويب الأول إذا طلب غير المخوّل تبويباً إدارياً، ومزامنة التبويب المطلوب
   useEffect(() => {
     if (propInitialTab) {
       if (propInitialTab === "review" && canManage) {
@@ -116,14 +119,31 @@ export default function ProductImageStudio({
       } else {
         setActiveTab("workflow");
       }
-    } else if (
+      return;
+    }
+    if (!me.isLoading && !syncedInitialUrlTabRef.current) {
+      syncedInitialUrlTabRef.current = true;
+      if (urlTab === "review" && canManage) {
+        setActiveTab("review");
+        return;
+      }
+      if (urlTab === "library" && canManage) {
+        setActiveTab("library");
+        return;
+      }
+      if (urlTab === "export" && canExport) {
+        setActiveTab("export");
+        return;
+      }
+    }
+    if (
       (activeTab === "review" && !canManage) ||
       (activeTab === "library" && !canManage) ||
       (activeTab === "export" && !canExport)
     ) {
       setActiveTab("workflow");
     }
-  }, [propInitialTab, activeTab, canManage, canExport]);
+  }, [propInitialTab, urlTab, me.isLoading, activeTab, canManage, canExport]);
 
   if (me.isLoading && mockCanManage === undefined) {
     return (

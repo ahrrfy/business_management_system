@@ -1067,25 +1067,47 @@ export function evaluateCartPromotions(
       if (!line || line.quantity.lte(0)) continue;
 
       const lineGross = line.quantity.mul(line.unitPrice);
+      let effectiveLineDiscount = lineDiscount;
+      let clampedByCost = false;
+      if (rule.allowBelowCost !== true && line.costPrice != null && line.costPrice !== "") {
+        const baseCost = new Decimal(line.costPrice);
+        if (baseCost.gt(0)) {
+          const factor = line.conversionFactor != null && line.conversionFactor !== ""
+            ? new Decimal(line.conversionFactor)
+            : new Decimal(1);
+          const unitCostFloor = baseCost.mul(factor).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+          const minLineNet = unitCostFloor.mul(line.quantity).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+          const maxAllowedDiscount = Decimal.max(
+            new Decimal(0),
+            lineGross.minus(minLineNet),
+          ).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+          if (effectiveLineDiscount.gt(maxAllowedDiscount)) {
+            effectiveLineDiscount = maxAllowedDiscount;
+            clampedByCost = true;
+          }
+        }
+      }
+      if (effectiveLineDiscount.lte(0)) continue;
+
       const hasDiscountCap =
         rule.maxDiscountAmount != null &&
         rule.maxDiscountAmount !== "" &&
         new Decimal(rule.maxDiscountAmount).gt(0);
       const effectiveUnitPrice =
-        rule.type === "FIXED_PRICE" && rule.fixedPrice != null && !hasDiscountCap
+        rule.type === "FIXED_PRICE" && rule.fixedPrice != null && !hasDiscountCap && !clampedByCost
           ? new Decimal(rule.fixedPrice)
-          : lineGross.minus(lineDiscount).div(line.quantity);
+          : lineGross.minus(effectiveLineDiscount).div(line.quantity);
 
       lineAllocations.set(lineKey, {
         lineKey,
         promotionId: rule.id,
         promotionName: rule.name,
-        discountAmount: lineDiscount,
+        discountAmount: effectiveLineDiscount,
         effectiveUnitPrice,
       });
       discountedLines.add(lineKey);
       appliedPromotionIds.add(rule.id);
-      totalCartDiscount = totalCartDiscount.plus(lineDiscount);
+      totalCartDiscount = totalCartDiscount.plus(effectiveLineDiscount);
       ruleAppliedAny = true;
     }
 

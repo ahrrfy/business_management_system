@@ -180,7 +180,7 @@ export async function collectDeposit(input: CollectDepositInput, actor: Actor & 
         }),
       });
     }
-    const elevated = actor.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران
+    const elevated = actor.role === "admin" || actor.isOwner === true;
     if (!elevated && Number(draft.branchId) !== Number(actor.branchId)) {
       throw new TRPCError({
         code: "FORBIDDEN",
@@ -488,7 +488,7 @@ export async function refundDeposit(
       await tx.select().from(orderPayments).where(eq(orderPayments.id, input.paymentId)).for("update").limit(1)
     )[0]!;
 
-    const elevated = actor.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران
+    const elevated = actor.role === "admin" || actor.isOwner === true;
     if (!elevated && Number(draft.branchId) !== Number(actor.branchId)) {
       throw new TRPCError({
         code: "FORBIDDEN",

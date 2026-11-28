@@ -153,6 +153,7 @@ export function StudioAdminReviewPanel({
   const setPrimaryMutation = trpc.productStudio.setImagePrimary.useMutation();
 
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [primaryTaskIds, setPrimaryTaskIds] = useState<Set<number>>(new Set());
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [isApproving, setIsApproving] = useState(false);
@@ -187,9 +188,9 @@ export function StudioAdminReviewPanel({
       previewUrl: item.previewThumbUrl ?? null,
       hasCandidate: item.hasCandidate,
       sourceImageId: item.sourceImageId,
-      isPrimary: false,
+      isPrimary: primaryTaskIds.has(item.id),
     }));
-  }, [mockTasks, tasksQuery.data?.items]);
+  }, [mockTasks, tasksQuery.data?.items, primaryTaskIds]);
 
   const allSelected = tasks.length > 0 && selectedIds.size === tasks.length;
   const someSelected = selectedIds.size > 0 && selectedIds.size < tasks.length;
@@ -216,6 +217,7 @@ export function StudioAdminReviewPanel({
 
   const handleClearSelection = useCallback(() => {
     setSelectedIds(new Set());
+    setPrimaryTaskIds(new Set());
   }, []);
 
   // الاعتماد الجماعي
@@ -229,7 +231,11 @@ export function StudioAdminReviewPanel({
         await mockOnApprove(ids);
       } else {
         // تنفيذ الاعتماد الجماعي عبر إجراء واحد بدلاً من تجميع نداءات فردية في طلب دفعي واحد
-        const result = await bulkApproveMutation.mutateAsync({ taskIds: ids });
+        const selectedPrimaries = ids.filter((id) => primaryTaskIds.has(id));
+        const result = await bulkApproveMutation.mutateAsync({
+          taskIds: ids,
+          ...(selectedPrimaries.length > 0 ? { primaryTaskIds: selectedPrimaries } : {}),
+        });
         if ((result?.approvedCount ?? 0) === 0) {
           notify.err("تعذر اعتماد الصور المحددة — تأكد من اكتمال بيانات الصور وحالتها");
           return;
@@ -282,26 +288,28 @@ export function StudioAdminReviewPanel({
     }
   };
 
-  // تعيين الصورة كغلاف رئيسي للمنتج
+  // تعيين الصورة كغلاف رئيسي للمنتج عند الاعتماد
   const handleSetPrimary = async (task: StudioAdminReviewTask) => {
-    const targetId = task.sourceImageId;
-    if (!targetId && !mockOnSetPrimary) {
-      toast.info("يجب اعتماد الصورة ونشرها أولاً قبل تعيينها كغلاف رئيسي");
+    if (mockOnSetPrimary) {
+      try {
+        await mockOnSetPrimary(task.sourceImageId ?? task.id);
+        toast.success(`تم تعيين صورة "${task.productName}" كغلاف رئيسي`);
+      } catch (err: any) {
+        notify.err(err?.message || "تعذر تعيين الصورة كغلاف رئيسي");
+      }
       return;
     }
-    try {
-      if (mockOnSetPrimary) {
-        await mockOnSetPrimary(targetId ?? task.id);
-      } else if (targetId) {
-        await setPrimaryMutation.mutateAsync({ imageId: targetId });
+    setPrimaryTaskIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(task.id)) {
+        next.delete(task.id);
+      } else {
+        next.add(task.id);
       }
-      toast.success(`تم تعيين صورة "${task.productName}" كغلاف رئيسي`);
-      utils.productStudio.invalidate();
-      utils.catalog.adminList.invalidate();
-      utils.catalog.posList.invalidate();
-    } catch (err: any) {
-      notify.err(err?.message || "تعذر تعيين الصورة كغلاف رئيسي");
-    }
+      return next;
+    });
+    setSelectedIds((prev) => new Set(prev).add(task.id));
+    toast.info(`سيتم تعيين صورة "${task.productName}" كغلاف رئيسي فور الاعتماد`);
   };
 
   const formatTimestamp = (d?: Date | string | null): string => {
@@ -396,8 +404,26 @@ export function StudioAdminReviewPanel({
         </div>
       )}
 
+      {/* حالة خطأ جلب المهام */}
+      {!isLoading && !mockTasks && tasksQuery.isError && (
+        <div
+          data-testid="studio-review-error-state"
+          className="flex flex-col items-center justify-center p-10 text-center border border-destructive/30 rounded-lg bg-destructive/5 my-6 space-y-3"
+        >
+          <XCircle className="size-10 text-destructive" />
+          <h3 className="text-base font-bold text-destructive">تعذر تحميل طابور المراجعة</h3>
+          <p className="text-sm text-muted-foreground max-w-md">
+            {tasksQuery.error?.message || "حدث خطأ اثناء جلب مهام الاستوديو من الخادم."}
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={() => void tasksQuery.refetch()}>
+            <RefreshCw className="size-4 me-1.5" />
+            اعادة المحاولة
+          </Button>
+        </div>
+      )}
+
       {/* الحالة الفارغة */}
-      {!isLoading && tasks.length === 0 && (
+      {!isLoading && (!tasksQuery.isError || Boolean(mockTasks)) && tasks.length === 0 && (
         <div
           data-testid="studio-review-empty-state"
           className="flex flex-col items-center justify-center p-12 text-center border rounded-lg bg-card text-card-foreground shadow-sm my-6 space-y-3"
@@ -455,28 +481,25 @@ export function StudioAdminReviewPanel({
                     <button
                       type="button"
                       data-testid={`review-card-primary-btn-${task.id}`}
-                      disabled={!task.sourceImageId && !mockOnSetPrimary}
-                      className={`p-1.5 rounded-full backdrop-blur shadow-sm transition-all disabled:opacity-45 disabled:cursor-not-allowed ${
-                        task.isPrimary
+                      className={`p-1.5 rounded-full backdrop-blur shadow-sm transition-all ${
+                        task.isPrimary || primaryTaskIds.has(task.id)
                           ? "text-amber-500 bg-amber-50/95 dark:bg-amber-950/80 ring-1 ring-amber-400"
                           : "text-muted-foreground bg-background/90 hover:text-amber-500 hover:bg-background"
                       }`}
                       title={
-                        !task.sourceImageId && !mockOnSetPrimary
-                          ? "تُفعَّل بعد اعتماد الصورة ونشرها"
-                          : task.isPrimary
-                            ? "صورة رئيسية معتمدة"
-                            : "تعيين كصورة رئيسية للمنتج"
+                        task.isPrimary || primaryTaskIds.has(task.id)
+                          ? "محددة كصورة رئيسية عند الاعتماد"
+                          : "تعيين كصورة رئيسية للمنتج"
                       }
                       onClick={() => handleSetPrimary(task)}
                     >
                       <Star
                         className={`size-4 ${
-                          task.isPrimary ? "fill-amber-400" : ""
+                          task.isPrimary || primaryTaskIds.has(task.id) ? "fill-amber-400" : ""
                         }`}
                       />
                       <span className="sr-only">
-                        {task.isPrimary ? "صورة رئيسية" : "تعيين كصورة رئيسية"}
+                        {task.isPrimary || primaryTaskIds.has(task.id) ? "صورة رئيسية" : "تعيين كصورة رئيسية"}
                       </span>
                     </button>
                   </div>

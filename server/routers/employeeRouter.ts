@@ -314,7 +314,18 @@ export const employeeRouter = router({
         entityId: input.id,
         // الأثران الجانبيان للفصل يُسجَّلان صراحةً: تعطيلُ حسابٍ وتحريرُ ربطِ جهازٍ فعلان
         // أمنيّان يجب أن يظهرا في التدقيق لا أن يُستنتَجا.
-        newValue: { status: input.status, userDisabled: e.userDisabled, deviceLinksReleased: e.deviceLinksReleased },
+        oldValue: {
+          status: e.priorStatus,
+          terminationDate: e.priorTerminationDate,
+          terminationReason: e.priorTerminationReason,
+        },
+        newValue: {
+          status: input.status,
+          userDisabled: e.userDisabled,
+          userReactivated: e.userReactivated,
+          deviceLinksReleased: e.deviceLinksReleased,
+          deviceLinksRestored: e.deviceLinksRestored,
+        },
       });
       return e;
     }),

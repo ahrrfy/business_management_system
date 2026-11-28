@@ -36,6 +36,7 @@ export interface LockedCoupon {
   affiliateCommissionRate?: string | null;
   affiliateName?: string | null;
   affiliatePhone?: string | null;
+  allowBelowCost?: boolean;
 }
 
 /**
@@ -319,6 +320,7 @@ export async function lockCouponForSale(
     affiliateCommissionRate: row.program.affiliateCommissionRate ? String(row.program.affiliateCommissionRate) : "0.00",
     affiliateName: row.program.affiliateName ?? null,
     affiliatePhone: row.program.affiliatePhone ?? null,
+    allowBelowCost: Boolean(row.promotion.allowBelowCost),
   };
 }
 

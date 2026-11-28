@@ -358,6 +358,8 @@ export async function updateEmployee(
     const keptExempt = input.attendanceExempt === undefined ? !!e.attendanceExempt : !!input.attendanceExempt;
     const next = {
       ...base,
+      ...(input.salary === undefined ? { salary: e.salary } : {}),
+      ...(input.allowances === undefined ? { allowances: e.allowances } : {}),
       ...(input.dayRates === undefined ? { dayRates: e.dayRates } : {}),
       ...(input.workSchedule === undefined ? { workSchedule: e.workSchedule } : {}),
       attendanceExempt: input.payType === "hourly" ? false : keptExempt,
@@ -478,54 +480,154 @@ export async function setEmploymentStatus(
       }
     }
 
+    const priorStatus = e.employmentStatus;
+    const priorTerminationDate = e.terminationDate ? String(e.terminationDate) : null;
+    const priorTerminationReason = e.terminationReason ?? null;
+
+    let resolvedActorRole = opts?.actorRole;
+    let resolvedActorIsOwner = opts?.actorIsOwner;
+    if (actorUserId != null && resolvedActorRole == null) {
+      const [actorRow] = await tx
+        .select({ role: users.role, isOwner: users.isOwner })
+        .from(users)
+        .where(eq(users.id, actorUserId))
+        .limit(1);
+      if (actorRow) {
+        resolvedActorRole = actorRow.role;
+        resolvedActorIsOwner = resolvedActorIsOwner ?? Boolean(actorRow.isOwner);
+      }
+    }
+    const isAdminActor = resolvedActorIsOwner === true || resolvedActorRole === "admin";
+
+    if (status !== "terminated" && priorStatus === "terminated" && !isAdminActor) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرح باعادة تفعيل موظف منتهي الخدمة",
+          why: "اعادة الموظف المفصول او المنتهية خدمته الى راس العمل محصورة بالادارة العليا حصرا",
+          doThis: "اطلب من مدير النظام او المالك مراجعة ملف الموظف واعادة تعيينه اصوليا",
+        }),
+      });
+    }
+
+    if (status !== "terminated") {
+      let userReactivated = false;
+      if (e.userId) {
+        const [u] = await tx
+          .select({
+            id: users.id,
+            role: users.role,
+            isOwner: users.isOwner,
+            isActive: users.isActive,
+            customRoleId: users.customRoleId,
+          })
+          .from(users)
+          .where(eq(users.id, e.userId))
+          .for("update")
+          .limit(1);
+        if (u) {
+          assertCanDisablePrivilegedUser(
+            { role: resolvedActorRole, isOwner: resolvedActorIsOwner },
+            u,
+          );
+          if (status === "active" && priorStatus === "terminated" && isAdminActor && !u.isActive) {
+            let roleAllowsActivation = true;
+            if (u.customRoleId != null) {
+              const [cr] = await tx
+                .select({ isActive: roles.isActive })
+                .from(roles)
+                .where(eq(roles.id, u.customRoleId))
+                .limit(1);
+              if (!cr || cr.isActive === false) {
+                roleAllowsActivation = false;
+              }
+            }
+            if (roleAllowsActivation) {
+              await tx.update(users).set({ isActive: true }).where(eq(users.id, e.userId));
+              userReactivated = true;
+            }
+          }
+        }
+      }
+
+      const cappedLinks = await tx
+        .select({
+          id: hrDeviceUsers.id,
+          deviceId: hrDeviceUsers.deviceId,
+          enrollId: hrDeviceUsers.enrollId,
+        })
+        .from(hrDeviceUsers)
+        .where(and(eq(hrDeviceUsers.employeeId, id), isNotNull(hrDeviceUsers.effectiveTo)))
+        .for("update");
+
+      const todayYmd = baghdadToday();
+      for (const link of cappedLinks) {
+        const [conflict] = await tx
+          .select({ id: hrDeviceUsers.id, employeeId: hrDeviceUsers.employeeId })
+          .from(hrDeviceUsers)
+          .where(
+            and(
+              eq(hrDeviceUsers.deviceId, link.deviceId),
+              eq(hrDeviceUsers.enrollId, link.enrollId),
+              isNotNull(hrDeviceUsers.employeeId),
+              ne(hrDeviceUsers.employeeId, id),
+              or(
+                isNull(hrDeviceUsers.effectiveTo),
+                sql`${hrDeviceUsers.effectiveTo} >= ${todayYmd}`,
+              ),
+            ),
+          )
+          .limit(1);
+        if (conflict) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تعارض في رقم بصمة جهاز الحضور",
+              why: `رقم البصمة (${link.enrollId}) على الجهاز #${link.deviceId} مسند حاليا للموظف #${conflict.employeeId}`,
+              doThis: "افصل او عدل ربط جهاز البصمة المتعارض من شاشة اجهزة الحضور قبل اعادة التفعيل",
+            }),
+          });
+        }
+      }
+
+      await tx
+        .update(employees)
+        .set({
+          employmentStatus: status,
+          isActive: true,
+          terminationDate: null,
+          terminationReason: null,
+        })
+        .where(employeeByIdCondition(id, scope));
+
+      let deviceLinksRestored = 0;
+      if (cappedLinks.length > 0) {
+        const restored = await tx
+          .update(hrDeviceUsers)
+          .set({ effectiveTo: null })
+          .where(and(eq(hrDeviceUsers.employeeId, id), isNotNull(hrDeviceUsers.effectiveTo)));
+        deviceLinksRestored = Number((restored as unknown as [{ affectedRows?: number }])[0]?.affectedRows ?? 0);
+      }
+      return {
+        userDisabled: false,
+        userReactivated,
+        priorStatus,
+        priorTerminationDate,
+        priorTerminationReason,
+        deviceLinksReleased: 0,
+        deviceLinksRestored,
+      };
+    }
+
     await tx
       .update(employees)
       .set({
         employmentStatus: status,
-        isActive: status !== "terminated",
-        terminationDate: status === "terminated" ? opts?.terminationDate ?? null : null,
-        terminationReason: status === "terminated" ? opts?.terminationReason ?? null : null,
+        isActive: false,
+        terminationDate: opts?.terminationDate ?? null,
+        terminationReason: opts?.terminationReason ?? null,
       })
       .where(employeeByIdCondition(id, scope));
-
-    /*
-     * **إعادةُ التفعيل ترفع الحدّ** (0207): الربط لم يعد يُقطع عند الإنهاء بل يُحدّ بـ`effectiveTo`،
-     * فصفُّه يبقى قائماً. وتركُ الحدّ مضروباً على موظفٍ عاد إلى رأس العمل يُهمل بصماته **صامتاً**
-     * — وهو نفس عطب «يومٍ يضيع بلا أثر» الذي جاء العمود لإصلاحه، معكوساً. يسبق العودةَ المبكرة
-     * عمداً: قبل 0207 كان القطع نهائياً فيلزم ربطٌ يدويّ جديد، والآن الصفّ حيٌّ فيلزم رفعُ حدّه.
-     */
-    if (status !== "terminated") {
-      if (status === "active" && e.userId) {
-        const [u] = await tx
-          .select({ id: users.id, customRoleId: users.customRoleId })
-          .from(users)
-          .where(eq(users.id, e.userId))
-          .limit(1);
-        let roleAllowsActivation = true;
-        if (u?.customRoleId != null) {
-          const [cr] = await tx
-            .select({ isActive: roles.isActive })
-            .from(roles)
-            .where(eq(roles.id, u.customRoleId))
-            .limit(1);
-          if (!cr || cr.isActive === false) {
-            roleAllowsActivation = false;
-          }
-        }
-        if (roleAllowsActivation) {
-          await tx.update(users).set({ isActive: true }).where(eq(users.id, e.userId));
-        }
-      }
-      const restored = await tx
-        .update(hrDeviceUsers)
-        .set({ effectiveTo: null })
-        .where(and(eq(hrDeviceUsers.employeeId, id), isNotNull(hrDeviceUsers.effectiveTo)));
-      return {
-        userDisabled: false,
-        deviceLinksReleased: 0,
-        deviceLinksRestored: Number((restored as unknown as [{ affectedRows?: number }])[0]?.affectedRows ?? 0),
-      };
-    }
 
     /*
      * إنهاء الخدمة يُغلق بابَي وصولٍ يبقيان مفتوحين لولا ذلك — ذرّياً مع تغيير الحالة:
@@ -591,6 +693,10 @@ export async function setEmploymentStatus(
     const deviceLinksReleased = Number((res as unknown as [{ affectedRows?: number }])[0]?.affectedRows ?? 0);
     return {
       userDisabled,
+      userReactivated: false,
+      priorStatus,
+      priorTerminationDate,
+      priorTerminationReason,
       deviceLinksReleased,
       deviceLinksRestored: 0,
     };

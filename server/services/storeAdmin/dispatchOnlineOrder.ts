@@ -13,7 +13,9 @@
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 import { eq, and, sql } from "drizzle-orm";
-import { customers, deliveryParties, invoiceItems, invoices, onlineOrderItems, onlineOrders, deliveryConsignments, couponReservations } from "../../../drizzle/schema";
+import { customers, deliveryParties, invoiceItems, invoices, onlineOrderItems, onlineOrders, deliveryConsignments, couponReservations, products, productVariants, promotions } from "../../../drizzle/schema";
+import { inArray } from "drizzle-orm";
+import { loadBundleUnitCosts } from "../bundleService";
 import { getDb } from "../../db";
 import { dispatchInvoiceInTx } from "../delivery/dispatchInvoice";
 import { createSaleInTx, notifySaleCustomerAfterCommit } from "../sale/create";
@@ -221,6 +223,49 @@ export async function dispatchOnlineOrder(input: DispatchOnlineOrderInput, actor
             reservationOnlineOrderId: Number(cur.id),
           })
         : null;
+      let allowBelowCostApproved = Boolean(lockedCoupon?.allowBelowCost);
+      if (!allowBelowCostApproved && cur.pricingBenefitType === "OFFER") {
+        const [approvedOffer] = await tx
+          .select({ id: promotions.id })
+          .from(promotions)
+          .where(
+            and(
+              eq(promotions.allowBelowCost, true),
+              cur.pricingBenefitLabel
+                ? eq(promotions.name, cur.pricingBenefitLabel)
+                : eq(promotions.isActive, true),
+            ),
+          )
+          .limit(1);
+        allowBelowCostApproved = Boolean(approvedOffer);
+      }
+      const variantIds = Array.from(new Set(items.map((it) => Number(it.variantId))));
+      const variantCostRows = variantIds.length > 0
+        ? await tx
+            .select({
+              variantId: productVariants.id,
+              costPrice: productVariants.costPrice,
+              isBundle: products.isBundle,
+            })
+            .from(productVariants)
+            .innerJoin(products, eq(productVariants.productId, products.id))
+            .where(inArray(productVariants.id, variantIds))
+        : [];
+      const bundleVarIds = variantCostRows.filter((r) => Boolean(r.isBundle)).map((r) => Number(r.variantId));
+      const bundleCosts = bundleVarIds.length > 0 ? await loadBundleUnitCosts(tx, bundleVarIds) : new Map<number, string>();
+      const baseCostByVariant = new Map<number, Decimal>();
+      for (const r of variantCostRows) {
+        const vid = Number(r.variantId);
+        const costStr = Boolean(r.isBundle) && bundleCosts.has(vid) ? bundleCosts.get(vid)! : String(r.costPrice ?? "0");
+        baseCostByVariant.set(vid, money(costStr));
+      }
+      const anyLineBelowCost = items.some((it) => {
+        const baseCost = baseCostByVariant.get(Number(it.variantId)) ?? money(0);
+        if (baseCost.lte(0)) return false;
+        const lineCostFloor = baseCost.times(Number(it.baseQuantity)).toDecimalPlaces(2);
+        return money(it.total).toDecimalPlaces(2).lt(lineCostFloor);
+      });
+      const effectivePriceOverrideApproved = allowBelowCostApproved || !anyLineBelowCost;
       const saleInput = {
         branchId,
         customerId: Number(cur.customerId),
@@ -249,7 +294,7 @@ export async function dispatchOnlineOrder(input: DispatchOnlineOrderInput, actor
         }),
         notes: `طلب متجر ${cur.orderNumber}`,
         clientRequestId: `online-dispatch:${cur.id}`,
-        priceOverrideApproved: true,
+        priceOverrideApproved: effectivePriceOverrideApproved,
         creditApproved: false,
         // إفصاح فقط: الزبون لا يُحمّل الأجرة الموهوبة، والفاتورة تحفظ قيمتها للتقرير.
         deliveryFree: cur.deliveryFree === true,

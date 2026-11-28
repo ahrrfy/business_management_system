@@ -14,7 +14,8 @@ import { newClientRequestId } from "@/lib/countQueue";
 import { D, formatIqd } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
-import { selectCls } from "@/lib/ui/formStyles";
+import { AppSelect } from "@/components/ui/AppSelect";
+import { ScopedBranchSelect, canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { LoadingState, ErrorState, TableEmptyRow } from "@/components/PageState";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -61,9 +62,19 @@ export default function CashVarianceResolutionPanel() {
   const utils = trpc.useUtils();
 
   useEffect(() => {
-    if (filterBranchId || meQ.data?.branchId == null) return;
-    setFilterBranchId(Number(meQ.data.branchId));
-  }, [filterBranchId, meQ.data?.branchId]);
+    if (!canUserCrossBranches(meQ.data)) {
+      if (meQ.data?.branchId != null && filterBranchId !== Number(meQ.data.branchId)) {
+        setFilterBranchId(Number(meQ.data.branchId));
+      }
+      return;
+    }
+    if (filterBranchId > 0) return;
+    if (meQ.data?.branchId != null) {
+      setFilterBranchId(Number(meQ.data.branchId));
+    } else if ((branchesQ.data?.length ?? 0) > 0) {
+      setFilterBranchId(Number(branchesQ.data![0].id));
+    }
+  }, [filterBranchId, meQ.data, branchesQ.data]);
 
   const allowedReasons = CASH_VARIANCE_REASON_CODES_BY_SOURCE[sourceType];
   useEffect(() => {
@@ -162,12 +173,10 @@ export default function CashVarianceResolutionPanel() {
         <CardContent className="grid gap-3 md:grid-cols-3">
           <label className="space-y-1 text-sm">
             <span>المصدر</span>
-            <select className={selectCls} value={sourceType} onChange={(event) => {
-              setSourceType(event.target.value as SourceType);
-            }}>
+            <AppSelect value={sourceType} onValueChange={(val) => setSourceType(val as SourceType)}>
               <option value="CUSTODY">عهدة CH/CD</option>
               <option value="DAILY_TREASURY">مطابقة خزينة يومية</option>
-            </select>
+            </AppSelect>
           </label>
           <label className="space-y-1 text-sm">
             <span>{sourceType === "CUSTODY" ? "رقم سند العهدة الوارد" : "رقم المطابقة اليومية"}</span>
@@ -175,9 +184,9 @@ export default function CashVarianceResolutionPanel() {
           </label>
           <label className="space-y-1 text-sm">
             <span>سبب الفرق</span>
-            <select className={selectCls} value={reasonCode} onChange={(event) => setReasonCode(event.target.value as CashVarianceReasonCode)}>
+            <AppSelect value={reasonCode} onValueChange={(val) => setReasonCode(val as CashVarianceReasonCode)}>
               {allowedReasons.map((value) => <option key={value} value={value}>{CASH_VARIANCE_REASON_LABELS[value]}</option>)}
-            </select>
+            </AppSelect>
           </label>
           {sourceType === "CUSTODY" ? (
             <div className="rounded-md border bg-muted/20 p-3 text-xs text-muted-foreground">
@@ -262,16 +271,26 @@ export default function CashVarianceResolutionPanel() {
         <CardHeader className="flex-row items-center justify-between gap-3">
           <CardTitle className="text-base">سجل الحالات</CardTitle>
           <div className="flex flex-wrap gap-2">
-            <select className={selectCls} aria-label="فرع سجل فروقات النقد" value={filterBranchId || ""} onChange={(event) => setFilterBranchId(Number(event.target.value))}>
-              <option value="" disabled>اختر فرع السجل</option>
-              {(branchesQ.data ?? []).map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
-            </select>
-            <select className={selectCls} aria-label="حالة فرق النقد" value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
+            <ScopedBranchSelect
+              ariaLabel="فرع سجل فروقات النقد"
+              user={meQ.data}
+              branches={branchesQ.data}
+              value={filterBranchId ? String(filterBranchId) : ""}
+              onValueChange={(value) => setFilterBranchId(Number(value))}
+              allowAllOption={false}
+              className="h-9 w-44"
+            />
+            <AppSelect
+              aria-label="حالة فرق النقد"
+              value={status}
+              onValueChange={(value) => setStatus(value as typeof status)}
+              className="h-9 w-40"
+            >
               <option value="PROPOSED">بانتظار الاعتماد</option>
               <option value="APPROVED">معتمدة</option>
               <option value="REJECTED">مرفوضة</option>
               <option value="ALL">الكل</option>
-            </select>
+            </AppSelect>
           </div>
         </CardHeader>
         <CardContent>

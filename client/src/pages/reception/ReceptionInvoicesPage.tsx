@@ -12,13 +12,14 @@ import { useMemo } from "react";
 import { Receipt } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import ReceptionInvoiceQueue from "@/components/reception/ReceptionInvoiceQueue";
+import { useReceptionBranchId } from "@/components/reception/ReceptionBranchGate";
 import StationPageHeader from "@/components/StationPageHeader";
 import type { DispatchParty } from "@/components/delivery/DispatchDialog";
 import { receptionOperationAllowed } from "@/lib/receptionOperationAccess";
 
 export default function ReceptionInvoicesPage() {
   const me = trpc.auth.me.useQuery();
-  const branchId = me.data?.branchId != null ? Number(me.data.branchId) : null;
+  const branchId = useReceptionBranchId(me.data?.branchId);
 
   const branchesQ = trpc.branches.list.useQuery(undefined, { enabled: receptionOperationAllowed(me.data, "branches.list") });
   const branchName = useMemo(

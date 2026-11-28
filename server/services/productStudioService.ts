@@ -90,20 +90,6 @@ export {
 };
 
 function isManager(actor: ProductStudioActor): boolean {
-  if (
-    actor.operationAuthority &&
-    (actor.operationAuthority.path === "productStudio.bulkApproveStudioTasks" ||
-      actor.operationAuthority.path === "productStudio.bulkRejectStudioTasks")
-  ) {
-    return (
-      (actor.role === "admin" || actor.role === "manager" || actor.isOwner === true) &&
-      hasServiceOperationAuthority(
-        actor.operationAuthority,
-        actor.userId,
-        actor.operationAuthority.path,
-      )
-    );
-  }
   return isStudioManager(actor);
 }
 
@@ -2605,7 +2591,7 @@ export async function cleanupExpiredTemporaryStudioPhotographers(now = new Date(
   const expired = await db
     .select({ id: users.id })
     .from(users)
-    .where(and(like(users.openId, "studio-temp:studio-%"), lte(users.accessExpiresAt, now)));
+    .where(and(like(users.openId, "studio-temp:studio-%"), eq(users.isActive, true), lte(users.accessExpiresAt, now)));
   if (expired.length === 0) return 0;
   let cleaned = 0;
   const past = new Date(now.getTime() - 1000);
@@ -2693,6 +2679,17 @@ export async function createTemporaryStudioPhotographer(
   await cleanupExpiredTemporaryStudioPhotographers();
   const hours = Math.max(1, Math.min(24, Math.floor(input.hoursValid ?? 24)));
   const expiresAt = new Date(Date.now() + hours * 60 * 60_000);
+  assertStudioOperationBinding(actor, "productStudio.createTemporaryStudioPhotographer");
+  if (!canCrossBranches(actor) && actor.branchId == null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر اصدار حساب مصور مؤقت",
+        why: "حسابك غير مرتبط بفرع مسند لعزل المصورين المؤقتين",
+        doThis: "اطلب من مسؤول النظام اسناد فرع لحسابك ثم اعد المحاولة",
+      }),
+    });
+  }
   const code = generateSimpleTemporaryCode();
   const passwordHash = await hashPassword(code);
   const branchId = Number(actor.branchId ?? 1);
@@ -2745,7 +2742,27 @@ export async function createTemporaryStudioPhotographer(
 }
 
 export async function listTemporaryStudioPhotographers(actor: ProductStudioActor) {
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  assertStudioOperationBinding(actor, "productStudio.listTemporaryStudioPhotographers");
+  if (!isManager(actor)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر عرض المصورين المؤقتين",
+        why: "ليست لديك صلاحية ادارة حسابات المصورين المؤقتين",
+        doThis: "اطلب من مسؤول النظام منحك صلاحية ادارة استوديو المنتجات",
+      }),
+    });
+  }
+  if (!canCrossBranches(actor) && actor.branchId == null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر عرض المصورين المؤقتين",
+        why: "لا يوجد فرع مسند لحسابك لعزل حسابات المصورين المؤقتين",
+        doThis: "اطلب من مسؤول النظام اسناد فرع لحسابك ثم اعد المحاولة",
+      }),
+    });
+  }
   const now = new Date();
   await cleanupExpiredTemporaryStudioPhotographers(now);
   const rows = await requireDb()
@@ -2762,6 +2779,7 @@ export async function listTemporaryStudioPhotographers(actor: ProductStudioActor
         like(users.openId, "studio-temp:studio-%"),
         eq(users.isActive, true),
         gt(users.accessExpiresAt, now),
+        canCrossBranches(actor) ? undefined : eq(users.branchId, Number(actor.branchId)),
       ),
     )
     .orderBy(desc(users.id));
@@ -2775,7 +2793,50 @@ export async function listTemporaryStudioPhotographers(actor: ProductStudioActor
 }
 
 export async function revokeTemporaryStudioPhotographer(actor: ProductStudioActor, userId: number) {
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  assertStudioOperationBinding(actor, "productStudio.revokeTemporaryStudioPhotographer");
+  if (!isManager(actor)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر الغاء الحساب المؤقت",
+        why: "ليست لديك صلاحية الغاء حسابات المصورين المؤقتين",
+        doThis: "اطلب من مسؤول النظام تنفيذ الالغاء او منحك الصلاحية",
+      }),
+    });
+  }
+  const [target] = await requireDb()
+    .select({
+      id: users.id,
+      username: users.username,
+      branchId: users.branchId,
+    })
+    .from(users)
+    .where(and(eq(users.id, userId), like(users.openId, "studio-temp:studio-%")))
+    .limit(1);
+  if (!target) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "تعذر الغاء الحساب المؤقت",
+        why: "الحساب المؤقت المطلوب غير موجود او انتهت صلاحيته مسبقا",
+        doThis: "حدث قائمة المصورين المؤقتين وتحقق من الحالة الحالية",
+      }),
+    });
+  }
+  if (
+    !canCrossBranches(actor) &&
+    (actor.branchId == null || target.branchId == null || Number(target.branchId) !== Number(actor.branchId))
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر الغاء الحساب المؤقت",
+        why: "هذا الحساب المؤقت يتبع فرعا اخر خارج نطاق صلاحيتك",
+        doThis: "يمكنك الغاء حسابات المصورين المؤقتين التابعين لفرعك فقط",
+      }),
+    });
+  }
+  const auditBranchId = target.branchId != null ? Number(target.branchId) : (actor.branchId ?? null);
   const now = new Date();
   const past = new Date(now.getTime() - 1000);
   try {
@@ -2783,6 +2844,18 @@ export async function revokeTemporaryStudioPhotographer(actor: ProductStudioActo
       async (tx) => {
         await tx.delete(productPhotographyLocks).where(eq(productPhotographyLocks.userId, userId));
         await tx.delete(users).where(and(eq(users.id, userId), like(users.openId, "studio-temp:studio-%")));
+        await tx.insert(auditLogs).values({
+          userId: actor.userId,
+          branchId: auditBranchId,
+          action: "productStudio.temporaryPhotographer.revoke",
+          entityType: "user",
+          entityId: String(userId),
+          newValue: {
+            temporaryUserId: userId,
+            username: target.username,
+            deleted: true,
+          },
+        });
       },
       { gate: "NONE" },
     );
@@ -2799,6 +2872,18 @@ export async function revokeTemporaryStudioPhotographer(actor: ProductStudioActo
           .update(userSessions)
           .set({ revokedAt: now })
           .where(and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt)));
+        await tx.insert(auditLogs).values({
+          userId: actor.userId,
+          branchId: auditBranchId,
+          action: "productStudio.temporaryPhotographer.revoke",
+          entityType: "user",
+          entityId: String(userId),
+          newValue: {
+            temporaryUserId: userId,
+            username: target.username,
+            deleted: false,
+          },
+        });
       },
       { gate: "NONE" },
     );
@@ -8404,6 +8489,7 @@ export async function bulkApproveStudioTasks(
   actor: ProductStudioActor,
   input: {
     taskIds: number[];
+    primaryTaskIds?: number[];
     adminOverrideReason?: string | null;
   },
 ): Promise<{ approvedCount: number; taskIds: number[] }> {
@@ -8448,6 +8534,7 @@ export async function bulkApproveStudioTasks(
         mode: productImageJobs.mode,
         status: productImageJobs.status,
         assignedTo: productImageJobs.assignedTo,
+        submittedBy: productImageJobs.submittedBy,
         activeSlot: productImageJobs.activeSlot,
         revision: productImageJobs.revision,
       })
@@ -8455,6 +8542,9 @@ export async function bulkApproveStudioTasks(
       .where(inArray(productImageJobs.id, cleanTaskIds))
       .for("update");
 
+    const primaryTaskIdSet = new Set(
+      (input.primaryTaskIds ?? []).map(Number).filter((id) => Number.isFinite(id) && id > 0),
+    );
     const approvedTaskIds: number[] = [];
     const affectedProductIds = new Set<number>();
 
@@ -8466,6 +8556,11 @@ export async function bulkApproveStudioTasks(
       if (task.status !== "PENDING_REVIEW") {
         continue;
       }
+      const overrideReason = assertIndependentReviewer(
+        actor,
+        { assignedTo: task.assignedTo ?? null, submittedBy: task.submittedBy ?? null },
+        input.adminOverrideReason,
+      );
       if (
         !task.productId ||
         !task.processedObjectKey ||
@@ -8475,7 +8570,7 @@ export async function bulkApproveStudioTasks(
       ) {
         continue;
       }
-      decodeStudioThumbnail(task.processedUrl, {
+      const thumbnail = decodeStudioThumbnail(task.processedUrl, {
         width: task.processedWidth,
         height: task.processedHeight,
       });
@@ -8502,11 +8597,11 @@ export async function bulkApproveStudioTasks(
         .for("update");
 
       const hasApprovedPrimary = existingApprovedImages.some((img) => img.isPrimary);
-      const shouldBePrimary = !hasApprovedPrimary;
+      const shouldBePrimary = primaryTaskIdSet.has(taskId) || !hasApprovedPrimary;
 
       if (shouldBePrimary && hasApprovedPrimary) {
         const prevPrimaryIds = existingApprovedImages
-          .filter((img) => img.isPrimary)
+          .filter((img) => img.isPrimary && Number(img.id) !== Number(task.sourceImageId ?? 0))
           .map((img) => Number(img.id));
         if (prevPrimaryIds.length > 0) {
           await tx
@@ -8543,6 +8638,7 @@ export async function bulkApproveStudioTasks(
             objectKey: task.processedObjectKey ?? undefined,
             originalKey: task.originalObjectKey ?? undefined,
             contentHash: contentHashVal,
+            thumbDataUrl: thumbnail.dataUrl,
             mime: task.processedMime ?? undefined,
             width: task.processedWidth ?? undefined,
             height: task.processedHeight ?? undefined,
@@ -8566,7 +8662,7 @@ export async function bulkApproveStudioTasks(
             objectKey: task.processedObjectKey ?? null,
             originalKey: task.originalObjectKey ?? null,
             contentHash: contentHashVal,
-            thumbDataUrl: task.processedUrl ?? null,
+            thumbDataUrl: thumbnail.dataUrl,
             mime: task.processedMime ?? "image/jpeg",
             width: task.processedWidth ?? null,
             height: task.processedHeight ?? null,
@@ -8620,9 +8716,10 @@ export async function bulkApproveStudioTasks(
           isPrimary: shouldBePrimary,
           photographerId: task.assignedTo ?? null,
           approverId: actor.userId,
-          adminOverrideReason: input.adminOverrideReason ?? null,
+          adminOverrideReason: overrideReason ?? null,
         },
       });
+      await recordAdminOverride(tx, actor, taskId, "bulkApprove", overrideReason, task.assignedTo ?? null);
 
       approvedTaskIds.push(taskId);
     }
@@ -8680,7 +8777,7 @@ export async function bulkRejectStudioTasks(
     return { rejectedCount: 0, taskIds: [] };
   }
 
-  return await withStudioTx(async (tx) => {
+  const txResult = await withStudioTx(async (tx) => {
     const tasks = await tx
       .select({
         id: productImageJobs.id,
@@ -8689,6 +8786,7 @@ export async function bulkRejectStudioTasks(
         sourceImageId: productImageJobs.sourceImageId,
         status: productImageJobs.status,
         assignedTo: productImageJobs.assignedTo,
+        submittedBy: productImageJobs.submittedBy,
         activeSlot: productImageJobs.activeSlot,
         revision: productImageJobs.revision,
       })
@@ -8701,6 +8799,7 @@ export async function bulkRejectStudioTasks(
     }
 
     const rejectedTaskIds: number[] = [];
+    const notifications: Array<{ taskId: number; assigneeId: number; revision: number; assigneeRole: string | null }> = [];
 
     for (const task of tasks) {
       if (
@@ -8710,6 +8809,11 @@ export async function bulkRejectStudioTasks(
       ) {
         continue;
       }
+      const overrideReason = assertIndependentReviewer(
+        actor,
+        { assignedTo: task.assignedTo ?? null, submittedBy: task.submittedBy ?? null },
+        input.adminOverrideReason,
+      );
 
       const taskId = Number(task.id);
 
@@ -8740,6 +8844,7 @@ export async function bulkRejectStudioTasks(
           rejectionReason: cleanReason,
           reviewedBy: actor.userId,
           reviewedAt: new Date(),
+          activeSlot: null,
           processedUrl: null,
           processedObjectKey: null,
           processedContentHash: null,
@@ -8759,9 +8864,22 @@ export async function bulkRejectStudioTasks(
           reason: cleanReason,
           photographerId: task.assignedTo ?? null,
           reviewerId: actor.userId,
-          adminOverrideReason: input.adminOverrideReason ?? null,
+          adminOverrideReason: overrideReason ?? null,
         },
       });
+      await recordAdminOverride(tx, actor, taskId, "bulkReject", overrideReason, task.assignedTo ?? null);
+
+      if (task.assignedTo != null) {
+        const assigneeId = Number(task.assignedTo);
+        const assigneeRole =
+          (await tx.select({ role: users.role }).from(users).where(eq(users.id, assigneeId)).limit(1))[0]?.role ?? null;
+        notifications.push({
+          taskId,
+          assigneeId,
+          revision: Number(task.revision ?? 0) + 1,
+          assigneeRole,
+        });
+      }
 
       rejectedTaskIds.push(taskId);
     }
@@ -8769,8 +8887,16 @@ export async function bulkRejectStudioTasks(
     return {
       rejectedCount: rejectedTaskIds.length,
       taskIds: rejectedTaskIds,
+      notifications,
     };
   });
+  for (const n of txResult.notifications) {
+    await notifyStudioRejection(n.taskId, n.assigneeId, n.revision, n.assigneeRole);
+  }
+  return {
+    rejectedCount: txResult.rejectedCount,
+    taskIds: txResult.taskIds,
+  };
 }
 
 

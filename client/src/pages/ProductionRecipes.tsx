@@ -1,5 +1,10 @@
 import { PageHeader } from "@/components/PageHeader";
 import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  canUserCrossBranches,
+  resolveScopedBranchFilter,
+} from "@/components/form/ScopedBranchSelect";
 import { ProductSearchPicker, type PurchaseRow } from "@/components/production/ProductSearchPicker";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -60,7 +65,10 @@ function recipeKindMeta(recipe: any) {
 
 export default function ProductionRecipes() {
   const me = trpc.auth.me.useQuery();
-  const branchId = me.data?.branchId ?? 1;
+  const canCross = canUserCrossBranches(me.data);
+  const branchesQ = trpc.branches.list.useQuery(undefined, { enabled: canCross });
+  const [pickedBranchId, setPickedBranchId] = useState<string>("");
+  const branchId = resolveScopedBranchFilter(me.data, pickedBranchId || me.data?.branchId) ?? null;
   const utils = trpc.useUtils();
   // فلتر «فقط النشطة» — جاهز خادمياً (production.recipes.list يقبل activeOnly) لكنه لم يكن
   // مكشوفاً بالواجهة فتُجلَب كل الوصفات دائماً (بما فيها المعطَّلة) وتُفلتَر بحثاً محلياً فقط.
@@ -276,11 +284,28 @@ export default function ProductionRecipes() {
         title="وصفات الإنتاج"
         description="إدارة وصفات الإنتاج المخزني ووصفات استهلاك الخدمة. الإنتاج المخزني يُشغَّل من شاشة الإنتاج، ووصفة الخدمة تُستهلك تلقائياً عند البيع."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {canCross && (
+              <ScopedBranchSelect
+                user={me.data}
+                branches={branchesQ.data}
+                value={branchId != null ? String(branchId) : pickedBranchId}
+                onValueChange={setPickedBranchId}
+                allOptionLabel="— فرع التشغيل —"
+                ariaLabel="فرع التشغيل"
+                className="h-9 w-44"
+              />
+            )}
             <Button
               variant="outline"
               className="gap-2"
-              onClick={() => setIsBundleKitOpen(true)}
+              onClick={() => {
+                if (branchId == null && !canCross) {
+                  notify.err("لا يوجد فرع مسند لحسابك لتشغيل انتاج البكج");
+                  return;
+                }
+                setIsBundleKitOpen(true);
+              }}
             >
               <Boxes aria-hidden className="size-4" />
               إنتاج مكونات بكج
@@ -318,8 +343,10 @@ export default function ProductionRecipes() {
                           <button type="button" className="text-[var(--sem-neg)] text-sm" onClick={() => setOut(null)}>تغيير</button>
                         </div>
                       </div>
-                    ) : (
+                    ) : branchId != null ? (
                       <ProductSearchPicker branchId={branchId} excludeOperatingSupply={true} placeholder="ابحث عن المنتج الناتج…" onPick={(v, u) => setOut({ variantId: v.variantId, productName: v.productName, sku: v.sku, costPriceBase: String(v.costPriceBase ?? "0"), units: u.length ? u : [v], unitId: v.productUnitId, unitName: v.unitName })} />
+                    ) : (
+                      <div className="rounded-md border p-2 text-xs text-muted-foreground">اختر فرعا لعرض الاصناف</div>
                     )}
                   </div>
                 </div>
@@ -348,7 +375,11 @@ export default function ProductionRecipes() {
                 <p className="text-xs text-muted-foreground">الكمية لكل وحدة ناتج واحدة. اختر وحدة المكوّن (ورقة / ربطة / غرام…).</p>
               </CardHeader>
               <CardContent className="space-y-2">
-                <ProductSearchPicker branchId={branchId} materialOnly={true} placeholder="أضِف مكوّناً (ورق، غلاف، غراء…)…" onPick={pickComp} />
+                {branchId != null ? (
+                  <ProductSearchPicker branchId={branchId} materialOnly={true} placeholder="اضف مكونا (ورق، غلاف، غراء)..." onPick={pickComp} />
+                ) : (
+                  <div className="rounded-md border p-2 text-xs text-muted-foreground">اختر فرعا لاضافة المكونات</div>
+                )}
                 {comps.map((c) => (
                   <div key={c.key} className="grid grid-cols-12 gap-2 items-center border rounded-md p-2">
                     <div className="col-span-12 md:col-span-4">
@@ -608,6 +639,7 @@ export default function ProductionRecipes() {
       <BundleKitProductionDialog
         open={isBundleKitOpen}
         onOpenChange={setIsBundleKitOpen}
+        branchId={branchId}
       />
 
       <MultiRecipeProductionDialog
@@ -622,7 +654,7 @@ export default function ProductionRecipes() {
           });
         }}
         onClearSelection={() => setSelectedRecipeIds(new Set())}
-        branchId={branchId}
+        branchId={branchId ?? undefined}
       />
 
       {substitutingComp && editId != null && (

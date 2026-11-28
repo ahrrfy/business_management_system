@@ -947,6 +947,23 @@ export async function approveVoucherTx(
       cashBucket: preResolvedCashIn.cashBucket,
       shiftId: preResolvedCashIn.shiftId,
     });
+  } else if (systemRequestPreview?.kind === "DIGITAL_WALLET_CASH_DEPOSIT") {
+    [prelockedDigitalWallet] = await tx
+      .select()
+      .from(digitalWallets)
+      .where(eq(digitalWallets.id, systemRequestPreview.walletId))
+      .for("update")
+      .limit(1);
+    if (!prelockedDigitalWallet) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر اعتماد طلب ايداع المحفظة الرقمية",
+          why: "المحفظة المرتبطة بطلب الايداع غير موجودة في سجلات النظام",
+          doThis: "تحقق من حالة محفظة المزود ثم ارفض الطلب التالف وانشئ طلبا جديدا",
+        }),
+      });
+    }
   }
   // Match cancellation/bounce ownership: actual cash first, then invoice/plan/lines, then receipts.
   // Saved APPROVED replay must return its original result even after its source was reversed.
@@ -2316,9 +2333,10 @@ export async function approveVoucherTx(
         approvedAt: new Date(),
       })
       .where(eq(digitalWalletTransactions.id, systemRequest.transactionId));
+    const walletDepositCreditRole = paymentMethod === "CASH" ? "TREASURY_CASH" : "CARD_BANK";
     const digitalDepositComponents = signedSourceComponents(
       "DIGITAL_WALLET",
-      "TREASURY_CASH",
+      walletDepositCreditRole,
       amount,
     );
     await postEntry(tx, {
@@ -2333,7 +2351,7 @@ export async function approveVoucherTx(
       postingIntent: createPostingIntent(
         "DIGITAL_WALLET_DEPOSIT_ASSET",
         "DIGITAL_WALLET_DEPOSIT",
-        signedPostingLines("DIGITAL_WALLET", "TREASURY_CASH", amount),
+        signedPostingLines("DIGITAL_WALLET", walletDepositCreditRole, amount),
         digitalDepositComponents,
       ),
       postingSourceComponents: digitalDepositComponents,

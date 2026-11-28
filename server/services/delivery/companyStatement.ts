@@ -1005,6 +1005,7 @@ export interface ManualDeliveryProofInput {
    * يمرّ بلا تحقّق حين لا يوجد عجز (المسار العاديّ للتحصيل الكامل بلا حاجة لسبب).
    */
   shortfallReason?: string;
+  handshakeOtp?: string;
 }
 
 /**
@@ -1066,6 +1067,7 @@ export async function recordStaffDeliveryConfirmation(
         collectedAmount: round2(money(input.collectedAmount)).toFixed(2),
         kind: "STAFF_CONFIRMED",
         shortfallReason: input.shortfallReason,
+        handshakeOtp: input.handshakeOtp,
       },
     },
     { userId: actor.userId },

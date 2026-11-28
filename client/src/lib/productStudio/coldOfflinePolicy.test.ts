@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   COLD_OFFLINE_STUDIO_PATH,
+  STUDIO_APP_PATH,
+  isProductStudioRoute,
   isColdOfflineStudioRoute,
   coldOfflineStudioActor,
   studioOfflineProfileInput,
@@ -17,7 +19,13 @@ describe("cold offline product studio policy", () => {
       false,
     );
     expect(isColdOfflineStudioRoute("/inventory")).toBe(false);
+    expect(isColdOfflineStudioRoute(STUDIO_APP_PATH)).toBe(false);
+    expect(isColdOfflineStudioRoute(`${STUDIO_APP_PATH}?tab=review`)).toBe(false);
     expect(isColdOfflineStudioRoute("/catalog/image-studio/other")).toBe(false);
+    expect(isProductStudioRoute(STUDIO_APP_PATH)).toBe(true);
+    expect(isProductStudioRoute(`${STUDIO_APP_PATH}?tab=review`)).toBe(true);
+    expect(isProductStudioRoute(COLD_OFFLINE_STUDIO_PATH)).toBe(true);
+    expect(isProductStudioRoute("/inventory")).toBe(false);
   });
 
   it("disables Studio editing and remote actions while offline", () => {

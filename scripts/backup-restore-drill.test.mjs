@@ -6,7 +6,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   DRILL_SUFFIX,
+  assertDumpComplete,
   assertDumpStaysInSandbox,
+  assertNoActiveReplication,
   assertContainerAllowed,
   assertPortAllowed,
   assertSafeDrillDatabase,
@@ -43,20 +45,33 @@ test("backup restore drill guards", () => {
   assert.equal(assertPortAllowed("3310"), true);
   assert.equal(assertPortAllowed("3307"), true);
   assert.throws(() => assertPortAllowed("3306"), /DRILL_PORT_FORBIDDEN/);
+  assert.throws(() => assertPortAllowed("13306"), /DRILL_PORT_FORBIDDEN/);
 
-  // ── الحاوية: حارسٌ مستقلّ عن المنفذ ──
-  // السبب: المنفذ من DATABASE_URL والتنفيذ على DB_CONTAINER؛ اختلافهما يُمرِّر حارس المنفذ
-  // فوق مرآة الإنتاج. (وجدتُه بمراجعةٍ ذاتية بعد أن تعذّرت مراجعة Codex على هذا الـPR.)
-  assert.equal(assertContainerAllowed("erp-mysql"), "erp-mysql");
+  // ── الحاوية: حارس مستقل عن المنفذ ويرفض حاوية الانتاج صراحة ──
+  assert.equal(assertContainerAllowed("erp-drill-mysql"), "erp-drill-mysql");
   assert.equal(assertContainerAllowed("erp-test-db"), "erp-test-db");
+  assert.throws(() => assertContainerAllowed("erp-mysql"), /DRILL_CONTAINER_FORBIDDEN/);
   assert.throws(() => assertContainerAllowed("erp-mysql-prod"), /DRILL_CONTAINER_FORBIDDEN/);
   assert.throws(() => assertContainerAllowed("PROD-db"), /DRILL_CONTAINER_FORBIDDEN/);
+  assert.throws(() => assertContainerAllowed("custom-live", "custom-live"), /DRILL_CONTAINER_FORBIDDEN/);
   assert.throws(() => assertContainerAllowed(""), /DRILL_CONTAINER_INVALID/);
   assert.throws(() => assertContainerAllowed("a; rm -rf /"), /DRILL_CONTAINER_INVALID/);
 
-  // ── اختيار أحدث نسخة ──
+  // ── اكتمال الذيل ومنع النسخ المبتورة أو المتماثلة ──
   assert.equal(
-    pickLatestBackup("ignored", ["erp-2026-08-01.sql", "erp-2026-08-16.sql", "notes.txt"]),
+    assertDumpComplete("CREATE TABLE `users` (id int);", "-- Dump completed on 2026-08-16 03:00:00\n"),
+    true,
+  );
+  assert.throws(
+    () => assertDumpComplete("CREATE TABLE `users` (id int);", "INSERT INTO `users` VALUES (1);"),
+    /DUMP_TRUNCATED/,
+  );
+  assert.equal(assertNoActiveReplication(""), true);
+  assert.throws(() => assertNoActiveReplication("Waiting for source to send event"), /DRILL_REPLICATION_ACTIVE/);
+
+  // ── اختيار أحدث نسخة (مع تجاهل .drill.sql) ──
+  assert.equal(
+    pickLatestBackup("ignored", ["erp-2026-08-01.sql", "erp-2026-08-16.sql", "erp-2026-08-20.drill.sql", "notes.txt"]),
     "erp-2026-08-16.sql",
   );
   assert.equal(pickLatestBackup("ignored", ["erp-2026-08-16.sql.gpg"]), "erp-2026-08-16.sql.gpg");

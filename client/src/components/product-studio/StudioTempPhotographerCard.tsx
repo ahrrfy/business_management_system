@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { trpc } from "@/lib/trpc";
 
 interface IssuedTempAccount {
@@ -19,9 +20,13 @@ export function StudioTempPhotographerCard() {
   const [name, setName] = useState("");
   const [issued, setIssued] = useState<IssuedTempAccount | null>(null);
   const me = trpc.auth.me.useQuery();
+  const canListTemp = useOperationPermission("productStudio.listTemporaryStudioPhotographers");
+  const canCreateTemp = useOperationPermission("productStudio.createTemporaryStudioPhotographer");
+  const canRevokeTemp = useOperationPermission("productStudio.revokeTemporaryStudioPhotographer");
   const companyCode = (me.data as { companyCode?: string | null } | undefined)?.companyCode?.trim() || "";
 
   const listQuery = trpc.productStudio.listTemporaryStudioPhotographers.useQuery(undefined, {
+    enabled: canListTemp.allowed,
     staleTime: 30_000,
   });
 
@@ -47,7 +52,10 @@ export function StudioTempPhotographerCard() {
     },
   });
 
+  if (!canListTemp.allowed && !canCreateTemp.allowed) return null;
+
   const handleCreate = (e: React.FormEvent) => {
+    if (!canCreateTemp.allowed) return;
     e.preventDefault();
     const trimmed = name.trim();
     if (trimmed.length < 3) {

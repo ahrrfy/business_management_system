@@ -150,7 +150,7 @@ export function QuickRecipeMaterialsEditor({
             if (isSearching || submitted.trim() !== trimmedSearchMaterial)
               return;
             const first = (materialsQ.data ?? [])[0];
-            if (first) handleAddMaterial(first);
+            if (first) handleAddMaterial({ ...first, costPrice: first.costPrice ?? "0.00" });
           }}
           value={searchMaterial}
           onChange={(val) => {
@@ -194,7 +194,7 @@ export function QuickRecipeMaterialsEditor({
                   <button
                     key={mat.variantId}
                     type="button"
-                    onClick={() => handleAddMaterial(mat)}
+                    onClick={() => handleAddMaterial({ ...mat, costPrice: mat.costPrice ?? "0.00" })}
                     className="w-full text-start p-2 hover:bg-accent rounded text-xs flex items-center justify-between gap-2"
                   >
                     <div>
