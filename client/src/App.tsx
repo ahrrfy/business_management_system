@@ -565,7 +565,7 @@ export default function App() {
       {/* أُدمجت في وحدة الخزينة (TreasuryHub) — إعادة توجيه تَحفظ الروابط القديمة */}
       <Route path="/expenses"><Redirect to="/treasury?tab=expenses" /></Route>
       <Route path="/expenses/new"><Shell><RequireRole operations={["expenses.create"]} roles={["admin","manager","accountant","cashier"]} module="expenses" level="FULL"><ExpenseNew /></RequireRole></Shell></Route>
-      <Route path="/vouchers"><Redirect to="/treasury?tab=vouchers" /></Route>
+      <Route path="/vouchers"><RedirectKeepQuery to="/treasury?tab=vouchers" /></Route>
       <Route path="/vouchers/receipt/new"><Shell><RequireRole operations={["vouchers.create"]} roles={["admin","manager","accountant"]} module="treasury" level="FULL"><VoucherReceiptNew /></RequireRole></Shell></Route>
       <Route path="/vouchers/payment/new"><Shell><RequireRole operations={["vouchers.create"]} roles={["admin","manager","accountant"]} module="treasury" level="FULL"><VoucherPaymentNew /></RequireRole></Shell></Route>
       {/* «محاسب» ينشئ السندات (المسارات أعلاه) وبوّابةُ الخادم لفئاتها تشمله (treasuryGlobalProcedure)،
@@ -643,7 +643,7 @@ export default function App() {
       <Route path="/reports/aging-hub"><Shell><RequireRole roles={["admin","manager","accountant","auditor"]} module="reports"><AgingReportsHub /></RequireRole></Shell></Route>
       {/* التذكيرات ليست تقارير قراءة — راوتراها على وحدتَي العملاء/الموردين بمستوى FULL. */}
       <Route path="/reports/ar-reminders"><Shell><RequireRole roles={["admin","manager","accountant"]} module="collections" level="FULL"><ARReminders /></RequireRole></Shell></Route>
-      <Route path="/reports/ap-reminders"><Shell><RequireRole roles={["admin","manager"]} module="suppliers" level="FULL"><APReminders /></RequireRole></Shell></Route>
+      <Route path="/reports/ap-reminders"><Shell><RequireRole roles={["admin","manager","purchasing"]} module="suppliers" level="FULL"><APReminders /></RequireRole></Shell></Route>
       {/* توافق الروابط المباشرة السابقة للتذكيرات */}
       <Route path="/ar-reminders"><Redirect to="/reports/ar-reminders" /></Route>
       <Route path="/ap-reminders"><Redirect to="/reports/ap-reminders" /></Route>
@@ -674,7 +674,7 @@ export default function App() {
       <Route path="/roles/new"><Shell><RequireRole roles={["admin"]}><RoleEdit /></RequireRole></Shell></Route>
       <Route path="/roles/:id/edit"><Shell><RequireRole roles={["admin"]}><RoleEdit /></RequireRole></Shell></Route>
       <Route path="/account"><Shell><Account /></Shell></Route>
-      <Route path="/announcements"><Shell><RequireRole roles={["admin","manager"]} module="announcements" level="READ"><Announcements /></RequireRole></Shell></Route>
+      <Route path="/announcements"><Shell><RequireRole roles={["admin","manager","auditor"]} module="announcements" level="READ"><Announcements /></RequireRole></Shell></Route>
       <Route path="/audit"><Shell><RequireRole gate={AUDIT_LOGS_GATE}><AuditLogs /></RequireRole></Shell></Route>
       <Route path="/closing"><Shell><RequireRole gate={CLOSING_ENTRY_GATE}><ClosingHub /></RequireRole></Shell></Route>
       <Route path="/period-lock"><Redirect to="/closing?tab=period" /></Route>
