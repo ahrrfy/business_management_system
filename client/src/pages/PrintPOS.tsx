@@ -60,7 +60,7 @@ import {
 import { ShiftCloseDialog } from "@/components/pos/ShiftCloseDialog";
 import { PrintCartLine as CartLine } from "@/components/print-pos/PrintCartList";
 import { PrintServiceGrid } from "@/components/print-pos/PrintServiceGrid";
-import { type OrderChannel } from "@/components/print-pos/PrintChannelCustomerBar";
+import { type OrderChannel } from "@/components/print-pos/PrintPosHeader";
 import { HeldOrdersDrawer, type HeldSaleOrder } from "@/components/print-pos/HeldOrdersDrawer";
 import { PrintPosHeader, PrintPosHeaderActions } from "@/components/print-pos/PrintPosHeader";
 import {buildPrintPosReceipt,type PrintReceiptSnapshot} from "@/components/print-pos/printPosReceipt";
@@ -975,15 +975,6 @@ export default function PrintPOS() {
   const openShift = trpc.shifts.open.useMutation({
     onSuccess: async (res) => {
       await shiftQ.refetch();
-      // العهدة الوسيطة: تحذيرٌ لينٌ عند عجز الخزينة (الضابط التعويضي لقرار «الفتح مسموح مع تحذير»).
-      if (res.treasuryWarning) {
-        notify.warn(
-          "تنبيه: عجز الخزينة",
-          res.treasuryBalanceAfter != null
-            ? `عهدة الافتتاح فاقت رصيد الخزينة — الرصيد الآن ${fmt(Number(res.treasuryBalanceAfter))} د.ع. موّل الخزينة.`
-            : "عهدة الافتتاح فاقت رصيد الخزينة (عجز). أبلغ المدير لتمويل الخزينة.",
-        );
-      }
       void printShiftOpen({
         shiftId: res.shiftId, openingBalance: Number(opening || 0), cashierName: me.data?.name ?? "كاشير",
         branchName: (branches.data ?? []).find((b) => Number(b.id) === branchId)?.name ?? `فرع #${branchId}`,

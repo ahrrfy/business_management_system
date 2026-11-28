@@ -11,7 +11,7 @@ import { startWorkOrder } from "../workOrder/lifecycle";
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 
 const actor = { userId: 1, branchId: 1, role: "admin" };
 const DAY_MS = 86_400_000;

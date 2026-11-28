@@ -12,7 +12,7 @@ import { createWorkOrder, deliverWorkOrder, markWorkOrderReady, startWorkOrder }
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 
 const actor = { userId: 1, branchId: 1, role: "admin" };
 const cashierA = { userId: 2, branchId: 1, role: "cashier" };

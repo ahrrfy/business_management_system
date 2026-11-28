@@ -651,7 +651,7 @@ function QueueTab({
         sortDescFirst: true,
         sortingFn: (a, b) => D(a.original.totalUnpaid).cmp(D(b.original.totalUnpaid)),
         cell: ({ row }) => (
-          <span className="text-left font-bold tabular-nums text-money-negative block" dir="ltr">
+          <span className="text-end font-bold tabular-nums text-money-negative block w-full">
             {fmtAmount(row.original.totalUnpaid)}
           </span>
         ),
@@ -907,7 +907,7 @@ function HistoryTab({
         sortDescFirst: true,
         sortingFn: (a, b) => D(a.original.totalUnpaidSnapshot).cmp(D(b.original.totalUnpaidSnapshot)),
         cell: ({ row }) => (
-          <span className="text-left tabular-nums block" dir="ltr">
+          <span className="text-end tabular-nums block w-full">
             {fmtAmount(row.original.totalUnpaidSnapshot)}
           </span>
         ),

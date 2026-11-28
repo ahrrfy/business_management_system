@@ -181,8 +181,6 @@ export default function ExpenseNew() {
   const [referenceNumber, setReferenceNumber] = useState("");
   const [payee, setPayee] = useState("");
   const [costCenter, setCostCenter] = useState("الإدارة والتشغيل");
-  const [isRecurring, setIsRecurring] = useState(false);
-  const [recurringFrequency, setRecurringFrequency] = useState("MONTHLY");
   const [error, setError] = useState("");
   // idempotency: مفتاح ثابت للنموذج — يمنع ازدواج الصرف عند النقر المزدوج/إعادة الشبكة. يتجدّد بعد نجاح كل تسجيل.
   const [clientRequestId, setClientRequestId] = useState(() =>
@@ -455,8 +453,6 @@ export default function ExpenseNew() {
       referenceNumber: referenceNumber.trim() || null,
       payee: payee.trim() || null,
       costCenter: costCenter || null,
-      isRecurring,
-      recurringFrequency: isRecurring ? (recurringFrequency as any) : null,
       clientRequestId,
     });
   }
@@ -903,51 +899,6 @@ export default function ExpenseNew() {
                     </option>
                   ))}
                 </AppSelect>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">مصروف متكرّر</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="flex items-center gap-3">
-                <Switch
-                  checked={isRecurring}
-                  onCheckedChange={setIsRecurring}
-                  id="recurring"
-                />
-                <Label htmlFor="recurring" className="cursor-pointer">
-                  {isRecurring ? "نعم — مصروف متكرّر" : "لا — مرة واحدة"}
-                </Label>
-              </div>
-              <div
-                className={cn(
-                  "grid grid-cols-1 md:grid-cols-2 gap-4 transition-opacity",
-                  isRecurring
-                    ? "opacity-100"
-                    : "opacity-50 pointer-events-none",
-                )}
-              >
-                <div className="space-y-1">
-                  <Label htmlFor="freq">الدورية</Label>
-                  <AppSelect
-                    id="freq"
-                    className="h-9"
-                    value={recurringFrequency}
-                    onValueChange={(value) => setRecurringFrequency(value)}
-                  >
-                    {FREQS.map((f) => (
-                      <option key={f.value} value={f.value}>
-                        {f.label}
-                      </option>
-                    ))}
-                  </AppSelect>
-                  <p className="text-[11px] text-muted-foreground">
-                    للتوثيق الآن — الإصدارات المستقبلية ستولّد قيوداً تلقائياً.
-                  </p>
-                </div>
               </div>
             </CardContent>
           </Card>

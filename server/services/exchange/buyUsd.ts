@@ -49,7 +49,7 @@ export async function buyUsdAtExchange(input: BuyUsdInput, actor: Actor): Promis
     if (usd.gt(availUsd) && availUsd.gte(0) && !input.confirmNegative) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
-        message: `الشراء سيجعل رصيد الدولار لدى الصيرفة سالباً (${availUsd.toFixed(2)}$ متاح مقابل ${usd.toFixed(2)}$ مطلوب) — أي دَيناً دولارياً لكم عليها. أرسل confirmNegative=true للتجاوز.`,
+        message: `الشراء سيجعل رصيد الدولار لدى الصيرفة سالباً (${availUsd.toFixed(2)}$ متاح مقابل ${usd.toFixed(2)}$ مطلوب) — أي دَيناً دولارياً للصيرفة عليكم. أرسل confirmNegative=true للتجاوز.`,
       });
     }
 

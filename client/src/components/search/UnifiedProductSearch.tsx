@@ -23,8 +23,8 @@ export type PosProductRow = RouterOutputs["catalog"]["posList"][number];
 
 export interface UnifiedProductSearchProps {
   branchId: number;
-  /** وضع الاستعلام: sale (كاشير/مبيعات posList) أو warehouse (مخزن/تحويلات warehouseList) أو purchase */
-  mode?: "sale" | "warehouse" | "purchase";
+  /** وضع الاستعلام: sale (كاشير/مبيعات posList) أو warehouse (مخزن/تحويلات warehouseList) */
+  mode?: "sale" | "warehouse";
   /** فئة السعر (لجانب البيع): RETAIL / WHOLESALE / etc. */
   tier?: "RETAIL" | "WHOLESALE" | "GOVERNMENT";
   /** عند اختيار أو إضافة صنف */

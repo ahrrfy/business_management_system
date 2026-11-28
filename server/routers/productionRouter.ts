@@ -701,17 +701,6 @@ export const productionRouter = router({
         return res;
       }),
 
-    /** معاينة وصفة لكمية ناتج ⇒ أسطر جاهزة للنموذج (بلا حركة مخزون). */
-    preview: inventoryManagerProcedure
-      .input(z.object({ recipeId: z.number().int().positive(), outputQuantity: z.string(), branchId: z.number().int().positive().nullish() }))
-      .query(({ input, ctx }) => {
-        const elevated = ctx.user.role === "admin";
-        const branchId = elevated
-          ? Number(input.branchId ?? ctx.user.branchId ?? 0) || null
-          : Number(ctx.user.branchId ?? 0) || null;
-        return recipePreview({ recipeId: input.recipeId, outputQuantity: input.outputQuantity, branchId });
-      }),
-
     analyzeMultiRecipe: inventoryManagerProcedure
       .input(analyzeMultiRecipeRequirementsInputSchema)
       .query(async ({ input, ctx }) => {

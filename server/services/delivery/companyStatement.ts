@@ -992,45 +992,6 @@ export interface DeliveryProofResult {
  * `statementDate`/`attachmentUrl`/`notes` تُقبل للتوثيق في سجلّ تدقيق الراوتر؛ لا صفَّ
  * مستندياً هنا يُخزّنها (تُخزَّن على سند التوريد حين يُدخَل الكشف بنقده).
  */
-export async function recordDeliveryProof(
-  input: DeliveryProofInput,
-  actor: DeliveryTxActor,
-): Promise<DeliveryProofResult> {
-  const statementNumber = input.statementNumber.trim();
-  if (statementNumber.length < 2) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "رقم كشف الشركة مطلوب" });
-  }
-  if (!input.lines.length) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "الكشف بلا أسطر" });
-  }
-  const { collectedByLine, reasonByLine } = splitStatementLines(input.lines);
-  const { ids, byId } = await loadStatementConsignments(input);
-  await preValidateStatementLines(input, ids, byId);
-
-  const needConfirm = ids.filter((id) => byId.get(id)!.parcelStatus !== "DELIVERED");
-  let deliveriesConfirmed = 0;
-  // المختوم سلفاً + ما سبقنا غيرُنا إلى ختمه بين القراءة والتأكيد (سباقٌ يمتصّه idempotency).
-  let alreadyDelivered = ids.length - needConfirm.length;
-  for (const id of needConfirm) {
-    const res = await confirmConsignmentDelivery(
-      {
-        consignmentId: id,
-        clientRequestId: `stmt:${input.partyId}:${statementNumber}:${id}`,
-        statementWitness: {
-          partyId: Number(input.partyId),
-          statementNumber,
-          collectedAmount: collectedByLine.get(id),
-          shortfallReason: reasonByLine.get(id),
-        },
-      },
-      { userId: actor.userId },
-    );
-    if (res.alreadyDelivered) alreadyDelivered += 1;
-    else deliveriesConfirmed += 1;
-  }
-  return { deliveriesConfirmed, alreadyDelivered, statementNumber };
-}
-
 export interface ManualDeliveryProofInput {
   consignmentId: number;
   /** ما ثبت تحصيله فعلاً عند التسليم (قد يكون صفراً — طردٌ وصل بلا قبض). */

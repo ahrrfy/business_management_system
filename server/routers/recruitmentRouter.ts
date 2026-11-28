@@ -421,18 +421,6 @@ export const recruitmentRouter = router({
       svc.listVacancies(input?.onlyPublished, companyBranchScope(ctx.user)),
     ),
 
-  vacancyGet: hrRead
-    .input(z.object({ id: z.number().int().positive() }))
-    .query(async ({ input, ctx }) => {
-      const v = await svc.getVacancy(input.id, companyBranchScope(ctx.user));
-      if (!v)
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "الوظيفة غير موجودة",
-        });
-      return v;
-    }),
-
   /** عدّاد المتقدّمين لكل وظيفة (للوحة الإدارة). */
   vacancyCounts: hrRead.query(({ ctx }) =>
     svc.vacancyApplicantCounts(companyBranchScope(ctx.user)),

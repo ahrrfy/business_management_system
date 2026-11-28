@@ -406,25 +406,6 @@ async function recordCouponConsumption(
 ): Promise<void> {
   if (money(input.discountAmount).lte(0)) throw new TRPCError({ code: "BAD_REQUEST", message: "الكوبون لا ينطبق على أصناف الفاتورة" });
 
-  let commissionAmount = money(0);
-  const rate = money(coupon.affiliateCommissionRate ?? "0");
-  if (rate.gt(0)) {
-    let netSales = input.netSales != null ? money(input.netSales) : null;
-    if (netSales == null) {
-      const inv = (
-        await tx
-          .select({ total: invoices.total })
-          .from(invoices)
-          .where(eq(invoices.id, input.invoiceId))
-          .limit(1)
-      )[0];
-      if (inv) netSales = money(inv.total);
-    }
-    if (netSales && netSales.gt(0)) {
-      commissionAmount = calculateAffiliateCommission(netSales, rate);
-    }
-  }
-
   await tx.insert(couponRedemptions).values({
     couponId: coupon.couponId,
     programId: coupon.programId,
@@ -432,7 +413,7 @@ async function recordCouponConsumption(
     customerId: input.customerId,
     branchId: input.branchId,
     discountAmount: toDbMoney(input.discountAmount),
-    affiliateCommissionAmount: toDbMoney(commissionAmount),
+    affiliateCommissionAmount: "0.00",
     redeemedBy: input.userId,
   });
   const incremented = await tx.update(coupons).set({

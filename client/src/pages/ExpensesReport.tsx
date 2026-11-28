@@ -13,7 +13,7 @@ import { PeriodFilter, DEFAULT_PERIOD, type PeriodValue } from "@/components/rep
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
-import { fmtAr, formatIqd } from "@/lib/money";
+import { D, fmtAr, formatIqd } from "@/lib/money";
 import { exportRows } from "@/lib/export";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 
@@ -105,7 +105,7 @@ export default function ExpensesReport() {
       id: "amount", header: "المبلغ",
       accessorFn: (r) => Number(r.amount),
       cell: ({ row }) => <span className="text-money-negative">{fmtAr(row.original.amount)}</span>,
-      footer: () => (er ? fmtAr(activeRows.reduce((s, r) => s + Number(r.amount || 0), 0)) : null),
+      footer: () => (er ? fmtAr(activeRows.reduce((s, r) => s.plus(D(r.amount || 0)), D(0)).toFixed(2)) : null),
       meta: { kind: "money" },
     },
     {

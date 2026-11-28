@@ -103,10 +103,6 @@ export const cashVarianceRouter = router({
     .input(z.object({ caseId: id }))
     .query(({ input, ctx }) => getCashVarianceCase(input.caseId, actorOf(ctx))),
 
-  responsibleUsers: treasuryManagerProcedure
-    .input(z.object({ branchId: id }))
-    .query(({ input, ctx }) => listCashVarianceResponsibleUsers(input.branchId, actorOf(ctx))),
-
   propose: treasuryManagerProcedure
     .input(proposalInput)
     .mutation(({ input, ctx }) => retryOnDup(() => proposeCashVarianceCase(

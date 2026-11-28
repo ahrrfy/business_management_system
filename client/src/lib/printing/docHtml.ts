@@ -891,23 +891,6 @@ export function tafqitLine(
 
 // ─── التوقيعات و QR ──────────────────────────────────────────────────────────
 
-/** QR Placeholder ثابت من التصميم (SVG منقوش). في الإنتاج، يستبدله المتّصل بـSVG قياسي عبر qr.ts. */
-export function qrPlaceholderSvg(sizePx = 42): string {
-  return `<svg width="${sizePx}" height="${sizePx}" viewBox="0 0 8 8" style="border:1px solid ${B.borderMist};border-radius:3px" shape-rendering="crispEdges">
-    <rect width="8" height="8" fill="#fff"></rect>
-    <rect x="0" y="0" width="3" height="3" fill="${B.ink}"></rect><rect x="1" y="1" width="1" height="1" fill="#fff"></rect>
-    <rect x="5" y="0" width="3" height="3" fill="${B.ink}"></rect><rect x="6" y="1" width="1" height="1" fill="#fff"></rect>
-    <rect x="0" y="5" width="3" height="3" fill="${B.ink}"></rect><rect x="1" y="6" width="1" height="1" fill="#fff"></rect>
-    <rect x="4" y="0" width="1" height="1" fill="${B.ink}"></rect><rect x="4" y="2" width="1" height="1" fill="${B.ink}"></rect>
-    <rect x="3" y="3" width="1" height="1" fill="${B.ink}"></rect><rect x="5" y="3" width="1" height="1" fill="${B.ink}"></rect>
-    <rect x="6" y="3" width="1" height="1" fill="${B.ink}"></rect><rect x="4" y="4" width="1" height="1" fill="${B.ink}"></rect>
-    <rect x="6" y="4" width="1" height="1" fill="${B.ink}"></rect><rect x="3" y="5" width="1" height="1" fill="${B.ink}"></rect>
-    <rect x="5" y="5" width="1" height="1" fill="${B.ink}"></rect><rect x="7" y="5" width="1" height="1" fill="${B.ink}"></rect>
-    <rect x="4" y="6" width="1" height="1" fill="${B.ink}"></rect><rect x="3" y="7" width="1" height="1" fill="${B.ink}"></rect>
-    <rect x="5" y="7" width="1" height="1" fill="${B.ink}"></rect><rect x="7" y="7" width="1" height="1" fill="${B.ink}"></rect>
-  </svg>`;
-}
-
 export interface SignatureItem {
   kind: "sig" | "stamp";
   /** نص التسمية أسفل خط التوقيع. غير مستعمل لـstamp. */
@@ -919,8 +902,8 @@ export interface SignatureItem {
 export interface SignatureBlock {
   /** خانات التوقيع/الختم بالترتيب من اليمين إلى اليسار. */
   items: SignatureItem[];
-  /** QR على أقصى اليمين (اختياري). ابعث SVG جاهزاً (من qr.ts) أو true للـPlaceholder. */
-  qrSvg?: string | true | null;
+  /** QR على أقصى اليمين (اختياري). ابعث SVG جاهزاً (من qr.ts) أو null عند عدم توفره. */
+  qrSvg?: string | null;
   /** نص وصف تحت QR. */
   qrCaption?: string | null;
   /** حجم QR بالبكسل — 42 لفواتير عادية، 52 للسندات. */
@@ -934,12 +917,7 @@ export interface SignatureBlock {
 /** يعرض QR (يمين) + خانات التوقيع/الختم. كل خانة = فراغ فوق + خط أفقي 1px أسود + تسمية. */
 export function signaturesBlock(b: SignatureBlock): string {
   const qrSize = b.qrSize ?? 42;
-  const qr =
-    b.qrSvg === true
-      ? qrPlaceholderSvg(qrSize)
-      : typeof b.qrSvg === "string"
-        ? b.qrSvg
-        : "";
+  const qr = typeof b.qrSvg === "string" ? b.qrSvg : "";
   const qrCaption = b.qrCaption
     ? `<div style="font-size:${qrSize >= 52 ? 8.25 : 7.75}px;color:#000;text-align:center;max-width:${qrSize >= 52 ? 80 : 118}px;line-height:1.2">${esc(b.qrCaption)}</div>`
     : "";

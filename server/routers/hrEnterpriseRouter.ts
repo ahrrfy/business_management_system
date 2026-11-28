@@ -30,10 +30,6 @@ export const hrEnterpriseRouter = router({
       .input(z.object({ employeeId: z.number().int().positive() }))
       .query(({ input, ctx }) => docSvc.listEmployeeDocuments(input.employeeId, ctx.scopedBranchId)),
 
-    get: hrRead
-      .input(z.object({ id: z.number().int().positive() }))
-      .query(({ input, ctx }) => docSvc.getDocumentById(input.id, ctx.scopedBranchId)),
-
     add: hrWrite
       .input(
         z.object({
@@ -245,10 +241,6 @@ export const hrEnterpriseRouter = router({
 
   // —— طلبات السلف والقروض ——
   loans: router({
-    list: hrRead
-      .input(z.object({ employeeId: z.number().int().positive() }))
-      .query(({ input, ctx }) => loanSvc.listEmployeeLoans(input.employeeId, ctx.scopedBranchId)),
-
     request: hrWrite
       .input(
         z.object({

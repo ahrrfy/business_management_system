@@ -348,7 +348,6 @@ const EXACT_LABELS = {
   "delivery.fulfillment.requests.reassign": "إعادة إسناد طلب التجهيز إلى جهة توصيل أخرى",
   "delivery.fulfillment.requests.release": "إصدار طلب التجهيز وتسليمه للتوصيل",
   "delivery.fulfillment.requests.update": "تعديل بنود وبيانات طلب التجهيز",
-  "productStudio.transitionCampaign": "تفعيل أو إيقاف أو إكمال أو إلغاء حملة صور الأصناف",
   "digitalCards.sales.requestReviewResolution": "طلب حسم مراجعة البيع الرقمي بالإلغاء أو الإكمال أو شطب الخسارة",
   "supplierPayments.requestPayment": "طلب سداد فاتورة المورد",
   "supplierPayments.decidePayment": "اعتماد أو رفض سداد المورد",
@@ -361,7 +360,6 @@ const EXACT_LABELS = {
     "إنشاء موظف مع بقاء إنشاء أو ربط حسابه للإدارة",
   "employees.update": "تعديل بيانات الموظف مع بقاء تعديل الأجور للإدارة",
   "customers.update": "تعديل بيانات العميل مع بقاء سقف الائتمان والرصيد للسلطة المالية",
-  "workOrders.create": "إنشاء أمر شغل مع بقاء إدخال أجر العمل الإضافي للإدارة",
   "stocktakes.create": "إنشاء جلسة جرد مع بقاء الافتتاحي وإعدادات الحوكمة للإدارة",
 };
 // These existing readers return unmasked accounting cost/profit facts. Granting
@@ -397,11 +395,9 @@ const COST_VISIBILITY_PATHS = new Set([
   "reports.negativeStock",
   "reports.wipReport",
   "reports.productionReport",
-  "reports.productionReportPage",
   "reports.workOrdersReport",
   "reports.inventoryValuation",
   "reports.inventoryValuationAt",
-  "catalog.getForEdit",
   "catalog.getForVariantEdit",
   "catalog.forPurchase",
   "catalog.materialsForRecipe",
@@ -430,7 +426,6 @@ const COST_VISIBILITY_PATHS = new Set([
   "production.recipes.suggestSimilar",
   "production.recipes.listForImport",
   "production.recipes.checkStockAvailability",
-  "production.recipes.preview",
   "printPricing.estimate",
   "printPricing.settings",
   "audit.list",
@@ -565,7 +560,6 @@ bindServiceRoles(
     "treasury.cashVariance.registerEvidence",
     "treasury.cashVariance.list",
     "treasury.cashVariance.get",
-    "treasury.cashVariance.responsibleUsers",
     "treasury.cashVariance.propose",
     "treasury.cashVariance.approve",
     "treasury.cashVariance.reject",
@@ -590,46 +584,16 @@ bindServiceRoles(
   "server/services/returns/requests.ts",
   "assertOperationAuthorityTx",
 );
-const STUDIO_PROTECTED_ACCOUNT_PATHS = new Set([
-  "productStudio.grantStudioAccess",
-  "productStudio.createTemporaryPhotographer",
-  "productStudio.revokeTemporaryPhotographers",
-]);
+const STUDIO_PROTECTED_ACCOUNT_PATHS = new Set();
 const STUDIO_SERVICE_ROLE_PATHS = new Set(
   [
     "managerImages",
     "deleteImage",
     "setImagePrimary",
     "reorderImages",
-    "imageHealthCounts",
-    "discoverImageGaps",
-    "gapProductIds",
-    "topGapCategories",
-    "assignees",
-    "createCampaign",
-    "updateCampaignDetails",
-    "transitionCampaign",
-    "previewCampaignBacklog",
-    "createCampaignBacklog",
-    "drainCampaignBacklog",
-    "distributeCampaignTasks",
-    "updateCampaignAssignees",
-    "sendDueNotifications",
-    "assign",
-    "bulkAssign",
-    "reassign",
-    "bulkReassign",
-    "bulkSetPriority",
-    "updateSchedule",
     "approve",
     "reject",
-    "revert",
-    "cancel",
-    "cancelCampaignBacklog",
     "productImages",
-    "campaigns",
-    "campaignBoard",
-    "campaignAnalytics",
   ].map((method) => `productStudio.${method}`),
 );
 
@@ -638,12 +602,6 @@ const STUDIO_IMAGE_MANAGER_PATHS = new Set([
   "productStudio.deleteImage",
   "productStudio.setImagePrimary",
   "productStudio.reorderImages",
-]);
-const STUDIO_DISCOVERY_PATHS = new Set([
-  "productStudio.imageHealthCounts",
-  "productStudio.discoverImageGaps",
-  "productStudio.gapProductIds",
-  "productStudio.topGapCategories",
 ]);
 const serviceProofCache = new Map();
 function serviceSource(relativePath) {
@@ -665,9 +623,7 @@ export function serviceRoleReviewNeeded(path) {
     const service = serviceSource(
       STUDIO_IMAGE_MANAGER_PATHS.has(path)
         ? "server/services/productStudioImageManager.ts"
-        : STUDIO_DISCOVERY_PATHS.has(path)
-          ? "server/services/productStudioDiscovery.ts"
-          : "server/services/productStudioService.ts",
+        : "server/services/productStudioService.ts",
     );
     // Finite manager allowlist, exact router proof, exact service binding, and
     // shared transaction revalidation must all be present for this operation.

@@ -11,26 +11,33 @@ import {
 } from "./coldOfflinePolicy";
 
 describe("cold offline product studio policy", () => {
-  it("allows only the exact Studio route during a cold offline boot", () => {
-    expect(isColdOfflineStudioRoute(COLD_OFFLINE_STUDIO_PATH)).toBe(true);
+  it("retires cold offline Studio boot so Studio requires online session", () => {
+    expect(isColdOfflineStudioRoute(COLD_OFFLINE_STUDIO_PATH)).toBe(false);
     expect(isColdOfflineStudioRoute(`${COLD_OFFLINE_STUDIO_PATH}?tab=mine`)).toBe(
-      true,
+      false,
     );
     expect(isColdOfflineStudioRoute("/inventory")).toBe(false);
     expect(isColdOfflineStudioRoute("/catalog/image-studio/other")).toBe(false);
   });
 
-  it("keeps local draft editing available without a dashboard while disabling every remote action", () => {
+  it("disables Studio editing and remote actions while offline", () => {
     expect(
       studioOfflineCapabilities({ offline: true, storageReady: undefined }),
     ).toEqual({
-      canEditLocalDraft: true,
+      canEditLocalDraft: false,
       canCallServer: false,
       canUseProviderOrStorage: false,
     });
+    expect(
+      studioOfflineCapabilities({ offline: false, storageReady: true }),
+    ).toEqual({
+      canEditLocalDraft: true,
+      canCallServer: true,
+      canUseProviderOrStorage: true,
+    });
   });
 
-  it("denies a direct cold Studio URL until PIN, local user, and local role all match", () => {
+  it("denies cold offline Studio actor unconditionally after cold Studio retirement", () => {
     const profile = {
       companyId: 17,
       userId: 7,
@@ -50,34 +57,6 @@ describe("cold offline product studio policy", () => {
       coldOfflineStudioActor({
         pinVerified: true,
         profile,
-        draftIdentity: { companyId: 17, userId: 8 },
-      }),
-    ).toBeNull();
-    expect(
-      coldOfflineStudioActor({
-        pinVerified: true,
-        profile: { ...profile, role: "cashier" },
-        draftIdentity: { companyId: 17, userId: 7 },
-      }),
-    ).toBeNull();
-    expect(
-      coldOfflineStudioActor({
-        pinVerified: true,
-        profile,
-        draftIdentity: { companyId: 17, userId: 7 },
-      }),
-    ).toEqual({ companyId: 17, userId: 7, role: "print_operator" });
-    expect(
-      coldOfflineStudioActor({
-        pinVerified: true,
-        profile,
-        draftIdentity: { companyId: 18, userId: 7 },
-      }),
-    ).toBeNull();
-    expect(
-      coldOfflineStudioActor({
-        pinVerified: true,
-        profile: { ...profile, companyId: undefined },
         draftIdentity: { companyId: 17, userId: 7 },
       }),
     ).toBeNull();
@@ -102,20 +81,12 @@ describe("cold offline product studio policy", () => {
     });
   });
 
-  it("skips AppLayout auth only for a PIN-verified cold Studio session", () => {
+  it("never skips AppLayout auth for Studio now that cold Studio is retired", () => {
     expect(
       shouldSkipColdStudioAuth({
         location: COLD_OFFLINE_STUDIO_PATH,
         offline: true,
         pinVerified: true,
-        localProfile: { userId: 7, role: "print_operator" },
-      }),
-    ).toBe(true);
-    expect(
-      shouldSkipColdStudioAuth({
-        location: COLD_OFFLINE_STUDIO_PATH,
-        offline: true,
-        pinVerified: false,
         localProfile: { userId: 7, role: "print_operator" },
       }),
     ).toBe(false);
@@ -129,7 +100,7 @@ describe("cold offline product studio policy", () => {
     ).toBe(false);
   });
 
-  it("mounts neither global search nor mobile navigation for the verified cold Studio shell", () => {
+  it("mounts neither global search nor mobile navigation when coldStudio flag is passed", () => {
     expect(coldStudioShellCapabilities(true)).toEqual({
       mountGlobalSearch: false,
       mountMobileBottomNav: false,
@@ -142,13 +113,13 @@ describe("cold offline product studio policy", () => {
     });
   });
 
-  it("never mounts the global search/barcode surface on the cold Studio URL", () => {
+  it("mounts global search/barcode surface on internal routes", () => {
     expect(
       shouldMountGlobalStudioTools({
         location: COLD_OFFLINE_STUDIO_PATH,
         offline: true,
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       shouldMountGlobalStudioTools({
         location: COLD_OFFLINE_STUDIO_PATH,

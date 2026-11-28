@@ -716,10 +716,6 @@ export const payrollRouter = router({
       return adv.listAdvanceRepaymentRequests(scoped);
     }),
 
-  advanceRepaymentRequest: hrRead
-    .input(z.object({ id: z.number().int().positive() }))
-    .query(({ input, ctx }) => adv.getAdvanceRepaymentRequest(input.id, scopedPayrollBranch(ctx.user))),
-
   advanceRepaymentLedger: hrRead
     .input(z.object({
       requestKind: z.enum(["REPAYMENT", "RETURN"]).optional(),

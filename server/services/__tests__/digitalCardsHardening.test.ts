@@ -9,7 +9,7 @@ import { withTx } from "../tx";
 import { approveVoucher } from "../voucher/approval";
 import {
   dashboardService, intentService, offeringService, posCardsService,
-  pricingService, providerService, studentService, walletOpsService, walletService,
+  pricingService, providerService, walletOpsService, walletService,
 } from "../digitalCards";
 
 /**
@@ -150,29 +150,6 @@ describe("ش١٣ — تسريب التكلفة وPII", () => {
     expect(JSON.stringify(sum)).not.toContain("13400");
   });
 
-  it("رسائل أخطاء الطالب لا تحمل بياناته (PII)", async () => {
-    const bad = { studentName: "مريم", studentPhone: "123", guardianPhone: "07709998888", address: "بغداد", mode: "UPDATE_PROFILE" as const };
-    await expect(withTx((tx) => studentService.commitStudent(tx, bad, mgr))).rejects.toThrow(/غير صالح/);
-    try {
-      await withTx((tx) => studentService.commitStudent(tx, bad, mgr));
-    } catch (e) {
-      const msg = String((e as Error).message);
-      expect(msg).not.toContain("123");
-      expect(msg).not.toContain("مريم");
-      expect(msg).not.toContain("07709998888");
-    }
-  });
-
-  it("بحث الطلاب لا يعيد أرقاماً مالية للعميل", async () => {
-    await withTx((tx) => studentService.commitStudent(tx, {
-      studentName: "مريم", studentPhone: "07713334444", guardianPhone: "07705556666", address: "بغداد", mode: "UPDATE_PROFILE",
-    }, mgr));
-    const found = await studentService.searchStudents(db(), { studentPhone: "07713334444" });
-    expect(found).toHaveLength(1);
-    for (const k of ["currentBalance", "creditLimit", "totalPurchases"]) {
-      expect(Object.keys(found[0]), `تسريب ${k}`).not.toContain(k);
-    }
-  });
 });
 
 describe("ش١٣ — الضغط المتزامن على رصيد المحفظة", () => {

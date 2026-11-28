@@ -21,8 +21,6 @@ export type {
   ConfirmPurchaseOrderInput,
   PurchaseRequisitionAllocationInput,
   SettlePurchaseUsdDirectInput,
-  ReceiveLineInput,
-  ReceivePurchaseInput,
   PurchaseSettlementType,
 } from "./purchase/types";
 export {
@@ -61,5 +59,4 @@ export {
   updatePurchaseControlSettings,
   updatePurchaseRequisition,
 } from "./purchase/requisitions";
-export { assertUniqueReceiveLines, cumulativePurchaseTax, receivePurchase } from "./purchase/receive";
 export { settlePurchaseUsdDirect } from "./purchase/usdSettlement";

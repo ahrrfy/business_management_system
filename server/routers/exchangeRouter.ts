@@ -54,11 +54,6 @@ export const exchangeRouter = router({
     )
     .query(async ({ input }) => listExchangeHouses(input ?? {})),
 
-  get: treasuryManagerReadProcedure
-    .use(requireAtomicPermission("treasury.exchange.view"))
-    .input(z.object({ id: z.number().int().positive() }))
-    .query(async ({ input }) => getExchangeHouse(input.id)),
-
   create: treasuryManagerProcedure
     .use(requireAtomicPermission("treasury.exchange.create"))
     .input(

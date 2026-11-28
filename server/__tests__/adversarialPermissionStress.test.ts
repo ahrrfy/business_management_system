@@ -32,7 +32,6 @@ import {
   isRefundWithinCap,
   resolveAtomicPermissions,
   resolveOperationalCaps,
-  resolveSensitiveDataMasking,
   ALL_ATOMIC_PERMISSION_KEYS,
   ROLE_DEFAULT_ATOMIC_PERMISSIONS,
   ROLE_DEFAULT_OPERATIONAL_CAPS,
@@ -670,25 +669,6 @@ describe("Adversarial Stress & Property Checks: Milestone 2 Persistence (R3)", (
       const resolved = resolveOperationalCaps("cashier", roleWithCap, userUnlimiting);
       expect(resolved.maxDiscountAmountIqd).toBeNull();
       expect(isDiscountAmountWithinCap("1000000000.00", resolved)).toBe(true);
-    });
-
-    it("5.4 Sensitive data masking fails-closed to all-true for inactive custom roles and unknown roles", async () => {
-      vi.spyOn(roleService, "loadActiveCustomRole").mockResolvedValue(null);
-
-      const inactiveRoleUser = {
-        id: 77,
-        name: "مستخدم معطل",
-        role: "admin",
-        customRoleId: 77,
-      } as unknown as AuthUser;
-
-      await resolveCustomRole(inactiveRoleUser);
-
-      // Must fail closed to full masking
-      expect(inactiveRoleUser.resolvedSensitiveDataMasking).toBeDefined();
-      expect(inactiveRoleUser.resolvedSensitiveDataMasking!.maskPurchaseCost).toBe(true);
-      expect(inactiveRoleUser.resolvedSensitiveDataMasking!.maskProfitMargin).toBe(true);
-      expect(inactiveRoleUser.resolvedSensitiveDataMasking!.maskSupplierPhone).toBe(true);
     });
 
     it("5.5 Non-positive or falsy customRoleId (0, NaN, null, undefined) bypasses DB role lookup safely", async () => {

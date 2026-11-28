@@ -38,7 +38,6 @@ import { money, sumMoney, toDbMoney } from "../money";
 import type { Actor } from "../tx";
 import { redactAuditValue } from "../auditService";
 import { rethrowIfTransactionFatal } from "../../lib/txFatalError";
-import { cancelContractsByInvoiceItems } from "./subscriptionService";
 import type { DigitalCardRefundControl, DigitalRefundTender } from "../../../shared/digitalPaymentSettlement";
 import { completeDigitalReturnItems, controlDigitalCardRefund, digitalRefundReplay, executeDigitalRefund, invoiceDigitalRefundContext, type DigitalRefundContext } from "./refundPayments";
 import { digitalRefundItems, digitalRefundPayments } from "../../../drizzle/digitalSettlementSchema";
@@ -585,7 +584,6 @@ export async function approveReversal(
     .update(digitalSaleDetails)
     .set({ fulfillmentStatus: "REVERSED" })
     .where(inArray(digitalSaleDetails.id, details.map((d) => Number(d.id))));
-  await cancelContractsByInvoiceItems(tx, details.map((detail) => Number(detail.invoiceItemId)));
   await markDigitalInvoiceItemsReturned(tx, details);
 
   await auditLog(tx, actor, "digitalCards.reversal.approved", input.invoiceId, {
@@ -779,7 +777,6 @@ export async function lossRefund(
       lossRefundApprovedAt: new Date(),
     })
     .where(inArray(digitalSaleDetails.id, details.map((d) => Number(d.id))));
-  await cancelContractsByInvoiceItems(tx, details.map((detail) => Number(detail.invoiceItemId)));
   await markDigitalInvoiceItemsReturned(tx, details);
 
   await auditLog(tx, actor, "digitalCards.reversal.lossRefund", input.invoiceId, {

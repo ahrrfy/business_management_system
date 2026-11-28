@@ -1,5 +1,6 @@
 // إيداع نقد (دينار) من خزينة الفرع، أو إيداع دولار مباشر لمحفظة الصيرفة الدولارية (معزولتان).
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { eq } from "drizzle-orm";
 import { exchangeTransactions } from "../../../drizzle/schema";
 import { extractInsertId } from "../../lib/insertId";
@@ -12,6 +13,7 @@ import {
   finalizeOwnerSystemVoucherTx,
 } from "../voucher/create";
 import { lockHouse, nextTxnNumber, toDbRate } from "./helpers";
+import { deriveForeignCashUsdPosition } from "./reverse";
 import { resolveApprovalActor } from "../approval/ownerGate";
 import { approveExchangeDeposit } from "./approveDeposit";
 
@@ -63,8 +65,28 @@ export async function depositToExchange(
     const house = await lockHouse(tx, input.exchangeHouseId);
 
     if (input.currency === "USD") {
-      const rate = money(input.exchangeRate ?? 0);
-      if (rate.lte(0)) throw new TRPCError({ code: "BAD_REQUEST", message: "يلزم سعر صرف مرجعي موجب لإيداع الدولار" });
+      const custody = await deriveForeignCashUsdPosition(tx, input.exchangeHouseId, input.branchId);
+      if (amount.gt(custody.quantityUsd)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذر تسجيل ايداع الدولار المباشر لمحفظة الصيرفة",
+            why: `الايداع المطلوب (${amount.toFixed(2)} USD) يتجاوز حيازة الدولار الفعلية في الفرع (${custody.quantityUsd.toFixed(2)} USD)`,
+            doThis: "سجل حيازة الدولار الفعلية في الفرع اولا او ادخل مبلغا لا يتجاوز الرصيد المتاح",
+          }),
+        });
+      }
+      if (custody.wavgRate.lte(0)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذر تسعير ايداع الدولار المباشر لمحفظة الصيرفة",
+            why: "لا توجد حيازة دولار فعلية بكلفة دفترية معلومة في هذا الفرع",
+            doThis: "اثبت عملية قبض او شراء دولار بسعر معلوم في الفرع قبل ايداعه للمحفظة",
+          }),
+        });
+      }
+      const rate = custody.wavgRate;
 
       // اعتماد ثانٍ (SOD، تدقيق ٢٥/٧): إيداع الدولار المباشر (مصدره خارج خزينة الفرع، لا نقد ديناريّ يغادر)
       // يُنشأ **معلّقاً بلا أيّ أثر** — لا رفع رصيد، لا WAVG، لا قيد — حتى يعتمده مديرٌ ثانٍ عبر

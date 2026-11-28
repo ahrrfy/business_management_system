@@ -751,14 +751,6 @@ export const reportsRouter = router({
       });
     }),
 
-  // مطابقة الدفتر المزدوج والتحكم بوضعه في نهاية الراوتر لإبقاء جرد الصلاحيات مستقراً.
-  // النقل تنظيمي فقط؛ كلا الإجرائين يظلان ضمن reportsRouter وخلف adminProcedure.
-
-  /** إسقاط ملخّص للموبايل: نفس الفحص الشامل، بلا معرّفات أو أرصدة أو ملاحظات تفصيلية. */
-  reconcileSummary: adminProcedure.query(async () =>
-    toFinancialReconciliationSummary(await getFinancialReconciliationDetails()),
-  ),
-
   /**
    * أكثر المنتجات مبيعاً — ترتيب بالإيراد أو الكمية، فلاتر زمن+فرع.
    *
@@ -1890,33 +1882,6 @@ export const reportsRouter = router({
     .query(async ({ input, ctx }) => {
       const branchId = scopedBranchId(ctx, input.branchId);
       return getProductionReport({ from: input.from, to: input.to, branchId });
-    }),
-
-  /**
-   * Native/mobile production report — bounded rows plus authoritative totals.
-   * The legacy productionReport remains unchanged for the desktop client.
-   */
-  productionReportPage: reportsBranchScoped
-    .input(
-      z.object({
-        from: ymdStr,
-        to: ymdStr,
-        branchId: z.number().int().positive().optional(),
-        limit: z.number().int().min(1).max(100).default(25),
-        offset: z.number().int().min(0).default(0),
-        cursor: z.number().int().positive().optional(),
-      }),
-    )
-    .query(async ({ input, ctx }) => {
-      const branchId = scopedBranchId(ctx, input.branchId);
-      return getProductionReportPage({
-        from: input.from,
-        to: input.to,
-        branchId,
-        limit: input.limit,
-        offset: input.offset,
-        cursor: input.cursor,
-      });
     }),
 
   /**

@@ -31,8 +31,6 @@ export interface SendTransferInput {
   amount: string;
   notes?: string | null;
   clientRequestId?: string | null;
-  /** Q1 (المالك ٢١/٦): تمكين الإرسال بمبلغ يَتجاوز الرصيد المتاح بعد عرض تحذير لين. */
-  confirmNegative?: boolean;
 }
 
 export interface SendTransferResult {

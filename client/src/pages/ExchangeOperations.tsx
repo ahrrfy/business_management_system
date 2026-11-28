@@ -1,7 +1,7 @@
 // تبويب «العمليات» — إيداع نقد / سحب / شراء دولار من الصيرفة.
 // الإيداع والسحب نقلُ أصلٍ بين الخزينة والصيرفة؛ شراء الدولار (نموذج الدَّين، قرار مالك ٣/٨) يزيد
 // ذمّتنا الدولارية على الصيرفة (الدولار يُسلَّم فوراً نقداً) ولا يمسّ الدينار إطلاقاً.
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { ArrowDownToLine, ArrowUpFromLine, Check, Clock, DollarSign, FileSpreadsheet, Printer, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -35,11 +35,11 @@ export default function ExchangeOperations() {
   // إيداع/سحب دولار مباشر (معزول تماماً عن الدينار) — مستقلّ عن شراء الدولار (تحويل داخلي).
   const [currency, setCurrency] = useState<Currency>("IQD");
   const [amount, setAmount] = useState("");
-  const [depositRate, setDepositRate] = useState(""); // سعر مرجعي لإيداع الدولار (يُحدّث WAVG)
   const [usdAmount, setUsdAmount] = useState("");
   const [rate, setRate] = useState("");
   const [notes, setNotes] = useState("");
   const [warn, setWarn] = useState<string | null>(null);
+  const pendingRetryRef = useRef<(() => void) | null>(null);
 
   const rows = (houses.data ?? []) as ExchangeRow[];
   const house = rows.find((h) => h.id === houseId) ?? null;
@@ -51,15 +51,15 @@ export default function ExchangeOperations() {
   const canWrite = !!me.data?.role &&
     moduleAccessAllowed(me.data.role as RoleKey, (me.data.permissionsOverride ?? null) as PermissionMap | null, "treasury", "FULL", ["manager", "accountant"]);
 
-  const onErr = (e: any, retry: () => void) => {
-    if (e?.data?.code === "PRECONDITION_FAILED") {
+  const onErr = (e: any, retry?: () => void) => {
+    if (e?.data?.code === "PRECONDITION_FAILED" && retry) {
       setWarn(e.message);
-      pendingRetry = retry;
+      pendingRetryRef.current = retry;
       return;
     }
     notify.err(e.message);
   };
-  const reset = () => { setAmount(""); setDepositRate(""); setUsdAmount(""); setRate(""); setNotes(""); setWarn(null); };
+  const reset = () => { setAmount(""); setUsdAmount(""); setRate(""); setNotes(""); setWarn(null); pendingRetryRef.current = null; };
   const afterOk = (msg: string) => {
     notify.ok(msg);
     reset();
@@ -79,7 +79,10 @@ export default function ExchangeOperations() {
     },
     onError: (e) => notify.err(e.message),
   });
-  const withdraw = trpc.exchange.withdraw.useMutation({ onSuccess: () => afterOk("تمّ السحب"), onError: (e) => onErr(e, () => doWithdraw(true)) });
+  const withdraw = trpc.exchange.withdraw.useMutation({
+    onSuccess: () => afterOk("تمّ السحب"),
+    onError: (e) => onErr(e, currency === "IQD" ? () => doWithdraw(true) : undefined),
+  });
   const buyUsd = trpc.exchange.buyUsd.useMutation({ onSuccess: (r) => afterOk(`تمّ شراء الدولار — متوسط الكلفة الجديد ${r.newRate}`), onError: (e) => onErr(e, () => doBuyUsd(true)) });
 
   // اعتماد ثانٍ (SOD، تدقيق ٢٥/٧) لإيداع الدولار المباشر المعلّق: طابور + اعتماد (الخادم يرفض اعتماد المُنشئ لسنده).
@@ -101,13 +104,11 @@ export default function ExchangeOperations() {
   const doDeposit = () => {
     if (!guard()) return;
     if (!isMoneyStr(amount)) { notify.err("أدخل مبلغاً صحيحاً"); return; }
-    if (currency === "USD" && !isRateStr(depositRate)) { notify.err("أدخل سعراً مرجعياً صحيحاً لإيداع الدولار"); return; }
     deposit.mutate({
       exchangeHouseId: houseId,
       branchId: effBranch,
       amount,
       currency,
-      exchangeRate: currency === "USD" ? depositRate : undefined,
       notes: notes || undefined,
       clientRequestId: newClientRequestId("exdep"),
     });
@@ -261,23 +262,10 @@ export default function ExchangeOperations() {
               <label className="text-xs text-muted-foreground mb-1 block">مبلغ الإيداع ({currency === "USD" ? "$" : "د.ع"})</label>
               <MoneyInput value={amount} onChange={setAmount} placeholder="0.00" />
             </div>
-            {currency === "USD" ? (
-              <div>
-                <label className="text-xs text-muted-foreground mb-1 block">سعر مرجعي (دينار/دولار)</label>
-                <MoneyInput value={depositRate} onChange={setDepositRate} decimals={4} placeholder="1450" />
-              </div>
-            ) : (
-              <div>
-                <label className="text-xs text-muted-foreground mb-1 block">ملاحظات</label>
-                <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
-              </div>
-            )}
-            {currency === "USD" && (
-              <div className="sm:col-span-2">
-                <label className="text-xs text-muted-foreground mb-1 block">ملاحظات</label>
-                <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
-              </div>
-            )}
+            <div>
+              <label className="text-xs text-muted-foreground mb-1 block">ملاحظات</label>
+              <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
+            </div>
             <div className="sm:col-span-2">
               <Button onClick={doDeposit} disabled={pending || !canWrite} className="gap-1.5">
                 <ArrowDownToLine className="h-4 w-4" />
@@ -285,7 +273,7 @@ export default function ExchangeOperations() {
               </Button>
               <p className="text-[11px] text-muted-foreground mt-1.5">
                 {currency === "USD"
-                  ? "دولار مباشر لمحفظة الصيرفة الدولارية (لا يمسّ رصيدنا الديناري إطلاقاً). السعر المرجعي يُحدّث متوسط كلفة المحفظة (WAVG)."
+                  ? "دولار مباشر من حيازة الفرع الدولارية إلى محفظة الصيرفة الدولارية بكلفة الحيازة الدفترية (WAVG) دون المساس بالرصيد الديناري."
                   : "يُنشئ طلب صرف من خزينة الفرع. لا يخرج النقد ولا يزيد رصيد الصيرفة قبل اعتماد مالكٍ آخر من شاشة سندات الصرف."}
               </p>
             </div>
@@ -347,8 +335,8 @@ export default function ExchangeOperations() {
             <div className="text-sm font-semibold text-[var(--sem-warn)] mb-1">تحذير: الرصيد قد يصبح سالباً</div>
             <div className="text-xs text-[var(--sem-warn)] mb-3">{warn}</div>
             <div className="flex justify-end gap-2">
-              <Button variant="outline" size="sm" onClick={() => setWarn(null)}>إلغاء</Button>
-              <Button size="sm" onClick={() => { setWarn(null); pendingRetry?.(); }} disabled={pending}>متابعة على أيّ حال</Button>
+              <Button variant="outline" size="sm" onClick={() => { setWarn(null); pendingRetryRef.current = null; }}>إلغاء</Button>
+              <Button size="sm" onClick={() => { const fn = pendingRetryRef.current; setWarn(null); pendingRetryRef.current = null; fn?.(); }} disabled={pending}>متابعة على أيّ حال</Button>
             </div>
           </div>
         )}
@@ -409,6 +397,3 @@ export default function ExchangeOperations() {
     </div>
   );
 }
-
-// مرجع دالّة إعادة المحاولة بعد تأكيد التجاوز (خارج الحالة لتفادي إعادة الإنشاء).
-let pendingRetry: (() => void) | null = null;

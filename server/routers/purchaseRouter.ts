@@ -577,23 +577,6 @@ export const purchaseRouter = router({
     }),
 
   /**
-   * تسديد أمر شراءٍ بعد استلامه — الفجوة التي كانت تُبقي الشراء الآجل بلا مسار إقفال
-   * (البيع يملك `sales.pay`؛ الشراء لا نظير له، فكلّ سدادٍ لاحق يخرج لسند صرفٍ عامّ لا
-   * يمسّ `purchaseOrders.paidAmount` ⇒ «المتبقّي» مضخَّم وخطرُ دفعٍ مكرَّر للمورّد).
-   * يُنشئ **طلباً معلّقاً** باعتماد ثانٍ — قرار المالك في كل صرفٍ للمورّد.
-   */
-  pay: purchasesManagerProcedure
-    .input(
-      z.object({
-        purchaseOrderId: z.number().int().positive(),
-        amount: positiveMoneyString,
-        method: supplierPaymentMethod,
-        clientRequestId: z.string().min(1).max(80),
-      }),
-    )
-    .mutation(() => assertLegacyPurchaseWritePathDisabled("purchases.pay")),
-
-  /**
    * صرف أجور الشحن والكمرك لأمر الشراء من درج نقدية وردية المبيعات المفتوحة (DRAWER).
    * يُنشئ/يُكمّل سند الصرف، يُسجّل قيد PAYMENT_OUT على خزينة الدرج، ويُسقط المبلغ من رصيد
    * الوردية المتوقّع لمنع العجز الصامت عند إغلاق الوردية، ويحوّل التزام الشحن إلى PAID.

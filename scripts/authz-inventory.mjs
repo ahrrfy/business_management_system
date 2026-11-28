@@ -1215,6 +1215,8 @@ function flagsOf(ep, meta) {
       f.push("WRITE_WITHOUT_MODULE_GATE");
     if (meta.authority === "none" && ep.kind === "query")
       f.push("READ_WITHOUT_MODULE_GATE");
+    if (ep.kind === WRITE_KIND && meta.level === "READ")
+      f.push("WRITE_WITH_READ_LEVEL_GATE");
     if (meta.authority === "raw-role") f.push("RAW_ROLE_GATE");
     if (meta.authority === "admin") f.push("ADMIN_ONLY");
     // (P1) بوّابة مركّبة (module + أساس مُقيَّد بالدور): قيد الدور المورَّث يبقى فاعلاً ⇒ نُبقي علَمه.
@@ -1340,6 +1342,20 @@ function classifyExpress(file, path, method) {
       roles: "public",
       sensitivity: "LOW",
       note: "عامّ بالتصميم",
+    };
+  if (f.endsWith("jobApplicantCv.ts"))
+    return {
+      authority: "module-map",
+      roles: "hr|recruitment.list|recruitment.get",
+      sensitivity: "HIGH",
+      note: "جلسة مستخدم + صلاحية توظيف/HR + عزل فرع — تنزيل سيرة ذاتية",
+    };
+  if (f.endsWith("studioExportRouter.ts"))
+    return {
+      authority: "module-gate",
+      roles: "manager|productStudio",
+      sensitivity: "MEDIUM",
+      note: "جلسة + 2FA + صلاحية استوديو المنتجات — تصدير ZIP صور",
     };
   if (path === "/healthz")
     return {
@@ -1518,9 +1534,29 @@ function isViolation(e) {
   return (
     e.flags.includes("WRITE_WITHOUT_MODULE_GATE") ||
     e.flags.includes("READ_WITHOUT_MODULE_GATE") ||
+    e.flags.includes("WRITE_WITH_READ_LEVEL_GATE") ||
     e.flags.includes("RAW_ROLE_GATE") ||
     (e.flags.includes("ADMIN_ONLY") && e.kind === WRITE_KIND)
   );
+}
+
+/** انتهاكات سطح Express المباشر (مسارات غير مصنّفة أو حسّاسة بلا بوابة وحدة). */
+function expressViolations(expressRows) {
+  return expressRows
+    .filter(
+      (r) =>
+        r.surface === "express" &&
+        (r.authority === "unknown" || (r.authority === "none" && r.method !== "GET")),
+    )
+    .map((r) => ({
+      router: "(express)",
+      name: `${r.method}_${r.path}`,
+      kind: r.method === "GET" ? "query" : WRITE_KIND,
+      roles: r.roles || "",
+      branch: "none",
+      flags: r.authority === "unknown" ? "EXPRESS_UNKNOWN_AUTHORITY" : "WRITE_WITHOUT_MODULE_GATE",
+      loc: `${r.file}:${r.line}`,
+    }));
 }
 
 /** المُصدَّر لحارس الدمج: الانتهاكات + **المستجدّ من UNKNOWN**. الأخير آمنٌ في مسار الفرق (base يحوي
@@ -1543,7 +1579,7 @@ function violationSig(e) {
   const vflags = e.flags
     .split("|")
     .filter((f) =>
-      /RAW_ROLE_GATE|WITHOUT_MODULE_GATE|ADMIN_ONLY|PROCEDURE_UNKNOWN|PROCEDURE_UNRESOLVED/.test(
+      /RAW_ROLE_GATE|WITHOUT_MODULE_GATE|WRITE_WITH_READ_LEVEL_GATE|EXPRESS_UNKNOWN_AUTHORITY|ADMIN_ONLY|PROCEDURE_UNKNOWN|PROCEDURE_UNRESOLVED/.test(
         f,
       ),
     )
@@ -1591,14 +1627,14 @@ if (process.argv.includes("--json")) {
  * JSON على stdout **بلا كتابة أي ملف**. حارس authz-guard-diff.mjs يستدعيه مرّتين (head/base) ويفرّق. */
 if (process.argv.includes("--emit-violations")) {
   const root = argVal("--root") || ROOT;
-  const { endpoints } = computeInventory(root);
-  const items = endpoints.filter(isEmittable).map((e) => ({
+  const { endpoints, express } = computeInventory(root);
+  const items = [...endpoints.filter(isEmittable), ...expressViolations(express)].map((e) => ({
     sig: violationSig(e),
     loc: e.loc,
     flags: e.flags
       .split("|")
       .filter((f) =>
-        /RAW_ROLE_GATE|WITHOUT_MODULE_GATE|ADMIN_ONLY|PROCEDURE_UNKNOWN|PROCEDURE_UNRESOLVED/.test(
+        /RAW_ROLE_GATE|WITHOUT_MODULE_GATE|WRITE_WITH_READ_LEVEL_GATE|EXPRESS_UNKNOWN_AUTHORITY|ADMIN_ONLY|PROCEDURE_UNKNOWN|PROCEDURE_UNRESOLVED/.test(
           f,
         ),
       )
@@ -1740,8 +1776,8 @@ if (
   }
   const key = (e) =>
     keyOf.get(e) ?? `${e.router}.${e.name}@${e.loc.replace(/:\d+$/, "")}`;
-  // isViolation مشتركةٌ الآن (معرّفة أعلى): raw-role/بلا بوّابة وحدة قراءةً أو كتابةً/admin-كتابة.
-  const flagged = endpoints.filter(isViolation);
+  // isViolation مشتركةٌ الآن (معرّفة أعلى) + مسارات Express غير المصنّفة/الكاتبة بلا بوابة.
+  const flagged = [...endpoints.filter(isViolation), ...expressViolations(express)];
 
   // PROCEDURE_UNKNOWN/UNRESOLVED = بوّابةٌ **لا يعرفها** جدول PROCEDURES اليدويّ (لا انحدار أمنيّ بذاته).
   // خريطة الإجراءات تنجرف حتماً كلّما أضاف main راوتراً جديداً بإجراءٍ جديد — فجعلُها قاتلة يُفشل CI

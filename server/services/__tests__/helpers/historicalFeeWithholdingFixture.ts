@@ -12,18 +12,18 @@ import {
   invoices,
   receipts,
   shifts,
-} from "../../../drizzle/schema";
-import { extractInsertId } from "../../lib/insertId";
+} from "../../../../drizzle/schema";
+import { extractInsertId } from "../../../lib/insertId";
 import {
   assertCashOutAvailable,
   assertTreasuryOutException,
   lockCashSourceForUpdate,
-} from "../cash/cashAvailability";
-import { money, toDbMoney } from "../money";
-import { withTx } from "../tx";
-import { deliveryParties } from "../../../drizzle/schema";
-import { ledgerFeeDue, postFeePayment } from "./fees";
-import type { DeliveryTxActor } from "./types";
+} from "../../cash/cashAvailability";
+import { money, toDbMoney } from "../../money";
+import { withTx } from "../../tx";
+import { deliveryParties } from "../../../../drizzle/schema";
+import { ledgerFeeDue, postFeePayment } from "../../delivery/fees";
+import type { DeliveryTxActor } from "../../delivery/types";
 
 export interface HistoricalFeeWithholdingTarget {
   consignmentId: number;

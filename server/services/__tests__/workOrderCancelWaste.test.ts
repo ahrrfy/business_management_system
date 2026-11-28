@@ -30,7 +30,7 @@ import {
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 import { money, round2 } from "../money";
 
 const TABLES = [

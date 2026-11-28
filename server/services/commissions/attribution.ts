@@ -354,23 +354,7 @@ export function resolveSaleAttribution(
       };
     }
 
-    if (mode === "POOL") {
-      return {
-        primaryUserId: repId,
-        attributionMode: "POOL",
-        lines: [
-          {
-            userId: repId,
-            role: "FLOOR_REP",
-            attributionMode: "POOL",
-            sharePct: "1.0000",
-            creditedBaseAmount: toDbMoney(baseD),
-          },
-        ],
-      };
-    }
-
-    // DIRECT mode
+    // DIRECT mode (default when not SPLIT)
     return {
       primaryUserId: repId,
       attributionMode: "DIRECT",

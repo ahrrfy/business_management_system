@@ -10,6 +10,7 @@ import { Printer, Eye, RotateCcw, ZoomIn, ZoomOut, FileText, Package, Layers, Ch
 import { buildOnlineOrderThermalDoc } from "@/lib/printing/onlineOrder";
 import { docToHtml } from "@/lib/printing/render";
 import { shippingLabelHtml, type ShippingLabelData } from "@/lib/printing/shippingLabel";
+import { getSavedShippingLabelSize, saveShippingLabelSize } from "@/lib/printing/shippingLabelSize";
 import { buildShiftOpenHtml, buildShiftCloseHtml, buildBrowserReceiptHtml, type ShiftOpenData, type ShiftCloseData, type ReceiptBrowserData } from "@/lib/printing/printTemplates";
 import { useSearch } from "wouter";
 import { openPrintWindow } from "@/lib/printing/brand";
@@ -53,7 +54,16 @@ export default function PrintStudio() {
   const [isPrepaid, setIsPrepaid] = useState<boolean>(false);
   const [hasLongNotes, setHasLongNotes] = useState<boolean>(false);
   const [hasLocationCoords, setHasLocationCoords] = useState<boolean>(true);
-  const [shippingSize, setShippingSize] = useState<"80x120" | "120x80" | "80x50">("80x120");
+  const [shippingSize, setShippingSize] = useState<"80x120" | "120x80" | "80x50">(() => {
+    const saved = getSavedShippingLabelSize();
+    const key = `${saved.widthMm}x${saved.heightMm}`;
+    return key === "120x80" || key === "80x50" ? key : "80x120";
+  });
+  const handleShippingSizeChange = (next: "80x120" | "120x80" | "80x50") => {
+    setShippingSize(next);
+    const [w, h] = next.split("x").map(Number);
+    saveShippingLabelSize({ widthMm: w, heightMm: h });
+  };
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [generatedHtml, setGeneratedHtml] = useState<string>("");
   const [isBuilding, setIsBuilding] = useState<boolean>(false);
@@ -397,41 +407,45 @@ export default function PrintStudio() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3 pt-0 text-xs">
-              {/* تبديل حالة الأصل / إعادة الطباعة */}
-              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border bg-muted/30">
-                <div>
-                  <div className="font-semibold text-foreground">حالة المستند (Audit)</div>
-                  <div className="text-[11px] text-muted-foreground">
-                    {isReprint ? "إعادة استخراج رسمية مع ختم التدقيق" : "نسخة أصلية أولى"}
+              {/* تبديل حالة الأصل / إعادة الطباعة — يظهر فقط للتبويبات الداعمة */}
+              {(activeDoc === "online_order" || activeDoc === "shipping_label") && (
+                <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border bg-muted/30">
+                  <div>
+                    <div className="font-semibold text-foreground">حالة المستند (Audit)</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {isReprint ? "إعادة استخراج رسمية مع ختم التدقيق" : "نسخة أصلية أولى"}
+                    </div>
                   </div>
+                  <Button
+                    size="sm"
+                    variant={isReprint ? "default" : "outline"}
+                    onClick={() => setIsReprint((v) => !v)}
+                    className="h-7 text-xs px-2.5"
+                  >
+                    {isReprint ? "إعادة طباعة" : "أصلي"}
+                  </Button>
                 </div>
-                <Button
-                  size="sm"
-                  variant={isReprint ? "default" : "outline"}
-                  onClick={() => setIsReprint((v) => !v)}
-                  className="h-7 text-xs px-2.5"
-                >
-                  {isReprint ? "إعادة طباعة" : "أصلي"}
-                </Button>
-              </div>
+              )}
 
               {/* طريقة الدفع: نقدي COD مقابل مدفوع مسبقاً */}
-              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border bg-muted/30">
-                <div>
-                  <div className="font-semibold text-foreground">طريقة الدفع</div>
-                  <div className="text-[11px] text-muted-foreground">
-                    {isPrepaid ? "مدفوع مسبقاً (إلغاء التحصيل)" : "دفع عند الاستلام (COD 50,000 د.ع)"}
+              {activeDoc !== "shift_open" && activeDoc !== "shift_close" && (
+                <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border bg-muted/30">
+                  <div>
+                    <div className="font-semibold text-foreground">طريقة الدفع</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {isPrepaid ? "مدفوع مسبقاً (إلغاء التحصيل)" : "دفع عند الاستلام (COD 50,000 د.ع)"}
+                    </div>
                   </div>
+                  <Button
+                    size="sm"
+                    variant={isPrepaid ? "secondary" : "default"}
+                    onClick={() => setIsPrepaid((v) => !v)}
+                    className="h-7 text-xs px-2.5"
+                  >
+                    {isPrepaid ? "مدفوع" : "دفع عند الاستلام"}
+                  </Button>
                 </div>
-                <Button
-                  size="sm"
-                  variant={isPrepaid ? "secondary" : "default"}
-                  onClick={() => setIsPrepaid((v) => !v)}
-                  className="h-7 text-xs px-2.5"
-                >
-                  {isPrepaid ? "مدفوع" : "دفع عند الاستلام"}
-                </Button>
-              </div>
+              )}
 
               {activeDoc !== "shift_open" && activeDoc !== "shift_close" && <div className="flex flex-wrap items-center gap-2 rounded-md border p-2">
                 <Button size="sm" variant={hasLongNotes ? "secondary" : "outline"} aria-pressed={hasLongNotes} onClick={() => setHasLongNotes(value => !value)}>نصوص وأسماء طويلة</Button>
@@ -454,7 +468,7 @@ export default function PrintStudio() {
                     <Button
                       size="sm"
                       variant={shippingSize === "80x120" ? "default" : "outline"}
-                      onClick={() => setShippingSize("80x120")}
+                      onClick={() => handleShippingSizeChange("80x120")}
                       className="h-7 text-xs px-1.5"
                     >
                       80×120
@@ -462,7 +476,7 @@ export default function PrintStudio() {
                     <Button
                       size="sm"
                       variant={shippingSize === "120x80" ? "default" : "outline"}
-                      onClick={() => setShippingSize("120x80")}
+                      onClick={() => handleShippingSizeChange("120x80")}
                       className="h-7 text-xs px-1.5"
                     >
                       120×80
@@ -470,7 +484,7 @@ export default function PrintStudio() {
                     <Button
                       size="sm"
                       variant={shippingSize === "80x50" ? "default" : "outline"}
-                      onClick={() => setShippingSize("80x50")}
+                      onClick={() => handleShippingSizeChange("80x50")}
                       className="h-7 text-xs px-1.5"
                     >
                       80×50

@@ -30,8 +30,6 @@ import {
   isRefundWithinCap,
   resolveAtomicPermissions,
   resolveOperationalCaps,
-  resolveSensitiveDataMasking,
-  hasAtomicPermission,
   checkSodConflicts,
   filterAtomicOverrides,
   getDomainStats,
@@ -40,20 +38,16 @@ import {
   deriveAtomicFromLegacyModules,
   normalizePermissionsInput,
   operationalCapsSchema,
-  sensitiveDataMaskingSchema,
   atomicPermissionsMapSchema,
   permissionEnvelopeSchema,
   ATOMIC_PERMISSION_DEFINITIONS,
   ALL_DOMAINS,
   ROLE_DEFAULT_ATOMIC_PERMISSIONS,
   ROLE_DEFAULT_OPERATIONAL_CAPS,
-  ROLE_DEFAULT_DATA_MASKING,
   DEFAULT_ZERO_CAPS,
   DEFAULT_UNLIMITED_CAPS,
-  DEFAULT_MASKING_ALL_TRUE,
   type AtomicPermissionsMap,
   type OperationalCaps,
-  type SensitiveDataMasking,
   type DomainKey,
 } from "@shared/atomicPermissions";
 import { ALL_PERMISSION_MODULE_KEYS } from "@shared/permissions";
@@ -258,36 +252,6 @@ describe("Tier 5 Backend Adversarial Coverage Hardening", () => {
           expect(parsed.success).toBe(true);
         }
       });
-
-      it("enforces strict boolean/null/undefined types in sensitiveDataMaskingSchema", () => {
-        const validMasking = [
-          {},
-          { maskPurchaseCost: true },
-          { maskPurchaseCost: false },
-          { maskPurchaseCost: null },
-          {
-            maskPurchaseCost: true,
-            maskProfitMargin: true,
-            maskSupplierPhone: false,
-            maskCustomerContact: false,
-          },
-        ];
-
-        for (const payload of validMasking) {
-          expect(sensitiveDataMaskingSchema.safeParse(payload).success).toBe(true);
-        }
-
-        const invalidMasking = [
-          { maskPurchaseCost: "true" },
-          { maskProfitMargin: 1 },
-          { maskSupplierPhone: 0 },
-          { maskCustomerContact: {} },
-        ];
-
-        for (const payload of invalidMasking) {
-          expect(sensitiveDataMaskingSchema.safeParse(payload).success).toBe(false);
-        }
-      });
     });
   });
 
@@ -420,10 +384,6 @@ describe("Tier 5 Backend Adversarial Coverage Hardening", () => {
         // Must have unlimited caps
         expect(normalized.resolvedOperationalCaps?.maxDiscountPercent).toBe(100);
         expect(normalized.resolvedOperationalCaps?.maxDiscountAmountIqd).toBeNull();
-
-        // Must have unmasked sensitive data
-        expect(normalized.resolvedSensitiveDataMasking?.maskPurchaseCost).toBe(false);
-        expect(normalized.resolvedSensitiveDataMasking?.maskProfitMargin).toBe(false);
       });
 
       it("does not normalize non-owner accounts", () => {
@@ -483,7 +443,6 @@ describe("Tier 5 Backend Adversarial Coverage Hardening", () => {
         { group: "rework", maker: "workshop.rework.request", checker: "workshop.rework.approve" },
         { group: "stocktake", maker: "inventory.stocktake.create", checker: "inventory.stocktake.approve" },
         { group: "adjustment", maker: "inventory.adjustment.request", checker: "inventory.adjustment.approve" },
-        { group: "purchasing_payment", maker: "purchasing.payment.request", checker: "purchasing.payment.approve" },
         { group: "voucher", maker: "treasury.voucher_out.create", checker: "treasury.voucher_out.approve" },
         { group: "expenses", maker: "treasury.expense.create", checker: "treasury.expense.approve" },
         { group: "payroll", maker: "hr.payroll.compute", checker: "hr.payroll.approve" },
@@ -726,12 +685,10 @@ describe("Tier 5 Backend Adversarial Coverage Hardening", () => {
         const envelope = {
           atomic: { "pos.invoice.create": true },
           caps: { maxDiscountPercent: 8 },
-          masking: { maskPurchaseCost: false },
         };
         const fromEnv = normalizePermissionsInput(envelope, "cashier");
         expect(fromEnv.atomic["pos.invoice.create"]).toBe(true);
         expect(fromEnv.caps.maxDiscountPercent).toBe(8);
-        expect(fromEnv.masking.maskPurchaseCost).toBe(false);
       });
     });
 

@@ -22,7 +22,7 @@ import { startWorkOrder } from "../workOrder/lifecycle";
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 import {
   approveWorkOrderControlRequest,
   requestWorkOrderControl,

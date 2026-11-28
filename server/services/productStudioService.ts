@@ -8040,6 +8040,65 @@ export async function quickAiTransform(
   fallbackReason?: string;
 }> {
   assertStudioOperationBinding(actor, "productStudio.quickAiTransform");
+  if (!canCrossBranches(actor) && (!actor.branchId || actor.branchId < 1)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر تشغيل معالجة الذكاء الاصطناعي للاستوديو",
+        why: "حسابك غير مسند إلى فرع نشط",
+        doThis: "اطلب من المدير إسناد فرع لحسابك ثم أعد المحاولة",
+      }),
+    });
+  }
+  const cleanBarcode = input.barcode?.trim() || "";
+  if (input.productId == null && !cleanBarcode) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذر تشغيل معالجة الذكاء الاصطناعي للاستوديو",
+        why: "يجب ربط المعالجة بمنتج محدد أو باركود مسجل في الكتالوج لمنع الاستهلاك غير المقيد",
+        doThis: "امسح باركود المنتج أو اختره من الكتالوج أولا ثم أعد المحاولة",
+      }),
+    });
+  }
+  await withStudioTx(async (tx) => {
+    await assertStudioOperationTx(tx, actor, "productStudio.quickAiTransform");
+    const [u] = await tx
+      .select({ openId: users.openId, isActive: users.isActive })
+      .from(users)
+      .where(eq(users.id, actor.userId))
+      .limit(1);
+    if (!u || !u.isActive || (u.openId ?? "").startsWith("studio-temp:")) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "حسابات التصوير المؤقتة غير مخولة باستهلاك مزودي الذكاء الاصطناعي المدفوعين",
+          why: "المعالجة المدفوعة محصورة بموظفي الاستوديو الدائمين لمنع استنزاف الرصيد",
+          doThis: "احفظ الصورة الملتقطة بوضع الخلفية البيضاء المحلية أو اطلب من المدير معالجتها",
+        }),
+      });
+    }
+    if (input.productId != null) {
+      const [prod] = await tx
+        .select({ id: products.id, isActive: products.isActive })
+        .from(products)
+        .where(eq(products.id, input.productId))
+        .limit(1);
+      if (!prod || (!prod.isActive && !isManager(actor))) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "المنتج المطلوب معالجته غير موجود أو معطل",
+            why: "لا يمكن استدعاء مزود الذكاء الاصطناعي لمنتج غير صالح",
+            doThis: "تحقق من اختيار منتج نشط في الكتالوج ثم أعد المحاولة",
+          }),
+        });
+      }
+    }
+  });
+  if (input.productId == null) {
+    await resolveStudioBarcodeInternal(actor, cleanBarcode, { checkDelegatedManager: true });
+  }
   assertValidImageDataUrl(input.imageDataUrl, 2_000_000, true);
   const match = /^data:([^;]+);base64,(.+)$/.exec(input.imageDataUrl);
   if (!match) {

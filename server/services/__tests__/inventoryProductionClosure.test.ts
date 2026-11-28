@@ -14,7 +14,7 @@ import { applyValuedInboundMovement } from "../inventoryService";
 import { replaceBundleComponents } from "../bundleService";
 import { createPurchaseOrder, confirmPurchaseOrder } from "../purchaseService";
 import { decidePurchaseOrderControl } from "../purchase/controls";
-import { receivePurchase } from "../purchase/receive";
+import { receivePurchase } from "./helpers/legacyReceiveFixture";
 
 const db = () => database.getDb()!;
 const actor = { userId: 1, branchId: 1, role: "admin" };

@@ -58,11 +58,8 @@ export function applyBodyParsers(app: Express): void {
     // عبر مزوّد الذكاء الاصطناعي (حتى ٢م.ب خام ⇒ ~٢.٧م.ب نصاً). استثناء ٤mb، والكاتب يتحقّق
     // خادمياً من المحتوى والحجم قبل حفظ أي نتيجة.
     if (
-      req.path.includes("imageStudio.aiStudioTransform") ||
       req.path.includes("productStudio.quickAiTransform") ||
-      req.path.includes("productStudio.quickSaveBarcodeProductImage") ||
-      req.path.includes("productStudio.bindProcessingProof") ||
-      req.path.includes("productStudio.submitCandidate")
+      req.path.includes("productStudio.quickSaveBarcodeProductImage")
     ) {
       return express.json({ limit: "4mb" })(req, res, next);
     }

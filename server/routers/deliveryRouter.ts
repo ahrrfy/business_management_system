@@ -571,8 +571,7 @@ export const deliveryRouter = router({
         partyId: z.number().int().positive(),
         branchId: z.number().int().positive().nullish(),
         countedCash: moneyStr, expectedLines: z.array(z.object({ consignmentId: z.number().int().positive(), remaining: moneyStr })).min(1),
-        shortfallReason: z.enum(SHORTFALL_REASONS as readonly [string, ...string[]]).optional(),
-        shortfallNotes: z.string().trim().max(500).nullish(), targetShiftId: z.number().int().positive().nullish(),
+        targetShiftId: z.number().int().positive().nullish(),
         shiftType: z.enum(["RECEPTION", "RETAIL", "PRINT_SERVICES"]).optional(),
         clientRequestId: z.string().trim().min(8).max(64),
       }),
@@ -589,9 +588,9 @@ export const deliveryRouter = router({
             {
               partyId: input.partyId,
               branchId,
-              countedCash: input.countedCash, expectedLines: input.expectedLines,
-              shortfallReason: input.shortfallReason,
-              shortfallNotes: input.shortfallNotes, targetShiftId: input.targetShiftId ?? null,
+              countedCash: input.countedCash,
+              expectedLines: input.expectedLines,
+              targetShiftId: input.targetShiftId ?? null,
               shiftType: input.shiftType,
               clientRequestId: input.clientRequestId,
             },
@@ -603,7 +602,7 @@ export const deliveryRouter = router({
         action: "delivery.settleDaily",
         entityType: "deliveryRemittance",
         entityId: res.remittanceId,
-        newValue: { partyId: input.partyId, countedCash: input.countedCash, status: res.status, shortfallTotal: res.shortfallTotal, shortfallReason: input.shortfallReason ?? null },
+        newValue: { partyId: input.partyId, countedCash: input.countedCash, status: res.status, shortfallTotal: res.shortfallTotal },
       });
       return res;
     }),

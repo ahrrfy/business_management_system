@@ -617,9 +617,6 @@ export async function isVariantIdentityUsed(
   const [rd] = await tx.select({ id: receptionDraftLines.id }).from(receptionDraftLines).where(eq(receptionDraftLines.variantId, variantId)).limit(1);
   if (rd) return true;
 
-  const [woi] = await tx.select({ id: workOrderItems.id }).from(workOrderItems).where(eq(workOrderItems.variantId, variantId)).limit(1);
-  if (woi) return true;
-
   const [wom] = await tx.select({ id: workOrderMaterials.id }).from(workOrderMaterials).where(eq(workOrderMaterials.variantId, variantId)).limit(1);
   if (wom) return true;
 
@@ -718,9 +715,6 @@ export async function isUnitIdentityUsed(
 
   const [rd] = await tx.select({ id: receptionDraftLines.id }).from(receptionDraftLines).where(eq(receptionDraftLines.productUnitId, unitId)).limit(1);
   if (rd) return true;
-
-  const [woi] = await tx.select({ id: workOrderItems.id }).from(workOrderItems).where(eq(workOrderItems.productUnitId, unitId)).limit(1);
-  if (woi) return true;
 
   const [rec] = await tx.select({ id: productionRecipes.id }).from(productionRecipes).where(eq(productionRecipes.outputProductUnitId, unitId)).limit(1);
   if (rec) return true;

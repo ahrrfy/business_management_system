@@ -7,7 +7,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
-import { appRouter } from "../../routers";
 import { getProductionReportPage } from "../reportsProductionService";
 import { truncateTables } from "./__testUtils__";
 
@@ -95,34 +94,3 @@ describe("getProductionReportPage", () => {
   });
 });
 
-describe("reports.productionReportPage branch scope", () => {
-  it("rejects a manager cross-branch request and pins an omitted branch to the manager branch", async () => {
-    const manager = appRouter.createCaller(context("manager", 1));
-    await expect(manager.reports.productionReportPage({
-      from: FROM,
-      to: TO,
-      branchId: 2,
-      limit: 10,
-      offset: 0,
-    })).rejects.toThrow(/فرع آخر/);
-
-    const own = await manager.reports.productionReportPage({ from: FROM, to: TO, limit: 7, offset: 0 });
-    expect(own.rows).toHaveLength(7);
-    expect(own.total).toBe(105);
-    expect(own.rows.every((row) => row.docNumber?.startsWith("NATIVE-P1-"))).toBe(true);
-  });
-
-  it("allows admin to select one branch without leaking rows from another branch", async () => {
-    const admin = appRouter.createCaller(context("admin", null));
-    const result = await admin.reports.productionReportPage({
-      from: FROM,
-      to: TO,
-      branchId: 2,
-      limit: 25,
-      offset: 0,
-    });
-    expect(result.total).toBe(7);
-    expect(result.rows).toHaveLength(7);
-    expect(result.rows.every((row) => row.docNumber?.startsWith("NATIVE-P2-"))).toBe(true);
-  });
-});

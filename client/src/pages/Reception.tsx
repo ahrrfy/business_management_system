@@ -144,14 +144,6 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   const openShiftM = trpc.shifts.open.useMutation({
     onSuccess: async (res) => {
       await shiftQ.refetch();
-      if (res.treasuryWarning) {
-        notify.warn(
-          "تنبيه: عجز الخزينة",
-          res.treasuryBalanceAfter != null
-            ? `عهدة الافتتاح فاقت رصيد الخزينة — الرصيد الآن ${fmt(Number(res.treasuryBalanceAfter))} د.ع. موّل الخزينة.`
-            : "عهدة الافتتاح فاقت رصيد الخزينة (عجز). أبلغ المدير لتمويل الخزينة.",
-        );
-      }
       void printShiftOpen({
         shiftId: res.shiftId,
         openingBalance: Number(opening || 0),

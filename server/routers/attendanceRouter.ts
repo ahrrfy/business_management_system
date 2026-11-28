@@ -110,8 +110,6 @@ export const attendanceRouter = router({
 
   formOptions: hrRead.query(({ ctx }) => svc.formOptions(ctx.scopedBranchId)),
 
-  monthSummary: hrRead.input(z.object({ period: periodStr })).query(({ input, ctx }) => svc.monthSummary(input.period, ctx.scopedBranchId)),
-
   /**
    * كشف حضور موظف — صفٌّ لكل يوم (من ← إلى، الساعات، سعر الساعة، أجر اليوم) + المجاميع.
    * يبني على نواة المسيّر نفسها فلا ينحرف المعروض عن المدفوع. قراءة صرفة.

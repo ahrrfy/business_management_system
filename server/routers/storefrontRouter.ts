@@ -19,7 +19,6 @@ import {
   storefrontPublicReadProcedure,
   storefrontPublicWriteProcedure,
 } from "../trpc";
-import { getStorefrontThematicCollections } from "../services/storefrontThematicService";
 import { storefrontSearchSuggestions } from "../services/storefrontSearchService";
 import { storefrontCatalog, storefrontCategories, storefrontOffers, storefrontProduct, storefrontRelated, storefrontCartRecommendations } from "../services/storefrontService";
 import {
@@ -131,9 +130,6 @@ export const storefrontRouter = router({
   /** فئات المتجر (لأشرطة الفلترة). */
   categories: publicProcedure.query(() => storefrontCategories()),
 
-  /** التشكيلات التحريرية الذكية والمؤتمتة (أعلى ٣ تشكيلات متوفرة برصيد حقيقي). */
-  thematicCollections: publicProcedure.query(() => getStorefrontThematicCollections()),
-
   /** العروض والخصومات الفعّالة اليوم (بنرات مشتقّة تلقائياً). */
   offers: publicProcedure.query(() => storefrontOffers()),
 
@@ -215,26 +211,6 @@ export const storefrontRouter = router({
       dataBase64: z.string().min(16).max(MAX_CUSTOMIZATION_BASE64_CHARS),
     }))
     .mutation(({ input }) => uploadStorefrontCustomizationAsset(input)),
-
-  /**
-   * @deprecated منزوعُ الوظيفة (Tier-1 #2، ٢٥/٨). كان GET يترك JWT في `?input=...` فيسجَّل في
-   * nginx access.log على VPS مشترك. المسار `customerBenefitsPrivate` (POST body) صار مصدر
-   * الحقيقة الوحيد، وكلّ عملاء ERP يستدعونه (فحص grep على `client/` و`expo/` و`android-native/`
-   * لا يُظهر مستدعياً واحداً للـGET القديم — بقيت المراجع في التوثيق فقط).
-   *
-   * نُبقي الاسم مسجّلاً لكنّه يرفض فوراً بدلاً من الحذف الكامل ⇒ عميلٌ متأخّرٌ على بناءٍ قديم
-   * يتلقّى رفضاً واضحاً بدل 404 غامض، ولا يحدث تحقّقٌ للتوكن (لا كتابة، لا استعلام). التوكنُ
-   * لا يزال يظهر في URL على nginx — هذا ثمنُ التوافق الخلفيّ. عندما يبلغ grep على access.log
-   * صفراً لأسبوعَين نحذفه كلّياً (راجع docs/erp-followups.md § ت-٣).
-   */
-  customerBenefits: storefrontPublicReadProcedure
-    .input(z.object({ customerSessionToken: z.string().trim().min(40).max(4_000) }))
-    .query(() => {
-      throw new TRPCError({
-        code: "NOT_FOUND",
-        message: "المسار القديم `customerBenefits` أُغلق (يُسرّب التوكن في URL). حدّث التطبيق لاستعمال `customerBenefitsPrivate`.",
-      });
-    }),
 
   /**
    * رصيد الولاء والقسائم الشخصية بعد تحقق الجلسة الموقعة فقط؛ لا تقبل هاتفاً يرسله التطبيق.
@@ -385,16 +361,6 @@ export const storefrontRouter = router({
         comment: input.comment,
       });
     }),
-
-  /** ينشئ رابطاً عشوائياً قصير العمر لمعرّفات منتجات علنية فقط؛ الكتابة محمية بالحدود العامة. */
-  createWishlistShare: storefrontPublicWriteProcedure
-    .input(z.object({ productIds: z.array(z.number().int().positive()).min(1).max(60) }))
-    .mutation(({ input }) => createStorefrontWishlistShare(input.productIds)),
-
-  /** يسترجع قائمة عامة بمفتاح غير قابل للتخمين؛ البيانات تنتهي بعد سبعة أيام. */
-  getWishlistShare: storefrontPublicReadProcedure
-    .input(z.object({ token: z.string().trim().regex(/^[A-Za-z0-9_-]{20,32}$/) }))
-    .query(({ input }) => resolveStorefrontWishlistShare(input.token)),
 
   /** ينشئ رابط سلة يحفظ معرفات وحدات البيع والكميات فقط؛ يعاد التسعير عند فتحه. */
   createCartShare: storefrontPublicWriteProcedure

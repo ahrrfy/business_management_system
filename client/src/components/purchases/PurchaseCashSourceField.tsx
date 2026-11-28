@@ -346,48 +346,6 @@ export function PurchaseCashSourceField({
   );
 }
 
-export interface PurchaseSettlementPolicyCardProps {
-  idPrefix: string;
-  context: "create" | "edit";
-  paymentTerms: string;
-  currency: string;
-  cashSourceState: ReturnType<typeof usePurchaseCashSourceState>;
-}
-
-export function PurchaseSettlementPolicyCard({
-  idPrefix,
-  context,
-  paymentTerms,
-  currency,
-  cashSourceState,
-}: PurchaseSettlementPolicyCardProps) {
-  return (
-    <Card>
-      <CardContent className="space-y-2.5 px-4 py-3 text-sm">
-        <div className="font-extrabold">سياسة تسوية المورد ومصدر السداد</div>
-        {paymentTerms === "CASH" ? (
-          <>
-            <p className="text-muted-foreground">
-              نقدي: المورد استلم نقديته بالكامل وصافي الذمة المتبقية على هذه الفاتورة يساوي صفرا (0.00). يسدد النظام الفاتورة ذريا فور اعتمادها وترحيلها من مصدر النقد المحدد ادناه.
-            </p>
-            {currency === "IQD" ? (
-              <PurchaseCashSourceField
-                idPrefix={idPrefix}
-                context={context}
-                state={cashSourceState}
-              />
-            ) : null}
-          </>
-        ) : (
-          <p className="text-muted-foreground">
-            اجل: ترفع هذه الفاتورة ذمة المورد بقيمتها عند الاعتماد والترحيل، وتنخفض الذمة تلقائيا مع تسوية الفاتورة عند اصدار واعتماد سند صرف للمورد.
-          </p>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
 export type PurchaseWorkflowCreated = {
   purchaseOrderId: number;
   version: number;

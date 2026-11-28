@@ -69,11 +69,10 @@ const CHANNEL_META: Record<string, { label: string; Icon: typeof MessageSquare; 
 const CHANNEL_KEYS = ["WHATSAPP", "INSTAGRAM", "TIKTOK", "STORE", "PHONE", "WALK_IN", "OTHER"] as const;
 type ChannelKey = (typeof CHANNEL_KEYS)[number];
 
-const FILTERS: { key: "all" | "unread" | "archived" | "closed"; label: string }[] = [
+const FILTERS: { key: "all" | "unread" | "archived"; label: string }[] = [
   { key: "all", label: "كل المفتوحة" },
   { key: "unread", label: "غير المقروء" },
   { key: "archived", label: "المؤرشفة" },
-  { key: "closed", label: "المغلقة" },
 ];
 
 /** ساعة حَيّة تُحدَّث كل دَقيقة — تَقود شارة النافِذة الحُرّة وتَعطيل الملحن مَعاً بَلا مُؤقِّتَين مُنفصِلَين. */

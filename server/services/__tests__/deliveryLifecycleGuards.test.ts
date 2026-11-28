@@ -22,7 +22,7 @@ import {
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 import { updateWorkOrderDeliveryMethod } from "../workOrder/fulfillment";
 import { deliverWorkOrder } from "../workOrder/deliver";
 import { dispatchToDelivery } from "../delivery/dispatch";

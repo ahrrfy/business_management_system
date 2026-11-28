@@ -1,4 +1,4 @@
-import { lockEconomicInventoryScope, readEconomicOwnedPositions } from "../inventory/economicOwnership";
+import { lockEconomicInventoryScope, readEconomicOwnedPositions } from "../../inventory/economicOwnership";
 // استلام أمر الشراء (جزئي/كامل): WAVG بسعر المورّد وحده، تراكم الضريبة،
 // قيد PURCHASE + AP للآجل أو clearing للنقدي، واستحقاق شحن عند الاستلام، وطلبات تسوية معلّقة لا تُنفَّذ إلا بعد اعتماد المالك.
 import { TRPCError } from "@trpc/server";
@@ -17,48 +17,48 @@ import {
   shifts,
   suppliers,
   users,
-} from "../../../drizzle/schema";
-import { extractInsertId } from "../../lib/insertId";
+} from "../../../../drizzle/schema";
+import { extractInsertId } from "../../../lib/insertId";
 import {
   checkIdempotency,
   idempotencyHash,
   recordIdempotencyKey,
-} from "../idempotency";
-import { applyMovement, ensureBranchStockRows } from "../inventoryService";
-import { lockInventoryVariants } from "../inventory/stockLock";
+} from "../../idempotency";
+import { applyMovement, ensureBranchStockRows } from "../../inventoryService";
+import { lockInventoryVariants } from "../../inventory/stockLock";
 import {
   adjustSupplierBalance,
   adjustSupplierBalanceUsd,
   postEntry,
-} from "../ledgerService";
+} from "../../ledgerService";
 import {
   createPostingIntent,
   creditLine,
   debitLine,
-} from "../accounting/postingEngine";
-import { money, round2, toDbMoney } from "../money";
-import { lockCashSourceForUpdate } from "../cash/cashAvailability";
-import type { Tx } from "../../db";
-import { withTx, type Actor } from "../tx";
+} from "../../accounting/postingEngine";
+import { money, round2, toDbMoney } from "../../money";
+import { lockCashSourceForUpdate } from "../../cash/cashAvailability";
+import type { Tx } from "../../../db";
+import { withTx, type Actor } from "../../tx";
 import {
   createSystemPaymentRequestTx,
   finalizeOwnerSystemVoucherTx,
-} from "../voucher/create";
-import { openShiftIdTx } from "../shiftService";
-import { settlePurchaseShippingFromShiftTx } from "./pay";
+} from "../../voucher/create";
+import { openShiftIdTx } from "../../shiftService";
+import { settlePurchaseShippingFromShiftTx } from "../../purchase/pay";
 import {
   assertPurchaseBranch,
   pendingPurchaseSupplierPaymentsTx,
   purchaseCashSettlementUsesClearingTx,
   purchaseOrderPayableBalanceTx,
-} from "./internal";
-import type { ReceivePurchaseInput } from "./types";
-import { expenseAccrualRecognition } from "../accounting/accrualPosting";
+} from "../../purchase/internal";
+import type { ReceivePurchaseInput } from "../../purchase/types";
+import { expenseAccrualRecognition } from "../../accounting/accrualPosting";
 import {
   createAccrualObligationTx,
   transitionAccrualObligationTx,
-} from "../accounting/accrualObligations";
-import { PETTY_CASH_LIMIT_IQD } from "../expenseService";
+} from "../../accounting/accrualObligations";
+import { PETTY_CASH_LIMIT_IQD } from "../../expenseService";
 
 export function assertUniqueReceiveLines(
   lines: Array<{ purchaseOrderItemId: number }>,

@@ -80,7 +80,6 @@ const ClosingHub = lazy(() => import("@/pages/ClosingHub"));
 const AdminHub = lazy(() => import("@/pages/AdminHub"));
 const AuditLogs = lazy(() => import("@/pages/AuditLogs"));
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
-const MobileDesignPreview = lazy(() => import("@/pages/MobileDesignPreview"));
 const PrintStudio = lazy(() => import("@/pages/PrintStudio"));
 const ExpenseNew = lazy(() => import("@/pages/ExpenseNew"));
 const VoucherPaymentNew = lazy(() => import("@/pages/VoucherPaymentNew"));
@@ -101,7 +100,6 @@ const ProductEdit = lazy(() => import("@/pages/ProductEdit"));
 const ProductNew = lazy(() => import("@/pages/ProductNew"));
 const ProductContentDrafts = lazy(() => import("@/pages/ProductContentDrafts"));
 const ProductImageStudio = lazy(() => import("@/pages/ProductImageStudio"));
-const StudioCampaignsManager = lazy(() => import("@/pages/StudioCampaignsManager"));
 const PurchaseNew = lazy(() => import("@/pages/PurchaseNew"));
 const PurchaseEdit = lazy(() => import("@/pages/PurchaseEdit"));
 const PurchaseOrderDetail = lazy(() => import("@/pages/PurchaseOrderDetail"));
@@ -387,10 +385,6 @@ export default function App() {
       <Suspense fallback={<RouteFallback />}>
     <Switch>
       <Route path="/login" component={Login} />
-      {/* معاينة تصميم الهاتف/اللوحي: واجهة تجريبية محصورة ببيئة التطوير فقط. */}
-      {import.meta.env.DEV ? (
-        <Route path="/mobile-design-preview" component={MobileDesignPreview} />
-      ) : null}
       {/* استوديو المطبوعات والهوية البصرية: محمي بالجلسة ودور المدير/الأدمن */}
       <Route path="/print-studio">
         <Shell>
@@ -457,10 +451,7 @@ export default function App() {
           أسبق من `/products/:id/edit` لأنّ wouter يطابق بالنصّ (وإلّا ابتلعت :id هذه الشاشة). */}
       <Route path="/products/content-drafts"><Shell><RequireRole roles={["admin","manager"]} module="products" level="FULL"><ProductContentDrafts /></RequireRole></Shell></Route>
       <Route path="/products/:id/edit"><Shell><RequireRole module="products" level="FULL" canonicalGate={EDITOR_OPERATION_GATES.product}><ProductEdit /></RequireRole></Shell></Route>
-      {/* ٢٨/٨: شاشة إدارة الحملات المستقلّة — أسبقُ من `/catalog/image-studio` في الترتيب
-          لأنّها أكثر تخصّصاً (wouter يطابق الترتيب النصّيّ). */}
-      <Route path="/catalog/image-studio/campaigns"><Shell><StudioRouteAccess><StudioCampaignsManager /></StudioRouteAccess></Shell></Route>
-      <Route path="/catalog/image-studio"><Shell allowColdOffline><StudioRouteAccess><ProductImageStudio /></StudioRouteAccess></Shell></Route>
+      <Route path="/catalog/image-studio"><Shell><StudioRouteAccess><ProductImageStudio /></StudioRouteAccess></Shell></Route>
       {/* gstack B10 (٧/٧/٢٦): موجات الأسعار — تبويب داخل InventoryHub. المسار المستقلّ يبقى للحفاظ على الروابط. */}
       <Route path="/price-waves"><Redirect to="/inventory?tab=price-waves" /></Route>
       {/* العروض والحملات والكوبونات مملوكة لوحدة CRM؛ الرابط القديم محفوظ. */}
@@ -507,7 +498,7 @@ export default function App() {
       {/* بعد المسارات الأخصّ عمداً: مسارٌ عامّ لا يبتلعها. */}
       <Route path="/purchases/:id"><Shell><RequireRole module="purchases" level="READ"><PurchaseOrderDetail /></RequireRole></Shell></Route>
       {/* استوديو المنتجات: مسار مباشر للتصوير والمعالجة بالذكاء — قبل /inventory لكي لا يبتلعه */}
-      <Route path="/inventory/studio"><Shell allowColdOffline><StudioRouteAccess><ProductImageStudio /></StudioRouteAccess></Shell></Route>
+      <Route path="/inventory/studio"><Shell><StudioRouteAccess><ProductImageStudio /></StudioRouteAccess></Shell></Route>
       <Route path="/inventory"><Shell><InventoryHub /></Shell></Route>
       <Route path="/stocktakes"><Redirect to="/inventory?tab=stocktakes" /></Route>
       <Route path="/stocktakes/new"><Shell><RequireRole module="inventory" level="FULL" operations={["stocktakes.create"]}><StocktakeNew /></RequireRole></Shell></Route>

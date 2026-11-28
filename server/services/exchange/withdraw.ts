@@ -127,7 +127,7 @@ export async function withdrawFromExchange(input: WithdrawInput, actor: Actor): 
     if (amount.gt(availIqd) && availIqd.gte(0) && !input.confirmNegative) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
-        message: `السحب سيجعل رصيد الدينار لدى الصيرفة سالباً (${availIqd.toFixed(2)} متاح مقابل ${amount.toFixed(2)} مطلوب) — أي دَيناً لكم عليها. أرسل confirmNegative=true للتجاوز.`,
+        message: `السحب سيجعل رصيد الدينار لدى الصيرفة سالباً (${availIqd.toFixed(2)} متاح مقابل ${amount.toFixed(2)} مطلوب) — أي دَيناً للصيرفة عليكم. أرسل confirmNegative=true للتجاوز.`,
       });
     }
 

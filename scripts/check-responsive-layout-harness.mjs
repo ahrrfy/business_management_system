@@ -85,8 +85,8 @@ export function analyzeCodeForResponsiveLayout(content, filename = "test.tsx") {
   lines.forEach((line, index) => {
     if (isCommentLine(line)) return;
 
-    // استثناء شاشات العرض التجريبي والطباعة التي تتطلب شاشات ثابتة عمداً
-    if (filename.includes("MobileDesignPreview") || filename.includes("CashCounter") || filename.includes("ReceiptOverlay")) return;
+    // استثناء شاشات الطباعة التي تتطلب تخطيطات ثابتة عمداً
+    if (filename.includes("CashCounter") || filename.includes("ReceiptOverlay")) return;
 
     // استثناء الجداول العريضة التي تحمل min-w صريحة وتمرير أفقي
     if (line.includes("min-w-[") || line.includes("overflow-x-auto")) return;

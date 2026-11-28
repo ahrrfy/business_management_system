@@ -299,9 +299,7 @@ export const shiftRouter = router({
           openingBalance: input.openingBalance,
           branchId: actorBranchId,
           shiftType: input.shiftType,
-          // العهدة الوسيطة: أثر سحب العهدة من الخزينة + علم العجز (خزينة سالبة).
           treasuryBalanceAfter: res.treasuryBalanceAfter,
-          treasuryWarning: res.treasuryWarning,
         },
       });
       const offlineCaptureGrant = issueOfflineShiftCaptureGrant({

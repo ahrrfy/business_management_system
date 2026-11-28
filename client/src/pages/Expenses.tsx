@@ -1038,10 +1038,12 @@ export default function Expenses() {
                     {group.entries.length} ·{" "}
                     <span dir="ltr">
                       {fmt(
-                        group.entries.reduce(
-                          (sum, entry) => sum + Number(entry.row.amount),
-                          0,
-                        ),
+                        group.entries
+                          .reduce(
+                            (sum, entry) => sum.plus(D(entry.row.amount || 0)),
+                            D(0),
+                          )
+                          .toFixed(2),
                       )}
                     </span>
                   </span>

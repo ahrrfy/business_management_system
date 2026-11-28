@@ -584,26 +584,11 @@ export const conversationRouter = router({
       return markConversationRead(input.conversationId, { userId: Number(ctx.user.id), branchId: scopedBranchId ?? 0 });
     }),
 
-  /** رَبط/فَصل مُحادثة بأَمر شَغل. */
-  linkWorkOrder: channelsWrite
-    .input(z.object({
-      conversationId: z.number().int().positive(),
-      workOrderId: z.number().int().positive().nullable(),
-    }))
-    .mutation(async ({ input, ctx }) => {
-      const scopedBranchId = deriveScopedBranchId(ctx.user);
-      await assertConversationBranch(input.conversationId, scopedBranchId);
-      return linkConversationToWorkOrder(input.conversationId, input.workOrderId, {
-        branchId: ctx.user.branchId ?? null,
-        scopedBranchId,
-      });
-    }),
-
   /** تَأرشيف/إغلاق مُحادثة. */
   setStatus: channelsWrite
     .input(z.object({
       conversationId: z.number().int().positive(),
-      status: z.enum(["OPEN", "ARCHIVED", "CLOSED"]),
+      status: z.enum(["OPEN", "ARCHIVED"]),
     }))
     .mutation(async ({ input, ctx }) => {
       await assertConversationBranch(input.conversationId, deriveScopedBranchId(ctx.user));

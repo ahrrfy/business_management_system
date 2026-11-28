@@ -27,7 +27,7 @@ import { collectOnReceptionInvoice, commitDraft, listReceptionInvoices, promoteD
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 
 const TABLES = [
   "receptionDraftLines", "receptionDrafts",

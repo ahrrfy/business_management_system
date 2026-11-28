@@ -223,7 +223,6 @@ export function ReceptionCollectSection({
   const [selectedCourierShipments, setSelectedCourierShipments] = useState<SelectedCourierShipment[]>([]);
   const [pendingRemittance, setPendingRemittance] = useState<RouterInputs["delivery"]["recordRemittance"] | null>(null);
   const [pendingStatement, setPendingStatement] = useState<RouterInputs["delivery"]["recordCompanyStatement"] | null>(null);
-  const [collectBarcodeInput, setCollectBarcodeInput] = useState("");
   const [parcelFilter, setParcelFilter] = useState("");
   const [isSearchingCollect, setIsSearchingCollect] = useState(false);
   const remittanceRetry = useRef<FinancialRetry | null>(null);
@@ -1090,7 +1089,6 @@ export function ReceptionCollectSection({
             acceptedGroups.current.delete(groupKey);
             setPendingCustomerCollection(null);
             setPartialCollection(partial);
-            setCollectBarcodeInput("");
             onBarcodeConsumed?.();
             setTimeout(() => scanContextRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" }), 40);
             return;
@@ -1133,7 +1131,6 @@ export function ReceptionCollectSection({
                 "لا توجد مطالبة تحصيل مفتوحة على هذه الإرسالية حالياً",
             );
           }
-          setCollectBarcodeInput("");
           onBarcodeConsumed?.();
           setTimeout(() => scanContextRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" }), 40);
           return;
@@ -1150,7 +1147,6 @@ export function ReceptionCollectSection({
           notify.warn(
             "تم إعلان رجوع على هذه الشحنة؛ استلم المرتجع المادي بدلاً من تأكيد التسليم",
           );
-          setCollectBarcodeInput("");
           onBarcodeConsumed?.();
           setTimeout(() => scanContextRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" }), 40);
           return;
@@ -1246,7 +1242,6 @@ export function ReceptionCollectSection({
           }
         }
         setTimeout(() => scanContextRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" }), 40);
-        setCollectBarcodeInput("");
         onBarcodeConsumed?.();
       } catch (error) {
         if (generation === scanSequence.current)
@@ -1309,7 +1304,6 @@ export function ReceptionCollectSection({
     setAppendToStatement(false);
     setStatementDeductions("");
     setStatementNotes("");
-    setCollectBarcodeInput("");
     setParcelFilter("");
     setReturnedCustodyOnly(false);
     setSettleMode("courier");

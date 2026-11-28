@@ -209,18 +209,14 @@ function PricingRulesPanel({ zoneId }: { zoneId: number }) {
   const rules = trpc.delivery.listPricingRules.useQuery({ zoneId });
   const [form, setForm] = useState<{
     id: number | null;
-    ruleType: "FLAT_FEE" | "PER_KM" | "WEIGHT";
     baseFee: string;
-    perKmFee: string;
-    perKgFee: string;
     minFee: string;
     maxFee: string;
+    isActive: boolean;
     notes: string;
-  }>({ id: null, ruleType: "FLAT_FEE", baseFee: "5000", perKmFee: "", perKgFee: "", minFee: "", maxFee: "", notes: "" });
-  const [previewKm, setPreviewKm] = useState("5");
-  const [previewKg, setPreviewKg] = useState("2");
+  }>({ id: null, baseFee: "5000", minFee: "", maxFee: "", isActive: true, notes: "" });
   const preview = trpc.delivery.previewDeliveryQuote.useQuery(
-    { zoneId, distanceKm: Number(previewKm) || 0, weightKg: Number(previewKg) || 0 },
+    { zoneId },
     { enabled: !!(rules.data && rules.data.length > 0) },
   );
 
@@ -229,7 +225,7 @@ function PricingRulesPanel({ zoneId }: { zoneId: number }) {
       notify.ok(form.id ? "حُدِّثت القاعدة" : "أُنشئت قاعدة التسعير");
       utils.delivery.listPricingRules.invalidate({ zoneId });
       utils.delivery.previewDeliveryQuote.invalidate({ zoneId });
-      setForm({ id: null, ruleType: "FLAT_FEE", baseFee: "5000", perKmFee: "", perKgFee: "", minFee: "", maxFee: "", notes: "" });
+      setForm({ id: null, baseFee: "5000", minFee: "", maxFee: "", isActive: true, notes: "" });
     },
     onError: (e) => notify.err(e),
   });
@@ -243,21 +239,24 @@ function PricingRulesPanel({ zoneId }: { zoneId: number }) {
   });
 
   const rows = rules.data ?? [];
-  const needsPerKm = form.ruleType === "PER_KM";
-  const needsPerKg = form.ruleType === "WEIGHT";
   const submit = () => {
-    if (!Number(form.baseFee)) { notify.err("أدخِل الأجرة الأساس"); return; }
+    const trimmedBase = form.baseFee.trim();
+    const baseNum = Number(trimmedBase);
+    if (trimmedBase === "" || Number.isNaN(baseNum) || baseNum < 0) {
+      notify.err("أدخِل الأجرة الأساس (صفرا أو أكثر)");
+      return;
+    }
     save.mutate({
       id: form.id,
       zoneId,
-      ruleType: form.ruleType,
-      baseFee: form.baseFee,
-      perKmFee: needsPerKm ? form.perKmFee || null : null,
-      perKgFee: needsPerKg ? form.perKgFee || null : null,
+      ruleType: "FLAT_FEE",
+      baseFee: trimmedBase,
+      perKmFee: null,
+      perKgFee: null,
       minFee: form.minFee || null,
       maxFee: form.maxFee || null,
       notes: form.notes || null,
-      isActive: true,
+      isActive: form.isActive,
     });
   };
 
@@ -298,12 +297,10 @@ function PricingRulesPanel({ zoneId }: { zoneId: number }) {
                     <div className="flex justify-center gap-1">
                       <Button size="sm" variant="outline" onClick={() => setForm({
                         id: Number(r.id),
-                        ruleType: r.ruleType as never,
                         baseFee: String(r.baseFee ?? "0"),
-                        perKmFee: String(r.perKmFee ?? ""),
-                        perKgFee: String(r.perKgFee ?? ""),
                         minFee: String(r.minFee ?? ""),
                         maxFee: String(r.maxFee ?? ""),
+                        isActive: Boolean(r.isActive),
                         notes: r.notes ?? "",
                       })}>تعديل</Button>
                       <Button size="sm" variant="destructive" onClick={() => del.mutate({ id: Number(r.id) })} disabled={del.isPending}>حذف</Button>
@@ -317,58 +314,45 @@ function PricingRulesPanel({ zoneId }: { zoneId: number }) {
       )}
 
       {rows.length === 0 && !rules.isLoading && (
-        <EmptyState icon={Plus} title="لا قواعد بعد" description="أَضف قاعدة تسعيرٍ للمنطقة كي يحسب النظام الأجرة تلقائياً." />
+        <EmptyState icon={Plus} title="لا قواعد بعد" description="أضف قاعدة تسعير للمنطقة كي يحسب النظام الأجرة تلقائيا." />
       )}
 
-      {/* نموذج قاعدةٍ جديدة/تعديل */}
+      {/* نموذج قاعدة جديدة/تعديل */}
       <div className="rounded-lg border p-4">
         <h4 className="mb-3 text-sm font-extrabold">{form.id ? "تعديل القاعدة" : "قاعدة جديدة"}</h4>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1">
-            <Label className="text-xs font-bold">النمط</Label>
-            <AppSelect
-              value={form.ruleType}
-              onValueChange={(v) => setForm((f) => ({ ...f, ruleType: v as never }))}
-              placeholder="اختر النمط"
-            >
-              <option value="FLAT_FEE">ثابت للمنطقة</option>
-              <option value="PER_KM">أساس + كم</option>
-              <option value="WEIGHT">أساس + وزن</option>
-            </AppSelect>
-          </div>
-          <div className="space-y-1">
             <Label className="text-xs font-bold">الأجرة الأساس (د.ع)</Label>
             <MoneyInput value={form.baseFee} onChange={(v) => setForm((f) => ({ ...f, baseFee: v }))} ariaLabel="الأجرة الأساس" />
           </div>
-          {needsPerKm && (
-            <div className="space-y-1">
-              <Label className="text-xs font-bold">لكل كم (د.ع)</Label>
-              <MoneyInput value={form.perKmFee} onChange={(v) => setForm((f) => ({ ...f, perKmFee: v }))} ariaLabel="لكل كم" />
-            </div>
-          )}
-          {needsPerKg && (
-            <div className="space-y-1">
-              <Label className="text-xs font-bold">لكل كغم (د.ع)</Label>
-              <MoneyInput value={form.perKgFee} onChange={(v) => setForm((f) => ({ ...f, perKgFee: v }))} ariaLabel="لكل كغم" />
-            </div>
-          )}
           <div className="space-y-1">
-            <Label className="text-xs font-bold">حدّ أدنى (اختياري)</Label>
-            <MoneyInput value={form.minFee} onChange={(v) => setForm((f) => ({ ...f, minFee: v }))} ariaLabel="حدّ أدنى" />
+            <Label className="text-xs font-bold">حالة القاعدة</Label>
+            <AppSelect
+              value={form.isActive ? "1" : "0"}
+              onValueChange={(v) => setForm((f) => ({ ...f, isActive: v === "1" }))}
+              placeholder="الحالة"
+            >
+              <option value="1">فعالة</option>
+              <option value="0">معطلة</option>
+            </AppSelect>
           </div>
           <div className="space-y-1">
-            <Label className="text-xs font-bold">حدّ أعلى (اختياري)</Label>
-            <MoneyInput value={form.maxFee} onChange={(v) => setForm((f) => ({ ...f, maxFee: v }))} ariaLabel="حدّ أعلى" />
+            <Label className="text-xs font-bold">حد أدنى (اختياري)</Label>
+            <MoneyInput value={form.minFee} onChange={(v) => setForm((f) => ({ ...f, minFee: v }))} ariaLabel="حد أدنى" />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs font-bold">حد أعلى (اختياري)</Label>
+            <MoneyInput value={form.maxFee} onChange={(v) => setForm((f) => ({ ...f, maxFee: v }))} ariaLabel="حد أعلى" />
           </div>
           <div className="space-y-1 sm:col-span-2">
             <Label className="text-xs font-bold">ملاحظات</Label>
-            <Input value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} placeholder="اختياريّ" />
+            <Input value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} placeholder="اختياري" />
           </div>
         </div>
         <div className="mt-3 flex gap-2">
           <Button onClick={submit} disabled={save.isPending}>{save.isPending ? L.saving : (form.id ? "حفظ" : "إضافة قاعدة")}</Button>
           {form.id && (
-            <Button variant="outline" onClick={() => setForm({ id: null, ruleType: "FLAT_FEE", baseFee: "5000", perKmFee: "", perKgFee: "", minFee: "", maxFee: "", notes: "" })}>
+            <Button variant="outline" onClick={() => setForm({ id: null, baseFee: "5000", minFee: "", maxFee: "", isActive: true, notes: "" })}>
               إلغاء
             </Button>
           )}
@@ -377,28 +361,16 @@ function PricingRulesPanel({ zoneId }: { zoneId: number }) {
 
       {rows.length > 0 && (
         <div className="rounded-lg border p-4">
-          <h4 className="mb-3 text-sm font-extrabold">معاينة الأجرة</h4>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="space-y-1">
-              <Label className="text-xs font-bold">المسافة (كم)</Label>
-              <Input type="number" value={previewKm} onChange={(e) => setPreviewKm(e.target.value)} dir="ltr" />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs font-bold">الوزن (كغم)</Label>
-              <Input type="number" value={previewKg} onChange={(e) => setPreviewKg(e.target.value)} dir="ltr" />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs font-bold">الأجرة المحسوبة</Label>
-              <div className="flex h-9 items-center rounded-md border bg-muted/30 px-3 text-base font-black tabular-nums text-[var(--sem-info)]" dir="ltr">
-                {preview.data ? `${fmt(preview.data.fee)} د.ع` : preview.isLoading ? "…" : "—"}
-              </div>
+          <h4 className="mb-3 text-sm font-extrabold">معاينة الأجرة المعتمدة للمنطقة</h4>
+          <div className="space-y-1">
+            <Label className="text-xs font-bold">الأجرة المحسوبة</Label>
+            <div className="flex h-9 items-center rounded-md border bg-muted/30 px-3 text-base font-black tabular-nums text-[var(--sem-info)]" dir="ltr">
+              {preview.data ? `${fmt(preview.data.fee)} د.ع` : preview.isLoading ? "…" : "—"}
             </div>
           </div>
           {preview.data && (
             <p className="mt-2 text-xs text-muted-foreground">
-              {preview.data.breakdown.minApplied ? "طُبِّق الحدّ الأدنى." : preview.data.breakdown.maxApplied ? "طُبِّق الحدّ الأعلى." : "احتساب مباشر."}
-              {preview.data.breakdown.distanceFee ? ` · إضافة مسافة ${fmt(preview.data.breakdown.distanceFee)}` : ""}
-              {preview.data.breakdown.weightFee ? ` · إضافة وزن ${fmt(preview.data.breakdown.weightFee)}` : ""}
+              {preview.data.breakdown.minApplied ? "طبق الحد الأدنى." : preview.data.breakdown.maxApplied ? "طبق الحد الأعلى." : "احتساب ثابت للمنطقة."}
             </p>
           )}
         </div>

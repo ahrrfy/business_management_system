@@ -95,14 +95,6 @@ const deviceInput = z.object({
 export const hrDeviceRouter = router({
   list: hrRead.query(({ ctx }) => svc.listDevices(companyBranchScope(ctx.user))),
 
-  get: hrRead.input(z.object({ id: z.number().int().positive() })).query(async ({ input, ctx }) => {
-    const device = await svc.getDevice(input.id, companyBranchScope(ctx.user));
-    if (!device) throw new TRPCError({ code: "NOT_FOUND", message: "الجهاز غير موجود" });
-    return device;
-  }),
-
-  migrationStatus: hrRead.query(({ ctx }) => svc.migrationStatus(companyBranchScope(ctx.user))),
-
   create: hrWrite.input(deviceInput).mutation(async ({ input, ctx }) => {
     const scope = companyBranchScope(ctx.user);
     const branchId = resolveTargetBranch(scope, input.branchId, { required: false });
@@ -125,12 +117,6 @@ export const hrDeviceRouter = router({
       await logAudit(ctx, { action: "hrDevice.update", entityType: "hrFingerprintDevice", entityId: id, newValue: { name: d?.name } });
       return d;
     }),
-
-  migrate: hrWrite.input(z.object({ id: z.number().int().positive() })).mutation(async ({ input, ctx }) => {
-    const d = await svc.migrateDevice(input.id, companyBranchScope(ctx.user));
-    await logAudit(ctx, { action: "hrDevice.migrate", entityType: "hrFingerprintDevice", entityId: input.id, newValue: { migrated: true, serverHost: d?.serverHost } });
-    return d;
-  }),
 
   /* —— المزامنة الحقيقية (0089) —— */
 
@@ -249,11 +235,6 @@ export const hrDeviceRouter = router({
       });
       return { backfilled, effectiveFrom: from };
     }),
-
-  /** ربوط جهاز الحضور لموظف واحد — تُعرَض في بطاقة الموظف (الربط يُدار من حيث يُوظَّف). */
-  employeeLinks: hrRead
-    .input(z.object({ employeeId: z.number().int().positive() }))
-    .query(({ input, ctx }) => svc.listEmployeeDeviceLinks(input.employeeId, companyBranchScope(ctx.user))),
 
   /** أرقام الجهاز غير المربوطة — قائمة الاختيار في حوار الربط ببطاقة الموظف. */
   unlinkedDeviceUsers: hrRead

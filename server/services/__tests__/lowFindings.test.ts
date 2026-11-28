@@ -65,33 +65,3 @@ describe("signSession — nbf = iat في التوكن المُصدَر", () => {
   });
 });
 
-// ─── (2) auth.register — الأدوار الكاملة ١٠ ────────────────────────────────
-describe("auth.register — يقبل أدواراً من الـenum الكامل", () => {
-  it("دور accountant يُسجَّل بنجاح", async () => {
-    const adminUser = (await db().select().from(s.users).where(eq(s.users.id, 1)).limit(1))[0];
-    const caller = appRouter.createCaller(makeCtx(adminUser));
-    const res = await caller.auth.register({
-      email: "acct@t.test",
-      name: "محاسب",
-      password: "P@ssw0rd12345!",
-      role: "accountant",
-      branchId: 1,
-    });
-    expect(res.userId).toBeGreaterThan(0);
-    const row = (await db().select({ role: s.users.role }).from(s.users).where(eq(s.users.id, res.userId)).limit(1))[0];
-    expect(row?.role).toBe("accountant");
-  });
-
-  it("دور auditor يُسجَّل بنجاح", async () => {
-    const adminUser = (await db().select().from(s.users).where(eq(s.users.id, 1)).limit(1))[0];
-    const caller = appRouter.createCaller(makeCtx(adminUser));
-    const res = await caller.auth.register({
-      email: "aud@t.test",
-      name: "مدقّق",
-      password: "P@ssw0rd12345!",
-      role: "auditor",
-      branchId: 1,
-    });
-    expect(res.userId).toBeGreaterThan(0);
-  });
-});

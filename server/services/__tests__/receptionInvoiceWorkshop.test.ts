@@ -29,7 +29,7 @@ import { listReceptionInvoices } from "../reception";
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 
 const TABLES = [
   "idempotencyKeys", "accountingEntries", "receipts",

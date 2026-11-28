@@ -894,28 +894,6 @@ const SALES: Record<string, DecisionSpec> = {
     procedure: { router: "workOrders", name: "approveCancellationRefund" },
     href: () => "/treasury?tab=vouchers",
   }),
-
-  /**
-   * [`workOrderDesignApprovalRouter.ts:60`](../server/routers/workOrderDesignApprovalRouter.ts#L60).
-   * ⚠️ `href` يأخذ **معرّف المهمّة** (`/tasks/:id`) لا `approvalId` — الشاشةُ الوحيدة التي
-   * تستهلك هذا الإجراء هي [`TaskDetail.tsx:242`](../client/src/pages/TaskDetail.tsx#L242).
-   */
-  "workOrder.designApproval.decide": spec({
-    kind: "workOrder.designApproval.decide",
-    title: "بت اعتماد تصميم",
-    why: "موافقة العميل على التصميم هي ما يمنع اعادة العمل على حساب المطبعة. والدليل الزامي هنا لان الخلاف لاحقا يكون على من وافق ومتى، لا على التصميم نفسه.",
-    decidesOn: [
-      "امر الشغل",
-      "نسخة التصميم المعروضة",
-      "نوع دليل الموافقة ومرجعه",
-      "من صمم ومن يراجع",
-      "سبب القرار",
-    ],
-    approver: "MANAGER",
-    withdrawable: false,
-    procedure: { router: "workOrderDesignApproval", name: "decide" },
-    href: (id) => `/work-orders/${id}`,
-  }),
 };
 
 // ═════════════════════════════════ التوصيل ═════════════════════════════════

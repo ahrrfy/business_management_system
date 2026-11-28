@@ -13,7 +13,6 @@ import { CopyInline } from "@/components/CopyButton";
 import { ImportDialog } from "@/components/import/ImportDialog";
 import { FilterField, ListToolbar, RowActions } from "@/components/list";
 import { SelectionBar, useRowSelection } from "@/components/list/SelectionBar";
-import { StudioQuickBarcodeSearch, type QuickStudioTarget } from "@/components/product-studio/StudioQuickBarcodeSearch";
 import { useFocusHighlight } from "@/components/search/useFocusHighlight";
 import { UsagePanel } from "@/components/UsagePanel";
 import { Button } from "@/components/ui/button";
@@ -128,12 +127,7 @@ export default function Products() {
               operation.domain === "productStudio" &&
               operation.delegable &&
               ((operation.roles.length === 1 && operation.roles[0] === "manager") ||
-                [
-                  "productStudio.campaigns",
-                  "productStudio.campaignBoard",
-                  "productStudio.campaignAnalytics",
-                  "productStudio.productImages",
-                ].includes(operation.path)) &&
+                operation.path === "productStudio.productImages") &&
               operationDecision(studioUser, operation.path).allowed,
           )
         : me.data?.role === "admin" || me.data?.role === "manager"),
@@ -178,9 +172,6 @@ export default function Products() {
   const [deleteFor, setDeleteFor] = useState<{ productId: number; name: string } | null>(null);
   // توزيع مخزون البدائل: التفصيل المفتوح في الحوار (يُملأ من إجراء الصفّ).
   const [breakdownProduct, setBreakdownProduct] = useState<AltBreakdown | null>(null);
-  // التصوير والرفع السريع بالذكاء لصفّ محدّد أو عبر كاميرا الهاتف.
-  const [studioTarget, setStudioTarget] = useState<QuickStudioTarget | null>(null);
-  const [studioScannerOpen, setStudioScannerOpen] = useState(false);
   const [failedThumbKeys, setFailedThumbKeys] = useState<Set<string>>(() => new Set());
   const importMut = trpc.imports.products.useMutation();
   const categoriesQ = trpc.catalog.categories.useQuery(undefined, { enabled: can("catalog.categories") });
@@ -198,7 +189,7 @@ export default function Products() {
   function openQuickStudioForRow(r: Row) {
     if (!canRowOpenQuickStudio(r)) return;
     const barcode = r.barcode ?? r.barcodeAliases?.[0] ?? "";
-    setLocation(`/inventory/studio?productId=${r.productId}&barcode=${encodeURIComponent(barcode)}`);
+    setLocation(`/inventory/studio?productId=${r.productId}&variantId=${r.variantId}&barcode=${encodeURIComponent(barcode)}`);
   }
 
   useEffect(() => {
@@ -1077,17 +1068,6 @@ export default function Products() {
         open={legacyConflictsOpen}
         onOpenChange={setLegacyConflictsOpen}
       />
-
-      {/* نافذة الرفع السريع والتقاط الكاميرا والمعالجة بالذكاء لصفّ المنتج المختار أو الممسوح بالباركود */}
-      {canQuickStudio && (
-        <StudioQuickBarcodeSearch
-          hideSearchBar
-          externalTarget={studioTarget}
-          onExternalTargetClose={() => setStudioTarget(null)}
-          externalScannerOpen={studioScannerOpen}
-          onExternalScannerOpenChange={setStudioScannerOpen}
-        />
-      )}
     </div>
   );
 }

@@ -111,18 +111,6 @@ describe("auth.login — قفل الحساب وتوحيد الخطأ", () => {
   });
 });
 
-describe("auth.register — ذرّي وفريد", () => {
-  it("ينشئ مستخدماً ثم يرفض تكرار البريد", async () => {
-    const admin = await seedAdmin();
-    const caller = appRouter.createCaller(makeCtx(admin).ctx);
-    const r = await caller.auth.register({ email: "new@test.local", password: "Pass1234!Aaa", name: "جديد" });
-    expect(r.success).toBe(true);
-    await expect(
-      caller.auth.register({ email: "new@test.local", password: "Pass1234!Aaa", name: "مكرّر" }),
-    ).rejects.toThrow(/مستخدم مسبقاً/);
-  });
-});
-
 describe("session — إبطال وإزالة الدور", () => {
   it("التوكن لا يحمل الدور (يُقرأ من القاعدة فقط)", async () => {
     await seedAdmin();

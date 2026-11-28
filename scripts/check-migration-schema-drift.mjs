@@ -50,23 +50,36 @@ const NOT_A_COLUMN = new Set([
 const isColumn = (quoted, plain) =>
   quoted ? true : Boolean(plain) && !NOT_A_COLUMN.has(plain.toUpperCase());
 
-/** أعمدة schema.ts: [{ table, prop, dbCol }] — `prop: type("dbCol"` هو شكل كل عمود في drizzle. */
+const INDEX_OR_CONSTRAINT_BUILDERS = new Set([
+  "index", "uniqueIndex", "unique", "check", "primaryKey", "foreignKey",
+]);
+
+/** أعمدة schema.ts: [{ table, prop, dbCol }] — `prop: type("dbCol"` هو شكل كل عمود فعلي في drizzle (دون الفهارس والقيود). */
 export function parseSchemaColumns(source) {
   const out = [];
   let table = null;
   let pendingTableConst = false;
+  let inIndexCallback = false;
   for (const line of source.split("\n")) {
     const inline = line.match(/^export const \w+ = mysqlTable\(\s*"([^"]+)"/);
-    if (inline) { table = inline[1]; pendingTableConst = false; continue; }
-    if (/^export const \w+ = mysqlTable\(\s*$/.test(line)) { pendingTableConst = true; continue; }
+    if (inline) { table = inline[1]; pendingTableConst = false; inIndexCallback = false; continue; }
+    if (/^export const \w+ = mysqlTable\(\s*$/.test(line)) { pendingTableConst = true; inIndexCallback = false; continue; }
     if (pendingTableConst) {
       const named = line.match(/^\s*"([^"]+)",\s*$/);
       if (named) { table = named[1]; pendingTableConst = false; }
       continue;
     }
     if (!table) continue;
+    if (/^\s*\},\s*\(\w*\)\s*=>/.test(line) || /^\s*\(\w+\)\s*=>\s*\(\{/.test(line)) {
+      inIndexCallback = true;
+      continue;
+    }
+    if (/^\);/.test(line)) { table = null; inIndexCallback = false; continue; }
+    if (inIndexCallback) continue;
     const col = line.match(/^\s{2,}(\w+):\s*(\w+)\(\s*"([^"]+)"/);
-    if (col) out.push({ table, prop: col[1], dbCol: col[3] });
+    if (col && !INDEX_OR_CONSTRAINT_BUILDERS.has(col[2])) {
+      out.push({ table, prop: col[1], dbCol: col[3] });
+    }
   }
   return out;
 }
@@ -122,7 +135,7 @@ export function resolveEffectiveColumns(sqlFiles) {
     // العبارات بترتيب ظهورها لا نوعاً بعد نوع.
     const statements = [];
     for (const m of sql.matchAll(
-      /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:`([^`]+)`|(\w+))\s*\(([\s\S]*?)\n\s*\)\s*(?:ENGINE|;|$)/gi,
+      /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:`([^`]+)`|(\w+))\s*\(([\s\S]*?)\n\s*\)\s*(?:ENGINE|;|'|$)/gi,
     )) {
       statements.push({ at: m.index, kind: "create", table: ident(m[1], m[2]), body: m[3] });
     }
@@ -176,15 +189,17 @@ export function resolveEffectiveColumns(sqlFiles) {
   return byTable;
 }
 
-/** الانحراف: الـORM يكتب اسماً لا وجود له في الحالة النهائيّة، واسمُ الخاصيّة موجودٌ فيها. */
+/** الانحراف: أي عمود معرّف في schema.ts على جدول تُنشئه الهجرات وغائب عن الحالة النهائية لملفات SQL (سواء لاختلاف الاسم أو لنقص هجرة العمود). */
 export function findDrift(schemaColumns, effectiveColumns) {
   const drift = [];
   for (const c of schemaColumns) {
-    if (c.dbCol === c.prop) continue;
     const cols = effectiveColumns.get(c.table);
-    if (!cols || cols.size === 0) continue;    // جدولٌ لا تُنشئه هجرة ⇒ لا حكم
+    if (!cols || cols.size === 0) continue;    // جدولٌ لا تُنشئه هجرة ⇒ تفحصه findMissingTables
     if (cols.has(c.dbCol)) continue;           // الهجرات توافق الـORM ⇒ سليم
-    if (cols.has(c.prop)) drift.push(c);
+    drift.push({
+      ...c,
+      reason: cols.has(c.prop) ? "NAME_MISMATCH" : "MISSING_COLUMN_MIGRATION",
+    });
   }
   return drift;
 }
@@ -274,14 +289,21 @@ function selftest() {
       expect: [],
     },
     {
-      name: "الترتيب داخل الملفّ الواحد: DROP ثمّ ADD ثمّ DROP لا يُبقي العمود",
+      name: "الترتيب داخل الملفّ الواحد: DROP ثمّ ADD ثمّ DROP يكشف غياب العمود عن الحالة النهائية",
       sql: [
         CREATE_MATCHING,
         "ALTER TABLE `widgets` DROP COLUMN `widgetStatus`;\n" +
         "ALTER TABLE `widgets` ADD COLUMN `status` enum NOT NULL;\n" +
         "ALTER TABLE `widgets` DROP COLUMN `status`;",
       ],
-      expect: [],
+      expect: ["status"],
+    },
+    {
+      name: "يمسك عموداً camelCase مطابقاً للخاصيّة أُضيف في schema.ts دون هجرة SQL",
+      sql: [
+        "CREATE TABLE `widgets` (\n  `id` bigint NOT NULL,\n  `widgetStatus` enum NOT NULL,\n  `widgetKind` enum NOT NULL,\n  PRIMARY KEY (`id`)\n);",
+      ],
+      expect: ["tone"],
     },
     {
       name: "إسقاط الجدول يُلغي الحكم عليه بدل الحكم بأسماءٍ ميتة",
@@ -358,15 +380,20 @@ function main() {
 
   const drift = findDrift(schemaColumns, effective);
   if (drift.length) {
-    console.error("⛔ انحراف اسم العمود بين schema.ts وملفّات الهجرة (يسقط على الإنتاج وحده):\n");
+    console.error("⛔ انحراف أعمدة بين schema.ts وملفّات الهجرة (يسقط على الإنتاج وحده):\n");
     for (const d of drift) {
-      console.error(
-        `  ${d.table}.${d.prop}: الـORM يكتب \`${d.dbCol}\` بينما الهجرات تترك \`${d.prop}\``,
-      );
+      if (d.reason === "NAME_MISMATCH") {
+        console.error(
+          `  ${d.table}.${d.prop}: الـORM يكتب \`${d.dbCol}\` بينما الهجرات تترك \`${d.prop}\``,
+        );
+      } else {
+        console.error(
+          `  ${d.table}.${d.prop}: العمود \`${d.dbCol}\` معرّف في schema.ts لكنه غائب عن الحالة النهائية للهجرات`,
+        );
+      }
     }
     console.error(
-      "\nأوّل معامل لـ`mysqlEnum` هو **اسم العمود** لا اسم النوع. صحّح schema.ts ليطابق SQL الهجرة" +
-      "\n(لا العكس إن كانت الهجرة منشورة: عمود الإنتاج قائمٌ بالاسم الذي أنشأته)، ثم أعد `pnpm test:db:init`.",
+      "\nأضف هجرة ALTER TABLE ADD COLUMN للعمود الجديد أو صحّح اسمه في schema.ts ليطابق SQL الهجرة.",
     );
     process.exit(1);
   }

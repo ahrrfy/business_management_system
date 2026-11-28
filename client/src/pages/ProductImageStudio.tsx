@@ -25,7 +25,7 @@ import {
 import { ACTION_LABELS } from "@shared/actionLabels";
 
 export const STUDIO_STORAGE_DISABLED_MESSAGE =
-  "خدمة التخزين السحابي غير متصلة. لا يمكن رفع صور جديدة أو سحب المسودات السابقة. استعادة المسودة المحلية متاح للحفظ المؤقت.";
+  "خدمة التخزين السحابي غير متصلة حاليا؛ لا يمكن رفع صور جديدة حتى استعادة الاتصال بالخادم.";
 
 export interface ProductImageStudioProps {
   mockUserRole?: string;
@@ -33,6 +33,7 @@ export interface ProductImageStudioProps {
   initialTab?: string;
   initialBarcode?: string;
   initialProductId?: number;
+  initialVariantId?: number;
 }
 
 export default function ProductImageStudio({
@@ -41,6 +42,7 @@ export default function ProductImageStudio({
   initialTab: propInitialTab,
   initialBarcode: propInitialBarcode,
   initialProductId: propInitialProductId,
+  initialVariantId: propInitialVariantId,
 }: ProductImageStudioProps = {}) {
   // جلب بيانات المستخدم الحالي وصلاحياته
   const me = trpc.auth.me.useQuery(undefined, {
@@ -53,20 +55,23 @@ export default function ProductImageStudio({
   });
 
   // تحليل معلمات الاستعلام من URL
-  const { urlTab, urlBarcode, urlProductId } = useMemo(() => {
+  const { urlTab, urlBarcode, urlProductId, urlVariantId } = useMemo(() => {
     if (typeof window === "undefined") {
-      return { urlTab: null, urlBarcode: null, urlProductId: null };
+      return { urlTab: null, urlBarcode: null, urlProductId: null, urlVariantId: null };
     }
     const params = new URLSearchParams(window.location.search);
+    const explicitTab = params.get("tab") ?? params.get("view") ?? (params.get("task") ? "review" : null);
     return {
-      urlTab: params.get("tab"),
+      urlTab: explicitTab,
       urlBarcode: params.get("barcode"),
       urlProductId: params.get("productId") ? Number(params.get("productId")) : null,
+      urlVariantId: params.get("variantId") ? Number(params.get("variantId")) : null,
     };
   }, []);
 
   const barcodeParam = propInitialBarcode ?? urlBarcode ?? null;
   const productIdParam = propInitialProductId ?? urlProductId ?? null;
+  const variantIdParam = propInitialVariantId ?? urlVariantId ?? null;
 
   // التحقق من الصلاحيات الإدارية وصلاحية التصدير بدقة (لا تعتمد على productStudio.tasks المتاح لجميع الموظفين)
   const user = me.data as OperationUser | undefined;
@@ -201,6 +206,7 @@ export default function ProductImageStudio({
           <StudioContinuousWorkflow
             initialBarcode={barcodeParam}
             initialProductId={productIdParam}
+            initialVariantId={variantIdParam}
           />
         </TabsContent>
 

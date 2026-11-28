@@ -265,65 +265,6 @@ function PurchaseReturnPortalScoped({
     notify.ok(`أُضيف لمرتجع المشتريات: ${line.name}`);
   };
 
-  const [purchaseScanPending, setPurchaseScanPending] = useState(false);
-  const handlePurchaseScan = async (barcodeToScan?: string) => {
-    if (submittedInput.current || inFlight.current || !mounted.current) return;
-    if (!costVisible)
-      return notify.warn("هذه العملية تحتاج تفويض عرض التكلفة والربح");
-    const raw = (barcodeToScan ?? purchaseBarcode).trim();
-    if (!raw) return;
-    setPurchaseScanPending(true);
-    try {
-      const res = await utils.returns.lookupItemForReturn.fetch({
-        barcode: raw,
-      });
-      if (submittedInput.current || inFlight.current || !mounted.current)
-        return;
-      if (!res) {
-        notify.warn(`لم يتم العثور على منتج بالباركود: ${raw}`);
-        return;
-      }
-      if (res.costPrice == null)
-        return notify.warn("سعر التكلفة محجوب؛ لا يمكن إدراج الصنف بتكلفة صفر");
-      const variantId = res.variantId;
-      const costStr = String(res.costPrice || "0");
-
-      setPurchaseCart((prev) => {
-        const existingIdx = prev.findIndex((i) => i.variantId === variantId);
-        if (existingIdx >= 0) {
-          const target = prev[existingIdx];
-          const updated = [...prev];
-          const [moved] = updated.splice(existingIdx, 1);
-          const itemToPlace = { ...moved, quantity: target.quantity + 1 };
-          setLastAddedId(itemToPlace.id);
-          return [itemToPlace, ...updated];
-        }
-        const newId = `${variantId}-${Date.now()}`;
-        setLastAddedId(newId);
-        return [
-          {
-            id: newId,
-            variantId,
-            productUnitId: res.productUnitId,
-            productName: res.productName,
-            barcode: res.barcode ?? raw,
-            quantity: 1,
-            unitPrice: costStr,
-          },
-          ...prev,
-        ];
-      });
-
-      setPurchaseBarcode("");
-      notify.ok(`أُضيف لمرتجع المورد: ${res.productName}`);
-      purchaseBarcodeRef.current?.focus();
-    } catch {
-      notify.err("خطأ أثناء قراءة الصنف");
-    } finally {
-      setPurchaseScanPending(false);
-    }
-  };
-
   const handleExecutePurchaseReturn = async () => {
     if (inFlight.current) return;
     if (!costVisible)

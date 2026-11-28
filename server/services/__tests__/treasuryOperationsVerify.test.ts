@@ -11,7 +11,7 @@ import {
   voucherCategoryRoleLabel,
 } from "../../../shared/voucherCategoryAccounting";
 import { computeDepreciation } from "../assets/depreciation";
-import { CHART_ACCOUNTS } from "../accounting/chartSeed";
+import { CHART_ACCOUNTS } from "./helpers/operationalChartFixture";
 import {
   IRAQI_UNIFIED_ACCOUNTS,
   SYSTEM_ROLE_TO_IRAQI_UNIFIED_CODE,

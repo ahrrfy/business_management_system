@@ -40,8 +40,6 @@ function assertOnlineMaintenanceAllowed() {
 }
 
 export const systemRouter = router({
-  health: publicProcedure.query(() => ({ ok: true, time: new Date().toISOString() })),
-
   /** لوحة معلومات النظام (للمدير): القاعدة، الأعداد، النسخ، الطباعة، الجدولة. */
   systemInfo: adminProcedure.query(async () => {
     const db = getDb();

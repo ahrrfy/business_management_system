@@ -19,7 +19,7 @@ import { getAPAging, getSupplierStatement } from "../reports/apAging";
 import { supplierVoucherCurrencyAmount } from "../purchase/supplierVoucherCurrency";
 import { getVoucher } from "../voucher/queries";
 import { previewHistoricalSupplierSettlements } from "../purchase/historicalSupplierSettlement";
-import { assertAttestedPaymentEvidenceTx } from "../purchase/attestedPaymentEvidence";
+import { assertAttestedPaymentEvidenceTx } from "./helpers/attestedPaymentEvidenceFixture";
 
 const db = () => getDb()!;
 const owner = { userId: 9, branchId: 1, role: "manager" };

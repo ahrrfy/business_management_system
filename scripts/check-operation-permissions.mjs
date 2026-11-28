@@ -235,13 +235,8 @@ export const appRouter = router({purchases:purchasesRouter,purchaseReturns:purch
   process.exit(0);
 }
 const entries = generateOperationPermissions();
-for (const path of ["purchases.pay", "purchaseReturns.create"]) {
-  const entry = entries.find((operation) => operation.path === path);
-  assert.equal(entry?.reservedKind, "RETIRED", `${path} is a disabled legacy write, not a selectable permission`);
-  assert.equal(entry.delegable, false);
-}
 const companyStoreSettings = entries.filter((entry) => entry.procedure === "storeGlobalAdminProcedure");
-assert.equal(companyStoreSettings.length, 29, "Review any change to the fixed company-store administration surface");
+assert.equal(companyStoreSettings.length, 28, "Review any change to the fixed company-store administration surface");
 assert.ok(companyStoreSettings.every((entry) => !entry.delegable && entry.reservedKind === "AUTHORITY" && entry.authority === "admin"), "Company-store governance must not advertise ineffective operational grants");
 assert.ok(entries.some((entry) => entry.path === "storeAdmin.catalog.setStock" && entry.delegable && entry.procedure === "storeFulfillmentManagerProcedure"), "Branch fulfillment remains independently delegable");
 if (

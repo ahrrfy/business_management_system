@@ -7,6 +7,43 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(import.meta.dirname, "..");
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 
+/** Extracts top-level `location` headers and bodies in appearance order (comments stripped). */
+export function parseLocationBlocks(text) {
+  const out = [];
+  const stripped = text.replace(/^\s*#.*$/gm, "");
+  const headerRe = /location\s+(?:(=|~\*|~|\^~)\s+)?(?:"([^"]+)"|'([^']+)'|([^\s{]+))\s*\{/g;
+  let m;
+  while ((m = headerRe.exec(stripped)) !== null) {
+    const modifier = m[1] ?? "";
+    const pattern = m[2] ?? m[3] ?? m[4] ?? "";
+    let i = m.index + m[0].length;
+    let depth = 1;
+    let quote = null;
+    let escaped = false;
+    while (i < stripped.length && depth > 0) {
+      const ch = stripped[i];
+      if (quote) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === "{") {
+        depth++;
+      } else if (ch === "}") {
+        depth--;
+      }
+      i++;
+    }
+    out.push({
+      modifier,
+      pattern,
+      body: stripped.slice(m.index + m[0].length, i - 1),
+    });
+  }
+  return out;
+}
+
 function requireMatch(errors, text, pattern, message) {
   if (!pattern.test(text)) errors.push(message);
 }
@@ -165,30 +202,81 @@ export function verifyNginxConfiguration(input) {
   requireMatch(errors, publicSite, /limit_req\s+zone=alroya_auth\s+burst=30\s+nodelay;/, "public vhost auth limiter must use alroya_auth");
   requireMatch(errors, publicSite, /limit_req\s+zone=alroya_password_recovery\s+burst=3\s+nodelay;/, "public vhost recovery limiter must use alroya_password_recovery");
 
-  const authLocation = /^\/api\/trpc\/(?:[^/?]+,)*(?:auth\.login|auth\.twoFactorVerify|platformAdmin\.login)(?:,|$)/;
-  const passwordRecoveryLocation = /^\/api\/trpc\/(?:[^/?]+,)*auth\.resetPasswordWithToken(?:,|$)/;
-  for (const uri of ["/API/TRPC/auth.login", "/Api/Trpc/auth.resetPasswordWithToken", "/API/BACKUPS/RESTORE-UPLOAD"]) {
-    if (authLocation.test(uri) || passwordRecoveryLocation.test(uri)) errors.push(`sensitive nginx matcher unexpectedly accepts mixed-case ${uri}`);
+  const appLocs = parseLocationBlocks(appLocations);
+  const findZoneLocIndex = (locs, zone) =>
+    locs.findIndex((l) => new RegExp(`limit_req\\s+zone=${zone}\\b`).test(l.body));
+  const authIdx = findZoneLocIndex(appLocs, "alroya_auth");
+  const recIdx = findZoneLocIndex(appLocs, "alroya_password_recovery");
+  const restIdx = findZoneLocIndex(appLocs, "alroya_restore");
+  const webIdx = findZoneLocIndex(appLocs, "alroya_webhooks");
+  const fallbackApiIdx = appLocs.findIndex((l) => l.modifier === "" && l.pattern === "/api/");
+
+  if (authIdx < 0 || appLocs[authIdx].modifier !== "~") {
+    errors.push("appLocations: alroya_auth location must be a case-sensitive regex (~) block");
   }
-  for (const uri of [
-    "/api/trpc/auth.login",
-    "/api/trpc/auth.twoFactorVerify?batch=1",
-    "/api/trpc/storefront.list,auth.login",
-    "/api/trpc/platformAdmin.login,storefront.list",
-  ]) {
-    if (!authLocation.test(uri.split("?", 1)[0])) errors.push(`auth location does not cover ${uri}`);
+  if (recIdx < 0 || appLocs[recIdx].modifier !== "~") {
+    errors.push("appLocations: alroya_password_recovery location must be a case-sensitive regex (~) block");
   }
-  for (const uri of ["/api/trpc/auth.me", "/api/trpc/storefront.list", "/api/trpc/notauth.login"]) {
-    if (authLocation.test(uri.split("?", 1)[0])) errors.push(`auth location over-matches ${uri}`);
+  if (restIdx < 0 || appLocs[restIdx].modifier !== "~") {
+    errors.push("appLocations: alroya_restore location must be a case-sensitive regex (~) block");
   }
-  for (const uri of [
-    "/api/trpc/auth.resetPasswordWithToken",
-    "/api/trpc/storefront.list,auth.resetPasswordWithToken?batch=1",
-  ]) {
-    if (!passwordRecoveryLocation.test(uri.split("?", 1)[0])) errors.push(`password recovery location does not cover ${uri}`);
+  if (appLocs.some((l, idx) => l.modifier === "^~" && l.pattern === "/api/" && idx < Math.max(authIdx, recIdx, restIdx, webIdx))) {
+    errors.push("appLocations: ^~ /api/ prefix would shadow sensitive regex rate-limit blocks");
   }
-  for (const uri of ["/api/trpc/auth.login", "/api/trpc/auth.resetPassword", "/api/trpc/notauth.resetPasswordWithToken"]) {
-    if (passwordRecoveryLocation.test(uri)) errors.push(`password recovery location over-matches ${uri}`);
+  if (fallbackApiIdx >= 0 && (authIdx > fallbackApiIdx || recIdx > fallbackApiIdx || restIdx > fallbackApiIdx || webIdx > fallbackApiIdx)) {
+    errors.push("appLocations: sensitive rate-limit location blocks must precede generic location /api/");
+  }
+
+  const pubLocs = parseLocationBlocks(publicSite);
+  const pubRecIdx = findZoneLocIndex(pubLocs, "alroya_password_recovery");
+  const pubAuthIdx = findZoneLocIndex(pubLocs, "alroya_auth");
+  const pubApiIdx = findZoneLocIndex(pubLocs, "alroya_api");
+  if (pubRecIdx < 0 || pubAuthIdx < 0 || pubApiIdx < 0) {
+    errors.push("public vhost: missing rate-limited trpc regex locations");
+  } else if (!(pubRecIdx < pubAuthIdx && pubAuthIdx < pubApiIdx)) {
+    errors.push("public vhost: regex location order must be password_recovery -> auth -> general trpc api (first regex match wins in nginx)");
+  }
+
+  let authLocation = null;
+  let passwordRecoveryLocation = null;
+  let restoreLocation = null;
+  try {
+    if (authIdx >= 0) authLocation = new RegExp(appLocs[authIdx].pattern);
+    if (recIdx >= 0) passwordRecoveryLocation = new RegExp(appLocs[recIdx].pattern);
+    if (restIdx >= 0) restoreLocation = new RegExp(appLocs[restIdx].pattern);
+  } catch (err) {
+    errors.push(`invalid regex extracted from nginx-app-locations.conf: ${err.message}`);
+  }
+
+  if (authLocation && passwordRecoveryLocation && restoreLocation) {
+    for (const uri of ["/API/TRPC/auth.login", "/Api/Trpc/auth.resetPasswordWithToken", "/API/BACKUPS/RESTORE-UPLOAD"]) {
+      if (authLocation.test(uri) || passwordRecoveryLocation.test(uri) || restoreLocation.test(uri)) {
+        errors.push(`sensitive nginx matcher unexpectedly accepts mixed-case ${uri}`);
+      }
+    }
+    for (const uri of [
+      "/api/trpc/auth.login",
+      "/api/trpc/auth.twoFactorVerify?batch=1",
+      "/api/trpc/storefront.list,auth.login",
+      "/api/trpc/platformAdmin.login,storefront.list",
+    ]) {
+      if (!authLocation.test(uri.split("?", 1)[0])) errors.push(`auth location does not cover ${uri}`);
+    }
+    for (const uri of ["/api/trpc/auth.me", "/api/trpc/storefront.list", "/api/trpc/notauth.login"]) {
+      if (authLocation.test(uri.split("?", 1)[0])) errors.push(`auth location over-matches ${uri}`);
+    }
+    for (const uri of [
+      "/api/trpc/auth.resetPasswordWithToken",
+      "/api/trpc/storefront.list,auth.resetPasswordWithToken?batch=1",
+    ]) {
+      if (!passwordRecoveryLocation.test(uri.split("?", 1)[0])) errors.push(`password recovery location does not cover ${uri}`);
+    }
+    for (const uri of ["/api/trpc/auth.login", "/api/trpc/auth.resetPassword", "/api/trpc/notauth.resetPasswordWithToken"]) {
+      if (passwordRecoveryLocation.test(uri)) errors.push(`password recovery location over-matches ${uri}`);
+    }
+    if (!restoreLocation.test("/api/backups/restore-upload") || !restoreLocation.test("/api/backups/restore-upload/")) {
+      errors.push("restore location does not cover /api/backups/restore-upload(/)");
+    }
   }
 
   return errors;

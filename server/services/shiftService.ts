@@ -147,10 +147,8 @@ export async function openShift(
       // للورديات المفتوحة) فلا نُنشئ إيصال DRAWER IN (وإلّا احتُسِب مرّتين). إن نقصت الخزينة عن العهدة
       // يُرفض فتح الوردية ذرياً إن لم تكفِ الخزينة؛ حدّ الصلاحية لا يصنع نقداً ولا يسمح بعهدة سالبة.
       let treasuryBalanceAfter: string | null = null;
-      let treasuryWarning = false;
       if (opening.gt(0)) {
         treasuryBalanceAfter = treasuryAvailability!.availableAfter;
-        treasuryWarning = false;
         const outRes = await tx.insert(receipts).values({
           branchId: input.branchId,
           shiftId: null, // حركة خزينة (لا درج) ⇒ خارج computeExpectedCash لأيّ وردية
@@ -185,10 +183,7 @@ export async function openShift(
         hasDiscrepancy: false,
         difference: null as string | null,
         discrepancyReason: null as string | null,
-        // العهدة الوسيطة: رصيد الخزينة بعد السحب. يبقى الحقل التاريخي treasuryWarning=false
-        // حفاظاً على عقد الاستجابة؛ العجز لم يعد حالة نجاح ممكنة.
         treasuryBalanceAfter,
-        treasuryWarning,
       };
     } catch (e: any) {
       if (isDupEntry(e)) {

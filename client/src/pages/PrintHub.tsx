@@ -76,9 +76,9 @@ export default function PrintHub() {
                   <li className="flex gap-2.5">
                     <FileCheck2 aria-hidden className="mt-0.5 size-3.5 shrink-0 text-primary" />
                     <div>
-                      <p className="font-bold">٢. اعتماد التصميم</p>
+                      <p className="font-bold">٢. توثيق نسخة التصميم</p>
                       <p className="text-2xs leading-relaxed text-muted-foreground">
-                        احفظ النسخة واطلب اعتمادها بالدليل من المهمة المرتبطة. لا تبدأ الإنتاج قبل اعتماد النسخة الحالية.
+                        احفظ نسخة التصميم النهائية وسبب أي تعديل في بطاقة ملف التصميم قبل بدء الإنتاج.
                       </p>
                     </div>
                   </li>

@@ -324,8 +324,6 @@ export const expenseRouter = router({
         // v3-add-screens.
         payee: z.string().max(200).nullish(),
         costCenter: z.string().max(80).nullish(),
-        isRecurring: z.boolean().nullish(),
-        recurringFrequency: recurringFreq.nullish(),
         // production-slice: مصدر الصرف + (مع STOCK) نوعه وأصنافه المُستهلَكة.
         source: z.enum(["CASH", "STOCK"]).nullish(),
         stockReason: z.enum(["INTERNAL_USE", "WASTAGE"]).nullish(),

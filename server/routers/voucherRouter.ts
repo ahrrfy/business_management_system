@@ -90,11 +90,6 @@ export const voucherRouter = router({
       role: ctx.user.role,
       isOwner: Boolean(ctx.user.isOwner),
     })),
-  /** معلومات حوكمة الواجهة. العتبة تخص سياسة القبض القائمة؛ كل سند صرف يحتاج اعتماداً. */
-  thresholds: treasuryManagerReadProcedure.query(() => ({
-    approval: getApprovalThreshold(),
-    allPaymentsRequireApproval: true,
-  })),
 
   create: treasuryManagerProcedure
     .input(
