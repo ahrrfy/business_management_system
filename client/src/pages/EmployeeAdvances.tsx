@@ -18,6 +18,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import {
+  ScopedBranchSelect,
+  canUserCrossBranches,
+  resolveScopedBranchFilter,
+} from "@/components/form/ScopedBranchSelect";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { FilterField, ListToolbar } from "@/components/list";
@@ -33,7 +38,7 @@ import {
   type PermissionMap,
   type RoleKey,
 } from "@shared/permissions";
-import { HandCoins, Plus, X } from "lucide-react";
+import { Check, HandCoins, Plus, Wallet, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { EmployeeAdvanceRepaymentPanel } from "@/components/hr/EmployeeAdvanceRepaymentPanel";
 import { toExcelMoney } from "@/lib/payrollAccrual";
@@ -263,6 +268,13 @@ export default function EmployeeAdvances() {
     }
     return empOpts.data?.managers ?? [];
   }, [allEmpsQ.data?.rows, empOpts.data?.managers]);
+  const canSelectAnyBranch =
+    canUserCrossBranches(me.data) ||
+    ((me.data?.role === "accountant" || me.data?.role === "auditor") &&
+      me.data?.branchId == null);
+  const branchActor =
+    canSelectAnyBranch && me.data ? { ...me.data, role: "admin" } : me.data;
+  const effectiveBranchId = resolveScopedBranchFilter(branchActor, branchFilter);
   const branchesQ = trpc.branches.list.useQuery(undefined, {
     enabled: can("branches.list"),
   });
@@ -280,10 +292,10 @@ export default function EmployeeAdvances() {
         | "CANCELLED"
         | undefined,
       employeeId: empFilter ? Number(empFilter) : undefined,
-      branchId: branchFilter ? Number(branchFilter) : undefined,
+      branchId: effectiveBranchId,
       period: period || undefined,
     }),
-    [status, empFilter, branchFilter, period],
+    [status, empFilter, effectiveBranchId, period],
   );
   const listQ = trpc.payroll.advancesList.useQuery(listInput, {
     enabled: can("payroll.advancesList"),
@@ -316,6 +328,30 @@ export default function EmployeeAdvances() {
   const cancelRequestM = trpc.hrEnterprise.loans.cancel.useMutation({
     onSuccess: async () => {
       notify.ok("تم إلغاء طلب السلفة غير المصروف دون أثر مالي");
+      await refresh();
+    },
+    onError: (e) => notify.err(e),
+  });
+
+  const reviewRequestM = trpc.hrEnterprise.loans.review.useMutation({
+    onSuccess: async (res) => {
+      notify.ok(
+        res.status === "APPROVED"
+          ? "تم اعتماد طلب السلفة؛ جاهز للصرف من درج الوردية"
+          : "تم رفض طلب السلفة",
+      );
+      await refresh();
+    },
+    onError: (e) => notify.err(e),
+  });
+
+  const disburseRequestM = trpc.hrEnterprise.loans.disburse.useMutation({
+    onSuccess: async (res) => {
+      if ((res as { status?: string }).status === "PENDING_APPROVAL") {
+        notify.ok("تجاوز المبلغ سقف الصرف الفردي؛ رفع سند صرف معلق لاعتماد المالك");
+      } else {
+        notify.ok("تم صرف السلفة نقدا من درج الوردية وترحيل القيد المحاسبي");
+      }
       await refresh();
     },
     onError: (e) => notify.err(e),
@@ -431,30 +467,78 @@ export default function EmployeeAdvances() {
             "LEGACY_UNCLASSIFIED",
           ].includes(r.status);
         if (cancellableRequest) {
+          const canReviewReq = can("hrEnterprise.loans.review", canGrant);
+          const canDisburseReq = can("hrEnterprise.loans.disburse", canGrant);
+          const busyReq =
+            cancelRequestM.isPending ||
+            reviewRequestM.isPending ||
+            disburseRequestM.isPending;
           return (
-            <button
-              className="text-xs text-destructive font-medium hover:underline inline-flex items-center gap-1"
-              onClick={async () => {
-                const ok = await confirm({
-                  variant: "danger",
-                  title: `إلغاء طلب سلفة ${r.employeeName}`,
-                  description:
-                    "سيُلغى الطلب غير المصروف دون حركة نقدية أو قيد محاسبي.",
-                  confirmText: "إلغاء الطلب",
-                });
-                if (ok) {
-                  cancelRequestM.mutate({
-                    id: r.requestId!,
-                    reason: "أُلغي من جدول السلف قبل الصرف",
+            <div className="flex flex-wrap items-center gap-2">
+              {r.status === "PENDING_APPROVAL" && canReviewReq && (
+                <button
+                  type="button"
+                  className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-1"
+                  disabled={busyReq}
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: `اعتماد طلب سلفة ${r.employeeName}`,
+                      description: `اعتماد سلفة بمبلغ ${iqd(r.amount)} د.ع تمهيدا لصرفها من درج الوردية؟`,
+                      confirmText: "اعتماد الطلب",
+                    });
+                    if (ok) {
+                      reviewRequestM.mutate({
+                        id: r.requestId!,
+                        action: "APPROVE",
+                      });
+                    }
+                  }}
+                >
+                  <Check className="size-3.5" aria-hidden /> موافقة
+                </button>
+              )}
+              {r.status === "APPROVED" && canDisburseReq && (
+                <button
+                  type="button"
+                  className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-1"
+                  disabled={busyReq}
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: `صرف سلفة ${r.employeeName}`,
+                      description: `سيصرف مبلغ ${iqd(r.amount)} د.ع نقدا من درج ورديتك المفتوحة ويدرج على مسير الشهر.`,
+                      confirmText: "تنفيذ الصرف",
+                    });
+                    if (ok) {
+                      disburseRequestM.mutate({ id: r.requestId! });
+                    }
+                  }}
+                >
+                  <Wallet className="size-3.5" aria-hidden /> صرف
+                </button>
+              )}
+              <button
+                type="button"
+                className="text-xs text-destructive font-medium hover:underline inline-flex items-center gap-1"
+                onClick={async () => {
+                  const ok = await confirm({
+                    variant: "danger",
+                    title: `إلغاء طلب سلفة ${r.employeeName}`,
+                    description:
+                      "سيُلغى الطلب غير المصروف دون حركة نقدية أو قيد محاسبي.",
+                    confirmText: "إلغاء الطلب",
                   });
-                }
-              }}
-              disabled={
-                !can("hrEnterprise.loans.cancel") || cancelRequestM.isPending
-              }
-            >
-              <X className="size-3.5" aria-hidden /> إلغاء الطلب
-            </button>
+                  if (ok) {
+                    cancelRequestM.mutate({
+                      id: r.requestId!,
+                      reason: "أُلغي من جدول السلف قبل الصرف",
+                    });
+                  }
+                }}
+                disabled={!can("hrEnterprise.loans.cancel") || busyReq}
+              >
+                <X className="size-3.5" aria-hidden /> إلغاء الطلب
+              </button>
+            </div>
           );
         }
         const cancellable =
@@ -641,19 +725,15 @@ export default function EmployeeAdvances() {
                   </AppSelect>
                 </FilterField>
                 <FilterField label="الفرع">
-                  <AppSelect
+                  <ScopedBranchSelect
                     className="h-9"
+                    ariaLabel="الفرع"
+                    user={branchActor}
+                    branches={branchesQ.data}
                     value={branchFilter}
-                    onValueChange={(next) => setBranchFilter(next)}
-                    aria-label="الفرع"
-                  >
-                    <option value="">كل الفروع</option>
-                    {(branchesQ.data ?? []).map((b) => (
-                      <option key={b.id} value={String(b.id)}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </AppSelect>
+                    onValueChange={setBranchFilter}
+                    allOptionLabel="كل الفروع"
+                  />
                 </FilterField>
               </div>
             }
@@ -796,7 +876,9 @@ function GrantDialog({
     onSuccess: (res) => {
       reqIdRef.current = crypto.randomUUID();
       notify.ok(
-        `سُجّل طلب السلفة #${res.id} بلا أثر نقدي؛ ينتظر الاعتماد ثم الصرف من درج الوردية`,
+        res.status === "APPROVED"
+          ? `سجل واعتمد طلب السلفة #${res.id} تلقائيا؛ جاهز للصرف النقدي من درج الوردية`
+          : `سجل طلب السلفة #${res.id} بلا اثر نقدي؛ ينتظر الاعتماد ثم الصرف من درج الوردية`,
       );
       setEmployeeId("");
       setAmount("");

@@ -8,7 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { ScopedBranchSelect } from "@/components/form/ScopedBranchSelect";
 import { PageHeader } from "@/components/PageHeader";
+import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { trpc } from "@/lib/trpc";
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { notify } from "@/lib/notify";
@@ -43,13 +45,19 @@ export default function ExchangeOperations() {
 
   const rows = (houses.data ?? []) as ExchangeRow[];
   const house = rows.find((h) => h.id === houseId) ?? null;
-  const isAdmin = me.data?.role === "admin";
-  const effBranch = isAdmin ? branchId : (me.data?.branchId ?? branchId);
-  // كتابات الصيرفة كلها treasuryManagerProcedure(["manager","accountant"],"treasury","FULL") في الخادم —
-  // منح treasury=READ يفتح الشاشة قراءةً لكن الخادم يرفض التنفيذ بـ403 ⇒ نعطّل أزرار التنفيذ
-  // بنفس دالّة الخادم moduleAccessAllowed (لا قائمة أدوار حرفية) فلا تباعُد — نمط InvoiceDetail.
+  const isAdmin = me.data?.role === "admin" || me.data?.isOwner === true;
+  const depositPerm = useOperationPermission("exchange.deposit");
+  const withdrawPerm = useOperationPermission("exchange.withdraw");
+  const buyUsdPerm = useOperationPermission("exchange.buyUsd");
+  const approveDepositPerm = useOperationPermission("exchange.approveDeposit");
   const canWrite = !!me.data?.role &&
     moduleAccessAllowed(me.data.role as RoleKey, (me.data.permissionsOverride ?? null) as PermissionMap | null, "treasury", "FULL", ["manager", "accountant"]);
+  const canDeposit = canWrite && depositPerm.allowed;
+  const canWithdraw = canWrite && withdrawPerm.allowed;
+  const canBuyUsd = canWrite && buyUsdPerm.allowed;
+  const canApproveDeposit = canWrite && approveDepositPerm.allowed;
+  const canSelectBranch = isAdmin || (canWrite && me.data?.branchId == null);
+  const effBranch = canSelectBranch ? branchId : (me.data?.branchId ?? branchId);
 
   const onErr = (e: any, retry?: () => void) => {
     if (e?.data?.code === "PRECONDITION_FAILED" && retry) {
@@ -210,10 +218,15 @@ export default function ExchangeOperations() {
           </div>
           <div>
             <label className="text-xs text-muted-foreground mb-1 block">الفرع</label>
-            <AppSelect className={`${selectCls} w-full`} value={String(effBranch)} onValueChange={(value) => setBranchId(Number(value))} disabled={!isAdmin}>
-              <option value={0}>— اختر —</option>
-              {(branches.data ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </AppSelect>
+            <ScopedBranchSelect
+              className={`${selectCls} w-full`}
+              user={canSelectBranch ? { ...me.data, role: "admin" } : me.data}
+              branches={branches.data}
+              value={String(effBranch)}
+              onValueChange={(value) => setBranchId(Number(value))}
+              allOptionValue="0"
+              allOptionLabel="— اختر —"
+            />
           </div>
         </div>
 
@@ -267,7 +280,7 @@ export default function ExchangeOperations() {
               <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
             </div>
             <div className="sm:col-span-2">
-              <Button onClick={doDeposit} disabled={pending || !canWrite} className="gap-1.5">
+              <Button onClick={doDeposit} disabled={pending || !canDeposit} className="gap-1.5">
                 <ArrowDownToLine className="h-4 w-4" />
                 {pending ? "جارٍ…" : currency === "IQD" ? "رفع طلب الإيداع" : "تنفيذ الإيداع"}
               </Button>
@@ -291,7 +304,7 @@ export default function ExchangeOperations() {
               <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
             </div>
             <div className="sm:col-span-2">
-              <Button onClick={() => doWithdraw(false)} disabled={pending || !canWrite} className="gap-1.5">
+              <Button onClick={() => doWithdraw(false)} disabled={pending || !canWithdraw} className="gap-1.5">
                 <ArrowUpFromLine className="h-4 w-4" />{pending ? "جارٍ…" : "تنفيذ السحب"}
               </Button>
               <p className="text-[11px] text-muted-foreground mt-1.5">
@@ -320,7 +333,12 @@ export default function ExchangeOperations() {
               </div>
             </div>
             <div className="sm:col-span-3">
-              <Button onClick={() => doBuyUsd(false)} disabled={pending || !canWrite} className="gap-1.5">
+              {canWrite && !canBuyUsd && (
+                <p className="text-xs text-muted-foreground mb-2">
+                  حسابك لا يملك صلاحية تثبيت وتحديث اسعار الصرف لشراء الدولار.
+                </p>
+              )}
+              <Button onClick={() => doBuyUsd(false)} disabled={pending || !canBuyUsd} className="gap-1.5">
                 <DollarSign className="h-4 w-4" />{pending ? "جارٍ…" : "تنفيذ الشراء"}
               </Button>
               <p className="text-[11px] text-muted-foreground mt-1.5">
@@ -384,7 +402,7 @@ export default function ExchangeOperations() {
                   size="sm"
                   variant="outline"
                   onClick={() => approveDep.mutate({ txnId: Number(p.id) })}
-                  disabled={approveDep.isPending || !canWrite}
+                  disabled={approveDep.isPending || !canApproveDeposit}
                   className="gap-1.5"
                 >
                   <Check className="h-3.5 w-3.5" aria-hidden />اعتماد

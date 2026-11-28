@@ -44,6 +44,8 @@ import {
 } from "../services/offline/replaySale";
 import { buildOfflineSalesReport } from "../services/offline/salesReport";
 import { RETURN_EXECUTED_AUDIT_ACTION } from "../services/returns/auditActions";
+import { hasOperationPolicy, operationDecision } from "@shared/operationPermissions";
+import { levelSatisfies, resolvePermissions, type PermissionMap, type RoleKey } from "@shared/permissions";
 import {
   customersReadProcedure,
   posCashierProcedure,
@@ -243,11 +245,46 @@ const replaySaleInputSchema = z.object({
   managerApproval: managerApprovalSchema.optional(),
 });
 
+function offlineSnapshotBranchId(ctx: {
+  user: { role: string; branchId?: number | null; isOwner?: boolean | null };
+}): number | null {
+  if (canCrossBranches(ctx.user)) return null;
+  if (ctx.user.branchId == null) throwNoAssignedBranchError();
+  return Number(ctx.user.branchId);
+}
+
+function canOfflineReadCustomerPhones(user: {
+  role: string;
+  isOwner?: boolean | null;
+  openId?: string | null;
+  permissionsOverride?: unknown;
+  operationPolicy?: unknown;
+  customRoleId?: number | null;
+}): boolean {
+  if (typeof user.openId === "string" && user.openId.startsWith("studio-temp:")) return false;
+  if (user.isOwner === true || user.role === "admin") return true;
+  if (hasOperationPolicy(user as any)) {
+    return operationDecision(user as any, "customers.list").allowed;
+  }
+  const perms = resolvePermissions(
+    user.role as RoleKey,
+    (user.permissionsOverride as PermissionMap | null) ?? null,
+  );
+  return levelSatisfies(perms.crm, "READ");
+}
+
 export const offlineRouter = router({
   /** نسخ رخيصة تُقارَن كل مزامنة — تغيّر نسخة ⇒ جلب اللقطة الموافقة كاملة. */
-  versions: productsReadProcedure.query(() => buildOfflineVersions()),
+  versions: productsReadProcedure.query(({ ctx }) =>
+    buildOfflineVersions({
+      branchId: offlineSnapshotBranchId(ctx),
+      includePhones: canOfflineReadCustomerPhones(ctx.user),
+    }),
+  ),
 
-  catalogSnapshot: productsReadProcedure.query(() => buildCatalogSnapshot()),
+  catalogSnapshot: productsReadProcedure.query(({ ctx }) =>
+    buildCatalogSnapshot({ branchId: offlineSnapshotBranchId(ctx) }),
+  ),
 
   stockSnapshot: productsReadProcedure
     .input(z.object({ branchId: z.number().int().positive() }))
@@ -255,8 +292,11 @@ export const offlineRouter = router({
       buildStockSnapshot(scopeBranch(ctx, input.branchId)),
     ),
 
-  customersSnapshot: customersReadProcedure.query(() =>
-    buildCustomersSnapshot(),
+  customersSnapshot: customersReadProcedure.query(({ ctx }) =>
+    buildCustomersSnapshot({
+      branchId: offlineSnapshotBranchId(ctx),
+      includePhones: canOfflineReadCustomerPhones(ctx.user),
+    }),
   ),
 
   lookupPreflightSaleOutcome: salesCashierProcedure

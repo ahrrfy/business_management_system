@@ -446,6 +446,7 @@ export async function requestAdjustment(
   actor: Actor,
 ): Promise<{ transactionId: number }> {
   const w = await lockWallet(tx, input.walletId);
+  assertWalletBranch(Number(w.branchId), actor);
   if (!w.isActive) {
     throw new TRPCError({ code: "CONFLICT", message: "المحفظة معطّلة ولا تقبل تعديلات جديدة" });
   }
@@ -583,6 +584,7 @@ export async function rejectAdjustment(
     .where(eq(digitalWalletTransactions.id, input.transactionId))
     .for("update");
   if (!pending) throw new TRPCError({ code: "NOT_FOUND", message: "طلب التعديل غير موجود" });
+  assertWalletBranch(Number(pending.branchId), actor);
   if (pending.status !== "PENDING_APPROVAL") {
     throw new TRPCError({ code: "CONFLICT", message: "الطلب عولِج مسبقاً" });
   }

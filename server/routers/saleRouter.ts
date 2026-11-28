@@ -80,6 +80,7 @@ import {
   recordAccountAuthenticationFailure,
   clearAccountAuthenticationFailures,
 } from "../services/accountAuthenticationLockout";
+import { evaluateManagerApprovalAuthority } from "../services/userService";
 import { logAudit, logAuditTx } from "../services/auditService";
 import { processPayment } from "../services/saleService";
 import { applyCustomerHistoricalCreditTx, applyCustomerReceiptCreditTx,
@@ -335,15 +336,15 @@ export async function verifyManagerApproval(
         }),
       });
     }
-    const isManagerOrOwner =
-      u?.isOwner === true || u?.role === "manager" || u?.role === "admin";
+    const eligibility = u ? await evaluateManagerApprovalAuthority(u) : { eligible: false };
+    const isManagerOrOwner = eligibility.eligible;
     ok = Boolean(u && u.isActive !== false && isManagerOrOwner);
     if (!u) {
       failureReason = "invalid_or_expired_barcode";
     } else if (u.isActive === false) {
       failureReason = "inactive";
     } else if (!isManagerOrOwner) {
-      failureReason = "not_manager";
+      failureReason = eligibility.reason ?? "not_manager";
     }
   }
   // المسار الثاني: اسم المستخدم / البريد + رمز PIN المخصص
@@ -425,8 +426,8 @@ export async function verifyManagerApproval(
     const pinMatch = u?.pinHash
       ? await verifyPassword(pinVal, u.pinHash)
       : false;
-    const isManagerOrOwner =
-      u?.isOwner === true || u?.role === "manager" || u?.role === "admin";
+    const eligibility = u ? await evaluateManagerApprovalAuthority(u) : { eligible: false };
+    const isManagerOrOwner = eligibility.eligible;
     ok = Boolean(
       u &&
       u.isActive !== false &&
@@ -438,7 +439,7 @@ export async function verifyManagerApproval(
     } else if (u.isActive === false) {
       failureReason = "inactive";
     } else if (!isManagerOrOwner) {
-      failureReason = "not_manager";
+      failureReason = eligibility.reason ?? "not_manager";
     } else if (!u.pinHash) {
       failureReason = "no_pin_configured";
     } else if (!pinMatch) {
@@ -513,8 +514,8 @@ export async function verifyManagerApproval(
     }
 
     const pwdMatch = u ? await verifyPassword(pwd, u.passwordHash) : false;
-    const isManagerOrOwner =
-      u?.isOwner === true || u?.role === "manager" || u?.role === "admin";
+    const eligibility = u ? await evaluateManagerApprovalAuthority(u) : { eligible: false };
+    const isManagerOrOwner = eligibility.eligible;
     ok = Boolean(
       u &&
       u.isActive !== false &&
@@ -525,8 +526,10 @@ export async function verifyManagerApproval(
       failureReason = "no_user";
     } else if (u.isActive === false) {
       failureReason = "inactive";
-    } else if (!pwdMatch || !isManagerOrOwner) {
+    } else if (!pwdMatch) {
       failureReason = "wrong_password_or_role";
+    } else if (!isManagerOrOwner) {
+      failureReason = eligibility.reason ?? "wrong_password_or_role";
     }
   } else {
     throw new TRPCError({

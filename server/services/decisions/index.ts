@@ -9,16 +9,20 @@
  * النوعُ المُسجَّل غيرُ الموصول يُرفَض حسمُه هنا برسالةٍ تقود إلى شاشته — لا يُخفى ولا يُدّعى.
  */
 import { TRPCError } from "@trpc/server";
+import { eq } from "drizzle-orm";
 import {
   DECISION_ACTIONS,
   decisionSpec,
   filterDecisionRows,
   sortDecisionRows,
+  type DecisionAction,
   type DecisionDecideResult,
   type DecisionInboxFilter,
   type DecisionKind,
   type DecisionRowModel,
 } from "@shared/decisionRegistry";
+import { users } from "../../../drizzle/schema";
+import { getDb } from "../../db";
 import { appErrorMessage } from "@shared/errors";
 import { assertGate } from "./gate";
 import { currentDecisionActor, sourceAuthorityPasses, sourceOperationPaths } from "./authority";
@@ -189,6 +193,81 @@ function subjectOf(input: DecideInput): string {
   return `${decisionSpec(input.kind)?.title ?? input.kind} (رقم ${input.id})`;
 }
 
+async function resolveDecisionAudienceUserIds(
+  source: DecisionSource,
+  action: DecisionAction,
+  actor: DecisionActor,
+  targetBranchId: number | null,
+  requestedByUserId: number | null,
+): Promise<number[]> {
+  const ids = new Set<number>([actor.userId]);
+  if (requestedByUserId != null && requestedByUserId > 0) {
+    ids.add(requestedByUserId);
+  }
+  const db = getDb();
+  if (!db) return Array.from(ids);
+  try {
+    const activeUsers = await db
+      .select({
+        id: users.id,
+        role: users.role,
+        branchId: users.branchId,
+        isOwner: users.isOwner,
+        customRoleId: users.customRoleId,
+      })
+      .from(users)
+      .where(eq(users.isActive, true));
+    const candidates = activeUsers.filter((u) => {
+      if (ids.has(u.id)) return false;
+      if (u.isOwner === true || u.role === "admin") return true;
+      if (
+        u.role !== "manager" &&
+        u.role !== "accountant" &&
+        u.customRoleId == null
+      ) {
+        return false;
+      }
+      return targetBranchId == null || u.branchId === targetBranchId;
+    });
+    if (candidates.length > 0) {
+      await withTx(
+        async (tx) => {
+          for (const cand of candidates) {
+            if (cand.isOwner === true && source.gate.type === "OWNER") {
+              ids.add(cand.id);
+              continue;
+            }
+            const snap = await loadOperationUserTx(tx, cand.id);
+            const candActor = currentDecisionActor(
+              {
+                userId: cand.id,
+                role: cand.role,
+                branchId: cand.branchId ?? null,
+                isOwner: cand.isOwner === true,
+                permissionsOverride: null,
+                crossBranch: false,
+              },
+              snap,
+            );
+            if (
+              (targetBranchId == null ||
+                candActor.crossBranch ||
+                candActor.branchId === targetBranchId) &&
+              sourceAuthorityPasses(source, candActor, action)
+            ) {
+              ids.add(cand.id);
+            }
+          }
+        },
+        { gate: "NONE" },
+      );
+    }
+  } catch {
+    // fallback to actor + requester
+  }
+  return Array.from(ids);
+}
+
 
 /**
  * يحسم طلباً في مكانه: بوّابةُ المصدر ← طزاجةُ الطلب ← دالّةُ الحسم القائمة داخل خدمتها.
@@ -231,17 +310,39 @@ export async function decideDecision(input: DecideInput, actor: DecisionActor, o
   if (freshness !== "PENDING") {
     return decided(input, "STALE", freshness === "GONE" ? `${subject}: لم يعد موجوداً — أُزيل أو حُذف مستنده.` : defaultMessage("STALE", subject));
   }
+  const preRows = await source
+    .list(actor, {
+      branchIds: actor.crossBranch
+        ? null
+        : actor.branchId != null
+          ? [actor.branchId]
+          : [],
+      now: new Date(),
+    })
+    .catch(() => [] as DecisionRowModel[]);
+  const targetRow = preRows.find(
+    (r) => r.kind === input.kind && r.id === input.id,
+  );
+  const targetBranchId = targetRow?.branchId ?? actor.branchId ?? null;
+  const requestedByUserId = targetRow?.requestedBy ?? null;
   try {
     actor = { ...actor, operationPath: path };
     const res = await withOperationAuthority({ actor, path,
       legacyAllowed: snapshot => sourceAuthorityPasses(source, currentDecisionActor(actor, snapshot), input.action),
       assertCurrent: snapshot => {
         if (!sourceAuthorityPasses(source, currentDecisionActor(actor, snapshot), input.action)) {
-          throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: `تعذّر حسم ${subject}`, why: "تغيّرت سلطة العملية الأصلية أو صفة المعتمد", doThis: "حدّث الصندوق وراجع الإدارة لتحديد الصلاحية الحالية" }) });
+          throw new TRPCError({ code: "FORBIDDEN", message: appErrorMessage({ what: `تعذر حسم ${subject}`, why: "تغيرت سلطة العملية الأصلية أو صفة المعتمد", doThis: "حدث الصندوق وراجع الإدارة لتحديد الصلاحية الحالية" }) });
         }
       },
     }, () => source.decide(input, actor, options));
     try {
+      const targetUserIds = await resolveDecisionAudienceUserIds(
+        source,
+        input.action,
+        actor,
+        targetBranchId,
+        requestedByUserId,
+      );
       publishRealtimeEvent<ApprovalResolvedPayload>(
         REALTIME_EVENT_TYPES.APPROVAL_RESOLVED,
         {
@@ -252,12 +353,16 @@ export async function decideDecision(input: DecideInput, actor: DecisionActor, o
           action: input.action,
           actorUserId: actor.userId,
           managerId: actor.userId,
-          branchId: actor.branchId ?? null,
+          branchId: targetBranchId,
           reason: input.reason ?? null,
+        },
+        {
+          ...(targetBranchId != null ? { branchId: targetBranchId } : {}),
+          userIds: targetUserIds,
         },
       );
     } catch {
-      // fail-safe: لا يؤثر فشل البث اللحظي على سلامة حفظ القرار
+      // fail-safe
     }
     return res;
   } catch (err) {

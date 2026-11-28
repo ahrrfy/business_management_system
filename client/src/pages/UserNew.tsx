@@ -105,6 +105,7 @@ export default function UserNew() {
       permissionsOverride: accountPermsPayload(account),
       mustChangePassword: account.mustChangePassword,
       operationPolicy: account.operationPolicy ?? null,
+      operationalCaps: account.operationalCaps ?? null,
     });
   }
 
@@ -176,7 +177,7 @@ export default function UserNew() {
             </summary>
             <Card className="mt-2 max-w-xl">
               <CardContent className="p-3 space-y-1.5 text-xs text-muted-foreground">
-                <p>الحقول أعلاه هي كل ما يقبله النظام عند الإنشاء، ويُدار ما يلي من «تعديل المستخدم» بعد الحفظ:</p>
+                <p>يمكنك ضبط الصلاحيات والسقوف المالية الفردية أعلاه عند الإنشاء، ويدار ما يلي من شاشة تعديل المستخدم بعد الحفظ:</p>
                 <ul className="list-disc ps-4 space-y-1">
                   <li><span className="text-foreground font-medium">صفة «مالك النظام»:</span> يمنحها مالكٌ قائم وحده من شاشة التعديل.</li>
                   <li><span className="text-foreground font-medium">إصدار رمز استعادة كلمة المرور:</span> كلمة المرور هنا تُسلَّم مباشرةً في بطاقة المشاركة بعد الحفظ؛ الرمز لاحقاً لمن نسيها.</li>

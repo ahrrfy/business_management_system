@@ -12,6 +12,7 @@ import { sql } from "drizzle-orm";
 import { openBalanceExpr } from "@shared/predicates/openBalance";
 import { getDb } from "../db";
 import { money, toDbMoney } from "./money";
+import { invoiceCorrectionArMovement } from "./reports/arAging";
 
 /** فكّ نتيجة mysql2 (الصفوف في الفهرس 0). */
 function rowsOf(res: unknown): any[] {
@@ -92,6 +93,49 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
     "COLLECTIBLE",
   );
   const branchFilter = opts.branchId ? sql`AND i.branchId = ${opts.branchId}` : sql``;
+  const branchBalanceJoin = opts.branchId
+    ? sql`LEFT JOIN (
+        SELECT custId AS customerId, SUM(bal) AS balance
+        FROM (
+          SELECT ae.customerId AS custId,
+            SUM(CASE
+              WHEN ae.entryType IN ('SALE','RETURN','OPENING') THEN ae.amount
+              WHEN ae.entryType = 'PAYMENT_IN' AND ae.dedupeKey LIKE 'FULFILLMENT_COURIER_EXCESS:%' THEN 0
+              WHEN ae.entryType = 'PAYMENT_IN' THEN -CASE WHEN ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COLLECTION:%'
+                THEN COALESCE((SELECT SUM(fcp.amount) FROM fulfillmentChargePayments fcp WHERE fcp.receiptId=ae.receiptId AND fcp.kind='COLLECTION'),0) ELSE ae.amount END
+              WHEN ae.entryType = 'PAYMENT_OUT' AND ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_EXCESS_REFUND:%' THEN 0
+              WHEN ae.entryType = 'PAYMENT_OUT' THEN ae.amount
+              WHEN ${invoiceCorrectionArMovement(sql`ae.entryType`, sql`ae.dedupeKey`)} THEN ae.amount
+              WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_OUT:%' THEN ae.amount
+              WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_IN:%' THEN -ae.amount
+              ELSE 0 END) AS bal
+          FROM accountingEntries ae
+          WHERE ae.customerId IS NOT NULL
+            AND ae.branchId = ${opts.branchId}
+            AND (ae.entryType IN ('SALE','RETURN','OPENING','PAYMENT_IN','PAYMENT_OUT')
+              OR ${invoiceCorrectionArMovement(sql`ae.entryType`, sql`ae.dedupeKey`)}
+              OR (ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_OUT:%' OR ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_IN:%')))
+          GROUP BY ae.customerId
+          UNION ALL
+          SELECT jl.customerId AS custId,
+            SUM(CAST(jl.debit AS DECIMAL(15,2)) - CAST(jl.credit AS DECIMAL(15,2))) AS bal
+          FROM journalLines jl
+          INNER JOIN journalEntries je ON je.id = jl.journalId
+          WHERE jl.customerId IS NOT NULL
+            AND jl.role IN ('AR', 'ACCOUNTS_RECEIVABLE')
+            AND je.status = 'POSTED'
+            AND je.postingProfile = 'MANUAL_JOURNAL'
+            AND COALESCE(jl.branchId, je.branchId) = ${opts.branchId}
+          GROUP BY jl.customerId
+        ) t
+        GROUP BY custId
+      ) cb ON cb.customerId = c.id`
+    : sql``;
+  const currentBalanceExpr = opts.branchId
+    ? sql`COALESCE(cb.balance, GREATEST(LEAST(c.currentBalance, COALESCE(SUM(${openBalance}), 0)), 0))`
+    : sql`c.currentBalance`;
+  const branchGroup = opts.branchId ? sql`, cb.balance` : sql``;
+  const payBranchFilter = opts.branchId ? sql`AND r.branchId = ${opts.branchId}` : sql``;
   const limit = Math.max(1, Math.min(opts.limit ?? 5000, 10000));
 
   const raw = rowsOf(
@@ -101,7 +145,7 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
         c.name AS customerName,
         c.phone,
         c.customerType,
-        CAST(c.currentBalance AS CHAR) AS currentBalance,
+        CAST(${currentBalanceExpr} AS CHAR) AS currentBalance,
         CASE WHEN c.creditLimit IS NULL THEN NULL ELSE CAST(c.creditLimit AS CHAR) END AS creditLimit,
         CAST(COALESCE(SUM(CASE WHEN DATEDIFF(UTC_DATE(), DATE(COALESCE(i.dueDate, i.invoiceDate))) BETWEEN 31 AND 60 THEN ${openBalance} ELSE 0 END), 0) AS CHAR) AS d31_60,
         CAST(COALESCE(SUM(CASE WHEN DATEDIFF(UTC_DATE(), DATE(COALESCE(i.dueDate, i.invoiceDate))) BETWEEN 61 AND 90 THEN ${openBalance} ELSE 0 END), 0) AS CHAR) AS d61_90,
@@ -113,10 +157,11 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
         ON i.customerId = c.id
         AND i.invoiceStatus IN ('PENDING', 'PARTIALLY_PAID')
         ${branchFilter}
+      ${branchBalanceJoin}
       WHERE c.isActive = TRUE
-      GROUP BY c.id, c.name, c.phone, c.customerType, c.currentBalance, c.creditLimit
-      HAVING c.currentBalance > 0 OR SUM(${openBalance}) > 0
-      ORDER BY c.currentBalance DESC
+      GROUP BY c.id, c.name, c.phone, c.customerType, c.currentBalance, c.creditLimit${branchGroup}
+      HAVING ${currentBalanceExpr} > 0 OR COALESCE(SUM(${openBalance}), 0) > 0
+      ORDER BY CAST(${currentBalanceExpr} AS DECIMAL(15,2)) DESC
       LIMIT ${limit}
     `),
   );
@@ -130,6 +175,7 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
         FROM receipts r
         LEFT JOIN invoices iv ON iv.id = r.invoiceId
         WHERE r.direction = 'IN' AND r.receiptStatus = 'COMPLETED'
+          ${payBranchFilter}
           AND (iv.customerId IS NOT NULL OR (r.voucherPartyType = 'CUSTOMER' AND r.partyId IS NOT NULL))
       ) t
       WHERE cid IS NOT NULL
@@ -150,7 +196,7 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
     const limitVal = r.creditLimit == null ? null : money(r.creditLimit);
     const rawOverdue = money(r.d31_60 ?? 0).add(money(r.d61_90 ?? 0)).add(money(r.d91p ?? 0));
     const positiveBalance = balance.greaterThan(0) ? balance : money(0);
-    const overdue = opts.branchId ? rawOverdue : (rawOverdue.greaterThan(positiveBalance) ? positiveBalance : rawOverdue);
+    const overdue = rawOverdue.greaterThan(positiveBalance) ? positiveBalance : rawOverdue;
     const d91p = money(r.d91p ?? 0);
     const d61_90 = money(r.d61_90 ?? 0);
     const days = Number(r.daysOverdue ?? 0) || 0;

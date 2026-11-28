@@ -3,6 +3,7 @@
  * Deposit/withdrawal operations are in S9 (not here).
  */
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, eq } from "drizzle-orm";
 import {
   digitalProviders,
@@ -156,10 +157,12 @@ export async function updateWallet(
   tx: Tx,
   input: UpdateWalletInput,
   actor: Actor,
+  scopedBranchId?: number | null,
 ): Promise<void> {
   const [existing] = await tx
     .select({
       id: digitalWallets.id,
+      branchId: digitalWallets.branchId,
       isActive: digitalWallets.isActive,
       currentBalance: digitalWallets.currentBalance,
       reservedBalance: digitalWallets.reservedBalance,
@@ -170,6 +173,19 @@ export async function updateWallet(
     .for("update");
   if (!existing) {
     throw new TRPCError({ code: "NOT_FOUND", message: "المحفظة غير موجودة" });
+  }
+  if (
+    (scopedBranchId != null && Number(existing.branchId) !== scopedBranchId) ||
+    (actor.role !== "admin" && !actor.isOwner && Number(existing.branchId) !== Number(actor.branchId))
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر تعديل المحفظة الرقمية",
+        why: "المحفظة المحددة تتبع فرع آخر خارج نطاق صلاحيتك",
+        doThis: "اختر محفظة تابعة لفرعك أو راجع مسؤول النظام",
+      }),
+    });
   }
 
   // Cannot change providerId, branchId, code after creation

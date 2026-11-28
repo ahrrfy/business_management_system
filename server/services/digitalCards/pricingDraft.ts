@@ -1,5 +1,6 @@
 /** أسعار بداية اليوم (ش٤) — دورة حياة المسودّة: الكشف، المعاينة، الإنشاء/النسخ، الحفظ، الإلغاء. */
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   digitalCurrentPrices,
@@ -399,10 +400,23 @@ async function writeDraftLines(
  */
 export async function approveBigChange(
   tx: Tx,
-  input: { batchId: number },
+  input: { batchId: number; scopedBranchId?: number | null },
   actor: Actor,
 ): Promise<{ batchId: number; approved: BigChangeLine[] }> {
   const batch = await lockBatch(tx, input.batchId);
+  if (
+    input.scopedBranchId != null &&
+    Number(batch.branchId) !== input.scopedBranchId
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر اعتماد التغيير الكبير في الاسعار",
+        why: "مسودة الاسعار تخص فرعا اخر خارج نطاق صلاحيتك",
+        doThis: "افتح شاشة اسعار اليوم لفرعك المسند فقط",
+      }),
+    });
+  }
   if (batch.status !== "DRAFT") {
     throw new TRPCError({ code: "CONFLICT", message: "الاعتماد يخصّ مسودّةً فقط" });
   }
@@ -513,8 +527,25 @@ export async function saveDraft(
 
 /* ────────── إلغاء مسودّة ────────── */
 
-export async function cancelDraft(tx: Tx, input: { batchId: number }, actor: Actor): Promise<void> {
+export async function cancelDraft(
+  tx: Tx,
+  input: { batchId: number; scopedBranchId?: number | null },
+  actor: Actor,
+): Promise<void> {
   const batch = await lockBatch(tx, input.batchId);
+  if (
+    input.scopedBranchId != null &&
+    Number(batch.branchId) !== input.scopedBranchId
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر الغاء مسودة الاسعار",
+        why: "مسودة الاسعار تخص فرعا اخر خارج نطاق صلاحيتك",
+        doThis: "تعامل مع مسودات اسعار فرعك المسند فقط",
+      }),
+    });
+  }
   if (batch.status !== "DRAFT") {
     throw new TRPCError({ code: "CONFLICT", message: "لا تُلغى إلا المسودّة" });
   }

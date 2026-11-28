@@ -40,12 +40,27 @@ export interface CategoryAdminRow {
   createdAt: Date;
 }
 
+function resolveCategoryCacheCompanyScope(companyId?: number | string | null): string {
+  if (companyId != null && String(companyId).trim() !== "") {
+    return `company:${String(companyId).trim()}`;
+  }
+  const envCompany = process.env.COMPANY_ID?.trim() || process.env.ACTIVE_COMPANY_ID?.trim();
+  if (envCompany) return `company:${envCompany}`;
+  const dbMatch = String(process.env.DATABASE_URL ?? "").match(/\/([^/?]+)(\?.*)?$/);
+  const dbName = dbMatch ? decodeURIComponent(dbMatch[1]) : "default";
+  return `db:${dbName}`;
+}
+
 const categoriesAdminCache = createTtlCache<string, CategoryAdminRow[]>({
   ttlMs: 60_000,
-  maxEntries: 10,
+  maxEntries: 64,
 });
 
-export function invalidateCategoriesAdminCache(): void {
+export function invalidateCategoriesAdminCache(companyId?: number | string | null): void {
+  if (companyId !== undefined) {
+    categoriesAdminCache.invalidate(`${resolveCategoryCacheCompanyScope(companyId)}:adminList`);
+    return;
+  }
   categoriesAdminCache.clear();
 }
 
@@ -93,11 +108,14 @@ async function fetchCategoriesAdminFromDb(): Promise<CategoryAdminRow[]> {
 }
 
 /** قائمة الفئات بعدد منتجاتها (يشمل المعطّلة منها والمنتجات المعطّلة — صورة كاملة للإدارة). مكيَّشة بالذاكرة (TTL 60ث + single-flight). */
-export async function listCategoriesAdmin(): Promise<CategoryAdminRow[]> {
+export async function listCategoriesAdmin(
+  companyId?: number | string | null,
+): Promise<CategoryAdminRow[]> {
   if (process.env.NODE_ENV === "test") {
     return fetchCategoriesAdminFromDb();
   }
-  return categoriesAdminCache.get("adminList", fetchCategoriesAdminFromDb);
+  const cacheKey = `${resolveCategoryCacheCompanyScope(companyId)}:adminList`;
+  return categoriesAdminCache.get(cacheKey, fetchCategoriesAdminFromDb);
 }
 
 /** إظهار/إخفاء قسمٍ من واجهة المتجر (لوحة hPanel). لا يمسّ المنتجات ولا الـERP. */

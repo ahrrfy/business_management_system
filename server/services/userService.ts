@@ -1616,13 +1616,20 @@ export async function changeMyPin(
     });
   }
 
-  if (target.role !== "manager" && target.role !== "admin" && !target.isOwner) {
+  const pinAuthority = await evaluateManagerApprovalAuthority(target);
+  if (!pinAuthority.eligible) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
-        what: "غير مصرّح بتعيين رمز PIN",
-        why: "رمز PIN مخصص للمديرين والمسؤولين فقط",
-        doThis: "راجع مسؤول النظام لترقية الصلاحيات",
+        what: "غير مصرح بتعيين رمز PIN",
+        why:
+          pinAuthority.reason === "inactive_custom_role"
+            ? "تم تعطيل الدور المخصص المرتبط بهذا الحساب"
+            : pinAuthority.reason === "must_change_password" ||
+                pinAuthority.reason === "temp_password_expired"
+              ? "يلزم تغيير كلمة المرور المؤقتة قبل تفعيل أدوات الاعتماد"
+              : "رمز PIN مخصص للمديرين والمسؤولين النشطين فقط",
+        doThis: "أكمل متطلبات الحساب أو راجع مسؤول النظام لتفعيل الصلاحية",
       }),
     });
   }
@@ -1667,11 +1674,104 @@ export async function changeMyPin(
   return { success: true };
 }
 
-/**
- * توليد باركود الشارة ذاتياً من شاشة حسابي للمدير/المسؤول.
- */
+const TEMP_PASSWORD_TTL_MS = 72 * 60 * 60 * 1000;
+
+export async function evaluateManagerApprovalAuthority(u: {
+  id: number;
+  role: string;
+  isOwner?: boolean | null;
+  isActive?: boolean | null;
+  customRoleId?: number | null;
+  mustChangePassword?: boolean | null;
+  passwordChangedAt?: Date | string | null;
+  createdAt?: Date | string | null;
+}): Promise<{ eligible: boolean; reason?: string }> {
+  if (u.isActive === false) {
+    return { eligible: false, reason: "inactive" };
+  }
+  if (u.mustChangePassword) {
+    const anchorRaw = u.passwordChangedAt ?? u.createdAt;
+    const anchorMs = anchorRaw ? new Date(anchorRaw).getTime() : NaN;
+    if (Number.isFinite(anchorMs) && Date.now() - anchorMs > TEMP_PASSWORD_TTL_MS) {
+      return { eligible: false, reason: "temp_password_expired" };
+    }
+    return { eligible: false, reason: "must_change_password" };
+  }
+  if (u.isOwner === true) {
+    return { eligible: true };
+  }
+  if (u.customRoleId != null) {
+    const db = getDb();
+    if (!db) return { eligible: false, reason: "db_unavailable" };
+    const roleRow = (
+      await db.select().from(roles).where(eq(roles.id, u.customRoleId)).limit(1)
+    )[0];
+    if (!roleRow || !roleRow.isActive) {
+      return { eligible: false, reason: "inactive_custom_role" };
+    }
+    if (roleRow.baseRole === "manager" || roleRow.baseRole === "admin") {
+      return { eligible: true };
+    }
+    return { eligible: false, reason: "not_manager" };
+  }
+  if (u.role === "manager" || u.role === "admin") {
+    return { eligible: true };
+  }
+  return { eligible: false, reason: "not_manager" };
+}
+
+async function verifySelfServicePassword(
+  target: typeof users.$inferSelect,
+  currentPassword: string,
+  actionWhat: string,
+): Promise<void> {
+  if (!currentPassword || !currentPassword.trim()) {
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: appErrorMessage({
+        what: actionWhat,
+        why: "كلمة المرور الحالية مطلوبة للتحقق من الهوية",
+        doThis: "أدخل كلمة المرور الحالية بدقة ثم أعد المحاولة",
+      }),
+    });
+  }
+  if (isAccountAuthenticationLocked(target)) {
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: appErrorMessage({
+        what: actionWhat,
+        why: "الحساب مقفل بشكل مؤقت بسبب تكرار المحاولات الخاطئة",
+        doThis: "انتظر انتهاء فترة القفل المؤقت أو راجع مسؤول النظام",
+      }),
+    });
+  }
+  if (!target.passwordHash) {
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: appErrorMessage({
+        what: actionWhat,
+        why: "لا توجد كلمة مرور مفعلة لهذا الحساب للتحقق من الهوية",
+        doThis: "اضبط كلمة مرور للحساب قبل المتابعة ثم أعد المحاولة",
+      }),
+    });
+  }
+  const valid = await verifyPassword(currentPassword, target.passwordHash);
+  if (!valid) {
+    await recordAccountAuthenticationFailure(target.id);
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: appErrorMessage({
+        what: actionWhat,
+        why: "كلمة المرور الحالية غير صحيحة",
+        doThis: "تحقق من كتابة كلمة المرور الحالية بدقة",
+      }),
+    });
+  }
+}
+
 export async function generateMyBadgeBarcode(
   userId: number,
+  currentPassword: string,
 ): Promise<{ barcode: string }> {
   const db = getDb();
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
@@ -1682,22 +1782,31 @@ export async function generateMyBadgeBarcode(
       code: "NOT_FOUND",
       message: appErrorMessage({
         what: "المستخدم غير موجود",
-        why: "لم يُعثر على حساب المستخدم الحالي",
-        doThis: "سجّل الدخول مجدداً إلى النظام",
+        why: "لم يعثر على حساب المستخدم الحالي",
+        doThis: "سجل الدخول مرة أخرى إلى النظام",
       }),
     });
   }
 
-  if (target.role !== "manager" && target.role !== "admin" && !target.isOwner) {
+  const badgeAuthority = await evaluateManagerApprovalAuthority(target);
+  if (!badgeAuthority.eligible) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
-        what: "غير مصرّح بإصدار شارة الاعتماد",
-        why: "شارة الاعتماد مخصصة للمديرين والمسؤولين فقط",
-        doThis: "راجع مسؤول النظام لترقية الصلاحيات",
+        what: "غير مصرح بإصدار شارة الاعتماد",
+        why:
+          badgeAuthority.reason === "inactive_custom_role"
+            ? "تم تعطيل الدور المخصص المرتبط بهذا الحساب"
+            : badgeAuthority.reason === "must_change_password" ||
+                badgeAuthority.reason === "temp_password_expired"
+              ? "يلزم تغيير كلمة المرور المؤقتة قبل إصدار شارة الاعتماد"
+              : "شارة الاعتماد مخصصة للمديرين والمسؤولين النشطين فقط",
+        doThis: "أكمل متطلبات الحساب أو راجع مسؤول النظام لتفعيل الصلاحية",
       }),
     });
   }
+
+  await verifySelfServicePassword(target, currentPassword, "تعذر إصدار شارة الاعتماد");
 
   let barcode = "";
   let badgeHash = "";
@@ -1719,11 +1828,9 @@ export async function generateMyBadgeBarcode(
   return { barcode };
 }
 
-/**
- * مسح باركود الشارة ذاتياً من شاشة حسابي.
- */
 export async function clearMyBadgeBarcode(
   userId: number,
+  currentPassword: string,
 ): Promise<{ success: boolean }> {
   const db = getDb();
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
@@ -1734,11 +1841,13 @@ export async function clearMyBadgeBarcode(
       code: "NOT_FOUND",
       message: appErrorMessage({
         what: "المستخدم غير موجود",
-        why: "لم يُعثر على حساب المستخدم الحالي",
-        doThis: "سجّل الدخول مجدداً إلى النظام",
+        why: "لم يعثر على حساب المستخدم الحالي",
+        doThis: "سجل الدخول مرة أخرى إلى النظام",
       }),
     });
   }
+
+  await verifySelfServicePassword(target, currentPassword, "تعذر إلغاء شارة الاعتماد");
 
   await db.update(users).set({ badgeBarcode: null }).where(eq(users.id, userId));
   return { success: true };
