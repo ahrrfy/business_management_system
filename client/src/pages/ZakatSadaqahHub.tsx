@@ -362,6 +362,9 @@ export default function ZakatSadaqahHub() {
         <SadaqahMonthlyPoolView
           month={month}
           onMonthChange={setMonth}
+          activeScopeBranchId={
+            !hasCompanyWideAccess ? (meQuery.data?.branchId ?? null) : null
+          }
           canPrepareRun={canPrepareRun}
           canApproveRun={canApproveRun}
           canDisburseRun={canDisburseRun}

@@ -29,6 +29,7 @@ type MonthlyRunRow = RouterOutputs["zakatSadaqah"]["listMonthlyRuns"][number];
 interface SadaqahMonthlyPoolViewProps {
   month: string;
   onMonthChange: (month: string) => void;
+  activeScopeBranchId?: number | null;
   canPrepareRun: boolean;
   canApproveRun: boolean;
   canDisburseRun: boolean;
@@ -38,6 +39,7 @@ interface SadaqahMonthlyPoolViewProps {
 export function SadaqahMonthlyPoolView({
   month,
   onMonthChange,
+  activeScopeBranchId = null,
   canPrepareRun,
   canApproveRun,
   canDisburseRun,
@@ -86,9 +88,15 @@ export function SadaqahMonthlyPoolView({
     onError: (err) => notify.err(err),
   });
 
+  const expectedScopeKey =
+    activeScopeBranchId != null ? `BRANCH:${activeScopeBranchId}` : "COMPANY";
+
   const currentRun = useMemo(
-    () => (runsQuery.data ?? []).find((r) => r.month === month) ?? null,
-    [runsQuery.data, month],
+    () =>
+      (runsQuery.data ?? []).find(
+        (r) => r.month === month && r.scopeKey === expectedScopeKey,
+      ) ?? null,
+    [runsQuery.data, month, expectedScopeKey],
   );
 
   const allocColumns = useMemo<ColumnDef<AllocationRow>[]>(

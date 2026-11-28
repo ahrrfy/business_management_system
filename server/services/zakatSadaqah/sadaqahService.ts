@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, desc, eq, gte, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, isNull, lt, sql } from "drizzle-orm";
 import {
   accountingEntries,
   branches,
@@ -407,48 +407,63 @@ export async function previewSadaqahRuleImpact(input: {
 
   const simulation = await db.transaction(
     async (tx) => {
-      const invRows = await tx
-        .select({ id: invoices.id })
-        .from(invoices)
-        .where(
-          and(
-            eq(invoices.status, "PAID"),
-            gte(
-              sql`COALESCE(${invoices.paymentDate}, ${invoices.invoiceDate})`,
-              start,
-            ),
-            lt(
-              sql`COALESCE(${invoices.paymentDate}, ${invoices.invoiceDate})`,
-              endExclusive,
-            ),
-            ...(input.branchScopeId != null
-              ? [eq(invoices.branchId, input.branchScopeId)]
-              : []),
-          ),
-        )
-        .limit(500);
-
       let scannedCompletedInvoices = 0;
       let qualifyingInvoices = 0;
       let protectedZeroInvoices = 0;
       let belowThresholdInvoices = 0;
       let estimatedD = money(0);
+      let cursorId = 0;
+      const BATCH_SIZE = 500;
 
-      for (const row of invRows) {
-        const built = await buildInvoiceSadaqahFactTx(tx, Number(row.id));
-        if (!built) continue;
-        const ev = evaluateInvoiceSadaqah(built.fact, candidateRule);
-        if (ev.status === "NOT_COMPLETED" || ev.status === "RETURNED_DROPPED") {
-          continue;
+      while (true) {
+        const invRows = await tx
+          .select({ id: invoices.id })
+          .from(invoices)
+          .where(
+            and(
+              gt(invoices.id, cursorId),
+              eq(invoices.status, "PAID"),
+              gte(
+                sql`COALESCE(${invoices.paymentDate}, ${invoices.invoiceDate})`,
+                start,
+              ),
+              lt(
+                sql`COALESCE(${invoices.paymentDate}, ${invoices.invoiceDate})`,
+                endExclusive,
+              ),
+              ...(input.branchScopeId != null
+                ? [eq(invoices.branchId, input.branchScopeId)]
+                : []),
+            ),
+          )
+          .orderBy(asc(invoices.id))
+          .limit(BATCH_SIZE);
+
+        if (invRows.length === 0) {
+          break;
         }
-        scannedCompletedInvoices += 1;
-        if (ev.status === "ELIGIBLE_ACCRUED") {
-          qualifyingInvoices += 1;
-          estimatedD = estimatedD.plus(money(ev.allocatedAmount));
-        } else if (ev.status === "PROTECTED_ZERO") {
-          protectedZeroInvoices += 1;
-        } else if (ev.status === "BELOW_THRESHOLD") {
-          belowThresholdInvoices += 1;
+
+        for (const row of invRows) {
+          cursorId = Number(row.id);
+          const built = await buildInvoiceSadaqahFactTx(tx, cursorId);
+          if (!built) continue;
+          const ev = evaluateInvoiceSadaqah(built.fact, candidateRule);
+          if (ev.status === "NOT_COMPLETED" || ev.status === "RETURNED_DROPPED") {
+            continue;
+          }
+          scannedCompletedInvoices += 1;
+          if (ev.status === "ELIGIBLE_ACCRUED") {
+            qualifyingInvoices += 1;
+            estimatedD = estimatedD.plus(money(ev.allocatedAmount));
+          } else if (ev.status === "PROTECTED_ZERO") {
+            protectedZeroInvoices += 1;
+          } else if (ev.status === "BELOW_THRESHOLD") {
+            belowThresholdInvoices += 1;
+          }
+        }
+
+        if (invRows.length < BATCH_SIZE) {
+          break;
         }
       }
 

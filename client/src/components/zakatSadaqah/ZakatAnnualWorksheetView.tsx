@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { CheckCircle2, Printer, RefreshCw, Save } from "lucide-react";
+import { CheckCircle2, Eye, Printer, RefreshCw, Save } from "lucide-react";
 import { DataTable } from "@/components/data-table/DataTable";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -51,6 +51,7 @@ export function ZakatAnnualWorksheetView({
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
   const [draftId, setDraftId] = useState<number | null>(null);
+  const [viewingCertId, setViewingCertId] = useState<number | null>(null);
   const [useLiveSnapshot, setUseLiveSnapshot] = useState(false);
   const [label, setLabel] = useState(
     `شهادة زكاة رأس المال السنوية — ${todayStr.slice(0, 4)}`,
@@ -71,6 +72,16 @@ export function ZakatAnnualWorksheetView({
     /^-?\d+(\.\d{1,2})?$/.test(manualInvAdj || "0") &&
     /^\d+(\.\d{1,2})?$/.test(doubtfulAr || "0");
 
+  const assessmentsQuery = trpc.zakatSadaqah.listZakatAssessments.useQuery();
+  const viewingCert = useMemo(
+    () =>
+      viewingCertId != null
+        ? ((assessmentsQuery.data ?? []).find((c) => c.id === viewingCertId) ??
+          null)
+        : null,
+    [assessmentsQuery.data, viewingCertId],
+  );
+
   const previewQuery = trpc.zakatSadaqah.zakatPreview.useQuery(
     {
       draftId: useLiveSnapshot ? null : draftId,
@@ -82,13 +93,12 @@ export function ZakatAnnualWorksheetView({
       doubtfulReceivablesDeductionIqd: doubtfulAr || "0",
       equitySourceRole,
     },
-    { enabled: validGold },
+    { enabled: validGold && viewingCert == null },
   );
-
-  const assessmentsQuery = trpc.zakatSadaqah.listZakatAssessments.useQuery();
 
   const saveDraftMutation = trpc.zakatSadaqah.saveZakatDraft.useMutation({
     onSuccess: async (res) => {
+      setViewingCertId(null);
       setDraftId(res.id);
       setUseLiveSnapshot(false);
       notify.ok(
@@ -108,6 +118,7 @@ export function ZakatAnnualWorksheetView({
     onSuccess: async (res) => {
       setDraftId(null);
       setUseLiveSnapshot(false);
+      setViewingCertId(res.id);
       notify.ok(
         ACTION_LABELS.approved,
         `اعتُمدت الشهادة (${res.assessmentNumber}) وخُصمت الفريضة تلقائياً من حقوق الملكية.`,
@@ -122,8 +133,89 @@ export function ZakatAnnualWorksheetView({
     onError: (err) => notify.err(err),
   });
 
-  const calc = previewQuery.data?.calculation;
-  const snap = previewQuery.data?.snapshot;
+  const calc = viewingCert
+    ? viewingCert.calculationJson
+    : previewQuery.data?.calculation;
+  const snap = viewingCert
+    ? viewingCert.snapshotJson
+    : previewQuery.data?.snapshot;
+
+  const printZakatCalculation = useCallback(
+    (
+      docTitle: string,
+      targetCalc: AssessmentRow["calculationJson"] | undefined,
+    ) => {
+      if (!targetCalc) return;
+      const rows = [
+        ...targetCalc.assetLines.map((l) => ({
+          section: "موجودات زكوية (+)",
+          code: l.iraqiAccountCode,
+          label: l.label,
+          amount: fmtAr(l.amount),
+        })),
+        ...targetCalc.liabilityLines.map((l) => ({
+          section: "حسميات حالة (-)",
+          code: l.iraqiAccountCode,
+          label: l.label,
+          amount: fmtAr(l.amount),
+        })),
+        ...targetCalc.exemptLines.map((l) => ({
+          section: "معفيات شرعية (0)",
+          code: l.iraqiAccountCode,
+          label: l.label,
+          amount: fmtAr(l.amount),
+        })),
+      ];
+      printReportDoc({
+        title: docTitle,
+        headerExtra: [
+          { label: "تاريخ الحول", value: targetCalc.asOfDate },
+          {
+            label: "التقويم والنسبة",
+            value: zakatCalendarCompact(targetCalc.calendarType),
+          },
+          {
+            label: "تقويم المخزون",
+            value: zakatValuationCompact(targetCalc.inventoryValuationMode),
+          },
+          {
+            label: "النصاب الشرعي (85غ ذهب)",
+            value: fmtAr(targetCalc.nisabAmountIqd),
+          },
+        ],
+        note: `تُقتطع فريضة الزكاة تلقائياً من حقوق الملكية (${zakatEquitySourceCompact(targetCalc.equitySourceRole)}) التزاماً بالمعيار الشرعي (35) ولا تُحمّل كمصروف تشغيلي.`,
+        columns: [
+          { key: "section", label: "التصنيف" },
+          { key: "code", label: "الدليل العراقي" },
+          { key: "label", label: "البند" },
+          { key: "amount", label: "المبلغ", align: "left" },
+        ],
+        rows,
+        showIndex: false,
+        summary: [
+          {
+            label: "إجمالي الموجودات الزكوية",
+            value: fmtAr(targetCalc.totalZakatableAssets),
+          },
+          {
+            label: "إجمالي الالتزامات المحسومة",
+            value: fmtAr(targetCalc.totalDeductibleLiabilities),
+          },
+          {
+            label: "صافي الوعاء الزكوي",
+            value: fmtAr(targetCalc.netZakatableBase),
+          },
+          {
+            label: "مقدار الزكاة الواجبة",
+            value: fmtAr(targetCalc.zakatDueAmount),
+            large: true,
+            bold: true,
+          },
+        ],
+      });
+    },
+    [],
+  );
 
   const lineColumns = useMemo<ColumnDef<ZakatWorksheetLine>[]>(
     () => [
@@ -169,17 +261,40 @@ export function ZakatAnnualWorksheetView({
     (c: AssessmentRow) => {
       const isEditable = c.status === "DRAFT" || c.status === "PENDING_APPROVAL";
       const showEdit = canSaveDraft && isEditable;
+      const showReadOnlyView = !showEdit;
       const showApprove = canApprove && isEditable;
       const showPay =
         canDisburse && D(c.remainingUnpaid).gt(0) && c.status !== "DRAFT";
-      if (!showEdit && !showApprove && !showPay) return null;
       return (
         <div className="flex flex-wrap items-center gap-1.5">
+          {showReadOnlyView && (
+            <Button
+              size="sm"
+              variant={viewingCertId === c.id ? "secondary" : "ghost"}
+              onClick={() => {
+                setDraftId(null);
+                setUseLiveSnapshot(false);
+                setViewingCertId(c.id);
+              }}
+            >
+              <Eye className="size-3.5 me-1" />
+              معاينة
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => printZakatCalculation(c.label, c.calculationJson)}
+          >
+            <Printer className="size-3.5 me-1" />
+            {ACTION_LABELS.print}
+          </Button>
           {showEdit && (
             <Button
               size="sm"
               variant="ghost"
               onClick={() => {
+                setViewingCertId(null);
                 setDraftId(c.id);
                 setUseLiveSnapshot(false);
                 setLabel(c.label);
@@ -233,7 +348,15 @@ export function ZakatAnnualWorksheetView({
         </div>
       );
     },
-    [approveMutation, canApprove, canDisburse, canSaveDraft, onRequestDisburse],
+    [
+      approveMutation,
+      canApprove,
+      canDisburse,
+      canSaveDraft,
+      onRequestDisburse,
+      printZakatCalculation,
+      viewingCertId,
+    ],
   );
 
   const certColumns = useMemo<ColumnDef<AssessmentRow>[]>(
@@ -321,63 +444,30 @@ export function ZakatAnnualWorksheetView({
     [renderCertificateActions],
   );
 
+  const isReadOnlyCertView = viewingCert != null;
+  const displayLabel = viewingCert ? viewingCert.label : label;
+  const displayAsOfDate = viewingCert ? viewingCert.asOfDate : asOfDate;
+  const displayCalendarType = viewingCert
+    ? viewingCert.calendarType
+    : calendarType;
+  const displayValuationMode = viewingCert
+    ? viewingCert.inventoryValuationMode
+    : inventoryValuationMode;
+  const displayEquitySourceRole = viewingCert
+    ? viewingCert.equitySourceRole
+    : equitySourceRole;
+  const displayGoldPrice = viewingCert
+    ? viewingCert.goldPrice24kIqd
+    : goldPrice24kIqd;
+  const displayManualInvAdj = viewingCert
+    ? viewingCert.manualInventoryAdjustmentIqd
+    : manualInvAdj;
+  const displayDoubtfulAr = viewingCert
+    ? viewingCert.doubtfulReceivablesDeductionIqd
+    : doubtfulAr;
+
   function handlePrintWorksheet() {
-    if (!calc) return;
-    const rows = [
-      ...calc.assetLines.map((l) => ({
-        section: "موجودات زكوية (+)",
-        code: l.iraqiAccountCode,
-        label: l.label,
-        amount: fmtAr(l.amount),
-      })),
-      ...calc.liabilityLines.map((l) => ({
-        section: "حسميات حالة (-)",
-        code: l.iraqiAccountCode,
-        label: l.label,
-        amount: fmtAr(l.amount),
-      })),
-      ...calc.exemptLines.map((l) => ({
-        section: "معفيات شرعية (0)",
-        code: l.iraqiAccountCode,
-        label: l.label,
-        amount: fmtAr(l.amount),
-      })),
-    ];
-    printReportDoc({
-      title: label,
-      headerExtra: [
-        { label: "تاريخ الحول", value: calc.asOfDate },
-        { label: "التقويم والنسبة", value: zakatCalendarCompact(calc.calendarType) },
-        {
-          label: "تقويم المخزون",
-          value: zakatValuationCompact(calc.inventoryValuationMode),
-        },
-        { label: "النصاب الشرعي (85غ ذهب)", value: fmtAr(calc.nisabAmountIqd) },
-      ],
-      note: `تُقتطع فريضة الزكاة تلقائياً من حقوق الملكية (${zakatEquitySourceCompact(calc.equitySourceRole)}) التزاماً بالمعيار الشرعي (35) ولا تُحمّل كمصروف تشغيلي.`,
-      columns: [
-        { key: "section", label: "التصنيف" },
-        { key: "code", label: "الدليل العراقي" },
-        { key: "label", label: "البند" },
-        { key: "amount", label: "المبلغ", align: "left" },
-      ],
-      rows,
-      showIndex: false,
-      summary: [
-        { label: "إجمالي الموجودات الزكوية", value: fmtAr(calc.totalZakatableAssets) },
-        {
-          label: "إجمالي الالتزامات المحسومة",
-          value: fmtAr(calc.totalDeductibleLiabilities),
-        },
-        { label: "صافي الوعاء الزكوي", value: fmtAr(calc.netZakatableBase) },
-        {
-          label: "مقدار الزكاة الواجبة",
-          value: fmtAr(calc.zakatDueAmount),
-          large: true,
-          bold: true,
-        },
-      ],
-    });
+    printZakatCalculation(displayLabel, calc);
   }
 
   const renderZakatLineMobileCard = (line: ZakatWorksheetLine) => (
@@ -403,6 +493,28 @@ export function ZakatAnnualWorksheetView({
     <div className="space-y-4">
       <Card>
         <CardContent className="p-4 space-y-4">
+          {viewingCert && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary">
+                  {viewingCert.assessmentNumber} ·{" "}
+                  {zakatAssessmentStatusCompact(viewingCert.status)}
+                </Badge>
+                <span className="font-semibold">
+                  معاينة الشهادة المحفوظة للقراءة والطباعة (الأرقام مجمدة وفق حساب الاعتماد)
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setViewingCertId(null)}
+              >
+                العودة لورقة العمل الحية
+              </Button>
+            </div>
+          )}
+
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold">
@@ -423,23 +535,26 @@ export function ZakatAnnualWorksheetView({
                 <Printer className="size-3.5 me-1.5" />
                 {ACTION_LABELS.print} A4
               </Button>
-              {canSaveDraft && draftId != null && asOfDate === todayStr && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setUseLiveSnapshot((prev) => !prev);
-                    void utils.zakatSadaqah.zakatPreview.invalidate();
-                  }}
-                >
-                  <RefreshCw className="size-3.5 me-1.5" />
-                  {useLiveSnapshot
-                    ? "العودة للقطة المحفوظة"
-                    : "تحديث الجرد الفوري"}
-                </Button>
-              )}
-              {canSaveDraft && (
+              {!isReadOnlyCertView &&
+                canSaveDraft &&
+                draftId != null &&
+                asOfDate === todayStr && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setUseLiveSnapshot((prev) => !prev);
+                      void utils.zakatSadaqah.zakatPreview.invalidate();
+                    }}
+                  >
+                    <RefreshCw className="size-3.5 me-1.5" />
+                    {useLiveSnapshot
+                      ? "العودة للقطة المحفوظة"
+                      : "تحديث الجرد الفوري"}
+                  </Button>
+                )}
+              {!isReadOnlyCertView && canSaveDraft && (
                 <SubmitButton
                   type="button"
                   size="sm"
@@ -473,8 +588,9 @@ export function ZakatAnnualWorksheetView({
               <Label htmlFor="zakat-gold">سعر غرام الذهب عيار 24 (د.ع)</Label>
               <MoneyInput
                 id="zakat-gold"
-                value={goldPrice24kIqd}
+                value={displayGoldPrice}
                 onChange={setGoldPrice24kIqd}
+                disabled={isReadOnlyCertView}
               />
             </div>
 
@@ -483,7 +599,7 @@ export function ZakatAnnualWorksheetView({
               <Input
                 id="zakat-date"
                 type="date"
-                value={asOfDate}
+                value={displayAsOfDate}
                 readOnly
                 disabled
               />
@@ -493,7 +609,8 @@ export function ZakatAnnualWorksheetView({
               <Label htmlFor="zakat-calendar">أساس الحول والنسبة</Label>
               <AppSelect
                 id="zakat-calendar"
-                value={calendarType}
+                value={displayCalendarType}
+                disabled={isReadOnlyCertView}
                 onValueChange={(v) => setCalendarType(v as ZakatCalendarType)}
               >
                 <option value="HIJRI">{ZAKAT_CALENDAR_TERMS.HIJRI.compact}</option>
@@ -507,7 +624,8 @@ export function ZakatAnnualWorksheetView({
               <Label htmlFor="zakat-equity">بند حقوق الملكية المخصوم منه</Label>
               <AppSelect
                 id="zakat-equity"
-                value={equitySourceRole}
+                value={displayEquitySourceRole}
+                disabled={isReadOnlyCertView}
                 onValueChange={(v) =>
                   setEquitySourceRole(v as ZakatEquitySourceRole)
                 }
@@ -524,7 +642,7 @@ export function ZakatAnnualWorksheetView({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             {(["SELLING_PRICE", "WAVG_COST"] as const).map((valMode) => {
-              const selected = inventoryValuationMode === valMode;
+              const selected = displayValuationMode === valMode;
               const liveAmount =
                 valMode === "SELLING_PRICE"
                   ? snap?.ownedInventoryAtSellingPrice
@@ -533,8 +651,9 @@ export function ZakatAnnualWorksheetView({
                 <button
                   key={valMode}
                   type="button"
+                  disabled={isReadOnlyCertView}
                   onClick={() => setInventoryValuationMode(valMode)}
-                  className={`rounded-md border p-3 text-start transition-colors ${
+                  className={`rounded-md border p-3 text-start transition-colors disabled:opacity-75 disabled:cursor-default ${
                     selected
                       ? "border-primary bg-primary/10"
                       : "hover:bg-muted/40"
@@ -562,7 +681,8 @@ export function ZakatAnnualWorksheetView({
               <Label htmlFor="zakat-label">عنوان الشهادة</Label>
               <Input
                 id="zakat-label"
-                value={label}
+                value={displayLabel}
+                disabled={isReadOnlyCertView}
                 onChange={(e) => setLabel(e.target.value)}
               />
             </div>
@@ -572,8 +692,9 @@ export function ZakatAnnualWorksheetView({
               </Label>
               <MoneyInput
                 id="zakat-inv-adj"
-                value={manualInvAdj}
+                value={displayManualInvAdj}
                 onChange={setManualInvAdj}
+                disabled={isReadOnlyCertView}
                 allowNegative
               />
             </div>
@@ -583,8 +704,9 @@ export function ZakatAnnualWorksheetView({
               </Label>
               <MoneyInput
                 id="zakat-doubtful"
-                value={doubtfulAr}
+                value={displayDoubtfulAr}
                 onChange={setDoubtfulAr}
+                disabled={isReadOnlyCertView}
               />
             </div>
           </div>
