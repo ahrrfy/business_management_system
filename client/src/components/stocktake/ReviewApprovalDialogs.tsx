@@ -47,6 +47,7 @@ interface Props {
     "mutate" | "isPending"
   >;
   sessionId: number;
+  autoAdjust?: boolean;
 }
 export function ReviewApprovalDialogs({
   valuationRefreshOpen,
@@ -74,6 +75,7 @@ export function ReviewApprovalDialogs({
   actorName,
   approve,
   sessionId,
+  autoAdjust = true,
 }: Props) {
   return (
     <>
@@ -187,6 +189,12 @@ export function ReviewApprovalDialogs({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 text-sm">
+            <div className="rounded-md border bg-muted/40 px-3 py-2 text-xs">
+              <span className="font-bold">وضع تسوية الفروقات: </span>
+              {autoAdjust
+                ? "تصحيح الي للحركات اللاحقة للعد مفعل (ترحيل الفروقات الفعلية بعد حركات البيع والشراء اللاحقة)"
+                : "تثبيت العدد الخام دون تصحيح الحركات اللاحقة للعد"}
+            </div>
             <ul className="space-y-1.5">
               <li className="flex justify-between rounded-md bg-muted/60 px-3 py-2">
                 <span>
@@ -314,7 +322,7 @@ export function ReviewApprovalDialogs({
               }
               onClick={() =>
                 canOperation("stocktakes.approve") &&
-                approve.mutate({ sessionId })
+                approve.mutate({ sessionId, autoAdjust })
               }
             >
               {approve.isPending

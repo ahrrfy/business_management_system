@@ -286,7 +286,7 @@ export default function PrintPOS() {
   const [shifting, setShifting] = useState(false);
   const [opening, setOpening] = useState("0");
   const [editPriceUid, setEditPriceUid] = useState<number | null>(null);
-  const [creditPrompt, setCreditPrompt] = useState<string | null>(null);
+  const [creditPrompt, setCreditPrompt] = useState<string | null>(null); const pendingSubmitIntentRef = useRef<{ forceFullPayment: boolean; isReservation: boolean }>({ forceFullPayment: false, isReservation: false });
   const [mgrEmail, setMgrEmail] = useState("");
   const [mgrPwd, setMgrPwd] = useState("");
   const [message, setMessage] = useState<{ kind: "ok" | "warn" | "err"; text: string;
@@ -550,7 +550,7 @@ export default function PrintPOS() {
             : `تمّ البيع — افتُتحت نافذة الطباعة لأن الطابعة المباشرة غير متاحة (${r.invoiceNumber})`,
       });
       await Promise.all([utils.printPos.services.invalidate(), shiftQ.refetch()]);
-      setCreditPrompt(null); setMgrEmail(""); setMgrPwd("");
+      setCreditPrompt(null); setMgrEmail(""); setMgrPwd(""); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false };
     },
     onError: (e) => {
       const code = (e.data as { code?: string } | undefined)?.code;
@@ -849,7 +849,7 @@ export default function PrintPOS() {
       return;
     }
     if (!shift || !cart.length || sale.isPending || correctSaleMut.isPending) return;
-    reservePrintWindow(); setMessage(null);
+    pendingSubmitIntentRef.current = { forceFullPayment, isReservation: Boolean(isReservation) }; reservePrintWindow(); setMessage(null);
 
     // إذا كانت هناك فاتورة محجوزة قيد التعديل
     if (tab.editingInvoice) {
@@ -988,7 +988,7 @@ export default function PrintPOS() {
   // ── اختصارات ──
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (creditPrompt) { if (e.key === "Escape") setCreditPrompt(null); return; }
+      if (creditPrompt) { if (e.key === "Escape") { setCreditPrompt(null); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false }; } return; }
       if (receipt) { if (e.key === "Escape" || e.key === "Enter") { setReceipt(null); setTimeout(() => searchRef.current?.focus(), 0); } return; }
       if (shifting) { if (e.key === "Escape") setShifting(false); return; }
       if (e.key === "F2") { e.preventDefault(); searchRef.current?.focus(); }
@@ -1314,7 +1314,7 @@ export default function PrintPOS() {
       )}
       {creditPrompt && (
         <CreditApprovalDialog C={C as any} message={creditPrompt} mgrEmail={mgrEmail} setMgrEmail={setMgrEmail} mgrPwd={mgrPwd} setMgrPwd={setMgrPwd}
-          isPending={sale.isPending} branchId={branchId} currentUserId={me.data?.id} onApprove={(appr) => submit(false, appr ?? (mgrEmail && mgrPwd ? { email: mgrEmail, password: mgrPwd } : undefined))} onCancel={() => setCreditPrompt(null)} />
+          isPending={sale.isPending} branchId={branchId} currentUserId={me.data?.id} onApprove={(appr) => submit(pendingSubmitIntentRef.current.forceFullPayment, appr ?? (mgrEmail && mgrPwd ? { email: mgrEmail, password: mgrPwd } : undefined), pendingSubmitIntentRef.current.isReservation)} onCancel={() => { setCreditPrompt(null); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false }; }} />
       )}
       <HeldOrdersDrawer
         open={heldDrawerOpen}

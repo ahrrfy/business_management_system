@@ -42,8 +42,8 @@ export function BundleKitMaterialsStep({
   onRemoveSubstitution,
   onPermanentSuccess,
 }: BundleKitMaterialsStepProps) {
-  const isConstrained = maxBundlesPossible < requestedBundleQty;
   const deficitMaterials = materials.filter((m) => !m.isSufficient);
+  const isConstrained = maxBundlesPossible < requestedBundleQty || deficitMaterials.length > 0;
 
   const [selectedMaterialForSub, setSelectedMaterialForSub] = useState<AggregatedMaterialDto | null>(null);
   const [isSubDialogOpen, setIsSubDialogOpen] = useState<boolean>(false);
@@ -53,7 +53,14 @@ export function BundleKitMaterialsStep({
     const origId = selectedMaterialForSub.isSubstituted
       ? (selectedMaterialForSub.originalVariantId ?? selectedMaterialForSub.materialVariantId)
       : selectedMaterialForSub.materialVariantId;
-    return materialSubstitutions.find((s) => s.originalVariantId === origId) ?? null;
+    const recId = selectedMaterialForSub.recipeId ?? null;
+    return (
+      materialSubstitutions.find(
+        (s) => s.originalVariantId === origId && (recId != null ? s.recipeId === recId : s.recipeId == null),
+      ) ??
+      materialSubstitutions.find((s) => s.originalVariantId === origId) ??
+      null
+    );
   }, [selectedMaterialForSub, materialSubstitutions]);
 
   return (
@@ -328,7 +335,10 @@ export function BundleKitMaterialsStep({
           defaultScope="adhoc"
           currentSubstitution={currentSub}
           onApplyAdHoc={(sub) => {
-            onApplySubstitution({ ...sub, recipeId: undefined });
+            onApplySubstitution({
+              ...sub,
+              recipeId: sub.recipeId ?? selectedMaterialForSub.recipeId ?? undefined,
+            });
             setIsSubDialogOpen(false);
             setSelectedMaterialForSub(null);
           }}

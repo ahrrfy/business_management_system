@@ -360,7 +360,16 @@ export function BundleKitProductionDialog({
   }
 
   const handleApplySubstitution = (sub: MaterialSubstitutionItem) => {
-    setMaterialSubstitutions((p) => [...p.filter((s) => s.originalVariantId !== sub.originalVariantId), sub]);
+    setMaterialSubstitutions((p) => [
+      ...p.filter(
+        (s) =>
+          !(
+            s.originalVariantId === sub.originalVariantId &&
+            ((s.recipeId == null && sub.recipeId == null) || s.recipeId === sub.recipeId)
+          ),
+      ),
+      sub,
+    ]);
   };
   const handleRemoveSubstitution = (mat: AggregatedMaterialDto) => {
     const oId = mat.isSubstituted ? (mat.originalVariantId ?? mat.materialVariantId) : mat.materialVariantId;
@@ -498,6 +507,7 @@ export function BundleKitProductionDialog({
               onSubmit={handleConfirmProduce}
               maxBundlesPossible={analysis.maxBundlesPossible}
               limitingFactorName={analysis.limitingFactorName}
+              hasMaterialDeficit={analysis.aggregatedMaterials.some((m) => !m.isSufficient)}
             />
           )}
 

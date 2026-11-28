@@ -1,5 +1,6 @@
 // إنشاء جلسة الجرد: حلّ النطاق + اللقطة الذرّية للرصيد والتكلفة + التكليفات (PIN crypto) + التوزيع.
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { randomBytes, randomInt } from "node:crypto";
 import { and, desc, eq, gte, inArray, isNotNull, like, or, sql } from "drizzle-orm";
 import { mysqlCodeFrom } from "../../../shared/errorMap.ar";
@@ -245,13 +246,14 @@ async function resolveScope(
   const wanted = Array.from(new Set(input.variantIds ?? []));
   if (!wanted.length) throw new TRPCError({ code: "BAD_REQUEST", message: "اختر صنفاً واحداً على الأقل لنطاق الجرد" });
   const found = await (async () => {
-    const out: Array<{ id: number; isBundle: boolean; isService: boolean; productName: string; sku: string }> = [];
+    const out: Array<{ id: number; isBundle: boolean; isService: boolean; isConsignment: boolean; productName: string; sku: string }> = [];
     for (const part of chunk(wanted)) {
       const rows = await tx
         .select({
           id: productVariants.id,
           isBundle: products.isBundle,
           isService: products.isService,
+          isConsignment: products.isConsignment,
           productName: products.name,
           sku: productVariants.sku,
         })
@@ -262,6 +264,7 @@ async function resolveScope(
         id: Number(r.id),
         isBundle: !!r.isBundle,
         isService: !!r.isService,
+        isConsignment: !!r.isConsignment,
         productName: r.productName,
         sku: r.sku,
       })));
@@ -285,6 +288,19 @@ async function resolveScope(
       code: "BAD_REQUEST",
       message: `لا يُجرَد بكج مباشرةً: «${bundleHit.productName} — ${bundleHit.sku}». اجرد مكوّناته فرادى.`,
     });
+  }
+  if ((input.sessionType ?? "PERIODIC") === "OPENING") {
+    const consignHit = found.find((f) => f.isConsignment);
+    if (consignHit) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا تدرج بضاعة الامانة في الجرد الافتتاحي",
+          why: `الصنف المختار «${consignHit.productName} — ${consignHit.sku}» بضاعة امانة مملوكة للمودع`,
+          doThis: "سجل بضاعة الامانة عبر سند ايداع امانة او اجردها ضمن جرد دوري",
+        }),
+      });
+    }
   }
   return { variantIds: wanted, label: `أصناف مختارة (${wanted.length} صنفاً)`, detail: { variantIds: wanted } };
 }

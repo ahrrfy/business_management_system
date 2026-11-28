@@ -93,6 +93,7 @@ export default function ProductionRecipes() {
     productName: string;
     sku: string | null;
     qty: string;
+    unitName?: string;
     costPrice?: string | null;
   } | null>(null);
 
@@ -420,7 +421,8 @@ export default function ProductionRecipes() {
                               variantId: c.inputVariantId,
                               productName: c.productName,
                               sku: c.sku,
-                              qty: c.qty,
+                              qty: compBaseQty(c).toFixed(4),
+                              unitName: c.units.find((u) => u.isBaseUnit)?.unitName ?? undefined,
                               costPrice: c.costPriceBase,
                             });
                           }}
@@ -669,6 +671,7 @@ export default function ProductionRecipes() {
           originalProductName={substitutingComp.productName}
           originalSku={substitutingComp.sku}
           originalQtyPerOutputBase={substitutingComp.qty}
+          originalUnitName={substitutingComp.unitName}
           originalCostPrice={substitutingComp.costPrice}
           branchId={branchId}
           defaultScope="permanent"

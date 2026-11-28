@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import type React from "react";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Calendar, CheckCircle2, ChevronRight, Clock, Package, Printer, Store, Timer, Truck } from "lucide-react";
-import { fmtAr, formatQuantity, toAccessibleMoney } from "@/lib/money";
+import { D, fmtAr, formatQuantity, toAccessibleMoney } from "@/lib/money";
 import { RowActions } from "@/components/list";
 import { WhatsAppShare } from "@/components/WhatsAppShare";
 import { ChannelMark } from "@/components/ChannelBadge";
@@ -25,6 +25,8 @@ import {
   progressOf,
   dueInfo,
   avatarHue,
+  computeWorkOrderRemainingDue,
+  effectiveWoTotal,
   initials,
   workOrderContactMessage,
   printWoFromCard,
@@ -221,12 +223,33 @@ export function WorkOrderKanbanCard({
         <span
           className="wob-meta-pill"
           role="text"
-          aria-label={`السعر: ${toAccessibleMoney(o.salePrice)}`}
+          aria-label={`السعر: ${toAccessibleMoney(effectiveWoTotal(o))}`}
         >
           <span className="wob-ml" aria-hidden="true">السعر </span>
-          <bdi dir="ltr" aria-hidden="true">{fmtAr(o.salePrice)}</bdi>
+          <bdi dir="ltr" aria-hidden="true">{fmtAr(effectiveWoTotal(o))}</bdi>
           <span className="wob-curr" aria-hidden="true"> د.ع</span>
         </span>
+        {o.status !== "CANCELLED" && (() => {
+          const rem = computeWorkOrderRemainingDue(o, { includeCourierFee: true });
+          if (o.status === "DELIVERED" && rem.lte(0)) return null;
+          return (
+            <span
+              className={`wob-meta-pill ${rem.gt(0) ? "text-[var(--sem-warn)]" : "text-[var(--sem-pos)]"}`}
+              role="text"
+              aria-label={rem.gt(0) ? `المتبقي: ${toAccessibleMoney(rem.toFixed(2))}` : "مدفوع بالكامل"}
+            >
+              {rem.gt(0) ? (
+                <>
+                  <span className="wob-ml" aria-hidden="true">المتبقي </span>
+                  <bdi dir="ltr" aria-hidden="true">{fmtAr(rem.toFixed(2))}</bdi>
+                  <span className="wob-curr" aria-hidden="true"> د.ع</span>
+                </>
+              ) : (
+                <span>مسدد</span>
+              )}
+            </span>
+          );
+        })()}
         {timing.state !== "UNKNOWN" && (
           <span
             className={`wob-meta-pill inline-flex items-center gap-1 ${
@@ -252,13 +275,13 @@ export function WorkOrderKanbanCard({
             title={o.deliveryAddress ? `توصيل إلى: ${o.deliveryAddress}` : "توصيل"}
             role="text"
             aria-label={
-              Number(o.deliveryCost ?? 0) > 0
-                ? `أجرة التوصيل: ${toAccessibleMoney(o.deliveryCost)}`
+              D(o.deliveryCost ?? 0).gt(0)
+                ? `اجرة التوصيل: ${toAccessibleMoney(o.deliveryCost)}`
                 : "توصيل للعميل"
             }
           >
             <Truck aria-hidden className="size-3.5" />
-            {Number(o.deliveryCost ?? 0) > 0 ? (
+            {D(o.deliveryCost ?? 0).gt(0) ? (
               <>
                 <span aria-hidden="true">توصيل </span>
                 <bdi dir="ltr" aria-hidden="true">{fmtAr(o.deliveryCost)}</bdi>

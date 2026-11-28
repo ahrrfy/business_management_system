@@ -892,7 +892,7 @@ const SALES: Record<string, DecisionSpec> = {
     approver: "OWNER_ONLY",
     withdrawable: false,
     procedure: { router: "workOrders", name: "approveCancellationRefund" },
-    href: () => "/treasury?tab=vouchers",
+    href: () => "/work-orders",
   }),
 };
 

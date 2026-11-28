@@ -11,6 +11,7 @@ import { printShippingLabel, type ShippingLabelData } from "@/lib/printing/shipp
 import { notify } from "@/lib/notify";
 import { buildWorkOrderStatusMessage } from "@/lib/whatsapp";
 import { deriveWoDeliveryState, woDeliveryStateLabel } from "@shared/workOrderDeliveryState";
+import { isDeadInvoiceStatus } from "@shared/invoiceStatus";
 
 export type WO = RouterOutputs["workOrders"]["list"][number];
 export type Detail = NonNullable<RouterOutputs["workOrders"]["get"]>;
@@ -100,26 +101,94 @@ export function progressOf(status: string) {
   return { idx: i, pct: Math.round((i / 3) * 100) };
 }
 
-function effectiveWoTotal(o: {
+export function effectiveWoTotal(o: {
   salePrice?: string | number | null;
   effectiveSalePrice?: string | null;
+  invoiceId?: number | null;
+  invoiceStatus?: string | null;
   invoiceTotal?: string | null;
+  invoiceReturnedTotal?: string | null;
 }): string {
-  return String(o.invoiceTotal ?? o.effectiveSalePrice ?? o.salePrice ?? "0");
+  const hasLiveInv =
+    o.invoiceId != null &&
+    !isDeadInvoiceStatus(o.invoiceStatus) &&
+    o.invoiceTotal != null;
+  if (hasLiveInv) {
+    const net = D(o.invoiceTotal).minus(D(o.invoiceReturnedTotal ?? 0));
+    return (net.gt(0) ? net : D(0)).toFixed(2);
+  }
+  return String(o.effectiveSalePrice ?? o.salePrice ?? "0");
 }
 
-function effectiveWoDeposit(o: {
+export function effectiveWoDeposit(o: {
   deposit?: string | number | null;
   effectiveDeposit?: string | null;
+  invoiceId?: number | null;
+  invoiceStatus?: string | null;
   invoicePaidAmount?: string | null;
 }): string | null {
-  const val =
-    o.invoicePaidAmount !== null && o.invoicePaidAmount !== undefined
-      ? o.invoicePaidAmount
-      : o.effectiveDeposit !== undefined
-        ? o.effectiveDeposit
-        : o.deposit;
+  const hasLiveInv =
+    o.invoiceId != null &&
+    !isDeadInvoiceStatus(o.invoiceStatus) &&
+    o.invoicePaidAmount !== null &&
+    o.invoicePaidAmount !== undefined;
+  const val = hasLiveInv
+    ? o.invoicePaidAmount
+    : o.effectiveDeposit !== undefined
+      ? o.effectiveDeposit
+      : o.deposit;
   return val == null ? null : String(val);
+}
+
+export function computeWorkOrderRemainingDue(
+  o: {
+    status?: string | null;
+    salePrice?: string | number | null;
+    deposit?: string | number | null;
+    effectiveSalePrice?: string | null;
+    effectiveDeposit?: string | null;
+    invoiceId?: number | null;
+    invoiceStatus?: string | null;
+    invoiceTotal?: string | number | null;
+    invoiceReturnedTotal?: string | number | null;
+    invoicePaidAmount?: string | number | null;
+    paymentMode?: string | null;
+    paymentState?: string | null;
+    hasDelivery?: boolean | null;
+    deliveryCost?: string | number | null;
+    deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | string | null;
+    parcelStatus?: string | null;
+  },
+  opts?: { includeCourierFee?: boolean },
+) {
+  if (o.status === "CANCELLED" || o.paymentState === "PREPAID") return D(0);
+  const hasLiveInv =
+    o.invoiceId != null &&
+    !isDeadInvoiceStatus(o.invoiceStatus) &&
+    (o.invoiceTotal != null || o.invoicePaidAmount != null);
+  const goodsTotal = hasLiveInv
+    ? (() => {
+        const net = D(o.invoiceTotal ?? o.effectiveSalePrice ?? o.salePrice ?? 0).minus(
+          D(o.invoiceReturnedTotal ?? 0),
+        );
+        return net.gt(0) ? net : D(0);
+      })()
+    : D(o.effectiveSalePrice ?? o.salePrice ?? 0);
+  const goodsPaid = hasLiveInv
+    ? D(o.invoicePaidAmount ?? 0)
+    : o.paymentMode === "PREPAID" && o.status === "DELIVERED"
+      ? goodsTotal
+      : D(o.effectiveDeposit ?? o.deposit ?? 0);
+  const goodsDue = positiveDiff(goodsTotal.toString(), goodsPaid.toString());
+  const feeCollection = o.deliveryFeeCollection ?? "COURIER";
+  const unpaidCourierFee =
+    opts?.includeCourierFee &&
+    o.hasDelivery &&
+    feeCollection === "COURIER" &&
+    o.parcelStatus !== "DELIVERED"
+      ? D(o.deliveryCost ?? 0)
+      : D(0);
+  return goodsDue.plus(unpaidCourierFee.gt(0) ? unpaidCourierFee : D(0));
 }
 
 export function workOrderContactMessage(o: {

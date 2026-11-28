@@ -29,6 +29,7 @@
  * `deliveryFeeLiabilityDelta` وقرارَ المالك المعلَّق على `FEE_REFUNDED` هناك.
  */
 
+import Decimal from "decimal.js";
 import {
   DELIVERY_CASH_CUSTODY_SIGN,
   DELIVERY_FEE_ENTRY_TYPES,
@@ -97,102 +98,82 @@ export type PartyExposureBreakdown = {
   netResponsibility: string;
 };
 
-const toNum = (v: string | number | null | undefined): number => {
-  if (v == null) return 0;
-  const n = typeof v === "number" ? v : Number(v);
-  return Number.isFinite(n) ? n : 0;
+const toDec = (v: string | number | null | undefined): Decimal => {
+  if (v == null || v === "") return new Decimal(0);
+  try {
+    const d = new Decimal(v);
+    return d.isFinite() ? d : new Decimal(0);
+  } catch {
+    return new Decimal(0);
+  }
 };
 
-const fmt = (n: number): string => n.toFixed(2);
+const fmt = (d: Decimal): string =>
+  d.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
 
-/**
- * م١ (PR-2/3) — **النقد بيد الجهة مشتقّاً من الدفتر الإلحاقيّ** (مصدر الحقيقة المستهدَف):
- *   Σ COD_COLLECTED + Σ SHORTFALL_ASSIGNED
- *   − Σ COD_REMITTED − Σ COD_RETURNED − Σ COD_WRITTEN_OFF − Σ SHORTFALL_SETTLED
- * الأنواعُ والإشارات من `DELIVERY_CASH_CUSTODY_SIGN` (ثابتٌ واحد يقرؤه الخادم SQL أيضاً).
- * الدالّة خطّيّة في المبالغ ⇒ تمريرُ مجاميعَ مُجمَّعةٍ لكلّ نوعٍ يُنتج نفس الناتج تماماً.
- */
 export function deriveCashInHandFromLedger(ledger: PartyExposureLedgerEntry[]): string {
-  let cash = 0;
+  let cash = new Decimal(0);
   for (const e of ledger) {
     const sign = (DELIVERY_CASH_CUSTODY_SIGN as Record<string, 1 | -1 | undefined>)[e.entryType];
     if (sign == null) continue;
-    cash += sign * toNum(e.amount);
+    cash = cash.plus(toDec(e.amount).times(sign));
   }
   return fmt(cash);
 }
 
-/**
- * Codex #1012 P2 — **العجزُ المحمَّل على الجهة** صافياً
- * (`SHORTFALL_ASSIGNED − SHORTFALL_SETTLED`): ذمّةٌ غير نقديّة
- * تُطرح من «العهدة الكلّية» لِتُعرَض «نقد بيده» ماديّاً وحده، وتظهر عموداً خامساً مستقلّاً.
- * `SHORTFALL_SETTLED` لا يعني شطب خسارة؛ بل إغلاقُ الجزء الذي زال سببه بمرتجع البيع.
- */
 export function deriveShortfallOwedFromLedger(ledger: PartyExposureLedgerEntry[]): string {
-  let owed = 0;
+  let owed = new Decimal(0);
   for (const e of ledger) {
-    if (e.entryType === "SHORTFALL_ASSIGNED") owed += toNum(e.amount);
-    if (e.entryType === "SHORTFALL_SETTLED") owed -= toNum(e.amount);
+    if (e.entryType === "SHORTFALL_ASSIGNED") owed = owed.plus(toDec(e.amount));
+    if (e.entryType === "SHORTFALL_SETTLED") owed = owed.minus(toDec(e.amount));
   }
-  return fmt(Math.max(0, owed));
+  return fmt(Decimal.max(0, owed));
 }
 
-/**
- * ملحوظة معماريّة: لا نقرأ من DB هنا — المستدعي في server/queries.ts يجمع البيانات
- * (currentBalance من العمود، مصفوفة parcels من deliveryConsignments، مصفوفة ledger من
- * deliveryLedgerEntries) ويستدعي هذه الدالّة. الأخير في العميل يستقبل الأعداد المحسوبة
- * جاهزة كسلاسل decimal(2). فوائد النقاء: اختبارٌ بحت، ومستهلكٌ في العميل بلا استعلامٍ ثانٍ.
- */
 export function computePartyExposure(input: {
   cashInHand: string | number;
   parcels: PartyExposureParcelSnapshot[];
   ledger: PartyExposureLedgerEntry[];
 }): PartyExposureBreakdown {
-  const cashInHand = toNum(input.cashInHand);
+  const cashInHand = toDec(input.cashInHand);
 
-  // ٢) طرود بالطريق: قيمة الـcod الإجماليّة (البضاعة/النقد المتوقّع كلاهما بيد المندوب).
-  let parcelsInTransit = 0;
-  // ٣) سُلِّم لم يُحصَّل: المتبقّي على الطرود المُسلَّمة غير المسدَّدة كاملاً.
-  let deliveredUncollected = 0;
+  let parcelsInTransit = new Decimal(0);
+  let deliveredUncollected = new Decimal(0);
   for (const p of input.parcels) {
-    const cod = toNum(p.codAmount);
-    const collected = toNum(p.collectedAmount);
-    const counter = toNum(p.counterSettledAmount ?? 0);
-    // Codex #1012 P2 — يشمل ACCEPTED/PICKED_UP (المسند الواحد `PARCEL_IN_TRANSIT_STATUSES`) كي لا
-    // يسقط طردٌ قَبِله المندوب أو استلمه من `net` بينما لوحةُ الجهات تعدّه ضمن الدلو المُسنَد.
+    const cod = toDec(p.codAmount);
+    const collected = toDec(p.collectedAmount);
+    const counter = toDec(p.counterSettledAmount ?? 0);
     if ((PARCEL_IN_TRANSIT_STATUSES as readonly string[]).includes(p.parcelStatus)) {
-      parcelsInTransit += cod;
+      parcelsInTransit = parcelsInTransit.plus(cod);
     } else if (
       p.parcelStatus === "DELIVERED" &&
       (p.moneyStatus === "UNSETTLED" || p.moneyStatus === "PARTIAL")
     ) {
-      // ما لم يدفعه الزبون بعد = المتبقّي الحيّ − ما قبضته الجهة منه فعلاً (عهدةُ الطرد في الدفتر).
-      const custody = toNum(p.ledgerCustody ?? 0);
-      const remaining = cod - collected - counter - Math.max(0, custody);
-      if (remaining > 0) deliveredUncollected += remaining;
+      const custody = toDec(p.ledgerCustody ?? 0);
+      const remaining = cod
+        .minus(collected)
+        .minus(counter)
+        .minus(Decimal.max(0, custody));
+      if (remaining.gt(0)) deliveredUncollected = deliveredUncollected.plus(remaining);
     }
   }
 
-  // ٤) أجور مستحقّة للمندوب — يُخصَم منها المدفوع/المُسوَّى، مقصوصةً عند صفر لكل جهة (ليس لكل طرد،
-  // فالمقصّ هنا على المجموع لأنّ الجهة الواحدة قد يُوازِن دَينٌ منها فائضاً على طرد آخر — دلالياً
-  // «إجمالي أجورها الصافية»؛ الطرود السالبة تعني تصحيحاً محاسبياً مقبولاً في المجموع).
-  // الإشارةُ من الثابت الواحد `DELIVERY_LEDGER_ENTRY_SIGN` (عبر `deliveryFeeLiabilityDelta`) — لا
-  // قائمةَ محلّية تنجرف عن قاموس الدفتر (كانت `FEE_REFUNDED` تُطرح هنا وتُرفع هناك).
-  let feesOwedRaw = 0;
+  let feesOwedRaw = new Decimal(0);
   for (const e of input.ledger) {
     if (!(DELIVERY_FEE_ENTRY_TYPES as readonly string[]).includes(e.entryType)) continue;
-    feesOwedRaw += deliveryFeeLiabilityDelta(e.entryType as DeliveryFeeEntryType) * toNum(e.amount);
+    const sign = deliveryFeeLiabilityDelta(e.entryType as DeliveryFeeEntryType);
+    feesOwedRaw = feesOwedRaw.plus(toDec(e.amount).times(sign));
   }
-  const feesOwedToThem = Math.max(0, feesOwedRaw);
+  const feesOwedToThem = Decimal.max(0, feesOwedRaw);
 
-  // ٥) العجزُ المحمَّل (ذمّةٌ غير نقديّة) — يُطرح من العهدة الكلّية المُمرَّرة (`cashInHand`) لِيُعرَض
-  // العمود ١ نقداً ماديّاً وحده، ويظهر عموداً خامساً مستقلّاً. صافي المسؤوليّة **لا يتغيّر**:
-  // physicalCash + shortfallOwed = cashInHand المُمرَّرة، فالمجموع كما كان (Codex #1012 P2).
-  const shortfallOwed = toNum(deriveShortfallOwedFromLedger(input.ledger));
-  const physicalCashInHand = cashInHand - shortfallOwed;
+  const shortfallOwed = toDec(deriveShortfallOwedFromLedger(input.ledger));
+  const physicalCashInHand = cashInHand.minus(shortfallOwed);
 
-  const netResponsibility =
-    physicalCashInHand + parcelsInTransit + deliveredUncollected + shortfallOwed - feesOwedToThem;
+  const netResponsibility = physicalCashInHand
+    .plus(parcelsInTransit)
+    .plus(deliveredUncollected)
+    .plus(shortfallOwed)
+    .minus(feesOwedToThem);
 
   return {
     cashInHand: fmt(physicalCashInHand),

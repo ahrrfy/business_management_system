@@ -78,6 +78,8 @@ export const assetsRouter = router({
           category: categoryEnum.optional(),
           branchId: z.number().int().positive().optional(),
           status: statusEnum.optional(),
+          includeDisposed: z.boolean().optional(),
+          q: z.string().trim().max(200).optional(),
         })
         .optional(),
     )

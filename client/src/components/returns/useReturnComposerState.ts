@@ -42,8 +42,18 @@ export function useReturnComposerState(props: ReturnComposerProps) {
     "returns.withdrawRequest",
   );
 
+  const preloadedInv = detail.data;
   const executesImmediately =
-    me.data?.isOwner === true || directReturnPermission.allowed;
+    me.data?.isOwner === true ||
+    me.data?.role === "admin" ||
+    preloadedInv?.directReturnPolicy?.canApproveUnlimited === true ||
+    (directReturnPermission.allowed &&
+      preloadedInv != null &&
+      (Number(preloadedInv.sourcePaidAmountIqd ?? preloadedInv.paidAmount ?? 0) <= 0 ||
+        ((preloadedInv.refundShifts ?? []).some((s) => s.isMine) &&
+          (preloadedInv.directReturnPolicy == null ||
+            preloadedInv.directReturnPolicy.maxRefundAmountIqd == null ||
+            Number(preloadedInv.directReturnPolicy.maxRefundAmountIqd) > 0))));
 
   /**
    * ⭐ في وضع الاعتماد نُحمّل **بنود الطلب** — هي التي سينفّذها الخادم، لا ما يُدخله المدير.

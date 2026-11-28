@@ -456,7 +456,7 @@ export function WorkOrderControlDecisionDialog({
                   </Button>
                 </div>
               ) : (
-                <ApprovalRefundRailPicker preflight={refundPreflight.data ?? null} choice={refundChoice} workOrderId={Number(refundRequest?.workOrderId ?? 0)} />
+                <ApprovalRefundRailPicker preflight={refundPreflight.data ?? null} choice={refundChoice} workOrderId={Number(refundRequest?.workOrderId ?? 0)} operation={refundRequest?.requestType === "REVERSE_DELIVERY" ? "WORKORDER_REVERSE_DELIVERY" : "WORKORDER_CANCEL"} />
               )
             )}
 

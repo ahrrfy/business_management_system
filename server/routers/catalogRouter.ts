@@ -12,6 +12,8 @@ import {
   listActivePosPromotions,
   listByProductIds,
   listByUnitIds,
+  getCategoryCostStats,
+  getLastPurchaseCostForVariant,
   listForPos,
   listForPurchase,
   listForWarehouse,
@@ -1282,48 +1284,7 @@ export const catalogRouter = router({
       if (!canSeeCostForUser(ctx.user)) {
         return { n: 0, minCost: null, maxCost: null, medianCost: null };
       }
-      const d = getDb();
-      if (!d) return { n: 0, minCost: null, maxCost: null, medianCost: null };
-      // فلترة اختيارية: brand أو productType يضيفان دقّةً حين تكون الفئة عريضة.
-      const cats = [
-        input.categoryId != null
-          ? sql`p.categoryId = ${input.categoryId}`
-          : sql`p.categoryId IS NULL`,
-        sql`COALESCE(p.isActive, TRUE) = TRUE`,
-        sql`COALESCE(p.isConsignment, FALSE) = FALSE`,
-        sql`COALESCE(v.isActive, TRUE) = TRUE`,
-        sql`v.costPrice > 0`,
-      ];
-      if (input.excludeProductId)
-        cats.push(sql`p.id <> ${input.excludeProductId}`);
-      if (input.brand && input.brand.trim())
-        cats.push(sql`p.brand = ${input.brand.trim()}`);
-      if (input.productType && input.productType.trim())
-        cats.push(sql`p.productType = ${input.productType.trim()}`);
-      const whereClause = sql.join(cats, sql` AND `);
-      // MySQL 8: نستعمل SUBSTRING_INDEX + GROUP_CONCAT للوسيط الرياضي، أو نأخذ العدد ونحسبه بـTS.
-      const rows = await d.execute(sql`
-        SELECT v.costPrice AS c
-        FROM productVariants v
-        JOIN products p ON p.id = v.productId
-        WHERE ${whereClause}
-        ORDER BY v.costPrice ASC
-      `);
-      // rows = [[{c: '150.00'}, ...], fields]
-      const list = (
-        rows as unknown as [Array<{ c: string | number }>, unknown]
-      )[0]
-        .map((r) => Number(r.c))
-        .filter((n) => Number.isFinite(n) && n > 0);
-      const n = list.length;
-      if (n === 0)
-        return { n: 0, minCost: null, maxCost: null, medianCost: null };
-      const minCost = list[0];
-      const maxCost = list[n - 1];
-      const mid = Math.floor(n / 2);
-      const medianCost =
-        n % 2 === 0 ? (list[mid - 1] + list[mid]) / 2 : list[mid];
-      return { n, minCost, maxCost, medianCost };
+      return getCategoryCostStats(input);
     }),
 
   /**
@@ -1336,38 +1297,10 @@ export const catalogRouter = router({
     .input(z.object({ variantId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
       if (!canSeeCostForUser(ctx.user)) return null;
-      const d = getDb();
-      if (!d) return null;
-      const rows = await d.execute(sql`
-        SELECT poi.total AS total, poi.baseQuantity AS baseQty, poi.createdAt AS at, poi.purchaseOrderId AS poId
-        FROM purchaseOrderItems poi
-        WHERE poi.variantId = ${input.variantId} AND poi.baseQuantity > 0
-        ORDER BY poi.createdAt DESC
-        LIMIT 1
-      `);
-      const row = (
-        rows as unknown as [
-          Array<{
-            total: string | number;
-            baseQty: number;
-            at: Date;
-            poId: number;
-          }>,
-          unknown,
-        ]
-      )[0][0];
-      if (!row) return null;
-      const total = Number(row.total);
-      const baseQty = Number(row.baseQty);
-      if (!Number.isFinite(total) || !Number.isFinite(baseQty) || baseQty <= 0)
-        return null;
-      const unitCost = Math.round((total / baseQty) * 100) / 100;
-      return {
-        unitCost: String(unitCost),
-        receivedAt:
-          row.at instanceof Date ? row.at.toISOString() : String(row.at),
-        purchaseOrderId: Number(row.poId),
-      };
+      const elevated = ctx.user.role === "admin" || ctx.user.isOwner === true;
+      if (!elevated && ctx.user.branchId == null) return null;
+      const scopedBranchId = elevated ? null : Number(ctx.user.branchId);
+      return getLastPurchaseCostForVariant(input.variantId, scopedBranchId);
     }),
 
   /** الباركودات البديلة لوحدة المنتج (aliases): نفس السلعة/التكلفة/السعر/المخزون بعدّة باركودات. */

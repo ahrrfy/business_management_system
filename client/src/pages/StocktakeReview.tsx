@@ -432,7 +432,7 @@ export default function StocktakeReview() {
         "سيُقفل عدّ هذه المنتجات إدارياً كي لا يتغير بعد المراجعة، بينما يستمر العمال في عدّ المنتجات المتبقية. لا تُرحّل حركة مخزون أو قيد مالي حتى الاعتماد النهائي للجلسة.",
       confirmText: "اعتماد المحدد ومتابعة الجرد",
     });
-    if (ok) (canOperation("stocktakes.approveItems") && approveItems.mutate({ sessionId, variantIds: ids }));
+    if (ok) (canOperation("stocktakes.approveItems") && approveItems.mutate({ sessionId, variantIds: ids, autoAdjust }));
   }
 
   function submitReopen() {
@@ -545,7 +545,7 @@ export default function StocktakeReview() {
       r.diff != null &&
       r.diff !== 0 &&
       !r.overThreshold &&
-      s.directUnderThreshold
+      effectiveDirectUnderThreshold
     ) {
       // ضمن الحدّ: تثبيت التصنيف فوراً كقرار تسوية صريح — نفس أثر التسوية التلقائية مع حفظ السبب
       // (وإلا ضاع السبب وسُجِّل «غير محدد» في القرار التلقائي عند الاعتماد).
@@ -599,7 +599,7 @@ export default function StocktakeReview() {
         }))
       )
         return;
-      (canOperation("stocktakes.firstSign") && firstSign.mutate({ sessionId }));
+      (canOperation("stocktakes.firstSign") && firstSign.mutate({ sessionId, autoAdjust }));
     } else setConfirmOpen(true);
   }
 
@@ -1142,7 +1142,7 @@ export default function StocktakeReview() {
       </Card>
 
       <ReviewDecisionDialogs {...{ conflictRow, setConflictFor, canOperation, resolveConflict, isOperational, sessionId, openRecount, reopenFor, setReopenFor, reopenReason, setReopenReason, submitReopen, reopenItemReview, recountFor, setRecountFor, recountReason, setRecountReason, submitRecount, requestRecount }} />
-      <ReviewApprovalDialogs {...{ valuationRefreshOpen, setValuationRefreshOpen, valuationIntegrity, valuationRefreshReason, setValuationRefreshReason, refreshOpeningValuation, submitValuationRefresh, canOperation, confirmOpen, setConfirmOpen, isOpening, s, autoCount, adjustExplicit, keepCount, totals, hasShort, hasOver, ledgerPreview, noReasonCount, negativeSettleCount, barriers, approve, sessionId }} actorName={me.data?.name} />
+      <ReviewApprovalDialogs {...{ valuationRefreshOpen, setValuationRefreshOpen, valuationIntegrity, valuationRefreshReason, setValuationRefreshReason, refreshOpeningValuation, submitValuationRefresh, canOperation, confirmOpen, setConfirmOpen, isOpening, s, autoCount, adjustExplicit, keepCount, totals, hasShort, hasOver, ledgerPreview, noReasonCount, negativeSettleCount, barriers, approve, sessionId, autoAdjust }} actorName={me.data?.name} />
     </div>
   );
 }

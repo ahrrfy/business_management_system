@@ -32,7 +32,36 @@ import {
 } from "@shared/refundRail";
 import { type Actor, requireDb, withTx } from "../tx";
 import { autoDecideForActiveOwner } from "../approval/ownerAutoDecision";
+import { logAuditTx } from "../auditService";
+import { publishRealtimeEvent } from "../../realtime";
+import {
+  REALTIME_EVENT_TYPES,
+  type WorkOrderStatusChangedPayload,
+  type ReceptionQueueUpdatedPayload,
+} from "@shared/realtimeEvents";
 import { recordWorkOrderEvent } from "../workOrderEvents";
+
+function emitWorkOrderControlRealtime(
+  workOrderId: number,
+  branchId: number,
+  status: string,
+  userId: number,
+) {
+  try {
+    publishRealtimeEvent<WorkOrderStatusChangedPayload>(
+      REALTIME_EVENT_TYPES.WORK_ORDER_STATUS_CHANGED,
+      { workOrderId, branchId, newStatus: status, updatedBy: userId },
+      branchId ? { branchId } : undefined,
+    );
+    publishRealtimeEvent<ReceptionQueueUpdatedPayload>(
+      REALTIME_EVENT_TYPES.RECEPTION_QUEUE_UPDATED,
+      { orderId: workOrderId, branchId, status, readyForPickup: status === "READY" },
+      branchId ? { branchId } : undefined,
+    );
+  } catch {
+    // fail-safe
+  }
+}
 import { workOrderFeeHeldNet } from "./deliveryFeeRefund";
 import { assertWorkOrderBranch, loadWorkOrder } from "./helpers";
 import { cancelWorkOrderInTx, type WorkOrderCancelMaterialDecision } from "./cancel";
@@ -312,14 +341,38 @@ export async function requestWorkOrderControl(
       branchId: Number(wo.branchId),
       seq: id,
     });
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(wo.branchId) },
+      {
+        action: "workOrder.requestControl",
+        entityType: "workOrder",
+        entityId: input.workOrderId,
+        branchId: Number(wo.branchId),
+        newValue: {
+          controlRequestId: id,
+          requestType: input.requestType,
+          baseVersion: input.baseVersion,
+          reason,
+        },
+      },
+    );
     const row = await loadExistingByKey(tx, requestKey);
-    return { ...row!, replayed: false as const };
+    return { ...row!, workOrderStatus: wo.status, replayed: false as const };
   }, { gate: "NONE" }));
   const approved = await autoDecideForActiveOwner(actor, {
     kind: "workOrder.control.approve",
     id: Number(result.id),
     reason,
   });
+  if (!approved && !result.replayed) {
+    emitWorkOrderControlRealtime(
+      input.workOrderId,
+      Number(result.branchId),
+      String((result as { workOrderStatus?: string }).workOrderStatus ?? "RECEIVED"),
+      actor.userId,
+    );
+  }
   return approved ? { ...result, status: "APPROVED" as const } : result;
 }
 
@@ -600,10 +653,64 @@ export async function approveWorkOrderControlRequest(
       branchId: Number(request.branchId),
       seq: id,
     });
-    return { request: { ...request, status: "APPROVED" as const, reviewedBy: actor.userId, reviewedAt, appliedAt: reviewedAt }, replayed: false as const };
+    if (request.requestType === "CANCEL") {
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId: Number(request.branchId) },
+        {
+          action: "workOrder.cancel",
+          entityType: "workOrder",
+          entityId: Number(request.workOrderId),
+          branchId: Number(request.branchId),
+          oldValue: { status: wo.status },
+          newValue: {
+            status: "CANCELLED",
+            reason: request.reason,
+            controlRequestId: id,
+            reviewNote: note,
+          },
+        },
+      );
+    }
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(request.branchId) },
+      {
+        action: "workOrder.approveControl",
+        entityType: "workOrder",
+        entityId: Number(request.workOrderId),
+        branchId: Number(request.branchId),
+        newValue: {
+          controlRequestId: id,
+          requestType: request.requestType,
+          reason: request.reason,
+          reviewNote: note,
+        },
+      },
+    );
+    const updatedWo = (
+      await tx
+        .select({ status: workOrders.status })
+        .from(workOrders)
+        .where(eq(workOrders.id, Number(request.workOrderId)))
+        .limit(1)
+    )[0];
+    return {
+      request: { ...request, status: "APPROVED" as const, reviewedBy: actor.userId, reviewedAt, appliedAt: reviewedAt },
+      finalWoStatus: String(updatedWo?.status ?? wo.status),
+      replayed: false as const,
+    };
   }));
   if ("stale" in result) {
     throw new TRPCError({ code: "CONFLICT", message: "تغيّرت نسخة أمر الشغل؛ وُسم الطلب قديماً وافتح طلباً جديداً" });
+  }
+  if (!result.replayed) {
+    emitWorkOrderControlRealtime(
+      Number(result.request.workOrderId),
+      Number(result.request.branchId),
+      String((result as { finalWoStatus?: string }).finalWoStatus ?? "READY"),
+      actor.userId,
+    );
   }
   return result;
 }
@@ -614,7 +721,7 @@ export async function rejectWorkOrderControlRequest(
   reason: string,
 ) {
   const note = normalizedReason(reason, "الرفض");
-  return withTx(async (tx) => {
+  const res = await withTx(async (tx) => {
     await assertOperationAuthorityTx(tx, actor, "workOrders.rejectControl", actor.role === "admin" || actor.role === "manager");
     const request = (
       await tx.select().from(workOrderControlRequests)
@@ -644,8 +751,43 @@ export async function rejectWorkOrderControlRequest(
       branchId: Number(request.branchId),
       seq: id,
     });
-    return { request: { ...request, status: "REJECTED" as const, reviewedBy: actor.userId, reviewedAt, reviewNote: note }, replayed: false as const };
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(request.branchId) },
+      {
+        action: "workOrder.rejectControl",
+        entityType: "workOrder",
+        entityId: Number(request.workOrderId),
+        branchId: Number(request.branchId),
+        newValue: {
+          controlRequestId: id,
+          requestType: request.requestType,
+          reason: note,
+        },
+      },
+    );
+    const currentWo = (
+      await tx
+        .select({ status: workOrders.status })
+        .from(workOrders)
+        .where(eq(workOrders.id, Number(request.workOrderId)))
+        .limit(1)
+    )[0];
+    return {
+      request: { ...request, status: "REJECTED" as const, reviewedBy: actor.userId, reviewedAt, reviewNote: note },
+      currentWoStatus: String(currentWo?.status ?? "RECEIVED"),
+      replayed: false as const,
+    };
   }, { gate: "NONE" });
+  if (!res.replayed) {
+    emitWorkOrderControlRealtime(
+      Number(res.request.workOrderId),
+      Number(res.request.branchId),
+      String((res as { currentWoStatus?: string }).currentWoStatus ?? "RECEIVED"),
+      actor.userId,
+    );
+  }
+  return res;
 }
 
 export async function withdrawWorkOrderControlRequest(
@@ -654,7 +796,7 @@ export async function withdrawWorkOrderControlRequest(
   reason?: string | null,
 ) {
   const note = reason?.trim() || "سحب الطالب طلبه قبل المراجعة";
-  return withTx(async (tx) => {
+  const res = await withTx(async (tx) => {
     const request = (
       await tx.select().from(workOrderControlRequests)
         .where(eq(workOrderControlRequests.id, id)).for("update").limit(1)
@@ -707,8 +849,43 @@ export async function withdrawWorkOrderControlRequest(
       branchId: Number(request.branchId),
       seq: id,
     });
-    return { request: { ...request, status: "REJECTED" as const, reviewedBy: actor.userId, reviewedAt, reviewNote }, replayed: false as const };
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: Number(request.branchId) },
+      {
+        action: "workOrder.withdrawControl",
+        entityType: "workOrder",
+        entityId: Number(request.workOrderId),
+        branchId: Number(request.branchId),
+        newValue: {
+          controlRequestId: id,
+          requestType: request.requestType,
+          reason: reviewNote,
+        },
+      },
+    );
+    const currentWo = (
+      await tx
+        .select({ status: workOrders.status })
+        .from(workOrders)
+        .where(eq(workOrders.id, Number(request.workOrderId)))
+        .limit(1)
+    )[0];
+    return {
+      request: { ...request, status: "REJECTED" as const, reviewedBy: actor.userId, reviewedAt, reviewNote },
+      currentWoStatus: String(currentWo?.status ?? "RECEIVED"),
+      replayed: false as const,
+    };
   }, { gate: "NONE" });
+  if (!res.replayed) {
+    emitWorkOrderControlRealtime(
+      Number(res.request.workOrderId),
+      Number(res.request.branchId),
+      String((res as { currentWoStatus?: string }).currentWoStatus ?? "RECEIVED"),
+      actor.userId,
+    );
+  }
+  return res;
 }
 
 export async function getWorkOrderControlPreflight(
