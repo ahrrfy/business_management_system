@@ -58,11 +58,7 @@ function source(mode: Mode): DecisionSource {
       };
       const db = requireDb();
       if (mode === "charge") {
-        if (
-          !can("delivery.fulfillment.charges.approve") ||
-          !authority.costVisible
-        )
-          return [];
+        if (!can("delivery.fulfillment.charges.approve")) return [];
         const rows = await db
           .select({
             charge: fulfillmentCharges,
@@ -84,8 +80,9 @@ function source(mode: Mode): DecisionSource {
         return rows
           .filter(
             ({ charge }) =>
-              money(charge.externalCost).isZero() ||
-              charge.createdBy !== actor.userId,
+              (!money(charge.externalCost).gt(0) || authority.costVisible) &&
+              (Boolean(authority.user.isOwner) ||
+                Number(charge.createdBy) !== Number(actor.userId)),
           )
           .map(({ charge, party, branch }) =>
             buildRow(
@@ -103,7 +100,9 @@ function source(mode: Mode): DecisionSource {
                 expectedVersion: charge.version,
                 summaryItems: [
                   { label: charge.description, unitPrice: charge.amount },
-                  { label: "التكلفة الخارجية", unitPrice: charge.externalCost },
+                  ...(authority.costVisible
+                    ? [{ label: "التكلفة الخارجية", unitPrice: charge.externalCost }]
+                    : []),
                 ],
               },
               scope.now,

@@ -244,6 +244,7 @@ export const printPosRouter = router({
         branchId: effectiveBranchId,
         creditApproved: approvedBy != null,
         managerOverrideByUserId: approvedBy ?? undefined,
+        priceApprovedBy: approvedBy ?? null,
         priceOverrideApproved: priceOverrideApprovedBy != null,
         requireExternalPaymentAttempt: true,
       };

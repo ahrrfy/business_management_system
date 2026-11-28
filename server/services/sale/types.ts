@@ -176,6 +176,8 @@ export interface CreateSaleInput {
   /** B5: userId لمدير وُثِّقَت هويته خادمياً (الراوتر يمرّره بعد verifyManagerApproval) —
    *  الخدمة تُنشئ صفّ creditApproval ذرّياً داخل نفس withTx (مرتبط بالعميل، single-use، 5min TTL). */
   managerOverrideByUserId?: number;
+  /** Verified manager/approver userId whose operational caps govern discount/price overrides. */
+  priceApprovedBy?: number | null;
   /** تاريخ استحقاق الفاتورة (YYYY-MM-DD) — للبيع الآجل. يظهر في AR aging والتنبيهات. */
   dueDate?: string | null;
   /**

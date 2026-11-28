@@ -1424,6 +1424,7 @@ export const saleRouter = router({
         sourceType: "POS" as const,
         creditApproved: approvedBy != null,
         managerOverrideByUserId: approvedBy ?? undefined,
+        priceApprovedBy: approvedBy ?? null,
         priceOverrideApproved: priceOverrideApprovedBy != null,
         requireExternalPaymentAttempt: true,
       };

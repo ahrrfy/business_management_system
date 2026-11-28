@@ -183,7 +183,9 @@ export function OfflineOutboxRow({
         </span>
       </div>
       <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
-        <span dir="ltr">{fmt(item.total)} د.ع</span>
+        <span dir="ltr">
+          {item.kind === "RETURN" ? `-${fmt(item.total)}` : fmt(item.total)} د.ع
+        </span>
         {item.status === "SENT" && item.resultInvoiceNumber ? (
           <span className="flex min-w-0 items-center gap-1 font-mono" dir="ltr">
             <CheckCircle2

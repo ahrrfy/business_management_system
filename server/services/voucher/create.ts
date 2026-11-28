@@ -52,6 +52,8 @@ import type { VoucherInput, VoucherResult } from "./types";
 import { createHash } from "node:crypto";
 import { voucherApprovalTrigger } from "@shared/approvalTriggers";
 import { planApproval, resolveApprovalActor } from "../approval/ownerGate";
+import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
+import { isPaymentVoucherWithinCap } from "@shared/atomicPermissions";
 import { logAuditTx } from "../auditService";
 import {
   isCanonicalPurchaseUsdSystemPaymentRequest,
@@ -1039,8 +1041,17 @@ export async function createVoucherTx(
   );
   // المسار الأول — الدستور المالي: سند القبض التشغيلي ينفذ مباشرةً في درج الكاشير المستلم الفعلي.
   // بوابات الاعتماد محصورة في الصرف (خروج مال MONEY_OUT) والطلبات النظامية (محو أثر ERASE_EFFECT).
+  const actorAuthority = await loadCurrentOperationalAuthorityTx(
+    tx,
+    actor.userId,
+  );
+  const exceedsPaymentVoucherCap =
+    direction === "OUT" &&
+    !actorAuthority.isOwner &&
+    !isPaymentVoucherWithinCap(toDbMoney(money(input.amount)), actorAuthority.caps);
   const needsApproval =
     direction === "OUT" ||
+    exceedsPaymentVoucherCap ||
     forcePendingApproval ||
     options?.systemRequest != null;
   const resolvedActor = await resolveApprovalActor(tx, actor);

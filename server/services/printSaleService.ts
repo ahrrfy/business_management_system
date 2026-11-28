@@ -71,6 +71,12 @@ import {
 import { assertPosPaymentMethodEnabled } from "./posPaymentPolicy";
 import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "./idempotency";
 import { appErrorMessage } from "@shared/errors";
+import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
+import {
+  isCreditSaleWithinCap,
+  isDiscountAmountWithinCap,
+  isDiscountPercentWithinCap,
+} from "@shared/atomicPermissions";
 import type { RecipeLineSelection } from "@shared/recipeVariantSelection";
 import {
   assertNoUnexpectedRecipeSelections,
@@ -155,6 +161,8 @@ export interface CreatePrintSaleInput extends CheckoutChargesInput {
   creditApprovalId?: number;
   /** B5: userId لمدير وُثِّقَت هويته خادمياً ⇒ تُنشأ Approval ذرّياً داخل withTx. */
   managerOverrideByUserId?: number;
+  /** Verified manager/approver userId whose operational caps govern discount/price overrides. */
+  priceApprovedBy?: number | null;
   dueDate?: string | null;
   /** تقريب نقدي عراقي للبيع النقدي الكامل (يضبطه POS). */
   cashRoundIQD?: boolean;
@@ -735,6 +743,8 @@ export async function createPrintSaleInTx(
     // الانحراف عن السعر المرجعيّ أيضاً ⇒ سياستان مختلفتان لنفس القرار الماليّ على شاشتين. توحيدُهما
     // هنا يُغلق الباب الخلفيّ: تنازلٌ سعريّ كبيرٌ فوق التكلفة كان يمرّ بلا اعتمادٍ ولا وسمٍ تدقيقيّ.
     let manualDiscountGateTriggered = false;
+    let maxManualLineDiscountPct = 0;
+    let sumManualLineDiscountsD = money(0);
     let referenceGross = money(0);
 
     for (let idx = 0; idx < input.lines.length; idx++) {
@@ -753,7 +763,21 @@ export async function createPrintSaleInTx(
         discountPercent: l.discountPercent ?? null,
         discountAmount: l.discountAmount ?? null,
       });
-      referenceGross = referenceGross.plus(round2((listRef ?? unitPrice).times(money(l.quantity))));
+      const lineRefGross = round2((listRef ?? unitPrice).times(money(l.quantity)));
+      referenceGross = referenceGross.plus(lineRefGross);
+      const lineTotalD = round2(money(lineRes.total));
+      if (listRef != null && lineRefGross.gt(0) && lineTotalD.lt(lineRefGross)) {
+        const lineManualDisc = round2(lineRefGross.minus(lineTotalD));
+        sumManualLineDiscountsD = sumManualLineDiscountsD.plus(lineManualDisc);
+        const linePct = lineManualDisc
+          .div(lineRefGross)
+          .times(100)
+          .toDecimalPlaces(4)
+          .toNumber();
+        if (linePct > maxManualLineDiscountPct) {
+          maxManualLineDiscountPct = linePct;
+        }
+      }
       const variant = varMap.get(l.variantId)!;
       const isStocked = variant.isService !== true;
       if (lineDiscountExceedsThreshold(listRef ?? money(0), money(l.quantity), lineRes.total)) {
@@ -850,13 +874,79 @@ export async function createPrintSaleInTx(
     //     الخدمة يدوياً ⇒ نَمنع سعراً/خصماً يَنزل بالخدمة/الفاتورة تحت كلفة موادها بلا موافقة مدير.
     //     المنطق مشترك في billing.isInvoiceBelowCost (نفس سياسة saleService)؛ خدمات بلا وصفة (تكلفة=صفر)
     //     تَبقى مسموحة بأي سعر.
-    const belowCost = isInvoiceBelowCost(computed, totals.subtotal, totals.discountAmount, costTotal);
-    if ((belowCost || manualDiscountGateTriggered) && !input.priceOverrideApproved) {
+    const sellerAuthority = await loadCurrentOperationalAuthorityTx(
+      tx,
+      actor.userId,
+    );
+    const verifiedOverrideManagerId =
+      input.managerOverrideByUserId ?? input.priceApprovedBy ?? null;
+    const signingManagerAuthority =
+      verifiedOverrideManagerId != null &&
+      Number(verifiedOverrideManagerId) !== Number(actor.userId)
+        ? await loadCurrentOperationalAuthorityTx(
+            tx,
+            Number(verifiedOverrideManagerId),
+          )
+        : verifiedOverrideManagerId != null
+          ? sellerAuthority
+          : null;
+    const governingDiscountAuthority = signingManagerAuthority ?? sellerAuthority;
+
+    const totalManualDiscountD = Decimal.max(
+      sumManualLineDiscountsD,
+      money(totals.discountAmount),
+      Decimal.max(money(0), round2(referenceGross.minus(round2(invoiceNet)))),
+    );
+    const overallManualDiscountPct =
+      referenceGross.gt(0) && totalManualDiscountD.gt(0)
+        ? totalManualDiscountD
+            .div(referenceGross)
+            .times(100)
+            .toDecimalPlaces(4)
+            .toNumber()
+        : 0;
+    const effectiveManualDiscountPct = Math.max(
+      maxManualLineDiscountPct,
+      overallManualDiscountPct,
+    );
+    const hasAnyManualDiscount =
+      totalManualDiscountD.gt(0) || effectiveManualDiscountPct > 0;
+    const discountPctWithinCap =
+      !hasAnyManualDiscount ||
+      governingDiscountAuthority.isOwner ||
+      isDiscountPercentWithinCap(
+        effectiveManualDiscountPct,
+        governingDiscountAuthority.caps,
+      );
+    const discountAmtWithinCap =
+      !hasAnyManualDiscount ||
+      governingDiscountAuthority.isOwner ||
+      isDiscountAmountWithinCap(
+        toDbMoney(totalManualDiscountD),
+        governingDiscountAuthority.caps,
+      );
+
+    if (hasAnyManualDiscount && (!discountPctWithinCap || !discountAmtWithinCap)) {
+      const whyMsg = !discountPctWithinCap
+        ? `نسبة الخصم اليدوي (${effectiveManualDiscountPct.toFixed(2)}%) تتجاوز السقف المسموح (${governingDiscountAuthority.caps.maxDiscountPercent ?? 0}%)`
+        : `مبلغ الخصم اليدوي (${totalManualDiscountD.toFixed(2)} د.ع) يتجاوز السقف المسموح (${governingDiscountAuthority.caps.maxDiscountAmountIqd ?? "0.00"} د.ع)`;
       throw new TRPCError({
-        code: "FORBIDDEN",
-        message: belowCost
-          ? "بيع خدمة بأقل من تكلفة موادها يتطلب موافقة مدير."
-          : `خصمٌ يتجاوز ${Math.round(MANUAL_DISCOUNT_APPROVAL_THRESHOLD * 100)}٪ عن السعر المرجعيّ يتطلب موافقة مدير.`,
+        code: input.offlineCapture ? "PRECONDITION_FAILED" : "FORBIDDEN",
+        message: appErrorMessage({
+          what: "قيمة الخصم تتجاوز السقف التشغيلي — يتطلب موافقة مدير",
+          why: whyMsg,
+          doThis: signingManagerAuthority
+            ? "استعن بحساب مالك او مدير اعلى سقفا لاعتماد هذا الخصم او خفض قيمة الخصم"
+            : "اطلب موافقة مدير يملك سقف خصم كافيا او خفض الخصم ضمن السقف المسموح",
+        }),
+      });
+    }
+
+    const belowCost = isInvoiceBelowCost(computed, totals.subtotal, totals.discountAmount, costTotal);
+    if (belowCost && !input.priceOverrideApproved) {
+      throw new TRPCError({
+        code: input.offlineCapture ? "PRECONDITION_FAILED" : "FORBIDDEN",
+        message: "بيع خدمة بأقل من تكلفة موادها يتطلب موافقة مدير.",
       });
     }
 
@@ -987,11 +1077,58 @@ export async function createPrintSaleInTx(
           });
           effectivePrintApprovalId = created.id;
         }
-        await validateApproval(tx, effectivePrintApprovalId!, input.customerId, unpaid, {
+        const validatedApproval = await validateApproval(tx, effectivePrintApprovalId!, input.customerId, unpaid, {
           branchId: input.branchId,
           consumerUserId: actor.userId,
         });
+        if (
+          input.paymentMode !== "COD" &&
+          !input.codDispatchPending &&
+          !input.isReservation
+        ) {
+          const creditApproverAuthority =
+            signingManagerAuthority &&
+            Number(validatedApproval.approvedBy) ===
+              Number(verifiedOverrideManagerId)
+              ? signingManagerAuthority
+              : await loadCurrentOperationalAuthorityTx(
+                  tx,
+                  Number(validatedApproval.approvedBy),
+                );
+          if (
+            !creditApproverAuthority.isOwner &&
+            !isCreditSaleWithinCap(
+              toDbMoney(unpaid),
+              creditApproverAuthority.caps,
+            )
+          ) {
+            throw new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: appErrorMessage({
+                what: "تجاوز سقف البيع الاجل للمدير المعتمد — تلزم موافقة مدير اعلى",
+                why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح للمدير المعتمد (${creditApproverAuthority.caps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+                doThis: "اطلب اعتماد مالك او مدير بسقف ائتماني اعلى او حصل المبلغ نقدا",
+              }),
+            });
+          }
+        }
       } else {
+        if (
+          input.paymentMode !== "COD" &&
+          !input.codDispatchPending &&
+          !input.isReservation &&
+          !sellerAuthority.isOwner &&
+          !isCreditSaleWithinCap(toDbMoney(unpaid), sellerAuthority.caps)
+        ) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "تجاوز سقف البيع الاجل — تلزم موافقة مدير",
+              why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح لحسابك (${sellerAuthority.caps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+              doThis: "اطلب من المدير اعتماد التجاوز بسقف صريح او حصل كامل المبلغ نقدا",
+            }),
+          });
+        }
         // م١ (PR-1) — جذرُ «عميلٌ جديد يُرفض توصيلُه من الاستقبال ويُقبل من المتجر»: كان الفحص
         // هنا نسخةً محلّية **بلا فرع COD**، فحدّ «0» (افتراض كلّ عميلٍ جديد) يحجب طلبَ توصيلٍ لا
         // يترك ديناً أصلاً. الحارس الواحد `assertCreditLimit` (server/lib/credit.ts): null = بلا

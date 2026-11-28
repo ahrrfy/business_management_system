@@ -585,6 +585,7 @@ export async function computeCommissionRun(
         fixedBonus: toDbMoney(fixedBonus),
         commissionAmount: toDbMoney(totalLineCommission),
         detail: {
+          computedByUserId: actor.userId,
           digitalExclusionPolicy: DIGITAL_COMMISSION_POLICY,
           planName: plan.name,
           tierMode: plan.tierMode,
@@ -636,7 +637,10 @@ export async function computeCommissionRun(
         totalBaseReturns: toDbMoney(runTotals?.totalBaseReturns ?? "0"),
         totalCommission: toDbMoney(runTotals?.totalCommission ?? "0"),
         version: sql`${commissionRuns.version} + 1`,
-        createdBy: actor.userId,
+        createdBy:
+          scopedBranchId != null && existing?.createdBy != null
+            ? existing.createdBy
+            : actor.userId,
         computedAt: new Date(),
       })
       .where(eq(commissionRuns.id, runId));

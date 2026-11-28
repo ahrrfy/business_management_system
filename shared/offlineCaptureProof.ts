@@ -74,6 +74,12 @@ function normalizeQtyStr(val: unknown): string {
   return n.toFixed(3);
 }
 
+function normalizeQtyStrV5(val: unknown): string {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return String(val ?? "");
+  return n.toFixed(4);
+}
+
 function normalizeRecipeSelectionsForProof(raw: unknown): Array<{ recipeLineId: number; variantId: number }> | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
   return [...raw]
@@ -146,7 +152,226 @@ export function buildGrantEnvelopeSigningString(params: {
   return `alroya.offline.grant_token.v4|${params.keyId}|${params.grantId}|${Number(params.userId)}|${Number(params.branchId)}|${Number(params.shiftId)}|${Number(params.issuedAtServerMs)}|${Number(params.expiresAtServerMs)}`;
 }
 
-export function buildOfflineCaptureProofPreimage(
+export function normalizeSalePayloadForCaptureProofV5(rawPayload: unknown): unknown {
+  if (!rawPayload || typeof rawPayload !== "object") return rawPayload;
+  const p = rawPayload as Record<string, unknown>;
+  if (!Array.isArray(p.lines)) {
+    return rawPayload;
+  }
+  const pay =
+    p.payment && typeof p.payment === "object"
+      ? (p.payment as Record<string, unknown>)
+      : null;
+  const rawLegs =
+    Array.isArray(p.payments) && p.payments.length > 0
+      ? p.payments
+      : pay
+        ? [pay]
+        : [];
+  const attr =
+    p.attribution && typeof p.attribution === "object"
+      ? (p.attribution as Record<string, unknown>)
+      : null;
+  return {
+    customerId: p.customerId != null ? Number(p.customerId) : null,
+    priceTier: typeof p.priceTier === "string" ? p.priceTier : null,
+    lines: p.lines.map((rawLine) => {
+      const l = (rawLine ?? {}) as Record<string, unknown>;
+      const recipeSelections = normalizeRecipeSelectionsForProof(l.recipeSelections);
+      return {
+        variantId: Number(l.variantId),
+        productUnitId: Number(l.productUnitId),
+        quantity: normalizeQtyStrV5(l.quantity),
+        unitPriceOverride: normalizeMoneyStr(l.unitPriceOverride),
+        discountPercent: normalizeMoneyStr(l.discountPercent),
+        discountAmount: normalizeMoneyStr(l.discountAmount),
+        promotionId: l.promotionId != null ? Number(l.promotionId) : null,
+        promotionDiscount: normalizeMoneyStr(l.promotionDiscount),
+        cashierDiscountAmount: normalizeMoneyStr(l.cashierDiscountAmount),
+        isGift: Boolean(l.isGift),
+        ...(recipeSelections ? { recipeSelections } : {}),
+      };
+    }),
+    invoiceDiscount: normalizeMoneyStr(p.invoiceDiscount),
+    deliveryFee: normalizeMoneyStr(p.deliveryFee),
+    deliveryFree: Boolean(p.deliveryFree),
+    taxRatePercent: normalizeMoneyStr(p.taxRatePercent),
+    couponCode:
+      typeof p.couponCode === "string" && p.couponCode.trim()
+        ? p.couponCode.trim()
+        : null,
+    payment: pay
+      ? {
+          amount: normalizeMoneyStr(pay.amount),
+          method: String(pay.method ?? ""),
+        }
+      : null,
+    payments: rawLegs.map((rawLeg) => {
+      const leg = (rawLeg ?? {}) as Record<string, unknown>;
+      const method = String(leg.method ?? "");
+      return {
+        amount: normalizeMoneyStr(leg.amount),
+        method,
+        reference:
+          method === "CASH" &&
+          typeof leg.reference === "string" &&
+          leg.reference.trim()
+            ? leg.reference.trim()
+            : null,
+      };
+    }),
+    cashRoundIQD: Boolean(p.cashRoundIQD),
+    notes: typeof p.notes === "string" && p.notes.trim() ? p.notes.trim() : null,
+    salesRepId: p.salesRepId != null ? Number(p.salesRepId) : null,
+    attribution: attr
+      ? {
+          repId: attr.repId != null ? Number(attr.repId) : null,
+          mode: typeof attr.mode === "string" ? attr.mode : null,
+        }
+      : null,
+  };
+}
+
+export function normalizePayloadForCaptureProofV5(
+  kind: OfflineCaptureProofFields["kind"],
+  rawPayload: unknown,
+): unknown {
+  if (kind === "SALE") {
+    return normalizeSalePayloadForCaptureProofV5(rawPayload);
+  }
+  if (!rawPayload || typeof rawPayload !== "object") return rawPayload;
+  const p = rawPayload as Record<string, unknown>;
+  if (kind === "PRINT_SALE" && Array.isArray(p.lines)) {
+    const pay =
+      p.payment && typeof p.payment === "object"
+        ? (p.payment as Record<string, unknown>)
+        : null;
+    return {
+      customerId: p.customerId != null ? Number(p.customerId) : null,
+      contactName:
+        typeof p.contactName === "string" && p.contactName.trim()
+          ? p.contactName.trim()
+          : null,
+      contactPhone:
+        typeof p.contactPhone === "string" && p.contactPhone.trim()
+          ? p.contactPhone.trim()
+          : null,
+      priceTier: typeof p.priceTier === "string" ? p.priceTier : null,
+      lines: p.lines.map((rawLine) => {
+        const l = (rawLine ?? {}) as Record<string, unknown>;
+        const recipeSelections = normalizeRecipeSelectionsForProof(l.recipeSelections);
+        return {
+          variantId: Number(l.variantId),
+          productUnitId: Number(l.productUnitId),
+          quantity: normalizeQtyStrV5(l.quantity),
+          unitPriceOverride: normalizeMoneyStr(l.unitPriceOverride),
+          ...(recipeSelections ? { recipeSelections } : {}),
+        };
+      }),
+      invoiceDiscount: normalizeMoneyStr(p.invoiceDiscount),
+      payment: pay
+        ? {
+            amount: normalizeMoneyStr(pay.amount),
+            method: String(pay.method ?? ""),
+          }
+        : null,
+      cashRoundIQD: Boolean(p.cashRoundIQD),
+      notes: typeof p.notes === "string" && p.notes.trim() ? p.notes.trim() : null,
+    };
+  }
+  if (kind === "RECEPTION") {
+    const reg =
+      p.regularSale && typeof p.regularSale === "object"
+        ? (p.regularSale as Record<string, unknown>)
+        : null;
+    const prn =
+      p.printSale && typeof p.printSale === "object"
+        ? (p.printSale as Record<string, unknown>)
+        : null;
+    return {
+      customerId: p.customerId != null ? Number(p.customerId) : null,
+      contactName:
+        typeof p.contactName === "string" && p.contactName.trim()
+          ? p.contactName.trim()
+          : null,
+      contactPhone:
+        typeof p.contactPhone === "string" && p.contactPhone.trim()
+          ? p.contactPhone.trim()
+          : null,
+      priceTier: typeof p.priceTier === "string" ? p.priceTier : null,
+      paymentMethod: String(p.paymentMethod ?? "CASH"),
+      paidAmount: normalizeMoneyStr(p.paidAmount),
+      regularSale:
+        reg && Array.isArray(reg.lines)
+          ? {
+              amount: normalizeMoneyStr(reg.amount),
+              invoiceDiscount: normalizeMoneyStr(reg.invoiceDiscount),
+              lines: reg.lines.map((rawLine) => {
+                const l = (rawLine ?? {}) as Record<string, unknown>;
+                const recipeSelections = normalizeRecipeSelectionsForProof(l.recipeSelections);
+                return {
+                  variantId: Number(l.variantId),
+                  productUnitId: Number(l.productUnitId),
+                  quantity: normalizeQtyStrV5(l.quantity),
+                  unitPriceOverride: normalizeMoneyStr(l.unitPriceOverride),
+                  discountPercent: normalizeMoneyStr(l.discountPercent),
+                  discountAmount: normalizeMoneyStr(l.discountAmount),
+                  promotionId: l.promotionId != null ? Number(l.promotionId) : null,
+                  promotionDiscount: normalizeMoneyStr(l.promotionDiscount),
+                  cashierDiscountAmount: normalizeMoneyStr(l.cashierDiscountAmount),
+                  isGift: Boolean(l.isGift),
+                  ...(recipeSelections ? { recipeSelections } : {}),
+                };
+              }),
+            }
+          : null,
+      printSale:
+        prn && Array.isArray(prn.lines)
+          ? {
+              amount: normalizeMoneyStr(prn.amount),
+              lines: prn.lines.map((rawLine) => {
+                const l = (rawLine ?? {}) as Record<string, unknown>;
+                const recipeSelections = normalizeRecipeSelectionsForProof(l.recipeSelections);
+                return {
+                  variantId: Number(l.variantId),
+                  productUnitId: Number(l.productUnitId),
+                  quantity: normalizeQtyStrV5(l.quantity),
+                  unitPriceOverride: normalizeMoneyStr(l.unitPriceOverride),
+                  ...(recipeSelections ? { recipeSelections } : {}),
+                };
+              }),
+            }
+          : null,
+    };
+  }
+  if (kind === "RETURN" && Array.isArray(p.lines)) {
+    const ref =
+      p.refund && typeof p.refund === "object"
+        ? (p.refund as Record<string, unknown>)
+        : null;
+    return {
+      invoiceId: Number(p.invoiceId),
+      lines: p.lines.map((rawLine) => {
+        const l = (rawLine ?? {}) as Record<string, unknown>;
+        return {
+          invoiceItemId: Number(l.invoiceItemId),
+          baseQuantity: Number(l.baseQuantity),
+        };
+      }),
+      refund: ref
+        ? {
+            amount: normalizeMoneyStr(ref.amount),
+            method: String(ref.method ?? "CASH"),
+          }
+        : null,
+      restock: Boolean(p.restock),
+      reason: typeof p.reason === "string" ? p.reason.trim() : "",
+    };
+  }
+  return rawPayload;
+}
+
+export function buildOfflineCaptureProofPreimageV4(
   fields: OfflineCaptureProofFields,
 ): string {
   const normalizedPayload =
@@ -170,6 +395,38 @@ export function buildOfflineCaptureProofPreimage(
     payload: normalizedPayload,
   };
   return "alroya.offline.capture.row.v4|" + canonicalizeJsonValue(doc);
+}
+
+export function buildOfflineCaptureProofPreimageV5(
+  fields: OfflineCaptureProofFields,
+): string {
+  const normalizedPayload = normalizePayloadForCaptureProofV5(
+    fields.kind,
+    fields.payload,
+  );
+  const doc = {
+    v: 5,
+    kind: fields.kind,
+    keyId: String(fields.keyId),
+    grantId: String(fields.grantId),
+    grantIssuedAtMs: Number(fields.grantIssuedAtMs),
+    grantExpiresAtMs: Number(fields.grantExpiresAtMs),
+    grantToken: String(fields.grantToken),
+    clientRequestId: String(fields.clientRequestId),
+    offlineReceiptNumber: String(fields.offlineReceiptNumber),
+    capturedAt: String(fields.capturedAt),
+    branchId: Number(fields.branchId),
+    capturedShiftId: Number(fields.capturedShiftId),
+    capturedByUserId: Number(fields.capturedByUserId),
+    payload: normalizedPayload,
+  };
+  return "alroya.offline.capture.row.v5|" + canonicalizeJsonValue(doc);
+}
+
+export function buildOfflineCaptureProofPreimage(
+  fields: OfflineCaptureProofFields,
+): string {
+  return buildOfflineCaptureProofPreimageV5(fields);
 }
 
 function hexToBytes(hex: string): Uint8Array {

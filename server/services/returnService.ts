@@ -123,6 +123,7 @@ import {
   loadRefundCaps,
 } from "./returns/refundCaps";
 import { withTx, type Actor } from "./tx";
+import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
 import { reverseInvoiceSaleInTx } from "./reversal/invoiceReversal"; // ق٧: المرتجعُ الكامل يمرّ بمحرّك العكس
 import { reconcileDeliveryOnReturnTx } from "./delivery/returnReconciliation";
 import { repairDeliveryCustodyFromRecordedEventsTx } from "./delivery/custody";
@@ -3353,17 +3354,20 @@ export async function returnSaleDirect(
               ? "cashier"
               : effectiveRole
             : effectiveRole;
-      const resolvedCaps = resolveOperationalCaps(
-        customRoleRow && userRow.customRoleId != null
-          ? customRoleRow.key
-          : fallbackCapRole,
-        // Recompute exclusively from the locked role/user rows. The request
-        // context can carry a cap that was revoked while this transaction was
-        // waiting for its locks.
-        (customRoleRow?.operationalCaps as OperationalCaps | null) ?? null,
-        (userRow.operationalCaps as OperationalCaps | null) ?? null,
-        fallbackCapRole,
+      const currentAuthority = await loadCurrentOperationalAuthorityTx(
+        tx,
+        actor.userId,
       );
+      const resolvedCaps = currentAuthority.isOwner
+        ? currentAuthority.caps
+        : fallbackCapRole !== effectiveRole && userRow.customRoleId == null
+          ? resolveOperationalCaps(
+              fallbackCapRole,
+              null,
+              (userRow.operationalCaps as OperationalCaps | null) ?? null,
+              fallbackCapRole,
+            )
+          : currentAuthority.caps;
 
       const isOwner = Boolean(userRow.isOwner);
       const isAdmin = effectiveRole === "admin";

@@ -1,6 +1,7 @@
 // PurchasesHub — وحدة «المشتريات» بتبويباتها المتخصصة.
 import { lazyWithRetry as lazy } from "@/lib/lazyWithRetry";
 import { PageTabs, type HubTab } from "@/components/PageTabs";
+import { SUPPLIER_PAYMENTS_GOVERNANCE_GATE } from "@/lib/navVisibility";
 
 const Purchases = lazy(() => import("@/pages/Purchases"));
 const PurchaseRequisitions = lazy(() => import("@/pages/PurchaseRequisitions"));
@@ -58,11 +59,7 @@ const TABS: HubTab[] = [
   {
     value: "supplier-payments",
     label: "سداد الموردين",
-    gate: {
-      roles: ["manager", "purchasing"],
-      module: "purchases",
-      level: "FULL",
-    },
+    gate: SUPPLIER_PAYMENTS_GOVERNANCE_GATE,
     Component: SupplierPaymentsGovernance,
   },
   {

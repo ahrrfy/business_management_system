@@ -142,14 +142,25 @@ export async function listRecoveryQueue(
     try {
       const p = JSON.parse(r.payload) as ReplayOfflineSaleInput & {
         refund?: { amount?: string };
+        paidAmount?: string;
+        regularSale?: { lines?: unknown[] };
+        printSale?: { lines?: unknown[] };
         quarantineClassification?: string;
         cryptoProofVerifiedAtQuarantine?: boolean;
         clientClockUnverifiedByServerWallClock?: boolean;
         legacyMissingProof?: boolean;
       };
       amount =
-        (r.channel === "RETURN" ? p.refund?.amount : p.payment?.amount) ?? "0";
-      lineCount = p.lines?.length ?? 0;
+        (r.channel === "RETURN"
+          ? p.refund?.amount
+          : r.channel === "RECEPTION"
+            ? p.paidAmount
+            : p.payment?.amount) ?? "0";
+      lineCount =
+        r.channel === "RECEPTION"
+          ? (p.regularSale?.lines?.length ?? 0) +
+            (p.printSale?.lines?.length ?? 0)
+          : (p.lines?.length ?? 0);
       quarantineClassification =
         typeof p.quarantineClassification === "string"
           ? p.quarantineClassification

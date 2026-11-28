@@ -1057,7 +1057,12 @@ export interface FinancialPosition {
 }
 
 export async function getFinancialPosition(
-  opts: { branchId?: number; verify?: boolean; asOf?: string } = {},
+  opts: {
+    branchId?: number;
+    verify?: boolean;
+    asOf?: string;
+    allowCompanyWideExchange?: boolean;
+  } = {},
 ): Promise<FinancialPosition> {
   const db = getDb();
   const zero = "0";
@@ -1125,6 +1130,7 @@ export async function getFinancialPosition(
   // («لقطة الذمم الحالية... لا يمكن إعادة بنائها تاريخياً») — نفس الأصول تنطبق هنا؛ الفرق أنّ AR/AP/النقد
   // *يمكن* بناؤها من الدفتر فبُنيت، وما تبقّى مُفصَحٌ عنه بـhistoricalNote بدل أن يُعرَض بصمت كأنه تاريخيّ.
   const isHistorical = !!asOf;
+  const reconstructSubledgersFromEntries = isHistorical || Boolean(bId);
 
   let ar: { d?: string; c?: string };
   let ap: { c?: string; d?: string };
@@ -1137,7 +1143,7 @@ export async function getFinancialPosition(
     telecom?: string;
   };
 
-  if (isHistorical) {
+  if (reconstructSubledgersFromEntries) {
     ar = rowsOf(
       await db.execute(sql`
       SELECT
@@ -1161,8 +1167,9 @@ export async function getFinancialPosition(
           WHEN ae.entryType = 'OPENING' THEN CAST(ae.amount AS DECIMAL(15,2))
           ELSE 0 END) AS net
         FROM accountingEntries ae
-        WHERE ae.customerId IS NOT NULL AND ae.entryDate <= ${asOf}
-          -- عربون أمر الشغل (WO deposit) لا يَمسّ AR وقت القبض (نظير استثناء reconcileCustomerBalances)
+        WHERE ae.customerId IS NOT NULL
+          ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+          ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
           AND (ae.receiptId IS NULL OR ae.receiptId NOT IN (
             SELECT id FROM receipts WHERE workOrderId IS NOT NULL
           ))
@@ -1179,11 +1186,34 @@ export async function getFinancialPosition(
       FROM (
         SELECT ae.supplierId AS supplierId, SUM(${supplierApEffectSql(AE_AP)}) AS net
         FROM accountingEntries ae
-        WHERE ae.supplierId IS NOT NULL AND ae.entryDate <= ${asOf}
+        WHERE ae.supplierId IS NOT NULL
+          ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+          ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
         GROUP BY ae.supplierId
       ) t
     `),
     )[0] ?? { c: "0", d: "0" };
+  } else {
+    ar = rowsOf(
+      await db.execute(sql`
+      SELECT
+        CAST(COALESCE(SUM(CASE WHEN currentBalance > 0 THEN currentBalance ELSE 0 END), 0) AS CHAR) AS d,
+        CAST(COALESCE(SUM(CASE WHEN currentBalance < 0 THEN -currentBalance ELSE 0 END), 0) AS CHAR) AS c
+      FROM customers
+    `),
+    )[0] ?? { d: "0", c: "0" };
+
+    ap = rowsOf(
+      await db.execute(sql`
+      SELECT
+        CAST(COALESCE(SUM(CASE WHEN currentBalance > 0 THEN currentBalance ELSE 0 END), 0) AS CHAR) AS c,
+        CAST(COALESCE(SUM(CASE WHEN currentBalance < 0 THEN -currentBalance ELSE 0 END), 0) AS CHAR) AS d
+      FROM suppliers
+    `),
+    )[0] ?? { c: "0", d: "0" };
+  }
+
+  if (isHistorical) {
 
     cashRow = rowsOf(
       await db.execute(sql`
@@ -1211,24 +1241,6 @@ export async function getFinancialPosition(
       telecom: "0",
     };
   } else {
-    ar = rowsOf(
-      await db.execute(sql`
-      SELECT
-        CAST(COALESCE(SUM(CASE WHEN currentBalance > 0 THEN currentBalance ELSE 0 END), 0) AS CHAR) AS d,
-        CAST(COALESCE(SUM(CASE WHEN currentBalance < 0 THEN -currentBalance ELSE 0 END), 0) AS CHAR) AS c
-      FROM customers
-    `),
-    )[0] ?? { d: "0", c: "0" };
-
-    ap = rowsOf(
-      await db.execute(sql`
-      SELECT
-        CAST(COALESCE(SUM(CASE WHEN currentBalance > 0 THEN currentBalance ELSE 0 END), 0) AS CHAR) AS c,
-        CAST(COALESCE(SUM(CASE WHEN currentBalance < 0 THEN -currentBalance ELSE 0 END), 0) AS CHAR) AS d
-      FROM suppliers
-    `),
-    )[0] ?? { c: "0", d: "0" };
-
     cashRow = rowsOf(
       await db.execute(sql`
       SELECT
@@ -1370,16 +1382,17 @@ export async function getFinancialPosition(
   `),
   )[0] ?? { v: "0" };
 
-  // exchange-house: صافي أرصدتنا لدى الصرّافين على مستوى الشركة (دينار + دولار مُقيَّماً بمتوسط الكلفة).
-  // موجب لكل صيرفة ⇒ أصل (أموالنا لديها)، سالب ⇒ خصم (نَدين لها). نظير AR/AP — بلا عزل فرع.
-  const ex = rowsOf(
-    await db.execute(sql`
-    SELECT
-      CAST(COALESCE(SUM(CASE WHEN net > 0 THEN net ELSE 0 END), 0) AS CHAR) AS d,
-      CAST(COALESCE(SUM(CASE WHEN net < 0 THEN -net ELSE 0 END), 0) AS CHAR) AS c
-    FROM (SELECT (balanceIqd + balanceUsd * usdCostRate) AS net FROM exchangeHouses WHERE isActive = TRUE) t
-  `),
-  )[0] ?? { d: "0", c: "0" };
+  const includeCompanyExchange = !bId && (opts.allowCompanyWideExchange ?? true);
+  const ex = includeCompanyExchange
+    ? (rowsOf(
+        await db.execute(sql`
+        SELECT
+          CAST(COALESCE(SUM(CASE WHEN net > 0 THEN net ELSE 0 END), 0) AS CHAR) AS d,
+          CAST(COALESCE(SUM(CASE WHEN net < 0 THEN -net ELSE 0 END), 0) AS CHAR) AS c
+        FROM (SELECT (balanceIqd + balanceUsd * usdCostRate) AS net FROM exchangeHouses WHERE isActive = TRUE) t
+      `),
+      )[0] ?? { d: "0", c: "0" })
+    : { d: "0", c: "0" };
 
   const cash = money(cashRow.cash ?? 0);
   const card = money(cashRow.card ?? 0);
@@ -1892,7 +1905,7 @@ export async function getFinancialPosition(
   // verify=true افتراضياً؛ يَستطيع المستدعي تعطيلها للأداء (verify:false) فتُعتبر متّسقة بلا فحص.
   // asOf (لقطة تاريخية): reconcile* يقارنان الدفتر بالرصيد الحيّ **الآن** فقط — لا معنى لتشغيلهما على
   // لقطةٍ ماضية (سيُبلّغان بانحرافٍ زائف دائماً لأن الحيّ يشمل حركات بعد asOf). نُعطَّل الفحص حينها.
-  const verify = !isHistorical && (opts.verify ?? true);
+  const verify = !isHistorical && !bId && (opts.verify ?? true);
   let arDrift: { length: number } = { length: 0 };
   let apDrift: { length: number } = { length: 0 };
   if (verify) {

@@ -126,6 +126,12 @@ import {
 import type { CreateSaleInput, CreateSaleResult } from "./types";
 import { titleForChannel } from "@shared/productChannelTitles";
 import { appErrorMessage } from "@shared/errors";
+import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
+import {
+  isCreditSaleWithinCap,
+  isDiscountAmountWithinCap,
+  isDiscountPercentWithinCap,
+} from "@shared/atomicPermissions";
 import {
   resolveSaleAttribution,
   recordInvoiceAttributionsInTx,
@@ -2048,18 +2054,33 @@ async function createSaleInTxInner(
   // يُحسَب الإعفاء الترويجي مقابل السعر المرجعي (refPromotionDiscount) لا السعر اليدوي المُضخَّم،
   // فلا يستطيع رفع unitPriceOverride محوَ خطّ الأساس المرجعي وتمرير خصم يدوي فوق العتبة بلا موافقة مدير.
   let manualDiscountGateTriggered = false;
+  let maxManualLineDiscountPct = 0;
+  let sumManualLineDiscountsD = money(0);
   let referenceGrossAfterPromos = money(0);
   for (const line of computed) {
     if (line.isGift) continue;
-    const lineRefGross = line.refUnit.times(money(line.quantity));
+    const lineRefGross = round2(line.refUnit.times(money(line.quantity)));
     const lineRefPromoDisc = Decimal.min(
       money(line.promotionDiscount),
       money(line.refPromotionDiscount),
     );
     const lineRefAfterPromo = Decimal.max(
       money(0),
-      lineRefGross.minus(lineRefPromoDisc),
+      round2(lineRefGross.minus(lineRefPromoDisc)),
     );
+    const lineTotalD = round2(money(line.total));
+    if (lineRefAfterPromo.gt(0) && lineTotalD.lt(lineRefAfterPromo)) {
+      const lineManualDisc = round2(lineRefAfterPromo.minus(lineTotalD));
+      sumManualLineDiscountsD = sumManualLineDiscountsD.plus(lineManualDisc);
+      const linePct = lineManualDisc
+        .div(lineRefAfterPromo)
+        .times(100)
+        .toDecimalPlaces(4)
+        .toNumber();
+      if (linePct > maxManualLineDiscountPct) {
+        maxManualLineDiscountPct = linePct;
+      }
+    }
     if (
       lineDiscountExceedsThreshold(lineRefAfterPromo, money(1), line.total)
     ) {
@@ -2192,13 +2213,93 @@ async function createSaleInTxInner(
     invoiceNet,
   );
   if (headDiscountGate) manualDiscountGateTriggered = true;
-  const manualGate = manualDiscountGateTriggered && !input.offlineCapture;
-  // بعد إصدار كرت خارجي لا يجوز أن يحوّل تغيّر WAVG/مرجع السعر بين prepare وfinalize
-  // العملية إلى كرتٍ صادر بلا فاتورة. DIGITAL_SALE_CAPABILITY تعني أن الشروط التجارية
-  // اجتازت بوابة النيّة قبل الفعل الخارجي؛ وهي Symbol داخلية لا يستطيع راوتر/عميل تصنيعها.
   const digitalIntentPreflight = capability === DIGITAL_SALE_CAPABILITY;
+  const enforceOperationalSaleCaps =
+    input.sourceType !== "ONLINE" && !digitalIntentPreflight;
+  const sellerAuthority = enforceOperationalSaleCaps
+    ? await loadCurrentOperationalAuthorityTx(tx, effectiveSellerUserId)
+    : null;
+  const verifiedOverrideManagerId =
+    input.managerOverrideByUserId ?? input.priceApprovedBy ?? null;
+  const signingManagerAuthority =
+    enforceOperationalSaleCaps &&
+    verifiedOverrideManagerId != null &&
+    Number(verifiedOverrideManagerId) !== Number(effectiveSellerUserId)
+      ? await loadCurrentOperationalAuthorityTx(
+          tx,
+          Number(verifiedOverrideManagerId),
+        )
+      : enforceOperationalSaleCaps && verifiedOverrideManagerId != null
+        ? sellerAuthority
+        : null;
+  const governingDiscountAuthority = signingManagerAuthority ?? sellerAuthority;
+
+  const totalManualDiscountD = Decimal.max(
+    sumManualLineDiscountsD,
+    Decimal.max(
+      money(0),
+      round2(referenceGrossAfterPromos.minus(round2(invoiceNet))),
+    ),
+  );
+  const overallManualDiscountPct =
+    referenceGrossAfterPromos.gt(0) && totalManualDiscountD.gt(0)
+      ? totalManualDiscountD
+          .div(referenceGrossAfterPromos)
+          .times(100)
+          .toDecimalPlaces(4)
+          .toNumber()
+      : 0;
+  const effectiveManualDiscountPct = Math.max(
+    maxManualLineDiscountPct,
+    overallManualDiscountPct,
+  );
+  const hasAnyManualDiscount =
+    totalManualDiscountD.gt(0) || effectiveManualDiscountPct > 0;
+  const discountPctWithinCap =
+    !hasAnyManualDiscount ||
+    !governingDiscountAuthority ||
+    governingDiscountAuthority.isOwner ||
+    isDiscountPercentWithinCap(
+      effectiveManualDiscountPct,
+      governingDiscountAuthority.caps,
+    );
+  const discountAmtWithinCap =
+    !hasAnyManualDiscount ||
+    !governingDiscountAuthority ||
+    governingDiscountAuthority.isOwner ||
+    isDiscountAmountWithinCap(
+      toDbMoney(totalManualDiscountD),
+      governingDiscountAuthority.caps,
+    );
+  const discountExceedsOperationalCap =
+    enforceOperationalSaleCaps &&
+    hasAnyManualDiscount &&
+    (!discountPctWithinCap || !discountAmtWithinCap);
+
+  if (discountExceedsOperationalCap) {
+    const capErrorCode = input.offlineCapture
+      ? "PRECONDITION_FAILED"
+      : "FORBIDDEN";
+    const whyMsg = !discountPctWithinCap
+      ? `نسبة الخصم اليدوي (${effectiveManualDiscountPct.toFixed(2)}%) تتجاوز السقف المسموح (${governingDiscountAuthority?.caps.maxDiscountPercent ?? 0}%)`
+      : `مبلغ الخصم اليدوي (${totalManualDiscountD.toFixed(2)} د.ع) يتجاوز السقف المسموح (${governingDiscountAuthority?.caps.maxDiscountAmountIqd ?? "0.00"} د.ع)`;
+    throw new TRPCError({
+      code: capErrorCode,
+      message: appErrorMessage({
+        what: "قيمة الخصم تتجاوز السقف التشغيلي — يتطلب موافقة مدير",
+        why: whyMsg,
+        doThis: signingManagerAuthority
+          ? "استعن بحساب مالك او مدير اعلى سقفا لاعتماد هذا الخصم او خفض قيمة الخصم"
+          : "اطلب موافقة مدير يملك سقف خصم كافيا او خفض الخصم ضمن السقف المسموح",
+      }),
+    });
+  }
+
   if (
-    (belowCost || manualGate) &&
+    (belowCost ||
+      (manualDiscountGateTriggered &&
+        !hasAnyManualDiscount &&
+        !input.priceOverrideApproved)) &&
     !input.priceOverrideApproved &&
     !digitalIntentPreflight
   ) {
@@ -2208,7 +2309,7 @@ async function createSaleInTxInner(
         ? `خصم الفاتورة يتجاوز ${Math.round(MANUAL_DISCOUNT_APPROVAL_THRESHOLD * 100)}٪ عن مرجعها`
         : `خصمٌ يتجاوز ${Math.round(MANUAL_DISCOUNT_APPROVAL_THRESHOLD * 100)}٪ عن السعر المرجعيّ`;
     throw new TRPCError({
-      code: "FORBIDDEN",
+      code: input.offlineCapture ? "PRECONDITION_FAILED" : "FORBIDDEN",
       message: `${reason} يتطلب موافقة مدير.`,
     });
   }
@@ -2391,7 +2492,7 @@ async function createSaleInTxInner(
         effectiveApprovalId = created.id;
       }
       // SELECT FOR UPDATE داخل validateApproval ⇒ لا double-spend عبر سباق.
-      await validateApproval(
+      const validatedApproval = await validateApproval(
         tx,
         effectiveApprovalId!,
         input.customerId,
@@ -2401,7 +2502,55 @@ async function createSaleInTxInner(
           consumerUserId: actor.userId,
         },
       );
+      if (
+        enforceOperationalSaleCaps &&
+        input.paymentMode !== "COD" &&
+        !input.codDispatchPending
+      ) {
+        const creditApproverAuthority =
+          signingManagerAuthority &&
+          Number(validatedApproval.approvedBy) ===
+            Number(verifiedOverrideManagerId)
+            ? signingManagerAuthority
+            : await loadCurrentOperationalAuthorityTx(
+                tx,
+                Number(validatedApproval.approvedBy),
+              );
+        if (
+          !creditApproverAuthority.isOwner &&
+          !isCreditSaleWithinCap(
+            toDbMoney(unpaid),
+            creditApproverAuthority.caps,
+          )
+        ) {
+          throw new TRPCError({
+            code: input.offlineCapture ? "PRECONDITION_FAILED" : "FORBIDDEN",
+            message: appErrorMessage({
+              what: "مبلغ البيع الاجل يتجاوز سقف المدير المعتمد",
+              why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح للمدير المعتمد (${creditApproverAuthority.caps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+              doThis: "اطلب اعتماد مالك او مدير بسقف ائتماني اعلى او حصل فرقا نقديا يغطي التجاوز",
+            }),
+          });
+        }
+      }
     } else if (!digitalCreditPreflight) {
+      if (
+        enforceOperationalSaleCaps &&
+        input.paymentMode !== "COD" &&
+        !input.codDispatchPending &&
+        sellerAuthority &&
+        !sellerAuthority.isOwner &&
+        !isCreditSaleWithinCap(toDbMoney(unpaid), sellerAuthority.caps)
+      ) {
+        throw new TRPCError({
+          code: input.offlineCapture ? "PRECONDITION_FAILED" : "FORBIDDEN",
+          message: appErrorMessage({
+            what: "البيع الاجل يتجاوز السقف التشغيلي — يتطلب موافقة مدير",
+            why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح لحسابك (${sellerAuthority.caps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+            doThis: "اطلب موافقة مدير يملك سقف بيع اجل كافيا او حصل كامل قيمة الفاتورة نقدا",
+          }),
+        });
+      }
       // paymentMode='COD' (٢٨/٨/٢٦، هجرة 0276): يُتجاوز فحصُ السقف — المال يأتي مع المندوب،
       // لا يبقى ديناً على العميل. الحمايةُ بديلة عبر workOrder.deliver عند التسليم.
       await assertCreditLimit(

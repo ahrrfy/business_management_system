@@ -25,7 +25,8 @@ export default function SupplierPaymentsGovernance() {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
-  const suppliers = trpc.suppliers.list.useQuery();
+  const canReadSuppliers = !!me.data && canLifecycleOperation(me.data, "suppliers.list", true);
+  const suppliers = trpc.suppliers.list.useQuery(undefined, { enabled: canReadSuppliers });
   const [pickedBranchId, setPickedBranchId] = useState("");
 
   const canSwitchBranch =
@@ -66,23 +67,27 @@ export default function SupplierPaymentsGovernance() {
   const decisionBlockedReason =
     "يتطلب القرار تفويض اعتماد دفعة المورد أو اعتماد استرداد المورد بحسب نوع الطلب.";
   const queryBranchId = branchId === null ? 0 : branchId;
-  const enabled = queryBranchId > 0;
+  const enabled = queryBranchId > 0 && !!me.data;
+  const canReadPaymentSources = canLifecycleOperation(me.data, "supplierPayments.paymentSources", true) || canDecide;
+  const canReadRefundSources = canLifecycleOperation(me.data, "supplierPayments.refundSources", true) || canDecide;
+  const canReadPendingPayments = canLifecycleOperation(me.data, "supplierPayments.pendingPayments", true) || canDecide;
+  const canReadPendingRefunds = canLifecycleOperation(me.data, "supplierPayments.pendingRefunds", true) || canDecide;
   const paymentSourcesQuery = trpc.supplierPayments.paymentSources.useInfiniteQuery(
     { branchId: queryBranchId, limit: 100 },
-    { enabled, getNextPageParam: (last) => last.nextCursor ?? undefined },
+    { enabled: enabled && canReadPaymentSources, getNextPageParam: (last) => last.nextCursor ?? undefined },
   );
   const refundSourcesQuery = trpc.supplierPayments.refundSources.useInfiniteQuery(
     { branchId: queryBranchId, limit: 100 },
-    { enabled, getNextPageParam: (last) => last.nextCursor ?? undefined },
+    { enabled: enabled && canReadRefundSources, getNextPageParam: (last) => last.nextCursor ?? undefined },
   );
   const pendingPaymentsQuery = trpc.supplierPayments.pendingPayments.useQuery(
     { branchId: queryBranchId },
-    { enabled },
+    { enabled: enabled && canReadPendingPayments },
   );
   const pendingRefundsQuery =
     trpc.supplierPayments.pendingRefunds.useInfiniteQuery(
       { branchId: queryBranchId, limit: 100 },
-      { enabled, getNextPageParam: (last) => last.nextCursor ?? undefined },
+      { enabled: enabled && canReadPendingRefunds, getNextPageParam: (last) => last.nextCursor ?? undefined },
     );
   const supplierNames = useMemo(
     () =>

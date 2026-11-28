@@ -139,31 +139,48 @@ function describeInboundMessage(msg: WaInboundMessage): DescribedMessage {
 
 // ── التوجيه: أي فرعٍ يحكم هذا الـvalue؟ ──────────────────────────────────────────────────────
 
-/** phone_number_id ⇒ تكامل WHATSAPP نشط مطابق ⇒ فرعه؛ غيابه ⇒ فرع التكامل الذي مرّر HMAC. */
+/** phone_number_id يحسم الفرع حصرا؛ لا يسقط الى fallbackIntegrationId عند تعارض الرقم او اشتراك اكثر من فرع. */
 async function resolveGoverningBranch(value: WaWebhookValue, fallbackIntegrationId: number | null): Promise<number | null> {
   const db = requireDb();
-  const phoneNumberId = value.metadata?.phone_number_id;
+  const phoneNumberId = value.metadata?.phone_number_id?.trim();
   if (phoneNumberId) {
-    const row = (
-      await db
-        .select({ branchId: channelIntegrations.branchId })
-        .from(channelIntegrations)
-        .where(
-          and(
-            eq(channelIntegrations.phoneNumberId, phoneNumberId),
-            eq(channelIntegrations.channel, "WHATSAPP"),
-            eq(channelIntegrations.status, "ACTIVE"),
-          ),
-        )
-        .limit(1)
-    )[0];
-    if (row) return Number(row.branchId);
+    const rows = await db
+      .select({ branchId: channelIntegrations.branchId })
+      .from(channelIntegrations)
+      .where(
+        and(
+          eq(channelIntegrations.phoneNumberId, phoneNumberId),
+          eq(channelIntegrations.channel, "WHATSAPP"),
+          eq(channelIntegrations.status, "ACTIVE"),
+        ),
+      )
+      .limit(2);
+    return rows.length === 1 ? Number(rows[0].branchId) : null;
   }
   if (fallbackIntegrationId != null) {
-    const row = (
-      await db.select({ branchId: channelIntegrations.branchId }).from(channelIntegrations).where(eq(channelIntegrations.id, fallbackIntegrationId)).limit(1)
-    )[0];
-    if (row) return Number(row.branchId);
+    const nonDisabled = await db
+      .select({
+        id: channelIntegrations.id,
+        branchId: channelIntegrations.branchId,
+        phoneNumberId: channelIntegrations.phoneNumberId,
+        status: channelIntegrations.status,
+      })
+      .from(channelIntegrations)
+      .where(
+        and(
+          eq(channelIntegrations.channel, "WHATSAPP"),
+          sql`${channelIntegrations.status} <> 'DISABLED'`,
+        ),
+      )
+      .limit(2);
+    if (
+      nonDisabled.length === 1 &&
+      Number(nonDisabled[0].id) === fallbackIntegrationId &&
+      nonDisabled[0].status === "ACTIVE" &&
+      !nonDisabled[0].phoneNumberId?.trim()
+    ) {
+      return Number(nonDisabled[0].branchId);
+    }
   }
   return null;
 }

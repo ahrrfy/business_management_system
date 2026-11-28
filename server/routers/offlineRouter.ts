@@ -26,6 +26,7 @@ import {
   reissueOutboxSaleService,
   resolveOfflineEffectiveBranchId,
   throwNoAssignedBranchError,
+  verifyAndPrepareAuxiliaryOfflineReplayService,
   verifyAndPrepareReplaySaleService,
 } from "../services/offline/preflightReconciliation";
 import {
@@ -202,7 +203,7 @@ const replaySaleInputSchema = z.object({
         productUnitId: z.number().int().positive(),
         quantity: z
           .string()
-          .regex(/^\d+(\.\d{1,3})?$/, "كمية غير صالحة (موجبة، ثلاث منازل)"),
+          .regex(/^\d+(\.\d{1,4})?$/, "كمية غير صالحة (موجبة، حتى 4 منازل)"),
         unitPriceOverride: nonNegMoneyString,
         discountPercent: z
           .string()
@@ -351,6 +352,12 @@ export const offlineRouter = router({
               ...replayInput,
               branchId: prepared.effectiveBranchId,
               priceOverrideApproved: priceOverrideApprovedBy != null,
+              ...(approvedBy != null
+                ? {
+                    managerOverrideByUserId: approvedBy,
+                    priceApprovedBy: approvedBy,
+                  }
+                : {}),
             },
             actor,
             delegatedSellerUserId != null
@@ -497,7 +504,7 @@ export const offlineRouter = router({
               productUnitId: z.number().int().positive(),
               quantity: z
                 .string()
-                .regex(/^\d+(\.\d{1,3})?$/, "كمية غير صالحة"),
+                .regex(/^\d+(\.\d{1,4})?$/, "كمية غير صالحة"),
               unitPriceOverride: nonNegMoneyString,
               recipeSelections: recipeSelectionsSchema.optional(),
             }),
@@ -514,15 +521,23 @@ export const offlineRouter = router({
         capturedAt: z.string().min(10).max(40),
         offlineReceiptNumber: z.string().min(4).max(40),
         deviceId: z.string().max(40).optional(),
+        capturedByUserId: z.number().int().positive().optional(),
+        capturedShiftId: z.number().int().positive().optional(),
+        captureProof: z.string().min(32).max(128).optional(),
+        keyId: z.string().min(1).max(24).optional(),
+        grantId: z.string().min(16).max(64).optional(),
+        grantIssuedAtMs: z.number().int().positive().optional(),
+        grantExpiresAtMs: z.number().int().positive().optional(),
+        grantToken: z.string().min(32).max(128).optional(),
         managerApproval: managerApprovalSchema.optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const { effectiveBranchId, actor } = scopeActor(
-        ctx,
+      const effectiveBranchId = resolveOfflineEffectiveBranchId(
+        ctx.user,
         input.branchId,
       );
-      const { managerApproval, ...replayInput } = input;
+      const { managerApproval, ...payload } = input;
       let approvedBy: number | null = null;
       if (managerApproval) {
         approvedBy = await verifyManagerApproval(
@@ -531,26 +546,36 @@ export const offlineRouter = router({
           effectiveBranchId,
         );
       }
-      const priceOverrideApproved = approvedBy != null;
+      const prepared = await verifyAndPrepareAuxiliaryOfflineReplayService(
+        "PRINT_SALE",
+        payload,
+        ctx.user,
+        { approvedBy },
+      );
+      const priceOverrideApproved = prepared.priceOverrideApprovedBy != null;
       return runReplay(
         () =>
           replayOfflinePrintSale(
             {
-              ...replayInput,
-              branchId: effectiveBranchId,
+              ...prepared.replayInput,
+              branchId: prepared.effectiveBranchId,
+              shiftId:
+                prepared.replayInput.shiftId ??
+                prepared.effectiveCapturedShiftId,
               priceOverrideApproved,
+              ...(approvedBy != null ? { priceApprovedBy: approvedBy } : {}),
             },
-            actor,
+            prepared.actor,
           ),
         {
           ctx,
           action: "printSale.offlineReplay",
           capture: {
             input: {
-              ...replayInput,
-              branchId: effectiveBranchId,
+              ...prepared.replayInput,
+              branchId: prepared.effectiveBranchId,
             } as unknown as ReplayOfflineSaleInput,
-            submittedByUserId: ctx.user.id,
+            submittedByUserId: prepared.verifiedQuarantineOwnerId,
             channel: "PRINT" as const,
           },
           offlineReceiptNumber: input.offlineReceiptNumber,
@@ -582,7 +607,7 @@ export const offlineRouter = router({
                   productUnitId: z.number().int().positive(),
                   quantity: z
                     .string()
-                    .regex(/^\d+(\.\d{1,3})?$/, "كمية غير صالحة"),
+                    .regex(/^\d+(\.\d{1,4})?$/, "كمية غير صالحة"),
                   unitPriceOverride: nonNegMoneyString,
                   discountPercent: z
                     .string()
@@ -609,7 +634,7 @@ export const offlineRouter = router({
                   productUnitId: z.number().int().positive(),
                   quantity: z
                     .string()
-                    .regex(/^\d+(\.\d{1,3})?$/, "كمية غير صالحة"),
+                    .regex(/^\d+(\.\d{1,4})?$/, "كمية غير صالحة"),
                   unitPriceOverride: nonNegMoneyString,
                   recipeSelections: recipeSelectionsSchema.optional(),
                 }),
@@ -622,15 +647,23 @@ export const offlineRouter = router({
         capturedAt: z.string().min(10).max(40),
         offlineReceiptNumber: z.string().min(4).max(40),
         deviceId: z.string().max(40).optional(),
+        capturedByUserId: z.number().int().positive().optional(),
+        capturedShiftId: z.number().int().positive().optional(),
+        captureProof: z.string().min(32).max(128).optional(),
+        keyId: z.string().min(1).max(24).optional(),
+        grantId: z.string().min(16).max(64).optional(),
+        grantIssuedAtMs: z.number().int().positive().optional(),
+        grantExpiresAtMs: z.number().int().positive().optional(),
+        grantToken: z.string().min(32).max(128).optional(),
         managerApproval: managerApprovalSchema.optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const { effectiveBranchId, actor } = scopeActor(
-        ctx,
+      const effectiveBranchId = resolveOfflineEffectiveBranchId(
+        ctx.user,
         input.branchId,
       );
-      const { managerApproval, ...replayInput } = input;
+      const { managerApproval, ...payload } = input;
       let approvedBy: number | null = null;
       if (managerApproval) {
         approvedBy = await verifyManagerApproval(
@@ -639,26 +672,33 @@ export const offlineRouter = router({
           effectiveBranchId,
         );
       }
-      const priceOverrideApproved = approvedBy != null;
+      const prepared = await verifyAndPrepareAuxiliaryOfflineReplayService(
+        "RECEPTION",
+        payload,
+        ctx.user,
+        { approvedBy },
+      );
+      const priceOverrideApproved = prepared.priceOverrideApprovedBy != null;
       return runReplay(
         () =>
           replayOfflineReception(
             {
-              ...replayInput,
-              branchId: effectiveBranchId,
+              ...prepared.replayInput,
+              branchId: prepared.effectiveBranchId,
               priceOverrideApproved,
+              ...(approvedBy != null ? { priceApprovedBy: approvedBy } : {}),
             },
-            actor,
+            prepared.actor,
           ),
         {
           ctx,
           action: "reception.offlineReplay",
           capture: {
             input: {
-              ...replayInput,
-              branchId: effectiveBranchId,
+              ...prepared.replayInput,
+              branchId: prepared.effectiveBranchId,
             } as unknown as ReplayOfflineSaleInput,
-            submittedByUserId: ctx.user.id,
+            submittedByUserId: prepared.verifiedQuarantineOwnerId,
             channel: "RECEPTION" as const,
           },
           offlineReceiptNumber: input.offlineReceiptNumber,
@@ -692,18 +732,43 @@ export const offlineRouter = router({
         }),
         restock: z.boolean(),
         reason: z.string().trim().min(3).max(500),
+        shiftId: z.number().int().positive().optional(),
         clientRequestId: z.string().min(8).max(50),
         capturedAt: z.string().min(10).max(40),
         offlineReceiptNumber: z.string().min(4).max(40),
         deviceId: z.string().max(40).optional(),
+        capturedByUserId: z.number().int().positive().optional(),
+        capturedShiftId: z.number().int().positive().optional(),
+        captureProof: z.string().min(32).max(128).optional(),
+        keyId: z.string().min(1).max(24).optional(),
+        grantId: z.string().min(16).max(64).optional(),
+        grantIssuedAtMs: z.number().int().positive().optional(),
+        grantExpiresAtMs: z.number().int().positive().optional(),
+        grantToken: z.string().min(32).max(128).optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const { effectiveBranchId, actor } = scopeActor(ctx, input.branchId);
-      const { branchId: _branchId, ...replayInput } = input;
+      const prepared = await verifyAndPrepareAuxiliaryOfflineReplayService(
+        "RETURN",
+        input,
+        ctx.user,
+      );
+      const { branchId: _branchId, shiftId: topShiftId, ...baseReturnInput } =
+        prepared.replayInput;
+      const preservedShiftId =
+        baseReturnInput.refund.shiftId ??
+        prepared.effectiveCapturedShiftId ??
+        topShiftId;
+      const replayInput = {
+        ...baseReturnInput,
+        refund: {
+          ...baseReturnInput.refund,
+          ...(preservedShiftId != null ? { shiftId: preservedShiftId } : {}),
+        },
+      };
       return runReplay(
         async () => {
-          const out = await replayOfflineReturn(replayInput, actor);
+          const out = await replayOfflineReturn(replayInput, prepared.actor);
           const invoiceNumber = await lookupInvoiceNumberById(
             replayInput.invoiceId,
           );
@@ -715,9 +780,12 @@ export const offlineRouter = router({
           capture: {
             input: {
               ...replayInput,
-              branchId: effectiveBranchId,
+              branchId: prepared.effectiveBranchId,
+              ...(preservedShiftId != null
+                ? { capturedShiftId: preservedShiftId }
+                : {}),
             } as unknown as ReplayOfflineSaleInput,
-            submittedByUserId: ctx.user.id,
+            submittedByUserId: prepared.verifiedQuarantineOwnerId,
             channel: "RETURN" as const,
             captureOnCodes: ["PRECONDITION_FAILED", "BAD_REQUEST"] as const,
           },

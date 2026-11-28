@@ -1,6 +1,11 @@
 import { lockEconomicInventoryScope, readEconomicVariant } from "./inventory/economicOwnership";
 import { TRPCError } from "@trpc/server";
 import { assertOperationAuthorityTx } from "./authorization/operationAuthority";
+import {
+  loadCurrentOperationalAuthorityTx,
+  type CurrentOperationalAuthority,
+} from "./authorization/currentOperationalAuthority";
+import { isExpenseWithinCap } from "@shared/atomicPermissions";
 import { appErrorMessage } from "@shared/errors";
 import { moduleAccessAllowed, type PermissionMap } from "@shared/permissions";
 import { and, asc, desc, eq, gte, inArray, lte, ne, or, sql } from "drizzle-orm";
@@ -226,11 +231,17 @@ export interface CreateExpenseInput {
 function requiresExpenseApproval(
   input: CreateExpenseInput,
   amount: ReturnType<typeof money>,
+  authority?: CurrentOperationalAuthority,
 ): boolean {
+  const exceedsExpenseCap =
+    authority != null &&
+    !authority.isOwner &&
+    !isExpenseWithinCap(toDbMoney(amount), authority.caps);
   return (
     input.paymentMethod !== "CASH" ||
     amount.gte(PETTY_CASH_LIMIT_IQD) ||
-    input.cashSource === "TREASURY"
+    input.cashSource === "TREASURY" ||
+    exceedsExpenseCap
   );
 }
 
@@ -841,7 +852,15 @@ export async function createExpense(input: CreateExpenseInput, actor: Actor) {
           message: "حدّد دورية التكرار",
         });
 
-      const pendingApproval = requiresExpenseApproval(input, amt);
+      const actorAuthority = await loadCurrentOperationalAuthorityTx(
+        tx,
+        actor.userId,
+      );
+      const pendingApproval = requiresExpenseApproval(
+        input,
+        amt,
+        actorAuthority,
+      );
       let effectiveShiftId: number | null = null;
       let cashBucket: "DRAWER" | "TREASURY" | null = null;
 

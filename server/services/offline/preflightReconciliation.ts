@@ -436,6 +436,273 @@ export async function verifyAndPrepareReplaySaleService(
   };
 }
 
+export interface AuxiliaryOfflineCaptureProofEnvelope {
+  capturedByUserId?: number;
+  capturedShiftId?: number;
+  captureProof?: string;
+  keyId?: string;
+  grantId?: string;
+  grantIssuedAtMs?: number;
+  grantExpiresAtMs?: number;
+  grantToken?: string;
+}
+
+export async function verifyAndPrepareAuxiliaryOfflineReplayService<
+  TPayload extends {
+    branchId: number;
+    shiftId?: number;
+    refund?: { amount: string; method: "CASH"; shiftId?: number };
+    clientRequestId: string;
+    capturedAt: string;
+    offlineReceiptNumber: string;
+    deviceId?: string;
+  },
+>(
+  kind: "PRINT_SALE" | "RECEPTION" | "RETURN",
+  input: TPayload & AuxiliaryOfflineCaptureProofEnvelope,
+  user: OfflineSessionUser,
+  options?: { approvedBy?: number | null },
+) {
+  const crossBranch = canCrossBranches(user);
+  const effectiveBranchId = resolveOfflineEffectiveBranchId(user, input.branchId);
+  const canApprove =
+    Boolean(user.isOwner) || user.role === "admin" || user.role === "manager";
+  const approvedBy = options?.approvedBy ?? null;
+  const {
+    capturedByUserId,
+    capturedShiftId,
+    captureProof,
+    keyId,
+    grantId,
+    grantIssuedAtMs,
+    grantExpiresAtMs,
+    grantToken,
+    ...replayInput
+  } = input;
+
+  const recoveryChannel =
+    kind === "PRINT_SALE"
+      ? ("PRINT" as const)
+      : kind === "RECEPTION"
+        ? ("RECEPTION" as const)
+        : ("RETURN" as const);
+
+  const db = requireDb();
+  let verifiedQuarantineOwnerId: number = user.id;
+  if (capturedByUserId != null) {
+    const [maybeUser] = await db
+      .select({ id: users.id, branchId: users.branchId })
+      .from(users)
+      .where(eq(users.id, Number(capturedByUserId)))
+      .limit(1);
+    if (
+      maybeUser &&
+      (crossBranch ||
+        maybeUser.branchId == null ||
+        Number(maybeUser.branchId) === effectiveBranchId)
+    ) {
+      verifiedQuarantineOwnerId = Number(maybeUser.id);
+    }
+  }
+
+  const candidateInvoiceSourceIds =
+    kind === "RECEPTION"
+      ? [
+          `${input.clientRequestId}-sale`,
+          `${input.clientRequestId}-print`,
+        ]
+      : kind === "PRINT_SALE"
+        ? [input.clientRequestId]
+        : [];
+  const [existingCommittedDoc] =
+    candidateInvoiceSourceIds.length > 0
+      ? await db
+          .select({
+            id: invoices.id,
+            createdBy: invoices.createdBy,
+            branchId: invoices.branchId,
+          })
+          .from(invoices)
+          .where(
+            and(
+              eq(invoices.sourceType, "POS"),
+              inArray(invoices.sourceId, candidateInvoiceSourceIds),
+            ),
+          )
+          .limit(1)
+      : kind === "RETURN"
+        ? await db
+            .select({
+              id: idempotencyKeys.refId,
+              createdBy: sql<number>`${user.id}`,
+              branchId: sql<number>`${effectiveBranchId}`,
+            })
+            .from(idempotencyKeys)
+            .where(
+              and(
+                eq(idempotencyKeys.operation, "sale.return"),
+                eq(idempotencyKeys.clientRequestId, input.clientRequestId),
+              ),
+            )
+            .limit(1)
+        : [undefined];
+
+  const effectiveCapturedShiftId = Number(
+    capturedShiftId ?? input.shiftId ?? input.refund?.shiftId ?? 0,
+  );
+
+  const quarantineAndReject = async (
+    reasonMsg: string,
+    quarantineMeta?: Record<string, unknown>,
+  ): Promise<never> => {
+    if (!existingCommittedDoc) {
+      await captureRejectedReplay(
+        {
+          ...(replayInput as unknown as ReplayOfflineSaleInput),
+          branchId: effectiveBranchId,
+          ...(effectiveCapturedShiftId > 0
+            ? { capturedShiftId: effectiveCapturedShiftId }
+            : {}),
+          unverifiedOriginalCapturedByUserId: capturedByUserId ?? null,
+          submittedByPresenterUserId: user.id,
+          ...(quarantineMeta ?? {}),
+        } as unknown as ReplayOfflineSaleInput,
+        "PRECONDITION_FAILED",
+        reasonMsg,
+        verifiedQuarantineOwnerId,
+        recoveryChannel,
+      );
+    }
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "تعذر قبول ترحيل العملية الاوفلاينية",
+        why: reasonMsg,
+        doThis: "راجع طابور الاسترداد الاوفلايني مع مدير الفرع لاستكمال المعالجة دون ضياع النقد",
+      }),
+    });
+  };
+
+  if (!existingCommittedDoc) {
+    if (
+      capturedByUserId == null ||
+      !effectiveCapturedShiftId ||
+      !captureProof ||
+      !keyId ||
+      !grantId ||
+      grantIssuedAtMs == null ||
+      grantExpiresAtMs == null ||
+      !grantToken
+    ) {
+      await quarantineAndReject(
+        "عملية اوفلاين غير مرسلة تفتقر الى ختم ومنحة الالتقاط الموقعة — حجرت في طابور الاسترداد الاداري دون اسقاط النقد",
+        { legacyMissingProof: true },
+      );
+    }
+
+    const [capturedUserRow] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, Number(capturedByUserId)))
+      .limit(1);
+    if (!capturedUserRow || capturedUserRow.isActive === false) {
+      await quarantineAndReject(
+        "حساب الموظف الملتقط غير موجود او موقوف حاليا — علقت العملية في طابور الاسترداد للمراجعة الادارية",
+      );
+    }
+    if (
+      !crossBranch &&
+      capturedUserRow.branchId != null &&
+      Number(capturedUserRow.branchId) !== effectiveBranchId
+    ) {
+      await quarantineAndReject(
+        "موظف الالتقاط الاصلي مسجل على فرع مختلف عن فرع العملية",
+      );
+    }
+    if (
+      Number(capturedByUserId) !== Number(user.id) &&
+      !canApprove &&
+      approvedBy == null
+    ) {
+      await quarantineAndReject(
+        "لا يجوز ترحيل عملية التقطت بجلسة موظف اخر دون اعتماد مدير او ادمن",
+      );
+    }
+
+    const [originShift] = await db
+      .select({
+        id: shifts.id,
+        userId: shifts.userId,
+        branchId: shifts.branchId,
+        openedAt: shifts.openedAt,
+      })
+      .from(shifts)
+      .where(eq(shifts.id, effectiveCapturedShiftId))
+      .limit(1);
+    if (
+      !originShift ||
+      Number(originShift.branchId) !== effectiveBranchId ||
+      Number(originShift.userId) !== Number(capturedByUserId)
+    ) {
+      await quarantineAndReject(
+        "عدم تطابق وردية الالتقاط الاصلية مع هوية الموظف الملتقط",
+      );
+    }
+    const shiftOpenedAtMs = originShift.openedAt
+      ? new Date(originShift.openedAt).getTime()
+      : null;
+
+    const verifyRes = verifyOfflineCaptureProofServer(
+      captureProof ?? "",
+      {
+        kind,
+        keyId: keyId ?? "",
+        grantId: grantId ?? "",
+        grantIssuedAtMs: Number(grantIssuedAtMs ?? 0),
+        grantExpiresAtMs: Number(grantExpiresAtMs ?? 0),
+        grantToken: grantToken ?? "",
+        clientRequestId: input.clientRequestId,
+        offlineReceiptNumber: input.offlineReceiptNumber,
+        capturedAt: input.capturedAt,
+        branchId: effectiveBranchId,
+        capturedShiftId: effectiveCapturedShiftId,
+        capturedByUserId: Number(capturedByUserId),
+        payload: replayInput,
+      },
+      { shiftOpenedAtMs },
+    );
+    if (!verifyRes.ok) {
+      await quarantineAndReject(verifyRes.message, {
+        quarantineClassification:
+          verifyRes.code === "LATE_ARRIVAL_BEYOND_OFFLINE_GRACE"
+            ? "LATE_ARRIVAL_BEYOND_GRACE_CRYPTO_VERIFIED"
+            : verifyRes.code,
+        cryptoProofVerifiedAtQuarantine:
+          verifyRes.code === "LATE_ARRIVAL_BEYOND_OFFLINE_GRACE",
+      });
+    }
+  }
+
+  return {
+    effectiveBranchId,
+    actor: {
+      userId: user.id,
+      branchId: effectiveBranchId,
+      role: user.role,
+      isOwner: Boolean(user.isOwner),
+    },
+    approvedBy,
+    replayInput: replayInput as Omit<
+      TPayload & AuxiliaryOfflineCaptureProofEnvelope,
+      keyof AuxiliaryOfflineCaptureProofEnvelope
+    >,
+    effectiveCapturedShiftId:
+      effectiveCapturedShiftId > 0 ? effectiveCapturedShiftId : undefined,
+    verifiedQuarantineOwnerId,
+    priceOverrideApprovedBy: approvedBy ?? (canApprove ? user.id : null),
+  };
+}
+
 export async function lookupPreflightSaleOutcomeService(
   input: {
     branchId: number;

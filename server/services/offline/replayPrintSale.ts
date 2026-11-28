@@ -33,6 +33,7 @@ export interface ReplayOfflinePrintSaleInput {
   deviceId?: string | null;
   /** سلطة البيع تحت التكلفة لعنصرٍ عُلِّق FORBIDDEN — يضبطها الراوتر بعد التحقّق. */
   priceOverrideApproved?: boolean;
+  priceApprovedBy?: number | null;
 }
 
 export async function replayOfflinePrintSale(
@@ -62,6 +63,7 @@ export async function replayOfflinePrintSale(
         deviceId: input.deviceId ?? null,
       },
       priceOverrideApproved: input.priceOverrideApproved ?? false,
+      priceApprovedBy: input.priceApprovedBy ?? null,
     },
     actor,
     OFFLINE_PRINT_REPLAY_CAPABILITY,

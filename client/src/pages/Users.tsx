@@ -329,7 +329,7 @@ export default function Users() {
                   key: "reset",
                   kind: "edit",
                   label: "إعادة تعيين كلمة المرور",
-                  href: `/users/${id}/edit`,
+                  href: `/users/${id}/edit?section=password-reset`,
                   gate: { adminOnly: true },
                 },
                 {

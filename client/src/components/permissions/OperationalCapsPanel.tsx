@@ -184,37 +184,49 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
           </p>
         </div>
 
-        {/* سقف سند الصرف المالي */}
+        {/* سقف المصروفات النثرية */}
         <div className="space-y-1.5">
           <Label htmlFor="cap-expense-voucher" className="text-xs flex items-center gap-1.5">
             <Receipt aria-hidden="true" className="size-3.5 text-muted-foreground" />
-            <span>سقف سند الصرف / المصروف (د.ع)</span>
+            <span>سقف المصروفات النثرية (د.ع)</span>
           </Label>
           <MoneyInput
             id="cap-expense-voucher"
             disabled={disabled}
-            value={
-              current.maxExpenseVoucherAmountIqd ||
-              current.maxPaymentVoucherAmountIqd ||
-              ""
+            value={current.maxExpenseVoucherAmountIqd || ""}
+            onChange={(val) => handleUpdate("maxExpenseVoucherAmountIqd", val || null)}
+            placeholder={
+              inheritOnClear
+                ? `يرث: ${inheritedLabel("maxExpenseVoucherAmountIqd")}`
+                : "مثال: 250,000"
             }
-            onChange={(val) => {
-              if (disabled) return;
-              const next = { ...current };
-              if (inheritOnClear && !val) {
-                delete next.maxExpenseVoucherAmountIqd;
-                delete next.maxPaymentVoucherAmountIqd;
-              } else {
-                next.maxExpenseVoucherAmountIqd = val || null;
-                next.maxPaymentVoucherAmountIqd = val || null;
-              }
-              onChange(next);
-            }}
-            placeholder="مثال: 500,000"
             className="h-8 text-xs font-mono"
           />
           <p className="text-[10px] text-muted-foreground">
-            الحد الأقصى للصرف النقدي المباشر من الصندوق
+            الحد الاقصى للمصروف النقدي المباشر قبل تحويله لاعتماد مستقل
+          </p>
+        </div>
+
+        {/* سقف سند الصرف */}
+        <div className="space-y-1.5">
+          <Label htmlFor="cap-payment-voucher" className="text-xs flex items-center gap-1.5">
+            <Banknote aria-hidden="true" className="size-3.5 text-muted-foreground" />
+            <span>سقف سند الصرف (د.ع)</span>
+          </Label>
+          <MoneyInput
+            id="cap-payment-voucher"
+            disabled={disabled}
+            value={current.maxPaymentVoucherAmountIqd || ""}
+            onChange={(val) => handleUpdate("maxPaymentVoucherAmountIqd", val || null)}
+            placeholder={
+              inheritOnClear
+                ? `يرث: ${inheritedLabel("maxPaymentVoucherAmountIqd")}`
+                : "مثال: 500,000"
+            }
+            className="h-8 text-xs font-mono"
+          />
+          <p className="text-[10px] text-muted-foreground">
+            الحد الاقصى لسند الصرف المباشر قبل تحويله لاعتماد مستقل
           </p>
         </div>
 

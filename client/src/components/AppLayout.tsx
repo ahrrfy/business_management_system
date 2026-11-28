@@ -15,6 +15,7 @@ import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
 import { toast } from "sonner";
 import { openSearch } from "@/lib/searchEvents";
 import { resetSessionForLogout } from "@/lib/offline/sessionBoundary";
+import { OfflineSyncChip } from "@/components/offline/OfflineSyncChip";
 import { isDisconnected, useConnectivity } from "@/lib/offline/connectivity";
 import {
   getOfflineProfile,
@@ -631,6 +632,14 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
         </div>
         <main ref={mainRef} tabIndex={-1} className="app-main flex-1 p-2.5 md:p-3.5 pb-24 lg:pb-6 overflow-auto outline-none">{children}</main>
       </div>
+
+      {!coldStudio &&
+        Boolean(me.data) &&
+        loc !== "/pos" &&
+        loc !== "/pos/print" &&
+        loc !== "/reception" && (
+          <OfflineSyncChip userRole={me.data?.role} hideWhenIdle />
+        )}
 
       {/* شريط التنقل السريع للهاتف أسفل الشاشة (<lg) */}
       {shellCapabilities.mountMobileBottomNav && (

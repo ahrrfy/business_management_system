@@ -1,10 +1,12 @@
 import { scanAfter } from "../decisions/scan";
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import {
   commissionRunApprovalRequests,
   commissionRunLines,
   commissionRuns,
+  payrollRuns,
   users,
 } from "../../../drizzle/schema";
 import { isDupEntry } from "@shared/errorMap.ar";
@@ -225,7 +227,32 @@ export async function requestCommissionRunApproval(
     reason,
     expectedVersion: Number(result.baseRunVersion),
   });
-  return approved ? { ...result, status: "APPROVED" as const } : result;
+  if (approved) {
+    let runApproval: ApproveResult | null = null;
+    if (result.scopeBranchId == null) {
+      const db = requireDb();
+      const [runRow] = await db
+        .select({ id: commissionRuns.id, period: commissionRuns.period })
+        .from(commissionRuns)
+        .where(eq(commissionRuns.id, result.runId))
+        .limit(1);
+      if (runRow) {
+        const [draftPayroll] = await db
+          .select({ id: payrollRuns.id })
+          .from(payrollRuns)
+          .where(and(eq(payrollRuns.period, runRow.period), eq(payrollRuns.status, "draft")))
+          .limit(1);
+        runApproval = {
+          id: Number(runRow.id),
+          period: runRow.period,
+          status: "approved",
+          requiresPayrollRegeneration: Boolean(draftPayroll),
+        };
+      }
+    }
+    return { ...result, status: "APPROVED" as const, runApproval };
+  }
+  return { ...result, runApproval: null as ApproveResult | null };
 }
 
 class StaleCommissionRunApproval extends Error {}
@@ -258,7 +285,8 @@ async function persistStaleDecision(
   }, { gate: "NONE" });
 }
 
-function assertIndependentReviewer(
+async function assertIndependentReviewerTx(
+  tx: Tx,
   request: typeof commissionRunApprovalRequests.$inferSelect,
   run: typeof commissionRuns.$inferSelect,
   actor: Actor,
@@ -269,6 +297,31 @@ function assertIndependentReviewer(
   }
   if (run.createdBy != null && Number(run.createdBy) === actor.userId) {
     throw new TRPCError({ code: "FORBIDDEN", message: "محتسب التشغيلة لا يراجع اعتمادها" });
+  }
+  const lineMakers = await tx
+    .select({ detail: commissionRunLines.detail })
+    .from(commissionRunLines)
+    .where(
+      and(
+        eq(commissionRunLines.runId, Number(run.id)),
+        request.scopeBranchId == null
+          ? undefined
+          : eq(commissionRunLines.branchId, Number(request.scopeBranchId)),
+      ),
+    );
+  const actorComputedSlice = lineMakers.some((row) => {
+    const det = row.detail as { computedByUserId?: unknown } | null;
+    return det?.computedByUserId != null && Number(det.computedByUserId) === actor.userId;
+  });
+  if (actorComputedSlice) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "محتسب التشغيلة لا يراجع اعتمادها",
+        why: "حسابك شارك في احتساب اسطر هذه التشغيلة او شريحة الفرع المشمولة بالطلب",
+        doThis: "اطلب من مراجع مستقل لم يشارك في الاحتساب اعتماد طلب العمولات",
+      }),
+    });
   }
 }
 
@@ -314,7 +367,7 @@ export async function approveCommissionRunRequest(
             if (request.status !== "PENDING") {
               throw new TRPCError({ code: "CONFLICT", message: `طلب الاعتماد محسوم بالحالة ${request.status}` });
             }
-            assertIndependentReviewer(request, run, actor);
+            await assertIndependentReviewerTx(tx, request, run, actor);
             if (Number(request.baseRunVersion) !== input.expectedVersion) {
               throw new TRPCError({ code: "CONFLICT", message: "نسخة الطلب المتوقعة لا تطابق النسخة المحفوظة" });
             }
@@ -340,7 +393,7 @@ export async function approveCommissionRunRequest(
         if (!request || request.status !== "PENDING") {
           throw new TRPCError({ code: "CONFLICT", message: "تغيّرت حالة طلب اعتماد الفرع أثناء المراجعة" });
         }
-        assertIndependentReviewer(request, run, actor);
+        await assertIndependentReviewerTx(tx, request, run, actor);
         if (Number(request.baseRunVersion) !== input.expectedVersion) {
           throw new TRPCError({ code: "CONFLICT", message: "نسخة الطلب المتوقعة لا تطابق النسخة المحفوظة" });
         }
@@ -440,7 +493,7 @@ export async function rejectCommissionRunRequest(
     if (request.status !== "PENDING") {
       throw new TRPCError({ code: "CONFLICT", message: `طلب الاعتماد محسوم بالحالة ${request.status}` });
     }
-    assertIndependentReviewer(request, run, actor);
+    await assertIndependentReviewerTx(tx, request, run, actor);
     if (Number(request.baseRunVersion) !== input.expectedVersion) {
       throw new TRPCError({ code: "CONFLICT", message: "نسخة الطلب المتوقعة لا تطابق النسخة المحفوظة" });
     }

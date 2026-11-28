@@ -47,12 +47,27 @@ function safeDecrypt(s: string | null): string | null {
 
 /** يَجلب appSecret لكل تَكامل في قَناة مُحَدَّدة (نَشِط فَقط)، مُفَكّاً، مَع branchId.
  *  مَشترَك بَين Meta (sha256=) و Store (hex خام) — الفَرق في كَيفية التَوقيع. */
-async function decryptedAppSecretsFor(channel: "WHATSAPP" | "INSTAGRAM" | "STORE"): Promise<Array<{ branchId: number; appSecret: string }>> {
+interface DecryptedChannelCandidate {
+  id: number;
+  branchId: number;
+  phoneNumberId: string | null;
+  wabaId: string | null;
+  status: string;
+  appSecret: string;
+}
+
+async function decryptedAppSecretsFor(
+  channel: "WHATSAPP" | "INSTAGRAM" | "STORE",
+): Promise<DecryptedChannelCandidate[]> {
   const db = getDb();
   if (!db) return [];
   const rows = await db
     .select({
+      id: channelIntegrations.id,
       branchId: channelIntegrations.branchId,
+      phoneNumberId: channelIntegrations.phoneNumberId,
+      wabaId: channelIntegrations.wabaId,
+      status: channelIntegrations.status,
       enc: channelIntegrations.encryptedAppSecret,
     })
     .from(channelIntegrations)
@@ -60,28 +75,98 @@ async function decryptedAppSecretsFor(channel: "WHATSAPP" | "INSTAGRAM" | "STORE
       eq(channelIntegrations.channel, channel),
       not(eq(channelIntegrations.status, "DISABLED")),
     ));
-  // فَكّ secret واحد فَقط لكل سطر (بَدل 3 في getDecryptedIntegration) ⇒ أَسرع.
-  const out: Array<{ branchId: number; appSecret: string }> = [];
+  const out: DecryptedChannelCandidate[] = [];
   for (const r of rows) {
     const dec = safeDecrypt(r.enc);
-    if (dec) out.push({ branchId: Number(r.branchId), appSecret: dec });
+    if (dec) {
+      out.push({
+        id: Number(r.id),
+        branchId: Number(r.branchId),
+        phoneNumberId: r.phoneNumberId?.trim() || null,
+        wabaId: r.wabaId?.trim() || null,
+        status: String(r.status),
+        appSecret: dec,
+      });
+    }
   }
   return out;
 }
 
-/** يَجد الفَرع الذي وقَّع HMAC على الـrawBody. مَشترَك بَين كل القَنوات. */
+async function findMatchingIntegrationsByHmac(
+  channel: "WHATSAPP" | "INSTAGRAM" | "STORE",
+  rawBody: Buffer,
+  signatureHeader: string | undefined,
+  verifierFn: (rawBody: Buffer, sig: string, secret: string) => boolean,
+): Promise<DecryptedChannelCandidate[]> {
+  if (!Buffer.isBuffer(rawBody) || rawBody.length === 0 || !signatureHeader) return [];
+  const secrets = await decryptedAppSecretsFor(channel);
+  return secrets.filter((s) => verifierFn(rawBody, signatureHeader, s.appSecret));
+}
+
+/** يجد الفرع الذي وقع HMAC على الـrawBody لقناة المتجر احادية التكامل. */
 async function findBranchByHmac(
   channel: "WHATSAPP" | "INSTAGRAM" | "STORE",
   rawBody: Buffer,
   signatureHeader: string | undefined,
   verifierFn: (rawBody: Buffer, sig: string, secret: string) => boolean,
 ): Promise<{ branchId: number } | null> {
-  if (!Buffer.isBuffer(rawBody) || rawBody.length === 0 || !signatureHeader) return null;
-  const secrets = await decryptedAppSecretsFor(channel);
-  for (const s of secrets) {
-    if (verifierFn(rawBody, signatureHeader, s.appSecret)) {
-      return { branchId: s.branchId };
+  const matches = await findMatchingIntegrationsByHmac(channel, rawBody, signatureHeader, verifierFn);
+  return matches.length > 0 ? { branchId: matches[0].branchId } : null;
+}
+
+function resolveWhatsAppWebhookCandidate(
+  matches: DecryptedChannelCandidate[],
+  payload: unknown,
+): DecryptedChannelCandidate | null {
+  const entries = Array.isArray((payload as { entry?: unknown[] } | null)?.entry)
+    ? ((payload as { entry: Array<Record<string, unknown>> }).entry ?? [])
+    : [];
+  const phoneIds = new Set<string>();
+  const entryIds = new Set<string>();
+  for (const entry of entries) {
+    const eid = typeof entry?.id === "string" ? entry.id.trim() : "";
+    if (eid) entryIds.add(eid);
+    const changes = Array.isArray(entry?.changes) ? (entry.changes as Array<Record<string, unknown>>) : [];
+    for (const ch of changes) {
+      const meta = (ch?.value as { metadata?: { phone_number_id?: unknown } } | undefined)?.metadata;
+      const pid = typeof meta?.phone_number_id === "string" ? meta.phone_number_id.trim() : "";
+      if (pid) phoneIds.add(pid);
     }
+  }
+  const activeMatches = matches.filter((m) => m.status === "ACTIVE");
+  if (phoneIds.size > 0) {
+    const byPhone = activeMatches.filter((m) => m.phoneNumberId != null && phoneIds.has(m.phoneNumberId));
+    return byPhone.length === 1 ? byPhone[0] : null;
+  }
+  if (entryIds.size > 0) {
+    const byEntry = activeMatches.filter((m) => m.wabaId != null && entryIds.has(m.wabaId));
+    if (byEntry.length === 1) return byEntry[0];
+  }
+  if (matches.length === 1 && !matches[0].phoneNumberId) {
+    return matches[0];
+  }
+  return null;
+}
+
+function resolveInstagramWebhookCandidate(
+  matches: DecryptedChannelCandidate[],
+  entryId: string,
+  recipientId: string,
+): DecryptedChannelCandidate | null {
+  const ids = new Set([recipientId, entryId].filter(Boolean));
+  const activeMatches = matches.filter((m) => m.status === "ACTIVE");
+  const pool = activeMatches.length > 0 ? activeMatches : matches;
+  if (ids.size > 0) {
+    const explicit = pool.filter(
+      (m) =>
+        (m.phoneNumberId != null && ids.has(m.phoneNumberId)) ||
+        (m.wabaId != null && ids.has(m.wabaId)),
+    );
+    if (explicit.length === 1) return explicit[0];
+    if (explicit.length > 1) return null;
+  }
+  if (matches.length === 1 && !matches[0].phoneNumberId && !matches[0].wabaId) {
+    return matches[0];
   }
   return null;
 }
@@ -165,35 +250,46 @@ export function channelWebhooksRouter(): Router {
     }
     const raw = req.body;
     const sig = req.headers["x-hub-signature-256"] as string | undefined;
-    let match: { branchId: number } | null = null;
+    let matches: DecryptedChannelCandidate[] = [];
     try {
-      match = await findBranchByHmac("WHATSAPP", raw, sig, verifyMetaSignature);
+      matches = await findMatchingIntegrationsByHmac("WHATSAPP", raw, sig, verifyMetaSignature);
     } catch (e: any) {
       log.error({ err: e?.message }, "WhatsApp webhook POST: تعذر التحقق من التوقيع");
       return res.status(503).type("text/plain").send("temporary failure");
     }
-    if (!match) {
-      log.warn({ ip: req.ip }, "WhatsApp webhook POST: HMAC غَير صَحيح أو لا تَكامل");
+    if (matches.length === 0) {
+      log.warn({ ip: req.ip }, "WhatsApp webhook POST: HMAC غير صحيح او لا تكامل");
       return res.status(401).type("text/plain").send("invalid signature");
     }
+    let resolvedBranchId: number | null = matches.length === 1 ? matches[0].branchId : null;
     try {
-      const integrationId = await resolveHmacIntegrationId(match.branchId);
       let payload: unknown;
       try {
         payload = JSON.parse(raw.toString("utf8"));
       } catch (e: any) {
-        log.warn({ err: e?.message, branchId: match.branchId }, "WhatsApp webhook POST: JSON غَير صالِح");
+        log.warn({ err: e?.message, branchId: resolvedBranchId }, "WhatsApp webhook POST: JSON غير صالح");
         await logAudit(
           { user: null, req },
           {
             action: "external.whatsapp.webhook.receive",
             entityType: "waWebhookEvent",
-            branchId: match.branchId,
+            branchId: resolvedBranchId,
             actor: { source: "external", label: "WhatsApp" },
             outcome: "FAILURE",
           },
         );
         return res.status(200).send("ok");
+      }
+      const matchedCandidate = resolveWhatsAppWebhookCandidate(matches, payload);
+      resolvedBranchId = matchedCandidate?.branchId ?? null;
+      const integrationId = matchedCandidate
+        ? (await resolveHmacIntegrationId(matchedCandidate.branchId)) ?? matchedCandidate.id
+        : null;
+      if (!matchedCandidate) {
+        log.warn(
+          { candidateBranches: matches.map((m) => m.branchId) },
+          "WhatsApp webhook POST: حدث غير مربوط بمعرف رقم هاتف نشط — عزل الحدث دون اسناده لفرع عشوائي",
+        );
       }
       const { id: eventId } = await persistWaEvent(payload, integrationId);
       await processWaEvent(eventId);
@@ -203,8 +299,9 @@ export function channelWebhooksRouter(): Router {
           action: "external.whatsapp.webhook.receive",
           entityType: "waWebhookEvent",
           entityId: eventId,
-          branchId: match.branchId,
+          branchId: resolvedBranchId,
           actor: { source: "external", label: "WhatsApp" },
+          ...(matchedCandidate ? {} : { outcome: "FAILURE" as const }),
         },
       );
     } catch (e: any) {
@@ -213,14 +310,12 @@ export function channelWebhooksRouter(): Router {
         {
           action: "external.whatsapp.webhook.receive",
           entityType: "waWebhookEvent",
-          branchId: match.branchId,
+          branchId: resolvedBranchId,
           actor: { source: "external", label: "WhatsApp" },
           outcome: "FAILURE",
         },
       );
-      // processWaEvent لا تَرمي عادةً (تَلتقط استثناءها داخلياً وتُعلِّم الحدث FAILED)؛ هذا التقاطٌ
-      // دِفاعيّ إضافي (مَثلاً فَشل persistWaEvent نَفسها — اِتصال DB) كَي لا يَنكسِر الرَدّ أبداً.
-      log.error({ err: e?.message, branchId: match.branchId }, "WhatsApp webhook: فَشل حِفظ/مُعالَجة الحَدث");
+      log.error({ err: e?.message, branchId: resolvedBranchId }, "WhatsApp webhook: فشل حفظ او معالجة الحدث");
     }
     return res.status(200).send("ok");
   });
@@ -242,24 +337,46 @@ export function channelWebhooksRouter(): Router {
     }
     const raw = req.body;
     const sig = req.headers["x-hub-signature-256"] as string | undefined;
-    let match: { branchId: number } | null = null;
+    let matches: DecryptedChannelCandidate[] = [];
     try {
-      match = await findBranchByHmac("INSTAGRAM", raw, sig, verifyMetaSignature);
+      matches = await findMatchingIntegrationsByHmac("INSTAGRAM", raw, sig, verifyMetaSignature);
     } catch (e: any) {
       log.error({ err: e?.message }, "Instagram webhook POST: تعذر التحقق من التوقيع");
       return res.status(503).type("text/plain").send("temporary failure");
     }
-    if (!match) return res.status(401).type("text/plain").send("invalid signature");
+    if (matches.length === 0) return res.status(401).type("text/plain").send("invalid signature");
+    let lastResolvedBranchId: number | null = matches.length === 1 ? matches[0].branchId : null;
     try {
       const payload = JSON.parse(raw.toString("utf8"));
       for (const entry of payload?.entry ?? []) {
+        const entryId = String(entry?.id ?? "").trim();
         for (const m of entry?.messaging ?? []) {
           const senderId = String(m?.sender?.id ?? "");
+          const recipientId = String(m?.recipient?.id ?? "").trim();
           const externalId = String(m?.message?.mid ?? "");
           const body = m?.message?.text ?? null;
           if (!senderId || !externalId) continue;
+          const target = resolveInstagramWebhookCandidate(matches, entryId, recipientId);
+          if (!target) {
+            log.warn(
+              { entryId, recipientId, candidateBranches: matches.map((c) => c.branchId) },
+              "Instagram webhook POST: تعذر ربط حساب انستغرام بفرع وحيد — تجاهل امن دون كتابة لفرع خاطئ",
+            );
+            await logAudit(
+              { user: null, req },
+              {
+                action: "external.instagram.message.receive",
+                entityType: "conversationMessage",
+                branchId: null,
+                actor: { source: "external", label: "Instagram" },
+                outcome: "FAILURE",
+              },
+            );
+            continue;
+          }
+          lastResolvedBranchId = target.branchId;
           const conv = await upsertConversation({
-            branchId: match.branchId, channel: "INSTAGRAM", channelHandle: senderId,
+            branchId: target.branchId, channel: "INSTAGRAM", channelHandle: senderId,
           });
           const received = await addMessage({ conversationId: conv.id, direction: "IN", body, externalId });
           await logAudit(
@@ -268,7 +385,7 @@ export function channelWebhooksRouter(): Router {
               action: "external.instagram.message.receive",
               entityType: "conversationMessage",
               entityId: received.messageId,
-              branchId: match.branchId,
+              branchId: target.branchId,
               actor: { source: "external", label: "Instagram" },
               newValue: { deduped: received.deduped },
             },
@@ -282,13 +399,13 @@ export function channelWebhooksRouter(): Router {
         {
           action: "external.instagram.message.receive",
           entityType: "conversationMessage",
-          branchId: match.branchId,
+          branchId: lastResolvedBranchId,
           actor: { source: "external", label: "Instagram" },
           outcome: "FAILURE",
         },
       );
       // لا نُقرّ بالنجاح عند فشل الحفظ: 503 يطلب إعادة الإرسال، وexternalId يمنع التكرار عند وصوله لاحقاً.
-      log.error({ err: e?.message, branchId: match.branchId }, "Instagram webhook: فَشل");
+      log.error({ err: e?.message, branchId: lastResolvedBranchId }, "Instagram webhook: فشل");
       return res.status(503).send("temporary failure");
     }
   });

@@ -37,6 +37,8 @@ import { cacheCustomizableLineOptions, readCachedCustomizableLineOptions } from 
 import { stripRecipeSelectionMeta, type RecipeLineSelectionWithMeta } from "@shared/recipeVariantSelection";
 import { useInvoiceReceiptPrinter } from "@/hooks/useInvoiceReceiptPrinter";
 import { receptionOperationAllowed, receptionCheckoutPaths, receptionDeliveryAuthorityRequired } from "@/lib/receptionOperationAccess";
+import { canSeeGate } from "@/lib/navVisibility";
+import { RECEPTION_HANDOVER_GATE, RECEPTION_WORKFLOW_GATE } from "@/lib/receptionOperationsHub";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useMediaQuery } from "@/hooks/useMobile";
 import { isDisconnected, useConnectivity } from "@/lib/offline/connectivity";
@@ -1142,22 +1144,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
                 </Button>
               </div>
             )}
-            {/* مخارجُ الموظّف من شاشة عمله (المحطّة بلا شريطٍ جانبيّ). */}<div className="ms-auto flex flex-wrap items-center gap-1.5"><FulfillmentShortcuts branchId={branchId} offline={offline} /><a href="/reception/workflow?section=edit" className="inline-flex items-center gap-1.5 rounded-lg border border-primary/50 bg-primary/5 px-2 py-1 text-xs font-extrabold text-primary hover:bg-primary/10"><FilePenLine aria-hidden className="size-3.5" /> تعديل فاتورة</a>
-              <a
-                href="/reception/handover"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-green-500 bg-green-50 px-2 py-1 text-xs font-extrabold text-green-700 hover:bg-green-100"
-                title="تسليم الطلبات الجاهزة للزبون مباشرة"
-              >
-                <CheckCircle2 aria-hidden className="size-3.5" /> تسليم مباشر
-              </a>
-              <a
-                href="/reception/workflow"
-                className="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-extrabold hover:bg-muted"
-                title="إسناد للمندوب والتوصيل"
-              >
-                <Truck aria-hidden className="size-3.5" /> إسناد وتوصيل
-              </a>
-            </div>
+            {/* مخارج الموظف من شاشة عمله */}<div className="ms-auto flex flex-wrap items-center gap-1.5"><FulfillmentShortcuts branchId={branchId} offline={offline} />{canSeeGate(RECEPTION_WORKFLOW_GATE, me.data?.isOwner ? "admin" : me.data?.role, me.data?.isOwner ? null : (me.data?.permissionsOverride ?? null) as import("@shared/permissions").PermissionMap | null, me.data?.operationPolicyEnabled && !me.data?.isOwner ? me.data?.resolvedOperationPolicy : null) && <a href="/reception/workflow?section=edit" className="inline-flex items-center gap-1.5 rounded-lg border border-primary/50 bg-primary/5 px-2 py-1 text-xs font-extrabold text-primary hover:bg-primary/10"><FilePenLine aria-hidden className="size-3.5" /> تعديل فاتورة</a>}{canSeeGate(RECEPTION_HANDOVER_GATE, me.data?.isOwner ? "admin" : me.data?.role, me.data?.isOwner ? null : (me.data?.permissionsOverride ?? null) as import("@shared/permissions").PermissionMap | null, me.data?.operationPolicyEnabled && !me.data?.isOwner ? me.data?.resolvedOperationPolicy : null) && <a href="/reception/handover" className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--sem-pos)]/50 bg-[var(--sem-pos-bg)] px-2 py-1 text-xs font-extrabold text-[var(--sem-pos)] hover:opacity-90" title="تسليم الطلبات الجاهزة للزبون مباشرة"><CheckCircle2 aria-hidden className="size-3.5" /> تسليم مباشر</a>}{canSeeGate(RECEPTION_WORKFLOW_GATE, me.data?.isOwner ? "admin" : me.data?.role, me.data?.isOwner ? null : (me.data?.permissionsOverride ?? null) as import("@shared/permissions").PermissionMap | null, me.data?.operationPolicyEnabled && !me.data?.isOwner ? me.data?.resolvedOperationPolicy : null) && <a href="/reception/workflow" className="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-extrabold hover:bg-muted" title="اسناد للمندوب والتوصيل"><Truck aria-hidden className="size-3.5" /> اسناد وتوصيل</a>}</div>
           </div>
 
             <CartTable

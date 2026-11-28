@@ -16,6 +16,9 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmployeeEarningsWidget } from "./EmployeeEarningsWidget";
+import { canSeeGate } from "@/lib/navVisibility";
+import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
+import type { PermissionMap } from "@shared/permissions";
 import { cn } from "@/lib/utils";
 
 interface ReceptionCommandAlertProps {
@@ -29,11 +32,18 @@ export function ReceptionCommandAlert({ branchId, className }: ReceptionCommandA
   const [timeRemaining, setTimeRemaining] = useState<number>(15 * 60); // 15-minute SLA countdown loop
 
   const meQ = trpc.auth.me.useQuery();
+  const me = meQ.data;
+  const canReadStoreCounts = !!me && canSeeGate(
+    { operations: ["storeAdmin.orders.counts"], module: "store", level: "READ" },
+    me.isOwner ? "admin" : me.role,
+    me.isOwner ? null : ((me.permissionsOverride ?? null) as PermissionMap | null),
+    me.operationPolicyEnabled && !me.isOwner ? me.resolvedOperationPolicy : null,
+  );
+  const canSeeEarnings = !!me && canLifecycleOperation(me, "commissions.performance.myStatus", true);
   const countsQ = trpc.storeAdmin.orders.counts.useQuery(undefined, {
+    enabled: canReadStoreCounts,
     refetchInterval: 15_000,
   });
-
-  const me = meQ.data;
   const pendingOrders = countsQ.data?.PENDING ?? 0;
   const processingOrders = countsQ.data?.PROCESSING ?? 0;
   const totalActionable = pendingOrders + processingOrders;
@@ -52,6 +62,14 @@ export function ReceptionCommandAlert({ branchId, className }: ReceptionCommandA
 
   const isUrgent = pendingOrders > 0;
 
+  if (!canReadStoreCounts) {
+    return canSeeEarnings ? (
+      <div className={cn("flex items-center justify-end", className)}>
+        <EmployeeEarningsWidget compact />
+      </div>
+    ) : null;
+  }
+
   if (countsQ.isLoading) {
     return (
       <div
@@ -60,8 +78,8 @@ export function ReceptionCommandAlert({ branchId, className }: ReceptionCommandA
           className,
         )}
       >
-        <span>جارٍ استطلاع طابور التجهيز الفوري للفرع…</span>
-        <EmployeeEarningsWidget compact />
+        <span>جار استطلاع طابور التجهيز الفوري للفرع…</span>
+        {canSeeEarnings && <EmployeeEarningsWidget compact />}
       </div>
     );
   }
@@ -78,7 +96,7 @@ export function ReceptionCommandAlert({ branchId, className }: ReceptionCommandA
           <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-[var(--sem-neg)]" />
           <span>تعذّر الاتصال بخادم طابور الطلبات؛ لا تفترض خلو الطابور وتحقق من الشبكة.</span>
         </div>
-        <EmployeeEarningsWidget compact />
+        {canSeeEarnings && <EmployeeEarningsWidget compact />}
       </div>
     );
   }
@@ -97,7 +115,7 @@ export function ReceptionCommandAlert({ branchId, className }: ReceptionCommandA
             طابور الطلبات مكتمل — لا توجد طلبات متجر أو مسودات معلقة بحاجة للتدخل الفوري.
           </span>
         </div>
-        <EmployeeEarningsWidget compact />
+        {canSeeEarnings && <EmployeeEarningsWidget compact />}
       </div>
     );
   }
@@ -208,9 +226,11 @@ export function ReceptionCommandAlert({ branchId, className }: ReceptionCommandA
               </div>
 
               {/* بطاقة عمولة الموظف والأداء */}
-              <div>
-                <EmployeeEarningsWidget />
-              </div>
+              {canSeeEarnings ? (
+                <div>
+                  <EmployeeEarningsWidget />
+                </div>
+              ) : null}
             </div>
           </div>
         )}

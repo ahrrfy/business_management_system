@@ -24,6 +24,7 @@ import {
 import { localDayStart, localNextDayStart } from "../services/dateRange";
 import { parseBusinessYmd } from "../services/businessDay";
 import { maskBankFields } from "../lib/redact";
+import { canCrossBranches } from "../lib/branchAuthority";
 import { getDb } from "../db";
 import {
   getAPAging,
@@ -912,7 +913,13 @@ export const reportsRouter = router({
     )
     .query(async ({ input, ctx }) => {
       const branchId = scopedBranchId(ctx, input?.branchId);
-      return getFinancialPosition({ branchId, asOf: input?.asOf });
+      const allowCompanyWideExchange =
+        branchId == null && Boolean(ctx.canCrossBranches ?? canCrossBranches(ctx.user));
+      return getFinancialPosition({
+        branchId,
+        asOf: input?.asOf,
+        allowCompanyWideExchange,
+      });
     }),
 
   /**
