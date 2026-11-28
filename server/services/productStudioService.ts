@@ -7024,6 +7024,48 @@ export async function quickBarcodeLookup(
         barcode?: string | null;
         productId?: number | null;
         variantId?: number | null;
+        search?: undefined | null;
+      },
+): Promise<Awaited<ReturnType<typeof quickBarcodeLookupDirect>>>;
+export async function quickBarcodeLookup(
+  actor: ProductStudioActor,
+  barcodeInput:
+    | string
+    | {
+        barcode?: string | null;
+        productId?: number | null;
+        variantId?: number | null;
+        search?: string | null;
+      },
+): Promise<
+  | Awaited<ReturnType<typeof quickBarcodeLookupDirect>>
+  | {
+      found: false;
+      product: null;
+      images: never[];
+      activeJob: null;
+      lock: { isLocked: false; activePhotographerName?: undefined; remainingSeconds?: undefined };
+      canAutoApprove: false;
+      userRole: string | undefined;
+      userId: number;
+      searchResults: Array<{
+        productId: number;
+        productName: string;
+        variantId: number | null;
+        variantName: string | null;
+        sku: string | null;
+        barcode: string | null;
+      }>;
+    }
+>;
+export async function quickBarcodeLookup(
+  actor: ProductStudioActor,
+  barcodeInput:
+    | string
+    | {
+        barcode?: string | null;
+        productId?: number | null;
+        variantId?: number | null;
         search?: string | null;
       },
 ) {
@@ -7040,8 +7082,8 @@ export async function quickBarcodeLookup(
       product: null,
       images: [],
       activeJob: null,
-      lock: { isLocked: false },
-      canAutoApprove: false,
+      lock: { isLocked: false as const, activePhotographerName: undefined, remainingSeconds: undefined },
+      canAutoApprove: false as const,
       userRole: actor.role,
       userId: actor.userId,
       searchResults: found.rows.map((r) => ({
@@ -7054,6 +7096,21 @@ export async function quickBarcodeLookup(
       })),
     };
   }
+  return quickBarcodeLookupDirect(actor, { rawBarcode, inputProductId, inputVariantId });
+}
+
+async function quickBarcodeLookupDirect(
+  actor: ProductStudioActor,
+  {
+    rawBarcode,
+    inputProductId,
+    inputVariantId,
+  }: {
+    rawBarcode: string;
+    inputProductId: number | null;
+    inputVariantId: number | null;
+  },
+) {
   const db = requireDb();
 
   let productId: number;

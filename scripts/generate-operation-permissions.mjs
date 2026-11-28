@@ -1772,6 +1772,8 @@ Object.assign(WORDS, {
   expired: "المنتهية",
   payslips: "قسائم الراتب",
   sweep: "تصفية",
+  online: "الالكتروني",
+  reps: "مندوبي",
 });
 
 function labelFor(path, kind) {
