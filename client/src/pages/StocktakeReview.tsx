@@ -106,11 +106,19 @@ export default function StocktakeReview() {
     { enabled: (idOk && canReview) && canOperation("stocktakes.review") },
   );
   const reviewData = canOperation("stocktakes.review") ? review.data : undefined;
+  const sessionLog = trpc.stocktakes.log.useQuery(
+    { sessionId },
+    { enabled: idOk && canReview && canOperation("stocktakes.log") },
+  );
+  const itemReviewEvents = (sessionLog.data ?? []).filter(
+    (entry) => (entry as { kind?: string }).kind === "ITEM_REVIEW",
+  );
 
   /* ───── الطفرات ───── */
   const invalidate = async () =>
     Promise.all([
       utils.stocktakes.review.invalidate(),
+      utils.stocktakes.log.invalidate(),
       utils.stocktakes.monitor.invalidate(),
       utils.stocktakes.remaining.invalidate(),
       utils.stocktakes.list.invalidate(),
@@ -867,6 +875,24 @@ export default function StocktakeReview() {
             </Link>
           </span>
         </div>
+      )}
+      {itemReviewEvents.length > 0 && (
+        <Card className="p-3 space-y-2">
+          <div className="flex items-center justify-between text-xs font-extrabold">
+            <span>سجل الاعتماد المرحلي واعادة الفتح للبنود ({nf(itemReviewEvents.length)})</span>
+          </div>
+          <div className="max-h-40 overflow-y-auto divide-y text-xs">
+            {itemReviewEvents.slice(-15).reverse().map((ev, idx) => (
+              <div key={idx} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                <div>
+                  <span className="font-bold">{ev.action}</span>
+                  {ev.detail && <span className="ms-2 text-muted-foreground">{ev.detail}</span>}
+                </div>
+                <span className="text-muted-foreground">{ev.byName} · {dt(ev.at)}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
       )}
       {s.status === "CANCELLED" && (
         <div className="rounded-lg border border-money-negative/40 bg-money-negative/10 px-4 py-2.5 text-sm text-money-negative">

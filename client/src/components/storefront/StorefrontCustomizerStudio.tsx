@@ -47,7 +47,9 @@ interface StorefrontCustomizerStudioProps {
     customText: string;
     secondaryText?: string;
     fontFamily: string;
+    fontLabel?: string;
     textColor: string;
+    colorLabel?: string;
     hasLogo: boolean;
     logoFileName?: string;
     previewDataUrl?: string;
@@ -59,6 +61,7 @@ interface StorefrontCustomizerStudioProps {
     previewAssetKey?: string;
   }) => void;
   onUploadStateChange?: (state: CustomizationStudioUploadState) => void;
+  onPendingApprovalChange?: (hasUnappliedStudioChanges: boolean) => void;
   className?: string;
 }
 
@@ -93,6 +96,7 @@ export function StorefrontCustomizerStudio({
   onApplyCustomization,
   onAssetsChange,
   onUploadStateChange,
+  onPendingApprovalChange,
   className = "",
 }: StorefrontCustomizerStudioProps) {
   const uploadAssetM = trpc.storefront.uploadCustomizationAsset.useMutation();
@@ -128,6 +132,19 @@ export function StorefrontCustomizerStudio({
       mountedRef.current = false;
     };
   }, []);
+
+  const hasStudioInputs = Boolean(
+    customText.trim() ||
+      secondaryText.trim() ||
+      logoImage ||
+      logoPreviewUrl ||
+      selectedFont !== ARABIC_FONTS[0].id ||
+      selectedColor !== PRESET_COLORS[0].hex,
+  );
+
+  useEffect(() => {
+    onPendingApprovalChange?.(hasStudioInputs && !applied);
+  }, [hasStudioInputs, applied, onPendingApprovalChange]);
 
   const reportUploadState = useCallback(
     (next: CustomizationStudioUploadState) => {
@@ -489,6 +506,7 @@ export function StorefrontCustomizerStudio({
 
       setLogoImage(loadedImg);
       setLogoPreviewUrl(dataUrl);
+      setApplied(false);
 
       const payload: PendingLogoPayload = {
         fileName: file.name,
@@ -587,11 +605,15 @@ export function StorefrontCustomizerStudio({
 
       emitAssets(currentLogoKey, previewUploaded.assetKey);
       reportUploadState("uploaded");
+      const fontLabel = ARABIC_FONTS.find((f) => f.id === selectedFont)?.name ?? selectedFont;
+      const colorLabel = PRESET_COLORS.find((c) => c.hex === selectedColor)?.name ?? selectedColor;
       onApplyCustomization?.({
         customText,
         secondaryText,
         fontFamily: selectedFont,
+        fontLabel,
         textColor: selectedColor,
+        colorLabel,
         hasLogo: Boolean(currentLogoKey || logoImage),
         logoFileName: activeLogoPayload?.fileName,
         previewDataUrl: exported.dataUrl,
@@ -599,9 +621,6 @@ export function StorefrontCustomizerStudio({
         previewAssetKey: previewUploaded.assetKey,
       });
       setApplied(true);
-      setTimeout(() => {
-        if (mountedRef.current) setApplied(false);
-      }, 3000);
     } catch (error) {
       if (!mountedRef.current || epoch !== uploadEpochRef.current) return;
       const pendingLogoMissingKey = Boolean(

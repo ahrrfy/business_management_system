@@ -174,13 +174,7 @@ async function assertNoLiveConsignment(
  *
  * `WAITING_CUSTOMER` **تحجز أيضاً**: انتظارُ ردّ العميل هو عينُ سبب الحجز، لا استثناءٌ منه.
  */
-async function assertNoBlockingTask(
-  _tx: any,
-  _workOrderId: number,
-  _action: "start" | "ready",
-) {
-  // no-op: tasks unit eradicated
-}
+// assertNoBlockingTask removed — kanbanState === "BLOCKED" is enforced directly in startWorkOrder and markWorkOrderReady.
 
 /**
  * حلّ رقم فاتورة تسليم أمر الشغل بصورة تمنع التصادم وترث رقم التتبع الموحّد:
@@ -293,7 +287,6 @@ export {
   assertOperatorOwns,
   workOrderOperationScopeTx,
   assertNoLiveConsignment,
-  assertNoBlockingTask,
   resolveDeliveryInvoiceNumber,
   resolveConsignmentNumber,
 };

@@ -7,7 +7,7 @@
 
 import { code128Svg } from "./barcode";
 import { qrCodeSvgSync } from "./qr";
-import { openPrintWindow, esc } from "./brand";
+import { CAIRO_FONT, FONT_ORIGIN, openPrintWindow, esc } from "./brand";
 
 export interface ManagerBadgeData {
   userName: string;
@@ -26,8 +26,8 @@ export function buildManagerBadgeCardHtml(data: ManagerBadgeData): string {
 <head>
   <meta charset="utf-8">
   <title>شارة اعتماد المدير — ${esc(data.userName)}</title>
+  ${CAIRO_FONT}
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap');
     @page {
       size: 85.6mm 54mm;
       margin: 0;
@@ -165,8 +165,8 @@ export function buildManagerBadgeCardHtml(data: ManagerBadgeData): string {
 </head>
 <body>
   <div class="toolbar">
-    <button id="doc-btn-print" class="btn btn-primary" onclick="window.print()">طباعة الشارة</button>
-    <button id="doc-btn-close" class="btn" onclick="window.close()">إغلاق</button>
+    <button id="doc-btn-print" type="button" class="btn btn-primary">طباعة الشارة</button>
+    <button id="doc-btn-close" type="button" class="btn">إغلاق</button>
   </div>
   <div class="badge-card">
     <div class="card-header">
@@ -189,6 +189,7 @@ export function buildManagerBadgeCardHtml(data: ManagerBadgeData): string {
       </div>
     </div>
   </div>
+  <script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>
 </body>
 </html>`;
 }
@@ -219,8 +220,8 @@ export function buildManagerBadgeThermalHtml(
 <head>
   <meta charset="utf-8">
   <title>شارة مدير — ${esc(data.userName)}</title>
+  ${CAIRO_FONT}
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap');
     @page {
       size: ${paperWidth} auto;
       margin: 0;
@@ -319,8 +320,8 @@ export function buildManagerBadgeThermalHtml(
 </head>
 <body>
   <div class="toolbar">
-    <button id="doc-btn-print" class="btn btn-primary" onclick="window.print()">طباعة الإيصال</button>
-    <button id="doc-btn-close" class="btn" onclick="window.close()">إغلاق</button>
+    <button id="doc-btn-print" type="button" class="btn btn-primary">طباعة الإيصال</button>
+    <button id="doc-btn-close" type="button" class="btn">إغلاق</button>
   </div>
   <div class="thermal-slip">
     <div class="org-name">نظام إدارة أعمال الرؤية العربية</div>
@@ -336,6 +337,7 @@ export function buildManagerBadgeThermalHtml(
     </div>
     <div class="footer-note">امسح الباركود مباشرة في نقاط البيع لتجاوز سقف الائتمان والعمليات الخاصة</div>
   </div>
+  <script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>
 </body>
 </html>`;
 }

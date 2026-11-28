@@ -1,37 +1,81 @@
 /**
- * doc-toolbar.js — شريط أدوات الطباعة وحفظ PDF للمستندات الرسمية A4
+ * doc-toolbar.js — شريط ادوات الطباعة وحفظ PDF للمستندات الرسمية والملصقات
  *
- * مصمم ليعمل كملف خارجي ثابت من نفس الأصل ('self') ليتوافق 100% مع سياسة أمان المحتوى (CSP)
- * الصارمة في بيئة الإنتاج (Helmet CSP: script-src 'self' بدون 'unsafe-inline').
- *
- * يوفر تحكماً كاملاً للأزرار:
- *  1. طباعة المستند (window.print)
- *  2. حفظ كملف PDF عالي الدقة عبر html2pdf مع دعم File System Access API
- *  3. إغلاق المعاينة والتبويبة بسلاسة
+ * ملف خارجي ثابت من نفس الاصل ('self') متوافق مع سياسة امان المحتوى (CSP: script-src 'self').
  */
 (function () {
   'use strict';
 
-  function initDocToolbar() {
-    var toolbar = document.querySelector('.doc-toolbar');
-    if (!toolbar) return;
+  function isPreviewOnly(toolbar) {
+    try {
+      if (window.frameElement && window.frameElement.getAttribute('data-preview-only') === '1') {
+        return true;
+      }
+    } catch (e) {}
+    if (document.documentElement && document.documentElement.getAttribute && document.documentElement.getAttribute('data-preview-only') === '1') {
+      return true;
+    }
+    if (document.body && document.body.getAttribute && document.body.getAttribute('data-preview-only') === '1') {
+      return true;
+    }
+    if (toolbar && toolbar.getAttribute && toolbar.getAttribute('data-preview-only') === '1') {
+      return true;
+    }
+    return false;
+  }
 
-    var rawTitle = toolbar.getAttribute('data-title') || document.title || 'document';
+  function bindHideOnErrorImages() {
+    if (!document.querySelectorAll) return;
+    var imgs = Array.from(document.querySelectorAll('img[data-hide-on-error="true"]'));
+    imgs.forEach(function (img) {
+      if (img.__errBound) return;
+      img.__errBound = true;
+      img.addEventListener('error', function () {
+        img.style.display = 'none';
+      });
+    });
+  }
+
+  function initDocToolbar() {
+    bindHideOnErrorImages();
+
+    var toolbar = document.querySelector ? document.querySelector('.doc-toolbar') : null;
+    var body = document.body || null;
+    if (!toolbar && !body) return;
+
+    var previewOnly = isPreviewOnly(toolbar);
+    var rawTitle = (toolbar && toolbar.getAttribute('data-title')) || document.title || 'document';
     var safeTitle = rawTitle.replace(/[/\\?%*:|"<>]/g, '_').trim();
     var filename = safeTitle + '.pdf';
 
-    var pageWidth = parseInt(toolbar.getAttribute('data-page-width') || '794', 10);
-    var pageHeight = parseInt(toolbar.getAttribute('data-page-height') || '1123', 10);
-    var landscape = toolbar.getAttribute('data-landscape') === 'true';
-    var isMulti = toolbar.getAttribute('data-multi') === 'true';
-    var isPayslip = toolbar.getAttribute('data-payslip') === 'true';
-    var autoPrint = toolbar.getAttribute('data-auto-print') === 'true';
+    var pageWidth = parseInt((toolbar && toolbar.getAttribute('data-page-width')) || '794', 10);
+    var pageHeight = parseInt((toolbar && toolbar.getAttribute('data-page-height')) || '1123', 10);
+    var landscape = !!(toolbar && toolbar.getAttribute('data-landscape') === 'true');
+    var isMulti = !!(toolbar && toolbar.getAttribute('data-multi') === 'true');
+    var isPayslip = !!(toolbar && toolbar.getAttribute('data-payslip') === 'true');
+    var autoPrintAttr =
+      (toolbar && toolbar.getAttribute('data-auto-print') === 'true') ||
+      (body && typeof body.getAttribute === 'function' && body.getAttribute('data-auto-print') === 'true');
+    var autoPrint = !previewOnly && !!autoPrintAttr;
+    var autoClose =
+      !previewOnly &&
+      !!(
+        (toolbar && toolbar.getAttribute('data-auto-close') === 'true') ||
+        (body && typeof body.getAttribute === 'function' && body.getAttribute('data-auto-close') === 'true')
+      );
+    var printDelay = parseInt(
+      (toolbar && toolbar.getAttribute('data-print-delay')) ||
+        (body && typeof body.getAttribute === 'function' && body.getAttribute('data-print-delay')) ||
+        '120',
+      10
+    );
+    if (!Number.isFinite(printDelay) || printDelay < 0) printDelay = 120;
 
     var assetsReady;
     var assetsReadyDone = false;
     function waitForAssets() {
       if (!assetsReady) {
-        var images = Array.from(document.images).map(function (image) {
+        var images = Array.from(document.images || []).map(function (image) {
           return image.complete ? Promise.resolve() : new Promise(function (resolve) {
             image.addEventListener('load', resolve, { once: true });
             image.addEventListener('error', resolve, { once: true });
@@ -39,12 +83,12 @@
         });
         var fonts = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
         var ready = Promise.all([fonts].concat(images));
-        if (isPayslip) {
+        if (isPayslip && toolbar) {
           assetsReady = new Promise(function (resolve, reject) {
             var timer = window.setTimeout(function () { reject(new Error('PAYSLIP_ASSET_TIMEOUT')); }, 10000);
             ready.then(function (value) {
               window.clearTimeout(timer);
-              if (Array.from(document.images).some(function (image) { return image.naturalWidth === 0; })) {
+              if (Array.from(document.images || []).some(function (image) { return image.naturalWidth === 0; })) {
                 var warning = document.getElementById('payslip-image-warning');
                 if (!warning) {
                   warning = document.createElement('span');
@@ -53,7 +97,7 @@
                   warning.style.cssText = 'font-size:12px;font-weight:700;padding:0 10px';
                   toolbar.appendChild(warning);
                 }
-                warning.textContent = 'تعذّر تحميل شعار القسيمة؛ سيصدر المستند دون شعار.';
+                warning.textContent = 'تعذر تحميل شعار القسيمة؛ سيصدر المستند دون شعار.';
               }
               assetsReadyDone = true;
               resolve(value);
@@ -67,6 +111,7 @@
     }
 
     function showPayslipError(message) {
+      if (!toolbar) return;
       var error = document.getElementById('payslip-print-error');
       if (!error) {
         error = document.createElement('div');
@@ -104,7 +149,7 @@
         content.style.transform = 'none';
         var pageBox = page.getBoundingClientRect();
         var contentBox = content.getBoundingClientRect();
-        var inset = pageBox.width / 21; // 10 mm of a 210 mm A4 width.
+        var inset = pageBox.width / 21;
         var width = Math.max(contentBox.width, content.scrollWidth);
         var height = Math.max(contentBox.height, content.scrollHeight);
         var scale = Math.min(1, (pageBox.width - 2 * inset - 2) / width, (pageBox.height - 2 * inset - 2) / height);
@@ -120,7 +165,9 @@
         if (outside) failPage('Payslip content exceeds the safe area');
         frame.setAttribute('data-fitted', 'true');
       });
-      document.body.classList.remove('payslip-print-pending');
+      if (document.body && document.body.classList) {
+        document.body.classList.remove('payslip-print-pending');
+      }
       var error = document.getElementById('payslip-print-error');
       if (error) error.hidden = true;
       return pages;
@@ -138,8 +185,9 @@
     }
 
     async function printDoc() {
+      if (previewOnly) return;
       if (isPayslip && !(await preparePayslips())) return;
-      window.focus();
+      if (typeof window.focus === 'function') window.focus();
       window.print();
     }
     window.printDoc = printDoc;
@@ -147,7 +195,7 @@
     function closeDocPreview() {
       try {
         if (window.opener && !window.opener.closed) {
-          var targetOrigin = window.location.origin || '*';
+          var targetOrigin = (window.location && window.location.origin) || '*';
           window.opener.postMessage({ type: 'CLOSE_PRINT_WINDOW' }, targetOrigin);
         }
       } catch (e) {}
@@ -159,7 +207,7 @@
         window.close();
       } catch (e) {}
       setTimeout(function () {
-        if (!window.closed) {
+        if (!window.closed && document.getElementById) {
           var btn = document.getElementById('doc-btn-close');
           if (btn) {
             btn.innerHTML = '<span>إغلاق التبويبة (Ctrl+W)</span>';
@@ -172,8 +220,16 @@
     window.closeDocPreview = closeDocPreview;
 
     async function saveDocAsPdf() {
+      if (previewOnly) return;
+      if (typeof window.html2pdf !== 'function') {
+        if (isPayslip && !(await preparePayslips())) return;
+        if (typeof window.focus === 'function') window.focus();
+        window.print();
+        return;
+      }
+
       var fileHandle = null;
-      if (typeof window.html2pdf === 'function' && typeof window.showSaveFilePicker === 'function') {
+      if (typeof window.showSaveFilePicker === 'function') {
         try {
           fileHandle = await window.showSaveFilePicker({
             suggestedName: filename,
@@ -196,11 +252,13 @@
         saveBtn.disabled = true;
         saveBtn.style.opacity = '0.75';
         saveBtn.style.cursor = 'wait';
-        saveBtn.innerHTML = '<svg class="doc-spinner" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"/><path d="M12 2a10 10 0 0 1 10 10"/></svg><span>جارٍ حفظ ملف PDF…</span>';
+        saveBtn.innerHTML = '<svg class="doc-spinner" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"/><path d="M12 2a10 10 0 0 1 10 10"/></svg><span>طباعة / حفظ PDF</span>';
       }
 
       function resetBtn() {
-        document.body.classList.remove('doc-exporting-pdf');
+        if (document.body && document.body.classList) {
+          document.body.classList.remove('doc-exporting-pdf');
+        }
         if (saveBtn) {
           saveBtn.disabled = false;
           saveBtn.style.opacity = '1';
@@ -209,10 +267,12 @@
         }
       }
 
-      document.body.classList.add('doc-exporting-pdf');
+      if (document.body && document.body.classList) {
+        document.body.classList.add('doc-exporting-pdf');
+      }
       var target = isMulti
         ? (document.getElementById('doc-pages-container') || document.body)
-        : (document.querySelector('.page') || document.body);
+        : ((document.querySelector && document.querySelector('.page')) || document.body);
 
       var opt = {
         margin: 0,
@@ -241,77 +301,79 @@
           preparedPages = await preparePayslips();
           if (!preparedPages) { resetBtn(); return; }
         }
-        if (typeof window.html2pdf === 'function') {
-          var pdfBlob;
-          if (isPayslip) {
-            var pages = preparedPages;
-            var pdf = null;
-            var payslipOpt = Object.assign({}, opt, {
-              html2canvas: Object.assign({}, opt.html2canvas, { letterRendering: false }),
-              jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-            });
-            for (var i = 0; i < pages.length; i++) {
-              var pageWorker = window.html2pdf().set(payslipOpt).from(pages[i]).toCanvas();
-              var canvas = await pageWorker.get('canvas');
-              if (!canvas || !canvas.width || !canvas.height) throw new Error('Empty payslip page');
-              if (!pdf) {
-                pdf = await pageWorker.toPdf().get('pdf');
-                pdf.addPage('a4', 'portrait');
-                while (pdf.getNumberOfPages() > 1) pdf.deletePage(1);
-              } else {
-                pdf.addPage('a4', 'portrait');
-              }
-              pdf.addImage(canvas.toDataURL('image/jpeg', 0.98), 'JPEG', 0, 0, 210, 296);
-              canvas.width = 0;
-              canvas.height = 0;
+        var pdfBlob;
+        if (isPayslip) {
+          var pages = preparedPages;
+          var pdf = null;
+          var payslipOpt = Object.assign({}, opt, {
+            html2canvas: Object.assign({}, opt.html2canvas, { letterRendering: false }),
+            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+          });
+          for (var i = 0; i < pages.length; i++) {
+            var pageWorker = window.html2pdf().set(payslipOpt).from(pages[i]).toCanvas();
+            var canvas = await pageWorker.get('canvas');
+            if (!canvas || !canvas.width || !canvas.height) throw new Error('Empty payslip page');
+            if (!pdf) {
+              pdf = await pageWorker.toPdf().get('pdf');
+              pdf.addPage('a4', 'portrait');
+              while (pdf.getNumberOfPages() > 1) pdf.deletePage(1);
+            } else {
+              pdf.addPage('a4', 'portrait');
             }
-            pdfBlob = pdf.output('blob');
-          } else {
-            var worker = window.html2pdf().set(opt).from(target);
-            if (fileHandle) pdfBlob = await worker.outputPdf('blob');
-            else await worker.save();
+            pdf.addImage(canvas.toDataURL('image/jpeg', 0.98), 'JPEG', 0, 0, 210, 296);
+            canvas.width = 0;
+            canvas.height = 0;
           }
-          if (fileHandle) {
-            var writable = await fileHandle.createWritable();
-            await writable.write(pdfBlob);
-            await writable.close();
-          } else if (isPayslip) {
-            pdf.save(filename);
-          }
-          resetBtn();
+          pdfBlob = pdf.output('blob');
         } else {
-          resetBtn();
-          window.focus();
-          window.print();
+          var worker = window.html2pdf().set(opt).from(target);
+          if (fileHandle) pdfBlob = await worker.outputPdf('blob');
+          else await worker.save();
         }
+        if (fileHandle) {
+          var writable = await fileHandle.createWritable();
+          await writable.write(pdfBlob);
+          await writable.close();
+        } else if (isPayslip) {
+          pdf.save(filename);
+        }
+        resetBtn();
       } catch (err) {
         console.error('[PDF Export] failed:', err);
         resetBtn();
-        if (isPayslip) showPayslipError('تعذّر حفظ ملف PDF. استخدم الطباعة واختر الحفظ بصيغة PDF.');
+        if (isPayslip) showPayslipError('تعذر حفظ ملف PDF. استخدم الطباعة واختر الحفظ بصيغة PDF.');
         else window.print();
       }
     }
     window.saveDocAsPdf = saveDocAsPdf;
 
-    var printBtn = document.getElementById('doc-btn-print');
-    if (printBtn && !printBtn.__bound) {
-      printBtn.__bound = true;
-      printBtn.addEventListener('click', printDoc);
+    if (document.getElementById) {
+      var printBtn = document.getElementById('doc-btn-print');
+      if (printBtn && !printBtn.__bound) {
+        printBtn.__bound = true;
+        printBtn.addEventListener('click', printDoc);
+      }
+
+      var saveBtn = document.getElementById('doc-btn-save-pdf');
+      if (saveBtn && !saveBtn.__bound) {
+        saveBtn.__bound = true;
+        saveBtn.addEventListener('click', saveDocAsPdf);
+      }
+
+      var closeBtn = document.getElementById('doc-btn-close');
+      if (closeBtn && !closeBtn.__bound) {
+        closeBtn.__bound = true;
+        closeBtn.addEventListener('click', closeDocPreview);
+      }
     }
 
-    var saveBtn = document.getElementById('doc-btn-save-pdf');
-    if (saveBtn && !saveBtn.__bound) {
-      saveBtn.__bound = true;
-      saveBtn.addEventListener('click', saveDocAsPdf);
+    if (autoClose && typeof window.addEventListener === 'function') {
+      window.addEventListener('afterprint', function () {
+        try { window.close(); } catch (e) {}
+      });
     }
 
-    var closeBtn = document.getElementById('doc-btn-close');
-    if (closeBtn && !closeBtn.__bound) {
-      closeBtn.__bound = true;
-      closeBtn.addEventListener('click', closeDocPreview);
-    }
-
-    if (isPayslip) {
+    if (isPayslip && toolbar) {
       void preparePayslips();
       window.addEventListener('beforeprint', function () {
         try {
@@ -326,13 +388,14 @@
       });
       window.addEventListener('afterprint', function () { document.body.classList.remove('payslip-print-invalid'); });
     }
+
     if (autoPrint) {
       var printWhenReady = function () {
         window.setTimeout(function () {
           void printDoc();
-        }, 120);
+        }, printDelay);
       };
-      if (isPayslip) printWhenReady();
+      if (isPayslip && toolbar) printWhenReady();
       else waitForAssets().then(printWhenReady);
     }
   }

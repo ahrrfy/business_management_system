@@ -52,9 +52,14 @@ export default function PrintPricingSettings() {
         icon={<SlidersHorizontal aria-hidden className="size-4 text-primary" />}
         description="اضبط أسعار الوجه والوسائط والتشطيب — الحاسبة تستعملها مباشرةً. المطبعة ديجيتال: سعر الوجه يشمل الورق."
         actions={
-          <Link href="/work-orders?tab=print-pricing">
-            <Button variant="outline" size="sm">→ الحاسبة</Button>
-          </Link>
+          <div className="flex items-center gap-2">
+            <Link href="/print-studio">
+              <Button variant="outline" size="sm">استوديو قوالب الطباعة</Button>
+            </Link>
+            <Link href="/work-orders?tab=print-pricing">
+              <Button variant="outline" size="sm">→ الحاسبة</Button>
+            </Link>
+          </div>
         }
       />
 

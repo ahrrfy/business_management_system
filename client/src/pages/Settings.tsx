@@ -760,6 +760,11 @@ export default function Settings() {
                 للطباعة الصامتة اضبط <code dir="ltr" className="font-mono">PRINT_TARGET</code> في .env (مثل <code dir="ltr" className="font-mono">tcp://ip:9100</code> أو <code dir="ltr" className="font-mono">share://Name</code>).
               </p>
             )}
+            <div className="pt-1">
+              <a href="/print-studio" className="inline-flex items-center rounded-md border px-3 py-1.5 text-xs font-bold hover:bg-muted">
+                فتح استوديو ومعاينة قوالب الطباعة
+              </a>
+            </div>
           </CardContent>
         </Card>
       </div>

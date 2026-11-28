@@ -48,7 +48,7 @@ export async function notifyUpcomingPayrollDue(
       family: "ADMIN",
       title: "رواتب مستحقة غداً",
       body: `${dueCount} التزام رواتب مفتوح يستحق غداً ويحتاج التجهيز.`,
-      route: "/payroll",
+      route: "/hr/payroll",
       eventKey: `payroll-due-tomorrow:${tomorrow}:${recipient.id}`,
       entityType: "payrollObligation",
       requiresAction: true,
@@ -91,7 +91,7 @@ function buildBody(counts: MorningBriefCounts, total: number): string {
 function pickMorningBriefUrl(counts: MorningBriefCounts, branchId: number): string {
   if (counts.arRemindersDue > 0 || counts.promisedToday > 0) return "/reports/ar-reminders";
   if (counts.overdueWorkOrders > 0) return `/work-orders?branch=${branchId}`;
-  return "/dashboard";
+  return "/";
 }
 
 /** نتيجة تشغيل واحدة — للاستعمال في السجلّ والاختبار. */
@@ -181,11 +181,17 @@ export async function runMorningBriefPush(): Promise<MorningPushRunResult> {
       }
       const m = await metricsFor(actionBranchId);
       const counts: MorningBriefCounts = { ...m.morningBrief };
-      const total = counts.arRemindersDue + counts.overdueWorkOrders;
-      if (total === 0) {
+      const hasAnything =
+        counts.arRemindersDue > 0 ||
+        counts.promisedToday > 0 ||
+        counts.overdueWorkOrders > 0;
+      if (!hasAnything) {
         result.skippedEmpty++;
         continue;
       }
+      const total =
+        (counts.arRemindersDue > 0 ? counts.arRemindersDue : counts.promisedToday) +
+        counts.overdueWorkOrders;
       const notification = await createAppNotification({
         userId,
         kind: "SYSTEM",

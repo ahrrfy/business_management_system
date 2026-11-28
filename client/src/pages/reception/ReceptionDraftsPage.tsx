@@ -45,7 +45,14 @@ export default function ReceptionDraftsPage() {
   const initialDraftId = urlParams.get("draftId") ? Number(urlParams.get("draftId")) : null;
 
   // فلاتر القائمة
-  const [filterTab, setFilterTab] = useState<"ALL" | "FUNDED" | "STALE" | "MINE">("FUNDED");
+  const initialTabParam = urlParams.get("tab");
+  const resolvedInitialTab: "ALL" | "FUNDED" | "STALE" | "MINE" =
+    initialTabParam === "ALL" || initialTabParam === "FUNDED" || initialTabParam === "STALE" || initialTabParam === "MINE"
+      ? initialTabParam
+      : initialDraftId != null
+        ? "ALL"
+        : "FUNDED";
+  const [filterTab, setFilterTab] = useState<"ALL" | "FUNDED" | "STALE" | "MINE">(resolvedInitialTab);
   const [statusFilter, setStatusFilter] = useState<"OPEN" | "COMMITTED" | "CANCELLED">("OPEN");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedDraftId, setSelectedDraftId] = useState<number | null>(initialDraftId);

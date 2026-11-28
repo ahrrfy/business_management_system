@@ -23,11 +23,24 @@ import { docTypeLabel } from "@shared/barcodeTypes";
 import { invoiceStatusBadgeVariant, invoiceStatusLabel } from "@shared/invoiceStatus";
 import { orderStatusBadgeVariant, orderStatusLabel } from "@shared/onlineOrderStatus";
 import { workOrderStatusLabel } from "@shared/workOrderStatus";
+import { purchaseOrderStatusLabel } from "@shared/purchaseOrderEventType";
+
+const CONSIGNMENT_STATUS_AR: Record<string, string> = {
+  PENDING: "قيد الاعداد",
+  DISPATCHED: "قيد التوصيل",
+  DELIVERED: "تم التسليم",
+  SETTLED: "مسواة ماليا",
+  RETURNED: "مرتجعة",
+  CANCELLED: "ملغاة",
+};
 
 function getDocumentStatusBadge(docType?: string, status?: string | null) {
   if (!status) return null;
 
   if (docType === "INV") {
+    if (status === "RETURNED") {
+      return { label: "مرتجعة بالكامل", variant: "destructive" as const };
+    }
     return {
       label: invoiceStatusLabel(status),
       variant: invoiceStatusBadgeVariant(status),
@@ -42,10 +55,28 @@ function getDocumentStatusBadge(docType?: string, status?: string | null) {
   }
 
   if (docType === "WO") {
+    if (status === "CANCELLED") {
+      return { label: workOrderStatusLabel(status), variant: "destructive" as const };
+    }
     const isCompleted = status === "READY" || status === "DELIVERED";
     return {
       label: workOrderStatusLabel(status),
       variant: isCompleted ? ("success" as const) : ("secondary" as const),
+    };
+  }
+
+  if (docType === "PO") {
+    return {
+      label: purchaseOrderStatusLabel(status),
+      variant: status === "CANCELLED" ? ("destructive" as const) : ("secondary" as const),
+    };
+  }
+
+  if (docType === "CN") {
+    const isBad = status === "CANCELLED" || status === "RETURNED";
+    return {
+      label: CONSIGNMENT_STATUS_AR[status] ?? status,
+      variant: isBad ? ("destructive" as const) : ("secondary" as const),
     };
   }
 
@@ -61,10 +92,20 @@ export default function VerifyDocument(props?: { params?: { id?: string } }) {
   const searchParams = new URLSearchParams(searchStr);
   const [, setLocation] = useLocation();
 
-  // 1. استخراج المعرّف من مسار wouter أولاً ثم معلمات الاستعلام الشائعة (?ref=, ?id=, ?payload=, ?p=, ?number=)
+  const decodePathPart = (val: string) => {
+    try {
+      return decodeURIComponent(val);
+    } catch {
+      return val;
+    }
+  };
+  const routeId = props?.params?.id
+    ? decodePathPart(props.params.id)
+    : match && routeParams?.id
+      ? decodePathPart(routeParams.id)
+      : "";
   const rawInput = (
-    props?.params?.id ||
-    (match && routeParams?.id ? routeParams.id : "") ||
+    routeId ||
     searchParams.get("ref") ||
     searchParams.get("id") ||
     searchParams.get("payload") ||
@@ -73,7 +114,6 @@ export default function VerifyDocument(props?: { params?: { id?: string } }) {
     ""
   ).trim();
 
-  // 2. معالجة وتفكيك الرابط في حال قام الماسح بتمرير URL كامل بدلاً من المعرّف
   let docIdentifier = rawInput;
   if (docIdentifier.startsWith("http://") || docIdentifier.startsWith("https://")) {
     try {
@@ -91,19 +131,11 @@ export default function VerifyDocument(props?: { params?: { id?: string } }) {
         const segments = u.pathname.split("/").filter(Boolean);
         const verifyIdx = segments.indexOf("verify");
         if (verifyIdx !== -1 && segments[verifyIdx + 1]) {
-          docIdentifier = segments[verifyIdx + 1].trim();
+          docIdentifier = decodePathPart(segments[verifyIdx + 1]).trim();
         }
       }
     } catch {
-      // إبقاء القيمة كما هي عند تعذر التحليل
-    }
-  }
-
-  if (docIdentifier.includes("%")) {
-    try {
-      docIdentifier = decodeURIComponent(docIdentifier).trim();
-    } catch {
-      // إبقاء القيمة كما هي
+      // ignore invalid URL
     }
   }
 
@@ -122,7 +154,7 @@ export default function VerifyDocument(props?: { params?: { id?: string } }) {
     { enabled: docIdentifier.length > 0 },
   );
 
-  const statusBadge = q.data?.valid ? getDocumentStatusBadge(q.data.docType, q.data.status) : null;
+  const statusBadge = getDocumentStatusBadge(q.data?.docType, q.data?.status);
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-background to-muted/30 p-4 md:p-8" dir="rtl">
@@ -291,11 +323,21 @@ export default function VerifyDocument(props?: { params?: { id?: string } }) {
               <div className="mx-auto size-12 rounded-full bg-destructive/10 text-destructive flex items-center justify-center">
                 <AlertTriangle className="size-7" />
               </div>
-              <div className="space-y-1">
-                <h2 className="text-base font-extrabold text-destructive">فشل التحقق من صحة الوثيقة</h2>
+              <div className="space-y-2">
+                <h2 className="text-base font-extrabold text-destructive">
+                  {q.data?.status ? "وثيقة ملغاة أو مرتجعة" : "فشل التحقق من صحة الوثيقة"}
+                </h2>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  رمز التحقق غير صالح أو قد يكون قد تم التلاعب ببيانات المستند أو أن الرقم غير مسجل في النظام.
+                  {q.data?.status
+                    ? `هذا المستند (${q.data.number ?? docIdentifier}) مسجل في النظام ولكنه غير سار حاليا.`
+                    : "رمز التحقق غير صالح أو قد يكون قد تم التلاعب ببيانات المستند أو أن الرقم غير مسجل في النظام."}
                 </p>
+                {q.data?.status && statusBadge && (
+                  <div className="flex items-center justify-center gap-2 pt-1">
+                    <span className="text-xs text-muted-foreground">{docTypeLabel(q.data.docType)}:</span>
+                    <Badge variant={statusBadge.variant}>{statusBadge.label}</Badge>
+                  </div>
+                )}
               </div>
               <div className="rounded-lg bg-muted/40 p-2 text-xs text-muted-foreground font-mono break-all" dir="ltr">
                 {docIdentifier.length > 80 ? docIdentifier.slice(0, 80) + "…" : docIdentifier}

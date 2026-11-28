@@ -11,6 +11,7 @@ import {
 } from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
+import { canSeeCostForUser } from "../../trpc";
 import { toDbMoney } from "../money";
 import { withTx } from "../tx";
 import { computePrintEstimate, type ResolvedFinishing } from "./compute";
@@ -182,6 +183,19 @@ async function resolveFinishings(finishingIds: number[] | undefined): Promise<Re
 }
 
 /** الحاسبة: يحمّل الإعدادات والصفوف المطلوبة ثم يحسب (نقيّاً). */
+export async function estimatePrintForUser(
+  input: PrintEstimateInput,
+  user: Parameters<typeof canSeeCostForUser>[0],
+): Promise<PrintEstimateResult> {
+  const result = await estimatePrint(input);
+  if (canSeeCostForUser(user)) return result;
+  return {
+    ...result,
+    lines: [],
+    totalCost: "0.00",
+  };
+}
+
 export async function estimatePrint(input: PrintEstimateInput): Promise<PrintEstimateResult> {
   const db = requireDb();
   const settings = await readSettings();

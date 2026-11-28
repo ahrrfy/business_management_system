@@ -52,45 +52,74 @@ export function ContentDraftHistory({
           {query.data?.map((saved) => (
             <div
               key={saved.id}
-              className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded border px-2 py-2 text-xs"
+              className="space-y-1.5 rounded border px-2 py-2 text-xs"
             >
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <Badge
-                  variant={saved.status === "APPROVED" ? "default" : "outline"}
-                >
-                  {PRODUCT_CONTENT_DRAFT_STATUS_LABELS[
-                    saved.status as keyof typeof PRODUCT_CONTENT_DRAFT_STATUS_LABELS
-                  ] ?? saved.status}
-                </Badge>
-                <span>#{saved.id}</span>
-                <span className="text-muted-foreground">
-                  {saved.validation.ok ? "اجتازت التحقق" : "تحتاج مراجعة"}
-                </span>
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <Badge
+                    variant={saved.status === "APPROVED" ? "default" : "outline"}
+                  >
+                    {PRODUCT_CONTENT_DRAFT_STATUS_LABELS[
+                      saved.status as keyof typeof PRODUCT_CONTENT_DRAFT_STATUS_LABELS
+                    ] ?? saved.status}
+                  </Badge>
+                  <span>#{saved.id}</span>
+                  <span className="text-muted-foreground">
+                    {saved.validation.ok ? "اجتازت التحقق" : "تحتاج مراجعة"}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {saved.status === "DRAFT" &&
+                    can("catalog.decideContentDraft") && (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={editor.pending.decide}
+                          onClick={() =>
+                            void editor.decideDraft(Number(saved.id), "REJECTED")
+                          }
+                        >
+                          رفض
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={editor.pending.decide || !saved.validation.ok}
+                          onClick={() =>
+                            void editor.decideDraft(Number(saved.id), "APPROVED")
+                          }
+                        >
+                          اعتماد
+                        </Button>
+                      </>
+                    )}
+                  {saved.status === "APPROVED" &&
+                    can("catalog.applyContentDraft") && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={editor.pending.decide}
+                        onClick={() =>
+                          void editor.applySavedDraft(Number(saved.id))
+                        }
+                      >
+                        تطبيق على المنتج
+                      </Button>
+                    )}
+                </div>
               </div>
-              {saved.status === "DRAFT" &&
-                can("catalog.decideContentDraft") && (
-                  <div className="flex flex-wrap gap-1">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={editor.pending.decide}
-                      onClick={() =>
-                        void editor.decideDraft(Number(saved.id), "REJECTED")
-                      }
-                    >
-                      رفض
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={editor.pending.decide || !saved.validation.ok}
-                      onClick={() =>
-                        void editor.decideDraft(Number(saved.id), "APPROVED")
-                      }
-                    >
-                      اعتماد
-                    </Button>
+              {Array.isArray((saved as { events?: Array<{ id: number; action: string; actorName: string | null; note: string | null }> }).events) &&
+                ((saved as { events?: Array<{ id: number; action: string; actorName: string | null; note: string | null }> }).events?.length ?? 0) > 0 && (
+                  <div className="border-t pt-1 text-[11px] text-muted-foreground space-y-0.5">
+                    {(saved as { events: Array<{ id: number; action: string; actorName: string | null; note: string | null }> }).events.map((ev) => (
+                      <div key={ev.id} className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-foreground/80">{ev.action}</span>
+                        {ev.actorName && <span>· {ev.actorName}</span>}
+                        {ev.note && <span>— {ev.note}</span>}
+                      </div>
+                    ))}
                   </div>
                 )}
             </div>

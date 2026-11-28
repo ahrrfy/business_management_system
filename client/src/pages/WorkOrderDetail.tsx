@@ -30,7 +30,8 @@ import { computeWorkOrderRemainingDue, effectiveWoDeposit, effectiveWoTotal, pri
 import { notify } from "@/lib/notify";
 import { openWhatsApp, buildWorkOrderStatusMessage } from "@/lib/whatsapp";
 import { Printer, MessageCircle, Truck, CheckCircle2, Clock } from "lucide-react";
-import { WorkOrderDeliveryPaymentCard, type WoPaymentMethod } from "@/components/workOrders/WorkOrderDeliveryPaymentCard";
+import { WorkOrderBlockedBanner, WorkOrderDeliveryPaymentCard, type WoPaymentMethod } from "@/components/workOrders/WorkOrderDeliveryPaymentCard";
+import { getDeviceCode } from "@/lib/offline/outbox";
 import { computeOrderLifecycleTiming } from "@shared/workOrderTimer";
 import { CopyInline } from "@/components/CopyButton";
 import { WorkOrderMaterialsEditor } from "@/components/workOrders/WorkOrderMaterialsEditor";
@@ -118,6 +119,14 @@ export default function WorkOrderDetail() {
   const [payAmount, setPayAmount] = useState("");
   const [payMethod, setPayMethod] = useState<WoPaymentMethod>("CASH");
   const [payReference, setPayReference] = useState("");
+  const [woExtProof, setWoExtProof] = useState<{ attemptId: number; deviceId: string; fingerprint: string } | null>(null);
+  const [woExtError, setWoExtError] = useState<string | null>(null);
+  const initiateExtM = trpc.reception.initiateExternalPayment.useMutation();
+  const confirmExtM = trpc.reception.confirmExternalPayment.useMutation();
+  const unblockKanban = trpc.workOrders.setKanbanState.useMutation({
+    onSuccess: async () => { setDone("تم رفع الايقاف عن امر الشغل ويمكن متابعة التنفيذ."); setError(""); await refresh(); },
+    onError: (e) => setError(e.message),
+  });
   const [showDeliveryMgrApproval, setShowDeliveryMgrApproval] = useState(false);
   const [deliveryMgrApproval, setDeliveryMgrApproval] = useState<ManagerApprovalInput | null>(null);
   const [deliveryAddToDebt, setDeliveryAddToDebt] = useState(false);
@@ -601,6 +610,14 @@ export default function WorkOrderDetail() {
         terminalReason={data.nextActionReason ?? null}
         userName={data.assigneeName}
       />
+      {data.kanbanState === "BLOCKED" && data.status !== "DELIVERED" && data.status !== "CANCELLED" && (
+        <WorkOrderBlockedBanner
+          blockedReason={data.blockedReason}
+          canUnblock={canStartWorkOrder || canMarkReady}
+          isPending={unblockKanban.isPending}
+          onUnblock={() => unblockKanban.mutate({ workOrderId, kanbanState: "NORMAL" })}
+        />
+      )}
 
       <Card>
         <CardHeader className="pb-2">
@@ -854,6 +871,21 @@ export default function WorkOrderDetail() {
             setDeliveryAddToDebt(false);
           }}
           onRequestMgrApproval={() => setShowDeliveryMgrApproval(true)}
+          externalPaymentConfirmed={payMethod === "CASH" || !D(payAmount || "0").gt(0) || woExtProof?.fingerprint === `${data.branchId}|${payMethod}|${D(payAmount || "0").toFixed(2)}|${payReference.trim().toUpperCase()}`}
+          externalPaymentPending={initiateExtM.isPending || confirmExtM.isPending}
+          externalPaymentError={woExtError}
+          onConfirmExternalPayment={async () => {
+            setWoExtError(null);
+            if (payMethod === "CASH" || payMethod === "CHECK" || !D(payAmount || "0").gt(0) || !payReference.trim()) return;
+            try {
+              const deviceId = await getDeviceCode();
+              const amt = D(payAmount || "0").toFixed(2);
+              const reqKey = deliverRequestIdRef.current ?? (deliverRequestIdRef.current = newClientRequestId());
+              const init = await initiateExtM.mutateAsync({ branchId: Number(data.branchId), method: payMethod, channel: "SALES_COLLECTION", amount: amt, reference: payReference.trim(), requestId: `${reqKey}:${payMethod}:${amt}`, deviceId });
+              await confirmExtM.mutateAsync({ branchId: Number(data.branchId), attemptId: init.attemptId, deviceId, channel: "SALES_COLLECTION" });
+              setWoExtProof({ attemptId: init.attemptId, deviceId, fingerprint: `${data.branchId}|${payMethod}|${amt}|${payReference.trim().toUpperCase()}` });
+            } catch (err) { setWoExtError(err instanceof Error ? err.message : "تعذر تاكيد عملية الدفع الخارجي"); }
+          }}
         />
       )}
 
@@ -914,7 +946,7 @@ export default function WorkOrderDetail() {
               clientRequestId: deliverRequestIdRef.current ?? (deliverRequestIdRef.current = newClientRequestId()),
               partialDispatchConfirmed: true,
               ...(payAmount && D(payAmount).gt(0)
-                ? { payment: { amount: D(payAmount).toFixed(2), method: payMethod, reference: payMethod !== "CASH" ? payReference.trim() : undefined } }
+                ? { payment: { amount: D(payAmount).toFixed(2), method: payMethod, reference: payMethod !== "CASH" ? payReference.trim() : undefined, ...(payMethod !== "CASH" && woExtProof ? { externalPaymentAttemptId: woExtProof.attemptId, externalPaymentDeviceId: woExtProof.deviceId } : {}) } }
                 : {}),
               addToCustomerDebt: deliveryAddToDebt,
               managerApproval: deliveryMgrApproval ?? undefined,
@@ -1044,6 +1076,10 @@ export default function WorkOrderDetail() {
                 setError("مرجع العملية مطلوب لدفعة غير نقدية.");
                 return;
               }
+              if (payNow && payMethod !== "CASH" && woExtProof?.fingerprint !== `${data.branchId}|${payMethod}|${payAmountD.toFixed(2)}|${payReference.trim().toUpperCase()}`) {
+                setError("اكد نجاح عملية الدفع الخارجي من بطاقة الدفع اولا قبل التسليم.");
+                return;
+              }
               if (!(await confirm({
                 variant: "danger",
                 title: "تسليم طلب الخدمة وإصدار الفاتورة",
@@ -1055,7 +1091,7 @@ export default function WorkOrderDetail() {
               deliver.mutate({
                 workOrderId,
                 clientRequestId: deliverRequestIdRef.current ?? (deliverRequestIdRef.current = newClientRequestId()),
-                payment: payNow ? { amount: payAmountD.toFixed(2), method: payMethod, reference: payMethod !== "CASH" ? payReference.trim() : undefined } : undefined,
+                payment: payNow ? { amount: payAmountD.toFixed(2), method: payMethod, reference: payMethod !== "CASH" ? payReference.trim() : undefined, ...(payMethod !== "CASH" && woExtProof ? { externalPaymentAttemptId: woExtProof.attemptId, externalPaymentDeviceId: woExtProof.deviceId } : {}) } : undefined,
                 partialDispatchConfirmed: false,
                 addToCustomerDebt: deliveryAddToDebt,
                 managerApproval: deliveryMgrApproval ?? undefined,

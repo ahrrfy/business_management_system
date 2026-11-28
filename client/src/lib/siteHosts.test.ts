@@ -57,6 +57,9 @@ describe("resolveHostRedirect", () => {
     expect(resolveHostRedirect(INT, "/login")).toBeNull();
     expect(resolveHostRedirect(INT, "/my-deliveries")).toBeNull();
     expect(resolveHostRedirect(INT, "/account")).toBeNull();
+    expect(resolveHostRedirect(PUB, "/verify")).toBeNull();
+    expect(resolveHostRedirect(PUB, "/verify/INV-10023")).toBeNull();
+    expect(resolveHostRedirect(INT, "/verify")).toBeNull();
   });
   it("صفحة عامة على دومين الشركة ⇒ تُحوَّل للدومين العام", () => {
     expect(resolveHostRedirect(INT, "/apply")).toBe("public");

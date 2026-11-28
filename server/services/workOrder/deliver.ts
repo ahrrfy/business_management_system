@@ -426,6 +426,16 @@ export async function deliverWorkOrderInTx(
       );
 
       if (paidNow.gt(0)) {
+        if ((input as { enforceExternalPaymentProof?: boolean }).enforceExternalPaymentProof && input.payment!.method !== "CASH" && (!input.payment!.externalPaymentAttemptId || !input.payment!.externalPaymentDeviceId)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذر تسليم امر الشغل بدفعة غير نقدية غير موثقة",
+              why: "التحصيل بوسيلة غير نقدية يتطلب تاكيد محاولة الدفع الخارجي اولا",
+              doThis: "اكد عملية الدفع الخارجي ثم اعد تنفيذ التسليم",
+            }),
+          });
+        }
         const writePriorInvoiceReceipt = async (resolvedRef: string | null) => {
           const rRes = await tx.insert(receipts).values({
             branchId: Number(wo.branchId),
@@ -993,6 +1003,16 @@ export async function deliverWorkOrderInTx(
 
     // Optional payment receipt + PAYMENT_IN entry.
     if (paidNow.gt(0)) {
+      if ((input as { enforceExternalPaymentProof?: boolean }).enforceExternalPaymentProof && input.payment!.method !== "CASH" && (!input.payment!.externalPaymentAttemptId || !input.payment!.externalPaymentDeviceId)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر تسليم امر الشغل بدفعة غير نقدية غير موثقة",
+            why: "التحصيل بوسيلة غير نقدية يتطلب تاكيد محاولة الدفع الخارجي اولا",
+            doThis: "اكد عملية الدفع الخارجي ثم اعد تنفيذ التسليم",
+          }),
+        });
+      }
       const shiftId = input.payment!.method === "CASH" ? deliveryShiftId : null;
       const writeNewInvoiceReceipt = async (resolvedRef: string | null) => {
         const rRes = await tx.insert(receipts).values({

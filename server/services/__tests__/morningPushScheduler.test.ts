@@ -121,7 +121,7 @@ describe("runMorningBriefPush", () => {
       kind: "SYSTEM",
       family: "ADMIN",
       title: "رواتب مستحقة غداً",
-      route: "/payroll",
+      route: "/hr/payroll",
     });
     expect(notice.body).not.toContain("1250000");
   });

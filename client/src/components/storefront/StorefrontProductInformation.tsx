@@ -35,6 +35,12 @@ type Props = Pick<
     previewAssetKey?: string;
   }) => void;
   setCustomizationUploadState?: (state: CustomizationStudioUploadState) => void;
+  setCustomizationStudioPending?: (pending: boolean) => void;
+  setCustomizationStudioSpecs?: (specs: {
+    secondaryText?: string;
+    fontFamily?: string;
+    textColor?: string;
+  }) => void;
 };
 export function StorefrontProductInformation({
   product,
@@ -55,6 +61,8 @@ export function StorefrontProductInformation({
   detailMedia,
   setCustomizationAssets,
   setCustomizationUploadState,
+  setCustomizationStudioPending,
+  setCustomizationStudioSpecs,
 }: Props) {
   const autoFilledFileValueRef = React.useRef<string | null>(null);
   const studioRef = React.useRef<StorefrontCustomizerStudioHandle | null>(null);
@@ -230,7 +238,7 @@ export function StorefrontProductInformation({
                       );
                       const syncPrimaryText =
                         primaryField && field.fieldKey === primaryField.fieldKey
-                          ? value
+                          ? value.split(" | السطر الثاني:")[0]!.split(" | الخط:")[0]!.split(" | اللون:")[0]!
                           : undefined;
                       if (studioRef.current) {
                         studioRef.current.invalidateSavedPreview(syncPrimaryText);
@@ -299,17 +307,113 @@ export function StorefrontProductInformation({
             }
           }}
           onUploadStateChange={setCustomizationUploadState}
+          onPendingApprovalChange={setCustomizationStudioPending}
           onApplyCustomization={(customData) => {
             latestLogoAssetKeyRef.current = customData.logoAssetKey;
             setCustomizationAssets?.({
               logoAssetKey: customData.logoAssetKey,
               previewAssetKey: customData.previewAssetKey,
             });
-            const primaryField = visibleCustomizationFields.find(
+            const secClean = customData.secondaryText?.trim() || "";
+            const fontDisplay = customData.fontLabel || customData.fontFamily;
+            const colorDisplay = customData.colorLabel
+              ? `${customData.colorLabel} (${customData.textColor})`
+              : customData.textColor;
+            setCustomizationStudioSpecs?.({
+              secondaryText: secClean || undefined,
+              fontFamily: fontDisplay,
+              textColor: colorDisplay,
+            });
+            const textFields = visibleCustomizationFields.filter(
               (f) => f.fieldType === "TEXT" || f.fieldType === "TEXTAREA",
             );
-            if (primaryField && customData.customText) {
-              updateCustomizationField(primaryField, customData.customText);
+            const primaryField = textFields[0];
+            const secondaryField = visibleCustomizationFields.find((f) =>
+              /^(secondary_?text|line_?2|subtitle|sub_?text)$/i.test(f.fieldKey),
+            );
+            const fontField = visibleCustomizationFields.find((f) =>
+              /^(font|font_?family|arabic_?font)$/i.test(f.fieldKey),
+            );
+            const colorField = visibleCustomizationFields.find((f) =>
+              /^(text_?color|print_?color|engraving_?color|color)$/i.test(f.fieldKey),
+            );
+            const resolveFieldVal = (
+              field: (typeof visibleCustomizationFields)[number],
+              candidates: string[],
+            ): string | null => {
+              if (field.fieldType === "SELECT" || field.fieldType === "SWATCH") {
+                const opt = field.options.find((o) =>
+                  candidates.some(
+                    (c) =>
+                      c &&
+                      (o.value.toLowerCase() === c.toLowerCase() ||
+                        o.label === c),
+                  ),
+                );
+                return opt ? opt.value : null;
+              }
+              return candidates.find(Boolean) ?? null;
+            };
+            let handledSecondary = false;
+            if (secondaryField && secClean) {
+              const val = resolveFieldVal(secondaryField, [secClean]);
+              if (val != null) {
+                updateCustomizationField(secondaryField, val.slice(0, secondaryField.maxLength ?? 2000));
+                handledSecondary = true;
+              }
+            }
+            let handledFont = false;
+            if (fontField) {
+              const val = resolveFieldVal(fontField, [customData.fontFamily, fontDisplay]);
+              if (val != null) {
+                updateCustomizationField(fontField, val);
+                handledFont = true;
+              }
+            }
+            let handledColor = false;
+            if (colorField) {
+              const val = resolveFieldVal(colorField, [
+                customData.textColor,
+                customData.colorLabel ?? "",
+                colorDisplay,
+              ]);
+              if (val != null) {
+                updateCustomizationField(colorField, val);
+                handledColor = true;
+              }
+            }
+            const includeNonDefaultTypography =
+              Boolean(secClean) ||
+              customData.fontFamily !== "cairo" ||
+              customData.textColor !== "#D4AF37";
+            const extraParts = [
+              !handledSecondary && secClean ? `السطر الثاني: ${secClean}` : null,
+              !handledFont && includeNonDefaultTypography ? `الخط: ${fontDisplay}` : null,
+              !handledColor && includeNonDefaultTypography ? `اللون: ${colorDisplay}` : null,
+            ].filter(Boolean) as string[];
+            const notesField = textFields.find(
+              (f) => f !== primaryField && f !== secondaryField,
+            );
+            if (notesField && extraParts.length > 0) {
+              updateCustomizationField(
+                notesField,
+                extraParts.join(" | ").slice(0, notesField.maxLength ?? 2000),
+              );
+              if (primaryField && customData.customText) {
+                updateCustomizationField(
+                  primaryField,
+                  customData.customText.slice(0, primaryField.maxLength ?? 2000),
+                );
+              }
+            } else if (primaryField && (customData.customText || extraParts.length > 0)) {
+              const combined = [
+                customData.customText.trim(),
+                ...extraParts,
+              ]
+                .filter(Boolean)
+                .join(" | ")
+                .slice(0, primaryField.maxLength ?? 2000);
+              if (combined) updateCustomizationField(primaryField, combined);
             }
             const fileField = visibleCustomizationFields.find(
               (f) => f.fieldType === "FILE",

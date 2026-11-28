@@ -89,7 +89,7 @@ export default function PrintStudio() {
       longitude: hasLocationCoords ? "44.3312" : null,
       subtotal: "48500",
       deliveryFee: "5000",
-      discount: "3500",
+      discountAmount: "3500",
       total: isPrepaid ? "0" : "50000",
       items: [
         {
@@ -279,7 +279,8 @@ export default function PrintStudio() {
         }
 
         if (active) {
-          setGeneratedHtml(html);
+          const previewHtml = html.replace(/<body\b/i, '<body data-preview-only="1"');
+          setGeneratedHtml(previewHtml);
           setIsBuilding(false);
         }
       } catch (err) {
@@ -581,6 +582,7 @@ export default function PrintStudio() {
               {/* الـ iframe الذي يحوي كود HTML الحقيقي المعزول تماماً */}
               <iframe
                 title="Print Document Live Preview"
+                data-preview-only="1"
                 srcDoc={generatedHtml}
                 className="w-full border-0 block"
                 style={{

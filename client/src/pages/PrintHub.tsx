@@ -27,7 +27,7 @@ const TABS: HubTab[] = [
   { value: "production", label: "الإنتاج والتحويل", gate: { roles: ["manager"], module: "inventory", level: "FULL" }, Component: Production },
   { value: "recipes", label: "وصفات الإنتاج", gate: { roles: ["manager"], module: "inventory", level: "FULL" }, Component: ProductionRecipes },
   // محرّك تسعير الطباعة الرقمية (البند⑥ ط٢) — حاسبة + إعدادات، محصورة بالمدير.
-  { value: "print-pricing", label: "حاسبة التسعير", gate: { managerOnly: true }, Component: PrintPricingCalculator },
+  { value: "print-pricing", label: "حاسبة التسعير", gate: { roles: ["cashier", "manager", "print_operator"], module: "workorders", level: "FULL" }, Component: PrintPricingCalculator },
   { value: "print-pricing-settings", label: "إعدادات التسعير", gate: { managerOnly: true }, Component: PrintPricingSettings },
 ];
 
@@ -78,7 +78,7 @@ export default function PrintHub() {
                     <div>
                       <p className="font-bold">٢. توثيق نسخة التصميم</p>
                       <p className="text-2xs leading-relaxed text-muted-foreground">
-                        احفظ نسخة التصميم النهائية وسبب أي تعديل في بطاقة ملف التصميم قبل بدء الإنتاج.
+                        احفظ نسخة التصميم النهائية؛ اي تحديث تصميم اثناء التنفيذ يضع الامر في حالة ايقاف مؤقت (BLOCKED) حتى يراجعه الفني ويرفع الايقاف صراحة.
                       </p>
                     </div>
                   </li>

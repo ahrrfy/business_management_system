@@ -231,6 +231,7 @@ export function formatCustomizationUploadError(error: unknown): string {
 
 export function isCustomizationUploadBlockingAddToCart(
   state: CustomizationStudioUploadState | undefined,
+  hasUnappliedStudioChanges = false,
 ): boolean {
-  return state === "uploading" || state === "error";
+  return state === "uploading" || state === "error" || hasUnappliedStudioChanges;
 }

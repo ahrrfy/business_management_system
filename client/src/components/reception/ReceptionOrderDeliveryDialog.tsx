@@ -1,0 +1,249 @@
+import { useEffect, useState } from "react";
+import { Truck, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { MoneyInput } from "@/components/form/MoneyInput";
+import { AppSelect } from "@/components/ui/AppSelect";
+import { D, round2 } from "@/lib/money";
+import type { OrderDeliveryValue } from "./ReceptionTypes";
+
+export interface ReceptionDeliveryPartyItem {
+  id: number;
+  name: string;
+  partyType: "INDIVIDUAL" | "COMPANY";
+  defaultFee?: string | null;
+}
+
+export function ReceptionOrderDeliveryDialog({
+  open,
+  value,
+  parties,
+  defaultRecipientName,
+  defaultRecipientPhone,
+  onClose,
+  onSave,
+}: {
+  open: boolean;
+  value: OrderDeliveryValue | null;
+  parties: ReceptionDeliveryPartyItem[];
+  defaultRecipientName: string;
+  defaultRecipientPhone: string;
+  onClose: () => void;
+  onSave: (next: OrderDeliveryValue | null) => void;
+}) {
+  const [partyId, setPartyId] = useState<string>(value?.partyId ? String(value.partyId) : "");
+  const [fee, setFee] = useState<string>(value?.fee ?? "");
+  const [feeCollection, setFeeCollection] = useState<"COURIER" | "COUNTER" | "SHOP">(
+    value?.feeCollection ?? "COURIER",
+  );
+  const [recipientName, setRecipientName] = useState<string>(
+    value?.recipientName ?? defaultRecipientName ?? "",
+  );
+  const [recipientPhone, setRecipientPhone] = useState<string>(
+    value?.recipientPhone ?? defaultRecipientPhone ?? "",
+  );
+  const [address, setAddress] = useState<string>(value?.address ?? "");
+  const [externalTrackingRef, setExternalTrackingRef] = useState<string>(
+    value?.externalTrackingRef ?? "",
+  );
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setPartyId(value?.partyId ? String(value.partyId) : "");
+    setFee(value?.fee ?? "");
+    setFeeCollection(value?.feeCollection ?? "COURIER");
+    setRecipientName(value?.recipientName ?? defaultRecipientName ?? "");
+    setRecipientPhone(value?.recipientPhone ?? defaultRecipientPhone ?? "");
+    setAddress(value?.address ?? "");
+    setExternalTrackingRef(value?.externalTrackingRef ?? "");
+    setValidationError(null);
+  }, [open, value, defaultRecipientName, defaultRecipientPhone]);
+
+  if (!open) return null;
+
+  const selectedParty = parties.find((p) => Number(p.id) === Number(partyId)) ?? null;
+
+  function handlePartyChange(nextId: string) {
+    setPartyId(nextId);
+    setValidationError(null);
+    const matched = parties.find((p) => Number(p.id) === Number(nextId));
+    if (matched?.defaultFee && (!fee || D(fee).lte(0))) {
+      setFee(round2(D(matched.defaultFee)).toFixed(2));
+    }
+  }
+
+  function handleConfirm() {
+    const pid = Number(partyId);
+    if (!Number.isInteger(pid) || pid <= 0 || !selectedParty) {
+      setValidationError("اختر جهة التوصيل او المندوب اولا.");
+      return;
+    }
+    if (!address.trim()) {
+      setValidationError("اكتب عنوان التوصيل التفصيلي.");
+      return;
+    }
+    if (selectedParty.partyType === "COMPANY" && !externalTrackingRef.trim()) {
+      setValidationError("شركة التوصيل تتطلب ادخال رقم البوليصة او الوصل.");
+      return;
+    }
+    const feeD = round2(D(fee || "0"));
+    if (feeD.lt(0)) {
+      setValidationError("اجرة التوصيل غير صالحة.");
+      return;
+    }
+    if (feeCollection === "COUNTER" && feeD.lte(0)) {
+      setValidationError("قبض الاجرة في الاستقبال يتطلب مبلغ اجرة اكبر من صفر.");
+      return;
+    }
+    onSave({
+      partyId: pid,
+      partyName: selectedParty.name,
+      fee: feeD.toFixed(2),
+      feeCollection,
+      recipientName: recipientName.trim() || null,
+      recipientPhone: recipientPhone.trim() || null,
+      address: address.trim(),
+      externalTrackingRef: externalTrackingRef.trim() || null,
+    });
+    onClose();
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+      dir="rtl"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md space-y-3 rounded-2xl border bg-card p-4 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <h3 className="flex items-center gap-1.5 text-sm font-extrabold">
+            <Truck aria-hidden className="size-4 text-primary" />
+            توصيل الطلب
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="اغلاق"
+            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <X aria-hidden className="size-4" />
+          </button>
+        </div>
+
+        {validationError && (
+          <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-bold text-destructive">
+            {validationError}
+          </p>
+        )}
+
+        <div className="space-y-1">
+          <Label htmlFor="rec-dlv-party" className="text-xs">جهة التوصيل</Label>
+          <AppSelect id="rec-dlv-party" value={partyId} onValueChange={handlePartyChange}>
+            <option value="">— اختر مندوبا او شركة توصيل —</option>
+            {parties.map((p) => (
+              <option key={p.id} value={String(p.id)}>
+                {p.name} ({p.partyType === "COMPANY" ? "شركة" : "مندوب"})
+              </option>
+            ))}
+          </AppSelect>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="space-y-1">
+            <Label className="text-xs">اجرة التوصيل</Label>
+            <MoneyInput value={fee} onChange={setFee} ariaLabel="اجرة التوصيل" placeholder="0" />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="rec-dlv-coll" className="text-xs">تحصيل الاجرة</Label>
+            <AppSelect
+              id="rec-dlv-coll"
+              value={feeCollection}
+              onValueChange={(next) => setFeeCollection(next as "COURIER" | "COUNTER" | "SHOP")}
+            >
+              <option value="COURIER">المندوب يقبضها عند التسليم</option>
+              <option value="COUNTER">مقبوضة الان في الاستقبال</option>
+              <option value="SHOP">على حساب المكتبة (مجاني للزبون)</option>
+            </AppSelect>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="space-y-1">
+            <Label htmlFor="rec-dlv-name" className="text-xs">اسم المستلم</Label>
+            <Input
+              id="rec-dlv-name"
+              value={recipientName}
+              onChange={(e) => setRecipientName(e.target.value)}
+              placeholder="اسم المستلم"
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="rec-dlv-phone" className="text-xs">هاتف المستلم</Label>
+            <Input
+              id="rec-dlv-phone"
+              dir="ltr"
+              value={recipientPhone}
+              onChange={(e) => setRecipientPhone(e.target.value)}
+              placeholder="07XXXXXXXXX"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <Label htmlFor="rec-dlv-addr" className="text-xs">عنوان التوصيل</Label>
+          <Input
+            id="rec-dlv-addr"
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            placeholder="المنطقة — الشارع — اقرب نقطة دالة"
+          />
+        </div>
+
+        {selectedParty?.partyType === "COMPANY" && (
+          <div className="space-y-1">
+            <Label htmlFor="rec-dlv-track" className="text-xs">رقم بوليصة شركة التوصيل</Label>
+            <Input
+              id="rec-dlv-track"
+              dir="ltr"
+              value={externalTrackingRef}
+              onChange={(e) => setExternalTrackingRef(e.target.value)}
+              placeholder="امسح او اكتب رقم الوصل"
+            />
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 pt-1">
+          {value ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="text-destructive"
+              onClick={() => {
+                onSave(null);
+                onClose();
+              }}
+            >
+              ازالة التوصيل
+            </Button>
+          ) : (
+            <span />
+          )}
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={onClose}>
+              الغاء
+            </Button>
+            <Button type="button" size="sm" onClick={handleConfirm}>
+              حفظ التوصيل
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

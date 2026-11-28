@@ -173,8 +173,9 @@ async function lookupOnlineOrderByCode(db: AppDatabase, cleanCode: string): Prom
 
   if (rows && rows.length > 0) {
     const row = rows[0];
+    const isDead = row.status === "CANCELLED";
     return {
-      valid: true,
+      valid: !isDead,
       docType: "ORD",
       number: row.orderNumber,
       date: toIsoDate(row.orderDate),
@@ -206,6 +207,7 @@ async function lookupInvoiceByCode(db: AppDatabase, cleanCode: string): Promise<
       invoiceNumber: invoices.invoiceNumber,
       invoiceDate: invoices.invoiceDate,
       total: invoices.total,
+      returnedTotal: invoices.returnedTotal,
       branchId: invoices.branchId,
       status: invoices.status,
       customerName: customers.name,
@@ -217,14 +219,25 @@ async function lookupInvoiceByCode(db: AppDatabase, cleanCode: string): Promise<
 
   if (rows && rows.length > 0) {
     const row = rows[0];
+    const fullyReturned =
+      money(row.total ?? "0").gt(0) &&
+      money(row.returnedTotal ?? "0").gte(money(row.total ?? "0"));
+    const isDead =
+      row.status === "CANCELLED" ||
+      row.status === "RETURNED" ||
+      fullyReturned;
+    const effectiveStatus =
+      fullyReturned && row.status !== "CANCELLED"
+        ? "RETURNED"
+        : (row.status ?? undefined);
     return {
-      valid: true,
+      valid: !isDead,
       docType: "INV",
       number: row.invoiceNumber,
       date: toIsoDate(row.invoiceDate),
       amount: String(row.total),
       branchId: row.branchId !== null && row.branchId !== undefined ? Number(row.branchId) : undefined,
-      status: row.status ?? undefined,
+      status: effectiveStatus,
       customerName: row.customerName || undefined,
     };
   }
@@ -262,8 +275,9 @@ async function lookupWorkOrderByCode(db: AppDatabase, cleanCode: string): Promis
 
   if (rows && rows.length > 0) {
     const row = rows[0];
+    const isDead = row.status === "CANCELLED";
     return {
-      valid: true,
+      valid: !isDead,
       docType: "WO",
       number: row.orderNumber,
       date: toIsoDate(row.createdAt),
@@ -306,8 +320,9 @@ async function lookupPurchaseOrderByCode(db: AppDatabase, cleanCode: string): Pr
 
   if (rows && rows.length > 0) {
     const row = rows[0];
+    const isDead = row.status === "CANCELLED";
     return {
-      valid: true,
+      valid: !isDead,
       docType: "PO",
       number: row.poNumber,
       date: toIsoDate(row.orderDate),
@@ -351,8 +366,9 @@ async function lookupConsignmentByCode(db: AppDatabase, cleanCode: string): Prom
 
   if (rows && rows.length > 0) {
     const row = rows[0];
+    const isDead = row.status === "CANCELLED" || row.status === "RETURNED";
     return {
-      valid: true,
+      valid: !isDead,
       docType: "CN",
       number: row.consignmentNumber,
       date: toIsoDate(row.dispatchedAt),
@@ -424,7 +440,39 @@ export async function verifyPayload(
           branchId: Number.isNaN(parsedBranch) ? undefined : parsedBranch,
         };
         const scopedSigned = enforceVerifyScope(signedRes, options);
-        return scopedSigned ?? { valid: false };
+        if (!scopedSigned) return { valid: false };
+
+        const db = getDb();
+        if (db) {
+          let live: VerifyResult | null = null;
+          if (docType === "INV") live = await lookupInvoiceByCode(db, number);
+          else if (docType === "ORD") live = await lookupOnlineOrderByCode(db, number);
+          else if (docType === "WO") live = await lookupWorkOrderByCode(db, number);
+          else if (docType === "PO") live = await lookupPurchaseOrderByCode(db, number);
+          else if (docType === "CN") live = await lookupConsignmentByCode(db, number);
+          if (docType === "INV" || docType === "ORD" || docType === "WO" || docType === "PO" || docType === "CN") {
+            if (!live) return { valid: false };
+            if (!live.valid) {
+              return {
+                valid: false,
+                docType: live.docType,
+                number: live.number,
+                status: live.status,
+              };
+            }
+            return (
+              enforceVerifyScope(
+                {
+                  ...scopedSigned,
+                  status: live.status ?? scopedSigned.status,
+                  customerName: live.customerName ?? scopedSigned.customerName,
+                },
+                options,
+              ) ?? { valid: false }
+            );
+          }
+        }
+        return scopedSigned;
       }
       // حمولة موقّعة فاسدة/مزوّرة لا تسقط أبداً إلى قاعدة البيانات
       return { valid: false };

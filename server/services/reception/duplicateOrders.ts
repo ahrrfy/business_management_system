@@ -585,7 +585,7 @@ export async function getReceptionDuplicateOrders(
       invoice: null,
       href:
         candidate.kind === "DRAFT"
-          ? `/reception/drafts?draftId=${candidate.id}`
+          ? `/reception/drafts?tab=ALL&draftId=${candidate.id}`
           : candidate.kind === "ONLINE"
             ? `/store-admin?tab=orders&orderId=${candidate.id}`
             : `/work-orders/${candidate.id}`,

@@ -3,8 +3,8 @@
 // (decimal.js) — الواجهة تعرض فقط. المطبعة ديجيتال: صغير المقاس بالوجه، عريض (فلكس) بالمتر².
 import { useEffect, useMemo, useState } from "react";
 import { AppSelect } from "@/components/ui/AppSelect";
-import { Link } from "wouter";
-import { Calculator, Settings2, Loader2, MessageCircle } from "lucide-react";
+import { Link, useLocation } from "wouter";
+import { Calculator, Settings2, Loader2, MessageCircle, ShoppingCart } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -16,6 +16,8 @@ import { CopyAsMenu } from "@/lib/copy/CopyAsMenu";
 import { formatIqd } from "@/lib/money";
 import { formatQuantity } from "@shared/quantityFormat";
 import { openWhatsApp, buildPrintPricingMessage } from "@/lib/whatsapp";
+import { notify } from "@/lib/notify";
+import { canSeeCost } from "@shared/permissions";
 import { trpc, type RouterInputs } from "@/lib/trpc";
 import {
   COLOR_MODE_AR,
@@ -40,7 +42,18 @@ const isValidMargin = (s: string) => /^\d+(\.\d{1,3})?$/.test(s);
 const isPositiveDim = (s: string) => /^\d*\.?\d+$/.test(s) && Number(s) > 0;
 
 export default function PrintPricingCalculator() {
+  const [, navigate] = useLocation();
+  const me = trpc.auth.me.useQuery();
+  const canManageSettings = me.data?.isOwner === true || me.data?.role === "admin" || me.data?.role === "manager";
+  const showCostBreakdown = me.data ? (me.data.isOwner === true || canSeeCost(me.data.role)) : false;
   const bundle = trpc.printPricing.settings.useQuery();
+  const promoteDraft = trpc.reception.draftPromote.useMutation({
+    onSuccess: (r) => {
+      notify.ok(`انشئت مسودة الاستقبال ${r.draftNumber}`, "تم تحويل التسعيرة الى سلة الاستقبال مباشرة");
+      navigate(`/pos?mode=RECEPTION&draftId=${r.draftId}`);
+    },
+    onError: (e) => notify.err(e, "تعذر ارسال التسعيرة الى سلة الاستقبال"),
+  });
 
   const [category, setCategory] = useState<"SMALL" | "WIDE">("SMALL");
   // صغير المقاس
@@ -157,6 +170,27 @@ export default function PrintPricingCalculator() {
     return lines.join("\n");
   }, [result, debounced, jobDescription]);
 
+  function sendToReceptionCart() {
+    if (!result || !jobDescription) return;
+    promoteDraft.mutate({
+      branchId: me.data?.branchId ?? undefined,
+      clientRequestId: crypto.randomUUID(),
+      header: {
+        priceTier: "RETAIL",
+        channel: "WALK_IN",
+      },
+      lines: [
+        {
+          lineKind: "CUSTOM",
+          quantity: "1",
+          unitPrice: result.suggestedPrice,
+          title: `طباعة رقمية — ${jobDescription.slice(0, 180)}`,
+          customizationText: jobDescription,
+        },
+      ],
+    });
+  }
+
   function shareViaWhatsApp() {
     if (!result) return;
     openWhatsApp(
@@ -176,11 +210,13 @@ export default function PrintPricingCalculator() {
         icon={<Calculator aria-hidden className="size-4 text-primary" />}
         description="تقدير كلفة وسعر الطباعة الرقمية — بالوجه (المقاس × النمط، الورق مشمول) أو بالمتر المربّع للعريض. الأرقام من الإعدادات."
         actions={
-          <Link href="/work-orders?tab=print-pricing-settings">
-            <Button variant="outline" size="sm">
-              <Settings2 aria-hidden className="size-3.5 ms-1" /> إعدادات التسعير
-            </Button>
-          </Link>
+          canManageSettings ? (
+            <Link href="/work-orders?tab=print-pricing-settings">
+              <Button variant="outline" size="sm">
+                <Settings2 aria-hidden className="size-3.5 ms-1" /> إعدادات التسعير
+              </Button>
+            </Link>
+          ) : undefined
         }
       />
 
@@ -342,7 +378,10 @@ export default function PrintPricingCalculator() {
                   {estimate.isFetching && <Loader2 aria-hidden className="size-4 animate-spin text-muted-foreground" />}
                 </span>
                 {result && (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button type="button" size="sm" onClick={sendToReceptionCart} disabled={promoteDraft.isPending} className="gap-1.5">
+                      <ShoppingCart aria-hidden className="size-4" /> ارسال للسلة / انشاء مسودة
+                    </Button>
                     <Button type="button" size="sm" variant="outline" onClick={shareViaWhatsApp} className="gap-1.5">
                       <MessageCircle aria-hidden className="size-4" /> إرسال عبر واتساب
                     </Button>
@@ -377,6 +416,7 @@ export default function PrintPricingCalculator() {
                   </div>
 
                   {/* تفصيل الأسطر */}
+                  {showCostBreakdown && result.lines.length > 0 && (
                   <div className="overflow-hidden rounded-lg border border-border">
                     <table className="w-full text-sm">
                       <tbody>
@@ -396,6 +436,8 @@ export default function PrintPricingCalculator() {
                       </tbody>
                     </table>
                   </div>
+
+                  )}
 
                   {/* السعر المقترح */}
                   <div className="rounded-lg border border-primary/30 bg-primary/5 p-4 space-y-2">

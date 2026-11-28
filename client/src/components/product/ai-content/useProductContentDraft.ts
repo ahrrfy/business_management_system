@@ -102,6 +102,7 @@ export function useProductContentDraft({
   const validate = trpc.catalog.validateContentDraft.useMutation();
   const save = trpc.catalog.saveContentDraft.useMutation();
   const decide = trpc.catalog.decideContentDraft.useMutation();
+  const applySaved = trpc.catalog.applyContentDraft.useMutation();
   const canReadHistory = !!productId && can("catalog.listContentDrafts");
   const historyScope = String(productId ?? "new");
   const history = trpc.catalog.listContentDrafts.useQuery(
@@ -230,6 +231,27 @@ export function useProductContentDraft({
       setBusy("decide", false);
     }
   }
+  async function applySavedDraft(draftId: number) {
+    if (
+      !canReadHistory ||
+      locks.current.decide ||
+      !latest.current.can("catalog.applyContentDraft")
+    )
+      return;
+    locks.current.decide = true;
+    setBusy("decide", true);
+    setError("decide", null, historyScope);
+    try {
+      await applySaved.mutateAsync({ draftId });
+      void utils.catalog.listContentDrafts.invalidate({ productId });
+      void utils.catalog.invalidate();
+    } catch (error) {
+      setError("decide", error, historyScope);
+    } finally {
+      locks.current.decide = false;
+      setBusy("decide", false);
+    }
+  }
   const draftIsStale = !!draft && sourceFingerprint !== factsFingerprint;
   const needsValidation = !!draft && checked?.key !== draftKey;
   const localBlockers = visibleDraft ? lengthBlockers(visibleDraft) : [];
@@ -270,6 +292,7 @@ export function useProductContentDraft({
     updateField,
     validateDraft,
     decideDraft,
+    applySavedDraft,
     applyDraft,
     generateError: errorFor("generate", factsFingerprint),
     validateError: errorFor("validate", draftKey),

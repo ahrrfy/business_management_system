@@ -1,6 +1,6 @@
 // بضاعة الأمانة (ش٢) — طباعة سند حركة أمانة (إيداع/سحب/استبدال) A4. نمط قوالب V2.
 // بلا أيّ مجموع ماليّ (بضاعة لا فاتورة) — عدد القطع فقط + توقيعان. esc() على كل حقل حرّ.
-import { BRAND, CAIRO_FONT, CO, esc, logoUrl, openPrintWindow } from "./brand";
+import { BRAND, CAIRO_FONT, CO, FONT_ORIGIN, esc, logoUrl, openPrintWindow } from "./brand";
 import { fmtQty } from "@shared/quantityFormat";
 import { code128Svg } from "./barcode";
 import { docBarcode } from "@shared/documentNumber";
@@ -84,7 +84,7 @@ export function printConsignmentNote(note: ConsignmentNoteForPrint): boolean {
   .ft{margin-top:20px;border-top:1px solid ${BRAND.border};padding-top:8px;text-align:center;font-size:10px;color:${BRAND.textFaint}}
   @media print{body{background:#fff}.page{margin:0}@page{size:A4;margin:0}}
 </style></head>
-<body><div class="page">
+<body data-auto-print="true" data-print-delay="250"><div class="page">
   <div class="hd"><img src="${esc(logoUrl())}" alt=""><div class="co">${esc(CO.name)}<small>${esc(CO.sub)}</small></div></div>
   <div class="title"><span class="band">سند ${esc(TYPE_AR[note.noteType])}</span></div>
   <div class="meta">
@@ -100,7 +100,7 @@ export function printConsignmentNote(note: ConsignmentNoteForPrint): boolean {
   <div class="sign"><div class="s">أمين المخزن / المستلِم</div><div class="s">المودِع</div></div>
   <div class="ft">هذه البضاعة أمانة برسم البيع — ملكيتها للمودِع حتى بيعها · ${esc(CO.footerLine)}</div>
 </div>
-<script>window.onload=function(){setTimeout(function(){window.print()},300)}</script>
+<script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>
 </body></html>`;
   return openPrintWindow(html);
 }

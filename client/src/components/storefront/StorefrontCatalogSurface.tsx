@@ -1,4 +1,5 @@
 import { BannerCarousel } from "@/components/store-admin/BannerCarousel";
+import { useOptionalStorefrontConsent } from "@/components/storefront/ConsentChoice";
 import { StorefrontCategories } from "@/components/storefront/StorefrontCategories";
 import { type BannerItem } from "@/components/storefront/StorefrontInlineStrip";
 import { type StorefrontProductForCartAction } from "@/components/storefront/StorefrontRecommendations";
@@ -155,6 +156,11 @@ export function StorefrontCatalogSurface({
   onSelectOffer,
   onClearOffer,
 }: StorefrontCatalogSurfaceProps) {
+  const consentCtx = useOptionalStorefrontConsent();
+  const showMarketingPromotions = consentCtx?.consent == null ? true : consentCtx.marketingAllowed;
+  const effectiveFeedStrips = showMarketingPromotions ? feedStrips : [];
+  const effectiveInlineBanners = showMarketingPromotions ? inlineBanners : [];
+
   const contextualCategoryBanners = React.useMemo(() => {
     if (categoryId == null || search || showWishlist) return [];
     const targetPath = `/store/category/${categoryId}`;
@@ -250,6 +256,7 @@ export function StorefrontCatalogSurface({
 
       {!isSearching &&
         !showWishlist &&
+        showMarketingPromotions &&
         offers.length > 0 &&
         onSelectOffer &&
         onClearOffer && (
@@ -347,8 +354,8 @@ export function StorefrontCatalogSurface({
                 getProductCartQty={getProductCartQty}
                 handleProductQuantityDelta={handleProductQuantityDelta}
                 search={search}
-                feedStrips={feedStrips}
-                inlineBanners={inlineBanners}
+                feedStrips={effectiveFeedStrips}
+                inlineBanners={effectiveInlineBanners}
               />
             </div>
           ) : (
@@ -394,8 +401,8 @@ export function StorefrontCatalogSurface({
             getProductCartQty={getProductCartQty}
             handleProductQuantityDelta={handleProductQuantityDelta}
             search={search}
-            feedStrips={feedStrips}
-            inlineBanners={inlineBanners}
+            feedStrips={effectiveFeedStrips}
+            inlineBanners={effectiveInlineBanners}
           />
         )}
 

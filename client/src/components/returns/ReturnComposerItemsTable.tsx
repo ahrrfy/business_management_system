@@ -105,7 +105,7 @@ export function ReturnComposerItemsTable({
             variant="outline"
             className="h-8 text-xs font-semibold"
             onClick={fillAll}
-            disabled={isLocked || items.every((it) => it.remaining <= 0)}
+            disabled={isLocked || qtyLocked || items.every((it) => it.remaining <= 0)}
           >
             تحديد الكل
           </Button>
@@ -117,6 +117,7 @@ export function ReturnComposerItemsTable({
             onClick={triggerExpressReturn}
             disabled={
               isLocked ||
+              qtyLocked ||
               items.every((it) => it.remaining <= 0) ||
               create.isPending ||
               approve.isPending

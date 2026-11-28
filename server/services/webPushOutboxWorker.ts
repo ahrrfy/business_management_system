@@ -33,6 +33,23 @@ interface WebPushOutboxRow extends RowDataPacket {
   userId: number;
   payload: unknown;
   attemptCount: number;
+  lastError: string | null;
+}
+
+function parseDeliveredSubscriptionIds(lastError: string | null | undefined): Set<number> {
+  if (!lastError || !lastError.startsWith("PARTIAL_DELIVERY:")) return new Set();
+  const raw = lastError.slice("PARTIAL_DELIVERY:".length);
+  const ids = raw
+    .split(",")
+    .map((part) => Number(part.trim()))
+    .filter((id) => Number.isSafeInteger(id) && id > 0);
+  return new Set(ids);
+}
+
+function encodePartialDeliveryCode(ids: Iterable<number>): string {
+  const sorted = Array.from(new Set(ids)).sort((a, b) => a - b);
+  if (sorted.length === 0) return "PARTIAL_DELIVERY";
+  return `PARTIAL_DELIVERY:${sorted.join(",")}`.slice(0, 64);
 }
 
 export interface WebPushOutboxRunResult {
@@ -100,7 +117,7 @@ async function claimDueRows(batchSize: number): Promise<WebPushOutboxRow[]> {
           AND lockedAt < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ${STALE_LOCK_SECONDS} SECOND)`,
     );
     const [rows] = await connection.execute<WebPushOutboxRow[]>(
-      `SELECT id, userId, payload, attemptCount
+      `SELECT id, userId, payload, attemptCount, lastError
          FROM webPushOutbox
         WHERE status IN ('PENDING','RETRY') AND availableAt <= CURRENT_TIMESTAMP
         ORDER BY availableAt, id
@@ -196,10 +213,26 @@ export async function runWebPushOutboxBatch(
   };
   for (const row of rows) {
     const attempt = Number(row.attemptCount) + 1;
+    const alreadyDelivered = parseDeliveredSubscriptionIds(row.lastError);
     try {
-      const delivery = await deliver(Number(row.userId), parsePayload(row.payload));
+      const delivery =
+        alreadyDelivered.size > 0
+          ? await deliver(Number(row.userId), parsePayload(row.payload), {
+              excludeSubscriptionIds: alreadyDelivered,
+            })
+          : await deliver(Number(row.userId), parsePayload(row.payload));
+      if (delivery.deliveredSubscriptionIds?.length) {
+        for (const subId of delivery.deliveredSubscriptionIds) {
+          alreadyDelivered.add(subId);
+        }
+      }
       if (delivery.failed > 0) {
-        const outcome = await markFailed(row.id, attempt, "PARTIAL_DELIVERY", false);
+        const outcome = await markFailed(
+          row.id,
+          attempt,
+          encodePartialDeliveryCode(alreadyDelivered),
+          false,
+        );
         result[outcome] += 1;
       } else {
         await markSent(row.id);
@@ -207,7 +240,11 @@ export async function runWebPushOutboxBatch(
       }
     } catch (error) {
       const terminal = error instanceof Error && error.message === "INVALID_PAYLOAD";
-      const code = terminal ? "INVALID_PAYLOAD" : "DELIVERY_FAILED";
+      const code = terminal
+        ? "INVALID_PAYLOAD"
+        : alreadyDelivered.size > 0
+          ? encodePartialDeliveryCode(alreadyDelivered)
+          : "DELIVERY_FAILED";
       const outcome = await markFailed(row.id, attempt, code, terminal);
       result[outcome] += 1;
       logger.warn({ outboxId: row.id, attempt, errorCode: code }, "webPush: تعذر تسليم صف الصندوق");

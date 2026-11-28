@@ -33,6 +33,7 @@ export interface CompanyStatementReceiptData extends DeliveryDocumentAudit {
   remainingOpenAmount?: string;
   settledAt?: Date | string | null;
   notes?: string | null;
+  qrPayload?: string | null;
 }
 
 function statementAuditLines(
@@ -85,9 +86,7 @@ export function buildCompanyStatementReceiptDoc(
     { label: "صافي النقد المورّد للدرج", value: `${fmt(netNum)} د.ع` },
   ];
 
-  const qrPayload = d.statementNumber
-    ? `https://alarabiya.online/stmt/${encodeURIComponent(d.statementNumber)}`
-    : `REMIT:${d.remittanceNumber ?? ""}`;
+  const qrPayload = d.qrPayload?.trim() ?? "";
 
   return {
     kind: "zreport",

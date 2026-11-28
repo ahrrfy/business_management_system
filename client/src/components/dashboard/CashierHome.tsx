@@ -168,6 +168,14 @@ export function CashierHome({
                 icon: BadgeDollarSign,
               }]
             : []),
+          ...(visibleReceptionTabs.has("drafts")
+            ? [{
+                href: "/reception/drafts",
+                name: "الطلبات المحفوظة والمسودات",
+                desc: "مراجعة المسودات المعلقة والممولة واستئنافها في الكاشير",
+                icon: Package,
+              }]
+            : []),
       ]
     : [];
 

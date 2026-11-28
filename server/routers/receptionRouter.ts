@@ -100,6 +100,16 @@ const draftLineSchema = z.object({
 });
 const draftHeaderSchema = z.object({
   checkoutCharges:checkoutChargesIntentSchema.nullish(),
+  orderDelivery: z.object({
+    partyId: z.number().int().positive(),
+    partyName: z.string().trim().max(255).nullish(),
+    fee: nonNegMoneyString,
+    feeCollection: z.enum(["COUNTER", "COURIER", "SHOP"]),
+    recipientPhone: z.string().trim().max(32).nullish(),
+    recipientName: z.string().trim().max(255).nullish(),
+    address: z.string().trim().max(500).nullish(),
+    externalTrackingRef: z.string().trim().max(100).nullish(),
+  }).nullish(),
   customerId: z.number().int().positive().nullish(),
   contactName: z.string().trim().max(255).nullish(),
   contactPhone: z.string().trim().max(32).nullish(),
@@ -305,6 +315,8 @@ export const receptionRouter = router({
         amount: positiveMoneyString,
         method: inboundPaymentMethod,
         reference: z.string().trim().max(64).nullish(),
+        externalPaymentAttemptId: z.number().int().positive().nullish(),
+        externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
         /** ش٥ — هاتف مُرسِل رصيد زين (اختياريّ؛ يُطبَّع خادمياً E.164). */
         telecomSenderPhone: z.string().trim().max(32).nullish(),
         clientRequestId: z.string().min(8).max(80),
@@ -312,7 +324,23 @@ export const receptionRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       if (input.method !== "CASH" && !input.reference?.trim()) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "المرجع إلزاميّ لغير النقد (رقم القسيمة/التحويل)",
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "لا يمكن قبض العربون بلا مرجع",
+            why: "قبض العربون بوسيلة غير نقدية يتطلب ادخال رقم العملية او اشعار التحويل",
+            doThis: "ادخل رقم قسيمة الجهاز او اشعار التحويل اولا",
+          }),
+        });
+      }
+      if ((input.method === "CARD" || input.method === "TRANSFER" || input.method === "WALLET") && (!input.externalPaymentAttemptId || !input.externalPaymentDeviceId)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر قبض العربون دون محاولة دفع خارجية مؤكدة",
+            why: "جميع مقبوضات البطاقة والتحويل والمحفظة تخضع لتوثيق محاولة الدفع الخارجي المرتبطة بالجهاز",
+            doThis: "اكد نجاح عملية الدفع من نافذة العربون اولا ثم احفظ السند",
+          }),
         });
       }
       const actor = {
@@ -323,7 +351,11 @@ export const receptionRouter = router({
       };
       const result = await retryOnDeadlock(() =>
         collectDeposit(
-          { ...input, reference: input.reference ?? null, telecomSenderPhone: input.telecomSenderPhone ?? null,
+          {
+            ...input,
+            reference: input.reference ?? null,
+            telecomSenderPhone: input.telecomSenderPhone ?? null,
+            enforceExternalPaymentProof: true,
           },
           actor as never,
         ),

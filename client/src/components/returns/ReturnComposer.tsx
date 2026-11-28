@@ -20,7 +20,9 @@ import { ReturnComposerStatusBanners } from "./ReturnComposerStatusBanners";
  *    وبلا وردية مفتوحة يخرج من **الخزينة** للإداريّ (استثناءٌ مصنَّف خادمياً — الخادم يعلنه رافداً).
  *  · الردّ بالبطاقة يُنفَّذ على الجهاز ثمّ يُوثَّق بمرجعه (إثباتٌ لا إقفال).
  */
-import { AlertTriangle, CheckCircle2, RotateCcw, Zap } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, CheckCircle2, RotateCcw, XCircle, Zap } from "lucide-react";
+import { Input } from "@/components/ui/input";
 
 import { LoadingState } from "@/components/PageState";
 import { Button } from "@/components/ui/button";
@@ -84,6 +86,8 @@ export function ReturnComposer(props: ReturnComposerProps) {
     pending,
     canWithdrawPending,
     approve,
+    rejectRequest,
+    submitRejectRequest,
     create,
     withdrawPending,
     withdrawing,
@@ -96,9 +100,12 @@ export function ReturnComposer(props: ReturnComposerProps) {
     submit,
     triggerExpressReturn,
   } = model;
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
   useWorkflowResetGuard(
     create.isPending ||
       approve.isPending ||
+      rejectRequest.isPending ||
       withdrawing ||
       model.unresolvedMutation,
   );
@@ -128,7 +135,7 @@ export function ReturnComposer(props: ReturnComposerProps) {
 
   return (
     <fieldset
-      disabled={create.isPending || approve.isPending}
+      disabled={create.isPending || approve.isPending || rejectRequest.isPending}
       className="min-w-0 space-y-2.5"
     >
       <ReturnComposerStatusBanners
@@ -354,6 +361,19 @@ export function ReturnComposer(props: ReturnComposerProps) {
           </span>
         </Button>
 
+        {approvingRequestId != null && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={withdrawing || create.isPending || approve.isPending || rejectRequest.isPending}
+            onClick={() => setRejectOpen((prev) => !prev)}
+            className="gap-1.5 border-destructive/40 text-xs sm:text-sm font-bold text-destructive hover:bg-destructive/10"
+          >
+            <XCircle className="size-4" aria-hidden />
+            <span>رفض الطلب</span>
+          </Button>
+        )}
+
         <Button
           variant="secondary"
           onClick={triggerExpressReturn}
@@ -392,6 +412,35 @@ export function ReturnComposer(props: ReturnComposerProps) {
 
         {footer}
       </div>
+      {approvingRequestId != null && rejectOpen && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-2.5">
+          <Input
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            maxLength={500}
+            placeholder="سبب رفض طلب المرتجع (3 احرف على الاقل)"
+            className="min-w-[220px] flex-1 text-xs"
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            disabled={rejectRequest.isPending || rejectReason.trim().length < 3}
+            onClick={async () => {
+              const ok = await submitRejectRequest(rejectReason);
+              if (ok) {
+                setRejectReason("");
+                setRejectOpen(false);
+              }
+            }}
+          >
+            {rejectRequest.isPending ? ACTION_LABELS.sending : "تاكيد رفض الطلب"}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setRejectOpen(false)}>
+            الغاء
+          </Button>
+        </div>
+      )}
     </fieldset>
   );
 }

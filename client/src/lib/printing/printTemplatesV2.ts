@@ -223,6 +223,10 @@ export interface SalesInvoiceV2Data {
   customerName?: string | null;
   customerAddress?: string | null;
   customerPhone?: string | null;
+  customerTaxId?: string | null;
+  notes?: string | null;
+  paymentMode?: string | null;
+  collectCreditOnDelivery?: boolean | null;
 
   paymentMethod?: string | null;
   /** تفصيل دفعات الفاتورة عند تعدّد طرق الدفع (MIXED) */
@@ -312,6 +316,7 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
         { label: 'الاسم', value: d.customerName ?? 'عميل نقدي' },
         ...(d.customerAddress ? [{ label: 'العنوان', value: d.customerAddress }] : []),
         ...(d.customerPhone ? [{ label: 'الهاتف', value: d.customerPhone }] : []),
+        ...(d.customerTaxId ? [{ label: 'الرقم الضريبي', value: d.customerTaxId }] : []),
       ],
     },
     {
@@ -328,6 +333,7 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
         ...(d.salesRep ? [{ label: 'مندوب المبيعات', value: d.salesRep }] : []),
         ...(d.branchName ? [{ label: 'الفرع', value: d.branchName }] : []),
         ...(d.copyLabel ? [{ label: 'نوع النسخة', value: d.copyLabel }] : []),
+        ...(d.notes ? [{ label: 'ملاحظات', value: d.notes }] : []),
       ],
     },
   ]);

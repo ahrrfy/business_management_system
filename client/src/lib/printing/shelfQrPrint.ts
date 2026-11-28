@@ -9,7 +9,7 @@
  *
  * خالي تماماً من الإيموجي ويستخدم خط Cairo المحلي والرموز الخطية النظيفة.
  */
-import { BRAND, CO, CAIRO_FONT, esc, openPrintWindow } from "./brand";
+import { BRAND, CO, CAIRO_FONT, FONT_ORIGIN, esc, openPrintWindow } from "./brand";
 
 export type ShelfQrTemplateType = "shelf-strip" | "a4-sheet" | "table-stand" | "poster-a4";
 
@@ -667,15 +667,9 @@ export function printShelfQrDocument(opts: ShelfQrPrintOptions): boolean {
   ${CAIRO_FONT}
   <style>${css}</style>
 </head>
-<body>
+<body data-auto-print="true" data-print-delay="250">
   ${bodyContent}
-  <script>
-    window.addEventListener("load", function() {
-      setTimeout(function() {
-        window.print();
-      }, 250);
-    });
-  </script>
+  <script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>
 </body>
 </html>`;
 

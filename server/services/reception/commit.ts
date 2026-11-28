@@ -35,7 +35,7 @@ import { type Actor, withTx } from "../tx";
 import type { Tx } from "../../db";
 import { mixedAwarePaymentMethod } from "../sale/payment";
 import { allocateAtCommit, heldNetOfDraft, type AllocationTarget } from "../deposits";
-import { assertReceptionLinesEligibleTx } from "./draft";
+import { assertReceptionLinesEligibleTx, decodeDraftNotes } from "./draft";
 
 /**
  * صدق طريقة الدفع (١٨/٨) — يختم على كل فاتورة **مموَّلة من عربونٍ محتجَز** طريقةَ قبضها
@@ -367,7 +367,19 @@ export function materialize(
     cashRoundingOverride: mixedRoundTarget,
     deliveryFeeHeld: input.deliveryFeeHeld ?? null,
     ...(input.deliveryFeeTender != null ? {deliveryFeeTender:input.deliveryFeeTender} : {}),
-    delivery: input.delivery ?? null,
+    delivery: input.delivery ?? (() => {
+      const savedOrderDelivery = decodeDraftNotes(draft.notes).orderDelivery;
+      if (!savedOrderDelivery || (goods.length === 0 && prints.length === 0)) return null;
+      return {
+        partyId: savedOrderDelivery.partyId,
+        fee: savedOrderDelivery.fee || "0",
+        feeCollection: savedOrderDelivery.feeCollection,
+        recipientName: savedOrderDelivery.recipientName || undefined,
+        recipientPhone: savedOrderDelivery.recipientPhone || undefined,
+        address: savedOrderDelivery.address || undefined,
+        externalTrackingRef: savedOrderDelivery.externalTrackingRef || undefined,
+      };
+    })(),
     openingSellUnavailableConfirmed: input.openingSellUnavailableConfirmed === true,
     priceApprovedBy: input.priceApprovedBy ?? null,
     regularSale: goods.length ? { lines: goods.map(goodsSaleLine), amount: goodsAmount.toFixed(2) } : null,

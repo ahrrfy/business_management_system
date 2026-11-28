@@ -378,6 +378,13 @@ export function WorkOrderPreviewDrawer({
                     {ADV_LABEL[next]}
                   </button>
                 )
+              ) : d.status === "CANCELLED" ? (
+                <span
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--sem-neg)]/40 bg-[var(--sem-neg-bg)] px-3 py-1.5 text-xs font-bold text-[var(--sem-neg)]"
+                  style={{ flex: 1 }}
+                >
+                  امر شغل ملغى
+                </span>
               ) : (
                 <button className="wob-btn wob-btn-ghost" disabled style={{ flex: 1, opacity: 0.6 }}>
                   <CheckCircle2 aria-hidden className="size-4 inline-block align-text-bottom me-1" /> اكتمل الأمر

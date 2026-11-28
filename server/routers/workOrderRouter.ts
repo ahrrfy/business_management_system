@@ -332,6 +332,20 @@ const receptionCheckoutSchema = z.object({
       message: "حدّد طريقة القبض للمبلغ المستلم",
     });
   }
+  if (
+    !input.payments &&
+    money(input.paidAmount ?? "0").gt(0) &&
+    input.paymentMethod != null &&
+    input.paymentMethod !== "CASH" &&
+    input.deliveryFeeTender?.combinedWithPaymentIndex == null &&
+    (!input.paymentExternalPaymentAttemptId || !input.paymentExternalPaymentDeviceId)
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["paymentExternalPaymentAttemptId"],
+      message: "اكد الدفع الخارجي قبل اتمام قبض الاستقبال",
+    });
+  }
   for (let index = 0; index < input.workOrders.length; index += 1) {
     const order = input.workOrders[index];
     if (!input.payments && money(order.deposit ?? "0").gt(0) && (order.paymentMethod ?? null) !== (input.paymentMethod ?? null)) {
@@ -2324,10 +2338,26 @@ export const workOrderRouter = router({
           : (ctx.user.branchId ?? 1);
         approvedByManagerId = await verifyManagerApproval(input.managerApproval, ctx, effectiveBranchId);
       }
+      if (
+        input.payment &&
+        money(input.payment.amount).gt(0) &&
+        input.payment.method !== "CASH" &&
+        (!input.payment.externalPaymentAttemptId || !input.payment.externalPaymentDeviceId)
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر تسليم امر الشغل بدفعة غير نقدية غير موثقة",
+            why: "دفعات البطاقة والتحويل والمحفظة عند التسليم تتطلب محاولة دفع خارجية مؤكدة مرتبطة بالجهاز",
+            doThis: "اكد نجاح عملية الدفع من بطاقة التحصيل اولا ثم اعد التسليم",
+          }),
+        });
+      }
       const deliverPayload = {
         ...input,
         managerOverrideByUserId: approvedByManagerId,
         enforceDebtApproval: true,
+        enforceExternalPaymentProof: true,
       };
       // ER_DUP_ENTRY على invoiceNumber ممكن تحت تزامن POS+WO، وكذلك ضحيّة deadlock
       // (تسليم WO يتقاطع قفلياً مع البيع على customers/documentCounters) ⇒ أعد المحاولة كـsaleRouter.

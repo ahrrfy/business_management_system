@@ -59,8 +59,68 @@ export interface DraftLineInput {
   lineRequestId?: string | null;
 }
 
+export interface DraftOrderDeliveryInput {
+  partyId: number;
+  partyName?: string | null;
+  fee: string;
+  feeCollection: "COUNTER" | "COURIER" | "SHOP";
+  recipientPhone?: string | null;
+  recipientName?: string | null;
+  address?: string | null;
+  externalTrackingRef?: string | null;
+}
+
+const DRAFT_META_PREFIX = "{\"__draftMeta\":1,";
+
+export function encodeDraftNotes(
+  notes: string | null | undefined,
+  orderDelivery: DraftOrderDeliveryInput | null | undefined,
+): string | null {
+  if (!orderDelivery) return notes ?? null;
+  return JSON.stringify({
+    __draftMeta: 1,
+    notes: notes ?? null,
+    orderDelivery: {
+      partyId: Number(orderDelivery.partyId),
+      partyName: orderDelivery.partyName ?? null,
+      fee: toDbMoney(round2(money(orderDelivery.fee || "0"))),
+      feeCollection: orderDelivery.feeCollection,
+      recipientPhone: orderDelivery.recipientPhone ?? null,
+      recipientName: orderDelivery.recipientName ?? null,
+      address: orderDelivery.address ?? null,
+      externalTrackingRef: orderDelivery.externalTrackingRef ?? null,
+    },
+  });
+}
+
+export function decodeDraftNotes(rawNotes: string | null | undefined): {
+  notes: string | null;
+  orderDelivery: Required<DraftOrderDeliveryInput> | null;
+} {
+  if (!rawNotes || !rawNotes.startsWith(DRAFT_META_PREFIX)) {
+    return { notes: rawNotes ?? null, orderDelivery: null };
+  }
+  try {
+    const parsed = JSON.parse(rawNotes) as {
+      __draftMeta?: number;
+      notes?: string | null;
+      orderDelivery?: Required<DraftOrderDeliveryInput> | null;
+    };
+    if (parsed?.__draftMeta === 1) {
+      return {
+        notes: parsed.notes ?? null,
+        orderDelivery: parsed.orderDelivery ?? null,
+      };
+    }
+  } catch {
+    // treat malformed notes as plain text
+  }
+  return { notes: rawNotes, orderDelivery: null };
+}
+
 export interface DraftHeaderInput {
   checkoutCharges?:Pick<CheckoutChargesInput,"serviceCharges"|"approvedChargeAllocations">|null;
+  orderDelivery?: DraftOrderDeliveryInput | null;
   customerId?: number | null;
   contactName?: string | null;
   contactPhone?: string | null;
@@ -261,7 +321,7 @@ export async function promoteDraft(
         customerId: input.header.customerId ?? null, contactName: input.header.contactName?.trim() || null,
         contactPhone: input.header.contactPhone?.trim() || null, priceTier: input.header.priceTier ?? "RETAIL",
         channel: input.header.channel ?? null, channelHandle: input.header.channelHandle?.trim() || null,
-        conversationId: input.header.conversationId ?? null, notes: input.header.notes ?? null,
+        conversationId: input.header.conversationId ?? null, notes: encodeDraftNotes(input.header.notes, input.header.orderDelivery),
         checkoutCharges:normalizeCheckoutChargesIntent(input.header.checkoutCharges),
         dueDate: input.header.dueDate ? new Date(input.header.dueDate) : null,
         subtotal: toDbMoney(totals.subtotal), discountTotal: toDbMoney(totals.discountTotal),
@@ -418,7 +478,12 @@ export async function syncDraft(
         channel: input.header.channel ?? row.channel,
         channelHandle: input.header.channelHandle?.trim() || row.channelHandle,
         conversationId: input.header.conversationId ?? row.conversationId,
-        notes: input.header.notes ?? row.notes,
+        notes: (() => {
+          const prevDecoded = decodeDraftNotes(row.notes);
+          const nextNotes = input.header.notes === undefined ? prevDecoded.notes : input.header.notes;
+          const nextOrderDelivery = input.header.orderDelivery === undefined ? prevDecoded.orderDelivery : input.header.orderDelivery;
+          return encodeDraftNotes(nextNotes, nextOrderDelivery);
+        })(),
         checkoutCharges:input.header.checkoutCharges===undefined?row.checkoutCharges:normalizeCheckoutChargesIntent(input.header.checkoutCharges),
         dueDate: input.header.dueDate ? new Date(input.header.dueDate) : row.dueDate,
         subtotal: toDbMoney(totals.subtotal),
@@ -464,7 +529,8 @@ export async function getDraft(draftId: number, actor: Actor & { role?: string }
   for (const r of opRows) {
     heldNet = r.kind === "COLLECTION" ? heldNet.plus(money(r.amount)) : heldNet.minus(money(r.amount));
   }
-  return { ...row, ownerName: owner?.name ?? null, lines, heldTotal: toDbMoney(round2(heldNet)) };
+  const decodedNotes = decodeDraftNotes(row.notes);
+  return { ...row, notes: decodedNotes.notes, orderDelivery: decodedNotes.orderDelivery, ownerName: owner?.name ?? null, lines, heldTotal: toDbMoney(round2(heldNet)) };
 }
 
 export async function listDrafts(

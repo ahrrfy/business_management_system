@@ -10,7 +10,7 @@ import { paymentMethodTerm } from "@shared/terms";
  * وخطّ التذييل الجديدة عبر brand.ts + docHtml.ts).
  */
 import { workOrderStatusLabel, workOrderStatusPrintColor } from "@shared/workOrderStatus";
-import { BRAND as B, CAIRO_FONT, CO, RECEIPT_PHONES, STOREFRONT_URL, esc, fmt, fmtC, openPrintWindow, logoUrl } from './brand';
+import { BRAND as B, CAIRO_FONT, CO, FONT_ORIGIN, RECEIPT_PHONES, STOREFRONT_URL, esc, fmt, fmtC, openPrintWindow, logoUrl } from './brand';
 import type { PrintWindowOptions } from "./brand";
 import { fmtQty } from '@shared/quantityFormat';
 import { variantDisplayName } from "@shared/variantDisplay";
@@ -53,9 +53,9 @@ import { labelDocHtml } from './labelDesign';
 
 // ─── إعدادات الشركة المشتركة (تُقرأ من settings مستقبلاً — الآن ثابتات brand.ts) ──
 const COMPANY_SETTINGS = {
-  taxId: CO.taxId,
-  commercialRegistry: CO.commercialRegistry,
-  chamberLicense: CO.chamberLicense,
+  get taxId() { return CO.taxId; },
+  get commercialRegistry() { return CO.commercialRegistry; },
+  get chamberLicense() { return CO.chamberLicense; },
 };
 
 /**
@@ -201,6 +201,10 @@ export async function printInvoiceA4(d: InvoicePrintData, options?: PrintWindowO
     customerName: d.customerName,
     customerAddress: d.customerAddress,
     customerPhone: d.customerPhone,
+    customerTaxId: d.customerTaxId ?? null,
+    notes: d.notes ?? null,
+    paymentMode: d.paymentMode ?? null,
+    collectCreditOnDelivery: d.collectCreditOnDelivery ?? null,
     paymentMethod: d.paymentMethod,
     paymentLegs: d.paymentLegs ?? null,
     copyLabel: d.copyLabel ?? null,
@@ -1154,24 +1158,8 @@ ${CAIRO_FONT}
   }
 </style>
 </head>
-<body><main class="shift-close-report">${bodyContent}</main>
-<script>
-  (function () {
-    var images = Array.from(document.images).map(function (image) {
-      return image.complete
-        ? Promise.resolve()
-        : new Promise(function (resolve) {
-            image.addEventListener('load', resolve, { once: true });
-            image.addEventListener('error', resolve, { once: true });
-          });
-    });
-    var fonts = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
-    Promise.all([fonts].concat(images)).then(function () {
-      window.setTimeout(function () { window.focus(); window.print(); }, 100);
-    });
-    window.addEventListener('afterprint', function () { window.close(); }, { once: true });
-  })();
-</script>
+<body data-auto-print="true" data-auto-close="true" data-print-delay="100"><main class="shift-close-report">${bodyContent}</main>
+<script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>
 </body></html>`;
 }
 

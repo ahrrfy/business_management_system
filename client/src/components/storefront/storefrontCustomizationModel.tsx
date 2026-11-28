@@ -65,6 +65,9 @@ export type StorefrontCustomization = {
   recipient?: string;
   message?: string;
   uploadName?: string;
+  secondaryText?: string;
+  fontFamily?: string;
+  textColor?: string;
 };
 
 export type StorefrontCustomizationOrderPayload = {
@@ -232,9 +235,21 @@ export function summarizeStorefrontCustomization(
 ): string | null {
   if (!customization) return null;
   if (customization.selections?.length) {
-    return customization.selections
+    const baseSummary = customization.selections
       .map((selection) => `${selection.label}: ${selection.displayValue}`)
       .join(" • ");
+    const extraSpecs = [
+      customization.secondaryText && !baseSummary.includes(customization.secondaryText)
+        ? `السطر الثانوي: ${customization.secondaryText}`
+        : null,
+      customization.fontFamily && !baseSummary.includes(customization.fontFamily)
+        ? `الخط: ${customization.fontFamily}`
+        : null,
+      customization.textColor && !baseSummary.includes(customization.textColor)
+        ? `اللون: ${customization.textColor}`
+        : null,
+    ].filter(Boolean);
+    return [baseSummary, ...extraSpecs].join(" • ");
   }
   return (
     [

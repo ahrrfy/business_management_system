@@ -46,7 +46,7 @@ vi.mock("@/lib/trpc", async () => {
   return {
     trpc: {
       useUtils: () => ({
-        catalog: { listContentDrafts: { invalidate: state.invalidate } },
+        catalog: { listContentDrafts: { invalidate: state.invalidate }, invalidate: state.invalidate },
       }),
       catalog: {
         generateContentDraft: {
@@ -60,6 +60,9 @@ vi.mock("@/lib/trpc", async () => {
         },
         decideContentDraft: {
           useMutation: (options: any) => mutation("decide", options),
+        },
+        applyContentDraft: {
+          useMutation: (options: any) => mutation("applySaved", options),
         },
         listContentDrafts: {
           useQuery: (_input: unknown, options: unknown) => {

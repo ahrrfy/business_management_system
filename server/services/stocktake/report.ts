@@ -2,11 +2,13 @@
 import type Decimal from "decimal.js";
 import { and, asc, eq } from "drizzle-orm";
 import {
+  auditLogs,
   products,
   productUnits,
   productVariants,
   stocktakeAssignments,
   stocktakeDecisions,
+  stocktakeItemReviewEvents,
   stocktakeItems,
   users,
 } from "../../../drizzle/schema";
@@ -289,4 +291,88 @@ export async function getStocktakeCountSheets(
       items: byAssignment.get(Number(a.id)) ?? [],
     })),
   };
+}
+
+export async function getStocktakeSessionLog(sessionId: number) {
+  const db = requireDb();
+  const [auditRows, reviewEventRows] = await Promise.all([
+    db
+      .select({
+        id: auditLogs.id,
+        at: auditLogs.createdAt,
+        userName: users.name,
+        action: auditLogs.action,
+        newValue: auditLogs.newValue,
+      })
+      .from(auditLogs)
+      .leftJoin(users, eq(auditLogs.userId, users.id))
+      .where(
+        and(
+          eq(auditLogs.entityType, "stocktake"),
+          eq(auditLogs.entityId, String(sessionId)),
+        ),
+      )
+      .orderBy(asc(auditLogs.id)),
+    db
+      .select({
+        id: stocktakeItemReviewEvents.id,
+        at: stocktakeItemReviewEvents.createdAt,
+        action: stocktakeItemReviewEvents.action,
+        snapshotQty: stocktakeItemReviewEvents.snapshotQty,
+        reason: stocktakeItemReviewEvents.reason,
+        userName: users.name,
+        productName: products.name,
+        variantName: productVariants.variantName,
+        sku: productVariants.sku,
+      })
+      .from(stocktakeItemReviewEvents)
+      .leftJoin(users, eq(stocktakeItemReviewEvents.actedBy, users.id))
+      .leftJoin(productVariants, eq(stocktakeItemReviewEvents.variantId, productVariants.id))
+      .leftJoin(products, eq(productVariants.productId, products.id))
+      .where(eq(stocktakeItemReviewEvents.sessionId, sessionId))
+      .orderBy(asc(stocktakeItemReviewEvents.id)),
+  ]);
+
+  const mappedAudit = auditRows.map((r) => {
+    const raw = (r.newValue ?? null) as Record<string, unknown> | null;
+    const portalName =
+      raw && typeof raw.countedByName === "string"
+        ? raw.countedByName
+        : null;
+    const detail = raw
+      ? Object.entries(raw)
+          .filter(([, v]) => v != null && typeof v !== "object")
+          .map(([k, v]) => `${k}: ${String(v)}`)
+          .join(" · ") || null
+      : null;
+    return {
+      at: r.at,
+      byName: r.userName ?? portalName ?? "النظام",
+      action: r.action,
+      detail,
+      kind: "AUDIT" as const,
+    };
+  });
+
+  const mappedReview = reviewEventRows.map((ev) => {
+    const itemLabel = [ev.productName, ev.variantName, ev.sku ? `(${ev.sku})` : null]
+      .filter(Boolean)
+      .join(" ");
+    const detailParts = [
+      itemLabel || null,
+      ev.snapshotQty != null ? `الكمية: ${String(ev.snapshotQty)}` : null,
+      ev.reason ? `السبب: ${ev.reason}` : null,
+    ].filter(Boolean);
+    return {
+      at: ev.at,
+      byName: ev.userName ?? "مسؤول المراجعة",
+      action: ev.action === "APPROVE" ? "اعتماد مرحلي للبند" : "اعادة فتح مراجعة البند",
+      detail: detailParts.join(" · ") || null,
+      kind: "ITEM_REVIEW" as const,
+    };
+  });
+
+  return [...mappedAudit, ...mappedReview].sort(
+    (a, b) => new Date(a.at).getTime() - new Date(b.at).getTime(),
+  );
 }

@@ -27,7 +27,7 @@ export interface useReceptionScannerInput {
   cardsOpen: boolean;
   fulfillIntentId: number | null;
   closing: boolean;
-  deliveryDialogOpen: false;
+  deliveryDialogOpen: boolean;
   customerContextId: number | null;
   showInbox: boolean;
   showCustomization: {

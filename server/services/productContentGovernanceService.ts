@@ -1,11 +1,15 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq } from "drizzle-orm";
+import { appErrorMessage } from "@shared/errors";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import {
   auditLogs,
+  branches,
   productContentApprovalEvents,
   productContentDrafts,
   products,
+  users,
 } from "../../drizzle/schema";
+import { snapshotProductBeforeUpdate } from "./catalog/productUpdateGuards";
 import type {
   ProductChannelContentInput,
   ProductContentValidationSnapshot,
@@ -149,11 +153,20 @@ export async function saveProductContentDraft(
   );
 }
 
+export interface ContentDraftApprovalEventView {
+  id: number;
+  draftId: number | null;
+  action: "SUBMITTED" | "APPROVED" | "REJECTED" | "APPLIED" | "SUPERSEDED";
+  actorName: string | null;
+  note: string | null;
+  createdAt: Date;
+}
+
 export async function listProductContentDrafts(productId: number, limit = 30) {
   const databaseLimit = Math.min(Math.max(Math.trunc(limit), 1), 100);
   return withTx(
-    async (tx) =>
-      tx
+    async (tx) => {
+      const drafts = await tx
         .select()
         .from(productContentDrafts)
         .where(eq(productContentDrafts.productId, productId))
@@ -161,7 +174,42 @@ export async function listProductContentDrafts(productId: number, limit = 30) {
           desc(productContentDrafts.createdAt),
           desc(productContentDrafts.id),
         )
-        .limit(databaseLimit),
+        .limit(databaseLimit);
+      if (!drafts.length) return [];
+      const draftIds = drafts.map((d) => Number(d.id));
+      const events = await tx
+        .select({
+          id: productContentApprovalEvents.id,
+          draftId: productContentApprovalEvents.draftId,
+          action: productContentApprovalEvents.action,
+          note: productContentApprovalEvents.note,
+          createdAt: productContentApprovalEvents.createdAt,
+          actorName: users.name,
+        })
+        .from(productContentApprovalEvents)
+        .leftJoin(users, eq(productContentApprovalEvents.actorUserId, users.id))
+        .where(inArray(productContentApprovalEvents.draftId, draftIds))
+        .orderBy(desc(productContentApprovalEvents.createdAt), desc(productContentApprovalEvents.id));
+      const byDraft = new Map<number, ContentDraftApprovalEventView[]>();
+      for (const ev of events) {
+        const did = Number(ev.draftId ?? 0);
+        if (!did) continue;
+        const list = byDraft.get(did) ?? [];
+        list.push({
+          id: Number(ev.id),
+          draftId: did,
+          action: ev.action,
+          actorName: ev.actorName ?? null,
+          note: ev.note ?? null,
+          createdAt: ev.createdAt as Date,
+        });
+        byDraft.set(did, list);
+      }
+      return drafts.map((d) => ({
+        ...d,
+        events: byDraft.get(Number(d.id)) ?? [],
+      }));
+    },
     { gate: "NONE" },
   );
 }
@@ -170,6 +218,7 @@ export type PendingContentDraftRow = {
   id: number;
   productId: number;
   productName: string;
+  status: "DRAFT" | "APPROVED";
   productImageId: number | null;
   productImageHash: string | null;
   content: unknown; // ProductChannelContentInput (JSON as stored)
@@ -177,6 +226,7 @@ export type PendingContentDraftRow = {
   promptVersion: string;
   model: string;
   createdAt: Date;
+  events: ContentDraftApprovalEventView[];
 };
 
 /**
@@ -193,6 +243,7 @@ export async function listPendingContentDrafts(limit = 100): Promise<PendingCont
         .select({
           id: productContentDrafts.id,
           productId: productContentDrafts.productId,
+          status: productContentDrafts.status,
           content: productContentDrafts.content,
           validation: productContentDrafts.validation,
           promptVersion: productContentDrafts.promptVersion,
@@ -202,14 +253,47 @@ export async function listPendingContentDrafts(limit = 100): Promise<PendingCont
         })
         .from(productContentDrafts)
         .innerJoin(products, eq(products.id, productContentDrafts.productId))
-        .where(eq(productContentDrafts.status, "DRAFT"))
+        .where(inArray(productContentDrafts.status, ["DRAFT", "APPROVED"]))
         .orderBy(desc(productContentDrafts.createdAt), desc(productContentDrafts.id))
         .limit(databaseLimit);
+
+      const draftIds = rows.map((r) => Number(r.id));
+      const events = draftIds.length
+        ? await tx
+            .select({
+              id: productContentApprovalEvents.id,
+              draftId: productContentApprovalEvents.draftId,
+              action: productContentApprovalEvents.action,
+              note: productContentApprovalEvents.note,
+              createdAt: productContentApprovalEvents.createdAt,
+              actorName: users.name,
+            })
+            .from(productContentApprovalEvents)
+            .leftJoin(users, eq(productContentApprovalEvents.actorUserId, users.id))
+            .where(inArray(productContentApprovalEvents.draftId, draftIds))
+            .orderBy(desc(productContentApprovalEvents.createdAt), desc(productContentApprovalEvents.id))
+        : [];
+      const eventsByDraft = new Map<number, ContentDraftApprovalEventView[]>();
+      for (const ev of events) {
+        const did = Number(ev.draftId ?? 0);
+        if (!did) continue;
+        const list = eventsByDraft.get(did) ?? [];
+        list.push({
+          id: Number(ev.id),
+          draftId: did,
+          action: ev.action,
+          actorName: ev.actorName ?? null,
+          note: ev.note ?? null,
+          createdAt: ev.createdAt as Date,
+        });
+        eventsByDraft.set(did, list);
+      }
 
       return rows.map((r) => ({
         id: Number(r.id),
         productId: Number(r.productId),
         productName: String(r.productName ?? ""),
+        status: (r.status === "APPROVED" ? "APPROVED" : "DRAFT") as "DRAFT" | "APPROVED",
         productImageId: null,
         productImageHash: null,
         content: r.content,
@@ -217,6 +301,7 @@ export async function listPendingContentDrafts(limit = 100): Promise<PendingCont
         promptVersion: String(r.promptVersion),
         model: String(r.model),
         createdAt: r.createdAt as Date,
+        events: eventsByDraft.get(Number(r.id)) ?? [],
       }));
     },
     { gate: "NONE" },
@@ -251,20 +336,65 @@ export async function applyContentDraft(
         .select()
         .from(productContentDrafts)
         .where(eq(productContentDrafts.id, draftId))
+        .for("update")
         .limit(1);
       if (!draft) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "مسودة المحتوى غير موجودة." });
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "مسودة المحتوى غير موجودة",
+            why: "لم يعثر على مسودة المحتوى المطلوبة في قاعدة البيانات",
+            doThis: "حدث قائمة المسودات واختر مسودة صالحة",
+          }),
+        });
       }
       if (draft.status !== "DRAFT" && draft.status !== "APPROVED") {
         throw new TRPCError({
           code: "CONFLICT",
-          message: "هذه المسودة لا تسمح بالتطبيق (حالتها الحاليّة تمنع التغيير).",
+          message: appErrorMessage({
+            what: "تعذر تطبيق مسودة المحتوى",
+            why: `حالة المسودة الحالية (${draft.status}) لا تسمح باعادة التطبيق`,
+            doThis: "حدث قائمة المسودات وراجع المسودات قيد المراجعة او المعتمدة فقط",
+          }),
         });
       }
       const productId = Number(draft.productId ?? 0);
       if (!Number.isSafeInteger(productId) || productId <= 0) {
-        throw new TRPCError({ code: "CONFLICT", message: "مسودة بلا منتجٍ مرتبط." });
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "مسودة بلا منتج مرتبط",
+            why: "المسودة لا تحمل معرف منتج صالح للتطبيق",
+            doThis: "افتح صفحة المنتج وانشئ مسودة محتوى جديدة",
+          }),
+        });
       }
+      const [existingProduct] = await tx
+        .select()
+        .from(products)
+        .where(eq(products.id, productId))
+        .for("update")
+        .limit(1);
+      if (!existingProduct) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "المنتج المرتبط بالمسودة غير موجود",
+            why: `لم يعثر على المنتج #${productId} اثناء تطبيق المسودة`,
+            doThis: "تحقق من سجل المنتج في الكتالوج اولا",
+          }),
+        });
+      }
+      const beforeContent: ProductChannelContentInput = {
+        internalName: existingProduct.internalName ?? undefined,
+        storeTitle: existingProduct.storeTitle ?? undefined,
+        seoTitle: existingProduct.seoTitle ?? undefined,
+        shortTitle: existingProduct.shortTitle ?? undefined,
+        posLabel: existingProduct.posLabel ?? undefined,
+        invoiceLabel: existingProduct.invoiceLabel ?? undefined,
+        marketingCopy: existingProduct.marketingCopy ?? undefined,
+        description: existingProduct.description ?? undefined,
+      };
       const content = (draft.content ?? {}) as Partial<Record<keyof ProductChannelContentInput, string | null>>;
 
       const productPatch: Record<string, string> = {};
@@ -274,25 +404,45 @@ export async function applyContentDraft(
           productPatch[field as string] = value.trim();
         }
       }
-      // اسم المنتج notNull — إن اعتمدنا seoTitle كمصدرٍ افتراضيّ للاسم عند غيابه في content ⇒ نضمن
-      // ألّا يبقى المنتج بعنوانٍ قديمٍ فارغاً بعد التطبيق.
+      // لا نطمس الاسم الرسمي للمنتج (products.name) الا اذا كان فارغا تماما
       const seoTitle = content.seoTitle?.trim();
-      if (seoTitle) productPatch.name = seoTitle;
+      if (!existingProduct.name?.trim() && seoTitle) {
+        productPatch.name = seoTitle;
+      }
 
       if (Object.keys(productPatch).length > 0) {
+        let snapshotBranchId = actor.branchId;
+        if (snapshotBranchId == null) {
+          const [firstBranch] = await tx
+            .select({ id: branches.id })
+            .from(branches)
+            .orderBy(asc(branches.id))
+            .limit(1);
+          snapshotBranchId = firstBranch ? Number(firstBranch.id) : null;
+        }
+        if (snapshotBranchId != null) {
+          await snapshotProductBeforeUpdate(
+            tx,
+            productId,
+            `تطبيق مسودة محتوى #${draftId}`,
+            { userId: actor.userId, branchId: snapshotBranchId },
+          );
+        }
         await tx
           .update(products)
           .set(productPatch)
           .where(eq(products.id, productId));
       }
 
+      const now = new Date();
       await tx
         .update(productContentDrafts)
         .set({
           status: "APPLIED",
-          reviewedBy: actor.userId,
-          reviewedAt: new Date(),
-          decisionNote: draft.status === "APPROVED" ? draft.decisionNote : "تطبيقٌ مباشر بعد المراجعة.",
+          reviewedBy: draft.reviewedBy ?? actor.userId,
+          reviewedAt: draft.reviewedAt ?? now,
+          appliedAt: now,
+          decisionNote: draft.status === "APPROVED" ? draft.decisionNote : "تطبيق مباشر بعد المراجعة.",
         })
         .where(eq(productContentDrafts.id, draftId));
 
@@ -303,9 +453,9 @@ export async function applyContentDraft(
         actorUserId: actor.userId,
         branchId: actor.branchId ?? null,
         sourceFactsHash: draft.sourceFactsHash,
-        beforeContent: null,
+        beforeContent: auditPayload(beforeContent),
         afterContent: auditPayload(content),
-        note: `تطبيق مسودّة على المنتج (${Object.keys(productPatch).length} حقلاً).`,
+        note: `تطبيق مسودة على المنتج (${Object.keys(productPatch).length} حقلا).`,
       });
 
       await tx.insert(auditLogs).values({

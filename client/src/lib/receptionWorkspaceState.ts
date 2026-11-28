@@ -142,6 +142,7 @@ export type ReceptionLocalWorkspaceSnapshot = {
   clientRequestId: string;
   cart: CartLine[];
   checkoutCharges?: Pick<import("@shared/checkoutCharges").CheckoutChargesInput,"serviceCharges"|"approvedChargeAllocations">;
+  orderDelivery?: import("@/components/reception/ReceptionTypes").OrderDeliveryValue | null;
   customer: ReceptionWorkspaceCustomer;
   phoneInput: string;
   customerCreditLimit: string;
@@ -197,6 +198,7 @@ export type ReceptionLocalWorkspaceInput = {
   clientRequestId: string;
   cart: CartLine[];
   checkoutCharges?: Pick<import("@shared/checkoutCharges").CheckoutChargesInput,"serviceCharges"|"approvedChargeAllocations">;
+  orderDelivery?: import("@/components/reception/ReceptionTypes").OrderDeliveryValue | null;
   customer: ReceptionWorkspaceCustomer;
   phoneInput: string;
   customerCreditLimit: string;
@@ -219,6 +221,7 @@ export type ReceptionLocalWorkspaceInput = {
 
 export type ReceptionWorkspaceDirtyInput = {
   checkoutCharges?: import("@shared/checkoutCharges").CheckoutChargesInput;
+  orderDelivery?: import("@/components/reception/ReceptionTypes").OrderDeliveryValue | null;
   cartLength: number;
   customerId: number | null;
   customerName: string;
@@ -665,6 +668,7 @@ export function createReceptionLocalSnapshot(
     clientRequestId: input.clientRequestId,
     cart: (Array.isArray(safeCart) ? safeCart : []) as unknown as CartLine[],
     ...(input.checkoutCharges?{checkoutCharges:{serviceCharges:input.checkoutCharges.serviceCharges??[],approvedChargeAllocations:input.checkoutCharges.approvedChargeAllocations??[]}}:{}),
+    ...(input.orderDelivery !== undefined ? { orderDelivery: input.orderDelivery } : {}),
     customer: { ...input.customer },
     phoneInput: input.phoneInput,
     customerCreditLimit: input.customerCreditLimit,
@@ -1370,6 +1374,7 @@ export function parseReceptionWorkspaceSnapshot(
     "clientRequestId",
     "cart",
     "checkoutCharges",
+    "orderDelivery",
     "customer",
     "phoneInput",
     "customerCreditLimit",
@@ -1385,6 +1390,7 @@ export function parseReceptionWorkspaceSnapshot(
   ])) return null;
   if (!isCart(value.cart) || !validCustomer(value.customer)) return null;
   if(value.checkoutCharges!==undefined&&!validCheckoutChargesIntent(value.checkoutCharges))return null;
+  if(value.orderDelivery!==undefined&&value.orderDelivery!==null&&!validOrderDelivery(value.orderDelivery))return null;
   if (!phoneInputText(value.phoneInput)) return null;
   if (!optionalDecimalText(value.customerCreditLimit)) return null;
   if (value.tierOverride !== null && !TIERS.has(value.tierOverride as Tier)) return null;
@@ -1421,6 +1427,18 @@ export function receptionWorkspaceFingerprint(snapshot: ReceptionWorkspaceSnapsh
   return JSON.stringify(content);
 }
 
+function validOrderDelivery(value: unknown): boolean {
+  if (!isRecord(value) || !hasOnlyKeys(value, ["partyId", "partyName", "fee", "feeCollection", "recipientPhone", "recipientName", "address", "externalTrackingRef"])) return false;
+  return positiveInt(value.partyId)
+    && nullableBoundedString(value.partyName, 255)
+    && decimalText(value.fee)
+    && (value.feeCollection === "COUNTER" || value.feeCollection === "COURIER" || value.feeCollection === "SHOP")
+    && nullableBoundedString(value.recipientPhone, 32)
+    && nullableBoundedString(value.recipientName, 255)
+    && nullableBoundedString(value.address, 500)
+    && nullableBoundedString(value.externalTrackingRef, 100);
+}
+
 function validCheckoutChargesIntent(value:unknown):boolean {
   if(!isRecord(value)||!hasOnlyKeys(value,["serviceCharges","approvedChargeAllocations"]))return false;
   const services=value.serviceCharges,approved=value.approvedChargeAllocations;
@@ -1436,7 +1454,7 @@ function nonZeroText(value: string): boolean {
 }
 
 export function isReceptionWorkspaceDirty(input: ReceptionWorkspaceDirtyInput): boolean {
-  return (input.checkoutCharges?.serviceCharges?.length??0)>0 || (input.checkoutCharges?.approvedChargeAllocations?.length??0)>0 || input.cartLength > 0
+  return input.orderDelivery != null || (input.checkoutCharges?.serviceCharges?.length??0)>0 || (input.checkoutCharges?.approvedChargeAllocations?.length??0)>0 || input.cartLength > 0
     || input.customerId != null
     || input.customerName.trim().length > 0
     || (input.customerPhone?.trim().length ?? 0) > 0
@@ -1497,6 +1515,7 @@ export function useReceptionWorkspacePersistence(
   const workspaceDirty = isReceptionWorkspaceDirty({
     cartLength: options.local.cart.length,
     checkoutCharges: options.local.checkoutCharges,
+    orderDelivery: options.local.orderDelivery,
     customerId: options.local.customer.customerId,
     customerName: options.local.customer.name,
     customerPhone: options.local.customer.phone,
@@ -1771,6 +1790,7 @@ export function useReceptionWorkspacePersistence(
       clientRequestId,
       cart: options.local.cart,
       checkoutCharges: options.local.checkoutCharges,
+      orderDelivery: options.local.orderDelivery,
       customer: {
         customerId: options.local.customer.customerId,
         name: options.local.customer.name,
@@ -1809,6 +1829,7 @@ export function useReceptionWorkspacePersistence(
     effectiveDraftVersion,
     options.local.cart,
     options.local.checkoutCharges,
+    options.local.orderDelivery,
     options.local.channel,
     options.local.channelHandle,
     options.local.couponCode,

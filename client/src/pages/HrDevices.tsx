@@ -512,12 +512,17 @@ export default function HrDevices() {
     ],
     [],
   );
+  const unattributedOrigins = pendingOrigins.filter(
+    (o) => o.deviceId == null && !o.serialNumber,
+  );
   const selectedOrigin = selectedDevice
     ? (pendingOrigins.find(
         (o) =>
           o.deviceId === selectedDevice.id ||
           (!!o.serialNumber && o.serialNumber === selectedDevice.serialNumber),
-      ) ?? null)
+      ) ??
+      unattributedOrigins[0] ??
+      null)
     : null;
   // الوجهة التي تُكتب في الجهاز = النطاق الفرعي المملوك (لا مضيف لوحة الويب) — نطاق ثابت
   // يقبل تغيّر عنوان الخادم بتحديث DNS واحد بدل لمس كل جهاز.
@@ -765,6 +770,14 @@ export default function HrDevices() {
           </span>
         )}
       </div>
+
+      {unattributedOrigins.length > 0 && !selectedDevice && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--sem-warn)]">
+          <span>
+            رصدت {unattributedOrigins.length} محاولة اتصال محجوبة من عناوين IP غير موثقة ({unattributedOrigins.map((o) => o.ip).join(" ، ")}). اضف جهاز الفرع او اختره من الجدول لاعتماد العنوان وربطه بالجهاز.
+          </span>
+        </div>
+      )}
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_420px]">
         <Card className="min-w-0 overflow-hidden">

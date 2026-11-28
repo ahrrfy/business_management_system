@@ -2,7 +2,7 @@ import { imageDataToRaster, type Raster } from "./escpos";
 import { code128Svg } from "./barcode";
 import { qrCodeSvg, qrCodeDataUrl } from "./qr";
 import type { BarcodeSet } from "@shared/barcodeTypes";
-import { CAIRO_FONT, CO, logoUrl, openPrintWindow, type PrintWindowOptions } from "./brand";
+import { CAIRO_FONT, CO, FONT_ORIGIN, logoUrl, openPrintWindow, type PrintWindowOptions } from "./brand";
 import { formatPaymentMethodPrintHtml, isCardPaymentMethod } from "./cardBrandLogos";
 
 /** بندٌ مركّب لإيصال 80مم: الاسم مستقل عن سطر الكمية/السعر والإجمالي. */
@@ -319,7 +319,7 @@ table.receipt-grid td{padding:3px 2px;font-size:11px;font-weight:800;vertical-al
 .bc-128{margin-top:3px}
 .bc-128 svg{max-width:100%;max-height:40px}
 </style></head>
-<body onload="window.print();setTimeout(()=>window.close(),300)">
+<body data-auto-print="true" data-auto-close="true">
 ${brandHeaderHtml}
 ${titleBlock}
 ${meta}
@@ -327,6 +327,7 @@ ${table}
 ${totals}
 ${doc.footer ? `<p class="foot">${htmlLines(doc.footer)}</p>` : ""}
 ${barcodeSection}
+<script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>
 </body></html>`;
 }
 

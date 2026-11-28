@@ -98,6 +98,22 @@ async function seedTestData() {
       })
       .onDuplicateKeyUpdate({ set: { status: "PAID", total: "50000.00" } });
 
+    await d
+      .insert(s.invoices)
+      .values({
+        id: 9901,
+        invoiceNumber: "INV-9901",
+        sourceType: "POS",
+        branchId: 1,
+        customerId: 1,
+        invoiceDate: new Date("2026-09-29"),
+        subtotal: "80000.00",
+        total: "80000.00",
+        status: "PAID",
+        paidAmount: "80000.00",
+      })
+      .onDuplicateKeyUpdate({ set: { status: "PAID", total: "80000.00" } });
+
     // Seed work order WO-10001
     await d
       .insert(s.workOrders)

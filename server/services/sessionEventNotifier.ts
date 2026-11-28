@@ -165,7 +165,7 @@ export async function notifyAdminsOfSessionEvent(input: SessionEventInput): Prom
     if (recipients.length === 0) return;
     const title = buildTitle(input.kind, safeName(input.userDisplayName));
     const body = buildBody(input);
-    const route = "/mobile#session-events";
+    const route = "/inbox";
     await Promise.allSettled(
       recipients.map((recipientId) =>
         createAppNotification({
