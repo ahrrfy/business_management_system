@@ -870,6 +870,187 @@ async function assertIndependentOrOwnerApproverTx(
   return isOwner;
 }
 
+/**
+ * يحسب صافي التزام الصدقة النقدي لكل فرع في مسيّر موحّد للشركة بعد مقاصة أرصدة الترحيل،
+ * ويُثبت قيود التسوية البينية (INTERBRANCH_CLEARING) لأي مقاصة ترحيل عابرة للفروع (فرع أ استُهلك رصيده
+ * المقدم لتغطية استحقاق فرع ب)، بما في ذلك الحالة التي تغطي فيها المقاصة كامل المسيّر دون صرف نقدي!
+ */
+async function syncCrossBranchCarryoverClearingTx(
+  tx: Tx,
+  run: typeof sadaqahMonthlyRuns.$inferSelect,
+  actorUserId: number,
+): Promise<Map<number, Decimal>> {
+  const runId = Number(run.id);
+  const allocByBranchRows = await tx
+    .select({
+      branchId: sadaqahInvoiceAllocations.branchId,
+      gross: sql<string>`CAST(COALESCE(SUM(${sadaqahInvoiceAllocations.allocatedAmount}), 0) AS CHAR)`,
+    })
+    .from(sadaqahInvoiceAllocations)
+    .where(
+      and(
+        eq(sadaqahInvoiceAllocations.settledInRunId, runId),
+        eq(sadaqahInvoiceAllocations.status, "ELIGIBLE_ACCRUED"),
+      ),
+    )
+    .groupBy(sadaqahInvoiceAllocations.branchId)
+    .orderBy(sadaqahInvoiceAllocations.branchId);
+
+  const grossLeftByBranch = new Map<number, Decimal>();
+  for (const r of allocByBranchRows) {
+    grossLeftByBranch.set(Number(r.branchId), round2(money(r.gross)));
+  }
+
+  if (run.branchId != null) {
+    return grossLeftByBranch;
+  }
+
+  let carryBudget = round2(money(run.carryoverDeducted));
+  const carryLeftByBranch = new Map<number, Decimal>();
+  if (carryBudget.gt(0)) {
+    const persistedSlices = Array.isArray(run.carryoverAllocationsJson)
+      ? run.carryoverAllocationsJson
+      : [];
+    if (persistedSlices.length > 0) {
+      for (const sl of persistedSlices) {
+        if (carryBudget.lte(0)) break;
+        const b = Number(sl.branchId);
+        const take = Decimal.min(carryBudget, round2(money(sl.amount)));
+        if (take.gt(0)) {
+          carryLeftByBranch.set(
+            b,
+            round2((carryLeftByBranch.get(b) ?? money(0)).plus(take)),
+          );
+          carryBudget = round2(carryBudget.minus(take));
+        }
+      }
+    } else {
+      const carryRows = await tx
+        .select({
+          branchId: sadaqahCarryovers.branchId,
+          appliedAmount: sadaqahCarryovers.appliedAmount,
+        })
+        .from(sadaqahCarryovers)
+        .where(eq(sadaqahCarryovers.appliedInRunId, runId))
+        .orderBy(sadaqahCarryovers.id);
+      for (const cr of carryRows) {
+        if (carryBudget.lte(0)) break;
+        const b = Number(cr.branchId);
+        const take = Decimal.min(carryBudget, round2(money(cr.appliedAmount)));
+        if (take.gt(0)) {
+          carryLeftByBranch.set(
+            b,
+            round2((carryLeftByBranch.get(b) ?? money(0)).plus(take)),
+          );
+          carryBudget = round2(carryBudget.minus(take));
+        }
+      }
+    }
+  }
+
+  // 1) مقاصة داخل الفرع الواحد أولاً (لا تحتاج قيد تسوية بين الفروع)
+  for (const [b, cAmt] of Array.from(carryLeftByBranch.entries()).sort(
+    (a, z) => a[0] - z[0],
+  )) {
+    if (cAmt.lte(0)) continue;
+    const gAmt = grossLeftByBranch.get(b) ?? money(0);
+    if (gAmt.lte(0)) continue;
+    const same = Decimal.min(cAmt, gAmt);
+    carryLeftByBranch.set(b, round2(cAmt.minus(same)));
+    grossLeftByBranch.set(b, round2(gAmt.minus(same)));
+  }
+
+  // 2) مقاصة عابرة للفروع: ترحيل الفرع A يخفض التزام الفرع B عبر INTERBRANCH_CLEARING (origin=B, funding=A)
+  // نخزن الصافي الموقّع لكل زوج فروع مرتب (minB:maxB): موجب = تدفق origin=minB -> funding=maxB
+  const targetSignedByPair = new Map<string, Decimal>();
+  for (const [carryBranchA, initRemCarry] of Array.from(
+    carryLeftByBranch.entries(),
+  ).sort((a, z) => a[0] - z[0])) {
+    let remCarry = initRemCarry;
+    if (remCarry.lte(0)) continue;
+    for (const [allocBranchB, remGross] of Array.from(
+      grossLeftByBranch.entries(),
+    ).sort((a, z) => a[0] - z[0])) {
+      if (remCarry.lte(0)) break;
+      if (allocBranchB === carryBranchA || remGross.lte(0)) continue;
+      const cross = Decimal.min(remCarry, remGross);
+      if (cross.gt(0)) {
+        remCarry = round2(remCarry.minus(cross));
+        carryLeftByBranch.set(carryBranchA, remCarry);
+        grossLeftByBranch.set(allocBranchB, round2(remGross.minus(cross)));
+        const minB = Math.min(allocBranchB, carryBranchA);
+        const maxB = Math.max(allocBranchB, carryBranchA);
+        const pairKey = `${minB}:${maxB}`;
+        const signed = allocBranchB === minB ? cross : cross.neg();
+        targetSignedByPair.set(
+          pairKey,
+          round2((targetSignedByPair.get(pairKey) ?? money(0)).plus(signed)),
+        );
+      }
+    }
+  }
+
+  const existingCarryIbRows = await tx
+    .select({
+      amount: accountingEntries.amount,
+      dedupeKey: accountingEntries.dedupeKey,
+    })
+    .from(accountingEntries)
+    .where(
+      sql`${accountingEntries.dedupeKey} LIKE ${`SADAQAH_INTERBRANCH_OUT:CARRY:RUN:${runId}:%`}`,
+    );
+
+  const postedSignedByPair = new Map<string, Decimal>();
+  for (const row of existingCarryIbRows) {
+    const m = (row.dedupeKey ?? "").match(
+      /^SADAQAH_INTERBRANCH_OUT:CARRY:RUN:\d+:O(\d+):F(\d+):S\d+$/,
+    );
+    if (!m) continue;
+    const orig = Number(m[1]);
+    const fund = Number(m[2]);
+    const minB = Math.min(orig, fund);
+    const maxB = Math.max(orig, fund);
+    const pairKey = `${minB}:${maxB}`;
+    const amt = round2(money(row.amount));
+    const signed = orig === minB ? amt : amt.neg();
+    postedSignedByPair.set(
+      pairKey,
+      round2((postedSignedByPair.get(pairKey) ?? money(0)).plus(signed)),
+    );
+  }
+
+  const allPairKeys = Array.from(
+    new Set([
+      ...Array.from(targetSignedByPair.keys()),
+      ...Array.from(postedSignedByPair.keys()),
+    ]),
+  ).sort();
+
+  let seq = existingCarryIbRows.length;
+  for (const pairKey of allPairKeys) {
+    const [minBStr, maxBStr] = pairKey.split(":");
+    const minB = Number(minBStr);
+    const maxB = Number(maxBStr);
+    const target = targetSignedByPair.get(pairKey) ?? money(0);
+    const posted = postedSignedByPair.get(pairKey) ?? money(0);
+    const diff = round2(target.minus(posted));
+    if (diff.isZero()) continue;
+    seq += 1;
+    const originBranchId = diff.gt(0) ? minB : maxB;
+    const fundingBranchId = diff.gt(0) ? maxB : minB;
+    await postSadaqahInterbranchTransferTx(tx, {
+      originBranchId,
+      fundingBranchId,
+      amount: diff.abs(),
+      dedupeSuffix: `CARRY:RUN:${runId}:O${originBranchId}:F${fundingBranchId}:S${seq}`,
+      createdBy: actorUserId,
+      notes: `مقاصة ترحيل صدقة عابر للفروع — مسيّر شهر (${run.month}) #${runId}`,
+    });
+  }
+
+  return grossLeftByBranch;
+}
+
 export async function approveMonthlySadaqahRunTx(
   tx: Tx,
   runId: number,
@@ -977,6 +1158,9 @@ export async function approveMonthlySadaqahRunTx(
     .from(sadaqahMonthlyRuns)
     .where(eq(sadaqahMonthlyRuns.id, runId))
     .limit(1);
+  if (updated && updated.branchId == null) {
+    await syncCrossBranchCarryoverClearingTx(tx, updated, actor.userId);
+  }
   return updated!;
 }
 
@@ -1065,6 +1249,13 @@ async function revalidateApprovedSadaqahRunTx(
     .from(sadaqahMonthlyRuns)
     .where(eq(sadaqahMonthlyRuns.id, runId))
     .limit(1);
+  if (updated && updated.branchId == null) {
+    await syncCrossBranchCarryoverClearingTx(
+      tx,
+      updated,
+      actorUserId ?? Number(run.createdBy),
+    );
+  }
   return updated!;
 }
 
@@ -1251,77 +1442,11 @@ export async function disburseMonthlySadaqahRun(
     // عند صرف مسيّر موحّد للشركة من خزينة فرع تمويل واحد، نبرئ التزام الفروع المنشئة عبر INTERBRANCH_CLEARING
     if (run.branchId == null) {
       const fundingBranchId = Number(input.branchId);
-      const allocByBranchRows = await tx
-        .select({
-          branchId: sadaqahInvoiceAllocations.branchId,
-          gross: sql<string>`CAST(COALESCE(SUM(${sadaqahInvoiceAllocations.allocatedAmount}), 0) AS CHAR)`,
-        })
-        .from(sadaqahInvoiceAllocations)
-        .where(
-          and(
-            eq(sadaqahInvoiceAllocations.settledInRunId, Number(run.id)),
-            eq(sadaqahInvoiceAllocations.status, "ELIGIBLE_ACCRUED"),
-          ),
-        )
-        .groupBy(sadaqahInvoiceAllocations.branchId)
-        .orderBy(sadaqahInvoiceAllocations.branchId);
-
-      const branchNet = new Map<number, Decimal>();
-      for (const r of allocByBranchRows) {
-        branchNet.set(Number(r.branchId), round2(money(r.gross)));
-      }
-
-      // خصم أرصدة الترحيل المستهلكة في هذا المسيّر من فروعها المنشئة المثبّتة أولاً ثم بالتسلسل
-      let carryLeft = round2(money(run.carryoverDeducted));
-      if (carryLeft.gt(0)) {
-        const persistedSlices = Array.isArray(run.carryoverAllocationsJson)
-          ? run.carryoverAllocationsJson
-          : [];
-        if (persistedSlices.length > 0) {
-          for (const sl of persistedSlices) {
-            if (carryLeft.lte(0)) break;
-            const b = Number(sl.branchId);
-            const cur = branchNet.get(b) ?? money(0);
-            if (cur.lte(0)) continue;
-            const take = Decimal.min(carryLeft, cur, round2(money(sl.amount)));
-            if (take.gt(0)) {
-              branchNet.set(b, round2(cur.minus(take)));
-              carryLeft = round2(carryLeft.minus(take));
-            }
-          }
-        } else {
-          const carryRows = await tx
-            .select({
-              branchId: sadaqahCarryovers.branchId,
-              appliedAmount: sadaqahCarryovers.appliedAmount,
-            })
-            .from(sadaqahCarryovers)
-            .where(eq(sadaqahCarryovers.appliedInRunId, Number(run.id)))
-            .orderBy(sadaqahCarryovers.id);
-          for (const cr of carryRows) {
-            if (carryLeft.lte(0)) break;
-            const b = Number(cr.branchId);
-            const cur = branchNet.get(b) ?? money(0);
-            if (cur.lte(0)) continue;
-            const take = Decimal.min(
-              carryLeft,
-              cur,
-              round2(money(cr.appliedAmount)),
-            );
-            if (take.gt(0)) {
-              branchNet.set(b, round2(cur.minus(take)));
-              carryLeft = round2(carryLeft.minus(take));
-            }
-          }
-        }
-        for (const [b, cur] of Array.from(branchNet.entries())) {
-          if (carryLeft.lte(0)) break;
-          if (cur.lte(0)) continue;
-          const take = Decimal.min(carryLeft, cur);
-          branchNet.set(b, round2(cur.minus(take)));
-          carryLeft = round2(carryLeft.minus(take));
-        }
-      }
+      const branchNet = await syncCrossBranchCarryoverClearingTx(
+        tx,
+        run,
+        actor.userId,
+      );
 
       // طرح الدفعات الجزئية السابقة المسددة على هذا المسيّر لكل فرع
       const priorDisbs = await tx

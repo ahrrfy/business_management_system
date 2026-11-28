@@ -3,7 +3,10 @@ import { and, desc, eq, gte, isNull, lt, ne, or, sql } from "drizzle-orm";
 import {
   accountingEntries,
   deliveryConsignments,
+  invoiceItems,
   invoices,
+  products,
+  productVariants,
   sadaqahCarryovers,
   sadaqahInvoiceAllocations,
   sadaqahMonthlyRuns,
@@ -303,6 +306,49 @@ export async function buildInvoiceSadaqahFactTx(
             .minus(money(inv.costTotal ?? "0"))
             .plus(money(inv.cashRoundingAdjustment ?? "0")),
         );
+  } else {
+    // مرتجع بضاعة الأمانة التالف (restock=false): يعكس returnService كلفة الأمانة على invoiceId لأغراض العمولة
+    // ثم يعيد إثباتها في قيد PURCHASE مستقل بلا invoiceId لأن المودِع لا يزال يستحق ثمنها وتتحمل الشركة التلف!
+    const damagedConsignmentItems = await tx
+      .select({
+        baseQuantity: invoiceItems.baseQuantity,
+        returnedBaseQuantity: invoiceItems.returnedBaseQuantity,
+        returnedRestockedBaseQuantity:
+          invoiceItems.returnedRestockedBaseQuantity,
+        lineCost: invoiceItems.lineCost,
+      })
+      .from(invoiceItems)
+      .innerJoin(
+        productVariants,
+        eq(productVariants.id, invoiceItems.variantId),
+      )
+      .innerJoin(products, eq(products.id, productVariants.productId))
+      .where(
+        and(
+          eq(invoiceItems.invoiceId, invoiceId),
+          eq(invoiceItems.isGift, false),
+          eq(products.isConsignment, true),
+          sql`${products.consignorId} IS NOT NULL`,
+          sql`COALESCE(${invoiceItems.returnedBaseQuantity}, 0) > COALESCE(${invoiceItems.returnedRestockedBaseQuantity}, 0)`,
+        ),
+      );
+    for (const item of damagedConsignmentItems) {
+      const baseQty = Number(item.baseQuantity ?? 0);
+      if (baseQty <= 0) continue;
+      const retQty = Math.min(baseQty, Number(item.returnedBaseQuantity ?? 0));
+      const restockedQty = Math.min(
+        retQty,
+        Number(item.returnedRestockedBaseQuantity ?? 0),
+      );
+      const damagedQty = retQty - restockedQty;
+      if (damagedQty <= 0) continue;
+      const lineCostD = money(item.lineCost ?? "0");
+      const damagedShareD =
+        damagedQty >= baseQty
+          ? round2(lineCostD)
+          : round2(lineCostD.times(damagedQty).div(baseQty));
+      profitD = profitD.minus(damagedShareD);
+    }
   }
   // إذا استُهلكت أجرة الشحن كإيراد عابر على رأس الفاتورة ولم يقابلها قيد مصروف مستقل بعد،
   // نضمن ألا تُعد أجرة الشحن العابرة ربحاً وهمياً يرفع استقطاع الصدقة.

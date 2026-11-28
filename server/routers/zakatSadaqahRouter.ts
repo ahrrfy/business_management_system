@@ -100,6 +100,22 @@ function actorOf(
   };
 }
 
+function resolveCharityReadScope(
+  user: {
+    id: number;
+    role: string;
+    branchId?: number | null;
+    isOwner?: boolean | null;
+  },
+  requestedBranchId?: number | null,
+): number | undefined {
+  const scope = companyBranchScope(user);
+  if (scope.branchId != null) {
+    return scope.branchId;
+  }
+  return requestedBranchId != null ? Number(requestedBranchId) : undefined;
+}
+
 export const zakatSadaqahRouter = router({
   overview: reportViewerProcedure
     .input(
@@ -113,13 +129,13 @@ export const zakatSadaqahRouter = router({
     .query(({ input, ctx }) =>
       getZakatSadaqahOverview({
         month: input?.month,
-        branchId: ctx.scopedBranchId ?? input?.branchId,
+        branchId: resolveCharityReadScope(ctx.user, input?.branchId),
         includeCompanyZakat: canCrossBranches(ctx.user),
       }),
     ),
 
   getRule: reportViewerProcedure.query(({ ctx }) =>
-    getSadaqahRule(ctx.scopedBranchId ?? null),
+    getSadaqahRule(resolveCharityReadScope(ctx.user) ?? null),
   ),
 
   previewRule: reportViewerProcedure
@@ -138,7 +154,8 @@ export const zakatSadaqahRouter = router({
     .query(({ input, ctx }) =>
       previewSadaqahRuleImpact({
         ...input,
-        branchScopeId: ctx.scopedBranchId ?? input.branchScopeId ?? null,
+        branchScopeId:
+          resolveCharityReadScope(ctx.user, input.branchScopeId) ?? null,
       }),
     ),
 
@@ -186,7 +203,7 @@ export const zakatSadaqahRouter = router({
       listSadaqahAllocations({
         month: input?.month,
         status: input?.status,
-        branchId: ctx.scopedBranchId ?? input?.branchId,
+        branchId: resolveCharityReadScope(ctx.user, input?.branchId),
         search: input?.search,
         limit: input?.limit,
       }),
@@ -201,7 +218,7 @@ export const zakatSadaqahRouter = router({
         .optional(),
     )
     .query(({ input, ctx }) =>
-      listSadaqahMonthlyRuns(ctx.scopedBranchId ?? input?.branchId),
+      listSadaqahMonthlyRuns(resolveCharityReadScope(ctx.user, input?.branchId)),
     ),
 
   prepareRun: treasuryGlobalProcedure
@@ -382,7 +399,10 @@ export const zakatSadaqahRouter = router({
 
   listBeneficiaries: reportViewerProcedure
     .input(z.object({ onlyActive: z.boolean().optional() }).optional())
-    .query(({ input }) => listCharityBeneficiaries(input?.onlyActive === true)),
+    .query(({ input, ctx }) => {
+      companyBranchScope(ctx.user);
+      return listCharityBeneficiaries(input?.onlyActive === true);
+    }),
 
   upsertBeneficiary: treasuryGlobalProcedure
     .input(
@@ -413,7 +433,7 @@ export const zakatSadaqahRouter = router({
     .query(({ input, ctx }) =>
       listCharityDisbursements({
         kind: input?.kind,
-        branchId: ctx.scopedBranchId ?? input?.branchId,
+        branchId: resolveCharityReadScope(ctx.user, input?.branchId),
         limit: input?.limit,
       }),
     ),

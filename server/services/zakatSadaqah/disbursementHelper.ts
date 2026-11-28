@@ -249,6 +249,10 @@ export async function executeCharityDisbursementInTx(
     partyType: "OTHER",
     counterpartyName: beneficiaryName,
     description: descriptionText.slice(0, 500),
+    internalNote:
+      input.kind === "ZAKAT_ASSESSMENT"
+        ? `CHARITY_DISBURSEMENT:ZAKAT:${input.zakatAssessmentId}`
+        : `CHARITY_DISBURSEMENT:SADAQAH:${input.sadaqahRunId}`,
   });
   const receiptId = extractInsertId(receiptRes);
 

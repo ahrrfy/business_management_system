@@ -1950,4 +1950,408 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
     );
     expect(charityOrIbDrift).toHaveLength(0);
   });
+
+  it("blocks unassigned viewer reads, protects charity receipts from generic cancellation, clears cross-branch carryovers, and retains damaged consignment costs", async () => {
+    const { zakatSadaqahRouter } = await import(
+      "../../routers/zakatSadaqahRouter"
+    );
+    const { cancelVoucher } = await import("../voucher/cancel");
+
+    await seedTestCompany("ACTIVE");
+    await db().insert(s.branches).values({
+      id: 2,
+      name: "فرع الكرادة",
+      code: "KRD",
+      type: "SALES",
+    });
+    await db().insert(s.receipts).values({
+      branchId: 2,
+      shiftId: null,
+      cashBucket: "TREASURY",
+      direction: "IN",
+      amount: "5000000.00",
+      paymentMethod: "CASH",
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      approvedBy: 1,
+      approvedAt: new Date(),
+      executedBy: 1,
+      executedAt: new Date(),
+      createdBy: 1,
+    });
+
+    // 1) رفض قراءة الصدقة والزكاة لمستخدم غير مالك/مدير عام بلا فرع مسند (branchId: null)
+    const unassignedCaller = zakatSadaqahRouter.createCaller({
+      user: {
+        id: 99,
+        openId: "unassigned-viewer",
+        name: "مستخدم بلا فرع",
+        role: "accountant",
+        branchId: null,
+        isActive: true,
+        isOwner: false,
+      } as never,
+      req: {} as never,
+      res: {} as never,
+    } as never);
+    await expect(unassignedCaller.overview()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(unassignedCaller.listAllocations()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+
+    // 2) مقاصة ترحيل عابرة للفروع (فرع 1 رصيد مقدم 100.00 -> يغطي 100.00 من استحقاق الفرع 2 البالغ 200.00) + حماية سند الصرف من cancelVoucher
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "FIXED_AMOUNT",
+        minInvoiceAmount: "100.00",
+        ratePercent: "0.00",
+        fixedAmount: "100.00",
+      },
+      OWNER_ACTOR,
+    );
+    const br1NovInv = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-CB-NOV-BR1",
+      total: "2000.00",
+      cost: "1000.00",
+      paidAmount: "2000.00",
+      status: "PAID",
+      effectiveDate: new Date("2026-11-10T10:00:00Z"),
+    });
+    const novRun = await prepareMonthlySadaqahRun(
+      { month: "2026-11" },
+      ACCOUNTANT_ACTOR,
+    );
+    await approveMonthlySadaqahRun({ runId: novRun.runId }, OWNER_ACTOR);
+    const novDisb = await disburseMonthlySadaqahRun(
+      {
+        month: "2026-11",
+        runId: novRun.runId,
+        branchId: 1,
+        beneficiaryName: "مصرف خيري معتمد",
+        amount: "100.00",
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        clientRequestId: "disb-cb-nov-1",
+      },
+      OWNER_ACTOR,
+    );
+
+    // منع إلغاء سند صرف الصدقة عبر cancelVoucher العام
+    await expect(
+      cancelVoucher(novDisb.receiptId, OWNER_ACTOR),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // مرتجع فاتورة الفرع 1 بعد الصرف ينشئ رصيداً مقدماً (100.00) وترحيلاً باسم الفرع 1
+    await withTx(async (tx) => {
+      await tx
+        .update(s.invoices)
+        .set({ status: "RETURNED", returnedTotal: "2000.00" })
+        .where(eq(s.invoices.id, br1NovInv));
+      await syncInvoiceSadaqahInTx(tx, br1NovInv, OWNER_ACTOR.userId, {
+        effectiveDate: new Date("2026-12-01T10:00:00Z"),
+      });
+    });
+    expect(
+      (await getFinancialPosition({ branchId: 1 })).sadaqahPrepaidAsset,
+    ).toBe("100.00");
+
+    // الفرع 2 يحقق استحقاق صدقة 200.00 في 2026-12، ثم مسيّر الشركة يخصم 100.00 (ترحيل الفرع 1) ويصرف الـ 100.00 المتبقية من الفرع 2!
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "FIXED_AMOUNT",
+        minInvoiceAmount: "100.00",
+        ratePercent: "0.00",
+        fixedAmount: "200.00",
+      },
+      OWNER_ACTOR,
+    );
+    await withTx(async (tx) => {
+      const eff = new Date("2026-12-10T10:00:00Z");
+      const [res] = await tx.insert(s.invoices).values({
+        invoiceNumber: "INV-CB-DEC-BR2",
+        sourceType: "POS",
+        branchId: 2,
+        subtotal: "2000.00",
+        total: "2000.00",
+        costTotal: "1000.00",
+        paidAmount: "2000.00",
+        returnedTotal: "0.00",
+        status: "PAID",
+        invoiceDate: eff,
+        paymentDate: eff,
+        paymentMethod: "CASH",
+      });
+      const invId = extractInsertId(res);
+      const src = {
+        roleDebits: { AR: money("2000.00"), COGS: money("1000.00") },
+        roleCredits: {
+          SALES_STATIONERY: money("2000.00"),
+          INVENTORY: money("1000.00"),
+        },
+      };
+      await postEntry(tx, {
+        entryType: "SALE",
+        branchId: 2,
+        invoiceId: invId,
+        revenue: money("2000.00"),
+        cost: money("1000.00"),
+        profit: money("1000.00"),
+        amount: money("2000.00"),
+        entryDate: eff,
+        dedupeKey: `SALE:CBDEC:${invId}`,
+        postingIntent: createPostingIntent(
+          "SALE_INVENTORY",
+          "SALE",
+          [
+            debitLine("AR", money("2000.00")),
+            creditLine("SALES_STATIONERY", money("2000.00")),
+            debitLine("COGS", money("1000.00")),
+            creditLine("INVENTORY", money("1000.00")),
+          ],
+          src,
+        ),
+        postingSourceComponents: src,
+      });
+      await syncInvoiceSadaqahInTx(tx, invId, OWNER_ACTOR.userId, {
+        effectiveDate: eff,
+      });
+    });
+
+    const decRun = await prepareMonthlySadaqahRun(
+      { month: "2026-12" },
+      ACCOUNTANT_ACTOR,
+    );
+    expect(decRun.grossAllocated).toBe("200.00");
+    expect(decRun.carryoverDeducted).toBe("100.00");
+    expect(decRun.netPayable).toBe("100.00");
+    await approveMonthlySadaqahRun({ runId: decRun.runId }, OWNER_ACTOR);
+    await disburseMonthlySadaqahRun(
+      {
+        month: "2026-12",
+        runId: decRun.runId,
+        branchId: 2,
+        beneficiaryName: "مصرف خيري معتمد",
+        amount: "100.00",
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        clientRequestId: "disb-cb-dec-br2",
+      },
+      OWNER_ACTOR,
+    );
+
+    const cbPosBr1 = await getFinancialPosition({ branchId: 1 });
+    const cbPosBr2 = await getFinancialPosition({ branchId: 2 });
+    const cbPosCo = await getFinancialPosition();
+    expect(cbPosBr1.sadaqahPrepaidAsset).toBe("0.00");
+    expect(cbPosBr1.sadaqahPayable).toBe("0.00");
+    expect(cbPosBr1.dueFromBranches).toBe("100.00");
+    expect(cbPosBr2.sadaqahPayable).toBe("0.00");
+    expect(cbPosBr2.sadaqahPrepaidAsset).toBe("0.00");
+    expect(cbPosBr2.dueToBranches).toBe("100.00");
+    expect(cbPosCo.sadaqahPayable).toBe("0.00");
+    expect(cbPosCo.dueFromBranches).toBe("0.00");
+    expect(cbPosCo.dueToBranches).toBe("0.00");
+
+    // 3) مرتجع بضاعة أمانة تالف (restock=false): بيع وحدتين أمانة (إيراد 200، كلفة مودع 180 => ربح 20) ثم إرجاع وحدة تالفة => خسارة -80 فيسقط استحقاق الصدقة!
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "PROFIT_PERCENTAGE",
+        minInvoiceAmount: "50.00",
+        ratePercent: "10.00",
+        fixedAmount: "0.00",
+      },
+      OWNER_ACTOR,
+    );
+    const consignInvId = await withTx(async (tx) => {
+      await tx.insert(s.suppliers).values({
+        id: 50,
+        name: "مودع بضاعة أمانة",
+        supplierKind: "CONSIGNOR",
+        currentBalance: "180.00",
+      });
+      await tx.insert(s.products).values({
+        id: 50,
+        name: "كتاب أمانة",
+        isConsignment: true,
+        consignorId: 50,
+      });
+      await tx.insert(s.productVariants).values({
+        id: 50,
+        productId: 50,
+        sku: "CONSIG-BK-50-V1",
+        costPrice: "90.00",
+      });
+      const eff = new Date("2027-01-10T10:00:00Z");
+      const [invRes] = await tx.insert(s.invoices).values({
+        invoiceNumber: "INV-CONSIG-DMG-1",
+        sourceType: "POS",
+        branchId: 1,
+        subtotal: "200.00",
+        total: "200.00",
+        costTotal: "180.00",
+        paidAmount: "200.00",
+        returnedTotal: "100.00",
+        status: "PAID",
+        invoiceDate: eff,
+        paymentDate: eff,
+        paymentMethod: "CASH",
+      });
+      const invId = extractInsertId(invRes);
+      await tx.insert(s.invoiceItems).values({
+        invoiceId: invId,
+        variantId: 50,
+        quantity: "2.000",
+        baseQuantity: 2,
+        returnedBaseQuantity: 1,
+        returnedRestockedBaseQuantity: 0,
+        unitPrice: "100.00",
+        unitCost: "90.00",
+        lineCost: "180.00",
+        total: "200.00",
+      });
+      // قيد البيع الأصلي (200) + قيد أمانة البيع (180) + قيد مرتجع المبيعات (-100) + عكس أمانة الفاتورة (-90) + قيد تلف الأمانة المستقل بلا invoiceId (+90)
+      const saleSrc = {
+        roleDebits: { AR: money("200.00") },
+        roleCredits: { SALES_STATIONERY: money("200.00") },
+      };
+      await postEntry(tx, {
+        entryType: "SALE",
+        branchId: 1,
+        invoiceId: invId,
+        revenue: money("200.00"),
+        cost: money("0.00"),
+        profit: money("200.00"),
+        amount: money("200.00"),
+        entryDate: eff,
+        dedupeKey: `SALE:CONSIG:${invId}`,
+        postingIntent: createPostingIntent(
+          "SALE_CONSIGNMENT",
+          "SALE",
+          [
+            debitLine("AR", money("200.00")),
+            creditLine("SALES_STATIONERY", money("200.00")),
+          ],
+          saleSrc,
+        ),
+        postingSourceComponents: saleSrc,
+      });
+      const purOrigSrc = {
+        roleDebits: { COGS: money("180.00") },
+        roleCredits: { CONSIGNMENT_PAYABLE: money("180.00") },
+      };
+      await postEntry(tx, {
+        entryType: "PURCHASE",
+        supplierId: 50,
+        invoiceId: invId,
+        branchId: 1,
+        amount: money("180.00"),
+        cost: money("180.00"),
+        profit: money("-180.00"),
+        entryDate: eff,
+        dedupeKey: `CONSIG:${invId}:50`,
+        postingIntent: createPostingIntent(
+          "PURCHASE_CONSIGNMENT",
+          "PURCHASE",
+          [
+            debitLine("COGS", money("180.00")),
+            creditLine("CONSIGNMENT_PAYABLE", money("180.00")),
+          ],
+          purOrigSrc,
+        ),
+        postingSourceComponents: purOrigSrc,
+      });
+      const retSaleSrc = {
+        roleDebits: { SALES_STATIONERY: money("100.00") },
+        roleCredits: { AR: money("100.00") },
+      };
+      await postEntry(tx, {
+        entryType: "RETURN",
+        branchId: 1,
+        invoiceId: invId,
+        revenue: money("-100.00"),
+        cost: money("0.00"),
+        profit: money("-100.00"),
+        amount: money("-100.00"),
+        entryDate: eff,
+        dedupeKey: `RET:CONSIG:${invId}:1`,
+        postingIntent: createPostingIntent(
+          "RETURN_SALE_CONSIGNMENT",
+          "RETURN",
+          [
+            debitLine("SALES_STATIONERY", money("100.00")),
+            creditLine("AR", money("100.00")),
+          ],
+          retSaleSrc,
+        ),
+        postingSourceComponents: retSaleSrc,
+      });
+      const purRevSrc = {
+        roleDebits: { CONSIGNMENT_PAYABLE: money("90.00") },
+        roleCredits: { COGS: money("90.00") },
+      };
+      await postEntry(tx, {
+        entryType: "PURCHASE",
+        supplierId: 50,
+        invoiceId: invId,
+        branchId: 1,
+        amount: money("-90.00"),
+        cost: money("-90.00"),
+        profit: money("90.00"),
+        entryDate: eff,
+        postingIntent: createPostingIntent(
+          "PURCHASE_CONSIGNMENT",
+          "PURCHASE",
+          [
+            debitLine("CONSIGNMENT_PAYABLE", money("90.00")),
+            creditLine("COGS", money("90.00")),
+          ],
+          purRevSrc,
+        ),
+        postingSourceComponents: purRevSrc,
+      });
+      await postEntry(tx, {
+        entryType: "PURCHASE",
+        supplierId: 50,
+        invoiceId: null,
+        branchId: 1,
+        amount: money("90.00"),
+        cost: money("90.00"),
+        profit: money("-90.00"),
+        entryDate: eff,
+        postingIntent: createPostingIntent(
+          "PURCHASE_CONSIGNMENT",
+          "PURCHASE",
+          [
+            debitLine("COGS", money("90.00")),
+            creditLine("CONSIGNMENT_PAYABLE", money("90.00")),
+          ],
+          {
+            roleDebits: { COGS: money("90.00") },
+            roleCredits: { CONSIGNMENT_PAYABLE: money("90.00") },
+          },
+        ),
+        postingSourceComponents: {
+          roleDebits: { COGS: money("90.00") },
+          roleCredits: { CONSIGNMENT_PAYABLE: money("90.00") },
+        },
+      });
+      await syncInvoiceSadaqahInTx(tx, invId, OWNER_ACTOR.userId, {
+        effectiveDate: eff,
+      });
+      return invId;
+    });
+
+    const [consignAlloc] = await db()
+      .select()
+      .from(s.sadaqahInvoiceAllocations)
+      .where(eq(s.sadaqahInvoiceAllocations.invoiceId, consignInvId));
+    expect(consignAlloc?.realizedProfit).toBe("-80.00");
+    expect(consignAlloc?.allocatedAmount).toBe("0.00");
+    expect(consignAlloc?.status).toBe("PROTECTED_ZERO");
+  });
 });
