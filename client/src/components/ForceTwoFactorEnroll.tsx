@@ -2,7 +2,9 @@ import { PasswordInput } from "@/components/form/PasswordInput";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
+import { useQueryClient } from "@tanstack/react-query";
 import { notify } from "@/lib/notify";
+import { resetSessionForLogout } from "@/lib/offline/sessionBoundary";
 import { qrCodeDataUrl } from "@/lib/printing/qr";
 import { trpc } from "@/lib/trpc";
 import { REGEXP_ONLY_DIGITS } from "input-otp";
@@ -15,6 +17,7 @@ import { useEffect, useState } from "react";
  * حفظ رموز الاسترداد. عند الانتهاء يُبطَل استعلام me فتُرفَع الراية ويُفتَح النظام. مخرجٌ آمن: «تسجيل الخروج».
  */
 export function ForceTwoFactorEnroll() {
+  const queryClient = useQueryClient();
   const utils = trpc.useUtils();
   type Step = "password" | "qr" | "codes";
   const [step, setStep] = useState<Step>("password");
@@ -55,8 +58,14 @@ export function ForceTwoFactorEnroll() {
     onError: (e) => { setOtp(""); notify.err(e.message); },
   });
   const logout = trpc.auth.logout.useMutation({
-    onSuccess: () => { window.location.href = "/login"; },
-    onError: () => { window.location.href = "/login"; },
+    onSuccess: async () => {
+      await resetSessionForLogout(queryClient).catch(() => undefined);
+      window.location.href = "/login";
+    },
+    onError: async () => {
+      await resetSessionForLogout(queryClient).catch(() => undefined);
+      window.location.href = "/login";
+    },
   });
 
   const busy = setupStart.isPending || setupConfirm.isPending;

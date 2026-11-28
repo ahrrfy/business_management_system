@@ -3,12 +3,15 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { MoneyInput } from "@/components/form/MoneyInput";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { fmtDate } from "@/lib/date";
+import { moneyInput, round2 } from "@/lib/money";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { baghdadTodayYmd } from "@shared/hr";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
@@ -45,6 +48,7 @@ export function EmployeeCustodyTab({ employeeId, branchId }: { employeeId: numbe
   // Return state
   const [returnCondition, setReturnCondition] = useState("جيد وسليم");
   const [returnStatus, setReturnStatus] = useState<"RETURNED" | "DAMAGED" | "LOST">("RETURNED");
+  const [damageAmount, setDamageAmount] = useState("");
   const [returnNotes, setReturnNotes] = useState("");
 
   const assignMut = trpc.hrEnterprise.custody.assign.useMutation({
@@ -54,8 +58,12 @@ export function EmployeeCustodyTab({ employeeId, branchId }: { employeeId: numbe
       setItemName("");
       setItemCode("");
       setSerialNumber("");
+      setExpectedReturnDate("");
       setNotes("");
-      await utils.hrEnterprise.custody.list.invalidate({ employeeId });
+      await Promise.all([
+        utils.hrEnterprise.custody.list.invalidate({ employeeId }),
+        utils.employees.clearance.invalidate({ employeeId }),
+      ]);
     },
     onError: (err) => notify.err(err),
   });
@@ -64,8 +72,14 @@ export function EmployeeCustodyTab({ employeeId, branchId }: { employeeId: numbe
     onSuccess: async () => {
       notify.ok("تم استرجاع وتصفية العهدة بنجاح");
       setReturnItem(null);
+      setDamageAmount("");
       setReturnNotes("");
-      await utils.hrEnterprise.custody.list.invalidate({ employeeId });
+      await Promise.all([
+        utils.hrEnterprise.custody.list.invalidate({ employeeId }),
+        utils.employees.clearance.invalidate({ employeeId }),
+        utils.payroll.advancesList.invalidate(),
+        utils.payroll.advanceBalance.invalidate({ employeeId }),
+      ]);
     },
     onError: (err) => notify.err(err),
   });
@@ -93,11 +107,21 @@ export function EmployeeCustodyTab({ employeeId, branchId }: { employeeId: numbe
   const handleReturnSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!returnItem) return;
+    const needsCompensation = returnStatus === "DAMAGED" || returnStatus === "LOST";
+    if (needsCompensation && /[.,-]$/.test(damageAmount.trim())) {
+      notify.err("يرجى ادخال مبلغ تعويض صالح");
+      return;
+    }
+    if (needsCompensation && !moneyInput(damageAmount).gt(0)) {
+      notify.err("يرجى تحديد مبلغ التعويض المالي عند تلف العهدة او فقدانها");
+      return;
+    }
     returnMut.mutate({
       id: returnItem.id,
-      actualReturnDate: new Date().toISOString().slice(0, 10),
+      actualReturnDate: baghdadTodayYmd(),
       conditionAtReturn: returnCondition.trim() || undefined,
       status: returnStatus,
+      damageAmount: needsCompensation ? round2(moneyInput(damageAmount)).toFixed(2) : undefined,
       returnNotes: returnNotes.trim() || undefined,
     });
   };
@@ -147,7 +171,7 @@ export function EmployeeCustodyTab({ employeeId, branchId }: { employeeId: numbe
         )}
 
         {q.isLoading ? (
-          <div className="p-6 text-center text-sm text-muted-foreground">جاري تحميل العهد...</div>
+          <div className="p-6 text-center text-sm text-muted-foreground">{ACTION_LABELS.loading}</div>
         ) : !q.data || q.data.length === 0 ? (
           <div className="p-8 text-center text-sm text-muted-foreground">
             لا توجد عهد عينية مسجلة لهذا الموظف.
@@ -280,6 +304,17 @@ export function EmployeeCustodyTab({ employeeId, branchId }: { employeeId: numbe
               </div>
 
               <div className="space-y-1.5">
+                <Label htmlFor="custody-exp-return">تاريخ الارجاع المتوقع (اختياري)</Label>
+                <Input
+                  id="custody-exp-return"
+                  type="date"
+                  value={expectedReturnDate}
+                  min={handoverDate}
+                  onChange={(e) => setExpectedReturnDate(e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-1.5">
                 <Label htmlFor="custody-condition">حالة المادة عند التسليم</Label>
                 <Input
                   id="custody-condition"
@@ -304,7 +339,7 @@ export function EmployeeCustodyTab({ employeeId, branchId }: { employeeId: numbe
                 إلغاء
               </Button>
               <Button type="submit" disabled={!can("hrEnterprise.custody.assign") || (assignMut.isPending)}>
-                {assignMut.isPending ? "جاري التسليم..." : "تسجيل وتثبيت العهدة"}
+                {assignMut.isPending ? ACTION_LABELS.saving : "تسجيل وتثبيت العهدة"}
               </Button>
             </DialogFooter>
           </form>
@@ -327,6 +362,23 @@ export function EmployeeCustodyTab({ employeeId, branchId }: { employeeId: numbe
                   <option value="LOST">مفقودة / غير قابلة للاسترداد</option>
                 </AppSelect>
               </div>
+
+              {(returnStatus === "DAMAGED" || returnStatus === "LOST") && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="return-damage-amount">مبلغ التعويض المالي المستحق (د.ع)</Label>
+                  <MoneyInput
+                    id="return-damage-amount"
+                    value={damageAmount}
+                    onChange={setDamageAmount}
+                    decimals={2}
+                    placeholder="0"
+                    ariaLabel="مبلغ التعويض المالي"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    يسجل قيد تعويض محاسبي ويضاف تلقائيا كذمة استقطاع على الموظف.
+                  </p>
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <Label htmlFor="return-condition">فحص الحالة عند الاسترجاع</Label>
@@ -354,7 +406,7 @@ export function EmployeeCustodyTab({ employeeId, branchId }: { employeeId: numbe
                 إلغاء
               </Button>
               <Button type="submit" disabled={!can("hrEnterprise.custody.return") || (returnMut.isPending)}>
-                {returnMut.isPending ? "جاري التصفية..." : "تأكيد الاسترجاع وبراءة الذمة"}
+                {returnMut.isPending ? ACTION_LABELS.saving : "تاكيد الاسترجاع وبراءة الذمة"}
               </Button>
             </DialogFooter>
           </form>

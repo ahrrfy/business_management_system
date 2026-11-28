@@ -3,8 +3,8 @@ import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAcc
 //
 // عمداً بلا أزرار إجراء: كل بندٍ يوجّه للشاشة المخوَّلة بمعالجته بحوكمتها وSODها. إضافةُ
 // «أغلق الوردية من هنا» تخلق باباً ثانياً بلا الحوكمة نفسها — وهذا ما تتجنّبه الشاشة.
-import { useState } from "react";
-import { Link } from "wouter";
+import { useEffect, useState } from "react";
+import { Link, useSearch } from "wouter";
 import { AlertTriangle, CheckCircle2, ExternalLink, ShieldAlert, UserMinus } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { fmt } from "@/lib/money";
@@ -17,8 +17,20 @@ import { cn } from "@/lib/utils";
 
 export default function EmployeeOffboarding() {
   const { can } = useCatalogPeopleOperationAccess();
-  const [employeeId, setEmployeeId] = useState<number | null>(null);
-  const list = trpc.employees.list.useQuery({ limit: 500 } as never, { enabled: can("employees.list"), staleTime: 60_000 });
+  const search = useSearch();
+  const [employeeId, setEmployeeId] = useState<number | null>(() => {
+    const raw = new URLSearchParams(search).get("employee");
+    const parsed = raw ? Number(raw) : NaN;
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  });
+  useEffect(() => {
+    const raw = new URLSearchParams(search).get("employee");
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isInteger(parsed) && parsed > 0) {
+      setEmployeeId(parsed);
+    }
+  }, [search]);
+  const list = trpc.employees.list.useQuery({ limit: 200 } as never, { enabled: can("employees.list"), staleTime: 60_000 });
   const clearance = trpc.employees.clearance.useQuery(
     { employeeId: employeeId ?? 0 },
     { enabled: can("employees.clearance") && (employeeId != null && employeeId > 0) },

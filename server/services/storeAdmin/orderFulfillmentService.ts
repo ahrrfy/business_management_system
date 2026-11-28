@@ -38,6 +38,7 @@ import {
 } from "../../../drizzle/schema";
 import { alias } from "drizzle-orm/mysql-core";
 import { getDb, type DB, type Tx } from "../../db";
+import { baghdadDayRangeUtc, baghdadToday, baghdadTodayUtcRange } from "../businessDay";
 import { money, round2 } from "../money";
 import { withTx, type MaybeScopedActor } from "../tx";
 import { canCrossBranches } from "../../lib/branchAuthority";
@@ -153,15 +154,22 @@ export async function listOnlineOrders(opts: {
   if (opts.claimedByUserId != null) conds.push(eq(onlineOrders.claimedByUserId, opts.claimedByUserId));
   if (opts.unclaimedOnly) conds.push(sql`${onlineOrders.claimedByUserId} IS NULL`);
   if (opts.from) {
-    const from = new Date(opts.from);
-    if (!isNaN(from.getTime())) conds.push(gte(onlineOrders.createdAt, from));
+    if (/^\d{4}-\d{2}-\d{2}$/.test(opts.from)) {
+      conds.push(gte(onlineOrders.createdAt, baghdadDayRangeUtc(opts.from, opts.from).start));
+    } else {
+      const from = new Date(opts.from);
+      if (!isNaN(from.getTime())) conds.push(gte(onlineOrders.createdAt, from));
+    }
   }
   if (opts.to) {
-    const to = new Date(opts.to);
-    if (!isNaN(to.getTime())) {
-      // الطرف الأعلى شامل ⇒ حدّ علوي حصري ببداية اليوم التالي.
-      const next = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate() + 1));
-      conds.push(lt(onlineOrders.createdAt, next));
+    if (/^\d{4}-\d{2}-\d{2}$/.test(opts.to)) {
+      conds.push(lt(onlineOrders.createdAt, baghdadDayRangeUtc(opts.to, opts.to).endExclusive));
+    } else {
+      const to = new Date(opts.to);
+      if (!isNaN(to.getTime())) {
+        const next = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate() + 1));
+        conds.push(lt(onlineOrders.createdAt, next));
+      }
     }
   }
   if (opts.cursor != null) conds.push(lt(onlineOrders.id, opts.cursor));
@@ -2456,8 +2464,9 @@ export async function getOnlineOrderLeaderboard(scopedBranchId: number | null): 
   if (!db) return { today: [], month: [] };
 
   const now = new Date();
-  const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0));
+  const bToday = baghdadToday(now);
+  const todayStart = baghdadTodayUtcRange(now).start;
+  const monthStart = baghdadDayRangeUtc(`${bToday.slice(0, 7)}-01`, bToday).start;
 
   const queryFor = async (since: Date) => {
     const conds = [

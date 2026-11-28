@@ -26,6 +26,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { confirm } from "@/lib/confirm";
 import { currentBaghdadMonth } from "@/lib/businessMonth";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { baghdadTodayYmd } from "@shared/hr";
 import { fmtDate } from "@/lib/date";
 import { iqd } from "@/lib/hr/ui";
@@ -111,6 +112,7 @@ export function EmployeeEnterpriseOperationsTab({
   // Modal Dialogs
   const [openTransfer, setOpenTransfer] = useState(false);
   const [openSpotBonus, setOpenSpotBonus] = useState(false);
+  const branchesQ = trpc.branches.list.useQuery(undefined, { enabled: openTransfer });
 
   // Loan State
   const [loanAmount, setLoanAmount] = useState("");
@@ -133,7 +135,10 @@ export function EmployeeEnterpriseOperationsTab({
   }, [employeeId]);
 
   // Transfer State
-  const [toBranchId, setToBranchId] = useState<string>("");
+  const [toBranchId, setToBranchId] = useState<string>(() => (branchId ? String(branchId) : ""));
+  useEffect(() => {
+    setToBranchId(branchId ? String(branchId) : "");
+  }, [branchId, employeeId]);
   const [toDepartment, setToDepartment] = useState("");
   const [toPosition, setToPosition] = useState("");
   const [transferDate, setTransferDate] = useState(() => baghdadTodayYmd());
@@ -232,9 +237,13 @@ export function EmployeeEnterpriseOperationsTab({
   const approveTransferMut = trpc.hrEnterprise.transfers.approve.useMutation({
     onSuccess: async () => {
       notify.ok(
-        "تم اعتماد قرار النقل، وسيتم تحديث فرع وقسم الموظف تلقائياً عند حلول تاريخ النفاذ",
+        "تم اعتماد قرار النقل، وسيتم تحديث فرع وقسم الموظف تلقائيا عند حلول تاريخ النفاذ",
       );
-      await utils.hrEnterprise.transfers.list.invalidate({ employeeId });
+      await Promise.all([
+        utils.hrEnterprise.transfers.list.invalidate({ employeeId }),
+        utils.employees.get.invalidate({ id: employeeId }),
+        utils.employees.list.invalidate(),
+      ]);
     },
     onError: (err) => notify.err(err),
   });
@@ -1009,7 +1018,7 @@ export function EmployeeEnterpriseOperationsTab({
                   loanOverAvailable
                 }
               >
-                {createLoanMut.isPending ? "جاري الإرسال..." : "إرسال الطلب"}
+                {createLoanMut.isPending ? ACTION_LABELS.saving : "ارسال الطلب"}
               </Button>
             </DialogFooter>
           </form>
@@ -1077,6 +1086,24 @@ export function EmployeeEnterpriseOperationsTab({
                 </div>
               </div>
 
+              <div className="space-y-1.5">
+                <Label htmlFor="to-branch">الفرع المنقول اليه</Label>
+                <AppSelect
+                  id="to-branch"
+                  value={toBranchId}
+                  onValueChange={setToBranchId}
+                >
+                  <option value="">الفرع الحالي دون تغيير</option>
+                  {(branchesQ.data ?? [])
+                    .filter((b) => b.isActive !== false)
+                    .map((b) => (
+                      <option key={b.id} value={String(b.id)}>
+                        {b.name}
+                      </option>
+                    ))}
+                </AppSelect>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="to-dept">القسم الجديد</Label>
@@ -1124,7 +1151,7 @@ export function EmployeeEnterpriseOperationsTab({
                   createTransferMut.isPending
                 }
               >
-                {createTransferMut.isPending ? "جاري الحفظ..." : "تسجيل القرار"}
+                {createTransferMut.isPending ? ACTION_LABELS.saving : "تسجيل القرار"}
               </Button>
             </DialogFooter>
           </form>

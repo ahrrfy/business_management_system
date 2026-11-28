@@ -22,12 +22,13 @@ import {
   deliveryPartyMembers,
   employeeAdvances,
   employeeCustody,
+  employeePenalties,
   employees,
   fixedAssets,
   shifts,
   userSessions,
 } from "../../../drizzle/schema";
-import { getDb } from "../../db";
+import { getDb, type Tx } from "../../db";
 import { money, toDbMoney } from "../money";
 import type { CompanyBranchScope } from "../companyBranchScope";
 
@@ -36,6 +37,7 @@ export type ClearanceKey =
   | "ASSET_CUSTODY"
   | "EQUIPMENT_CUSTODY"
   | "OUTSTANDING_ADVANCE"
+  | "UNAPPLIED_PENALTY"
   | "UNPAID_COMMISSION"
   | "DELIVERY_MEMBERSHIP"
   | "ACTIVE_SESSIONS";
@@ -78,9 +80,10 @@ function requireDb() {
 export async function getEmployeeClearance(
   employeeId: number,
   scope: CompanyBranchScope = { branchId: null },
+  tx?: Tx,
 ): Promise<EmployeeClearance> {
-  const db = requireDb();
-  const [emp] = await db
+  const db = tx ?? requireDb();
+  const empQuery = db
     .select({
       id: employees.id,
       userId: employees.userId,
@@ -95,17 +98,18 @@ export async function getEmployeeClearance(
         : and(eq(employees.id, employeeId), eq(employees.branchId, scope.branchId)),
     )
     .limit(1);
-  if (!emp) throw new Error("الموظّف غير موجود");
+  const [emp] = tx ? await empQuery.for("share") : await empQuery;
+  if (!emp) throw new Error("الموظف غير موجود");
 
   const userId = emp.userId == null ? null : Number(emp.userId);
   const items: ClearanceItem[] = [];
 
-  // ١) وردية مفتوحة — نقدٌ في درجٍ لا يُغلق بعد مغادرته.
   if (userId != null) {
-    const openShifts = await db
+    const shiftsQuery = db
       .select({ id: shifts.id, branchId: shifts.branchId, openedAt: shifts.openedAt })
       .from(shifts)
       .where(and(eq(shifts.userId, userId), eq(shifts.status, "OPEN")));
+    const openShifts = tx ? await shiftsQuery.for("share") : await shiftsQuery;
     if (openShifts.length) {
       items.push({
         key: "OPEN_SHIFT",
@@ -114,34 +118,33 @@ export async function getEmployeeClearance(
         count: openShifts.length,
         amount: null,
         resolvePath: "/shifts",
-        resolveHint: "أغلق الوردية بعدّ النقد وتسليمه للخزينة قبل إنهاء الخدمة.",
+        resolveHint: "اغلق الوردية بعد النقد وتسليمه للخزينة قبل انهاء الخدمة.",
         details: openShifts.map(
-          (s) => `وردية #${Number(s.id)} — فرع ${Number(s.branchId)} — فُتحت ${new Date(s.openedAt).toISOString().slice(0, 16).replace("T", " ")}`,
+          (s) => `وردية #${Number(s.id)} — فرع ${Number(s.branchId)} — فتحت ${new Date(s.openedAt).toISOString().slice(0, 16).replace("T", " ")}`,
         ),
       });
     }
   }
 
-  // ٢) عهدة أصول — أصلٌ مادّيّ باسمه لا يعود تلقائياً.
-  const custody = await db
+  const custodyQuery = db
     .select({ id: fixedAssets.id, name: fixedAssets.name, code: fixedAssets.code })
     .from(fixedAssets)
     .where(eq(fixedAssets.custodianId, employeeId));
+  const custody = tx ? await custodyQuery.for("share") : await custodyQuery;
   if (custody.length) {
     items.push({
       key: "ASSET_CUSTODY",
-      label: "عهدة أصول",
+      label: "عهدة اصول",
       severity: "BLOCKING",
       count: custody.length,
       amount: null,
       resolvePath: "/assets",
-      resolveHint: "انقل العهدة لموظّفٍ آخر أو أعِدها أصلاً عامّاً قبل إنهاء الخدمة.",
+      resolveHint: "انقل العهدة لموظف اخر او اعدها اصلا عاما قبل انهاء الخدمة.",
       details: custody.map((a) => `${a.name}${a.code ? ` (${a.code})` : ""}`),
     });
   }
 
-  // ٢-ب) عهد عينية وأدوات عمل — أدوات أو معدات أو أجهزة مسلّمة للموظف لم تُسترجع بعد.
-  const openCustody = await db
+  const openCustodyQuery = db
     .select({
       id: employeeCustody.id,
       itemName: employeeCustody.itemName,
@@ -155,23 +158,23 @@ export async function getEmployeeClearance(
         eq(employeeCustody.status, "HELD"),
       ),
     );
+  const openCustody = tx ? await openCustodyQuery.for("share") : await openCustodyQuery;
   if (openCustody.length) {
     items.push({
       key: "EQUIPMENT_CUSTODY",
-      label: "عهد عينية وأدوات عمل",
+      label: "عهد عينية وادوات عمل",
       severity: "BLOCKING",
       count: openCustody.length,
       amount: null,
       resolvePath: `/hr/employees/${employeeId}`,
-      resolveHint: "استلم كافة الأدوات والعهد العينية المسلمة للموظف وسوّ حالتها قبل إنهاء الخدمة.",
+      resolveHint: "استلم كافة الادوات والعهد العينية المسلمة للموظف وسو حالتها قبل انهاء الخدمة.",
       details: openCustody.map(
         (c) => `${c.itemName}${c.itemCode ? ` (${c.itemCode})` : ""}${c.quantity > 1 ? ` — العدد ${c.quantity}` : ""}`,
       ),
     });
   }
 
-  // ٣) سلفة قائمة — مالٌ للشركة عنده.
-  const advances = await db
+  const advancesQuery = db
     .select({ id: employeeAdvances.id, remaining: employeeAdvances.remaining })
     .from(employeeAdvances)
     .where(
@@ -181,61 +184,89 @@ export async function getEmployeeClearance(
         gt(employeeAdvances.remaining, "0"),
       ),
     );
+  const advances = tx ? await advancesQuery.for("share") : await advancesQuery;
   if (advances.length) {
     const total = advances.reduce((sum, a) => sum.plus(money(a.remaining)), money("0"));
     items.push({
       key: "OUTSTANDING_ADVANCE",
-      label: "سلفة غير مسدَّدة",
+      label: "سلفة غير مسددة",
       severity: "BLOCKING",
       count: advances.length,
       amount: toDbMoney(total),
-      resolvePath: "/hr/advances",
-      resolveHint: "تُخصَم من تسوية نهاية الخدمة أو تُسدَّد نقداً — لا تُترك معلَّقة.",
-      details: advances.map((a) => `سلفة #${Number(a.id)} — المتبقّي ${toDbMoney(money(a.remaining))}`),
+      resolvePath: "/hr?tab=advances",
+      resolveHint: "تخصم من تسوية نهاية الخدمة او تسدد نقدا ولا تترك معلقة.",
+      details: advances.map((a) => `سلفة #${Number(a.id)} — المتبقي ${toDbMoney(money(a.remaining))}`),
     });
   }
 
-  // ٤) عمولة معتمدة لم تُصرَف — مالٌ للموظّف عند الشركة (الاتّجاه معاكس لكنه حاجزٌ أيضاً:
-  //    من حقّه أن يُصرف قبل أن يُقفل ملفّه). التشغيلة المعتمدة بلا `payrollRunId` = غير مصروفة.
-  if (userId != null) {
-    const pending = await db
-      .select({
-        runId: commissionRuns.id,
-        period: commissionRuns.period,
-        amount: commissionRunLines.commissionAmount,
-      })
-      .from(commissionRunLines)
-      .innerJoin(commissionRuns, eq(commissionRuns.id, commissionRunLines.runId))
-      .where(
-        and(
-          eq(commissionRunLines.employeeId, employeeId),
-          eq(commissionRuns.status, "approved"),
-          isNull(commissionRuns.payrollRunId),
-          gt(commissionRunLines.commissionAmount, "0"),
-        ),
-      );
-    if (pending.length) {
-      const total = pending.reduce((sum, l) => sum.plus(money(l.amount)), money("0"));
-      items.push({
-        key: "UNPAID_COMMISSION",
-        label: "عمولة معتمدة لم تُصرَف",
-        severity: "BLOCKING",
-        count: pending.length,
-        amount: toDbMoney(total),
-        resolvePath: "/hr/payroll",
-        resolveHint: "تُصرَف ضمن مسيّر الرواتب (يلتقطها تلقائياً ولو بأجرٍ صفريّ للمفصول).",
-        details: pending.map((l) => `تشغيلة ${l.period} — ${toDbMoney(money(l.amount))}`),
-      });
-    }
+  const penaltiesQuery = db
+    .select({
+      id: employeePenalties.id,
+      decisionNumber: employeePenalties.decisionNumber,
+      amount: employeePenalties.deductionAmount,
+    })
+    .from(employeePenalties)
+    .where(
+      and(
+        eq(employeePenalties.employeeId, employeeId),
+        eq(employeePenalties.status, "APPROVED"),
+        isNull(employeePenalties.payrollRunId),
+        gt(employeePenalties.deductionAmount, "0"),
+      ),
+    );
+  const openPenalties = tx ? await penaltiesQuery.for("share") : await penaltiesQuery;
+  if (openPenalties.length) {
+    const total = openPenalties.reduce((sum, p) => sum.plus(money(p.amount)), money("0"));
+    items.push({
+      key: "UNAPPLIED_PENALTY",
+      label: "عقوبات مالية معتمدة غير مطبقة",
+      severity: "BLOCKING",
+      count: openPenalties.length,
+      amount: toDbMoney(total),
+      resolvePath: `/hr/employees/${employeeId}`,
+      resolveHint: "طبق استقطاع العقوبة ضمن مسير الرواتب او الغ القرار اداريا قبل انهاء الخدمة.",
+      details: openPenalties.map((p) => `قرار ${p.decisionNumber} — ${toDbMoney(money(p.amount))}`),
+    });
   }
 
-  // ٥) عضوية جهة توصيل — بوّابة «توصيلاتي» تبقى مفتوحة لمن غادر.
+  const pendingCommQuery = db
+    .select({
+      runId: commissionRuns.id,
+      period: commissionRuns.period,
+      amount: commissionRunLines.commissionAmount,
+    })
+    .from(commissionRunLines)
+    .innerJoin(commissionRuns, eq(commissionRuns.id, commissionRunLines.runId))
+    .where(
+      and(
+        eq(commissionRunLines.employeeId, employeeId),
+        eq(commissionRuns.status, "approved"),
+        isNull(commissionRuns.payrollRunId),
+        gt(commissionRunLines.commissionAmount, "0"),
+      ),
+    );
+  const pending = tx ? await pendingCommQuery.for("share") : await pendingCommQuery;
+  if (pending.length) {
+    const total = pending.reduce((sum, l) => sum.plus(money(l.amount)), money("0"));
+    items.push({
+      key: "UNPAID_COMMISSION",
+      label: "عمولة معتمدة لم تصرف",
+      severity: "BLOCKING",
+      count: pending.length,
+      amount: toDbMoney(total),
+      resolvePath: "/hr?tab=payroll",
+      resolveHint: "تصرف ضمن مسير الرواتب قبل اقفال ملف الموظف.",
+      details: pending.map((l) => `تشغيلة ${l.period} — ${toDbMoney(money(l.amount))}`),
+    });
+  }
+
   if (userId != null) {
-    const memberships = await db
+    const membershipsQuery = db
       .select({ partyName: deliveryParties.name, role: deliveryPartyMembers.memberRole })
       .from(deliveryPartyMembers)
       .innerJoin(deliveryParties, eq(deliveryParties.id, deliveryPartyMembers.partyId))
       .where(and(eq(deliveryPartyMembers.userId, userId), eq(deliveryPartyMembers.isActive, true)));
+    const memberships = tx ? await membershipsQuery.for("share") : await membershipsQuery;
     if (memberships.length) {
       items.push({
         key: "DELIVERY_MEMBERSHIP",

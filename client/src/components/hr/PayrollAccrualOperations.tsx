@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { confirm } from "@/lib/confirm";
 import { iqd } from "@/lib/hr/ui";
-import { D } from "@/lib/money";
+import { D, moneyInput, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import {
   OBLIGATION_KIND_LABEL,
@@ -378,7 +378,8 @@ function CreateRemittanceDialog({
   const available = obligations.find((row) =>
     row.kind === kind && Number(row.branchIdSnapshot) === Number(selectedBranch)
   )?.remainingAmount ?? "0";
-  const valid = !!selectedBranch && D(amount || 0).gt(0) && D(amount || 0).lte(D(available)) && !!authority.trim() && !!reference.trim() && !!documents[0]?.dataUrl;
+  const parsedAmount = moneyInput(amount);
+  const valid = !!selectedBranch && !/[.,-]$/.test(amount.trim()) && parsedAmount.gt(0) && parsedAmount.lte(D(available)) && !!authority.trim() && !!reference.trim() && !!documents[0]?.dataUrl;
 
   return <Dialog open={open} onOpenChange={(value) => !value && onClose()}><DialogContent>
     <DialogHeader><DialogTitle>طلب تحويل استقطاعات قانونية</DialogTitle></DialogHeader>
@@ -391,7 +392,7 @@ function CreateRemittanceDialog({
       <div><Label>المستند المؤيد (إلزامي)</Label><ImageUploader value={documents} onChange={setDocuments} maxItems={1} maxSizeMB={2} singlePrimary={false} hint="صورة كتاب الجهة أو المطالبة الرسمية." /></div>
       <p className="rounded-md border bg-muted/30 p-2 text-xs text-muted-foreground">{isOwner ? "بصفتك المالك النشط يعتمد طلب التحويل تلقائيا فور الحفظ بلا خروج نقدي حتى تنفذ الدفع." : "انشاء الطلب لا يخرج نقدا. يلزم مالك نشط للاعتماد ثم الدفع."}</p>
     </div>
-    <DialogFooter><Button variant="outline" onClick={onClose}>إلغاء</Button><Button disabled={!can("payroll.createRemittance") || (!valid || create.isPending)} onClick={() => create.mutate({ kind, payingBranchId: Number(selectedBranch), amount: D(amount).toFixed(2), authorityName: authority.trim(), referenceNumber: reference.trim(), supportingDocumentUrl: documents[0]!.dataUrl!, clientRequestId: requestId.current })}>{create.isPending ? "جارٍ الإنشاء…" : "إنشاء الطلب"}</Button></DialogFooter>
+    <DialogFooter><Button variant="outline" onClick={onClose}>إلغاء</Button><Button disabled={!can("payroll.createRemittance") || (!valid || create.isPending)} onClick={() => create.mutate({ kind, payingBranchId: Number(selectedBranch), amount: round2(moneyInput(amount)).toFixed(2), authorityName: authority.trim(), referenceNumber: reference.trim(), supportingDocumentUrl: documents[0]!.dataUrl!, clientRequestId: requestId.current })}>{create.isPending ? "جارٍ الإنشاء…" : "إنشاء الطلب"}</Button></DialogFooter>
   </DialogContent></Dialog>;
 }
 

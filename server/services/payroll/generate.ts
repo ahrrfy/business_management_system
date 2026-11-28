@@ -34,6 +34,7 @@ import { money, round2, toDbMoney } from "../money";
 import { computeLegalComponents, getPayrollLegalSettings } from "../payrollLegalService";
 import { assertPeriodOpen } from "../periodLockService";
 import { applyDuePromotions } from "../promotionService";
+import { applyDueEmployeeTransfersTx } from "../employeeTransferService";
 import { applyDueEmployeeContracts } from "../employeeContractService";
 import { projectPayrollWageBasisTx } from "../hr/payrollWageBasis";
 import { type Actor, requireDb, withTx } from "../tx";
@@ -223,6 +224,7 @@ export async function generatePayroll(period: string, actor: Actor) {
       recognizedTerminationWages.map((row) => Number(row.employeeId)),
     );
     await applyDueEmployeeContracts(tx, periodEndYmd);
+    await applyDueEmployeeTransfersTx(tx, periodEndYmd);
     await applyDuePromotions(tx, periodEndYmd);
 
     // كل الموظفين غير منتهي الخدمة (نشطون + في إجازة).

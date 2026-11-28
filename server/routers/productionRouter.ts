@@ -720,7 +720,7 @@ export const productionRouter = router({
       }
     }),
 
-    update: inventoryManagerProcedure.input(recipeInput.extend({ id: z.number().int().positive() })).mutation(async ({ input, ctx }) => {
+    update: inventoryManagerProcedure.input(recipeInput.extend({ id: z.number().int().positive(), expectedFingerprint: productRecipeFingerprintSchema })).mutation(async ({ input, ctx }) => {
       const { id, ...rest } = input;
       try {
         const res = await updateRecipe(id, rest);

@@ -32,6 +32,7 @@ import {
   workOrders,
 } from "../../drizzle/schema";
 import { getDb } from "../db";
+import { canCrossBranches } from "../lib/branchAuthority";
 import { logAuditTx } from "./auditService";
 import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
 import { getAiStudioRuntime } from "./imageStudioSettingsService";
@@ -836,18 +837,50 @@ export async function markGoogleReviewInviteSent(
 /**
  * جلب سجل التغذية العكسية والشكاوى مع الكوبونات المرتبطة
  */
-export async function listCustomerFeedback(params?: {
-  customerId?: number;
-  limit?: number;
-}) {
+export async function listCustomerFeedback(
+  params?: {
+    customerId?: number;
+    branchId?: number | null;
+    limit?: number;
+  },
+  actor?: {
+    role: string;
+    branchId?: number | string | null;
+    isOwner?: boolean;
+  },
+) {
   const db = requireDb();
-  const whereCond = params?.customerId
-    ? eq(customerFeedback.customerId, params.customerId)
-    : undefined;
+  const effectiveBranchId =
+    actor && !canCrossBranches(actor)
+      ? actor.branchId != null
+        ? Number(actor.branchId)
+        : -1
+      : params?.branchId != null
+        ? Number(params.branchId)
+        : null;
+  const conds = [];
+  if (params?.customerId != null) {
+    conds.push(eq(customerFeedback.customerId, params.customerId));
+  }
+  if (effectiveBranchId != null) {
+    conds.push(
+      or(
+        eq(customerFeedback.branchId, effectiveBranchId),
+        and(
+          isNull(customerFeedback.branchId),
+          eq(workOrders.branchId, effectiveBranchId),
+        ),
+      )!,
+    );
+  }
+  const whereCond = conds.length > 0 ? and(...conds) : undefined;
   return db
     .select({
       id: customerFeedback.id,
       customerId: customerFeedback.customerId,
+      customerName: customers.name,
+      customerPhone: sql<string | null>`COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, ''))`,
+      branchId: customerFeedback.branchId,
       workOrderId: customerFeedback.workOrderId,
       workOrderNumber: workOrders.orderNumber,
       rating: customerFeedback.rating,
@@ -863,6 +896,7 @@ export async function listCustomerFeedback(params?: {
       giftCouponCode: coupons.code,
     })
     .from(customerFeedback)
+    .leftJoin(customers, eq(customers.id, customerFeedback.customerId))
     .leftJoin(coupons, eq(coupons.id, customerFeedback.giftCouponId))
     .leftJoin(workOrders, eq(workOrders.id, customerFeedback.workOrderId))
     .where(whereCond)

@@ -13,8 +13,9 @@ import { qrCodeDataUrl } from "@/lib/printing/qr";
 import { describeUserAgent } from "@/lib/userAgent";
 import { REGEXP_ONLY_DIGITS } from "input-otp";
 import { useEffect, useState } from "react";
-import { useLocation } from "wouter";
-import { AlertTriangle, Copy, Monitor, Bell, BellOff, ShieldCheck, ShieldOff, Volume2, VolumeX, KeyRound, Printer, RefreshCw, Trash2, ScanLine } from "lucide-react";
+import { Link, useLocation } from "wouter";
+import { AlertTriangle, Copy, FileText, Monitor, Bell, BellOff, ShieldCheck, ShieldOff, Volume2, VolumeX, KeyRound, Printer, RefreshCw, Trash2, ScanLine } from "lucide-react";
+import { formatIqd } from "@/lib/money";
 import { PageHeader } from "@/components/PageHeader";
 import { MyPerformanceCard } from "@/components/account/MyPerformanceCard";
 import { notify } from "@/lib/notify";
@@ -54,6 +55,7 @@ export default function Account() {
   });
 
   const sessions = trpc.auth.mySessions.useQuery();
+  const myPayslips = trpc.payroll.myPayslips.useQuery(undefined, { enabled: !!me.data });
   const revokeOne = trpc.auth.revokeSession.useMutation({
     onSuccess: async () => { await utils.auth.mySessions.invalidate(); },
   });
@@ -171,6 +173,38 @@ export default function Account() {
 
       {/* أدائي — ذاتي بحت (وحدة الأهداف والعمولات)؛ تختفي لمن لا موظف/خطة/هدف له. */}
       <MyPerformanceCard />
+
+      {myPayslips.data && myPayslips.data.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base flex items-center gap-2">
+              <FileText className="size-4 text-primary" aria-hidden />
+              قسائم راتبي
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {myPayslips.data.map((slip) => (
+                <Link
+                  key={slip.runId}
+                  href={`/hr/payslip/${slip.runId}`}
+                  className="flex items-center justify-between gap-2 rounded-lg border p-3 transition hover:border-primary/40 hover:bg-accent"
+                >
+                  <div>
+                    <div className="font-semibold" dir="ltr">{slip.period}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {slip.paidAt ? "مدفوع" : "معتمد"}
+                    </div>
+                  </div>
+                  <div className="font-bold tabular-nums text-primary" dir="ltr">
+                    {formatIqd(slip.net)}
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>

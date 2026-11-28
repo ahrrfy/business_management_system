@@ -42,7 +42,12 @@ function statusVariant(status: VarianceCase["status"]) {
 export default function CashVarianceResolutionPanel() {
   const [filterBranchId, setFilterBranchId] = useState(0);
   const [status, setStatus] = useState<"ALL" | VarianceCase["status"]>("PROPOSED");
-  const [selectedCaseId, setSelectedCaseId] = useState<number | null>(null);
+  const [selectedCaseId, setSelectedCaseId] = useState<number | null>(() => {
+    if (typeof window === "undefined") return null;
+    const raw = Number(new URLSearchParams(window.location.search).get("caseId") || 0);
+    return Number.isInteger(raw) && raw > 0 ? raw : null;
+  });
+  const [downloadingEvidence, setDownloadingEvidence] = useState(false);
   const [sourceType, setSourceType] = useState<SourceType>("CUSTODY");
   const [sourceId, setSourceId] = useState("");
   const [reasonCode, setReasonCode] = useState<CashVarianceReasonCode>("CUSTODY_LOSS");
@@ -149,6 +154,47 @@ export default function CashVarianceResolutionPanel() {
   });
 
   const selected = detailQ.data;
+  const handleOpenEvidence = async (mode: "preview" | "download") => {
+    if (!selected || downloadingEvidence) return;
+    setDownloadingEvidence(true);
+    try {
+      const full = await utils.treasury.cashVariance.get.fetch({
+        caseId: Number(selected.id),
+        includeEvidenceContent: true,
+      });
+      const dataUrl = full.evidenceDocument?.dataUrl;
+      if (!dataUrl) {
+        notify.err("تعذر استرجاع محتوى مرفق الاثبات لهذه الحالة");
+        return;
+      }
+      const commaIdx = dataUrl.indexOf(",");
+      const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : "";
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: full.evidenceDocument?.mimeType || "application/octet-stream" });
+      const blobUrl = URL.createObjectURL(blob);
+      if (mode === "preview") {
+        const opened = window.open(blobUrl, "_blank", "noopener,noreferrer");
+        if (!opened) {
+          const link = document.createElement("a");
+          link.href = blobUrl;
+          link.download = full.evidenceDocument?.fileName || `evidence-${selected.id}`;
+          link.click();
+        }
+      } else {
+        const link = document.createElement("a");
+        link.href = blobUrl;
+        link.download = full.evidenceDocument?.fileName || `evidence-${selected.id}`;
+        link.click();
+      }
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } catch (error) {
+      notify.err(error);
+    } finally {
+      setDownloadingEvidence(false);
+    }
+  };
   const deciding = approveM.isPending || rejectM.isPending;
   const selectedVariance = selected ? D(selected.variance) : D(0);
   const selectedImpact = !selected
@@ -346,7 +392,28 @@ export default function CashVarianceResolutionPanel() {
                 <dl className="grid gap-2 text-sm md:grid-cols-3">
                   <div><dt className="text-muted-foreground">الحالة</dt><dd><Badge variant={statusVariant(selected.status)}>{STATUS_LABEL[selected.status]}</Badge></dd></div>
                   <div><dt className="text-muted-foreground">السبب</dt><dd>{CASH_VARIANCE_REASON_LABELS[selected.reasonCode]}</dd></div>
-                  <div><dt className="text-muted-foreground">الدليل</dt><dd className="break-all">{selected.evidenceReference}</dd></div>
+                  <div>
+                    <dt className="text-muted-foreground">الدليل والمرفق</dt>
+                    <dd className="space-y-1.5 break-all">
+                      <div>{selected.evidenceReference}</div>
+                      {selected.evidenceDocument && (
+                        <div className="rounded border bg-muted/30 p-2 text-xs space-y-1.5">
+                          <div className="font-medium">{selected.evidenceDocument.fileName}</div>
+                          <div className="text-muted-foreground font-mono" dir="ltr">
+                            {selected.evidenceDocument.mimeType} · {Math.max(1, Math.round(selected.evidenceDocument.byteLength / 1024))} KB · SHA256:{selected.evidenceDocument.sha256.slice(0, 12)}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            <Button type="button" size="sm" variant="outline" disabled={downloadingEvidence} onClick={() => void handleOpenEvidence("preview")}>
+                              {downloadingEvidence ? ACTION_LABELS.loading : "معاينة المرفق"}
+                            </Button>
+                            <Button type="button" size="sm" variant="outline" disabled={downloadingEvidence} onClick={() => void handleOpenEvidence("download")}>
+                              تنزيل المرفق
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </dd>
+                  </div>
                   <div><dt className="text-muted-foreground">المتوقع</dt><dd className="font-bold tabular-nums">{formatIqd(selected.expectedAmount)}</dd></div>
                   <div><dt className="text-muted-foreground">الفعلي</dt><dd className="font-bold tabular-nums">{formatIqd(selected.actualAmount)}</dd></div>
                   <div><dt className="text-muted-foreground">الفرق</dt><dd className="font-bold tabular-nums">{formatIqd(selected.variance)}</dd></div>

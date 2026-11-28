@@ -41,6 +41,7 @@ import {
   enqueueUnknown,
   peekUnknown,
   removeUnknown,
+  setCountQueueActorScope,
   type QueuedCount,
 } from "@/lib/countQueue";
 import { cn } from "@/lib/utils";
@@ -87,6 +88,10 @@ export default function MyStocktakeWorkspace() {
   const { code: rawCode } = useParams<{ code?: string }>();
   const code = decodeURIComponent(rawCode ?? "").trim();
   const utils = trpc.useUtils();
+  const me = trpc.auth.me.useQuery();
+  if (me.data?.id != null) {
+    setCountQueueActorScope(me.data.id);
+  }
   // محكومة بنبضةٍ رخيصة بدل جلب الحالة الكاملة كل ٥ ثوانٍ — راجع usePulsedCountState.
   const state = usePulsedCountState(code, Boolean(code));
   const submit = trpc.count.submit.useMutation();
@@ -106,6 +111,12 @@ export default function MyStocktakeWorkspace() {
     () => typeof navigator === "undefined" || navigator.onLine,
   );
   const [queueCount, setQueueCount] = useState<number>(() => (code ? queueSize(code) : 0));
+  useEffect(() => {
+    if (me.data?.id != null && code) {
+      setCountQueueActorScope(me.data.id);
+      setQueueCount(queueSize(code, me.data.id) + peekUnknown(code, me.data.id).length);
+    }
+  }, [me.data?.id, code]);
   /** بعد التسليم: عرض القائمة للقراءة فقط بدل بطاقة الشكر (كبوابة العدّ). */
   const [showListAfterSubmit, setShowListAfterSubmit] = useState(false);
 

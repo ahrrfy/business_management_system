@@ -39,19 +39,6 @@ const PARTY_LABEL: Record<string, string> = {
   OTHER: "متفرّق",
 };
 
-/**
- * لونُ شارة الدور — **عرضٌ لا مصطلح**، ولذلك يبقى هنا بينما التسميةُ تأتي من
- * [`@/lib/roles`](../lib/roles.ts) المصدرِ الذي تقرأ منه بقيّةُ النظام (الشريط الجانبي
- * والمستخدمون والحساب). الدورُ الذي لا لونَ له يأخذ المحايد بدل أن يختفي: هذه شاشةُ
- * ملاحقةِ دينارٍ ضائع، ونسبةُ الحركة إلى فاعلها أحدُ خمسة يلزمها كلُّ مبلغ.
- */
-const ROLE_BADGE_CLASS: Record<string, string> = {
-  admin: "badge-status-done",
-  manager: "badge-status-pending",
-  cashier: "badge-stock-low",
-  warehouse: "badge-stock-low",
-};
-
 const NOTE =
   "تَبويب «الخزينة الإدارية» (admin/manager بـcashBucket=TREASURY) متوقَّع ومشروع — يَدخل تَسوية الخزينة الشهرية المستقلّة، لا تَسوية درج الكاشير. " +
   "تَبويب «النقد اليتيم الحقيقي» (cashBucket=NULL أو DRAWER+shiftId=null) سجلات تاريخية قبل ١٧/٦/٢٠٢٦ أو خَلل يَستدعي قيد تَسوية يدوي. " +

@@ -3,6 +3,7 @@
  */
 import { useState } from "react";
 import { cn } from "@/lib/utils";
+import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { COLOR_PRESETS, onlyDigits, toArabicDigits, type ClientUnit } from "@/lib/variants";
@@ -125,7 +126,7 @@ export function BulkTools({
   units: ClientUnit[];
   branchName: string;
   onMinAll: (val: string) => void;
-  onStockAll: (val: string) => void;
+  onStockAll?: (val: string) => void;
   onSeq: (unitId: number, start: string) => void;
 }) {
   const [minV, setMinV] = useState("");
@@ -146,20 +147,22 @@ export function BulkTools({
           تطبيق
         </Button>
       </div>
-      <div className="flex items-end gap-1.5">
-        <Field label={`مخزون للكل · ${branchName}`}>
-          <Input value={stockV} onChange={(e) => setStockV(onlyDigits(e.target.value))} dir="ltr" className="h-8 w-20 text-center text-xs" placeholder="0" />
-        </Field>
-        <Button type="button" variant="outline" size="sm" onClick={() => onStockAll(stockV || "0")}>
-          تطبيق
-        </Button>
-      </div>
+      {onStockAll && (
+        <div className="flex items-end gap-1.5">
+          <Field label={`مخزون للكل · ${branchName}`}>
+            <Input value={stockV} onChange={(e) => setStockV(onlyDigits(e.target.value))} dir="ltr" className="h-8 w-20 text-center text-xs" placeholder="0" />
+          </Field>
+          <Button type="button" variant="outline" size="sm" onClick={() => onStockAll(stockV || "0")}>
+            تطبيق
+          </Button>
+        </div>
+      )}
       <div className="flex items-end gap-1.5">
         <Field label="ترقيم باركود تسلسلي" hint="يملأ الخلايا الفارغة للوحدة تصاعدياً.">
           <div className="flex items-center gap-1.5">
-            <select
-              value={activeSeqUnit}
-              onChange={(e) => setSeqUnit(+e.target.value)}
+            <AppSelect
+              value={String(activeSeqUnit)}
+              onValueChange={(next) => setSeqUnit(Number(next))}
               className="h-8 rounded-md border border-input bg-transparent px-2 text-xs"
             >
               {units.map((u) => (
@@ -167,7 +170,7 @@ export function BulkTools({
                   {u.name || "وحدة"}
                 </option>
               ))}
-            </select>
+            </AppSelect>
             <Input
               value={seqStart}
               onChange={(e) => setSeqStart(onlyDigits(e.target.value))}

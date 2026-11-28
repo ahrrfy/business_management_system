@@ -7,6 +7,7 @@ import { printPayslip } from "@/lib/printing/printPayslip";
 import { iqd } from "@/lib/hr/ui";
 import { fmtDate } from "@/lib/date";
 import { buildPayrollPayslipBreakdown, type PayrollPenaltyProjection } from "@/lib/payrollPayslipBreakdown";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { fullEmployeeName } from "@shared/hr";
 import { AlertCircle, CheckCircle2, Clock, FileText, Printer } from "lucide-react";
 
@@ -23,7 +24,7 @@ export default function HrPayslip() {
     return (
       <div className="container max-w-4xl py-8 space-y-4">
         <div className="p-8 text-center text-sm text-muted-foreground animate-pulse">
-          جاري تحميل قسيمة الراتب...
+          {ACTION_LABELS.loading}
         </div>
       </div>
     );
@@ -132,8 +133,8 @@ export default function HrPayslip() {
         }
         icon={<FileText className="h-5 w-5 text-primary" />}
         description={`كشف استحقاق واقتطاعات الأجر الشهري للفترة ${item.period}`}
-        backHref="/hr"
-        backLabel="رجوع للموارد البشرية"
+        backHref="/account"
+        backLabel="رجوع لحسابي"
         actions={
           <Button onClick={handlePrint} className="gap-2">
             <Printer className="h-4 w-4" />
@@ -258,7 +259,11 @@ export default function HrPayslip() {
             )}
             {hasAmount(breakdown.socialSecurityEmployee) && (
               <div className="flex justify-between py-1 border-b border-dashed">
-                <span className="text-muted-foreground">الضمان الاجتماعي (حصة الموظف 5%)</span>
+                <span className="text-muted-foreground">
+                  {item.socialSecurityEmployeeRate
+                    ? `الضمان الاجتماعي (حصة الموظف ${Number(item.socialSecurityEmployeeRate)}%)`
+                    : "الضمان الاجتماعي (حصة الموظف)"}
+                </span>
                 <span className="font-medium text-money-negative" dir="ltr">-{iqd(breakdown.socialSecurityEmployee)}</span>
               </div>
             )}

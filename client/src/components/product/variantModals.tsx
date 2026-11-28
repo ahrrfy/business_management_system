@@ -34,16 +34,16 @@ import { AlertTriangle, Printer } from "lucide-react";
 /* ============================ استيراد / لصق ============================ */
 
 /** مثال يتكيّف مع عدد الوحدات في القالب (عمود باركود لكل وحدة) — كي يطابق التحليل. */
-function buildSample(unitCount: number): string {
-  const rows: Array<[string, string, string]> = [
-    ["أزرق", "M", "24"],
-    ["أزرق", "L", "18"],
-    ["أخضر", "M", "30"],
+function buildSample(unitCount: number, hideStock = false): string {
+  const rows: Array<[string, string]> = [
+    ["أزرق", "M"],
+    ["أزرق", "L"],
+    ["أخضر", "M"],
   ];
   return rows
-    .map(([color, size, stock], r) => {
+    .map(([color, size], r) => {
       const barcodes = Array.from({ length: Math.max(1, unitCount) }, (_, i) => String(6291041500244 + r * 1000 + i * 100));
-      return [color, size, "", ...barcodes, stock].join("\t");
+      return (hideStock ? [color, size, "", ...barcodes] : [color, size, "", ...barcodes, "0"]).join("\t");
     })
     .join("\n");
 }
@@ -52,16 +52,18 @@ export function ImportModal({
   open,
   onOpenChange,
   units,
+  hideStock = false,
   onImport,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   units: ClientUnit[];
+  hideStock?: boolean;
   onImport: (rows: ParsedVariantRow[]) => void;
 }) {
   const [text, setText] = useState("");
   const parsed = parseVariantPaste(text, units.length);
-  const headerHint = ["اللون", "القياس", "SKU", ...units.map((u) => `باركود ${u.name || "وحدة"}`), "المخزون"].join(" · ");
+  const headerHint = ["اللون", "القياس", "SKU", ...units.map((u) => `باركود ${u.name || "وحدة"}`), ...(hideStock ? [] : ["المخزون"])].join(" · ");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -76,16 +78,21 @@ export function ImportModal({
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[11px] font-mono text-muted-foreground truncate" dir="ltr">{headerHint}</p>
-            <button type="button" className="text-[11px] text-primary hover:underline shrink-0" onClick={() => setText(buildSample(units.length))}>
+            <button type="button" className="text-[11px] text-primary hover:underline shrink-0" onClick={() => setText(buildSample(units.length, hideStock))}>
               إدراج مثال
             </button>
           </div>
+          {hideStock && (
+            <p className="text-[11px] text-muted-foreground">
+              يستورد التعريف الجديد الالوان والقياسات والباركودات برصيد افتتاحي صفري، ويثبت الرصيد لاحقا عبر فاتورة شراء او جرد افتتاحي معتمد.
+            </p>
+          )}
           <Textarea
             rows={6}
             dir="ltr"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={"أزرق\tM\t\t6291041500244\t…\t24"}
+            placeholder={hideStock ? "أزرق\tM\t\t6291041500244" : "أزرق\tM\t\t6291041500244\t…\t0"}
             className="font-mono text-xs"
           />
           {parsed.length > 0 && (
@@ -98,7 +105,7 @@ export function ImportModal({
                     {units.map((u) => (
                       <th key={u.id} className="px-2 py-1.5">باركود {u.name || "وحدة"}</th>
                     ))}
-                    <th className="px-2 py-1.5">مخزون</th>
+                    {!hideStock && <th className="px-2 py-1.5">مخزون</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -109,7 +116,7 @@ export function ImportModal({
                       {units.map((u, j) => (
                         <td key={u.id} className="px-2 py-1.5 font-mono" dir="ltr">{r.barcodes[j] || "—"}</td>
                       ))}
-                      <td className="px-2 py-1.5 text-center">{toArabicDigits(r.stock || "0")}</td>
+                      {!hideStock && <td className="px-2 py-1.5 text-center">{toArabicDigits(r.stock || "0")}</td>}
                     </tr>
                   ))}
                   {parsed.length > 8 && (

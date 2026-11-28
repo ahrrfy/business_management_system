@@ -11,7 +11,7 @@ import { AppSelect } from "@/components/ui/AppSelect";
 import { confirm } from "@/lib/confirm";
 import { iqd } from "@/lib/hr/ui";
 import { employmentStatusLabel } from "@shared/hr";
-import { D, round2 } from "@/lib/money";
+import { D, moneyInput, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { exportRows } from "@/lib/export";
@@ -340,7 +340,8 @@ function RepaymentEvidenceDialog({
   const electronicReferenceValid = method === "CASH" || !!reference.trim();
   const cardValid = method !== "CARD" || /^\d{4}$/.test(lastFour);
   const cashValid = method !== "CASH" || !!shiftQ.data?.id;
-  const amountValid = returning || (!!selected && D(effectiveAmount || 0).gt(0) && D(effectiveAmount || 0).lte(D(selected.remaining)));
+  const parsedAmount = moneyInput(effectiveAmount);
+  const amountValid = returning || (!!selected && !/[.,-]$/.test(String(effectiveAmount ?? "").trim()) && parsedAmount.gt(0) && parsedAmount.lte(D(selected.remaining)));
   const valid = !!selected && amountValid && electronicReferenceValid && cardValid && cashValid && transactionDate <= baghdadTodayYmd() && evidenceNote.trim().length >= 10;
   const busy = create.isPending || createReturn.isPending;
 
@@ -372,7 +373,7 @@ function RepaymentEvidenceDialog({
     <DialogFooter><Button variant="outline" onClick={onClose}>إلغاء</Button><Button disabled={!can(returning ? "payroll.requestAdvanceRepaymentReturn" : "payroll.requestAdvanceRepayment") || !valid || busy} onClick={() => {
       if (!selected || !mode) return;
       if (mode.kind === "RETURN") createReturn.mutate({ originalRequestId: Number(mode.request.id), ...evidence });
-      else create.mutate({ employeeId: selected.employeeId, branchId: selected.branchId, amount: D(effectiveAmount).toFixed(2), ...evidence });
+      else create.mutate({ employeeId: selected.employeeId, branchId: selected.branchId, amount: round2(moneyInput(effectiveAmount)).toFixed(2), ...evidence });
     }}>{busy ? "جارٍ الحفظ…" : returning ? "إنشاء طلب الإعادة" : "إنشاء طلب القبض"}</Button></DialogFooter>
   </DialogContent></Dialog>;
 }

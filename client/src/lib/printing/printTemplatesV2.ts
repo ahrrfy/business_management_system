@@ -1,4 +1,5 @@
 import { salesInvoiceTotals } from "./receiptLayoutInvoiceTotals";
+import { invoicePrintAmounts } from "./receiptLayoutInvoiceAmounts";
 /**
  * قوالب طباعة الرَسميّة — «مطبوعات مكتبة العربية» (تسليم ٥/٧/٢٦، عالية الدقة).
  *
@@ -384,7 +385,8 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
     });
   }
 
-  const tafqit = tafqitLine(formatArabicMoneyWords(dMoney(d.total).toNumber()));
+  const netSalesTotal = invoicePrintAmounts(d).currentTotal;
+  const tafqit = tafqitLine(formatArabicMoneyWords(netSalesTotal));
 
   const sig = signaturesBlock({
     qrSvg: d.qrSvg ?? null,

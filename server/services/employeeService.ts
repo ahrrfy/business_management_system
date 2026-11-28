@@ -100,6 +100,10 @@ export async function listEmployees(filters?: EmployeeFilters, scope: CompanyBra
 }
 
 export async function getEmployee(id: number, scope: CompanyBranchScope = COMPANY_SCOPE, tx?: Tx) {
+  if (!tx) {
+    const { applyDueEmployeeTransfersTx } = await import("./employeeTransferService");
+    await withTx((t) => applyDueEmployeeTransfersTx(t, undefined, id)).catch(() => 0);
+  }
   const db = tx ?? requireDb();
   const [e] = await db
     .select({ ...getTableColumns(employees), branchName: branches.name })
@@ -378,6 +382,9 @@ export async function updateEmployee(
     }
 
     await tx.update(employees).set(next).where(employeeByIdCondition(id, scope));
+    if (next.branchId !== undefined && next.branchId !== e.branchId && e.userId != null && next.branchId != null) {
+      await tx.update(users).set({ branchId: next.branchId }).where(eq(users.id, e.userId));
+    }
     const updated = await getEmployee(id, scope, tx);
     return {
       ...updated!,
@@ -465,7 +472,7 @@ export async function setEmploymentStatus(
     const [e] = await tx.select().from(employees).where(employeeByIdCondition(id, scope)).for("update").limit(1);
     if (!e) throw new TRPCError({ code: "NOT_FOUND", message: "الموظف غير موجود" });
     if (status === "terminated") {
-      const clearance = await getEmployeeClearance(id, scope);
+      const clearance = await getEmployeeClearance(id, scope, tx);
       if (!clearance.clearedToExit) {
         const blockingItems = clearance.items.filter((i) => i.severity === "BLOCKING");
         const summary = blockingItems.map((i) => i.label).join("، ");

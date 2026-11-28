@@ -110,6 +110,7 @@ export default function EmployeeDetail() {
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
             {can("employees.update") && <Link href={`/hr/employees/${id}/edit`}><Button variant="outline" size="sm">تعديل</Button></Link>}
+            {can("employees.clearance") && <Link href={`/hr/offboarding?employee=${id}`}><Button variant="outline" size="sm">فحص اخلاء الطرف</Button></Link>}
             {e.employmentStatus === "active" ? (
               <Button
                 variant="outline"

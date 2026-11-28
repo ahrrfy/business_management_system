@@ -18,6 +18,8 @@ describe("tafqit — تفقيط عربي مالي (decimal.js بدل Number ال
     expect(toArabicWords(1000)).toBe("ألف");
     expect(toArabicWords(2000)).toBe("ألفان");
     expect(toArabicWords(3000)).toBe("ثلاثة آلاف");
+    expect(toArabicWords(105_000)).toBe("مئة وخمسة آلاف");
+    expect(toArabicWords("10,000")).toBe("عشرة آلاف");
     expect(toArabicWords(1_000_000)).toBe("مليون");
   });
 

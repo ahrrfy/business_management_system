@@ -240,61 +240,69 @@ export async function shiftOpenToCanvas(
   if (typeof document === "undefined") return null;
   await ensureFonts();
 
-  const estH = 1500;
-  const canvas = document.createElement("canvas");
-  canvas.width = W; canvas.height = estH;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, estH);
-  ctx.fillStyle = "#000";
-  (ctx as unknown as { direction: string }).direction = "rtl";
-  ctx.textBaseline = "alphabetic";
-
   const date    = fmtDate(d.openedAt);
   const time    = fmtDateTime(d.openedAt).split("، ")[1] ?? "—";
   const printed = fmtDateTime(d.openedAt);
 
-  let y = PAD;
-  y = await drawHeader(ctx, y);
-  y = drawBadge(ctx, y, "فتح الوردية", "بيان الرصيد الافتتاحي");
+  const renderPass = async (target: HTMLCanvasElement, h: number): Promise<number | null> => {
+    target.width = W;
+    target.height = h;
+    const ctx = target.getContext("2d");
+    if (!ctx) return null;
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, h);
+    ctx.fillStyle = "#000";
+    (ctx as unknown as { direction: string }).direction = "rtl";
+    ctx.textBaseline = "alphabetic";
 
-  y += 16;
-  y = metaRow(ctx, y, "رقم الوردية", `#${d.shiftId}`);
-  if (d.departmentName) y = metaRow(ctx, y, "القسم", d.departmentName);
-  y = metaRow(ctx, y, "التاريخ", date);
-  y = metaRow(ctx, y, "وقت الفتح", time);
-  y = metaRow(ctx, y, "الكاشير", d.cashierName);
-  y = metaRow(ctx, y, "الفرع", d.branchName);
-  y = metaRow(ctx, y, "طُبعت في", printed);
+    let y = PAD;
+    y = await drawHeader(ctx, y);
+    y = drawBadge(ctx, y, "فتح الوردية", "بيان الرصيد الافتتاحي");
 
-  // كتلة الرصيد الافتتاحي المعكوسة الكبيرة
-  y += 10;
-  const balH = 130;
-  invertedBlock(ctx, y, balH);
-  ctx.fillStyle = "#fff"; ctx.textAlign = "center";
-  ctx.font = "700 22px Cairo, sans-serif"; ctx.fillText("الرصيد الافتتاحي للصندوق", W / 2, y + 34);
-  ctx.font = "900 48px Cairo, sans-serif"; ctx.fillText(fmt(d.openingBalance), W / 2, y + 90);
-  ctx.font = "800 24px Cairo, sans-serif"; ctx.fillText("دينار عراقي", W / 2, y + 120);
-  ctx.fillStyle = "#000";
-  y += balH + 16;
+    y += 16;
+    y = metaRow(ctx, y, "رقم الوردية", `#${d.shiftId}`);
+    if (d.departmentName) y = metaRow(ctx, y, "القسم", d.departmentName);
+    y = metaRow(ctx, y, "التاريخ", date);
+    y = metaRow(ctx, y, "وقت الفتح", time);
+    y = metaRow(ctx, y, "الكاشير", d.cashierName);
+    y = metaRow(ctx, y, "الفرع", d.branchName);
+    y = metaRow(ctx, y, "طُبعت في", printed);
 
-  // صندوق تحقق الكاشير
-  const vbH = 92;
-  strokeBox(ctx, y, vbH, 2);
-  ctx.fillStyle = "#000"; ctx.textAlign = "center";
-  ctx.font = "800 22px Cairo, sans-serif"; ctx.fillText("تحقق الكاشير من الرصيد المستلم", W / 2, y + 32);
-  ctx.font = "700 24px Cairo, sans-serif"; ctx.textAlign = "right";
-  ctx.fillText("مستلم نقداً:", W - PAD - 14, y + 70);
-  ctx.font = "900 26px Cairo, sans-serif"; ctx.textAlign = "left";
-  ctx.fillText(`${fmt(d.openingBalance)} د.ع`, PAD + 14, y + 70);
-  y += vbH + 16;
+    y += 10;
+    const balH = 130;
+    invertedBlock(ctx, y, balH);
+    ctx.fillStyle = "#fff"; ctx.textAlign = "center";
+    ctx.font = "700 22px Cairo, sans-serif"; ctx.fillText("الرصيد الافتتاحي للصندوق", W / 2, y + 34);
+    ctx.font = "900 48px Cairo, sans-serif"; ctx.fillText(fmt(d.openingBalance), W / 2, y + 90);
+    ctx.font = "800 24px Cairo, sans-serif"; ctx.fillText("دينار عراقي", W / 2, y + 120);
+    ctx.fillStyle = "#000";
+    y += balH + 16;
 
-  dashedLine(ctx, y); y += 18;
-  y = drawSignatures(ctx, y, "توقيع المشرف", "توقيع الكاشير");
-  y += 16;
-  y = drawFooter(ctx, y, CO.footer);
+    const vbH = 92;
+    strokeBox(ctx, y, vbH, 2);
+    ctx.fillStyle = "#000"; ctx.textAlign = "center";
+    ctx.font = "800 22px Cairo, sans-serif"; ctx.fillText("تحقق الكاشير من الرصيد المستلم", W / 2, y + 32);
+    ctx.font = "700 24px Cairo, sans-serif"; ctx.textAlign = "right";
+    ctx.fillText("مستلم نقداً:", W - PAD - 14, y + 70);
+    ctx.font = "900 26px Cairo, sans-serif"; ctx.textAlign = "left";
+    ctx.fillText(`${fmt(d.openingBalance)} د.ع`, PAD + 14, y + 70);
+    y += vbH + 16;
 
-  return { canvas, height: Math.min(Math.ceil(y) + 10, estH) };
+    dashedLine(ctx, y); y += 18;
+    y = drawSignatures(ctx, y, "توقيع المشرف", "توقيع الكاشير");
+    y += 16;
+    y = drawFooter(ctx, y, CO.footer);
+    return y;
+  };
+
+  const measureCanvas = document.createElement("canvas");
+  const measuredY = await renderPass(measureCanvas, 1);
+  if (measuredY == null) return null;
+  const finalH = Math.ceil(measuredY) + 10;
+  const canvas = document.createElement("canvas");
+  const drawnY = await renderPass(canvas, finalH);
+  if (drawnY == null) return null;
+
+  return { canvas, height: finalH };
 }
 
 export async function shiftOpenToRaster(d: ShiftOpenData): Promise<Raster | null> {
@@ -325,15 +333,8 @@ export async function shiftCloseToCanvas(
   await ensureFonts();
 
   const payList = d.payments.filter((p) => !moneyInput(p.total).isZero());
-  const estH = 2200 + payList.length * 48;
-  const canvas = document.createElement("canvas");
-  canvas.width = W; canvas.height = estH;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, estH);
-  ctx.fillStyle = "#000";
-  (ctx as unknown as { direction: string }).direction = "rtl";
-  ctx.textBaseline = "alphabetic";
+  const hasCardRow = payList.some((p) => isCardPaymentMethod(p.method));
+  const cardImg = hasCardRow ? await loadImage(CARD_BRAND_LOGO_URL) : null;
 
   const openedStr = d.openedAt
     ? fmtDateTime(d.openedAt)
@@ -350,159 +351,168 @@ export async function shiftCloseToCanvas(
   const varLabel  = varIsZero ? "مطابق تماماً" : varDec.gt(0) ? "الفرق — زيادة" : "الفرق — عجز";
   const varVal    = varIsZero ? "صفر" : `${varDec.gt(0) ? "+" : "−"} ${fmt(varDec.abs().toFixed(2))} د.ع`;
 
-  let y = PAD;
-  y = await drawHeader(ctx, y);
-  y = drawBadge(ctx, y, "إغلاق الوردية", "تقرير نهاية اليوم — Z");
-
-  y += 14;
-  y = metaRow(ctx, y, "رقم الوردية", `#${d.shiftId}`, 48);
-  if (d.departmentName) y = metaRow(ctx, y, "القسم", d.departmentName, 48);
-  y = metaRow(ctx, y, "فُتحت", openedStr, 48);
-  y = metaRow(ctx, y, "أُغلقت", closedStr, 48);
-  y = metaRow(ctx, y, "مدة الوردية", duration, 48);
-  y = metaRow(ctx, y, "الكاشير", d.cashierName, 48);
-  y = metaRow(ctx, y, "الفرع", d.branchName, 48);
-
-  // ─── ملخّص المبيعات ───
-  y += 6;
-  y = sectionHdr(ctx, y, "ملخّص المبيعات");
-  const bigRow = (label: string, value: string) => {
-    ctx.fillStyle = "#000"; ctx.font = "600 24px Cairo, sans-serif"; ctx.textAlign = "right";
-    ctx.fillText(label, W - PAD, y);
-    ctx.font = "900 28px Cairo, sans-serif"; ctx.textAlign = "left";
-    fillTextDirection(ctx, value, PAD, y, valueDirection(value));
-    dashedLine(ctx, y + 12); y += 48;
-  };
-  bigRow("عدد الفواتير", `${d.invoiceCount} فاتورة`);
-  bigRow("إجمالي المبيعات", `${fmt(d.salesTotal)} د.ع`);
-  if (discounts.gt(0)) bigRow("إجمالي الخصومات", `${fmt(discounts.toFixed(2))} د.ع`);
-  if (returns.gt(0)) bigRow("المرتجعات", `${fmt(returns.toFixed(2))} د.ع`);
-  // ش٤ (I14): إفصاح عرابين الطلبات غير المُثبَّتة — يفسّر نقداً في الدرج بلا فاتورة.
-  if (moneyInput(d.heldDepositsCount).gt(0)) {
-    bigRow(`عرابين طلبات لم تُثبَّت (${d.heldDepositsCount})`, `${fmt(d.heldDepositsTotal ?? 0)} د.ع`);
-  }
-
-  // صافي المبيعات — كتلة معكوسة
-  const netH = 56;
-  invertedBlock(ctx, y, netH);
-  ctx.fillStyle = "#fff";
-  ctx.font = "900 26px Cairo, sans-serif"; ctx.textAlign = "right"; ctx.fillText("صافي المبيعات", W - PAD - 12, y + 37);
-  ctx.font = "900 28px Cairo, sans-serif"; ctx.textAlign = "left"; ctx.fillText(`${fmt(netSales.toFixed(2))} د.ع`, PAD + 12, y + 37);
-  ctx.fillStyle = "#000";
-  y += netH + 14;
-
-  // ─── تفصيل طرق الدفع ───
-  y = sectionHdr(ctx, y, "تفصيل طرق الدفع");
-  ctx.fillStyle = "#000"; ctx.font = "800 22px Cairo, sans-serif";
-  ctx.textAlign = "right"; ctx.fillText("الطريقة", PAY_METHOD_R, y);
-  ctx.textAlign = "center"; ctx.fillText("عدد", PAY_COUNT_X, y);
-  ctx.textAlign = "left"; ctx.fillText("المبلغ", PAY_AMOUNT_X, y);
-  y += 8; solidLine(ctx, y, 2); y += 32;
-  if (payList.length === 0) {
-    ctx.font = "600 22px Cairo, sans-serif"; ctx.textAlign = "center"; ctx.fillText("لا حركات", W / 2, y); y += 30;
-  } else {
-    const hasCardRow = payList.some((p) => isCardPaymentMethod(p.method));
-    const cardImg = hasCardRow ? await loadImage(CARD_BRAND_LOGO_URL) : null;
-    for (const p of payList) {
-      const label = `${paymentMethodTerm(p.method)?.compact ?? p.method} ${p.direction === "IN" ? "وارد" : "صادر"}`;
-      const amt = p.direction === "OUT" ? `( ${fmt(p.total)} )` : fmt(p.total);
-      const isCard = isCardPaymentMethod(p.method);
-      const logoW = 58;
-      const logoH = 19;
-      if (isCard && cardImg) {
-        ctx.drawImage(cardImg, PAY_METHOD_R - logoW, y - 17, logoW, logoH);
-        const textMaxW = PAY_METHOD_MAX_W - logoW - 8;
-        fitFont(ctx, 700, 23, 18, label, textMaxW);
-        ctx.textAlign = "right"; fillTextDirection(ctx, label, PAY_METHOD_R - logoW - 8, y, "rtl");
-      } else {
-        fitFont(ctx, 700, 23, 18, label, PAY_METHOD_MAX_W);
-        ctx.textAlign = "right"; fillTextDirection(ctx, label, PAY_METHOD_R, y, "rtl");
-      }
-      const count = String(p.count);
-      fitFont(ctx, 600, 22, 16, count, PAY_COUNT_MAX_W);
-      ctx.textAlign = "center"; fillTextDirection(ctx, count, PAY_COUNT_X, y, "ltr");
-      fitFont(ctx, 800, 23, 16, amt, PAY_AMOUNT_MAX_W);
-      ctx.textAlign = "left"; fillTextDirection(ctx, amt, PAY_AMOUNT_X, y, "ltr");
-      dashedLine(ctx, y + 12); y += 48;
-    }
-  }
-
-  // ─── تسوية الصندوق النقدي ───
-  y += 4;
-  y = sectionHdr(ctx, y, "تسوية الصندوق النقدي");
-  y = metaRow(ctx, y, "الرصيد الافتتاحي", `${fmt(d.openingBalance)} د.ع`, 48);
-
-  // النقد المتوقع — صندوق بارز
-  const ecH = 64;
-  strokeBox(ctx, y, ecH, 2);
-  ctx.fillStyle = "#000";
-  ctx.font = "900 24px Cairo, sans-serif"; ctx.textAlign = "right"; ctx.fillText("النقد المتوقع", W - PAD - 12, y + 42);
-  ctx.font = "900 26px Cairo, sans-serif"; ctx.textAlign = "left"; ctx.fillText(`${fmt(d.expectedCash)} د.ع`, PAD + 12, y + 42);
-  y += ecH + 12;
-
-  // النقد المعدود — صندوق بارز أثقل
-  const ccH = 64;
-  strokeBox(ctx, y, ccH, 3);
-  ctx.fillStyle = "#000";
-  ctx.font = "900 24px Cairo, sans-serif"; ctx.textAlign = "right"; ctx.fillText("النقد المعدود", W - PAD - 12, y + 42);
-  ctx.font = "900 26px Cairo, sans-serif"; ctx.textAlign = "left"; ctx.fillText(`${fmt(d.countedCash)} د.ع`, PAD + 12, y + 42);
-  y += ccH + 16;
-
-  // الفرق — كتلة معكوسة
-  const vH = !varIsZero ? 96 : 72;
-  invertedBlock(ctx, y, vH);
-  ctx.fillStyle = "#fff"; ctx.textAlign = "right";
-  ctx.font = "900 26px Cairo, sans-serif"; ctx.fillText(varLabel, W - PAD - 12, y + (!varIsZero ? 40 : 47));
-  if (!varIsZero) { ctx.font = "600 18px Cairo, sans-serif"; ctx.fillText("يتطلّب مراجعة المشرف", W - PAD - 12, y + 70); }
-  ctx.textAlign = "left"; ctx.font = "900 34px Cairo, sans-serif"; ctx.fillText(varVal, PAD + 12, y + (!varIsZero ? 58 : 49));
-  ctx.fillStyle = "#000";
-  y += vH + 16;
-
-  if (d.treasuryReturn) {
-    y = sectionHdr(ctx, y, "ترحيل النقد إلى الخزينة");
-    ctx.font = "800 22px Cairo, sans-serif";
-    const handoverMaxWidth = W - (PAD + 12) * 2;
-    const referenceLines = wrapMeasuredText(ctx, `رقم سند الترحيل: ${d.treasuryReturn.referenceNumber}`, handoverMaxWidth);
-    const statusLines = wrapMeasuredText(ctx, "تم الترحيل إلى الخزينة تلقائياً عند إغلاق الوردية", handoverMaxWidth);
-    const lineHeight = 30;
-    const h = 34 + lineHeight * (1 + referenceLines.length + statusLines.length) + 38;
-    strokeBox(ctx, y, h, 2);
+  const renderPass = async (target: HTMLCanvasElement, h: number): Promise<number | null> => {
+    target.width = W;
+    target.height = h;
+    const ctx = target.getContext("2d");
+    if (!ctx) return null;
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, h);
     ctx.fillStyle = "#000";
-    ctx.textAlign = "right";
-    ctx.font = "800 22px Cairo, sans-serif";
-    let handoverY = y + 34;
-    ctx.fillText(`المبلغ: ${fmt(d.treasuryReturn.amount)} د.ع`, W - PAD - 12, handoverY);
-    for (const line of referenceLines) {
-      handoverY += lineHeight;
-      ctx.fillText(line, W - PAD - 12, handoverY);
+    (ctx as unknown as { direction: string }).direction = "rtl";
+    ctx.textBaseline = "alphabetic";
+
+    let y = PAD;
+    y = await drawHeader(ctx, y);
+    y = drawBadge(ctx, y, "إغلاق الوردية", "تقرير نهاية اليوم — Z");
+
+    y += 14;
+    y = metaRow(ctx, y, "رقم الوردية", `#${d.shiftId}`, 48);
+    if (d.departmentName) y = metaRow(ctx, y, "القسم", d.departmentName, 48);
+    y = metaRow(ctx, y, "فُتحت", openedStr, 48);
+    y = metaRow(ctx, y, "أُغلقت", closedStr, 48);
+    y = metaRow(ctx, y, "مدة الوردية", duration, 48);
+    y = metaRow(ctx, y, "الكاشير", d.cashierName, 48);
+    y = metaRow(ctx, y, "الفرع", d.branchName, 48);
+
+    y += 6;
+    y = sectionHdr(ctx, y, "ملخّص المبيعات");
+    const bigRow = (label: string, value: string) => {
+      ctx.fillStyle = "#000"; ctx.font = "600 24px Cairo, sans-serif"; ctx.textAlign = "right";
+      ctx.fillText(label, W - PAD, y);
+      ctx.font = "900 28px Cairo, sans-serif"; ctx.textAlign = "left";
+      fillTextDirection(ctx, value, PAD, y, valueDirection(value));
+      dashedLine(ctx, y + 12); y += 48;
+    };
+    bigRow("عدد الفواتير", `${d.invoiceCount} فاتورة`);
+    bigRow("إجمالي المبيعات", `${fmt(d.salesTotal)} د.ع`);
+    if (discounts.gt(0)) bigRow("إجمالي الخصومات", `${fmt(discounts.toFixed(2))} د.ع`);
+    if (returns.gt(0)) bigRow("المرتجعات", `${fmt(returns.toFixed(2))} د.ع`);
+    if (moneyInput(d.heldDepositsCount).gt(0)) {
+      bigRow(`عرابين طلبات لم تُثبَّت (${d.heldDepositsCount})`, `${fmt(d.heldDepositsTotal ?? 0)} د.ع`);
     }
-    for (const line of statusLines) {
-      handoverY += lineHeight;
-      ctx.fillText(line, W - PAD - 12, handoverY);
+
+    const netH = 56;
+    invertedBlock(ctx, y, netH);
+    ctx.fillStyle = "#fff";
+    ctx.font = "900 26px Cairo, sans-serif"; ctx.textAlign = "right"; ctx.fillText("صافي المبيعات", W - PAD - 12, y + 37);
+    ctx.font = "900 28px Cairo, sans-serif"; ctx.textAlign = "left"; ctx.fillText(`${fmt(netSales.toFixed(2))} د.ع`, PAD + 12, y + 37);
+    ctx.fillStyle = "#000";
+    y += netH + 14;
+
+    y = sectionHdr(ctx, y, "تفصيل طرق الدفع");
+    ctx.fillStyle = "#000"; ctx.font = "800 22px Cairo, sans-serif";
+    ctx.textAlign = "right"; ctx.fillText("الطريقة", PAY_METHOD_R, y);
+    ctx.textAlign = "center"; ctx.fillText("عدد", PAY_COUNT_X, y);
+    ctx.textAlign = "left"; ctx.fillText("المبلغ", PAY_AMOUNT_X, y);
+    y += 8; solidLine(ctx, y, 2); y += 32;
+    if (payList.length === 0) {
+      ctx.font = "600 22px Cairo, sans-serif"; ctx.textAlign = "center"; ctx.fillText("لا حركات", W / 2, y); y += 30;
+    } else {
+      for (const p of payList) {
+        const label = `${paymentMethodTerm(p.method)?.compact ?? p.method} ${p.direction === "IN" ? "وارد" : "صادر"}`;
+        const amt = p.direction === "OUT" ? `( ${fmt(p.total)} )` : fmt(p.total);
+        const isCard = isCardPaymentMethod(p.method);
+        const logoW = 58;
+        const logoH = 19;
+        if (isCard && cardImg) {
+          ctx.drawImage(cardImg, PAY_METHOD_R - logoW, y - 17, logoW, logoH);
+          const textMaxW = PAY_METHOD_MAX_W - logoW - 8;
+          fitFont(ctx, 700, 23, 18, label, textMaxW);
+          ctx.textAlign = "right"; fillTextDirection(ctx, label, PAY_METHOD_R - logoW - 8, y, "rtl");
+        } else {
+          fitFont(ctx, 700, 23, 18, label, PAY_METHOD_MAX_W);
+          ctx.textAlign = "right"; fillTextDirection(ctx, label, PAY_METHOD_R, y, "rtl");
+        }
+        const count = String(p.count);
+        fitFont(ctx, 600, 22, 16, count, PAY_COUNT_MAX_W);
+        ctx.textAlign = "center"; fillTextDirection(ctx, count, PAY_COUNT_X, y, "ltr");
+        fitFont(ctx, 800, 23, 16, amt, PAY_AMOUNT_MAX_W);
+        ctx.textAlign = "left"; fillTextDirection(ctx, amt, PAY_AMOUNT_X, y, "ltr");
+        dashedLine(ctx, y + 12); y += 48;
+      }
     }
-    y += h + 16;
-  }
 
-  // الإجمالي الكبير — كتلة معكوسة
-  const totH = 130;
-  invertedBlock(ctx, y, totH);
-  ctx.fillStyle = "#fff"; ctx.textAlign = "center";
-  ctx.font = "700 22px Cairo, sans-serif"; ctx.fillText("إجمالي مبيعات الوردية", W / 2, y + 34);
-  ctx.font = "900 48px Cairo, sans-serif"; ctx.fillText(fmt(d.salesTotal), W / 2, y + 90);
-  ctx.font = "800 24px Cairo, sans-serif"; ctx.fillText("دينار عراقي", W / 2, y + 120);
-  ctx.fillStyle = "#000";
-  y += totH + 16;
+    y += 4;
+    y = sectionHdr(ctx, y, "تسوية الصندوق النقدي");
+    y = metaRow(ctx, y, "الرصيد الافتتاحي", `${fmt(d.openingBalance)} د.ع`, 48);
 
-  dashedLine(ctx, y); y += 18;
-  y = drawSignatures(ctx, y, "توقيع المشرف", "توقيع الكاشير");
+    const ecH = 64;
+    strokeBox(ctx, y, ecH, 2);
+    ctx.fillStyle = "#000";
+    ctx.font = "900 24px Cairo, sans-serif"; ctx.textAlign = "right"; ctx.fillText("النقد المتوقع", W - PAD - 12, y + 42);
+    ctx.font = "900 26px Cairo, sans-serif"; ctx.textAlign = "left"; ctx.fillText(`${fmt(d.expectedCash)} د.ع`, PAD + 12, y + 42);
+    y += ecH + 12;
 
-  y += 18; dashedLine(ctx, y); y += 28;
-  ctx.fillStyle = "#000"; ctx.font = "600 19px Cairo, sans-serif"; ctx.textAlign = "center";
-  ctx.fillText(`طُبع: ${closedStr} · نسخة أصلية`, W / 2, y); y += 24;
+    const ccH = 64;
+    strokeBox(ctx, y, ccH, 3);
+    ctx.fillStyle = "#000";
+    ctx.font = "900 24px Cairo, sans-serif"; ctx.textAlign = "right"; ctx.fillText("النقد المعدود", W - PAD - 12, y + 42);
+    ctx.font = "900 26px Cairo, sans-serif"; ctx.textAlign = "left"; ctx.fillText(`${fmt(d.countedCash)} د.ع`, PAD + 12, y + 42);
+    y += ccH + 16;
 
-  y = drawFooter(ctx, y, "نهاية الوردية — شكراً");
+    const vH = !varIsZero ? 96 : 72;
+    invertedBlock(ctx, y, vH);
+    ctx.fillStyle = "#fff"; ctx.textAlign = "right";
+    ctx.font = "900 26px Cairo, sans-serif"; ctx.fillText(varLabel, W - PAD - 12, y + (!varIsZero ? 40 : 47));
+    if (!varIsZero) { ctx.font = "600 18px Cairo, sans-serif"; ctx.fillText("يتطلّب مراجعة المشرف", W - PAD - 12, y + 70); }
+    ctx.textAlign = "left"; ctx.font = "900 34px Cairo, sans-serif"; ctx.fillText(varVal, PAD + 12, y + (!varIsZero ? 58 : 49));
+    ctx.fillStyle = "#000";
+    y += vH + 16;
 
-  return { canvas, height: Math.min(Math.ceil(y) + 10, estH) };
+    if (d.treasuryReturn) {
+      y = sectionHdr(ctx, y, "ترحيل النقد إلى الخزينة");
+      ctx.font = "800 22px Cairo, sans-serif";
+      const handoverMaxWidth = W - (PAD + 12) * 2;
+      const referenceLines = wrapMeasuredText(ctx, `رقم سند الترحيل: ${d.treasuryReturn.referenceNumber}`, handoverMaxWidth);
+      const statusLines = wrapMeasuredText(ctx, "تم الترحيل إلى الخزينة تلقائياً عند إغلاق الوردية", handoverMaxWidth);
+      const lineHeight = 30;
+      const th = 34 + lineHeight * (1 + referenceLines.length + statusLines.length) + 38;
+      strokeBox(ctx, y, th, 2);
+      ctx.fillStyle = "#000";
+      ctx.textAlign = "right";
+      ctx.font = "800 22px Cairo, sans-serif";
+      let handoverY = y + 34;
+      ctx.fillText(`المبلغ: ${fmt(d.treasuryReturn.amount)} د.ع`, W - PAD - 12, handoverY);
+      for (const line of referenceLines) {
+        handoverY += lineHeight;
+        ctx.fillText(line, W - PAD - 12, handoverY);
+      }
+      for (const line of statusLines) {
+        handoverY += lineHeight;
+        ctx.fillText(line, W - PAD - 12, handoverY);
+      }
+      y += th + 16;
+    }
+
+    const totH = 130;
+    invertedBlock(ctx, y, totH);
+    ctx.fillStyle = "#fff"; ctx.textAlign = "center";
+    ctx.font = "700 22px Cairo, sans-serif"; ctx.fillText("إجمالي مبيعات الوردية", W / 2, y + 34);
+    ctx.font = "900 48px Cairo, sans-serif"; ctx.fillText(fmt(d.salesTotal), W / 2, y + 90);
+    ctx.font = "800 24px Cairo, sans-serif"; ctx.fillText("دينار عراقي", W / 2, y + 120);
+    ctx.fillStyle = "#000";
+    y += totH + 16;
+
+    dashedLine(ctx, y); y += 18;
+    y = drawSignatures(ctx, y, "توقيع المشرف", "توقيع الكاشير");
+
+    y += 18; dashedLine(ctx, y); y += 28;
+    ctx.fillStyle = "#000"; ctx.font = "600 19px Cairo, sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(`طُبع: ${closedStr} · نسخة أصلية`, W / 2, y); y += 24;
+
+    y = drawFooter(ctx, y, "نهاية الوردية — شكراً");
+    return y;
+  };
+
+  const measureCanvas = document.createElement("canvas");
+  const measuredY = await renderPass(measureCanvas, 1);
+  if (measuredY == null) return null;
+  const finalH = Math.ceil(measuredY) + 10;
+  const canvas = document.createElement("canvas");
+  const drawnY = await renderPass(canvas, finalH);
+  if (drawnY == null) return null;
+
+  return { canvas, height: finalH };
 }
 
 export async function shiftCloseToRaster(d: ShiftCloseData): Promise<Raster | null> {

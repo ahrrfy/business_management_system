@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import path from "node:path";
-import { ownerRestoreTargetSchema } from "../../shared/ownerRestore";
+import { ownerRestoreTargetSchema } from "../../shared/ownerRestore.ts";
 
 export function ownerRestorePaths(directory = process.env.ERP_OWNER_RESTORE_DIRECTORY?.trim()) {
   if (!directory || !path.isAbsolute(directory) || /^[\\/]{2}/.test(directory)) return null;

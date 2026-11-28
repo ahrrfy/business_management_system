@@ -26,7 +26,41 @@ export interface QueuedCount {
   queuedAt: string;
 }
 
-const keyFor = (sessionCode: string) => `countq_${sessionCode}`;
+const ACTOR_SCOPE_STORAGE_KEY = "alroya.countQueue.actorScope";
+let activeActorScope = "";
+
+export function setCountQueueActorScope(userId: number | string | null | undefined): void {
+  const normalized = userId == null ? "" : String(userId).trim();
+  activeActorScope = normalized;
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (!normalized) sessionStorage.removeItem(ACTOR_SCOPE_STORAGE_KEY);
+    else sessionStorage.setItem(ACTOR_SCOPE_STORAGE_KEY, normalized);
+  } catch {
+    // ignore storage restriction
+  }
+}
+
+function resolveScopeSegment(userId?: number | string | null): string {
+  if (userId != null && String(userId).trim() !== "") {
+    return `u_${String(userId).trim()}`;
+  }
+  if (activeActorScope) {
+    return `u_${activeActorScope}`;
+  }
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      const stored = sessionStorage.getItem(ACTOR_SCOPE_STORAGE_KEY)?.trim();
+      if (stored) return `u_${stored}`;
+    }
+  } catch {
+    // ignore
+  }
+  return "anon";
+}
+
+const keyFor = (sessionCode: string, userId?: number | string | null) =>
+  `countq_${resolveScopeSegment(userId)}_${sessionCode}`;
 
 function isQueuedCount(v: unknown): v is QueuedCount {
   if (typeof v !== "object" || v === null) return false;
@@ -46,9 +80,9 @@ function isQueuedCount(v: unknown): v is QueuedCount {
   );
 }
 
-function safeRead(sessionCode: string): QueuedCount[] {
+function safeRead(sessionCode: string, userId?: number | string | null): QueuedCount[] {
   try {
-    const raw = localStorage.getItem(keyFor(sessionCode));
+    const raw = localStorage.getItem(keyFor(sessionCode, userId));
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -58,43 +92,35 @@ function safeRead(sessionCode: string): QueuedCount[] {
   }
 }
 
-function safeWrite(sessionCode: string, items: QueuedCount[]): boolean {
+function safeWrite(sessionCode: string, items: QueuedCount[], userId?: number | string | null): boolean {
   try {
-    if (items.length === 0) localStorage.removeItem(keyFor(sessionCode));
-    else localStorage.setItem(keyFor(sessionCode), JSON.stringify(items));
+    const k = keyFor(sessionCode, userId);
+    if (items.length === 0) localStorage.removeItem(k);
+    else localStorage.setItem(k, JSON.stringify(items));
     return true;
   } catch {
-    // QuotaExceeded / وضع خاص — الواجهة تُعلم المستخدم بدل الانفجار.
     return false;
   }
 }
 
-/**
- * إضافة عدّة للطابور. عدّة أحدث لنفس المنتج **تحلّ محل** القديمة غير المُزامَنة
- * (آخر عدّ هو المعتمد — يطابق سلوك تحديث FIRST في الخادم ويمنع تزاحم نسختين).
- * @returns true إن نجح الحفظ محلياً.
- */
-export function enqueue(sessionCode: string, item: QueuedCount): boolean {
-  const items = safeRead(sessionCode).filter((q) => q.variantId !== item.variantId);
+export function enqueue(sessionCode: string, item: QueuedCount, userId?: number | string | null): boolean {
+  const items = safeRead(sessionCode, userId).filter((q) => q.variantId !== item.variantId);
   items.push(item);
-  return safeWrite(sessionCode, items);
+  return safeWrite(sessionCode, items, userId);
 }
 
-/** كل العناصر المعلّقة بترتيب الإدخال (FIFO) — نسخة للقراءة، لا تُعدَّل مباشرة. */
-export function peekAll(sessionCode: string): QueuedCount[] {
-  return safeRead(sessionCode);
+export function peekAll(sessionCode: string, userId?: number | string | null): QueuedCount[] {
+  return safeRead(sessionCode, userId);
 }
 
-/** إزالة عنصر بعد نجاح مزامنته (أو رفضه خادمياً رفضاً نهائياً). */
-export function remove(sessionCode: string, clientRequestId: string): void {
-  const items = safeRead(sessionCode);
+export function remove(sessionCode: string, clientRequestId: string, userId?: number | string | null): void {
+  const items = safeRead(sessionCode, userId);
   const next = items.filter((q) => q.clientRequestId !== clientRequestId);
-  if (next.length !== items.length) safeWrite(sessionCode, next);
+  if (next.length !== items.length) safeWrite(sessionCode, next, userId);
 }
 
-/** عدد العدّات المعلّقة بانتظار المزامنة. */
-export function size(sessionCode: string): number {
-  return safeRead(sessionCode).length;
+export function size(sessionCode: string, userId?: number | string | null): number {
+  return safeRead(sessionCode, userId).length;
 }
 
 /* ── طابور «الباركود المجهول» (ب-٤/مراجعة Codex #2) — لا يضيع عند الانقطاع ── */
@@ -105,7 +131,8 @@ export interface QueuedUnknownScan {
   queuedAt: string;
 }
 
-const uKeyFor = (sessionCode: string) => `countq_unknown_${sessionCode}`;
+const uKeyFor = (sessionCode: string, userId?: number | string | null) =>
+  `countq_unknown_${resolveScopeSegment(userId)}_${sessionCode}`;
 const MAX_UNKNOWN_QUEUE_ITEMS = 500;
 
 function isQueuedUnknown(v: unknown): v is QueuedUnknownScan {
@@ -118,9 +145,9 @@ function isQueuedUnknown(v: unknown): v is QueuedUnknownScan {
   );
 }
 
-function safeReadUnknown(sessionCode: string): QueuedUnknownScan[] {
+function safeReadUnknown(sessionCode: string, userId?: number | string | null): QueuedUnknownScan[] {
   try {
-    const raw = localStorage.getItem(uKeyFor(sessionCode));
+    const raw = localStorage.getItem(uKeyFor(sessionCode, userId));
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter(isQueuedUnknown) : [];
@@ -129,38 +156,32 @@ function safeReadUnknown(sessionCode: string): QueuedUnknownScan[] {
   }
 }
 
-function safeWriteUnknown(sessionCode: string, items: QueuedUnknownScan[]): boolean {
-  // لا نقتطع صامتاً: الواجهة تعتمد قيمة الإرجاع كي لا تقول للعامل «سُجّل» بينما أحدث
-  // مسح لم يُحفَظ. عند الامتلاء تبقى النسخة السابقة حرفياً ويُطلَب تفريغها أولاً.
+function safeWriteUnknown(sessionCode: string, items: QueuedUnknownScan[], userId?: number | string | null): boolean {
   if (items.length > MAX_UNKNOWN_QUEUE_ITEMS) return false;
   try {
-    if (items.length === 0) localStorage.removeItem(uKeyFor(sessionCode));
-    else localStorage.setItem(uKeyFor(sessionCode), JSON.stringify(items));
+    const k = uKeyFor(sessionCode, userId);
+    if (items.length === 0) localStorage.removeItem(k);
+    else localStorage.setItem(k, JSON.stringify(items));
     return true;
   } catch {
     return false;
   }
 }
 
-/**
- * يضيف مسحاً مجهولاً للطابور (إزالة تكرار بالباركود — نفس الكود لا يُكرَّر صفّاً).
- * عند امتلاء 500 عنصراً يرجع false **بلا أي كتابة**؛ تحديث باركود موجود يبقى مسموحاً
- * لأنه يستبدل عنصراً ولا يوسّع الطابور.
- */
-export function enqueueUnknown(sessionCode: string, item: QueuedUnknownScan): boolean {
-  const items = safeReadUnknown(sessionCode).filter((q) => q.barcode !== item.barcode);
+export function enqueueUnknown(sessionCode: string, item: QueuedUnknownScan, userId?: number | string | null): boolean {
+  const items = safeReadUnknown(sessionCode, userId).filter((q) => q.barcode !== item.barcode);
   items.push(item);
-  return safeWriteUnknown(sessionCode, items);
+  return safeWriteUnknown(sessionCode, items, userId);
 }
 
-export function peekUnknown(sessionCode: string): QueuedUnknownScan[] {
-  return safeReadUnknown(sessionCode);
+export function peekUnknown(sessionCode: string, userId?: number | string | null): QueuedUnknownScan[] {
+  return safeReadUnknown(sessionCode, userId);
 }
 
-export function removeUnknown(sessionCode: string, clientRequestId: string): void {
-  const items = safeReadUnknown(sessionCode);
+export function removeUnknown(sessionCode: string, clientRequestId: string, userId?: number | string | null): void {
+  const items = safeReadUnknown(sessionCode, userId);
   const next = items.filter((q) => q.clientRequestId !== clientRequestId);
-  if (next.length !== items.length) safeWriteUnknown(sessionCode, next);
+  if (next.length !== items.length) safeWriteUnknown(sessionCode, next, userId);
 }
 
 /**

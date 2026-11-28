@@ -41,6 +41,7 @@ type Comp = {
   productUnitId: number | null;
   conversionFactor: string;
   qty: string;
+  notes: string;
   allowVariantChoice: boolean;
   activeVariantCount?: number;
 };
@@ -76,11 +77,13 @@ export default function ProductionRecipes() {
   const list = trpc.production.recipes.list.useQuery({ activeOnly: activeOnly || undefined });
 
   const [editId, setEditId] = useState<number | null>(null);
+  const [expectedFingerprint, setExpectedFingerprint] = useState<string | null>(null);
   const [createAsInactive, setCreateAsInactive] = useState(false);
   const [name, setName] = useState("");
   const [out, setOut] = useState<OutPick | null>(null);
   const [labor, setLabor] = useState("0");
   const [wastePct, setWastePct] = useState("0"); // كنسبة مئوية للعرض (5 = 5%)
+  const [notes, setNotes] = useState("");
   const [comps, setComps] = useState<Comp[]>([]);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -107,7 +110,7 @@ export default function ProductionRecipes() {
   }
 
   function resetForm() {
-    setEditId(null); setCreateAsInactive(false); setName(""); setOut(null); setLabor("0"); setWastePct("0"); setComps([]); setError(""); setShowForm(false);
+    setEditId(null); setExpectedFingerprint(null); setCreateAsInactive(false); setName(""); setOut(null); setLabor("0"); setWastePct("0"); setNotes(""); setComps([]); setError(""); setShowForm(false);
   }
 
   function pickComp(v: PurchaseRow, units: PurchaseRow[]) {
@@ -119,6 +122,7 @@ export default function ProductionRecipes() {
       key: _k++, inputVariantId: v.variantId, productName: v.productName, sku: v.sku,
       costPriceBase: String(v.costPriceBase ?? "0"), units: us,
       productUnitId: base?.productUnitId ?? v.productUnitId, conversionFactor: base?.conversionFactor ?? "1", qty: "1",
+      notes: "",
       allowVariantChoice: false,
     }]);
   }
@@ -126,11 +130,13 @@ export default function ProductionRecipes() {
   async function startEdit(id: number) {
     const r: any = await utils.production.recipes.get.fetch({ id });
     setEditId(id);
+    setExpectedFingerprint(r.recipeFingerprint ?? null);
     setCreateAsInactive(false);
     setName(r.name);
     setOut({ variantId: r.outputVariantId, productName: r.outputProductName ?? `#${r.outputVariantId}`, sku: r.outputSku ?? "", costPriceBase: String(r.outputCostPrice ?? "0"), units: [], unitId: r.outputProductUnitId, unitName: r.outputUnitName ?? "" });
     setLabor(String(r.laborPerOutputBase ?? "0"));
     setWastePct(D(r.wasteStdPct ?? 0).times(100).toDecimalPlaces(2).toString());
+    setNotes(String(r.notes ?? ""));
     setComps((r.lines ?? []).map((l: any) => {
       const units: CompUnit[] = (l.units ?? []).map((u: any) => ({ productUnitId: u.productUnitId, unitName: u.unitName, conversionFactor: String(u.conversionFactor), isBaseUnit: u.isBaseUnit }));
       // أعِد بناء الوحدة المخزّنة: إن وُجد inputProductUnitId استعمله، وإلّا الوحدة الأساس (معامل 1).
@@ -142,6 +148,7 @@ export default function ProductionRecipes() {
         key: _k++, inputVariantId: l.inputVariantId, productName: l.inputProductName ?? `#${l.inputVariantId}`, sku: l.inputSku ?? "",
         costPriceBase: String(l.inputCostPrice ?? "0"), units: units.length ? units : [chosen],
         productUnitId: chosen.productUnitId, conversionFactor: chosen.conversionFactor || "1", qty: qty.toString(),
+        notes: String(l.notes ?? ""),
         allowVariantChoice: Boolean(l.allowVariantChoice),
         activeVariantCount: l.activeVariantCount != null ? Number(l.activeVariantCount) : undefined,
       };
@@ -152,6 +159,7 @@ export default function ProductionRecipes() {
   async function duplicate(r: any) {
     await startEdit(Number(r.id));
     setEditId(null);
+    setExpectedFingerprint(null);
     setCreateAsInactive(true);
     setName((r.name ?? "") + " (نسخة)");
   }
@@ -219,6 +227,10 @@ export default function ProductionRecipes() {
   async function save() {
     const err = validate();
     if (err) { setError(err); return; }
+    if (editId && !expectedFingerprint) {
+      setError("تعذر التحقق من بصمة التزامن للوصفة، اغلق النموذج واعد فتحه.");
+      return;
+    }
     setError("");
     const payload = {
       name: name.trim(),
@@ -226,16 +238,18 @@ export default function ProductionRecipes() {
       outputProductUnitId: out!.unitId,
       laborPerOutputBase: D(labor).toFixed(2),
       wasteStdPct: D(wastePct).div(100).toFixed(2),
+      notes: notes.trim() || null,
       ...(createAsInactive ? { isActive: false } : {}),
       lines: comps.map((c) => ({
         inputVariantId: c.inputVariantId,
         inputProductUnitId: c.productUnitId,
         qtyPerOutputBase: compBaseQty(c).toFixed(4),
+        notes: c.notes.trim() || null,
         allowVariantChoice: Boolean(c.allowVariantChoice),
       })),
     };
     try {
-      if (editId) await updateMut.mutateAsync({ id: editId, ...payload });
+      if (editId) await updateMut.mutateAsync({ id: editId, expectedFingerprint: expectedFingerprint!, ...payload });
       else await saveMut.mutateAsync(payload);
       notify.ok(editId ? "حُدِّثت الوصفة" : createAsInactive ? "أُنشئت النسخة كمسودة معطّلة" : "أُنشئت الوصفة");
       await Promise.all([
@@ -367,6 +381,14 @@ export default function ProductionRecipes() {
                     </div>
                   </div>
                 </div>
+                <div className="space-y-1">
+                  <Label>ملاحظات الوصفة وسجل الاستبدال (اختياري)</Label>
+                  <Input
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="ملاحظات فنية او توثيق استبدال المواد"
+                  />
+                </div>
               </CardContent>
             </Card>
 
@@ -432,6 +454,14 @@ export default function ProductionRecipes() {
                         </button>
                       )}
                       <button type="button" className="text-[var(--sem-neg)] text-sm" onClick={() => setComps((p) => p.filter((x) => x.key !== c.key))}>حذف</button>
+                    </div>
+                    <div className="col-span-12">
+                      <Input
+                        className="h-8 text-xs"
+                        value={c.notes}
+                        onChange={(e) => setComps((p) => p.map((x) => x.key === c.key ? { ...x, notes: e.target.value } : x))}
+                        placeholder="ملاحظة السطر او سبب الاستبدال (اختياري)"
+                      />
                     </div>
                   </div>
                 ))}

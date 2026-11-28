@@ -230,13 +230,25 @@ export const payrollRouter = router({
         }
 
         const penalty = (await readLockedPenaltyBreakdownsTx(tx, [run], [Number(row.id)])).get(Number(row.id));
+        const legalSettings = (run.legalPolicySnapshot as { settings?: { socialSecurityEmployeeRate?: string | number | null } } | null)?.settings;
+        const socialSecurityEmployeeRate =
+          legalSettings?.socialSecurityEmployeeRate != null
+            ? String(legalSettings.socialSecurityEmployeeRate)
+            : null;
         return {
           employee: emp,
-          item: { ...row, penaltyDeduction: penalty?.penaltyDeduction ?? (row.penaltySnapshotComplete ? "0.00" : null), penaltyLines: penalty?.penaltyLines ?? [] },
+          item: {
+            ...row,
+            socialSecurityEmployeeRate,
+            penaltyDeduction: penalty?.penaltyDeduction ?? (row.penaltySnapshotComplete ? "0.00" : null),
+            penaltyLines: penalty?.penaltyLines ?? [],
+          },
         };
 
       });
     }),
+
+  myPayslips: selfServiceProcedure.query(({ ctx }) => svc.listMyPayslips(ctx.user.id)),
 
   list: ownerHrRead.query(() => svc.listRuns()),
 

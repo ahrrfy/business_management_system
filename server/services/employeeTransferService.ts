@@ -251,6 +251,36 @@ export async function executePendingTransfers(actor?: MaybeScopedActor) {
   });
 }
 
+export async function applyDueEmployeeTransfersTx(
+  tx: Tx,
+  upToYmd: string = baghdadToday(),
+  employeeIdFilter?: number,
+): Promise<number> {
+  const conds = [
+    eq(employeeTransfers.status, "APPROVED"),
+    sql`${employeeTransfers.effectiveDate} <= ${upToYmd}`,
+  ];
+  if (employeeIdFilter != null) {
+    conds.push(eq(employeeTransfers.employeeId, employeeIdFilter));
+  }
+  const dueRows = await tx
+    .select()
+    .from(employeeTransfers)
+    .where(and(...conds))
+    .for("update");
+
+  let executed = 0;
+  for (const tr of dueRows) {
+    try {
+      await executeTransferInTx(tx, tr);
+      executed++;
+    } catch {
+      // تجاوز آمن اذا تغير الفرع يدويا خارج القرار المؤجل
+    }
+  }
+  return executed;
+}
+
 /** استعلام تنقلات الموظف مع دعم عزل الفروع. */
 export async function listEmployeeTransfers(
   employeeId: number,
