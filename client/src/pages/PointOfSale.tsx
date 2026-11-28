@@ -209,13 +209,13 @@ export default function PointOfSale() {
       const idx = e.key === "1" ? 0 : e.key === "2" ? 1 : e.key === "3" ? 2 : -1;
       if (idx < 0) return;
       const target = MODES[idx];
-      if (!canSeeMode(target.v, myRole, myPerms)) return;
+      if (!canSeeMode(target.v, myRole, myPerms, myOperationPolicy)) return;
       e.preventDefault();
       setMode(target.v);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [meLoading, myRole, myPerms, setMode]);
+  }, [meLoading, myRole, myPerms, myOperationPolicy, setMode]);
 
   // إن كان الوَضع الحالي مَمنوعاً (وصولٌ مُباشر بـURL لقسمٍ لا يملكه، أو هبوط دورٍ لحظيّ) ⇒ أعِد
   // توجيهه تِلقائياً لأوّل قسمٍ مسموحٍ له (لا لـRETAIL المُثبَّت — كاشير الطباعة لا يراه بعد الفصل).

@@ -2,6 +2,7 @@
 // + الفجوة (كمية الشراء المقترحة لتجهيز ذروة أيلول). تحرير الهدف مباشرةً، إضافة منتج موسميّ بالبحث،
 // تصفية «تحت الهدف فقط»، وتصدير قائمة الشراء إلى Excel. محصورة بالمدير/المخزن (البوّابة خادمية).
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { todayYmdBaghdad } from "@shared/promotionScheduling";
 import { variantDescriptor } from "@shared/variantDisplay";
 import { PageHeader } from "@/components/PageHeader";
 import { TableEmptyRow } from "@/components/PageState";
@@ -133,9 +134,10 @@ export default function SeasonPlanning() {
       notify.err("لا بيانات للتصدير");
       return;
     }
+    const seasonYear = todayYmdBaghdad().slice(0, 4);
     exportRows(rows, {
-      filename: "خطة-موسم-المدارس",
-      title: "خطة تجهيز موسم المدارس",
+      filename: `خطة-موسم-المدارس-${seasonYear}`,
+      title: `خطة تجهيز موسم المدارس (${seasonYear})`,
       columns: [
         { key: "productName", header: "المنتج" },
         { key: "variant", header: "المتغيّر / SKU", map: (r) => `${variantLabel(r)} (${r.sku})` },
@@ -224,7 +226,7 @@ export default function SeasonPlanning() {
                   </Button>
                 </div>
               ) : (
-                <Button size="sm" variant="outline" onClick={() => startEdit(row.original)}>
+                <Button size="sm" variant="outline" disabled={setTarget.isPending} onClick={() => startEdit(row.original)}>
                   <FileEdit aria-hidden className="size-3.5" />
                   تعديل
                 </Button>

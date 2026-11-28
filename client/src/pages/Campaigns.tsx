@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { FILTER_LABELS } from "@shared/uiContracts";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { todayYmdBaghdad } from "@shared/promotionScheduling";
 import { CalendarClock, Download, Plus, X } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -38,8 +39,14 @@ function campaignStatusBadgeClass(status: string) {
   }
 }
 
-function todayYmd() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; }
-function toYmd(value: unknown) { return value == null ? "" : value instanceof Date ? value.toISOString().slice(0,10) : String(value).slice(0,10); }
+function todayYmd() { return todayYmdBaghdad(); }
+function toYmd(value: unknown) {
+  if (value == null || value === "") return "";
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value.trim())) {
+    return value.trim().slice(0, 10);
+  }
+  return todayYmdBaghdad(value instanceof Date ? value : String(value));
+}
 function transitionLabel(status: string) {
   return status === "REVIEW" ? "إرسال للمراجعة" : status === "DRAFT" ? "إعادة للمسوّدة" : status === "APPROVED" ? "اعتماد الحملة" : status === "SCHEDULED" ? "وضع في الجدولة" : status === "ACTIVE" ? "تشغيل الحملة" : status === "PAUSED" ? "إيقاف مؤقت" : status === "ENDED" ? "إنهاء الحملة" : LABEL[status] ?? status;
 }

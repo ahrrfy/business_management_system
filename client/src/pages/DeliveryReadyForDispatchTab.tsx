@@ -402,6 +402,74 @@ export function DeliveryReadyForDispatchTab() {
                   sourceType: res.sourceType,
                   invoiceNumber: res.invoiceNumber,
                 };
+                const courierPhone = party?.phone;
+                const customerPhoneForOnline = res.recipientPhone ?? recipientPhone ?? ord.deliveryPhone ?? ord.customerPhone;
+                const customerNameForOnline = res.recipientName ?? recipientName ?? ord.customerName;
+                const effectiveAddr = res.deliveryAddress ?? deliveryAddress ?? ord.deliveryAddress;
+                const effectiveFeeCol = res.feeCollection ?? ord.deliveryFeeCollection ?? "COURIER";
+                notify.ok(
+                  "ارسل عبر المندوب",
+                  `ارسالية ${res.consignmentNumber} — COD ${fmt(res.codAmount)} د.ع`,
+                  courierPhone
+                    ? {
+                        label: "ارسل تفاصيل واتساب",
+                        onClick: () => {
+                          openWhatsApp(
+                            courierPhone,
+                            buildCourierAssignmentMessage({
+                              consignmentNumber: res.consignmentNumber,
+                              orderNumber: ord.orderNumber,
+                              title: ord.title,
+                              customerName: customerNameForOnline,
+                              customerPhone: customerPhoneForOnline,
+                              deliveryAddress: effectiveAddr,
+                              codAmount: res.codAmount,
+                              deliveryFee: res.deliveryFee,
+                              feeCollection: effectiveFeeCol,
+                            }),
+                          );
+                        },
+                      }
+                    : undefined,
+                );
+                if (customerPhoneForOnline && party) {
+                  notify.info(
+                    "اعلم العميل بالمندوب",
+                    `اضغط للارسال — ${customerNameForOnline ?? "العميل"} يعرف من يوصل طلبه`,
+                  );
+                  setTimeout(() => {
+                    notify.ok(
+                      `اعلم ${customerNameForOnline ?? "العميل"} بالمندوب`,
+                      `${party.name} — ${party.phone ?? "بلا هاتف"}`,
+                      {
+                        label: "ارسل واتساب للعميل",
+                        onClick: () => {
+                          openWhatsApp(
+                            customerPhoneForOnline,
+                            buildCustomerDispatchMessage({
+                              orderNumber: ord.orderNumber,
+                              title: ord.title,
+                              customerName: customerNameForOnline,
+                              courierName: party.name,
+                              courierPhone: party.phone,
+                              codAmount: res.codAmount,
+                              deliveryFee: res.deliveryFee,
+                              feeCollection: effectiveFeeCol,
+                            }),
+                          );
+                        },
+                      },
+                    );
+                  }, 400);
+                }
+                setTarget(null);
+                void utils.delivery.readyForDispatch.invalidate();
+                void utils.delivery.inTransit.invalidate();
+                void utils.delivery.consignments.invalidate();
+                void utils.delivery.openConsignments.invalidate();
+                void utils.delivery.listParties.invalidate();
+                void utils.delivery.obligations.invalidate();
+                void utils.storeAdmin.invalidate();
               } else {
                 r = await dispatch.mutateAsync({
                   workOrderId: ord.id,
@@ -440,9 +508,12 @@ export function DeliveryReadyForDispatchTab() {
                 deliveryFee: r.deliveryFee,
                 feeCollection: dispatchedOrder.deliveryFeeCollection,
               });
-            } catch {
+            } catch (err) {
               labelWin?.close();
               slipWin?.close();
+              if (ord.sourceType === "ONLINE_ORDER") {
+                notify.err(err);
+              }
             }
           }}
         />

@@ -17,8 +17,17 @@ const PUBLIC_KEY_RE = /^[A-Za-z0-9_-]{43}$/;
 const STRICT_BASE64_RE =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const PDF_MAGIC = Buffer.from("%PDF-", "ascii");
-const PDF_ACTIVE_FEATURE_RE =
-  /\/(?:aa|embeddedfile|javascript|js|launch|openaction|richmedia|xfa)\b/i;
+const FORBIDDEN_PDF_ACTIVE_NAMES = new Set([
+  "aa",
+  "embeddedfile",
+  "embeddedfiles",
+  "javascript",
+  "js",
+  "launch",
+  "openaction",
+  "richmedia",
+  "xfa",
+]);
 const DOCX_MAIN_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
 
@@ -222,10 +231,128 @@ function extensionOf(fileName: string): ".pdf" | ".docx" | null {
   return null;
 }
 
-/** Reject obvious active PDF actions; files are still always delivered as downloads, never inline. */
+function isPdfWhitespace(ch: number): boolean {
+  return ch === 0x00 || ch === 0x09 || ch === 0x0a || ch === 0x0c || ch === 0x0d || ch === 0x20;
+}
+
+function isPdfDelimiter(ch: number): boolean {
+  return (
+    ch === 0x28 || // (
+    ch === 0x29 || // )
+    ch === 0x3c || // <
+    ch === 0x3e || // >
+    ch === 0x5b || // [
+    ch === 0x5d || // ]
+    ch === 0x7b || // {
+    ch === 0x7d || // }
+    ch === 0x2f || // /
+    ch === 0x25    // %
+  );
+}
+
+function decodePdfNameToken(rawName: string): string {
+  return rawName
+    .replace(/#([0-9A-Fa-f]{2})/g, (_, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    )
+    .toLowerCase();
+}
+
+/**
+ * Scan PDF syntax outside binary stream...endstream payloads, literal/hex strings,
+ * and comments so compressed FlateDecode image bytes or URLs like https://github.com/u/js
+ * are never false-positively rejected, while real or #xx-escaped active PDF Name keys fail.
+ */
 function assertPdfIsPassive(bytes: Buffer): void {
-  if (PDF_ACTIVE_FEATURE_RE.test(bytes.toString("latin1"))) {
-    return badCv("ملف PDF يحتوي على عناصر تفاعلية غير مسموحة");
+  const raw = bytes.toString("latin1");
+  const len = raw.length;
+  let i = 0;
+
+  while (i < len) {
+    const ch = raw.charCodeAt(i);
+
+    // 1. Comments: % ... EOL
+    if (ch === 0x25) {
+      i += 1;
+      while (i < len && raw.charCodeAt(i) !== 0x0a && raw.charCodeAt(i) !== 0x0d) {
+        i += 1;
+      }
+      continue;
+    }
+
+    // 2. Literal strings: (...) with nested parens and backslash escapes
+    if (ch === 0x28) {
+      let depth = 1;
+      i += 1;
+      while (i < len && depth > 0) {
+        const c = raw.charCodeAt(i);
+        if (c === 0x5c) {
+          i += 2;
+          continue;
+        }
+        if (c === 0x28) depth += 1;
+        else if (c === 0x29) depth -= 1;
+        i += 1;
+      }
+      continue;
+    }
+
+    // 3. Dictionary delimiters << >> vs Hex strings <...>
+    if (ch === 0x3c) {
+      if (i + 1 < len && raw.charCodeAt(i + 1) === 0x3c) {
+        i += 2;
+        continue;
+      }
+      i += 1;
+      while (i < len && raw.charCodeAt(i) !== 0x3e) {
+        i += 1;
+      }
+      if (i < len) i += 1;
+      continue;
+    }
+
+    // 4. PDF Name token: /Name
+    if (ch === 0x2f) {
+      i += 1;
+      const start = i;
+      while (i < len && !isPdfWhitespace(raw.charCodeAt(i)) && !isPdfDelimiter(raw.charCodeAt(i))) {
+        i += 1;
+      }
+      if (i > start) {
+        const decodedName = decodePdfNameToken(raw.slice(start, i));
+        if (FORBIDDEN_PDF_ACTIVE_NAMES.has(decodedName)) {
+          return badCv("ملف PDF يحتوي على عناصر تفاعلية غير مسموحة");
+        }
+      }
+      continue;
+    }
+
+    // 5. Binary stream ... endstream block
+    if (
+      ch === 0x73 && // 's'
+      raw.startsWith("stream", i) &&
+      (i === 0 || isPdfWhitespace(raw.charCodeAt(i - 1)) || isPdfDelimiter(raw.charCodeAt(i - 1)))
+    ) {
+      let after = i + 6;
+      while (after < len && (raw.charCodeAt(after) === 0x20 || raw.charCodeAt(after) === 0x09)) {
+        after += 1;
+      }
+      if (after < len && (raw.charCodeAt(after) === 0x0a || raw.charCodeAt(after) === 0x0d)) {
+        if (raw.charCodeAt(after) === 0x0d && after + 1 < len && raw.charCodeAt(after + 1) === 0x0a) {
+          after += 2;
+        } else {
+          after += 1;
+        }
+        const endIdx = raw.indexOf("endstream", after);
+        if (endIdx === -1) {
+          break;
+        }
+        i = endIdx + 9;
+        continue;
+      }
+    }
+
+    i += 1;
   }
 }
 

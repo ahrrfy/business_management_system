@@ -1,5 +1,6 @@
 import {
   POS_STATION_LABEL,
+  ROLE_TEMPLATES,
   applyPermissionOverrides,
   deriveEffectiveAccess,
   diffFromTemplate,
@@ -37,18 +38,42 @@ const STATION_CLS: Record<PosStation, string> = {
 
 export function EffectiveAccessPreview({
   role,
+  isOwner,
   override,
+  operationPolicy,
   summary,
   title = "الأثر الفعليّ لهذا الحساب",
 }: {
   role: RoleKey | string | undefined;
+  isOwner?: boolean;
   override?: PermissionMap | null;
+  operationPolicy?: OperationPolicy | null;
   /** ملخّصٌ محسوبٌ مسبقاً (خادمياً) — يُستعمل مباشرةً بدل إعادة الاشتقاق (يصدق على الأدوار المخصّصة). */
   summary?: EffectiveAccessSummary;
   title?: string;
 }) {
-  const eff = summary ?? deriveEffectiveAccess(role, override ?? null);
-  const isAdmin = role === "admin" && summary === undefined;
+  const normalizedRole = (role ?? "cashier") as RoleKey;
+  const computedSummary = summary ?? (
+    isOwner === true
+      ? deriveEffectiveAccess("admin", null)
+      : operationPolicy
+        ? deriveOperationAccess({
+            role: normalizedRole,
+            isOwner: false,
+            operationPolicyEnabled: true,
+            resolvedOperationPolicy: resolveOperationPolicy(
+              normalizedRole,
+              applyPermissionOverrides(ROLE_TEMPLATES[normalizedRole] ?? {}, override ?? null),
+              null,
+              operationPolicy,
+              override ?? null,
+              { permissionsOverride: override ?? null },
+            ),
+          })
+        : deriveEffectiveAccess(role, override ?? null)
+  );
+  const eff = computedSummary;
+  const isFullSystem = (role === "admin" || isOwner === true) && summary === undefined;
 
   return (
     <div className="rounded-lg border bg-muted/20 p-3 space-y-2" role="status" aria-live="polite">
@@ -56,8 +81,8 @@ export function EffectiveAccessPreview({
       {/* أقسام نقطة البيع التي سيفتحها فعلاً */}
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-xs text-muted-foreground">أقسام نقطة البيع:</span>
-        {isAdmin ? (
-          <span className="text-xs font-medium">كل الأقسام (مدير النظام)</span>
+        {isFullSystem ? (
+          <span className="text-xs font-medium">{isOwner && role !== "admin" ? "كل الأقسام (المالك)" : "كل الأقسام (مدير النظام)"}</span>
         ) : eff.stations.length === 0 ? (
           <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
             <Lock aria-hidden className="size-3" /> لا قسم بيع
@@ -92,17 +117,24 @@ export function EffectiveAccessPreview({
  */
 export function EffectiveAccessForAssignment({
   role,
+  isOwner,
   permsOverride,
+  operationPolicy,
   customRoleId,
   customRoles,
   title,
 }: {
   role: RoleKey | string;
+  isOwner?: boolean;
   permsOverride: PermissionMap | null | undefined;
+  operationPolicy?: OperationPolicy | null;
   customRoleId: number | null;
   customRoles: { id: number | string; key?: string; baseRole?: string; permissions?: unknown; operationPolicy?: OperationPolicy | null }[];
   title?: string;
 }) {
+  if (isOwner === true) {
+    return <EffectiveAccessPreview role={role} isOwner title={title} />;
+  }
   if (customRoleId != null) {
     const cr = customRoles.find((r) => Number(r.id) === customRoleId);
     if (!cr || !cr.baseRole) {
@@ -117,12 +149,13 @@ export function EffectiveAccessForAssignment({
         ? buildDefaultRoleOperationPolicy(cr.key, base, effectivePermissions)
         : null
     );
-    if (inheritedOperationPolicy) {
+    if (inheritedOperationPolicy || operationPolicy) {
       const summary = deriveOperationAccess({
         role: base,
+        isOwner: false,
         operationPolicyEnabled: true,
         resolvedOperationPolicy: resolveOperationPolicy(
-          base, effectivePermissions, inheritedOperationPolicy, null, override,
+          base, effectivePermissions, inheritedOperationPolicy, operationPolicy ?? null, override,
           { permissionsOverride: permsOverride },
         ),
       });
@@ -130,5 +163,12 @@ export function EffectiveAccessForAssignment({
     }
     return <EffectiveAccessPreview role={base} override={override} title={title} />;
   }
-  return <EffectiveAccessPreview role={role} override={permsOverride ?? null} title={title} />;
+  return (
+    <EffectiveAccessPreview
+      role={role}
+      override={permsOverride ?? null}
+      operationPolicy={operationPolicy ?? null}
+      title={title}
+    />
+  );
 }

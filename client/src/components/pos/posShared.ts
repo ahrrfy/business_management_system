@@ -140,6 +140,7 @@ export type Receipt = {
   printTime?: string;
   cashierName?: string;
   customerName?: string;
+  customerPhone?: string;
   /** G3 (١١/٨): رقم الوردية — يُطبع في ترويسة الإيصال لتوثيق أصل المعاملة (invoices.shiftId). */
   shiftId?: number | null;
   lines: {

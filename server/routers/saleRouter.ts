@@ -1002,6 +1002,9 @@ export function buildSalesListConds(
       or(
         sql`${invoices.invoiceNumber} LIKE ${raw} ESCAPE '!'`,
         sql`coalesce(${customers.searchNorm}, '') LIKE ${folded} ESCAPE '!'`,
+        sql`coalesce(${workOrderInvoiceCustomer.searchNorm}, '') LIKE ${folded} ESCAPE '!'`,
+        sql`coalesce(${invoices.contactName}, '') LIKE ${raw} ESCAPE '!'`,
+        sql`coalesce(${deliveryConsignments.recipientName}, '') LIKE ${raw} ESCAPE '!'`,
         // ١٨/٨ (بلاغ المالك): **رقم أمر الشغل** — هو الرقم الذي بيد الزبون وعلى باركود
         // التذكرة (`WO-1-…`)، بينما الفاتورة تُرقَّم من مولّدٍ آخر (`INV-1-…`) و`sourceId`
         // يحمل المعرّف العدديّ `WO-{id}` لا رقم الأمر ⇒ مسحُ التذكرة في شاشة الفواتير كان
@@ -2112,8 +2115,6 @@ export const saleRouter = router({
         requestReview: z.boolean().optional(),
         reason: z.string().trim().min(3, "اكتب سبب التصحيح").max(500),
         clientRequestId: z.string().min(1).max(80).optional(),
-        // موافقة مدير لتجاوز حدّ الائتمان أو البيع تحت التكلفة في السطور المصحّحة.
-        managerApproval: managerApprovalSchema.optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -2127,7 +2128,6 @@ export const saleRouter = router({
       // كلمة مرور الاعتماد القديمة لا تُخزَّن إطلاقاً. الاعتماد الآن قرار مستخدمٍ ثانٍ
       // على طلب صفر الأثر، وهو نفسه سلطة تجاوز الائتمان/السعر عند التنفيذ.
       const {
-        managerApproval: _managerApproval,
         reason,
         clientRequestId,
         originalInvoiceId,
@@ -2386,7 +2386,7 @@ export const saleRouter = router({
               >`COALESCE(${invoices.customerId}, ${workOrders.customerId})`,
               customerName: sql<
                 string | null
-              >`COALESCE(${customers.name}, ${workOrderInvoiceCustomer.name})`,
+              >`COALESCE(${customers.name}, ${workOrderInvoiceCustomer.name}, NULLIF(${invoices.contactName}, ''), NULLIF(${deliveryConsignments.recipientName}, ''))`,
               customerPhone: sql<
                 string | null
               >`COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${workOrderInvoiceCustomer.whatsapp}, ''), NULLIF(${workOrderInvoiceCustomer.phone}, ''), NULLIF(${invoices.contactPhone}, ''), NULLIF(${deliveryConsignments.recipientPhone}, ''))`,
@@ -2536,6 +2536,10 @@ export const saleRouter = router({
           .leftJoin(customers, eq(invoices.customerId, customers.id))
           .leftJoin(shifts, eq(shifts.id, invoices.shiftId))
           .leftJoin(workOrders, eq(workOrders.invoiceId, invoices.id))
+          .leftJoin(
+            workOrderInvoiceCustomer,
+            eq(workOrders.customerId, workOrderInvoiceCustomer.id),
+          )
           .leftJoin(
             deliveryConsignments,
             and(

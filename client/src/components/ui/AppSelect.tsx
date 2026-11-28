@@ -172,6 +172,7 @@ function convertChildren(
 interface ParsedOptionItem {
   value: string;
   labelText: string;
+  searchMeta?: string;
   children: React.ReactNode;
   disabled: boolean;
   groupLabel?: string;
@@ -195,17 +196,28 @@ function parseOptionsTree(
       const props = child.props as {
         value?: string | number;
         disabled?: boolean;
+        keywords?: string | string[];
+        searchText?: string;
+        title?: string;
+        "data-keywords"?: string;
+        "data-search"?: string;
         children?: React.ReactNode;
       };
       const raw = props.value;
       const value = raw == null ? "" : String(raw);
       const labelText = extractText(props.children);
+      const kw = Array.isArray(props.keywords) ? props.keywords.join(" ") : (props.keywords ?? "");
+      const searchMeta = [kw, props.searchText, props["data-keywords"], props["data-search"], props.title]
+        .filter(Boolean)
+        .join(" ")
+        .trim();
       if (value === "" && extractedPlaceholder.text == null) {
         extractedPlaceholder.text = labelText.trim() || null;
       }
       out.push({
         value,
         labelText,
+        searchMeta: searchMeta || undefined,
         children: props.children,
         disabled: Boolean(props.disabled),
         groupLabel,
@@ -548,7 +560,7 @@ function SearchableAppSelect({
     if (searchTokens.length === 0) return allOptions;
     return allOptions.filter((opt) => {
       const haystack = normalizeSearchText(
-        `${opt.labelText} ${opt.value} ${opt.groupLabel ?? ""}`,
+        `${opt.labelText} ${opt.value} ${opt.groupLabel ?? ""} ${opt.searchMeta ?? ""}`,
       );
       return searchTokens.every((tok) => haystack.includes(tok));
     });

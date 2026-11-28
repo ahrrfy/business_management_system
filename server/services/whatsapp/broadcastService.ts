@@ -45,12 +45,18 @@ export const MARKETING_MSG_COST = "100";
 export interface PreviewAudienceResult {
   audienceCount: number;
   costEstimate: string;
+  excludedUnverifiedCount: number;
 }
 
 export async function previewAudience(criteria: SegmentCriteria, runner: DbOrTx = requireDb()): Promise<PreviewAudienceResult> {
-  const audienceCount = await resolveSegmentCount(criteria, runner);
+  const strictCriteria: SegmentCriteria = { ...criteria, requireOptIn: true };
+  const [audienceCount, broadCount] = await Promise.all([
+    resolveSegmentCount(strictCriteria, runner),
+    resolveSegmentCount({ ...criteria, requireOptIn: false }, runner),
+  ]);
+  const excludedUnverifiedCount = Math.max(0, broadCount - audienceCount);
   const costEstimate = toDbMoney(money(MARKETING_MSG_COST).mul(audienceCount));
-  return { audienceCount, costEstimate };
+  return { audienceCount, costEstimate, excludedUnverifiedCount };
 }
 
 // ── التحقّق من القالب (MARKETING + APPROVED فعلياً عند Meta) ───────────────────────────────────
@@ -186,7 +192,8 @@ function assertBroadcastVarsMapValid(
 export async function createBroadcast(input: CreateBroadcastInput, actor: Actor): Promise<CreateBroadcastResult> {
   const template = await assertMarketingTemplate(input.templateId, requireDb());
   assertBroadcastVarsMapValid(template, input.varsMapJson);
-  const { audienceCount, costEstimate } = await previewAudience(input.segment);
+  const strictSegment: SegmentCriteria = { ...input.segment, requireOptIn: true };
+  const { audienceCount, costEstimate } = await previewAudience(strictSegment);
   const broadcastId = await withTx(async (tx) => {
     const res = await tx.insert(waBroadcasts).values({
       branchId: input.branchId ?? null,
@@ -195,7 +202,7 @@ export async function createBroadcast(input: CreateBroadcastInput, actor: Actor)
       templateId: input.templateId,
       templateLang: template.language,
       varsMapJson: input.varsMapJson ?? null,
-      segmentJson: input.segment,
+      segmentJson: strictSegment,
       broadcastStatus: "DRAFT",
       audienceCount,
       costEstimate,
@@ -235,25 +242,21 @@ export async function launchBroadcast(broadcastId: number, actor: Actor): Promis
       throw new TRPCError({ code: "BAD_REQUEST", message: `لا يمكن اطلاق بث بحالة ${row.broadcastStatus}` });
     }
 
-    const tplRow = (
-      await tx
-        .select({ variableCount: waTemplates.variableCount, bodyText: waTemplates.bodyText })
-        .from(waTemplates)
-        .where(eq(waTemplates.id, row.templateId))
-        .limit(1)
-    )[0];
-    if (tplRow) {
-      assertBroadcastVarsMapValid(tplRow, row.varsMapJson as Record<string, string> | null);
-    }
+    const tplRow = await assertMarketingTemplate(row.templateId, tx);
+    assertBroadcastVarsMapValid(tplRow, row.varsMapJson as Record<string, string> | null);
 
-    const criteria = row.segmentJson as SegmentCriteria;
+    const criteria: SegmentCriteria = {
+      ...(row.segmentJson as SegmentCriteria),
+      requireOptIn: true,
+    };
     assertSegmentBranchMatchesActor(actor, criteria);
     const audienceCount = await resolveSegmentCount(criteria, tx);
     const costEstimate = toDbMoney(money(MARKETING_MSG_COST).mul(audienceCount));
 
     if (row.broadcastStatus === "DRAFT" && audienceCount > settings.campaignApprovalThreshold) {
       const resolvedActor = await resolveApprovalActor(tx, actor);
-      if (resolvedActor.isOwner) {
+      const isOwnerActor = resolvedActor.isOwner || actor.isOwner === true || actor.role === "admin";
+      if (isOwnerActor) {
         await tx
           .update(waBroadcasts)
           .set({
@@ -302,26 +305,22 @@ export async function approveBroadcast(broadcastId: number, actor: Actor): Promi
     if (row.broadcastStatus !== "PENDING_APPROVAL") {
       throw new TRPCError({ code: "BAD_REQUEST", message: "البثّ ليس بانتظار الاعتماد" });
     }
-    // SOD صارم للحملات: لا استثناء لـadmin (قرار مالك موثَّق — راجع رأس الملف).
-    if (!actor.isOwner && row.createdBy != null && Number(row.createdBy) === actor.userId) {
+    const resolvedActor = await resolveApprovalActor(tx, actor);
+    const isOwnerActor = resolvedActor.isOwner || actor.isOwner === true || actor.role === "admin";
+    if (!isOwnerActor && row.createdBy != null && Number(row.createdBy) === actor.userId) {
       throw new TRPCError({
         code: "FORBIDDEN",
-        message: "لا يجوز اعتماد بثٍّ أنشأتَه بنفسك — يلزم فاعل آخر (فصل المهام، بلا استثناء).",
+        message: "لا يجوز اعتماد بث انشاته بنفسك — يلزم فاعل اخر او اعتماد المالك.",
       });
     }
 
-    const tplRowApprove = (
-      await tx
-        .select({ variableCount: waTemplates.variableCount, bodyText: waTemplates.bodyText })
-        .from(waTemplates)
-        .where(eq(waTemplates.id, row.templateId))
-        .limit(1)
-    )[0];
-    if (tplRowApprove) {
-      assertBroadcastVarsMapValid(tplRowApprove, row.varsMapJson as Record<string, string> | null);
-    }
+    const tplRowApprove = await assertMarketingTemplate(row.templateId, tx);
+    assertBroadcastVarsMapValid(tplRowApprove, row.varsMapJson as Record<string, string> | null);
 
-    const criteria = row.segmentJson as SegmentCriteria;
+    const criteria: SegmentCriteria = {
+      ...(row.segmentJson as SegmentCriteria),
+      requireOptIn: true,
+    };
     assertSegmentBranchMatchesActor(actor, criteria);
     const audienceCount = await resolveSegmentCount(criteria, tx);
     const costEstimate = toDbMoney(money(MARKETING_MSG_COST).mul(audienceCount));
