@@ -826,6 +826,7 @@ function buildReviewSession(s: Awaited<ReturnType<typeof loadSessionHeader>>) {
     sessionType: s.sessionType,
     status: s.status,
     blind: !!s.blind,
+    waNotify: !!s.waNotify,
     thresholdPct: String(s.thresholdPct),
     thresholdValue: String(s.thresholdValue),
     dualThreshold: String(s.dualThreshold),

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Gift, Plus, Save, Star } from "lucide-react";
+import { Clock, Gift, Plus, Save, SlidersHorizontal, Star } from "lucide-react";
 
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { AppSelect } from "@/components/ui/AppSelect";
+import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { Field } from "@/components/product/variantBits";
 import { notify } from "@/lib/notify";
 import { DataTable } from "@/components/data-table/DataTable";
@@ -204,6 +205,47 @@ export default function LoyaltyManager() {
     entryType: ledgerFilter === "ALL" ? undefined : ledgerFilter,
   });
   const [form, setForm] = useState<FormState>(initial);
+  const [adjCustQuery, setAdjCustQuery] = useState("");
+  const [adjCustomerId, setAdjCustomerId] = useState<number | null>(null);
+  const [adjCustomerName, setAdjCustomerName] = useState("");
+  const [adjDelta, setAdjDelta] = useState("");
+  const [adjReason, setAdjReason] = useState("");
+  const [adjReqKey, setAdjReqKey] = useState(() => `loy-adj-${Date.now()}`);
+
+  const custSearchQ = trpc.customers.search.useQuery(
+    { q: adjCustQuery.trim(), limit: 15, offset: 0 },
+    { enabled: adjCustomerId == null && adjCustQuery.trim().length >= 2 },
+  );
+
+  const adjustPointsM = trpc.storeAdmin.loyalty.adjustPoints.useMutation({
+    onSuccess: async () => {
+      await Promise.all([
+        utils.storeAdmin.loyalty.overview.invalidate(),
+        utils.storeAdmin.loyalty.ledger.invalidate(),
+      ]);
+      notify.ok("تم تسجيل تسوية النقاط اليدوية في الدفتر");
+      setAdjDelta("");
+      setAdjReason("");
+      setAdjReqKey(`loy-adj-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
+    },
+    onError: (err) => notify.err(err),
+  });
+
+  const sweepExpiredM = trpc.storeAdmin.loyalty.sweepExpired.useMutation({
+    onSuccess: async (res) => {
+      await Promise.all([
+        utils.storeAdmin.loyalty.overview.invalidate(),
+        utils.storeAdmin.loyalty.ledger.invalidate(),
+      ]);
+      notify.ok(
+        res.expiredAccounts > 0
+          ? `تم انهاء صلاحية ${res.expiredPoints} نقطة عبر ${res.expiredAccounts} حساب`
+          : "لا توجد نقاط منتهية الصلاحية حاليا",
+      );
+    },
+    onError: (err) => notify.err(err),
+  });
+
   const save = trpc.storeAdmin.loyalty.saveProgram.useMutation({
     onSuccess: async () => {
       await Promise.all([
@@ -247,9 +289,19 @@ export default function LoyaltyManager() {
         title="الولاء والنقاط"
         description="تحكم مركزي في قواعد كسب النقاط وتحويلها إلى خصم. لا يظهر أو يُصرف أي رصيد خارج قواعد الخادم."
         actions={
-          <Button variant="outline" onClick={() => setForm(initial)}>
-            <Plus className="size-4" /> برنامج جديد
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              disabled={sweepExpiredM.isPending}
+              onClick={() => sweepExpiredM.mutate()}
+            >
+              <Clock className="size-4" />
+              {sweepExpiredM.isPending ? ACTION_LABELS.processing : "فحص انتهاء الصلاحية الان"}
+            </Button>
+            <Button variant="outline" onClick={() => setForm(initial)}>
+              <Plus className="size-4" /> برنامج جديد
+            </Button>
+          </div>
         }
       />
       <div className="grid gap-4 md:grid-cols-3">
@@ -397,6 +449,103 @@ export default function LoyaltyManager() {
           </CardContent>
         </Card>
       </div>
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <SlidersHorizontal className="size-4" />
+            تسوية رصيد نقاط يدوية (موثقة في الدفتر)
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-3 md:grid-cols-4 items-end">
+          <div className="space-y-1.5 md:col-span-1">
+            <label className="text-xs text-muted-foreground">العميل</label>
+            {adjCustomerId != null ? (
+              <div className="flex h-9 items-center justify-between rounded-md border bg-muted/40 px-2.5 text-xs">
+                <span className="truncate font-semibold">{adjCustomerName} (#{adjCustomerId})</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-xs"
+                  onClick={() => {
+                    setAdjCustomerId(null);
+                    setAdjCustomerName("");
+                  }}
+                >
+                  تغيير
+                </Button>
+              </div>
+            ) : (
+              <div className="relative">
+                <UnifiedSearchInput
+                  barcode={false}
+                  debounceMs={0}
+                  value={adjCustQuery}
+                  onChange={setAdjCustQuery}
+                  placeholder="ابحث باسم العميل او هاتفه..."
+                />
+                {adjCustQuery.trim().length >= 2 && (custSearchQ.data?.rows?.length ?? 0) > 0 && (
+                  <div className="absolute z-20 mt-1 max-h-44 w-full overflow-auto rounded-md border bg-popover shadow-md">
+                    {(custSearchQ.data?.rows ?? []).map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        className="block w-full border-b px-3 py-1.5 text-right text-xs last:border-0 hover:bg-muted"
+                        onClick={() => {
+                          setAdjCustomerId(Number(c.id));
+                          setAdjCustomerName(c.name);
+                          setAdjCustQuery("");
+                        }}
+                      >
+                        {c.name} {c.phone ? `— ${c.phone}` : ""}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          <Field label="مقدار التعديل (+ اضافة / - خصم)">
+            <Input
+              dir="ltr"
+              inputMode="decimal"
+              placeholder="مثال: 100 او -50"
+              value={adjDelta}
+              onChange={(e) => setAdjDelta(e.target.value)}
+            />
+          </Field>
+          <Field label="سبب التسوية التدقيقي">
+            <Input
+              maxLength={200}
+              placeholder="مثال: تعويض خدمة عملاء معتمد"
+              value={adjReason}
+              onChange={(e) => setAdjReason(e.target.value)}
+            />
+          </Field>
+          <Button
+            type="button"
+            disabled={
+              adjustPointsM.isPending ||
+              adjCustomerId == null ||
+              !adjDelta.trim() ||
+              Number(adjDelta) === 0 ||
+              adjReason.trim().length < 4
+            }
+            onClick={() => {
+              if (adjCustomerId == null) return;
+              adjustPointsM.mutate({
+                customerId: adjCustomerId,
+                programId: form.id,
+                pointsDelta: adjDelta.trim(),
+                reason: adjReason.trim(),
+                idempotencyKey: adjReqKey,
+              });
+            }}
+          >
+            {adjustPointsM.isPending ? ACTION_LABELS.saving : "تنفيذ التسوية"}
+          </Button>
+        </CardContent>
+      </Card>
       <Card>
         <CardHeader>
           <CardTitle className="text-base">أعلى أرصدة العملاء</CardTitle>

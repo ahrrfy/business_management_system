@@ -27,7 +27,7 @@ import {
   type ClientVariant,
   type ParsedVariantRow,
 } from "@/lib/variants";
-import { checkVariantSanity } from "@shared/priceSanity";
+import { checkVariantSanity, classifySeverity } from "@shared/priceSanity";
 import {
   canCarryStockUsage,
   isSellableStockUsage,
@@ -57,11 +57,16 @@ export type ProductFormModel = {
   baseSku: string;
   /** سعرُ التكلفة المشترك (بالوحدة الأساس). */
   costPrice: string;
+  originalSharedCost?: string;
+  costChangeReason: string;
+  managerApprovalEmail?: string;
+  managerApprovalPassword?: string;
   /** الحدُّ الأدنى الافتراضيّ للمتغيّرات الجديدة. */
   defaultMin: string;
   isCustomizable: boolean;
   allowAutoCartRecommendations: boolean;
   isService: boolean;
+  isBundle: boolean;
   allowBackorder: boolean;
   isActive: boolean;
   stockUsage: StockUsage;
@@ -92,10 +97,14 @@ export function emptyProductFormModel(): ProductFormModel {
     categoryId: "",
     baseSku: "",
     costPrice: "",
+    costChangeReason: "",
+    managerApprovalEmail: "",
+    managerApprovalPassword: "",
     defaultMin: "0",
     isCustomizable: false,
     allowAutoCartRecommendations: true,
     isService: false,
+    isBundle: false,
     allowBackorder: false,
     isActive: true,
     stockUsage: "SALE_ONLY",
@@ -168,10 +177,15 @@ export function productFormModelFromDocument(d: ProductEditDocument): ProductFor
     categoryId: d.categoryId ?? "",
     baseSku,
     costPrice: sharedCost,
+    originalSharedCost: sharedCost,
+    costChangeReason: "",
+    managerApprovalEmail: "",
+    managerApprovalPassword: "",
     defaultMin: "0",
     isCustomizable: d.isCustomizable,
-    allowAutoCartRecommendations: d.allowAutoCartRecommendations,
+    allowAutoCartRecommendations: d.isBundle ? d.allowAutoCartRecommendations : d.allowAutoCartRecommendations,
     isService: d.isService,
+    isBundle: Boolean(d.isBundle),
     allowBackorder: d.allowBackorder,
     isActive: d.isActive,
     stockUsage: ((d as { stockUsage?: StockUsage | null }).stockUsage ?? "SALE_ONLY"),
@@ -275,6 +289,15 @@ export function validateProductForm(m: ProductFormModel): string[] {
     }));
     const blocker = checkVariantSanity(overrideCost, unitPricings).find((i) => i.level === "blocker");
     if (blocker) reasons.push(`[${v.color || v.sku || "متغيّر"}] ${blocker.message}`);
+    if (!m.isBundle && m.originalSharedCost !== undefined && isDbVariant(v.id)) {
+      const sev = classifySeverity(overrideCost, { oldCost: m.originalSharedCost });
+      if ((sev === "blocker" || sev === "catastrophic") && m.costChangeReason.trim().length < 10) {
+        reasons.push("تغيير التكلفة الجوهري يتطلب كتابة سبب رقابي من 10 احرف على الاقل.");
+      }
+      if (sev === "catastrophic" && (!m.managerApprovalEmail?.trim() || !m.managerApprovalPassword)) {
+        reasons.push("تغيير التكلفة الكارثي (10 اضعاف او اكثر) يتطلب اعتماد مدير ثان مستقل.");
+      }
+    }
   }
   return Array.from(new Set(reasons));
 }
@@ -301,7 +324,7 @@ export function buildCreateProductPayload(
 ): CreatePayload {
   const ownedStock = canCarryStockUsage({
     isService: m.isService,
-    isBundle: false,
+    isBundle: m.isBundle,
     isConsignment: m.consignment.isConsignment,
   });
   const effectiveStockUsage = ownedStock ? m.stockUsage : null;
@@ -372,13 +395,23 @@ export function buildCreateProductPayload(
 export function buildUpdateProductPayload(m: ProductFormModel, productId: number, updateReason?: string | null): UpdatePayload {
   const ownedStock = canCarryStockUsage({
     isService: m.isService,
-    isBundle: false,
+    isBundle: m.isBundle,
     isConsignment: m.consignment.isConsignment,
   });
-  const effectiveStockUsage = ownedStock ? m.stockUsage : undefined;
+  const effectiveStockUsage = ownedStock ? m.stockUsage : null;
+  const reasonTrimmed = m.costChangeReason.trim();
+  const hasManagerApproval = Boolean(m.managerApprovalEmail?.trim() && m.managerApprovalPassword);
   return {
     productId,
     updateReason: updateReason ?? undefined,
+    ...(hasManagerApproval
+      ? {
+          managerApproval: {
+            email: m.managerApprovalEmail!.trim(),
+            password: m.managerApprovalPassword!,
+          },
+        }
+      : {}),
     name: finalName(m) || null,
     productType: m.productType.trim() || null,
     brand: m.brand.trim() || null,
@@ -388,13 +421,11 @@ export function buildUpdateProductPayload(m: ProductFormModel, productId: number
     isCustomizable: m.isCustomizable,
     allowAutoCartRecommendations: m.allowAutoCartRecommendations,
     isService: m.isService,
-    // التبديل معطَّلٌ بصرياً على الخدمة، لكن قيمةً قديمة قد تبقى في الحالة ⇒ نُصفّرها فلا تصل تركيبةٌ يرفضها CHECK.
-    // Codex #1010: الأمانةُ أيضاً تمنع «يُباع بالطلب»، والخدمةُ تمنع الأمانة — نُصفّر المرفوضَ (نظير حمولة الإنشاء).
-    allowBackorder: m.isService || m.consignment.isConsignment ? false : m.allowBackorder,
+    allowBackorder: m.isService || m.isBundle || m.consignment.isConsignment ? false : m.allowBackorder,
     isActive: m.isActive,
-    ...(effectiveStockUsage !== undefined ? { stockUsage: effectiveStockUsage } : {}),
+    ...(ownedStock ? { stockUsage: m.stockUsage } : { stockUsage: null }),
     showInStore:
-      isSellableStockUsage(effectiveStockUsage ?? null) && !m.isService
+      (m.isBundle || isSellableStockUsage(effectiveStockUsage)) && !m.isService
         ? m.showInStore
         : false,
     showInReception: m.showInReception,
@@ -425,6 +456,7 @@ export function buildUpdateProductPayload(m: ProductFormModel, productId: number
         colorHex: v.colorHex || null,
         size: v.size.trim() || null,
         costPrice: v.priceOverride && v.costPrice.trim() ? v.costPrice.trim() : m.costPrice.trim(),
+        ...(reasonTrimmed ? { costChangeReason: reasonTrimmed } : {}),
         baseRetail: v.priceOverride && v.retail.trim() ? v.retail.trim() : undefined,
         minStock: clampInt(v.minStock),
         reorderPoint: clampInt(v.reorderPoint),

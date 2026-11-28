@@ -17,7 +17,9 @@ type Row = Review["rows"][number];
 type Target = { variantId: number; label: string } | null;
 type Pending = { isPending: boolean };
 import { variantDisplayName } from "@shared/variantDisplay";
-import { RefreshCw } from "lucide-react";
+import { Mail, RefreshCw } from "lucide-react";
+import { openWhatsApp } from "@/lib/whatsapp";
+import { internalUrl } from "@/lib/siteHosts";
 interface Props {
   conflictRow: Row | undefined;
   setConflictFor: (value: number | null) => void;
@@ -41,6 +43,7 @@ interface Props {
   setRecountReason: (value: string) => void;
   submitRecount: () => void;
   requestRecount: Pending;
+  sessionMeta?: { code: string; name: string; waNotify: boolean };
 }
 export function ReviewDecisionDialogs({
   conflictRow,
@@ -62,6 +65,7 @@ export function ReviewDecisionDialogs({
   setRecountReason,
   submitRecount,
   requestRecount,
+  sessionMeta,
 }: Props) {
   return (
     <>
@@ -257,6 +261,33 @@ export function ReviewDecisionDialogs({
             <Button variant="ghost" onClick={() => setRecountFor(null)}>
               إلغاء
             </Button>
+            {sessionMeta?.waNotify && recountFor && (
+              <Button
+                variant="outline"
+                className="text-[var(--brand-whatsapp)]"
+                disabled={
+                  !canOperation("stocktakes.requestRecount") ||
+                  requestRecount.isPending ||
+                  recountReason.trim().length < 3
+                }
+                onClick={() => {
+                  const targetLabel = recountFor.label;
+                  submitRecount();
+                  openWhatsApp(
+                    null,
+                    [
+                      "طلب اعادة عد في الجرد",
+                      `الجلسة: ${sessionMeta.name} (${sessionMeta.code})`,
+                      `الصنف: ${targetLabel}`,
+                      `رابط شاشة العد: ${internalUrl(`/count/${sessionMeta.code}`)}`,
+                      "يرجى فتح شاشة العد وتنفيذ مهمة اعادة العد الظاهرة اعلى الشاشة.",
+                    ].join("\n"),
+                  );
+                }}
+              >
+                <Mail aria-hidden className="size-4" /> ارسال واشعار واتساب
+              </Button>
+            )}
             <Button
               onClick={submitRecount}
               disabled={

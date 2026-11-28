@@ -22,6 +22,9 @@ import { BarcodePdfButton } from "@/components/product/BarcodePdfButton";
 import { UnitBarcodeAliases } from "@/components/product/UnitBarcodeAliases";
 import { UnitPriceHistory } from "@/components/product/UnitPriceHistory";
 import { ProductVersionHistory } from "@/components/product/ProductVersionHistory";
+import { ProductCustomizationTemplateEditor } from "@/components/product/ProductCustomizationTemplateEditor";
+import { ProductRelatedProductsEditor } from "@/components/product/ProductRelatedProductsEditor";
+import { classifySeverity } from "@shared/priceSanity";
 import { RecordForm } from "@/components/form/RecordForm";
 import { trpc } from "@/lib/trpc";
 import { confirm } from "@/lib/confirm";
@@ -150,6 +153,8 @@ export default function SimpleProductEditForm({
   const [sku, setSku] = useState("");
   const [costPrice, setCostPrice] = useState("");
   const [costChangeReason, setCostChangeReason] = useState("");
+  const [mgrEmail, setMgrEmail] = useState("");
+  const [mgrPassword, setMgrPassword] = useState("");
   const [minStock, setMinStock] = useState("0");
   const [reorderPoint, setReorderPoint] = useState("0");
   const [isCustomizable, setIsCustomizable] = useState(false);
@@ -369,6 +374,16 @@ export default function SimpleProductEditForm({
     const issues = checkVariantSanity(costPrice, unitPricings);
     const blocker = issues.find((i) => i.level === "blocker");
     if (blocker) return blocker.message;
+    const oldCostVal = product.data?.variants[0]?.costPrice ?? null;
+    if (!isCostLocked && hydrated && oldCostVal != null && costPrice.trim() !== String(oldCostVal).trim()) {
+      const sev = classifySeverity(costPrice, { oldCost: oldCostVal });
+      if ((sev === "blocker" || sev === "catastrophic") && costChangeReason.trim().length < 10) {
+        return "تغيير التكلفة الجوهري يتطلب كتابة سبب رقابي حقيقي من 10 احرف على الاقل.";
+      }
+      if (sev === "catastrophic" && (!mgrEmail.trim() || !mgrPassword)) {
+        return "تغيير التكلفة الكارثي (10 اضعاف او اكثر) يتطلب ادخال بيانات اعتماد مدير ثان مستقل.";
+      }
+    }
     return null;
   }
 
@@ -413,9 +428,17 @@ export default function SimpleProductEditForm({
     }));
     const unitBarcodes: Record<string, string> = {};
     for (const u of units) { const b = u.barcode.trim(); if (b) unitBarcodes[u.name.trim()] = b; }
+    if (isCustomizable) {
+      const tpl = await utils.catalog.customizationTemplate.fetch({ productId });
+      if (!tpl || !tpl.isActive || tpl.fields.filter((f) => f.isActive).length === 0) {
+        throw new Error("احفظ حقلا مفعلا واحدا على الاقل في قسم حقول التخصيص قبل تفعيل قابل للتخصيص حتى لا يتعطل الشراء في المتجر.");
+      }
+    }
     const recipeSubmission = recipeSave.prepare();
+    const hasMgrApproval = Boolean(mgrEmail.trim() && mgrPassword);
     const res = await update.mutateAsync({
       productId,
+      ...(hasMgrApproval ? { managerApproval: { email: mgrEmail.trim(), password: mgrPassword } } : {}),
       name: finalName || null,
       productType: productType.trim() || null,
       brand: brand.trim() || null,
@@ -457,8 +480,8 @@ export default function SimpleProductEditForm({
           size: null,
           costPrice: costPrice.trim(),
           costChangeReason:
-            Number(costPrice.trim() || 0) !== Number(product.data?.variants[0]?.costPrice ?? 0)
-              ? costChangeReason.trim() || "تعديل تكلفة من محرر السلعة البسيطة"
+            costPrice.trim() !== String(product.data?.variants[0]?.costPrice ?? "").trim()
+              ? costChangeReason.trim() || undefined
               : undefined,
           minStock: clampInt(minStock),
           reorderPoint: clampInt(reorderPoint),
@@ -745,15 +768,41 @@ export default function SimpleProductEditForm({
             )}
             {!isCostLocked &&
               hydrated &&
-              Number(costPrice.trim() || 0) !== Number(product.data?.variants[0]?.costPrice ?? 0) && (
-                <Input
-                  value={costChangeReason}
-                  onChange={(e) => setCostChangeReason(e.target.value)}
-                  placeholder="سبب تعديل التكلفة (اختياري — للتدقيق)"
-                  className="mt-1.5 h-8 text-xs"
-                  dir="auto"
-                />
-              )}
+              costPrice.trim() !== String(product.data?.variants[0]?.costPrice ?? "").trim() && (() => {
+                const sev = classifySeverity(costPrice, { oldCost: product.data?.variants[0]?.costPrice ?? null });
+                const mandatory = sev === "blocker" || sev === "catastrophic";
+                return (
+                  <div className="mt-1.5 space-y-1.5">
+                    <Input
+                      value={costChangeReason}
+                      onChange={(e) => setCostChangeReason(e.target.value)}
+                      placeholder={mandatory ? "سبب تعديل التكلفة الجوهري (الزامي — 10 احرف فاكثر)" : "سبب تعديل التكلفة (للتدقيق)"}
+                      className="h-8 text-xs"
+                      dir="auto"
+                    />
+                    {sev === "catastrophic" && (
+                      <div className="space-y-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2">
+                        <p className="text-[11px] font-bold text-[var(--sem-warn)]">تغيير تكلفة كارثي — يتطلب اعتماد مدير ثان مستقل:</p>
+                        <Input
+                          value={mgrEmail}
+                          onChange={(e) => setMgrEmail(e.target.value)}
+                          placeholder="البريد او اسم المستخدم للمدير المعتمد"
+                          className="h-7 text-xs"
+                          dir="ltr"
+                        />
+                        <Input
+                          type="password"
+                          value={mgrPassword}
+                          onChange={(e) => setMgrPassword(e.target.value)}
+                          placeholder="كلمة مرور المدير المعتمد"
+                          className="h-7 text-xs"
+                          dir="ltr"
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             {!isCostLocked && (
               <SimpleEditCostCoach
                 costPrice={costPrice}
@@ -882,6 +931,11 @@ export default function SimpleProductEditForm({
         onImagesChange={setImages}
         productExists
       />
+
+      {isCustomizable && (
+        <ProductCustomizationTemplateEditor productId={productId} enabled={isCustomizable} />
+      )}
+      <ProductRelatedProductsEditor productId={productId} />
 
       <ProductRecipeSection
         productId={productId}

@@ -182,7 +182,13 @@ export async function getProductForVariantEdit(productId: number, exec?: ReadDb)
       sortOrder: productImages.sortOrder,
     })
     .from(productImages)
-    .where(and(eq(productImages.productId, productId), isNull(productImages.variantId)))
+    .where(
+      and(
+        eq(productImages.productId, productId),
+        isNull(productImages.variantId),
+        eq(productImages.reviewStatus, "APPROVED"),
+      ),
+    )
     .orderBy(desc(productImages.isPrimary), asc(productImages.sortOrder), asc(productImages.id));
   const images: ProductImageRow[] = productImageRows.map((r) => ({
     id: Number(r.id),
@@ -238,7 +244,12 @@ export async function getProductForVariantEdit(productId: number, exec?: ReadDb)
   const vImages = await db
     .select()
     .from(productImages)
-    .where(inArray(productImages.variantId, variantIds))
+    .where(
+      and(
+        inArray(productImages.variantId, variantIds),
+        eq(productImages.reviewStatus, "APPROVED"),
+      ),
+    )
     .orderBy(desc(productImages.isPrimary), asc(productImages.sortOrder), asc(productImages.id));
 
   const priceOf = (unitId: number, tier: PriceTier) =>

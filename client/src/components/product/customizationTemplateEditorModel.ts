@@ -81,6 +81,17 @@ export function renameEditorOption(optionsText: string, value: string, label: st
   return serializeOptions(editorOptions(optionsText).map((option) => option.value === value ? { ...option, label } : option));
 }
 
+export function setEditorOptionPriceDelta(optionsText: string, value: string, priceDelta: string): string {
+  const clean = priceDelta.replace(/[^0-9.]/g, "") || "0";
+  return serializeOptions(editorOptions(optionsText).map((option) => option.value === value ? { ...option, priceDelta: clean } : option));
+}
+
+export function setEditorOptionValue(optionsText: string, currentValue: string, nextValue: string): string {
+  const clean = nextValue.replaceAll("|", "").trim();
+  if (!clean) return optionsText;
+  return serializeOptions(editorOptions(optionsText).map((option) => option.value === currentValue ? { ...option, value: clean } : option));
+}
+
 export function addEditorOption(optionsText: string): string {
   const options = editorOptions(optionsText);
   const usedValues = new Set(options.map((option) => option.value));

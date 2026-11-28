@@ -1549,11 +1549,12 @@ export async function priceOnlineOrderLines(
   const totalOfferBenefit = offerDiscount.plus(offerShippingWaiver);
 
   let couponShippingWaiver = money(0);
+  const couponPartialShipDisc = round2(Decimal.max(0, money(options.coupon?.shippingDiscountAmount ?? 0)));
   if (
-    options.coupon?.freeShipping &&
-    couponEval?.freeShippingPromotion != null &&
     minSpendSatisfied &&
-    options.deliveryContext
+    options.deliveryContext &&
+    ((options.coupon?.freeShipping && couponEval?.freeShippingPromotion != null) ||
+      (!options.coupon?.freeShipping && couponPartialShipDisc.gt(0)))
   ) {
     const { actualDeliveryFee, freeShippingThreshold } = options.deliveryContext;
     const thresholdFree = Boolean(
@@ -1562,7 +1563,9 @@ export async function priceOnlineOrderLines(
       retailSubtotal.gte(freeShippingThreshold),
     );
     if (!thresholdFree && actualDeliveryFee.gt(0)) {
-      couponShippingWaiver = actualDeliveryFee;
+      couponShippingWaiver = options.coupon?.freeShipping
+        ? actualDeliveryFee
+        : round2(Decimal.min(actualDeliveryFee, couponPartialShipDisc));
     }
   }
 
@@ -1814,30 +1817,31 @@ export async function totalOnlineOrderQuote(
     ? money(applicableThresholdStr)
     : null;
   const freeThreshold = configuredThreshold?.gt(0) ? configuredThreshold : null;
-  if (couponShipping && money(couponShipping.shippingDiscountAmount).gt(0) && !couponShipping.freeShipping) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: appErrorMessage({
-        what: "تعذّر تطبيق خصم الشحن",
-        why: "الخصم الجزئي على أجور الشحن غير مدعوم في متجر التوصيل، الدعم مخصص للشحن المجاني الكامل",
-        doThis: "استخدم كوبون شحن مجاني كامل أو كوبون خصم على الأصناف",
-      }),
-    });
-  }
-
   const thresholdFree = Boolean(freeThreshold && eligibilitySubtotal.gte(freeThreshold));
   const offerFree = Boolean(offerFreeShipping && !thresholdFree && actualDeliveryFee.gt(0));
-  const couponFree = Boolean(
+  const couponFullFree = Boolean(
     couponShipping?.freeShipping && !thresholdFree && !offerFree && actualDeliveryFee.gt(0),
   );
+  const partialShipDiscount =
+    !thresholdFree &&
+    !offerFree &&
+    !couponFullFree &&
+    actualDeliveryFee.gt(0) &&
+    couponShipping &&
+    money(couponShipping.shippingDiscountAmount ?? 0).gt(0)
+      ? round2(Decimal.min(actualDeliveryFee, Decimal.max(0, money(couponShipping.shippingDiscountAmount ?? 0))))
+      : round2(money(0));
+  const couponFree = couponFullFree || (actualDeliveryFee.gt(0) && partialShipDiscount.gte(actualDeliveryFee));
 
   const deliveryFree = thresholdFree || offerFree || couponFree;
   if (deliveryFree) {
     customerDeliveryFee = round2(money(0));
+  } else if (partialShipDiscount.gt(0)) {
+    customerDeliveryFee = round2(Decimal.max(0, actualDeliveryFee.minus(partialShipDiscount)));
   }
 
-  const deliveryWaivedAmount = deliveryFree ? actualDeliveryFee : round2(money(0));
-  const couponDeliveryWaivedAmount = couponFree ? actualDeliveryFee : round2(money(0));
+  const couponDeliveryWaivedAmount = couponFullFree ? actualDeliveryFee : partialShipDiscount;
+  const deliveryWaivedAmount = thresholdFree || offerFree ? actualDeliveryFee : couponDeliveryWaivedAmount;
   const total = round2(subtotal.plus(customerDeliveryFee));
   if (!total.isFinite() || total.gt(MAX_ONLINE_ORDER_MONEY)) {
     throw new TRPCError({
@@ -1855,7 +1859,7 @@ export async function totalOnlineOrderQuote(
     deliveryFree,
     deliveryWaivedAmount: deliveryWaivedAmount.toFixed(2),
     couponDeliveryWaivedAmount: couponDeliveryWaivedAmount.toFixed(2),
-    couponShippingApplied: couponFree,
+    couponShippingApplied: couponFree || partialShipDiscount.gt(0),
     offerShippingApplied: offerFree,
     freeShippingThreshold: freeThreshold?.toFixed(2) ?? null,
     freeShippingRemaining: freeThreshold
@@ -1961,10 +1965,10 @@ export async function quoteOnlineOrder(
       const couponShipping =
         pricing.benefit.type === "COUPON" &&
         pricing.benefit.couponShippingActive &&
-        lockedCoupon?.freeShipping
+        (lockedCoupon?.freeShipping || money(lockedCoupon?.shippingDiscountAmount ?? 0).gt(0))
           ? {
-              freeShipping: true,
-              shippingDiscountAmount: lockedCoupon.shippingDiscountAmount,
+              freeShipping: Boolean(lockedCoupon?.freeShipping),
+              shippingDiscountAmount: lockedCoupon?.shippingDiscountAmount,
             }
           : null;
       const totals = await totalOnlineOrderQuote(
@@ -2415,10 +2419,10 @@ async function createOnlineOrderAttempt(
     const couponShipping =
       currentPricing.benefit.type === "COUPON" &&
       currentPricing.benefit.couponShippingActive &&
-      lockedCoupon?.freeShipping
+      (lockedCoupon?.freeShipping || money(lockedCoupon?.shippingDiscountAmount ?? 0).gt(0))
         ? {
-            freeShipping: true,
-            shippingDiscountAmount: lockedCoupon.shippingDiscountAmount,
+            freeShipping: Boolean(lockedCoupon?.freeShipping),
+            shippingDiscountAmount: lockedCoupon?.shippingDiscountAmount,
           }
         : null;
     const quoteTotals = await totalOnlineOrderQuote(

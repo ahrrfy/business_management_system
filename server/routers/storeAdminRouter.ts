@@ -83,11 +83,19 @@ import { withTx } from "../services/tx";
 import { assertValidImageDataUrl } from "../lib/imageValidation";
 import { assertSafeBannerCtaUrl } from "../lib/bannerSafety";
 import {
+  adjustLoyaltyPoints,
   listLoyaltyLedgerEntries,
   listLoyaltyPrograms,
   loyaltyOverview,
   saveLoyaltyProgram,
+  sweepExpiredLoyaltyPoints,
 } from "../services/storeAdmin/loyaltyService";
+import {
+  executeStorefrontAccountDeletionRequest,
+  getStorefrontAccountDeletionRequest,
+  listStorefrontAccountDeletionRequests,
+  rejectStorefrontAccountDeletionRequest,
+} from "../services/storefrontAccountDeletionService";
 import {
   approveStorefrontPushCampaign,
   cancelStorefrontPushCampaign,
@@ -944,6 +952,43 @@ const loyaltyRouter = router({
     maxRedeemPercent: z.number().int().min(0).max(100),
     expiresAfterDays: z.number().int().min(1).max(3650).nullable(),
   })).mutation(async ({ input, ctx }) => saveLoyaltyProgram(input, ctx.user.id)),
+  adjustPoints: storeGlobalAdminProcedure
+    .input(
+      z.object({
+        customerId: z.number().int().positive(),
+        programId: z.number().int().positive().optional(),
+        pointsDelta: z.string().regex(/^-?\d{1,10}(?:\.\d{1,2})?$/),
+        reason: z.string().trim().min(4).max(240),
+        idempotencyKey: z.string().trim().min(8).max(96),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const result = await adjustLoyaltyPoints(input, ctx.user.id);
+      await logAudit(ctx, {
+        action: "store.loyalty.adjustPoints",
+        entityType: "loyaltyAccount",
+        entityId: result.accountId,
+        newValue: {
+          customerId: input.customerId,
+          pointsDelta: result.pointsDelta,
+          balanceAfter: result.balanceAfter,
+          reason: input.reason,
+        },
+      });
+      return result;
+    }),
+  sweepExpired: storeGlobalAdminProcedure.mutation(async ({ ctx }) => {
+    const result = await sweepExpiredLoyaltyPoints({ force: true });
+    if (result.expiredAccounts > 0) {
+      await logAudit(ctx, {
+        action: "store.loyalty.sweepExpired",
+        entityType: "loyaltyProgram",
+        entityId: 0,
+        newValue: result,
+      });
+    }
+    return result;
+  }),
 });
 
 /** حملات إشعارات العملاء: فصل مسودة/اعتماد/جدولة يمنع إطلاق الإعلان من شاشة التحرير مباشرة. */
@@ -1033,6 +1078,66 @@ const quoteRequestsRouter = router({
     }),
 });
 
+const accountDeletionsRouter = router({
+  list: storeGlobalAdminProcedure
+    .input(
+      z
+        .object({
+          status: z.enum(["PENDING_REVIEW", "COMPLETED", "REJECTED"]).optional(),
+          limit: z.number().int().min(1).max(300).default(100),
+        })
+        .optional(),
+    )
+    .query(({ input }) => listStorefrontAccountDeletionRequests(input)),
+  get: storeGlobalAdminProcedure
+    .input(z.object({ requestId: z.number().int().positive() }))
+    .query(({ input }) => getStorefrontAccountDeletionRequest(input.requestId)),
+  execute: storeGlobalAdminProcedure
+    .input(z.object({ requestId: z.number().int().positive() }))
+    .mutation(async ({ input, ctx }) => {
+      const result = await executeStorefrontAccountDeletionRequest({
+        requestId: input.requestId,
+        actorUserId: ctx.user.id,
+      });
+      await logAudit(ctx, {
+        action: "store.account_deletion.execute",
+        entityType: "storefrontAccountDeletionRequest",
+        entityId: input.requestId,
+        newValue: {
+          requestNumber: result.requestNumber,
+          anonymizedCustomerId: result.anonymizedCustomerId,
+          status: "COMPLETED",
+        },
+      });
+      return result;
+    }),
+  reject: storeGlobalAdminProcedure
+    .input(
+      z.object({
+        requestId: z.number().int().positive(),
+        rejectionNote: z.string().trim().max(200).optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const result = await rejectStorefrontAccountDeletionRequest({
+        requestId: input.requestId,
+        rejectionNote: input.rejectionNote,
+        actorUserId: ctx.user.id,
+      });
+      await logAudit(ctx, {
+        action: "store.account_deletion.reject",
+        entityType: "storefrontAccountDeletionRequest",
+        entityId: input.requestId,
+        newValue: {
+          requestNumber: result.requestNumber,
+          status: "REJECTED",
+          rejectionNote: input.rejectionNote ?? null,
+        },
+      });
+      return result;
+    }),
+});
+
 export const storeAdminRouter = router({
   orders: ordersRouter,
   banners: bannersRouter,
@@ -1046,4 +1151,5 @@ export const storeAdminRouter = router({
   notifications: notificationsRouter,
   reviews: reviewsRouter,
   quoteRequests: quoteRequestsRouter,
+  accountDeletions: accountDeletionsRouter,
 });

@@ -32,6 +32,7 @@ import { confirm } from "@/lib/confirm";
 import { errMsg, notify } from "@/lib/notify";
 import { isNetworkError } from "@/lib/netError";
 import { fmtInt, formatQuantity } from "@/lib/money";
+import { openWhatsApp } from "@/lib/whatsapp";
 import {
   enqueue,
   newClientRequestId,
@@ -642,6 +643,15 @@ export default function MyStocktakeWorkspace() {
   /* ── تكليف مسلَّم: بطاقة شكر (ثم القائمة للقراءة فقط عند الطلب) ── */
   if (st.assignment.status === "SUBMITTED" && !showListAfterSubmit) {
     const movedToReview = st.session.status === "REVIEW";
+    const waNotify = Boolean(st.session.waNotify);
+    const waMsg = [
+      `سلمت عدي — جلسة الجرد «${st.session.name}» (${st.session.code})`,
+      `العامل: ${st.assignment.name}`,
+      st.assignment.zone ? `المنطقة: ${st.assignment.zone}` : "",
+      `تقدم الجلسة: ${fmtInt(overall.counted)}/${fmtInt(overall.total)}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
     return (
       <Card className="mx-auto mt-10 max-w-2xl">
         <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
@@ -657,6 +667,16 @@ export default function MyStocktakeWorkspace() {
               ? "اكتمل العدّ من جميع العمّال — الجلسة الآن قيد مراجعة المسؤول."
               : `بانتظار بقية الزملاء — تقدّم الجلسة ${fmtInt(overall.counted)}/${fmtInt(overall.total)} منتجاً.`}
           </p>
+          {waNotify && (
+            <Button
+              variant="outline"
+              size="lg"
+              className="h-11 px-6 text-sm font-bold"
+              onClick={() => openWhatsApp(null, waMsg)}
+            >
+              <Send className="size-4" aria-hidden /> ابلاغ المسؤول عبر واتساب
+            </Button>
+          )}
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"

@@ -23,10 +23,20 @@ import { cn } from "@/lib/utils";
 export interface PreviewBarcodePdfButtonProps {
   item: LabelRenderItem;
   size: LabelSize;
+  showName?: boolean;
+  showPrice?: boolean;
+  onBeforeDownload?: () => Promise<boolean>;
   className?: string;
 }
 
-export function PreviewBarcodePdfButton({ item, size, className }: PreviewBarcodePdfButtonProps) {
+export function PreviewBarcodePdfButton({
+  item,
+  size,
+  showName = true,
+  showPrice = true,
+  onBeforeDownload,
+  className,
+}: PreviewBarcodePdfButtonProps) {
   const [isDownloading, setIsDownloading] = useState(false);
   const generatePdfMut = trpc.catalog.generateBarcodePdf.useMutation();
 
@@ -40,13 +50,19 @@ export function PreviewBarcodePdfButton({ item, size, className }: PreviewBarcod
     if (!hasBarcode) return;
 
     downloadSingleBarcodePdf(
-      (input) => generatePdfMut.mutateAsync(input),
+      async (input) => {
+        if (onBeforeDownload) {
+          const ok = await onBeforeDownload();
+          if (!ok) throw new Error("تعذر حفظ الباركود في قاعدة البيانات قبل التصدير");
+        }
+        return generatePdfMut.mutateAsync({ ...input, showName, showPrice });
+      },
       {
         barcode: code,
-        productName: item.name,
-        unitName: item.attrs?.unitName,
-        retailPrice: item.price,
-        sku: item.sku,
+        productName: showName ? item.name : undefined,
+        unitName: showName ? item.attrs?.unitName : undefined,
+        retailPrice: showPrice ? item.price : undefined,
+        sku: showName ? item.sku : undefined,
         preset: opts.preset,
         widthMm: opts.useCurrentSize ? size.widthMm : undefined,
         heightMm: opts.useCurrentSize ? size.heightMm : undefined,

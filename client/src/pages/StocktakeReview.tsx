@@ -1167,7 +1167,7 @@ export default function StocktakeReview() {
         )}
       </Card>
 
-      <ReviewDecisionDialogs {...{ conflictRow, setConflictFor, canOperation, resolveConflict, isOperational, sessionId, openRecount, reopenFor, setReopenFor, reopenReason, setReopenReason, submitReopen, reopenItemReview, recountFor, setRecountFor, recountReason, setRecountReason, submitRecount, requestRecount }} />
+      <ReviewDecisionDialogs {...{ conflictRow, setConflictFor, canOperation, resolveConflict, isOperational, sessionId, openRecount, reopenFor, setReopenFor, reopenReason, setReopenReason, submitReopen, reopenItemReview, recountFor, setRecountFor, recountReason, setRecountReason, submitRecount, requestRecount }} sessionMeta={{ code: s.code, name: s.name, waNotify: Boolean(s.waNotify) }} />
       <ReviewApprovalDialogs {...{ valuationRefreshOpen, setValuationRefreshOpen, valuationIntegrity, valuationRefreshReason, setValuationRefreshReason, refreshOpeningValuation, submitValuationRefresh, canOperation, confirmOpen, setConfirmOpen, isOpening, s, autoCount, adjustExplicit, keepCount, totals, hasShort, hasOver, ledgerPreview, noReasonCount, negativeSettleCount, barriers, approve, sessionId, autoAdjust }} actorName={me.data?.name} />
     </div>
   );

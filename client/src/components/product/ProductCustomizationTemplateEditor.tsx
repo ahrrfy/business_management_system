@@ -212,16 +212,31 @@ function CustomizationTemplateSession({ productId, enabled }: { productId: numbe
       sortOrder: field.sortOrder || (index + 1) * 10,
       maxLength: field.maxLength ? Number(field.maxLength) : null,
       options: ["SELECT", "SWATCH"].includes(field.fieldType) ? parseOptions(field.optionsText) : [],
-      dependency: field.dependencyKey.trim() ? {
-        fieldKey: field.dependencyKey.trim(),
-        operator: field.dependencyOperator,
-        value: field.dependencyValues.split(",").map((value) => value.trim()).filter(Boolean),
-      } : null,
+      dependency: (() => {
+        if (!field.dependencyKey.trim()) return null;
+        const depVals = field.dependencyValues.split(",").map((value) => value.trim()).filter(Boolean);
+        return depVals.length > 0
+          ? { fieldKey: field.dependencyKey.trim(), operator: field.dependencyOperator, value: depVals }
+          : null;
+      })(),
       priceDelta: field.priceDelta || "0",
       isActive: field.isActive,
     })),
   });
+  const validateDependencies = (): string | null => {
+    for (const field of fields) {
+      if (field.dependencyKey.trim()) {
+        const vals = field.dependencyValues.split(",").map((v) => v.trim()).filter(Boolean);
+        if (vals.length === 0) {
+          return `حدد قيمة واحدة على الاقل لاظهار الحقل «${field.label || field.fieldKey}» او اختر يظهر دائما.`;
+        }
+      }
+    }
+    return null;
+  };
   const handleSave = async () => {
+    const depErr = validateDependencies();
+    if (depErr) { setStatus(depErr); return; }
     if (!beginOperation()) return;
     setStatus("");
     submittedSaveVersionRef.current = editVersionRef.current;
@@ -229,6 +244,8 @@ function CustomizationTemplateSession({ productId, enabled }: { productId: numbe
     finally { endOperation(); }
   };
   const handleCopy = async () => {
+    const depErr = validateDependencies();
+    if (depErr) { setStatus(depErr); return; }
     if (!beginOperation()) return;
     const sourceTemplate = templateInput();
     const submittedVersion = editVersionRef.current;

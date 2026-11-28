@@ -40,6 +40,8 @@ export interface GenerateBarcodePdfInput {
   brand?: string | null;
   modelName?: string | null;
   sku?: string | null;
+  showName?: boolean;
+  showPrice?: boolean;
   preset?: BarcodePdfPreset;
   widthMm?: number;
   heightMm?: number;
@@ -59,6 +61,8 @@ export interface BarcodeBatchItemInput {
   brand?: string | null;
   modelName?: string | null;
   sku?: string | null;
+  showName?: boolean;
+  showPrice?: boolean;
   count: number;
 }
 
@@ -67,6 +71,8 @@ export interface GenerateBarcodeBatchPdfInput {
   layout?: "individual_pages" | "a4_grid";
   widthMm?: number;
   heightMm?: number;
+  showName?: boolean;
+  showPrice?: boolean;
 }
 
 export interface GenerateBarcodeBatchPdfResult {
@@ -232,7 +238,9 @@ function renderSingleLabel(
   const centerX = ox + w / 2;
 
   // 1. أعلى الملصق: اسم المنتج (ديناميكي الحجم لمنع الاقتطاع)
-  const name = (input.productName || "").trim();
+  const allowName = input.showName !== false;
+  const allowPrice = input.showPrice !== false;
+  const name = allowName ? (input.productName || "").trim() : "";
   const maxTitleWidth = w - 12; // هوامش جانبية 6pt
 
   let titleFontSize = h >= 100 ? 10 : h >= 80 ? 8.5 : 7.5;
@@ -256,12 +264,16 @@ function renderSingleLabel(
     );
   }
 
-  // سطر إضافي للمواصفة/الوحدة إن اتسعت المساحة
-  const unit = (input.unitName || "").trim();
-  const brand = (input.brand || "").trim();
+  // سطر إضافي للمواصفة/الوحدة/الموديل/SKU إن اتسعت المساحة
+  const unit = allowName ? (input.unitName || "").trim() : "";
+  const brand = allowName ? (input.brand || "").trim() : "";
+  const modelName = allowName ? (input.modelName || "").trim() : "";
+  const sku = allowName ? (input.sku || "").trim() : "";
   const extraLine = [
     unit && unit !== "قطعة" ? `الوحدة: ${unit}` : null,
     brand ? `الماركة: ${brand}` : null,
+    modelName ? `الموديل: ${modelName}` : null,
+    sku ? `SKU: ${sku}` : null,
   ]
     .filter(Boolean)
     .join("  ·  ");
@@ -316,7 +328,7 @@ function renderSingleLabel(
 
   // 4. أسفل الملصق: السعر وهوية الشركة
   const footerY = oy + 4;
-  const priceVal = input.retailPrice ? String(input.retailPrice).trim() : "";
+  const priceVal = allowPrice && input.retailPrice ? String(input.retailPrice).trim() : "";
   if (priceVal && priceVal !== "0") {
     // تنسيق السعر بالأرقام اللاتينية مع د.ع
     const numPrice = Number(priceVal.replace(/[^0-9.]/g, ""));
@@ -385,7 +397,7 @@ function renderArtwork(
   });
 
   // اسم المنتج أعلى الباركود إن وُجد
-  const name = (input.productName || "").trim();
+  const name = input.showName !== false ? (input.productName || "").trim() : "";
   if (name) {
     drawArCentered(
       pg,
@@ -514,15 +526,20 @@ export async function generateBarcodeBatchPdf(
     throw new Error("لا توجد عناصر بباركود صالح لتوليد دفعة الملصقات");
   }
 
-  // توسيع العناصر بحسب عدد النسخ (مع سقف أمان أقصى 1000 ملصق للدفعة)
+  // توسيع العناصر بحسب عدد النسخ متوافقا مع سقف الواجهة والراوتر (500 للسطر و2500 للدفعة)
   const expanded: BarcodeBatchItemInput[] = [];
   for (const item of validItems) {
-    const qty = Math.min(Math.max(1, item.count), 200);
+    const qty = Math.min(Math.max(1, item.count), 500);
+    const mergedItem: BarcodeBatchItemInput = {
+      ...item,
+      showName: item.showName ?? input.showName,
+      showPrice: item.showPrice ?? input.showPrice,
+    };
     for (let i = 0; i < qty; i++) {
-      expanded.push(item);
-      if (expanded.length >= 1000) break;
+      expanded.push(mergedItem);
+      if (expanded.length >= 2500) break;
     }
-    if (expanded.length >= 1000) break;
+    if (expanded.length >= 2500) break;
   }
 
   const pdf = await PDFDocument.create();
