@@ -70,26 +70,51 @@ export function WaveHistory({
   async function runRevert(
     wave: { id: number; name: string; totalRows: number },
     force: boolean,
+    allowBelowCost = false,
   ): Promise<void> {
-    const res = await revertM.mutateAsync({ waveId: wave.id, force });
+    const res = await revertM.mutateAsync({
+      waveId: wave.id,
+      force,
+      allowBelowCost,
+    });
     await utils.priceWaves.list.invalidate();
     await utils.priceWaves.waveDetails.invalidate();
-    // التراجع تغييرُ أسعارٍ كالموجة تماماً ⇒ الكتالوج المخزَّن صار قديماً.
     await utils.catalog.invalidate();
     onError("");
     onInfo(
-      `تمّت الاستعادة: ${res.restoredRows} صفّاً عاد لسعره السابق (موجة تراجع #${res.waveId})` +
+      `تمت الاستعادة: ${res.restoredRows} صفا عاد لسعره السابق (موجة تراجع #${res.waveId})` +
         (res.conflicts.length
-          ? ` — تُرك ${res.conflicts.length} صفّاً تغيّر بعد الموجة.`
+          ? ` — ترك ${res.conflicts.length} صفا تغير بعد الموجة.`
           : "."),
     );
   }
 
-  /**
-   * التراجع بخطوةٍ واحدة في الحالة النظيفة، وبخطوتين حين يكون هناك تعارض: الخادم يرفض أوّلاً
-   * ويشرح **كم صفّاً تغيّر بعد الموجة**، ثم يقرّر المدير صراحةً استعادة الباقي. لا استعادةَ
-   * صامتة تمحو تغييراً أحدث، ولا طريقٌ مسدود بلا بديل.
-   */
+  function isBelowCostRevertError(err: any): boolean {
+    return (
+      err?.data?.code === "FORBIDDEN" &&
+      /تحت تكلفة|البيع بخسارة/.test(String(err?.message ?? ""))
+    );
+  }
+
+  async function confirmBelowCostAndRevert(
+    wave: { id: number; name: string; totalRows: number },
+    force: boolean,
+    message: string,
+  ): Promise<void> {
+    const okBelowCost = await confirm({
+      variant: "danger",
+      title: "اسعار مستعادة اقل من التكلفة الحالية",
+      description: `${message} هل تؤكد استعادة الاسعار السابقة رغم انخفاض بعض الاصناف دون تكلفتها الحالية؟`,
+      confirmText: "تأكيد الاستعادة دون التكلفة",
+    });
+    if (!okBelowCost) return;
+    try {
+      await runRevert(wave, force, true);
+    } catch (e3: any) {
+      onError(String(e3?.message ?? "تعذر التراجع"));
+    }
+  }
+
   async function doRevert(wave: {
     id: number;
     name: string;
@@ -98,29 +123,38 @@ export function WaveHistory({
     const ok = await confirm({
       variant: "warning",
       title: "التراجع عن موجة تسعير",
-      description: `سيعود ${wave.totalRows} صفّاً إلى سعره قبل موجة «${wave.name}». تُوثَّق الاستعادة كموجة تراجع، ولا يُمحى تاريخ الموجة الأصلية.`,
+      description: `سيعود ${wave.totalRows} صفا الى سعره قبل موجة «${wave.name}». توثق الاستعادة كموجة تراجع، ولا يمحى تاريخ الموجة الاصلية.`,
       confirmText: "تراجع",
     });
     if (!ok) return;
     try {
-      await runRevert(wave, false);
+      await runRevert(wave, false, false);
     } catch (e: any) {
-      const message = String(e?.message ?? "تعذّر التراجع");
+      const message = String(e?.message ?? "تعذر التراجع");
+      if (isBelowCostRevertError(e)) {
+        await confirmBelowCostAndRevert(wave, false, message);
+        return;
+      }
       if (e?.data?.code !== "CONFLICT") {
         onError(message);
         return;
       }
       const proceed = await confirm({
         variant: "warning",
-        title: "بعض الصفوف تغيّرت بعد هذه الموجة",
-        description: `${message} استعادتها تمحو تغييراً أحدث منها.`,
-        confirmText: "استعِد الباقي",
+        title: "بعض الصفوف تغيرت بعد هذه الموجة",
+        description: `${message} استعادتها تمحو تغييرا احدث منها.`,
+        confirmText: "استعد الباقي",
       });
       if (!proceed) return;
       try {
-        await runRevert(wave, true);
+        await runRevert(wave, true, false);
       } catch (e2: any) {
-        onError(String(e2?.message ?? "تعذّر التراجع"));
+        const message2 = String(e2?.message ?? "تعذر التراجع");
+        if (isBelowCostRevertError(e2)) {
+          await confirmBelowCostAndRevert(wave, true, message2);
+          return;
+        }
+        onError(message2);
       }
     }
   }

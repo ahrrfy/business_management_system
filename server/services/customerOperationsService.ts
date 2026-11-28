@@ -218,12 +218,24 @@ function derivedCustomers(input: CustomerOperationsInput): SQL {
         FROM ${customerNotes} n
         WHERE n.customerId = ${customers.id}
       ) AS lastContactAt,
-      (
-        SELECT r.promisedDate
-        FROM ${arReminders} r
-        WHERE r.customerId = ${customers.id}
-        ORDER BY r.id DESC
-        LIMIT 1
+      COALESCE(
+        (
+          SELECT r.promisedDate
+          FROM ${arReminders} r
+          WHERE r.customerId = ${customers.id}
+          ORDER BY r.id DESC
+          LIMIT 1
+        ),
+        (
+          SELECT DATE_FORMAT(n.followUpDate, '%Y-%m-%d')
+          FROM ${customerNotes} n
+          WHERE n.customerId = ${customers.id}
+            AND n.isResolved = 0
+            AND n.followUpDate IS NOT NULL
+            AND (n.note LIKE '%وعد بالدفع%' OR n.note LIKE '%وعد دفع%')
+          ORDER BY n.id DESC
+          LIMIT 1
+        )
       ) AS promisedDate,
       (
         SELECT DATE_FORMAT(r.createdAt, '%Y-%m-%d')

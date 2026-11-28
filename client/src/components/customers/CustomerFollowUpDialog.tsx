@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
+import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import {
   Dialog,
   DialogContent,
@@ -28,6 +30,8 @@ import {
 export interface FollowUpValue {
   note: string;
   followUpDate: string | null;
+  kind?: CustomerFollowUpKind;
+  outcome?: CustomerFollowUpOutcome;
 }
 
 export function CustomerFollowUpDialog({
@@ -82,15 +86,35 @@ export function CustomerFollowUpDialog({
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <Label htmlFor="follow-kind">نوع المتابعة</Label>
-            <select id="follow-kind" className="h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm" value={kind} onChange={(e) => setKind(e.target.value as CustomerFollowUpKind)}>
-              {CUSTOMER_FOLLOW_UP_KINDS.map((value) => <option key={value} value={value}>{CUSTOMER_FOLLOW_UP_KIND_LABEL[value]}</option>)}
-            </select>
+            <AppSelect
+              id="follow-kind"
+              value={kind}
+              onValueChange={(val) => {
+                const nextKind = val as CustomerFollowUpKind;
+                setKind(nextKind);
+                if (nextKind === "PROMISE") setOutcome("PROMISED");
+              }}
+            >
+              {CUSTOMER_FOLLOW_UP_KINDS.map((value) => (
+                <option key={value} value={value}>
+                  {CUSTOMER_FOLLOW_UP_KIND_LABEL[value]}
+                </option>
+              ))}
+            </AppSelect>
           </div>
           <div className="space-y-1">
             <Label htmlFor="follow-outcome">النتيجة</Label>
-            <select id="follow-outcome" className="h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm" value={outcome} onChange={(e) => setOutcome(e.target.value as CustomerFollowUpOutcome)}>
-              {CUSTOMER_FOLLOW_UP_OUTCOMES.map((value) => <option key={value} value={value}>{CUSTOMER_FOLLOW_UP_OUTCOME_LABEL[value]}</option>)}
-            </select>
+            <AppSelect
+              id="follow-outcome"
+              value={outcome}
+              onValueChange={(val) => setOutcome(val as CustomerFollowUpOutcome)}
+            >
+              {CUSTOMER_FOLLOW_UP_OUTCOMES.map((value) => (
+                <option key={value} value={value}>
+                  {CUSTOMER_FOLLOW_UP_OUTCOME_LABEL[value]}
+                </option>
+              ))}
+            </AppSelect>
           </div>
           <div className="space-y-1">
             <Label htmlFor="follow-amount">المبلغ المرتبط</Label>
@@ -99,6 +123,9 @@ export function CustomerFollowUpDialog({
           <div className="space-y-1">
             <Label htmlFor="follow-date">تاريخ المتابعة/الوعد</Label>
             <Input id="follow-date" type="date" dir="ltr" value={date} onChange={(e) => setDate(e.target.value)} />
+            {(kind === "PROMISE" || outcome === "PROMISED") && !date && (
+              <p className="text-[11px] text-destructive">حدد تاريخ وعد الدفع لتحديث حالة التحصيل والتذكيرات.</p>
+            )}
           </div>
           <div className="space-y-1 sm:col-span-2">
             <Label htmlFor="follow-details">تفاصيل</Label>
@@ -107,8 +134,11 @@ export function CustomerFollowUpDialog({
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>إلغاء</Button>
-          <Button onClick={() => onSubmit({ note, followUpDate: date || null })} disabled={submitting || !note}>
-            {submitting ? "جارٍ الحفظ…" : "حفظ المتابعة"}
+          <Button
+            onClick={() => onSubmit({ note, followUpDate: date || null, kind, outcome })}
+            disabled={submitting || !note || ((kind === "PROMISE" || outcome === "PROMISED") && !date)}
+          >
+            {submitting ? ACTION_LABELS.saving : "حفظ المتابعة"}
           </Button>
         </DialogFooter>
       </DialogContent>

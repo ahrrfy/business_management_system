@@ -712,7 +712,7 @@ export function BannerStudioComposer({
       isActive,
       effectiveFrom: effectiveFrom || null,
       effectiveTo: effectiveTo || null,
-      placement: placement === "SIDE" ? "HERO" : placement,
+      placement,
       renderMode: "PRESERVE_FULL",
       focusX: 50,
       focusY: 50,
@@ -1312,14 +1312,14 @@ export function BannerStudioComposer({
           {/* القسم 3: موضع الظهور والجدولة */}
           <section className="space-y-2.5 rounded-xl border border-border bg-muted/15 p-3">
             <span className="block text-xs font-bold text-foreground">3. أين يظهر البنر في المتجر؟</span>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <button
                 type="button"
                 onClick={() => setPlacement("HERO")}
                 className={`rounded-xl border p-2.5 text-right transition ${placement === "HERO" ? "border-primary bg-primary/10 font-bold" : "border-border bg-background hover:bg-accent"}`}
               >
                 <div className="text-xs font-bold">أعلى المتجر — البنر الرئيسي</div>
-                <div className="text-[11px] text-muted-foreground">يظهر أيضاً كبنر سياقي أعلى الفئة المستهدفة</div>
+                <div className="text-[11px] text-muted-foreground">يظهر كبنر سياقي أعلى الفئة المستهدفة</div>
               </button>
               <button
                 type="button"
@@ -1328,6 +1328,14 @@ export function BannerStudioComposer({
               >
                 <div className="text-xs font-bold">بين صفوف المنتجات — شريط فاصل</div>
                 <div className="text-[11px] text-muted-foreground">يفصل بين الأقسام أثناء التصفح</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlacement("SIDE")}
+                className={`rounded-xl border p-2.5 text-right transition ${placement === "SIDE" ? "border-primary bg-primary/10 font-bold" : "border-border bg-background hover:bg-accent"}`}
+              >
+                <div className="text-xs font-bold">جانبي / شريط عروض إضافي</div>
+                <div className="text-[11px] text-muted-foreground">يظهر ضمن مواضع العروض الجانبية والمساندة</div>
               </button>
             </div>
 

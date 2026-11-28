@@ -523,6 +523,22 @@ export async function postApprovedPurchaseInvoiceInTx(
   const variantById = new Map(variantRows.map((row) => [Number(row.id), row]));
 
   const invoiceDate = toDateStr(new Date(po.approvedAt));
+  let revisionDueDate: string | null = null;
+  if (po.settlementType !== "CASH" && revision.payloadCanonical) {
+    try {
+      const parsed = JSON.parse(revision.payloadCanonical) as { dueDate?: unknown };
+      if (typeof parsed.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dueDate)) {
+        revisionDueDate = parsed.dueDate;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  const effectiveDueDate =
+    po.settlementType === "CASH"
+      ? null
+      : revisionDueDate ??
+        (po.expectedDeliveryDate ? toDateStr(new Date(po.expectedDeliveryDate)) : null);
   const invoiceResult = await createSupplierInvoiceInTx(
     tx,
     {
@@ -531,7 +547,7 @@ export async function postApprovedPurchaseInvoiceInTx(
       branchId: Number(revision.branchId),
       externalInvoiceNumber: `AUTO-${po.poNumber}-R${revision.revisionNo}`,
       invoiceDate,
-      dueDate: null,
+      dueDate: effectiveDueDate,
       currency: revision.agreedCurrency,
       agreedRate:
         revision.agreedCurrency === "USD"

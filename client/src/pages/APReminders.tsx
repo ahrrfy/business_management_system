@@ -2,6 +2,7 @@
 // الموظف يسجّل «تمّت المتابعة» (يُخفيه ٧ أيام) أو يؤجّل بتاريخ وعد سداد. كل فعل يُسجَّل في `apReminders`
 // مع snapshots لحظية للتدقيق. تبريد ٧ أيام يمنع تكرار المورد. لا cron ولا أيّ مراسلة خارجية.
 import { useMemo, useState } from "react";
+import { baghdadTodayYmd } from "@shared/hr";
 import { FILTER_LABELS } from "@shared/uiContracts";
 import { CheckCircle2, SkipForward, Clock, RotateCcw, History, CalendarClock, Info, Bot, Printer, Download } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -211,11 +212,7 @@ export default function APReminders() {
   }
 
   function handleSendViaApi(row: QueueRow) {
-    if (allBranches) { notify.err("بدِّل لفرع محدَّد أولاً — لا يمكن الإرسال في عرض «كل الفروع»."); return; }
-    if (!row.phone) {
-      notify.err("لا رقم هاتف مسجَّل لهذا المورّد — أضف الهاتف من صفحة المورّد أولاً.");
-      return;
-    }
+    if (allBranches) { notify.err("بدل لفرع محدد اولا — لا يمكن الارسال في عرض «كل الفروع»."); return; }
     sendViaApi.mutate({
       supplierId: row.supplierId,
       totalUnpaidSnapshot: row.totalUnpaid,
@@ -234,7 +231,7 @@ export default function APReminders() {
     }
     const promise = promisedDate.trim();
     if (promise) {
-      const todayYmd = new Date().toISOString().slice(0, 10);
+      const todayYmd = baghdadTodayYmd();
       if (promise < todayYmd) {
         notify.err("تاريخ الوعد يجب ألّا يكون في الماضي");
         return;
@@ -301,17 +298,17 @@ export default function APReminders() {
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl border bg-muted/20 px-3.5 py-2 text-xs">
           <div className="flex items-center gap-1.5">
             <span className="text-muted-foreground">موردون بحاجة متابعة:</span>
-            <span className="font-extrabold tabular-nums">{queue.data.length}</span>
+            <span className="font-extrabold tabular-nums">{filteredQueue.length}</span>
           </div>
           <span className="text-border">|</span>
           <div className="flex items-center gap-1.5">
-            <span className="text-muted-foreground">إجمالي المستحقّات علينا:</span>
+            <span className="text-muted-foreground">اجمالي المستحقات علينا:</span>
             <span className="font-extrabold tabular-nums text-money-negative" dir="ltr">{fmtAmount(totalUnpaidSum)} د.ع</span>
           </div>
           <span className="text-border">|</span>
           <div className="flex items-center gap-1.5">
-            <span className="text-muted-foreground">أقدم تأخّر:</span>
-            <span className="font-extrabold tabular-nums">{queue.data[0]?.daysOverdue ?? 0} يوماً</span>
+            <span className="text-muted-foreground">اقدم تاخر:</span>
+            <span className="font-extrabold tabular-nums">{filteredQueue.reduce((max, r) => Math.max(max, r.daysOverdue), 0)} يوما</span>
           </div>
         </div>
       )}
@@ -496,7 +493,8 @@ function QueueTab({
             aria-label="شريحة التقادم"
             placeholder="كل شرائح التقادم"
           >
-            <option value="7-30">7-30 يوماً</option>
+            <option value="">كل شرائح التقادم</option>
+            <option value="7-30">7-30 يوما</option>
             <option value="31-60">31-60 يوماً</option>
             <option value="61-90">61-90 يوماً</option>
             <option value="90+">أكثر من 90 يوماً</option>
@@ -575,10 +573,10 @@ function QueueTab({
                           {
                             key: "send-api",
                             kind: "other",
-                            label: "أرسل عبر API",
+                            label: "تنبيه سداد داخلي (API)",
                             icon: Bot,
-                            disabled: actionsDisabled || !row.phone || sendingViaApiId === row.supplierId,
-                            disabledReason: actionsDisabled ? "بدِّل لفرع محدَّد أولاً" : !row.phone ? "لا رقم هاتف مسجّل" : "الإرسال قيد التنفيذ",
+                            disabled: actionsDisabled || sendingViaApiId === row.supplierId,
+                            disabledReason: actionsDisabled ? "بدل لفرع محدد اولا" : "الارسال قيد التنفيذ",
                             onSelect: () => onSendViaApi(row),
                             gate: { roles: ["manager", "warehouse", "purchasing"], module: "suppliers", level: "FULL" },
                           },
@@ -631,8 +629,10 @@ function HistoryTab({
       rows = rows.filter((r) => r.supplierName.toLowerCase().includes(s));
     }
     if (status) rows = rows.filter((r) => r.status === status);
-    if (from) rows = rows.filter((r) => new Date(r.createdAt).toISOString().slice(0, 10) >= from);
-    if (to) rows = rows.filter((r) => new Date(r.createdAt).toISOString().slice(0, 10) <= to);
+    const toBaghdadYmd = (v: string | Date) =>
+      new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Baghdad" }).format(new Date(v));
+    if (from) rows = rows.filter((r) => toBaghdadYmd(r.createdAt) >= from);
+    if (to) rows = rows.filter((r) => toBaghdadYmd(r.createdAt) <= to);
     return rows;
   }, [data, search, status, from, to]);
 
@@ -664,7 +664,8 @@ function HistoryTab({
             aria-label="الحالة"
             placeholder="كل الحالات"
           >
-            <option value="SENT">متابَع</option>
+            <option value="">كل الحالات</option>
+            <option value="SENT">متابع</option>
             <option value="SKIPPED">تأجيل/وعد</option>
           </AppSelect>
           <Input type="date" dir="ltr" value={from} onChange={(e) => setFrom(e.target.value)} className="h-9 w-36" aria-label="من تاريخ" />

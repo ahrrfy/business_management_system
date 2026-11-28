@@ -15,6 +15,7 @@ import { priceDecimalsFor } from "@shared/moneyPrecision";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { D, round2 } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { trpc } from "@/lib/trpc";
 import { calcLineTotal, calcMargin, calcUnitCost, fmtNum } from "./totals";
@@ -629,7 +630,7 @@ export function ProductTable({
                   </td>
                   {showIqdEquivalent && (
                     <td className={cn(td, "text-sm font-bold")} dir="ltr">
-                      {fmtNum(Number(lineTotal) * Number(purchaseRate))}
+                      {fmtNum(round2(D(lineTotal || 0).times(D(purchaseRate || 0))).toFixed(2))}
                     </td>
                   )}
                   <td className={td}>

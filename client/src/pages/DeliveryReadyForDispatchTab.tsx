@@ -394,6 +394,7 @@ export function DeliveryReadyForDispatchTab() {
                   deliveryAddress: deliveryAddress || ord.deliveryAddress || undefined,
                   notes: notes || undefined,
                   assignedUserId,
+                  collectCreditOnDelivery,
                   externalTrackingRef: externalTrackingRef || undefined,
                   clientRequestId: crypto.randomUUID(),
                 });

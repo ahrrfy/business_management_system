@@ -20,7 +20,7 @@ import {
   STOCKTAKE_SCOPE_LABEL,
   STOCKTAKE_STATUS_LABEL,
 } from "@/lib/printing/stocktakeTemplates";
-import { trpc } from "@/lib/trpc";
+import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { stocktakePrintState } from "@/lib/printing/stocktakePrintState";
 import { variantDisplayName, variantDescriptor } from "@shared/variantDisplay";
 import { useMemo } from "react";
@@ -29,57 +29,8 @@ import { Printer } from "lucide-react";
 
 // ─── شكل مخرج stocktakes.report المُستهلَك (العقد §٣ report + بنية §٤ review) ───
 
-type ReportDecision = {
-  action: "ADJUST" | "KEEP";
-  reason: string;
-  note?: string | null;
-  decidedByName?: string | null;
-  autoApplied?: boolean | null;
-  finalQty?: number | null;
-  diffQty?: number | null;
-  value?: string | null;
-} | null;
-
-type ReportRow = {
-  variantId: number;
-  productName: string;
-  variantName?: string | null;
-  sku?: string | null;
-  baseUnit?: string | null;
-  expectedQty?: number;
-  rawCount?: number | null;
-  netAfter?: number;
-  adjustedCount?: number | null;
-  bookNow?: number;
-  diff?: number | null;
-  value?: string | null;
-  decision: ReportDecision;
-};
-
-type ReportData = {
-  session: {
-    id: number;
-    code: string;
-    name: string;
-    branchName?: string | null;
-    scopeType?: string | null;
-    scopeLabel?: string | null;
-    sessionType?: "NORMAL" | "OPENING";
-    status: string;
-    blind?: boolean;
-    thresholdPct?: string | number | null;
-    thresholdValue?: string | number | null;
-    dualThreshold?: string | number | null;
-    createdAt?: string | null;
-    createdByName?: string | null;
-    submittedAt?: string | null;
-    firstSign?: { byName: string; at?: string | null } | null;
-    approved?: { byName: string; at?: string | null } | null;
-  };
-  assignments?: { name: string; zone?: string | null }[];
-  rows: ReportRow[];
-  ledger?: { shortExpense: string; overGain: string };
-};
+type ReportData = RouterOutputs["stocktakes"]["report"];
+type ReportRow = ReportData["rows"][number];
 
 // ─── أدوات عرض ───
 
@@ -157,8 +108,9 @@ export default function StocktakeReport() {
     { sessionId },
     { enabled: Number.isSafeInteger(sessionId) && sessionId > 0 && canOperation("stocktakes.report") },
   );
-  const qData = canOperation("stocktakes.report") ? q.data : undefined;
-  const data = qData as unknown as ReportData | undefined;
+  const data: ReportData | undefined = canOperation("stocktakes.report")
+    ? q.data
+    : undefined;
 
   // إعادة احتساب أقسام المحضر من الصفوف (decimal.js للمجاميع المالية — العقد §٢ و§٦ خطوة القيد)
   const calc = useMemo(() => {

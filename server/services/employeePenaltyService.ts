@@ -8,6 +8,7 @@ import { withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { money, round2, toDbMoney } from "./money";
 import { canCrossBranches } from "../lib/branchAuthority";
 import { lockHrEmployeeTx, resolveHrActorTx } from "./hr/resourceScope";
+import { wageProfileOf } from "./hr/wageProfile";
 import { readLockedPenaltyBreakdownsTx } from "./payroll/penaltyRead";
 import { historicalPenaltyAttestationMatches } from "./payroll/historicalPenaltyAttestation";
 
@@ -151,9 +152,45 @@ export async function createEmployeePenalty(
       }
 
       if (deductionDays.gt(0) && deductionAmount.lte(0)) {
-        // احتساب المبلغ تلقائياً من الأجر اليومي = (الراتب الأساس + البدلات) ÷ 30
         const gross = money(emp.salary ?? 0).plus(money(emp.allowances ?? 0));
-        const dailyRate = round2(gross.div(30));
+        let dailyRate = new Decimal(0);
+        if (emp.payType !== "hourly" && gross.gt(0)) {
+          // احتساب المبلغ تلقائياً للموظف الشهري = (الراتب الأساس + البدلات) ÷ 30
+          dailyRate = round2(gross.div(30));
+        } else {
+          // للموظف الساعي: اشتقاق أجر يوم العمل من جدول الدوام وأسعار الساعات المعتمدة
+          const profile = wageProfileOf(emp);
+          let totalScheduledDayPay = new Decimal(0);
+          let workingDaysCount = 0;
+          for (const [dayName, sched] of Object.entries(profile.workSchedule)) {
+            if (sched.hours <= 0) continue;
+            const rateNum =
+              profile.payType === "hourly"
+                ? profile.dayRates[dayName] > 0
+                  ? profile.dayRates[dayName]
+                  : (sched.rate ?? 0)
+                : sched.rate != null && sched.rate > 0
+                  ? sched.rate
+                  : profile.dayRates[dayName];
+            if (rateNum > 0) {
+              totalScheduledDayPay = totalScheduledDayPay.plus(
+                money(rateNum).times(sched.hours),
+              );
+              workingDaysCount += 1;
+            }
+          }
+          if (workingDaysCount > 0) {
+            dailyRate = round2(totalScheduledDayPay.div(workingDaysCount));
+          } else {
+            const positiveRates = Object.values(profile.dayRates).filter((r) => r > 0);
+            if (positiveRates.length > 0) {
+              const avgHourly = positiveRates
+                .reduce((acc, r) => acc.plus(money(r)), new Decimal(0))
+                .div(positiveRates.length);
+              dailyRate = round2(avgHourly.times(8));
+            }
+          }
+        }
         deductionAmount = round2(dailyRate.times(deductionDays));
       }
       if (deductionAmount.lte(0)) {

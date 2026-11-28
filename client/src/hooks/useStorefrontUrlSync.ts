@@ -85,7 +85,7 @@ export function parseStorefrontDestination(rawUrl: string): {
       return { deals: true, canonicalHref: "/store?deals=1" };
     }
 
-    const qText = parsed.searchParams.get("q")?.trim();
+    const qText = (parsed.searchParams.get("q") ?? parsed.searchParams.get("search"))?.trim();
     if (qText) {
       return { search: qText, canonicalHref: `/store?q=${encodeURIComponent(qText)}` };
     }

@@ -10,6 +10,7 @@ import {
   type PurchaseIntegrityRow,
 } from "@/components/purchases/PurchaseIntegrityWorkspace";
 import { ScopedBranchSelect, canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
+import { baghdadTodayYmd } from "@shared/hr";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 
@@ -18,9 +19,7 @@ export default function PurchaseIntegrityCases() {
   const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
   const [pickedBranchId, setPickedBranchId] = useState("");
-  const [cutoffDate, setCutoffDate] = useState(
-    new Date().toISOString().slice(0, 10),
-  );
+  const [cutoffDate, setCutoffDate] = useState(() => baghdadTodayYmd());
   const canCross = canUserCrossBranches(me.data);
   useEffect(() => {
     if (!pickedBranchId && me.data?.branchId != null) {

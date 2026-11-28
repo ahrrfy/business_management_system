@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   SALES_LEAD_SOURCES,
   SALES_LEAD_SOURCE_LABELS,
   type SalesLeadSource,
 } from "@shared/salesPipeline";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
+import { trpc } from "@/lib/trpc";
 import { localDateTime, usePipelineFormSession } from "./pipelineFormSession";
 import type { LeadRow, PipelineOptions } from "./types";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -61,11 +62,29 @@ export function LeadFormDialog({
   const [ownerId, setOwnerId] = useState("");
   const [nextFollowUpAt, setNextFollowUpAt] = useState("");
   const [reason, setReason] = useState("");
+  const [customerSearch, setCustomerSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(customerSearch.trim()), 200);
+    return () => clearTimeout(timer);
+  }, [customerSearch]);
   const defaultBranchId =
     initial?.branchId ??
     options.selectedBranchId ??
     options.branches[0]?.id ??
     null;
+  const scopedOptionsQ = trpc.salesPipeline.options.useQuery(
+    {
+      branchId: branchId ? Number(branchId) : defaultBranchId,
+      search: debouncedSearch || undefined,
+      includeCustomerId: customerId ? Number(customerId) : null,
+    },
+    {
+      enabled: open && Boolean(debouncedSearch || customerId),
+    },
+  );
+  const customerChoices =
+    scopedOptionsQ.data?.customers ?? options.customers;
   const optionsReady =
     branchId !== "" && Number(branchId) === options.selectedBranchId;
   usePipelineFormSession({
@@ -88,6 +107,8 @@ export function LeadFormDialog({
       setOwnerId(initial?.ownerId == null ? "" : String(initial.ownerId));
       setNextFollowUpAt(localDateTime(initial?.nextFollowUpAt));
       setReason("");
+      setCustomerSearch("");
+      setDebouncedSearch("");
       if (defaultBranchId != null) onBranchChange(defaultBranchId);
     },
   });
@@ -179,13 +200,20 @@ export function LeadFormDialog({
           </div>
           <div>
             <Label htmlFor="lead-customer">عميل مسجل (اختياري)</Label>
+            <Input
+              id="lead-customer-search"
+              value={customerSearch}
+              onChange={(event) => setCustomerSearch(event.target.value)}
+              placeholder="بحث باسم العميل او الهاتف..."
+              className="mb-1.5"
+            />
             <AppSelect
               id="lead-customer"
               value={customerId}
               onValueChange={setCustomerId}
             >
               <option value="">غير مرتبط</option>
-              {options.customers.map((item) => (
+              {customerChoices.map((item) => (
                 <option key={item.id} value={String(item.id)}>
                   {item.name}
                   {item.phone ? ` · ${item.phone}` : ""}

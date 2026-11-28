@@ -95,6 +95,7 @@ export interface InvoiceState {
   paymentTerms: PaymentTerm;
   paymentMethod: PaymentMethod;
   dueDate: string;
+  expectedDeliveryDate: string;
   currency: Currency;
   /**
    * **قيمة فاتورة المورّد الورقيّة بعملة الأمر** (PURCHASE فقط) — ضابط مطابقةٍ اختياريّ يُرسَل

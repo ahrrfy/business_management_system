@@ -16,6 +16,7 @@ import {
   accountingEntries,
   arReminders,
   branches,
+  customerNotes,
   customers,
   invoices,
 } from "../../drizzle/schema";
@@ -381,6 +382,44 @@ export async function getReminderQueue(opts: {
       isAllBranches,
       branchId: Number(r.branchId),
     });
+  }
+
+  // توحيد قراءة أحدث وعد دفع مسجل في customerNotes (لمن لم يُسجل له صف تذكير أحدث في arReminders)
+  const notePromiseRows = await db
+    .select({
+      id: customerNotes.id,
+      customerId: customerNotes.customerId,
+      branchId: customerNotes.branchId,
+      followUpDate: customerNotes.followUpDate,
+      createdAt: customerNotes.createdAt,
+    })
+    .from(customerNotes)
+    .where(
+      and(
+        sql`${customerNotes.customerId} IN (${sql.join(
+          customerIds.map((id) => sql`${id}`),
+          sql`, `,
+        )})`,
+        eq(customerNotes.isResolved, false),
+        sql`${customerNotes.followUpDate} IS NOT NULL`,
+        sql`(${customerNotes.note} LIKE '%وعد بالدفع%' OR ${customerNotes.note} LIKE '%وعد دفع%')`,
+        opts.branchId != null ? eq(customerNotes.branchId, opts.branchId) : sql`1=1`,
+      ),
+    )
+    .orderBy(desc(customerNotes.id));
+  for (const np of notePromiseRows) {
+    const cid = Number(np.customerId);
+    const existing = lastByCustomer.get(cid);
+    const noteAt = new Date(np.createdAt);
+    if (!existing || (noteAt.getTime() > existing.at.getTime() && !existing.promisedDate)) {
+      lastByCustomer.set(cid, {
+        at: noteAt,
+        status: "SKIPPED",
+        promisedDate: np.followUpDate ? String(np.followUpDate).slice(0, 10) : null,
+        isAllBranches: false,
+        branchId: Number(np.branchId ?? opts.branchId ?? 0),
+      });
+    }
   }
 
   // فحص التبريد + استثناء الوعد المستحقّ اليوم:

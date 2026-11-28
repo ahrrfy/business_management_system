@@ -790,8 +790,8 @@ function StorefrontContent() {
   }, [selectedId]);
 
   useEffect(() => {
-    if (labelQ.data) setPanel("label");
-  }, [labelQ.data]);
+    if (labelParams) setPanel("label");
+  }, [labelParams]);
 
   const items = useMemo(() => (catalogQ.data?.pages ?? []).flatMap((page) => page.items), [catalogQ.data]);
   useEffect(() => {
@@ -880,9 +880,9 @@ function StorefrontContent() {
     }, 0);
   }
   function selectCategory(id: number | null) {
-    setActivePromoId(null);
-    setBannerProductIds(null);
-    setCategoryId(id);
+    setActivePromoId(null); setBannerProductIds(null); setCategoryId(id);
+    const nextUrl = id != null ? `/store/category/${id}` : "/store";
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) window.history.pushState(null, "", nextUrl);
     scrollToResults();
   }
   function handleSelectOffer(offer: (typeof offers)[number]) {
@@ -1211,7 +1211,7 @@ function StorefrontContent() {
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">{cartStatus}</div>
       <StorefrontHeader categoryId={categoryId} search={search} setCategoryId={setCategoryId} setSearch={setSearch} setRawSearch={handleRawSearchChange} rawSearch={rawSearch} submitStoreSearch={submitStoreSearch} openProduct={openProduct} searchScope={searchScope} pulseHeart={pulseHeart} setShowWishlist={setShowWishlist} showWishlist={showWishlist} heartPulseTarget={heartPulseTarget} heartPulseNonce={heartPulseNonce} wishlistIds={wishlistIds} setPanel={setPanel} cartCount={cartCount} onSelectDeals={() => { setActivePromoId(null); setBannerProductIds(null); setPriceFilter("ON_SALE"); scrollToResults(); }} />
 
-      <StorefrontCatalogSurface announcement={announcement} shareFeedback={shareFeedback} settingsQ={settingsQ} storeOpen={storeOpen} search={search} categoryId={categoryId} showWishlist={showWishlist} topBanners={topBanners} topBannerSlot={topBannerSlot} cats={cats} selectCategory={selectCategory} availability={availability} activeCatName={activeCatName} filteredItems={filteredItems} scrollToResults={scrollToResults} priceFilter={priceFilter} setPriceFilter={setPriceFilter} brands={brands} brand={brand} setBrand={setBrand} sort={sort} setSort={setSort} hasRefinements={hasRefinements} clearCatalogFilters={clearCatalogFilters} catalogQ={catalogQ} catalogInitialError={catalogInitialError} isEmptyCatalog={isEmptyCatalog} submitStoreSearch={submitStoreSearch} openProduct={openProduct} searchScope={searchScope} wishlistIds={wishlistIds} recentlyAddedProductId={recentlyAddedProductId} heartPulseTarget={heartPulseTarget} heartPulseNonce={heartPulseNonce} sharePulseTarget={sharePulseTarget} sharePulseNonce={sharePulseNonce} addCatalogProduct={addCatalogProduct} toggleWishlist={toggleWishlist} shareProduct={shareProduct} getProductCartQty={getProductCartQty} handleProductQuantityDelta={handleProductQuantityDelta} feedStrips={feedStrips} inlineBanners={inlineBanners} catalogLoadMoreRef={catalogLoadMoreRef} offers={offers} activeOfferId={activePromoId} onSelectOffer={handleSelectOffer} onClearOffer={handleClearOffer} />
+      <StorefrontCatalogSurface announcement={announcement} shareFeedback={shareFeedback} settingsQ={settingsQ} storeOpen={storeOpen} search={search} categoryId={categoryId} showWishlist={showWishlist} topBanners={topBanners} topBannerSlot={topBannerSlot} cats={cats} selectCategory={selectCategory} availability={availability} activeCatName={activeCatName} filteredItems={filteredItems} scrollToResults={scrollToResults} priceFilter={priceFilter} setPriceFilter={setPriceFilter} brands={brands} brand={brand} setBrand={setBrand} sort={sort} setSort={setSort} hasRefinements={hasRefinements} clearCatalogFilters={clearCatalogFilters} catalogQ={catalogQ} catalogInitialError={catalogInitialError} isEmptyCatalog={isEmptyCatalog} submitStoreSearch={submitStoreSearch} openProduct={openProduct} searchScope={searchScope} wishlistIds={wishlistIds} recentlyAddedProductId={recentlyAddedProductId} heartPulseTarget={heartPulseTarget} heartPulseNonce={heartPulseNonce} sharePulseTarget={sharePulseTarget} sharePulseNonce={sharePulseNonce} addCatalogProduct={addCatalogProduct} toggleWishlist={toggleWishlist} shareProduct={shareProduct} getProductCartQty={getProductCartQty} handleProductQuantityDelta={handleProductQuantityDelta} feedStrips={feedStrips} inlineBanners={inlineBanners} catalogLoadMoreRef={catalogLoadMoreRef} offers={offers} activeOfferId={activePromoId} onSelectOffer={handleSelectOffer} onClearOffer={handleClearOffer} supportingFailures={supportingFailures} retrySupportingSources={retrySupportingSources} />
 
       <div className="mx-auto max-w-[1360px] px-2.5 sm:px-4 lg:px-6">
         <StoreTrustAndHelp
@@ -1278,7 +1278,7 @@ function StorefrontContent() {
 
       {panel === "label" && (
         <React.Suspense fallback={null}>
-          <StorefrontLabelPanel setPanel={setPanel} labelLoading={labelLoading} labelData={labelData} />
+          <StorefrontLabelPanel setPanel={setPanel} labelLoading={labelLoading} labelData={labelData} labelFailed={labelFailed} labelErrorMessage={labelErrorMessage} onRetryLabel={() => void labelQ.refetch()} />
         </React.Suspense>
       )}
 

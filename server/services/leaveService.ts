@@ -524,7 +524,7 @@ export async function decideLeaveAndNotify(
         kind: "LEAVE_STATUS",
         title: decision === "approved" ? "تمت الموافقة على الإجازة" : "تم تحديث طلب الإجازة",
         body: `${lv.leaveType} · ${lv.fromDate} — ${lv.toDate}${actorSuffix(actor.name)}`,
-        route: "/hr?tab=leaves",
+        route: "/my-work?tab=updates",
         eventKey: `leave:${id}:${decision}`,
         entityType: "leaveRequest",
         entityId: id,

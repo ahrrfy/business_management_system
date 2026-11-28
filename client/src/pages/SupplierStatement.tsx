@@ -495,7 +495,7 @@ export default function SupplierStatement() {
     const whatsapp = formatStatementAsWhatsApp({
       entityName: d.supplier.name,
       entityType: "supplier",
-      lines: ledger.rows.map((r) => ({
+      lines: filteredLedgerRows.map((r) => ({
         date: r.date,
         doc: `${r.ref} — ${r.description}${r.paymentStatusLabel ? ` · ${r.paymentStatusLabel}` : ""}${r.paymentReview ? " · يحتاج مراجعة دليل السداد" : ""}`,
         debit: r.debit,
@@ -507,7 +507,7 @@ export default function SupplierStatement() {
     });
     const tsv = formatTableAsTSV(
       ["التاريخ", "المرجع", "البيان", "المنفذ", "مدين", "دائن", "قبل", "الرصيد", "حالة السداد", "المدفوع", "تخفيض الذمة", "المتبقي"],
-      ledger.rows.map((r) => ({
+      filteredLedgerRows.map((r) => ({
         "التاريخ": r.date,
         "المرجع": r.ref,
         "البيان": r.description,
@@ -523,12 +523,20 @@ export default function SupplierStatement() {
       })),
     );
     return { plain, whatsapp, tsv };
-  }, [stmt.data, ledger, to]);
+  }, [stmt.data, ledger, filteredLedgerRows, to]);
 
   const printStatement = async () => {
     if (!stmt.data || !ledger) return;
     if (!reservePrintWindow()) return notify.err("تعذر فتح نافذة الطباعة — تحقق من مانع النوافذ المنبثقة");
     const d = stmt.data;
+    const printedTotalDebit =
+      ledgerFilter === "all"
+        ? ledger.totalDebit
+        : filteredLedgerRows.reduce((acc, r) => acc.plus(D(r.debit ?? 0)), D(0)).toFixed(2);
+    const printedTotalCredit =
+      ledgerFilter === "all"
+        ? ledger.totalCredit
+        : filteredLedgerRows.reduce((acc, r) => acc.plus(D(r.credit ?? 0)), D(0)).toFixed(2);
     try {
       await printAudit.run({
         documentType: "SUPPLIER_STATEMENT",
@@ -540,12 +548,12 @@ export default function SupplierStatement() {
           fromDate: from ? fmtDate(new Date(`${from}T00:00:00`)) : undefined,
           toDate: fmtDate(to ? new Date(`${to}T00:00:00`) : new Date()),
           usdReference: d.supplier.currentBalanceUsd,
-          transactions: ledger.rows.map((r) => ({
+          transactions: filteredLedgerRows.map((r) => ({
             ...r,
             items: detailLevel === "detailed" ? r.items : undefined,
           })),
-          totalDebit: ledger.totalDebit,
-          totalCredit: ledger.totalCredit,
+          totalDebit: printedTotalDebit,
+          totalCredit: printedTotalCredit,
           openingBalance: ledger.openingBeforeFrom,
           currentBalance: d.summary.currentBalance,
           closingBalance: ledger.closingBalance,
@@ -561,7 +569,7 @@ export default function SupplierStatement() {
 
   const exportStatement = (format?: "csv") => {
     if (!stmt.data || !ledger) return;
-    exportRows(ledger.rows, {
+    exportRows(filteredLedgerRows, {
       filename: `كشف-حساب-مورد-${stmt.data.supplier.name}`,
       format,
       title: `كشف حساب مورد — ${stmt.data.supplier.name}`,

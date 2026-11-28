@@ -55,6 +55,8 @@ export interface StorePromotionRow {
   liveNow: boolean;
   /** مملوكٌ للمتجر (فرع المتجر ∧ RETAIL) ⇒ قابلٌ للتعطيل من هنا. غيرُه = «عامّ» للعرض فقط. */
   storeOwned: boolean;
+  customerTier: string | null;
+  hasComplexTargets: boolean;
   targetCount: number;
   targets: Array<{ targetType: "CATEGORY" | "PRODUCT"; targetId: number }>;
 }
@@ -86,20 +88,28 @@ export async function listStorePromotions(input: {
           promotionId: promotionTargets.promotionId,
           categoryId: promotionTargets.categoryId,
           productId: promotionTargets.productId,
+          variantId: promotionTargets.variantId,
+          productUnitId: promotionTargets.productUnitId,
         })
         .from(promotionTargets)
         .where(inArray(promotionTargets.promotionId, ids))
     : [];
   const targetsByPromo = new Map<number, Array<{ targetType: "CATEGORY" | "PRODUCT"; targetId: number }>>();
+  const totalTargetCountByPromo = new Map<number, number>();
+  const complexTargetByPromo = new Map<number, boolean>();
   for (const t of tgts) {
     const pid = Number(t.promotionId);
+    totalTargetCountByPromo.set(pid, (totalTargetCountByPromo.get(pid) ?? 0) + 1);
+    if (t.variantId != null || t.productUnitId != null) {
+      complexTargetByPromo.set(pid, true);
+    }
     const list = targetsByPromo.get(pid) ?? [];
-    if (t.categoryId != null) {
+    if (t.categoryId != null && t.variantId == null && t.productUnitId == null) {
       list.push({
         targetType: "CATEGORY",
         targetId: Number(t.categoryId),
       });
-    } else if (t.productId != null) {
+    } else if (t.productId != null && t.variantId == null && t.productUnitId == null) {
       list.push({
         targetType: "PRODUCT",
         targetId: Number(t.productId),
@@ -158,7 +168,13 @@ export async function listStorePromotions(input: {
       // 0073: الملكية بعلامة القناة الصريحة (isStoreManaged) لا بـbranch+tier — لأن عرض كاشير
       // RETAIL@فرع-المتجر يتطابق مع عرض المتجر في هذين، فيتعذّر التمييز بهما (مراجعة عدائية ١٣/٧).
       storeOwned: !!r.isStoreManaged,
-      targetCount: promoTargets.length,
+      customerTier: r.customerTier ?? null,
+      hasComplexTargets: Boolean(
+        complexTargetByPromo.get(Number(r.id)) ||
+          r.customerTier !== RETAIL ||
+          (r.type !== "PERCENT" && r.type !== "AMOUNT" && r.type !== "FIXED_PRICE"),
+      ),
+      targetCount: totalTargetCountByPromo.get(Number(r.id)) ?? promoTargets.length,
       targets: promoTargets,
     };
   });
@@ -269,7 +285,13 @@ export async function updateStorePromotion(
 ): Promise<number> {
   const p = (
     await tx
-      .select({ id: promotions.id, branchId: promotions.branchId, isStoreManaged: promotions.isStoreManaged })
+      .select({
+        id: promotions.id,
+        branchId: promotions.branchId,
+        isStoreManaged: promotions.isStoreManaged,
+        customerTier: promotions.customerTier,
+        type: promotions.type,
+      })
       .from(promotions)
       .where(eq(promotions.id, input.id))
       .for("update")
@@ -305,9 +327,38 @@ export async function updateStorePromotion(
       }),
     });
   }
+  const existingTargets = await tx
+    .select({
+      variantId: promotionTargets.variantId,
+      productUnitId: promotionTargets.productUnitId,
+    })
+    .from(promotionTargets)
+    .where(eq(promotionTargets.promotionId, input.id));
+  const hasAdvancedTargets = existingTargets.some(
+    (t) => t.variantId != null || t.productUnitId != null,
+  );
+  if (
+    hasAdvancedTargets ||
+    p.customerTier !== RETAIL ||
+    (p.type !== "PERCENT" && p.type !== "AMOUNT" && p.type !== "FIXED_PRICE")
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذر تعديل هذا العرض من شاشة عروض المتجر المبسطة",
+        why: "العرض يستخدم أهداف متغيرات أو وحدات بيع محددة أو شريحة عملاء مخصصة قد تتلف عند التعديل المبسط",
+        doThis: "افتح العرض في محرر العروض والتخفيضات المتقدم (/crm?tab=offers) لتعديله بأمان",
+      }),
+    });
+  }
   return updatePromotion(
     tx,
-    { ...input, customerTier: RETAIL, branchId: expectedBranchId, isStoreManaged: true },
+    {
+      ...input,
+      customerTier: (p.customerTier as typeof RETAIL | null) ?? null,
+      branchId: expectedBranchId,
+      isStoreManaged: true,
+    },
     actorUserId,
   );
 }

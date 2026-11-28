@@ -70,15 +70,21 @@ export function ShelfBeneficiariesAnalytics({ branches, defaultBranchId = "" }: 
   });
 
   const handlePurgeLogs = async () => {
+    const selectedBranchName =
+      branchFilterId != null
+        ? (branches.find((b) => b.id === branchFilterId)?.name ?? `#${branchFilterId}`)
+        : null;
     const ok = await confirm({
       title: "تصفير ومسح سجل الاستعلامات",
-      description: "هل أنت متأكد من مسح كافة سجلات استعلامات الرفوف والبدء من الصفر؟ سيتم حذف جميع الحركات السابقة نهائياً وتصفير كافة المؤشرات.",
-      confirmText: "تصفير السجل نهائياً",
+      description: selectedBranchName
+        ? `هل انت متأكد من مسح سجلات استعلامات الرفوف لفرع «${selectedBranchName}» فقط والبدء من الصفر؟ لن تتأثر سجلات الفروع الاخرى.`
+        : "هل انت متأكد من مسح كافة سجلات استعلامات الرفوف في جميع الفروع والبدء من الصفر؟ سيتم حذف جميع الحركات السابقة نهائيا.",
+      confirmText: selectedBranchName ? "تصفير سجل الفرع" : "تصفير السجل بالكامل",
       cancelText: "إلغاء",
       variant: "danger",
     });
     if (ok) {
-      purgeMutation.mutate();
+      purgeMutation.mutate({ branchId: branchFilterId });
     }
   };
 

@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { trpc } from "@/lib/trpc";
 import { dateOnly, usePipelineFormSession } from "./pipelineFormSession";
 import type { LeadRow, OpportunityRow, PipelineOptions } from "./types";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -57,14 +58,37 @@ export function OpportunityFormDialog({
   const [expectedCloseDate, setExpectedCloseDate] = useState("");
   const [quotationId, setQuotationId] = useState("");
   const [reason, setReason] = useState("");
+  const [lookupSearch, setLookupSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(lookupSearch.trim()), 200);
+    return () => clearTimeout(timer);
+  }, [lookupSearch]);
   const defaultBranchId =
     initial?.branchId ??
     lead?.branchId ??
     options.selectedBranchId ??
     options.branches[0]?.id ??
     null;
+  const scopedOptionsQ = trpc.salesPipeline.options.useQuery(
+    {
+      branchId: branchId ? Number(branchId) : defaultBranchId,
+      search: debouncedSearch || undefined,
+      customerId: customerId ? Number(customerId) : null,
+      includeCustomerId: customerId ? Number(customerId) : null,
+      includeQuotationId: quotationId ? Number(quotationId) : null,
+    },
+    {
+      enabled:
+        open &&
+        Boolean(
+          debouncedSearch || customerId || quotationId || initial?.customerId,
+        ),
+    },
+  );
+  const liveOptions = (scopedOptionsQ.data ?? options) as PipelineOptions;
   const optionsReady =
-    branchId !== "" && Number(branchId) === options.selectedBranchId;
+    branchId !== "" && Number(branchId) === liveOptions.selectedBranchId;
   usePipelineFormSession({
     open,
     recordKey: `${mode}:${initial?.id ?? lead?.id ?? "new"}`,
@@ -82,18 +106,20 @@ export function OpportunityFormDialog({
       setExpectedCloseDate(dateOnly(initial?.expectedCloseDate));
       setQuotationId(String(initial?.quotationId ?? ""));
       setReason("");
+      setLookupSearch("");
+      setDebouncedSearch("");
       if (defaultBranchId != null) onBranchChange(defaultBranchId);
     },
   });
   const availableQuotes = useMemo(
     () =>
-      options.quotations.filter(
+      liveOptions.quotations.filter(
         (item) =>
           !customerId ||
           item.customerId == null ||
           item.customerId === Number(customerId),
       ),
-    [options.quotations, customerId],
+    [liveOptions.quotations, customerId],
   );
   const needsReason = mode !== "CREATE";
   const canSave =
@@ -169,6 +195,15 @@ export function OpportunityFormDialog({
               onChange={(event) => setTitle(event.target.value)}
             />
           </div>
+          <div className="sm:col-span-2">
+            <Label htmlFor="opp-lookup-search">بحث في العملاء وعروض الاسعار</Label>
+            <Input
+              id="opp-lookup-search"
+              value={lookupSearch}
+              onChange={(event) => setLookupSearch(event.target.value)}
+              placeholder="ابحث باسم العميل او الهاتف او رقم عرض السعر..."
+            />
+          </div>
           <div>
             <Label htmlFor="opp-customer">العميل</Label>
             <AppSelect
@@ -183,7 +218,7 @@ export function OpportunityFormDialog({
               <option value="">
                 {mode === "CONVERT" ? "يبقى على العميل المحتمل" : "اختر العميل"}
               </option>
-              {options.customers.map((item) => (
+              {liveOptions.customers.map((item) => (
                 <option key={item.id} value={String(item.id)}>
                   {item.name}
                 </option>

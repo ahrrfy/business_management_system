@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ReceiptText } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { LoadingState } from "@/components/PageState";
@@ -165,17 +165,25 @@ export default function PurchaseChargesGovernance() {
     onError: (error) => notify.err(error),
   });
 
+  const createdByRequestIdRef = useRef<Map<string, number>>(new Map());
   async function createAndRequestPost(
     input: RouterInputs["purchaseCharges"]["create"],
     control: { requestKey: string; evidenceReference: string; reason: string },
   ) {
-    const result = await create.mutateAsync(input);
-    return requestControl.mutateAsync({
-      purchaseChargeId: result.purchaseChargeId,
+    let purchaseChargeId = createdByRequestIdRef.current.get(input.clientRequestId);
+    if (purchaseChargeId == null) {
+      const result = await create.mutateAsync(input);
+      purchaseChargeId = Number(result.purchaseChargeId);
+      createdByRequestIdRef.current.set(input.clientRequestId, purchaseChargeId);
+    }
+    const res = await requestControl.mutateAsync({
+      purchaseChargeId,
       expectedChargeVersion: 1,
       kind: "POST",
       ...control,
     });
+    createdByRequestIdRef.current.delete(input.clientRequestId);
+    return res;
   }
 
   return (

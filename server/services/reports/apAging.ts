@@ -151,7 +151,7 @@ export async function getAPAging(
     SELECT
       s.id AS supplierId,
       s.name AS supplierName,
-      s.phone,
+      COALESCE(NULLIF(s.whatsapp, ''), s.phone) AS phone,
       s.paymentTerms,
       CAST(${currentBalanceExpr} AS CHAR) AS currentBalance,
       CAST(COALESCE(SUM(CASE WHEN DATEDIFF(UTC_DATE(), DATE(gl.recognitionDate)) <= 30 THEN GREATEST(COALESCE(gl.balance, 0), 0) ELSE 0 END), 0) AS CHAR) AS d0_30,
@@ -176,7 +176,7 @@ export async function getAPAging(
       GROUP BY ae.purchaseOrderId
     ) gl ON gl.purchaseOrderId = po.id
     -- Disabling a supplier does not extinguish an outstanding payable or advance.
-    GROUP BY s.id, s.name, s.phone, s.paymentTerms
+    GROUP BY s.id, s.name, s.whatsapp, s.phone, s.paymentTerms
     -- currentBalance <> 0 (لا > 0): يُظهر أيضاً الرصيد المدين للمورّد (دفعة مقدّمة «لنا عليه»/رصيد
     -- افتتاحيّ) فلا يختفي أيّ طرفٍ له رصيدٌ غير صفريّ من «الذمم». الموجب دائن، السالب مدين (unbucketed موقَّع).
     HAVING unpaidTotal > 0 OR currentBalance <> 0
@@ -530,7 +530,7 @@ export async function getSupplierStatement(
       .select({
         id: suppliers.id,
         name: suppliers.name,
-        phone: suppliers.phone,
+        phone: sql<string | null>`COALESCE(NULLIF(${suppliers.whatsapp}, ''), ${suppliers.phone})`,
         city: suppliers.city,
         paymentTerms: suppliers.paymentTerms,
         currentBalance: suppliers.currentBalance,

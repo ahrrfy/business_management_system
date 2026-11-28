@@ -15,6 +15,12 @@ import { Card, CardContent } from "@/components/ui/card";
 import { LoadingState } from "@/components/PageState";
 import { fmtAr, formatIqd, D } from "@/lib/money";
 import { OperationalRadarCard } from "@/components/dashboard/OperationalRadarCard";
+import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
+import {
+  moduleAccessAllowed,
+  type PermissionMap,
+  type RoleKey,
+} from "@shared/permissions";
 
 type Period = "today" | "month" | "last30";
 type Alert = RouterOutputs["reports"]["managementAlerts"]["alerts"][number];
@@ -119,8 +125,8 @@ function Leaderboard<T>({
   rows: T[];
   empty: string;
   render: (r: T) => { name: string; amount: string; sub: string };
-  href: string;
-  hrefLabel: string;
+  href?: string;
+  hrefLabel?: string;
 }) {
   return (
     <Card>
@@ -130,9 +136,11 @@ function Leaderboard<T>({
             <Icon className="size-4 text-muted-foreground" aria-hidden />
             {title}
           </h3>
-          <Link href={href} className="inline-flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline">
-            {hrefLabel}<ArrowLeft className="size-3" aria-hidden />
-          </Link>
+          {href && hrefLabel ? (
+            <Link href={href} className="inline-flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline">
+              {hrefLabel}<ArrowLeft className="size-3" aria-hidden />
+            </Link>
+          ) : null}
         </div>
         {!rows.length ? (
           <p className="py-4 text-center text-xs text-muted-foreground">{empty}</p>
@@ -166,7 +174,35 @@ export default function ReportsOverview() {
   const branchArg = branchId ? Number(branchId) : undefined;
   const r = useMemo(() => ranges(period), [period]);
 
+  const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
+  const canOpenArReminders =
+    me.data != null &&
+    canLifecycleOperation(
+      me.data,
+      "arReminders.queue",
+      moduleAccessAllowed(
+        me.data.role as RoleKey,
+        (me.data.permissionsOverride ?? null) as PermissionMap | null,
+        "collections",
+        "FULL",
+        ["admin", "manager", "accountant"],
+      ),
+    );
+  const canOpenApReminders =
+    me.data != null &&
+    me.data.canSeeCost !== false &&
+    canLifecycleOperation(
+      me.data,
+      "apReminders.queue",
+      moduleAccessAllowed(
+        me.data.role as RoleKey,
+        (me.data.permissionsOverride ?? null) as PermissionMap | null,
+        "suppliers",
+        "FULL",
+        ["admin", "manager", "purchasing"],
+      ),
+    );
   const pl = trpc.reports.profitAndLoss.useQuery(
     { from: r.from, to: r.to, branchId: branchArg, compareFrom: r.cmpFrom, compareTo: r.cmpTo },
     { staleTime: 60_000 },
@@ -281,7 +317,7 @@ export default function ReportsOverview() {
           icon={Users}
           rows={topAr}
           empty="لا ذمم مدينة متأخّرة."
-          href="/reports/ar-reminders"
+          href={canOpenArReminders ? "/reports/ar-reminders" : undefined}
           hrefLabel="تذكيرات الذمم"
           render={(x) => ({ name: x.customerName, amount: x.unpaidTotal, sub: x.oldestInvoiceDate ? `أقدم: ${x.oldestInvoiceDate}` : "" })}
         />
@@ -290,7 +326,7 @@ export default function ReportsOverview() {
           icon={Truck}
           rows={topAp}
           empty="لا ذمم دائنة قائمة."
-          href="/reports/ap-reminders"
+          href={canOpenApReminders ? "/reports/ap-reminders" : undefined}
           hrefLabel="تذكيرات الدائنة"
           render={(x) => ({ name: x.supplierName, amount: x.unpaidTotal, sub: x.oldestPoDate ? `أقدم: ${x.oldestPoDate}` : "" })}
         />

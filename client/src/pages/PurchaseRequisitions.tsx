@@ -1,5 +1,6 @@
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "wouter";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   ClipboardList,
@@ -438,10 +439,10 @@ export default function PurchaseRequisitions() {
               ) : null}
               {convertible ? (
                 <Button size="sm" variant="outline" asChild>
-                  <a href={`/purchases/new?requisitionId=${Number(value.id)}`}>
+                  <Link href={`/purchases/new?requisitionId=${Number(value.id)}`}>
                     <ShoppingCart aria-hidden className="size-4" /> تحويل لأمر
                     شراء
-                  </a>
+                  </Link>
                 </Button>
               ) : null}
               {cancellable ? (
@@ -473,6 +474,7 @@ export default function PurchaseRequisitions() {
       submit.isPending,
       pendingRequisitionIds,
       controlStateUnavailable,
+      me.data,
     ],
   );
 

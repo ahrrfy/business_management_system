@@ -71,6 +71,8 @@ export type SupplierRefundSource = {
 
 export function SupplierPaymentsGovernanceWorkspace({
   branchId,
+  selectedSupplierId = null,
+  initialPurchaseOrderId = null,
   paymentSources,
   refundSources,
   pendingPayments,
@@ -101,6 +103,8 @@ export function SupplierPaymentsGovernanceWorkspace({
   onRetryPendingRefunds,
 }: {
   branchId: number;
+  selectedSupplierId?: number | null;
+  initialPurchaseOrderId?: number | null;
   paymentSources: SupplierPaymentSource[];
   refundSources: SupplierRefundSource[];
   pendingPayments: GovernanceQueueRow[];
@@ -297,6 +301,55 @@ export function SupplierPaymentsGovernanceWorkspace({
     }
     return Array.from(result.entries());
   }, [paymentSources]);
+  const autoSelectedPoRef = useRef<string>("");
+  useEffect(() => {
+    if (mode !== "PAYMENT" || groupKey) return;
+    if (initialPurchaseOrderId != null) {
+      const matchByPo = paymentSources.find((row) =>
+        row.purchaseOrderIds?.includes(initialPurchaseOrderId),
+      );
+      if (matchByPo) {
+        setGroupKey(`${matchByPo.supplierId}:${matchByPo.currency}`);
+        setExchangeRate(matchByPo.exchangeRate ?? "");
+        return;
+      }
+    }
+    if (selectedSupplierId != null) {
+      const matchBySupplier = groups.find(
+        ([, group]) => group.supplierId === selectedSupplierId,
+      );
+      if (matchBySupplier) {
+        const key = matchBySupplier[0];
+        setGroupKey(key);
+        const source = paymentSources.find(
+          (row) => `${row.supplierId}:${row.currency}` === key,
+        );
+        setExchangeRate(source?.exchangeRate ?? "");
+      }
+    }
+  }, [mode, groupKey, initialPurchaseOrderId, selectedSupplierId, paymentSources, groups]);
+
+  useEffect(() => {
+    if (initialPurchaseOrderId == null || paymentSources.length === 0) return;
+    const autoKey = `${branchId}:${initialPurchaseOrderId}`;
+    if (autoSelectedPoRef.current === autoKey) return;
+    const matchByPo = paymentSources.find((row) =>
+      row.purchaseOrderIds?.includes(initialPurchaseOrderId),
+    );
+    if (matchByPo && canRequestPayment && !pendingIntent) {
+      autoSelectedPoRef.current = autoKey;
+      setMode("PAYMENT");
+      setGroupKey(`${matchByPo.supplierId}:${matchByPo.currency}`);
+      setExchangeRate(matchByPo.exchangeRate ?? "");
+      setAmounts({
+        [matchByPo.supplierInvoiceId]: {
+          amount: matchByPo.remainingAmount,
+          currencyAmount: matchByPo.remainingCurrencyAmount,
+        },
+      });
+    }
+  }, [branchId, initialPurchaseOrderId, paymentSources, canRequestPayment, pendingIntent]);
+
   const selectedGroup = groups.find(([key]) => key === groupKey)?.[1];
   const groupInvoices = selectedGroup
     ? paymentSources.filter(

@@ -459,7 +459,7 @@ async function foldOneBatch(): Promise<{ days: number; parked: number; processed
               family: "EMPLOYEE",
               title: notification.title,
               body: notification.body,
-              route: "/hr?tab=attendance",
+              route: "/my-work?tab=updates",
               eventKey: notification.eventKey,
               entityType: "attendance",
               entityId: savedAttendance.id,

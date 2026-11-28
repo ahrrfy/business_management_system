@@ -62,9 +62,13 @@ export function shouldAutoLoadStorefrontNextPage(input: {
 }
 
 export function matchesPriceFilter(
-  price: number,
+  price: number | null | undefined,
   filter: PriceFilter,
+  onSale = false,
 ): boolean {
+  if (filter === "ALL") return true;
+  if (filter === "ON_SALE") return onSale;
+  if (price == null || !Number.isFinite(price)) return false;
   switch (filter) {
     case "UNDER_5000":
       return price < 5_000;

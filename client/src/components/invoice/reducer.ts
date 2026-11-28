@@ -2,6 +2,7 @@
  * Pure reducer for the invoice editor.
  * Mirrors `_design-bundle/project/invoice-app.jsx#invoiceReducer` with TS types.
  */
+import { baghdadTodayYmd } from "@shared/hr";
 import { INVOICE_TYPES, type InvoiceAction, type InvoiceState, type InvoiceType } from "./types";
 
 function generateInvoiceNumber(prefix: string): string {
@@ -13,7 +14,7 @@ function generateInvoiceNumber(prefix: string): string {
 }
 
 function todayStr(): string {
-  return new Date().toISOString().slice(0, 10);
+  return baghdadTodayYmd();
 }
 
 export function createInitialState(type: InvoiceType, branchId = 1): InvoiceState {
@@ -27,6 +28,7 @@ export function createInitialState(type: InvoiceType, branchId = 1): InvoiceStat
     paymentTerms: "CASH",
     paymentMethod: "CASH",
     dueDate: "",
+    expectedDeliveryDate: "",
     currency: "IQD",
     supplierInvoiceTotal: "",
     agreedRate: "",

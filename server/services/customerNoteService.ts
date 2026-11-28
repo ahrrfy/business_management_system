@@ -7,10 +7,12 @@
  */
 import { TRPCError } from "@trpc/server";
 import { and, asc, count, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
-import { branches, customerNotes, customers, users } from "../../drizzle/schema";
+import { arReminders, branches, customerNotes, customers, invoices, users } from "../../drizzle/schema";
+import type { CustomerFollowUpKind, CustomerFollowUpOutcome } from "@shared/customerFollowUp";
 import { extractInsertId } from "../lib/insertId";
 import { baghdadToday, utcDayStart, utcNextDayStart } from "./businessDay";
 import { companyBranchScope, type CompanyBranchScope } from "./companyBranchScope";
+import { money } from "./money";
 import { requireDb, withTx, type Actor } from "./tx";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -34,6 +36,8 @@ export interface CreateCustomerNoteInput {
   customerId: number;
   note: string;
   followUpDate?: string | null;
+  kind?: CustomerFollowUpKind;
+  outcome?: CustomerFollowUpOutcome;
 }
 
 /** إنشاء ملاحظة متابعة جديدة — يتحقّق من وجود العميل أولاً. */
@@ -65,7 +69,7 @@ export async function createCustomerNote(input: CreateCustomerNoteInput, actor: 
       throw new TRPCError({ code: "FORBIDDEN", message: "المستخدم غير مرتبط بهذا الفرع" });
     }
     const [customer] = await tx
-      .select({ id: customers.id })
+      .select({ id: customers.id, currentBalance: customers.currentBalance })
       .from(customers)
       .where(eq(customers.id, input.customerId))
       .for("update")
@@ -84,6 +88,50 @@ export async function createCustomerNote(input: CreateCustomerNoteInput, actor: 
       branchId: targetBranchId,
     });
     const id = extractInsertId(res);
+
+    const isPromiseFollowUp =
+      Boolean(followUpDate) &&
+      (input.outcome === "PROMISED" ||
+        input.kind === "PROMISE" ||
+        note.includes("وعد بالدفع") ||
+        note.includes("وعد دفع"));
+    if (isPromiseFollowUp && followUpDate) {
+      const todayYmd = baghdadToday();
+      const [oldestInv] = await tx
+        .select({
+          oldestDate: sql<string | null>`DATE_FORMAT(MIN(DATE(${invoices.invoiceDate})), '%Y-%m-%d')`,
+        })
+        .from(invoices)
+        .where(
+          and(
+            eq(invoices.customerId, input.customerId),
+            sql`${invoices.status} IN ('PENDING', 'PARTIALLY_PAID', 'CONFIRMED')`,
+          ),
+        );
+      const oldestInvoiceDate = oldestInv?.oldestDate || todayYmd;
+      const daysOverdue = Math.max(
+        0,
+        Math.floor(
+          (new Date(`${todayYmd}T00:00:00Z`).getTime() -
+            new Date(`${oldestInvoiceDate}T00:00:00Z`).getTime()) /
+            86_400_000,
+        ),
+      );
+      const unpaidBalance = money(customer.currentBalance ?? 0);
+      await tx.insert(arReminders).values({
+        customerId: input.customerId,
+        branchId: targetBranchId,
+        totalUnpaidSnapshot: unpaidBalance.gt(0) ? unpaidBalance.toFixed(2) : "0.00",
+        oldestInvoiceDate,
+        daysOverdue,
+        messageBody: "",
+        status: "SKIPPED",
+        skipReason: (authorityScope.branchId == null ? `[ALL_BRANCHES] ${note}` : note).slice(0, 255),
+        promisedDate: followUpDate,
+        createdBy: actor.userId,
+      });
+    }
+
     return { id, customerId: input.customerId };
   });
 }
