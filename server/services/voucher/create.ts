@@ -75,6 +75,7 @@ const SYSTEM_REFERENCE_PREFIXES = [
   "CANCEL-VCH-",
   "TERM-SETTLEMENT-",
   "EMP-ADV-",
+  "EMP-BONUS:",
   "ACCRUAL-REFUND-",
 ] as const;
 

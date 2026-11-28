@@ -1,16 +1,4 @@
-import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { appErrorMessage } from "@shared/errors";
-import {
-  hasOperationPolicy,
-  operationDecision,
-  type OperationUser,
-} from "@shared/operationPermissions";
-import {
-  hasModuleAccess,
-  moduleAccessAllowed,
-  type AccessLevel,
-} from "@shared/permissions";
 import { positiveMoneyString, positiveRateString } from "../lib/schemas";
 import {
   decideSupplierPayment,
@@ -25,116 +13,12 @@ import {
   SUPPLIER_PAYMENT_TREASURY_DECISION_CAPABILITY,
 } from "../services/purchase/supplierPayments";
 import {
-  assertSessionSecurityReady,
-  branchScopedProcedure,
   purchasesManagerProcedure,
   router,
+  supplierPaymentsSharedQueueProcedure,
+  supplierPaymentsSharedSourcesProcedure,
   treasuryManagerProcedure,
 } from "../trpc";
-
-const supplierPaymentsSharedQueueProcedure = branchScopedProcedure.use(
-  async ({ ctx, next, path }) => {
-    const opUser = ctx.user as OperationUser;
-    if (ctx.user.role === "admin" || ctx.user.isOwner) {
-      assertSessionSecurityReady(ctx.user, path);
-      return next({ ctx: { ...ctx, user: ctx.user } });
-    }
-    if (hasOperationPolicy(opUser)) {
-      const allowed =
-        operationDecision(opUser, path).allowed ||
-        operationDecision(opUser, "supplierPayments.decidePayment").allowed ||
-        operationDecision(opUser, "supplierPayments.decideRefund").allowed;
-      if (!allowed) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: appErrorMessage({
-            what: "تعذر الوصول لطابور دفعات الموردين",
-            why: "لا يحمل حسابك تفويض اعداد دفعات المشتريات ولا تفويض مراجعة الخزينة",
-            doThis: "اطلب من مسؤول النظام تفعيل صلاحية المشتريات او صلاحية اعتماد الخزينة",
-          }),
-        });
-      }
-      assertSessionSecurityReady(ctx.user, path);
-      return next({ ctx: { ...ctx, user: ctx.user } });
-    }
-    const override = (ctx.user.permissionsOverride ?? null) as Record<string, AccessLevel> | null;
-    const purchasesAllowed = moduleAccessAllowed(
-      ctx.user.role,
-      override,
-      "purchases",
-      "FULL",
-      ["manager", "purchasing"],
-    );
-    const treasuryAllowed = moduleAccessAllowed(
-      ctx.user.role,
-      override,
-      "treasury",
-      "FULL",
-      ["manager", "accountant"],
-    );
-    if (!purchasesAllowed && !treasuryAllowed) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: appErrorMessage({
-          what: "تعذر الوصول لطابور دفعات الموردين",
-          why: "يتطلب الاجراء صلاحية المشتريات الكاملة او صلاحية الخزينة الكاملة للمحاسب والمدير",
-          doThis: "راجع مسؤول النظام لمنحك صلاحية المشتريات او الخزينة المناسبة",
-        }),
-      });
-    }
-    assertSessionSecurityReady(ctx.user, path);
-    return next({ ctx: { ...ctx, user: ctx.user } });
-  },
-);
-
-const supplierPaymentsSharedSourcesProcedure = branchScopedProcedure.use(
-  async ({ ctx, next, path }) => {
-    const opUser = ctx.user as OperationUser;
-    if (ctx.user.role === "admin" || ctx.user.isOwner) {
-      assertSessionSecurityReady(ctx.user, path);
-      return next({ ctx: { ...ctx, user: ctx.user } });
-    }
-    if (hasOperationPolicy(opUser)) {
-      const allowed =
-        operationDecision(opUser, path).allowed ||
-        operationDecision(opUser, "supplierPayments.decidePayment").allowed ||
-        operationDecision(opUser, "supplierPayments.decideRefund").allowed;
-      if (!allowed) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: appErrorMessage({
-            what: "تعذر قراءة مصادر دفعات الموردين",
-            why: "حسابك غير مفوض بقراءة فواتير وسندات سداد الموردين",
-            doThis: "اطلب صلاحية قراءة المشتريات او مراجعة دفعات الموردين من مسؤول النظام",
-          }),
-        });
-      }
-      assertSessionSecurityReady(ctx.user, path);
-      return next({ ctx: { ...ctx, user: ctx.user } });
-    }
-    const override = (ctx.user.permissionsOverride ?? null) as Record<string, AccessLevel> | null;
-    const purchasesRead = hasModuleAccess(ctx.user.role, override, "purchases", "READ");
-    const treasuryFull = moduleAccessAllowed(
-      ctx.user.role,
-      override,
-      "treasury",
-      "FULL",
-      ["manager", "accountant"],
-    );
-    if (!purchasesRead && !treasuryFull) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: appErrorMessage({
-          what: "تعذر قراءة مصادر دفعات الموردين",
-          why: "يتطلب الاجراء صلاحية قراءة المشتريات او صلاحية الخزينة الكاملة",
-          doThis: "اطلب منح صلاحية قراءة المشتريات او الخزينة من مسؤول النظام",
-        }),
-      });
-    }
-    assertSessionSecurityReady(ctx.user, path);
-    return next({ ctx: { ...ctx, user: ctx.user } });
-  },
-);
 
 const actor = (ctx: {
   user: { id: number; branchId?: number | null; role?: string; isOwner?: boolean | null };

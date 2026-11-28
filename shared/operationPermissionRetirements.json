@@ -4,6 +4,7 @@
   "operation.auth.register",
   "operation.auth.tenancyMode",
   "operation.catalog.getForEdit",
+  "operation.catalog.productImages",
   "operation.catalog.updateProduct",
   "operation.conversations.linkWorkOrder",
   "operation.digitalCards.students.get",

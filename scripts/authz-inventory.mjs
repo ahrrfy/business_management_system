@@ -285,6 +285,20 @@ const PROCEDURES = {
     roles: ["manager", "purchasing"],
     branch: "required",
   },
+  supplierPaymentsSharedQueueProcedure: {
+    authority: "module-gate",
+    module: "purchases|treasury",
+    level: "FULL",
+    roles: ["manager", "purchasing", "accountant"],
+    branch: "scoped",
+  },
+  supplierPaymentsSharedSourcesProcedure: {
+    authority: "module-gate",
+    module: "purchases|treasury",
+    level: "READ|FULL",
+    roles: ["manager", "purchasing", "accountant"],
+    branch: "scoped",
+  },
   purchasesWarehouseProcedure: {
     authority: "module-gate",
     module: "purchases",

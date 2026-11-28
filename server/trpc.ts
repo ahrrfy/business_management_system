@@ -6,7 +6,7 @@ import {
   AI_PROVIDER_ERROR_CATEGORIES,
   type AiProviderErrorCategory,
 } from "@shared/productContentAi";
-import { canSeeCost as _canSeeCost, canUseDigitalCardsSellingStation, levelSatisfies, moduleAccessAllowed, resolvePermissions, type AccessLevel, type RoleKey, type PermissionMap } from "@shared/permissions";
+import { canSeeCost as _canSeeCost, canUseDigitalCardsSellingStation, hasModuleAccess, levelSatisfies, moduleAccessAllowed, resolvePermissions, type AccessLevel, type RoleKey, type PermissionMap } from "@shared/permissions";
 import {
   type AtomicPermissionKey,
   type AtomicPermissionsMap,
@@ -14,7 +14,7 @@ import {
 } from "@shared/atomicPermissions";
 import { initTRPC, TRPCError } from "@trpc/server";
 import { withStorefrontProcedureWork } from "./middleware/storefrontAdmission";
-import { canViewOperationData, hasOperationPolicy, operationRecordScope, type OperationUser } from "@shared/operationPermissions";
+import { canViewOperationData, hasOperationPolicy, operationDecision, operationRecordScope, type OperationUser } from "@shared/operationPermissions";
 import { assertOperationAuthorized, canonicalOperationAllowed } from "./operationAuthorization";
 import superjson from "superjson";
 import type { TrpcContext } from "./context";
@@ -1036,6 +1036,112 @@ export const invoiceViewProcedure = branchScopedProcedure.use(
 // purchases — «مسؤول مشتريات» قالبه purchases=FULL ووصفه المعلن «أوامر شراء وموردون».
 export const purchasesReadProcedure = branchScopedProcedure.use(requireModule("purchases", "READ"));
 export const purchasesManagerProcedure = moduleProcedure(["manager", "purchasing"], "purchases", "FULL");
+
+export const supplierPaymentsSharedQueueProcedure = branchScopedProcedure.use(
+  t.middleware(async ({ ctx, next, path }) => {
+    if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
+    const opUser = ctx.user as OperationUser;
+    if (ctx.user.role === "admin" || ctx.user.isOwner) {
+      assertSessionSecurityReady(ctx.user, path);
+      return next({ ctx: { ...ctx, user: ctx.user } });
+    }
+    if (hasOperationPolicy(opUser)) {
+      const allowed =
+        operationDecision(opUser, path).allowed ||
+        operationDecision(opUser, "supplierPayments.decidePayment").allowed ||
+        operationDecision(opUser, "supplierPayments.decideRefund").allowed;
+      if (!allowed) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر الوصول لطابور دفعات الموردين",
+            why: "لا يحمل حسابك تفويض اعداد دفعات المشتريات ولا تفويض مراجعة الخزينة",
+            doThis: "اطلب من مسؤول النظام تفعيل صلاحية المشتريات او صلاحية اعتماد الخزينة",
+          }),
+        });
+      }
+      assertSessionSecurityReady(ctx.user, path);
+      return next({ ctx: { ...ctx, user: ctx.user } });
+    }
+    const override = (ctx.user.permissionsOverride ?? null) as Record<string, AccessLevel> | null;
+    const purchasesAllowed = moduleAccessAllowed(
+      ctx.user.role,
+      override,
+      "purchases",
+      "FULL",
+      ["manager", "purchasing"],
+    );
+    const treasuryAllowed = moduleAccessAllowed(
+      ctx.user.role,
+      override,
+      "treasury",
+      "FULL",
+      ["manager", "accountant"],
+    );
+    if (!purchasesAllowed && !treasuryAllowed) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر الوصول لطابور دفعات الموردين",
+          why: "يتطلب الاجراء صلاحية المشتريات الكاملة او صلاحية الخزينة الكاملة للمحاسب والمدير",
+          doThis: "راجع مسؤول النظام لمنحك صلاحية المشتريات او الخزينة المناسبة",
+        }),
+      });
+    }
+    assertSessionSecurityReady(ctx.user, path);
+    return next({ ctx: { ...ctx, user: ctx.user } });
+  }),
+);
+
+export const supplierPaymentsSharedSourcesProcedure = branchScopedProcedure.use(
+  t.middleware(async ({ ctx, next, path }) => {
+    if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
+    const opUser = ctx.user as OperationUser;
+    if (ctx.user.role === "admin" || ctx.user.isOwner) {
+      assertSessionSecurityReady(ctx.user, path);
+      return next({ ctx: { ...ctx, user: ctx.user } });
+    }
+    if (hasOperationPolicy(opUser)) {
+      const allowed =
+        operationDecision(opUser, path).allowed ||
+        operationDecision(opUser, "supplierPayments.decidePayment").allowed ||
+        operationDecision(opUser, "supplierPayments.decideRefund").allowed;
+      if (!allowed) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر قراءة مصادر دفعات الموردين",
+            why: "حسابك غير مفوض بقراءة فواتير وسندات سداد الموردين",
+            doThis: "اطلب صلاحية قراءة المشتريات او مراجعة دفعات الموردين من مسؤول النظام",
+          }),
+        });
+      }
+      assertSessionSecurityReady(ctx.user, path);
+      return next({ ctx: { ...ctx, user: ctx.user } });
+    }
+    const override = (ctx.user.permissionsOverride ?? null) as Record<string, AccessLevel> | null;
+    const purchasesRead = hasModuleAccess(ctx.user.role, override, "purchases", "READ");
+    const treasuryFull = moduleAccessAllowed(
+      ctx.user.role,
+      override,
+      "treasury",
+      "FULL",
+      ["manager", "accountant"],
+    );
+    if (!purchasesRead && !treasuryFull) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر قراءة مصادر دفعات الموردين",
+          why: "يتطلب الاجراء صلاحية قراءة المشتريات او صلاحية الخزينة الكاملة",
+          doThis: "اطلب منح صلاحية قراءة المشتريات او الخزينة من مسؤول النظام",
+        }),
+      });
+    }
+    assertSessionSecurityReady(ctx.user, path);
+    return next({ ctx: { ...ctx, user: ctx.user } });
+  }),
+);
 // inventory (يشمل production/stocktake — كلاهما يُحرّك المخزون)
 export const inventoryReadProcedure = branchScopedProcedure.use(requireModule("inventory", "READ"));
 export const inventoryWarehouseProcedure = moduleProcedure(["warehouse", "manager"], "inventory", "FULL");
