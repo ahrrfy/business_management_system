@@ -17,7 +17,7 @@
  * لا ذرّيٌّ عبر كامل الحدث، لكن **كل خطوة idempotent بذاتها** (dedup بـexternalId/dedupeKey) ⇒
  * إعادة معالجة حدثٍ فشل جزئياً تُكمل بأمان بلا ازدواج (الخطوات المكتملة سلفاً تصير no-op).
  */
-import { and, asc, eq, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { isDupEntry } from "@shared/errorMap.ar";
 import {
   channelIntegrations,
@@ -231,14 +231,25 @@ async function maybeCaptureOptOut(customerId: number | null, messageBody: string
   if (!customerId) return;
   try {
     const db = requireDb();
-    const normalizedBody = (messageBody ?? "").trim().toLowerCase();
+    const normalizedBody = (messageBody ?? "")
+      .trim()
+      .replace(/^[\s.,!?;:،؛؟"'()\[\]{}\-_]+|[\s.,!?;:،؛؟"'()\[\]{}\-_]+$/g, "")
+      .trim()
+      .toLowerCase();
     if (!normalizedBody) return;
 
     const settings = (
       await db.select({ optOutKeywords: waHubSettings.optOutKeywords }).from(waHubSettings).where(eq(waHubSettings.id, 1)).limit(1)
     )[0];
     const keywords = parseOptOutKeywords(settings?.optOutKeywords);
-    const matched = keywords.some((k) => k && normalizedBody.includes(k));
+    const matched = keywords.some((k) => {
+      const kw = (k ?? "")
+        .trim()
+        .replace(/^[\s.,!?;:،؛؟"'()\[\]{}\-_]+|[\s.,!?;:،؛؟"'()\[\]{}\-_]+$/g, "")
+        .trim()
+        .toLowerCase();
+      return Boolean(kw) && normalizedBody === kw;
+    });
     if (!matched) return;
 
     const cust = (await db.select({ waConsent: customers.waConsent }).from(customers).where(eq(customers.id, customerId)).limit(1))[0];
@@ -507,23 +518,42 @@ async function processStatuses(statuses: WaStatus[]): Promise<void> {
       continue;
     }
 
-    if (row) {
-      const currentRank = STATUS_RANK[row.deliveryStatus ?? "PENDING"] ?? 0;
-      if (newRank > currentRank) {
-        // رتابة: delivered بعد read لا تُخفّض الحالة.
-        await db
-          .update(conversationMessages)
-          .set({
-            deliveryStatus: normalized as "SENT" | "DELIVERED" | "READ",
-            statusUpdatedAt: sql`NOW()`,
-            ...(waTimestamp ? { waTimestamp } : {}),
-          })
-          .where(eq(conversationMessages.id, row.id));
+    await withTx(async (tx) => {
+      if (row) {
+        const [lockedMsg] = await tx
+          .select({ deliveryStatus: conversationMessages.deliveryStatus })
+          .from(conversationMessages)
+          .where(eq(conversationMessages.id, row.id))
+          .for("update")
+          .limit(1);
+        const currentStatus = lockedMsg?.deliveryStatus ?? "PENDING";
+        const currentRank =
+          currentStatus === "FAILED" ? -1 : (STATUS_RANK[currentStatus] ?? 0);
+        if (newRank > currentRank) {
+          await tx
+            .update(conversationMessages)
+            .set({
+              deliveryStatus: normalized as "SENT" | "DELIVERED" | "READ",
+              statusUpdatedAt: sql`NOW()`,
+              ...(waTimestamp ? { waTimestamp } : {}),
+            })
+            .where(eq(conversationMessages.id, row.id));
+        }
       }
-    }
-    if (isCampaignRow && (normalized === "SENT" || normalized === "DELIVERED" || normalized === "READ")) {
-      await syncBroadcastRecipientFromOutbox(db, { outboxId: outboxRow!.id, wamid, status: normalized, errorCode: null });
-    }
+      if (
+        isCampaignRow &&
+        (normalized === "SENT" ||
+          normalized === "DELIVERED" ||
+          normalized === "READ")
+      ) {
+        await syncBroadcastRecipientFromOutbox(tx, {
+          outboxId: outboxRow!.id,
+          wamid,
+          status: normalized,
+          errorCode: null,
+        });
+      }
+    });
   }
 }
 
@@ -591,7 +621,18 @@ export async function retryFailedWaEvents(limit = 10): Promise<{ retried: number
   const rows = await db
     .select({ id: waWebhookEvents.id })
     .from(waWebhookEvents)
-    .where(and(eq(waWebhookEvents.status, "FAILED"), lt(waWebhookEvents.attempts, 5)))
+    .where(
+      and(
+        lt(waWebhookEvents.attempts, 5),
+        or(
+          eq(waWebhookEvents.status, "FAILED"),
+          and(
+            eq(waWebhookEvents.status, "PENDING"),
+            sql`${waWebhookEvents.receivedAt} < DATE_SUB(NOW(), INTERVAL 5 MINUTE)`,
+          ),
+        ),
+      ),
+    )
     .orderBy(asc(waWebhookEvents.receivedAt))
     .limit(limit);
   for (const r of rows) await processWaEvent(Number(r.id));

@@ -207,7 +207,12 @@ export async function requestMonthClose(
   });
   const id = extractInsertId(res);
   let autoApproval: Awaited<ReturnType<typeof approveMonthClose>> | null = null;
-  if (await isActiveOwnerTx(tx, input.requestedBy)) {
+  const isActiveDecemberClose =
+    input.month.endsWith("-12") && runtime.mode === "ACTIVE";
+  if (
+    !isActiveDecemberClose &&
+    (await isActiveOwnerTx(tx, input.requestedBy))
+  ) {
     autoApproval = await approveMonthClose(tx, {
       requestId: id,
       decidedBy: input.requestedBy,

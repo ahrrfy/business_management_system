@@ -535,11 +535,11 @@ export default function PurchaseOrderDetail() {
                 </Link>
               </Button>
             ) : null}
-            {canReverseReceipt && d.status === "RECEIVED" ? (
+            {canReverseReceipt && (d.status === "RECEIVED" || d.status === "CONFIRMED") ? (
               <Button asChild size="sm" variant="outline">
                 <Link href="/purchases/goods-receipt-reversals">
                   <RotateCcw aria-hidden className="size-4" />
-                  عكس استلام / تصحيح الخطأ
+                  {d.status === "CONFIRMED" ? "اعادة استلام بعد العكس" : "عكس استلام / تصحيح الخطا"}
                 </Link>
               </Button>
             ) : null}

@@ -3867,6 +3867,7 @@ export async function cleanupStudioStaging(
     .orderBy(asc(productImageObjectStaging.touchedAt))
     .limit(Math.max(1, Math.min(limit, STAGING_SWEEP_MAX_BATCH)));
   let removed = 0;
+  const keysToDelete: string[] = [];
   for (const candidate of candidates) {
     // المرحلة الأولى: تقييمٌ تحت القفل، وتطبيقُ كل قرارٍ غير الحذف. لا تحميلَ للإثبات هنا.
     const eligible = await withStudioTx(async (tx) => {
@@ -3916,9 +3917,8 @@ export async function cleanupStudioStaging(
     if (!eligible) continue;
     if (gcMode !== "delete") throw new Error("R2_GC_DELETE_AUTHORIZATION_REQUIRED");
     const authorization = await deletionAuthorization();
-    // المرحلة الثانية: إعادة القفل وإعادة إثبات غياب المرجع قبل الحذف فعلياً — النافذة
-    // بين المرحلتين قد يظهر فيها مرجعٌ جديد (إعادة رفعٍ بنفس المحتوى).
-    const deleted = await withStudioTx(async (tx) => {
+    // المرحلة الثانية: إعادة القفل وإعادة إثبات غياب المرجع قبل إزالة الصف، ثم تنفيذ حذف الكائن خارج المعاملة.
+    const authorizedForDelete = await withStudioTx(async (tx) => {
       const staging = (await tx.select().from(productImageObjectStaging).where(eq(productImageObjectStaging.objectKey, candidate.objectKey)).limit(1).for("update"))[0];
       if (!staging) return false;
       if (await isStagingObjectReferencedTx(tx, candidate.objectKey)) {
@@ -3926,11 +3926,22 @@ export async function cleanupStudioStaging(
         return false;
       }
       authorization.authorize(candidate.objectKey);
-      await getImageStore().delete(candidate.objectKey);
       await tx.delete(productImageObjectStaging).where(eq(productImageObjectStaging.objectKey, candidate.objectKey));
       return true;
     });
-    if (deleted) removed++;
+    if (authorizedForDelete) keysToDelete.push(candidate.objectKey);
+  }
+  for (let i = 0; i < keysToDelete.length; i++) {
+    const objectKey = keysToDelete[i]!;
+    try {
+      await getImageStore().delete(objectKey);
+      removed++;
+    } catch (err) {
+      for (const remainingKey of keysToDelete.slice(i)) {
+        await stageStudioObject(remainingKey).catch(() => undefined);
+      }
+      throw err;
+    }
   }
   return removed;
 }
@@ -7337,80 +7348,174 @@ export async function quickSaveBarcodeProductImage(
   await stageStudioObject(processedKey);
   await store.put(processedKey, processed.bytes, processed.mime);
 
-  async function resolveReplaceOriginalSnapshotTx(
-    tx: StudioTx,
-    replaceTarget: Awaited<ReturnType<typeof resolveReplaceTargetTx>>,
-  ): Promise<{ objectKey: string | null; mime: string | null; contentHash: string } | null> {
-    const inferredMime =
-      replaceTarget.mime ??
-      (replaceTarget.objectKey?.endsWith(".webp")
-        ? "image/webp"
-        : replaceTarget.objectKey?.endsWith(".jpg") || replaceTarget.objectKey?.endsWith(".jpeg")
-          ? "image/jpeg"
-          : replaceTarget.objectKey?.endsWith(".png")
-            ? "image/png"
-            : null);
-    if (replaceTarget.objectKey) {
-      const head = await store.head(replaceTarget.objectKey);
-      if (head.exists) {
-        await tx
-          .insert(productImageObjectStaging)
-          .values({ objectKey: replaceTarget.objectKey, state: "REFERENCED", referencedAt: new Date() })
-          .onDuplicateKeyUpdate({ set: { state: "REFERENCED", referencedAt: new Date(), touchedAt: new Date() } });
-        if (replaceTarget.contentHash && inferredMime) {
-          return {
-            objectKey: replaceTarget.objectKey,
-            mime: inferredMime,
-            contentHash: replaceTarget.contentHash,
-          };
-        }
-        const stream = await store.getStream(replaceTarget.objectKey);
-        if (stream) {
-          const chunks: Buffer[] = [];
-          for await (const chunk of stream) {
-            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-          }
-          const bytes = Buffer.concat(chunks);
-          const sniffedMime =
-            bytes[0] === 0x89 && bytes[1] === 0x50
+  type PrefetchedReplaceOriginalSnapshot = {
+    sourceObjectKey: string | null;
+    sourceContentHash: string | null;
+    sourceUrl: string | null;
+    sourceMime: string | null;
+    resolved: {
+      objectKey: string | null;
+      mime: string | null;
+      contentHash: string;
+      stagingKeyToReference: string | null;
+    } | null;
+  };
+
+  async function prefetchReplaceOriginalSnapshot(
+    replaceImageId: number,
+  ): Promise<PrefetchedReplaceOriginalSnapshot | null> {
+    const [replaceTarget] = await requireDb()
+      .select({
+        id: productImages.id,
+        productId: productImages.productId,
+        variantId: productImages.variantId,
+        objectKey: productImages.objectKey,
+        mime: productImages.mime,
+        url: productImages.url,
+        contentHash: productImages.contentHash,
+      })
+      .from(productImages)
+      .where(eq(productImages.id, replaceImageId))
+      .limit(1);
+    if (!replaceTarget) return null;
+
+    const base = {
+      sourceObjectKey: replaceTarget.objectKey ?? null,
+      sourceContentHash: replaceTarget.contentHash ?? null,
+      sourceUrl: replaceTarget.url ?? null,
+      sourceMime: replaceTarget.mime ?? null,
+    };
+
+    try {
+      const inferredMime =
+        replaceTarget.mime ??
+        (replaceTarget.objectKey?.endsWith(".webp")
+          ? "image/webp"
+          : replaceTarget.objectKey?.endsWith(".jpg") || replaceTarget.objectKey?.endsWith(".jpeg")
+            ? "image/jpeg"
+            : replaceTarget.objectKey?.endsWith(".png")
               ? "image/png"
-              : bytes[0] === 0xff && bytes[1] === 0xd8
-                ? "image/jpeg"
-                : bytes[0] === 0x52 && bytes[1] === 0x49
-                  ? "image/webp"
-                  : null;
-          const resolvedMime = inferredMime ?? sniffedMime ?? "image/webp";
-          return {
-            objectKey: replaceTarget.objectKey,
-            mime: resolvedMime,
-            contentHash: replaceTarget.contentHash ?? contentHash(bytes),
-          };
+              : null);
+      if (replaceTarget.objectKey) {
+        const head = await store.head(replaceTarget.objectKey);
+        if (head.exists) {
+          if (replaceTarget.contentHash && inferredMime) {
+            return {
+              ...base,
+              resolved: {
+                objectKey: replaceTarget.objectKey,
+                mime: inferredMime,
+                contentHash: replaceTarget.contentHash,
+                stagingKeyToReference: replaceTarget.objectKey,
+              },
+            };
+          }
+          const stream = await store.getStream(replaceTarget.objectKey);
+          if (stream) {
+            const chunks: Buffer[] = [];
+            for await (const chunk of stream) {
+              chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            }
+            const bytes = Buffer.concat(chunks);
+            const sniffedMime =
+              bytes[0] === 0x89 && bytes[1] === 0x50
+                ? "image/png"
+                : bytes[0] === 0xff && bytes[1] === 0xd8
+                  ? "image/jpeg"
+                  : bytes[0] === 0x52 && bytes[1] === 0x49
+                    ? "image/webp"
+                    : null;
+            const resolvedMime = inferredMime ?? sniffedMime ?? "image/webp";
+            return {
+              ...base,
+              resolved: {
+                objectKey: replaceTarget.objectKey,
+                mime: resolvedMime,
+                contentHash: replaceTarget.contentHash ?? contentHash(bytes),
+                stagingKeyToReference: replaceTarget.objectKey,
+              },
+            };
+          }
         }
       }
+      if (replaceTarget.url?.startsWith("data:image/")) {
+        const decoded = decodeStudioImage(replaceTarget.url);
+        const key = objectKeyFor(decoded.hash, decoded.mime, studioObjectPrefix("original"));
+        await stageStudioObject(key);
+        await store.put(key, decoded.bytes, decoded.mime);
+        return {
+          ...base,
+          resolved: {
+            objectKey: key,
+            mime: decoded.mime,
+            contentHash: decoded.hash,
+            stagingKeyToReference: key,
+          },
+        };
+      }
+      if (replaceTarget.contentHash) {
+        return {
+          ...base,
+          resolved: {
+            objectKey: null,
+            mime: null,
+            contentHash: replaceTarget.contentHash,
+            stagingKeyToReference: null,
+          },
+        };
+      }
+      return { ...base, resolved: null };
+    } catch (err) {
+      if (managerActor) throw err;
+      return { ...base, resolved: null };
     }
-    if (replaceTarget.url?.startsWith("data:image/")) {
-      const decoded = decodeStudioImage(replaceTarget.url);
-      const key = objectKeyFor(decoded.hash, decoded.mime, studioObjectPrefix("original"));
+  }
+
+  async function applyPrefetchedReplaceOriginalSnapshotTx(
+    tx: StudioTx,
+    replaceTarget: Awaited<ReturnType<typeof resolveReplaceTargetTx>>,
+    prefetched: PrefetchedReplaceOriginalSnapshot | null,
+  ): Promise<{ objectKey: string | null; mime: string | null; contentHash: string } | null> {
+    if (
+      !prefetched ||
+      prefetched.sourceObjectKey !== (replaceTarget.objectKey ?? null) ||
+      prefetched.sourceContentHash !== (replaceTarget.contentHash ?? null) ||
+      prefetched.sourceUrl !== (replaceTarget.url ?? null) ||
+      prefetched.sourceMime !== (replaceTarget.mime ?? null)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر استبدال الصورة",
+          why: "تغيرت بيانات الصورة المستهدفة اثناء الحفظ بالتزامن مع عملية اخرى",
+          doThis: "حدث معرض صور المنتج واعد المحاولة على النسخة الحالية",
+        }),
+      });
+    }
+    if (!prefetched.resolved) return null;
+    if (prefetched.resolved.stagingKeyToReference) {
       await tx
         .insert(productImageObjectStaging)
-        .values({ objectKey: key, state: "REFERENCED", referencedAt: new Date() })
-        .onDuplicateKeyUpdate({ set: { state: "REFERENCED", referencedAt: new Date(), touchedAt: new Date() } });
-      await store.put(key, decoded.bytes, decoded.mime);
-      return {
-        objectKey: key,
-        mime: decoded.mime,
-        contentHash: decoded.hash,
-      };
+        .values({
+          objectKey: prefetched.resolved.stagingKeyToReference,
+          state: "REFERENCED",
+          referencedAt: new Date(),
+        })
+        .onDuplicateKeyUpdate({
+          set: { state: "REFERENCED", referencedAt: new Date(), touchedAt: new Date() },
+        });
     }
-    if (replaceTarget.contentHash) {
-      return {
-        objectKey: null,
-        mime: null,
-        contentHash: replaceTarget.contentHash,
-      };
-    }
-    return null;
+    return {
+      objectKey: prefetched.resolved.objectKey,
+      mime: prefetched.resolved.mime,
+      contentHash: prefetched.resolved.contentHash,
+    };
   }
+
+  const prefetchedReplaceSnap =
+    input.replaceImageId != null
+      ? await prefetchReplaceOriginalSnapshot(Number(input.replaceImageId))
+      : null;
 
   if (managerActor) {
     // -------------------------------------------------------------
@@ -7466,7 +7571,7 @@ export async function quickSaveBarcodeProductImage(
             })
           : null;
       const replaceOriginalSnap = replaceTarget
-        ? await resolveReplaceOriginalSnapshotTx(tx, replaceTarget)
+        ? await applyPrefetchedReplaceOriginalSnapshotTx(tx, replaceTarget, prefetchedReplaceSnap)
         : null;
       const existingImages = await tx
         .select({
@@ -7708,11 +7813,11 @@ export async function quickSaveBarcodeProductImage(
             }),
           });
         }
-        try {
-          replaceOriginalSnap = await resolveReplaceOriginalSnapshotTx(tx, replaceTarget);
-        } catch {
-          replaceOriginalSnap = null;
-        }
+        replaceOriginalSnap = await applyPrefetchedReplaceOriginalSnapshotTx(
+          tx,
+          replaceTarget,
+          prefetchedReplaceSnap,
+        );
         if (!replaceOriginalSnap?.contentHash) {
           throw new TRPCError({
             code: "CONFLICT",

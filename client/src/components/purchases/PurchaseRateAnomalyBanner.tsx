@@ -189,14 +189,26 @@ export function PurchaseRateAnomalyBanner({
                 <Link href={`/purchases/${purchaseOrderId}/edit`}>تعديل السعر</Link>
               </Button>
             ) : canReverse ? (
-              <Button asChild size="sm" variant="outline" className="shrink-0">
-                <Link href="/purchases/goods-receipt-reversals">عكس وتصحيح الاستلام</Link>
-              </Button>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <Button asChild size="sm" variant="outline">
+                  <Link href="/purchases/supplier-invoice-approvals">فواتير المورد</Link>
+                </Button>
+                <Button asChild size="sm" variant="outline">
+                  <Link href="/purchases/goods-receipt-reversals">
+                    {status === "CONFIRMED" ? "اعادة الاستلام" : "عكس الاستلام"}
+                  </Link>
+                </Button>
+              </div>
             ) : null}
           </div>
+          {canReverse ? (
+            <p className="text-xs leading-relaxed">
+              لتصحيح سعر الصرف بعد الاعتماد: اعكس فاتورة المورد والغ مسودتها البديلة، ثم اعكس اذن الاستلام، وبعدها الغ امر الشراء وانشئ امرا بالسعر الصحيح او اعد الاستلام من شاشة عكس الاستلام.
+            </p>
+          ) : null}
           {status === "SENT" ? (
             <p className="text-xs font-medium">
-              بانتظار الاعتماد — يمكنك رفض الطلب لإعادة تعديل سعر الصرف
+              بانتظار الاعتماد — يمكنك رفض الطلب لاعادة تعديل سعر الصرف
             </p>
           ) : null}
         </div>

@@ -327,6 +327,8 @@ async function verifyWhatsAppConnection(phoneNumberId: string | null, accessToke
   const res = await fetch(url, {
     method: "GET",
     headers: { Authorization: `Bearer ${accessToken}` },
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
   });
   if (res.ok) {
     const data = await res.json() as { display_phone_number?: string; verified_name?: string };
@@ -347,7 +349,11 @@ async function verifyWhatsAppConnection(phoneNumberId: string | null, accessToke
 async function verifyInstagramConnection(accessToken: string | null): Promise<VerifyResult> {
   if (!accessToken) return { ok: false, message: "accessToken مَطلوب" };
   const url = `https://graph.facebook.com/v18.0/me?fields=id,name&access_token=${encodeURIComponent(accessToken)}`;
-  const res = await fetch(url, { method: "GET" });
+  const res = await fetch(url, {
+    method: "GET",
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
   if (res.ok) {
     const data = await res.json() as { id?: string; name?: string };
     return {

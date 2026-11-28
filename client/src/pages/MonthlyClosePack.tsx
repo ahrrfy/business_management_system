@@ -348,8 +348,16 @@ export default function MonthlyClosePack() {
     setRejectReason("");
   };
   const mRequest = trpc.periodLock.requestClose.useMutation({
-    onSuccess: () => {
-      notify.ok("أُرسل طلب الإقفال — بانتظار اعتماد الإدارة.");
+    onSuccess: (r) => {
+      if (r.autoApproval) {
+        notify.ok(`اقفل شهر ${r.autoApproval.month}.`);
+      } else if (useYearEnd) {
+        notify.ok(
+          "ارسل طلب اقفال ديسمبر — استكمل الاقفال السنوي من تبويب الاقفال السنوي.",
+        );
+      } else {
+        notify.ok("ارسل طلب الاقفال — بانتظار اعتماد الادارة.");
+      }
       afterDecision();
     },
     onError: (e) => notify.err(e),

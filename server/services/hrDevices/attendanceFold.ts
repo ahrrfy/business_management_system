@@ -23,12 +23,13 @@ import {
   hrFingerprintDevices,
   payrollRuns,
 } from "../../../drizzle/schema";
-import { requireDb } from "../tx";
+import { requireDb, withTx } from "../tx";
 import { logger } from "../../logger";
 import { recordAttendance } from "../attendanceService";
 import { assertPeriodOpen } from "../periodLockService";
 import {
   computeDayHours,
+  dedupSortedPunches,
   DEFAULT_MAX_DAILY_HOURS,
   DEFAULT_NIGHT_CUTOFF_HOUR,
   SMART_DAWN_CUTOFF_HOUR,
@@ -76,8 +77,10 @@ function punchHourOf(punchAt: string): number {
  */
 function mightNeedSmartNextDayPunches(times: string[]): boolean {
   if (times.length === 0) return false;
-  const daytimeCount = times.filter((t) => punchHourOf(t) >= SMART_DAWN_CUTOFF_HOUR).length;
-  return daytimeCount % 2 === 1 || times.length % 2 === 1;
+  const cleaned = dedupSortedPunches([...times].sort()).seq;
+  if (cleaned.length === 0) return false;
+  const daytimeCount = cleaned.filter((t) => punchHourOf(t) >= SMART_DAWN_CUTOFF_HOUR).length;
+  return daytimeCount % 2 === 1 || cleaned.length % 2 === 1;
 }
 
 /** بصمات (موظف × يوم) مرتّبة — مصدر واحد يستعمله اليوم وجاراه في الوردية الليلية. */
@@ -132,21 +135,65 @@ function includeAttendanceWorkplace(): boolean {
 }
 
 /** يتحقّق من أنّ تاريخ الحضور غير مقفل بمسيّر معتمد/مدفوع ولا بفترة مالية مغلقة قبل حذف صفّ البصمة الفائض. */
-async function canMutateAttendanceDate(date: string): Promise<boolean> {
-  const db = requireDb();
-  const period = String(date).slice(0, 7);
-  const [lockedRun] = await db
-    .select({ id: payrollRuns.id })
-    .from(payrollRuns)
-    .where(and(eq(payrollRuns.period, period), inArray(payrollRuns.status, ["draft", "approved", "paid"])))
-    .limit(1);
-  if (lockedRun) return false;
-  try {
-    await assertPeriodOpen(db as never, new Date(date));
-    return true;
-  } catch {
-    return false;
-  }
+async function cleanupGhostFingerprintDayTx(params: {
+  employeeId: number;
+  date: string;
+  punchIds: number[];
+  parkIfLocked: boolean;
+}): Promise<"cleaned" | "locked"> {
+  const period = String(params.date).slice(0, 7);
+  return withTx(async (tx) => {
+    const [lockedRun] = await tx
+      .select({ id: payrollRuns.id })
+      .from(payrollRuns)
+      .where(
+        and(
+          eq(payrollRuns.period, period),
+          inArray(payrollRuns.status, ["draft", "approved", "paid"]),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    let canMutate = !lockedRun;
+    if (canMutate) {
+      try {
+        await assertPeriodOpen(tx, new Date(params.date));
+      } catch {
+        canMutate = false;
+      }
+    }
+    if (!canMutate) {
+      if (params.parkIfLocked && params.punchIds.length > 0) {
+        await tx
+          .update(hrAttendancePunches)
+          .set({
+            processedAt: sql`CURRENT_TIMESTAMP`,
+            processNote: "مسير رواتب الشهر معتمد او الفترة المالية مقفلة",
+          })
+          .where(inArray(hrAttendancePunches.id, params.punchIds));
+      }
+      return "locked";
+    }
+    await tx
+      .delete(attendance)
+      .where(
+        and(
+          eq(attendance.employeeId, params.employeeId),
+          eq(attendance.attendanceDate, params.date),
+          eq(attendance.source, "fingerprint"),
+        ),
+      );
+    if (params.punchIds.length > 0) {
+      await tx
+        .update(hrAttendancePunches)
+        .set({
+          processedAt: sql`CURRENT_TIMESTAMP`,
+          processNote: "اسندت لوردية اليوم السابق",
+        })
+        .where(inArray(hrAttendancePunches.id, params.punchIds));
+    }
+    return "cleaned";
+  });
 }
 
 /** إعدادات الاحتساب (صفّ مفرد) — الغياب = الافتراضي المعطَّل، فلا تفشل الوحدة قبل الهجرة/البذر. */
@@ -321,7 +368,14 @@ async function foldOneBatch(): Promise<{ days: number; parked: number; processed
      * بصمة الفجر تغلق دخول أمس المفتوح وتُستثنى من اليوم التالي تلقائياً.
      */
     const hasDawnPunch = !night.enabled && times.some((t) => punchHourOf(t) < SMART_DAWN_CUTOFF_HOUR);
-    const prevPunches = hasDawnPunch ? await punchTimesOf(g.employeeId, prevYmd(g.date)) : [];
+    const prevDate = prevYmd(g.date);
+    const prevPunches = hasDawnPunch ? await punchTimesOf(g.employeeId, prevDate) : [];
+    const prevPrevPunches =
+      hasDawnPunch && prevPunches.some((t) => punchHourOf(t) < SMART_DAWN_CUTOFF_HOUR)
+        ? await punchTimesOf(g.employeeId, prevYmd(prevDate))
+        : hasDawnPunch
+          ? []
+          : undefined;
     const nextPunches =
       night.enabled || mightNeedSmartNextDayPunches(times)
         ? await punchTimesOf(g.employeeId, nextYmd(g.date))
@@ -330,35 +384,16 @@ async function foldOneBatch(): Promise<{ days: number; parked: number; processed
       ...night,
       smartCrossMidnight: !night.enabled,
       prevDayPunches: prevPunches,
+      prevPrevDayPunches: prevPrevPunches,
       nextDayPunches: nextPunches,
     });
     if (day.usedCount === 0) {
-      if (!(await canMutateAttendanceDate(g.date))) {
-        if (g.ids.length > 0) {
-          await db
-            .update(hrAttendancePunches)
-            .set({ processedAt: sql`CURRENT_TIMESTAMP`, processNote: "مسيّر رواتب الشهر معتمد أو الفترة المالية مقفلة" })
-            .where(inArray(hrAttendancePunches.id, g.ids));
-        }
-        parked++;
-        continue;
-      }
-      // كل بصمات اليوم مملوكة لوردية أمس ⇒ لا يوم هنا. توسَم معالَجةً كي لا تدور أبداً.
-      await db
-        .delete(attendance)
-        .where(
-          and(
-            eq(attendance.employeeId, g.employeeId),
-            eq(attendance.attendanceDate, g.date),
-            eq(attendance.source, "fingerprint"),
-          ),
-        );
-      if (g.ids.length > 0) {
-        await db
-          .update(hrAttendancePunches)
-          .set({ processedAt: sql`CURRENT_TIMESTAMP`, processNote: "أُسندت لوردية اليوم السابق" })
-          .where(inArray(hrAttendancePunches.id, g.ids));
-      }
+      await cleanupGhostFingerprintDayTx({
+        employeeId: g.employeeId,
+        date: g.date,
+        punchIds: g.ids,
+        parkIfLocked: true,
+      });
       parked++;
       continue;
     }
@@ -716,15 +751,6 @@ export async function refoldMonthFingerprintAttendance(
     }
   }
 
-  const canMutateDateCache = new Map<string, boolean>();
-  const canMutateCached = async (date: string): Promise<boolean> => {
-    const existing = canMutateDateCache.get(date);
-    if (existing !== undefined) return existing;
-    const ok = await canMutateAttendanceDate(date);
-    canMutateDateCache.set(date, ok);
-    return ok;
-  };
-
   let refoldedDays = 0;
   let cleanedGhostDays = 0;
 
@@ -738,7 +764,14 @@ export async function refoldMonthFingerprintAttendance(
     const schedHours = hoursForDay(sched as never, g.date).toNumber();
 
     const hasDawnPunch = !night.enabled && times.some((t) => punchHourOf(t) < SMART_DAWN_CUTOFF_HOUR);
-    const prevPunches = hasDawnPunch ? await punchTimesOf(g.employeeId, prevYmd(g.date)) : [];
+    const prevDate = prevYmd(g.date);
+    const prevPunches = hasDawnPunch ? await punchTimesOf(g.employeeId, prevDate) : [];
+    const prevPrevPunches =
+      hasDawnPunch && prevPunches.some((t) => punchHourOf(t) < SMART_DAWN_CUTOFF_HOUR)
+        ? await punchTimesOf(g.employeeId, prevYmd(prevDate))
+        : hasDawnPunch
+          ? []
+          : undefined;
     const nextPunches =
       night.enabled || mightNeedSmartNextDayPunches(times)
         ? await punchTimesOf(g.employeeId, nextYmd(g.date))
@@ -747,27 +780,20 @@ export async function refoldMonthFingerprintAttendance(
       ...night,
       smartCrossMidnight: !night.enabled,
       prevDayPunches: prevPunches,
+      prevPrevDayPunches: prevPrevPunches,
       nextDayPunches: nextPunches,
     });
 
     if (day.usedCount === 0) {
-      if (!(await canMutateCached(g.date))) continue;
-      await db
-        .delete(attendance)
-        .where(
-          and(
-            eq(attendance.employeeId, g.employeeId),
-            eq(attendance.attendanceDate, g.date),
-            eq(attendance.source, "fingerprint"),
-          ),
-        );
-      if (g.ids.length > 0) {
-        await db
-          .update(hrAttendancePunches)
-          .set({ processedAt: sql`CURRENT_TIMESTAMP`, processNote: "أُسندت لوردية اليوم السابق" })
-          .where(inArray(hrAttendancePunches.id, g.ids));
+      const outcome = await cleanupGhostFingerprintDayTx({
+        employeeId: g.employeeId,
+        date: g.date,
+        punchIds: g.ids,
+        parkIfLocked: false,
+      });
+      if (outcome === "cleaned") {
+        cleanedGhostDays++;
       }
-      cleanedGhostDays++;
       continue;
     }
 
@@ -801,8 +827,24 @@ export async function refoldMonthFingerprintAttendance(
           .where(inArray(hrAttendancePunches.id, g.ids));
       }
       refoldedDays++;
-    } catch {
-      // في حال قفل الشهر أو انتهاء خدمة الموظف لا نُسقط العملية
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        isTerminalFoldError(msg) ||
+        msg.includes("مقفل") ||
+        msg.includes("مقفلة")
+      ) {
+        logger.warn(
+          { err: msg, employeeId: g.employeeId, date: g.date },
+          "hrDevices: تخطي يوم مقفل او منتهي الخدمة اثناء اعادة الطي",
+        );
+        continue;
+      }
+      logger.error(
+        { err, employeeId: g.employeeId, date: g.date },
+        "hrDevices: فشل اعادة طي يوم بصمة",
+      );
+      throw err;
     }
   }
 

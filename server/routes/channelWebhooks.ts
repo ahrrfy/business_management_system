@@ -34,9 +34,13 @@ const log = pino({ name: "channel-webhooks" });
 function verifyMetaSignature(rawBody: Buffer, signatureHeader: string | undefined, secret: string): boolean {
   if (!Buffer.isBuffer(rawBody) || rawBody.length === 0 || !signatureHeader) return false;
   const sig = signatureHeader.startsWith("sha256=") ? signatureHeader.slice(7) : signatureHeader;
-  const expected = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
-  if (sig.length !== expected.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+  const expectedBuf = Buffer.from(
+    crypto.createHmac("sha256", secret).update(rawBody).digest("hex"),
+    "utf8",
+  );
+  const actualBuf = Buffer.from(sig, "utf8");
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
 }
 
 /** decrypt آمن (لا يَرمي عَلى ciphertext مُتَلاعَب به). */
@@ -174,9 +178,13 @@ function resolveInstagramWebhookCandidate(
 /** HMAC verifier لِـStore (hex خام بَلا sha256= prefix). */
 function verifyStoreSignature(rawBody: Buffer, sig: string, secret: string): boolean {
   if (!Buffer.isBuffer(rawBody) || rawBody.length === 0 || !sig) return false;
-  const expected = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
-  if (sig.length !== expected.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+  const expectedBuf = Buffer.from(
+    crypto.createHmac("sha256", secret).update(rawBody).digest("hex"),
+    "utf8",
+  );
+  const actualBuf = Buffer.from(sig, "utf8");
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
 }
 
 /** يَجلب مُعرّف تَكامل واتساب لِفَرعٍ مُعطى (بَعد نَجاح HMAC) — لِتَسجيله في waWebhookEvents.integrationId

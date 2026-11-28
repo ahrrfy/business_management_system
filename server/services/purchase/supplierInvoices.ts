@@ -1,8 +1,10 @@
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, asc, desc, eq, inArray, like, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import {
+  goodsReceiptItems,
+  goodsReceipts,
   purchaseReturnReversals,
   purchaseReturns,
   purchaseOrderRevisionItems,
@@ -10,6 +12,7 @@ import {
   purchaseOrders,
   supplierPaymentAllocations,
   supplierInvoiceApprovalRequests,
+  supplierInvoiceDraftRevisions,
   supplierInvoiceLines,
   supplierInvoiceMatchAllocations,
   supplierInvoiceMatchRuns,
@@ -37,10 +40,12 @@ import {
 import { assertPurchaseBranch } from "./internal";
 import {
   buildSupplierInvoiceDraftDocument,
+  buildSupplierInvoiceDraftRequestHash,
   type SupplierInvoiceDraftDocumentInput,
   type SupplierInvoiceDraftEvidenceType,
   type SupplierInvoiceDraftIdentity,
 } from "./supplierInvoiceDraftPolicy";
+import { runThreeWayMatchInTx } from "./threeWayMatch";
 import { supplierInvoiceApprovalTrigger } from "@shared/approvalTriggers";
 import { assertApprover, resolveApprovalActor } from "../approval/ownerGate";
 import { payloadHashMatches } from "../idempotency";
@@ -688,6 +693,739 @@ export async function createSupplierInvoice(
   return withTx((tx) => createSupplierInvoiceInTx(tx, input, actor));
 }
 
+export interface UpdateSupplierInvoiceDraftInput {
+  supplierInvoiceId: number;
+  expectedVersion: number;
+  requestKey: string;
+  reason: string;
+  document: SupplierInvoiceDraftDocumentInput;
+}
+
+export interface VoidSupplierInvoiceDraftInput {
+  supplierInvoiceId: number;
+  expectedVersion: number;
+  requestKey: string;
+  reason: string;
+}
+
+export interface MatchSupplierInvoiceDraftInput {
+  supplierInvoiceId: number;
+  expectedInvoiceVersion: number;
+  matchKey: string;
+  allocations?: Array<{
+    supplierInvoiceLineId: number;
+    goodsReceiptItemId: number;
+    matchedBaseQuantity: number;
+  }>;
+}
+
+export async function updateSupplierInvoiceDraft(
+  input: UpdateSupplierInvoiceDraftInput,
+  actor: Actor,
+) {
+  const requestKey = required(input.requestKey, "مفتاح الطلب", 120);
+  const reason = required(input.reason, "سبب التعديل", 500);
+  if (reason.length < 3) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذر تعديل مسودة فاتورة المورد",
+        why: "سبب التعديل قصير جدا ويجب الا يقل عن 3 احرف",
+        doThis: "اكتب سبب التعديل بوضوح ثم اعد المحاولة",
+      }),
+    });
+  }
+  if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion <= 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذر تعديل مسودة فاتورة المورد",
+        why: "نسخة الفاتورة المتوقعة غير صالحة",
+        doThis: "حدث شاشة الفاتورة واعد المحاولة",
+      }),
+    });
+  }
+  const requestPayloadHash = buildSupplierInvoiceDraftRequestHash({
+    action: "UPDATE_DRAFT",
+    supplierInvoiceId: input.supplierInvoiceId,
+    expectedVersion: input.expectedVersion,
+    reason,
+    document: input.document,
+  });
+
+  return withTx(async (tx) => {
+    const existingRev = (
+      await tx
+        .select()
+        .from(supplierInvoiceDraftRevisions)
+        .where(eq(supplierInvoiceDraftRevisions.requestKey, requestKey))
+        .limit(1)
+    )[0];
+    if (existingRev) {
+      if (
+        existingRev.action !== "UPDATE_DRAFT" ||
+        !payloadHashMatches(requestPayloadHash, existingRev.requestPayloadHash)
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذر تعديل مسودة فاتورة المورد",
+            why: "مفتاح طلب التعديل مستعمل مسبقا لعملية او بيانات مختلفة",
+            doThis: "حدث الصفحة لتوليد مفتاح طلب جديد ثم اعد الحفظ",
+          }),
+        });
+      }
+      const [inv] = await tx
+        .select()
+        .from(supplierInvoices)
+        .where(eq(supplierInvoices.id, Number(existingRev.supplierInvoiceId)))
+        .limit(1);
+      if (inv) assertPurchaseBranch(inv, actor);
+      return {
+        supplierInvoiceId: Number(existingRev.supplierInvoiceId),
+        revisionId: Number(existingRev.id),
+        version: Number(existingRev.resultVersion),
+        status: "DRAFT" as const,
+        draftState: "ACTIVE" as const,
+        idempotentReplay: true as const,
+      };
+    }
+
+    const { invoice } = await lockSupplierInvoiceChainTx(tx, input.supplierInvoiceId);
+    assertPurchaseBranch(invoice, actor);
+    if (invoice.origin !== "NATIVE" || invoice.draftState !== "ACTIVE") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر تعديل مسودة فاتورة المورد",
+          why: "لا يمكن تعديل فاتورة ملغاة او تاريخية غير نشطة",
+          doThis: "راجع حالة الفاتورة او انشئ فاتورة بديلة نشطة",
+        }),
+      });
+    }
+    if (!["DRAFT", "ON_HOLD", "MATCHED"].includes(invoice.status)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر تعديل مسودة فاتورة المورد",
+          why: "الفاتورة مرحلة او معكوسة ولا تقبل التعديل المباشر",
+          doThis: "استخدم مسار عكس الفاتورة المرحلة بدلا من تعديل المسودة",
+        }),
+      });
+    }
+    if (Number(invoice.version) !== input.expectedVersion) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر تعديل مسودة فاتورة المورد",
+          why: "تغيرت نسخة الفاتورة اثناء فتح الشاشة",
+          doThis: "حدث بيانات الفاتورة لقراءة احدث نسخة ثم اعد المحاولة",
+        }),
+      });
+    }
+    const [pendingReq] = await tx
+      .select({ id: supplierInvoiceApprovalRequests.id })
+      .from(supplierInvoiceApprovalRequests)
+      .where(
+        and(
+          eq(supplierInvoiceApprovalRequests.supplierInvoiceId, Number(invoice.id)),
+          eq(supplierInvoiceApprovalRequests.status, "PENDING"),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (pendingReq) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر تعديل مسودة فاتورة المورد",
+          why: "يوجد طلب اعتماد معلق على هذه الفاتورة",
+          doThis: "ارفض طلب الاعتماد المعلق اولا ثم عدل المسودة",
+        }),
+      });
+    }
+
+    await assertPeriodOpen(tx, new Date(`${input.document.invoiceDate}T00:00:00.000Z`));
+    const built = buildSupplierInvoiceDraftDocument(
+      {
+        supplierId: Number(invoice.supplierId),
+        branchId: Number(invoice.branchId),
+        currency: invoice.currency,
+      },
+      input.document,
+    );
+
+    const [dupExternal] = await tx
+      .select({ id: supplierInvoices.id })
+      .from(supplierInvoices)
+      .where(
+        and(
+          eq(supplierInvoices.supplierId, Number(invoice.supplierId)),
+          eq(supplierInvoices.externalNumberNorm, built.externalNumberNorm),
+          ne(supplierInvoices.id, Number(invoice.id)),
+        ),
+      )
+      .limit(1);
+    if (dupExternal) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر تعديل مسودة فاتورة المورد",
+          why: "رقم فاتورة المورد الخارجي مستعمل بالفعل لفاتورة اخرى لنفس المورد",
+          doThis: "ادخل رقم فاتورة خارجيا مميزا ثم اعد الحفظ",
+        }),
+      });
+    }
+
+    const snapshots = await tx
+      .select({
+        item: purchaseOrderRevisionItems,
+        revision: purchaseOrderRevisions,
+        order: purchaseOrders,
+      })
+      .from(purchaseOrderRevisionItems)
+      .innerJoin(
+        purchaseOrderRevisions,
+        eq(purchaseOrderRevisions.id, purchaseOrderRevisionItems.revisionId),
+      )
+      .innerJoin(
+        purchaseOrders,
+        eq(purchaseOrders.id, purchaseOrderRevisions.purchaseOrderId),
+      )
+      .where(inArray(purchaseOrderRevisionItems.id, built.revisionItemIds))
+      .orderBy(asc(purchaseOrders.id), asc(purchaseOrderRevisionItems.id))
+      .for("update");
+    if (snapshots.length !== built.revisionItemIds.length) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر تعديل مسودة فاتورة المورد",
+          why: "احد بنود نسخة امر الشراء المرتبطة غير موجود",
+          doThis: "تحقق من بنود امر الشراء المعتمد ثم اعد المحاولة",
+        }),
+      });
+    }
+    const snapshotById = new Map(snapshots.map((row) => [Number(row.item.id), row] as const));
+    for (const line of built.lines) {
+      const snapshot = snapshotById.get(line.purchaseOrderRevisionItemId)!;
+      if (Number(snapshot.order.approvedRevisionId) !== Number(snapshot.revision.id)) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذر تعديل مسودة فاتورة المورد",
+            why: "احد البنود لا يعود الى النسخة المعتمدة الحالية لامر الشراء",
+            doThis: "حدث بيانات الفاتورة او اعتمد نسخة امر الشراء اولا",
+          }),
+        });
+      }
+      if (
+        Number(snapshot.order.supplierId) !== Number(invoice.supplierId) ||
+        Number(snapshot.order.branchId) !== Number(invoice.branchId) ||
+        snapshot.order.agreedCurrency !== invoice.currency
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذر تعديل مسودة فاتورة المورد",
+            why: "بند امر الشراء لا يطابق المورد او الفرع او العملة",
+            doThis: "تاكد من ربط المسودة ببنود نفس المورد والفرع والعملة",
+          }),
+        });
+      }
+      if (["CANCELLED", "DRAFT", "SENT"].includes(snapshot.order.status)) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذر تعديل مسودة فاتورة المورد",
+            why: "حالة امر الشراء المرتبط لا تسمح بفوترة المورد",
+            doThis: "تاكد من ان امر الشراء معتمد وغير ملغى",
+          }),
+        });
+      }
+    }
+
+    const resultVersion = input.expectedVersion + 1;
+    const now = new Date();
+    await tx
+      .update(supplierInvoices)
+      .set({
+        externalInvoiceNumber: built.externalInvoiceNumber,
+        externalNumberNorm: built.externalNumberNorm,
+        status: "DRAFT",
+        holdReason: null,
+        version: resultVersion,
+        invoiceDate: input.document.invoiceDate,
+        dueDate: input.document.dueDate ?? null,
+        agreedRate: invoice.currency === "USD" ? built.rate.toFixed(4) : null,
+        subtotal: toDbMoney(built.subtotal),
+        taxAmount: toDbMoney(built.tax),
+        discountAmount: toDbMoney(built.discount),
+        totalAmount: toDbMoney(built.total),
+        usdTotal: built.usdTotal == null ? null : toDbMoney(built.usdTotal),
+        payloadCanonical: built.canonical,
+        payloadHash: built.payloadHash,
+        evidenceType: input.document.evidenceType,
+        evidenceReference: built.evidenceReference,
+      })
+      .where(eq(supplierInvoices.id, Number(invoice.id)));
+
+    await tx
+      .delete(supplierInvoiceLines)
+      .where(eq(supplierInvoiceLines.supplierInvoiceId, Number(invoice.id)));
+    await tx.insert(supplierInvoiceLines).values(
+      built.lines.map((line) => {
+        const snapshot = snapshotById.get(line.purchaseOrderRevisionItemId)!;
+        return {
+          supplierInvoiceId: Number(invoice.id),
+          lineNo: line.lineNo,
+          purchaseOrderRevisionItemId: line.purchaseOrderRevisionItemId,
+          variantId: Number(snapshot.item.variantId),
+          description: line.description,
+          invoicedBaseQuantity: line.invoicedBaseQuantity,
+          unitPriceIqd: toDbMoney(line.unitPriceIqd),
+          netAmount: toDbMoney(line.netAmount),
+          taxAmount: toDbMoney(line.taxAmount),
+          totalAmount: toDbMoney(line.totalAmount),
+          usdUnitPrice: line.usdUnitPrice?.toFixed(4) ?? null,
+          usdTotal: line.usdTotal == null ? null : toDbMoney(line.usdTotal),
+        };
+      }),
+    );
+
+    const [latestRev] = await tx
+      .select({ revisionNo: supplierInvoiceDraftRevisions.revisionNo })
+      .from(supplierInvoiceDraftRevisions)
+      .where(eq(supplierInvoiceDraftRevisions.supplierInvoiceId, Number(invoice.id)))
+      .orderBy(desc(supplierInvoiceDraftRevisions.revisionNo))
+      .for("update")
+      .limit(1);
+    const revisionNo = Number(latestRev?.revisionNo ?? 0) + 1;
+    const insertedRev = await tx.insert(supplierInvoiceDraftRevisions).values({
+      supplierInvoiceId: Number(invoice.id),
+      revisionNo,
+      action: "UPDATE_DRAFT",
+      requestKey,
+      requestPayloadHash,
+      baseVersion: input.expectedVersion,
+      resultVersion,
+      beforeCanonical: invoice.payloadCanonical,
+      beforeHash: invoice.payloadHash,
+      afterCanonical: built.canonical,
+      afterHash: built.payloadHash,
+      reason,
+      actedBy: actor.userId,
+      actedAt: now,
+    });
+    const revisionId = extractInsertId(insertedRev);
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: actor.branchId ?? null },
+      {
+        action: "supplierInvoice.draft.updated",
+        entityType: "supplierInvoice",
+        entityId: Number(invoice.id),
+        branchId: Number(invoice.branchId),
+        newValue: {
+          revisionId,
+          revisionNo,
+          baseVersion: input.expectedVersion,
+          resultVersion,
+          totalAmount: toDbMoney(built.total),
+          reason,
+        },
+      },
+    );
+
+    return {
+      supplierInvoiceId: Number(invoice.id),
+      revisionId,
+      version: resultVersion,
+      status: "DRAFT" as const,
+      draftState: "ACTIVE" as const,
+      totalAmount: toDbMoney(built.total),
+      idempotentReplay: false as const,
+    };
+  });
+}
+
+export async function voidSupplierInvoiceDraft(
+  input: VoidSupplierInvoiceDraftInput,
+  actor: Actor,
+) {
+  const requestKey = required(input.requestKey, "مفتاح الطلب", 120);
+  const reason = required(input.reason, "سبب الإلغاء", 500);
+  if (reason.length < 3) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذر الغاء مسودة فاتورة المورد",
+        why: "سبب الالغاء قصير جدا ويجب الا يقل عن 3 احرف",
+        doThis: "اكتب سبب الغاء المسودة بوضوح ثم اعد المحاولة",
+      }),
+    });
+  }
+  if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion <= 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذر الغاء مسودة فاتورة المورد",
+        why: "نسخة الفاتورة المتوقعة غير صالحة",
+        doThis: "حدث شاشة الفاتورة واعد المحاولة",
+      }),
+    });
+  }
+  const requestPayloadHash = buildSupplierInvoiceDraftRequestHash({
+    action: "VOID_DRAFT",
+    supplierInvoiceId: input.supplierInvoiceId,
+    expectedVersion: input.expectedVersion,
+    reason,
+  });
+
+  return withTx(async (tx) => {
+    const existingRev = (
+      await tx
+        .select()
+        .from(supplierInvoiceDraftRevisions)
+        .where(eq(supplierInvoiceDraftRevisions.requestKey, requestKey))
+        .limit(1)
+    )[0];
+    if (existingRev) {
+      if (
+        existingRev.action !== "VOID_DRAFT" ||
+        !payloadHashMatches(requestPayloadHash, existingRev.requestPayloadHash)
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذر الغاء مسودة فاتورة المورد",
+            why: "مفتاح طلب الالغاء مستعمل مسبقا لعملية او بيانات مختلفة",
+            doThis: "حدث الصفحة لتوليد مفتاح طلب جديد ثم اعد المحاولة",
+          }),
+        });
+      }
+      const [inv] = await tx
+        .select()
+        .from(supplierInvoices)
+        .where(eq(supplierInvoices.id, Number(existingRev.supplierInvoiceId)))
+        .limit(1);
+      if (inv) assertPurchaseBranch(inv, actor);
+      return {
+        supplierInvoiceId: Number(existingRev.supplierInvoiceId),
+        revisionId: Number(existingRev.id),
+        version: Number(existingRev.resultVersion),
+        status: "DRAFT" as const,
+        draftState: "VOIDED" as const,
+        idempotentReplay: true as const,
+      };
+    }
+
+    const { invoice } = await lockSupplierInvoiceChainTx(tx, input.supplierInvoiceId);
+    assertPurchaseBranch(invoice, actor);
+    if (invoice.origin !== "NATIVE" || invoice.draftState !== "ACTIVE") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر الغاء مسودة فاتورة المورد",
+          why: "المسودة ملغاة بالفعل او ليست مسودة نشطة قابلة للالغاء",
+          doThis: "حدث قائمة الفواتير للتحقق من حالتها الحالية",
+        }),
+      });
+    }
+    if (!["DRAFT", "ON_HOLD", "MATCHED"].includes(invoice.status)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر الغاء مسودة فاتورة المورد",
+          why: "الفاتورة مرحلة او معكوسة ولا تلغى كمسودة",
+          doThis: "استخدم مسار طلب عكس الفاتورة المرحلة",
+        }),
+      });
+    }
+    if (Number(invoice.version) !== input.expectedVersion) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر الغاء مسودة فاتورة المورد",
+          why: "تغيرت نسخة الفاتورة بعد فتح الشاشة",
+          doThis: "حدث بيانات الفاتورة لقراءة احدث نسخة ثم اعد المحاولة",
+        }),
+      });
+    }
+    const [pendingReq] = await tx
+      .select({ id: supplierInvoiceApprovalRequests.id })
+      .from(supplierInvoiceApprovalRequests)
+      .where(
+        and(
+          eq(supplierInvoiceApprovalRequests.supplierInvoiceId, Number(invoice.id)),
+          eq(supplierInvoiceApprovalRequests.status, "PENDING"),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (pendingReq) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر الغاء مسودة فاتورة المورد",
+          why: "يوجد طلب اعتماد معلق على هذه الفاتورة",
+          doThis: "ارفض طلب الاعتماد المعلق اولا ثم الغ المسودة",
+        }),
+      });
+    }
+
+    const resultVersion = input.expectedVersion + 1;
+    const now = new Date();
+    await tx
+      .update(supplierInvoices)
+      .set({
+        status: "DRAFT",
+        holdReason: null,
+        draftState: "VOIDED",
+        voidedBy: actor.userId,
+        voidedAt: now,
+        voidReason: reason,
+        version: resultVersion,
+      })
+      .where(eq(supplierInvoices.id, Number(invoice.id)));
+
+    const afterCanonical = stableCanonical({
+      baseHash: invoice.payloadHash,
+      draftState: "VOIDED",
+      voidReason: reason,
+    });
+    const afterHash = sha256(afterCanonical);
+
+    const [latestRev] = await tx
+      .select({ revisionNo: supplierInvoiceDraftRevisions.revisionNo })
+      .from(supplierInvoiceDraftRevisions)
+      .where(eq(supplierInvoiceDraftRevisions.supplierInvoiceId, Number(invoice.id)))
+      .orderBy(desc(supplierInvoiceDraftRevisions.revisionNo))
+      .for("update")
+      .limit(1);
+    const revisionNo = Number(latestRev?.revisionNo ?? 0) + 1;
+    const insertedRev = await tx.insert(supplierInvoiceDraftRevisions).values({
+      supplierInvoiceId: Number(invoice.id),
+      revisionNo,
+      action: "VOID_DRAFT",
+      requestKey,
+      requestPayloadHash,
+      baseVersion: input.expectedVersion,
+      resultVersion,
+      beforeCanonical: invoice.payloadCanonical,
+      beforeHash: invoice.payloadHash,
+      afterCanonical,
+      afterHash,
+      reason,
+      actedBy: actor.userId,
+      actedAt: now,
+    });
+    const revisionId = extractInsertId(insertedRev);
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: actor.branchId ?? null },
+      {
+        action: "supplierInvoice.draft.voided",
+        entityType: "supplierInvoice",
+        entityId: Number(invoice.id),
+        branchId: Number(invoice.branchId),
+        newValue: {
+          revisionId,
+          revisionNo,
+          baseVersion: input.expectedVersion,
+          resultVersion,
+          voidReason: reason,
+        },
+      },
+    );
+
+    return {
+      supplierInvoiceId: Number(invoice.id),
+      revisionId,
+      version: resultVersion,
+      status: "DRAFT" as const,
+      draftState: "VOIDED" as const,
+      idempotentReplay: false as const,
+    };
+  });
+}
+
+export async function matchSupplierInvoiceDraft(
+  input: MatchSupplierInvoiceDraftInput,
+  actor: Actor,
+) {
+  return withTx(async (tx) => {
+    const { invoice } = await lockSupplierInvoiceChainTx(tx, input.supplierInvoiceId);
+    assertPurchaseBranch(invoice, actor);
+    if (invoice.draftState === "VOIDED") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر تشغيل المطابقة الثلاثية",
+          why: "مسودة فاتورة المورد ملغاة ولا تقبل المطابقة",
+          doThis: "استعمل مسودة فاتورة نشطة غير ملغاة",
+        }),
+      });
+    }
+    let allocations = input.allocations ?? [];
+    if (allocations.length === 0) {
+      const lines = await tx
+        .select()
+        .from(supplierInvoiceLines)
+        .where(eq(supplierInvoiceLines.supplierInvoiceId, input.supplierInvoiceId))
+        .orderBy(asc(supplierInvoiceLines.lineNo));
+      if (!lines.length) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر تشغيل المطابقة الثلاثية",
+            why: "لا توجد بنود مسجلة في فاتورة المورد",
+            doThis: "عدل مسودة الفاتورة لاضافة البنود المطابقة لامر الشراء اولا",
+          }),
+        });
+      }
+      const revItemIds = Array.from(
+        new Set(
+          lines
+            .map((l) => l.purchaseOrderRevisionItemId)
+            .filter((id): id is number => id != null)
+            .map(Number),
+        ),
+      );
+      if (revItemIds.length === 0) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذر تشغيل المطابقة الثلاثية",
+            why: "بنود الفاتورة غير مرتبطة ببنود نسخة امر الشراء المعتمدة",
+            doThis: "تحقق من ربط بنود المسودة بامر الشراء المعتمد",
+          }),
+        });
+      }
+      const candidateReceipts = await tx
+        .select({ item: goodsReceiptItems, receipt: goodsReceipts })
+        .from(goodsReceiptItems)
+        .innerJoin(goodsReceipts, eq(goodsReceipts.id, goodsReceiptItems.goodsReceiptId))
+        .where(
+          and(
+            inArray(goodsReceiptItems.purchaseOrderRevisionItemId, revItemIds),
+            eq(goodsReceipts.branchId, Number(invoice.branchId)),
+            eq(goodsReceipts.supplierId, Number(invoice.supplierId)),
+            inArray(goodsReceipts.status, ["POSTED", "PARTIALLY_REVERSED"]),
+          ),
+        )
+        .orderBy(asc(goodsReceipts.id), asc(goodsReceiptItems.id))
+        .for("update");
+
+      const candidateItemIds = candidateReceipts.map((r) => Number(r.item.id));
+      const postedAllocRows = candidateItemIds.length
+        ? await tx
+            .select({
+              goodsReceiptItemId: supplierInvoiceMatchAllocations.goodsReceiptItemId,
+              matchedBaseQuantity: supplierInvoiceMatchAllocations.matchedBaseQuantity,
+              supplierInvoiceId: supplierInvoiceMatchRuns.supplierInvoiceId,
+              runNo: supplierInvoiceMatchRuns.runNo,
+            })
+            .from(supplierInvoiceMatchAllocations)
+            .innerJoin(
+              supplierInvoiceMatchRuns,
+              eq(supplierInvoiceMatchRuns.id, supplierInvoiceMatchAllocations.matchRunId),
+            )
+            .innerJoin(
+              supplierInvoices,
+              eq(supplierInvoices.id, supplierInvoiceMatchRuns.supplierInvoiceId),
+            )
+            .where(
+              and(
+                inArray(supplierInvoiceMatchAllocations.goodsReceiptItemId, candidateItemIds),
+                eq(supplierInvoices.status, "POSTED"),
+                ne(supplierInvoices.id, input.supplierInvoiceId),
+              ),
+            )
+        : [];
+
+      const latestPostedRunByInv = new Map<number, number>();
+      for (const row of postedAllocRows) {
+        const invId = Number(row.supplierInvoiceId);
+        const rNo = Number(row.runNo);
+        if (rNo > (latestPostedRunByInv.get(invId) ?? 0)) {
+          latestPostedRunByInv.set(invId, rNo);
+        }
+      }
+      const alreadyMatchedByGrnItem = new Map<number, number>();
+      for (const row of postedAllocRows) {
+        if (Number(row.runNo) !== latestPostedRunByInv.get(Number(row.supplierInvoiceId))) continue;
+        const gid = Number(row.goodsReceiptItemId);
+        alreadyMatchedByGrnItem.set(
+          gid,
+          (alreadyMatchedByGrnItem.get(gid) ?? 0) + Number(row.matchedBaseQuantity),
+        );
+      }
+
+      const remainingByGrnItem = new Map<number, number>();
+      for (const row of candidateReceipts) {
+        const gid = Number(row.item.id);
+        const avail =
+          Number(row.item.acceptedBaseQuantity) -
+          Number(row.item.reversedBaseQuantity) -
+          Number(row.item.returnedBaseQuantity) -
+          (alreadyMatchedByGrnItem.get(gid) ?? 0);
+        remainingByGrnItem.set(gid, Math.max(0, avail));
+      }
+
+      const builtAllocations: Array<{
+        supplierInvoiceLineId: number;
+        goodsReceiptItemId: number;
+        matchedBaseQuantity: number;
+      }> = [];
+      for (const line of lines) {
+        let needed = Number(line.invoicedBaseQuantity);
+        const matchingGrns = candidateReceipts.filter(
+          (r) =>
+            Number(r.item.purchaseOrderRevisionItemId) ===
+            Number(line.purchaseOrderRevisionItemId),
+        );
+        for (const grn of matchingGrns) {
+          if (needed <= 0) break;
+          const gid = Number(grn.item.id);
+          const avail = remainingByGrnItem.get(gid) ?? 0;
+          if (avail <= 0) continue;
+          const take = Math.min(needed, avail);
+          builtAllocations.push({
+            supplierInvoiceLineId: Number(line.id),
+            goodsReceiptItemId: gid,
+            matchedBaseQuantity: take,
+          });
+          remainingByGrnItem.set(gid, avail - take);
+          needed -= take;
+        }
+        if (needed > 0) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تعذر اتمام المطابقة الثلاثية لفاتورة المورد",
+              why: `الكمية غير المفوترة المتاحة في اذون الاستلام للبند (${line.description}) اقل من كمية الفاتورة بمقدار ${needed}`,
+              doThis: "اعد استلام البضاعة لامر الشراء اولا او عدل كمية المسودة او الغ المسودة اذا الغيت التوريد",
+            }),
+          });
+        }
+      }
+      allocations = builtAllocations;
+    }
+    return runThreeWayMatchInTx(
+      tx,
+      {
+        supplierInvoiceId: input.supplierInvoiceId,
+        expectedInvoiceVersion: input.expectedInvoiceVersion,
+        matchKey: input.matchKey,
+        allocations,
+      },
+      actor,
+    );
+  });
+}
+
 export async function requestSupplierInvoiceApproval(
   input: RequestSupplierInvoiceApprovalInput,
   actor: Actor,
@@ -734,6 +1472,15 @@ export async function requestSupplierInvoiceApproval(
       input.supplierInvoiceId,
     );
     assertPurchaseBranch(invoice, actor);
+    if (invoice.draftState === "VOIDED")
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر طلب اعتماد فاتورة المورد",
+          why: "مسودة فاتورة المورد ملغاة ولا تقبل الترحيل او الاعتماد",
+          doThis: "انشئ فاتورة مورد بديلة نشطة او راجع الفواتير الفعالة للفرع",
+        }),
+      });
     if (Number(invoice.version) !== input.expectedInvoiceVersion)
       throw new TRPCError({
         code: "CONFLICT",
@@ -746,40 +1493,9 @@ export async function requestSupplierInvoiceApproval(
           code: "CONFLICT",
           message: "لا يمكن طلب الترحيل قبل مطابقة ناجحة",
         });
-      if (input.matchRunId == null)
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "تشغيل المطابقة مطلوب",
-        });
-      const match = (
-        await tx
-          .select()
-          .from(supplierInvoiceMatchRuns)
-          .where(
-            and(
-              eq(supplierInvoiceMatchRuns.id, input.matchRunId),
-              eq(
-                supplierInvoiceMatchRuns.supplierInvoiceId,
-                input.supplierInvoiceId,
-              ),
-            ),
-          )
-          .for("update")
-          .limit(1)
-      )[0];
-      if (
-        !match ||
-        match.outcome === "HOLD" ||
-        match.invoiceHash !== invoice.payloadHash
-      )
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "تشغيل المطابقة غير صالح أو محجوز أو لا يطابق الفاتورة الحالية",
-        });
       const latest = (
         await tx
-          .select({ id: supplierInvoiceMatchRuns.id })
+          .select()
           .from(supplierInvoiceMatchRuns)
           .where(
             eq(
@@ -788,14 +1504,35 @@ export async function requestSupplierInvoiceApproval(
             ),
           )
           .orderBy(desc(supplierInvoiceMatchRuns.runNo))
+          .for("update")
           .limit(1)
       )[0];
-      if (!latest || Number(latest.id) !== input.matchRunId)
+      const resolvedMatchId =
+        input.matchRunId != null
+          ? input.matchRunId
+          : latest
+            ? Number(latest.id)
+            : null;
+      if (resolvedMatchId == null)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "تشغيل المطابقة مطلوب",
+        });
+      if (!latest || Number(latest.id) !== resolvedMatchId)
         throw new TRPCError({
           code: "CONFLICT",
           message: "يجب اعتماد أحدث تشغيل مطابقة",
         });
-      matchRunId = input.matchRunId;
+      if (
+        latest.outcome === "HOLD" ||
+        latest.invoiceHash !== invoice.payloadHash
+      )
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "تشغيل المطابقة غير صالح أو محجوز أو لا يطابق الفاتورة الحالية",
+        });
+      matchRunId = resolvedMatchId;
     } else {
       if (invoice.status !== "POSTED")
         throw new TRPCError({
@@ -1378,6 +2115,9 @@ export async function getSupplierInvoice(
           reversedBy: supplierInvoices.reversedBy,
           reversedAt: supplierInvoices.reversedAt,
           reversalReason: supplierInvoices.reversalReason,
+          voidedBy: supplierInvoices.voidedBy,
+          voidedAt: supplierInvoices.voidedAt,
+          voidReason: supplierInvoices.voidReason,
           createdAt: supplierInvoices.createdAt,
           updatedAt: supplierInvoices.updatedAt,
           legacyPoNumber: supplierInvoicePo.poNumber,
@@ -1505,6 +2245,12 @@ export async function getSupplierInvoice(
         poCreatedBy != null &&
         poCreatedBy !== Number(invoice.createdBy);
 
+      const draftRevisions = await tx
+        .select()
+        .from(supplierInvoiceDraftRevisions)
+        .where(eq(supplierInvoiceDraftRevisions.supplierInvoiceId, supplierInvoiceId))
+        .orderBy(desc(supplierInvoiceDraftRevisions.revisionNo));
+
       return {
         invoice: {
           ...invoice,
@@ -1525,6 +2271,7 @@ export async function getSupplierInvoice(
         lines,
         matches,
         approvals,
+        draftRevisions,
       };
     },
     { gate: "NONE" },
@@ -1598,6 +2345,9 @@ export async function listSupplierInvoices(
           reversedBy: supplierInvoices.reversedBy,
           reversedAt: supplierInvoices.reversedAt,
           reversalReason: supplierInvoices.reversalReason,
+          voidedBy: supplierInvoices.voidedBy,
+          voidedAt: supplierInvoices.voidedAt,
+          voidReason: supplierInvoices.voidReason,
           createdAt: supplierInvoices.createdAt,
           updatedAt: supplierInvoices.updatedAt,
           legacyPoNumber: supplierInvoicePo.poNumber,

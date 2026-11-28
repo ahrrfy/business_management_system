@@ -1,7 +1,7 @@
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import type { OperationUser } from "@shared/operationPermissions";
 import { useEffect, useMemo, useState } from "react";
-import { PackageMinus, RotateCcw } from "lucide-react";
+import { PackageCheck, PackageMinus, RotateCcw } from "lucide-react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { DataTable } from "@/components/data-table/DataTable";
@@ -20,6 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { Textarea } from "@/components/ui/textarea";
@@ -30,6 +31,9 @@ import { newGovernanceKey } from "./purchaseGovernanceUiPolicy";
 export type GoodsReceiptListRow = {
   id: number;
   receiptNumber: string;
+  purchaseOrderId?: number | null;
+  poNumber?: string | null;
+  poStatus?: string | null;
   version: number;
   status: "POSTED" | "PARTIALLY_REVERSED" | "REVERSED";
   totalAmount: string | null;
@@ -47,9 +51,9 @@ export type GoodsReceiptDetailItem = {
 };
 
 const STATUS_LABEL: Record<GoodsReceiptListRow["status"], string> = {
-  POSTED: "مستلَم بالكامل",
-  PARTIALLY_REVERSED: "عُكِس جزئياً",
-  REVERSED: "معكوسٌ بالكامل",
+  POSTED: "مستلم بالكامل",
+  PARTIALLY_REVERSED: "عكس جزئيا",
+  REVERSED: "معكوس بالكامل",
 };
 
 export function GoodsReceiptReversalGovernanceWorkspace({
@@ -66,11 +70,13 @@ export function GoodsReceiptReversalGovernanceWorkspace({
   onRetryPending,
   requestPending,
   decisionPending,
+  recreatePending,
   selectedReceiptId,
   onSelectReceipt,
   detailItems,
   detailLoading,
   onRequestReversal,
+  onRecreateAfterReversal,
   onDecideReversal,
 }: {
   operationUser?: OperationUser | null;
@@ -86,6 +92,7 @@ export function GoodsReceiptReversalGovernanceWorkspace({
   onRetryPending: () => void;
   requestPending: boolean;
   decisionPending: boolean;
+  recreatePending?: boolean;
   selectedReceiptId: number | null;
   onSelectReceipt: (receiptId: number | null) => void;
   detailItems: GoodsReceiptDetailItem[];
@@ -97,11 +104,20 @@ export function GoodsReceiptReversalGovernanceWorkspace({
     reason: string;
     lines: Array<{ goodsReceiptItemId: number; baseQuantity: number }>;
   }) => Promise<unknown>;
+  onRecreateAfterReversal?: (input: {
+    purchaseOrderId: number;
+    clientRequestId: string;
+    supplierDeliveryNote?: string | null;
+    notes?: string | null;
+  }) => Promise<unknown>;
   onDecideReversal: Parameters<typeof GovernanceApprovalQueue>[0]["onDecide"];
 }) {
   const can = (path: string) =>
     operationUser == null || canLifecycleOperation(operationUser, path, true);
   const [reason, setReason] = useState("");
+  const [recreateTarget, setRecreateTarget] = useState<GoodsReceiptListRow | null>(null);
+  const [deliveryNote, setDeliveryNote] = useState("");
+  const [recreateNotes, setRecreateNotes] = useState("");
   const selectedReceipt =
     receipts.find((row) => row.id === selectedReceiptId) ?? null;
 
@@ -109,11 +125,6 @@ export function GoodsReceiptReversalGovernanceWorkspace({
     if (!selectedReceiptId) setReason("");
   }, [selectedReceiptId]);
 
-  // ⛔ (مراجعة Codex على #1001) عكسٌ كاملٌ إلزاميّ — لا اختيار كمّيةٍ جزئية: الشاشات
-  // الحاليّة بلا مسار استلامٍ أو فوترة يدويّ (الدورة كلّها آليّة ضمن purchases.decideControl)،
-  // فعكسٌ جزئيّ يُبقي الإذن PARTIALLY_REVERSED وأمر الشراء CONFIRMED بلا أيّ طريقٍ لاحقٍ
-  // لإعادة استلام الباقي أو فوترته — بضاعةٌ ومالٌ عالقان بلا مخرج. كلّ بندٍ بمتاحه بالكامل
-  // أو لا شيء.
   const lines = useMemo(
     () =>
       detailItems
@@ -148,7 +159,24 @@ export function GoodsReceiptReversalGovernanceWorkspace({
       });
       onSelectReceipt(null);
     } catch {
-      // يبقى الحوار مفتوحاً لإعادة المحاولة.
+      // يبقى الحوار مفتوحا لاعادة المحاولة
+    }
+  }
+
+  async function submitRecreate() {
+    if (!recreateTarget?.purchaseOrderId || !onRecreateAfterReversal) return;
+    try {
+      await onRecreateAfterReversal({
+        purchaseOrderId: recreateTarget.purchaseOrderId,
+        clientRequestId: newGovernanceKey(`grn-recreate-${recreateTarget.purchaseOrderId}`),
+        supplierDeliveryNote: deliveryNote.trim() || null,
+        notes: recreateNotes.trim() || null,
+      });
+      setRecreateTarget(null);
+      setDeliveryNote("");
+      setRecreateNotes("");
+    } catch {
+      // يبقى الحوار مفتوحا لاعادة المحاولة
     }
   }
 
@@ -156,8 +184,17 @@ export function GoodsReceiptReversalGovernanceWorkspace({
     () => [
       {
         accessorKey: "receiptNumber",
-        header: "رقم الإذن",
-        cell: ({ row }) => <bdi dir="ltr">{row.original.receiptNumber}</bdi>,
+        header: "رقم الاذن",
+        cell: ({ row }) => (
+          <div className="space-y-0.5">
+            <bdi dir="ltr" className="font-mono font-semibold">{row.original.receiptNumber}</bdi>
+            {row.original.poNumber ? (
+              <div className="text-[11px] text-muted-foreground font-mono" dir="ltr">
+                {row.original.poNumber}
+              </div>
+            ) : null}
+          </div>
+        ),
       },
       {
         accessorKey: "receivedAt",
@@ -180,24 +217,48 @@ export function GoodsReceiptReversalGovernanceWorkspace({
       },
       {
         id: "actions",
-        header: "الإجراء",
-        cell: ({ row }) =>
-          row.original.status === "REVERSED" ? (
-            "—"
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => onSelectReceipt(row.original.id)}
-              disabled={!can("goodsReceiptReversal.requestReversal")}
-            >
-              طلب عكس
-            </Button>
-          ),
+        header: "الاجراء",
+        cell: ({ row }) => {
+          const r = row.original;
+          const canRecreate =
+            onRecreateAfterReversal != null &&
+            r.purchaseOrderId != null &&
+            r.poStatus === "CONFIRMED" &&
+            (r.status === "REVERSED" || r.status === "PARTIALLY_REVERSED");
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {r.status !== "REVERSED" ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onSelectReceipt(r.id)}
+                  disabled={!can("goodsReceiptReversal.requestReversal")}
+                >
+                  طلب عكس
+                </Button>
+              ) : null}
+              {canRecreate ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  className="gap-1"
+                  onClick={() => setRecreateTarget(r)}
+                  disabled={Boolean(recreatePending) || !can("goodsReceiptReversal.recreateAfterReversal")}
+                >
+                  <PackageCheck aria-hidden className="size-3.5" />
+                  <span>اعادة الاستلام</span>
+                </Button>
+              ) : r.status === "REVERSED" ? (
+                <span className="text-muted-foreground">—</span>
+              ) : null}
+            </div>
+          );
+        },
       },
     ],
-    [onSelectReceipt],
+    [onRecreateAfterReversal, onSelectReceipt, recreatePending],
   );
 
   return (
@@ -207,7 +268,7 @@ export function GoodsReceiptReversalGovernanceWorkspace({
           <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
             <span className="inline-flex items-center gap-2">
               <PackageMinus aria-hidden className="size-4" />
-              أذون الاستلام
+              اذون الاستلام
             </span>
             <Button
               type="button"
@@ -223,14 +284,11 @@ export function GoodsReceiptReversalGovernanceWorkspace({
         </CardHeader>
         <CardContent className="space-y-3">
           <GovernanceRequestNotice>
-            عكس الاستلام يُخرج مخزوناً أُدخل ويمحو التزام GRNI — طلبٌ يحتاج
-            اعتماداً مستقلاً قبل أي أثر، ولا يُتاح لبنودٍ سبق ربطها بفاتورة
-            مورّد مطابَقة أو مرتجعٍ سابق. العكسُ يشمل الإذن بالكامل دائماً — لا
-            عكس جزئيّ.
+            عكس الاستلام يخرج مخزونا ادخل ويمحو التزام GRNI بعد اعتماد مستقل. وبعد اعتماد العكس على امر الشراء المؤكد يمكنك اعادة الاستلام المحكوم للكميات المتبقية او الغاء امر الشراء من شاشة الامر.
           </GovernanceRequestNotice>
           {documentsError ? (
             <p role="alert" className="text-sm text-destructive">
-              تعذّر تحميل أذون الاستلام. أعد المحاولة.
+              تعذر تحميل اذون الاستلام. اعد المحاولة.
             </p>
           ) : null}
           <DataTable
@@ -238,8 +296,8 @@ export function GoodsReceiptReversalGovernanceWorkspace({
             data={receipts}
             loading={documentsLoading}
             searchable
-            searchPlaceholder="بحث برقم الإذن"
-            emptyText="لا توجد أذون استلامٍ بعد."
+            searchPlaceholder="بحث برقم الاذن"
+            emptyText="لا توجد اذون استلام بعد."
           />
         </CardContent>
       </Card>
@@ -265,17 +323,16 @@ export function GoodsReceiptReversalGovernanceWorkspace({
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>
-              طلب عكس إذن الاستلام {selectedReceipt?.receiptNumber}
+              طلب عكس اذن الاستلام {selectedReceipt?.receiptNumber}
             </DialogTitle>
             <DialogDescription>
-              يعكس الطلب الإذن بالكامل — كل بندٍ بكامل كمّيته المتاحة. الطلب لا
-              يغيّر المخزون أو القيود حتى يعتمده مستخدمٌ مستقل.
+              يعكس الطلب الاذن بالكامل — كل بند بكامل كميته المتاحة. الطلب لا يغير المخزون او القيود حتى يعتمده مستخدم مستقل.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             {detailLoading ? (
               <p className="text-sm text-muted-foreground">
-                جارٍ تحميل بنود الإذن…
+                جار تحميل بنود الاذن...
               </p>
             ) : (
               <div className="space-y-2 rounded-md border p-3">
@@ -304,16 +361,15 @@ export function GoodsReceiptReversalGovernanceWorkspace({
                         }
                       >
                         {available > 0
-                          ? `يُعكَس بالكامل: ${available}`
-                          : "لا شيء متاحٌ للعكس"}
+                          ? `يعكس بالكامل: ${available}`
+                          : "لا شيء متاح للعكس"}
                       </span>
                     </div>
                   );
                 })}
                 {!detailLoading && lines.length === 0 ? (
                   <p role="alert" className="text-sm text-destructive">
-                    لا كمّيةَ متاحةً للعكس على هذا الإذن — كلّ بنودها مربوطةٌ
-                    بفاتورة مورّدٍ مطابَقة أو مرتجعٍ سابق.
+                    لا كمية متاحة للعكس على هذا الاذن — كل بنودها مربوطة بفاتورة مورد مطابقة او مرتجع سابق.
                   </p>
                 ) : null}
               </div>
@@ -347,7 +403,72 @@ export function GoodsReceiptReversalGovernanceWorkspace({
               }
               onClick={() => void submit()}
             >
-              إرسال طلب عكس الإذن كاملاً للاعتماد
+              ارسال طلب عكس الاذن كاملا للاعتماد
+            </SubmitButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={recreateTarget != null}
+        onOpenChange={(open) => {
+          if (!open && !recreatePending) {
+            setRecreateTarget(null);
+            setDeliveryNote("");
+            setRecreateNotes("");
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              اعادة استلام البضاعة لامر الشراء {recreateTarget?.poNumber ?? `#${recreateTarget?.purchaseOrderId ?? ""}`}
+            </DialogTitle>
+            <DialogDescription>
+              ينشئ اذن استلام جديدا للكميات المتبقية على النسخة المعتمدة لامر الشراء بعد عكس الاستلام السابق، مع اثبات مخزون ووسيط GRNI ذريا.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="grn-recreate-delivery-note">رقم اشعار تسليم المورد (اختياري)</Label>
+              <Input
+                id="grn-recreate-delivery-note"
+                value={deliveryNote}
+                maxLength={160}
+                onChange={(e) => setDeliveryNote(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="grn-recreate-notes">ملاحظات الاستلام (اختياري)</Label>
+              <Textarea
+                id="grn-recreate-notes"
+                rows={3}
+                maxLength={500}
+                value={recreateNotes}
+                onChange={(e) => setRecreateNotes(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={Boolean(recreatePending)}
+              onClick={() => {
+                setRecreateTarget(null);
+                setDeliveryNote("");
+                setRecreateNotes("");
+              }}
+            >
+              تراجع
+            </Button>
+            <SubmitButton
+              type="button"
+              pending={Boolean(recreatePending)}
+              pendingText={ACTION_LABELS.saving}
+              onClick={() => void submitRecreate()}
+            >
+              تاكيد اعادة الاستلام
             </SubmitButton>
           </DialogFooter>
         </DialogContent>

@@ -200,7 +200,9 @@ export async function getGeneralLedger(input: {
   const limit = Math.min(Math.max(input.limit ?? 200, 1), 2000);
   const offset = Math.max(input.offset ?? 0, 0);
   const branchClause =
-    input.branchId == null ? sql`` : sql` AND je.branchId = ${input.branchId}`;
+    input.branchId == null
+      ? sql``
+      : sql` AND COALESCE(jl.branchId, je.branchId) = ${input.branchId}`;
   const availabilityClause = availableFrom
     ? sql` AND je.entryDate >= ${availableFrom}`
     : sql``;
@@ -260,8 +262,8 @@ export async function getGeneralLedger(input: {
           je.postingProfile AS postingProfile,
           DATE_FORMAT(je.entryDate, '%Y-%m-%d') AS entryDate,
           COALESCE(ae.entryType, je.sourceType) AS entryType,
-          je.branchId AS branchId,
-          b.name AS branchName,
+          COALESCE(je.branchId, MAX(jl.branchId)) AS branchId,
+          COALESCE(b.name, MAX(bl.name)) AS branchName,
           COALESCE(ae.notes, 'رصيد افتتاح دورة الدفتر المزدوج') AS notes,
           SUM(jl.debit) AS debit,
           SUM(jl.credit) AS credit,
@@ -282,6 +284,7 @@ export async function getGeneralLedger(input: {
         INNER JOIN journalLines jl ON jl.journalId = je.id
         LEFT JOIN accountingEntries ae ON ae.id = je.entryId
         LEFT JOIN branches b ON b.id = je.branchId
+        LEFT JOIN branches bl ON bl.id = jl.branchId
         LEFT JOIN invoices i ON i.id = ae.invoiceId
         LEFT JOIN receipts r ON r.id = ae.receiptId
         LEFT JOIN customers c ON c.id = ae.customerId

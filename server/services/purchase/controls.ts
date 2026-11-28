@@ -229,7 +229,8 @@ export async function computeCashPurchaseShortageSummaryTx(
         const avail = money(priorEv.availableAmount);
         priorAppliedDec = goodsTotalDec.lt(avail) ? goodsTotalDec : avail;
       }
-    } catch {
+    } catch (err) {
+      if (!(err instanceof TRPCError)) throw err;
       priorAppliedDec = money(0);
     }
   }
@@ -327,7 +328,8 @@ export async function computeCashPurchaseShortageSummaryTx(
       if (recordedReceiptId != null) {
         voucherStatus = "RECORDED";
       }
-    } catch {
+    } catch (err) {
+      if (!(err instanceof TRPCError)) throw err;
       voucherStatus = "CONFLICT";
     }
   }
@@ -940,7 +942,8 @@ export async function decidePurchaseOrderControl(
               reviewer: actor,
               explicitCashSource: input.cashSource,
             });
-          } catch {
+          } catch (err) {
+            if (!(err instanceof TRPCError)) throw err;
             // Defer diagnostic failure until after idempotency/governance/stale checks.
           }
         }

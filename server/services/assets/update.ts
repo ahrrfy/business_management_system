@@ -1,5 +1,6 @@
 // تعديل بيانات أصل قائم (لا يشمل العهدة/الحالة/الاستبعاد — لها مساراتها).
 import { TRPCError } from "@trpc/server";
+import Decimal from "decimal.js";
 import { eq, like, sql } from "drizzle-orm";
 import { accountingEntries, fixedAssets } from "../../../drizzle/schema";
 import {
@@ -127,18 +128,25 @@ export async function updateAsset(
     // إعادة تقدير العمر/التخريد/الطريقة لا تعيد كتابة التاريخ. إن سبق ترحيل
     // الإهلاك، نثبت فرق المتراكم بقيد append-only داخل المعاملة نفسها.
     if (depreciationInputsChanged && oldAccumulated.gt(0)) {
-      const correctedAccumulated = money(
-        computeDepreciation(
-          {
-            purchaseValue: oldValue.toFixed(2),
-            salvageValue: input.salvageValue ?? "0",
-            usefulLifeYears: input.usefulLifeYears,
-            depreciationMethod: input.depreciationMethod ?? "sl",
-            purchaseDate: oldPurchaseDate,
-            status: asset.status,
-          },
-          new Date(),
-        ).accumulated,
+      const minOpening = money(asset.openingDepreciation ?? "0");
+      const correctedAccumulated = Decimal.max(
+        minOpening,
+        money(
+          computeDepreciation(
+            {
+              purchaseValue: oldValue.toFixed(2),
+              salvageValue:
+                input.category === "land" ? "0" : (input.salvageValue ?? "0"),
+              usefulLifeYears:
+                input.category === "land" ? 0 : input.usefulLifeYears,
+              depreciationMethod: input.depreciationMethod ?? "sl",
+              purchaseDate: oldPurchaseDate,
+              status: asset.status,
+              openingDepreciation: asset.openingDepreciation,
+            },
+            new Date(),
+          ).accumulated,
+        ),
       );
       const delta = correctedAccumulated.minus(oldAccumulated);
       if (!delta.isZero()) {

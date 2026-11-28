@@ -1071,11 +1071,29 @@ export async function createPurchaseOrder(
     // بضاعة الأمانة (§٥-ط، الحارس ١ — أخطر باب ازدواج AP): لا أمر شراء لمورّد من نوع CONSIGNOR —
     // بضاعته تُستلم بسند إيداع لا بأمر شراء (وإلا نشأ دين عند الاستلام + دين ثانٍ عند البيع).
     const [sup] = await tx
-      .select({ kind: suppliers.supplierKind })
+      .select({ kind: suppliers.supplierKind, isActive: suppliers.isActive })
       .from(suppliers)
       .where(eq(suppliers.id, input.supplierId))
       .limit(1);
-    if (sup?.kind === "CONSIGNOR")
+    if (!sup)
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذر انشاء امر الشراء",
+          why: "المورد المحدد غير موجود في السجلات",
+          doThis: "اختر موردا مسجلا ونشطا من قائمة الموردين ثم اعد المحاولة",
+        }),
+      });
+    if (!sup.isActive)
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر انشاء امر الشراء",
+          why: "المورد المحدد معطل حاليا ولا يقبل اوامر شراء جديدة",
+          doThis: "فعل المورد من شاشة الموردين اولا او اختر موردا نشطا اخر",
+        }),
+      });
+    if (sup.kind === "CONSIGNOR")
       throw new TRPCError({
         code: "BAD_REQUEST",
         message:
@@ -1429,14 +1447,27 @@ export async function updatePurchaseOrder(
 
     // بضاعة الأمانة: تبديل المورّد إلى مودِع أمانة يفتح باب ازدواج AP نفسه الذي يحرسه الإنشاء.
     const [sup] = await tx
-      .select({ kind: suppliers.supplierKind })
+      .select({ kind: suppliers.supplierKind, isActive: suppliers.isActive })
       .from(suppliers)
       .where(eq(suppliers.id, input.supplierId))
       .limit(1);
     if (!sup)
       throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذر تعديل امر الشراء",
+          why: "المورد المحدد غير موجود في السجلات",
+          doThis: "اختر موردا مسجلا ونشطا من قائمة الموردين ثم اعد المحاولة",
+        }),
+      });
+    if (!sup.isActive)
+      throw new TRPCError({
         code: "BAD_REQUEST",
-        message: "المورّد غير موجود",
+        message: appErrorMessage({
+          what: "تعذر تعديل امر الشراء",
+          why: "المورد المحدد معطل حاليا ولا يقبل ربط اوامر شراء",
+          doThis: "فعل المورد من شاشة الموردين اولا او اختر موردا نشطا اخر",
+        }),
       });
     if (sup.kind === "CONSIGNOR")
       throw new TRPCError({

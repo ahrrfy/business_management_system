@@ -36,7 +36,7 @@ export default function DeliveryParties() {
   const role = me.data?.role as RoleKey | undefined;
   const override = (me.data?.permissionsOverride ?? null) as PermissionMap | null;
   const isManager = lifecycleActionAllowed(me.data, "delivery.createParty", !!role && moduleAccessAllowed(role, override, "store", "FULL", ["manager"]));
-  const canRequestWriteOff = lifecycleActionAllowed(me.data, "delivery.writeOff", role === "admin");
+  const canRequestWriteOff = lifecycleActionAllowed(me.data, "delivery.writeOff", !!role && moduleAccessAllowed(role, override, "store", "FULL", ["manager"]));
   const canReviewWriteOff = lifecycleActionAllowed(me.data, "delivery.listWriteOffRequests", !!role && moduleAccessAllowed(
     role,
     override,
@@ -155,7 +155,7 @@ export default function DeliveryParties() {
 
       {showCreate && <CreatePartyDialog onClose={() => setShowCreate(false)} onDone={() => { setShowCreate(false); utils.delivery.listParties.invalidate(); }} />}
       {settleFor && <SettleDialog party={settleFor} onClose={() => setSettleFor(null)} onDone={() => { setSettleFor(null); utils.delivery.listParties.invalidate(); }} />}
-      {writeOffFor && <WriteOffDialog party={writeOffFor} onClose={() => setWriteOffFor(null)} onDone={() => { setWriteOffFor(null); utils.delivery.listParties.invalidate(); }} />}
+      {writeOffFor && <WriteOffDialog party={writeOffFor} defaultBranchId={parsedBranchId && Number.isFinite(parsedBranchId) && parsedBranchId > 0 ? parsedBranchId : undefined} onClose={() => setWriteOffFor(null)} onDone={() => { setWriteOffFor(null); utils.delivery.listParties.invalidate(); void utils.delivery.listWriteOffRequests.invalidate(); }} />}
       {detailFor && (
         <DeliveryPartyDetail
           party={detailFor}
@@ -273,7 +273,7 @@ function SettleDialog({ party, onClose, onDone }: { party: Party; onClose: () =>
   );
 }
 
-function WriteOffDialog({ party, onClose, onDone }: { party: Party; onClose: () => void; onDone: () => void }) {
+function WriteOffDialog({ party, defaultBranchId, onClose, onDone }: { party: Party; defaultBranchId?: number; onClose: () => void; onDone: () => void }) {
   const [amount, setAmount] = useState(String(Number(party.currentBalance ?? 0)));
   const [reason, setReason] = useState("");
   const [evidenceNote, setEvidenceNote] = useState("");
@@ -311,8 +311,14 @@ function WriteOffDialog({ party, onClose, onDone }: { party: Party; onClose: () 
       confirmText: "إرسال الطلب",
       requireText: party.name,
     });
+    const resolvedBranchId =
+      (chosen as { branchId?: number | null } | null)?.branchId ??
+      party.branchId ??
+      defaultBranchId ??
+      undefined;
     if (ok) m.mutate({
       partyId: party.id,
+      ...(resolvedBranchId != null && Number(resolvedBranchId) > 0 ? { branchId: Number(resolvedBranchId) } : {}),
       amount: effAmount,
       reason: reason.trim(),
       evidenceNote: evidenceNote.trim() || undefined,

@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import Decimal from "decimal.js";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import {
@@ -188,6 +189,16 @@ export async function runThreeWayMatchInTx(
       input.supplierInvoiceId,
     );
     assertPurchaseBranch(invoice, actor);
+    if (invoice.draftState === "VOIDED") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر تشغيل المطابقة الثلاثية",
+          why: "مسودة فاتورة المورد ملغاة ولا تقبل تشغيل مطابقة جديد",
+          doThis: "استعمل مسودة فاتورة نشطة غير ملغاة",
+        }),
+      });
+    }
     if (Number(invoice.version) !== input.expectedInvoiceVersion)
       throw new TRPCError({
         code: "CONFLICT",
@@ -555,8 +566,19 @@ export async function runThreeWayMatchInTx(
       0,
     );
     const quantityVarianceBase = invoicedBaseQuantity - receivedBaseQuantity;
-    const totalVariance = round2(money(invoice.totalAmount).minus(grnTotal));
+    const invoiceNetTotal = round2(
+      money(invoice.subtotal).minus(money(invoice.discountAmount)),
+    );
+    const expectedInvoiceGross = round2(
+      invoiceNetTotal.plus(money(invoice.taxAmount)),
+    );
+    const totalVariance = round2(invoiceNetTotal.minus(grnTotal));
     const holdCodes: string[] = [];
+    if (
+      money(invoice.taxAmount).isNegative() ||
+      !expectedInvoiceGross.eq(round2(money(invoice.totalAmount)))
+    )
+      holdCodes.push("TAX_TOTAL_MISMATCH");
     if (Math.abs(quantityVarianceBase) > policy.quantityToleranceBase)
       holdCodes.push("QUANTITY_MISMATCH");
     if (maxPriceVariancePercent.gt(policy.priceTolerancePercent))

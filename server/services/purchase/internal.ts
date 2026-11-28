@@ -4,6 +4,7 @@ import Decimal from "decimal.js";
 import { and, eq, like, sql } from "drizzle-orm";
 import { accountingEntries, receipts } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
+import { supplierApEffectSql } from "../ledger/supplierApEffect";
 import { money } from "../money";
 import type { Actor } from "../tx";
 
@@ -19,12 +20,18 @@ export function assertPurchaseBranch(po: { branchId: number | string }, actor: A
 
 /** رصيد أمر الشراء الحقيقي بعد الاستلامات والمرتجعات والمدفوعات والعكس. */
 export async function purchaseOrderPayableBalanceTx(tx: Tx, purchaseOrderId: number): Promise<Decimal> {
+  const apEffect = supplierApEffectSql(
+    {
+      entryType: accountingEntries.entryType,
+      amount: accountingEntries.amount,
+      liabilityAccount: accountingEntries.purchaseLiabilityAccount,
+      dedupeKey: accountingEntries.dedupeKey,
+    },
+    { includeOpening: false },
+  );
   const [row] = await tx
     .select({
-      balance: sql<string>`COALESCE(SUM(CASE
-        WHEN ${accountingEntries.entryType} IN ('PURCHASE','RETURN','PAYMENT_IN') THEN ${accountingEntries.amount}
-        WHEN ${accountingEntries.entryType} IN ('PAYMENT_OUT','EXCHANGE_SETTLE') THEN -${accountingEntries.amount}
-        ELSE 0 END), 0)`,
+      balance: sql<string>`COALESCE(SUM(${apEffect}), 0)`,
     })
     .from(accountingEntries)
     .where(and(

@@ -4,6 +4,7 @@ import {
   getGoodsReceipt,
   listGoodsReceipts,
   listPendingGoodsReceiptReversals,
+  recreateGoodsReceiptAfterReversal,
   requestGoodsReceiptReversal,
 } from "../services/purchase/goodsReceipts";
 import { canSeeCostForUser, purchasesManagerProcedure, purchasesReadProcedure, requireAtomicPermission, router } from "../trpc";
@@ -84,6 +85,27 @@ export const goodsReceiptReversalRouter = router({
       }),
     )
     .mutation(({ input, ctx }) => decideGoodsReceiptReversal(input, actor(ctx))),
+  recreateAfterReversal: purchasesManagerProcedure
+    .use(requireAtomicPermission("purchasing.goods_receipt_reversal.create"))
+    .input(
+      z.object({
+        purchaseOrderId: z.number().int().positive(),
+        clientRequestId: key,
+        supplierDeliveryNote: z.string().trim().max(160).nullish(),
+        notes: z.string().trim().max(500).nullish(),
+        lines: z
+          .array(
+            z.object({
+              purchaseOrderItemId: z.number().int().positive(),
+              acceptedBaseQuantity: z.number().int().nonnegative(),
+              rejectedBaseQuantity: z.number().int().nonnegative().optional(),
+              rejectionReason: z.string().trim().max(500).nullish(),
+            }),
+          )
+          .optional(),
+      }),
+    )
+    .mutation(({ input, ctx }) => recreateGoodsReceiptAfterReversal(input, actor(ctx))),
   pendingReversals: purchasesManagerProcedure
     .use(requireAtomicPermission("purchasing.goods_receipt_reversal.view"))
     .input(z.object({ branchId: z.number().int().positive() }))
