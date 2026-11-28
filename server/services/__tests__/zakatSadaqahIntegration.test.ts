@@ -1643,7 +1643,32 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
     expect(zmAlloc?.allocatedAmount).toBe("0.00");
     expect(zmAlloc?.status).toBe("BELOW_THRESHOLD");
 
-    // قرض مستحق قصير الأجل (LOAN_PAYABLE = 300,000 د.ع) يدخل ضمن الخصوم الحسمية في وعاء الزكاة + مطابقة اليومية
+    // قرض مستحق قصير الأجل (LOAN_PAYABLE = 300,000 د.ع) + التزام غير مدفوع قيد طلب تصحيح (CORRECTION_PENDING = 45,000 د.ع) + تحويل نقدي بالطريق (IN_TRANSIT = 250,000 د.ع)
+    await db().insert(s.fixedAssets).values({
+      id: 20,
+      code: "AST-CORR-PEND-1",
+      name: "طابعة فواتير",
+      category: "computers",
+      branchId: 1,
+      purchaseDate: "2026-11-01",
+      purchaseValue: "45000.00",
+      usefulLifeYears: 5,
+    });
+    await db().insert(s.accrualObligations).values({
+      kind: "ASSET_ACQUISITION_CASH",
+      branchId: 1,
+      assetId: 20,
+      sourceKey: "ASSET:ACQ:CORR:20",
+      recognizedAmount: "45000.00",
+      status: "CORRECTION_PENDING",
+      beneficiaryType: "OTHER",
+      beneficiaryName: "مورد طابعات",
+      evidenceReference: "EV-CORR-20",
+      clientRequestId: "req-corr-pend-20",
+      sourceHash: "e".repeat(64),
+      recognizedBy: 1,
+      recognizedAt: new Date(),
+    });
     await withTx(async (tx) => {
       const loanInSrc = {
         roleDebits: { TREASURY_CASH: money("300000.00") },
@@ -1666,6 +1691,46 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
         ),
         postingSourceComponents: loanInSrc,
       });
+
+      // تحويل نقدي بالطريق (IN_TRANSIT = 250,000): إيصال OUT من خزينة الفرع 1 + صف cashTransfers بحالة IN_TRANSIT
+      await tx.insert(s.receipts).values({
+        branchId: 1,
+        shiftId: null,
+        cashBucket: "TREASURY",
+        direction: "OUT",
+        amount: "250000.00",
+        paymentMethod: "CASH",
+        status: "COMPLETED",
+        approvalStatus: "APPROVED",
+        approvedBy: 1,
+        approvedAt: new Date(),
+        executedBy: 1,
+        executedAt: new Date(),
+        createdBy: 1,
+      });
+      await tx.insert(s.cashTransfers).values({
+        transferNumber: "CT-1-20261128-00001",
+        fromBranchId: 1,
+        toBranchId: 2,
+        amount: "250000.00",
+        status: "IN_TRANSIT",
+        sentBy: 1,
+      });
+      await postEntry(tx, {
+        entryType: "CASH_TRANSFER_OUT",
+        branchId: 1,
+        amount: money("250000.00"),
+        createdBy: 1,
+        dedupeKey: "CT:OUT:TEST:1",
+        postingIntent: createPostingIntent(
+          "CASH_TRANSFER_OUT_IN_TRANSIT",
+          "CASH_TRANSFER_OUT",
+          [
+            debitLine("CASH_IN_TRANSIT", money("250000.00")),
+            creditLine("TREASURY_CASH", money("250000.00")),
+          ],
+        ),
+      });
     });
 
     const zakatPreviewWithLoan = await previewZakatWorksheet({
@@ -1675,6 +1740,144 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
     expect(zakatPreviewWithLoan.snapshot.exchangeAndShortTermPayables).toBe(
       "300000.00",
     );
+    expect(zakatPreviewWithLoan.snapshot.accruedUnpaidExpenses).toBe(
+      "45000.00",
+    );
+    // خزينة الفرع 1 البدائية (20,000,000) ناقص صرف الصدقة (250) ناقص التحويل المرسل (250,000) زائد النقد بالطريق (250,000) = 19,999,750.00!
+    expect(zakatPreviewWithLoan.snapshot.treasuryAndTransit).toBe(
+      "19999750.00",
+    );
+
+    // اختبار ثبات استهلاك الترحيل (carryoverAllocationsJson) عند اختلاف ترتيب إنشاء المسيّر العام والفرعي عن ترتيب اعتمادهما:
+    // لدينا ترحيل الفرع 2 (250.00)؛ نضيف ترحيلاً للفرع 1 (100.00)، ونجهّز مسيّر الشركة أولاً (2027-02) ثم نعتمد مسيّر الفرع 2 (2027-03) قبله!
+    await db().insert(s.sadaqahCarryovers).values({
+      invoiceId: openHistInvId,
+      branchId: 1,
+      originRunId: novCoRun.runId,
+      originMonth: "2026-11",
+      deltaAmount: "100.00",
+      appliedAmount: "0.00",
+      appliedInRunId: null,
+      reason: "ترحيل اختباري للفرع 1",
+      createdBy: 1,
+    });
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "FIXED_AMOUNT",
+        minInvoiceAmount: "500.00",
+        ratePercent: "0.00",
+        fixedAmount: "100.00",
+      },
+      OWNER_ACTOR,
+    );
+    await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-FEB27-CO-A",
+      total: "2000.00",
+      cost: "1000.00",
+      paidAmount: "2000.00",
+      status: "PAID",
+      effectiveDate: new Date("2027-02-10T10:00:00Z"),
+    });
+    // تجهيز مسيّر الشركة #1 أولاً كمسودة
+    const coDraftFirst = await prepareMonthlySadaqahRun(
+      { month: "2027-02" },
+      ACCOUNTANT_ACTOR,
+    );
+    expect(coDraftFirst.status).toBe("PENDING_APPROVAL");
+
+    // إنشاء فاتورة بالفرع 2 بقيمة صدقة 250.00 في 2027-03 واعتماد مسيّر الفرع 2 #2 قبل اعتماد مسيّر الشركة #1!
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "FIXED_AMOUNT",
+        minInvoiceAmount: "500.00",
+        ratePercent: "0.00",
+        fixedAmount: "250.00",
+        branchScopeId: 2,
+      },
+      { userId: 2, role: "manager", branchId: 2, isOwner: false },
+    );
+    await withTx(async (tx) => {
+      const eff = new Date("2027-03-10T10:00:00Z");
+      const [res] = await tx.insert(s.invoices).values({
+        invoiceNumber: "INV-MAR27-BR2",
+        sourceType: "POS",
+        branchId: 2,
+        subtotal: "2000.00",
+        total: "2000.00",
+        costTotal: "1000.00",
+        paidAmount: "2000.00",
+        returnedTotal: "0.00",
+        status: "PAID",
+        invoiceDate: eff,
+        paymentDate: eff,
+        paymentMethod: "CASH",
+      });
+      const invId = extractInsertId(res);
+      const src = {
+        roleDebits: { AR: money("2000.00"), COGS: money("1000.00") },
+        roleCredits: {
+          SALES_STATIONERY: money("2000.00"),
+          INVENTORY: money("1000.00"),
+        },
+      };
+      await postEntry(tx, {
+        entryType: "SALE",
+        branchId: 2,
+        invoiceId: invId,
+        revenue: money("2000.00"),
+        cost: money("1000.00"),
+        profit: money("1000.00"),
+        amount: money("2000.00"),
+        entryDate: eff,
+        dedupeKey: `SALE:MAR27:${invId}`,
+        postingIntent: createPostingIntent(
+          "SALE_INVENTORY",
+          "SALE",
+          [
+            debitLine("AR", money("2000.00")),
+            creditLine("SALES_STATIONERY", money("2000.00")),
+            debitLine("COGS", money("1000.00")),
+            creditLine("INVENTORY", money("1000.00")),
+          ],
+          src,
+        ),
+        postingSourceComponents: src,
+      });
+      await syncInvoiceSadaqahInTx(tx, invId, OWNER_ACTOR.userId, {
+        effectiveDate: eff,
+      });
+    });
+    const br2RunSecond = await prepareMonthlySadaqahRun(
+      { month: "2027-03", branchId: 2 },
+      { userId: 2, role: "manager", branchId: 2, isOwner: false },
+    );
+    expect(br2RunSecond.carryoverDeducted).toBe("250.00");
+    await approveMonthlySadaqahRun({ runId: br2RunSecond.runId }, OWNER_ACTOR);
+
+    // تحديث واعتماد مسيّر الشركة #1 يستهلك ترحيل الفرع 1 المتبقي (100.00)، ثم مسيّر لاحق 2027-04 يجد الرصيد المرحّل 0.00 (لا خصم مزدوج)!
+    const coRefreshed = await prepareMonthlySadaqahRun(
+      { month: "2027-02" },
+      ACCOUNTANT_ACTOR,
+    );
+    expect(coRefreshed.carryoverDeducted).toBe("100.00");
+    await approveMonthlySadaqahRun({ runId: coRefreshed.runId }, OWNER_ACTOR);
+
+    await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-APR27-CHECK-ZERO-CARRY",
+      total: "2000.00",
+      cost: "1000.00",
+      paidAmount: "2000.00",
+      status: "PAID",
+      effectiveDate: new Date("2027-04-10T10:00:00Z"),
+    });
+    const aprRun = await prepareMonthlySadaqahRun(
+      { month: "2027-04" },
+      ACCOUNTANT_ACTOR,
+    );
+    expect(aprRun.carryoverDeducted).toBe("0.00");
+    expect(aprRun.netPayable).toBe("100.00");
 
     // التحقق من توازن قيود اليومية لفرعي الصدقة وجاري الفروع عبر reconcileDoubleEntryOperational
     const recon = await reconcileDoubleEntryOperational({

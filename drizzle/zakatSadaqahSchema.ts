@@ -105,6 +105,9 @@ export const sadaqahMonthlyRuns = mysqlTable(
       .default("DRAFT")
       .notNull(),
     snapshotHash: varchar("snapshotHash", { length: 64 }).notNull(),
+    carryoverAllocationsJson: json("carryoverAllocationsJson").$type<
+      Array<{ carryoverId: number; branchId: number; amount: string }>
+    >(),
     notes: varchar("notes", { length: 500 }),
     createdBy: int("createdBy").notNull(),
     approvedBy: int("approvedBy"),

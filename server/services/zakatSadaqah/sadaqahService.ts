@@ -416,10 +416,80 @@ export async function previewSadaqahRuleImpact(input: {
   };
 }
 
+type CarryoverSlice = {
+  carryoverId: number;
+  branchId: number;
+  amount: string;
+};
+
+function buildCarryoverSlices(
+  carryRows: Array<{
+    id: number;
+    branchId: number;
+    remainingAvailable: Decimal;
+  }>,
+  totalToDeductD: Decimal,
+  preferredSlices?: CarryoverSlice[] | null,
+): CarryoverSlice[] {
+  let rem = round2(Decimal.max(0, totalToDeductD));
+  if (rem.lte(0) || carryRows.length === 0) return [];
+
+  const availById = new Map<number, { branchId: number; avail: Decimal }>();
+  for (const c of carryRows) {
+    if (c.remainingAvailable.gt(0)) {
+      availById.set(c.id, {
+        branchId: c.branchId,
+        avail: round2(c.remainingAvailable),
+      });
+    }
+  }
+
+  const slicesByCarryId = new Map<number, { branchId: number; amount: Decimal }>();
+  const addSlice = (cId: number, branchId: number, take: Decimal) => {
+    const prev = slicesByCarryId.get(cId);
+    slicesByCarryId.set(cId, {
+      branchId,
+      amount: round2((prev?.amount ?? money(0)).plus(take)),
+    });
+  };
+
+  if (Array.isArray(preferredSlices)) {
+    for (const pref of preferredSlices) {
+      if (rem.lte(0)) break;
+      const entry = availById.get(Number(pref.carryoverId));
+      if (!entry || entry.avail.lte(0)) continue;
+      const take = Decimal.min(rem, entry.avail, round2(money(pref.amount)));
+      if (take.gt(0)) {
+        addSlice(Number(pref.carryoverId), entry.branchId, take);
+        entry.avail = round2(entry.avail.minus(take));
+        rem = round2(rem.minus(take));
+      }
+    }
+  }
+
+  for (const c of carryRows) {
+    if (rem.lte(0)) break;
+    const entry = availById.get(c.id);
+    if (!entry || entry.avail.lte(0)) continue;
+    const take = Decimal.min(rem, entry.avail);
+    if (take.gt(0)) {
+      addSlice(c.id, entry.branchId, take);
+      entry.avail = round2(entry.avail.minus(take));
+      rem = round2(rem.minus(take));
+    }
+  }
+
+  return Array.from(slicesByCarryId.entries()).map(([carryoverId, v]) => ({
+    carryoverId,
+    branchId: v.branchId,
+    amount: toDbMoney(v.amount),
+  }));
+}
+
 /**
- * يحاكي توزيع أرصدة الترحيل السالب (Carryovers) بترتيب الأقدم (FIFO) عبر جميع المسيّرات
- * المعتمدة والمصروفة (مع استثناء مسيّر محدد عند إعادة تقييمه أو تحديثه)، لضمان عدم ضياع
- * الاستهلاك السابق للمسيّرات الأقدم وعدم خصم الرصيد نفسه مرتين.
+ * يحاكي توزيع أرصدة الترحيل السالب (Carryovers) مع الحفاظ الحرفي على التخصيصات المثبّتة
+ * لكل مسيّر معتمد أو مصروف (`carryoverAllocationsJson`) بترتيب الاعتماد الفعلي،
+ * لضمان عدم ضياع الاستهلاك السابق أو إعادة خصم الرصيد عند اختلاف ترتيب إنشاء المسيّرات عن اعتمادها.
  */
 async function simulateCarryoversTx(
   tx: Tx,
@@ -445,14 +515,21 @@ async function simulateCarryoversTx(
       branchId: sadaqahMonthlyRuns.branchId,
       status: sadaqahMonthlyRuns.status,
       carryoverDeducted: sadaqahMonthlyRuns.carryoverDeducted,
+      carryoverAllocationsJson: sadaqahMonthlyRuns.carryoverAllocationsJson,
+      approvedAt: sadaqahMonthlyRuns.approvedAt,
     })
     .from(sadaqahMonthlyRuns)
     .where(sql`${sadaqahMonthlyRuns.status} IN ('APPROVED', 'DISBURSED')`)
-    .orderBy(sadaqahMonthlyRuns.id);
+    .orderBy(
+      sql`${sadaqahMonthlyRuns.approvedAt} IS NULL ASC`,
+      sadaqahMonthlyRuns.approvedAt,
+      sadaqahMonthlyRuns.id,
+    );
   const committedRuns = options?.lockForUpdate
     ? await runsQuery.for("update")
     : await runsQuery;
 
+  const carryById = new Map(allCarries.map((c) => [Number(c.id), c] as const));
   const usedMap = new Map<number, Decimal>();
   const lastRunMap = new Map<number, number | null>();
   for (const c of allCarries) {
@@ -467,6 +544,34 @@ async function simulateCarryoversTx(
     }
     let remToConsume = round2(money(r.carryoverDeducted));
     if (remToConsume.lte(0)) continue;
+
+    if (
+      Array.isArray(r.carryoverAllocationsJson) &&
+      r.carryoverAllocationsJson.length > 0
+    ) {
+      for (const slice of r.carryoverAllocationsJson) {
+        if (remToConsume.lte(0)) break;
+        const cId = Number(slice.carryoverId);
+        const c = carryById.get(cId);
+        if (!c) continue;
+        if (r.branchId != null && Number(c.branchId) !== Number(r.branchId)) {
+          continue;
+        }
+        const used = usedMap.get(cId) ?? money(0);
+        const avail = Decimal.max(0, round2(money(c.deltaAmount).minus(used)));
+        if (avail.lte(0)) continue;
+        const take = Decimal.min(
+          avail,
+          remToConsume,
+          round2(money(slice.amount)),
+        );
+        if (take.gt(0)) {
+          usedMap.set(cId, round2(used.plus(take)));
+          lastRunMap.set(cId, rId);
+          remToConsume = round2(remToConsume.minus(take));
+        }
+      }
+    }
 
     for (const c of allCarries) {
       if (remToConsume.lte(0)) break;
@@ -598,11 +703,18 @@ async function computeRunSnapshotTx(
   });
   const snapshotHash = createHash("sha256").update(canonical).digest("hex");
 
+  const plannedCarrySlices = buildCarryoverSlices(
+    carryRows,
+    money(totals.carryoverDeducted),
+    existingRun?.carryoverAllocationsJson ?? undefined,
+  );
+
   return {
     scopeKey,
     existingRun,
     allocRows,
     carryRows,
+    plannedCarrySlices,
     totals,
     qualifiedInvoiceCount: allocRows.length,
     snapshotHash,
@@ -649,6 +761,7 @@ export async function prepareMonthlySadaqahRunTx(
       scopeKey: snap.scopeKey,
       grossAllocated: snap.totals.grossAllocated,
       carryoverDeducted: snap.totals.carryoverDeducted,
+      carryoverAllocationsJson: snap.plannedCarrySlices,
       netPayable: snap.totals.netPayable,
       paidAmount: "0.00",
       remainingCarryoverOut: snap.totals.remainingCarryoverOut,
@@ -834,6 +947,7 @@ export async function approveMonthlySadaqahRunTx(
     .set({
       grossAllocated: snap.totals.grossAllocated,
       carryoverDeducted: snap.totals.carryoverDeducted,
+      carryoverAllocationsJson: snap.plannedCarrySlices,
       netPayable: snap.totals.netPayable,
       remainingCarryoverOut: snap.totals.remainingCarryoverOut,
       qualifiedInvoiceCount: snap.qualifiedInvoiceCount,
@@ -924,11 +1038,18 @@ async function revalidateApprovedSadaqahRunTx(
     ? "DISBURSED"
     : "APPROVED";
 
+  const revalidatedSlices = buildCarryoverSlices(
+    snap.carryRows,
+    effectiveCarryDeductedD,
+    run.carryoverAllocationsJson ?? undefined,
+  );
+
   await tx
     .update(sadaqahMonthlyRuns)
     .set({
       grossAllocated: toDbMoney(grossD),
       carryoverDeducted: toDbMoney(effectiveCarryDeductedD),
+      carryoverAllocationsJson: revalidatedSlices,
       netPayable: toDbMoney(effectiveNetPayableD),
       remainingCarryoverOut: toDbMoney(effectiveRemainingCarryOutD),
       qualifiedInvoiceCount: snap.qualifiedInvoiceCount,
@@ -1150,26 +1271,47 @@ export async function disburseMonthlySadaqahRun(
         branchNet.set(Number(r.branchId), round2(money(r.gross)));
       }
 
-      // خصم أرصدة الترحيل المستهلكة في هذا المسيّر من فروعها المنشئة أولاً ثم بالتسلسل
+      // خصم أرصدة الترحيل المستهلكة في هذا المسيّر من فروعها المنشئة المثبّتة أولاً ثم بالتسلسل
       let carryLeft = round2(money(run.carryoverDeducted));
       if (carryLeft.gt(0)) {
-        const carryRows = await tx
-          .select({
-            branchId: sadaqahCarryovers.branchId,
-            appliedAmount: sadaqahCarryovers.appliedAmount,
-          })
-          .from(sadaqahCarryovers)
-          .where(eq(sadaqahCarryovers.appliedInRunId, Number(run.id)))
-          .orderBy(sadaqahCarryovers.id);
-        for (const cr of carryRows) {
-          if (carryLeft.lte(0)) break;
-          const b = Number(cr.branchId);
-          const cur = branchNet.get(b) ?? money(0);
-          if (cur.lte(0)) continue;
-          const take = Decimal.min(carryLeft, cur, round2(money(cr.appliedAmount)));
-          if (take.gt(0)) {
-            branchNet.set(b, round2(cur.minus(take)));
-            carryLeft = round2(carryLeft.minus(take));
+        const persistedSlices = Array.isArray(run.carryoverAllocationsJson)
+          ? run.carryoverAllocationsJson
+          : [];
+        if (persistedSlices.length > 0) {
+          for (const sl of persistedSlices) {
+            if (carryLeft.lte(0)) break;
+            const b = Number(sl.branchId);
+            const cur = branchNet.get(b) ?? money(0);
+            if (cur.lte(0)) continue;
+            const take = Decimal.min(carryLeft, cur, round2(money(sl.amount)));
+            if (take.gt(0)) {
+              branchNet.set(b, round2(cur.minus(take)));
+              carryLeft = round2(carryLeft.minus(take));
+            }
+          }
+        } else {
+          const carryRows = await tx
+            .select({
+              branchId: sadaqahCarryovers.branchId,
+              appliedAmount: sadaqahCarryovers.appliedAmount,
+            })
+            .from(sadaqahCarryovers)
+            .where(eq(sadaqahCarryovers.appliedInRunId, Number(run.id)))
+            .orderBy(sadaqahCarryovers.id);
+          for (const cr of carryRows) {
+            if (carryLeft.lte(0)) break;
+            const b = Number(cr.branchId);
+            const cur = branchNet.get(b) ?? money(0);
+            if (cur.lte(0)) continue;
+            const take = Decimal.min(
+              carryLeft,
+              cur,
+              round2(money(cr.appliedAmount)),
+            );
+            if (take.gt(0)) {
+              branchNet.set(b, round2(cur.minus(take)));
+              carryLeft = round2(carryLeft.minus(take));
+            }
           }
         }
         for (const [b, cur] of Array.from(branchNet.entries())) {

@@ -49,6 +49,7 @@ function rowsOf(res: unknown): Array<Record<string, unknown>> {
  */
 export async function readLiveZakatSnapshot(
   asOfDate?: string,
+  existingTx?: Tx,
 ): Promise<ZakatSystemSnapshot> {
   const todayStr = toDateStr();
   const effectiveAsOf = asOfDate?.trim() || todayStr;
@@ -62,12 +63,9 @@ export async function readLiveZakatSnapshot(
       }),
     });
   }
-  const fp = await getFinancialPosition({
-    verify: false,
-  });
 
-  const db = getDb();
-  if (!db) {
+  const rootDb = getDb();
+  if (!existingTx && !rootDb) {
     return {
       asOfDate: effectiveAsOf,
       cashAndDrawers: "0.00",
@@ -97,6 +95,12 @@ export async function readLiveZakatSnapshot(
       negativeStockItemsCount: 0,
     };
   }
+
+  const runInConsistentSnapshot = async (db: Tx): Promise<ZakatSystemSnapshot> => {
+    const fp = await getFinancialPosition({
+      verify: false,
+      executor: db,
+    });
 
   // 1. تقويم المخزون المملوك (عروض التجارة: يستثني الأمانة والخدمات والبكجات والأرصدة السالبة) + البضاعة بالطريق
   const ownedStockRows = rowsOf(
@@ -232,13 +236,28 @@ export async function readLiveZakatSnapshot(
     `),
   );
 
-  // 3. الالتزامات الاستحقاقية غير المدفوعة خارج ذمم الموردين (accrualObligations)
+  // 3. الالتزامات الاستحقاقية غير المدفوعة خارج ذمم الموردين (شاملةً غير المدفوعة قيد طلب تصحيح لم يُعكس اعترافه بعد)
   const [accruedObRow] = rowsOf(
     await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(recognizedAmount), 0) AS CHAR) AS val
-      FROM accrualObligations
-      WHERE status IN ('ACCRUED_UNPAID', 'PAYMENT_PENDING', 'PAYABLE_UNSETTLED')
-        AND kind <> 'ASSET_ACQUISITION_SUPPLIER'
+      SELECT CAST(COALESCE(SUM(ao.recognizedAmount), 0) AS CHAR) AS val
+      FROM accrualObligations ao
+      WHERE ao.kind <> 'ASSET_ACQUISITION_SUPPLIER'
+        AND (
+          ao.status IN ('ACCRUED_UNPAID', 'PAYMENT_PENDING', 'PAYABLE_UNSETTLED')
+          OR (
+            ao.status = 'CORRECTION_PENDING'
+            AND NOT EXISTS (
+              SELECT 1 FROM accrualObligationEvents aoe
+              WHERE aoe.obligationId = ao.id AND aoe.eventType = 'PAYMENT_SETTLED'
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM accrualCorrectionRequests acr
+              WHERE acr.obligationId = ao.id
+                AND acr.status = 'PENDING'
+                AND acr.previousObligationStatus = 'PAID'
+            )
+          )
+        )
     `),
   );
 
@@ -324,7 +343,7 @@ export async function readLiveZakatSnapshot(
         `),
       );
 
-  // 4. فصل النقد بالدرج عن الخزينة المركزية بشفافية إن أمكن، مع تطابق تام لإجمالي cash في الميزانية
+  // 4. فصل النقد بالدرج عن الخزينة المركزية + إضافة التحويلات النقدية بالطريق (IN_TRANSIT) التي خُصمت من الخزينة ولم تُستلم بعد
   const [treasuryCashRow] = rowsOf(
     await db.execute(sql`
       SELECT CAST(COALESCE(SUM(CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END), 0) AS CHAR) AS val
@@ -336,10 +355,21 @@ export async function readLiveZakatSnapshot(
         AND r.receiptApprovalStatus = 'APPROVED'
     `),
   );
+  const [cashInTransitRow] = rowsOf(
+    await db.execute(sql`
+      SELECT CAST(COALESCE(SUM(amount), 0) AS CHAR) AS val
+      FROM cashTransfers
+      WHERE cashTransferStatus = 'IN_TRANSIT'
+    `),
+  );
   const totalCashD = Decimal.max(0, money(fp.cash));
   const treasuryCashD = Decimal.min(
     totalCashD,
     Decimal.max(0, money(String(treasuryCashRow?.val ?? "0"))),
+  );
+  const inTransitCashD = Decimal.max(
+    0,
+    money(String(cashInTransitRow?.val ?? "0")),
   );
   const drawerCashD = Decimal.max(0, totalCashD.minus(treasuryCashD));
 
@@ -349,7 +379,7 @@ export async function readLiveZakatSnapshot(
   return {
     asOfDate: effectiveAsOf,
     cashAndDrawers: toDbMoney(round2(drawerCashD)),
-    treasuryAndTransit: toDbMoney(round2(treasuryCashD)),
+    treasuryAndTransit: toDbMoney(round2(treasuryCashD.plus(inTransitCashD))),
     bankAndCards: toDbMoney(
       round2(
         Decimal.max(0, money(fp.card))
@@ -443,6 +473,15 @@ export async function readLiveZakatSnapshot(
     ),
     negativeStockItemsCount: Number(negStockRow?.cnt ?? 0),
   };
+  };
+
+  if (existingTx) {
+    return runInConsistentSnapshot(existingTx);
+  }
+  return rootDb!.transaction(runInConsistentSnapshot, {
+    accessMode: "read only",
+    isolationLevel: "repeatable read",
+  });
 }
 
 export async function previewZakatWorksheet(input: {
@@ -574,7 +613,7 @@ export async function saveZakatAssessmentDraft(
     const snapshotToUse =
       existingRow && input.refreshSnapshot === false
         ? existingRow.snapshotJson
-        : await readLiveZakatSnapshot(input.asOfDate);
+        : await readLiveZakatSnapshot(input.asOfDate, tx);
 
     const options: ZakatCalculationOptions = {
       calendarType: input.calendarType,

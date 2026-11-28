@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS `sadaqahMonthlyRuns` (
   `qualifiedInvoiceCount` int NOT NULL DEFAULT 0,
   `sadaqahRunStatus` enum('DRAFT','PENDING_APPROVAL','APPROVED','DISBURSED') NOT NULL DEFAULT 'DRAFT',
   `snapshotHash` varchar(64) NOT NULL,
+  `carryoverAllocationsJson` json,
   `notes` varchar(500),
   `createdBy` int NOT NULL,
   `approvedBy` int,

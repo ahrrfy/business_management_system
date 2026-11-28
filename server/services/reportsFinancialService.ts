@@ -10,7 +10,7 @@
 //    لأنه تسويةُ التزامٍ لا مصروفُ فترة (تكلفته اعتُرف بها وقت البيع) ⇒ لا ازدواج.
 import { effectiveDeliveryLedgerEntrySql } from "./delivery/legacyLedger";
 import { sql } from "drizzle-orm";
-import { getDb } from "../db";
+import { getDb, type DB, type Tx } from "../db";
 import { money, toDbMoney } from "./money";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "./cash/cashAvailability";
 import {
@@ -1088,9 +1088,14 @@ export interface FinancialPosition {
 }
 
 export async function getFinancialPosition(
-  opts: { branchId?: number; verify?: boolean; asOf?: string } = {},
+  opts: {
+    branchId?: number;
+    verify?: boolean;
+    asOf?: string;
+    executor?: DB | Tx;
+  } = {},
 ): Promise<FinancialPosition> {
-  const db = getDb();
+  const db = opts.executor ?? getDb();
   const zero = "0";
   const empty: FinancialPosition = {
     cash: zero,
@@ -1333,7 +1338,12 @@ export async function getFinancialPosition(
   // نفس منطق `readInventoryValuation` — نُبقيه SQL خامّاً هنا كي يحترم فلترَ الفرع/التاريخ نفسه (bId).
   // فلترُ الفرع على in-transit = فرعُ المصدر (البضاعةُ في عهدته حتى تسلَّمها الوجهة، نمطُ قيد «عجز النقل»).
   const historicalInventory = asOf
-    ? await db.transaction((tx) => readValuationAt(tx, asOf, bId), { accessMode: "read only", isolationLevel: "repeatable read" })
+    ? opts.executor
+      ? await readValuationAt(opts.executor as Tx, asOf, bId)
+      : await (db as DB).transaction((tx) => readValuationAt(tx, asOf, bId), {
+          accessMode: "read only",
+          isolationLevel: "repeatable read",
+        })
     : null;
   const inv = historicalInventory ? { v: historicalInventory.totalValue } : rowsOf(
     await db.execute(sql`
