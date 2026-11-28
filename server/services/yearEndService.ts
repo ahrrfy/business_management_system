@@ -89,6 +89,7 @@ export interface CloseYearResult {
   periodLockId: number;
   certificateId: number;
   certificateNumber: string;
+  selfApproved?: boolean;
   year: number;
   branchId: number | null;
   totalRevenue: string;
@@ -262,7 +263,10 @@ export async function closeYear(
       message: `يلزم طلب إقفال معلّق لشهر ${closingMonth} نفسه قبل الإقفال السنوي`,
     });
   }
-  if (Number(closeRequest.requestedBy) === closedBy) {
+  if (
+    Number(closeRequest.requestedBy) === closedBy &&
+    !(await isActiveOwnerTx(tx, closedBy))
+  ) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "لا يعتمد طالب إقفال ديسمبر طلبه السنوي بنفسه (فصل المهام)",
@@ -683,6 +687,7 @@ export async function closeYear(
     periodLockId: periodLock.id,
     certificateId: certificate.id,
     certificateNumber: certificate.certificateNumber,
+    selfApproved: Number(closeRequest.requestedBy) === closedBy,
     year,
     branchId,
     totalRevenue: revenue.toFixed(2),

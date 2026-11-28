@@ -11,6 +11,8 @@
 //  • كل الأموال عبر decimal.js + money/toDbMoney — ممنوع parseFloat/Number على المال.
 import { sql } from "drizzle-orm";
 import { getDb } from "../db";
+import { escapeLike } from "../lib/sqlLike";
+import { localDayStart, localNextDayStart } from "./dateRange";
 import { money, toDbMoney } from "./money";
 import {
   GRNI_SUPPLIER_INVOICE_FORWARD_REGEXP,
@@ -56,7 +58,7 @@ export function buildPurchasesPeriodEntryFilterSql(opts: {
   const branchPo = opts.branchId ? sql`AND ae.branchId = ${opts.branchId}` : sql``;
   return sql`ae.supplierId IS NOT NULL
     AND (ae.entryType IN ('PURCHASE','RETURN','PAYMENT_IN','PAYMENT_OUT','EXCHANGE_SETTLE') OR ${GRNI_LEDGER_ENTRY_COND})
-    AND ${isSupplierApLedgerEntrySql({ entryType: sql`ae.entryType`, dedupeKey: sql`ae.dedupeKey` })}
+    AND ${isSupplierApLedgerEntrySql({ entryType: sql`ae.entryType`, dedupeKey: sql`ae.dedupeKey`, liabilityAccount: sql`ae.purchaseLiabilityAccount` })}
     AND ae.entryDate >= ${opts.from} AND ae.entryDate <= ${opts.to}
     ${branchPo}`;
 }
@@ -106,7 +108,7 @@ export async function getPurchasesReport(opts: {
         s.name AS supplierName,
         COUNT(DISTINCT ae.purchaseOrderId) AS orders,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType IN ('PURCHASE','RETURN') THEN ae.amount ${GRNI_PURCHASE_VOLUME_CASE} ELSE 0 END), 0) AS CHAR) AS total,
-        CAST(COALESCE(SUM(CASE WHEN ae.entryType IN ('PAYMENT_OUT','EXCHANGE_SETTLE') THEN ae.amount ELSE 0 END), 0) AS CHAR) AS paid,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType IN ('PAYMENT_OUT','EXCHANGE_SETTLE') THEN ae.amount WHEN ae.entryType = 'PAYMENT_IN' THEN -ae.amount ELSE 0 END), 0) AS CHAR) AS paid,
         CAST(GREATEST(COALESCE(SUM(CASE
           WHEN ae.entryType IN ('PURCHASE','RETURN','PAYMENT_IN') THEN ae.amount
           WHEN ae.entryType IN ('PAYMENT_OUT','EXCHANGE_SETTLE') THEN -ae.amount
@@ -197,14 +199,17 @@ export async function getPurchaseRegister(opts: {
   const branchPo = opts.branchId ? sql`AND po.branchId = ${opts.branchId}` : sql``;
   const supplierCond = opts.supplierId ? sql`AND po.supplierId = ${opts.supplierId}` : sql``;
   const q = opts.q?.trim();
+  const qPattern = q ? `%${escapeLike(q)}%` : null;
+  const fromStart = localDayStart(opts.from);
+  const toExclusive = localNextDayStart(opts.to);
   // EXISTS بدل الاعتماد على JOIN موردين/منتجات — استعلام الإجماليات أدناه لا ينضمّ لهما.
-  const qCond = q
+  const qCond = qPattern
     ? sql`AND (
-        po.poNumber LIKE ${`%${q}%`}
-        OR EXISTS (SELECT 1 FROM suppliers s2 WHERE s2.id = po.supplierId AND s2.name LIKE ${`%${q}%`})
+        po.poNumber LIKE ${qPattern}
+        OR EXISTS (SELECT 1 FROM suppliers s2 WHERE s2.id = po.supplierId AND s2.name LIKE ${qPattern})
         OR EXISTS (
           SELECT 1 FROM productVariants pv2 JOIN products p2 ON p2.id = pv2.productId
-          WHERE pv2.id = poi.variantId AND p2.name LIKE ${`%${q}%`}
+          WHERE pv2.id = poi.variantId AND p2.name LIKE ${qPattern}
         )
       )`
     : sql``;
@@ -217,7 +222,7 @@ export async function getPurchaseRegister(opts: {
         poi.id AS id,
         po.id AS poId,
         po.poNumber AS poNumber,
-        DATE_FORMAT(po.orderDate, '%Y-%m-%d') AS orderDate,
+        DATE_FORMAT(DATE_ADD(po.orderDate, INTERVAL 3 HOUR), '%Y-%m-%d') AS orderDate,
         s.name AS supplierName,
         ou.name AS orderedByName,
         p.name AS productName,
@@ -231,7 +236,7 @@ export async function getPurchaseRegister(opts: {
       LEFT JOIN suppliers s ON s.id = po.supplierId
       LEFT JOIN users ou ON ou.id = po.createdBy
       WHERE po.poStatus <> 'CANCELLED'
-        AND DATE(po.orderDate) >= ${opts.from} AND DATE(po.orderDate) <= ${opts.to}
+        AND po.orderDate >= ${fromStart} AND po.orderDate < ${toExclusive}
         ${branchPo}
         ${supplierCond}
         ${qCond}
@@ -253,16 +258,16 @@ export async function getPurchaseRegister(opts: {
     total: toDbMoney(money(r.total ?? 0)),
   }));
 
-  // عدّ كلّي + إجمالي المبلغ على كامل النطاق (لا الصفحة فقط) لـKPI والترقيم.
+  // عد كلي + اجمالي المبلغ على الاوامر المعتمدة (CONFIRMED/RECEIVED) ضمن النطاق لـKPI والترقيم.
   const aggRow = rowsOf(
     await db.execute(sql`
       SELECT
         COUNT(*) AS cnt,
-        CAST(COALESCE(SUM(poi.total), 0) AS CHAR) AS amount
+        CAST(COALESCE(SUM(CASE WHEN po.poStatus IN ('CONFIRMED', 'RECEIVED') THEN poi.total ELSE 0 END), 0) AS CHAR) AS amount
       FROM purchaseOrderItems poi
       JOIN purchaseOrders po ON po.id = poi.purchaseOrderId
       WHERE po.poStatus <> 'CANCELLED'
-        AND DATE(po.orderDate) >= ${opts.from} AND DATE(po.orderDate) <= ${opts.to}
+        AND po.orderDate >= ${fromStart} AND po.orderDate < ${toExclusive}
         ${branchPo}
         ${supplierCond}
         ${qCond}

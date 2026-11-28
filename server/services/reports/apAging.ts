@@ -770,7 +770,9 @@ export async function getSupplierStatement(
     (acc, p) =>
       p.entryType === "PAYMENT_OUT" || p.entryType === "EXCHANGE_SETTLE"
         ? acc.plus(money(p.amount))
-        : acc,
+        : p.entryType === "PAYMENT_IN"
+          ? acc.minus(money(p.amount))
+          : acc,
     money(0),
   );
   const signedEntryDelta = (p: (typeof combinedPayments)[number]) => {

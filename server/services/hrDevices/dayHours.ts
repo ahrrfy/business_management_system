@@ -56,6 +56,8 @@ export interface NightShiftOptions {
   nextDayPunches?: string[];
   /** بصمات اليوم السابق — لاكتشاف ما إذا كانت بصمة فجر اليوم قد استُهلكت لإغلاق وردية أمس المفتوحة. */
   prevDayPunches?: string[];
+  /** بصمات اليوم الاسبق (D-2) — لحسم استهلاك بصمة فجر D-1 بصورة قطعية في الورديات الليلية المتتالية. */
+  prevPrevDayPunches?: string[];
   /**
    * الإسناد الذكي لبصمات الفجر/ما بعد منتصف الليل (00:00–06:00) لإغلاق بصمة اليوم السابق المفتوحة تلقائياً
    * حتى عند تعطيل الوردية الليلية الشاملة (قرار المالك ٢٢/١٠).
@@ -121,7 +123,7 @@ function round2Str(n: number): string {
 }
 
 /** تنقية التسلسل المرتّب من البصمات المكرّرة المتقاربة (< MIN_SPAN_MINUTES). */
-function dedupSortedPunches(sortedTimes: string[]): { seq: string[]; tinySpans: number } {
+export function dedupSortedPunches(sortedTimes: string[]): { seq: string[]; tinySpans: number } {
   const seq: string[] = [];
   let tinySpans = 0;
   for (const t of sortedTimes) {
@@ -178,30 +180,67 @@ export function computeDayHours(
 
     if (night.prevDayPunches && night.prevDayPunches.length > 0) {
       let prevEffective = dedupSortedPunches([...night.prevDayPunches].sort()).seq;
-      if (prevEffective.length >= 2 && hourOf(prevEffective[0]) < dawnCutoff) {
+      if (prevEffective.length >= 1 && hourOf(prevEffective[0]) < dawnCutoff) {
         const firstPrev = prevEffective[0];
-        const secondPrev = prevEffective[1];
-        const prevDawnWasPriorCheckout =
-          prevEffective.length % 2 === 1 ||
-          wallMs(secondPrev) - wallMs(firstPrev) > capMs ||
-          (hourOf(firstPrev) < 4 && hourOf(secondPrev) >= 12);
+        let prevDawnWasPriorCheckout = false;
+        if (night.prevPrevDayPunches !== undefined) {
+          let d2Effective = dedupSortedPunches(
+            [...night.prevPrevDayPunches].sort(),
+          ).seq;
+          if (d2Effective.length === 1 && hourOf(d2Effective[0]) < dawnCutoff) {
+            d2Effective = [];
+          } else if (
+            d2Effective.length >= 2 &&
+            hourOf(d2Effective[0]) < dawnCutoff &&
+            (d2Effective.length % 2 === 1 ||
+              wallMs(d2Effective[1]) - wallMs(d2Effective[0]) > capMs ||
+              wallMs(d2Effective[1]) - wallMs(d2Effective[0]) >=
+                8 * 3_600_000)
+          ) {
+            d2Effective = d2Effective.slice(1);
+          }
+          if (d2Effective.length % 2 === 1) {
+            const lastD2Open = d2Effective[d2Effective.length - 1];
+            if (hourOf(lastD2Open) >= dawnCutoff) {
+              const spanFromD2Ms = wallMs(firstPrev) - wallMs(lastD2Open);
+              prevDawnWasPriorCheckout =
+                spanFromD2Ms > 0 && spanFromD2Ms <= capMs;
+            }
+          } else if (prevEffective.length === 1) {
+            prevDawnWasPriorCheckout = true;
+          }
+        } else if (prevEffective.length === 1) {
+          prevDawnWasPriorCheckout = true;
+        } else {
+          const secondPrev = prevEffective[1];
+          prevDawnWasPriorCheckout =
+            prevEffective.length % 2 === 1 ||
+            wallMs(secondPrev) - wallMs(firstPrev) > capMs ||
+            (hourOf(secondPrev) >= 12 &&
+              wallMs(secondPrev) - wallMs(firstPrev) >= 8 * 3_600_000);
+        }
         if (prevDawnWasPriorCheckout) {
           prevEffective = prevEffective.slice(1);
         }
-      } else if (prevEffective.length === 1 && hourOf(prevEffective[0]) < dawnCutoff) {
-        prevEffective = [];
       }
       if (prevEffective.length % 2 === 1) {
         const lastPrevOpen = prevEffective[prevEffective.length - 1];
-        const sortedOwn = [...working].sort();
-        const firstOwn = sortedOwn[0];
-        if (firstOwn && hourOf(firstOwn) < dawnCutoff) {
-          const spanFromPrevMs = wallMs(firstOwn) - wallMs(lastPrevOpen);
-          if (spanFromPrevMs > 0 && spanFromPrevMs <= capMs) {
-            const consumedMs = wallMs(firstOwn);
-            working = working.filter(
-              (t) => !(hourOf(t) < dawnCutoff && Math.abs(wallMs(t) - consumedMs) < MIN_SPAN_MINUTES * 60_000),
-            );
+        if (hourOf(lastPrevOpen) >= dawnCutoff) {
+          const sortedOwn = [...working].sort();
+          const firstOwn = sortedOwn[0];
+          if (firstOwn && hourOf(firstOwn) < dawnCutoff) {
+            const spanFromPrevMs = wallMs(firstOwn) - wallMs(lastPrevOpen);
+            if (spanFromPrevMs > 0 && spanFromPrevMs <= capMs) {
+              const consumedMs = wallMs(firstOwn);
+              working = working.filter(
+                (t) =>
+                  !(
+                    hourOf(t) < dawnCutoff &&
+                    Math.abs(wallMs(t) - consumedMs) <
+                      MIN_SPAN_MINUTES * 60_000
+                  ),
+              );
+            }
           }
         }
       }

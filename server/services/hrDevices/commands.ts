@@ -22,6 +22,8 @@ export const PROTOCOL_COMMANDS: Record<string, readonly DeviceCommandName[]> = {
 // من تحويل queued→sent بينما يجري تصريف bridge وقبل closeDb.
 let commandClaimsAccepting = true;
 const activeCommandPumps = new Set<Promise<void>>();
+const pumpingDeviceIds = new Set<number>();
+const pendingRepumpDeviceIds = new Set<number>();
 /** بعد هذه المهلة يصبح أمر iclock بلا رد قابلاً للاسترداد عند النبضة التالية. */
 export const ICLOCK_COMMAND_LEASE_SECONDS = 300;
 
@@ -107,10 +109,21 @@ export function pumpCommands(deviceId: number): void {
   if (!commandClaimsAccepting) return;
   const link = getLink(deviceId);
   if (!link || link.inflight) return;
+  if (pumpingDeviceIds.has(deviceId)) {
+    pendingRepumpDeviceIds.add(deviceId);
+    return;
+  }
+  pumpingDeviceIds.add(deviceId);
   let tracked!: Promise<void>;
   tracked = runCommandPump(deviceId, link)
     .catch((e) => logger.error({ err: e, deviceId }, "hrDevices: فشل دفع أمر"))
-    .finally(() => activeCommandPumps.delete(tracked));
+    .finally(() => {
+      activeCommandPumps.delete(tracked);
+      pumpingDeviceIds.delete(deviceId);
+      if (pendingRepumpDeviceIds.delete(deviceId)) {
+        pumpCommands(deviceId);
+      }
+    });
   activeCommandPumps.add(tracked);
 }
 

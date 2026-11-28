@@ -132,7 +132,9 @@ async function activeJournalPlSnapshot(
   to: string,
   branchId?: number,
 ): Promise<PLSnapshot> {
-  const branch = branchId ? sql`AND je.branchId = ${branchId}` : sql``;
+  const branch = branchId
+    ? sql`AND COALESCE(jl.branchId, je.branchId) = ${branchId}`
+    : sql``;
   const rows = rowsOf(
     await db.execute(sql`
     SELECT
@@ -349,7 +351,7 @@ export async function plSnapshot(
     await db.execute(sql`
       SELECT CAST(COALESCE(SUM(ae.cost), 0) AS CHAR) AS amount
       FROM accountingEntries ae
-      WHERE ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'DEPR:%'
+      WHERE ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'DEPR:%' OR ae.dedupeKey LIKE 'DEPR_ADJ:%')
         AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
         ${branchAe}
     `),
@@ -466,8 +468,58 @@ export async function plSnapshot(
   `),
   );
 
-  const revenue = money(rc.revenue ?? 0).plus(voucherActivity.revenue);
-  const cogs = money(rc.cogs ?? 0).plus(await readConsignmentCogs(db, from, to, branchId));
+  const branchJl = branchId
+    ? sql`AND COALESCE(jl.branchId, je.branchId) = ${branchId}`
+    : sql``;
+  const manualPlRows = rowsOf(
+    await db.execute(sql`
+      SELECT
+        jl.role AS role,
+        CAST(COALESCE(SUM(jl.debit), 0) AS CHAR) AS debit,
+        CAST(COALESCE(SUM(jl.credit), 0) AS CHAR) AS credit
+      FROM journalLines jl
+      INNER JOIN journalEntries je ON je.id = jl.journalId
+      WHERE je.status = 'POSTED'
+        AND je.postingProfile = 'MANUAL_JOURNAL'
+        AND je.entryDate >= ${from} AND je.entryDate <= ${to}
+        ${branchJl}
+      GROUP BY jl.role
+    `),
+  ) as Array<{ role: string; debit: string; credit: string }>;
+
+  let manualRevenue = money(0);
+  let manualCogs = money(0);
+  let manualExpensesTotal = money(0);
+  const manualExpenseLines: PLLine[] = [];
+  for (const row of manualPlRows) {
+    const role = String(row.role);
+    const debit = money(row.debit ?? 0);
+    const credit = money(row.credit ?? 0);
+    if (JOURNAL_REVENUE_ROLES.has(role)) {
+      manualRevenue = manualRevenue.add(credit.sub(debit));
+    }
+    if (role === "COGS") {
+      manualCogs = manualCogs.add(debit.sub(credit));
+    }
+    if (JOURNAL_EXPENSE_ROLES.has(role)) {
+      const amount = debit.sub(credit);
+      if (!amount.isZero()) {
+        manualExpenseLines.push({
+          key: `MANUAL_JOURNAL:${role}`,
+          label: JOURNAL_ROLE_AR[role] ?? role,
+          amount: toDbMoney(amount),
+        });
+        manualExpensesTotal = manualExpensesTotal.add(amount);
+      }
+    }
+  }
+
+  const revenue = money(rc.revenue ?? 0)
+    .plus(voucherActivity.revenue)
+    .plus(manualRevenue);
+  const cogs = money(rc.cogs ?? 0)
+    .plus(await readConsignmentCogs(db, from, to, branchId))
+    .plus(manualCogs);
   const grossProfit = revenue.sub(cogs);
 
   const expenseLines: PLLine[] = exRows.map((r) => ({
@@ -574,7 +626,7 @@ export async function plSnapshot(
 
   // FI-02: مصروف إهلاك الأصول الثابتة (غير نقديّ) — سطر مستقلّ يَخفض صافي الربح.
   const depExpense = money(dep.amount ?? 0);
-  if (depExpense.gt(0)) {
+  if (!depExpense.isZero()) {
     expenseLines.push({
       key: "DEPRECIATION",
       label: "إهلاك الأصول الثابتة",
@@ -582,6 +634,11 @@ export async function plSnapshot(
     });
     totalExpenses = totalExpenses.add(depExpense);
   }
+
+  for (const ml of manualExpenseLines) {
+    expenseLines.push(ml);
+  }
+  totalExpenses = totalExpenses.add(manualExpensesTotal);
 
   // delivery-cod: أجور توصيل وعجز مناديب — سطر مستقلّ يَخفض صافي الربح (وإلا يُبالَغ في الربح).
   const deliveryLoss = money(dl.amount ?? 0);
@@ -1150,30 +1207,46 @@ export async function getFinancialPosition(
         CAST(COALESCE(SUM(CASE WHEN t.net > 0 THEN t.net ELSE 0 END), 0) AS CHAR) AS d,
         CAST(COALESCE(SUM(CASE WHEN t.net < 0 THEN -t.net ELSE 0 END), 0) AS CHAR) AS c
       FROM (
-        SELECT ae.customerId AS customerId, SUM(CASE
-          WHEN ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_ACCRUAL:%'
-            OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CREDIT:%' THEN CAST(ae.amount AS DECIMAL(15,2))
-          WHEN ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COLLECTION:R:%' THEN -COALESCE((
-            SELECT SUM(fcp.amount) FROM fulfillmentChargePayments fcp
-            WHERE fcp.receiptId = ae.receiptId AND fcp.kind = 'COLLECTION'
-          ), 0)
-          WHEN ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_EXCESS_REFUND:%'
-            OR ae.dedupeKey LIKE 'FULFILLMENT_COURIER_EXCESS:%' THEN 0
-          WHEN ae.entryType = 'SALE' THEN CAST(ae.amount AS DECIMAL(15,2))
-          WHEN ae.entryType = 'RETURN' AND ae.supplierId IS NULL THEN CAST(ae.amount AS DECIMAL(15,2))
-          WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'ADJUST:IQD:%' THEN CAST(ae.amount AS DECIMAL(15,2))
-          WHEN ae.entryType = 'PAYMENT_IN' THEN -CAST(ae.amount AS DECIMAL(15,2))
-          WHEN ae.entryType = 'PAYMENT_OUT' THEN CAST(ae.amount AS DECIMAL(15,2))
-          WHEN ae.entryType = 'OPENING' THEN CAST(ae.amount AS DECIMAL(15,2))
-          ELSE 0 END) AS net
-        FROM accountingEntries ae
-        WHERE ae.customerId IS NOT NULL
-          ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
-          ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
-          AND (ae.receiptId IS NULL OR ae.receiptId NOT IN (
-            SELECT id FROM receipts WHERE workOrderId IS NOT NULL
-          ))
-        GROUP BY ae.customerId
+        SELECT u.customerId AS customerId, SUM(u.net) AS net
+        FROM (
+          SELECT ae.customerId AS customerId, SUM(CASE
+            WHEN ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_ACCRUAL:%'
+              OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CREDIT:%' THEN CAST(ae.amount AS DECIMAL(15,2))
+            WHEN ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COLLECTION:R:%' THEN -COALESCE((
+              SELECT SUM(fcp.amount) FROM fulfillmentChargePayments fcp
+              WHERE fcp.receiptId = ae.receiptId AND fcp.kind = 'COLLECTION'
+            ), 0)
+            WHEN ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_EXCESS_REFUND:%'
+              OR ae.dedupeKey LIKE 'FULFILLMENT_COURIER_EXCESS:%' THEN 0
+            WHEN ae.entryType = 'SALE' THEN CAST(ae.amount AS DECIMAL(15,2))
+            WHEN ae.entryType = 'RETURN' AND ae.supplierId IS NULL THEN CAST(ae.amount AS DECIMAL(15,2))
+            WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'ADJUST:IQD:%' THEN CAST(ae.amount AS DECIMAL(15,2))
+            WHEN ae.entryType = 'PAYMENT_IN' THEN -CAST(ae.amount AS DECIMAL(15,2))
+            WHEN ae.entryType = 'PAYMENT_OUT' THEN CAST(ae.amount AS DECIMAL(15,2))
+            WHEN ae.entryType = 'OPENING' THEN CAST(ae.amount AS DECIMAL(15,2))
+            ELSE 0 END) AS net
+          FROM accountingEntries ae
+          WHERE ae.customerId IS NOT NULL
+            ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+            ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+            AND (ae.receiptId IS NULL OR ae.receiptId NOT IN (
+              SELECT id FROM receipts WHERE workOrderId IS NOT NULL
+            ))
+          GROUP BY ae.customerId
+          UNION ALL
+          SELECT jl.customerId AS customerId,
+            SUM(CAST(jl.debit AS DECIMAL(15,2)) - CAST(jl.credit AS DECIMAL(15,2))) AS net
+          FROM journalLines jl
+          INNER JOIN journalEntries je ON je.id = jl.journalId
+          WHERE jl.customerId IS NOT NULL
+            AND jl.role IN ('AR', 'ACCOUNTS_RECEIVABLE')
+            AND je.status = 'POSTED'
+            AND je.postingProfile = 'MANUAL_JOURNAL'
+            ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}
+            ${bId ? sql`AND COALESCE(jl.branchId, je.branchId) = ${bId}` : sql``}
+          GROUP BY jl.customerId
+        ) u
+        GROUP BY u.customerId
       ) t
     `),
     )[0] ?? { d: "0", c: "0" };
@@ -1184,12 +1257,28 @@ export async function getFinancialPosition(
         CAST(COALESCE(SUM(CASE WHEN t.net > 0 THEN t.net ELSE 0 END), 0) AS CHAR) AS c,
         CAST(COALESCE(SUM(CASE WHEN t.net < 0 THEN -t.net ELSE 0 END), 0) AS CHAR) AS d
       FROM (
-        SELECT ae.supplierId AS supplierId, SUM(${supplierApEffectSql(AE_AP)}) AS net
-        FROM accountingEntries ae
-        WHERE ae.supplierId IS NOT NULL
-          ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
-          ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
-        GROUP BY ae.supplierId
+        SELECT u.supplierId AS supplierId, SUM(u.net) AS net
+        FROM (
+          SELECT ae.supplierId AS supplierId, SUM(${supplierApEffectSql(AE_AP)}) AS net
+          FROM accountingEntries ae
+          WHERE ae.supplierId IS NOT NULL
+            ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+            ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+          GROUP BY ae.supplierId
+          UNION ALL
+          SELECT jl.supplierId AS supplierId,
+            SUM(CAST(jl.credit AS DECIMAL(15,2)) - CAST(jl.debit AS DECIMAL(15,2))) AS net
+          FROM journalLines jl
+          INNER JOIN journalEntries je ON je.id = jl.journalId
+          WHERE jl.supplierId IS NOT NULL
+            AND jl.role IN ('AP', 'ACCOUNTS_PAYABLE')
+            AND je.status = 'POSTED'
+            AND je.postingProfile = 'MANUAL_JOURNAL'
+            ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}
+            ${bId ? sql`AND COALESCE(jl.branchId, je.branchId) = ${bId}` : sql``}
+          GROUP BY jl.supplierId
+        ) u
+        GROUP BY u.supplierId
       ) t
     `),
     )[0] ?? { c: "0", d: "0" };

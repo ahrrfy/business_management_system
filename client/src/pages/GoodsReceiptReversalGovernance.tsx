@@ -17,9 +17,6 @@ import { trpc } from "@/lib/trpc";
 export default function GoodsReceiptReversalGovernance() {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
-  // ⭐ (مراجعة Codex على #1001) عبورُ الفروع صلاحيّةٌ، لا غيابُ فرعٍ رئيسيّ — أدمن/مالكٌ
-  // بفرعٍ أساسيّ محدَّد كان لا يرى منتقي الفرع إطلاقاً فيُحبَس على فرعه رغم تخويله عبور
-  // الفروع خادمياً (assertPurchaseBranch يسمح لـrole==='admin'). طابِق Purchases.tsx.
   const canCrossBranches = me.data?.role === "admin" || me.data?.isOwner === true;
   const branches = trpc.branches.list.useQuery(undefined, { enabled: canCrossBranches });
   const [pickedBranchId, setPickedBranchId] = useState("");
@@ -54,6 +51,9 @@ export default function GoodsReceiptReversalGovernance() {
       (receiptsQuery.data ?? []).map((row) => ({
         id: Number(row.id),
         receiptNumber: row.receiptNumber,
+        purchaseOrderId: "purchaseOrderId" in row && row.purchaseOrderId != null ? Number(row.purchaseOrderId) : null,
+        poNumber: "poNumber" in row ? (row.poNumber as string | null) : null,
+        poStatus: "poStatus" in row ? (row.poStatus as string | null) : null,
         version: Number(row.version),
         status: row.status,
         totalAmount: row.totalAmount,
@@ -92,11 +92,19 @@ export default function GoodsReceiptReversalGovernance() {
       utils.goodsReceiptReversal.list.invalidate(),
       utils.goodsReceiptReversal.pendingReversals.invalidate(),
       utils.goodsReceiptReversal.get.invalidate(),
+      utils.purchases.invalidate(),
     ]);
   }
   const requestReversal = trpc.goodsReceiptReversal.requestReversal.useMutation({
     onSuccess: async () => {
-      notify.info("تم إرسال طلب عكس الاستلام للاعتماد", "لم يتغيّر المخزون أو القيد بعد");
+      notify.info("تم ارسال طلب عكس الاستلام للاعتماد", "لم يتغير المخزون او القيد بعد");
+      await invalidateAll();
+    },
+    onError: (error) => notify.err(error),
+  });
+  const recreateAfterReversal = trpc.goodsReceiptReversal.recreateAfterReversal.useMutation({
+    onSuccess: async (res) => {
+      notify.ok(`تم اعادة استلام البضاعة باذن رقم ${res.receiptNumber}`);
       await invalidateAll();
     },
     onError: (error) => notify.err(error),
@@ -113,8 +121,8 @@ export default function GoodsReceiptReversalGovernance() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="عكس استلام البضاعة"
-        description="عكسُ إذن استلامٍ مستندٌ لأثرٍ ماليّ ومخزنيّ حقيقيّ — يحتاج طلباً واعتماداً مستقلَّين."
+        title="عكس استلام البضاعة واعادة الاستلام"
+        description="عكس اذن استلام مستند لاثر مالي ومخزني حقيقي عبر اعتماد مستقل، مع اتاحة اعادة الاستلام المحكوم بعد العكس."
         icon={<PackageMinus aria-hidden className="size-6" />}
         backHref="/purchases"
         backLabel="المشتريات"
@@ -144,7 +152,7 @@ export default function GoodsReceiptReversalGovernance() {
           role="status"
           className="rounded-md border p-8 text-center text-sm text-muted-foreground"
         >
-          اختر فرعاً لعرض أذون الاستلام.
+          اختر فرعا لعرض اذون الاستلام.
         </div>
       ) : (
         <GoodsReceiptReversalGovernanceWorkspace
@@ -161,11 +169,13 @@ export default function GoodsReceiptReversalGovernance() {
           onRetryPending={() => void pendingQuery.refetch()}
           requestPending={requestReversal.isPending}
           decisionPending={decideReversal.isPending}
+          recreatePending={recreateAfterReversal.isPending}
           selectedReceiptId={selectedReceiptId}
           onSelectReceipt={setSelectedReceiptId}
           detailItems={detailItems}
           detailLoading={detailQuery.isLoading}
           onRequestReversal={(input) => requestReversal.mutateAsync(input)}
+          onRecreateAfterReversal={(input) => recreateAfterReversal.mutateAsync(input)}
           onDecideReversal={(input) => decideReversal.mutateAsync(input)}
         />
       )}

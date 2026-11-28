@@ -59,6 +59,8 @@ export async function graphFetch(
         Accept: "application/json",
       },
       body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
     });
   } catch (e: any) {
     // فشل شبكة (DNS/timeout/انقطاع) — لا رمي، نُعيد status=0 ليُصنَّف retryable دائماً.

@@ -52,8 +52,9 @@ export function EntityPicker({ type, selectedId, onSelect, id, disabled = false,
   // البحث خادميّ (يطال كل السجلّات لا أوّل ٥٠٠) ولا يُطلَق إلا والقائمة مفتوحة ⇒ لا تحميل
   // عند الإقلاع. UnifiedSearchInput يوفّر debounce تلقائياً ليمنع تكرار الطلبات مع كل حرف.
   const searchInput = { q: q.trim() || undefined, limit: SEARCH_LIMIT };
+  const supplierSearchInput = { ...searchInput, kind: "REGULAR" as const, includeInactive: false };
   const customersQ = trpc.customers.search.useQuery(searchInput, { enabled: isSale && open, staleTime: 30_000 });
-  const suppliersQ = trpc.suppliers.search.useQuery(searchInput, { enabled: !isSale && open, staleTime: 30_000 });
+  const suppliersQ = trpc.suppliers.search.useQuery(supplierSearchInput, { enabled: !isSale && open, staleTime: 30_000 });
 
   const isLoading = isSale ? customersQ.isFetching : suppliersQ.isFetching;
   const rows: EntityRow[] = useMemo(

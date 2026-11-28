@@ -18,6 +18,7 @@ import {
 } from "@shared/attendanceHours";
 import { attendance, employees, hrAttendanceSettings, payrollRuns } from "../../drizzle/schema";
 import { escLike } from "../lib/sqlLike";
+import { logger } from "../logger";
 import { requireDb, withTx } from "./tx";
 import type { Tx } from "../db";
 import { extractInsertId } from "../lib/insertId";
@@ -583,6 +584,27 @@ export async function recomputeMonthRates(
       }
     }
 
+    if (!input.skipRunLockCheck) {
+      const [existingRun] = await db
+        .select({ id: payrollRuns.id, status: payrollRuns.status })
+        .from(payrollRuns)
+        .where(eq(payrollRuns.period, period))
+        .limit(1);
+      if (existingRun) {
+        const label =
+          existingRun.status === "paid"
+            ? "مدفوع"
+            : existingRun.status === "approved"
+              ? "معتمد"
+              : "مسودة";
+        throw new Error(
+          existingRun.status === "draft"
+            ? `لا يمكن اعادة الاحتساب: يوجد مسير رواتب (مسودة) لشهر ${period} بنيت بنوده على المبالغ الحالية — احذف المسودة، اعد الاحتساب، ثم ولد المسير من جديد`
+            : `لا يمكن اعادة الاحتساب: مسير رواتب شهر ${period} ${label} — الغ اعتماد المسير اولا`,
+        );
+      }
+    }
+
     try {
       const foldRes = await refoldMonthFingerprintAttendance(period, {
         employeeId: input.employeeId,
@@ -590,8 +612,26 @@ export async function recomputeMonthRates(
       });
       refoldedDays = foldRes.refoldedDays;
       cleanedGhostDays = foldRes.cleanedGhostDays;
-    } catch {
-      // في حال عدم تهيئة جدول البصمات الخام في بيئة اختبار جزئية نتابع إعادة التسعير
+    } catch (err) {
+      const code = (err as { code?: string; errno?: number })?.code;
+      const errno = (err as { errno?: number })?.errno;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        code === "ER_NO_SUCH_TABLE" ||
+        errno === 1146 ||
+        msg.includes("doesn't exist")
+      ) {
+        logger.warn(
+          { err: msg, period },
+          "attendance: جدول البصمات الخام غير مهيأ — متابعة اعادة التسعير",
+        );
+      } else {
+        logger.error(
+          { err, period, employeeId: input.employeeId },
+          "attendance: فشل اعادة طي بصمات الشهر قبل اعادة التسعير",
+        );
+        throw err;
+      }
     }
   }
 
@@ -779,8 +819,20 @@ export async function healAndRefoldMonthAttendance(
       projectedWages: opts?.projectedWages,
     });
     updatedRates = rateRes.updated;
-  } catch {
-    // في حال كانت الفترة المالية مقفلة محاسبياً نتجاوز التحديث
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("مقفل") || msg.includes("مقفلة")) {
+      logger.warn(
+        { err: msg, period: p },
+        "attendance: تخطي تحديث الاسعار لان الفترة المالية مقفلة",
+      );
+    } else {
+      logger.error(
+        { err, period: p },
+        "attendance: فشل تحديث الاسعار اثناء شفاء واعادة طي الشهر",
+      );
+      throw err;
+    }
   }
 
   return {

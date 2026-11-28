@@ -1,6 +1,7 @@
 import { deliverySourceView } from "@shared/deliverySource";
 import { DeliverySourceLink } from "./DeliverySourceLink";
 import { PartialDeliverySettlementButton } from "./PartialDeliverySettlementButton";
+import type { ReturnConsignmentTarget } from "./ReturnConsignmentDialog";
 import React from "react";
 import { lifecycleActionAllowed } from "@/lib/lifecycleActionPermission";
 import { Ban, Wallet } from "lucide-react";
@@ -72,7 +73,7 @@ type CompanyConsignmentOptions = {
   setCollectConsignmentTarget: (row: ConsignmentRow) => void;
   setCancelConsignmentTarget: (row: { id: number; number: string }) => void;
   setTimelineId: (id: number) => void;
-  setReturnTarget: (row: { consignmentId: number; label: string }) => void;
+  setReturnTarget: (row: ReturnConsignmentTarget) => void;
 };
 
 export function CompanyConsignmentActions({
@@ -162,6 +163,8 @@ export function CompanyConsignmentActions({
               setReturnTarget({
                 consignmentId: c.id,
                 label: c.consignmentNumber,
+                workOrderId: c.workOrderId,
+                isWorkOrder: c.workOrderId != null || c.sourceType === "WORK_ORDER",
               })
             }
           >

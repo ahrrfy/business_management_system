@@ -10,7 +10,11 @@
 import Decimal from "decimal.js";
 import { and, eq, sql } from "drizzle-orm";
 
-import { accountingEntries } from "../../../../drizzle/schema";
+import {
+  accountingEntries,
+  journalEntries,
+  journalLines,
+} from "../../../../drizzle/schema";
 import {
   createPostingIntent,
   creditLine,
@@ -200,12 +204,16 @@ export const invoiceSaleLedgerExecutor: EffectExecutor = async (tx, effects, run
   const outcomes: ExecutionOutcome[] = [];
   for (const effect of effects) {
     const remaining = await remainingSaleVector(tx, run, effect);
-    const { remainingRevenue, remainingTax, remainingAmount } = remaining;
+    const {
+      remainingRevenue,
+      remainingTax,
+      remainingAmount,
+      priorRevenue,
+      priorDeliveryFromJournal,
+      hasReturnJournals,
+    } = remaining;
     const costs = reversedCosts(ctx, run);
     const cancelOperatorName = await userNameSnapshot(tx, run.actor.userId);
-    const deliveryRevenueReversal = round2(money(inv.deliveryFee ?? "0"));
-    const sectorRevenueReversal = round2(remainingRevenue.minus(deliveryRevenueReversal));
-    const returnAccountingAmount = round2(remainingRevenue.plus(remainingTax));
     const invoiceMerchandiseRevenue = round2(money(inv.subtotal).minus(money(inv.discountAmount)));
     const revenueItems = ctx.items.filter((item) => !item.isGift && money(item.total).gt(0)).sort((a, b) => Number(a.id) - Number(b.id));
     const itemRevenueBasis = revenueItems.reduce((sum, item) => sum.plus(money(item.total)), money(0));
@@ -219,6 +227,42 @@ export const invoiceSaleLedgerExecutor: EffectExecutor = async (tx, effects, run
       allocatedInvoiceRevenue = allocatedInvoiceRevenue.plus(lineRevenue);
       netRevenueByItem.set(Number(item.id), lineRevenue);
     }
+    let priorMerchandiseReturned = money(0);
+    for (const item of revenueItems) {
+      const retQty = Number(item.returnedBaseQuantity ?? 0);
+      const baseQty = Number(item.baseQuantity ?? 0);
+      if (retQty <= 0 || baseQty <= 0) continue;
+      const lineRev = netRevenueByItem.get(Number(item.id)) ?? money(0);
+      priorMerchandiseReturned = priorMerchandiseReturned.plus(
+        retQty >= baseQty ? lineRev : round2(lineRev.times(retQty).div(baseQty)),
+      );
+    }
+    const invoiceDeliveryFee = round2(money(inv.deliveryFee ?? "0"));
+    const priorDeliveryInferred = round2(
+      Decimal.max(
+        new Decimal(0),
+        priorRevenue.minus(priorMerchandiseReturned),
+      ),
+    );
+    const roundingAllowance = new Decimal(0.02).times(
+      Math.max(1, revenueItems.length),
+    );
+    const priorDeliveryReversed = hasReturnJournals
+      ? priorDeliveryFromJournal
+      : priorDeliveryInferred.gt(roundingAllowance)
+        ? priorDeliveryInferred
+        : new Decimal(0);
+    const deliveryRevenueReversal = round2(
+      Decimal.min(
+        Decimal.max(new Decimal(0), remainingRevenue),
+        Decimal.max(
+          new Decimal(0),
+          invoiceDeliveryFee.minus(priorDeliveryReversed),
+        ),
+      ),
+    );
+    const sectorRevenueReversal = round2(remainingRevenue.minus(deliveryRevenueReversal));
+    const returnAccountingAmount = round2(remainingRevenue.plus(remainingTax));
     const returnRevenueByRole = new Map<AccountRole, Decimal>();
     const returnClasses = new Set<"DIGITAL" | "SERVICE" | "CONSIGNMENT" | "INVENTORY">();
     let allocatedReturnRevenue = money(0);
@@ -244,8 +288,18 @@ export const invoiceSaleLedgerExecutor: EffectExecutor = async (tx, effects, run
       balancingRole = role;
     }
     const sectorDelta = round2(sectorRevenueReversal.minus(allocatedReturnRevenue));
-    if (!sectorDelta.isZero() && balancingRole) {
-      returnRevenueByRole.set(balancingRole, round2((returnRevenueByRole.get(balancingRole) ?? money(0)).plus(sectorDelta)));
+    const effectiveBalancingRole: AccountRole =
+      balancingRole ??
+      (inv.sourceType === "WORKORDER" ? "SALES_FLEX" : "SALES_STATIONERY");
+    if (!sectorDelta.isZero()) {
+      returnRevenueByRole.set(
+        effectiveBalancingRole,
+        round2(
+          (returnRevenueByRole.get(effectiveBalancingRole) ?? money(0)).plus(
+            sectorDelta,
+          ),
+        ),
+      );
     }
     const ownedRestockedCost = costs.ownedRestockedCost;
     const returnProfile: PostingProfile = inv.sourceType === "WORKORDER"
@@ -356,11 +410,31 @@ async function remainingSaleVector(
   )[0];
   const priorRevenue = money(priorRet?.rev ?? "0").neg();
   const priorTax = money(priorRet?.tax ?? "0").neg();
+  const [priorDelJournal] = await tx
+    .select({
+      journalCount: sql<number>`COUNT(DISTINCT ${journalEntries.id})`,
+      deliveryReversed: sql<string>`COALESCE(SUM(CASE WHEN ${journalLines.role} = 'DELIVERY_REVENUE' THEN ${journalLines.debit} - ${journalLines.credit} ELSE 0 END), 0)`,
+    })
+    .from(accountingEntries)
+    .innerJoin(journalEntries, eq(journalEntries.entryId, accountingEntries.id))
+    .leftJoin(journalLines, eq(journalLines.journalId, journalEntries.id))
+    .where(
+      and(
+        eq(accountingEntries.invoiceId, run.documentId),
+        eq(accountingEntries.entryType, "RETURN"),
+        eq(journalEntries.status, "POSTED"),
+      ),
+    );
   return {
     remainingRevenue: round2(saleRevenue.minus(priorRevenue)),
     remainingTax: round2(money(inv.taxAmount).minus(priorTax)),
     // المتبقّي الماليّ = ما في سجلّ الأثر بالضبط (SALE.amount + Σ RETURN.amount بعد التجسيد).
     remainingAmount: round2(effect.outstandingAmount),
+    priorRevenue,
+    priorDeliveryFromJournal: round2(
+      money(priorDelJournal?.deliveryReversed ?? "0"),
+    ),
+    hasReturnJournals: Number(priorDelJournal?.journalCount ?? 0) > 0,
   };
 }
 

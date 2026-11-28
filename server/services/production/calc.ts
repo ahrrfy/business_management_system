@@ -9,7 +9,7 @@ import { round2 } from "../money";
  * حفظ القيمة: absorbedCost + abnormalLoss = totalCost دائماً.
  */
 export function spoilageSplit(totalCost: Decimal, started: number, scrapN: number, wasteStdPct: Decimal) {
-  const normalAllow = Math.floor(Math.max(0, wasteStdPct.toNumber()) * started);
+  const normalAllow = Decimal.max(0, wasteStdPct).mul(started).floor().toNumber();
   const abnormalUnits = Math.max(0, scrapN - normalAllow);
   const good = started - scrapN;
   const abnormalLoss = started > 0 ? round2(totalCost.div(started).times(abnormalUnits)) : new Decimal(0);

@@ -30,6 +30,7 @@
  */
 import Decimal from "decimal.js";
 import { eq } from "drizzle-orm";
+import { subtractQuantities } from "@shared/quantity";
 
 import { accountingEntries, couponRedemptions } from "../../../../drizzle/schema";
 import type { Tx } from "../../../db";
@@ -97,7 +98,10 @@ export async function materializeInvoiceEffects(tx: Tx, run: ReversalRun): Promi
 
   // ═══ INVENTORY — بنداً بند ═══
   for (const item of ctx.items) {
-    const remaining = Math.max(0, (item.baseQuantity ?? 0) - (item.returnedBaseQuantity ?? 0));
+    const remaining = Math.max(
+      0,
+      subtractQuantities(item.baseQuantity ?? 0, item.returnedBaseQuantity ?? 0),
+    );
     await reconcile(tx, run, existing, {
       kind: "INVENTORY",
       table: "invoiceItems",

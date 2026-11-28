@@ -35,6 +35,7 @@ import {
   upsertOpeningEntry,
   type OpeningDirection,
 } from "./openingBalance";
+import { supplierApEffectSql } from "./ledger/supplierApEffect";
 import { assertPeriodOpen } from "./periodLockService";
 import { majorityTokenHitJs, majorityTokenMatch, phoneMatchSuffix } from "../lib/similarMatch";
 
@@ -466,16 +467,42 @@ export async function deactivateSupplier(supplierId: number, _actor: Actor) {
               WHERE ae.purchaseOrderId = ${purchaseOrders.id}
                 AND ae.supplierId = ${supplierId}
               GROUP BY ae.purchaseOrderId
-              HAVING ABS(SUM(CASE
-                WHEN ae.entryType IN ('PURCHASE','RETURN','PAYMENT_IN') THEN ae.amount
-                WHEN ae.entryType IN ('PAYMENT_OUT','EXCHANGE_SETTLE') THEN -ae.amount
-                ELSE 0 END)) > 0.004
+              HAVING ABS(SUM(${supplierApEffectSql(
+                {
+                  entryType: sql`ae.entryType`,
+                  amount: sql`ae.amount`,
+                  liabilityAccount: sql`ae.purchaseLiabilityAccount`,
+                  dedupeKey: sql`ae.dedupeKey`,
+                },
+                { includeOpening: false },
+              )})) > 0.004
             )
           )`,
         ))
         .limit(1)
     )[0];
     if (open) throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن تعطيل مورّد له أوامر شراء غير مسوّاة" });
+
+    const [unpostedInvoice] = await tx
+      .select({ id: supplierInvoices.id })
+      .from(supplierInvoices)
+      .where(
+        and(
+          eq(supplierInvoices.supplierId, supplierId),
+          sql`${supplierInvoices.status} IN ('DRAFT','ON_HOLD','MATCHED') AND ${supplierInvoices.draftState} <> 'VOIDED'`,
+        ),
+      )
+      .limit(1);
+    if (unpostedInvoice) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر تعطيل المورد",
+          why: "توجد فاتورة مورد مفتوحة قيد المراجعة او المطابقة لم ترحل او تلغ بعد",
+          doThis: "رحل او الغ مسودة الفاتورة المفتوحة اولا ثم اعد تعطيل المورد",
+        }),
+      });
+    }
 
     // بضاعة الأمانة: مودِع له بضاعة متبقية على الرف (رصيد > 0 في أي فرع) لا يُعطَّل — اسحبها بسند سحب أولاً،
     // وإلا بقيت بضاعة الغير في الأرفف بلا مالك نشط. (حارس §٨ حالات الحافة في التصميم.)
