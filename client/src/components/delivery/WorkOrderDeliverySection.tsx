@@ -7,10 +7,12 @@ import { CollectConsignmentDialog } from "@/components/delivery/CollectConsignme
 import { CancelDeliveryAssignmentDialog } from "@/components/delivery/CancelDeliveryAssignmentDialog";
 import { trpc } from "@/lib/trpc";
 import { lifecycleActionAllowed } from "@/lib/lifecycleActionPermission";
+import { computeWorkOrderRemainingDue } from "@/components/workOrders/workOrderTypes";
 
 export interface WorkOrderDeliveryData {
   id: number | string;
   orderNumber: string;
+  status?: string | null;
   hasDelivery?: boolean | null;
   consignmentId?: number | null;
   consignmentNumber?: string | null;
@@ -20,8 +22,17 @@ export interface WorkOrderDeliveryData {
   customerPhone?: string | null;
   customerName?: string | null;
   deliveryCost?: string | number | null;
+  deliveryFeeCollection?: "COURIER" | "COUNTER" | "SHOP" | string | null;
   salePrice?: string | number | null;
   deposit?: string | number | null;
+  effectiveSalePrice?: string | null;
+  effectiveDeposit?: string | null;
+  invoiceId?: number | null;
+  invoiceStatus?: string | null;
+  invoiceTotal?: string | number | null;
+  invoiceReturnedTotal?: string | number | null;
+  invoicePaidAmount?: string | number | null;
+  paymentMode?: string | null;
 }
 
 export interface WorkOrderDeliverySectionProps {
@@ -43,7 +54,10 @@ export function WorkOrderDeliverySection({
     return null;
   }
 
-  const remainingDue = Math.max(0, Number(data.salePrice ?? 0) - Number(data.deposit ?? 0));
+  const remainingDue = computeWorkOrderRemainingDue(
+    { ...data, parcelStatus: null },
+    { includeCourierFee: true },
+  ).toNumber();
 
   return (
     <>

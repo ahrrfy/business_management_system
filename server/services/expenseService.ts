@@ -727,7 +727,7 @@ async function createStockExpenseTx(
         : "INTERNAL_USE_INVENTORY",
       stockReason,
       signedPostingLines(
-        stockReason === "WASTAGE" ? "LOSSES" : "OPERATING_EXPENSE",
+        stockReason === "WASTAGE" ? "LOSSES" : expenseRole(input.category),
         "INVENTORY",
         amount,
       ),
@@ -2417,7 +2417,7 @@ export async function cancelExpense(expenseId: number, actor: Actor) {
           reason === "WASTAGE" ? "WASTAGE_INVENTORY" : "INTERNAL_USE_INVENTORY",
           reason,
           signedPostingLines(
-            reason === "WASTAGE" ? "LOSSES" : "OPERATING_EXPENSE",
+            reason === "WASTAGE" ? "LOSSES" : expenseRole(exp.category as ExpenseCategory),
             "INVENTORY",
             money(exp.amount).neg(),
           ),
@@ -3111,6 +3111,7 @@ function integrityWarningsOf(row: any): string[] {
     Number(row.recognizedUnsettledCancellation ?? 0) === 1;
   if (!row.description?.trim()) warnings.push("DESCRIPTION_MISSING");
   if (
+    row.source !== "STOCK" &&
     !row.payee?.trim() &&
     !(recognizedUnsettledCancellation && row.receiptCounterpartyName?.trim())
   )

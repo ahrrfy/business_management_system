@@ -7,6 +7,7 @@
 //   • inventoryMovements: variantId, branchId, movementType, quantity, referenceType, referenceId, createdAt.
 //   • invoices: status ← اسم عمود DB **invoiceStatus**، invoiceDate (عمود DATE/timestamp).
 import { sql } from "drizzle-orm";
+import { addQuantities } from "@shared/quantity";
 import { getDb } from "../db";
 import { signedMoveQty } from "./inventoryService";
 import { money, toDbMoney } from "./money";
@@ -59,7 +60,7 @@ async function netSignedOver(db: NonNullable<ReturnType<typeof getDb>>, scope: R
       WHERE im.movementType <> 'ADJUST'
     `),
   )[0];
-  let net = Number(directionalRow?.signedQty ?? 0);
+  let net = addQuantities(0, Number(directionalRow?.signedQty ?? 0));
 
   const adjustRows = rowsOf(
     await db.execute(sql`
@@ -69,11 +70,14 @@ async function netSignedOver(db: NonNullable<ReturnType<typeof getDb>>, scope: R
     `),
   );
   for (const r of adjustRows) {
-    net += signedMoveQty(
-      String(r.movementType),
-      Number(r.quantity ?? 0),
-      r.notes != null ? String(r.notes) : null,
-      r.signedDelta != null ? Number(r.signedDelta) : null,
+    net = addQuantities(
+      net,
+      signedMoveQty(
+        String(r.movementType),
+        Number(r.quantity ?? 0),
+        r.notes != null ? String(r.notes) : null,
+        r.signedDelta != null ? Number(r.signedDelta) : null,
+      ),
     );
   }
   return net;
@@ -159,21 +163,24 @@ export async function getItemLedger(opts: {
   const total = Number(totalRow?.n ?? 0);
 
   // الرصيد الختامي = افتتاحيّ النطاق + صافي النطاق كلّه (مستقلّ عن الصفحة المعروضة).
-  const closingBalance =
-    openingBalance +
-    (await netSignedOver(db, sql`(SELECT ${signFields} FROM inventoryMovements im0 ${rangeWhere}) im`));
+  const closingBalance = addQuantities(
+    openingBalance,
+    await netSignedOver(db, sql`(SELECT ${signFields} FROM inventoryMovements im0 ${rangeWhere}) im`),
+  );
 
   // افتتاحيّ الصفحة = افتتاحيّ النطاق + صافي صفوف النطاق **السابقة** لهذه الصفحة.
   // نستعمل استعلاماً فرعياً بنفس ترتيب الصفحة محدوداً بـoffset (لا مقارنة tuple على createdAt —
   // تفادياً لفخّ المناطق الزمنية في mysql2 عند إعادة تمرير Date وسيطاً).
   const pageOpening =
     offset > 0
-      ? openingBalance +
-        (await netSignedOver(
-          db,
-          sql`(SELECT ${signFields} FROM inventoryMovements im0 ${rangeWhere}
-               ORDER BY im0.createdAt ASC, im0.id ASC LIMIT ${offset}) im`,
-        ))
+      ? addQuantities(
+          openingBalance,
+          await netSignedOver(
+            db,
+            sql`(SELECT ${signFields} FROM inventoryMovements im0 ${rangeWhere}
+                 ORDER BY im0.createdAt ASC, im0.id ASC LIMIT ${offset}) im`,
+          ),
+        )
       : openingBalance;
 
   // صفوف الصفحة المعروضة وحدها.
@@ -203,7 +210,7 @@ export async function getItemLedger(opts: {
       r.notes != null ? String(r.notes) : null,
       r.signedDelta != null ? Number(r.signedDelta) : null,
     );
-    running += signed;
+    running = addQuantities(running, signed);
     const refType = r.referenceType ? String(r.referenceType) : null;
     const refId = r.referenceId == null ? null : Number(r.referenceId);
     const reference = refType ? (refId ? `${refType} #${refId}` : refType) : null;

@@ -76,7 +76,11 @@ export async function getDeadStockValue(
         WHERE ii.baseQuantity > COALESCE(ii.returnedBaseQuantity, 0)
         GROUP BY ii.variantId
       ) sa ON sa.variantId = v.id
-      WHERE v.isActive = TRUE AND COALESCE(stk.qty, 0) > 0
+      WHERE v.isActive = TRUE AND COALESCE(p.isActive, TRUE) = TRUE
+        AND COALESCE(p.isConsignment, FALSE) = FALSE
+        AND COALESCE(p.isService, FALSE) = FALSE
+        AND COALESCE(p.isBundle, FALSE) = FALSE
+        AND COALESCE(stk.qty, 0) > 0
         AND (sa.lastSale IS NULL OR DATEDIFF(UTC_DATE(), DATE(sa.lastSale)) >= ${sinceDays})
   `;
   const raw = rowsOf(await db.execute(sql`${scope} ORDER BY (COALESCE(stk.qty, 0) * v.costPrice) DESC, v.id ASC LIMIT ${limit}`));
@@ -157,7 +161,10 @@ export async function getReorderRisk(
         GROUP BY ii.variantId
         HAVING qty > 0
       ) sold ON sold.variantId = v.id
-      WHERE v.isActive = TRUE
+      WHERE v.isActive = TRUE AND COALESCE(p.isActive, TRUE) = TRUE
+        AND COALESCE(p.isConsignment, FALSE) = FALSE
+        AND COALESCE(p.isService, FALSE) = FALSE
+        AND COALESCE(p.isBundle, FALSE) = FALSE
         AND COALESCE(stk.qty, 0) <= GREATEST(COALESCE(v.minStock, 0), COALESCE(v.reorderPoint, 0))
   `;
   const raw = rowsOf(await db.execute(sql`${scope} ORDER BY sold.qty DESC, v.id ASC LIMIT ${limit}`));

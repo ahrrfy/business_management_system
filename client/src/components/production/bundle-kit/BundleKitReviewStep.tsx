@@ -36,6 +36,7 @@ interface BundleKitReviewStepProps {
   onSubmit: () => void;
   maxBundlesPossible?: number;
   limitingFactorName?: string | null;
+  hasMaterialDeficit?: boolean;
 }
 
 export function BundleKitReviewStep({
@@ -55,12 +56,13 @@ export function BundleKitReviewStep({
   estimatedTotalCost,
   maxBundlesPossible,
   limitingFactorName,
+  hasMaterialDeficit,
 }: BundleKitReviewStepProps) {
   const compMap = new Map<number, ComponentRequirementDto>(
     components.map((c) => [c.variantId, c]),
   );
   const selectedBatches = batches.filter((b) => b.selected && b.batchQty > 0);
-  const isConstrained = maxBundlesPossible != null && maxBundlesPossible < requestedBundleQty;
+  const isConstrained = Boolean(hasMaterialDeficit) || (maxBundlesPossible != null && maxBundlesPossible < requestedBundleQty);
 
   const isPickerMode = openWorkOrders.length > 0 || Boolean(onWorkOrderSearchChange);
   const [woQuery, setWoQuery] = React.useState(() =>

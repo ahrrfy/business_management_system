@@ -27,7 +27,10 @@ import {
   type Status,
   PRIORITIES,
   ADV_LABEL,
+  computeWorkOrderRemainingDue,
   dueInfo,
+  effectiveWoDeposit,
+  effectiveWoTotal,
   workOrderCardLabel,
   workOrderContactMessage,
   printWoFromCard,
@@ -114,14 +117,14 @@ export function WorkOrdersTable({
       accessorKey: "salePrice",
       header: "الإجمالي",
       meta: { kind: "money" },
-      cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtAr(row.original.salePrice)}</span>,
+      cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtAr(effectiveWoTotal(row.original))}</span>,
     },
     {
       accessorKey: "deposit",
       header: "العربون",
       meta: { kind: "money" },
       cell: ({ row }) => {
-        const dep = D(row.original.deposit ?? 0);
+        const dep = D(effectiveWoDeposit(row.original) ?? 0);
         return dep.gt(0) ? <span dir="ltr" className="tabular-nums">{fmtAr(dep.toFixed(2))}</span> : <span className="text-muted-foreground">—</span>;
       },
     },
@@ -131,8 +134,9 @@ export function WorkOrdersTable({
       meta: { kind: "money" },
       cell: ({ row }) => {
         const o = row.original;
-        if (o.status === "DELIVERED" || o.status === "CANCELLED") return <span className="text-muted-foreground">—</span>;
-        const due = positiveDiff(o.salePrice, o.deposit ?? 0);
+        if (o.status === "CANCELLED") return <span className="text-muted-foreground">—</span>;
+        const due = computeWorkOrderRemainingDue(o, { includeCourierFee: true });
+        if (o.status === "DELIVERED" && due.lte(0)) return <span className="text-muted-foreground">—</span>;
         return (
           <span dir="ltr" className={`tabular-nums font-medium ${due.gt(0) ? "text-stock-low" : "text-money-positive"}`}>
             {fmtAr(due.toFixed(2))}
@@ -283,7 +287,7 @@ export function WorkOrdersTable({
       pageSize={50}
       mobileCardRenderer={(o) => {
         const pri = PRIORITIES[o.priority ?? "NORMAL"] ?? PRIORITIES.NORMAL;
-        const due = positiveDiff(o.salePrice, o.deposit ?? 0);
+        const due = computeWorkOrderRemainingDue(o, { includeCourierFee: true });
         const next = WO_NEXT_STATUS[o.status as WorkOrderStatus];
         const timing = computeOrderLifecycleTiming(o);
         return (

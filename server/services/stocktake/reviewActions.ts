@@ -354,7 +354,7 @@ export async function decideStocktakeItem(
  * يمنع اعتماد صف غير معدود/متعارض/بانتظار إعادة عدّ/بلا قرار إلزامي.
  */
 export async function approveStocktakeItems(
-  args: { sessionId: number; variantIds: number[] },
+  args: { sessionId: number; variantIds: number[]; autoAdjust?: boolean },
   actor: StkActor,
 ): Promise<{
   ok: true;
@@ -382,7 +382,7 @@ export async function approveStocktakeItems(
     const { rows, directUnderThreshold } = await loadReviewCore(
       tx,
       args.sessionId,
-      true,
+      args.autoAdjust ?? true,
     );
     const selectedCountAnomalies = (
       await findCountInputAnomalies(tx, rows)
@@ -536,6 +536,7 @@ export async function reopenStocktakeItemReview(
 export async function firstSignStocktake(
   sessionId: number,
   actor: StkActor,
+  autoAdjust = true,
 ): Promise<{ ok: true; firstSignByName: string; firstSignAt: Date }> {
   return withTx(async (tx) => {
     const s = await lockSession(tx, sessionId);
@@ -550,7 +551,7 @@ export async function firstSignStocktake(
     const { rows, directUnderThreshold } = await loadReviewCore(
       tx,
       sessionId,
-      true,
+      autoAdjust,
     );
     assertNoCountInputAnomalies(await findCountInputAnomalies(tx, rows));
     if (

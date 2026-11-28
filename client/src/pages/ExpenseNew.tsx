@@ -387,6 +387,9 @@ export default function ExpenseNew() {
           quantity: D(l.qty).toFixed(4),
         })),
         description: description.trim() || null,
+        referenceNumber: referenceNumber.trim() || null,
+        payee: payee.trim() || null,
+        costCenter: costCenter.trim() || null,
         clientRequestId,
       });
       return;
@@ -867,22 +870,22 @@ export default function ExpenseNew() {
         </Card>
       )}
 
-      {!isStock && (
+      {(
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 items-start">
           <Card>
             <CardHeader>
               <CardTitle className="text-base">
-                جهة الصرف ومركز التكلفة
+                {isStock ? "الجهة الداخلية المستلمة ومركز التكلفة" : "جهة الصرف ومركز التكلفة"}
               </CardTitle>
             </CardHeader>
             <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label htmlFor="payee">جهة الصرف</Label>
+                <Label htmlFor="payee">{isStock ? "القسم / المسؤول المستلم (اختياري)" : "جهة الصرف"}</Label>
                 <Input
                   id="payee"
                   value={payee}
                   onChange={(e) => setPayee(e.target.value)}
-                  placeholder="مثال: شركة الكهرباء، صاحب العقار"
+                  placeholder={isStock ? "مثال: قسم الطباعة، الإدارة، إتلاف دوري" : "مثال: شركة الكهرباء، صاحب العقار"}
                 />
               </div>
               <div className="space-y-1">

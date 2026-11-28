@@ -614,6 +614,7 @@ export const stocktakeRouter = router({
       z.object({
         sessionId: idNum,
         variantIds: z.array(idNum).min(1).max(500),
+        autoAdjust: z.boolean().optional().default(true),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -689,12 +690,19 @@ export const stocktakeRouter = router({
     }),
 
   firstSign: inventoryManagerProcedure
-    .input(z.object({ sessionId: idNum }))
+    .input(
+      z.object({
+        sessionId: idNum,
+        autoAdjust: z.boolean().optional().default(true),
+      }),
+    )
     .mutation(async ({ input, ctx }) => {
       await assertManagerStocktakeBranch(ctx, input.sessionId);
-      const res = await firstSignStocktake(input.sessionId, {
-        userId: ctx.user.id,
-      });
+      const res = await firstSignStocktake(
+        input.sessionId,
+        { userId: ctx.user.id },
+        input.autoAdjust,
+      );
       await logAudit(ctx, {
         action: "stocktake.firstSign",
         entityType: "stocktake",
@@ -708,15 +716,23 @@ export const stocktakeRouter = router({
     }),
 
   approve: inventoryManagerProcedure
-    .input(z.object({ sessionId: idNum }))
+    .input(
+      z.object({
+        sessionId: idNum,
+        autoAdjust: z.boolean().optional().default(true),
+      }),
+    )
     .mutation(async ({ input, ctx }) => {
       await assertManagerStocktakeBranch(ctx, input.sessionId);
-      // role يلزم حوكمة الاعتماد الافتتاحي (منشئ≠معتمد وعادّ≠معتمد، admin مُستثنى للتصحيح الإداري).
-      const res = await approveStocktake(input.sessionId, {
-        userId: ctx.user.id,
-        role: ctx.user.role,
-        isOwner: ctx.user.isOwner === true,
-      });
+      const res = await approveStocktake(
+        input.sessionId,
+        {
+          userId: ctx.user.id,
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner === true,
+        },
+        input.autoAdjust,
+      );
       // لا تدقيق مكرّراً لإعادة استدعاء idempotent — الاعتماد الفعلي سُجّل في مرّته الأولى.
       if (!res.alreadyApproved) {
         await logAudit(ctx, {

@@ -5,13 +5,15 @@ import { notify } from "@/lib/notify";
 import { REFUND_RAIL_LABEL } from "@shared/refundRails";
 import { refundDueAfterReturn } from "@shared/predicates/invoiceRemaining";
 
+import { canExecuteReturnDirectly } from "./useReturnComposerGuard";
 import type { ReturnComposerSubmissionContext } from "./returnComposerSubmissionTypes";
 export function useReturnComposerExpressReturn(
   ctx: ReturnComposerSubmissionContext,
 ) {
   const {
+    me,
     operationPermission,
-    executesImmediately,
+    directReturnPermission,
     qty,
     setQty,
     restock,
@@ -36,7 +38,6 @@ export function useReturnComposerExpressReturn(
     create,
     isLocked,
     pending,
-    requiresExecutableRail,
     approvingRequestId,
   } = ctx;
   async function triggerExpressReturn() {
@@ -100,6 +101,17 @@ export function useReturnComposerExpressReturn(
       ? fullSuggestedRefund.toFixed(2)
       : "0.00";
     const fullRefundD = D(fullRefundAmount);
+    const executesImmediately = canExecuteReturnDirectly({
+      meData: me.data,
+      directAllowed: directReturnPermission.allowed,
+      inv,
+      method,
+      refundD: fullRefundD,
+      approvingRequestId,
+    });
+    const requiresExecutableRail = Boolean(
+      approvingRequestId || executesImmediately,
+    );
 
     if (fullRefundD.gt(0) && requiresExecutableRail) {
       if (changedToFullSelection) {

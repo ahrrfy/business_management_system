@@ -136,18 +136,31 @@ export interface AssetRegisterFilters {
   category?: string;
   branchId?: number;
   status?: string;
+  includeDisposed?: boolean;
+  q?: string;
 }
 
-/**
- * تقرير سجل الأصول الثابتة الموحد (Fixed Assets Register) وفق معيار IAS 16.
- * يفصل التكلفة التاريخية عن الإهلاك الافتتاحي وإهلاك النظام وصافي القيمة الدفترية.
- */
 export async function fixedAssetRegisterReport(
   filters: AssetRegisterFilters | undefined,
   scope: CompanyBranchScope,
 ) {
-  const assets = await listAssets({ ...filters, includeDisposed: true }, scope);
-  const activeAssets = assets.filter((a) => a.recognitionStatus !== "CORRECTED");
+  const assets = await listAssets(
+    {
+      category: filters?.category,
+      branchId: filters?.branchId,
+      status: filters?.status,
+      includeDisposed: filters?.includeDisposed === true,
+    },
+    scope,
+  );
+  const needle = filters?.q?.trim().toLowerCase() ?? "";
+  const activeAssets = assets.filter((a) => {
+    if (a.recognitionStatus === "CORRECTED") return false;
+    if (!needle) return true;
+    return [a.code, a.name, a.serial, a.custodianName, a.location]
+      .filter(Boolean)
+      .some((v) => String(v).toLowerCase().includes(needle));
+  });
 
   let sumCost = new Decimal(0);
   let sumOpeningDep = new Decimal(0);
@@ -160,7 +173,8 @@ export async function fixedAssetRegisterReport(
     const openingDep = money(a.openingDepreciation ?? "0");
     const totalAccum = money(a.accumulatedDepreciation ?? "0");
     const systemDep = Decimal.max(0, totalAccum.sub(openingDep));
-    const nbv = Decimal.max(0, cost.sub(totalAccum));
+    const isDerecognized = a.status === "disposed" || a.status === "retired";
+    const nbv = isDerecognized ? money(0) : Decimal.max(0, cost.sub(totalAccum));
 
     sumCost = sumCost.plus(cost);
     sumOpeningDep = sumOpeningDep.plus(openingDep);

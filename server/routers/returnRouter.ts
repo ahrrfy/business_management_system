@@ -1182,6 +1182,8 @@ export const returnRouter = router({
               /** منشئ الفاتورة — تحتاجه الشاشة لتعرف مسبقاً أنّ هذا المستخدم محجوبٌ عن اعتماد إرجاعها. */
               createdBy: invoices.createdBy,
               workOrderCreatedBy: workOrders.createdBy,
+              invoiceDate: invoices.invoiceDate,
+              shiftId: invoices.shiftId,
               customerId: invoices.customerId,
               customerName: customers.name,
               subtotal: invoices.subtotal,
@@ -1436,8 +1438,36 @@ export const returnRouter = router({
           "FULL",
           ["manager"],
         );
+      const canApproveUnlimited =
+        ctx.user.isOwner === true ||
+        ctx.user.role === "admin" ||
+        (storedCanonicalOperationAllowed(ctx.user as never, "salesControl.approve") ??
+          moduleAccessAllowed(
+            ctx.user.role as RoleKey,
+            (ctx.user.permissionsOverride ?? null) as PermissionMap | null,
+            "sales",
+            "FULL",
+            ["manager", "admin"],
+          ));
+      const invBusinessDate =
+        inv.invoiceDate instanceof Date
+          ? inv.invoiceDate.toISOString().slice(0, 10)
+          : String(inv.invoiceDate ?? "").slice(0, 10);
 
       return {
+        directReturnPolicy: {
+          canApproveUnlimited,
+          maxRefundAmountIqd:
+            ctx.user.resolvedOperationalCaps?.maxRefundAmountIqd ?? null,
+          ownsTransaction:
+            Number(inv.createdBy) === Number(ctx.user.id) ||
+            (inv.workOrderCreatedBy != null &&
+              Number(inv.workOrderCreatedBy) === Number(ctx.user.id)),
+          sameBusinessDay: invBusinessDate === todayUtcDate(),
+          sameOpenShift: refundShifts.some(
+            (s) => s.isMine && Number(s.shiftId) === Number(inv.shiftId ?? -1),
+          ),
+        },
         /** الوعاء المتبقّي من المقبوض على الفاتورة بكل الطرق — سقف الردّ الأقصى بأيّ رافد. */
         refundPool: caps.pool.toFixed(2),
         refundOptions,

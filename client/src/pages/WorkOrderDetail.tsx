@@ -26,7 +26,7 @@ import { fmtDateTime } from "@/lib/date";
 import { cn } from "@/lib/utils";
 import { variantDescriptor, variantDisplayName } from "@shared/variantDisplay";
 import { trpc, type RouterInputs } from "@/lib/trpc";
-import { printWoFromCard, printWoThermalFromCard } from "@/components/workOrders/workOrderTypes";
+import { computeWorkOrderRemainingDue, effectiveWoDeposit, effectiveWoTotal, printWoFromCard, printWoThermalFromCard } from "@/components/workOrders/workOrderTypes";
 import { notify } from "@/lib/notify";
 import { openWhatsApp, buildWorkOrderStatusMessage } from "@/lib/whatsapp";
 import { Printer, MessageCircle, Truck, CheckCircle2, Clock } from "lucide-react";
@@ -176,11 +176,11 @@ export default function WorkOrderDetail() {
   useEffect(() => {
     const d = wo.data;
     if (d && d.status === "READY") {
-      const due = positiveDiff(d.salePrice, d.deposit ?? 0);
+      const due = computeWorkOrderRemainingDue(d);
       setPayAmount(due.gt(0) ? due.toFixed(2) : "");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wo.data?.status, wo.data?.salePrice, wo.data?.deposit]);
+  }, [wo.data?.status, wo.data?.salePrice, wo.data?.deposit, wo.data?.invoicePaidAmount, wo.data?.invoiceTotal, wo.data?.invoiceReturnedTotal, wo.data?.invoiceStatus]);
 
   const refresh = async () => {
     await Promise.all([
@@ -216,7 +216,7 @@ export default function WorkOrderDetail() {
   });
   const deliver = trpc.workOrders.deliver.useMutation({
     onSuccess: async (r) => {
-      const win = deliverWinRef.current; deliverWinRef.current = null; const paidBefore = D(wo.data?.deposit ?? 0); const paidNow = payAmount && D(payAmount).gt(0) ? D(payAmount) : D(0); const remAfter = D(wo.data?.salePrice ?? 0).minus(paidBefore).minus(paidNow);
+      const win = deliverWinRef.current; deliverWinRef.current = null; const paidBefore = D(wo.data ? (effectiveWoDeposit(wo.data) ?? 0) : 0); const paidNow = payAmount && D(payAmount).gt(0) ? D(payAmount) : D(0); const remAfter = D(wo.data ? effectiveWoTotal(wo.data) : 0).minus(paidBefore).minus(paidNow);
       setDone(`تم التسليم. فاتورة ${r.invoiceNumber} (${r.status}).`);
       void printInvoicePaymentReceipt({ invoiceNumber: r.invoiceNumber, customerName: wo.data?.customerName, customerPhone: wo.data?.customerPhone, invoiceTotal: wo.data?.salePrice, paidBefore: paidBefore.toFixed(2), amountPaid: paidNow.toFixed(2), remainingAfter: (remAfter.gt(0) ? remAfter : D(0)).toFixed(2), paymentMethod: paidNow.gt(0) ? payMethod : null, reference: paidNow.gt(0) && payMethod !== "CASH" ? (payReference.trim() || null) : null, cashierName: me.data?.name }, win ? { into: win } : undefined).catch(() => { try { win?.close(); } catch { /* noop */ } });
       setPartialDispatchMessage(""); deliverRequestIdRef.current = null; setAwaitingOwnerRefund(false); setError("");
@@ -283,7 +283,7 @@ export default function WorkOrderDetail() {
     onSuccess: async (result, vars) => {
       const win = cancelWinRef.current; cancelWinRef.current = null;
       const notice = cancellationRefundNotice(result.pendingRefundReceiptIds, result.replayed);
-      void printOrderCancellationReceipt({ documentNumber: wo.data?.orderNumber ?? `#${workOrderId}`, orderKind: "WORK_ORDER", customerName: wo.data?.customerName, customerPhone: wo.data?.customerPhone, originalTotal: wo.data?.salePrice, refundedAmount: notice.awaitingOwner ? "0" : (wo.data?.deposit ?? "0"), pendingRefundAmount: notice.awaitingOwner ? (wo.data?.deposit ?? "0") : "0", pendingRefundRef: notice.awaitingOwner && result.pendingRefundReceiptIds?.length ? `#${result.pendingRefundReceiptIds.join(", #")}` : null, refundMethod: vars.refundRail ?? "CASH", reason: vars.reason, cashierName: me.data?.name }, win ? { into: win } : undefined).catch(() => { try { win?.close(); } catch { /* noop */ } });
+      void printOrderCancellationReceipt({ documentNumber: wo.data?.orderNumber ?? `#${workOrderId}`, orderKind: "WORK_ORDER", customerName: wo.data?.customerName, customerPhone: wo.data?.customerPhone, originalTotal: wo.data?.salePrice, refundedAmount: result.refundedAmount ?? "0", pendingRefundAmount: result.pendingRefundAmount ?? "0", pendingRefundRef: notice.awaitingOwner && result.pendingRefundReceiptIds?.length ? `#${result.pendingRefundReceiptIds.join(", #")}` : null, refundMethod: result.refundMethod ?? vars.refundRail ?? "CASH", reason: vars.reason, cashierName: me.data?.name }, win ? { into: win } : undefined).catch(() => { try { win?.close(); } catch { /* noop */ } });
       setDone(`${notice.title} — ${notice.description}`); setAwaitingOwnerRefund(notice.awaitingOwner);
       setCancelOutcomeUncertain(false); setError(""); forgetCancelAttempt();
       await refresh();
@@ -422,7 +422,7 @@ export default function WorkOrderDetail() {
   const fmt = fmtAr;
   // الرصيد المستحق = سعر البيع − العربون المقبوض، عبر decimal.js (لا Number() على المال، §٥) —
   // يُستعمَل في رسالة واتساب/ملصق الشحن/بطاقة الدفعة عند التسليم بدل تكرار Math.max(0, Number(a)-Number(b)).
-  const remainingDue = positiveDiff(data.salePrice, data.deposit ?? 0);
+  const remainingDue = computeWorkOrderRemainingDue(data);
   const copyRemainingDue = deriveWorkOrderCopyRemaining({
     status: data.status,
     invoiceId: data.invoiceId,
@@ -739,14 +739,14 @@ export default function WorkOrderDetail() {
                 const feeLabel = feeCollection === "COURIER" ? "أجرة التوصيل (المندوب يقبضها)"
                   : feeCollection === "COUNTER" ? "أجرة التوصيل (قُبضت أمانةً)"
                   : "أجرة التوصيل (تتحمّلها المكتبة)";
-                const remaining = Math.max(0, Number(data.salePrice) - Number(data.deposit ?? 0));
-                const customerPays = feeCollection === "COURIER" ? remaining + Number(data.deliveryCost ?? 0) : remaining;
+                const remaining = computeWorkOrderRemainingDue(data);
+                const customerPays = feeCollection === "COURIER" ? remaining.plus(D(data.deliveryCost ?? 0)) : remaining;
                 return (
                   <>
                     <SummaryRow label={feeLabel} value={data.deliveryCost ?? "0"} />
                     <div className="flex justify-between border-t border-[var(--sem-info)] pt-2 text-base font-black text-[var(--sem-info)]">
                       <span>يدفعه العميل</span>
-                      <span dir="ltr" className="tabular-nums">{fmt(String(customerPays))} د.ع</span>
+                      <span dir="ltr" className="tabular-nums">{fmt(customerPays.toFixed(2))} د.ع</span>
                     </div>
                   </>
                 );

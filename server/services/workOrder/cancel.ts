@@ -214,24 +214,55 @@ export async function cancelWorkOrderInTx(
             }),
           });
         }
-        const pending = await tx
-          .select({ id: receipts.id })
+        const replayOutRows = await tx
+          .select({
+            id: receipts.id,
+            amount: receipts.amount,
+            status: receipts.status,
+            paymentMethod: receipts.paymentMethod,
+            cashBucket: receipts.cashBucket,
+            internalNote: receipts.internalNote,
+            referenceNumber: receipts.referenceNumber,
+          })
           .from(receipts)
           .where(and(
             eq(receipts.workOrderId, workOrderId),
             eq(receipts.direction, "OUT"),
-            eq(receipts.status, "PENDING"),
-            like(receipts.internalNote, "WORK_ORDER_CUSTOMER_REFUND:%"),
+            or(
+              like(receipts.internalNote, "WORK_ORDER_CUSTOMER_REFUND:%"),
+              eq(receipts.referenceNumber, `WO-CANCEL-REFUND-${workOrderId}`),
+              eq(receipts.referenceNumber, `DLV-FEE-WO-${workOrderId}`),
+            ),
           ));
+        let replayRefunded = money(0);
+        let replayPending = money(0);
+        let replayMethod: string = opts.refundRail ?? "CASH";
+        const pendingIds: number[] = [];
+        for (const r of replayOutRows) {
+          if (r.status === "COMPLETED") {
+            replayRefunded = replayRefunded.plus(money(r.amount));
+            replayMethod = r.cashBucket === "TREASURY" ? "TREASURY" : (r.paymentMethod ?? replayMethod);
+          } else if (r.status === "PENDING" && r.internalNote?.startsWith("WORK_ORDER_CUSTOMER_REFUND:")) {
+            pendingIds.push(Number(r.id));
+            replayPending = replayPending.plus(money(r.amount));
+            replayMethod = r.paymentMethod ?? replayMethod;
+          }
+        }
         return {
           workOrderId,
           status: "CANCELLED" as const,
-          pendingRefundReceiptIds: pending.map((row) => Number(row.id)),
+          pendingRefundReceiptIds: pendingIds,
+          refundedAmount: toDbMoney(round2(replayRefunded)),
+          pendingRefundAmount: toDbMoney(round2(replayPending)),
+          refundMethod: replayMethod,
           replayed: true as const,
         };
       }
     }
     const pendingRefundReceiptIds: number[] = [];
+    let refundedAmountD = money(0);
+    let pendingRefundAmountD = money(0);
+    let resolvedRefundMethod: string = opts.refundRail ?? "CASH";
     const wo = await loadWorkOrder(tx, workOrderId);
     assertWorkOrderBranch(wo, actor);
     if (Number(wo.version) !== opts.expectedVersion) {
@@ -692,8 +723,14 @@ export async function cancelWorkOrderInTx(
           createdBy: actor.userId,
         });
         const refundReceiptId = extractInsertId(rRes);
-        if (!immediate) pendingRefundReceiptIds.push(refundReceiptId);
+        if (!immediate) {
+          pendingRefundReceiptIds.push(refundReceiptId);
+          pendingRefundAmountD = pendingRefundAmountD.plus(refundAmt);
+          resolvedRefundMethod = refundMethod;
+        }
         if (immediate) {
+          refundedAmountD = refundedAmountD.plus(refundAmt);
+          resolvedRefundMethod = refundBucket === "TREASURY" ? "TREASURY" : refundMethod;
           // الحسابُ يتبع الدلو: CASH للدرج وTREASURY_CASH للخزينة (paymentAssetRole).
           const refundAssetRole = paymentAssetRole(refundMethod, refundBucket, "OUT");
           const refundPostingSource = {
@@ -825,8 +862,14 @@ export async function cancelWorkOrderInTx(
         createdBy: actor.userId,
       });
       const refundReceiptId = extractInsertId(inserted);
-      if (refundMethod !== "CASH") pendingRefundReceiptIds.push(refundReceiptId);
+      if (refundMethod !== "CASH") {
+        pendingRefundReceiptIds.push(refundReceiptId);
+        pendingRefundAmountD = pendingRefundAmountD.plus(amountD);
+        if (refundedAmountD.lte(0)) resolvedRefundMethod = refundMethod;
+      }
       if (refundMethod === "CASH") {
+        refundedAmountD = refundedAmountD.plus(amountD);
+        resolvedRefundMethod = cashSinkBucket === "TREASURY" ? "TREASURY" : "CASH";
         // الحسابُ يتبع الدلو الفعليّ: CASH للدرج وTREASURY_CASH للخزينة — وإلّا خرج المال
         // من الخزينة وسُجّل على حساب الدرج (قيدٌ يخالف الحركة).
         const refundAssetRole = paymentAssetRole(refundMethod, cashSinkBucket, "OUT");
@@ -888,6 +931,8 @@ export async function cancelWorkOrderInTx(
           workOrderId,branchId:Number(wo.branchId),actor,reason:opts.reason ?? "إلغاء أمر الشغل",
         });
         pendingRefundReceiptIds.push(pendingFee.receiptId);
+        pendingRefundAmountD = pendingRefundAmountD.plus(feeHeldNet);
+        if (refundedAmountD.lte(0)) resolvedRefundMethod = feeSource.paymentMethod;
       } else {
       if (opRail === "CARD") {
         throw new TRPCError({
@@ -914,7 +959,9 @@ export async function cancelWorkOrderInTx(
         description: `ردّ أمانة أجرة توصيل — إلغاء طلب #${workOrderId}`,
         createdBy: actor.userId,
       });
-      // الحسابُ يتبع الدلو: خروجٌ من الخزينة يُقيَّد على TREASURY_CASH لا على CASH.
+      refundedAmountD = refundedAmountD.plus(feeHeldNet);
+      resolvedRefundMethod = cashSinkBucket === "TREASURY" ? "TREASURY" : "CASH";
+      // الحساب يتبع الدلو: خروج من الخزينة يقيد على TREASURY_CASH لا على CASH.
       const feeAssetRole = paymentAssetRole("CASH", cashSinkBucket, "OUT");
       await postEntry(tx, {
         entryType: "DELIVERY_FEE_HELD",
@@ -963,7 +1010,16 @@ export async function cancelWorkOrderInTx(
         requestFingerprint,
       );
     }
-    return { workOrderId, status: "CANCELLED" as const, pendingRefundReceiptIds, replayed: false as const, version: Number(opts.expectedVersion) + 1 };
+    return {
+      workOrderId,
+      status: "CANCELLED" as const,
+      pendingRefundReceiptIds,
+      refundedAmount: toDbMoney(round2(refundedAmountD)),
+      pendingRefundAmount: toDbMoney(round2(pendingRefundAmountD)),
+      refundMethod: resolvedRefundMethod,
+      replayed: false as const,
+      version: Number(opts.expectedVersion) + 1,
+    };
 }
 
 export async function cancelWorkOrder(
@@ -1008,21 +1064,41 @@ export async function cancelWorkOrder(
  * external payout. The counter-account is OTHER_LIABILITY (the original deposit),
  * never AR; this is intentionally separate from generic customer vouchers.
  */
+export interface WorkOrderRefundSettlementOptions {
+  mode?: "EXTERNAL_CONFIRM" | "REJECT" | "ALTERNATIVE_CASH";
+  alternativeBucket?: "TREASURY" | "DRAWER";
+  refundShiftId?: number | null;
+  reason?: string | null;
+}
+
 export async function approveWorkOrderCancellationRefund(
   receiptId: number,
   actor: Actor & { isOwner?: boolean },
   confirmationReference: string,
   auditContext: Pick<TrpcContext, "user" | "req">,
+  settlementOpts: WorkOrderRefundSettlementOptions = {},
 ) {
   return withTx(async (tx) => {
+    const mode = settlementOpts.mode ?? "EXTERNAL_CONFIRM";
     const confirmedReference = confirmationReference.trim();
-    if (confirmedReference.length < 3 || confirmedReference.length > 100) {
+    const settlementReason = (settlementOpts.reason ?? "").trim();
+    if (mode === "EXTERNAL_CONFIRM" && (confirmedReference.length < 3 || confirmedReference.length > 100)) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
-          what: "تعذّر اعتماد ردّ عربون أمر الشغل",
-          why: `مرجع تنفيذ الاسترداد الخارجيّ إلزاميّ ويقع بين 3 و100 محرف — الوارد ${confirmedReference.length} محرفاً؛ وهو ما يُثبت أنّ المال خرج فعلاً من الحساب لا من الشاشة`,
-          doThis: "نفّذ الاسترداد على جهاز الدفع أو في تطبيق البنك أوّلاً، ثمّ أدخِل رقم عمليته هنا واعتمِد",
+          what: "تعذر اعتماد رد عربون امر الشغل",
+          why: `مرجع تنفيذ الاسترداد الخارجي الزامي ويقع بين 3 و100 محرف — الوارد ${confirmedReference.length} محرفا؛ وهو ما يثبت ان المال خرج فعلا من الحساب لا من الشاشة`,
+          doThis: "نفذ الاسترداد على جهاز الدفع او في تطبيق البنك اولا، ثم ادخل رقم عمليته هنا واعتمد",
+        }),
+      });
+    }
+    if (mode === "REJECT" && settlementReason.length < 3) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر تسجيل رفض الاسترداد الخارجي",
+          why: "سبب رفض التحويل الخارجي مطلوب بثلاثة محارف على الاقل لتوثيق سبب تعذر الرد على الوسيلة الاصلية",
+          doThis: "ادخل سبب تعذر الرد الخارجي ثم اختر التسوية البديلة نقدا او من الخزينة",
         }),
       });
     }
@@ -1112,10 +1188,18 @@ export async function approveWorkOrderCancellationRefund(
       }
       return { receiptId, status: "COMPLETED" as const, approvalStatus: "APPROVED" as const, replayed: true as const };
     }
+    const isReplaced = refund.internalNote.includes(":REPLACED_BY:");
+    const isPendingNonCash =
+      refund.status === "PENDING" && refund.approvalStatus === "PENDING_APPROVAL";
+    const isRejectedUnsettled =
+      refund.status === "FAILED" && refund.approvalStatus === "REJECTED" && !isReplaced;
+    if (mode === "REJECT" && isRejectedUnsettled) {
+      return { receiptId, status: "FAILED" as const, approvalStatus: "REJECTED" as const, replayed: true as const };
+    }
     if (
       refund.direction !== "OUT" ||
-      refund.status !== "PENDING" ||
-      refund.approvalStatus !== "PENDING_APPROVAL" ||
+      isReplaced ||
+      (!isPendingNonCash && !isRejectedUnsettled) ||
       refund.cashBucket != null ||
       refund.workOrderId == null ||
       refund.paymentMethod === "CASH" ||
@@ -1134,7 +1218,8 @@ export async function approveWorkOrderCancellationRefund(
     const wo = (
       await tx.select().from(workOrders).where(eq(workOrders.id, workOrderId)).for("update").limit(1)
     )[0];
-    const noteParts = refund.internalNote.split(":");
+    const cleanInternalNote = refund.internalNote.split(":REPLACED_BY:")[0]!;
+    const noteParts = cleanInternalNote.split(":");
     const refundKind = noteParts[1];
     const noteWorkOrderId = Number(noteParts[2] ?? 0);
     /**
@@ -1317,6 +1402,144 @@ export async function approveWorkOrderCancellationRefund(
       throw new TRPCError({code:"CONFLICT",message:appErrorMessage({what:"تعذّر اعتماد رد أمانة التوصيل",why:"مصدر الأمانة أو وسيلتها أو رصيدها تغير",doThis:"راجع إيصال الأجرة الأصلي والردود السابقة قبل اعتماد الصرف"})});
     }
     const amount = round2(money(refund.amount));
+    if (mode === "REJECT") {
+      await tx.update(receipts).set({
+        status: "FAILED",
+        approvalStatus: "REJECTED",
+        approvedBy: actor.userId,
+        approvedAt: new Date(),
+        description: `${refund.description ?? "طلب رد غير نقدي"} — مرفوض خارجيا: ${settlementReason}`,
+      }).where(eq(receipts.id, receiptId));
+      await logAuditTx(tx, auditContext, {
+        action: "workOrder.refund.reject",
+        entityType: "receipt",
+        entityId: receiptId,
+        oldValue: { status: refund.status, approvalStatus: refund.approvalStatus },
+        newValue: {
+          status: "FAILED",
+          approvalStatus: "REJECTED",
+          workOrderId,
+          sourceReceiptId,
+          amount: toDbMoney(amount),
+          reason: settlementReason,
+        },
+      });
+      return { receiptId, status: "FAILED" as const, approvalStatus: "REJECTED" as const, replayed: false as const };
+    }
+
+    if (mode === "ALTERNATIVE_CASH") {
+      const altBucket: "TREASURY" | "DRAWER" = settlementOpts.alternativeBucket ?? "TREASURY";
+      const altShiftId = altBucket === "DRAWER"
+        ? await resolveLockedReceptionCashShift(tx, Number(refund.branchId), settlementOpts.refundShiftId ?? null)
+        : null;
+      if (altBucket === "TREASURY") {
+        assertTreasuryOutException("WORK_ORDER_CANCELLATION_COMPENSATION");
+      }
+      await assertCashOutAvailable(tx, {
+        branchId: Number(refund.branchId),
+        cashBucket: altBucket,
+        shiftId: altShiftId,
+        amount,
+        operation: "تسوية نقدية بديلة لرد عربون امر شغل ملغى",
+      });
+      const altAssetRole = paymentAssetRole("CASH", altBucket, "OUT");
+      const refundIsArAlt = refundKind === "REVERSE_AR";
+      const altCounterRole = feeRefund ? "COURIER_PAYABLE" : refundIsArAlt ? "AR" : "OTHER_LIABILITY";
+      const altProfile = feeRefund
+        ? "DELIVERY_FEE_HELD_PAYOUT"
+        : refundIsArAlt
+          ? "PAYMENT_OUT_CUSTOMER_REFUND"
+          : "PAYMENT_OUT_OTHER";
+      const altPostingSource = {
+        roleDebits: { [altCounterRole]: amount },
+        roleCredits: { [altAssetRole]: amount },
+      };
+      const altRefNumber = feeRefund ? `DLV-FEE-WO-${workOrderId}` : `WO-ALT-REFUND-${receiptId}`;
+      const altInsert = await tx.insert(receipts).values({
+        branchId: Number(refund.branchId),
+        shiftId: altShiftId,
+        invoiceId: refund.invoiceId != null ? Number(refund.invoiceId) : null,
+        workOrderId,
+        direction: "OUT",
+        amount: toDbMoney(amount),
+        paymentMethod: "CASH",
+        cashBucket: altBucket,
+        status: "COMPLETED",
+        approvalStatus: "APPROVED",
+        approvedBy: actor.userId,
+        approvedAt: new Date(),
+        referenceNumber: altRefNumber,
+        description: `تسوية بديلة (${altBucket === "TREASURY" ? "خزينة ادارية" : "درج استقبال"}) لطلب الرد #${receiptId} — امر الشغل #${workOrderId}${settlementReason ? ` (${settlementReason})` : ""}`,
+        partyType: refund.partyType ?? (wo.customerId ? "CUSTOMER" : "OTHER"),
+        partyId: refund.partyId ?? wo.customerId ?? null,
+        internalNote: `WORK_ORDER_CUSTOMER_REFUND_ALT:${workOrderId}:${receiptId}`,
+        createdBy: actor.userId,
+      });
+      const altReceiptId = extractInsertId(altInsert);
+      await tx.update(receipts).set({
+        status: "FAILED",
+        approvalStatus: "REJECTED",
+        approvedBy: actor.userId,
+        approvedAt: new Date(),
+        internalNote: `${cleanInternalNote}:REPLACED_BY:${altReceiptId}`,
+      }).where(eq(receipts.id, receiptId));
+      if (refundKind === "APPLIED") {
+        await tx.update(orderPayments).set({
+          receiptId: altReceiptId,
+          method: "CASH",
+          shiftId: altShiftId,
+        }).where(and(
+          eq(orderPayments.kind, "REFUND"),
+          eq(orderPayments.receiptId, receiptId),
+        ));
+      }
+      await postEntry(tx, {
+        entryType: feeRefund ? "DELIVERY_FEE_HELD" : "PAYMENT_OUT",
+        ...(feeRefund ? { dedupeKey: `DELIVERY_FEE_HELD_REFUND:WO:${workOrderId}` } : {}),
+        branchId: Number(refund.branchId),
+        invoiceId: refund.invoiceId != null ? Number(refund.invoiceId) : null,
+        receiptId: altReceiptId,
+        customerId: refund.partyId != null ? Number(refund.partyId) : null,
+        amount: feeRefund ? amount.neg() : amount,
+        paymentMethod: "CASH",
+        notes: `تسوية بديلة لرد عربون امر شغل ملغى #${workOrderId} (${altBucket === "TREASURY" ? "من الخزينة الادارية" : "من درج الاستقبال"})`,
+        postingIntent: createPostingIntent(
+          altProfile,
+          feeRefund ? "DELIVERY_FEE_HELD" : "PAYMENT_OUT",
+          [debitLine(altCounterRole, amount), creditLine(altAssetRole, amount)],
+          altPostingSource,
+        ),
+        postingSourceComponents: altPostingSource,
+      });
+      if (!feeRefund && refund.invoiceId != null) {
+        const paidAmount = await computeWorkOrderInvoiceNetPaidInTx(
+          tx,
+          workOrderId,
+          Number(refund.invoiceId),
+          wo.deposit,
+        );
+        await tx.update(invoices).set({ paidAmount }).where(eq(invoices.id, Number(refund.invoiceId)));
+      }
+      await logAuditTx(tx, auditContext, {
+        action: "workOrder.refund.settleAlternative",
+        entityType: "receipt",
+        entityId: altReceiptId,
+        oldValue: { replacedReceiptId: receiptId, status: refund.status, approvalStatus: refund.approvalStatus },
+        newValue: {
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          workOrderId,
+          sourceReceiptId,
+          replacedReceiptId: receiptId,
+          amount: toDbMoney(amount),
+          paymentMethod: "CASH",
+          cashBucket: altBucket,
+          reason: settlementReason || null,
+        },
+      });
+      return { receiptId: altReceiptId, status: "COMPLETED" as const, approvalStatus: "APPROVED" as const, replayed: false as const };
+    }
+
     const assetRole = paymentAssetRole(refund.paymentMethod, null, "OUT");
     await reserveExternalRefundConfirmationTx(tx,{receiptId,method:refund.paymentMethod,reference:confirmedReference});
     const confirmationOperation = `workOrder.refund.confirmation.${refund.paymentMethod}`;
@@ -1480,9 +1703,12 @@ export async function listPendingWorkOrderCancellationRefunds(
       .leftJoin(users, eq(users.id, receipts.createdBy))
       .where(and(
         eq(receipts.direction, "OUT"),
-        eq(receipts.status, "PENDING"),
-        eq(receipts.approvalStatus, "PENDING_APPROVAL"),
         like(receipts.internalNote, "WORK_ORDER_CUSTOMER_REFUND:%"),
+        notLike(receipts.internalNote, "%:REPLACED_BY:%"),
+        or(
+          and(eq(receipts.status, "PENDING"), eq(receipts.approvalStatus, "PENDING_APPROVAL")),
+          and(eq(receipts.status, "FAILED"), eq(receipts.approvalStatus, "REJECTED")),
+        ),
       ))
       .orderBy(desc(receipts.createdAt), desc(receipts.id));
   });
@@ -1516,15 +1742,21 @@ export async function getWorkOrderCancellationRefundStatus(
         amount: receipts.amount,
         status: receipts.status,
         approvalStatus: receipts.approvalStatus,
+        internalNote: receipts.internalNote,
       })
       .from(receipts)
       .where(and(
         eq(receipts.workOrderId, workOrderId),
         eq(receipts.direction, "OUT"),
-        like(receipts.internalNote, "WORK_ORDER_CUSTOMER_REFUND:%"),
+        or(
+          like(receipts.internalNote, "WORK_ORDER_CUSTOMER_REFUND:%"),
+          like(receipts.internalNote, "WORK_ORDER_CUSTOMER_REFUND_ALT:%"),
+        ),
       ));
-    const relevant = rows.filter((row) =>
+    const activeRows = rows.filter((row) => !row.internalNote?.includes(":REPLACED_BY:"));
+    const relevant = activeRows.filter((row) =>
       (row.status === "PENDING" && row.approvalStatus === "PENDING_APPROVAL") ||
+      (row.status === "FAILED" && row.approvalStatus === "REJECTED") ||
       (row.status === "COMPLETED" && row.approvalStatus === "APPROVED"));
     const amount = relevant.reduce(
       (sum, row) => sum.plus(money(row.amount)),
@@ -1532,11 +1764,19 @@ export async function getWorkOrderCancellationRefundStatus(
     );
     const hasPending = relevant.some((row) =>
       row.status === "PENDING" && row.approvalStatus === "PENDING_APPROVAL");
+    const hasRejected = relevant.some((row) =>
+      row.status === "FAILED" && row.approvalStatus === "REJECTED");
     const hasApproved = relevant.some((row) =>
       row.status === "COMPLETED" && row.approvalStatus === "APPROVED");
     return {
       workOrderId,
-      status: hasPending ? "PENDING" as const : hasApproved ? "APPROVED" as const : "NONE" as const,
+      status: hasPending
+        ? ("PENDING" as const)
+        : hasRejected
+          ? ("REJECTED" as const)
+          : hasApproved
+            ? ("APPROVED" as const)
+            : ("NONE" as const),
       amount: toDbMoney(round2(amount)),
     };
   });

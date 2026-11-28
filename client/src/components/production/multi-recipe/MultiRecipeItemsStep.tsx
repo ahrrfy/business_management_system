@@ -132,23 +132,28 @@ export function MultiRecipeItemsStep({
                     <div className="flex items-center gap-1.5 min-w-0">
                       <AlertCircle aria-hidden className="size-3.5 shrink-0" />
                       <span>
-                        تنبيه قابلية القسمة: الوصفة تقبل مضاعفات {rDto.requiredBatchMultiple} فقط.
+                        {rDto.requiredBatchMultiple > 0
+                          ? `تنبيه قابلية القسمة: الوصفة تقبل مضاعفات ${rDto.requiredBatchMultiple} فقط.`
+                          : "تنبيه قابلية القسمة: معاملات الوصفة الحالية لا تقبل التشغيلة المطلوبة."}
                       </span>
                     </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-6 text-[11px] px-2 border-[var(--sem-warn)]/50 hover:bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
-                      onClick={() => {
-                        const target = Math.ceil(b.batchQty / rDto.requiredBatchMultiple) * rDto.requiredBatchMultiple;
-                        onUpdateBatch(b.recipeId, {
-                          batchQty: Math.max(rDto.requiredBatchMultiple, target),
-                        });
-                      }}
-                    >
-                      جبر إلى {Math.max(rDto.requiredBatchMultiple, Math.ceil(b.batchQty / rDto.requiredBatchMultiple) * rDto.requiredBatchMultiple)}
-                    </Button>
+                    {rDto.requiredBatchMultiple > 0 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-6 text-[11px] px-2 border-[var(--sem-warn)]/50 hover:bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]"
+                        onClick={() => {
+                          const m = rDto.requiredBatchMultiple;
+                          const target = Math.ceil(b.batchQty / m) * m;
+                          onUpdateBatch(b.recipeId, {
+                            batchQty: Math.max(m, target),
+                          });
+                        }}
+                      >
+                        جبر الى {Math.max(rDto.requiredBatchMultiple, Math.ceil(b.batchQty / rDto.requiredBatchMultiple) * rDto.requiredBatchMultiple)}
+                      </Button>
+                    )}
                   </div>
                 )}
 

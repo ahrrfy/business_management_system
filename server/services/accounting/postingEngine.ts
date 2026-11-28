@@ -2401,11 +2401,11 @@ export const PROFILE_POLICIES = Object.freeze({
 
   INTERNAL_USE_INVENTORY: profilePolicy(
     "INTERNAL_USE",
-    ["OPERATING_EXPENSE"],
+    EXPENSE_ROLES,
     ["INVENTORY"],
     {
       sourceAssertions: [
-        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", ["OPERATING_EXPENSE"]),
+        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", EXPENSE_ROLES),
       ],
     },
   ),

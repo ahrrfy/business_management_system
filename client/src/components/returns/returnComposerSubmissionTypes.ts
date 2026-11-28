@@ -11,6 +11,7 @@ export type ReturnComposerSubmissionContext = Pick<
     ReturnComposerProps,
   | "me"
   | "operationPermission"
+  | "directReturnPermission"
   | "executesImmediately"
   | "qty"
   | "setQty"

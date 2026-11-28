@@ -270,7 +270,10 @@ export function MultiRecipeMaterialsSummary({
           defaultScope="adhoc"
           currentSubstitution={currentSub}
           onApplyAdHoc={(sub) => {
-            onApplySubstitution?.({ ...sub, recipeId: undefined });
+            onApplySubstitution?.({
+              ...sub,
+              recipeId: sub.recipeId ?? selectedMaterialForSub.recipeId ?? undefined,
+            });
             setIsSubDialogOpen(false);
             setSelectedMaterialForSub(null);
           }}

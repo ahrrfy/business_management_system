@@ -23,6 +23,9 @@ export type PendingWorkOrderRefund = RouterOutputs["workOrders"]["pendingCancell
 export type WorkOrderRefundApprovalPayload = {
   receiptId: number;
   confirmationReference: string;
+  mode?: "EXTERNAL_CONFIRM" | "REJECT" | "ALTERNATIVE_CASH";
+  alternativeBucket?: "TREASURY" | "DRAWER";
+  reason?: string;
 };
 
 type ApprovalResult = {
@@ -66,9 +69,15 @@ function OwnerWorkOrderRefundApprovals() {
   const queue = trpc.workOrders.pendingCancellationRefunds.useQuery();
   const [lastResult, setLastResult] = useState<ApprovalResult | null>(null);
   const approve = trpc.workOrders.approveCancellationRefund.useMutation({
-    onSuccess: async (result) => {
+    onSuccess: async (result, vars) => {
       setLastResult({ receiptId: Number(result.receiptId), replayed: result.replayed });
-      notify.ok(result.replayed ? "الطلب معتمد سابقاً" : "تم اعتماد رد العربون", refundApprovalResult(result.replayed));
+      if (vars.mode === "REJECT") {
+        notify.ok("سجل رفض التحويل الخارجي", "بامكانك الان تسوية ذمة الزبون بمسار بديل من الخزينة او الدرج.");
+      } else if (vars.mode === "ALTERNATIVE_CASH") {
+        notify.ok("تمت التسوية النقدية البديلة", "صرف المبلغ بمسار بديل واغلقت ذمة الزبون على الامر الملغى.");
+      } else {
+        notify.ok(result.replayed ? "الطلب معتمد سابقا" : "تم اعتماد رد العربون", refundApprovalResult(result.replayed));
+      }
       await invalidateWorkOrderRefundCaches(utils);
     },
     onError: (error) => notify.err(error),
@@ -108,6 +117,52 @@ export function WorkOrderRefundApprovalsView({
   onApprove: (payload: WorkOrderRefundApprovalPayload) => void;
 }) {
   const [references, setReferences] = useState<Record<number, string>>({});
+  const [reasons, setReasons] = useState<Record<number, string>>({});
+
+  async function rejectExternal(row: PendingWorkOrderRefund, reason: string) {
+    const trimmed = reason.trim();
+    if (trimmed.length < 3) {
+      notify.warn("سبب الرفض مطلوب", "اكتب سبب تعذر التحويل الخارجي (3 محارف على الاقل).");
+      return;
+    }
+    const ok = await confirm({
+      variant: "warning",
+      title: "تسجيل تعذر الرد على الوسيلة الاصلية",
+      description: `سيبقى مبلغ ${fmtAr(row.amount)} د.ع مستحقا للعميل مع اتاحة صرفه فورا من الخزينة الادارية او درج الاستقبال.`,
+      confirmText: "تسجيل التعذر واتاحة البديل",
+      cancelText: "تراجع",
+    });
+    if (!ok) return;
+    onApprove({
+      receiptId: Number(row.receiptId),
+      confirmationReference: "",
+      mode: "REJECT",
+      reason: trimmed,
+    });
+  }
+
+  async function settleAlternative(
+    row: PendingWorkOrderRefund,
+    bucket: "TREASURY" | "DRAWER",
+    reason: string,
+  ) {
+    const label = bucket === "TREASURY" ? "الخزينة الادارية" : "درج الاستقبال";
+    const ok = await confirm({
+      variant: "danger",
+      title: `تأكيد التسوية البديلة من ${label}`,
+      description: `سيصرف مبلغ ${fmtAr(row.amount)} د.ع نقدا من ${label} بديلا عن الرد غير النقدي المتعذر وتغلق ذمة العميل بقيد PAYMENT_OUT نظامي.`,
+      confirmText: `تنفيذ الصرف من ${label}`,
+      cancelText: "تراجع",
+    });
+    if (!ok) return;
+    onApprove({
+      receiptId: Number(row.receiptId),
+      confirmationReference: "",
+      mode: "ALTERNATIVE_CASH",
+      alternativeBucket: bucket,
+      reason: reason.trim() || "تعذر الاسترداد على الوسيلة الاصلية",
+    });
+  }
 
   async function submit(row: PendingWorkOrderRefund, reference: string) {
     const error = refundReferenceError(reference);
@@ -168,10 +223,14 @@ export function WorkOrderRefundApprovalsView({
               key={receiptId}
               row={row}
               reference={references[receiptId] ?? ""}
+              reason={reasons[receiptId] ?? ""}
               isPending={pendingReceiptId === receiptId}
               anyApprovalPending={pendingReceiptId != null}
               onReferenceChange={(value) => setReferences((current) => ({ ...current, [receiptId]: value }))}
+              onReasonChange={(value) => setReasons((current) => ({ ...current, [receiptId]: value }))}
               onSubmit={submit}
+              onReject={rejectExternal}
+              onAlternativeSettle={settleAlternative}
             />
           );
         })}
@@ -183,19 +242,32 @@ export function WorkOrderRefundApprovalsView({
 export function WorkOrderRefundApprovalRow({
   row,
   reference,
+  reason = "",
   isPending,
   anyApprovalPending,
   onReferenceChange,
+  onReasonChange,
   onSubmit,
+  onReject,
+  onAlternativeSettle,
 }: {
   row: PendingWorkOrderRefund;
   reference: string;
+  reason?: string;
   isPending: boolean;
   anyApprovalPending: boolean;
   onReferenceChange: (value: string) => void;
+  onReasonChange?: (value: string) => void;
   onSubmit: (row: PendingWorkOrderRefund, reference: string) => void | Promise<void>;
+  onReject?: (row: PendingWorkOrderRefund, reason: string) => void | Promise<void>;
+  onAlternativeSettle?: (
+    row: PendingWorkOrderRefund,
+    bucket: "TREASURY" | "DRAWER",
+    reason: string,
+  ) => void | Promise<void>;
 }) {
   const receiptId = Number(row.receiptId);
+  const isRejected = row.approvalStatus === "REJECTED" || row.status === "FAILED";
   const referenceError = reference.length > 0 ? refundReferenceError(reference) : null;
   return (
     <section className="rounded-md border bg-background p-4" aria-labelledby={`refund-title-${receiptId}`}>
@@ -214,7 +286,7 @@ export function WorkOrderRefundApprovalRow({
             <div><dt className="text-xs text-muted-foreground">الطرف</dt><dd className="font-medium">{row.customerName ?? `عميل #${row.customerId ?? "—"}`}</dd></div>
             <div><dt className="text-xs text-muted-foreground">أنشأ الطلب</dt><dd>{row.creatorName ?? `مستخدم #${row.createdBy ?? "—"}`}</dd></div>
             <div><dt className="text-xs text-muted-foreground">وقت الطلب</dt><dd dir="ltr" className="text-end">{fmtDateTime(row.createdAt)}</dd></div>
-            <div><dt className="text-xs text-muted-foreground">الحالة</dt><dd className="font-semibold text-[var(--sem-warn)]">بانتظار اعتماد المالك</dd></div>
+            <div><dt className="text-xs text-muted-foreground">الحالة</dt><dd className={isRejected ? "font-semibold text-destructive" : "font-semibold text-[var(--sem-warn)]"}>{isRejected ? "رفض خارجيا — بانتظار تسوية بديلة" : "بانتظار اعتماد المالك"}</dd></div>
           </dl>
         </div>
 
@@ -238,8 +310,53 @@ export function WorkOrderRefundApprovalRow({
             disabled={anyApprovalPending || refundReferenceError(reference) != null}
             onClick={() => void onSubmit(row, reference)}
           >
-            {isPending ? "جارٍ تثبيت الرد…" : "تأكيد التنفيذ واعتماد الرد"}
+            {isPending ? "جار تثبيت الرد..." : "تأكيد التنفيذ واعتماد الرد"}
           </Button>
+          {(onReject || onAlternativeSettle) && (
+            <div className="space-y-2 border-t pt-2">
+              <Input
+                value={reason}
+                maxLength={200}
+                placeholder="سبب تعذر الرد الخارجي / ملاحظة التسوية البديلة"
+                onChange={(e) => onReasonChange?.(e.target.value)}
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {!isRejected && onReject && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={anyApprovalPending}
+                    onClick={() => void onReject(row, reason)}
+                  >
+                    تعذر الرد الخارجي
+                  </Button>
+                )}
+                {onAlternativeSettle && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={anyApprovalPending}
+                      onClick={() => void onAlternativeSettle(row, "TREASURY", reason)}
+                    >
+                      سند صرف خزينة بديل
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={anyApprovalPending}
+                      onClick={() => void onAlternativeSettle(row, "DRAWER", reason)}
+                    >
+                      رد نقدي بديل (درج)
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </section>

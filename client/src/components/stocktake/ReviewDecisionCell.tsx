@@ -111,7 +111,7 @@ export function ReviewDecisionCell({
                   </div>
                 )}
               </>
-            ) : !r.overThreshold && s.directUnderThreshold ? (
+            ) : !r.overThreshold && (s.sessionType === "OPENING" || s.directUnderThreshold) ? (
               <>
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--sem-pos)]">
                   تسوية تلقائية <Check aria-hidden className="size-3" />

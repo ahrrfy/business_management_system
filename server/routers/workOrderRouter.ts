@@ -782,6 +782,7 @@ export const workOrderRouter = router({
           receptionChannel: workOrders.receptionChannel,
           salePrice: workOrders.salePrice,
           deposit: workOrders.deposit, invoiceId: workOrders.invoiceId,
+          paymentMode: workOrders.paymentMode,
           dueDate: workOrders.dueDate,
           createdAt: workOrders.createdAt,
           // SLA age (Slice 5، ٢٨/٨/٢٦): يُحسَب على العميل من هذه الحقول عبر
@@ -1015,6 +1016,7 @@ export const workOrderRouter = router({
           // ٢٠/٨ (أمسكته الجولة البصرية): حوارُ الاسترجاع كان يعرض **`deposit`** بوصفه
           // «المقبوض فعلاً» — وهو صفرٌ حين يُدفع المبلغ **عند التسليم** لا عربوناً، فيَعِد
           // الحوارُ بردّ صفرٍ بينما يخرج من الدرج ٤٠ ألفاً. المقبوضُ الحقيقيّ على الفاتورة.
+          invoiceStatus: invoices.status,
           invoicePaidAmount: invoices.paidAmount,
           invoiceTotal: invoices.total,
           invoiceReturnedTotal: invoices.returnedTotal,
@@ -2560,15 +2562,30 @@ export const workOrderRouter = router({
   approveCancellationRefund: ownerProcedure
     .input(z.object({
       receiptId: z.number().int().positive(),
-      confirmationReference: z.string().trim().min(3).max(100),
+      confirmationReference: z.string().trim().max(100).optional().default(""),
+      mode: z.enum(["EXTERNAL_CONFIRM", "REJECT", "ALTERNATIVE_CASH"]).optional().default("EXTERNAL_CONFIRM"),
+      alternativeBucket: z.enum(["TREASURY", "DRAWER"]).optional(),
+      refundShiftId: z.number().int().positive().nullish(),
+      reason: z.string().trim().max(500).nullish(),
     }))
     .mutation(async ({ input, ctx }) => {
-      const res = await approveWorkOrderCancellationRefund(input.receiptId, {
-        userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
-        role: ctx.user.role,
-        isOwner: ctx.user.isOwner,
-      }, input.confirmationReference, ctx);
+      const res = await approveWorkOrderCancellationRefund(
+        input.receiptId,
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId ?? 1,
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner,
+        },
+        input.confirmationReference,
+        ctx,
+        {
+          mode: input.mode,
+          alternativeBucket: input.alternativeBucket,
+          refundShiftId: input.refundShiftId,
+          reason: input.reason,
+        },
+      );
       return res;
     }),
 

@@ -72,6 +72,10 @@ export function resolveWorkOrderHandoverFinancials(
 export interface WorkOrderEffectiveFinancials {
   effectiveSalePrice: string;
   effectiveDeposit: string | null;
+  invoiceStatus?: string | null;
+  invoiceTotal?: string | null;
+  invoiceReturnedTotal?: string | null;
+  invoicePaidAmount?: string | null;
 }
 
 /**
@@ -141,6 +145,10 @@ export async function loadWorkOrderListEffectiveFinancials(
     result.set(Number(r.id), {
       effectiveSalePrice: resolved.salePrice,
       effectiveDeposit: resolved.deposit,
+      invoiceStatus: inv?.status ?? null,
+      invoiceTotal: inv?.total ?? null,
+      invoiceReturnedTotal: inv?.returnedTotal ?? null,
+      invoicePaidAmount: inv?.paidAmount ?? null,
     });
   }
 
