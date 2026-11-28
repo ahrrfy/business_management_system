@@ -29,14 +29,18 @@ type MonthlyRunRow = RouterOutputs["zakatSadaqah"]["listMonthlyRuns"][number];
 interface SadaqahMonthlyPoolViewProps {
   month: string;
   onMonthChange: (month: string) => void;
-  canManage: boolean;
+  canPrepareRun: boolean;
+  canApproveRun: boolean;
+  canDisburseRun: boolean;
   onRequestDisburse: (target: DisburseTarget) => void;
 }
 
 export function SadaqahMonthlyPoolView({
   month,
   onMonthChange,
-  canManage,
+  canPrepareRun,
+  canApproveRun,
+  canDisburseRun,
   onRequestDisburse,
 }: SadaqahMonthlyPoolViewProps) {
   const utils = trpc.useUtils();
@@ -256,11 +260,16 @@ export function SadaqahMonthlyPoolView({
         meta: { align: "center" },
         cell: ({ row }) => {
           const r = row.original;
-          if (!canManage) return null;
           const rem = D(r.remainingUnpaid);
+          const showApprove =
+            canApproveRun &&
+            (r.status === "DRAFT" || r.status === "PENDING_APPROVAL");
+          const showDisburse =
+            canDisburseRun && rem.gt(0) && r.status !== "DISBURSED";
+          if (!showApprove && !showDisburse) return null;
           return (
             <div className="flex items-center justify-center gap-1.5">
-              {(r.status === "DRAFT" || r.status === "PENDING_APPROVAL") && (
+              {showApprove && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -279,7 +288,7 @@ export function SadaqahMonthlyPoolView({
                   {ACTION_LABELS.approve}
                 </Button>
               )}
-              {rem.gt(0) && r.status !== "DISBURSED" && (
+              {showDisburse && (
                 <Button
                   size="sm"
                   onClick={() =>
@@ -300,7 +309,7 @@ export function SadaqahMonthlyPoolView({
         },
       },
     ],
-    [approveMutation, canManage, onRequestDisburse],
+    [approveMutation, canApproveRun, canDisburseRun, onRequestDisburse],
   );
 
   return (
@@ -340,33 +349,40 @@ export function SadaqahMonthlyPoolView({
               <span>موعد الصرف نهاية الشهر: {dueDateStr}</span>
             </span>
 
-            {canManage && (
+            {(canPrepareRun ||
+              (canDisburseRun &&
+                currentRun &&
+                D(currentRun.remainingUnpaid).gt(0))) && (
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={prepareMutation.isPending}
-                  onClick={() => prepareMutation.mutate({ month })}
-                >
-                  <RefreshCw className="size-3.5 me-1.5" />
-                  تحديث وتجهيز المسيّر
-                </Button>
-                {currentRun && D(currentRun.remainingUnpaid).gt(0) && (
+                {canPrepareRun && (
                   <Button
+                    variant="outline"
                     size="sm"
-                    onClick={() =>
-                      onRequestDisburse({
-                        kind: "SADAQAH_RUN",
-                        month,
-                        runId: currentRun.id,
-                        suggestedAmount: currentRun.remainingUnpaid,
-                        title: `صرف مسيّر صدقة ${formatSadaqahMonthAr(month)}`,
-                      })
-                    }
+                    disabled={prepareMutation.isPending}
+                    onClick={() => prepareMutation.mutate({ month })}
                   >
-                    صرف المتبقي ({fmtAr(currentRun.remainingUnpaid)})
+                    <RefreshCw className="size-3.5 me-1.5" />
+                    تحديث وتجهيز المسيّر
                   </Button>
                 )}
+                {canDisburseRun &&
+                  currentRun &&
+                  D(currentRun.remainingUnpaid).gt(0) && (
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        onRequestDisburse({
+                          kind: "SADAQAH_RUN",
+                          month,
+                          runId: currentRun.id,
+                          suggestedAmount: currentRun.remainingUnpaid,
+                          title: `صرف مسيّر صدقة ${formatSadaqahMonthAr(month)}`,
+                        })
+                      }
+                    >
+                      صرف المتبقي ({fmtAr(currentRun.remainingUnpaid)})
+                    </Button>
+                  )}
               </div>
             )}
           </div>
@@ -454,6 +470,11 @@ export function SadaqahMonthlyPoolView({
             emptyText="لم يُجهز أي مسيّر شهري بعد؛ اضغط «تحديث وتجهيز المسيّر» لتجميع استقطاعات الشهر."
             mobileCardRenderer={(r) => {
               const rem = D(r.remainingUnpaid);
+              const showApprove =
+                canApproveRun &&
+                (r.status === "DRAFT" || r.status === "PENDING_APPROVAL");
+              const showDisburse =
+                canDisburseRun && rem.gt(0) && r.status !== "DISBURSED";
               return (
                 <div className="rounded-lg border bg-card p-3 space-y-2 text-xs">
                   <div className="flex items-center justify-between gap-2">
@@ -478,22 +499,43 @@ export function SadaqahMonthlyPoolView({
                       </strong>
                     </div>
                   </div>
-                  {canManage && rem.gt(0) && r.status !== "DISBURSED" && (
-                    <div className="flex justify-end gap-2 pt-2 border-t">
-                      <Button
-                        size="sm"
-                        onClick={() =>
-                          onRequestDisburse({
-                            kind: "SADAQAH_RUN",
-                            month: r.month,
-                            runId: r.id,
-                            suggestedAmount: r.remainingUnpaid,
-                            title: `صرف مسيّر صدقة ${formatSadaqahMonthAr(r.month)}`,
-                          })
-                        }
-                      >
-                        صرف الآن
-                      </Button>
+                  {(showApprove || showDisburse) && (
+                    <div className="flex flex-wrap justify-end gap-2 pt-2 border-t">
+                      {showApprove && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={approveMutation.isPending}
+                          onClick={async () => {
+                            const ok = await confirm({
+                              variant: "info",
+                              title: `اعتماد مسيّر صدقة ${formatSadaqahMonthAr(r.month)}؟`,
+                              description: `صافي المبلغ المعتمد للصرف بعد مقاصة المرتجعات: ${fmtAr(r.netPayable)}.`,
+                              confirmText: ACTION_LABELS.approve,
+                            });
+                            if (ok) approveMutation.mutate({ runId: r.id });
+                          }}
+                        >
+                          <CheckCircle2 className="size-3.5 me-1" />
+                          {ACTION_LABELS.approve}
+                        </Button>
+                      )}
+                      {showDisburse && (
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            onRequestDisburse({
+                              kind: "SADAQAH_RUN",
+                              month: r.month,
+                              runId: r.id,
+                              suggestedAmount: r.remainingUnpaid,
+                              title: `صرف مسيّر صدقة ${formatSadaqahMonthAr(r.month)}`,
+                            })
+                          }
+                        >
+                          صرف الآن
+                        </Button>
+                      )}
                     </div>
                   )}
                 </div>

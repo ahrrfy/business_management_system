@@ -14,7 +14,10 @@ import { SadaqahMonthlyPoolView } from "@/components/zakatSadaqah/SadaqahMonthly
 import { SadaqahRuleSheet } from "@/components/zakatSadaqah/SadaqahRuleSheet";
 import { ZakatAnnualWorksheetView } from "@/components/zakatSadaqah/ZakatAnnualWorksheetView";
 import { D } from "@/lib/money";
+import { canSeeGate } from "@/lib/navVisibility";
 import { trpc } from "@/lib/trpc";
+import type { OperationPolicy } from "@shared/operationPermissions";
+import type { PermissionMap, RoleKey } from "@shared/permissions";
 import { canCrossBranches } from "@shared/predicates";
 import {
   SADAQAH_EFFECTIVE_START_MONTH,
@@ -80,15 +83,180 @@ export default function ZakatSadaqahHub() {
   const effectiveTab: HubTabKey =
     activeTab === "zakat" && !hasCompanyWideAccess ? "sadaqah" : activeTab;
 
-  const canManage = useMemo(() => {
-    const role = meQuery.data?.role;
-    return (
-      meQuery.data?.isOwner === true ||
-      role === "admin" ||
-      role === "manager" ||
-      role === "accountant"
-    );
-  }, [meQuery.data]);
+  const role = (
+    meQuery.data?.isOwner ? "admin" : meQuery.data?.role
+  ) as RoleKey | undefined;
+  const override = (
+    meQuery.data?.isOwner ? null : (meQuery.data?.permissionsOverride ?? null)
+  ) as PermissionMap | null;
+  const operationPolicy =
+    !meQuery.data?.isOwner &&
+    (meQuery.data as { operationPolicyEnabled?: boolean } | undefined)
+      ?.operationPolicyEnabled
+      ? (
+          meQuery.data as
+            | { resolvedOperationPolicy?: OperationPolicy }
+            | undefined
+        )?.resolvedOperationPolicy ?? null
+      : null;
+
+  const canEditRule = useMemo(
+    () =>
+      Boolean(role) &&
+      canSeeGate(
+        {
+          operations: ["zakatSadaqah.upsertRule"],
+          roles: ["manager", "accountant"],
+          module: "treasury",
+          level: "FULL",
+        },
+        role,
+        override,
+        operationPolicy,
+      ),
+    [role, override, operationPolicy],
+  );
+
+  const canPrepareRun = useMemo(
+    () =>
+      Boolean(role) &&
+      canSeeGate(
+        {
+          operations: ["zakatSadaqah.prepareRun"],
+          roles: ["manager", "accountant"],
+          module: "treasury",
+          level: "FULL",
+        },
+        role,
+        override,
+        operationPolicy,
+      ),
+    [role, override, operationPolicy],
+  );
+
+  const canApproveRun = useMemo(
+    () =>
+      Boolean(role) &&
+      canSeeGate(
+        {
+          operations: ["zakatSadaqah.approveRun"],
+          roles: ["manager", "accountant"],
+          module: "treasury",
+          level: "FULL",
+        },
+        role,
+        override,
+        operationPolicy,
+      ),
+    [role, override, operationPolicy],
+  );
+
+  const canDisburseRun = useMemo(
+    () =>
+      Boolean(role) &&
+      (hasCompanyWideAccess || meQuery.data?.branchId != null) &&
+      canSeeGate(
+        {
+          operations: ["zakatSadaqah.disburseRun"],
+          roles: ["manager", "accountant"],
+          module: "treasury",
+          level: "FULL",
+        },
+        role,
+        override,
+        operationPolicy,
+      ),
+    [role, override, operationPolicy, hasCompanyWideAccess, meQuery.data?.branchId],
+  );
+
+  const canSaveZakatDraft = useMemo(
+    () =>
+      hasCompanyWideAccess &&
+      Boolean(role) &&
+      canSeeGate(
+        {
+          operations: ["zakatSadaqah.saveZakatDraft"],
+          roles: ["manager", "accountant"],
+          module: "treasury",
+          level: "FULL",
+        },
+        role,
+        override,
+        operationPolicy,
+      ),
+    [hasCompanyWideAccess, role, override, operationPolicy],
+  );
+
+  const canApproveZakat = useMemo(
+    () =>
+      hasCompanyWideAccess &&
+      Boolean(role) &&
+      canSeeGate(
+        {
+          operations: ["zakatSadaqah.approveAssessment"],
+          roles: ["manager", "accountant"],
+          module: "treasury",
+          level: "FULL",
+        },
+        role,
+        override,
+        operationPolicy,
+      ),
+    [hasCompanyWideAccess, role, override, operationPolicy],
+  );
+
+  const canDisburseZakat = useMemo(
+    () =>
+      hasCompanyWideAccess &&
+      Boolean(role) &&
+      canSeeGate(
+        {
+          operations: ["zakatSadaqah.disburseZakat"],
+          roles: ["manager", "accountant"],
+          module: "treasury",
+          level: "FULL",
+        },
+        role,
+        override,
+        operationPolicy,
+      ),
+    [hasCompanyWideAccess, role, override, operationPolicy],
+  );
+
+  const canManageBeneficiaries = useMemo(
+    () =>
+      Boolean(role) &&
+      canSeeGate(
+        {
+          operations: ["zakatSadaqah.upsertBeneficiary"],
+          roles: ["manager", "accountant"],
+          module: "treasury",
+          level: "FULL",
+        },
+        role,
+        override,
+        operationPolicy,
+      ),
+    [role, override, operationPolicy],
+  );
+
+  const canUpgradeStatutory = useMemo(
+    () =>
+      hasCompanyWideAccess &&
+      Boolean(role) &&
+      canSeeGate(
+        {
+          operations: ["zakatSadaqah.upgradeStatutoryProfile"],
+          roles: ["manager", "accountant"],
+          module: "treasury",
+          level: "FULL",
+        },
+        role,
+        override,
+        operationPolicy,
+      ),
+    [hasCompanyWideAccess, role, override, operationPolicy],
+  );
 
   function setTab(next: HubTabKey) {
     const nextParams = new URLSearchParams(search);
@@ -121,6 +289,9 @@ export default function ZakatSadaqahHub() {
     );
   }
 
+  const showQuickDisburse =
+    canDisburseRun && D(overviewQuery.data.sadaqahKpi.monthNetPayable).gt(0);
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -128,17 +299,19 @@ export default function ZakatSadaqahHub() {
         description={ZAKAT_SADAQAH_UI_TERMS.HUB_TITLE.tooltip}
         icon={<HeartHandshake className="size-5 text-primary" />}
         actions={
-          canManage ? (
+          canEditRule || showQuickDisburse ? (
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setRuleSheetOpen(true)}
-              >
-                <Settings2 className="size-4 me-1.5" />
-                ضبط قاعدة الصدقة
-              </Button>
-              {D(overviewQuery.data.sadaqahKpi.monthNetPayable).gt(0) && (
+              {canEditRule && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setRuleSheetOpen(true)}
+                >
+                  <Settings2 className="size-4 me-1.5" />
+                  ضبط قاعدة الصدقة
+                </Button>
+              )}
+              {showQuickDisburse && (
                 <Button size="sm" onClick={openQuickMonthDisburse}>
                   صرف صدقة الشهر
                 </Button>
@@ -150,7 +323,9 @@ export default function ZakatSadaqahHub() {
 
       <ExecutiveCharityCockpit
         data={overviewQuery.data}
-        canManage={canManage}
+        canEditRule={canEditRule}
+        canDisburseSadaqah={canDisburseRun}
+        showZakatCard={hasCompanyWideAccess}
         onOpenRuleSheet={() => setRuleSheetOpen(true)}
         onDisburseSadaqah={openQuickMonthDisburse}
         onSwitchTab={setTab}
@@ -187,26 +362,36 @@ export default function ZakatSadaqahHub() {
         <SadaqahMonthlyPoolView
           month={month}
           onMonthChange={setMonth}
-          canManage={canManage}
+          canPrepareRun={canPrepareRun}
+          canApproveRun={canApproveRun}
+          canDisburseRun={canDisburseRun}
           onRequestDisburse={setDisburseTarget}
         />
       )}
 
       {effectiveTab === "zakat" && hasCompanyWideAccess && (
         <ZakatAnnualWorksheetView
-          canManage={canManage}
+          canSaveDraft={canSaveZakatDraft}
+          canApprove={canApproveZakat}
+          canDisburse={canDisburseZakat}
           onRequestDisburse={setDisburseTarget}
         />
       )}
 
       {effectiveTab === "ledger" && (
-        <BeneficiariesAndLedgerView canManage={canManage} />
+        <BeneficiariesAndLedgerView
+          canManageBeneficiaries={canManageBeneficiaries}
+        />
       )}
 
       <SadaqahRuleSheet
         open={ruleSheetOpen}
         onOpenChange={setRuleSheetOpen}
         month={month}
+        lockedBranchId={
+          !hasCompanyWideAccess ? (meQuery.data?.branchId ?? null) : null
+        }
+        canUpgradeStatutory={canUpgradeStatutory}
       />
 
       <DisburseCharityDialog

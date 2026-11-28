@@ -1,9 +1,14 @@
 import { TRPCError } from "@trpc/server";
-import type Decimal from "decimal.js";
-import { and, eq, inArray } from "drizzle-orm";
+import Decimal from "decimal.js";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
+  accountingEntries,
   accounts,
+  charityDisbursements,
   doubleEntrySettings,
+  sadaqahCarryovers,
+  sadaqahInvoiceAllocations,
+  sadaqahMonthlyRuns,
   statutoryAccountingProfiles,
   statutoryAccountMappings,
 } from "../../../drizzle/schema";
@@ -375,7 +380,7 @@ export async function postSadaqahInterbranchTransferTx(
     fundingBranchId: number;
     amount: Decimal;
     dedupeSuffix: string;
-    createdBy: number;
+    createdBy: number | null;
     entryDate?: Date;
     notes: string;
   },
@@ -433,6 +438,318 @@ export async function postSadaqahInterbranchTransferTx(
     entryDate: input.entryDate,
     createdBy: input.createdBy,
     notes: `${input.notes} (استلام التزام صدقة الفرع #${input.originBranchId} للتسديد من فرع الصرف #${input.fundingBranchId})`,
+  });
+}
+
+async function reconcileSignedPairPrefixTx(
+  tx: Tx,
+  input: {
+    prefixKind: "CARRY" | "CASH";
+    runId: number;
+    targetSignedByPair: Map<string, Decimal>;
+    actorUserId: number | null;
+    notes: string;
+  },
+): Promise<void> {
+  const existingRows = await tx
+    .select({
+      amount: accountingEntries.amount,
+      dedupeKey: accountingEntries.dedupeKey,
+    })
+    .from(accountingEntries)
+    .where(
+      sql`${accountingEntries.dedupeKey} LIKE ${`SADAQAH_INTERBRANCH_OUT:${input.prefixKind}:RUN:${input.runId}:%`}`,
+    );
+
+  const re = new RegExp(
+    `^SADAQAH_INTERBRANCH_OUT:${input.prefixKind}:RUN:\\d+:O(\\d+):F(\\d+):S\\d+$`,
+  );
+  const postedSignedByPair = new Map<string, Decimal>();
+  for (const row of existingRows) {
+    const m = (row.dedupeKey ?? "").match(re);
+    if (!m) continue;
+    const orig = Number(m[1]);
+    const fund = Number(m[2]);
+    const minB = Math.min(orig, fund);
+    const maxB = Math.max(orig, fund);
+    const pairKey = `${minB}:${maxB}`;
+    const amt = round2(money(row.amount));
+    const signed = orig === minB ? amt : amt.neg();
+    postedSignedByPair.set(
+      pairKey,
+      round2((postedSignedByPair.get(pairKey) ?? money(0)).plus(signed)),
+    );
+  }
+
+  const allPairKeys = Array.from(
+    new Set([
+      ...Array.from(input.targetSignedByPair.keys()),
+      ...Array.from(postedSignedByPair.keys()),
+    ]),
+  ).sort();
+
+  let seq = existingRows.length;
+  for (const pairKey of allPairKeys) {
+    const [minBStr, maxBStr] = pairKey.split(":");
+    const minB = Number(minBStr);
+    const maxB = Number(maxBStr);
+    const target = input.targetSignedByPair.get(pairKey) ?? money(0);
+    const posted = postedSignedByPair.get(pairKey) ?? money(0);
+    const diff = round2(target.minus(posted));
+    if (diff.isZero()) continue;
+    seq += 1;
+    const originBranchId = diff.gt(0) ? minB : maxB;
+    const fundingBranchId = diff.gt(0) ? maxB : minB;
+    await postSadaqahInterbranchTransferTx(tx, {
+      originBranchId,
+      fundingBranchId,
+      amount: diff.abs(),
+      dedupeSuffix: `${input.prefixKind}:RUN:${input.runId}:O${originBranchId}:F${fundingBranchId}:S${seq}`,
+      createdBy: input.actorUserId,
+      notes: input.notes,
+    });
+  }
+}
+
+/**
+ * يسوّي كافة القيود البينية (INTERBRANCH_CLEARING) لمسيّر صدقة موحّد للشركة:
+ * 1) مقاصة الترحيل العابرة للفروع (`CARRY:RUN:<id>`) — وتُعكس تلقائياً للصفر عند إعادة فتح مسيّر غير مصروف إلى `PENDING_APPROVAL`.
+ * 2) تسوية الدفعات النقدية العابرة للفروع (`CASH:RUN:<id>`) — وتُعيد توزيع أنصبة الفروع تلقائياً حتى لو أُلغيت فاتورة فرع منشئ أثناء الصرف الجزئي وأُغلق المسيّر.
+ */
+export async function reconcileCompanyRunInterbranchLedgerTx(
+  tx: Tx,
+  runId: number,
+  actorUserId: number | null,
+): Promise<void> {
+  const [run] = await tx
+    .select()
+    .from(sadaqahMonthlyRuns)
+    .where(eq(sadaqahMonthlyRuns.id, runId))
+    .limit(1);
+  if (!run || run.branchId != null) {
+    return;
+  }
+
+  // إذا أُعيد فتح المسيّر إلى المسودة أو بانتظار الاعتماد، تصبح التسويات البينية المستهدفة صفراً فتُعكس أي قيود مقاصة سابقة
+  if (run.status === "DRAFT" || run.status === "PENDING_APPROVAL") {
+    await reconcileSignedPairPrefixTx(tx, {
+      prefixKind: "CARRY",
+      runId,
+      targetSignedByPair: new Map(),
+      actorUserId,
+      notes: `عكس مقاصة ترحيل صدقة عابر للفروع عند إعادة فتح مسيّر شهر (${run.month}) #${runId}`,
+    });
+    await reconcileSignedPairPrefixTx(tx, {
+      prefixKind: "CASH",
+      runId,
+      targetSignedByPair: new Map(),
+      actorUserId,
+      notes: `عكس تسوية صدقة نقدية عابرة للفروع عند إعادة فتح مسيّر شهر (${run.month}) #${runId}`,
+    });
+    return;
+  }
+
+  // الاستحقاق الإجمالي الفعّال المسوّى لكل فرع على هذا المسيّر = التخصيصات القائمة + أي ترحيل فائض متولّد من هذا المسيّر
+  const allocByBranchRows = await tx
+    .select({
+      branchId: sadaqahInvoiceAllocations.branchId,
+      gross: sql<string>`CAST(COALESCE(SUM(${sadaqahInvoiceAllocations.allocatedAmount}), 0) AS CHAR)`,
+    })
+    .from(sadaqahInvoiceAllocations)
+    .where(
+      and(
+        eq(sadaqahInvoiceAllocations.settledInRunId, runId),
+        eq(sadaqahInvoiceAllocations.status, "ELIGIBLE_ACCRUED"),
+      ),
+    )
+    .groupBy(sadaqahInvoiceAllocations.branchId)
+    .orderBy(sadaqahInvoiceAllocations.branchId);
+
+  const originCarryRows = await tx
+    .select({
+      branchId: sadaqahCarryovers.branchId,
+      deltaSum: sql<string>`CAST(COALESCE(SUM(${sadaqahCarryovers.deltaAmount}), 0) AS CHAR)`,
+    })
+    .from(sadaqahCarryovers)
+    .where(eq(sadaqahCarryovers.originRunId, runId))
+    .groupBy(sadaqahCarryovers.branchId)
+    .orderBy(sadaqahCarryovers.branchId);
+
+  const grossLeftByBranch = new Map<number, Decimal>();
+  for (const r of allocByBranchRows) {
+    const b = Number(r.branchId);
+    grossLeftByBranch.set(
+      b,
+      round2((grossLeftByBranch.get(b) ?? money(0)).plus(money(r.gross))),
+    );
+  }
+  for (const oc of originCarryRows) {
+    const b = Number(oc.branchId);
+    grossLeftByBranch.set(
+      b,
+      round2((grossLeftByBranch.get(b) ?? money(0)).plus(money(oc.deltaSum))),
+    );
+  }
+
+  // الجزء (أ): مقاصة أرصدة الترحيل المستهلكة في المسيّر
+  let carryBudget = round2(money(run.carryoverDeducted));
+  const carryLeftByBranch = new Map<number, Decimal>();
+  if (carryBudget.gt(0)) {
+    const persistedSlices = Array.isArray(run.carryoverAllocationsJson)
+      ? run.carryoverAllocationsJson
+      : [];
+    if (persistedSlices.length > 0) {
+      for (const sl of persistedSlices) {
+        if (carryBudget.lte(0)) break;
+        const b = Number(sl.branchId);
+        const take = Decimal.min(carryBudget, round2(money(sl.amount)));
+        if (take.gt(0)) {
+          carryLeftByBranch.set(
+            b,
+            round2((carryLeftByBranch.get(b) ?? money(0)).plus(take)),
+          );
+          carryBudget = round2(carryBudget.minus(take));
+        }
+      }
+    } else {
+      const carryRows = await tx
+        .select({
+          branchId: sadaqahCarryovers.branchId,
+          appliedAmount: sadaqahCarryovers.appliedAmount,
+        })
+        .from(sadaqahCarryovers)
+        .where(eq(sadaqahCarryovers.appliedInRunId, runId))
+        .orderBy(sadaqahCarryovers.id);
+      for (const cr of carryRows) {
+        if (carryBudget.lte(0)) break;
+        const b = Number(cr.branchId);
+        const take = Decimal.min(carryBudget, round2(money(cr.appliedAmount)));
+        if (take.gt(0)) {
+          carryLeftByBranch.set(
+            b,
+            round2((carryLeftByBranch.get(b) ?? money(0)).plus(take)),
+          );
+          carryBudget = round2(carryBudget.minus(take));
+        }
+      }
+    }
+  }
+
+  for (const [b, cAmt] of Array.from(carryLeftByBranch.entries()).sort(
+    (a, z) => a[0] - z[0],
+  )) {
+    if (cAmt.lte(0)) continue;
+    const gAmt = grossLeftByBranch.get(b) ?? money(0);
+    if (gAmt.lte(0)) continue;
+    const same = Decimal.min(cAmt, gAmt);
+    carryLeftByBranch.set(b, round2(cAmt.minus(same)));
+    grossLeftByBranch.set(b, round2(gAmt.minus(same)));
+  }
+
+  const targetCarrySignedByPair = new Map<string, Decimal>();
+  for (const [carryBranchA, initRemCarry] of Array.from(
+    carryLeftByBranch.entries(),
+  ).sort((a, z) => a[0] - z[0])) {
+    let remCarry = initRemCarry;
+    if (remCarry.lte(0)) continue;
+    for (const [allocBranchB, remGross] of Array.from(
+      grossLeftByBranch.entries(),
+    ).sort((a, z) => a[0] - z[0])) {
+      if (remCarry.lte(0)) break;
+      if (allocBranchB === carryBranchA || remGross.lte(0)) continue;
+      const cross = Decimal.min(remCarry, remGross);
+      if (cross.gt(0)) {
+        remCarry = round2(remCarry.minus(cross));
+        carryLeftByBranch.set(carryBranchA, remCarry);
+        grossLeftByBranch.set(allocBranchB, round2(remGross.minus(cross)));
+        const minB = Math.min(allocBranchB, carryBranchA);
+        const maxB = Math.max(allocBranchB, carryBranchA);
+        const pairKey = `${minB}:${maxB}`;
+        const signed = allocBranchB === minB ? cross : cross.neg();
+        targetCarrySignedByPair.set(
+          pairKey,
+          round2(
+            (targetCarrySignedByPair.get(pairKey) ?? money(0)).plus(signed),
+          ),
+        );
+      }
+    }
+  }
+
+  await reconcileSignedPairPrefixTx(tx, {
+    prefixKind: "CARRY",
+    runId,
+    targetSignedByPair: targetCarrySignedByPair,
+    actorUserId,
+    notes: `مقاصة ترحيل صدقة عابر للفروع — مسيّر شهر (${run.month}) #${runId}`,
+  });
+
+  // الجزء (ب): تسوية الدفعات النقدية الفعلية على المسيّر مقابل صافي التزام كل فرع بعد المقاصة
+  const disbRows = await tx
+    .select({
+      branchId: charityDisbursements.branchId,
+      amount: charityDisbursements.amount,
+    })
+    .from(charityDisbursements)
+    .where(eq(charityDisbursements.sadaqahRunId, runId))
+    .orderBy(charityDisbursements.id);
+
+  const paidLeftByBranch = new Map<number, Decimal>();
+  for (const d of disbRows) {
+    const fb = Number(d.branchId);
+    paidLeftByBranch.set(
+      fb,
+      round2((paidLeftByBranch.get(fb) ?? money(0)).plus(money(d.amount))),
+    );
+  }
+
+  for (const [fb, pAmt] of Array.from(paidLeftByBranch.entries()).sort(
+    (a, z) => a[0] - z[0],
+  )) {
+    if (pAmt.lte(0)) continue;
+    const ownNeed = grossLeftByBranch.get(fb) ?? money(0);
+    if (ownNeed.lte(0)) continue;
+    const sameCash = Decimal.min(pAmt, ownNeed);
+    paidLeftByBranch.set(fb, round2(pAmt.minus(sameCash)));
+    grossLeftByBranch.set(fb, round2(ownNeed.minus(sameCash)));
+  }
+
+  const targetCashSignedByPair = new Map<string, Decimal>();
+  for (const [fundingBranchId, initRemPaid] of Array.from(
+    paidLeftByBranch.entries(),
+  ).sort((a, z) => a[0] - z[0])) {
+    let remPaid = initRemPaid;
+    if (remPaid.lte(0)) continue;
+    for (const [originBranchId, remNeed] of Array.from(
+      grossLeftByBranch.entries(),
+    ).sort((a, z) => a[0] - z[0])) {
+      if (remPaid.lte(0)) break;
+      if (originBranchId === fundingBranchId || remNeed.lte(0)) continue;
+      const crossCash = Decimal.min(remPaid, remNeed);
+      if (crossCash.gt(0)) {
+        remPaid = round2(remPaid.minus(crossCash));
+        paidLeftByBranch.set(fundingBranchId, remPaid);
+        grossLeftByBranch.set(originBranchId, round2(remNeed.minus(crossCash)));
+        const minB = Math.min(originBranchId, fundingBranchId);
+        const maxB = Math.max(originBranchId, fundingBranchId);
+        const pairKey = `${minB}:${maxB}`;
+        const signed = originBranchId === minB ? crossCash : crossCash.neg();
+        targetCashSignedByPair.set(
+          pairKey,
+          round2(
+            (targetCashSignedByPair.get(pairKey) ?? money(0)).plus(signed),
+          ),
+        );
+      }
+    }
+  }
+
+  await reconcileSignedPairPrefixTx(tx, {
+    prefixKind: "CASH",
+    runId,
+    targetSignedByPair: targetCashSignedByPair,
+    actorUserId,
+    notes: `تسوية صدقة شهر (${run.month}) بين الفروع — مسيّر #${runId}`,
   });
 }
 

@@ -84,6 +84,31 @@ export async function executeCharityDisbursementInTx(
     .where(eq(charityDisbursements.clientRequestId, reqId))
     .limit(1);
   if (existing) {
+    const requestedAmountD = round2(money(input.amount));
+    const storedAmountD = round2(money(existing.amount));
+    const sameKind = existing.kind === input.kind;
+    const sameBranch = Number(existing.branchId) === Number(input.branchId);
+    const sameSource =
+      input.kind === "SADAQAH_RUN"
+        ? existing.sadaqahRunId != null &&
+          Number(existing.sadaqahRunId) === Number(input.sadaqahRunId)
+        : existing.zakatAssessmentId != null &&
+          Number(existing.zakatAssessmentId) === Number(input.zakatAssessmentId);
+    const sameAmount =
+      requestedAmountD.isFinite() && storedAmountD.eq(requestedAmountD);
+    const sameMethod = existing.paymentMethod === input.paymentMethod;
+
+    if (!sameKind || !sameBranch || !sameSource || !sameAmount || !sameMethod) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعارض في معرف عدم التكرار لعملية الصرف الخيري",
+          why: "المعرف المرسل (clientRequestId) مستخدم مسبقاً لعملية صرف أخرى بنطاق أو مصدر أو مبلغ مختلف",
+          doThis: "حدّث الشاشة وأعد إرسال طلب الصرف بمعرف طلب جديد",
+        }),
+      });
+    }
+
     const [existingReceipt] = await tx
       .select({ voucherNumber: receipts.voucherNumber })
       .from(receipts)

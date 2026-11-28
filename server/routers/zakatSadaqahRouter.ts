@@ -170,6 +170,7 @@ export const zakatSadaqahRouter = router({
         fixedAmount: nonNegMoneyString,
         branchScopeId: z.number().int().positive().nullish(),
         retroactiveCurrentMonth: z.boolean().optional(),
+        retroactiveMonth: ymString.optional(),
       }),
     )
     .mutation(({ input, ctx }) => {

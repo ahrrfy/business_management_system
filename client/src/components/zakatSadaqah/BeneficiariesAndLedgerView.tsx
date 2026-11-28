@@ -28,11 +28,11 @@ type BeneficiaryRow = RouterOutputs["zakatSadaqah"]["listBeneficiaries"][number]
 type DisbursementRow = RouterOutputs["zakatSadaqah"]["listDisbursements"][number];
 
 interface BeneficiariesAndLedgerViewProps {
-  canManage: boolean;
+  canManageBeneficiaries: boolean;
 }
 
 export function BeneficiariesAndLedgerView({
-  canManage,
+  canManageBeneficiaries: canManage,
 }: BeneficiariesAndLedgerViewProps) {
   const utils = trpc.useUtils();
   const beneficiariesQuery = trpc.zakatSadaqah.listBeneficiaries.useQuery();

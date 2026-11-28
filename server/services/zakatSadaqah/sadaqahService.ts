@@ -46,7 +46,7 @@ import {
 } from "./invoiceHook";
 import {
   assertRolesPostingReadinessTx,
-  postSadaqahInterbranchTransferTx,
+  reconcileCompanyRunInterbranchLedgerTx,
 } from "./posting";
 import { getFinancialPosition } from "../reportsFinancialService";
 
@@ -192,6 +192,7 @@ export async function upsertSadaqahRule(
     fixedAmount: string;
     branchScopeId?: number | null;
     retroactiveCurrentMonth?: boolean;
+    retroactiveMonth?: string;
   },
   actor: Actor,
 ) {
@@ -259,14 +260,67 @@ export async function upsertSadaqahRule(
     }
 
     if (input.retroactiveCurrentMonth && input.isActive) {
-      const currentMonth = toDateStr().slice(0, 7);
+      const targetMonth = assertValidMonth(
+        input.retroactiveMonth ?? toDateStr().slice(0, 7),
+      );
+      if (targetMonth < SADAQAH_EFFECTIVE_START_MONTH) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "لا يمكن تطبيق القاعدة بأثر رجعي على شهر يسبق بدء المنظومة",
+            why: `الشهر المحدد (${targetMonth}) أقدم من تاريخ بدء المنظومة الرسمي (${SADAQAH_EFFECTIVE_START_MONTH})`,
+            doThis: `اختر شهر (${SADAQAH_EFFECTIVE_START_MONTH}) أو ما بعده`,
+          }),
+        });
+      }
+
+      const monthRuns = await tx
+        .select()
+        .from(sadaqahMonthlyRuns)
+        .where(
+          and(
+            eq(sadaqahMonthlyRuns.month, targetMonth),
+            ...(targetBranchScope != null
+              ? [
+                  sql`(${sadaqahMonthlyRuns.branchId} IS NULL OR ${sadaqahMonthlyRuns.branchId} = ${targetBranchScope})`,
+                ]
+              : []),
+          ),
+        )
+        .for("update");
+
+      const lockedRun = monthRuns.find(
+        (r) => r.status === "DISBURSED" || money(r.paidAmount).gt(0),
+      );
+      if (lockedRun) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "لا يمكن إعادة احتساب فواتير شهر صُرف مسيّره فعلياً",
+            why: `مسيّر شهر (${targetMonth}) في حالة (${lockedRun.status}) وتم صرف مبالغ منه، لذا لا تُعدل تخصيصاته بأثر رجعي`,
+            doThis:
+              "أوقف خيار التحديث الرجعي لحفظ القاعدة على الفواتير الجديدة فقط، أو اختر شهراً مفتوحاً غير مصروف",
+          }),
+        });
+      }
+
       await reconcileMonthSadaqahPoolInTx(
         tx,
-        currentMonth,
+        targetMonth,
         actor.userId,
-        input.branchScopeId ?? null,
+        targetBranchScope,
         { forceCurrentRule: true },
       );
+
+      for (const openRun of monthRuns) {
+        if (openRun.status === "APPROVED" && money(openRun.paidAmount).isZero()) {
+          await revalidateApprovedSadaqahRunTx(
+            tx,
+            Number(openRun.id),
+            actor.userId,
+          );
+        }
+      }
     }
 
     await logAuditTx(tx, actor, {
@@ -789,6 +843,7 @@ export async function prepareMonthlySadaqahRunTx(
       .set({
         grossAllocated: snap.totals.grossAllocated,
         carryoverDeducted: snap.totals.carryoverDeducted,
+        carryoverAllocationsJson: snap.plannedCarrySlices,
         netPayable: snap.totals.netPayable,
         remainingCarryoverOut: snap.totals.remainingCarryoverOut,
         qualifiedInvoiceCount: snap.qualifiedInvoiceCount,
@@ -803,12 +858,15 @@ export async function prepareMonthlySadaqahRunTx(
       })
       .where(eq(sadaqahMonthlyRuns.id, runId));
 
-    // تحرير ارتباطات التخصيصات وأرصدة المقاصة المرحّلة عند إعادة مسيّر معتمد غير مدفوع إلى بانتظار الاعتماد
+    // تحرير ارتباطات التخصيصات وأرصدة المقاصة المرحّلة وعكس أي قيود تسوية عابرة للفروع عند إعادة مسيّر معتمد غير مدفوع إلى بانتظار الاعتماد
     await tx
       .update(sadaqahInvoiceAllocations)
       .set({ settledInRunId: null })
       .where(eq(sadaqahInvoiceAllocations.settledInRunId, runId));
     await syncCarryoversLedgerTx(tx);
+    if (branchId == null) {
+      await reconcileCompanyRunInterbranchLedgerTx(tx, runId, actor.userId);
+    }
   }
 
   return {
@@ -868,187 +926,6 @@ async function assertIndependentOrOwnerApproverTx(
     });
   }
   return isOwner;
-}
-
-/**
- * يحسب صافي التزام الصدقة النقدي لكل فرع في مسيّر موحّد للشركة بعد مقاصة أرصدة الترحيل،
- * ويُثبت قيود التسوية البينية (INTERBRANCH_CLEARING) لأي مقاصة ترحيل عابرة للفروع (فرع أ استُهلك رصيده
- * المقدم لتغطية استحقاق فرع ب)، بما في ذلك الحالة التي تغطي فيها المقاصة كامل المسيّر دون صرف نقدي!
- */
-async function syncCrossBranchCarryoverClearingTx(
-  tx: Tx,
-  run: typeof sadaqahMonthlyRuns.$inferSelect,
-  actorUserId: number,
-): Promise<Map<number, Decimal>> {
-  const runId = Number(run.id);
-  const allocByBranchRows = await tx
-    .select({
-      branchId: sadaqahInvoiceAllocations.branchId,
-      gross: sql<string>`CAST(COALESCE(SUM(${sadaqahInvoiceAllocations.allocatedAmount}), 0) AS CHAR)`,
-    })
-    .from(sadaqahInvoiceAllocations)
-    .where(
-      and(
-        eq(sadaqahInvoiceAllocations.settledInRunId, runId),
-        eq(sadaqahInvoiceAllocations.status, "ELIGIBLE_ACCRUED"),
-      ),
-    )
-    .groupBy(sadaqahInvoiceAllocations.branchId)
-    .orderBy(sadaqahInvoiceAllocations.branchId);
-
-  const grossLeftByBranch = new Map<number, Decimal>();
-  for (const r of allocByBranchRows) {
-    grossLeftByBranch.set(Number(r.branchId), round2(money(r.gross)));
-  }
-
-  if (run.branchId != null) {
-    return grossLeftByBranch;
-  }
-
-  let carryBudget = round2(money(run.carryoverDeducted));
-  const carryLeftByBranch = new Map<number, Decimal>();
-  if (carryBudget.gt(0)) {
-    const persistedSlices = Array.isArray(run.carryoverAllocationsJson)
-      ? run.carryoverAllocationsJson
-      : [];
-    if (persistedSlices.length > 0) {
-      for (const sl of persistedSlices) {
-        if (carryBudget.lte(0)) break;
-        const b = Number(sl.branchId);
-        const take = Decimal.min(carryBudget, round2(money(sl.amount)));
-        if (take.gt(0)) {
-          carryLeftByBranch.set(
-            b,
-            round2((carryLeftByBranch.get(b) ?? money(0)).plus(take)),
-          );
-          carryBudget = round2(carryBudget.minus(take));
-        }
-      }
-    } else {
-      const carryRows = await tx
-        .select({
-          branchId: sadaqahCarryovers.branchId,
-          appliedAmount: sadaqahCarryovers.appliedAmount,
-        })
-        .from(sadaqahCarryovers)
-        .where(eq(sadaqahCarryovers.appliedInRunId, runId))
-        .orderBy(sadaqahCarryovers.id);
-      for (const cr of carryRows) {
-        if (carryBudget.lte(0)) break;
-        const b = Number(cr.branchId);
-        const take = Decimal.min(carryBudget, round2(money(cr.appliedAmount)));
-        if (take.gt(0)) {
-          carryLeftByBranch.set(
-            b,
-            round2((carryLeftByBranch.get(b) ?? money(0)).plus(take)),
-          );
-          carryBudget = round2(carryBudget.minus(take));
-        }
-      }
-    }
-  }
-
-  // 1) مقاصة داخل الفرع الواحد أولاً (لا تحتاج قيد تسوية بين الفروع)
-  for (const [b, cAmt] of Array.from(carryLeftByBranch.entries()).sort(
-    (a, z) => a[0] - z[0],
-  )) {
-    if (cAmt.lte(0)) continue;
-    const gAmt = grossLeftByBranch.get(b) ?? money(0);
-    if (gAmt.lte(0)) continue;
-    const same = Decimal.min(cAmt, gAmt);
-    carryLeftByBranch.set(b, round2(cAmt.minus(same)));
-    grossLeftByBranch.set(b, round2(gAmt.minus(same)));
-  }
-
-  // 2) مقاصة عابرة للفروع: ترحيل الفرع A يخفض التزام الفرع B عبر INTERBRANCH_CLEARING (origin=B, funding=A)
-  // نخزن الصافي الموقّع لكل زوج فروع مرتب (minB:maxB): موجب = تدفق origin=minB -> funding=maxB
-  const targetSignedByPair = new Map<string, Decimal>();
-  for (const [carryBranchA, initRemCarry] of Array.from(
-    carryLeftByBranch.entries(),
-  ).sort((a, z) => a[0] - z[0])) {
-    let remCarry = initRemCarry;
-    if (remCarry.lte(0)) continue;
-    for (const [allocBranchB, remGross] of Array.from(
-      grossLeftByBranch.entries(),
-    ).sort((a, z) => a[0] - z[0])) {
-      if (remCarry.lte(0)) break;
-      if (allocBranchB === carryBranchA || remGross.lte(0)) continue;
-      const cross = Decimal.min(remCarry, remGross);
-      if (cross.gt(0)) {
-        remCarry = round2(remCarry.minus(cross));
-        carryLeftByBranch.set(carryBranchA, remCarry);
-        grossLeftByBranch.set(allocBranchB, round2(remGross.minus(cross)));
-        const minB = Math.min(allocBranchB, carryBranchA);
-        const maxB = Math.max(allocBranchB, carryBranchA);
-        const pairKey = `${minB}:${maxB}`;
-        const signed = allocBranchB === minB ? cross : cross.neg();
-        targetSignedByPair.set(
-          pairKey,
-          round2((targetSignedByPair.get(pairKey) ?? money(0)).plus(signed)),
-        );
-      }
-    }
-  }
-
-  const existingCarryIbRows = await tx
-    .select({
-      amount: accountingEntries.amount,
-      dedupeKey: accountingEntries.dedupeKey,
-    })
-    .from(accountingEntries)
-    .where(
-      sql`${accountingEntries.dedupeKey} LIKE ${`SADAQAH_INTERBRANCH_OUT:CARRY:RUN:${runId}:%`}`,
-    );
-
-  const postedSignedByPair = new Map<string, Decimal>();
-  for (const row of existingCarryIbRows) {
-    const m = (row.dedupeKey ?? "").match(
-      /^SADAQAH_INTERBRANCH_OUT:CARRY:RUN:\d+:O(\d+):F(\d+):S\d+$/,
-    );
-    if (!m) continue;
-    const orig = Number(m[1]);
-    const fund = Number(m[2]);
-    const minB = Math.min(orig, fund);
-    const maxB = Math.max(orig, fund);
-    const pairKey = `${minB}:${maxB}`;
-    const amt = round2(money(row.amount));
-    const signed = orig === minB ? amt : amt.neg();
-    postedSignedByPair.set(
-      pairKey,
-      round2((postedSignedByPair.get(pairKey) ?? money(0)).plus(signed)),
-    );
-  }
-
-  const allPairKeys = Array.from(
-    new Set([
-      ...Array.from(targetSignedByPair.keys()),
-      ...Array.from(postedSignedByPair.keys()),
-    ]),
-  ).sort();
-
-  let seq = existingCarryIbRows.length;
-  for (const pairKey of allPairKeys) {
-    const [minBStr, maxBStr] = pairKey.split(":");
-    const minB = Number(minBStr);
-    const maxB = Number(maxBStr);
-    const target = targetSignedByPair.get(pairKey) ?? money(0);
-    const posted = postedSignedByPair.get(pairKey) ?? money(0);
-    const diff = round2(target.minus(posted));
-    if (diff.isZero()) continue;
-    seq += 1;
-    const originBranchId = diff.gt(0) ? minB : maxB;
-    const fundingBranchId = diff.gt(0) ? maxB : minB;
-    await postSadaqahInterbranchTransferTx(tx, {
-      originBranchId,
-      fundingBranchId,
-      amount: diff.abs(),
-      dedupeSuffix: `CARRY:RUN:${runId}:O${originBranchId}:F${fundingBranchId}:S${seq}`,
-      createdBy: actorUserId,
-      notes: `مقاصة ترحيل صدقة عابر للفروع — مسيّر شهر (${run.month}) #${runId}`,
-    });
-  }
-
-  return grossLeftByBranch;
 }
 
 export async function approveMonthlySadaqahRunTx(
@@ -1159,7 +1036,7 @@ export async function approveMonthlySadaqahRunTx(
     .where(eq(sadaqahMonthlyRuns.id, runId))
     .limit(1);
   if (updated && updated.branchId == null) {
-    await syncCrossBranchCarryoverClearingTx(tx, updated, actor.userId);
+    await reconcileCompanyRunInterbranchLedgerTx(tx, runId, actor.userId);
   }
   return updated!;
 }
@@ -1250,9 +1127,9 @@ async function revalidateApprovedSadaqahRunTx(
     .where(eq(sadaqahMonthlyRuns.id, runId))
     .limit(1);
   if (updated && updated.branchId == null) {
-    await syncCrossBranchCarryoverClearingTx(
+    await reconcileCompanyRunInterbranchLedgerTx(
       tx,
-      updated,
+      runId,
       actorUserId ?? Number(run.createdBy),
     );
   }
@@ -1298,7 +1175,30 @@ export async function disburseMonthlySadaqahRun(
       });
     }
 
+    const [existingDisb] = await tx
+      .select()
+      .from(charityDisbursements)
+      .where(eq(charityDisbursements.clientRequestId, input.clientRequestId.trim()))
+      .limit(1);
+
     let targetRunId = input.runId ?? null;
+    if (targetRunId == null && existingDisb) {
+      const scopeKey =
+        scope.branchId != null ? `BRANCH:${scope.branchId}` : "COMPANY";
+      const [existingScopeRun] = await tx
+        .select({ id: sadaqahMonthlyRuns.id })
+        .from(sadaqahMonthlyRuns)
+        .where(
+          and(
+            eq(sadaqahMonthlyRuns.month, month),
+            eq(sadaqahMonthlyRuns.scopeKey, scopeKey),
+          ),
+        )
+        .limit(1);
+      if (existingScopeRun) {
+        targetRunId = Number(existingScopeRun.id);
+      }
+    }
     if (targetRunId == null) {
       const prepared = await prepareMonthlySadaqahRunTx(
         tx,
@@ -1347,12 +1247,7 @@ export async function disburseMonthlySadaqahRun(
       });
     }
 
-    // فحص تكرار طلب الصرف أولاً قبل إعادة التحقق أو رفض حالة DISBURSED
-    const [existingDisb] = await tx
-      .select()
-      .from(charityDisbursements)
-      .where(eq(charityDisbursements.clientRequestId, input.clientRequestId.trim()))
-      .limit(1);
+    // فحص تكرار طلب الصرف أولاً مع التحقق الصارم من تطابق نوع ومصدر وفرع ومبلغ السند قبل إعادة التشغيل
     if (existingDisb) {
       const replayed = await executeCharityDisbursementInTx(
         tx,
@@ -1439,95 +1334,6 @@ export async function disburseMonthlySadaqahRun(
       actor,
     );
 
-    // عند صرف مسيّر موحّد للشركة من خزينة فرع تمويل واحد، نبرئ التزام الفروع المنشئة عبر INTERBRANCH_CLEARING
-    if (run.branchId == null) {
-      const fundingBranchId = Number(input.branchId);
-      const branchNet = await syncCrossBranchCarryoverClearingTx(
-        tx,
-        run,
-        actor.userId,
-      );
-
-      // طرح الدفعات الجزئية السابقة المسددة على هذا المسيّر لكل فرع
-      const priorDisbs = await tx
-        .select({
-          id: charityDisbursements.id,
-          branchId: charityDisbursements.branchId,
-          amount: charityDisbursements.amount,
-        })
-        .from(charityDisbursements)
-        .where(
-          and(
-            eq(charityDisbursements.sadaqahRunId, Number(run.id)),
-            sql`${charityDisbursements.id} <> ${disb.disbursementId}`,
-          ),
-        );
-      if (priorDisbs.length > 0) {
-        const priorIbOuts = await tx
-          .select({
-            branchId: accountingEntries.branchId,
-            amount: accountingEntries.amount,
-            dedupeKey: accountingEntries.dedupeKey,
-          })
-          .from(accountingEntries)
-          .where(
-            sql`${accountingEntries.dedupeKey} LIKE ${`SADAQAH_INTERBRANCH_OUT:RUN:${Number(run.id)}:D%`}`,
-          );
-        for (const pd of priorDisbs) {
-          const pdPrefix = `SADAQAH_INTERBRANCH_OUT:RUN:${Number(run.id)}:D${Number(pd.id)}:B`;
-          let ibSum = money(0);
-          for (const ib of priorIbOuts) {
-            if ((ib.dedupeKey ?? "").startsWith(pdPrefix) && ib.branchId != null) {
-              const b = Number(ib.branchId);
-              const amt = round2(money(ib.amount));
-              ibSum = round2(ibSum.plus(amt));
-              branchNet.set(
-                b,
-                Decimal.max(0, round2((branchNet.get(b) ?? money(0)).minus(amt))),
-              );
-            }
-          }
-          const ownSettled = Decimal.max(0, round2(money(pd.amount).minus(ibSum)));
-          if (ownSettled.gt(0)) {
-            const fb = Number(pd.branchId);
-            branchNet.set(
-              fb,
-              Decimal.max(
-                0,
-                round2((branchNet.get(fb) ?? money(0)).minus(ownSettled)),
-              ),
-            );
-          }
-        }
-      }
-
-      // توزيع الدفعة الحالية: تسوية حصة فرع التمويل نفسه أولاً، ثم نقل حصص الفروع الأخرى عبر حساب جاري الفروع
-      let leftToAllocate = payAmountD;
-      const ownRemaining = branchNet.get(fundingBranchId) ?? money(0);
-      if (ownRemaining.gt(0)) {
-        const ownShare = Decimal.min(leftToAllocate, ownRemaining);
-        leftToAllocate = round2(leftToAllocate.minus(ownShare));
-      }
-      for (const [origBranchId, rem] of Array.from(branchNet.entries()).sort(
-        (a, b) => a[0] - b[0],
-      )) {
-        if (leftToAllocate.lte(0)) break;
-        if (origBranchId === fundingBranchId || rem.lte(0)) continue;
-        const share = Decimal.min(leftToAllocate, rem);
-        if (share.gt(0)) {
-          await postSadaqahInterbranchTransferTx(tx, {
-            originBranchId: origBranchId,
-            fundingBranchId,
-            amount: share,
-            dedupeSuffix: `RUN:${Number(run.id)}:D${disb.disbursementId}:B${origBranchId}`,
-            createdBy: actor.userId,
-            notes: `تسوية صدقة شهر (${run.month}) بين الفروع — مسيّر #${Number(run.id)}`,
-          });
-          leftToAllocate = round2(leftToAllocate.minus(share));
-        }
-      }
-    }
-
     const nextPaidD = round2(money(run.paidAmount).plus(payAmountD));
     const nextStatus = nextPaidD.gte(money(run.netPayable))
       ? "DISBURSED"
@@ -1540,6 +1346,14 @@ export async function disburseMonthlySadaqahRun(
         status: nextStatus,
       })
       .where(eq(sadaqahMonthlyRuns.id, Number(run.id)));
+
+    if (run.branchId == null) {
+      await reconcileCompanyRunInterbranchLedgerTx(
+        tx,
+        Number(run.id),
+        actor.userId,
+      );
+    }
 
     return {
       ...disb,

@@ -16,7 +16,9 @@ type OverviewData = RouterOutputs["zakatSadaqah"]["overview"];
 
 interface ExecutiveCharityCockpitProps {
   data: OverviewData;
-  canManage: boolean;
+  canEditRule: boolean;
+  canDisburseSadaqah: boolean;
+  showZakatCard?: boolean;
   onOpenRuleSheet: () => void;
   onDisburseSadaqah: () => void;
   onSwitchTab: (tab: "sadaqah" | "zakat" | "ledger") => void;
@@ -24,7 +26,9 @@ interface ExecutiveCharityCockpitProps {
 
 export function ExecutiveCharityCockpit({
   data,
-  canManage,
+  canEditRule,
+  canDisburseSadaqah,
+  showZakatCard = true,
   onOpenRuleSheet,
   onDisburseSadaqah,
   onSwitchTab,
@@ -61,7 +65,7 @@ export function ExecutiveCharityCockpit({
                 ? "تم صرف مستحق الشهر بالكامل"
                 : `بدء السريان: ${data.effectiveStartMonth}`}
           </div>
-          {canManage && netPayableD.gt(0) && (
+          {canDisburseSadaqah && netPayableD.gt(0) && (
             <Button
               size="sm"
               className="w-full mt-1"
@@ -106,7 +110,7 @@ export function ExecutiveCharityCockpit({
               </div>
             )}
           </div>
-          {canManage && (
+          {canEditRule && (
             <Button
               variant="outline"
               size="sm"
@@ -119,46 +123,48 @@ export function ExecutiveCharityCockpit({
         </CardContent>
       </Card>
 
-      <Card>
-        <CardContent className="p-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-muted-foreground">
-              فريضة الزكاة السنوية (حقوق الملكية)
-            </span>
-            <Scale className="size-4 text-primary shrink-0" />
-          </div>
-          <div className="text-xl font-extrabold tabular-nums">
-            {data.zakatKpi.latestAssessmentId
-              ? fmtAr(
-                  zakatRemainingD.gt(0)
-                    ? data.zakatKpi.remainingZakatUnpaid
-                    : data.zakatKpi.zakatDueAmount,
-                )
-              : "لم تحتسب بعد"}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            {data.zakatKpi.latestAssessmentNumber ? (
-              <>
-                <span>{data.zakatKpi.latestAssessmentNumber}</span>
-                <Badge variant="secondary">
-                  {zakatAssessmentStatusCompact(data.zakatKpi.latestStatus)}
-                </Badge>
-              </>
-            ) : (
-              <span>تقييم افتراضي بسعر البيع قابل للتبديل</span>
-            )}
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="w-full"
-            onClick={() => onSwitchTab("zakat")}
-          >
-            فتح ورقة عمل الزكاة
-            <ArrowUpRight className="size-3.5 ms-1" />
-          </Button>
-        </CardContent>
-      </Card>
+      {showZakatCard && (
+        <Card>
+          <CardContent className="p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-muted-foreground">
+                فريضة الزكاة السنوية (حقوق الملكية)
+              </span>
+              <Scale className="size-4 text-primary shrink-0" />
+            </div>
+            <div className="text-xl font-extrabold tabular-nums">
+              {data.zakatKpi.latestAssessmentId
+                ? fmtAr(
+                    zakatRemainingD.gt(0)
+                      ? data.zakatKpi.remainingZakatUnpaid
+                      : data.zakatKpi.zakatDueAmount,
+                  )
+                : "لم تحتسب بعد"}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+              {data.zakatKpi.latestAssessmentNumber ? (
+                <>
+                  <span>{data.zakatKpi.latestAssessmentNumber}</span>
+                  <Badge variant="secondary">
+                    {zakatAssessmentStatusCompact(data.zakatKpi.latestStatus)}
+                  </Badge>
+                </>
+              ) : (
+                <span>تقييم افتراضي بسعر البيع قابل للتبديل</span>
+              )}
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full"
+              onClick={() => onSwitchTab("zakat")}
+            >
+              فتح ورقة عمل الزكاة
+              <ArrowUpRight className="size-3.5 ms-1" />
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardContent className="p-4 space-y-2.5">

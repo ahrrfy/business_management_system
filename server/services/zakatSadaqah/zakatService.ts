@@ -898,10 +898,6 @@ export async function disburseZakatAssessment(
       });
     }
 
-    if (cert.status === "DRAFT" || cert.status === "PENDING_APPROVAL") {
-      cert = await approveZakatAssessmentTx(tx, Number(cert.id), actor);
-    }
-
     const [existingDisb] = await tx
       .select()
       .from(charityDisbursements)
@@ -938,6 +934,10 @@ export async function disburseZakatAssessment(
           ),
         ),
       };
+    }
+
+    if (cert.status === "DRAFT" || cert.status === "PENDING_APPROVAL") {
+      cert = await approveZakatAssessmentTx(tx, Number(cert.id), actor);
     }
 
     const remainingD = round2(

@@ -25,6 +25,7 @@ import { money, round2, toDateStr, toDbMoney } from "../money";
 import {
   postSadaqahAccrualEntryTx,
   postSadaqahReversalEntryTx,
+  reconcileCompanyRunInterbranchLedgerTx,
 } from "./posting";
 
 export interface ActiveSadaqahRuleRow extends SadaqahRuleConfig {
@@ -739,6 +740,12 @@ export async function syncInvoiceSadaqahInTx(
           reasonSnapshot: evaluation.reasonAr.slice(0, 500),
         })
         .where(eq(sadaqahInvoiceAllocations.id, Number(existing!.id)));
+
+      await reconcileCompanyRunInterbranchLedgerTx(
+        tx,
+        partiallyPaidApprovedRun.id,
+        actorUserId,
+      );
     }
     return;
   }

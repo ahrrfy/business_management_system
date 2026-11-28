@@ -32,12 +32,16 @@ interface SadaqahRuleSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   month: string;
+  lockedBranchId?: number | null;
+  canUpgradeStatutory?: boolean;
 }
 
 export function SadaqahRuleSheet({
   open,
   onOpenChange,
   month,
+  lockedBranchId = null,
+  canUpgradeStatutory = true,
 }: SadaqahRuleSheetProps) {
   const utils = trpc.useUtils();
   const ruleQuery = trpc.zakatSadaqah.getRule.useQuery(undefined, {
@@ -69,11 +73,20 @@ export function SadaqahRuleSheet({
       ruleQuery.data.fixedAmount === "0.00" ? "250" : ruleQuery.data.fixedAmount,
     );
     setBranchScopeId(
-      ruleQuery.data.branchScopeId != null
-        ? String(ruleQuery.data.branchScopeId)
-        : "",
+      lockedBranchId != null
+        ? String(lockedBranchId)
+        : ruleQuery.data.branchScopeId != null
+          ? String(ruleQuery.data.branchScopeId)
+          : "",
     );
-  }, [ruleQuery.data]);
+  }, [lockedBranchId, ruleQuery.data]);
+
+  const effectiveBranchScopeId =
+    lockedBranchId != null
+      ? lockedBranchId
+      : branchScopeId
+        ? Number(branchScopeId)
+        : null;
 
   const previewInputValid =
     /^\d+(\.\d{1,2})?$/.test(minInvoiceAmount || "0") &&
@@ -88,7 +101,7 @@ export function SadaqahRuleSheet({
       minInvoiceAmount: minInvoiceAmount || "0",
       ratePercent: ratePercent || "0",
       fixedAmount: fixedAmount || "0",
-      branchScopeId: branchScopeId ? Number(branchScopeId) : null,
+      branchScopeId: effectiveBranchScopeId,
       month,
       sampleInvoiceAmount: sampleSale || "0",
       sampleInvoiceProfit: sampleProfit || "0",
@@ -138,8 +151,9 @@ export function SadaqahRuleSheet({
       minInvoiceAmount: minInvoiceAmount || "0",
       ratePercent: mode === "PROFIT_PERCENTAGE" ? ratePercent || "0" : "0",
       fixedAmount: mode === "FIXED_AMOUNT" ? fixedAmount || "0" : "0",
-      branchScopeId: branchScopeId ? Number(branchScopeId) : null,
+      branchScopeId: effectiveBranchScopeId,
       retroactiveCurrentMonth: isActive ? retroactiveCurrentMonth : false,
+      retroactiveMonth: isActive && retroactiveCurrentMonth ? month : undefined,
     });
   }
 
@@ -177,15 +191,17 @@ export function SadaqahRuleSheet({
                 <p className="font-semibold">
                   يتطلب القيد المزدوج المفعّل ترقية إصدار الدليل العراقي الموحد لربط حسابات الصدقة والزكاة الجديدة.
                 </p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={upgradeStatutoryMutation.isPending}
-                  onClick={() => upgradeStatutoryMutation.mutate({})}
-                >
-                  تجهيز مسودة ترقية الدليل النظامي الآن
-                </Button>
+                {canUpgradeStatutory && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={upgradeStatutoryMutation.isPending}
+                    onClick={() => upgradeStatutoryMutation.mutate({})}
+                  >
+                    تجهيز مسودة ترقية الدليل النظامي الآن
+                  </Button>
+                )}
               </div>
             )}
             <div className="flex items-center justify-between gap-3 rounded-md border bg-muted/40 p-3">
@@ -271,15 +287,24 @@ export function SadaqahRuleSheet({
               <Label htmlFor="sadaqah-branch-scope">نطاق الفروع</Label>
               <AppSelect
                 id="sadaqah-branch-scope"
-                value={branchScopeId}
+                value={
+                  lockedBranchId != null ? String(lockedBranchId) : branchScopeId
+                }
+                disabled={lockedBranchId != null}
                 onValueChange={setBranchScopeId}
               >
-                <option value="">جميع فروع الشركة</option>
-                {(branchesQuery.data ?? []).map((b) => (
-                  <option key={b.id} value={String(b.id)}>
-                    {b.name}
-                  </option>
-                ))}
+                {lockedBranchId == null && (
+                  <option value="">جميع فروع الشركة</option>
+                )}
+                {(branchesQuery.data ?? [])
+                  .filter(
+                    (b) => lockedBranchId == null || b.id === lockedBranchId,
+                  )
+                  .map((b) => (
+                    <option key={b.id} value={String(b.id)}>
+                      {b.name}
+                    </option>
+                  ))}
               </AppSelect>
             </div>
 

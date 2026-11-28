@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { CheckCircle2, Printer, Save } from "lucide-react";
+import { CheckCircle2, Printer, RefreshCw, Save } from "lucide-react";
 import { DataTable } from "@/components/data-table/DataTable";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -35,18 +35,23 @@ import type { DisburseTarget } from "./DisburseCharityDialog";
 type AssessmentRow = RouterOutputs["zakatSadaqah"]["listZakatAssessments"][number];
 
 interface ZakatAnnualWorksheetViewProps {
-  canManage: boolean;
+  canSaveDraft: boolean;
+  canApprove: boolean;
+  canDisburse: boolean;
   onRequestDisburse: (target: DisburseTarget) => void;
 }
 
 export function ZakatAnnualWorksheetView({
-  canManage,
+  canSaveDraft,
+  canApprove,
+  canDisburse,
   onRequestDisburse,
 }: ZakatAnnualWorksheetViewProps) {
   const utils = trpc.useUtils();
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
   const [draftId, setDraftId] = useState<number | null>(null);
+  const [useLiveSnapshot, setUseLiveSnapshot] = useState(false);
   const [label, setLabel] = useState(
     `شهادة زكاة رأس المال السنوية — ${todayStr.slice(0, 4)}`,
   );
@@ -68,7 +73,7 @@ export function ZakatAnnualWorksheetView({
 
   const previewQuery = trpc.zakatSadaqah.zakatPreview.useQuery(
     {
-      draftId,
+      draftId: useLiveSnapshot ? null : draftId,
       asOfDate,
       calendarType,
       goldPrice24kIqd,
@@ -85,6 +90,7 @@ export function ZakatAnnualWorksheetView({
   const saveDraftMutation = trpc.zakatSadaqah.saveZakatDraft.useMutation({
     onSuccess: async (res) => {
       setDraftId(res.id);
+      setUseLiveSnapshot(false);
       notify.ok(
         ACTION_LABELS.saved,
         `حُفظت مسودة الشهادة (${res.assessmentNumber}) — يمكنك تبديل تقييم المخزون قبل الاعتماد النهائي.`,
@@ -92,6 +98,7 @@ export function ZakatAnnualWorksheetView({
       await Promise.all([
         utils.zakatSadaqah.overview.invalidate(),
         utils.zakatSadaqah.listZakatAssessments.invalidate(),
+        utils.zakatSadaqah.zakatPreview.invalidate(),
       ]);
     },
     onError: (err) => notify.err(err),
@@ -100,6 +107,7 @@ export function ZakatAnnualWorksheetView({
   const approveMutation = trpc.zakatSadaqah.approveAssessment.useMutation({
     onSuccess: async (res) => {
       setDraftId(null);
+      setUseLiveSnapshot(false);
       notify.ok(
         ACTION_LABELS.approved,
         `اعتُمدت الشهادة (${res.assessmentNumber}) وخُصمت الفريضة تلقائياً من حقوق الملكية.`,
@@ -107,6 +115,7 @@ export function ZakatAnnualWorksheetView({
       await Promise.all([
         utils.zakatSadaqah.overview.invalidate(),
         utils.zakatSadaqah.listZakatAssessments.invalidate(),
+        utils.zakatSadaqah.zakatPreview.invalidate(),
         utils.reports.financialPosition.invalidate(),
       ]);
     },
@@ -158,52 +167,54 @@ export function ZakatAnnualWorksheetView({
 
   const renderCertificateActions = useCallback(
     (c: AssessmentRow) => {
-      const canEditOrApprove =
-        canManage && (c.status === "DRAFT" || c.status === "PENDING_APPROVAL");
-      const canPay =
-        canManage && D(c.remainingUnpaid).gt(0) && c.status !== "DRAFT";
-      if (!canEditOrApprove && !canPay) return null;
+      const isEditable = c.status === "DRAFT" || c.status === "PENDING_APPROVAL";
+      const showEdit = canSaveDraft && isEditable;
+      const showApprove = canApprove && isEditable;
+      const showPay =
+        canDisburse && D(c.remainingUnpaid).gt(0) && c.status !== "DRAFT";
+      if (!showEdit && !showApprove && !showPay) return null;
       return (
         <div className="flex flex-wrap items-center gap-1.5">
-          {canEditOrApprove && (
-            <>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setDraftId(c.id);
-                  setLabel(c.label);
-                  setAsOfDate(c.asOfDate);
-                  setCalendarType(c.calendarType);
-                  setInventoryValuationMode(c.inventoryValuationMode);
-                  setEquitySourceRole(c.equitySourceRole);
-                  setGoldPrice24kIqd(c.goldPrice24kIqd);
-                  setManualInvAdj(c.manualInventoryAdjustmentIqd);
-                  setDoubtfulAr(c.doubtfulReceivablesDeductionIqd);
-                }}
-              >
-                {ACTION_LABELS.edit}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={approveMutation.isPending}
-                onClick={async () => {
-                  const ok = await confirm({
-                    variant: "warning",
-                    title: `اعتماد الشهادة ${c.assessmentNumber} وخصمها من حقوق الملكية؟`,
-                    description: `سيُخصم مبلغ (${fmtAr(c.zakatDueAmount)}) تلقائياً من (${zakatEquitySourceCompact(c.equitySourceRole)}) إلى مخصص الزكاة المستحقة دون المساس بالمصروفات التشغيلية.`,
-                    confirmText: ACTION_LABELS.approve,
-                  });
-                  if (ok) approveMutation.mutate({ id: c.id });
-                }}
-              >
-                <CheckCircle2 className="size-3.5 me-1" />
-                {ACTION_LABELS.approve}
-              </Button>
-            </>
+          {showEdit && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setDraftId(c.id);
+                setUseLiveSnapshot(false);
+                setLabel(c.label);
+                setAsOfDate(c.asOfDate);
+                setCalendarType(c.calendarType);
+                setInventoryValuationMode(c.inventoryValuationMode);
+                setEquitySourceRole(c.equitySourceRole);
+                setGoldPrice24kIqd(c.goldPrice24kIqd);
+                setManualInvAdj(c.manualInventoryAdjustmentIqd);
+                setDoubtfulAr(c.doubtfulReceivablesDeductionIqd);
+              }}
+            >
+              {ACTION_LABELS.edit}
+            </Button>
           )}
-          {canPay && (
+          {showApprove && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={approveMutation.isPending}
+              onClick={async () => {
+                const ok = await confirm({
+                  variant: "warning",
+                  title: `اعتماد الشهادة ${c.assessmentNumber} وخصمها من حقوق الملكية؟`,
+                  description: `سيُخصم مبلغ (${fmtAr(c.zakatDueAmount)}) تلقائياً من (${zakatEquitySourceCompact(c.equitySourceRole)}) إلى مخصص الزكاة المستحقة دون المساس بالمصروفات التشغيلية.`,
+                  confirmText: ACTION_LABELS.approve,
+                });
+                if (ok) approveMutation.mutate({ id: c.id });
+              }}
+            >
+              <CheckCircle2 className="size-3.5 me-1" />
+              {ACTION_LABELS.approve}
+            </Button>
+          )}
+          {showPay && (
             <Button
               size="sm"
               onClick={() =>
@@ -222,7 +233,7 @@ export function ZakatAnnualWorksheetView({
         </div>
       );
     },
-    [approveMutation, canManage, onRequestDisburse],
+    [approveMutation, canApprove, canDisburse, canSaveDraft, onRequestDisburse],
   );
 
   const certColumns = useMemo<ColumnDef<AssessmentRow>[]>(
@@ -412,7 +423,23 @@ export function ZakatAnnualWorksheetView({
                 <Printer className="size-3.5 me-1.5" />
                 {ACTION_LABELS.print} A4
               </Button>
-              {canManage && (
+              {canSaveDraft && draftId != null && asOfDate === todayStr && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setUseLiveSnapshot((prev) => !prev);
+                    void utils.zakatSadaqah.zakatPreview.invalidate();
+                  }}
+                >
+                  <RefreshCw className="size-3.5 me-1.5" />
+                  {useLiveSnapshot
+                    ? "العودة للقطة المحفوظة"
+                    : "تحديث الجرد الفوري"}
+                </Button>
+              )}
+              {canSaveDraft && (
                 <SubmitButton
                   type="button"
                   size="sm"
@@ -430,7 +457,7 @@ export function ZakatAnnualWorksheetView({
                       goldPrice24kIqd,
                       manualInventoryAdjustmentIqd: manualInvAdj || "0",
                       doubtfulReceivablesDeductionIqd: doubtfulAr || "0",
-                      refreshSnapshot: draftId == null || asOfDate === todayStr,
+                      refreshSnapshot: draftId == null || useLiveSnapshot,
                     })
                   }
                 >

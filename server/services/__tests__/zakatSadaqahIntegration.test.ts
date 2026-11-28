@@ -144,16 +144,18 @@ async function createTestInvoiceWithLedger(params: {
   cost: string;
   paidAmount: string;
   status: "PAID" | "PENDING" | "PARTIALLY_PAID" | "RETURNED" | "CANCELLED";
+  branchId?: number;
   deliveryParcelStatus?: "ASSIGNED" | "DELIVERED" | "RETURNED";
   deliveryMoneyStatus?: "UNSETTLED" | "SETTLED" | "CANCELLED";
   effectiveDate?: Date;
 }) {
   return withTx(async (tx) => {
+    const branchId = params.branchId ?? 1;
     const invDate = params.effectiveDate ?? new Date();
     const [res] = await tx.insert(s.invoices).values({
       invoiceNumber: params.invoiceNumber,
       sourceType: "POS",
-      branchId: 1,
+      branchId,
       subtotal: params.total,
       total: params.total,
       costTotal: params.cost,
@@ -176,7 +178,7 @@ async function createTestInvoiceWithLedger(params: {
     };
     await postEntry(tx, {
       entryType: "SALE",
-      branchId: 1,
+      branchId,
       invoiceId,
       revenue: revD,
       cost: costD,
@@ -208,7 +210,7 @@ async function createTestInvoiceWithLedger(params: {
       const partyId = extractInsertId(partyRes);
       await tx.insert(s.deliveryConsignments).values({
         consignmentNumber: `CN-${params.invoiceNumber}`,
-        branchId: 1,
+        branchId,
         partyId,
         invoiceId,
         sourceType: "INVOICE",
@@ -2353,5 +2355,267 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
     expect(consignAlloc?.realizedProfit).toBe("-80.00");
     expect(consignAlloc?.allocatedAmount).toBe("0.00");
     expect(consignAlloc?.status).toBe("PROTECTED_ZERO");
+  });
+
+  it("reconciles partially paid run returns, reverses reopened carryover clearing, validates replay scope, and applies retroactive rule to selected open month", async () => {
+    await seedTestCompany("ACTIVE");
+    await db().insert(s.branches).values({
+      id: 2,
+      name: "فرع البصرة",
+      code: "BSR",
+      type: "SALES",
+    });
+
+    // تمويل خزينة الفرع 2 لتمكين اختبار الصرف وتعارض clientRequestId
+    await db().insert(s.receipts).values({
+      branchId: 2,
+      shiftId: null,
+      cashBucket: "TREASURY",
+      direction: "IN",
+      amount: "20000000.00",
+      paymentMethod: "CASH",
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      approvedBy: 1,
+      approvedAt: new Date(),
+      executedBy: 1,
+      executedAt: new Date(),
+      createdBy: 1,
+    });
+
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "FIXED_AMOUNT",
+        minInvoiceAmount: "500.00",
+        ratePercent: "0.00",
+        fixedAmount: "100.00",
+      },
+      OWNER_ACTOR,
+    );
+
+    // 1) مسيّر شركة لشهر 2026-11 يضم 100 د.ع من الفرع 1 و100 د.ع من الفرع 2، يُصرف منه 100 د.ع من الفرع 1 ثم تُلغى فاتورة الفرع 1!
+    const invA = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-P8-PARTIAL-A",
+      total: "2000.00",
+      cost: "1000.00",
+      paidAmount: "2000.00",
+      status: "PAID",
+      branchId: 1,
+      effectiveDate: new Date("2026-11-10T10:00:00Z"),
+    });
+    await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-P8-PARTIAL-B",
+      total: "2000.00",
+      cost: "1000.00",
+      paidAmount: "2000.00",
+      status: "PAID",
+      branchId: 2,
+      effectiveDate: new Date("2026-11-11T10:00:00Z"),
+    });
+
+    const novRun = await prepareMonthlySadaqahRun(
+      { month: "2026-11" },
+      ACCOUNTANT_ACTOR,
+    );
+    expect(novRun.netPayable).toBe("200.00");
+    await approveMonthlySadaqahRun({ runId: novRun.runId }, OWNER_ACTOR);
+
+    await disburseMonthlySadaqahRun(
+      {
+        month: "2026-11",
+        runId: novRun.runId,
+        branchId: 1,
+        beneficiaryName: "مصرف خيري معتمد",
+        amount: "100.00",
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        clientRequestId: "disb-p8-shared-key-1",
+      },
+      OWNER_ACTOR,
+    );
+
+    // إلغاء فاتورة الفرع 1 أثناء الصرف الجزئي: يُغلق المسيّر DISBURSED وتُنقل التسوية تلقائياً لتبرئة الفرع 2 وتصفير الفرع 1!
+    await withTx(async (tx) => {
+      await tx
+        .update(s.invoices)
+        .set({ status: "RETURNED", returnedTotal: "2000.00" })
+        .where(eq(s.invoices.id, invA));
+      await syncInvoiceSadaqahInTx(tx, invA, OWNER_ACTOR.userId, {
+        effectiveDate: new Date("2026-11-25T10:00:00Z"),
+      });
+    });
+
+    const fpB1AfterCancel = await getFinancialPosition({ branchId: 1 });
+    const fpB2AfterCancel = await getFinancialPosition({ branchId: 2 });
+    const fpAllAfterCancel = await getFinancialPosition();
+    expect(fpB1AfterCancel.sadaqahPayable).toBe("0.00");
+    expect(fpB1AfterCancel.sadaqahPrepaidAsset).toBe("0.00");
+    expect(fpB1AfterCancel.dueFromBranches).toBe("100.00");
+    expect(fpB2AfterCancel.sadaqahPayable).toBe("0.00");
+    expect(fpB2AfterCancel.dueToBranches).toBe("100.00");
+    expect(fpAllAfterCancel.sadaqahPayable).toBe("0.00");
+    expect(fpAllAfterCancel.sadaqahPrepaidAsset).toBe("0.00");
+
+    // 2) رفض إعادة استخدام clientRequestId عبر فرع أو مسيّر مختلف (مع السماح بالإعادة المتطابقة تماماً)
+    const retryExact = await disburseMonthlySadaqahRun(
+      {
+        month: "2026-11",
+        runId: novRun.runId,
+        branchId: 1,
+        beneficiaryName: "مصرف خيري معتمد",
+        amount: "100.00",
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        clientRequestId: "disb-p8-shared-key-1",
+      },
+      OWNER_ACTOR,
+    );
+    expect(retryExact.replayed).toBe(true);
+
+    // 3) إعادة فتح مسيّر شركة معتمد غير مدفوع استهلك ترحيلاً عابراً للفروع يجب أن يعكس قيد المقاصة البينية فوراً!
+    const decInvB1 = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-P8-DEC-CARRY-SRC",
+      total: "2000.00",
+      cost: "1000.00",
+      paidAmount: "2000.00",
+      status: "PAID",
+      branchId: 1,
+      effectiveDate: new Date("2026-12-05T10:00:00Z"),
+    });
+    const decRun = await prepareMonthlySadaqahRun(
+      { month: "2026-12" },
+      ACCOUNTANT_ACTOR,
+    );
+    await approveMonthlySadaqahRun({ runId: decRun.runId }, OWNER_ACTOR);
+    await disburseMonthlySadaqahRun(
+      {
+        month: "2026-12",
+        runId: decRun.runId,
+        branchId: 1,
+        beneficiaryName: "مصرف خيري معتمد",
+        amount: "100.00",
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        clientRequestId: "disb-p8-dec-1",
+      },
+      OWNER_ACTOR,
+    );
+
+    // محاولة فرع 2 إعادة استخدام clientRequestId الخاص بالفرع 1 على مسيّر خاص به تُرفض بـ CONFLICT دون تسريب بيانات!
+    await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-P8-JAN-B2-1",
+      total: "2000.00",
+      cost: "1000.00",
+      paidAmount: "2000.00",
+      status: "PAID",
+      branchId: 2,
+      effectiveDate: new Date("2027-01-05T10:00:00Z"),
+    });
+    await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-P8-JAN-B2-2",
+      total: "2000.00",
+      cost: "1000.00",
+      paidAmount: "2000.00",
+      status: "PAID",
+      branchId: 2,
+      effectiveDate: new Date("2027-01-06T10:00:00Z"),
+    });
+
+    await expect(
+      disburseMonthlySadaqahRun(
+        {
+          month: "2027-01",
+          branchId: 2,
+          beneficiaryName: "مصرف فرع 2",
+          amount: "100.00",
+          paymentMethod: "CASH",
+          cashBucket: "TREASURY",
+          clientRequestId: "disb-p8-shared-key-1",
+        },
+        { userId: 2, role: "manager", branchId: 2, isOwner: false },
+      ),
+    ).rejects.toThrow();
+
+    // إرجاع فاتورة 2026-12 على الفرع 1 يولّد Carryover بقيمة 100.00 على الفرع 1
+    await withTx(async (tx) => {
+      await tx
+        .update(s.invoices)
+        .set({ status: "RETURNED", returnedTotal: "2000.00" })
+        .where(eq(s.invoices.id, decInvB1));
+      await syncInvoiceSadaqahInTx(tx, decInvB1, OWNER_ACTOR.userId, {
+        effectiveDate: new Date("2027-01-07T10:00:00Z"),
+      });
+    });
+    expect((await getFinancialPosition({ branchId: 1 })).sadaqahPrepaidAsset).toBe(
+      "100.00",
+    );
+
+    // اعتماد مسيّر شركة لشهر 2027-01 (الإجمالي 200 على الفرع 2، يستهلك 100 ترحيل من الفرع 1 -> الصافي 100 غير مصروف بعد)
+    const janRun = await prepareMonthlySadaqahRun(
+      { month: "2027-01" },
+      ACCOUNTANT_ACTOR,
+    );
+    expect(janRun.grossAllocated).toBe("200.00");
+    expect(janRun.carryoverDeducted).toBe("100.00");
+    expect(janRun.netPayable).toBe("100.00");
+    await approveMonthlySadaqahRun({ runId: janRun.runId }, OWNER_ACTOR);
+
+    // بعد الاعتماد تم تصفير الأصل المقدم للفرع 1 وتخفيض التزام الفرع 2 إلى 100.00
+    expect((await getFinancialPosition({ branchId: 1 })).sadaqahPrepaidAsset).toBe(
+      "0.00",
+    );
+    expect((await getFinancialPosition({ branchId: 2 })).sadaqahPayable).toBe(
+      "100.00",
+    );
+
+    // إعادة فتح مسيّر 2027-01 غير المدفوع عبر prepareMonthlySadaqahRun يجب أن يعكس قيد المقاصة ويعيد أصل الفرع 1 والتزام الفرع 2!
+    const janReopened = await prepareMonthlySadaqahRun(
+      { month: "2027-01" },
+      ACCOUNTANT_ACTOR,
+    );
+    expect(janReopened.status).toBe("PENDING_APPROVAL");
+    expect((await getFinancialPosition({ branchId: 1 })).sadaqahPrepaidAsset).toBe(
+      "100.00",
+    );
+    expect((await getFinancialPosition({ branchId: 2 })).sadaqahPayable).toBe(
+      "200.00",
+    );
+
+    // 4) تعديل القاعدة بأثر رجعي لشهر مفتوح محدد (2027-01) يحدّث فواتير 2027-01 حصراً ويرفض الأشهر المصروفة (2026-12)
+    await expect(
+      upsertSadaqahRule(
+        {
+          isActive: true,
+          mode: "FIXED_AMOUNT",
+          minInvoiceAmount: "500.00",
+          ratePercent: "0.00",
+          fixedAmount: "150.00",
+          retroactiveCurrentMonth: true,
+          retroactiveMonth: "2026-12",
+        },
+        OWNER_ACTOR,
+      ),
+    ).rejects.toThrow();
+
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "FIXED_AMOUNT",
+        minInvoiceAmount: "500.00",
+        ratePercent: "0.00",
+        fixedAmount: "150.00",
+        retroactiveCurrentMonth: true,
+        retroactiveMonth: "2027-01",
+      },
+      OWNER_ACTOR,
+    );
+    const janAfterRetro = await prepareMonthlySadaqahRun(
+      { month: "2027-01" },
+      ACCOUNTANT_ACTOR,
+    );
+    expect(janAfterRetro.grossAllocated).toBe("300.00");
+    expect(janAfterRetro.carryoverDeducted).toBe("100.00");
+    expect(janAfterRetro.netPayable).toBe("200.00");
   });
 });
