@@ -1,7 +1,7 @@
 import { useRef, useState, type ChangeEvent, type FocusEvent, type ClipboardEvent, type ComponentProps, type Ref } from "react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { toNormalizedNumber } from "@shared/numberNormalize";
+import { digitsArabicToLatin, toNormalizedNumber } from "@shared/numberNormalize";
 
 /**
  * حقل مبلغ بفواصل آلاف حيّة أثناء الكتابة (١٬٢٣٤٬٥٦٧) — القيمة الخام (بلا فواصل) هي ما
@@ -32,8 +32,9 @@ export interface MoneyInputProps extends Omit<ComponentProps<"input">, "value" |
 
 /** يُبقي فقط أرقاماً + نقطة عشرية واحدة + إشارة سالبة بادئة واحدة (إن سُمح بها)، ويحدّ المنازل العشرية. */
 function sanitizeRaw(input: string, allowNegative: boolean, decimals: number): string {
-  const neg = allowNegative && input.trim().startsWith("-");
-  let s = input.replace(/[^0-9.]/g, "");
+  const normalizedInput = digitsArabicToLatin(input).replace(/٫/g, ".");
+  const neg = allowNegative && normalizedInput.trim().startsWith("-");
+  let s = normalizedInput.replace(/[^0-9.]/g, "");
   const firstDot = s.indexOf(".");
   if (firstDot !== -1) {
     s = s.slice(0, firstDot + 1) + s.slice(firstDot + 1).replace(/\./g, "");

@@ -769,7 +769,7 @@ const catalogRouter = router({
       return r;
     }),
   setStock: storeFulfillmentManagerProcedure
-    .input(z.object({ variantId: z.number().int().positive(), branchId: z.number().int().positive().nullish(), targetQuantity: z.number().int().min(0), notes: z.string().max(200).optional() }))
+    .input(z.object({ variantId: z.number().int().positive(), targetQuantity: z.number().int().min(0), notes: z.string().max(200).optional() }))
     .mutation(async ({ input, ctx }) => {
       const branchId = ctx.fulfillmentBranchId;
       // فصل مهام #٦: يُنشئ طلب تسوية معلَّقاً يعتمده مديرٌ آخر (بدل ضبطٍ فوريّ بفاعلٍ واحد).
@@ -781,7 +781,7 @@ const catalogRouter = router({
       return { requestId: r.requestId, status: "PENDING_APPROVAL" as const };
     }),
   setImage: storeGlobalAdminProcedure
-    .input(z.object({ productId: z.number().int().positive(), url: z.string().max(5_000_000).nullable() }))
+    .input(z.object({ productId: z.number().int().positive(), url: z.string().max(5_000_000).nullable(), imageId: z.number().int().positive().nullish() }))
     .mutation(async ({ input, ctx }) => {
       const r = await setProductPrimaryImage(input);
       await logAudit(ctx, { action: "store.catalog.image", entityType: "product", entityId: input.productId, newValue: { hasImage: input.url != null } });
@@ -1007,13 +1007,24 @@ const notificationsRouter = router({
     return result;
   }),
   approve: storeGlobalAdminProcedure.input(z.object({ campaignId: z.number().int().positive() })).mutation(async ({ input, ctx }) => {
-    const result = await approveStorefrontPushCampaign(input.campaignId, ctx.user.id);
+    const result = await approveStorefrontPushCampaign(input.campaignId, ctx.user.id, {
+      isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
+    });
     await logAudit(ctx, { action: "store.notification_campaign.approve", entityType: "storefrontPushCampaign", entityId: input.campaignId });
     return result;
   }),
   schedule: storeGlobalAdminProcedure.input(z.object({ campaignId: z.number().int().positive(), scheduledAt: z.string().trim().min(10).max(40) })).mutation(async ({ input, ctx }) => {
     const scheduledAt = new Date(input.scheduledAt);
-    if (Number.isNaN(scheduledAt.getTime()) || scheduledAt.getTime() < Date.now() - 60_000) throw new TRPCError({ code: "BAD_REQUEST", message: "موعد الحملة يجب أن يكون حالياً أو في المستقبل." });
+    if (Number.isNaN(scheduledAt.getTime()) || scheduledAt.getTime() < Date.now() - 60_000) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر جدولة حملة الاشعارات",
+          why: "موعد الحملة يجب ان يكون حاليا او في المستقبل",
+          doThis: "اختر موعدا مستقبليا صالحا ثم اعد حفظ الجدولة",
+        }),
+      });
+    }
     const result = await scheduleStorefrontPushCampaign(input.campaignId, scheduledAt);
     await logAudit(ctx, { action: "store.notification_campaign.schedule", entityType: "storefrontPushCampaign", entityId: input.campaignId, newValue: { scheduledAt: scheduledAt.toISOString() } });
     return result;

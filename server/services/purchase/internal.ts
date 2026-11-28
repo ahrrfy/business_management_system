@@ -1,5 +1,6 @@
 // أدوات مشتركة خاصة بحزمة الشراء (يستهلكها order/receive) — غير مُصدَّرة من البرميل purchaseService.ts.
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import Decimal from "decimal.js";
 import { and, eq, like, sql } from "drizzle-orm";
 import { accountingEntries, receipts } from "../../../drizzle/schema";
@@ -13,8 +14,17 @@ import type { Actor } from "../tx";
 export function assertPurchaseBranch(po: { branchId: number | string }, actor: Actor & { role?: string }) {
   const elevated = actor.role === "admin" || actor.isOwner === true;
   if (elevated) return;
-  if (Number(po.branchId) !== actor.branchId) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "لا تستطيع التعديل على فرع آخر" });
+  if (!actor.branchId || !Number.isFinite(actor.branchId) || Number(po.branchId) !== actor.branchId) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر تنفيذ العملية على مستند المشتريات",
+        why: !actor.branchId || !Number.isFinite(actor.branchId)
+          ? "لا يوجد فرع مسند لهذا المستخدم في الجلسة الحالية"
+          : "المستند يتبع فرعا اخر غير مسند لحسابك",
+        doThis: "اعمل ضمن فرعك المسند او اطلب التنفيذ من الادارة العامة",
+      }),
+    });
   }
 }
 

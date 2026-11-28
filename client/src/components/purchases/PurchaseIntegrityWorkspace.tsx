@@ -132,7 +132,7 @@ export type PurchaseIntegrityRow = {
 
 export type MonthCloseBlocker = {
   code: string;
-  severity: "HIGH" | "CRITICAL";
+  severity: "MEDIUM" | "HIGH" | "CRITICAL";
   count: number;
   message: string;
 };
@@ -259,8 +259,17 @@ export function PurchaseIntegrityWorkspace({
     onError: (err) => notify.err(err),
   });
   const [openCase, setOpenCase] = useState(false);
+  const [selectedCaseId, setSelectedCaseId] = useState<number | null>(null);
   const [resolution, setResolution] = useState<PurchaseIntegrityRow | null>(
     null,
+  );
+  const caseDetailQuery = trpc.purchaseIntegrity.get.useQuery(
+    { caseId: selectedCaseId ?? 0 },
+    { enabled: selectedCaseId != null && can("purchaseIntegrity.get") },
+  );
+  const resolutionSourcesQuery = trpc.purchaseIntegrity.resolutionSources.useQuery(
+    { branchId },
+    { enabled: resolution != null && branchId > 0 && can("purchaseIntegrity.resolutionSources") },
   );
   const [decision, setDecision] = useState<{
     row: PurchaseIntegrityRow;
@@ -430,23 +439,37 @@ export function PurchaseIntegrityWorkspace({
         header: "الإجراء",
         cell: ({ row }) => {
           const item = row.original;
+          const inspectBtn = (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setSelectedCaseId(item.id)}
+              disabled={!can("purchaseIntegrity.get")}
+            >
+              سجل الاحداث
+            </Button>
+          );
           if (item.status === "OPEN" || item.status === "IN_REVIEW")
             return (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setResolution(item);
-                  setEvidenceReference("");
-                  setReason("");
-                }}
-                disabled={!can("purchaseIntegrity.requestResolution")}
-              >
-                طلب إقفال القضية
-              </Button>
+              <div className="flex flex-wrap gap-1">
+                {inspectBtn}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setResolution(item);
+                    setEvidenceReference("");
+                    setReason("");
+                  }}
+                  disabled={!can("purchaseIntegrity.requestResolution")}
+                >
+                  طلب إقفال القضية
+                </Button>
+              </div>
             );
-          if (item.status !== "PENDING_RESOLUTION") return "—";
+          if (item.status !== "PENDING_RESOLUTION") return inspectBtn;
           const allowed = canReviewGovernanceRequest(
             currentUserId,
             item.resolutionRequestedBy,
@@ -727,7 +750,11 @@ export function PurchaseIntegrityWorkspace({
                   {blockers.map((blocker) => (
                     <li key={blocker.code} className="rounded border p-2">
                       <span className="font-semibold">
-                        {blocker.severity === "CRITICAL" ? "حرج" : "عالٍ"}
+                        {blocker.severity === "CRITICAL"
+                          ? "حرج"
+                          : blocker.severity === "HIGH"
+                            ? "عال"
+                            : "تحذير"}
                       </span>{" "}
                       — {blocker.message} (
                       {blocker.count.toLocaleString("ar-IQ-u-nu-latn")})
@@ -885,6 +912,14 @@ export function PurchaseIntegrityWorkspace({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
+            {resolutionSourcesQuery.data ? (
+              <div className="rounded border bg-muted/30 p-2 text-xs text-muted-foreground">
+                قضايا الفرع المفتوحة للمراجعة:{" "}
+                <span className="font-semibold text-foreground">
+                  {resolutionSourcesQuery.data.length.toLocaleString("ar-IQ-u-nu-latn")}
+                </span>
+              </div>
+            ) : null}
             <div className="space-y-2">
               <Label htmlFor="integrity-resolution-evidence">
                 مرجع دليل الحل
@@ -983,6 +1018,56 @@ export function PurchaseIntegrityWorkspace({
             >
               تثبيت القرار
             </SubmitButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={selectedCaseId != null}
+        onOpenChange={(open) => !open && setSelectedCaseId(null)}
+      >
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>
+              الخط الزمني وسجل احداث القضية{" "}
+              {caseDetailQuery.data?.caseNumber ?? ""}
+            </DialogTitle>
+            <DialogDescription>
+              سجل تدقيقي غير قابل للتعديل لكافة انتقالات القضية ومصادر الفاعل.
+            </DialogDescription>
+          </DialogHeader>
+          {caseDetailQuery.isLoading ? (
+            <p className="text-sm text-muted-foreground">{ACTION_LABELS.loading}</p>
+          ) : caseDetailQuery.data ? (
+            <div className="space-y-2 text-xs">
+              <div className="rounded border bg-muted/20 p-2.5 space-y-1">
+                <div className="font-semibold text-sm">{caseDetailQuery.data.title}</div>
+                <div className="text-muted-foreground">{caseDetailQuery.data.description}</div>
+              </div>
+              <div className="space-y-1.5">
+                {(caseDetailQuery.data.events ?? []).map((ev) => (
+                  <div key={ev.id} className="rounded border p-2 space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold">{ev.eventType}</span>
+                      <span className="text-muted-foreground">
+                        الفاعل: {ev.actorType === "SYSTEM" ? "النظام الآلي" : `مستخدم #${ev.actorId ?? "—"}`}
+                      </span>
+                    </div>
+                    <div>{ev.reason}</div>
+                    {ev.evidenceReference ? (
+                      <div className="text-muted-foreground">
+                        مرجع الدليل: <bdi dir="ltr">{ev.evidenceReference}</bdi>
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setSelectedCaseId(null)}>
+              اغلاق
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

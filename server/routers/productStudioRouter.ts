@@ -180,6 +180,7 @@ export const productStudioRouter = router({
       z.object({
         imageDataUrl: z.string().min(1).max(6_000_000),
         mode: z.enum(["AI", "REMOVEBG"]).default("AI"),
+        isPreview: z.boolean().optional(),
         productId: z.number().int().positive().optional(),
         barcode: optionalBarcodeString,
         adminOverrideReason,

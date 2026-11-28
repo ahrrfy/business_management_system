@@ -390,8 +390,10 @@ export async function createOffering(
     productUnitId,
     offeringType,
     requiresStudentData: input.requiresStudentData ?? false,
-    // نحن نبيع الاشتراك فقط؛ مدة المنصة وانتهاؤها ليست التزاماً تشغيلياً على نظامنا.
-    subscriptionDurationDays: null,
+    subscriptionDurationDays:
+      input.subscriptionDurationDays != null && Number(input.subscriptionDurationDays) > 0
+        ? Math.max(1, Math.min(3650, Math.trunc(Number(input.subscriptionDurationDays))))
+        : null,
     faceValue,
     faceCurrency: input.faceCurrency?.trim() || null,
     pricingMode,
@@ -668,19 +670,13 @@ export async function updateOffering(
       message: "لا يمكن تغيير اشتراط بيانات الطالب بعد إنشاء العرض؛ أنشئ عرضاً جديداً",
     });
   }
-  if (input.subscriptionDurationDays !== undefined) {
-    const requestedDuration = input.subscriptionDurationDays == null ? null : Number(input.subscriptionDurationDays);
-    const storedDuration = existing.subscriptionDurationDays == null ? null : Number(existing.subscriptionDurationDays);
-    if (requestedDuration !== storedDuration) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: "لا يمكن تغيير مدة اشتراك عرض منشأ؛ أنشئ عرضاً جديداً وعطّل القديم",
-      });
-    }
-  }
-
-  // Build update set — identity and fulfilment semantics are immutable.
   const set: Record<string, unknown> = {};
+  if (input.subscriptionDurationDays !== undefined) {
+    set.subscriptionDurationDays =
+      input.subscriptionDurationDays == null
+        ? null
+        : Math.max(1, Math.min(3650, Math.trunc(Number(input.subscriptionDurationDays))));
+  }
   if (input.faceValue !== undefined) {
     set.faceValue = input.faceValue != null ? toDbMoney(money(input.faceValue)) : null;
   }
@@ -718,6 +714,7 @@ export async function updateOffering(
 
   if (branchScope != null) {
     const centralChanged =
+      (set.subscriptionDurationDays !== undefined && (set.subscriptionDurationDays ?? null) !== (existing.subscriptionDurationDays ?? null)) ||
       (set.faceValue !== undefined && (set.faceValue == null ? existing.faceValue != null : existing.faceValue == null || !money(set.faceValue as string).eq(money(existing.faceValue)))) ||
       (set.faceCurrency !== undefined && (set.faceCurrency ?? null) !== (existing.faceCurrency ?? null)) ||
       (set.pricingMode !== undefined && set.pricingMode !== existing.pricingMode) ||
@@ -892,6 +889,7 @@ export async function listOfferings(db: DB, filters?: OfferingFilters) {
       deviceCode: digitalWallets.code,
       walletName: digitalWallets.name,
       walletIsActive: digitalWallets.isActive,
+      displayOrder: digitalOfferingBranches.displayOrder,
     })
     .from(digitalOfferingBranches)
     .innerJoin(branches, eq(digitalOfferingBranches.branchId, branches.id))

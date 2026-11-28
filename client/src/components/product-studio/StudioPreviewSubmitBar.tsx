@@ -4,6 +4,7 @@ import {
   Image as ImageIcon,
   Loader2,
   RotateCcw,
+  Scissors,
   Send,
   Sparkles,
 } from "lucide-react";
@@ -19,8 +20,11 @@ export interface StudioPreviewSubmitBarProps {
   isSaving?: boolean;
   isAiEnhancing?: boolean;
   fallbackApplied?: boolean;
-  previewMode?: "AI" | "ORIGINAL";
-  onTogglePreviewMode?: (mode: "AI" | "ORIGINAL") => void;
+  previewMode?: "AI" | "REMOVEBG" | "ORIGINAL";
+  onTogglePreviewMode?: (mode: "AI" | "REMOVEBG" | "ORIGINAL") => void;
+  proAvailable?: boolean;
+  isRemovebgPreview?: boolean;
+  onToggleRemovebgPreview?: (isPreview: boolean) => void;
   canAutoApprove?: boolean;
   submitLabel?: string;
   onRetake: () => void;
@@ -39,6 +43,9 @@ export function StudioPreviewSubmitBar({
   fallbackApplied = false,
   previewMode = "AI",
   onTogglePreviewMode,
+  proAvailable = false,
+  isRemovebgPreview = false,
+  onToggleRemovebgPreview,
   canAutoApprove = false,
   submitLabel,
   onRetake,
@@ -75,6 +82,7 @@ export function StudioPreviewSubmitBar({
   };
 
   const isAiActive = previewMode === "AI";
+  const isRemovebgActive = previewMode === "REMOVEBG";
 
   return (
     <div
@@ -82,10 +90,9 @@ export function StudioPreviewSubmitBar({
       data-testid="studio-preview-submit-bar"
       className={`w-full max-w-xl mx-auto space-y-3 sm:space-y-4 ${className}`}
     >
-      {/* 1. خيار النمط بضغطة واحدة: تحسين بالذكاء الاصطناعي vs بدون معالجة (الأصلية) */}
       <div
         data-testid="preview-mode-toggle-group"
-        className="grid grid-cols-2 p-1 bg-muted/60 rounded-xl border border-border/70 text-xs sm:text-sm font-semibold gap-1 shadow-xs"
+        className={`grid ${proAvailable ? "grid-cols-3" : "grid-cols-2"} p-1 bg-muted/60 rounded-xl border border-border/70 text-xs sm:text-sm font-semibold gap-1 shadow-xs`}
       >
         <button
           type="button"
@@ -102,13 +109,30 @@ export function StudioPreviewSubmitBar({
           <span>تحسين بالذكاء الاصطناعي</span>
         </button>
 
+        {proAvailable && (
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={() => onTogglePreviewMode?.("REMOVEBG")}
+            data-testid="toggle-preview-removebg"
+            className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg transition-all ${
+              isRemovebgActive
+                ? "bg-background text-primary shadow-sm font-bold border border-border/50"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Scissors aria-hidden className="size-4 shrink-0 text-primary" />
+            <span>عزل الخلفية Pro</span>
+          </button>
+        )}
+
         <button
           type="button"
           disabled={isSaving}
           onClick={() => onTogglePreviewMode?.("ORIGINAL")}
           data-testid="toggle-preview-original"
           className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg transition-all ${
-            !isAiActive
+            previewMode === "ORIGINAL"
               ? "bg-background text-foreground shadow-sm font-bold border border-border/50"
               : "text-muted-foreground hover:text-foreground"
           }`}
@@ -117,6 +141,18 @@ export function StudioPreviewSubmitBar({
           <span>بدون معالجة (الأصلية)</span>
         </button>
       </div>
+
+      {proAvailable && isRemovebgActive && onToggleRemovebgPreview && (
+        <label className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
+          <input
+            type="checkbox"
+            checked={isRemovebgPreview}
+            disabled={isSaving || isAiEnhancing}
+            onChange={(e) => onToggleRemovebgPreview(e.target.checked)}
+          />
+          <span>معاينة مجانية منخفضة الدقة لتوفير رصيد remove.bg</span>
+        </label>
+      )}
 
       {/* 2. عرض معاينة الصورة الملتقطة / المعالجة */}
       {previewUrl && (
@@ -185,7 +221,7 @@ export function StudioPreviewSubmitBar({
           </div>
 
           {/* تنبيه البديل المحلي الآمن إن طُبق */}
-          {fallbackApplied && isAiActive && !isAiEnhancing && (
+          {fallbackApplied && !isAiEnhancing && (
             <div
               data-testid="ai-fallback-badge"
               className="mt-2 text-[11px] text-muted-foreground bg-muted/50 rounded-lg p-2 px-3 flex items-center justify-between"

@@ -155,7 +155,7 @@ export async function deleteProductImage(
       oldValue: { productId: image.productId, variantId: image.variantId, objectKey: image.objectKey, isPrimary: image.isPrimary, sortOrder: image.sortOrder },
       newValue: { deleted: true, promotedNewPrimary, reason },
     });
-    invalidateProductStudioCaches(companyId, [Number(image.productId)]);
+    invalidateProductStudioCaches(Number((actor as { companyId?: number | null }).companyId ?? companyId) || 1, [Number(image.productId)]);
     return { imageId: input.imageId, promotedNewPrimary };
   });
 }
@@ -222,7 +222,7 @@ export async function setPrimaryProductImage(actor: ProductStudioActor, imageId:
       entityId: String(imageId),
       newValue: { productId: image.productId, variantId: image.variantId },
     });
-    invalidateProductStudioCaches(companyId, [Number(image.productId)]);
+    invalidateProductStudioCaches(Number((actor as { companyId?: number | null }).companyId ?? companyId) || 1, [Number(image.productId)]);
     return { imageId, changed: true as const };
   });
 }
@@ -276,7 +276,7 @@ export async function reorderProductImages(
       entityId: String(input.productId),
       newValue: { orderedImageIds: validIds },
     });
-    invalidateProductStudioCaches(companyId, [Number(input.productId)]);
+    invalidateProductStudioCaches(Number((actor as { companyId?: number | null }).companyId ?? companyId) || 1, [Number(input.productId)]);
     return { updatedCount: position };
   });
 }

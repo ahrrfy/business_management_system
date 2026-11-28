@@ -9,6 +9,7 @@ import {
   type PurchaseIntegrityCode,
   type PurchaseIntegritySeverity,
 } from "../purchaseIntegrityService";
+import { openSystemPurchaseIntegrityCase } from "./integrityCases";
 
 const DEFAULT_CRON = "40 1 * * *";
 const PAGE_SIZE = 200;
@@ -38,7 +39,9 @@ function maxOrdersPerBranch(): number {
  * دورة مراقبة واحدة، قراءة فقط. تُصدّر للاختبار والتشغيل التشخيصي، ولا تخزن نتيجةً
  * في جداول الأعمال ولا تنشئ سنداً أو قيداً.
  */
-export async function runPurchaseIntegrityMonitorOnce(): Promise<PurchaseIntegrityMonitorSummary> {
+export async function runPurchaseIntegrityMonitorOnce(
+  options: { persistSystemCases?: boolean } = {},
+): Promise<PurchaseIntegrityMonitorSummary> {
   const db = getDb();
   if (!db) throw new Error("قاعدة البيانات غير متاحة لمراقب سلامة المشتريات");
 
@@ -77,6 +80,26 @@ export async function runPurchaseIntegrityMonitorOnce(): Promise<PurchaseIntegri
         const typedCode = code as PurchaseIntegrityCode;
         codeCounts[typedCode] = (codeCounts[typedCode] ?? 0) + Number(count);
       }
+      if (options.persistSystemCases) {
+        for (const finding of report.findings) {
+          if (finding.severity !== "CRITICAL" && finding.severity !== "HIGH") continue;
+          try {
+            await openSystemPurchaseIntegrityCase({
+              caseKey: `SYS:${branchId}:${finding.id}`.slice(0, 180),
+              branchId,
+              supplierId: finding.supplierId > 0 ? finding.supplierId : null,
+              purchaseOrderId: finding.purchaseOrderId > 0 ? finding.purchaseOrderId : null,
+              severity: finding.severity,
+              title: `${finding.code} — ${finding.poNumber}`.slice(0, 255),
+              description: finding.summaryAr.slice(0, 1000),
+              evidence: finding.evidence,
+              reason: "اكتشاف آلي من المراقب اليومي لسلامة المشتريات",
+            });
+          } catch (err) {
+            logger.warn({ err, findingId: finding.id }, "[purchase-integrity] failed to persist system case");
+          }
+        }
+      }
       if (!report.page.hasMore) break;
       offset = report.page.nextOffset ?? offset + report.page.scannedOrderCount;
     }
@@ -112,7 +135,7 @@ export function startPurchaseIntegrityMonitor(): void {
       if (running || !runtimeWorkDrain.isAccepting) return;
       running = true;
       try {
-        const summary = await runtimeWorkDrain.run(() => runPurchaseIntegrityMonitorOnce());
+        const summary = await runtimeWorkDrain.run(() => runPurchaseIntegrityMonitorOnce({ persistSystemCases: true }));
         const hasMaterialFinding =
           summary.severityCounts.CRITICAL > 0 ||
           summary.severityCounts.HIGH > 0;

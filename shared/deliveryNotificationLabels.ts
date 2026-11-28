@@ -183,6 +183,128 @@ export function formatDeliveryNotificationText(
         body: `طرد ${consignmentNumber}${recipientPart} · تم تحصيل مبلغ إضافي له${actor}`,
       };
 
+    case "PARTIAL_DELIVERY_SCOPE_CORRECTED":
+      return {
+        title: "تسوية تسليم ومرتجع جزئي",
+        body: `طرد ${consignmentNumber}${recipientPart} · تمت تسوية التسليم والمرتجع الجزئي${actor}`,
+      };
+
+    case "STATEMENT_DIFFERENCE":
+      return {
+        title: "توثيق فرق كشف شركة التوصيل",
+        body: `طرد ${consignmentNumber}${recipientPart} · تم توثيق فرق كشف الشركة${actor}`,
+      };
+
+    case "WORKFLOW_RETURN_RECEIVED":
+    case "RETURN_INSPECTED":
+      return {
+        title: "استلام وفحص طرد مرتجع",
+        body: `طرد ${consignmentNumber}${recipientPart} · تم استلام المرتجع وفحص عهدته${actor}`,
+      };
+
+    case "WORKFLOW_PHYSICAL_RETURN_RECEIPT":
+      return {
+        title: "توثيق محضر استلام المرتجع",
+        body: `طرد ${consignmentNumber}${recipientPart} · تم توثيق محضر الاستلام الفعلي للمرتجع${actor}`,
+      };
+
+    case "PARCEL_RETURNED":
+      return {
+        title: "إرجاع طرد بمرتجع تجاري",
+        body: `طرد ${consignmentNumber}${recipientPart} · أعيد الطرد كاملا بمرتجع تجاري${actor}`,
+      };
+
+    case "RETURN_SETTLEMENT":
+      return {
+        title: "تسوية مرتجع طرد",
+        body: `طرد ${consignmentNumber}${recipientPart} · تمت تسوية المرتجع على الإرسالية${actor}`,
+      };
+
+    case "WORKFLOW_CUSTOMER_COLLECTION_CONFIRMED":
+      return {
+        title: "تأكيد استلام العميل والتحصيل",
+        body: `طرد ${consignmentNumber}${recipientPart} · تم تأكيد استلام العميل وتحصيل القيمة${actor}`,
+      };
+
+    case "COD_CLAIM_CHANGED":
+      return {
+        title: "تعديل قيمة مطالبة التحصيل",
+        body: `طرد ${consignmentNumber}${recipientPart} · تم تعديل مبلغ المطالبة عند التسليم${actor}`,
+      };
+
+    case "COD_CLAIM_ACKNOWLEDGED":
+      return {
+        title: "إقرار المندوب بتعديل المطالبة",
+        body: `طرد ${consignmentNumber}${recipientPart} · أقر المندوب بقيمة المطالبة المعدلة${actor}`,
+      };
+
+    case "CREDIT_COLLECTION_TERMS":
+    case "CREDIT_COLLECTION_UPDATED":
+      return {
+        title: "تحديث شروط التحصيل الآجل",
+        body: `طرد ${consignmentNumber}${recipientPart} · تم تحديث شروط تحصيل الرصيد الآجل${actor}`,
+      };
+
+    case "FULFILLMENT_CHARGES_ASSIGNED":
+      return {
+        title: "ربط أجور التجهيز بالطرد",
+        body: `طرد ${consignmentNumber}${recipientPart} · تم ربط أجور التجهيز بالإرسالية${actor}`,
+      };
+
+    case "CUSTOMER_EXCESS_HELD":
+      return {
+        title: "احتجاز فائض مدفوعات العميل",
+        body: `طرد ${consignmentNumber}${recipientPart} · تم احتجاز فائض مدفوعات العميل كأمانة${actor}`,
+      };
+
+    case "AFTERCARE_DISPATCHED":
+      return {
+        title: "إسناد دفعة معالجة للتوصيل",
+        body: `طرد ${consignmentNumber}${recipientPart} · أسندت دفعة المعالجة للتوصيل${partyPart}${actor}`,
+      };
+
+    case "AFTERCARE_PRE_PICKUP_CANCELLED":
+      return {
+        title: "إلغاء إسناد دفعة المعالجة",
+        body: `طرد ${consignmentNumber}${recipientPart} · ألغي إسناد دفعة المعالجة قبل الالتقاط${actor}`,
+      };
+
+    case "AFTERCARE_RETURN_DECLARED":
+      return {
+        title: "إعلان رجوع دفعة المعالجة",
+        body: `طرد ${consignmentNumber}${recipientPart} · أعلن عن رجوع دفعة المعالجة${actor}`,
+      };
+
+    case "AFTERCARE_DELIVERED":
+      return {
+        title: "تسليم دفعة المعالجة للعميل",
+        body: `طرد ${consignmentNumber}${recipientPart} · تم تسليم دفعة المعالجة للعميل${actor}`,
+      };
+
+    case "AFTERCARE_RETURNED":
+      return {
+        title: "إعادة دفعة المعالجة للفرع",
+        body: `طرد ${consignmentNumber}${recipientPart} · أعيدت دفعة المعالجة إلى الفرع${actor}`,
+      };
+
+    case "AFTERCARE_FAILED":
+      return {
+        title: "تعذر تسليم دفعة المعالجة",
+        body: `طرد ${consignmentNumber}${recipientPart} · تعذر تسليم دفعة المعالجة${reason ? ` (${reason})` : ""}${actor}`,
+      };
+
+    case "SHOP_FEE_AUTO_OFFSET":
+      return {
+        title: "تسوية تلقائية لأجرة التوصيل",
+        body: `طرد ${consignmentNumber}${recipientPart} · تمت التسوية التلقائية لأجرة التوصيل على المكتبة${actor}`,
+      };
+
+    case "SHOP_FEE_AUTO_OFFSET_REVERSED":
+      return {
+        title: "عكس التسوية التلقائية لأجرة التوصيل",
+        body: `طرد ${consignmentNumber}${recipientPart} · تم عكس التسوية التلقائية لأجرة التوصيل${actor}`,
+      };
+
     default:
       if (topic === "delivery.delivered") {
         return {

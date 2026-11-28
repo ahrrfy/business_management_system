@@ -40,7 +40,10 @@ import {
 import { Link, useParams } from "wouter";
 import { variantDisplayName } from "@shared/variantDisplay";
 import { poItemColumns, type PoItemRow } from "@/components/purchases/purchaseDetailColumns";
-import { PurchaseOrderGovernance } from "@/components/purchases/PurchaseOrderGovernance";
+import {
+  PurchaseOrderEmergencyBanner,
+  PurchaseOrderGovernance,
+} from "@/components/purchases/PurchaseOrderGovernance";
 import {
   PurchaseOrderActionDialogs,
   PurchaseRateAnomalyBanner,
@@ -117,6 +120,7 @@ export default function PurchaseOrderDetail() {
   );
   const canEdit = canLifecycleOperation(me.data, "purchases.updateOrder", legacyEdit);
   const canConfirm = canLifecycleOperation(me.data, "purchases.confirmOrder", legacyEdit);
+  const canRequestControl = canLifecycleOperation(me.data, "purchases.requestControl", legacyEdit);
   const canDecide = canLifecycleOperation(me.data, "purchases.decideControl", legacyEdit);
   const canSettleShipping = canLifecycleOperation(me.data, "purchases.settleShippingFromShift", legacyEdit);
   const canRequestPayment = canLifecycleOperation(me.data, "supplierPayments.requestPayment", legacyEdit);
@@ -184,20 +188,29 @@ export default function PurchaseOrderDetail() {
     ]);
   const poData = po.data;
   const pendingControls = trpc.purchases.pendingControls.useInfiniteQuery(
-    { limit: 200 },
+    { purchaseOrderId, documentType: "PURCHASE_ORDER", limit: 50 },
     {
-      enabled: canDecide && poData?.status === "SENT",
+      enabled:
+        (canDecide || canRequestControl) &&
+        Number.isFinite(purchaseOrderId) &&
+        purchaseOrderId > 0 &&
+        (poData?.status === "SENT" || poData?.status === "DRAFT"),
       getNextPageParam: (page) =>
         page.hasMore ? (page.nextCursor ?? undefined) : undefined,
     },
   );
-  const activeControlRequest = (
+  const poPendingRows = (
     pendingControls.data?.pages.flatMap((p) => p.rows) ?? []
-  ).find(
+  ).filter(
     (row): row is Extract<typeof row, { documentType: "PURCHASE_ORDER" }> =>
       row.documentType === "PURCHASE_ORDER" &&
-      Number(row.purchaseOrderId) === Number(poData?.id ?? purchaseOrderId) &&
-      row.kind === "APPROVE_REVISION",
+      Number(row.purchaseOrderId) === Number(poData?.id ?? purchaseOrderId),
+  );
+  const activeControlRequest = poPendingRows.find(
+    (row) => row.kind === "APPROVE_REVISION",
+  );
+  const activeEmergencyRequest = poPendingRows.find(
+    (row) => row.kind === "EMERGENCY_ORDER",
   );
   const confirmOrderMut = trpc.purchases.confirmOrder.useMutation({
     onSuccess: async (res) => {
@@ -551,6 +564,16 @@ export default function PurchaseOrderDetail() {
       <NextActionChip
         nextAction={d.nextAction ?? null}
         terminalReason={d.nextActionReason ?? null}
+      />
+
+      <PurchaseOrderEmergencyBanner
+        purchaseOrderId={Number(d.id)}
+        poNumber={d.poNumber ?? `#${d.id}`}
+        expectedVersion={Number(d.version)}
+        status={d.status}
+        canRequestControl={canRequestControl}
+        pendingEmergencyRequest={activeEmergencyRequest ?? null}
+        onChanged={invalidateDetail}
       />
 
       {!costHidden ? (
@@ -1046,7 +1069,18 @@ export default function PurchaseOrderDetail() {
         </CardContent>
       </Card>
 
-      {!costHidden ? <PurchaseOrderGovernance purchaseOrderId={purchaseOrderId} /> : null}
+      {!costHidden ? (
+        <PurchaseOrderGovernance
+          purchaseOrderId={purchaseOrderId}
+          branchId={Number(d.branchId)}
+          poStatus={d.status}
+          items={(d.items ?? []).map((it) => ({
+            variantId: Number(it.variantId),
+            productName: it.productName ?? null,
+            variantName: it.variantName ?? null,
+          }))}
+        />
+      ) : null}
 
       <Dialog open={isRevisePaymentOpen} onOpenChange={setIsRevisePaymentOpen}>
         <DialogContent className="sm:max-w-lg">
@@ -1150,7 +1184,7 @@ export default function PurchaseOrderDetail() {
               }}
               disabled={settleShippingMut.isPending}
             >
-              {settleShippingMut.isPending ? "جارٍ الصرف…" : "تأكيد الصرف والخصم من الوردية"}
+              {settleShippingMut.isPending ? ACTION_LABELS.processing : "تأكيد الصرف والخصم من الوردية"}
             </Button>
           </DialogFooter>
         </DialogContent>

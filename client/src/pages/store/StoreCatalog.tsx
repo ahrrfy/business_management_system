@@ -9,6 +9,7 @@ import { AlertTriangle, Boxes, Eye, EyeOff, ImagePlus, Images, Loader2, PackageS
 import { Link } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { notify } from "@/lib/notify";
+import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { fmt, fmtInt, formatQuantity } from "@/lib/money";
@@ -37,12 +38,18 @@ export default function StoreCatalog() {
   const [filter, setFilter] = useState<Filter>("all");
   const [offset, setOffset] = useState(0);
   const [stockFor, setStockFor] = useState<{ variantId: number; name: string; stockBase: number } | null>(null);
-  const [imageFor, setImageFor] = useState<{ productId: number; name: string; imageUrl: string | null } | null>(null);
+  const [imageFor, setImageFor] = useState<{ productId: number; name: string; imageUrl: string | null; displayImageSource?: "PRODUCT_PRIMARY" | "PRODUCT_FALLBACK" | "VARIANT" | null } | null>(null);
 
   const utils = trpc.useUtils();
   const meQ = trpc.auth.me.useQuery();
-  const isAdmin = meQ.data?.role === "admin";
-  const catsQ = trpc.storeAdmin.categories.list.useQuery();
+  const settingsQ = trpc.storeAdmin.settings?.get?.useQuery?.();
+  const isAdmin = canUserCrossBranches(meQ.data);
+  const canAccessFulfillmentCatalog =
+    !meQ.data ||
+    isAdmin ||
+    settingsQ?.data?.fulfillmentBranchId == null ||
+    Number(meQ.data.branchId) === Number(settingsQ.data.fulfillmentBranchId);
+  const catsQ = trpc.storeAdmin.categories.list.useQuery(undefined, { enabled: canAccessFulfillmentCatalog });
   const listQ = trpc.storeAdmin.catalog.list.useQuery({
     q: q.trim() || undefined,
     categoryId: categoryId === "" ? undefined : Number(categoryId),
@@ -51,7 +58,7 @@ export default function StoreCatalog() {
     missingImageOnly: filter === "noImage" || undefined,
     limit: PAGE,
     offset,
-  });
+  }, { enabled: canAccessFulfillmentCatalog });
 
   const invalidate = () => void utils.storeAdmin.catalog.list.invalidate();
   const featM = trpc.storeAdmin.catalog.setFeatured.useMutation({ onSuccess: invalidate, onError: (e) => notify.err(e) });
@@ -104,7 +111,11 @@ export default function StoreCatalog() {
       </div>
 
       {/* القائمة */}
-      {listQ.isLoading ? (
+      {!canAccessFulfillmentCatalog ? (
+        <div className="rounded-2xl border border-dashed border-border py-12 px-4 text-center text-sm text-muted-foreground">
+          ادارة كتالوج المتجر متاحة فقط لمدير فرع تجهيز المتجر او الادارة العامة.
+        </div>
+      ) : listQ.isLoading ? (
         <div className="flex justify-center py-16 text-muted-foreground"><Loader2 aria-hidden className="size-6 animate-spin" /></div>
       ) : listQ.isError ? (
         <div className="rounded-2xl border border-[var(--sem-neg)]/30 bg-[var(--sem-neg-bg)] px-4 py-8 text-center text-sm text-[var(--sem-neg)]">{listQ.error.message}</div>
@@ -120,7 +131,7 @@ export default function StoreCatalog() {
               <div key={p.productId} className="rounded-2xl border border-border bg-card p-3">
                 <div className="flex items-center gap-3">
                   {/* صورة */}
-                  <button onClick={() => { if (isAdmin) setImageFor({ productId: p.productId, name: p.name, imageUrl: p.imageUrl }); }} disabled={!isAdmin} title={isAdmin ? "عرض الصورة أو إزالتها" : "إدارة الصورة لمالك النظام فقط"} className="group relative size-16 shrink-0 overflow-hidden rounded-xl bg-muted disabled:cursor-default">
+                  <button onClick={() => { if (isAdmin) setImageFor({ productId: p.productId, name: p.name, imageUrl: p.imageUrl, displayImageSource: p.displayImageSource }); }} disabled={!isAdmin} title={isAdmin ? "عرض الصورة أو إزالتها" : "إدارة الصورة لمالك النظام فقط"} className="group relative size-16 shrink-0 overflow-hidden rounded-xl bg-muted disabled:cursor-default">
                     {p.imageUrl
                       ? <img src={p.imageUrl} alt={p.name} className="size-full object-cover" />
                       : <span className="flex size-full items-center justify-center text-muted-foreground"><ImagePlus aria-hidden className="size-6 opacity-40" /></span>}
@@ -243,17 +254,35 @@ function StockDialog({ target, onClose, onDone }: { target: { variantId: number;
 }
 
 /** عرض/إزالة الصورة الرئيسية فقط؛ الإضافة والاستبدال عبر Product Studio. */
-function ImageDialog({ target, onClose, onDone }: { target: { productId: number; name: string; imageUrl: string | null }; onClose: () => void; onDone: () => void }) {
+function ImageDialog({ target, onClose, onDone }: { target: { productId: number; name: string; imageUrl: string | null; displayImageSource?: "PRODUCT_PRIMARY" | "PRODUCT_FALLBACK" | "VARIANT" | null }; onClose: () => void; onDone: () => void }) {
+  const utils = trpc.useUtils();
   const setM = trpc.storeAdmin.catalog.setImage.useMutation({
-    onSuccess: () => { notify.ok("أُزيلت الصورة الرئيسية"); onDone(); onClose(); },
+    onSuccess: () => {
+      notify.ok("تمت ازالة الصورة المعروضة من المتجر");
+      void utils.catalog?.adminList?.invalidate?.();
+      void utils.catalog?.posList?.invalidate?.();
+      onDone();
+      onClose();
+    },
     onError: (e) => notify.err(e),
   });
+  const sourceLabel =
+    target.displayImageSource === "VARIANT"
+      ? "المصدر الحالي: صورة متغير معتمدة"
+      : target.displayImageSource === "PRODUCT_FALLBACK"
+        ? "المصدر الحالي: صورة منتج معتمدة احتياطية"
+        : target.displayImageSource === "PRODUCT_PRIMARY"
+          ? "المصدر الحالي: الصورة الرئيسية للمنتج"
+          : null;
 
   return (
     <Modal title={`صورة: ${target.name}`} onClose={onClose}>
       <div className="space-y-3">
         {target.imageUrl ? (
-          <img src={target.imageUrl} alt={target.name} className="mx-auto aspect-square w-full max-w-52 rounded-lg border object-cover" />
+          <div className="space-y-1.5 text-center">
+            <img src={target.imageUrl} alt={target.name} className="mx-auto aspect-square w-full max-w-52 rounded-lg border object-cover" />
+            {sourceLabel && <p className="text-xs text-muted-foreground">{sourceLabel}</p>}
+          </div>
         ) : (
           <div className="flex aspect-video items-center justify-center rounded-lg border border-dashed bg-muted/30 text-sm text-muted-foreground">لا توجد صورة منشورة</div>
         )}

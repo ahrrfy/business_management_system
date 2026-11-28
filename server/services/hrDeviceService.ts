@@ -18,7 +18,7 @@ import {
 import { fullEmployeeName } from "@shared/hr";
 import { requireDb, withTx } from "./tx";
 import { extractInsertId } from "../lib/insertId";
-import { onlineDeviceIds } from "./hrDevices/registry";
+import { listActiveHeartbeatDeviceIds } from "./hrDevices/registry";
 import { resolveBridgeConfig } from "./hrDevices/types";
 import {
   enabledDeviceIdentityFailure,
@@ -362,13 +362,17 @@ export async function approveDevice(
  *  يشارك resolveBridgeConfig نفسه مع مسار الإقلاع فلا يتباعد المعروض عن الفعلي. */
 export async function bridgeStatus(scope: CompanyBranchScope = COMPANY_SCOPE) {
   const cfg = resolveBridgeConfig();
-  const visibleDeviceIds = scope.branchId == null ? null : new Set(await listScopedDeviceIds(scope));
+  const [activeIds, scopedIds] = await Promise.all([
+    cfg.enabled ? listActiveHeartbeatDeviceIds() : Promise.resolve<number[]>([]),
+    scope.branchId == null ? Promise.resolve<number[] | null>(null) : listScopedDeviceIds(scope),
+  ]);
+  const visibleDeviceIds = scopedIds == null ? null : new Set(scopedIds);
   return {
     enabled: cfg.enabled,
     port: cfg.enabled ? cfg.port : null,
     onlineDeviceIds: visibleDeviceIds == null
-      ? onlineDeviceIds()
-      : onlineDeviceIds().filter((id) => visibleDeviceIds.has(Number(id))),
+      ? activeIds
+      : activeIds.filter((id) => visibleDeviceIds.has(Number(id))),
   };
 }
 

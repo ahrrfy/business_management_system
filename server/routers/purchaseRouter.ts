@@ -526,12 +526,6 @@ export const purchaseRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      if (ctx.user.role !== "admin" && ctx.user.branchId == null) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "لا فرع مُسنَد لهذا المستخدم — لا يمكن اعتماد أمر شراء",
-        });
-      }
       const res = await submitPurchaseOrderForApproval(
         {
           purchaseOrderId: input.purchaseOrderId,
@@ -545,7 +539,7 @@ export const purchaseRouter = router({
         },
         {
           userId: ctx.user.id,
-          branchId: Number(ctx.user.branchId),
+          branchId: ctx.user.branchId == null ? 0 : Number(ctx.user.branchId),
           role: ctx.user.role,
           isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
         },
@@ -672,13 +666,6 @@ export const purchaseRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      // G3: لا إلغاء بلا فرع — assertBranchOwnership داخل الخدمة يحتاج actor.branchId صحيحاً.
-      if (ctx.user.branchId == null) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "لا فرع مُسنَد لهذا المستخدم — لا يمكن إلغاء أمر شراء",
-        });
-      }
       const res = await requestPurchaseOrderControl(
         {
           purchaseOrderId: input.purchaseOrderId,
@@ -689,8 +676,9 @@ export const purchaseRouter = router({
         },
         {
           userId: ctx.user.id,
-          branchId: Number(ctx.user.branchId),
+          branchId: ctx.user.branchId == null ? 0 : Number(ctx.user.branchId),
           role: ctx.user.role,
+          isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
         },
       );
       await logAudit(ctx, {
@@ -720,8 +708,9 @@ export const purchaseRouter = router({
     .mutation(({ input, ctx }) =>
       requestPurchaseOrderControl(input, {
         userId: ctx.user.id,
-        branchId: Number(ctx.user.branchId ?? 0),
+        branchId: ctx.user.branchId == null ? 0 : Number(ctx.user.branchId),
         role: ctx.user.role,
+        isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
       }),
     ),
 
@@ -756,6 +745,10 @@ export const purchaseRouter = router({
       z
         .object({
           limit: z.number().int().min(1).max(200).default(50),
+          purchaseOrderId: z.number().int().positive().optional(),
+          requisitionId: z.number().int().positive().optional(),
+          branchId: z.number().int().positive().optional(),
+          documentType: z.enum(["PURCHASE_ORDER", "REQUISITION"]).optional(),
           cursor: z
             .object({
               purchaseOrderId: z.number().int().positive().nullish(),
@@ -769,18 +762,33 @@ export const purchaseRouter = router({
       const limit = input?.limit ?? 50;
       const actor = {
         userId: ctx.user.id,
-        branchId: Number(ctx.user.branchId ?? 0),
+        branchId: ctx.user.branchId == null ? 0 : Number(ctx.user.branchId),
         role: ctx.user.role,
+        isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
       };
+      const includeOrders =
+        input?.documentType !== "REQUISITION" &&
+        (input?.requisitionId == null || input?.purchaseOrderId != null);
+      const includeRequisitions =
+        input?.documentType !== "PURCHASE_ORDER" &&
+        (input?.purchaseOrderId == null || input?.requisitionId != null);
       const [orders, requisitions] = await Promise.all([
-        listPendingPurchaseOrderControls(actor, {
-          limit,
-          cursor: input?.cursor?.purchaseOrderId,
-        }),
-        listPendingPurchaseRequisitionControls(actor, {
-          limit,
-          cursor: input?.cursor?.requisitionId,
-        }),
+        includeOrders
+          ? listPendingPurchaseOrderControls(actor, {
+              limit,
+              cursor: input?.cursor?.purchaseOrderId,
+              purchaseOrderId: input?.purchaseOrderId,
+              branchId: input?.branchId,
+            })
+          : Promise.resolve([]),
+        includeRequisitions
+          ? listPendingPurchaseRequisitionControls(actor, {
+              limit,
+              cursor: input?.cursor?.requisitionId,
+              requisitionId: input?.requisitionId,
+              branchId: input?.branchId,
+            })
+          : Promise.resolve([]),
       ]);
       const combined = [
         ...orders.map((request) => ({
@@ -793,6 +801,8 @@ export const purchaseRouter = router({
         })),
       ].sort(
         (a, b) =>
+          new Date(b.requestedAt as unknown as string).getTime() -
+            new Date(a.requestedAt as unknown as string).getTime() ||
           Number(b.id) - Number(a.id) ||
           a.documentType.localeCompare(b.documentType),
       );
@@ -828,8 +838,9 @@ export const purchaseRouter = router({
     .query(({ input, ctx }) =>
       getPurchaseOrderControlRequest(input.requestId, {
         userId: ctx.user.id,
-        branchId: Number(ctx.user.branchId ?? 0),
+        branchId: ctx.user.branchId == null ? 0 : Number(ctx.user.branchId),
         role: ctx.user.role,
+        isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
       }),
     ),
 

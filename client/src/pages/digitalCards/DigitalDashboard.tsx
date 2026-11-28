@@ -243,7 +243,8 @@ export default function DigitalDashboard() {
               loading={dues.isLoading}
               emptyText="لا مزوّدين آجلين."
               columns={[
-                { id: "provider", header: "المزوّد", cell: ({ row }) => row.original.providerName },
+                { id: "provider", header: "المزود", cell: ({ row }) => row.original.providerName },
+                { id: "cycle", header: "دورة التسوية", cell: ({ row }) => <span className="text-xs text-muted-foreground">{({ DAILY: "يومي", WEEKLY: "اسبوعي", BIWEEKLY: "نصف شهري", MONTHLY: "شهري", ON_DEMAND: "عند الطلب" } as Record<string, string>)[row.original.settlementCycle] ?? row.original.settlementCycle}</span> },
                 { id: "due", header: "المستحقّ", meta: { kind: "money" }, cell: ({ row }) => <span className="font-medium">{fmtAr(row.original.due)}</span> },
               ]}
             />
@@ -333,6 +334,7 @@ export default function DigitalDashboard() {
                             const params = new URLSearchParams({ tab: pricingIssue ? "pricing" : balanceIssue ? "wallets" : "offerings" });
                             params.set("branchId", String(h.branchId));
                             params.set("providerId", String(h.providerId));
+                            params.set("filter", pricingIssue ? "missingToday" : balanceIssue ? "lowBalance" : "unlinked");
                             navigate(`/digital-cards?${params.toString()}`);
                           },
                         }]}

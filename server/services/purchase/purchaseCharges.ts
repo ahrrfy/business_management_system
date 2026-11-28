@@ -373,11 +373,80 @@ export async function decidePurchaseChargeControl(input: DecidePurchaseChargeCon
   });
 }
 
-export async function listPurchaseCharges(input: { branchId: number; status?: "DRAFT" | "POSTED" | "REVERSED"; limit?: number }, actor: Actor) {
+export async function listPurchaseCharges(
+  input: { branchId: number; status?: "DRAFT" | "POSTED" | "REVERSED"; purchaseOrderId?: number; limit?: number },
+  actor: Actor,
+) {
   assertPurchaseBranch({ branchId: input.branchId }, actor);
   return withTx(async (tx) => {
-    const where = input.status == null ? eq(purchaseCharges.branchId, input.branchId) : and(eq(purchaseCharges.branchId, input.branchId), eq(purchaseCharges.status, input.status));
-    return tx.select().from(purchaseCharges).where(where).orderBy(desc(purchaseCharges.createdAt), desc(purchaseCharges.id)).limit(Math.min(input.limit ?? 100, 200));
+    const conds = [eq(purchaseCharges.branchId, input.branchId)];
+    if (input.status != null) conds.push(eq(purchaseCharges.status, input.status));
+    if (input.purchaseOrderId != null) {
+      conds.push(
+        sql`EXISTS (
+          SELECT 1 FROM purchaseChargeAllocations pca
+          LEFT JOIN goodsReceipts gr_pca ON gr_pca.id = pca.goodsReceiptId
+          WHERE pca.purchaseChargeId = ${purchaseCharges.id}
+            AND (pca.purchaseOrderId = ${input.purchaseOrderId} OR gr_pca.purchaseOrderId = ${input.purchaseOrderId})
+        )`,
+      );
+    }
+    const rows = await tx
+      .select()
+      .from(purchaseCharges)
+      .where(and(...conds))
+      .orderBy(desc(purchaseCharges.createdAt), desc(purchaseCharges.id))
+      .limit(Math.min(input.limit ?? 100, 200));
+    if (rows.length === 0) return [];
+    const chargeIds = rows.map((r) => Number(r.id));
+    const supplierIds = Array.from(new Set(rows.map((r) => r.payeeSupplierId).filter((id): id is number => id != null)));
+    const [allocRows, supRows] = await Promise.all([
+      tx
+        .select({
+          id: purchaseChargeAllocations.id,
+          purchaseChargeId: purchaseChargeAllocations.purchaseChargeId,
+          lineNo: purchaseChargeAllocations.lineNo,
+          purchaseOrderId: purchaseChargeAllocations.purchaseOrderId,
+          goodsReceiptId: purchaseChargeAllocations.goodsReceiptId,
+          supplierInvoiceId: purchaseChargeAllocations.supplierInvoiceId,
+          allocatedAmount: purchaseChargeAllocations.allocatedAmount,
+          poNumber: purchaseOrders.poNumber,
+          receiptNumber: goodsReceipts.receiptNumber,
+          invoiceNumber: supplierInvoices.invoiceNumber,
+        })
+        .from(purchaseChargeAllocations)
+        .leftJoin(purchaseOrders, eq(purchaseOrders.id, purchaseChargeAllocations.purchaseOrderId))
+        .leftJoin(goodsReceipts, eq(goodsReceipts.id, purchaseChargeAllocations.goodsReceiptId))
+        .leftJoin(supplierInvoices, eq(supplierInvoices.id, purchaseChargeAllocations.supplierInvoiceId))
+        .where(inArray(purchaseChargeAllocations.purchaseChargeId, chargeIds))
+        .orderBy(asc(purchaseChargeAllocations.lineNo)),
+      supplierIds.length
+        ? tx.select({ id: suppliers.id, name: suppliers.name }).from(suppliers).where(inArray(suppliers.id, supplierIds))
+        : Promise.resolve([]),
+    ]);
+    const supNameById = new Map(supRows.map((s) => [Number(s.id), s.name]));
+    const allocsByCharge = new Map<number, typeof allocRows>();
+    for (const a of allocRows) {
+      const cid = Number(a.purchaseChargeId);
+      const list = allocsByCharge.get(cid) ?? [];
+      list.push(a);
+      allocsByCharge.set(cid, list);
+    }
+    return rows.map((row) => ({
+      ...row,
+      payeeSupplierName: row.payeeSupplierId != null ? (supNameById.get(Number(row.payeeSupplierId)) ?? null) : null,
+      allocations: (allocsByCharge.get(Number(row.id)) ?? []).map((a) => ({
+        id: Number(a.id),
+        lineNo: Number(a.lineNo),
+        purchaseOrderId: a.purchaseOrderId == null ? null : Number(a.purchaseOrderId),
+        goodsReceiptId: a.goodsReceiptId == null ? null : Number(a.goodsReceiptId),
+        supplierInvoiceId: a.supplierInvoiceId == null ? null : Number(a.supplierInvoiceId),
+        allocatedAmount: String(a.allocatedAmount),
+        poNumber: a.poNumber ?? null,
+        receiptNumber: a.receiptNumber ?? null,
+        invoiceNumber: a.invoiceNumber ?? null,
+      })),
+    }));
   }, { gate: "NONE" });
 }
 

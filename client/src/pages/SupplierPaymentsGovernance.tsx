@@ -103,6 +103,7 @@ export default function SupplierPaymentsGovernance() {
         invoiceVersion: Number(row.version),
         supplierId: Number(row.supplierId),
         supplierLabel:
+          (row as { supplierName?: string | null }).supplierName ??
           supplierNames.get(Number(row.supplierId)) ??
           `مورد #${row.supplierId}`,
         currency: row.currency,
@@ -140,7 +141,9 @@ export default function SupplierPaymentsGovernance() {
         id: Number(row.id),
         requestedBy: Number(row.requestedBy),
         requestedAt: row.requestedAt,
-        title: "سداد فواتير مورد",
+        title: (row as { supplierName?: string | null }).supplierName
+          ? `سداد فواتير مورد — ${(row as { supplierName?: string | null }).supplierName}`
+          : "سداد فواتير مورد",
         reference: `SUP-${row.supplierId}`,
         reason: row.reason,
         amount: `${fmt(row.requestedAmount)} د.ع`,
@@ -159,8 +162,10 @@ export default function SupplierPaymentsGovernance() {
           id: Number(row.id),
           requestedBy: Number(row.requestedBy),
           requestedAt: row.requestedAt,
-          title: "استرداد دفعة مورد",
-          reference: `PAY-${row.supplierPaymentId}`,
+          title: (row as { supplierName?: string | null }).supplierName
+            ? `استرداد دفعة مورد — ${(row as { supplierName?: string | null }).supplierName}`
+            : "استرداد دفعة مورد",
+          reference: (row as { paymentNumber?: string | null }).paymentNumber || `PAY-${row.supplierPaymentId}`,
           reason: row.reason,
           amount: `${fmt(row.requestedAmount)} د.ع`,
           evidence: row.evidenceReference,

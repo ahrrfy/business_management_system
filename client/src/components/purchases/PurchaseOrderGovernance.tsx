@@ -1,14 +1,31 @@
 import { useEffect, useState } from "react";
 import {
+  AlertTriangle,
+  Gift,
   GitCompareArrows,
   History,
+  ReceiptText,
   RotateCcw,
   ShieldCheck,
 } from "lucide-react";
 import { ErrorState, LoadingState } from "@/components/PageState";
 import { AppSelect } from "@/components/ui/AppSelect";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { notify } from "@/lib/notify";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import {
   formatPurchaseEventActor,
   formatPurchaseRevisionHeadValue,
@@ -71,13 +88,157 @@ function formatRevisionLineHeadline(item: Record<string, unknown> | null | undef
   return `${product}${variant}${sku}`;
 }
 
-export function PurchaseOrderGovernance({
+export function PurchaseOrderEmergencyBanner({
   purchaseOrderId,
+  poNumber,
+  expectedVersion,
+  status,
+  canRequestControl,
+  pendingEmergencyRequest,
+  onChanged,
 }: {
   purchaseOrderId: number;
+  poNumber: string;
+  expectedVersion: number;
+  status: string;
+  canRequestControl: boolean;
+  pendingEmergencyRequest?: { id: number | string; reason: string } | null;
+  onChanged?: () => Promise<unknown> | void;
 }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [requestKey, setRequestKey] = useState(() => `po-emergency-${purchaseOrderId}-${crypto.randomUUID()}`);
+  const requestMut = trpc.purchases.requestControl.useMutation({
+    onSuccess: async (res) => {
+      setOpen(false);
+      setReason("");
+      setRequestKey(`po-emergency-${purchaseOrderId}-${crypto.randomUUID()}`);
+      notify.ok(
+        res.status === "APPROVED"
+          ? "اعتمد استثناء الامر الطارئ ويمكن الان ارسال امر الشراء للاعتماد"
+          : "ارسل طلب استثناء الامر الطارئ الى طابور الاعتماد",
+      );
+      await onChanged?.();
+    },
+    onError: (err) => notify.err(err),
+  });
+
+  if (!["DRAFT", "SENT"].includes(status)) return null;
+  if (!canRequestControl && !pendingEmergencyRequest) return null;
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 py-2 text-xs">
+      <div className="flex items-center gap-2">
+        <AlertTriangle aria-hidden className="size-4 text-primary" />
+        {pendingEmergencyRequest ? (
+          <span>
+            يوجد طلب استثناء امر طارئ معلق (#{pendingEmergencyRequest.id}) بانتظار الاعتماد في طابور المشتريات: {pendingEmergencyRequest.reason}
+          </span>
+        ) : (
+          <span>
+            عند تفعيل سياسة الزام طلب الشراء الداخلي، يمكنك رفع استثناء امر شراء طارئ مسبب لتمرير المشتريات العاجلة.
+          </span>
+        )}
+      </div>
+      {pendingEmergencyRequest ? (
+        <Badge variant="secondary">استثناء طارئ قيد الاعتماد</Badge>
+      ) : canRequestControl ? (
+        <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}>
+          طلب استثناء امر طارئ
+        </Button>
+      ) : null}
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>طلب استثناء امر شراء طارئ</DialogTitle>
+            <DialogDescription>
+              يرفع هذا الاجراء طلب استثناء (EMERGENCY_ORDER) للامر {poNumber} ليظهر في طابور اعتمادات المشتريات قبل ارسال المراجعة.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-1">
+            <Label htmlFor="po-emergency-reason" className="text-xs">
+              سبب الضرورة والاستعجال *
+            </Label>
+            <Textarea
+              id="po-emergency-reason"
+              rows={3}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="اشرح سبب الشراء الطارئ دون طلب شراء داخلي مسبق (3 احرف على الاقل)..."
+            />
+          </div>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={requestMut.isPending}>
+              الغاء
+            </Button>
+            <Button
+              type="button"
+              disabled={requestMut.isPending || reason.trim().length < 3}
+              onClick={() =>
+                requestMut.mutate({
+                  purchaseOrderId,
+                  expectedVersion,
+                  kind: "EMERGENCY_ORDER",
+                  requestKey,
+                  reason: reason.trim(),
+                })
+              }
+            >
+              {requestMut.isPending ? ACTION_LABELS.sending : "ارسال طلب الاستثناء"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+export function PurchaseOrderGovernance({
+  purchaseOrderId,
+  branchId,
+  poStatus,
+  items,
+}: {
+  purchaseOrderId: number;
+  branchId?: number;
+  poStatus?: string;
+  items?: Array<{ variantId: number; productName?: string | null; variantName?: string | null }>;
+}) {
+  const utils = trpc.useUtils();
   const revisions = trpc.purchases.revisions.useQuery({ purchaseOrderId });
   const events = trpc.purchases.events.useQuery({ purchaseOrderId });
+  const charges = trpc.purchaseCharges.list.useQuery(
+    { branchId: branchId ?? 0, purchaseOrderId, limit: 50 },
+    { enabled: Boolean(branchId && branchId > 0) },
+  );
+  const grns = trpc.goodsReceiptReversal.list.useQuery(
+    { branchId: branchId ?? 0, purchaseOrderId, limit: 50 },
+    { enabled: Boolean(branchId && branchId > 0) },
+  );
+  const [inspectedGrnId, setInspectedGrnId] = useState<number | null>(null);
+  const grnDetail = trpc.goodsReceiptReversal.get.useQuery(
+    { goodsReceiptId: inspectedGrnId ?? 0 },
+    { enabled: inspectedGrnId != null },
+  );
+  const [inspectedRequestId, setInspectedRequestId] = useState<number | null>(null);
+  const controlRequestDetail = trpc.purchases.controlRequest.useQuery(
+    { requestId: inspectedRequestId ?? 0 },
+    { enabled: inspectedRequestId != null },
+  );
+  const [bonusOpen, setBonusOpen] = useState(false);
+  const [bonusVariantId, setBonusVariantId] = useState("");
+  const [bonusQty, setBonusQty] = useState("1");
+  const [bonusKey, setBonusKey] = useState(() => `po-bonus-${purchaseOrderId}-${crypto.randomUUID()}`);
+  const bonusMut = trpc.gifts.receivePurchaseBonus.useMutation({
+    onSuccess: (res) => {
+      setBonusOpen(false);
+      setBonusQty("1");
+      setBonusKey(`po-bonus-${purchaseOrderId}-${crypto.randomUUID()}`);
+      notify.ok(res?.giftNumber ? `تم تسجيل البونص المجاني بسند هدية رقم ${res.giftNumber}` : "تم تسجيل البونص المجاني");
+      void utils.purchases.get.invalidate({ purchaseOrderId });
+    },
+    onError: (err) => notify.err(err),
+  });
   const [fromRevisionId, setFromRevisionId] = useState(0);
   const [toRevisionId, setToRevisionId] = useState(0);
 
@@ -101,21 +262,40 @@ export function PurchaseOrderGovernance({
             <ShieldCheck aria-hidden className="size-4" /> سجل المراجعات
             والأحداث
           </span>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              void revisions.refetch();
-              void events.refetch();
-            }}
-          >
-            <RotateCcw aria-hidden className="size-4" /> تحديث
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {(poStatus === "CONFIRMED" || poStatus === "RECEIVED") && (items?.length ?? 0) > 0 ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  if (!bonusVariantId && items?.[0]?.variantId) {
+                    setBonusVariantId(String(items[0].variantId));
+                  }
+                  setBonusOpen(true);
+                }}
+              >
+                <Gift aria-hidden className="size-4" /> تسجيل بونص مجاني
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                void revisions.refetch();
+                void events.refetch();
+                void charges.refetch();
+                void grns.refetch();
+              }}
+            >
+              <RotateCcw aria-hidden className="size-4" /> {ACTION_LABELS.refresh}
+            </Button>
+          </div>
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         {revisions.isLoading || events.isLoading ? (
-          <LoadingState message="جارٍ تحميل سجل أمر الشراء…" />
+          <LoadingState message={ACTION_LABELS.loading} />
         ) : null}
         {failed ? (
           <ErrorState
@@ -208,12 +388,23 @@ export function PurchaseOrderGovernance({
                           {event.reason}
                         </div>
                       ) : null}
-                      <div className="mt-1 text-xs text-muted-foreground">
-                        المنفذ:{" "}
-                        {formatPurchaseEventActor(
-                          (event as { actorName?: string | null }).actorName,
-                          event.actorUserId,
-                        )}
+                      <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                        <span>
+                          المنفذ:{" "}
+                          {formatPurchaseEventActor(
+                            (event as { actorName?: string | null }).actorName,
+                            event.actorUserId,
+                          )}
+                        </span>
+                        {event.requestId != null ? (
+                          <button
+                            type="button"
+                            className="text-primary hover:underline"
+                            onClick={() => setInspectedRequestId(Number(event.requestId))}
+                          >
+                            تفاصيل الطلب #{Number(event.requestId)}
+                          </button>
+                        ) : null}
                       </div>
                     </div>
                   ))}
@@ -255,7 +446,7 @@ export function PurchaseOrderGovernance({
                   </AppSelect>
                 </div>
                 {diff.isLoading ? (
-                  <LoadingState message="جارٍ حساب الفرق…" />
+                  <LoadingState message={ACTION_LABELS.loading} />
                 ) : null}
                 {diff.error ? (
                   <ErrorState
@@ -339,8 +530,161 @@ export function PurchaseOrderGovernance({
                 ) : null}
               </section>
             ) : null}
+
+            {((charges.data?.length ?? 0) > 0 || (grns.data?.length ?? 0) > 0) ? (
+              <div className="grid gap-3 lg:grid-cols-2">
+                <section className="space-y-2 rounded-md border p-3">
+                  <div className="flex items-center gap-2 font-semibold text-sm">
+                    <ReceiptText aria-hidden className="size-4" /> مصاريف الشراء المخصصة على الامر
+                  </div>
+                  {(charges.data ?? []).length === 0 ? (
+                    <p className="text-xs text-muted-foreground">لا توجد مصاريف شراء مخصصة لهذا الامر.</p>
+                  ) : (
+                    <div className="space-y-1.5 text-xs">
+                      {(charges.data ?? []).map((ch) => (
+                        <div key={ch.id} className="rounded border bg-muted/20 p-2 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <bdi dir="ltr" className="font-mono font-semibold">{ch.chargeNumber}</bdi>
+                            {ch.payeeSupplierName ? (
+                              <span className="text-muted-foreground"> — {ch.payeeSupplierName}</span>
+                            ) : null}
+                          </div>
+                          <span dir="ltr" className="font-semibold">
+                            {ch.amount != null ? `${fmtAr(ch.amount)} د.ع` : "—"}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+                <section className="space-y-2 rounded-md border p-3">
+                  <div className="flex items-center gap-2 font-semibold text-sm">
+                    <History aria-hidden className="size-4" /> اذون الاستلام وروابط GRNI المحاسبية
+                  </div>
+                  {(grns.data ?? []).length === 0 ? (
+                    <p className="text-xs text-muted-foreground">لا توجد اذون استلام مسجلة بعد.</p>
+                  ) : (
+                    <div className="space-y-1.5 text-xs">
+                      {(grns.data ?? []).map((g) => (
+                        <div key={g.id} className="rounded border bg-muted/20 p-2 space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <bdi dir="ltr" className="font-mono font-semibold">{g.receiptNumber}</bdi>
+                            <button
+                              type="button"
+                              className="text-primary hover:underline"
+                              onClick={() => setInspectedGrnId(inspectedGrnId === Number(g.id) ? null : Number(g.id))}
+                            >
+                              {inspectedGrnId === Number(g.id) ? "اخفاء القيود" : "عرض قيود GRNI والعكوس"}
+                            </button>
+                          </div>
+                          {inspectedGrnId === Number(g.id) && grnDetail.data ? (
+                            <div className="border-t pt-1.5 space-y-1 text-muted-foreground">
+                              {(grnDetail.data.reversals ?? []).map((rev) => (
+                                <div key={rev.id} className="flex justify-between">
+                                  <span>مستند عكس: <bdi dir="ltr" className="font-mono text-foreground">{rev.reversalNumber}</bdi></span>
+                                  <span dir="ltr">{fmtAr(String(rev.totalAmount))} د.ع</span>
+                                </div>
+                              ))}
+                              {(grnDetail.data.accountingLinks ?? []).map((lnk) => (
+                                <div key={lnk.id} className="flex justify-between">
+                                  <span>{lnk.linkType === "GRNI_RECOGNITION" ? "قيد استلام GRNI" : lnk.linkType === "GRNI_REVERSAL" ? "قيد عكس GRNI" : "قيد شراء"} (#{Number(lnk.accountingEntryId)})</span>
+                                  <span dir="ltr">{fmtAr(String(lnk.amount))} د.ع</span>
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
+            ) : null}
           </>
         ) : null}
+
+        <Dialog open={inspectedRequestId != null} onOpenChange={(o) => !o && setInspectedRequestId(null)}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>تفاصيل طلب التحكم #{inspectedRequestId}</DialogTitle>
+              <DialogDescription>بيانات طلب الحوكمة المرتبط بحدث امر الشراء.</DialogDescription>
+            </DialogHeader>
+            {controlRequestDetail.isLoading ? (
+              <p className="text-xs text-muted-foreground">{ACTION_LABELS.loading}</p>
+            ) : controlRequestDetail.data ? (
+              <div className="space-y-1.5 text-xs">
+                <div>النوع: <span className="font-semibold">{controlRequestDetail.data.kind}</span></div>
+                <div>الحالة: <span className="font-semibold">{controlRequestDetail.data.status}</span></div>
+                <div>السبب: {controlRequestDetail.data.reason}</div>
+                {controlRequestDetail.data.reviewReason ? (
+                  <div>ملاحظة المراجع: {controlRequestDetail.data.reviewReason}</div>
+                ) : null}
+              </div>
+            ) : null}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setInspectedRequestId(null)}>
+                اغلاق
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={bonusOpen} onOpenChange={setBonusOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>تسجيل بونص مجاني مرافق للامر</DialogTitle>
+              <DialogDescription>
+                يدخل البونص المجاني كسند هدية وارد بتكلفة صفرية لتخفيض المتوسط المرجح دون زيادة ذمة المورد.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3 py-1">
+              <div className="space-y-1">
+                <Label htmlFor="po-bonus-variant" className="text-xs">الصنف</Label>
+                <AppSelect
+                  id="po-bonus-variant"
+                  value={bonusVariantId}
+                  onValueChange={setBonusVariantId}
+                >
+                  {(items ?? []).map((it) => (
+                    <option key={it.variantId} value={String(it.variantId)}>
+                      {it.productName ?? `متغير #${it.variantId}`} {it.variantName ? `— ${it.variantName}` : ""}
+                    </option>
+                  ))}
+                </AppSelect>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="po-bonus-qty" className="text-xs">الكمية المجانية (بوحدة الاساس)</Label>
+                <Input
+                  id="po-bonus-qty"
+                  type="number"
+                  min={1}
+                  step={1}
+                  dir="ltr"
+                  value={bonusQty}
+                  onChange={(e) => setBonusQty(e.target.value)}
+                />
+              </div>
+            </div>
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" onClick={() => setBonusOpen(false)} disabled={bonusMut.isPending}>
+                الغاء
+              </Button>
+              <Button
+                type="button"
+                disabled={bonusMut.isPending || !bonusVariantId || Number(bonusQty) < 1}
+                onClick={() =>
+                  bonusMut.mutate({
+                    purchaseOrderId,
+                    bonusLines: [{ variantId: Number(bonusVariantId), freeBaseQuantity: Math.trunc(Number(bonusQty)) }],
+                    clientRequestId: bonusKey,
+                  })
+                }
+              >
+                {bonusMut.isPending ? ACTION_LABELS.saving : "تسجيل البونص"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </CardContent>
     </Card>
   );

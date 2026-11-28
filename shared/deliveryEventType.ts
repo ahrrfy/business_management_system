@@ -209,6 +209,7 @@ export const DELIVERY_EVENT_SOURCES = [
    * `server/services/delivery/staleSweep.ts` لا قرارُ قاموس.
    */
   "SYSTEM_STALE_SWEEP",
+  "SYSTEM_SLA_SWEEP",
   "ZERO_LIVE_INVOICE_BALANCE",
   "LEGACY_ONLINE_ORDER",
   "INVOICE_CORRECTION",
@@ -227,6 +228,7 @@ export const DELIVERY_EVENT_SOURCE_LABEL: Readonly<Record<DeliveryEventSource, s
     STAFF_RETURN: "إرجاع بقرار موظف",
     COUNTER: "قبض كاونتري",
     SYSTEM_STALE_SWEEP: "الكناس الدوري",
+    SYSTEM_SLA_SWEEP: "كاسحة مهلة التوصيل",
     ZERO_LIVE_INVOICE_BALANCE: "بلا رصيد متبق على الفاتورة",
     LEGACY_ONLINE_ORDER: "طلب متجر سابق",
     INVOICE_CORRECTION: "تصحيح فاتورة",
@@ -243,4 +245,16 @@ export function isDeliveryEventSource(v: unknown): v is DeliveryEventSource {
  */
 export function deliveryEventSourceLabel(source: string | null | undefined): string {
   return isDeliveryEventSource(source) ? DELIVERY_EVENT_SOURCE_LABEL[source] : "";
+}
+
+export function deliveryEventAuthority(payload: unknown): string {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return "";
+  const record = payload as { source?: unknown; authority?: unknown };
+  const raw =
+    typeof record.source === "string" && record.source.trim()
+      ? record.source
+      : typeof record.authority === "string"
+        ? record.authority
+        : null;
+  return deliveryEventSourceLabel(raw);
 }

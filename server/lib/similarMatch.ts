@@ -11,6 +11,7 @@
  * فوق العمود. لا فهرس يُفقَد — المطابقة LIKE %..% مسح كامل أصلاً، والنداءات debounced بحدود صغيرة.
  */
 import { sql, type SQL } from "drizzle-orm";
+import { digitsArabicToLatin } from "../../shared/numberNormalize";
 import { normalizeSearchText, tokenizeSearchQuery } from "../../shared/searchNormalize";
 import { escLike } from "./sqlLike";
 
@@ -80,7 +81,7 @@ export function majorityTokenHitJs(storedName: string | null | undefined, rawNam
 /** لاحقة أرقام قابلة للمطابقة من هاتف بأي صيغة كتابة (محلية 07xx أو دولية ‎+9647xx‎):
  *  أرقام فقط، وآخر ١٠ خانات — القاسم المشترك بين الصيغتين. أقل من ٧ أرقام = ضجيج، تُهمل. */
 export function phoneMatchSuffix(s: string | null | undefined): string | null {
-  const digits = (s ?? "").replace(/\D/g, "");
+  const digits = digitsArabicToLatin(s ?? "").replace(/\D/g, "");
   if (digits.length < 7) return null;
   return digits.slice(-10);
 }

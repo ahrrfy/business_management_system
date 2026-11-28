@@ -91,6 +91,14 @@ export default function PurchaseChargesGovernance() {
         settlement: row.settlement,
         amount: row.amount,
         expenseDate: row.expenseDate,
+        payeeSupplierName: row.payeeSupplierName ?? null,
+        allocations: (row.allocations ?? []).map((a) => ({
+          id: Number(a.id),
+          poNumber: a.poNumber ?? null,
+          receiptNumber: a.receiptNumber ?? null,
+          invoiceNumber: a.invoiceNumber ?? null,
+          allocatedAmount: a.allocatedAmount,
+        })),
       })),
     [chargesQuery.data],
   );

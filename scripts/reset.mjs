@@ -18,7 +18,17 @@ import { acquireMaintenanceLock } from "./lib/maintenance-lock.mjs";
 // Preserve the whole authentication/authorization control plane. In particular,
 // truncating roles while retaining users.customRoleId can silently rebind users when
 // AUTO_INCREMENT later reuses an id. Audit history is evidence, not sample data.
-const KEEP = new Set(["users", "branches", "roles", "userrecoverycodes", "auditlogs", "__drizzle_migrations"]);
+const KEEP = new Set([
+  "users",
+  "branches",
+  "roles",
+  "userrecoverycodes",
+  "auditlogs",
+  "__drizzle_migrations",
+  "inventoryprojectionstate",
+  "monthclosesequence",
+  "catalogbarcodewritelock",
+]);
 
 const argv = process.argv.slice(2);
 const flag = (f) => argv.includes(f);
@@ -92,6 +102,37 @@ try {
     }
     await conn.query("SET FOREIGN_KEY_CHECKS = 1");
     console.log(`✓ صُفِّرت ${toClear.length} جدولاً: ${toClear.join(", ")}`);
+  }
+  const lowerTables = new Set(allTables.map((t) => String(t).toLowerCase()));
+  if (lowerTables.has("inventoryprojectionstate")) {
+    await conn.query(
+      "INSERT INTO `inventoryProjectionState` (`id`, `readyVersion`) VALUES (1, 0) ON DUPLICATE KEY UPDATE `id` = `id`"
+    );
+  }
+  if (lowerTables.has("monthclosesequence")) {
+    await conn.query(
+      `INSERT INTO \`monthCloseSequence\` (\`id\`, \`monthCloseSequenceStatus\`, \`version\`)
+       VALUES (1, 'NEEDS_BOOTSTRAP', 0)
+       ON DUPLICATE KEY UPDATE
+         \`monthCloseSequenceStatus\` = 'NEEDS_BOOTSTRAP',
+         \`sequenceStartMonth\` = NULL,
+         \`activeThroughMonth\` = NULL,
+         \`nextRequiredMonth\` = NULL,
+         \`activePeriodId\` = NULL,
+         \`activeCertificateId\` = NULL,
+         \`lastEventId\` = NULL,
+         \`lastEventHash\` = NULL,
+         \`version\` = 0,
+         \`bootstrappedAt\` = NULL,
+         \`bootstrappedBy\` = NULL,
+         \`bootstrapReason\` = NULL,
+         \`bootstrapReference\` = NULL`
+    );
+  }
+  if (lowerTables.has("catalogbarcodewritelock")) {
+    await conn.query(
+      "INSERT INTO `catalogBarcodeWriteLock` (`id`) VALUES (1) ON DUPLICATE KEY UPDATE `id` = `id`"
+    );
   }
   console.log(`• أُبقيت ${kept.length} جداول: ${kept.join(", ")}`);
 } finally {

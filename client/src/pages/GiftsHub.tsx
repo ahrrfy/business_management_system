@@ -15,7 +15,7 @@ import { ListToolbar } from "@/components/list/ListToolbar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
-import { fmt, formatQuantity } from "@/lib/money";
+import { D, fmt, formatQuantity } from "@/lib/money";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -83,6 +83,7 @@ export default function GiftsHub() {
   const canCloseCampaign = digitalAccess.can("gifts.campaignClose", elevated);
 
   const [mode, setMode] = useState<Mode>("list");
+  const [allowBudgetOverride, setAllowBudgetOverride] = useState(false);
 
   // ── فلاتر سجلّ السندات (list) — كلّها خادمية عبر gifts.list؛ لا فلترة محلية تُخفي صفحات الخادم ──
   // فلاتر في querystring — تعيش مع فتح تفاصيل السند والرجوع، ويمكن مشاركتها رابطاً (نمط بقيّة القاعدة).
@@ -600,7 +601,7 @@ export default function GiftsHub() {
             ]}
           />
 
-          <Dialog open={approvingId != null} onOpenChange={(open) => !open && setApprovingId(null)}>
+          <Dialog open={approvingId != null} onOpenChange={(open) => { if (!open) { setApprovingId(null); setAllowBudgetOverride(false); } }}>
             <DialogContent className="sm:max-w-lg">
               <DialogHeader>
                 <DialogTitle>مراجعة السند قبل الاعتماد</DialogTitle>
@@ -620,6 +621,43 @@ export default function GiftsHub() {
                 <div className="space-y-3">
                   {approvePreviewQ.data.reason && (
                     <div className="text-sm text-muted-foreground">السبب: {approvePreviewQ.data.reason}</div>
+                  )}
+                  {(approvePreviewQ.data.totalCost != null || approvePreviewQ.data.campaignName) && (
+                    <div className="rounded-md border bg-muted/30 p-3 text-xs space-y-1.5">
+                      {approvePreviewQ.data.totalCost != null && (
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">التكلفة التقديرية للسند</span>
+                          <span className="font-semibold tabular-nums">{fmt(approvePreviewQ.data.totalCost)} د.ع</span>
+                        </div>
+                      )}
+                      {approvePreviewQ.data.campaignName && (
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">الحملة الترويجية</span>
+                          <span className="font-medium">{approvePreviewQ.data.campaignName}</span>
+                        </div>
+                      )}
+                      {approvePreviewQ.data.campaignBudgetCost != null && (
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">ميزانية الحملة / المتبقي قبل السند</span>
+                          <span className="tabular-nums">
+                            {fmt(approvePreviewQ.data.campaignBudgetCost)} د.ع / {fmt(approvePreviewQ.data.campaignRemaining ?? "0")} د.ع
+                          </span>
+                        </div>
+                      )}
+                      {approvePreviewQ.data.totalCost != null &&
+                        approvePreviewQ.data.campaignRemaining != null &&
+                        D(approvePreviewQ.data.totalCost).gt(D(approvePreviewQ.data.campaignRemaining)) && (
+                          <label className="flex items-center gap-2 pt-1 text-destructive font-medium">
+                            <input
+                              type="checkbox"
+                              className="size-4"
+                              checked={allowBudgetOverride}
+                              onChange={(e) => setAllowBudgetOverride(e.target.checked)}
+                            />
+                            <span>اقر بتجاوز سقف ميزانية الحملة واعتماد السند على مسؤوليتي</span>
+                          </label>
+                        )}
+                    </div>
                   )}
                   <DataTable
                     embedded
@@ -641,7 +679,7 @@ export default function GiftsHub() {
               )}
               <DialogFooter>
                 <Button variant="outline" onClick={() => setApprovingId(null)} disabled={approve.isPending}>إلغاء</Button>
-                <Button onClick={() => approvingId != null && approve.mutate({ giftId: approvingId })} disabled={!digitalAccess.can("gifts.approveGift") || (approve.isPending || !approvePreviewQ.data)}>
+                <Button onClick={() => approvingId != null && approve.mutate({ giftId: approvingId, allowBudgetOverride: allowBudgetOverride || undefined })} disabled={!digitalAccess.can("gifts.approveGift") || approve.isPending || !approvePreviewQ.data || Boolean(approvePreviewQ.data.totalCost != null && approvePreviewQ.data.campaignRemaining != null && D(approvePreviewQ.data.totalCost).gt(D(approvePreviewQ.data.campaignRemaining)) && !allowBudgetOverride && role !== "admin")}>
                   {/* القاموس الموحَّد بدل نصٍّ يدويّ — «جارٍ» بألف واحدة وشرطة عمودية عربية في مكانٍ واحد. */}
                   {approve.isPending ? ACTION_LABELS.approving : "اعتماد السند"}
                 </Button>

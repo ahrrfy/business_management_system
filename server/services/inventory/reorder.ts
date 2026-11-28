@@ -167,9 +167,31 @@ export async function listReorderAlerts(input: ListReorderAlertsInput = {}): Pro
     }
   }
 
-  const effectiveLeadTime = Math.max(1, Math.min(input.leadTimeDays ?? 14, 180));
+  const supplierLeadByVariant = new Map<number, number>();
+  if (input.leadTimeDays == null && variantIds.length > 0) {
+    const leadRes = await db.execute(sql`
+      SELECT poi.variantId, MAX(s.leadTimeDays) AS leadTimeDays
+      FROM purchaseOrderItems poi
+      INNER JOIN purchaseOrders po ON po.id = poi.purchaseOrderId AND po.poStatus IN ('CONFIRMED', 'RECEIVED')
+      INNER JOIN suppliers s ON s.id = po.supplierId AND s.leadTimeDays IS NOT NULL AND s.leadTimeDays > 0
+      WHERE poi.variantId IN (${sql.join(variantIds.map((id) => sql`${id}`), sql`, `)})
+      GROUP BY poi.variantId
+    `);
+    const lRows = (leadRes as any)?.[0] ?? leadRes;
+    if (Array.isArray(lRows)) {
+      for (const lr of lRows) {
+        const lt = Number(lr.leadTimeDays ?? 0);
+        if (lt > 0) supplierLeadByVariant.set(Number(lr.variantId), Math.max(1, Math.min(lt, 180)));
+      }
+    }
+  }
+  const fallbackLeadTime = Math.max(1, Math.min(input.leadTimeDays ?? 14, 180));
 
   return rows.map((r) => {
+    const effectiveLeadTime =
+      input.leadTimeDays != null
+        ? fallbackLeadTime
+        : (supplierLeadByVariant.get(Number(r.variantId)) ?? fallbackLeadTime);
     const reorderPoint = Number(r.reorderPoint ?? 0);
     const minStock = Number(r.minStock ?? 0);
     const quantity = Number(r.quantity);
