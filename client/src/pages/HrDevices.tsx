@@ -544,15 +544,16 @@ export default function HrDevices() {
       notify.warn("اسم الجهاز مطلوب");
       return;
     }
+    const emptyOptional = editId != null ? null : undefined;
     const payload = {
       name: form.name.trim(),
-      serialNumber: form.serialNumber.trim() || undefined,
+      serialNumber: form.serialNumber.trim() || emptyOptional,
       protocol: form.protocol as "AIFACE_WS" | "ZKTECO_PUSH",
-      model: form.model.trim() || undefined,
-      location: form.location.trim() || undefined,
-      branchId: form.branchId ? Number(form.branchId) : undefined,
-      deviceCode: form.deviceCode.trim() || undefined,
-      ip: form.ip.trim() || undefined,
+      model: form.model.trim() || emptyOptional,
+      location: form.location.trim() || emptyOptional,
+      branchId: form.branchId ? Number(form.branchId) : emptyOptional,
+      deviceCode: form.deviceCode.trim() || emptyOptional,
+      ip: form.ip.trim() || emptyOptional,
     };
     if (editId != null) update.mutate({ id: editId, ...payload });
     else create.mutate(payload);
@@ -604,7 +605,7 @@ export default function HrDevices() {
       hidden: d.enabled || !canApproveDevice,
       gate: { module: "hr", level: "FULL" },
       disabled: approve.isPending,
-      disabledReason: "جارٍ اعتماد الجهاز",
+      disabledReason: ACTION_LABELS.saving,
       onSelect: () => approve.mutate({ id: d.id }),
     },
     {
@@ -642,10 +643,10 @@ export default function HrDevices() {
       kind: "export",
       label: "سحب مستخدمي الجهاز",
       icon: Users,
-      hidden: !d.enabled || !canEnqueueCommand,
+      hidden: !d.enabled || !canEnqueueCommand || d.protocol === "ZKTECO_PUSH",
       gate: { module: "hr", level: "FULL" },
       disabled: command.isPending,
-      disabledReason: "الجهاز ينفّذ أمراً آخر",
+      disabledReason: "الجهاز ينفذ امرا اخر",
       onSelect: () => command.mutate({ deviceId: d.id, cmd: "getuserlist" }),
     },
     {
@@ -653,10 +654,10 @@ export default function HrDevices() {
       kind: "edit",
       label: "مزامنة ساعة الجهاز",
       icon: Clock3,
-      hidden: !d.enabled || !canEnqueueCommand,
+      hidden: !d.enabled || !canEnqueueCommand || d.protocol === "ZKTECO_PUSH",
       gate: { module: "hr", level: "FULL" },
       disabled: command.isPending,
-      disabledReason: "الجهاز ينفّذ أمراً آخر",
+      disabledReason: "الجهاز ينفذ امرا اخر",
       onSelect: () => command.mutate({ deviceId: d.id, cmd: "settime" }),
     },
     {
@@ -1124,13 +1125,14 @@ export default function HrDevices() {
         isMapping={mapUser.isPending}
         onRetryUsers={() => void deviceUsers.refetch()}
         onRetryEmployees={() => void opts.refetch()}
-        onMapUser={(enrollId, employeeId) => {
+        onMapUser={(enrollId, employeeId, effectiveFrom) => {
           if (mapDeviceId != null && !mappingLock.current && !mapUser.isPending && !deviceUsers.isError && !opts.isError && opts.isSuccess) {
             mappingLock.current = true;
             mapUser.mutate({
               deviceId: mapDeviceId,
               enrollId,
               employeeId,
+              effectiveFrom: effectiveFrom ?? undefined,
             });
           }
         }}

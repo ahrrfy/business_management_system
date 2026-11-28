@@ -39,6 +39,7 @@ import { printInvoicePaymentReceipt, type InvoicePaymentReceiptData } from "@/li
 import { WorkflowPrintActions } from "@/components/delivery/workflow/WorkflowPrintActions";
 import { PartialDeliverySettlementButton } from "@/components/delivery/PartialDeliverySettlementButton";
 import { partialDeliveryStatusLabel } from "@shared/consignmentView";
+import { baghdadTodayYmd } from "@shared/hr";
 import { useOperationPermission } from "@/hooks/useOperationPermission";
 import {
   WorkflowResetButton,
@@ -956,7 +957,7 @@ export function ReceptionCollectSection({
       ...(shift?.id ? { targetShiftId: shift.id } : {}),
       statementNumber: statementNumber.trim(),
       appendToStatement,
-      statementDate: appendToStatement ? undefined : new Date().toISOString().slice(0, 10),
+      statementDate: appendToStatement ? undefined : baghdadTodayYmd(),
       deductionsTotal: statementDeductionsNum.gt(0)
         ? statementDeductionsNum.toFixed(2)
         : undefined,
@@ -1892,6 +1893,18 @@ export function ReceptionCollectSection({
                           placeholder="0"
                           className="h-10 bg-background"
                           ariaLabel="استقطاعات أجور الشركة"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="mb-1 block text-xs font-bold">
+                          ملاحظات كشف الشركة (اختياري)
+                        </label>
+                        <Input
+                          value={statementNotes}
+                          disabled={companyStatementMut.isPending || pendingStatement != null}
+                          onChange={(e) => setStatementNotes(e.target.value)}
+                          placeholder="ملاحظات التسوية او مرجع المطابقة مع الشركة..."
+                          className="h-10 bg-background"
                         />
                       </div>
                     </div>

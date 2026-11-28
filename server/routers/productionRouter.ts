@@ -446,8 +446,8 @@ export const productionRouter = router({
     .input(
       z.object({
         recipeId: z.number().int().positive(),
-        // يُحترَم للأدمن وحده (اختيار فرعٍ صريح)؛ غيرُه مقصورٌ بفرعه المُسنَد مهما أرسل.
         branchId: z.number().int().positive().optional(),
+        materialSubstitutions: z.array(materialSubstitutionItemSchema).nullish(),
       })
     )
     .query(({ input, ctx }) => {
@@ -459,13 +459,17 @@ export const productionRouter = router({
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: appErrorMessage({
-            what: "لا فرع مُسنَد لحسابك",
-            why: "المستخدم الحالي لا يملك فرعاً مسنداً ولم يتم تمرير معرّف الفرع",
-            doThis: "اختر الفرع أولاً من شاشة العمل ثم أعد المحاولة",
+            what: "لا فرع مسند لحسابك",
+            why: "المستخدم الحالي لا يملك فرعا مسندا ولم يتم تمرير معرف الفرع",
+            doThis: "اختر الفرع اولا من شاشة العمل ثم اعد المحاولة",
           }),
         });
       }
-      return recipeCapacity({ recipeId: input.recipeId, branchId });
+      return recipeCapacity({
+        recipeId: input.recipeId,
+        branchId,
+        materialSubstitutions: input.materialSubstitutions ?? undefined,
+      });
     }),
 
   create: inventoryManagerProcedure

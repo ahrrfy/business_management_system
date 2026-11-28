@@ -29,7 +29,8 @@ import type { DigitalRefundMethod, DigitalRefundTender } from "@shared/digitalPa
 const FULFILLMENT: Record<string, string> = {
   ISSUED: "صادر",
   REVERSED: "معكوس",
-  LOSS: "خسارة مُقيَّدة",
+  LOSS_REFUND: "اعيد المبلغ وسجلت خسارة",
+  LOSS_REFUND_PENDING: "رد خسارة بانتظار الاعتماد",
 };
 
 const SETTLEMENT: Record<string, string> = {
@@ -110,7 +111,13 @@ export function InvoiceDigitalCards({ invoiceId }: { invoiceId: number }) {
                     <td className="p-2 font-mono text-xs" dir="ltr">{r.studentPhone || "—"}</td>
                     <td className="p-2 text-center">
                       <span className={`inline-block rounded-full px-2 py-0.5 text-xs ${
-                        r.fulfillmentStatus === "ISSUED" ? "badge-status-active" : "badge-status-neutral"
+                        r.fulfillmentStatus === "ISSUED"
+                          ? "badge-status-active"
+                          : r.fulfillmentStatus === "LOSS_REFUND"
+                            ? "badge-stock-low"
+                            : r.fulfillmentStatus === "LOSS_REFUND_PENDING"
+                              ? "badge-status-pending"
+                              : "badge-status-neutral"
                       }`}>
                         {FULFILLMENT[r.fulfillmentStatus] ?? r.fulfillmentStatus}
                       </span>

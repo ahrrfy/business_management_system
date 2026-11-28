@@ -22,21 +22,39 @@ import {
   contactPersons,
   conversations,
   couponRedemptions,
+  couponReservations,
   couponPrograms,
   coupons,
   creditApprovals,
   customerContractPrices,
   customerFeedback,
   customerNotes,
+  customerReceiptSettlements,
   customers,
   deliveryConsignments,
+  digitalSaleDetails,
   digitalSaleIntentItems,
   digitalSaleIntents,
+  digitalSubscriptionContracts,
+  giftVouchers,
   installmentPlans,
   invoices,
+  journalLines,
+  loyaltyAccounts,
+  loyaltyLedgerEntries,
   onlineOrders,
+  orderPayments,
   promotions,
   quotations,
+  receipts,
+  receptionDrafts,
+  reservations,
+  salesLeads,
+  salesOpportunities,
+  storefrontAccountDeletionRequests,
+  storefrontPushDevices,
+  storefrontQuoteRequests,
+  studentProfiles,
   waBroadcastRecipients,
   workOrders,
 } from "../../drizzle/schema";
@@ -764,33 +782,54 @@ export async function deleteCustomer(customerId: number, _actor: Actor) {
       });
     }
 
-    // حارس النشاط: أيّ صفٍّ في هذه الجداول = حركةٌ حقيقية ⇒ لا حذف (عطِّل بدلاً منه).
+    const [customerReceipt] = await tx
+      .select({ id: receipts.id })
+      .from(receipts)
+      .where(and(eq(receipts.partyType, "CUSTOMER"), eq(receipts.partyId, customerId)))
+      .limit(1);
+    if (customerReceipt) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر حذف العميل",
+          why: "يوجد سند قبض او صرف مرتبط بهذا العميل",
+          doThis: "عطل حساب العميل بدلا من حذفه للحفاظ على سلامة السندات المالية",
+        }),
+      });
+    }
+
     const checks: [any, any, string][] = [
       [invoices, invoices.customerId, "فواتير"],
-      [quotations, quotations.customerId, "عروض أسعار"],
-      [workOrders, workOrders.customerId, "أوامر شغل"],
+      [quotations, quotations.customerId, "عروض اسعار"],
+      [workOrders, workOrders.customerId, "اوامر شغل"],
+      [receptionDrafts, receptionDrafts.customerId, "مسودات استقبال"],
+      [orderPayments, orderPayments.customerId, "دفعات طلبات"],
+      [customerReceiptSettlements, customerReceiptSettlements.customerId, "تسويات سندات"],
       [onlineOrders, onlineOrders.customerId, "طلبات متجر"],
+      [storefrontQuoteRequests, storefrontQuoteRequests.customerId, "طلبات تسعير متجر"],
+      [storefrontAccountDeletionRequests, storefrontAccountDeletionRequests.customerId, "طلبات حذف حساب متجر"],
+      [storefrontPushDevices, storefrontPushDevices.customerId, "اجهزة اشعارات متجر"],
       [creditApprovals, creditApprovals.customerId, "موافقات ائتمان"],
-      [installmentPlans, installmentPlans.customerId, "خطط أقساط"],
-      [
-        customerContractPrices,
-        customerContractPrices.customerId,
-        "أسعار عقدية",
-      ],
+      [installmentPlans, installmentPlans.customerId, "خطط اقساط"],
+      [customerContractPrices, customerContractPrices.customerId, "اسعار عقدية"],
+      [loyaltyAccounts, loyaltyAccounts.customerId, "حسابات ولاء"],
+      [loyaltyLedgerEntries, loyaltyLedgerEntries.customerId, "حركات نقاط ولاء"],
       [couponRedemptions, couponRedemptions.customerId, "استخدام كوبونات"],
-      [coupons, coupons.customerId, "كوبونات مخصّصة"],
-      [
-        deliveryConsignments,
-        deliveryConsignments.endCustomerId,
-        "إرساليات توصيل",
-      ],
+      [couponReservations, couponReservations.customerId, "حجوزات كوبونات"],
+      [coupons, coupons.customerId, "كوبونات مخصصة"],
+      [reservations, reservations.customerId, "حجوزات مخزون"],
+      [giftVouchers, giftVouchers.customerId, "قسائم هدايا"],
+      [studentProfiles, studentProfiles.customerId, "ملفات طلاب"],
+      [digitalSaleIntentItems, digitalSaleIntentItems.studentCustomerId, "بنود مبيعات رقمية"],
+      [digitalSaleDetails, digitalSaleDetails.studentCustomerId, "مبيعات بطاقات رقمية"],
+      [digitalSubscriptionContracts, digitalSubscriptionContracts.studentCustomerId, "عقود اشتراكات رقمية"],
+      [journalLines, journalLines.customerId, "اسطر قيود يومية"],
+      [salesLeads, salesLeads.customerId, "عملاء محتملين"],
+      [salesOpportunities, salesOpportunities.customerId, "فرص بيعية"],
+      [deliveryConsignments, deliveryConsignments.endCustomerId, "ارساليات توصيل"],
       [conversations, conversations.customerId, "محادثات"],
-      [
-        waBroadcastRecipients,
-        waBroadcastRecipients.customerId,
-        "قوائم بثّ تسويقيّ",
-      ],
-      [customerFeedback, customerFeedback.customerId, "تقييمات أو شكاوى"],
+      [waBroadcastRecipients, waBroadcastRecipients.customerId, "قوائم بث تسويقي"],
+      [customerFeedback, customerFeedback.customerId, "تقييمات او شكاوى"],
     ];
     for (const [table, col, label] of checks) {
       const [row] = await tx
@@ -798,11 +837,16 @@ export async function deleteCustomer(customerId: number, _actor: Actor) {
         .from(table)
         .where(eq(col, customerId))
         .limit(1);
-      if (row)
+      if (row) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: `لا يمكن حذف عميل له ${label} — عطِّله بدلاً من الحذف`,
+          message: appErrorMessage({
+            what: "تعذر حذف العميل",
+            why: `يوجد سجل مرتبط بهذا العميل ضمن ${label}`,
+            doThis: "عطل حساب العميل بدلا من حذفه للحفاظ على المراجع التاريخية",
+          }),
         });
+      }
     }
     // قيود دفتر غير القيد الافتتاحيّ = حركة مالية حقيقية.
     const [ae] = await tx
@@ -866,7 +910,25 @@ export async function deleteCustomer(customerId: number, _actor: Actor) {
       .delete(contactPersons)
       .where(eq(contactPersons.customerId, customerId));
     await tx.delete(arReminders).where(eq(arReminders.customerId, customerId));
-    await tx.delete(customers).where(eq(customers.id, customerId));
+    try {
+      await tx.delete(customers).where(eq(customers.id, customerId));
+    } catch (err: unknown) {
+      const e = err as { errno?: number; code?: string; cause?: { errno?: number; code?: string } };
+      const errno = e?.errno ?? e?.cause?.errno;
+      const code = e?.code ?? e?.cause?.code;
+      if (errno === 1451 || code === "ER_ROW_IS_REFERENCED_2" || code === "ER_ROW_IS_REFERENCED") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر حذف العميل",
+            why: "توجد سجلات مرجعية مرتبطة بهذا العميل في قاعدة البيانات",
+            doThis: "عطل حساب العميل بدلا من حذفه للحفاظ على سلامة السجلات",
+          }),
+          cause: err,
+        });
+      }
+      throw err;
+    }
     return { customerId, deleted: true, name: c.name };
   });
 }
@@ -1112,11 +1174,12 @@ export async function smartSearchCustomers(input: {
   const db = getDb();
   if (!db) return [];
   const q = input.q?.trim();
-  if (!q || q.length < 2) return [];
+  const barcodeIdMatch = q ? /^CUST-0*(\d+)$/i.exec(q) ?? /^#(\d+)$/.exec(q) : null;
+  const numericId = q && /^\d+$/.test(q) ? Number(q) : null;
+  if (!q || (q.length < 2 && !barcodeIdMatch && numericId == null)) return [];
   const limit = Math.min(Math.max(input.limit ?? 6, 1), 20);
 
   const like_ = `%${escLike(q)}%`;
-  // D2 (١/٧): الاسم يُطابَق عبر searchNorm المُطبَّع عربياً (نفس نمط listCustomers أعلاه).
   const likeFolded = `%${escLike(normalizeSearchText(q))}%`;
   const smartOrConds = [
     sql`coalesce(${customers.searchNorm}, '') LIKE ${likeFolded} ESCAPE '!'`,
@@ -1124,7 +1187,14 @@ export async function smartSearchCustomers(input: {
     sql`${customers.phone2} LIKE ${like_} ESCAPE '!'`,
     sql`${customers.phone3} LIKE ${like_} ESCAPE '!'`,
     sql`${customers.whatsapp} LIKE ${like_} ESCAPE '!'`,
+    sql`${customers.legacyCode} LIKE ${like_} ESCAPE '!'`,
   ];
+  if (barcodeIdMatch) {
+    const targetId = Number(barcodeIdMatch[1]);
+    if (Number.isInteger(targetId) && targetId > 0) smartOrConds.push(eq(customers.id, targetId));
+  } else if (numericId != null && Number.isInteger(numericId) && numericId > 0) {
+    smartOrConds.push(eq(customers.id, numericId));
+  }
   // T3.2 (إصلاح إلزامي — انحدار بحث الهاتف): هذه الدالة تغذّي CustomerPicker في الكاشير مباشرةً —
   // أخطر مستهلكٍ للانحدار (بند ٠ الإلزامي). نفس منطق اللاحقة في listCustomers أعلاه.
   const smartSuf = phoneSuffix10(q);

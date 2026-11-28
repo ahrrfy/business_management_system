@@ -11,7 +11,8 @@ import { useState, useRef, useEffect } from "react";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { trpc } from "@/lib/trpc";
 import { fmtAr, D } from "@/lib/money";
-import { User, Loader2, Phone, Search, Sparkles } from "lucide-react";
+import { ACTION_LABELS } from "@shared/actionLabels";
+import { User, Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
@@ -34,9 +35,10 @@ export function CustomerSearchPicker({
   const containerRef = useRef<HTMLDivElement>(null);
 
   const trimmed = query.trim();
+  const canSearch = trimmed.length >= 2 || /^#?\d+$/.test(trimmed) || /^CUST-\d+$/i.test(trimmed);
   const searchResults = trpc.customers.smartSearch.useQuery(
     { q: trimmed, limit: 6 },
-    { enabled: trimmed.length >= 2, staleTime: 30_000 }
+    { enabled: canSearch, staleTime: 30_000 }
   );
 
   useEffect(() => {
@@ -57,19 +59,20 @@ export function CustomerSearchPicker({
         value={query}
         onChange={(val) => {
           setQuery(val);
-          setIsOpen(val.trim().length >= 2);
+          const next = val.trim();
+          setIsOpen(next.length >= 2 || /^#?\d+$/.test(next) || /^CUST-\d+$/i.test(next));
         }}
         placeholder={placeholder}
         barcode={true}
         size="default"
         aria-label="البحث عن زبون لفتح الملف الشامل"
       />
-      {isOpen && trimmed.length >= 2 && (
+      {isOpen && canSearch && (
         <div className="absolute z-50 mt-1 max-h-72 w-full overflow-auto rounded-xl border border-border/80 bg-popover/95 p-1.5 shadow-xl backdrop-blur-md">
           {searchResults.isLoading ? (
             <div className="flex items-center justify-center gap-2 p-4 text-xs text-muted-foreground">
               <Loader2 className="size-4 animate-spin text-primary" aria-hidden />
-              <span>جارٍ البحث في سجلات الزبائن...</span>
+              <span>{ACTION_LABELS.loading}</span>
             </div>
           ) : results.length === 0 ? (
             <div className="p-4 text-center text-xs text-muted-foreground">

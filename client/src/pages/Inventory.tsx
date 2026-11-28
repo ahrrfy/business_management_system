@@ -421,10 +421,8 @@ export default function Inventory() {
   }, [lastScannedBarcode, scannedSearchActive]);
   // مصفوفة صرفة بلا COUNT — صفحة مكتملة تعني غالباً وجود المزيد (تقريب paginateKeyset في وضع offset).
   const hasMore = rows.length === PAGE_SIZE;
-  const lowCount = rows.filter((r) => r.isLow).length;
-  const outOfStockCount = useMemo(() => rows.filter((r) => Number(r.quantity ?? 0) <= 0).length, [rows]);
-  const lowStockRows = useMemo(() => rows.filter((r) => r.isLow || Number(r.quantity ?? 0) <= 0), [rows]);
-  const lowVariantIds = useMemo(() => lowStockRows.map((r) => r.variantId), [lowStockRows]);
+  const lowStockSummary = trpc.inventory.lowStock.useQuery(f.branch ? { branchId: Number(f.branch) } : undefined);
+  const lowCount = lowStockSummary.data?.lowVariantIds.length ?? 0;
   const canManagePurchases = canLifecycleOperation(me.data, "purchases.createOrder", role === "admin" || role === "manager" || role === "purchasing");
   /**
    * عدّاد الفلاتر المفعّلة — **بلا حقل البحث** (اصطلاح ListToolbar القائم) كي لا يقفز
@@ -956,6 +954,15 @@ export default function Inventory() {
                   meta: { kind: "actions", width: "wide" },
                   cell: ({ row }) => {
                     const r = row.original;
+                    if (r.status !== "PENDING_APPROVAL") {
+                      return (
+                        <span className="text-xs text-muted-foreground">
+                          {r.status === "APPROVED" ? "اعتمد" : "رفض"}
+                          {r.approvedAt ? ` — ${fmtDate(r.approvedAt)}` : ""}
+                          {r.rejectionReason ? ` (${r.rejectionReason})` : ""}
+                        </span>
+                      );
+                    }
                     // فصلُ المهام كما في طلبات التسوية أعلاه.
                     if (Number(r.createdBy) === Number(me.data?.id)) {
                       return <span className="text-xs text-muted-foreground">أنت المُنشئ — يعتمده غيرك (فصل مهام)</span>;
@@ -984,9 +991,7 @@ export default function Inventory() {
       )}
 
       <LowStockReorderBanner
-        lowCount={lowCount}
-        outOfStockCount={outOfStockCount}
-        lowVariantIds={lowVariantIds}
+        branchId={f.branch ? Number(f.branch) : undefined}
         canManagePurchases={canManagePurchases}
       />
 

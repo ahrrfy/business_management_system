@@ -274,6 +274,47 @@ export async function onlineOrderStatusCounts(scopedBranchId: number | null): Pr
   return out;
 }
 
+export async function onlineOrderCommandSummary(scopedBranchId: number | null): Promise<{
+  pendingCount: number;
+  processingCount: number;
+  oldestPendingCreatedAt: string | null;
+}> {
+  const db = getDb();
+  if (!db) return { pendingCount: 0, processingCount: 0, oldestPendingCreatedAt: null };
+  const currentOrders = db
+    .select({
+      status: currentOnlineOrderStatus.as("currentStatus"),
+      createdAt: onlineOrders.createdAt,
+    })
+    .from(onlineOrders)
+    .where(scopedBranchId != null ? eq(onlineOrders.branchId, scopedBranchId) : undefined)
+    .as("currentOrders");
+  const rows = await db
+    .select({
+      status: currentOrders.status,
+      n: sql<number>`COUNT(*)`,
+      oldestCreatedAt: sql<Date | string | null>`MIN(${currentOrders.createdAt})`,
+    })
+    .from(currentOrders)
+    .groupBy(currentOrders.status);
+  let pendingCount = 0;
+  let processingCount = 0;
+  let oldestPendingCreatedAt: string | null = null;
+  for (const r of rows) {
+    const count = Number(r.n) || 0;
+    if (r.status === "PENDING") {
+      pendingCount = count;
+      if (r.oldestCreatedAt) {
+        const dt = new Date(r.oldestCreatedAt);
+        if (!Number.isNaN(dt.getTime())) oldestPendingCreatedAt = dt.toISOString();
+      }
+    } else if (r.status === "PROCESSING" || r.status === "CONFIRMED") {
+      processingCount += count;
+    }
+  }
+  return { pendingCount, processingCount, oldestPendingCreatedAt };
+}
+
 export interface EditableDeliveryZoneOption {
   id: string;
   name: string;

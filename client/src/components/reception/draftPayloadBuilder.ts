@@ -42,6 +42,14 @@ export function buildDraftPayload(ctx: DraftPayloadContext) {
   const lines = cart.map((c, i) => {
     const eff = round2(D(effectivePrice(c))).toFixed(2);
     if (c.custom) {
+      const receiptImg = c.custom.paymentReceiptImages[0];
+      const serializedImages = [
+        ...c.custom.designImages.map((img, ix) => ({ url: img.dataUrl, caption: img.name ?? null, sortOrder: ix })),
+        ...(receiptImg?.dataUrl
+          ? [{ url: receiptImg.dataUrl, caption: receiptImg.name ?? null, sortOrder: c.custom.designImages.length, kind: "PAYMENT_RECEIPT" as const }]
+          : []),
+      ];
+      const inlineReceipt = receiptImg?.dataUrl && receiptImg.dataUrl.length <= 8_000 ? [receiptImg] : [];
       return {
         lineKind: "CUSTOM" as const,
         sortOrder: i,
@@ -51,10 +59,14 @@ export function buildDraftPayload(ctx: DraftPayloadContext) {
         unitPrice: eff,
         title: c.custom.title.trim() || c.row.productName,
         customizationText: composeCustomizationText(c.custom) || null,
-        designImages: c.custom.designImages.length
-          ? JSON.stringify(c.custom.designImages.map((img, ix) => ({ url: img.dataUrl, caption: img.name ?? null, sortOrder: ix })))
-          : null,
-        printSpec: JSON.stringify({ ...c.custom, customBasePrice: customizationBasePrice(c), designImages: [], paymentReceiptImages: [] }),
+        designImages: serializedImages.length ? JSON.stringify(serializedImages) : null,
+        printSpec: JSON.stringify({
+          ...c.custom,
+          customBasePrice: customizationBasePrice(c),
+          designImages: [],
+          paymentReceiptImages: inlineReceipt,
+          ...(receiptImg?.dataUrl && receiptImg.dataUrl.length <= 8_000 ? { paymentReceiptUrl: receiptImg.dataUrl } : {}),
+        }),
         dueDate: c.custom.dueDate || null,
         assignedTo: c.custom.assignedTo ?? null,
       };

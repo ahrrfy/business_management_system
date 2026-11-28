@@ -37,6 +37,7 @@ import {
   createReorderDraft,
   effectiveMinStockSql,
   effectiveReorderPointSql,
+  listBranchLowStockSummary,
   listBranchThresholds,
   listReorderAlerts,
   setBranchThresholds,
@@ -183,15 +184,24 @@ async function listStockTransfersFiltered(a: {
     conds.push(sql`${stockTransfers.transferNumber} LIKE ${pat} ESCAPE '!'`);
   }
   if (a.fromDate) {
-    const from = new Date(a.fromDate);
+    const fromStr = a.fromDate.trim();
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(fromStr)
+      ? new Date(`${fromStr}T00:00:00.000+03:00`)
+      : new Date(fromStr);
     if (!isNaN(from.getTime())) conds.push(gte(stockTransfers.createdAt, from));
   }
   if (a.toDate) {
-    // شامل لليوم كامل — نمط movementsRich (Date.UTC حتميّ بمعزل عن TZ العملية).
-    const to = new Date(a.toDate);
-    if (!isNaN(to.getTime())) {
-      const next = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate() + 1));
-      conds.push(lt(stockTransfers.createdAt, next));
+    const toStr = a.toDate.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(toStr)) {
+      const endBaghdadExclusive = new Date(new Date(`${toStr}T23:59:59.999+03:00`).getTime() + 1);
+      if (!isNaN(endBaghdadExclusive.getTime())) conds.push(lt(stockTransfers.createdAt, endBaghdadExclusive));
+    } else {
+      const to = new Date(toStr);
+      if (!isNaN(to.getTime())) {
+        const isExplicitEnd = to.getUTCMilliseconds() === 999 || to.getUTCSeconds() === 59;
+        const bound = isExplicitEnd ? new Date(to.getTime() + 1) : new Date(to.getTime() + 86_400_000);
+        conds.push(lt(stockTransfers.createdAt, bound));
+      }
     }
   }
 
@@ -1199,6 +1209,26 @@ export const inventoryRouter = router({
         limit: input?.limit ?? 200,
         offset: input?.offset ?? 0,
       });
+    }),
+
+  lowStock: inventoryReadProcedure
+    .input(z.object({ branchId: z.number().int().positive().nullish() }).optional())
+    .query(async ({ input, ctx }) => {
+      const branchId =
+        ctx.scopedBranchId ??
+        input?.branchId ??
+        (ctx.user.role === "admin" ? null : ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
+      if (branchId == null && ctx.user.role !== "admin") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر عرض نواقص المخزون",
+            why: "لا يوجد فرع مسند لهذا المستخدم",
+            doThis: "اطلب من مسؤول النظام اسناد فرع لحسابك ثم اعد المحاولة",
+          }),
+        });
+      }
+      return listBranchLowStockSummary({ branchId });
     }),
 
   reorderAlerts: inventoryReadProcedure

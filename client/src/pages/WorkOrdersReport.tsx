@@ -13,7 +13,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { fmtAr } from "@/lib/money";
-import { exportRows } from "@/lib/export";
+import { exportSheets } from "@/lib/export";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { LoadingState, ErrorState } from "@/components/PageState";
 
@@ -98,18 +98,56 @@ export default function WorkOrdersReport() {
   const branchLabel = resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل");
 
   function onExport() {
-    exportRows(statusRows, {
-      filename: `تقرير-طلبات-خدمة-العملاء-${period.from}-${period.to}`,
-      title: "تقرير اوامر الشغل",
-      meta: [
-        { label: "الفترة", value: periodLabel },
-        { label: "الفرع", value: branchLabel },
-      ],
-      columns: [
-        { key: "label", header: "الحالة" },
-        { key: "count", header: "عدد الأوامر", map: (r) => r.count },
-      ],
-    });
+    const meta = [
+      { label: "الفترة", value: periodLabel },
+      { label: "الفرع", value: branchLabel },
+    ];
+    const deliveredRows = delivered
+      ? [
+          { metric: "اوامر مسلمة", value: delivered.count },
+          { metric: "ايراد المسلم (د.ع)", value: Number(delivered.totalRevenue) },
+          { metric: "تكلفة المواد (د.ع)", value: Number(delivered.totalMaterials) },
+          { metric: "تكلفة العمالة (د.ع)", value: Number(delivered.totalLabor) },
+          { metric: "مجمل ربح الاشغال (د.ع)", value: Number(delivered.grossProfit) },
+        ]
+      : [];
+    exportSheets(`تقرير-طلبات-خدمة-العملاء-${period.from}-${period.to}`, [
+      {
+        sheetName: "توزيع الحالات",
+        title: "تقرير اوامر الشغل — توزيع الحالات",
+        meta,
+        columns: [
+          { key: "label", header: "الحالة" },
+          { key: "count", header: "عدد الاوامر" },
+        ],
+        rows: statusRows as unknown as Record<string, unknown>[],
+        totalsRow: { label: "الاجمالي", count: totalCount },
+      },
+      {
+        sheetName: "حسب القناة",
+        title: "تقرير اوامر الشغل — التوزيع حسب القناة",
+        meta,
+        columns: [
+          { key: "label", header: "القناة" },
+          { key: "count", header: "عدد الاوامر" },
+        ],
+        rows: channelRows as unknown as Record<string, unknown>[],
+      },
+      ...(deliveredRows.length > 0
+        ? [
+            {
+              sheetName: "ربحية المسلم",
+              title: "تقرير اوامر الشغل — ايرادات وربحية الاوامر المسلمة",
+              meta,
+              columns: [
+                { key: "metric", header: "البند" },
+                { key: "value", header: "القيمة", money: true },
+              ],
+              rows: deliveredRows as unknown as Record<string, unknown>[],
+            },
+          ]
+        : []),
+    ]);
   }
 
   function onPrint() {

@@ -631,7 +631,12 @@ export async function createWorkOrderInTx(
         ? formatDocumentNumber(rawOrderNumber, input.siblingIndex)
         : rawOrderNumber;
   }
-  const customizationSnapshot = input.customizationText?.trim() || null;
+  const rawCustomization = input.customizationText?.trim() || "";
+  const rawNotes = input.notes?.trim() || "";
+  const customizationSnapshot =
+    rawCustomization && rawNotes && !rawCustomization.includes(rawNotes)
+      ? `${rawCustomization}\nملاحظات: ${rawNotes}`
+      : (rawCustomization || rawNotes || null);
   const insRes = await tx.insert(workOrders).values({
     orderNumber,
     branchId: input.branchId,

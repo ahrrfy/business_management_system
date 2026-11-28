@@ -40,6 +40,7 @@ import { auditMetadataFromContext, logAudit } from "../services/auditService";
 import { POS_EXTERNAL_PAYMENT_DISABLED_MESSAGE, isPosPaymentMethodEnabled,
 } from "@shared/posPaymentPolicy";
 import { getReceptionDuplicateOrders } from "../services/reception/duplicateOrders";
+import { onlineOrderCommandSummary } from "../services/storeAdmin/orderFulfillmentService";
 import { RECEPTION_CHANNELS } from "@shared/receptionChannel";
 import {withTx} from "../services/tx";
 
@@ -123,22 +124,73 @@ const draftHeaderSchema = z.object({
   notes: z.string().max(2000).nullish(),
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
 });
-function assertDraftImages(lines: Array<{ designImages?: string | null }>) {
+const draftPrintSpecObjectSchema = z.object({
+  recipeSelections: recipeSelectionsSchema.optional(),
+  paymentReceiptUrl: z.string().nullish(),
+  paymentReceiptImages: z.array(z.object({ dataUrl: z.string(), name: z.string().nullish() }).passthrough()).optional(),
+}).passthrough();
+
+function assertDraftImages(lines: Array<{ designImages?: string | null; printSpec?: string | null }>) {
   for (const line of lines) {
-    if (!line.designImages) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line.designImages);
-    } catch {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "صور المسوّدة بصيغة غير صالحة",
-      });
+    if (line.designImages) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line.designImages);
+      } catch {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "صور المسودة بصيغة غير صالحة",
+            why: "تعذر قراءة مرفقات التصميم المرسلة ضمن سطر المسودة",
+            doThis: "اعد ارفاق صورة التصميم ثم احفظ المسودة مجددا",
+          }),
+        });
+      }
+      if (!Array.isArray(parsed) || parsed.length > 11) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تجاوز الحد الاقصى لصور المسودة",
+            why: "لا يسمح باكثر من 10 صور تصميم وايصال دفع واحد لكل سطر",
+            doThis: "قلل عدد الصور المرفقة بالسطر ثم اعد المحاولة",
+          }),
+        });
+      }
+      for (const img of parsed as Array<{ url?: string }>) {
+        if (img?.url) assertValidImageDataUrl(img.url, undefined, true);
+      }
     }
-    if (!Array.isArray(parsed) || parsed.length > 10) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "صور المسوّدة: ١٠ صور كحدّ أقصى",
-      });
-    }
-    for (const img of parsed as Array<{ url?: string }>) {
-      if (img?.url) assertValidImageDataUrl(img.url, undefined, true);
+    if (line.printSpec) {
+      let parsedSpec: unknown;
+      try {
+        parsedSpec = JSON.parse(line.printSpec);
+      } catch {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "مواصفات الطباعة او التخصيص غير صالحة",
+            why: "تعذر تحليل بيانات المواصفات المرفقة بسطر المسودة",
+            doThis: "افتح نافذة تخصيص السطر واعد حفظ المواصفات ثم حاول مجددا",
+          }),
+        });
+      }
+      const checked = draftPrintSpecObjectSchema.safeParse(parsedSpec);
+      if (!checked.success || Array.isArray(parsedSpec)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "بنية مواصفات الطباعة غير صالحة",
+            why: "تحتوي مواصفات السطر على حقول غير متوافقة مع عقد المسودة",
+            doThis: "راجع مواصفات الطباعة للسطر واعد حفظها بشكل سليم",
+          }),
+        });
+      }
+      if (checked.data.paymentReceiptUrl) {
+        assertValidImageDataUrl(checked.data.paymentReceiptUrl, undefined, true);
+      }
+      for (const recImg of checked.data.paymentReceiptImages ?? []) {
+        if (recImg.dataUrl) assertValidImageDataUrl(recImg.dataUrl, undefined, true);
+      }
     }
   }
 }
@@ -180,6 +232,13 @@ export const receptionRouter = router({
     if(branchId==null)throw new TRPCError({code:"FORBIDDEN",message:appErrorMessage({what:"تعذّر تأكيد قبض الاستقبال",why:"لا فرع فعلي مسند للمستخدم",doThis:"اختر الفرع المخول أو اطلب إسناد حسابك إلى فرع قبل القبض"})});
     return confirmExternalPaymentAttempt({...input,branchId,channel:input.channel??"PRINT_POS"},{userId:ctx.user.id,branchId,role:ctx.user.role});
   }),
+
+  onlineQueueSummary: receptionDuplicateReadProcedure
+    .input(z.object({ branchId: z.number().int().positive().nullish() }).optional())
+    .query(({ input, ctx }) => {
+      const branchId = effectiveBranch(ctx, input?.branchId ?? null);
+      return onlineOrderCommandSummary(branchId);
+    }),
 
   duplicateOrders: receptionDuplicateReadProcedure
     .input(z.object({
@@ -488,6 +547,7 @@ export const receptionRouter = router({
         why: "لا يوجد فرع مسند لهذا المستخدم",
         doThis: "اختر فرعاً مسموحاً أو اطلب من المدير إسناد فرع ثم أعد المحاولة",
       }) });
+      assertDraftImages(input.lines);
       return resolvePromotedDraft({ branchId, shiftId: input.shiftId, clientRequestId: input.clientRequestId, header: input.header, lines: input.lines }, { userId: ctx.user.id, branchId, role: ctx.user.role } as never);
     }),
 

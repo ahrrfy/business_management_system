@@ -248,6 +248,71 @@ export async function listReorderAlerts(input: ListReorderAlertsInput = {}): Pro
  * عدد صفوف (متغيّر × فرع) البالغة حدّ إعادة الطلب — مؤشّر إعادة الطلب الحيّ (استباقيّ).
  * نفس شروط listReorderAlerts لكن COUNT بلا جلب صفوف ⇒ خفيفٌ للاستدعاء المتكرّر في رأس شاشة المخزون.
  */
+export async function listBranchLowStockSummary(input: { branchId?: number | null } = {}): Promise<{
+  lowCount: number;
+  outOfStockCount: number;
+  lowVariantIds: number[];
+}> {
+  const db = getDb();
+  if (!db) return { lowCount: 0, outOfStockCount: 0, lowVariantIds: [] };
+  const targetBranches = input.branchId != null
+    ? [Number(input.branchId)]
+    : (await db.select({ id: branches.id }).from(branches).where(eq(branches.isActive, true))).map((b) => Number(b.id));
+  if (targetBranches.length === 0) return { lowCount: 0, outOfStockCount: 0, lowVariantIds: [] };
+
+  const rows = await db
+    .select({
+      variantId: productVariants.id,
+      branchId: branches.id,
+      quantity: sql<number>`COALESCE(${branchStock.quantity}, 0)`,
+      effectiveMin: sql<number>`COALESCE(${variantBranchThresholds.minStock}, ${productVariants.minStock}, 0)`,
+      effectiveReorder: sql<number>`COALESCE(${variantBranchThresholds.reorderPoint}, ${productVariants.reorderPoint}, 0)`,
+    })
+    .from(productVariants)
+    .innerJoin(products, eq(productVariants.productId, products.id))
+    .innerJoin(branches, inArray(branches.id, targetBranches))
+    .leftJoin(
+      branchStock,
+      and(
+        eq(branchStock.variantId, productVariants.id),
+        eq(branchStock.branchId, branches.id),
+      ),
+    )
+    .leftJoin(
+      variantBranchThresholds,
+      and(
+        eq(variantBranchThresholds.variantId, productVariants.id),
+        eq(variantBranchThresholds.branchId, branches.id),
+      ),
+    )
+    .where(
+      and(
+        eq(products.isActive, true),
+        eq(productVariants.isActive, true),
+        eq(products.isService, false),
+        eq(products.isBundle, false),
+        eq(products.isConsignment, false),
+        sql`GREATEST(COALESCE(${variantBranchThresholds.minStock}, ${productVariants.minStock}, 0), COALESCE(${variantBranchThresholds.reorderPoint}, ${productVariants.reorderPoint}, 0)) > 0`,
+        sql`COALESCE(${branchStock.quantity}, 0) <= GREATEST(COALESCE(${variantBranchThresholds.minStock}, ${productVariants.minStock}, 0), COALESCE(${variantBranchThresholds.reorderPoint}, ${productVariants.reorderPoint}, 0))`,
+      ),
+    )
+    .orderBy(asc(sql`COALESCE(${branchStock.quantity}, 0)`), asc(productVariants.id));
+
+  const lowSet = new Set<number>();
+  const outSet = new Set<number>();
+  for (const r of rows) {
+    const vid = Number(r.variantId);
+    const qty = Number(r.quantity ?? 0);
+    lowSet.add(vid);
+    if (qty <= 0) outSet.add(vid);
+  }
+  return {
+    lowCount: lowSet.size,
+    outOfStockCount: outSet.size,
+    lowVariantIds: Array.from(lowSet),
+  };
+}
+
 export async function countReorderAlerts(input: { branchId?: number | null } = {}): Promise<number> {
   const db = getDb();
   if (!db) return 0;

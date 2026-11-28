@@ -195,7 +195,7 @@ export default function InventoryOpsReport() {
       };
     }
     if (view === "dead") {
-      const rows = (dead.data?.rows ?? []) as unknown as AnyRow[];
+      const rows = applyFilters((dead.data?.rows ?? []) as unknown as AnyRow[]);
       return {
         rows,
         columns: [

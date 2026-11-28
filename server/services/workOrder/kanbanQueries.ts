@@ -201,6 +201,66 @@ export { extractUnifiedReceiptBaseCode };
  * يجلب جميع أوامر الشغل الشقيقة التابعة لنفس الوصل الموحّد ضمن الفرع المسموح،
  * باستثناء الملغاة وباستثناء المُسنَدة لإرسالية توصيل نشطة، مرتّبة تصاعدياً بمعرّف الأمر.
  */
+export async function resolveWorkOrderSiblingsSummary(wo: {
+  id: number;
+  branchId: number;
+  draftId: number | null;
+  invoiceId: number | null;
+  orderNumber: string;
+}): Promise<{
+  draftId: number;
+  draftNumber: string | null;
+  total: number;
+  ready: number;
+  items: Array<{ id: number; orderNumber: string; title: string; status: typeof workOrders.$inferSelect["status"] }>;
+} | null> {
+  const db = getDb();
+  if (!db) return null;
+  if (wo.draftId != null) {
+    const rows = await db
+      .select({
+        id: workOrders.id,
+        orderNumber: workOrders.orderNumber,
+        title: workOrders.title,
+        status: workOrders.status,
+      })
+      .from(workOrders)
+      .where(eq(workOrders.draftId, Number(wo.draftId)))
+      .orderBy(asc(workOrders.id));
+    return null; // handled by caller when draftId != null to include receptionDrafts.draftNumber
+  }
+  const baseCode = extractUnifiedReceiptBaseCode(wo.orderNumber);
+  const orMatch = [
+    ...(wo.invoiceId != null ? [eq(workOrders.invoiceId, Number(wo.invoiceId))] : []),
+    ...(baseCode ? [eq(workOrders.orderNumber, baseCode), like(workOrders.orderNumber, `${baseCode}-%`)] : []),
+  ];
+  if (orMatch.length === 0) return null;
+  const rows = await db
+    .select({
+      id: workOrders.id,
+      orderNumber: workOrders.orderNumber,
+      title: workOrders.title,
+      status: workOrders.status,
+    })
+    .from(workOrders)
+    .where(
+      and(
+        eq(workOrders.branchId, Number(wo.branchId)),
+        ne(workOrders.status, "CANCELLED"),
+        or(...orMatch),
+      ),
+    )
+    .orderBy(asc(workOrders.id));
+  if (rows.length <= 1) return null;
+  return {
+    draftId: 0,
+    draftNumber: baseCode ?? (wo.invoiceId != null ? `INV#${wo.invoiceId}` : wo.orderNumber),
+    total: rows.length,
+    ready: rows.filter((r) => r.status === "READY" || r.status === "DELIVERED").length,
+    items: rows,
+  };
+}
+
 export async function findSiblingWorkOrdersByBaseCode(
   code: string,
   branchFilter: number | null,

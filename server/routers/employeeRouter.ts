@@ -19,7 +19,7 @@ import * as svc from "../services/employeeService";
 import { getEmployeeClearance } from "../services/hr/offboarding";
 import type { CreateUserInput } from "../services/userService";
 import { getEmployeeUsage } from "../services/entityUsage";
-import { adminProcedure, protectedProcedure, requireModule, router } from "../trpc";
+import { adminProcedure, protectedProcedure, requireModule, router, salesOrReceptionCashierProcedure } from "../trpc";
 import { isDupEntry, toArabicMessage } from "@shared/errorMap.ar";
 import { companyBranchScope, resolveTargetBranch } from "../services/companyBranchScope"; import { assertOperationAuthorized } from "../operationAuthorization"; import { healAndRefoldMonthAttendance } from "../services/attendanceService"; import { baghdadToday } from "../services/businessDay";
 
@@ -152,6 +152,10 @@ export const employeeRouter = router({
   }),
 
   formOptions: hrRead.query(({ ctx }) => svc.formOptions(companyBranchScope(ctx.user))),
+
+  posSalesReps: salesOrReceptionCashierProcedure.query(({ ctx }) =>
+    svc.listPosSalesRepresentatives(companyBranchScope(ctx.user)),
+  ),
 
   create: hrWrite.input(employeeInput).mutation(async ({ input, ctx }) => {
     try {

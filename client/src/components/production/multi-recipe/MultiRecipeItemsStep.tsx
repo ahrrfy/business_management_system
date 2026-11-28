@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { MoneyInput } from "@/components/form/MoneyInput";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { fmt } from "@/lib/money";
@@ -19,6 +20,10 @@ interface MultiRecipeItemsStepProps {
   onUpdateBatch: (recipeId: number, update: Partial<MultiRecipeBatchDraft>) => void;
   onRemoveBatch: (recipeId: number) => void;
   analysis?: MultiRecipeRequirementsAnalysisResult;
+  notes?: string;
+  onNotesChange?: (notes: string) => void;
+  linkedWorkOrderId?: string;
+  onLinkedWorkOrderIdChange?: (value: string) => void;
 }
 
 export function MultiRecipeItemsStep({
@@ -26,6 +31,10 @@ export function MultiRecipeItemsStep({
   onUpdateBatch,
   onRemoveBatch,
   analysis,
+  notes = "",
+  onNotesChange,
+  linkedWorkOrderId = "",
+  onLinkedWorkOrderIdChange,
 }: MultiRecipeItemsStepProps) {
   const analysisMap = new Map(analysis?.recipes.map((r) => [r.recipeId, r]) ?? []);
 
@@ -82,7 +91,7 @@ export function MultiRecipeItemsStep({
                   </Button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-border/60">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 border-t border-border/60">
                   <div className="space-y-1">
                     <Label className="text-xs">كمية الدفعة المطلوبة *</Label>
                     <Input
@@ -116,6 +125,21 @@ export function MultiRecipeItemsStep({
                         });
                       }}
                       placeholder="0"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-xs">اجرة العمل للوحدة (اختياري)</Label>
+                    <MoneyInput
+                      value={b.laborPerUnit ?? ""}
+                      onChange={(val) =>
+                        onUpdateBatch(b.recipeId, {
+                          laborPerUnit: val.trim() ? val : undefined,
+                        })
+                      }
+                      placeholder={rDto?.laborPerUnit ?? "0"}
+                      className="h-8 text-sm"
+                      ariaLabel={`اجرة العمل للوحدة لوصفة ${rDto?.recipeName ?? b.recipeId}`}
                     />
                   </div>
                 </div>
@@ -179,6 +203,37 @@ export function MultiRecipeItemsStep({
           );
         })}
       </div>
+
+      {(onNotesChange || onLinkedWorkOrderIdChange) && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border bg-muted/20 p-3">
+          {onLinkedWorkOrderIdChange && (
+            <div className="space-y-1">
+              <Label className="text-xs">معرف امر الشغل المرتبط (اختياري)</Label>
+              <Input
+                dir="ltr"
+                type="number"
+                min={1}
+                className="h-8 text-sm"
+                value={linkedWorkOrderId}
+                onChange={(e) => onLinkedWorkOrderIdChange(e.target.value.replace(/[^\d]/g, ""))}
+                placeholder="مثال: 105"
+              />
+            </div>
+          )}
+          {onNotesChange && (
+            <div className="space-y-1">
+              <Label className="text-xs">ملاحظات التشغيلة (اختياري)</Label>
+              <Input
+                className="h-8 text-sm"
+                value={notes}
+                onChange={(e) => onNotesChange(e.target.value)}
+                maxLength={500}
+                placeholder="ملاحظات تشغيلية ترفق باوامر الانتاج..."
+              />
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

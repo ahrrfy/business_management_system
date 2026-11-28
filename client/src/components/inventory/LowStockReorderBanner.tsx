@@ -1,26 +1,42 @@
 import { Button } from "@/components/ui/button";
+import { trpc } from "@/lib/trpc";
 import { AlertTriangle, ClipboardList, ShoppingCart } from "lucide-react";
 import { useLocation } from "wouter";
 
 interface LowStockReorderBannerProps {
-  lowCount: number;
-  outOfStockCount: number;
-  lowVariantIds: number[];
+  branchId?: number;
+  lowCount?: number;
+  outOfStockCount?: number;
+  lowVariantIds?: number[];
   canManagePurchases: boolean;
 }
 
 export function LowStockReorderBanner({
-  lowCount,
-  outOfStockCount,
-  lowVariantIds,
+  branchId,
+  lowCount: propLowCount,
+  outOfStockCount: propOutOfStockCount,
+  lowVariantIds: propLowVariantIds,
   canManagePurchases,
 }: LowStockReorderBannerProps) {
   const [, navigate] = useLocation();
+  const useServerLowStock = propLowVariantIds === undefined;
+  const lowStockQ = trpc.inventory.lowStock.useQuery(
+    { branchId },
+    { enabled: useServerLowStock, staleTime: 30_000 },
+  );
+
+  const lowVariantIds = useServerLowStock
+    ? (lowStockQ.data?.lowVariantIds ?? [])
+    : propLowVariantIds;
+  const lowCount = useServerLowStock
+    ? (lowStockQ.data?.lowCount ?? 0)
+    : (propLowCount ?? 0);
+  const outOfStockCount = useServerLowStock
+    ? (lowStockQ.data?.outOfStockCount ?? 0)
+    : (propOutOfStockCount ?? 0);
 
   if (lowCount === 0 && outOfStockCount === 0) return null;
 
-  // lowCount في شاشة المخزون يحصي كل الأصناف ذات الكمية <= الحد الأدنى (ويشمل المنتهي <= 0)،
-  // لذا نستخدم عدد الأصناف الفعلي (lowVariantIds) أو الحد الأعلى بدلاً من جمعهما مرّتين.
   const totalProblematic = Math.max(lowVariantIds.length, lowCount, outOfStockCount);
 
   const handleCreateReorder = (unassigned: boolean) => {

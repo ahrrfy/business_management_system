@@ -61,16 +61,18 @@ export function StrictCancelOrderDialog({
   }, [pending, showApprovalDialog, onClose]);
 
   const MAX_NOTES_LENGTH = 280;
-  const canProceedToReason = calledTwice && whatsappSent;
+  const canProceedToReason = calledTwice && whatsappSent && alternativeOffered;
   const isReasonValid =
     selectedReason.trim().length > 0 &&
     notes.trim().length >= 5 &&
     notes.trim().length <= MAX_NOTES_LENGTH;
 
   function handleFinalSubmit(approval?: ManagerApprovalInput) {
-    const fullAuditReason = `[بروتوكول حماية المبيعات: تم الاتصال + واتساب + عرض بدائل] [السبب: ${selectedReason}] [التفاصيل: ${notes.trim()}]${
-      approval?.barcode ? ` [معتمد بباركود المدير: ${approval.barcode}]` : ""
-    }${approval?.pin ? ` [معتمد برمز PIN للمدير: ${approval.identifier}]` : ""}`.slice(0, 500);
+    if (!canProceedToReason || !isReasonValid) return;
+    const fullAuditReason = `[بروتوكول حماية المبيعات: تم الاتصال + واتساب + عرض بدائل] [السبب: ${selectedReason}] [التفاصيل: ${notes.trim()}]`.slice(
+      0,
+      500,
+    );
 
     onConfirm(fullAuditReason, approval);
   }
@@ -256,8 +258,8 @@ export function StrictCancelOrderDialog({
                   </Button>
                 </div>
               ) : (
-                <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-300">
-                  <CheckCircle2 aria-hidden className="size-4 text-emerald-600 shrink-0" />
+                <div className="rounded-xl border border-[var(--sem-pos)]/30 bg-[var(--sem-pos-bg)] p-3 flex items-center gap-2 text-xs text-[var(--sem-pos)]">
+                  <CheckCircle2 aria-hidden className="size-4 text-[var(--sem-pos)] shrink-0" />
                   <span className="font-bold">
                     أنت مسجل بصلاحية إدارة — مصرح لك بتأكيد الإلغاء مباشرة مع تسجيل التدقيق الرقابي.
                   </span>

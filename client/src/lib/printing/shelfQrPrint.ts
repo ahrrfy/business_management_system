@@ -31,6 +31,9 @@ const STORE_LOGO_SVG = `<svg width="24" height="24" viewBox="0 0 24 24" fill="no
 
 function buildSingleStripHtml(opts: ShelfQrPrintOptions): string {
   const branchLabel = opts.branchName ? esc(opts.branchName) : "كافة الفروع";
+  const noteHtml = opts.customNote?.trim()
+    ? `<div class="strip-note">${esc(opts.customNote.trim())}</div>`
+    : "";
   return `
   <div class="shelf-strip-card">
     <div class="strip-qr">
@@ -42,6 +45,7 @@ function buildSingleStripHtml(opts: ShelfQrPrintOptions): string {
         <span class="strip-brand">${esc(opts.title || "الرؤية العربية")}</span>
       </div>
       <div class="strip-action">${esc(opts.subtitle || "امسح لمعرفة السعر")}</div>
+      ${noteHtml}
       <div class="strip-footer">
         <span class="strip-chip">${branchLabel}</span>
         <span class="strip-sub">قارئ الرفوف</span>
@@ -51,17 +55,16 @@ function buildSingleStripHtml(opts: ShelfQrPrintOptions): string {
 }
 
 function buildA4SheetHtml(opts: ShelfQrPrintOptions): string {
-  const count = Math.max(1, Math.min(opts.sheetCount ?? 24, 48));
-  let itemsHtml = "";
-  for (let i = 0; i < count; i++) {
-    itemsHtml += buildSingleStripHtml(opts);
+  const total = Math.max(1, Math.min(Math.floor(opts.sheetCount ?? 24), 5000));
+  const perPage = total === 36 ? 36 : 24;
+  const singleStrip = buildSingleStripHtml(opts);
+  const pages: string[] = [];
+  for (let offset = 0; offset < total; offset += perPage) {
+    const pageCount = Math.min(perPage, total - offset);
+    const itemsHtml = singleStrip.repeat(pageCount);
+    pages.push(`<div class="a4-sheet-container"><div class="a4-sheet-grid">${itemsHtml}</div></div>`);
   }
-  return `
-  <div class="a4-sheet-container">
-    <div class="a4-sheet-grid">
-      ${itemsHtml}
-    </div>
-  </div>`;
+  return pages.join("\n");
 }
 
 function buildTableStandHtml(opts: ShelfQrPrintOptions): string {
@@ -241,7 +244,16 @@ function getStyleForTemplate(template: ShelfQrTemplateType): string {
         font-size: 8.5pt;
         font-weight: 800;
         color: #000000;
-        line-height: 1.25;
+        line-height: 1.2;
+      }
+      .strip-note {
+        font-size: 6.5pt;
+        font-weight: 700;
+        color: #92400E;
+        line-height: 1.15;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       .strip-footer {
         display: flex;
@@ -273,6 +285,10 @@ function getStyleForTemplate(template: ShelfQrTemplateType): string {
       }
       .a4-sheet-container {
         width: 100%;
+        page-break-after: always;
+      }
+      .a4-sheet-container:last-child {
+        page-break-after: auto;
       }
       .a4-sheet-grid {
         display: grid;
@@ -327,7 +343,16 @@ function getStyleForTemplate(template: ShelfQrTemplateType): string {
         font-size: 8.5pt;
         font-weight: 800;
         color: #111827;
-        line-height: 1.25;
+        line-height: 1.2;
+      }
+      .strip-note {
+        font-size: 6.5pt;
+        font-weight: 700;
+        color: #92400E;
+        line-height: 1.15;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       .strip-footer {
         display: flex;
@@ -646,6 +671,19 @@ function getStyleForTemplate(template: ShelfQrTemplateType): string {
  * متزامنة تماماً مع إيماءة النقر لضمان عدم حجب الـ popup.
  */
 export function printShelfQrDocument(opts: ShelfQrPrintOptions): boolean {
+  const MAX_LABELS_PER_BATCH = 480;
+  if (opts.template === "a4-sheet" && (opts.sheetCount ?? 24) > MAX_LABELS_PER_BATCH) {
+    const total = Math.min(Math.floor(opts.sheetCount ?? 24), 5000);
+    let allOpened = true;
+    for (let offset = 0; offset < total; offset += MAX_LABELS_PER_BATCH) {
+      const batchCount = Math.min(MAX_LABELS_PER_BATCH, total - offset);
+      if (!printShelfQrDocument({ ...opts, sheetCount: batchCount })) {
+        allOpened = false;
+        break;
+      }
+    }
+    return allOpened;
+  }
   let bodyContent = "";
   if (opts.template === "shelf-strip") {
     bodyContent = buildSingleStripHtml(opts);

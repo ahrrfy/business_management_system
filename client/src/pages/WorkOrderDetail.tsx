@@ -783,7 +783,7 @@ export default function WorkOrderDetail() {
           {/* **ملفّ التصميم** — كان الخادم يُرسل `images` والشاشة تُهملها كلّياً (صفر استعمال
               في ٦٨٣ سطراً)، فيقف الفنّيّ أمام أمرٍ لا يرى تصميمه. النسخةُ العليا أوّلاً،
               والسابقةُ تُعرَض مطويّةً — سجلٌّ بلا حذف. */}
-          <DesignFileCard images={(data.images ?? []) as never} workOrderId={Number(data.id)} canEdit={canSetDesign && data.status !== "DELIVERED" && data.status !== "CANCELLED"} />
+          <DesignFileCard images={(data.images ?? []) as never} workOrderId={Number(data.id)} pinnedRevision={data.designPinnedRevision ?? null} canEdit={canSetDesign && data.status !== "DELIVERED" && data.status !== "CANCELLED"} />
         </CardContent>
       </Card>
 

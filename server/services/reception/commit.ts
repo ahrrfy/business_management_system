@@ -13,6 +13,7 @@ import { recipeSelectionsSchema, stripRecipeSelectionMeta, type RecipeLineSelect
 import { formatDocumentNumber } from "@shared/documentNumber";
 import { linkConversationToWorkOrderTx } from "../conversationService";
 import { TRPCError } from "@trpc/server";
+import { z } from "zod";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import {
   invoices,
@@ -223,20 +224,57 @@ export function materialize(
     }
   }
 
-  const parseRecipeSelections = (printSpec: string | null | undefined): RecipeLineSelection[] | undefined => {
-    if (!printSpec) return undefined;
+  const draftSpecSchema = z.object({
+    laborCost: z.string().optional(),
+    priority: z.enum(["LOW", "NORMAL", "URGENT"]).optional(),
+    hasDelivery: z.boolean().optional(),
+    deliveryAddress: z.string().nullish(),
+    deliveryPhone: z.string().nullish(),
+    deliveryCost: z.string().optional(),
+    deliveryFeeCollection: z.enum(["COURIER", "COUNTER", "SHOP"]).optional(),
+    paymentReceiptUrl: z.string().nullish(),
+    paymentReceiptImages: z.array(z.object({ dataUrl: z.string(), name: z.string().nullish() }).passthrough()).optional(),
+    recipeSelections: recipeSelectionsSchema.optional(),
+  }).passthrough();
+
+  const parseDraftSpec = (printSpec: string | null | undefined, lineTitle?: string | null) => {
+    if (!printSpec) return {};
+    let raw: unknown;
     try {
-      const parsed = JSON.parse(printSpec) as { recipeSelections?: unknown };
-      const check = recipeSelectionsSchema.safeParse(parsed?.recipeSelections);
-      if (!check.success || check.data.length === 0) return undefined;
-      return stripRecipeSelectionMeta(check.data);
+      raw = JSON.parse(printSpec);
     } catch {
-      return undefined;
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر تثبيت المسودة بسبب تلف مواصفات السطر",
+          why: `بيانات المواصفات للسطر (${lineTitle ?? "خدمة"}) ليست بصيغة JSON صالحة`,
+          doThis: "افتح المسودة واعد حفظ مواصفات السطر المتضرر قبل التثبيت",
+        }),
+      });
     }
+    const parsed = draftSpecSchema.safeParse(raw);
+    if (!parsed.success || Array.isArray(raw)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر تثبيت المسودة بسبب مواصفات غير صالحة",
+          why: `بنية مواصفات السطر (${lineTitle ?? "خدمة"}) غير متوافقة مع عقد اوامر الشغل`,
+          doThis: "افتح تعديل السطر في المسودة واحفظ المواصفات من جديد ثم اعد التثبيت",
+        }),
+      });
+    }
+    return parsed.data;
+  };
+
+  const parseRecipeSelections = (printSpec: string | null | undefined, lineTitle?: string | null): RecipeLineSelection[] | undefined => {
+    if (!printSpec) return undefined;
+    const parsed = parseDraftSpec(printSpec, lineTitle);
+    if (!parsed.recipeSelections || parsed.recipeSelections.length === 0) return undefined;
+    return stripRecipeSelectionMeta(parsed.recipeSelections);
   };
 
   const printSaleLine = (l: (typeof lines)[number]) => {
-    const recipeSelections = parseRecipeSelections(l.printSpec);
+    const recipeSelections = parseRecipeSelections(l.printSpec, l.title);
     return {
       variantId: Number(l.variantId),
       productUnitId: Number(l.productUnitId),
@@ -274,18 +312,34 @@ export function materialize(
   const customCount = customs.length;
   /** CUSTOM: المواصفة الكاملة من printSpec (CustomizationData عدا الصور) + الصور من عمودها. */
   const workOrderOf = (l: (typeof lines)[number], index: number) => {
-    let spec: Record<string, unknown> = {};
-    try { spec = l.printSpec ? JSON.parse(l.printSpec) : {}; } catch { /* مواصفة تالفة ⇒ الحدّ الأدنى */ }
-    let images: Array<{ url: string; caption?: string | null; sortOrder?: number | null }> = [];
-    try { images = l.designImages ? JSON.parse(l.designImages) : []; } catch { /* بلا صور */ }
-    const s = spec as Partial<{
-      laborCost: string; priority: "LOW" | "NORMAL" | "URGENT"; hasDelivery: boolean;
-      deliveryAddress: string; deliveryPhone: string; deliveryCost: string;
-      deliveryFeeCollection: "COURIER" | "COUNTER" | "SHOP";
-    }>;
+    const s = parseDraftSpec(l.printSpec, l.title);
+    let images: Array<{ url: string; caption?: string | null; sortOrder?: number | null; kind?: string | null }> = [];
+    if (l.designImages) {
+      try {
+        const parsedImgs = JSON.parse(l.designImages);
+        if (!Array.isArray(parsedImgs)) throw new Error("not_array");
+        images = parsedImgs;
+      } catch {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر تثبيت المسودة بسبب تلف مرفقات التصميم",
+            why: `بيانات الصور المرفقة للسطر (${l.title ?? "خدمة"}) غير صالحة`,
+            doThis: "افتح المسودة واعد حفظ مرفقات السطر قبل التثبيت",
+          }),
+        });
+      }
+    }
+    const receiptEntry = images.find((img) => img.kind === "PAYMENT_RECEIPT");
+    const designOnly = images.filter((img) => img.kind !== "PAYMENT_RECEIPT");
+    const resolvedReceiptUrl =
+      receiptEntry?.url?.trim() ||
+      (typeof s.paymentReceiptUrl === "string" ? s.paymentReceiptUrl.trim() : "") ||
+      s.paymentReceiptImages?.[0]?.dataUrl?.trim() ||
+      null;
     // مواد الأمر — **مرآة المسار المباشر حرفياً** (مراجعة PR #495): الخدمة الكتالوجية بلا مواد،
     // وغيرها يستهلك `الكمية × معامل التحويل` بالوحدة الأساس (§٥) لا كمية وحدة البيع الخام.
-    const qtyInt = Math.max(1, Math.trunc(Number(l.quantity)));
+    const qtyInt = Math.max(1, Math.round(Number(l.quantity)));
     const variantId = l.variantId != null ? Number(l.variantId) : null;
     const isServiceVariant = variantId != null && meta.serviceByVariant.get(variantId) === true;
     const factor = l.productUnitId != null ? (meta.factorByUnit.get(Number(l.productUnitId)) ?? 1) : 1;
@@ -296,7 +350,7 @@ export function materialize(
         ? formatDocumentNumber(draft.draftNumber, 0)
         : formatDocumentNumber(draft.draftNumber, index + 1)
       : undefined;
-    const recipeSelections = parseRecipeSelections(l.printSpec);
+    const recipeSelections = parseRecipeSelections(l.printSpec, l.title);
     return {
       orderNumber,
       baseVariantId: variantId,
@@ -322,12 +376,7 @@ export function materialize(
       deposit: "0.00", // العرابين الحقيقية على المسوّدة تُخصَّص في ش٤ (orderPayments/allocateAtCommit)
       paymentMethod: null,
       paymentReference: null,
-      // القناة مُضيَّقةٌ في العقد (١٩/٨) ⤇ لا `as never`. والمعرّف يُنقَل معها: كان عمود
-      // `workOrders.channelHandle` ينتظر قيمةً والمسوّدة لا تحملها ⤇ طلبٌ من واتساب
-      // يُثبّت فيفقد رقمَ مُرسِله كلّيّاً.
-      // ش٥ (0238): أوامرُ السلّة الواحدة تصير **إخوة** — فيعرف الأمرُ طلبَه الجامع.
-      // إضافةٌ محضة: عمودٌ يُكتب ولا يُقرأ بعد — الحارس الذي يقرؤه يأتي لاحقاً،
-      // فصفر تغيّرٍ سلوكيّ اليوم والصفوف القائمة تبقى NULL.
+      paymentReceiptUrl: resolvedReceiptUrl,
       draftId: Number(draft.id),
       receptionChannel: toWorkOrderChannel(draft.channel),
       channelHandle: draft.channelHandle ?? null,
@@ -336,7 +385,7 @@ export function materialize(
       deliveryPhone: s.deliveryPhone || null,
       deliveryCost: s.hasDelivery && s.deliveryCost ? money(s.deliveryCost).toFixed(2) : "0",
       deliveryFeeCollection: s.hasDelivery ? (s.deliveryFeeCollection ?? "COURIER") : "COURIER",
-      designImages: images.map((img, i) => ({ url: img.url, caption: img.caption ?? null, sortOrder: img.sortOrder ?? i })),
+      designImages: designOnly.map((img, i) => ({ url: img.url, caption: img.caption ?? null, sortOrder: img.sortOrder ?? i })),
     };
   };
 
@@ -565,18 +614,27 @@ export async function commitDraft(input: CommitDraftInput, actor: Actor & { role
     // حتى تعالجها ش٦ (deliveryFeeHeld على مستوى الطلب) — «المندوب يقبضها» و«على المكتبة» يمرّان.
     for (const l of lines) {
       if (l.lineKind !== "CUSTOM" || !l.printSpec) continue;
+      let spec: { hasDelivery?: boolean; deliveryFeeCollection?: string; deliveryCost?: string };
       try {
-        const spec = JSON.parse(l.printSpec) as { hasDelivery?: boolean; deliveryFeeCollection?: string; deliveryCost?: string };
-        if (spec.hasDelivery && spec.deliveryFeeCollection === "COUNTER" && money(spec.deliveryCost ?? "0").gt(0)) {
-          if(input.deliveryFeeTender!=null && money(input.deliveryFeeHeld??"0").gt(0))continue;
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: `بند «${l.title ?? "تخصيص"}»: أجرة التوصيل «مقبوضة في الاستقبال» غير مدعومة على الطلب المحفوظ بعد — اختر «المندوب يقبضها من الزبون» أو «على المكتبة»، أو أتمّ الطلب من السلة مباشرةً`,
-          });
-        }
-      } catch (e) {
-        if (e instanceof TRPCError) throw e;
-        /* مواصفة تالفة ⇒ بلا توصيل — تمرّ */
+        const rawSpec = JSON.parse(l.printSpec);
+        if (!rawSpec || typeof rawSpec !== "object" || Array.isArray(rawSpec)) throw new Error("invalid_spec");
+        spec = rawSpec as { hasDelivery?: boolean; deliveryFeeCollection?: string; deliveryCost?: string };
+      } catch {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر تثبيت المسودة بسبب تلف مواصفات السطر",
+            why: `بيانات المواصفات للسطر (${l.title ?? "تخصيص"}) غير صالحة`,
+            doThis: "افتح المسودة واعد حفظ مواصفات السطر المتضرر قبل التثبيت",
+          }),
+        });
+      }
+      if (spec.hasDelivery && spec.deliveryFeeCollection === "COUNTER" && money(spec.deliveryCost ?? "0").gt(0)) {
+        if(input.deliveryFeeTender!=null && money(input.deliveryFeeHeld??"0").gt(0))continue;
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `بند «${l.title ?? "تخصيص"}»: أجرة التوصيل «مقبوضة في الاستقبال» غير مدعومة على الطلب المحفوظ بعد — اختر «المندوب يقبضها من الزبون» أو «على المكتبة»، أو أتمّ الطلب من السلة مباشرةً`,
+        });
       }
     }
 

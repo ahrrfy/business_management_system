@@ -4,7 +4,7 @@
  * القراءة بصلاحية hr/READ والكتابة بـ hr/FULL (في الموجّه). الهجرة عملية ذرّية withTx.
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, getTableColumns, isNull, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, gte, isNull, lte, sql, type SQL } from "drizzle-orm";
 import { HR_FINGERPRINT_TARGET } from "@shared/hr";
 import {
   branches,
@@ -378,13 +378,14 @@ export async function bridgeStatus(scope: CompanyBranchScope = COMPANY_SCOPE) {
 
 export interface PunchFilters {
   deviceId?: number;
-  /** غير المربوطة بموظف فقط (طابور المراجعة). */
   unmatchedOnly?: boolean;
+  employeeId?: number;
+  dateFrom?: string;
+  dateTo?: string;
   limit?: number;
   offset?: number;
 }
 
-/** البصمات الخام (الأحدث أولاً) مع اسم الموظف المربوط والجهاز — شاشة المراجعة والتشخيص. */
 export async function listPunches(filters: PunchFilters = {}, scope: CompanyBranchScope = COMPANY_SCOPE) {
   const db = requireDb();
   const limit = Math.min(Math.max(filters.limit ?? 50, 1), 200);
@@ -394,6 +395,9 @@ export async function listPunches(filters: PunchFilters = {}, scope: CompanyBran
   if (branch) conds.push(branch);
   if (filters.deviceId) conds.push(eq(hrAttendancePunches.deviceId, filters.deviceId));
   if (filters.unmatchedOnly) conds.push(isNull(hrAttendancePunches.employeeId));
+  if (filters.employeeId != null) conds.push(eq(hrAttendancePunches.employeeId, filters.employeeId));
+  if (filters.dateFrom) conds.push(gte(hrAttendancePunches.punchAt, `${filters.dateFrom.slice(0, 10)} 00:00:00`));
+  if (filters.dateTo) conds.push(lte(hrAttendancePunches.punchAt, `${filters.dateTo.slice(0, 10)} 23:59:59`));
   const where = conds.length ? and(...conds) : undefined;
   const rows = await db
     .select({

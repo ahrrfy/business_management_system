@@ -26,16 +26,27 @@ export function DeliveryPaymentRefunds({
 }) {
   const me = trpc.auth.me.useQuery(),
     q = trpc.delivery.paymentRefunds.list.useQuery({ branchId });
+  const openShifts = trpc.treasury.getOpenShifts.useQuery(
+    { branchId },
+    { enabled: branchId > 0 },
+  );
   const request = trpc.delivery.paymentRefunds.request.useMutation(),
     approve = trpc.delivery.paymentRefunds.approve.useMutation();
   const approveWorkOrder =
     trpc.workOrders.approveCancellationRefund.useMutation();
   const [selected, setSelected] = useState(""),
     [reason, setReason] = useState(""),
+    [shiftId, setShiftId] = useState(""),
     [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [references, setReferences] = useState<Record<number, string>>({});
   const [error, setError] = useState<string | null>(null);
   const owner = me.data?.isOwner === true;
+  const resolvedRefundShiftId = shiftId
+    ? Number(shiftId)
+    : defaultShiftId ??
+      (openShifts.data?.length === 1 ? openShifts.data[0]!.shiftId : undefined);
+  const needsShiftPicker =
+    defaultShiftId == null && (openShifts.data?.length ?? 0) > 1;
   async function requestRefund() {
     setError(null);
     try {
@@ -44,6 +55,7 @@ export function DeliveryPaymentRefunds({
         consignmentId: Number(selected),
         reason,
         clientRequestId: requestId,
+        refundShiftId: resolvedRefundShiftId,
       });
       setRequestId(crypto.randomUUID());
       setReason("");
@@ -176,7 +188,7 @@ export function DeliveryPaymentRefunds({
         defaultShiftId={defaultShiftId}
         onChanged={() => q.refetch()}
       />
-      <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+      <div className={needsShiftPicker ? "grid grid-cols-1 gap-2 md:grid-cols-4" : "grid grid-cols-1 gap-2 md:grid-cols-3"}>
         <AppSelect
           aria-label="إرسالية رد أجرة التوصيل"
           value={selected}
@@ -192,6 +204,23 @@ export function DeliveryPaymentRefunds({
             </option>
           ))}
         </AppSelect>
+        {needsShiftPicker && (
+          <AppSelect
+            aria-label="وردية رد اجرة التوصيل"
+            value={shiftId}
+            onValueChange={(value) => {
+              setShiftId(value);
+              setRequestId(crypto.randomUUID());
+            }}
+          >
+            <option value="">اختر الوردية المفتوحة</option>
+            {openShifts.data?.map((s) => (
+              <option key={s.shiftId} value={String(s.shiftId)}>
+                وردية #{s.shiftId} — {s.userName}
+              </option>
+            ))}
+          </AppSelect>
+        )}
         <Input
           aria-label="سبب رد الأجرة"
           value={reason}
@@ -203,7 +232,7 @@ export function DeliveryPaymentRefunds({
         />
         <Button
           variant="outline"
-          disabled={!selected || reason.trim().length < 3 || request.isPending}
+          disabled={!selected || reason.trim().length < 3 || (needsShiftPicker && !resolvedRefundShiftId) || request.isPending}
           onClick={() => void requestRefund()}
         >
           طلب رد الأجرة الأصلية

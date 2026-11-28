@@ -54,3 +54,15 @@ export function fmtDateRange(from: DateInput, to: DateInput): string {
   if (a === "—" && b === "—") return "—";
   return `${a} — ${b}`;
 }
+
+export function startOfDayISO(ymd: string): string {
+  const trimmed = ymd.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return new Date(trimmed).toISOString();
+  return new Date(`${trimmed}T00:00:00.000+03:00`).toISOString();
+}
+
+export function endOfDayISO(ymd: string): string {
+  const trimmed = ymd.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return new Date(trimmed).toISOString();
+  return new Date(`${trimmed}T23:59:59.999+03:00`).toISOString();
+}

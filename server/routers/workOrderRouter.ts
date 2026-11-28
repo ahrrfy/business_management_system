@@ -56,7 +56,7 @@ import { verifyManagerApproval } from "./saleRouter";
 import { managerApprovalSchema } from "@shared/managerApproval";
 import { reassignWorkOrder, releaseWorkOrder } from "../services/workOrder/lifecycle";
 import { setWorkOrderKanbanState } from "../services/workOrder/kanbanState";
-import { activeWorkOrderConsignmentJoinCondition, excludeDispatchedReadySql, findSiblingWorkOrdersByBaseCode, loadWorkOrderListEffectiveFinancials, resolveHandoverBarcodeTarget, resolveWorkOrderHandoverFinancials } from "../services/workOrder/kanbanQueries";
+import { activeWorkOrderConsignmentJoinCondition, excludeDispatchedReadySql, findSiblingWorkOrdersByBaseCode, loadWorkOrderListEffectiveFinancials, resolveHandoverBarcodeTarget, resolveWorkOrderHandoverFinancials, resolveWorkOrderSiblingsSummary } from "../services/workOrder/kanbanQueries";
 import { shelfAuditDeliverWorkOrders } from "../services/workOrder/shelfAudit";
 import {
   collapseLinkedDeliveryBarcodeCandidates,
@@ -82,7 +82,8 @@ import { money, round2 } from "../services/money";
 import { retryOnDeadlock } from "../lib/retryDeadlock";
 import { pauseIfRetryableDbError } from "../lib/retryDup";
 import { withTx } from "../services/tx";
-import { workOrderFeeHeldCashNet, workOrderFeeHeldNet } from "../services/workOrder/deliveryFeeRefund";
+import { workOrderFeeHeldCashNet, workOrderFeeHeldNet, workOrderFeeHeldRequiresManagerApprovalTx } from "../services/workOrder/deliveryFeeRefund";
+import { getWorkOrderPinnedDesignRevision } from "../services/workOrder/designApproval";
 import { checkoutReception } from "../services/receptionCheckoutService";
 import { logger } from "../logger";
 import { upsertConversation } from "../services/conversationService";
@@ -810,7 +811,7 @@ export const workOrderRouter = router({
           assignedTo: workOrders.assignedTo,
           assigneeName: users.name,
           customerName: customers.name,
-          customerPhone: sql<string | null>`COALESCE(NULLIF(${workOrders.deliveryPhone}, ''), NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, ''))`,
+          customerPhone: sql<string | null>`COALESCE(CASE WHEN ${workOrders.hasDelivery} THEN NULLIF(${workOrders.deliveryPhone}, '') ELSE NULL END, NULLIF(${workOrders.contactPhone}, ''), NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, ''))`,
           // لملصق الشحن من بطاقة اللوحة (طباعة عنوان التوصيل بلا فتح التفاصيل).
           hasDelivery: workOrders.hasDelivery,
           deliveryAddress: workOrders.deliveryAddress,
@@ -1013,7 +1014,7 @@ export const workOrderRouter = router({
           branchId: workOrders.branchId,
           customerId: workOrders.customerId,
           customerName: customers.name,
-          customerPhone: sql<string | null>`COALESCE(NULLIF(${workOrders.deliveryPhone}, ''), NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, ''))`,
+          customerPhone: sql<string | null>`COALESCE(CASE WHEN ${workOrders.hasDelivery} THEN NULLIF(${workOrders.deliveryPhone}, '') ELSE NULL END, NULLIF(${workOrders.contactPhone}, ''), NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, ''))`,
           // زبون عابر بلا سجلّ عميل — مرجعٌ نصّيّ فقط (يلزم شاشة التعديل لعرضه/تصحيحه).
           contactName: workOrders.contactName,
           contactPhone: workOrders.contactPhone,
@@ -1149,8 +1150,15 @@ export const workOrderRouter = router({
      * قراءةٌ محضة — الحارسُ الذي يرفض الشحن الجزئيّ الصامت يأتي في نفس الشريحة لاحقاً،
      * فيقرأ هذه الحقيقة بدل أن يخترعها.
      */
+    const designPinnedRevision = await getWorkOrderPinnedDesignRevision(input.workOrderId);
     const siblings = wo.draftId == null
-      ? null
+      ? await resolveWorkOrderSiblingsSummary({
+          id: Number(wo.id),
+          branchId: Number(wo.branchId),
+          draftId: null,
+          invoiceId: wo.invoiceId == null ? null : Number(wo.invoiceId),
+          orderNumber: wo.orderNumber,
+        })
       : await (async () => {
           const rows = await db
             .select({
@@ -1213,6 +1221,7 @@ export const workOrderRouter = router({
         laborCost: null as unknown as string,
         materials: safeMaterials,
         images,
+        designPinnedRevision,
         blockingTask,
         siblings,
         qrPayload,
@@ -1220,7 +1229,7 @@ export const workOrderRouter = router({
         nextActionReason,
       };
     }
-    return { ...wo, ...deliveryInfo, materials, images, blockingTask, siblings, qrPayload, nextAction, nextActionReason };
+    return { ...wo, ...deliveryInfo, materials, images, designPinnedRevision, blockingTask, siblings, qrPayload, nextAction, nextActionReason };
   }),
 
   getByNumber: workordersReadProcedure
@@ -1432,7 +1441,7 @@ export const workOrderRouter = router({
           deposit: workOrders.deposit,
           customerId: workOrders.customerId,
           customerName: customers.name,
-          customerPhone: sql<string | null>`COALESCE(NULLIF(${workOrders.deliveryPhone}, ''), NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''))`,
+          customerPhone: sql<string | null>`COALESCE(CASE WHEN ${workOrders.hasDelivery} THEN NULLIF(${workOrders.deliveryPhone}, '') ELSE NULL END, NULLIF(${workOrders.contactPhone}, ''), NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''))`,
           hasDelivery: workOrders.hasDelivery, deliveryAddress: workOrders.deliveryAddress,
           deliveryPhone: workOrders.deliveryPhone,
           deliveryCost: workOrders.deliveryCost,
@@ -2109,7 +2118,10 @@ export const workOrderRouter = router({
               userName: s.userName ?? `وردية #${s.shiftId}`,
             }))
           : [];
-        return { net: net.toFixed(2), cashNet: cashNet.toFixed(2), branchId: Number(wo.branchId), openShifts };
+        const requiresManagerApproval = cashNet.gt(0)
+          ? await workOrderFeeHeldRequiresManagerApprovalTx(tx, input.workOrderId, ctx.user)
+          : false;
+        return { net: net.toFixed(2), cashNet: cashNet.toFixed(2), branchId: Number(wo.branchId), openShifts, requiresManagerApproval };
       });
     }),
 
@@ -2120,32 +2132,35 @@ export const workOrderRouter = router({
         hasDelivery: z.boolean(),
         deliveryAddress: z.string().nullish(),
         deliveryPhone: z.string().max(20).nullish(),
+        deliveryRegionId: z.number().int().positive().nullish(),
         deliveryCost: nonNegMoneyString.nullish(),
-        // درج ردّ أمانة الأجرة عند التحوّل لاستلام مباشر (يُلزَم فقط حين يتعدّد الدرج المفتوح).
         refundShiftId: z.number().int().positive().nullish(),
-        // تأكيد الكاشير صرفَ أمانة الأجرة نقداً للزبون — إلزاميّ خادمياً حين توجد أمانةٌ تُردّ.
         confirmFeeRefund: z.boolean().optional(),
-        // اعتماد مدير لردّ الأمانة عبر ورديةٍ غير وردية القبض (شارة باركود / PIN / بريد وكلمة مرور).
         managerApproval: managerApprovalSchema.optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
-      const { managerApproval, ...rest } = input;
-      // اعتماد مدير (اختياريّ) — يُجيز ردّ الأمانة عبر ورديةٍ غير وردية القبض؛ نفس قفل التخمين
-      // والتدقيق اللذين يستعملهما sales.create/reception حرفياً. غيابه ⇒ الحوكمة داخل المساعد تقرّر.
+      const { managerApproval, deliveryRegionId: _unusedRegionId, ...rest } = input;
+      const scopedBranch = canCrossBranches(ctx.user)
+        ? undefined
+        : (ctx.user.branchId != null ? Number(ctx.user.branchId) : undefined);
       let approvedByManagerId: number | null = null;
       if (managerApproval) {
-        approvedByManagerId = await verifyManagerApproval(managerApproval, ctx, ctx.user.branchId ?? 1);
-        if (Number(approvedByManagerId) === Number(ctx.user.id)) {
+        approvedByManagerId = await verifyManagerApproval(managerApproval, ctx, scopedBranch);
+        if (Number(approvedByManagerId) === Number(ctx.user.id) && !ctx.user.isOwner) {
           throw new TRPCError({
             code: "FORBIDDEN",
-            message: "رد أمانة أجرة التوصيل عبر وردية أخرى يتطلب مديراً مختلفاً عن منفذ إعادة التصنيف",
+            message: appErrorMessage({
+              what: "تعذر اعتماد رد امانة اجرة التوصيل",
+              why: "رد امانة اجرة التوصيل عبر وردية اخرى يتطلب مديرا مختلفا عن منفذ اعادة التصنيف",
+              doThis: "اطلب من مشرف او مدير اخر ادخال رمز الاعتماد او مسح شارته",
+            }),
           });
         }
       }
       const res = await updateWorkOrderDeliveryMethod(
         { ...rest, approvedByManagerId },
-        { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1, role: ctx.user.role },
+        { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : 0, role: ctx.user.role, isOwner: ctx.user.isOwner },
       );
       await logAudit(ctx, {
         action: "workOrder.setDeliveryMethod",

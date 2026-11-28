@@ -335,19 +335,36 @@ export default function ShelfQrLabels() {
               </div>
 
               {template === "a4-sheet" && (
-                <div className="pt-2 border-t space-y-1.5">
-                  <Label htmlFor="sheet-count">عدد الملصقات في الصفحة</Label>
-                  <AppSelect
-                    id="sheet-count"
-                    value={sheetCount}
-                    onValueChange={setSheetCount}
-                    className="w-full"
-                  >
-                    <option value="12">12 ملصق (3 أعمدة × 4 صفوف)</option>
-                    <option value="18">18 ملصق (3 أعمدة × 6 صفوف)</option>
-                    <option value="24">24 ملصق (3 أعمدة × 8 صفوف — قياسي)</option>
-                    <option value="36">36 ملصق (4 أعمدة × 9 صفوف)</option>
-                  </AppSelect>
+                <div className="pt-2 border-t space-y-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="sheet-count">عدد الملصقات المطلوب طباعتها</Label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <AppSelect
+                        id="sheet-count-preset"
+                        value={["12", "18", "24", "36"].includes(sheetCount) ? sheetCount : "custom"}
+                        onValueChange={(v) => {
+                          if (v !== "custom") setSheetCount(v);
+                        }}
+                        className="w-full"
+                      >
+                        <option value="12">12 ملصق (نصف صفحة)</option>
+                        <option value="18">18 ملصق (3 اعمدة × 6 صفوف)</option>
+                        <option value="24">24 ملصق (صفحة قياسية)</option>
+                        <option value="36">36 ملصق (صفحة مكثفة)</option>
+                        <option value="custom">كمية مخصصة (دفعات متعددة)</option>
+                      </AppSelect>
+                      <Input
+                        id="sheet-count"
+                        type="number"
+                        min={1}
+                        max={5000}
+                        dir="ltr"
+                        value={sheetCount}
+                        onChange={(e) => setSheetCount(e.target.value)}
+                        placeholder="24"
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
             </CardContent>
@@ -473,6 +490,11 @@ export default function ShelfQrLabels() {
                         <div className="text-sm font-extrabold text-gray-900 leading-snug">
                           {subtitle || "امسح لمعرفة السعر"}
                         </div>
+                        {customNote.trim() && (
+                          <div className="text-[10px] font-semibold text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] rounded px-1.5 py-0.5 truncate">
+                            {customNote.trim()}
+                          </div>
+                        )}
                         <div className="flex items-center justify-between gap-1 pt-1 border-t border-[#CFE7DE]">
                           <span className="text-[10px] font-semibold bg-[#0D6B52] text-white px-1.5 py-0.5 rounded">
                             {branchName || "كل الفروع"}
@@ -504,6 +526,11 @@ export default function ShelfQrLabels() {
                               <div className="text-[11px] font-extrabold text-gray-900 truncate">
                                 {subtitle || "امسح لمعرفة السعر"}
                               </div>
+                              {customNote.trim() && (
+                                <div className="text-[9px] font-semibold text-[#92400E] truncate">
+                                  {customNote.trim()}
+                                </div>
+                              )}
                               <span className="text-[9px] bg-gray-200 px-1 rounded text-gray-700">
                                 {branchName || "عام"}
                               </span>
@@ -539,6 +566,11 @@ export default function ShelfQrLabels() {
                         <div className="p-1 bg-gray-50 rounded">2. وجّه للباركود</div>
                         <div className="p-1 bg-gray-50 rounded">3. اعرف السعر</div>
                       </div>
+                      {customNote.trim() && (
+                        <div className="text-[11px] font-semibold text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] rounded-md px-2.5 py-1">
+                          {customNote.trim()}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -569,6 +601,11 @@ export default function ShelfQrLabels() {
                           <span className="text-[10px] text-gray-500">السعر والعروض</span>
                         </div>
                       </div>
+                      {customNote.trim() && (
+                        <div className="inline-block text-xs font-semibold text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] rounded-md px-3 py-1.5">
+                          {customNote.trim()}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

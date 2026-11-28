@@ -211,7 +211,7 @@ export function SaveBar({
         // فـ`sticky bottom-0` على آخر عنصرٍ لا يُسحَب إلى العرض في النماذج الطويلة (تحقّقٌ بصريّ) ⇒ لا أزرارَ
         // حفظٍ ولا أسبابُ منعٍ مرئيّة حتى التمرير للنهاية. `fixed` يُبقيه ظاهراً دائماً (استعادةُ الأشرطة الثابتة
         // السابقة)؛ `lg:start-64` يُخلي الشريطَ الجانبيّ (w-64) في RTL، والحاوياتُ تحجز `pb-28` أسفلها.
-        "fixed inset-x-0 bottom-0 z-30 lg:start-64 flex flex-col gap-2 border-t bg-background/95 px-4 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:px-6",
+        "fixed inset-x-0 bottom-[calc(3.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-0 z-40 lg:z-30 lg:start-64 flex flex-col gap-2 border-t bg-background/95 px-4 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 md:px-6",
         className,
       )}
     >

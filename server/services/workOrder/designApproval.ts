@@ -5,7 +5,7 @@ import {
   workOrderImages,
   workOrders,
 } from "../../../drizzle/schema";
-import type { Tx } from "../../db";
+import { getDb, type Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import { idempotencyHash } from "../idempotency";
 
@@ -58,6 +58,20 @@ export function workOrderDesignContentHash(
     customizationSnapshot,
     images: normalizeDesignContentImages(images),
   });
+}
+
+export async function getWorkOrderPinnedDesignRevision(workOrderId: number): Promise<number | null> {
+  const db = getDb();
+  if (!db) return null;
+  const head = (
+    await db
+      .select({ revision: workOrderDesignRevisions.revision })
+      .from(workOrderDesignRevisions)
+      .where(eq(workOrderDesignRevisions.workOrderId, workOrderId))
+      .orderBy(desc(workOrderDesignRevisions.revision))
+      .limit(1)
+  )[0];
+  return head?.revision != null ? Number(head.revision) : null;
 }
 
 async function currentRevisionHead(tx: Tx, workOrderId: number, lock = false) {

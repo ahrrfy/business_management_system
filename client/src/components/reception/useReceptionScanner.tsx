@@ -5,6 +5,8 @@ import { offlineFindByBarcode } from "@/lib/offline/catalogSync";
 import { notify } from "@/lib/notify";
 import { parseScan } from "@/lib/scanRouter";
 import { trpc } from "@/lib/trpc";
+import { isValidIqMobile, toLocalIqMobileDigits } from "@/components/form/PhoneDigitsInput";
+import type { PhoneCustomerTier } from "@/components/customers/customerByPhoneMachine";
 import { type PosRow, type Tier } from "@/components/reception/cartMath";
 export interface useReceptionScannerInput {
   draftResumeEpochRef: React.RefObject<number>;
@@ -22,6 +24,15 @@ export interface useReceptionScannerInput {
   setCustomer: (
     customer: import("@/components/customers/customerByPhoneMachine").PhoneCustomer,
   ) => void;
+  linkCustomer?: (input: {
+    customerId: number;
+    name: string;
+    phone: string;
+    tier?: PhoneCustomerTier | null;
+    creditLimit?: string | null;
+    deferredEligible?: boolean;
+  }) => void;
+  onHydrateScannedTier?: (tier: Tier) => void;
   paymentEditorOpen?: boolean;
   depositOpen: boolean;
   cardsOpen: boolean;
@@ -54,6 +65,8 @@ export function useReceptionScanner({
   draftTransitionPending,
   setSearch,
   setCustomer,
+  linkCustomer,
+  onHydrateScannedTier,
   paymentEditorOpen,
   depositOpen,
   cardsOpen,
@@ -107,9 +120,83 @@ export function useReceptionScanner({
     notify.info(`مسح أمر شغل ${orderNumber} — استخدم شاشة التسليم المباشر`);
   }, []);
 
+  const resolveScannedCustomer = useCallback(
+    async (id: number) => {
+      const scanEpoch = draftResumeEpochRef.current;
+      if (offline) {
+        setCustomer({
+          customerId: id,
+          name: `عميل #${id}`,
+          phone: null,
+          isNew: false,
+        });
+        notify.ok(`تم تحديد العميل #${id}`);
+        return;
+      }
+      let target: {
+        id: number;
+        name?: string | null;
+        phone?: string | null;
+        defaultPriceTier?: string | null;
+        creditLimit?: string | number | null;
+      } | null = null;
+      try {
+        const fetched = await utils.customers.get.fetch({ customerId: id });
+        if (fetched) target = fetched;
+      } catch {
+        try {
+          const resolved = await utils.customers.receptionResolveById.fetch({ customerId: id });
+          if (resolved && resolved.status === "RESOLVED") {
+            target = {
+              id: resolved.customerId,
+              name: (resolved as { name?: string | null }).name ?? null,
+              phone: (resolved as { phone?: string | null }).phone ?? null,
+              defaultPriceTier: resolved.defaultPriceTier,
+              creditLimit: (resolved as { creditLimit?: string | number | null }).creditLimit ?? null,
+            };
+          }
+        } catch {
+          target = null;
+        }
+      }
+      if (scanEpoch !== draftResumeEpochRef.current) return;
+      if (!target) {
+        notify.err(`لم يتم العثور على العميل #${id}`);
+        return;
+      }
+      const name = target.name?.trim() || `عميل #${id}`;
+      const localDigits = toLocalIqMobileDigits(target.phone ?? "");
+      const validPhone = isValidIqMobile(localDigits) ? localDigits : "";
+      const tier = ((target.defaultPriceTier as PhoneCustomerTier | undefined) ?? "RETAIL");
+      const creditLimit = target.creditLimit != null ? String(target.creditLimit) : "";
+      const isCashOnly = creditLimit !== "" && Number(creditLimit) === 0;
+      if (linkCustomer) {
+        linkCustomer({
+          customerId: id,
+          name,
+          phone: validPhone,
+          tier,
+          creditLimit,
+          deferredEligible: !isCashOnly,
+        });
+        onHydrateScannedTier?.(tier as Tier);
+      } else {
+        setCustomer({
+          customerId: id,
+          name,
+          phone: validPhone || target.phone || null,
+          isNew: false,
+        });
+      }
+      notify.ok(`تم تحديد العميل: ${name}`);
+    },
+    [draftResumeEpochRef, linkCustomer, offline, onHydrateScannedTier, setCustomer, utils],
+  );
+
   const handleHidScan = useCallback(
     async (raw: string) => {
       if (draftPromotionFlightRef.current || draftTransitionPending) return;
+      if (typeof document !== "undefined" && document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       const r = parseScan(raw);
       if (r.type === "workOrder") {
         await handleWorkOrderScan(r.number);
@@ -118,16 +205,10 @@ export function useReceptionScanner({
         await lookupBarcode(r.barcode);
         setSearch("");
       } else if (r.type === "customer") {
-        setCustomer({
-          customerId: r.id,
-          name: `عميل #${r.id}`,
-          phone: null,
-          isNew: false,
-        });
-        notify.ok(`تم تحديد العميل #${r.id}`);
+        await resolveScannedCustomer(r.id);
       }
     },
-    [lookupBarcode, handleWorkOrderScan, draftTransitionPending],
+    [lookupBarcode, handleWorkOrderScan, draftTransitionPending, resolveScannedCustomer, draftPromotionFlightRef, setSearch],
   );
   const blockingDialogOpen = receptionDialogBlocksInput([
     paymentEditorOpen,
@@ -160,20 +241,14 @@ export function useReceptionScanner({
       if (r.type === "workOrder") {
         void handleWorkOrderScan(r.number);
       } else if (r.type === "customer") {
-        setCustomer({
-          customerId: r.id,
-          name: `عميل #${r.id}`,
-          phone: null,
-          isNew: false,
-        });
-        notify.ok(`تم تحديد العميل #${r.id}`);
+        void resolveScannedCustomer(r.id);
       } else if (r.type === "product") {
         void lookupBarcode(r.barcode);
       } else {
         notify.info("باركود مستند نظام — استخدم شاشة التسليم المباشر أو سير عمل التوصيل");
       }
     },
-    [handleWorkOrderScan, lookupBarcode, setCustomer, setSearch, setShowDrop],
+    [handleWorkOrderScan, lookupBarcode, resolveScannedCustomer, setSearch, setShowDrop],
   );
 
   return { blockingDialogOpen, handleSearchScan };

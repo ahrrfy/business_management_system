@@ -99,6 +99,49 @@ export async function listEmployees(filters?: EmployeeFilters, scope: CompanyBra
   };
 }
 
+export async function listPosSalesRepresentatives(scope: CompanyBranchScope = COMPANY_SCOPE) {
+  const db = requireDb();
+  const conds = [
+    eq(employees.isActive, true),
+    eq(employees.employmentStatus, "active"),
+    isNotNull(employees.userId),
+  ];
+  const scopedBranch = employeeScopeCondition(scope);
+  if (scopedBranch) conds.push(scopedBranch);
+  const rows = await db
+    .select({
+      id: employees.id,
+      userId: employees.userId,
+      firstName: employees.firstName,
+      fatherName: employees.fatherName,
+      grandfatherName: employees.grandfatherName,
+      lastName: employees.lastName,
+      department: employees.department,
+      position: employees.position,
+      branchName: branches.name,
+    })
+    .from(employees)
+    .leftJoin(branches, eq(employees.branchId, branches.id))
+    .where(and(...conds))
+    .orderBy(desc(employees.id))
+    .limit(200);
+
+  return {
+    rows: rows.map((r) => {
+      const fullName = fullEmployeeName(r);
+      return {
+        id: r.id,
+        userId: r.userId,
+        name: fullName,
+        fullName,
+        department: r.department ?? null,
+        position: r.position ?? r.department ?? null,
+        branchName: r.branchName ?? null,
+      };
+    }),
+  };
+}
+
 export async function getEmployee(id: number, scope: CompanyBranchScope = COMPANY_SCOPE, tx?: Tx) {
   if (!tx) {
     const { applyDueEmployeeTransfersTx } = await import("./employeeTransferService");
@@ -159,14 +202,14 @@ export async function formOptions(scope: CompanyBranchScope = COMPANY_SCOPE) {
       .where(scope.branchId == null ? undefined : eq(branches.id, scope.branchId))
       .orderBy(branches.name),
     db
-      .select({ id: employees.id, firstName: employees.firstName, fatherName: employees.fatherName, grandfatherName: employees.grandfatherName, lastName: employees.lastName, position: employees.position })
+      .select({ id: employees.id, firstName: employees.firstName, fatherName: employees.fatherName, grandfatherName: employees.grandfatherName, lastName: employees.lastName, position: employees.position, hireDate: employees.hireDate })
       .from(employees)
       .where(and(...managerConditions))
       .orderBy(employees.firstName),
   ]);
   return {
     branches: brs,
-    managers: mgrs.map((m) => ({ id: m.id, name: fullEmployeeName(m), position: m.position })),
+    managers: mgrs.map((m) => ({ id: m.id, name: fullEmployeeName(m), position: m.position, hireDate: m.hireDate ?? null })),
   };
 }
 

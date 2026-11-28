@@ -198,7 +198,11 @@ export default function ProductionNew() {
    * ولا يتبع `dBatch` عمداً — لا يُعاد جلبُه مع كل ضغطة حرف.
    */
   const capacity = trpc.production.recipeCapacity.useQuery(
-    { recipeId: Number(recipeId), branchId: branchId ?? undefined },
+    {
+      recipeId: Number(recipeId),
+      branchId: branchId ?? undefined,
+      materialSubstitutions: materialSubstitutions.length > 0 ? materialSubstitutions : undefined,
+    },
     { enabled: mode === "recipe" && !!selectedRecipe && branchId != null },
   );
   /*

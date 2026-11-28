@@ -724,6 +724,7 @@ export async function listDeliveryPaymentRefunds(
       .innerJoin(invoices, eq(invoices.id, deliveryConsignments.invoiceId))
       .where(
         and(
+          eq(deliveryConsignments.feeCollection, "COUNTER"),
           or(
             inArray(deliveryConsignments.status, ["RETURNED", "CANCELLED"]),
             inArray(invoices.status, ["RETURNED", "CANCELLED"]),
