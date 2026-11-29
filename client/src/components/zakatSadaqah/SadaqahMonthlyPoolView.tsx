@@ -51,13 +51,21 @@ export function SadaqahMonthlyPoolView({
   const monthOptions = useMemo(() => buildValidSadaqahMonths(month), [month]);
   const dueDateStr = useMemo(() => monthDisbursementDueDate(month), [month]);
 
-  const allocationsQuery = trpc.zakatSadaqah.listAllocations.useQuery({
-    month,
-    status: statusFilter ? (statusFilter as SadaqahAllocationStatus) : undefined,
-    limit: 200,
-  });
+  const allocationsQuery = trpc.zakatSadaqah.listAllocations.useQuery(
+    {
+      month,
+      status: statusFilter ? (statusFilter as SadaqahAllocationStatus) : undefined,
+      limit: 200,
+    },
+    {
+      placeholderData: (prev) => prev,
+      staleTime: 15_000,
+    },
+  );
 
-  const runsQuery = trpc.zakatSadaqah.listMonthlyRuns.useQuery();
+  const runsQuery = trpc.zakatSadaqah.listMonthlyRuns.useQuery(undefined, {
+    staleTime: 15_000,
+  });
 
   const prepareMutation = trpc.zakatSadaqah.prepareRun.useMutation({
     onSuccess: async (res) => {

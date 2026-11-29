@@ -605,6 +605,12 @@ export async function returnConsignment(
         },
       });
 
+      if (cn.invoiceId != null) {
+        await syncInvoiceSadaqahInTx(tx, Number(cn.invoiceId), actor.userId, {
+          effectiveDate: returnedAt,
+        });
+      }
+
       if (actor.clientRequestId) {
         await recordIdempotencyKey(
           tx,

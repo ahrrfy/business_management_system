@@ -1,4 +1,5 @@
 import { recordCreditCollectionChoiceTx } from "./creditCollectionTerms";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 // ٥/٨ — إسناد **فاتورةٍ قائمة** للتوصيل (لا أمر شغل).
 //
 // الفجوة التي يعالجها: مسار الإرسال الوحيد كان dispatchToDelivery المفتاحُ فيه workOrderId، وهو
@@ -955,6 +956,7 @@ export async function dispatchInvoiceInTx(
       operationKey:
         input.clientRequestId ?? `delivery.dispatchInvoice:${consignmentId}`,
     });
+    await syncInvoiceSadaqahInTx(tx, Number(inv.id), actor.userId);
 
     if (input.clientRequestId) {
       await recordIdempotencyKey(

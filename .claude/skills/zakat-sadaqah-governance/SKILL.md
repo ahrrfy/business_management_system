@@ -23,8 +23,14 @@ Enforces the owner-locked Sharia, operational, and Iraqi Unified Accounting inva
 - **`FIXED_AMOUNT` mode**: All-or-nothing profit protection. If `fixedAmount >= realizedProfit` ⇒ **`0.00` IQD** (`PROTECTED_ZERO`). **NEVER** clamp or take `min(fixedAmount, profit * cap)`. An invoice of `1,000` with `250` profit and `250` fixed Sadaqah yields **`0.00`**.
 - **`PROFIT_PERCENTAGE` mode**: Percentage (`0 < ratePercent < 100`) is multiplied against **`realizedProfit`** (never gross/net invoice total): `allocated = round2(realizedProfit * ratePercent / 100)`, leaving `(100 - ratePercent)%` of profit for the company.
 
-### 2. Completed Sales Only (`الفواتير التامة البيع فقط`), Launch Month (`2026-11`), & Return Carryover
-- **Official Effective Start Month**: **`2026-11`** (`SADAQAH_EFFECTIVE_START_MONTH`). Pre-November months (`< 2026-11`) never accrue Sadaqah; all completed sales in `2026-11` (`2026-11-01` onwards, including invoices completed earlier in `2026-11` before rule activation) are automatically included and scheduled for disbursement at month-end (`2026-11-30`).
+### 2. Completed Sales Only (`الفواتير التامة البيع فقط`), Strict Issue-Date Cutoff (`2026-11-01`), & Delivery Remittance Rollover
+- **Strict Effective Issue-Date Cutoff**: **`2026-11-01`** (`SADAQAH_EFFECTIVE_START_DATE` / `SADAQAH_EFFECTIVE_START_MONTH = "2026-11"`). Invoices issued before `2026-11-01` (`invoices.invoiceDate < 2026-11-01`) **NEVER** accrue Sadaqah (`0.00` IQD), even if their credit balance is paid or their delivery consignment is remitted in `2026-11` or later.
+- **Month-by-Month Pool (`كل شهر بشهره`) & End-of-Month Delivery Rollover**:
+  - Each month (`2026-11`, `2026-12`, ...) has its own independent Sadaqah pool starting at `0.00`, scheduled for disbursement at month-end (only post-disbursement return `sadaqah_carryovers` carry forward).
+  - Delivery orders (`>= 2026-11-01`) assigned to couriers/delivery companies remain `NOT_COMPLETED` (`0.00` IQD) until **both** delivery and financial remittance (`التوريد`: `moneyStatus IN ('SETTLED','NOT_APPLICABLE')`). Orders dispatched near the end of Month `M` and remitted in Month `M+1` remain `0.00` in Month `M` and automatically accrue into Month `M+1`'s pool upon remittance.
+- **Zero-Strain Performance Contract**:
+  - `getZakatSadaqahOverview` must remain **100% lock-free read-only** using `readCharityLiabilityBalances` (indexed `uq_entry_dedupe` / `journalLines` lookup, never `getFinancialPosition`).
+  - Month pool reconciliation and rule previews must use sargable date-range predicates (`collectMonthCandidateInvoiceIdsTx`, never `COALESCE(paymentDate, invoiceDate)`) and batched `IN (...)` fact builders (`buildInvoiceSadaqahFactsBatchTx`, never `N+1` per-invoice SQL loops).
 - An invoice accrues Sadaqah **if and only if** ALL hold:
   1. `invoices.status === 'PAID'` (`!CANCELLED && !RETURNED && !SUPERSEDED`, and NOT `PENDING` or `PARTIALLY_PAID` — **no partial-payment proration**).
   2. Work orders are `DELIVERED`.

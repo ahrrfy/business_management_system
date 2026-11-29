@@ -1,4 +1,5 @@
 import { recordCreditCollectionChoiceTx } from "./creditCollectionTerms";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { loadWorkOrderDepositReceiptSet } from "../workOrder/depositReceiptSet";
 import { mixedAwarePaymentMethod } from "../sale/payment";
 import {
@@ -1024,6 +1025,7 @@ async function runWorkOrderDispatchTx(
     operationKey:
       input.clientRequestId ?? `delivery.dispatchWorkOrder:${consignmentId}`,
   });
+  await syncInvoiceSadaqahInTx(tx, invoiceId, actor.userId);
   if (input.clientRequestId)
     await recordIdempotencyKey(
       tx,

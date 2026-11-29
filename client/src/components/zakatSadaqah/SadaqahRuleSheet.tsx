@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ShieldCheck } from "lucide-react";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -15,13 +15,15 @@ import {
 } from "@/components/ui/sheet";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 import { Switch } from "@/components/ui/switch";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useSaveShortcuts } from "@/hooks/useSaveShortcuts";
 import { fmtAr } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { evaluateInvoiceSadaqah } from "@shared/sadaqahRuleEngine";
 import {
-  SADAQAH_EFFECTIVE_START_MONTH,
+  SADAQAH_EFFECTIVE_START_DATE,
   SADAQAH_MODE_TERMS,
   formatSadaqahMonthAr,
   sadaqahAllocationStatusCompact,
@@ -88,25 +90,90 @@ export function SadaqahRuleSheet({
         ? Number(branchScopeId)
         : null;
 
-  const previewInputValid =
+  const ruleParamsValid =
     /^\d+(\.\d{1,2})?$/.test(minInvoiceAmount || "0") &&
     /^(?:[0-9]|[1-9][0-9])(?:\.\d{1,2})?$/.test(ratePercent || "0") &&
-    /^\d+(\.\d{1,2})?$/.test(fixedAmount || "0") &&
+    /^\d+(\.\d{1,2})?$/.test(fixedAmount || "0");
+
+  const sampleInputValid =
+    ruleParamsValid &&
     /^\d+(\.\d{1,2})?$/.test(sampleSale || "0") &&
     /^-?\d+(\.\d{1,2})?$/.test(sampleProfit || "0");
 
-  const previewQuery = trpc.zakatSadaqah.previewRule.useQuery(
-    {
+  // محاكاة مثال الفاتورة محلياً فوراً (0ms) بلا أي طلب خادم عند الكتابة في حقول المثال
+  const sampleEv = useMemo(() => {
+    if (!sampleInputValid) return null;
+    return evaluateInvoiceSadaqah(
+      {
+        invoiceId: 0,
+        branchId: -1,
+        invoiceStatus: "PAID",
+        sourceType: "POS",
+        netSaleAmount: sampleSale || "0",
+        realizedProfit: sampleProfit || "0",
+      },
+      {
+        isActive: true,
+        mode,
+        minInvoiceAmount: minInvoiceAmount || "0",
+        ratePercent: ratePercent || "0",
+        fixedAmount: fixedAmount || "0",
+        branchScopeId: null,
+      },
+    );
+  }, [
+    sampleInputValid,
+    sampleSale,
+    sampleProfit,
+    mode,
+    minInvoiceAmount,
+    ratePercent,
+    fixedAmount,
+  ]);
+
+  const debouncedRuleJson = useDebouncedValue(
+    JSON.stringify({
       mode,
       minInvoiceAmount: minInvoiceAmount || "0",
       ratePercent: ratePercent || "0",
       fixedAmount: fixedAmount || "0",
       branchScopeId: effectiveBranchScopeId,
       month,
-      sampleInvoiceAmount: sampleSale || "0",
-      sampleInvoiceProfit: sampleProfit || "0",
+    }),
+    350,
+  );
+
+  const debouncedPreviewInput = useMemo(
+    () =>
+      JSON.parse(debouncedRuleJson) as {
+        mode: SadaqahDeductionMode;
+        minInvoiceAmount: string;
+        ratePercent: string;
+        fixedAmount: string;
+        branchScopeId: number | null;
+        month: string;
+      },
+    [debouncedRuleJson],
+  );
+
+  const debouncedValid =
+    /^\d+(\.\d{1,2})?$/.test(debouncedPreviewInput.minInvoiceAmount) &&
+    /^(?:[0-9]|[1-9][0-9])(?:\.\d{1,2})?$/.test(
+      debouncedPreviewInput.ratePercent,
+    ) &&
+    /^\d+(\.\d{1,2})?$/.test(debouncedPreviewInput.fixedAmount);
+
+  const previewQuery = trpc.zakatSadaqah.previewRule.useQuery(
+    {
+      ...debouncedPreviewInput,
+      sampleInvoiceAmount: "100000",
+      sampleInvoiceProfit: "25000",
     },
-    { enabled: open && previewInputValid },
+    {
+      enabled: open && debouncedValid,
+      placeholderData: (prev) => prev,
+      staleTime: 15_000,
+    },
   );
 
   const upgradeStatutoryMutation =
@@ -167,7 +234,6 @@ export function SadaqahRuleSheet({
     onSave: submitRule,
   });
 
-  const sampleEv = previewQuery.data?.sampleEvaluation;
   const sim = previewQuery.data?.monthSimulation;
 
   return (
@@ -179,8 +245,8 @@ export function SadaqahRuleSheet({
         <SheetHeader className="px-5 pt-5 pb-3 border-b text-start sm:text-start items-start ps-10 shrink-0 space-y-1">
           <SheetTitle>ضبط قاعدة الصدقة الجارية التلقائية</SheetTitle>
           <SheetDescription className="text-start">
-            تبدأ المنظومة رسمياً من شهر ({SADAQAH_EFFECTIVE_START_MONTH}) على
-            الفواتير التامة البيع فقط، مع حماية تلقائية تمنع تآكل ربح الفاتورة.
+            تسري المنظومة حصراً على الفواتير الصادرة من ({SADAQAH_EFFECTIVE_START_DATE})
+            فصاعداً عند تمام بيعها وتوريدها، مع حماية تلقائية تمنع تآكل ربح الفاتورة.
           </SheetDescription>
         </SheetHeader>
 
@@ -318,8 +384,7 @@ export function SadaqahRuleSheet({
                     شمول وتحديث كامل فواتير {formatSadaqahMonthAr(month)} التامة
                   </Label>
                   <p className="text-xs text-muted-foreground">
-                    يحتسب فواتير الشهر المفتوح غير المصروف منذ بدايته دون الرجوع لما قبل{" "}
-                    {SADAQAH_EFFECTIVE_START_MONTH}.
+                    يحتسب فواتير الشهر المفتوح الصادرة من {SADAQAH_EFFECTIVE_START_DATE} فصاعدا دون أي أثر رجعي لما قبلها.
                   </p>
                 </div>
                 <Switch

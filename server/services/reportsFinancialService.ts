@@ -25,6 +25,7 @@ import { readValuationAt } from "./inventory/valuationSnapshot";
 import { receiptCashEventAtSql } from "./cash/cashEventAt";
 import { internalCashMovementSql } from "./reports/financialCashMovement";
 import { utcDayRange } from "./businessDay";
+import { readCharityLiabilityBalances } from "./zakatSadaqah/posting";
 
 /** أعمدة القيد بالاسم المستعار `ae` — أثر AP الموحَّد (PURCHASE القديم + GRNI/ADJUST الحديث). */
 const AE_AP = {
@@ -2010,74 +2011,16 @@ export async function getFinancialPosition(
   const dueFromBranches = interbranchNet.gt(0) ? interbranchNet : money(0);
   const dueToBranches = interbranchNet.lt(0) ? interbranchNet.abs() : money(0);
 
-  // التزامات الزكاة والصدقة المستحقة غير المصروفة بعد (من اليومية عند التفعيل، ومن القيود المؤرخة في وضع OFF)
-  const charityLiabilityRows =
-    payrollMode?.cycleId &&
-    (payrollMode.mode === "ACTIVE" || payrollMode.mode === "SHADOW")
-      ? (rowsOf(
-          await db.execute(sql`
-        SELECT
-          jl.role AS role,
-          CAST(COALESCE(SUM(jl.credit - jl.debit), 0) AS CHAR) AS balance
-        FROM journalLines jl
-        INNER JOIN journalEntries je ON je.id = jl.journalId
-        WHERE je.status = 'POSTED'
-          AND je.cycleId = ${payrollMode.cycleId}
-          AND jl.role IN ('SADAQAH_PAYABLE', 'ZAKAT_PAYABLE')
-          ${bId ? sql`AND je.branchId = ${bId}` : sql``}
-          ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}
-        GROUP BY jl.role
-      `),
-        ) as Array<{ role: string; balance: string }>)
-      : (rowsOf(
-          await db.execute(sql`
-        SELECT
-          CASE
-            WHEN ae.dedupeKey LIKE 'SADAQAH_%' THEN 'SADAQAH_PAYABLE'
-            ELSE 'ZAKAT_PAYABLE'
-          END AS role,
-          CAST(COALESCE(SUM(CASE
-            WHEN ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%' OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%' THEN ae.amount
-            WHEN ae.dedupeKey LIKE 'SADAQAH_SETTLEMENT:%' THEN -ae.amount
-            WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%' THEN ae.amount
-            WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%' THEN -ae.amount
-            WHEN ae.dedupeKey LIKE 'ZAKAT_ACCRUAL:%' OR ae.dedupeKey LIKE 'ZAKAT_REVERSAL:%' THEN ae.amount
-            WHEN ae.dedupeKey LIKE 'ZAKAT_SETTLEMENT:%' THEN -ae.amount
-            WHEN ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_IN:%' THEN ae.amount
-            WHEN ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_OUT:%' THEN -ae.amount
-            ELSE 0
-          END), 0) AS CHAR) AS balance
-        FROM accountingEntries ae
-        WHERE (
-          ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%'
-          OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%'
-          OR ae.dedupeKey LIKE 'SADAQAH_SETTLEMENT:%'
-          OR ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%'
-          OR ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%'
-          OR ae.dedupeKey LIKE 'ZAKAT_ACCRUAL:%'
-          OR ae.dedupeKey LIKE 'ZAKAT_REVERSAL:%'
-          OR ae.dedupeKey LIKE 'ZAKAT_SETTLEMENT:%'
-          OR ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_IN:%'
-          OR ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_OUT:%'
-        )
-          ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
-          ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
-        GROUP BY role
-      `),
-        ) as Array<{ role: string; balance: string }>);
-  const charityByRole = new Map(
-    charityLiabilityRows.map((row) => [
-      String(row.role),
-      money(row.balance ?? 0),
-    ]),
-  );
-  const rawSadaqahPayable = charityByRole.get("SADAQAH_PAYABLE") ?? money(0);
-  const rawZakatPayable = charityByRole.get("ZAKAT_PAYABLE") ?? money(0);
-  const sadaqahPayable = rawSadaqahPayable.gt(0) ? rawSadaqahPayable : money(0);
-  const sadaqahPrepaidAsset = rawSadaqahPayable.lt(0)
-    ? rawSadaqahPayable.abs()
-    : money(0);
-  const zakatPayable = rawZakatPayable.gt(0) ? rawZakatPayable : money(0);
+  // التزامات الزكاة والصدقة المستحقة غير المصروفة بعد (موحدة المصدر مع لوحة الزكاة والصدقة عبر فهرس اليومية / uq_entry_dedupe)
+  const {
+    sadaqahPayable,
+    sadaqahPrepaidAsset,
+    zakatPayable,
+  } = await readCharityLiabilityBalances(db, {
+    branchId: bId,
+    asOf,
+    modeOverride: payrollMode ?? null,
+  });
 
   // الأصول = نقد + مدينون + سُلف للموردين (ذمة لنا) + مخزون + أصول ثابتة + رصيدنا لدى الصرّافين
   //          + عهدة مناديب التوصيل (مالُ فواتيرَ بالطريق).

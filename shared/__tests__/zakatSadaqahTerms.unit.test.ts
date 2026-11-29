@@ -7,6 +7,7 @@ import {
   SADAQAH_ALLOCATION_STATUSES,
   SADAQAH_ALLOCATION_STATUS_TERMS,
   SADAQAH_DEDUCTION_MODES,
+  SADAQAH_EFFECTIVE_START_DATE,
   SADAQAH_EFFECTIVE_START_MONTH,
   SADAQAH_MODE_TERMS,
   SADAQAH_RUN_STATUSES,
@@ -78,6 +79,7 @@ describe("قاموس مصطلحات الزكاة والصدقة الموحد", (
     expect(charityPaymentMethodCompact("CASH")).toBe("نقدي");
     expect(charityPaymentMethodCompact("TRANSFER")).toBe("حوالة مصرفية");
     expect(SADAQAH_EFFECTIVE_START_MONTH).toBe("2026-11");
+    expect(SADAQAH_EFFECTIVE_START_DATE).toBe("2026-11-01");
     expect(monthDisbursementDueDate("2026-11")).toBe("2026-11-30");
     const validMonths = buildValidSadaqahMonths("2026-11");
     expect(validMonths.every((m) => m.value >= "2026-11")).toBe(true);

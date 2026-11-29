@@ -13,7 +13,7 @@ import {
   statutoryAccountMappings,
 } from "../../../drizzle/schema";
 import { appErrorMessage } from "@shared/errors";
-import type { Tx } from "../../db";
+import type { DB, Tx } from "../../db";
 import {
   createPostingIntent,
   signedPostingLines,
@@ -910,4 +910,112 @@ export async function postZakatSettlementEntryTx(
     createdBy: input.createdBy,
     notes: input.notes,
   });
+}
+
+function rowsOfResult(res: unknown): Array<Record<string, unknown>> {
+  const data = (res as unknown[][])?.[0] ?? res;
+  return Array.isArray(data) ? (data as Array<Record<string, unknown>>) : [];
+}
+
+/**
+ * قراءة خفيفة وفورية لأرصدة التزامات الصدقة والزكاة المستحقة مباشرة عبر فهرس اليومية (ACTIVE/SHADOW)
+ * أو فهرس `uq_entry_dedupe` في `accountingEntries` (وضع OFF)، دون تشغيل عشرات استعلامات المركز المالي الكامل.
+ */
+export async function readCharityLiabilityBalances(
+  db: DB | Tx,
+  opts?: {
+    branchId?: number | null;
+    asOf?: string | null;
+    modeOverride?: { mode?: string; cycleId?: string | null } | null;
+  },
+): Promise<{
+  sadaqahPayable: Decimal;
+  sadaqahPrepaidAsset: Decimal;
+  zakatPayable: Decimal;
+}> {
+  const bId = opts?.branchId ?? null;
+  const asOf = opts?.asOf ?? null;
+
+  const deMode =
+    opts?.modeOverride !== undefined
+      ? opts.modeOverride
+      : (rowsOfResult(
+          await db.execute(sql`
+            SELECT mode, shadowCycleId AS cycleId FROM doubleEntrySettings WHERE id = 1 LIMIT 1
+          `),
+        )[0] as { mode?: string; cycleId?: string | null } | undefined);
+
+  const charityLiabilityRows =
+    deMode?.cycleId && (deMode.mode === "ACTIVE" || deMode.mode === "SHADOW")
+      ? (rowsOfResult(
+          await db.execute(sql`
+            SELECT
+              jl.role AS role,
+              CAST(COALESCE(SUM(jl.credit - jl.debit), 0) AS CHAR) AS balance
+            FROM journalLines jl
+            INNER JOIN journalEntries je ON je.id = jl.journalId
+            WHERE je.status = 'POSTED'
+              AND je.cycleId = ${deMode.cycleId}
+              AND jl.role IN ('SADAQAH_PAYABLE', 'ZAKAT_PAYABLE')
+              ${bId ? sql`AND je.branchId = ${bId}` : sql``}
+              ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}
+            GROUP BY jl.role
+          `),
+        ) as Array<{ role: string; balance: string }>)
+      : (rowsOfResult(
+          await db.execute(sql`
+            SELECT
+              CASE
+                WHEN ae.dedupeKey LIKE 'SADAQAH_%' THEN 'SADAQAH_PAYABLE'
+                ELSE 'ZAKAT_PAYABLE'
+              END AS role,
+              CAST(COALESCE(SUM(CASE
+                WHEN ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%' OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%' THEN ae.amount
+                WHEN ae.dedupeKey LIKE 'SADAQAH_SETTLEMENT:%' THEN -ae.amount
+                WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%' THEN ae.amount
+                WHEN ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%' THEN -ae.amount
+                WHEN ae.dedupeKey LIKE 'ZAKAT_ACCRUAL:%' OR ae.dedupeKey LIKE 'ZAKAT_REVERSAL:%' THEN ae.amount
+                WHEN ae.dedupeKey LIKE 'ZAKAT_SETTLEMENT:%' THEN -ae.amount
+                WHEN ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_IN:%' THEN ae.amount
+                WHEN ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_OUT:%' THEN -ae.amount
+                ELSE 0
+              END), 0) AS CHAR) AS balance
+            FROM accountingEntries ae
+            WHERE (
+              ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%'
+              OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%'
+              OR ae.dedupeKey LIKE 'SADAQAH_SETTLEMENT:%'
+              OR ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_IN:%'
+              OR ae.dedupeKey LIKE 'SADAQAH_INTERBRANCH_OUT:%'
+              OR ae.dedupeKey LIKE 'ZAKAT_ACCRUAL:%'
+              OR ae.dedupeKey LIKE 'ZAKAT_REVERSAL:%'
+              OR ae.dedupeKey LIKE 'ZAKAT_SETTLEMENT:%'
+              OR ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_IN:%'
+              OR ae.dedupeKey LIKE 'ZAKAT_INTERBRANCH_OUT:%'
+            )
+              ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+              ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+            GROUP BY role
+          `),
+        ) as Array<{ role: string; balance: string }>);
+
+  const charityByRole = new Map(
+    charityLiabilityRows.map((row) => [
+      String(row.role),
+      money(row.balance ?? 0),
+    ]),
+  );
+  const rawSadaqahPayable = charityByRole.get("SADAQAH_PAYABLE") ?? money(0);
+  const rawZakatPayable = charityByRole.get("ZAKAT_PAYABLE") ?? money(0);
+  const sadaqahPayable = rawSadaqahPayable.gt(0) ? rawSadaqahPayable : money(0);
+  const sadaqahPrepaidAsset = rawSadaqahPayable.lt(0)
+    ? rawSadaqahPayable.abs()
+    : money(0);
+  const zakatPayable = rawZakatPayable.gt(0) ? rawZakatPayable : money(0);
+
+  return {
+    sadaqahPayable,
+    sadaqahPrepaidAsset,
+    zakatPayable,
+  };
 }
