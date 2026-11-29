@@ -1008,26 +1008,27 @@ export async function syncInvoiceSadaqahInTx(
     return;
   }
 
-  let effectiveRule =
+  let candidateRule =
     resolvedRule !== undefined
       ? resolvedRule
       : await readActiveSadaqahRuleTx(tx, built.fact.branchId);
   if (
     !existing &&
-    effectiveRule &&
+    candidateRule &&
     !options?.forceCurrentRule &&
     options?.preloadedRule === undefined &&
-    effectiveRule.version > 1 &&
+    candidateRule.version > 1 &&
     money(preloadedHeaderMap?.get(invoiceId)?.returnedTotal ?? "0").gt(0)
   ) {
-    const histMap = await loadRuleAuditHistoryMapTx(tx, [effectiveRule]);
-    effectiveRule = pickHistoricalRuleFromAudit(
-      effectiveRule,
-      histMap.get(effectiveRule.id),
+    const histMap = await loadRuleAuditHistoryMapTx(tx, [candidateRule]);
+    candidateRule = pickHistoricalRuleFromAudit(
+      candidateRule,
+      histMap.get(candidateRule.id),
       invoiceId,
       baseCompletionMonth,
     );
   }
+  const effectiveRule = candidateRule;
   if (!existing && !effectiveRule) {
     return;
   }
