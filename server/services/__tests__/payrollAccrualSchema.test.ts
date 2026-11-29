@@ -10,7 +10,7 @@ import {
   payrollRemittanceRequests,
   payrollRuns,
 } from "../../../drizzle/schema";
-import { CHART_ACCOUNTS } from "../accounting/chartSeed";
+import { CHART_ACCOUNTS } from "./helpers/operationalChartFixture";
 
 const migration = readFileSync(
   new URL(

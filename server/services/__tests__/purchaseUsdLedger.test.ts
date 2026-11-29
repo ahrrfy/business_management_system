@@ -5,11 +5,8 @@ import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { settleSupplierViaExchange } from "../exchange/settleSupplier";
 import { getArApAgingDetail } from "../reportsAgingDetailService";
-import {
-  createPurchaseOrder,
-  receivePurchase,
-  settlePurchaseUsdDirect,
-} from "../purchaseService";
+import { createPurchaseOrder, settlePurchaseUsdDirect } from "../purchaseService";
+import { receivePurchase } from "./helpers/legacyReceiveFixture";
 import { approveVoucher } from "../voucher/approval";
 import {
   decidePurchaseOrderControl,

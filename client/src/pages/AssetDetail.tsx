@@ -148,6 +148,7 @@ export default function AssetDetail() {
   };
 
   const handover = trpc.assets.handover.useMutation({ onSuccess: async () => { notify.ok("تم تسليم العهدة"); setOpenHandover(false); setHEmp(""); setHNote(""); await refresh(); }, onError: (e) => notify.err(e) });
+  const returnCustody = trpc.assets.returnCustody.useMutation({ onSuccess: async () => { notify.ok("تم ارجاع العهدة الى الفرع"); await refresh(); }, onError: (e) => notify.err(e) });
   const addMaint = trpc.assets.addMaintenance.useMutation({ onSuccess: async (a) => { notify.ok(a?.paymentPending ? "سُجّلت الصيانة، أمّا دفعها النقدي فمعلّق حتى اعتماد مالكٍ آخر من سندات الصرف" : "تم تسجيل الصيانة"); setOpenMaint(false); setMType(""); setMVendor(""); setMVendorSupplierId(""); setMEvidenceReference(""); setMClientRequestId(crypto.randomUUID()); setMCost(""); setMNote(""); await refresh(); }, onError: (e) => notify.err(e) });
   const returnMaint = trpc.assets.returnFromMaintenance.useMutation({ onSuccess: async () => { notify.ok("أُعيد الأصل للخدمة"); await refresh(); }, onError: (e) => notify.err(e) });
   const addDoc = trpc.assets.addDocument.useMutation({ onSuccess: async () => { notify.ok("رُفِع المستند"); setDocTitle(""); setDocImages([]); await refresh(); }, onError: (e) => notify.err(e) });
@@ -291,6 +292,25 @@ export default function AssetDetail() {
             {isLive && can("assets.addMaintenance") && <Button variant="outline" size="sm" onClick={() => setOpenMaint(true)}>تسجيل صيانة</Button>}
             {a.status === "maintenance" && <Button variant="outline" size="sm" onClick={async () => { if (!(await confirm({ variant: "warning", title: "إعادة الأصل للخدمة", description: `إعادة الأصل «${a.name}» (${a.code}) من الصيانة إلى الخدمة؟`, confirmText: "إعادة للخدمة" }))) return; returnMaint.mutate({ assetId: id }); }} disabled={!can("assets.returnFromMaintenance") || (returnMaint.isPending)}>إعادة للخدمة</Button>}
             {isLive && can("assets.handover") && <Button variant="outline" size="sm" onClick={() => setOpenHandover(true)}>تسليم عهدة</Button>}
+            {isLive && a.custodianId != null && can("assets.returnCustody") && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={returnCustody.isPending}
+                onClick={async () => {
+                  const ok = await confirm({
+                    variant: "warning",
+                    title: "ارجاع العهدة للفرع",
+                    description: `سيتم اخلاء طرف الموظف الحالي واعادة الاصل «${a.name}» (${a.code}) الى مقر الفرع دون مستلم بديل. هل تريد المتابعة؟`,
+                    confirmText: "ارجاع العهدة",
+                  });
+                  if (!ok) return;
+                  returnCustody.mutate({ assetId: id });
+                }}
+              >
+                إرجاع العهدة للفرع
+              </Button>
+            )}
             {isLive && can("assets.dispose") && <Button variant="outline" size="sm" className="text-destructive" onClick={() => setOpenDispose(true)}>إخراج / استبعاد</Button>}
           </div>
         </CardContent>
@@ -495,7 +515,28 @@ export default function AssetDetail() {
 
         <TabsContent value="custody">
           <Card>
-            <CardHeader><CardTitle className="text-base">سلسلة العهدة</CardTitle></CardHeader>
+            <CardHeader className="flex flex-row items-center justify-between gap-2">
+              <CardTitle className="text-base">سلسلة العهدة</CardTitle>
+              {isLive && a.custodianId != null && can("assets.returnCustody") && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={returnCustody.isPending}
+                  onClick={async () => {
+                    const ok = await confirm({
+                      variant: "warning",
+                      title: "ارجاع العهدة للفرع",
+                      description: `اعادة الاصل «${a.name}» (${a.code}) من الموظف الحالي الى عهدة الفرع؟`,
+                      confirmText: "ارجاع العهدة",
+                    });
+                    if (!ok) return;
+                    returnCustody.mutate({ assetId: id });
+                  }}
+                >
+                  إرجاع العهدة للفرع
+                </Button>
+              )}
+            </CardHeader>
             <CardContent className="space-y-3">
               {a.custody.length === 0 && <p className="text-sm text-muted-foreground">لا سجلّ عهدة لهذا الأصل.</p>}
               {a.custody.map((c) => (

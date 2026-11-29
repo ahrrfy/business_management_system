@@ -1,5 +1,6 @@
 // دورة تنفيذ الأمر: سحب ذاتي (claim) ← بدء التنفيذ (يستهلك المواد) ← جاهز (بلا تغيير مخزون).
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import Decimal from "decimal.js";
 import { addQuantities } from "@shared/quantity";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
@@ -33,7 +34,6 @@ import { readOpeningWindowState } from "../openingModeService";
 import { type Actor, requireDb, withTx } from "../tx";
 import { flowNotify } from "../whatsapp";
 import {
-  assertNoBlockingTask,
   assertNoLiveConsignment,
   assertOperatorOwns,
   assertWorkOrderBranch,
@@ -146,7 +146,18 @@ export async function startWorkOrder(
         code: "BAD_REQUEST",
         message: "لا يمكن بدء أمر ليس في حالة الاستلام",
       });
-    await assertNoBlockingTask(tx, workOrderId, "start");
+    if (wo.kanbanState === "BLOCKED") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذر بدء تنفيذ امر الشغل المتوقف",
+          why: wo.blockedReason
+            ? `الامر موقوف حاليا: ${wo.blockedReason}`
+            : "الامر في حالة ايقاف على اللوحة ولا يجوز سحب مواده قبل معالجة سبب الايقاف",
+          doThis: "راجع سبب الايقاف وارفع الايقاف عن الامر اولا ثم اعد بدء التنفيذ",
+        }),
+      });
+    }
     /**
      * ⛔ **حُذف حارسُ اعتماد التصميم من مسار التنفيذ** (قرار المالك ١/٩/٢٦).
      *
@@ -723,7 +734,6 @@ export async function markWorkOrderReady(
         message: `الأمر معطّل: ${wo.blockedReason ?? "يلزم إقرار الفنّي قبل إعلان الجاهزية"}`,
       });
     }
-    await assertNoBlockingTask(tx, workOrderId, "ready");
     // (حُذف حارسُ اعتماد التصميم — قرار المالك ١/٩/٢٦؛ التعليل في `startWorkOrder` أعلاه.)
     await tx
       .update(workOrders)

@@ -13,7 +13,9 @@ import {
   RefreshCw,
   CheckCircle2,
   AlertCircle,
+  User,
 } from "lucide-react";
+import { CustomerSearchPicker } from "@/components/crm/CustomerSearchPicker";
 import {
   Dialog,
   DialogContent,
@@ -33,8 +35,8 @@ export interface FeedbackModalProps {
   isOpen?: boolean;
   open?: boolean;
   onClose: () => void;
-  customerId: number;
-  customerName: string;
+  customerId?: number | null;
+  customerName?: string;
   customerPhone?: string | null;
   workOrderId?: number | null;
   workOrderNumber?: string | null;
@@ -101,10 +103,24 @@ export function FeedbackModal({
     "NEW" | "IN_PROGRESS" | "RESOLVED" | "CLOSED"
   >("NEW");
   const [resolutionAction, setResolutionAction] = useState<string>("");
+  const [pickedCustomer, setPickedCustomer] = useState<{
+    id: number;
+    name: string;
+  } | null>(null);
+
+  const effectiveCustomerId =
+    customerId && customerId > 0 ? customerId : pickedCustomer?.id ?? null;
+  const effectiveCustomerName =
+    customerId && customerId > 0
+      ? customerName || `زبون #${customerId}`
+      : pickedCustomer?.name || "اختر الزبون";
 
   const utils = trpc.useUtils();
 
   useEffect(() => {
+    if (!modalOpen) {
+      setPickedCustomer(null);
+    }
     if (existingFeedback) {
       setRating(existingFeedback.rating);
       setCategory(existingFeedback.category);
@@ -125,7 +141,9 @@ export function FeedbackModal({
   const createMutation = trpc.customers.createFeedback.useMutation({
     onSuccess: () => {
       notify.ok("تم تسجيل التقييم والملاحظة بنجاح");
-      utils.customers.dossier360.invalidate({ customerId });
+      if (effectiveCustomerId) {
+        utils.customers.dossier360.invalidate({ customerId: effectiveCustomerId });
+      }
       utils.customers.feedbackList.invalidate();
       onSuccess?.();
       onClose();
@@ -138,7 +156,9 @@ export function FeedbackModal({
   const updateMutation = trpc.customers.updateFeedbackStatus.useMutation({
     onSuccess: () => {
       notify.ok("تم تحديث حالة الشكوى بنجاح");
-      utils.customers.dossier360.invalidate({ customerId });
+      if (effectiveCustomerId) {
+        utils.customers.dossier360.invalidate({ customerId: effectiveCustomerId });
+      }
       utils.customers.feedbackList.invalidate();
       onSuccess?.();
       onClose();
@@ -150,17 +170,21 @@ export function FeedbackModal({
 
   const handleSubmit = () => {
     if (!canSubmit) return;
+    if (!effectiveCustomerId || effectiveCustomerId <= 0) {
+      notify.warn("يرجى اختيار الزبون اولا قبل حفظ التقييم او الشكوى");
+      return;
+    }
     if (existingFeedback) {
       updateMutation.mutate({
         feedbackId: existingFeedback.id,
-        customerId,
+        customerId: effectiveCustomerId,
         issueStatus,
         resolutionAction: resolutionAction.trim() || undefined,
         rootCauseStation: rootCauseStation || undefined,
       });
     } else {
       createMutation.mutate({
-        customerId,
+        customerId: effectiveCustomerId,
         rating,
         category,
         comment: comment.trim() || undefined,
@@ -188,14 +212,14 @@ export function FeedbackModal({
                 ? "متابعة وتحديث حالة الشكوى"
                 : workOrderId
                   ? `تسجيل شكوى على أمر الشغل #${workOrderNumber || workOrderId}`
-                  : `تقييم تجربة العميل: ${customerName}`}
+                  : `تقييم تجربة العميل: ${effectiveCustomerName}`}
             </span>
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
             {existingFeedback
-              ? "تحديث إجراء المعالجة ومحطة الخلل وحل الشكوى أصولياً"
+              ? "تحديث إجراء المعالجة ومحطة الخلل وحل الشكوى"
               : workOrderId
-                ? `توثيق الملاحظة أو الخلل ومحطة الإنتاج المتسببة للزبون: ${customerName}`
+                ? `توثيق الملاحظة أو الخلل ومحطة الإنتاج المتسببة للزبون: ${effectiveCustomerName}`
                 : "تسجيل تقييم الجودة والتغذية العكسية لتحسين جودة الطباعة والخدمة"}
           </DialogDescription>
         </DialogHeader>
@@ -216,6 +240,39 @@ export function FeedbackModal({
         )}
 
         <div className="space-y-4 py-2 text-xs">
+          {!existingFeedback && (!customerId || customerId <= 0) && (
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">
+                الزبون صاحب التقييم او الشكوى:
+              </Label>
+              {pickedCustomer ? (
+                <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2">
+                  <div className="flex items-center gap-2 truncate">
+                    <User aria-hidden="true" className="size-4 text-primary shrink-0" />
+                    <span className="font-semibold truncate">{pickedCustomer.name}</span>
+                    <span className="text-muted-foreground font-mono" dir="ltr">#{pickedCustomer.id}</span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 text-xs"
+                    onClick={() => setPickedCustomer(null)}
+                  >
+                    تغيير
+                  </Button>
+                </div>
+              ) : (
+                <CustomerSearchPicker
+                  placeholder="ابحث عن الزبون بالاسم او الهاتف لاختياره..."
+                  onSelectCustomer={(id, c) =>
+                    setPickedCustomer({ id, name: c?.name || `زبون #${id}` })
+                  }
+                />
+              )}
+            </div>
+          )}
+
           {/* مقياس التقييم بالنجوم */}
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold">
@@ -364,7 +421,7 @@ export function FeedbackModal({
             type="button"
             size="sm"
             onClick={handleSubmit}
-            disabled={!canSubmit || isPending}
+            disabled={!canSubmit || !effectiveCustomerId || isPending}
             className="gap-1.5"
           >
             {isPending ? (

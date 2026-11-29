@@ -1059,13 +1059,20 @@ async function refreshRequisitionOrderingStatusTx(
     .select({
       approved: purchaseRequisitionItems.approvedBaseQuantity,
       ordered: purchaseRequisitionItems.orderedBaseQuantity,
+      received: purchaseRequisitionItems.receivedBaseQuantity,
     })
     .from(purchaseRequisitionItems)
     .where(eq(purchaseRequisitionItems.requisitionId, requisitionId));
   const approved = items.reduce((sum, item) => sum + Number(item.approved), 0);
   const ordered = items.reduce((sum, item) => sum + Number(item.ordered), 0);
-  const status =
-    ordered <= 0
+  const approvedItems = items.filter((item) => Number(item.approved) > 0);
+  const fullyReceived =
+    approved > 0 &&
+    approvedItems.length > 0 &&
+    approvedItems.every((item) => Number(item.received ?? 0) >= Number(item.approved));
+  const status = fullyReceived
+    ? "FULFILLED"
+    : ordered <= 0
       ? "APPROVED"
       : ordered >= approved
         ? "FULLY_ORDERED"
@@ -1074,6 +1081,88 @@ async function refreshRequisitionOrderingStatusTx(
     .update(purchaseRequisitions)
     .set({ status, version: sql`${purchaseRequisitions.version} + 1` })
     .where(eq(purchaseRequisitions.id, requisitionId));
+}
+
+export async function syncRequisitionReceiptProgressTx(
+  tx: Tx,
+  revisionId: number | null | undefined,
+  deltaByRevisionItemId: Map<number, number>,
+) {
+  if (!revisionId || deltaByRevisionItemId.size === 0) return;
+  const revisionItemIds = Array.from(deltaByRevisionItemId.keys()).filter((id) => id > 0);
+  if (revisionItemIds.length === 0) return;
+  const allocations = await tx
+    .select({
+      purchaseOrderRevisionItemId: purchaseOrderRequisitionAllocations.purchaseOrderRevisionItemId,
+      requisitionItemId: purchaseOrderRequisitionAllocations.requisitionItemId,
+      allocatedBaseQuantity: purchaseOrderRequisitionAllocations.allocatedBaseQuantity,
+    })
+    .from(purchaseOrderRequisitionAllocations)
+    .where(inArray(purchaseOrderRequisitionAllocations.purchaseOrderRevisionItemId, revisionItemIds))
+    .orderBy(asc(purchaseOrderRequisitionAllocations.id));
+  if (allocations.length === 0) return;
+
+  const allocsByRevItem = new Map<number, typeof allocations>();
+  for (const alloc of allocations) {
+    const revItemId = Number(alloc.purchaseOrderRevisionItemId);
+    const list = allocsByRevItem.get(revItemId) ?? [];
+    list.push(alloc);
+    allocsByRevItem.set(revItemId, list);
+  }
+
+  const reqItemIds = Array.from(new Set(allocations.map((a) => Number(a.requisitionItemId)))).sort((a, b) => a - b);
+  const lockedReqItems = await tx
+    .select({
+      id: purchaseRequisitionItems.id,
+      requisitionId: purchaseRequisitionItems.requisitionId,
+      approved: purchaseRequisitionItems.approvedBaseQuantity,
+      received: purchaseRequisitionItems.receivedBaseQuantity,
+    })
+    .from(purchaseRequisitionItems)
+    .where(inArray(purchaseRequisitionItems.id, reqItemIds))
+    .orderBy(asc(purchaseRequisitionItems.id))
+    .for("update");
+  const reqItemMap = new Map(lockedReqItems.map((row) => [Number(row.id), { ...row, nextReceived: Number(row.received ?? 0) }]));
+
+  for (const [revItemId, rawDelta] of Array.from(deltaByRevisionItemId.entries())) {
+    const itemAllocs = allocsByRevItem.get(revItemId);
+    if (!itemAllocs || rawDelta === 0) continue;
+    let remaining = Math.abs(Math.trunc(rawDelta));
+    const orderedAllocs = rawDelta > 0 ? itemAllocs : [...itemAllocs].reverse();
+    for (const alloc of orderedAllocs) {
+      if (remaining <= 0) break;
+      const target = reqItemMap.get(Number(alloc.requisitionItemId));
+      if (!target) continue;
+      const allocCap = Math.max(0, Number(alloc.allocatedBaseQuantity));
+      if (rawDelta > 0) {
+        const cap = allocCap > 0 ? Math.min(Number(target.approved), allocCap) : Number(target.approved);
+        const room = Math.max(0, cap - target.nextReceived);
+        if (room <= 0) continue;
+        const step = Math.min(remaining, room);
+        target.nextReceived += step;
+        remaining -= step;
+      } else {
+        const reducible = Math.min(remaining, target.nextReceived, allocCap > 0 ? allocCap : remaining);
+        if (reducible <= 0) continue;
+        target.nextReceived = Math.max(0, target.nextReceived - reducible);
+        remaining -= reducible;
+      }
+    }
+  }
+
+  const touchedRequisitionIds = new Set<number>();
+  for (const row of Array.from(reqItemMap.values())) {
+    if (row.nextReceived === Number(row.received ?? 0)) continue;
+    await tx
+      .update(purchaseRequisitionItems)
+      .set({ receivedBaseQuantity: row.nextReceived })
+      .where(eq(purchaseRequisitionItems.id, Number(row.id)));
+    touchedRequisitionIds.add(Number(row.requisitionId));
+  }
+
+  for (const requisitionId of Array.from(touchedRequisitionIds).sort((a, b) => a - b)) {
+    await refreshRequisitionOrderingStatusTx(tx, requisitionId);
+  }
 }
 
 /**
@@ -1538,11 +1627,21 @@ export async function getPurchaseRequisition(
 export async function listPendingPurchaseRequisitionControls(
   actor: Actor,
   /** `order: "ASC"` = الأقدم أوّلاً لصندوق القرارات (القصّ بالأحدث يُسقط أكثر الطلبات تأخّراً). */
-  page: { limit: number; cursor?: number | null; order?: "ASC" | "DESC"; scan?: import("../decisions/scan").ScanPosition | null },
+  page: {
+    limit: number;
+    cursor?: number | null;
+    order?: "ASC" | "DESC";
+    requisitionId?: number | null;
+    branchId?: number | null;
+    scan?: import("../decisions/scan").ScanPosition | null;
+  },
 ) {
+  const elevated = actor.role === "admin" || actor.isOwner === true;
   const branchCondition =
-    actor.role === "admin"
-      ? undefined
+    elevated
+      ? page.branchId != null
+        ? eq(purchaseRequisitionControlRequests.branchId, page.branchId)
+        : undefined
       : eq(purchaseRequisitionControlRequests.branchId, actor.branchId);
   return requireDb()
     .select({
@@ -1573,6 +1672,9 @@ export async function listPendingPurchaseRequisitionControls(
     .where(
       and(
         eq(purchaseRequisitionControlRequests.status, "PENDING"),
+        page.requisitionId != null
+          ? eq(purchaseRequisitionControlRequests.requisitionId, page.requisitionId)
+          : undefined,
         scanAfter(purchaseRequisitionControlRequests.id, page.scan),
         branchCondition,
         page.cursor == null

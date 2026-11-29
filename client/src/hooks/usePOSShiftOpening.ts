@@ -27,14 +27,6 @@ export function usePOSShiftOpening({
         });
       }
       try { await onOpened(); } catch { /* noop */ }
-      if (res.treasuryWarning) {
-        notify.warn(
-          "تنبيه: عجز الخزينة",
-          res.treasuryBalanceAfter != null
-            ? `عهدة الافتتاح فاقت رصيد الخزينة — الرصيد الآن ${fmt(Number(res.treasuryBalanceAfter))} د.ع. موّل الخزينة.`
-            : "عهدة الافتتاح فاقت رصيد الخزينة (عجز). أبلغ المدير لتمويل الخزينة.",
-        );
-      }
       void printShiftOpen({
         shiftId: res.shiftId,
         openingBalance: Number(opening || 0),

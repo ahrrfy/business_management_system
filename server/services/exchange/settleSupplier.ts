@@ -57,18 +57,25 @@ export async function settleSupplierViaExchange(
       doThis: "أعد تسجيل الدفعة من شاشة تسديد المورد عبر الصيرفة",
     }) });
   }
-  const payloadHash = automatic ? idempotencyHash({
-    allocationMode: input.allocationMode,
-    branchId: input.branchId, supplierId: input.supplierId, exchangeHouseId: input.exchangeHouseId,
-    currency: input.currency, walletAmount: toDbMoney(input.walletAmount),
-    commission: toDbMoney(input.commission ?? 0), exchangeRate: input.exchangeRate ?? null,
+  const payloadHash = idempotencyHash({
+    allocationMode: input.allocationMode ?? null,
+    branchId: input.branchId,
+    supplierId: input.supplierId,
+    exchangeHouseId: input.exchangeHouseId,
+    purchaseOrderId: input.purchaseOrderId ?? null,
+    currency: input.currency,
+    walletAmount: toDbMoney(input.walletAmount),
+    settledUsd: input.settledUsd != null ? toDbMoney(input.settledUsd) : null,
+    settledIqd: input.settledIqd != null ? toDbMoney(input.settledIqd) : null,
+    commission: toDbMoney(input.commission ?? 0),
+    exchangeRate: input.exchangeRate ?? null,
     notes: input.notes ?? null,
-  }) : undefined;
+  });
   const transaction = automatic ? withGovernanceTx : withTx;
   return transaction(async (tx) => {
     assertPurchaseBranch({ branchId: input.branchId }, actor);
     if (input.clientRequestId) {
-      const existing = await checkIdempotency(tx, "exchange.settle", input.clientRequestId, payloadHash, { requireStoredHash: automatic });
+      const existing = await checkIdempotency(tx, "exchange.settle", input.clientRequestId, payloadHash, { requireStoredHash: true });
       if (existing != null) {
         const t = (await tx.select().from(exchangeTransactions).where(eq(exchangeTransactions.id, existing)).limit(1))[0];
         if (t?.branchId != null) assertPurchaseBranch({ branchId: Number(t.branchId) }, actor);
@@ -130,9 +137,9 @@ export async function settleSupplierViaExchange(
     }
     const supplier = (await tx.select().from(suppliers).where(eq(suppliers.id, input.supplierId)).for("update").limit(1))[0];
     if (!supplier) throw new TRPCError({ code: "BAD_REQUEST", message: "المورد غير موجود" });
-    if (automatic && !supplier.isActive)
+    if (!supplier.isActive)
       throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
-        what: "تعذّر سداد المورد", why: "حساب المورد غير نشط",
+        what: "تعذر سداد المورد", why: "حساب المورد غير نشط",
         doThis: "راجع حالة المورد قبل تسجيل الدفعة",
       }) });
     const accountSettlement = automatic ? await prepareSupplierBookExchangeTx(tx, {

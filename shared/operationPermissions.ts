@@ -355,22 +355,10 @@ const COMPANY_FINANCE_DOMAINS = new Set([
 ]);
 
 export const STUDIO_EMPLOYEE_CAPTURE_OPERATIONS: readonly string[] = [
-  "productStudio.dashboard",
-  "productStudio.products",
   "productStudio.resolveBarcode",
-  "productStudio.productUnits",
   "productStudio.variantMatrix",
   "productStudio.tasks",
-  "productStudio.myCampaigns",
-  "productStudio.nextPhotographerTask",
-  "productStudio.claimByBarcode",
-  "productStudio.linkBarcode",
   "productStudio.candidatePreview",
-  "productStudio.taskPreviousImages",
-  "productStudio.saveDraft",
-  "productStudio.bindProcessingProof",
-  "productStudio.reserveImages",
-  "productStudio.submitCandidate",
   "productStudio.quickBarcodeLookup",
   "productStudio.acquireOrCheckLock",
   "productStudio.heartbeatLock",
@@ -378,7 +366,6 @@ export const STUDIO_EMPLOYEE_CAPTURE_OPERATIONS: readonly string[] = [
   "productStudio.quickSaveBarcodeProductImage",
   "productStudio.quickAiTransform",
   "imageStudio.aiConfig",
-  "imageStudio.aiStudioTransform",
 ];
 
 /**

@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/mysql-core";
 import {
   conversations,
   conversationMessages,
@@ -13,9 +14,11 @@ import {
   quotations,
   waOutbox,
   waTemplates,
+  workOrders,
 } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { normalizeIraqPhoneE164 } from "../lib/phone";
+import { phoneMatchSuffix } from "../lib/similarMatch";
 import {
   generateOfficialDocumentPdf,
   officialDocumentFilename,
@@ -30,6 +33,8 @@ export interface OfficialDocumentSnapshot {
   kind: OfficialDocumentKind;
   branchId: number;
   ownerId: number | null;
+  workOrderOwnerId?: number | null;
+  workOrderOwnerIds?: number[];
   customerId: number | null;
   customerPhone: string | null;
   customerConsent: "UNKNOWN" | "OPTED_IN" | "OPTED_OUT";
@@ -54,6 +59,8 @@ export function assertOfficialDocumentAccess(
     document.kind === "INVOICE"
     && scope.scopedOwnerId != null
     && document.ownerId !== scope.scopedOwnerId
+    && document.workOrderOwnerId !== scope.scopedOwnerId
+    && !(document.workOrderOwnerIds ?? []).includes(scope.scopedOwnerId)
   ) {
     notFound();
   }
@@ -79,6 +86,8 @@ export async function loadOfficialDocumentSnapshot(
           customerName: customers.name,
           customerPhone: sql<string | null>`COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, ''))`,
           customerConsent: customers.waConsent,
+          contactName: invoices.contactName,
+          contactPhone: invoices.contactPhone,
           subtotal: invoices.subtotal,
           discountAmount: invoices.discountAmount,
           taxAmount: invoices.taxAmount,
@@ -97,6 +106,53 @@ export async function loadOfficialDocumentSnapshot(
         .limit(1)
     )[0];
     if (!row) notFound();
+    const woCustomer = alias(customers, "wo_doc_customer");
+    const woRows = await db
+      .select({
+        createdBy: workOrders.createdBy,
+        customerId: workOrders.customerId,
+        woCustomerName: woCustomer.name,
+        woCustomerPhone: sql<string | null>`COALESCE(NULLIF(${woCustomer.whatsapp}, ''), NULLIF(${woCustomer.phone}, ''), NULLIF(${woCustomer.phone2}, ''), NULLIF(${woCustomer.phone3}, ''))`,
+        woCustomerConsent: woCustomer.waConsent,
+        contactName: workOrders.contactName,
+        contactPhone: workOrders.contactPhone,
+        deliveryPhone: workOrders.deliveryPhone,
+      })
+      .from(workOrders)
+      .leftJoin(woCustomer, eq(workOrders.customerId, woCustomer.id))
+      .where(eq(workOrders.invoiceId, documentId));
+    const workOrderOwnerIds = Array.from(
+      new Set(woRows.map((w) => w.createdBy).filter((id): id is number => id != null).map(Number)),
+    );
+    const woWithCustomer = woRows.find((w) => w.customerId != null);
+    const woWithName = woRows.find((w) => w.woCustomerName?.trim());
+    const woWithPhone = woRows.find((w) => w.woCustomerPhone?.trim());
+    const woWithContactName = woRows.find((w) => w.contactName?.trim());
+    const woWithContactPhone = woRows.find((w) => w.contactPhone?.trim());
+    const woWithDeliveryPhone = woRows.find((w) => w.deliveryPhone?.trim());
+    const resolvedCustomerId =
+      row.customerId != null
+        ? Number(row.customerId)
+        : woWithCustomer?.customerId != null
+          ? Number(woWithCustomer.customerId)
+          : null;
+    const resolvedCustomerName =
+      row.customerName?.trim()
+      || woWithName?.woCustomerName?.trim()
+      || row.contactName?.trim()
+      || woWithContactName?.contactName?.trim()
+      || null;
+    const resolvedCustomerPhone =
+      row.customerPhone?.trim()
+      || woWithPhone?.woCustomerPhone?.trim()
+      || row.contactPhone?.trim()
+      || woWithContactPhone?.contactPhone?.trim()
+      || woWithDeliveryPhone?.deliveryPhone?.trim()
+      || null;
+    const resolvedCustomerConsent =
+      row.customerId != null
+        ? (row.customerConsent ?? "UNKNOWN")
+        : (woWithCustomer?.woCustomerConsent ?? "UNKNOWN");
     const items = await db
       .select({
         productName: products.name,
@@ -122,15 +178,17 @@ export async function loadOfficialDocumentSnapshot(
       kind,
       branchId: Number(row.branchId),
       ownerId: row.ownerId == null ? null : Number(row.ownerId),
-      customerId: row.customerId == null ? null : Number(row.customerId),
-      customerPhone: row.customerPhone ?? null,
-      customerConsent: row.customerConsent ?? "UNKNOWN",
+      workOrderOwnerId: workOrderOwnerIds[0] ?? null,
+      workOrderOwnerIds,
+      customerId: resolvedCustomerId,
+      customerPhone: resolvedCustomerPhone,
+      customerConsent: resolvedCustomerConsent,
       pdfData: {
         kind,
         number: row.number,
         date: row.date,
-        customerName: row.customerName,
-        customerPhone: row.customerPhone,
+        customerName: resolvedCustomerName,
+        customerPhone: resolvedCustomerPhone,
         subtotal: row.subtotal,
         discountAmount: row.discountAmount,
         taxAmount: row.taxAmount,
@@ -304,12 +362,30 @@ export interface DeliveryReadiness {
   templateName: string | null;
 }
 
+function isDifferentRecipientPhone(
+  documentPhone: string | null,
+  phoneOverride?: string | null,
+): boolean {
+  const trimmedOverride = phoneOverride?.trim();
+  if (!trimmedOverride) return false;
+  const overrideE164 = normalizeIraqPhoneE164(trimmedOverride);
+  const trimmedDoc = documentPhone?.trim();
+  if (!trimmedDoc) return true;
+  const docE164 = normalizeIraqPhoneE164(trimmedDoc);
+  if (overrideE164 && docE164 && overrideE164 === docE164) return false;
+  const overrideSuffix = phoneMatchSuffix(overrideE164 || trimmedOverride);
+  const docSuffix = phoneMatchSuffix(docE164 || trimmedDoc);
+  return !(overrideSuffix && docSuffix && overrideSuffix === docSuffix);
+}
+
 export async function getDocumentDeliveryReadiness(
   document: OfficialDocumentSnapshot,
   phoneOverride?: string | null,
 ): Promise<DeliveryReadiness> {
   const rawPhone = phoneOverride?.trim() || document.customerPhone?.trim() || "";
   const phone = rawPhone ? normalizeIraqPhoneE164(rawPhone) : null;
+  const isOverrideRecipient = isDifferentRecipientPhone(document.customerPhone, phoneOverride);
+  const effectiveCustomerId = isOverrideRecipient ? null : document.customerId;
   const filename = officialDocumentFilename(document.kind, document.pdfData.number);
   if (!phone || !/^\+\d{8,15}$/.test(phone)) {
     return {
@@ -321,15 +397,46 @@ export async function getDocumentDeliveryReadiness(
       templateName: null,
     };
   }
-  if (document.customerConsent === "OPTED_OUT") {
+  if (!isOverrideRecipient && document.customerConsent === "OPTED_OUT") {
     return {
       automaticAvailable: false,
       mode: "MANUAL",
       phone,
       filename,
-      reason: "العميل مسجّل كرافض لاستلام رسائل واتساب.",
+      reason: "العميل مسجل كرافض لاستلام رسائل واتساب.",
       templateName: null,
     };
+  }
+  const suffix = phoneMatchSuffix(phone);
+  if (suffix) {
+    const db = getDb();
+    if (db) {
+      const [optedOutByPhone] = await db
+        .select({ id: customers.id })
+        .from(customers)
+        .where(
+          and(
+            eq(customers.waConsent, "OPTED_OUT"),
+            or(
+              sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.whatsapp}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+              sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+              sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone2}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+              sql`RIGHT(REGEXP_REPLACE(COALESCE(${customers.phone3}, ''), '[^0-9]', ''), 10) = ${suffix}`,
+            ),
+          ),
+        )
+        .limit(1);
+      if (optedOutByPhone) {
+        return {
+          automaticAvailable: false,
+          mode: "MANUAL",
+          phone,
+          filename,
+          reason: "الرقم المدخل مسجل كرافض لاستلام رسائل واتساب.",
+          templateName: null,
+        };
+      }
+    }
   }
   if (!(await getActiveWaIntegration(document.branchId))) {
     return {
@@ -341,7 +448,7 @@ export async function getDocumentDeliveryReadiness(
       templateName: null,
     };
   }
-  const conversation = await findConversation(document.branchId, document.customerId, phone);
+  const conversation = await findConversation(document.branchId, effectiveCustomerId, phone);
   const inFreeWindow = !!conversation?.lastInboundAt
     && Date.now() - conversation.lastInboundAt.getTime() < 24 * 3600 * 1000;
   if (inFreeWindow) {
@@ -399,9 +506,14 @@ export async function enqueueOfficialDocumentWhatsApp(input: {
       message: readiness.reason ?? "الإرسال التلقائي غير متاح.",
     });
   }
+  const isOverrideRecipient = isDifferentRecipientPhone(
+    input.document.customerPhone,
+    input.phoneOverride,
+  );
+  const effectiveCustomerId = isOverrideRecipient ? null : input.document.customerId;
   const conversation = await findConversation(
     input.document.branchId,
-    input.document.customerId,
+    effectiveCustomerId,
     readiness.phone,
   );
   const caption = input.caption?.trim()
@@ -440,6 +552,7 @@ export async function enqueueOfficialDocumentWhatsApp(input: {
     dedupeKey: `DOC_PDF:${input.document.kind}:${input.document.documentId}:${input.clientRequestId}`,
     branchId: input.document.branchId,
     conversationId: conversation?.id ?? null,
+    customerId: effectiveCustomerId,
     toPhoneE164: readiness.phone,
     kind: readiness.mode === "SESSION" ? "MEDIA" : "TEMPLATE",
     payloadJson: { document: documentPayload, bodyParams },

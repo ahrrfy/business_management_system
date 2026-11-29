@@ -31,7 +31,7 @@ import {
 import { extractInsertId } from "../../lib/insertId";
 import { money, toDbMoney } from "../money";
 import { requireDb, withTx, type Actor } from "../tx";
-import { assertPeriod, prevPeriod } from "./period";
+import { assertCommissionPeriodMutableTx, assertPeriod, prevPeriod } from "./period";
 
 export type TierMode = "TARGET_PCT" | "AMOUNT_SLAB";
 
@@ -345,7 +345,7 @@ export async function assignPlan(
 ): Promise<AssignPlanResult> {
   const from = assertPeriod(input.effectiveFrom);
   return withTx(async (tx) => {
-    // قفل صفّ الموظف يسلسل الإسنادات المتزامنة لنفس الموظف (بديل قيد استبعاد المدى الغائب في MySQL).
+    await assertCommissionPeriodMutableTx(tx, from, { checkOnOrAfter: true });
     const [emp] = await tx.select().from(employees).where(eq(employees.id, input.employeeId)).for("update");
     if (!emp) throw new TRPCError({ code: "NOT_FOUND", message: "الموظف غير موجود." });
     if (scopedBranchId != null && Number(emp.branchId) !== scopedBranchId) {
@@ -436,6 +436,7 @@ export async function endAssignment(input: EndAssignmentInput, scopedBranchId: n
     if (to < a.effectiveFrom) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "شهر الإنهاء قبل شهر البدء." });
     }
+    await assertCommissionPeriodMutableTx(tx, to, { checkOnOrAfter: true });
     await tx.update(commissionAssignments).set({ effectiveTo: to }).where(eq(commissionAssignments.id, input.assignmentId));
   });
 }

@@ -61,15 +61,21 @@ export async function reconcileExchange(input: ReconcileInput) {
       )
       .orderBy(sql`${effectiveSeqExpr} ASC`, exchangeTransactions.id);
     pending = after
-      .filter((t) => new Date(t.createdAt as Date) > cutoff)
-      .map((t) => ({
-        txnNumber: t.txnNumber,
-        type: t.type,
-        currency: t.currency,
-        iqdAmount: t.iqdAmount,
-        usdAmount: t.usdAmount,
-        createdAt: t.createdAt instanceof Date ? t.createdAt.toISOString() : String(t.createdAt),
-      }));
+      .filter((t) => {
+        const eff = (t.executedAt ?? t.createdAt) as Date | string;
+        return new Date(eff) > cutoff;
+      })
+      .map((t) => {
+        const eff = (t.executedAt ?? t.createdAt) as Date | string;
+        return {
+          txnNumber: t.txnNumber,
+          type: t.type,
+          currency: t.currency,
+          iqdAmount: t.iqdAmount,
+          usdAmount: t.usdAmount,
+          createdAt: eff instanceof Date ? eff.toISOString() : String(eff),
+        };
+      });
   }
 
   const statedIqd = round2(input.statedBalanceIqd);

@@ -646,6 +646,7 @@ export async function listConsignmentsForParty(partyId: number, openOnly = false
       branchId: deliveryConsignments.branchId,
       returnDeclaredAt: deliveryConsignments.returnDeclaredAt,
       invoiceId: deliveryConsignments.invoiceId,
+      workOrderId: deliveryConsignments.workOrderId,
       fulfillmentRequestId: deliveryConsignments.fulfillmentRequestId,
       aftercareExecutionId: deliveryConsignments.aftercareExecutionId,
       sourceType: deliveryConsignments.sourceType,

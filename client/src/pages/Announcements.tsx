@@ -1,4 +1,6 @@
-import { useState, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearch } from "wouter";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -59,6 +61,7 @@ interface AnnouncementRow {
   expiresAt: string | Date | null;
   readCount: number;
   ackCount: number;
+  recipientCount?: number;
 }
 
 export default function Announcements() {
@@ -86,6 +89,17 @@ export default function Announcements() {
   // نوافذ الحوار
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [readersModalId, setReadersModalId] = useState<number | null>(null);
+  const urlSearch = useSearch();
+  const appliedUrlIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const rawId = new URLSearchParams(urlSearch).get("id");
+    if (!rawId || appliedUrlIdRef.current === rawId) return;
+    const parsedId = Number(rawId);
+    if (Number.isInteger(parsedId) && parsedId > 0) {
+      appliedUrlIdRef.current = rawId;
+      setReadersModalId(parsedId);
+    }
+  }, [urlSearch]);
 
   // حقول نموذج إنشاء إعلان جديد
   const [title, setTitle] = useState("");
@@ -225,6 +239,7 @@ export default function Announcements() {
       priority: AnnouncementPriority;
       audienceType: AnnouncementAudienceType;
       requiresAck: boolean;
+      recipientCount?: number;
       createdAt?: string | Date;
     },
     readersList?: Array<{
@@ -258,7 +273,17 @@ export default function Announcements() {
 
     const ackCount = readers.filter((r) => r.acknowledgedAt).length;
     const totalReaders = readers.length;
-    const ackRate = totalReaders > 0 ? Math.round((ackCount / totalReaders) * 100) : 0;
+    const recipientTotal =
+      typeof targetAnnouncement.recipientCount === "number" && targetAnnouncement.recipientCount > 0
+        ? targetAnnouncement.recipientCount
+        : totalReaders;
+    const ackRate = targetAnnouncement.requiresAck
+      ? recipientTotal > 0
+        ? Math.round((ackCount / recipientTotal) * 100)
+        : 0
+      : recipientTotal > 0
+        ? Math.round((totalReaders / recipientTotal) * 100)
+        : 0;
 
     printReportDoc({
       title: "كشف إقرارات واطلاع الموظفين على التوجيه الإداري",
@@ -280,9 +305,15 @@ export default function Announcements() {
         },
       ],
       summary: [
+        { label: "إجمالي المستهدفين", value: `${recipientTotal} موظف` },
         { label: "إجمالي المطلعين", value: `${totalReaders} موظف` },
-        { label: "المقرّون بالعلم", value: `${ackCount} موظف` },
-        { label: "نسبة الالتزام بالإقرار", value: `${ackRate}%`, large: true, bold: true },
+        { label: "المقرون بالعلم", value: `${ackCount} موظف` },
+        {
+          label: targetAnnouncement.requiresAck ? "نسبة الالتزام بالإقرار" : "نسبة الاطلاع",
+          value: `${ackRate}%`,
+          large: true,
+          bold: true,
+        },
       ],
       columns: [
         { key: "userName", label: "اسم الموظف" },
@@ -870,7 +901,7 @@ export default function Announcements() {
           <div className="max-h-[60vh] overflow-y-auto space-y-2 py-2">
             {readersQuery.isLoading ? (
               <div className="text-center py-6 text-xs text-muted-foreground">
-                جارٍ تحميل سجل القراء…
+                {ACTION_LABELS.loading}
               </div>
             ) : readersQuery.isError ? (
               <div className="text-center py-6 text-xs text-destructive space-y-2">
@@ -910,9 +941,13 @@ export default function Announcements() {
                         <CheckCircle2 className="size-3 me-1" aria-hidden />
                         أقر بالعلم ({fmtDate(reader.acknowledgedAt)})
                       </Badge>
+                    ) : readersQuery.data?.announcement.requiresAck ? (
+                      <Badge variant="outline" className="text-muted-foreground text-[11px]">
+                        لم يقر بعد
+                      </Badge>
                     ) : (
                       <Badge variant="outline" className="text-muted-foreground text-[11px]">
-                        لم يُقر بعد
+                        تم الاطلاع
                       </Badge>
                     )}
                   </div>

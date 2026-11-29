@@ -12,6 +12,7 @@ import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { trpc } from "@/lib/trpc";
 import { D, formatIqd, formatQuantity, round2 } from "@/lib/money";
+import { ACTION_LABELS } from "@shared/actionLabels";
 
 const LazyBundleKitProductionDialog = lazy(() =>
   import("@/components/production/bundle-kit/BundleKitProductionDialog").then((m) => ({
@@ -22,6 +23,9 @@ const LazyBundleKitProductionDialog = lazy(() =>
 type Component = {
   componentVariantId: number;
   componentBaseQuantity: number;
+  componentUnitId?: number | null;
+  sortOrder?: number;
+  notes?: string | null;
   productName?: string;
   sku?: string;
   costPrice?: string;
@@ -40,9 +44,12 @@ export default function BundleRecipeCard({ bundleVariantId }: { bundleVariantId:
 
   const rows = useMemo<Component[]>(() => {
     if (editing) return editing;
-    return (compQ.data?.components ?? []).map((c) => ({
+    return (compQ.data?.components ?? []).map((c, idx) => ({
       componentVariantId: c.componentVariantId,
       componentBaseQuantity: c.componentBaseQuantity,
+      componentUnitId: c.componentUnitId ?? null,
+      sortOrder: c.sortOrder ?? idx,
+      notes: c.notes ?? null,
       productName: c.componentProductName,
       sku: c.componentSku,
       costPrice: c.componentCostPrice,
@@ -91,19 +98,71 @@ export default function BundleRecipeCard({ bundleVariantId }: { bundleVariantId:
   function removeRow(vid: number) {
     setEditing((prev) => (prev ?? []).filter((r) => r.componentVariantId !== vid));
   }
-  function addRow(vid: number, name: string, sku: string, costPrice?: string) {
-    if ((editing ?? []).some((r) => r.componentVariantId === vid)) return;
-    setEditing((prev) => [...(prev ?? []), { componentVariantId: vid, componentBaseQuantity: 1, productName: name, sku, costPrice: costPrice ?? "0" }]);
+  function addRow(vid: number, name: string, sku: string, costPrice?: string, unitId?: number | null) {
+    setEditing((prev) => {
+      const list = prev ?? [];
+      if (list.some((r) => r.componentVariantId === vid)) return list;
+      const nextSortOrder = list.reduce((mx, item) => Math.max(mx, item.sortOrder ?? -1), -1) + 1;
+      return [
+        ...list,
+        {
+          componentVariantId: vid,
+          componentBaseQuantity: 1,
+          componentUnitId: unitId ?? null,
+          sortOrder: nextSortOrder,
+          notes: null,
+          productName: name,
+          sku,
+          costPrice: costPrice ?? "0",
+        },
+      ];
+    });
     setPicker("");
+  }
+  async function submitBarcodeOrQuery(rawValue: string) {
+    const trimmed = rawValue.trim();
+    if (trimmed.length < 2) return;
+    if (can("bundles.lookupComponentByBarcode")) {
+      try {
+        const res = await utils.bundles.lookupComponentByBarcode.fetch({ barcode: trimmed });
+        if (res?.item) {
+          addRow(
+            res.item.variantId,
+            res.item.variantName ? `${res.item.productName} (${res.item.variantName})` : res.item.productName,
+            res.item.sku ?? "",
+            res.item.costPrice,
+            res.item.productUnitId,
+          );
+          return;
+        }
+      } catch {
+        // السقوط الامن للبحث النصي
+      }
+    }
+    if (can("bundles.searchComponents")) {
+      try {
+        const res = await utils.bundles.searchComponents.fetch({ q: trimmed, limit: 5 });
+        const first = res?.items?.[0];
+        if (first) addRow(first.variantId, first.productName, first.sku ?? "", first.costPrice);
+      } catch {
+        // تجاهل الخطا العابر
+      }
+    }
   }
   function save() {
     if (!editing || !editing.length) {
-      setError("البكج يحتاج مكوّناً واحداً على الأقلّ.");
+      setError("البكج يحتاج مكونا واحدا على الاقل.");
       return;
     }
     setMut.mutate({
       bundleVariantId,
-      components: editing.map((r) => ({ componentVariantId: r.componentVariantId, componentBaseQuantity: r.componentBaseQuantity })),
+      components: editing.map((r, idx) => ({
+        componentVariantId: r.componentVariantId,
+        componentBaseQuantity: r.componentBaseQuantity,
+        componentUnitId: r.componentUnitId ?? null,
+        sortOrder: r.sortOrder ?? idx,
+        notes: r.notes ?? null,
+      })),
     });
   }
 
@@ -131,7 +190,7 @@ export default function BundleRecipeCard({ bundleVariantId }: { bundleVariantId:
             <Button size="sm" variant="ghost" onClick={cancelEdit}>إلغاء</Button>
             <Button size="sm" onClick={save} disabled={!can("bundles.setComponents") || (setMut.isPending)}>
               <Save aria-hidden className="size-4" />
-              {setMut.isPending ? "جارٍ الحفظ…" : "حفظ"}
+              {setMut.isPending ? ACTION_LABELS.saving : "حفظ"}
             </Button>
           </div>
         )}
@@ -210,7 +269,15 @@ export default function BundleRecipeCard({ bundleVariantId }: { bundleVariantId:
           <div className="pt-2 border-t space-y-2">
             <div className="text-sm font-medium">إضافة مكوّن جديد</div>
             <div className="relative">
-              <UnifiedSearchInput barcode={true} debounceMs={0} value={picker} onChange={setPicker} onSubmit={(submitted) => { const trimmed = submitted.trim(); if (trimmed.length < 2 || pickerDeb.trim() !== trimmed || searchQ.isFetching) return; const first = (searchQ.data?.items ?? [])[0]; if (first) addRow(first.variantId, first.productName, first.sku ?? "", first.costPrice); }} placeholder="ابحث عن منتج بضاعة مفرد بالاسم أو الباركود (≥ حرفَين)" />
+              <UnifiedSearchInput
+                barcode={true}
+                debounceMs={0}
+                value={picker}
+                onChange={setPicker}
+                onScan={(code) => void submitBarcodeOrQuery(code)}
+                onSubmit={(submitted) => void submitBarcodeOrQuery(submitted)}
+                placeholder="ابحث بالاسم او SKU او امسح الباركود لاضافة مكون..."
+              />
               {picker.trim().length >= 2 && (searchQ.data?.items ?? []).length > 0 && (
                 <div className="absolute z-10 mt-1 w-full max-h-64 overflow-auto rounded-md border bg-popover shadow-md">
                   {(searchQ.data?.items ?? []).map((r) => (

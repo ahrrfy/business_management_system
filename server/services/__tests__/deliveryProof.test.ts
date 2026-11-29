@@ -18,12 +18,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { dispatchToDelivery } from "../delivery/dispatch";
-import {
-  recordCompanyStatement,
-  recordDeliveryProof,
-  recordManualDeliveryProof,
-  recordStaffDeliveryConfirmation,
-} from "../delivery/companyStatement";
+import { recordCompanyStatement, recordManualDeliveryProof, recordStaffDeliveryConfirmation } from "../delivery/companyStatement";
+import { recordDeliveryProof } from "./helpers/deliveryProofFixture";
 import { recordDeliveryRemittance } from "../delivery/remittance";
 import { money, round2 } from "../money";
 import { openShift } from "../shiftService";

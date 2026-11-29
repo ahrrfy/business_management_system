@@ -23,6 +23,11 @@ import { TRPCError } from "@trpc/server";
 import { eq, inArray } from "drizzle-orm";
 
 import { appErrorMessage } from "@shared/errors";
+import {
+  addQuantities,
+  multiplyQuantities,
+  subtractQuantities,
+} from "@shared/quantity";
 
 import { invoiceItemBundleComponents, invoiceItems } from "../../../../drizzle/schema";
 import { allocateLineCost } from "../../billing";
@@ -69,7 +74,7 @@ export const invoiceInventoryExecutor: EffectExecutor = async (tx, effects, run)
         }),
       });
     }
-    const remaining = -effect.outstandingQuantity;
+    const remaining = subtractQuantities(0, effect.outstandingQuantity);
     if (remaining <= 0) {
       // متبقٍّ موجبٌ على أثرٍ سالب يعني ابناً زائداً — خللٌ في السجلّ لا يُصلَح بالتخمين.
       throw new TRPCError({
@@ -157,7 +162,10 @@ export const invoiceInventoryExecutor: EffectExecutor = async (tx, effects, run)
       }
       const vids: number[] = [];
       for (const c of def) {
-        const quantity = c.componentBaseQuantity * line.quantity;
+        const quantity = multiplyQuantities(
+          c.componentBaseQuantity,
+          line.quantity,
+        );
         const historicalValue = c.issueLineCost != null
           ? allocateLineCost(
               c.issueLineCost,
@@ -183,7 +191,7 @@ export const invoiceInventoryExecutor: EffectExecutor = async (tx, effects, run)
           quantity: 0,
           historicalValue: money(0),
         };
-        valued.quantity += quantity;
+        valued.quantity = addQuantities(valued.quantity, quantity);
         valued.historicalValue = valued.historicalValue.plus(historicalValue);
         valuedAggregated.set(c.componentVariantId, valued);
         vids.push(c.componentVariantId);
@@ -194,7 +202,7 @@ export const invoiceInventoryExecutor: EffectExecutor = async (tx, effects, run)
         quantity: 0,
         historicalValue: money(0),
       };
-      valued.quantity += line.quantity;
+      valued.quantity = addQuantities(valued.quantity, line.quantity);
       valued.historicalValue = valued.historicalValue.plus(line.lineCost);
       valuedAggregated.set(line.variantId, valued);
       variantsByItem.set(line.itemId, [line.variantId]);
@@ -235,9 +243,17 @@ export const invoiceInventoryExecutor: EffectExecutor = async (tx, effects, run)
     await tx
       .update(invoiceItems)
       .set({
-        returnedBaseQuantity: (item.returnedBaseQuantity ?? 0) + line.quantity,
+        returnedBaseQuantity: addQuantities(
+          item.returnedBaseQuantity ?? 0,
+          line.quantity,
+        ),
         ...(invoiceLineRestocked
-          ? { returnedRestockedBaseQuantity: (item.returnedRestockedBaseQuantity ?? 0) + line.quantity }
+          ? {
+              returnedRestockedBaseQuantity: addQuantities(
+                item.returnedRestockedBaseQuantity ?? 0,
+                line.quantity,
+              ),
+            }
           : {}),
       })
       .where(eq(invoiceItems.id, line.itemId));

@@ -392,7 +392,7 @@ export default function Settings() {
         notify.err(`رمز التأكيد يجب أن يطابق اسم القاعدة «${confirmToken}»`);
         return;
       }
-      deleteBackup.mutate({ name: danger.name, scope: "entry", password });
+      deleteBackup.mutate({ name: danger.name, scope: "entry", password, confirm });
     }
     else resetSystem.mutate({ confirm, password, seed });
   }
@@ -685,17 +685,12 @@ export default function Settings() {
                               icon: Trash2,
                               variant: "destructive" as const,
                               gate: { adminOnly: true },
-                              disabled: deleteBackup.isPending || (hasRecordedArchive && b.protectedRecent === true),
-                              disabledReason: hasRecordedArchive && b.protectedRecent === true
-                                ? "محمية تلقائياً ضمن أحدث 3 نسخ مشفرة موثقة لضمان سلامة الاسترداد"
-                                : "جارٍ معالجة الحذف",
-                              onSelect: async () => {
-                                if (hasRecordedArchive) {
-                                  setDanger({ kind: "retire-archive", name: b.name });
-                                  return;
-                                }
-                                if (!(await confirmDelete({ description: `نقل النسخة القديمة غير المتحققة «${b.name}» إلى سلة التقاعد (72 ساعة) وإخفاؤها من الجدول؟` }))) return;
-                                deleteBackup.mutate({ name: b.name, scope: "entry" });
+                              disabled: deleteBackup.isPending || b.protectedRecent === true,
+                              disabledReason: b.protectedRecent === true
+                                ? "محمية ضمن أحدث 3 نسخ مشفرة لضمان سلامة الاسترداد"
+                                : "جار معالجة الحذف",
+                              onSelect: () => {
+                                setDanger({ kind: "retire-archive", name: b.name });
                               },
                             }] : []),
                           ]}
@@ -765,6 +760,11 @@ export default function Settings() {
                 للطباعة الصامتة اضبط <code dir="ltr" className="font-mono">PRINT_TARGET</code> في .env (مثل <code dir="ltr" className="font-mono">tcp://ip:9100</code> أو <code dir="ltr" className="font-mono">share://Name</code>).
               </p>
             )}
+            <div className="pt-1">
+              <a href="/print-studio" className="inline-flex items-center rounded-md border px-3 py-1.5 text-xs font-bold hover:bg-muted">
+                فتح استوديو ومعاينة قوالب الطباعة
+              </a>
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -993,12 +993,12 @@ export default function Settings() {
             : danger?.kind === "restore-production"
               ? ["العمليات التي أُدخلت بعد تاريخ النسخة ستزول من القاعدة المستعادة.", "إذا فشل التطبيق، يحاول الخادم الرجوع إلى نسخة الأمان قبل فتح الكتابة."]
             : danger?.kind === "retire-archive"
-              ? ["تظل أحدث 3 نسخ مشفرة موثقة محمية دائماً ولا يقبل الخادم حذفها.", "تُحفظ الملفات المنقولة في مجلد .retiring لمدة 72 ساعة قبل الحذف الفيزيائي النهائي."]
-              : ["كل البيانات الحالية ستُستبدَل بمحتوى النسخة.", "نفّذها والمتجر مغلق (لا مستخدمين متّصلين)."]
+              ? ["تظل أحدث 3 نسخ مشفرة محمية ولا يقبل الخادم حذفها.", "تعزل الملفات المنقولة في مجلد .retiring خارج مسار الاستعادة وتزال بعد 72 ساعة عند تشغيل تدوير النسخ الاحتياطية."]
+              : ["كل البيانات الحالية ستستبدل بمحتوى النسخة.", "نفذها والمتجر مغلق (لا مستخدمين متصلين)."]
         }
         confirmToken={danger?.kind === "restore-production" ? ownerRestoreConfirmation(danger.name) : confirmToken}
         confirmationLabel={danger?.kind === "restore-production" ? "اكتب عبارة التأكيد" : undefined}
-        passwordLabel={danger?.kind === "restore-production" || danger?.kind === "retire-archive" ? "كلمة مرور المالك" : undefined}
+        passwordLabel={danger?.kind === "restore-production" || danger?.kind === "retire-archive" || danger?.kind === "restore-server" || danger?.kind === "restore-upload" ? "كلمة مرور المالك" : undefined}
         actionLabel={danger?.kind === "reset" ? "تصفير الآن" : danger?.kind === "retire-archive" ? "تقاعد وإخفاء السجل" : "استعادة الآن"}
         showSeedToggle={danger?.kind === "reset"}
         pending={dangerPending}

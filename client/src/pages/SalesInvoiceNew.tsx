@@ -664,8 +664,8 @@ export default function SalesInvoice() {
   }
 
   /** حمولة طلب التصحيح: مبلغ/طريقة الفرق اقتراح؛ الدرج وإثبات المزوّد يحددهما المراجع. */
-  function buildCorrectionPayload(approval?: Approval) {
-    const base = buildPayload(approval);
+  function buildCorrectionPayload() {
+    const base = buildPayload();
     const diff = D(totals.grandTotal).minus(receivedPrior); // موجب=نقص يُحصَّل، سالب=فائض يُردّ/يُرصَّد
     if (diff.gt(0) && !isCompleteNonNegativeMoneyInput(collectNow, { allowEmpty: true })) {
       throw new Error("INVALID_CORRECTION_COLLECTION_AMOUNT");
@@ -708,7 +708,6 @@ export default function SalesInvoice() {
             overpayHandling,
           }
         : {}),
-      ...(approval ? { managerApproval: approval } : {}),
     };
   }
 
@@ -853,7 +852,7 @@ export default function SalesInvoice() {
       if (isCorrection) {
         const cErr = validateCorrection();
         if (cErr) { closeCorrectionLabelWin(); releaseReservedPrintWindow(); printAfterSaveRef.current = false; shareAfterSaveRef.current = false; notify.warn(cErr); return; }
-        const correction = buildCorrectionPayload(approval);
+        const correction = buildCorrectionPayload();
         closeCorrectionLabelWin();
         if (ownerExecutes && !requestReview) {
           reservePrintWindow();
@@ -866,7 +865,6 @@ export default function SalesInvoice() {
             originalInvoiceId,
             reason: exchangeReason,
             clientRequestId: requestKey,
-            managerApproval: _managerApproval,
             ...payload
           } = correction;
           exchange.mutate({

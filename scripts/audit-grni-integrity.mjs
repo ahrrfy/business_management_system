@@ -62,32 +62,84 @@ try {
       gr.supplierId,
       s.name AS supplierName,
       gr.receivedAt,
-      gr.totalAmount
+      SUM(itemUnbilled.unbilledAmount) AS unbilledAmount,
+      SUM(itemUnbilled.unbilledQty) AS unbilledQty
     FROM goodsReceipts gr
     LEFT JOIN purchaseOrders po ON po.id = gr.purchaseOrderId
     LEFT JOIN suppliers s ON s.id = gr.supplierId
-    WHERE gr.status = 'POSTED'
+    INNER JOIN (
+      SELECT
+        gri.goodsReceiptId,
+        GREATEST(
+          gri.acceptedBaseQuantity - gri.reversedBaseQuantity - COALESCE(billed.matchedQty, 0),
+          0
+        ) AS unbilledQty,
+        CASE
+          WHEN gri.acceptedBaseQuantity <= 0
+            OR GREATEST(
+              gri.acceptedBaseQuantity - gri.reversedBaseQuantity - COALESCE(billed.matchedQty, 0),
+              0
+            ) = 0
+          THEN 0
+          ELSE GREATEST(
+            CAST(gri.netAmount AS DECIMAL(15,2))
+              - COALESCE(rev.reversedNet, 0)
+              - COALESCE(billed.billedGrnNet, 0),
+            0
+          )
+        END AS unbilledAmount
+      FROM goodsReceiptItems gri
+      LEFT JOIN (
+        SELECT
+          grri.goodsReceiptItemId,
+          COALESCE(SUM(CAST(grri.netAmount AS DECIMAL(15,2))), 0) AS reversedNet
+        FROM goodsReceiptReversalItems grri
+        GROUP BY grri.goodsReceiptItemId
+      ) rev ON rev.goodsReceiptItemId = gri.id
+      LEFT JOIN (
+        SELECT
+          sima.goodsReceiptItemId,
+          COALESCE(SUM(sima.matchedBaseQuantity), 0) AS matchedQty,
+          COALESCE(SUM(
+            CASE
+              WHEN sima.matchedBaseQuantity = gri2.acceptedBaseQuantity
+                AND gri2.reversedBaseQuantity = 0
+              THEN CAST(gri2.netAmount AS DECIMAL(15,2))
+              ELSE ROUND((CAST(gri2.netAmount AS DECIMAL(15,6)) / NULLIF(gri2.acceptedBaseQuantity, 0)) * sima.matchedBaseQuantity, 2)
+            END
+          ), 0) AS billedGrnNet
+        FROM supplierInvoiceMatchAllocations sima
+        INNER JOIN goodsReceiptItems gri2 ON gri2.id = sima.goodsReceiptItemId
+        INNER JOIN supplierInvoiceMatchRuns simr
+          ON simr.id = sima.matchRunId
+         AND simr.outcome <> 'HOLD'
+         AND simr.runNo = (
+           SELECT MAX(latestRun.runNo)
+           FROM supplierInvoiceMatchRuns latestRun
+           WHERE latestRun.supplierInvoiceId = simr.supplierInvoiceId
+             AND latestRun.outcome <> 'HOLD'
+         )
+        INNER JOIN supplierInvoices si
+          ON si.id = simr.supplierInvoiceId
+         AND si.status = 'POSTED'
+         AND si.postingEntryId IS NOT NULL
+        GROUP BY sima.goodsReceiptItemId
+      ) billed ON billed.goodsReceiptItemId = gri.id
+    ) itemUnbilled ON itemUnbilled.goodsReceiptId = gr.id
+    WHERE gr.status IN ('POSTED', 'PARTIALLY_REVERSED')
       AND gr.origin = 'NATIVE'
-      AND NOT EXISTS (
-        SELECT 1
-        FROM goodsReceiptItems gri
-        INNER JOIN supplierInvoiceMatchAllocations sima ON sima.goodsReceiptItemId = gri.id
-        INNER JOIN supplierInvoiceMatchRuns simr ON simr.id = sima.matchRunId
-        INNER JOIN supplierInvoices si ON si.id = simr.supplierInvoiceId
-        WHERE gri.goodsReceiptId = gr.id
-          AND si.status = 'POSTED'
-          AND si.postingEntryId IS NOT NULL
-      )
+    GROUP BY gr.id, gr.receiptNumber, gr.purchaseOrderId, po.poNumber, gr.supplierId, s.name, gr.receivedAt
+    HAVING SUM(itemUnbilled.unbilledQty) > 0 OR SUM(itemUnbilled.unbilledAmount) > 0.004
     ORDER BY gr.id ASC
   `);
 
   if (strandedRows.length === 0) {
-    line("  ✓ لا توجد أذونات استلام عالقة — كل أذونات NATIVE POSTED مُفوترة ومرحّلة في AP.");
+    line("  ✓ لا توجد اذونات استلام عالقة — كل اذونات NATIVE المفوترة مصفاة في AP.");
   } else {
     for (const row of strandedRows) {
       flag(
-        `إذن استلام عالق #${row.id} (${row.receiptNumber}) لأمر شراء ${row.poNumber ?? row.purchaseOrderId ?? "—"} ` +
-        `للمورد "${row.supplierName ?? row.supplierId}" بمبلغ ${iqd(row.totalAmount)} د.ع — وسيط GRNI غير مُصفّى!`
+        `اذن استلام عالق #${row.id} (${row.receiptNumber}) لامر شراء ${row.poNumber ?? row.purchaseOrderId ?? "—"} ` +
+        `للمورد "${row.supplierName ?? row.supplierId}" برصيد متبق غير مفوتر ${iqd(row.unbilledAmount)} د.ع — وسيط GRNI غير مصفى!`
       );
     }
   }
@@ -96,17 +148,18 @@ try {
   line("\n[٢] فحص اتزان حساب وسيط GRNI في الأستاذ العام (قيود الدفتر)...");
   const [grniSummary] = await q(`
     SELECT
-      COALESCE(SUM(CASE WHEN dedupeKey LIKE 'GRNI:RECEIPT:%' THEN CAST(amount AS DECIMAL(15,2)) ELSE 0 END), 0) AS totalGrniReceipts,
-      COALESCE(SUM(CASE WHEN dedupeKey LIKE 'GRNI:SUPPLIER_INVOICE:%' THEN CAST(amount AS DECIMAL(15,2)) ELSE 0 END), 0) AS totalGrniInvoices,
-      COALESCE(SUM(CASE WHEN dedupeKey LIKE 'GRNI:SUPPLIER_INVOICE_REVERSAL:%' THEN CAST(amount AS DECIMAL(15,2)) ELSE 0 END), 0) AS totalGrniReversals
+      COALESCE(SUM(CASE WHEN dedupeKey LIKE 'GRNI:RECEIPT:%' THEN CAST(cost AS DECIMAL(15,2)) ELSE 0 END), 0) AS totalGrniReceipts,
+      COALESCE(SUM(CASE WHEN dedupeKey LIKE 'GRNI:RECEIPT_REVERSAL:%' THEN CAST(amount AS DECIMAL(15,2)) ELSE 0 END), 0) AS totalGrniReceiptReversals,
+      COALESCE(SUM(CASE WHEN dedupeKey LIKE 'GRNI:SUPPLIER_INVOICE:%' THEN CAST(cost AS DECIMAL(15,2)) ELSE 0 END), 0) AS totalGrniInvoices,
+      COALESCE(SUM(CASE WHEN dedupeKey LIKE 'GRNI:SUPPLIER_INVOICE_REVERSAL:%' THEN CAST(cost AS DECIMAL(15,2)) ELSE 0 END), 0) AS totalGrniReversals
     FROM accountingEntries
     WHERE dedupeKey LIKE 'GRNI:%'
   `);
 
-  const grniCredits = Number(grniSummary.totalGrniReceipts);
+  const grniCredits = Number(grniSummary.totalGrniReceipts) - Number(grniSummary.totalGrniReceiptReversals);
   const grniDebits = Number(grniSummary.totalGrniInvoices) - Number(grniSummary.totalGrniReversals);
   const netGrniBalance = grniCredits - grniDebits;
-  const unbilledExpectedSum = strandedRows.reduce((sum, r) => sum + Number(r.totalAmount ?? 0), 0);
+  const unbilledExpectedSum = strandedRows.reduce((sum, r) => sum + Number(r.unbilledAmount ?? 0), 0);
   const grniDrift = Math.abs(netGrniBalance - unbilledExpectedSum);
 
   line(`  - إجمالي استلامات وسيط GRNI (دائن): ${iqd(grniCredits)} د.ع`);

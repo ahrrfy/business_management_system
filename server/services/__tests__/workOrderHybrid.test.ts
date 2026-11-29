@@ -16,7 +16,7 @@ import { checkoutReception } from "../receptionCheckoutService";
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 
 const actor = { userId: 1, branchId: 1 };
 const adminCtx = { req: { headers: {}, ip: "127.0.0.1" } as any, res: { cookie() {}, clearCookie() {} } as any, user: { id: 1, role: "admin", branchId: 1 } as any };

@@ -10,6 +10,11 @@ import { FundTreasuryDialog } from "@/components/treasury/FundTreasuryDialog";
 import { FinancialCellProvenanceHover, FinancialSourceBadge } from "@/components/financial";
 import type { FinancialCellProvenancePayload } from "@shared/financialProvenance";
 import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  canUserCrossBranches,
+  resolveScopedBranchFilter,
+} from "@/components/form/ScopedBranchSelect";
 import { moduleAccessAllowed } from "@shared/permissions";
 import { treasuryOperationAllowed } from "@/lib/treasuryOperationAccess";
 import { Button } from "@/components/ui/button";
@@ -26,7 +31,7 @@ import {
 } from "@/components/ui/dialog";
 import { DataTable } from "@/components/data-table/DataTable";
 import { fmtDate, fmtDateTime } from "@/lib/date";
-import { fmtAr, sum } from "@/lib/money";
+import { D, fmtAr, sum } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { newClientRequestId } from "@/lib/countQueue";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
@@ -148,39 +153,41 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
+  const scopedBranchArg = resolveScopedBranchFilter(me.data, branchId);
+  const meReady = me.data != null;
   const dashboard = trpc.treasury.getDashboard.useQuery(
-    { branchId: branchId ? Number(branchId) : undefined },
-    { refetchInterval: false, enabled: !operationalOnly && treasuryOperationAllowed(me.data, "treasury.getDashboard", true) },
+    { branchId: scopedBranchArg },
+    { refetchInterval: false, enabled: meReady && !operationalOnly && treasuryOperationAllowed(me.data, "treasury.getDashboard", true) },
   );
   const trends = trpc.treasury.getKpiTrends.useQuery(
-    { branchId: branchId ? Number(branchId) : undefined },
-    { staleTime: 60_000, enabled: !operationalOnly && treasuryOperationAllowed(me.data, "treasury.getKpiTrends", true) },
+    { branchId: scopedBranchArg },
+    { staleTime: 60_000, enabled: meReady && !operationalOnly && treasuryOperationAllowed(me.data, "treasury.getKpiTrends", true) },
   );
   const cashFlow = trpc.treasury.getCashFlowSeries.useQuery(
-    { days: 30, branchId: branchId ? Number(branchId) : undefined },
-    { staleTime: 5 * 60_000, enabled: !operationalOnly && treasuryOperationAllowed(me.data, "treasury.getCashFlowSeries", true) },
+    { days: 30, branchId: scopedBranchArg },
+    { staleTime: 5 * 60_000, enabled: meReady && !operationalOnly && treasuryOperationAllowed(me.data, "treasury.getCashFlowSeries", true) },
   );
   const breakdown = trpc.treasury.getPaymentMethodBreakdown.useQuery(
-    { period, branchId: branchId ? Number(branchId) : undefined },
-    { staleTime: 5 * 60_000, enabled: !operationalOnly && treasuryOperationAllowed(me.data, "treasury.getPaymentMethodBreakdown", true) },
+    { period, branchId: scopedBranchArg },
+    { staleTime: 5 * 60_000, enabled: meReady && !operationalOnly && treasuryOperationAllowed(me.data, "treasury.getPaymentMethodBreakdown", true) },
   );
   const movements = trpc.treasury.getRecentMovements.useQuery(
     {
       limit: MOV_PAGE,
       offset: movPage * MOV_PAGE,
-      branchId: branchId ? Number(branchId) : undefined,
+      branchId: scopedBranchArg,
       from: movFrom || undefined,
       to: movTo || undefined,
     },
-    { refetchInterval: false, enabled: !operationalOnly && treasuryOperationAllowed(me.data, "treasury.getRecentMovements", true) },
+    { refetchInterval: false, enabled: meReady && !operationalOnly && treasuryOperationAllowed(me.data, "treasury.getRecentMovements", true) },
   );
   // أي تغيير في فلاتر جدول الحركات يعيدنا للصفحة الأولى (وإلا بقي offset قديماً على مجموعة أصغر).
   useEffect(() => {
     setMovPage(0);
-  }, [branchId, movFrom, movTo]);
+  }, [scopedBranchArg, movFrom, movTo]);
   const openShifts = trpc.treasury.getOpenShifts.useQuery(
-    { branchId: branchId ? Number(branchId) : undefined },
-    { refetchInterval: false, enabled: !operationalOnly && treasuryOperationAllowed(me.data, "treasury.getOpenShifts", true) },
+    { branchId: scopedBranchArg },
+    { refetchInterval: false, enabled: meReady && !operationalOnly && treasuryOperationAllowed(me.data, "treasury.getOpenShifts", true) },
   );
   const pendingHandovers = trpc.treasury.pendingHandoverReceipts.useQuery(
     undefined,
@@ -261,7 +268,20 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
   const handoverRecipients = trpc.shifts.handoverRecipients.useQuery(undefined, {
     enabled: canGovernHandovers && canReassignHandovers && treasuryOperationAllowed(me.data, "shifts.handoverRecipients", true) && (pendingQueue.data?.length ?? 0) > 0,
   });
-  const canChooseBranch = isAdmin || isManager;
+  const canChooseBranch = canUserCrossBranches(me.data);
+  const overrideMap =
+    (me.data as { permissionsOverride?: Record<string, "NONE" | "READ" | "FULL"> | null } | undefined)
+      ?.permissionsOverride ?? null;
+  const canCreateVoucher = treasuryOperationAllowed(
+    me.data,
+    "vouchers.create",
+    Boolean(me.data?.isOwner) || moduleAccessAllowed(userRole, overrideMap, "treasury", "FULL", ["manager", "accountant"]),
+  );
+  const canCreateExpense = treasuryOperationAllowed(
+    me.data,
+    "expenses.create",
+    Boolean(me.data?.isOwner) || moduleAccessAllowed(userRole, overrideMap, "expenses", "FULL", ["manager", "accountant"]),
+  );
   const canAccessTransfers = treasuryOperationAllowed(me.data, "cashTransfers.list", isAdmin || moduleAccessAllowed(userRole, (me.data as { permissionsOverride?: Record<string, "NONE" | "READ" | "FULL"> | null } | undefined)?.permissionsOverride ?? null, "treasury", "READ", ["manager", "accountant"]));
   const hideTreasury = dashboardData?.hideTreasury ?? false;
 
@@ -654,11 +674,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
   }
 
   const totalDrawerAll = useMemo(
-    () =>
-      dashboardData?.drawerBalances.reduce(
-        (s, r) => s + Number(r.expectedCash),
-        0,
-      ) ?? 0,
+    () => sum(dashboardData?.drawerBalances.map((r) => r.expectedCash) ?? []),
     [dashboardData],
   );
   const totalTreasuryAll = useMemo(
@@ -670,11 +686,11 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
     if (!dashboardData) return [];
     const t = new Map<number, number>();
     for (const r of dashboardData.treasuryBalances)
-      t.set(r.branchId, Number(r.balance));
+      t.set(r.branchId, D(r.balance).toNumber());
     return dashboardData.drawerBalances.map((r) => ({
       branchId: r.branchId,
       branchName: r.branchName,
-      drawer: Number(r.expectedCash),
+      drawer: D(r.expectedCash).toNumber(),
       treasury: t.get(r.branchId) ?? 0,
     }));
   }, [dashboardData]);
@@ -693,13 +709,13 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
         }
         actions={
           <>
-            {!operationalOnly && <Link href="/vouchers/receipt/new">
+            {!operationalOnly && canCreateVoucher && <Link href="/vouchers/receipt/new">
               <Button size="sm" variant="default" className="h-8 gap-1 text-xs"><ArrowDownLeft className="h-3.5 w-3.5" />سند قبض</Button>
             </Link>}
-            {!operationalOnly && <Link href="/vouchers/payment/new">
+            {!operationalOnly && canCreateVoucher && <Link href="/vouchers/payment/new">
               <Button size="sm" variant="outline" className="h-8 gap-1 text-xs"><ArrowUpRight className="h-3.5 w-3.5" />سند صرف</Button>
             </Link>}
-            {!operationalOnly && <Link href="/expenses/new">
+            {!operationalOnly && canCreateExpense && <Link href="/expenses/new">
               <Button size="sm" variant="outline" className="h-8 gap-1 text-xs"><ReceiptIcon className="h-3.5 w-3.5" />مصروف يومي</Button>
             </Link>}
             {!operationalOnly && canAccessTransfers && (
@@ -719,22 +735,16 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
                 تمويل الخزينة
               </Button>
             )}
-            {canChooseBranch && (branches.data?.length ?? 0) > 1 && (
-              <AppSelect
-                className="h-8 text-xs"
-                value={String(branchId)}
-                onValueChange={(value) =>
-                  setBranchId(value ? Number(value) : "")
-                }
-              >
-                <option value="">كل الفروع</option>
-                {branches.data?.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </AppSelect>
-            )}
+            <ScopedBranchSelect
+              className="h-8 text-xs"
+              user={me.data}
+              branches={branches.data}
+              value={String(branchId)}
+              onValueChange={(value) =>
+                setBranchId(value ? Number(value) : "")
+              }
+              allOptionLabel="كل الفروع"
+            />
             {!operationalOnly && <AppSelect
               className="h-8 text-xs"
               value={period}
@@ -760,7 +770,7 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
         }
       />
 
-      {!operationalOnly && treasuryOperationAllowed(me.data, "delivery.partyBoard", true) && treasuryOperationAllowed(me.data, "delivery.deliveryUiFlags", true) && <DeliveryCustodyCard branchId={branchId !== "" ? Number(branchId) : undefined} />}
+      {!operationalOnly && treasuryOperationAllowed(me.data, "delivery.partyBoard", true) && treasuryOperationAllowed(me.data, "delivery.deliveryUiFlags", true) && <DeliveryCustodyCard branchId={scopedBranchArg} />}
 
       <PendingHandoversSection
         canGovernHandovers={canGovernHandovers}
@@ -903,9 +913,9 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
           <TreasuryKpiCard
             icon={Vault}
             label={
-              branchId !== ""
-                ? `النقد في خزينة ${branches.data?.find((b) => b.id === Number(branchId))?.name ?? "الفرع المحدد"}`
-                : isAdmin
+              scopedBranchArg != null
+                ? `النقد في خزينة ${branches.data?.find((b) => b.id === scopedBranchArg)?.name ?? "فرعك"}`
+                : canChooseBranch
                   ? "النقد في الخزائن — إجمالي الفروع"
                   : "النقد في خزينة فرعك"
             }

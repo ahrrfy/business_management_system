@@ -154,7 +154,8 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
     (!!detail.data && detail.data.version !== d.version) ||
     (!!preflight.data && preflight.data.version !== d.version)
   );
-  const locked = !!d && (d.status === "DELIVERED" || d.status === "CANCELLED");
+  const invoiced = !!d && (d as { invoiceId?: number | null }).invoiceId != null;
+  const locked = !!d && (d.status === "DELIVERED" || d.status === "CANCELLED" || invoiced);
   const deposit = D(d?.deposit ?? 0);
   const canDirect =
     hasDirectAuthority &&
@@ -209,7 +210,9 @@ export function EditWorkOrderDialog({ workOrderId, onClose, onSaved }: { workOrd
             {!d
               ? "ننتظر تطابق بيانات الأمر مع حالة التعديل قبل فتح النموذج."
               : locked
-              ? "هذا الطلب مُسلَّم أو مُلغى — لا يمكن تعديله بعد الآن."
+              ? invoiced
+                ? "صدرت فاتورة لهذا الطلب — يعالج التعديل بتصحيح او مرتجع الفاتورة."
+                : "هذا الطلب مسلم او ملغى — لا يمكن تعديله بعد الان."
               : canDirect
                 ? "يسري التعديل فوراً لأن الأمر لم يبدأ ولم يُقبض عليه شيء. الكمية والمواد لا تُعدَّلان من هنا."
                 : "سيُرسل التعديل بلا أثر فوري إلى مراجع مستقل لأن الأمر بدأ أو قُبض عليه مبلغ."}

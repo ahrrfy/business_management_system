@@ -348,14 +348,23 @@ export async function updateStorefrontQuoteRequestStatus(
       });
     }
     const from = request.status as StorefrontQuoteRequestStatus;
-    if (from === input.status) return { requestId: input.requestId, from, to: input.status };
+    const hasStaffNoteInput = input.staffNote !== undefined;
+    if (from === input.status) {
+      if (hasStaffNoteInput) {
+        await tx
+          .update(storefrontQuoteRequests)
+          .set({ staffNote: input.staffNote?.trim() || null })
+          .where(eq(storefrontQuoteRequests.id, input.requestId));
+      }
+      return { requestId: input.requestId, from, to: input.status };
+    }
     if (!ALLOWED_TRANSITIONS[from].includes(input.status)) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
-          what: "تعذّر تحديث حالة طلب عرض السعر",
-          why: `الحالة الحالية «${from}» لا تسمح بالانتقال إلى «${input.status}»`,
-          doThis: "حدّث الطلب ثم اختر الإجراء التالي المتاح في مسار المتابعة",
+          what: "تعذر تحديث حالة طلب عرض السعر",
+          why: `الحالة الحالية «${from}» لا تسمح بالانتقال الى «${input.status}»`,
+          doThis: "حدث الطلب ثم اختر الاجراء التالي المتاح في مسار المتابعة",
         }),
       });
     }
@@ -363,7 +372,7 @@ export async function updateStorefrontQuoteRequestStatus(
       .update(storefrontQuoteRequests)
       .set({
         status: input.status,
-        staffNote: input.staffNote?.trim() || null,
+        ...(hasStaffNoteInput ? { staffNote: input.staffNote?.trim() || null } : {}),
       })
       .where(eq(storefrontQuoteRequests.id, input.requestId));
     return { requestId: input.requestId, from, to: input.status };

@@ -61,7 +61,7 @@ export const PUBLIC_PATHS = [
  *    فتحويله لدومين الشركة يمنع 404 صامتة على الدومين العام.
  * لا يُوسَّع لأي شاشة موظفين أخرى (الكاشير/التقارير/لوحة المتجر… داخلية وتُحوَّل).
  */
-export const SHARED_PATHS = ["/login", "/account"] as const;
+export const SHARED_PATHS = ["/login", "/account", "/verify"] as const;
 
 function matches(pathname: string, list: readonly string[]): boolean {
   return list.some((p) => pathname === p || pathname.startsWith(`${p}/`));

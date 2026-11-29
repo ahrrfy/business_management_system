@@ -19,7 +19,7 @@ import { truncateTables } from "./__testUtils__";
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 
 const actor = { userId: 1, branchId: 1, role: "admin" };
 function db() { const d = getDb(); if (!d) throw new Error("DATABASE_URL not set"); return d; }

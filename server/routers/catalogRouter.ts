@@ -9,24 +9,23 @@ import {
   checkBarcodesTaken,
   createProduct,
   deleteProduct,
-  getProductForEdit,
   listActivePosPromotions,
   listByProductIds,
   listByUnitIds,
+  getCategoryCostStats,
+  getLastPurchaseCostForVariant,
   listForPos,
   listForPurchase,
   listForWarehouse,
   listLabelsByProductIds,
   listLabelsByUnitIds,
   listMaterialsForRecipe,
-  listProductImages,
   listProductsAdmin,
   listStockByUnitIds,
   listUnitsForVariant,
   lookupByBarcode,
   lookupWarehouseByBarcode,
   setProductActive,
-  updateProduct,
 } from "../services/catalogService";
 import { generateBarcodePdf, generateBarcodeBatchPdf } from "../services/barcodePdfService";
 import {
@@ -34,6 +33,7 @@ import {
   updateProductWithVariants,
 } from "../services/productEditService";
 // م٦ (D5): حارسا حدّ العقد صارا مشتركَين في الخدمة كي يمرّ بهما مسارُ الاستعادة أيضاً.
+import { verifyManagerApproval } from "./saleRouter";
 import {
   assertCostChangeReasonOrThrow,
   assertVariantSanityOrThrow,
@@ -324,80 +324,6 @@ const editImageSchema = z.object({
  * الوارد في الحمولة، كي تعمل مع متغيّرٍ جديدٍ أُضيف في نفس الحفظة (لا id معروف مسبقاً له).
  * الأخطاء (باركود متعارض إلخ) تُجمَع كتحذيراتٍ لا تُفشل الحفظ الرئيسي الذي نجح فعلاً.
  */
-async function reconcileEditBarcodeAliases(
-  productId: number,
-  variants: Array<{
-    sku: string;
-    barcodeAliases?: Record<
-      string,
-      Array<{ barcode: string; note?: string | null }>
-    >;
-  }>,
-  actorUserId: number,
-): Promise<string[]> {
-  const withAliases = variants.filter(
-    (v) => v.barcodeAliases && Object.keys(v.barcodeAliases).length > 0,
-  );
-  if (!withAliases.length) return [];
-  const db = getDb();
-  if (!db) return [];
-  const warnings: string[] = [];
-  const current = await db
-    .select({ id: productVariants.id, sku: productVariants.sku })
-    .from(productVariants)
-    .where(eq(productVariants.productId, productId));
-  for (const v of withAliases) {
-    const variantRow = current.find((c) => c.sku === v.sku.trim());
-    if (!variantRow) {
-      warnings.push(
-        `تعذّر تحديد المتغيّر «${v.sku}» لتوفيق بدائله — لم يُعثر عليه بعد الحفظ.`,
-      );
-      continue;
-    }
-    for (const [unitName, desired] of Object.entries(v.barcodeAliases ?? {})) {
-      const productUnitId = await resolveProductUnitId(
-        Number(variantRow.id),
-        unitName,
-      );
-      if (!productUnitId) continue; // وحدة غير موجودة (اسمٌ لم يعد في القالب) — لا بدائل لها أصلاً.
-      const { aliases: existing } = await listUnitBarcodes(productUnitId);
-      const desiredCodes = new Set(
-        desired.map((d) => d.barcode.trim()).filter(Boolean),
-      );
-      for (const ex of existing) {
-        if (desiredCodes.has(ex.barcode)) continue;
-        try {
-          await removeUnitBarcodeAlias(ex.id);
-        } catch (e) {
-          warnings.push(
-            e instanceof TRPCError
-              ? e.message
-              : `تعذّر حذف البديل ${ex.barcode}`,
-          );
-        }
-      }
-      const existingCodes = new Set(existing.map((e) => e.barcode));
-      for (const d of desired) {
-        const code = d.barcode.trim();
-        if (!code || existingCodes.has(code)) continue;
-        try {
-          await addUnitBarcodeAlias(
-            productUnitId,
-            code,
-            d.note ?? null,
-            actorUserId,
-          );
-        } catch (e) {
-          warnings.push(
-            e instanceof TRPCError ? e.message : `تعذّر إضافة البديل ${code}`,
-          );
-        }
-      }
-    }
-  }
-  return warnings;
-}
-
 export const catalogRouter = router({
   posList: productsReadProcedure
     // بند 12ب (٧/٧): customerId اختياري — عميل بسعر تعاقدي نشط يرى سعره بدل سعر الفئة (isContractPrice).
@@ -603,7 +529,7 @@ export const catalogRouter = router({
         // قرار المالك: هذان الحقلان لهذه القائمة حصراً للمالك (admin) ومدير الفرع.
         // لا نعتمد على إخفاء الواجهة؛ الخدمة تعيد null لكل دور آخر.
         {
-          includeSensitivePrices: ctx.user.role === "admin" || ctx.user.role === "manager",
+          includeSensitivePrices: canSeeCostForUser(ctx.user),
         },
       ),
     ),
@@ -709,6 +635,8 @@ export const catalogRouter = router({
         brand: z.string().optional().nullable(),
         modelName: z.string().optional().nullable(),
         sku: z.string().optional().nullable(),
+        showName: z.boolean().optional(),
+        showPrice: z.boolean().optional(),
         preset: z.enum(["50x30", "50x25", "60x40", "artwork", "a4"]).optional(),
         widthMm: z.number().min(10).max(300).optional(),
         heightMm: z.number().min(10).max(300).optional(),
@@ -736,6 +664,8 @@ export const catalogRouter = router({
               brand: z.string().optional().nullable(),
               modelName: z.string().optional().nullable(),
               sku: z.string().optional().nullable(),
+              showName: z.boolean().optional(),
+              showPrice: z.boolean().optional(),
               count: z.number().int().min(1).max(500),
             }),
           )
@@ -744,6 +674,8 @@ export const catalogRouter = router({
         layout: z.enum(["individual_pages", "a4_grid"]).optional(),
         widthMm: z.number().min(10).max(300).optional(),
         heightMm: z.number().min(10).max(300).optional(),
+        showName: z.boolean().optional(),
+        showPrice: z.boolean().optional(),
       }),
     )
     .mutation(async ({ input }) => {
@@ -1010,154 +942,11 @@ export const catalogRouter = router({
         limit: z.number().int().positive().max(200).default(100),
       }),
     )
-    .query(({ input }) => listMaterialsForRecipe(input.query, input.limit)),
-
-  /** v3-add-screens: صور منتج للعرض. */
-  productImages: productsReadProcedure
-    .input(z.object({ productId: z.number().int().positive() }))
-    .query(({ input }) => listProductImages(input.productId)),
-
-  // شاشة التعديل تكشف costPrice ⇒ مدير فأعلى.
-  getForEdit: productsManagerProcedure
-    .input(z.object({ productId: z.number().int().positive() }))
-    .query(({ input }) => getProductForEdit(input.productId)),
-
-  // §٧ (RBAC): updateProduct يكشف costPrice ويعدّل أسعاراً ⇒ مدير فأعلى (كان protectedProcedure
-  // وسمح للكاشير بتعديل التكاليف).
-  updateProduct: productsManagerProcedure
-    .input(
-      z.object({
-        productId: z.number().int().positive(),
-        name: z.string().min(1),
-        internalName: z.string().max(255).nullish(),
-        storeTitle: z.string().max(255).nullish(),
-        seoTitle: z.string().max(255).nullish(),
-        shortTitle: z.string().max(160).nullish(),
-        posLabel: z.string().max(120).nullish(),
-        invoiceLabel: z.string().max(255).nullish(),
-        marketingCopy: z.string().max(10_000).nullish(),
-        categoryId: z.number().int().positive().nullish(),
-        isCustomizable: z.boolean().optional(),
-        isActive: z.boolean().optional(),
-        stockUsage: stockUsageSchema.nullish(),
-        showInStore: z.boolean().optional(),
-        variants: z
-          .array(
-            z.object({
-              id: z.number().int().positive(),
-              sku: z.string().min(1),
-              variantName: z.string().nullish(),
-              color: z.string().nullish(),
-              size: z.string().nullish(),
-              costPrice: nonNegMoneyString,
-              // priceSanity L1.7: سبب تغيير التكلفة (إلزاميّ خادمياً إن الشذوذ blocker/catastrophic).
-              costChangeReason: z.string().max(500).nullish(),
-              units: z
-                .array(
-                  z.object({
-                    id: z.number().int().positive().optional(),
-                    unitName: z.string().min(1),
-                    conversionFactor: z.string(),
-                    barcode: optionalBarcodeStorageString,
-                    isBaseUnit: z.boolean().optional(),
-                    isStoreSaleUnit: z.boolean().optional(),
-                    prices: z.array(priceSchema).optional(),
-                  }),
-                )
-                .min(1),
-            }),
-          )
-          .min(1),
-      }),
-    )
-    .mutation(async ({ input, ctx }) => {
-      // priceSanity (٣٠/٧): حرّاس تكلفة/سعر/معامل قبل الحفظ — انظر تعريف assertVariantSanityOrThrow.
-      for (const v of input.variants) {
-        const pricings: UnitPricing[] = v.units.map((u) => ({
-          unitName: u.unitName,
-          conversionFactor: u.isBaseUnit ? "1" : u.conversionFactor,
-          isBaseUnit: !!u.isBaseUnit,
-          retail:
-            u.prices?.find((p) => p.priceTier === "RETAIL")?.price ?? null,
-          wholesale:
-            u.prices?.find((p) => p.priceTier === "WHOLESALE")?.price ?? null,
-          government:
-            u.prices?.find((p) => p.priceTier === "GOVERNMENT")?.price ?? null,
-        }));
-        assertVariantSanityOrThrow(v.color || v.sku, v.costPrice, pricings);
-      }
-      // §٧ audit oldValue: لقطة سريعة قبل التحديث (للتدقيق الفروقات).
-      // H6 (تدقيق ٢٣/٦/٢٦): كان السجلّ يَلتقط sku/costPrice فقط — أسعار البيع (priceTier × unit)
-      // كانت تَتغيّر بلا أَثر تاريخي. سيناريو: موظّف يَخفض سعر صنف لزبون-شريك، يَبيع كميات، ثمّ
-      // يُعيد السعر — كل البيوع تَبدو طبيعية وسجلّ التعديل لا يُظهر تَلاعب الأسعار. الآن نَلتقط
-      // units (مع barcode + isBaseUnit) و prices (priceTier+price) في القبل والبعد ⇒ كَشف فروقي.
-      const before = await getProductForEdit(input.productId);
-      // priceSanity L1.7: حارس السبب — إن تغيّرت التكلفة بنسبة ≥ ٥×، السبب المكتوب إلزاميّ.
-      for (const v of input.variants) {
-        const oldVariant = before?.variants.find((ov) => ov.id === v.id);
-        if (oldVariant) {
-          assertCostChangeReasonOrThrow(
-            v.color || v.sku,
-            oldVariant.costPrice,
-            v.costPrice,
-            v.costChangeReason,
-          );
-        }
-      }
-      const oldVariantsSummary =
-        before?.variants.map((v) => ({
-          id: v.id,
-          sku: v.sku,
-          costPrice: v.costPrice,
-          units: v.units.map((u) => ({
-            id: u.id,
-            unitName: u.unitName,
-            conversionFactor: u.conversionFactor,
-            isBaseUnit: u.isBaseUnit,
-            isStoreSaleUnit: u.isStoreSaleUnit,
-            barcode: u.barcode,
-            prices: u.prices, // priceTier+price لكل وحدة (RETAIL/WHOLESALE/GOVERNMENT)
-          })),
-        })) ?? [];
-      const res = await updateProduct(input, {
-        userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 0,
-        role: ctx.user.role,
-        isOwner: ctx.user.isOwner,
-        permissionsOverride: (ctx.user.permissionsOverride ?? null) as any,
-      });
-      const syncRes = await trySyncActiveFullStocktakeScopes();
-      await logAudit(ctx, {
-        action: "product.update",
-        entityType: "product",
-        entityId: input.productId,
-        oldValue: {
-          name: before?.name,
-          isActive: before?.isActive,
-          variants: oldVariantsSummary,
-        },
-        newValue: {
-          name: input.name,
-          isActive: input.isActive,
-          variants: input.variants.map((v) => ({
-            id: v.id,
-            sku: v.sku,
-            costPrice: v.costPrice,
-            // priceSanity L1.7: نلتقط سبب تغيير التكلفة في الأثر التدقيقي إن أُرسل.
-            costChangeReason: v.costChangeReason ?? null,
-            units: v.units.map((u) => ({
-              id: u.id ?? null,
-              unitName: u.unitName,
-              conversionFactor: u.conversionFactor,
-              isBaseUnit: u.isBaseUnit,
-              isStoreSaleUnit: u.isStoreSaleUnit,
-              barcode: u.barcode,
-              prices: u.prices, // تَلتقط أيّ تَغيير في أسعار البيع — الحارس الفعلي ضدّ تلاعب الأسعار.
-            })),
-          })),
-        },
-      });
-      return { ...res, ...syncRes };
+    .query(async ({ input, ctx }) => {
+      const rows = await listMaterialsForRecipe(input.query, input.limit);
+      return canSeeCostForUser(ctx.user)
+        ? rows
+        : rows.map((r) => ({ ...r, costPrice: null }));
     }),
 
   /** قالب التخصيص المنظم لصفحة إدارة المنتج — يقرأه المدير فقط. */
@@ -1257,7 +1046,16 @@ export const catalogRouter = router({
   // product-variants: قراءة منتج بكامل متغيّراته للتعديل (يكشف costPrice ⇒ مدير فأعلى).
   getForVariantEdit: productsManagerProcedure
     .input(z.object({ productId: z.number().int().positive() }))
-    .query(({ input }) => getProductForVariantEdit(input.productId)),
+    .query(async ({ input, ctx }) => {
+      const doc = await getProductForVariantEdit(input.productId);
+      if (!doc || canSeeCostForUser(ctx.user)) return doc;
+      return {
+        ...doc,
+        consignorId: null,
+        consignorName: null,
+        variants: doc.variants.map((v) => ({ ...v, costPrice: "" })),
+      };
+    }),
 
   // product-variants: تعديل منتج بنموذج المتغيّرات (تحديث/إضافة/تعطيل) ⇒ مدير فأعلى.
   updateProductVariants: productsManagerProcedure
@@ -1302,9 +1100,15 @@ export const catalogRouter = router({
         unitTemplate: z.array(updateUnitTemplateSchema).min(1),
         variants: z.array(editVariantSchema).min(1),
         // product-image-edit: صور المنتج العامّة (variantId=NULL). غياب الحقل ⇒ لا تُمَسّ؛ مصفوفة ⇒ توفيق.
-        images: z.array(editImageSchema).max(10).optional(),
+        images: z.array(editImageSchema).max(200).optional(),
         // م٦ ق٨: سببُ التعديل — يُلحق بلقطة `recordVersions` ويظهر في سجلّ النسخ. اختياريّ.
         updateReason: z.string().max(500).nullish(),
+        managerApproval: z
+          .object({
+            email: z.string().trim().min(1),
+            password: z.string().min(1),
+          })
+          .optional(),
         recipeChange: productRecipeChangeSchema.optional(),
       }),
     )
@@ -1337,7 +1141,15 @@ export const catalogRouter = router({
         assertVariantSanityOrThrow(v.color || v.sku, v.costPrice, pricings);
       }
       const before = await getProductForVariantEdit(input.productId);
-      // priceSanity L1.7: حارس السبب — إن تغيّرت التكلفة بنسبة ≥ ٥×، السبب المكتوب إلزاميّ.
+      let approvedByManagerId: number | null = null;
+      if (input.managerApproval) {
+        approvedByManagerId = await verifyManagerApproval(
+          input.managerApproval,
+          ctx,
+          ctx.user.branchId ?? undefined,
+        );
+      }
+      // priceSanity L1.7: حارس السبب + اعتماد المدير المستقل للتغيير الكارثي.
       for (const v of input.variants) {
         const oldVariant = before?.variants.find((ov) => ov.id === v.id);
         if (oldVariant) {
@@ -1346,6 +1158,7 @@ export const catalogRouter = router({
             oldVariant.costPrice,
             v.costPrice,
             v.costChangeReason,
+            { actorUserId: ctx.user.id, approvedByManagerId },
           );
         }
       }
@@ -1489,49 +1302,11 @@ export const catalogRouter = router({
         excludeProductId: z.number().int().positive().optional(),
       }),
     )
-    .query(async ({ input }) => {
-      const d = getDb();
-      if (!d) return { n: 0, minCost: null, maxCost: null, medianCost: null };
-      // فلترة اختيارية: brand أو productType يضيفان دقّةً حين تكون الفئة عريضة.
-      const cats = [
-        input.categoryId != null
-          ? sql`p.categoryId = ${input.categoryId}`
-          : sql`p.categoryId IS NULL`,
-        sql`COALESCE(p.isActive, TRUE) = TRUE`,
-        sql`COALESCE(p.isConsignment, FALSE) = FALSE`,
-        sql`COALESCE(v.isActive, TRUE) = TRUE`,
-        sql`v.costPrice > 0`,
-      ];
-      if (input.excludeProductId)
-        cats.push(sql`p.id <> ${input.excludeProductId}`);
-      if (input.brand && input.brand.trim())
-        cats.push(sql`p.brand = ${input.brand.trim()}`);
-      if (input.productType && input.productType.trim())
-        cats.push(sql`p.productType = ${input.productType.trim()}`);
-      const whereClause = sql.join(cats, sql` AND `);
-      // MySQL 8: نستعمل SUBSTRING_INDEX + GROUP_CONCAT للوسيط الرياضي، أو نأخذ العدد ونحسبه بـTS.
-      const rows = await d.execute(sql`
-        SELECT v.costPrice AS c
-        FROM productVariants v
-        JOIN products p ON p.id = v.productId
-        WHERE ${whereClause}
-        ORDER BY v.costPrice ASC
-      `);
-      // rows = [[{c: '150.00'}, ...], fields]
-      const list = (
-        rows as unknown as [Array<{ c: string | number }>, unknown]
-      )[0]
-        .map((r) => Number(r.c))
-        .filter((n) => Number.isFinite(n) && n > 0);
-      const n = list.length;
-      if (n === 0)
+    .query(async ({ input, ctx }) => {
+      if (!canSeeCostForUser(ctx.user)) {
         return { n: 0, minCost: null, maxCost: null, medianCost: null };
-      const minCost = list[0];
-      const maxCost = list[n - 1];
-      const mid = Math.floor(n / 2);
-      const medianCost =
-        n % 2 === 0 ? (list[mid - 1] + list[mid]) / 2 : list[mid];
-      return { n, minCost, maxCost, medianCost };
+      }
+      return getCategoryCostStats(input);
     }),
 
   /**
@@ -1542,39 +1317,12 @@ export const catalogRouter = router({
    */
   lastPurchaseCost: productsManagerProcedure
     .input(z.object({ variantId: z.number().int().positive() }))
-    .query(async ({ input }) => {
-      const d = getDb();
-      if (!d) return null;
-      const rows = await d.execute(sql`
-        SELECT poi.total AS total, poi.baseQuantity AS baseQty, poi.createdAt AS at, poi.purchaseOrderId AS poId
-        FROM purchaseOrderItems poi
-        WHERE poi.variantId = ${input.variantId} AND poi.baseQuantity > 0
-        ORDER BY poi.createdAt DESC
-        LIMIT 1
-      `);
-      const row = (
-        rows as unknown as [
-          Array<{
-            total: string | number;
-            baseQty: number;
-            at: Date;
-            poId: number;
-          }>,
-          unknown,
-        ]
-      )[0][0];
-      if (!row) return null;
-      const total = Number(row.total);
-      const baseQty = Number(row.baseQty);
-      if (!Number.isFinite(total) || !Number.isFinite(baseQty) || baseQty <= 0)
-        return null;
-      const unitCost = Math.round((total / baseQty) * 100) / 100;
-      return {
-        unitCost: String(unitCost),
-        receivedAt:
-          row.at instanceof Date ? row.at.toISOString() : String(row.at),
-        purchaseOrderId: Number(row.poId),
-      };
+    .query(async ({ input, ctx }) => {
+      if (!canSeeCostForUser(ctx.user)) return null;
+      const elevated = ctx.user.role === "admin" || ctx.user.isOwner === true;
+      if (!elevated && ctx.user.branchId == null) return null;
+      const scopedBranchId = elevated ? null : Number(ctx.user.branchId);
+      return getLastPurchaseCostForVariant(input.variantId, scopedBranchId);
     }),
 
   /** الباركودات البديلة لوحدة المنتج (aliases): نفس السلعة/التكلفة/السعر/المخزون بعدّة باركودات. */

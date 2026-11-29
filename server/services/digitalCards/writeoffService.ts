@@ -19,6 +19,7 @@
  *   • POSTPAID — المزوّد سيُطالبنا: ذمّته ترتفع بالحصة (لا محفظة ولا حجز أصلاً).
  */
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { assertServiceOperationTx, type ServiceOperationActor } from "../authorization/operationAuthority";
 import { and, eq, inArray } from "drizzle-orm";
 import {
@@ -100,6 +101,16 @@ export async function requestWriteoff(
   if (reason.length < 3) throw new TRPCError({ code: "BAD_REQUEST", message: "اكتب سبباً واضحاً للشطب" });
 
   const intent = await lockIntent(tx, input.intentId);
+  if (actor.role !== "admin" && !actor.isOwner && Number(intent.branchId) !== Number(actor.branchId)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر تقديم طلب الشطب",
+        why: "نية البيع المحددة تتبع فرع آخر خارج نطاق صلاحيتك",
+        doThis: "تحقق من العمل ضمن فرعك المسند أو راجع الإدارة",
+      }),
+    });
+  }
   await assertCaptureResolvedBeforeClosure(tx, intent);
   if (intent.status === "WRITEOFF_PENDING") {
     throw new TRPCError({ code: "CONFLICT", message: "للنيّة طلب شطبٍ معلّق — ينتظر اعتماد مديرٍ آخر" });
@@ -382,6 +393,16 @@ export async function rejectWriteoff(
 ): Promise<{ intentId: number }> {
   await assertServiceOperationTx(tx, actor, "digitalCards.sales.rejectWriteoff");
   const intent = await lockIntent(tx, input.intentId);
+  if (actor.role !== "admin" && !actor.isOwner && Number(intent.branchId) !== Number(actor.branchId)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر رفض طلب الشطب",
+        why: "نية البيع المحددة تتبع فرع آخر خارج نطاق صلاحيتك",
+        doThis: "تحقق من العمل ضمن فرعك المسند أو راجع الإدارة",
+      }),
+    });
+  }
   if (intent.status !== "WRITEOFF_PENDING") {
     throw new TRPCError({ code: "CONFLICT", message: "لا طلب شطبٍ معلّقاً على هذه النيّة" });
   }

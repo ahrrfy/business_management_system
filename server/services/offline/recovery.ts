@@ -7,7 +7,7 @@
 // الثابت الحاكم: هذا الملفّ **لا يُنشئ أثراً مالياً**. الالتقاط تسجيلُ ادّعاءٍ لا قيد؛ والقيد
 // يُكتب حصراً عند ترحيل المدير بنواة البيع/المرتجع داخل معاملة عنصر الاسترداد نفسها.
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, isNull, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   invoices,
   idempotencyKeys,
@@ -32,6 +32,14 @@ import {
 } from "./replayReturn";
 import { createSaleInTx, notifySaleCustomerAfterCommit } from "../sale/create";
 import type { CreateSaleInput } from "../sale/types";
+import {
+  createPrintSaleInTx,
+  OFFLINE_PRINT_REPLAY_CAPABILITY,
+} from "../printSaleService";
+import type { ReplayOfflinePrintSaleInput } from "./replayPrintSale";
+import { checkoutReceptionInTx } from "../receptionCheckoutService";
+import type { ReplayOfflineReceptionInput } from "./replayReception";
+import { money, toDbMoney } from "../money";
 import { appErrorMessage } from "@shared/errors";
 import { idempotencyHash, payloadHashMatches } from "../idempotency";
 import { canCrossBranches } from "../../lib/branchAuthority";
@@ -142,14 +150,40 @@ export async function listRecoveryQueue(
     try {
       const p = JSON.parse(r.payload) as ReplayOfflineSaleInput & {
         refund?: { amount?: string };
+        paidAmount?: string;
+        depositAmount?: string;
+        totalAmount?: string;
+        payments?: Array<{ amount?: string }>;
+        regularSale?: { lines?: unknown[]; amount?: string };
+        printSale?: { lines?: unknown[]; amount?: string };
         quarantineClassification?: string;
         cryptoProofVerifiedAtQuarantine?: boolean;
         clientClockUnverifiedByServerWallClock?: boolean;
         legacyMissingProof?: boolean;
       };
+      const receptionPaymentsSum = Array.isArray(p.payments) && p.payments.length > 0
+        ? toDbMoney(p.payments.reduce((acc, leg) => acc.plus(money(leg?.amount ?? 0)), money(0)))
+        : null;
+      const receptionBasketSum =
+        p.regularSale?.amount != null || p.printSale?.amount != null
+          ? toDbMoney(money(p.regularSale?.amount ?? 0).plus(money(p.printSale?.amount ?? 0)))
+          : null;
       amount =
-        (r.channel === "RETURN" ? p.refund?.amount : p.payment?.amount) ?? "0";
-      lineCount = p.lines?.length ?? 0;
+        (r.channel === "RETURN"
+          ? p.refund?.amount
+          : r.channel === "RECEPTION"
+            ? (p.paidAmount ??
+                p.payment?.amount ??
+                receptionPaymentsSum ??
+                p.depositAmount ??
+                p.totalAmount ??
+                receptionBasketSum)
+            : (p.payment?.amount ?? receptionPaymentsSum)) ?? "0";
+      lineCount =
+        r.channel === "RECEPTION"
+          ? (p.regularSale?.lines?.length ?? 0) +
+            (p.printSale?.lines?.length ?? 0)
+          : (p.lines?.length ?? 0);
       quarantineClassification =
         typeof p.quarantineClassification === "string"
           ? p.quarantineClassification
@@ -186,9 +220,7 @@ export async function listRecoveryQueue(
       channel: r.channel,
       // RETURN قابلٌ للترحيل أيضاً: نقدٌ خرج فعلاً وتجميدُه على «إهمال» وحده يترك عجزاً
       // بلا مخرج — أخطرُ حالةٍ هي مرتجعٌ مُجمَّدٌ على وردية أُقفلت (Codex، P1).
-      postable:
-        r.recoveryStatus === "PENDING" &&
-        (r.channel === "RETAIL" || r.channel === "RETURN"),
+      postable: r.recoveryStatus === "PENDING",
     };
   });
 }
@@ -401,6 +433,42 @@ export async function postRecoveryItem(
         );
         return complete(result.invoiceId, result.shiftId ?? null);
       }
+    } else if (item.channel === "PRINT") {
+      const [existingPrintKey] = await tx
+        .select({
+          refId: idempotencyKeys.refId,
+          payloadHash: idempotencyKeys.payloadHash,
+        })
+        .from(idempotencyKeys)
+        .where(
+          and(
+            eq(idempotencyKeys.operation, "printSale.create"),
+            eq(idempotencyKeys.clientRequestId, item.clientRequestId),
+          ),
+        )
+        .limit(1);
+      if (existingPrintKey && Number(existingPrintKey.refId) > 0) {
+        if (!existingPrintKey.payloadHash) throw missingOriginalHashError();
+        return complete(Number(existingPrintKey.refId), payload.shiftId ?? null);
+      }
+    } else if (item.channel === "RECEPTION") {
+      const [existingRecKey] = await tx
+        .select({
+          refId: idempotencyKeys.refId,
+          payloadHash: idempotencyKeys.payloadHash,
+        })
+        .from(idempotencyKeys)
+        .where(
+          and(
+            eq(idempotencyKeys.operation, "reception.checkout"),
+            eq(idempotencyKeys.clientRequestId, item.clientRequestId),
+          ),
+        )
+        .limit(1);
+      if (existingRecKey && Number(existingRecKey.refId) > 0) {
+        if (!existingRecKey.payloadHash) throw missingOriginalHashError();
+        return complete(Number(existingRecKey.refId), payload.shiftId ?? null);
+      }
     } else if (item.channel === "RETURN") {
       const [existing] = await tx
         .select({
@@ -452,16 +520,28 @@ export async function postRecoveryItem(
         code: "BAD_REQUEST",
         message: "اختر ورديةً مفتوحة — لا يُكتب في وردية مقفلة",
       });
-    if (item.channel !== "RETAIL" && item.channel !== "RETURN")
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message:
-          "الترحيل الآليّ متاحٌ لبيع التجزئة والمرتجع؛ عمليات الطباعة/الاستقبال مُسجَّلة هنا للرصد وتُسوَّى يدوياً",
-      });
     if (item.channel === "RETAIL" && shift.shiftType !== "RETAIL")
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "وردية التجزئة وحدها تقبل ترحيل بيعٍ أوفلاينيّ",
+      });
+    if (item.channel === "PRINT" && shift.shiftType !== "PRINT_SERVICES")
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر ترحيل فاتورة المطبعة الاوفلاينية",
+          why: "نوع الوردية الهدف ليس وردية خدمات طباعة (PRINT_SERVICES)",
+          doThis: "اختر وردية طباعة مفتوحة في نفس الفرع ثم اعد الترحيل",
+        }),
+      });
+    if (item.channel === "RECEPTION" && shift.shiftType !== "RECEPTION")
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر ترحيل سلة الاستقبال الاوفلاينية",
+          why: "نوع الوردية الهدف ليس وردية استقبال (RECEPTION)",
+          doThis: "اختر وردية استقبال مفتوحة في نفس الفرع ثم اعد الترحيل",
+        }),
       });
     let invoiceId: number;
     let priceOverride = false;
@@ -487,6 +567,74 @@ export async function postRecoveryItem(
         { skipCaptureWindow: true },
       );
       invoiceId = payload.invoiceId;
+    } else if (item.channel === "PRINT") {
+      const printPayload = payload as unknown as ReplayOfflinePrintSaleInput;
+      const printRes = await createPrintSaleInTx(
+        tx,
+        {
+          branchId: Number(item.branchId),
+          shiftId: targetShiftId,
+          customerId: printPayload.customerId ?? null,
+          contactName: printPayload.contactName ?? null,
+          contactPhone: printPayload.contactPhone ?? null,
+          priceTier: printPayload.priceTier ?? null,
+          lines: printPayload.lines,
+          invoiceDiscount: printPayload.invoiceDiscount ?? null,
+          payment: printPayload.payment,
+          clientRequestId: printPayload.clientRequestId,
+          notes: printPayload.notes ?? null,
+          cashRoundIQD: printPayload.cashRoundIQD ?? false,
+          offlineCapture: {
+            capturedAt: new Date(printPayload.capturedAt),
+            offlineReceiptNumber: printPayload.offlineReceiptNumber,
+            deviceId: printPayload.deviceId ?? null,
+          },
+          priceOverrideApproved: true,
+          priceApprovedBy: actor.userId,
+        },
+        actor,
+        OFFLINE_PRINT_REPLAY_CAPABILITY,
+      );
+      invoiceId = printRes.invoiceId;
+    } else if (item.channel === "RECEPTION") {
+      const recPayload = payload as unknown as ReplayOfflineReceptionInput & {
+        payment?: { amount?: string };
+        payments?: Array<{ amount?: string }>;
+      };
+      const recPaid =
+        recPayload.paidAmount ??
+        recPayload.payment?.amount ??
+        (Array.isArray(recPayload.payments) && recPayload.payments.length > 0
+          ? toDbMoney(recPayload.payments.reduce((acc, leg) => acc.plus(money(leg?.amount ?? 0)), money(0)))
+          : "0");
+      const recRes = await checkoutReceptionInTx(
+        tx,
+        {
+          branchId: Number(item.branchId),
+          shiftId: targetShiftId,
+          customerId: recPayload.customerId ?? null,
+          contactName: recPayload.contactName ?? null,
+          contactPhone: recPayload.contactPhone ?? null,
+          paymentMethod: "CASH",
+          paidAmount: recPaid,
+          clientRequestId: recPayload.clientRequestId,
+          priceTier: recPayload.priceTier ?? null,
+          couponCode: null,
+          regularSale: recPayload.regularSale ?? null,
+          printSale: recPayload.printSale ?? null,
+          workOrders: [],
+          priceOverrideApproved: true,
+          priceApprovedBy: actor.userId,
+          offlineCapture: {
+            capturedAt: new Date(recPayload.capturedAt),
+            offlineReceiptNumber: recPayload.offlineReceiptNumber,
+            deviceId: recPayload.deviceId ?? null,
+          },
+        },
+        actor,
+      );
+      const primary = recRes.regularSale ?? recRes.printSale;
+      invoiceId = primary?.invoiceId ?? 0;
     } else {
       const saleInput = offlineSaleInput(
         {
@@ -494,6 +642,7 @@ export async function postRecoveryItem(
           branchId: Number(item.branchId),
           shiftId: targetShiftId,
           priceOverrideApproved: true,
+          priceApprovedBy: actor.userId,
         },
         {
           skipCaptureWindow: true,
@@ -555,31 +704,46 @@ export async function discardRecoveryItem(
         message: "العنصر لا يخصّ فرعك",
       });
     }
-    const originalResult =
+    const opForChannel =
       item.channel === "RETURN"
-        ? await tx
-            .select({ id: idempotencyKeys.id })
-            .from(idempotencyKeys)
+        ? "sale.return"
+        : item.channel === "PRINT"
+          ? "printSale.create"
+          : item.channel === "RECEPTION"
+            ? "reception.checkout"
+            : "sale.create";
+    const [existingIdemp] = await tx
+      .select({ id: idempotencyKeys.id, refId: idempotencyKeys.refId })
+      .from(idempotencyKeys)
+      .where(
+        and(
+          eq(idempotencyKeys.operation, opForChannel),
+          eq(idempotencyKeys.clientRequestId, item.clientRequestId),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    const existingInvoices =
+      item.channel === "RETURN"
+        ? []
+        : await tx
+            .select({ id: invoices.id })
+            .from(invoices)
             .where(
-              and(
-                eq(idempotencyKeys.operation, "sale.return"),
-                eq(idempotencyKeys.clientRequestId, item.clientRequestId),
+              or(
+                inArray(invoices.sourceId, [
+                  item.clientRequestId,
+                  `${item.clientRequestId}-sale`,
+                  `${item.clientRequestId}-print`,
+                ]),
+                and(
+                  eq(invoices.branchId, Number(item.branchId)),
+                  eq(invoices.offlineReceiptNumber, item.offlineReceiptNumber),
+                ),
               ),
             )
-            .limit(1)
-        : item.channel === "RETAIL"
-          ? await tx
-              .select({ id: invoices.id })
-              .from(invoices)
-              .where(
-                and(
-                  eq(invoices.sourceType, "POS"),
-                  eq(invoices.sourceId, item.clientRequestId),
-                ),
-              )
-              .limit(1)
-          : [];
-    if (originalResult.length)
+            .limit(1);
+    if ((existingIdemp && Number(existingIdemp.refId) >= 0) || existingInvoices.length)
       throw new TRPCError({
         code: "CONFLICT",
         message: appErrorMessage({

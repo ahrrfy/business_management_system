@@ -3,21 +3,28 @@ import {
   normalizeKnownSystemBarcode,
   unwrapBarcodeScanEnvelope,
 } from "./barcodeScanner";
-import { docBarcode, stripDocPrefix } from "./documentNumber";
+import {
+  DOC_PREFIXES,
+  docBarcode,
+  HISTORICAL_DOC_BASE_RE,
+  HISTORICAL_DOC_NUMBER_RE,
+  stripDocPrefix,
+} from "./documentNumber";
 
-const HISTORICAL_DOC_NUMBER_RE =
-  /^(?:INV|WO|PO|QUO|VCH|TRN|EXC|GIFT|ORD|CNS?|DRF|RET|PAY|REC)-\d+-\d{8}-\d+(?:-\d+)*$/i;
-const HISTORICAL_DOC_BASE_RE =
-  /^((?:INV|WO|PO|QUO|VCH|TRN|EXC|GIFT|ORD|CNS?|DRF|RET|PAY|REC)-\d+-\d{8}-\d+)(?:-\d+)+$/i;
+const UNIFIED_PREFIX_ALT = Array.from(
+  new Set([...DOC_PREFIXES, "RCP", "RV", "PV"]),
+)
+  .sort((a, b) => b.length - a.length)
+  .join("|");
+const PIPE_ENVELOPE_RE = new RegExp(`^(${UNIFIED_PREFIX_ALT})\\|([^|]+)`, "i");
+const KNOWN_DASH_PREFIX_RE = new RegExp(`^(?:${UNIFIED_PREFIX_ALT})-`, "i");
 
 function unwrapUnifiedCandidate(raw: string): string {
   const trimmed = String(raw ?? "").trim();
   if (!trimmed) return "";
   const candidate = unwrapBarcodeScanEnvelope(trimmed);
   const normalizedCandidate = normalizeKnownSystemBarcode(candidate);
-  const pipeMatch = /^(INV|WO|ORD|CNS?|PO|QUO|RV|PV|FR|AE|CHG)\|([^|]+)/i.exec(
-    normalizedCandidate,
-  );
+  const pipeMatch = PIPE_ENVELOPE_RE.exec(normalizedCandidate);
   if (pipeMatch) {
     const prefix =
       pipeMatch[1]!.toUpperCase() === "CNS" ? "CN" : pipeMatch[1]!.toUpperCase();
@@ -25,14 +32,10 @@ function unwrapUnifiedCandidate(raw: string): string {
     return docBarcode(prefix, num);
   }
   const systemCode = normalizeKnownSystemBarcode(candidate);
-  if (/^(?:CNS?|INV|WO|ORD)-/i.test(systemCode)) return systemCode;
+  if (KNOWN_DASH_PREFIX_RE.test(systemCode)) return systemCode;
   return normalizeBarcodeScannerInput(candidate) || systemCode;
 }
 
-/**
- * يستخرج الرقم الأساسي للوصل الموحّد (مثل "103757" من "103757" أو "WO-103757" أو "103757-1")
- * بشرط ألا يقل طوله عن 3 محارف وأن يخلو من محارف البدل في LIKE (% و _).
- */
 export function extractUnifiedReceiptBaseCode(rawCode: string): string | null {
   const candidate = unwrapUnifiedCandidate(rawCode);
   if (!candidate) return null;
@@ -43,7 +46,7 @@ export function extractUnifiedReceiptBaseCode(rawCode: string): string | null {
     const histMatch = HISTORICAL_DOC_BASE_RE.exec(stripped);
     baseCode = histMatch ? histMatch[1]! : stripped;
   } else {
-    const withoutPrefix = stripped.replace(/^(?:WO|INV|ORD|DRF|RCP)-/i, "");
+    const withoutPrefix = stripped.replace(KNOWN_DASH_PREFIX_RE, "");
     const siblingMatch = /^(.{3,}?)-\d+$/.exec(withoutPrefix);
     baseCode = siblingMatch ? siblingMatch[1]! : withoutPrefix;
   }
@@ -55,7 +58,6 @@ export function extractUnifiedReceiptBaseCode(rawCode: string): string | null {
   return baseCode;
 }
 
-/** يتحقّق ممّا إذا كان رقم أمر الشغل يحمل لاحقة شقيق منشطر (مثل 100234-1). */
 export function hasUnifiedReceiptSiblingSuffix(rawOrderNumber: string): boolean {
   const trimmed = String(rawOrderNumber ?? "").trim();
   if (!trimmed) return false;
@@ -63,6 +65,6 @@ export function hasUnifiedReceiptSiblingSuffix(rawOrderNumber: string): boolean 
   if (HISTORICAL_DOC_NUMBER_RE.test(stripped)) {
     return HISTORICAL_DOC_BASE_RE.test(stripped);
   }
-  const withoutPrefix = stripped.replace(/^(?:WO|INV|ORD|DRF|RCP)-/i, "");
+  const withoutPrefix = stripped.replace(KNOWN_DASH_PREFIX_RE, "");
   return /^.{3,}?-\d+$/.test(withoutPrefix);
 }

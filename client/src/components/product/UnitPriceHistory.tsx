@@ -1,3 +1,4 @@
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { AlertCircle, History, RefreshCw } from "lucide-react";
 import { useState } from "react";
@@ -31,6 +32,7 @@ export function UnitPriceHistory({
 }: UnitPriceHistoryProps) {
   const { can } = useCatalogPeopleOperationAccess();
   const [open, setOpen] = useState(false);
+  const hasPermission = can("catalog.resolveProductUnitId") && can("priceWaves.unitHistory");
   const canOpen =
     Number.isInteger(Number(variantId)) &&
     Number(variantId) > 0 &&
@@ -44,6 +46,8 @@ export function UnitPriceHistory({
     { productUnitId: Number(productUnitId), limit: 50 },
     { enabled: can("priceWaves.unitHistory") && (open && productUnitId != null), staleTime: 15_000 },
   );
+
+  if (!hasPermission) return null;
 
   return (
     <>
@@ -86,7 +90,7 @@ export function UnitPriceHistory({
 
           {resolveQ.isLoading ? (
             <div className="py-10 text-center text-sm text-muted-foreground">
-              جارٍ تحديد الوحدة…
+              {ACTION_LABELS.loading}
             </div>
           ) : resolveQ.isError ? (
             <ErrorState
@@ -100,7 +104,7 @@ export function UnitPriceHistory({
             </div>
           ) : historyQ.isLoading ? (
             <div className="py-10 text-center text-sm text-muted-foreground">
-              جارٍ تحميل سجل السعر…
+              {ACTION_LABELS.loading}
             </div>
           ) : historyQ.isError ? (
             <ErrorState

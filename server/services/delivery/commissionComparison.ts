@@ -21,9 +21,9 @@
  *  - **P2 #8/H2 parity**: نستعمل نفس المعاملات التي يستعملها H2 في `fees.ts`:
  *    `computeCourierCommission(rules, {deliveryFee: fee, orderTotal: 0})` — تطابق حسابيّ.
  */
-import { and, eq, gte, isNull, lt, or } from "drizzle-orm";
+import { and, asc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import Decimal from "decimal.js";
-import { courierCommissionRules, deliveryConsignments, deliveryParties } from "../../../drizzle/schema";
+import { courierCommissionRules, deliveryConsignments, deliveryParties, invoices } from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { utcDayStart, utcNextDayStart } from "../businessDay";
 import { money, round2 } from "../money";
@@ -89,9 +89,16 @@ export async function commissionComparison(
       .where(or(
         eq(courierCommissionRules.partyId, Number(p.id)),
         isNull(courierCommissionRules.partyId),
-      ));
+      ))
+      .orderBy(
+        sql`CASE WHEN ${courierCommissionRules.partyId} IS NOT NULL THEN 0 ELSE 1 END`,
+        sql`CASE WHEN ${courierCommissionRules.branchId} IS NOT NULL THEN 0 ELSE 1 END`,
+        asc(courierCommissionRules.id),
+      );
     const rulesInput: CourierCommissionRuleInput[] = rulesRows.map((r) => ({
       id: Number(r.id),
+      partyId: r.partyId != null ? Number(r.partyId) : null,
+      branchId: r.branchId != null ? Number(r.branchId) : null,
       ruleType: r.ruleType,
       flatAmount: r.flatAmount ?? null,
       percentValue: r.percentValue ?? null,
@@ -119,21 +126,27 @@ export async function commissionComparison(
       .select({
         id: deliveryConsignments.id,
         deliveryFee: deliveryConsignments.deliveryFee,
+        codAmount: deliveryConsignments.codAmount,
+        invoiceTotal: invoices.total,
+        invoiceReturnedTotal: invoices.returnedTotal,
       })
       .from(deliveryConsignments)
+      .leftJoin(invoices, eq(deliveryConsignments.invoiceId, invoices.id))
       .where(and(...cnConds));
 
     if (cns.length === 0) continue;
 
-    // 4) الاحتساب — مطابقٌ لما يفعله fees.ts في H2 (نفس معاملات `previewCommission`).
     let feesTotal = money(0);
     let commissionTotal = money(0);
     for (const cn of cns) {
       const fee = money(cn.deliveryFee ?? "0");
+      const netOrderTotal = cn.invoiceTotal != null
+        ? Decimal.max(money(cn.invoiceTotal).minus(money(cn.invoiceReturnedTotal ?? "0")), 0)
+        : Decimal.max(money(cn.codAmount ?? "0"), 0);
       feesTotal = feesTotal.plus(fee);
       const quote = computeCourierCommission(rulesInput, {
         deliveryFee: Number(fee.toFixed(2)),
-        orderTotal: 0,
+        orderTotal: Number(round2(netOrderTotal).toFixed(2)),
       });
       if (quote != null) {
         commissionTotal = commissionTotal.plus(new Decimal(quote.commission));

@@ -263,12 +263,14 @@ export function PaymentPanel(props: PaymentPanelProps) {
         </div>
       )}
 
-      {deliveryFeePayment && (heldDelivery > 0 || (props.extraChargeAmount??0)>0) && method !== "CASH" && (
+      {deliveryFeePayment && !noCollectionNow && (!splitTender?.active || heldDelivery > 0) && method !== "CASH" && (
         <div className="flex flex-wrap items-center gap-2 border-y px-3 py-2 text-xs">
           <span>
             {splitTender?.active
               ? "أجرة التوصيل في عملية مستقلة:"
-              : "البضاعة والأجور والأمانة في عملية واحدة:"}{" "}
+              : heldDelivery > 0 || (props.extraChargeAmount ?? 0) > 0
+                ? "البضاعة والأجور والأمانة في عملية واحدة:"
+                : "قبض العملية عبر جهاز الدفع او التحويل:"}{" "}
             <strong dir="ltr">{deliveryFeePayment.capturedAmount} د.ع</strong> —
             بلا حركة نقد درج
           </span>

@@ -192,5 +192,6 @@
   "D8::server/services/stocktake/finalize.ts": 1,
   "D8::server/services/transferService.ts": 1,
   "D8::server/services/workOrder/cancel.ts": 1,
-  "D8::server/services/workOrder/reverseDelivery.ts": 1
+  "D8::server/services/workOrder/reverseDelivery.ts": 1,
+  "entries": {}
 }

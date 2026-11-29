@@ -76,6 +76,13 @@ export interface StorefrontProductDialogProps {
   ) => void;
   customizationUploadState?: CustomizationStudioUploadState;
   setCustomizationUploadState?: (state: CustomizationStudioUploadState) => void;
+  customizationStudioPending?: boolean;
+  setCustomizationStudioPending?: (pending: boolean) => void;
+  setCustomizationStudioSpecs?: (specs: {
+    secondaryText?: string;
+    fontFamily?: string;
+    textColor?: string;
+  }) => void;
   setCustomizationAssets?: (assets: {
     logoAssetKey?: string;
     previewAssetKey?: string;
@@ -122,6 +129,9 @@ export function StorefrontProductDialog({
   updateCustomizationField,
   customizationUploadState,
   setCustomizationUploadState,
+  customizationStudioPending = false,
+  setCustomizationStudioPending,
+  setCustomizationStudioSpecs,
   setCustomizationAssets,
   addSelectedVariants,
   addSelectedUnit,
@@ -309,6 +319,8 @@ export function StorefrontProductDialog({
                       detailMedia={detailMedia}
                       setCustomizationAssets={setCustomizationAssets}
                       setCustomizationUploadState={setCustomizationUploadState}
+                      setCustomizationStudioPending={setCustomizationStudioPending}
+                      setCustomizationStudioSpecs={setCustomizationStudioSpecs}
                     />
                     </React.Suspense>
                   </div>
@@ -323,6 +335,7 @@ export function StorefrontProductDialog({
                         (product.isCustomizable && !customizationConfig) ||
                         isCustomizationUploadBlockingAddToCart(
                           customizationUploadState,
+                          customizationStudioPending,
                         ) ||
                         !!customizationValidation ||
                         ((product?.variants?.length ?? 0) > 1
@@ -338,7 +351,9 @@ export function StorefrontProductDialog({
                             ? "جارٍ رفع مرفق التخصيص..."
                             : customizationUploadState === "error"
                               ? "أكمل رفع المرفق أو أزله أولاً"
-                              : product.isCustomizable
+                              : customizationStudioPending
+                                ? "اعتمد التخصيص والمعاينة اولا"
+                                : product.isCustomizable
                                 ? "أضف المنتج المخصص إلى السلة"
                                 : (product?.variants?.length ?? 0) > 1
                                   ? "أضف الاختيارات إلى السلة"

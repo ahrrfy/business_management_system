@@ -5,14 +5,12 @@
  * (customerService/supplierService) عند إنشاء/تعديل هاتف — حتى تتلاقى كل صِيَغ نفس الرقم
  * («07701234567»/«+9647701234567»/«00964…») على سِجلٍّ واحد بدل تكرار الطرف.
  */
+import { digitsArabicToLatin } from "../../shared/numberNormalize";
 import { phoneMatchSuffix } from "./similarMatch";
 
-/** يحوّل الأرقام العربية/الفارسية إلى ASCII قبل أي تحقق أو تطبيع. */
+/** يحول الأرقام العربية والفارسية إلى ASCII قبل أي تحقق أو تطبيع. */
 export function toAsciiPhoneDigits(raw: string): string {
-  return raw
-    .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
-    .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
-    .replace(/\D/g, "");
+  return digitsArabicToLatin(raw).replace(/\D/g, "");
 }
 
 /**
@@ -41,15 +39,16 @@ export function iraqiMobileLocal(raw: string | null | undefined): string | null 
  * (garbage) يُعاد مُشذَّباً (trim) بلا انهيار — تسامح، لا رمي.
  */
 export function normalizeIraqPhoneE164(raw: string): string {
-  const trimmed = raw.trim();
-  let s = trimmed.replace(/[\s\-()]/g, "");
+  const originalTrimmed = raw.trim();
+  const normalized = digitsArabicToLatin(originalTrimmed);
+  let s = normalized.replace(/[\s\-()]/g, "");
   if (s.startsWith("00")) s = "+" + s.slice(2);
   if (s.startsWith("+")) {
     const digits = s.slice(1).replace(/\D/g, "");
-    return digits ? "+" + digits : trimmed;
+    return digits ? "+" + digits : originalTrimmed;
   }
   const digits = s.replace(/\D/g, "");
-  if (!digits) return trimmed;
+  if (!digits) return originalTrimmed;
   if (digits.startsWith("964")) return "+" + digits;
   if (digits.startsWith("0")) return "+964" + digits.slice(1);
   return "+964" + digits;

@@ -10,6 +10,7 @@ import {
   couponRedemptions,
   couponReservations,
   coupons,
+  crmCampaigns,
   customers,
   documentEffects,
   invoices,
@@ -36,6 +37,7 @@ export interface LockedCoupon {
   affiliateCommissionRate?: string | null;
   affiliateName?: string | null;
   affiliatePhone?: string | null;
+  allowBelowCost?: boolean;
 }
 
 /**
@@ -67,15 +69,25 @@ function dateYmd(value: Date | string | null): string | null {
 }
 
 async function selectCouponContext(tx: Tx, normalizedCode: string, lock: boolean) {
-  const query = tx.select({
+  const baseJoin = tx.select({
     coupon: coupons,
     program: couponPrograms,
     promotion: promotions,
+    campaign: crmCampaigns,
   }).from(coupons)
     .innerJoin(couponPrograms, eq(coupons.programId, couponPrograms.id))
-    .innerJoin(promotions, eq(couponPrograms.promotionId, promotions.id))
-    .where(eq(coupons.codeHash, hashCouponCode(normalizedCode)))
-    .limit(1);
+    .innerJoin(promotions, eq(couponPrograms.promotionId, promotions.id));
+  const joined =
+    typeof (baseJoin as unknown as { leftJoin?: unknown }).leftJoin === "function"
+      ? baseJoin.leftJoin(
+          crmCampaigns,
+          eq(
+            sql`COALESCE(${couponPrograms.campaignId}, ${promotions.campaignId})`,
+            crmCampaigns.id,
+          ),
+        )
+      : (baseJoin as unknown as { where: typeof baseJoin.where });
+  const query = joined.where(eq(coupons.codeHash, hashCouponCode(normalizedCode))).limit(1);
   return (lock ? await query.for("update") : await query)[0] ?? null;
 }
 
@@ -209,6 +221,30 @@ export async function lockCouponForSale(
     throw new TRPCError({ code: "BAD_REQUEST", message: "الكوبون مستخدم أو ملغى" });
   }
   if (!consumingOwnReservation) {
+    if (row.campaign != null) {
+      if (row.campaign.status !== "ACTIVE") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "الكوبون مرتبط بحملة تسويقية غير نشطة",
+            why: `حالة الحملة التسويقية المرتبطة حاليا هي ${row.campaign.status}`,
+            doThis: "استخدم كوبونا من حملة نشطة او فعل الحملة التسويقية من ادارة CRM",
+          }),
+        });
+      }
+      const campStart = dateYmd(row.campaign.startsOn);
+      const campEnd = dateYmd(row.campaign.endsOn);
+      if ((campStart != null && input.todayYmd < campStart) || (campEnd != null && input.todayYmd > campEnd)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "الكوبون خارج فترة سريان الحملة التسويقية",
+            why: "تاريخ اليوم خارج نافذة البداية والنهاية المحددة للحملة التسويقية",
+            doThis: "تحقق من تواريخ الحملة التسويقية او استخدم كوبونا ساري المفعول",
+          }),
+        });
+      }
+    }
     if (row.program.status !== "ACTIVE") throw new TRPCError({ code: "BAD_REQUEST", message: "برنامج الكوبون غير نشط" });
     if (!row.promotion.isActive || row.promotion.applicationMode !== "COUPON") {
       throw new TRPCError({ code: "BAD_REQUEST", message: "العرض المرتبط بالكوبون غير نشط" });
@@ -319,6 +355,7 @@ export async function lockCouponForSale(
     affiliateCommissionRate: row.program.affiliateCommissionRate ? String(row.program.affiliateCommissionRate) : "0.00",
     affiliateName: row.program.affiliateName ?? null,
     affiliatePhone: row.program.affiliatePhone ?? null,
+    allowBelowCost: Boolean(row.promotion.allowBelowCost),
   };
 }
 
@@ -406,25 +443,6 @@ async function recordCouponConsumption(
 ): Promise<void> {
   if (money(input.discountAmount).lte(0)) throw new TRPCError({ code: "BAD_REQUEST", message: "الكوبون لا ينطبق على أصناف الفاتورة" });
 
-  let commissionAmount = money(0);
-  const rate = money(coupon.affiliateCommissionRate ?? "0");
-  if (rate.gt(0)) {
-    let netSales = input.netSales != null ? money(input.netSales) : null;
-    if (netSales == null) {
-      const inv = (
-        await tx
-          .select({ total: invoices.total })
-          .from(invoices)
-          .where(eq(invoices.id, input.invoiceId))
-          .limit(1)
-      )[0];
-      if (inv) netSales = money(inv.total);
-    }
-    if (netSales && netSales.gt(0)) {
-      commissionAmount = calculateAffiliateCommission(netSales, rate);
-    }
-  }
-
   await tx.insert(couponRedemptions).values({
     couponId: coupon.couponId,
     programId: coupon.programId,
@@ -432,7 +450,7 @@ async function recordCouponConsumption(
     customerId: input.customerId,
     branchId: input.branchId,
     discountAmount: toDbMoney(input.discountAmount),
-    affiliateCommissionAmount: toDbMoney(commissionAmount),
+    affiliateCommissionAmount: "0.00",
     redeemedBy: input.userId,
   });
   const incremented = await tx.update(coupons).set({
@@ -772,8 +790,23 @@ export async function issueBounceBackCouponTx(
     })
     .from(couponPrograms)
     .innerJoin(promotions, eq(couponPrograms.promotionId, promotions.id))
+    .leftJoin(
+      crmCampaigns,
+      eq(
+        sql`COALESCE(${couponPrograms.campaignId}, ${promotions.campaignId})`,
+        crmCampaigns.id,
+      ),
+    )
     .where(and(
       eq(couponPrograms.status, "ACTIVE"),
+      or(
+        isNull(sql`COALESCE(${couponPrograms.campaignId}, ${promotions.campaignId})`),
+        and(
+          eq(crmCampaigns.status, "ACTIVE"),
+          or(isNull(crmCampaigns.startsOn), sql`${crmCampaigns.startsOn} <= ${today}`),
+          or(isNull(crmCampaigns.endsOn), sql`${crmCampaigns.endsOn} >= ${today}`),
+        ),
+      ),
       or(isNull(couponPrograms.branchId), eq(couponPrograms.branchId, input.branchId)),
       sql`${couponPrograms.validFrom} <= ${today}`,
       or(isNull(couponPrograms.validTo), sql`${couponPrograms.validTo} >= ${today}`),

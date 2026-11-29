@@ -5,9 +5,6 @@ import { QUANTITY_SCALE, quantityDecimal } from "./quantity";
 /** أقصى منازل عشرية يخزّنها محرّر الوصفات لمعامِل المكوّن (`qtyPerOutputBase`). */
 export const RECIPE_COEF_DECIMALS = QUANTITY_SCALE;
 
-/** كل دفعة صحيحة موجبة قابلة للتحجيم ضمن حدود دقة المخزون. */
-export const MAX_BATCH_MULTIPLE = 1;
-
 /**
  * 1 للمعامل الصالح، و0 عند غياب أي دفعة صالحة. لا يرمي أثناء الكتابة في محرر الوصفة.
  */

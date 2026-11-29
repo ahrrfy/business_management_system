@@ -11,11 +11,19 @@
  * السياسة: كل الكتابات تُسجَّل في `auditLog` (نمط بقيّة المشروع). القراءة مقيّدة بمنح صريح
  * ⇒ الكاشير محجوب حتى لو منح المدير له `products=READ`.
  */
+import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { sql } from "drizzle-orm";
+import { appErrorMessage } from "@shared/errors";
 import { getDb } from "../db";
-import { catalogAnomaliesReadProcedure, catalogAnomaliesManagerProcedure, router } from "../trpc";
-import { detectAll } from "../services/catalogAnomalies/detectors";
+import { canCrossBranches } from "../lib/branchAuthority";
+import { canSeeCostForUser, catalogAnomaliesReadProcedure, catalogAnomaliesManagerProcedure, router } from "../trpc";
+import {
+  countActiveAnomalyOverrides,
+  detectAll,
+  loadActiveAnomalyOverrides,
+} from "../services/catalogAnomalies/detectors";
+import { baghdadToday } from "../services/businessDay";
 import {
   COST_CHANGE_REVERT_WINDOW_DAYS,
   revertCatalogCostChange,
@@ -42,19 +50,25 @@ export const catalogAnomaliesRouter = router({
         limit: z.number().int().positive().max(500).default(200),
       })
     )
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const d = getDb();
       if (!d) return { findings: [], counts: { blocker: 0, warning: 0, info: 0 }, overriddenCount: 0, total: 0, hasMore: false, truncatedLenses: [] as string[] };
-      // ١) شغّل الكواشف الست.
-      let findings = await detectAll(d, input.limitPerLens);
-      // عدسةٌ بلغ عدد نتائجها الخام سقف limitPerLens ⇒ الأرجح أنها اقُتطعت عند مصدر الكشف
-      // نفسه (قبل أي فلترة/استثناء) — نُبلغ الواجهة كي تعرض لافتة بدل جدولٍ يوهم بالاكتمال.
+      const canViewCost = canSeeCostForUser(ctx.user);
+      const todayYmd = baghdadToday();
+      // 1) شغل الكواشف الست مع دفع فلترة الاستثناءات داخل SQL قبل تطبيق LIMIT.
+      let findings = await detectAll(d, input.limitPerLens, {
+        includeOverridden: input.includeOverridden,
+        todayYmd,
+      });
+      if (!canViewCost) {
+        findings = findings.filter((f) => f.code === "L5");
+      }
       const rawCountByCode = new Map<string, number>();
       for (const f of findings) rawCountByCode.set(f.code, (rawCountByCode.get(f.code) ?? 0) + 1);
       const truncatedLenses = Array.from(rawCountByCode.entries())
         .filter(([, n]) => n >= input.limitPerLens)
         .map(([code]) => code);
-      // ٢) فلترة اختيارية بالعدسة/الحدّة.
+      // 2) فلترة اختيارية بالعدسة/الحدة.
       if (input.codes && input.codes.length > 0) {
         const codeSet = new Set(input.codes);
         findings = findings.filter((f) => codeSet.has(f.code));
@@ -63,30 +77,27 @@ export const catalogAnomaliesRouter = router({
         const sevSet = new Set(input.severities);
         findings = findings.filter((f) => sevSet.has(f.severity));
       }
-      // ٣) اقرأ استثناءات المستخدم (LEFT JOIN منطقيّ في التطبيق لتفادي N+1).
-      const variantIds = findings.map((f) => f.variantId);
-      let overrides: Array<{ variantId: number; code: string; kind: string; excludeUntil: Date | string | null }> = [];
-      if (variantIds.length > 0) {
-        const rows = await d.execute(sql`
-          SELECT variantId, code, kind, excludeUntil
-          FROM catalogAnomalyOverrides
-          WHERE variantId IN (${sql.join(variantIds.map((id) => sql`${id}`), sql`, `)})
-            AND (excludeUntil IS NULL OR excludeUntil >= CURDATE())
-        `);
-        overrides = (rows as unknown as [Array<{ variantId: number; code: string; kind: string; excludeUntil: Date | string | null }>, unknown])[0];
-      }
-      const overrideMap = new Map<string, { kind: string; excludeUntil: Date | string | null }>();
-      for (const o of overrides) {
-        overrideMap.set(`${o.variantId}:${o.code}`, { kind: o.kind, excludeUntil: o.excludeUntil });
-      }
-      // ٤) طبّق الاستثناءات: القصديّ/المتجاهَل يُستبعد من الطابور النشط إن لم يُطلَب.
+      // 3) استثناءات المستخدم الفعالة بتوقيت بغداد.
+      const overrideMap = input.includeOverridden
+        ? await loadActiveAnomalyOverrides(
+            d,
+            findings.map((f) => f.variantId),
+            todayYmd,
+          )
+        : new Map<string, { kind: string; excludeUntil: Date | string | null }>();
       let overriddenCount = 0;
-      const active = findings.filter((f) => {
-        const ov = overrideMap.get(`${f.variantId}:${f.code}`);
-        if (!ov) return true;
-        overriddenCount++;
-        return input.includeOverridden;
-      });
+      const active = findings;
+      if (input.includeOverridden) {
+        for (const f of findings) {
+          if (overrideMap.has(`${f.variantId}:${f.code}`)) overriddenCount++;
+        }
+      } else {
+        overriddenCount = await countActiveAnomalyOverrides(d, {
+          codes: input.codes,
+          canViewCost,
+          todayYmd,
+        });
+      }
       // ٥) الفرز: blocker → warning → info، وضمن كلٍّ بالنسبة تنازلياً.
       const sevOrder: Record<string, number> = { blocker: 0, warning: 1, info: 2 };
       active.sort((a, b) => {
@@ -121,6 +132,16 @@ export const catalogAnomaliesRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      if (input.code !== "L5" && !canSeeCostForUser(ctx.user)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر تعديل استثناء شذوذ التكلفة",
+            why: "حسابك محجوب عن رؤية وتعديل بيانات تكلفة الشراء وهامش الربح",
+            doThis: "راجع مالك المنشأة لمنحك صلاحية الاطلاع على التكلفة",
+          }),
+        });
+      }
       const d = getDb();
       if (!d) return { ok: false };
       const excludeUntil = input.excludeUntil ? new Date(input.excludeUntil) : null;
@@ -153,6 +174,16 @@ export const catalogAnomaliesRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
+      if (input.code !== "L5" && !canSeeCostForUser(ctx.user)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر تجاهل شذوذ التكلفة",
+            why: "حسابك محجوب عن رؤية وتعديل بيانات تكلفة الشراء وهامش الربح",
+            doThis: "راجع مالك المنشأة لمنحك صلاحية الاطلاع على التكلفة",
+          }),
+        });
+      }
       const d = getDb();
       if (!d) return { ok: false };
       await d.execute(sql`
@@ -177,6 +208,16 @@ export const catalogAnomaliesRouter = router({
   clearOverride: catalogAnomaliesManagerProcedure
     .input(z.object({ variantId: z.number().int().positive(), code: codeSchema }))
     .mutation(async ({ input, ctx }) => {
+      if (input.code !== "L5" && !canSeeCostForUser(ctx.user)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر الغاء استثناء شذوذ التكلفة",
+            why: "حسابك محجوب عن رؤية وتعديل بيانات تكلفة الشراء وهامش الربح",
+            doThis: "راجع مالك المنشأة لمنحك صلاحية الاطلاع على التكلفة",
+          }),
+        });
+      }
       const d = getDb();
       if (!d) return { ok: false };
       await d.execute(sql`
@@ -204,9 +245,15 @@ export const catalogAnomaliesRouter = router({
         limit: z.number().int().positive().max(500).default(100),
       })
     )
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const d = getDb();
       if (!d) return [];
+      const canViewCost = canSeeCostForUser(ctx.user);
+      const crossBranches = canCrossBranches(ctx.user);
+      const actorBranchId = Number(ctx.user.branchId ?? 0);
+      const foreignStockExpr = crossBranches
+        ? sql`0`
+        : sql`(COALESCE(p.isConsignment, 0) = 0 AND EXISTS (SELECT 1 FROM branchStock bs WHERE bs.variantId = pal.variantId AND bs.quantity <> 0 AND bs.branchId <> ${actorBranchId}))`;
       // ترتيب الحدّة: catastrophic > blocker > warning > info
       const sevRank: Record<string, number> = { info: 0, warning: 1, blocker: 2, catastrophic: 3 };
       const minRank = sevRank[input.minSeverity];
@@ -216,13 +263,19 @@ export const catalogAnomaliesRouter = router({
                pal.reason, pal.actorUserId, u.name AS actorName, pal.reverted, pal.revertedAt, pal.createdAt,
                v.sku, p.name AS productName,
                CASE
+                 WHEN pal.reverted = 1 THEN 0
                  WHEN pal.changeKind <> 'cost' THEN 0
                  WHEN pal.createdAt < DATE_SUB(NOW(), INTERVAL ${COST_CHANGE_REVERT_WINDOW_DAYS} DAY) THEN 0
+                 WHEN v.costPrice IS NOT NULL AND v.costPrice <> pal.newValue THEN 0
+                 WHEN ${foreignStockExpr} THEN 0
                  ELSE 1
                END AS directRevertAllowed,
                CASE
+                 WHEN pal.reverted = 1 THEN NULL
                  WHEN pal.changeKind <> 'cost' THEN 'NON_COST'
                  WHEN pal.createdAt < DATE_SUB(NOW(), INTERVAL ${COST_CHANGE_REVERT_WINDOW_DAYS} DAY) THEN 'EXPIRED'
+                 WHEN v.costPrice IS NOT NULL AND v.costPrice <> pal.newValue THEN 'ALREADY_CHANGED'
+                 WHEN ${foreignStockExpr} THEN 'STOCK_ON_HAND'
                  ELSE NULL
                END AS revertBlockReason
         FROM priceAnomalyLog pal
@@ -230,6 +283,7 @@ export const catalogAnomaliesRouter = router({
         LEFT JOIN products p ON p.id = v.productId
         LEFT JOIN users u ON u.id = pal.actorUserId
         WHERE pal.severity IN (${sql.join(includedSevs.map((s) => sql`${s}`), sql`, `)})
+          ${canViewCost ? sql`` : sql`AND pal.changeKind <> 'cost'`}
           AND pal.createdAt >= DATE_SUB(CURDATE(), INTERVAL ${input.days} DAY)
           ${input.variantId ? sql`AND pal.variantId = ${input.variantId}` : sql``}
         ORDER BY pal.createdAt DESC
@@ -251,7 +305,7 @@ export const catalogAnomaliesRouter = router({
         sku: string | null;
         productName: string | null;
         directRevertAllowed: number;
-        revertBlockReason: "NON_COST" | "EXPIRED" | "STOCK_ON_HAND" | null;
+        revertBlockReason: "NON_COST" | "EXPIRED" | "ALREADY_CHANGED" | "STOCK_ON_HAND" | null;
       }>, unknown])[0];
     }),
 
@@ -264,8 +318,18 @@ export const catalogAnomaliesRouter = router({
    */
   revertChange: catalogAnomaliesManagerProcedure
     .input(z.object({ logId: z.number().int().positive() }))
-    .mutation(({ input, ctx }) =>
-      revertCatalogCostChange(input.logId, {
+    .mutation(({ input, ctx }) => {
+      if (!canSeeCostForUser(ctx.user)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر استعادة تكلفة الصنف",
+            why: "حسابك محجوب عن رؤية وتعديل بيانات تكلفة الشراء",
+            doThis: "راجع مالك المنشأة لمنحك صلاحية الاطلاع على التكلفة",
+          }),
+        });
+      }
+      return revertCatalogCostChange(input.logId, {
         userId: ctx.user.id,
         branchId: ctx.user.branchId,
         role: ctx.user.role,
@@ -274,6 +338,6 @@ export const catalogAnomaliesRouter = router({
           (ctx.req?.headers?.["x-forwarded-for"] as string | undefined)?.split(",")[0]?.trim() ??
           ctx.req?.ip ??
           null,
-      }),
-    ),
+      });
+    }),
 });

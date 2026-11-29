@@ -38,6 +38,7 @@ import {
 } from "../accounting/postingEngine";
 import { money, round2, toDbMoney } from "../money";
 import { assertPosPaymentMethodEnabled } from "../posPaymentPolicy";
+import { logAuditTx } from "../auditService";
 import { assertTelecomCollectAllowed } from "../reception/telecom";
 import { type Actor, withTx } from "../tx";
 import { nextWorkOrderNumber } from "./helpers";
@@ -631,7 +632,12 @@ export async function createWorkOrderInTx(
         ? formatDocumentNumber(rawOrderNumber, input.siblingIndex)
         : rawOrderNumber;
   }
-  const customizationSnapshot = input.customizationText?.trim() || null;
+  const rawCustomization = input.customizationText?.trim() || "";
+  const rawNotes = input.notes?.trim() || "";
+  const customizationSnapshot =
+    rawCustomization && rawNotes && !rawCustomization.includes(rawNotes)
+      ? `${rawCustomization}\nملاحظات: ${rawNotes}`
+      : (rawCustomization || rawNotes || null);
   const insRes = await tx.insert(workOrders).values({
     orderNumber,
     branchId: input.branchId,
@@ -944,6 +950,21 @@ export async function createWorkOrderInTx(
     reason: "إنشاء أمر الشغل",
     createdBy: actor.userId,
   });
+
+  await logAuditTx(
+    tx,
+    { userId: actor.userId, branchId: input.branchId },
+    {
+      action: "workOrder.create",
+      entityType: "workOrder",
+      entityId: workOrderId,
+      newValue: {
+        orderNumber,
+        branchId: input.branchId,
+        status: "RECEIVED",
+      },
+    },
+  );
 
   return { workOrderId, orderNumber };
 }

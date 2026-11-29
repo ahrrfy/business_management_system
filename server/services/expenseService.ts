@@ -1,6 +1,11 @@
 import { lockEconomicInventoryScope, readEconomicVariant } from "./inventory/economicOwnership";
 import { TRPCError } from "@trpc/server";
 import { assertOperationAuthorityTx } from "./authorization/operationAuthority";
+import {
+  loadCurrentOperationalAuthorityTx,
+  type CurrentOperationalAuthority,
+} from "./authorization/currentOperationalAuthority";
+import { isExpenseWithinCap } from "@shared/atomicPermissions";
 import { appErrorMessage } from "@shared/errors";
 import { moduleAccessAllowed, type PermissionMap } from "@shared/permissions";
 import { and, asc, desc, eq, gte, inArray, lte, ne, or, sql } from "drizzle-orm";
@@ -226,11 +231,21 @@ export interface CreateExpenseInput {
 function requiresExpenseApproval(
   input: CreateExpenseInput,
   amount: ReturnType<typeof money>,
+  authority?: CurrentOperationalAuthority,
 ): boolean {
+  const explicitExpenseCap = authority?.explicitCaps?.maxExpenseVoucherAmountIqd;
+  const exceedsExpenseCap =
+    authority != null &&
+    !authority.isOwner &&
+    explicitExpenseCap !== undefined &&
+    !isExpenseWithinCap(toDbMoney(amount), {
+      maxExpenseVoucherAmountIqd: explicitExpenseCap,
+    });
   return (
     input.paymentMethod !== "CASH" ||
     amount.gte(PETTY_CASH_LIMIT_IQD) ||
-    input.cashSource === "TREASURY"
+    input.cashSource === "TREASURY" ||
+    exceedsExpenseCap
   );
 }
 
@@ -703,6 +718,14 @@ async function createStockExpenseTx(
     .where(eq(expenses.id, expenseId));
 
   // قيد غير نقدي بالكلفة: نثرية = مصروف، تلف = خسارة (revenue=0، profit سالب).
+  const internalUseRole = expenseRole(input.category);
+  const stockSourceComponents: PostingSourceComponents | undefined =
+    stockReason === "WASTAGE"
+      ? undefined
+      : {
+          roleDebits: { [internalUseRole]: amount },
+          roleCredits: { INVENTORY: amount },
+        };
   await postEntry(tx, {
     entryType: stockReason,
     branchId: input.branchId,
@@ -716,11 +739,13 @@ async function createStockExpenseTx(
         : "INTERNAL_USE_INVENTORY",
       stockReason,
       signedPostingLines(
-        stockReason === "WASTAGE" ? "LOSSES" : "OPERATING_EXPENSE",
+        stockReason === "WASTAGE" ? "LOSSES" : internalUseRole,
         "INVENTORY",
         amount,
       ),
+      stockSourceComponents,
     ),
+    postingSourceComponents: stockSourceComponents,
     dedupeKey: `${stockReason}:${expenseId}`,
     entryDate: new Date(expDate),
     notes: `${stockReason === "WASTAGE" ? "تلف/هدر" : "نثرية داخلية"}${input.description?.trim() ? ": " + input.description.trim() : ""}`,
@@ -841,7 +866,15 @@ export async function createExpense(input: CreateExpenseInput, actor: Actor) {
           message: "حدّد دورية التكرار",
         });
 
-      const pendingApproval = requiresExpenseApproval(input, amt);
+      const actorAuthority = await loadCurrentOperationalAuthorityTx(
+        tx,
+        actor.userId,
+      );
+      const pendingApproval = requiresExpenseApproval(
+        input,
+        amt,
+        actorAuthority,
+      );
       let effectiveShiftId: number | null = null;
       let cashBucket: "DRAWER" | "TREASURY" | null = null;
 
@@ -2387,6 +2420,15 @@ export async function cancelExpense(expenseId: number, actor: Actor) {
         .set({ status: "CANCELLED" })
         .where(eq(expenses.id, expenseId));
       const reason = exp.stockReason === "WASTAGE" ? "WASTAGE" : "INTERNAL_USE";
+      const absStockAmount = round2(money(exp.amount).abs());
+      const internalUseRole = expenseRole(exp.category as ExpenseCategory);
+      const stockSourceComponents: PostingSourceComponents | undefined =
+        reason === "WASTAGE"
+          ? undefined
+          : {
+              roleDebits: { INVENTORY: absStockAmount },
+              roleCredits: { [internalUseRole]: absStockAmount },
+            };
       await postEntry(tx, {
         entryType: reason,
         branchId: Number(exp.branchId),
@@ -2398,11 +2440,13 @@ export async function cancelExpense(expenseId: number, actor: Actor) {
           reason === "WASTAGE" ? "WASTAGE_INVENTORY" : "INTERNAL_USE_INVENTORY",
           reason,
           signedPostingLines(
-            reason === "WASTAGE" ? "LOSSES" : "OPERATING_EXPENSE",
+            reason === "WASTAGE" ? "LOSSES" : internalUseRole,
             "INVENTORY",
             money(exp.amount).neg(),
           ),
+          stockSourceComponents,
         ),
+        postingSourceComponents: stockSourceComponents,
         dedupeKey: null,
         notes: `إلغاء ${reason === "WASTAGE" ? "تلف" : "نثرية"} #${expenseId}`,
         createdBy: actor.userId,
@@ -3092,6 +3136,7 @@ function integrityWarningsOf(row: any): string[] {
     Number(row.recognizedUnsettledCancellation ?? 0) === 1;
   if (!row.description?.trim()) warnings.push("DESCRIPTION_MISSING");
   if (
+    row.source !== "STOCK" &&
     !row.payee?.trim() &&
     !(recognizedUnsettledCancellation && row.receiptCounterpartyName?.trim())
   )

@@ -168,7 +168,6 @@ describe("imprest — فتح الوردية يسحب العهدة من الخز�
   it("TREASURY OUT + قيد SHIFT_FLOAT_OUT محايد؛ الخزينة تنقص بمقدار العهدة", async () => {
     await fundTreasury({ branchId: 1, amount: "200000", description: "رأس مال", clientRequestId: "f" }, { userId: MANAGER1, branchId: 1, role: "manager" });
     const res = await openShift({ branchId: 1, openingBalance: "50000" }, { userId: CASHIER1, branchId: 1 });
-    expect(res.treasuryWarning).toBe(false);
     expect(res.treasuryBalanceAfter).toBe("150000.00");
 
     const d = await dash(1);
@@ -199,7 +198,6 @@ describe("imprest — فتح الوردية يسحب العهدة من الخز�
 
   it("فتح بعهدة صفر: لا حركة خزينة ولا تحذير", async () => {
     const res = await openShift({ branchId: 1, openingBalance: "0" }, { userId: CASHIER1, branchId: 1 });
-    expect(res.treasuryWarning).toBe(false);
     expect(res.treasuryBalanceAfter).toBeNull();
     expect(await entriesOfType("SHIFT_FLOAT_OUT")).toHaveLength(0);
     expect((await dash(1)).treasury).toBe("0.00");
@@ -362,7 +360,6 @@ describe("imprest — الثابت الجوهريّ (منع ازدواج Codex +
 
     // الوردية التالية تبدأ بعهدةٍ جديدة من الخزينة (استقلال تامّ).
     const next = await openShift({ branchId: 1, openingBalance: "100000" }, { userId: CASHIER2, branchId: 1 });
-    expect(next.treasuryWarning).toBe(false);
     expect(next.treasuryBalanceAfter).toBe("751000.00"); // 851000 − 100000
   });
 

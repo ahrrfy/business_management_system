@@ -4,7 +4,7 @@ import { decidePurchaseIntegrityResolution, getPurchaseIntegrityCase, listPurcha
 import { getPurchaseMonthCloseBlockers } from "../services/purchase/monthCloseBlockers";
 import { purchasesManagerProcedure, purchasesReadProcedure, requireAtomicPermission, router } from "../trpc";
 
-const actor = (ctx: { user: { id: number; branchId?: number | null; role?: string } }) => ({ userId: ctx.user.id, branchId: Number(ctx.user.branchId ?? 0), role: ctx.user.role }); const key120 = z.string().trim().min(1).max(120); const reason = z.string().trim().min(3).max(1000);
+const actor = (ctx: { user: { id: number; branchId?: number | null; role?: string; isOwner?: boolean | null } }) => ({ userId: ctx.user.id, branchId: Number(ctx.user.branchId ?? 0), role: ctx.user.role, isOwner: Boolean(ctx.user.isOwner) }); const key120 = z.string().trim().min(1).max(120); const reason = z.string().trim().min(3).max(1000);
 const code = z.enum(["GRN_WITHOUT_POSTED_INVOICE", "INVOICE_WITHOUT_GRN", "UNMATCHED_POSTED_INVOICE", "PAYMENT_EXCEEDS_INVOICE", "RETURN_EXCEEDS_MATCH", "RETURN_WITHOUT_SOURCE", "CHARGE_WITHOUT_EVIDENCE", "AP_LEDGER_MISMATCH", "GRNI_AGING", "DUPLICATE_SUPPLIER_DOCUMENT", "PERIOD_CLOSE_BLOCKER", "LEGACY_AP_CLASSIFICATION", "LEGACY_PAYMENT_ALLOCATION_AMBIGUOUS", "LEGACY_PAYMENT_EVIDENCE_INVALID", "LEGACY_PAYMENT_EXCEEDS_INVOICE", "OTHER"]);
 
 export const purchaseIntegrityRouter = router({

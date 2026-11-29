@@ -28,10 +28,8 @@ const NON_COURIER_EMPLOYEE_ROLES: RoleKey[] = [
 const MANAGER_ONLY_STUDIO_OPERATIONS = [
   "productStudio.approve",
   "productStudio.reject",
-  "productStudio.revert",
-  "productStudio.cancel",
-  "productStudio.assign",
-  "productStudio.createCampaign",
+  "productStudio.bulkApproveStudioTasks",
+  "productStudio.bulkRejectStudioTasks",
   "productStudio.deleteImage",
 ] as const;
 
@@ -186,7 +184,6 @@ describe("صلاحيات استوديو المنتجات لجميع الموظف
     }
     fullSnapshotGrants["operation.productStudio.quickAiTransform"] = false;
     fullSnapshotGrants["operation.productStudio.quickSaveBarcodeProductImage"] = false;
-    fullSnapshotGrants["operation.imageStudio.aiStudioTransform"] = false;
 
     const resolvedSnapshot = resolveOperationPolicy(
       "cashier",

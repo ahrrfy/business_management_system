@@ -36,6 +36,7 @@ const ProductCustomizationTemplateEditor = lazy(() =>
 );
 import { ColorDot, Field } from "@/components/product/variantBits";
 import { categoryOptionElements, type CategoryLite } from "@/lib/categoryTree";
+import { clampInt } from "@/lib/variants";
 import { trpc } from "@/lib/trpc";
 import { RefreshCw } from "lucide-react";
 import { ProductVariantsFields } from "@/components/form/product/ProductVariantsFields";
@@ -49,6 +50,7 @@ import {
 } from "@shared/stockUsage";
 import {
   composedName,
+  evaluateProductCostChangeGovernance,
   finalName,
   type ProductFormMode,
   type ProductFormModel,
@@ -66,8 +68,12 @@ export type ProductFormFacts = {
   bundleVariantId?: number | null;
   /** مجموعُ الرصيد عبر الفروع — يقفل وسم الأمانة حين لا يكون صفراً. */
   totalStock?: number;
+  /** وجود اي رصيد فرعي غير صفري (موجب او سالب) في اي فرع. */
+  hasNonZeroStock?: boolean;
   /** الاستخدام المخزنيّ المحفوظ للمنتج عند فتح شاشة التعديل. */
   savedStockUsage?: StockUsage | null;
+  /** ابلاغ النموذج الاب باتساخ المحررات الفرعية (التخصيص / العلاقات). */
+  onSubEditorDirtyChange?: (key: "customization" | "related", dirty: boolean) => void;
 };
 
 export type ProductFormFieldsProps = {
@@ -139,7 +145,19 @@ export function ProductFormFields({
   const isEdit = mode === "edit";
   const primaryImage = model.images.find((i) => i.isPrimary) ?? model.images[0];
   const activeCount = model.variants.filter((v) => v.isActive).length;
-  const consignmentLocked = (facts?.totalStock ?? 0) > 0;
+  const hasAnyBranchStock =
+    facts?.hasNonZeroStock ??
+    (isEdit &&
+      model.variants.some(
+        (v) =>
+          v.id.startsWith("db:") &&
+          Object.values(v.stockByBranch ?? {}).some((q) => Number(q) !== 0),
+      ));
+  const consignmentLocked = isEdit && hasAnyBranchStock;
+  const sharedCostLocked =
+    !!facts?.isBundle ||
+    model.isBundle ||
+    (isEdit && hasAnyBranchStock && !model.consignment.isConsignment && !facts?.isConsignment);
   const costLabel = model.consignment.isConsignment || facts?.isConsignment ? "حصة المودِع (د.ع)" : "سعر التكلفة (د.ع)";
   const backorderBlocked = model.isService || !!facts?.isBundle || model.consignment.isConsignment;
 
@@ -163,8 +181,16 @@ export function ProductFormFields({
         productId={productId}
         facts={aiProductFacts}
         onApply={(draft) =>
-          // «الفارغ فقط» للاسم — لا يُطمَس اسمٌ كتبه الموظّف؛ الوصفُ يُستبدل (هو ما طُلب توليده).
-          set({ description: draft.description, ...(model.productName.trim() ? {} : { productName: draft.seoTitle || draft.shortTitle }) })
+          set({
+            description: draft.description,
+            seoTitle: draft.seoTitle,
+            storeTitle: draft.seoTitle,
+            shortTitle: draft.shortTitle,
+            posLabel: draft.posLabel,
+            invoiceLabel: draft.invoiceLabel,
+            marketingCopy: draft.marketingCopy,
+            ...(model.productName.trim() ? {} : { productName: draft.seoTitle || draft.shortTitle }),
+          })
         }
       />
 
@@ -273,9 +299,53 @@ export function ProductFormFields({
               id="product-cost"
               value={model.costPrice}
               onChange={(costPrice) => set({ costPrice })}
-              placeholder={facts?.isBundle ? "محسوبة آلياً" : "150"}
-              disabled={!!facts?.isBundle}
+              placeholder={facts?.isBundle || model.isBundle ? "محسوبة آلياً" : "150"}
+              disabled={sharedCostLocked}
             />
+            {isEdit && hasAnyBranchStock && !model.consignment.isConsignment && !facts?.isConsignment && !facts?.isBundle && !model.isBundle && (
+              <p className="mt-1 text-[11px] font-medium leading-normal text-[var(--sem-warn)]">
+                مقفل لوجود رصيد مخزني فعلي. لتعديل التكلفة مع اثبات القيود المحاسبية استعمل اعادة تقييم التكلفة من شاشة المخزون.
+              </p>
+            )}
+            {isEdit &&
+              !facts?.isBundle &&
+              !model.isBundle && (() => {
+                const costGov = evaluateProductCostChangeGovernance(model);
+                if (!costGov.changed) return null;
+                const sev = costGov.severity;
+                const mandatory = sev === "blocker" || sev === "catastrophic";
+                return (
+                  <div className="mt-1.5 space-y-1.5">
+                    <Input
+                      value={model.costChangeReason}
+                      onChange={(e) => set({ costChangeReason: e.target.value })}
+                      placeholder={mandatory ? "سبب تعديل التكلفة الجوهري (الزامي — 10 احرف فاكثر)" : "سبب تعديل التكلفة (للتدقيق)"}
+                      className="h-8 text-xs"
+                      dir="auto"
+                    />
+                    {sev === "catastrophic" && (
+                      <div className="space-y-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2">
+                        <p className="text-[11px] font-bold text-[var(--sem-warn)]">تغيير تكلفة كارثي — يتطلب اعتماد مدير ثان مستقل:</p>
+                        <Input
+                          value={model.managerApprovalEmail ?? ""}
+                          onChange={(e) => set({ managerApprovalEmail: e.target.value })}
+                          placeholder="البريد او اسم المستخدم للمدير المعتمد"
+                          className="h-7 text-xs"
+                          dir="ltr"
+                        />
+                        <Input
+                          type="password"
+                          value={model.managerApprovalPassword ?? ""}
+                          onChange={(e) => set({ managerApprovalPassword: e.target.value })}
+                          placeholder="كلمة مرور المدير المعتمد"
+                          className="h-7 text-xs"
+                          dir="ltr"
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             {!facts?.isBundle && (
               <ProductCostCoach
                 costPrice={model.costPrice}
@@ -287,8 +357,26 @@ export function ProductFormFields({
               />
             )}
           </Field>
-          <Field label="الحد الأدنى الافتراضي" hint="يُطبَّق على المتغيّرات الجديدة.">
-            <NumberInput value={model.defaultMin} onChange={(defaultMin) => set({ defaultMin })} className="text-center" ariaLabel="الحد الأدنى الافتراضي" />
+          <Field label="الحد الادنى الافتراضي" hint="لتعبئة الحد الادنى لكافة المتغيرات وتلقائيا للجديدة.">
+            <div className="flex items-center gap-1.5">
+              <NumberInput value={model.defaultMin} onChange={(defaultMin) => set({ defaultMin })} className="text-center" ariaLabel="الحد الادنى الافتراضي" />
+              {model.variants.length > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0 px-2.5 text-xs"
+                  onClick={() => {
+                    const nextMin = String(clampInt(model.defaultMin || "0"));
+                    onChange((m) => ({
+                      variants: m.variants.map((v) => ({ ...v, minStock: nextMin })),
+                    }));
+                  }}
+                >
+                  تعبئة للكل
+                </Button>
+              )}
+            </div>
           </Field>
           <Field label="خِدمة (بِلا مَخزون)" hint={isEdit ? "لا يَخصُم مَخزوناً ولا يَنزل سالباً. تحويلُ سلعةٍ برصيد إلى خدمة يُرفَض." : "لخدمةٍ بوصفةٍ وموادّ استعمل تبويب «خِدمة»؛ هنا التبديل للتصنيف فقط."}>
             <div className="flex h-9 items-center gap-2">
@@ -331,7 +419,7 @@ export function ProductFormFields({
               <span className="text-xs text-muted-foreground">{model.isActive ? "مفعّل" : "معطّل"}</span>
             </div>
           </Field>
-          {!model.isService && !facts?.isBundle && !model.consignment.isConsignment && (
+          {!model.isService && !model.isBundle && !facts?.isBundle && !model.consignment.isConsignment && (
             <Field
               label="تصنيف الاستخدام المخزني"
               hint={STOCK_USAGE_DESCRIPTIONS[model.stockUsage]}
@@ -363,7 +451,7 @@ export function ProductFormFields({
           <Field
             label="النشر في المتجر الإلكتروني"
             hint={
-              model.isService || !isSellableStockUsage(model.stockUsage)
+              model.isService || (!model.isBundle && !facts?.isBundle && !isSellableStockUsage(model.stockUsage))
                 ? "غير متاح للخدمات أو الأصناف غير المخصّصة للبيع."
                 : model.showInStore
                   ? "معروض في المتجر عند استيفاء جاهزية السعر والصورة."
@@ -372,12 +460,12 @@ export function ProductFormFields({
           >
             <div className="flex h-9 items-center gap-2">
               <Switch
-                checked={model.showInStore && !model.isService && isSellableStockUsage(model.stockUsage)}
+                checked={model.showInStore && !model.isService && (model.isBundle || Boolean(facts?.isBundle) || isSellableStockUsage(model.stockUsage))}
                 onCheckedChange={(showInStore) => set({ showInStore })}
-                disabled={model.isService || !isSellableStockUsage(model.stockUsage)}
+                disabled={model.isService || (!model.isBundle && !facts?.isBundle && !isSellableStockUsage(model.stockUsage))}
               />
               <span className="text-xs text-muted-foreground">
-                {model.showInStore && !model.isService && isSellableStockUsage(model.stockUsage) ? "منشور" : "مخفيّ"}
+                {model.showInStore && !model.isService && (model.isBundle || Boolean(facts?.isBundle) || isSellableStockUsage(model.stockUsage)) ? "منشور" : "مخفيّ"}
               </span>
             </div>
           </Field>
@@ -412,9 +500,16 @@ export function ProductFormFields({
       {productId != null && (
         <>
           <Suspense fallback={null}>
-            <ProductCustomizationTemplateEditor productId={productId} enabled={model.isCustomizable} />
+            <ProductCustomizationTemplateEditor
+              productId={productId}
+              enabled={model.isCustomizable}
+              onDirtyChange={(d) => facts?.onSubEditorDirtyChange?.("customization", d)}
+            />
           </Suspense>
-          <ProductRelatedProductsEditor productId={productId} />
+          <ProductRelatedProductsEditor
+            productId={productId}
+            onDirtyChange={(d) => facts?.onSubEditorDirtyChange?.("related", d)}
+          />
         </>
       )}
 

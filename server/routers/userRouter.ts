@@ -277,34 +277,6 @@ export const userRouter = router({
       return result;
     }),
 
-  resetPassword: adminProcedure
-    .input(
-      z.object({
-        userId: z.number().int().positive(),
-        newPassword: z
-          .string()
-          .min(PASSWORD_MIN_LEN, PASSWORD_POLICY_MSG)
-          .max(128)
-          .regex(PASSWORD_REGEX, PASSWORD_POLICY_MSG),
-        mustChangePassword: z.boolean().default(true),
-      })
-    )
-    .mutation(async ({ input, ctx }) => {
-      const res = await resetUserPassword(
-        input.userId,
-        input.newPassword,
-        { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1, role: ctx.user.role, isOwner: ctx.user.isOwner === true },
-        { mustChange: input.mustChangePassword }
-      );
-      await logAudit(ctx, {
-        action: "user.resetPassword",
-        entityType: "user",
-        entityId: input.userId,
-        newValue: { mustChangePassword: input.mustChangePassword },
-      });
-      return res;
-    }),
-
   /** مسار إنقاذ 2FA: تصفير المصادقة الثنائية لمستخدم فقد هاتفه ورموز استرداده معاً —
    *  للأدمن فقط، مع إبطال كل جلساته احتياطاً (إن كان الهاتف مسروقاً فجلساته معه). */
   resetTwoFactor: adminProcedure
@@ -361,25 +333,6 @@ export const userRouter = router({
         newValue: { userId: input.userId },
       });
       return { success: true };
-    }),
-
-  /** تغيير كلمة المرور بواسطة المستخدم نفسه (من شاشة «حسابي»). */
-  changePassword: protectedProcedure
-    .input(
-      z.object({
-        oldPassword: z.string().min(1),
-        newPassword: z
-          .string()
-          .min(PASSWORD_MIN_LEN, PASSWORD_POLICY_MSG)
-          .max(128)
-          .regex(PASSWORD_REGEX, PASSWORD_POLICY_MSG),
-      })
-    )
-    .mutation(async ({ input, ctx }) => {
-      const { changePassword } = await import("../services/userService");
-      const res = await changePassword(ctx.user.id, input.oldPassword, input.newPassword);
-      await logAudit(ctx, { action: "user.changePassword", entityType: "user", entityId: ctx.user.id });
-      return res;
     }),
 
   /** تعيين رمز PIN سريع للمدير/المسؤول بواسطة الأدمن */
@@ -480,8 +433,9 @@ export const userRouter = router({
 
   /** توليد باركود الشارة ذاتياً للمدير/المسؤول (من شاشة «حسابي») */
   generateMyBadgeBarcode: selfServiceProcedure
-    .mutation(async ({ ctx }) => {
-      const res = await generateMyBadgeBarcode(ctx.user.id);
+    .input(z.object({ currentPassword: z.string().min(1) }))
+    .mutation(async ({ ctx, input }) => {
+      const res = await generateMyBadgeBarcode(ctx.user.id, input.currentPassword);
       await logAudit(ctx, {
         action: "user.generateMyBadgeBarcode",
         entityType: "user",
@@ -491,10 +445,10 @@ export const userRouter = router({
       return res;
     }),
 
-  /** مسح باركود الشارة ذاتياً (من شاشة «حسابي») */
   clearMyBadgeBarcode: selfServiceProcedure
-    .mutation(async ({ ctx }) => {
-      const res = await clearMyBadgeBarcode(ctx.user.id);
+    .input(z.object({ currentPassword: z.string().min(1) }))
+    .mutation(async ({ ctx, input }) => {
+      const res = await clearMyBadgeBarcode(ctx.user.id, input.currentPassword);
       await logAudit(ctx, {
         action: "user.clearMyBadgeBarcode",
         entityType: "user",

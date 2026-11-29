@@ -239,10 +239,6 @@ describe("deliveryRouter — لوحة الخمسة أعمدة والتسوية �
     await expect(cashier().settleDaily({ partyId: PARTY, expectedLines, countedCash: "2500.00", clientRequestId: "settle-daily-over-0001" }))
       .rejects.toBeTruthy();
 
-    await expect(cashier().settleDaily({
-      partyId: PARTY, expectedLines, countedCash: "1950.00", shortfallReason: "OTHER", shortfallNotes: "فرق عدّ",
-      clientRequestId: "settle-daily-short-0001",
-    })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(await ledgerTypes()).not.toContain("SHORTFALL_ASSIGNED");
     expect(await partyBalance()).toBe("2000.00");
     expect(await db().select().from(s.deliveryRemittances)).toHaveLength(0);

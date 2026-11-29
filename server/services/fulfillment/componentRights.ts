@@ -511,7 +511,7 @@ export async function postComponentRights(
             movement.movementType !== "OUT" ||
             movement.quantity < right.baseQuantity ||
             !(
-              (movement.referenceType === "INVOICE" &&
+              ((movement.referenceType === "INVOICE" || movement.referenceType === "PRINT_SALE") &&
                 movement.referenceId === approvedInvoice.id) ||
               (movement.referenceType === "WORK_ORDER" &&
                 movement.referenceId === item.workOrderId)

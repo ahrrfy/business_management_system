@@ -22,6 +22,10 @@ import { BarcodePdfButton } from "@/components/product/BarcodePdfButton";
 import { UnitBarcodeAliases } from "@/components/product/UnitBarcodeAliases";
 import { UnitPriceHistory } from "@/components/product/UnitPriceHistory";
 import { ProductVersionHistory } from "@/components/product/ProductVersionHistory";
+import { ProductCustomizationTemplateEditor } from "@/components/product/ProductCustomizationTemplateEditor";
+import { ProductRelatedProductsEditor } from "@/components/product/ProductRelatedProductsEditor";
+import { ACTION_LABELS } from "@shared/actionLabels";
+import { classifySeverity } from "@shared/priceSanity";
 import { RecordForm } from "@/components/form/RecordForm";
 import { trpc } from "@/lib/trpc";
 import { confirm } from "@/lib/confirm";
@@ -146,10 +150,20 @@ export default function SimpleProductEditForm({
   const [brand, setBrand] = useState("");
   const [modelName, setModelName] = useState("");
   const [description, setDescription] = useState("");
+  const [internalName, setInternalName] = useState("");
+  const [storeTitle, setStoreTitle] = useState("");
+  const [seoTitle, setSeoTitle] = useState("");
+  const [shortTitle, setShortTitle] = useState("");
+  const [posLabel, setPosLabel] = useState("");
+  const [invoiceLabel, setInvoiceLabel] = useState("");
+  const [marketingCopy, setMarketingCopy] = useState("");
+  const [subDirty, setSubDirty] = useState({ customization: false, related: false });
   const [categoryId, setCategoryId] = useState<number | "">("");
   const [sku, setSku] = useState("");
   const [costPrice, setCostPrice] = useState("");
   const [costChangeReason, setCostChangeReason] = useState("");
+  const [mgrEmail, setMgrEmail] = useState("");
+  const [mgrPassword, setMgrPassword] = useState("");
   const [minStock, setMinStock] = useState("0");
   const [reorderPoint, setReorderPoint] = useState("0");
   const [isCustomizable, setIsCustomizable] = useState(false);
@@ -190,6 +204,13 @@ export default function SimpleProductEditForm({
       setBrand(d.brand ?? "");
       setModelName(d.modelName ?? "");
       setDescription(d.description ?? "");
+      setInternalName(d.internalName ?? "");
+      setStoreTitle(d.storeTitle ?? "");
+      setSeoTitle(d.seoTitle ?? "");
+      setShortTitle(d.shortTitle ?? "");
+      setPosLabel(d.posLabel ?? "");
+      setInvoiceLabel(d.invoiceLabel ?? "");
+      setMarketingCopy(d.marketingCopy ?? "");
       setCategoryId(d.categoryId ?? "");
       setIsCustomizable(d.isCustomizable);
       setAllowAutoCartRecommendations(d.allowAutoCartRecommendations);
@@ -279,13 +300,13 @@ export default function SimpleProductEditForm({
   const formSig = useMemo(
     // Codex #1010: هويّةُ الأمانة (الوسم + المودِع) جزءٌ من الحالة القابلة للتحرير — بلا إدراجها كان تغييرُها
     // وحده يُبقي `dirty=false` فتضيع بلا تحذيرٍ عند المغادرة. (`consignorName` عرضٌ فلا يدخل البصمة.)
-    () => JSON.stringify({ name, productType, brand, modelName, description, categoryId, sku, costPrice, minStock, reorderPoint, isCustomizable, allowAutoCartRecommendations, isActive, stockUsage, showInStore, allowBackorder, isConsignment: consignment.isConsignment, consignorId: consignment.consignorId, units, imagesSig }),
-    [name, productType, brand, modelName, description, categoryId, sku, costPrice, minStock, reorderPoint, isCustomizable, allowAutoCartRecommendations, isActive, stockUsage, showInStore, allowBackorder, consignment.isConsignment, consignment.consignorId, units, imagesSig]
+    () => JSON.stringify({ name, productType, brand, modelName, description, internalName, storeTitle, seoTitle, shortTitle, posLabel, invoiceLabel, marketingCopy, categoryId, sku, costPrice, minStock, reorderPoint, isCustomizable, allowAutoCartRecommendations, isActive, stockUsage, showInStore, allowBackorder, isConsignment: consignment.isConsignment, consignorId: consignment.consignorId, units, imagesSig }),
+    [name, productType, brand, modelName, description, internalName, storeTitle, seoTitle, shortTitle, posLabel, invoiceLabel, marketingCopy, categoryId, sku, costPrice, minStock, reorderPoint, isCustomizable, allowAutoCartRecommendations, isActive, stockUsage, showInStore, allowBackorder, consignment.isConsignment, consignment.consignorId, units, imagesSig]
   );
   useEffect(() => {
     if (hydrated && baseline.current === null) baseline.current = formSig;
   }, [hydrated, formSig]);
-  const dirty = (hydrated && baseline.current !== null && formSig !== baseline.current) || recipeSave.isDirty;
+  const dirty = (hydrated && baseline.current !== null && formSig !== baseline.current) || recipeSave.isDirty || subDirty.customization || subDirty.related;
   // الانتقال للتحرير المتقدّم يعيد التحميل من الخادم ⇒ نؤكّد قبل تجاهل تعديلات غير محفوظة.
   const goAdvanced = async () => {
     if (
@@ -341,7 +362,13 @@ export default function SimpleProductEditForm({
     setUnits((u) => [...u, { id: unitSeq.current++, name: "", factor: "", isBase: false, sellInStore: false, barcode: "", retail: "", wholesale: "", government: "" }]);
   const patchUnit = (id: number, patch: Partial<EditUnit>) =>
     setUnits((u) => u.map((x) => (x.id === id ? { ...x, ...patch } : x)));
-  const removeUnit = (id: number) => setUnits((u) => (u.length <= 1 ? u : u.filter((x) => x.id !== id)));
+  const removeUnit = (id: number) =>
+    setUnits((u) => {
+      if (u.length <= 1) return u;
+      const next = u.filter((x) => x.id !== id);
+      if (!next.some((x) => x.isBase)) next[0] = { ...next[0], isBase: true, factor: "1" };
+      return next;
+    });
   const setBaseUnit = (id: number) => setUnits((u) => u.map((x) => ({ ...x, isBase: x.id === id })));
 
   function validate(): string | null {
@@ -369,6 +396,16 @@ export default function SimpleProductEditForm({
     const issues = checkVariantSanity(costPrice, unitPricings);
     const blocker = issues.find((i) => i.level === "blocker");
     if (blocker) return blocker.message;
+    const oldCostVal = product.data?.variants[0]?.costPrice ?? null;
+    if (!isCostLocked && hydrated && oldCostVal != null && costPrice.trim() !== String(oldCostVal).trim()) {
+      const sev = classifySeverity(costPrice, { oldCost: oldCostVal });
+      if ((sev === "blocker" || sev === "catastrophic") && costChangeReason.trim().length < 10) {
+        return "تغيير التكلفة الجوهري يتطلب كتابة سبب رقابي حقيقي من 10 احرف على الاقل.";
+      }
+      if (sev === "catastrophic" && (!mgrEmail.trim() || !mgrPassword)) {
+        return "تغيير التكلفة الكارثي (10 اضعاف او اكثر) يتطلب ادخال بيانات اعتماد مدير ثان مستقل.";
+      }
+    }
     return null;
   }
 
@@ -413,14 +450,29 @@ export default function SimpleProductEditForm({
     }));
     const unitBarcodes: Record<string, string> = {};
     for (const u of units) { const b = u.barcode.trim(); if (b) unitBarcodes[u.name.trim()] = b; }
+    if (isCustomizable) {
+      const tpl = await utils.catalog.customizationTemplate.fetch({ productId });
+      if (!tpl || !tpl.isActive || tpl.fields.filter((f) => f.isActive).length === 0) {
+        throw new Error("احفظ حقلا مفعلا واحدا على الاقل في قسم حقول التخصيص قبل تفعيل قابل للتخصيص حتى لا يتعطل الشراء في المتجر.");
+      }
+    }
     const recipeSubmission = recipeSave.prepare();
+    const hasMgrApproval = Boolean(mgrEmail.trim() && mgrPassword);
     const res = await update.mutateAsync({
       productId,
+      ...(hasMgrApproval ? { managerApproval: { email: mgrEmail.trim(), password: mgrPassword } } : {}),
       name: finalName || null,
       productType: productType.trim() || null,
       brand: brand.trim() || null,
       modelName: modelName.trim() || null,
       description: description.trim() || null,
+      internalName: internalName.trim() || null,
+      storeTitle: storeTitle.trim() || null,
+      seoTitle: seoTitle.trim() || null,
+      shortTitle: shortTitle.trim() || null,
+      posLabel: posLabel.trim() || null,
+      invoiceLabel: invoiceLabel.trim() || null,
+      marketingCopy: marketingCopy.trim() || null,
       categoryId: categoryId === "" ? null : Number(categoryId),
       isConsignment: consignment.isConsignment,
       consignorId: consignment.consignorId,
@@ -457,8 +509,8 @@ export default function SimpleProductEditForm({
           size: null,
           costPrice: costPrice.trim(),
           costChangeReason:
-            Number(costPrice.trim() || 0) !== Number(product.data?.variants[0]?.costPrice ?? 0)
-              ? costChangeReason.trim() || "تعديل تكلفة من محرر السلعة البسيطة"
+            costPrice.trim() !== String(product.data?.variants[0]?.costPrice ?? "").trim()
+              ? costChangeReason.trim() || undefined
               : undefined,
           minStock: clampInt(minStock),
           reorderPoint: clampInt(reorderPoint),
@@ -487,7 +539,7 @@ export default function SimpleProductEditForm({
     return res;
   }
 
-  if (product.isLoading) return <div className="p-10 text-center text-muted-foreground">جارٍ التحميل…</div>;
+  if (product.isLoading) return <div className="p-10 text-center text-muted-foreground">{ACTION_LABELS.loading}</div>;
   if (!product.data) return <div className="p-10 text-center text-muted-foreground">المنتج غير موجود.</div>;
 
   const totalStock = Object.values(currentStock).reduce((s, q) => s + (q || 0), 0);
@@ -531,7 +583,7 @@ export default function SimpleProductEditForm({
             setConsignment(val);
             if (val.isConsignment) setAllowBackorder(false);
           }}
-          disabled={totalStock !== 0}
+          disabled={hasStock}
           disabledHint="لا يمكن تغيير وسم الأمانة والرصيد غير صفري — صفِّر المخزون أولاً."
         />
       )}
@@ -576,8 +628,14 @@ export default function SimpleProductEditForm({
         facts={aiProductFacts}
         productId={productId}
         onApply={(draft) => {
-          setName(draft.seoTitle || draft.shortTitle);
+          if (!name.trim()) setName(draft.seoTitle || draft.shortTitle);
           setDescription(draft.description);
+          setSeoTitle(draft.seoTitle);
+          setStoreTitle(draft.seoTitle);
+          setShortTitle(draft.shortTitle);
+          setPosLabel(draft.posLabel);
+          setInvoiceLabel(draft.invoiceLabel);
+          setMarketingCopy(draft.marketingCopy);
         }}
       />
 
@@ -745,15 +803,41 @@ export default function SimpleProductEditForm({
             )}
             {!isCostLocked &&
               hydrated &&
-              Number(costPrice.trim() || 0) !== Number(product.data?.variants[0]?.costPrice ?? 0) && (
-                <Input
-                  value={costChangeReason}
-                  onChange={(e) => setCostChangeReason(e.target.value)}
-                  placeholder="سبب تعديل التكلفة (اختياري — للتدقيق)"
-                  className="mt-1.5 h-8 text-xs"
-                  dir="auto"
-                />
-              )}
+              costPrice.trim() !== String(product.data?.variants[0]?.costPrice ?? "").trim() && (() => {
+                const sev = classifySeverity(costPrice, { oldCost: product.data?.variants[0]?.costPrice ?? null });
+                const mandatory = sev === "blocker" || sev === "catastrophic";
+                return (
+                  <div className="mt-1.5 space-y-1.5">
+                    <Input
+                      value={costChangeReason}
+                      onChange={(e) => setCostChangeReason(e.target.value)}
+                      placeholder={mandatory ? "سبب تعديل التكلفة الجوهري (الزامي — 10 احرف فاكثر)" : "سبب تعديل التكلفة (للتدقيق)"}
+                      className="h-8 text-xs"
+                      dir="auto"
+                    />
+                    {sev === "catastrophic" && (
+                      <div className="space-y-1 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-2">
+                        <p className="text-[11px] font-bold text-[var(--sem-warn)]">تغيير تكلفة كارثي — يتطلب اعتماد مدير ثان مستقل:</p>
+                        <Input
+                          value={mgrEmail}
+                          onChange={(e) => setMgrEmail(e.target.value)}
+                          placeholder="البريد او اسم المستخدم للمدير المعتمد"
+                          className="h-7 text-xs"
+                          dir="ltr"
+                        />
+                        <Input
+                          type="password"
+                          value={mgrPassword}
+                          onChange={(e) => setMgrPassword(e.target.value)}
+                          placeholder="كلمة مرور المدير المعتمد"
+                          className="h-7 text-xs"
+                          dir="ltr"
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             {!isCostLocked && (
               <SimpleEditCostCoach
                 costPrice={costPrice}
@@ -881,6 +965,18 @@ export default function SimpleProductEditForm({
         images={images}
         onImagesChange={setImages}
         productExists
+      />
+
+      {isCustomizable && (
+        <ProductCustomizationTemplateEditor
+          productId={productId}
+          enabled={isCustomizable}
+          onDirtyChange={(d) => setSubDirty((prev) => (prev.customization === d ? prev : { ...prev, customization: d }))}
+        />
+      )}
+      <ProductRelatedProductsEditor
+        productId={productId}
+        onDirtyChange={(d) => setSubDirty((prev) => (prev.related === d ? prev : { ...prev, related: d }))}
       />
 
       <ProductRecipeSection

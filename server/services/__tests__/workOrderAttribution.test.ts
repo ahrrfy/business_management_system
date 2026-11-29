@@ -21,7 +21,7 @@ import { ensureFinancialPostingGate } from "../reports/monthCloseGate";
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 
 const TABLES = [
   "deliveryOutbox", "deliveryEvents", "deliveryLedgerEntries", "deliveryConsignments",

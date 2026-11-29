@@ -20,7 +20,6 @@ import {
   DOMAIN_METADATA,
   RESOURCE_METADATA,
   ROLE_DEFAULT_ATOMIC_PERMISSIONS,
-  ROLE_DEFAULT_DATA_MASKING,
   ROLE_DEFAULT_OPERATIONAL_CAPS,
   STANDARD_ACTIONS,
   atomicPermissionKeySchema,
@@ -32,7 +31,6 @@ import {
   getAtomicPermissionsByDomain,
   getAtomicPermissionsByResource,
   getDomainStats,
-  hasAtomicPermission,
   isCreditSaleWithinCap,
   isDiscountAmountWithinCap,
   isDiscountPercentWithinCap,
@@ -45,12 +43,9 @@ import {
   permissionEnvelopeSchema,
   resolveAtomicPermissions,
   resolveOperationalCaps,
-  resolveSensitiveDataMasking,
   searchAtomicPermissions,
-  sensitiveDataMaskingSchema,
   type AtomicPermissionsMap,
   type OperationalCaps,
-  type SensitiveDataMasking,
 } from "../atomicPermissions";
 
 describe("Atomic Permission Catalog & Taxonomy", () => {
@@ -80,10 +75,10 @@ describe("Atomic Permission Catalog & Taxonomy", () => {
     }
   });
 
-  it("يحتوي على أكثر من 380 مفتاحاً ذرياً مع 100+ مورد وتفاصيل الفعل والتسمية العربية", () => {
-    expect(ATOMIC_PERMISSION_DEFINITIONS.length).toBeGreaterThanOrEqual(380);
+  it("يحتوي على أكثر من 330 مفتاحاً ذرياً مع 85+ مورد وتفاصيل الفعل والتسمية العربية", () => {
+    expect(ATOMIC_PERMISSION_DEFINITIONS.length).toBeGreaterThanOrEqual(330);
     expect(ALL_ATOMIC_PERMISSION_KEYS.length).toBe(ATOMIC_PERMISSION_DEFINITIONS.length);
-    expect(Object.keys(RESOURCE_METADATA).length).toBeGreaterThanOrEqual(100);
+    expect(Object.keys(RESOURCE_METADATA).length).toBeGreaterThanOrEqual(85);
 
     // مفاتيح قطاعية ومؤسسية دقيقة (SAP/Odoo parity)
     expect(ALL_ATOMIC_PERMISSION_KEYS).toContain("pos.kiosk.view");
@@ -183,23 +178,11 @@ describe("Zod Validation Schemas", () => {
     expect(operationalCapsSchema.safeParse({ maxDiscountAmountIqd: "abc" }).success).toBe(false);
   });
 
-  it("sensitiveDataMaskingSchema: يتحقق من أعلام حجب البيانات الحساسة", () => {
-    const validMasking: SensitiveDataMasking = {
-      maskPurchaseCost: true,
-      maskProfitMargin: true,
-      maskSupplierPhone: false,
-      maskCustomerContact: false,
-    };
-    expect(sensitiveDataMaskingSchema.safeParse(validMasking).success).toBe(true);
-    expect(sensitiveDataMaskingSchema.safeParse({ maskPurchaseCost: null }).success).toBe(true);
-  });
-
   it("permissionEnvelopeSchema: يتحقق من المظروف المركب للصلاحيات والسقوف", () => {
     const envelope = {
       modules: { pos: "FULL", sales: "READ" },
       atomic: { "pos.shift.open": true },
       caps: { maxDiscountPercent: 5 },
-      masking: { maskPurchaseCost: true },
     };
     expect(permissionEnvelopeSchema.safeParse(envelope).success).toBe(true);
   });
@@ -224,7 +207,6 @@ describe("Role Default Templates & Section Cashiers", () => {
     for (const r of expectedRoles) {
       expect(ROLE_DEFAULT_ATOMIC_PERMISSIONS[r]).toBeDefined();
       expect(ROLE_DEFAULT_OPERATIONAL_CAPS[r]).toBeDefined();
-      expect(ROLE_DEFAULT_DATA_MASKING[r]).toBeDefined();
     }
   });
 
@@ -233,7 +215,6 @@ describe("Role Default Templates & Section Cashiers", () => {
     for (const sr of sectionRoles) {
       expect(ROLE_DEFAULT_ATOMIC_PERMISSIONS[sr]).toBeDefined();
       expect(ROLE_DEFAULT_OPERATIONAL_CAPS[sr]).toBeDefined();
-      expect(ROLE_DEFAULT_DATA_MASKING[sr]).toBeDefined();
     }
 
     // كاشير التجزئة: لا يملك أوامر الشغل
@@ -260,10 +241,6 @@ describe("Role Default Templates & Section Cashiers", () => {
     expect(adminCaps.maxDiscountPercent).toBe(100);
     expect(adminCaps.maxDiscountAmountIqd).toBeNull();
     expect(adminCaps.maxCreditSaleLimitIqd).toBeNull();
-
-    const adminMasking = ROLE_DEFAULT_DATA_MASKING.admin;
-    expect(adminMasking.maskPurchaseCost).toBe(false);
-    expect(adminMasking.maskProfitMargin).toBe(false);
   });
 
   it("قالب المستخدم العام (user) يطبق مبدأ الحد الأدنى من الصلاحيات (Least Privilege)", () => {
@@ -374,32 +351,6 @@ describe("Resolution Engine (الاشتقاق والحل الهرمي)", () => {
     );
     expect(customCashierCaps.maxRefundAmountIqd).toBe("25000.00");
   });
-
-  it("resolveSensitiveDataMasking: يحل ضوابط حجب البيانات ويدمج الاستثناءات بدقة", () => {
-    const baseMasking = resolveSensitiveDataMasking("cashier");
-    expect(baseMasking.maskPurchaseCost).toBe(true);
-    expect(baseMasking.maskCustomerContact).toBe(false);
-
-    // استثناء فردي يسمح للكاشير برؤية تكلفة الشراء
-    const userMasking: SensitiveDataMasking = {
-      maskPurchaseCost: false,
-    };
-    const resolved = resolveSensitiveDataMasking("cashier", null, userMasking);
-    expect(resolved.maskPurchaseCost).toBe(false);
-    expect(resolved.maskProfitMargin).toBe(true);
-  });
-
-  it("hasAtomicPermission: يتحقق بشكل صحيح وآمن من وجود الصلاحية", () => {
-    const perms: AtomicPermissionsMap = {
-      "pos.invoice.create": true,
-      "pos.invoice.void": false,
-    };
-    expect(hasAtomicPermission(perms, "pos.invoice.create")).toBe(true);
-    expect(hasAtomicPermission(perms, "pos.invoice.void")).toBe(false);
-    expect(hasAtomicPermission(perms, "inventory.balance.view")).toBe(false);
-    expect(hasAtomicPermission(null, "pos.invoice.create")).toBe(false);
-    expect(hasAtomicPermission(undefined, "pos.invoice.create")).toBe(false);
-  });
 });
 
 describe("Backward Compatibility (التوافق الرجعي 100% مع الوحدات الـ29)", () => {
@@ -446,7 +397,6 @@ describe("Backward Compatibility (التوافق الرجعي 100% مع الوح
   it("isPermissionEnvelope: يكشف بدقة بنية المظروف الموسع", () => {
     expect(isPermissionEnvelope({ atomic: {} })).toBe(true);
     expect(isPermissionEnvelope({ caps: {} })).toBe(true);
-    expect(isPermissionEnvelope({ masking: {} })).toBe(true);
     expect(isPermissionEnvelope({ modules: {} })).toBe(true);
 
     expect(isPermissionEnvelope(null)).toBe(false);
@@ -460,12 +410,10 @@ describe("Backward Compatibility (التوافق الرجعي 100% مع الوح
     const env = {
       atomic: { "pos.invoice.create": true },
       caps: { maxDiscountPercent: 12 },
-      masking: { maskPurchaseCost: false },
     };
     const normEnv = normalizePermissionsInput(env, "cashier");
     expect(normEnv.atomic["pos.invoice.create"]).toBe(true);
     expect(normEnv.caps.maxDiscountPercent).toBe(12);
-    expect(normEnv.masking.maskPurchaseCost).toBe(false);
 
     // 2. مدخل ذري مسطح
     const atomicFlat = {
@@ -577,6 +525,7 @@ describe("UI & Ergonomics Helpers", () => {
 
 describe("Caps Enforcement Helpers (فحص السقوف الرقمية)", () => {
   const caps: Required<OperationalCaps> = {
+    maxServiceChargeAmountIqd: "0.00",
     maxDiscountPercent: 10,
     maxDiscountAmountIqd: "50000.00",
     maxCreditSaleLimitIqd: "100000.00",

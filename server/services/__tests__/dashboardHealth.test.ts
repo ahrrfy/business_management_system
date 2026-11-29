@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TrpcContext } from "../../context";
-import { appRouter } from "../../routers";
+import { getExecutiveCommandCenter } from "../../routers/executiveRouter";
 import { truncateTables } from "./__testUtils__";
 
 vi.mock("../arRemindersService", () => ({
@@ -33,7 +33,7 @@ describe("dashboard source health", () => {
       },
     } as unknown as TrpcContext;
 
-    const result = await appRouter.createCaller(context).executive.commandCenter();
+    const result = await getExecutiveCommandCenter(context.user! as never);
 
     expect(result.health.status).toBe("degraded");
     expect(result.health.partialErrors).toContainEqual({

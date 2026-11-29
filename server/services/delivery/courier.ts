@@ -16,6 +16,7 @@ import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 // (أو الكاشير على الهاتف معه)، فلا مجال لرسالةٍ تصف الحالة وتقف. كلُّ رفضٍ رقميّ يذكر
 // **الرقمين والفرق واتّجاهه**، وكلُّ رفضٍ حالة يذكر **الحالة القائمة والخطوة الناقصة باسم زرّها
 // في شاشة «توصيلاتي»** («قبول الطلب» ⇐ «استلمت الطرد» ⇐ «خرج للتوصيل» ⇐ «تم التسليم»).
+import { timingSafeEqual } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { assertNotReturnDeclared, declareConsignmentReturn } from "./declaredReturn";
@@ -154,6 +155,7 @@ export interface MyDeliveryRow {
   aftercareExecutionId?: number | null;
   codClaimVersion?: number;
   courierAckClaimVersion?: number;
+  requiresHandshakeOtp?: boolean;
 }
 
 export interface MyDeliveriesResult {
@@ -278,6 +280,7 @@ export async function listMyDeliveries(
       consignmentDeliveryFee: isFree
         ? String(r.deliveryWaivedAmount ?? "0")
         : String(r.shippingCost ?? "0"),
+      requiresHandshakeOtp: true,
     };
     (r.status === "DELIVERED" ? delivered : toDeliver).push(row);
   }
@@ -291,6 +294,7 @@ export async function listMyDeliveries(
     consignmentNumber: deliveryConsignments.consignmentNumber,
     sourceType: deliveryConsignments.sourceType,
     sourceId: deliveryConsignments.sourceId,
+    invoiceId: deliveryConsignments.invoiceId,
     fulfillmentRequestId: deliveryConsignments.fulfillmentRequestId,
     aftercareExecutionId: deliveryConsignments.aftercareExecutionId,
     codClaimVersion: deliveryConsignments.codClaimVersion,
@@ -366,6 +370,21 @@ export async function listMyDeliveries(
       .orderBy(desc(deliveryConsignments.id)),
   ]);
   const cnRows = [...openConsignmentRows, ...deliveredConsignmentRows];
+  const cnInvoiceIds = Array.from(
+    new Set(cnRows.map((r) => (r.invoiceId != null ? Number(r.invoiceId) : 0)).filter((id) => id > 0)),
+  );
+  const linkedOnlineInvoiceIds = new Set<number>(
+    cnInvoiceIds.length > 0
+      ? (
+          await db
+            .select({ invoiceId: onlineOrders.invoiceId })
+            .from(onlineOrders)
+            .where(inArray(onlineOrders.invoiceId, cnInvoiceIds))
+        )
+          .map((row) => Number(row.invoiceId))
+          .filter((id) => id > 0)
+      : [],
+  );
 
   for (const r of cnRows) {
     const consignmentDue = Decimal.max(
@@ -443,6 +462,9 @@ export async function listMyDeliveries(
         | "COUNTER"
         | "SHOP",
       consignmentDeliveryFee: r.deliveryFee ? String(r.deliveryFee) : null,
+      requiresHandshakeOtp:
+        r.sourceType === "ONLINE_ORDER" ||
+        (r.invoiceId != null && linkedOnlineInvoiceIds.has(Number(r.invoiceId))),
     };
     (r.parcelStatus === "DELIVERED" ? delivered : toDeliver).push(row);
   }
@@ -546,6 +568,7 @@ export async function listMyDeliveries(
           invoiceReferences: members.map(
             (row) => mappingById.get(row.id)!.invoiceNumber,
           ),
+          requiresHandshakeOtp: members.some((row) => Boolean(row.requiresHandshakeOtp)),
         });
       }
       list.splice(0, list.length, ...standalone);
@@ -567,6 +590,78 @@ export async function listMyDeliveries(
     toDeliver,
     delivered,
   };
+}
+
+function assertVerifiedHandshakeOtp(
+  order: { orderNumber: string; createdAt: Date | string | number },
+  providedOtp: string | null | undefined,
+  docLabel: string,
+): void {
+  const clean = (providedOtp ?? "").trim();
+  if (!/^\d{4}$/.test(clean)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: `تعذر اتمام تسليم الطلب ${docLabel}`,
+        why: "يتطلب تسليم طلب المتجر ادخال رمز تسليم العميل السري (Handshake OTP) المكون من 4 ارقام",
+        doThis: "اطلب رمز التحقق المكون من 4 ارقام الظاهر في صفحة تتبع الطلب لدى العميل وادخله للتأكيد",
+      }),
+    });
+  }
+  const expectedOtp = computeOrderDeliveryOtp(order.orderNumber, order.createdAt);
+  const cleanBuf = Buffer.from(clean, "utf8");
+  const expectedBuf = Buffer.from(expectedOtp, "utf8");
+  if (cleanBuf.length !== expectedBuf.length || !timingSafeEqual(cleanBuf, expectedBuf)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: `تعذر اتمام تسليم الطلب ${docLabel}`,
+        why: "رمز تسليم العميل (Handshake OTP) غير متطابق مع الرمز الصادر للطلب",
+        doThis: "تأكد من ادخال رمز التحقق الصحيح المكون من 4 ارقام من العميل يدا بيد",
+      }),
+    });
+  }
+}
+
+async function findConsignmentOnlineOrderTx(
+  tx: Tx,
+  cn: { sourceType: string | null; sourceId: number | null; invoiceId: number | null },
+): Promise<{ id: number; orderNumber: string; createdAt: Date } | null> {
+  if (cn.sourceType === "ONLINE_ORDER" && cn.sourceId != null && Number(cn.sourceId) > 0) {
+    const [bySource] = await tx
+      .select({
+        id: onlineOrders.id,
+        orderNumber: onlineOrders.orderNumber,
+        createdAt: onlineOrders.createdAt,
+      })
+      .from(onlineOrders)
+      .where(eq(onlineOrders.id, Number(cn.sourceId)))
+      .limit(1);
+    if (bySource) return bySource;
+  }
+  if (cn.invoiceId != null && Number(cn.invoiceId) > 0) {
+    const [byInvoice] = await tx
+      .select({
+        id: onlineOrders.id,
+        orderNumber: onlineOrders.orderNumber,
+        createdAt: onlineOrders.createdAt,
+      })
+      .from(onlineOrders)
+      .where(eq(onlineOrders.invoiceId, Number(cn.invoiceId)))
+      .limit(1);
+    if (byInvoice) return byInvoice;
+  }
+  return null;
+}
+
+function extractSpoofedEvidenceOtp(text?: string | null): string | null {
+  if (!text) return null;
+  const bracketMatch = text.match(/\[رمز التسليم:\s*([^\]]+)\]/);
+  if (bracketMatch) return bracketMatch[1].trim();
+  const inlineMatch = text.match(/Handshake OTP\s*:?\s*(\d{4})/i);
+  if (inlineMatch) return inlineMatch[1].trim();
+  if (/Handshake OTP|رمز تسليم العميل/i.test(text)) return "INVALID_CLAIMED_OTP";
+  return null;
 }
 
 export interface ConfirmDeliveryResult {
@@ -667,24 +762,6 @@ export async function confirmCourierDelivery(
       });
     }
 
-    // التحقق من رمز التسليم السري للعميل (Delivery Handshake OTP)
-    if (input.handshakeOtp != null && input.handshakeOtp.trim() !== "") {
-      const expectedOtp = computeOrderDeliveryOtp(
-        order.orderNumber,
-        order.createdAt,
-      );
-      if (input.handshakeOtp.trim() !== expectedOtp) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: appErrorMessage({
-            what: `تعذّر إتمام تسليم الطلب ${order.orderNumber}`,
-            why: "رمز تسليم العميل (Handshake OTP) غير متطابق مع الرمز الصادر للطلب",
-            doThis:
-              "تأكد من إدخال رمز التحقق المكون من 4 أرقام من العميل يداً بيد",
-          }),
-        });
-      }
-    }
     // يجب أن يكون مُرسَلاً (SHIPPED) أو مُسلَّماً (DELIVERED — استرداد idempotent). غيرهما: لم يُجهَّز بعد.
     if (order.status !== "SHIPPED" && order.status !== "DELIVERED") {
       throw new TRPCError({
@@ -764,6 +841,10 @@ export async function confirmCourierDelivery(
           doThis: `اختم التسليم من بطاقة الإرسالية ${cnDup.n} في «توصيلاتي»، ومنها يجري التوريد`,
         }),
       });
+    }
+
+    if (input.handshakeOtp != null && String(input.handshakeOtp).trim() !== "") {
+      assertVerifiedHandshakeOtp(order, input.handshakeOtp, order.orderNumber);
     }
 
     // القيمة المُحصَّلة تُشتقّ من **الفاتورة** (صافي − مسدَّد) لا من حالة الطلب ⇒ التأكيد idempotent
@@ -1344,7 +1425,9 @@ export async function confirmConsignmentDelivery(
        * سلوك بلا عجز: الحقل يُتجاهَل تماماً (لا قيدَ SHORTFALL_ASSIGNED يُكتَب).
        */
       shortfallReason?: string;
+      handshakeOtp?: string | null;
     };
+    handshakeOtp?: string | null;
     /**
      * م١ (PR-4، العيب ج) — **بوّابةُ المندوب**: ما قبضه فعلاً إن قلّ عن المتبقّي (غيابُه = المتبقّي
      * كاملاً كما كان الختم دائماً). كان الختمُ من البوّابة يشترط التطابق التامّ فلا مسارَ للعجز
@@ -1478,6 +1561,26 @@ export async function confirmConsignmentDelivery(
           });
         assertViewedClaim(leader);
         assertViewedMembers(members.map((member) => Number(member.id)), members.length !== allMembers.length);
+        if (input.handshakeOtp != null && String(input.handshakeOtp).trim() !== "") {
+          let matchedAnyOnline = false;
+          for (const member of members) {
+            const linkedOnline = await findConsignmentOnlineOrderTx(tx, member);
+            if (linkedOnline) {
+              matchedAnyOnline = true;
+              assertVerifiedHandshakeOtp(linkedOnline, input.handshakeOtp, leader.consignmentNumber);
+            }
+          }
+          if (!matchedAnyOnline) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: `تعذر ختم تسليم الارسالية ${leader.consignmentNumber}`,
+                why: "تم تقديم رمز تسليم سري (Handshake OTP) لارسالية غير مرتبطة بطلب متجر",
+                doThis: "احذف حقل رمز التسليم السري ووثق مصدر التأكيد الحقيقي للارسالية",
+              }),
+            });
+          }
+        }
         const invoiceRows = await tx
           .select()
           .from(invoices)
@@ -1746,6 +1849,30 @@ export async function confirmConsignmentDelivery(
             "افتح بطاقة الطرد في صفحة الإرساليات وراجع سجلّه: إن كان أُغلق خطأً فأعِد إسناده من جديد؛ وإن كان قد سُلّم فعلاً فلا حاجة إلى ختمٍ ثانٍ",
         }),
       });
+    }
+
+    if (!options.shipmentMember || input.statementWitness) {
+      const linkedOnline = await findConsignmentOnlineOrderTx(tx, cn);
+      const spoofedOtp = extractSpoofedEvidenceOtp(
+        input.collectionEvidence ?? input.statementWitness?.statementNumber ?? null,
+      );
+      const candidateOtp =
+        input.handshakeOtp ??
+        input.statementWitness?.handshakeOtp ??
+        spoofedOtp;
+      if (candidateOtp != null && String(candidateOtp).trim() !== "" && !linkedOnline) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: `تعذر ختم تسليم الارسالية ${cn.consignmentNumber}`,
+            why: "تم تقديم رمز تسليم سري (Handshake OTP) لارسالية غير مرتبطة بطلب متجر",
+            doThis: "احذف حقل رمز التسليم السري ووثق مصدر التأكيد الحقيقي للارسالية",
+          }),
+        });
+      }
+      if (linkedOnline && candidateOtp != null && String(candidateOtp).trim() !== "") {
+        assertVerifiedHandshakeOtp(linkedOnline, candidateOtp, cn.consignmentNumber);
+      }
     }
 
     const deliveredAt = new Date();

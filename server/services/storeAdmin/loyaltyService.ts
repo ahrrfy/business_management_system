@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, sql } from "drizzle-orm";
 
 import { appErrorMessage } from "../../../shared/errors";
 import {
@@ -764,7 +764,7 @@ export async function redeemStorefrontLoyaltyPoints(input: {
       });
     }
 
-    const account = (
+    let account = (
       await tx
         .select()
         .from(loyaltyAccounts)
@@ -777,6 +777,10 @@ export async function redeemStorefrontLoyaltyPoints(input: {
         .for("update")
         .limit(1)
     )[0];
+    if (account && program.expiresAfterDays != null && Number(program.expiresAfterDays) > 0) {
+      const refreshedBalance = await expireAccountPointsInTx(tx, account, program, new Date());
+      account = { ...account, pointsBalance: refreshedBalance };
+    }
     const availableBalance = round2(money(account?.pointsBalance ?? "0"));
     if (!account || availableBalance.lt(input.points)) {
       throw new TRPCError({
@@ -994,7 +998,388 @@ export async function redeemStorefrontLoyaltyPoints(input: {
   );
 }
 
+let lastLoyaltyExpirySweepAtMs = 0;
+let lastLoyaltyExpiryCursorId = 0;
+const LOYALTY_EXPIRY_SWEEP_TTL_MS = 60_000;
+
+async function expireAccountPointsInTx(
+  tx: Tx,
+  account: { id: number; customerId: number; pointsBalance: string },
+  program: { id: number; name: string; expiresAfterDays: number | null },
+  now: Date,
+): Promise<string> {
+  const days = Number(program.expiresAfterDays ?? 0);
+  const currentBalance = round2(money(account.pointsBalance ?? "0"));
+  if (!Number.isFinite(days) || days <= 0 || currentBalance.lte(0)) {
+    return toDbMoney(currentBalance);
+  }
+  const cutoffMs = now.getTime() - days * 24 * 60 * 60 * 1000;
+  const ledgerRows = await tx
+    .select({
+      id: loyaltyLedgerEntries.id,
+      pointsDelta: loyaltyLedgerEntries.pointsDelta,
+      createdAt: loyaltyLedgerEntries.createdAt,
+    })
+    .from(loyaltyLedgerEntries)
+    .where(eq(loyaltyLedgerEntries.accountId, Number(account.id)))
+    .orderBy(asc(loyaltyLedgerEntries.id));
+
+  let agedPositive = money(0);
+  let totalOutflows = money(0);
+  let lastAgedId = 0;
+  for (const entry of ledgerRows) {
+    const delta = money(entry.pointsDelta ?? 0);
+    const createdMs = entry.createdAt instanceof Date
+      ? entry.createdAt.getTime()
+      : new Date(String(entry.createdAt)).getTime();
+    if (delta.gt(0)) {
+      if (Number.isFinite(createdMs) && createdMs <= cutoffMs) {
+        agedPositive = agedPositive.plus(delta);
+        lastAgedId = Number(entry.id);
+      }
+    } else if (delta.lt(0)) {
+      totalOutflows = totalOutflows.plus(delta.abs());
+    }
+  }
+
+  const unconsumedExpired = round2(Decimal.max(0, agedPositive.minus(totalOutflows)));
+  const toExpire = round2(Decimal.min(currentBalance, unconsumedExpired));
+  if (toExpire.lte(0)) {
+    return toDbMoney(currentBalance);
+  }
+
+  const nextBalance = round2(Decimal.max(0, currentBalance.minus(toExpire)));
+  const idempotencyKey = `LOY-EXP:${account.id}:${lastAgedId}:${toDbMoney(toExpire)}`;
+
+  const already = (
+    await tx
+      .select({ id: loyaltyLedgerEntries.id })
+      .from(loyaltyLedgerEntries)
+      .where(eq(loyaltyLedgerEntries.idempotencyKey, idempotencyKey))
+      .limit(1)
+  )[0];
+  if (already) {
+    return toDbMoney(currentBalance);
+  }
+
+  await tx
+    .update(loyaltyAccounts)
+    .set({ pointsBalance: toDbMoney(nextBalance) })
+    .where(eq(loyaltyAccounts.id, Number(account.id)));
+
+  await tx.insert(loyaltyLedgerEntries).values({
+    accountId: Number(account.id),
+    customerId: Number(account.customerId),
+    onlineOrderId: null,
+    entryType: "EXPIRE",
+    pointsDelta: toDbMoney(toExpire.negated()),
+    balanceAfter: toDbMoney(nextBalance),
+    idempotencyKey,
+    note: `انتهاء صلاحية النقاط المكتسبة بعد مرور ${days} يوما وفق قاعدة FIFO`,
+  });
+
+  return toDbMoney(nextBalance);
+}
+
+export async function sweepExpiredLoyaltyPoints(options?: {
+  force?: boolean;
+  now?: Date;
+  customerId?: number;
+}): Promise<{ expiredAccounts: number; expiredPoints: string }> {
+  const db = getDb();
+  if (!db || typeof (db as { select?: unknown }).select !== "function") {
+    return { expiredAccounts: 0, expiredPoints: "0.00" };
+  }
+  const now = options?.now ?? new Date();
+  if (
+    !options?.force &&
+    options?.customerId == null &&
+    now.getTime() - lastLoyaltyExpirySweepAtMs < LOYALTY_EXPIRY_SWEEP_TTL_MS
+  ) {
+    return { expiredAccounts: 0, expiredPoints: "0.00" };
+  }
+  if (options?.customerId == null) {
+    lastLoyaltyExpirySweepAtMs = now.getTime();
+  }
+
+  const BATCH_LIMIT = 200;
+  const MAX_BATCHES = options?.customerId != null ? 1 : 25;
+  let cursorId = options?.customerId != null ? 0 : lastLoyaltyExpiryCursorId;
+  let wrappedAround = false;
+  let expiredAccounts = 0;
+  let expiredPointsTotal = money(0);
+
+  for (let batchIdx = 0; batchIdx < MAX_BATCHES; batchIdx++) {
+    const candidates = await db
+      .select({
+        accountId: loyaltyAccounts.id,
+        customerId: loyaltyAccounts.customerId,
+        programId: loyaltyAccounts.programId,
+      })
+      .from(loyaltyAccounts)
+      .innerJoin(loyaltyPrograms, eq(loyaltyAccounts.programId, loyaltyPrograms.id))
+      .where(
+        and(
+          gt(loyaltyAccounts.id, cursorId),
+          sql`${loyaltyAccounts.pointsBalance} > 0`,
+          sql`${loyaltyPrograms.expiresAfterDays} IS NOT NULL AND ${loyaltyPrograms.expiresAfterDays} > 0`,
+          options?.customerId != null ? eq(loyaltyAccounts.customerId, options.customerId) : undefined,
+        ),
+      )
+      .orderBy(asc(loyaltyAccounts.id))
+      .limit(BATCH_LIMIT);
+
+    if (candidates.length === 0) {
+      if (options?.customerId == null && cursorId > 0 && !wrappedAround) {
+        cursorId = 0;
+        wrappedAround = true;
+        continue;
+      }
+      cursorId = 0;
+      break;
+    }
+
+    for (const cand of candidates) {
+      const expiredDelta = await retryOnDeadlock(() =>
+        withTx(async (tx) => {
+          await tx
+            .select({ id: customers.id })
+            .from(customers)
+            .where(eq(customers.id, Number(cand.customerId)))
+            .for("update")
+            .limit(1);
+          const prog = (
+            await tx
+              .select()
+              .from(loyaltyPrograms)
+              .where(eq(loyaltyPrograms.id, Number(cand.programId)))
+              .for("update")
+              .limit(1)
+          )[0];
+          const acc = (
+            await tx
+              .select()
+              .from(loyaltyAccounts)
+              .where(eq(loyaltyAccounts.id, Number(cand.accountId)))
+              .for("update")
+              .limit(1)
+          )[0];
+          if (!prog || !acc) return money(0);
+          const before = round2(money(acc.pointsBalance ?? "0"));
+          const afterStr = await expireAccountPointsInTx(tx, acc, prog, now);
+          const after = round2(money(afterStr));
+          return round2(Decimal.max(0, before.minus(after)));
+        }),
+      );
+      if (expiredDelta.gt(0)) {
+        expiredAccounts += 1;
+        expiredPointsTotal = expiredPointsTotal.plus(expiredDelta);
+      }
+    }
+
+    cursorId = Number(candidates[candidates.length - 1]!.accountId);
+    if (candidates.length < BATCH_LIMIT) {
+      cursorId = 0;
+      break;
+    }
+  }
+
+  if (options?.customerId == null) {
+    lastLoyaltyExpiryCursorId = cursorId;
+  }
+
+  return {
+    expiredAccounts,
+    expiredPoints: toDbMoney(round2(expiredPointsTotal)),
+  };
+}
+
+export async function adjustLoyaltyPoints(
+  input: {
+    customerId: number;
+    programId?: number;
+    pointsDelta: string;
+    reason: string;
+    idempotencyKey: string;
+  },
+  actorUserId: number,
+) {
+  const delta = round2(money(input.pointsDelta));
+  if (!delta.isFinite() || delta.eq(0)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "قيمة تسوية النقاط غير صالحة",
+        why: "يجب ان يكون مقدار التغيير في النقاط رقما موجبا او سالبا غير صفري",
+        doThis: "ادخل عدد النقاط المراد اضافتها او خصمها ثم اعد المحاولة",
+      }),
+    });
+  }
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 4) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب التسوية مطلوب",
+        why: "التسوية اليدوية لدفتر الولاء تتطلب بيانا تدقيقيا لا يقل عن 4 احرف",
+        doThis: "اكتب سبب التسوية بوضوح ثم احفظ الحركة",
+      }),
+    });
+  }
+  const cleanIdem = input.idempotencyKey.trim();
+
+  return retryOnDeadlock(() =>
+    withTx(async (tx) => {
+      const existing = (
+        await tx
+          .select()
+          .from(loyaltyLedgerEntries)
+          .where(eq(loyaltyLedgerEntries.idempotencyKey, cleanIdem))
+          .limit(1)
+      )[0];
+      if (existing) {
+        return {
+          outcome: "REPLAYED" as const,
+          accountId: Number(existing.accountId),
+          pointsDelta: toDbMoney(existing.pointsDelta),
+          balanceAfter: toDbMoney(existing.balanceAfter),
+        };
+      }
+
+      const customer = (
+        await tx
+          .select({ id: customers.id, deletedAt: customers.deletedAt })
+          .from(customers)
+          .where(eq(customers.id, input.customerId))
+          .for("update")
+          .limit(1)
+      )[0];
+      if (!customer || customer.deletedAt != null) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "العميل غير موجود",
+            why: "لم يعثر على سجل عميل نشط بالمعرف المحدد",
+            doThis: "اختر عميلا نشطا من قائمة البحث ثم اعد المحاولة",
+          }),
+        });
+      }
+
+      const program = input.programId
+        ? (
+            await tx
+              .select()
+              .from(loyaltyPrograms)
+              .where(eq(loyaltyPrograms.id, input.programId))
+              .for("update")
+              .limit(1)
+          )[0]
+        : (
+            await tx
+              .select()
+              .from(loyaltyPrograms)
+              .orderBy(desc(loyaltyPrograms.status), desc(loyaltyPrograms.updatedAt))
+              .for("update")
+              .limit(1)
+          )[0];
+
+      if (!program) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يوجد برنامج ولاء معرف",
+            why: "لم ينشأ اي برنامج ولاء في النظام لربط حساب النقاط به",
+            doThis: "انشئ واحفظ قواعد برنامج الولاء اولا ثم نفذ التسوية",
+          }),
+        });
+      }
+
+      let account = (
+        await tx
+          .select()
+          .from(loyaltyAccounts)
+          .where(
+            and(
+              eq(loyaltyAccounts.programId, Number(program.id)),
+              eq(loyaltyAccounts.customerId, input.customerId),
+            ),
+          )
+          .for("update")
+          .limit(1)
+      )[0];
+
+      if (!account) {
+        if (delta.lt(0)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "رصيد نقاط العميل لا يكفي للخصم",
+              why: "لا يملك هذا العميل رصيد نقاط حالي في برنامج الولاء",
+              doThis: "تحقق من العميل او ادخل قيمة تسوية موجبة",
+            }),
+          });
+        }
+        const inserted = await tx.insert(loyaltyAccounts).values({
+          programId: Number(program.id),
+          customerId: input.customerId,
+          pointsBalance: "0.00",
+        });
+        const newId = extractInsertId(inserted);
+        account = (
+          await tx
+            .select()
+            .from(loyaltyAccounts)
+            .where(eq(loyaltyAccounts.id, newId))
+            .for("update")
+            .limit(1)
+        )[0]!;
+      } else if (program.expiresAfterDays != null && Number(program.expiresAfterDays) > 0) {
+        const refreshed = await expireAccountPointsInTx(tx, account, program, new Date());
+        account = { ...account, pointsBalance: refreshed };
+      }
+
+      const currentBalance = round2(money(account.pointsBalance ?? "0"));
+      const nextBalance = round2(currentBalance.plus(delta));
+      if (nextBalance.lt(0)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "لا يمكن جعل رصيد النقاط سالبا",
+            why: `الرصيد المتاح حاليا ${toDbMoney(currentBalance)} نقطة بينما التسوية المطلوبة ${toDbMoney(delta)} نقطة`,
+            doThis: "ادخل قيمة خصم لا تتجاوز الرصيد المتاح للعميل",
+          }),
+        });
+      }
+
+      await tx
+        .update(loyaltyAccounts)
+        .set({ pointsBalance: toDbMoney(nextBalance) })
+        .where(eq(loyaltyAccounts.id, Number(account.id)));
+
+      await tx.insert(loyaltyLedgerEntries).values({
+        accountId: Number(account.id),
+        customerId: input.customerId,
+        onlineOrderId: null,
+        entryType: "ADJUSTMENT",
+        pointsDelta: toDbMoney(delta),
+        balanceAfter: toDbMoney(nextBalance),
+        idempotencyKey: cleanIdem,
+        note: cleanReason.slice(0, 255),
+        createdBy: actorUserId,
+      });
+
+      return {
+        outcome: "APPLIED" as const,
+        accountId: Number(account.id),
+        pointsDelta: toDbMoney(delta),
+        balanceAfter: toDbMoney(nextBalance),
+      };
+    }),
+  );
+}
+
 export async function loyaltyOverview(limit = 30) {
+  await sweepExpiredLoyaltyPoints().catch(() => undefined);
   const db = getDb();
   if (!db) return { accounts: [], totalPoints: "0" };
   const accounts = await db
@@ -1024,6 +1409,7 @@ export async function listLoyaltyLedgerEntries(input?: {
   limit?: number;
   entryType?: LoyaltyLedgerEntryType;
 }) {
+  await sweepExpiredLoyaltyPoints().catch(() => undefined);
   const db = getDb();
   if (!db) return [];
   const safeLimit = Math.min(Math.max(input?.limit ?? 100, 1), 200);

@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { confirm } from "@/lib/confirm";
+import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 
@@ -24,6 +25,7 @@ type Row = {
   id: number;
   productId: number;
   productName: string;
+  status: "DRAFT" | "APPROVED";
   content: {
     seoTitle?: string | null;
     posLabel?: string | null;
@@ -33,6 +35,8 @@ type Row = {
   promptVersion: string;
   model: string;
   createdAt: string | Date;
+  eventsCount: number;
+  lastEventNote: string | null;
 };
 
 const dateFmt = new Intl.DateTimeFormat("ar-IQ-u-nu-latn", {
@@ -51,12 +55,22 @@ export default function ProductContentDrafts() {
   const [busyId, setBusyId] = useState<number | null>(null);
   const query = trpc.catalog.listPendingContentDrafts.useQuery({ limit: 200 });
   const apply = trpc.catalog.applyContentDraft.useMutation({
+    onSuccess: () => {
+      notify.ok("تم تطبيق مسودة المحتوى على المنتج وحفظ نسخة التراجع");
+      void utils.catalog.invalidate();
+    },
+    onError: (e) => notify.err(e, "تعذر تطبيق مسودة المحتوى"),
     onSettled: () => {
       setBusyId(null);
       void utils.catalog.listPendingContentDrafts.invalidate();
     },
   });
   const decide = trpc.catalog.decideContentDraft.useMutation({
+    onSuccess: () => {
+      notify.ok("تم تحديث قرار مسودة المحتوى");
+      void utils.catalog.invalidate();
+    },
+    onError: (e) => notify.err(e, "تعذر تحديث قرار المسودة"),
     onSettled: () => {
       setBusyId(null);
       void utils.catalog.listPendingContentDrafts.invalidate();
@@ -69,10 +83,15 @@ export default function ProductContentDrafts() {
         id: Number(r.id),
         productId: Number(r.productId),
         productName: String(r.productName ?? ""),
+        status: (r as { status?: string }).status === "APPROVED" ? "APPROVED" : "DRAFT",
         content: (r.content ?? null) as Row["content"],
         promptVersion: String(r.promptVersion ?? ""),
         model: String(r.model ?? ""),
         createdAt: r.createdAt as string | Date,
+        eventsCount: Array.isArray((r as { events?: unknown[] }).events) ? ((r as { events: unknown[] }).events.length) : 0,
+        lastEventNote: Array.isArray((r as { events?: Array<{ note?: string | null }> }).events)
+          ? ((r as { events: Array<{ note?: string | null }> }).events[0]?.note ?? null)
+          : null,
       })),
     [query.data],
   );
@@ -146,12 +165,22 @@ export default function ProductContentDrafts() {
       },
       {
         id: "meta",
-        header: "المصدر",
+        header: "الحالة والسجل",
         cell: ({ row }) => (
           <div className="flex flex-col gap-1">
-            <Badge variant="outline" className="w-fit text-[10px]">
-              {row.original.promptVersion.includes("vision") ? "بصريّ" : "نصّيّ"}
-            </Badge>
+            <div className="flex flex-wrap items-center gap-1">
+              <Badge variant={row.original.status === "APPROVED" ? "default" : "outline"} className="w-fit text-[10px]">
+                {row.original.status === "APPROVED" ? "معتمدة بانتظار التطبيق" : "مسودة جديدة"}
+              </Badge>
+              <Badge variant="outline" className="w-fit text-[10px]">
+                {row.original.promptVersion.includes("vision") ? "بصري" : "نصي"}
+              </Badge>
+            </div>
+            {row.original.eventsCount > 0 && (
+              <span className="text-[10px] text-muted-foreground">
+                سجل التدقيق: {row.original.eventsCount} حدث{row.original.lastEventNote ? ` — ${truncate(row.original.lastEventNote, 45)}` : ""}
+              </span>
+            )}
             <span dir="ltr" className="text-[10px] text-muted-foreground tabular-nums">
               {dateFmt.format(new Date(row.original.createdAt))}
             </span>
@@ -163,16 +192,18 @@ export default function ProductContentDrafts() {
         header: "قرار",
         cell: ({ row }) => (
           <div className="flex justify-end gap-1">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => handleReject(row.original)}
-              disabled={busyId === row.original.id}
-            >
-              <XCircle aria-hidden className="size-4" />
-              رفض
-            </Button>
+            {row.original.status === "DRAFT" && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => handleReject(row.original)}
+                disabled={busyId === row.original.id}
+              >
+                <XCircle aria-hidden className="size-4" />
+                رفض
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
@@ -180,7 +211,7 @@ export default function ProductContentDrafts() {
               disabled={busyId === row.original.id}
             >
               <CheckCircle2 aria-hidden className="size-4" />
-              اعتماد وتطبيق
+              {row.original.status === "APPROVED" ? "تطبيق على المنتج" : "اعتماد وتطبيق"}
             </Button>
           </div>
         ),

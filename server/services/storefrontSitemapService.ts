@@ -44,9 +44,7 @@ export async function generateStorefrontSitemapXml(customOrigin?: string): Promi
 
   const db = getDb();
   if (!db) {
-    const xml = buildFallbackSitemap(baseOrigin);
-    sitemapCache.set(baseOrigin, { xml, expiresAt: now + CACHE_TTL_MS });
-    return xml;
+    return buildFallbackSitemap(baseOrigin);
   }
 
   try {
@@ -61,7 +59,7 @@ export async function generateStorefrontSitemapXml(customOrigin?: string): Promi
       .leftJoin(categories, eq(products.categoryId, categories.id))
       .innerJoin(productVariants, eq(products.id, productVariants.productId))
       .innerJoin(productUnits, eq(productVariants.id, productUnits.variantId))
-      .innerJoin(productPrices, eq(productUnits.id, productPrices.productUnitId))
+      .innerJoin(productPrices, and(eq(productUnits.id, productPrices.productUnitId), eq(productPrices.priceTier, "RETAIL")))
       .where(storefrontPublishableCondition())
       .orderBy(desc(products.updatedAt));
 
@@ -163,10 +161,8 @@ ${urls.join("\n")}
 
     sitemapCache.set(baseOrigin, { xml, expiresAt: now + CACHE_TTL_MS });
     return xml;
-  } catch (error) {
-    const xml = buildFallbackSitemap(baseOrigin);
-    sitemapCache.set(baseOrigin, { xml, expiresAt: now + CACHE_TTL_MS });
-    return xml;
+  } catch {
+    return buildFallbackSitemap(baseOrigin);
   }
 }
 

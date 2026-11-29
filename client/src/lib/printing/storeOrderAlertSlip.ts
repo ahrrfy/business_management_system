@@ -2,7 +2,7 @@ import { docBarcode } from "@shared/documentNumber";
 import { fmtInt } from "@/lib/money";
 import { isPublicHost, isPublicPath } from "@/lib/siteHosts";
 import { code128Svg } from "./barcode";
-import { CAIRO_FONT, esc, openPrintWindow } from "./brand";
+import { CAIRO_FONT, FONT_ORIGIN, esc, openPrintWindow } from "./brand";
 import { EscPos, imageDataToRaster, type Raster } from "./escpos";
 import { isServerBridgeEnabled, sendRawToServer } from "./serverBridge";
 import {
@@ -145,7 +145,7 @@ ${CAIRO_FONT}
   @media print { body { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
 </style>
 </head>
-<body>
+<body${autoScript ? ' data-auto-print="true" data-auto-close="true" data-print-delay="60"' : ""}>
   <div class="banner">طلب متجر جديد</div>
   <table>
     <thead>
@@ -174,7 +174,7 @@ ${CAIRO_FONT}
   </div>
   ${
     autoScript
-      ? "<script>window.addEventListener('load',()=>{(document.fonts?.ready||Promise.resolve()).then(()=>setTimeout(()=>window.print(),60))});window.addEventListener('afterprint',()=>window.close())</script>"
+      ? `<script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>`
       : ""
   }
 </body>

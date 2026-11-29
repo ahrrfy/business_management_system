@@ -3259,6 +3259,7 @@ export async function recoverNonschemaActivation({
     erpIdentities,
     allowedProcesses,
     allowErp: true,
+    allowHousekeeping: true,
     procRoot,
     currentIdentity,
   });
@@ -3402,6 +3403,7 @@ export async function recoverNonschemaActivation({
       erpIdentities,
       allowedProcesses,
       allowErp: true,
+      allowHousekeeping: true,
       procRoot,
       currentIdentity,
     });
@@ -3416,6 +3418,7 @@ export async function recoverNonschemaActivation({
     erpIdentities,
     allowedProcesses,
     allowErp: false,
+    allowHousekeeping: true,
     procRoot,
     currentIdentity,
   });

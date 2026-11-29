@@ -6,7 +6,11 @@ import { useEffect, useMemo, useState } from "react";
 import { DataTable } from "@/components/data-table/DataTable";
 import { StackedEntityCell } from "@/components/data-table/StackedEntityCell";
 import type { ColumnDef } from "@tanstack/react-table";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { Link } from "wouter";
 import { Clock3, FileSpreadsheet, Loader2 } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -57,12 +61,13 @@ export default function WorkOrderProfitability() {
     return () => clearTimeout(t);
   }, [laborRate]);
 
+  const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
   const rangeReady = Boolean(range.from && range.to);
   const queryInput = {
     from: range.from,
     to: range.to,
-    branchId: branchId ? Number(branchId) : undefined,
+    branchId: resolveScopedBranchFilter(me.data, branchId),
     laborRatePerHour: appliedRate || undefined,
   };
   const q = trpc.reports.workOrderProfitability.useQuery(
@@ -98,9 +103,7 @@ export default function WorkOrderProfitability() {
           { label: "الفترة", value: `${range.from} — ${range.to}` },
           {
             label: "الفرع",
-            value: branchId
-              ? (branches.data?.find((b) => b.id === Number(branchId))?.name ?? String(branchId))
-              : "الكل",
+            value: resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل"),
           },
           { label: "كلفة ساعة العمل", value: hasRate ? `${appliedRate} د.ع` : "غير محدّدة" },
         ],
@@ -278,21 +281,17 @@ export default function WorkOrderProfitability() {
         <DateRangeFilter value={range} onChange={changeRange} />
         <div className="flex flex-col gap-1">
           <Label className="text-xs text-muted-foreground">الفرع</Label>
-          <AppSelect
+          <ScopedBranchSelect
             className="h-9"
+            user={me.data}
+            branches={branches.data}
             value={String(branchId)}
             onValueChange={(next) => {
               setBranchId(next ? Number(next) : "");
               setPage(0);
             }}
-          >
-            <option value="">الكل</option>
-            {branches.data?.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </AppSelect>
+            allOptionLabel="الكل"
+          />
         </div>
         <div className="flex flex-col gap-1">
           <Label className="text-xs text-muted-foreground">كلفة ساعة العمل (د.ع) — اختياري</Label>

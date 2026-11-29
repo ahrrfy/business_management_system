@@ -142,6 +142,24 @@ export function voucherPostingPlan(args: {
         );
   }
   if (args.partyType === "DELIVERY_PARTY") {
+    const isCancellation = Boolean(args.referenceNumber?.startsWith("CANCEL-VCH-"));
+    if (isCancellation) {
+      return args.entryType === "PAYMENT_OUT"
+        ? postingPlan(
+            "PAYMENT_OUT_DELIVERY_FLOAT_REVERSAL",
+            "PAYMENT_OUT",
+            "DELIVERY_FLOAT",
+            assetRole,
+            args.amount,
+          )
+        : postingPlan(
+            "PAYMENT_IN_COURIER_PAYABLE_REVERSAL",
+            "PAYMENT_IN",
+            assetRole,
+            "COURIER_PAYABLE",
+            args.amount,
+          );
+    }
     return args.entryType === "PAYMENT_IN"
       ? postingPlan(
           "PAYMENT_IN_DELIVERY_PARTY",

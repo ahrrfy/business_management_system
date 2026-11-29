@@ -209,12 +209,66 @@ export function buildAllowedUidProcesses({
     .filter(Boolean);
 }
 
+const HOUSEKEEPING_LOCK_PATH = "/run/erp-housekeeping/cleanup.lock";
+const HOUSEKEEPING_NODE_PATH = "/opt/alroya-erp/node-v24.22.3-linux-x64/bin/node";
+const HOUSEKEEPING_SCRIPT_PATH = "/usr/local/libexec/erp/vps-maintenance.mjs";
+
+function readProcArgv(pid, procRoot = "/proc") {
+  try {
+    const raw = fs.readFileSync(path.join(procRoot, String(pid), "cmdline"), "utf8");
+    return raw.split("\0").filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
+function isHousekeepingFlockArgv(argv) {
+  return (
+    Array.isArray(argv) &&
+    argv.length === 8 &&
+    (argv[0] === "/usr/bin/flock" || argv[0] === "/bin/flock") &&
+    argv[1] === "-n" &&
+    argv[2] === "-E" &&
+    argv[3] === "75" &&
+    argv[4] === HOUSEKEEPING_LOCK_PATH &&
+    argv[5] === HOUSEKEEPING_NODE_PATH &&
+    argv[6] === HOUSEKEEPING_SCRIPT_PATH &&
+    (argv[7] === "--apply" || argv[7] === "--dry-run")
+  );
+}
+
+function isHousekeepingNodeArgv(argv) {
+  return (
+    Array.isArray(argv) &&
+    argv.length === 3 &&
+    argv[0] === HOUSEKEEPING_NODE_PATH &&
+    argv[1] === HOUSEKEEPING_SCRIPT_PATH &&
+    (argv[2] === "--apply" || argv[2] === "--dry-run")
+  );
+}
+
+function isVerifiedHousekeepingProcess(entry, inventory, procRoot = "/proc") {
+  const argv = readProcArgv(entry.pid, procRoot);
+  if (!argv) return false;
+  if (entry.parent === 1 && isHousekeepingFlockArgv(argv)) {
+    return true;
+  }
+  if (isHousekeepingNodeArgv(argv)) {
+    if (entry.parent === 1) return true;
+    const parent = inventory.find((p) => p.pid === entry.parent && p.uid === entry.uid);
+    if (!parent || parent.parent !== 1) return false;
+    return isHousekeepingFlockArgv(readProcArgv(parent.pid, procRoot));
+  }
+  return false;
+}
+
 export function verifyUidProcessOwnership({
   inventory,
   uid,
   erpIdentities = [],
   allowedProcesses = [],
   allowErp = false,
+  allowHousekeeping = true,
   procRoot = "/proc",
   currentIdentity = (pid) => readProcessIdentity(pid, procRoot),
 }) {
@@ -227,6 +281,9 @@ export function verifyUidProcessOwnership({
     const trusted = allowedProcesses.find((i) => same(i, p));
     const current = fingerprintProcess(p, procRoot, currentIdentity);
     if (!current) continue;
+    if (!trusted && allowHousekeeping && isVerifiedHousekeepingProcess(current, inventory, procRoot)) {
+      continue;
+    }
     if (
       !trusted ||
       current.command !== trusted.command ||

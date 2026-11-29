@@ -71,37 +71,29 @@ async function resolveEffectiveFrom(
 
 const deviceInput = z.object({
   name: z.string().trim().min(1, "اسم الجهاز مطلوب"),
-  model: z.string().trim().optional(),
-  location: z.string().trim().optional(),
+  model: z.string().trim().nullish(),
+  location: z.string().trim().nullish(),
   branchId: z.number().int().positive().nullish(),
-  deviceCode: z.string().trim().optional(),
+  deviceCode: z.string().trim().nullish(),
   ip: z
     .string()
     .trim()
     .max(80)
-    .refine((value) => isExactHostNetwork(value), "أدخل عنوان IP واحداً صالحاً للجهاز")
-    .optional(),
+    .refine((value) => !value || isExactHostNetwork(value), "ادخل عنوان IP واحدا صالحا للجهاز")
+    .nullish(),
   port: z.number().int().min(0).max(65535).nullish(),
-  serverHost: z.string().trim().optional(),
+  serverHost: z.string().trim().nullish(),
   serverPort: z.number().int().min(0).max(65535).nullish(),
   status: z.enum(["online", "offline"]).optional(),
   usersCount: z.number().int().min(0).nullish(),
   recordsCount: z.number().int().min(0).nullish(),
-  firmware: z.string().trim().optional(),
-  serialNumber: z.string().trim().max(64).optional(),
+  firmware: z.string().trim().nullish(),
+  serialNumber: z.string().trim().max(64).nullish(),
   protocol: z.enum(["AIFACE_WS", "ZKTECO_PUSH"]).optional(),
 });
 
 export const hrDeviceRouter = router({
   list: hrRead.query(({ ctx }) => svc.listDevices(companyBranchScope(ctx.user))),
-
-  get: hrRead.input(z.object({ id: z.number().int().positive() })).query(async ({ input, ctx }) => {
-    const device = await svc.getDevice(input.id, companyBranchScope(ctx.user));
-    if (!device) throw new TRPCError({ code: "NOT_FOUND", message: "الجهاز غير موجود" });
-    return device;
-  }),
-
-  migrationStatus: hrRead.query(({ ctx }) => svc.migrationStatus(companyBranchScope(ctx.user))),
 
   create: hrWrite.input(deviceInput).mutation(async ({ input, ctx }) => {
     const scope = companyBranchScope(ctx.user);
@@ -125,12 +117,6 @@ export const hrDeviceRouter = router({
       await logAudit(ctx, { action: "hrDevice.update", entityType: "hrFingerprintDevice", entityId: id, newValue: { name: d?.name } });
       return d;
     }),
-
-  migrate: hrWrite.input(z.object({ id: z.number().int().positive() })).mutation(async ({ input, ctx }) => {
-    const d = await svc.migrateDevice(input.id, companyBranchScope(ctx.user));
-    await logAudit(ctx, { action: "hrDevice.migrate", entityType: "hrFingerprintDevice", entityId: input.id, newValue: { migrated: true, serverHost: d?.serverHost } });
-    return d;
-  }),
 
   /* —— المزامنة الحقيقية (0089) —— */
 
@@ -163,35 +149,18 @@ export const hrDeviceRouter = router({
       if (input.employeeId != null) await scopedEmployee(input.employeeId, scope);
       const limit = input.limit ?? 25;
       const targetOffset = input.offset ?? 0;
-      if (input.employeeId == null && !input.dateFrom && !input.dateTo) {
-        return svc.listPunches({ deviceId: input.deviceId, unmatchedOnly: input.unmatchedOnly, limit, offset: targetOffset }, scope);
-      }
-
-      const SCAN_PAGE = 200;
-      const SCAN_CAP = 4000;
-      type PunchRow = Awaited<ReturnType<typeof svc.listPunches>>["rows"][number];
-      const matched: PunchRow[] = [];
-      let scanOffset = 0;
-      let serviceHasMore = true;
-      while (matched.length < targetOffset + limit + 1 && serviceHasMore && scanOffset < SCAN_CAP) {
-        const page = await svc.listPunches(
-          { deviceId: input.deviceId, unmatchedOnly: input.unmatchedOnly, limit: SCAN_PAGE, offset: scanOffset },
-          scope,
-        );
-        for (const r of page.rows) {
-          if (input.employeeId != null && r.employeeId !== input.employeeId) continue;
-          const day = r.punchAt ? new Date(r.punchAt as unknown as string).toISOString().slice(0, 10) : null;
-          if (input.dateFrom && (!day || day < input.dateFrom)) continue;
-          if (input.dateTo && (!day || day > input.dateTo)) continue;
-          matched.push(r);
-        }
-        scanOffset += page.rows.length;
-        serviceHasMore = page.hasMore;
-      }
-      return {
-        rows: matched.slice(targetOffset, targetOffset + limit),
-        hasMore: matched.length > targetOffset + limit || serviceHasMore,
-      };
+      return svc.listPunches(
+        {
+          deviceId: input.deviceId,
+          unmatchedOnly: input.unmatchedOnly,
+          employeeId: input.employeeId,
+          dateFrom: input.dateFrom,
+          dateTo: input.dateTo,
+          limit,
+          offset: targetOffset,
+        },
+        scope,
+      );
     }),
 
   deviceUsers: hrRead
@@ -249,11 +218,6 @@ export const hrDeviceRouter = router({
       });
       return { backfilled, effectiveFrom: from };
     }),
-
-  /** ربوط جهاز الحضور لموظف واحد — تُعرَض في بطاقة الموظف (الربط يُدار من حيث يُوظَّف). */
-  employeeLinks: hrRead
-    .input(z.object({ employeeId: z.number().int().positive() }))
-    .query(({ input, ctx }) => svc.listEmployeeDeviceLinks(input.employeeId, companyBranchScope(ctx.user))),
 
   /** أرقام الجهاز غير المربوطة — قائمة الاختيار في حوار الربط ببطاقة الموظف. */
   unlinkedDeviceUsers: hrRead

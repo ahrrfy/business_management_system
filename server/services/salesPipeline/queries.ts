@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, like, lt, or, sql } from "drizzle-orm";
 import {
   branches,
   customers,
@@ -8,6 +8,7 @@ import {
   salesOpportunities,
   users,
 } from "../../../drizzle/schema";
+import { escLike } from "../../lib/sqlLike";
 import { money, round2, toDateStr, toDbMoney } from "../money";
 import { requireDb, type Actor } from "../tx";
 import { leadConditions } from "./leads";
@@ -125,12 +126,31 @@ export async function getSalesPipelineDashboard(scope: PipelineReadScope) {
   };
 }
 
+export interface SalesPipelineOptionsFilters {
+  search?: string;
+  customerId?: number | null;
+  includeCustomerId?: number | null;
+  includeQuotationId?: number | null;
+  includeInvoiceId?: number | null;
+}
+
 export async function getSalesPipelineOptions(
   requestedBranchId: number | null | undefined,
   actor: Actor,
+  scope?: PipelineReadScope,
+  filters?: SalesPipelineOptionsFilters,
 ) {
   const db = requireDb();
   const crossBranch = canPipelineCrossBranches(actor);
+  const scopedOwnerId =
+    scope !== undefined
+      ? scope.scopedOwnerId
+      : isPipelineSupervisor(actor)
+        ? null
+        : actor.userId;
+  const searchTerm = filters?.search?.trim() ?? "";
+  const searchPattern = searchTerm ? `%${escLike(searchTerm)}%` : null;
+  const numericSearchId = /^\d+$/.test(searchTerm) ? Number(searchTerm) : null;
   const availableBranches = await db
     .select({ id: branches.id, name: branches.name })
     .from(branches)
@@ -162,12 +182,62 @@ export async function getSalesPipelineOptions(
             ),
           )
           .orderBy(asc(users.name));
+  const customerMatchFilter = and(
+    eq(customers.isActive, true),
+    searchPattern
+      ? or(
+          like(customers.name, searchPattern),
+          like(customers.phone, searchPattern),
+          numericSearchId != null ? eq(customers.id, numericSearchId) : undefined,
+        )
+      : undefined,
+  );
   const customerRows = await db
     .select({ id: customers.id, name: customers.name, phone: customers.phone })
     .from(customers)
-    .where(eq(customers.isActive, true))
+    .where(
+      filters?.includeCustomerId != null
+        ? or(eq(customers.id, filters.includeCustomerId), customerMatchFilter)
+        : customerMatchFilter,
+    )
     .orderBy(desc(customers.updatedAt))
     .limit(300);
+  const quotationBaseScope =
+    branchId == null
+      ? undefined
+      : and(
+          eq(quotations.branchId, branchId),
+          inArray(quotations.status, [
+            "DRAFT",
+            "SENT",
+            "ACCEPTED",
+            "CONVERTED",
+          ]),
+          scopedOwnerId != null
+            ? eq(quotations.createdBy, scopedOwnerId)
+            : undefined,
+        );
+  const quotationFiltered =
+    branchId == null
+      ? undefined
+      : and(
+          quotationBaseScope,
+          filters?.customerId != null
+            ? or(
+                eq(quotations.customerId, filters.customerId),
+                isNull(quotations.customerId),
+              )
+            : undefined,
+          searchPattern
+            ? or(
+                like(quotations.quoteNumber, searchPattern),
+                like(customers.name, searchPattern),
+                numericSearchId != null
+                  ? eq(quotations.id, numericSearchId)
+                  : undefined,
+              )
+            : undefined,
+        );
   const quotationRows =
     branchId == null
       ? []
@@ -180,19 +250,56 @@ export async function getSalesPipelineOptions(
             status: quotations.status,
           })
           .from(quotations)
+          .leftJoin(customers, eq(quotations.customerId, customers.id))
           .where(
-            and(
-              eq(quotations.branchId, branchId),
-              inArray(quotations.status, [
-                "DRAFT",
-                "SENT",
-                "ACCEPTED",
-                "CONVERTED",
-              ]),
-            ),
+            filters?.includeQuotationId != null
+              ? or(
+                  and(
+                    quotationBaseScope,
+                    eq(quotations.id, filters.includeQuotationId),
+                  ),
+                  quotationFiltered,
+                )
+              : quotationFiltered,
           )
           .orderBy(desc(quotations.id))
           .limit(200);
+  const invoiceBaseScope =
+    branchId == null
+      ? undefined
+      : and(
+          eq(invoices.branchId, branchId),
+          inArray(invoices.status, [
+            "PENDING",
+            "CONFIRMED",
+            "PAID",
+            "PARTIALLY_PAID",
+          ]),
+          scopedOwnerId != null
+            ? eq(invoices.createdBy, scopedOwnerId)
+            : undefined,
+        );
+  const invoiceFiltered =
+    branchId == null
+      ? undefined
+      : and(
+          invoiceBaseScope,
+          filters?.customerId != null
+            ? or(
+                eq(invoices.customerId, filters.customerId),
+                isNull(invoices.customerId),
+              )
+            : undefined,
+          searchPattern
+            ? or(
+                like(invoices.invoiceNumber, searchPattern),
+                like(customers.name, searchPattern),
+                numericSearchId != null
+                  ? eq(invoices.id, numericSearchId)
+                  : undefined,
+              )
+            : undefined,
+        );
   const invoiceRows =
     branchId == null
       ? []
@@ -205,16 +312,17 @@ export async function getSalesPipelineOptions(
             status: invoices.status,
           })
           .from(invoices)
+          .leftJoin(customers, eq(invoices.customerId, customers.id))
           .where(
-            and(
-              eq(invoices.branchId, branchId),
-              inArray(invoices.status, [
-                "PENDING",
-                "CONFIRMED",
-                "PAID",
-                "PARTIALLY_PAID",
-              ]),
-            ),
+            filters?.includeInvoiceId != null
+              ? or(
+                  and(
+                    invoiceBaseScope,
+                    eq(invoices.id, filters.includeInvoiceId),
+                  ),
+                  invoiceFiltered,
+                )
+              : invoiceFiltered,
           )
           .orderBy(desc(invoices.id))
           .limit(200);

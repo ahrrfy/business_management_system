@@ -95,7 +95,7 @@ describe("تدقيق أحداث الهوية/المصادقة", () => {
   it("user.create يُسجَّل عند إنشاء مستخدم من المدير", async () => {
     const admin = await seedAdmin();
     const caller = appRouter.createCaller(makeCtx(admin));
-    const r = await caller.auth.register({ email: "new@test.local", password: "Pass1234!Aaa", name: "جديد", role: "cashier" });
+    const r = await caller.users.create({ email: "new@test.local", password: "Pass1234!Aaa", name: "جديد", role: "cashier", branchId: 1 });
     const row = await lastAudit("user.create");
     expect(row).toBeTruthy();
     expect(Number(row.entityId)).toBe(r.userId);
@@ -109,10 +109,6 @@ describe("تدقيق أحداث الهوية/المصادقة", () => {
     const caller = appRouter.createCaller(makeCtx(admin));
     await caller.users.setActive({ userId, isActive: false });
     expect(await lastAudit("user.deactivate")).toBeTruthy();
-    await caller.users.resetPassword({ userId, newPassword: "Reset123!Bbb" });
-    const reset = await lastAudit("user.resetPassword");
-    expect(reset).toBeTruthy();
-    expect(JSON.stringify(reset)).not.toContain("Reset123!Bbb");
   });
 
   it("user.revokeSessions يُسجَّل عبر الراوتر (adminProcedure) بلا مساس بكلمة المرور", async () => {

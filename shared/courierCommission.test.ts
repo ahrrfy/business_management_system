@@ -111,4 +111,13 @@ describe("computeCourierCommission — سيناريوهات الحافّة", () 
     expect(q?.ruleId).toBe(2);
     expect(q?.commission).toBe(3000);
   });
+
+  it("قاعدة الجهة الخاصة تتقدم على القاعدة العامة الأقدم", () => {
+    const q = computeCourierCommission([
+      mkRule({ id: 1, partyId: null, branchId: null, isActive: true, flatAmount: "1500" }),
+      mkRule({ id: 9, partyId: 42, branchId: 2, isActive: true, flatAmount: "3500" }),
+    ]);
+    expect(q?.ruleId).toBe(9);
+    expect(q?.commission).toBe(3500);
+  });
 });

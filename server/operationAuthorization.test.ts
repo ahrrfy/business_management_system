@@ -78,7 +78,7 @@ describe("actual procedure delegation", () => {
     expect(saved.recordScopes).toEqual({});
     expect(saved.dataVisibility).toEqual({ purchaseCost: false, profitMargin: false });
     for (const path of ["purchases.pay", "purchaseReturns.create"]) {
-      expect(getOperationPermission(path)).toMatchObject({ delegable: false, reservedKind: "RETIRED" });
+      expect(getOperationPermission(path)).toBeUndefined();
     }
     await expect(api.createCaller(context(saved.grants, { role: "cashier" })).invoicePrinting.requestPrint()).resolves.toBe(true);
   });

@@ -661,10 +661,6 @@ function SendDialog({
       "ct-" + Math.random().toString(36).slice(2) + Date.now().toString(36)
     );
   }, []);
-  const [pendingConfirm, setPendingConfirm] = useState<{
-    available: string;
-    requested: string;
-  } | null>(null);
 
   const mut = trpc.cashTransfers.send.useMutation({
     onSuccess: () => {
@@ -672,25 +668,11 @@ function SendDialog({
       onSuccess();
     },
     onError: (e) => {
-      if (e.data?.code === "PRECONDITION_FAILED") {
-        const cause = (
-          e.shape?.data as {
-            cause?: {
-              balanceWarning?: { available: string; requested: string };
-            };
-          }
-        )?.cause;
-        const warn = cause?.balanceWarning;
-        if (warn) {
-          setPendingConfirm(warn);
-          return;
-        }
-      }
       notify.err(e.message);
     },
   });
 
-  const submit = (confirmNegative = false) => {
+  const submit = () => {
     if (fromBranchId === toBranchId) {
       notify.err("اختر فرعَين مختلفَين");
       return;
@@ -705,7 +687,6 @@ function SendDialog({
       amount,
       notes: notes || undefined,
       clientRequestId,
-      confirmNegative,
     });
   };
 
@@ -790,53 +771,10 @@ function SendDialog({
           <Button variant="outline" onClick={onClose}>
             تراجع
           </Button>
-          <Button onClick={() => submit(false)} disabled={mut.isPending}>
+          <Button onClick={() => submit()} disabled={mut.isPending}>
             {mut.isPending ? "جارٍ…" : "إرسال"}
           </Button>
         </div>
-
-        {pendingConfirm && (
-          <div className="mt-4 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-3">
-            <div className="text-sm font-semibold text-[var(--sem-warn)] mb-1">
-              تحذير: الرصيد قد يَصبح سالباً
-            </div>
-            <div className="text-xs text-[var(--sem-warn)] mb-3">
-              المتاح في خزينة الفرع:{" "}
-              <span dir="ltr" className="tabular-nums">
-                {fmtAr(pendingConfirm.available)}
-              </span>{" "}
-              د.ع
-              <br />
-              المطلوب:{" "}
-              <span dir="ltr" className="tabular-nums">
-                {fmtAr(pendingConfirm.requested)}
-              </span>{" "}
-              د.ع
-              <br />
-              قد يَكون سبب الفرق وجود نقد لم يُسلَّم بعد من ورديات سابقة.
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPendingConfirm(null)}
-              >
-                إلغاء
-              </Button>
-              <Button
-                size="sm"
-                variant="default"
-                onClick={() => {
-                  setPendingConfirm(null);
-                  submit(true);
-                }}
-                disabled={mut.isPending}
-              >
-                متابعة على أيّ حال
-              </Button>
-            </div>
-          </div>
-        )}
       </Card>
     </div>
   );

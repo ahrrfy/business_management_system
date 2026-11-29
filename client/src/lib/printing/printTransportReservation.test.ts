@@ -17,7 +17,6 @@ import type { ReceiptBrowserData } from "./printTemplates";
 import { printInvoiceA4 } from "./printTemplates";
 import {
   buildCompanyStatementReceiptDoc,
-  renderCompanyStatementReceiptHtml,
   printCompanyStatementReceiptAsync,
 } from "./printCompanyStatementReceipt";
 
@@ -108,9 +107,6 @@ describe("explicit print window reservation", () => {
     expect(doc.meta.find((line) => line.startsWith("وقت الطباعة:"))).toContain(
       "2031",
     );
-    const html = renderCompanyStatementReceiptHtml(receipt);
-    expect(html).toContain("غير متاح في السجل");
-    expect(html).toContain("2031");
   });
 
   it("honors company statement explicit reservations and blocked popups", async () => {

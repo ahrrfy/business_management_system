@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Camera,
   CheckCircle2,
@@ -25,7 +25,7 @@ import {
 import { ACTION_LABELS } from "@shared/actionLabels";
 
 export const STUDIO_STORAGE_DISABLED_MESSAGE =
-  "خدمة التخزين السحابي غير متصلة. لا يمكن رفع صور جديدة أو سحب المسودات السابقة. استعادة المسودة المحلية متاح للحفظ المؤقت.";
+  "خدمة التخزين السحابي غير متصلة حاليا؛ لا يمكن رفع صور جديدة حتى استعادة الاتصال بالخادم.";
 
 export interface ProductImageStudioProps {
   mockUserRole?: string;
@@ -33,6 +33,7 @@ export interface ProductImageStudioProps {
   initialTab?: string;
   initialBarcode?: string;
   initialProductId?: number;
+  initialVariantId?: number;
 }
 
 export default function ProductImageStudio({
@@ -41,6 +42,7 @@ export default function ProductImageStudio({
   initialTab: propInitialTab,
   initialBarcode: propInitialBarcode,
   initialProductId: propInitialProductId,
+  initialVariantId: propInitialVariantId,
 }: ProductImageStudioProps = {}) {
   // جلب بيانات المستخدم الحالي وصلاحياته
   const me = trpc.auth.me.useQuery(undefined, {
@@ -53,34 +55,40 @@ export default function ProductImageStudio({
   });
 
   // تحليل معلمات الاستعلام من URL
-  const { urlTab, urlBarcode, urlProductId } = useMemo(() => {
+  const { urlTab, urlBarcode, urlProductId, urlVariantId } = useMemo(() => {
     if (typeof window === "undefined") {
-      return { urlTab: null, urlBarcode: null, urlProductId: null };
+      return { urlTab: null, urlBarcode: null, urlProductId: null, urlVariantId: null };
     }
     const params = new URLSearchParams(window.location.search);
+    const explicitTab = params.get("tab") ?? params.get("view") ?? (params.get("task") ? "review" : null);
     return {
-      urlTab: params.get("tab"),
+      urlTab: explicitTab,
       urlBarcode: params.get("barcode"),
       urlProductId: params.get("productId") ? Number(params.get("productId")) : null,
+      urlVariantId: params.get("variantId") ? Number(params.get("variantId")) : null,
     };
   }, []);
 
   const barcodeParam = propInitialBarcode ?? urlBarcode ?? null;
   const productIdParam = propInitialProductId ?? urlProductId ?? null;
+  const variantIdParam = propInitialVariantId ?? urlVariantId ?? null;
 
   // التحقق من الصلاحيات الإدارية وصلاحية التصدير بدقة (لا تعتمد على productStudio.tasks المتاح لجميع الموظفين)
   const user = me.data as OperationUser | undefined;
   const userRole = mockUserRole ?? user?.role;
   const canManage = useMemo(() => {
     if (mockCanManage !== undefined) return mockCanManage;
-    if (userRole === "admin" || userRole === "manager") return true;
+    if (user?.isOwner === true || userRole === "admin" || userRole === "manager") return true;
     if (user && hasOperationPolicy(user)) {
       return OPERATION_PERMISSIONS.some(
         (operation) =>
           operation.domain === "productStudio" &&
-          ["productStudio.approve", "productStudio.bulkApproveStudioTasks"].includes(
-            operation.path,
-          ) &&
+          [
+            "productStudio.approve",
+            "productStudio.bulkApproveStudioTasks",
+            "productStudio.managerImages",
+            "productStudio.listTemporaryStudioPhotographers",
+          ].includes(operation.path) &&
           operationDecision(user, operation.path).allowed,
       );
     }
@@ -98,8 +106,8 @@ export default function ProductImageStudio({
     if (requestedTab === "export" && canExport) return "export";
     return "workflow";
   });
+  const syncedInitialUrlTabRef = useRef(false);
 
-  // إعادة التوجيه للتبويب الأول إذا طلب غير المخوّل تبويباً إدارياً، ومزامنة التبويب المطلوب
   useEffect(() => {
     if (propInitialTab) {
       if (propInitialTab === "review" && canManage) {
@@ -111,14 +119,31 @@ export default function ProductImageStudio({
       } else {
         setActiveTab("workflow");
       }
-    } else if (
+      return;
+    }
+    if (!me.isLoading && !syncedInitialUrlTabRef.current) {
+      syncedInitialUrlTabRef.current = true;
+      if (urlTab === "review" && canManage) {
+        setActiveTab("review");
+        return;
+      }
+      if (urlTab === "library" && canManage) {
+        setActiveTab("library");
+        return;
+      }
+      if (urlTab === "export" && canExport) {
+        setActiveTab("export");
+        return;
+      }
+    }
+    if (
       (activeTab === "review" && !canManage) ||
       (activeTab === "library" && !canManage) ||
       (activeTab === "export" && !canExport)
     ) {
       setActiveTab("workflow");
     }
-  }, [propInitialTab, activeTab, canManage, canExport]);
+  }, [propInitialTab, urlTab, me.isLoading, activeTab, canManage, canExport]);
 
   if (me.isLoading && mockCanManage === undefined) {
     return (
@@ -201,6 +226,7 @@ export default function ProductImageStudio({
           <StudioContinuousWorkflow
             initialBarcode={barcodeParam}
             initialProductId={productIdParam}
+            initialVariantId={variantIdParam}
           />
         </TabsContent>
 

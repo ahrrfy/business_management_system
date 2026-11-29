@@ -56,14 +56,12 @@ import {
 export interface PayPurchaseOrderInput {
   purchaseOrderId: number;
   amount: string;
-  /** نقديّ فقط — مرآةُ عقد الاستلام؛ غير النقد يمرّ بسند صرفٍ بمرجع الأداة. */
   method: "CASH";
   clientRequestId: string;
 }
 
 export interface PayPurchaseOrderResult {
   purchaseOrderId: number;
-  /** إيصال الطلب المعلَّق — لا أثر ماليّ حتى يعتمده مالكٌ ثانٍ. */
   paymentRequestReceiptId: number;
   remainingBefore: string;
 }
@@ -88,8 +86,6 @@ export async function payPurchaseOrder(
     if (!preview) throw new TRPCError({ code: "NOT_FOUND", message: "أمر الشراء غير موجود" });
     assertPurchaseBranch(preview, actor);
 
-    // ترتيب القفل موحّد مع الاستلام والاعتماد: مصدر النقد ← PO ← المورد.
-    // كان هذا المسار يقفل PO أولاً بينما الاعتماد يقفل الخزينة أولاً، فتتكوّن دورة deadlock.
     await lockCashSourceForUpdate(tx, {
       branchId: Number(preview.branchId),
       cashBucket: "TREASURY",
@@ -111,7 +107,6 @@ export async function payPurchaseOrder(
     if (po.status === "CANCELLED") {
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا يُسدَّد أمر شراءٍ ملغى" });
     }
-    // العملة الدولارية لها مسارها الخاصّ (settleUsdDirect) بسعر تثبيتٍ وفرق صرف.
     if (po.agreedCurrency === "USD") {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -122,8 +117,6 @@ export async function payPurchaseOrder(
       po.settlementType === "CASH" &&
       (await purchaseCashSettlementUsesClearingTx(tx, input.purchaseOrderId));
 
-    // عقد الاعتماد يقبل رمز مصدر canonical من 16 خانة hex فقط؛ المفتاح الخام كان ينشئ
-    // طلباً يبدو ناجحاً ثم يستحيل اعتماده. تبقى idempotency مربوطة بالمفتاح الخام أدناه.
     const requestToken = idempotencyHash({
       purchaseOrderId: input.purchaseOrderId,
       clientRequestId: input.clientRequestId,
@@ -131,8 +124,6 @@ export async function payPurchaseOrder(
     const voucherClientRequestId = `purchase-supplier-${input.clientRequestId}`;
     const referenceNumber = `PO-PAY-${po.poNumber}-${requestToken}`;
 
-    // replay الحي يمرّ إلى عقد السند نفسه قبل فحص الحجز؛ وإلا سيخصم الطلب نفسه من
-    // available ثم يحوّل نجاح شبكة سابقاً إلى «لا يوجد مستحق» مضلّل.
     const replayReceiptId = await findIdempotentRefId(tx, "voucher.create", voucherClientRequestId);
     if (replayReceiptId != null) {
       const replay = await createSystemPaymentRequestTx(
@@ -164,8 +155,6 @@ export async function payPurchaseOrder(
       };
     }
 
-    // المستحق الحقيقي هو GL المعترف به لهذا PO بعد الاستلامات والمرتجعات والمدفوعات،
-    // ناقص الطلبات المعلّقة. po.total/paidAmount يسمحان بدفع بضاعة لم تُستلم أو حجزها مرتين.
     const payable = await purchaseOrderPayableBalanceTx(tx, input.purchaseOrderId);
     const pending = await pendingPurchaseSupplierPaymentsTx(tx, String(po.poNumber));
     const remaining = round2(payable.minus(pending));
@@ -186,14 +175,10 @@ export async function payPurchaseOrder(
     if (!sup.isActive) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن الصرف لمورد مُعطَّل" });
     }
-    if (
-      !useCashClearing &&
-      amount.gt(money(sup.currentBalance))
-    ) {
+    if (!useCashClearing && amount.gt(money(sup.currentBalance))) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "الدفعة تتجاوز رصيد المورد الجاري" });
     }
 
-    // نفس آلية الاستلام: طلبٌ معلَّق يُحدّث `paidAmount` عند الاعتماد ويعيد فحص السقف تحت القفل.
     const request = await createSystemPaymentRequestTx(
       tx,
       {

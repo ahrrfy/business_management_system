@@ -2,8 +2,8 @@
 // مالية) عبر joins/استعلامات محدودة. الحجب حسب الدور (currentBalance/creditLimit) يُطبَّق في
 // الراوتر (maskCustomerSensitive/maskSupplierSensitive) — نفس نمط customerRouter.get القائم.
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq } from "drizzle-orm";
-import { contactPersons, conversations, customers, invoices, suppliers } from "../../../drizzle/schema";
+import { and, desc, eq, notInArray } from "drizzle-orm";
+import { contactPersons, conversations, customers, invoices, suppliers, workOrders } from "../../../drizzle/schema";
 import { requireDb } from "../tx";
 
 export interface Contact360Input {
@@ -37,6 +37,24 @@ async function customer360(id: number, scopedBranchId: number | null) {
     .orderBy(desc(invoices.id))
     .limit(5);
 
+  const woConds = [
+    eq(workOrders.customerId, id),
+    notInArray(workOrders.status, ["DELIVERED", "CANCELLED"]),
+  ];
+  if (scopedBranchId != null) woConds.push(eq(workOrders.branchId, scopedBranchId));
+  const activeWorkOrders = await db
+    .select({
+      id: workOrders.id,
+      orderNumber: workOrders.orderNumber,
+      title: workOrders.title,
+      status: workOrders.status,
+      priority: workOrders.priority,
+      dueDate: workOrders.dueDate,
+    })
+    .from(workOrders)
+    .where(and(...woConds))
+    .orderBy(desc(workOrders.id))
+    .limit(10);
   const openTasks: Array<{
     id: number;
     taskNumber: string;
@@ -44,7 +62,14 @@ async function customer360(id: number, scopedBranchId: number | null) {
     taskStatus: string;
     priority: string;
     dueAt: Date | null;
-  }> = [];
+  }> = activeWorkOrders.map((wo) => ({
+    id: Number(wo.id),
+    taskNumber: wo.orderNumber,
+    title: wo.title,
+    taskStatus: wo.status,
+    priority: wo.priority ?? "NORMAL",
+    dueAt: wo.dueDate ? new Date(wo.dueDate as unknown as string) : null,
+  }));
 
   const convConds = [eq(conversations.customerId, id)];
   if (scopedBranchId != null) convConds.push(eq(conversations.branchId, scopedBranchId));

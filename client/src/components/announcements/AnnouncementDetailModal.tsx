@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -37,6 +38,21 @@ interface Props {
 export function AnnouncementDetailModal({ announcement, open, onOpenChange }: Props) {
   const utils = trpc.useUtils();
   const [isPendingAck, setIsPendingAck] = useState(false);
+  const markedIdsRef = useRef(new Set<number>());
+
+  const markReadMutation = trpc.announcements.markRead.useMutation({
+    onSuccess: () => {
+      void utils.announcements.mine.invalidate();
+      void utils.announcements.list.invalidate();
+    },
+  });
+
+  useEffect(() => {
+    if (!open || !announcement || announcement.readAt) return;
+    if (markedIdsRef.current.has(announcement.id)) return;
+    markedIdsRef.current.add(announcement.id);
+    markReadMutation.mutate({ id: announcement.id });
+  }, [open, announcement, markReadMutation]);
 
   const ackMutation = trpc.announcements.acknowledge.useMutation({
     onSuccess: () => {
@@ -142,7 +158,7 @@ export function AnnouncementDetailModal({ announcement, open, onOpenChange }: Pr
                 className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
               >
                 <CheckCircle2 className="size-4 me-1" aria-hidden />
-                {isPendingAck ? "جارٍ تسجيل الإقرار…" : "تأكيد الاطلاع والإقرار"}
+                {isPendingAck ? ACTION_LABELS.saving : "تأكيد الاطلاع والإقرار"}
               </Button>
             )}
             <Button

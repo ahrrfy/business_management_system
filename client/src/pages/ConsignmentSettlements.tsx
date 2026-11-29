@@ -1,6 +1,8 @@
 import { ErrorState } from "@/components/PageState";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { AppSelect } from "@/components/ui/AppSelect";
+import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -45,9 +47,14 @@ export default function ConsignmentSettlements() {
   // الأدمن/المدير بلا فرع مُسنَد يلزمه اختيارٌ صريح قبل تفعيل زرّ التسوية (نمط PR #288 في
   // Reception.tsx) بدل فرعٍ ١ صامت يُنسَب إليه صرفٌ فعليّ من صندوقه.
   const [pickedBranch, setPickedBranch] = useState<number | null>(null);
-  const isElevatedRole = me.data?.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط
-  const noAssignedBranch = me.data != null && me.data.branchId == null;
-  const branchId = me.data?.branchId != null ? Number(me.data.branchId) : pickedBranch;
+  const isElevatedRole = canUserCrossBranches(me.data);
+  const defaultAssignedBranch =
+    me.data?.branchId != null && Number(me.data.branchId) > 0
+      ? Number(me.data.branchId)
+      : null;
+  const branchId = isElevatedRole
+    ? (pickedBranch ?? defaultAssignedBranch)
+    : defaultAssignedBranch;
   const needsBranchChoice = branchId == null || !Number.isSafeInteger(branchId) || branchId <= 0;
   const branchName = (branches.data ?? []).find((b) => Number(b.id) === branchId)?.name ?? (needsBranchChoice ? "لم يحدد فرع" : `فرع #${branchId}`);
 
@@ -59,31 +66,40 @@ export default function ConsignmentSettlements() {
     (settlementMethod === "TRANSFER" && !settlementReference.trim()) ||
     (settlementMethod === "CARD" && !/^\d{4}$/.test(settlementCardLastFour));
 
-  const balances = trpc.consignments.balancesReport.useQuery(undefined);
+  const queryBranchId = branchId != null && branchId > 0 ? branchId : undefined;
+  const balances = trpc.consignments.balancesReport.useQuery(
+    queryBranchId != null ? { branchId: queryBranchId } : undefined,
+    { enabled: me.data != null },
+  );
   const utils = trpc.useUtils();
 
   const now = new Date();
   const [startDate, setStartDate] = useState(ymd(new Date(now.getFullYear(), now.getMonth(), 1)));
   const [endDate, setEndDate] = useState(ymd(now));
-  const margins = trpc.consignments.marginsReport.useQuery({ startDate, endDate });
+  const margins = trpc.consignments.marginsReport.useQuery(
+    { startDate, endDate, branchId: queryBranchId },
+    { enabled: me.data != null },
+  );
   const marginRows = margins.data?.rows ?? [];
   const marginTotals = margins.data?.totals;
 
   // كشف تسوية مودِع (معاينة، نفس فترة تقرير الهوامش) — يُفتح بحوار عند اختيار مودِع.
   const [stmtConsignor, setStmtConsignor] = useState<number | null>(null);
   const statement = trpc.consignments.settlementStatement.useQuery(
-    { consignorId: stmtConsignor ?? 0, startDate, endDate },
-    { enabled: stmtConsignor != null },
+    { consignorId: stmtConsignor ?? 0, startDate, endDate, branchId: queryBranchId },
+    { enabled: stmtConsignor != null && me.data != null },
   );
 
   const settle = trpc.consignments.createSettlement.useMutation({
     onSuccess: (result) => {
-      notify.ok("أُنشئت التسوية", result.approvalStatus === "PENDING_APPROVAL"
+      notify.ok("أنشئت التسوية", result.approvalStatus === "PENDING_APPROVAL"
         ? "بانتظار اعتماد سند الصرف من المالك (طابور السندات)."
         : "سند الصرف معتمد.");
       setSettlementReference("");
       setSettlementCardLastFour("");
-      utils.consignments.balancesReport.invalidate();
+      void utils.consignments.balancesReport.invalidate();
+      void utils.consignments.marginsReport.invalidate();
+      void utils.consignments.settlementStatement.invalidate();
     },
     onError: (e) => notify.err(e),
   });
@@ -161,19 +177,21 @@ export default function ConsignmentSettlements() {
 
       <Card>
         <CardContent className="pt-4 flex flex-wrap items-end gap-4">
-          {noAssignedBranch && isElevatedRole ? (
+          {isElevatedRole ? (
             <div className="space-y-1">
               <Label htmlFor="cs-branch">الفرع <span className="text-destructive">*</span></Label>
               <AppSelect
                 id="cs-branch"
                 className="h-9 w-56 border-input px-3 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                value={String(pickedBranch ?? "")}
+                value={String(branchId ?? "")}
                 onValueChange={(next) => setPickedBranch(next ? Number(next) : null)}
               >
-                <option value="">— اختر الفرع —</option>
+                {defaultAssignedBranch == null && <option value="">— اختر الفرع —</option>}
                 {(branches.data ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
               </AppSelect>
-              <p className="text-[11px] text-destructive">يلزم اختيار الفرع قبل تفعيل التسوية — سند الصرف يُنسَب لصندوقه.</p>
+              {needsBranchChoice && (
+                <p className="text-[11px] text-destructive">يلزم اختيار الفرع قبل تفعيل التسوية — سند الصرف ينسب لصندوقه.</p>
+              )}
             </div>
           ) : (
             <div className="text-xs text-muted-foreground">فرع سند الصرف: <span className="font-semibold text-foreground">{branchName}</span></div>
@@ -228,7 +246,52 @@ export default function ConsignmentSettlements() {
                   </Link>
                 ),
               },
-              { id: "owed", header: "المستحق له", meta: { kind: "money" }, cell: ({ row }) => fmt(row.original.owed) },
+              {
+                id: "owed",
+                header: "المستحق له",
+                meta: { kind: "money" },
+                cell: ({ row }) => (
+                  <div className="space-y-0.5">
+                    <div>{fmt(row.original.owed)}</div>
+                    {row.original.exceedsAutoSettle ? (
+                      <Badge variant="default" className="text-[10px] px-1.5 py-0">
+                        تجاوز سقف التسوية
+                      </Badge>
+                    ) : null}
+                  </div>
+                ),
+              },
+              {
+                id: "policy",
+                header: "سياسة التسوية والركود",
+                cell: ({ row }) => {
+                  const cycle =
+                    row.original.settlementCycle === "WEEKLY"
+                      ? "اسبوعية"
+                      : row.original.settlementCycle === "BIWEEKLY"
+                        ? "نصف شهرية"
+                        : row.original.settlementCycle === "MONTHLY"
+                          ? "شهرية"
+                          : row.original.settlementCycle === "ON_DEMAND"
+                            ? "عند الطلب"
+                            : row.original.settlementCycle || "شهرية";
+                  return (
+                    <div className="space-y-0.5 text-xs">
+                      <div>الدورة: {cycle}</div>
+                      {row.original.autoSettleThreshold && D(row.original.autoSettleThreshold).gt(0) ? (
+                        <div className="text-muted-foreground">
+                          حد التسوية: {fmt(row.original.autoSettleThreshold)} د.ع
+                        </div>
+                      ) : null}
+                      {row.original.abandonedVariantCount && row.original.abandonedVariantCount > 0 ? (
+                        <Badge variant="destructive" className="text-[10px] px-1.5 py-0">
+                          راكد ({row.original.abandonedVariantCount} صنف &gt; {row.original.abandonedAfterMonths ?? 12} شهر)
+                        </Badge>
+                      ) : null}
+                    </div>
+                  );
+                },
+              },
               {
                 id: "remaining",
                 header: "بضاعة متبقية",
@@ -263,8 +326,14 @@ export default function ConsignmentSettlements() {
                           label: owed.gt(0) ? "تسوية" : "لا مستحق",
                           disabled: owed.lte(0) || settle.isPending || needsBranchChoice || missingPaymentEvidence,
                           disabledReason: needsBranchChoice
-                            ? "اختر الفرع أولاً من أعلى الصفحة"
-                            : owed.lte(0) ? "لا يوجد مبلغ مستحق للتسوية" : "توجد عملية تسوية قيد التنفيذ",
+                            ? "اختر الفرع أولا من أعلى الصفحة"
+                            : owed.lte(0)
+                              ? "لا يوجد مبلغ مستحق للتسوية"
+                              : missingPaymentEvidence
+                                ? settlementMethod === "TRANSFER"
+                                  ? "أدخل مرجع الحوالة أولا من أعلى الصفحة"
+                                  : "أدخل آخر أربعة أرقام من البطاقة أولا من أعلى الصفحة"
+                                : "توجد عملية تسوية قيد التنفيذ",
                           onSelect: () => void doSettle(r.consignorId, r.consignorName, r.owed),
                           gate: { roles: ["manager", "accountant"], module: "treasury", level: "FULL" },
                         },

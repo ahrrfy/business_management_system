@@ -132,6 +132,10 @@ export const WO_TIMELINE_LABEL: Record<string, string> = {
   // الموجة ١ (٣٠/٨/٢٦) — إشارةُ الفنّيّ (NORMAL/READY/BLOCKED) داخل المرحلة.
   "workOrder.setKanbanState": "تغيّرت إشارةُ الفنّيّ",
   "workOrder.shelfAuditDeliver": "سُلّم ضمن جرد الرفّ",
+  "workOrder.requestControl": "طلب اعتماد اجراء رقابي",
+  "workOrder.approveControl": "اعتمد طلب التحكم الاداري",
+  "workOrder.rejectControl": "رفض طلب التحكم الاداري",
+  "workOrder.withdrawControl": "سحب طلب التحكم قبل المراجعة",
 };
 
 /** الأفعال التي **يجب** أن يغطّيها القاموس — يطابقها الاختبار مع الراوتر. */

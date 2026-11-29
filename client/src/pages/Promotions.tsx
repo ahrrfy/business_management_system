@@ -256,7 +256,7 @@ export default function Promotions() {
   // نفس عتبة الخادم — مرآةٌ تمنع رحلةً بلا طائل، والإنفاذ يبقى خادمياً.
   const wageDiverged = wageGap != null && wageGap.gt(1000);
   // إنهاءٌ مخطَّط: بصماتُ الأيام الباقية لم تصل بعد فالاشتقاق ناقصٌ بطبيعته — يُعرَض ولا يُلزم.
-  const wagePlannedAhead = tLastDay > new Date().toISOString().slice(0, 10);
+  const wagePlannedAhead = tLastDay > today();
   const wageEnforced = wageDiverged && !wagePlannedAhead && wageStatement.data?.dueBasis === "attendance";
   const [tWageReason, setTWageReason] = useState("");
   const [reverseTarget, setReverseTarget] = useState<{

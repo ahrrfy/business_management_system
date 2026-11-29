@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { trpc } from "@/lib/trpc";
 import {
@@ -38,6 +38,13 @@ export default function PartialDeliverySettlementDialog({
     { enabled: data?.branchId != null },
   );
   const [amount, setAmount] = useState("");
+  const initializedForRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (data?.goodsAmount != null && initializedForRef.current !== consignmentId) {
+      initializedForRef.current = consignmentId;
+      setAmount(data.goodsAmount);
+    }
+  }, [consignmentId, data?.goodsAmount]);
   const [shiftId, setShiftId] = useState(() =>
     targetShiftId == null ? "" : String(targetShiftId),
   );
@@ -62,15 +69,17 @@ export default function PartialDeliverySettlementDialog({
     },
     onError: (error) => notify.err(error),
   });
-  const received = amount || data?.goodsAmount || "0";
+  const received = amount;
+  const receivedD = D(received || "0");
   const invalid =
     !data?.allowed ||
     !witnessed ||
     (!data.cashAlreadyRecorded && !shiftId) ||
     (targetShiftId != null && shiftId !== String(targetShiftId)) ||
     evidence.trim().length < 5 ||
-    !D(received).gt(0) ||
-    D(received).gt(D(data?.goodsAmount ?? 0));
+    !received.trim() ||
+    !receivedD.gt(0) ||
+    receivedD.gt(D(data?.goodsAmount ?? 0));
   return (
     <Dialog
       open

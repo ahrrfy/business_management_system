@@ -8,10 +8,10 @@
 /** حارس نفس-المصدر: يُعيد مساراً نسبيّاً آمناً حتى لو حاول payload تسرّب javascript:/https://phish/.
  *  آخر خطّ دفاع — يجب أن يُبنى الـURL على الخادم أصلاً بلا مدخلات مستخدم، لكن SW يبقى الحارس الأخير. */
 function safePath(u) {
-  if (typeof u !== "string" || u.length === 0) return "/dashboard";
+  if (typeof u !== "string" || u.length === 0) return "/";
   // مسار نسبيّ حصراً: يبدأ بـ/ ولا يبدأ بـ// (شبكة protocol-relative).
   if (u.startsWith("/") && !u.startsWith("//")) return u;
-  return "/dashboard";
+  return "/";
 }
 
 self.addEventListener("push", (event) => {

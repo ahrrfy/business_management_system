@@ -197,7 +197,6 @@ describe("storefront automatic auditLogs relief — إعفاء القراءات 
     const caller = makePublicCaller();
 
     // ١) مشاركة المفضلة والسلة تكتب سجلاً عاماً ⇒ تُدقَّق
-    await caller.storefront.createWishlistShare({ productIds: [1] });
     await caller.storefront.createCartShare({
       lines: [{ productId: 1, productUnitId: 1, quantity: 2 }],
     });
@@ -211,7 +210,6 @@ describe("storefront automatic auditLogs relief — إعفاء القراءات 
     const actions = publicWriteAudits.map((row) => row.action);
     expect(actions).toEqual(
       expect.arrayContaining([
-        "rpc.storefront.createWishlistShare",
         "rpc.storefront.createCartShare",
         "rpc.storefront.cancelOrderByToken",
       ]),

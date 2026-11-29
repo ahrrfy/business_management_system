@@ -15,7 +15,9 @@ import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { notify } from "@/lib/notify";
 import { printDepositReceipt } from "@/lib/printing/draftTicket";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
+import { getDeviceCode } from "@/lib/offline/outbox";
 import { isPosPaymentMethodEnabled, posPaymentRejectionMessage } from "@shared/posPaymentPolicy";
 import { INBOUND_TELECOM_DISABLED_MESSAGE } from "@shared/inboundPaymentPolicy";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
@@ -27,6 +29,7 @@ const fmt = (n: number | string) => Number(n).toLocaleString("en-US", { maximumF
 const METHOD_LABEL: Record<"CASH" | "CARD" | "TRANSFER" | "WALLET" | "TELECOM", string> = paymentMethodLabels(["CASH", "CARD", "TRANSFER", "WALLET", "TELECOM"] as const);
 
 export default function DepositDialog({
+  branchId,
   draftId,
   draftNumber,
   contactName,
@@ -39,6 +42,7 @@ export default function DepositDialog({
   onClose,
   onCollected,
 }: {
+  branchId: number;
   draftId: number;
   draftNumber: string;
   contactName?: string | null;
@@ -59,6 +63,10 @@ export default function DepositDialog({
   const [telecomConfirmed, setTelecomConfirmed] = useState(false);
   const [senderPhone, setSenderPhone] = useState("");
   const [clientRequestId] = useState(() => crypto.randomUUID());
+  const [externalProof, setExternalProof] = useState<{ attemptId: number; deviceId: string; fingerprint: string } | null>(null);
+  const [externalError, setExternalError] = useState<string | null>(null);
+  const initiateExternalM = trpc.reception.initiateExternalPayment.useMutation();
+  const confirmExternalM = trpc.reception.confirmExternalPayment.useMutation();
 
   useEffect(() => {
     if (!isPosPaymentMethodEnabled(method)) {
@@ -99,6 +107,39 @@ export default function DepositDialog({
   const needRef = method !== "CASH";
   const amountD = D(amount || 0);
   const exceeds = amountD.gt(remainingCap);
+  const requiresExternalProof = method !== "CASH" && method !== "TELECOM";
+  const expectedFingerprint = `${branchId}|${method}|${round2(amountD).toFixed(2)}|${reference.trim().toUpperCase()}`;
+  const externalConfirmed = !requiresExternalProof || externalProof?.fingerprint === expectedFingerprint;
+  const externalPending = initiateExternalM.isPending || confirmExternalM.isPending;
+
+  async function handleConfirmExternal() {
+    setExternalError(null);
+    if (!requiresExternalProof || amountD.lte(0) || !reference.trim()) {
+      setExternalError("ادخل مبلغ العربون ومرجع العملية اولا.");
+      return;
+    }
+    try {
+      const deviceId = await getDeviceCode();
+      const initiated = await initiateExternalM.mutateAsync({
+        branchId,
+        method,
+        channel: "PRINT_POS",
+        amount: round2(amountD).toFixed(2),
+        reference: reference.trim(),
+        requestId: `${clientRequestId}:${method}:${round2(amountD).toFixed(2)}`,
+        deviceId,
+      });
+      await confirmExternalM.mutateAsync({
+        branchId,
+        attemptId: initiated.attemptId,
+        deviceId,
+        channel: "PRINT_POS",
+      });
+      setExternalProof({ attemptId: initiated.attemptId, deviceId, fingerprint: expectedFingerprint });
+    } catch (err) {
+      setExternalError(err instanceof Error ? err.message : "تعذر تاكيد عملية الدفع الخارجي");
+    }
+  }
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" dir="rtl" onClick={onClose}>
@@ -154,18 +195,39 @@ export default function DepositDialog({
           {INBOUND_TELECOM_DISABLED_MESSAGE}
         </p>
         {needRef && (
-          <Input
-            value={reference}
-            onChange={(e) => { setReference(e.target.value); if (method === "TELECOM") setTelecomConfirmed(false); }}
-            placeholder={
-              method === "CARD" ? "رقم عملية البطاقة"
-              : method === "WALLET" ? "رقم عملية المحفظة"
-              : method === "TELECOM" ? "أرقام كارت شحن زين (الكود)"
-              : "رقم مرجع التحويل"
-            }
-            className="h-9 text-xs"
-            dir="ltr"
-          />
+          <div className="space-y-2">
+            <Input
+              value={reference}
+              onChange={(e) => { setReference(e.target.value); setExternalError(null); if (method === "TELECOM") setTelecomConfirmed(false); }}
+              placeholder={
+                method === "CARD" ? "رقم عملية البطاقة"
+                : method === "WALLET" ? "رقم عملية المحفظة"
+                : method === "TELECOM" ? "أرقام كارت شحن زين (الكود)"
+                : "رقم مرجع التحويل"
+              }
+              className="h-9 text-xs"
+              dir="ltr"
+            />
+            {requiresExternalProof && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs">
+                <span className="text-muted-foreground">
+                  {externalConfirmed ? "تم تاكيد عملية الدفع على الجهاز" : "اكد نجاح عملية الدفع قبل حفظ السند"}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={externalPending || externalConfirmed || amountD.lte(0) || !reference.trim()}
+                  onClick={() => void handleConfirmExternal()}
+                >
+                  {externalConfirmed ? "الدفع مؤكد" : externalPending ? ACTION_LABELS.processing : "تاكيد الدفع"}
+                </Button>
+              </div>
+            )}
+            {externalError && (
+              <p role="alert" className="text-xs font-bold text-destructive">{externalError}</p>
+            )}
+          </div>
         )}
         {method === "TELECOM" && (
           <>
@@ -206,7 +268,7 @@ export default function DepositDialog({
           <Button variant="outline" className="flex-1" onClick={onClose}>إلغاء</Button>
           <Button
             className="flex-1"
-            disabled={collect.isPending || amountD.lte(0) || exceeds || (needRef && !reference.trim()) || (method === "TELECOM" && !telecomConfirmed)}
+            disabled={collect.isPending || amountD.lte(0) || exceeds || (needRef && !reference.trim()) || !externalConfirmed || (method === "TELECOM" && !telecomConfirmed)}
             onClick={() => {
               reservePrintWindow();
               collect.mutate({
@@ -214,6 +276,12 @@ export default function DepositDialog({
                 amount: round2(amountD).toFixed(2),
                 method,
                 reference: needRef ? reference.trim() : undefined,
+                ...(requiresExternalProof && externalProof
+                  ? {
+                      externalPaymentAttemptId: externalProof.attemptId,
+                      externalPaymentDeviceId: externalProof.deviceId,
+                    }
+                  : {}),
                 telecomSenderPhone: method === "TELECOM" && senderPhone.trim() ? senderPhone.trim() : undefined,
                 clientRequestId,
               });

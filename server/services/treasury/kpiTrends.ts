@@ -140,9 +140,12 @@ export async function getKpiTrends(
   }
 
   const effectiveBranch = scope.scopedBranchId ?? input.branchId ?? null;
+  const cashierOwn = isCashier(scope.role);
   const branchFilterR = effectiveBranch != null ? sql`AND r.branchId = ${effectiveBranch}` : sql``;
-  const branchFilterE = effectiveBranch != null ? sql`AND e.branchId = ${effectiveBranch}` : sql``;
-  const bucketFilterR = isCashier(scope.role) ? sql`AND (r.cashBucket = 'DRAWER' OR r.cashBucket IS NULL)` : sql``;
+  const branchFilterE = sql`${effectiveBranch != null ? sql`AND e.branchId = ${effectiveBranch}` : sql``} ${cashierOwn ? sql`AND (e.shiftId IN (SELECT s_own.id FROM shifts s_own WHERE s_own.userId = ${scope.userId}) OR (e.shiftId IS NULL AND e.createdBy = ${scope.userId}))` : sql``}`;
+  const bucketFilterR = cashierOwn
+    ? sql`AND ((r.cashBucket = 'DRAWER' AND r.shiftId IN (SELECT s_own.id FROM shifts s_own WHERE s_own.userId = ${scope.userId})) OR (r.cashBucket IS NULL AND r.createdBy = ${scope.userId}))`
+    : sql``;
 
   // مقبوضات اليوم vs الأمس
   const todayInRow = rowsOf(
@@ -203,6 +206,7 @@ export async function getKpiTrends(
       WHERE s.shiftStatus = 'CLOSED'
         AND s.closedAt >= DATE_SUB(CURDATE(), INTERVAL 1 DAY) AND s.closedAt < CURDATE()
         ${effectiveBranch != null ? sql`AND s.branchId = ${effectiveBranch}` : sql``}
+        ${cashierOwn ? sql`AND s.userId = ${scope.userId}` : sql``}
     `),
   );
 
@@ -231,6 +235,7 @@ export async function getKpiTrends(
       FROM shifts s
       WHERE s.openedAt >= DATE_SUB(CURDATE(), INTERVAL 1 DAY) AND s.openedAt < CURDATE()
         ${effectiveBranch != null ? sql`AND s.branchId = ${effectiveBranch}` : sql``}
+        ${cashierOwn ? sql`AND s.userId = ${scope.userId}` : sql``}
     `),
   );
 

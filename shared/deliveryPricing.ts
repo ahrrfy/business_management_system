@@ -12,8 +12,11 @@
  * (السلوك القديم) أو رفض الطلب صراحةً بدل تسعيرٍ صامتٍ خاطئ.
  */
 
+import Decimal from "decimal.js";
+
 export interface DeliveryPricingRuleInput {
   id: number;
+  branchId?: number | null;
   ruleType: string;
   baseFee: string | number;
   perKmFee?: string | number | null;
@@ -40,55 +43,53 @@ export interface DeliveryQuote {
   };
 }
 
-const toNum = (v: string | number | null | undefined): number => {
-  if (v == null) return 0;
-  if (typeof v === "number") return Number.isFinite(v) ? v : 0;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : 0;
+const toDec = (v: string | number | null | undefined): Decimal => {
+  if (v == null || v === "") return new Decimal(0);
+  try {
+    const d = new Decimal(v);
+    return d.isFinite() ? d : new Decimal(0);
+  } catch {
+    return new Decimal(0);
+  }
 };
 
-/**
- * يحسبُ أجرةَ التوصيل من أوّل قاعدةٍ نشطة (بترتيب الإدراج). إن لم توجد قاعدةٌ نشطةٌ ⇒ null.
- * القاعدةُ الأولى تكفي: التصميم قاعدةٌ واحدةٌ لكلّ (zoneId × ruleType). إن تُعدَّدت مستقبلاً
- * فالمنطق يُوسَّع لاختيار الأنسب.
- */
 export function computeDeliveryFee(
   rules: DeliveryPricingRuleInput[],
   ctx: DeliveryQuoteContext = {},
 ): DeliveryQuote | null {
-  const active = rules.filter((r) => r.isActive);
+  const active = rules
+    .filter((r) => r.isActive)
+    .sort((a, b) => (a.branchId != null ? 0 : 1) - (b.branchId != null ? 0 : 1));
   if (active.length === 0) return null;
   const rule = active[0]!;
 
-  const baseFee = toNum(rule.baseFee);
-  let fee = baseFee;
-  const breakdown: DeliveryQuote["breakdown"] = { baseFee };
+  const baseDec = toDec(rule.baseFee);
+  let feeDec = baseDec;
+  const breakdown: DeliveryQuote["breakdown"] = { baseFee: baseDec.toDecimalPlaces(2).toNumber() };
 
   if (rule.ruleType === "PER_KM" && ctx.distanceKm != null && ctx.distanceKm > 0) {
-    const distanceFee = toNum(rule.perKmFee) * ctx.distanceKm;
-    fee += distanceFee;
-    breakdown.distanceFee = distanceFee;
+    const distanceDec = toDec(rule.perKmFee).times(new Decimal(ctx.distanceKm));
+    feeDec = feeDec.plus(distanceDec);
+    breakdown.distanceFee = distanceDec.toDecimalPlaces(2).toNumber();
   }
 
   if (rule.ruleType === "WEIGHT" && ctx.weightKg != null && ctx.weightKg > 0) {
-    const weightFee = toNum(rule.perKgFee) * ctx.weightKg;
-    fee += weightFee;
-    breakdown.weightFee = weightFee;
+    const weightDec = toDec(rule.perKgFee).times(new Decimal(ctx.weightKg));
+    feeDec = feeDec.plus(weightDec);
+    breakdown.weightFee = weightDec.toDecimalPlaces(2).toNumber();
   }
 
-  // الحدّ الأدنى — تُبقي الأجرة موجبة معنويّاً حتى لو حسابها ناقص.
-  const minFee = rule.minFee != null ? toNum(rule.minFee) : null;
-  if (minFee != null && fee < minFee) {
-    fee = minFee;
+  const minDec = rule.minFee != null && rule.minFee !== "" ? toDec(rule.minFee) : null;
+  if (minDec != null && feeDec.lt(minDec)) {
+    feeDec = minDec;
     breakdown.minApplied = true;
   }
 
-  // السقف — يحمي العميل من انفلاتٍ (مثلاً PER_KM في مسافةٍ خطأ).
-  const maxFee = rule.maxFee != null ? toNum(rule.maxFee) : null;
-  if (maxFee != null && fee > maxFee) {
-    fee = maxFee;
+  const maxDec = rule.maxFee != null && rule.maxFee !== "" ? toDec(rule.maxFee) : null;
+  if (maxDec != null && feeDec.gt(maxDec)) {
+    feeDec = maxDec;
     breakdown.maxApplied = true;
   }
 
-  return { fee, ruleId: rule.id, breakdown };
+  return { fee: feeDec.toDecimalPlaces(2).toNumber(), ruleId: rule.id, breakdown };
 }

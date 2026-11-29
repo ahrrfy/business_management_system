@@ -14,7 +14,8 @@
  */
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
+import type { MaterialSubstitutionItem } from "../../../shared/recipeSubstitutionTypes";
 import {
   productUnits,
   productVariants,
@@ -65,6 +66,7 @@ export interface RecipeCapacityResult {
 export async function recipeCapacity(args: {
   recipeId: number;
   branchId: number;
+  materialSubstitutions?: MaterialSubstitutionItem[] | null;
 }): Promise<RecipeCapacityResult> {
   return withTx(async (tx) => {
     const head = (
@@ -131,9 +133,6 @@ export async function recipeCapacity(args: {
       .where(eq(productionRecipeLines.recipeId, args.recipeId))
       .orderBy(productionRecipeLines.id);
 
-    const coefficients = recLines.map((l: any) => String(l.qtyPerOutputBase));
-    const multiple = requiredBatchMultiple(coefficients);
-
     // وصفةٌ بلا مكوّنات لا تُنتِج شيئاً — تُعلَن صفراً بدل سقفٍ لا نهائيّ كاذب.
     if (!recLines.length) {
       return {
@@ -144,37 +143,90 @@ export async function recipeCapacity(args: {
       };
     }
 
-    const inVarIds = Array.from(new Set(recLines.map((l: any) => Number(l.inputVariantId))));
+    const substitutions = args.materialSubstitutions ?? [];
+    const subMap = new Map<number, MaterialSubstitutionItem>();
+    for (const s of substitutions) {
+      const origId = Number(s.originalVariantId);
+      const subId = Number(s.substituteVariantId);
+      if (origId > 0 && subId > 0 && origId !== subId) subMap.set(origId, s);
+    }
+    const subDetailMap = new Map<
+      number,
+      { id: number; sku: string | null; productName: string | null; eligible: boolean }
+    >();
+    if (subMap.size > 0) {
+      const subVarIds = Array.from(new Set(Array.from(subMap.values()).map((s) => Number(s.substituteVariantId))));
+      const subRows = await tx
+        .select({
+          id: productVariants.id,
+          sku: productVariants.sku,
+          variantActive: productVariants.isActive,
+          productName: products.name,
+          productActive: products.isActive,
+          isService: products.isService,
+          isBundle: products.isBundle,
+          isConsignment: products.isConsignment,
+        })
+        .from(productVariants)
+        .leftJoin(products, eq(productVariants.productId, products.id))
+        .where(inArray(productVariants.id, subVarIds));
+      for (const r of subRows as any[]) {
+        subDetailMap.set(Number(r.id), {
+          id: Number(r.id),
+          sku: r.sku ?? null,
+          productName: r.productName ?? null,
+          eligible: Boolean(r.productActive && r.variantActive && !r.isService && !r.isBundle && !r.isConsignment),
+        });
+      }
+    }
+
+    const effectiveLines = recLines.map((l: any) => {
+      const origId = Number(l.inputVariantId);
+      const sub = subMap.get(origId);
+      if (!sub) return l;
+      const subId = Number(sub.substituteVariantId);
+      const detail = subDetailMap.get(subId);
+      let nextQty = String(l.qtyPerOutputBase);
+      if (sub.qtyPerOutputBase) {
+        try {
+          const d = new Decimal(sub.qtyPerOutputBase);
+          if (d.gt(0) && d.decimalPlaces() <= 4) nextQty = String(sub.qtyPerOutputBase);
+        } catch {
+          // keep recipe line coefficient if malformed
+        }
+      }
+      return {
+        inputVariantId: subId,
+        qtyPerOutputBase: nextQty,
+        productName: detail?.productName ?? `بديل #${subId}`,
+        sku: detail?.sku ?? null,
+        ineligibleSubstitute: !detail?.eligible,
+      };
+    });
+
+    const coefficients = effectiveLines.map((l: any) => String(l.qtyPerOutputBase));
+    const multiple = requiredBatchMultiple(coefficients);
+
+    const inVarIds = Array.from(new Set(effectiveLines.map((l: any) => Number(l.inputVariantId))));
     const availMap = new Map<number, number>();
     const availability = await loadVariantAvailability(
       tx,
       args.branchId,
       inVarIds,
     );
-    // ATP لا on-hand: المخزون المحجوز رسمياً أو لطلب متجر نشط ليس متاحاً للإنتاج.
-    // صفٌّ غائب = صفر (لا «غير معلوم»).
     for (const variantId of inVarIds) {
+      const subDetail = subDetailMap.get(variantId);
       availMap.set(
         variantId,
-        availability.get(variantId)?.availableBase ?? 0,
+        subDetail && !subDetail.eligible ? 0 : (availability.get(variantId)?.availableBase ?? 0),
       );
     }
 
-    /*
-     * **الجمعُ بالمتغيّر قبل القسمة.** الوصفة قد تحمل المتغيّر نفسه في أكثر من سطر (لا قيد
-     * فريد يمنع ذلك في المخطّط ولا في التحقّق). وقسمةُ الرصيد على كل سطرٍ **وحده** تَعِد
-     * بدفعةٍ تستهلك ضعفَ المتاح: سطران بمعامِل 1 ورصيدٌ 100 ⇒ «الأقصى 100» بينما التشغيل
-     * يحتاج 200 فيسقط عند الترحيل — والشاشة هي التي اقترحت الرقم. (أمسكها Codex على #911.)
-     *
-     * ⚠️ والقابلية للقسمة تبقى **بالسطر لا بالمجموع**: حارس `runPreview` يفحص كل سطرٍ على
-     * حدة (`perOut × batch`)، فسطران بـ0.5 يلزمهما مضاعف 2 بينما مجموعهما 1.0 لا يلزم شيئاً.
-     * ولذلك `multiple` أعلاه يُحسَب من `coefficients` السطرية، والجمعُ هنا للكفاية فقط.
-     */
     const byVariant = new Map<
       number,
       { coefSum: Decimal; lineCoefs: string[]; productName: string | null; sku: string | null }
     >();
-    for (const l of recLines as any[]) {
+    for (const l of effectiveLines as any[]) {
       const variantId = Number(l.inputVariantId);
       const coef = new Decimal(l.qtyPerOutputBase);
       const prev = byVariant.get(variantId);

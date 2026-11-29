@@ -53,6 +53,7 @@ export interface ReceptionRestoreWorkspaceInput {
   suppressHydratedPhoneResetRef: React.RefObject<boolean>;
   receptionPhone: string;
   setCheckoutCharges: React.Dispatch<React.SetStateAction<import("@shared/checkoutCharges").CheckoutChargesInput>>;
+  setOrderDelivery?: React.Dispatch<React.SetStateAction<import("@/components/reception/ReceptionTypes").OrderDeliveryValue | null>>;
   setCart: React.Dispatch<
     React.SetStateAction<import("@/components/reception/cartMath").CartLine[]>
   >;
@@ -114,6 +115,7 @@ export async function ReceptionRestoreWorkspace(
     suppressHydratedPhoneResetRef,
     receptionPhone,
     setCheckoutCharges,
+    setOrderDelivery,
     setCart,
     setSelKey,
     setReceptionPhone,
@@ -156,6 +158,7 @@ export async function ReceptionRestoreWorkspace(
         linkedConversationId: snapshot.channel.linkedConversationId,
         cart: snapshot.cart,
         checkoutCharges:snapshot.checkoutCharges,
+        orderDelivery: snapshot.orderDelivery,
       });
       const resolved = await resolvePromotionM.mutateAsync({
         branchId,
@@ -246,6 +249,7 @@ export async function ReceptionRestoreWorkspace(
       snapshot.phoneInput !== receptionPhone;
     setCart(restoredCart);
     setCheckoutCharges(snapshot.checkoutCharges??{});
+    setOrderDelivery?.(snapshot.orderDelivery ?? null);
     setSelKey(null);
     setReceptionPhone(snapshot.phoneInput);
     setCustomer(restored.customer);

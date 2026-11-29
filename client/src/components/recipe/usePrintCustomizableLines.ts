@@ -32,6 +32,7 @@ export function toPrintSaleLines(cart: ReadonlyArray<PrintCartLine>) {
       productUnitId: c.svc.productUnitId,
       quantity: String(c.qty),
       unitPriceOverride: c.price.toFixed(2),
+      ...(c.discountPercent ? { discountPercent: c.discountPercent } : {}),
       ...(stripped?.length ? { recipeSelections: stripped } : {}),
     };
   });
@@ -42,6 +43,7 @@ export function buildOfflinePrintPayloadAndReceipt(params: {
   shiftId: number;
   customerId: number | null;
   customerName?: string;
+  customerPhone?: string;
   cashierName?: string;
   receiptNumber: string;
   clientRequestId: string;
@@ -75,6 +77,7 @@ export function buildOfflinePrintPayloadAndReceipt(params: {
     printTime: fmtTime(now),
     cashierName: params.cashierName,
     customerName: params.customerName,
+    customerPhone: params.customerPhone,
     shiftId: params.shiftId,
     lines: params.cart.map((c) => ({
       name: c.svc.productName,
@@ -119,7 +122,7 @@ export function triggerPrintPosShippingLabel(params: {
       {
         orderNumber: orderRef,
         customerName: receipt.customerName || contactName || null,
-        customerPhone: contactPhone || null,
+        customerPhone: receipt.customerPhone || contactPhone || null,
         governorate:
           receipt.delivery && "governorate" in receipt.delivery
             ? String((receipt.delivery as Record<string, unknown>).governorate)

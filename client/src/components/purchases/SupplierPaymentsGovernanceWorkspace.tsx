@@ -40,6 +40,35 @@ type PaymentEvidence =
   | "PDF"
   | "OTHER";
 
+type RefundEvidence =
+  | "SUPPLIER_ACKNOWLEDGEMENT"
+  | "BANK_ADVICE"
+  | "TRANSFER_RECEIPT"
+  | "CASH_RECEIPT"
+  | "DOCUMENT_IMAGE"
+  | "PDF"
+  | "OTHER";
+
+const PAYMENT_EVIDENCE_OPTIONS: Array<{ value: PaymentEvidence; label: string }> = [
+  { value: "PAYMENT_ORDER", label: "امر دفع" },
+  { value: "BANK_ADVICE", label: "اشعار مصرفي" },
+  { value: "TRANSFER_RECEIPT", label: "وصل تحويل" },
+  { value: "CASH_ACKNOWLEDGEMENT", label: "اقرار نقدي" },
+  { value: "DOCUMENT_IMAGE", label: "صورة مستند" },
+  { value: "PDF", label: "ملف PDF" },
+  { value: "OTHER", label: "دليل اخر" },
+];
+
+const REFUND_EVIDENCE_OPTIONS: Array<{ value: RefundEvidence; label: string }> = [
+  { value: "SUPPLIER_ACKNOWLEDGEMENT", label: "اقرار المورد" },
+  { value: "BANK_ADVICE", label: "اشعار مصرفي" },
+  { value: "TRANSFER_RECEIPT", label: "وصل تحويل" },
+  { value: "CASH_RECEIPT", label: "وصل قبض نقدي" },
+  { value: "DOCUMENT_IMAGE", label: "صورة مستند" },
+  { value: "PDF", label: "ملف PDF" },
+  { value: "OTHER", label: "دليل اخر" },
+];
+
 export type SupplierPaymentSource = {
   supplierInvoiceId: number;
   invoiceNumber: string;
@@ -71,6 +100,8 @@ export type SupplierRefundSource = {
 
 export function SupplierPaymentsGovernanceWorkspace({
   branchId,
+  selectedSupplierId = null,
+  initialPurchaseOrderId = null,
   paymentSources,
   refundSources,
   pendingPayments,
@@ -101,6 +132,8 @@ export function SupplierPaymentsGovernanceWorkspace({
   onRetryPendingRefunds,
 }: {
   branchId: number;
+  selectedSupplierId?: number | null;
+  initialPurchaseOrderId?: number | null;
   paymentSources: SupplierPaymentSource[];
   refundSources: SupplierRefundSource[];
   pendingPayments: GovernanceQueueRow[];
@@ -278,7 +311,7 @@ export function SupplierPaymentsGovernanceWorkspace({
   const [exchangeRate, setExchangeRate] = useState("");
   const [externalReference, setExternalReference] = useState("");
   const [evidenceType, setEvidenceType] =
-    useState<PaymentEvidence>("BANK_ADVICE");
+    useState<PaymentEvidence | RefundEvidence>("BANK_ADVICE");
   const [evidenceReference, setEvidenceReference] = useState("");
   const [reason, setReason] = useState("");
 
@@ -297,6 +330,55 @@ export function SupplierPaymentsGovernanceWorkspace({
     }
     return Array.from(result.entries());
   }, [paymentSources]);
+  const autoSelectedPoRef = useRef<string>("");
+  useEffect(() => {
+    if (mode !== "PAYMENT" || groupKey) return;
+    if (initialPurchaseOrderId != null) {
+      const matchByPo = paymentSources.find((row) =>
+        row.purchaseOrderIds?.includes(initialPurchaseOrderId),
+      );
+      if (matchByPo) {
+        setGroupKey(`${matchByPo.supplierId}:${matchByPo.currency}`);
+        setExchangeRate(matchByPo.exchangeRate ?? "");
+        return;
+      }
+    }
+    if (selectedSupplierId != null) {
+      const matchBySupplier = groups.find(
+        ([, group]) => group.supplierId === selectedSupplierId,
+      );
+      if (matchBySupplier) {
+        const key = matchBySupplier[0];
+        setGroupKey(key);
+        const source = paymentSources.find(
+          (row) => `${row.supplierId}:${row.currency}` === key,
+        );
+        setExchangeRate(source?.exchangeRate ?? "");
+      }
+    }
+  }, [mode, groupKey, initialPurchaseOrderId, selectedSupplierId, paymentSources, groups]);
+
+  useEffect(() => {
+    if (initialPurchaseOrderId == null || paymentSources.length === 0) return;
+    const autoKey = `${branchId}:${initialPurchaseOrderId}`;
+    if (autoSelectedPoRef.current === autoKey) return;
+    const matchByPo = paymentSources.find((row) =>
+      row.purchaseOrderIds?.includes(initialPurchaseOrderId),
+    );
+    if (matchByPo && canRequestPayment && !pendingIntent) {
+      autoSelectedPoRef.current = autoKey;
+      setMode("PAYMENT");
+      setGroupKey(`${matchByPo.supplierId}:${matchByPo.currency}`);
+      setExchangeRate(matchByPo.exchangeRate ?? "");
+      setAmounts({
+        [matchByPo.supplierInvoiceId]: {
+          amount: matchByPo.remainingAmount,
+          currencyAmount: matchByPo.remainingCurrencyAmount,
+        },
+      });
+    }
+  }, [branchId, initialPurchaseOrderId, paymentSources, canRequestPayment, pendingIntent]);
+
   const selectedGroup = groups.find(([key]) => key === groupKey)?.[1];
   const groupInvoices = selectedGroup
     ? paymentSources.filter(
@@ -387,7 +469,7 @@ export function SupplierPaymentsGovernanceWorkspace({
                 }
               : null,
           externalReference: externalReference.trim() || null,
-          evidenceType,
+          evidenceType: evidenceType as PaymentEvidence,
           evidenceReference: evidenceReference.trim(),
           reason: reason.trim(),
           allocations: selectedEntries.map((entry) => ({
@@ -420,11 +502,7 @@ export function SupplierPaymentsGovernanceWorkspace({
                 }
               : null,
           externalReference: externalReference.trim() || null,
-          evidenceType:
-            evidenceType === "PAYMENT_ORDER" ||
-            evidenceType === "CASH_ACKNOWLEDGEMENT"
-              ? "OTHER"
-              : evidenceType,
+          evidenceType: evidenceType as RefundEvidence,
           evidenceReference: evidenceReference.trim(),
           reason: reason.trim(),
           allocations: selectedEntries.map((entry) => ({
@@ -489,7 +567,10 @@ export function SupplierPaymentsGovernanceWorkspace({
               <Button
                 type="button"
                 size="sm"
-                onClick={() => setMode("PAYMENT")}
+                onClick={() => {
+                  setMode("PAYMENT");
+                  setEvidenceType("BANK_ADVICE");
+                }}
                 disabled={!canRequestPayment || !!pendingIntent || recoveryBusy || loadedScope !== scopeKey || !!intentReadError}
               >
                 طلب سداد
@@ -498,7 +579,10 @@ export function SupplierPaymentsGovernanceWorkspace({
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => setMode("REFUND")}
+                onClick={() => {
+                  setMode("REFUND");
+                  setEvidenceType("SUPPLIER_ACKNOWLEDGEMENT");
+                }}
                 disabled={!canRequestRefund || !!pendingIntent || recoveryBusy || loadedScope !== scopeKey || !!intentReadError}
               >
                 طلب استرداد دفعة
@@ -863,16 +947,16 @@ export function SupplierPaymentsGovernanceWorkspace({
                   id="supplier-payment-evidence-type"
                   value={evidenceType}
                   onValueChange={(value) =>
-                    setEvidenceType(value as PaymentEvidence)
+                    setEvidenceType(value as PaymentEvidence | RefundEvidence)
                   }
                 >
-                  <option value="PAYMENT_ORDER">أمر دفع</option>
-                  <option value="BANK_ADVICE">إشعار مصرفي</option>
-                  <option value="TRANSFER_RECEIPT">وصل تحويل</option>
-                  <option value="CASH_ACKNOWLEDGEMENT">إقرار نقدي</option>
-                  <option value="DOCUMENT_IMAGE">صورة مستند</option>
-                  <option value="PDF">ملف PDF</option>
-                  <option value="OTHER">دليل آخر</option>
+                  {(mode === "REFUND" ? REFUND_EVIDENCE_OPTIONS : PAYMENT_EVIDENCE_OPTIONS).map(
+                    (opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ),
+                  )}
                 </AppSelect>
               </div>
               <div className="space-y-2">

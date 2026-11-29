@@ -1,13 +1,18 @@
 /** Governed direct settlement of a USD purchase liability. */
 import { TRPCError } from "@trpc/server";
-import { and, eq, like } from "drizzle-orm";
+import { appErrorMessage } from "@shared/errors";
+import { and, eq, like, or, sql } from "drizzle-orm";
 import {
   accountingEntries,
   purchaseOrders,
   receipts,
+  supplierBookSettlementAllocations,
+  supplierBookSettlementSources,
+  supplierInvoices,
   suppliers,
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
+import { extractInsertId } from "../../lib/insertId";
 import {
   checkIdempotency,
   idempotencyHash,
@@ -34,7 +39,19 @@ import {
   isCanonicalSystemPaymentRequest,
   parseSystemPaymentRequest,
 } from "../voucher/create";
+import { sha256, stableCanonical } from "./grniAccounting";
 import { purchaseOrderPayableBalanceTx } from "./internal";
+import {
+  refreshTargets,
+  unapplySupplierBookSettlementSourceTx,
+} from "./supplierBookSettlement";
+import {
+  assertNativePurchaseSettlementEvidence,
+  assertSupplierInvoicePayable,
+  invoiceReservations,
+  resolveInvoicePurchaseOrderIds,
+} from "./supplierPayments";
+import { cumulativeCurrencyDelta } from "./supplierVoucherCurrency";
 import {
   PURCHASE_USD_REFERENCE_PREFIX,
   isCanonicalPurchaseUsdSystemPaymentRequest,
@@ -171,14 +188,15 @@ function normalizeInput(input: SettlePurchaseUsdDirectInput): NormalizedInput {
 }
 
 function assertPurchaseBranch(po: PurchaseOrderRow, actor: Actor): void {
-  if (actor.role !== "admin" && actor.branchId == null) {
+  const elevated = actor.role === "admin" || actor.isOwner === true;
+  if (!elevated && actor.branchId == null) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "لا فرع مُسنَد لمنشئ طلب تسديد USD",
     });
   }
   if (
-    actor.role !== "admin" &&
+    !elevated &&
     actor.branchId != null &&
     Number(po.branchId) !== Number(actor.branchId)
   ) {
@@ -531,6 +549,132 @@ async function assertMaterializedEntriesTx(
   }
 }
 
+async function preparePurchaseUsdInvoiceSettlementTx(
+  tx: Tx,
+  po: PurchaseOrderRow,
+  supplier: typeof suppliers.$inferSelect,
+  settledUsd: ReturnType<typeof money>,
+): Promise<{
+  invoice: typeof supplierInvoices.$inferSelect;
+  amountIqd: string;
+  amountUsd: string;
+} | null> {
+  const documents = await tx
+    .select()
+    .from(supplierInvoices)
+    .where(
+      or(
+        eq(supplierInvoices.legacyPurchaseOrderId, Number(po.id)),
+        sql`EXISTS (SELECT 1 FROM supplierInvoiceLines sil
+          INNER JOIN purchaseOrderRevisionItems pori ON pori.id = sil.purchaseOrderRevisionItemId
+          INNER JOIN purchaseOrderRevisions por ON por.id = pori.revisionId
+          WHERE sil.supplierInvoiceId = ${supplierInvoices.id} AND por.purchaseOrderId = ${po.id})`,
+        sql`EXISTS (SELECT 1 FROM supplierInvoiceMatchRuns simr
+          INNER JOIN supplierInvoiceMatchAllocations sima ON sima.matchRunId = simr.id
+          INNER JOIN goodsReceiptItems gri ON gri.id = sima.goodsReceiptItemId
+          INNER JOIN purchaseOrderItems poi ON poi.id = gri.purchaseOrderItemId
+          WHERE simr.supplierInvoiceId = ${supplierInvoices.id} AND poi.purchaseOrderId = ${po.id})`,
+      ),
+    )
+    .for("update");
+  await assertNativePurchaseSettlementEvidence(tx, {
+    supplier,
+    orders: [po],
+    invoices: documents,
+  });
+  if (!documents.length) return null;
+  const posted = documents.filter((inv) => inv.status === "POSTED");
+  if (posted.length !== 1) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذر تسوية أمر الشراء الدولاري",
+        why: "أمر الشراء لا يحدد فاتورة مورد مرحلة واحدة صالحة للتخصيص",
+        doThis: "راجع فواتير المورد المرتبطة بأمر الشراء وسدد عبر مسار فواتير الموردين",
+      }),
+    });
+  }
+  const invoice = posted[0]!;
+  assertSupplierInvoicePayable(invoice);
+  if (
+    Number(invoice.branchId) !== Number(po.branchId) ||
+    Number(invoice.supplierId) !== Number(supplier.id) ||
+    invoice.currency !== "USD" ||
+    !money(invoice.agreedRate).eq(po.agreedRate ?? 0)
+  ) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذر تسوية أمر الشراء الدولاري",
+        why: "بيانات المورد أو الفرع أو عملة وسعر فاتورة المورد لا تطابق أمر الشراء",
+        doThis: "تحقق من مطابقة فاتورة المورد لأمر الشراء قبل اعتماد التسوية",
+      }),
+    });
+  }
+  const poIds = await resolveInvoicePurchaseOrderIds(tx, [Number(invoice.id)]);
+  if (poIds.length !== 1 || poIds[0] !== Number(po.id)) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذر تسوية أمر الشراء الدولاري",
+        why: "فاتورة المورد مرتبطة بأكثر من أمر شراء وتحتاج تخصيصا صريحا لكل فاتورة",
+        doThis: "استخدم شاشة سداد فواتير الموردين لتخصيص الدفعة على الفاتورة مباشرة",
+      }),
+    });
+  }
+  const reservations = await invoiceReservations(tx, [Number(invoice.id)]);
+  const pending = reservations.pending.get(Number(invoice.id));
+  if (money(pending?.amount).gt(0) || money(pending?.currencyAmount).gt(0)) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذر تسوية أمر الشراء الدولاري",
+        why: "فاتورة المورد المرتبطة محجوزة لطلب سداد معلق آخر",
+        doThis: "احسم طلب السداد المعلق على الفاتورة أولا قبل متابعة التسوية",
+      }),
+    });
+  }
+  const paid = reservations.posted.get(Number(invoice.id));
+  const totalIqd = round2(
+    money(invoice.totalAmount).minus(
+      reservations.creditReturns.get(Number(invoice.id)) ?? 0,
+    ),
+  );
+  const totalUsd = round2(
+    money(invoice.usdTotal).minus(
+      reservations.creditCurrencyAmounts.get(Number(invoice.id)) ?? 0,
+    ),
+  );
+  const usedIqd = round2(
+    money(invoice.legacySettledAmount).plus(paid?.amount ?? 0),
+  );
+  const usedUsd = round2(
+    money(invoice.legacySettledAmount).div(money(invoice.agreedRate)),
+  ).plus(paid?.currencyAmount ?? 0);
+  if (settledUsd.gt(totalUsd.minus(usedUsd))) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذر تسوية أمر الشراء الدولاري",
+        why: "مبلغ الدولار المطلوب يتجاوز الرصيد المفتوح المتبقي على فاتورة المورد",
+        doThis: "حدث الفاتورة وراجع السدادات والمرتجعات السابقة قبل إعادة إصدار الطلب",
+      }),
+    });
+  }
+  const amountIqd = cumulativeCurrencyDelta(
+    toDbMoney(totalUsd),
+    toDbMoney(totalIqd),
+    toDbMoney(usedUsd),
+    toDbMoney(usedIqd),
+    toDbMoney(settledUsd),
+  );
+  return {
+    invoice,
+    amountIqd,
+    amountUsd: toDbMoney(settledUsd),
+  };
+}
+
 export async function materializePurchaseUsdSettlementTx(
   tx: Tx,
   args: {
@@ -561,6 +705,15 @@ export async function materializePurchaseUsdSettlementTx(
         "انخفض مستحق أمر الشراء أو رصيد المورد بعد إنشاء طلب USD؛ أعد الإصدار بعد المراجعة",
     });
   }
+  const preparedInvoice = await preparePurchaseUsdInvoiceSettlementTx(
+    tx,
+    po,
+    supplier,
+    amounts.settledUsd,
+  );
+  const effectiveIqd = preparedInvoice
+    ? money(preparedInvoice.amountIqd)
+    : amounts.carryingIqd;
   await postPurchaseUsdEntriesTx(tx, {
     receiptId: Number(args.receipt.id),
     po,
@@ -571,7 +724,7 @@ export async function materializePurchaseUsdSettlementTx(
   await adjustSupplierBalance(
     tx,
     Number(po.supplierId),
-    amounts.carryingIqd.negated(),
+    effectiveIqd.negated(),
   );
   await adjustSupplierBalanceUsd(
     tx,
@@ -581,10 +734,72 @@ export async function materializePurchaseUsdSettlementTx(
   await tx
     .update(purchaseOrders)
     .set({
-      paidAmount: toDbMoney(money(po.paidAmount).plus(amounts.carryingIqd)),
+      paidAmount: toDbMoney(money(po.paidAmount).plus(effectiveIqd)),
       paidUsd: toDbMoney(money(po.paidUsd).plus(amounts.settledUsd)),
     })
     .where(eq(purchaseOrders.id, Number(po.id)));
+  if (preparedInvoice) {
+    const payDedupeKey = `POUSD-PAY:${args.receipt.id}`;
+    const [payEntry] = await tx
+      .select()
+      .from(accountingEntries)
+      .where(eq(accountingEntries.dedupeKey, payDedupeKey))
+      .limit(1);
+    if (!payEntry) {
+      failConflict("قيد السداد الدولاري الأساسي مفقود بعد الترحيل");
+    }
+    const sourceSnapshot = stableCanonical(
+      JSON.parse(
+        JSON.stringify({
+          version: 1,
+          purpose: "PURCHASE_USD_INVOICE_SETTLEMENT",
+          sourceReceiptId: Number(args.receipt.id),
+          sourceAccountingEntryId: Number(payEntry.id),
+          settledIqd: toDbMoney(effectiveIqd),
+          settledUsd: preparedInvoice.amountUsd,
+          entry: payEntry,
+          receipt: args.receipt,
+          request: args.request,
+        }),
+      ),
+    );
+    const targetSnapshot = stableCanonical(
+      JSON.parse(
+        JSON.stringify({
+          purchaseOrderId: Number(po.id),
+          invoice: preparedInvoice.invoice,
+          amount: toDbMoney(effectiveIqd),
+          currencyAmount: preparedInvoice.amountUsd,
+        }),
+      ),
+    );
+    const sourceId = extractInsertId(
+      await tx.insert(supplierBookSettlementSources).values({
+        supplierId: Number(preparedInvoice.invoice.supplierId),
+        branchId: Number(preparedInvoice.invoice.branchId),
+        sourceAccountingEntryId: Number(payEntry.id),
+        sourceReceiptId: Number(args.receipt.id),
+        sourceExchangeTransactionId: null,
+        kind: "PAYMENT",
+        amount: toDbMoney(effectiveIqd),
+        sourceSnapshot,
+        sourceHash: sha256(sourceSnapshot),
+        planHash: sha256(stableCanonical({ sourceSnapshot, targetSnapshot })),
+        adoptionKey: `usd-settle:${args.receipt.id}`,
+        adoptedBy: args.approverUserId,
+        reversalHistory: "[]",
+      }),
+    );
+    await tx.insert(supplierBookSettlementAllocations).values({
+      sourceId,
+      supplierInvoiceId: Number(preparedInvoice.invoice.id),
+      allocatedAmount: toDbMoney(effectiveIqd),
+      allocatedCurrencyAmount: preparedInvoice.amountUsd,
+      targetSnapshot,
+      targetHash: sha256(targetSnapshot),
+    });
+    await refreshTargets(tx, [Number(preparedInvoice.invoice.id)]);
+  }
 }
 
 export async function assertPurchaseUsdResubmissionAvailableTx(
@@ -617,6 +832,12 @@ export async function assertPurchaseUsdResubmissionAvailableTx(
       message: "لم يعد مستحق أمر الشراء أو المورد كافياً لإعادة طلب USD",
     });
   }
+  await preparePurchaseUsdInvoiceSettlementTx(
+    tx,
+    po,
+    supplier,
+    amounts.settledUsd,
+  );
   return po;
 }
 
@@ -663,6 +884,18 @@ export async function reversePurchaseUsdSettlementTx(
   ) {
     failConflict("طلب عكس تسديد USD لا يطابق الأصل أو سيجعل المدفوع سالباً");
   }
+  const unappliedBook = await unapplySupplierBookSettlementSourceTx(
+    tx,
+    {
+      sourceReceiptId: Number(args.originalReceipt.id),
+      reversalKey: `VOUCHER_CANCELLATION:${args.cancellationReceipt.id}`,
+    },
+    {
+      userId: args.approverUserId,
+      role: "admin",
+      branchId: Number(po.branchId),
+    },
+  );
   await postPurchaseUsdEntriesTx(tx, {
     receiptId: Number(args.cancellationReceipt.id),
     originalReceiptId: Number(args.originalReceipt.id),
@@ -672,7 +905,13 @@ export async function reversePurchaseUsdSettlementTx(
     reversed: true,
   });
   await adjustSupplierBalance(tx, Number(po.supplierId), amounts.carryingIqd);
-  await adjustSupplierBalanceUsd(tx, Number(po.supplierId), amounts.settledUsd);
+  const rawUsdRestore = amounts.settledUsd.minus(money(unappliedBook.usdUndo));
+  const residualUsdRestore = rawUsdRestore.gt(0)
+    ? round2(rawUsdRestore)
+    : money(0);
+  if (residualUsdRestore.gt(0)) {
+    await adjustSupplierBalanceUsd(tx, Number(po.supplierId), residualUsdRestore);
+  }
   await tx
     .update(purchaseOrders)
     .set({
@@ -964,6 +1203,12 @@ export async function settlePurchaseUsdDirect(
             "طلب USD يتجاوز المستحق الدفتري الحالي لأمر الشراء أو المورد",
         });
       }
+      await preparePurchaseUsdInvoiceSettlementTx(
+        tx,
+        po,
+        supplier,
+        normalized.settledUsd,
+      );
       const cashOutIqd = round2(normalized.chargedIqd.plus(normalized.feeIqd));
       const requestToken = idempotencyHash({
         purchaseOrderId: Number(po.id),

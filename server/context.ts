@@ -10,10 +10,8 @@ import {
   resolveAtomicPermissions,
   operationalCapsSchema,
   resolveOperationalCaps,
-  resolveSensitiveDataMasking,
   type AtomicPermissionsMap,
   type OperationalCaps,
-  type SensitiveDataMasking,
 } from "@shared/atomicPermissions";
 import type { User } from "../drizzle/schema";
 import type { NativeClientId } from "./auth/deviceProof";
@@ -42,7 +40,6 @@ export type AuthUser = User & {
   roleLockedByInactiveCustomRole?: boolean;
   resolvedAtomicPermissions?: AtomicPermissionsMap;
   resolvedOperationalCaps?: Required<OperationalCaps>;
-  resolvedSensitiveDataMasking?: Required<SensitiveDataMasking>;
   operationPolicyEnabled?: boolean;
   resolvedOperationPolicy?: OperationPolicy;
   inheritedOperationPolicy?: OperationPolicy;
@@ -138,7 +135,6 @@ export function normalizeOwnerAuthority(user: AuthUser): AuthUser {
       null,
       ownerCaps.success ? ownerCaps.data : undefined,
     ).maxServiceChargeAmountIqd;
-  user.resolvedSensitiveDataMasking = resolveSensitiveDataMasking("admin");
   user.operationPolicyEnabled = false;
   user.roleOperationPolicy = null;
   user.courierShellOnly = false;
@@ -193,11 +189,6 @@ export async function resolveCustomRole(user: AuthUser): Promise<void> {
       effectiveCapsRole,
       null,
       user.operationalCaps as OperationalCaps | null,
-    );
-    user.resolvedSensitiveDataMasking = resolveSensitiveDataMasking(
-      baseRole,
-      null,
-      null,
     );
     const individualPolicy =
       user.operationPolicy == null
@@ -262,7 +253,6 @@ export async function resolveCustomRole(user: AuthUser): Promise<void> {
     user.roleLockedByInactiveCustomRole = true;
     user.resolvedAtomicPermissions = resolveAtomicPermissions("user");
     user.resolvedOperationalCaps = resolveOperationalCaps("user");
-    user.resolvedSensitiveDataMasking = resolveSensitiveDataMasking("user");
     user.operationPolicyEnabled = true;
     user.roleOperationPolicy = { version: 1, grants: {} };
     user.courierShellOnly = false;
@@ -326,11 +316,6 @@ export async function resolveCustomRole(user: AuthUser): Promise<void> {
     role.operationalCaps as OperationalCaps | null,
     user.operationalCaps as OperationalCaps | null,
     customFallbackCapRole,
-  );
-  user.resolvedSensitiveDataMasking = resolveSensitiveDataMasking(
-    baseRole,
-    null,
-    null,
   );
   const rolePolicy =
     role.operationPolicy == null

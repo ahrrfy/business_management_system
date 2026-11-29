@@ -4,7 +4,7 @@ import { z } from "zod";
 import { nonNegMoneyString } from "../../lib/schemas";
 import { pricingService } from "../../services/digitalCards";
 import { withTx } from "../../services/tx";
-import { digitalCardsAdminReadProcedure, digitalCardsManagerProcedure, digitalCardsPosProcedure, router } from "../../trpc";
+import { canSeeCostForUser, digitalCardsAdminReadProcedure, digitalCardsManagerProcedure, digitalCardsPosProcedure, router } from "../../trpc";
 import { actorOf, requireDb, scopedBranchOf, type Ctx } from "./shared";
 
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صالح (YYYY-MM-DD)");
@@ -52,7 +52,25 @@ function assertBranch(ctx: Ctx, branchId: number) {
 export const pricingRouter = router({
   getMorningSheet: digitalCardsAdminReadProcedure.input(scopeInput).query(async ({ input, ctx }) => {
     assertBranch(ctx, input.branchId);
-    return pricingService.getMorningSheet(requireDb(), input);
+    const sheet = await pricingService.getMorningSheet(requireDb(), input);
+    if (canSeeCostForUser(ctx.user)) return sheet;
+    return {
+      ...sheet,
+      rows: sheet.rows.map((r) => ({
+        ...r,
+        minimumMargin: null,
+        fixedMargin: null,
+        marginPercent: null,
+        currentProviderShare: null,
+        draftProviderShare: null,
+        draftMarginAmount: null,
+      })),
+      bigChanges: sheet.bigChanges.map((b) => ({
+        ...b,
+        previousShare: null,
+        draftShare: null,
+      })),
+    };
   }),
 
   /** معاينة السعر خادمياً — الواجهة لا تعيد بناء معادلة التقريب (§٧.٣). */
@@ -66,7 +84,14 @@ export const pricingRouter = router({
     )
     .query(async ({ input, ctx }) => {
       assertBranch(ctx, input.branchId);
-      return pricingService.previewPrices(requireDb(), input);
+      const rows = await pricingService.previewPrices(requireDb(), input);
+      if (canSeeCostForUser(ctx.user)) return rows;
+      return rows.map((r) => ({
+        ...r,
+        providerShare: null,
+        marginAmount: null,
+        minimumMargin: null,
+      }));
     }),
 
   copyPrevious: digitalCardsManagerProcedure.input(priceDraftScopeInput).mutation(async ({ input, ctx }) => {
@@ -105,14 +130,26 @@ export const pricingRouter = router({
   cancelDraft: digitalCardsManagerProcedure
     .input(z.object({ batchId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) =>
-      withTx((tx) => pricingService.cancelDraft(tx, input, actorOf(ctx))),
+      withTx((tx) =>
+        pricingService.cancelDraft(
+          tx,
+          { ...input, scopedBranchId: scopedBranchOf(ctx) },
+          actorOf(ctx),
+        ),
+      ),
     ),
 
   /** §٧.١: اعتماد مديرٍ آخر لتغييرٍ ≥٥٠٪ في حصة المزوّد — يُجيز النشر ولا يَنشر. */
   approveBigChange: digitalCardsManagerProcedure
     .input(z.object({ batchId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) =>
-      withTx((tx) => pricingService.approveBigChange(tx, input, actorOf(ctx))),
+      withTx((tx) =>
+        pricingService.approveBigChange(
+          tx,
+          { ...input, scopedBranchId: scopedBranchOf(ctx) },
+          actorOf(ctx),
+        ),
+      ),
     ),
 
   /** بلاغ الكاشير «السعر لدى الجهاز مختلف» — لا يغيّر سعراً بذاته (§٧.٥). */
@@ -139,10 +176,16 @@ export const pricingRouter = router({
     )
     .query(async ({ input, ctx }) => {
       const scoped = scopedBranchOf(ctx);
-      return pricingService.listMismatchReports(requireDb(), {
+      const rows = await pricingService.listMismatchReports(requireDb(), {
         status: input?.status,
         branchId: scoped ?? input?.branchId ?? null,
       });
+      if (canSeeCostForUser(ctx.user)) return rows;
+      return rows.map((r) => ({
+        ...r,
+        reportedProviderShare: null,
+        currentProviderShare: null,
+      }));
     }),
 
   approveMismatch: digitalCardsManagerProcedure
@@ -151,16 +194,29 @@ export const pricingRouter = router({
         reportId: z.number().int().positive(),
         businessDate: ymd,
         sellPrice: nonNegMoneyString,
+        newSellPrice: nonNegMoneyString.nullish(),
         notes: z.string().max(500).nullish(),
       }),
     )
     .mutation(async ({ input, ctx }) =>
-      withTx((tx) => pricingService.approveMismatch(tx, input, actorOf(ctx))),
+      withTx((tx) =>
+        pricingService.approveMismatch(
+          tx,
+          { ...input, scopedBranchId: scopedBranchOf(ctx) },
+          actorOf(ctx),
+        ),
+      ),
     ),
 
   rejectMismatch: digitalCardsManagerProcedure
     .input(z.object({ reportId: z.number().int().positive(), notes: z.string().max(500).nullish() }))
     .mutation(async ({ input, ctx }) =>
-      withTx((tx) => pricingService.rejectMismatch(tx, input, actorOf(ctx))),
+      withTx((tx) =>
+        pricingService.rejectMismatch(
+          tx,
+          { ...input, scopedBranchId: scopedBranchOf(ctx) },
+          actorOf(ctx),
+        ),
+      ),
     ),
 });

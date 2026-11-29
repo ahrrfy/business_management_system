@@ -84,4 +84,27 @@ describe("actual permission preview", () => {
     expect(host.textContent).toContain("تفويض العمليات محجوب");
     expect(host.textContent).toContain("لا قسم بيع");
   });
+
+  it("reflects isOwner and direct operationPolicy grants accurately", () => {
+    render(<EffectiveAccessForAssignment role="accountant" isOwner permsOverride={null} customRoleId={null} customRoles={[]} />);
+    expect(host.textContent).toContain("كل الأقسام");
+    expect(host.textContent).toContain("يرى التكلفة والربح");
+
+    const directPolicy: OperationPolicy = {
+      version: 1,
+      grants: { "operation.workOrders.receptionCheckout": true },
+      dataVisibility: { purchaseCost: true, profitMargin: true },
+    };
+    render(
+      <EffectiveAccessForAssignment
+        role="accountant"
+        permsOverride={null}
+        operationPolicy={directPolicy}
+        customRoleId={null}
+        customRoles={[]}
+      />,
+    );
+    expect(host.textContent).toContain("استقبال أوامر شغل فقط");
+    expect(host.textContent).toContain("يرى التكلفة والربح");
+  });
 });

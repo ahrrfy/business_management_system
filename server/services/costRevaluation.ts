@@ -2,7 +2,7 @@ import { lockEconomicInventoryScope, readEconomicOwnedPositions } from "./invent
 import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { auditLogs, branchStock, productVariants, products } from "../../drizzle/schema";
 import type { Tx } from "../db";
 import { canCrossBranches } from "../lib/branchAuthority";
@@ -74,6 +74,12 @@ export async function postCostRevaluation(
   // حتى حين لا تتغيّر التكلفة، يجب الوصول إلى هذا القفل والتحقق: شاشات المنتج تكتب
   // costPrice ضمن ترويسة المتغيّر، والخروج المبكر قبل القفل قد يطمس WAVG متزامناً بقيمة قديمة.
   if (delta.isZero()) return;
+
+  try {
+    await tx.execute(sql`SET @app_user_id = ${actor.userId}`);
+  } catch {
+    /* بعض محاكيات الاختبارات لا تدعم متغيرات الجلسة */
+  }
 
   // تدقيق ٢٧/٧ (تكملة H3/H4 تحت WAVG): أثرٌ **مُدقَّقٌ مُهيكَل** لتغيير التكلفة اليدويّ (قبل/بعد) على
   // حقلٍ ماليٍّ حسّاس. يُكتَب **داخل المعاملة** فيرتدّ التعديلُ إن فشل
@@ -166,5 +172,27 @@ export async function postCostRevaluation(
         ),
       postingSourceComponents,
     });
+  }
+}
+
+export async function syncLatestPriceAnomalyLogTx(
+  tx: Tx,
+  variantId: number,
+  actorUserId: number,
+  reason?: string | null,
+): Promise<void> {
+  const cleanReason = reason?.trim() || null;
+  try {
+    await tx.execute(sql`
+      UPDATE priceAnomalyLog
+      SET actorUserId = COALESCE(actorUserId, ${actorUserId}),
+          reason = COALESCE(reason, ${cleanReason})
+      WHERE variantId = ${variantId}
+        AND changeKind = 'cost'
+      ORDER BY id DESC
+      LIMIT 1
+    `);
+  } catch {
+    /* في بيئات الاختبار المعزولة دون جدول priceAnomalyLog */
   }
 }

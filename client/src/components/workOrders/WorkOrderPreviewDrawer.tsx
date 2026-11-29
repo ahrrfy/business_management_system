@@ -25,6 +25,9 @@ import { formatQuantity, fmtAr, fmtInt } from "@/lib/money";
 import { fmtDate, fmtDateTime } from "@/lib/date";
 import { trpc } from "@/lib/trpc";
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
+import { canSeeGate } from "@/lib/navVisibility";
+import { RECEPTION_HANDOVER_GATE, RECEPTION_WORKFLOW_GATE } from "@/lib/receptionOperationsHub";
+import type { PermissionMap } from "@shared/permissions";
 import { paymentMethodLabel } from "@/lib/paymentMethod";
 import {
   type WorkOrderStatus,
@@ -334,6 +337,12 @@ export function WorkOrderPreviewDrawer({
                   me.data,
                   d.hasDelivery ? "delivery.dispatch" : "workOrders.deliver",
                   canDeliver,
+                ) &&
+                canSeeGate(
+                  d.hasDelivery ? RECEPTION_WORKFLOW_GATE : RECEPTION_HANDOVER_GATE,
+                  me.data?.isOwner ? "admin" : me.data?.role,
+                  me.data?.isOwner ? null : ((me.data?.permissionsOverride ?? null) as PermissionMap | null),
+                  me.data?.operationPolicyEnabled && !me.data?.isOwner ? me.data?.resolvedOperationPolicy : null,
                 ) ? (
                   <Link href={d.hasDelivery ? "/reception/workflow" : "/reception/handover"} className="wob-btn wob-btn-primary" style={{ flex: 1, justifyContent: "center" }}>
                     {d.hasDelivery ? (
@@ -369,6 +378,13 @@ export function WorkOrderPreviewDrawer({
                     {ADV_LABEL[next]}
                   </button>
                 )
+              ) : d.status === "CANCELLED" ? (
+                <span
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--sem-neg)]/40 bg-[var(--sem-neg-bg)] px-3 py-1.5 text-xs font-bold text-[var(--sem-neg)]"
+                  style={{ flex: 1 }}
+                >
+                  امر شغل ملغى
+                </span>
               ) : (
                 <button className="wob-btn wob-btn-ghost" disabled style={{ flex: 1, opacity: 0.6 }}>
                   <CheckCircle2 aria-hidden className="size-4 inline-block align-text-bottom me-1" /> اكتمل الأمر

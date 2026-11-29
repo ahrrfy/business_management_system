@@ -131,27 +131,40 @@ export async function upsertDeviceUser(device: DeviceRow, u: RawDeviceUser): Pro
           },
         }
       : {};
+  const trimmedName = u.name?.slice(0, 120);
+  const trimmedCardNo = u.cardNo?.slice(0, 40);
   if (existing) {
     await db
       .update(hrDeviceUsers)
       .set({
-        name: u.name?.slice(0, 120) ?? existing.name,
+        name: trimmedName ?? existing.name,
         isAdmin: u.isAdmin ?? existing.isAdmin,
-        cardNo: u.cardNo?.slice(0, 40) ?? existing.cardNo,
+        cardNo: trimmedCardNo ?? existing.cardNo,
         syncedAt: sql`CURRENT_TIMESTAMP`,
         ...backupPatch,
       })
       .where(eq(hrDeviceUsers.id, existing.id));
   } else {
-    await db.insert(hrDeviceUsers).values({
-      deviceId: device.id,
-      enrollId,
-      name: u.name?.slice(0, 120) ?? null,
-      isAdmin: u.isAdmin ?? false,
-      cardNo: u.cardNo?.slice(0, 40) ?? null,
-      syncedAt: sql`CURRENT_TIMESTAMP`,
-      ...("backupData" in backupPatch ? backupPatch : {}),
-    });
+    await db
+      .insert(hrDeviceUsers)
+      .values({
+        deviceId: device.id,
+        enrollId,
+        name: trimmedName ?? null,
+        isAdmin: u.isAdmin ?? false,
+        cardNo: trimmedCardNo ?? null,
+        syncedAt: sql`CURRENT_TIMESTAMP`,
+        ...("backupData" in backupPatch ? backupPatch : {}),
+      })
+      .onDuplicateKeyUpdate({
+        set: {
+          name: trimmedName !== undefined ? trimmedName : sql`${hrDeviceUsers.name}`,
+          isAdmin: u.isAdmin !== undefined ? u.isAdmin : sql`${hrDeviceUsers.isAdmin}`,
+          cardNo: trimmedCardNo !== undefined ? trimmedCardNo : sql`${hrDeviceUsers.cardNo}`,
+          syncedAt: sql`CURRENT_TIMESTAMP`,
+          ...("backupData" in backupPatch ? backupPatch : {}),
+        },
+      });
   }
 }
 
@@ -231,7 +244,20 @@ export async function mapDeviceUserToEmployee(
     } else {
       await tx.insert(hrDeviceUsers).values({ deviceId, enrollId, employeeId, effectiveFrom: from, effectiveTo: null });
     }
-    if (employeeId == null) return 0;
+    if (employeeId == null) {
+      const unlinkRes = await tx
+        .update(hrAttendancePunches)
+        .set({ employeeId: null })
+        .where(
+          and(
+            eq(hrAttendancePunches.deviceId, deviceId),
+            eq(hrAttendancePunches.enrollId, enrollId),
+            isNull(hrAttendancePunches.processedAt),
+          ),
+        );
+      const cleared = (unlinkRes as unknown as [{ affectedRows?: number }])[0]?.affectedRows ?? 0;
+      return Number(cleared);
+    }
     const conds = [
       eq(hrAttendancePunches.deviceId, deviceId),
       eq(hrAttendancePunches.enrollId, enrollId),

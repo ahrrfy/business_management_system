@@ -4,6 +4,10 @@
 
 import { TRPCError } from "@trpc/server";
 import { assertOperationAuthorityTx } from "./authorization/operationAuthority";
+import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
+import { isPaymentVoucherWithinCap } from "@shared/atomicPermissions";
+import { appErrorMessage } from "@shared/errors";
+import { notifyApprovalPendingByReceipt } from "./approvalEventNotifier";
 import { and, desc, eq, gte, inArray, like, lte, or } from "drizzle-orm";
 import { branches, cashTransfers, receipts, users } from "../../drizzle/schema";
 import { getDb, type Tx } from "../db";
@@ -18,12 +22,14 @@ import { postEntry } from "./ledgerService";
 import { money, toDateStr, toDbMoney } from "./money";
 import {
   assertCashTransferAvailable,
+  assertNonPhysicalOutReceipt,
   assertTreasuryOutException,
   computeTreasuryCashBalance,
   lockMaterializedCashReceiptSourceForWrite,
 } from "./cash/cashAvailability";
-import { withTx, type Actor } from "./tx";
+import { enqueuePostCommit, withTx, type Actor } from "./tx";
 import { nextCounterValue } from "./numbering";
+import { nextVoucherNumber } from "./voucher/helpers";
 
 export interface SendTransferInput {
   fromBranchId: number;
@@ -31,14 +37,13 @@ export interface SendTransferInput {
   amount: string;
   notes?: string | null;
   clientRequestId?: string | null;
-  /** Q1 (المالك ٢١/٦): تمكين الإرسال بمبلغ يَتجاوز الرصيد المتاح بعد عرض تحذير لين. */
-  confirmNegative?: boolean;
 }
 
 export interface SendTransferResult {
   transferId: number;
   transferNumber: string;
   sentReceiptId: number;
+  approvalStatus?: "APPROVED" | "PENDING_APPROVAL";
 }
 
 async function nextTransferNumber(
@@ -83,7 +88,12 @@ export async function sendTransfer(
   actor: Actor,
 ): Promise<SendTransferResult> {
   return withTx(async (tx) => {
-    const canonicalAuthorized = await assertOperationAuthorityTx(tx, actor, "cashTransfers.send", actor.role === "admin" || actor.role === "manager");
+    const canonicalAuthorized = await assertOperationAuthorityTx(
+      tx,
+      actor,
+      "cashTransfers.send",
+      actor.role === "admin" || actor.role === "manager" || actor.role === "accountant",
+    );
     // 1. Idempotency — مع فحص بصمة الكيان (تدقيق ٢٣/٦/٢٦):
     //    البصمة كانت قاصرة على clientRequestId ⇒ مدير يُعيد استعمال المفتاح لتحويل جديد فيتلقّى
     //    تأكيد التحويل القديم بينما الجديد لم يُنفَّذ ⇒ مال لا يصل لوجهته مع رسالة «نُقل بنجاح».
@@ -161,15 +171,28 @@ export async function sendTransfer(
       throw new TRPCError({ code: "BAD_REQUEST", message: "فرع غير موجود" });
     }
 
-    // 3. الصلاحية: admin/manager فقط + admin له صلاحية cross-branch.
-    if (actor.role !== "admin") {
-      if (actor.role !== "manager" && !canonicalAuthorized) {
+    const actorAuthority = await loadCurrentOperationalAuthorityTx(
+      tx,
+      actor.userId,
+    );
+    const effectiveRole = actorAuthority.isOwner
+      ? "admin"
+      : actorAuthority.role;
+    const effectiveBranchId = actorAuthority.branchId ?? actor.branchId;
+
+    // 3. الصلاحية: admin/manager/accountant + admin له صلاحية cross-branch.
+    if (effectiveRole !== "admin") {
+      if (
+        effectiveRole !== "manager" &&
+        effectiveRole !== "accountant" &&
+        !canonicalAuthorized
+      ) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: "إرسال التحويل النقدي للمدير فأعلى",
         });
       }
-      if (Number(actor.branchId) !== input.fromBranchId) {
+      if (Number(effectiveBranchId) !== input.fromBranchId) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: "لا يمكنك إرسال تحويل من فرع غير فرعك",
@@ -177,15 +200,28 @@ export async function sendTransfer(
       }
     }
 
-    // نقل داخلي بين خزانتين؛ الحارس يقفل المصدر والوجهة بترتيب هوية حتمي
-    // قبل أي INSERT ذي FK، ولا يملك confirmNegative أي سلطة على مصدر التمويل.
-    assertTreasuryOutException("CASH_TRANSFER_INTERNAL");
-    await assertCashTransferAvailable(tx, {
-      source: { branchId: input.fromBranchId, cashBucket: "TREASURY" },
-      destination: { branchId: input.toBranchId, cashBucket: "TREASURY" },
-      amount,
-      operation: "التحويل النقدي بين الفروع",
-    });
+    // Maker-Checker cap gate: exceeding maxPaymentVoucherAmountIqd routes to PENDING_APPROVAL (never FORBIDDEN).
+    const exceedsPaymentCap =
+      !actorAuthority.isOwner &&
+      !isPaymentVoucherWithinCap(toDbMoney(amount), actorAuthority.caps);
+
+    if (!exceedsPaymentCap) {
+      assertTreasuryOutException("CASH_TRANSFER_INTERNAL");
+      await assertCashTransferAvailable(tx, {
+        source: { branchId: input.fromBranchId, cashBucket: "TREASURY" },
+        destination: { branchId: input.toBranchId, cashBucket: "TREASURY" },
+        amount,
+        operation: "التحويل النقدي بين الفروع",
+      });
+    } else {
+      assertNonPhysicalOutReceipt({
+        classification: "DEFERRED_APPROVAL",
+        paymentMethod: "CASH",
+        cashBucket: null,
+        approvalStatus: "PENDING_APPROVAL",
+        operation: "طلب اعتماد تحويل نقدي بين الفروع",
+      });
+    }
 
     // 5. توليد رقم التحويل.
     const transferNumber = await nextTransferNumber(tx, input.fromBranchId);
@@ -202,19 +238,26 @@ export async function sendTransfer(
     });
     const transferId = extractInsertId(xferRes);
 
-    // 7. receipt OUT في فرع المُرسل (TREASURY).
+    // 7. receipt OUT في فرع المرسل (TREASURY عند التنفيذ المباشر، أو PENDING_APPROVAL فوق السقف).
+    const deferredVoucherNumber = exceedsPaymentCap
+      ? await nextVoucherNumber(tx, "PAYMENT", input.fromBranchId)
+      : null;
     const sentRes = await tx.insert(receipts).values({
       branchId: input.fromBranchId,
       shiftId: null,
       direction: "OUT",
       amount: toDbMoney(amount),
       paymentMethod: "CASH",
-      cashBucket: "TREASURY",
+      cashBucket: exceedsPaymentCap ? null : "TREASURY",
+      voucherNumber: deferredVoucherNumber,
       referenceNumber: transferNumber,
-      status: "COMPLETED",
+      status: exceedsPaymentCap ? "PENDING" : "COMPLETED",
+      approvalStatus: exceedsPaymentCap ? "PENDING_APPROVAL" : "APPROVED",
       partyType: "OTHER",
       description: `تحويل نقدي إلى فرع «${toBranch.name}» (${transferNumber})${input.notes ? " — " + input.notes : ""}`,
       createdBy: actor.userId,
+      executedBy: exceedsPaymentCap ? null : actor.userId,
+      executedAt: exceedsPaymentCap ? null : new Date(),
     });
     const sentReceiptId = extractInsertId(sentRes);
 
@@ -224,26 +267,30 @@ export async function sendTransfer(
       .set({ sentReceiptId })
       .where(eq(cashTransfers.id, transferId));
 
-    // 9. قيد محاسبي CASH_TRANSFER_OUT.
-    await postEntry(tx, {
-      entryType: "CASH_TRANSFER_OUT",
-      postingIntent: createPostingIntent(
-        "CASH_TRANSFER_OUT_IN_TRANSIT",
-        "CASH_TRANSFER_OUT",
-        [
-          debitLine("CASH_IN_TRANSIT", amount),
-          creditLine("TREASURY_CASH", amount),
-        ],
-      ),
-      branchId: input.fromBranchId,
-      receiptId: sentReceiptId,
-      amount,
-      dedupeKey: `CT_OUT:${transferNumber}`,
-      notes: input.notes ?? undefined,
-      createdBy: actor.userId,
-    });
+    // 9. قيد محاسبي CASH_TRANSFER_OUT (يؤجل عند تعليق السند بانتظار الاعتماد).
+    if (!exceedsPaymentCap) {
+      await postEntry(tx, {
+        entryType: "CASH_TRANSFER_OUT",
+        postingIntent: createPostingIntent(
+          "CASH_TRANSFER_OUT_IN_TRANSIT",
+          "CASH_TRANSFER_OUT",
+          [
+            debitLine("CASH_IN_TRANSIT", amount),
+            creditLine("TREASURY_CASH", amount),
+          ],
+        ),
+        branchId: input.fromBranchId,
+        receiptId: sentReceiptId,
+        amount,
+        dedupeKey: `CT_OUT:${transferNumber}`,
+        notes: input.notes ?? undefined,
+        createdBy: actor.userId,
+      });
+    } else {
+      enqueuePostCommit(tx, () => notifyApprovalPendingByReceipt(sentReceiptId));
+    }
 
-    // 10. تَسجيل idempotency.
+    // 10. تسجيل idempotency.
     if (input.clientRequestId) {
       await recordIdempotencyKey(
         tx,
@@ -253,7 +300,12 @@ export async function sendTransfer(
       );
     }
 
-    return { transferId, transferNumber, sentReceiptId };
+    return {
+      transferId,
+      transferNumber,
+      sentReceiptId,
+      approvalStatus: exceedsPaymentCap ? "PENDING_APPROVAL" : "APPROVED",
+    };
   });
 }
 
@@ -263,7 +315,12 @@ export async function receiveTransfer(
   actor: Actor,
 ): Promise<{ transferId: number; receivedReceiptId: number }> {
   return withTx(async (tx) => {
-    const canonicalAuthorized = await assertOperationAuthorityTx(tx, actor, "cashTransfers.receive", actor.role === "admin" || actor.role === "manager");
+    const canonicalAuthorized = await assertOperationAuthorityTx(
+      tx,
+      actor,
+      "cashTransfers.receive",
+      actor.role === "admin" || actor.role === "manager" || actor.role === "accountant",
+    );
     // 1. قفل الصف ضدّ سباق استلامين متزامنَين.
     const rows = await tx
       .select()
@@ -281,15 +338,28 @@ export async function receiveTransfer(
       });
     }
 
+    const actorAuthority = await loadCurrentOperationalAuthorityTx(
+      tx,
+      actor.userId,
+    );
+    const effectiveRole = actorAuthority.isOwner
+      ? "admin"
+      : actorAuthority.role;
+    const effectiveBranchId = actorAuthority.branchId ?? actor.branchId;
+
     // 2. الصلاحية + IDOR.
-    if (actor.role !== "admin") {
-      if (actor.role !== "manager" && !canonicalAuthorized) {
+    if (effectiveRole !== "admin") {
+      if (
+        effectiveRole !== "manager" &&
+        effectiveRole !== "accountant" &&
+        !canonicalAuthorized
+      ) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: "الاستلام للمدير فأعلى",
         });
       }
-      if (Number(actor.branchId) !== Number(t.toBranchId)) {
+      if (Number(effectiveBranchId) !== Number(t.toBranchId)) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: "لا يمكنك استلام تحويل لفرع غير فرعك",
@@ -297,8 +367,8 @@ export async function receiveTransfer(
       }
     }
 
-    // 3. SOD: المستلِم ≠ المُرسِل إلا للأدمن.
-    if (actor.role !== "admin" && actor.userId === Number(t.sentBy)) {
+    // 3. SOD: المستلم != المرسل إلا للأدمن.
+    if (effectiveRole !== "admin" && actor.userId === Number(t.sentBy)) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "لا يمكن استلام تحويل أرسلته بنفسك (فصل المسؤوليات)",
@@ -312,6 +382,29 @@ export async function receiveTransfer(
       throw new TRPCError({
         code: "CONFLICT",
         message: "التحويل لا يملك إيصال إرسال موثقاً ولا يمكن استلامه",
+      });
+    }
+    const [sentReceipt] = await tx
+      .select({
+        status: receipts.status,
+        approvalStatus: receipts.approvalStatus,
+      })
+      .from(receipts)
+      .where(eq(receipts.id, Number(t.sentReceiptId)))
+      .for("update")
+      .limit(1);
+    if (
+      !sentReceipt ||
+      sentReceipt.approvalStatus !== "APPROVED" ||
+      sentReceipt.status !== "COMPLETED"
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذر استلام التحويل النقدي",
+          why: "سند صرف التحويل لا يزال بانتظار الاعتماد في طابور المراجعة",
+          doThis: "اعتمد سند الصرف المعلق اولا ثم اعد استلام التحويل في الفرع المستلم",
+        }),
       });
     }
 
@@ -439,6 +532,42 @@ export async function cancelTransfer(
 
     const amount = money(t.amount);
     const fromBranchId = Number(t.fromBranchId);
+    await loadCurrentOperationalAuthorityTx(tx, actor.userId);
+
+    if (t.sentReceiptId != null) {
+      const [sentReceipt] = await tx
+        .select({
+          id: receipts.id,
+          status: receipts.status,
+          approvalStatus: receipts.approvalStatus,
+        })
+        .from(receipts)
+        .where(eq(receipts.id, Number(t.sentReceiptId)))
+        .for("update")
+        .limit(1);
+      if (sentReceipt && sentReceipt.approvalStatus === "PENDING_APPROVAL") {
+        await tx
+          .update(receipts)
+          .set({
+            status: "FAILED",
+            approvalStatus: "REJECTED",
+            approvedBy: actor.userId,
+            approvedAt: new Date(),
+            internalNote: reason,
+          })
+          .where(eq(receipts.id, sentReceipt.id));
+        await tx
+          .update(cashTransfers)
+          .set({
+            status: "CANCELLED",
+            cancelledBy: actor.userId,
+            cancelledAt: new Date(),
+            cancellationReason: reason,
+          })
+          .where(eq(cashTransfers.id, transferId));
+        return { transferId, reversalReceiptId: 0 };
+      }
+    }
 
     await lockMaterializedCashReceiptSourceForWrite(tx, {
       branchId: fromBranchId,

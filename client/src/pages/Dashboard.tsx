@@ -8,7 +8,8 @@ import { CopyButton } from "@/components/CopyButton";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { dashboardActionBranchId } from "@/lib/dashboardActionScope";
 import { visibleApplicationModules } from "@/lib/moduleRegistry";
-import type { OperationPolicy } from "@shared/operationPermissions";
+import type { OperationPolicy, OperationUser } from "@shared/operationPermissions";
+import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import { resolveWorkspaceProfile, type WorkspaceNavItem } from "@/lib/workspaceProfiles";
 import { ROLE_LABEL } from "@/lib/roles";
 import { hasModuleAccess, moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
@@ -130,28 +131,42 @@ function DashboardHeader({
 
 
 function SystemModulesPanel({
+  user,
   role,
   permissionsOverride,
   branchScope,
   operationPolicy,
 }: {
+  user: OperationUser;
   role: RoleKey;
   permissionsOverride: PermissionMap | null;
   branchScope?: number;
   operationPolicy?: OperationPolicy | null;
 }) {
   const visibleModules = visibleApplicationModules(role, permissionsOverride, operationPolicy);
+  const canReadTreasury =
+    hasModuleAccess(role, permissionsOverride, "treasury", "READ") &&
+    canLifecycleOperation(user, "shifts.current", true);
+  const canReadDashboardMetrics =
+    (moduleAccessAllowed(role, permissionsOverride, "reports", "READ", ["manager", "accountant", "auditor"]) ||
+      hasModuleAccess(role, permissionsOverride, "inventory", "READ") ||
+      hasModuleAccess(role, permissionsOverride, "workorders", "READ") ||
+      hasModuleAccess(role, permissionsOverride, "collections", "READ")) &&
+    canLifecycleOperation(user, "reports.dashboardMetrics", true);
+  const canReadStocktakeStats =
+    moduleAccessAllowed(role, permissionsOverride, "inventory", "FULL", ["manager", "warehouse"]) &&
+    canLifecycleOperation(user, "stocktakes.stats", true);
 
   const shift = trpc.shifts.current.useQuery(
     { branchId: branchScope ?? 0 },
-    { enabled: branchScope !== undefined },
+    { enabled: canReadTreasury && branchScope !== undefined },
   );
   const metrics = trpc.reports.dashboardMetrics.useQuery(
     { branchId: branchScope, includeTodaySales: true },
-    { enabled: role === "admin" || branchScope !== undefined },
+    { enabled: canReadDashboardMetrics && (role === "admin" || branchScope !== undefined) },
   );
   const stk = trpc.stocktakes.stats.useQuery(undefined, {
-    enabled: role === "admin" || role === "manager" || role === "warehouse",
+    enabled: canReadStocktakeStats,
   });
 
   const telemetrySource = {
@@ -210,23 +225,30 @@ function MetricsBar({
       "READ",
       ["manager", "accountant", "auditor"],
     );
-  const canViewTreasury = !!role && hasModuleAccess(role, override, "treasury", "READ");
+  const canViewTreasury =
+    !!role &&
+    hasModuleAccess(role, override, "treasury", "READ") &&
+    canLifecycleOperation(me.data, "shifts.current", true);
   const canViewInventory = !!role && hasModuleAccess(role, override, "inventory", "READ");
   const canViewCollections = !!role && hasModuleAccess(role, override, "collections", "READ");
+  const canQueryMetrics =
+    (canViewReports || canViewInventory) &&
+    canLifecycleOperation(me.data, "reports.dashboardMetrics", true);
   const canSeeStocktakes =
-    (role === "admin" || role === "manager" || role === "warehouse") &&
-    hasModuleAccess(role, override, "inventory", "FULL");
+    !!role &&
+    moduleAccessAllowed(role as RoleKey, override, "inventory", "FULL", ["manager", "warehouse"]) &&
+    canLifecycleOperation(me.data, "stocktakes.stats", true);
   const scopeReady = role === "admin" || branchScope !== undefined;
   const shift = trpc.shifts.current.useQuery(
     { branchId: branchScope ?? 0 },
     { enabled: canViewTreasury && branchScope !== undefined },
   );
-  // مقاييس لوحة التحكم: مخزون منخفض + ذمم متأخّرة (الخلفية تُطبّق عزل الفرع).
+  // مقاييس لوحة التحكم: مخزون منخفض + ذمم متاخرة (الخلفية تطبق عزل الفرع).
   const metrics = trpc.reports.dashboardMetrics.useQuery(
     { branchId: branchScope, includeTodaySales: true },
-    { enabled: (canViewReports || canViewInventory) && scopeReady },
+    { enabled: canQueryMetrics && scopeReady },
   );
-  // جلسات جرد بانتظار المراجعة — للأدوار المخوّلة فقط (الخادم warehouseProcedure).
+  // جلسات جرد بانتظار المراجعة — للادوار المخولة فقط (الخادم warehouseProcedure).
   const stk = trpc.stocktakes.stats.useQuery(undefined, { enabled: canSeeStocktakes });
 
   const shiftLabel = shift.data ? "مفتوحة" : "لا وردية";
@@ -549,13 +571,20 @@ function MorningBrief({
   const role = me.data?.role ?? "";
   const override = (me.data?.permissionsOverride ?? null) as PermissionMap | null;
   const workOrdersHref = profileActionHref(primaryNav, "work_orders");
+  const canQueryDashboardMetrics = canLifecycleOperation(
+    me.data,
+    "reports.dashboardMetrics",
+    true,
+  );
   const canViewWorkOrders =
     !!role &&
     !!workOrdersHref &&
+    canQueryDashboardMetrics &&
     hasModuleAccess(role, override, "workorders", "READ");
   const canViewReceivableBrief =
     !!role &&
     !!profileActionHref(primaryNav, "reports") &&
+    canQueryDashboardMetrics &&
     moduleAccessAllowed(
       role,
       override,
@@ -574,8 +603,8 @@ function MorningBrief({
     ? `/reports/ar-reminders?branch=${branchScope}`
     : undefined;
   const canViewBrief = canViewWorkOrders || canViewReceivableBrief;
-  // برنامج اليوم تنفيذيّ لا تجميعيّ: لا نختار أول فرع صامتاً للأدمن. المنتقي أعلى الشاشة هو
-  // المصدر الواحد، والروابط تحمل الفرع نفسه إلى قائمة المتابعة.
+  // برنامج اليوم تنفيذي لا تجميعي: لا نختار اول فرع صامتا للادمن. المنتقي اعلى الشاشة هو
+  // المصدر الواحد، والروابط تحمل الفرع نفسه الى قائمة المتابعة.
   const metrics = trpc.reports.dashboardMetrics.useQuery(
     { branchId: branchScope, includeTodaySales: true },
     { enabled: canViewBrief && branchScope !== undefined },
@@ -621,7 +650,8 @@ function MorningBrief({
   // promisedToday مجموعة جزئية من arRemindersDue؛ لا نعدّها مرّتين في إجمالي البنود.
   const total =
     (canViewReceivableBrief ? brief.arRemindersDue : 0) +
-    (canViewWorkOrders ? brief.overdueWorkOrders : 0);
+    (canViewWorkOrders ? brief.overdueWorkOrders : 0) +
+    (brief.myOpenTasks ?? 0);
   // كل الأصفار ⇒ لا حاجة لبانر «برنامج اليوم» — تنظيف بصريّ حين لا شيء يستحقّ الفعل.
   if (total === 0 && !remindersDegraded) return null;
 
@@ -694,6 +724,17 @@ function MorningBrief({
             accent="var(--sem-neg)"
             iconBg="var(--sem-neg-bg)"
             icon={<WOIco color="var(--sem-neg)" />}
+          />
+        )}
+        {(brief.myOpenTasks ?? 0) > 0 && (
+          <BriefCard
+            href="/my-work"
+            label="مهام وقرارات بانتظارك"
+            count={brief.myOpenTasks}
+            sub={brief.overdueTasks > 0 ? `منها ${fmtAr(brief.overdueTasks)} متاخرة عن السقف التشغيلي` : "افتح صندوق العمل لحسم القرارات المعلقة"}
+            accent="var(--sem-info)"
+            iconBg="var(--sem-info-bg)"
+            icon={<WOIco color="var(--sem-info)" />}
           />
         )}
       </div>
@@ -789,6 +830,7 @@ export default function Dashboard() {
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.25 }} style={{ minHeight: "100vh", background: T.bg, direction: "rtl", fontFamily: "'Cairo', sans-serif", margin: "-24px" }}>
       <DashboardHeader branchScope={branchScope} isAdmin={isAdmin} onBranchScopeChange={setAdminBranchScope} />
       <SystemModulesPanel
+        user={me.data}
         role={(me.data.isOwner ? "admin" : me.data.role) as RoleKey}
         permissionsOverride={(me.data.isOwner ? null : me.data.permissionsOverride ?? null) as PermissionMap | null}
         operationPolicy={operationPolicy}

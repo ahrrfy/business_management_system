@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Ban, Pencil, Plus, Star, Users } from "lucide-react";
+import { Ban, Pencil, Plus, RotateCcw, Star, Users } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { confirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
@@ -38,6 +38,9 @@ export function ContactPersonsCard({
     allowed = useRef(canDeactivate),
     lock = useRef(false);
   const [pending, setPending] = useState(false);
+  const [showInactive, setShowInactive] = useState(false);
+  const canUpdateRef = useRef(canUpdate);
+  canUpdateRef.current = canUpdate;
   allowed.current = canDeactivate;
   useEffect(() => {
     mounted.current = true;
@@ -46,6 +49,23 @@ export function ContactPersonsCard({
     };
   }, []);
   const inactive = trpc.contacts.persons.setInactive.useMutation();
+  const updateMut = trpc.contacts.persons.update.useMutation();
+  async function reactivate(person: PersonRow) {
+    if (lock.current || !canUpdateRef.current) return;
+    lock.current = true;
+    setPending(true);
+    try {
+      await updateMut.mutateAsync({ id: person.id, isActive: true });
+      void utils.contacts.persons.list.invalidate(input);
+      void utils.contacts.contact360.invalidate();
+      if (mounted.current) notify.ok("تمت اعادة تفعيل شخص الاتصال");
+    } catch (error) {
+      if (mounted.current) notify.err(error);
+    } finally {
+      lock.current = false;
+      if (mounted.current) setPending(false);
+    }
+  }
   async function deactivate(person: PersonRow) {
     if (lock.current || !allowed.current) return;
     lock.current = true;
@@ -68,7 +88,9 @@ export function ContactPersonsCard({
       if (mounted.current) setPending(false);
     }
   }
-  const rows = canRead && !list.isError ? (list.data ?? []) : [];
+  const allRows = canRead && !list.isError ? (list.data ?? []) : [];
+  const inactiveCount = allRows.filter((p) => !p.isActive).length;
+  const rows = showInactive ? allRows : allRows.filter((p) => p.isActive);
   const open = (person: PersonRow | null) =>
     setDialog({ key: ++sequence.current, person });
   const canSubmit = dialog?.person ? canRead && canUpdate : canCreate;
@@ -77,17 +99,30 @@ export function ContactPersonsCard({
       icon={Users}
       title="أشخاص الاتصال"
       action={
-        canCreate && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => open(null)}
-          >
-            <Plus aria-hidden className="size-3.5" />
-            إضافة
-          </Button>
-        )
+        <div className="flex items-center gap-1.5">
+          {canRead && inactiveCount > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-xs"
+              onClick={() => setShowInactive((prev) => !prev)}
+            >
+              {showInactive ? "إخفاء المعطلين" : `إظهار المعطلين (${inactiveCount})`}
+            </Button>
+          )}
+          {canCreate && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => open(null)}
+            >
+              <Plus aria-hidden className="size-3.5" />
+              إضافة
+            </Button>
+          )}
+        </div>
       }
     >
       {!canRead ? (
@@ -160,6 +195,19 @@ export function ContactPersonsCard({
                     disabled={pending}
                   >
                     <Ban aria-hidden className="size-3.5" />
+                  </Button>
+                )}
+                {canUpdate && !person.isActive && (
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="إعادة تفعيل شخص الاتصال"
+                    title="إعادة تفعيل شخص الاتصال"
+                    onClick={() => void reactivate(person)}
+                    disabled={pending}
+                  >
+                    <RotateCcw aria-hidden className="size-3.5" />
                   </Button>
                 )}
               </div>

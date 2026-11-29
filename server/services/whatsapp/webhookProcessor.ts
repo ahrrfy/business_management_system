@@ -17,14 +17,17 @@
  * لا ذرّيٌّ عبر كامل الحدث، لكن **كل خطوة idempotent بذاتها** (dedup بـexternalId/dedupeKey) ⇒
  * إعادة معالجة حدثٍ فشل جزئياً تُكمل بأمان بلا ازدواج (الخطوات المكتملة سلفاً تصير no-op).
  */
-import { and, asc, eq, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, like, lt, or, sql } from "drizzle-orm";
 import { isDupEntry } from "@shared/errorMap.ar";
 import {
   channelIntegrations,
   conversationMessages,
   conversations,
+  customerFeedback,
   customers,
+  users,
   waHubSettings,
+  waKeywordRules,
   waOutbox,
   waWebhookEvents,
 } from "../../../drizzle/schema";
@@ -35,7 +38,7 @@ import { addMessage, upsertConversation } from "../conversationService";
 import { requireDb, withTx } from "../tx";
 import { syncBroadcastRecipientFromOutbox } from "./broadcastDispatch";
 import { resolveWaSender } from "./contactResolver";
-import { baghdadYmdCompact, checkAutomationGate, isOutsideBusinessHours } from "./flowNotify";
+import { baghdadYmdCompact, checkAutomationGate, getWaHubSettings, isOutsideBusinessHours } from "./flowNotify";
 import { enqueueAndDispatch, enqueueOutbox } from "./outboxService";
 
 // ── أشكال حمولة Cloud API (تفكيك متسامح — أي حقل غائب لا يرمي) ──────────────────────────────
@@ -139,31 +142,48 @@ function describeInboundMessage(msg: WaInboundMessage): DescribedMessage {
 
 // ── التوجيه: أي فرعٍ يحكم هذا الـvalue؟ ──────────────────────────────────────────────────────
 
-/** phone_number_id ⇒ تكامل WHATSAPP نشط مطابق ⇒ فرعه؛ غيابه ⇒ فرع التكامل الذي مرّر HMAC. */
+/** phone_number_id يحسم الفرع حصرا؛ لا يسقط الى fallbackIntegrationId عند تعارض الرقم او اشتراك اكثر من فرع. */
 async function resolveGoverningBranch(value: WaWebhookValue, fallbackIntegrationId: number | null): Promise<number | null> {
   const db = requireDb();
-  const phoneNumberId = value.metadata?.phone_number_id;
+  const phoneNumberId = value.metadata?.phone_number_id?.trim();
   if (phoneNumberId) {
-    const row = (
-      await db
-        .select({ branchId: channelIntegrations.branchId })
-        .from(channelIntegrations)
-        .where(
-          and(
-            eq(channelIntegrations.phoneNumberId, phoneNumberId),
-            eq(channelIntegrations.channel, "WHATSAPP"),
-            eq(channelIntegrations.status, "ACTIVE"),
-          ),
-        )
-        .limit(1)
-    )[0];
-    if (row) return Number(row.branchId);
+    const rows = await db
+      .select({ branchId: channelIntegrations.branchId })
+      .from(channelIntegrations)
+      .where(
+        and(
+          eq(channelIntegrations.phoneNumberId, phoneNumberId),
+          eq(channelIntegrations.channel, "WHATSAPP"),
+          eq(channelIntegrations.status, "ACTIVE"),
+        ),
+      )
+      .limit(2);
+    return rows.length === 1 ? Number(rows[0].branchId) : null;
   }
   if (fallbackIntegrationId != null) {
-    const row = (
-      await db.select({ branchId: channelIntegrations.branchId }).from(channelIntegrations).where(eq(channelIntegrations.id, fallbackIntegrationId)).limit(1)
-    )[0];
-    if (row) return Number(row.branchId);
+    const nonDisabled = await db
+      .select({
+        id: channelIntegrations.id,
+        branchId: channelIntegrations.branchId,
+        phoneNumberId: channelIntegrations.phoneNumberId,
+        status: channelIntegrations.status,
+      })
+      .from(channelIntegrations)
+      .where(
+        and(
+          eq(channelIntegrations.channel, "WHATSAPP"),
+          sql`${channelIntegrations.status} <> 'DISABLED'`,
+        ),
+      )
+      .limit(2);
+    if (
+      nonDisabled.length === 1 &&
+      Number(nonDisabled[0].id) === fallbackIntegrationId &&
+      nonDisabled[0].status === "ACTIVE" &&
+      !nonDisabled[0].phoneNumberId?.trim()
+    ) {
+      return Number(nonDisabled[0].branchId);
+    }
   }
   return null;
 }
@@ -214,14 +234,25 @@ async function maybeCaptureOptOut(customerId: number | null, messageBody: string
   if (!customerId) return;
   try {
     const db = requireDb();
-    const normalizedBody = (messageBody ?? "").trim().toLowerCase();
+    const normalizedBody = (messageBody ?? "")
+      .trim()
+      .replace(/^[\s.,!?;:،؛؟"'()\[\]{}\-_]+|[\s.,!?;:،؛؟"'()\[\]{}\-_]+$/g, "")
+      .trim()
+      .toLowerCase();
     if (!normalizedBody) return;
 
     const settings = (
       await db.select({ optOutKeywords: waHubSettings.optOutKeywords }).from(waHubSettings).where(eq(waHubSettings.id, 1)).limit(1)
     )[0];
     const keywords = parseOptOutKeywords(settings?.optOutKeywords);
-    const matched = keywords.some((k) => k && normalizedBody.includes(k));
+    const matched = keywords.some((k) => {
+      const kw = (k ?? "")
+        .trim()
+        .replace(/^[\s.,!?;:،؛؟"'()\[\]{}\-_]+|[\s.,!?;:،؛؟"'()\[\]{}\-_]+$/g, "")
+        .trim()
+        .toLowerCase();
+      return Boolean(kw) && normalizedBody === kw;
+    });
     if (!matched) return;
 
     const cust = (await db.select({ waConsent: customers.waConsent }).from(customers).where(eq(customers.id, customerId)).limit(1))[0];
@@ -308,7 +339,129 @@ async function maybeSendWelcomeReply(params: {
   }
 }
 
-// ── CSAT — التقاط ردّ الزرّ التفاعلي (T4.2 §د) ───────────────────────────────────────────────────
+// ── CSAT — التقاط ردّ الزرّ التفاعلي والفرز الآلي ───────────────────────────────────────────────────
+
+async function maybeApplyInboundTriage(params: {
+  conversationId: number;
+  branchId: number;
+  messageBody: string;
+}): Promise<void> {
+  try {
+    const settings = await getWaHubSettings();
+    if (settings.killSwitch || !settings.autoTaskEnabled || settings.triageMode === "MANUAL") return;
+    const db = requireDb();
+    const [conv] = await db
+      .select({ assignedTo: conversations.assignedTo })
+      .from(conversations)
+      .where(eq(conversations.id, params.conversationId))
+      .limit(1);
+    if (!conv || conv.assignedTo != null) return;
+
+    const normalized = (params.messageBody ?? "").trim().toLowerCase();
+    const rules = await db
+      .select({
+        pattern: waKeywordRules.pattern,
+        matchKind: waKeywordRules.matchKind,
+      })
+      .from(waKeywordRules)
+      .where(
+        and(
+          eq(waKeywordRules.isActive, true),
+          or(isNull(waKeywordRules.branchId), eq(waKeywordRules.branchId, params.branchId)),
+        ),
+      )
+      .orderBy(desc(waKeywordRules.priority));
+
+    const matchedRule = rules.find((r) => {
+      const pat = (r.pattern ?? "").trim().toLowerCase();
+      return Boolean(pat) && normalized.includes(pat);
+    });
+    if (settings.triageMode === "KEYWORD_ONLY" && !matchedRule) return;
+
+    const [agent] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          eq(users.isActive, true),
+          eq(users.branchId, params.branchId),
+          inArray(users.role, ["cashier", "sales_rep", "manager"]),
+        ),
+      )
+      .orderBy(asc(users.id))
+      .limit(1);
+    if (!agent) return;
+
+    await db
+      .update(conversations)
+      .set({ assignedTo: Number(agent.id) })
+      .where(and(eq(conversations.id, params.conversationId), isNull(conversations.assignedTo)));
+  } catch (e) {
+    logger.warn({ err: e instanceof Error ? e.message : String(e) }, "wa-webhook: تعذر تطبيق الفرز الالي للمحادثة");
+  }
+}
+
+async function maybeCaptureCsatReply(params: {
+  conversationId: number;
+  branchId: number;
+  customerId: number | null;
+  messageBody: string;
+}): Promise<void> {
+  if (!params.customerId) return;
+  try {
+    const trimmed = (params.messageBody ?? "").trim();
+    if (!/^[1-5]$/.test(trimmed)) return;
+    const rating = Number(trimmed);
+    const db = requireDb();
+    const [prompt] = await db
+      .select({ id: waOutbox.id, createdAt: waOutbox.createdAt })
+      .from(waOutbox)
+      .where(
+        and(
+          eq(waOutbox.conversationId, params.conversationId),
+          like(waOutbox.dedupeKey, "CSAT:%"),
+        ),
+      )
+      .orderBy(desc(waOutbox.id))
+      .limit(1);
+    if (!prompt) return;
+
+    const surveyMarker = `[WA_CSAT:${prompt.id}]`;
+    const [existing] = await db
+      .select({ id: customerFeedback.id })
+      .from(customerFeedback)
+      .where(
+        and(
+          eq(customerFeedback.customerId, params.customerId),
+          eq(customerFeedback.category, "GENERAL"),
+          like(customerFeedback.comment, `%${surveyMarker}%`),
+        ),
+      )
+      .limit(1);
+    if (existing) return;
+
+    const [actorUser] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.isActive, true))
+      .orderBy(asc(users.id))
+      .limit(1);
+    if (!actorUser) return;
+
+    await db.insert(customerFeedback).values({
+      customerId: params.customerId,
+      branchId: params.branchId,
+      rating,
+      category: "GENERAL",
+      sentiment: rating >= 4 ? "POSITIVE" : rating === 3 ? "NEUTRAL" : "NEGATIVE",
+      comment: `رد استبيان CSAT عبر واتساب (${rating}/5) ${surveyMarker}`,
+      issueStatus: rating <= 2 ? "NEW" : rating === 3 ? "IN_PROGRESS" : "RESOLVED",
+      createdBy: Number(actorUser.id),
+    });
+  } catch (e) {
+    logger.warn({ err: e instanceof Error ? e.message : String(e) }, "wa-webhook: تعذر تسجيل رد استبيان CSAT");
+  }
+}
 
 
 
@@ -365,6 +518,8 @@ async function processInboundMessages(value: WaWebhookValue, branchId: number): 
       // بنك جهات الاتصال (S3، ٢٣/٧/٢٦): كلمة إلغاء اشتراك في الوارد ⇒ waConsent='OPTED_OUT' على
       // العميل المربوط. الدالة محميّة بذاتها (try/catch داخلي) — لا حاجة لغلافٍ هنا.
       await maybeCaptureOptOut(linkedCustomerId, desc.body);
+      await maybeCaptureCsatReply({ conversationId: conv.id, branchId, customerId: linkedCustomerId, messageBody: desc.body });
+      await maybeApplyInboundTriage({ conversationId: conv.id, branchId, messageBody: desc.body });
 
       // الأتمتة الخلفية (T4.2): الردّ الآلي (ترحيب/خارج الدوام) + التقاط تقييم CSAT — كلّها خلف
       // مفاتيح OFF افتراضياً ومحميّة بذاتها (try/catch داخلي في كل دالة) — لا تُفشِل الاستقبال أبداً.
@@ -490,23 +645,42 @@ async function processStatuses(statuses: WaStatus[]): Promise<void> {
       continue;
     }
 
-    if (row) {
-      const currentRank = STATUS_RANK[row.deliveryStatus ?? "PENDING"] ?? 0;
-      if (newRank > currentRank) {
-        // رتابة: delivered بعد read لا تُخفّض الحالة.
-        await db
-          .update(conversationMessages)
-          .set({
-            deliveryStatus: normalized as "SENT" | "DELIVERED" | "READ",
-            statusUpdatedAt: sql`NOW()`,
-            ...(waTimestamp ? { waTimestamp } : {}),
-          })
-          .where(eq(conversationMessages.id, row.id));
+    await withTx(async (tx) => {
+      if (row) {
+        const [lockedMsg] = await tx
+          .select({ deliveryStatus: conversationMessages.deliveryStatus })
+          .from(conversationMessages)
+          .where(eq(conversationMessages.id, row.id))
+          .for("update")
+          .limit(1);
+        const currentStatus = lockedMsg?.deliveryStatus ?? "PENDING";
+        const currentRank =
+          currentStatus === "FAILED" ? -1 : (STATUS_RANK[currentStatus] ?? 0);
+        if (newRank > currentRank) {
+          await tx
+            .update(conversationMessages)
+            .set({
+              deliveryStatus: normalized as "SENT" | "DELIVERED" | "READ",
+              statusUpdatedAt: sql`NOW()`,
+              ...(waTimestamp ? { waTimestamp } : {}),
+            })
+            .where(eq(conversationMessages.id, row.id));
+        }
       }
-    }
-    if (isCampaignRow && (normalized === "SENT" || normalized === "DELIVERED" || normalized === "READ")) {
-      await syncBroadcastRecipientFromOutbox(db, { outboxId: outboxRow!.id, wamid, status: normalized, errorCode: null });
-    }
+      if (
+        isCampaignRow &&
+        (normalized === "SENT" ||
+          normalized === "DELIVERED" ||
+          normalized === "READ")
+      ) {
+        await syncBroadcastRecipientFromOutbox(tx, {
+          outboxId: outboxRow!.id,
+          wamid,
+          status: normalized,
+          errorCode: null,
+        });
+      }
+    });
   }
 }
 
@@ -574,7 +748,18 @@ export async function retryFailedWaEvents(limit = 10): Promise<{ retried: number
   const rows = await db
     .select({ id: waWebhookEvents.id })
     .from(waWebhookEvents)
-    .where(and(eq(waWebhookEvents.status, "FAILED"), lt(waWebhookEvents.attempts, 5)))
+    .where(
+      and(
+        lt(waWebhookEvents.attempts, 5),
+        or(
+          eq(waWebhookEvents.status, "FAILED"),
+          and(
+            eq(waWebhookEvents.status, "PENDING"),
+            sql`${waWebhookEvents.receivedAt} < DATE_SUB(NOW(), INTERVAL 5 MINUTE)`,
+          ),
+        ),
+      ),
+    )
     .orderBy(asc(waWebhookEvents.receivedAt))
     .limit(limit);
   for (const r of rows) await processWaEvent(Number(r.id));

@@ -17,6 +17,7 @@ import { getDb } from "../../db";
 import { logger } from "../../logger";
 import { rolloutMode } from "../../config/rolloutFlags";
 import { isBackgroundOperationActive, runBackgroundJob } from "../../lib/backgroundJobRunner";
+import { createAppNotification } from "../appNotificationService";
 import { withTx } from "../tx";
 import { appendDeliveryEvent, assertParcelTransition, type ParcelStatus } from "./lifecycle";
 
@@ -151,6 +152,8 @@ export async function autoFailStaleParcels(
       continue;
     }
     try {
+      let markedFailed = false;
+      const sourceRoute = deliverySourceView(cn).href;
       await withTx(async (tx) => {
         const locked = (
           await tx.select().from(deliveryConsignments).where(eq(deliveryConsignments.id, Number(cn.id))).for("update").limit(1)
@@ -159,7 +162,7 @@ export async function autoFailStaleParcels(
         if (locked.returnDeclaredAt != null || Number(locked.collectedAmount ?? 0) !== 0) return;
         assertParcelTransition(locked.parcelStatus as ParcelStatus, "FAILED");
         const failedAt = new Date();
-        const reason = `تجاوز مهلة التوصيل (${Number(cn.thresholdDays)} يوماً، عمر الطرد ${Number(cn.ageDays)} يوماً) بلا تسليم — وُسم متعذّراً آلياً`;
+        const reason = `تجاوز مهلة التوصيل (${Number(cn.thresholdDays)} يوما، عمر الطرد ${Number(cn.ageDays)} يوما) بلا تسليم — تم وسمه متعذرا آليا`;
         await tx
           .update(deliveryConsignments)
           .set({ parcelStatus: "FAILED", failedAt, failureReason: reason.slice(0, 500) })
@@ -172,10 +175,12 @@ export async function autoFailStaleParcels(
           toParcelStatus: "FAILED",
           actorUserId: null,
           payload: {
+            source: "SYSTEM_SLA_SWEEP",
             authority: "SYSTEM_SLA_SWEEP",
+            ownerUserId: owner?.id != null ? Number(owner.id) : null,
             sourceType: cn.sourceType,
             sourceId: cn.sourceId,
-            sourceRoute: deliverySourceView(cn).href,
+            sourceRoute,
             thresholdDays: Number(cn.thresholdDays),
             ageDays: Number(cn.ageDays),
             partyId: Number(cn.partyId),
@@ -184,7 +189,22 @@ export async function autoFailStaleParcels(
           },
         });
         result.failed += 1;
+        markedFailed = true;
       });
+      if (markedFailed && owner?.id != null) {
+        await createAppNotification({
+          userId: Number(owner.id),
+          kind: "APPROVAL_REQUIRED",
+          title: "متابعة طرد متعذر بتجاوز مهلة التوصيل",
+          body: `طرد ${cn.consignmentNumber} مع ${cn.partyName} تجاوز مهلة التوصيل (${Number(cn.ageDays)} يوما من أصل ${Number(cn.thresholdDays)}) ويحتاج قرار إعادة إسناد أو استرجاع`,
+          route: sourceRoute ?? "/delivery?tab=transit",
+          eventKey: `delivery-auto-fail-owner:${cn.id}`,
+          entityType: "deliveryConsignment",
+          entityId: Number(cn.id),
+          requiresAction: true,
+          push: true,
+        });
+      }
     } catch (error) {
       if (isDupEntry(error)) {
         result.skippedDuplicates += 1;
@@ -271,7 +291,7 @@ export async function sweepStaleConsignments(
           // لا انتقالَ حالة — التصعيد شاهدُ جمودٍ لا حركة؛ من/إلى تبقى فارغة عمداً.
           actorUserId: null,
           payload: {
-            // مصدر السلطة: ماسحُ النظام الدوريّ لا فعلُ مستخدم — يُقرأ في سجلّ الأحداث والتدقيق.
+            source: "SYSTEM_STALE_SWEEP",
             authority: "SYSTEM_STALE_SWEEP",
             sourceType: cn.sourceType,
             sourceId: cn.sourceId,

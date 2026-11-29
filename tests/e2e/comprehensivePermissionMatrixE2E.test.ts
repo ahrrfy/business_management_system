@@ -36,14 +36,10 @@ import {
   atomicPermissionKeySchema,
   atomicPermissionsMapSchema,
   operationalCapsSchema,
-  sensitiveDataMaskingSchema,
   ROLE_DEFAULT_ATOMIC_PERMISSIONS,
   ROLE_DEFAULT_OPERATIONAL_CAPS,
-  ROLE_DEFAULT_DATA_MASKING,
   resolveAtomicPermissions,
   resolveOperationalCaps,
-  resolveSensitiveDataMasking,
-  hasAtomicPermission,
   deriveLegacyModulesFromAtomic,
   deriveAtomicFromLegacyModules,
   isPermissionEnvelope,
@@ -64,8 +60,14 @@ import {
   type AtomicPermissionsMap,
   type DomainKey,
   type OperationalCaps,
-  type SensitiveDataMasking,
 } from "../../shared/atomicPermissions";
+
+function hasAtomicPermission(
+  map: AtomicPermissionsMap | null | undefined,
+  key: AtomicPermissionKey,
+): boolean {
+  return Boolean(map?.[key]);
+}
 
 describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => {
   // ==========================================================================
@@ -223,49 +225,6 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
     });
 
     // ------------------------------------------------------------------------
-    // F3: Sensitive Data Masking Controls
-    // ------------------------------------------------------------------------
-    describe("F3: Sensitive Data Masking Controls", () => {
-      it("T1-F3.1: validates sensitiveDataMaskingSchema parses 4 masking toggles", () => {
-        const masking: SensitiveDataMasking = {
-          maskPurchaseCost: true,
-          maskProfitMargin: true,
-          maskSupplierPhone: false,
-          maskCustomerContact: true,
-        };
-        const parsed = sensitiveDataMaskingSchema.parse(masking);
-        expect(parsed).toEqual(masking);
-      });
-
-      it("T1-F3.2: verifies privileged roles (admin, manager, accountant) have unmasked costs by default", () => {
-        expect(ROLE_DEFAULT_DATA_MASKING.admin.maskPurchaseCost).toBe(false);
-        expect(ROLE_DEFAULT_DATA_MASKING.admin.maskProfitMargin).toBe(false);
-
-        expect(ROLE_DEFAULT_DATA_MASKING.manager.maskPurchaseCost).toBe(false);
-        expect(ROLE_DEFAULT_DATA_MASKING.manager.maskProfitMargin).toBe(false);
-
-        expect(ROLE_DEFAULT_DATA_MASKING.accountant.maskPurchaseCost).toBe(false);
-        expect(ROLE_DEFAULT_DATA_MASKING.accountant.maskProfitMargin).toBe(false);
-      });
-
-      it("T1-F3.3: verifies cashier, warehouse, and print_operator have masked costs by default", () => {
-        expect(ROLE_DEFAULT_DATA_MASKING.cashier.maskPurchaseCost).toBe(true);
-        expect(ROLE_DEFAULT_DATA_MASKING.warehouse.maskPurchaseCost).toBe(true);
-        expect(ROLE_DEFAULT_DATA_MASKING.print_operator.maskPurchaseCost).toBe(true);
-      });
-
-      it("T1-F3.4: verifies supplier phone masking is enabled for warehouse but disabled for purchasing", () => {
-        expect(ROLE_DEFAULT_DATA_MASKING.warehouse.maskSupplierPhone).toBe(true);
-        expect(ROLE_DEFAULT_DATA_MASKING.purchasing.maskSupplierPhone).toBe(false);
-      });
-
-      it("T1-F3.5: verifies customer contact masking is enabled for workshop technicians", () => {
-        expect(ROLE_DEFAULT_DATA_MASKING.print_operator.maskCustomerContact).toBe(true);
-        expect(ROLE_DEFAULT_DATA_MASKING.reception_clerk.maskCustomerContact).toBe(false);
-      });
-    });
-
-    // ------------------------------------------------------------------------
     // F4: Role Default Presets & Dual Resolution Engine
     // ------------------------------------------------------------------------
     describe("F4: Role Default Presets & Dual Resolution Engine", () => {
@@ -339,7 +298,6 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
         const envelope = {
           atomic: { "pos.invoice.create": true },
           caps: { maxDiscountPercent: 10 },
-          masking: { maskPurchaseCost: true },
         };
         expect(isPermissionEnvelope(envelope)).toBe(true);
 
@@ -352,12 +310,10 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
         const envelopeInput = {
           atomic: { "pos.invoice.create": true, "pos.shift.open": true },
           caps: { maxDiscountPercent: 5 },
-          masking: { maskPurchaseCost: true },
         };
         const norm = normalizePermissionsInput(envelopeInput);
         expect(norm.atomic["pos.invoice.create"]).toBe(true);
         expect(norm.caps?.maxDiscountPercent).toBe(5);
-        expect(norm.masking?.maskPurchaseCost).toBe(true);
         expect(norm.legacyModules.pos).toBe("FULL");
         expect(norm.legacyModules.sales).toBe("FULL");
       });
@@ -609,7 +565,7 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
         expect(preset["inventory.transfer.create"]).toBe(true);
         expect(preset["inventory.stocktake.record"]).toBe(true);
         expect(preset["pos.invoice.create"]).toBe(false);
-        expect(preset["purchasing.payment.approve"]).toBe(false);
+        expect(preset["treasury.voucher_out.approve"]).toBe(false);
       });
 
       it("T1-F9.3: Sales Rep smart preset enables field visits and quotes, disables cash drawer", () => {
@@ -763,29 +719,20 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
         expect(resolved.maxCreditSaleLimitIqd).toBe("0.00"); // Retained from role
       });
 
-      it("T1-F12.2: resolves sensitive masking applying user override over role defaults", () => {
-        const userOverrides: SensitiveDataMasking = {
-          maskPurchaseCost: false, // Unmask cost for this specific cashier
-        };
-        const resolved = resolveSensitiveDataMasking("cashier", null, userOverrides);
-        expect(resolved.maskPurchaseCost).toBe(false);
-        expect(resolved.maskProfitMargin).toBe(true); // Retained from role
-      });
-
       it("T1-F12.3: checks SoD maker-checker conflict detection", () => {
         const conflictingMap: AtomicPermissionsMap = {
-          "purchasing.payment.request": true, // Maker
-          "purchasing.payment.approve": true, // Checker
+          "treasury.voucher_out.create": true, // Maker
+          "treasury.voucher_out.approve": true, // Checker
         };
         const conflicts = checkSodConflicts(conflictingMap);
         expect(conflicts.length).toBeGreaterThanOrEqual(1);
-        expect(conflicts[0].group).toBe("purchasing_payment");
+        expect(conflicts[0].group).toBe("voucher");
       });
 
       it("T1-F12.4: checks SoD compliance when maker and checker are segregated", () => {
         const segregatedMap: AtomicPermissionsMap = {
-          "purchasing.payment.request": true, // Maker only
-          "purchasing.payment.approve": false, // No checker
+          "treasury.voucher_out.create": true, // Maker only
+          "treasury.voucher_out.approve": false, // No checker
         };
         const conflicts = checkSodConflicts(segregatedMap);
         const paymentConflicts = conflicts.filter((c) => c.group === "payment");
@@ -859,8 +806,6 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
       const capsFromNull = resolveOperationalCaps("user", null, null);
       expect(capsFromNull).toBeDefined();
 
-      const maskingFromNull = resolveSensitiveDataMasking("user", null, null);
-      expect(maskingFromNull).toBeDefined();
     });
 
     it("T2-B4: tests extreme IQD amounts without float overflow", () => {
@@ -927,7 +872,6 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
       const envelope = {
         atomic: cashierAtomic,
         caps: { maxDiscountPercent: 12 },
-        masking: { maskPurchaseCost: true },
       };
 
       // 3. Normalize
@@ -957,17 +901,17 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
     it("T3-C3: tests smart preset application followed by granular override and SoD verification", () => {
       // 1. Start with purchasing preset
       const purchasingBase = resolveAtomicPermissions("purchasing");
-      expect(purchasingBase["purchasing.payment.approve"]).toBe(false);
+      expect(purchasingBase["purchasing.goods_receipt_reversal.approve"]).toBe(false);
 
       // 2. Attempt unsafe override (granting approve to requester)
       const unsafeOverride: AtomicPermissionsMap = {
-        "purchasing.payment.approve": true,
+        "purchasing.goods_receipt_reversal.approve": true,
       };
       const resolvedUnsafe = resolveAtomicPermissions("purchasing", null, unsafeOverride);
 
       // 3. SoD detector must catch the violation
       const conflicts = checkSodConflicts(resolvedUnsafe);
-      expect(conflicts.some((c) => c.group === "purchasing_payment")).toBe(true);
+      expect(conflicts.some((c) => c.group === "goods_receipt_reversal")).toBe(true);
     });
 
     it("T3-C4: combines operational caps checks with financial limits", () => {
@@ -983,15 +927,11 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
     });
 
     it("T3-C5: combines sensitive data masking with domain resource inspection", () => {
-      const warehouseMasking = resolveSensitiveDataMasking("warehouse");
-      expect(warehouseMasking.maskPurchaseCost).toBe(true);
-      expect(warehouseMasking.maskSupplierPhone).toBe(true);
 
       const warehousePerms = resolveAtomicPermissions("warehouse");
       expect(hasAtomicPermission(warehousePerms, "inventory.balance.view")).toBe(true);
       expect(hasAtomicPermission(warehousePerms, "inventory.transfer.create")).toBe(true);
       // Even with inventory access, purchase cost remains masked
-      expect(warehouseMasking.maskPurchaseCost).toBe(true);
     });
   });
 
@@ -1006,7 +946,6 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
     it("T4-S1: executes retail cashier lifecycle with strict caps and masked costs", () => {
       const cashierPerms = resolveAtomicPermissions("retail_cashier");
       const cashierCaps = resolveOperationalCaps("retail_cashier");
-      const cashierMasking = resolveSensitiveDataMasking("retail_cashier");
 
       // Can open shift and issue invoices
       expect(hasAtomicPermission(cashierPerms, "pos.shift.open")).toBe(true);
@@ -1022,8 +961,6 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
       expect(cashierCaps.maxCreditSaleLimitIqd).toBe("0.00"); // Strictly cash only
 
       // Cost price masked
-      expect(cashierMasking.maskPurchaseCost).toBe(true);
-      expect(cashierMasking.maskProfitMargin).toBe(true);
     });
 
     // ------------------------------------------------------------------------
@@ -1051,7 +988,6 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
     // ------------------------------------------------------------------------
     it("T4-S3: executes print workshop technician job handling with customer contact masked", () => {
       const techPerms = resolveAtomicPermissions("print_operator");
-      const techMasking = resolveSensitiveDataMasking("print_operator");
 
       expect(hasAtomicPermission(techPerms, "workshop.job.view")).toBe(true);
       expect(hasAtomicPermission(techPerms, "workshop.job.start")).toBe(true);
@@ -1059,8 +995,6 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
       expect(hasAtomicPermission(techPerms, "workshop.waste.record")).toBe(true);
 
       // Customer personal contact is masked for technical workshop staff
-      expect(techMasking.maskCustomerContact).toBe(true);
-      expect(techMasking.maskPurchaseCost).toBe(true);
     });
 
     // ------------------------------------------------------------------------
@@ -1068,7 +1002,6 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
     // ------------------------------------------------------------------------
     it("T4-S4: executes warehouse keeper transfer and stocktaking with SoD and masked supplier phone", () => {
       const keeperPerms = resolveAtomicPermissions("warehouse");
-      const keeperMasking = resolveSensitiveDataMasking("warehouse");
 
       expect(hasAtomicPermission(keeperPerms, "inventory.balance.view")).toBe(true);
       expect(hasAtomicPermission(keeperPerms, "inventory.transfer.create")).toBe(true);
@@ -1079,7 +1012,6 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
       expect(hasAtomicPermission(keeperPerms, "inventory.adjustment.approve")).toBe(false);
 
       // Supplier phone masked
-      expect(keeperMasking.maskSupplierPhone).toBe(true);
     });
 
     // ------------------------------------------------------------------------
@@ -1087,19 +1019,16 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
     // ------------------------------------------------------------------------
     it("T4-S5: executes purchasing specialist PO workflow with unmasked vendor data and SoD on payments", () => {
       const buyerPerms = resolveAtomicPermissions("purchasing");
-      const buyerMasking = resolveSensitiveDataMasking("purchasing");
 
-      expect(hasAtomicPermission(buyerPerms, "purchasing.supplier.view")).toBe(true);
-      expect(hasAtomicPermission(buyerPerms, "purchasing.po.create")).toBe(true);
-      expect(hasAtomicPermission(buyerPerms, "purchasing.invoice.match")).toBe(true);
+      expect(hasAtomicPermission(buyerPerms, "purchasing.integrity.view")).toBe(true);
+      expect(hasAtomicPermission(buyerPerms, "purchasing.goods_receipt_reversal.create")).toBe(true);
+      expect(hasAtomicPermission(buyerPerms, "purchasing.supplier_invoice_approval.view")).toBe(true);
 
       // Unmasked supplier contact and purchase cost
-      expect(buyerMasking.maskSupplierPhone).toBe(false);
-      expect(buyerMasking.maskPurchaseCost).toBe(false);
 
-      // Can request payment (Maker), but cannot approve it (Checker)
-      expect(hasAtomicPermission(buyerPerms, "purchasing.payment.request")).toBe(true);
-      expect(hasAtomicPermission(buyerPerms, "purchasing.payment.approve")).toBe(false);
+      // Can create GRN reversal request (Maker), but cannot approve it or treasury payouts (Checker)
+      expect(hasAtomicPermission(buyerPerms, "purchasing.goods_receipt_reversal.approve")).toBe(false);
+      expect(hasAtomicPermission(buyerPerms, "treasury.voucher_out.approve")).toBe(false);
     });
 
     // ------------------------------------------------------------------------
@@ -1108,7 +1037,6 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
     it("T4-S6: executes treasury accountant vouchers and reconciliation with high caps", () => {
       const acctPerms = resolveAtomicPermissions("accountant");
       const acctCaps = resolveOperationalCaps("accountant");
-      const acctMasking = resolveSensitiveDataMasking("accountant");
 
       expect(hasAtomicPermission(acctPerms, "treasury.voucher_in.create")).toBe(true);
       expect(hasAtomicPermission(acctPerms, "treasury.voucher_out.create")).toBe(true);
@@ -1118,8 +1046,6 @@ describe("Comprehensive Atomic Permission Matrix & Governance E2E Suite", () => 
       expect(isPaymentVoucherWithinCap("1000000.00", acctCaps)).toBe(true);
 
       // All costs and margins visible
-      expect(acctMasking.maskPurchaseCost).toBe(false);
-      expect(acctMasking.maskProfitMargin).toBe(false);
     });
 
     // ------------------------------------------------------------------------

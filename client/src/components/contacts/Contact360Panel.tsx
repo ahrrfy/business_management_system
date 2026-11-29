@@ -12,6 +12,7 @@ import { ContactHeaderCard } from "./contact360/ContactHeaderCard";
 import {
   InvoicesCard,
   ConversationsCard,
+  OpenTasksCard,
 } from "./contact360/ContactActivityCards";
 import { ContactPersonsCard } from "./contact360/ContactPersonsCard";
 import { DuplicatesCard } from "./contact360/ContactDuplicatesCard";
@@ -94,6 +95,9 @@ function ContactSession({
               )}
               {data.kind === "customer" && (
                 <InvoicesCard invoices={data.invoices} />
+              )}
+              {data.kind === "customer" && (
+                <OpenTasksCard openTasks={data.openTasks} />
               )}
               <ConversationsCard conversations={data.conversations} />
               <ContactPersonsCard

@@ -121,7 +121,7 @@ export function PlansTable({
         sortDescFirst: true,
         sortingFn: (a, b) => D(a.original.totalAmount).cmp(D(b.original.totalAmount)),
         cell: ({ row }) => (
-          <span className="text-left font-bold tabular-nums block" dir="ltr">
+          <span className="text-end font-bold tabular-nums block w-full">
             {fmt(row.original.totalAmount)}
           </span>
         ),
@@ -132,7 +132,7 @@ export function PlansTable({
         accessorKey: "downPayment",
         meta: { kind: "money" },
         cell: ({ row }) => (
-          <span className="text-left tabular-nums block" dir="ltr">
+          <span className="text-end tabular-nums block w-full">
             {fmt(row.original.downPayment)}
           </span>
         ),

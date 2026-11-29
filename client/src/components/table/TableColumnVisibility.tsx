@@ -83,10 +83,22 @@ export function TableColumnVisibility({
     const headerRow = table?.tHead?.rows.item((table.tHead?.rows.length ?? 1) - 1);
     if (!table || !headerRow) return;
 
-    const columns = Array.from(headerRow.cells).map((cell, index) => ({
-      index,
-      label: cell.textContent?.replace(/\s+/g, " ").trim() || `العمود ${index + 1}`,
-    }));
+    const columns: TableColumn[] = [];
+    let headerColIndex = 0;
+    for (const cell of Array.from(headerRow.cells)) {
+      const span = cell.dataset.origColspan
+        ? Number(cell.dataset.origColspan)
+        : Math.max(1, cell.colSpan || 1);
+      const baseLabel = cell.textContent?.replace(/\s+/g, " ").trim();
+      for (let s = 0; s < span; s += 1) {
+        const idx = headerColIndex + s;
+        columns.push({
+          index: idx,
+          label: baseLabel ? (span > 1 ? `${baseLabel} (${s + 1})` : baseLabel) : `العمود ${idx + 1}`,
+        });
+      }
+      headerColIndex += span;
+    }
     if (columns.length < MIN_COLUMNS_FOR_MENU) {
       setConfig(null);
       return;
@@ -120,15 +132,51 @@ export function TableColumnVisibility({
 
     const apply = () => {
       for (const row of Array.from(table.rows)) {
+        let logicalCol = 0;
         for (const cell of Array.from(row.cells)) {
-          cell.toggleAttribute("data-column-hidden", config.hidden[cell.cellIndex] === true);
+          const origSpan = cell.dataset.origColspan
+            ? Number(cell.dataset.origColspan)
+            : Math.max(1, cell.colSpan || 1);
+          if (origSpan > 1 && !cell.dataset.origColspan) {
+            cell.dataset.origColspan = String(origSpan);
+          }
+          if (origSpan === 1) {
+            if (config.hidden[logicalCol] === true) {
+              cell.setAttribute("data-column-hidden", "true");
+            } else {
+              cell.removeAttribute("data-column-hidden");
+            }
+          } else {
+            let visibleSpan = 0;
+            for (let c = logicalCol; c < logicalCol + origSpan; c += 1) {
+              if (config.hidden[c] !== true) visibleSpan += 1;
+            }
+            if (visibleSpan === 0) {
+              cell.setAttribute("data-column-hidden", "true");
+            } else {
+              cell.removeAttribute("data-column-hidden");
+              if (cell.colSpan !== visibleSpan) cell.colSpan = visibleSpan;
+            }
+          }
+          logicalCol += origSpan;
         }
       }
     };
     apply();
     const observer = new MutationObserver(apply);
     observer.observe(table, { childList: true, subtree: true });
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      for (const row of Array.from(table.rows)) {
+        for (const cell of Array.from(row.cells)) {
+          cell.removeAttribute("data-column-hidden");
+          if (cell.dataset.origColspan) {
+            cell.colSpan = Number(cell.dataset.origColspan);
+            delete cell.dataset.origColspan;
+          }
+        }
+      }
+    };
   }, [config, containerRef]);
 
   React.useEffect(() => {

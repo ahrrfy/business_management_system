@@ -54,7 +54,6 @@ export function useSalesReturnSubmission(
     | "setSalesReason"
     | "openDrawers"
     | "selectedShiftId"
-    | "salesBarcodeRef"
     | "setInspectedInvoice"
     | "inspectedInvoice"
     | "invoiceStateBlockReason"
@@ -97,7 +96,6 @@ export function useSalesReturnSubmission(
     setSalesReason,
     openDrawers,
     selectedShiftId,
-    salesBarcodeRef,
     setInspectedInvoice,
     inspectedInvoice,
     invoiceStateBlockReason,
@@ -325,7 +323,6 @@ export function useSalesReturnSubmission(
       setSalesCustomerId(null);
       setSalesReason("");
       setSalesCardRef("");
-      salesBarcodeRef.current?.focus();
       await invalidateFinancialQueries(
         queryClient,
         inspectedInvoice?.branchId ?? activeBranchId,

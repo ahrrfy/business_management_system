@@ -72,6 +72,8 @@ export function ConsignmentsTab({
   const [returnTarget, setReturnTarget] = useState<{
     consignmentId: number;
     label: string;
+    isWorkOrder?: boolean;
+    workOrderId?: number | null;
   } | null>(null);
   const resetPage = () => {
     setPage(0);
@@ -511,7 +513,7 @@ export function ConsignmentsTab({
         target={returnTarget}
         pending={receiveReturn.isPending}
         onClose={() => setReturnTarget(null)}
-        onConfirm={({ consignmentId, refundShiftId }) => {
+        onConfirm={({ consignmentId, refundShiftId, workOrderDisposition }) => {
           const row =
             list.find((item) => Number(item.id) === Number(consignmentId)) ??
             selected.get(consignmentId);
@@ -530,6 +532,7 @@ export function ConsignmentsTab({
           receiveReturn.mutate({
             consignmentId,
             refundShiftId,
+            ...(workOrderDisposition ? { workOrderDisposition } : {}),
             clientRequestId: crypto.randomUUID(),
           });
         }}

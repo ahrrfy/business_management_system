@@ -74,11 +74,18 @@ export interface OfflineVersions {
   customersVersion: string;
 }
 
+export interface OfflineContractPriceRow {
+  customerId: number;
+  productUnitId: number;
+  price: string;
+}
+
 export interface OfflineCatalogSnapshot {
   version: string;
   generatedAt: string;
   rows: OfflineCatalogRow[];
   promotions?: PromotionRule[];
+  contractPrices?: OfflineContractPriceRow[];
 }
 
 export interface OfflineCustomersSnapshot {

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_BATCH_MULTIPLE,
   batchMultipleNote,
   coefficientBatchMultiple,
   isBatchDivisible,
@@ -16,7 +15,6 @@ describe("دفعات صحيحة باستهلاك مواد عشري دقيق", ()
   });
 
   it("أربع منازل استهلاك لا تفرض مضاعفات على الناتج الصحيح", () => {
-    expect(MAX_BATCH_MULTIPLE).toBe(1);
     for (const coefficient of ["0.5", "0.25", "0.16", "0.01", "0.0001"]) {
       expect(coefficientBatchMultiple(coefficient)).toBe(1);
     }

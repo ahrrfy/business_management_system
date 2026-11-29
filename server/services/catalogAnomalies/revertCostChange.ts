@@ -6,13 +6,19 @@
  * ويمكن لفشلٍ بين الخطوات أن يترك تكلفةً مستعادة بلا حالة/تدقيق مطابقين.
  */
 import { TRPCError } from "@trpc/server";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import {
   auditLogs,
+  productPrices,
+  productUnits,
   productVariants,
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
-import { postCostRevaluation } from "../costRevaluation";
+import {
+  assertVariantSanityOrThrow,
+  snapshotProductBeforeUpdate,
+} from "../catalog/productUpdateGuards";
+import { postCostRevaluation, syncLatestPriceAnomalyLogTx } from "../costRevaluation";
 import { money, toDbMoney } from "../money";
 import { withTx, type Actor } from "../tx";
 
@@ -81,6 +87,50 @@ export async function revertCatalogCostChange(
     const loggedNewCost = money(row.newValue);
     const restoredCost = money(row.oldValue);
     const reason = `استعادة سجل شذوذ التكلفة #${logId}`;
+
+    const [pvMeta] = await tx
+      .select({ productId: productVariants.productId, sku: productVariants.sku })
+      .from(productVariants)
+      .where(eq(productVariants.id, row.variantId))
+      .limit(1);
+    if (pvMeta) {
+      const units = await tx
+        .select({
+          id: productUnits.id,
+          unitName: productUnits.unitName,
+          conversionFactor: productUnits.conversionFactor,
+          isBaseUnit: productUnits.isBaseUnit,
+          isActive: productUnits.isActive,
+        })
+        .from(productUnits)
+        .where(eq(productUnits.variantId, row.variantId));
+      const activeUnits = units.filter((u) => u.isActive !== false);
+      if (activeUnits.length > 0) {
+        const unitIds = activeUnits.map((u) => Number(u.id));
+        const prices = await tx
+          .select({
+            productUnitId: productPrices.productUnitId,
+            priceTier: productPrices.priceTier,
+            price: productPrices.price,
+          })
+          .from(productPrices)
+          .where(inArray(productPrices.productUnitId, unitIds));
+        const unitPricings = activeUnits.map((u) => {
+          const pFor = (tier: string) =>
+            prices.find((p) => Number(p.productUnitId) === Number(u.id) && p.priceTier === tier)?.price ?? null;
+          return {
+            unitName: u.unitName,
+            conversionFactor: u.isBaseUnit ? 1 : Number(u.conversionFactor) || 1,
+            isBaseUnit: Boolean(u.isBaseUnit),
+            retail: pFor("RETAIL"),
+            wholesale: pFor("WHOLESALE"),
+            government: pFor("GOVERNMENT"),
+          };
+        });
+        assertVariantSanityOrThrow(pvMeta.sku || String(row.variantId), restoredCost.toFixed(2), unitPricings);
+      }
+    }
+
     // الحارس يقفل productVariants ثم branchStock، ويتحقق أن التكلفة المسجلة ما زالت حيّة؛
     // لذلك لا نعكس ترتيب أقفال WAVG ولا نطمس استلاماً أحدث.
     await postCostRevaluation(
@@ -93,10 +143,20 @@ export async function revertCatalogCostChange(
       { kind: "CATALOG_ANOMALY_REVERT", anomalyLogId: logId },
     );
 
+    if (pvMeta?.productId) {
+      await snapshotProductBeforeUpdate(tx, Number(pvMeta.productId), reason, {
+        userId: actor.userId,
+        branchId: actor.branchId ?? 0,
+        role: actor.role,
+        isOwner: actor.isOwner,
+      });
+    }
+
     await tx
       .update(productVariants)
       .set({ costPrice: toDbMoney(restoredCost) })
       .where(eq(productVariants.id, row.variantId));
+    await syncLatestPriceAnomalyLogTx(tx, row.variantId, actor.userId, reason);
     await tx.execute(sql`
       UPDATE priceAnomalyLog
       SET reverted = TRUE, revertedAt = NOW()

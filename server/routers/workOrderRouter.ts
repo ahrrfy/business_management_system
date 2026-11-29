@@ -56,7 +56,7 @@ import { verifyManagerApproval } from "./saleRouter";
 import { managerApprovalSchema } from "@shared/managerApproval";
 import { reassignWorkOrder, releaseWorkOrder } from "../services/workOrder/lifecycle";
 import { setWorkOrderKanbanState } from "../services/workOrder/kanbanState";
-import { activeWorkOrderConsignmentJoinCondition, excludeDispatchedReadySql, findSiblingWorkOrdersByBaseCode, loadWorkOrderListEffectiveFinancials, resolveHandoverBarcodeTarget, resolveWorkOrderHandoverFinancials } from "../services/workOrder/kanbanQueries";
+import { activeWorkOrderConsignmentJoinCondition, excludeDispatchedReadySql, findSiblingWorkOrdersByBaseCode, loadWorkOrderListEffectiveFinancials, resolveHandoverBarcodeTarget, resolveWorkOrderHandoverFinancials, resolveWorkOrderSiblingsSummary } from "../services/workOrder/kanbanQueries";
 import { shelfAuditDeliverWorkOrders } from "../services/workOrder/shelfAudit";
 import {
   collapseLinkedDeliveryBarcodeCandidates,
@@ -82,7 +82,8 @@ import { money, round2 } from "../services/money";
 import { retryOnDeadlock } from "../lib/retryDeadlock";
 import { pauseIfRetryableDbError } from "../lib/retryDup";
 import { withTx } from "../services/tx";
-import { workOrderFeeHeldCashNet, workOrderFeeHeldNet } from "../services/workOrder/deliveryFeeRefund";
+import { workOrderFeeHeldCashNet, workOrderFeeHeldNet, workOrderFeeHeldRequiresManagerApprovalTx } from "../services/workOrder/deliveryFeeRefund";
+import { getWorkOrderPinnedDesignRevision } from "../services/workOrder/designApproval";
 import { checkoutReception } from "../services/receptionCheckoutService";
 import { logger } from "../logger";
 import { upsertConversation } from "../services/conversationService";
@@ -332,6 +333,20 @@ const receptionCheckoutSchema = z.object({
       message: "حدّد طريقة القبض للمبلغ المستلم",
     });
   }
+  if (
+    !input.payments &&
+    money(input.paidAmount ?? "0").gt(0) &&
+    input.paymentMethod != null &&
+    input.paymentMethod !== "CASH" &&
+    input.deliveryFeeTender?.combinedWithPaymentIndex == null &&
+    (!input.paymentExternalPaymentAttemptId || !input.paymentExternalPaymentDeviceId)
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["paymentExternalPaymentAttemptId"],
+      message: "اكد الدفع الخارجي قبل اتمام قبض الاستقبال",
+    });
+  }
   for (let index = 0; index < input.workOrders.length; index += 1) {
     const order = input.workOrders[index];
     if (!input.payments && money(order.deposit ?? "0").gt(0) && (order.paymentMethod ?? null) !== (input.paymentMethod ?? null)) {
@@ -518,6 +533,28 @@ function workOrdersFullAccess(user: OperationUser, scopePath = "workOrders.list"
   if (user.role === "admin" || user.isOwner) return true;
   if (hasOperationPolicy(user)) return operationRecordScope(user, scopePath) === "BRANCH" || (!!user.resolvedOperationPolicy && summarizeOperationModules(user.resolvedOperationPolicy).workorders === "FULL");
   return hasModuleAccess(user.role, (user.permissionsOverride as never) ?? null, "workorders", "FULL");
+}
+
+function assertWorkOrderRecordOwnerScope(
+  wo: { createdBy: number | null; assignedTo: number | null },
+  ctx: { user: OperationUser; scopedOwnerId: number | null },
+  scopePath: string,
+): void {
+  if (ctx.scopedOwnerId == null) return;
+  const isCreator = wo.createdBy != null && Number(wo.createdBy) === ctx.scopedOwnerId;
+  const isAssignee = wo.assignedTo != null && Number(wo.assignedTo) === ctx.scopedOwnerId;
+  const canInspectUnassignedQueue =
+    wo.assignedTo == null && !hasOperationPolicy(ctx.user) && workOrdersFullAccess(ctx.user, scopePath);
+  if (!isCreator && !isAssignee && !canInspectUnassignedQueue) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا تملك صلاحية عرض أمر الشغل هذا",
+        why: "نطاق صلاحيتك محصور بأوامر الشغل التي أنشأتها أو المسندة إليك فقط",
+        doThis: "استعرض أوامرك الخاصة أو اطلب من مشرف الفرع مراجعة الأمر",
+      }),
+    });
+  }
 }
 
 /**
@@ -760,6 +797,7 @@ export const workOrderRouter = router({
           receptionChannel: workOrders.receptionChannel,
           salePrice: workOrders.salePrice,
           deposit: workOrders.deposit, invoiceId: workOrders.invoiceId,
+          paymentMode: workOrders.paymentMode,
           dueDate: workOrders.dueDate,
           createdAt: workOrders.createdAt,
           // SLA age (Slice 5، ٢٨/٨/٢٦): يُحسَب على العميل من هذه الحقول عبر
@@ -773,7 +811,7 @@ export const workOrderRouter = router({
           assignedTo: workOrders.assignedTo,
           assigneeName: users.name,
           customerName: customers.name,
-          customerPhone: sql<string | null>`COALESCE(NULLIF(${workOrders.deliveryPhone}, ''), NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, ''))`,
+          customerPhone: sql<string | null>`COALESCE(CASE WHEN ${workOrders.hasDelivery} THEN NULLIF(${workOrders.deliveryPhone}, '') ELSE NULL END, NULLIF(${workOrders.contactPhone}, ''), NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, ''))`,
           // لملصق الشحن من بطاقة اللوحة (طباعة عنوان التوصيل بلا فتح التفاصيل).
           hasDelivery: workOrders.hasDelivery,
           deliveryAddress: workOrders.deliveryAddress,
@@ -976,7 +1014,7 @@ export const workOrderRouter = router({
           branchId: workOrders.branchId,
           customerId: workOrders.customerId,
           customerName: customers.name,
-          customerPhone: sql<string | null>`COALESCE(NULLIF(${workOrders.deliveryPhone}, ''), NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, ''))`,
+          customerPhone: sql<string | null>`COALESCE(CASE WHEN ${workOrders.hasDelivery} THEN NULLIF(${workOrders.deliveryPhone}, '') ELSE NULL END, NULLIF(${workOrders.contactPhone}, ''), NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, ''))`,
           // زبون عابر بلا سجلّ عميل — مرجعٌ نصّيّ فقط (يلزم شاشة التعديل لعرضه/تصحيحه).
           contactName: workOrders.contactName,
           contactPhone: workOrders.contactPhone,
@@ -993,6 +1031,7 @@ export const workOrderRouter = router({
           // ٢٠/٨ (أمسكته الجولة البصرية): حوارُ الاسترجاع كان يعرض **`deposit`** بوصفه
           // «المقبوض فعلاً» — وهو صفرٌ حين يُدفع المبلغ **عند التسليم** لا عربوناً، فيَعِد
           // الحوارُ بردّ صفرٍ بينما يخرج من الدرج ٤٠ ألفاً. المقبوضُ الحقيقيّ على الفاتورة.
+          invoiceStatus: invoices.status,
           invoicePaidAmount: invoices.paidAmount,
           invoiceTotal: invoices.total,
           invoiceReturnedTotal: invoices.returnedTotal,
@@ -1057,6 +1096,7 @@ export const workOrderRouter = router({
     if (!wo) return null;
     // §٧ IDOR: لا تكشف وجود أمر فرع آخر لغير المدير.
     if (ctx.scopedBranchId != null && Number(wo.branchId) !== ctx.scopedBranchId) return null;
+    assertWorkOrderRecordOwnerScope(wo, ctx, "workOrders.get");
     // §٧ defense-in-depth: نفس حجب list — تُصفَّر معلومة الإرسالية/الجهة عمّن لا يرى «store» READ.
     const seeDelivery = canSeeDeliveryForUser(ctx.user);
     const deliveryInfo = seeDelivery
@@ -1110,8 +1150,15 @@ export const workOrderRouter = router({
      * قراءةٌ محضة — الحارسُ الذي يرفض الشحن الجزئيّ الصامت يأتي في نفس الشريحة لاحقاً،
      * فيقرأ هذه الحقيقة بدل أن يخترعها.
      */
+    const designPinnedRevision = await getWorkOrderPinnedDesignRevision(input.workOrderId);
     const siblings = wo.draftId == null
-      ? null
+      ? await resolveWorkOrderSiblingsSummary({
+          id: Number(wo.id),
+          branchId: Number(wo.branchId),
+          draftId: null,
+          invoiceId: wo.invoiceId == null ? null : Number(wo.invoiceId),
+          orderNumber: wo.orderNumber,
+        })
       : await (async () => {
           const rows = await db
             .select({
@@ -1174,6 +1221,7 @@ export const workOrderRouter = router({
         laborCost: null as unknown as string,
         materials: safeMaterials,
         images,
+        designPinnedRevision,
         blockingTask,
         siblings,
         qrPayload,
@@ -1181,7 +1229,7 @@ export const workOrderRouter = router({
         nextActionReason,
       };
     }
-    return { ...wo, ...deliveryInfo, materials, images, blockingTask, siblings, qrPayload, nextAction, nextActionReason };
+    return { ...wo, ...deliveryInfo, materials, images, designPinnedRevision, blockingTask, siblings, qrPayload, nextAction, nextActionReason };
   }),
 
   getByNumber: workordersReadProcedure
@@ -1393,7 +1441,7 @@ export const workOrderRouter = router({
           deposit: workOrders.deposit,
           customerId: workOrders.customerId,
           customerName: customers.name,
-          customerPhone: sql<string | null>`COALESCE(NULLIF(${workOrders.deliveryPhone}, ''), NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''))`,
+          customerPhone: sql<string | null>`COALESCE(CASE WHEN ${workOrders.hasDelivery} THEN NULLIF(${workOrders.deliveryPhone}, '') ELSE NULL END, NULLIF(${workOrders.contactPhone}, ''), NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''))`,
           hasDelivery: workOrders.hasDelivery, deliveryAddress: workOrders.deliveryAddress,
           deliveryPhone: workOrders.deliveryPhone,
           deliveryCost: workOrders.deliveryCost,
@@ -1859,10 +1907,15 @@ export const workOrderRouter = router({
     const db = getDb();
     if (!db) return [];
     const wo = (
-      await db.select({ branchId: workOrders.branchId }).from(workOrders).where(eq(workOrders.id, input.workOrderId)).limit(1)
+      await db
+        .select({ branchId: workOrders.branchId, createdBy: workOrders.createdBy, assignedTo: workOrders.assignedTo })
+        .from(workOrders)
+        .where(eq(workOrders.id, input.workOrderId))
+        .limit(1)
     )[0];
     if (!wo) return [];
     if (ctx.scopedBranchId != null && Number(wo.branchId) !== ctx.scopedBranchId) return [];
+    assertWorkOrderRecordOwnerScope(wo, ctx, "workOrders.timeline");
     const rows = await db
       .select({
         id: auditLogs.id,
@@ -1891,10 +1944,15 @@ export const workOrderRouter = router({
     const db = getDb();
     if (!db) return [];
     const wo = (
-      await db.select({ branchId: workOrders.branchId }).from(workOrders).where(eq(workOrders.id, input.workOrderId)).limit(1)
+      await db
+        .select({ branchId: workOrders.branchId, createdBy: workOrders.createdBy, assignedTo: workOrders.assignedTo })
+        .from(workOrders)
+        .where(eq(workOrders.id, input.workOrderId))
+        .limit(1)
     )[0];
     if (!wo) return [];
     if (ctx.scopedBranchId != null && Number(wo.branchId) !== ctx.scopedBranchId) return [];
+    assertWorkOrderRecordOwnerScope(wo, ctx, "workOrders.eventTimeline");
     const rows = await db
       .select({
         id: workOrderEvents.id,
@@ -2023,145 +2081,6 @@ export const workOrderRouter = router({
       return result;
     }),
 
-  create: workordersCashierProcedure
-    .input(
-      z.object({
-        branchId: z.number().int().positive(),
-        customerId: z.number().int().positive().nullish(),
-        // v3-add-screens(100%): اختياري لخدمة تخصيص خالصة بلا منتج خام.
-        baseVariantId: z.number().int().positive().nullish(),
-        baseProductUnitId: z.number().int().positive().nullish(),
-        title: z.string().min(1),
-        customizationText: z.string().nullish(),
-        quantity: z.number().int().positive().default(1),
-        materials: z
-          .array(z.object({ variantId: z.number().int().positive(), baseQuantity: positiveMaterialQuantity }))
-          .default([]),
-        recipeSelections: recipeSelectionsSchema.optional(),
-        // تدقيق ١٧/٧: تحقّق مالي خادميّ — كانت سلاسل حرّة تقبل السالب (عربون/عمالة سالبان يشوّهان الذمم/الربح).
-        laborCost: nonNegMoneyString.default("0"),
-        salePrice: positiveMoneyString,
-        dueDate: z.string().nullish(), // YYYY-MM-DD
-        notes: z.string().nullish(),
-        // المنفّذ المسؤول عند الإنشاء (workOrders.assignedTo).
-        assignedTo: z.number().int().positive().nullish(),
-        // v3-add-screens(100%): قنوات استلام.
-        receptionChannel: z.enum(["WALK_IN", "WHATSAPP", "INSTAGRAM", "TIKTOK", "PHONE", "OTHER"]).nullish(),
-        channelHandle: z.string().max(120).nullish(),
-        // v3-add-screens(100%): أولوية + دفع + توصيل.
-        priority: z.enum(["LOW", "NORMAL", "URGENT"]).nullish(),
-        deposit: nonNegMoneyString.nullish(),
-        paymentMethod: receptionPaymentMethod.nullish(),
-        // Slice 3 (٢٨/٨/٢٦، هجرة 0276): نمط الدفع — يُخزَّن على workOrders.paymentMode.
-        // COD يفتح مسار الزبون الجديد بلا حاجز ائتمان (الحماية: التحصيل الكامل عند التسليم).
-        paymentMode: z.enum(["PREPAID", "COD", "CREDIT"]).nullish(),
-        paymentReference: z.string().max(100).nullish(),
-        paymentReceiptUrl: z.string().nullish(),
-        hasDelivery: z.boolean().nullish(),
-        deliveryAddress: z.string().nullish(),
-        deliveryCost: nonNegMoneyString.nullish(),
-        deliveryPhone: z.string().max(20).nullish(),
-        // ملاحظة سلامة (٢١/٦/٢٦): أُزيل `items` (أصناف البيع المصغّرة) — كانت تُخزَّن بلا خصم
-        // مخزون ولا COGS. الأصناف الجاهزة تُباع الآن بفاتورة مستقلّة عبر saleRouter (القرار أ).
-        // v3-add-screens(100%): صور نموذج العمل.
-        designImages: z.array(z.object({
-          url: z.string().min(1),
-          caption: z.string().max(255).nullish(),
-          sortOrder: z.number().int().min(0).nullish(),
-        })).max(10).default([]),
-        // idempotency: نقرة مزدوجة عند الإنشاء (عربون نقدي) ⇒ أمر شغل واحد.
-        clientRequestId: z.string().min(1).max(80).optional(),
-      })
-    )
-    .mutation(async ({ input, ctx }) => {
-      for (const img of input.designImages ?? []) assertValidImageDataUrl(img.url, undefined, true);
-      if (input.paymentReceiptUrl) assertValidImageDataUrl(input.paymentReceiptUrl, undefined, true);
-
-      // عزل الفرع (تدقيق ٢٣/٦/٢٦): قبل الإصلاح كان input.branchId يُمرَّر خاماً للخدمة ⇒ كاشير
-      // يُنشئ أمر شغل + يَقبض عربون نقدي في فرع آخر (نقدُه يَدخل وردية لا يَملكها، وفاتورة
-      // التسليم باسم فرعٍ خاطئ). نَمنع غير-elevated من خَلق أمرٍ خارج فرعهم بـFORBIDDEN صريح
-      // (نمط inventoryRouter.transferBatch وsaleRouter G1).
-      const elevated = ctx.user.role === "admin" || ctx.user.role === "manager";
-      if (!elevated && money(input.laborCost ?? "0").gt(0)) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "تكلفة العمالة قيمة إدارية موثّقة وليست مدخلاً للكاشير — يحددها المدير من مسار التكلفة",
-        });
-      }
-      // عزل مدير الفرع (قرار المالك ١٢/٨): إنشاء الأمر/قبض العربون بفرع المستخدم؛ المالك/الأدمن وحدهما
-      // يعبُران الفروع. (elevated أعلاه يبقى لسلطة تكلفة العمالة — المدير يحدّدها — لا للفرع.)
-      const crossBranch = ctx.user.role === "admin";
-      let effectiveBranchId = input.branchId;
-      if (!crossBranch) {
-        if (ctx.user.branchId == null) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم" });
-        }
-        if (Number(ctx.user.branchId) !== input.branchId) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "لا تستطيع إنشاء أمر شغل لفرع آخر" });
-        }
-        effectiveBranchId = Number(ctx.user.branchId);
-      }
-      if (input.customerId == null) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "أمر الشغل يتطلب عميلاً محفوظاً مع اسم ورقم هاتف",
-        });
-      }
-      await assertWorkOrderCustomerReady(input.customerId);
-      // ٣٠/٨/٢٦ (بلاغ المالك — Slice O): COD مسموحٌ الآن للاستلام أيضاً (طلبات الاتصال/واتساب/
-      // انستاغرام الشائعة). حماية «لا دينار صامت» انتقلت لـ`deliver.ts`: عند التسليم بلا توصيل
-      // يُلزم دفعاً كاملاً (`totalPaid === salePrice`)، فلا يُدرَج ديناً على currentBalance بغير
-      // ضمان تحصيل. الحارس السابق (Codex #854 P1) كان يمنع الحالة قبل إنشاء الأمر — الآن الحماية
-      // متأخّرةٌ للحظة التسليم، وهو المكان الطبيعيّ لضمان «المال يقابل البضاعة».
-      const enforcedInput = { ...input, branchId: effectiveBranchId };
-
-      // أعد المحاولة على سباق idempotency (طلبان متزامنان بنفس المفتاح ⇒ الثاني يُعيد الأول).
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          const res = await createWorkOrder(enforcedInput, {
-            userId: ctx.user.id,
-            branchId: effectiveBranchId,
-            role: ctx.user.role,
-          });
-          try {
-            await ensureWorkOrderWhatsAppConversation({
-              branchId: effectiveBranchId,
-              customerId: input.customerId,
-              receptionChannel: input.receptionChannel,
-              channelHandle: input.channelHandle,
-            });
-          } catch (error) {
-            logger.error({ error, customerId: input.customerId }, "work order WhatsApp conversation link failed after create commit");
-          }
-          if (!(res as { idempotent?: boolean }).idempotent) {
-            await logAudit(ctx, {
-              action: "workOrder.create",
-              entityType: "workOrder",
-              entityId: (res as { workOrderId?: number })?.workOrderId,
-              newValue: {
-                title: input.title, qty: input.quantity,
-                channel: input.receptionChannel ?? null,
-                priority: input.priority ?? null,
-                paymentMethod: input.paymentMethod ?? null,
-                hasDelivery: !!input.hasDelivery,
-                imagesCount: input.designImages?.length ?? 0,
-              },
-            });
-          }
-          return res;
-        } catch (e: any) {
-          if (attempt < 2 && (await pauseIfRetryableDbError(e, attempt))) continue;
-          if (e instanceof TRPCError) throw e;
-          failOpaque(e, {
-            op: "workOrders.create",
-            userMessage: "تعذّر إنشاء طلب الخدمة",
-            context: { userId: ctx.user.id },
-          });
-        }
-      }
-      throw new TRPCError({ code: "CONFLICT", message: "تعذّر إنشاء طلب الخدمة" });
-    }),
-
   /**
    * اِستقبال (تكامل التوصيل، ٤/٨): تصنيف/إعادة تصنيف طريقة التسليم لأمرٍ قائم (استلام مباشر ⇄
    * توصيل) — السيناريو (ج): زبون قال «آتي أستلم» ثم غيّر رأيه (أو العكس)، في أيّ وقتٍ قبل
@@ -2199,7 +2118,10 @@ export const workOrderRouter = router({
               userName: s.userName ?? `وردية #${s.shiftId}`,
             }))
           : [];
-        return { net: net.toFixed(2), cashNet: cashNet.toFixed(2), branchId: Number(wo.branchId), openShifts };
+        const requiresManagerApproval = cashNet.gt(0)
+          ? await workOrderFeeHeldRequiresManagerApprovalTx(tx, input.workOrderId, ctx.user)
+          : false;
+        return { net: net.toFixed(2), cashNet: cashNet.toFixed(2), branchId: Number(wo.branchId), openShifts, requiresManagerApproval };
       });
     }),
 
@@ -2210,32 +2132,35 @@ export const workOrderRouter = router({
         hasDelivery: z.boolean(),
         deliveryAddress: z.string().nullish(),
         deliveryPhone: z.string().max(20).nullish(),
+        deliveryRegionId: z.number().int().positive().nullish(),
         deliveryCost: nonNegMoneyString.nullish(),
-        // درج ردّ أمانة الأجرة عند التحوّل لاستلام مباشر (يُلزَم فقط حين يتعدّد الدرج المفتوح).
         refundShiftId: z.number().int().positive().nullish(),
-        // تأكيد الكاشير صرفَ أمانة الأجرة نقداً للزبون — إلزاميّ خادمياً حين توجد أمانةٌ تُردّ.
         confirmFeeRefund: z.boolean().optional(),
-        // اعتماد مدير لردّ الأمانة عبر ورديةٍ غير وردية القبض (شارة باركود / PIN / بريد وكلمة مرور).
         managerApproval: managerApprovalSchema.optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
-      const { managerApproval, ...rest } = input;
-      // اعتماد مدير (اختياريّ) — يُجيز ردّ الأمانة عبر ورديةٍ غير وردية القبض؛ نفس قفل التخمين
-      // والتدقيق اللذين يستعملهما sales.create/reception حرفياً. غيابه ⇒ الحوكمة داخل المساعد تقرّر.
+      const { managerApproval, deliveryRegionId: _unusedRegionId, ...rest } = input;
+      const scopedBranch = canCrossBranches(ctx.user)
+        ? undefined
+        : (ctx.user.branchId != null ? Number(ctx.user.branchId) : undefined);
       let approvedByManagerId: number | null = null;
       if (managerApproval) {
-        approvedByManagerId = await verifyManagerApproval(managerApproval, ctx, ctx.user.branchId ?? 1);
-        if (Number(approvedByManagerId) === Number(ctx.user.id)) {
+        approvedByManagerId = await verifyManagerApproval(managerApproval, ctx, scopedBranch);
+        if (Number(approvedByManagerId) === Number(ctx.user.id) && !ctx.user.isOwner) {
           throw new TRPCError({
             code: "FORBIDDEN",
-            message: "رد أمانة أجرة التوصيل عبر وردية أخرى يتطلب مديراً مختلفاً عن منفذ إعادة التصنيف",
+            message: appErrorMessage({
+              what: "تعذر اعتماد رد امانة اجرة التوصيل",
+              why: "رد امانة اجرة التوصيل عبر وردية اخرى يتطلب مديرا مختلفا عن منفذ اعادة التصنيف",
+              doThis: "اطلب من مشرف او مدير اخر ادخال رمز الاعتماد او مسح شارته",
+            }),
           });
         }
       }
       const res = await updateWorkOrderDeliveryMethod(
         { ...rest, approvedByManagerId },
-        { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1, role: ctx.user.role },
+        { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : 0, role: ctx.user.role, isOwner: ctx.user.isOwner },
       );
       await logAudit(ctx, {
         action: "workOrder.setDeliveryMethod",
@@ -2428,10 +2353,26 @@ export const workOrderRouter = router({
           : (ctx.user.branchId ?? 1);
         approvedByManagerId = await verifyManagerApproval(input.managerApproval, ctx, effectiveBranchId);
       }
+      if (
+        input.payment &&
+        money(input.payment.amount).gt(0) &&
+        input.payment.method !== "CASH" &&
+        (!input.payment.externalPaymentAttemptId || !input.payment.externalPaymentDeviceId)
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر تسليم امر الشغل بدفعة غير نقدية غير موثقة",
+            why: "دفعات البطاقة والتحويل والمحفظة عند التسليم تتطلب محاولة دفع خارجية مؤكدة مرتبطة بالجهاز",
+            doThis: "اكد نجاح عملية الدفع من بطاقة التحصيل اولا ثم اعد التسليم",
+          }),
+        });
+      }
       const deliverPayload = {
         ...input,
         managerOverrideByUserId: approvedByManagerId,
         enforceDebtApproval: true,
+        enforceExternalPaymentProof: true,
       };
       // ER_DUP_ENTRY على invoiceNumber ممكن تحت تزامن POS+WO، وكذلك ضحيّة deadlock
       // (تسليم WO يتقاطع قفلياً مع البيع على customers/documentCounters) ⇒ أعد المحاولة كـsaleRouter.
@@ -2666,15 +2607,30 @@ export const workOrderRouter = router({
   approveCancellationRefund: ownerProcedure
     .input(z.object({
       receiptId: z.number().int().positive(),
-      confirmationReference: z.string().trim().min(3).max(100),
+      confirmationReference: z.string().trim().max(100).optional().default(""),
+      mode: z.enum(["EXTERNAL_CONFIRM", "REJECT", "ALTERNATIVE_CASH"]).optional().default("EXTERNAL_CONFIRM"),
+      alternativeBucket: z.enum(["TREASURY", "DRAWER"]).optional(),
+      refundShiftId: z.number().int().positive().nullish(),
+      reason: z.string().trim().max(500).nullish(),
     }))
     .mutation(async ({ input, ctx }) => {
-      const res = await approveWorkOrderCancellationRefund(input.receiptId, {
-        userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
-        role: ctx.user.role,
-        isOwner: ctx.user.isOwner,
-      }, input.confirmationReference, ctx);
+      const res = await approveWorkOrderCancellationRefund(
+        input.receiptId,
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId ?? 1,
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner,
+        },
+        input.confirmationReference,
+        ctx,
+        {
+          mode: input.mode,
+          alternativeBucket: input.alternativeBucket,
+          refundShiftId: input.refundShiftId,
+          reason: input.reason,
+        },
+      );
       return res;
     }),
 

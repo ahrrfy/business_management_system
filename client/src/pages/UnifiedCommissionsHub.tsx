@@ -156,25 +156,14 @@ export default function UnifiedCommissionsHub() {
       reachedCount = lines.filter((l) =>
         D(l.achievementPct || "0").gte(100),
       ).length;
-    } else if (targetRows.length > 0) {
-      reachedCount = targetRows.filter(
-        (t) =>
-          t.lastMonthActual != null &&
-          t.target != null &&
-          D(t.lastMonthActual).gte(D(t.target)),
-      ).length;
-      avgPct =
-        targetRows.length > 0
-          ? D(reachedCount).div(targetRows.length).times(100).toNumber()
-          : 0;
     }
 
-    const runStatus = run?.status ?? "draft";
+    const runStatus = run ? run.status : null;
     const runCreatedBy = run?.createdBy ?? null;
     const myUserId = Number(me.data?.id ?? 0);
     const isOwner = me.data?.isOwner === true;
     const canSelfApprove =
-      isOwner || (runCreatedBy != null && runCreatedBy !== myUserId);
+      run == null || isOwner || (runCreatedBy != null && runCreatedBy !== myUserId);
 
     return {
       totalBaseSales,
@@ -200,38 +189,16 @@ export default function UnifiedCommissionsHub() {
     ]);
   };
 
-  // بيانات جدول كادر صالة العرض وإسناد المبيعات
   const staffRosterData: StaffRosterRow[] = useMemo(() => {
-    return employees.map((emp) => {
-      const title = emp.position?.toLowerCase() ?? "";
-      let roleType = "بائع صالة العرض (Floor Rep)";
-      let share = "100% (مباشر)";
-
-      if (title.includes("كاشير") || title.includes("صندوق")) {
-        roleType = "كاشير ونقطة بيع (Cashier)";
-        share = "حافز دقة ومطابقة الدرج";
-      } else if (title.includes("استقبال") || title.includes("خدمة عملاء")) {
-        roleType = "موظف استقبال (Receptionist)";
-        share = "حافز فتح أوامر الشغل";
-      } else if (
-        title.includes("تجهيز") ||
-        title.includes("مستودع") ||
-        title.includes("توصيل")
-      ) {
-        roleType = "منفذ ومجهز طلبات (Fulfiller)";
-        share = "مكافأة إنجاز الطرود";
-      }
-
-      return {
-        id: Number(emp.id),
-        fullName: emp.fullName || `موظف #${emp.id}`,
-        jobTitle: emp.position || "موظف مبيعات",
-        branchName: emp.branchName || "الفرع الرئيسي",
-        roleType,
-        defaultSharePct: share,
-        status: emp.employmentStatus === "active" ? "نشط" : "غير نشط",
-      };
-    });
+    return employees.map((emp) => ({
+      id: Number(emp.id),
+      fullName: emp.fullName || `موظف #${emp.id}`,
+      jobTitle: emp.position || "موظف مبيعات",
+      branchName: emp.branchName || "الفرع الرئيسي",
+      roleType: emp.position || "كادر مبيعات",
+      defaultSharePct: "حسب خطة العمولة المسندة",
+      status: emp.employmentStatus === "active" ? "نشط" : "غير نشط",
+    }));
   }, [employees]);
 
   const staffRosterColumns: ColumnDef<StaffRosterRow, unknown>[] = useMemo(
@@ -432,16 +399,20 @@ export default function UnifiedCommissionsHub() {
             <div className="mt-1 text-lg font-extrabold tracking-tight">
               {kpiData.runStatus === "approved" ? (
                 <span className="text-money-positive">معتمدة أصولياً</span>
-              ) : (
+              ) : kpiData.runStatus === "draft" ? (
                 <span className="text-[var(--sem-warn)]">مسودة</span>
+              ) : (
+                <span className="text-muted-foreground">لا تشغيلة بعد</span>
               )}
             </div>
             <div className="mt-0.5 text-[11px] text-muted-foreground">
               {kpiData.runStatus === "approved"
                 ? "معتمدة من مراجع مستقل (SOD)"
-                : kpiData.canSelfApprove
-                  ? "جاهزة للمراجعة والاعتماد"
-                  : "بانتظار مراجع مستقل (فصل مهام)"}
+                : kpiData.runStatus === "draft"
+                  ? kpiData.canSelfApprove
+                    ? "جاهزة للمراجعة والاعتماد"
+                    : "بانتظار مراجع مستقل (فصل مهام)"
+                  : "أنشئ تشغيلة احتساب للشهر المختار"}
             </div>
           </CardContent>
         </Card>
@@ -586,18 +557,18 @@ export default function UnifiedCommissionsHub() {
                 className="cursor-pointer select-none inline-flex items-center gap-1 rounded-md border border-primary/20 bg-primary/5 px-2.5 py-1 text-xs font-semibold text-primary hover:bg-primary/10"
               >
                 <Sparkles className="size-3.5" aria-hidden />
-                هندسة إسناد المبيعات (٣ أنماط)
+                هندسة إسناد المبيعات (نمطان معتمدان)
               </button>
             </div>
             {showAttributionGuide && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2 rounded-lg border bg-muted/20 p-2.5 text-xs">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 rounded-lg border bg-muted/20 p-2.5 text-xs">
                 <div className="space-y-0.5">
                   <div className="font-bold text-foreground flex items-center gap-1">
                     <Check className="size-3 text-primary" aria-hidden />
                     إسناد مباشر (Direct - 100%)
                   </div>
                   <div className="text-[11px] text-muted-foreground">
-                    تُسند المبيعات والعمولة بالكامل لموظف صالة العرض الذي باشر العميل.
+                    تُسند المبيعات والعمولة بالكامل لموظف المبيعات الذي باشر الفاتورة.
                   </div>
                 </div>
                 <div className="space-y-0.5">
@@ -606,16 +577,7 @@ export default function UnifiedCommissionsHub() {
                     عمولة مقسمة (Split Ratio)
                   </div>
                   <div className="text-[11px] text-muted-foreground">
-                    تقسيم النسبة بعدالة (مثل 70% لبائع الصالة و 30% للكاشير أو الاستقبال).
-                  </div>
-                </div>
-                <div className="space-y-0.5">
-                  <div className="font-bold text-foreground flex items-center gap-1">
-                    <Store className="size-3 text-money-positive" aria-hidden />
-                    وعاء الصالة التشاركي (Team Pool)
-                  </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    تجميع عمولات الفرع في وعاء مشترك وتوزيعها بالتساوي أو بحسب الساعات.
+                    تقسيم نسبة الفاتورة بين البائع الأساسي والمشارك الثانوي وفق نسب الإسناد الفعلية.
                   </div>
                 </div>
               </div>

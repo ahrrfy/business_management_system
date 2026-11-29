@@ -24,9 +24,13 @@
 import { useEffect, useMemo, useRef } from "react";
 import { trpc } from "@/lib/trpc";
 import {
+  assertMatchesDerived,
+  findSessionContextConflicts,
   readSessionContext,
   type SessionBranch,
   type SessionContext,
+  type SessionContextClaim,
+  type SessionContextConflict,
 } from "@shared/sessionContext";
 
 export type SessionContextStatus = "loading" | "ready" | "error";
@@ -41,6 +45,22 @@ export interface SessionContextState {
   message: string | null;
   /** إعادةُ القراءة من الخادم — مخرجُ حالة الخطأ. */
   retry: () => void;
+}
+
+export function checkSessionContextClaim(
+  state: Pick<SessionContextState, "status" | "context">,
+  claim: SessionContextClaim,
+): SessionContextConflict[] {
+  if (state.status !== "ready" || !state.context) return [];
+  return findSessionContextConflicts(claim, state.context);
+}
+
+export function assertClientClaimMatchesSession(
+  state: Pick<SessionContextState, "status" | "context">,
+  claim: SessionContextClaim,
+): void {
+  if (state.status !== "ready" || !state.context) return;
+  assertMatchesDerived(claim, state.context);
 }
 
 /** البيانات مستقرّةٌ طوال الجلسة؛ إعادةُ الجلب مع كلّ تركيبٍ تُنتج وميضاً في الشاشات المتعدّدة. */

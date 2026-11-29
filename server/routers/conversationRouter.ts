@@ -8,8 +8,11 @@ import { branchScopedProcedure, cashierProcedure, requireModule, router } from "
 import { logAudit } from "../services/auditService";
 import {
   addMessage,
+  assertConversationCustomerNotOptedOut,
+  dispatchOutboundChannelMessage,
   linkConversationToWorkOrder,
   markConversationRead,
+  maybeTriggerCsatOnResolve,
   setConversationStatus,
   upsertConversation,
 } from "../services/conversationService";
@@ -57,6 +60,7 @@ async function assertConversationBranch(conversationId: number, scopedBranchId: 
         branchId: conversations.branchId,
         channel: conversations.channel,
         channelHandle: conversations.channelHandle,
+        customerId: conversations.customerId,
         lastInboundAt: conversations.lastInboundAt,
       })
       .from(conversations)
@@ -176,31 +180,34 @@ export const conversationRouter = router({
 
       // apiActive: كل صُفوف القائمة تَتبَع effectiveBranchId نَفسه (فَرع واحِد لِكُلّ نِداء list)
       // ⇒ فَحص واحِد يَكفي بَدل استعلام لِكُلّ مُحادثة.
-      const activeWa = (
-        await db
-          .select({ id: channelIntegrations.id })
-          .from(channelIntegrations)
-          .where(and(
-            eq(channelIntegrations.branchId, effectiveBranchId),
-            eq(channelIntegrations.channel, "WHATSAPP"),
-            eq(channelIntegrations.status, "ACTIVE"),
-          ))
-          .limit(1)
-      )[0];
-      const hasActiveWa = !!activeWa;
+      const activeIntegrations = await db
+        .select({ channel: channelIntegrations.channel })
+        .from(channelIntegrations)
+        .where(and(
+          eq(channelIntegrations.branchId, effectiveBranchId),
+          eq(channelIntegrations.status, "ACTIVE"),
+        ));
+      const activeChannels = new Set(activeIntegrations.map((i) => String(i.channel)));
+      const hasActiveWa = activeChannels.has("WHATSAPP");
+      const hasActiveIg = activeChannels.has("INSTAGRAM");
 
       return {
         rows: page.map((r) => {
           const lastInboundAt = r.lastInboundAt ?? null;
           const windowExpiresAt = lastInboundAt ? new Date(lastInboundAt.getTime() + 24 * 3600 * 1000) : null;
+          const outboundSupported =
+            r.channel === "WHATSAPP"
+              ? hasActiveWa
+              : r.channel === "INSTAGRAM"
+                ? hasActiveIg
+                : r.channel === "PHONE" || r.channel === "WALK_IN" || r.channel === "OTHER";
           return {
             ...r,
             lastInboundAt,
             windowExpiresAt,
             assignedTo: r.assignedTo ?? null,
-            // تَعطيل الملحن واجهياً مَشروط بِتَكامل ACTIVE فِعلي (§المَبدأ الحاكِم) — قَناة غَير
-            // WHATSAPP أَو بِلا تَكامل ⇒ false دائماً (السُلوك القَديم بِلا أَي قَيد نافِذة).
             apiActive: r.channel === "WHATSAPP" && hasActiveWa,
+            outboundSupported,
           };
         }),
         nextCursor,
@@ -384,12 +391,10 @@ export const conversationRouter = router({
         throw new TRPCError({ code: "BAD_REQUEST", message: "رِسالة فارِغة — أَدخل نَصّاً أو مَرفقاً" });
       }
 
-      if (input.direction === "OUT" && conv.channel === "WHATSAPP" && input.body?.trim()) {
+      if (input.direction === "OUT" && conv.channel === "WHATSAPP") {
+        await assertConversationCustomerNotOptedOut(conv.customerId, conv.channelHandle);
         const integration = await getActiveWaIntegration(conv.branchId);
-        if (integration) {
-          // فَحص النافِذة هُنا أَيضاً (رِسالة خَطأ مُبكِّرة أَوضَح) — الفَحص النِهائي داخِل dispatch
-          // (isWithinFreeWindow) يَبقى الحاكِم فِعلياً (fail-closed حَتى لَو تَغيَّرت الحالة بَين
-          // هَذا الفَحص وَلَحظة الإرسال الفِعلية).
+        if (integration && input.body?.trim() && !input.mediaUrl) {
           const windowOpen = conv.lastInboundAt != null && Date.now() - conv.lastInboundAt.getTime() < 24 * 3600 * 1000;
           if (!windowOpen) {
             throw new TRPCError({
@@ -398,7 +403,6 @@ export const conversationRouter = router({
             });
           }
           const dedupeKey = `CHAT:${input.conversationId}:${input.clientRequestId?.trim() || nanoid()}`;
-          // channelHandle لِـWHATSAPP = wa_id خام (بِلا "+"، نَمط webhookProcessor/contactResolver).
           const toPhoneE164 = conv.channelHandle.startsWith("+") ? conv.channelHandle : `+${conv.channelHandle}`;
           const { id: outboxId } = await enqueueAndDispatch({
             dedupeKey,
@@ -411,6 +415,29 @@ export const conversationRouter = router({
           });
           return { queued: true as const, outboxId };
         }
+        return dispatchOutboundChannelMessage({
+          branchId: conv.branchId,
+          conversationId: input.conversationId,
+          channel: conv.channel,
+          channelHandle: conv.channelHandle,
+          body: input.body ?? null,
+          mediaUrl: input.mediaUrl ?? null,
+          mediaType: input.mediaType ?? null,
+          authorUserId: Number(ctx.user.id),
+        });
+      }
+
+      if (input.direction === "OUT") {
+        return dispatchOutboundChannelMessage({
+          branchId: conv.branchId,
+          conversationId: input.conversationId,
+          channel: conv.channel,
+          channelHandle: conv.channelHandle,
+          body: input.body ?? null,
+          mediaUrl: input.mediaUrl ?? null,
+          mediaType: input.mediaType ?? null,
+          authorUserId: Number(ctx.user.id),
+        });
       }
 
       return addMessage({
@@ -439,6 +466,7 @@ export const conversationRouter = router({
       if (conv.channel !== "WHATSAPP") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "القَوالِب مُتاحة لِمُحادَثات واتساب فَقط." });
       }
+      await assertConversationCustomerNotOptedOut(conv.customerId, conv.channelHandle);
       const lang = input.templateLang?.trim() || "ar";
       const template = await getUsableTemplate(input.templateName, lang);
       if (!template) {
@@ -584,29 +612,18 @@ export const conversationRouter = router({
       return markConversationRead(input.conversationId, { userId: Number(ctx.user.id), branchId: scopedBranchId ?? 0 });
     }),
 
-  /** رَبط/فَصل مُحادثة بأَمر شَغل. */
-  linkWorkOrder: channelsWrite
-    .input(z.object({
-      conversationId: z.number().int().positive(),
-      workOrderId: z.number().int().positive().nullable(),
-    }))
-    .mutation(async ({ input, ctx }) => {
-      const scopedBranchId = deriveScopedBranchId(ctx.user);
-      await assertConversationBranch(input.conversationId, scopedBranchId);
-      return linkConversationToWorkOrder(input.conversationId, input.workOrderId, {
-        branchId: ctx.user.branchId ?? null,
-        scopedBranchId,
-      });
-    }),
-
   /** تَأرشيف/إغلاق مُحادثة. */
   setStatus: channelsWrite
     .input(z.object({
       conversationId: z.number().int().positive(),
-      status: z.enum(["OPEN", "ARCHIVED", "CLOSED"]),
+      status: z.enum(["OPEN", "ARCHIVED"]),
     }))
     .mutation(async ({ input, ctx }) => {
       await assertConversationBranch(input.conversationId, deriveScopedBranchId(ctx.user));
-      return setConversationStatus(input.conversationId, input.status);
+      const res = await setConversationStatus(input.conversationId, input.status);
+      if (input.status === "ARCHIVED") {
+        await maybeTriggerCsatOnResolve(input.conversationId);
+      }
+      return res;
     }),
 });

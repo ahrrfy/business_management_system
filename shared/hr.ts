@@ -273,6 +273,56 @@ export const LEAVE_STATUSES = [
 export type LeaveStatus = (typeof LEAVE_STATUSES)[number]["key"];
 export const leaveStatusLabel = (k: string): string => LEAVE_STATUSES.find((s) => s.key === k)?.label ?? k;
 
+export type HrDayScheduleEntry = { hours?: number | null; rate?: number | null } | number;
+export type HrWorkSchedule = Record<string, HrDayScheduleEntry>;
+
+export const DEFAULT_HR_WORK_SCHEDULE: Record<string, { hours: number }> = {
+  الأحد: { hours: 8 },
+  الاثنين: { hours: 8 },
+  الثلاثاء: { hours: 8 },
+  الأربعاء: { hours: 8 },
+  الخميس: { hours: 8 },
+  الجمعة: { hours: 0 },
+  السبت: { hours: 8 },
+};
+
+export function isScheduleWorkingDay(ymd: string, schedule?: HrWorkSchedule | null): boolean {
+  const [y, m, d] = ymd.split("-").map(Number);
+  if (!y || !m || !d) return false;
+  const dayName = WEEK_DAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  const eff =
+    schedule && typeof schedule === "object" && Object.keys(schedule).length > 0
+      ? schedule
+      : DEFAULT_HR_WORK_SCHEDULE;
+  const entry = eff[dayName];
+  const hours = typeof entry === "number" ? entry : Number(entry?.hours ?? 0);
+  return Number.isFinite(hours) && hours > 0;
+}
+
+export function getScheduleWorkingDates(
+  from: string,
+  to: string,
+  schedule?: HrWorkSchedule | null,
+): string[] {
+  if (!from || !to) return [];
+  const [fy, fm, fd] = from.split("-").map(Number);
+  const [ty, tm, td] = to.split("-").map(Number);
+  if (!fy || !fm || !fd || !ty || !tm || !td) return [];
+  const start = new Date(Date.UTC(fy, fm - 1, fd));
+  const end = new Date(Date.UTC(ty, tm - 1, td));
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return [];
+  const dates: string[] = [];
+  const cur = new Date(start);
+  while (cur <= end) {
+    const ymd = cur.toISOString().slice(0, 10);
+    if (isScheduleWorkingDay(ymd, schedule)) {
+      dates.push(ymd);
+    }
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  return dates;
+}
+
 /* ===== التوظيف ===== */
 export const APPLICANT_SOURCES = [
   { key: "external", label: "رابط خارجي" },

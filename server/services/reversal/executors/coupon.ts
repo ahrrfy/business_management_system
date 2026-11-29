@@ -15,8 +15,9 @@ import { TRPCError } from "@trpc/server";
 import { and, eq, sql } from "drizzle-orm";
 
 import { appErrorMessage } from "@shared/errors";
+import { todayYmdBaghdad } from "@shared/promotionScheduling";
 
-import { couponRedemptions, coupons } from "../../../../drizzle/schema";
+import { couponPrograms, couponRedemptions, coupons } from "../../../../drizzle/schema";
 import type { EffectExecutor, ExecutionOutcome } from "../types";
 
 export const couponExecutor: EffectExecutor = async (tx, effects) => {
@@ -45,16 +46,52 @@ export const couponExecutor: EffectExecutor = async (tx, effects) => {
       outcomes.push({ status: "REVERSED", effectTable: "couponRedemptions", effectRowId: Number(effect.effectRowId), payloadJson: { alreadyReleased: true } });
       continue;
     }
-    const coupon = (
-      await tx.select().from(coupons).where(eq(coupons.id, Number(redemption.couponId))).for("update").limit(1)
+    const couponRow = (
+      await tx
+        .select({ coupon: coupons, program: couponPrograms })
+        .from(coupons)
+        .leftJoin(couponPrograms, eq(coupons.programId, couponPrograms.id))
+        .where(eq(coupons.id, Number(redemption.couponId)))
+        .for("update")
+        .limit(1)
     )[0];
+    const coupon = couponRow?.coupon;
     if (coupon) {
+      const todayYmd = todayYmdBaghdad();
+      const program = couponRow?.program ?? null;
+      const validToRaw: Date | string | null | undefined = program?.validTo;
+      const validToYmd = validToRaw
+        ? validToRaw instanceof Date
+          ? validToRaw.toISOString().slice(0, 10)
+          : String(validToRaw).slice(0, 10)
+        : null;
+      const bounceDays = Number((program?.designJson as { bounceBackValidityDays?: number } | null)?.bounceBackValidityDays ?? 0);
+      const bounceExpired =
+        bounceDays > 0 &&
+        coupon.issuedAt != null &&
+        todayYmd >
+          new Date(new Date(coupon.issuedAt).getTime() + bounceDays * 86_400_000 + 3 * 3_600_000)
+            .toISOString()
+            .slice(0, 10);
+      const directExpiresRaw = (coupon as { expiresAt?: Date | string | null }).expiresAt;
+      const directExpired =
+        directExpiresRaw != null && new Date(directExpiresRaw).getTime() <= Date.now();
+      const couponExpired =
+        program?.status === "ENDED" ||
+        (validToYmd != null && todayYmd > validToYmd) ||
+        bounceExpired ||
+        directExpired;
+
       await tx
         .update(coupons)
         .set({
           redemptionCount: sql`GREATEST(${coupons.redemptionCount} - 1, 0)`,
-          // VOID يبقى VOID — إبطالٌ إداريّ لا يُلغيه إلغاءُ فاتورة.
-          status: sql`CASE WHEN ${coupons.status} = 'REDEEMED' THEN 'ACTIVE' ELSE ${coupons.status} END`,
+          status: couponExpired
+            ? sql`CASE WHEN ${coupons.status} = 'REDEEMED' THEN 'VOID' ELSE ${coupons.status} END`
+            : sql`CASE WHEN ${coupons.status} = 'REDEEMED' THEN 'ACTIVE' ELSE ${coupons.status} END`,
+          ...(couponExpired
+            ? { voidedAt: sql`CASE WHEN ${coupons.status} = 'REDEEMED' THEN COALESCE(${coupons.voidedAt}, CURRENT_TIMESTAMP) ELSE ${coupons.voidedAt} END` }
+            : {}),
         })
         .where(and(eq(coupons.id, Number(coupon.id))));
     }

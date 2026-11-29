@@ -185,7 +185,7 @@ export const aiProductDraftSchema = z
   .object({
     seoTitle: z.string().trim().min(1).max(160),
     shortTitle: z.string().trim().min(1).max(100),
-    posLabel: z.string().trim().min(1).max(140),
+    posLabel: z.string().trim().min(1).max(120),
     invoiceLabel: z.string().trim().min(1).max(160),
     marketingCopy: z.string().trim().max(300),
     description: z.string().trim().max(2_000),

@@ -6,16 +6,16 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ACTION_LABELS } from "@shared/actionLabels";
 
 export interface CustomerNoteFormValue {
   note: string;
-  followUpDate: string | null; // YYYY-MM-DD أو null
+  followUpDate: string | null;
 }
 
 export interface CustomerNoteFormProps {
-  /** قيمة أولية عند التعديل — undefined ⇒ نموذج إضافة فارغ. */
   initial?: CustomerNoteFormValue;
-  onSubmit: (v: CustomerNoteFormValue) => void;
+  onSubmit: (v: CustomerNoteFormValue) => Promise<boolean | void> | boolean | void;
   onCancel?: () => void;
   submitting?: boolean;
   submitLabel?: string;
@@ -36,13 +36,17 @@ export function CustomerNoteForm({ initial, onSubmit, onCancel, submitting, subm
   const trimmed = note.trim();
   const valid = trimmed.length > 0 && trimmed.length <= 2000;
 
-  function submit() {
-    if (!valid) return;
-    onSubmit({ note: trimmed, followUpDate: followUpDate || null });
-    if (!initial) {
-      // نموذج إضافة: امسح الحقول بعد الإرسال (النجاح يُدار عبر onSuccess في الصفحة الأم).
-      setNote("");
-      setFollowUpDate("");
+  async function submit() {
+    if (!valid || submitting) return;
+    try {
+      const ok = await onSubmit({ note: trimmed, followUpDate: followUpDate || null });
+      if (ok === false) return;
+      if (!initial) {
+        setNote("");
+        setFollowUpDate("");
+      }
+    } catch {
+      // الاحتفاظ بمسودة الملاحظة عند فشل الطلب
     }
   }
 
@@ -71,8 +75,8 @@ export function CustomerNoteForm({ initial, onSubmit, onCancel, submitting, subm
         />
       </div>
       <div className="flex gap-2">
-        <Button type="button" size="sm" onClick={submit} disabled={!valid || submitting}>
-          {submitting ? "جارٍ الحفظ…" : submitLabel ?? "حفظ الملاحظة"}
+        <Button type="button" size="sm" onClick={() => void submit()} disabled={!valid || submitting}>
+          {submitting ? ACTION_LABELS.saving : submitLabel ?? "حفظ الملاحظة"}
         </Button>
         {onCancel && (
           <Button type="button" size="sm" variant="outline" onClick={onCancel} disabled={submitting}>

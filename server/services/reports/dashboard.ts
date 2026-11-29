@@ -1,10 +1,15 @@
 // مقاييس لوحة التحكم (بطاقات المخزون المنخفض والذمم المتأخّرة + برنامج اليوم).
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { users } from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { money, toDbMoney } from "../money";
 import { getReminderQueue } from "../arRemindersService";
 import { getTodayNetSales } from "./todaySales";
+import { canCrossBranches } from "@shared/predicates";
 import { openBalanceExpr } from "@shared/predicates/openBalance";
+import type { PermissionMap } from "@shared/permissions";
+import { DEFAULT_DECISION_SLA_HOURS } from "@shared/decisionRegistry";
+import { listDecisionInbox } from "../decisions";
 import { financialCacheKey } from "../../realtime/financialCache";
 
 /**
@@ -21,14 +26,59 @@ const INVOICE_ALIAS_OPEN_BALANCE_COLS = {
 };
 
 export async function getMyTaskBriefCounts(
-  _userId: number,
-  _overdueBranchId?: number | null,
+  userId: number,
+  overdueBranchId?: number | null,
 ): Promise<{ open: number; overdueInScope: number }> {
-  return { open: 0, overdueInScope: 0 };
+  if (!Number.isInteger(userId) || userId <= 0) {
+    return { open: 0, overdueInScope: 0 };
+  }
+  const db = getDb();
+  if (!db) return { open: 0, overdueInScope: 0 };
+  try {
+    const [u] = await db
+      .select({
+        id: users.id,
+        branchId: users.branchId,
+        role: users.role,
+        isOwner: users.isOwner,
+        isActive: users.isActive,
+        permissionsOverride: users.permissionsOverride,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    if (!u || u.isActive === false) return { open: 0, overdueInScope: 0 };
+    const actorBranchId = u.branchId == null ? null : Number(u.branchId);
+    const crossBranch = canCrossBranches({ role: u.role, isOwner: u.isOwner === true });
+    const scopedBranch =
+      overdueBranchId != null && (crossBranch || actorBranchId === overdueBranchId)
+        ? overdueBranchId
+        : undefined;
+    const inbox = await listDecisionInbox(
+      {
+        userId: Number(u.id),
+        branchId: actorBranchId,
+        role: String(u.role),
+        isOwner: u.isOwner === true,
+        permissionsOverride: (u.permissionsOverride ?? null) as PermissionMap | null,
+        crossBranch,
+      },
+      { branchId: scopedBranch, limit: 500 },
+    );
+    const overdueInScope = inbox.rows.filter((r) =>
+      r.sla ? r.sla.breached : r.ageHours >= DEFAULT_DECISION_SLA_HOURS,
+    ).length;
+    return { open: inbox.total, overdueInScope };
+  } catch {
+    return { open: 0, overdueInScope: 0 };
+  }
 }
 
-export async function getMyOpenTasksCount(userId: number): Promise<number> {
-  return (await getMyTaskBriefCounts(userId)).open;
+export async function getMyOpenTasksCount(
+  userId: number,
+  overdueBranchId?: number | null,
+): Promise<number> {
+  return (await getMyTaskBriefCounts(userId, overdueBranchId)).open;
 }
 
 export interface DashboardMetricsResult {
@@ -130,16 +180,19 @@ export async function getDashboardMetrics(
         fetchSharedDashboardMetrics(branchId, includeOpeningBalance, includeFinancials, includeTodaySales),
       );
 
-  const [shared, myOpenTasks] = await Promise.all([
+  const [shared, taskBrief] = await Promise.all([
     sharedPromise,
-    opts.userId != null ? getMyOpenTasksCount(opts.userId) : Promise.resolve(0),
+    opts.userId != null
+      ? getMyTaskBriefCounts(opts.userId, branchId)
+      : Promise.resolve({ open: 0, overdueInScope: 0 }),
   ]);
 
   return {
     ...shared,
     morningBrief: {
       ...shared.morningBrief,
-      myOpenTasks,
+      myOpenTasks: taskBrief.open,
+      overdueTasks: taskBrief.overdueInScope || shared.morningBrief.overdueTasks,
     },
   };
 }

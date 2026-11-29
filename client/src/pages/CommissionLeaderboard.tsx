@@ -15,6 +15,7 @@ import { PageHeader } from "@/components/PageHeader";
 
 import { exportRows } from "@/lib/export";
 import { iqd } from "@/lib/hr/ui";
+import { D } from "@/lib/money";
 import { trpc } from "@/lib/trpc";
 import { useUrlFilters } from "@/hooks/useUrlFilters";
 import { Crown, FileDown, Target, TrendingDown, Wallet, X } from "lucide-react";
@@ -80,10 +81,18 @@ export default function CommissionLeaderboard() {
     return Array.from(names).sort((a, b) => a.localeCompare(b, "ar"));
   }, [rows]);
 
-  const targetRatio =
-    totals && Number(totals.target) > 0
-      ? `${((Number(totals.effectiveBase) / Number(totals.target)) * 100).toFixed(0)}%`
-      : "—";
+  const targetedEffectiveBase = useMemo(
+    () =>
+      rows.reduce(
+        (sum, r) => (D(r.target ?? 0).gt(0) ? sum.plus(D(r.effectiveBase ?? 0)) : sum),
+        D(0),
+      ),
+    [rows],
+  );
+  const totalTargetDec = D(totals?.target ?? 0);
+  const targetRatio = totalTargetDec.gt(0)
+    ? `${targetedEffectiveBase.div(totalTargetDec).times(100).toDecimalPlaces(0)}%`
+    : "—";
 
   function exportExcel() {
     exportRows(filteredRows, {

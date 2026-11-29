@@ -249,6 +249,57 @@ export function InvoiceHeaderCard({
           </div>
         )}
 
+        {Array.isArray(data.exchangeAudit) && data.exchangeAudit.length > 0 && (
+          <div className="space-y-2 rounded-md border border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)]/30 p-3 text-sm">
+            <div className="text-xs font-bold text-[var(--sem-info)]">سجل اوامر الاستبدال والتسوية المعتمدة</div>
+            {data.exchangeAudit.map((ex) => {
+              const isReplacementView = Number(ex.replacementInvoiceId) === Number(data.id);
+              const settlementLabels: Record<string, string> = {
+                NONE: "متساوية بلا فارق",
+                COLLECT: "قبض فارق من العميل",
+                CASH_REFUND: "رد فارق نقدي للعميل",
+                CUSTOMER_CREDIT: "ترصيد الفارق لحساب العميل",
+                OUTSTANDING: "فارق ذمة مستحق",
+              };
+              return (
+                <div key={ex.id} className="grid gap-2 border-t border-border/50 pt-2 first:border-t-0 first:pt-0 md:grid-cols-4">
+                  <div>
+                    <div className="text-xs text-muted-foreground">
+                      {isReplacementView ? "استبدلت الفاتورة الاصلية" : "استبدلت بالفاتورة البديلة"}
+                    </div>
+                    <Link
+                      href={`/invoices/${isReplacementView ? ex.originalInvoiceId : ex.replacementInvoiceId}`}
+                      className="font-mono font-bold text-primary hover:underline"
+                    >
+                      #{isReplacementView ? ex.originalInvoiceNumber : ex.replacementInvoiceNumber}
+                    </Link>
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">الاصلية ← البديلة</div>
+                    <div dir="ltr" className="font-mono text-xs font-semibold tabular-nums">
+                      {ex.originalTotal} → {ex.replacementTotal}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">فارق التسوية</div>
+                    <div className="font-medium tabular-nums">
+                      {ex.deltaAmount} د.ع · {settlementLabels[ex.settlementKind] ?? ex.settlementKind}
+                      {ex.settlementMethod ? ` (${ex.settlementMethod})` : ""}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">الطالب / المعتمد</div>
+                    <div className="text-xs">
+                      {ex.requestedByName ?? `#${ex.requestedBy}`} ← {ex.approvedByName ?? `#${ex.approvedBy}`}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">{fmtDateTime(ex.executedAt)}</div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {data.notes && (
           <div className="rounded-md bg-muted/40 p-3 text-sm">
             <div className="text-xs text-muted-foreground mb-1">ملاحظات</div>

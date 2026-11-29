@@ -24,7 +24,7 @@ import {
 } from "../services/whatsapp";
 import { campaignsManagerProcedure, campaignsReadProcedure, router } from "../trpc";
 
-type UserCtx = { user: { id: number; role: string; branchId?: number | null } };
+type UserCtx = { user: { id: number; role: string; branchId?: number | null; isOwner?: boolean | null } };
 
 /** نمط `ownBranch` في crmRouter (نفس عالم الحملات): بثّ عامّ (branchId=null) محصور بالأدمن فقط. */
 function ownBranch(ctx: UserCtx, requested?: number | null): number | null {
@@ -56,7 +56,12 @@ function resolveSegmentBranch(ctx: UserCtx, requestedSegmentBranchId?: number | 
  *  بلا** fallback `?? 1` الموثَّق كمصدر ثغرات IDOR سابقة — راجع CLAUDE.md §٦). admin يتجاوز فحص
  *  الفرع داخل الخدمة أصلاً فلا يتأثّر بالسنتينل. */
 function actorOf(ctx: UserCtx): Actor {
-  return { userId: ctx.user.id, branchId: ctx.user.branchId == null ? 0 : Number(ctx.user.branchId), role: ctx.user.role };
+  return {
+    userId: ctx.user.id,
+    branchId: ctx.user.branchId == null ? 0 : Number(ctx.user.branchId),
+    role: ctx.user.role,
+    isOwner: Boolean(ctx.user.isOwner),
+  };
 }
 
 function parseOptionalDateTime(raw: string | null | undefined, fieldLabel: string): Date | null {

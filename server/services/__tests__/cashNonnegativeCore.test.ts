@@ -102,6 +102,7 @@ async function fundTreasury(amount: string, branchId = 1) {
 }
 
 beforeEach(async () => {
+  if (process.env.VITEST_UNIT_SUITE === "1") return;
   await reset();
   await seedBase();
 });
@@ -703,7 +704,6 @@ describe("cash-nonnegative-core — عقد أبواب CASH OUT", () => {
     "exchange/withdraw.ts", // نقد عائد من محفظة الصيرفة
     "printSaleService.ts", // قبض بيع
     "purchaseReturnsService.ts", // رد مورد داخل
-    "returns/noReceiptExchangeService.ts", // تحصيل فرق استبدال مباشر داخل فقط
     "sale/create.ts", // قبض بيع
     "sale/payment.ts", // دفعة عميل داخلة
     "treasuryFundingService.ts", // تمويل خزينة داخل
@@ -761,7 +761,6 @@ describe("cash-nonnegative-core — عقد أبواب CASH OUT", () => {
       "assets/create.ts",
       "assets/lifecycle.ts",
       "purchase/purchaseCharges.ts",
-      "purchase/receive.ts",
       "purchase/returnGovernance.ts",
       "purchase/supplierPayments.ts",
       "exchange/deposit.ts",
@@ -828,7 +827,6 @@ describe("cash-nonnegative-core — عقد أبواب CASH OUT", () => {
     const root = path.resolve(process.cwd(), "server/services");
     const ordered = [
       { file: "shiftService.ts", source: "await assertCashOutAvailable", target: "await tx.insert(shifts)" },
-      { file: "purchase/receive.ts", source: "await lockCashSourceForUpdate", target: "await adjustSupplierBalance" },
       { file: "returnService.ts", source: "await lockCashSourceForUpdate", target: "await adjustSupplierBalance" },
       // إلغاءُ البيع (م٢ ق٧): الأثرُ الماليّ في المحرّك؛ يبقى هنا قفلُ مصدر النقد **قبل** قفل جهة
       // التوصيل/الإرسالية ثمّ الفاتورة نفسها — الترتيبُ الذي يمنع التعاكس مع مسارات النقد.

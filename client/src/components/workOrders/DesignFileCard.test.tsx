@@ -24,7 +24,7 @@ describe("ملف تصميم أمر الشغل", () => {
 
   it("لا يدّعي فتح طلب اعتماد تلقائياً بعد إنشاء النسخة", () => {
     const source = readFileSync(new URL("./DesignFileCard.tsx", import.meta.url), "utf8");
-    expect(source).toContain("اطلب اعتمادها من بطاقة الحوكمة");
+    expect(source).toContain("حفظت النسخة");
     expect(source).not.toContain("فُتح طلب موافقة");
   });
 });

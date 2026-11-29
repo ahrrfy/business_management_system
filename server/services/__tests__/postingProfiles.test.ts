@@ -27,7 +27,7 @@ import {
 } from "../accounting/postingEngine";
 import { money, round2 } from "../money";
 import { reversalPostingProfile } from "../purchase/returnEvidence";
-import { CHART_ACCOUNTS } from "../accounting/chartSeed";
+import { CHART_ACCOUNTS } from "./helpers/operationalChartFixture";
 
 const ALL_ENTRY_TYPES: EntryType[] = [
   "SALE",

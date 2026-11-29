@@ -22,20 +22,38 @@
  *
  * الراوتر بلا منطق أعمال: يمرّر بصمةَ الفاعل إلى `deriveSessionContext` (الخدمة لا تقرأ `ctx`).
  */
+import { z } from "zod";
 import { deriveSessionContext } from "../services/sessionContextService";
 import { branchScopedProcedure, router, selfServiceProcedure } from "../trpc";
 
+const sessionContextClaimInputSchema = z
+  .object({
+    claim: z
+      .object({
+        userId: z.number().int().positive().optional(),
+        branchId: z.number().int().positive().optional(),
+        businessDay: z.string().trim().min(8).max(16).optional(),
+        paymentMethod: z.string().trim().min(1).max(32).optional(),
+      })
+      .optional(),
+  })
+  .optional();
+
 export const sessionContextRouter = router({
-  get: selfServiceProcedure.concat(branchScopedProcedure).query(({ ctx }) =>
-    deriveSessionContext({
-      actor: {
-        userId: Number(ctx.user.id),
-        role: String(ctx.user.role),
-        isOwner: ctx.user.isOwner === true,
-      },
-      assignedBranchId: ctx.user.branchId == null ? null : Number(ctx.user.branchId),
-      scopedOwnerId: ctx.scopedOwnerId,
-      now: new Date(),
-    }),
-  ),
+  get: selfServiceProcedure
+    .concat(branchScopedProcedure)
+    .input(sessionContextClaimInputSchema)
+    .query(({ ctx, input }) =>
+      deriveSessionContext({
+        actor: {
+          userId: Number(ctx.user.id),
+          role: String(ctx.user.role),
+          isOwner: ctx.user.isOwner === true,
+        },
+        assignedBranchId: ctx.user.branchId == null ? null : Number(ctx.user.branchId),
+        scopedOwnerId: ctx.scopedOwnerId,
+        now: new Date(),
+        claim: input?.claim,
+      }),
+    ),
 });

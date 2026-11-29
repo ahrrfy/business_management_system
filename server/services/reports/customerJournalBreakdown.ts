@@ -15,7 +15,7 @@
  *
  * القراءةُ فقط، لا كتابة.
  * ========================================================================== */
-import { and, eq, gte, lte, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { accounts, doubleEntrySettings, journalEntries, journalLines } from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { money } from "../money";
@@ -81,9 +81,13 @@ export async function getCustomerJournalBreakdown(
     // الأسطر بلا accountId (تاريخية) خارج نطاق التقرير — Tier-3 #5 يكشفها.
     sql`${journalLines.accountId} IS NOT NULL`,
   ];
-  if (input.from) conds.push(gte(journalEntries.entryDate, new Date(`${input.from}T00:00:00Z`)));
-  if (input.to) conds.push(lte(journalEntries.entryDate, new Date(`${input.to}T23:59:59Z`)));
-  if (input.branchId != null) conds.push(eq(journalEntries.branchId, input.branchId));
+  if (input.from) conds.push(sql`${journalEntries.entryDate} >= ${input.from}`);
+  if (input.to) conds.push(sql`${journalEntries.entryDate} <= ${input.to}`);
+  if (input.branchId != null) {
+    conds.push(
+      sql`COALESCE(${journalLines.branchId}, ${journalEntries.branchId}) = ${input.branchId}`,
+    );
+  }
 
   const rows = await db
     .select({

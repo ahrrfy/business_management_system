@@ -1,7 +1,7 @@
 import type { ComponentType } from "react";
 import { PageTabs, type HubTab } from "@/components/PageTabs";
+import { ReceptionBranchGate } from "@/components/reception/ReceptionBranchGate";
 import { lazyWithRetry as lazy } from "@/lib/lazyWithRetry";
-import { trpc } from "@/lib/trpc";
 import {
   RECEPTION_OPERATION_TAB_DEFINITIONS,
   type ReceptionOperationsTabValue,
@@ -43,22 +43,20 @@ const TABS: HubTab[] = RECEPTION_OPERATION_TAB_DEFINITIONS.map((tab) => ({
  * لأول تبويب مرئي إذا كان الرابط المطلوب غير موجود أو غير مسموح للحساب الحالي.
  */
 export default function ReceptionOperationsHub() {
-  const me = trpc.auth.me.useQuery();
-
-  // لا نركّب أياً من الصفحات الفرعية قبل حسم هوية المستخدم وفرعه. الصفحات الأربع
-  // فرعية النطاق، وبعض استعلاماتها (الوردية/التوصيل) تفشل مغلقةً بلا فرع مُسنَد.
-  if (me.isPending || !me.data) return null;
-  if (me.data.branchId == null) return <NoBranchNotice />;
-
   return (
-    <PageTabs tabs={TABS}
-      ariaLabel="عمليات محطة الاستقبال"
-      header={
-        <span className="ps-1 text-sm font-extrabold tracking-tight text-foreground">
-          عمليات محطة الاستقبال
-        </span>
-      }
-    />
+    <ReceptionBranchGate>
+      {() => (
+        <PageTabs
+          tabs={TABS}
+          ariaLabel="عمليات محطة الاستقبال"
+          header={
+            <span className="ps-1 text-sm font-extrabold tracking-tight text-foreground">
+              عمليات محطة الاستقبال
+            </span>
+          }
+        />
+      )}
+    </ReceptionBranchGate>
   );
 }
 

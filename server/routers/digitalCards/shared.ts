@@ -5,6 +5,8 @@ import { z } from "zod";
 import { getDb } from "../../db";
 import type { DB } from "../../db";
 import type { Actor } from "../../services/tx";
+import type { OperationalCaps } from "../../../shared/atomicPermissions";
+import { canCrossBranches } from "../../lib/branchAuthority";
 import type { DigitalCardRefundControl, DigitalRefundTender } from "../../../shared/digitalPaymentSettlement";
 import { nonNegMoneyString } from "../../lib/schemas";
 
@@ -16,7 +18,15 @@ export function requireDb(): DB {
   return db;
 }
 
-export type Ctx = { user: { id: number; role: string; branchId?: number | null; isOwner?: boolean } };
+export type Ctx = {
+  user: {
+    id: number;
+    role: string;
+    branchId?: number | null;
+    isOwner?: boolean;
+    resolvedOperationalCaps?: Required<OperationalCaps> | null;
+  };
+};
 
 export function actorOf(ctx: Ctx): Actor {
   return {
@@ -24,14 +34,25 @@ export function actorOf(ctx: Ctx): Actor {
     branchId: Number(ctx.user.branchId ?? 0),
     role: ctx.user.role,
     isOwner: Boolean(ctx.user.isOwner),
+    operationalCaps: ctx.user.resolvedOperationalCaps ?? null,
   };
 }
 
 /** عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران الفروع (owner مُطبَّع ⇒ admin)؛
  *  مدير الفرع وغيره محبوسون بفرعهم. محسوبٌ محلياً لأن `moduleProcedure` لا تحقن scopedBranchId. */
 export function scopedBranchOf(ctx: Ctx): number | null {
-  const elevated = ctx.user.role === "admin";
-  return elevated ? null : Number(ctx.user.branchId);
+  if (canCrossBranches(ctx.user)) return null;
+  if (ctx.user.branchId == null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا يوجد فرع مسند لحسابك",
+        why: "عمليات البطاقات الرقمية لغير الادارة العليا تتطلب فرعا تشغيليا مسندا",
+        doThis: "اطلب من مدير النظام اسناد فرع لحسابك ثم اعد المحاولة",
+      }),
+    });
+  }
+  return Number(ctx.user.branchId);
 }
 
 export const idInput = z.object({ id: z.number().int().positive() });

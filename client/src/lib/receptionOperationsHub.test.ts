@@ -40,7 +40,7 @@ vi.mock("@/lib/trpc", () => ({
 // إعداد unit الحالي لا يحمّل vite-react؛ صفحات المشروع تعتمد JSX runtime الذي
 // يوفّره Vite إنتاجياً، فنوفّر React عالمياً لهذا الاختبار السلوكي المعزول.
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const source = readFileSync(
   path.resolve(process.cwd(), "client/src/pages/ReceptionOperationsHub.tsx"),
@@ -135,14 +135,19 @@ describe("ReceptionOperationsHub", () => {
     expect(source).not.toMatch(
       /^import\s+.+\s+from\s+["']@\/pages\/reception\/Reception(?:Orders|Invoices|Workflow|Handover|Drafts)Page["'];?$/m,
     );
-    expect(source).toContain("const me = trpc.auth.me.useQuery()");
-    expect(source).toContain("if (me.data.branchId == null)");
-    expect(source).toContain("<PageTabs tabs={TABS}");
+    const branchGateSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/components/reception/ReceptionBranchGate.tsx"),
+      "utf8",
+    );
+    expect(source).toContain("<ReceptionBranchGate>");
+    expect(branchGateSource).toContain("const me = trpc.auth.me.useQuery()");
+    expect(branchGateSource).toContain("me.data.branchId == null");
+    expect(source).toMatch(/<PageTabs\s+tabs=\{TABS\}/);
 
     // PageTabs يصفّي قبل اختيار المكوّن، ويسقط للرأس المرئي، ولا يجبر panels
     // المخفية على التركيب؛ لذا لا تنفّذ React.lazy import ولا استعلامات الصفحة.
     expect(pageTabsSource).toMatch(
-      /const visible = tabs\.filter\(\(t\) =>\s*canSeeGate\(t\.gate, role, permsOverride, operationPolicy\),?\s*\)/,
+      /const visible = tabs\.filter\(\(t\) =>\s*canSeeGate\(resolveHubTabGate\(t\), role, permsOverride, operationPolicy\),?\s*\)/,
     );
     expect(pageTabsSource).not.toContain("forceMount");
   });

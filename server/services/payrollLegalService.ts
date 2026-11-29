@@ -149,9 +149,10 @@ export function computeProgressiveTax(brackets: IncomeTaxBracket[], taxable: Dec
   if (taxable.lte(0) || brackets.length === 0) return new Decimal(0);
   // ترتيب تصاعديّ بالحدّ الأعلى؛ null (مفتوح) في الآخر.
   const sorted = [...brackets].sort((a, b) => {
-    const ax = a.upTo == null ? Infinity : Number(a.upTo);
-    const bx = b.upTo == null ? Infinity : Number(b.upTo);
-    return ax - bx;
+    if (a.upTo == null && b.upTo == null) return 0;
+    if (a.upTo == null) return 1;
+    if (b.upTo == null) return -1;
+    return money(a.upTo).cmp(money(b.upTo));
   });
   let tax = new Decimal(0);
   let lower = new Decimal(0);

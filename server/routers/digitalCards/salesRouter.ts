@@ -9,6 +9,7 @@ import { finalizeService, intentService, reviewResolutionService, writeoffServic
 import { withTx } from "../../services/tx";
 import { VERIFIED_DIGITAL_PRICE_APPROVAL } from "../../services/digitalCards/mixedCartService";
 import {
+  canSeeCostForUser,
   digitalCardsAdminReadProcedure,
   digitalCardsManagerProcedure,
   digitalCardsPosProcedure,
@@ -169,7 +170,9 @@ export const salesRouter = router({
   reviewDetails: digitalCardsAdminReadProcedure
     .input(z.object({ intentId: z.number().int().positive() }))
     .query(async ({ input, ctx }) =>
-      reviewResolutionService.getReviewDetails(requireDb(), input.intentId, scopedBranchOf(ctx))),
+      reviewResolutionService.getReviewDetails(requireDb(), input.intentId, scopedBranchOf(ctx), {
+        includeCost: canSeeCostForUser(ctx.user),
+      })),
 
   /** طلب قرار فقط؛ لا فاتورة ولا حركة رصيد حتى يعتمد مدير آخر. */
   requestReviewResolution: digitalCardsManagerProcedure
@@ -252,7 +255,9 @@ export const salesRouter = router({
   saleDetails: digitalCardsAdminReadProcedure
     .input(z.object({ invoiceId: z.number().int().positive() }))
     .query(async ({ input, ctx }) =>
-      finalizeService.getSaleDetails(requireDb(), input.invoiceId, scopedBranchOf(ctx))),
+      finalizeService.getSaleDetails(requireDb(), input.invoiceId, scopedBranchOf(ctx), {
+        includeCost: canSeeCostForUser(ctx.user),
+      })),
 
   /** إعادة طباعة (§١٢.١-٤): لقطات الكرت من الخادم — بلا حصة مزوّد ولا ربح، فالكاشير يراها. */
   printDetails: digitalCardsPosProcedure

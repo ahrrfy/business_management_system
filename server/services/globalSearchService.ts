@@ -36,4 +36,9 @@
 export type { SearchEntityType, SearchKind, SearchResult, GlobalSearchInput } from "./globalSearch/types";
 export { classifyQuery } from "./globalSearch/types";
 export { canSeeType } from "./globalSearch/rbac";
-export { globalSearch } from "./globalSearch/orchestrator";
+export {
+  executeGlobalSearch,
+  globalSearch,
+  withTimeout,
+  type GlobalSearchExecutionResult,
+} from "./globalSearch/orchestrator";

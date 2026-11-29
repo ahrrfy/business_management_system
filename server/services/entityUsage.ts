@@ -63,7 +63,6 @@ import {
   stocktakeItems,
   stocktakeSessions,
   receptionDraftLines,
-  workOrderItems,
   workOrderMaterials,
   workOrders,
   yearEndSnapshots,
@@ -257,11 +256,8 @@ export async function getProductUsage(productId: number, conn?: any): Promise<Us
     ["workOrdersBase", "أوامر شغل (منتج أساس)", countRows(db, workOrders, vCond(workOrders.baseVariantId))],
     [
       "workOrderLines",
-      "أسطر أوامر شغل (مواد/أصناف)",
-      countAny(db, [
-        [workOrderMaterials, vCond(workOrderMaterials.variantId)],
-        [workOrderItems, vCond(workOrderItems.variantId)],
-      ]),
+      "أسطر أوامر شغل (مواد)",
+      countRows(db, workOrderMaterials, vCond(workOrderMaterials.variantId)),
     ],
     ["purchaseOrderItems", "بنود أوامر شراء", countRows(db, purchaseOrderItems, vCond(purchaseOrderItems.variantId))],
     ["onlineOrderItems", "بنود طلبات المتجر الإلكتروني", countRows(db, onlineOrderItems, vCond(onlineOrderItems.variantId))],

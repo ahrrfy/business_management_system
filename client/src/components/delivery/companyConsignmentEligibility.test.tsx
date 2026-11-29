@@ -132,6 +132,8 @@ describe("company consignment operational eligibility", () => {
       expect(options.setReturnTarget).toHaveBeenCalledWith({
         consignmentId: 1,
         label: "CN-1",
+        workOrderId: undefined,
+        isWorkOrder: false,
       });
     },
   );

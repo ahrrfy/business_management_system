@@ -21,6 +21,7 @@ import { getDb } from "../db";
 import { money, toDbMoney } from "./money";
 import type { Tx } from "../db";
 import { withTx, type Actor } from "./tx";
+import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
 import { extractInsertId } from "../lib/insertId";
 import { isDupEntry } from "@shared/errorMap.ar";
 import {
@@ -147,10 +148,8 @@ export async function openShift(
       // للورديات المفتوحة) فلا نُنشئ إيصال DRAWER IN (وإلّا احتُسِب مرّتين). إن نقصت الخزينة عن العهدة
       // يُرفض فتح الوردية ذرياً إن لم تكفِ الخزينة؛ حدّ الصلاحية لا يصنع نقداً ولا يسمح بعهدة سالبة.
       let treasuryBalanceAfter: string | null = null;
-      let treasuryWarning = false;
       if (opening.gt(0)) {
         treasuryBalanceAfter = treasuryAvailability!.availableAfter;
-        treasuryWarning = false;
         const outRes = await tx.insert(receipts).values({
           branchId: input.branchId,
           shiftId: null, // حركة خزينة (لا درج) ⇒ خارج computeExpectedCash لأيّ وردية
@@ -185,10 +184,7 @@ export async function openShift(
         hasDiscrepancy: false,
         difference: null as string | null,
         discrepancyReason: null as string | null,
-        // العهدة الوسيطة: رصيد الخزينة بعد السحب. يبقى الحقل التاريخي treasuryWarning=false
-        // حفاظاً على عقد الاستجابة؛ العجز لم يعد حالة نجاح ممكنة.
         treasuryBalanceAfter,
-        treasuryWarning,
       };
     } catch (e: any) {
       if (isDupEntry(e)) {
@@ -466,9 +462,25 @@ export async function closeShift(
     const isMaterialVariance = variance.abs().gte(MATERIAL_SHIFT_VARIANCE_IQD);
     const reason = (input.varianceReason ?? "").trim();
     const reasonCode = input.varianceReasonCode ?? null;
+    const actorAuthority = await loadCurrentOperationalAuthorityTx(
+      tx,
+      actor.userId,
+    );
+    const liveActorRole = actorAuthority.isOwner
+      ? "admin"
+      : actorAuthority.role;
     const varianceApproverId =
       input.managerApprovedByUserId ??
-      (role === "manager" || role === "admin" ? actor.userId : null);
+      (actor.role != null &&
+      (liveActorRole === "manager" || liveActorRole === "admin")
+        ? actor.userId
+        : null);
+    const varianceApproverAuthority =
+      varianceApproverId != null && varianceApproverId !== actor.userId
+        ? await loadCurrentOperationalAuthorityTx(tx, varianceApproverId)
+        : varianceApproverId != null
+          ? actorAuthority
+          : null;
 
     // العدّ يثبت الموجود مادياً فقط ولا ينشئ مصدراً نقدياً.
     // التحقق من صحة تفصيل الفئات إن وُجد
@@ -486,8 +498,12 @@ export async function closeShift(
     }
 
     if (hasVariance && varianceApproverId) {
-      // فصل المهام: يمنع اعتماد مدير الفرع لفرق نقدي على ورديته الشخصية (المدير العام/admin مُستثنى للضرورة الإدارية).
-      if (varianceApproverId === Number(sh.userId) && role !== "admin") {
+      // فصل المهام: يمنع اعتماد مدير الفرع لفرق نقدي على ورديته الشخصية (المدير العام/admin مستثنى للضرورة الإدارية).
+      const approverIsAdmin =
+        Boolean(varianceApproverAuthority?.isOwner) ||
+        varianceApproverAuthority?.role === "admin" ||
+        liveActorRole === "admin";
+      if (varianceApproverId === Number(sh.userId) && !approverIsAdmin) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: appErrorMessage({

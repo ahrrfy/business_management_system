@@ -105,7 +105,7 @@ const MIN_PROTECTED_ENCRYPTED_BACKUPS = 3;
 
 export class BackupDeleteGuardError extends Error {
   constructor(
-    readonly code: "FORBIDDEN" | "UNAUTHORIZED" | "PRECONDITION_FAILED",
+    readonly code: "FORBIDDEN" | "UNAUTHORIZED" | "PRECONDITION_FAILED" | "BAD_REQUEST",
     message: string,
   ) {
     super(message);
@@ -150,6 +150,7 @@ export type DeleteBackupOptions = {
   scope?: "sql" | "entry";
   isOwner?: boolean;
   passwordVerified?: boolean;
+  confirmVerified?: boolean;
   actorId?: number;
 };
 
@@ -233,6 +234,10 @@ export async function deleteBackup(name: string, options?: DeleteBackupOptions):
     const hasUnverifiedArchive =
       !hasRecordedArchive &&
       (target.encryption.status === "UNVERIFIED" || target.offsite.status === "UNVERIFIED");
+    const hasGpgOnDisk = await stat(path.join(directory, `${name}.gpg`)).then(
+      (s) => s.isFile(),
+      () => false,
+    );
 
     if (
       target.attempt?.status === "STARTED" &&
@@ -251,13 +256,13 @@ export async function deleteBackup(name: string, options?: DeleteBackupOptions):
       );
     }
 
-    if (hasRecordedArchive) {
+    if (hasRecordedArchive || hasUnverifiedArchive || hasGpgOnDisk) {
       if (!options?.isOwner) {
         throw new BackupDeleteGuardError(
           "FORBIDDEN",
           appErrorMessage({
             what: "حذف الأرشيف المشفر متاح لمالك النظام فقط",
-            why: "الأرشيف المشفر يمثل نسخة استرداد موثقة؛ للمدير إخلاء ملف SQL النصي فقط.",
+            why: "الأرشيف المشفر يمثل نسخة استرداد محمية؛ للمدير إخلاء ملف SQL النصي فقط.",
             doThis: "استخدم خيار إخلاء ملف SQL النصي لتفريغ المساحة أو اطلب التنفيذ من مالك النظام.",
           }),
         );
@@ -267,8 +272,18 @@ export async function deleteBackup(name: string, options?: DeleteBackupOptions):
           "UNAUTHORIZED",
           appErrorMessage({
             what: "يلزم تأكيد كلمة مرور المالك لحذف أرشيف مشفر",
-            why: "حماية نقاط الاسترداد تتطلب إعادة التحقق من هوية المالك.",
+            why: "حماية نقاط الاسترداد المشفرة تتطلب إعادة التحقق من هوية المالك.",
             doThis: "أكد العملية عبر نافذة كلمة مرور المالك لإرسال النسخة إلى سلة التقاعد (72 ساعة).",
+          }),
+        );
+      }
+      if (options.confirmVerified === false) {
+        throw new BackupDeleteGuardError(
+          "BAD_REQUEST",
+          appErrorMessage({
+            what: "يلزم تأكيد اسم قاعدة البيانات لتقاعد الأرشيف المشفر",
+            why: "لم يرفق رمز تأكيد مطابق لاسم قاعدة البيانات مع طلب تقاعد النسخة المشفرة.",
+            doThis: "اكتب اسم قاعدة البيانات بدقة في نافذة التأكيد ثم أعد المحاولة.",
           }),
         );
       }
@@ -278,38 +293,63 @@ export async function deleteBackup(name: string, options?: DeleteBackupOptions):
           (targetDb === null || parseBackupDatabaseName(row.name) === targetDb) &&
           (row.encryption.status === "RECORDED" || row.offsite.status === "RECORDED"),
       );
-      if (verifiedRows.length <= MIN_PROTECTED_ENCRYPTED_BACKUPS) {
-        throw new BackupDeleteGuardError(
-          "PRECONDITION_FAILED",
-          appErrorMessage({
-            what: "رفض حذف الأرشيف المشفر لحماية الحد الأدنى للاسترداد",
-            why: `يوجد حالياً ${verifiedRows.length} أرشيفات مشفرة موثقة فقط، والحد الأدنى المحمي هو ${MIN_PROTECTED_ENCRYPTED_BACKUPS}.`,
-            doThis: "أنشئ نسخاً احتياطية مشفرة جديدة أولاً قبل تقاعد النسخ الأقدم.",
-          }),
-        );
-      }
-      if (verifiedRows.slice(0, MIN_PROTECTED_ENCRYPTED_BACKUPS).some((row) => row.name === name)) {
-        throw new BackupDeleteGuardError(
-          "PRECONDITION_FAILED",
-          appErrorMessage({
-            what: "هذه النسخة محمية ضمن أحدث نقاط الاسترداد",
-            why: `يحظر النظام حذف أحدث ${MIN_PROTECTED_ENCRYPTED_BACKUPS} أرشيفات مشفرة موثقة لحماية أحدث البيانات.`,
-            doThis: "يمكنك إخلاء ملف SQL النصي لتوفير المساحة مع بقاء الأرشيف المشفر محمياً.",
-          }),
-        );
-      }
-    } else if (hasUnverifiedArchive && !options?.isOwner) {
-      throw new BackupDeleteGuardError(
-        "FORBIDDEN",
-        appErrorMessage({
-          what: "حذف ملفات الأرشيف المشفر يتطلب صلاحية المالك",
-          why: "يحتوي هذا السجل على ملف مشفر قديم غير مرفق ببيان تحقق.",
-          doThis: "نفذ الحذف بحساب مالك النظام لإرساله إلى سلة التقاعد المحمية.",
-        }),
+      const encryptedRows = readiness.backups.filter(
+        (row) =>
+          (targetDb === null || parseBackupDatabaseName(row.name) === targetDb) &&
+          (row.encryption.status === "RECORDED" ||
+            row.offsite.status === "RECORDED" ||
+            row.encryption.status === "UNVERIFIED" ||
+            row.offsite.status === "UNVERIFIED"),
       );
+      if (hasRecordedArchive) {
+        if (verifiedRows.length <= MIN_PROTECTED_ENCRYPTED_BACKUPS) {
+          throw new BackupDeleteGuardError(
+            "PRECONDITION_FAILED",
+            appErrorMessage({
+              what: "رفض حذف الأرشيف المشفر لحماية الحد الأدنى للاسترداد",
+              why: `يوجد الآن ${verifiedRows.length} أرشيفات مشفرة موثقة فقط، والحد الأدنى المحمي هو ${MIN_PROTECTED_ENCRYPTED_BACKUPS}.`,
+              doThis: "أنشئ نسخا احتياطية مشفرة جديدة قبل تقاعد النسخ الأقدم.",
+            }),
+          );
+        }
+        if (verifiedRows.slice(0, MIN_PROTECTED_ENCRYPTED_BACKUPS).some((row) => row.name === name)) {
+          throw new BackupDeleteGuardError(
+            "PRECONDITION_FAILED",
+            appErrorMessage({
+              what: "هذه النسخة محمية ضمن أحدث نقاط الاسترداد",
+              why: `يحظر النظام حذف أحدث ${MIN_PROTECTED_ENCRYPTED_BACKUPS} أرشيفات مشفرة موثقة لحماية أحدث البيانات.`,
+              doThis: "يمكنك إخلاء ملف SQL النصي لتوفير المساحة مع بقاء الأرشيف المشفر قيد الحماية.",
+            }),
+          );
+        }
+      } else {
+        if (encryptedRows.length <= MIN_PROTECTED_ENCRYPTED_BACKUPS) {
+          throw new BackupDeleteGuardError(
+            "PRECONDITION_FAILED",
+            appErrorMessage({
+              what: "رفض حذف الأرشيف المشفر لحماية الحد الأدنى للاسترداد",
+              why: `إجمالي الأرشيفات المشفرة المتوفرة هو ${encryptedRows.length} فقط، والحد الأدنى المحمي هو ${MIN_PROTECTED_ENCRYPTED_BACKUPS}.`,
+              doThis: "أنشئ نسخا احتياطية مشفرة جديدة قبل تقاعد هذا الأرشيف.",
+            }),
+          );
+        }
+        if (
+          verifiedRows.length < MIN_PROTECTED_ENCRYPTED_BACKUPS &&
+          encryptedRows.slice(0, MIN_PROTECTED_ENCRYPTED_BACKUPS).some((row) => row.name === name)
+        ) {
+          throw new BackupDeleteGuardError(
+            "PRECONDITION_FAILED",
+            appErrorMessage({
+              what: "هذه النسخة محمية ضمن أحدث نقاط الاسترداد",
+              why: `يحظر النظام حذف أحدث ${MIN_PROTECTED_ENCRYPTED_BACKUPS} أرشيفات مشفرة لحماية استمرارية الاسترداد.`,
+              doThis: "أنشئ نسخا مشفرة موثقة أحدث قبل تقاعد هذا الأرشيف.",
+            }),
+          );
+        }
+      }
     }
 
-    if (hasRecordedArchive || hasUnverifiedArchive) {
+    if (hasRecordedArchive || hasUnverifiedArchive || hasGpgOnDisk) {
       const retiringDir = path.join(directory, ".retiring");
       await mkdir(retiringDir, { recursive: true, mode: 0o700 });
       const now = Date.now();

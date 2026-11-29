@@ -18,8 +18,6 @@ import { trpc } from "@/lib/trpc";
 export default function SupplierInvoiceApprovalGovernance() {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
-  // ⭐ (مراجعة Codex على #1001) عبورُ الفروع صلاحيّةٌ، لا غيابُ فرعٍ رئيسيّ — طابِق
-  // Purchases.tsx وGoodsReceiptReversalGovernance.tsx.
   const canCrossBranches = me.data?.role === "admin" || me.data?.isOwner === true;
   const branches = trpc.branches.list.useQuery(undefined, { enabled: canCrossBranches });
   const [pickedBranchId, setPickedBranchId] = useState("");
@@ -52,6 +50,7 @@ export default function SupplierInvoiceApprovalGovernance() {
         externalInvoiceNumber: row.externalInvoiceNumber,
         version: Number(row.version),
         status: row.status,
+        draftState: row.draftState,
         supplierId: Number(row.supplierId),
         supplierName: row.supplierName ?? "مورد غير معروف",
         supplierPhone: row.supplierPhone ?? null,
@@ -66,6 +65,7 @@ export default function SupplierInvoiceApprovalGovernance() {
         discountAmount: row.discountAmount ?? null,
         taxAmount: row.taxAmount ?? null,
         currency: row.currency ?? "IQD",
+        agreedRate: row.agreedRate ?? null,
         dueDate: row.dueDate ?? null,
         invoiceDate: row.invoiceDate,
       })),
@@ -77,7 +77,7 @@ export default function SupplierInvoiceApprovalGovernance() {
         id: Number(row.id),
         requestedBy: Number(row.requestedBy),
         requestedAt: row.requestedAt,
-        title: row.kind === "REVERSE_INVOICE" ? "عكس فاتورة مورّد" : "ترحيل فاتورة مورّد",
+        title: row.kind === "REVERSE_INVOICE" ? "عكس فاتورة مورد" : "ترحيل فاتورة مورد",
         reference: `INVOICE-${row.supplierInvoiceId}`,
         reason: row.reason,
         evidence: row.evidenceReference,
@@ -89,11 +89,44 @@ export default function SupplierInvoiceApprovalGovernance() {
     await Promise.all([
       utils.supplierInvoiceApproval.list.invalidate(),
       utils.supplierInvoiceApproval.pendingApprovals.invalidate(),
+      utils.supplierInvoiceApproval.get.invalidate(),
     ]);
   }
-  const requestReversal = trpc.supplierInvoiceApproval.requestApproval.useMutation({
+  const requestApproval = trpc.supplierInvoiceApproval.requestApproval.useMutation({
+    onSuccess: async (res) => {
+      if (res.status === "APPROVED") {
+        notify.ok("تم تنفيذ واعتماد طلب فاتورة المورد");
+      } else {
+        notify.info("تم ارسال طلب فاتورة المورد للاعتماد", "بانتظار مراجعة واعتماد مستقل");
+      }
+      await invalidateAll();
+    },
+    onError: (error) => notify.err(error),
+  });
+  const updateDraft = trpc.supplierInvoiceApproval.updateDraft.useMutation({
     onSuccess: async () => {
-      notify.info("تم إرسال طلب عكس الفاتورة للاعتماد", "لم تتغيّر الذمّة أو القيد بعد");
+      notify.ok("تم حفظ تعديل مسودة فاتورة المورد وتوثيق المراجعة");
+      await invalidateAll();
+    },
+    onError: (error) => notify.err(error),
+  });
+  const voidDraft = trpc.supplierInvoiceApproval.voidDraft.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم الغاء مسودة فاتورة المورد نظاميا");
+      await invalidateAll();
+    },
+    onError: (error) => notify.err(error),
+  });
+  const runMatch = trpc.supplierInvoiceApproval.runThreeWayMatch.useMutation({
+    onSuccess: async (res) => {
+      if (res.outcome === "HOLD") {
+        const codes = Array.isArray(res.holdCodes)
+          ? res.holdCodes.map(String)
+          : [];
+        notify.info("وضعت الفاتورة قيد الحجز للمراجعة", codes.join(", "));
+      } else {
+        notify.ok("اكتملت المطابقة الثلاثية بنجاح — يمكنك طلب ترحيل الفاتورة");
+      }
       await invalidateAll();
     },
     onError: (error) => notify.err(error),
@@ -111,7 +144,7 @@ export default function SupplierInvoiceApprovalGovernance() {
     <div className="space-y-4">
       <PageHeader
         title="اعتماد فواتير الموردين"
-        description="ترحيل فاتورة المورّد يتم تلقائياً عند استلام أمر الشراء كاملاً؛ هنا يُدار عكسها فقط."
+        description="ادارة دورة فواتير الموردين: عكس الفواتير المرحلة، وتعديل المسودات البديلة ومطابقتها الثلاثية وترحيلها او الغاؤها."
         icon={<FileWarning aria-hidden className="size-6" />}
         backHref="/purchases"
         backLabel="المشتريات"
@@ -139,17 +172,17 @@ export default function SupplierInvoiceApprovalGovernance() {
           <div className="space-y-1">
             <div className="font-semibold text-foreground flex items-center gap-1.5">
               <Info aria-hidden className="size-4 text-primary" />
-              <span>دورة فواتير الموردين المستقلة</span>
+              <span>دورة فواتير الموردين المحكومة</span>
             </div>
             <p className="text-muted-foreground leading-relaxed">
-              تختص هذه الشاشة بفواتير الموردين المفوترة والمرحلة في الذمم الدائنة. إذا كنت تبحث عن أوامر الشراء قيد التوريد أو الاستلام المخزني، يرجى الانتقال إلى شاشة أوامر الشراء.
+              تختص هذه الشاشة بفواتير الموردين ومسوداتها البديلة بعد العكس. لمتابعة اوامر الشراء قيد التوريد، انتقل الى شاشة اوامر الشراء.
             </p>
           </div>
           <Link
             href="/purchases?tab=orders"
             className="shrink-0 text-xs font-semibold text-primary hover:underline inline-flex items-center gap-1 bg-background border px-3 py-1.5 rounded-md"
           >
-            <span>أوامر الشراء</span>
+            <span>اوامر الشراء</span>
             <ExternalLink aria-hidden className="size-3.5" />
           </Link>
         </CardContent>
@@ -161,7 +194,7 @@ export default function SupplierInvoiceApprovalGovernance() {
           role="status"
           className="rounded-md border p-8 text-center text-sm text-muted-foreground"
         >
-          اختر فرعاً لعرض فواتير الموردين.
+          اختر فرعا لعرض فواتير الموردين.
         </div>
       ) : (
         <SupplierInvoiceApprovalGovernanceWorkspace
@@ -176,11 +209,18 @@ export default function SupplierInvoiceApprovalGovernance() {
           pendingLoading={pendingQuery.isLoading}
           pendingError={pendingQuery.error}
           onRetryPending={() => void pendingQuery.refetch()}
-          requestPending={requestReversal.isPending}
+          requestPending={requestApproval.isPending}
           decisionPending={decideApproval.isPending}
+          draftActionPending={updateDraft.isPending || voidDraft.isPending || runMatch.isPending}
           onRequestReversal={(input) =>
-            requestReversal.mutateAsync({ ...input, kind: "REVERSE_INVOICE" })
+            requestApproval.mutateAsync({ ...input, kind: "REVERSE_INVOICE" })
           }
+          onRequestPost={(input) =>
+            requestApproval.mutateAsync({ ...input, kind: "POST_INVOICE" })
+          }
+          onUpdateDraft={(input) => updateDraft.mutateAsync(input)}
+          onVoidDraft={(input) => voidDraft.mutateAsync(input)}
+          onRunThreeWayMatch={(input) => runMatch.mutateAsync(input)}
           onDecideApproval={(input) => decideApproval.mutateAsync(input)}
         />
       )}

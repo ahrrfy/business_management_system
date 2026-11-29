@@ -18,8 +18,10 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Field, MarginBadge } from "@/components/product/variantBits";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
+import { D, round2 } from "@/lib/money";
 import { toArabicDigits } from "@/lib/variants";
 import { categoryOptionElements } from "@/lib/categoryTree";
+import { checkVariantSanity } from "@shared/priceSanity";
 
 /**
  * ServiceForm — تعريف بند خدمة وتوجيهه لنقطة بيع الطباعة.
@@ -159,6 +161,9 @@ export default function ServiceForm() {
   const [lines, setLines] = useState<RecipeLine[]>([{ key: 1, variantId: "", qty: "1", picked: null }]);
   const [error, setError] = useState("");
   const [clientRequestId, setClientRequestId] = useState(() => crypto.randomUUID());
+  const [autoSkuSuffix, setAutoSkuSuffix] = useState(() =>
+    crypto.randomUUID().replace(/-/g, "").slice(0, 6).toUpperCase(),
+  );
   const [lastSaved, setLastSaved] = useState<PostSaveProductSummary | null>(null);
   const formSignature = JSON.stringify({
     name,
@@ -186,17 +191,23 @@ export default function ServiceForm() {
     if (leaveTo && !isDirty) navigate(leaveTo);
   }, [leaveTo, isDirty, navigate]);
 
-  // كلفة المواد المُقدَّرة لكل وحدة خدمة (مجموع كلفة كل مادة × كميتها).
-  // مصدرها اللقطة الملتقَطة (`picked`) لأن كل سطرٍ يبحث بمعزل ⇒ لا قائمة موحّدة.
-  const materialsCost = useMemo(() => {
-    if (!consumesMaterials) return 0;
+  const materialsCostDec = useMemo(() => {
+    if (!consumesMaterials) return D(0);
     return lines.reduce((sum, l) => {
       if (l.variantId === "" || !l.picked) return sum;
-      const q = parseFloat(l.qty) || 0;
-      return sum + (parseFloat(l.picked.costPrice) || 0) * q;
-    }, 0);
+      const q = D(l.qty);
+      if (q.lte(0)) return sum;
+      return sum.plus(D(l.picked.costPrice ?? "0").times(q));
+    }, D(0));
   }, [consumesMaterials, lines]);
-  const totalCost = (parseFloat(directCost) || 0) + materialsCost;
+  const materialsCost = round2(materialsCostDec).toNumber();
+  const totalCostDec = round2(D(directCost.trim() || "0").plus(materialsCostDec));
+  const totalCost = totalCostDec.toNumber();
+  const resolvedServiceCost = directCost.trim()
+    ? round2(D(directCost.trim())).toFixed(2)
+    : !isStockedOutput && consumesMaterials && materialsCostDec.gt(0)
+      ? round2(materialsCostDec).toFixed(2)
+      : "0";
 
   const create = trpc.catalog.createProduct.useMutation();
 
@@ -209,23 +220,40 @@ export default function ServiceForm() {
   const removeLine = (key: number) => setLines((ls) => (ls.length <= 1 ? ls : ls.filter((l) => l.key !== key)));
 
   function autoSku(): string {
-    const base = (sku.trim() || `SVC-${name.trim().slice(0, 6) || "X"}`).toUpperCase().replace(/[^A-Z0-9-]/g, "");
-    return base || "SVC";
+    const explicit = sku.trim().toUpperCase().replace(/[^A-Z0-9-]/g, "");
+    if (explicit) return explicit;
+    const slug = name.trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+    return slug ? `SVC-${slug}-${autoSkuSuffix}` : `SVC-${autoSkuSuffix}`;
   }
 
   function validate(): string | null {
     if (!name.trim()) return "اسم الخدمة مطلوب.";
     if (!unitName.trim()) return "وحدة الخدمة مطلوبة (مثل: ورقة / صورة / خدمة).";
-    if (!retail.trim() && !wholesale.trim() && !government.trim()) return "حدّد سعر بيع واحداً على الأقل.";
+    if (!retail.trim() && !wholesale.trim() && !government.trim()) return "حدد سعر بيع واحدا على الأقل.";
     if (consumesMaterials) {
       const chosen = lines.filter((l) => l.variantId !== "");
-      if (!chosen.length) return "اختر مادةً واحدة على الأقل أو أوقِف «تستهلك مواد خام».";
+      if (!chosen.length) return "اختر مادة واحدة على الأقل أو أوقف خيار تستهلك مواد خام.";
       for (const l of chosen) {
-        if (!(parseFloat(l.qty) > 0)) return "كمية كل مادة يجب أن تكون أكبر من صفر.";
+        if (!D(l.qty).gt(0)) return "كمية كل مادة يجب أن تكون أكبر من صفر.";
       }
       const ids = chosen.map((l) => l.variantId);
-      if (new Set(ids).size !== ids.length) return "مادة مكرّرة في الوصفة — ادمج كميتها في سطر واحد.";
+      if (new Set(ids).size !== ids.length) return "مادة مكررة في الوصفة — ادمج كميتها في سطر واحد.";
     }
+    const sanityCost =
+      !directCost.trim() && consumesMaterials && materialsCostDec.gt(0)
+        ? round2(materialsCostDec).toFixed(2)
+        : resolvedServiceCost;
+    const issues = checkVariantSanity(sanityCost, [
+      {
+        unitName: unitName.trim() || "خدمة",
+        conversionFactor: 1,
+        retail: retail.trim() || null,
+        wholesale: wholesale.trim() || null,
+        government: government.trim() || null,
+      },
+    ]);
+    const blocker = issues.find((i) => i.level === "blocker");
+    if (blocker) return blocker.message;
     return null;
   }
 
@@ -244,13 +272,10 @@ export default function ServiceForm() {
     ];
     const recipe = consumesMaterials
       ? lines
-          .filter((l) => l.variantId !== "" && parseFloat(l.qty) > 0)
+          .filter((l) => l.variantId !== "" && D(l.qty).gt(0))
           .map((l) => ({ inputVariantId: l.variantId as number, qtyPerOutputBase: l.qty.trim() }))
       : undefined;
-    // للبند غير المخزني (isService=true) كلفة مواد الوصفة تُحتسب ذرياً عند البيع؛ حفظها في costPrice يضاعف COGS.
-    const variantCost = isStockedOutput
-      ? directCost.trim() || (materialsCost > 0 ? materialsCost.toFixed(2) : "0")
-      : directCost.trim() || "0";
+    const variantCost = resolvedServiceCost;
     const usedSku = autoSku();
     const submitted = formSignature;
     const res = await create.mutateAsync({
@@ -259,7 +284,6 @@ export default function ServiceForm() {
       categoryId: categoryId === "" ? undefined : Number(categoryId),
       isService: !isStockedOutput,
       showInStore: false,
-      // خاصّةٌ بالناتج المخزنيّ وحده — الخدمة بلا رصيد فلا معنى لبيعٍ بالطلب عليها.
       allowBackorder: isStockedOutput && allowBackorder,
       printService: !isStockedOutput && showInPrintPos,
       showInPrintPos,
@@ -277,6 +301,7 @@ export default function ServiceForm() {
       ],
     });
     setClientRequestId(crypto.randomUUID());
+    setAutoSkuSuffix(crypto.randomUUID().replace(/-/g, "").slice(0, 6).toUpperCase());
     setSavedSig(submitted);
     await Promise.all([
       utils.catalog.posList.invalidate(),

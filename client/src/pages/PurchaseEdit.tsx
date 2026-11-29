@@ -36,6 +36,7 @@ import {
   priceDecimalsMessage,
 } from "@shared/moneyPrecision";
 import { variantDisplayName } from "@shared/variantDisplay";
+import { canViewOperationData } from "@shared/operationPermissions";
 import {
   D,
   fmtAr,
@@ -162,11 +163,21 @@ function stateFromOrder(
   const parsedNotes = splitDocumentNotes(order.notes);
   return {
     ...base,
-    // رقم الأمر الحقيقيّ بدل رقمٍ مولَّد — الحقل للقراءة فقط في الرأس.
     invoiceNumber: order.poNumber,
+    date: order.orderDate
+      ? (order.orderDate instanceof Date
+          ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Baghdad" }).format(order.orderDate)
+          : String(order.orderDate).slice(0, 10))
+      : base.date,
+    dueDate: (order as { dueDate?: string | null }).dueDate ?? "",
+    expectedDeliveryDate: order.expectedDeliveryDate
+      ? (order.expectedDeliveryDate instanceof Date
+          ? order.expectedDeliveryDate.toISOString().slice(0, 10)
+          : String(order.expectedDeliveryDate).slice(0, 10))
+      : "",
     entityId: order.supplierId == null ? null : Number(order.supplierId),
     branchId,
-    paymentTerms: order.settlementType === "CASH" ? "CASH" : "INSTALLMENT",
+    paymentTerms: order.settlementType === "CASH" ? "CASH" : "CREDIT",
     currency: isUsd ? "USD" : "IQD",
     agreedRate: isUsd ? String(order.agreedRate ?? "") : "",
     // قيمة فاتورة المورّد: تُملأ من `usdTotal` للأمر الدولاريّ **فقط** — فهو بالعقد «مبلغ فاتورة
@@ -200,6 +211,9 @@ function editorFingerprint(
   preservingLegacy = false,
 ): string {
   return JSON.stringify({
+    date: state.date,
+    dueDate: state.paymentTerms === "CASH" ? "" : state.dueDate,
+    expectedDeliveryDate: state.expectedDeliveryDate,
     entityId: state.entityId,
     paymentTerms: state.paymentTerms,
     currency: state.currency,
@@ -229,6 +243,7 @@ function editorFingerprint(
 
 export default function PurchaseEdit() {
   const me = trpc.auth.me.useQuery();
+  const showCost = Boolean(me.data && canViewOperationData(me.data, "purchaseCost"));
   const params = useParams();
   const purchaseOrderId = Number(params.id);
   const [, navigate] = useLocation();
@@ -428,7 +443,7 @@ export default function PurchaseEdit() {
       supplierId: state.entityId ?? undefined,
       items: insightItems,
     },
-    { enabled: state.branchId > 0 && insightItems.length > 0 },
+    { enabled: showCost && state.branchId > 0 && insightItems.length > 0 },
   );
 
   const update = trpc.purchases.updateOrder.useMutation({
@@ -588,6 +603,14 @@ export default function PurchaseEdit() {
       expectedVersion: Number(baselineOrder.version),
       revisionReason: revisionReason.trim(),
       supplierId: state.entityId!,
+      orderDate: state.date || undefined,
+      expectedDeliveryDate: state.expectedDeliveryDate.trim()
+        ? state.expectedDeliveryDate.trim()
+        : null,
+      dueDate:
+        state.paymentTerms !== "CASH" && state.dueDate.trim()
+          ? state.dueDate.trim()
+          : null,
       settlementType: state.paymentTerms === "CASH" ? "CASH" : "CREDIT",
       ...(selectedTender ? { tender: selectedTender } : {}),
       taxRatePercent: state.taxEnabled
@@ -661,7 +684,7 @@ export default function PurchaseEdit() {
       statusLabel: PO_STATUS[data.status] ?? data.status,
       paymentTerms: state.paymentTerms === "CASH" ? "CASH" : "CREDIT",
       tender: tenderState.payload,
-      docDate: data.orderDate,
+      docDate: state.date || data.orderDate,
       currency: state.currency,
       agreedRate: state.agreedRate,
       shippingCost,
@@ -711,6 +734,10 @@ export default function PurchaseEdit() {
 
   /* ─── keyboard shortcuts (F2/F4/F9/Esc) — نفس محرّر الإنشاء عدا F12 (لا تفريغ لأمرٍ قائم) ── */
   const containerRef = useRef<HTMLDivElement>(null);
+  const handleSubmitRef = useRef(handleSubmit);
+  handleSubmitRef.current = handleSubmit;
+  const printOrderRef = useRef(printOrder);
+  printOrderRef.current = printOrder;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "F2") {
@@ -722,28 +749,19 @@ export default function PurchaseEdit() {
       }
       if (e.key === "F4") {
         e.preventDefault();
-        if (!update.isPending) handleSubmit();
+        if (!update.isPending) handleSubmitRef.current();
         return;
       }
       if (e.key === "F9") {
         e.preventDefault();
-        printOrder();
+        printOrderRef.current();
         return;
       }
       if (e.key === "Escape" && bulkOpen) setBulkOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    bulkOpen,
-    update.isPending,
-    state,
-    shippingCost,
-    customsCost,
-    shippingFundingSource,
-    tenderState,
-  ]);
+  }, [bulkOpen, update.isPending]);
 
   /* ─── حالات ما قبل المحرّر ──────────────────────────────────────── */
   if (!Number.isFinite(purchaseOrderId) || purchaseOrderId <= 0) {
@@ -874,7 +892,7 @@ export default function PurchaseEdit() {
             branchId={state.branchId}
             tier={state.tier}
             invoiceType={INVOICE_TYPE}
-            showCost={true}
+            showCost={showCost}
             purchaseCurrency={state.currency}
             purchaseRate={state.agreedRate}
             purchasePriceInsights={priceInsights.data}
@@ -981,7 +999,7 @@ export default function PurchaseEdit() {
               <div className="flex justify-between text-muted-foreground">
                 <span>إجمالي فاتورة المورد (دولار)</span>
                 <span dir="ltr" className="font-bold text-foreground">
-                  {fmtAr(totals.grandTotal)} $
+                  {fmtAr(docTotals.total)} $
                 </span>
               </div>
               <div className="mt-1 flex justify-between text-muted-foreground">

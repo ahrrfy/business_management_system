@@ -7,7 +7,11 @@
 //   ٤) أداء الحملات — قمع أُرسل→سُلّم→قُرئ لكل حملة + الكلفة التقديرية مقابل الفعلية.
 // لا اعتماديات جديدة — القمع/التوزيع بأشرطة CSS بسيطة (لا مكتبة رسوم).
 import { useMemo, useState } from "react";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { Input } from "@/components/ui/input";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ReportShell, type KpiItem, type KpiTone } from "@/components/reports/ReportShell";
@@ -21,7 +25,7 @@ import { exportRows } from "@/lib/export";
 import { fmtAr, formatIqd } from "@/lib/money";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { notify } from "@/lib/notify";
-type TaskKind = "SERVICE_REQUEST" | "SUPPORT" | "INQUIRY" | "FOLLOW_UP" | "INTERNAL";
+import { RECEPTION_CHANNELS, receptionChannelLabel, type ReceptionChannel } from "@shared/receptionChannel";
 const KIND_LABEL: Record<string, string> = {
   SERVICE_REQUEST: "طلب خدمة",
   SUPPORT: "دعم",
@@ -29,6 +33,13 @@ const KIND_LABEL: Record<string, string> = {
   FOLLOW_UP: "متابعة",
   INTERNAL: "داخلية",
 };
+function resolveKindLabel(k: string): string {
+  if (KIND_LABEL[k]) return KIND_LABEL[k];
+  if ((RECEPTION_CHANNELS as readonly string[]).includes(k)) {
+    return receptionChannelLabel(k as ReceptionChannel);
+  }
+  return k;
+}
 import { Star } from "lucide-react";
 
 type TaskResponseData = RouterOutputs["reports"]["whatsappTaskResponse"];
@@ -116,8 +127,8 @@ const kindColumns: ColumnDef<KindRow, unknown>[] = [
   {
     id: "kind",
     header: "النوع",
-    accessorFn: (k) => KIND_LABEL[k.kind as TaskKind] ?? k.kind,
-    cell: ({ row }) => <span className="font-medium">{KIND_LABEL[row.original.kind as TaskKind] ?? row.original.kind}</span>,
+    accessorFn: (k) => resolveKindLabel(k.kind),
+    cell: ({ row }) => <span className="font-medium">{resolveKindLabel(row.original.kind)}</span>,
   },
   { id: "totalTasks", header: "المهام", accessorFn: (k) => fmtAr(k.totalTasks), meta: { kind: "number" }, cell: ({ row }) => fmtAr(row.original.totalTasks) },
   {
@@ -225,7 +236,7 @@ function campaignColumns(branchName: (id: number | null) => string): ColumnDef<C
     },
     {
       id: "actualCost",
-      header: "الكلفة الفعلية",
+      header: "كلفة المرسل (تقديرية)",
       accessorFn: (r) => formatIqd(r.actualCost),
       meta: { kind: "money" },
       cell: ({ row }) => formatIqd(row.original.actualCost),
@@ -239,15 +250,16 @@ export default function WhatsappHubReport() {
   const [branchId, setBranchId] = useState<number | "">("");
   const [tab, setTab] = useState<TabKey>("response");
 
+  const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
-  const input = { from, to, branchId: branchId ? Number(branchId) : undefined };
+  const input = { from, to, branchId: resolveScopedBranchFilter(me.data, branchId) };
 
   const taskResponseQ = trpc.reports.whatsappTaskResponse.useQuery(input, { staleTime: 60_000 });
   const agentVolumeQ = trpc.reports.whatsappAgentVolume.useQuery(input, { staleTime: 60_000 });
   const csatQ = trpc.reports.whatsappCsat.useQuery(input, { staleTime: 60_000 });
   const campaignQ = trpc.reports.whatsappCampaignPerformance.useQuery(input, { staleTime: 60_000 });
 
-  const branchLabel = branchId ? (branches.data?.find((b) => b.id === branchId)?.name ?? String(branchId)) : "الكل";
+  const branchLabel = resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل");
   const branchName = (id: number | null): string => {
     if (id == null) return "عام (كل الفروع)";
     return branches.data?.find((b) => b.id === id)?.name ?? String(id);
@@ -313,7 +325,7 @@ export default function WhatsappHubReport() {
       { label: "معدّل التسليم", value: fmtPctStr(s.deliveryRatePct), tone: pctTone(s.deliveryRatePct, 80, 50) },
       { label: "معدّل القراءة", value: fmtPctStr(s.readRatePct), tone: "info" },
       { label: "معدّل الفشل", value: fmtPctStr(s.failureRatePct), tone: Number(s.failureRatePct) > 10 ? "negative" : "default" },
-      { label: "الكلفة الفعلية", value: formatIqd(s.actualCost), tone: "info", hint: `تقديرية ${formatIqd(s.costEstimate)}` },
+      { label: "كلفة المرسل (تقديرية)", value: formatIqd(s.actualCost), tone: "info", hint: `الجمهور المستهدف ${formatIqd(s.costEstimate)}` },
     ];
   }, [tab, taskResponseQ.data, agentVolumeQ.data, csatQ.data, campaignQ.data]);
 
@@ -329,7 +341,7 @@ export default function WhatsappHubReport() {
         title: "تقارير مركز واتساب — الاستجابة والحل",
         meta: periodMeta,
         columns: [
-          { key: "kind", header: "النوع", map: (r) => KIND_LABEL[r.kind as TaskKind] ?? r.kind },
+          { key: "kind", header: "النوع", map: (r) => resolveKindLabel(r.kind) },
           { key: "totalTasks", header: "المهام", map: (r) => r.totalTasks },
           { key: "firstResponseAvgMinutes", header: "أول ردّ (متوسط)", map: (r) => fmtMinutes(r.firstResponseAvgMinutes) },
           { key: "firstResponseP50Minutes", header: "أول ردّ P50", map: (r) => fmtMinutes(r.firstResponseP50Minutes) },
@@ -391,8 +403,8 @@ export default function WhatsappHubReport() {
           { key: "skippedOptout", header: "انسحب" },
           { key: "deliveryRatePct", header: "معدّل التسليم %", map: (r) => r.deliveryRatePct },
           { key: "readRatePct", header: "معدّل القراءة %", map: (r) => r.readRatePct },
-          { key: "costEstimate", header: "الكلفة التقديرية", money: true, map: (r) => Number(r.costEstimate) },
-          { key: "actualCost", header: "الكلفة الفعلية", money: true, map: (r) => Number(r.actualCost) },
+          { key: "costEstimate", header: "كلفة الجمهور التقديرية", money: true, map: (r) => Number(r.costEstimate) },
+          { key: "actualCost", header: "كلفة المرسل (تقديرية)", money: true, map: (r) => Number(r.actualCost) },
         ],
         totalsRow: campaignQ.data?.summary
           ? {
@@ -442,7 +454,7 @@ export default function WhatsappHubReport() {
           { key: "reopened", label: "إعادة الفتح", align: "left" },
         ],
         rows: rows.map((r) => ({
-          kind: KIND_LABEL[r.kind as TaskKind] ?? r.kind,
+          kind: resolveKindLabel(r.kind),
           totalTasks: fmtAr(r.totalTasks),
           firstResponseAvg: fmtMinutes(r.firstResponseAvgMinutes),
           resolutionAvg: fmtMinutes(r.resolutionAvgMinutes),
@@ -513,8 +525,8 @@ export default function WhatsappHubReport() {
           { key: "delivered", label: "سُلّم", align: "left" },
           { key: "read", label: "قُرئ", align: "left" },
           { key: "failed", label: "فشل", align: "left" },
-          { key: "deliveryRate", label: "معدّل التسليم", align: "left" },
-          { key: "actualCost", label: "الكلفة الفعلية", align: "left" },
+          { key: "deliveryRate", label: "معدل التسليم", align: "left" },
+          { key: "actualCost", label: "كلفة المرسل (تقديرية)", align: "left" },
         ],
         rows: rows.map((r) => ({
           name: r.name,
@@ -532,7 +544,7 @@ export default function WhatsappHubReport() {
           ? [
               { label: "مستلمون", value: fmtAr(s.totalRecipients) },
               { label: "معدّل التسليم", value: fmtPctStr(s.deliveryRatePct) },
-              { label: "الكلفة الفعلية", value: formatIqd(s.actualCost), large: true, bold: true },
+              { label: "كلفة المرسل (تقديرية)", value: formatIqd(s.actualCost), large: true, bold: true },
             ]
           : undefined,
         emptyText: "لا حملات في هذا النطاق.",
@@ -562,10 +574,14 @@ export default function WhatsappHubReport() {
           </div>
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
-              <option value="">الكل</option>
-              {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
-            </AppSelect>
+            <ScopedBranchSelect
+              className="h-9"
+              user={me.data}
+              branches={branches.data}
+              value={String(branchId)}
+              onValueChange={(next) => setBranchId(next ? Number(next) : "")}
+              allOptionLabel="الكل"
+            />
           </div>
         </div>
       }

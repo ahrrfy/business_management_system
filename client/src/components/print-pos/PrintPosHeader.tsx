@@ -20,8 +20,9 @@ import { OfflineSyncChip } from "@/components/offline/OfflineSyncChip";
 import { openCashDrawer, isWebUsbSupported } from "@/lib/printing/print";
 import { notify } from "@/lib/notify";
 import { PrintCustomerPhoneSection } from "./PrintCustomerPhoneSection";
-import type { OrderChannel } from "./PrintChannelCustomerBar";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
+
+export type OrderChannel = "WALK_IN" | "WHATSAPP" | "TELEGRAM" | "PHONE";
 
 const SHOP = "الرؤية العربية";
 const DEPT = "قسم الطباعة والاستنساخ";

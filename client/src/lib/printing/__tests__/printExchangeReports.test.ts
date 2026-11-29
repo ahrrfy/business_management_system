@@ -85,7 +85,7 @@ describe("مطبوعات وتقارير وحدة الصيرفة (A4 الرسمي
       expect(html).toContain("النقد الدولاري الفعلي حسب الفرع");
       expect(html).toContain("EX-001");
       expect(html).toContain("إيداع");
-      expect(html).toContain("حفظ كملف PDF");
+      expect(html).toContain("طباعة / حفظ PDF");
       expect(html).toContain("طباعة المستند");
     });
   });

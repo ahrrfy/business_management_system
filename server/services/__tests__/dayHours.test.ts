@@ -333,6 +333,18 @@ describe("الإسناد الذكي لبصمات ما بعد منتصف اللي
     expect(day2AfterEarlyMorning.checkOut).toBe("13:30");
     expect(day2AfterEarlyMorning.hours).toBe("8.50");
     expect(day2AfterEarlyMorning.needsReview).toBe(false);
+
+    const day3AfterTwoEarlyMornings = computeDayHours(["2026-10-08 05:00:00", "2026-10-08 13:30:00"], 12, 8, {
+      enabled: false,
+      cutoffHour: 8,
+      smartCrossMidnight: true,
+      prevDayPunches: ["2026-10-07 05:30:00", "2026-10-07 17:00:00"],
+      prevPrevDayPunches: ["2026-10-06 05:30:00", "2026-10-06 17:00:00"],
+    });
+    expect(day3AfterTwoEarlyMornings.checkIn).toBe("05:00");
+    expect(day3AfterTwoEarlyMornings.checkOut).toBe("13:30");
+    expect(day3AfterTwoEarlyMornings.hours).toBe("8.50");
+    expect(day3AfterTwoEarlyMornings.needsReview).toBe(false);
   });
 
   it("يدعم سلسلة ٣ ليالٍ متتالية عابرة لمنتصف الليل حيث يحتوي اليوم الأوسط على بصمة انصراف الفجر + بصمة دخول العصر", () => {

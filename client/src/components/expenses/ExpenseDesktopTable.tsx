@@ -6,7 +6,7 @@ import { TableEmptyRow } from "@/components/PageState";
 import { RowActions, type RowAction } from "@/components/list";
 import { FinancialCellProvenanceHover } from "@/components/financial";
 import { fmtDate, fmtDateTime } from "@/lib/date";
-import { fmt } from "@/lib/money";
+import { D, fmt } from "@/lib/money";
 import { ExpenseTracePanel } from "./ExpenseTracePanel";
 import {
   APPROVAL_LABEL,
@@ -124,10 +124,12 @@ export function ExpenseDesktopTable({
                           dir="ltr"
                         >
                           {fmt(
-                            group.entries.reduce(
-                              (sum, entry) => sum + Number(entry.row.amount),
-                              0,
-                            ),
+                            group.entries
+                              .reduce(
+                                (sum, entry) => sum.plus(D(entry.row.amount || 0)),
+                                D(0),
+                              )
+                              .toFixed(2),
                           )}
                         </span>
                       </span>

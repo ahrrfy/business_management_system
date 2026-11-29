@@ -26,7 +26,7 @@ import { createConsignmentNote } from "../consignment/noteService";
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 import { markWorkOrderReady } from "../workOrder/lifecycle";
 import { sendViaApi as sendArViaApi } from "../arRemindersService";
 import { sendViaApi as sendApViaApi } from "../apRemindersService";

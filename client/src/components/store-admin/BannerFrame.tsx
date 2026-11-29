@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { hasStorefrontAnalyticsConsent } from "@/components/storefront/storefrontCatalogModel";
 import { trpc } from "@/lib/trpc";
 
 export type StoreBannerCreative = {
@@ -65,7 +66,7 @@ export function BannerFrame({
   const key = `store-banner-impression:${banner.id}:${slideKey}:${metricPlacement}:${new Date().toISOString().slice(0, 10)}`;
 
   useEffect(() => {
-    if (preview || !active || banner.id <= 0 || !ref.current || sessionStorage.getItem(key)) return;
+    if (preview || !active || banner.id <= 0 || !hasStorefrontAnalyticsConsent() || !ref.current || sessionStorage.getItem(key)) return;
     const node = ref.current;
     let timer: number | undefined;
     const observer = new IntersectionObserver(
@@ -76,7 +77,7 @@ export function BannerFrame({
           return;
         }
         timer = window.setTimeout(() => {
-          if (!sessionStorage.getItem(key)) {
+          if (hasStorefrontAnalyticsConsent() && !sessionStorage.getItem(key)) {
             sessionStorage.setItem(key, "1");
             track.mutate({ bannerId: banner.id, placement: metricPlacement, event: "IMPRESSION" });
           }
@@ -202,7 +203,7 @@ export function BannerFrame({
       e.preventDefault();
       return;
     }
-    if (banner.id > 0) {
+    if (banner.id > 0 && hasStorefrontAnalyticsConsent()) {
       track.mutate({ bannerId: banner.id, placement: metricPlacement, event: "CLICK" });
     }
     if (

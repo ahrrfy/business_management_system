@@ -52,6 +52,8 @@ export interface ReplayOfflineSaleInput {
   /** ش٤: سلطة البيع تحت التكلفة لعنصرٍ عُلِّق FORBIDDEN — يضبطها الراوتر بعد
    *  verifyManagerApproval (أو تلقائياً للمدير/الأدمن المرحِّل). */
   priceOverrideApproved?: boolean;
+  managerOverrideByUserId?: number;
+  priceApprovedBy?: number | null;
   salesRepId?: number | null;
   attribution?: CreateSaleInput["attribution"];
   unverifiedOriginalCapturedByUserId?: number | null;
@@ -108,6 +110,12 @@ export function offlineSaleInput(
     },
     allowNegativeStock: true,
     priceOverrideApproved: input.priceOverrideApproved ?? false,
+    ...(input.managerOverrideByUserId != null
+      ? { managerOverrideByUserId: input.managerOverrideByUserId }
+      : {}),
+    ...(input.priceApprovedBy !== undefined
+      ? { priceApprovedBy: input.priceApprovedBy }
+      : {}),
     ...(input.salesRepId != null ? { salesRepId: input.salesRepId } : {}),
     ...(input.attribution != null ? { attribution: input.attribution } : {}),
     // يُمرَّر من مسار استرداد المدير فقط، من submittedByUserId الخادمي لا من payload العميل.

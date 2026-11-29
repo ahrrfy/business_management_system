@@ -105,7 +105,6 @@ export async function listEmployeeDocuments(
   employeeId: number,
   scopedBranchId?: number | null,
 ) {
-  await syncDocumentExpiry(undefined, baghdadToday());
   const db = requireDb();
   const conds = [eq(employeeDocuments.employeeId, employeeId)];
   if (scopedBranchId != null) {
@@ -137,10 +136,14 @@ export async function listEmployeeDocuments(
     .orderBy(desc(employeeDocuments.createdAt));
 
   const today = baghdadToday();
-  return rows.map((r) => ({
-    ...r,
-    calculatedStatus: computeDocumentStatus(r.expiryDate, r.alertDaysBefore, today),
-  }));
+  return rows.map((r) => {
+    const calculatedStatus = computeDocumentStatus(r.expiryDate, r.alertDaysBefore, today);
+    return {
+      ...r,
+      status: calculatedStatus === "EXPIRED" ? ("EXPIRED" as const) : r.status,
+      calculatedStatus,
+    };
+  });
 }
 
 /** استعلام مستند بالمعرّف مع دعم عزل الفروع. */
@@ -180,9 +183,11 @@ export async function getDocumentById(
 
   if (!row) return null;
   const today = baghdadToday();
+  const calculatedStatus = computeDocumentStatus(row.expiryDate, row.alertDaysBefore, today);
   return {
     ...row,
-    calculatedStatus: computeDocumentStatus(row.expiryDate, row.alertDaysBefore, today),
+    status: calculatedStatus === "EXPIRED" ? ("EXPIRED" as const) : row.status,
+    calculatedStatus,
   };
 }
 
@@ -193,6 +198,7 @@ export async function addEmployeeDocument(actor: MaybeScopedActor, input: AddDoc
     await lockHrEmployeeTx(tx, currentActor, input.employeeId);
 
     const today = baghdadToday();
+    await syncDocumentExpiry(tx, today);
     const alertDays = input.alertDaysBefore ?? 30;
     const status = computeDocumentStatus(input.expiryDate, alertDays, today);
 
@@ -240,6 +246,7 @@ export async function updateEmployeeDocument(actor: MaybeScopedActor, input: Upd
 
     await lockHrEmployeeTx(tx, currentActor, doc.employeeId);
     const today = baghdadToday();
+    await syncDocumentExpiry(tx, today);
     const expiry = input.expiryDate !== undefined ? input.expiryDate : doc.expiryDate;
     const alertDays = input.alertDaysBefore !== undefined ? input.alertDaysBefore : doc.alertDaysBefore;
     const status = computeDocumentStatus(expiry, alertDays, today);
@@ -298,7 +305,6 @@ export async function getExpiringDocumentsAlerts(
   withinDays: number = 30,
   scopedBranchId?: number | null,
 ) {
-  await syncDocumentExpiry(undefined, baghdadToday());
   const db = requireDb();
   const todayStr = baghdadToday();
   const targetDate = new Date(`${todayStr}T00:00:00Z`);

@@ -236,13 +236,20 @@ export function classifySeverity(cost: string | number | null | undefined, refs:
   const o = parseMoneyDecimal(refs.oldCost ?? null);
   const narrowThreshold = new Decimal(1).div(NARROW_MARGIN_RATIO);
   const cats: CostChangeSeverity[] = [];
-  for (const ref of [r, o]) {
-    if (!ref || ref.lte(0)) continue;
-    const ratio = c.div(ref);
+  if (r && r.gt(0)) {
+    const ratio = c.div(r);
     if (ratio.gte(COST_CATASTROPHIC_RATIO)) cats.push("catastrophic");
     else if (ratio.gte(COST_ABOVE_RETAIL_HARD_RATIO)) cats.push("blocker");
     else if (ratio.gt(COST_ABOVE_RETAIL_RATIO)) cats.push("warning");
     else if (ratio.gt(narrowThreshold)) cats.push("info");
+    else cats.push("ok");
+  }
+  if (o && o.gt(0)) {
+    const ratio = Decimal.max(c.div(o), o.div(c));
+    if (ratio.gte(COST_CATASTROPHIC_RATIO)) cats.push("catastrophic");
+    else if (ratio.gte(COST_ABOVE_RETAIL_HARD_RATIO)) cats.push("blocker");
+    else if (ratio.gt(COST_ABOVE_RETAIL_RATIO)) cats.push("warning");
+    else if (c.div(o).gt(narrowThreshold)) cats.push("info");
     else cats.push("ok");
   }
   if (cats.includes("catastrophic")) return "catastrophic";

@@ -621,34 +621,6 @@ describe("ش١٢ — الحوكمة والذرّية", () => {
       .where(eq(s.auditLogs.action, "digitalCards.reversal.approved"));
     expect(logs).toHaveLength(1);
   });
-
-  it("reversal cancels the subscription contract tied to the reversed invoice item", async () => {
-    const { sale, ids } = await issued();
-    const [detail] = await db().select().from(s.digitalSaleDetails)
-      .where(eq(s.digitalSaleDetails.id, ids[0]));
-    await db().insert(s.customers).values({ id: 10, name: "Student" });
-    await db().insert(s.digitalSubscriptionContracts).values({
-      offeringId: Number(detail.offeringId),
-      branchId: 1,
-      invoiceId: sale.invoiceId,
-      invoiceItemId: Number(detail.invoiceItemId),
-      studentCustomerId: 10,
-      studentNameSnapshot: "Student",
-      durationDays: 30,
-      startsAt: new Date("2026-08-01T00:00:00Z"),
-      expiresAt: new Date("2026-08-31T00:00:00Z"),
-      createdBy: 1,
-    });
-
-    await withTx((tx) => reversalService.approveReversal(tx, {
-      invoiceId: sale.invoiceId,
-      detailIds: ids,
-      reason: "provider cancelled the issued subscription",
-    }, mgr));
-
-    const [contract] = await db().select().from(s.digitalSubscriptionContracts);
-    expect(contract.status).toBe("CANCELLED");
-  });
 });
 
 /**

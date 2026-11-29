@@ -26,9 +26,11 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { confirm } from "@/lib/confirm";
 import { currentBaghdadMonth } from "@/lib/businessMonth";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { baghdadTodayYmd } from "@shared/hr";
 import { fmtDate } from "@/lib/date";
 import { iqd } from "@/lib/hr/ui";
+import { newClientRequestId } from "@/lib/countQueue";
 import { D, fmtAr, moneyInput } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -110,11 +112,12 @@ export function EmployeeEnterpriseOperationsTab({
   // Modal Dialogs
   const [openTransfer, setOpenTransfer] = useState(false);
   const [openSpotBonus, setOpenSpotBonus] = useState(false);
+  const branchesQ = trpc.branches.list.useQuery(undefined, { enabled: openTransfer });
 
   // Loan State
   const [loanAmount, setLoanAmount] = useState("");
   const [loanReason, setLoanReason] = useState("");
-  const loanRequestIdRef = useRef(crypto.randomUUID());
+  const loanRequestIdRef = useRef(newClientRequestId());
   const effectiveUserId = currentUserId ?? me.data?.id;
   const advanceCapacity = advanceCapacityQ.data?.capacity;
   const loanMaxAvailable = D(advanceCapacity?.maxAvailable ?? 0);
@@ -128,11 +131,14 @@ export function EmployeeEnterpriseOperationsTab({
     setLoanAmount("");
     setLoanReason("");
     setLoanPeriod(currentBaghdadMonth());
-    loanRequestIdRef.current = crypto.randomUUID();
+    loanRequestIdRef.current = newClientRequestId();
   }, [employeeId]);
 
   // Transfer State
-  const [toBranchId, setToBranchId] = useState<string>("");
+  const [toBranchId, setToBranchId] = useState<string>(() => (branchId ? String(branchId) : ""));
+  useEffect(() => {
+    setToBranchId(branchId ? String(branchId) : "");
+  }, [branchId, employeeId]);
   const [toDepartment, setToDepartment] = useState("");
   const [toPosition, setToPosition] = useState("");
   const [transferDate, setTransferDate] = useState(() => baghdadTodayYmd());
@@ -154,7 +160,7 @@ export function EmployeeEnterpriseOperationsTab({
   const createLoanMut = trpc.hrEnterprise.loans.request.useMutation({
     onSuccess: async () => {
       const createdPeriod = currentBaghdadMonth();
-      loanRequestIdRef.current = crypto.randomUUID();
+      loanRequestIdRef.current = newClientRequestId();
       notify.ok(
         "تم تسجيل طلب السلفة بلا أثر نقدي؛ ينتظر الاعتماد ثم الصرف من درج الوردية",
       );
@@ -231,9 +237,13 @@ export function EmployeeEnterpriseOperationsTab({
   const approveTransferMut = trpc.hrEnterprise.transfers.approve.useMutation({
     onSuccess: async () => {
       notify.ok(
-        "تم اعتماد قرار النقل، وسيتم تحديث فرع وقسم الموظف تلقائياً عند حلول تاريخ النفاذ",
+        "تم اعتماد قرار النقل، وسيتم تحديث فرع وقسم الموظف تلقائيا عند حلول تاريخ النفاذ",
       );
-      await utils.hrEnterprise.transfers.list.invalidate({ employeeId });
+      await Promise.all([
+        utils.hrEnterprise.transfers.list.invalidate({ employeeId }),
+        utils.employees.get.invalidate({ id: employeeId }),
+        utils.employees.list.invalidate(),
+      ]);
     },
     onError: (err) => notify.err(err),
   });
@@ -258,10 +268,24 @@ export function EmployeeEnterpriseOperationsTab({
   });
 
   const payCashBonusMut = trpc.hrEnterprise.spotBonuses.payCash.useMutation({
+    onSuccess: async (res) => {
+      if ((res as { status?: string })?.status === "PENDING_APPROVAL") {
+        notify.ok(
+          "تم تسجيل سند صرف المكافأة بانتظار اعتماد المالك لتجاوز سقف الصرف",
+        );
+      } else {
+        notify.ok(
+          "تم صرف المكافأة الفورية وإنشاء سند الصرف والقيد المحاسبي",
+        );
+      }
+      await utils.hrEnterprise.spotBonuses.list.invalidate({ employeeId });
+    },
+    onError: (err) => notify.err(err),
+  });
+
+  const cancelBonusMut = trpc.hrEnterprise.spotBonuses.cancel.useMutation({
     onSuccess: async () => {
-      notify.ok(
-        "تم صرف المكافأة الفورية نقداً وإنشاء سند الصرف والقيد المحاسبي",
-      );
+      notify.ok("تم إلغاء المكافأة الفورية");
       await utils.hrEnterprise.spotBonuses.list.invalidate({ employeeId });
     },
     onError: (err) => notify.err(err),
@@ -372,7 +396,7 @@ export function EmployeeEnterpriseOperationsTab({
                 <TableBody>
                   {loansQ.data.map((loan) => (
                     <TableRow
-                      key={`${loan.financiallyDisbursed ? "advance" : "request"}-${loan.id}`}
+                      key={loan.rowKey}
                     >
                       <TableCell
                         dir="ltr"
@@ -719,7 +743,7 @@ export function EmployeeEnterpriseOperationsTab({
                               <Button
                                 variant="outline"
                                 size="sm"
-                                className="h-7 text-xs text-emerald-600 hover:text-emerald-700"
+                                className="h-7 text-xs text-primary"
                                 disabled={
                                   !can("hrEnterprise.spotBonuses.payCash") ||
                                   payCashBonusMut.isPending
@@ -731,7 +755,7 @@ export function EmployeeEnterpriseOperationsTab({
                                       : "DRAWER";
                                   const ok = await confirm({
                                     title: "صرف مكافأة استثنائية",
-                                    description: `هل أنت متأكد من صرف المكافأة #${b.id} نقداً (${cashBucket === "TREASURY" ? "من الخزينة" : "من الدرج"}) بمبلغ ${iqd(b.amount)} د.ع؟`,
+                                    description: `هل أنت متأكد من صرف المكافأة #${b.id} (${cashBucket === "TREASURY" ? "من الخزينة" : "من الدرج"}) بمبلغ ${iqd(b.amount)} د.ع؟`,
                                     confirmText:
                                       cashBucket === "TREASURY"
                                         ? "صرف من الخزينة"
@@ -749,6 +773,28 @@ export function EmployeeEnterpriseOperationsTab({
                                   : "صرف من الدرج"}
                               </Button>
                             )}
+                          {(b.status === "DRAFT" || b.status === "APPROVED") && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 text-xs text-destructive hover:text-destructive"
+                              disabled={
+                                !can("hrEnterprise.spotBonuses.approve") ||
+                                cancelBonusMut.isPending
+                              }
+                              onClick={async () => {
+                                const ok = await confirm({
+                                  title: "إلغاء المكافأة الفورية",
+                                  description: `هل أنت متأكد من إلغاء المكافأة #${b.id}؟`,
+                                  confirmText: "إلغاء المكافأة",
+                                  variant: "danger",
+                                });
+                                if (ok) cancelBonusMut.mutate({ id: b.id });
+                              }}
+                            >
+                              إلغاء
+                            </Button>
+                          )}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -781,7 +827,7 @@ export function EmployeeEnterpriseOperationsTab({
                     className="text-sm font-bold tabular-nums mt-1"
                     dir="ltr"
                   >
-                    {iqd(Number(basicSalary ?? 0) + Number(allowances ?? 0))}
+                    {iqd(D(basicSalary ?? 0).plus(D(allowances ?? 0)).toFixed(2))}
                   </div>
                 </div>
 
@@ -972,7 +1018,7 @@ export function EmployeeEnterpriseOperationsTab({
                   loanOverAvailable
                 }
               >
-                {createLoanMut.isPending ? "جاري الإرسال..." : "إرسال الطلب"}
+                {createLoanMut.isPending ? ACTION_LABELS.saving : "ارسال الطلب"}
               </Button>
             </DialogFooter>
           </form>
@@ -1040,6 +1086,24 @@ export function EmployeeEnterpriseOperationsTab({
                 </div>
               </div>
 
+              <div className="space-y-1.5">
+                <Label htmlFor="to-branch">الفرع المنقول اليه</Label>
+                <AppSelect
+                  id="to-branch"
+                  value={toBranchId}
+                  onValueChange={setToBranchId}
+                >
+                  <option value="">الفرع الحالي دون تغيير</option>
+                  {(branchesQ.data ?? [])
+                    .filter((b) => b.isActive !== false)
+                    .map((b) => (
+                      <option key={b.id} value={String(b.id)}>
+                        {b.name}
+                      </option>
+                    ))}
+                </AppSelect>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="to-dept">القسم الجديد</Label>
@@ -1087,7 +1151,7 @@ export function EmployeeEnterpriseOperationsTab({
                   createTransferMut.isPending
                 }
               >
-                {createTransferMut.isPending ? "جاري الحفظ..." : "تسجيل القرار"}
+                {createTransferMut.isPending ? ACTION_LABELS.saving : "تسجيل القرار"}
               </Button>
             </DialogFooter>
           </form>
@@ -1140,7 +1204,7 @@ export function EmployeeEnterpriseOperationsTab({
                   onValueChange={(v: any) => setBonusDisbursementType(v)}
                 >
                   <option value="CASH_TREASURY">
-                    سند صرف مباشر من الخزينة (صندوق الفرع)
+                    صرف نقدي مباشر (درج الوردية أو الخزينة)
                   </option>
                   <option value="PAYROLL_ADDITION">
                     إضافة لبند مكافآت مسير الرواتب الشهري

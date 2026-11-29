@@ -905,7 +905,7 @@ export function buildInstantGiftWhatsAppMessage(p: InstantGiftWhatsAppParams): s
   }
   lines.push(
     "",
-    "يمكنكم استخدام هذه القسيمة عند المحاسبة في أي من فروعنا.",
+    "يمكنكم استخدام هذه القسيمة على فواتير المبيعات عند المحاسبة في اي من فروعنا او المتجر الالكتروني.",
     "أهلاً وسهلاً بكم دائماً!",
     "",
     COMPANY_NAME,

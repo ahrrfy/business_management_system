@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { computeTreasuryCashBalance } from "../cash/cashAvailability";
-import { createPurchaseOrder, receivePurchase } from "../purchaseService";
+import { createPurchaseOrder } from "../purchaseService";
+import { receivePurchase } from "./helpers/legacyReceiveFixture";
 import {
   decidePurchaseOrderControl,
   submitPurchaseOrderForApproval,
@@ -469,64 +470,6 @@ describe("أمر الشراء النقدي — مسار المال الكامل"
         .currentBalance,
     ).toBe("0.00");
     expect(await treasuryBalance()).toBe("4000.00");
-  });
-
-  it("يبقي قيد CASH التاريخي غير الموسوم على AP حتى تُعتمد دفعته القديمة بأمان", async () => {
-    const created = await createApprovedPurchaseOrder({
-      supplierId: 1,
-      branchId: 1,
-      settlementType: "CASH",
-      items: [
-        { variantId: 1, productUnitId: 1, quantity: "10", unitPrice: "100.00" },
-      ],
-    });
-    await db()
-      .insert(s.accountingEntries)
-      .values({
-        entryType: "PURCHASE",
-        branchId: 1,
-        purchaseOrderId: created.purchaseOrderId,
-        supplierId: 1,
-        amount: "1000.00",
-        cost: "1000.00",
-        entryDate: "2026-08-22",
-        dedupeKey: `TEST:LEGACY:CASH:${created.purchaseOrderId}`,
-      });
-    await db()
-      .update(s.suppliers)
-      .set({ currentBalance: "1000.00" })
-      .where(eq(s.suppliers.id, 1));
-    await db()
-      .update(s.purchaseOrders)
-      .set({ status: "RECEIVED" })
-      .where(eq(s.purchaseOrders.id, created.purchaseOrderId));
-
-    const request = await payPurchaseOrder(
-      {
-        purchaseOrderId: created.purchaseOrderId,
-        amount: "1000.00",
-        method: "CASH",
-        clientRequestId: "legacy-cash-po-payment",
-      },
-      creator,
-    );
-    await approveVoucher(request.paymentRequestReceiptId, approver);
-
-    const entries = await db()
-      .select()
-      .from(s.accountingEntries)
-      .where(eq(s.accountingEntries.purchaseOrderId, created.purchaseOrderId))
-      .orderBy(asc(s.accountingEntries.id));
-    expect(entries.map((entry) => entry.purchaseLiabilityAccount)).toEqual([
-      null,
-      "AP",
-    ]);
-    expect(
-      (await db().select().from(s.suppliers).where(eq(s.suppliers.id, 1)))[0]
-        .currentBalance,
-    ).toBe("0.00");
-    expect(await treasuryBalance()).toBe("4000.00");
-    expect(await reconcileSupplierBalances()).toEqual([]);
   });
 
   it("الاستلام الجزئي ينشئ طلباً بقيمة كل دفعة، ويقبل اعتماد الطلبات بأي ترتيب", async () => {

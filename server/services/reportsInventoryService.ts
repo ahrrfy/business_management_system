@@ -209,8 +209,9 @@ export async function getStockStatus(
   if (opts.branchId) conds.push(sql`bs.branchId = ${opts.branchId}`);
   // التنبيهات فقط = نفد أو منخفض ⇒ فلتر صفّيّ في WHERE (لا HAVING لأن لا GROUP BY ⇒
   // HAVING بلا تجميع يطوي النتيجة لصفّ واحد). منخفض = minStock>0 و qty<=minStock.
+  const effMinStock = sql`COALESCE(vbt.minStock, pv.minStock, 0)`;
   if (opts.onlyAlerts) {
-    conds.push(sql`(bs.quantity <= 0 OR (COALESCE(pv.minStock, 0) > 0 AND bs.quantity <= pv.minStock))`);
+    conds.push(sql`(bs.quantity <= 0 OR (${effMinStock} > 0 AND bs.quantity <= ${effMinStock}))`);
   }
   const where = sql.join(conds, sql` AND `);
 
@@ -221,7 +222,7 @@ export async function getStockStatus(
       SELECT
         bs.variantId AS variantId,
         bs.quantity AS quantity,
-        COALESCE(pv.minStock, 0) AS minStock,
+        ${effMinStock} AS minStock,
         pv.variantName AS variantName,
         pv.color AS color,
         pv.size AS size,
@@ -230,12 +231,13 @@ export async function getStockStatus(
         b.name AS branchName,
         CASE
           WHEN bs.quantity <= 0 THEN 0
-          WHEN COALESCE(pv.minStock, 0) > 0 AND bs.quantity <= pv.minStock THEN 1
+          WHEN ${effMinStock} > 0 AND bs.quantity <= ${effMinStock} THEN 1
           ELSE 2
         END AS statusRank
       FROM branchStock bs
       JOIN productVariants pv ON pv.id = bs.variantId
       JOIN products p ON p.id = pv.productId
+      LEFT JOIN variantBranchThresholds vbt ON vbt.variantId = pv.id AND vbt.branchId = bs.branchId
       LEFT JOIN branches b ON b.id = bs.branchId
       WHERE ${where}
       ORDER BY statusRank ASC, bs.quantity ASC
@@ -264,10 +266,11 @@ export async function getStockStatus(
     await db.execute(sql`
       SELECT
         SUM(CASE WHEN bs.quantity <= 0 THEN 1 ELSE 0 END) AS outCount,
-        SUM(CASE WHEN bs.quantity > 0 AND COALESCE(pv.minStock, 0) > 0 AND bs.quantity <= pv.minStock THEN 1 ELSE 0 END) AS lowCount
+        SUM(CASE WHEN bs.quantity > 0 AND ${effMinStock} > 0 AND bs.quantity <= ${effMinStock} THEN 1 ELSE 0 END) AS lowCount
       FROM branchStock bs
       JOIN productVariants pv ON pv.id = bs.variantId
       JOIN products p ON p.id = pv.productId
+      LEFT JOIN variantBranchThresholds vbt ON vbt.variantId = pv.id AND vbt.branchId = bs.branchId
       LEFT JOIN branches b ON b.id = bs.branchId
       WHERE ${where}
     `),

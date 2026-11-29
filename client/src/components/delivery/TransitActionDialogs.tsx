@@ -25,15 +25,15 @@ type InTransitRow = RouterOutputs["delivery"]["inTransit"]["rows"][number];
  *   ١) «قَبَض المطلوب كاملاً» — زرٌّ رئيسٌ بلا حقول.
  *   ٢) «مبلغ مختلف» — مبلغ + سبب عجز إلزاميّ من enum.
  */
-export function StaffConfirmDialog({ row, pending, onCancel, onConfirm }: { row: InTransitRow; pending: boolean; onCancel: () => void; onConfirm: (collectedAmount: string, evidence: string, shortfallReason: ShortfallReason | undefined) => void }) {
+export function StaffConfirmDialog({ row, pending, onCancel, onConfirm }: { row: InTransitRow; pending: boolean; onCancel: () => void; onConfirm: (collectedAmount: string, evidence: string, shortfallReason: ShortfallReason | undefined, handshakeOtp?: string) => void }) {
   const remaining = statementQueueRemaining(row).toNumber();
+  const otpRequired = row.sourceType === "ONLINE_ORDER";
   const [mode, setMode] = useState<"exact" | "different">("exact");
   const [amount, setAmount] = useState(String(remaining));
   const [note, setNote] = useState("");
   const [handshakeOtp, setHandshakeOtp] = useState("");
   const [shortfallReason, setShortfallReason] = useState<ShortfallReason | "">("");
   const QUICK_NOTES = [
-    "رمز تسليم العميل (Handshake OTP)",
     "تأكيد هاتفي مباشر مع العميل",
     "رسالة واتساب موثقة من المندوب",
     "تسليم وتحصيل مباشر بالكاونتر",
@@ -45,25 +45,27 @@ export function StaffConfirmDialog({ row, pending, onCancel, onConfirm }: { row:
   const diff = remaining - effectiveAmount;
   const isShort = diff > 0.005;
   const isOver = diff < -0.005;
-  const noteValid = note.trim().length >= 3 || handshakeOtp.length === 4;
+  const otpValid = otpRequired
+    ? /^\d{4}$/.test(handshakeOtp)
+    : handshakeOtp.length === 0 || /^\d{4}$/.test(handshakeOtp);
+  const noteValid = note.trim().length >= 3 || (otpRequired && /^\d{4}$/.test(handshakeOtp));
   const reasonRequired = mode === "different" && isShort;
   const reasonValid = !reasonRequired || (shortfallReason !== "" && SHORTFALL_REASONS.includes(shortfallReason as ShortfallReason));
   const canConfirm =
     !pending &&
+    otpValid &&
     noteValid &&
     (mode === "exact" || (isAmountValid && !isOver)) &&
     reasonValid;
 
   const handleConfirm = () => {
-    const finalEvidence = [
-      note.trim() || (handshakeOtp ? "رمز تسليم العميل (Handshake OTP)" : ""),
-      handshakeOtp ? `[رمز التسليم: ${handshakeOtp}]` : null,
-    ].filter(Boolean).join(" ");
-    onConfirm(
-      effectiveAmount.toFixed(2),
-      finalEvidence,
-      isShort && shortfallReason ? (shortfallReason as ShortfallReason) : undefined,
-    );
+    const finalEvidence = note.trim() || "تأكيد برمز تسليم العميل الموثق";
+    const reasonArg = isShort && shortfallReason ? (shortfallReason as ShortfallReason) : undefined;
+    if (handshakeOtp.length === 4) {
+      onConfirm(effectiveAmount.toFixed(2), finalEvidence, reasonArg, handshakeOtp);
+    } else {
+      onConfirm(effectiveAmount.toFixed(2), finalEvidence, reasonArg);
+    }
   };
 
   return (
@@ -160,25 +162,22 @@ export function StaffConfirmDialog({ row, pending, onCancel, onConfirm }: { row:
           </>
         )}
 
-        <div className="mb-3 rounded-xl border border-blue-200/80 bg-blue-50/60 p-2.5 dark:border-blue-900/40 dark:bg-blue-950/20">
-          <Label htmlFor="handshake-otp-input" className="text-xs font-bold text-blue-900 dark:text-blue-200">
-            رمز تسليم العميل السري (Handshake OTP — اختياري)
-          </Label>
-          <Input
-            id="handshake-otp-input"
-            value={handshakeOtp}
-            onChange={(e) => {
-              const cleaned = e.target.value.replace(/\D/g, "").slice(0, 4);
-              setHandshakeOtp(cleaned);
-              if (cleaned.length === 4 && !note.trim()) {
-                setNote(`رمز تسليم العميل (Handshake OTP: ${cleaned})`);
-              }
-            }}
-            placeholder="أدخل الرمز المكون من 4 أرقام من الزبون"
-            maxLength={4}
-            className="mt-1 font-mono text-center tracking-widest text-sm font-black bg-white dark:bg-slate-900"
-          />
-        </div>
+        {otpRequired && (
+          <div className="mb-3 rounded-xl border border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)] p-2.5">
+            <Label htmlFor="handshake-otp-input" className="text-xs font-bold text-foreground">
+              رمز تسليم العميل السري (Handshake OTP - الزامي لطلبات المتجر)
+            </Label>
+            <Input
+              id="handshake-otp-input"
+              value={handshakeOtp}
+              onChange={(e) => setHandshakeOtp(e.target.value.replace(/\D/g, "").slice(0, 4))}
+              placeholder="ادخل الرمز المكون من 4 ارقام من الزبون"
+              maxLength={4}
+              dir="ltr"
+              className="mt-1 font-mono text-center tracking-widest text-sm font-black bg-background"
+            />
+          </div>
+        )}
 
         <Label className="text-xs">مصدر التأكيد (اختصار سريع أو نصّ حرّ)</Label>
         <div className="mb-2 flex flex-wrap gap-1.5">

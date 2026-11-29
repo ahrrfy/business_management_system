@@ -76,11 +76,6 @@ import {
   reactivateStorePromotion,
   updateStorePromotion,
 } from "../services/storeAdmin/storePromotionService";
-import {
-  computeAlgorithmicThematicCollections,
-  getThematicCollectionsConfig,
-  updateThematicCollectionsConfig,
-} from "../services/storefrontThematicService";
 import { getStoreAnalytics } from "../services/storeAdmin/storeAnalyticsService";
 import { getStoreCustomers } from "../services/storeAdmin/storeCustomerService";
 import { resolveStorefrontBranchId } from "../services/storefrontService";
@@ -88,11 +83,19 @@ import { withTx } from "../services/tx";
 import { assertValidImageDataUrl } from "../lib/imageValidation";
 import { assertSafeBannerCtaUrl } from "../lib/bannerSafety";
 import {
+  adjustLoyaltyPoints,
   listLoyaltyLedgerEntries,
   listLoyaltyPrograms,
   loyaltyOverview,
   saveLoyaltyProgram,
+  sweepExpiredLoyaltyPoints,
 } from "../services/storeAdmin/loyaltyService";
+import {
+  executeStorefrontAccountDeletionRequest,
+  getStorefrontAccountDeletionRequest,
+  listStorefrontAccountDeletionRequests,
+  rejectStorefrontAccountDeletionRequest,
+} from "../services/storefrontAccountDeletionService";
 import {
   approveStorefrontPushCampaign,
   cancelStorefrontPushCampaign,
@@ -766,7 +769,7 @@ const catalogRouter = router({
       return r;
     }),
   setStock: storeFulfillmentManagerProcedure
-    .input(z.object({ variantId: z.number().int().positive(), branchId: z.number().int().positive().nullish(), targetQuantity: z.number().int().min(0), notes: z.string().max(200).optional() }))
+    .input(z.object({ variantId: z.number().int().positive(), targetQuantity: z.number().int().min(0), notes: z.string().max(200).optional() }))
     .mutation(async ({ input, ctx }) => {
       const branchId = ctx.fulfillmentBranchId;
       // فصل مهام #٦: يُنشئ طلب تسوية معلَّقاً يعتمده مديرٌ آخر (بدل ضبطٍ فوريّ بفاعلٍ واحد).
@@ -778,7 +781,7 @@ const catalogRouter = router({
       return { requestId: r.requestId, status: "PENDING_APPROVAL" as const };
     }),
   setImage: storeGlobalAdminProcedure
-    .input(z.object({ productId: z.number().int().positive(), url: z.string().max(5_000_000).nullable() }))
+    .input(z.object({ productId: z.number().int().positive(), url: z.string().max(5_000_000).nullable(), imageId: z.number().int().positive().nullish() }))
     .mutation(async ({ input, ctx }) => {
       const r = await setProductPrimaryImage(input);
       await logAudit(ctx, { action: "store.catalog.image", entityType: "product", entityId: input.productId, newValue: { hasImage: input.url != null } });
@@ -949,6 +952,43 @@ const loyaltyRouter = router({
     maxRedeemPercent: z.number().int().min(0).max(100),
     expiresAfterDays: z.number().int().min(1).max(3650).nullable(),
   })).mutation(async ({ input, ctx }) => saveLoyaltyProgram(input, ctx.user.id)),
+  adjustPoints: storeGlobalAdminProcedure
+    .input(
+      z.object({
+        customerId: z.number().int().positive(),
+        programId: z.number().int().positive().optional(),
+        pointsDelta: z.string().regex(/^-?\d{1,10}(?:\.\d{1,2})?$/),
+        reason: z.string().trim().min(4).max(240),
+        idempotencyKey: z.string().trim().min(8).max(96),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const result = await adjustLoyaltyPoints(input, ctx.user.id);
+      await logAudit(ctx, {
+        action: "store.loyalty.adjustPoints",
+        entityType: "loyaltyAccount",
+        entityId: result.accountId,
+        newValue: {
+          customerId: input.customerId,
+          pointsDelta: result.pointsDelta,
+          balanceAfter: result.balanceAfter,
+          reason: input.reason,
+        },
+      });
+      return result;
+    }),
+  sweepExpired: storeGlobalAdminProcedure.mutation(async ({ ctx }) => {
+    const result = await sweepExpiredLoyaltyPoints({ force: true });
+    if (result.expiredAccounts > 0) {
+      await logAudit(ctx, {
+        action: "store.loyalty.sweepExpired",
+        entityType: "loyaltyProgram",
+        entityId: 0,
+        newValue: result,
+      });
+    }
+    return result;
+  }),
 });
 
 /** حملات إشعارات العملاء: فصل مسودة/اعتماد/جدولة يمنع إطلاق الإعلان من شاشة التحرير مباشرة. */
@@ -967,13 +1007,24 @@ const notificationsRouter = router({
     return result;
   }),
   approve: storeGlobalAdminProcedure.input(z.object({ campaignId: z.number().int().positive() })).mutation(async ({ input, ctx }) => {
-    const result = await approveStorefrontPushCampaign(input.campaignId, ctx.user.id);
+    const result = await approveStorefrontPushCampaign(input.campaignId, ctx.user.id, {
+      isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
+    });
     await logAudit(ctx, { action: "store.notification_campaign.approve", entityType: "storefrontPushCampaign", entityId: input.campaignId });
     return result;
   }),
   schedule: storeGlobalAdminProcedure.input(z.object({ campaignId: z.number().int().positive(), scheduledAt: z.string().trim().min(10).max(40) })).mutation(async ({ input, ctx }) => {
     const scheduledAt = new Date(input.scheduledAt);
-    if (Number.isNaN(scheduledAt.getTime()) || scheduledAt.getTime() < Date.now() - 60_000) throw new TRPCError({ code: "BAD_REQUEST", message: "موعد الحملة يجب أن يكون حالياً أو في المستقبل." });
+    if (Number.isNaN(scheduledAt.getTime()) || scheduledAt.getTime() < Date.now() - 60_000) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر جدولة حملة الاشعارات",
+          why: "موعد الحملة يجب ان يكون حاليا او في المستقبل",
+          doThis: "اختر موعدا مستقبليا صالحا ثم اعد حفظ الجدولة",
+        }),
+      });
+    }
     const result = await scheduleStorefrontPushCampaign(input.campaignId, scheduledAt);
     await logAudit(ctx, { action: "store.notification_campaign.schedule", entityType: "storefrontPushCampaign", entityId: input.campaignId, newValue: { scheduledAt: scheduledAt.toISOString() } });
     return result;
@@ -1020,7 +1071,7 @@ const quoteRequestsRouter = router({
   setStatus: storeFulfillProcedure
     .input(z.object({
       requestId: z.number().int().positive(),
-      status: z.enum(["PENDING", "CONTACTED", "CLOSED", "CANCELLED"]),
+      status: z.enum(["PENDING", "CONTACTED", "QUOTED", "CLOSED", "CANCELLED"]),
       staffNote: z.string().trim().max(2_000).nullish(),
     }))
     .mutation(async ({ input, ctx }) => {
@@ -1038,43 +1089,63 @@ const quoteRequestsRouter = router({
     }),
 });
 
-/** التشكيلات التحريرية الذكية: محرك خوارزمي مؤتمت + خيار التحرير المخصص للمدير. */
-const thematicCollectionsRouter = router({
-  get: storeReadProcedure.query(async ({ ctx }) => {
-    const config = await getThematicCollectionsConfig();
-    const algorithmicCards = await computeAlgorithmicThematicCollections(ctx.scopedBranchId);
-    return { config, algorithmicCards };
-  }),
-  preview: storeReadProcedure.query(async ({ ctx }) => {
-    return computeAlgorithmicThematicCollections(ctx.scopedBranchId);
-  }),
-  update: storeGlobalAdminProcedure
-    .input(z.object({
-      mode: z.enum(["AUTO", "CUSTOM"]),
-      customCards: z.array(z.object({
-        id: z.string(),
-        tag: z.string().trim().min(1).max(50),
-        title: z.string().trim().min(1).max(100),
-        description: z.string().trim().min(1).max(300),
-        cta: z.string().trim().min(1).max(50),
-        bgGradient: z.string(),
-        borderColor: z.string(),
-        iconName: z.enum(["Briefcase", "GraduationCap", "PenTool", "Tag", "LayoutGrid", "Palette", "BookOpen", "Sparkles"]),
-        filterType: z.enum(["category", "keyword", "deal"]),
-        filterValue: z.string(),
-        itemCount: z.number().int().min(0),
-        productIds: z.array(z.number().int().positive()).optional(),
-      })).max(10).optional(),
-    }))
+const accountDeletionsRouter = router({
+  list: storeGlobalAdminProcedure
+    .input(
+      z
+        .object({
+          status: z.enum(["PENDING_REVIEW", "COMPLETED", "REJECTED"]).optional(),
+          limit: z.number().int().min(1).max(300).default(100),
+        })
+        .optional(),
+    )
+    .query(({ input }) => listStorefrontAccountDeletionRequests(input)),
+  get: storeGlobalAdminProcedure
+    .input(z.object({ requestId: z.number().int().positive() }))
+    .query(({ input }) => getStorefrontAccountDeletionRequest(input.requestId)),
+  execute: storeGlobalAdminProcedure
+    .input(z.object({ requestId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
-      const res = await updateThematicCollectionsConfig(input, ctx.user.id);
-      await logAudit(ctx, {
-        action: "store.thematic_collections.update",
-        entityType: "storeSettings",
-        entityId: 1,
-        newValue: { mode: input.mode, count: input.customCards?.length ?? 0 },
+      const result = await executeStorefrontAccountDeletionRequest({
+        requestId: input.requestId,
+        actorUserId: ctx.user.id,
       });
-      return res;
+      await logAudit(ctx, {
+        action: "store.account_deletion.execute",
+        entityType: "storefrontAccountDeletionRequest",
+        entityId: input.requestId,
+        newValue: {
+          requestNumber: result.requestNumber,
+          anonymizedCustomerId: result.anonymizedCustomerId,
+          status: "COMPLETED",
+        },
+      });
+      return result;
+    }),
+  reject: storeGlobalAdminProcedure
+    .input(
+      z.object({
+        requestId: z.number().int().positive(),
+        rejectionNote: z.string().trim().max(200).optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const result = await rejectStorefrontAccountDeletionRequest({
+        requestId: input.requestId,
+        rejectionNote: input.rejectionNote,
+        actorUserId: ctx.user.id,
+      });
+      await logAudit(ctx, {
+        action: "store.account_deletion.reject",
+        entityType: "storefrontAccountDeletionRequest",
+        entityId: input.requestId,
+        newValue: {
+          requestNumber: result.requestNumber,
+          status: "REJECTED",
+          rejectionNote: input.rejectionNote ?? null,
+        },
+      });
+      return result;
     }),
 });
 
@@ -1091,5 +1162,5 @@ export const storeAdminRouter = router({
   notifications: notificationsRouter,
   reviews: reviewsRouter,
   quoteRequests: quoteRequestsRouter,
-  thematicCollections: thematicCollectionsRouter,
+  accountDeletions: accountDeletionsRouter,
 });

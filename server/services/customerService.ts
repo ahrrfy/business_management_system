@@ -22,21 +22,38 @@ import {
   contactPersons,
   conversations,
   couponRedemptions,
+  couponReservations,
   couponPrograms,
   coupons,
   creditApprovals,
   customerContractPrices,
   customerFeedback,
   customerNotes,
+  customerReceiptSettlements,
   customers,
   deliveryConsignments,
+  digitalSaleDetails,
   digitalSaleIntentItems,
   digitalSaleIntents,
+  giftVouchers,
   installmentPlans,
   invoices,
+  journalLines,
+  loyaltyAccounts,
+  loyaltyLedgerEntries,
   onlineOrders,
+  orderPayments,
   promotions,
   quotations,
+  receipts,
+  receptionDrafts,
+  reservations,
+  salesLeads,
+  salesOpportunities,
+  storefrontAccountDeletionRequests,
+  storefrontPushDevices,
+  storefrontQuoteRequests,
+  studentProfiles,
   waBroadcastRecipients,
   workOrders,
 } from "../../drizzle/schema";
@@ -60,6 +77,7 @@ import {
   type OpeningDirection,
 } from "./openingBalance";
 import { assertPeriodOpen } from "./periodLockService";
+import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
 import {
   majorityTokenHitJs,
   majorityTokenMatch,
@@ -104,6 +122,7 @@ export interface UpdateCustomerInput extends Partial<CreateCustomerInput> {
 
 export interface ListCustomersInput {
   q?: string;
+  city?: string;
   customerType?: CustomerType;
   priceTier?: PriceTier;
   includeInactive?: boolean;
@@ -134,16 +153,61 @@ function normPhone(s: string | null | undefined): string | null {
  * التعبير عن عميل بلا سقف من الواجهة. مسار الكاشير يمرّر "0" صراحةً (لا null) لضمان
  * ألّا يصير عميلٌ ينشئه الكاشير «بلا حدّ» بغير قصد.
  */
-function normalizeCreditLimit(input: string | null | undefined): string | null {
-  if (input === null) return null; // صريح: بلا حدّ.
+export function normalizeCreditLimit(
+  input: string | null | undefined,
+  options?: { allowUnlimitedNull?: boolean },
+): string | null {
+  if (input === null) {
+    return options?.allowUnlimitedNull === false ? "0.00" : null;
+  }
   const c = input?.trim();
-  if (!c) return null; // فارغ أو غير مُحدّد ⇒ الافتراضي بلا حدّ (يقبل الفواتير بدون ائتمان).
-  if (!/^\d+(\.\d{1,2})?$/.test(c))
+  if (!c) return "0.00";
+  if (!/^\d+(\.\d{1,2})?$/.test(c)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: "سقف الائتمان غير صالح",
+      message: appErrorMessage({
+        what: "سقف الائتمان غير صالح",
+        why: "القيمة المدخلة لسقف الائتمان ليست مبلغا رقميا صالحا",
+        doThis: "ادخل مبلغا رقميا موجبا او صفرا لحظر البيع الاجل",
+      }),
     });
-  return c;
+  }
+  return money(c).toFixed(2);
+}
+
+async function assertActorCreditLimitCapTx(
+  tx: any,
+  actor: Actor,
+  normalizedCreditLimit: string | null,
+): Promise<void> {
+  if (normalizedCreditLimit !== null && money(normalizedCreditLimit).lte(0)) {
+    return;
+  }
+  const authority = await loadCurrentOperationalAuthorityTx(tx, actor.userId);
+  if (authority.isOwner) return;
+  const capStr = authority.caps.maxCreditSaleLimitIqd;
+  if (capStr === null) return;
+  if (normalizedCreditLimit === null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "غير مصرح بفتح ائتمان غير محدود للعميل",
+        why: "منح سقف ائتمان مفتوح بلا حد محصور بالمالك ومدير النظام المخول",
+        doThis: "حدد سقفا رقميا ضمن صلاحيتك او اطلب اعتماد المالك",
+      }),
+    });
+  }
+  const cap = money(capStr);
+  if (money(normalizedCreditLimit).gt(cap)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "سقف الائتمان يتجاوز صلاحية حسابك",
+        why: `السقف المطلوب (${money(normalizedCreditLimit).toFixed(2)} د.ع) يتجاوز الحد الاقصى المسموح لحسابك (${cap.toFixed(2)} د.ع)`,
+        doThis: "اخفض سقف الائتمان ضمن حدود صلاحيتك او اطلب من المدير الاعلى تعديله",
+      }),
+    });
+  }
 }
 
 async function assertUniquePhone(
@@ -179,7 +243,7 @@ async function assertUniquePhone(
  */
 export async function createCustomer(
   input: CreateCustomerInput,
-  _actor: Actor,
+  actor: Actor,
 ) {
   const clientRequestId = input.clientRequestId?.trim() || null;
   try {
@@ -212,6 +276,7 @@ export async function createCustomer(
       await assertUniquePhone(tx, phone);
 
       const creditLimit = normalizeCreditLimit(input.creditLimit);
+      await assertActorCreditLimitCapTx(tx, actor, creditLimit);
       // رصيد افتتاحي موقَّع (العميل: موجب = «لنا عليه»). "0.00" حين لا رصيد.
       const openingBalance = signedOpeningBalance(
         "CUSTOMER",
@@ -395,8 +460,21 @@ export async function resolveReceptionCustomerByPhone(
     // كي يبيع بلا الحاجة للحيلة (Slice O أعطاه COD، وهذا يُكمِله لبيعٍ آجل حقيقيّ لو أراد).
     // القيد أُلغي — كلّ من يملك بوابة إنشاء عميل الاستقبال يستطيع تمرير الحدّ الآن.
     // undefined = الافتراض null (بلا حدّ — يقبل الفواتير بدون ائتمان) · قيمة = يُخزَّن كما هو.
-    const creditLimit =
-      input.creditLimit !== undefined ? input.creditLimit : null;
+    const hasExplicitLimit = input.creditLimit !== undefined && input.creditLimit !== null && input.creditLimit.trim() !== "";
+    if (hasExplicitLimit && money(input.creditLimit!).gt(0)) {
+      const canSetCredit = actor.isOwner === true || actor.role === "admin" || actor.role === "manager";
+      if (!canSetCredit) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "غير مصرح بتعيين سقف ائتمان للعميل",
+            why: "انشاء عميل استقبال بسقف ائتمان موجب محصور بالمدير او مدير النظام",
+            doThis: "اترك حد الائتمان صفرا للبيع النقدي او اطلب من المدير ضبط حد الائتمان",
+          }),
+        });
+      }
+    }
+    const creditLimit = hasExplicitLimit ? input.creditLimit!.trim() : "0.00";
     const created = await createCustomer(
       {
         name,
@@ -587,8 +665,9 @@ export async function updateCustomer(input: UpdateCustomerInput, actor: Actor) {
       patch.defaultPriceTier = input.defaultPriceTier;
     if (input.notes !== undefined) patch.notes = input.notes?.trim() || null;
     if (input.creditLimit !== undefined) {
-      // نفس دلالة الإنشاء: null صريح ⇒ بلا حدّ؛ فارغ ⇒ "0" حظر؛ رقم ⇒ يُتحقَّق.
-      patch.creditLimit = normalizeCreditLimit(input.creditLimit);
+      const normalizedLimit = normalizeCreditLimit(input.creditLimit);
+      await assertActorCreditLimitCapTx(tx, actor, normalizedLimit);
+      patch.creditLimit = normalizedLimit;
     }
 
     // تصحيح الرصيد الافتتاحي (إدخال أوّليّ خاطئ) — يُحدَّث قيد OPENING ويُطبَّق الفارق على الرصيد الجاري
@@ -703,33 +782,53 @@ export async function deleteCustomer(customerId: number, _actor: Actor) {
       });
     }
 
-    // حارس النشاط: أيّ صفٍّ في هذه الجداول = حركةٌ حقيقية ⇒ لا حذف (عطِّل بدلاً منه).
+    const [customerReceipt] = await tx
+      .select({ id: receipts.id })
+      .from(receipts)
+      .where(and(eq(receipts.partyType, "CUSTOMER"), eq(receipts.partyId, customerId)))
+      .limit(1);
+    if (customerReceipt) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر حذف العميل",
+          why: "يوجد سند قبض او صرف مرتبط بهذا العميل",
+          doThis: "عطل حساب العميل بدلا من حذفه للحفاظ على سلامة السندات المالية",
+        }),
+      });
+    }
+
     const checks: [any, any, string][] = [
       [invoices, invoices.customerId, "فواتير"],
-      [quotations, quotations.customerId, "عروض أسعار"],
-      [workOrders, workOrders.customerId, "أوامر شغل"],
+      [quotations, quotations.customerId, "عروض اسعار"],
+      [workOrders, workOrders.customerId, "اوامر شغل"],
+      [receptionDrafts, receptionDrafts.customerId, "مسودات استقبال"],
+      [orderPayments, orderPayments.customerId, "دفعات طلبات"],
+      [customerReceiptSettlements, customerReceiptSettlements.customerId, "تسويات سندات"],
       [onlineOrders, onlineOrders.customerId, "طلبات متجر"],
+      [storefrontQuoteRequests, storefrontQuoteRequests.customerId, "طلبات تسعير متجر"],
+      [storefrontAccountDeletionRequests, storefrontAccountDeletionRequests.customerId, "طلبات حذف حساب متجر"],
+      [storefrontPushDevices, storefrontPushDevices.customerId, "اجهزة اشعارات متجر"],
       [creditApprovals, creditApprovals.customerId, "موافقات ائتمان"],
-      [installmentPlans, installmentPlans.customerId, "خطط أقساط"],
-      [
-        customerContractPrices,
-        customerContractPrices.customerId,
-        "أسعار عقدية",
-      ],
+      [installmentPlans, installmentPlans.customerId, "خطط اقساط"],
+      [customerContractPrices, customerContractPrices.customerId, "اسعار عقدية"],
+      [loyaltyAccounts, loyaltyAccounts.customerId, "حسابات ولاء"],
+      [loyaltyLedgerEntries, loyaltyLedgerEntries.customerId, "حركات نقاط ولاء"],
       [couponRedemptions, couponRedemptions.customerId, "استخدام كوبونات"],
-      [coupons, coupons.customerId, "كوبونات مخصّصة"],
-      [
-        deliveryConsignments,
-        deliveryConsignments.endCustomerId,
-        "إرساليات توصيل",
-      ],
+      [couponReservations, couponReservations.customerId, "حجوزات كوبونات"],
+      [coupons, coupons.customerId, "كوبونات مخصصة"],
+      [reservations, reservations.customerId, "حجوزات مخزون"],
+      [giftVouchers, giftVouchers.customerId, "قسائم هدايا"],
+      [studentProfiles, studentProfiles.customerId, "ملفات طلاب"],
+      [digitalSaleIntentItems, digitalSaleIntentItems.studentCustomerId, "بنود مبيعات رقمية"],
+      [digitalSaleDetails, digitalSaleDetails.studentCustomerId, "مبيعات بطاقات رقمية"],
+      [journalLines, journalLines.customerId, "اسطر قيود يومية"],
+      [salesLeads, salesLeads.customerId, "عملاء محتملين"],
+      [salesOpportunities, salesOpportunities.customerId, "فرص بيعية"],
+      [deliveryConsignments, deliveryConsignments.endCustomerId, "ارساليات توصيل"],
       [conversations, conversations.customerId, "محادثات"],
-      [
-        waBroadcastRecipients,
-        waBroadcastRecipients.customerId,
-        "قوائم بثّ تسويقيّ",
-      ],
-      [customerFeedback, customerFeedback.customerId, "تقييمات أو شكاوى"],
+      [waBroadcastRecipients, waBroadcastRecipients.customerId, "قوائم بث تسويقي"],
+      [customerFeedback, customerFeedback.customerId, "تقييمات او شكاوى"],
     ];
     for (const [table, col, label] of checks) {
       const [row] = await tx
@@ -737,11 +836,16 @@ export async function deleteCustomer(customerId: number, _actor: Actor) {
         .from(table)
         .where(eq(col, customerId))
         .limit(1);
-      if (row)
+      if (row) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: `لا يمكن حذف عميل له ${label} — عطِّله بدلاً من الحذف`,
+          message: appErrorMessage({
+            what: "تعذر حذف العميل",
+            why: `يوجد سجل مرتبط بهذا العميل ضمن ${label}`,
+            doThis: "عطل حساب العميل بدلا من حذفه للحفاظ على المراجع التاريخية",
+          }),
         });
+      }
     }
     // قيود دفتر غير القيد الافتتاحيّ = حركة مالية حقيقية.
     const [ae] = await tx
@@ -805,7 +909,25 @@ export async function deleteCustomer(customerId: number, _actor: Actor) {
       .delete(contactPersons)
       .where(eq(contactPersons.customerId, customerId));
     await tx.delete(arReminders).where(eq(arReminders.customerId, customerId));
-    await tx.delete(customers).where(eq(customers.id, customerId));
+    try {
+      await tx.delete(customers).where(eq(customers.id, customerId));
+    } catch (err: unknown) {
+      const e = err as { errno?: number; code?: string; cause?: { errno?: number; code?: string } };
+      const errno = e?.errno ?? e?.cause?.errno;
+      const code = e?.code ?? e?.cause?.code;
+      if (errno === 1451 || code === "ER_ROW_IS_REFERENCED_2" || code === "ER_ROW_IS_REFERENCED") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر حذف العميل",
+            why: "توجد سجلات مرجعية مرتبطة بهذا العميل في قاعدة البيانات",
+            doThis: "عطل حساب العميل بدلا من حذفه للحفاظ على سلامة السجلات",
+          }),
+          cause: err,
+        });
+      }
+      throw err;
+    }
     return { customerId, deleted: true, name: c.name };
   });
 }
@@ -963,6 +1085,10 @@ export async function listCustomers(input: ListCustomersInput = {}) {
     conds.push(eq(customers.customerType, input.customerType));
   if (input.priceTier)
     conds.push(eq(customers.defaultPriceTier, input.priceTier));
+  if (input.city?.trim()) {
+    const cityPat = `%${escLike(input.city.trim().toLowerCase())}%`;
+    conds.push(sql`LOWER(COALESCE(${customers.city}, '')) LIKE ${cityPat} ESCAPE '!'`);
+  }
   if (input.q?.trim()) {
     const raw = input.q.trim();
     const q = `%${escLike(raw)}%`;
@@ -1051,11 +1177,12 @@ export async function smartSearchCustomers(input: {
   const db = getDb();
   if (!db) return [];
   const q = input.q?.trim();
-  if (!q || q.length < 2) return [];
+  const barcodeIdMatch = q ? /^CUST-0*(\d+)$/i.exec(q) ?? /^#(\d+)$/.exec(q) : null;
+  const numericId = q && /^\d+$/.test(q) ? Number(q) : null;
+  if (!q || (q.length < 2 && !barcodeIdMatch && numericId == null)) return [];
   const limit = Math.min(Math.max(input.limit ?? 6, 1), 20);
 
   const like_ = `%${escLike(q)}%`;
-  // D2 (١/٧): الاسم يُطابَق عبر searchNorm المُطبَّع عربياً (نفس نمط listCustomers أعلاه).
   const likeFolded = `%${escLike(normalizeSearchText(q))}%`;
   const smartOrConds = [
     sql`coalesce(${customers.searchNorm}, '') LIKE ${likeFolded} ESCAPE '!'`,
@@ -1063,7 +1190,14 @@ export async function smartSearchCustomers(input: {
     sql`${customers.phone2} LIKE ${like_} ESCAPE '!'`,
     sql`${customers.phone3} LIKE ${like_} ESCAPE '!'`,
     sql`${customers.whatsapp} LIKE ${like_} ESCAPE '!'`,
+    sql`${customers.legacyCode} LIKE ${like_} ESCAPE '!'`,
   ];
+  if (barcodeIdMatch) {
+    const targetId = Number(barcodeIdMatch[1]);
+    if (Number.isInteger(targetId) && targetId > 0) smartOrConds.push(eq(customers.id, targetId));
+  } else if (numericId != null && Number.isInteger(numericId) && numericId > 0) {
+    smartOrConds.push(eq(customers.id, numericId));
+  }
   // T3.2 (إصلاح إلزامي — انحدار بحث الهاتف): هذه الدالة تغذّي CustomerPicker في الكاشير مباشرةً —
   // أخطر مستهلكٍ للانحدار (بند ٠ الإلزامي). نفس منطق اللاحقة في listCustomers أعلاه.
   const smartSuf = phoneSuffix10(q);

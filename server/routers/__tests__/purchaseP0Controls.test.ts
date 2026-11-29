@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import type { TrpcContext } from "../../context";
-import { receivePurchase } from "../../services/purchaseService";
+import { receivePurchase } from "../../services/__tests__/helpers/legacyReceiveFixture";
 import { purchaseRouter } from "../purchaseRouter";
 import { purchaseReturnsRouter } from "../purchaseReturns";
 
@@ -59,24 +59,8 @@ describe("ضوابط P0 للمشتريات على حد API", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
-  it("يرفض CHECK والمرتجع الحر بلا أمر شراء مرجعي على حد API", async () => {
+  it("لا يعرض مسار إنشاء مرتجع الشراء القديم على حد API", () => {
     const caller = purchaseReturnsRouter.createCaller(context());
-    const base = {
-      clientRequestId: "api-purchase-return-p0",
-      supplierId: 1,
-      branchId: 1,
-      purchaseOrderRefId: 999_991,
-      items: [{ purchaseOrderItemId: 999_992, quantity: "1" }],
-      settlement: "CREDIT" as const,
-    };
-
-    await expect(
-      caller.create({ ...base, paymentMethod: "CHECK" as never }),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-
-    const { purchaseOrderRefId: _omitted, ...withoutReference } = base;
-    await expect(
-      caller.create(withoutReference as never),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(caller).not.toHaveProperty("create");
   });
 });

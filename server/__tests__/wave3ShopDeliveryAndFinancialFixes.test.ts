@@ -179,14 +179,6 @@ describe("wave 3 — SHOP delivery auto-offset & financial fixes", () => {
     );
     expect(settlementSrc).toContain("LIKE 'NO-RECEIPT-CREDIT:%'");
 
-    const noReceiptSrc = readFileSync(
-      new URL("../services/returns/noReceiptExchangeService.ts", import.meta.url),
-      "utf8",
-    );
-    expect(noReceiptSrc).toContain("maxDiscountAmount: amountStr");
-    expect(noReceiptSrc).toContain("computedReturnTotal");
-    expect(noReceiptSrc).toContain("computedExchangeTotal");
-
     const shopOffsetSrc = readFileSync(
       new URL("../services/delivery/shopFeeAutoOffset.ts", import.meta.url),
       "utf8",

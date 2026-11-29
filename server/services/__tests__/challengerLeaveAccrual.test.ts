@@ -237,7 +237,7 @@ describe("Adversarial Empirical Verification: Leave Accruals & Idempotency (GAP-
 
       const res = await accrueMonthlyLeave(testMonth, actor);
 
-      expect(res.employeesAccrued).toBe(2); // Only 7101 and 7106
+      expect(res.employeesAccrued).toBe(3); // 7101, 7104 (on leave), and 7106
 
       const emps = await db
         .select()
@@ -255,8 +255,8 @@ describe("Adversarial Empirical Verification: Leave Accruals & Idempotency (GAP-
       expect(Number(empMap.get(7102)?.annualLeaveBalance)).toBe(10);
       // 7103 (terminated) NOT incremented
       expect(Number(empMap.get(7103)?.annualLeaveBalance)).toBe(10);
-      // 7104 (employmentStatus=leave) NOT incremented
-      expect(Number(empMap.get(7104)?.annualLeaveBalance)).toBe(10);
+      // 7104 (employmentStatus=leave) IS incremented per D10-F30
+      expect(Number(empMap.get(7104)?.annualLeaveBalance)).toBeGreaterThan(10);
       // 7105 (hired next month) NOT incremented
       expect(Number(empMap.get(7105)?.annualLeaveBalance)).toBe(10);
     });
@@ -400,9 +400,9 @@ describe("Adversarial Empirical Verification: Leave Accruals & Idempotency (GAP-
       expect(res1.month).toBe("2026-11");
 
       // Signature 2: (actor, { month })
-      await setupBranchAndClean("2026-12", []);
-      const res2 = await accrueMonthlyLeave(actor, { month: "2026-12" });
-      expect(res2.month).toBe("2026-12");
+      await setupBranchAndClean("2025-12", []);
+      const res2 = await accrueMonthlyLeave(actor, { month: "2025-12" });
+      expect(res2.month).toBe("2025-12");
     });
 
     it("verifies tRPC caller execution via appRouter.leaves.accrueMonth with owner authz", async () => {

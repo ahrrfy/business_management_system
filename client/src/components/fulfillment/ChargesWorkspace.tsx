@@ -1472,7 +1472,8 @@ function ChargesWorkspaceContent({
               الأصليين. التوريد يبرئ عهدة الناقل فقط. سداد الجهة لا ينشئ مصروفاً
               ثانياً.
             </p>
-            {["approve", "settlePayee"].includes(action) &&
+            {(action === "settlePayee" ||
+              (action === "approve" && row.category !== "SERVICE")) &&
               !detail.data?.costVisible && (
                 <p className="text-sm text-muted-foreground">
                   اعتماد الكلفة وسداد المستفيد يحتاجان صلاحية عرض التكلفة
@@ -1486,7 +1487,8 @@ function ChargesWorkspaceContent({
                 !can(action) ||
                 (action === "complete" &&
                   !completionEvidenceValid(completionEvidence)) ||
-                (["approve", "settlePayee"].includes(action) &&
+                ((action === "settlePayee" ||
+                  (action === "approve" && row.category !== "SERVICE")) &&
                   !detail.data?.costVisible) ||
                 (action === "collect" &&
                   method !== "CASH" &&

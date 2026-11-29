@@ -22,6 +22,7 @@ export function mapHeldOrderToPrintTabPatch(
       itemNameSnapshot?: string | null;
       unitPrice: string | number;
       quantity: string | number;
+      discountPercent?: string | number | null;
       recipeSelections?: RecipeLineSelectionWithMeta[];
     }>;
   },
@@ -40,11 +41,13 @@ export function mapHeldOrderToPrintTabPatch(
       categoryId: null,
       categoryName: null,
     };
+    const discPct = Number(l.discountPercent || 0);
     return {
       uid: allocUid(),
       svc: matchedSvc as any,
       qty: Number(l.quantity),
       price: Number(l.unitPrice),
+      ...(discPct > 0 ? { discountPercent: discPct.toFixed(2).replace(/\.?0+$/, "") } : {}),
       ...(l.recipeSelections?.length ? { recipeSelections: l.recipeSelections } : {}),
     };
   });
@@ -73,9 +76,15 @@ export function computePrintPosTotals(
   invoiceDiscountType?: "percent" | "amount",
   invoiceDiscountValue?: string,
 ) {
-  const rawTotal = cart.reduce((s, c) => s + c.price * c.qty, 0);
+  const rawTotalD = cart.reduce((sum, c) => {
+    const gross = D(c.price).times(c.qty);
+    const discPct = Number(c.discountPercent || 0);
+    const net = discPct > 0 ? round2(gross.times(D(100).minus(discPct)).div(100)) : round2(gross);
+    return sum.plus(net);
+  }, D(0));
+  const rawTotal = round2(rawTotalD).toNumber();
   const calc = computeInvoiceDiscount({
-    subtotalD: D(rawTotal),
+    subtotalD: rawTotalD,
     effectiveHeaderCapPctD: D(CASHIER_INVOICE_DISCOUNT_MAX_PCT),
     invoiceDiscountAllowed: rawTotal > 0,
     type: invoiceDiscountType ?? "percent",
@@ -85,7 +94,7 @@ export function computePrintPosTotals(
     rawTotal,
     invoiceDiscountAmountD: calc.discountAmountD,
     invoiceDiscountAmount: calc.discountAmountD.toNumber(),
-    total: round2(D(rawTotal).minus(calc.discountAmountD)).toNumber(),
+    total: round2(rawTotalD.minus(calc.discountAmountD)).toNumber(),
   };
 }
 

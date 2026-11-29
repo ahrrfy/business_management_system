@@ -450,6 +450,7 @@ export async function getPortalDynamic(
       dupPolicy: session.dupPolicy,
       blind: session.blind,
       countMethod: session.countMethod,
+      waNotify: Boolean(session.waNotify),
     },
     assignment: {
       id: myAssignmentId,

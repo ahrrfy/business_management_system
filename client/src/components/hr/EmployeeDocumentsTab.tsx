@@ -12,7 +12,8 @@ import { confirm } from "@/lib/confirm";
 import { fmtDate } from "@/lib/date";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
-import { FileText, Plus, Trash2 } from "lucide-react";
+import { ACTION_LABELS } from "@shared/actionLabels";
+import { Eye, FileText, Paperclip, Plus, Trash2 } from "lucide-react";
 
 const DOC_TYPE_LABELS: Record<string, string> = {
   PASSPORT: "جواز سفر",
@@ -38,6 +39,11 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: number }) {
   const [expiryDate, setExpiryDate] = useState("");
   const [alertDaysBefore, setAlertDaysBefore] = useState("30");
   const [notes, setNotes] = useState("");
+  const [fileUrl, setFileUrl] = useState<string | null>(null);
+  const [fileSize, setFileSize] = useState<number | null>(null);
+  const [mimeType, setMimeType] = useState<string | null>(null);
+  const [fileName, setFileName] = useState<string>("");
+  const [previewDoc, setPreviewDoc] = useState<{ title: string; fileUrl: string; mimeType?: string | null } | null>(null);
 
   const createMut = trpc.hrEnterprise.documents.add.useMutation({
     onSuccess: async () => {
@@ -46,6 +52,10 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: number }) {
       setTitle("");
       setDocumentNumber("");
       setNotes("");
+      setFileUrl(null);
+      setFileSize(null);
+      setMimeType(null);
+      setFileName("");
       await utils.hrEnterprise.documents.list.invalidate({ employeeId });
     },
     onError: (err) => notify.err(err),
@@ -72,9 +82,37 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: number }) {
       documentNumber: documentNumber.trim() || undefined,
       issueDate: issueDate || undefined,
       expiryDate: expiryDate || undefined,
+      fileUrl: fileUrl || undefined,
+      fileSize: fileSize ?? undefined,
+      mimeType: mimeType || undefined,
       alertDaysBefore: Number(alertDaysBefore) || 30,
       notes: notes.trim() || undefined,
     });
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) {
+      setFileUrl(null);
+      setFileSize(null);
+      setMimeType(null);
+      setFileName("");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      notify.err("حجم المرفق يتجاوز الحد المسموح (5 ميغابايت)");
+      e.target.value = "";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setFileUrl(String(reader.result || ""));
+      setFileSize(file.size);
+      setMimeType(file.type || "application/octet-stream");
+      setFileName(file.name);
+    };
+    reader.onerror = () => notify.err("تعذرت قراءة ملف المستند");
+    reader.readAsDataURL(file);
   };
 
   const getStatusBadge = (status: string) => {
@@ -109,7 +147,7 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: number }) {
       </CardHeader>
       <CardContent className="p-0">
         {q.isLoading ? (
-          <div className="p-6 text-center text-sm text-muted-foreground">جاري تحميل المستندات...</div>
+          <div className="p-6 text-center text-sm text-muted-foreground">{ACTION_LABELS.loading}</div>
         ) : !q.data || q.data.length === 0 ? (
           <div className="p-8 text-center text-sm text-muted-foreground">
             لا توجد مستندات مسجلة لهذا الموظف حتى الآن.
@@ -124,6 +162,7 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: number }) {
                 <TableHead>تاريخ الإصدار</TableHead>
                 <TableHead>تاريخ الانتهاء</TableHead>
                 <TableHead>الحالة</TableHead>
+                <TableHead>المرفق</TableHead>
                 <TableHead>ملاحظات</TableHead>
                 <TableHead className="w-16">إجراء</TableHead>
               </TableRow>
@@ -144,7 +183,29 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: number }) {
                   <TableCell dir="ltr" className="text-start text-xs">
                     {fmtDate(doc.expiryDate)}
                   </TableCell>
-                  <TableCell>{getStatusBadge(doc.status)}</TableCell>
+                  <TableCell>{getStatusBadge(doc.calculatedStatus ?? doc.status)}</TableCell>
+                  <TableCell className="text-xs">
+                    {doc.fileUrl ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 gap-1 px-2 text-xs text-primary hover:bg-primary/10"
+                        onClick={() =>
+                          setPreviewDoc({
+                            title: doc.title,
+                            fileUrl: doc.fileUrl!,
+                            mimeType: doc.mimeType,
+                          })
+                        }
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>معاينة</span>
+                      </Button>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </TableCell>
                   <TableCell className="text-xs text-muted-foreground max-w-[200px] truncate">
                     {doc.notes || "—"}
                   </TableCell>
@@ -251,6 +312,22 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: number }) {
               </div>
 
               <div className="space-y-1.5">
+                <Label htmlFor="doc-file">نسخة المستند المرفقة (صورة أو PDF، حد 5MB)</Label>
+                <Input
+                  id="doc-file"
+                  type="file"
+                  accept="image/*,application/pdf"
+                  onChange={handleFileChange}
+                />
+                {fileName && (
+                  <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                    <Paperclip className="h-3 w-3" />
+                    <span>{fileName}</span>
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
                 <Label htmlFor="doc-notes">ملاحظات إضافية</Label>
                 <Textarea
                   id="doc-notes"
@@ -266,10 +343,47 @@ export function EmployeeDocumentsTab({ employeeId }: { employeeId: number }) {
                 إلغاء
               </Button>
               <Button type="submit" disabled={!can("hrEnterprise.documents.add") || (createMut.isPending)}>
-                {createMut.isPending ? "جاري الحفظ..." : "حفظ المستند"}
+                {createMut.isPending ? ACTION_LABELS.saving : "حفظ المستند"}
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={previewDoc != null} onOpenChange={(next) => { if (!next) setPreviewDoc(null); }}>
+        <DialogContent className="sm:max-w-2xl" dir="rtl">
+          <DialogHeader>
+            <DialogTitle>معاينة المستند — {previewDoc?.title}</DialogTitle>
+          </DialogHeader>
+          {previewDoc && (
+            <div className="space-y-3">
+              {previewDoc.mimeType?.startsWith("image/") || previewDoc.fileUrl.startsWith("data:image/") ? (
+                <div className="max-h-[65vh] overflow-auto rounded-md border bg-muted/20 p-2 text-center">
+                  <img src={previewDoc.fileUrl} alt={previewDoc.title} className="mx-auto max-h-[60vh] object-contain" />
+                </div>
+              ) : (
+                <iframe
+                  src={previewDoc.fileUrl}
+                  title={previewDoc.title}
+                  className="h-[60vh] w-full rounded-md border"
+                />
+              )}
+              <DialogFooter className="flex items-center justify-between sm:justify-between">
+                <a
+                  href={previewDoc.fileUrl}
+                  download={previewDoc.title}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs font-semibold text-primary underline"
+                >
+                  تنزيل / فتح الملف الأصلي
+                </a>
+                <Button type="button" variant="outline" onClick={() => setPreviewDoc(null)}>
+                  إغلاق
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </Card>

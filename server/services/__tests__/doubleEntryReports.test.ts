@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { appRouter } from "../../routers";
-import { CHART_ACCOUNTS } from "../accounting/chartSeed";
+import { CHART_ACCOUNTS } from "./helpers/operationalChartFixture";
 import { getGeneralLedger } from "../reports/generalLedger";
 import { getTrialBalance } from "../reports/trialBalance";
 

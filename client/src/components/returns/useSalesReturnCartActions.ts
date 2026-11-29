@@ -60,6 +60,7 @@ export function useSalesReturnCartActions(
       notify.warn(
         `تنبيه: الصنف «${line.name}» غير مسجل ضمن بنود الفاتورة #${inspectedInvoice.invoiceNumber}`,
       );
+      return;
     }
 
     const priceStr = matchedInvItem
@@ -74,7 +75,8 @@ export function useSalesReturnCartActions(
       const existingIdx = prev.findIndex((i) =>
         matchedInvItem
           ? i.invoiceItemId === matchedInvItem.invoiceItemId
-          : i.variantId === variantId,
+          : i.variantId === variantId &&
+            (i.productUnitId ?? null) === (line.productUnitId ?? null),
       );
       if (existingIdx >= 0) {
         const target = prev[existingIdx];
@@ -101,7 +103,7 @@ export function useSalesReturnCartActions(
         setLastAddedId(itemToPlace.id);
         return [itemToPlace, ...updated];
       }
-      const newId = `${variantId}-${Date.now()}`;
+      const newId = `${variantId}-${line.productUnitId ?? 0}-${Date.now()}`;
       setLastAddedId(newId);
       const initialQty = Math.min(addStep, maxQty ?? addStep);
       return [

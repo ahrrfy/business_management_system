@@ -1,5 +1,8 @@
+import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, count, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { announcementReads, announcements, users } from "../../drizzle/schema";
+import { logger } from "../logger";
 import { createAppNotification } from "./appNotificationService";
 import { requireDb } from "./tx";
 import { publishRealtimeEvent } from "../realtime";
@@ -32,6 +35,58 @@ export interface CreateAnnouncementInput {
 export interface AnnouncementManagementScope {
   branchId: number | null;
   canCrossBranches: boolean;
+}
+
+export function resolveAnnouncementManagementScope(
+  user: { role: string; branchId?: number | null; isOwner?: boolean | null },
+  mode: "READ" | "MANAGE" = "READ",
+): AnnouncementManagementScope {
+  const canCrossBranches =
+    user.role === "admin" ||
+    user.isOwner === true ||
+    (mode === "READ" && user.role === "auditor");
+  if (!canCrossBranches && user.branchId == null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر فتح إدارة الإعلانات",
+        why: "الإعلان يدار بنطاق فرع، وحسابك بلا فرع مسند فلا يعرف نطاقك",
+        doThis: "اطلب من المدير إسناد فرع لحسابك من شاشة المستخدمين، ثم أعد المحاولة",
+      }),
+    });
+  }
+  return {
+    branchId: user.branchId == null ? null : Number(user.branchId),
+    canCrossBranches,
+  };
+}
+
+export function assertCanCreateAnnouncement(
+  user: { role: string; branchId?: number | null; isOwner?: boolean | null },
+  input: { audienceType: AnnouncementAudienceType; audienceBranchId?: number | null },
+): void {
+  const crossBranch = user.role === "admin" || user.isOwner === true;
+  if (crossBranch) return;
+  if (user.branchId == null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر نشر الإعلان",
+        why: "غير المدير العام يبث إلى فرعه وحده، وحسابك بلا فرع مسند فلا يعرف من يصله",
+        doThis: "اطلب من المدير إسناد فرع لحسابك، أو اطلب منه نشر الإعلان لكل الفروع",
+      }),
+    });
+  }
+  if (input.audienceType !== "BRANCH" || Number(input.audienceBranchId) !== Number(user.branchId)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر نشر الإعلان عبر الفروع",
+        why: "مدير الفرع يبث إلى فرعه فقط ولا يملك صلاحية البث العام لكل الفروع",
+        doThis: "اختر جمهور «الفرع» وحدد فرعك الحالي، أو اطلب من المدير العام نشر الإعلان",
+      }),
+    });
+  }
 }
 
 function managementWhere(scope: AnnouncementManagementScope) {
@@ -149,19 +204,25 @@ async function fanOutAnnouncementNotifications(
           kind: "ANNOUNCEMENT",
           title,
           body,
-          route: `/announcements?id=${announcementId}`,
+          route: "/my-work?tab=updates#announcements",
           eventKey: `ANNOUNCEMENT:${announcementId}:${userId}`,
           entityType: "announcement",
           entityId: announcementId,
           requiresAction: (input.requiresAck ?? false) || isCritical,
           push: true,
         });
-      } catch {
-        // إشعارٌ واحدٌ متعثّر لا يوقف بقيّة المستهدَفين.
+      } catch (err) {
+        logger.warn(
+          { err, announcementId, userId },
+          "fanOutAnnouncementNotifications: failed to create notification for targeted user",
+        );
       }
     }
-  } catch {
-    // تعذّر الاستعلام عن المستهدَفين ⇒ لا تعميم؛ الإعلان مُثبَّتٌ ويُقرأ عبر التغذية.
+  } catch (err) {
+    logger.warn(
+      { err, announcementId },
+      "fanOutAnnouncementNotifications: failed to query targeted active users",
+    );
   }
 }
 
@@ -214,8 +275,11 @@ export async function createAnnouncement(input: CreateAnnouncementInput, actorUs
         userId: targetUserId,
       },
     );
-  } catch {
-    // fail-safe: لا يؤثر فشل البث اللحظي على سلامة حفظ الإعلان
+  } catch (err) {
+    logger.warn(
+      { err, announcementId },
+      "createAnnouncement: failed to publish realtime announcement event",
+    );
   }
   return { id: announcementId, recipientCount };
 }
@@ -246,10 +310,20 @@ export async function listAnnouncements(
     .where(inArray(announcementReads.announcementId, ids))
     .groupBy(announcementReads.announcementId);
   const byId = new Map(counts.map((c) => [Number(c.announcementId), c]));
-  return rows.map((r) => ({
+  const recipientCounts = await Promise.all(
+    rows.map((r) =>
+      countTargetedActiveUsers(
+        r.audienceType as AnnouncementAudienceType,
+        r.audienceBranchId,
+        r.audienceRole,
+      ),
+    ),
+  );
+  return rows.map((r, idx) => ({
     ...r,
     readCount: Number(byId.get(r.id)?.readCount ?? 0),
     ackCount: Number(byId.get(r.id)?.ackCount ?? 0),
+    recipientCount: recipientCounts[idx] ?? 0,
   }));
 }
 
@@ -273,7 +347,12 @@ export async function getAnnouncementWithReaders(id: number, scope: Announcement
     .innerJoin(users, eq(users.id, announcementReads.userId))
     .where(eq(announcementReads.announcementId, id))
     .orderBy(desc(announcementReads.readAt));
-  return { announcement: row, readers };
+  const recipientCount = await countTargetedActiveUsers(
+    row.audienceType as AnnouncementAudienceType,
+    row.audienceBranchId,
+    row.audienceRole,
+  );
+  return { announcement: { ...row, recipientCount }, readers };
 }
 
 /** تفعيل/تعطيل إعلان. يعيد false إن لم يوجد الصفّ (ليميّز الراوتر NOT_FOUND). */

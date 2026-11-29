@@ -91,6 +91,7 @@ export interface ListAdvancesFilters {
 }
 
 export interface AdvanceProjection {
+  rowKey: string;
   id: number;
   requestId: number | null;
   employeeId: number;
@@ -283,6 +284,7 @@ export async function listAdvances(filters?: ListAdvancesFilters) {
         status: "LEGACY_UNCLASSIFIED",
         workflowStatus: "LEGACY_VOUCHER_PENDING",
         financiallyDisbursed: false,
+        rowKey: `receipt:${Number(pr.id)}`,
         requestId: null,
         receiptId: Number(pr.id),
         note: reqNote,
@@ -388,6 +390,7 @@ export async function listAdvances(filters?: ListAdvancesFilters) {
           ? "EXPIRED"
           : request.status;
       requestRows.push({
+        rowKey: `request:${Number(request.id)}`,
         id: Number(request.id),
         requestId: Number(request.id),
         employeeId: Number(request.employeeId),
@@ -423,6 +426,7 @@ export async function listAdvances(filters?: ListAdvancesFilters) {
 
   const materializedRows: AdvanceProjection[] = rows.map((row) => ({
     ...row,
+    rowKey: `advance:${Number(row.id)}`,
     id: Number(row.id),
     employeeId: Number(row.employeeId),
     branchId: Number(row.branchId),
@@ -514,6 +518,7 @@ type EmployeeAdvanceReceipt = {
   partyType?: string | null;
   referenceNumber?: string | null;
   createdBy: number | null;
+  approvedBy?: number | null;
   /** Required when materializing a new advance; older assertion-only callers may omit it. */
   createdAt?: Date | null;
 };
@@ -701,11 +706,34 @@ export async function activateAdvanceForApprovedVoucherTx(
       }),
     });
   }
+  const [originatingLoanRequest] = await tx
+    .select()
+    .from(employeeLoanRequests)
+    .where(eq(employeeLoanRequests.receiptId, receipt.id))
+    .for("update")
+    .limit(1);
+  if (
+    originatingLoanRequest &&
+    originatingLoanRequest.status !== "APPROVED" &&
+    originatingLoanRequest.status !== "DISBURSED"
+  ) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "لا يمكن اعتماد طلب السلفة",
+        why: "حالة طلب السلفة المرتبط بالسند تغيّرت ولم تعد معتمدة للصرف",
+        doThis: "ارفض السند المعلّق وتحقق من حالة طلب السلفة في الموارد البشرية",
+      }),
+    });
+  }
   await assertAdvanceOutstandingLimitTx(tx, request.employeeId, amount);
   const capacity = await getEmployeeAdvanceCapacityTx(tx, {
     employeeId: request.employeeId,
     scopedBranchId: request.branchId,
     period,
+    excludeRequestId: originatingLoanRequest
+      ? Number(originatingLoanRequest.id)
+      : undefined,
     lock: true,
   });
   assertAdvanceWithinCapacity(amount, capacity);
@@ -723,6 +751,26 @@ export async function activateAdvanceForApprovedVoucherTx(
     createdBy: receipt.createdBy!,
   });
   const advanceId = extractInsertId(result);
+  if (originatingLoanRequest?.status === "APPROVED") {
+    await tx
+      .update(employeeLoanRequests)
+      .set({
+        status: "DISBURSED",
+        advanceId,
+        receiptId: receipt.id,
+        payrollPeriod: period,
+        installmentsCount: 1,
+        monthlyDeduction: toDbMoney(amount),
+        disbursedById: receipt.approvedBy ?? receipt.createdBy!,
+        disbursedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(employeeLoanRequests.id, originatingLoanRequest.id),
+          eq(employeeLoanRequests.status, "APPROVED"),
+        ),
+      );
+  }
   await autoSyncEmployeeAdvanceToDraftPayrollTx(
     tx,
     request.employeeId,

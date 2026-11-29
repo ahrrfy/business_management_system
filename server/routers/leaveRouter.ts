@@ -4,7 +4,12 @@
  * يُركَّب من قائد التكامل تحت المسار trpc.leaves.
  * ========================================================================== */
 import { z } from "zod";
-import { baghdadCurrentMonth, baghdadCurrentYear, LEAVE_TYPES } from "@shared/hr";
+import {
+  baghdadCurrentMonth,
+  baghdadCurrentYear,
+  LEAVE_TYPES,
+  type HrWorkSchedule,
+} from "@shared/hr";
 import { logAudit } from "../services/auditService";
 import * as svc from "../services/leaveService";
 import * as leaveAccrualSvc from "../services/hr/leaveAccrual";
@@ -25,22 +30,26 @@ const LEAVE_TYPE_KEYS = LEAVE_TYPES.map((t) => t.key) as [string, ...string[]];
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صالح");
 
 /** عدد أيام العمل (شاملاً الطرفين) بين تاريخين "YYYY-MM-DD" باستثناء الجمعة والسبت (المادة 70). */
-function daysInclusive(from: string, to: string): number {
-  return svc.workingDaysInclusive(from, to);
+function daysInclusive(
+  from: string,
+  to: string,
+  schedule?: HrWorkSchedule | null,
+): number {
+  return svc.workingDaysInclusive(from, to, schedule);
 }
 
-/**
- * أيام إجازةٍ [لFrom,لTo] المتقاطعة فعلياً مع شهرٍ "YYYY-MM" — بقصّ بحدود الشهر (نفس نمط
- * `generatePayroll`: LAST_DAY+LEAST/GREATEST، هنا بحساب تاريخٍ نصّي مباشر بدل SQL). إجازة عابرة
- * لشهرين كانت تُضاف بكامل طولها لكلا الشهرين (ازدواج) — الصحيح: أيام التقاطع فقط لكلٍّ.
- */
-function daysInMonth(leaveFrom: string, leaveTo: string, monthPrefix: string): number {
+function daysInMonth(
+  leaveFrom: string,
+  leaveTo: string,
+  monthPrefix: string,
+  schedule?: HrWorkSchedule | null,
+): number {
   const [my, mm] = monthPrefix.split("-").map(Number);
   const monthStart = `${monthPrefix}-01`;
-  const monthEnd = new Date(Date.UTC(my, mm, 0)).toISOString().slice(0, 10); // آخر يوم في الشهر
-  const clipFrom = leaveFrom > monthStart ? leaveFrom : monthStart; // GREATEST
-  const clipTo = leaveTo < monthEnd ? leaveTo : monthEnd; // LEAST
-  return clipFrom > clipTo ? 0 : daysInclusive(clipFrom, clipTo);
+  const monthEnd = new Date(Date.UTC(my, mm, 0)).toISOString().slice(0, 10);
+  const clipFrom = leaveFrom > monthStart ? leaveFrom : monthStart;
+  const clipTo = leaveTo < monthEnd ? leaveTo : monthEnd;
+  return clipFrom > clipTo ? 0 : daysInclusive(clipFrom, clipTo, schedule);
 }
 
 export const leaveRouter = router({
@@ -84,7 +93,17 @@ export const leaveRouter = router({
         // مقصوصة بحدود الشهر — إجازة عابرة لشهرين تُحتسب بأيامها المتقاطعة فقط لا بطولها كاملاً.
         monthDays: filtered
           .filter((l) => l.status === "approved")
-          .reduce((s, l) => s + daysInMonth(l.fromDate, l.toDate, monthPrefix), 0),
+          .reduce(
+            (s, l) =>
+              s +
+              daysInMonth(
+                l.fromDate,
+                l.toDate,
+                monthPrefix,
+                (l.workSchedule as HrWorkSchedule | null | undefined) ?? null,
+              ),
+            0,
+          ),
       };
 
       const limit = input?.limit ?? 25;
@@ -118,27 +137,63 @@ export const leaveRouter = router({
         svc.listLeaves({ scopedBranchId: ctx.scopedBranchId }),
       ]);
 
-      const byEmp = new Map<number, { usedDays: number; pendingDays: number }>();
+      const byEmp = new Map<
+        number,
+        {
+          annualUsedDays: number;
+          sickUsedDays: number;
+          unpaidUsedDays: number;
+          otherPaidUsedDays: number;
+          pendingDays: number;
+        }
+      >();
       for (const l of leaves) {
         if (l.status === "rejected") continue;
         const clipFrom = l.fromDate > yearFrom ? l.fromDate : yearFrom;
         const clipTo = l.toDate < yearTo ? l.toDate : yearTo;
-        if (clipFrom > clipTo) continue; // لا تقاطع مع السنة المطلوبة إطلاقاً
-        const days = daysInclusive(clipFrom, clipTo);
-        const acc = byEmp.get(l.employeeId) ?? { usedDays: 0, pendingDays: 0 };
-        if (l.status === "approved") acc.usedDays += days;
-        else acc.pendingDays += days;
+        if (clipFrom > clipTo) continue;
+        const days = daysInclusive(
+          clipFrom,
+          clipTo,
+          (l.workSchedule as HrWorkSchedule | null | undefined) ?? null,
+        );
+        const acc = byEmp.get(l.employeeId) ?? {
+          annualUsedDays: 0,
+          sickUsedDays: 0,
+          unpaidUsedDays: 0,
+          otherPaidUsedDays: 0,
+          pendingDays: 0,
+        };
+        if (l.status === "approved") {
+          if (l.leaveType === "سنوية") acc.annualUsedDays += days;
+          else if (l.leaveType === "مرضية") acc.sickUsedDays += days;
+          else if (!l.paid) acc.unpaidUsedDays += days;
+          else acc.otherPaidUsedDays += days;
+        } else {
+          acc.pendingDays += days;
+        }
         byEmp.set(l.employeeId, acc);
       }
 
       const rows = emps
         .map((e) => {
-          const agg = byEmp.get(e.id) ?? { usedDays: 0, pendingDays: 0 };
+          const agg = byEmp.get(e.id) ?? {
+            annualUsedDays: 0,
+            sickUsedDays: 0,
+            unpaidUsedDays: 0,
+            otherPaidUsedDays: 0,
+            pendingDays: 0,
+          };
+          const paidBalanceUsedDays = agg.annualUsedDays + agg.sickUsedDays;
           return {
             employeeId: e.id,
             employeeName: e.name,
             department: e.department,
-            usedDays: agg.usedDays,
+            annualUsedDays: agg.annualUsedDays,
+            sickUsedDays: agg.sickUsedDays,
+            unpaidUsedDays: agg.unpaidUsedDays,
+            otherPaidUsedDays: agg.otherPaidUsedDays,
+            usedDays: paidBalanceUsedDays,
             pendingDays: agg.pendingDays,
             annualLeaveBalance: e.annualLeaveBalance,
             sickLeaveBalance: e.sickLeaveBalance,
@@ -184,7 +239,12 @@ export const leaveRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       // البتّ + إشعارُ الموظّف مسارٌ خدميّ واحد يشاركه صندوق القرارات (Codex على #1004).
-      const lv = await svc.decideLeaveAndNotify(input.id, input.decision, { userId: ctx.user.id, scopedBranchId: ctx.scopedBranchId, name: ctx.user.name });
+      const lv = await svc.decideLeaveAndNotify(input.id, input.decision, {
+        userId: ctx.user.id,
+        scopedBranchId: ctx.scopedBranchId,
+        isOwner: ctx.user.isOwner,
+        name: ctx.user.name,
+      });
       await logAudit(ctx, {
         action: "leave.decide",
         entityType: "leaveRequest",
@@ -197,7 +257,11 @@ export const leaveRouter = router({
   cancel: hrWrite
     .input(z.object({ id: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
-      const lv = await svc.cancelLeave(input.id, { userId: ctx.user.id, scopedBranchId: ctx.scopedBranchId });
+      const lv = await svc.cancelOrWithdrawLeave(input.id, {
+        userId: ctx.user.id,
+        scopedBranchId: ctx.scopedBranchId,
+        isOwner: ctx.user.isOwner,
+      });
       await logAudit(ctx, {
         action: "leave.cancel",
         entityType: "leaveRequest",

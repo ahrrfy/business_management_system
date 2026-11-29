@@ -34,6 +34,9 @@ export interface BarcodePdfButtonProps {
   brand?: string;
   modelName?: string;
   sku?: string;
+  showName?: boolean;
+  showPrice?: boolean;
+  onBeforeDownload?: () => Promise<boolean>;
   className?: string;
 }
 
@@ -45,6 +48,9 @@ export function BarcodePdfButton({
   brand,
   modelName,
   sku,
+  showName,
+  showPrice,
+  onBeforeDownload,
   className,
 }: BarcodePdfButtonProps) {
   const { can } = useCatalogPeopleOperationAccess();
@@ -73,6 +79,10 @@ export function BarcodePdfButton({
     saveFileAs(
       async () => {
         try {
+          if (onBeforeDownload) {
+            const ok = await onBeforeDownload();
+            if (!ok) return null;
+          }
           const res = await generatePdfMut.mutateAsync({
             barcode: code,
             productName: productName.trim() || null,
@@ -81,6 +91,8 @@ export function BarcodePdfButton({
             brand: brand?.trim() || null,
             modelName: modelName?.trim() || null,
             sku: sku?.trim() || null,
+            ...(showName !== undefined ? { showName } : {}),
+            ...(showPrice !== undefined ? { showPrice } : {}),
             preset,
           });
 

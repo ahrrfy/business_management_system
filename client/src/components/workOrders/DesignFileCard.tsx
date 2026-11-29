@@ -67,12 +67,11 @@ export default function DesignFileCard({
     onSuccess: (r) => {
       notify.ok(
         r.changed
-          ? `حُفظت النسخة ${r.revision} — اطلب اعتمادها من بطاقة الحوكمة`
+          ? `حفظت النسخة ${r.revision}`
           : "لا تغيير — النسخة كما هي",
       );
       setEditing(false);
       void utils.workOrders.get.invalidate({ workOrderId });
-      void utils.workOrderDesignApproval.getCurrent.invalidate({ workOrderId });
     },
     onError: (e) => notify.err(e),
   });

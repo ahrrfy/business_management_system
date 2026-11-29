@@ -12,7 +12,7 @@ import { branches, employees, salesTargets } from "../../../drizzle/schema";
 import { money, toDbMoney } from "../money";
 import { requireDb, withTx, type Actor } from "../tx";
 import { computeNetSalesByUser } from "./base";
-import { assertPeriod, prevPeriod } from "./period";
+import { assertCommissionPeriodMutableTx, assertPeriod, prevPeriod } from "./period";
 
 export interface TargetGridRow {
   employeeId: number;
@@ -90,6 +90,7 @@ export async function saveTargets(
     throw new TRPCError({ code: "BAD_REQUEST", message: "لا صفوف للحفظ." });
   }
   return withTx(async (tx) => {
+    await assertCommissionPeriodMutableTx(tx, p);
     let saved = 0;
     let removed = 0;
     for (const row of input.rows) {
@@ -142,6 +143,7 @@ export async function copyTargetsFromPrevious(
   const p = assertPeriod(input.period);
   const prev = prevPeriod(p);
   return withTx(async (tx) => {
+    await assertCommissionPeriodMutableTx(tx, p);
     const prevRows = await tx
       .select({ employeeId: salesTargets.employeeId, targetAmount: salesTargets.targetAmount })
       .from(salesTargets)

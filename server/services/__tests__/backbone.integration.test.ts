@@ -4,7 +4,8 @@ import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { truncateTables } from "./__testUtils__";
 import { transferBetweenBranches } from "../inventoryService";
-import { createPurchaseOrder, receivePurchase } from "../purchaseService";
+import { createPurchaseOrder } from "../purchaseService";
+import { receivePurchase } from "./helpers/legacyReceiveFixture";
 import {
   decidePurchaseOrderControl,
   submitPurchaseOrderForApproval,
@@ -27,7 +28,7 @@ import {
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 import { withTx } from "../tx";
 import { approveVoucher } from "../voucher/approval";
 

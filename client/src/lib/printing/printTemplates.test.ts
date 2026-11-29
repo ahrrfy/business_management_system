@@ -174,8 +174,8 @@ describe("printShiftCloseBrowser — عقد الطباعة الحرارية", ()
     expect(html).toContain('dir="ltr"');
     expect(html).toContain("min-height:27px");
     expect(html).toContain("border-collapse:collapse");
-    expect(html).toContain("document.fonts.ready");
-    expect(html).toContain("Promise.all");
+    expect(html).toContain('data-auto-print="true"');
+    expect(html).toContain("/vendor/doc-toolbar.js");
     expect(html).not.toContain('body onload="window.print()');
   });
 });

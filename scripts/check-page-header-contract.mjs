@@ -122,7 +122,6 @@ const RAW_H1_BASELINE = {
   "client/src/pages/Dashboard.tsx": 2,
   "client/src/pages/Inbox.tsx": 1,
   "client/src/pages/JobApply.tsx": 1,
-  "client/src/pages/MobileDesignPreview.tsx": 3,
   "client/src/pages/MobileTurnstile.tsx": 1,
   "client/src/pages/PointOfSale.tsx": 1,
   "client/src/pages/Reception.tsx": 1,

@@ -39,8 +39,10 @@ export function governanceDecisionMessage(status: string): string {
 export function canReviewGovernanceRequest(
   currentUserId: number | null | undefined,
   requestedBy: number | string | null | undefined,
+  isOwner?: boolean | null,
 ): boolean {
   if (currentUserId == null || requestedBy == null) return false;
+  if (isOwner === true) return true;
   return Number(currentUserId) !== Number(requestedBy);
 }
 

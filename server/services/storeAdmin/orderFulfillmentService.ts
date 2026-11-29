@@ -38,6 +38,7 @@ import {
 } from "../../../drizzle/schema";
 import { alias } from "drizzle-orm/mysql-core";
 import { getDb, type DB, type Tx } from "../../db";
+import { baghdadDayRangeUtc, baghdadToday, baghdadTodayUtcRange } from "../businessDay";
 import { money, round2 } from "../money";
 import { withTx, type MaybeScopedActor } from "../tx";
 import { canCrossBranches } from "../../lib/branchAuthority";
@@ -153,15 +154,22 @@ export async function listOnlineOrders(opts: {
   if (opts.claimedByUserId != null) conds.push(eq(onlineOrders.claimedByUserId, opts.claimedByUserId));
   if (opts.unclaimedOnly) conds.push(sql`${onlineOrders.claimedByUserId} IS NULL`);
   if (opts.from) {
-    const from = new Date(opts.from);
-    if (!isNaN(from.getTime())) conds.push(gte(onlineOrders.createdAt, from));
+    if (/^\d{4}-\d{2}-\d{2}$/.test(opts.from)) {
+      conds.push(gte(onlineOrders.createdAt, baghdadDayRangeUtc(opts.from, opts.from).start));
+    } else {
+      const from = new Date(opts.from);
+      if (!isNaN(from.getTime())) conds.push(gte(onlineOrders.createdAt, from));
+    }
   }
   if (opts.to) {
-    const to = new Date(opts.to);
-    if (!isNaN(to.getTime())) {
-      // الطرف الأعلى شامل ⇒ حدّ علوي حصري ببداية اليوم التالي.
-      const next = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate() + 1));
-      conds.push(lt(onlineOrders.createdAt, next));
+    if (/^\d{4}-\d{2}-\d{2}$/.test(opts.to)) {
+      conds.push(lt(onlineOrders.createdAt, baghdadDayRangeUtc(opts.to, opts.to).endExclusive));
+    } else {
+      const to = new Date(opts.to);
+      if (!isNaN(to.getTime())) {
+        const next = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate() + 1));
+        conds.push(lt(onlineOrders.createdAt, next));
+      }
     }
   }
   if (opts.cursor != null) conds.push(lt(onlineOrders.id, opts.cursor));
@@ -264,6 +272,47 @@ export async function onlineOrderStatusCounts(scopedBranchId: number | null): Pr
   const out: Record<string, number> = {};
   for (const r of rows) out[r.status] = Number(r.n);
   return out;
+}
+
+export async function onlineOrderCommandSummary(scopedBranchId: number | null): Promise<{
+  pendingCount: number;
+  processingCount: number;
+  oldestPendingCreatedAt: string | null;
+}> {
+  const db = getDb();
+  if (!db) return { pendingCount: 0, processingCount: 0, oldestPendingCreatedAt: null };
+  const currentOrders = db
+    .select({
+      status: currentOnlineOrderStatus.as("currentStatus"),
+      createdAt: onlineOrders.createdAt,
+    })
+    .from(onlineOrders)
+    .where(scopedBranchId != null ? eq(onlineOrders.branchId, scopedBranchId) : undefined)
+    .as("currentOrders");
+  const rows = await db
+    .select({
+      status: currentOrders.status,
+      n: sql<number>`COUNT(*)`,
+      oldestCreatedAt: sql<Date | string | null>`MIN(${currentOrders.createdAt})`,
+    })
+    .from(currentOrders)
+    .groupBy(currentOrders.status);
+  let pendingCount = 0;
+  let processingCount = 0;
+  let oldestPendingCreatedAt: string | null = null;
+  for (const r of rows) {
+    const count = Number(r.n) || 0;
+    if (r.status === "PENDING") {
+      pendingCount = count;
+      if (r.oldestCreatedAt) {
+        const dt = new Date(r.oldestCreatedAt);
+        if (!Number.isNaN(dt.getTime())) oldestPendingCreatedAt = dt.toISOString();
+      }
+    } else if (r.status === "PROCESSING" || r.status === "CONFIRMED") {
+      processingCount += count;
+    }
+  }
+  return { pendingCount, processingCount, oldestPendingCreatedAt };
 }
 
 export interface EditableDeliveryZoneOption {
@@ -1343,10 +1392,14 @@ export async function updateOnlineOrder(
             .limit(1)
         )[0];
 
-        if (promo?.freeShipping || promo?.type === "FREE_SHIPPING") {
+        if (
+          promo?.freeShipping ||
+          promo?.type === "FREE_SHIPPING" ||
+          money(promo?.shippingDiscountAmount ?? 0).gt(0)
+        ) {
           couponShippingPromotionId = Number(promo.id);
           couponShipping = {
-            freeShipping: true,
+            freeShipping: Boolean(promo.freeShipping) || promo.type === "FREE_SHIPPING",
             shippingDiscountAmount: promo.shippingDiscountAmount ? String(promo.shippingDiscountAmount) : "0.00",
           };
         }
@@ -1528,6 +1581,7 @@ export async function updateOnlineOrder(
         {
           lock: true,
           allowStaffCatalogUnits: true,
+          customerId: order.customerId ? Number(order.customerId) : null,
           deliveryContext: {
             actualDeliveryFee,
             freeShippingThreshold: freeThreshold,
@@ -2455,8 +2509,9 @@ export async function getOnlineOrderLeaderboard(scopedBranchId: number | null): 
   if (!db) return { today: [], month: [] };
 
   const now = new Date();
-  const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0));
+  const bToday = baghdadToday(now);
+  const todayStart = baghdadTodayUtcRange(now).start;
+  const monthStart = baghdadDayRangeUtc(`${bToday.slice(0, 7)}-01`, bToday).start;
 
   const queryFor = async (since: Date) => {
     const conds = [

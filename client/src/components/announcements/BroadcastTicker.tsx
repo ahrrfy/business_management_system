@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, Suspense, lazy } from "react";
+import { useState, useEffect, useMemo, useRef, Suspense, lazy } from "react";
 import { trpc } from "@/lib/trpc";
 import { useRealtimeEvent } from "@/lib/realtime";
 import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
@@ -54,13 +54,24 @@ export function BroadcastTicker() {
       return false;
     }
   });
-  const [selectedAnnouncement, setSelectedAnnouncement] = useState<AnnouncementItem | null>(null);
+  const [selectedAnnouncementId, setSelectedAnnouncementId] = useState<number | null>(null);
+  const selectedAnnouncement = useMemo(
+    () =>
+      selectedAnnouncementId == null
+        ? null
+        : announcements.find((a) => a.id === selectedAnnouncementId) ?? null,
+    [announcements, selectedAnnouncementId],
+  );
 
   const meQuery = trpc.auth.me.useQuery(undefined, {
     staleTime: 60_000,
   });
   const role = meQuery.data?.role;
-  const canManage = role === "admin" || role === "manager";
+  const canManage =
+    role === "admin" ||
+    role === "manager" ||
+    role === "auditor" ||
+    meQuery.data?.isOwner === true;
 
   const autoPlayTimerRef = useRef<number | null>(null);
 
@@ -198,7 +209,7 @@ export function BroadcastTicker() {
                 exit={{ opacity: 0, y: -12 }}
                 transition={{ duration: 0.35, ease: "easeInOut" }}
                 className="flex items-center gap-2 cursor-pointer group"
-                onClick={() => setSelectedAnnouncement(current)}
+                onClick={() => setSelectedAnnouncementId(current.id)}
                 title="اضغط لقراءة التفاصيل الكاملة أو الإقرار"
               >
                 <span className="font-bold text-xs sm:text-sm text-foreground truncate group-hover:text-primary transition-colors">
@@ -279,7 +290,7 @@ export function BroadcastTicker() {
             {/* زر فتح التفاصيل */}
             <button
               type="button"
-              onClick={() => setSelectedAnnouncement(current)}
+              onClick={() => setSelectedAnnouncementId(current.id)}
               className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition"
               title="عرض التفاصيل الكاملة"
               aria-label="عرض التفاصيل الكاملة"
@@ -309,7 +320,7 @@ export function BroadcastTicker() {
             announcement={selectedAnnouncement}
             open={Boolean(selectedAnnouncement)}
             onOpenChange={(open) => {
-              if (!open) setSelectedAnnouncement(null);
+              if (!open) setSelectedAnnouncementId(null);
             }}
           />
         </Suspense>

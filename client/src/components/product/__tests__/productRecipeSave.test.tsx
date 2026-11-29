@@ -144,7 +144,14 @@ vi.mock("@/lib/trpc", () => {
   const invalidate = (...args: unknown[]) => state.invalidate(...args);
   const cache = { invalidate };
   const utils = {
-    catalog: { posList: cache, adminList: cache, getForVariantEdit: cache },
+    catalog: {
+      posList: cache,
+      adminList: cache,
+      getForVariantEdit: cache,
+      productVersions: cache,
+      forPurchase: cache,
+    },
+    printPos: { services: cache },
     production: {
       recipes: {
         forProduct: cache,
@@ -195,6 +202,13 @@ vi.mock("@/lib/trpc", () => {
         getForVariantEdit: { useQuery: () => ({ data: document }) },
         checkBarcodes: { useQuery: () => ({ data: [] }) },
         materialsForRecipe: { useQuery: () => ({ data: [] }) },
+        productVersions: {
+          useQuery: () => ({ data: [], isLoading: false, isError: false }),
+        },
+        productVersionDiff: {
+          useQuery: () => ({ data: null, isLoading: false, isError: false }),
+        },
+        restoreProductVersion: { useMutation: mutation(vi.fn()) },
         updateProductVariants: { useMutation: mutation(state.saveProduct) },
       },
       production: {

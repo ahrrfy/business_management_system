@@ -6,7 +6,7 @@ import { truncateTables } from "./__testUtils__";
 import { createSupplier } from "../supplierService";
 import { withTx } from "../tx";
 import {
-  finalizeService, intentService, offeringService, pricingService, providerService, subscriptionService, walletService,
+  finalizeService, intentService, offeringService, pricingService, providerService, walletService,
 } from "../digitalCards";
 
 /**
@@ -554,11 +554,6 @@ describe("ش٨ — البيع من مزوّد آجل (§٦.٣)", () => {
     const [detail] = await db().select().from(s.digitalSaleDetails).where(eq(s.digitalSaleDetails.invoiceId, res.invoiceId));
     expect(detail.studentNameSnapshot).toBe("مريم");
     expect(detail.studentPhoneSnapshot).toBe("+9647701234567");
-    const [saleRow] = await subscriptionService.listSubscriptionSales(db(), { branchId: 1 });
-    expect(saleRow.invoiceId).toBe(res.invoiceId);
-    expect(saleRow.providerReference).toMatch(/^REF-FIN-/);
-    expect(saleRow.studentName).toBe("مريم");
-    expect(saleRow.studentPhone).toBe("+9647701234567");
   });
 
   it("كرتان لنفس المزوّد الآجل في فاتورة واحدة ⇒ استحقاق **واحد مجمَّع**", async () => {

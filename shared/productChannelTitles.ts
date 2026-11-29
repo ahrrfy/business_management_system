@@ -100,34 +100,39 @@ export function resolveChannelLabelsOnUpdate(
   input: ProductChannelLabelsUpdateInput,
   existing: ExistingProductChannelLabels,
 ): ResolvedProductChannelLabels {
-  const newName = (input.name ?? "").trim() || (existing.name ?? "").trim();
-  const isNameUpdated = newName !== (existing.name ?? "").trim();
+  const oldName = (existing.name ?? "").trim();
+  const newName = (input.name ?? "").trim() || oldName;
+  const isNameUpdated = newName !== oldName;
+  const isAutoSynced = (current: string | null | undefined, limit: number): boolean => {
+    const trimmed = current?.trim();
+    return !trimmed || trimmed === oldName || trimmed === oldName.slice(0, limit);
+  };
 
   const posLabel =
     input.posLabel !== undefined
       ? input.posLabel?.trim() || null
-      : isNameUpdated
+      : isNameUpdated && isAutoSynced(existing.posLabel, 120)
         ? newName.slice(0, 120)
         : undefined;
 
   const invoiceLabel =
     input.invoiceLabel !== undefined
       ? input.invoiceLabel?.trim() || null
-      : isNameUpdated
+      : isNameUpdated && isAutoSynced(existing.invoiceLabel, 255)
         ? newName.slice(0, 255)
         : undefined;
 
   const storeTitle =
     input.storeTitle !== undefined
       ? input.storeTitle?.trim() || null
-      : isNameUpdated
+      : isNameUpdated && isAutoSynced(existing.storeTitle, 255)
         ? newName.slice(0, 255)
         : undefined;
 
   const shortTitle =
     input.shortTitle !== undefined
       ? input.shortTitle?.trim() || null
-      : isNameUpdated
+      : isNameUpdated && isAutoSynced(existing.shortTitle, 160)
         ? newName.slice(0, 160)
         : undefined;
 

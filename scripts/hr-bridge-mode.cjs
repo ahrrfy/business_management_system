@@ -25,7 +25,10 @@ function deriveHrBridgeMode(environment) {
   if (portWasSpecified && !hasValidExplicitPort) {
     throw new Error("HR_BRIDGE_RELEASE_ENVIRONMENT_CONFIG_INVALID");
   }
+  const rawBridgeFlag = String(environment.HR_DEVICE_BRIDGE ?? "").trim().toLowerCase();
+  const explicitlyDisabled = rawBridgeFlag === "0" || rawBridgeFlag === "false";
   const enabled =
+    !explicitlyDisabled &&
     (environment.HR_DEVICE_BRIDGE === "1" || hasValidExplicitPort) &&
     !environment.CONTROL_DATABASE_URL;
   return Object.freeze({

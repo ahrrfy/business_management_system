@@ -90,20 +90,6 @@ export {
 };
 
 function isManager(actor: ProductStudioActor): boolean {
-  if (
-    actor.operationAuthority &&
-    (actor.operationAuthority.path === "productStudio.bulkApproveStudioTasks" ||
-      actor.operationAuthority.path === "productStudio.bulkRejectStudioTasks")
-  ) {
-    return (
-      (actor.role === "admin" || actor.role === "manager" || actor.isOwner === true) &&
-      hasServiceOperationAuthority(
-        actor.operationAuthority,
-        actor.userId,
-        actor.operationAuthority.path,
-      )
-    );
-  }
   return isStudioManager(actor);
 }
 
@@ -451,6 +437,10 @@ function normalizedStudioVariantNameSql() {
 
 export async function listStudioProducts(actor: ProductStudioActor, input: StudioProductSearchInput = {}) {
   assertStudioOperationBinding(actor, "productStudio.products");
+  return queryStudioProductsInternal(actor, input);
+}
+
+async function queryStudioProductsInternal(actor: ProductStudioActor, input: StudioProductSearchInput = {}) {
   const db = requireDb();
   const q = normalizeSearchText(input.search ?? "").slice(0, 80);
   const barcodeQuery = canonicalizeBarcodeInput(input.search ?? "");
@@ -1173,7 +1163,17 @@ export async function grantStudioAccess(actor: ProductStudioActor, userId: numbe
     const priorPolicy: OperationPolicy = currentTarget.operationPolicy ??
       currentTarget.resolvedOperationPolicy ??
       { version: 1, grants: {} };
-    const studioPaths = STUDIO_PHOTOGRAPHER_OPERATIONS;
+    const studioPaths = Array.from(
+      new Set([
+        ...STUDIO_PHOTOGRAPHER_OPERATIONS,
+        "productStudio.myCampaigns",
+        "productStudio.taskPreviousImages",
+        "productStudio.nextPhotographerTask",
+        "productStudio.claimByBarcode",
+        "productStudio.submitCandidate",
+        "productStudio.revert",
+      ]),
+    );
     const nextPolicy: OperationPolicy = {
       ...priorPolicy,
       grants: {
@@ -2605,7 +2605,7 @@ export async function cleanupExpiredTemporaryStudioPhotographers(now = new Date(
   const expired = await db
     .select({ id: users.id })
     .from(users)
-    .where(and(like(users.openId, "studio-temp:studio-%"), lte(users.accessExpiresAt, now)));
+    .where(and(like(users.openId, "studio-temp:studio-%"), eq(users.isActive, true), lte(users.accessExpiresAt, now)));
   if (expired.length === 0) return 0;
   let cleaned = 0;
   const past = new Date(now.getTime() - 1000);
@@ -2693,6 +2693,17 @@ export async function createTemporaryStudioPhotographer(
   await cleanupExpiredTemporaryStudioPhotographers();
   const hours = Math.max(1, Math.min(24, Math.floor(input.hoursValid ?? 24)));
   const expiresAt = new Date(Date.now() + hours * 60 * 60_000);
+  assertStudioOperationBinding(actor, "productStudio.createTemporaryStudioPhotographer");
+  if (!canCrossBranches(actor) && actor.branchId == null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر اصدار حساب مصور مؤقت",
+        why: "حسابك غير مرتبط بفرع مسند لعزل المصورين المؤقتين",
+        doThis: "اطلب من مسؤول النظام اسناد فرع لحسابك ثم اعد المحاولة",
+      }),
+    });
+  }
   const code = generateSimpleTemporaryCode();
   const passwordHash = await hashPassword(code);
   const branchId = Number(actor.branchId ?? 1);
@@ -2745,7 +2756,27 @@ export async function createTemporaryStudioPhotographer(
 }
 
 export async function listTemporaryStudioPhotographers(actor: ProductStudioActor) {
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  assertStudioOperationBinding(actor, "productStudio.listTemporaryStudioPhotographers");
+  if (!isManager(actor)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر عرض المصورين المؤقتين",
+        why: "ليست لديك صلاحية ادارة حسابات المصورين المؤقتين",
+        doThis: "اطلب من مسؤول النظام منحك صلاحية ادارة استوديو المنتجات",
+      }),
+    });
+  }
+  if (!canCrossBranches(actor) && actor.branchId == null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر عرض المصورين المؤقتين",
+        why: "لا يوجد فرع مسند لحسابك لعزل حسابات المصورين المؤقتين",
+        doThis: "اطلب من مسؤول النظام اسناد فرع لحسابك ثم اعد المحاولة",
+      }),
+    });
+  }
   const now = new Date();
   await cleanupExpiredTemporaryStudioPhotographers(now);
   const rows = await requireDb()
@@ -2762,6 +2793,7 @@ export async function listTemporaryStudioPhotographers(actor: ProductStudioActor
         like(users.openId, "studio-temp:studio-%"),
         eq(users.isActive, true),
         gt(users.accessExpiresAt, now),
+        canCrossBranches(actor) ? undefined : eq(users.branchId, Number(actor.branchId)),
       ),
     )
     .orderBy(desc(users.id));
@@ -2775,7 +2807,50 @@ export async function listTemporaryStudioPhotographers(actor: ProductStudioActor
 }
 
 export async function revokeTemporaryStudioPhotographer(actor: ProductStudioActor, userId: number) {
-  if (!isManager(actor)) throw new TRPCError({ code: "FORBIDDEN" });
+  assertStudioOperationBinding(actor, "productStudio.revokeTemporaryStudioPhotographer");
+  if (!isManager(actor)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر الغاء الحساب المؤقت",
+        why: "ليست لديك صلاحية الغاء حسابات المصورين المؤقتين",
+        doThis: "اطلب من مسؤول النظام تنفيذ الالغاء او منحك الصلاحية",
+      }),
+    });
+  }
+  const [target] = await requireDb()
+    .select({
+      id: users.id,
+      username: users.username,
+      branchId: users.branchId,
+    })
+    .from(users)
+    .where(and(eq(users.id, userId), like(users.openId, "studio-temp:studio-%")))
+    .limit(1);
+  if (!target) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "تعذر الغاء الحساب المؤقت",
+        why: "الحساب المؤقت المطلوب غير موجود او انتهت صلاحيته مسبقا",
+        doThis: "حدث قائمة المصورين المؤقتين وتحقق من الحالة الحالية",
+      }),
+    });
+  }
+  if (
+    !canCrossBranches(actor) &&
+    (actor.branchId == null || target.branchId == null || Number(target.branchId) !== Number(actor.branchId))
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر الغاء الحساب المؤقت",
+        why: "هذا الحساب المؤقت يتبع فرعا اخر خارج نطاق صلاحيتك",
+        doThis: "يمكنك الغاء حسابات المصورين المؤقتين التابعين لفرعك فقط",
+      }),
+    });
+  }
+  const auditBranchId = target.branchId != null ? Number(target.branchId) : (actor.branchId ?? null);
   const now = new Date();
   const past = new Date(now.getTime() - 1000);
   try {
@@ -2783,6 +2858,18 @@ export async function revokeTemporaryStudioPhotographer(actor: ProductStudioActo
       async (tx) => {
         await tx.delete(productPhotographyLocks).where(eq(productPhotographyLocks.userId, userId));
         await tx.delete(users).where(and(eq(users.id, userId), like(users.openId, "studio-temp:studio-%")));
+        await tx.insert(auditLogs).values({
+          userId: actor.userId,
+          branchId: auditBranchId,
+          action: "productStudio.temporaryPhotographer.revoke",
+          entityType: "user",
+          entityId: String(userId),
+          newValue: {
+            temporaryUserId: userId,
+            username: target.username,
+            deleted: true,
+          },
+        });
       },
       { gate: "NONE" },
     );
@@ -2799,6 +2886,18 @@ export async function revokeTemporaryStudioPhotographer(actor: ProductStudioActo
           .update(userSessions)
           .set({ revokedAt: now })
           .where(and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt)));
+        await tx.insert(auditLogs).values({
+          userId: actor.userId,
+          branchId: auditBranchId,
+          action: "productStudio.temporaryPhotographer.revoke",
+          entityType: "user",
+          entityId: String(userId),
+          newValue: {
+            temporaryUserId: userId,
+            username: target.username,
+            deleted: false,
+          },
+        });
       },
       { gate: "NONE" },
     );
@@ -3782,6 +3881,7 @@ export async function cleanupStudioStaging(
     .orderBy(asc(productImageObjectStaging.touchedAt))
     .limit(Math.max(1, Math.min(limit, STAGING_SWEEP_MAX_BATCH)));
   let removed = 0;
+  const keysToDelete: string[] = [];
   for (const candidate of candidates) {
     // المرحلة الأولى: تقييمٌ تحت القفل، وتطبيقُ كل قرارٍ غير الحذف. لا تحميلَ للإثبات هنا.
     const eligible = await withStudioTx(async (tx) => {
@@ -3831,9 +3931,8 @@ export async function cleanupStudioStaging(
     if (!eligible) continue;
     if (gcMode !== "delete") throw new Error("R2_GC_DELETE_AUTHORIZATION_REQUIRED");
     const authorization = await deletionAuthorization();
-    // المرحلة الثانية: إعادة القفل وإعادة إثبات غياب المرجع قبل الحذف فعلياً — النافذة
-    // بين المرحلتين قد يظهر فيها مرجعٌ جديد (إعادة رفعٍ بنفس المحتوى).
-    const deleted = await withStudioTx(async (tx) => {
+    // المرحلة الثانية: إعادة القفل وإعادة إثبات غياب المرجع قبل إزالة الصف، ثم تنفيذ حذف الكائن خارج المعاملة.
+    const authorizedForDelete = await withStudioTx(async (tx) => {
       const staging = (await tx.select().from(productImageObjectStaging).where(eq(productImageObjectStaging.objectKey, candidate.objectKey)).limit(1).for("update"))[0];
       if (!staging) return false;
       if (await isStagingObjectReferencedTx(tx, candidate.objectKey)) {
@@ -3841,11 +3940,22 @@ export async function cleanupStudioStaging(
         return false;
       }
       authorization.authorize(candidate.objectKey);
-      await getImageStore().delete(candidate.objectKey);
       await tx.delete(productImageObjectStaging).where(eq(productImageObjectStaging.objectKey, candidate.objectKey));
       return true;
     });
-    if (deleted) removed++;
+    if (authorizedForDelete) keysToDelete.push(candidate.objectKey);
+  }
+  for (let i = 0; i < keysToDelete.length; i++) {
+    const objectKey = keysToDelete[i]!;
+    try {
+      await getImageStore().delete(objectKey);
+      removed++;
+    } catch (err) {
+      for (const remainingKey of keysToDelete.slice(i)) {
+        await stageStudioObject(remainingKey).catch(() => undefined);
+      }
+      throw err;
+    }
   }
   return removed;
 }
@@ -5740,6 +5850,21 @@ export async function approveStudioTask(
       });
     }
 
+    const [submittedAudit] = await tx
+      .select({ newValue: auditLogs.newValue })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.action, "productStudio.quickCapture.submittedForReview"),
+          eq(auditLogs.entityId, String(taskId)),
+        ),
+      )
+      .orderBy(desc(auditLogs.id))
+      .limit(1);
+    const requestedSetAsPrimary = Boolean(
+      (submittedAudit?.newValue as { setAsPrimary?: boolean } | null)?.setAsPrimary,
+    );
+
     let imageId: number;
     let existingOriginalKey: string | null = null;
     let replacedImageId: number | null = null;
@@ -5794,6 +5919,14 @@ export async function approveStudioTask(
       }
       imageId = Number(image.id);
       existingOriginalKey = image.originalKey;
+      if (requestedSetAsPrimary) {
+        const scope = and(
+          eq(productImages.productId, task.productId),
+          task.variantId == null ? isNull(productImages.variantId) : eq(productImages.variantId, task.variantId),
+        );
+        await tx.update(productImages).set({ isPrimary: false }).where(scope);
+        await tx.update(productImages).set({ isPrimary: true }).where(eq(productImages.id, imageId));
+      }
     } else {
       const replaceTarget =
         replaceImageId != null
@@ -5888,7 +6021,7 @@ export async function approveStudioTask(
         await tx.delete(productImages).where(eq(productImages.id, replaceTarget.id));
         replacedImageId = Number(replaceTarget.id);
       }
-      const replacePreservesPrimary = Boolean(replaceTarget?.isPrimary);
+      const replacePreservesPrimary = Boolean(replaceTarget?.isPrimary) || requestedSetAsPrimary;
       if (replacePreservesPrimary) {
         const otherPrimaries = remainingImages.filter((image) => image.isPrimary).map((image) => Number(image.id));
         if (otherPrimaries.length > 0) {
@@ -5970,7 +6103,7 @@ export async function approveStudioTask(
       }),
     );
     await recordAdminOverride(tx, actor, taskId, "approve", overrideReason, task.assignedTo);
-    invalidateProductStudioCaches(1, [Number(task.productId)]);
+    invalidateProductStudioCaches(Number((actor as { companyId?: number | null }).companyId ?? 1) || 1, [Number(task.productId)]);
     // إشعار الاعتماد للمصوّر — دورةٌ مغلقةٌ لسلسلة الإشعارات (أُسنِد/رُفض/اعتُمد).
     // قبله كان المصوّر يعرف الاعتماد بتحديث «السجلّ» يدوياً — احتكاكٌ مجانيّ لصمت الخادم.
     const assigneeRole = task.assignedTo == null
@@ -6901,12 +7034,93 @@ export async function quickBarcodeLookup(
         barcode?: string | null;
         productId?: number | null;
         variantId?: number | null;
+        search?: undefined | null;
+      },
+): Promise<Awaited<ReturnType<typeof quickBarcodeLookupDirect>>>;
+export async function quickBarcodeLookup(
+  actor: ProductStudioActor,
+  barcodeInput:
+    | string
+    | {
+        barcode?: string | null;
+        productId?: number | null;
+        variantId?: number | null;
+        search?: string | null;
+      },
+): Promise<
+  | Awaited<ReturnType<typeof quickBarcodeLookupDirect>>
+  | {
+      found: false;
+      product: null;
+      images: never[];
+      activeJob: null;
+      lock: { isLocked: false; activePhotographerName?: undefined; remainingSeconds?: undefined };
+      canAutoApprove: false;
+      userRole: string | undefined;
+      userId: number;
+      searchResults: Array<{
+        productId: number;
+        productName: string;
+        variantId: number | null;
+        variantName: string | null;
+        sku: string | null;
+        barcode: string | null;
+      }>;
+    }
+>;
+export async function quickBarcodeLookup(
+  actor: ProductStudioActor,
+  barcodeInput:
+    | string
+    | {
+        barcode?: string | null;
+        productId?: number | null;
+        variantId?: number | null;
+        search?: string | null;
       },
 ) {
   assertStudioOperationBinding(actor, "productStudio.quickBarcodeLookup");
   const rawBarcode = typeof barcodeInput === "string" ? barcodeInput : (barcodeInput.barcode ?? "");
   const inputProductId = typeof barcodeInput === "string" ? null : (barcodeInput.productId ?? null);
   const inputVariantId = typeof barcodeInput === "string" ? null : (barcodeInput.variantId ?? null);
+  const rawSearch = typeof barcodeInput === "string" ? "" : (barcodeInput.search ?? "").trim();
+
+  if (rawSearch && !rawBarcode.trim() && (inputProductId == null || Number(inputProductId) <= 0)) {
+    const found = await queryStudioProductsInternal(actor, { search: rawSearch });
+    return {
+      found: false as const,
+      product: null,
+      images: [],
+      activeJob: null,
+      lock: { isLocked: false as const, activePhotographerName: undefined, remainingSeconds: undefined },
+      canAutoApprove: false as const,
+      userRole: actor.role,
+      userId: actor.userId,
+      searchResults: found.rows.map((r) => ({
+        productId: Number(r.productId),
+        productName: r.productName,
+        variantId: r.variantId == null ? null : Number(r.variantId),
+        variantName: r.variantName ?? null,
+        sku: r.unitName ?? null,
+        barcode: r.matchedBarcode ?? null,
+      })),
+    };
+  }
+  return quickBarcodeLookupDirect(actor, { rawBarcode, inputProductId, inputVariantId });
+}
+
+async function quickBarcodeLookupDirect(
+  actor: ProductStudioActor,
+  {
+    rawBarcode,
+    inputProductId,
+    inputVariantId,
+  }: {
+    rawBarcode: string;
+    inputProductId: number | null;
+    inputVariantId: number | null;
+  },
+) {
   const db = requireDb();
 
   let productId: number;
@@ -7122,13 +7336,14 @@ export async function quickBarcodeLookup(
     )
     .limit(1);
 
-  const lockStatus = currentLock
+  const effectiveLock = resolveEffectivePhotographyLock(currentLock, productId, variantId, now);
+  const lockStatus = effectiveLock
     ? {
-        isLocked: currentLock.userId !== actor.userId,
-        activePhotographerName: currentLock.userName,
+        isLocked: effectiveLock.userId !== actor.userId,
+        activePhotographerName: effectiveLock.userName,
         remainingSeconds: Math.max(
           1,
-          Math.ceil((currentLock.expiresAt.getTime() - now.getTime()) / 1000),
+          Math.ceil((effectiveLock.expiresAt.getTime() - now.getTime()) / 1000),
         ),
       }
     : {
@@ -7252,80 +7467,174 @@ export async function quickSaveBarcodeProductImage(
   await stageStudioObject(processedKey);
   await store.put(processedKey, processed.bytes, processed.mime);
 
-  async function resolveReplaceOriginalSnapshotTx(
-    tx: StudioTx,
-    replaceTarget: Awaited<ReturnType<typeof resolveReplaceTargetTx>>,
-  ): Promise<{ objectKey: string | null; mime: string | null; contentHash: string } | null> {
-    const inferredMime =
-      replaceTarget.mime ??
-      (replaceTarget.objectKey?.endsWith(".webp")
-        ? "image/webp"
-        : replaceTarget.objectKey?.endsWith(".jpg") || replaceTarget.objectKey?.endsWith(".jpeg")
-          ? "image/jpeg"
-          : replaceTarget.objectKey?.endsWith(".png")
-            ? "image/png"
-            : null);
-    if (replaceTarget.objectKey) {
-      const head = await store.head(replaceTarget.objectKey);
-      if (head.exists) {
-        await tx
-          .insert(productImageObjectStaging)
-          .values({ objectKey: replaceTarget.objectKey, state: "REFERENCED", referencedAt: new Date() })
-          .onDuplicateKeyUpdate({ set: { state: "REFERENCED", referencedAt: new Date(), touchedAt: new Date() } });
-        if (replaceTarget.contentHash && inferredMime) {
-          return {
-            objectKey: replaceTarget.objectKey,
-            mime: inferredMime,
-            contentHash: replaceTarget.contentHash,
-          };
-        }
-        const stream = await store.getStream(replaceTarget.objectKey);
-        if (stream) {
-          const chunks: Buffer[] = [];
-          for await (const chunk of stream) {
-            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-          }
-          const bytes = Buffer.concat(chunks);
-          const sniffedMime =
-            bytes[0] === 0x89 && bytes[1] === 0x50
+  type PrefetchedReplaceOriginalSnapshot = {
+    sourceObjectKey: string | null;
+    sourceContentHash: string | null;
+    sourceUrl: string | null;
+    sourceMime: string | null;
+    resolved: {
+      objectKey: string | null;
+      mime: string | null;
+      contentHash: string;
+      stagingKeyToReference: string | null;
+    } | null;
+  };
+
+  async function prefetchReplaceOriginalSnapshot(
+    replaceImageId: number,
+  ): Promise<PrefetchedReplaceOriginalSnapshot | null> {
+    const [replaceTarget] = await requireDb()
+      .select({
+        id: productImages.id,
+        productId: productImages.productId,
+        variantId: productImages.variantId,
+        objectKey: productImages.objectKey,
+        mime: productImages.mime,
+        url: productImages.url,
+        contentHash: productImages.contentHash,
+      })
+      .from(productImages)
+      .where(eq(productImages.id, replaceImageId))
+      .limit(1);
+    if (!replaceTarget) return null;
+
+    const base = {
+      sourceObjectKey: replaceTarget.objectKey ?? null,
+      sourceContentHash: replaceTarget.contentHash ?? null,
+      sourceUrl: replaceTarget.url ?? null,
+      sourceMime: replaceTarget.mime ?? null,
+    };
+
+    try {
+      const inferredMime =
+        replaceTarget.mime ??
+        (replaceTarget.objectKey?.endsWith(".webp")
+          ? "image/webp"
+          : replaceTarget.objectKey?.endsWith(".jpg") || replaceTarget.objectKey?.endsWith(".jpeg")
+            ? "image/jpeg"
+            : replaceTarget.objectKey?.endsWith(".png")
               ? "image/png"
-              : bytes[0] === 0xff && bytes[1] === 0xd8
-                ? "image/jpeg"
-                : bytes[0] === 0x52 && bytes[1] === 0x49
-                  ? "image/webp"
-                  : null;
-          const resolvedMime = inferredMime ?? sniffedMime ?? "image/webp";
-          return {
-            objectKey: replaceTarget.objectKey,
-            mime: resolvedMime,
-            contentHash: replaceTarget.contentHash ?? contentHash(bytes),
-          };
+              : null);
+      if (replaceTarget.objectKey) {
+        const head = await store.head(replaceTarget.objectKey);
+        if (head.exists) {
+          if (replaceTarget.contentHash && inferredMime) {
+            return {
+              ...base,
+              resolved: {
+                objectKey: replaceTarget.objectKey,
+                mime: inferredMime,
+                contentHash: replaceTarget.contentHash,
+                stagingKeyToReference: replaceTarget.objectKey,
+              },
+            };
+          }
+          const stream = await store.getStream(replaceTarget.objectKey);
+          if (stream) {
+            const chunks: Buffer[] = [];
+            for await (const chunk of stream) {
+              chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            }
+            const bytes = Buffer.concat(chunks);
+            const sniffedMime =
+              bytes[0] === 0x89 && bytes[1] === 0x50
+                ? "image/png"
+                : bytes[0] === 0xff && bytes[1] === 0xd8
+                  ? "image/jpeg"
+                  : bytes[0] === 0x52 && bytes[1] === 0x49
+                    ? "image/webp"
+                    : null;
+            const resolvedMime = inferredMime ?? sniffedMime ?? "image/webp";
+            return {
+              ...base,
+              resolved: {
+                objectKey: replaceTarget.objectKey,
+                mime: resolvedMime,
+                contentHash: replaceTarget.contentHash ?? contentHash(bytes),
+                stagingKeyToReference: replaceTarget.objectKey,
+              },
+            };
+          }
         }
       }
+      if (replaceTarget.url?.startsWith("data:image/")) {
+        const decoded = decodeStudioImage(replaceTarget.url);
+        const key = objectKeyFor(decoded.hash, decoded.mime, studioObjectPrefix("original"));
+        await stageStudioObject(key);
+        await store.put(key, decoded.bytes, decoded.mime);
+        return {
+          ...base,
+          resolved: {
+            objectKey: key,
+            mime: decoded.mime,
+            contentHash: decoded.hash,
+            stagingKeyToReference: key,
+          },
+        };
+      }
+      if (replaceTarget.contentHash) {
+        return {
+          ...base,
+          resolved: {
+            objectKey: null,
+            mime: null,
+            contentHash: replaceTarget.contentHash,
+            stagingKeyToReference: null,
+          },
+        };
+      }
+      return { ...base, resolved: null };
+    } catch (err) {
+      if (managerActor) throw err;
+      return { ...base, resolved: null };
     }
-    if (replaceTarget.url?.startsWith("data:image/")) {
-      const decoded = decodeStudioImage(replaceTarget.url);
-      const key = objectKeyFor(decoded.hash, decoded.mime, studioObjectPrefix("original"));
+  }
+
+  async function applyPrefetchedReplaceOriginalSnapshotTx(
+    tx: StudioTx,
+    replaceTarget: Awaited<ReturnType<typeof resolveReplaceTargetTx>>,
+    prefetched: PrefetchedReplaceOriginalSnapshot | null,
+  ): Promise<{ objectKey: string | null; mime: string | null; contentHash: string } | null> {
+    if (
+      !prefetched ||
+      prefetched.sourceObjectKey !== (replaceTarget.objectKey ?? null) ||
+      prefetched.sourceContentHash !== (replaceTarget.contentHash ?? null) ||
+      prefetched.sourceUrl !== (replaceTarget.url ?? null) ||
+      prefetched.sourceMime !== (replaceTarget.mime ?? null)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر استبدال الصورة",
+          why: "تغيرت بيانات الصورة المستهدفة اثناء الحفظ بالتزامن مع عملية اخرى",
+          doThis: "حدث معرض صور المنتج واعد المحاولة على النسخة الحالية",
+        }),
+      });
+    }
+    if (!prefetched.resolved) return null;
+    if (prefetched.resolved.stagingKeyToReference) {
       await tx
         .insert(productImageObjectStaging)
-        .values({ objectKey: key, state: "REFERENCED", referencedAt: new Date() })
-        .onDuplicateKeyUpdate({ set: { state: "REFERENCED", referencedAt: new Date(), touchedAt: new Date() } });
-      await store.put(key, decoded.bytes, decoded.mime);
-      return {
-        objectKey: key,
-        mime: decoded.mime,
-        contentHash: decoded.hash,
-      };
+        .values({
+          objectKey: prefetched.resolved.stagingKeyToReference,
+          state: "REFERENCED",
+          referencedAt: new Date(),
+        })
+        .onDuplicateKeyUpdate({
+          set: { state: "REFERENCED", referencedAt: new Date(), touchedAt: new Date() },
+        });
     }
-    if (replaceTarget.contentHash) {
-      return {
-        objectKey: null,
-        mime: null,
-        contentHash: replaceTarget.contentHash,
-      };
-    }
-    return null;
+    return {
+      objectKey: prefetched.resolved.objectKey,
+      mime: prefetched.resolved.mime,
+      contentHash: prefetched.resolved.contentHash,
+    };
   }
+
+  const prefetchedReplaceSnap =
+    input.replaceImageId != null
+      ? await prefetchReplaceOriginalSnapshot(Number(input.replaceImageId))
+      : null;
 
   if (managerActor) {
     // -------------------------------------------------------------
@@ -7381,7 +7690,7 @@ export async function quickSaveBarcodeProductImage(
             })
           : null;
       const replaceOriginalSnap = replaceTarget
-        ? await resolveReplaceOriginalSnapshotTx(tx, replaceTarget)
+        ? await applyPrefetchedReplaceOriginalSnapshotTx(tx, replaceTarget, prefetchedReplaceSnap)
         : null;
       const existingImages = await tx
         .select({
@@ -7525,7 +7834,7 @@ export async function quickSaveBarcodeProductImage(
           barcode: input.barcode?.slice(0, 64) ?? null,
         }),
       );
-      invalidateProductStudioCaches(1, [input.productId]);
+      invalidateProductStudioCaches(Number((actor as { companyId?: number | null }).companyId ?? 1) || 1, [input.productId]);
 
       if (clientRequestId) {
         await recordIdempotencyKey(
@@ -7537,13 +7846,17 @@ export async function quickSaveBarcodeProductImage(
         );
       }
 
-      // تحرير القفل المؤقت تلقائياً عند نجاح الحفظ للمستخدم الحالي حصراً
+      // تحرير القفل المؤقت تلقائيا عند نجاح الحفظ للمستخدم الحالي حصرا
+      clearAuxiliaryVariantLock(input.productId, input.variantId ?? null, actor.userId);
       await tx
         .delete(productPhotographyLocks)
         .where(
           and(
             eq(productPhotographyLocks.productId, input.productId),
             eq(productPhotographyLocks.userId, actor.userId),
+            ...(input.variantId != null
+              ? [or(isNull(productPhotographyLocks.variantId), eq(productPhotographyLocks.variantId, input.variantId))]
+              : []),
           ),
         );
 
@@ -7623,11 +7936,11 @@ export async function quickSaveBarcodeProductImage(
             }),
           });
         }
-        try {
-          replaceOriginalSnap = await resolveReplaceOriginalSnapshotTx(tx, replaceTarget);
-        } catch {
-          replaceOriginalSnap = null;
-        }
+        replaceOriginalSnap = await applyPrefetchedReplaceOriginalSnapshotTx(
+          tx,
+          replaceTarget,
+          prefetchedReplaceSnap,
+        );
         if (!replaceOriginalSnap?.contentHash) {
           throw new TRPCError({
             code: "CONFLICT",
@@ -7742,6 +8055,8 @@ export async function quickSaveBarcodeProductImage(
           productId: input.productId,
           variantId: input.variantId ?? null,
           mode: input.mode,
+          setAsPrimary: Boolean(input.setAsPrimary),
+          replaceImageId: replaceSourceImageId,
           barcode: input.barcode?.slice(0, 64) ?? null,
         }),
       );
@@ -7756,13 +8071,17 @@ export async function quickSaveBarcodeProductImage(
         );
       }
 
-      // تحرير القفل المؤقت تلقائياً عند نجاح الحفظ للمستخدم الحالي حصراً
+      // تحرير القفل المؤقت تلقائيا عند نجاح الحفظ للمستخدم الحالي حصرا
+      clearAuxiliaryVariantLock(input.productId, input.variantId ?? null, actor.userId);
       await tx
         .delete(productPhotographyLocks)
         .where(
           and(
             eq(productPhotographyLocks.productId, input.productId),
             eq(productPhotographyLocks.userId, actor.userId),
+            ...(input.variantId != null
+              ? [or(isNull(productPhotographyLocks.variantId), eq(productPhotographyLocks.variantId, input.variantId))]
+              : []),
           ),
         );
 
@@ -7784,6 +8103,58 @@ export async function quickSaveBarcodeProductImage(
  * ضمن نفس معالج Node.js أو جلسات الاختبار المتوازية (Promise.all).
  */
 const productLockMutexes = new Map<number, Promise<void>>();
+const auxiliaryVariantLocks = new Map<
+  string,
+  { userId: number; userName: string; expiresAt: Date }
+>();
+
+function auxVariantKey(productId: number, variantId: number): string {
+  return `${productId}:${variantId}`;
+}
+
+function pruneExpiredAuxVariantLocks(now: Date): void {
+  auxiliaryVariantLocks.forEach((v, k) => {
+    if (v.expiresAt <= now) auxiliaryVariantLocks.delete(k);
+  });
+}
+
+function clearAuxiliaryVariantLock(productId: number, variantId: number | null | undefined, userId?: number): void {
+  if (variantId != null) {
+    const key = auxVariantKey(productId, Number(variantId));
+    const cur = auxiliaryVariantLocks.get(key);
+    if (cur && (userId == null || cur.userId === userId)) auxiliaryVariantLocks.delete(key);
+    return;
+  }
+  const prefix = `${productId}:`;
+  auxiliaryVariantLocks.forEach((v, k) => {
+    if (k.startsWith(prefix) && (userId == null || v.userId === userId)) {
+      auxiliaryVariantLocks.delete(k);
+    }
+  });
+}
+
+function resolveEffectivePhotographyLock(
+  dbLock: { variantId: number | null; userId: number; userName: string; expiresAt: Date } | undefined,
+  productId: number,
+  variantId: number | null,
+  now: Date,
+): { userId: number; userName: string; expiresAt: Date } | null {
+  pruneExpiredAuxVariantLocks(now);
+  if (dbLock && dbLock.expiresAt > now) {
+    if (
+      variantId == null ||
+      dbLock.variantId == null ||
+      Number(dbLock.variantId) === Number(variantId)
+    ) {
+      return dbLock;
+    }
+  }
+  if (variantId != null) {
+    const aux = auxiliaryVariantLocks.get(auxVariantKey(productId, Number(variantId)));
+    if (aux && aux.expiresAt > now) return aux;
+  }
+  return null;
+}
 
 async function withProductLockMutex<T>(productId: number, fn: () => Promise<T>): Promise<T> {
   while (productLockMutexes.has(productId)) {
@@ -7837,9 +8208,31 @@ export async function acquireOrCheckLock(
         .limit(1)
         .for("update");
 
+      pruneExpiredAuxVariantLocks(now);
       if (existingLock && existingLock.expiresAt > now) {
+        const differentVariant =
+          input.variantId != null &&
+          existingLock.variantId != null &&
+          Number(existingLock.variantId) !== Number(input.variantId);
+        if (differentVariant) {
+          const key = auxVariantKey(input.productId, Number(input.variantId));
+          const existingAux = auxiliaryVariantLocks.get(key);
+          if (existingAux && existingAux.expiresAt > now && existingAux.userId !== actor.userId) {
+            return {
+              acquired: false,
+              activePhotographerName: existingAux.userName,
+              remainingSeconds: Math.max(1, Math.ceil((existingAux.expiresAt.getTime() - Date.now()) / 1000)),
+            };
+          }
+          let auxUserName = actor.name || actor.email;
+          if (!auxUserName) {
+            const [uRow] = await tx.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, actor.userId)).limit(1);
+            auxUserName = uRow?.name || uRow?.email || "Photographer";
+          }
+          auxiliaryVariantLocks.set(key, { userId: actor.userId, userName: auxUserName, expiresAt });
+          return { acquired: true, remainingSeconds: 90 };
+        }
         if (existingLock.userId === actor.userId) {
-          // نفس المستخدم: تجديد القفل لـ 90 ثانية
           await tx
             .update(productPhotographyLocks)
             .set({
@@ -7854,7 +8247,6 @@ export async function acquireOrCheckLock(
             remainingSeconds: 90,
           };
         } else {
-          // مستخدم آخر: القفل محجوز سلفاً
           const remainingSeconds = Math.max(
             1,
             Math.ceil((existingLock.expiresAt.getTime() - Date.now()) / 1000),
@@ -7865,6 +8257,9 @@ export async function acquireOrCheckLock(
             remainingSeconds,
           };
         }
+      }
+      if (existingLock && existingLock.expiresAt <= now) {
+        await tx.delete(productPhotographyLocks).where(eq(productPhotographyLocks.productId, input.productId));
       }
 
       // 3. استخراج اسم المصور
@@ -7960,6 +8355,29 @@ export async function heartbeatLock(
       .for("update");
 
     if (!existingLock) {
+      if (input.variantId != null) {
+        pruneExpiredAuxVariantLocks(now);
+        const key = auxVariantKey(input.productId, Number(input.variantId));
+        const aux = auxiliaryVariantLocks.get(key);
+        if (aux && aux.userId === actor.userId && aux.expiresAt > now) {
+          aux.expiresAt = newExpiresAt;
+          return { renewed: true };
+        }
+      }
+      return { renewed: false };
+    }
+    if (
+      input.variantId != null &&
+      existingLock.variantId != null &&
+      Number(existingLock.variantId) !== Number(input.variantId)
+    ) {
+      pruneExpiredAuxVariantLocks(now);
+      const key = auxVariantKey(input.productId, Number(input.variantId));
+      const aux = auxiliaryVariantLocks.get(key);
+      if (aux && aux.userId === actor.userId && aux.expiresAt > now) {
+        aux.expiresAt = newExpiresAt;
+        return { renewed: true };
+      }
       return { renewed: false };
     }
 
@@ -8001,7 +8419,26 @@ export async function releaseLock(
         .limit(1)
         .for("update");
 
+      pruneExpiredAuxVariantLocks(now);
+      if (input.variantId != null) {
+        const key = auxVariantKey(input.productId, Number(input.variantId));
+        const aux = auxiliaryVariantLocks.get(key);
+        if (aux && aux.expiresAt > now) {
+          if (aux.userId !== actor.userId) return { released: false };
+          auxiliaryVariantLocks.delete(key);
+          return { released: true };
+        }
+      }
+
       if (!existingLock) {
+        return { released: true };
+      }
+
+      if (
+        input.variantId != null &&
+        existingLock.variantId != null &&
+        Number(existingLock.variantId) !== Number(input.variantId)
+      ) {
         return { released: true };
       }
 
@@ -8009,6 +8446,7 @@ export async function releaseLock(
         return { released: false };
       }
 
+      clearAuxiliaryVariantLock(input.productId, input.variantId ?? null, actor.userId);
       await tx
         .delete(productPhotographyLocks)
         .where(eq(productPhotographyLocks.productId, input.productId));
@@ -8028,6 +8466,7 @@ export async function quickAiTransform(
   input: {
     imageDataUrl: string;
     mode?: "AI" | "REMOVEBG";
+    isPreview?: boolean;
     productId?: number;
     barcode?: string | null;
     adminOverrideReason?: string | null;
@@ -8036,10 +8475,60 @@ export async function quickAiTransform(
   imageDataUrl: string;
   provider: string;
   model?: string;
+  isPreview?: boolean;
   fallbackApplied?: boolean;
   fallbackReason?: string;
 }> {
   assertStudioOperationBinding(actor, "productStudio.quickAiTransform");
+  if (!canCrossBranches(actor) && (!actor.branchId || actor.branchId < 1)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر تشغيل معالجة الذكاء الاصطناعي للاستوديو",
+        why: "حسابك غير مسند إلى فرع نشط",
+        doThis: "اطلب من المدير إسناد فرع لحسابك ثم أعد المحاولة",
+      }),
+    });
+  }
+  const cleanBarcode = input.barcode?.trim() || "";
+  await withStudioTx(async (tx) => {
+    await assertStudioOperationTx(tx, actor, "productStudio.quickAiTransform");
+    const [u] = await tx
+      .select({ openId: users.openId, isActive: users.isActive })
+      .from(users)
+      .where(eq(users.id, actor.userId))
+      .limit(1);
+    if (!u || !u.isActive || (u.openId ?? "").startsWith("studio-temp:")) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "حسابات التصوير المؤقتة غير مخولة باستهلاك مزودي الذكاء الاصطناعي المدفوعين",
+          why: "المعالجة المدفوعة محصورة بموظفي الاستوديو الدائمين لمنع استنزاف الرصيد",
+          doThis: "احفظ الصورة الملتقطة بوضع الخلفية البيضاء المحلية أو اطلب من المدير معالجتها",
+        }),
+      });
+    }
+    if (input.productId != null) {
+      const [prod] = await tx
+        .select({ id: products.id, isActive: products.isActive })
+        .from(products)
+        .where(eq(products.id, input.productId))
+        .limit(1);
+      if (!prod || (!prod.isActive && !isManager(actor))) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "المنتج المطلوب معالجته غير موجود أو معطل",
+            why: "لا يمكن استدعاء مزود الذكاء الاصطناعي لمنتج غير صالح",
+            doThis: "تحقق من اختيار منتج نشط في الكتالوج ثم أعد المحاولة",
+          }),
+        });
+      }
+    }
+  });
+  if (input.productId == null && cleanBarcode) {
+    await resolveStudioBarcodeInternal(actor, cleanBarcode, { checkDelegatedManager: true });
+  }
   assertValidImageDataUrl(input.imageDataUrl, 2_000_000, true);
   const match = /^data:([^;]+);base64,(.+)$/.exec(input.imageDataUrl);
   if (!match) {
@@ -8075,12 +8564,13 @@ export async function quickAiTransform(
         service: "REMOVEBG",
         userId: actor.userId,
         branchId: actor.branchId,
-        run: () => callRemovebg(removebgKey, imageBase64),
+        run: () => callRemovebg(removebgKey, imageBase64, input.isPreview ? { size: "preview" } : {}),
       });
 
       return {
         imageDataUrl: `data:image/png;base64,${result.cutout.toString("base64")}`,
         provider: "REMOVEBG",
+        isPreview: Boolean(result.isPreview || input.isPreview),
       };
     } catch (e) {
       if (e instanceof ImageStudioGuardError) {
@@ -8328,7 +8818,7 @@ export async function setProductImagePrimaryStatus(
       },
     });
 
-    invalidateProductStudioCaches(companyId, [input.productId]);
+    invalidateProductStudioCaches(Number((actor as { companyId?: number | null }).companyId ?? companyId) || 1, [input.productId]);
 
     return {
       success: true,
@@ -8345,6 +8835,7 @@ export async function bulkApproveStudioTasks(
   actor: ProductStudioActor,
   input: {
     taskIds: number[];
+    primaryTaskIds?: number[];
     adminOverrideReason?: string | null;
   },
 ): Promise<{ approvedCount: number; taskIds: number[] }> {
@@ -8389,6 +8880,7 @@ export async function bulkApproveStudioTasks(
         mode: productImageJobs.mode,
         status: productImageJobs.status,
         assignedTo: productImageJobs.assignedTo,
+        submittedBy: productImageJobs.submittedBy,
         activeSlot: productImageJobs.activeSlot,
         revision: productImageJobs.revision,
       })
@@ -8396,6 +8888,9 @@ export async function bulkApproveStudioTasks(
       .where(inArray(productImageJobs.id, cleanTaskIds))
       .for("update");
 
+    const primaryTaskIdSet = new Set(
+      (input.primaryTaskIds ?? []).map(Number).filter((id) => Number.isFinite(id) && id > 0),
+    );
     const approvedTaskIds: number[] = [];
     const affectedProductIds = new Set<number>();
 
@@ -8407,6 +8902,11 @@ export async function bulkApproveStudioTasks(
       if (task.status !== "PENDING_REVIEW") {
         continue;
       }
+      const overrideReason = assertIndependentReviewer(
+        actor,
+        { assignedTo: task.assignedTo ?? null, submittedBy: task.submittedBy ?? null },
+        input.adminOverrideReason,
+      );
       if (
         !task.productId ||
         !task.processedObjectKey ||
@@ -8416,7 +8916,7 @@ export async function bulkApproveStudioTasks(
       ) {
         continue;
       }
-      decodeStudioThumbnail(task.processedUrl, {
+      const thumbnail = decodeStudioThumbnail(task.processedUrl, {
         width: task.processedWidth,
         height: task.processedHeight,
       });
@@ -8443,11 +8943,11 @@ export async function bulkApproveStudioTasks(
         .for("update");
 
       const hasApprovedPrimary = existingApprovedImages.some((img) => img.isPrimary);
-      const shouldBePrimary = !hasApprovedPrimary;
+      const shouldBePrimary = primaryTaskIdSet.has(taskId) || !hasApprovedPrimary;
 
       if (shouldBePrimary && hasApprovedPrimary) {
         const prevPrimaryIds = existingApprovedImages
-          .filter((img) => img.isPrimary)
+          .filter((img) => img.isPrimary && Number(img.id) !== Number(task.sourceImageId ?? 0))
           .map((img) => Number(img.id));
         if (prevPrimaryIds.length > 0) {
           await tx
@@ -8484,6 +8984,7 @@ export async function bulkApproveStudioTasks(
             objectKey: task.processedObjectKey ?? undefined,
             originalKey: task.originalObjectKey ?? undefined,
             contentHash: contentHashVal,
+            thumbDataUrl: thumbnail.dataUrl,
             mime: task.processedMime ?? undefined,
             width: task.processedWidth ?? undefined,
             height: task.processedHeight ?? undefined,
@@ -8507,7 +9008,7 @@ export async function bulkApproveStudioTasks(
             objectKey: task.processedObjectKey ?? null,
             originalKey: task.originalObjectKey ?? null,
             contentHash: contentHashVal,
-            thumbDataUrl: task.processedUrl ?? null,
+            thumbDataUrl: thumbnail.dataUrl,
             mime: task.processedMime ?? "image/jpeg",
             width: task.processedWidth ?? null,
             height: task.processedHeight ?? null,
@@ -8561,15 +9062,16 @@ export async function bulkApproveStudioTasks(
           isPrimary: shouldBePrimary,
           photographerId: task.assignedTo ?? null,
           approverId: actor.userId,
-          adminOverrideReason: input.adminOverrideReason ?? null,
+          adminOverrideReason: overrideReason ?? null,
         },
       });
+      await recordAdminOverride(tx, actor, taskId, "bulkApprove", overrideReason, task.assignedTo ?? null);
 
       approvedTaskIds.push(taskId);
     }
 
     if (affectedProductIds.size > 0) {
-      invalidateProductStudioCaches(companyId, Array.from(affectedProductIds));
+      invalidateProductStudioCaches(Number((actor as { companyId?: number | null }).companyId ?? companyId) || 1, Array.from(affectedProductIds));
     }
 
     return {
@@ -8621,7 +9123,7 @@ export async function bulkRejectStudioTasks(
     return { rejectedCount: 0, taskIds: [] };
   }
 
-  return await withStudioTx(async (tx) => {
+  const txResult = await withStudioTx(async (tx) => {
     const tasks = await tx
       .select({
         id: productImageJobs.id,
@@ -8630,6 +9132,7 @@ export async function bulkRejectStudioTasks(
         sourceImageId: productImageJobs.sourceImageId,
         status: productImageJobs.status,
         assignedTo: productImageJobs.assignedTo,
+        submittedBy: productImageJobs.submittedBy,
         activeSlot: productImageJobs.activeSlot,
         revision: productImageJobs.revision,
       })
@@ -8642,6 +9145,7 @@ export async function bulkRejectStudioTasks(
     }
 
     const rejectedTaskIds: number[] = [];
+    const notifications: Array<{ taskId: number; assigneeId: number; revision: number; assigneeRole: string | null }> = [];
 
     for (const task of tasks) {
       if (
@@ -8651,6 +9155,11 @@ export async function bulkRejectStudioTasks(
       ) {
         continue;
       }
+      const overrideReason = assertIndependentReviewer(
+        actor,
+        { assignedTo: task.assignedTo ?? null, submittedBy: task.submittedBy ?? null },
+        input.adminOverrideReason,
+      );
 
       const taskId = Number(task.id);
 
@@ -8681,6 +9190,7 @@ export async function bulkRejectStudioTasks(
           rejectionReason: cleanReason,
           reviewedBy: actor.userId,
           reviewedAt: new Date(),
+          activeSlot: null,
           processedUrl: null,
           processedObjectKey: null,
           processedContentHash: null,
@@ -8700,9 +9210,22 @@ export async function bulkRejectStudioTasks(
           reason: cleanReason,
           photographerId: task.assignedTo ?? null,
           reviewerId: actor.userId,
-          adminOverrideReason: input.adminOverrideReason ?? null,
+          adminOverrideReason: overrideReason ?? null,
         },
       });
+      await recordAdminOverride(tx, actor, taskId, "bulkReject", overrideReason, task.assignedTo ?? null);
+
+      if (task.assignedTo != null) {
+        const assigneeId = Number(task.assignedTo);
+        const assigneeRole =
+          (await tx.select({ role: users.role }).from(users).where(eq(users.id, assigneeId)).limit(1))[0]?.role ?? null;
+        notifications.push({
+          taskId,
+          assigneeId,
+          revision: Number(task.revision ?? 0) + 1,
+          assigneeRole,
+        });
+      }
 
       rejectedTaskIds.push(taskId);
     }
@@ -8710,8 +9233,16 @@ export async function bulkRejectStudioTasks(
     return {
       rejectedCount: rejectedTaskIds.length,
       taskIds: rejectedTaskIds,
+      notifications,
     };
   });
+  for (const n of txResult.notifications) {
+    await notifyStudioRejection(n.taskId, n.assigneeId, n.revision, n.assigneeRole);
+  }
+  return {
+    rejectedCount: txResult.rejectedCount,
+    taskIds: txResult.taskIds,
+  };
 }
 
 

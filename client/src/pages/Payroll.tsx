@@ -16,6 +16,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { PayrollAccrualOperations, PayrollRemittanceRequestPanel } from "@/components/hr/PayrollAccrualOperations";
 import { PayrollPaymentDialog } from "@/components/hr/PayrollPaymentDialog";
+import { PayrollHistoricalResolutionBar } from "@/components/hr/PayrollHistoricalResolutionBar";
 import { BiometricReadinessBanner } from "@/components/payroll/BiometricReadinessBanner";
 import { HistoricalAttendanceAttestation } from "@/components/payroll/HistoricalAttendanceAttestation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,7 +29,7 @@ import { exportRows } from "@/lib/export";
 import { EmpAvatar, iqd } from "@/lib/hr/ui";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
-import { D, round2 } from "@/lib/money";
+import { D, moneyInput, round2 } from "@/lib/money";
 import { PAY_TYPES, payTypeLabel, payrollItemNeedsAttention } from "@shared/hr";
 import { printPayslip, printBatchPayslips, type PayslipData } from "@/lib/printing/printPayslip";
 import { payrollStatusLabel as accrualStatusLabel, toExcelMoney } from "@/lib/payrollAccrual";
@@ -381,6 +382,7 @@ export default function Payroll() {
       itemSnapshotHash: item.snapshotHash,
       payTypeLabel: payTypeLabel(item.payType),
       baseSalary: item.payType === "monthly" ? round2(D(item.gross).minus(D(item.allowances))).toFixed(2) : null,
+      allowances: item.allowances,
       hours: item.hours,
       gross: item.gross,
       overtime: item.overtime,
@@ -704,9 +706,11 @@ export default function Payroll() {
               >
                 <Check className="size-4" /> اعتماد الاستحقاق
               </Button>
-              <Button variant="outline" size="sm" className="text-destructive" onClick={async () => { if (!(await confirmDelete({ description: `حذف مسوّدة رواتب ${run.period} وكل بنودها (${run.employeeCount} موظف) نهائياً؟` }))) return; cancel.mutate({ id: Number(run.id) }); }} disabled={busy}>
-                <X className="size-4" /> حذف المسوّدة
-              </Button>
+              {Number(run.revisionNo) === 0 && (
+                <Button variant="outline" size="sm" className="text-destructive" onClick={async () => { if (!(await confirmDelete({ description: `حذف مسودة رواتب ${run.period} وكل بنودها (${run.employeeCount} موظف) نهائيا؟` }))) return; cancel.mutate({ id: Number(run.id) }); }} disabled={busy}>
+                  <X className="size-4" /> حذف المسودة
+                </Button>
+              )}
             </>
           )}
           {canPayOpenSalary && (
@@ -728,6 +732,17 @@ export default function Payroll() {
        * تقول للمستخدم أين هو بالضبط في التسلسل (لم يُحتسب/مسوّدة بلا طلب/بانتظار مراجعة/معتمد
        * غير ملتقط)، وإن كان هو نفسه من احتسب أو طلب — فلا يملك اعتماد طلبه بنفسه (فصل مهام).
        */}
+      {run && (
+        <PayrollHistoricalResolutionBar
+          period={run.period}
+          isDraft={isDraft}
+          isOwner={isOwner}
+          employeeIds={items.map((it) => Number(it.employeeId))}
+          items={items.map((it) => ({ id: it.id, employeeId: it.employeeId, employeeName: it.employeeName }))}
+          onResolved={refresh}
+        />
+      )}
+
       {commissionBlock && (
         <Card className={commissionBlock.selfBlocked ? "border-[var(--sem-neg)]/40 bg-[var(--sem-neg-bg)]" : "border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]"}>
           <CardContent className="p-3">
@@ -852,12 +867,19 @@ export default function Payroll() {
 
       <PayrollPaymentDialog
         open={payOpen}
-        run={run ? {
-          id: Number(run.id), period: run.period,
-          totalNet: isPaid ? openSalaryAmount : run.totalNet,
-          employeeCount: isPaid ? openSalaryObligations.length : run.employeeCount,
-          createdBy: run.createdBy,
-        } : null}
+        run={run ? (() => {
+          const hasSalaryObligations = (run.obligations ?? []).some(
+            (o) => o.kind === "SALARY_NET" && Number(o.revisionNo) === Number(run.revisionNo),
+          );
+          return {
+            id: Number(run.id),
+            period: run.period,
+            totalNet: hasSalaryObligations ? openSalaryAmount : run.totalNet,
+            originalTotalNet: run.totalNet,
+            employeeCount: hasSalaryObligations ? openSalaryObligations.length : run.employeeCount,
+            createdBy: run.createdBy,
+          };
+        })() : null}
         onClose={() => setPayOpen(false)}
         onPaid={refresh}
       />
@@ -1013,8 +1035,9 @@ function EditItemDialog({
     setNote(item.note ?? "");
   }
 
-  // الصافي يشمل العمولة الملتقطة (قراءة فقط هنا — تُعدَّل بإعادة احتساب التشغيلة قبل التوليد).
-  const newNet = item ? round2(D(item.gross).plus(D(overtime || 0)).plus(D(item.commission || 0)).minus(D(deductions || 0))).toFixed(2) : "0";
+  const otValid = !/[.,-]$/.test(overtime.trim()) && moneyInput(overtime).gte(0);
+  const dedValid = !/[.,-]$/.test(deductions.trim()) && moneyInput(deductions).gte(0);
+  const newNet = item ? round2(D(item.gross).plus(moneyInput(overtime)).plus(D(item.commission || 0)).minus(moneyInput(deductions))).toFixed(2) : "0";
 
   return (
     <Dialog open={!!item} onOpenChange={(o) => !o && onClose()}>
@@ -1059,8 +1082,8 @@ function EditItemDialog({
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>إلغاء</Button>
           <Button
-            onClick={() => onSave(round2(D(overtime || 0)).toFixed(2), round2(D(deductions || 0)).toFixed(2), note)}
-            disabled={saving}
+            onClick={() => onSave(round2(moneyInput(overtime)).toFixed(2), round2(moneyInput(deductions)).toFixed(2), note)}
+            disabled={saving || !otValid || !dedValid}
           >
             {saving ? ACTION_LABELS.saving : "حفظ"}
           </Button>

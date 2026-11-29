@@ -40,7 +40,11 @@ export interface PublishReadiness {
 
 export async function publish(
   tx: Tx,
-  input: { batchId: number; expectedOfferingIds?: number[] },
+  input: {
+    batchId: number;
+    expectedOfferingIds?: number[];
+    mismatchApprovedOfferingId?: number | null;
+  },
   actor: Actor,
 ): Promise<{
   batchId: number;
@@ -135,7 +139,17 @@ export async function publish(
     new Map(currentPrices.map((row) => [row.offeringId, row.sellPrice])),
     new Map(priced.map((p) => [p.offeringId, p.sellPrice])),
   );
-  if (bigChanges.length > 0) {
+  const coveredByMismatchDecision =
+    input.mismatchApprovedOfferingId != null &&
+    bigChanges.length > 0 &&
+    bigChanges.every((b) => b.offeringId === input.mismatchApprovedOfferingId);
+  if (coveredByMismatchDecision) {
+    await tx
+      .update(digitalPriceBatches)
+      .set({ bigChangeApprovedBy: actor.userId, bigChangeApprovedAt: now })
+      .where(eq(digitalPriceBatches.id, input.batchId));
+  }
+  if (bigChanges.length > 0 && !coveredByMismatchDecision) {
     let approvedBy = batch.bigChangeApprovedBy != null ? Number(batch.bigChangeApprovedBy) : null;
     if (approvedBy == null) {
       const resolvedActor = await resolveApprovalActor(tx, actor);

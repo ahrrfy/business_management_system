@@ -78,13 +78,13 @@ export function WorkOrderQuickCancelDialog({
             customerName: d.customerName,
             customerPhone: d.customerPhone,
             originalTotal: d.salePrice,
-            refundedAmount: notice.awaitingOwner ? "0" : (d.deposit ?? "0"),
-            pendingRefundAmount: notice.awaitingOwner ? (d.deposit ?? "0") : "0",
+            refundedAmount: result.refundedAmount ?? "0",
+            pendingRefundAmount: result.pendingRefundAmount ?? "0",
             pendingRefundRef:
               notice.awaitingOwner && result.pendingRefundReceiptIds?.length
                 ? `#${result.pendingRefundReceiptIds.join(", #")}`
                 : null,
-            refundMethod: vars.refundRail ?? "CASH",
+            refundMethod: result.refundMethod ?? vars.refundRail ?? "CASH",
             reason: vars.reason,
             cashierName: me.data?.name,
           },

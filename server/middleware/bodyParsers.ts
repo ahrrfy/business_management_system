@@ -1,4 +1,78 @@
 import express, { type Express } from "express";
+import {
+  hasOverfilledPublicSensitiveBatch,
+  parseCanonicalTrpcProcedures,
+} from "./publicSensitiveBatch";
+import { isPublicStorefrontProcedure } from "./publicStorefrontHost";
+
+const INTERNAL_10MB_PROCEDURES = new Set([
+  "catalog.createProduct",
+  "catalog.updateProductVariants",
+  "hrEnterprise.documents.add",
+  "hrEnterprise.documents.update",
+]);
+
+const INTERNAL_4MB_PROCEDURES = new Set([
+  "productStudio.quickAiTransform",
+  "productStudio.quickSaveBarcodeProductImage",
+]);
+
+function isInternal3MbProcedure(proc: string): boolean {
+  return (
+    proc === "vouchers.create" ||
+    proc === "expenses.requestAccrualCorrection" ||
+    proc === "payroll.createRemittance" ||
+    proc === "payroll.advanceGrant" ||
+    proc === "assets.addDocument" ||
+    proc === "recruitment.create" ||
+    proc.startsWith("storeAdmin.banners.") ||
+    proc === "storeAdmin.banners" ||
+    proc.startsWith("storeAdmin.catalog.") ||
+    proc === "storeAdmin.catalog" ||
+    proc.startsWith("digitalCards.providers.") ||
+    proc.startsWith("digitalCards.offerings.")
+  );
+}
+
+function isUnauthenticatedEntryProcedure(proc: string): boolean {
+  return (
+    isPublicStorefrontProcedure(proc) ||
+    proc.startsWith("auth.") ||
+    proc.startsWith("platformAdmin.") ||
+    proc === "count.auth" ||
+    proc === "kiosk.deviceLogin"
+  );
+}
+
+export function selectJsonBodyLimitForTrpcPath(path: string): "10mb" | "4mb" | "3mb" | null {
+  const procedures = parseCanonicalTrpcProcedures(path);
+  if (!procedures || hasOverfilledPublicSensitiveBatch(path)) {
+    return null;
+  }
+  if (procedures.includes("storefront.uploadCustomizationAsset")) {
+    const allStorefront = procedures.every((p) => p.startsWith("storefront."));
+    return allStorefront ? "3mb" : null;
+  }
+  if (procedures.includes("recruitment.submit")) {
+    const allPublicRecruitment = procedures.every(
+      (p) => p === "recruitment.submit" || p === "recruitment.openVacancies" || p === "kiosk.publicBranches",
+    );
+    return allPublicRecruitment ? "3mb" : null;
+  }
+  if (procedures.some(isUnauthenticatedEntryProcedure)) {
+    return null;
+  }
+  if (procedures.some((p) => INTERNAL_10MB_PROCEDURES.has(p))) {
+    return "10mb";
+  }
+  if (procedures.some((p) => INTERNAL_4MB_PROCEDURES.has(p))) {
+    return "4mb";
+  }
+  if (procedures.some(isInternal3MbProcedure)) {
+    return "3mb";
+  }
+  return null;
+}
 
 /**
  * مُحلِّلات جسم الطلب العامة (body parsers) — منقولة **حرفياً** من `server/index.ts` (كانت تُسجَّل
@@ -20,61 +94,9 @@ export function applyBodyParsers(app: Express): void {
   // ١mb مع بقية حمولة السند. استثناء مماثل لـ/api/print/raw أعلاه — لكن بفحص substring لا مسار ثابت
   // (batch tRPC قد يُجمِّع عدّة إجراءات في مسار واحد ك"vouchers.create,other").
   app.use("/api/trpc", (req, res, next) => {
-    if (
-      req.path.includes("vouchers.create") ||
-      req.path.includes("expenses.requestAccrualCorrection") ||
-      req.path.includes("payroll.createRemittance") ||
-      req.path.includes("payroll.advanceGrant")
-    ) {
-      return express.json({ limit: "3mb" })(req, res, next);
-    }
-    // بنرات المتجر تحمل صورة data-URL مضغوطة (نمط vouchers.create) ⇒ استثناء ٣mb لإنشائها/تعديلها.
-    if (req.path.includes("storeAdmin.banners")) {
-      return express.json({ limit: "3mb" })(req, res, next);
-    }
-    // كتالوج المتجر: setImage يرفع صورة المنتج الرئيسية data-URL مضغوطة (نفس نمط البنرات) ⇒ ٣mb.
-    if (req.path.includes("storeAdmin.catalog")) {
-      return express.json({ limit: "3mb" })(req, res, next);
-    }
-    // البطاقات الرقمية: شعارات المزوّدين وصور العروض المضغوطة (data-URL حتى ~٩٣٣ك) ⇒ ٣mb.
-    if (
-      req.path.includes("digitalCards.providers.") ||
-      req.path.includes("digitalCards.offerings.")
-    ) {
-      return express.json({ limit: "3mb" })(req, res, next);
-    }
-    // مستندات الأصل: addDocument يرفع صورة مستند data-URL مضغوطة (نفس نمط البنرات) ⇒ ٣mb.
-    if (req.path.includes("assets.addDocument")) {
-      return express.json({ limit: "3mb" })(req, res, next);
-    }
-    // product-image-edit: إنشاء/تعديل منتج يحمل حتى ١٠ صور عامّة (data-URL مضغوطة ~٩٣٣ك لكلٍّ) +
-    // صورة مستقلّة لكل لون ⇒ الحمولة تتجاوز ١mb بسهولة. رفعٌ لـ١٠mb (نمط /api/print/raw): محصورٌ
-    // بـproductsManagerProcedure (مصادَق، سطح DoS ضيّق) وكلّ صورة محدودة خادمياً بـ٢m.ب و≤١٠ صور.
-    // كان الغياب يجعل حفظ منتجٍ بصورة يفشل ٤١٣ صامتاً (شمل صور المتغيّرات القائمة أيضاً).
-    if (req.path.includes("catalog.createProduct") || req.path.includes("catalog.updateProductVariants")) {
-      return express.json({ limit: "10mb" })(req, res, next);
-    }
-    // استوديو صور المنتجات: aiStudioTransform يرسل صورة المنتج data-URL (وضع EDIT) لإعادة تصميمها
-    // عبر مزوّد الذكاء الاصطناعي (حتى ٢م.ب خام ⇒ ~٢.٧م.ب نصاً). استثناء ٤mb، والكاتب يتحقّق
-    // خادمياً من المحتوى والحجم قبل حفظ أي نتيجة.
-    if (
-      req.path.includes("imageStudio.aiStudioTransform") ||
-      req.path.includes("productStudio.quickAiTransform") ||
-      req.path.includes("productStudio.quickSaveBarcodeProductImage") ||
-      req.path.includes("productStudio.bindProcessingProof") ||
-      req.path.includes("productStudio.submitCandidate")
-    ) {
-      return express.json({ limit: "4mb" })(req, res, next);
-    }
-    // CV upload: at most 2MB decoded (~2.8MB base64) plus a small applicant
-    // payload. Validation still happens server-side before any DB write.
-    if (req.path.includes("recruitment.submit") || req.path.includes("recruitment.create")) {
-      return express.json({ limit: "3mb" })(req, res, next);
-    }
-    // مرفقات تخصيص المتجر (شعار/معاينة): حتى ٢م.ب خام (~٢.٨م.ب base64) على مسار مفرد غير مجمَّع
-    // حصراً (publicSensitiveBatch يمنع التجميع، وindex.ts يفرض حدّ معدّل صارم قبل التخزين).
-    if (req.path === "/storefront.uploadCustomizationAsset") {
-      return express.json({ limit: "3mb" })(req, res, next);
+    const elevatedLimit = selectJsonBodyLimitForTrpcPath(req.path);
+    if (elevatedLimit) {
+      return express.json({ limit: elevatedLimit })(req, res, next);
     }
     next();
   });

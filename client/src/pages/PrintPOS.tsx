@@ -60,7 +60,7 @@ import {
 import { ShiftCloseDialog } from "@/components/pos/ShiftCloseDialog";
 import { PrintCartLine as CartLine } from "@/components/print-pos/PrintCartList";
 import { PrintServiceGrid } from "@/components/print-pos/PrintServiceGrid";
-import { type OrderChannel } from "@/components/print-pos/PrintChannelCustomerBar";
+import { type OrderChannel } from "@/components/print-pos/PrintPosHeader";
 import { HeldOrdersDrawer, type HeldSaleOrder } from "@/components/print-pos/HeldOrdersDrawer";
 import { PrintPosHeader, PrintPosHeaderActions } from "@/components/print-pos/PrintPosHeader";
 import {buildPrintPosReceipt,type PrintReceiptSnapshot} from "@/components/print-pos/printPosReceipt";
@@ -286,7 +286,7 @@ export default function PrintPOS() {
   const [shifting, setShifting] = useState(false);
   const [opening, setOpening] = useState("0");
   const [editPriceUid, setEditPriceUid] = useState<number | null>(null);
-  const [creditPrompt, setCreditPrompt] = useState<string | null>(null);
+  const [creditPrompt, setCreditPrompt] = useState<string | null>(null); const pendingSubmitIntentRef = useRef<{ forceFullPayment: boolean; isReservation: boolean }>({ forceFullPayment: false, isReservation: false });
   const [mgrEmail, setMgrEmail] = useState("");
   const [mgrPwd, setMgrPwd] = useState("");
   const [message, setMessage] = useState<{ kind: "ok" | "warn" | "err"; text: string;
@@ -536,7 +536,7 @@ export default function PrintPOS() {
       const rec=buildPrintPosReceipt(r,p,me.data?.name??undefined,shift?.id??null);
       setReceipt(rec);
       setLastInv({ num: r.invoiceNumber, total: p?.cashTotal ?? 0 });
-      patchTab(p?.tabId??tab.id,{cart:[],payInput:"",extraCharges:undefined,checkoutRequestId:undefined,selUid:null,paymentRef:"",externalPayment:null,splitMode:false,splitLegs:[],invoiceDiscountType:"percent",invoiceDiscountValue:""});
+      patchTab(p?.tabId??tab.id,{cart:[],payInput:"",extraCharges:undefined,checkoutRequestId:undefined,customerId:null,contactName:"",contactPhone:"",channel:"WALK_IN",selUid:null,paymentRef:"",externalPayment:null,splitMode:false,splitLegs:[],invoiceDiscountType:"percent",invoiceDiscountValue:""});
       setClientRequestId(crypto.randomUUID());
       const printed = await printAuthorizedReceipt(rec).catch((error) => { notify.err(error); return { ok: false as const, via: "browser" as const }; });
       setMessage({
@@ -550,7 +550,7 @@ export default function PrintPOS() {
             : `تمّ البيع — افتُتحت نافذة الطباعة لأن الطابعة المباشرة غير متاحة (${r.invoiceNumber})`,
       });
       await Promise.all([utils.printPos.services.invalidate(), shiftQ.refetch()]);
-      setCreditPrompt(null); setMgrEmail(""); setMgrPwd("");
+      setCreditPrompt(null); setMgrEmail(""); setMgrPwd(""); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false };
     },
     onError: (e) => {
       const code = (e.data as { code?: string } | undefined)?.code;
@@ -668,7 +668,8 @@ export default function PrintPOS() {
         printDate: fmtDate(now),
         printTime: fmtTime(now),
         cashierName: me.data?.name ?? undefined,
-        customerName: selectedCustomer?.name ?? (tab.contactName || undefined),
+        customerName: selectedCustomer?.name ?? (tab.contactName.trim() || undefined),
+        customerPhone: tab.contactPhone.trim() || selectedCustomer?.whatsapp || selectedCustomer?.phone || undefined,
         shiftId: shift?.id ?? null,
         lines: cart.map((c) => ({ name: c.svc.productName, unit: c.svc.unitName, qty: c.qty, price: c.price, total: c.price * c.qty })),
         subtotal: rawTotal,
@@ -685,18 +686,7 @@ export default function PrintPOS() {
       };
       setReceipt(rec);
       setLastInv({ num: r.correctedInvoiceNumber, total: Number(r.total) });
-      patch({
-        editingInvoice: null,
-        cart: [],
-        payInput: "",
-        contactName: "",
-        contactPhone: "",
-        selUid: null,
-        paymentRef: "",
-        externalPayment: null,
-        invoiceDiscountType: "percent",
-        invoiceDiscountValue: "",
-      });
+      patch({ editingInvoice: null, cart: [], payInput: "", customerId: null, contactName: "", contactPhone: "", channel: "WALK_IN", selUid: null, paymentRef: "", externalPayment: null, splitMode: false, splitLegs: [], invoiceDiscountType: "percent", invoiceDiscountValue: "" });
       setClientRequestId(crypto.randomUUID());
       const printed = await printAuthorizedReceipt(rec).catch((error) => { notify.err(error); return { ok: false as const, via: "browser" as const }; });
       setMessage({
@@ -804,7 +794,8 @@ export default function PrintPOS() {
       branchId,
       shiftId: shift.id,
       customerId: tab.customerId,
-      customerName: selectedCustomer?.name,
+      customerName: selectedCustomer?.name ?? (tab.contactName.trim() || undefined),
+      customerPhone: tab.contactPhone.trim() || selectedCustomer?.whatsapp || selectedCustomer?.phone || undefined,
       cashierName: me.data?.name ?? undefined,
       receiptNumber,
       clientRequestId,
@@ -829,7 +820,7 @@ export default function PrintPOS() {
     }
     setReceipt(rec);
     setLastInv({ num: receiptNumber, total: cashTotal });
-    setCart([]); setPayInput(""); patch({ selUid: null, paymentRef: "", externalPayment: null, invoiceDiscountType: "percent", invoiceDiscountValue: "" });
+    setCart([]); setPayInput(""); patch({ customerId: null, contactName: "", contactPhone: "", channel: "WALK_IN", selUid: null, paymentRef: "", externalPayment: null, splitMode: false, splitLegs: [], invoiceDiscountType: "percent", invoiceDiscountValue: "" });
     setClientRequestId(crypto.randomUUID());
     setMessage({
       kind: "ok",
@@ -849,7 +840,7 @@ export default function PrintPOS() {
       return;
     }
     if (!shift || !cart.length || sale.isPending || correctSaleMut.isPending) return;
-    reservePrintWindow(); setMessage(null);
+    pendingSubmitIntentRef.current = { forceFullPayment, isReservation: Boolean(isReservation) }; reservePrintWindow(); setMessage(null);
 
     // إذا كانت هناك فاتورة محجوزة قيد التعديل
     if (tab.editingInvoice) {
@@ -894,7 +885,7 @@ export default function PrintPOS() {
 
     if (isSplitPayment) {
       if (!splitLegsValid) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: splitNonCashOverpay ? "مجموع الدفعات غير النقدية يتجاوز إجمالي الفاتورة." : "أكمل مبالغ الدفعات وثبّت مراجع الدفعات غير النقدية أولاً." }); return; }
-      const splitSub = buildPrintSplitSubmitPayload({ cart, splitLegs, total, rawTotal, invoiceDiscount: invoiceDiscountAmount, isReservation: Boolean(isReservation), customerName: selectedCustomer?.name ?? (tab.contactName || undefined) });
+      const splitSub = buildPrintSplitSubmitPayload({ cart, splitLegs, total, rawTotal, invoiceDiscount: invoiceDiscountAmount, isReservation: Boolean(isReservation), customerName: selectedCustomer?.name ?? (tab.contactName.trim() || undefined), customerPhone: tab.contactPhone.trim() || selectedCustomer?.whatsapp || selectedCustomer?.phone || undefined });
       if (isReservation && tab.customerId == null && !tab.contactName.trim() && !tab.contactPhone.trim()) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "الدفع عند الاستلام يتطلّب تحديد عميل مسجل أو إدخال اسم/هاتف الزبون." }); return; }
       if (!isReservation && splitSub.isCredit && tab.customerId == null) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "البيع الآجل يتطلّب اختيار عميل مسجّل ذو ذمة وحساب." }); return; }
       pendingRef.current = {...splitSub.pendingSnapshot,tabId:tab.id};
@@ -936,7 +927,8 @@ export default function PrintPOS() {
     pendingRef.current = {
       tabId:tab.id,
       lines: cart.map((c) => ({ name: c.svc.productName, unit: c.svc.unitName, qty: c.qty, price: c.price, total: c.price * c.qty })),
-      customerName: selectedCustomer?.name ?? (tab.contactName || undefined),
+      customerName: selectedCustomer?.name ?? (tab.contactName.trim() || undefined),
+      customerPhone: tab.contactPhone.trim() || selectedCustomer?.whatsapp || selectedCustomer?.phone || undefined,
       method,
       cashTotal: finalTotal,
       rawTotal,
@@ -975,15 +967,6 @@ export default function PrintPOS() {
   const openShift = trpc.shifts.open.useMutation({
     onSuccess: async (res) => {
       await shiftQ.refetch();
-      // العهدة الوسيطة: تحذيرٌ لينٌ عند عجز الخزينة (الضابط التعويضي لقرار «الفتح مسموح مع تحذير»).
-      if (res.treasuryWarning) {
-        notify.warn(
-          "تنبيه: عجز الخزينة",
-          res.treasuryBalanceAfter != null
-            ? `عهدة الافتتاح فاقت رصيد الخزينة — الرصيد الآن ${fmt(Number(res.treasuryBalanceAfter))} د.ع. موّل الخزينة.`
-            : "عهدة الافتتاح فاقت رصيد الخزينة (عجز). أبلغ المدير لتمويل الخزينة.",
-        );
-      }
       void printShiftOpen({
         shiftId: res.shiftId, openingBalance: Number(opening || 0), cashierName: me.data?.name ?? "كاشير",
         branchName: (branches.data ?? []).find((b) => Number(b.id) === branchId)?.name ?? `فرع #${branchId}`,
@@ -997,7 +980,7 @@ export default function PrintPOS() {
   // ── اختصارات ──
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (creditPrompt) { if (e.key === "Escape") setCreditPrompt(null); return; }
+      if (creditPrompt) { if (e.key === "Escape") { setCreditPrompt(null); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false }; } return; }
       if (receipt) { if (e.key === "Escape" || e.key === "Enter") { setReceipt(null); setTimeout(() => searchRef.current?.focus(), 0); } return; }
       if (shifting) { if (e.key === "Escape") setShifting(false); return; }
       if (e.key === "F2") { e.preventDefault(); searchRef.current?.focus(); }
@@ -1276,6 +1259,7 @@ export default function PrintPOS() {
         splitMode={Boolean(tab.splitMode)}
         onToggleSplitMode={toggleSplitMode}
         splitTotalPaid={splitTotalPaidD.toNumber()}
+        splitTotalPaidExact={splitTotalPaidD.toString()}
         splitLegsValid={splitLegsValid}
       />
 
@@ -1298,8 +1282,8 @@ export default function PrintPOS() {
           onPrintLabel={() =>
             triggerPrintPosShippingLabel({
               receipt,
-              contactName: tab.contactName,
-              contactPhone: tab.contactPhone,
+              contactName: receipt.customerName || tab.contactName,
+              contactPhone: receipt.customerPhone || tab.contactPhone,
               printAuthorizedDocument: printAuthorizedDocument as any,
               onError: (text) => setMessage({ kind: "err", text }),
             })
@@ -1323,7 +1307,7 @@ export default function PrintPOS() {
       )}
       {creditPrompt && (
         <CreditApprovalDialog C={C as any} message={creditPrompt} mgrEmail={mgrEmail} setMgrEmail={setMgrEmail} mgrPwd={mgrPwd} setMgrPwd={setMgrPwd}
-          isPending={sale.isPending} branchId={branchId} currentUserId={me.data?.id} onApprove={(appr) => submit(false, appr ?? (mgrEmail && mgrPwd ? { email: mgrEmail, password: mgrPwd } : undefined))} onCancel={() => setCreditPrompt(null)} />
+          isPending={sale.isPending} branchId={branchId} currentUserId={me.data?.id} onApprove={(appr) => submit(pendingSubmitIntentRef.current.forceFullPayment, appr ?? (mgrEmail && mgrPwd ? { email: mgrEmail, password: mgrPwd } : undefined), pendingSubmitIntentRef.current.isReservation)} onCancel={() => { setCreditPrompt(null); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false }; }} />
       )}
       <HeldOrdersDrawer
         open={heldDrawerOpen}

@@ -60,6 +60,7 @@ const emptyLine = (): JournalLineForm => ({
 
 export default function JournalEntryNew() {
   const [, navigate] = useLocation();
+  const utils = trpc.useUtils();
 
   const [entryDate, setEntryDate] = useState(todayDate);
   const [branchId, setBranchId] = useState<string>("");
@@ -123,7 +124,8 @@ export default function JournalEntryNew() {
   }, [lines]);
 
   const createMutation = trpc.accounts.createManualJournal.useMutation({
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
+      await utils.accounts.listManualJournals.invalidate();
       notify.ok(`تم ترحيل قيد اليومية رقم #${res.journalId} بنجاح بمبلغ ${fmtAr(res.amount)} د.ع`);
       setClientRequestId(crypto.randomUUID());
       navigate("/journal");
@@ -216,10 +218,13 @@ export default function JournalEntryNew() {
     // تجهيز الأسطر للإرسال
     const payloadLines = lines.map((l) => {
       const accId = Number(l.accountId);
+      const acc = accountsMap.get(accId);
+      const isAR = acc?.systemRole === "AR" || acc?.systemRole === "ACCOUNTS_RECEIVABLE";
+      const isAP = acc?.systemRole === "AP" || acc?.systemRole === "ACCOUNTS_PAYABLE";
       const dVal = moneyInput(l.debit);
       const cVal = moneyInput(l.credit);
-      const custId = l.customerId ? Number(l.customerId) : null;
-      const suppId = l.supplierId ? Number(l.supplierId) : null;
+      const custId = isAR && l.customerId ? Number(l.customerId) : null;
+      const suppId = isAP && l.supplierId ? Number(l.supplierId) : null;
 
       return {
         accountId: accId,
@@ -376,7 +381,16 @@ export default function JournalEntryNew() {
                         value={line.accountId}
                         searchable
                         searchPlaceholder="ابحث برمز الحساب أو اسمه..."
-                        onValueChange={(val) => updateLine(idx, { accountId: val })}
+                        onValueChange={(val) => {
+                          const nextAcc = val ? accountsMap.get(Number(val)) : null;
+                          const nextIsAR = nextAcc?.systemRole === "AR" || nextAcc?.systemRole === "ACCOUNTS_RECEIVABLE";
+                          const nextIsAP = nextAcc?.systemRole === "AP" || nextAcc?.systemRole === "ACCOUNTS_PAYABLE";
+                          updateLine(idx, {
+                            accountId: val,
+                            customerId: nextIsAR ? line.customerId : "",
+                            supplierId: nextIsAP ? line.supplierId : "",
+                          });
+                        }}
                         className="h-8 w-full text-right text-xs"
                       >
                         <option value="">-- اختر الحساب من الدليل --</option>

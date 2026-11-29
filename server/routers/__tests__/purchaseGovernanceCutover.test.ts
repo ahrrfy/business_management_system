@@ -45,30 +45,11 @@ describe("بوابة cutover لمسارات المشتريات القديمة", 
     expect(rootCaller).not.toHaveProperty("supplierInvoices");
   });
 
-  it("يبقي pay القديم مغلقاً قبل أي أثر", async () => {
+  it("يحذف pay و purchaseReturns.create القديمين من API العام", () => {
     const caller = purchaseRouter.createCaller(context());
-    await expect(
-      caller.pay({
-        purchaseOrderId: 10,
-        amount: "100.00",
-        method: "CASH",
-        clientRequestId: "legacy-pay-disabled",
-      }),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
-  });
-
-  it("يرفض إنشاء مرتجع الشراء القديم على حد API قبل أي أثر", async () => {
-    const caller = purchaseReturnsRouter.createCaller(context());
-    await expect(
-      caller.create({
-        clientRequestId: "legacy-return-disabled",
-        supplierId: 2,
-        branchId: 1,
-        purchaseOrderRefId: 10,
-        items: [{ purchaseOrderItemId: 20, quantity: "1" }],
-        settlement: "CREDIT",
-      }),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    const returnsCaller = purchaseReturnsRouter.createCaller(context());
+    expect(caller).not.toHaveProperty("pay");
+    expect(returnsCaller).not.toHaveProperty("create");
   });
 
   it("يربط الاعتماد النهائي بالترحيل التلقائي داخل المعاملة", () => {

@@ -69,6 +69,7 @@ export interface ApproveResult {
 export async function approveStocktake(
   sessionId: number,
   actor: StkActor,
+  autoAdjust = true,
 ): Promise<ApproveResult> {
   return withStocktakeScopeTx(sessionId, async (tx, s) => {
     // (١) قفل الجلسة. APPROVED ⇒ نجاح بلا أثر (idempotent — حماية النقر المزدوج/إعادة الشبكة).
@@ -197,7 +198,7 @@ export async function approveStocktake(
     const { rows, directUnderThreshold } = await loadReviewCore(
       tx,
       sessionId,
-      true,
+      autoAdjust,
     );
     assertNoCountInputAnomalies(await findCountInputAnomalies(tx, rows));
     assertOpeningValuationSafe(

@@ -91,6 +91,13 @@ export function useOptionalStorefrontConsent(): ConsentContextValue | null {
   return useContext(ConsentContext);
 }
 
+export function hasStorefrontMarketingConsent(
+  storage: Pick<Storage, "getItem"> | undefined = typeof window === "undefined" ? undefined : window.localStorage,
+): boolean {
+  const saved = readStorefrontConsent(storage);
+  return saved == null ? true : saved.marketing === true;
+}
+
 function PreferencePanel() {
   const { consent, preferencesOpen, closePreferences, saveConsent } = useStorefrontConsent();
   const [analytics, setAnalytics] = useState(consent?.analytics === true);
@@ -124,7 +131,7 @@ function PreferencePanel() {
           <div className="mt-5 space-y-3">
             <label className="flex min-h-11 items-start gap-3 rounded-xl border border-slate-200 p-3"><input type="checkbox" checked disabled className="mt-1 size-5 accent-[var(--store-brand)]" /><span><strong className="block text-sm font-black text-slate-700">ضرورية</strong><span className="text-xs font-semibold leading-5 text-slate-600">السلة، المفضلة، وتفضيل الخصوصية فقط.</span></span></label>
             <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3"><input type="checkbox" checked={analytics} onChange={(event) => setAnalytics(event.target.checked)} className="mt-1 size-5 accent-[var(--store-brand)]" /><span><strong className="block text-sm font-black text-slate-700">تحليلات اختيارية</strong><span className="text-xs font-semibold leading-5 text-slate-600">عدادات مجمّعة ومجهّلة مثل نقرات التوصيات، بلا IP أو جلسة.</span></span></label>
-            <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3"><input type="checkbox" checked={marketing} onChange={(event) => setMarketing(event.target.checked)} className="mt-1 size-5 accent-[var(--store-brand)]" /><span><strong className="block text-sm font-black text-slate-700">تسويق اختياري</strong><span className="text-xs font-semibold leading-5 text-slate-600">يُستخدم فقط إذا أضيفت حملات موافق عليها لاحقاً؛ لا يتفعّل تلقائياً.</span></span></label>
+            <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-3"><input type="checkbox" checked={marketing} onChange={(event) => setMarketing(event.target.checked)} className="mt-1 size-5 accent-[var(--store-brand)]" /><span><strong className="block text-sm font-black text-slate-700">التسويق والعروض الترويجية</strong><span className="text-xs font-semibold leading-5 text-slate-600">يتحكم باظهار شرائط العروض والحملات الترويجية داخل المتجر اثناء التصفح.</span></span></label>
           </div>
           <button type="button" onClick={() => saveConsent({ analytics, marketing })} className="mt-5 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--store-brand)] py-3 text-sm font-black text-white hover:bg-[var(--store-brand-strong)]"><Check aria-hidden className="size-4" /> حفظ الاختيارات</button>
         </DialogPrimitive.Content>

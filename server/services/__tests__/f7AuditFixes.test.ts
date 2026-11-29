@@ -11,7 +11,8 @@ import { describe, expect, it, beforeEach } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { appRouter } from "../../routers";
-import { createPurchaseOrder, receivePurchase } from "../purchaseService";
+import { createPurchaseOrder } from "../purchaseService";
+import { receivePurchase } from "./helpers/legacyReceiveFixture";
 import { createPurchaseReturn } from "../purchaseReturnsService";
 import { getSupplierStatement } from "../reports/apAging";
 import {

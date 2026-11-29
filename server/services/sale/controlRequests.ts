@@ -8,7 +8,7 @@ import {
   hasServiceOperationAuthority,
   type ServiceOperationAuthority,
 } from "../authorization/operationAuthority";
-import { and, asc, desc, eq, getTableColumns, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import {
   auditLogs,
@@ -1594,6 +1594,84 @@ export async function withdrawSalesControlRequest(
   }, { gate: "NONE" });
 }
 
+export interface InvoiceExchangeAuditEntry {
+  id: number;
+  controlRequestId: number;
+  originalInvoiceId: number;
+  originalInvoiceNumber: string;
+  replacementInvoiceId: number;
+  replacementInvoiceNumber: string;
+  originalTotal: string;
+  replacementTotal: string;
+  deltaAmount: string;
+  settlementKind: "NONE" | "COLLECT" | "CASH_REFUND" | "CUSTOMER_CREDIT" | "OUTSTANDING";
+  settlementMethod: "CASH" | "CARD" | "CHECK" | "TRANSFER" | "WALLET" | null;
+  requestedBy: number;
+  requestedByName: string | null;
+  approvedBy: number;
+  approvedByName: string | null;
+  executedAt: Date;
+}
+
+export async function loadInvoiceExchangeAudit(
+  invoiceId: number,
+): Promise<InvoiceExchangeAuditEntry[]> {
+  const db = requireDb();
+  const origInv = alias(invoices, "exchOrigInvoice");
+  const replInv = alias(invoices, "exchReplInvoice");
+  const reqUser = alias(users, "exchReqUser");
+  const appUser = alias(users, "exchAppUser");
+  const rows = await db
+    .select({
+      id: salesExchangeCommands.id,
+      controlRequestId: salesExchangeCommands.controlRequestId,
+      originalInvoiceId: salesExchangeCommands.originalInvoiceId,
+      originalInvoiceNumber: origInv.invoiceNumber,
+      replacementInvoiceId: salesExchangeCommands.replacementInvoiceId,
+      replacementInvoiceNumber: replInv.invoiceNumber,
+      originalTotal: salesExchangeCommands.originalTotal,
+      replacementTotal: salesExchangeCommands.replacementTotal,
+      deltaAmount: salesExchangeCommands.deltaAmount,
+      settlementKind: salesExchangeCommands.settlementKind,
+      settlementMethod: salesExchangeCommands.settlementMethod,
+      requestedBy: salesExchangeCommands.requestedBy,
+      requestedByName: reqUser.name,
+      approvedBy: salesExchangeCommands.approvedBy,
+      approvedByName: appUser.name,
+      executedAt: salesExchangeCommands.executedAt,
+    })
+    .from(salesExchangeCommands)
+    .innerJoin(origInv, eq(origInv.id, salesExchangeCommands.originalInvoiceId))
+    .innerJoin(replInv, eq(replInv.id, salesExchangeCommands.replacementInvoiceId))
+    .leftJoin(reqUser, eq(reqUser.id, salesExchangeCommands.requestedBy))
+    .leftJoin(appUser, eq(appUser.id, salesExchangeCommands.approvedBy))
+    .where(
+      or(
+        eq(salesExchangeCommands.originalInvoiceId, invoiceId),
+        eq(salesExchangeCommands.replacementInvoiceId, invoiceId),
+      ),
+    )
+    .orderBy(desc(salesExchangeCommands.id));
+  return rows.map((r) => ({
+    id: Number(r.id),
+    controlRequestId: Number(r.controlRequestId),
+    originalInvoiceId: Number(r.originalInvoiceId),
+    originalInvoiceNumber: r.originalInvoiceNumber,
+    replacementInvoiceId: Number(r.replacementInvoiceId),
+    replacementInvoiceNumber: r.replacementInvoiceNumber,
+    originalTotal: String(r.originalTotal),
+    replacementTotal: String(r.replacementTotal),
+    deltaAmount: String(r.deltaAmount),
+    settlementKind: r.settlementKind,
+    settlementMethod: r.settlementMethod ?? null,
+    requestedBy: Number(r.requestedBy),
+    requestedByName: r.requestedByName ?? null,
+    approvedBy: Number(r.approvedBy),
+    approvedByName: r.approvedByName ?? null,
+    executedAt: r.executedAt,
+  }));
+}
+
 export async function listSalesControlRequests(
   actor: SalesControlActor,
   options?: {
@@ -1629,12 +1707,20 @@ export async function listSalesControlRequests(
     reviewedByName: controlReviewer.name,
     resultInvoiceNumber: resultInvoice.invoiceNumber,
     resultInvoiceDate: resultInvoice.invoiceDate,
+    exchangeCommandId: salesExchangeCommands.id,
+    exchangeOriginalTotal: salesExchangeCommands.originalTotal,
+    exchangeReplacementTotal: salesExchangeCommands.replacementTotal,
+    exchangeDeltaAmount: salesExchangeCommands.deltaAmount,
+    exchangeSettlementKind: salesExchangeCommands.settlementKind,
+    exchangeSettlementMethod: salesExchangeCommands.settlementMethod,
+    exchangeExecutedAt: salesExchangeCommands.executedAt,
   }).from(salesControlRequests)
     .innerJoin(invoices, eq(invoices.id, salesControlRequests.invoiceId))
     .innerJoin(users, eq(users.id, salesControlRequests.requestedBy))
     .leftJoin(invoiceCreator, eq(invoiceCreator.id, invoices.createdBy))
     .leftJoin(controlReviewer, eq(controlReviewer.id, salesControlRequests.reviewedBy))
     .leftJoin(resultInvoice, eq(resultInvoice.id, salesControlRequests.resultInvoiceId))
+    .leftJoin(salesExchangeCommands, eq(salesExchangeCommands.controlRequestId, salesControlRequests.id))
     .where(where)
     .orderBy(options?.order === "ASC" ? asc(salesControlRequests.id) : desc(salesControlRequests.id))
     .limit(300);

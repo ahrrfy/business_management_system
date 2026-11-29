@@ -31,7 +31,9 @@ import { PageHeader } from "@/components/PageHeader";
 import { confirm } from "@/lib/confirm";
 import { errMsg, notify } from "@/lib/notify";
 import { isNetworkError } from "@/lib/netError";
+import { isQuantity } from "@shared/quantity";
 import { fmtInt, formatQuantity } from "@/lib/money";
+import { openWhatsApp } from "@/lib/whatsapp";
 import {
   enqueue,
   newClientRequestId,
@@ -41,6 +43,7 @@ import {
   enqueueUnknown,
   peekUnknown,
   removeUnknown,
+  setCountQueueActorScope,
   type QueuedCount,
 } from "@/lib/countQueue";
 import { cn } from "@/lib/utils";
@@ -87,6 +90,10 @@ export default function MyStocktakeWorkspace() {
   const { code: rawCode } = useParams<{ code?: string }>();
   const code = decodeURIComponent(rawCode ?? "").trim();
   const utils = trpc.useUtils();
+  const me = trpc.auth.me.useQuery();
+  if (me.data?.id != null) {
+    setCountQueueActorScope(me.data.id);
+  }
   // محكومة بنبضةٍ رخيصة بدل جلب الحالة الكاملة كل ٥ ثوانٍ — راجع usePulsedCountState.
   const state = usePulsedCountState(code, Boolean(code));
   const submit = trpc.count.submit.useMutation();
@@ -106,6 +113,12 @@ export default function MyStocktakeWorkspace() {
     () => typeof navigator === "undefined" || navigator.onLine,
   );
   const [queueCount, setQueueCount] = useState<number>(() => (code ? queueSize(code) : 0));
+  useEffect(() => {
+    if (me.data?.id != null && code) {
+      setCountQueueActorScope(me.data.id);
+      setQueueCount(queueSize(code, me.data.id) + peekUnknown(code, me.data.id).length);
+    }
+  }, [me.data?.id, code]);
   /** بعد التسليم: عرض القائمة للقراءة فقط بدل بطاقة الشكر (كبوابة العدّ). */
   const [showListAfterSubmit, setShowListAfterSubmit] = useState(false);
 
@@ -404,8 +417,8 @@ export default function MyStocktakeWorkspace() {
 
   const save = (qty: number, unitBreakdown: string | undefined) => {
     if (!selected) return;
-    if (!Number.isSafeInteger(qty) || qty < 0) {
-      notify.warn("أدخل كمية صحيحة تساوي صفراً أو أكثر.");
+    if (!isQuantity(qty) || qty < 0) {
+      notify.warn("ادخل كمية صالحة تساوي صفرا او اكثر.");
       return;
     }
     const item = selected;
@@ -589,13 +602,16 @@ export default function MyStocktakeWorkspace() {
     : st.assignment.status === "SUBMITTED"
       ? "تم تسليم عدّك للمراجعة."
       : "أغلقت الجلسة للمراجعة.";
-  // التسليم نهائيّ ويحتاج خادماً: لا يُسمح به قبل مزامنة كل عدّة محفوظة محلياً.
-  const canSubmitAssignment = canCount && online && queueCount === 0;
+  const pendingRecounts = st.recountTasks.length;
+  const allDone = remaining === 0 && pendingRecounts === 0;
+  const canSubmitAssignment = canCount && allDone && online && queueCount === 0;
   const submitBlockedLabel = !online
-    ? "التسليم يتطلّب اتصالاً — عدّك محفوظ"
+    ? "التسليم يتطلب اتصالا — عدك محفوظ"
     : queueCount > 0
-      ? `بانتظار مزامنة ${fmtInt(queueCount)} عدّة`
-      : null;
+      ? `بانتظار مزامنة ${fmtInt(queueCount)} عدة`
+      : !allDone
+        ? `بقي ${fmtInt(remaining + pendingRecounts)} — اكمل العد للتسليم`
+        : null;
 
   /* ── حالات الجلسة المنتهية — بنصوص بوابة العدّ نفسها ── */
   if (st.session.status === "CANCELLED") {
@@ -630,7 +646,15 @@ export default function MyStocktakeWorkspace() {
 
   /* ── تكليف مسلَّم: بطاقة شكر (ثم القائمة للقراءة فقط عند الطلب) ── */
   if (st.assignment.status === "SUBMITTED" && !showListAfterSubmit) {
-    const movedToReview = st.session.status === "REVIEW";
+    const waNotify = Boolean(st.session.waNotify);
+    const waMsg = [
+      `سلمت عدي — جلسة الجرد «${st.session.name}» (${st.session.code})`,
+      `العامل: ${st.assignment.name}`,
+      st.assignment.zone ? `المنطقة: ${st.assignment.zone}` : "",
+      `تقدم الجلسة: ${fmtInt(overall.counted)}/${fmtInt(overall.total)}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
     return (
       <Card className="mx-auto mt-10 max-w-2xl">
         <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
@@ -642,10 +666,18 @@ export default function MyStocktakeWorkspace() {
             <PartyPopper className="size-5" aria-hidden />
           </p>
           <p className="text-sm leading-relaxed text-muted-foreground">
-            {movedToReview
-              ? "اكتمل العدّ من جميع العمّال — الجلسة الآن قيد مراجعة المسؤول."
-              : `بانتظار بقية الزملاء — تقدّم الجلسة ${fmtInt(overall.counted)}/${fmtInt(overall.total)} منتجاً.`}
+            اكتمل العد من جميع العمال — الجلسة الان قيد مراجعة المسؤول.
           </p>
+          {waNotify && (
+            <Button
+              variant="outline"
+              size="lg"
+              className="h-11 px-6 text-sm font-bold"
+              onClick={() => openWhatsApp(null, waMsg)}
+            >
+              <Send className="size-4" aria-hidden /> ابلاغ المسؤول عبر واتساب
+            </Button>
+          )}
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"

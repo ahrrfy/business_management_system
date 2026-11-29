@@ -90,11 +90,13 @@ export function ApprovalRefundRailPicker({
   preflight,
   choice,
   workOrderId,
+  operation = "WORKORDER_CANCEL",
 }: {
   preflight: RefundPreflight | null;
   choice: ApprovalRefundChoice;
   /** أمرُ الشغل المعتمَد إلغاؤه — هويّةُ المستند التي يُبذَر بها المنتقي ويُعاد ضبطُه معها. */
   workOrderId: number;
+  operation?: "WORKORDER_CANCEL" | "WORKORDER_REVERSE_DELIVERY";
 }) {
   if (preflight?.needsCashDrawer !== true) return null;
 
@@ -110,7 +112,7 @@ export function ApprovalRefundRailPicker({
         </span>
       </div>
       <RefundRailPickerView
-        context={{ sourceDocType: "WORKORDER_CANCEL", sourceDocId: workOrderId }}
+        context={{ sourceDocType: operation, sourceDocId: workOrderId }}
         preflight={preflight}
         loading={false}
         error={null}

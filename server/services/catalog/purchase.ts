@@ -1,7 +1,16 @@
 // قراءات شاشة الشراء.
-import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
-import { branchStock, productUnits, productVariants, products } from "../../../drizzle/schema";
+import Decimal from "decimal.js";
+import { and, desc, eq, gt, inArray, isNull, ne, sql, type SQL } from "drizzle-orm";
+import {
+  branchStock,
+  productUnits,
+  productVariants,
+  products,
+  purchaseOrderItems,
+  purchaseOrders,
+} from "../../../drizzle/schema";
 import { getDb } from "../../db";
+import { money, round2 } from "../money";
 import { buildCatalogSearchOrder, buildCatalogSearchWhere } from "./search";
 
 // Codex #163 P2 (Filter bundles out before stock movements): البكج بلا مخزون ذاتي ⇒ إضافته إلى
@@ -105,4 +114,116 @@ export async function listForPurchase(
     isBaseUnit: !!r.isBaseUnit,
     stockBase: r.stockBase ?? 0,
   }));
+}
+
+export async function getCategoryCostStats(input: {
+  categoryId: number | null;
+  brand?: string | null;
+  productType?: string | null;
+  excludeProductId?: number;
+}): Promise<{
+  n: number;
+  minCost: number | null;
+  maxCost: number | null;
+  medianCost: number | null;
+}> {
+  const db = getDb();
+  if (!db) return { n: 0, minCost: null, maxCost: null, medianCost: null };
+
+  const conds: SQL[] = [
+    input.categoryId != null
+      ? eq(products.categoryId, input.categoryId)
+      : isNull(products.categoryId),
+    sql`COALESCE(${products.isActive}, TRUE) = TRUE`,
+    sql`COALESCE(${products.isConsignment}, FALSE) = FALSE`,
+    sql`COALESCE(${products.isBundle}, FALSE) = FALSE`,
+    sql`COALESCE(${products.isService}, FALSE) = FALSE`,
+    sql`(${products.productType} IS NULL OR ${products.productType} NOT IN ('SERVICE', 'PRINT_SERVICE', 'DIGITAL_CARD'))`,
+    sql`COALESCE(${productVariants.isActive}, TRUE) = TRUE`,
+    sql`${productVariants.costPrice} > 0`,
+  ];
+  if (input.excludeProductId) {
+    conds.push(ne(products.id, input.excludeProductId));
+  }
+  if (input.brand && input.brand.trim()) {
+    conds.push(eq(products.brand, input.brand.trim()));
+  }
+  if (input.productType && input.productType.trim()) {
+    conds.push(eq(products.productType, input.productType.trim()));
+  }
+
+  const rows = await db
+    .select({ costPrice: productVariants.costPrice })
+    .from(productVariants)
+    .innerJoin(products, eq(products.id, productVariants.productId))
+    .where(and(...conds));
+
+  const list = rows
+    .map((r) => money(r.costPrice ?? "0"))
+    .filter((d) => d.isFinite() && d.gt(0))
+    .sort((a, b) => a.comparedTo(b));
+
+  const n = list.length;
+  if (n === 0) {
+    return { n: 0, minCost: null, maxCost: null, medianCost: null };
+  }
+  const minCost = round2(list[0]!).toNumber();
+  const maxCost = round2(list[n - 1]!).toNumber();
+  const mid = Math.floor(n / 2);
+  const medianD =
+    n % 2 === 0
+      ? round2(list[mid - 1]!.plus(list[mid]!).div(2))
+      : round2(list[mid]!);
+  return { n, minCost, maxCost, medianCost: medianD.toNumber() };
+}
+
+export async function getLastPurchaseCostForVariant(
+  variantId: number,
+  scopedBranchId: number | null,
+): Promise<{
+  unitCost: string;
+  receivedAt: string;
+  purchaseOrderId: number;
+} | null> {
+  const db = getDb();
+  if (!db) return null;
+
+  const conds: SQL[] = [
+    eq(purchaseOrderItems.variantId, variantId),
+    gt(purchaseOrderItems.baseQuantity, 0),
+    inArray(purchaseOrders.status, ["CONFIRMED", "RECEIVED"]),
+  ];
+  if (scopedBranchId != null) {
+    conds.push(eq(purchaseOrders.branchId, scopedBranchId));
+  }
+
+  const rows = await db
+    .select({
+      total: purchaseOrderItems.total,
+      baseQty: purchaseOrderItems.baseQuantity,
+      at: purchaseOrderItems.createdAt,
+      poId: purchaseOrderItems.purchaseOrderId,
+    })
+    .from(purchaseOrderItems)
+    .innerJoin(
+      purchaseOrders,
+      eq(purchaseOrderItems.purchaseOrderId, purchaseOrders.id),
+    )
+    .where(and(...conds))
+    .orderBy(desc(purchaseOrderItems.createdAt), desc(purchaseOrderItems.id))
+    .limit(1);
+
+  const row = rows[0];
+  if (!row) return null;
+  const totalD = money(row.total);
+  const baseQtyD = new Decimal(row.baseQty ?? 0);
+  if (!totalD.isFinite() || !baseQtyD.isFinite() || baseQtyD.lte(0)) {
+    return null;
+  }
+  const unitCost = round2(totalD.div(baseQtyD));
+  return {
+    unitCost: unitCost.toFixed(2),
+    receivedAt: row.at instanceof Date ? row.at.toISOString() : String(row.at),
+    purchaseOrderId: Number(row.poId),
+  };
 }

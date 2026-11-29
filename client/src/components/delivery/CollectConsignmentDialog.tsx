@@ -152,8 +152,6 @@ export function CollectConsignmentDialog({
   // النقد المعدود ورقم كشف شركة التوصيل (عند التحصيل الفوري من شركة توصيل)
   const [countedCash, setCountedCash] = useState("0");
   const [statementNumber, setStatementNumber] = useState("");
-  const [shortfallReason, setShortfallReason] = useState<ShortfallReason | "">("");
-  const [shortfallNotes, setShortfallNotes] = useState("");
   const [shiftType, setShiftType] = useState<ShiftTypeOption>("RECEPTION");
   const [clientRequestId, setClientRequestId] = useState(() => crypto.randomUUID());
   const [submittedRemittance, setSubmittedRemittance] = useState<SubmittedRemittance | null>(null);
@@ -412,8 +410,6 @@ export function CollectConsignmentDialog({
     setSettleScope(initialScope);
     setConfirmDeliveryFirst(Boolean(consignment && consignment.parcelStatus !== "DELIVERED"));
     setStatementNumber("");
-    setShortfallReason("");
-    setShortfallNotes("");
     setClientRequestId(crypto.randomUUID());
   }, [open, consignment?.id, submittedRemittance]);
 
@@ -439,8 +435,6 @@ export function CollectConsignmentDialog({
       return D(0);
     }
   }, [countedCash]);
-  const shortfallDec = Decimal.max(0, round2(expectedTotalDec.minus(countedDec)));
-  const isShortfall = shortfallDec.gt(0);
   const isExcess = countedDec.gt(expectedTotalDec);
 
   // طفرة تأكيد التسليم اليدوي بيد الموظف
@@ -568,10 +562,6 @@ export function CollectConsignmentDialog({
       notify.err("المبلغ المقبوض أكبر من الصافي المتوقع للتوريد");
       return;
     }
-    if (isShortfall) {
-      notify.err("يجب أن يطابق النقد المستلم صافي التوريد كاملاً");
-      return;
-    }
 
     remitWinRef.current = preopenDocumentWindow();
     try {
@@ -631,7 +621,6 @@ export function CollectConsignmentDialog({
           collectedAmount: cleanMoneyStr(singleGrossDueDec),
           evidence: "تسليم وتحصيل مباشر بالكاونتر",
           clientRequestId: crypto.randomUUID(),
-          shortfallReason: isShortfall && shortfallReason ? (shortfallReason as ShortfallReason) : undefined,
         });
       }
 
@@ -932,41 +921,6 @@ export function CollectConsignmentDialog({
               ariaLabel="المبلغ المقبوض"
             />
 
-            {/* تنبيه العجز */}
-            {isShortfall && !submittedRemittance && (
-              <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 space-y-2 mt-2">
-                <div className="flex items-center gap-2 text-xs font-black text-destructive">
-                  <AlertTriangle className="size-4 shrink-0" />
-                  يوجد عجز نقدي بمقدار {fmt(cleanMoneyStr(shortfallDec))} د.ع سيقيد ذمة فورية على المندوب
-                </div>
-
-                <div className="space-y-1.5 pt-1">
-                  <Label className="text-xs font-bold text-destructive">سبب العجز المالي *</Label>
-                  <AppSelect
-                    value={shortfallReason}
-                    disabled={intentLocked}
-                    onValueChange={(val) => setShortfallReason(val as ShortfallReason)}
-                    className="h-9 text-xs border-destructive/40"
-                  >
-                    <option value="">اختر سبب العجز...</option>
-                    {SHORTFALL_REASONS.map((r) => (
-                      <option key={r} value={r}>
-                        {SHORTFALL_REASON_LABEL_AR[r]}
-                      </option>
-                    ))}
-                  </AppSelect>
-                  <Input
-                    placeholder="ملاحظات تفصيلية حول سبب العجز (اختياري)..."
-                    value={shortfallNotes}
-                    disabled={intentLocked}
-                    onChange={(e) => setShortfallNotes(e.target.value)}
-                    className="h-8 text-xs mt-1"
-                    maxLength={500}
-                  />
-                </div>
-              </div>
-            )}
-
             {isExcess && !submittedRemittance && (
               <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive font-bold flex items-center gap-1.5">
                 <AlertTriangle className="size-4 shrink-0" />
@@ -995,7 +949,6 @@ export function CollectConsignmentDialog({
               isPending ||
               countedDec.lte(0) ||
               isExcess ||
-              isShortfall ||
               (settleScope === "SINGLE" && singleShipmentBlockReason != null) ||
               (settleScope === "SINGLE" && !consignment)
             }

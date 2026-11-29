@@ -142,7 +142,7 @@ describe("E2E Unified Commissions Hub & Sales Attribution UX (F5, F6)", () => {
   // =========================================================================
   describe("Tier 3: Governance & SOD Controls", () => {
     it("C5: UnifiedCommissionsHub.tsx enforces SOD Maker-Checker rule: creators cannot self-approve", () => {
-      expect(unifiedHubSource).toMatch(/const\s+canSelfApprove\s*=\s*isOwner\s*\|\|\s*\(runCreatedBy\s*!=\s*null\s*&&\s*runCreatedBy\s*!==\s*myUserId\);/);
+      expect(unifiedHubSource).toMatch(/const\s+canSelfApprove\s*=\s*(?:run\s*==\s*null\s*\|\|\s*)?isOwner\s*\|\|\s*\(runCreatedBy\s*!=\s*null\s*&&\s*runCreatedBy\s*!==\s*myUserId\);/);
       expect(unifiedHubSource).toContain("بانتظار مراجع مستقل (فصل مهام)");
       expect(unifiedHubSource).toContain("جاهزة للمراجعة والاعتماد");
       expect(unifiedHubSource).toContain("معتمدة من مراجع مستقل (SOD)");

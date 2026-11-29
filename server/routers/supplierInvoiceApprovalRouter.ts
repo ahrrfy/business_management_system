@@ -1,20 +1,64 @@
 import { z } from "zod";
 import {
+  nonNegMoneyString,
+  positiveRateString,
+  unitPriceString,
+} from "../lib/schemas";
+import {
   decideSupplierInvoiceApproval,
   getSupplierInvoice,
   listPendingSupplierInvoiceApprovals,
   listSupplierInvoices,
+  matchSupplierInvoiceDraft,
   requestSupplierInvoiceApproval,
+  updateSupplierInvoiceDraft,
+  voidSupplierInvoiceDraft,
 } from "../services/purchase/supplierInvoices";
 import { purchasesManagerProcedure, purchasesReadProcedure, requireAtomicPermission, router } from "../trpc";
 
-const actor = (ctx: { user: { id: number; branchId?: number | null; role?: string } }) => ({
+const actor = (ctx: { user: { id: number; branchId?: number | null; role?: string; isOwner?: boolean | null } }) => ({
   userId: ctx.user.id,
   branchId: Number(ctx.user.branchId ?? 0),
   role: ctx.user.role,
+  isOwner: Boolean(ctx.user.isOwner),
 });
 const key = z.string().trim().min(1).max(120);
 const reason = z.string().trim().min(3).max(500);
+const evidenceTypeSchema = z.enum([
+  "DOCUMENT_IMAGE",
+  "PDF",
+  "EMAIL",
+  "SIGNED_APPROVAL",
+  "OTHER",
+]);
+const draftEvidenceTypeSchema = z.enum([
+  "DOCUMENT_IMAGE",
+  "PDF",
+  "EMAIL",
+  "EDI",
+  "OTHER",
+]);
+
+const draftDocumentSchema = z.object({
+  externalInvoiceNumber: z.string().trim().min(1).max(160),
+  invoiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+  agreedRate: positiveRateString.nullish(),
+  taxAmount: nonNegMoneyString.optional(),
+  discountAmount: nonNegMoneyString.optional(),
+  evidenceType: draftEvidenceTypeSchema,
+  evidenceReference: z.string().trim().min(1).max(500),
+  lines: z
+    .array(
+      z.object({
+        purchaseOrderRevisionItemId: z.number().int().positive(),
+        description: z.string().trim().min(1).max(500),
+        invoicedBaseQuantity: z.number().int().positive(),
+        unitPrice: unitPriceString,
+      }),
+    )
+    .min(1),
+});
 
 export const supplierInvoiceApprovalRouter = router({
   list: purchasesReadProcedure
@@ -34,13 +78,48 @@ export const supplierInvoiceApprovalRouter = router({
     .use(requireAtomicPermission("purchasing.supplier_invoice_approval.view"))
     .input(z.object({ supplierInvoiceId: z.number().int().positive() }))
     .query(({ input, ctx }) => getSupplierInvoice(input.supplierInvoiceId, actor(ctx))),
-  // ⛔ (مراجعة Codex على #1001) يقبل REVERSE_INVOICE فقط عمداً — لا POST_INVOICE.
-  // الترحيلَ الاعتياديّ يُنشئه postApprovedPurchaseInvoiceInTx تلقائياً ضمن معاملة
-  // purchases.decideControl الذرّية (GRN → stock/WAVG → GRNI → فاتورة مورّد ومطابقة
-  // وترحيل إلى AP → RECEIVED، راجع automaticInvoicePosting.ts) — منفذٌ مباشرٌ لـPOST_INVOICE
-  // هنا كان يسمح لأيّ مستخدم مشترياتٍ بترحيل فاتورةٍ MATCHED مباشرةً (قيد AP/GRNI + تعديل
-  // رصيد المورّد) **بلا** تحديث حالة أمر الشراء ولا معالجة مصاريف الشحن/الكمرك التي تؤدّيها
-  // السلسلة الذرّية — يتجاوز الحظر الموثَّق على واجهة برمجة تطبيقاتٍ مستقلّة لفاتورة المورّد.
+  updateDraft: purchasesManagerProcedure
+    .use(requireAtomicPermission("purchasing.supplier_invoice_approval.audit"))
+    .input(
+      z.object({
+        supplierInvoiceId: z.number().int().positive(),
+        expectedVersion: z.number().int().positive(),
+        requestKey: key,
+        reason,
+        document: draftDocumentSchema,
+      }),
+    )
+    .mutation(({ input, ctx }) => updateSupplierInvoiceDraft(input, actor(ctx))),
+  voidDraft: purchasesManagerProcedure
+    .use(requireAtomicPermission("purchasing.supplier_invoice_approval.audit"))
+    .input(
+      z.object({
+        supplierInvoiceId: z.number().int().positive(),
+        expectedVersion: z.number().int().positive(),
+        requestKey: key,
+        reason,
+      }),
+    )
+    .mutation(({ input, ctx }) => voidSupplierInvoiceDraft(input, actor(ctx))),
+  runThreeWayMatch: purchasesManagerProcedure
+    .use(requireAtomicPermission("purchasing.supplier_invoice_approval.audit"))
+    .input(
+      z.object({
+        supplierInvoiceId: z.number().int().positive(),
+        expectedInvoiceVersion: z.number().int().positive(),
+        matchKey: key,
+        allocations: z
+          .array(
+            z.object({
+              supplierInvoiceLineId: z.number().int().positive(),
+              goodsReceiptItemId: z.number().int().positive(),
+              matchedBaseQuantity: z.number().int().positive(),
+            }),
+          )
+          .optional(),
+      }),
+    )
+    .mutation(({ input, ctx }) => matchSupplierInvoiceDraft(input, actor(ctx))),
   requestApproval: purchasesManagerProcedure
     .use(requireAtomicPermission("purchasing.supplier_invoice_approval.audit"))
     .input(
@@ -48,11 +127,10 @@ export const supplierInvoiceApprovalRouter = router({
         supplierInvoiceId: z.number().int().positive(),
         expectedInvoiceVersion: z.number().int().positive(),
         requestKey: key,
-        kind: z.literal("REVERSE_INVOICE"),
+        kind: z.enum(["POST_INVOICE", "REVERSE_INVOICE"]),
+        matchRunId: z.number().int().positive().nullish(),
         reason,
-        evidenceType: z
-          .enum(["DOCUMENT_IMAGE", "PDF", "EMAIL", "SIGNED_APPROVAL", "OTHER"])
-          .nullish(),
+        evidenceType: evidenceTypeSchema.nullish(),
         evidenceReference: z.string().trim().max(500).nullish(),
       }),
     )

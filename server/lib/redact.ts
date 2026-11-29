@@ -74,19 +74,34 @@ export function maskCustomerSensitive<T extends Partial<Customer> & Record<strin
   } as unknown as T;
 }
 
-/** يحجب الحقول الحسّاسة من قائمة موردين (الرصيد + المصرفية) لغير المدير/الإدمن. */
-export function maskSupplierSensitive<T extends Partial<Supplier> & Record<string, unknown>>(row: T, role: string | null | undefined): T;
-export function maskSupplierSensitive<T extends Partial<Supplier> & Record<string, unknown>>(row: T | null, role: string | null | undefined): T | null;
-export function maskSupplierSensitive<T extends Partial<Supplier> & Record<string, unknown>>(row: T | undefined, role: string | null | undefined): T | undefined;
-export function maskSupplierSensitive<T extends Partial<Supplier> & Record<string, unknown>>(
+export interface MaskSupplierOptions {
+  /** قرار الرؤية المحسوم عبر canSeeCostForUser(ctx.user) عند توفّر الجلسة. */
+  canSeeFinancials?: boolean;
+}
+
+/** يحجب الحقول الحسّاسة من قائمة موردين (الرصيد الديناري والدولاري + المصرفية) لغير المخوّلين برؤية التكلفة/المالية. */
+export function maskSupplierSensitive<T extends Partial<Supplier> & Record<string, unknown>>(row: T, role: string | null | undefined, options?: MaskSupplierOptions): T;
+export function maskSupplierSensitive<T extends Partial<Supplier> & Record<string, unknown>>(row: T | null, role: string | null | undefined, options?: MaskSupplierOptions): T | null;
+export function maskSupplierSensitive<T extends Partial<Supplier> & Record<string, unknown>>(row: T | undefined, role: string | null | undefined, options?: MaskSupplierOptions): T | undefined;
+export function maskSupplierSensitive<
+  T extends Partial<Supplier> & Record<string, unknown>,
+>(
   row: T | null | undefined,
   role: string | null | undefined,
+  options?: MaskSupplierOptions,
 ): T | null | undefined {
   if (row == null) return row;
-  if (isElevated(role)) return { ...row };
+  const allowed =
+    options?.canSeeFinancials !== undefined
+      ? options.canSeeFinancials
+      : isElevated(role);
+  if (allowed) return { ...row };
   return {
     ...row,
     currentBalance: "0",
+    ...(Object.prototype.hasOwnProperty.call(row, "currentBalanceUsd")
+      ? { currentBalanceUsd: "0.00" }
+      : {}),
     // getSupplier يُرفق الرصيد الافتتاحيّ (قيد OPENING) لشاشة التعديل — يُحجب كـcurrentBalance تماماً.
     openingBalance: "0",
     iban: null,

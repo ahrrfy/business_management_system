@@ -27,7 +27,7 @@ import { markWorkOrderReady, startWorkOrder } from "../workOrderService";
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 import {
   reconcileCustomerBalances,
   reconcileDeliveryFloat,

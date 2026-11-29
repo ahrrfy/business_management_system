@@ -1,3 +1,4 @@
+import { assertPurchaseBranch } from "./internal";
 import {
   readReversalValuation,
   readValuation,
@@ -772,17 +773,22 @@ async function loadContext(
       invoice.currency === "USD"
         ? money(invoice.usdTotal ?? 0)
         : money(invoice.totalAmount);
+    const hasPositiveInvoiceTotal = money(invoice.totalAmount).gt(0);
     const creditCurrency =
       invoice.currency === "USD"
-        ? round2(currencyTotal.mul(credit).div(invoice.totalAmount))
+        ? hasPositiveInvoiceTotal
+          ? round2(currencyTotal.mul(credit).div(invoice.totalAmount))
+          : money(0)
         : credit;
     const legacyCurrency =
       invoice.currency === "USD"
-        ? round2(
-            currencyTotal
-              .mul(invoice.legacySettledAmount)
-              .div(invoice.totalAmount),
-          )
+        ? hasPositiveInvoiceTotal
+          ? round2(
+              currencyTotal
+                .mul(invoice.legacySettledAmount)
+                .div(invoice.totalAmount),
+            )
+          : money(0)
         : money(invoice.legacySettledAmount);
     const paidCurrency = paidNativeCurrency
       .plus(legacyCurrency)
@@ -857,6 +863,77 @@ async function loadContext(
           returnIds: returnRows.map((row) => row.id),
           iqd: toDbMoney(credit),
           usd: toDbMoney(creditCurrency),
+        });
+        continue;
+      }
+      const nativeReturnRows = formal.filter(
+        (row) =>
+          row.supplierInvoiceId === invoice.id &&
+          row.settlement === "CREDIT" &&
+          money(row.creditOffsetAmount).gt(0),
+      );
+      const excessIqd = Decimal.max(used.minus(invoice.totalAmount), 0);
+      const excessUsd = Decimal.max(currencyUsed.minus(currencyTotal), 0);
+      const nativeReversedByReturnId = new Map<number, Decimal>();
+      for (const rev of reversed) {
+        nativeReversedByReturnId.set(
+          rev.purchaseReturnId,
+          (nativeReversedByReturnId.get(rev.purchaseReturnId) ?? money(0)).plus(
+            rev.totalAmount,
+          ),
+        );
+      }
+      const netNativeReturnCredit = nativeReturnRows.reduce(
+        (sum, row) =>
+          sum.plus(
+            Decimal.max(
+              money(row.creditOffsetAmount).minus(
+                nativeReversedByReturnId.get(row.id) ?? 0,
+              ),
+              0,
+            ),
+          ),
+        money(0),
+      );
+      const nativePaidReturnOverlap =
+        paid.plus(booked?.creditedAmount ?? 0).lte(invoice.totalAmount) &&
+        paidCurrency.plus(booked?.creditedCurrencyAmount ?? 0).lte(currencyTotal) &&
+        credit.gt(0) &&
+        nativeReturnRows.length > 0 &&
+        netNativeReturnCredit.gte(excessIqd) &&
+        nativeReturnRows.every((row) => {
+          const entry = entries.find((e) => e.id === row.accountingEntryId);
+          return (
+            row.status !== "REVERSED" &&
+            row.branchId === input.branchId &&
+            row.cashRefundReceiptId == null &&
+            money(row.cashRefundAmount).isZero() &&
+            !bookSources.some(
+              (source) => source.sourceAccountingEntryId === row.accountingEntryId,
+            ) &&
+            entry?.entryType === "RETURN" &&
+            entry.purchaseLiabilityAccount === "AP" &&
+            entry.receiptId == null &&
+            entry.branchId === input.branchId
+          );
+        });
+      if (nativePaidReturnOverlap) {
+        retainedReturns.push({
+          invoiceId: invoice.id,
+          returnIds: nativeReturnRows.map((row) => row.id),
+          iqd: toDbMoney(excessIqd),
+          usd: toDbMoney(excessUsd),
+        });
+        targets.push({
+          supplierInvoiceId: invoice.id,
+          openingEntryId: null,
+          date: invoice.invoiceDate,
+          order: invoice.id,
+          amount: "0.00",
+          total: invoice.totalAmount,
+          currencyTotal: toDbMoney(currencyTotal),
+          currencyUsed: toDbMoney(currencyTotal),
+          snapshot: { invoice, orderId: order.id },
         });
         continue;
       }
@@ -1822,11 +1899,15 @@ export async function prepareSupplierBookExchangeTx(
   };
 }
 
-export async function previewSupplierBookSettlement(input: {
-  supplierId: number;
-  branchId: number;
-  accountDate?: string;
-}) {
+export async function previewSupplierBookSettlement(
+  input: {
+    supplierId: number;
+    branchId: number;
+    accountDate?: string;
+  },
+  actor?: Actor,
+) {
+  if (actor) assertPurchaseBranch({ branchId: input.branchId }, actor);
   return withTx(
     async (tx) => {
       const c = await loadContext(
@@ -2761,7 +2842,7 @@ export async function unapplySupplierBookSettlementSourceTx(
     reversalKey: string;
   },
   actor: Actor,
-): Promise<void> {
+): Promise<{ usdUndo: string }> {
   const identity = [
     input.sourceAccountingEntryId,
     input.sourceReceiptId,
@@ -2785,7 +2866,7 @@ export async function unapplySupplierBookSettlementSourceTx(
             input.sourceExchangeTransactionId!,
           );
   const [source] = await tx.select().from(sources).where(where).for("update");
-  if (!source) return;
+  if (!source) return { usdUndo: "0.00" };
   if (sha256(source.sourceSnapshot) !== source.sourceHash)
     fail("تلفت بصمة مصدر الربط الدفتري");
   const history = JSON.parse(source.reversalHistory) as {
@@ -2796,7 +2877,7 @@ export async function unapplySupplierBookSettlementSourceTx(
   if (prior) {
     if (input.amount !== undefined && !money(prior.amount).eq(input.amount))
       fail("مفتاح العكس مكرر بمبلغ مختلف");
-    return;
+    return { usdUndo: "0.00" };
   }
   const amount =
     input.amount === undefined
@@ -2894,6 +2975,7 @@ export async function unapplySupplierBookSettlementSourceTx(
     },
   });
   enqueueFinancialRefresh(tx, source.branchId);
+  return { usdUndo: toDbMoney(usdUndo) };
 }
 
 /**

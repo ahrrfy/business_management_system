@@ -1,5 +1,6 @@
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "wouter";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   ClipboardList,
@@ -14,6 +15,7 @@ import { MoneyInput } from "@/components/form/MoneyInput";
 import { PurchaseCancellationDialog } from "@/components/purchases/PurchaseCancellationDialog";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorState, LoadingState } from "@/components/PageState";
+import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
 import {
@@ -127,6 +129,8 @@ export default function PurchaseRequisitions() {
     { enabled: filterBranchId > 0 },
   );
   const pendingControls = trpc.purchases.pendingControls.useQuery({
+    documentType: "REQUISITION",
+    branchId: filterBranchId > 0 ? filterBranchId : undefined,
     limit: 200,
   });
   const pendingRequisitionIds = useMemo(
@@ -435,10 +439,10 @@ export default function PurchaseRequisitions() {
               ) : null}
               {convertible ? (
                 <Button size="sm" variant="outline" asChild>
-                  <a href={`/purchases/new?requisitionId=${Number(value.id)}`}>
+                  <Link href={`/purchases/new?requisitionId=${Number(value.id)}`}>
                     <ShoppingCart aria-hidden className="size-4" /> تحويل لأمر
                     شراء
-                  </a>
+                  </Link>
                 </Button>
               ) : null}
               {cancellable ? (
@@ -470,6 +474,7 @@ export default function PurchaseRequisitions() {
       submit.isPending,
       pendingRequisitionIds,
       controlStateUnavailable,
+      me.data,
     ],
   );
 
@@ -612,7 +617,7 @@ export default function PurchaseRequisitions() {
                   <AppSelect
                     id="requisition-branch"
                     value={draft.branchId ? String(draft.branchId) : ""}
-                    disabled={!editingAllowed || typeof editorId === "number"}
+                    disabled={!editingAllowed || typeof editorId === "number" || !canUserCrossBranches(me.data)}
                     onValueChange={(value) =>
                       setDraft((current) => ({
                         ...current,

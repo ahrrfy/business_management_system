@@ -48,6 +48,7 @@ function enumFromSchema(): string[] {
 function timelineActionsFromRouter(): string[] {
   const files = [
     "server/routers/workOrderRouter.ts",
+    "server/services/reception/commit.ts",
     ...readdirSync(join(ROOT, "server/services/workOrder"))
       .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
       .map((f) => `server/services/workOrder/${f}`),

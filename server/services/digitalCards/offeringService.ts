@@ -3,7 +3,7 @@
  * Auto-creates a service product (isService, productType=DIGITAL_CARD) when no productId is supplied.
  */
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import {
   digitalProviders,
   digitalOfferings,
@@ -390,8 +390,10 @@ export async function createOffering(
     productUnitId,
     offeringType,
     requiresStudentData: input.requiresStudentData ?? false,
-    // نحن نبيع الاشتراك فقط؛ مدة المنصة وانتهاؤها ليست التزاماً تشغيلياً على نظامنا.
-    subscriptionDurationDays: null,
+    subscriptionDurationDays:
+      input.subscriptionDurationDays != null && Number(input.subscriptionDurationDays) > 0
+        ? Math.max(1, Math.min(3650, Math.trunc(Number(input.subscriptionDurationDays))))
+        : null,
     faceValue,
     faceCurrency: input.faceCurrency?.trim() || null,
     pricingMode,
@@ -510,6 +512,7 @@ export async function updateOffering(
   tx: Tx,
   input: UpdateOfferingInput,
   actor: Actor,
+  branchScope?: number | null,
 ): Promise<void> {
   const [existing] = await tx
     .select({
@@ -522,12 +525,68 @@ export async function updateOffering(
       offeringType: digitalOfferings.offeringType,
       requiresStudentData: digitalOfferings.requiresStudentData,
       subscriptionDurationDays: digitalOfferings.subscriptionDurationDays,
+      faceValue: digitalOfferings.faceValue,
+      faceCurrency: digitalOfferings.faceCurrency,
+      pricingMode: digitalOfferings.pricingMode,
+      fixedMargin: digitalOfferings.fixedMargin,
+      marginPercent: digitalOfferings.marginPercent,
+      minimumMargin: digitalOfferings.minimumMargin,
+      roundingStep: digitalOfferings.roundingStep,
+      priceValidityHours: digitalOfferings.priceValidityHours,
+      cardColorToken: digitalOfferings.cardColorToken,
+      imageUrl: digitalOfferings.imageUrl,
     })
     .from(digitalOfferings)
     .where(eq(digitalOfferings.id, input.id))
     .limit(1);
   if (!existing) {
     throw new TRPCError({ code: "NOT_FOUND", message: "العرض غير موجود" });
+  }
+
+  if (branchScope != null) {
+    const [linkedBranch] = await tx
+      .select({ branchId: digitalOfferingBranches.branchId })
+      .from(digitalOfferingBranches)
+      .where(
+        and(
+          eq(digitalOfferingBranches.offeringId, input.id),
+          eq(digitalOfferingBranches.branchId, branchScope),
+        ),
+      )
+      .limit(1);
+    if (!linkedBranch) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر تعديل البطاقة الرقمية",
+          why: "البطاقة غير مرتبطة بفرعك الحالي",
+          doThis: "راجع الادارة العامة لربط البطاقة بفرعك اولا",
+        }),
+      });
+    }
+    if (input.isActive !== undefined && input.isActive !== existing.isActive) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر تغيير حالة البطاقة المركزية",
+          why: "تعطيل او تفعيل البطاقة في الكتالوج العام محصور بالادارة العامة او المالك",
+          doThis: "اطلب من مسؤول النظام تعديل حالة البطاقة مركزيا",
+        }),
+      });
+    }
+    if (
+      input.branches !== undefined &&
+      input.branches.some((b) => Number(b.branchId) !== branchScope)
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر تعديل تخصيصات فروع اخرى",
+          why: "تحتوي القائمة المرسلة على فرع يقع خارج نطاق صلاحيتك",
+          doThis: "اقتصر على تخصيص محفظة فرعك المسند فقط",
+        }),
+      });
+    }
   }
 
   const effectiveActive = input.isActive ?? existing.isActive;
@@ -572,7 +631,25 @@ export async function updateOffering(
   if (input.name !== undefined) {
     const name = input.name.trim();
     if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: "اسم العرض مطلوب" });
-    await tx.update(products).set({ name }).where(eq(products.id, existing.productId));
+    if (branchScope != null) {
+      const [prod] = await tx
+        .select({ name: products.name })
+        .from(products)
+        .where(eq(products.id, existing.productId))
+        .limit(1);
+      if (prod && prod.name !== name) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر تعديل اسم البطاقة المركزية",
+            why: "بيانات تعريف البطاقة المشتركة بين الفروع تدار مركزيا من الادارة العامة",
+            doThis: "احتفظ باسم البطاقة الحالي وعدل ربط محفظة فرعك فقط",
+          }),
+        });
+      }
+    } else {
+      await tx.update(products).set({ name }).where(eq(products.id, existing.productId));
+    }
   }
 
   // Fulfilment semantics are immutable. Existing intents/contracts depend on these
@@ -593,19 +670,13 @@ export async function updateOffering(
       message: "لا يمكن تغيير اشتراط بيانات الطالب بعد إنشاء العرض؛ أنشئ عرضاً جديداً",
     });
   }
-  if (input.subscriptionDurationDays !== undefined) {
-    const requestedDuration = input.subscriptionDurationDays == null ? null : Number(input.subscriptionDurationDays);
-    const storedDuration = existing.subscriptionDurationDays == null ? null : Number(existing.subscriptionDurationDays);
-    if (requestedDuration !== storedDuration) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: "لا يمكن تغيير مدة اشتراك عرض منشأ؛ أنشئ عرضاً جديداً وعطّل القديم",
-      });
-    }
-  }
-
-  // Build update set — identity and fulfilment semantics are immutable.
   const set: Record<string, unknown> = {};
+  if (input.subscriptionDurationDays !== undefined) {
+    set.subscriptionDurationDays =
+      input.subscriptionDurationDays == null
+        ? null
+        : Math.max(1, Math.min(3650, Math.trunc(Number(input.subscriptionDurationDays))));
+  }
   if (input.faceValue !== undefined) {
     set.faceValue = input.faceValue != null ? toDbMoney(money(input.faceValue)) : null;
   }
@@ -641,13 +712,35 @@ export async function updateOffering(
     set.isActive = input.isActive;
   }
 
-  if (Object.keys(set).length > 0) {
+  if (branchScope != null) {
+    const centralChanged =
+      (set.subscriptionDurationDays !== undefined && (set.subscriptionDurationDays ?? null) !== (existing.subscriptionDurationDays ?? null)) ||
+      (set.faceValue !== undefined && (set.faceValue == null ? existing.faceValue != null : existing.faceValue == null || !money(set.faceValue as string).eq(money(existing.faceValue)))) ||
+      (set.faceCurrency !== undefined && (set.faceCurrency ?? null) !== (existing.faceCurrency ?? null)) ||
+      (set.pricingMode !== undefined && set.pricingMode !== existing.pricingMode) ||
+      (set.fixedMargin !== undefined && !money(set.fixedMargin as string).eq(money(existing.fixedMargin))) ||
+      (set.marginPercent !== undefined && !money(set.marginPercent as string).eq(money(existing.marginPercent))) ||
+      (set.minimumMargin !== undefined && !money(set.minimumMargin as string).eq(money(existing.minimumMargin))) ||
+      (set.roundingStep !== undefined && !money(set.roundingStep as string).eq(money(existing.roundingStep))) ||
+      (set.priceValidityHours !== undefined && (set.priceValidityHours ?? null) !== (existing.priceValidityHours ?? null)) ||
+      (set.cardColorToken !== undefined && (set.cardColorToken ?? null) !== (existing.cardColorToken ?? null)) ||
+      (set.imageUrl !== undefined && (set.imageUrl ?? null) !== (existing.imageUrl ?? null));
+    if (centralChanged) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر تعديل قواعد البطاقة المركزية",
+          why: "تعديل القيمة الاسمية وقواعد الهامش والصورة المشتركة محصور بالادارة العامة او المالك",
+          doThis: "عدل تخصيص محفظة فرعك فقط او اطلب التعديل من مسؤول النظام",
+        }),
+      });
+    }
+  } else if (Object.keys(set).length > 0) {
     await tx.update(digitalOfferings).set(set).where(eq(digitalOfferings.id, input.id));
   }
 
-  // Update branches if provided — full replace strategy
+  // Update branches if provided — branch-safe sync when branchScope is present
   if (input.branches !== undefined) {
-    // Get provider settlement mode for validation
     const [provider] = await tx
       .select({ settlementMode: digitalProviders.settlementMode })
       .from(digitalProviders)
@@ -655,10 +748,39 @@ export async function updateOffering(
       .limit(1);
     const settlementMode = provider?.settlementMode ?? "POSTPAID";
 
-    // Delete existing branch rows, insert new ones
-    await tx
-      .delete(digitalOfferingBranches)
-      .where(eq(digitalOfferingBranches.offeringId, input.id));
+    if (branchScope != null) {
+      if (input.branches.length === 0) {
+        const otherActive = await tx
+          .select({ branchId: digitalOfferingBranches.branchId })
+          .from(digitalOfferingBranches)
+          .where(
+            and(
+              eq(digitalOfferingBranches.offeringId, input.id),
+              ne(digitalOfferingBranches.branchId, branchScope),
+              eq(digitalOfferingBranches.isActive, true),
+            ),
+          )
+          .limit(1);
+        if (existing.isActive && otherActive.length === 0) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: offeringBindingError("لا يمكن الغاء ربط الفرع الوحيد لبطاقة فعالة"),
+          });
+        }
+      }
+      await tx
+        .delete(digitalOfferingBranches)
+        .where(
+          and(
+            eq(digitalOfferingBranches.offeringId, input.id),
+            eq(digitalOfferingBranches.branchId, branchScope),
+          ),
+        );
+    } else {
+      await tx
+        .delete(digitalOfferingBranches)
+        .where(eq(digitalOfferingBranches.offeringId, input.id));
+    }
 
     if (input.branches.length > 0) {
       await insertOfferingBranches(tx, input.id, existing.providerId, input.branches, settlementMode);
@@ -767,6 +889,7 @@ export async function listOfferings(db: DB, filters?: OfferingFilters) {
       deviceCode: digitalWallets.code,
       walletName: digitalWallets.name,
       walletIsActive: digitalWallets.isActive,
+      displayOrder: digitalOfferingBranches.displayOrder,
     })
     .from(digitalOfferingBranches)
     .innerJoin(branches, eq(digitalOfferingBranches.branchId, branches.id))
@@ -774,10 +897,17 @@ export async function listOfferings(db: DB, filters?: OfferingFilters) {
     .where(and(...assignmentConds))
     .orderBy(asc(digitalOfferingBranches.branchId));
 
-  const assignmentsByOffering = new Map<number, typeof assignmentRows>();
-  for (const assignment of assignmentRows) {
+  const assignmentsByOffering = new Map<
+    number,
+    Array<Omit<(typeof assignmentRows)[number], "displayOrder"> & { displayOrder?: number }>
+  >();
+  for (const { displayOrder, ...assignment } of assignmentRows) {
     const assignments = assignmentsByOffering.get(assignment.offeringId) ?? [];
-    assignments.push(assignment);
+    assignments.push(
+      displayOrder != null && displayOrder !== 0
+        ? { ...assignment, displayOrder }
+        : assignment,
+    );
     assignmentsByOffering.set(assignment.offeringId, assignments);
   }
 

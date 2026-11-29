@@ -4,7 +4,11 @@ import { INVENTORY_STOCK_STATUS_LABEL as STATUS_LABEL } from "@shared/inventoryT
 // الجدول عبر DataTable المشترك (فرز بنقرة + بحث + هيكل تحميل) — البيانات محلّية فالفرز كامل لا صفحيّ.
 // الحالة: نفد (qty<=0) · منخفض (qty<=minStock و minStock>0) · طبيعي.
 import { useMemo, useState } from "react";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { Link } from "wouter";
 import { type ColumnDef } from "@tanstack/react-table";
 import { ArrowUpRight, ListTree, X } from "lucide-react";
@@ -41,9 +45,11 @@ export default function StockStatus() {
     return Number.isInteger(v) && v > 0 ? v : null;
   });
   const [showSingle, setShowSingle] = useState(() => singleVariantId != null);
+  const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
+  const effectiveBranchId = resolveScopedBranchFilter(me.data, branchId);
   const q = trpc.reports.stockStatus.useQuery({
-    branchId: branchId ? Number(branchId) : undefined,
+    branchId: effectiveBranchId,
     onlyAlerts: onlyAlerts || undefined,
   });
 
@@ -61,7 +67,7 @@ export default function StockStatus() {
       ]
     : [];
 
-  const branchLabel = branchId ? (branches.data?.find((b) => b.id === branchId)?.name ?? String(branchId)) : "الكل";
+  const branchLabel = resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل");
 
   // أعمدة DataTable — الكمية/الحدّ بفرزٍ رقميّ (accessorFn ⇒ Number لا فرز نصّيّ)، والحالة شارةٌ
   // ملوّنة بتوكنز المخزون (لا ألوان خام). البيانات محلّية ⇒ الفرز والبحث يشملان كل الصفوف.
@@ -128,7 +134,9 @@ export default function StockStatus() {
 
   function onExport() {
     exportRows(rows, {
-      filename: `حالة-المخزون${onlyAlerts ? "-تنبيهات" : ""}${branchId ? `-${branchLabel}` : ""}`,
+      filename: `حالة-المخزون${onlyAlerts ? "-تنبيهات" : ""}${effectiveBranchId ? `-${branchLabel}` : ""}`,
+      title: "حالة المخزون / اعادة الطلب",
+      meta: [{ label: "الفرع", value: branchLabel }],
       columns: [
         { key: "productName", header: "المنتج" },
         { key: "variantLabel", header: "المتغيّر" },
@@ -186,10 +194,14 @@ export default function StockStatus() {
         <div className="flex flex-wrap items-end gap-4">
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
-              <option value="">الكل</option>
-              {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
-            </AppSelect>
+            <ScopedBranchSelect
+              className="h-9"
+              user={me.data}
+              branches={branches.data}
+              value={String(branchId)}
+              onValueChange={(next) => setBranchId(next ? Number(next) : "")}
+              allOptionLabel="الكل"
+            />
           </div>
           <label className="flex h-9 cursor-pointer items-center gap-2 text-sm">
             <input

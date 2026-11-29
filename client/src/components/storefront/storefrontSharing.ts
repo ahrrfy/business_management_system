@@ -71,7 +71,7 @@ export function storefrontSharingActions({
       ) {
         await navigator.share(input);
       } else if (typeof navigator !== "undefined" && navigator.clipboard) {
-        await navigator.clipboard.writeText(`${input.text}\\n${input.url}`);
+        await navigator.clipboard.writeText(`${input.text}\n${input.url}`);
         setShareFeedback({
           text: "تم نسخ رابط المشاركة — أرسله لمن تحب",
           tone: "ok",

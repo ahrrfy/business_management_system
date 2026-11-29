@@ -6,7 +6,8 @@ import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { appRouter } from "../../routers";
 import { createSale } from "../saleService";
-import { createPurchaseOrder, receivePurchase } from "../purchaseService";
+import { createPurchaseOrder } from "../purchaseService";
+import { receivePurchase } from "./helpers/legacyReceiveFixture";
 import { createWorkOrder, startWorkOrder, markWorkOrderReady, deliverWorkOrder,
 } from "../workOrderService";
 import { openShift } from "../shiftService";
@@ -39,7 +40,7 @@ import {
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 
 const actor = { userId: 1, branchId: 1 };
 const owner = { userId: 2, branchId: 1, role: "manager" as const };
@@ -682,23 +683,8 @@ describe("#1ب idempotency للمصروف وإنشاء أمر الشغل (الن
       ),
     ).toHaveLength(1);
   });
-  it("workOrders.create: نفس clientRequestId ⇒ أمر/عربون واحد", async () => {
-    await db().insert(s.customers).values({ id: 1, name: "عميل", phone: "+9647700000001", defaultPriceTier: "RETAIL", currentBalance: "0",
-    });
-    await openShift({ branchId: 1, openingBalance: "0", shiftType: "RECEPTION" }, actor,
-    );
-    const input = { branchId: 1, customerId: 1, baseVariantId: 1, title: "لوحة", salePrice: "20.00", deposit: "5.00", paymentMethod: "CASH" as const, clientRequestId: "wo-key-1",
-    };
-    const r1 = await caller().workOrders.create(input as any);
-    const r2 = await caller().workOrders.create(input as any);
-    expect((r2 as any).workOrderId).toBe((r1 as any).workOrderId); // replay
-    expect(await db().select().from(s.workOrders)).toHaveLength(1);
-    expect((await db().select().from(s.receipts)).filter((r) => r.direction === "IN",
-      ),
-    ).toHaveLength(1); // عربون واحد
-    expect((await db().select().from(s.accountingEntries)).filter((e) => e.entryType === "PAYMENT_IN",
-      ),
-    ).toHaveLength(1);
+  it("workOrders.create حُذف من الراوتر لصالح استقبال موحّد", () => {
+    expect(caller().workOrders).not.toHaveProperty("create");
   });
 });
 

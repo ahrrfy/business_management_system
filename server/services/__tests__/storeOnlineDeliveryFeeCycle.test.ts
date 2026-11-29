@@ -1,4 +1,4 @@
-import { repairHistoricalFeeWithholding } from "../delivery/historicalFeeWithholding";
+import { repairHistoricalFeeWithholding } from "./helpers/historicalFeeWithholdingFixture";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";

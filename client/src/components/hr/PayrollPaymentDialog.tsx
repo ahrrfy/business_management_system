@@ -20,7 +20,7 @@ export function PayrollPaymentDialog({
   onPaid,
 }: {
   open: boolean;
-  run: { id: number; period: string; totalNet: string; employeeCount: number; createdBy?: number | null } | null;
+  run: { id: number; period: string; totalNet: string; originalTotalNet?: string; employeeCount: number; createdBy?: number | null } | null;
   onClose: () => void;
   onPaid: () => Promise<void> | void;
 }) {
@@ -54,9 +54,15 @@ export function PayrollPaymentDialog({
         <div className="space-y-3 py-1">
           <div className="rounded-md border bg-muted/30 p-3 text-sm">
             <div className="flex justify-between gap-3">
-              <span className="text-muted-foreground">صافي التزامات الموظفين</span>
+              <span className="text-muted-foreground">المتبقي الفعلي من صافي الالتزامات</span>
               <strong className="tabular-nums" dir="ltr">{iqd(run?.totalNet ?? 0)} د.ع</strong>
             </div>
+            {run?.originalTotalNet && !D(run.originalTotalNet).eq(D(run.totalNet)) && (
+              <div className="mt-1 flex justify-between gap-3 text-xs text-muted-foreground">
+                <span>اصل صافي المسير الكامل</span>
+                <span className="tabular-nums" dir="ltr">{iqd(run.originalTotalNet)} د.ع</span>
+              </div>
+            )}
             <p className="mt-2 text-xs text-muted-foreground">
               المصروف سُجّل عند اعتماد الاستحقاق. هذه العملية تسوّي التزام الصافي فقط ولا تسجّل مصروفاً جديداً.
             </p>
@@ -71,7 +77,7 @@ export function PayrollPaymentDialog({
           )}
           <div>
             <Label htmlFor="payroll-payment-method">طريقة الدفع</Label>
-            <AppSelect id="payroll-payment-method" value={method} onValueChange={(value) => setMethod(value as PaymentMethod)} className="w-full">
+            <AppSelect id="payroll-payment-method" value={method} onValueChange={(value) => { const next = value as PaymentMethod; setMethod(next); if (next === "CASH") setReferenceNumber(""); }} className="w-full">
               <option value="CASH">نقداً من خزينة الفرع</option>
               <option value="TRANSFER">تحويل مصرفي</option>
               <option value="CARD">بطاقة/حساب مصرفي</option>
@@ -83,18 +89,20 @@ export function PayrollPaymentDialog({
             <Input id="payroll-payment-date" type="date" value={paymentDate} onChange={(event) => setPaymentDate(event.target.value)} dir="ltr" />
             <p className="mt-1 text-xs text-muted-foreground">اتركه فارغاً لاستعمال تاريخ بغداد اليوم. لا يجوز أن يسبق تاريخ الاستحقاق.</p>
           </div>
-          <div>
-            <Label htmlFor="payroll-payment-ref">{method === "CARD" ? "آخر أربعة أرقام للبطاقة (إلزامي)" : `مرجع الدفع ${isNonCash ? "(إلزامي)" : "(اختياري)"}`}</Label>
-            <Input
-              id="payroll-payment-ref"
-              value={referenceNumber}
-              onChange={(event) => setReferenceNumber(method === "CARD" ? event.target.value.replace(/\D/g, "").slice(0, 4) : event.target.value)}
-              inputMode={method === "CARD" ? "numeric" : undefined}
-              maxLength={method === "CARD" ? 4 : 100}
-              dir="ltr"
-              placeholder={method === "CARD" ? "آخر 4 أرقام" : "رقم التحويل أو الحركة"}
-            />
-          </div>
+          {isNonCash && (
+            <div>
+              <Label htmlFor="payroll-payment-ref">{method === "CARD" ? "اخر اربعة ارقام للبطاقة (الزامي)" : "مرجع الدفع (الزامي)"}</Label>
+              <Input
+                id="payroll-payment-ref"
+                value={referenceNumber}
+                onChange={(event) => setReferenceNumber(method === "CARD" ? event.target.value.replace(/\D/g, "").slice(0, 4) : event.target.value)}
+                inputMode={method === "CARD" ? "numeric" : undefined}
+                maxLength={method === "CARD" ? 4 : 100}
+                dir="ltr"
+                placeholder={method === "CARD" ? "اخر 4 ارقام" : "رقم التحويل او الحركة"}
+              />
+            </div>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>إلغاء</Button>
@@ -116,7 +124,7 @@ export function PayrollPaymentDialog({
                 id: Number(run.id),
                 paymentMethod: method,
                 paymentDate: paymentDate || null,
-                referenceNumber: referenceNumber.trim() || null,
+                referenceNumber: isNonCash ? referenceNumber.trim() || null : null,
               });
             }}
           >

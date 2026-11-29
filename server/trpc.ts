@@ -6,13 +6,7 @@ import {
   AI_PROVIDER_ERROR_CATEGORIES,
   type AiProviderErrorCategory,
 } from "@shared/productContentAi";
-import { canSeeCost as _canSeeCost, canUseDigitalCardsSellingStation, levelSatisfies, moduleAccessAllowed, resolvePermissions, type AccessLevel, type RoleKey, type PermissionMap } from "@shared/permissions";
-import {
-  capabilityModuleDecision,
-  capabilityShadowEnabled,
-  classifyCapabilityShadow,
-  deriveCapabilityGrants,
-} from "@shared/capabilities";
+import { canSeeCost as _canSeeCost, canUseDigitalCardsSellingStation, hasModuleAccess, levelSatisfies, moduleAccessAllowed, resolvePermissions, type AccessLevel, type RoleKey, type PermissionMap } from "@shared/permissions";
 import {
   type AtomicPermissionKey,
   type AtomicPermissionsMap,
@@ -20,7 +14,7 @@ import {
 } from "@shared/atomicPermissions";
 import { initTRPC, TRPCError } from "@trpc/server";
 import { withStorefrontProcedureWork } from "./middleware/storefrontAdmission";
-import { canViewOperationData, hasOperationPolicy, operationRecordScope, type OperationUser } from "@shared/operationPermissions";
+import { canViewOperationData, hasOperationPolicy, operationDecision, operationRecordScope, type OperationUser } from "@shared/operationPermissions";
 import { assertOperationAuthorized, canonicalOperationAllowed } from "./operationAuthorization";
 import superjson from "superjson";
 import type { TrpcContext } from "./context";
@@ -283,10 +277,10 @@ function assertTwoFactorEnrolled(user: { role: string; totpEnabledAt?: Date | st
 }
 
 const PASSWORD_CHANGE_EXEMPT_PATHS = new Set<string>([
+  ...Array.from(PUBLIC_AUTH_ENTRY_PATHS),
   "auth.me",
   "auth.logout",
   "auth.changePassword",
-  "users.changePassword",
   "auth.mySessions",
   "auth.revokeSession",
   "auth.revokeMySessions",
@@ -306,16 +300,23 @@ function assertPasswordChanged(
     code: "FORBIDDEN",
     message: appErrorMessage({
       what: "يلزم تغيير كلمة المرور المؤقتة قبل المتابعة",
-      why: "حسابك مسجّل حالياً بكلمة مرور مؤقتة لا تتيح تشغيل شاشات النظام قبل استبدالها",
-      doThis: "انتقل إلى صفحة حسابي وعيّن كلمة مرور دائمة جديدة ثم تابع عملك",
+      why: "حسابك مسجل حاليا بكلمة مرور مؤقتة لا تتيح تشغيل شاشات النظام قبل استبدالها",
+      doThis: "انتقل الى صفحة حسابي وعين كلمة مرور دائمة جديدة ثم تابع عملك",
     }),
   });
 }
 
+export function assertSessionSecurityReady(
+  user: { role: string; mustChangePassword?: boolean | null; totpEnabledAt?: Date | string | null },
+  path: string,
+): void {
+  assertPasswordChanged(user, path);
+  assertTwoFactorEnrolled(user, path);
+}
+
 const requireUser = t.middleware(async ({ ctx, next, path }) => {
   if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
-  assertPasswordChanged(ctx.user, path);
-  assertTwoFactorEnrolled(ctx.user, path);
+  assertSessionSecurityReady(ctx.user, path);
   return next({ ctx: { ...ctx, user: ctx.user } });
 });
 
@@ -388,7 +389,7 @@ const requireAdmin = t.middleware(async ({ ctx, next, path }) => {
   if (!ctx.user || ctx.user.role !== "admin") {
     throw new TRPCError({ code: "FORBIDDEN", message: NOT_ADMIN_ERR_MSG });
   }
-  assertTwoFactorEnrolled(ctx.user, path);
+  assertSessionSecurityReady(ctx.user, path);
   return next({ ctx: { ...ctx, user: ctx.user } });
 });
 
@@ -407,59 +408,9 @@ export function requireRole(...allowed: string[]) {
     if (!canonicalOperationAllowed(ctx.user, path) && ctx.user.role !== "admin" && !allowed.includes(ctx.user.role)) {
       throw new TRPCError({ code: "FORBIDDEN", message: FORBIDDEN_MSG });
     }
-    assertTwoFactorEnrolled(ctx.user, path);
+    assertSessionSecurityReady(ctx.user, path);
     return next({ ctx: { ...ctx, user: ctx.user } });
   });
-}
-
-/**
- * تحقّق القدرات الظِلّيّ (RBAC ش٥ / م٨) — يُستشار **فقط** في وضع الظلّ الموثَّق `AUTHZ_ENGINE=shadow`
- * (معطَّلٌ افتراضياً؛ `capabilityShadowEnabled`)، ولا يغيّر قرار البوّابة القائمة إطلاقاً. يصنّف كلّ بوّابةٍ
- * إلى ثلاثٍ **متمايزة** (`classifyCapabilityShadow`) ويُصدر لكلٍّ حدثاً مناسباً:
- *   · `divergence` — القدراتُ تخالف القرار الحاليّ (الوحدة مُغطّاة) ⇒ `warn` ليُبنى عليه التضييقُ الواعي.
- *   · `uncovered`  — الوحدة/المستوى خارج الكتالوج (كلّ `purchases`، أو `expenses/READ`, `reports/FULL`) ⇒
- *      `debug` كي لا يُحسَب غيرُ المُغطّى **تطابقاً مُتحقَّقاً**؛ لا يُصعَّد خطأً أحمرَ ولا يكسر طلباً.
- *   · `match`      — لا حدث.
- * كلّ حدثٍ يحمل `path` (نقطة النهاية) و`correlationId` (معرِّف الطلب) لتمييز إجراءاتٍ تتشارك بوّابةَ وحدة.
- * ملفوفٌ بـtry/catch: الظلّ **لا يُسقط طلباً أبداً**، فحتى خطأٌ فيه لا يُغيّر السلوك القائم (لا توسيع، لا تضييق).
- */
-function auditCapabilityShadow(
-  ctx: { user?: { id?: number | string; role?: string } | null; req?: { id?: unknown } | null },
-  gate: "requireModule" | "requireModuleGate",
-  moduleKey: string,
-  minLevel: AccessLevel,
-  moduleMap: Record<string, AccessLevel>,
-  gateAllowed: boolean,
-  path: string,
-): void {
-  try {
-    // req.id = ReqId (string|number من pino-http) — نُطبّعه نصّاً كما في errorFormatter.
-    const rawCorrelationId = ctx.req?.id;
-    const correlationId = rawCorrelationId == null ? null : String(rawCorrelationId);
-    const grants = deriveCapabilityGrants(moduleMap);
-    const capabilityAllowed = capabilityModuleDecision(moduleMap, grants, moduleKey, minLevel);
-    const outcome = classifyCapabilityShadow(gateAllowed, capabilityAllowed);
-    if (outcome === "match") return;
-    const fields = {
-      gate,
-      path,
-      moduleKey,
-      minLevel,
-      gateAllowed,
-      capabilityAllowed,
-      correlationId,
-      userId: ctx.user?.id ?? null,
-      role: ctx.user?.role ?? null,
-    };
-    if (outcome === "divergence") {
-      logger.warn(fields, `RBAC capability shadow divergence: ${moduleKey}/${minLevel} @ ${path}`);
-    } else {
-      // فوات تغطية: ليس خطأً ولا يكسر طلباً — `debug` (كثيرٌ ومتوقَّع؛ أغلبُ المرور غيرُ مُغطّى بالكتالوج).
-      logger.debug(fields, `RBAC capability shadow uncovered gate: ${moduleKey}/${minLevel} @ ${path}`);
-    }
-  } catch (err) {
-    logger.warn({ err, gate, path, moduleKey, minLevel }, "RBAC capability shadow check failed (ignored)");
-  }
 }
 
 /**
@@ -471,7 +422,7 @@ export function requireAtomicPermission(key: AtomicPermissionKey) {
   return t.middleware(async ({ ctx, next, path }) => {
     if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
     if (canonicalOperationAllowed(ctx.user, path)) {
-      assertTwoFactorEnrolled(ctx.user, path);
+      assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }
     const atomic = (ctx.user as any).resolvedAtomicPermissions as AtomicPermissionsMap | undefined;
@@ -486,7 +437,7 @@ export function requireAtomicPermission(key: AtomicPermissionKey) {
       });
     }
     if (ctx.user.role === "admin") {
-      assertTwoFactorEnrolled(ctx.user, path);
+      assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }
     if (atomic) {
@@ -500,7 +451,7 @@ export function requireAtomicPermission(key: AtomicPermissionKey) {
           }),
         });
       }
-      assertTwoFactorEnrolled(ctx.user, path);
+      assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }
     // Fallback توافقي عند غياب الخريطة الذرية
@@ -526,7 +477,7 @@ export function requireAtomicPermission(key: AtomicPermissionKey) {
         });
       }
     }
-    assertTwoFactorEnrolled(ctx.user, path);
+    assertSessionSecurityReady(ctx.user, path);
     return next({ ctx: { ...ctx, user: ctx.user } });
   });
 }
@@ -545,11 +496,11 @@ export function requireModule(moduleKey: string, minLevel: AccessLevel) {
         isRefundRailPreflight ? "refundRails.preflight" : path,
       )
     ) {
-      assertTwoFactorEnrolled(ctx.user, path);
+      assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }
     if (ctx.user.role === "admin") {
-      assertTwoFactorEnrolled(ctx.user, path);
+      assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }
     const override = (ctx.user as any).permissionsOverride as Record<string, AccessLevel> | null;
@@ -559,10 +510,8 @@ export function requireModule(moduleKey: string, minLevel: AccessLevel) {
       level === "FULL" ||
       (minLevel === "READ" && level === "READ") ||
       (isRefundRailPreflight && returnOperationsAllowed(ctx.user));
-    // م٨: تحقّق القدرات الظِلّيّ في وضع الظلّ الموثَّق (AUTHZ_ENGINE=shadow) — لا يغيّر `allowed` (صفر انحدار).
-    if (capabilityShadowEnabled()) auditCapabilityShadow(ctx, "requireModule", moduleKey, minLevel, map, allowed, path);
     if (!allowed) throw new TRPCError({ code: "FORBIDDEN", message: FORBIDDEN_MSG });
-    assertTwoFactorEnrolled(ctx.user, path);
+    assertSessionSecurityReady(ctx.user, path);
     return next({ ctx: { ...ctx, user: ctx.user } });
   });
 }
@@ -581,11 +530,11 @@ function requireModuleGate(allowedRoles: readonly string[], moduleKey: string, m
   return t.middleware(async ({ ctx, next, path }) => {
     if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
     if (canonicalOperationAllowed(ctx.user, path)) {
-      assertTwoFactorEnrolled(ctx.user, path);
+      assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }
     if (ctx.user.role === "admin") {
-      assertTwoFactorEnrolled(ctx.user, path);
+      assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }
 
@@ -594,16 +543,10 @@ function requireModuleGate(allowedRoles: readonly string[], moduleKey: string, m
       | null
       | undefined;
     const gateAllowed = moduleAccessAllowed(ctx.user.role, override, moduleKey, minLevel, allowedRoles);
-    // م٨: تحقّق القدرات الظِلّيّ في وضع الظلّ الموثَّق (AUTHZ_ENGINE=shadow) — لا يغيّر `gateAllowed` (صفر
-    // انحدار). admin مُستثنى (يعبُر البوّابة دائماً وقدراتُه مُطابِقة تلقائياً، فلا معنى لبناء خريطته للمقارنة).
-    if (capabilityShadowEnabled()) {
-      const map = resolvePermissions(ctx.user.role as RoleKey, override);
-      auditCapabilityShadow(ctx, "requireModuleGate", moduleKey, minLevel, map, gateAllowed, path);
-    }
     if (!gateAllowed) {
       throw new TRPCError({ code: "FORBIDDEN", message: FORBIDDEN_MSG });
     }
-    assertTwoFactorEnrolled(ctx.user, path);
+    assertSessionSecurityReady(ctx.user, path);
     return next({ ctx: { ...ctx, user: ctx.user } });
   });
 }
@@ -1093,6 +1036,112 @@ export const invoiceViewProcedure = branchScopedProcedure.use(
 // purchases — «مسؤول مشتريات» قالبه purchases=FULL ووصفه المعلن «أوامر شراء وموردون».
 export const purchasesReadProcedure = branchScopedProcedure.use(requireModule("purchases", "READ"));
 export const purchasesManagerProcedure = moduleProcedure(["manager", "purchasing"], "purchases", "FULL");
+
+export const supplierPaymentsSharedQueueProcedure = branchScopedProcedure.use(
+  t.middleware(async ({ ctx, next, path }) => {
+    if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
+    const opUser = ctx.user as OperationUser;
+    if (ctx.user.role === "admin" || ctx.user.isOwner) {
+      assertSessionSecurityReady(ctx.user, path);
+      return next({ ctx: { ...ctx, user: ctx.user } });
+    }
+    if (hasOperationPolicy(opUser)) {
+      const allowed =
+        operationDecision(opUser, path).allowed ||
+        operationDecision(opUser, "supplierPayments.decidePayment").allowed ||
+        operationDecision(opUser, "supplierPayments.decideRefund").allowed;
+      if (!allowed) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر الوصول لطابور دفعات الموردين",
+            why: "لا يحمل حسابك تفويض اعداد دفعات المشتريات ولا تفويض مراجعة الخزينة",
+            doThis: "اطلب من مسؤول النظام تفعيل صلاحية المشتريات او صلاحية اعتماد الخزينة",
+          }),
+        });
+      }
+      assertSessionSecurityReady(ctx.user, path);
+      return next({ ctx: { ...ctx, user: ctx.user } });
+    }
+    const override = (ctx.user.permissionsOverride ?? null) as Record<string, AccessLevel> | null;
+    const purchasesAllowed = moduleAccessAllowed(
+      ctx.user.role,
+      override,
+      "purchases",
+      "FULL",
+      ["manager", "purchasing"],
+    );
+    const treasuryAllowed = moduleAccessAllowed(
+      ctx.user.role,
+      override,
+      "treasury",
+      "FULL",
+      ["manager", "accountant"],
+    );
+    if (!purchasesAllowed && !treasuryAllowed) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر الوصول لطابور دفعات الموردين",
+          why: "يتطلب الاجراء صلاحية المشتريات الكاملة او صلاحية الخزينة الكاملة للمحاسب والمدير",
+          doThis: "راجع مسؤول النظام لمنحك صلاحية المشتريات او الخزينة المناسبة",
+        }),
+      });
+    }
+    assertSessionSecurityReady(ctx.user, path);
+    return next({ ctx: { ...ctx, user: ctx.user } });
+  }),
+);
+
+export const supplierPaymentsSharedSourcesProcedure = branchScopedProcedure.use(
+  t.middleware(async ({ ctx, next, path }) => {
+    if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
+    const opUser = ctx.user as OperationUser;
+    if (ctx.user.role === "admin" || ctx.user.isOwner) {
+      assertSessionSecurityReady(ctx.user, path);
+      return next({ ctx: { ...ctx, user: ctx.user } });
+    }
+    if (hasOperationPolicy(opUser)) {
+      const allowed =
+        operationDecision(opUser, path).allowed ||
+        operationDecision(opUser, "supplierPayments.decidePayment").allowed ||
+        operationDecision(opUser, "supplierPayments.decideRefund").allowed;
+      if (!allowed) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر قراءة مصادر دفعات الموردين",
+            why: "حسابك غير مفوض بقراءة فواتير وسندات سداد الموردين",
+            doThis: "اطلب صلاحية قراءة المشتريات او مراجعة دفعات الموردين من مسؤول النظام",
+          }),
+        });
+      }
+      assertSessionSecurityReady(ctx.user, path);
+      return next({ ctx: { ...ctx, user: ctx.user } });
+    }
+    const override = (ctx.user.permissionsOverride ?? null) as Record<string, AccessLevel> | null;
+    const purchasesRead = hasModuleAccess(ctx.user.role, override, "purchases", "READ");
+    const treasuryFull = moduleAccessAllowed(
+      ctx.user.role,
+      override,
+      "treasury",
+      "FULL",
+      ["manager", "accountant"],
+    );
+    if (!purchasesRead && !treasuryFull) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر قراءة مصادر دفعات الموردين",
+          why: "يتطلب الاجراء صلاحية قراءة المشتريات او صلاحية الخزينة الكاملة",
+          doThis: "اطلب منح صلاحية قراءة المشتريات او الخزينة من مسؤول النظام",
+        }),
+      });
+    }
+    assertSessionSecurityReady(ctx.user, path);
+    return next({ ctx: { ...ctx, user: ctx.user } });
+  }),
+);
 // inventory (يشمل production/stocktake — كلاهما يُحرّك المخزون)
 export const inventoryReadProcedure = branchScopedProcedure.use(requireModule("inventory", "READ"));
 export const inventoryWarehouseProcedure = moduleProcedure(["warehouse", "manager"], "inventory", "FULL");

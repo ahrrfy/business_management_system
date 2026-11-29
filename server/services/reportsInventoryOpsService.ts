@@ -76,7 +76,11 @@ export async function getDeadStockValue(
         WHERE ii.baseQuantity > COALESCE(ii.returnedBaseQuantity, 0)
         GROUP BY ii.variantId
       ) sa ON sa.variantId = v.id
-      WHERE v.isActive = TRUE AND COALESCE(stk.qty, 0) > 0
+      WHERE v.isActive = TRUE AND COALESCE(p.isActive, TRUE) = TRUE
+        AND COALESCE(p.isConsignment, FALSE) = FALSE
+        AND COALESCE(p.isService, FALSE) = FALSE
+        AND COALESCE(p.isBundle, FALSE) = FALSE
+        AND COALESCE(stk.qty, 0) > 0
         AND (sa.lastSale IS NULL OR DATEDIFF(UTC_DATE(), DATE(sa.lastSale)) >= ${sinceDays})
   `;
   const raw = rowsOf(await db.execute(sql`${scope} ORDER BY (COALESCE(stk.qty, 0) * v.costPrice) DESC, v.id ASC LIMIT ${limit}`));
@@ -131,6 +135,10 @@ export async function getReorderRisk(
   const limit = Math.max(1, Math.min(2000, opts.limit ?? 300));
   const branchStk = opts.branchId ? sql`AND bs.branchId = ${opts.branchId}` : sql``;
   const branchSale = opts.branchId ? sql`AND i.branchId = ${opts.branchId}` : sql``;
+  const vbtJoin = opts.branchId
+    ? sql`LEFT JOIN variantBranchThresholds vbt ON vbt.variantId = v.id AND vbt.branchId = ${opts.branchId}`
+    : sql`LEFT JOIN variantBranchThresholds vbt ON 1 = 0`;
+  const effThreshold = sql`GREATEST(COALESCE(vbt.minStock, v.minStock, 0), COALESCE(vbt.reorderPoint, v.reorderPoint, 0))`;
 
   const scope = sql`
       SELECT
@@ -139,11 +147,12 @@ export async function getReorderRisk(
         ${VARIANT_LABEL} AS variantLabel,
         c.name AS categoryName,
         CAST(COALESCE(stk.qty, 0) AS CHAR) AS qtyInStock,
-        GREATEST(COALESCE(v.minStock, 0), COALESCE(v.reorderPoint, 0)) AS threshold,
+        ${effThreshold} AS threshold,
         CAST(COALESCE(sold.qty, 0) AS CHAR) AS qtySoldRecent
       FROM productVariants v
       JOIN products p ON p.id = v.productId
       LEFT JOIN categories c ON c.id = p.categoryId
+      ${vbtJoin}
       LEFT JOIN (
         SELECT bs.variantId, SUM(bs.quantity) AS qty
         FROM branchStock bs WHERE 1 = 1 ${branchStk} GROUP BY bs.variantId
@@ -157,8 +166,11 @@ export async function getReorderRisk(
         GROUP BY ii.variantId
         HAVING qty > 0
       ) sold ON sold.variantId = v.id
-      WHERE v.isActive = TRUE
-        AND COALESCE(stk.qty, 0) <= GREATEST(COALESCE(v.minStock, 0), COALESCE(v.reorderPoint, 0))
+      WHERE v.isActive = TRUE AND COALESCE(p.isActive, TRUE) = TRUE
+        AND COALESCE(p.isConsignment, FALSE) = FALSE
+        AND COALESCE(p.isService, FALSE) = FALSE
+        AND COALESCE(p.isBundle, FALSE) = FALSE
+        AND COALESCE(stk.qty, 0) <= ${effThreshold}
   `;
   const raw = rowsOf(await db.execute(sql`${scope} ORDER BY sold.qty DESC, v.id ASC LIMIT ${limit}`));
   const summary = rowsOf(await db.execute(sql`SELECT COUNT(*) AS count FROM (${scope}) scoped`))[0] ?? {};

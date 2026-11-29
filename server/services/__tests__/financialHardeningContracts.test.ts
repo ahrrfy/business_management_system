@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { selectJsonBodyLimitForTrpcPath } from "../../middleware/bodyParsers";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 const read = (relativePath: string) => fs.readFileSync(path.join(root, relativePath), "utf8");
@@ -46,11 +47,15 @@ describe("financial hardening source contracts", () => {
     const expenseRouter = read("server/routers/expenseRouter.ts");
     const payrollRouter = read("server/routers/payrollRouter.ts");
     expectEvery(bodyParsers, [
-      'req.path.includes("expenses.requestAccrualCorrection")',
-      'req.path.includes("payroll.createRemittance")',
-      'req.path.includes("payroll.advanceGrant")',
-      'express.json({ limit: "3mb" })',
+      'proc === "expenses.requestAccrualCorrection"',
+      'proc === "payroll.createRemittance"',
+      'proc === "payroll.advanceGrant"',
+      "const elevatedLimit = selectJsonBodyLimitForTrpcPath(req.path)",
+      "express.json({ limit: elevatedLimit })",
     ]);
+    expect(selectJsonBodyLimitForTrpcPath("/expenses.requestAccrualCorrection")).toBe("3mb");
+    expect(selectJsonBodyLimitForTrpcPath("/payroll.createRemittance")).toBe("3mb");
+    expect(selectJsonBodyLimitForTrpcPath("/payroll.advanceGrant")).toBe("3mb");
     expect(expenseRouter).toContain("attachmentUrl: z.string().trim().min(1).max(3_000_000)");
     expect(payrollRouter).toContain("supportingDocumentUrl: z.string().trim().min(1).max(3_000_000)");
     expect(payrollRouter).toContain("attachmentUrl: z.string().max(3_000_000).nullish()");

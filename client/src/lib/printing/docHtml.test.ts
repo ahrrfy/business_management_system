@@ -52,7 +52,7 @@ describe("wrapMultiA4Doc", () => {
     expect(html).toContain('data-page-index="1"');
     expect(html).toContain('data-page-index="2"');
     expect(html).toContain("page-break-after:always !important");
-    expect(html).toContain("حفظ كملف PDF");
+    expect(html).toContain("طباعة / حفظ PDF");
     expect(html).toContain("طباعة المستند");
     expect(html).toContain('id="doc-pages-container"');
     expect(html).toContain('id="doc-btn-print"');
@@ -459,8 +459,9 @@ describe("wrapReceiptDoc", () => {
     expect(html).toContain("إيصال قبض");
     expect(html).toContain("80mm");
     expect(html).not.toContain("onload=");
-    expect(html).toContain("addEventListener('load'");
-    expect(html).toContain("window.print()");
+    expect(html).toContain('data-auto-print="true"');
+    expect(html).toContain("/vendor/doc-toolbar.js");
+    expect(html).not.toContain("<script>");
   });
 });
 

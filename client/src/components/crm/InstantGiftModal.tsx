@@ -175,7 +175,7 @@ export function InstantGiftModal({
         customerPhone,
         reason: issuedCoupon.reason,
         validUntil: issuedCoupon.validTo,
-        terms: "تُخصم لمرة واحدة على أي فاتورة مبيعات أو أمر شغل داخل فروعنا.",
+        terms: "تخصم لمرة واحدة على فواتير المبيعات داخل فروعنا او المتجر الالكتروني.",
       });
       if (res && !res.ok) {
         if (res.reason === "popup-blocked") {

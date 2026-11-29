@@ -34,7 +34,8 @@ import { Redirect, Route, Switch, useLocation } from "wouter";
 import { RedirectKeepQuery } from "@/components/RedirectKeepQuery";
 import { isPublicHost, redirectTargetUrl, resolveHostRedirect } from "@/lib/siteHosts";
 import { STUDIO_ACCESS_ROLES } from "@shared/permissions";
-import { AUDIT_LOGS_GATE, BARCODE_WORKFLOW_STATION_GATE, CLOSING_ENTRY_GATE, EDITOR_OPERATION_GATES, INVOICE_CORRECTION_GATE, INVOICE_LIST_GATE, PURCHASE_RETURNS_GOVERNANCE_GATE, RECEPTION_STATION_GATE, RETURNS_WORKSPACE_GATE, SALE_CREATION_OPERATION_GATE, WORK_ORDERS_HUB_GATE } from "@/lib/navVisibility";
+import { AUDIT_LOGS_GATE, CLOSING_ENTRY_GATE, EDITOR_OPERATION_GATES, INVOICE_CORRECTION_GATE, INVOICE_LIST_GATE, PURCHASE_RETURNS_GOVERNANCE_GATE, RECEPTION_STATION_GATE, RETURNS_WORKSPACE_GATE, SALE_CREATION_OPERATION_GATE, SUPPLIER_PAYMENTS_GOVERNANCE_GATE, WORK_ORDERS_HUB_GATE } from "@/lib/navVisibility";
+import { RECEPTION_HANDOVER_GATE, RECEPTION_INVOICES_GATE, RECEPTION_WORKFLOW_GATE } from "@/lib/receptionOperationsHub";
 import { QuranAudioProvider, pauseGlobalQuranAudio } from "@/components/quran/QuranAudioContext";
 
 const Login = lazy(() => import("@/pages/Login"));
@@ -80,13 +81,11 @@ const ClosingHub = lazy(() => import("@/pages/ClosingHub"));
 const AdminHub = lazy(() => import("@/pages/AdminHub"));
 const AuditLogs = lazy(() => import("@/pages/AuditLogs"));
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
-const MobileDesignPreview = lazy(() => import("@/pages/MobileDesignPreview"));
 const PrintStudio = lazy(() => import("@/pages/PrintStudio"));
 const ExpenseNew = lazy(() => import("@/pages/ExpenseNew"));
 const VoucherPaymentNew = lazy(() => import("@/pages/VoucherPaymentNew"));
 const VoucherReceiptNew = lazy(() => import("@/pages/VoucherReceiptNew"));
 const VoucherCategories = lazy(() => import("@/pages/VoucherCategories"));
-const ExpenseCategories = lazy(() => import("@/pages/ExpenseCategories"));
 const InvoiceDetail = lazy(() => import("@/pages/InvoiceDetail"));
 const PointOfSale = lazy(() => import("@/pages/PointOfSale"));
 const PriceChecker = lazy(() => import("@/pages/PriceChecker"));
@@ -101,7 +100,6 @@ const ProductEdit = lazy(() => import("@/pages/ProductEdit"));
 const ProductNew = lazy(() => import("@/pages/ProductNew"));
 const ProductContentDrafts = lazy(() => import("@/pages/ProductContentDrafts"));
 const ProductImageStudio = lazy(() => import("@/pages/ProductImageStudio"));
-const StudioCampaignsManager = lazy(() => import("@/pages/StudioCampaignsManager"));
 const PurchaseNew = lazy(() => import("@/pages/PurchaseNew"));
 const PurchaseEdit = lazy(() => import("@/pages/PurchaseEdit"));
 const PurchaseOrderDetail = lazy(() => import("@/pages/PurchaseOrderDetail"));
@@ -388,10 +386,6 @@ export default function App() {
       <Suspense fallback={<RouteFallback />}>
     <Switch>
       <Route path="/login" component={Login} />
-      {/* معاينة تصميم الهاتف/اللوحي: واجهة تجريبية محصورة ببيئة التطوير فقط. */}
-      {import.meta.env.DEV ? (
-        <Route path="/mobile-design-preview" component={MobileDesignPreview} />
-      ) : null}
       {/* استوديو المطبوعات والهوية البصرية: محمي بالجلسة ودور المدير/الأدمن */}
       <Route path="/print-studio">
         <Shell>
@@ -458,10 +452,7 @@ export default function App() {
           أسبق من `/products/:id/edit` لأنّ wouter يطابق بالنصّ (وإلّا ابتلعت :id هذه الشاشة). */}
       <Route path="/products/content-drafts"><Shell><RequireRole roles={["admin","manager"]} module="products" level="FULL"><ProductContentDrafts /></RequireRole></Shell></Route>
       <Route path="/products/:id/edit"><Shell><RequireRole module="products" level="FULL" canonicalGate={EDITOR_OPERATION_GATES.product}><ProductEdit /></RequireRole></Shell></Route>
-      {/* ٢٨/٨: شاشة إدارة الحملات المستقلّة — أسبقُ من `/catalog/image-studio` في الترتيب
-          لأنّها أكثر تخصّصاً (wouter يطابق الترتيب النصّيّ). */}
-      <Route path="/catalog/image-studio/campaigns"><Shell><StudioRouteAccess><StudioCampaignsManager /></StudioRouteAccess></Shell></Route>
-      <Route path="/catalog/image-studio"><Shell allowColdOffline><StudioRouteAccess><ProductImageStudio /></StudioRouteAccess></Shell></Route>
+      <Route path="/catalog/image-studio"><Shell><StudioRouteAccess><ProductImageStudio /></StudioRouteAccess></Shell></Route>
       {/* gstack B10 (٧/٧/٢٦): موجات الأسعار — تبويب داخل InventoryHub. المسار المستقلّ يبقى للحفاظ على الروابط. */}
       <Route path="/price-waves"><Redirect to="/inventory?tab=price-waves" /></Route>
       {/* العروض والحملات والكوبونات مملوكة لوحدة CRM؛ الرابط القديم محفوظ. */}
@@ -500,7 +491,7 @@ export default function App() {
       <Route path="/purchases/supplier-invoices"><Redirect to="/purchases" /></Route>
       <Route path="/purchases/returns-governance"><Shell><RequireRole canonicalGate={PURCHASE_RETURNS_GOVERNANCE_GATE} roles={["manager", "purchasing"]} module="purchases" level="FULL"><PurchaseReturnsGovernance /></RequireRole></Shell></Route>
       <Route path="/purchase-requisitions"><Redirect to="/purchases?tab=requisitions" /></Route>
-      <Route path="/purchases/supplier-payments"><Shell><RequireRole roles={["manager", "purchasing"]} module="purchases" level="FULL"><SupplierPaymentsGovernance /></RequireRole></Shell></Route>
+      <Route path="/purchases/supplier-payments"><Shell><RequireRole gate={SUPPLIER_PAYMENTS_GOVERNANCE_GATE}><SupplierPaymentsGovernance /></RequireRole></Shell></Route>
       <Route path="/purchases/charges"><Shell><RequireRole roles={["manager", "purchasing"]} module="purchases" level="FULL"><PurchaseChargesGovernance /></RequireRole></Shell></Route>
       <Route path="/purchases/integrity"><Shell><RequireRole roles={["manager", "purchasing"]} module="purchases" level="FULL"><PurchaseIntegrityCases /></RequireRole></Shell></Route>
       <Route path="/purchases/goods-receipt-reversals"><Shell><RequireRole roles={["manager", "purchasing"]} module="purchases" level="FULL"><GoodsReceiptReversalGovernance /></RequireRole></Shell></Route>
@@ -508,7 +499,7 @@ export default function App() {
       {/* بعد المسارات الأخصّ عمداً: مسارٌ عامّ لا يبتلعها. */}
       <Route path="/purchases/:id"><Shell><RequireRole module="purchases" level="READ"><PurchaseOrderDetail /></RequireRole></Shell></Route>
       {/* استوديو المنتجات: مسار مباشر للتصوير والمعالجة بالذكاء — قبل /inventory لكي لا يبتلعه */}
-      <Route path="/inventory/studio"><Shell allowColdOffline><StudioRouteAccess><ProductImageStudio /></StudioRouteAccess></Shell></Route>
+      <Route path="/inventory/studio"><Shell><StudioRouteAccess><ProductImageStudio /></StudioRouteAccess></Shell></Route>
       <Route path="/inventory"><Shell><InventoryHub /></Shell></Route>
       <Route path="/stocktakes"><Redirect to="/inventory?tab=stocktakes" /></Route>
       <Route path="/stocktakes/new"><Shell><RequireRole module="inventory" level="FULL" operations={["stocktakes.create"]}><StocktakeNew /></RequireRole></Shell></Route>
@@ -541,9 +532,9 @@ export default function App() {
       {/* الروابط التاريخية تبقى صالحة وتحفظ section/invoice وأي سياق وارد. */}
         {/* استعادة الشاشات المستقلة لمحطة الاستقبال بناءً على طلب المستخدم */}
         <Route path="/reception/orders"><Shell><RequireRole gate={RECEPTION_STATION_GATE}><ReceptionOrdersPage /></RequireRole></Shell></Route>
-        <Route path="/reception/invoices"><Shell><RequireRole gate={RECEPTION_STATION_GATE}><ReceptionInvoicesPage /></RequireRole></Shell></Route>
-        <Route path="/reception/workflow"><Shell><RequireRole gate={BARCODE_WORKFLOW_STATION_GATE}><ReceptionWorkflowPage /></RequireRole></Shell></Route>
-        <Route path="/reception/handover"><Shell><RequireRole gate={RECEPTION_STATION_GATE}><ReceptionHandoverPage /></RequireRole></Shell></Route>
+        <Route path="/reception/invoices"><Shell><RequireRole gate={RECEPTION_INVOICES_GATE}><ReceptionInvoicesPage /></RequireRole></Shell></Route>
+        <Route path="/reception/workflow"><Shell><RequireRole gate={RECEPTION_WORKFLOW_GATE}><ReceptionWorkflowPage /></RequireRole></Shell></Route>
+        <Route path="/reception/handover"><Shell><RequireRole gate={RECEPTION_HANDOVER_GATE}><ReceptionHandoverPage /></RequireRole></Shell></Route>
         <Route path="/reception/drafts"><Shell><RequireRole gate={RECEPTION_STATION_GATE}><ReceptionDraftsPage /></RequireRole></Shell></Route>
       <Route path="/production"><Redirect to="/work-orders?tab=production" /></Route>
       <Route path="/production/new"><Shell><RequireRole operations={["production.create"]} roles={["manager"]} module="inventory" level="FULL"><ProductionNew /></RequireRole></Shell></Route>
@@ -570,17 +561,18 @@ export default function App() {
       <Route path="/hr/leaves"><Redirect to="/hr?tab=leaves" /></Route>
       <Route path="/hr/recruitment"><Redirect to="/hr?tab=recruitment" /></Route>
       <Route path="/hr/devices"><Redirect to="/hr?tab=devices" /></Route>
+      <Route path="/hr/advances"><Redirect to="/hr?tab=advances" /></Route>
       <Route path="/hr/promotions"><Redirect to="/hr?tab=promotions" /></Route>
       {/* أُدمجت في وحدة الخزينة (TreasuryHub) — إعادة توجيه تَحفظ الروابط القديمة */}
       <Route path="/expenses"><Redirect to="/treasury?tab=expenses" /></Route>
       <Route path="/expenses/new"><Shell><RequireRole operations={["expenses.create"]} roles={["admin","manager","accountant","cashier"]} module="expenses" level="FULL"><ExpenseNew /></RequireRole></Shell></Route>
-      <Route path="/vouchers"><Redirect to="/treasury?tab=vouchers" /></Route>
+      <Route path="/vouchers"><RedirectKeepQuery to="/treasury?tab=vouchers" /></Route>
       <Route path="/vouchers/receipt/new"><Shell><RequireRole operations={["vouchers.create"]} roles={["admin","manager","accountant"]} module="treasury" level="FULL"><VoucherReceiptNew /></RequireRole></Shell></Route>
       <Route path="/vouchers/payment/new"><Shell><RequireRole operations={["vouchers.create"]} roles={["admin","manager","accountant"]} module="treasury" level="FULL"><VoucherPaymentNew /></RequireRole></Shell></Route>
       {/* «محاسب» ينشئ السندات (المسارات أعلاه) وبوّابةُ الخادم لفئاتها تشمله (treasuryGlobalProcedure)،
           لكن حارس المسار كان يُسقطه ⇒ «لا تملك صلاحية» على الشاشة الوحيدة التي تُنشئ الفئة الإلزامية. */}
       <Route path="/voucher-categories"><Shell><RequireRole roles={["admin","manager","accountant"]} module="treasury" level="FULL"><VoucherCategories /></RequireRole></Shell></Route>
-      <Route path="/expense-categories"><Shell><RequireRole roles={["admin","manager","accountant"]} module="expenses" level="FULL"><ExpenseCategories /></RequireRole></Shell></Route>
+      <Route path="/expense-categories"><Redirect to="/treasury?tab=expense-categories" /></Route>
       <Route path="/shifts"><Redirect to="/treasury?tab=shifts" /></Route>
       <Route path="/treasury"><Shell><TreasuryHub /></Shell></Route>
       <Route path="/card-account"><Shell><RequireRole operations={["cardAccount.summary"]} roles={["admin","manager","accountant","auditor"]} module="reports"><CardAccount /></RequireRole></Shell></Route>
@@ -653,7 +645,7 @@ export default function App() {
       <Route path="/reports/aging-hub"><Shell><RequireRole roles={["admin","manager","accountant","auditor"]} module="reports"><AgingReportsHub /></RequireRole></Shell></Route>
       {/* التذكيرات ليست تقارير قراءة — راوتراها على وحدتَي العملاء/الموردين بمستوى FULL. */}
       <Route path="/reports/ar-reminders"><Shell><RequireRole roles={["admin","manager","accountant"]} module="collections" level="FULL"><ARReminders /></RequireRole></Shell></Route>
-      <Route path="/reports/ap-reminders"><Shell><RequireRole roles={["admin","manager"]} module="suppliers" level="FULL"><APReminders /></RequireRole></Shell></Route>
+      <Route path="/reports/ap-reminders"><Shell><RequireRole roles={["admin","manager","purchasing"]} module="suppliers" level="FULL"><APReminders /></RequireRole></Shell></Route>
       {/* توافق الروابط المباشرة السابقة للتذكيرات */}
       <Route path="/ar-reminders"><Redirect to="/reports/ar-reminders" /></Route>
       <Route path="/ap-reminders"><Redirect to="/reports/ap-reminders" /></Route>
@@ -684,7 +676,7 @@ export default function App() {
       <Route path="/roles/new"><Shell><RequireRole roles={["admin"]}><RoleEdit /></RequireRole></Shell></Route>
       <Route path="/roles/:id/edit"><Shell><RequireRole roles={["admin"]}><RoleEdit /></RequireRole></Shell></Route>
       <Route path="/account"><Shell><Account /></Shell></Route>
-      <Route path="/announcements"><Shell><RequireRole roles={["admin","manager"]} module="announcements" level="READ"><Announcements /></RequireRole></Shell></Route>
+      <Route path="/announcements"><Shell><RequireRole roles={["admin","manager","auditor"]} module="announcements" level="READ"><Announcements /></RequireRole></Shell></Route>
       <Route path="/audit"><Shell><RequireRole gate={AUDIT_LOGS_GATE}><AuditLogs /></RequireRole></Shell></Route>
       <Route path="/closing"><Shell><RequireRole gate={CLOSING_ENTRY_GATE}><ClosingHub /></RequireRole></Shell></Route>
       <Route path="/period-lock"><Redirect to="/closing?tab=period" /></Route>

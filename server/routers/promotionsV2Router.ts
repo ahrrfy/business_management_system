@@ -24,6 +24,7 @@ import {
   updatePromotion,
 } from "../services/salesPromotionService";
 import { getDb } from "../db";
+import { canCrossBranches } from "../lib/branchAuthority";
 import { withTx } from "../services/tx";
 import {
   campaignsManagerProcedure,
@@ -94,13 +95,44 @@ const PROMO_TYPE_AR_SHORT: Record<z.infer<typeof promoTypeEnum>, string> = {
   FREE_SHIPPING: "توصيل مجاني",
 };
 
+function requireScopedPromoBranch(user: { role: string; branchId?: number | null; isOwner?: boolean }): number | null {
+  if (canCrossBranches(user)) return null;
+  if (user.branchId == null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا يوجد فرع مسند لحسابك",
+        why: "ادارة او استعراض العروض لغير الادارة العليا يتطلب اسناد الحساب الى فرع محدد",
+        doThis: "اطلب من مدير النظام اسناد فرع لحسابك ثم اعد المحاولة",
+      }),
+    });
+  }
+  return Number(user.branchId);
+}
+
+function assertAllowBelowCostAuthorized(
+  user: { role: string; isOwner?: boolean },
+  requestedAllowBelowCost: boolean,
+): void {
+  if (!requestedAllowBelowCost) return;
+  if (canCrossBranches(user)) return;
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message: appErrorMessage({
+      what: "صلاحية البيع دون التكلفة محصورة بالادارة العليا",
+      why: "تفعيل خيار السماح بالبيع تحت سعر التكلفة يتطلب صلاحية المالك او مدير النظام",
+      doThis: "عطل خيار السماح بالبيع تحت التكلفة او اطلب من الادارة العليا اعتماد العرض",
+    }),
+  });
+}
+
 export const promotionsV2Router = router({
   list: campaignsReadProcedure
     .input(z.object({ includeInactive: z.boolean().default(false) }).optional())
     .query(async ({ input, ctx }) => {
       const db = getDb();
       if (!db) return [];
-      const branchId = ctx.user.role === "admin" ? null : Number(ctx.user.branchId);
+      const branchId = requireScopedPromoBranch(ctx.user);
       const rows = await db
         .select()
         .from(promotions)
@@ -119,14 +151,7 @@ export const promotionsV2Router = router({
 
   /** مؤشرات ربحية تشغيلية من مستندات البيع المجمّدة، مع عزل الفرع نفسه للقائمة. */
   performance: campaignsReadProcedure.query(async ({ ctx }) => {
-    const branchId = ctx.user.role === "admin"
-      ? null
-      : ctx.user.branchId == null
-        ? null
-        : Number(ctx.user.branchId);
-    if (ctx.user.role !== "admin" && branchId == null) {
-      throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد" });
-    }
+    const branchId = requireScopedPromoBranch(ctx.user);
     const canViewCost = canSeeCostForUser(ctx.user);
     return withTx((tx) => loadPromotionPerformance(tx, branchId, canViewCost));
   }),
@@ -136,10 +161,18 @@ export const promotionsV2Router = router({
     .query(async ({ input, ctx }) => {
       const db = getDb();
       if (!db) return null;
+      const ownBranch = requireScopedPromoBranch(ctx.user);
       const canViewCost = canSeeCostForUser(ctx.user);
       const result = await withTx(async (tx) => getPromotionWithTargets(tx, input.promotionId, canViewCost));
-      if (result?.promotion.branchId != null && ctx.user.role !== "admin" && Number(result.promotion.branchId) !== Number(ctx.user.branchId)) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "العرض لا يخص فرعك" });
+      if (ownBranch != null && result?.promotion.branchId != null && Number(result.promotion.branchId) !== ownBranch) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "العرض لا يخص فرعك",
+            why: "العرض المطلوب مقيد بفرع اخر غير فرعك المسند",
+            doThis: "استعرض العروض العامة او العروض التابعة لفرعك فقط",
+          }),
+        });
       }
       return result;
     }),
@@ -201,15 +234,24 @@ export const promotionsV2Router = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      // gstack B9: non-admin يُقصر على فرعه — لا يستطيع إنشاء عرض عامّ (NULL) ولا لفرع آخر.
+      assertAllowBelowCostAuthorized(
+        ctx.user,
+        Boolean(input.allowBelowCost) || (input.additionalRules ?? []).some((r) => Boolean(r.allowBelowCost)),
+      );
       let scopedBranchId: number | null;
-      if (ctx.user.role === "admin") {
+      if (canCrossBranches(ctx.user)) {
         scopedBranchId = input.branchId ?? null;
       } else {
-        const ownBranch = ctx.user.branchId != null ? Number(ctx.user.branchId) : null;
-        if (ownBranch == null) throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد" });
+        const ownBranch = requireScopedPromoBranch(ctx.user)!;
         if (input.branchId != null && Number(input.branchId) !== ownBranch) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "لا يُسمَح لك بإنشاء عرضٍ لفرع غير فرعك" });
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "لا يسمح لك بانشاء عرض لفرع غير فرعك",
+              why: "صلاحيتك مقيدة بفرعك التشغيلي المسند",
+              doThis: "اختر فرعك الحالي او اطلب من مدير النظام انشاء العرض",
+            }),
+          });
         }
         scopedBranchId = ownBranch;
       }
@@ -226,9 +268,25 @@ export const promotionsV2Router = router({
       const createdIds = await withTx(async (tx) => {
         if (promotionInput.campaignId != null) {
           const campaign = (await tx.select().from(crmCampaigns).where(eq(crmCampaigns.id, promotionInput.campaignId)).limit(1))[0];
-          if (!campaign) throw new TRPCError({ code: "NOT_FOUND", message: "الحملة غير موجودة" });
-          if (ctx.user.role !== "admin" && Number(campaign.branchId) !== scopedBranchId) {
-            throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن ربط عرض بحملة خارج فرعك" });
+          if (!campaign) {
+            throw new TRPCError({
+              code: "NOT_FOUND",
+              message: appErrorMessage({
+                what: "الحملة غير موجودة",
+                why: `لم يتم العثور على الحملة رقم ${promotionInput.campaignId}`,
+                doThis: "اختر حملة صالحة من القائمة او اترك العرض مستقلا",
+              }),
+            });
+          }
+          if (!canCrossBranches(ctx.user) && (campaign.branchId == null || Number(campaign.branchId) !== scopedBranchId)) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: appErrorMessage({
+                what: "لا يمكن ربط عرض بحملة خارج فرعك",
+                why: "الحملة المختارة عامة او تتبع فرعا اخر غير فرعك",
+                doThis: "اختر حملة محلية تابعة لفرعك او راجع مدير النظام",
+              }),
+            });
           }
         }
         const ids: number[] = [];
@@ -340,10 +398,29 @@ export const promotionsV2Router = router({
   deactivate: campaignsManagerProcedure
     .input(z.object({ promotionId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
+      const ownBranch = requireScopedPromoBranch(ctx.user);
       await withTx(async (tx) => {
         const promotion = (await tx.select().from(promotions).where(eq(promotions.id, input.promotionId)).limit(1))[0];
-        if (!promotion) throw new TRPCError({ code: "NOT_FOUND", message: "العرض غير موجود" });
-        if (ctx.user.role !== "admin" && Number(promotion.branchId) !== Number(ctx.user.branchId)) throw new TRPCError({ code: "FORBIDDEN", message: "العرض لا يخص فرعك" });
+        if (!promotion) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: appErrorMessage({
+              what: "العرض غير موجود",
+              why: `لم يتم العثور على العرض رقم ${input.promotionId}`,
+              doThis: "حدث قائمة العروض واختر عرضا قائما",
+            }),
+          });
+        }
+        if (ownBranch != null && (promotion.branchId == null || Number(promotion.branchId) !== ownBranch)) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "لا يمكنك تعطيل هذا العرض",
+              why: "العروض العامة للشركة وعروض الفروع الاخرى تدار من الادارة العليا فقط",
+              doThis: "عدل العروض الخاصة بفرعك فقط او راجع مدير النظام",
+            }),
+          });
+        }
         await deactivatePromotion(tx, input.promotionId);
       });
       await logAudit(ctx, {
@@ -358,11 +435,39 @@ export const promotionsV2Router = router({
   reactivate: campaignsManagerProcedure
     .input(z.object({ promotionId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
+      const ownBranch = requireScopedPromoBranch(ctx.user);
       await withTx(async (tx) => {
         const promotion = (await tx.select().from(promotions).where(eq(promotions.id, input.promotionId)).limit(1))[0];
-        if (!promotion) throw new TRPCError({ code: "NOT_FOUND", message: "العرض غير موجود" });
-        if (ctx.user.role !== "admin" && Number(promotion.branchId) !== Number(ctx.user.branchId)) throw new TRPCError({ code: "FORBIDDEN", message: "العرض لا يخص فرعك" });
-        if (promotion.isActive) throw new TRPCError({ code: "BAD_REQUEST", message: "العرض نشط أصلاً" });
+        if (!promotion) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: appErrorMessage({
+              what: "العرض غير موجود",
+              why: `لم يتم العثور على العرض رقم ${input.promotionId}`,
+              doThis: "حدث قائمة العروض واختر عرضا قائما",
+            }),
+          });
+        }
+        if (ownBranch != null && (promotion.branchId == null || Number(promotion.branchId) !== ownBranch)) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "لا يمكنك تفعيل هذا العرض",
+              why: "العروض العامة للشركة وعروض الفروع الاخرى تدار من الادارة العليا فقط",
+              doThis: "فعل العروض الخاصة بفرعك فقط او راجع مدير النظام",
+            }),
+          });
+        }
+        if (promotion.isActive) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "العرض نشط مسبقا",
+              why: "حالة العرض الحالية مفعلة بالفعل",
+              doThis: "حدث الصفحة للتحقق من حالة العرض",
+            }),
+          });
+        }
         await tx.update(promotions).set({ isActive: true }).where(eq(promotions.id, input.promotionId));
       });
       await logAudit(ctx, {
@@ -417,21 +522,38 @@ export const promotionsV2Router = router({
     )
     .mutation(async ({ input, ctx }) => {
       const { promotionId, channel, ...patch } = input;
+      assertAllowBelowCostAuthorized(ctx.user, patch.allowBelowCost === true);
+      const ownBranch = requireScopedPromoBranch(ctx.user);
       await withTx(async (tx) => {
         const promotion = (await tx.select().from(promotions).where(eq(promotions.id, promotionId)).for("update").limit(1))[0];
-        if (!promotion) throw new TRPCError({ code: "NOT_FOUND", message: "العرض غير موجود" });
-        if (ctx.user.role !== "admin" && Number(promotion.branchId) !== Number(ctx.user.branchId)) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "العرض لا يخص فرعك" });
+        if (!promotion) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: appErrorMessage({
+              what: "العرض غير موجود",
+              why: `لم يتم العثور على العرض رقم ${promotionId}`,
+              doThis: "حدث قائمة العروض واختر عرضا قائما",
+            }),
+          });
         }
-        if (patch.branchId !== undefined && ctx.user.role !== "admin") {
-          const ownBranch = ctx.user.branchId != null ? Number(ctx.user.branchId) : null;
+        if (ownBranch != null && (promotion.branchId == null || Number(promotion.branchId) !== ownBranch)) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "العرض لا يخص فرعك",
+              why: "تعديل العروض العامة او عروض الفروع الاخرى محصور بالادارة العليا",
+              doThis: "عدل العروض الخاصة بفرعك فقط او راجع مدير النظام",
+            }),
+          });
+        }
+        if (patch.branchId !== undefined && ownBranch != null) {
           if (patch.branchId == null || Number(patch.branchId) !== ownBranch) {
             throw new TRPCError({
               code: "FORBIDDEN",
               message: appErrorMessage({
-                what: "لا يُسمح بتغيير فرع العرض خارج فرعك",
-                why: "صلاحية تخصيص كافة الفروع أو نقل العرض لفرع آخر محصورة بمدير النظام",
-                doThis: "أبقِ العرض على فرعك المسند أو راجع مدير النظام",
+                what: "لا يسمح بتغيير فرع العرض خارج فرعك",
+                why: "صلاحية تخصيص كافة الفروع او نقل العرض لفرع اخر محصورة بمدير النظام",
+                doThis: "ابق العرض على فرعك المسند او راجع مدير النظام",
               }),
             });
           }
@@ -444,17 +566,17 @@ export const promotionsV2Router = router({
               message: appErrorMessage({
                 what: "الحملة غير موجودة",
                 why: `لم يتم العثور على الحملة رقم ${patch.campaignId}`,
-                doThis: "اختر حملة صالحة من القائمة أو اترك العرض مستقلاً",
+                doThis: "اختر حملة صالحة من القائمة او اترك العرض مستقلا",
               }),
             });
           }
-          if (ctx.user.role !== "admin" && Number(campaign.branchId) !== Number(ctx.user.branchId)) {
+          if (ownBranch != null && (campaign.branchId == null || Number(campaign.branchId) !== ownBranch)) {
             throw new TRPCError({
               code: "FORBIDDEN",
               message: appErrorMessage({
                 what: "لا يمكن ربط العرض بحملة خارج فرعك",
-                why: "الحملة المختارة تتبع فرعاً آخر",
-                doThis: "اختر حملة تابعة لفرعك أو راجع مدير النظام",
+                why: "الحملة المختارة عامة او تتبع فرعا اخر",
+                doThis: "اختر حملة تابعة لفرعك او راجع مدير النظام",
               }),
             });
           }

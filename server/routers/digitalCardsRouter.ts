@@ -24,8 +24,6 @@ import { pricingRouter } from "./digitalCards/pricingRouter";
 import { providersRouter } from "./digitalCards/providersRouter";
 import { reversalRouter } from "./digitalCards/reversalRouter";
 import { salesRouter } from "./digitalCards/salesRouter";
-import { studentsRouter } from "./digitalCards/studentsRouter";
-import { subscriptionsRouter } from "./digitalCards/subscriptionsRouter";
 import { walletsRouter } from "./digitalCards/walletsRouter";
 
 export const digitalCardsRouter = router({
@@ -36,7 +34,5 @@ export const digitalCardsRouter = router({
   offerings: offeringsRouter,
   pricing: pricingRouter,
   pos: posRouter,
-  students: studentsRouter,
   sales: salesRouter,
-  subscriptions: subscriptionsRouter,
 });

@@ -249,7 +249,6 @@ async function computeManagementAlerts(opts: {
                   AND ${woLiveCn} THEN 1 ELSE 0 END) AS cnt,
         SUM(CASE WHEN wo.workOrderStatus IN ('RECEIVED','IN_PROGRESS')
                   AND wo.assignedTo IS NULL THEN 1 ELSE 0 END) AS unassigned,
-        0 AS awaitingApproval,
         SUM(CASE WHEN wo.workOrderStatus = 'READY'
                   AND wo.workStartedAt IS NOT NULL AND wo.workSeconds IS NOT NULL
                   AND DATE_ADD(wo.workStartedAt, INTERVAL wo.workSeconds SECOND)

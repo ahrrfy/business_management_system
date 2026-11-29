@@ -3,6 +3,8 @@ import { and, eq } from "drizzle-orm";
 import {
   accountingEntries,
   exchangeTransactions,
+  purchaseChargeControlRequests,
+  purchaseCharges,
   purchaseReturns,
   purchaseReturnRequests,
   receipts,
@@ -10,7 +12,8 @@ import {
   supplierPaymentRefundRequests,
 } from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
-import { money } from "../money";
+import { money, toDateStr, toDbMoney } from "../money";
+import { computeSignature } from "../voucher/helpers";
 import { sha256 } from "./grniAccounting";
 
 type Receipt = typeof receipts.$inferSelect;
@@ -212,6 +215,103 @@ export async function isOwnedSupplierIncoming(
       inverse.supplierId === txn.supplierId &&
       inverse.branchId === txn.branchId &&
       money(inverse.amount).eq(money(amount).negated())
+    );
+  }
+  const [reversedCharge] = await db
+    .select()
+    .from(purchaseCharges)
+    .where(eq(purchaseCharges.reversalReceiptId, receipt.id))
+    .limit(1);
+  if (reversedCharge) {
+    if (
+      reversedCharge.status !== "REVERSED" ||
+      reversedCharge.settlement !== "PAID" ||
+      reversedCharge.payeeSupplierId == null ||
+      Number(reversedCharge.payeeSupplierId) !== Number(receipt.partyId) ||
+      Number(reversedCharge.branchId) !== Number(receipt.branchId) ||
+      reversedCharge.paymentMethod !== receipt.paymentMethod ||
+      reversedCharge.paymentReceiptId == null ||
+      reversedCharge.reversalEntryId == null ||
+      receipt.direction !== "IN" ||
+      receipt.partyType !== "SUPPLIER" ||
+      receipt.status !== "COMPLETED" ||
+      receipt.approvalStatus !== "APPROVED" ||
+      receipt.referenceNumber !== `REV:${reversedCharge.chargeNumber}` ||
+      !money(reversedCharge.amount).eq(receipt.amount) ||
+      !reversedCharge.payloadCanonical ||
+      sha256(reversedCharge.payloadCanonical) !== reversedCharge.payloadHash
+    ) {
+      return false;
+    }
+    if (receipt.voucherNumber != null || receipt.signatureHash != null) {
+      if (
+        !receipt.voucherNumber ||
+        !receipt.signatureHash ||
+        receipt.voucherDate == null ||
+        receipt.approvedBy == null
+      ) {
+        return false;
+      }
+      const voucherDateStr =
+        receipt.voucherDate instanceof Date
+          ? toDateStr(receipt.voucherDate)
+          : String(receipt.voucherDate).slice(0, 10);
+      const expectedSig = computeSignature({
+        id: Number(receipt.id),
+        amount: toDbMoney(receipt.amount),
+        partyType: "SUPPLIER",
+        partyId: Number(receipt.partyId),
+        paymentMethod: receipt.paymentMethod as any,
+        voucherDate: voucherDateStr,
+        voucherNumber: String(receipt.voucherNumber),
+        createdBy: Number(receipt.createdBy),
+        approvedBy: Number(receipt.approvedBy),
+        branchId: Number(receipt.branchId),
+      });
+      if (receipt.signatureHash !== expectedSig) return false;
+    }
+    const [originalReceipt] = await db
+      .select()
+      .from(receipts)
+      .where(eq(receipts.id, Number(reversedCharge.paymentReceiptId)))
+      .limit(1);
+    const [reverseControl] = await db
+      .select()
+      .from(purchaseChargeControlRequests)
+      .where(
+        and(
+          eq(purchaseChargeControlRequests.purchaseChargeId, reversedCharge.id),
+          eq(purchaseChargeControlRequests.kind, "REVERSE"),
+          eq(purchaseChargeControlRequests.status, "APPROVED"),
+        ),
+      )
+      .limit(1);
+    const reversalEntries = await db
+      .select()
+      .from(accountingEntries)
+      .where(eq(accountingEntries.receiptId, receipt.id))
+      .limit(2);
+    const revEntry = reversalEntries[0];
+    return (
+      originalReceipt != null &&
+      originalReceipt.direction === "OUT" &&
+      originalReceipt.partyType === "SUPPLIER" &&
+      Number(originalReceipt.partyId) === Number(reversedCharge.payeeSupplierId) &&
+      Number(originalReceipt.branchId) === Number(reversedCharge.branchId) &&
+      originalReceipt.paymentMethod === reversedCharge.paymentMethod &&
+      originalReceipt.status === "COMPLETED" &&
+      originalReceipt.approvalStatus === "APPROVED" &&
+      money(originalReceipt.amount).eq(reversedCharge.amount) &&
+      reverseControl != null &&
+      Number(reverseControl.branchId) === Number(reversedCharge.branchId) &&
+      Boolean(reverseControl.payloadCanonical) &&
+      sha256(reverseControl.payloadCanonical) === reverseControl.payloadHash &&
+      reversalEntries.length === 1 &&
+      Number(revEntry.id) === Number(reversedCharge.reversalEntryId) &&
+      revEntry.entryType === "PAYMENT_IN" &&
+      Number(revEntry.branchId) === Number(reversedCharge.branchId) &&
+      money(revEntry.amount).eq(reversedCharge.amount) &&
+      revEntry.dedupeKey === `PURCHASE_CHARGE_REVERSAL:${reversedCharge.id}`
     );
   }
   return false;

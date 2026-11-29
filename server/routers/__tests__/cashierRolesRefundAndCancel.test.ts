@@ -171,7 +171,7 @@ describe("صلاحيات الكاشير والاسترداد المالي من �
     const inspected = await caller.inspectInvoiceForReturn({
       invoiceNumber: sale.invoiceNumber,
     });
-    expect(inspected.invoiceNumber).toBe(sale.invoiceNumber);
+    expect(inspected!.invoiceNumber).toBe(sale.invoiceNumber);
     expect(inspected?.items?.length).toBe(1);
 
     // فحص قائمة الأدراج المتاحة
@@ -582,15 +582,12 @@ describe("صلاحيات الكاشير والاسترداد المالي من �
     const retailLookup = await retailCaller.lookupItemForReturn({
       barcode: "BC-CARD-1",
     });
-    expect(retailLookup.variantId).toBe(1);
+    expect(retailLookup!.variantId).toBe(1);
 
     const receptionLookup = await receptionCaller.lookupItemForReturn({
       barcode: "BC-CARD-1",
     });
-    expect(receptionLookup.variantId).toBe(1);
-
-    const receptionShifts = await receptionCaller.shifts();
-    expect(receptionShifts.some((s) => s.shiftId === receptionShiftId && s.isMine)).toBe(true);
+    expect(receptionLookup!.variantId).toBe(1);
 
     // مرتجع سلة نقدي عابر ضمن سقف الكاشير ومن درج ورديته المفتوحة المموّلة
     const retailWalkIn = await retailCaller.executeSalesReturnCart({
@@ -691,8 +688,6 @@ describe("صلاحيات الكاشير والاسترداد المالي من �
         permissionsOverride: { pos: "FULL" },
       }),
     );
-    const printShifts = await printCaller.shifts();
-    expect(printShifts.map((s) => s.shiftId)).toEqual([printShiftId]);
     const printDrawers = await printCaller.getOpenRefundDrawers();
     expect(printDrawers.map((d) => d.shiftId)).toEqual([printShiftId]);
 

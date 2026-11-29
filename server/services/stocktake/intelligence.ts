@@ -298,7 +298,9 @@ export async function getIraStats(restrictBranchId?: number | null): Promise<Ira
       .select({
         sessionId: stocktakeCounts.sessionId,
         variantId: stocktakeCounts.variantId,
+        assignmentId: stocktakeCounts.assignmentId,
         kind: stocktakeCounts.kind,
+        countedByUserId: stocktakeCounts.countedByUserId,
         countedByName: stocktakeCounts.countedByName,
         countedAt: stocktakeCounts.countedAt,
         id: stocktakeCounts.id,
@@ -310,7 +312,15 @@ export async function getIraStats(restrictBranchId?: number | null): Promise<Ira
       .orderBy(asc(stocktakeCounts.countedAt), asc(stocktakeCounts.id));
 
     // صاحب العدّ الفعّال لكل (جلسة×صنف) — نفس قاعدة rawCount في المراجعة.
-    const effOwner = new Map<string, string>();
+    type WorkerOwner = { key: string; name: string };
+    const toWorkerOwner = (c: (typeof counts)[number]): WorkerOwner => ({
+      key:
+        c.countedByUserId != null
+          ? `user:${Number(c.countedByUserId)}`
+          : `assign:${Number(c.assignmentId)}:${c.countedByName}`,
+      name: c.countedByName,
+    });
+    const effOwner = new Map<string, WorkerOwner>();
     {
       const grouped = new Map<string, typeof counts>();
       for (const c of counts) {
@@ -326,15 +336,19 @@ export async function getIraStats(restrictBranchId?: number | null): Promise<Ira
         const first = firsts[firsts.length - 1];
         const recount = recounts[recounts.length - 1];
         const verify = verifies[verifies.length - 1];
-        let owner: string | undefined;
-        if (recount) owner = recount.countedByName;
+        let owner: WorkerOwner | undefined;
+        if (recount) owner = toWorkerOwner(recount);
         else if (first) {
-          owner = verify && verify.isConflict && verify.resolvedPick === "VERIFY" ? verify.countedByName : first.countedByName;
+          owner =
+            verify && verify.isConflict && verify.resolvedPick === "VERIFY"
+              ? toWorkerOwner(verify)
+              : toWorkerOwner(first);
         }
         if (owner) effOwner.set(k, owner);
       }
     }
 
+    const workerNames = new Map<string, string>();
     for (const d of decisions) {
       const meta = sessionMeta.get(Number(d.sessionId));
       if (!meta || !meta.ym) continue;
@@ -352,19 +366,32 @@ export async function getIraStats(restrictBranchId?: number | null): Promise<Ira
 
       const owner = effOwner.get(`${Number(d.sessionId)}:${Number(d.variantId)}`);
       if (owner) {
-        const w = workerAgg.get(owner) ?? { matched: 0, counted: 0 };
+        const w = workerAgg.get(owner.key) ?? { matched: 0, counted: 0 };
         w.matched += matched;
         w.counted += 1;
-        workerAgg.set(owner, w);
+        workerAgg.set(owner.key, w);
+        workerNames.set(owner.key, owner.name);
+      }
+    }
+    for (const [key, w] of Array.from(workerAgg.entries())) {
+      const displayName = workerNames.get(key);
+      if (displayName && displayName !== key) {
+        workerAgg.delete(key);
+        workerAgg.set(`${key}\u0000${displayName}`, w);
       }
     }
   }
 
-  // كل الفروع الفعّالة تظهر (حتى بلا بيانات — ira=null) ليكتمل اتجاه البطاقة.
+  // كل الفروع الفعّالة ضمن النطاق المسموح تظهر (حتى بلا بيانات — ira=null) ليكتمل اتجاه البطاقة.
   const allBranches = await db
     .select({ id: branches.id, name: branches.name })
     .from(branches)
-    .where(eq(branches.isActive, true))
+    .where(
+      and(
+        eq(branches.isActive, true),
+        restrictBranchId != null ? eq(branches.id, restrictBranchId) : undefined,
+      ),
+    )
     .orderBy(asc(branches.id));
 
   return {
@@ -384,11 +411,15 @@ export async function getIraStats(restrictBranchId?: number | null): Promise<Ira
       };
     }),
     workers: Array.from(workerAgg.entries())
-      .map(([name, w]) => ({
-        name,
-        accuracy: w.counted > 0 ? money(w.matched).div(w.counted).times(100).toDecimalPlaces(1).toNumber() : 0,
-        counts: w.counted,
-      }))
+      .map(([compositeKey, w]) => {
+        const sep = compositeKey.indexOf("\u0000");
+        const name = sep >= 0 ? compositeKey.slice(sep + 1) : compositeKey;
+        return {
+          name,
+          accuracy: w.counted > 0 ? money(w.matched).div(w.counted).times(100).toDecimalPlaces(1).toNumber() : 0,
+          counts: w.counted,
+        };
+      })
       .sort((a, b) => b.accuracy - a.accuracy),
   };
 }

@@ -1006,49 +1006,6 @@ export const authRouter = router({
       }
       return { success: true };
     }),
-
-  /** إنشاء مستخدم جديد. للمدير فقط؛ أوّل مدير يُنشئه سكربت seed. */
-  register: adminProcedure
-    .input(
-      z
-        .object({
-          // معرّف الدخول: بريد أو اسم مستخدم — أحدهما على الأقل.
-          email: z.string().email().optional(),
-          username: z.string().max(64).optional(),
-          password: z
-            .string()
-            .min(PASSWORD_MIN_LEN, PASSWORD_POLICY_MSG)
-            .max(128)
-            .regex(PASSWORD_REGEX, PASSWORD_POLICY_MSG),
-          name: z.string().min(1),
-          role: ROLE.default("cashier"),
-          branchId: z.number().optional(),
-        })
-        .refine((d) => !!(d.email || d.username), {
-          message: "أدخل بريداً إلكترونياً أو اسم مستخدم على الأقل.",
-          path: ["username"],
-        }),
-    )
-    .mutation(async ({ input, ctx }) => {
-      const r = await createUser(input, {
-        userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
-        role: ctx.user.role,
-        isOwner: ctx.user.isOwner === true,
-      });
-      await logAudit(ctx, {
-        action: "user.create",
-        entityType: "user",
-        entityId: r.userId,
-        newValue: {
-          email: input.email ?? null,
-          username: input.username ?? null,
-          role: input.role,
-          branchId: input.branchId ?? null,
-        },
-      });
-      return { success: true, userId: r.userId };
-    }),
 });
 
 async function reissueCurrentUserSession(

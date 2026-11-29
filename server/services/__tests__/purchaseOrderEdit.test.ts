@@ -16,11 +16,8 @@ import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
-import {
-  createPurchaseOrder,
-  receivePurchase,
-  updatePurchaseOrder,
-} from "../purchaseService";
+import { createPurchaseOrder, updatePurchaseOrder } from "../purchaseService";
+import { receivePurchase } from "./helpers/legacyReceiveFixture";
 import {
   decidePurchaseOrderControl,
   submitPurchaseOrderForApproval,

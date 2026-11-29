@@ -92,6 +92,13 @@ const AUDIT_ACTION_LABEL: Record<string, string> = {
 };
 
 function causeFor(row: QueueRow): { title: string; detail: string; next: string } {
+  if ((row as { status?: string }).status === "WRITEOFF_PENDING") {
+    return {
+      title: "طلب شطب بانتظار اعتماد مدير اخر",
+      detail: "تم رفع طلب شطب خسارة لهذه العملية وبانتظار قرار الاعتماد او الرفض.",
+      next: "مراجعة طلب الشطب واعتماده او رفضه",
+    };
+  }
   if (row.resolutionStatus === "PENDING") {
     return {
       title: "قرار المعالجة ينتظر مديراً آخر",
@@ -537,6 +544,34 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
     },
     onError: (error) => notify.err(error),
   });
+  const requestWriteoffMut = trpc.digitalCards.sales.requestWriteoff.useMutation({
+    onSuccess: () => {
+      notify.ok("ارسل طلب الشطب للاعتماد");
+      refreshAndClose();
+    },
+    onError: (error) => notify.err(error),
+  });
+  const approveWriteoffMut = trpc.digitalCards.sales.approveWriteoff.useMutation({
+    onSuccess: () => {
+      notify.ok("اعتمد الشطب واغلقت العملية");
+      refreshAndClose();
+    },
+    onError: (error) => notify.err(error),
+  });
+  const rejectWriteoffMut = trpc.digitalCards.sales.rejectWriteoff.useMutation({
+    onSuccess: () => {
+      notify.ok("رفض طلب الشطب وعادت العملية للمراجعة");
+      refreshAndClose();
+    },
+    onError: (error) => notify.err(error),
+  });
+  const recoverMut = trpc.digitalCards.sales.recover.useMutation({
+    onSuccess: () => {
+      notify.ok("اكتمل تثبيت البيع من اللقطة المحفوظة");
+      refreshAndClose();
+    },
+    onError: (error) => notify.err(error),
+  });
 
   const data = details.data;
   const settlement = data?.settlement;
@@ -621,7 +656,21 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
 
             {data.intent.recoveryPostingShiftId && <p className="rounded border p-3">الاستدراك المحفوظ: وردية #{data.intent.recoveryPostingShiftId}{data.intent.recoveryCustodyReceiptId && <> · سند عهدة الخزينة #{data.intent.recoveryCustodyReceiptId}</>} · {data.intent.recoveryReason}. يبقى القبض منسوباً للوردية الأصلية وموظفها.</p>}
             {data.intent.admissionFailure && <p className="rounded border p-3">قُبض المبلغ قبل قبول السلة. لم يُصدر النظام أي كرت ولم يحجز بضاعة. سبب الرفض: {data.intent.admissionFailure}. طابق أصل القبض قبل طلب رده كاملاً. الطلب: <bdi>{data.intent.capturedRequestId}</bdi> · الجهاز: <bdi>{data.intent.capturedDevice}</bdi>{data.intent.capturedAttemptId && <> · إثبات #{data.intent.capturedAttemptId} · مرجع البنك: <bdi>{data.intent.capturedReference}</bdi></>}</p>}
-            {pending ? (
+            {data.intent.status === "WRITEOFF_PENDING" ? (
+              <div className="space-y-3 rounded-lg border border-primary/30 bg-primary/5 p-4 text-sm">
+                <p className="font-semibold">طلب شطب خسارة معلق لهذه العملية</p>
+                <p className="text-muted-foreground">{(data.intent as { writeoffReason?: string | null }).writeoffReason ?? "بانتظار مراجعة واعتماد مدير اخر."}</p>
+                <Textarea value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} placeholder="سبب رفض الشطب عند الاعادة للمراجعة..." rows={2} />
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" disabled={!digitalAccess.can("digitalCards.sales.approveWriteoff") || approveWriteoffMut.isPending || rejectWriteoffMut.isPending} onClick={() => approveWriteoffMut.mutate({ intentId: data.intent.id })}>
+                    {approveWriteoffMut.isPending ? ACTION_LABELS.approving : "اعتماد الشطب"}
+                  </Button>
+                  <Button size="sm" variant="destructive" disabled={!digitalAccess.can("digitalCards.sales.rejectWriteoff") || approveWriteoffMut.isPending || rejectWriteoffMut.isPending} onClick={() => rejectWriteoffMut.mutate({ intentId: data.intent.id, reason: rejectReason.trim() || null })}>
+                    {rejectWriteoffMut.isPending ? ACTION_LABELS.rejecting : "رفض الشطب"}
+                  </Button>
+                </div>
+              </div>
+            ) : pending ? (
               <PendingResolution
                 data={data}
                 ownRequest={ownRequest}
@@ -770,9 +819,19 @@ function ReviewResolutionDialog({ row, onClose }: { row: QueueRow | null; onClos
 
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose}>إغلاق</Button>
-          {data && !pending && (
+          {data && !pending && data.intent.status !== "WRITEOFF_PENDING" && data.items.length > 0 && data.items.every((it) => it.fulfillmentStatus === "SUCCESS") && !data.intent.admissionFailure && data.intent.shiftStatus === "OPEN" && digitalAccess.can("digitalCards.sales.recover") && (
+            <Button variant="secondary" size="sm" disabled={recoverMut.isPending} onClick={() => recoverMut.mutate({ intentId: data.intent.id })}>
+              {recoverMut.isPending ? ACTION_LABELS.saving : "تثبيت البيع فورا"}
+            </Button>
+          )}
+          {data && !pending && data.intent.status !== "WRITEOFF_PENDING" && decision === "WRITEOFF_LOSS" && reason.trim().length >= 3 && digitalAccess.can("digitalCards.sales.requestWriteoff") && (
+            <Button variant="outline" size="sm" disabled={requestWriteoffMut.isPending} onClick={() => requestWriteoffMut.mutate({ intentId: data.intent.id, reason: reason.trim() })}>
+              {requestWriteoffMut.isPending ? ACTION_LABELS.sending : "طلب شطب مباشر"}
+            </Button>
+          )}
+          {data && !pending && data.intent.status !== "WRITEOFF_PENDING" && (
             <Button size="sm" disabled={!digitalAccess.can("digitalCards.sales.requestReviewResolution") || (requestMut.isPending || !decision)} onClick={submitRequest}>
-              {requestMut.isPending ? ACTION_LABELS.sending : "إرسال لمدير آخر"}
+              {requestMut.isPending ? ACTION_LABELS.sending : "ارسال لمدير اخر"}
             </Button>
           )}
         </DialogFooter>

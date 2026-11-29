@@ -348,6 +348,16 @@ const totalCurrent =
 const totalBaseline =
   baseline.orphans.length + baseline.deadAppImports.length + baseline.misplacedComponents.length;
 
+const ratchet = assertMonotonicDescent({
+  baselinePath: BASELINE_REL,
+  baseline,
+  label: "check:screen-governance",
+});
+if (!ratchet.ok) {
+  console.error(ratchet.message);
+  process.exit(1);
+}
+
 if (findings.length > 0) {
   console.error(`✗ حارس حوكمة الشاشات — تم رصد ${findings.length} انتهاك جديد:\n`);
   for (const f of findings) console.error(`  - ${f}`);

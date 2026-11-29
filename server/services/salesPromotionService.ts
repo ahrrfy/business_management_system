@@ -30,6 +30,7 @@ import {
   sql,
 } from "drizzle-orm";
 import {
+  crmCampaigns,
   invoiceItems,
   invoices,
   productPrices,
@@ -48,6 +49,7 @@ import {
 } from "../../shared/promotionEngine";
 import { isPromotionActiveOnDay } from "../../shared/promotionScheduling";
 import type { getDb, Tx } from "../db";
+import { canCrossBranches } from "../lib/branchAuthority";
 import { extractInsertId } from "../lib/insertId";
 
 type PromotionQueryDb = Tx | NonNullable<ReturnType<typeof getDb>>;
@@ -525,7 +527,7 @@ function normalizeTierColumns(t: PromotionTierInput) {
   };
 }
 
-async function assertBelowCostTargets(
+export async function assertBelowCostTargets(
   tx: Tx,
   opts: {
     scope: SalesPromotionScope;
@@ -537,34 +539,43 @@ async function assertBelowCostTargets(
     discountAmount?: string;
     maxDiscountAmount?: string | null;
     fixedPrice?: string;
+    bundlePrice?: string;
+    bundleMode?: "ALL_REQUIRED" | "PICK_ANY_N";
+    bundleQuantity?: number;
+    bogoBuyQuantity?: number;
+    bogoGetQuantity?: number;
+    bogoGetDiscountPercent?: string;
     tiers?: PromotionTierInput[];
     targets?: PromotionTargetInput[];
   },
 ): Promise<void> {
-  if (opts.allowBelowCost || opts.scope !== "PRODUCTS") return;
-  if (
-    opts.type !== "PERCENT" &&
-    opts.type !== "AMOUNT" &&
-    opts.type !== "FIXED_PRICE" &&
-    opts.type !== "TIERED_QTY"
-  ) {
-    return;
-  }
+  if (opts.allowBelowCost || opts.type === "FREE_SHIPPING" || opts.scope === "ALL") return;
   const targets = opts.targets ?? [];
-  if (targets.length === 0) return;
-
-  const prodIds = targets.filter((t) => t.productId != null).map((t) => Number(t.productId));
-  const varIds = targets.filter((t) => t.variantId != null).map((t) => Number(t.variantId));
   const explicitUnitIds = new Set(
     targets.filter((t) => t.productUnitId != null).map((t) => Number(t.productUnitId)),
   );
-  const targetConditionParts: any[] = [];
-  if (prodIds.length > 0) targetConditionParts.push(inArray(products.id, prodIds));
-  if (varIds.length > 0) targetConditionParts.push(inArray(productVariants.id, varIds));
-  if (explicitUnitIds.size > 0) {
-    targetConditionParts.push(inArray(productUnits.id, Array.from(explicitUnitIds)));
+  const whereConds: any[] = [
+    eq(products.isActive, true),
+    eq(productVariants.isActive, true),
+    eq(productUnits.isActive, true),
+    eq(products.isConsignment, false),
+  ];
+  if (opts.scope === "CATEGORIES") {
+    const catIds = targets.filter((t) => t.categoryId != null).map((t) => Number(t.categoryId));
+    if (catIds.length === 0) return;
+    whereConds.push(inArray(products.categoryId, catIds));
+  } else if (opts.scope === "PRODUCTS") {
+    const prodIds = targets.filter((t) => t.productId != null).map((t) => Number(t.productId));
+    const varIds = targets.filter((t) => t.variantId != null).map((t) => Number(t.variantId));
+    const targetConditionParts: any[] = [];
+    if (prodIds.length > 0) targetConditionParts.push(inArray(products.id, prodIds));
+    if (varIds.length > 0) targetConditionParts.push(inArray(productVariants.id, varIds));
+    if (explicitUnitIds.size > 0) {
+      targetConditionParts.push(inArray(productUnits.id, Array.from(explicitUnitIds)));
+    }
+    if (targetConditionParts.length === 0) return;
+    whereConds.push(or(...targetConditionParts)!);
   }
-  if (targetConditionParts.length === 0) return;
 
   const effectiveTier: PriceTier = opts.customerTier ?? "RETAIL";
   const candidateUnits = await tx
@@ -574,6 +585,8 @@ async function assertBelowCostTargets(
       conversionFactor: productUnits.conversionFactor,
       isBaseUnit: productUnits.isBaseUnit,
       variantId: productVariants.id,
+      productId: products.id,
+      categoryId: products.categoryId,
       costPrice: productVariants.costPrice,
       productName: products.name,
       isBundle: products.isBundle,
@@ -589,14 +602,7 @@ async function assertBelowCostTargets(
         eq(productPrices.priceTier, effectiveTier),
       ),
     )
-    .where(
-      and(
-        eq(products.isActive, true),
-        eq(productVariants.isActive, true),
-        eq(productUnits.isActive, true),
-        or(...targetConditionParts)!,
-      ),
-    );
+    .where(and(...whereConds));
 
   if (candidateUnits.length === 0) return;
 
@@ -674,15 +680,95 @@ async function assertBelowCostTargets(
         );
         if (tp.lt(worstPromoPrice)) worstPromoPrice = tp;
       }
+    } else if (opts.type === "BOGO") {
+      const buyQty = Math.max(0, Number(opts.bogoBuyQuantity ?? 0));
+      const getQty = Math.max(0, Number(opts.bogoGetQuantity ?? 0));
+      if (buyQty > 0 && getQty > 0) {
+        const totalQty = buyQty + getQty;
+        const getPct = Decimal.min(
+          new Decimal(100),
+          Decimal.max(money(0), money(opts.bogoGetDiscountPercent ?? "100")),
+        );
+        let bogoDisc = round2(retailPrice.mul(getQty).mul(getPct).div(100));
+        if (maxCap && maxCap.gt(0) && bogoDisc.gt(maxCap)) {
+          bogoDisc = maxCap;
+        }
+        worstPromoPrice = round2(
+          Decimal.max(money(0), retailPrice.mul(totalQty).minus(bogoDisc)).div(totalQty),
+        );
+      }
+    } else if (opts.type === "BUNDLE_PRICE" && opts.bundlePrice != null && (opts.bundleMode ?? "ALL_REQUIRED") === "PICK_ANY_N") {
+      const pickN = Math.max(1, Number(opts.bundleQuantity ?? 1));
+      const bp = money(opts.bundlePrice);
+      const grossN = retailPrice.mul(pickN);
+      if (bp.gt(0) && grossN.gt(bp)) {
+        let bundleDisc = grossN.minus(bp);
+        if (maxCap && maxCap.gt(0) && bundleDisc.gt(maxCap)) {
+          bundleDisc = maxCap;
+        }
+        worstPromoPrice = round2(Decimal.max(money(0), grossN.minus(bundleDisc).div(pickN)));
+      }
     }
 
     if (worstPromoPrice.lt(retailPrice) && worstPromoPrice.lt(unitCost)) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
-          what: `سعر العرض للصنف «${u.productName}» (${u.unitName}) أقل من سعر التكلفة`,
+          what: `سعر العرض للصنف «${u.productName}» (${u.unitName}) اقل من سعر التكلفة`,
           why: `سعر البيع بعد العرض (${worstPromoPrice.toFixed(2)} د.ع) يقل عن تكلفة الوحدة (${unitCost.toFixed(2)} د.ع) دون تفعيل السماح بالبيع تحت التكلفة`,
-          doThis: "عدّل قيمة الخصم/السعر الموحد أو فعّل خيار «السماح بالبيع تحت التكلفة» صراحةً من الإدارة",
+          doThis: "عدل قيمة الخصم او السعر الموحد او فعل خيار السماح بالبيع تحت التكلفة صراحة من الادارة",
+        }),
+      });
+    }
+  }
+
+  if (
+    opts.type === "BUNDLE_PRICE" &&
+    opts.bundlePrice != null &&
+    (opts.bundleMode ?? "ALL_REQUIRED") === "ALL_REQUIRED" &&
+    targets.length > 0
+  ) {
+    const bp = money(opts.bundlePrice);
+    let requiredCostSum = money(0);
+    let requiredRetailSum = money(0);
+    for (const t of targets) {
+      const matching = candidateUnits.filter((u) => {
+        const uid = Number(u.unitId);
+        if (!explicitUnitIds.has(uid) && opts.applyToBaseUnitOnly && !u.isBaseUnit) return false;
+        if (t.productUnitId != null) return uid === Number(t.productUnitId);
+        if (t.variantId != null) return Number(u.variantId) === Number(t.variantId);
+        if (t.productId != null) return Number(u.productId) === Number(t.productId);
+        if (t.categoryId != null) return Number(u.categoryId) === Number(t.categoryId);
+        return false;
+      });
+      let minTargetCost: Decimal | null = null;
+      let minTargetRetail: Decimal | null = null;
+      for (const u of matching) {
+        const retailPrice = u.price != null ? money(u.price) : money(0);
+        if (retailPrice.lte(0)) continue;
+        const baseCostStr =
+          Boolean(u.isBundle) && bundleCosts.has(Number(u.variantId))
+            ? bundleCosts.get(Number(u.variantId))!
+            : String(u.costPrice ?? "0");
+        const unitCost = round2(money(baseCostStr).mul(money(u.conversionFactor ?? "1")));
+        if (minTargetCost === null || unitCost.lt(minTargetCost)) minTargetCost = unitCost;
+        if (minTargetRetail === null || retailPrice.lt(minTargetRetail)) minTargetRetail = retailPrice;
+      }
+      if (minTargetCost != null) requiredCostSum = requiredCostSum.plus(minTargetCost);
+      if (minTargetRetail != null) requiredRetailSum = requiredRetailSum.plus(minTargetRetail);
+    }
+    let effectiveBundleNet = bp;
+    if (maxCap && maxCap.gt(0) && requiredRetailSum.gt(bp)) {
+      const rawDisc = requiredRetailSum.minus(bp);
+      if (rawDisc.gt(maxCap)) effectiveBundleNet = round2(requiredRetailSum.minus(maxCap));
+    }
+    if (requiredCostSum.gt(0) && effectiveBundleNet.lt(requiredRetailSum) && effectiveBundleNet.lt(requiredCostSum)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "سعر الباقة الشاملة اقل من مجموع تكلفة عناصرها",
+          why: `سعر الباقة المحدد (${effectiveBundleNet.toFixed(2)} د.ع) يقل عن مجموع تكلفة الوحدات المطلوبة (${requiredCostSum.toFixed(2)} د.ع) دون تفعيل السماح بالبيع تحت التكلفة`,
+          doThis: "ارفع سعر الباقة لتغطية التكلفة او فعل خيار السماح بالبيع تحت التكلفة من الادارة العليا",
         }),
       });
     }
@@ -725,6 +811,12 @@ export async function createPromotion(tx: Tx, input: CreatePromotionInput, actor
     discountAmount: input.discountAmount,
     maxDiscountAmount: input.maxDiscountAmount,
     fixedPrice: input.fixedPrice,
+    bundlePrice: input.bundlePrice,
+    bundleMode: input.bundleMode,
+    bundleQuantity: input.bundleQuantity,
+    bogoBuyQuantity: input.bogoBuyQuantity,
+    bogoGetQuantity: input.bogoGetQuantity,
+    bogoGetDiscountPercent: input.bogoGetDiscountPercent,
     tiers: input.tiers,
     targets: input.targets,
   });
@@ -1036,6 +1128,12 @@ export async function updatePromotion(
     discountAmount: mergedAmount,
     maxDiscountAmount: mergedMaxCap,
     fixedPrice: mergedFixedPrice,
+    bundlePrice: mergedBundlePrice,
+    bundleMode: mergedBundleMode,
+    bundleQuantity: mergedBundleQuantity,
+    bogoBuyQuantity: mergedBogoBuyQuantity,
+    bogoGetQuantity: mergedBogoGetQuantity,
+    bogoGetDiscountPercent: mergedBogoGetDiscountPercent,
     tiers: effectiveTiers,
     targets: effectiveTargets,
   });
@@ -1308,6 +1406,16 @@ export async function loadPromotionRuleSnapshot(
         or(isNull(promotions.effectiveTo), sql`${promotions.effectiveTo} >= DATE(${input.todayYmd})`)!,
         or(isNull(promotions.branchId), eq(promotions.branchId, input.branchId))!,
         or(isNull(promotions.customerTier), eq(promotions.customerTier, input.customerTier))!,
+        or(
+          isNull(promotions.campaignId),
+          sql`EXISTS (
+            SELECT 1 FROM ${crmCampaigns}
+            WHERE ${crmCampaigns.id} = ${promotions.campaignId}
+              AND ${crmCampaigns.status} = 'ACTIVE'
+              AND (${crmCampaigns.startsOn} IS NULL OR ${crmCampaigns.startsOn} <= DATE(${input.todayYmd}))
+              AND (${crmCampaigns.endsOn} IS NULL OR ${crmCampaigns.endsOn} >= DATE(${input.todayYmd}))
+          )`,
+        )!,
         channelCondition,
       ),
     )
@@ -2102,8 +2210,19 @@ export async function duplicatePromotion(
   promotionId: number,
   actorUserId: number,
   todayYmd: string,
-  user: { role: string; branchId?: number | null },
+  user: { role: string; branchId?: number | null; isOwner?: boolean },
 ): Promise<number> {
+  const crossBranch = canCrossBranches(user);
+  if (!crossBranch && user.branchId == null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "لا يوجد فرع مسند لحسابك",
+        why: "نسخ العروض الترويجية لغير الادارة العليا يتطلب فرعا تشغيليا مسندا",
+        doThis: "اطلب من مدير النظام اسناد فرع لحسابك ثم اعد المحاولة",
+      }),
+    });
+  }
   const existing = await getPromotionWithTargets(tx, promotionId);
   if (!existing) {
     throw new TRPCError({
@@ -2111,26 +2230,37 @@ export async function duplicatePromotion(
       message: appErrorMessage({
         what: "العرض الترويجي غير موجود",
         why: `لم يتم العثور على العرض برقم ${promotionId}`,
-        doThis: "تأكد من رقم العرض الترويجي أو اختر عرضاً آخر من القائمة",
+        doThis: "تأكد من رقم العرض الترويجي او اختر عرضا اخر من القائمة",
       }),
     });
   }
-  if (user.role !== "admin" && existing.promotion.branchId != null && Number(existing.promotion.branchId) !== Number(user.branchId)) {
+  if (!crossBranch && existing.promotion.branchId != null && Number(existing.promotion.branchId) !== Number(user.branchId)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
         what: "صلاحية غير كافية",
-        why: "العرض الترويجي المطلوب نسخه يخص فرعاً آخر",
-        doThis: "انسخ العروض التابعة لفرعك فقط أو راجع مدير النظام",
+        why: "العرض الترويجي المطلوب نسخه يخص فرعا اخر",
+        doThis: "انسخ العروض التابعة لفرعك فقط او راجع مدير النظام",
       }),
     });
   }
 
   const p = existing.promotion;
+  let targetCampaignId: number | null = p.campaignId ?? null;
+  if (!crossBranch && targetCampaignId != null) {
+    const [campaign] = await tx
+      .select({ branchId: crmCampaigns.branchId })
+      .from(crmCampaigns)
+      .where(eq(crmCampaigns.id, targetCampaignId))
+      .limit(1);
+    if (!campaign || campaign.branchId == null || Number(campaign.branchId) !== Number(user.branchId)) {
+      targetCampaignId = null;
+    }
+  }
   const newName = `نسخة من ${p.name}`.slice(0, 255);
 
   const res = await tx.insert(promotions).values({
-    campaignId: p.campaignId ?? null,
+    campaignId: targetCampaignId,
     name: newName,
     description: p.description ?? null,
     type: p.type,
@@ -2144,14 +2274,14 @@ export async function duplicatePromotion(
     effectiveFrom: new Date(todayYmd),
     effectiveTo: null, // Draft has open end date
     customerTier: p.customerTier ?? null,
-    branchId: user.role === "admin" ? (p.branchId ?? null) : (user.branchId ?? null),
+    branchId: crossBranch ? (p.branchId ?? null) : Number(user.branchId),
     minLineAmount: toDbMoney(p.minLineAmount ?? "0"),
     priority: p.priority ?? 0,
     isActive: false, // Default to inactive draft!
     applicationMode: p.applicationMode,
     channel: p.channel,
     isStoreManaged: p.channel === "STORE_ONLY",
-    allowBelowCost: p.allowBelowCost,
+    allowBelowCost: crossBranch ? Boolean(p.allowBelowCost) : false,
     applyToBaseUnitOnly: p.applyToBaseUnitOnly,
     activeDays: p.activeDays ?? null,
     fixedPrice: p.fixedPrice ? toDbMoney(p.fixedPrice) : null,

@@ -39,7 +39,13 @@ vi.mock("@/lib/trpc", () => ({
       advanceGrant: { useMutation: () => ({ mutate: state.mutate, isPending: false }) },
       advanceCancel: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
     },
-    hrEnterprise: { loans: { cancel: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) } } },
+    hrEnterprise: {
+      loans: {
+        cancel: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
+        review: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
+        disburse: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
+      },
+    },
   },
 }));
 vi.mock("@/components/ui/AppSelect", () => ({

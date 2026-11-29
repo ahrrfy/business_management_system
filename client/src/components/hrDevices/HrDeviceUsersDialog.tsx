@@ -1,5 +1,8 @@
+import { useState } from "react";
 import { MobileDataCard } from "@/components/ui/MobileDataCard";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { AppSelect } from "@/components/ui/AppSelect";
 import {
   Dialog,
@@ -10,7 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
-import { Search } from "lucide-react";
+import { ACTION_LABELS } from "@shared/actionLabels";
 
 export interface DeviceUserItem {
   id: number;
@@ -18,6 +21,7 @@ export interface DeviceUserItem {
   name?: string | null;
   hasBackup?: boolean | number | null;
   employeeId?: number | null;
+  effectiveFrom?: string | null;
 }
 
 export interface HrDeviceUsersDialogProps {
@@ -28,8 +32,8 @@ export interface HrDeviceUsersDialogProps {
   visibleDeviceUsers: DeviceUserItem[];
   deviceUsersLoading: boolean;
   totalDeviceUsers: number;
-  employeeOptions: Array<{ id: number; name: string }>;
-  onMapUser: (enrollId: number, employeeId: number | null) => void;
+  employeeOptions: Array<{ id: number; name: string; hireDate?: string | null }>;
+  onMapUser: (enrollId: number, employeeId: number | null, effectiveFrom?: string | null) => void;
   deviceUsersError: boolean;
   employeeOptionsLoading: boolean;
   employeeOptionsError: boolean;
@@ -55,6 +59,8 @@ export function HrDeviceUsersDialog({
   onRetryUsers,
   onRetryEmployees,
 }: HrDeviceUsersDialogProps) {
+  const [customEffectiveFrom, setCustomEffectiveFrom] = useState("");
+
   const employeeSelect = (u: DeviceUserItem) => (
     <AppSelect
       className="h-9"
@@ -67,9 +73,16 @@ export function HrDeviceUsersDialog({
         employeeOptionsError
       }
       value={u.employeeId ? String(u.employeeId) : ""}
-      onValueChange={(next) =>
-        onMapUser(u.enrollId, next ? Number(next) : null)
-      }
+      onValueChange={(next) => {
+        const nextId = next ? Number(next) : null;
+        if (nextId == null) {
+          onMapUser(u.enrollId, null, null);
+          return;
+        }
+        const emp = employeeOptions.find((e) => e.id === nextId);
+        const from = customEffectiveFrom.trim() || emp?.hireDate || null;
+        onMapUser(u.enrollId, nextId, from);
+      }}
     >
       <option value="">— غير مربوط —</option>
       {u.employeeId &&
@@ -103,13 +116,37 @@ export function HrDeviceUsersDialog({
           <DialogTitle>ربط مستخدمي الجهاز بالموظفين</DialogTitle>
         </DialogHeader>
         <p className="text-[12px] text-muted-foreground -mt-1">
-          كل رقم في الجهاز يقابله موظف في النظام — بعد الربط تُحتسب بصماته
-          حضوراً تلقائياً (حتى السابقة منها). إن كانت القائمة فارغة اسحب
-          المستخدمين من الجهاز بزر «المستخدمون».
+          كل رقم في الجهاز يقابله موظف في النظام — يطبق الربط افتراضيا من تاريخ مباشرة الموظف لمنع اختلاط بصمات موظف سابق حمل الرقم نفسه، او من التاريخ المحدد ادناه.
         </p>
+        <div className="flex flex-wrap items-end gap-2 rounded-md border bg-muted/20 p-2.5">
+          <div className="space-y-1">
+            <Label htmlFor="map-effective-from" className="text-xs">
+              تاريخ بدء احتساب البصمات عند الربط (اختياري — الافتراضي تاريخ المباشرة)
+            </Label>
+            <Input
+              id="map-effective-from"
+              type="date"
+              dir="ltr"
+              value={customEffectiveFrom}
+              onChange={(e) => setCustomEffectiveFrom(e.target.value)}
+              className="h-8 w-44 text-xs"
+            />
+          </div>
+          {customEffectiveFrom && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 text-xs"
+              onClick={() => setCustomEffectiveFrom("")}
+            >
+              استخدام تاريخ المباشرة تلقائيا
+            </Button>
+          )}
+        </div>
         {deviceUsersLoading && (
           <p role="status" className="text-sm">
-            جارٍ تحميل مستخدمي الجهاز…
+            {ACTION_LABELS.loading}
           </p>
         )}
         {deviceUsersError && (
@@ -140,12 +177,12 @@ export function HrDeviceUsersDialog({
         )}
         {employeeOptionsLoading && (
           <p role="status" className="text-sm">
-            جارٍ تحميل خيارات الموظفين…
+            {ACTION_LABELS.loading}
           </p>
         )}
         {isMapping && (
           <p role="status" className="text-sm">
-            جارٍ حفظ الربط وإلحاق البصمات؛ انتظر اكتمال العملية.
+            {ACTION_LABELS.saving}
           </p>
         )}
         <UnifiedSearchInput

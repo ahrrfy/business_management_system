@@ -12,7 +12,8 @@ import {
   requestCostRevaluation,
 } from "../inventory/costRevaluationRequest";
 import { money } from "../money";
-import { createPurchaseOrder, receivePurchase } from "../purchaseService";
+import { createPurchaseOrder } from "../purchaseService";
+import { receivePurchase } from "./helpers/legacyReceiveFixture";
 import {
   decidePurchaseOrderControl,
   submitPurchaseOrderForApproval,

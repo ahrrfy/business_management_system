@@ -11,6 +11,7 @@
 //   • محتوى الإشعار يحوي أعداداً فقط (aggregate) — لا أسماء/أرقام هواتف عملاء (يظهر في شريط الإشعارات).
 //   • Subscription tokens نفسها من browser push service — endpoint وحده ليس هوية (يحتاج VAPID للتوقيع).
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import webpush, {
   type PushSubscription as WebPushSubscription,
 } from "web-push";
@@ -133,43 +134,43 @@ export async function subscribeUserToPush(
   if (!input.endpoint || !input.p256dh || !input.auth) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: "بيانات الاشتراك ناقصة.",
+      message: appErrorMessage({
+        what: "بيانات الاشتراك ناقصة",
+        why: "عنوان نقطة الاستلام ومفاتيح التشفير مطلوبة لتسجيل اشعارات المتصفح",
+        doThis: "اعد تفعيل الاشعارات من المتصفح وحاول مجددا",
+      }),
     });
   }
   const db = requireDb();
-  const existing = await db
-    .select({ id: pushSubscriptions.id, userId: pushSubscriptions.userId })
-    .from(pushSubscriptions)
-    .where(eq(pushSubscriptions.endpoint, input.endpoint))
-    .limit(1);
-  if (existing.length > 0) {
-    if (existing[0].userId !== userId) {
-      // انتحال محاولة إسناد endpoint لغير مالكها ⇒ ارفض بدون تسريب أنّها لمستخدم آخر.
+  const userAgent = input.userAgent ?? null;
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`
+      INSERT INTO pushSubscriptions (userId, endpoint, p256dh, auth, userAgent, revokedAt)
+      VALUES (${userId}, ${input.endpoint}, ${input.p256dh}, ${input.auth}, ${userAgent}, NULL)
+      ON DUPLICATE KEY UPDATE
+        p256dh = IF(userId = VALUES(userId), VALUES(p256dh), p256dh),
+        auth = IF(userId = VALUES(userId), VALUES(auth), auth),
+        userAgent = IF(userId = VALUES(userId), VALUES(userAgent), userAgent),
+        revokedAt = IF(userId = VALUES(userId), NULL, revokedAt)
+    `);
+    const [saved] = await tx
+      .select({ id: pushSubscriptions.id, userId: pushSubscriptions.userId })
+      .from(pushSubscriptions)
+      .where(eq(pushSubscriptions.endpoint, input.endpoint))
+      .for("update")
+      .limit(1);
+    if (!saved || saved.userId !== userId) {
       throw new TRPCError({
         code: "CONFLICT",
-        message: "الاشتراك مربوط بحساب آخر.",
+        message: appErrorMessage({
+          what: "الاشتراك مربوط بحساب آخر",
+          why: "نقطة اشعارات هذا المتصفح مسجلة لحساب مستخدم اخر في النظام",
+          doThis: "الغي اشتراك الاشعارات من اعدادات المتصفح ثم اعد التفعيل بحسابك",
+        }),
       });
     }
-    await db
-      .update(pushSubscriptions)
-      .set({
-        p256dh: input.p256dh,
-        auth: input.auth,
-        userAgent: input.userAgent ?? null,
-        revokedAt: null, // إن كانت مُبطَلة سابقاً، أعِد تفعيلها.
-      })
-      .where(eq(pushSubscriptions.id, existing[0].id));
-    return { id: existing[0].id };
-  }
-  const res = await db.insert(pushSubscriptions).values({
-    userId,
-    endpoint: input.endpoint,
-    p256dh: input.p256dh,
-    auth: input.auth,
-    userAgent: input.userAgent ?? null,
+    return { id: Number(saved.id) };
   });
-  const id = (res as unknown as [{ insertId: number }])[0].insertId;
-  return { id };
 }
 
 /** إبطال اشتراك — يُنادى من واجهة «إيقاف الإشعارات» أو تلقائياً عند 410. */
@@ -202,19 +203,16 @@ export async function claimDailyPushSlot(
 ): Promise<boolean> {
   const db = requireDb();
   try {
-    await db.execute(sql`
+    const [header] = await db.execute(sql`
       INSERT IGNORE INTO pushDailyClaim (userId, pushClaimKind, claimDay)
       VALUES (${userId}, ${kind}, UTC_DATE())
     `);
-    // نتحقّق: هل نحن أدخلنا؟ نطلب الصفّ ونقارن claimedAt بالثواني القليلة الأخيرة (المكسِب).
-    // أبسط: SELECT ROW_COUNT() — على mysql2 يعيد 1 عند INSERT فعلي، 0 عند التجاهل (duplicate).
-    const [r] = await db.execute(sql`SELECT ROW_COUNT() AS n`);
-    const n = Number((r as unknown as Array<{ n: number }>)[0]?.n ?? 0);
-    return n === 1;
+    const affected = Number(
+      (header as unknown as { affectedRows?: number })?.affectedRows ?? 0,
+    );
+    return affected === 1;
   } catch {
-    // فشل قاعدة عابر ⇒ نتصرّف كأنّ الحجز مُتاح (نُعطي الأولوية للإرسال المفقود، القيود الأخرى تحمي).
-    // في الواقع ROW_COUNT بعد INSERT IGNORE على PK duplicate يُعيد 0 ولا يرمي.
-    return true;
+    return false;
   }
 }
 
@@ -253,10 +251,16 @@ interface SendResultRecord {
 export async function sendPushToUser(
   userId: number,
   payload: AppPushPayload,
-): Promise<{ sent: number; goneRevoked: number; failed: number }> {
+  options?: { excludeSubscriptionIds?: ReadonlySet<number> },
+): Promise<{
+  sent: number;
+  goneRevoked: number;
+  failed: number;
+  deliveredSubscriptionIds?: number[];
+}> {
   ensureVapidConfigured();
   const db = requireDb();
-  const subs = await db
+  const allSubs = await db
     .select({
       id: pushSubscriptions.id,
       endpoint: pushSubscriptions.endpoint,
@@ -270,8 +274,13 @@ export async function sendPushToUser(
         isNull(pushSubscriptions.revokedAt),
       ),
     );
+  const subs = options?.excludeSubscriptionIds?.size
+    ? allSubs.filter((s) => !options.excludeSubscriptionIds!.has(Number(s.id)))
+    : allSubs;
 
-  if (subs.length === 0) return { sent: 0, goneRevoked: 0, failed: 0 };
+  if (subs.length === 0) {
+    return { sent: 0, goneRevoked: 0, failed: 0, deliveredSubscriptionIds: [] };
+  }
 
   const body = JSON.stringify(payload);
 
@@ -333,23 +342,29 @@ export async function sendPushToUser(
         statusCode: record.statusCode,
         errorMessage: record.errorMessage,
       });
-      return outcome;
+      return { outcome, subscriptionId: Number(s.id) };
     }),
   );
 
   let sent = 0,
     goneRevoked = 0,
     failed = 0;
+  const deliveredSubscriptionIds: number[] = [];
   for (const r of settled) {
     // كل عنصر داخل map مُعالَج (try/catch شامل) ⇒ لا يُفترَض "rejected" هنا إطلاقاً، لكن نُبقي
     // مساراً آمناً (يُحتسَب "failed") لو نجم خطأ غير متوقَّع خارج المنطقة المحروسة (مثل db.insert).
     if (r.status === "fulfilled") {
-      if (r.value === "SENT") sent++;
-      else if (r.value === "FAILED_GONE") goneRevoked++;
-      else failed++;
+      if (r.value.outcome === "SENT") {
+        sent++;
+        deliveredSubscriptionIds.push(r.value.subscriptionId);
+      } else if (r.value.outcome === "FAILED_GONE") {
+        goneRevoked++;
+      } else {
+        failed++;
+      }
     } else {
       failed++;
     }
   }
-  return { sent, goneRevoked, failed };
+  return { sent, goneRevoked, failed, deliveredSubscriptionIds };
 }

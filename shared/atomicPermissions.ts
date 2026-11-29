@@ -820,164 +820,6 @@ const BASE_ATOMIC_PERMISSION_DEFINITIONS: AtomicPermissionDefinition[] = [
   // --------------------------------------------------------------------------
   // 5. purchasing (المشتريات والموردين والمطابقة الثلاثية)
   // --------------------------------------------------------------------------
-  {
-    key: "purchasing.supplier.view",
-    domain: "purchasing",
-    resource: "supplier",
-    action: "view",
-    standardAction: "view",
-    label: "استعراض قائمة الموردين وسجلاتهم",
-    labelAr: "استعراض قائمة الموردين وسجلاتهم",
-    description: "معاينة ملفات الموردين والأرصدة القائمة وعناوينهم",
-    descriptionAr: "معاينة ملفات الموردين والأرصدة القائمة وعناوينهم",
-    sensitivity: "normal",
-    legacyModule: "suppliers",
-  },
-  {
-    key: "purchasing.supplier.create",
-    domain: "purchasing",
-    resource: "supplier",
-    action: "create",
-    standardAction: "create",
-    label: "إضافة مورد جديد للنظام",
-    labelAr: "إضافة مورد جديد للنظام",
-    description: "فتح حساب مورد جديد وتسجيل بياناته التجارية وشروط الدفع",
-    descriptionAr: "فتح حساب مورد جديد وتسجيل بياناته التجارية وشروط الدفع",
-    sensitivity: "normal",
-    legacyModule: "suppliers",
-  },
-  {
-    key: "purchasing.supplier.update",
-    domain: "purchasing",
-    resource: "supplier",
-    action: "update",
-    standardAction: "edit",
-    label: "تعديل بيانات مورد قائم",
-    labelAr: "تعديل بيانات مورد قائم",
-    description: "تحديث معلومات الاتصال، الحسابات المصرفية، أو شروط التعامل",
-    descriptionAr: "تحديث معلومات الاتصال، الحسابات المصرفية، أو شروط التعامل",
-    sensitivity: "medium",
-    legacyModule: "suppliers",
-  },
-  {
-    key: "purchasing.po.create",
-    domain: "purchasing",
-    resource: "po",
-    action: "create",
-    standardAction: "create",
-    label: "إنشاء مسودة أمر شراء جديد",
-    labelAr: "إنشاء مسودة أمر شراء جديد",
-    description: "إعداد مسودة طلب شراء بضاعة أو مواد خام من مورد محدد",
-    descriptionAr: "إعداد مسودة طلب شراء بضاعة أو مواد خام من مورد محدد",
-    sensitivity: "normal",
-    legacyModule: "purchases",
-  },
-  {
-    key: "purchasing.po.confirm",
-    domain: "purchasing",
-    resource: "po",
-    action: "confirm",
-    standardAction: "approve",
-    label: "اعتماد وإرسال أمر الشراء للمورد",
-    labelAr: "اعتماد وإرسال أمر الشراء للمورد",
-    description: "الموافقة الرسمية على أمر الشراء وتثبيته كالتزام تعاقدي مع المورد",
-    descriptionAr: "الموافقة الرسمية على أمر الشراء وتثبيته كالتزام تعاقدي مع المورد",
-    sensitivity: "medium",
-    legacyModule: "purchases",
-  },
-  {
-    key: "purchasing.po.print",
-    domain: "purchasing",
-    resource: "po",
-    action: "print",
-    standardAction: "print",
-    label: "طباعة أمر الشراء الرسمي",
-    labelAr: "طباعة أمر الشراء الرسمي",
-    description: "طباعة نسخة أمر الشراء المعتمد لإرسالها للمورد",
-    descriptionAr: "طباعة نسخة أمر الشراء المعتمد لإرسالها للمورد",
-    sensitivity: "normal",
-    legacyModule: "purchases",
-  },
-  {
-    key: "purchasing.po.cancel",
-    domain: "purchasing",
-    resource: "po",
-    action: "cancel",
-    standardAction: "cancel",
-    label: "إلغاء أمر شراء قائم",
-    labelAr: "إلغاء أمر شراء قائم",
-    description: "إلغاء أمر شراء قبل وصول البضاعة أو قبل تنفيذ الشحنة",
-    descriptionAr: "إلغاء أمر شراء قبل وصول البضاعة أو قبل تنفيذ الشحنة",
-    sensitivity: "medium",
-    legacyModule: "purchases",
-  },
-  {
-    key: "purchasing.grn.receive",
-    domain: "purchasing",
-    resource: "grn",
-    action: "receive",
-    standardAction: "create",
-    label: "إثبات استلام الشحنة وإصدار إذن الاستلام",
-    labelAr: "إثبات استلام الشحنة وإصدار إذن الاستلام",
-    description: "توثيق وصول بضاعة الشراء للمخزن وإصدار مذكرة استلام بضاعة (GRN)",
-    descriptionAr: "توثيق وصول بضاعة الشراء للمخزن وإصدار مذكرة استلام بضاعة (GRN)",
-    sensitivity: "normal",
-    legacyModule: "purchases",
-  },
-  {
-    key: "purchasing.invoice.match",
-    domain: "purchasing",
-    resource: "invoice",
-    action: "match",
-    standardAction: "edit",
-    label: "مطابقة فاتورة المورد مع إذن الاستلام والأمر",
-    labelAr: "مطابقة فاتورة المورد مع إذن الاستلام والأمر",
-    description: "إجراء المطابقة الثلاثية وإثبات فاتورة الشراء في ذمة المورد",
-    descriptionAr: "إجراء المطابقة الثلاثية وإثبات فاتورة الشراء في ذمة المورد",
-    sensitivity: "medium",
-    legacyModule: "purchases",
-  },
-  {
-    key: "purchasing.return.create",
-    domain: "purchasing",
-    resource: "return",
-    action: "create",
-    standardAction: "create",
-    label: "إنشاء مرتجع بضاعة لمورد خارجي",
-    labelAr: "إنشاء مرتجع بضاعة لمورد خارجي",
-    description: "إرجاع بضاعة معيبة أو فائضة للمورد وإنشاء إشعار خصم على حسابه",
-    descriptionAr: "إرجاع بضاعة معيبة أو فائضة للمورد وإنشاء إشعار خصم على حسابه",
-    sensitivity: "medium",
-    legacyModule: "purchases",
-  },
-  {
-    key: "purchasing.payment.request",
-    domain: "purchasing",
-    resource: "payment",
-    action: "request",
-    standardAction: "create",
-    label: "تقديم طلب سداد مستحقات مورد (Maker)",
-    labelAr: "تقديم طلب سداد مستحقات مورد (Maker)",
-    description: "طلب صرف دفعة مالية للمورد بناءً على فواتير مستحقة الدفع",
-    descriptionAr: "طلب صرف دفعة مالية للمورد بناءً على فواتير مستحقة الدفع",
-    sensitivity: "normal",
-    legacyModule: "purchases",
-    sodGroup: "purchasing_payment",
-  },
-  {
-    key: "purchasing.payment.approve",
-    domain: "purchasing",
-    resource: "payment",
-    action: "approve",
-    standardAction: "approve",
-    label: "اعتماد صرف مستحقات المورد (Checker)",
-    labelAr: "اعتماد صرف مستحقات المورد (Checker)",
-    description: "المصادقة النهائية على سداد دفعة المورد وإحالتها للخزينة",
-    descriptionAr: "المصادقة النهائية على سداد دفعة المورد وإحالتها للخزينة",
-    sensitivity: "high",
-    legacyModule: "treasury",
-    sodGroup: "purchasing_payment",
-  },
 
   // --------------------------------------------------------------------------
   // 6. treasury (الخزينة والمالية والسندات والمصروفات)
@@ -2256,206 +2098,6 @@ const BASE_ATOMIC_PERMISSION_DEFINITIONS: AtomicPermissionDefinition[] = [
     isSpecialOperation: true,
   },
   {
-    key: "purchasing.supplier.block",
-    domain: "purchasing",
-    resource: "supplier",
-    action: "block",
-    standardAction: "cancel",
-    label: "حظر أو تجميد التعامل مع المورد",
-    labelAr: "حظر أو تجميد التعامل مع المورد",
-    description: "منع إصدار أوامر شراء أو فواتير جديدة للمورد المحظور",
-    descriptionAr: "منع إصدار أوامر شراء أو فواتير جديدة للمورد المحظور",
-    sensitivity: "high",
-    legacyModule: "suppliers",
-    isSpecialOperation: true,
-  },
-  {
-    key: "purchasing.supplier.statement",
-    domain: "purchasing",
-    resource: "supplier",
-    action: "statement",
-    standardAction: "view",
-    label: "استخراج وطباعة كشف حساب المورد",
-    labelAr: "استخراج وطباعة كشف حساب المورد",
-    description: "كشف حركات وفواتير وسندات الصرف الخاصة بالمورد ومطابقة الرصيد",
-    descriptionAr: "كشف حركات وفواتير وسندات الصرف الخاصة بالمورد ومطابقة الرصيد",
-    sensitivity: "normal",
-    legacyModule: "suppliers",
-      },
-  {
-    key: "purchasing.supplier.export",
-    domain: "purchasing",
-    resource: "supplier",
-    action: "export",
-    standardAction: "export",
-    label: "تصدير دليل وبيانات الموردين",
-    labelAr: "تصدير دليل وبيانات الموردين",
-    description: "تصدير قائمة الموردين وبيانات التواصل إلى ملف خارجي",
-    descriptionAr: "تصدير قائمة الموردين وبيانات التواصل إلى ملف خارجي",
-    sensitivity: "medium",
-    legacyModule: "suppliers",
-      },
-  {
-    key: "purchasing.po.view",
-    domain: "purchasing",
-    resource: "po",
-    action: "view",
-    standardAction: "view",
-    label: "استعراض أوامر الشراء",
-    labelAr: "استعراض أوامر الشراء",
-    description: "عرض سجل وتفاصيل أوامر الشراء وحالات التوريد",
-    descriptionAr: "عرض سجل وتفاصيل أوامر الشراء وحالات التوريد",
-    sensitivity: "normal",
-    legacyModule: "purchases",
-      },
-  {
-    key: "purchasing.po.edit",
-    domain: "purchasing",
-    resource: "po",
-    action: "edit",
-    standardAction: "edit",
-    label: "تعديل بنود أمر الشراء قيد الإعداد",
-    labelAr: "تعديل بنود أمر الشراء قيد الإعداد",
-    description: "تعديل الكميات والأسعار المتفق عليها قبل الاعتماد النهائي",
-    descriptionAr: "تعديل الكميات والأسعار المتفق عليها قبل الاعتماد النهائي",
-    sensitivity: "normal",
-    legacyModule: "purchases",
-      },
-  {
-    key: "purchasing.grn.view",
-    domain: "purchasing",
-    resource: "grn",
-    action: "view",
-    standardAction: "view",
-    label: "استعراض أذونات استلام البضاعة GRN",
-    labelAr: "استعراض أذونات استلام البضاعة GRN",
-    description: "متابعة أذونات الفحص والاستلام المخزني للشحنات الواردة",
-    descriptionAr: "متابعة أذونات الفحص والاستلام المخزني للشحنات الواردة",
-    sensitivity: "normal",
-    legacyModule: "purchases",
-      },
-  {
-    key: "purchasing.grn.reverse",
-    domain: "purchasing",
-    resource: "grn",
-    action: "reverse",
-    standardAction: "cancel",
-    label: "إلغاء وعكس إذن استلام بضاعة واردة",
-    labelAr: "إلغاء وعكس إذن استلام بضاعة واردة",
-    description: "إلغاء إذن الاستلام في حال وجود خطأ في العد أو رفض الشحنة",
-    descriptionAr: "إلغاء إذن الاستلام في حال وجود خطأ في العد أو رفض الشحنة",
-    sensitivity: "high",
-    legacyModule: "purchases",
-    isSpecialOperation: true,
-  },
-  {
-    key: "purchasing.grn.print",
-    domain: "purchasing",
-    resource: "grn",
-    action: "print",
-    standardAction: "print",
-    label: "طباعة إذن الاستلام المخزني الرسمي",
-    labelAr: "طباعة إذن الاستلام المخزني الرسمي",
-    description: "طباعة محضر فحص واستلام الشحنة وتوقيع أمين المستودع",
-    descriptionAr: "طباعة محضر فحص واستلام الشحنة وتوقيع أمين المستودع",
-    sensitivity: "normal",
-    legacyModule: "purchases",
-      },
-  {
-    key: "purchasing.invoice.view",
-    domain: "purchasing",
-    resource: "invoice",
-    action: "view",
-    standardAction: "view",
-    label: "استعراض فواتير المشتريات من الموردين",
-    labelAr: "استعراض فواتير المشتريات من الموردين",
-    description: "عرض ومراجعة فواتير الموردين المسجلة واستحقاقاتها",
-    descriptionAr: "عرض ومراجعة فواتير الموردين المسجلة واستحقاقاتها",
-    sensitivity: "normal",
-    legacyModule: "purchases",
-      },
-  {
-    key: "purchasing.invoice.create",
-    domain: "purchasing",
-    resource: "invoice",
-    action: "create",
-    standardAction: "create",
-    label: "تسجيل فاتورة شراء جديدة من مورد",
-    labelAr: "تسجيل فاتورة شراء جديدة من مورد",
-    description: "إدخال فاتورة المورد وربطها بأمر الشراء وإذن الاستلام",
-    descriptionAr: "إدخال فاتورة المورد وربطها بأمر الشراء وإذن الاستلام",
-    sensitivity: "normal",
-    legacyModule: "purchases",
-      },
-  {
-    key: "purchasing.invoice.approve",
-    domain: "purchasing",
-    resource: "invoice",
-    action: "approve",
-    standardAction: "approve",
-    label: "اعتماد فاتورة المشتريات للصرف المالي",
-    labelAr: "اعتماد فاتورة المشتريات للصرف المالي",
-    description: "الموافقة النهائية على صحة الفاتورة ومطابقتها للصرف",
-    descriptionAr: "الموافقة النهائية على صحة الفاتورة ومطابقتها للصرف",
-    sensitivity: "high",
-    legacyModule: "purchases",
-    isSpecialOperation: true,
-  },
-  {
-    key: "purchasing.return.view",
-    domain: "purchasing",
-    resource: "return",
-    action: "view",
-    standardAction: "view",
-    label: "استعراض مرتجعات المشتريات",
-    labelAr: "استعراض مرتجعات المشتريات",
-    description: "متابعة البضائع المعادة للموردين وإشعارات الخصم",
-    descriptionAr: "متابعة البضائع المعادة للموردين وإشعارات الخصم",
-    sensitivity: "normal",
-    legacyModule: "purchases",
-      },
-  {
-    key: "purchasing.return.approve",
-    domain: "purchasing",
-    resource: "return",
-    action: "approve",
-    standardAction: "approve",
-    label: "اعتماد مرتجع المشتريات والإشعار المدين",
-    labelAr: "اعتماد مرتجع المشتريات والإشعار المدين",
-    description: "الموافقة على إعادة البضاعة واسترداد المبالغ من المورد",
-    descriptionAr: "الموافقة على إعادة البضاعة واسترداد المبالغ من المورد",
-    sensitivity: "high",
-    legacyModule: "purchases",
-    isSpecialOperation: true,
-  },
-  {
-    key: "purchasing.payment.view",
-    domain: "purchasing",
-    resource: "payment",
-    action: "view",
-    standardAction: "view",
-    label: "استعراض سجل مدفوعات الموردين",
-    labelAr: "استعراض سجل مدفوعات الموردين",
-    description: "متابعة الدفعات المسددة للموردين وأرصدة الديون المتبقية",
-    descriptionAr: "متابعة الدفعات المسددة للموردين وأرصدة الديون المتبقية",
-    sensitivity: "normal",
-    legacyModule: "purchases",
-      },
-  {
-    key: "purchasing.charges.allocate",
-    domain: "purchasing",
-    resource: "charges",
-    action: "allocate",
-    standardAction: "edit",
-    label: "توزيع مصاريف الشحن والجمارك على الأصناف",
-    labelAr: "توزيع مصاريف الشحن والجمارك على الأصناف",
-    description: "احتساب وتوزيع التكاليف الإضافية للشحنة على سعر تكلفة المخزون",
-    descriptionAr: "احتساب وتوزيع التكاليف الإضافية للشحنة على سعر تكلفة المخزون",
-    sensitivity: "high",
-    legacyModule: "purchases",
-    isSpecialOperation: true,
-  },
-  {
     key: "treasury.cashbox.transfer",
     domain: "treasury",
     resource: "cashbox",
@@ -3282,32 +2924,16 @@ export const operationalCapsSchema = z.object({
   maxServiceChargeAmountIqd: moneyCapStringSchema,
 });
 
-export interface SensitiveDataMasking {
-  maskPurchaseCost?: boolean | null;
-  maskProfitMargin?: boolean | null;
-  maskSupplierPhone?: boolean | null;
-  maskCustomerContact?: boolean | null;
-}
-
-export const sensitiveDataMaskingSchema = z.object({
-  maskPurchaseCost: z.boolean().nullable().optional(),
-  maskProfitMargin: z.boolean().nullable().optional(),
-  maskSupplierPhone: z.boolean().nullable().optional(),
-  maskCustomerContact: z.boolean().nullable().optional(),
-});
-
 export interface PermissionEnvelope {
   modules?: Record<string, "FULL" | "READ" | "NONE">;
   atomic?: AtomicPermissionsMap;
   caps?: OperationalCaps;
-  masking?: SensitiveDataMasking;
 }
 
 export const permissionEnvelopeSchema = z.object({
   modules: z.record(z.string(), z.enum(["FULL", "READ", "NONE"])).optional(),
   atomic: atomicPermissionsMapSchema.optional(),
   caps: operationalCapsSchema.optional(),
-  masking: sensitiveDataMaskingSchema.optional(),
 });
 
 // ============================================================================
@@ -3334,19 +2960,6 @@ export const DEFAULT_UNLIMITED_CAPS: Required<OperationalCaps> = {
   maxRefundAmountIqd: null,
 };
 
-export const DEFAULT_MASKING_ALL_TRUE: Required<SensitiveDataMasking> = {
-  maskPurchaseCost: true,
-  maskProfitMargin: true,
-  maskSupplierPhone: true,
-  maskCustomerContact: true,
-};
-
-export const DEFAULT_MASKING_ALL_FALSE: Required<SensitiveDataMasking> = {
-  maskPurchaseCost: false,
-  maskProfitMargin: false,
-  maskSupplierPhone: false,
-  maskCustomerContact: false,
-};
 
 function createEmptyAtomicMap(): AtomicPermissionsMap {
   const map: AtomicPermissionsMap = {};
@@ -3418,18 +3031,16 @@ const MANAGER_KEYS: AtomicPermissionKey[] = [
   "inventory.adjustment.approve",
   "inventory.scrap.write_off",
   "inventory.barcode.print",
-  "purchasing.supplier.view",
-  "purchasing.supplier.create",
-  "purchasing.supplier.update",
-  "purchasing.po.create",
-  "purchasing.po.confirm",
-  "purchasing.po.print",
-  "purchasing.po.cancel",
-  "purchasing.grn.receive",
-  "purchasing.invoice.match",
-  "purchasing.return.create",
-  "purchasing.payment.request",
-  "purchasing.payment.approve",
+  "purchasing.goods_receipt_reversal.view",
+  "purchasing.goods_receipt_reversal.create",
+  "purchasing.goods_receipt_reversal.approve",
+  "purchasing.supplier_invoice_approval.view",
+  "purchasing.supplier_invoice_approval.approve",
+  "purchasing.supplier_invoice_approval.reject",
+  "purchasing.supplier_invoice_approval.audit",
+  "purchasing.integrity.view",
+  "purchasing.integrity.audit_run",
+  "purchasing.integrity.resolve_anomaly",
   "treasury.cashbox.view",
   "treasury.voucher_in.create",
   "treasury.voucher_in.cancel",
@@ -3440,6 +3051,11 @@ const MANAGER_KEYS: AtomicPermissionKey[] = [
   "treasury.expense.approve",
   "treasury.transfer.execute",
   "treasury.shift.reconcile",
+  "treasury.exchange.view",
+  "treasury.exchange.create",
+  "treasury.exchange.exchange_rate",
+  "treasury.exchange.settle",
+  "treasury.exchange.statement",
   "fieldsales.visit.record",
   "fieldsales.quote.create",
   "fieldsales.quote.discount",
@@ -3480,16 +3096,12 @@ const ACCOUNTANT_KEYS: AtomicPermissionKey[] = [
   "inventory.stocktake.record",
   "inventory.stocktake.approve",
   "inventory.adjustment.approve",
-  "purchasing.supplier.view",
-  "purchasing.supplier.create",
-  "purchasing.supplier.update",
-  "purchasing.po.create",
-  "purchasing.po.confirm",
-  "purchasing.po.print",
-  "purchasing.invoice.match",
-  "purchasing.return.create",
-  "purchasing.payment.request",
-  "purchasing.payment.approve",
+  "purchasing.goods_receipt_reversal.view",
+  "purchasing.supplier_invoice_approval.view",
+  "purchasing.supplier_invoice_approval.approve",
+  "purchasing.supplier_invoice_approval.reject",
+  "purchasing.supplier_invoice_approval.audit",
+  "purchasing.integrity.view",
   "treasury.cashbox.view",
   "treasury.voucher_in.create",
   "treasury.voucher_in.cancel",
@@ -3501,6 +3113,11 @@ const ACCOUNTANT_KEYS: AtomicPermissionKey[] = [
   "treasury.transfer.execute",
   "treasury.shift.reconcile",
   "treasury.period.lock",
+  "treasury.exchange.view",
+  "treasury.exchange.create",
+  "treasury.exchange.exchange_rate",
+  "treasury.exchange.settle",
+  "treasury.exchange.statement",
   "fieldsales.statement.view",
   "fieldsales.price_tier.view",
   "delivery.cod.settle",
@@ -3607,23 +3224,14 @@ const WAREHOUSE_KEYS: AtomicPermissionKey[] = [
   "inventory.stocktake.record",
   "inventory.adjustment.request",
   "inventory.barcode.print",
-  "purchasing.grn.receive",
-  "purchasing.supplier.view",
   "workshop.material.consume",
 ];
 
 const PURCHASING_KEYS: AtomicPermissionKey[] = [
-  "purchasing.supplier.view",
-  "purchasing.supplier.create",
-  "purchasing.supplier.update",
-  "purchasing.po.create",
-  "purchasing.po.confirm",
-  "purchasing.po.print",
-  "purchasing.po.cancel",
-  "purchasing.grn.receive",
-  "purchasing.invoice.match",
-  "purchasing.return.create",
-  "purchasing.payment.request",
+  "purchasing.goods_receipt_reversal.view",
+  "purchasing.goods_receipt_reversal.create",
+  "purchasing.supplier_invoice_approval.view",
+  "purchasing.integrity.view",
   "inventory.balance.view",
   "inventory.item.view",
 ];
@@ -3671,8 +3279,11 @@ const AUDITOR_KEYS: AtomicPermissionKey[] = [
   "workshop.job.view",
   "inventory.balance.view",
   "inventory.item.view",
-  "purchasing.supplier.view",
+  "purchasing.goods_receipt_reversal.view",
+  "purchasing.supplier_invoice_approval.view",
+  "purchasing.integrity.view",
   "treasury.cashbox.view",
+  "treasury.exchange.view",
   "fieldsales.statement.view",
   "fieldsales.price_tier.view",
   "delivery.parcel.view",
@@ -3779,59 +3390,6 @@ export const ROLE_DEFAULT_OPERATIONAL_CAPS: Record<string, Required<OperationalC
   user: { ...DEFAULT_ZERO_CAPS },
 };
 
-export const ROLE_DEFAULT_DATA_MASKING: Record<string, Required<SensitiveDataMasking>> = {
-  admin: { ...DEFAULT_MASKING_ALL_FALSE },
-  manager: { ...DEFAULT_MASKING_ALL_FALSE },
-  accountant: { ...DEFAULT_MASKING_ALL_FALSE },
-  purchasing: {
-    maskPurchaseCost: false,
-    maskProfitMargin: true,
-    maskSupplierPhone: false,
-    maskCustomerContact: true,
-  },
-  auditor: { ...DEFAULT_MASKING_ALL_FALSE },
-  cashier: {
-    maskPurchaseCost: true,
-    maskProfitMargin: true,
-    maskSupplierPhone: true,
-    maskCustomerContact: false,
-  },
-  retail_cashier: {
-    maskPurchaseCost: true,
-    maskProfitMargin: true,
-    maskSupplierPhone: true,
-    maskCustomerContact: false,
-  },
-  print_cashier: {
-    maskPurchaseCost: true,
-    maskProfitMargin: true,
-    maskSupplierPhone: true,
-    maskCustomerContact: false,
-  },
-  reception_clerk: {
-    maskPurchaseCost: true,
-    maskProfitMargin: true,
-    maskSupplierPhone: true,
-    maskCustomerContact: false,
-  },
-  sales_rep: {
-    maskPurchaseCost: true,
-    maskProfitMargin: true,
-    maskSupplierPhone: true,
-    maskCustomerContact: false,
-  },
-  courier: {
-    maskPurchaseCost: true,
-    maskProfitMargin: true,
-    maskSupplierPhone: true,
-    maskCustomerContact: false,
-  },
-  warehouse: { ...DEFAULT_MASKING_ALL_TRUE },
-  print_operator: { ...DEFAULT_MASKING_ALL_TRUE },
-  user: { ...DEFAULT_MASKING_ALL_TRUE },
-};
-
-export const ROLE_DEFAULT_SENSITIVE_MASKING = ROLE_DEFAULT_DATA_MASKING;
 
 // ============================================================================
 // ٥. دوال حل واشتقاق الصلاحيات والسقوف (Resolution Engine)
@@ -3928,55 +3486,6 @@ export function resolveOperationalCaps(
   return resolved;
 }
 
-export function resolveSensitiveDataMasking(
-  role: string,
-  roleMasking?: SensitiveDataMasking | null,
-  userMaskingOverrides?: SensitiveDataMasking | null,
-): Required<SensitiveDataMasking> {
-  const baseMasking =
-    ROLE_DEFAULT_DATA_MASKING[role] ?? DEFAULT_MASKING_ALL_TRUE;
-  const resolved: Required<SensitiveDataMasking> = { ...baseMasking };
-
-  if (roleMasking && typeof roleMasking === "object") {
-    if (roleMasking.maskPurchaseCost !== undefined && roleMasking.maskPurchaseCost !== null) {
-      resolved.maskPurchaseCost = roleMasking.maskPurchaseCost;
-    }
-    if (roleMasking.maskProfitMargin !== undefined && roleMasking.maskProfitMargin !== null) {
-      resolved.maskProfitMargin = roleMasking.maskProfitMargin;
-    }
-    if (roleMasking.maskSupplierPhone !== undefined && roleMasking.maskSupplierPhone !== null) {
-      resolved.maskSupplierPhone = roleMasking.maskSupplierPhone;
-    }
-    if (roleMasking.maskCustomerContact !== undefined && roleMasking.maskCustomerContact !== null) {
-      resolved.maskCustomerContact = roleMasking.maskCustomerContact;
-    }
-  }
-
-  if (userMaskingOverrides && typeof userMaskingOverrides === "object") {
-    if (userMaskingOverrides.maskPurchaseCost !== undefined && userMaskingOverrides.maskPurchaseCost !== null) {
-      resolved.maskPurchaseCost = userMaskingOverrides.maskPurchaseCost;
-    }
-    if (userMaskingOverrides.maskProfitMargin !== undefined && userMaskingOverrides.maskProfitMargin !== null) {
-      resolved.maskProfitMargin = userMaskingOverrides.maskProfitMargin;
-    }
-    if (userMaskingOverrides.maskSupplierPhone !== undefined && userMaskingOverrides.maskSupplierPhone !== null) {
-      resolved.maskSupplierPhone = userMaskingOverrides.maskSupplierPhone;
-    }
-    if (userMaskingOverrides.maskCustomerContact !== undefined && userMaskingOverrides.maskCustomerContact !== null) {
-      resolved.maskCustomerContact = userMaskingOverrides.maskCustomerContact;
-    }
-  }
-
-  return resolved;
-}
-
-export function hasAtomicPermission(
-  permissionsMap: AtomicPermissionsMap | null | undefined,
-  key: AtomicPermissionKey,
-): boolean {
-  if (!permissionsMap) return false;
-  return permissionsMap[key] === true;
-}
 
 // ============================================================================
 // ٦. دوال التوافق الرجعي 100% مع الوحدات الـ29 (Backward Compatibility)
@@ -4072,8 +3581,9 @@ export function deriveLegacyModulesFromAtomic(
     result.reports = "NONE";
   }
 
-  // customers (alias for crm)
+  // customers (alias for crm) & suppliers (derived with purchases)
   result.customers = result.crm ?? "NONE";
+  result.suppliers = result.suppliers ?? result.purchases ?? "NONE";
 
   // channels
   if (hasManagerAuthority || map["pos.invoice.create"] === true || map["reception.order.create"] === true) {
@@ -4142,7 +3652,7 @@ export function deriveLegacyModulesFromAtomic(
     map["inventory.transfer.create"] === true
   ) {
     result.consignments = "FULL";
-  } else if (map["purchasing.supplier.view"] === true || map["governance.audit.view"] === true) {
+  } else if (map["purchasing.integrity.view"] === true || map["governance.audit.view"] === true) {
     result.consignments = "READ";
   } else {
     result.consignments = "NONE";
@@ -4165,7 +3675,7 @@ export function deriveLegacyModulesFromAtomic(
     !map["pos.invoice.create"]
   ) {
     result.gifts = "FULL";
-  } else if (map["purchasing.supplier.view"] === true || map["governance.audit.view"] === true) {
+  } else if (map["purchasing.integrity.view"] === true || map["governance.audit.view"] === true) {
     result.gifts = "READ";
   } else {
     result.gifts = "NONE";
@@ -4241,7 +3751,7 @@ export function isPermissionEnvelope(value: unknown): value is PermissionEnvelop
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const obj = value as Record<string, unknown>;
   return (
-    "atomic" in obj || "caps" in obj || "masking" in obj || "modules" in obj
+    "atomic" in obj || "caps" in obj || "modules" in obj
   );
 }
 
@@ -4253,12 +3763,9 @@ export function normalizePermissionsInput(
   legacyModules: Record<string, LegacyAccessLevel>;
   atomic: AtomicPermissionsMap;
   caps: Required<OperationalCaps>;
-  masking: Required<SensitiveDataMasking>;
 } {
   const defaultCaps =
     ROLE_DEFAULT_OPERATIONAL_CAPS[baseRole] ?? DEFAULT_ZERO_CAPS;
-  const defaultMasking =
-    ROLE_DEFAULT_DATA_MASKING[baseRole] ?? DEFAULT_MASKING_ALL_TRUE;
 
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     const atomic = resolveAtomicPermissions(baseRole);
@@ -4268,7 +3775,6 @@ export function normalizePermissionsInput(
       legacyModules: legacy,
       atomic,
       caps: defaultCaps,
-      masking: defaultMasking,
     };
   }
 
@@ -4284,7 +3790,6 @@ export function normalizePermissionsInput(
       legacyModules: legacy,
       atomic,
       caps: defaultCaps,
-      masking: defaultMasking,
     };
   }
 
@@ -4297,12 +3802,8 @@ export function normalizePermissionsInput(
       baseRole,
       input.caps,
     );
-    const masking = resolveSensitiveDataMasking(
-      baseRole,
-      input.masking,
-    );
     const legacy = input.modules ?? deriveLegacyModulesFromAtomic(atomic, baseRole);
-    return { legacy, legacyModules: legacy, atomic, caps, masking };
+    return { legacy, legacyModules: legacy, atomic, caps };
   }
 
   const isAtomicFlat = keys.some((k) => k.includes("."));
@@ -4315,7 +3816,6 @@ export function normalizePermissionsInput(
       legacyModules: legacy,
       atomic,
       caps: defaultCaps,
-      masking: defaultMasking,
     };
   }
 
@@ -4326,7 +3826,6 @@ export function normalizePermissionsInput(
     legacyModules: legacy,
     atomic,
     caps: defaultCaps,
-    masking: defaultMasking,
   };
 }
 
@@ -4472,80 +3971,125 @@ export function checkSodConflicts(
 }
 
 // ============================================================================
-// ٨. دوال التحقق من السقوف الرقمية (Caps Enforcement Helpers)
+// ٨. دوال التحقق من السقوف الرقمية (Caps Enforcement Helpers — Decimal Exact)
 // ============================================================================
 
-function parseMoneyAmount(amount: string | number): number {
+import Decimal from "decimal.js";
+
+const STRICT_MONEY_INPUT_RE = /^\d+(\.\d+)?$/;
+
+function parseMoneyDecimal(amount: string | number): Decimal | null {
   if (typeof amount === "number") {
-    return isNaN(amount) || !isFinite(amount) ? -1 : amount;
+    if (Number.isNaN(amount) || !Number.isFinite(amount) || amount < 0) return null;
+    try {
+      return new Decimal(amount);
+    } catch {
+      return null;
+    }
   }
-  if (typeof amount !== "string" || !amount.trim()) return -1;
-  const num = Number(amount);
-  return isNaN(num) || !isFinite(num) ? -1 : num;
+  if (typeof amount !== "string") return null;
+  const trimmed = amount.trim();
+  if (!trimmed || !STRICT_MONEY_INPUT_RE.test(trimmed)) return null;
+  try {
+    const dec = new Decimal(trimmed);
+    return dec.isFinite() && !dec.isNegative() ? dec : null;
+  } catch {
+    return null;
+  }
 }
 
 export function isDiscountPercentWithinCap(
   percent: number,
   caps?: OperationalCaps | null,
 ): boolean {
-  if (isNaN(percent) || !isFinite(percent) || percent < 0 || percent > 100) return false;
+  if (typeof percent !== "number" || Number.isNaN(percent) || !Number.isFinite(percent) || percent < 0 || percent > 100) {
+    return false;
+  }
   if (!caps || caps.maxDiscountPercent === null || caps.maxDiscountPercent === undefined) return true;
-  return percent <= caps.maxDiscountPercent;
+  if (
+    typeof caps.maxDiscountPercent !== "number" ||
+    Number.isNaN(caps.maxDiscountPercent) ||
+    !Number.isFinite(caps.maxDiscountPercent) ||
+    caps.maxDiscountPercent < 0
+  ) {
+    return false;
+  }
+  return new Decimal(percent).lte(new Decimal(caps.maxDiscountPercent));
 }
 
 export function isDiscountAmountWithinCap(
   amountIqd: string | number,
   caps?: OperationalCaps | null,
 ): boolean {
-  const num = parseMoneyAmount(amountIqd);
-  if (num < 0) return false;
+  const num = parseMoneyDecimal(amountIqd);
+  if (!num) return false;
   if (!caps || caps.maxDiscountAmountIqd === null || caps.maxDiscountAmountIqd === undefined) return true;
-  const cap = parseMoneyAmount(caps.maxDiscountAmountIqd);
-  return num <= cap;
+  const cap = parseMoneyDecimal(caps.maxDiscountAmountIqd);
+  if (!cap) return false;
+  return num.lte(cap);
 }
 
 export function isCreditSaleWithinCap(
   creditAmountIqd: string | number,
   caps?: OperationalCaps | null,
 ): boolean {
-  const num = parseMoneyAmount(creditAmountIqd);
-  if (num < 0) return false;
+  const num = parseMoneyDecimal(creditAmountIqd);
+  if (!num) return false;
   if (!caps || caps.maxCreditSaleLimitIqd === null || caps.maxCreditSaleLimitIqd === undefined) return true;
-  const cap = parseMoneyAmount(caps.maxCreditSaleLimitIqd);
-  return num <= cap;
+  const cap = parseMoneyDecimal(caps.maxCreditSaleLimitIqd);
+  if (!cap) return false;
+  return num.lte(cap);
 }
 
 export function isPaymentVoucherWithinCap(
   voucherAmountIqd: string | number,
   caps?: OperationalCaps | null,
 ): boolean {
-  const num = parseMoneyAmount(voucherAmountIqd);
-  if (num < 0) return false;
+  const num = parseMoneyDecimal(voucherAmountIqd);
+  if (!num) return false;
   if (!caps || caps.maxPaymentVoucherAmountIqd === null || caps.maxPaymentVoucherAmountIqd === undefined) return true;
-  const cap = parseMoneyAmount(caps.maxPaymentVoucherAmountIqd);
-  return num <= cap;
+  const cap = parseMoneyDecimal(caps.maxPaymentVoucherAmountIqd);
+  if (!cap) return false;
+  return num.lte(cap);
 }
 
 export function isExpenseWithinCap(
   expenseAmountIqd: string | number,
   caps?: OperationalCaps | null,
 ): boolean {
-  const num = parseMoneyAmount(expenseAmountIqd);
-  if (num < 0) return false;
+  const num = parseMoneyDecimal(expenseAmountIqd);
+  if (!num) return false;
   if (!caps || caps.maxExpenseVoucherAmountIqd === null || caps.maxExpenseVoucherAmountIqd === undefined) return true;
-  const cap = parseMoneyAmount(caps.maxExpenseVoucherAmountIqd);
-  return num <= cap;
+  const cap = parseMoneyDecimal(caps.maxExpenseVoucherAmountIqd);
+  if (!cap) return false;
+  return num.lte(cap);
 }
 
 export function isRefundWithinCap(
   refundAmountIqd: string | number,
   caps?: OperationalCaps | null,
 ): boolean {
-  const num = parseMoneyAmount(refundAmountIqd);
-  if (num < 0) return false;
+  const num = parseMoneyDecimal(refundAmountIqd);
+  if (!num) return false;
   if (!caps || caps.maxRefundAmountIqd === null || caps.maxRefundAmountIqd === undefined) return true;
-  const cap = parseMoneyAmount(caps.maxRefundAmountIqd);
-  return num <= cap;
+  const cap = parseMoneyDecimal(caps.maxRefundAmountIqd);
+  if (!cap) return false;
+  return num.lte(cap);
+}
+
+export function isServiceChargeWithinCap(
+  chargeAmountIqd: string | number,
+  caps?: OperationalCaps | null,
+  isOwner = false,
+): boolean {
+  const num = parseMoneyDecimal(chargeAmountIqd);
+  if (!num) return false;
+  if (num.eq(0)) return true;
+  if (isOwner) return true;
+  if (!caps || caps.maxServiceChargeAmountIqd == null) return false;
+  const cap = parseMoneyDecimal(caps.maxServiceChargeAmountIqd);
+  if (!cap || !cap.gt(0)) return false;
+  return num.lte(cap);
 }
 
 

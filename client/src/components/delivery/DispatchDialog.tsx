@@ -291,7 +291,7 @@ export function DispatchDialog({ order, parties, pending, onClose, onConfirm, on
               title: order.title,
               customerName: recipientName || order.customerName,
               customerPhone: recipientPhone || order.deliveryPhone || order.customerPhone,
-              deliveryAddress: order.deliveryAddress,
+              deliveryAddress: deliveryAddress || order.deliveryAddress,
               courierName: selectedParty?.name,
               codAmount: cod.toFixed(2),
               deliveryFee: feeNum.toFixed(2),

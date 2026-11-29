@@ -2,6 +2,7 @@
 // تبويبات admin‑فقط (مرآة adminProcedure خادمياً): الفروع والتكاملات والمستخدمون والأدوار والتدقيق؛ والباقي manager+. مسارات الإنشاء/التعديل تبقى مستقلّة.
 import { lazyWithRetry as lazy } from "@/lib/lazyWithRetry";
 import { PageTabs, type HubTab } from "@/components/PageTabs";
+import { AUDIT_LOGS_GATE } from "@/lib/navVisibility";
 
 const CompanyProfile = lazy(() => import("@/pages/CompanyProfile"));
 const Settings = lazy(() => import("@/pages/Settings"));
@@ -24,7 +25,7 @@ const TABS: HubTab[] = [
   { value: "roles", label: "الأدوار والصلاحيات", gate: { adminOnly: true }, Component: Roles },
   { value: "devices", label: "أجهزة قارئ الأسعار", gate: { adminOnly: true }, Component: KioskDevices },
   { value: "shelf-qr", label: "ملصقات QR للرفوف", gate: { managerOnly: true }, Component: ShelfQrLabels },
-  { value: "audit", label: "سجلّ التدقيق", gate: { adminOnly: true }, Component: AuditLogs },
+  { value: "audit", label: "سجل التدقيق", gate: AUDIT_LOGS_GATE, Component: AuditLogs },
   { value: "system-health", label: "صحة النظام", gate: { adminOnly: true }, Component: SystemHealth },
   { value: "delivery-data-repair", label: "معالجة بيانات التوصيل", gate: { adminOnly: true }, Component: LegacyDataRepair },
 ];

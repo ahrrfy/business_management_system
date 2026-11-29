@@ -69,57 +69,88 @@ export function parseSplitRatio(ratioStr?: string | null): {
   primaryPct: Decimal;
   secondaryPct: Decimal;
 } {
-  if (!ratioStr || typeof ratioStr !== "string") {
-    // الافتراضي القياسي لمعارض الرؤية العربية: 70% لبائع الصالة و 30% للكاشير
+  if (ratioStr == null) {
     return {
       primaryPct: new Decimal("0.7000"),
       secondaryPct: new Decimal("0.3000"),
     };
   }
+  if (typeof ratioStr !== "string") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "صيغة نسبة تقسيم العمولة غير صالحة",
+        why: "قيمة نسبة التقسيم المرسلة ليست نصا رقميا مقبولا",
+        doThis: "ادخل النسبة بصيغة مثل 70/30 او 70% او 0.70",
+      }),
+    });
+  }
   const clean = ratioStr.trim();
+  if (clean === "") {
+    return {
+      primaryPct: new Decimal("0.7000"),
+      secondaryPct: new Decimal("0.3000"),
+    };
+  }
+
+  const throwInvalidRatio = (why: string): never => {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "صيغة نسبة تقسيم العمولة غير صالحة",
+        why,
+        doThis: "ادخل نسبة صحيحة ضمن المدى [0, 100] مثل 70/30 او 80:20 او 75 او 0.65",
+      }),
+    });
+  };
+
   if (clean.includes("/") || clean.includes(":")) {
     const parts = clean.split(/[/:]/);
-    try {
-      const p1 = new Decimal(parts[0]?.trim() || "0");
-      const p2 = new Decimal(parts[1]?.trim() || "0");
-      const total = p1.plus(p2);
-      if (p1.gte(0) && p2.gte(0)) {
-        if (total.gt(0)) {
-          const primary = p1
-            .div(total)
-            .toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
-          const secondary = new Decimal(1)
-            .minus(primary)
-            .toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
-          return { primaryPct: primary, secondaryPct: secondary };
-        } else if (total.isZero()) {
-          return {
-            primaryPct: new Decimal("0"),
-            secondaryPct: new Decimal("1"),
-          };
-        }
-      }
-    } catch {
-      // Decimal constructor throws on non-numeric input; fall through safely
+    if (parts.length !== 2) {
+      throwInvalidRatio(`النسبة المركبة (${clean}) يجب ان تتكون من طرفين رقميين فقط`);
     }
-  }
-  try {
-    let val = new Decimal(clean);
-    if (val.gt(1)) val = val.div(100);
-    if (val.gte(0) && val.lte(1)) {
-      const primary = val.toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
-      const secondary = new Decimal(1)
-        .minus(primary)
-        .toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
-      return { primaryPct: primary, secondaryPct: secondary };
+    const raw1 = parts[0]?.trim().replace(/%$/, "") ?? "";
+    const raw2 = parts[1]?.trim().replace(/%$/, "") ?? "";
+    if (!/^\d+(?:\.\d+)?$/.test(raw1) || !/^\d+(?:\.\d+)?$/.test(raw2)) {
+      throwInvalidRatio(`طرفا نسبة التقسيم (${clean}) يجب ان يكونا رقمين غير سالبين`);
     }
-  } catch {
-    // Decimal constructor throws on non-numeric input; fall through safely
+    const p1 = new Decimal(raw1);
+    const p2 = new Decimal(raw2);
+    const total = p1.plus(p2);
+    if (total.lte(0)) {
+      throwInvalidRatio(`مجموع طرفي نسبة التقسيم (${clean}) يجب ان يكون اكبر من صفر`);
+    }
+    const primary = p1.div(total).toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
+    const secondary = new Decimal(1).minus(primary).toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
+    return { primaryPct: primary, secondaryPct: secondary };
   }
-  return {
-    primaryPct: new Decimal("0.7000"),
-    secondaryPct: new Decimal("0.3000"),
-  };
+
+  const hasPercentSuffix = clean.endsWith("%");
+  const numericToken = hasPercentSuffix ? clean.slice(0, -1).trim() : clean;
+  if (!/^\d+(?:\.\d+)?$/.test(numericToken)) {
+    throwInvalidRatio(`القيمة المدخلة (${clean}) ليست رقما صالحا لنسبة العمولة`);
+  }
+
+  const rawVal = new Decimal(numericToken);
+  const isExplicitUnitFraction =
+    !hasPercentSuffix && (/^0\.\d+$/.test(numericToken) || /^1\.0+$/.test(numericToken));
+
+  let fraction: Decimal;
+  if (isExplicitUnitFraction) {
+    if (rawVal.lt(0) || rawVal.gt(1)) {
+      throwInvalidRatio(`النسبة العشرية (${clean}) خارج المدى المسموح من 0.00 الى 1.00`);
+    }
+    fraction = rawVal;
+  } else {
+    if (rawVal.lt(0) || rawVal.gt(100)) {
+      throwInvalidRatio(`النسبة المئوية (${clean}) خارج المدى المسموح من 0 الى 100`);
+    }
+    fraction = rawVal.div(100);
+  }
+
+  const primary = fraction.toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
+  const secondary = new Decimal(1).minus(primary).toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
+  return { primaryPct: primary, secondaryPct: secondary };
 }
 
 /**
@@ -370,7 +401,7 @@ export function resolveSaleAttribution(
       };
     }
 
-    // DIRECT mode
+    // DIRECT mode (default when not SPLIT)
     return {
       primaryUserId: repId,
       attributionMode: "DIRECT",

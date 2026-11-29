@@ -12,6 +12,7 @@
  * الاعتماد append-only: لا يعود لمسودة، ودليل طلب/قرار الاعتماد يمنع حذف الرأس.
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { fullEmployeeName } from "@shared/hr";
 import {
@@ -184,7 +185,27 @@ export async function approveRunInTx(
   }
   if (run.status !== "draft") throw new TRPCError({ code: "CONFLICT", message: "التشغيلة معتمدة فعلاً." });
   if (!actor.isOwner && run.createdBy != null && Number(run.createdBy) === actor.userId) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "المعتمِد يجب أن يختلف عن مَن احتسب التشغيلة (فصل مهام)." });
+    throw new TRPCError({ code: "FORBIDDEN", message: "المعتمد يجب ان يختلف عن من احتسب التشغيلة (فصل مهام)." });
+  }
+  if (!actor.isOwner) {
+    const lineMakers = await tx
+      .select({ detail: commissionRunLines.detail })
+      .from(commissionRunLines)
+      .where(eq(commissionRunLines.runId, id));
+    const actorComputedAnySlice = lineMakers.some((row) => {
+      const det = row.detail as { computedByUserId?: unknown } | null;
+      return det?.computedByUserId != null && Number(det.computedByUserId) === actor.userId;
+    });
+    if (actorComputedAnySlice) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "محتسب التشغيلة او احد فروعها لا يراجع اعتمادها",
+          why: "سجل التدقيق يثبت مشاركة حسابك في احتساب اسطر احد فروع هذه التشغيلة (فصل مهام)",
+          doThis: "اطلب من مدير او مراجع مستقل اعتماد تشغيلة العمولات على مستوى الشركة",
+        }),
+      });
+    }
   }
   if (payroll && payroll.status !== "draft") {
     throw new TRPCError({

@@ -110,9 +110,11 @@ export type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
 
 let _single: ReturnType<typeof createDb> | null = null;
 let _closeDbPromise: Promise<void> | null = null;
+let _closed = false;
 
 /** إغلاق رشيق لتجمع اتصالات قاعدة البيانات الوحيدة — يُستدعى عند SIGTERM/SIGINT. */
-export function closeDb(): Promise<void> {
+export function closeDb(options?: { permanent?: boolean }): Promise<void> {
+  if (options?.permanent) _closed = true;
   if (_closeDbPromise) return _closeDbPromise;
   const closing = (async () => {
     try {
@@ -155,6 +157,7 @@ function warnSingleDbBudgetOnce(): void {
 
 /** Lazily create/return the single-company DB instance from `DATABASE_URL`. */
 export function getDb(): DB | null {
+  if (_closed) return null;
   if (!_single) {
     const url = process.env.DATABASE_URL;
     if (!url) return null;

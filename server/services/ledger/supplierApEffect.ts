@@ -80,14 +80,17 @@ export function isSupplierApRecognitionSql(
 }
 
 export function isSupplierApLedgerEntrySql(
-  cols: Pick<ApEntryCols, "entryType" | "dedupeKey">,
+  cols: Pick<ApEntryCols, "entryType" | "dedupeKey"> & { liabilityAccount?: ApOp },
   opts: { includeOpening?: boolean } = {},
 ): SQL {
   const includeOpening = opts.includeOpening ?? true;
   const legacyTypes = includeOpening
     ? sql`${cols.entryType} IN ('PURCHASE','RETURN','PAYMENT_IN','PAYMENT_OUT','EXCHANGE_SETTLE','OPENING')`
     : sql`${cols.entryType} IN ('PURCHASE','RETURN','PAYMENT_IN','PAYMENT_OUT','EXCHANGE_SETTLE')`;
-  return sql`(NOT ${isCompanyPurchaseChargePaymentSql(cols)} AND (
+  const notCashClearing = cols.liabilityAccount
+    ? sql`(${cols.liabilityAccount} IS NULL OR ${cols.liabilityAccount} <> 'CASH_CLEARING')`
+    : sql`TRUE`;
+  return sql`(NOT ${isCompanyPurchaseChargePaymentSql(cols)} AND ${notCashClearing} AND (
     ${legacyTypes}
     OR ${isFulfillmentSupplierCostSql(cols)}
     OR (${cols.entryType} = 'ADJUST' AND ${cols.dedupeKey} REGEXP ${GRNI_SUPPLIER_INVOICE_FORWARD_REGEXP})

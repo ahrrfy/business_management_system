@@ -69,15 +69,19 @@ export function auditTableCode(content, filePath = "snippet.tsx") {
       });
     }
 
-    // كشف استخدام className="... text-start" على أزرار خلايا المبالغ المالية
-    if (line.includes('meta: { kind: "money" }')) {
-      // فحص الأسطر التالية لنفس العمود
-      for (let j = i; j < Math.min(i + 20, lines.length); j++) {
-        if (lines[j].includes("hover:underline cursor-pointer text-start")) {
+    // كشف استخدام className="... text-start" أو text-left/text-right على أزرار خلايا المبالغ المالية
+    if (line.includes('meta: { kind: "money" }') || moneyColRegex.test(line)) {
+      // فحص الأسطر التالية لنفس العمود حتى بداية العمود التالي
+      for (let j = i + 1; j < Math.min(i + 18, lines.length); j++) {
+        if (j > i + 1 && (/^\s*\{\s*$/.test(lines[j]) || /\baccessorKey\s*:/.test(lines[j]))) break;
+        if (
+          lines[j].includes("hover:underline cursor-pointer text-start") ||
+          (/\btext-(?:left|right)\b/.test(lines[j]) && !lines[j].includes("text-end"))
+        ) {
           issues.push({
             line: j + 1,
             rule: "MONEY_CELL_TEXT_START_MISALIGNMENT",
-            message: `تضارب تعامد: عمود 'kind: money' محاذى لـ text-end بينما الزر الداخلي يحمل text-start`,
+            message: `تضارب تعامد: عمود مالي محاذى لـ text-end بينما العنصر الداخلي يحمل محاذاة متعارضة`,
             snippet: lines[j].trim(),
           });
         }
@@ -174,10 +178,12 @@ function main() {
     process.exit(0);
   }
 
-  // فحص الكود المصدري في pages و components
+  // فحص الكود المصدري في pages و components وملف ثوابت الجداول المركزي tableStyles.ts
+  const tableStylesPath = path.join(CLIENT_SRC, "lib", "tableStyles.ts");
   const filesToScan = [
     ...getTsxFiles(path.join(CLIENT_SRC, "pages")),
     ...getTsxFiles(path.join(CLIENT_SRC, "components")),
+    tableStylesPath,
   ];
 
   let totalViolations = 0;

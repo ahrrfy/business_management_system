@@ -4,44 +4,15 @@ import {
   getPurchaseReturn,
   listPurchaseReturns,
 } from "../services/purchaseReturnsService";
-import { positiveQtyString } from "../lib/schemas";
 import { purchasesManagerProcedure, router } from "../trpc";
-import { assertLegacyPurchaseWritePathDisabled } from "../services/purchase/governanceCutover";
 
-const method = z.enum(["CASH", "CARD", "TRANSFER", "WALLET"]);
 // تاريخ فلترة YYYY-MM-DD (فلتر الفترة الخادمي على entryDate).
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "تاريخ غير صالح (YYYY-MM-DD)");
 
 /**
- * مرتجع المشتريات (إرجاع بضاعة للمورد):
- *  - يخصم المخزون (OUT) بقفل ذرّي.
- *  - يُسجّل قيد RETURN في الدفتر بقيم سالبة.
- *  - يخفّض ذمم المورد (AP) أو يُسجّل receipt IN إن سدّد المورد نقداً.
- *  - مدير فأعلى (تكلفة + ذمم + نقد).
+ * مرتجع المشتريات (قراءة السجل والتفاصيل؛ الإنشاء يتم حصرا عبر حوكمة مرتجعات الشراء).
  */
 export const purchaseReturnsRouter = router({
-  create: purchasesManagerProcedure
-    .input(
-      z.object({
-        clientRequestId: z.string().min(1).max(64),
-        supplierId: z.number().int().positive(),
-        branchId: z.number().int().positive(),
-        purchaseOrderRefId: z.number().int().positive(),
-        items: z
-          .array(
-            z.object({
-              purchaseOrderItemId: z.number().int().positive(),
-              quantity: positiveQtyString,
-            })
-          )
-          .min(1),
-        reason: z.string().max(500).optional().nullable(),
-        paymentMethod: method.optional(),
-        settlement: z.enum(["CASH", "CREDIT"]).optional(),
-      })
-    )
-    .mutation(() => assertLegacyPurchaseWritePathDisabled("purchaseReturns.create")),
-
   list: purchasesManagerProcedure
     .input(
       z

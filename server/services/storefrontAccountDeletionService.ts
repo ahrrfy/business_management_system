@@ -2,7 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { withTxNamedLock } from "../lib/mysqlNamedLock";
 import { appErrorMessage } from "@shared/errors";
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   coupons,
   customers,
@@ -11,10 +11,12 @@ import {
   onlineOrders,
   storefrontAccountDeletionRequests,
   storefrontPushDevices,
+  users,
 } from "../../drizzle/schema";
-import type { Tx } from "../db";
+import { getDb, type Tx } from "../db";
 import { canonicalIraqiMobile } from "../lib/phone";
 import { retryOnDup } from "../lib/retryDup";
+import { createAppNotification } from "./appNotificationService";
 import { money, round2, toDbMoney } from "./money";
 import { currentOnlineOrderStatus } from "./storeAdmin/onlineOrderTracking";
 import { verifyFirebasePhoneToken } from "./storefrontCustomerIdentityService";
@@ -195,131 +197,7 @@ export async function deleteMyStorefrontAccount(input: {
 
     const targetIds = activeMatches.map((c) => Number(c.id));
 
-    for (const customer of activeMatches) {
-      if (!money(customer.currentBalance ?? 0).eq(0)) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: appErrorMessage({
-            what: "يتعذّر حذف الحساب لوجود رصيد مالي غير مسوّى",
-            why: "يوجد رصيد ذمّة مدين أو دائن مسجّل على هذا الحساب يجب تصفيته محاسبياً قبل الحذف",
-            doThis: "تواصل مع قسم المحاسبة في المكتبة لتسوية الرصيد ثم أعد طلب حذف الحساب",
-          }),
-        });
-      }
-    }
-
-    // Current read (FOR SHARE) بعد قفل صف العميل FOR UPDATE لتجاوز لقطة REPEATABLE READ القديمة
-    // ومنع حذف حساب أُدرج له طلب PENDING متزامن للتوّ.
-    const [inFlightOrder] = await tx
-      .select({
-        id: onlineOrders.id,
-        orderNumber: onlineOrders.orderNumber,
-        effectiveStatus: currentOnlineOrderStatus,
-      })
-      .from(onlineOrders)
-      .where(
-        and(
-          inArray(onlineOrders.customerId, targetIds),
-          inArray(currentOnlineOrderStatus, [
-            "PENDING",
-            "CONFIRMED",
-            "PROCESSING",
-            "SHIPPED",
-          ]),
-        ),
-      )
-      .limit(1)
-      .for("share");
-
-    if (inFlightOrder) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: appErrorMessage({
-          what: "يتعذّر حذف الحساب لوجود طلب نشط قيد التنفيذ",
-          why: `الطلب رقم ${inFlightOrder.orderNumber} لا يزال قيد التجهيز أو التوصيل ولم يُغلق بعد`,
-          doThis:
-            inFlightOrder.effectiveStatus === "PENDING"
-              ? "ألغِ الطلب المعلّق من شاشة «طلباتي» أولاً أو انتظر إتمام تسليمه ثم أعد المحاولة"
-              : "انتظر إتمام تسليم الطلب الحالي وتسويته ثم أعد طلب حذف الحساب",
-        }),
-      });
-    }
-
-    await tx
-      .update(customers)
-      .set({
-        name: ANONYMIZED_CUSTOMER_NAME,
-        phone: null,
-        phone2: null,
-        phone3: null,
-        whatsapp: null,
-        address: null,
-        city: null,
-        district: null,
-        notes: null,
-        clientRequestId: null,
-        waConsent: "OPTED_OUT",
-        waConsentAt: now,
-        waConsentSource: null,
-        isActive: false,
-        deletedAt: now,
-        retentionUntil,
-        sessionVersion: sql`${customers.sessionVersion} + 1`,
-      })
-      .where(inArray(customers.id, targetIds));
-
-    await tx
-      .update(storefrontPushDevices)
-      .set({
-        customerId: null,
-        marketingOptIn: false,
-        transactionalOptIn: false,
-        revokedAt: now,
-      })
-      .where(inArray(storefrontPushDevices.customerId, targetIds));
-
-    await tx
-      .update(coupons)
-      .set({
-        status: "VOID",
-        voidedAt: now,
-      })
-      .where(
-        and(
-          inArray(coupons.customerId, targetIds),
-          eq(coupons.status, "ACTIVE"),
-          eq(coupons.redemptionCount, 0),
-        ),
-      );
-
-    const accounts = await tx
-      .select({
-        id: loyaltyAccounts.id,
-        customerId: loyaltyAccounts.customerId,
-        pointsBalance: loyaltyAccounts.pointsBalance,
-      })
-      .from(loyaltyAccounts)
-      .where(inArray(loyaltyAccounts.customerId, targetIds))
-      .orderBy(asc(loyaltyAccounts.id))
-      .for("update");
-
-    for (const account of accounts) {
-      const balance = round2(money(account.pointsBalance ?? 0));
-      if (balance.gt(0)) {
-        await tx
-          .update(loyaltyAccounts)
-          .set({ pointsBalance: "0.00" })
-          .where(eq(loyaltyAccounts.id, account.id));
-        await tx.insert(loyaltyLedgerEntries).values({
-          accountId: Number(account.id),
-          customerId: Number(account.customerId),
-          entryType: "EXPIRE",
-          pointsDelta: toDbMoney(balance.negated()),
-          balanceAfter: "0.00",
-          note: "انتهاء صلاحية الرصيد عند حذف حساب العميل بناءً على طلبه",
-        });
-      }
-    }
+    await anonymizeCustomersForAccountDeletionTx(tx, activeMatches, now, retentionUntil);
 
     await tx.insert(storefrontAccountDeletionRequests).values({
       requestNumber: buildDeletionRequestNumber(now),
@@ -393,9 +271,436 @@ export async function requestStorefrontAccountDeletion(input: {
     }),
   );
 
+  void notifyAdminsAboutDeletionRequest(requestNumber);
+
   return {
     ok: true as const,
     requestNumber,
     retentionDays: ACCOUNT_DELETION_RETENTION_DAYS,
   };
+}
+
+async function notifyAdminsAboutDeletionRequest(requestNumber: string): Promise<void> {
+  try {
+    const db = getDb();
+    if (!db) return;
+    const admins = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.isActive, true), eq(users.role, "admin")));
+    await Promise.all(
+      admins.map((admin) =>
+        createAppNotification({
+          userId: Number(admin.id),
+          kind: "APPROVAL_REQUIRED",
+          title: "طلب جديد لحذف حساب متجر",
+          body: `وصل طلب حذف حساب جديد برقم ${requestNumber} بانتظار المراجعة القانونية.`,
+          route: "/store-admin?tab=account-deletions",
+          eventKey: `sf-acct-del:${requestNumber}:user:${admin.id}`,
+          entityType: "storefrontAccountDeletionRequest",
+          requiresAction: true,
+          push: true,
+        }).catch(() => undefined),
+      ),
+    );
+  } catch {
+    // اشعار بافضل جهد لا يعطل تسجيل الطلب
+  }
+}
+
+async function anonymizeCustomersForAccountDeletionTx(
+  tx: Tx,
+  activeMatches: Array<{ id: number; currentBalance: string | null }>,
+  now: Date,
+  retentionUntil: Date,
+): Promise<void> {
+  const targetIds = activeMatches.map((c) => Number(c.id));
+  if (targetIds.length === 0) return;
+
+  for (const customer of activeMatches) {
+    if (!money(customer.currentBalance ?? 0).eq(0)) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "يتعذر حذف الحساب لوجود رصيد مالي غير مسوى",
+          why: "يوجد رصيد ذمة مدين او دائن مسجل على هذا الحساب يجب تصفيته محاسبيا قبل الحذف",
+          doThis: "تواصل مع قسم المحاسبة في المكتبة لتسوية الرصيد ثم اعد طلب حذف الحساب",
+        }),
+      });
+    }
+  }
+
+  const [inFlightOrder] = await tx
+    .select({
+      id: onlineOrders.id,
+      orderNumber: onlineOrders.orderNumber,
+      effectiveStatus: currentOnlineOrderStatus,
+    })
+    .from(onlineOrders)
+    .where(
+      and(
+        inArray(onlineOrders.customerId, targetIds),
+        inArray(currentOnlineOrderStatus, [
+          "PENDING",
+          "CONFIRMED",
+          "PROCESSING",
+          "SHIPPED",
+        ]),
+      ),
+    )
+    .limit(1)
+    .for("share");
+
+  if (inFlightOrder) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "يتعذر حذف الحساب لوجود طلب نشط قيد التنفيذ",
+        why: `الطلب رقم ${inFlightOrder.orderNumber} لا يزال قيد التجهيز او التوصيل ولم يغلق بعد`,
+        doThis:
+          inFlightOrder.effectiveStatus === "PENDING"
+            ? "الغ الطلب المعلق من شاشة طلباتي اولا او انتظر اتمام تسليمه ثم اعد المحاولة"
+            : "انتظر اتمام تسليم الطلب الحالي وتسويته ثم اعد طلب حذف الحساب",
+      }),
+    });
+  }
+
+  await tx
+    .update(customers)
+    .set({
+      name: ANONYMIZED_CUSTOMER_NAME,
+      phone: null,
+      phone2: null,
+      phone3: null,
+      whatsapp: null,
+      address: null,
+      city: null,
+      district: null,
+      notes: null,
+      clientRequestId: null,
+      waConsent: "OPTED_OUT",
+      waConsentAt: now,
+      waConsentSource: null,
+      isActive: false,
+      deletedAt: now,
+      retentionUntil,
+      sessionVersion: sql`${customers.sessionVersion} + 1`,
+    })
+    .where(inArray(customers.id, targetIds));
+
+  await tx
+    .update(storefrontPushDevices)
+    .set({
+      customerId: null,
+      marketingOptIn: false,
+      transactionalOptIn: false,
+      revokedAt: now,
+    })
+    .where(inArray(storefrontPushDevices.customerId, targetIds));
+
+  await tx
+    .update(coupons)
+    .set({
+      status: "VOID",
+      voidedAt: now,
+    })
+    .where(
+      and(
+        inArray(coupons.customerId, targetIds),
+        eq(coupons.status, "ACTIVE"),
+        eq(coupons.redemptionCount, 0),
+      ),
+    );
+
+  const accounts = await tx
+    .select({
+      id: loyaltyAccounts.id,
+      customerId: loyaltyAccounts.customerId,
+      pointsBalance: loyaltyAccounts.pointsBalance,
+    })
+    .from(loyaltyAccounts)
+    .where(inArray(loyaltyAccounts.customerId, targetIds))
+    .orderBy(asc(loyaltyAccounts.id))
+    .for("update");
+
+  for (const account of accounts) {
+    const balance = round2(money(account.pointsBalance ?? 0));
+    if (balance.gt(0)) {
+      await tx
+        .update(loyaltyAccounts)
+        .set({ pointsBalance: "0.00" })
+        .where(eq(loyaltyAccounts.id, account.id));
+      await tx.insert(loyaltyLedgerEntries).values({
+        accountId: Number(account.id),
+        customerId: Number(account.customerId),
+        entryType: "EXPIRE",
+        pointsDelta: toDbMoney(balance.negated()),
+        balanceAfter: "0.00",
+        note: "انتهاء صلاحية الرصيد عند حذف حساب العميل بناء على طلبه",
+      });
+    }
+  }
+}
+
+export async function listStorefrontAccountDeletionRequests(input?: {
+  status?: "PENDING_REVIEW" | "COMPLETED" | "REJECTED";
+  limit?: number;
+}) {
+  const db = getDb();
+  if (!db) return [];
+  const safeLimit = Math.min(Math.max(input?.limit ?? 100, 1), 300);
+  const rows = await db
+    .select({
+      id: storefrontAccountDeletionRequests.id,
+      requestNumber: storefrontAccountDeletionRequests.requestNumber,
+      customerId: storefrontAccountDeletionRequests.customerId,
+      customerName: customers.name,
+      customerPhone: customers.phone,
+      customerBalance: customers.currentBalance,
+      customerDeletedAt: customers.deletedAt,
+      reason: storefrontAccountDeletionRequests.reason,
+      status: storefrontAccountDeletionRequests.status,
+      retentionUntil: storefrontAccountDeletionRequests.retentionUntil,
+      createdAt: storefrontAccountDeletionRequests.createdAt,
+      processedAt: storefrontAccountDeletionRequests.processedAt,
+    })
+    .from(storefrontAccountDeletionRequests)
+    .leftJoin(customers, eq(storefrontAccountDeletionRequests.customerId, customers.id))
+    .where(
+      input?.status
+        ? eq(storefrontAccountDeletionRequests.status, input.status)
+        : undefined,
+    )
+    .orderBy(desc(storefrontAccountDeletionRequests.createdAt), desc(storefrontAccountDeletionRequests.id))
+    .limit(safeLimit);
+
+  return rows.map((row) => ({
+    id: Number(row.id),
+    requestNumber: row.requestNumber,
+    customerId: row.customerId == null ? null : Number(row.customerId),
+    customerName: row.customerName ?? null,
+    customerPhone: row.customerPhone ?? null,
+    customerBalance: row.customerBalance != null ? String(row.customerBalance) : null,
+    customerDeletedAt: row.customerDeletedAt ?? null,
+    reason: row.reason ?? null,
+    status: row.status,
+    retentionUntil: row.retentionUntil,
+    createdAt: row.createdAt,
+    processedAt: row.processedAt ?? null,
+  }));
+}
+
+export async function getStorefrontAccountDeletionRequest(requestId: number) {
+  const db = getDb();
+  if (!db) {
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
+  }
+  const row = (
+    await db
+      .select({
+        id: storefrontAccountDeletionRequests.id,
+        requestNumber: storefrontAccountDeletionRequests.requestNumber,
+        customerId: storefrontAccountDeletionRequests.customerId,
+        customerName: customers.name,
+        customerPhone: customers.phone,
+        customerBalance: customers.currentBalance,
+        customerDeletedAt: customers.deletedAt,
+        reason: storefrontAccountDeletionRequests.reason,
+        status: storefrontAccountDeletionRequests.status,
+        retentionUntil: storefrontAccountDeletionRequests.retentionUntil,
+        createdAt: storefrontAccountDeletionRequests.createdAt,
+        processedAt: storefrontAccountDeletionRequests.processedAt,
+      })
+      .from(storefrontAccountDeletionRequests)
+      .leftJoin(customers, eq(storefrontAccountDeletionRequests.customerId, customers.id))
+      .where(eq(storefrontAccountDeletionRequests.id, requestId))
+      .limit(1)
+  )[0];
+
+  if (!row) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "طلب حذف الحساب غير موجود",
+        why: "لم يعثر على سجل طلب حذف بالمعرف المحدد",
+        doThis: "حدث قائمة الطلبات واختر طلبا صالحا",
+      }),
+    });
+  }
+
+  let activeOrdersCount = 0;
+  if (row.customerId != null) {
+    const countRow = (
+      await db
+        .select({ count: sql<number>`COUNT(*)` })
+        .from(onlineOrders)
+        .where(
+          and(
+            eq(onlineOrders.customerId, Number(row.customerId)),
+            inArray(currentOnlineOrderStatus, ["PENDING", "CONFIRMED", "PROCESSING", "SHIPPED"]),
+          ),
+        )
+    )[0];
+    activeOrdersCount = Number(countRow?.count ?? 0);
+  }
+
+  return {
+    id: Number(row.id),
+    requestNumber: row.requestNumber,
+    customerId: row.customerId == null ? null : Number(row.customerId),
+    customerName: row.customerName ?? null,
+    customerPhone: row.customerPhone ?? null,
+    customerBalance: row.customerBalance != null ? String(row.customerBalance) : "0.00",
+    customerDeletedAt: row.customerDeletedAt ?? null,
+    activeOrdersCount,
+    reason: row.reason ?? null,
+    status: row.status,
+    retentionUntil: row.retentionUntil,
+    createdAt: row.createdAt,
+    processedAt: row.processedAt ?? null,
+  };
+}
+
+export async function executeStorefrontAccountDeletionRequest(input: {
+  requestId: number;
+  actorUserId: number;
+}) {
+  const now = new Date();
+  const retentionUntil = addRetentionPeriod(now);
+
+  return withTx(async (tx) => {
+    const reqRow = (
+      await tx
+        .select()
+        .from(storefrontAccountDeletionRequests)
+        .where(eq(storefrontAccountDeletionRequests.id, input.requestId))
+        .for("update")
+        .limit(1)
+    )[0];
+
+    if (!reqRow) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "طلب حذف الحساب غير موجود",
+          why: "لم يعثر على الطلب المطلوب في قاعدة البيانات",
+          doThis: "حدث قائمة الطلبات ثم اعد المحاولة",
+        }),
+      });
+    }
+
+    if (reqRow.status !== "PENDING_REVIEW") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "لا يمكن تنفيذ الطلب مرتين",
+          why: `حالة الطلب الحالية هي ${reqRow.status} وقد عولج مسبقا`,
+          doThis: "راجع تفاصيل الطلب في قائمة الطلبات المعالجة",
+        }),
+      });
+    }
+
+    let anonymizedCustomerId: number | null = null;
+    if (reqRow.customerId != null) {
+      const custRow = (
+        await tx
+          .select({
+            id: customers.id,
+            currentBalance: customers.currentBalance,
+            deletedAt: customers.deletedAt,
+          })
+          .from(customers)
+          .where(eq(customers.id, Number(reqRow.customerId)))
+          .for("update")
+          .limit(1)
+      )[0];
+
+      if (custRow && custRow.deletedAt == null) {
+        await anonymizeCustomersForAccountDeletionTx(
+          tx,
+          [{ id: Number(custRow.id), currentBalance: custRow.currentBalance }],
+          now,
+          retentionUntil,
+        );
+        anonymizedCustomerId = Number(custRow.id);
+      }
+    }
+
+    await tx
+      .update(storefrontAccountDeletionRequests)
+      .set({
+        status: "COMPLETED",
+        retentionUntil,
+        processedAt: now,
+      })
+      .where(eq(storefrontAccountDeletionRequests.id, reqRow.id));
+
+    return {
+      ok: true as const,
+      requestNumber: reqRow.requestNumber,
+      anonymizedCustomerId,
+      processedAt: now.toISOString(),
+      retentionUntil: retentionUntil.toISOString(),
+    };
+  });
+}
+
+export async function rejectStorefrontAccountDeletionRequest(input: {
+  requestId: number;
+  rejectionNote?: string | null;
+  actorUserId: number;
+}) {
+  const now = new Date();
+  return withTx(async (tx) => {
+    const reqRow = (
+      await tx
+        .select()
+        .from(storefrontAccountDeletionRequests)
+        .where(eq(storefrontAccountDeletionRequests.id, input.requestId))
+        .for("update")
+        .limit(1)
+    )[0];
+
+    if (!reqRow) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "طلب حذف الحساب غير موجود",
+          why: "لم يعثر على الطلب المطلوب في قاعدة البيانات",
+          doThis: "حدث قائمة الطلبات ثم اعد المحاولة",
+        }),
+      });
+    }
+
+    if (reqRow.status !== "PENDING_REVIEW") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "لا يمكن رفض طلب معالج",
+          why: `حالة الطلب الحالية هي ${reqRow.status} وقد حسم القرار مسبقا`,
+          doThis: "راجع سجل الطلبات المكتملة او المرفوضة",
+        }),
+      });
+    }
+
+    const cleanNote = input.rejectionNote?.trim() ?? "";
+    const nextReason = cleanNote
+      ? [reqRow.reason, `[قرار الادارة: ${cleanNote}]`].filter(Boolean).join(" — ").slice(0, 500)
+      : reqRow.reason;
+
+    await tx
+      .update(storefrontAccountDeletionRequests)
+      .set({
+        status: "REJECTED",
+        reason: nextReason,
+        processedAt: now,
+      })
+      .where(eq(storefrontAccountDeletionRequests.id, reqRow.id));
+
+    return {
+      ok: true as const,
+      requestNumber: reqRow.requestNumber,
+      processedAt: now.toISOString(),
+    };
+  });
 }

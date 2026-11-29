@@ -1,6 +1,7 @@
-import { and, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
+import { baghdadCurrentMonth } from "@shared/hr";
 import Decimal from "decimal.js";
 import { auditLogs, employees } from "../../../drizzle/schema";
 import { withTx, type Actor, type MaybeScopedActor } from "../tx";
@@ -11,6 +12,8 @@ export interface AccrueMonthlyLeaveResult {
   employeesAccrued: number;
   daysPerEmployee: string;
   totalDaysAccrued: string;
+  missingHireDateCount: number;
+  missingHireDateEmployeeIds: number[];
 }
 
 /**
@@ -39,8 +42,19 @@ export async function accrueMonthlyLeave(
       code: "BAD_REQUEST",
       message: appErrorMessage({
         what: "صيغة الشهر غير صالحة",
-        why: `الشهر المُدخل (${month}) لا يطابق الصيغة المطلوبة YYYY-MM`,
-        doThis: "حدد شهراً صالحاً مثل 2026-09",
+        why: `الشهر المدخل (${month}) لا يطابق الصيغة المطلوبة YYYY-MM`,
+        doThis: "حدد شهرا صالحا مثل 2026-09",
+      }),
+    });
+  }
+  const currentMonth = baghdadCurrentMonth();
+  if (month > currentMonth) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "لا يمكن تدوير اجازات لشهر مستقبلي",
+        why: `شهر الاستحقاق المطلوب (${month}) يقع بعد الشهر الجاري بتوقيت بغداد (${currentMonth})`,
+        doThis: `اختر الشهر الجاري (${currentMonth}) او شهرا سابقا انقضى فعليا`,
       }),
     });
   }
@@ -85,14 +99,15 @@ export async function accrueMonthlyLeave(
       .select({
         id: employees.id,
         branchId: employees.branchId,
+        hireDate: employees.hireDate,
         annualLeaveBalance: employees.annualLeaveBalance,
       })
       .from(employees)
       .where(
         and(
-          eq(employees.employmentStatus, "active"),
+          inArray(employees.employmentStatus, ["active", "leave"]),
           eq(employees.isActive, true),
-          lte(employees.hireDate, monthLastDay),
+          or(isNull(employees.hireDate), lte(employees.hireDate, monthLastDay)),
         ),
       )
       .for("update");
@@ -109,8 +124,10 @@ export async function accrueMonthlyLeave(
     }
 
     const totalDaysAccrued = accrualDays.mul(eligibleEmployees.length);
+    const missingHireDateEmployeeIds = eligibleEmployees
+      .filter((e) => !e.hireDate)
+      .map((e) => Number(e.id));
 
-    // 5. توثيق العملية في سجل التدقيق auditLogs
     await tx.insert(auditLogs).values({
       action: "leave.accrueMonth",
       entityType: "leaveAccrual",
@@ -123,6 +140,8 @@ export async function accrueMonthlyLeave(
         daysPerEmployee: accrualDays.toString(),
         totalDaysAccrued: totalDaysAccrued.toString(),
         employeeIds: eligibleEmployees.map((e) => e.id),
+        missingHireDateCount: missingHireDateEmployeeIds.length,
+        missingHireDateEmployeeIds,
       },
     });
 
@@ -131,6 +150,8 @@ export async function accrueMonthlyLeave(
       employeesAccrued: eligibleEmployees.length,
       daysPerEmployee: accrualDays.toString(),
       totalDaysAccrued: totalDaysAccrued.toString(),
+      missingHireDateCount: missingHireDateEmployeeIds.length,
+      missingHireDateEmployeeIds,
     };
   });
 }

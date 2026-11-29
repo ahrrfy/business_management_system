@@ -369,13 +369,21 @@ export async function runPreview(args: {
         .from(branchStock)
         .where(eq(branchStock.variantId, Number(head.outputVariantId)))
     )[0];
-    const oldQty = Math.max(0, Number(sumRow?.total ?? 0));
+    const existingQty = Decimal.max(new Decimal(sumRow?.total ?? 0), 0);
+    const oldQty = existingQty.toNumber();
     const oldCost = money(head.outputCost ?? "0");
     const unitCost = money(calc.unitCost);
     const newQty = addQuantities(oldQty, good);
-    const newCost = oldQty > 0 && oldCost.gt(0)
-      ? round2(new Decimal(oldQty).times(oldCost).plus(new Decimal(good).times(unitCost)).div(newQty))
-      : round2(unitCost);
+    const recvQty = new Decimal(good);
+    const denom = existingQty.plus(recvQty);
+    const newCost =
+      good <= 0
+        ? oldQty > 0
+          ? round2(oldCost)
+          : round2(unitCost)
+        : denom.lte(0)
+          ? round2(unitCost)
+          : round2(existingQty.times(oldCost).plus(recvQty.times(unitCost)).div(denom));
 
     return {
       recipeId: Number(head.id),

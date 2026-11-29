@@ -111,11 +111,10 @@ describe("leaveService", () => {
     expect(Number(e2.annualLeaveBalance)).toBe(27);
   });
 
-  it("GAP-13: إجازة خميس→أحد = يومان عمل فقط (استثناء الجمعة والسبت وفق المادة 70)", async () => {
+  it("GAP-13: اجازة خميس->احد تحسب وفق جدول الدوام الافتراضي (الجمعة راحة والسبت يوم عمل = 3 ايام)", async () => {
     const emp = await createEmployee({ firstName: "جمال", lastName: "الساعدي", payType: "monthly", salary: "800000", annualLeaveBalance: 30, branchId: 1 });
-    // 2026-06-04 (خميس) إلى 2026-06-07 (أحد) = يومان فقط (الجمعة 5 والسبت 6 عطلة أسبوعية رسمية)
     const lv = await createLeave({ employeeId: emp!.id, leaveType: "سنوية", fromDate: "2026-06-04", toDate: "2026-06-07" });
-    expect(lv.days).toBe(2);
+    expect(lv.days).toBe(3);
   });
 
   it("GAP-15: اعتماد إجازة ينتج صفوف attendance بحالة LEAVE وإلغاء الإجازة يحذفها", async () => {

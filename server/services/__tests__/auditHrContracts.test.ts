@@ -679,7 +679,7 @@ describe("audit26 contract renewal approval and effectivity", () => {
         await hold;
       });
       await ready;
-      return { period: "2026-10", refoldedDays: 0, cleanedGhostDays: 0, updatedRates: 0, healedSchedules: 0 };
+      return { period: "2026-10", refoldedDays: 0, cleanedGhostDays: 0, updatedRates: 0 };
     });
     const generation = generatePayroll("2026-10", checker)
       .then((payroll) => ({ payroll }), (error: unknown) => ({ error }));
@@ -763,7 +763,7 @@ describe("audit26 contract renewal approval and effectivity", () => {
     const spy = vi.spyOn(attendanceService, "healAndRefoldMonthAttendance").mockImplementationOnce(async () => {
       await db().update(s.auditLogs).set({ newValue: { ...(attestation.newValue as Record<string, unknown>), evidenceReference: "changed-reference" } })
         .where(eq(s.auditLogs.id, saved.auditId));
-      return { period: "2026-10", refoldedDays: 0, cleanedGhostDays: 0, updatedRates: 0, healedSchedules: 0 };
+      return { period: "2026-10", refoldedDays: 0, cleanedGhostDays: 0, updatedRates: 0 };
     });
     try {
       await expect(generatePayroll("2026-10", checker)).rejects.toMatchObject({ code: "CONFLICT" });

@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { channelIntegrations, waHubSettings } from "../../drizzle/schema";
@@ -164,6 +165,18 @@ export const integrationRouter = router({
   enable: adminProcedure
     .input(z.object({ integrationId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
+      const verified = await verifyIntegration(input.integrationId);
+      if (!verified.ok) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذر تفعيل التكامل لعدم صلاحية بيانات الاعتماد",
+            why: verified.message || "فشل التحقق من الاتصال بالمزود الخارجي.",
+            doThis:
+              "حدث بيانات الاعتماد وتأكد من نجاح اختبار الاتصال اولا ثم اعد التفعيل.",
+          }),
+        });
+      }
       await setIntegrationStatus(input.integrationId, "ACTIVE");
       await logAudit(ctx, {
         action: "integration.enable",

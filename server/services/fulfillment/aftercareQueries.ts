@@ -561,7 +561,7 @@ export async function previewAftercareSource(
         and(
           or(
             and(
-              eq(inventoryMovements.referenceType, "INVOICE"),
+              inArray(inventoryMovements.referenceType, ["INVOICE", "PRINT_SALE"]),
               eq(inventoryMovements.referenceId, source.invoice.id),
             ),
             source.invoice.sourceType === "WORKORDER" &&

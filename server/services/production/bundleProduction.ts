@@ -317,7 +317,7 @@ export async function analyzeBundleRequirements(
         recipeId: l.recipeId,
         inputVariantId: Number(sub.substituteVariantId),
         qtyPerOutputBase:
-          sub.recipeId != null
+          sub.recipeId != null && sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
             ? String(sub.qtyPerOutputBase)
             : String(l.qtyPerOutputBase),
         materialName: subDetails?.name ?? `بديل #${sub.substituteVariantId}`,
@@ -369,7 +369,11 @@ export async function analyzeBundleRequirements(
       allVariantIdsToProbe
     );
 
-    // ⑤ بناء مصفوفة المكونات واحتساب العجز وجبر المضاعف
+    // ⑤ بناء مصفوفة المكونات واحتساب العجز وجبر المضاعف (مع مراعاة التالف المتوقع scrapQty)
+    const userBatchMap = input.batches
+      ? new Map(input.batches.map((b) => [Number(b.variantId), b]))
+      : null;
+
     const components: ComponentRequirementDto[] = [];
     for (const c of compRows) {
       const variantId = c.componentVariantId;
@@ -389,16 +393,18 @@ export async function analyzeBundleRequirements(
       const recLines = recipe ? (linesByRecipeId.get(recipe.id) ?? []) : [];
       const coefficients = recLines.map((l) => String(l.qtyPerOutputBase));
       const requiredMultiple = isManufactured ? requiredBatchMultiple(coefficients) : 1;
+      const expectedScrapQty = Math.max(0, Number(userBatchMap?.get(variantId)?.scrapQty ?? 0));
 
       let suggestedBatchQty = 0;
       let surplusBufferQty = 0;
 
       if (isManufactured && shortageQty > 0) {
+        const neededBatchBeforeMultiple = shortageQty + expectedScrapQty;
         suggestedBatchQty =
           requiredMultiple > 1
-            ? Math.ceil(shortageQty / requiredMultiple) * requiredMultiple
-            : Math.ceil(shortageQty);
-        surplusBufferQty = Math.max(0, subtractQuantities(suggestedBatchQty, shortageQty));
+            ? Math.ceil(neededBatchBeforeMultiple / requiredMultiple) * requiredMultiple
+            : Math.ceil(neededBatchBeforeMultiple);
+        surplusBufferQty = Math.max(0, subtractQuantities(suggestedBatchQty - expectedScrapQty, shortageQty));
       }
 
       const laborPerUnit = recipe ? String(recipe.laborPerOutputBase ?? "0.00") : "0.00";
@@ -444,10 +450,6 @@ export async function analyzeBundleRequirements(
       originalMaterialName?: string | null;
       originalSku?: string | null;
     }
-
-    const userBatchMap = input.batches
-      ? new Map(input.batches.map((b) => [Number(b.variantId), b]))
-      : null;
 
     const getEffectiveBatchQty = (comp: (typeof components)[number]): number => {
       if (!userBatchMap) return comp.suggestedBatchQty;
@@ -791,7 +793,7 @@ export async function produceBundleComponents(
       const batchInputIds = new Set(lines.map((l) => Number(l.inputVariantId)));
       const relevantSubs = [
         ...(input.materialSubstitutions ?? []),
-        ...(b.materialSubstitutions ?? []),
+        ...(b.materialSubstitutions ?? []).map((s) => ({ ...s, recipeId: s.recipeId ?? b.recipeId })),
       ].filter(
         (s) =>
           batchInputIds.has(Number(s.originalVariantId)) &&
@@ -800,20 +802,22 @@ export async function produceBundleComponents(
       const subMap = new Map(relevantSubs.map((s) => [Number(s.originalVariantId), s]));
       const compCoeffs = lines.map((l) => {
         const sub = subMap.get(Number(l.inputVariantId));
-        return sub
-          ? sub.recipeId != null
-            ? String(sub.qtyPerOutputBase)
-            : String(l.qtyPerOutputBase)
+        return sub && sub.recipeId != null && sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
+          ? String(sub.qtyPerOutputBase)
           : String(l.qtyPerOutputBase);
       });
       const reqMultiple = requiredBatchMultiple(compCoeffs);
-      if (b.batchQty % reqMultiple !== 0) {
+      if (reqMultiple <= 0 || b.batchQty % reqMultiple !== 0) {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: appErrorMessage({
             what: "كمية دفعة غير متوافقة مع مضاعفات الوصفة",
-            why: `دفعة الصنف #${b.variantId} تقبل فقط مضاعفات الرقم ${reqMultiple} (الكمية المطلوبة: ${b.batchQty})`,
-            doThis: `عدّل كمية الدفعة لتكون من مضاعفات ${reqMultiple}`,
+            why: reqMultiple <= 0
+              ? `معاملات مكونات دفعة الصنف #${b.variantId} لا تنتج كمية اساس صحيحة`
+              : `دفعة الصنف #${b.variantId} تقبل فقط مضاعفات الرقم ${reqMultiple} (الكمية المطلوبة: ${b.batchQty})`,
+            doThis: reqMultiple > 0
+              ? `عدل كمية الدفعة لتكون من مضاعفات ${reqMultiple}`
+              : "راجع كميات مكونات الوصفة او البديل المختار بحيث لا تتجاوز اربع منازل عشرية",
           }),
         });
       }
@@ -890,7 +894,7 @@ export async function produceBundleComponents(
       const batchInputIds = new Set(batchLines.map((l) => Number(l.inputVariantId)));
       const rawSubs = [
         ...(input.materialSubstitutions ?? []),
-        ...(batch.materialSubstitutions ?? []),
+        ...(batch.materialSubstitutions ?? []).map((s) => ({ ...s, recipeId: s.recipeId ?? batch.recipeId })),
       ].filter(
         (s) =>
           batchInputIds.has(Number(s.originalVariantId)) &&
@@ -905,7 +909,7 @@ export async function produceBundleComponents(
           substituteVariantId: Number(s.substituteVariantId),
           substituteProductUnitId: s.substituteProductUnitId ?? null,
           qtyPerOutputBase:
-            s.recipeId != null
+            s.recipeId != null && s.qtyPerOutputBase != null && String(s.qtyPerOutputBase).trim() !== ""
               ? String(s.qtyPerOutputBase)
               : line
               ? String(line.qtyPerOutputBase)

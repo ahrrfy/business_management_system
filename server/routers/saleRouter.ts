@@ -80,8 +80,10 @@ import {
   recordAccountAuthenticationFailure,
   clearAccountAuthenticationFailures,
 } from "../services/accountAuthenticationLockout";
+import { evaluateManagerApprovalAuthority } from "../services/userService";
 import { logAudit, logAuditTx } from "../services/auditService";
 import { processPayment } from "../services/saleService";
+import { loadInvoiceExchangeAudit } from "../services/sale/controlRequests";
 import { applyCustomerHistoricalCreditTx, applyCustomerReceiptCreditTx,
   computeCustomerBranchScopeTx, findCustomerCreditAuditByRequestIdTx } from "../services/customerReceiptSettlement";
 import { activeDeliveryInvoiceIdsTx } from "../services/delivery/guards";
@@ -335,15 +337,15 @@ export async function verifyManagerApproval(
         }),
       });
     }
-    const isManagerOrOwner =
-      u?.isOwner === true || u?.role === "manager" || u?.role === "admin";
+    const eligibility = u ? await evaluateManagerApprovalAuthority(u) : { eligible: false };
+    const isManagerOrOwner = eligibility.eligible;
     ok = Boolean(u && u.isActive !== false && isManagerOrOwner);
     if (!u) {
       failureReason = "invalid_or_expired_barcode";
     } else if (u.isActive === false) {
       failureReason = "inactive";
     } else if (!isManagerOrOwner) {
-      failureReason = "not_manager";
+      failureReason = eligibility.reason ?? "not_manager";
     }
   }
   // المسار الثاني: اسم المستخدم / البريد + رمز PIN المخصص
@@ -425,8 +427,8 @@ export async function verifyManagerApproval(
     const pinMatch = u?.pinHash
       ? await verifyPassword(pinVal, u.pinHash)
       : false;
-    const isManagerOrOwner =
-      u?.isOwner === true || u?.role === "manager" || u?.role === "admin";
+    const eligibility = u ? await evaluateManagerApprovalAuthority(u) : { eligible: false };
+    const isManagerOrOwner = eligibility.eligible;
     ok = Boolean(
       u &&
       u.isActive !== false &&
@@ -438,7 +440,7 @@ export async function verifyManagerApproval(
     } else if (u.isActive === false) {
       failureReason = "inactive";
     } else if (!isManagerOrOwner) {
-      failureReason = "not_manager";
+      failureReason = eligibility.reason ?? "not_manager";
     } else if (!u.pinHash) {
       failureReason = "no_pin_configured";
     } else if (!pinMatch) {
@@ -513,8 +515,8 @@ export async function verifyManagerApproval(
     }
 
     const pwdMatch = u ? await verifyPassword(pwd, u.passwordHash) : false;
-    const isManagerOrOwner =
-      u?.isOwner === true || u?.role === "manager" || u?.role === "admin";
+    const eligibility = u ? await evaluateManagerApprovalAuthority(u) : { eligible: false };
+    const isManagerOrOwner = eligibility.eligible;
     ok = Boolean(
       u &&
       u.isActive !== false &&
@@ -525,8 +527,10 @@ export async function verifyManagerApproval(
       failureReason = "no_user";
     } else if (u.isActive === false) {
       failureReason = "inactive";
-    } else if (!pwdMatch || !isManagerOrOwner) {
+    } else if (!pwdMatch) {
       failureReason = "wrong_password_or_role";
+    } else if (!isManagerOrOwner) {
+      failureReason = eligibility.reason ?? "wrong_password_or_role";
     }
   } else {
     throw new TRPCError({
@@ -998,6 +1002,9 @@ export function buildSalesListConds(
       or(
         sql`${invoices.invoiceNumber} LIKE ${raw} ESCAPE '!'`,
         sql`coalesce(${customers.searchNorm}, '') LIKE ${folded} ESCAPE '!'`,
+        sql`coalesce(${workOrderInvoiceCustomer.searchNorm}, '') LIKE ${folded} ESCAPE '!'`,
+        sql`coalesce(${invoices.contactName}, '') LIKE ${raw} ESCAPE '!'`,
+        sql`coalesce(${deliveryConsignments.recipientName}, '') LIKE ${raw} ESCAPE '!'`,
         // ١٨/٨ (بلاغ المالك): **رقم أمر الشغل** — هو الرقم الذي بيد الزبون وعلى باركود
         // التذكرة (`WO-1-…`)، بينما الفاتورة تُرقَّم من مولّدٍ آخر (`INV-1-…`) و`sourceId`
         // يحمل المعرّف العدديّ `WO-{id}` لا رقم الأمر ⇒ مسحُ التذكرة في شاشة الفواتير كان
@@ -1424,6 +1431,7 @@ export const saleRouter = router({
         sourceType: "POS" as const,
         creditApproved: approvedBy != null,
         managerOverrideByUserId: approvedBy ?? undefined,
+        priceApprovedBy: approvedBy ?? null,
         priceOverrideApproved: priceOverrideApprovedBy != null,
         requireExternalPaymentAttempt: true,
       };
@@ -2107,8 +2115,6 @@ export const saleRouter = router({
         requestReview: z.boolean().optional(),
         reason: z.string().trim().min(3, "اكتب سبب التصحيح").max(500),
         clientRequestId: z.string().min(1).max(80).optional(),
-        // موافقة مدير لتجاوز حدّ الائتمان أو البيع تحت التكلفة في السطور المصحّحة.
-        managerApproval: managerApprovalSchema.optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -2122,7 +2128,6 @@ export const saleRouter = router({
       // كلمة مرور الاعتماد القديمة لا تُخزَّن إطلاقاً. الاعتماد الآن قرار مستخدمٍ ثانٍ
       // على طلب صفر الأثر، وهو نفسه سلطة تجاوز الائتمان/السعر عند التنفيذ.
       const {
-        managerApproval: _managerApproval,
         reason,
         clientRequestId,
         originalInvoiceId,
@@ -2381,7 +2386,7 @@ export const saleRouter = router({
               >`COALESCE(${invoices.customerId}, ${workOrders.customerId})`,
               customerName: sql<
                 string | null
-              >`COALESCE(${customers.name}, ${workOrderInvoiceCustomer.name})`,
+              >`COALESCE(${customers.name}, ${workOrderInvoiceCustomer.name}, NULLIF(${invoices.contactName}, ''), NULLIF(${deliveryConsignments.recipientName}, ''))`,
               customerPhone: sql<
                 string | null
               >`COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${workOrderInvoiceCustomer.whatsapp}, ''), NULLIF(${workOrderInvoiceCustomer.phone}, ''), NULLIF(${invoices.contactPhone}, ''), NULLIF(${deliveryConsignments.recipientPhone}, ''))`,
@@ -2531,6 +2536,10 @@ export const saleRouter = router({
           .leftJoin(customers, eq(invoices.customerId, customers.id))
           .leftJoin(shifts, eq(shifts.id, invoices.shiftId))
           .leftJoin(workOrders, eq(workOrders.invoiceId, invoices.id))
+          .leftJoin(
+            workOrderInvoiceCustomer,
+            eq(workOrders.customerId, workOrderInvoiceCustomer.id),
+          )
           .leftJoin(
             deliveryConsignments,
             and(
@@ -2969,7 +2978,10 @@ export const saleRouter = router({
       // حقل تفويض داخلي للاستعلام فقط؛ لا يكون جزءاً من عقد تفاصيل الفاتورة.
       const { workOrderCreatedBy: _workOrderCreatedBy, ...invoiceForView } =
         inv;
-      const refundCaps = await loadRefundCaps(db, Number(inv.id));
+      const [refundCaps, exchangeAudit] = await Promise.all([
+        loadRefundCaps(db, Number(inv.id)),
+        loadInvoiceExchangeAudit(Number(inv.id)),
+      ]);
       const refundPreview = {
         refundablePaidAmount: refundCaps.pool.toFixed(2),
         refundableByMethod: Object.fromEntries(
@@ -3011,6 +3023,7 @@ export const saleRouter = router({
           payments,
           returns,
           correctionAudit,
+          exchangeAudit,
           qrPayload,
           nextAction,
           nextActionReason,
@@ -3023,6 +3036,7 @@ export const saleRouter = router({
         payments,
         returns,
         correctionAudit,
+        exchangeAudit,
         qrPayload,
         nextAction,
         nextActionReason,

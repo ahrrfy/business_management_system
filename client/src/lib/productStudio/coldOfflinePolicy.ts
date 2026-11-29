@@ -1,32 +1,35 @@
-import {
-  isValidStudioTenantScope,
-  sameStudioTenantScope,
-  type StudioTenantScope,
-} from "@/lib/productStudio/studioTenantScope";
+import { type StudioTenantScope } from "@/lib/productStudio/studioTenantScope";
 import { isPublicHost, isPublicPath } from "@/lib/siteHosts";
 
-/** المسار الوحيد الذي يمكن فتحه عند إقلاع بارد بلا جلسة شبكة: استعادة مسودة Studio مشفرة. */
+/**
+ * استوديو صور المنتجات يتطلب اتصالاً بالخادم والمخزن السحابي؛ وضع العمل دون اتصال محصور بنقطة البيع فقط.
+ */
 export const COLD_OFFLINE_STUDIO_PATH = "/catalog/image-studio";
-const STUDIO_LOCAL_ROLES = new Set([
-  "admin",
-  "manager",
-  "print_operator",
-  "auditor",
-]);
+export const STUDIO_APP_PATH = "/inventory/studio";
+export const LEGACY_PRODUCT_STUDIO_PATH = "/catalog/product-studio";
+export const STUDIO_ROUTE_PATHS = [
+  STUDIO_APP_PATH,
+  COLD_OFFLINE_STUDIO_PATH,
+  LEGACY_PRODUCT_STUDIO_PATH,
+] as const;
 
-export function isColdOfflineStudioRoute(location: string): boolean {
-  return location.split("?", 1)[0] === COLD_OFFLINE_STUDIO_PATH;
+export function isProductStudioRoute(location: string): boolean {
+  const rawPath = (location || "/").split(/[?#]/, 1)[0] || "/";
+  const cleanPath = rawPath.length > 1 ? rawPath.replace(/\/+$/, "") || "/" : rawPath;
+  return STUDIO_ROUTE_PATHS.some(
+    (studioPath) => cleanPath === studioPath || cleanPath.startsWith(`${studioPath}/`),
+  );
+}
+
+export function isColdOfflineStudioRoute(_location: string): boolean {
+  return false;
 }
 
 /**
  * يربط إذن Studio البارد بثلاثة أدلة محلية معاً: PIN هذه الجلسة، ملف الجهاز،
  * وهوية المسودة المشفّرة. الهوية وحدها ليست تصريحاً.
  */
-export function coldOfflineStudioActor({
-  pinVerified,
-  profile,
-  draftIdentity,
-}: {
+export function coldOfflineStudioActor(_args: {
   pinVerified: boolean;
   profile: {
     companyId: number | null | undefined;
@@ -36,19 +39,7 @@ export function coldOfflineStudioActor({
   } | null;
   draftIdentity: StudioTenantScope | null;
 }): (StudioTenantScope & { role: string }) | null {
-  if (
-    !pinVerified ||
-    !profile?.hasPin ||
-    !isValidStudioTenantScope(profile) ||
-    !sameStudioTenantScope(profile, draftIdentity) ||
-    !STUDIO_LOCAL_ROLES.has(profile.role)
-  )
-    return null;
-  return {
-    companyId: profile.companyId,
-    userId: profile.userId,
-    role: profile.role,
-  };
+  return null;
 }
 
 /** يكتب الحقلـات العامة لملف PIN فقط؛ PIN لا ينشأ ولا ينتقل من الجلسة. */
@@ -134,7 +125,7 @@ export function studioOfflineCapabilities({
   storageReady: boolean | undefined;
 }) {
   return {
-    canEditLocalDraft: offline || storageReady === true,
+    canEditLocalDraft: !offline && storageReady === true,
     canCallServer: !offline,
     canUseProviderOrStorage: !offline && storageReady === true,
   };

@@ -5,6 +5,8 @@
 //   - DISMISS: صنفٌ مجهولٌ تماماً أو غير ذي صلة ⇒ يُغلق بملاحظة (يبقى في السجل append-only).
 // الحلّ يعبُر الأساسيّ والبديل معاً (نفس منطق resolveBarcodeOwner)، ويُرفض الخدميّ/البكج.
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
+import { loadOpeningPurchaseLinkedVariantIds } from "./openingEligibility";
 import { assertNoActiveStocktakeOverlap, withStocktakeScopeTx } from "./overlapGuard";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import {
@@ -53,14 +55,15 @@ async function resolveBarcodesToVariants(
       variantId: number;
       productName: string;
       isService: boolean;
-      isBundle: boolean;
-      costPrice: string;
+  isBundle: boolean;
+  isConsignment: boolean;
+  costPrice: string;
     }
   >
 > {
   const out = new Map<
     string,
-    { variantId: number; productName: string; isService: boolean; isBundle: boolean; costPrice: string }
+    { variantId: number; productName: string; isService: boolean; isBundle: boolean; isConsignment: boolean; costPrice: string }
   >();
   // (٤/٩) المفتاح **مُطبَّع**: يُطابَق المسحُ المخزَّن (stocktakeUnknownScans.barcode) بكتالوجٍ صار مُطبَّعاً
   // عند الكتابة. المُدخل قد يحمل مسافةً طرفية أو أرقاماً عربية-هندية من التقاط الميدان، والكتالوج نظيف
@@ -72,7 +75,7 @@ async function resolveBarcodesToVariants(
   const ambiguousKeys = new Set<string>();
   const remember = (
     storedBarcode: string | null,
-    value: { variantId: number; productName: string; isService: boolean; isBundle: boolean; costPrice: string },
+    value: { variantId: number; productName: string; isService: boolean; isBundle: boolean; isConsignment: boolean; costPrice: string },
   ) => {
     if (!storedBarcode) return;
     for (const candidate of barcodeIdentityCandidates(storedBarcode)) {
@@ -94,6 +97,7 @@ async function resolveBarcodesToVariants(
       productName: products.name,
       isService: products.isService,
       isBundle: products.isBundle,
+      isConsignment: products.isConsignment,
       costPrice: productVariants.costPrice,
     })
     .from(productUnits)
@@ -106,6 +110,7 @@ async function resolveBarcodesToVariants(
       productName: r.productName,
       isService: !!r.isService,
       isBundle: !!r.isBundle,
+      isConsignment: !!r.isConsignment,
       costPrice: String(r.costPrice ?? "0"),
     });
   }
@@ -116,6 +121,7 @@ async function resolveBarcodesToVariants(
       productName: products.name,
       isService: products.isService,
       isBundle: products.isBundle,
+      isConsignment: products.isConsignment,
       costPrice: productVariants.costPrice,
     })
     .from(productUnitBarcodes)
@@ -129,6 +135,7 @@ async function resolveBarcodesToVariants(
       productName: r.productName,
       isService: !!r.isService,
       isBundle: !!r.isBundle,
+      isConsignment: !!r.isConsignment,
       costPrice: String(r.costPrice ?? "0"),
     });
   }
@@ -139,12 +146,13 @@ async function loadSessionForManager(
   tx: Tx,
   sessionId: number,
   restrictBranchId: number | null,
-): Promise<{ id: number; branchId: number; status: string }> {
+): Promise<{ id: number; branchId: number; status: string; sessionType: string }> {
   const [session] = await tx
     .select({
       id: stocktakeSessions.id,
       branchId: stocktakeSessions.branchId,
       status: stocktakeSessions.status,
+      sessionType: stocktakeSessions.sessionType,
     })
     .from(stocktakeSessions)
     .where(eq(stocktakeSessions.id, sessionId))
@@ -155,7 +163,7 @@ async function loadSessionForManager(
     // لا تُسرّب وجود جلسةٍ في فرعٍ آخر — نفس رسالة عدم الوجود (عزل الفرع).
     throw new TRPCError({ code: "NOT_FOUND", message: "جلسة الجرد غير موجودة." });
   }
-  return { id: Number(session.id), branchId: Number(session.branchId), status: session.status };
+  return { id: Number(session.id), branchId: Number(session.branchId), status: session.status, sessionType: session.sessionType };
 }
 
 /** طابور الباركودات المجهولة المعلّقة، مُجمَّعاً بالباركود (occurrences) مع قابلية الحلّ. */
@@ -166,7 +174,7 @@ export async function listUnknownScans(
   const db = requireDb();
   // تحقّق الفرع دون قفل (قراءة).
   const [session] = await db
-    .select({ branchId: stocktakeSessions.branchId })
+    .select({ branchId: stocktakeSessions.branchId, sessionType: stocktakeSessions.sessionType })
     .from(stocktakeSessions)
     .where(eq(stocktakeSessions.id, sessionId))
     .limit(1);
@@ -214,7 +222,7 @@ export async function listUnknownScans(
   return rows.map((r) => {
     const hit = resolved.get(barcodeComparisonKey(r.barcode));
     const already = hit ? inScope.has(hit.variantId) : false;
-    const resolvable = !!hit && !hit.isService && !hit.isBundle && !already;
+    const resolvable = !!hit && !hit.isService && !hit.isBundle && !(session.sessionType === "OPENING" && hit.isConsignment) && !already;
     return {
       barcode: r.barcode,
       occurrences: Number(r.occurrences),
@@ -305,6 +313,16 @@ export async function resolveUnknownScan(
           message: `لا يُجرَد هذا النوع: «${hit.productName}» (خدميّ أو بكج) — لا يُضاف لنطاق الجرد.`,
         });
       }
+      if (session.sessionType === "OPENING" && hit.isConsignment) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "لا تضاف بضاعة الامانة الى الجرد الافتتاحي",
+            why: `الصنف «${hit.productName}» بضاعة امانة مملوكة للمودع ولا يثبت رصيدها بجرد افتتاحي`,
+            doThis: "استعمل سند ايداع امانة لتسجيل بضاعة المودع او تجاهل هذا الباركود في الجلسة الافتتاحية",
+          }),
+        });
+      }
       resolvedVariantId = hit.variantId;
 
       const [existing] = await tx
@@ -331,7 +349,7 @@ export async function resolveUnknownScan(
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "لا تكليفَ في الجلسة." });
         }
         const [stock] = await tx
-          .select({ quantity: branchStock.quantity })
+          .select({ quantity: branchStock.quantity, openedAt: branchStock.openedAt })
           .from(branchStock)
           .where(
             and(
@@ -339,7 +357,35 @@ export async function resolveUnknownScan(
               eq(branchStock.branchId, session.branchId),
             ),
           )
+          .for("update")
           .limit(1);
+        if (session.sessionType === "OPENING") {
+          if (stock?.openedAt != null) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: "لا يضاف صنف مفتتح مسبقا الى الجرد الافتتاحي",
+                why: `الصنف «${hit.productName}» سبق افتتاح رصيده في هذا الفرع`,
+                doThis: "اجرد الصنف ضمن جلسة جرد دوري بدلا من الجرد الافتتاحي",
+              }),
+            });
+          }
+          const purchasedSet = await loadOpeningPurchaseLinkedVariantIds(
+            tx,
+            Number(session.branchId),
+            [hit.variantId],
+          );
+          if (purchasedSet.has(hit.variantId)) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: "لا يضاف صنف مرتبط بالمشتريات الى الجرد الافتتاحي",
+                why: `الصنف «${hit.productName}» مرتبط بقائمة مشتريات غير ملغاة في هذا الفرع`,
+                doThis: "ثبت كمية الصنف من فاتورة الشراء او اجرده ضمن جرد دوري",
+              }),
+            });
+          }
+        }
         await tx
           .insert(stocktakeItems)
           .values({

@@ -32,6 +32,7 @@ import { verifyManagerApproval } from "./saleRouter";
 import { managerApprovalSchema } from "@shared/managerApproval";
 import { retryOnDeadlock } from "../lib/retryDeadlock";
 import { retryOnDup } from "../lib/retryDup";
+import { canCrossBranches } from "../lib/branchAuthority";
 import { router, workordersCashierProcedure, workordersExecProcedure,
   receptionDuplicateReadProcedure,
 } from "../trpc";
@@ -39,17 +40,30 @@ import { auditMetadataFromContext, logAudit } from "../services/auditService";
 import { POS_EXTERNAL_PAYMENT_DISABLED_MESSAGE, isPosPaymentMethodEnabled,
 } from "@shared/posPaymentPolicy";
 import { getReceptionDuplicateOrders } from "../services/reception/duplicateOrders";
+import { onlineOrderCommandSummary } from "../services/storeAdmin/orderFulfillmentService";
 import { RECEPTION_CHANNELS } from "@shared/receptionChannel";
 import {withTx} from "../services/tx";
 
 /** عزل الفرع (نمط deliveryRouter.effectiveBranch): المرتفعون يعبرون بـbranchId صريح؛
  *  غيرهم يُجبَرون على فرعهم، وغيابه = FORBIDDEN. */
-function effectiveBranch(ctx: { user: { role?: string | null; branchId?: number | null } }, requested?: number | null,
+function effectiveBranch(
+  ctx: { user: { role?: string | null; isOwner?: boolean | null; branchId?: number | null } },
+  requested?: number | null,
 ) {
-  const elevated = ctx.user.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران
-  if (elevated) return (
-      requested ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : null)
-    );
+  const elevated = canCrossBranches(ctx.user);
+  if (elevated) {
+    return requested ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
+  }
+  if (requested != null && ctx.user.branchId != null && Number(requested) !== Number(ctx.user.branchId)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذر تنفيذ العملية على فرع اخر",
+        why: "حسابك مقيد بفرعه المسند ولا يملك صلاحية عبور الفروع",
+        doThis: "استخدم الفرع المسند لحسابك او راجع مسؤول النظام",
+      }),
+    });
+  }
   return ctx.user.branchId != null ? Number(ctx.user.branchId) : null;
 }
 
@@ -87,6 +101,16 @@ const draftLineSchema = z.object({
 });
 const draftHeaderSchema = z.object({
   checkoutCharges:checkoutChargesIntentSchema.nullish(),
+  orderDelivery: z.object({
+    partyId: z.number().int().positive(),
+    partyName: z.string().trim().max(255).nullish(),
+    fee: nonNegMoneyString,
+    feeCollection: z.enum(["COUNTER", "COURIER", "SHOP"]),
+    recipientPhone: z.string().trim().max(32).nullish(),
+    recipientName: z.string().trim().max(255).nullish(),
+    address: z.string().trim().max(500).nullish(),
+    externalTrackingRef: z.string().trim().max(100).nullish(),
+  }).nullish(),
   customerId: z.number().int().positive().nullish(),
   contactName: z.string().trim().max(255).nullish(),
   contactPhone: z.string().trim().max(32).nullish(),
@@ -100,22 +124,73 @@ const draftHeaderSchema = z.object({
   notes: z.string().max(2000).nullish(),
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
 });
-function assertDraftImages(lines: Array<{ designImages?: string | null }>) {
+const draftPrintSpecObjectSchema = z.object({
+  recipeSelections: recipeSelectionsSchema.optional(),
+  paymentReceiptUrl: z.string().nullish(),
+  paymentReceiptImages: z.array(z.object({ dataUrl: z.string(), name: z.string().nullish() }).passthrough()).optional(),
+}).passthrough();
+
+function assertDraftImages(lines: Array<{ designImages?: string | null; printSpec?: string | null }>) {
   for (const line of lines) {
-    if (!line.designImages) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line.designImages);
-    } catch {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "صور المسوّدة بصيغة غير صالحة",
-      });
+    if (line.designImages) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line.designImages);
+      } catch {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "صور المسودة بصيغة غير صالحة",
+            why: "تعذر قراءة مرفقات التصميم المرسلة ضمن سطر المسودة",
+            doThis: "اعد ارفاق صورة التصميم ثم احفظ المسودة مجددا",
+          }),
+        });
+      }
+      if (!Array.isArray(parsed) || parsed.length > 11) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تجاوز الحد الاقصى لصور المسودة",
+            why: "لا يسمح باكثر من 10 صور تصميم وايصال دفع واحد لكل سطر",
+            doThis: "قلل عدد الصور المرفقة بالسطر ثم اعد المحاولة",
+          }),
+        });
+      }
+      for (const img of parsed as Array<{ url?: string }>) {
+        if (img?.url) assertValidImageDataUrl(img.url, undefined, true);
+      }
     }
-    if (!Array.isArray(parsed) || parsed.length > 10) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "صور المسوّدة: ١٠ صور كحدّ أقصى",
-      });
-    }
-    for (const img of parsed as Array<{ url?: string }>) {
-      if (img?.url) assertValidImageDataUrl(img.url, undefined, true);
+    if (line.printSpec) {
+      let parsedSpec: unknown;
+      try {
+        parsedSpec = JSON.parse(line.printSpec);
+      } catch {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "مواصفات الطباعة او التخصيص غير صالحة",
+            why: "تعذر تحليل بيانات المواصفات المرفقة بسطر المسودة",
+            doThis: "افتح نافذة تخصيص السطر واعد حفظ المواصفات ثم حاول مجددا",
+          }),
+        });
+      }
+      const checked = draftPrintSpecObjectSchema.safeParse(parsedSpec);
+      if (!checked.success || Array.isArray(parsedSpec)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "بنية مواصفات الطباعة غير صالحة",
+            why: "تحتوي مواصفات السطر على حقول غير متوافقة مع عقد المسودة",
+            doThis: "راجع مواصفات الطباعة للسطر واعد حفظها بشكل سليم",
+          }),
+        });
+      }
+      if (checked.data.paymentReceiptUrl) {
+        assertValidImageDataUrl(checked.data.paymentReceiptUrl, undefined, true);
+      }
+      for (const recImg of checked.data.paymentReceiptImages ?? []) {
+        if (recImg.dataUrl) assertValidImageDataUrl(recImg.dataUrl, undefined, true);
+      }
     }
   }
 }
@@ -158,6 +233,15 @@ export const receptionRouter = router({
     return confirmExternalPaymentAttempt({...input,branchId,channel:input.channel??"PRINT_POS"},{userId:ctx.user.id,branchId,role:ctx.user.role});
   }),
 
+  onlineQueueSummary: receptionDuplicateReadProcedure
+    .input(z.object({ branchId: z.number().int().positive().nullish() }).optional())
+    .query(({ input, ctx }) => {
+      const branchId = canCrossBranches(ctx.user)
+        ? (input?.branchId ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : null))
+        : (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
+      return onlineOrderCommandSummary(branchId);
+    }),
+
   duplicateOrders: receptionDuplicateReadProcedure
     .input(z.object({
       branchId: z.number().int().positive().nullish(),
@@ -181,7 +265,9 @@ export const receptionRouter = router({
       excludeDraftId: z.number().int().positive().optional(),
     }))
     .query(({ input, ctx }) => {
-      const branchId = effectiveBranch(ctx, input.branchId);
+      const branchId = canCrossBranches(ctx.user)
+        ? (input.branchId ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : null))
+        : (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
       if (!branchId) throw new TRPCError({
         code: "FORBIDDEN",
         message: appErrorMessage({
@@ -265,6 +351,7 @@ export const receptionRouter = router({
         userId: ctx.user.id,
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
+        isOwner: ctx.user.isOwner,
       };
       const result = await collectOnReceptionInvoice(input, actor as never);
       // إفصاح «قَبَضَها» (§٩.٣): كل تسديدٍ يسمّي فاعله ووردية درجه — الرقابة اللاحقة أرخص من المنع.
@@ -291,6 +378,8 @@ export const receptionRouter = router({
         amount: positiveMoneyString,
         method: inboundPaymentMethod,
         reference: z.string().trim().max(64).nullish(),
+        externalPaymentAttemptId: z.number().int().positive().nullish(),
+        externalPaymentDeviceId: z.string().trim().min(1).max(64).nullish(),
         /** ش٥ — هاتف مُرسِل رصيد زين (اختياريّ؛ يُطبَّع خادمياً E.164). */
         telecomSenderPhone: z.string().trim().max(32).nullish(),
         clientRequestId: z.string().min(8).max(80),
@@ -298,17 +387,38 @@ export const receptionRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       if (input.method !== "CASH" && !input.reference?.trim()) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "المرجع إلزاميّ لغير النقد (رقم القسيمة/التحويل)",
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "لا يمكن قبض العربون بلا مرجع",
+            why: "قبض العربون بوسيلة غير نقدية يتطلب ادخال رقم العملية او اشعار التحويل",
+            doThis: "ادخل رقم قسيمة الجهاز او اشعار التحويل اولا",
+          }),
+        });
+      }
+      if ((input.method === "CARD" || input.method === "TRANSFER" || input.method === "WALLET") && (!input.externalPaymentAttemptId || !input.externalPaymentDeviceId)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر قبض العربون دون محاولة دفع خارجية مؤكدة",
+            why: "جميع مقبوضات البطاقة والتحويل والمحفظة تخضع لتوثيق محاولة الدفع الخارجي المرتبطة بالجهاز",
+            doThis: "اكد نجاح عملية الدفع من نافذة العربون اولا ثم احفظ السند",
+          }),
         });
       }
       const actor = {
         userId: ctx.user.id,
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
+        isOwner: ctx.user.isOwner,
       };
       const result = await retryOnDeadlock(() =>
         collectDeposit(
-          { ...input, reference: input.reference ?? null, telecomSenderPhone: input.telecomSenderPhone ?? null,
+          {
+            ...input,
+            reference: input.reference ?? null,
+            telecomSenderPhone: input.telecomSenderPhone ?? null,
+            enforceExternalPaymentProof: true,
           },
           actor as never,
         ),
@@ -354,6 +464,7 @@ export const receptionRouter = router({
         userId: ctx.user.id,
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
+        isOwner: ctx.user.isOwner,
       };
       // اعتماد المدير (اختياريّ): يُتحقَّق بالمُتحقِّق القانونيّ الوحيد verifyManagerApproval
       // (حدّ معدّل + توقيت ثابت + SOD «لا اعتماد ذاتيّ» + عزل فرع). تُمرّر الهوية للخدمة
@@ -400,6 +511,7 @@ export const receptionRouter = router({
         userId: ctx.user.id,
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
+        isOwner: ctx.user.isOwner,
       };
       return listDraftPayments(input.draftId, actor as never);
     }),
@@ -416,10 +528,13 @@ export const receptionRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       const branchId = effectiveBranch(ctx, input.branchId);
-      if (!branchId) throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم",
-        });
+      if (!branchId) throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
+        what: "تعذر تحديد فرع الاستقبال",
+        why: "لا يوجد فرع مسند او مختار لتنفيذ عملية حفظ المسودة",
+        doThis: "اختر فرع الاستقبال اولا او اطلب من المدير اسناد فرع لحسابك",
+      }) });
       assertDraftImages(input.lines);
-      const actor = { userId: ctx.user.id, branchId, role: ctx.user.role };
+      const actor = { userId: ctx.user.id, branchId, role: ctx.user.role, isOwner: ctx.user.isOwner };
       const res = await retryOnDup(() => promoteDraft({ branchId, shiftId: input.shiftId, clientRequestId: input.clientRequestId, header: input.header, lines: input.lines,
         }, actor as never,
         auditMetadataFromContext(ctx),
@@ -436,14 +551,14 @@ export const receptionRouter = router({
         why: "لا يوجد فرع مسند لهذا المستخدم",
         doThis: "اختر فرعاً مسموحاً أو اطلب من المدير إسناد فرع ثم أعد المحاولة",
       }) });
+      assertDraftImages(input.lines);
       return resolvePromotedDraft({ branchId, shiftId: input.shiftId, clientRequestId: input.clientRequestId, header: input.header, lines: input.lines }, { userId: ctx.user.id, branchId, role: ctx.user.role } as never);
     }),
 
   draftGet: workordersExecProcedure
     .input(z.object({ draftId: z.number().int().positive() }))
     .query(({ input, ctx }) => {
-      const actor = { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null, role: ctx.user.role,
-      };
+      const actor = { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null, role: ctx.user.role, isOwner: ctx.user.isOwner };
       return getDraft(input.draftId, actor as never);
     }),
 
@@ -461,9 +576,12 @@ export const receptionRouter = router({
     )
     .query(({ input, ctx }) => {
       const branchId = effectiveBranch(ctx, input.branchId);
-      if (!branchId) throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم",
-        });
-      const actor = { userId: ctx.user.id, branchId, role: ctx.user.role };
+      if (!branchId) throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
+        what: "تعذر عرض مسودات الاستقبال",
+        why: "لا يوجد فرع مسند او مختار لعرض المسودات",
+        doThis: "اختر فرع الاستقبال اولا او راجع مسؤول النظام لاسناد فرع",
+      }) });
+      const actor = { userId: ctx.user.id, branchId, role: ctx.user.role, isOwner: ctx.user.isOwner };
       return listDrafts({ ...input, branchId }, actor as never);
     }),
 
@@ -477,8 +595,7 @@ export const receptionRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       assertDraftImages(input.lines);
-      const actor = { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null, role: ctx.user.role,
-      };
+      const actor = { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null, role: ctx.user.role, isOwner: ctx.user.isOwner };
       const res = await syncDraft(input, actor as never);
       // I22: تدقيقٌ بقبل/بعد للمبالغ والعناوين فقط — لا designImages/printSpec في الحمولة أبداً.
       await logAudit(ctx, {
@@ -562,9 +679,15 @@ export const receptionRouter = router({
           }),
         });
       }
-      const elevated = ctx.user.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران
+      const elevated = canCrossBranches(ctx.user);
       if (!elevated && ctx.user.branchId == null) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد لهذا المستخدم",
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذر تثبيت مسودة الاستقبال",
+            why: "لا يوجد فرع مسند لهذا الحساب",
+            doThis: "اطلب من مسؤول النظام اسناد فرع لحسابك ثم اعد المحاولة",
+          }),
         });
       }
       let approvedBy: number | null = null;
@@ -572,13 +695,14 @@ export const receptionRouter = router({
         approvedBy = await verifyManagerApproval(
           input.managerApproval,
           ctx,
-          ctx.user.branchId != null ? Number(ctx.user.branchId) : 0,
+          elevated ? undefined : (ctx.user.branchId != null ? Number(ctx.user.branchId) : undefined),
         );
       }
       const actor = {
         userId: ctx.user.id,
         branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null,
         role: ctx.user.role,
+        isOwner: ctx.user.isOwner,
       };
       // ش٥ (مراجعة عدائية ٦/٨): سلّتا زين متزامنتان تتصادمان حتماً على قفل فجوة نطاق TELECOM
       // (فحص الكود الأحاديّ على نطاقٍ فارغ) — retryOnDeadlock يعيد الخاسرة نظيفةً (المفاتيح
@@ -631,8 +755,7 @@ export const receptionRouter = router({
     }),
     )
     .mutation(async ({ input, ctx }) => {
-      const actor = { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null, role: ctx.user.role,
-      };
+      const actor = { userId: ctx.user.id, branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : null, role: ctx.user.role, isOwner: ctx.user.isOwner };
       const res = await cancelDraft(input, actor as never);
       await logAudit(ctx, {
         action: "reception.draftCancel",

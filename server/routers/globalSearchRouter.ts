@@ -9,7 +9,7 @@
 import { z } from "zod";
 import { protectedProcedure, router } from "../trpc";
 import {
-  globalSearch,
+  executeGlobalSearch,
   type SearchEntityType,
 } from "../services/globalSearchService";
 
@@ -36,7 +36,7 @@ export const globalSearchRouter = router({
       }),
     )
     .query(({ input, ctx }) =>
-      globalSearch({
+      executeGlobalSearch({
         query: input.query,
         branchId: ctx.user.branchId ?? null,
         role: ctx.user.role,

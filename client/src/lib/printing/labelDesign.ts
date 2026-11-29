@@ -11,7 +11,7 @@
 //  • **ديناميكيّ على طول اسم المنتج ومقاس الملصق** — حجم الخطوط وارتفاع الباركود يتكيّفان معاً.
 //  • **الاسم والباركود مفصولان** بكتلٍ وفراغٍ صريح — **بلا خطوط رفيعة** تَضيع في الطباعة الحرارية.
 //  • **خطوط ثقيلة فقط** (700–900) — لا كتابة ناعمة/رفيعة.
-import { CAIRO_FONT, esc, fmtC } from "./brand";
+import { CAIRO_FONT, FONT_ORIGIN, esc, fmtC } from "./brand";
 import { productBarcodeSvg } from "./barcode";
 import { attrsLineText } from "./labelItem";
 import { type LabelRenderItem, type LabelRenderOpts } from "./labelRaster";
@@ -205,8 +205,11 @@ export function labelDocHtml(
   const labels = items
     .map((it) => `<div class="lbl">${labelInnerHtml(it, size, opts)}</div>`)
     .join("");
-  const onload = autoPrint
-    ? ` onload="window.print();setTimeout(function(){window.close()},500)"`
+  const bodyAttrs = autoPrint
+    ? ` data-auto-print="true" data-auto-close="true"`
+    : "";
+  const toolbarScript = autoPrint
+    ? `<script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>`
     : "";
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>ملصقات الباركود</title>
   ${CAIRO_FONT}
@@ -218,5 +221,5 @@ export function labelDocHtml(
     .lbl{page-break-after:always}
     .lbl:last-child{page-break-after:auto}
   </style></head>
-  <body${onload}>${labels}</body></html>`;
+  <body${bodyAttrs}>${labels}${toolbarScript}</body></html>`;
 }

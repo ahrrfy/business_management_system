@@ -8,8 +8,8 @@ import type { Tx } from "../../db";
 import { computeInvoiceTotals, computeLineTotal } from "../billing";
 import { resolveContractPrices } from "../contractPriceService";
 import { idempotencyHash } from "../idempotency";
-import { money, toDbMoney } from "../money";
-import { getUnitPrice, resolveTier, type PriceTier } from "../pricing";
+import { money, round2, toDbMoney } from "../money";
+import { getUnitPrice, resolveTier, tryGetUnitPrice, type PriceTier } from "../pricing";
 import { createSaleInTx, notifySaleCustomerAfterCommit } from "../sale/create";
 import { logger } from "../../logger";
 import type { PaymentMethod } from "../sale/types";
@@ -66,12 +66,14 @@ async function conversionPricing(tx: Tx, res: typeof reservations.$inferSelect, 
     .innerJoin(products, eq(productVariants.productId, products.id))
     .where(inArray(productUnits.variantId, Array.from(new Set(remaining.map((line) => Number(line.variantId))))));
   const units = currentRead ? await unitQuery.for("update") : await unitQuery;
+  const unitById = new Map(units.map((row) => [Number(row.unit.id), row]));
   const baseUnits = new Map(units.filter((row) => row.unit.isBaseUnit).map((row) => [Number(row.unit.variantId), row]));
-  const contracts = res.customerId != null
-    ? await resolveContractPrices(tx, Number(res.customerId), Array.from(baseUnits.values()).map((row) => Number(row.unit.id)), { forUpdate: currentRead })
+  const candidateUnitIds = Array.from(new Set(units.map((row) => Number(row.unit.id))));
+  const contracts = res.customerId != null && candidateUnitIds.length
+    ? await resolveContractPrices(tx, Number(res.customerId), candidateUnitIds, { forUpdate: currentRead })
     : new Map<number, string>();
-  const currentPrices = currentRead ? await tx.select({ unitId: productPrices.productUnitId, price: productPrices.price })
-    .from(productPrices).where(and(inArray(productPrices.productUnitId, Array.from(baseUnits.values()).map((row) => Number(row.unit.id))), eq(productPrices.priceTier, tier)))
+  const currentPrices = currentRead && candidateUnitIds.length ? await tx.select({ unitId: productPrices.productUnitId, price: productPrices.price })
+    .from(productPrices).where(and(inArray(productPrices.productUnitId, candidateUnitIds), eq(productPrices.priceTier, tier)))
     .orderBy(asc(productPrices.productUnitId)).for("update") : [];
   const currentPriceMap = new Map(currentPrices.map((row) => [Number(row.unitId), row.price]));
   let reference = money(0);
@@ -79,18 +81,54 @@ async function conversionPricing(tx: Tx, res: typeof reservations.$inferSelect, 
   const lines = [];
   for (const line of remaining) {
     const base = baseUnits.get(Number(line.variantId));
-    if (!base) throw conversionConflict(`لا وحدة أساس للمتغيّر ${line.variantId}`);
-    const quantity = line.baseQuantity - line.fulfilledBase;
-    const lockedPrice = contracts.get(Number(base.unit.id)) ?? currentPriceMap.get(Number(base.unit.id));
-    if (currentRead && lockedPrice == null) throw conversionConflict("أُزيل سعر التنفيذ أثناء التحويل");
-    const unitPrice = lockedPrice != null ? money(lockedPrice) : await getUnitPrice(tx, Number(base.unit.id), tier);
-    const computed = computeLineTotal({ unitPrice, quantity: money(quantity) });
-    const original = units.find((row) => Number(row.unit.id) === Number(line.productUnitId));
-    if (line.quotedUnitPrice == null || !original) hasUnpriced = true;
-    else reference = reference.plus(money(line.quotedUnitPrice).times(quantity).div(original.unit.conversionFactor));
-    lines.push({ lineId: Number(line.id), variantId: Number(line.variantId), productUnitId: Number(base.unit.id),
-      productName: base.productName, unitName: base.unit.unitName, baseQuantity: quantity,
-      unitPrice: computed.unitPrice, lineTotal: computed.total });
+    if (!base) throw conversionConflict(`لا وحدة أساس للمتغير ${line.variantId}`);
+    const remainingBase = line.baseQuantity - line.fulfilledBase;
+    const original = unitById.get(Number(line.productUnitId));
+    const originalFactor = original ? money(original.unit.conversionFactor ?? "1") : money(0);
+    const target = base;
+    const targetUnitId = Number(base.unit.id);
+    const unitQty = money(remainingBase);
+    let unitPrice;
+    let unitPriceOverride: string | null = null;
+    const basePriceRaw =
+      contracts.get(targetUnitId) ??
+      (currentRead
+        ? currentPriceMap.get(targetUnitId)
+        : (await tryGetUnitPrice(tx, targetUnitId, tier))?.toString());
+    if (basePriceRaw != null) {
+      unitPrice = money(basePriceRaw);
+    } else {
+      const origUnitId = original ? Number(original.unit.id) : null;
+      const origPriceRaw = origUnitId != null
+        ? (contracts.get(origUnitId) ??
+          (currentRead
+            ? currentPriceMap.get(origUnitId)
+            : (await tryGetUnitPrice(tx, origUnitId, tier))?.toString()))
+        : undefined;
+      if (origPriceRaw != null && originalFactor.gt(0)) {
+        unitPrice = round2(money(origPriceRaw).div(originalFactor));
+        unitPriceOverride = toDbMoney(unitPrice);
+      } else {
+        if (currentRead) throw conversionConflict("أزيل سعر التنفيذ أثناء التحويل");
+        unitPrice = await getUnitPrice(tx, targetUnitId, tier);
+      }
+    }
+    const computed = computeLineTotal({ unitPrice, quantity: unitQty });
+    if (line.quotedUnitPrice == null || !original || !originalFactor.gt(0)) hasUnpriced = true;
+    else reference = reference.plus(round2(money(line.quotedUnitPrice).times(remainingBase).div(originalFactor)));
+    lines.push({
+      lineId: Number(line.id),
+      variantId: Number(line.variantId),
+      productUnitId: targetUnitId,
+      productName: target.productName,
+      unitName: target.unit.unitName,
+      quantity: unitQty.toString(),
+      baseQuantity: remainingBase,
+      quotedUnitPrice: line.quotedUnitPrice != null ? toDbMoney(money(line.quotedUnitPrice)) : null,
+      unitPrice: computed.unitPrice,
+      lineTotal: computed.total,
+      ...(unitPriceOverride ? { unitPriceOverride } : {}),
+    });
   }
   const total = computeInvoiceTotals({ lineTotals: lines.map((line) => line.lineTotal) }).total;
   // The request excludes its own confirmation when deriving the preview fingerprint.
@@ -220,19 +258,19 @@ export async function convertReservationToSale(input: ConvertReservationInput, a
       throw conversionConflict("تغيّر سعر التنفيذ أو العميل أو الكمية أو الدفع منذ المعاينة؛ لم يُثبّت التحويل");
     }
 
-    const saleLines: Array<{ variantId: number; productUnitId: number; baseQty: number; lineId: number; toFulfilled: number }> = [];
+    const executionPricing = pricing ?? await conversionPricing(tx, res, input, actor);
+    const pricingByLineId = new Map(executionPricing.lines.map((row) => [row.lineId, row]));
+    const saleLines: Array<{ variantId: number; productUnitId: number; quantity: string; unitPriceOverride?: string; baseQty: number; lineId: number; toFulfilled: number }> = [];
     for (const line of remaining) {
-      const baseUnit = (await tx
-        .select({ id: productUnits.id })
-        .from(productUnits)
-        .where(and(eq(productUnits.variantId, Number(line.variantId)), eq(productUnits.isBaseUnit, true)))
-        .limit(1))[0];
-      if (!baseUnit) {
-        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `لا وحدة أساس للمتغيّر ${line.variantId}` });
+      const planned = pricingByLineId.get(Number(line.id));
+      if (!planned) {
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `تعذر تسعير بند الحجز ${line.id}` });
       }
       saleLines.push({
         variantId: Number(line.variantId),
-        productUnitId: Number(baseUnit.id),
+        productUnitId: planned.productUnitId,
+        quantity: planned.quantity,
+        ...(planned.unitPriceOverride ? { unitPriceOverride: planned.unitPriceOverride } : {}),
         baseQty: line.baseQuantity - line.fulfilledBase,
         lineId: Number(line.id),
         toFulfilled: line.baseQuantity,
@@ -274,7 +312,8 @@ export async function convertReservationToSale(input: ConvertReservationInput, a
       lines: saleLines.map((line) => ({
         variantId: line.variantId,
         productUnitId: line.productUnitId,
-        quantity: String(line.baseQty),
+        quantity: line.quantity,
+        ...(line.unitPriceOverride ? { unitPriceOverride: line.unitPriceOverride } : {}),
       })),
       payment: input.payment ?? null,
       notes: `محوّل من الحجز ${res.reservationNumber}`,

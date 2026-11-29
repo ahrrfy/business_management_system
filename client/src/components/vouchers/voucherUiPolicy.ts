@@ -127,6 +127,12 @@ export function voucherCashUiPolicy(input: {
     return { hardBlock: false, treasuryNotice: true };
   }
   const needsShift = !input.hasOpenShift && !input.shiftLoading;
+  if (needsShift && input.isElevated) {
+    return {
+      hardBlock: false,
+      treasuryNotice: true,
+    };
+  }
   return {
     hardBlock: needsShift,
     treasuryNotice: false,
@@ -146,9 +152,15 @@ export function expectedVoucherSourceLabel(row: VoucherUiRecord): string {
 export function voucherCreateActionLabel(
   direction: "IN" | "OUT",
   pending: boolean,
+  awaitsOwnerApproval = direction === "OUT",
 ): string {
-  if (pending) return direction === "OUT" ? "جارٍ إرسال الطلب…" : "جارٍ الحفظ…";
-  return direction === "OUT" ? "إرسال طلب صرف" : "حفظ سند القبض";
+  if (pending) {
+    return direction === "OUT" && awaitsOwnerApproval ? "جار إرسال الطلب..." : "جار الحفظ...";
+  }
+  if (direction === "OUT") {
+    return awaitsOwnerApproval ? "إرسال طلب صرف" : "حفظ وصرف السند";
+  }
+  return "حفظ سند القبض";
 }
 
 export function voucherCreateSuccessMessage(input: {
@@ -157,9 +169,11 @@ export function voucherCreateSuccessMessage(input: {
   approvalStatus: "APPROVED" | "PENDING_APPROVAL" | "REJECTED";
 }): string {
   if (input.direction === "OUT") {
-    return `أُرسل طلب الصرف ${input.voucherNumber} — بانتظار اعتماد وصرف المالك.`;
+    return input.approvalStatus !== "APPROVED"
+      ? `أرسل طلب الصرف ${input.voucherNumber} — بانتظار اعتماد وصرف المالك.`
+      : `تم اعتماد وصرف السند ${input.voucherNumber}`;
   }
   return input.approvalStatus === "PENDING_APPROVAL"
-    ? `أُنشئ السند ${input.voucherNumber} — بانتظار اعتماد مالك نشط آخر (Maker-Checker).`
-    : `تَمّ إنشاء سند القبض ${input.voucherNumber}`;
+    ? `أنشئ السند ${input.voucherNumber} — بانتظار اعتماد مالك نشط آخر (Maker-Checker).`
+    : `تم إنشاء سند القبض ${input.voucherNumber}`;
 }

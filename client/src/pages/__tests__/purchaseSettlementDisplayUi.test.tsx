@@ -201,6 +201,7 @@ vi.mock("@/components/ui/tabs", () => {
 });
 vi.mock("@/components/purchases/PurchaseOrderGovernance", () => ({
   PurchaseOrderGovernance: () => null,
+  PurchaseOrderEmergencyBanner: () => null,
 }));
 vi.mock("@/components/purchases/QuickSupplierPaymentDialog", () => ({
   QuickSupplierPaymentDialog: () => null,
@@ -630,70 +631,6 @@ describe("عرض سداد الشراء المثبت", () => {
     expect(html).toContain('data-supplier-picker="15"');
     expect(html).toContain("سداد من حساب الشركة للمورد");
     expect(html).toContain('href="/exchange?tab=settle&amp;supplierId=15"');
-  });
-
-  it("يعرض بطاقة سياسة تسوية المورد بوضوح للنقدي الديناري والدولاري والآجل", async () => {
-    const { PurchaseSettlementPolicyCard, usePurchaseCashSourceState } =
-      await import("@/components/purchases/PurchaseCashSourceField");
-
-    state.cashSourcesResult = {
-      data: {
-        drawers: [{ id: 12, shiftType: "MORNING" }],
-        canUseTreasury: true,
-      },
-      isLoading: false,
-      isError: false,
-    };
-
-    function PolicyProbe(props: { paymentTerms: string; currency: string }) {
-      const cashState = usePurchaseCashSourceState({
-        branchId: 2,
-        enabled: props.paymentTerms === "CASH" && props.currency === "IQD",
-        context: "create",
-        isCreator: true,
-      });
-      return React.createElement(PurchaseSettlementPolicyCard, {
-        idPrefix: "policy-probe",
-        context: "create",
-        paymentTerms: props.paymentTerms,
-        currency: props.currency,
-        cashSourceState: cashState,
-      });
-    }
-
-    const cashIqdHtml = renderToStaticMarkup(
-      React.createElement(PolicyProbe, {
-        paymentTerms: "CASH",
-        currency: "IQD",
-      }),
-    );
-    expect(cashIqdHtml).toContain(
-      "صافي الذمة المتبقية على هذه الفاتورة يساوي صفرا (0.00)",
-    );
-    expect(cashIqdHtml).toContain("مصدر سداد الفاتورة النقدية");
-
-    const cashUsdHtml = renderToStaticMarkup(
-      React.createElement(PolicyProbe, {
-        paymentTerms: "CASH",
-        currency: "USD",
-      }),
-    );
-    expect(cashUsdHtml).toContain(
-      "صافي الذمة المتبقية على هذه الفاتورة يساوي صفرا (0.00)",
-    );
-    expect(cashUsdHtml).not.toContain("مصدر سداد الفاتورة النقدية");
-
-    const creditHtml = renderToStaticMarkup(
-      React.createElement(PolicyProbe, {
-        paymentTerms: "CREDIT",
-        currency: "IQD",
-      }),
-    );
-    expect(creditHtml).toContain(
-      "ترفع هذه الفاتورة ذمة المورد بقيمتها عند الاعتماد والترحيل",
-    );
-    expect(creditHtml).toContain("سند صرف للمورد");
-    expect(creditHtml).not.toContain("مصدر سداد الفاتورة النقدية");
   });
 
   it("يحافظ في PurchaseNew على حفظ المسودة ومسار الاعتماد الثنائي لغير المالك والترحيل الفوري للمالك فقط", async () => {
@@ -1311,7 +1248,7 @@ describe("عرض سداد الشراء المثبت", () => {
       }),
     );
     expect(sentBannerHtml).toContain(
-      "بانتظار الاعتماد — يمكنك رفض الطلب لإعادة تعديل سعر الصرف",
+      "بانتظار الاعتماد — يمكنك رفض الطلب لاعادة تعديل سعر الصرف",
     );
 
     const drawerSrc = readFileSync(

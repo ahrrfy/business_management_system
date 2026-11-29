@@ -53,6 +53,7 @@ export const yearEndRouter = router({
               periodLockId: r.periodLockId,
               certificateId: r.certificateId,
               certificateNumber: r.certificateNumber,
+              selfApproved: r.selfApproved,
               netProfit: r.netProfit,
             },
           });

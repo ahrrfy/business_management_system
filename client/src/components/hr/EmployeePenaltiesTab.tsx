@@ -1,4 +1,5 @@
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
+import { newClientRequestId } from "@/lib/countQueue";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,6 +19,7 @@ import { payrollStatusLabel } from "@/lib/payrollAccrual";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { baghdadTodayYmd } from "@shared/hr";
 import { AlertTriangle, CheckCircle, Plus, XCircle } from "lucide-react";
 
 const PENALTY_TYPE_LABELS: Record<string, string> = {
@@ -47,16 +49,19 @@ export function EmployeePenaltiesTab({
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const isOwner = me.data?.isOwner === true;
+  const canSelfApprove = isOwner || me.data?.role === "admin";
   const canViewPenalties = can("hrEnterprise.penalties.list");
   const q = trpc.hrEnterprise.penalties.list.useQuery({ employeeId }, { enabled: canViewPenalties });
   const [open, setOpen] = useState(false);
 
   const [penaltyType, setPenaltyType] = useState<string>("SALARY_DEDUCTION");
   const [decisionNumber, setDecisionNumber] = useState("");
-  const [decisionDate, setDecisionDate] = useState(new Date().toISOString().slice(0, 10));
+  const [decisionDate, setDecisionDate] = useState(() => baghdadTodayYmd());
   const [deductionDays, setDeductionDays] = useState("1");
   const [deductionAmount, setDeductionAmount] = useState("0");
   const [reason, setReason] = useState("");
+  const [cancelTarget, setCancelTarget] = useState<{ id: number; decisionNumber: string } | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
   const [historicalTarget, setHistoricalTarget] = useState<{ id: number; decisionNumber: string } | null>(null);
   const [historicalRequestKey, setHistoricalRequestKey] = useState("");
   const [reportedPayout, setReportedPayout] = useState("");
@@ -83,15 +88,15 @@ export function EmployeePenaltiesTab({
     validPayout && payoutMatches && evidenceStatement.trim().length >= 10 && evidenceReference.trim().length >= 5 && confirmedSourceHash === preview.sourceHash && !historicalMutation.isPending;
 
   const openHistorical = (id: number, number: string) => {
-    if (typeof globalThis.crypto?.randomUUID !== "function") {
-      notify.err("تعذّر تجهيز طلب الإقرار. أعد فتح النظام من اتصال آمن ثم حاول مجدداً.");
-      return;
-    }
+    const generatedKey =
+      typeof globalThis.crypto?.randomUUID === "function"
+        ? globalThis.crypto.randomUUID()
+        : newClientRequestId();
     setReportedPayout("");
     setEvidenceStatement("");
     setEvidenceReference("");
     setConfirmedSourceHash(null);
-    setHistoricalRequestKey(globalThis.crypto.randomUUID());
+    setHistoricalRequestKey(generatedKey);
     setHistoricalTarget({ id, decisionNumber: number });
   };
 
@@ -131,6 +136,8 @@ export function EmployeePenaltiesTab({
   const cancelMut = trpc.hrEnterprise.penalties.cancel.useMutation({
     onSuccess: async () => {
       notify.ok("تم إلغاء العقوبة بنجاح");
+      setCancelTarget(null);
+      setCancelReason("");
       await utils.hrEnterprise.penalties.list.invalidate({ employeeId });
     },
     onError: (err) => notify.err(err),
@@ -194,7 +201,7 @@ export function EmployeePenaltiesTab({
         {!canViewPenalties ? (
           <div className="p-6 text-center text-sm text-muted-foreground">لا تملك صلاحية عرض القرارات الانضباطية.</div>
         ) : q.isLoading ? (
-          <div className="p-6 text-center text-sm text-muted-foreground">جاري تحميل العقوبات...</div>
+          <div className="p-6 text-center text-sm text-muted-foreground">{ACTION_LABELS.loading}</div>
         ) : q.isError || !q.data ? (
           <div className="p-6 text-center text-sm text-destructive" role="alert">تعذّر تحميل القرارات الانضباطية. أعد المحاولة.</div>
         ) : q.data.length === 0 ? (
@@ -256,48 +263,67 @@ export function EmployeePenaltiesTab({
                     {p.status === "DRAFT" && historicalAttestation(p)?.status === "NEEDS_RECONCILIATION" && (
                       <span className="text-xs text-muted-foreground">لا تتاح الإجراءات قبل المطابقة</span>
                     )}
-                    {p.status === "DRAFT" && !historicalAttestation(p) && (
+                    {((p.status === "DRAFT" && !historicalAttestation(p)) ||
+                      (p.status === "APPROVED" &&
+                        p.payrollRunId == null &&
+                        !(payrollAllocations(p)?.length))) && (
                       <div className="flex flex-wrap items-center gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 px-2 text-xs text-primary hover:bg-primary/10 gap-1"
-                          disabled={!can("hrEnterprise.penalties.approve") || (approveMut.isPending || p.createdById === currentUserId)}
-                          title={p.createdById === currentUserId ? "فصل المهام: لا يمكنك اعتماد قرار أنشأته بنفسك" : "اعتماد القرار"}
-                          onClick={async () => {
-                            const ok = await confirm({
-                              variant: "warning",
-                              title: "اعتماد القرار الانضباطي",
-                              description: `اعتماد القرار رقم ${p.decisionNumber}؟`,
-                              confirmText: "اعتماد",
-                            });
-                            if (ok) approveMut.mutate({ id: p.id });
-                          }}
-                        >
-                          <CheckCircle className="h-3 w-3" />
-                          اعتماد
-                        </Button>
-                        {isOwner && p.penaltyType === "SALARY_DEDUCTION" && D(p.deductionAmount).gt(0) && !historicalAttestation(p) && (
-                          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => openHistorical(p.id, p.decisionNumber)}>
-                            إقرار حسم تاريخي
+                        {p.status === "DRAFT" && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs text-primary hover:bg-primary/10 gap-1"
+                            disabled={
+                              !can("hrEnterprise.penalties.approve") ||
+                              approveMut.isPending ||
+                              (p.createdById === currentUserId && !canSelfApprove)
+                            }
+                            title={
+                              p.createdById === currentUserId && !canSelfApprove
+                                ? "فصل المهام: لا يمكنك اعتماد قرار أنشأته بنفسك"
+                                : "اعتماد القرار"
+                            }
+                            onClick={async () => {
+                              const ok = await confirm({
+                                variant: "warning",
+                                title: "اعتماد القرار الانضباطي",
+                                description: `اعتماد القرار رقم ${p.decisionNumber}؟`,
+                                confirmText: "اعتماد",
+                              });
+                              if (ok) approveMut.mutate({ id: p.id });
+                            }}
+                          >
+                            <CheckCircle className="h-3 w-3" />
+                            اعتماد
                           </Button>
                         )}
+                        {p.status === "DRAFT" &&
+                          isOwner &&
+                          p.penaltyType === "SALARY_DEDUCTION" &&
+                          D(p.deductionAmount).gt(0) &&
+                          !historicalAttestation(p) && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 px-2 text-xs"
+                              onClick={() => openHistorical(p.id, p.decisionNumber)}
+                            >
+                              إقرار حسم تاريخي
+                            </Button>
+                          )}
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="h-7 px-2 text-xs text-destructive hover:bg-destructive/10"
-                          disabled={!can("hrEnterprise.penalties.cancel") || (cancelMut.isPending)}
-                          onClick={async () => {
-                            const ok = await confirm({
-                              variant: "danger",
-                              title: "إلغاء القرار الانضباطي",
-                              description: `إلغاء القرار رقم ${p.decisionNumber} نهائياً؟`,
-                              confirmText: "إلغاء القرار",
-                            });
-                            if (ok) cancelMut.mutate({ id: p.id, reason: "إلغاء بطلب الإدارة" });
+                          className="h-7 px-2 text-xs text-destructive hover:bg-destructive/10 gap-1"
+                          disabled={!can("hrEnterprise.penalties.cancel") || cancelMut.isPending}
+                          title="إلغاء القرار الانضباطي قبل تطبيقه في المسير"
+                          onClick={() => {
+                            setCancelReason("");
+                            setCancelTarget({ id: p.id, decisionNumber: p.decisionNumber });
                           }}
                         >
                           <XCircle className="h-3 w-3" />
+                          <span>إلغاء</span>
                         </Button>
                       </div>
                     )}
@@ -441,10 +467,60 @@ export function EmployeePenaltiesTab({
                 إلغاء
               </Button>
               <Button type="submit" disabled={!can("hrEnterprise.penalties.create") || (createMut.isPending)}>
-                {createMut.isPending ? "جاري الحفظ..." : "إصدار القرار"}
+                {createMut.isPending ? ACTION_LABELS.saving : "إصدار القرار"}
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={cancelTarget != null}
+        onOpenChange={(next) => {
+          if (!next && !cancelMut.isPending) {
+            setCancelTarget(null);
+            setCancelReason("");
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md" dir="rtl">
+          <DialogHeader>
+            <DialogTitle>إلغاء القرار الانضباطي — {cancelTarget?.decisionNumber}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2 py-2 text-sm">
+            <Label htmlFor="penalty-cancel-reason">سبب الإلغاء الموثق</Label>
+            <Textarea
+              id="penalty-cancel-reason"
+              rows={3}
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="اكتب سبب إلغاء القرار الانضباطي (3 أحرف على الأقل)"
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={cancelMut.isPending}
+              onClick={() => {
+                setCancelTarget(null);
+                setCancelReason("");
+              }}
+            >
+              تراجع
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={cancelMut.isPending || cancelReason.trim().length < 3}
+              onClick={() => {
+                if (!cancelTarget || cancelReason.trim().length < 3) return;
+                cancelMut.mutate({ id: cancelTarget.id, reason: cancelReason.trim() });
+              }}
+            >
+              {cancelMut.isPending ? ACTION_LABELS.saving : "تأكيد إلغاء القرار"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </Card>

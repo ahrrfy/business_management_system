@@ -40,12 +40,21 @@ const SOURCE_KEYS = APPLICANT_SOURCES.map((s) => s.key) as [
 const IRAQI_MOBILE_RE = /^\+9647\d{9}$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+function isValidCalendarYmd(value: string): boolean {
+  if (!ISO_DATE_RE.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 const optionalDateStr = z.preprocess(
   (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
   z
     .string()
     .trim()
     .regex(ISO_DATE_RE, "صيغة التاريخ يجب أن تكون YYYY-MM-DD")
+    .refine(isValidCalendarYmd, "التاريخ المدخل غير صالح في التقويم")
     .optional(),
 );
 
@@ -55,6 +64,7 @@ const optionalNullableDateStr = z.preprocess(
     .string()
     .trim()
     .regex(ISO_DATE_RE, "صيغة التاريخ يجب أن تكون YYYY-MM-DD")
+    .refine(isValidCalendarYmd, "التاريخ المدخل غير صالح في التقويم")
     .nullable()
     .optional(),
 );
@@ -215,7 +225,8 @@ const publicApplicantFields = {
     .string({ error: "أدخل تاريخ الميلاد لتحديد العمر" })
     .trim()
     .min(1, "أدخل تاريخ الميلاد لتحديد العمر")
-    .regex(ISO_DATE_RE, "صيغة التاريخ يجب أن تكون YYYY-MM-DD"),
+    .regex(ISO_DATE_RE, "صيغة التاريخ يجب أن تكون YYYY-MM-DD")
+    .refine(isValidCalendarYmd, "تاريخ الميلاد المدخل غير صالح في التقويم"),
   experience: z
     .string({ error: "الخبرات العملية مطلوبة" })
     .trim()
@@ -421,18 +432,6 @@ export const recruitmentRouter = router({
       svc.listVacancies(input?.onlyPublished, companyBranchScope(ctx.user)),
     ),
 
-  vacancyGet: hrRead
-    .input(z.object({ id: z.number().int().positive() }))
-    .query(async ({ input, ctx }) => {
-      const v = await svc.getVacancy(input.id, companyBranchScope(ctx.user));
-      if (!v)
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "الوظيفة غير موجودة",
-        });
-      return v;
-    }),
-
   /** عدّاد المتقدّمين لكل وظيفة (للوحة الإدارة). */
   vacancyCounts: hrRead.query(({ ctx }) =>
     svc.vacancyApplicantCounts(companyBranchScope(ctx.user)),
@@ -473,9 +472,11 @@ export const recruitmentRouter = router({
           code: "NOT_FOUND",
           message: "الوظيفة غير موجودة",
         });
-      const branchId = resolveTargetBranch(scope, rest.branchId, {
-        required: false,
-      });
+      const branchId = rest.branchId === undefined
+        ? existing.branchId
+        : resolveTargetBranch(scope, rest.branchId, {
+            required: false,
+          });
       const v = await svc.updateVacancy(
         id,
         { ...rest, branchId } as svc.VacancyInput,

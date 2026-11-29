@@ -80,6 +80,7 @@ try {
   checkpoint("HR_BRIDGE_MODULES_LOADED");
   const result = await runHrBridgeWorker({
     bootId,
+    artifactPath,
     preflightOnly,
     databaseTimeoutMs: policy.databaseReadinessTimeoutMs,
     listenTimeoutMs: policy.tcpListenTimeoutMs,

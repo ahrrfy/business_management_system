@@ -31,6 +31,22 @@ export const DOC_PREFIXES = [
 ] as const;
 export type DocPrefix = (typeof DOC_PREFIXES)[number];
 
+export const DOC_PREFIX_ALT = [...DOC_PREFIXES]
+  .sort((a, b) => b.length - a.length)
+  .join("|");
+export const HISTORICAL_DOC_NUMBER_RE = new RegExp(
+  "^(?:" + DOC_PREFIX_ALT + ")-\\d+-\\d{8}-\\d+(?:-\\d+)*$",
+  "i",
+);
+export const HISTORICAL_DOC_BASE_RE = new RegExp(
+  "^((?:" + DOC_PREFIX_ALT + ")-\\d+-\\d{8}-\\d+)(?:-\\d+)+$",
+  "i",
+);
+const SHORT_DOC_PREFIX_RE = new RegExp(
+  "^(?:" + DOC_PREFIX_ALT + ")-(\\d+(?:-\\d+)*)$",
+  "i",
+);
+
 /** يبني رمز الآلة: `INV-10023`. الرقم التاريخيّ المُبدوء ببادئته يُعاد كما هو بلا تكرارها. */
 export function docBarcode(prefix: DocPrefix | string, documentNumber: string): string {
   const n = documentNumber.trim();
@@ -51,12 +67,11 @@ export function docBarcode(prefix: DocPrefix | string, documentNumber: string): 
 export function stripDocPrefix(raw: string): string {
   const s = String(raw ?? "").trim();
   if (!s) return "";
-  // الصيغة التاريخية (مثل INV-1-20260818-00073 أو المصحَّحة INV-1-20260818-00073-1) تبقى كما هي للبحث والمسح
-  if (/^(?:INV|WO|PO|QUO|VCH|TRN|EXC|GIFT|ORD|CNS?|DRF|RET|PAY|REC)-\d+-\d{8}-\d+(?:-\d+)*$/i.test(s)) {
+  if (HISTORICAL_DOC_NUMBER_RE.test(s)) {
     return s;
   }
-  const m = /^(?:INV|WO|PO|QUO|VCH|TRN|EXC|GIFT|ORD|CNS?|DRF|RET|PAY|REC)-(\d+(?:-\d+)*)$/i.exec(s);
-  return m ? m[1] : s;
+  const m = SHORT_DOC_PREFIX_RE.exec(s);
+  return m ? m[1]! : s;
 }
 
 /**

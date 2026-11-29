@@ -20,9 +20,10 @@ import { getDb, type Tx } from "../db";
 import { extractInsertId } from "../lib/insertId";
 import { logAuditTx } from "./auditService";
 import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "./idempotency";
-import { adjustCustomerBalance } from "./ledgerService";
+import { adjustCustomerBalance, postEntry } from "./ledgerService";
 import { money, round2, toDbMoney } from "./money";
 import { appendDeliveryEvent, appendDeliveryLedgerEntry } from "./delivery/lifecycle";
+import { deliveryFeeAccrualIntent } from "./delivery/posting";
 import { effectiveDeliveryLedgerEntrySql } from "./delivery/legacyLedger";
 import { syncConsignmentSourceDeliveredTx } from "./delivery/courier";
 import { nextConsignmentNumber } from "./delivery/numbering";
@@ -843,6 +844,20 @@ async function recordPrepaidProof(
         actorUserId: ctx.user?.id ?? null,
         occurredAt: deliveredAt,
       });
+      if (row.feeCollection === "SHOP") {
+        await postEntry(tx, {
+          entryType: "DELIVERY_FEE",
+          postingIntent: deliveryFeeAccrualIntent(fee),
+          dedupeKey: `DELIVERY_FEE_ACCRUAL:${row.id}`,
+          branchId: Number(row.branchId),
+          invoiceId: row.invoiceId == null ? null : Number(row.invoiceId),
+          deliveryPartyId: Number(row.partyId),
+          amount: fee,
+          cost: fee,
+          profit: fee.neg(),
+          notes: `استحقاق أجرة توصيل ${row.consignmentNumber}`,
+        });
+      }
     }
     if (input.feeSettlementAction === "EARN_AND_DIRECT_PAID") {
       await appendDeliveryLedgerEntry(tx, {

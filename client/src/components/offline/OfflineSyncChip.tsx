@@ -27,9 +27,11 @@ import { useOfflineAction } from "./useOfflineAction";
 export function OfflineSyncChip({
   userRole,
   placement = "floating",
+  hideWhenIdle = false,
 }: {
   userRole?: string | null;
   placement?: "floating" | "inline";
+  hideWhenIdle?: boolean;
 }) {
   const connState = useConnectivity();
   const utils = trpc.useUtils();
@@ -182,6 +184,7 @@ export function OfflineSyncChip({
     summary.flushing ||
     summary.needsLogin;
   const offline = connState !== "online";
+  if (hideWhenIdle && !busy && !offline) return null;
   const chipTone =
     summary.parked > 0 || summary.needsLogin
       ? "bg-[var(--sem-neg)] text-background"

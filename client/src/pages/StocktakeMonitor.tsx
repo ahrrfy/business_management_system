@@ -419,17 +419,32 @@ export default function StocktakeMonitor() {
     (canOperation("stocktakes.regeneratePin") && regenPin.mutate({ assignmentId: a.id }));
   }
 
-  function remind(a: { name: string; zone: string | null; counted: number; total: number }) {
-    const link = internalUrl(`/count/${s.code}`); // بوّابة عدّ داخلية ⇒ دومين الشركة حتماً
+  function notifyRecountWa(label: string) {
+    const link = internalUrl(`/count/${s.code}`);
     openWhatsApp(
       null,
       [
-        "تذكير بعدّ الجرد",
+        "طلب اعادة عد في الجرد",
+        `الجلسة: ${s.name} (${s.code})`,
+        `الصنف: ${label}`,
+        `رابط شاشة العد: ${link}`,
+        "يرجى فتح شاشة العد وتنفيذ مهمة اعادة العد الظاهرة اعلى الشاشة.",
+      ].join("\n"),
+    );
+  }
+
+  function remind(a: { name: string; zone: string | null; counted: number; total: number }) {
+    const link = internalUrl(`/count/${s.code}`);
+    const targetTotal = a.total > 0 ? a.total : total;
+    openWhatsApp(
+      null,
+      [
+        "تذكير بعد الجرد",
         `الجلسة: ${s.name} (${s.code})`,
         a.zone ? `المنطقة: ${a.zone}` : "",
-        `تقدمك: ${nf(a.counted)} من ${nf(a.total)} منتجاً`,
-        `رابط شاشة العدّ: ${link}`,
-        "يرجى إكمال العدّ ثم تسليمه. شكراً.",
+        `تقدمك: ${nf(a.counted)} من ${nf(targetTotal)} منتج`,
+        `رابط شاشة العد: ${link}`,
+        "يرجى اكمال العد ثم تسليمه. شكرا.",
       ]
         .filter(Boolean)
         .join("\n"),
@@ -443,14 +458,20 @@ export default function StocktakeMonitor() {
     else notify.warn("تعذّر النسخ — انسخه يدوياً", link);
   }
 
-  function submitRecount() {
+  function submitRecount(notifyViaWa = false) {
     if (!recountFor) return;
     const reason = recountReason.trim();
     if (reason.length < 3) {
       notify.warn("سبب الطلب إلزامي (٣ أحرف على الأقل) — يُسجَّل في سجلّ التدقيق.");
       return;
     }
-    (canOperation("stocktakes.requestRecount") && requestRecount.mutate({ sessionId, variantId: recountFor.variantId, reason }));
+    const targetLabel = recountFor.label;
+    if (canOperation("stocktakes.requestRecount")) {
+      requestRecount.mutate(
+        { sessionId, variantId: recountFor.variantId, reason },
+        { onSuccess: () => { if (notifyViaWa && s.waNotify) notifyRecountWa(targetLabel); } },
+      );
+    }
   }
 
   function submitAddWorker() {
@@ -600,9 +621,14 @@ export default function StocktakeMonitor() {
             <RefreshCw aria-hidden className="size-4" /> {nf(pendingRecounts.length)} طلب إعادة عدّ بانتظار العامل:
           </p>
           {pendingRecounts.map((r: { variantId: number; variantLabel: string; reason: string; requestedByName: string }) => (
-            <p key={r.variantId} className="text-xs">
-              {r.variantLabel} — السبب: {r.reason} (طلبها {r.requestedByName})
-            </p>
+            <div key={r.variantId} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span>{r.variantLabel} — السبب: {r.reason} (طلبها {r.requestedByName})</span>
+              {s.waNotify && (
+                <Button size="sm" variant="ghost" className="h-6 px-2 text-xs text-[var(--brand-whatsapp)]" onClick={() => notifyRecountWa(r.variantLabel)}>
+                  <Mail aria-hidden className="size-3.5" /> اشعار واتساب
+                </Button>
+              )}
+            </div>
           ))}
         </div>
       )}
@@ -1088,7 +1114,12 @@ export default function StocktakeMonitor() {
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setRecountFor(null)}>إلغاء</Button>
-            <Button onClick={submitRecount} disabled={!canOperation("stocktakes.requestRecount") || (requestRecount.isPending)}>
+            {s.waNotify && (
+              <Button variant="outline" className="text-[var(--brand-whatsapp)]" onClick={() => submitRecount(true)} disabled={!canOperation("stocktakes.requestRecount") || requestRecount.isPending}>
+                <Mail aria-hidden className="size-4" /> ارسال واشعار واتساب
+              </Button>
+            )}
+            <Button onClick={() => submitRecount(false)} disabled={!canOperation("stocktakes.requestRecount") || (requestRecount.isPending)}>
               {requestRecount.isPending ? ACTION_LABELS.sending : "إرسال الطلب للعامل"}
             </Button>
           </DialogFooter>

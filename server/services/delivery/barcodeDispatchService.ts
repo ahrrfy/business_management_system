@@ -26,6 +26,7 @@ import {
   resolveActiveInvoiceCandidates,
   resolveUniqueDeliveryBarcodeTarget,
 } from "./barcodeLookupPolicy";
+import { money, round2 } from "../money";
 import { dispatchToDelivery } from "./dispatch";
 import { dispatchInvoiceToDelivery } from "./dispatchInvoice";
 import { invoiceBarcodeSet, onlineOrderLabelToken, workOrderBarcodeSet } from "../barcodeService";
@@ -35,6 +36,7 @@ import type { Actor } from "../tx";
 export interface BarcodeDispatchInput {
   barcode: string;
   partyId: number;
+  collectCreditOnDelivery?: boolean;
   deliveryFee?: string | null;
   externalTrackingRef?: string | null;
   assignedUserId?: number | null;
@@ -399,6 +401,7 @@ export async function dispatchByBarcode(
       branchId: workOrders.branchId,
       invoiceId: workOrders.invoiceId,
       status: workOrders.status,
+      paymentMode: workOrders.paymentMode,
       hasDelivery: workOrders.hasDelivery,
       title: workOrders.title,
       salePrice: workOrders.salePrice,
@@ -471,10 +474,54 @@ export async function dispatchByBarcode(
       });
     }
 
+    let woCreditRemaining = round2(
+      money(workOrder.salePrice).minus(money(workOrder.deposit ?? "0")),
+    );
+    if (workOrder.invoiceId != null) {
+      const [linkedInv] = await db
+        .select({
+          total: invoices.total,
+          returnedTotal: invoices.returnedTotal,
+          paidAmount: invoices.paidAmount,
+          paymentMode: invoices.paymentMode,
+          status: invoices.status,
+        })
+        .from(invoices)
+        .where(eq(invoices.id, Number(workOrder.invoiceId)))
+        .limit(1);
+      if (
+        linkedInv &&
+        linkedInv.status !== "CANCELLED" &&
+        linkedInv.status !== "RETURNED" &&
+        linkedInv.status !== "SUPERSEDED"
+      ) {
+        woCreditRemaining = round2(
+          money(linkedInv.total)
+            .minus(money(linkedInv.returnedTotal ?? "0"))
+            .minus(money(linkedInv.paidAmount ?? "0")),
+        );
+      }
+    }
+    if (
+      workOrder.paymentMode === "CREDIT" &&
+      woCreditRemaining.gt(0) &&
+      typeof input.collectCreditOnDelivery !== "boolean"
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "يلزم تحديد طريقة تحصيل الرصيد الآجل",
+          why: `أمر الشغل ${workOrder.orderNumber} آجل وعليه رصيد متبق قدره ${woCreditRemaining.toFixed(2)} د.ع`,
+          doThis: "حدد صراحة ما إذا كان المندوب سيحصل الرصيد الآجل عند التسليم أم يبقى في ذمة العميل",
+        }),
+      });
+    }
+
     const res = await dispatchToDelivery(
       {
         workOrderId: Number(workOrder.id),
         partyId: input.partyId,
+        collectCreditOnDelivery: input.collectCreditOnDelivery,
         deliveryFee: input.deliveryFee ?? workOrder.deliveryCost,
         recipientName: input.recipientName ?? workOrder.customerName ?? undefined,
         recipientPhone: input.recipientPhone ?? workOrder.deliveryPhone ?? workOrder.customerPhone ?? undefined,
@@ -519,6 +566,7 @@ export async function dispatchByBarcode(
       invoiceNumber: invoices.invoiceNumber,
       branchId: invoices.branchId,
       status: invoices.status,
+      paymentMode: invoices.paymentMode,
       sourceType: invoices.sourceType,
       correctionOfInvoiceId: invoices.correctionOfInvoiceId,
       contactName: invoices.contactName,
@@ -528,6 +576,8 @@ export async function dispatchByBarcode(
       invoiceNotes: invoices.notes,
       invoiceDate: invoices.invoiceDate,
       total: invoices.total,
+      paidAmount: invoices.paidAmount,
+      returnedTotal: invoices.returnedTotal,
     })
     .from(invoices)
     .leftJoin(customers, eq(invoices.customerId, customers.id))
@@ -605,10 +655,31 @@ export async function dispatchByBarcode(
       }
     }
 
+    const invRemaining = round2(
+      money(invoice.total)
+        .minus(money(invoice.returnedTotal ?? "0"))
+        .minus(money(invoice.paidAmount ?? "0")),
+    );
+    if (
+      invoice.paymentMode === "CREDIT" &&
+      invRemaining.gt(0) &&
+      typeof input.collectCreditOnDelivery !== "boolean"
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "يلزم تحديد طريقة تحصيل الرصيد الآجل",
+          why: `الفاتورة ${invoice.invoiceNumber} آجلة وعليها رصيد متبق قدره ${invRemaining.toFixed(2)} د.ع`,
+          doThis: "حدد صراحة ما إذا كان المندوب سيحصل الرصيد الآجل عند التسليم أم يبقى في ذمة العميل",
+        }),
+      });
+    }
+
     const res = await dispatchInvoiceToDelivery(
       {
         invoiceId: Number(invoice.id),
         partyId: input.partyId,
+        collectCreditOnDelivery: input.collectCreditOnDelivery,
         deliveryFee: input.deliveryFee ?? invoice.deliveryFee,
         recipientName: input.recipientName ?? invoice.contactName ?? undefined,
         recipientPhone: input.recipientPhone ?? invoice.contactPhone ?? undefined,

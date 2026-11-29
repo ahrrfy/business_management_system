@@ -26,6 +26,7 @@ export interface ReceptionCheckoutPayloadInput {
   payments?: TenderPayment[];
   heldDelivery: string;
   deliveryFeeTender: ReceptionDeliveryFeeTender | null;
+  goodsExternalPayment?: ReceptionDeliveryFeeTender | null;
   branchId: number;
   cashRoundActive: boolean;
   effectiveGrandD: import("decimal.js").Decimal;
@@ -90,6 +91,7 @@ export function buildReceptionCheckoutPayload({
   payments, checkoutCharges,
   heldDelivery,
   deliveryFeeTender,
+  goodsExternalPayment,
   branchId,
   cashRoundActive,
   effectiveGrandD,
@@ -266,6 +268,12 @@ export function buildReceptionCheckoutPayload({
       !payments && appliedPaidD.gt(0) && method !== "CASH"
         ? paymentReference.trim()
         : undefined,
+    ...(goodsExternalPayment?.externalPaymentAttemptId != null && !payments && appliedPaidD.gt(0) && method !== "CASH"
+      ? {
+          paymentExternalPaymentAttemptId: goodsExternalPayment.externalPaymentAttemptId,
+          paymentExternalPaymentDeviceId: goodsExternalPayment.externalPaymentDeviceId,
+        }
+      : {}),
     paidAmount: round2(appliedPaidD).toFixed(2),
     paymentMode: checkoutPaymentMode,
     cashRoundIQD: cashRoundActive,

@@ -27,7 +27,7 @@ import { loadPurchaseSettlements } from "../purchase/settlementProjection";
 import { getSupplierStatement } from "../reports/apAging";
 import { computeTreasuryCashBalance } from "../cash/cashAvailability";
 import { withTx } from "../tx";
-import { assertAttestedPaymentEvidenceTx } from "../purchase/attestedPaymentEvidence";
+import { assertAttestedPaymentEvidenceTx } from "./helpers/attestedPaymentEvidenceFixture";
 import { previewHistoricalSupplierSettlements } from "../purchase/historicalSupplierSettlement";
 import { usdReturnAmountWithFinalResidual } from "../purchase/returnGovernance";
 import { supplierVoucherCurrencyAmount } from "../purchase/supplierVoucherCurrency";

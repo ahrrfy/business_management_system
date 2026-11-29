@@ -1,3 +1,4 @@
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { WO_PROGRESS_STAGES, workOrderStatusLabel } from "@shared/workOrderStatus";
 import { ChannelMark } from "@/components/ChannelBadge";
 import { receptionChannelLabel } from "@shared/receptionChannel";
@@ -244,7 +245,14 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
     },
     onError: (e) => notify.err(e),
   });
-  const busy = claim.isPending || start.isPending || markReady.isPending;
+  const unblockKanban = trpc.workOrders.setKanbanState.useMutation({
+    onSuccess: () => {
+      notify.ok("تم رفع الايقاف عن امر الشغل");
+      void invalidate();
+    },
+    onError: (e) => notify.err(e),
+  });
+  const busy = claim.isPending || start.isPending || markReady.isPending || unblockKanban.isPending;
 
   const d = detail.data ?? null;
 
@@ -312,6 +320,9 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
     quantity: d.quantity,
     dueDate: d.dueDate ? String(d.dueDate) : null,
     amountDue: d.status === "READY" ? remainingDue.toString() : null,
+    hasDelivery: Boolean(d.hasDelivery),
+    deliveryFee: d.deliveryCost ?? "0",
+    deliveryFeeCollection: d.deliveryFeeCollection ?? "COURIER",
   });
 
   async function doStart() {
@@ -327,6 +338,19 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
 
   return (
     <div className="h-full overflow-y-auto p-4 space-y-4">
+      {d.kanbanState === "BLOCKED" && d.status !== "DELIVERED" && d.status !== "CANCELLED" && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--sem-warn)]" role="alert">
+          <div>
+            <p className="font-extrabold">امر الشغل موقوف مؤقتا (BLOCKED)</p>
+            <p className="mt-0.5 text-foreground/85">{d.blockedReason?.trim() || "توجد ملاحظة او تحديث تصميم يتطلب المراجعة ورفع الايقاف قبل المتابعة."}</p>
+          </div>
+          {(canStart || canMarkReady) && (
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => unblockKanban.mutate({ workOrderId: Number(d.id), kanbanState: "NORMAL" })}>
+              {unblockKanban.isPending ? ACTION_LABELS.processing : "رفع الايقاف ومتابعة التنفيذ"}
+            </Button>
+          )}
+        </div>
+      )}
       {/* رأس */}
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
@@ -598,8 +622,8 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
                   سحب الأمر إلى قائمتي
                 </Button>
               )}
-              {canStart && <Button className="w-full h-12 text-base" disabled={busy} onClick={doStart}>
-                <ChevronRight aria-hidden className="size-4 me-1" /> "بدء التنفيذ (خصم المواد)"
+              {canStart && <Button className="w-full h-12 text-base" disabled={busy || d.kanbanState === "BLOCKED"} onClick={doStart}>
+                <ChevronRight aria-hidden className="size-4 me-1" /> بدء التنفيذ (خصم المواد)
               </Button>}
               {/* ش٣: المخرجُ المشروع قبل البدء — بعده يرفضه الخادم ويُوجّه إلى النقل بسبب. */}
               {canRelease && d.assignedTo != null && Number(d.assignedTo) === Number(me.data?.id) && (
@@ -617,11 +641,11 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
           {canMarkReady && d.status === "IN_PROGRESS" && (
             <Button
               className="w-full h-12 text-base bg-[var(--status-done)] hover:opacity-90 text-white"
-              disabled={busy}
+              disabled={busy || d.kanbanState === "BLOCKED"}
               onClick={doReady}
             >
               <Check aria-hidden className="size-4 me-1" />
-              "وضع علامة: جاهز"
+              وضع علامة: جاهز
             </Button>
           )}
           {d.status === "READY" && (

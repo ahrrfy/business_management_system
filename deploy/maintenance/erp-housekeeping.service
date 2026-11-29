@@ -5,6 +5,7 @@ Description=Expire ERP backup download cache safely
 Type=oneshot
 User=deploy
 Group=deploy
+WorkingDirectory=/
 UMask=0077
 RuntimeDirectory=erp-housekeeping
 RuntimeDirectoryMode=0700
