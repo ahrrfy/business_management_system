@@ -240,6 +240,11 @@ export async function upsertSadaqahRule(
       .for("update")
       .limit(1);
 
+    const [maxInvBeforeRow] = await tx
+      .select({ maxId: sql<number>`COALESCE(MAX(${invoices.id}), 0)` })
+      .from(invoices);
+    const maxInvoiceIdBeforeChange = Number(maxInvBeforeRow?.maxId ?? 0);
+
     let ruleId: number;
     let nextVersion: number;
 
@@ -454,7 +459,7 @@ export async function upsertSadaqahRule(
                 ym,
                 actor.userId,
                 targetBranchScope,
-                { forceCurrentRule: false },
+                { forceCurrentRule: false, initialActivationBackfill: true },
               );
             }
           } else {
@@ -471,7 +476,7 @@ export async function upsertSadaqahRule(
                   ym,
                   actor.userId,
                   null,
-                  { forceCurrentRule: false },
+                  { forceCurrentRule: false, initialActivationBackfill: true },
                 );
               } else {
                 const allBranchRows = await tx
@@ -485,7 +490,10 @@ export async function upsertSadaqahRule(
                       ym,
                       actor.userId,
                       bId,
-                      { forceCurrentRule: false },
+                      {
+                        forceCurrentRule: false,
+                        initialActivationBackfill: true,
+                      },
                     );
                   }
                 }
@@ -509,6 +517,14 @@ export async function upsertSadaqahRule(
         fixedAmount: toDbMoney(fixedD),
         branchScopeId: input.branchScopeId ?? null,
         version: nextVersion,
+        maxInvoiceIdBeforeChange,
+        retroactiveCurrentMonth: Boolean(
+          input.retroactiveCurrentMonth && input.isActive,
+        ),
+        retroactiveMonth:
+          input.retroactiveCurrentMonth && input.isActive
+            ? assertValidMonth(input.retroactiveMonth ?? toDateStr().slice(0, 7))
+            : null,
       },
     });
 

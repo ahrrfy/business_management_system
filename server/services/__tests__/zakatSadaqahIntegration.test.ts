@@ -3027,5 +3027,43 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
       month: "2026-11",
     });
     expect(novOvAfterConsDamaged.sadaqahKpi.monthNetPayable).toBe("1500.00");
+
+    // 5) فاتورة دون العتبة الحالية (30,000 <= 50,000) ثم خفض العتبة إلى 20,000 بدون أثر رجعي (retroactiveCurrentMonth: false):
+    // تبقى الفاتورة السابقة معفاة (0.00) حتى عند تجهيز المسيّر (prepareMonthlySadaqahRun)، بينما تُحتسب الفاتورة الجديدة فقط!
+    await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-NOV-BELOW-OLD-THRESHOLD",
+      total: "30000.00",
+      cost: "20000.00",
+      paidAmount: "30000.00",
+      status: "PAID",
+      effectiveDate: new Date("2026-11-19T10:00:00Z"),
+    });
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "PROFIT_PERCENTAGE",
+        minInvoiceAmount: "20000.00",
+        ratePercent: "5.00",
+        fixedAmount: "0.00",
+        retroactiveCurrentMonth: false,
+      },
+      OWNER_ACTOR,
+    );
+    await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-NOV-AFTER-LOWERED-THRESHOLD",
+      total: "30000.00",
+      cost: "20000.00",
+      paidAmount: "30000.00",
+      status: "PAID",
+      effectiveDate: new Date("2026-11-22T10:00:00Z"),
+    });
+
+    const novPrepared = await prepareMonthlySadaqahRun(
+      { month: "2026-11" },
+      ACCOUNTANT_ACTOR,
+    );
+    // 1,500.00 (فاتورة الأمانة) + 500.00 (الفاتورة الجديدة فقط 10,000 × 5%) = 2,000.00 (الفاتورة السابقة 30,000 بقيت 0.00!)
+    expect(novPrepared.grossAllocated).toBe("2000.00");
+    expect(novPrepared.qualifiedInvoiceCount).toBe(2);
   });
 });

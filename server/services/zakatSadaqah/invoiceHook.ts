@@ -1,7 +1,20 @@
 import Decimal from "decimal.js";
-import { and, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import {
   accountingEntries,
+  auditLogs,
   deliveryConsignments,
   invoiceItems,
   invoices,
@@ -749,6 +762,110 @@ export async function collectMonthCandidateInvoiceIdsTx(
  * - إذا عادت الفاتورة بعد صرف مسيّر شهرها الأصلي (`DISBURSED`): يحفظ مسيّر الشهر المصروف
  *   كما هو، ويسجل رصيداً مسترداً مرحّلاً (`sadaqahCarryovers`) يُخصم من مسيّر الشهر القادم.
  */
+type RuleAuditSnapshot = {
+  rule: ActiveSadaqahRuleRow | null;
+  maxInvoiceIdBeforeChange: number;
+  retroactiveCurrentMonth: boolean;
+  retroactiveMonth: string | null;
+};
+
+async function loadRuleAuditHistoryMapTx(
+  tx: Tx,
+  rules: readonly ActiveSadaqahRuleRow[],
+): Promise<Map<number, RuleAuditSnapshot[]>> {
+  const map = new Map<number, RuleAuditSnapshot[]>();
+  const multiVersionRules = rules.filter((r) => r.version > 1);
+  if (multiVersionRules.length === 0) return map;
+
+  const auditRows = await tx
+    .select({
+      entityId: auditLogs.entityId,
+      newValue: auditLogs.newValue,
+    })
+    .from(auditLogs)
+    .where(
+      and(
+        eq(auditLogs.entityType, "sadaqahRule"),
+        inArray(
+          auditLogs.entityId,
+          multiVersionRules.map((r) => String(r.id)),
+        ),
+      ),
+    )
+    .orderBy(asc(auditLogs.id));
+
+  for (const ar of auditRows) {
+    const rId = Number(ar.entityId ?? 0);
+    if (!rId || !ar.newValue || typeof ar.newValue !== "object") continue;
+    const nv = ar.newValue as Record<string, unknown>;
+    const baseRule = multiVersionRules.find((r) => r.id === rId);
+    const isActiveVal = Boolean(nv.isActive);
+    const snapRule: ActiveSadaqahRuleRow | null = isActiveVal
+      ? {
+          id: rId,
+          name: baseRule?.name ?? "قاعدة الصدقة الجارية",
+          isActive: true,
+          mode:
+            nv.mode === "FIXED_AMOUNT" ? "FIXED_AMOUNT" : "PROFIT_PERCENTAGE",
+          minInvoiceAmount: String(nv.minInvoiceAmount ?? "0.00"),
+          ratePercent: String(nv.ratePercent ?? "0.00"),
+          fixedAmount: String(nv.fixedAmount ?? "0.00"),
+          branchScopeId:
+            nv.branchScopeId != null ? Number(nv.branchScopeId) : null,
+          version: Number(nv.version ?? 1),
+        }
+      : null;
+    let list = map.get(rId);
+    if (!list) {
+      list = [];
+      map.set(rId, list);
+    }
+    list.push({
+      rule: snapRule,
+      maxInvoiceIdBeforeChange: Number(nv.maxInvoiceIdBeforeChange ?? 0),
+      retroactiveCurrentMonth: Boolean(nv.retroactiveCurrentMonth),
+      retroactiveMonth:
+        typeof nv.retroactiveMonth === "string" ? nv.retroactiveMonth : null,
+    });
+  }
+  return map;
+}
+
+function pickHistoricalRuleFromAudit(
+  currentRule: ActiveSadaqahRuleRow | null,
+  history: readonly RuleAuditSnapshot[] | undefined,
+  invId: number,
+  targetMonth?: string | null,
+): ActiveSadaqahRuleRow | null {
+  if (!currentRule || currentRule.version <= 1 || !history || history.length === 0) {
+    return currentRule;
+  }
+  let baselineIdx = history.findIndex((h) => h.rule != null);
+  if (baselineIdx < 0) return null;
+  if (targetMonth) {
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const h = history[i]!;
+      if (
+        h.retroactiveCurrentMonth &&
+        h.retroactiveMonth === targetMonth &&
+        h.rule != null
+      ) {
+        baselineIdx = i;
+        break;
+      }
+    }
+  }
+  let governedRule = history[baselineIdx]!.rule;
+  for (let i = baselineIdx + 1; i < history.length; i += 1) {
+    const change = history[i]!;
+    if (!change.retroactiveCurrentMonth && invId <= change.maxInvoiceIdBeforeChange) {
+      break;
+    }
+    governedRule = change.rule;
+  }
+  return governedRule;
+}
+
 export async function syncInvoiceSadaqahInTx(
   tx: Tx,
   invoiceId: number,
@@ -810,6 +927,21 @@ export async function syncInvoiceSadaqahInTx(
 
     if (resolvedRule === undefined) {
       resolvedRule = await readActiveSadaqahRuleTx(tx, Number(invRow.branchId));
+    }
+    // إذا خضعت فاتورة سابقة لمرتجع جزئي بعد تحديث القاعدة بدون أثر رجعي، نتحقق من القاعدة التاريخية التي حكمتها عند البيع
+    if (
+      resolvedRule &&
+      !options?.forceCurrentRule &&
+      resolvedRule.version > 1 &&
+      money(invRow.returnedTotal ?? "0").gt(0)
+    ) {
+      const histMap = await loadRuleAuditHistoryMapTx(tx, [resolvedRule]);
+      resolvedRule = pickHistoricalRuleFromAudit(
+        resolvedRule,
+        histMap.get(resolvedRule.id),
+        invoiceId,
+        invDateStr.slice(0, 7),
+      );
     }
     if (!resolvedRule) {
       return;
@@ -1332,7 +1464,7 @@ export async function reconcileMonthSadaqahPoolInTx(
   month: string,
   actorUserId: number | null,
   branchId?: number | null,
-  options?: { forceCurrentRule?: boolean },
+  options?: { forceCurrentRule?: boolean; initialActivationBackfill?: boolean },
 ): Promise<void> {
   if (month < SADAQAH_EFFECTIVE_START_MONTH) {
     return;
@@ -1391,6 +1523,31 @@ export async function reconcileMonthSadaqahPoolInTx(
       if (br) activeRulesList.push(br);
     }
   }
+
+  const ruleHistoryById =
+    !options?.forceCurrentRule && !options?.initialActivationBackfill
+      ? await loadRuleAuditHistoryMapTx(tx, activeRulesList)
+      : new Map<number, RuleAuditSnapshot[]>();
+
+  const resolveEffectiveRuleForUnallocated = (
+    currentRule: ActiveSadaqahRuleRow | null,
+    invId: number,
+  ): ActiveSadaqahRuleRow | null => {
+    if (
+      !currentRule ||
+      options?.forceCurrentRule ||
+      options?.initialActivationBackfill ||
+      currentRule.version <= 1
+    ) {
+      return currentRule;
+    }
+    return pickHistoricalRuleFromAudit(
+      currentRule,
+      ruleHistoryById.get(currentRule.id),
+      invId,
+      month,
+    );
+  };
   const anyRuleActive = activeRulesList.length > 0;
   const minThresholdAcrossActive = anyRuleActive
     ? activeRulesList.reduce<Decimal | null>((acc, r) => {
@@ -1481,17 +1638,20 @@ export async function reconcileMonthSadaqahPoolInTx(
       const built = factsMap.get(invId);
       if (!built) continue;
       const prev = existingByInvoiceId.get(invId);
-      const branchRule = resolveRuleForBranch(built.fact.branchId);
+      const rawBranchRule = resolveRuleForBranch(built.fact.branchId);
+      const effectiveBranchRule = prev
+        ? rawBranchRule
+        : resolveEffectiveRuleForUnallocated(rawBranchRule, invId);
 
       if (!prev) {
         if (
           built.invoiceDateStr < SADAQAH_EFFECTIVE_START_DATE ||
           built.completionMonth !== month ||
-          !branchRule
+          !effectiveBranchRule
         ) {
           continue;
         }
-        const ev = evaluateInvoiceSadaqah(built.fact, branchRule);
+        const ev = evaluateInvoiceSadaqah(built.fact, effectiveBranchRule);
         if (
           money(ev.allocatedAmount).isZero() &&
           ev.status !== "PROTECTED_ZERO"
@@ -1522,7 +1682,7 @@ export async function reconcileMonthSadaqahPoolInTx(
         effectiveDate,
         forceCurrentRule: options?.forceCurrentRule,
         preloadedBuilt: built,
-        preloadedRule: branchRule,
+        preloadedRule: effectiveBranchRule,
       });
     }
   }
