@@ -18083,7 +18083,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/receptionRouter.ts:370"
+      "loc": "server/routers/receptionRouter.ts:374"
     },
     {
       "surface": "trpc",
@@ -18102,7 +18102,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/receptionRouter.ts:306"
+      "loc": "server/routers/receptionRouter.ts:310"
     },
     {
       "surface": "trpc",
@@ -18140,7 +18140,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/receptionRouter.ts:746"
+      "loc": "server/routers/receptionRouter.ts:750"
     },
     {
       "surface": "trpc",
@@ -18159,7 +18159,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/receptionRouter.ts:609"
+      "loc": "server/routers/receptionRouter.ts:613"
     },
     {
       "surface": "trpc",
@@ -18178,7 +18178,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/receptionRouter.ts:554"
+      "loc": "server/routers/receptionRouter.ts:558"
     },
     {
       "surface": "trpc",
@@ -18197,7 +18197,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/receptionRouter.ts:561"
+      "loc": "server/routers/receptionRouter.ts:565"
     },
     {
       "surface": "trpc",
@@ -18216,7 +18216,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/receptionRouter.ts:516"
+      "loc": "server/routers/receptionRouter.ts:520"
     },
     {
       "surface": "trpc",
@@ -18235,7 +18235,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/receptionRouter.ts:541"
+      "loc": "server/routers/receptionRouter.ts:545"
     },
     {
       "surface": "trpc",
@@ -18254,7 +18254,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/receptionRouter.ts:584"
+      "loc": "server/routers/receptionRouter.ts:588"
     },
     {
       "surface": "trpc",
@@ -18273,7 +18273,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/receptionRouter.ts:243"
+      "loc": "server/routers/receptionRouter.ts:245"
     },
     {
       "surface": "trpc",
@@ -18311,7 +18311,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/receptionRouter.ts:283"
+      "loc": "server/routers/receptionRouter.ts:287"
     },
     {
       "surface": "trpc",
@@ -18349,7 +18349,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/receptionRouter.ts:503"
+      "loc": "server/routers/receptionRouter.ts:507"
     },
     {
       "surface": "trpc",
@@ -18368,7 +18368,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: refund",
       "flags": "SENSITIVE_ACTION",
-      "loc": "server/routers/receptionRouter.ts:445"
+      "loc": "server/routers/receptionRouter.ts:449"
     },
     {
       "surface": "trpc",
@@ -27739,7 +27739,7 @@
       "method": "GET",
       "path": "/banner/:id/:slot",
       "file": "server/imageRoute.ts",
-      "line": 658,
+      "line": 660,
       "authority": "public",
       "roles": "public",
       "sensitivity": "LOW",
@@ -27750,7 +27750,7 @@
       "method": "GET",
       "path": "/product/:id",
       "file": "server/imageRoute.ts",
-      "line": 755,
+      "line": 757,
       "authority": "public",
       "roles": "public",
       "sensitivity": "LOW",
@@ -27761,7 +27761,7 @@
       "method": "GET",
       "path": "/inventory-product/:id",
       "file": "server/imageRoute.ts",
-      "line": 762,
+      "line": 764,
       "authority": "none",
       "roles": "session",
       "sensitivity": "MEDIUM",
@@ -27772,7 +27772,7 @@
       "method": "GET",
       "path": "/count-product/:sessionCode/:id",
       "file": "server/imageRoute.ts",
-      "line": 821,
+      "line": 823,
       "authority": "token",
       "roles": "count-session|assigned-user",
       "sensitivity": "MEDIUM",
@@ -27783,7 +27783,7 @@
       "method": "GET",
       "path": "/kiosk-product/:id",
       "file": "server/imageRoute.ts",
-      "line": 895,
+      "line": 897,
       "authority": "device",
       "roles": "kiosk",
       "sensitivity": "MEDIUM",
@@ -27794,7 +27794,7 @@
       "method": "GET",
       "path": "/digital-provider/:id",
       "file": "server/imageRoute.ts",
-      "line": 1060,
+      "line": 1062,
       "authority": "public",
       "roles": "public",
       "sensitivity": "LOW",
@@ -27805,7 +27805,7 @@
       "method": "GET",
       "path": "/digital-offering/:id",
       "file": "server/imageRoute.ts",
-      "line": 1107,
+      "line": 1109,
       "authority": "public",
       "roles": "public",
       "sensitivity": "LOW",

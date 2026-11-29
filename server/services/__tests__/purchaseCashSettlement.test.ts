@@ -10,6 +10,7 @@ import {
   decidePurchaseOrderControl,
   submitPurchaseOrderForApproval,
 } from "../purchase/controls";
+import { payPurchaseOrder } from "../purchase/pay";
 import { computeExpectedCash } from "../shiftService";
 import {
   approveVoucher,

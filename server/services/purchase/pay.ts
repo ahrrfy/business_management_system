@@ -46,7 +46,169 @@ import { expenseAccrualSettlement } from "../accounting/accrualPosting";
 import { postEntry } from "../ledgerService";
 import { transitionAccrualObligationTx } from "../accounting/accrualObligations";
 import { appendPurchaseOrderEventTx } from "./revisions";
-import { assertPurchaseBranch } from "./internal";
+import {
+  assertPurchaseBranch,
+  pendingPurchaseSupplierPaymentsTx,
+  purchaseCashSettlementUsesClearingTx,
+  purchaseOrderPayableBalanceTx,
+} from "./internal";
+
+export interface PayPurchaseOrderInput {
+  purchaseOrderId: number;
+  amount: string;
+  method: "CASH";
+  clientRequestId: string;
+}
+
+export interface PayPurchaseOrderResult {
+  purchaseOrderId: number;
+  paymentRequestReceiptId: number;
+  remainingBefore: string;
+}
+
+export async function payPurchaseOrder(
+  input: PayPurchaseOrderInput,
+  actor: Actor & { role?: string },
+): Promise<PayPurchaseOrderResult> {
+  const amount = round2(money(input.amount));
+  if (!amount.gt(0)) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "مبلغ الدفعة يجب أن يكون موجباً" });
+  }
+
+  return withTx(async (tx) => {
+    const preview = (
+      await tx
+        .select()
+        .from(purchaseOrders)
+        .where(eq(purchaseOrders.id, input.purchaseOrderId))
+        .limit(1)
+    )[0];
+    if (!preview) throw new TRPCError({ code: "NOT_FOUND", message: "أمر الشراء غير موجود" });
+    assertPurchaseBranch(preview, actor);
+
+    await lockCashSourceForUpdate(tx, {
+      branchId: Number(preview.branchId),
+      cashBucket: "TREASURY",
+      shiftId: null,
+    });
+    const po = (
+      await tx
+        .select()
+        .from(purchaseOrders)
+        .where(eq(purchaseOrders.id, input.purchaseOrderId))
+        .for("update")
+        .limit(1)
+    )[0];
+    if (!po || Number(po.branchId) !== Number(preview.branchId)) {
+      throw new TRPCError({ code: "CONFLICT", message: "تغيّر أمر الشراء أثناء طلب الدفع؛ أعد المحاولة" });
+    }
+
+    assertPurchaseBranch(po, actor);
+    if (po.status === "CANCELLED") {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "لا يُسدَّد أمر شراءٍ ملغى" });
+    }
+    if (po.agreedCurrency === "USD") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "أمر الشراء بالدولار يُسدَّد من «تسديد مباشر بالدولار» (سعر التثبيت وفرق الصرف)",
+      });
+    }
+    const useCashClearing =
+      po.settlementType === "CASH" &&
+      (await purchaseCashSettlementUsesClearingTx(tx, input.purchaseOrderId));
+
+    const requestToken = idempotencyHash({
+      purchaseOrderId: input.purchaseOrderId,
+      clientRequestId: input.clientRequestId,
+    }).slice(0, 16);
+    const voucherClientRequestId = `purchase-supplier-${input.clientRequestId}`;
+    const referenceNumber = `PO-PAY-${po.poNumber}-${requestToken}`;
+
+    const replayReceiptId = await findIdempotentRefId(tx, "voucher.create", voucherClientRequestId);
+    if (replayReceiptId != null) {
+      const replay = await createSystemPaymentRequestTx(
+        tx,
+        {
+          branchId: Number(po.branchId),
+          amount: toDbMoney(amount),
+          paymentMethod: input.method,
+          partyType: "SUPPLIER",
+          partyId: Number(po.supplierId),
+          description: `تسديد أمر الشراء ${po.poNumber}`,
+          referenceNumber,
+          clientRequestId: voucherClientRequestId,
+        },
+        actor,
+        {
+          kind: "PURCHASE_SUPPLIER",
+          purchaseOrderId: input.purchaseOrderId,
+          requestToken,
+          expectedAmount: toDbMoney(amount),
+          sourceTotal: toDbMoney(money(po.total)),
+          liabilityAccount: useCashClearing ? "CASH_CLEARING" : "AP",
+        },
+      );
+      return {
+        purchaseOrderId: input.purchaseOrderId,
+        paymentRequestReceiptId: replay.receiptId,
+        remainingBefore: "0.00",
+      };
+    }
+
+    const payable = await purchaseOrderPayableBalanceTx(tx, input.purchaseOrderId);
+    const pending = await pendingPurchaseSupplierPaymentsTx(tx, String(po.poNumber));
+    const remaining = round2(payable.minus(pending));
+    if (!remaining.gt(0)) {
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "لا يوجد مبلغ مستحق على أمر الشراء" });
+    }
+    if (amount.gt(remaining)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `الدفعة (${amount.toFixed(2)}) تتجاوز المتبقّي على أمر الشراء (${remaining.toFixed(2)}).`,
+      });
+    }
+
+    const sup = (
+      await tx.select().from(suppliers).where(eq(suppliers.id, Number(po.supplierId))).for("update").limit(1)
+    )[0];
+    if (!sup) throw new TRPCError({ code: "NOT_FOUND", message: "المورد غير موجود" });
+    if (!sup.isActive) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن الصرف لمورد مُعطَّل" });
+    }
+    if (!useCashClearing && amount.gt(money(sup.currentBalance))) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "الدفعة تتجاوز رصيد المورد الجاري" });
+    }
+
+    const request = await createSystemPaymentRequestTx(
+      tx,
+      {
+        branchId: Number(po.branchId),
+        amount: toDbMoney(amount),
+        paymentMethod: input.method,
+        partyType: "SUPPLIER",
+        partyId: Number(po.supplierId),
+        description: `تسديد أمر الشراء ${po.poNumber}`,
+        referenceNumber,
+        clientRequestId: voucherClientRequestId,
+      },
+      actor,
+      {
+        kind: "PURCHASE_SUPPLIER",
+        purchaseOrderId: input.purchaseOrderId,
+        requestToken,
+        expectedAmount: toDbMoney(amount),
+        sourceTotal: toDbMoney(money(po.total)),
+        liabilityAccount: useCashClearing ? "CASH_CLEARING" : "AP",
+      },
+    );
+
+    return {
+      purchaseOrderId: input.purchaseOrderId,
+      paymentRequestReceiptId: request.receiptId,
+      remainingBefore: remaining.toFixed(2),
+    };
+  });
+}
 
 export interface SettlePurchaseShippingFromShiftInput {
   purchaseOrderId: number;
