@@ -344,6 +344,7 @@ export async function agentVolumeReport(input: WhatsappReportInput): Promise<Age
   if (customerIds.length > 0) {
     const fbConds = [
       inArray(customerFeedback.customerId, customerIds),
+      like(customerFeedback.comment, "%[WA_CSAT:%"),
       sql`${customerFeedback.createdAt} >= ${start}`,
       sql`${customerFeedback.createdAt} < ${endExclusive}`,
     ];
@@ -484,28 +485,39 @@ export async function csatReport(input: WhatsappReportInput): Promise<CsatReport
     .from(waOutbox)
     .where(and(...outboxConds));
 
-  const fbConds = [
-    sql`${customerFeedback.createdAt} >= ${start}`,
-    sql`${customerFeedback.createdAt} < ${endExclusive}`,
-  ];
-  if (input.branchId) fbConds.push(eq(customerFeedback.branchId, input.branchId));
-
-  const fbRows = await db
-    .select({ rating: customerFeedback.rating })
-    .from(customerFeedback)
-    .where(and(...fbConds))
-    .limit(MAX_SCAN);
+  const requested = Number(reqRow?.cnt ?? 0);
+  const fbRows =
+    requested > 0
+      ? await db
+          .select({
+            outboxId: waOutbox.id,
+            rating: customerFeedback.rating,
+          })
+          .from(waOutbox)
+          .innerJoin(
+            customerFeedback,
+            and(
+              eq(customerFeedback.category, "GENERAL"),
+              sql`${customerFeedback.comment} LIKE CONCAT('%[WA_CSAT:', ${waOutbox.id}, ']%')`,
+            ),
+          )
+          .where(and(...outboxConds))
+          .limit(MAX_SCAN)
+      : [];
 
   const counts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  const seenOutboxIds = new Set<number>();
   let sum = 0;
   let answered = 0;
   for (const r of fbRows) {
+    const outboxId = Number(r.outboxId);
+    if (seenOutboxIds.has(outboxId)) continue;
+    seenOutboxIds.add(outboxId);
     const s = Math.max(1, Math.min(5, Math.round(Number(r.rating))));
     counts[s] = (counts[s] ?? 0) + 1;
     sum += s;
     answered++;
   }
-  const requested = Math.max(Number(reqRow?.cnt ?? 0), answered);
   if (requested === 0 && answered === 0) {
     return {
       from: input.from,

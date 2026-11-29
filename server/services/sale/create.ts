@@ -2015,7 +2015,61 @@ async function createSaleInTxInner(
         effectiveDeliveryWaivedStr = rawInputDeliveryFeeD.toFixed(2);
       }
     } else if (shippingRef && resolvedCourierFeeD.gt(0)) {
-      couponPartialShippingSavedD = round2(Decimal.min(resolvedCourierFeeD, requestedShipDisc));
+      if (
+        feeHeldPrecheckD.lte(0) &&
+        shippingRef.feeCollection !== "COUNTER" &&
+        requestedShipDisc.gte(resolvedCourierFeeD)
+      ) {
+        effectiveCourierFeeCollection = "SHOP";
+        couponPartialShippingSavedD = resolvedCourierFeeD;
+        if (rawInputDeliveryFeeD.gt(0)) {
+          const reducedFee = round2(
+            Decimal.max(0, rawInputDeliveryFeeD.minus(couponPartialShippingSavedD)),
+          );
+          effectiveDeliveryFeeStr = reducedFee.toFixed(2);
+          if (reducedFee.lte(0)) {
+            effectiveDeliveryFreeInput = true;
+            effectiveDeliveryWaivedStr = rawInputDeliveryFeeD.toFixed(2);
+          }
+        } else {
+          effectiveDeliveryFreeInput = true;
+          if (round2(money(effectiveDeliveryWaivedStr)).lte(0)) {
+            effectiveDeliveryWaivedStr = resolvedCourierFeeD.toFixed(2);
+          }
+        }
+      } else if (
+        effectiveCourierFeeCollection === "SHOP" &&
+        !effectiveDeliveryFreeInput &&
+        rawInputDeliveryFeeD.gt(0)
+      ) {
+        couponPartialShippingSavedD = round2(
+          Decimal.min(rawInputDeliveryFeeD, requestedShipDisc),
+        );
+        const reducedFee = round2(
+          Decimal.max(0, rawInputDeliveryFeeD.minus(couponPartialShippingSavedD)),
+        );
+        effectiveDeliveryFeeStr = reducedFee.toFixed(2);
+        if (reducedFee.lte(0)) {
+          effectiveDeliveryFreeInput = true;
+          effectiveDeliveryWaivedStr = rawInputDeliveryFeeD.toFixed(2);
+        }
+      } else {
+        const hasMerchandiseCouponMatch = computed.some(
+          (line) =>
+            line.promotionId === lockedCoupon.promotionId &&
+            money(line.promotionDiscount).gt(0),
+        );
+        if (!hasMerchandiseCouponMatch) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذر تطبيق خصم الشحن الجزئي على التوصيل",
+              why: `خصم الشحن في الكوبون (${requestedShipDisc.toFixed(2)} د.ع) اقل من اجرة المندوب (${resolvedCourierFeeD.toFixed(2)} د.ع) التي لا تقبل التجزئة عند التحصيل المباشر`,
+              doThis: "حول تحصيل الاجرة الى على المتجر مع ادراج اجرة التوصيل في الفاتورة او استخدم كوبون شحن مجاني يغطي الاجرة كاملة",
+            }),
+          });
+        }
+      }
     }
   }
 

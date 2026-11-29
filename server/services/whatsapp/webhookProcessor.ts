@@ -426,6 +426,7 @@ async function maybeCaptureCsatReply(params: {
       .limit(1);
     if (!prompt) return;
 
+    const surveyMarker = `[WA_CSAT:${prompt.id}]`;
     const [existing] = await db
       .select({ id: customerFeedback.id })
       .from(customerFeedback)
@@ -433,7 +434,7 @@ async function maybeCaptureCsatReply(params: {
         and(
           eq(customerFeedback.customerId, params.customerId),
           eq(customerFeedback.category, "GENERAL"),
-          sql`${customerFeedback.createdAt} >= ${prompt.createdAt}`,
+          like(customerFeedback.comment, `%${surveyMarker}%`),
         ),
       )
       .limit(1);
@@ -453,7 +454,7 @@ async function maybeCaptureCsatReply(params: {
       rating,
       category: "GENERAL",
       sentiment: rating >= 4 ? "POSITIVE" : rating === 3 ? "NEUTRAL" : "NEGATIVE",
-      comment: `رد استبيان CSAT عبر واتساب (${rating}/5)`,
+      comment: `رد استبيان CSAT عبر واتساب (${rating}/5) ${surveyMarker}`,
       issueStatus: rating <= 2 ? "NEW" : rating === 3 ? "IN_PROGRESS" : "RESOLVED",
       createdBy: Number(actorUser.id),
     });

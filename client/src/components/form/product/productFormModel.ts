@@ -36,6 +36,41 @@ import {
 
 export type ProductFormMode = "create" | "edit";
 
+export function evaluateProductCostChangeGovernance(m: ProductFormModel): {
+  changed: boolean;
+  severity: ReturnType<typeof classifySeverity>;
+} {
+  if (m.isBundle || m.originalSharedCost === undefined) {
+    return { changed: false, severity: "ok" };
+  }
+  const rank: Record<ReturnType<typeof classifySeverity>, number> = {
+    ok: 0,
+    info: 1,
+    warning: 2,
+    blocker: 3,
+    catastrophic: 4,
+  };
+  let changed = false;
+  let worst: ReturnType<typeof classifySeverity> = "ok";
+  for (const v of m.variants) {
+    if (!isDbVariant(v.id)) continue;
+    const oldCost = (
+      m.originalCostByVariantId?.[v.id] ?? m.originalSharedCost
+    ).trim();
+    const nextCost =
+      v.priceOverride && v.costPrice.trim()
+        ? v.costPrice.trim()
+        : m.costPrice.trim();
+    if (nextCost === oldCost) continue;
+    changed = true;
+    const sev = classifySeverity(nextCost, { oldCost });
+    if (rank[sev] > rank[worst]) {
+      worst = sev;
+    }
+  }
+  return { changed, severity: worst };
+}
+
 /** مستندُ التعديل كما يُعيده الخادم (`catalog.getForVariantEdit`). */
 export type ProductEditDocument = NonNullable<RouterOutputs["catalog"]["getForVariantEdit"]>;
 
@@ -65,6 +100,7 @@ export type ProductFormModel = {
   /** سعرُ التكلفة المشترك (بالوحدة الأساس). */
   costPrice: string;
   originalSharedCost?: string;
+  originalCostByVariantId?: Record<string, string>;
   costChangeReason: string;
   managerApprovalEmail?: string;
   managerApprovalPassword?: string;
@@ -199,6 +235,9 @@ export function productFormModelFromDocument(d: ProductEditDocument): ProductFor
     baseSku,
     costPrice: sharedCost,
     originalSharedCost: sharedCost,
+    originalCostByVariantId: Object.fromEntries(
+      d.variants.map((v) => [`${DB_VARIANT_PREFIX}${v.id}`, v.costPrice]),
+    ),
     costChangeReason: "",
     managerApprovalEmail: "",
     managerApprovalPassword: "",
@@ -310,14 +349,14 @@ export function validateProductForm(m: ProductFormModel): string[] {
     }));
     const blocker = checkVariantSanity(overrideCost, unitPricings).find((i) => i.level === "blocker");
     if (blocker) reasons.push(`[${v.color || v.sku || "متغيّر"}] ${blocker.message}`);
-    if (!m.isBundle && m.originalSharedCost !== undefined && isDbVariant(v.id)) {
-      const sev = classifySeverity(overrideCost, { oldCost: m.originalSharedCost });
-      if ((sev === "blocker" || sev === "catastrophic") && m.costChangeReason.trim().length < 10) {
-        reasons.push("تغيير التكلفة الجوهري يتطلب كتابة سبب رقابي من 10 احرف على الاقل.");
-      }
-      if (sev === "catastrophic" && (!m.managerApprovalEmail?.trim() || !m.managerApprovalPassword)) {
-        reasons.push("تغيير التكلفة الكارثي (10 اضعاف او اكثر) يتطلب اعتماد مدير ثان مستقل.");
-      }
+  }
+  const costGov = evaluateProductCostChangeGovernance(m);
+  if (costGov.changed) {
+    if ((costGov.severity === "blocker" || costGov.severity === "catastrophic") && m.costChangeReason.trim().length < 10) {
+      reasons.push("تغيير التكلفة الجوهري يتطلب كتابة سبب رقابي من 10 احرف على الاقل.");
+    }
+    if (costGov.severity === "catastrophic" && (!m.managerApprovalEmail?.trim() || !m.managerApprovalPassword)) {
+      reasons.push("تغيير التكلفة الكارثي (10 اضعاف او اكثر) يتطلب اعتماد مدير ثان مستقل.");
     }
   }
   return Array.from(new Set(reasons));

@@ -41,7 +41,6 @@ import { trpc } from "@/lib/trpc";
 import { RefreshCw } from "lucide-react";
 import { ProductVariantsFields } from "@/components/form/product/ProductVariantsFields";
 import { ProductOpenCommitmentsNotice } from "@/components/product/ProductOpenCommitmentsNotice";
-import { classifySeverity } from "@shared/priceSanity";
 import {
   STOCK_USAGES,
   STOCK_USAGE_DESCRIPTIONS,
@@ -51,6 +50,7 @@ import {
 } from "@shared/stockUsage";
 import {
   composedName,
+  evaluateProductCostChangeGovernance,
   finalName,
   type ProductFormMode,
   type ProductFormModel,
@@ -309,10 +309,10 @@ export function ProductFormFields({
             )}
             {isEdit &&
               !facts?.isBundle &&
-              !model.isBundle &&
-              model.originalSharedCost !== undefined &&
-              model.costPrice.trim() !== model.originalSharedCost.trim() && (() => {
-                const sev = classifySeverity(model.costPrice, { oldCost: model.originalSharedCost });
+              !model.isBundle && (() => {
+                const costGov = evaluateProductCostChangeGovernance(model);
+                if (!costGov.changed) return null;
+                const sev = costGov.severity;
                 const mandatory = sev === "blocker" || sev === "catastrophic";
                 return (
                   <div className="mt-1.5 space-y-1.5">
