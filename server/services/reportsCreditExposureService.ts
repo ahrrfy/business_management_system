@@ -8,11 +8,87 @@
 //
 // ⚠️ أسماء أعمدة DB الخام: invoices.invoiceStatus · receipts.receiptStatus/voucherPartyType.
 // مرساة «اليوم» UTC_DATE() (نظير getARAging — تفادي انزياح المنطقة الزمنية). كل الأموال بـdecimal (§٥).
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { openBalanceExpr } from "@shared/predicates/openBalance";
+import { orderPayments, receipts, workOrders } from "../../drizzle/schema";
+import {
+  digitalIntentSettlements,
+  digitalRefundPayments,
+} from "../../drizzle/digitalSettlementSchema";
 import { getDb } from "../db";
 import { money, toDbMoney } from "./money";
 import { invoiceCorrectionArMovement } from "./reports/arAging";
+
+function notHeldCustomerDepositSql(
+  receiptIdCol: SQL,
+  invoiceIdCol: SQL,
+  notesCol: SQL,
+): SQL {
+  return sql`(
+    NOT (
+      (${notesCol} IS NOT NULL AND (${notesCol} LIKE '[DRAFT_DEPOSIT:%' OR ${notesCol} LIKE '[WO_DEPOSIT:%'))
+      AND ${invoiceIdCol} IS NULL
+      AND (
+        ${receiptIdCol} IS NULL
+        OR (
+          NOT EXISTS (
+            SELECT 1 FROM ${receipts} hr
+            WHERE hr.id = ${receiptIdCol}
+              AND hr.invoiceId IS NOT NULL
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM ${orderPayments} hop
+            INNER JOIN ${orderPayments} app
+              ON app.parentPaymentId = hop.id
+              AND app.orderPayKind = 'APPLICATION'
+            LEFT JOIN ${workOrders} awo
+              ON app.orderPayAppliedKind = 'WORKORDER'
+              AND awo.id = app.appliedId
+            WHERE hop.receiptId = ${receiptIdCol}
+              AND hop.orderPayKind = 'COLLECTION'
+              AND hop.orderPayStatus = 'APPLIED'
+              AND (app.orderPayAppliedKind = 'INVOICE' OR awo.invoiceId IS NOT NULL)
+          )
+        )
+      )
+    )
+    AND (
+      ${receiptIdCol} IS NULL
+      OR (
+        NOT EXISTS (
+          SELECT 1 FROM ${receipts} hr
+          INNER JOIN ${workOrders} hwo ON hwo.id = hr.workOrderId
+          WHERE hr.id = ${receiptIdCol}
+            AND hwo.invoiceId IS NULL
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM ${orderPayments} hop
+          WHERE hop.receiptId = ${receiptIdCol}
+            AND hop.orderPayKind = 'COLLECTION'
+            AND hop.orderPayStatus IN ('HELD', 'REFUNDED')
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM ${orderPayments} hopr
+          INNER JOIN ${orderPayments} hopp ON hopp.id = hopr.parentPaymentId
+          WHERE hopr.receiptId = ${receiptIdCol}
+            AND hopr.orderPayKind = 'REFUND'
+            AND hopp.orderPayStatus IN ('HELD', 'REFUNDED')
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM ${digitalIntentSettlements} hds
+          WHERE hds.collectionReceiptId = ${receiptIdCol}
+            AND hds.invoiceId IS NULL
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM ${digitalRefundPayments} hdr
+          WHERE hdr.receiptId = ${receiptIdCol}
+            AND hdr.intentId IS NOT NULL
+            AND hdr.invoiceId IS NULL
+        )
+      )
+    )
+  )`;
+}
 
 /** فكّ نتيجة mysql2 (الصفوف في الفهرس 0). */
 function rowsOf(res: unknown): any[] {
@@ -101,9 +177,32 @@ export async function getCreditExposure(opts: { branchId?: number; limit?: numbe
             SUM(CASE
               WHEN ae.entryType IN ('SALE','RETURN','OPENING') THEN ae.amount
               WHEN ae.entryType = 'PAYMENT_IN' AND ae.dedupeKey LIKE 'FULFILLMENT_COURIER_EXCESS:%' THEN 0
-              WHEN ae.entryType = 'PAYMENT_IN' THEN -CASE WHEN ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COLLECTION:%'
-                THEN COALESCE((SELECT SUM(fcp.amount) FROM fulfillmentChargePayments fcp WHERE fcp.receiptId=ae.receiptId AND fcp.kind='COLLECTION'),0) ELSE ae.amount END
+              WHEN ae.entryType = 'PAYMENT_IN' AND NOT ${notHeldCustomerDepositSql(sql`ae.receiptId`, sql`ae.invoiceId`, sql`ae.notes`)} THEN 0
+              WHEN ae.entryType = 'PAYMENT_IN' THEN -CASE
+                WHEN ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COLLECTION:%'
+                  THEN COALESCE((SELECT SUM(fcp.amount) FROM fulfillmentChargePayments fcp WHERE fcp.receiptId=ae.receiptId AND fcp.kind='COLLECTION'),0)
+                WHEN EXISTS (
+                  SELECT 1 FROM ${orderPayments} hop
+                  WHERE hop.receiptId = ae.receiptId
+                    AND hop.orderPayKind = 'COLLECTION'
+                    AND hop.orderPayStatus = 'APPLIED'
+                )
+                  THEN COALESCE((
+                    SELECT SUM(app.amount)
+                    FROM ${orderPayments} hop
+                    INNER JOIN ${orderPayments} app
+                      ON app.parentPaymentId = hop.id
+                      AND app.orderPayKind = 'APPLICATION'
+                    LEFT JOIN ${workOrders} awo
+                      ON app.orderPayAppliedKind = 'WORKORDER'
+                      AND awo.id = app.appliedId
+                    WHERE hop.receiptId = ae.receiptId
+                      AND hop.orderPayKind = 'COLLECTION'
+                      AND (app.orderPayAppliedKind = 'INVOICE' OR awo.invoiceId IS NOT NULL)
+                  ), 0)
+                ELSE ae.amount END
               WHEN ae.entryType = 'PAYMENT_OUT' AND ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_EXCESS_REFUND:%' THEN 0
+              WHEN ae.entryType = 'PAYMENT_OUT' AND NOT ${notHeldCustomerDepositSql(sql`ae.receiptId`, sql`ae.invoiceId`, sql`ae.notes`)} THEN 0
               WHEN ae.entryType = 'PAYMENT_OUT' THEN ae.amount
               WHEN ${invoiceCorrectionArMovement(sql`ae.entryType`, sql`ae.dedupeKey`)} THEN ae.amount
               WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'CUSTOMER_INTERBRANCH_OUT:%' THEN ae.amount

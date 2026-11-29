@@ -26,6 +26,7 @@ import {
   accrualObligationEvents,
   assetMaintenance,
   auditLogs,
+  cashTransfers,
   customers,
   deliveryParties,
   digitalWalletTransactions,
@@ -61,6 +62,7 @@ import { openShiftIdTx, requireOpenShiftIdTx, shiftIdForCashTx } from "../shiftS
 import {
   assertApprovedTreasuryOutAvailable,
   assertCashOutAvailable,
+  assertCashTransferAvailable,
   assertNonPhysicalOutReceipt,
   authorizeExternalTreasuryDisbursement,
   lockCashSourceForUpdate,
@@ -88,6 +90,8 @@ import {
 } from "./create";
 import {
   createPostingIntent,
+  creditLine,
+  debitLine,
   signedPostingLines,
   type AccountRole,
   type PostingIntent,
@@ -565,7 +569,14 @@ export async function approveVoucherTx(
     .from(receipts)
     .where(eq(receipts.id, receiptId))
     .limit(1);
-  if (!preview || preview.voucherNumber == null) {
+  const [linkedTransferPreview] = preview
+    ? await tx
+        .select()
+        .from(cashTransfers)
+        .where(eq(cashTransfers.sentReceiptId, receiptId))
+        .limit(1)
+    : [];
+  if (!preview || (preview.voucherNumber == null && !linkedTransferPreview)) {
     throw new TRPCError({ code: "NOT_FOUND", message: "السند غير موجود" });
   }
   if (preview.internalNote?.startsWith("COMPONENT_REFUND_PENDING:")) {
@@ -659,9 +670,10 @@ export async function approveVoucherTx(
     }
   }
   if (supplierRequest) {
+    const supplierVoucherNumber = String(preview.voucherNumber ?? "");
     await assertBranchOwnership(tx, previewApproverActor, preview.branchId, "سند المورد");
     if (preview.status === "COMPLETED" && preview.approvalStatus === "APPROVED" && supplierRequest.status === "APPROVED" && preview.signatureHash) {
-      return { receiptId, voucherNumber: preview.voucherNumber, approvalStatus: "APPROVED", signatureHash: preview.signatureHash, replayed: true };
+      return { receiptId, voucherNumber: supplierVoucherNumber, approvalStatus: "APPROVED", signatureHash: preview.signatureHash, replayed: true };
     }
     const [supBefore] = await tx
       .select({ currentBalance: suppliers.currentBalance })
@@ -698,7 +710,7 @@ export async function approveVoucherTx(
     }
     return {
       receiptId,
-      voucherNumber: preview.voucherNumber,
+      voucherNumber: supplierVoucherNumber,
       approvalStatus: "APPROVED",
       signatureHash: completed.signatureHash,
       replayed: result.idempotent,
@@ -864,7 +876,12 @@ export async function approveVoucherTx(
       // إعادة اقتناء أصل قد تعكس CASH في فرع المصدر ثم تصرف من فرع الهدف.
       // كلا الحسابين يجب أن يُقفلا قبل asset/receipt وبترتيب هوية ثابت؛ قفل الهدف
       // وحده يصنع دورة target→source مقابل cash transfer source→target.
-      const disbursementBranchIds = [source.branchId];
+      const disbursementBranchIds = linkedTransferPreview
+        ? [
+            Number(linkedTransferPreview.fromBranchId),
+            Number(linkedTransferPreview.toBranchId),
+          ]
+        : [source.branchId];
       externalTreasuryApproval = await authorizeExternalTreasuryDisbursement(
         tx,
         {
@@ -1032,9 +1049,20 @@ export async function approveVoucherTx(
     .orderBy(asc(receipts.id))
     .for("update");
   const r = lockedReceiptRows.find((row) => Number(row.id) === receiptId);
-  if (!r || r.voucherNumber == null) {
+  const [linkedTransfer] = r
+    ? await tx
+        .select()
+        .from(cashTransfers)
+        .where(eq(cashTransfers.sentReceiptId, Number(r.id)))
+        .for("update")
+        .limit(1)
+    : [];
+  if (!r || (r.voucherNumber == null && !linkedTransfer)) {
     throw new TRPCError({ code: "NOT_FOUND", message: "السند غير موجود" });
   }
+  const effectiveVoucherNumber = String(
+    r.voucherNumber ?? linkedTransfer?.transferNumber ?? "",
+  );
   if (systemRequestPreview?.kind === "VOUCHER_CANCELLATION") {
     const lockedIds = lockedReceiptRows.map((row) => Number(row.id));
     const currentAttemptIds = (
@@ -1094,7 +1122,7 @@ export async function approveVoucherTx(
       r.direction,
       systemRequestPreview?.kind ?? null,
     ),
-    subject: `سند ${r.voucherNumber}`,
+    subject: `سند ${effectiveVoucherNumber}`,
     legacy: () => {
       if (
         voucherApprovalRetainsLegacy(
@@ -1126,7 +1154,7 @@ export async function approveVoucherTx(
       });
     return {
       receiptId,
-      voucherNumber: String(r.voucherNumber),
+      voucherNumber: effectiveVoucherNumber,
       approvalStatus: "APPROVED" as const,
       signatureHash: String(r.signatureHash),
       replayed: true,
@@ -1149,6 +1177,38 @@ export async function approveVoucherTx(
       code: "CONFLICT",
       message: "السند ليس طلباً معلّقاً صالحاً للاعتماد",
     });
+  }
+  if (linkedTransfer) {
+    if (
+      !approver.isOwner &&
+      r.createdBy != null &&
+      Number(r.createdBy) === actor.userId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر اعتماد التحويل النقدي المعلق",
+          why: "لا يجوز لمنشئ سند التحويل اعتماده بنفسه حفاظا على فصل المهام",
+          doThis: "اطلب من مالك نشط اعتماد سند التحويل النقدي من طابور الاعتماد",
+        }),
+      });
+    }
+    if (
+      linkedTransfer.status !== "IN_TRANSIT" ||
+      r.direction !== "OUT" ||
+      r.paymentMethod !== "CASH" ||
+      Number(linkedTransfer.fromBranchId) !== Number(r.branchId) ||
+      !money(linkedTransfer.amount).eq(money(r.amount))
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر اعتماد التحويل النقدي المعلق",
+          why: "حالة التحويل النقدي المرتبط بالسند او مبلغه لم تعد تطابق طلب الارسال المعلق",
+          doThis: "حدث شاشة التحويلات النقدية وتحقق من عدم الغاء التحويل او استلامه مسبقا",
+        }),
+      });
+    }
   }
   if (!systemRequest && r.direction === "IN" && r.partyType === "SUPPLIER") {
     await prepareSupplierAdvanceRefundTx(tx, { voucherType: "RECEIPT", branchId: Number(r.branchId),
@@ -1486,7 +1546,7 @@ export async function approveVoucherTx(
   }
   let categoryPostingRole: VoucherCategoryPostingRole | null = null;
   let categoryReversalOfDirection: "IN" | "OUT" | null = null;
-  if (effectivePartyType === "OTHER" && !isEmployeeAdvance) {
+  if (effectivePartyType === "OTHER" && !isEmployeeAdvance && !linkedTransfer) {
     if (cancellationOriginal) {
       if (cancellationOriginal.voucherCategoryId == null) {
         throw new TRPCError({
@@ -2076,7 +2136,17 @@ export async function approveVoucherTx(
   }
 
   if (direction === "OUT" && paymentMethod === "CASH" && cashBucket != null) {
-    if (cashBucket === "TREASURY") {
+    if (linkedTransfer) {
+      await assertCashTransferAvailable(tx, {
+        source: { branchId: Number(r.branchId), cashBucket: "TREASURY" },
+        destination: {
+          branchId: Number(linkedTransfer.toBranchId),
+          cashBucket: "TREASURY",
+        },
+        amount: money(r.amount),
+        operation: "اعتماد تحويل نقدي بين الفروع",
+      });
+    } else if (cashBucket === "TREASURY") {
       if (!externalTreasuryApproval) {
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
@@ -2117,6 +2187,7 @@ export async function approveVoucherTx(
   const isAccrualCorrectionRefundMovement =
     systemRequest?.kind === "ACCRUAL_CORRECTION_REFUND";
   const specializedAssetMovement =
+    Boolean(linkedTransfer) ||
     systemRequest?.kind === "EXCHANGE_IQD_DEPOSIT" ||
     systemRequest?.kind === "DIGITAL_WALLET_CASH_DEPOSIT" ||
     systemRequest?.kind === "TERMINATION_SETTLEMENT" ||
@@ -2182,6 +2253,15 @@ export async function approveVoucherTx(
       approvedAt,
       shiftId,
       cashBucket,
+      ...(linkedTransfer
+        ? {
+            executedBy: actor.userId,
+            executedAt: approvedAt,
+            ...(r.voucherNumber == null
+              ? { voucherNumber: effectiveVoucherNumber }
+              : {}),
+          }
+        : {}),
       ...(terminationSettlementPlan
         ? { voucherDate: new Date(`${voucherDate}T00:00:00.000Z`) }
         : {}),
@@ -2375,6 +2455,26 @@ export async function approveVoucherTx(
       postingSourceComponents: digitalDepositComponents,
       dedupeKey: `DIGITAL:WDEP:${systemRequest.transactionId}`,
       notes: "إيداع رصيد محفظة كروت بعد اعتماد المالك",
+      createdBy: actor.userId,
+    });
+  }
+
+  if (linkedTransfer) {
+    await postEntry(tx, {
+      entryType: "CASH_TRANSFER_OUT",
+      postingIntent: createPostingIntent(
+        "CASH_TRANSFER_OUT_IN_TRANSIT",
+        "CASH_TRANSFER_OUT",
+        [
+          debitLine("CASH_IN_TRANSIT", r.amount),
+          creditLine("TREASURY_CASH", r.amount),
+        ],
+      ),
+      branchId: Number(r.branchId),
+      receiptId: Number(r.id),
+      amount: money(r.amount),
+      dedupeKey: "CT_OUT:" + linkedTransfer.transferNumber,
+      notes: linkedTransfer.notes ?? undefined,
       createdBy: actor.userId,
     });
   }
@@ -2765,7 +2865,7 @@ export async function approveVoucherTx(
     partyId,
     paymentMethod,
     voucherDate: String(voucherDate).slice(0, 10),
-    voucherNumber: String(r.voucherNumber),
+    voucherNumber: effectiveVoucherNumber,
     createdBy: r.createdBy != null ? Number(r.createdBy) : 0,
     approvedBy: actor.userId,
     branchId,
@@ -2777,7 +2877,7 @@ export async function approveVoucherTx(
 
   return {
     receiptId,
-    voucherNumber: String(r.voucherNumber),
+    voucherNumber: effectiveVoucherNumber,
     approvalStatus: "APPROVED" as const,
     signatureHash: hash,
     replayed: false,
@@ -2847,7 +2947,15 @@ export async function rejectVoucher(
         .for("update")
         .limit(1)
     )[0];
-    if (!r || r.voucherNumber == null) {
+    const [linkedTransfer] = r
+      ? await tx
+          .select()
+          .from(cashTransfers)
+          .where(eq(cashTransfers.sentReceiptId, receiptId))
+          .for("update")
+          .limit(1)
+      : [];
+    if (!r || (r.voucherNumber == null && !linkedTransfer)) {
       throw new TRPCError({ code: "NOT_FOUND", message: "السند غير موجود" });
     }
     if (r.internalNote?.startsWith("COMPONENT_REFUND_PENDING:"))
@@ -2888,7 +2996,7 @@ export async function rejectVoucher(
     assertApprover({
       actor: await resolveApprovalActor(tx, actor),
       trigger: null,
-      subject: `رفض سند ${r.voucherNumber}`,
+      subject: `رفض سند ${r.voucherNumber ?? linkedTransfer?.transferNumber ?? receiptId}`,
       legacy: () => {
         // القديمُ "لا يجوز رفض سند أنشأته بنفسك — يلزم مالك آخر" أُلغي عمداً (الرفضُ حرّ).
       },
@@ -3030,9 +3138,23 @@ export async function rejectVoucher(
         .where(eq(digitalWalletTransactions.id, systemRequest.transactionId));
     }
 
+    if (linkedTransfer && linkedTransfer.status !== "RECEIVED") {
+      await tx
+        .update(cashTransfers)
+        .set({
+          status: "CANCELLED",
+          cancelledBy: actor.userId,
+          cancelledAt: occurredAt,
+          cancellationReason: trimmedReason,
+        })
+        .where(eq(cashTransfers.id, linkedTransfer.id));
+    }
+
     return {
       receiptId,
-      voucherNumber: String(r.voucherNumber),
+      voucherNumber: String(
+        r.voucherNumber ?? linkedTransfer?.transferNumber ?? "",
+      ),
       approvalStatus: "REJECTED" as const,
     };
   });

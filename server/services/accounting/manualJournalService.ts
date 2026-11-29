@@ -440,16 +440,6 @@ export async function createManualJournal(
   }
 
   const runtime = await getDoubleEntryRuntime(tx);
-  if (runtime.mode === "OFF" || !runtime.cycleId) {
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: appErrorMessage({
-        what: "ترحيل القيود اليدوية غير متاح في وضع الدفتر المفرد",
-        why: "نظام القيد المزدوج معطل حاليا (OFF) ولا توجد دورة محاسبية نشطة او في وضع الظل لربط القيد بها.",
-        doThis: "فعل وضع الظل (SHADOW) او الوضع الرسمي (ACTIVE) للقيد المزدوج من اعدادات المحاسبة قبل انشاء قيد يدوي.",
-      }),
-    });
-  }
 
   // 5. بناء نية الترحيل المعيارية والتوقيع المشفر (Evidence Hash)
   const sortedIntentLines = input.lines

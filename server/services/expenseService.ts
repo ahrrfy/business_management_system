@@ -233,10 +233,14 @@ function requiresExpenseApproval(
   amount: ReturnType<typeof money>,
   authority?: CurrentOperationalAuthority,
 ): boolean {
+  const explicitExpenseCap = authority?.explicitCaps?.maxExpenseVoucherAmountIqd;
   const exceedsExpenseCap =
     authority != null &&
     !authority.isOwner &&
-    !isExpenseWithinCap(toDbMoney(amount), authority.caps);
+    explicitExpenseCap !== undefined &&
+    !isExpenseWithinCap(toDbMoney(amount), {
+      maxExpenseVoucherAmountIqd: explicitExpenseCap,
+    });
   return (
     input.paymentMethod !== "CASH" ||
     amount.gte(PETTY_CASH_LIMIT_IQD) ||
