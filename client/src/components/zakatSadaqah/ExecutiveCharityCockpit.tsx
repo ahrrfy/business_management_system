@@ -9,8 +9,28 @@ import {
   sadaqahModeCompact,
   sadaqahRunStatusCompact,
   zakatAssessmentStatusCompact,
+  zakatCycleStateCompact,
+  ZAKAT_CYCLE_STATE_TERMS,
   ZAKAT_SADAQAH_UI_TERMS,
+  type ZakatCycleState,
 } from "@shared/zakatSadaqahTerms";
+
+function zakatCycleBadgeVariant(
+  state: ZakatCycleState,
+): "success" | "warning" | "danger" | "info" | "secondary" {
+  switch (state) {
+    case "SETTLED_FOR_YEAR":
+      return "success";
+    case "DUE_NOW":
+      return "warning";
+    case "OVERDUE":
+      return "danger";
+    case "REMINDER_SOON":
+      return "info";
+    default:
+      return "secondary";
+  }
+}
 
 type OverviewData = RouterOutputs["zakatSadaqah"]["overview"];
 
@@ -150,6 +170,22 @@ export function ExecutiveCharityCockpit({
                 : "لم تحتسب بعد"}
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+              {data.zakatKpi.annualSchedule && (
+                <Badge
+                  variant={zakatCycleBadgeVariant(
+                    data.zakatKpi.annualSchedule.cycleState,
+                  )}
+                  title={
+                    ZAKAT_CYCLE_STATE_TERMS[
+                      data.zakatKpi.annualSchedule.cycleState
+                    ].tooltip
+                  }
+                >
+                  {zakatCycleStateCompact(
+                    data.zakatKpi.annualSchedule.cycleState,
+                  )}
+                </Badge>
+              )}
               {data.zakatKpi.latestAssessmentNumber ? (
                 <>
                   <span>{data.zakatKpi.latestAssessmentNumber}</span>
@@ -158,9 +194,17 @@ export function ExecutiveCharityCockpit({
                   </Badge>
                 </>
               ) : (
-                <span>تقييم افتراضي بسعر البيع قابل للتبديل</span>
+                <span>احتساب سنوي معتمد (2.5775%)</span>
               )}
             </div>
+            {data.zakatKpi.annualSchedule && (
+              <div className="text-xs text-muted-foreground">
+                موعد الصرف السنوي:{" "}
+                {formatSadaqahMonthAr(
+                  data.zakatKpi.annualSchedule.nextDueMonth,
+                )}
+              </div>
+            )}
             <Button
               variant="outline"
               size="sm"

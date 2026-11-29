@@ -17,6 +17,16 @@ import type { Term } from "./terms";
 export const SADAQAH_EFFECTIVE_START_MONTH = "2026-11";
 export const SADAQAH_EFFECTIVE_START_DATE = "2026-11-01";
 
+/**
+ * جدولة حول الزكاة السنوية المعتمدة للشركة:
+ * - موعد الاستحقاق والصرف السنوي الثابت: شهر 10 الميلادي (تشرين الأول / أكتوبر) من كل سنة.
+ * - أول دورة حول سنوي مجدولة بعد انطلاق المنظومة (2026-11): شهر 10 لعام 2027 (2027-10)، ثم سنوياً كل شهر 10.
+ * - التقويم والنسبة الشرعية الافتراضية: السنة الميلادية (GREGORIAN — 2.5775%) وفق المذهب السني ومعيار AAOIFI (35) جبراً لفارق أيام السنة الشمسية.
+ */
+export const ZAKAT_ANNUAL_DUE_MONTH = 10;
+export const ZAKAT_EFFECTIVE_FIRST_DUE_YEAR = 2027;
+export const ZAKAT_DEFAULT_CALENDAR_TYPE: ZakatCalendarType = "GREGORIAN";
+
 export const CHARITY_PAYMENT_METHODS = ["CASH", "TRANSFER", "CARD", "WALLET"] as const;
 export type CharityPaymentMethodCode = (typeof CHARITY_PAYMENT_METHODS)[number];
 
@@ -363,6 +373,200 @@ export function monthDisbursementDueDate(ym: string): string {
   const [y, m] = ym.split("-").map((x) => parseInt(x, 10));
   const lastDay = new Date(Date.UTC(y!, m!, 0)).getUTCDate();
   return `${ym}-${String(lastDay).padStart(2, "0")}`;
+}
+
+export const ZAKAT_CYCLE_STATES = [
+  "UPCOMING",
+  "REMINDER_SOON",
+  "DUE_NOW",
+  "OVERDUE",
+  "SETTLED_FOR_YEAR",
+] as const;
+export type ZakatCycleState = (typeof ZAKAT_CYCLE_STATES)[number];
+
+export const ZAKAT_CYCLE_STATE_TERMS: Record<ZakatCycleState, Term> = {
+  UPCOMING: {
+    compact: "مجدولة لشهر 10",
+    prose: "مُجدوَلةٌ لشهر تشرين الأوّل (١٠) السّنويّ",
+    tooltip: "لم يحل شهر استحقاق وصرف الزكاة السنوية (شهر 10 الميلادي) بعد، وسيصدر تذكير آلي عند اقترابه.",
+  },
+  REMINDER_SOON: {
+    compact: "تستحق الشهر القادم",
+    prose: "اقتربَ موعدُ الزّكاة السّنويّة (شهر ١٠)",
+    tooltip: "تذكير تحضيري بقرب حلول شهر تشرين الأول (شهر 10 الميلادي) لتجهيز جرد المخزون ومراجعة الذمم.",
+  },
+  DUE_NOW: {
+    compact: "مستحقة الصرف بشهر 10",
+    prose: "حلَّ موعدُ احتساب وصرف الزّكاة السّنويّة",
+    tooltip: "نحن في شهر الاستحقاق السنوي للزكاة (شهر 10 الميلادي)؛ يلزم اعتماد شهادة الحول وصرفها لمستحقيها الشرعيين.",
+  },
+  OVERDUE: {
+    compact: "متاخرة عن شهر 10",
+    prose: "مُتأخِّرةٌ عن موعد الصّرف السّنويّ (شهر ١٠)",
+    tooltip: "انقضى شهر 10 الميلادي دون إتمام اعتماد وصرف شهادة الزكاة السنوية لتلك الدورة؛ تجب المبادرة لإبراء الذمة.",
+  },
+  SETTLED_FOR_YEAR: {
+    compact: "مؤداة لهذا الحول",
+    prose: "أُدِّيَت زكاةُ هذا الحول السّنويّ بالكامل",
+    tooltip: "اكتمل احتساب واعتماد وصرف فريضة الزكاة السنوية للدورة الحالية، وتجدول التذكير القادم لشهر 10 من العام التالي.",
+  },
+};
+
+export function zakatCycleStateCompact(v: string | null | undefined): string {
+  if (!v) return "—";
+  return ZAKAT_CYCLE_STATE_TERMS[v as ZakatCycleState]?.compact ?? v;
+}
+
+export interface ZakatAssessmentCycleSummaryInput {
+  id: number;
+  assessmentNumber: string;
+  asOfDate: string;
+  status: ZakatAssessmentStatus;
+  zakatDueAmount: string;
+  paidAmount: string;
+}
+
+export interface AnnualZakatCycleStatus {
+  cycleYear: number;
+  dueMonth: string;
+  dueStartDate: string;
+  dueEndDate: string;
+  nextDueMonth: string;
+  nextDueEndDate: string;
+  cycleState: ZakatCycleState;
+  defaultCalendarType: ZakatCalendarType;
+  defaultRatePercent: string;
+  cycleAssessmentId: number | null;
+  cycleAssessmentNumber: string | null;
+  cycleAssessmentStatus: ZakatAssessmentStatus | null;
+}
+
+export function extractZakatAssessmentCycleYear(
+  assessmentNumber: string | null | undefined,
+  asOfDate: string,
+): number {
+  const m = /^ZK-(\d{4})-/.exec(assessmentNumber ?? "");
+  if (m?.[1]) {
+    const parsed = parseInt(m[1], 10);
+    if (Number.isFinite(parsed) && parsed >= 2000) return parsed;
+  }
+  const fallback = parseInt(asOfDate.slice(0, 4), 10);
+  return Number.isFinite(fallback) ? fallback : ZAKAT_EFFECTIVE_FIRST_DUE_YEAR;
+}
+
+export function resolveTargetZakatCycleYear(
+  todayDateStr: string,
+  assessments: ReadonlyArray<
+    Pick<ZakatAssessmentCycleSummaryInput, "assessmentNumber" | "asOfDate" | "status">
+  >,
+): number {
+  const curY = parseInt(todayDateStr.slice(0, 4), 10);
+  const curM = parseInt(todayDateStr.slice(5, 7), 10);
+  if (!Number.isFinite(curY) || !Number.isFinite(curM)) {
+    return ZAKAT_EFFECTIVE_FIRST_DUE_YEAR;
+  }
+
+  const paidYears = new Set<number>();
+  for (const a of assessments) {
+    if (a.status === "PAID") {
+      paidYears.add(extractZakatAssessmentCycleYear(a.assessmentNumber, a.asOfDate));
+    }
+  }
+
+  // إذا وُجدت سنة زكوية مستحقة سابقاً (>= 2027 وحلّ شهر 10 لها) ولم تُسدّد بالكامل بعد، تبقى هي الدورة المستهدفة أولاً
+  const latestDueYear =
+    curM >= ZAKAT_ANNUAL_DUE_MONTH ? curY : curY - 1;
+  for (let y = ZAKAT_EFFECTIVE_FIRST_DUE_YEAR; y <= latestDueYear; y += 1) {
+    if (!paidYears.has(y)) {
+      return y;
+    }
+  }
+
+  // إذا سُدّدت كافة الدورات السنوية السابقة المستحقة، تُنسب أي شهادة جديدة لسنة تاريخ جردها الفعلي (curY)؛
+  // وبذلك تُرفض أي محاولة لتكرار الزكاة في نفس العام بينما يُسمح بتعجيل عام قادم عند دخول سنته أو إصدار شهادة اختيارية مبكرة في 2026 دون استهلاك دورة 2027-10.
+  return curY;
+}
+
+export function computeAnnualZakatCycleStatus(params: {
+  todayDateStr: string;
+  assessments: ReadonlyArray<ZakatAssessmentCycleSummaryInput>;
+}): AnnualZakatCycleStatus {
+  const { todayDateStr, assessments } = params;
+  const curY = parseInt(todayDateStr.slice(0, 4), 10);
+  const curM = parseInt(todayDateStr.slice(5, 7), 10);
+  const dueM = String(ZAKAT_ANNUAL_DUE_MONTH).padStart(2, "0");
+
+  const byYear = new Map<number, ZakatAssessmentCycleSummaryInput>();
+  const statusRank: Record<ZakatAssessmentStatus, number> = {
+    PAID: 5,
+    PARTIALLY_PAID: 4,
+    APPROVED: 3,
+    PENDING_APPROVAL: 2,
+    DRAFT: 1,
+  };
+  for (const a of assessments) {
+    const y = extractZakatAssessmentCycleYear(a.assessmentNumber, a.asOfDate);
+    const prev = byYear.get(y);
+    if (!prev || statusRank[a.status] > statusRank[prev.status]) {
+      byYear.set(y, a);
+    }
+  }
+
+  const latestDueCandidateYear =
+    curM >= ZAKAT_ANNUAL_DUE_MONTH ? curY : curY - 1;
+  let overdueOrActiveYear: number | null = null;
+  for (let y = ZAKAT_EFFECTIVE_FIRST_DUE_YEAR; y <= latestDueCandidateYear; y += 1) {
+    const cert = byYear.get(y);
+    if (!cert || cert.status !== "PAID") {
+      overdueOrActiveYear = y;
+      break;
+    }
+  }
+
+  let cycleYear: number;
+  let cycleState: ZakatCycleState;
+
+  if (overdueOrActiveYear != null) {
+    cycleYear = overdueOrActiveYear;
+    const dueEnd = monthDisbursementDueDate(`${cycleYear}-${dueM}`);
+    cycleState = todayDateStr > dueEnd ? "OVERDUE" : "DUE_NOW";
+  } else if (
+    curY >= ZAKAT_EFFECTIVE_FIRST_DUE_YEAR &&
+    byYear.get(curY)?.status === "PAID"
+  ) {
+    cycleYear = curY;
+    cycleState = "SETTLED_FOR_YEAR";
+  } else {
+    cycleYear = Math.max(ZAKAT_EFFECTIVE_FIRST_DUE_YEAR, curY);
+    cycleState =
+      curY === cycleYear && curM === ZAKAT_ANNUAL_DUE_MONTH - 1
+        ? "REMINDER_SOON"
+        : "UPCOMING";
+  }
+
+  const dueMonth = `${cycleYear}-${dueM}`;
+  const dueStartDate = `${dueMonth}-01`;
+  const dueEndDate = monthDisbursementDueDate(dueMonth);
+  const nextYear =
+    cycleState === "SETTLED_FOR_YEAR" ? cycleYear + 1 : cycleYear;
+  const nextDueMonth = `${nextYear}-${dueM}`;
+  const nextDueEndDate = monthDisbursementDueDate(nextDueMonth);
+  const matched = byYear.get(cycleYear) ?? null;
+
+  return {
+    cycleYear,
+    dueMonth,
+    dueStartDate,
+    dueEndDate,
+    nextDueMonth,
+    nextDueEndDate,
+    cycleState,
+    defaultCalendarType: ZAKAT_DEFAULT_CALENDAR_TYPE,
+    defaultRatePercent: "2.5775",
+    cycleAssessmentId: matched ? matched.id : null,
+    cycleAssessmentNumber: matched ? matched.assessmentNumber : null,
+    cycleAssessmentStatus: matched ? matched.status : null,
+  };
 }
 
 export function buildValidSadaqahMonths(

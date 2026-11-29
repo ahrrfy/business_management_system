@@ -14,10 +14,12 @@ import {
   type ZakatCalculationOptions,
   type ZakatSystemSnapshot,
 } from "../../../shared/zakatCalculator";
-import type {
-  ZakatCalendarType,
-  ZakatEquitySourceRole,
-  ZakatInventoryValuationMode,
+import {
+  extractZakatAssessmentCycleYear,
+  resolveTargetZakatCycleYear,
+  type ZakatCalendarType,
+  type ZakatEquitySourceRole,
+  type ZakatInventoryValuationMode,
 } from "../../../shared/zakatSadaqahTerms";
 import { getDb, type Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
@@ -667,7 +669,43 @@ export async function saveZakatAssessmentDraft(
     let assessmentNumber: string;
 
     if (!existingRow) {
-      const year = snapshotToUse.asOfDate.slice(0, 4);
+      const priorAssessments = await tx
+        .select({
+          id: zakatAssessments.id,
+          assessmentNumber: zakatAssessments.assessmentNumber,
+          asOfDate: zakatAssessments.asOfDate,
+          status: zakatAssessments.status,
+        })
+        .from(zakatAssessments)
+        .for("update");
+
+      const targetYear = resolveTargetZakatCycleYear(
+        snapshotToUse.asOfDate,
+        priorAssessments,
+      );
+
+      // حارس عدم تثنية الزكاة في العام الواحد («لا ثِنَى في الصدقة»): يمنع إصدار شهادة ثانية لدورة حول اعتُمدت بالفعل
+      const alreadyFinalizedForYear = priorAssessments.find(
+        (a) =>
+          (a.status === "APPROVED" ||
+            a.status === "PARTIALLY_PAID" ||
+            a.status === "PAID") &&
+          extractZakatAssessmentCycleYear(a.assessmentNumber, a.asOfDate) ===
+            targetYear,
+      );
+      if (alreadyFinalizedForYear) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: `تم احتساب واعتماد الزكاة السنوية لدورة عام (${targetYear}) مسبقاً`,
+            why: `توجد شهادة معتمدة (${alreadyFinalizedForYear.assessmentNumber}) لهذا الحول السنوي، والزكاة تجب مرة واحدة سنوياً ولا تُكرر في عام واحد`,
+            doThis:
+              "راجع الشهادة المعتمدة الحالية لسداد المتبقي منها، أو انتظر حلول دورة شهر 10 للعام القادم",
+          }),
+        });
+      }
+
+      const year = String(targetYear);
       const seq = await nextCounterValue(tx, `zakat_cert_${year}`);
       assessmentNumber = `ZK-${year}-${String(seq).padStart(4, "0")}`;
 
@@ -767,6 +805,39 @@ export async function approveZakatAssessmentTx(
     cert.status === "PAID"
   ) {
     return cert;
+  }
+
+  const certCycleYear = extractZakatAssessmentCycleYear(
+    cert.assessmentNumber,
+    cert.asOfDate,
+  );
+  const otherCerts = await tx
+    .select({
+      id: zakatAssessments.id,
+      assessmentNumber: zakatAssessments.assessmentNumber,
+      asOfDate: zakatAssessments.asOfDate,
+      status: zakatAssessments.status,
+    })
+    .from(zakatAssessments)
+    .for("update");
+  const duplicateApproved = otherCerts.find(
+    (c) =>
+      Number(c.id) !== Number(cert.id) &&
+      (c.status === "APPROVED" ||
+        c.status === "PARTIALLY_PAID" ||
+        c.status === "PAID") &&
+      extractZakatAssessmentCycleYear(c.assessmentNumber, c.asOfDate) ===
+        certCycleYear,
+  );
+  if (duplicateApproved) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: `لا يمكن اعتماد شهادتي زكاة لنفس الدورة السنوية (${certCycleYear})`,
+        why: `اعتُمدت مسبقاً الشهادة (${duplicateApproved.assessmentNumber}) لنفس الحول السنوي، فلا يُخصم استحقاق الزكاة مرتين في عام واحد`,
+        doThis: "استخدم الشهادة المعتمدة القائمة لإتمام دفعات الصرف",
+      }),
+    });
   }
 
   const [freshActor] = await tx

@@ -15,6 +15,7 @@ import { isBackgroundOperationActive, runBackgroundJob } from "../lib/background
 import { getDashboardMetrics } from "./reports/dashboard";
 import { createAppNotification } from "./appNotificationService";
 import { baghdadToday } from "./businessDay";
+import { notifyAnnualZakatDue } from "./zakatSadaqah/zakatReminder";
 
 export async function notifyUpcomingPayrollDue(
   now = new Date(),
@@ -210,6 +211,13 @@ export async function runMorningBriefPush(): Promise<MorningPushRunResult> {
     const payroll = await notifyUpcomingPayrollDue();
     result.sent += payroll.created;
     result.skippedAlreadySent += payroll.skippedAlreadySent;
+  } catch {
+    result.failed++;
+  }
+  try {
+    const zakatReminder = await notifyAnnualZakatDue();
+    result.sent += zakatReminder.created;
+    result.skippedAlreadySent += zakatReminder.skippedAlreadySent;
   } catch {
     result.failed++;
   }

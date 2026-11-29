@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
@@ -40,6 +40,7 @@ import {
   previewZakatWorksheet,
   saveZakatAssessmentDraft,
 } from "../zakatSadaqah/zakatService";
+import { notifyAnnualZakatDue } from "../zakatSadaqah/zakatReminder";
 
 function db() {
   const value = getDb();
@@ -3065,5 +3066,168 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
     // 1,500.00 (فاتورة الأمانة) + 500.00 (الفاتورة الجديدة فقط 10,000 × 5%) = 2,000.00 (الفاتورة السابقة 30,000 بقيت 0.00!)
     expect(novPrepared.grossAllocated).toBe("2000.00");
     expect(novPrepared.qualifiedInvoiceCount).toBe(2);
+  });
+
+  it("enforces annual October Zakat schedule (2.5775% Sunni/AAOIFI Gregorian rate), idempotent reminders, and no duplicate annual certificate", async () => {
+    await seedTestCompany("ACTIVE");
+
+    // 1) التحقق من كشف الجدولة السنوية على مستوى الشركة وإخفائها عن سياق الفرع المحدود
+    const companyOv = await getZakatSadaqahOverview({
+      month: "2026-11",
+      includeCompanyZakat: true,
+    });
+    expect(companyOv.zakatKpi.annualSchedule).not.toBeNull();
+    expect(companyOv.zakatKpi.annualSchedule?.dueMonth).toBe("2027-10");
+    expect(companyOv.zakatKpi.annualSchedule?.defaultCalendarType).toBe(
+      "GREGORIAN",
+    );
+    expect(companyOv.zakatKpi.annualSchedule?.defaultRatePercent).toBe("2.5775");
+
+    const branchScopedOv = await getZakatSadaqahOverview({
+      month: "2026-11",
+      branchId: 1,
+      includeCompanyZakat: false,
+    });
+    expect(branchScopedOv.zakatKpi.annualSchedule).toBeNull();
+
+    // 2) منبه النبضة الصباحية: لا يرسل شيئاً قبل أواخر شهر 9 من عام 2027
+    const earlyNoOp = await notifyAnnualZakatDue(new Date(), "2026-11-29");
+    expect(earlyNoOp).toEqual({
+      created: 0,
+      skippedAlreadySent: 0,
+      stage: null,
+      cycleYear: 2027,
+    });
+
+    // 3) في 2027-09-25 يصدر تذكير تحضيري غير مكرر للمالك/الأدمن فقط (دون المحاسب الفرعي)
+    const prepFirst = await notifyAnnualZakatDue(new Date(), "2027-09-25");
+    expect(prepFirst).toEqual({
+      created: 1,
+      skippedAlreadySent: 0,
+      stage: "PREP_SEPTEMBER",
+      cycleYear: 2027,
+    });
+    const prepDuplicate = await notifyAnnualZakatDue(new Date(), "2027-09-26");
+    expect(prepDuplicate).toEqual({
+      created: 0,
+      skippedAlreadySent: 1,
+      stage: "PREP_SEPTEMBER",
+      cycleYear: 2027,
+    });
+
+    const notifsAfterPrep = await db()
+      .select()
+      .from(s.appNotifications);
+    expect(notifsAfterPrep).toHaveLength(1);
+    expect(notifsAfterPrep[0]?.userId).toBe(OWNER_ACTOR.userId);
+    expect(notifsAfterPrep[0]?.route).toBe("/zakat-sadaqah?tab=zakat");
+    expect(notifsAfterPrep[0]?.requiresAction).toBe(true);
+
+    // 4) عند دخول شهر 10 (2027-10-01) وفي نهايته (2027-10-26) تصدر إشعارات الاستحقاق غير المكررة
+    const octOpen = await notifyAnnualZakatDue(new Date(), "2027-10-01");
+    expect(octOpen.created).toBe(1);
+    expect(octOpen.stage).toBe("OCTOBER_OPEN");
+
+    const octClosing = await notifyAnnualZakatDue(new Date(), "2027-10-26");
+    expect(octClosing.created).toBe(1);
+    expect(octClosing.stage).toBe("OCTOBER_CLOSING");
+
+    // 5) عند حلول شهر 10 لعام 2027 فعلياً: إصدار واعتماد شهادة الحول بالنسبة الشرعية الميلادية (2.5775%): 20,000,000 × 2.5775% = 515,500.00 د.ع
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2027-10-15T08:00:00Z"));
+
+      const draft1 = await saveZakatAssessmentDraft(
+        {
+          label: "شهادة زكاة شهر 10 — 2027",
+          asOfDate: "2027-10-15",
+          calendarType: "GREGORIAN",
+          inventoryValuationMode: "SELLING_PRICE",
+          equitySourceRole: "RETAINED_EARNINGS",
+          goldPrice24kIqd: "100000.00",
+        },
+        OWNER_ACTOR,
+      );
+      expect(draft1.assessmentNumber).toBe("ZK-2027-0001");
+      expect(draft1.calculation.appliedRatePercent).toBe("2.5775");
+      expect(draft1.calculation.zakatDueAmount).toBe("515500.00");
+
+      // مسودة ثانية أنشئت قبل الاعتماد لاختبار حارس الاعتماد المزدوج أيضاً
+      vi.setSystemTime(new Date("2027-10-16T08:00:00Z"));
+      const draft2BeforeApprove = await saveZakatAssessmentDraft(
+        {
+          label: "مسودة موازية قبل الاعتماد",
+          asOfDate: "2027-10-16",
+          calendarType: "GREGORIAN",
+          inventoryValuationMode: "SELLING_PRICE",
+          equitySourceRole: "RETAINED_EARNINGS",
+          goldPrice24kIqd: "100000.00",
+        },
+        OWNER_ACTOR,
+      );
+      expect(draft2BeforeApprove.assessmentNumber).toBe("ZK-2027-0002");
+
+      const approved2027 = await approveZakatAssessment(
+        { id: draft1.id },
+        OWNER_ACTOR,
+      );
+      expect(approved2027.status).toBe("APPROVED");
+
+      // 6) حارس «لا ثِنَى في الصدقة»: يُمنع حفظ مسودة جديدة أو اعتماد مسودة موازية لنفس الحول 2027 بعد الاعتماد
+      vi.setSystemTime(new Date("2027-10-20T08:00:00Z"));
+      await expect(
+        saveZakatAssessmentDraft(
+          {
+            label: "محاولة تكرار زكاة 2027",
+            asOfDate: "2027-10-20",
+            calendarType: "GREGORIAN",
+            inventoryValuationMode: "SELLING_PRICE",
+            equitySourceRole: "RETAINED_EARNINGS",
+            goldPrice24kIqd: "100000.00",
+          },
+          OWNER_ACTOR,
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+
+      await expect(
+        approveZakatAssessment({ id: draft2BeforeApprove.id }, OWNER_ACTOR),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+
+      // 7) إتمام صرف الشهادة بالكامل يُسكت التذكير بقية عام 2027 وحتى حلول تذكير أيلول 2028
+      const fullPaid = await disburseZakatAssessment(
+        {
+          assessmentId: draft1.id,
+          branchId: 1,
+          beneficiaryName: "مستحقو زكاة دورة تشرين الأول 2027",
+          amount: "515500.00",
+          paymentMethod: "CASH",
+          cashBucket: "TREASURY",
+          clientRequestId: "zakat-oct-2027-full",
+        },
+        OWNER_ACTOR,
+      );
+      expect(fullPaid.status).toBe("PAID");
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const silencedAfterPay = await notifyAnnualZakatDue(
+      new Date(),
+      "2027-11-10",
+    );
+    expect(silencedAfterPay).toEqual({
+      created: 0,
+      skippedAlreadySent: 0,
+      stage: null,
+      cycleYear: 2027,
+    });
+
+    const nextYearPrep = await notifyAnnualZakatDue(new Date(), "2028-09-25");
+    expect(nextYearPrep).toEqual({
+      created: 1,
+      skippedAlreadySent: 0,
+      stage: "PREP_SEPTEMBER",
+      cycleYear: 2028,
+    });
   });
 });
