@@ -208,7 +208,6 @@ export async function disposeAsset(
       [
         "ACCRUED_UNPAID",
         "PAYMENT_PENDING",
-        "PAYABLE_UNSETTLED",
         "CORRECTION_PENDING",
         "REFUND_PENDING",
       ].includes(ob.status),

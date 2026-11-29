@@ -29,6 +29,7 @@ import {
 } from "./cash/cashAvailability";
 import { enqueuePostCommit, withTx, type Actor } from "./tx";
 import { nextCounterValue } from "./numbering";
+import { nextVoucherNumber } from "./voucher/helpers";
 
 export interface SendTransferInput {
   fromBranchId: number;
@@ -238,6 +239,9 @@ export async function sendTransfer(
     const transferId = extractInsertId(xferRes);
 
     // 7. receipt OUT في فرع المرسل (TREASURY عند التنفيذ المباشر، أو PENDING_APPROVAL فوق السقف).
+    const deferredVoucherNumber = exceedsPaymentCap
+      ? await nextVoucherNumber(tx, "PAYMENT", input.fromBranchId)
+      : null;
     const sentRes = await tx.insert(receipts).values({
       branchId: input.fromBranchId,
       shiftId: null,
@@ -245,6 +249,7 @@ export async function sendTransfer(
       amount: toDbMoney(amount),
       paymentMethod: "CASH",
       cashBucket: exceedsPaymentCap ? null : "TREASURY",
+      voucherNumber: deferredVoucherNumber,
       referenceNumber: transferNumber,
       status: exceedsPaymentCap ? "PENDING" : "COMPLETED",
       approvalStatus: exceedsPaymentCap ? "PENDING_APPROVAL" : "APPROVED",

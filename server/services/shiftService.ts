@@ -471,7 +471,8 @@ export async function closeShift(
       : actorAuthority.role;
     const varianceApproverId =
       input.managerApprovedByUserId ??
-      (liveActorRole === "manager" || liveActorRole === "admin"
+      (actor.role != null &&
+      (liveActorRole === "manager" || liveActorRole === "admin")
         ? actor.userId
         : null);
     const varianceApproverAuthority =
