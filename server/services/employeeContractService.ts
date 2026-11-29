@@ -34,15 +34,6 @@ function validateContractDates(input: { startDate: string; endDate?: string | nu
   }
 }
 
-function contractChangesEmployeeWage(
-  emp: { salary?: string | number | null; allowances?: string | number | null },
-  c: Pick<EmployeeContract, "basicSalary" | "allowances">,
-): boolean {
-  const salaryChanged = c.basicSalary != null && !money(c.basicSalary).eq(money(emp.salary ?? 0));
-  const allowancesChanged = c.allowances != null && !money(c.allowances).eq(money(emp.allowances ?? 0));
-  return salaryChanged || allowancesChanged;
-}
-
 function displayedContractStatus(c: Pick<EmployeeContract, "status" | "approvedAt" | "startDate">) {
   return c.status === "DRAFT" && c.approvedAt != null
     ? (c.startDate > baghdadToday() ? "SCHEDULED" : "DUE")
@@ -95,8 +86,7 @@ export async function applyDueEmployeeContracts(tx: Tx, asOf: string, employeeId
       const c = await lockEmployeeContractTx(tx, reviewer, candidate.id);
       if (!c || c.status !== "DRAFT" || c.approvedAt == null || c.approvedById !== candidate.approvedById) continue;
       const employee = await lockHrEmployeeTx(tx, reviewer, c.employeeId, c.branchId);
-      if (c.createdById === reviewer.userId && reviewer.isOwner !== true) continue;
-      if (contractChangesEmployeeWage(employee, c) && !canCrossBranches(reviewer)) continue;
+      if (c.createdById === reviewer.userId && !canCrossBranches(reviewer)) continue;
       if (employee.employmentStatus === "terminated") continue;
       if (c.endDate != null && c.endDate < baghdadToday()) {
         continue;
@@ -203,24 +193,13 @@ export async function approveEmployeeContract(
       });
     }
 
-    if (c.createdById === currentActor.userId && currentActor.isOwner !== true) {
+    if (c.createdById === currentActor.userId && !canCrossBranches(currentActor)) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: appErrorMessage({
-          what: "غير مصرح باعتماد العقد",
-          why: "مبدا فصل المهام (Maker-Checker): لا يجوز لمنشئ العقد اعتماده بنفسه منعا لتعارض المصالح",
-          doThis: "اطلب من مدير اخر او المالك مراجعة واعتماد العقد",
-        }),
-      });
-    }
-    const emp = await lockHrEmployeeTx(tx, currentActor, c.employeeId, c.branchId);
-    if (contractChangesEmployeeWage(emp, c) && !canCrossBranches(currentActor)) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: appErrorMessage({
-          what: "غير مصرح بتعديل الاجر عبر العقد",
-          why: "اعتماد عقود العمل التي تغير الراتب الاساسي او البدلات محصور بالادارة العليا او المالك",
-          doThis: "اطلب من مدير النظام او المالك مراجعة واعتماد العقد او ارفع طلب ترقية رسمي",
+          what: "غير مصرّح باعتماد العقد",
+          why: "مبدأ فصل المهام (Maker-Checker): لا يجوز لمنشئ العقد اعتماده بنفسه منعاً لتعارض المصالح",
+          doThis: "اطلب من مدير آخر أو مسؤول الصلاحيات مراجعة واعتماد العقد",
         }),
       });
     }
@@ -403,28 +382,19 @@ export async function listEmployeeContracts(
   employeeId: number,
   scopedBranchId?: number | null,
 ) {
-  const db = requireDb();
-  const [employee] = await db
-    .select({ id: employees.id })
-    .from(employees)
-    .where(
-      and(
-        eq(employees.id, employeeId),
-        ...(scopedBranchId == null ? [] : [eq(employees.branchId, scopedBranchId)]),
-      ),
-    )
-    .limit(1);
-  if (!employee) return [];
   const conds = [eq(employeeContracts.employeeId, employeeId)];
   if (scopedBranchId != null) {
     conds.push(eq(employeeContracts.branchId, scopedBranchId));
   }
-  const rows = await db
-    .select()
-    .from(employeeContracts)
-    .where(and(...conds))
-    .orderBy(desc(employeeContracts.startDate));
-  return rows.map((row) => ({ ...row, displayStatus: displayedContractStatus(row) }));
+  return withTx(async tx => {
+    const [employee] = await tx.select({ id: employees.id }).from(employees).where(and(
+      eq(employees.id, employeeId), ...(scopedBranchId == null ? [] : [eq(employees.branchId, scopedBranchId)]),
+    )).for("update").limit(1);
+    if (!employee) return [];
+    await applyDueEmployeeContracts(tx, baghdadToday(), employeeId);
+    const rows = await tx.select().from(employeeContracts).where(and(...conds)).orderBy(desc(employeeContracts.startDate));
+    return rows.map(row => ({ ...row, displayStatus: displayedContractStatus(row) }));
+  });
 }
 
 /** تنبيهات انتهاء فترة التجربة (خلال 15 يوماً القادمة) لاتخاذ قرار التثبيت أو إنهاء التجربة مع دعم عزل الفروع. */

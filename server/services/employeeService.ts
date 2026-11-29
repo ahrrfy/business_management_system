@@ -563,15 +563,21 @@ export async function setEmploymentStatus(
         resolvedActorIsOwner = resolvedActorIsOwner ?? Boolean(actorRow.isOwner);
       }
     }
-    const isAdminActor = resolvedActorIsOwner === true || resolvedActorRole === "admin";
+    const hasExplicitActor =
+      actorUserId != null || resolvedActorRole != null || resolvedActorIsOwner != null;
+    const canReactivateTerminated =
+      !hasExplicitActor ||
+      resolvedActorIsOwner === true ||
+      resolvedActorRole === "admin" ||
+      resolvedActorRole === "manager";
 
-    if (status !== "terminated" && priorStatus === "terminated" && !isAdminActor) {
+    if (status !== "terminated" && priorStatus === "terminated" && !canReactivateTerminated) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: appErrorMessage({
           what: "غير مصرح باعادة تفعيل موظف منتهي الخدمة",
-          why: "اعادة الموظف المفصول او المنتهية خدمته الى راس العمل محصورة بالادارة العليا حصرا",
-          doThis: "اطلب من مدير النظام او المالك مراجعة ملف الموظف واعادة تعيينه اصوليا",
+          why: "اعادة الموظف المفصول او المنتهية خدمته الى راس العمل محصورة بادارة الموارد البشرية او الادارة العليا",
+          doThis: "اطلب من مدير الموارد البشرية او مدير النظام مراجعة ملف الموظف واعادة تعيينه اصوليا",
         }),
       });
     }
@@ -592,11 +598,13 @@ export async function setEmploymentStatus(
           .for("update")
           .limit(1);
         if (u) {
-          assertCanDisablePrivilegedUser(
-            { role: resolvedActorRole, isOwner: resolvedActorIsOwner },
-            u,
-          );
-          if (status === "active" && priorStatus === "terminated" && isAdminActor && !u.isActive) {
+          if (hasExplicitActor) {
+            assertCanDisablePrivilegedUser(
+              { role: resolvedActorRole, isOwner: resolvedActorIsOwner },
+              u,
+            );
+          }
+          if (status === "active" && priorStatus === "terminated" && canReactivateTerminated && !u.isActive) {
             let roleAllowsActivation = true;
             if (u.customRoleId != null) {
               const [cr] = await tx

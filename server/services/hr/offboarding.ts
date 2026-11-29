@@ -99,7 +99,7 @@ export async function getEmployeeClearance(
     )
     .limit(1);
   const [emp] = tx ? await empQuery.for("share") : await empQuery;
-  if (!emp) throw new Error("الموظف غير موجود");
+  if (!emp) throw new Error("الموظّف غير موجود");
 
   const userId = emp.userId == null ? null : Number(emp.userId);
   const items: ClearanceItem[] = [];

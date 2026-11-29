@@ -194,7 +194,7 @@ async function createLeaveInTx(tx: Tx, input: LeaveInput): Promise<number> {
   const emp = await lockLeaveEligibleEmployeeTx(tx, input.employeeId);
   if (!emp) throw new Error("الموظف غير موجود");
   if (input.scopedBranchId != null && Number(emp.branchId) !== Number(input.scopedBranchId)) {
-    throw new Error("لا يمكن تسجيل اجازة لموظف من فرع آخر");
+    throw new Error("لا يمكن تسجيل إجازة لموظف من فرعٍ آخر");
   }
   const empSchedule =
     emp.workSchedule && typeof emp.workSchedule === "object"
@@ -544,7 +544,7 @@ export async function cancelLeave(
       .where(eq(employees.id, lv.employeeId))
       .limit(1);
     if (actor.scopedBranchId != null && Number(reqEmp?.branchId) !== Number(actor.scopedBranchId)) {
-      throw new Error("طلب الإجازة يخص موظفا من فرع آخر — لا صلاحية لك عليه");
+      throw new Error("طلب الإجازة يخصّ موظفاً من فرعٍ آخر — لا صلاحية لك عليه");
     }
     if (!actor.isOwner && reqEmp?.userId != null && Number(reqEmp.userId) === actor.userId) {
       throw new Error(
