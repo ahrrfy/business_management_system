@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
@@ -150,7 +150,8 @@ async function seedApprovedStatutoryProfile() {
   const internal = await db()
     .select()
     .from(s.accounts)
-    .where(eq(s.accounts.isActive, true));
+    .where(eq(s.accounts.isActive, true))
+    .orderBy(asc(s.accounts.id));
   await withTx(async (tx) => {
     const { id: profileId } = await createStatutoryProfile(
       tx,
@@ -179,7 +180,8 @@ async function seedApprovedStatutoryProfile() {
     const statutory = await tx
       .select()
       .from(s.statutoryAccounts)
-      .where(eq(s.statutoryAccounts.profileId, profileId));
+      .where(eq(s.statutoryAccounts.profileId, profileId))
+      .orderBy(asc(s.statutoryAccounts.id));
     await replaceStatutoryMappings(
       tx,
       profileId,
