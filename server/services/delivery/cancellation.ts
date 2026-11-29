@@ -18,6 +18,7 @@ import type { Tx } from "../../db";
 import { assertStandaloneConsignmentTx } from "./shipments";
 import { physicalHandoverConsignmentIdsTx } from "./handoverEvidence";
 import { reverseAutoOffsetShopDeliveryFeeTx } from "./shopFeeAutoOffset";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 
 export interface CancelDeliveryAssignmentInput {
   consignmentId: number;
@@ -325,6 +326,10 @@ export async function cancelDeliveryAssignmentInTx(
         physicalHeldConfirmed: true,
       },
     });
+
+    if (cn.invoiceId != null) {
+      await syncInvoiceSadaqahInTx(tx, Number(cn.invoiceId), actor.userId);
+    }
 
     await recordIdempotencyKey(
       tx,

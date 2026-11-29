@@ -65,7 +65,13 @@ export default function ZakatSadaqahHub() {
   );
 
   const meQuery = trpc.auth.me.useQuery();
-  const overviewQuery = trpc.zakatSadaqah.overview.useQuery({ month });
+  const overviewQuery = trpc.zakatSadaqah.overview.useQuery(
+    { month },
+    {
+      placeholderData: (prev) => prev,
+      staleTime: 15_000,
+    },
+  );
 
   const hasCompanyWideAccess = useMemo(
     () => (meQuery.data ? canCrossBranches(meQuery.data) : false),
@@ -277,7 +283,7 @@ export default function ZakatSadaqahHub() {
     });
   }
 
-  if (overviewQuery.isLoading) {
+  if (overviewQuery.isLoading && !overviewQuery.data) {
     return <LoadingState />;
   }
   if (overviewQuery.isError || !overviewQuery.data) {

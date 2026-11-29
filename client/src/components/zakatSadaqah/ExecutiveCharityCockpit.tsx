@@ -58,12 +58,20 @@ export function ExecutiveCharityCockpit({
               </Badge>
             )}
           </div>
-          <div className="text-xs text-muted-foreground">
-            {netPayableD.gt(0)
-              ? `واجب الصرف نهاية الشهر: ${data.disbursementDueDate}`
-              : data.sadaqahKpi.currentRunStatus === "DISBURSED"
-                ? "تم صرف مستحق الشهر بالكامل"
-                : `بدء السريان: ${data.effectiveStartMonth}`}
+          <div className="text-xs text-muted-foreground space-y-1">
+            <div>
+              {netPayableD.gt(0)
+                ? `واجب الصرف نهاية الشهر: ${data.disbursementDueDate}`
+                : data.sadaqahKpi.currentRunStatus === "DISBURSED"
+                  ? "تم صرف مستحق الشهر بالكامل"
+                  : `فواتير ${data.effectiveStartDate} فصاعدا`}
+            </div>
+            {data.sadaqahKpi.inFlightDeliveriesCount > 0 && (
+              <div>
+                قيد التحصيل بالتوصيل: {data.sadaqahKpi.inFlightDeliveriesCount}{" "}
+                فاتورة (تحتسب عند التوريد)
+              </div>
+            )}
           </div>
           {canDisburseSadaqah && netPayableD.gt(0) && (
             <Button

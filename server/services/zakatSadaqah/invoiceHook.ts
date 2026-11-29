@@ -1,10 +1,24 @@
 import Decimal from "decimal.js";
-import { and, desc, eq, gte, isNull, lt, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import {
   accountingEntries,
+  auditLogs,
   deliveryConsignments,
   invoiceItems,
   invoices,
+  onlineOrders,
   products,
   productVariants,
   sadaqahCarryovers,
@@ -18,8 +32,11 @@ import {
   type InvoiceSadaqahFact,
   type SadaqahRuleConfig,
 } from "../../../shared/sadaqahRuleEngine";
-import { SADAQAH_EFFECTIVE_START_MONTH } from "../../../shared/zakatSadaqahTerms";
-import type { Tx } from "../../db";
+import {
+  SADAQAH_EFFECTIVE_START_DATE,
+  SADAQAH_EFFECTIVE_START_MONTH,
+} from "../../../shared/zakatSadaqahTerms";
+import type { DB, Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import { money, round2, toDateStr, toDbMoney } from "../money";
 import {
@@ -146,56 +163,183 @@ async function resolveOpenAccrualMonthTx(
   return candidate;
 }
 
-export async function buildInvoiceSadaqahFactTx(
-  tx: Tx,
-  invoiceId: number,
-): Promise<{
+const SYSTEM_START_UTC = new Date(`${SADAQAH_EFFECTIVE_START_DATE}T00:00:00Z`);
+
+export interface InvoiceHeaderForSadaqah {
+  id: number;
+  invoiceNumber: string;
+  branchId: number;
+  sourceType: typeof invoices.$inferSelect.sourceType;
+  status: typeof invoices.$inferSelect.status;
+  total: string;
+  returnedTotal: string | null;
+  deliveryFee: string | null;
+  costTotal: string | null;
+  cashRoundingAdjustment: string | null;
+  invoiceDate: Date;
+  paymentDate: Date | null;
+}
+
+export interface BuiltInvoiceSadaqahFact {
   fact: InvoiceSadaqahFact;
   invoiceNumber: string;
+  invoiceDateStr: string;
   invoiceDateMonth: string;
   completionMonth: string;
-} | null> {
-  const [inv] = await tx
-    .select({
-      id: invoices.id,
-      invoiceNumber: invoices.invoiceNumber,
-      branchId: invoices.branchId,
-      sourceType: invoices.sourceType,
-      status: invoices.status,
-      total: invoices.total,
-      returnedTotal: invoices.returnedTotal,
-      deliveryFee: invoices.deliveryFee,
-      costTotal: invoices.costTotal,
-      cashRoundingAdjustment: invoices.cashRoundingAdjustment,
-      invoiceDate: invoices.invoiceDate,
-      paymentDate: invoices.paymentDate,
-    })
-    .from(invoices)
-    .where(eq(invoices.id, invoiceId))
-    .limit(1);
-  if (!inv) return null;
+}
 
-  let workOrderDelivered = true;
-  let woDeliveredAt: Date | null = null;
-  if (inv.sourceType === "WORKORDER") {
-    const [wo] = await tx
+function computeNetSaleFromHeader(inv: {
+  total: string;
+  returnedTotal: string | null;
+  deliveryFee: string | null;
+}): {
+  remainingDocTotal: Decimal;
+  netSaleD: Decimal;
+  returnedD: Decimal;
+  deliveryFeeD: Decimal;
+} {
+  const totalD = money(inv.total);
+  const returnedD = money(inv.returnedTotal ?? "0");
+  const deliveryFeeD = money(inv.deliveryFee ?? "0");
+  const remainingDocTotal = Decimal.max(0, round2(totalD.minus(returnedD)));
+  const netSaleD = remainingDocTotal.lte(0)
+    ? money(0)
+    : Decimal.max(0, round2(remainingDocTotal.minus(deliveryFeeD)));
+  return { remainingDocTotal, netSaleD, returnedD, deliveryFeeD };
+}
+
+/**
+ * بناء حقائق الصدقة لدفعة فواتير باستعلامات مجمّعة (Batch IN) بلا حلقات N+1،
+ * مع تخطي استعلامات أوامر الشغل والمتجر والأمانات التالفة تلقائياً إن لم تستلزمها الدفعة.
+ */
+export async function buildInvoiceSadaqahFactsBatchTx(
+  dbOrTx: DB | Tx,
+  invoiceIds: readonly number[],
+  preloadedHeaders?: ReadonlyMap<number, InvoiceHeaderForSadaqah>,
+): Promise<Map<number, BuiltInvoiceSadaqahFact>> {
+  const result = new Map<number, BuiltInvoiceSadaqahFact>();
+  const uniqueIds = Array.from(
+    new Set(
+      invoiceIds.map(Number).filter((id) => Number.isInteger(id) && id > 0),
+    ),
+  );
+  if (uniqueIds.length === 0) return result;
+
+  const headersById = new Map<number, InvoiceHeaderForSadaqah>();
+  const missingIds: number[] = [];
+  for (const id of uniqueIds) {
+    const pre = preloadedHeaders?.get(id);
+    if (pre) {
+      headersById.set(id, pre);
+    } else {
+      missingIds.push(id);
+    }
+  }
+
+  if (missingIds.length > 0) {
+    const fetched = await dbOrTx
       .select({
+        id: invoices.id,
+        invoiceNumber: invoices.invoiceNumber,
+        branchId: invoices.branchId,
+        sourceType: invoices.sourceType,
+        status: invoices.status,
+        total: invoices.total,
+        returnedTotal: invoices.returnedTotal,
+        deliveryFee: invoices.deliveryFee,
+        costTotal: invoices.costTotal,
+        cashRoundingAdjustment: invoices.cashRoundingAdjustment,
+        invoiceDate: invoices.invoiceDate,
+        paymentDate: invoices.paymentDate,
+      })
+      .from(invoices)
+      .where(inArray(invoices.id, missingIds));
+    for (const row of fetched) {
+      headersById.set(Number(row.id), {
+        id: Number(row.id),
+        invoiceNumber: row.invoiceNumber,
+        branchId: Number(row.branchId),
+        sourceType: row.sourceType,
+        status: row.status,
+        total: String(row.total),
+        returnedTotal:
+          row.returnedTotal != null ? String(row.returnedTotal) : null,
+        deliveryFee: row.deliveryFee != null ? String(row.deliveryFee) : null,
+        costTotal: row.costTotal != null ? String(row.costTotal) : null,
+        cashRoundingAdjustment:
+          row.cashRoundingAdjustment != null
+            ? String(row.cashRoundingAdjustment)
+            : null,
+        invoiceDate: row.invoiceDate,
+        paymentDate: row.paymentDate ?? null,
+      });
+    }
+  }
+
+  const foundIds = Array.from(headersById.keys());
+  if (foundIds.length === 0) return result;
+
+  const headerList = Array.from(headersById.values());
+  const woInvoiceIds: number[] = [];
+  const onlineInvoiceIds: number[] = [];
+  for (const inv of headerList) {
+    if (inv.sourceType === "WORKORDER") woInvoiceIds.push(inv.id);
+    else if (inv.sourceType === "ONLINE") onlineInvoiceIds.push(inv.id);
+  }
+
+  const woByInvoiceId = new Map<
+    number,
+    { status: string; deliveredAt: Date | null }
+  >();
+  if (woInvoiceIds.length > 0) {
+    const woRows = await dbOrTx
+      .select({
+        invoiceId: workOrders.invoiceId,
         status: workOrders.status,
         deliveredAt: workOrders.deliveredAt,
       })
       .from(workOrders)
-      .where(eq(workOrders.invoiceId, invoiceId))
-      .limit(1);
-    if (wo) {
-      workOrderDelivered = wo.status === "DELIVERED";
-      woDeliveredAt = wo.deliveredAt ?? null;
-    } else if (inv.status === "CANCELLED" || inv.status === "RETURNED") {
-      workOrderDelivered = false;
+      .where(inArray(workOrders.invoiceId, woInvoiceIds));
+    for (const wo of woRows) {
+      if (wo.invoiceId != null) {
+        woByInvoiceId.set(Number(wo.invoiceId), {
+          status: wo.status,
+          deliveredAt: wo.deliveredAt ?? null,
+        });
+      }
     }
   }
 
-  const consignments = await tx
+  const onlineStatusByInvoiceId = new Map<number, string>();
+  if (onlineInvoiceIds.length > 0) {
+    const ooRows = await dbOrTx
+      .select({
+        invoiceId: onlineOrders.invoiceId,
+        status: onlineOrders.status,
+      })
+      .from(onlineOrders)
+      .where(inArray(onlineOrders.invoiceId, onlineInvoiceIds));
+    for (const oo of ooRows) {
+      if (oo.invoiceId != null) {
+        onlineStatusByInvoiceId.set(Number(oo.invoiceId), oo.status);
+      }
+    }
+  }
+
+  const consignmentsByInvoiceId = new Map<
+    number,
+    Array<{
+      status: string;
+      parcelStatus: string;
+      moneyStatus: string;
+      settledAt: Date | null;
+      courierDeliveredAt: Date | null;
+    }>
+  >();
+  const cnRows = await dbOrTx
     .select({
+      invoiceId: deliveryConsignments.invoiceId,
+      status: deliveryConsignments.status,
       parcelStatus: deliveryConsignments.parcelStatus,
       moneyStatus: deliveryConsignments.moneyStatus,
       settledAt: deliveryConsignments.settledAt,
@@ -204,65 +348,41 @@ export async function buildInvoiceSadaqahFactTx(
     .from(deliveryConsignments)
     .where(
       and(
-        eq(deliveryConsignments.invoiceId, invoiceId),
+        inArray(deliveryConsignments.invoiceId, foundIds),
         ne(deliveryConsignments.parcelStatus, "CANCELLED"),
       ),
     );
-
-  let hasUnsettledDelivery = false;
-  let isReturnedDelivery = false;
-  let latestConsignmentCompletedAt: Date | null = null;
-  if (consignments.length > 0) {
-    // إذا وُجدت شحنة غير ملغاة: يجب أن تكون آخر شحنة مسلمة وموردة بالكامل.
-    const anyDeliveredAndSettled = consignments.some(
-      (c) =>
-        c.parcelStatus === "DELIVERED" &&
-        (c.moneyStatus === "SETTLED" || c.moneyStatus === "NOT_APPLICABLE"),
-    );
-    const anyInFlight = consignments.some(
-      (c) =>
-        c.parcelStatus === "ASSIGNED" ||
-        c.parcelStatus === "ACCEPTED" ||
-        c.parcelStatus === "PICKED_UP" ||
-        c.parcelStatus === "OUT_FOR_DELIVERY" ||
-        c.moneyStatus === "UNSETTLED" ||
-        c.moneyStatus === "PARTIAL",
-    );
-    if (anyInFlight || !anyDeliveredAndSettled) {
-      hasUnsettledDelivery = true;
+  for (const cn of cnRows) {
+    if (cn.invoiceId == null) continue;
+    const invId = Number(cn.invoiceId);
+    let arr = consignmentsByInvoiceId.get(invId);
+    if (!arr) {
+      arr = [];
+      consignmentsByInvoiceId.set(invId, arr);
     }
-    if (
-      !anyDeliveredAndSettled &&
-      !anyInFlight &&
-      consignments.every(
-        (c) => c.parcelStatus === "RETURNED" || c.parcelStatus === "FAILED",
-      )
-    ) {
-      isReturnedDelivery = true;
-    }
-    for (const c of consignments) {
-      const candidateTs = c.settledAt ?? c.courierDeliveredAt ?? null;
-      if (
-        candidateTs &&
-        (!latestConsignmentCompletedAt ||
-          candidateTs.getTime() > latestConsignmentCompletedAt.getTime())
-      ) {
-        latestConsignmentCompletedAt = candidateTs;
-      }
-    }
+    arr.push({
+      status: cn.status,
+      parcelStatus: cn.parcelStatus,
+      moneyStatus: cn.moneyStatus,
+      settledAt: cn.settledAt ?? null,
+      courierDeliveredAt: cn.courierDeliveredAt ?? null,
+    });
   }
 
-  const totalD = money(inv.total);
-  const returnedD = money(inv.returnedTotal ?? "0");
-  const deliveryFeeD = money(inv.deliveryFee ?? "0");
-  const remainingDocTotal = Decimal.max(0, round2(totalD.minus(returnedD)));
-  // استبعاد أجرة التوصيل العابرة من صافي قيمة المبيعات لأغراض فحص العتبة
-  const netSaleD = remainingDocTotal.lte(0)
-    ? money(0)
-    : Decimal.max(0, round2(remainingDocTotal.minus(deliveryFeeD)));
-
-  const ledgerRows = await tx
+  const ledgerByInvoiceId = new Map<
+    number,
+    Array<{
+      entryType: string;
+      supplierId: number | null;
+      purchaseOrderId: number | null;
+      dedupeKey: string | null;
+      profit: string;
+      cost: string;
+    }>
+  >();
+  const aeRows = await dbOrTx
     .select({
+      invoiceId: accountingEntries.invoiceId,
       entryType: accountingEntries.entryType,
       supplierId: accountingEntries.supplierId,
       purchaseOrderId: accountingEntries.purchaseOrderId,
@@ -271,47 +391,46 @@ export async function buildInvoiceSadaqahFactTx(
       cost: accountingEntries.cost,
     })
     .from(accountingEntries)
-    .where(eq(accountingEntries.invoiceId, invoiceId));
+    .where(inArray(accountingEntries.invoiceId, foundIds));
+  for (const row of aeRows) {
+    if (row.invoiceId == null) continue;
+    const invId = Number(row.invoiceId);
+    let arr = ledgerByInvoiceId.get(invId);
+    if (!arr) {
+      arr = [];
+      ledgerByInvoiceId.set(invId, arr);
+    }
+    arr.push({
+      entryType: row.entryType,
+      supplierId: row.supplierId != null ? Number(row.supplierId) : null,
+      purchaseOrderId:
+        row.purchaseOrderId != null ? Number(row.purchaseOrderId) : null,
+      dedupeKey: row.dedupeKey ?? null,
+      profit: String(row.profit ?? "0"),
+      cost: String(row.cost ?? "0"),
+    });
+  }
 
-  let hasSaleEntry = false;
-  let profitD = money(0);
-  for (const row of ledgerRows) {
-    if (row.entryType === "SALE" && row.supplierId == null) {
-      hasSaleEntry = true;
-      profitD = profitD.plus(money(row.profit));
-    } else if (row.entryType === "RETURN" && row.supplierId == null) {
-      profitD = profitD.plus(money(row.profit));
-    } else if (
-      row.entryType === "ADJUST" &&
-      row.dedupeKey != null &&
-      row.dedupeKey.startsWith("ADJUST:IQD:")
-    ) {
-      profitD = profitD.plus(money(row.profit));
-    } else if (row.entryType === "PURCHASE" && row.purchaseOrderId == null) {
-      // كلفة بضاعة الأمانة المباعة على الفاتورة
-      profitD = profitD.minus(money(row.cost));
-    } else if (row.entryType === "GIFT_OUT") {
-      // تكلفة البنود المهداة ضمن الفاتورة (سالبة الربح عند البيع وموجبة عند مرتجع الهدية)
-      profitD = profitD.plus(money(row.profit));
-    } else if (row.entryType === "DELIVERY_FEE") {
-      // أجرة توصيل تحملتها الشركة على هذه الفاتورة
-      profitD = profitD.minus(money(row.cost));
+  const damagedCheckInvoiceIds: number[] = [];
+  for (const inv of headerList) {
+    const lRows = ledgerByInvoiceId.get(inv.id);
+    if (!lRows) continue;
+    const hasSale = lRows.some(
+      (r) => r.entryType === "SALE" && r.supplierId == null,
+    );
+    const hasConsignmentPurchase = lRows.some(
+      (r) => r.entryType === "PURCHASE" && r.purchaseOrderId == null,
+    );
+    if (hasSale && hasConsignmentPurchase) {
+      damagedCheckInvoiceIds.push(inv.id);
     }
   }
 
-  if (!hasSaleEntry) {
-    profitD = remainingDocTotal.lte(0)
-      ? money(0)
-      : round2(
-          netSaleD
-            .minus(money(inv.costTotal ?? "0"))
-            .plus(money(inv.cashRoundingAdjustment ?? "0")),
-        );
-  } else {
-    // مرتجع بضاعة الأمانة التالف (restock=false): يعكس returnService كلفة الأمانة على invoiceId لأغراض العمولة
-    // ثم يعيد إثباتها في قيد PURCHASE مستقل بلا invoiceId لأن المودِع لا يزال يستحق ثمنها وتتحمل الشركة التلف!
-    const damagedConsignmentItems = await tx
+  const damagedDeductionByInvoiceId = new Map<number, Decimal>();
+  if (damagedCheckInvoiceIds.length > 0) {
+    const damagedItems = await dbOrTx
       .select({
+        invoiceId: invoiceItems.invoiceId,
         baseQuantity: invoiceItems.baseQuantity,
         returnedBaseQuantity: invoiceItems.returnedBaseQuantity,
         returnedRestockedBaseQuantity:
@@ -326,14 +445,15 @@ export async function buildInvoiceSadaqahFactTx(
       .innerJoin(products, eq(products.id, productVariants.productId))
       .where(
         and(
-          eq(invoiceItems.invoiceId, invoiceId),
+          inArray(invoiceItems.invoiceId, damagedCheckInvoiceIds),
           eq(invoiceItems.isGift, false),
           eq(products.isConsignment, true),
           sql`${products.consignorId} IS NOT NULL`,
           sql`COALESCE(${invoiceItems.returnedBaseQuantity}, 0) > COALESCE(${invoiceItems.returnedRestockedBaseQuantity}, 0)`,
         ),
       );
-    for (const item of damagedConsignmentItems) {
+    for (const item of damagedItems) {
+      const invId = Number(item.invoiceId);
       const baseQty = Number(item.baseQuantity ?? 0);
       if (baseQty <= 0) continue;
       const retQty = Math.min(baseQty, Number(item.returnedBaseQuantity ?? 0));
@@ -348,48 +468,288 @@ export async function buildInvoiceSadaqahFactTx(
         damagedQty >= baseQty
           ? round2(lineCostD)
           : round2(lineCostD.times(damagedQty).div(baseQty));
-      profitD = profitD.minus(damagedShareD);
+      const prev = damagedDeductionByInvoiceId.get(invId) ?? money(0);
+      damagedDeductionByInvoiceId.set(invId, prev.plus(damagedShareD));
     }
   }
-  // إذا استُهلكت أجرة الشحن كإيراد عابر على رأس الفاتورة ولم يقابلها قيد مصروف مستقل بعد،
-  // نضمن ألا تُعد أجرة الشحن العابرة ربحاً وهمياً يرفع استقطاع الصدقة.
-  if (hasSaleEntry && deliveryFeeD.gt(0) && remainingDocTotal.gt(0)) {
-    const hasExplicitDeliveryExpense = ledgerRows.some(
-      (r) => r.entryType === "DELIVERY_FEE",
-    );
-    if (!hasExplicitDeliveryExpense) {
+
+  for (const inv of headerList) {
+    let workOrderDelivered = true;
+    let woDeliveredAt: Date | null = null;
+    if (inv.sourceType === "WORKORDER") {
+      const wo = woByInvoiceId.get(inv.id);
+      if (wo) {
+        workOrderDelivered = wo.status === "DELIVERED";
+        woDeliveredAt = wo.deliveredAt;
+      } else if (inv.status === "CANCELLED" || inv.status === "RETURNED") {
+        workOrderDelivered = false;
+      }
+    }
+
+    const consignments = consignmentsByInvoiceId.get(inv.id) ?? [];
+    let hasUnsettledDelivery = false;
+    let isReturnedDelivery = false;
+    let latestConsignmentCompletedAt: Date | null = null;
+
+    if (consignments.length > 0) {
+      const anyInFlight = consignments.some(
+        (c) =>
+          c.parcelStatus === "ASSIGNED" ||
+          c.parcelStatus === "ACCEPTED" ||
+          c.parcelStatus === "PICKED_UP" ||
+          c.parcelStatus === "OUT_FOR_DELIVERY" ||
+          c.moneyStatus === "UNSETTLED" ||
+          c.moneyStatus === "PARTIAL",
+      );
+      const settledConsignments = consignments.filter(
+        (c) =>
+          (c.parcelStatus === "DELIVERED" &&
+            (c.moneyStatus === "SETTLED" ||
+              c.moneyStatus === "NOT_APPLICABLE")) ||
+          (!anyInFlight &&
+            c.status === "DELIVERED" &&
+            c.moneyStatus === "SETTLED"),
+      );
+      const anyDeliveredAndSettled = settledConsignments.length > 0;
+
+      if (anyInFlight || !anyDeliveredAndSettled) {
+        hasUnsettledDelivery = true;
+      }
+      if (
+        !anyDeliveredAndSettled &&
+        !anyInFlight &&
+        consignments.every(
+          (c) => c.parcelStatus === "RETURNED" || c.parcelStatus === "FAILED",
+        )
+      ) {
+        isReturnedDelivery = true;
+      }
+
+      const tsSource =
+        settledConsignments.length > 0 ? settledConsignments : consignments;
+      for (const c of tsSource) {
+        const candidateTs = c.settledAt ?? c.courierDeliveredAt ?? null;
+        if (
+          candidateTs &&
+          (!latestConsignmentCompletedAt ||
+            candidateTs.getTime() > latestConsignmentCompletedAt.getTime())
+        ) {
+          latestConsignmentCompletedAt = candidateTs;
+        }
+      }
+    } else if (inv.sourceType === "ONLINE") {
+      const ooStatus = onlineStatusByInvoiceId.get(inv.id);
+      if (ooStatus === "CANCELLED") {
+        isReturnedDelivery = true;
+      } else if (ooStatus != null && ooStatus !== "DELIVERED") {
+        hasUnsettledDelivery = true;
+      }
+    }
+
+    const { remainingDocTotal, netSaleD, deliveryFeeD } =
+      computeNetSaleFromHeader(inv);
+    const ledgerRows = ledgerByInvoiceId.get(inv.id) ?? [];
+
+    let hasSaleEntry = false;
+    let hasExplicitDeliveryExpense = false;
+    let profitD = money(0);
+    for (const row of ledgerRows) {
+      if (row.entryType === "SALE" && row.supplierId == null) {
+        hasSaleEntry = true;
+        profitD = profitD.plus(money(row.profit));
+      } else if (row.entryType === "RETURN" && row.supplierId == null) {
+        profitD = profitD.plus(money(row.profit));
+      } else if (
+        row.entryType === "ADJUST" &&
+        row.dedupeKey != null &&
+        row.dedupeKey.startsWith("ADJUST:IQD:")
+      ) {
+        profitD = profitD.plus(money(row.profit));
+      } else if (row.entryType === "PURCHASE" && row.purchaseOrderId == null) {
+        profitD = profitD.minus(money(row.cost));
+      } else if (row.entryType === "GIFT_OUT") {
+        profitD = profitD.plus(money(row.profit));
+      } else if (row.entryType === "DELIVERY_FEE") {
+        hasExplicitDeliveryExpense = true;
+        profitD = profitD.minus(money(row.cost));
+      }
+    }
+
+    if (!hasSaleEntry) {
+      profitD = remainingDocTotal.lte(0)
+        ? money(0)
+        : round2(
+            netSaleD
+              .minus(money(inv.costTotal ?? "0"))
+              .plus(money(inv.cashRoundingAdjustment ?? "0")),
+          );
+    } else {
+      const damagedDeduction = damagedDeductionByInvoiceId.get(inv.id);
+      if (damagedDeduction && damagedDeduction.gt(0)) {
+        profitD = profitD.minus(damagedDeduction);
+      }
+    }
+
+    if (
+      hasSaleEntry &&
+      deliveryFeeD.gt(0) &&
+      remainingDocTotal.gt(0) &&
+      !hasExplicitDeliveryExpense
+    ) {
       profitD = profitD.minus(deliveryFeeD);
     }
+
+    const completionDate = [
+      inv.invoiceDate,
+      inv.paymentDate,
+      woDeliveredAt,
+      latestConsignmentCompletedAt,
+    ].reduce<Date>((latest, candidate) => {
+      if (!candidate) return latest;
+      return candidate.getTime() > latest.getTime() ? candidate : latest;
+    }, inv.invoiceDate ?? new Date());
+
+    const invoiceDateStr = toDateStr(inv.invoiceDate);
+    const invoiceDateMonth = invoiceDateStr.slice(0, 7);
+    const completionMonth = toDateStr(completionDate).slice(0, 7);
+
+    result.set(inv.id, {
+      fact: {
+        invoiceId: inv.id,
+        branchId: inv.branchId,
+        invoiceStatus: inv.status,
+        sourceType: inv.sourceType,
+        workOrderDelivered,
+        hasUnsettledDelivery,
+        isReturnedDelivery,
+        netSaleAmount: toDbMoney(netSaleD),
+        realizedProfit: toDbMoney(round2(profitD)),
+      },
+      invoiceNumber: inv.invoiceNumber,
+      invoiceDateStr,
+      invoiceDateMonth,
+      completionMonth,
+    });
   }
 
-  const completionDate = [
-    inv.invoiceDate,
-    inv.paymentDate,
-    woDeliveredAt,
-    latestConsignmentCompletedAt,
-  ].reduce<Date>((latest, candidate) => {
-    if (!candidate) return latest;
-    return candidate.getTime() > latest.getTime() ? candidate : latest;
-  }, inv.invoiceDate ?? new Date());
-  const invoiceDateMonth = toDateStr(inv.invoiceDate).slice(0, 7);
-  const completionMonth = toDateStr(completionDate).slice(0, 7);
+  return result;
+}
 
-  return {
-    fact: {
-      invoiceId: Number(inv.id),
-      branchId: Number(inv.branchId),
-      invoiceStatus: inv.status,
-      sourceType: inv.sourceType,
-      workOrderDelivered,
-      hasUnsettledDelivery,
-      isReturnedDelivery,
-      netSaleAmount: toDbMoney(netSaleD),
-      realizedProfit: toDbMoney(round2(profitD)),
-    },
-    invoiceNumber: inv.invoiceNumber,
-    invoiceDateMonth,
-    completionMonth,
-  };
+export async function buildInvoiceSadaqahFactTx(
+  tx: DB | Tx,
+  invoiceId: number,
+): Promise<BuiltInvoiceSadaqahFact | null> {
+  const map = await buildInvoiceSadaqahFactsBatchTx(tx, [invoiceId]);
+  return map.get(Number(invoiceId)) ?? null;
+}
+
+/**
+ * استرجاع معرفات الفواتير المرشحة لإتمام البيع/التوريد في شهر محدد باستعلامات نطاقية مفهرسة (Sargable)
+ * دون أي مغلفات COALESCE تعطّل فهارس `idx_invoice_branch_status_date` و`idx_invoice_date_status`،
+ * وبشرط صارم أن تكون الفاتورة صادرة في `2026-11-01` فصاعداً.
+ */
+export async function collectMonthCandidateInvoiceIdsTx(
+  dbOrTx: DB | Tx,
+  opts: {
+    month: string;
+    branchId?: number | null;
+    paidOnly?: boolean;
+    minNetSaleAmount?: Decimal | null;
+  },
+): Promise<number[]> {
+  if (opts.month < SADAQAH_EFFECTIVE_START_MONTH) return [];
+  const [y, m] = opts.month.split("-").map(Number);
+  const start = new Date(Date.UTC(y!, m! - 1, 1, 0, 0, 0));
+  const endExclusive = new Date(Date.UTC(y!, m!, 1, 0, 0, 0));
+  const effectiveInvoiceStart =
+    start.getTime() < SYSTEM_START_UTC.getTime() ? SYSTEM_START_UTC : start;
+
+  const baseInvFilters = [
+    gte(invoices.invoiceDate, SYSTEM_START_UTC),
+    lt(invoices.invoiceDate, endExclusive),
+    ...(opts.paidOnly ? [eq(invoices.status, "PAID")] : []),
+    ...(opts.branchId != null ? [eq(invoices.branchId, opts.branchId)] : []),
+    ...(opts.minNetSaleAmount != null
+      ? [
+          sql`(${invoices.total} - COALESCE(${invoices.returnedTotal}, 0) - COALESCE(${invoices.deliveryFee}, 0)) > ${toDbMoney(opts.minNetSaleAmount)}`,
+        ]
+      : []),
+  ];
+
+  const idSet = new Set<number>();
+
+  // 1) فواتير صدرت خلال الشهر نفسه (>= 2026-11-01)
+  const issuedRows = await dbOrTx
+    .select({ id: invoices.id })
+    .from(invoices)
+    .where(
+      and(
+        ...(opts.branchId != null
+          ? [eq(invoices.branchId, opts.branchId)]
+          : []),
+        ...(opts.paidOnly ? [eq(invoices.status, "PAID")] : []),
+        gte(invoices.invoiceDate, effectiveInvoiceStart),
+        lt(invoices.invoiceDate, endExclusive),
+        ...(opts.minNetSaleAmount != null
+          ? [
+              sql`(${invoices.total} - COALESCE(${invoices.returnedTotal}, 0) - COALESCE(${invoices.deliveryFee}, 0)) > ${toDbMoney(opts.minNetSaleAmount)}`,
+            ]
+          : []),
+      ),
+    );
+  for (const r of issuedRows) idSet.add(Number(r.id));
+
+  // 2) فواتير آجلة (>= 2026-11-01) سُدّدت خلال هذا الشهر
+  const paidRows = await dbOrTx
+    .select({ id: invoices.id })
+    .from(invoices)
+    .where(
+      and(
+        gte(invoices.paymentDate, start),
+        lt(invoices.paymentDate, endExclusive),
+        ...baseInvFilters,
+      ),
+    );
+  for (const r of paidRows) idSet.add(Number(r.id));
+
+  // 3) شحنات توصيل لفواتير (>= 2026-11-01) تم تسليمها أو توريد مبالغها في هذا الشهر
+  const deliveryRows = await dbOrTx
+    .select({ id: invoices.id })
+    .from(deliveryConsignments)
+    .innerJoin(invoices, eq(invoices.id, deliveryConsignments.invoiceId))
+    .where(
+      and(
+        ne(deliveryConsignments.parcelStatus, "CANCELLED"),
+        or(
+          and(
+            gte(deliveryConsignments.settledAt, start),
+            lt(deliveryConsignments.settledAt, endExclusive),
+          ),
+          and(
+            gte(deliveryConsignments.courierDeliveredAt, start),
+            lt(deliveryConsignments.courierDeliveredAt, endExclusive),
+          ),
+        ),
+        ...baseInvFilters,
+      ),
+    );
+  for (const r of deliveryRows) idSet.add(Number(r.id));
+
+  // 4) أوامر شغل لفواتير (>= 2026-11-01) سُلّمت فعلياً في هذا الشهر
+  const woRows = await dbOrTx
+    .select({ id: invoices.id })
+    .from(workOrders)
+    .innerJoin(invoices, eq(invoices.id, workOrders.invoiceId))
+    .where(
+      and(
+        gte(workOrders.deliveredAt, start),
+        lt(workOrders.deliveredAt, endExclusive),
+        ...baseInvFilters,
+      ),
+    );
+  for (const r of woRows) idSet.add(Number(r.id));
+
+  return Array.from(idSet).sort((a, b) => a - b);
 }
 
 /**
@@ -402,11 +762,127 @@ export async function buildInvoiceSadaqahFactTx(
  * - إذا عادت الفاتورة بعد صرف مسيّر شهرها الأصلي (`DISBURSED`): يحفظ مسيّر الشهر المصروف
  *   كما هو، ويسجل رصيداً مسترداً مرحّلاً (`sadaqahCarryovers`) يُخصم من مسيّر الشهر القادم.
  */
+type RuleAuditSnapshot = {
+  rule: ActiveSadaqahRuleRow | null;
+  maxInvoiceIdBeforeChange: number;
+  retroactiveCurrentMonth: boolean;
+  retroactiveMonth: string | null;
+};
+
+async function loadRuleAuditHistoryMapTx(
+  tx: Tx,
+  rules: readonly ActiveSadaqahRuleRow[],
+): Promise<Map<number, RuleAuditSnapshot[]>> {
+  const map = new Map<number, RuleAuditSnapshot[]>();
+  const multiVersionRules = rules.filter((r) => r.version > 1);
+  if (multiVersionRules.length === 0) return map;
+
+  const auditRows = await tx
+    .select({
+      entityId: auditLogs.entityId,
+      newValue: auditLogs.newValue,
+    })
+    .from(auditLogs)
+    .where(
+      and(
+        eq(auditLogs.entityType, "sadaqahRule"),
+        inArray(
+          auditLogs.entityId,
+          multiVersionRules.map((r) => String(r.id)),
+        ),
+      ),
+    )
+    .orderBy(asc(auditLogs.id));
+
+  for (const ar of auditRows) {
+    const rId = Number(ar.entityId ?? 0);
+    if (!rId || !ar.newValue || typeof ar.newValue !== "object") continue;
+    const nv = ar.newValue as Record<string, unknown>;
+    const baseRule = multiVersionRules.find((r) => r.id === rId);
+    const isActiveVal = Boolean(nv.isActive);
+    const snapRule: ActiveSadaqahRuleRow | null = isActiveVal
+      ? {
+          id: rId,
+          name: baseRule?.name ?? "قاعدة الصدقة الجارية",
+          isActive: true,
+          mode:
+            nv.mode === "FIXED_AMOUNT" ? "FIXED_AMOUNT" : "PROFIT_PERCENTAGE",
+          minInvoiceAmount: String(nv.minInvoiceAmount ?? "0.00"),
+          ratePercent: String(nv.ratePercent ?? "0.00"),
+          fixedAmount: String(nv.fixedAmount ?? "0.00"),
+          branchScopeId:
+            nv.branchScopeId != null ? Number(nv.branchScopeId) : null,
+          version: Number(nv.version ?? 1),
+        }
+      : null;
+    let list = map.get(rId);
+    if (!list) {
+      list = [];
+      map.set(rId, list);
+    }
+    list.push({
+      rule: snapRule,
+      maxInvoiceIdBeforeChange: Number(nv.maxInvoiceIdBeforeChange ?? 0),
+      retroactiveCurrentMonth: Boolean(nv.retroactiveCurrentMonth),
+      retroactiveMonth:
+        typeof nv.retroactiveMonth === "string" ? nv.retroactiveMonth : null,
+    });
+  }
+  return map;
+}
+
+function pickHistoricalRuleFromAudit(
+  currentRule: ActiveSadaqahRuleRow | null,
+  history: readonly RuleAuditSnapshot[] | undefined,
+  invId: number,
+  targetMonth?: string | null,
+): ActiveSadaqahRuleRow | null {
+  if (!currentRule || currentRule.version <= 1 || !history || history.length === 0) {
+    return currentRule;
+  }
+  let baselineIdx = history.findIndex((h) => h.rule != null);
+  if (baselineIdx < 0) return null;
+  if (targetMonth) {
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const h = history[i]!;
+      if (
+        h.retroactiveCurrentMonth &&
+        h.retroactiveMonth === targetMonth &&
+        h.rule != null
+      ) {
+        baselineIdx = i;
+        break;
+      }
+    }
+  }
+  let governedRule = history[baselineIdx]!.rule;
+  for (let i = baselineIdx + 1; i < history.length; i += 1) {
+    const change = history[i]!;
+    const isRetroactiveForTargetMonth =
+      change.retroactiveCurrentMonth &&
+      targetMonth != null &&
+      change.retroactiveMonth === targetMonth;
+    if (
+      !isRetroactiveForTargetMonth &&
+      invId <= change.maxInvoiceIdBeforeChange
+    ) {
+      break;
+    }
+    governedRule = change.rule;
+  }
+  return governedRule;
+}
+
 export async function syncInvoiceSadaqahInTx(
   tx: Tx,
   invoiceId: number,
   actorUserId: number | null,
-  options?: { effectiveDate?: Date; forceCurrentRule?: boolean },
+  options?: {
+    effectiveDate?: Date;
+    forceCurrentRule?: boolean;
+    preloadedBuilt?: BuiltInvoiceSadaqahFact;
+    preloadedRule?: ActiveSadaqahRuleRow | null;
+  },
 ): Promise<void> {
   const [existing] = await tx
     .select()
@@ -415,22 +891,144 @@ export async function syncInvoiceSadaqahInTx(
     .for("update")
     .limit(1);
 
-  if (!existing && !(await hasAnyActiveSadaqahRuleTx(tx))) {
-    return;
+  let preloadedHeaderMap: Map<number, InvoiceHeaderForSadaqah> | undefined;
+  let resolvedRule: ActiveSadaqahRuleRow | null | undefined =
+    options?.preloadedRule;
+
+  // مسار الخروج الفوري للفواتير الجديدة (صفر استعلامات ربط للفواتير دون العتبة أو غير المسددة أو السابقة لـ 2026-11-01)
+  if (!existing && !options?.preloadedBuilt) {
+    if (
+      resolvedRule === undefined &&
+      !(await hasAnyActiveSadaqahRuleTx(tx))
+    ) {
+      return;
+    }
+    const [invRow] = await tx
+      .select({
+        id: invoices.id,
+        invoiceNumber: invoices.invoiceNumber,
+        branchId: invoices.branchId,
+        sourceType: invoices.sourceType,
+        status: invoices.status,
+        total: invoices.total,
+        returnedTotal: invoices.returnedTotal,
+        deliveryFee: invoices.deliveryFee,
+        costTotal: invoices.costTotal,
+        cashRoundingAdjustment: invoices.cashRoundingAdjustment,
+        invoiceDate: invoices.invoiceDate,
+        paymentDate: invoices.paymentDate,
+      })
+      .from(invoices)
+      .where(eq(invoices.id, invoiceId))
+      .limit(1);
+    if (!invRow) return;
+
+    const invDateStr = toDateStr(invRow.invoiceDate);
+    // شرط حاسم: الفواتير الصادرة قبل 2026-11-01 مستبعدة تماماً حتى لو حُصّلت أو وُرّدت لاحقاً
+    if (
+      invDateStr < SADAQAH_EFFECTIVE_START_DATE ||
+      invRow.status !== "PAID"
+    ) {
+      return;
+    }
+
+    if (resolvedRule === undefined) {
+      resolvedRule = await readActiveSadaqahRuleTx(tx, Number(invRow.branchId));
+    }
+    if (!resolvedRule) {
+      return;
+    }
+
+    const needsHistoricalReturnCheck =
+      !options?.forceCurrentRule &&
+      resolvedRule.version > 1 &&
+      money(invRow.returnedTotal ?? "0").gt(0);
+
+    if (!needsHistoricalReturnCheck) {
+      const { netSaleD } = computeNetSaleFromHeader({
+        total: String(invRow.total),
+        returnedTotal:
+          invRow.returnedTotal != null ? String(invRow.returnedTotal) : null,
+        deliveryFee:
+          invRow.deliveryFee != null ? String(invRow.deliveryFee) : null,
+      });
+      if (netSaleD.lte(money(resolvedRule.minInvoiceAmount))) {
+        return;
+      }
+    }
+
+    preloadedHeaderMap = new Map([
+      [
+        Number(invRow.id),
+        {
+          id: Number(invRow.id),
+          invoiceNumber: invRow.invoiceNumber,
+          branchId: Number(invRow.branchId),
+          sourceType: invRow.sourceType,
+          status: invRow.status,
+          total: String(invRow.total),
+          returnedTotal:
+            invRow.returnedTotal != null ? String(invRow.returnedTotal) : null,
+          deliveryFee:
+            invRow.deliveryFee != null ? String(invRow.deliveryFee) : null,
+          costTotal: invRow.costTotal != null ? String(invRow.costTotal) : null,
+          cashRoundingAdjustment:
+            invRow.cashRoundingAdjustment != null
+              ? String(invRow.cashRoundingAdjustment)
+              : null,
+          invoiceDate: invRow.invoiceDate,
+          paymentDate: invRow.paymentDate ?? null,
+        },
+      ],
+    ]);
   }
 
-  const built = await buildInvoiceSadaqahFactTx(tx, invoiceId);
+  const built =
+    options?.preloadedBuilt ??
+    (
+      await buildInvoiceSadaqahFactsBatchTx(
+        tx,
+        [invoiceId],
+        preloadedHeaderMap,
+      )
+    ).get(Number(invoiceId)) ??
+    null;
   if (!built) return;
 
   const nowDate = options?.effectiveDate ?? new Date();
   const baseCompletionMonth = built.completionMonth;
 
-  // لا تُحتسب الصدقة بأثر رجعي لأي فاتورة اكتمل بيعها قبل تاريخ بدء المنظومة الرسمي (2026-11)
-  if (!existing && baseCompletionMonth < SADAQAH_EFFECTIVE_START_MONTH) {
+  const isPreEffectiveStart =
+    built.invoiceDateStr < SADAQAH_EFFECTIVE_START_DATE ||
+    built.invoiceDateMonth < SADAQAH_EFFECTIVE_START_MONTH ||
+    baseCompletionMonth < SADAQAH_EFFECTIVE_START_MONTH;
+
+  // لا تُحتسب الصدقة إطلاقاً لأي فاتورة صدرت قبل 2026-11-01 أو اكتمل بيعها قبل 2026-11
+  if (!existing && isPreEffectiveStart) {
     return;
   }
 
-  const effectiveRule = await readActiveSadaqahRuleTx(tx, built.fact.branchId);
+  let candidateRule =
+    resolvedRule !== undefined
+      ? resolvedRule
+      : await readActiveSadaqahRuleTx(tx, built.fact.branchId);
+  if (
+    !existing &&
+    candidateRule &&
+    !options?.forceCurrentRule &&
+    options?.preloadedRule === undefined &&
+    candidateRule.version > 1 &&
+    money(preloadedHeaderMap?.get(invoiceId)?.returnedTotal ?? "0").gt(0)
+  ) {
+    const histMap = await loadRuleAuditHistoryMapTx(tx, [candidateRule]);
+    candidateRule = pickHistoricalRuleFromAudit(
+      candidateRule,
+      histMap.get(candidateRule.id),
+      invoiceId,
+      baseCompletionMonth,
+    );
+  }
+  const effectiveRule = candidateRule;
   if (!existing && !effectiveRule) {
     return;
   }
@@ -535,6 +1133,16 @@ export async function syncInvoiceSadaqahInTx(
         sadaqahShareOfProfitPct: "0.00",
         companyShareOfProfitPct: "0.00",
         reasonAr: "سقط استحقاق الصدقة بسبب إرجاع الفاتورة أو إلغائها.",
+      };
+    } else if (!lockedSettledRun && isPreEffectiveStart) {
+      evaluation = {
+        eligible: false,
+        status: "RETURNED_DROPPED",
+        allocatedAmount: "0.00",
+        companyRetainedProfit: toDbMoney(Decimal.max(0, profitNowD)),
+        sadaqahShareOfProfitPct: "0.00",
+        companyShareOfProfitPct: profitNowD.gt(0) ? "100.00" : "0.00",
+        reasonAr: `مستبعدة لأن تاريخ إصدار الفاتورة يسبق بدء سريان المنظومة (${SADAQAH_EFFECTIVE_START_DATE}).`,
       };
     } else if (isIncomplete) {
       evaluation = {
@@ -872,25 +1480,105 @@ export async function reconcileMonthSadaqahPoolInTx(
   month: string,
   actorUserId: number | null,
   branchId?: number | null,
-  options?: { forceCurrentRule?: boolean },
+  options?: { forceCurrentRule?: boolean; initialActivationBackfill?: boolean },
 ): Promise<void> {
   if (month < SADAQAH_EFFECTIVE_START_MONTH) {
     return;
   }
 
   const [y, m] = month.split("-").map(Number);
-  const start = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
-  const endExclusive = new Date(Date.UTC(y, m, 1, 0, 0, 0));
-  const systemStart = new Date(`${SADAQAH_EFFECTIVE_START_MONTH}-01T00:00:00Z`);
 
-  const anyRuleActive =
-    branchId != null
-      ? (await readActiveSadaqahRuleTx(tx, branchId)) != null
-      : await hasAnyActiveSadaqahRuleTx(tx);
+  // قراءة القواعد الفعالة مرة واحدة في الذاكرة لتجنب تكرار الاستعلام لكل فاتورة
+  const allRules = await tx
+    .select()
+    .from(sadaqahRules)
+    .orderBy(desc(sadaqahRules.id));
+  let companyActiveRule: ActiveSadaqahRuleRow | null = null;
+  const latestBranchRuleByBranchId = new Map<
+    number,
+    ActiveSadaqahRuleRow | null
+  >();
+  for (const r of allRules) {
+    const mapped: ActiveSadaqahRuleRow = {
+      id: Number(r.id),
+      name: r.name,
+      isActive: r.isActive,
+      mode: r.mode,
+      minInvoiceAmount: String(r.minInvoiceAmount),
+      ratePercent: String(r.ratePercent),
+      fixedAmount: String(r.fixedAmount),
+      branchScopeId: r.branchScopeId != null ? Number(r.branchScopeId) : null,
+      version: Number(r.version),
+    };
+    if (mapped.branchScopeId == null) {
+      if (!companyActiveRule && mapped.isActive) {
+        companyActiveRule = mapped;
+      }
+    } else if (!latestBranchRuleByBranchId.has(mapped.branchScopeId)) {
+      latestBranchRuleByBranchId.set(
+        mapped.branchScopeId,
+        mapped.isActive ? mapped : null,
+      );
+    }
+  }
 
-  // نجمع الفواتير المسجلة في هذا الشهر + كافة فواتير الشهر التامة غير المقيدة بعد (بما فيها التحصيلات الآجلة المتأخرة)
-  const existingAllocInvoices = await tx
-    .select({ invoiceId: sadaqahInvoiceAllocations.invoiceId })
+  const resolveRuleForBranch = (bId: number): ActiveSadaqahRuleRow | null => {
+    if (latestBranchRuleByBranchId.has(bId)) {
+      return latestBranchRuleByBranchId.get(bId) ?? null;
+    }
+    return companyActiveRule;
+  };
+
+  const activeRulesList: ActiveSadaqahRuleRow[] = [];
+  if (branchId != null) {
+    const r = resolveRuleForBranch(branchId);
+    if (r) activeRulesList.push(r);
+  } else {
+    if (companyActiveRule) activeRulesList.push(companyActiveRule);
+    for (const br of Array.from(latestBranchRuleByBranchId.values())) {
+      if (br) activeRulesList.push(br);
+    }
+  }
+
+  const ruleHistoryById =
+    !options?.forceCurrentRule && !options?.initialActivationBackfill
+      ? await loadRuleAuditHistoryMapTx(tx, activeRulesList)
+      : new Map<number, RuleAuditSnapshot[]>();
+
+  const resolveEffectiveRuleForUnallocated = (
+    currentRule: ActiveSadaqahRuleRow | null,
+    invId: number,
+  ): ActiveSadaqahRuleRow | null => {
+    if (
+      !currentRule ||
+      options?.forceCurrentRule ||
+      options?.initialActivationBackfill ||
+      currentRule.version <= 1
+    ) {
+      return currentRule;
+    }
+    return pickHistoricalRuleFromAudit(
+      currentRule,
+      ruleHistoryById.get(currentRule.id),
+      invId,
+      month,
+    );
+  };
+  const anyRuleActive = activeRulesList.length > 0;
+  const minThresholdAcrossActive = anyRuleActive
+    ? activeRulesList.reduce<Decimal | null>((acc, r) => {
+        const d = money(r.minInvoiceAmount);
+        return acc == null || d.lt(acc) ? d : acc;
+      }, null)
+    : null;
+
+  const existingAllocRows = await tx
+    .select({
+      invoiceId: sadaqahInvoiceAllocations.invoiceId,
+      netSaleAmount: sadaqahInvoiceAllocations.netSaleAmount,
+      realizedProfit: sadaqahInvoiceAllocations.realizedProfit,
+      status: sadaqahInvoiceAllocations.status,
+    })
     .from(sadaqahInvoiceAllocations)
     .where(
       and(
@@ -901,61 +1589,117 @@ export async function reconcileMonthSadaqahPoolInTx(
       ),
     );
 
-  const invoiceIdSet = new Set<number>(
-    existingAllocInvoices.map((r) => Number(r.invoiceId)),
-  );
+  const existingByInvoiceId = new Map<
+    number,
+    { netSaleAmount: string; realizedProfit: string; status: string }
+  >();
+  const invoiceIdSet = new Set<number>();
+  for (const row of existingAllocRows) {
+    const invId = Number(row.invoiceId);
+    invoiceIdSet.add(invId);
+    existingByInvoiceId.set(invId, {
+      netSaleAmount: String(row.netSaleAmount),
+      realizedProfit: String(row.realizedProfit),
+      status: row.status,
+    });
+  }
 
   if (anyRuleActive) {
-    const monthInvoices = await tx
-      .select({ id: invoices.id })
-      .from(invoices)
-      .leftJoin(
-        sadaqahInvoiceAllocations,
-        eq(sadaqahInvoiceAllocations.invoiceId, invoices.id),
-      )
-      .where(
-        and(
-          or(
-            and(
-              gte(
-                sql`COALESCE(${invoices.paymentDate}, ${invoices.invoiceDate})`,
-                start,
-              ),
-              lt(
-                sql`COALESCE(${invoices.paymentDate}, ${invoices.invoiceDate})`,
-                endExclusive,
-              ),
-            ),
-            and(
-              eq(invoices.status, "PAID"),
-              gte(invoices.invoiceDate, systemStart),
-              lt(invoices.invoiceDate, endExclusive),
-              or(
-                isNull(sadaqahInvoiceAllocations.id),
-                eq(sadaqahInvoiceAllocations.status, "NOT_COMPLETED"),
-              ),
-            ),
-          ),
-          ...(branchId != null ? [eq(invoices.branchId, branchId)] : []),
-        ),
-      );
-    for (const row of monthInvoices) {
-      invoiceIdSet.add(Number(row.id));
+    const candidateIds = await collectMonthCandidateInvoiceIdsTx(tx, {
+      month,
+      branchId,
+      paidOnly: true,
+      minNetSaleAmount: minThresholdAcrossActive,
+    });
+    for (const id of candidateIds) {
+      invoiceIdSet.add(id);
     }
   }
 
-  // التاريخ المرجعي للقيد في حال كان الشهر تاريخياً ومفتوحاً هو آخر يوم في الشهر أو اليوم الحالي إن كنا داخل الشهر نفسه
+  if (invoiceIdSet.size === 0) return;
+
   const todayMonth = toDateStr().slice(0, 7);
   const effectiveDate =
-    month === todayMonth
-      ? new Date()
-      : new Date(Date.UTC(y, m, 0, 12, 0, 0));
+    month === todayMonth ? new Date() : new Date(Date.UTC(y!, m!, 0, 12, 0, 0));
 
   const sortedIds = Array.from(invoiceIdSet).sort((a, b) => a - b);
-  for (const invId of sortedIds) {
-    await syncInvoiceSadaqahInTx(tx, invId, actorUserId, {
-      effectiveDate,
-      forceCurrentRule: options?.forceCurrentRule,
-    });
+  const CHUNK_SIZE = 500;
+
+  for (let offset = 0; offset < sortedIds.length; offset += CHUNK_SIZE) {
+    const chunk = sortedIds.slice(offset, offset + CHUNK_SIZE);
+
+    // جلب أي تخصيصات مسجلة في أشهر أخرى لهذه الدفعة لتجنب الكتابة المكررة
+    const uncachedIds = chunk.filter((id) => !existingByInvoiceId.has(id));
+    if (uncachedIds.length > 0) {
+      const otherAllocs = await tx
+        .select({
+          invoiceId: sadaqahInvoiceAllocations.invoiceId,
+          netSaleAmount: sadaqahInvoiceAllocations.netSaleAmount,
+          realizedProfit: sadaqahInvoiceAllocations.realizedProfit,
+          status: sadaqahInvoiceAllocations.status,
+        })
+        .from(sadaqahInvoiceAllocations)
+        .where(inArray(sadaqahInvoiceAllocations.invoiceId, uncachedIds));
+      for (const oa of otherAllocs) {
+        existingByInvoiceId.set(Number(oa.invoiceId), {
+          netSaleAmount: String(oa.netSaleAmount),
+          realizedProfit: String(oa.realizedProfit),
+          status: oa.status,
+        });
+      }
+    }
+
+    const factsMap = await buildInvoiceSadaqahFactsBatchTx(tx, chunk);
+    for (const invId of chunk) {
+      const built = factsMap.get(invId);
+      if (!built) continue;
+      const prev = existingByInvoiceId.get(invId);
+      const rawBranchRule = resolveRuleForBranch(built.fact.branchId);
+      const effectiveBranchRule = prev
+        ? rawBranchRule
+        : resolveEffectiveRuleForUnallocated(rawBranchRule, invId);
+
+      if (!prev) {
+        if (
+          built.invoiceDateStr < SADAQAH_EFFECTIVE_START_DATE ||
+          built.completionMonth !== month ||
+          !effectiveBranchRule
+        ) {
+          continue;
+        }
+        const ev = evaluateInvoiceSadaqah(built.fact, effectiveBranchRule);
+        if (
+          money(ev.allocatedAmount).isZero() &&
+          ev.status !== "PROTECTED_ZERO"
+        ) {
+          continue;
+        }
+      } else if (!options?.forceCurrentRule) {
+        const sameFinancials =
+          money(prev.netSaleAmount).eq(money(built.fact.netSaleAmount)) &&
+          money(prev.realizedProfit).eq(money(built.fact.realizedProfit));
+        const isStillComplete =
+          built.fact.invoiceStatus === "PAID" &&
+          built.fact.workOrderDelivered !== false &&
+          built.fact.hasUnsettledDelivery !== true &&
+          built.fact.isReturnedDelivery !== true;
+        if (
+          built.invoiceDateStr >= SADAQAH_EFFECTIVE_START_DATE &&
+          sameFinancials &&
+          isStillComplete &&
+          (prev.status === "ELIGIBLE_ACCRUED" ||
+            prev.status === "PROTECTED_ZERO")
+        ) {
+          continue;
+        }
+      }
+
+      await syncInvoiceSadaqahInTx(tx, invId, actorUserId, {
+        effectiveDate,
+        forceCurrentRule: options?.forceCurrentRule,
+        preloadedBuilt: built,
+        preloadedRule: effectiveBranchRule,
+      });
+    }
   }
 }

@@ -30,6 +30,7 @@ import {
   disburseMonthlySadaqahRun,
   getZakatSadaqahOverview,
   prepareMonthlySadaqahRun,
+  previewSadaqahRuleImpact,
   upsertCharityBeneficiary,
   upsertSadaqahRule,
 } from "../zakatSadaqah/sadaqahService";
@@ -2617,5 +2618,452 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
     expect(janAfterRetro.grossAllocated).toBe("300.00");
     expect(janAfterRetro.carryoverDeducted).toBe("100.00");
     expect(janAfterRetro.netPayable).toBe("200.00");
+  });
+
+  it("strictly excludes pre-2026-11-01 invoices paid/remitted later, rolls end-of-month unsettled courier parcels into the remittance month, and suspends/resumes prepaid dispatched invoices", async () => {
+    await seedTestCompany("ACTIVE");
+
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "PROFIT_PERCENTAGE",
+        minInvoiceAmount: "50000.00",
+        ratePercent: "5.00",
+        fixedAmount: "0.00",
+      },
+      OWNER_ACTOR,
+    );
+
+    // 1) فاتورة آجلة صادرة قبل 2026-11-01 (في 2026-10-25) وسُددت في 2026-11-08 -> مستبعدة تماماً (0.00 د.ع)
+    const octCreditInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-OCT-CREDIT-LATE-PAY",
+      total: "100000.00",
+      cost: "60000.00",
+      paidAmount: "0.00",
+      status: "PENDING",
+      effectiveDate: new Date("2026-10-25T10:00:00Z"),
+    });
+    await withTx(async (tx) => {
+      const paidAt = new Date("2026-11-08T12:00:00Z");
+      await tx
+        .update(s.invoices)
+        .set({
+          status: "PAID",
+          paidAmount: "100000.00",
+          paymentDate: paidAt,
+        })
+        .where(eq(s.invoices.id, octCreditInvId));
+      await syncInvoiceSadaqahInTx(tx, octCreditInvId, OWNER_ACTOR.userId, {
+        effectiveDate: paidAt,
+      });
+    });
+
+    // وفاتورة توصيل صادرة في 2026-10-30 ووُرّد مبلغها في 2026-11-04 -> مستبعدة تماماً (0.00 د.ع)
+    const octDeliveryInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-OCT-DELIVERY-LATE-REMIT",
+      total: "100000.00",
+      cost: "60000.00",
+      paidAmount: "100000.00",
+      status: "PAID",
+      deliveryParcelStatus: "ASSIGNED",
+      deliveryMoneyStatus: "UNSETTLED",
+      effectiveDate: new Date("2026-10-30T18:00:00Z"),
+    });
+    await withTx(async (tx) => {
+      const settledAt = new Date("2026-11-04T11:00:00Z");
+      await tx
+        .update(s.deliveryConsignments)
+        .set({
+          status: "DELIVERED",
+          parcelStatus: "DELIVERED",
+          moneyStatus: "SETTLED",
+          collectedAmount: "100000.00",
+          courierDeliveredAt: settledAt,
+          settledAt,
+        })
+        .where(eq(s.deliveryConsignments.invoiceId, octDeliveryInvId));
+      await syncInvoiceSadaqahInTx(tx, octDeliveryInvId, OWNER_ACTOR.userId, {
+        effectiveDate: settledAt,
+      });
+    });
+
+    const novOverviewAfterOct = await getZakatSadaqahOverview({
+      month: "2026-11",
+    });
+    expect(novOverviewAfterOct.effectiveStartDate).toBe("2026-11-01");
+    expect(novOverviewAfterOct.sadaqahKpi.monthNetPayable).toBe("0.00");
+    expect(novOverviewAfterOct.sadaqahKpi.qualifiedInvoicesCount).toBe(0);
+
+    // 2) طلب توصيل صادر في نهاية الشهر (2026-11-29) سُلّم للزبون في 2026-11-30 ولم يُورّد إلا في 2026-12-03
+    const eomDeliveryInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-NOV-29-COURIER-EOM",
+      total: "100000.00",
+      cost: "60000.00",
+      paidAmount: "100000.00",
+      status: "PAID",
+      deliveryParcelStatus: "ASSIGNED",
+      deliveryMoneyStatus: "UNSETTLED",
+      effectiveDate: new Date("2026-11-29T16:00:00Z"),
+    });
+
+    // سُلّم الطرد للعميل في 2026-11-30 لكن النقد ما يزال بعهدة شركة التوصيل (UNSETTLED)
+    await withTx(async (tx) => {
+      const deliveredAt = new Date("2026-11-30T19:00:00Z");
+      await tx
+        .update(s.deliveryConsignments)
+        .set({
+          parcelStatus: "DELIVERED",
+          moneyStatus: "UNSETTLED",
+          courierDeliveredAt: deliveredAt,
+        })
+        .where(eq(s.deliveryConsignments.invoiceId, eomDeliveryInvId));
+      await syncInvoiceSadaqahInTx(tx, eomDeliveryInvId, OWNER_ACTOR.userId, {
+        effectiveDate: deliveredAt,
+      });
+    });
+
+    const novOverviewBeforeRemit = await getZakatSadaqahOverview({
+      month: "2026-11",
+    });
+    expect(novOverviewBeforeRemit.sadaqahKpi.monthNetPayable).toBe("0.00");
+    expect(novOverviewBeforeRemit.sadaqahKpi.inFlightDeliveriesCount).toBe(1);
+
+    // عند توريد شركة التوصيل في بداية الشهر اللاحق (2026-12-03) تنتقل الصدقة (40,000 × 5% = 2,000 د.ع) تلقائياً إلى شهر 2026-12!
+    await withTx(async (tx) => {
+      const remittedAt = new Date("2026-12-03T10:30:00Z");
+      await tx
+        .update(s.deliveryConsignments)
+        .set({
+          status: "DELIVERED",
+          parcelStatus: "DELIVERED",
+          moneyStatus: "SETTLED",
+          collectedAmount: "100000.00",
+          settledAt: remittedAt,
+        })
+        .where(eq(s.deliveryConsignments.invoiceId, eomDeliveryInvId));
+      await syncInvoiceSadaqahInTx(tx, eomDeliveryInvId, OWNER_ACTOR.userId, {
+        effectiveDate: remittedAt,
+      });
+    });
+
+    const novOverviewAfterRemit = await getZakatSadaqahOverview({
+      month: "2026-11",
+    });
+    expect(novOverviewAfterRemit.sadaqahKpi.monthNetPayable).toBe("0.00");
+    expect(novOverviewAfterRemit.sadaqahKpi.inFlightDeliveriesCount).toBe(0);
+
+    const decOverview = await getZakatSadaqahOverview({ month: "2026-12" });
+    expect(decOverview.sadaqahKpi.monthNetPayable).toBe("2000.00");
+    expect(decOverview.sadaqahKpi.qualifiedInvoicesCount).toBe(1);
+    expect(decOverview.sadaqahKpi.totalUnpaidPoolAllMonths).toBe("2000.00");
+
+    const decPreview = await previewSadaqahRuleImpact({
+      mode: "PROFIT_PERCENTAGE",
+      minInvoiceAmount: "50000.00",
+      ratePercent: "5.00",
+      fixedAmount: "0.00",
+      month: "2026-12",
+    });
+    expect(decPreview.monthSimulation.qualifyingInvoices).toBe(1);
+    expect(decPreview.monthSimulation.estimatedMonthlySadaqah).toBe("2000.00");
+
+    // 3) فاتورة مدفوعة مسبقاً (POS PAID) في 2026-11-12 ثم أُسندت للتوصيل: تُعلّق صدقتها أثناء الطريق وتعود فور التسليم
+    const prepaidPosInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-NOV-12-PREPAID-DISPATCH",
+      total: "80000.00",
+      cost: "50000.00",
+      paidAmount: "80000.00",
+      status: "PAID",
+      effectiveDate: new Date("2026-11-12T09:00:00Z"),
+    });
+    expect(
+      (await getZakatSadaqahOverview({ month: "2026-11" })).sadaqahKpi
+        .monthNetPayable,
+    ).toBe("1500.00");
+
+    let prepaidPartyId = 0;
+    await withTx(async (tx) => {
+      const [pRes] = await tx.insert(s.deliveryParties).values({
+        name: "مندوب التوصيل المسبق",
+        partyType: "INDIVIDUAL",
+        phone: "07709998888",
+      });
+      prepaidPartyId = extractInsertId(pRes);
+      await tx.insert(s.deliveryConsignments).values({
+        consignmentNumber: "CN-PREPAID-1112",
+        branchId: 1,
+        partyId: prepaidPartyId,
+        invoiceId: prepaidPosInvId,
+        sourceType: "INVOICE",
+        sourceId: prepaidPosInvId,
+        codAmount: "0.00",
+        collectedAmount: "0.00",
+        parcelStatus: "ASSIGNED",
+        moneyStatus: "NOT_APPLICABLE",
+      });
+      await syncInvoiceSadaqahInTx(tx, prepaidPosInvId, OWNER_ACTOR.userId, {
+        effectiveDate: new Date("2026-11-12T10:00:00Z"),
+      });
+    });
+
+    const novWhileInTransit = await getZakatSadaqahOverview({
+      month: "2026-11",
+    });
+    expect(novWhileInTransit.sadaqahKpi.monthNetPayable).toBe("0.00");
+    expect(novWhileInTransit.sadaqahKpi.inFlightDeliveriesCount).toBe(1);
+    expect(novWhileInTransit.sadaqahKpi.totalUnpaidPoolAllMonths).toBe(
+      "2000.00",
+    );
+
+    await withTx(async (tx) => {
+      const delivDoneAt = new Date("2026-11-14T15:00:00Z");
+      await tx
+        .update(s.deliveryConsignments)
+        .set({
+          status: "DELIVERED",
+          parcelStatus: "DELIVERED",
+          moneyStatus: "NOT_APPLICABLE",
+          courierDeliveredAt: delivDoneAt,
+        })
+        .where(eq(s.deliveryConsignments.invoiceId, prepaidPosInvId));
+      await syncInvoiceSadaqahInTx(tx, prepaidPosInvId, OWNER_ACTOR.userId, {
+        effectiveDate: delivDoneAt,
+      });
+    });
+
+    const novAfterDelivered = await getZakatSadaqahOverview({
+      month: "2026-11",
+    });
+    expect(novAfterDelivered.sadaqahKpi.monthNetPayable).toBe("1500.00");
+    expect(novAfterDelivered.sadaqahKpi.inFlightDeliveriesCount).toBe(0);
+    expect(novAfterDelivered.sadaqahKpi.totalUnpaidPoolAllMonths).toBe(
+      "3500.00",
+    );
+
+    const fullPos = await getFinancialPosition();
+    expect(fullPos.sadaqahPayable).toBe("3500.00");
+  });
+
+  it("backfills inactive-to-active rules including delivery completion months, self-heals legacy pre-2026-11-01 unpaid allocations, and deducts zero-refund damaged consignment returns", async () => {
+    await seedTestCompany("OFF");
+
+    // 1) حفظ القاعدة أولاً وهي غير مفعّلة (isActive: false)
+    await upsertSadaqahRule(
+      {
+        isActive: false,
+        mode: "PROFIT_PERCENTAGE",
+        minInvoiceAmount: "50000.00",
+        ratePercent: "5.00",
+        fixedAmount: "0.00",
+      },
+      OWNER_ACTOR,
+    );
+
+    // 2) فاتورة مدفوعة مسبقاً في 2026-11-28 وسُلّمت عبر التوصيل في 2026-12-02 قبل تفعيل القاعدة
+    const crossMonthPrepaidId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-NOV-PAID-DEC-DELIVERED",
+      total: "100000.00",
+      cost: "60000.00",
+      paidAmount: "100000.00",
+      status: "PAID",
+      deliveryParcelStatus: "DELIVERED",
+      deliveryMoneyStatus: "SETTLED",
+      effectiveDate: new Date("2026-11-28T10:00:00Z"),
+    });
+    await db()
+      .update(s.deliveryConsignments)
+      .set({
+        courierDeliveredAt: new Date("2026-12-02T14:00:00Z"),
+        settledAt: new Date("2026-12-02T14:00:00Z"),
+      })
+      .where(eq(s.deliveryConsignments.invoiceId, crossMonthPrepaidId));
+
+    // تفعيل القاعدة بدون تمرير retroactiveCurrentMonth يجب أن يملأ تلقائياً شهر التوريد الفعلي (2026-12)
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "PROFIT_PERCENTAGE",
+        minInvoiceAmount: "50000.00",
+        ratePercent: "5.00",
+        fixedAmount: "0.00",
+      },
+      OWNER_ACTOR,
+    );
+
+    const decOv = await getZakatSadaqahOverview({ month: "2026-12" });
+    expect(decOv.sadaqahKpi.monthNetPayable).toBe("2000.00");
+    expect(decOv.sadaqahKpi.qualifiedInvoicesCount).toBe(1);
+
+    // 3) محاكاة تخصيص قديم غير مصروف لفاتورة صادرة قبل 2026-11-01 (في 2026-10-20) ثم قراءة نظرة 2026-11 -> يُعكس تلقائياً إلى 0.00
+    const legacyOctInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-LEGACY-OCT-UNPAID-ALLOC",
+      total: "100000.00",
+      cost: "60000.00",
+      paidAmount: "100000.00",
+      status: "PAID",
+      effectiveDate: new Date("2026-10-20T10:00:00Z"),
+    });
+    await withTx(async (tx) => {
+      const legacyEntryId = await postEntry(tx, {
+        entryType: "ADJUST",
+        branchId: 1,
+        invoiceId: legacyOctInvId,
+        revenue: money(0),
+        cost: money(2000),
+        profit: money(-2000),
+        amount: money(2000),
+        dedupeKey: `SADAQAH_ACCRUAL:INV:${legacyOctInvId}:R1`,
+        notes: "تخصيص قديم قبل تحديث شرط تاريخ الإصدار",
+      });
+      await tx.insert(s.sadaqahInvoiceAllocations).values({
+        invoiceId: legacyOctInvId,
+        branchId: 1,
+        accrualMonth: "2026-11",
+        netSaleAmount: "100000.00",
+        realizedProfit: "40000.00",
+        allocatedAmount: "2000.00",
+        status: "ELIGIBLE_ACCRUED",
+        lastAccountingEntryId: legacyEntryId,
+        revision: 1,
+      });
+    });
+
+    const novOvCleaned = await getZakatSadaqahOverview({ month: "2026-11" });
+    expect(novOvCleaned.sadaqahKpi.monthNetPayable).toBe("0.00");
+    expect(novOvCleaned.sadaqahKpi.qualifiedInvoicesCount).toBe(0);
+    expect(novOvCleaned.sadaqahKpi.totalUnpaidPoolAllMonths).toBe("2000.00");
+
+    // 4) مرتجع تالف لبند أمانة مخصوم بالكامل (returnedTotal = 0.00) يُخصم تلفه من الربح الفعلي للفاتورة
+    await withTx(async (tx) => {
+      const [supRes] = await tx.insert(s.suppliers).values({
+        name: "مودع أمانة",
+        supplierKind: "CONSIGNOR",
+      });
+      const consignorId = extractInsertId(supRes);
+      const [prodRes] = await tx.insert(s.products).values({
+        name: "سلعة أمانة",
+        isConsignment: true,
+        consignorId,
+      });
+      const productId = extractInsertId(prodRes);
+      const [varRes] = await tx.insert(s.productVariants).values({
+        productId,
+        sku: "CONS-ZERO-REF-V1",
+        costPrice: "10000.00",
+      });
+      const variantId = extractInsertId(varRes);
+
+      const invDate = new Date("2026-11-18T10:00:00Z");
+      const [invRes] = await tx.insert(s.invoices).values({
+        invoiceNumber: "INV-NOV-CONS-DAMAGED-ZERO-REF",
+        sourceType: "POS",
+        branchId: 1,
+        subtotal: "100000.00",
+        total: "100000.00",
+        costTotal: "60000.00",
+        paidAmount: "100000.00",
+        returnedTotal: "0.00",
+        status: "PAID",
+        invoiceDate: invDate,
+        paymentDate: invDate,
+        paymentMethod: "CASH",
+      });
+      const consInvId = extractInsertId(invRes);
+
+      await tx.insert(s.invoiceItems).values({
+        invoiceId: consInvId,
+        variantId,
+        quantity: "1.000",
+        baseQuantity: 1,
+        returnedBaseQuantity: 1,
+        returnedRestockedBaseQuantity: 0,
+        unitPrice: "0.00",
+        unitCost: "10000.00",
+        lineCost: "10000.00",
+        total: "0.00",
+        isGift: false,
+      });
+
+      await postEntry(tx, {
+        entryType: "SALE",
+        branchId: 1,
+        invoiceId: consInvId,
+        revenue: money(100000),
+        cost: money(60000),
+        profit: money(40000),
+        amount: money(100000),
+        entryDate: invDate,
+        dedupeKey: `SALE:CONS:${consInvId}`,
+      });
+      // قيد شراء الأمانة الأصلي ثم عكسه على الفاتورة عند المرتجع التالف (صافي PURCHASE على الفاتورة = 0، لكن التلف 10,000 تتحمله الشركة)
+      await postEntry(tx, {
+        entryType: "PURCHASE",
+        branchId: 1,
+        invoiceId: consInvId,
+        supplierId: consignorId,
+        cost: money(10000),
+        amount: money(10000),
+        entryDate: invDate,
+        dedupeKey: `CONS_PUR:${consInvId}:1`,
+      });
+      await postEntry(tx, {
+        entryType: "PURCHASE",
+        branchId: 1,
+        invoiceId: consInvId,
+        supplierId: consignorId,
+        cost: money(-10000),
+        amount: money(-10000),
+        entryDate: invDate,
+        dedupeKey: `CONS_PUR_REV:${consInvId}:1`,
+      });
+
+      await syncInvoiceSadaqahInTx(tx, consInvId, OWNER_ACTOR.userId, {
+        effectiveDate: invDate,
+      });
+    });
+
+    // الربح الفعلي بعد خصم تلف الأمانة (40,000 - 10,000 = 30,000) × 5% = 1,500.00 د.ع (بدلاً من 2,000.00)
+    const novOvAfterConsDamaged = await getZakatSadaqahOverview({
+      month: "2026-11",
+    });
+    expect(novOvAfterConsDamaged.sadaqahKpi.monthNetPayable).toBe("1500.00");
+
+    // 5) فاتورة دون العتبة الحالية (30,000 <= 50,000) ثم خفض العتبة إلى 20,000 بدون أثر رجعي (retroactiveCurrentMonth: false):
+    // تبقى الفاتورة السابقة معفاة (0.00) حتى عند تجهيز المسيّر (prepareMonthlySadaqahRun)، بينما تُحتسب الفاتورة الجديدة فقط!
+    await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-NOV-BELOW-OLD-THRESHOLD",
+      total: "30000.00",
+      cost: "20000.00",
+      paidAmount: "30000.00",
+      status: "PAID",
+      effectiveDate: new Date("2026-11-19T10:00:00Z"),
+    });
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "PROFIT_PERCENTAGE",
+        minInvoiceAmount: "20000.00",
+        ratePercent: "5.00",
+        fixedAmount: "0.00",
+        retroactiveCurrentMonth: false,
+      },
+      OWNER_ACTOR,
+    );
+    await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-NOV-AFTER-LOWERED-THRESHOLD",
+      total: "30000.00",
+      cost: "20000.00",
+      paidAmount: "30000.00",
+      status: "PAID",
+      effectiveDate: new Date("2026-11-22T10:00:00Z"),
+    });
+
+    const novPrepared = await prepareMonthlySadaqahRun(
+      { month: "2026-11" },
+      ACCOUNTANT_ACTOR,
+    );
+    // 1,500.00 (فاتورة الأمانة) + 500.00 (الفاتورة الجديدة فقط 10,000 × 5%) = 2,000.00 (الفاتورة السابقة 30,000 بقيت 0.00!)
+    expect(novPrepared.grossAllocated).toBe("2000.00");
+    expect(novPrepared.qualifiedInvoiceCount).toBe(2);
   });
 });
