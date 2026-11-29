@@ -86,7 +86,7 @@ export async function listMaterialsForRecipe(query?: string, limit = 100): Promi
         WHEN LOWER(${productVariants.sku}) = ${normCode} THEN 2
         ELSE 3
       END`
-    : sql`0`;
+    : null;
   const rows = await db
     .select({
       variantId: productVariants.id,
@@ -101,7 +101,7 @@ export async function listMaterialsForRecipe(query?: string, limit = 100): Promi
     .innerJoin(products, eq(productVariants.productId, products.id))
     .innerJoin(productUnits, eq(productUnits.variantId, productVariants.id))
     .where(and(...conds))
-    .orderBy(exactOrder, asc(products.name))
+    .orderBy(...(exactOrder ? [exactOrder] : []), asc(products.name))
     .limit(limit);
   const productIds = Array.from(new Set(rows.map((r) => Number(r.productId))));
   const countMap = new Map<number, number>();

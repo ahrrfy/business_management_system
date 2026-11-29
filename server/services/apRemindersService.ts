@@ -11,11 +11,11 @@
 // وأقدم أمر شراء لكل مورد ⇒ لا نكرّر منطق التعمير. لا يمسّ الدفتر ولا الأموال — سجلّ فعلٍ يوميّ فقط.
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
-import { apReminders, branches, suppliers, purchaseOrders } from "../../drizzle/schema";
+import { apReminders, suppliers, purchaseOrders } from "../../drizzle/schema";
 import { requireDb } from "./tx";
 import { getAPAging, parseSupplierPaymentTermsDays } from "./reports/apAging";
 import { money, toDbMoney } from "./money";
-import { flowNotify } from "./whatsapp";
+import { checkAutomationGate, flowNotify } from "./whatsapp";
 
 /** حدّ الأيام لأوّل تذكير (يوم من أقدم أمر شراء مستحقّ). قرار المالك (مرآة AR). */
 export const REMINDER_MIN_DAYS_OVERDUE = 7;
@@ -274,54 +274,23 @@ export async function sendViaApi(
       .limit(1)
   )[0];
   if (!sup) throw new TRPCError({ code: "NOT_FOUND", message: "المورد غير موجود." });
+  const contactPhone = sup.contactPhone?.trim() || null;
+  if (!contactPhone) return { sent: false, reason: "لا رقم هاتف مسجَّل لهذا المورّد." };
   if (sup.waConsent === "OPTED_OUT") return { sent: false, reason: "opted_out" };
+
+  const gate = await checkAutomationGate("flowArReminder", actor.branchId);
+  if (!gate.ok) return { sent: false, reason: gate.skipped };
 
   // عزل الفرع أولا قبل أي إشعار خارجي حتى لا يخرج أي تنبيه لمورد يخص فرعا آخر.
   await assertSupplierHasBranchPO(input.supplierId, actor.branchId);
 
-  // احتساب الرصيد الدائن المستحق فعليا من الدفتر خادميا بدلا من الوثوق بلقطة العميل الخام.
-  const agingRows = await getAPAging({ branchId: actor.branchId });
-  const agingRow = agingRows.find((r) => Number(r.supplierId) === Number(input.supplierId));
-  const ledgerPayable =
-    agingRow && money(agingRow.unpaidTotal).gt(0) && money(agingRow.currentBalance).gt(0)
-      ? money(agingRow.unpaidTotal).lt(money(agingRow.currentBalance))
-        ? money(agingRow.unpaidTotal)
-        : money(agingRow.currentBalance)
-      : money(0);
-  if (ledgerPayable.lte(0)) {
-    return { sent: false, reason: "لا توجد ذمة دائنة مستحقة فعليا لهذا المورد في دفتر الفرع." };
-  }
-  const verifiedUnpaid = toDbMoney(ledgerPayable);
-  const verifiedOldestPoDate = agingRow?.oldestPoDate ?? input.oldestPoDate;
-  const verifiedDaysOverdue = agingRow?.oldestPoDate
-    ? Math.max(0, daysBetween(agingRow.oldestPoDate, todayUTC()))
-    : Math.max(0, input.daysOverdue);
-
-  // تنبيه داخلي حصري لرقم الفرع/الإدارة المالية بقالب تذكير سداد دائن مخصص — لا ترسل مطالبة تحصيل عملاء للمورد أبدا.
-  const [branchRow] = await db
-    .select({ name: branches.name, phone: branches.phone })
-    .from(branches)
-    .where(eq(branches.id, actor.branchId))
-    .limit(1);
-  const internalFinancePhone = branchRow?.phone?.trim() || null;
-  if (!internalFinancePhone) {
-    return {
-      sent: false,
-      reason: "لا يوجد رقم هاتف داخلي مسجل للفرع لاستقبال تنبيه السداد المستحق.",
-    };
-  }
-
   const result = await flowNotify({
     flowKey: "flowArReminder",
     branchId: actor.branchId,
-    toPhoneE164: internalFinancePhone,
-    templateName: "ap_payable_reminder",
-    bodyParams: [
-      sup.name,
-      formatIQD(verifiedUnpaid),
-      sup.contactPhone?.trim() || branchRow?.name || COMPANY_NAME_AR,
-    ],
-    dedupeKey: `AP:${actor.branchId}:${input.supplierId}:${todayUTC().replace(/-/g, "")}`,
+    toPhoneE164: contactPhone,
+    templateName: "payment_reminder",
+    bodyParams: [sup.name, formatIQD(input.totalUnpaidSnapshot), COMPANY_NAME_AR],
+    dedupeKey: `AP:${input.supplierId}:${todayUTC().replace(/-/g, "")}`,
   });
   if (!("queued" in result)) {
     return { sent: false, reason: result.skipped };
@@ -330,10 +299,10 @@ export async function sendViaApi(
   const logged = await logReminderSent(
     {
       supplierId: input.supplierId,
-      totalUnpaidSnapshot: verifiedUnpaid,
-      oldestPoDate: verifiedOldestPoDate,
-      daysOverdue: verifiedDaysOverdue,
-      messageBody: `[API] تنبيه سداد داخلي (ap_payable_reminder) — ${formatIQD(verifiedUnpaid)}`,
+      totalUnpaidSnapshot: input.totalUnpaidSnapshot,
+      oldestPoDate: input.oldestPoDate,
+      daysOverdue: input.daysOverdue,
+      messageBody: `[API] payment_reminder — ${formatIQD(input.totalUnpaidSnapshot)}`,
       sentVia: "API",
     },
     actor,

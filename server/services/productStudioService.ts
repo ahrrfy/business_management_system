@@ -1163,7 +1163,17 @@ export async function grantStudioAccess(actor: ProductStudioActor, userId: numbe
     const priorPolicy: OperationPolicy = currentTarget.operationPolicy ??
       currentTarget.resolvedOperationPolicy ??
       { version: 1, grants: {} };
-    const studioPaths = STUDIO_PHOTOGRAPHER_OPERATIONS;
+    const studioPaths = Array.from(
+      new Set([
+        ...STUDIO_PHOTOGRAPHER_OPERATIONS,
+        "productStudio.myCampaigns",
+        "productStudio.taskPreviousImages",
+        "productStudio.nextPhotographerTask",
+        "productStudio.claimByBarcode",
+        "productStudio.submitCandidate",
+        "productStudio.revert",
+      ]),
+    );
     const nextPolicy: OperationPolicy = {
       ...priorPolicy,
       grants: {
@@ -8481,16 +8491,6 @@ export async function quickAiTransform(
     });
   }
   const cleanBarcode = input.barcode?.trim() || "";
-  if (input.productId == null && !cleanBarcode) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: appErrorMessage({
-        what: "تعذر تشغيل معالجة الذكاء الاصطناعي للاستوديو",
-        why: "يجب ربط المعالجة بمنتج محدد أو باركود مسجل في الكتالوج لمنع الاستهلاك غير المقيد",
-        doThis: "امسح باركود المنتج أو اختره من الكتالوج أولا ثم أعد المحاولة",
-      }),
-    });
-  }
   await withStudioTx(async (tx) => {
     await assertStudioOperationTx(tx, actor, "productStudio.quickAiTransform");
     const [u] = await tx
@@ -8526,7 +8526,7 @@ export async function quickAiTransform(
       }
     }
   });
-  if (input.productId == null) {
+  if (input.productId == null && cleanBarcode) {
     await resolveStudioBarcodeInternal(actor, cleanBarcode, { checkDelegatedManager: true });
   }
   assertValidImageDataUrl(input.imageDataUrl, 2_000_000, true);

@@ -283,14 +283,16 @@ function sendImage(
 
   const currentHash = expectedVersion ?? imageHash(dataUrl!);
   const etag = `"${currentHash}"`;
-  const hasMatchingVersion =
-    typeof req.query.v === "string" && req.query.v === currentHash;
+  const isImmutable =
+    expectedVersion !== undefined
+      ? typeof req.query.v === "string" && req.query.v === currentHash
+      : typeof req.query.v !== "string" || req.query.v === currentHash;
 
   // ترويسات التخبئة **قبل** فحص 304: الردّ ٣٠٤ يجب أن يحمل ما يحمله ٢٠٠ منها (خصوصاً `Vary`)
   // وإلّا حدّث الكاش مُدخَله من ردٍّ لا يصف تجزئته. (RFC 7232 §4.1)
   res.setHeader(
     "Cache-Control",
-    hasMatchingVersion
+    isImmutable
       ? `${visibility}, max-age=${ONE_YEAR}, immutable`
       : `${visibility}, max-age=0, must-revalidate`,
   );

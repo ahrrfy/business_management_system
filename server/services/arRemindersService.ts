@@ -23,7 +23,7 @@ import {
 import { requireDb } from "./tx";
 import { getARAging } from "./reports/arAging";
 import { money, toDbMoney } from "./money";
-import { flowNotify } from "./whatsapp";
+import { checkAutomationGate, flowNotify } from "./whatsapp";
 
 /** حدّ الأيام لأوّل تذكير (يوم من الاستحقاق). قرار المالك. */
 export const REMINDER_MIN_DAYS_OVERDUE = 7;
@@ -745,7 +745,6 @@ export async function sendViaApi(
   input: SendViaApiInput,
   actor: { userId: number; branchId: number },
 ): Promise<SendViaApiResult> {
-  await assertReminderEligibleAndCooledDown(input, actor);
   const db = requireDb();
   const cust = (
     await db
@@ -758,6 +757,9 @@ export async function sendViaApi(
     throw new TRPCError({ code: "NOT_FOUND", message: "العميل غير موجود." });
   if (!cust.phone)
     return { sent: false, reason: "لا رقم هاتف مسجَّل لهذا العميل." };
+  const gate = await checkAutomationGate("flowArReminder", actor.branchId);
+  if (!gate.ok) return { sent: false, reason: gate.skipped };
+  await assertReminderEligibleAndCooledDown(input, actor);
 
   const result = await flowNotify({
     flowKey: "flowArReminder",
