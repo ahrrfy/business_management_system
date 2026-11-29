@@ -897,10 +897,17 @@ export async function listOfferings(db: DB, filters?: OfferingFilters) {
     .where(and(...assignmentConds))
     .orderBy(asc(digitalOfferingBranches.branchId));
 
-  const assignmentsByOffering = new Map<number, typeof assignmentRows>();
-  for (const assignment of assignmentRows) {
+  const assignmentsByOffering = new Map<
+    number,
+    Array<Omit<(typeof assignmentRows)[number], "displayOrder"> & { displayOrder?: number }>
+  >();
+  for (const { displayOrder, ...assignment } of assignmentRows) {
     const assignments = assignmentsByOffering.get(assignment.offeringId) ?? [];
-    assignments.push(assignment);
+    assignments.push(
+      displayOrder != null && displayOrder !== 0
+        ? { ...assignment, displayOrder }
+        : assignment,
+    );
     assignmentsByOffering.set(assignment.offeringId, assignments);
   }
 

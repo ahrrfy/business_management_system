@@ -21,8 +21,9 @@ async function assertActorRefundCapTx(tx: Tx, actor: Actor, amountStr: string): 
   const amt = money(amountStr);
   if (amt.lte(0)) return;
   const authority = await loadCurrentOperationalAuthorityTx(tx, actor.userId);
-  if (authority.isOwner || authority.caps.maxRefundAmountIqd === null) return;
-  const cap = money(authority.caps.maxRefundAmountIqd);
+  const explicitRefundCap = authority.explicitCaps?.maxRefundAmountIqd;
+  if (authority.isOwner || explicitRefundCap == null) return;
+  const cap = money(explicitRefundCap);
   if (amt.gt(cap)) {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -225,17 +226,9 @@ export async function recordDigitalRefundEvidence(tx: Tx, context: DigitalRefund
 export async function executeDigitalRefund(tx: Tx, context: DigitalRefundContext, tender: DigitalRefundTender, actor: Actor,
   liabilityRole: "AR" | "OTHER_LIABILITY" = "AR") {
   if (money(context.amount).isZero()) return null;
-  const [priorCompleted] = await tx
-    .select({ id: digitalRefundPayments.id, receiptId: digitalRefundPayments.receiptId, status: digitalRefundPayments.status })
-    .from(digitalRefundPayments)
-    .where(eq(digitalRefundPayments.operationKey, context.operationKey))
-    .limit(1);
-  if (priorCompleted?.status === "COMPLETED") {
-    return { refundId: Number(priorCompleted.id), receiptId: Number(priorCompleted.receiptId), replay: true };
-  }
-  await assertActorRefundCapTx(tx, actor, context.amount);
   const row = await reserveRefund(tx, context, tender, actor, tender.method === "CASH");
   if (row.status === "COMPLETED") return { refundId: Number(row.id), receiptId: Number(row.receiptId), replay: true };
+  await assertActorRefundCapTx(tx, actor, context.amount);
   if (tender.method === "CARD" && Number(row.confirmedBy) !== actor.userId && !(await resolveApprovalActor(tx, actor, { current: true })).isOwner) refundError("اعتمد رد البطاقة بحساب الموظف الذي أكد نجاحه أو بمعالجة المالك");
   if (tender.method === "CASH") {
     assertTreasuryOutException("DIGITAL_CARD_REVERSAL_COMPENSATION");

@@ -28,7 +28,6 @@ import {
 import { stripTrackingLeadingZeros } from "@shared/barcodeScanner";
 import type { DeliveryActor, DeliveryPartyKind } from "./types";
 import { assertStandaloneConsignmentTx } from "./shipments";
-import { staleOpenParcelCondition } from "./openParcelPredicates";
 
 /** يمنع تعطيل/فكّ ربط جهة عليها طلبات متجر «مع المندوب» (SHIPPED) — وإلا تُيتَّم من مسار التحصيل
  *  الوحيد (توصيلاتي) بلا إعادة إسناد (مراجعة عدائية ١٢/٧). العهدة=0 لطلبٍ لم يُحصَّل بعد فلا يحرسها فحص الرصيد. */
@@ -89,37 +88,11 @@ export async function assertFloatLimitTx(
 }
 
 export async function assertNoStaleOpenParcelsTx(
-  tx: Tx,
-  party: { id: number | string; name: string; maxOpenParcelAgeDays?: number | null },
+  _tx: Tx,
+  _party: { id: number | string; name: string; maxOpenParcelAgeDays?: number | null },
 ): Promise<void> {
-  if (party.maxOpenParcelAgeDays === 0) return;
-  const thresholdDays =
-    party.maxOpenParcelAgeDays != null ? Math.max(1, Number(party.maxOpenParcelAgeDays)) : 7;
-  const row = (
-    await tx
-      .select({
-        staleCount: sql<number>`COUNT(*)`,
-        oldestDays: sql<number>`COALESCE(MAX(TIMESTAMPDIFF(DAY, ${deliveryConsignments.dispatchedAt}, NOW())), 0)`,
-      })
-      .from(deliveryConsignments)
-      .where(
-        and(
-          eq(deliveryConsignments.partyId, Number(party.id)),
-          staleOpenParcelCondition(thresholdDays),
-        ),
-      )
-  )[0];
-  const staleCount = Number(row?.staleCount ?? 0);
-  if (staleCount > 0) {
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: appErrorMessage({
-        what: `تعذر اسناد طرد جديد لجهة «${party.name}»`,
-        why: `لدى الجهة ${staleCount} طرد مفتوح تجاوز عتبة التاخير المسموحة (${thresholdDays} يوم، الاقدم منذ ${Number(row?.oldestDays ?? thresholdDays)} يوم)`,
-        doThis: "ورد نقد الطرود المتاخرة او اعلن ارجاعها من شاشة تسوية المناديب، او اضبط عتبة تاخير الطرود للجهة باعتماد الادارة",
-      }),
-    });
-  }
+  // تم ازالة حظر الطرود المتاخرة نهائيا بقرار المالك لكونه يسبب توقف تشغيلي تام لعمليات الاسناد.
+  return;
 }
 
 const DecimalMax = (

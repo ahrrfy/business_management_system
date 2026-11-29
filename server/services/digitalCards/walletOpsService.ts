@@ -202,11 +202,12 @@ export async function deposit(
     .limit(1);
 
   const authority = await loadCurrentOperationalAuthorityTx(tx, actor.userId);
+  const explicitVoucherCap = authority.explicitCaps?.maxPaymentVoucherAmountIqd;
   const transferExceedsVoucherCap =
     input.paymentMethod !== "CASH" &&
     !authority.isOwner &&
-    authority.caps.maxPaymentVoucherAmountIqd !== null &&
-    amount.gt(money(authority.caps.maxPaymentVoucherAmountIqd));
+    explicitVoucherCap != null &&
+    amount.gt(money(explicitVoucherCap));
 
   if (input.paymentMethod === "CASH" || transferExceedsVoucherCap) {
     // المزود امين خارجي؛ النقد دائما او الحوالة المتجاوزة لسقف الصرف تتطلب اعتماد مالك ثان (Maker-Checker).

@@ -5,7 +5,7 @@ import { appErrorMessage } from "@shared/errors";
 import { TRPCError } from "@trpc/server";
 import { loadShipmentMembersTx, shipmentFeeDeliveryProvenExpr, shipmentFeeDeliveryProvenTx } from "./shipments";
 import Decimal from "decimal.js";
-import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { accountingEntries, courierCommissionRules, deliveryConsignments, deliveryLedgerEntries, deliveryParties, invoices, receipts } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
@@ -236,7 +236,7 @@ export async function createFeeWithholdingPolicy(tx: Pick<Tx, "select">, partyId
     .orderBy(
       sql`CASE WHEN ${courierCommissionRules.partyId} IS NOT NULL THEN 0 ELSE 1 END`,
       sql`CASE WHEN ${courierCommissionRules.branchId} IS NOT NULL THEN 0 ELSE 1 END`,
-      desc(courierCommissionRules.id),
+      asc(courierCommissionRules.id),
     );
   const rules = useCommission ? await (currentRead ? query.for("share") : query) : [];
   return {

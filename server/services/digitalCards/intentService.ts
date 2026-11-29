@@ -682,7 +682,7 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
           code: "CONFLICT",
           message: appErrorMessage({
             what: "تعذر تجهيز سلة البطاقات الرقمية",
-            why: "الرقم المرجعي نفسه مكرر للمزود ذاته داخل السلة",
+            why: "الرقم نفسه مكرر للمزود ذاته داخل السلة",
             doThis: "راجع ارقام العمليات المدخلة واحذف التكرار قبل البيع",
           }),
         });
@@ -765,6 +765,20 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
       digitalManualDiscount ||
       invoiceDiscountExceedsThreshold(referenceGross, invoiceNet);
     const giftApprovalNeeded = giftCostTotal.gt(money(GIFT_APPROVAL_THRESHOLD));
+    if (
+      (belowCost || manualDiscount || giftApprovalNeeded) &&
+      checkoutBase.priceOverrideApproved !== true
+    ) {
+      const why = belowCost
+        ? "بيع بأقل من التكلفة"
+        : giftApprovalNeeded
+          ? "تكلفة الهدايا تتجاوز حد الإهداء"
+          : "الخصم يتجاوز الحد المسموح";
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: intentOperationError(`${why} ويتطلب اعتماد مدير قبل إصدار أي كرت`, "اطلب اعتماد مدير ثم أعد إعداد العملية، أو صحّح السعر والخصم"),
+      });
+    }
     const manualInvoiceDiscount = Decimal.max(
       money(0),
       referenceGross.minus(invoiceNet),
@@ -782,20 +796,6 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
         manualInvoiceDiscount,
         "الفاتورة المختلطة",
       );
-    }
-    if (
-      (belowCost || manualDiscount || giftApprovalNeeded) &&
-      checkoutBase.priceOverrideApproved !== true
-    ) {
-      const why = belowCost
-        ? "بيع بأقل من التكلفة"
-        : giftApprovalNeeded
-          ? "تكلفة الهدايا تتجاوز حد الإهداء"
-          : "الخصم يتجاوز الحد المسموح";
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: intentOperationError(`${why} ويتطلب اعتماد مدير قبل إصدار أي كرت`, "اطلب اعتماد مدير ثم أعد إعداد العملية، أو صحّح السعر والخصم"),
-      });
     }
     expectedTotal = invoicePricing.total;
     if (input.paymentMethod === "CREDIT") {
@@ -836,14 +836,16 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
   let creditLimitPreflight: { customerId: number; branchId: number; amount: string } | undefined;
   if (input.paymentMethod === "CREDIT") {
     const customerId = input.customerId!;
+    const opening = await readOpeningWindowState(tx);
     const creditAuthorizerId =
       input.creditApprovalCapability === VERIFIED_DIGITAL_CREDIT_APPROVAL &&
       input.creditApprovedBy != null
         ? input.creditApprovedBy
         : actor.userId;
     const creditAuthority = await loadCurrentOperationalAuthorityTx(tx, creditAuthorizerId);
-    if (!creditAuthority.isOwner && creditAuthority.caps.maxCreditSaleLimitIqd !== null) {
-      const creditCap = money(creditAuthority.caps.maxCreditSaleLimitIqd);
+    const explicitCreditCap = creditAuthority.explicitCaps?.maxCreditSaleLimitIqd;
+    if (!opening.active && !creditAuthority.isOwner && explicitCreditCap != null) {
+      const creditCap = money(explicitCreditCap);
       if (money(expectedTotal).gt(creditCap)) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -874,12 +876,9 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
         notes: "digital-card credit approved before provider issuance",
       });
       creditApprovalId = approval.id;
-    } else {
-      const opening = await readOpeningWindowState(tx);
-      if (!opening.active) {
-        await assertCreditLimit(tx, customerId, expectedTotal, input.branchId, "CREDIT");
-        creditLimitPreflight = { customerId, branchId: input.branchId, amount: expectedTotal };
-      }
+    } else if (!opening.active) {
+      await assertCreditLimit(tx, customerId, expectedTotal, input.branchId, "CREDIT");
+      creditLimitPreflight = { customerId, branchId: input.branchId, amount: expectedTotal };
     }
   }
   const checkoutSnapshot = { ...checkoutBase, creditApprovalId, creditLimitPreflight };
