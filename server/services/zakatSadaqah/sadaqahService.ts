@@ -39,7 +39,9 @@ import {
 import {
   SADAQAH_EFFECTIVE_START_DATE,
   SADAQAH_EFFECTIVE_START_MONTH,
+  computeAnnualZakatCycleStatus,
   monthDisbursementDueDate,
+  type AnnualZakatCycleStatus,
   type CharityBeneficiaryCategory,
   type SadaqahAllocationStatus,
   type SadaqahDeductionMode,
@@ -1834,6 +1836,12 @@ export async function getZakatSadaqahOverview(input?: {
         latestStatus: null as string | null,
         zakatDueAmount: "0.00",
         remainingZakatUnpaid: "0.00",
+        annualSchedule: allowCompanyZakat
+          ? computeAnnualZakatCycleStatus({
+              todayDateStr: toDateStr(),
+              assessments: [],
+            })
+          : (null as AnnualZakatCycleStatus | null),
       },
       ytdDisbursed: {
         sadaqahPaidYtd: "0.00",
@@ -2008,13 +2016,51 @@ export async function getZakatSadaqahOverview(input?: {
     )
     .limit(1);
 
-  let latestZakat: typeof zakatAssessments.$inferSelect | undefined;
+  let latestZakat:
+    | {
+        id: number;
+        assessmentNumber: string;
+        asOfDate: string;
+        status: typeof zakatAssessments.$inferSelect.status;
+        zakatDueAmount: string;
+        paidAmount: string;
+      }
+    | undefined;
+  let annualSchedule: AnnualZakatCycleStatus | null = null;
   if (allowCompanyZakat) {
-    [latestZakat] = await db
-      .select()
+    // استعلام خفيف للأعمدة الرقمية والنصية المختصرة فقط (بلا JSON) لجميع الشهادات لضمان عدم سقوط أي شهادة PAID تاريخية
+    const zakatSummaryRows = await db
+      .select({
+        id: zakatAssessments.id,
+        assessmentNumber: zakatAssessments.assessmentNumber,
+        asOfDate: zakatAssessments.asOfDate,
+        status: zakatAssessments.status,
+        zakatDueAmount: zakatAssessments.zakatDueAmount,
+        paidAmount: zakatAssessments.paidAmount,
+      })
       .from(zakatAssessments)
-      .orderBy(desc(zakatAssessments.id))
-      .limit(1);
+      .orderBy(desc(zakatAssessments.id));
+    latestZakat = zakatSummaryRows[0]
+      ? {
+          id: Number(zakatSummaryRows[0].id),
+          assessmentNumber: zakatSummaryRows[0].assessmentNumber,
+          asOfDate: zakatSummaryRows[0].asOfDate,
+          status: zakatSummaryRows[0].status,
+          zakatDueAmount: String(zakatSummaryRows[0].zakatDueAmount),
+          paidAmount: String(zakatSummaryRows[0].paidAmount),
+        }
+      : undefined;
+    annualSchedule = computeAnnualZakatCycleStatus({
+      todayDateStr: toDateStr(),
+      assessments: zakatSummaryRows.map((r) => ({
+        id: Number(r.id),
+        assessmentNumber: r.assessmentNumber,
+        asOfDate: r.asOfDate,
+        status: r.status,
+        zakatDueAmount: String(r.zakatDueAmount),
+        paidAmount: String(r.paidAmount),
+      })),
+    });
   }
 
   const [ytdRow] = await db
@@ -2091,6 +2137,7 @@ export async function getZakatSadaqahOverview(input?: {
             ),
           )
         : "0.00",
+      annualSchedule,
     },
     ytdDisbursed: {
       sadaqahPaidYtd: toDbMoney(sadaqahYtdD),

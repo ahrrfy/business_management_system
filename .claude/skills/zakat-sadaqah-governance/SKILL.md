@@ -49,8 +49,13 @@ Enforces the owner-locked Sharia, operational, and Iraqi Unified Accounting inva
   - Payment (lump-sum or installments): `Dr ZAKAT_PAYABLE / Cr Cash/Bank/Wallet` until `Σ = 0`.
 - **Mandatory 5-file Role Sync**: Any role change must stay synchronized across `chartSeed.ts`, `iraqiUnifiedChartSeed.ts`, `postingEngine.ts`, `doubleEntryRoleLabels.ts`, and `reportsFinancialService.ts` (for `OFF`-mode derived Balance Sheet & P&L).
 
-### 4. Zakat Base (AAOIFI Standard 35)
-- **Nisab**: `85 × goldPrice24kIqd`. **Rate**: `2.5%` Hijri (354d) or `2.5775%` Gregorian (365/366d).
+### 4. Zakat Base & Annual October Schedule (Sunni Fiqh & AAOIFI Standard 35)
+- **Fixed Annual Schedule (`شهر 10 الميلادي`)**:
+  - Company capital Zakat is strictly **annual (`سنوياً`)**, anchored to **Gregorian Month `10` (`تشرين الأول` / October)** every year (`ZAKAT_ANNUAL_DUE_MONTH = 10`, first scheduled annual cycle `2027-10` via `ZAKAT_EFFECTIVE_FIRST_DUE_YEAR = 2027` after the `2026-11` launch).
+  - **Default Calendar & Rate**: Because the company's Zakat cycle is anchored to a fixed Gregorian month (`365/366` days vs `354` lunar days), `calendarType` defaults to **`GREGORIAN` (`2.5775%`)** (`ZAKAT_DEFAULT_CALENDAR_TYPE`) in strict compliance with the four Sunni schools (`المذاهب الأربعة`), Islamic Fiqh Academy rulings, and AAOIFI Sharia Standard No. 35 §3/1/2 (compensating for the ~11 solar-day difference; `HIJRI` `2.5%` remains switchable before approval).
+  - **No Duplicate Annual Zakat (`لا ثِنَى في الصدقة`)**: `saveZakatAssessmentDraft` and `approveZakatAssessmentTx` reject creating or approving a second finalized (`APPROVED | PARTIALLY_PAID | PAID`) Zakat certificate for the same `cycleYear` (`ZK-${cycleYear}-*`). If a prior due year (`>= 2027`) remains unpaid past year-end, `resolveTargetZakatCycleYear` settles that overdue year first before opening the new year's slot.
+  - **Zero-Strain Annual Morning Reminder (`notifyAnnualZakatDue`)**: Runs inside the daily `runMorningBriefPush()` (`04:00 UTC` / `07:00 Baghdad`) with zero extra timers, dispatching idempotent `appNotifications` (`eventKey = zakat-annual:${cycleYear}:${stage}:${userId}`, `lockScreenSafe = true`, `route = "/zakat-sadaqah?tab=zakat"`) exclusively to active `admin` / `isOwner` users at three stages (`PREP_SEPTEMBER` on `09-25`, `OCTOBER_OPEN` on `10-01`, and `OCTOBER_CLOSING` on `10-25+` / `OVERDUE`), silencing automatically once the cycle's certificate reaches `PAID`.
+- **Nisab**: `85 × goldPrice24kIqd`. **Rate**: `2.5775%` Gregorian (default) or `2.5%` Hijri.
 - **Included Assets**: Cash/Treasury/Transit/Bank/Wallets/Telecom/DigitalWallets/Exchange + Collectible AR & Courier Float & Advances + Owned Merchandise (`isConsignment = false`, `isService = false`, `isBundle = false`, clamping `GREATEST(quantity, 0)` + in-transit stock) + `WORK_IN_PROGRESS`.
 - **Inventory Valuation**: Defaults to **Current Selling Price** (`SELLING_PRICE`), switchable/adjustable to `WAVG_COST` **before** certificate approval.
 - **Excluded Assets**: `FIXED_ASSETS` (`عروض القنية` — printing machines, furniture) and un-sold `isConsignment` stock.
