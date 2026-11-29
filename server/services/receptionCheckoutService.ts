@@ -580,6 +580,7 @@ async function checkoutReceptionCoreInTx(
         estimatedCartGross.minus(estimatedPaid),
       );
       if (
+        input.paymentMode !== "COD" &&
         estimatedDeferredUnpaid.gt(0) &&
         governingReceptionAuthority &&
         !governingReceptionAuthority.isOwner &&

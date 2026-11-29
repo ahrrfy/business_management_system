@@ -1177,8 +1177,10 @@ export async function createPrintSaleInTx(
         // على `PRECONDITION_FAILED` (أو رسالةٍ فيها «موافقة مدير»)، و`assertCreditLimit` يرمي
         // `FORBIDDEN` ⇒ يصير الرفضُ نهائياً بلا مسار اعتماد. نُبقي الحارسَ الواحد (وعبورَ COD)
         // ونترجم حجبَه إلى `PRECONDITION_FAILED` كي يُتاح إعادةُ المحاولة بموافقة مدير مُتحقَّقة.
+        const effectivePrintPaymentMode =
+          input.paymentMode ?? (input.isReservation ? "COD" : undefined);
         try {
-          await assertCreditLimit(tx, input.customerId, unpaid, input.branchId, input.paymentMode ?? undefined);
+          await assertCreditLimit(tx, input.customerId, unpaid, input.branchId, effectivePrintPaymentMode);
         } catch (creditErr) {
           if (creditErr instanceof TRPCError && creditErr.code === "FORBIDDEN") {
             throw new TRPCError({
@@ -1224,7 +1226,10 @@ export async function createPrintSaleInTx(
       // م١ (PR-1): يُختَم COD حين يمرّره الاستقبال مع توصيل (مرآة sale/create) — كان يبقى PREPAID دائماً.
       // ⚠️ Codex #1006 P2 — فاتورةُ المطبعة في السلّة المختلطة تُدفَع كاملةً عمداً لتكون الفاتورةُ
       // العاديّة حاملةَ COD وحدها؛ فمتى لا متبقٍّ تحمله الإرساليّة فهي PREPAID لا COD (نشتقّه من المتبقّي).
-      paymentMode: input.paymentMode === "COD" && unpaid.lte(0) ? "PREPAID" : (input.paymentMode ?? "PREPAID"),
+      paymentMode:
+        (input.paymentMode ?? (input.isReservation ? "COD" : undefined)) === "COD" && unpaid.lte(0)
+          ? "PREPAID"
+          : (input.paymentMode ?? (input.isReservation ? "COD" : "PREPAID")),
       paymentDate: paidNow.gt(0) ? new Date() : null,
       notes: [input.channel ? `[قناة: ${input.channel}]` : null, input.notes?.trim()].filter(Boolean).join(" - ") || null,
       // ٥/٨ — زبونٌ عابر: مرجعٌ نصّيّ على الفاتورة بلا إنشاء عميل (customerId يبقى NULL ⇒ لا AR).

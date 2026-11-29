@@ -252,8 +252,9 @@ export function buildReceptionCheckoutPayload({
       : "CREDIT";
 
   const sendDeferredDirect =
+    !orderDelivery &&
     hasDirectShortfall &&
-    (deferred || isReserve || (customer.customerId != null && !orderDelivery));
+    (deferred || isReserve || customer.customerId != null);
 
   const directCheckoutPayload = {
     ...checkoutExtraPayload(checkoutCharges),

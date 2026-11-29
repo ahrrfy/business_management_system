@@ -92,6 +92,7 @@ export interface CommitDraftInput extends CheckoutChargesInput {
   priceOverrideApproved?: boolean;
   /** الاستقبال (٨/٨): تأكيد الموظّف توفّر الأصناف غير المجرودة فيزيائياً (بيع بالسالب لطلب COD في الافتتاح). */
   openingSellUnavailableConfirmed?: boolean;
+  paymentMode?: ReceptionCheckoutInput["paymentMode"];
   /** ش٦ (§٩.٣): هويّة مُقِرّ تجاوز السعر — يمرّرها الراوتر حين priceOverrideApproved صادقة. */
   priceApprovedBy?: number | null;
   /** ش٦ (V15): أجرة توصيل الطلب المقبوضة الآن أمانةً للمندوب (نقداً في الدرج) — تُكتب مع
@@ -404,7 +405,17 @@ export function materialize(
     paymentMethod: input.collectNow?.method ?? null,
     paymentReference: input.collectNow?.reference ?? null,
     ...(input.collectNow?.externalPaymentAttemptId != null ? {paymentExternalPaymentAttemptId:input.collectNow.externalPaymentAttemptId,paymentExternalPaymentDeviceId:input.collectNow.externalPaymentDeviceId} : {}),
-    paidAmount: input.collectNow ? money(input.collectNow.amount).toFixed(2) : null,
+    paidAmount: input.collectNow
+      ? money(input.collectNow.amount).toFixed(2)
+      : input.paymentMode === "COD"
+        ? "0.00"
+        : null,
+    ...(input.paymentMode != null ? { paymentMode: input.paymentMode } : {}),
+    ...(input.paymentMode === "COD" &&
+    !input.delivery &&
+    (goods.length > 0 || prints.length > 0)
+      ? { deferredDirect: true }
+      : {}),
     // ش٤: صافي المحتجز على المسوّدة يدخل التوزيع أولاً — الإيصالات قائمة منذ القبض (I5).
     preCollected: heldNet.gt(0) ? { total: heldNet.toFixed(2) } : null,
     clientRequestId: draft.commitRequestId,
@@ -600,7 +611,8 @@ export async function commitDraft(input: CommitDraftInput, actor: Actor & { role
     );
     // ش٧ (قرار المالك ٦/٨): طلبٌ يُسنَد لمندوبٍ **مُستثنى** — الزبون يدفع عند الاستلام، فلا
     // يُجبَر الكاشير على «قبض» مالٍ لم يستلمه (فائضُ درجٍ يُحاسَب عليه). المتبقّي عهدةُ مندوب.
-    if (!input.delivery && hasDirect && !input.collectNow && input.payments === undefined && heldNet.lt(directTotal)) {
+    const isCodReservation = input.paymentMode === "COD" && draft.customerId != null;
+    if (!input.delivery && !isCodReservation && hasDirect && !input.collectNow && input.payments === undefined && heldNet.lt(directTotal)) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: heldNet.gt(0)
