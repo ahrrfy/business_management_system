@@ -858,7 +858,14 @@ function pickHistoricalRuleFromAudit(
   let governedRule = history[baselineIdx]!.rule;
   for (let i = baselineIdx + 1; i < history.length; i += 1) {
     const change = history[i]!;
-    if (!change.retroactiveCurrentMonth && invId <= change.maxInvoiceIdBeforeChange) {
+    const isRetroactiveForTargetMonth =
+      change.retroactiveCurrentMonth &&
+      targetMonth != null &&
+      change.retroactiveMonth === targetMonth;
+    if (
+      !isRetroactiveForTargetMonth &&
+      invId <= change.maxInvoiceIdBeforeChange
+    ) {
       break;
     }
     governedRule = change.rule;
@@ -928,34 +935,26 @@ export async function syncInvoiceSadaqahInTx(
     if (resolvedRule === undefined) {
       resolvedRule = await readActiveSadaqahRuleTx(tx, Number(invRow.branchId));
     }
-    // إذا خضعت فاتورة سابقة لمرتجع جزئي بعد تحديث القاعدة بدون أثر رجعي، نتحقق من القاعدة التاريخية التي حكمتها عند البيع
-    if (
-      resolvedRule &&
-      !options?.forceCurrentRule &&
-      resolvedRule.version > 1 &&
-      money(invRow.returnedTotal ?? "0").gt(0)
-    ) {
-      const histMap = await loadRuleAuditHistoryMapTx(tx, [resolvedRule]);
-      resolvedRule = pickHistoricalRuleFromAudit(
-        resolvedRule,
-        histMap.get(resolvedRule.id),
-        invoiceId,
-        invDateStr.slice(0, 7),
-      );
-    }
     if (!resolvedRule) {
       return;
     }
 
-    const { netSaleD } = computeNetSaleFromHeader({
-      total: String(invRow.total),
-      returnedTotal:
-        invRow.returnedTotal != null ? String(invRow.returnedTotal) : null,
-      deliveryFee:
-        invRow.deliveryFee != null ? String(invRow.deliveryFee) : null,
-    });
-    if (netSaleD.lte(money(resolvedRule.minInvoiceAmount))) {
-      return;
+    const needsHistoricalReturnCheck =
+      !options?.forceCurrentRule &&
+      resolvedRule.version > 1 &&
+      money(invRow.returnedTotal ?? "0").gt(0);
+
+    if (!needsHistoricalReturnCheck) {
+      const { netSaleD } = computeNetSaleFromHeader({
+        total: String(invRow.total),
+        returnedTotal:
+          invRow.returnedTotal != null ? String(invRow.returnedTotal) : null,
+        deliveryFee:
+          invRow.deliveryFee != null ? String(invRow.deliveryFee) : null,
+      });
+      if (netSaleD.lte(money(resolvedRule.minInvoiceAmount))) {
+        return;
+      }
     }
 
     preloadedHeaderMap = new Map([
@@ -1009,10 +1008,26 @@ export async function syncInvoiceSadaqahInTx(
     return;
   }
 
-  const effectiveRule =
+  let effectiveRule =
     resolvedRule !== undefined
       ? resolvedRule
       : await readActiveSadaqahRuleTx(tx, built.fact.branchId);
+  if (
+    !existing &&
+    effectiveRule &&
+    !options?.forceCurrentRule &&
+    options?.preloadedRule === undefined &&
+    effectiveRule.version > 1 &&
+    money(preloadedHeaderMap?.get(invoiceId)?.returnedTotal ?? "0").gt(0)
+  ) {
+    const histMap = await loadRuleAuditHistoryMapTx(tx, [effectiveRule]);
+    effectiveRule = pickHistoricalRuleFromAudit(
+      effectiveRule,
+      histMap.get(effectiveRule.id),
+      invoiceId,
+      baseCompletionMonth,
+    );
+  }
   if (!existing && !effectiveRule) {
     return;
   }
