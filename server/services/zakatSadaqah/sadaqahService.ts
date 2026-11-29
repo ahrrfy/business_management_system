@@ -2028,6 +2028,7 @@ export async function getZakatSadaqahOverview(input?: {
     | undefined;
   let annualSchedule: AnnualZakatCycleStatus | null = null;
   if (allowCompanyZakat) {
+    // استعلام خفيف للأعمدة الرقمية والنصية المختصرة فقط (بلا JSON) لجميع الشهادات لضمان عدم سقوط أي شهادة PAID تاريخية
     const zakatSummaryRows = await db
       .select({
         id: zakatAssessments.id,
@@ -2038,8 +2039,7 @@ export async function getZakatSadaqahOverview(input?: {
         paidAmount: zakatAssessments.paidAmount,
       })
       .from(zakatAssessments)
-      .orderBy(desc(zakatAssessments.id))
-      .limit(25);
+      .orderBy(desc(zakatAssessments.id));
     latestZakat = zakatSummaryRows[0]
       ? {
           id: Number(zakatSummaryRows[0].id),

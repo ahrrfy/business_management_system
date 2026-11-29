@@ -36,6 +36,7 @@ export async function notifyAnnualZakatDue(
   }
 
   const todayStr = overrideTodayStr?.trim() || baghdadToday(now);
+  // قراءة ملخصات جميع الشهادات (أعمدة خفيفة بلا JSON) لضمان عدم سقوط أي شهادة PAID تاريخية مهما تراكمت المسودات
   const existingRows = await db
     .select({
       id: zakatAssessments.id,
@@ -46,8 +47,7 @@ export async function notifyAnnualZakatDue(
       paidAmount: zakatAssessments.paidAmount,
     })
     .from(zakatAssessments)
-    .orderBy(desc(zakatAssessments.id))
-    .limit(50);
+    .orderBy(desc(zakatAssessments.id));
 
   const cycle = computeAnnualZakatCycleStatus({
     todayDateStr: todayStr,

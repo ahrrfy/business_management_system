@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { desc, eq, sql } from "drizzle-orm";
+import { asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import {
   charityDisbursements,
   exchangeTransactions,
@@ -677,6 +677,7 @@ export async function saveZakatAssessmentDraft(
           status: zakatAssessments.status,
         })
         .from(zakatAssessments)
+        .orderBy(asc(zakatAssessments.id))
         .for("update");
 
       const targetYear = resolveTargetZakatCycleYear(
@@ -781,11 +782,37 @@ export async function approveZakatAssessmentTx(
   assessmentId: number,
   actor: Actor,
 ) {
+  // حجز جميع صفوف فهرس الشهادات بترتيب المفتاح الأساسي التصاعدي الموحد (id ASC FOR UPDATE) أولاً
+  // لمنع أي تعارض في ترتيب الأقفال (InnoDB deadlock) عند محاولة اعتماد مسودتين متوازيتين في نفس اللحظة.
+  const allCerts = await tx
+    .select({
+      id: zakatAssessments.id,
+      assessmentNumber: zakatAssessments.assessmentNumber,
+      asOfDate: zakatAssessments.asOfDate,
+      status: zakatAssessments.status,
+    })
+    .from(zakatAssessments)
+    .orderBy(asc(zakatAssessments.id))
+    .for("update");
+
+  const targetMeta = allCerts.find(
+    (c) => Number(c.id) === Number(assessmentId),
+  );
+  if (!targetMeta) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "شهادة الزكاة غير موجودة",
+        why: `لا توجد شهادة زكاة بالمعرف (#${assessmentId})`,
+        doThis: "احفظ مسودة شهادة الزكاة أولاً ثم اعتمدها",
+      }),
+    });
+  }
+
   const [cert] = await tx
     .select()
     .from(zakatAssessments)
     .where(eq(zakatAssessments.id, assessmentId))
-    .for("update")
     .limit(1);
 
   if (!cert) {
@@ -811,16 +838,7 @@ export async function approveZakatAssessmentTx(
     cert.assessmentNumber,
     cert.asOfDate,
   );
-  const otherCerts = await tx
-    .select({
-      id: zakatAssessments.id,
-      assessmentNumber: zakatAssessments.assessmentNumber,
-      asOfDate: zakatAssessments.asOfDate,
-      status: zakatAssessments.status,
-    })
-    .from(zakatAssessments)
-    .for("update");
-  const duplicateApproved = otherCerts.find(
+  const duplicateApproved = allCerts.find(
     (c) =>
       Number(c.id) !== Number(cert.id) &&
       (c.status === "APPROVED" ||
@@ -1084,11 +1102,27 @@ export async function disburseZakatAssessment(
 export async function listZakatAssessments() {
   const db = getDb();
   if (!db) return [];
-  const rows = await db
-    .select()
-    .from(zakatAssessments)
-    .orderBy(desc(zakatAssessments.id))
-    .limit(50);
+  const finalizedStatuses: Array<"APPROVED" | "PARTIALLY_PAID" | "PAID"> = [
+    "APPROVED",
+    "PARTIALLY_PAID",
+    "PAID",
+  ];
+  const [finalizedRows, recentDraftRows] = await Promise.all([
+    db
+      .select()
+      .from(zakatAssessments)
+      .where(inArray(zakatAssessments.status, finalizedStatuses))
+      .orderBy(desc(zakatAssessments.id)),
+    db
+      .select()
+      .from(zakatAssessments)
+      .where(notInArray(zakatAssessments.status, finalizedStatuses))
+      .orderBy(desc(zakatAssessments.id))
+      .limit(50),
+  ]);
+  const rows = [...finalizedRows, ...recentDraftRows].sort(
+    (a, b) => Number(b.id) - Number(a.id),
+  );
 
   return rows.map((r) => ({
     id: Number(r.id),

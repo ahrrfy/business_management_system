@@ -3167,13 +3167,27 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
       );
       expect(draft2BeforeApprove.assessmentNumber).toBe("ZK-2027-0002");
 
-      const approved2027 = await approveZakatAssessment(
-        { id: draft1.id },
-        OWNER_ACTOR,
-      );
-      expect(approved2027.status).toBe("APPROVED");
+      // اختبار التزامن الفعلي لاعتماد مسودتين متوازيتين في نفس اللحظة: تنجح واحدة فقط وترفض الأخرى بـ CONFLICT نظيف بلا Deadlock
+      const raceOutcomes = await Promise.allSettled([
+        approveZakatAssessment({ id: draft2BeforeApprove.id }, OWNER_ACTOR),
+        approveZakatAssessment({ id: draft1.id }, OWNER_ACTOR),
+      ]);
+      const fulfilled = raceOutcomes.filter((r) => r.status === "fulfilled");
+      const rejected = raceOutcomes.filter((r) => r.status === "rejected");
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      expect(
+        (rejected[0] as PromiseRejectedResult).reason,
+      ).toMatchObject({ code: "CONFLICT" });
+      const winningCertId = (
+        fulfilled[0] as PromiseFulfilledResult<{ id: number; status: string }>
+      ).value.id;
+      expect(
+        (fulfilled[0] as PromiseFulfilledResult<{ id: number; status: string }>)
+          .value.status,
+      ).toBe("APPROVED");
 
-      // 6) حارس «لا ثِنَى في الصدقة»: يُمنع حفظ مسودة جديدة أو اعتماد مسودة موازية لنفس الحول 2027 بعد الاعتماد
+      // 6) حارس «لا ثِنَى في الصدقة»: يُمنع حفظ مسودة جديدة لنفس الحول 2027 بعد الاعتماد
       vi.setSystemTime(new Date("2027-10-20T08:00:00Z"));
       await expect(
         saveZakatAssessmentDraft(
@@ -3189,14 +3203,10 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
         ),
       ).rejects.toMatchObject({ code: "CONFLICT" });
 
-      await expect(
-        approveZakatAssessment({ id: draft2BeforeApprove.id }, OWNER_ACTOR),
-      ).rejects.toMatchObject({ code: "CONFLICT" });
-
       // 7) إتمام صرف الشهادة بالكامل يُسكت التذكير بقية عام 2027 وحتى حلول تذكير أيلول 2028
       const fullPaid = await disburseZakatAssessment(
         {
-          assessmentId: draft1.id,
+          assessmentId: winningCertId,
           branchId: 1,
           beneficiaryName: "مستحقو زكاة دورة تشرين الأول 2027",
           amount: "515500.00",
@@ -3207,6 +3217,36 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
         OWNER_ACTOR,
       );
       expect(fullPaid.status).toBe("PAID");
+
+      // 8) حتى مع تراكم > 55 مسودة لاحقة في مطلع 2028، لا تسقط شهادة 2027 المؤداة (PAID) ولا تتحول خطأً إلى OVERDUE
+      vi.setSystemTime(new Date("2028-02-10T08:00:00Z"));
+      for (let i = 1; i <= 55; i += 1) {
+        await saveZakatAssessmentDraft(
+          {
+            label: `مسودة تجريبية 2028 رقم ${i}`,
+            asOfDate: "2028-02-10",
+            calendarType: "GREGORIAN",
+            inventoryValuationMode: "SELLING_PRICE",
+            equitySourceRole: "RETAINED_EARNINGS",
+            goldPrice24kIqd: "100000.00",
+          },
+          OWNER_ACTOR,
+        );
+      }
+      const ovWithManyDrafts = await getZakatSadaqahOverview({
+        month: "2028-02",
+        includeCompanyZakat: true,
+      });
+      expect(ovWithManyDrafts.zakatKpi.annualSchedule?.cycleYear).toBe(2028);
+      expect(ovWithManyDrafts.zakatKpi.annualSchedule?.cycleState).toBe(
+        "UPCOMING",
+      );
+      const reminderFeb2028 = await notifyAnnualZakatDue(
+        new Date(),
+        "2028-02-10",
+      );
+      expect(reminderFeb2028.stage).toBeNull();
+      expect(reminderFeb2028.created).toBe(0);
     } finally {
       vi.useRealTimers();
     }
