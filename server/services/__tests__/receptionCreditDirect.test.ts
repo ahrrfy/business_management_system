@@ -16,7 +16,7 @@ import { checkoutReception } from "../receptionCheckoutService";
 
 const CASHIER = { userId: 2, branchId: 1, role: "cashier" };
 const TABLES = [
-  "orderPayments", "auditLogs", "idempotencyKeys", "accountingEntries", "receipts",
+  "orderPayments", "receptionDraftLines", "receptionDrafts", "auditLogs", "idempotencyKeys", "accountingEntries", "receipts",
   "workOrderMaterials", "workOrders", "invoiceItems", "invoices",
   "inventoryMovements", "branchStock", "productPrices", "productUnits", "productVariants",
   "products", "shifts", "customers", "branches", "users",
@@ -230,5 +230,135 @@ describe("بيع مباشر آجل في الاستقبال — deferredDirect", 
     }, CASHIER)).rejects.toThrowError(/هاتف عراقي مكتمل/);
     expect(await balance(3)).toBe(0);
     expect((await db().select().from(s.invoices)).length).toBe(0);
+  });
+
+  it("كاشير استقبال بسقف بيع آجل صفري (maxCreditSaleLimitIqd=0) ينشئ فواتير الدفع عند الاستلام (COD) مباشرةً ومن مسودة وفي كاشير الطباعة دون اعتماد مدير أو حد ائتمان، مع استمرار حظر البيع الآجل الصريح", async () => {
+    const d = db();
+    const spec = SECTION_CASHIER_ROLES.find((role) => role.key === "reception_clerk");
+    await d.insert(s.roles).values({
+      id: 2,
+      key: "reception_zero_credit_cap",
+      label: "كاشير استقبال نقدي وعند الاستلام فقط",
+      baseRole: "cashier",
+      permissions: { ...spec!.permissions, pos: "FULL" as const },
+      operationalCaps: { maxCreditSaleLimitIqd: "0.00" },
+      isActive: true,
+      isSystem: false,
+      station: "RECEPTION",
+    });
+    await d.update(s.users).set({ customRoleId: 2 }).where(eq(s.users.id, 2));
+    const receptionUser = (await d.select().from(s.users).where(eq(s.users.id, 2)).limit(1))[0] as any;
+    await resolveCustomRole(receptionUser);
+    const caller = appRouter.createCaller(callerContext(receptionUser));
+
+    const shift = await caller.shifts.open({
+      branchId: 1,
+      openingBalance: "0",
+      shiftType: "RECEPTION",
+    });
+
+    // ١) تثبيت مباشر في الاستقبال بـ الدفع عند الاستلام (COD) لعميل حد ائتمانه 0.00 ⇒ ينجح بلا اعتماد مدير
+    const codDirect = await caller.workOrders.receptionCheckout({
+      branchId: 1,
+      shiftId: shift.shiftId,
+      customerId: 1,
+      paidAmount: "0.00",
+      paymentMode: "COD",
+      deferredDirect: true,
+      clientRequestId: "cod-direct-zero-cap",
+      regularSale: { lines: [LINE], amount: "10000.00" },
+      workOrders: [],
+    });
+    expect(codDirect.regularSale?.invoiceId).toBeGreaterThan(0);
+    const codInv = await invoiceOf(codDirect.regularSale!.invoiceId);
+    expect(codInv.paymentMode).toBe("COD");
+    expect(codInv.paidAmount).toBe("0.00");
+
+    // ٢) تثبيت مسودة محفوظة في الاستقبال بـ الدفع عند الاستلام (COD) ⇒ ينجح بلا اعتماد مدير
+    const draft = await caller.reception.draftPromote({
+      branchId: 1,
+      shiftId: shift.shiftId,
+      clientRequestId: "draft-cod-zero-cap-1",
+      header: {
+        customerId: 1,
+        priceTier: "RETAIL",
+      },
+      lines: [
+        {
+          lineKind: "GOODS",
+          variantId: 1,
+          productUnitId: 1,
+          title: "دفتر",
+          quantity: "2",
+          unitPrice: "1000.00",
+        },
+      ],
+    });
+    const codDraft = await caller.reception.draftCommit({
+      draftId: draft.draftId,
+      version: draft.version,
+      expectedTotal: "2000.00",
+      shiftId: shift.shiftId,
+      collectNow: null,
+      paymentMode: "COD",
+    });
+    expect(codDraft.regularSale?.invoiceId).toBeGreaterThan(0);
+    const codDraftInv = await invoiceOf(codDraft.regularSale!.invoiceId);
+    expect(codDraftInv.paymentMode).toBe("COD");
+    expect(codDraftInv.paidAmount).toBe("0.00");
+
+    // ٣) كاشير الطباعة (دفع عند الاستلام isReservation=true) لعميل حد ائتمانه 0.00 ⇒ ينجح بلا طلب اعتماد مدير أو سقف ائتمان
+    await d.update(s.products).set({ productType: "PRINT_SERVICE", isService: true }).where(eq(s.products.id, 1));
+    const printShift = await caller.shifts.open({
+      branchId: 1,
+      openingBalance: "0",
+      shiftType: "PRINT_SERVICES",
+    });
+    const printCod = await caller.printPos.createSale({
+      branchId: 1,
+      shiftId: printShift.shiftId,
+      customerId: 1,
+      isReservation: true,
+      priceTier: "RETAIL",
+      lines: [{ variantId: 1, productUnitId: 1, quantity: "3" }],
+      payment: { amount: "0.00", method: "CASH" },
+      clientRequestId: "print-cod-zero-cap",
+    });
+    expect(printCod.invoiceId).toBeGreaterThan(0);
+    const printInv = await invoiceOf(printCod.invoiceId);
+    expect(printInv.paymentMode).toBe("COD");
+    expect(printInv.paidAmount).toBe("0.00");
+
+    // ٣-ب) العميل المعطّل (isActive=false) يظل محجوباً في حجز الطباعة غير المدفوع
+    await d.update(s.customers).set({ isActive: false }).where(eq(s.customers.id, 1));
+    await expect(
+      caller.printPos.createSale({
+        branchId: 1,
+        shiftId: printShift.shiftId,
+        customerId: 1,
+        isReservation: true,
+        priceTier: "RETAIL",
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        payment: { amount: "0.00", method: "CASH" },
+        clientRequestId: "print-cod-inactive-customer",
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await d.update(s.customers).set({ isActive: true }).where(eq(s.customers.id, 1));
+
+    // ٤) البيع الآجل الصريح (CREDIT) لنفس الموظف ذي السقف الصفري يظل مرفوضاً باشتراط موافقة مدير
+    await d.update(s.products).set({ productType: "STANDARD", isService: false }).where(eq(s.products.id, 1));
+    await expect(
+      caller.workOrders.receptionCheckout({
+        branchId: 1,
+        shiftId: shift.shiftId,
+        customerId: 1,
+        paidAmount: "0.00",
+        paymentMode: "CREDIT",
+        deferredDirect: true,
+        clientRequestId: "credit-blocked-zero-cap",
+        regularSale: { lines: [LINE], amount: "10000.00" },
+        workOrders: [],
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });

@@ -651,6 +651,7 @@ export const receptionRouter = router({
       couponCode: z.string().nullish(),
       // الاستقبال (٨/٨): تأكيد الموظّف توفّر الأصناف غير المجرودة فيزيائياً (بيع بالسالب لطلب COD في وضع الافتتاح).
       openingSellUnavailableConfirmed: z.boolean().optional(),
+      paymentMode: z.enum(["PREPAID", "COD", "CREDIT"]).nullish(),
       managerApproval: managerApprovalSchema.optional(),
     }),
     )
@@ -720,6 +721,7 @@ export const receptionRouter = router({
           deliveryFeeHeld: input.deliveryFeeHeld ?? null,
           deliveryFeeTender: input.deliveryFeeTender ?? null,
           delivery: input.delivery ?? null,
+          paymentMode: input.paymentMode ?? undefined,
           openingSellUnavailableConfirmed: input.openingSellUnavailableConfirmed === true,
           priceOverrideApproved: elevated || ctx.user.role === "manager" || approvedBy != null,
           // ش٦ (§٩.٣): هويّة المُقِرّ — المدير المصادِق، أو الفاعل المرتفع/مدير الفرع نفسه (سلطة ذاتية).

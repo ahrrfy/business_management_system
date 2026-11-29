@@ -452,9 +452,11 @@ export async function createPrintSaleInTx(
     // ٣. فئة التسعير الفعّالة + قفل العميل (يُسلسِل البيوع الآجلة فلا يتجاوز اثنان حدّ الائتمان معاً).
     //    فحصُ الحدّ نفسه في `assertCreditLimit` أدناه (يقرأ الصفّ المقفول بنفس المعاملة).
     let customerTier: PriceTier | null = null;
+    let lockedCustomer: typeof customers.$inferSelect | null = null;
     if (input.customerId) {
       const c = await tx.select().from(customers).where(eq(customers.id, input.customerId)).for("update").limit(1);
       if (!c[0]) throw new TRPCError({ code: "NOT_FOUND", message: "العميل غير موجود" });
+      lockedCustomer = c[0];
       customerTier = c[0].defaultPriceTier as PriceTier;
     }
     const tier = resolveTier({ override: input.priceTier ?? null, customerTier });
@@ -1177,8 +1179,23 @@ export async function createPrintSaleInTx(
         // على `PRECONDITION_FAILED` (أو رسالةٍ فيها «موافقة مدير»)، و`assertCreditLimit` يرمي
         // `FORBIDDEN` ⇒ يصير الرفضُ نهائياً بلا مسار اعتماد. نُبقي الحارسَ الواحد (وعبورَ COD)
         // ونترجم حجبَه إلى `PRECONDITION_FAILED` كي يُتاح إعادةُ المحاولة بموافقة مدير مُتحقَّقة.
+        if (
+          lockedCustomer &&
+          (lockedCustomer.deletedAt != null || lockedCustomer.isActive === false)
+        ) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "تعذر البيع الاجل او الحجز للعميل",
+              why: "حساب العميل معطل او محذوف ولا يسمح بفتح ذمة او حجز غير مدفوع عليه",
+              doThis: "فعل حساب العميل اولا من ملف العملاء او اتمم العملية نقدا لعميل فعال",
+            }),
+          });
+        }
+        const effectivePrintPaymentMode =
+          input.paymentMode ?? (input.isReservation ? "COD" : undefined);
         try {
-          await assertCreditLimit(tx, input.customerId, unpaid, input.branchId, input.paymentMode ?? undefined);
+          await assertCreditLimit(tx, input.customerId, unpaid, input.branchId, effectivePrintPaymentMode);
         } catch (creditErr) {
           if (creditErr instanceof TRPCError && creditErr.code === "FORBIDDEN") {
             throw new TRPCError({
@@ -1224,7 +1241,10 @@ export async function createPrintSaleInTx(
       // م١ (PR-1): يُختَم COD حين يمرّره الاستقبال مع توصيل (مرآة sale/create) — كان يبقى PREPAID دائماً.
       // ⚠️ Codex #1006 P2 — فاتورةُ المطبعة في السلّة المختلطة تُدفَع كاملةً عمداً لتكون الفاتورةُ
       // العاديّة حاملةَ COD وحدها؛ فمتى لا متبقٍّ تحمله الإرساليّة فهي PREPAID لا COD (نشتقّه من المتبقّي).
-      paymentMode: input.paymentMode === "COD" && unpaid.lte(0) ? "PREPAID" : (input.paymentMode ?? "PREPAID"),
+      paymentMode:
+        (input.paymentMode ?? (input.isReservation ? "COD" : undefined)) === "COD" && unpaid.lte(0)
+          ? "PREPAID"
+          : (input.paymentMode ?? (input.isReservation ? "COD" : "PREPAID")),
       paymentDate: paidNow.gt(0) ? new Date() : null,
       notes: [input.channel ? `[قناة: ${input.channel}]` : null, input.notes?.trim()].filter(Boolean).join(" - ") || null,
       // ٥/٨ — زبونٌ عابر: مرجعٌ نصّيّ على الفاتورة بلا إنشاء عميل (customerId يبقى NULL ⇒ لا AR).
