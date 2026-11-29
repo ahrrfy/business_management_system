@@ -27,6 +27,7 @@ import { CameraScanner } from "@/components/scan/CameraScanner";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
 import { useBarcodeInput } from "@/hooks/useBarcodeInput";
 import { playReadyBeep } from "@/lib/notifyBeep";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { normalizeArabicSearch } from "@shared/storefrontSearchNormalize";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
@@ -46,10 +47,16 @@ import type { PermissionMap } from "@shared/permissions";
  * useBarcodeScanner المحلية: POS.tsx، Reception.tsx (كلاهما /pos)، CountPortal.tsx (/count)،
  * Inventory (تبويب stock) وBarcodeLabels (تبويب barcodes ضمن /inventory).
  */
+export function isCommandPaletteBlockedRoute(pathname: string): boolean {
+  const clean = (pathname || "/").split("?", 1)[0].split("#", 1)[0] || "/";
+  return /^\/(login|kiosk|cfd|price-checker|price-check|shelf-lookup|verify|store|apply|legal|count|s\/w)(\/|$)/.test(clean);
+}
+
 export function hasLocalScanner(
   pathname: string,
   search = typeof window !== "undefined" ? window.location.search : "",
 ): boolean {
+  if (isCommandPaletteBlockedRoute(pathname)) return true;
   if (/^\/(pos|count|kiosk|price-checker|login|stocktakes|reception|delivery)(\/|$)/.test(pathname)) return true;
   if (pathname.startsWith("/inventory")) {
     const tab = new URLSearchParams(search).get("tab") ?? "stock";
@@ -58,7 +65,7 @@ export function hasLocalScanner(
   return false;
 }
 
-type SearchResult = RouterOutputs["globalSearch"]["search"][number];
+type SearchResult = RouterOutputs["globalSearch"]["search"]["results"][number];
 type EntityType = SearchResult["type"];
 
 type PageItem = { label: string; href: string; icon: React.ComponentType<{ className?: string }>; keywords?: string; gate?: RoleGate };
@@ -145,6 +152,7 @@ export function CommandPalette() {
   const [immediateTerm, setImmediateTerm] = useState<string | null>(null);
   const debouncedQ = useDebouncedValue(q, 200);
   const [loc, navigate] = useLocation();
+  const blockedRoute = isCommandPaletteBlockedRoute(loc);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // ── معالج مسح الباركود الموحّد (ليزر / كاميرا / عالمي) ───────────
@@ -179,12 +187,28 @@ export function CommandPalette() {
 
   // ── مسح الباركود العالمي (خارج POS والحقول المخصصة) ──────────────
   const scanToSearch = handleBarcodeScan;
-  useBarcodeScanner(scanToSearch, { enabled: !hasLocalScanner(loc), ignoreInputFields: true });
+  useBarcodeScanner(scanToSearch, { enabled: !blockedRoute && !hasLocalScanner(loc), ignoreInputFields: true });
 
   useEffect(() => {
+    if (blockedRoute && open) setOpen(false);
+  }, [blockedRoute, open]);
+
+  useEffect(() => {
+    if (blockedRoute) return;
     function onKey(e: KeyboardEvent) {
-      const cmdK = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k";
-      const slashOpener = e.key === "/" && !isEditableTarget(e.target);
+      if (e.defaultPrevented) return;
+      const editable = isEditableTarget(e.target) || (typeof document !== "undefined" && isEditableTarget(document.activeElement));
+      const cmdK = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k";
+      const hasLocalSlashSearch =
+        !open &&
+        typeof document !== "undefined" &&
+        Array.from(
+          document.querySelectorAll<HTMLInputElement>(
+            'input[data-slash-search="1"]:not(:disabled), input[data-product-search="1"]:not(:disabled)',
+          ),
+        ).some((el) => el.getClientRects().length > 0);
+      const slashOpener =
+        e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !editable && !hasLocalSlashSearch;
       if (cmdK || slashOpener) {
         e.preventDefault();
         setOpen((v) => !v);
@@ -197,7 +221,7 @@ export function CommandPalette() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener(SEARCH_OPEN_EVENT, onOpenEvent);
     };
-  }, []);
+  }, [blockedRoute, open]);
 
   useEffect(() => {
     if (open) {
@@ -217,9 +241,11 @@ export function CommandPalette() {
     { enabled: open && term.length > 0, placeholderData: keepPreviousData, staleTime: 30_000 },
   );
 
+  const searchItems = results.data?.results;
+  const isPartialSearch = results.data?.isPartial === true;
   const grouped = useMemo(() => {
     const map = new Map<EntityType, SearchResult[]>();
-    for (const r of results.data ?? []) {
+    for (const r of searchItems ?? []) {
       const arr = map.get(r.type) ?? [];
       arr.push(r);
       map.set(r.type, arr);
@@ -227,11 +253,11 @@ export function CommandPalette() {
     return ENTITY_ORDER
       .map((type) => ({ type, items: map.get(type) ?? [] }))
       .filter((g) => g.items.length);
-  }, [results.data]);
+  }, [searchItems]);
 
   const me = trpc.auth.me.useQuery(undefined, { enabled: open });
   const allowedPages = useMemo(() => {
-    if (!me.data) return PAGES;
+    if (!me.data) return [];
     const effRole = me.data.isOwner ? "admin" : me.data.role;
     const effOverride = (me.data.isOwner ? null : me.data.permissionsOverride ?? null) as PermissionMap | null;
     const effPolicy =
@@ -259,6 +285,8 @@ export function CommandPalette() {
     setLastScannedBarcode(null);
     navigate(href);
   }, [navigate]);
+
+  if (blockedRoute) return null;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -322,9 +350,9 @@ export function CommandPalette() {
             )}
           </div>
           <CommandList>
-            {!term && (
+            {!term && allowedPages.length > 0 && (
               <CommandGroup heading="الصفحات">
-                {PAGES.map((p) => (
+                {allowedPages.map((p) => (
                   <CommandItem key={p.href} value={p.href} onSelect={() => go(p.href)}>
                     <p.icon className="size-4" /> {p.label}
                   </CommandItem>
@@ -335,7 +363,16 @@ export function CommandPalette() {
             {term && results.isLoading && (
               <div className="px-4 py-8 text-center text-sm text-muted-foreground flex flex-col items-center justify-center gap-2">
                 <div className="size-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                <span>جارٍ فحص الباركود والبحث في سجلات النظام…</span>
+                <span>{ACTION_LABELS.loading}</span>
+              </div>
+            )}
+
+            {term && !results.isLoading && isPartialSearch && (
+              <div
+                role="status"
+                className="mx-2 my-1.5 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3 py-1.5 text-xs font-medium text-[var(--sem-warn)]"
+              >
+                انتهت مهلة بعض أقسام البحث — النتائج المعروضة جزئية، يمكنك تضييق عبارة البحث لإعادة المحاولة.
               </div>
             )}
 

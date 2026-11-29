@@ -88,10 +88,10 @@ export async function assertFloatLimitTx(
 }
 
 export async function assertNoStaleOpenParcelsTx(
-  tx: Tx,
-  party: { id: number | string; name: string; maxOpenParcelAgeDays?: number | null },
+  _tx: Tx,
+  _party: { id: number | string; name: string; maxOpenParcelAgeDays?: number | null },
 ): Promise<void> {
-  // تم إزالة حظر الطرود المتأخرة نهائياً بقرار المالك (أيلول 2026) لكونه يسبب توقف تشغيلي تام لعمليات الإسناد.
+  // تم ازالة حظر الطرود المتاخرة نهائيا بقرار المالك لكونه يسبب توقف تشغيلي تام لعمليات الاسناد.
   return;
 }
 

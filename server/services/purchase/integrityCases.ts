@@ -225,3 +225,63 @@ export async function listResolutionCandidates(branchId: number, actor: Actor) {
   assertPurchaseBranch({ branchId }, actor);
   return withTx((tx) => tx.select().from(purchaseIntegrityCases).where(and(eq(purchaseIntegrityCases.branchId, branchId), inArray(purchaseIntegrityCases.status, ["OPEN", "IN_REVIEW", "PENDING_RESOLUTION"]))).orderBy(desc(purchaseIntegrityCases.severity), asc(purchaseIntegrityCases.detectedAt)), { gate: "NONE" });
 }
+
+export async function openSystemPurchaseIntegrityCase(input: {
+  caseKey: string;
+  branchId: number;
+  supplierId?: number | null;
+  purchaseOrderId?: number | null;
+  severity: "HIGH" | "CRITICAL";
+  title: string;
+  description: string;
+  evidence: unknown;
+  reason: string;
+}) {
+  const caseKey = required(input.caseKey, "مفتاح القضية", 180);
+  const title = required(input.title, "عنوان القضية", 255);
+  const description = required(input.description, "وصف القضية", 1000);
+  const reason = required(input.reason, "سبب الفتح", 1000);
+  const evidenceSnapshot = stableCanonical(input.evidence);
+  const evidenceHash = sha256(evidenceSnapshot);
+  return withTx(async (tx) => {
+    const existing = (await tx.select().from(purchaseIntegrityCases).where(eq(purchaseIntegrityCases.caseKey, caseKey)).limit(1))[0];
+    if (existing) return { caseId: Number(existing.id), created: false as const };
+    const caseNumber = `PIC-${input.branchId}-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${sha256(caseKey).slice(0, 16).toUpperCase()}`;
+    const inserted = await tx.insert(purchaseIntegrityCases).values({
+      caseNumber,
+      caseKey,
+      openGuard: `OPEN:${caseKey}`,
+      origin: "SYSTEM",
+      branchId: input.branchId,
+      supplierId: input.supplierId ?? null,
+      purchaseOrderId: input.purchaseOrderId ?? null,
+      code: "OTHER",
+      severity: input.severity,
+      status: "OPEN",
+      title,
+      description,
+      detectedAmount: null,
+      evidenceSnapshot,
+      evidenceHash,
+      openedBy: null,
+    });
+    const caseId = extractInsertId(inserted);
+    const canonical = stableCanonical({ caseKey, evidenceHash, code: "OTHER", severity: input.severity });
+    await tx.insert(purchaseIntegrityCaseEvents).values({
+      eventKey: `OPEN:${caseKey}`,
+      caseId,
+      branchId: input.branchId,
+      eventType: "OPENED",
+      actorType: "SYSTEM",
+      previousStatus: null,
+      newStatus: "OPEN",
+      payloadCanonical: canonical,
+      payloadHash: sha256(canonical),
+      evidenceReference: null,
+      reason,
+      actorId: null,
+      counterpartyActorId: null,
+    });
+    return { caseId, created: true as const };
+  });
+}

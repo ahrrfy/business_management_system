@@ -49,7 +49,10 @@ import {
   lineDiscountExceedsThreshold,
 } from "../billing";
 import { GIFT_APPROVAL_THRESHOLD } from "../gifts/outbound";
+import Decimal from "decimal.js";
 import { money, sumMoney, toDbMoney } from "../money";
+import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
+import { assertDigitalDiscountWithinCaps } from "./mixedCartService";
 import { assertPeriodOpen } from "../periodLockService";
 import type { Actor } from "../tx";
 import {
@@ -473,7 +476,7 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
     margin: string;
     priceVersionId: number;
     student: SaleStudentSnapshot | null;
-    providerReference: string;
+    providerReference: string | null;
   };
   const resolved: Resolved[] = [];
 
@@ -498,6 +501,7 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
         priceValidityHours: digitalOfferings.priceValidityHours,
         providerActive: digitalProviders.isActive,
         settlementMode: digitalProviders.settlementMode,
+        referencePolicy: digitalProviders.referencePolicy,
         branchActive: digitalOfferingBranches.isActive,
         catalogBranchActive: branches.isActive,
         walletId: digitalOfferingBranches.walletId,
@@ -593,16 +597,29 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
       });
     }
 
-    const providerReference = normalizeDigitalSaleReference(line.providerReference);
-    if (!providerReference) {
+    const rawProviderReference = normalizeDigitalSaleReference(line.providerReference);
+    const refPolicy = row.referencePolicy ?? "REQUIRED";
+    if (refPolicy === "REQUIRED" && !rawProviderReference) {
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: `أدخل رقم العملية أو رقم الاشتراك لـ«${row.name}» قبل البيع`,
+        message: appErrorMessage({
+          what: "تعذر تجهيز بيع البطاقة الرقمية",
+          why: `رقم العملية او الاشتراك مطلوب للبطاقة ${row.name}`,
+          doThis: "ادخل رقم العملية او الاشتراك من جهاز المزود ثم اعد المحاولة",
+        }),
       });
     }
-    if (providerReference.length > 120) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: `الرقم المرجعي لـ«${row.name}» أطول من الحد المسموح` });
+    if (rawProviderReference && rawProviderReference.length > 120) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر قبول الرقم المرجعي",
+          why: `الرقم المرجعي للبطاقة ${row.name} يتجاوز الحد الاقصى المسموح`,
+          doThis: "اختصر الرقم المرجعي بحيث لا يتجاوز 120 محرفا ثم اعد المحاولة",
+        }),
+      });
     }
+    const providerReference = refPolicy === "NONE" ? null : (rawProviderReference || null);
 
     let student: SaleStudentSnapshot | null = null;
     if (row.requiresStudentData) {
@@ -642,7 +659,7 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
   }
 
   const referenceKeys = new Set<string>();
-  const baskets = new Map<string, { providerId: number; providerReference: string }>();
+  const baskets = new Map<string, { providerId: number; providerReference: string | null }>();
   for (const r of resolved) {
     const basketKey = r.line.providerBasketKey?.toLowerCase();
     if (basketKey != null) {
@@ -658,11 +675,20 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
       }
       baskets.set(basketKey, { providerId: r.providerId, providerReference: r.providerReference });
     }
-    const key = `${r.providerId}:${r.providerReference.toLocaleLowerCase("en")}`;
-    if (referenceKeys.has(key)) {
-      throw new TRPCError({ code: "CONFLICT", message: "الرقم نفسه مضاف مرتين للمزوّد نفسه في السلة" });
+    if (r.providerReference) {
+      const key = `${r.providerId}:${r.providerReference.toLocaleLowerCase("en")}`;
+      if (referenceKeys.has(key)) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذر تجهيز سلة البطاقات الرقمية",
+            why: "الرقم نفسه مكرر للمزود ذاته داخل السلة",
+            doThis: "راجع ارقام العمليات المدخلة واحذف التكرار قبل البيع",
+          }),
+        });
+      }
+      referenceKeys.add(key);
     }
-    referenceKeys.add(key);
   }
 
   // حجز أرصدة المحافظ المسبقة: **قفلٌ بترتيب walletId تصاعدياً** (منع deadlock)، والكفاية
@@ -675,21 +701,6 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
     needByWallet.set(r.walletId, list);
   }
   const walletIds = Array.from(needByWallet.keys()).sort((a, b) => a - b);
-  const walletIdsByProvider = new Map<number, Set<number>>();
-  for (const r of resolved) {
-    if (r.walletId == null) continue;
-    const set = walletIdsByProvider.get(r.providerId) ?? new Set<number>();
-    set.add(r.walletId);
-    walletIdsByProvider.set(r.providerId, set);
-  }
-  for (const [providerId, ids] of Array.from(walletIdsByProvider.entries())) {
-    if (ids.size > 1) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: `لا تُجمع بطاقات المزوّد ${providerId} من محافظ متعددة في عملية واحدة`,
-      });
-    }
-  }
 
   const expiresAt = new Date(Date.now() + INTENT_TTL_MINUTES * 60_000);
   const checkoutBase = await prepareCheckoutSnapshot(tx, input, actor);
@@ -768,6 +779,24 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
         message: intentOperationError(`${why} ويتطلب اعتماد مدير قبل إصدار أي كرت`, "اطلب اعتماد مدير ثم أعد إعداد العملية، أو صحّح السعر والخصم"),
       });
     }
+    const manualInvoiceDiscount = Decimal.max(
+      money(0),
+      referenceGross.minus(invoiceNet),
+    );
+    if (manualInvoiceDiscount.gt(0)) {
+      const discountApproverId =
+        checkoutBase.priceOverrideApproved === true &&
+        checkoutBase.priceApprovedBy != null
+          ? checkoutBase.priceApprovedBy
+          : actor.userId;
+      const discountAuthority = await loadCurrentOperationalAuthorityTx(tx, discountApproverId);
+      assertDigitalDiscountWithinCaps(
+        discountAuthority,
+        referenceGross,
+        manualInvoiceDiscount,
+        "الفاتورة المختلطة",
+      );
+    }
     expectedTotal = invoicePricing.total;
     if (input.paymentMethod === "CREDIT") {
       if (invoicePayload.payment != null) {
@@ -807,6 +836,27 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
   let creditLimitPreflight: { customerId: number; branchId: number; amount: string } | undefined;
   if (input.paymentMethod === "CREDIT") {
     const customerId = input.customerId!;
+    const opening = await readOpeningWindowState(tx);
+    const creditAuthorizerId =
+      input.creditApprovalCapability === VERIFIED_DIGITAL_CREDIT_APPROVAL &&
+      input.creditApprovedBy != null
+        ? input.creditApprovedBy
+        : actor.userId;
+    const creditAuthority = await loadCurrentOperationalAuthorityTx(tx, creditAuthorizerId);
+    const explicitCreditCap = creditAuthority.explicitCaps?.maxCreditSaleLimitIqd;
+    if (!opening.active && !creditAuthority.isOwner && explicitCreditCap != null) {
+      const creditCap = money(explicitCreditCap);
+      if (money(expectedTotal).gt(creditCap)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تجاوز سقف البيع الاجل المسموح في البطاقات الرقمية",
+            why: `قيمة الفاتورة الاجلة (${money(expectedTotal).toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المعتمد (${creditCap.toFixed(2)} د.ع)`,
+            doThis: "اطلب اعتماد مدير يملك سقف ائتمان كاف او حول الدفع الى نقدي او بطاقة",
+          }),
+        });
+      }
+    }
     if (
       input.creditApprovalCapability === VERIFIED_DIGITAL_CREDIT_APPROVAL &&
       input.creditApprovedBy != null
@@ -826,12 +876,9 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
         notes: "digital-card credit approved before provider issuance",
       });
       creditApprovalId = approval.id;
-    } else {
-      const opening = await readOpeningWindowState(tx);
-      if (!opening.active) {
-        await assertCreditLimit(tx, customerId, expectedTotal, input.branchId, "CREDIT");
-        creditLimitPreflight = { customerId, branchId: input.branchId, amount: expectedTotal };
-      }
+    } else if (!opening.active) {
+      await assertCreditLimit(tx, customerId, expectedTotal, input.branchId, "CREDIT");
+      creditLimitPreflight = { customerId, branchId: input.branchId, amount: expectedTotal };
     }
   }
   const checkoutSnapshot = { ...checkoutBase, creditApprovalId, creditLimitPreflight };
@@ -968,8 +1015,12 @@ async function prepareAdmitted(tx: Tx, input: PrepareInput, actor: DigitalIntent
       .where(eq(digitalWallets.id, walletId))
       .for("update");
     if (!wallet) throw new TRPCError({ code: "NOT_FOUND", message: "المحفظة غير موجودة" });
-    const expectedProviderId = resolved.find((r) => r.walletId === walletId)?.providerId;
-    if (expectedProviderId == null || Number(wallet.providerId) !== expectedProviderId || Number(wallet.branchId) !== input.branchId) {
+    const walletLines = resolved.filter((r) => r.walletId === walletId);
+    if (
+      walletLines.length === 0 ||
+      walletLines.some((r) => r.providerId !== Number(wallet.providerId)) ||
+      Number(wallet.branchId) !== input.branchId
+    ) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: `المحفظة «${wallet.name}» لا تطابق مزوّد البطاقة وفرعها`,
@@ -1283,8 +1334,16 @@ export async function markExecution(
     .innerJoin(suppliers, eq(digitalProviders.supplierId, suppliers.id))
     .where(eq(digitalProviders.id, Number(item.providerId)))
     .limit(1);
-  if (input.status === "SUCCESS" && !ref) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: `أدخل رقم العملية أو الاشتراك لدى «${provider?.name ?? "المزوّد"}»` });
+  const providerRefPolicy = provider?.referencePolicy ?? "REQUIRED";
+  if (input.status === "SUCCESS" && providerRefPolicy === "REQUIRED" && !ref) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذر تاكيد اصدار البطاقة",
+        why: `رقم العملية او الاشتراك مطلوب لدى ${provider?.name ?? "المزود"}`,
+        doThis: "ادخل رقم العملية الظاهر على ايصال جهاز المزود ثم اعد التاكيد",
+      }),
+    });
   }
 
   try {

@@ -27,6 +27,7 @@ export interface CreditApprovalDialogProps {
   onCancel: () => void;
   branchId?: number;
   currentUserId?: number;
+  requestId?: number | string | null;
 }
 
 type TabType = "BARCODE" | "PIN" | "PASSWORD";
@@ -43,6 +44,7 @@ export function CreditApprovalDialog({
   onCancel,
   branchId,
   currentUserId,
+  requestId,
 }: CreditApprovalDialogProps) {
   const modalRef = useModalFocus<HTMLDivElement>();
   const [activeTab, setActiveTab] = useState<TabType>("BARCODE");
@@ -85,10 +87,13 @@ export function CreditApprovalDialog({
     }
   }, [isPending, verifyMutation.isPending]);
 
-  // الاستماع اللحظي لاعتماد المدير عن بُعد لفك حظر الكاشير وإكمال العملية فوراً
+  // الاستماع اللحظي لاعتماد المدير عن بعد فقط عند ارتباطه بطلب جلسة صريح وبيانات تفويض صالحة
   useRealtimeEvent(REALTIME_EVENT_TYPES.APPROVAL_RESOLVED, (event) => {
+    if (requestId == null) return;
+
     const payload = event.payload as {
       entityType?: string;
+      entityId?: number | string | null;
       decision?: string;
       outcome?: string;
       action?: string;
@@ -96,11 +101,14 @@ export function CreditApprovalDialog({
       managerId?: number;
       managerName?: string;
       actorUserId?: number;
+      approvalToken?: string | null;
     } | undefined;
 
     if (!payload) return;
+    if (payload.entityId == null || String(payload.entityId) !== String(requestId)) {
+      return;
+    }
 
-    // حصر الاستجابة على اعتمادات نقاط البيع والمدير فقط دون باقي قطاعات النظام (كالسندات والتسويات)
     const isPosEntity =
       payload.entityType === "pos_manager_verification" ||
       payload.entityType === "sales_control_request" ||
@@ -113,18 +121,23 @@ export function CreditApprovalDialog({
       payload.action === "APPROVE";
     if (!isApproved) return;
 
-    // مطابقة الفرع المالي إن حُدد
     if (branchId != null && payload.branchId != null && payload.branchId !== branchId) {
       return;
     }
 
-    // منع التدافع والتكرار إذا كانت النافذة تُرسل الاعتماد محلياً بالفعل
     if (isSubmittingRef.current || isPending || verifyMutation.isPending) {
       return;
     }
 
-    // إذا كان الحدث موجهاً لكاشير محدد، يجب التأكد من أنه يخص هذا المستخدم
     if (currentUserId != null && payload.actorUserId != null && payload.actorUserId !== currentUserId) {
+      return;
+    }
+
+    const existingApproval: ManagerApprovalInput | undefined =
+      localEmail.trim() && localPwd
+        ? { method: "PASSWORD", email: localEmail.trim(), password: localPwd }
+        : undefined;
+    if (!existingApproval) {
       return;
     }
 
@@ -133,10 +146,6 @@ export function CreditApprovalDialog({
       name: payload.managerName ?? "المدير (اعتماد لحظي)",
     });
     playAnnouncementChime("NORMAL");
-    const existingApproval: ManagerApprovalInput | undefined =
-      localEmail && localPwd
-        ? { method: "PASSWORD", email: localEmail, password: localPwd }
-        : undefined;
     onApprove(existingApproval);
   });
 

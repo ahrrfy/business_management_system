@@ -33,14 +33,6 @@ import {
   DIGITAL_SALE_INTENT_STATUSES,
   digitalSaleIntentStatusLabel,
 } from "./digitalSaleIntentStatus";
-import {
-  ORDER_DEPOSIT_KIND_LABEL,
-  ORDER_DEPOSIT_KINDS,
-  ORDER_DEPOSIT_STATUS_LABEL,
-  ORDER_DEPOSIT_STATUSES,
-  orderDepositKindLabel,
-  orderDepositStatusLabel,
-} from "./orderDeposit";
 import { paymentMethodCompact } from "./terms";
 
 describe("تفاصيل فرق كشف الشركة", () => {
@@ -82,8 +74,6 @@ const DICTIONARIES: readonly {
     values: DELIVERY_LEDGER_ENTRY_TYPES,
     labels: DELIVERY_LEDGER_ENTRY_LABEL,
   },
-  { name: "نوع صف العربون", values: ORDER_DEPOSIT_KINDS, labels: ORDER_DEPOSIT_KIND_LABEL },
-  { name: "حالة احتجاز العربون", values: ORDER_DEPOSIT_STATUSES, labels: ORDER_DEPOSIT_STATUS_LABEL },
   {
     name: "حالة نية البيع الرقمي",
     values: DIGITAL_SALE_INTENT_STATUSES,
@@ -144,11 +134,6 @@ describe("مطابقة القواميس لأعمدة القاعدة", () => {
     expect(deliveryLedgerEntries.entryType.enumValues).toEqual([
       ...DELIVERY_LEDGER_ENTRY_TYPES,
     ]);
-  });
-
-  it("نوع صف العربون وحالته يطابقان عمودَيهما", () => {
-    expect(orderPayments.kind.enumValues).toEqual([...ORDER_DEPOSIT_KINDS]);
-    expect(orderPayments.status.enumValues).toEqual([...ORDER_DEPOSIT_STATUSES]);
   });
 
   it("حالة نية البيع الرقمي تطابق عمود status", () => {
@@ -223,8 +208,6 @@ describe("سلوك دوال العرض على الفارغ والمجهول", ()
     expect(deliveryEventLabel(null)).toBe("—");
     expect(deliveryLedgerEntryLabel("NOPE")).toBe("NOPE");
     expect(deliveryLedgerEntryLabel("")).toBe("—");
-    expect(orderDepositKindLabel("NOPE")).toBe("NOPE");
-    expect(orderDepositStatusLabel(undefined)).toBe("—");
     expect(digitalSaleIntentStatusLabel("NOPE")).toBe("NOPE");
   });
 

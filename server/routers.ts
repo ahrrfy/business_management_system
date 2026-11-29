@@ -81,10 +81,8 @@ import { reservationsRouter } from "./routers/reservationsRouter";
 import { documentDeliveryRouter } from "./routers/documentDeliveryRouter";
 import { announcementsRouter } from "./routers/announcementsRouter";
 import { receptionRouter } from "./routers/receptionRouter";
-import { executiveRouter } from "./routers/executiveRouter";
 import { cashRemediationRouter } from "./routers/cashRemediationRouter";
 import { statutoryAccountingRouter } from "./routers/statutoryAccountingRouter";
-import { workOrderDesignApprovalRouter } from "./routers/workOrderDesignApprovalRouter";
 import { salesPipelineRouter } from "./routers/salesPipelineRouter";
 import { salesControlRouter } from "./routers/salesControlRouter";
 import { purchaseReturnGovernanceRouter } from "./routers/purchaseReturnGovernanceRouter";
@@ -104,7 +102,6 @@ export const appRouter = router({
   system: systemRouter,
   auth: authRouter,
   notifications: notificationsRouter,
-  executive: executiveRouter,
   cashRemediation: cashRemediationRouter,
   statutoryAccounting: statutoryAccountingRouter,
   // العمل دون اتصال (لقطات النموذج المحلي) — الشريحة ٢ من خطة الأوفلاين.
@@ -140,7 +137,6 @@ export const appRouter = router({
   // تُلغي «ثمانية سلوكيات في ثمانية مواضع» بتوحيد الاستفتاء: الشاشة تعرف نوع المستند
   // ومعرّفه، والخادم يفتي بأربعة أسئلة (هل نقد؟ كم؟ من أيّ فرع؟ ما القوائم المتاحة؟).
   refundRails: refundRailsRouter,
-  workOrderDesignApproval: workOrderDesignApprovalRouter,
   customers: customerRouter,
   customerNotes: customerNoteRouter,
   arReminders: arRemindersRouter,

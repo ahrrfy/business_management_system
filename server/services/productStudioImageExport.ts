@@ -20,6 +20,7 @@
 // النسخةُ الأولى استعملت النمط القديم مع `@ts-expect-error` تجاوز تعريفاتٍ صحيحة —
 // فجاز على tsx (يُوفّر default synthetically) وسقط في إنتاج Node ESM بـSyntaxError عند
 // الإقلاع. الجذر: انهيار نشرٍ ٢٥/٨/٢٦ على PR #811 (`archiver does not provide 'default'`).
+import { once } from "node:events";
 import { ZipArchive } from "archiver";
 import type { Response } from "express";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -105,8 +106,8 @@ async function queryExportImages(actor: ProductStudioActor, scope: StudioExportS
         // الخدمات لا تُصوَّر ⇒ لا تُصدَّر (تكامل مع استبعادها من الحملات).
         eq(products.isService, false),
         scopeCondition,
-        actor.operationAuthority && !canCrossBranches(actor)
-          ? actor.branchId == null ? sql`1 = 0` : eq(productImageJobs.branchId, actor.branchId)
+        actor.operationAuthority && !canCrossBranches(actor) && actor.branchId == null
+          ? sql`1 = 0`
           : undefined,
         actor.operationAuthority && actor.scopedOwnerId != null
           ? eq(productImageJobs.assignedTo, actor.scopedOwnerId)
@@ -212,28 +213,59 @@ export async function streamStudioImageExport(
     res.destroy(err as Error);
   });
 
+  let aborted = false;
+  const abortController = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) {
+      aborted = true;
+      abortController.abort();
+      archive.abort();
+    }
+  };
+  res.on("close", onClose);
+
   archive.pipe(res);
   const store = getImageStore();
   let added = 0;
   let skipped = 0;
-  for (const item of items) {
-    try {
-      const stream = await store.getStream(item.objectKey);
-      if (!stream) {
+  try {
+    for (const item of items) {
+      if (aborted || abortController.signal.aborted) break;
+      try {
+        const stream = await store.getStream(item.objectKey, { signal: abortController.signal });
+        if (!stream) {
+          skipped++;
+          continue;
+        }
+        const chunks: Buffer[] = [];
+        for await (const chunk of stream) {
+          if (aborted || abortController.signal.aborted) {
+            stream.destroy();
+            break;
+          }
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        }
+        if (aborted || abortController.signal.aborted) break;
+        const buffer = Buffer.concat(chunks);
+        const baseName = item.variantName
+          ? `${sanitizeFilenamePart(item.productName)}--${sanitizeFilenamePart(item.variantName)}`
+          : sanitizeFilenamePart(item.productName);
+        const filename = uniqueFilename(baseName, extensionForMime(item.mime));
+        archive.append(buffer, { name: filename });
+        added++;
+        if (res.writableNeedDrain && !aborted && !res.writableEnded) {
+          await Promise.race([once(res, "drain"), once(res, "close")]);
+        }
+      } catch (err) {
+        if (aborted || abortController.signal.aborted) break;
+        logger.warn({ err, objectKey: item.objectKey }, "studio-image-export: image fetch failed");
         skipped++;
-        continue;
       }
-      const baseName = item.variantName
-        ? `${sanitizeFilenamePart(item.productName)}--${sanitizeFilenamePart(item.variantName)}`
-        : sanitizeFilenamePart(item.productName);
-      const filename = uniqueFilename(baseName, extensionForMime(item.mime));
-      archive.append(stream, { name: filename });
-      added++;
-    } catch (err) {
-      logger.warn({ err, objectKey: item.objectKey }, "studio-image-export: image fetch failed");
-      skipped++;
     }
+  } finally {
+    res.off("close", onClose);
   }
+  if (aborted) return;
   // «فهرس» صغيرٌ للتوثيق داخل الأرشيف — يفيد المالك في معرفة ما وُجد فعلياً.
   archive.append(
     Buffer.from(

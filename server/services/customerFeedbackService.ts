@@ -32,7 +32,9 @@ import {
   workOrders,
 } from "../../drizzle/schema";
 import { getDb } from "../db";
+import { canCrossBranches } from "../lib/branchAuthority";
 import { logAuditTx } from "./auditService";
+import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
 import { getAiStudioRuntime } from "./imageStudioSettingsService";
 import { requireDb, withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { extractInsertId } from "../lib/insertId";
@@ -515,17 +517,32 @@ export async function issueCustomerInstantGift(
   actor: Actor | MaybeScopedActor,
 ) {
   return withTx(async (tx) => {
-    // التحقق من صحة المبلغ المالي
+    // التحقق من صحة المبلغ المالي وسقف الخصم التشغيلي للموظف
     const amountDec = new Decimal(input.amount.trim() || "0");
     if (!amountDec.isPositive() || amountDec.isZero()) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
           what: "مبلغ قسيمة الهدية غير صالح",
-          why: `المبلغ المدخل (${input.amount}) يجب أن يكون رقماً موجباً أكبر من الصفر`,
-          doThis: "أدخل مبلغاً صحيحاً وموجباً بالدينار العراقي للمتابعة",
+          why: `المبلغ المدخل (${input.amount}) يجب ان يكون رقما موجبا اكبر من الصفر`,
+          doThis: "ادخل مبلغا صحيحا وموجبا بالدينار العراقي للمتابعة",
         }),
       });
+    }
+
+    const authority = await loadCurrentOperationalAuthorityTx(tx, actor.userId);
+    if (!authority.isOwner && authority.caps.maxDiscountAmountIqd !== null) {
+      const maxCap = new Decimal(authority.caps.maxDiscountAmountIqd);
+      if (amountDec.gt(maxCap)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تجاوز السقف المالي المسموح لقسائم الترضية",
+            why: `قيمة القسيمة المطلوبة (${amountDec.toFixed(2)} د.ع) تتجاوز سقف الخصم المعتمد لحسابك (${maxCap.toFixed(2)} د.ع)`,
+            doThis: "قلل مبلغ القسيمة ضمن سقف صلاحيتك او اطلب من المدير الاعلى اصدارها",
+          }),
+        });
+      }
     }
 
     const [customer] = await tx
@@ -550,8 +567,14 @@ export async function issueCustomerInstantGift(
       });
     }
 
-    // البحث عن برنامج الكوبونات الخاص بالإهداء الفوري المطابق لمبلغ القسيمة أو إنشاؤه أصولياً
-    // الكوبونات الفورية عابرة للفروع Cross-Branch (branchId = null)
+    const now = new Date();
+    const daysValid = Math.max(1, input.daysValid ?? 30);
+    const todayBaghdad = baghdadToday(now);
+    const { y, m, d } = parseBusinessYmd(todayBaghdad);
+    const validUntilDate = new Date(Date.UTC(y, m - 1, d + daysValid));
+    const validToYmd = validUntilDate.toISOString().slice(0, 10);
+
+    // عزل برنامج القسائم حسب المبلغ وتاريخ الانتهاء الدقيق حتى لا يفسد اصدار قسيمة قصيرة صلاحية القسائم السابقة
     const existingProgramRow = (
       await tx
         .select({
@@ -570,36 +593,16 @@ export async function issueCustomerInstantGift(
             eq(promotions.type, "AMOUNT"),
             eq(promotions.discountAmount, amountDec.toFixed(2)),
             isNull(couponPrograms.branchId),
+            eq(couponPrograms.validTo, validUntilDate),
           ),
         )
         .limit(1)
     )[0];
 
     let program = existingProgramRow;
-    const now = new Date();
-    const daysValid = Math.max(1, input.daysValid ?? 30);
-    // اشتقاق تاريخ الصلاحية وفق تقويم بغداد التجاري (Baghdad civil calendar day)
-    const todayBaghdad = baghdadToday(now);
-    const { y, m, d } = parseBusinessYmd(todayBaghdad);
-    const validUntilDate = new Date(Date.UTC(y, m - 1, d + daysValid));
-    const validToYmd = validUntilDate.toISOString().slice(0, 10);
-
-    if (existingProgramRow) {
-      const existingValidToYmd = existingProgramRow.validTo
-        ? typeof existingProgramRow.validTo === "string"
-          ? existingProgramRow.validTo
-          : (existingProgramRow.validTo as Date).toISOString().slice(0, 10)
-        : null;
-      if (!existingValidToYmd || existingValidToYmd < validToYmd) {
-        await tx
-          .update(couponPrograms)
-          .set({ validTo: validUntilDate, updatedAt: now })
-          .where(eq(couponPrograms.id, existingProgramRow.id));
-      }
-    } else {
-      // إنشاء Promotion كعرض كوبون أصولي يطابق تماماً قيمة الهدية المحددة (عابر للفروع)
+    if (!program) {
       const [promoInsert] = await tx.insert(promotions).values({
-        name: `قسائم إهداء وترضية (${amountDec.toFixed(0)} د.ع)`,
+        name: `قسائم اهداء وترضية (${amountDec.toFixed(0)} د.ع)`,
         type: "AMOUNT",
         discountAmount: amountDec.toFixed(2),
         discountPercent: "0.00",
@@ -607,6 +610,7 @@ export async function issueCustomerInstantGift(
         effectiveFrom: now,
         effectiveTo: null,
         branchId: null,
+        minOrderSpend: "0.00",
         minLineAmount: "0.00",
         priority: 10,
         isActive: true,
@@ -615,13 +619,11 @@ export async function issueCustomerInstantGift(
         createdAt: now,
         updatedAt: now,
       });
-
       const promoId = extractInsertId(promoInsert);
 
-      // إنشاء برنامج الكوبونات (عابر للفروع ومع ضبط تاريخ الصلاحية)
       const [progInsert] = await tx.insert(couponPrograms).values({
         promotionId: promoId,
-        name: `برنامج إهداء وترضية الزبائن (${amountDec.toFixed(0)} د.ع)`,
+        name: `برنامج اهداء وترضية الزبائن (${amountDec.toFixed(0)} د.ع - ${validToYmd})`,
         branchId: null,
         validFrom: now,
         validTo: validUntilDate,
@@ -630,9 +632,9 @@ export async function issueCustomerInstantGift(
         codePrefix: "GIFT",
         status: "ACTIVE",
         designJson: {
-          title: "قسيمة إهداء خاصة",
+          title: "قسيمة اهداء خاصة",
           subtitle: "المكتبة العربية للطباعة والقرطاسية",
-          terms: "تُستخدم لمرة واحدة على أي فاتورة مبيعات أو أمر شغل",
+          terms: "تستخدم لمرة واحدة على فواتير المبيعات داخل فروعنا او المتجر الالكتروني",
           color: "#059669",
         },
         createdBy: actor.userId,
@@ -698,7 +700,7 @@ export async function issueCustomerInstantGift(
         .set({
           giftCouponId: couponId,
           issueStatus: "RESOLVED",
-          resolutionAction: `تم إهداء الزبون قسيمة هدية وترضية فورية بقيمة ${amountDec.toFixed(0)} د.ع (رمز: ${code})`,
+          resolutionAction: `تم اهداء الزبون قسيمة هدية وترضية فورية بقيمة ${amountDec.toFixed(0)} د.ع (رمز: ${code})${input.notes?.trim() ? ` - ملاحظة: ${input.notes.trim()}` : ""}`,
           resolvedBy: actor.userId,
           resolvedAt: now,
           updatedAt: now,
@@ -720,7 +722,10 @@ export async function issueCustomerInstantGift(
         code,
         customerId: input.customerId,
         amount: amountDec.toFixed(2),
-        reason: input.reason || "ترضية وإهداء الزبون",
+        daysValid,
+        validTo: validToYmd,
+        reason: input.reason || "ترضية واهداء الزبون",
+        notes: input.notes?.trim() || null,
         feedbackId: input.feedbackId ?? null,
       },
     });
@@ -815,18 +820,50 @@ export async function markGoogleReviewInviteSent(
 /**
  * جلب سجل التغذية العكسية والشكاوى مع الكوبونات المرتبطة
  */
-export async function listCustomerFeedback(params?: {
-  customerId?: number;
-  limit?: number;
-}) {
+export async function listCustomerFeedback(
+  params?: {
+    customerId?: number;
+    branchId?: number | null;
+    limit?: number;
+  },
+  actor?: {
+    role: string;
+    branchId?: number | string | null;
+    isOwner?: boolean;
+  },
+) {
   const db = requireDb();
-  const whereCond = params?.customerId
-    ? eq(customerFeedback.customerId, params.customerId)
-    : undefined;
+  const effectiveBranchId =
+    actor && !canCrossBranches(actor)
+      ? actor.branchId != null
+        ? Number(actor.branchId)
+        : -1
+      : params?.branchId != null
+        ? Number(params.branchId)
+        : null;
+  const conds = [];
+  if (params?.customerId != null) {
+    conds.push(eq(customerFeedback.customerId, params.customerId));
+  }
+  if (effectiveBranchId != null) {
+    conds.push(
+      or(
+        eq(customerFeedback.branchId, effectiveBranchId),
+        and(
+          isNull(customerFeedback.branchId),
+          eq(workOrders.branchId, effectiveBranchId),
+        ),
+      )!,
+    );
+  }
+  const whereCond = conds.length > 0 ? and(...conds) : undefined;
   return db
     .select({
       id: customerFeedback.id,
       customerId: customerFeedback.customerId,
+      customerName: customers.name,
+      customerPhone: sql<string | null>`COALESCE(NULLIF(${customers.whatsapp}, ''), NULLIF(${customers.phone}, ''), NULLIF(${customers.phone2}, ''), NULLIF(${customers.phone3}, ''))`,
+      branchId: customerFeedback.branchId,
       workOrderId: customerFeedback.workOrderId,
       workOrderNumber: workOrders.orderNumber,
       rating: customerFeedback.rating,
@@ -842,6 +879,7 @@ export async function listCustomerFeedback(params?: {
       giftCouponCode: coupons.code,
     })
     .from(customerFeedback)
+    .leftJoin(customers, eq(customers.id, customerFeedback.customerId))
     .leftJoin(coupons, eq(coupons.id, customerFeedback.giftCouponId))
     .leftJoin(workOrders, eq(workOrders.id, customerFeedback.workOrderId))
     .where(whereCond)

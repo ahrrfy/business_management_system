@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -17,14 +18,28 @@ import {
 
 export function ProductRelatedProductsEditor({
   productId,
+  onDirtyChange,
 }: {
   productId: number;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
-  return <RelatedProductsSession key={productId} productId={productId} />;
+  return <RelatedProductsSession key={productId} productId={productId} onDirtyChange={onDirtyChange} />;
 }
 
-function RelatedProductsSession({ productId }: { productId: number }) {
+function RelatedProductsSession({
+  productId,
+  onDirtyChange,
+}: {
+  productId: number;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const model = useRelatedProductsEditor(productId);
+  const onDirtyRef = useRef(onDirtyChange);
+  onDirtyRef.current = onDirtyChange;
+  useEffect(() => {
+    onDirtyRef.current?.(model.dirty);
+    return () => onDirtyRef.current?.(false);
+  }, [model.dirty]);
   const idPrefix = React.useId();
   return (
     <Card>
@@ -47,7 +62,7 @@ function RelatedProductsSession({ productId }: { productId: number }) {
           <>
             {model.relationsQ.isLoading && (
               <p role="status" className="text-sm">
-                جارٍ تحميل العلاقات…
+                {ACTION_LABELS.loading}
               </p>
             )}
             {model.relationsQ.isError && (
@@ -100,7 +115,7 @@ function RelatedProductsSession({ productId }: { productId: number }) {
                     role="status"
                     className="p-3 text-xs text-muted-foreground"
                   >
-                    جارٍ البحث…
+                    {ACTION_LABELS.loading}
                   </p>
                 ) : model.results.length ? (
                   model.results.map((item) => (

@@ -47,7 +47,6 @@ describe("عقد API لفروقات النقد", () => {
       "propose",
       "registerEvidence",
       "reject",
-      "responsibleUsers",
     ]);
   });
 

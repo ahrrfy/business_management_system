@@ -51,6 +51,54 @@ if (process.env.BACKUP_REQUIRE_MOUNTPOINT) {
   }
 }
 
+const allCompanies = process.argv.includes("--all-companies");
+if (allCompanies && process.env.BACKUP_ALL_COMPANIES_CHILD !== "1") {
+  const controlUrl = process.env.CONTROL_DATABASE_URL?.trim();
+  if (!controlUrl) {
+    console.error("✗ الخيار --all-companies يتطلب ضبط CONTROL_DATABASE_URL لتعداد قواعد الشركات النشطة.");
+    process.exit(1);
+  }
+  let controlConn;
+  try {
+    const mysql = await import("mysql2/promise");
+    controlConn = await mysql.default.createConnection(controlUrl);
+    const [rows] = await controlConn.query(
+      "SELECT slug, dbName, databaseUrl FROM companies WHERE isActive = 1 ORDER BY id ASC",
+    );
+    const activeCompanies = Array.isArray(rows) ? rows : [];
+    if (activeCompanies.length === 0) {
+      console.error("✗ لم يعثر على اي شركة نشطة في قاعدة التحكم لنسخها احتياطيا.");
+      process.exit(1);
+    }
+    const forwardedArgs = process.argv.slice(2).filter((arg) => arg !== "--all-companies");
+    const selfPath = fileURLToPath(import.meta.url);
+    for (const company of activeCompanies) {
+      const companyUrl = String(company.databaseUrl ?? "").trim();
+      if (!companyUrl) {
+        console.error(`✗ الشركة النشطة ${company.slug ?? company.dbName ?? "unknown"} بلا عنوان قاعدة بيانات صالح.`);
+        process.exit(1);
+      }
+      const childRes = spawnSync(process.execPath, [selfPath, ...forwardedArgs], {
+        stdio: "inherit",
+        env: {
+          ...process.env,
+          BACKUP_TARGET_URL: companyUrl,
+          BACKUP_ALL_COMPANIES_CHILD: "1",
+        },
+      });
+      if ((childRes.status ?? 1) !== 0) {
+        process.exit(childRes.status ?? 1);
+      }
+    }
+    process.exit(0);
+  } catch (err) {
+    console.error("✗ فشل تعداد قواعد الشركات النشطة للنسخ الاحتياطي:", err?.message ?? err);
+    process.exit(1);
+  } finally {
+    await controlConn?.end().catch(() => {});
+  }
+}
+
 const container = process.env.DB_CONTAINER ?? "erp-mysql";
 const backupDir = process.env.BACKUP_DIR ?? "backups";
 const noRotate = process.argv.includes("--no-rotate");

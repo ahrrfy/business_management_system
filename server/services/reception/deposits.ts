@@ -19,6 +19,7 @@ import { appErrorMessage } from "@shared/errors";
 import { moduleAccessAllowed, type PermissionMap } from "@shared/permissions";
 import { and, eq, sql } from "drizzle-orm";
 import {
+  externalPaymentAttempts,
   orderPayments,
   receptionDraftLines,
   receptionDrafts,
@@ -30,6 +31,7 @@ import { extractInsertId } from "../../lib/insertId";
 import { findIdempotentRefId, recordIdempotencyKey } from "../idempotency";
 import { postEntry } from "../ledgerService";
 import { assertPosPaymentMethodEnabled } from "../posPaymentPolicy";
+import { lockConfirmedExternalPaymentAttempt } from "../posExternalPayment";
 import { createPostingIntent, creditLine, debitLine } from "../accounting/postingEngine";
 import { money, round2, toDbMoney } from "../money";
 import {
@@ -75,6 +77,9 @@ export interface CollectDepositInput {
   amount: string;
   method: DepositMethod;
   reference?: string | null;
+  externalPaymentAttemptId?: number | null;
+  externalPaymentDeviceId?: string | null;
+  enforceExternalPaymentProof?: boolean;
   /** ش٥ — هاتف مُرسِل رصيد الاتصال (اختياريّ، لتحويل الرصيد المباشر؛ يُطبَّع خادمياً). */
   telecomSenderPhone?: string | null;
   clientRequestId: string;
@@ -180,7 +185,7 @@ export async function collectDeposit(input: CollectDepositInput, actor: Actor & 
         }),
       });
     }
-    const elevated = actor.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران
+    const elevated = actor.role === "admin" || actor.isOwner === true;
     if (!elevated && Number(draft.branchId) !== Number(actor.branchId)) {
       throw new TRPCError({
         code: "FORBIDDEN",
@@ -272,20 +277,87 @@ export async function collectDeposit(input: CollectDepositInput, actor: Actor & 
 
     // ٤) الإيصال + القيد — مرآة عربون أمر الشغل (بلا partyType/partyId: ليس سنداً مستقلاً
     //    يظهر في كشف العميل، وقارئ reconcile يستثنيه عبر orderPayments — holdReceipts.ts).
-    const rRes = await tx.insert(receipts).values({
-      branchId: Number(draft.branchId),
-      shiftId: Number(myShift.id),
-      direction: "IN",
-      amount: toDbMoney(amountD),
-      paymentMethod: input.method,
-      referenceNumber: input.reference?.trim() || null,
-      telecomSenderPhone: telecomPhone,
-      cashBucket: input.method === "CASH" ? "DRAWER" : null,
-      status: "COMPLETED",
-      description: `عربون طلب محفوظ ${draft.draftNumber}`,
-      createdBy: actor.userId,
-    });
-    const receiptId = extractInsertId(rRes);
+    if (
+      input.enforceExternalPaymentProof &&
+      input.method !== "CASH" &&
+      input.method !== "TELECOM" &&
+      (!input.externalPaymentAttemptId || !input.externalPaymentDeviceId)
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر قبض العربون دون محاولة دفع خارجية مؤكدة",
+          why: "القبض بالبطاقة او التحويل او المحفظة يتطلب محاولة دفع مؤكدة مرتبطة بالجهاز",
+          doThis: "اكد نجاح عملية الدفع الخارجي اولا ثم اعد حفظ سند العربون",
+        }),
+      });
+    }
+    const writeDepositReceipt = async (resolvedRef: string | null) => {
+      const rRes = await tx.insert(receipts).values({
+        branchId: Number(draft.branchId),
+        shiftId: Number(myShift.id),
+        direction: "IN",
+        amount: toDbMoney(amountD),
+        paymentMethod: input.method,
+        referenceNumber: resolvedRef,
+        telecomSenderPhone: telecomPhone,
+        cashBucket: input.method === "CASH" ? "DRAWER" : null,
+        status: "COMPLETED",
+        description: `عربون طلب محفوظ ${draft.draftNumber}`,
+        createdBy: actor.userId,
+      });
+      return extractInsertId(rRes);
+    };
+    let effectiveReference = input.reference?.trim() || null;
+    let receiptId: number;
+    if (
+      input.method !== "CASH" &&
+      input.method !== "TELECOM" &&
+      input.externalPaymentAttemptId != null
+    ) {
+      const attempt = await lockConfirmedExternalPaymentAttempt(
+        tx,
+        {
+          branchId: Number(draft.branchId),
+          channel: "PRINT_POS",
+          method: input.method,
+          amount: toDbMoney(amountD),
+          attemptId: input.externalPaymentAttemptId,
+          deviceId: input.externalPaymentDeviceId ?? null,
+        },
+        actor,
+      );
+      effectiveReference = attempt.externalReference;
+      receiptId = await writeDepositReceipt(attempt.externalReference);
+      const consumeRes = await tx
+        .update(externalPaymentAttempts)
+        .set({ receiptId, consumedAt: new Date() })
+        .where(
+          and(
+            eq(externalPaymentAttempts.id, Number(attempt.id)),
+            eq(externalPaymentAttempts.state, "CONFIRMED"),
+            sql`${externalPaymentAttempts.invoiceId} IS NULL`,
+            sql`${externalPaymentAttempts.receiptId} IS NULL`,
+          ),
+        );
+      const consumedRows = Number(
+        (consumeRes as unknown as [{ affectedRows?: number }])?.[0]?.affectedRows ??
+          (consumeRes as unknown as { affectedRows?: number })?.affectedRows ??
+          0,
+      );
+      if (consumedRows !== 1) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذر استهلاك محاولة الدفع الخارجي للعربون",
+            why: "تم استهلاك محاولة الدفع هذه مسبقا او تغيرت حالتها اثناء الحفظ",
+            doThis: "اعد تحديث الشاشة وتحقق من سجل العرابين قبل اعادة المحاولة",
+          }),
+        });
+      }
+    } else {
+      receiptId = await writeDepositReceipt(effectiveReference);
+    }
     const depositAssetRole = paymentAssetRole(input.method, input.method === "CASH" ? "DRAWER" : null, "IN");
     const depositPostingSource = {
       roleDebits: { [depositAssetRole]: amountD },
@@ -312,7 +384,7 @@ export async function collectDeposit(input: CollectDepositInput, actor: Actor & 
       receiptId,
       shiftId: Number(myShift.id),
       status: "HELD",
-      referenceNumber: input.reference?.trim() || null,
+      referenceNumber: effectiveReference,
       clientRequestId: input.clientRequestId,
       createdBy: actor.userId,
     });
@@ -488,7 +560,7 @@ export async function refundDeposit(
       await tx.select().from(orderPayments).where(eq(orderPayments.id, input.paymentId)).for("update").limit(1)
     )[0]!;
 
-    const elevated = actor.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط يعبُران
+    const elevated = actor.role === "admin" || actor.isOwner === true;
     if (!elevated && Number(draft.branchId) !== Number(actor.branchId)) {
       throw new TRPCError({
         code: "FORBIDDEN",

@@ -578,14 +578,24 @@ describe("اعتماد المدير الشامل — باركود الشارة،
       });
       expect(changeRes.success).toBe(true);
 
-      // توليد شارة ذاتياً
-      const genRes = await caller.users.generateMyBadgeBarcode();
+      await expect(
+        caller.users.generateMyBadgeBarcode({ currentPassword: "WrongPassword999!" }),
+      ).rejects.toThrow(/كلمة المرور الحالية غير صحيحة/);
+
+      const genRes = await caller.users.generateMyBadgeBarcode({
+        currentPassword: "ManagerPass123!",
+      });
       expect(genRes.barcode).toMatch(/^MGR-3-\d{16}$/);
       const freshAfterGen = await userById(3);
       expect(freshAfterGen?.badgeBarcode).toBe(hashBadgeBarcode(genRes.barcode));
 
-      // إلغاء الشارة ذاتياً
-      const clearRes = await caller.users.clearMyBadgeBarcode();
+      await expect(
+        caller.users.clearMyBadgeBarcode({ currentPassword: "WrongPassword999!" }),
+      ).rejects.toThrow(/كلمة المرور الحالية غير صحيحة/);
+
+      const clearRes = await caller.users.clearMyBadgeBarcode({
+        currentPassword: "ManagerPass123!",
+      });
       expect(clearRes.success).toBe(true);
     });
   });

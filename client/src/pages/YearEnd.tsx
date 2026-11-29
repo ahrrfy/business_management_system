@@ -69,8 +69,10 @@ export function pendingDecemberRequests(
 export function checkerEligibleRequests(
   rows: readonly YearEndCloseRequestLike[],
   reviewerId: number | undefined,
+  isOwner = false,
 ): YearEndCloseRequestLike[] {
   if (reviewerId == null) return [];
+  if (isOwner) return [...rows];
   return rows.filter((row) => row.requestedBy !== reviewerId);
 }
 
@@ -176,8 +178,13 @@ export default function YearEndPage() {
     [requests.data, year],
   );
   const eligibleRequests = useMemo(
-    () => checkerEligibleRequests(matchingRequests, me.data?.id),
-    [matchingRequests, me.data?.id],
+    () =>
+      checkerEligibleRequests(
+        matchingRequests,
+        me.data?.id,
+        me.data?.isOwner === true,
+      ),
+    [matchingRequests, me.data?.id, me.data?.isOwner],
   );
   useEffect(() => {
     setYear(deepLinkSelection.year);

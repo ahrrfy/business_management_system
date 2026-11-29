@@ -50,12 +50,22 @@ const advanceRepaymentEvidence = z.object({
   clientRequestId: z.string().trim().min(8).max(80).regex(/^[A-Za-z0-9._:-]+$/),
 });
 
-function scopedPayrollBranch(user: {
-  isOwner?: boolean | null;
-  role: string;
-  branchId?: number | null;
-}): number | undefined {
+function scopedPayrollBranch(
+  user: {
+    isOwner?: boolean | null;
+    role: string;
+    branchId?: number | null;
+  },
+  allowCentralRead = false,
+): number | undefined {
   if (user.isOwner || user.role === "admin") return undefined;
+  if (
+    allowCentralRead &&
+    user.branchId == null &&
+    (user.role === "accountant" || user.role === "auditor")
+  ) {
+    return undefined;
+  }
   const branchId = Number(user.branchId ?? 0);
   if (!Number.isInteger(branchId) || branchId <= 0) {
     throw new TRPCError({ code: "FORBIDDEN", message: "نطاق الفرع مطلوب." });
@@ -220,13 +230,25 @@ export const payrollRouter = router({
         }
 
         const penalty = (await readLockedPenaltyBreakdownsTx(tx, [run], [Number(row.id)])).get(Number(row.id));
+        const legalSettings = (run.legalPolicySnapshot as { settings?: { socialSecurityEmployeeRate?: string | number | null } } | null)?.settings;
+        const socialSecurityEmployeeRate =
+          legalSettings?.socialSecurityEmployeeRate != null
+            ? String(legalSettings.socialSecurityEmployeeRate)
+            : null;
         return {
           employee: emp,
-          item: { ...row, penaltyDeduction: penalty?.penaltyDeduction ?? (row.penaltySnapshotComplete ? "0.00" : null), penaltyLines: penalty?.penaltyLines ?? [] },
+          item: {
+            ...row,
+            socialSecurityEmployeeRate,
+            penaltyDeduction: penalty?.penaltyDeduction ?? (row.penaltySnapshotComplete ? "0.00" : null),
+            penaltyLines: penalty?.penaltyLines ?? [],
+          },
         };
 
       });
     }),
+
+  myPayslips: selfServiceProcedure.query(({ ctx }) => svc.listMyPayslips(ctx.user.id)),
 
   list: ownerHrRead.query(() => svc.listRuns()),
 
@@ -452,6 +474,8 @@ export const payrollRouter = router({
       reason: z.string().trim().min(5).max(255),
       returnedAt: ymd.nullish(),
       referenceNumber: z.string().trim().max(100).nullish(),
+      cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+      shiftId: z.number().int().positive().nullish(),
     }))
     .mutation(async ({ input, ctx }) => {
       const result = await svc.returnSalaryPayment(input, {
@@ -682,14 +706,14 @@ export const payrollRouter = router({
         .optional(),
     )
     .query(({ input, ctx }) => {
-      const branchId = scopedPayrollBranch(ctx.user);
+      const branchId = scopedPayrollBranch(ctx.user, true);
       return adv.listAdvances(branchId == null ? input : { ...(input ?? {}), branchId });
     }),
 
   advanceBalance: hrRead
     .input(z.object({ employeeId: z.number().int().positive() }))
     .query(async ({ input, ctx }) => {
-      const branchId = scopedPayrollBranch(ctx.user);
+      const branchId = scopedPayrollBranch(ctx.user, true);
       const [balance, capacity] = await Promise.all([
         adv.employeeBalance(input.employeeId, branchId),
         getEmployeeAdvanceCapacity({
@@ -715,10 +739,6 @@ export const payrollRouter = router({
       const scoped = branchId == null ? input : { ...(input ?? {}), branchId };
       return adv.listAdvanceRepaymentRequests(scoped);
     }),
-
-  advanceRepaymentRequest: hrRead
-    .input(z.object({ id: z.number().int().positive() }))
-    .query(({ input, ctx }) => adv.getAdvanceRepaymentRequest(input.id, scopedPayrollBranch(ctx.user))),
 
   advanceRepaymentLedger: hrRead
     .input(z.object({
@@ -838,6 +858,7 @@ export const payrollRouter = router({
           installmentsCount: input.installmentsCount,
           monthlyDeduction: input.monthlyDeduction,
           reason: input.note,
+          attachmentUrl: input.attachmentUrl,
           clientRequestId: input.clientRequestId,
         },
       );

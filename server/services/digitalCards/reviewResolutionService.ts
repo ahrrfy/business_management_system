@@ -548,7 +548,12 @@ export async function rejectResolution(
   });
 }
 
-export async function getReviewDetails(db: DB, intentId: number, branchId: number | null) {
+export async function getReviewDetails(
+  db: DB,
+  intentId: number,
+  branchId: number | null,
+  options?: { includeCost?: boolean },
+) {
   const confirmer = alias(users, "digitalReviewConfirmer");
   const requester = alias(users, "digitalReviewRequester");
   const reviewer = alias(users, "digitalReviewReviewer");
@@ -673,5 +678,8 @@ export async function getReviewDetails(db: DB, intentId: number, branchId: numbe
     status: digitalIntentSettlements.status }).from(digitalIntentSettlements).where(eq(digitalIntentSettlements.intentId, intentId)).limit(1);
   const [refundEvidence] = await db.select({ refundId: digitalRefundPayments.id, method: digitalRefundPayments.method, reference: digitalRefundPayments.normalizedReference,
     status: digitalRefundPayments.status, reservationExpiresAt: digitalRefundPayments.reservationExpiresAt }).from(digitalRefundPayments).where(eq(digitalRefundPayments.intentId, intentId)).limit(1);
-  return { intent, items, timeline, settlement: settlement ? { ...settlement, refundEvidence: refundEvidence ?? null } : null, resolution: resolution ? { ...resolution, items: resolutionItems } : null };
+  const safeItems = options?.includeCost === false
+    ? items.map((item) => ({ ...item, providerShare: null }))
+    : items;
+  return { intent, items: safeItems, timeline, settlement: settlement ? { ...settlement, refundEvidence: refundEvidence ?? null } : null, resolution: resolution ? { ...resolution, items: resolutionItems } : null };
 }

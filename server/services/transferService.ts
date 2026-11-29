@@ -20,7 +20,8 @@ import { addBaseQuantityChecked } from "./inventory/transitProjection";
 import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "./idempotency";
 import { adjustSupplierBalance, postEntry } from "./ledgerService";
 import { createPostingIntent, creditLine, debitLine } from "./accounting/postingEngine";
-import { money } from "./money";
+import { money, round2 } from "./money";
+import { assertPeriodOpen } from "./periodLockService";
 import { nextCounterValue } from "./numbering";
 import { extractInsertId } from "../lib/insertId";
 import { classifyVariants, getBundleDefinitions, type BundleComponentRow } from "./bundleService";
@@ -675,6 +676,8 @@ export async function receiveStockTransfer(tx: Tx, a: ReceiveTransferArgs) {
   }
 
   const operationalDiscrepancy = subtractQuantities(doc.totalSentBase, totalReceivedBase);
+  const lockVariantIds = Array.from(settlement.sent.keys()).sort((x, y) => x - y);
+  await lockTransferBranchStock(tx, lockVariantIds, [Number(doc.fromBranchId), Number(doc.toBranchId)]);
   for (const variantId of Array.from(receivedByVariant.keys()).sort((a, b) => a - b)) {
     await applyMovement(tx, {
       variantId,
@@ -739,7 +742,15 @@ export async function receiveStockTransfer(tx: Tx, a: ReceiveTransferArgs) {
       );
     }
 
-    if (!ownedLossValue.isZero()) {
+    ownedLossValue = round2(ownedLossValue);
+    const consignorIdsWithLoss = Array.from(consignmentLossByConsignor.keys())
+      .sort((a, b) => a - b)
+      .filter((cid) => round2(consignmentLossByConsignor.get(cid)!).gt(0));
+    if (ownedLossValue.gt(0) || consignorIdsWithLoss.length > 0) {
+      await assertPeriodOpen(tx, new Date());
+    }
+
+    if (ownedLossValue.gt(0)) {
       const postingSourceComponents = {
         roleDebits: { LOSSES: ownedLossValue },
         roleCredits: { INVENTORY: ownedLossValue },
@@ -783,7 +794,7 @@ export async function receiveStockTransfer(tx: Tx, a: ReceiveTransferArgs) {
       }
     }
     for (const consignorId of consignorIds) {
-      const amount = consignmentLossByConsignor.get(consignorId)!;
+      const amount = round2(consignmentLossByConsignor.get(consignorId)!);
       if (amount.lte(0)) continue;
       const postingSourceComponents = {
         roleDebits: { LOSSES: amount },
@@ -841,7 +852,12 @@ export async function cancelStockTransfer(tx: Tx, a: { transferId: number; actor
   const settlement = await lockTransferSettlementScope(tx, a.transferId);
   const { doc, scope: economicScope, sent: restoreByVariant } = settlement;
   assertBranchActor(a.actor, Number(doc.fromBranchId), "إلغاء التحويل حصريّ لموظفي الفرع المرسل");
-  if (doc.status !== "IN_TRANSIT") throw new TRPCError({ code: "CONFLICT", message: "لا يُلغى إلا سندٌ ما يزال بالطريق" });
+  if (doc.status !== "IN_TRANSIT") throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذر الغاء سند التحويل", why: "لا يلغى الا سند ما يزال بالطريق", doThis: "حدث شاشة التحويلات لمراجعة حالة السند الحالية" }) });
+  await lockTransferBranchStock(
+    tx,
+    Array.from(restoreByVariant.keys()).sort((x, y) => x - y),
+    [Number(doc.fromBranchId), Number(doc.toBranchId)],
+  );
   await changeEconomicTransit(tx, economicScope, Number(doc.fromBranchId), restoreByVariant, -1);
   for (const variantId of Array.from(restoreByVariant.keys()).sort((a, b) => a - b)) {
     await applyMovement(tx, {

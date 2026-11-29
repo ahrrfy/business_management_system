@@ -18,16 +18,13 @@ import { EmptyState } from "@/components/EmptyState";
 import { fmtDate } from "@/lib/date";
 import { D, fmt } from "@/lib/money";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
-import { Building2, ExternalLink, FileText, RotateCcw, ShieldCheck, User, UserCheck } from "lucide-react";
+import { Building2, CheckCircle2, ExternalLink, FileText, Pencil, RotateCcw, ShieldCheck, Trash2, User, UserCheck } from "lucide-react";
 import { Link } from "wouter";
 import { CopyInline } from "@/components/CopyButton";
 import { cn } from "@/lib/utils";
 import { getPurchaseSettlementIntentLabel } from "@shared/purchaseSettlement";
 
 type SupplierInvoiceDetailOutput = NonNullable<RouterOutputs["supplierInvoiceApproval"]["get"]>;
-type InvoiceLine = SupplierInvoiceDetailOutput["lines"][number];
-
-
 
 const STATUS_CLASS: Record<string, string> = {
   DRAFT: "badge-status-pending",
@@ -35,6 +32,7 @@ const STATUS_CLASS: Record<string, string> = {
   MATCHED: "badge-status-info",
   POSTED: "badge-status-active",
   REVERSED: "badge-status-cancelled",
+  VOIDED: "badge-status-cancelled",
 };
 
 const SETTLEMENT_LABEL: Record<string, string> = {
@@ -52,11 +50,19 @@ export function SupplierInvoiceDetailDrawer({
   open,
   onClose,
   onRequestReversal,
+  onRequestPost,
+  onEditDraft,
+  onVoidDraft,
+  onRunMatch,
 }: {
   supplierInvoiceId: number | null;
   open: boolean;
   onClose: () => void;
   onRequestReversal?: (invoice: SupplierInvoiceDetailOutput["invoice"]) => void;
+  onRequestPost?: (invoice: SupplierInvoiceDetailOutput["invoice"]) => void;
+  onEditDraft?: (detail: SupplierInvoiceDetailOutput) => void;
+  onVoidDraft?: (invoice: SupplierInvoiceDetailOutput["invoice"]) => void;
+  onRunMatch?: (invoice: SupplierInvoiceDetailOutput["invoice"]) => void;
 }) {
   const [activeTab, setActiveTab] = useState<"items" | "governance">("items");
 
@@ -70,7 +76,13 @@ export function SupplierInvoiceDetailDrawer({
   const lines = data?.lines ?? [];
   const matches = data?.matches ?? [];
   const approvals = data?.approvals ?? [];
+  const draftRevisions = data?.draftRevisions ?? [];
 
+  const isVoided = inv?.draftState === "VOIDED";
+  const effectiveStatus = isVoided ? "VOIDED" : (inv?.status ?? "");
+  const effectiveLabel = isVoided
+    ? "ملغاة (مسودة)"
+    : (inv?.status ? SUPPLIER_INVOICE_STATUS_LABEL[inv.status] ?? inv.status : "");
   const currencySymbol = inv?.currency === "USD" ? "$" : "د.ع";
 
   return (
@@ -96,23 +108,36 @@ export function SupplierInvoiceDetailDrawer({
                 </div>
               )}
             </div>
-            {inv?.status && (
-              <span className={cn("px-2.5 py-1 text-xs rounded-md font-semibold w-fit", STATUS_CLASS[inv.status] ?? "bg-muted")}>
-                {SUPPLIER_INVOICE_STATUS_LABEL[inv.status] ?? inv.status}
+            {effectiveStatus && (
+              <span className={cn("px-2.5 py-1 text-xs rounded-md font-semibold w-fit", STATUS_CLASS[effectiveStatus] ?? "bg-muted")}>
+                {effectiveLabel}
               </span>
             )}
           </div>
         </SheetHeader>
 
-        {query.isLoading ? <LoadingState message="جارٍ تحميل تفاصيل الفاتورة…" /> : null}
+        {query.isLoading ? <LoadingState message="جار تحميل تفاصيل الفاتورة..." /> : null}
         {query.error ? <ErrorState message={query.error.message} /> : null}
         {!query.isLoading && !query.error && !inv ? (
-          <EmptyState title="الفاتورة غير موجودة" description="تعذّر العثور على بيانات الفاتورة المطلوبة." />
+          <EmptyState title="الفاتورة غير موجودة" description="تعذر العثور على بيانات الفاتورة المطلوبة." />
         ) : null}
 
         {inv && (
           <div className="space-y-5">
-            {/* بطاقات البيانات الأساسية */}
+            {isVoided && inv.voidReason ? (
+              <div className="rounded-md border p-3 text-xs bg-muted/30 space-y-1">
+                <div className="font-semibold text-destructive">تم الغاء هذه المسودة نظاميا</div>
+                <div className="text-muted-foreground">سبب الالغاء: {inv.voidReason}</div>
+              </div>
+            ) : null}
+
+            {!isVoided && inv.status === "ON_HOLD" && inv.holdReason ? (
+              <div className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-3 text-xs text-[var(--sem-warn)] space-y-1">
+                <div className="font-semibold">الفاتورة محجوزة بعد المطابقة الثلاثية</div>
+                <div>{inv.holdReason}</div>
+              </div>
+            ) : null}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Card>
                 <CardContent className="p-3.5 space-y-2 text-xs">
@@ -127,7 +152,7 @@ export function SupplierInvoiceDetailDrawer({
                   )}
                   {inv.purchaseOrderNumber && (
                     <div className="flex items-center gap-1 pt-1 border-t">
-                      <span className="text-muted-foreground">أمر الشراء المرتبط:</span>
+                      <span className="text-muted-foreground">امر الشراء المرتبط:</span>
                       <Link
                         href={`/purchases/${inv.purchaseOrderId ?? ""}`}
                         className="font-mono text-primary font-semibold hover:underline inline-flex items-center gap-1"
@@ -168,12 +193,11 @@ export function SupplierInvoiceDetailDrawer({
               </Card>
             </div>
 
-            {/* الموظفون المنفذون */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-muted/30 p-3 rounded-lg border">
               <div className="flex items-center gap-2">
                 <User aria-hidden className="size-4 text-muted-foreground shrink-0" />
                 <div className="space-y-0.5">
-                  <div className="text-muted-foreground">أنشأها:</div>
+                  <div className="text-muted-foreground">انشاها:</div>
                   <div className="font-semibold text-foreground">{inv.createdByName ?? "—"}</div>
                 </div>
               </div>
@@ -189,18 +213,17 @@ export function SupplierInvoiceDetailDrawer({
               <div className="flex items-center gap-2">
                 <UserCheck aria-hidden className="size-4 text-muted-foreground shrink-0" />
                 <div className="space-y-0.5">
-                  <div className="text-muted-foreground">رحّلها:</div>
+                  <div className="text-muted-foreground">رحلها:</div>
                   <div className="font-semibold text-foreground">
                     {inv.postedByName ??
                       (inv.isAutoPostedFromPo || inv.status === "POSTED"
-                        ? "ترحيل آلي للنظام عند الاعتماد"
-                        : "لم تُرحّل بعد")}
+                        ? "ترحيل الي للنظام عند الاعتماد"
+                        : "لم ترحل بعد")}
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* ملخص المبالغ والمالية */}
             <Card className="bg-muted/15 border">
               <CardContent className="p-3.5 space-y-2 text-xs">
                 <div className="flex items-center justify-between text-muted-foreground">
@@ -226,7 +249,7 @@ export function SupplierInvoiceDetailDrawer({
                   </div>
                 ) : null}
                 <div className="flex items-center justify-between pt-2 border-t text-sm font-bold">
-                  <span>إجمالي الفاتورة الصافي:</span>
+                  <span>اجمالي الفاتورة الصافي:</span>
                   <span className="font-mono text-primary text-base" dir="ltr">
                     {fmt(inv.totalAmount)} {currencySymbol}
                   </span>
@@ -234,7 +257,6 @@ export function SupplierInvoiceDetailDrawer({
               </CardContent>
             </Card>
 
-            {/* التبويبات للبنود وسجل الحوكمة */}
             <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as "items" | "governance")} className="w-full">
               <TabsList className="grid w-full grid-cols-2">
                 <TabsTrigger value="items" className="flex items-center gap-1.5">
@@ -243,7 +265,7 @@ export function SupplierInvoiceDetailDrawer({
                 </TabsTrigger>
                 <TabsTrigger value="governance" className="flex items-center gap-1.5">
                   <ShieldCheck aria-hidden className="size-4" />
-                  <span>المطابقة والاعتمادات ({approvals.length + matches.length})</span>
+                  <span>المطابقة والاعتمادات ({approvals.length + matches.length + draftRevisions.length})</span>
                 </TabsTrigger>
               </TabsList>
 
@@ -261,7 +283,7 @@ export function SupplierInvoiceDetailDrawer({
                           <TableHead className="p-2.5 text-start">الصنف / الوصف</TableHead>
                           <TableHead className="p-2.5 text-center">الكمية</TableHead>
                           <TableHead className="p-2.5 text-end">سعر الوحدة</TableHead>
-                          <TableHead className="p-2.5 text-end">الإجمالي</TableHead>
+                          <TableHead className="p-2.5 text-end">الاجمالي</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -291,7 +313,7 @@ export function SupplierInvoiceDetailDrawer({
                   <div className="text-xs font-semibold text-muted-foreground">طلبات الاعتماد والعكس:</div>
                   {approvals.length === 0 ? (
                     <div className="text-xs text-muted-foreground p-3 border rounded-md bg-muted/20">
-                      لم يُسجّل أي طلب عكس أو اعتماد إداري لهذه الفاتورة.
+                      لم يسجل اي طلب عكس او اعتماد اداري لهذه الفاتورة.
                     </div>
                   ) : (
                     <div className="space-y-2">
@@ -350,29 +372,101 @@ export function SupplierInvoiceDetailDrawer({
                       })}
                     </div>
                   )}
+
+                  {draftRevisions.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t">
+                      <div className="text-xs font-semibold text-muted-foreground">سجل مراجعات المسودة:</div>
+                      {draftRevisions.map((rev) => (
+                        <div key={rev.id} className="p-2.5 rounded-md border text-xs space-y-1 bg-muted/10">
+                          <div className="flex items-center justify-between font-semibold">
+                            <span>{rev.action === "VOID_DRAFT" ? `الغاء مسودة (#${rev.revisionNo})` : `تعديل مسودة (#${rev.revisionNo})`}</span>
+                            <span className="font-mono text-[11px] text-muted-foreground">{fmtDate(rev.actedAt)}</span>
+                          </div>
+                          <div className="text-muted-foreground">{rev.reason}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </TabsContent>
             </Tabs>
 
-            {/* الإجراءات السفلية */}
-            <div className="flex items-center justify-between pt-4 border-t gap-2">
+            <div className="flex flex-wrap items-center justify-between pt-4 border-t gap-2">
               <Button variant="outline" size="sm" onClick={onClose}>
-                إغلاق
+                اغلاق
               </Button>
-              {inv.status === "POSTED" && onRequestReversal ? (
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  onClick={() => {
-                    onClose();
-                    onRequestReversal(inv);
-                  }}
-                  className="gap-1.5"
-                >
-                  <RotateCcw aria-hidden className="size-4" />
-                  طلب عكس الفاتورة
-                </Button>
-              ) : null}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {!isVoided && ["DRAFT", "ON_HOLD", "MATCHED"].includes(inv.status) && data && onEditDraft ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      onClose();
+                      onEditDraft(data);
+                    }}
+                    className="gap-1"
+                  >
+                    <Pencil aria-hidden className="size-3.5" />
+                    تعديل المسودة
+                  </Button>
+                ) : null}
+                {!isVoided && ["DRAFT", "ON_HOLD"].includes(inv.status) && onRunMatch ? (
+                  <Button
+                    size="sm"
+                    variant="default"
+                    onClick={() => {
+                      onClose();
+                      onRunMatch(inv);
+                    }}
+                    className="gap-1"
+                  >
+                    <CheckCircle2 aria-hidden className="size-3.5" />
+                    تشغيل المطابقة الثلاثية
+                  </Button>
+                ) : null}
+                {!isVoided && inv.status === "MATCHED" && onRequestPost ? (
+                  <Button
+                    size="sm"
+                    variant="default"
+                    onClick={() => {
+                      onClose();
+                      onRequestPost(inv);
+                    }}
+                    className="gap-1"
+                  >
+                    <ShieldCheck aria-hidden className="size-3.5" />
+                    طلب ترحيل الفاتورة
+                  </Button>
+                ) : null}
+                {!isVoided && ["DRAFT", "ON_HOLD", "MATCHED"].includes(inv.status) && onVoidDraft ? (
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    onClick={() => {
+                      onClose();
+                      onVoidDraft(inv);
+                    }}
+                    className="gap-1"
+                  >
+                    <Trash2 aria-hidden className="size-3.5" />
+                    الغاء المسودة
+                  </Button>
+                ) : null}
+                {inv.status === "POSTED" && onRequestReversal ? (
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    onClick={() => {
+                      onClose();
+                      onRequestReversal(inv);
+                    }}
+                    className="gap-1.5"
+                  >
+                    <RotateCcw aria-hidden className="size-4" />
+                    طلب عكس الفاتورة
+                  </Button>
+                ) : null}
+              </div>
             </div>
           </div>
         )}

@@ -296,12 +296,6 @@ describe("GAP-06: Enterprise HR Router Branch Isolation & Layering", () => {
       expect(docs).toEqual([]);
     });
 
-    it("returns null when attempting to get a Branch 2 employee document by ID", async () => {
-      const b1Caller = createCaller({ id: 11, role: "manager", branchId: 1 });
-      const doc = await b1Caller.documents.get({ id: doc2Id });
-      expect(doc).toBeNull();
-    });
-
     it("filters out Branch 2 documents from expiring documents alerts", async () => {
       const b1Caller = createCaller({ id: 11, role: "manager", branchId: 1 });
       const alerts = await b1Caller.documents.expiryAlerts({ withinDays: 30 });
@@ -340,12 +334,6 @@ describe("GAP-06: Enterprise HR Router Branch Isolation & Layering", () => {
       expect(transfers).toEqual([]);
     });
 
-    it("returns empty list [] when querying Branch 2 employee loans", async () => {
-      const b1Caller = createCaller({ id: 11, role: "manager", branchId: 1 });
-      const loans = await b1Caller.loans.list({ employeeId: emp2Id });
-      expect(loans).toEqual([]);
-    });
-
     it("returns empty list [] when querying Branch 2 employee custody", async () => {
       const b1Caller = createCaller({ id: 11, role: "manager", branchId: 1 });
       const custody = await b1Caller.custody.list({ employeeId: emp2Id });
@@ -373,10 +361,6 @@ describe("GAP-06: Enterprise HR Router Branch Isolation & Layering", () => {
       expect(docs.length).toBeGreaterThanOrEqual(1);
       expect(docs[0].title).toBe("تصريح عمل فرع 1");
 
-      const doc = await b1Caller.documents.get({ id: doc1Id });
-      expect(doc).not.toBeNull();
-      expect(doc?.id).toBe(doc1Id);
-
       const penalties = await b1Caller.penalties.list({ employeeId: emp1Id });
       expect(penalties.length).toBeGreaterThanOrEqual(1);
       expect(penalties[0].decisionNumber).toBe("PEN-001");
@@ -392,10 +376,6 @@ describe("GAP-06: Enterprise HR Router Branch Isolation & Layering", () => {
       const transfers = await b1Caller.transfers.list({ employeeId: emp1Id });
       expect(transfers.length).toBeGreaterThanOrEqual(1);
       expect(transfers[0].decisionNumber).toBe("TR-001");
-
-      const loans = await b1Caller.loans.list({ employeeId: emp1Id });
-      expect(loans.length).toBeGreaterThanOrEqual(1);
-      expect(loans[0].amount).toBe("200000.00");
 
       const custody = await b1Caller.custody.list({ employeeId: emp1Id });
       expect(custody.length).toBeGreaterThanOrEqual(1);
@@ -445,12 +425,6 @@ describe("GAP-06: Enterprise HR Router Branch Isolation & Layering", () => {
       const b2Transfers = await gmCaller.transfers.list({ employeeId: emp2Id });
       expect(b1Transfers.length).toBeGreaterThanOrEqual(1);
       expect(b2Transfers.length).toBeGreaterThanOrEqual(1);
-
-      // Loans
-      const b1Loans = await gmCaller.loans.list({ employeeId: emp1Id });
-      const b2Loans = await gmCaller.loans.list({ employeeId: emp2Id });
-      expect(b1Loans.length).toBeGreaterThanOrEqual(1);
-      expect(b2Loans.length).toBeGreaterThanOrEqual(1);
 
       // Custody
       const b1Custody = await gmCaller.custody.list({ employeeId: emp1Id });

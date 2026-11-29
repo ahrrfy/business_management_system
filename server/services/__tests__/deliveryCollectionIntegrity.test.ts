@@ -2,12 +2,8 @@ import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
-import {
-  recordCompanyStatement,
-  recordDeliveryProof,
-  recordManualDeliveryProof,
-  recordStaffDeliveryConfirmation,
-} from "../delivery/companyStatement";
+import { recordCompanyStatement, recordManualDeliveryProof, recordStaffDeliveryConfirmation } from "../delivery/companyStatement";
+import { recordDeliveryProof } from "./helpers/deliveryProofFixture";
 import { confirmConsignmentDelivery } from "../delivery/courier";
 import { payDeliveryFee } from "../delivery/fees";
 import { recordDeliveryRemittance } from "../delivery/remittance";

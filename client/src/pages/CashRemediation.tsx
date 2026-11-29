@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "wouter";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { AlertTriangle, FileDown, FlaskConical, Printer, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -298,6 +299,11 @@ export default function CashRemediation() {
         title="تشخيص تاريخي للأرصدة السالبة"
         backHref="/reports"
         backLabel="مركز التقارير"
+        actions={
+          <Link href="/reports/cash-orphans">
+            <Button variant="outline" size="sm">النقد خارج وردية الكاشير</Button>
+          </Link>
+        }
       />
 
       <section className="rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] p-4 text-[var(--sem-warn)]">

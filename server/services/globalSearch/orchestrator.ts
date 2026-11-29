@@ -50,15 +50,45 @@ function resolveBranchScope(input: GlobalSearchInput): number | null {
   return input.branchId;
 }
 
-export async function globalSearch(
-  input: GlobalSearchInput,
-): Promise<SearchResult[]> {
+const DEFAULT_SUBENGINE_TIMEOUT_MS = 1800;
+
+export interface GlobalSearchExecutionResult {
+  results: SearchResult[];
+  isPartial: boolean;
+}
+
+export async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  fallback: T,
+): Promise<{ value: T; timedOut: boolean }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise.then((value) => ({ value, timedOut: false })),
+      new Promise<{ value: T; timedOut: boolean }>((resolve) => {
+        timer = setTimeout(
+          () => resolve({ value: fallback, timedOut: true }),
+          timeoutMs,
+        );
+      }),
+    ]);
+  } catch {
+    return { value: fallback, timedOut: true };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+export async function executeGlobalSearch(
+  input: GlobalSearchInput & { timeoutMs?: number },
+): Promise<GlobalSearchExecutionResult> {
   const scopedBranchId = resolveBranchScope(input);
   const db = getDb();
-  if (!db) return [];
+  if (!db) return { results: [], isPartial: false };
 
   const { kind, query } = classifyQuery(input.query);
-  if (!query) return [];
+  if (!query) return { results: [], isPartial: false };
 
   const perEntityLimit = Math.min(Math.max(input.perEntityLimit ?? 6, 1), 20);
   const override = input.permissionsOverride ?? null;
@@ -154,6 +184,20 @@ export async function globalSearch(
   if (requested.has("USER"))
     tasks.push(searchUsers(db, kind, query, perEntityLimit));
 
-  const groups = await Promise.all(tasks);
-  return groups.flat().sort((a, b) => a.rank - b.rank);
+  const timeoutMs = input.timeoutMs ?? DEFAULT_SUBENGINE_TIMEOUT_MS;
+  const settled = await Promise.all(
+    tasks.map((task) => withTimeout(task, timeoutMs, [] as SearchResult[])),
+  );
+  const isPartial = settled.some((entry) => entry.timedOut);
+  const results = settled
+    .flatMap((entry) => entry.value)
+    .sort((a, b) => a.rank - b.rank);
+  return { results, isPartial };
+}
+
+export async function globalSearch(
+  input: GlobalSearchInput,
+): Promise<SearchResult[]> {
+  const { results } = await executeGlobalSearch(input);
+  return results;
 }

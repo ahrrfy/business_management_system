@@ -83,8 +83,6 @@ export function useSalesReturnState(props: SalesReturnPortalProps) {
     "RESTOCK" | "DAMAGED"
   >("RESTOCK");
 
-  const [salesBarcode, setSalesBarcode] = useState("");
-
   const [salesCart, setSalesCart] = useState<SalesCartItem[]>([]);
 
   const [salesRefundMethod, setSalesRefundMethod] = useState<
@@ -113,8 +111,6 @@ export function useSalesReturnState(props: SalesReturnPortalProps) {
       }
     }
   }, [openDrawers, selectedShiftId]);
-
-  const salesBarcodeRef = useRef<HTMLInputElement>(null);
 
   const [inspectionSelection, setInspectedInvoice] =
     useState<InspectedInvoice | null>(null);
@@ -242,8 +238,6 @@ export function useSalesReturnState(props: SalesReturnPortalProps) {
     customersQuery,
     salesDisposition,
     setSalesDisposition,
-    salesBarcode,
-    setSalesBarcode,
     salesCart,
     setSalesCart,
     salesRefundMethod,
@@ -256,7 +250,6 @@ export function useSalesReturnState(props: SalesReturnPortalProps) {
     openDrawers,
     selectedShiftId,
     setSelectedShiftId,
-    salesBarcodeRef,
     inspectionSelection,
     setInspectedInvoice,
     currentInspection,

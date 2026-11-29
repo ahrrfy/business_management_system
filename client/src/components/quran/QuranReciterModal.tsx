@@ -50,9 +50,6 @@ export function QuranReciterModal({ open, onOpenChange }: QuranReciterModalProps
 
   const handleSelect = (reciter: QuranReciter) => {
     setReciter(reciter);
-    if (isPlaying) {
-      playSurah(currentSurah.id, reciter.id);
-    }
     onOpenChange(false);
   };
 

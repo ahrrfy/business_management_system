@@ -64,7 +64,7 @@ function mkLine(v: PurchaseRow, units: PurchaseRow[]): Line {
   };
 }
 function lineBase(l: Line) { return D(l.qty).times(D(l.conversionFactor)); }
-function lineValid(l: Line) { const b = lineBase(l); return b.gt(0) && b.isInteger(); }
+function lineValid(l: Line, allowFractional = false) { const b = lineBase(l); return b.gt(0) && (allowFractional ? b.decimalPlaces() <= 4 : b.isInteger()); }
 
 export default function ProductionNew() {
   const [, navigate] = useLocation();
@@ -198,7 +198,11 @@ export default function ProductionNew() {
    * ولا يتبع `dBatch` عمداً — لا يُعاد جلبُه مع كل ضغطة حرف.
    */
   const capacity = trpc.production.recipeCapacity.useQuery(
-    { recipeId: Number(recipeId), branchId: branchId ?? undefined },
+    {
+      recipeId: Number(recipeId),
+      branchId: branchId ?? undefined,
+      materialSubstitutions: materialSubstitutions.length > 0 ? materialSubstitutions : undefined,
+    },
     { enabled: mode === "recipe" && !!selectedRecipe && branchId != null },
   );
   /*
@@ -287,7 +291,7 @@ export default function ProductionNew() {
     if (branchId == null) return setError("اختر الفرع أولاً.");
     if (inputs.length === 0) return setError("أضِف مدخلاً واحداً على الأقل.");
     if (outputs.length === 0) return setError("أضِف مخرجاً واحداً على الأقل.");
-    for (const l of inputs) if (!lineValid(l)) return setError(`كمية المدخل «${l.productName}» يجب أن تنتج عدداً صحيحاً موجباً.`);
+    for (const l of inputs) if (!lineValid(l, true)) return setError(`كمية المدخل «${l.productName}» يجب ان تكون رقما موجبا باربع منازل عشرية كحد اقصى.`);
     for (const l of outputs) if (!lineValid(l)) return setError(`كمية المخرج «${l.productName}» يجب أن تنتج عدداً صحيحاً موجباً.`);
     if (D(mLabor).isNegative()) return setError("العمالة لا يمكن أن تكون سالبة.");
     setError("");
@@ -320,7 +324,7 @@ export default function ProductionNew() {
   function renderLines(list: Line[], setList: (l: Line[]) => void, kind: "in" | "out") {
     return list.map((l) => {
       const base = lineBase(l);
-      const valid = lineValid(l);
+      const valid = lineValid(l, kind === "in");
       const over = kind === "in" && base.gt(l.stockBase);
       return (
         <div key={l.key} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center border rounded-md p-2">
@@ -333,7 +337,7 @@ export default function ProductionNew() {
           <div className="col-span-1 sm:col-span-2"><Input dir="ltr" value={l.qty} onChange={(e) => setLine(list, setList, l.key, { qty: e.target.value })} /></div>
           <div className="col-span-1 sm:col-span-2 text-start sm:text-left text-sm tabular-nums" dir="ltr">{kind === "in" ? fmt(round2(D(l.costPriceBase).times(base)).toString()) : <span className="text-[var(--sem-info)]">{fmt(unitOutCost.toString())}/و</span>}</div>
           <div className="col-span-1 sm:col-span-1 text-end sm:text-left"><button type="button" className="text-destructive text-sm" onClick={() => setList(list.filter((x) => x.key !== l.key))}>حذف</button></div>
-          {!valid && <div className="col-span-1 sm:col-span-12 text-xs text-destructive">الكمية يجب أن تُنتج عدداً صحيحاً موجباً من الوحدة الأساس.</div>}
+          {!valid && <div className="col-span-1 sm:col-span-12 text-xs text-destructive">{kind === "in" ? "الكمية يجب ان تكون موجبة باربع منازل عشرية كحد اقصى من الوحدة الاساس." : "الكمية يجب ان تنتج عددا صحيحا موجبا من الوحدة الاساس."}</div>}
           {over && <div className="col-span-1 sm:col-span-12 text-xs text-[var(--stock-low)]">المتاح {Number(l.stockBase).toLocaleString("en-US")} فقط — سيُرفض إن لم يكفِ.</div>}
         </div>
       );

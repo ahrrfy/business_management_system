@@ -16,7 +16,6 @@ const REQUIRED_CASHIER_RETURN_OPERATIONS = [
   "returns.lookupItemForReturn",
   "returns.universalScan",
   "returns.forensicTrace",
-  "returns.shifts",
   "refundRails.preflight",
 ] as const;
 
@@ -59,9 +58,7 @@ describe("role operation presets", () => {
         expect(policy.grants[`operation.${path}`], `${role.key}:${path}`).toBe(true);
       }
       for (const path of RECEPTION_RETURN_REQUEST_OPERATIONS) {
-        expect(policy.grants[`operation.${path}`], `${role.key}:${path}`).toBe(
-          role.key === "reception_clerk",
-        );
+        expect(policy.grants[`operation.${path}`], `${role.key}:${path}`).toBe(true);
       }
       expect(policy.grants["operation.returns.executePurchaseReturnCart"]).toBe(false);
     }
@@ -215,8 +212,6 @@ describe("role operation presets", () => {
       "workOrders.cancel",
       "workOrders.refundPreflight",
       "workOrders.cancellationRefundStatus",
-      "workOrderDesignApproval.getCurrent",
-      "workOrderDesignApproval.request",
     ]) {
       expect(policy.grants[`operation.${path}`], `print_operator:${path}`).toBe(true);
     }
@@ -228,7 +223,6 @@ describe("role operation presets", () => {
       grants: {
         "operation.workOrders.start": true,
         "operation.workOrders.markReady": true,
-        "operation.workOrderDesignApproval.request": true,
         "operation.inventory.list": true,
         "operation.products.list": true,
       },

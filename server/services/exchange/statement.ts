@@ -1,6 +1,6 @@
 // كشف حساب صيرفة: كل العمليات + إجماليات الفترة.
 import Decimal from "decimal.js";
-import { and, eq, gte, inArray, lt } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { branches, exchangeHouses, exchangeTransactions, receipts, suppliers, users } from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { money, toDbMoney } from "../money";
@@ -18,9 +18,11 @@ export async function getExchangeStatement(input: StatementInput) {
   const house = (await db.select().from(exchangeHouses).where(eq(exchangeHouses.id, input.exchangeHouseId)).limit(1))[0];
   if (!house) return null;
 
+  const effectiveAtExpr = sql<Date>`COALESCE(${exchangeTransactions.executedAt}, ${exchangeTransactions.createdAt})`;
+  const effectiveSeqExpr = sql<number>`COALESCE(${exchangeTransactions.executionSeq}, ${exchangeTransactions.id})`;
   const conds = [eq(exchangeTransactions.exchangeHouseId, input.exchangeHouseId)];
-  if (input.from) conds.push(gte(exchangeTransactions.createdAt, baghdadDayRangeUtc(input.from, input.from).start));
-  if (input.to) conds.push(lt(exchangeTransactions.createdAt, baghdadDayRangeUtc(input.to, input.to).endExclusive));
+  if (input.from) conds.push(sql`${effectiveAtExpr} >= ${baghdadDayRangeUtc(input.from, input.from).start}`);
+  if (input.to) conds.push(sql`${effectiveAtExpr} < ${baghdadDayRangeUtc(input.to, input.to).endExclusive}`);
 
   // JOIN لاسم المُنشئ والمورّد والفرع وسند الصرف المرتبط (لعرض الطباعة — سند صيرفة يحتاج أسماءً لا معرّفات خامة).
   const rows = await db
@@ -37,7 +39,7 @@ export async function getExchangeStatement(input: StatementInput) {
     .leftJoin(branches, eq(exchangeTransactions.branchId, branches.id))
     .leftJoin(receipts, eq(exchangeTransactions.receiptId, receipts.id))
     .where(and(...conds))
-    .orderBy(exchangeTransactions.createdAt, exchangeTransactions.id);
+    .orderBy(sql`${effectiveAtExpr} ASC`, sql`${effectiveSeqExpr} ASC`, exchangeTransactions.id);
   const txns = rows.map((r) => r.txn);
 
   // الحيازة المادية current state على مستوى الفرع، مستقلة عن نطاق كشف الحركات.
@@ -152,7 +154,7 @@ export async function getExchangeStatement(input: StatementInput) {
       balanceUsdAfter: t.balanceUsdAfter,
       status: t.status,
       notes: t.notes,
-      createdAt: t.createdAt instanceof Date ? t.createdAt.toISOString() : String(t.createdAt),
+      createdAt: (t.executedAt ?? t.createdAt) instanceof Date ? (t.executedAt ?? t.createdAt)!.toISOString() : String(t.executedAt ?? t.createdAt),
       createdByName: createdByName ?? null,
       branchName: branchName ?? null,
       voucherNumber: voucherNumber ?? null,

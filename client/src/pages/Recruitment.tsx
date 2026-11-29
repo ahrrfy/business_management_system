@@ -41,6 +41,7 @@ import { useLocation } from "wouter";
 import { selectClsSm } from "@/lib/ui/formStyles";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
+import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import {
   ApplicantDetailDialog,
   PaperDialog,
@@ -65,7 +66,7 @@ function adjacentStage(stage: ApplicantStage, direction: "previous" | "next"): A
  * الشركة: صفحة التقديم خدمة عامة للناس (سياسة الدومينَين). كان يُبنى من `window.location.origin`
  * فيُنسَخ رابطُ نظامٍ داخليّ ويُنشر في إعلانات التوظيف.
  */
-const PUBLIC_PATH = "/apply";
+// رابط معرض الوظائف العام يُجلب عبر careersUrl()
 
 export default function Recruitment() {
   const [, setLocation] = useLocation();
@@ -83,6 +84,11 @@ export default function Recruitment() {
   const vacancyOptsQ = trpc.recruitment.vacancyList.useQuery();
   const recOptsQ = trpc.recruitment.formOptions.useQuery();
   const me = trpc.auth.me.useQuery();
+  const { can } = useCatalogPeopleOperationAccess();
+  const canCreateApplicant = can("recruitment.create");
+  const canUpdateStage = can("recruitment.updateStage");
+  const canSetRating = can("recruitment.setRating");
+  const canConvertEmployee = can("employees.create");
   const canChooseCompanyWide = me.data?.role === "admin" || Boolean((me.data as { isOwner?: boolean } | null)?.isOwner);
 
   const input = useMemo(
@@ -188,7 +194,11 @@ export default function Recruitment() {
         </TabsList>
 
         <TabsContent value="vacancies" className="mt-4">
-          <VacanciesTab publicUrl={publicUrl} />
+          <VacanciesTab
+            publicUrl={publicUrl}
+            branches={recOptsQ.data?.branches ?? []}
+            canChooseCompanyWide={canChooseCompanyWide}
+          />
         </TabsContent>
 
         <TabsContent value="applicants" className="mt-3 space-y-3">
@@ -213,9 +223,11 @@ export default function Recruitment() {
                   ({externalCount} عبر الرابط · {paperCount} ورقية/مؤرشفة)
                 </span>
               </div>
-              <Button size="sm" className="h-8 text-xs" onClick={() => setPaperOpen(true)} title="إدخال استمارة ورقية يدوياً للمتقدّم">
-                <Plus className="size-3.5" /> إدخال استمارة ورقية
-              </Button>
+              {canCreateApplicant && (
+                <Button size="sm" className="h-8 text-xs" onClick={() => setPaperOpen(true)} title="إدخال استمارة ورقية يدويا للمتقدم">
+                  <Plus className="size-3.5" /> إدخال استمارة ورقية
+                </Button>
+              )}
             </CardContent>
           </Card>
 
@@ -285,6 +297,7 @@ export default function Recruitment() {
                       }}
                       onDrop={(event) => {
                         event.preventDefault();
+                        if (!canUpdateStage) return;
                         const transferredId = Number(event.dataTransfer.getData("text/plain"));
                         const applicantId = Number.isInteger(transferredId) && transferredId > 0 ? transferredId : draggedApplicantId;
                         const applicant = rows.find((row) => row.id === applicantId);
@@ -309,7 +322,7 @@ export default function Recruitment() {
                           return (
                             <article
                               key={a.id}
-                              draggable={!move.isPending && a.convertedEmployeeId == null}
+                              draggable={canUpdateStage && !move.isPending && a.convertedEmployeeId == null}
                               onDragStart={(event) => {
                                 event.dataTransfer.effectAllowed = "move";
                                 event.dataTransfer.setData("text/plain", String(a.id));
@@ -356,7 +369,7 @@ export default function Recruitment() {
                                     <UserPlus className="size-3.5" /> عُيِّن كموظف (#{a.convertedEmployeeId})
                                   </Button>
                                 </div>
-                              ) : a.stage === "accepted" ? (
+                              ) : a.stage === "accepted" && canConvertEmployee ? (
                                 <div className="mt-2">
                                   <Button
                                     size="sm"
@@ -368,7 +381,7 @@ export default function Recruitment() {
                                   </Button>
                                 </div>
                               ) : null}
-                              {a.convertedEmployeeId == null && (previous || next) && (
+                              {canUpdateStage && a.convertedEmployeeId == null && (previous || next) && (
                                 <div className="mt-3 flex gap-2">
                                   {previous && (
                                     <Button size="sm" variant="outline" className="h-8 flex-1 px-2 text-xs" disabled={move.isPending} onClick={() => void moveApplicantTo(a, previous)} title={`نقل إلى ${applicantStageLabel(previous)}`}>
@@ -383,7 +396,7 @@ export default function Recruitment() {
                                   )}
                                 </div>
                               )}
-                              {a.convertedEmployeeId == null && a.stage !== "rejected" && a.stage !== "archived" && (
+                              {canUpdateStage && a.convertedEmployeeId == null && a.stage !== "rejected" && a.stage !== "archived" && (
                                 <div className="mt-2 flex gap-2 border-t pt-2">
                                   <Button size="sm" variant="ghost" className="h-7 flex-1 text-xs text-destructive" disabled={move.isPending} onClick={() => void moveApplicantTo(a, "rejected")}>رفض</Button>
                                   <Button size="sm" variant="ghost" className="h-7 flex-1 text-xs text-muted-foreground" disabled={move.isPending} onClick={() => void moveApplicantTo(a, "archived")}>أرشفة</Button>
@@ -408,7 +421,10 @@ export default function Recruitment() {
           <PaperDialog
             open={paperOpen}
             onClose={() => setPaperOpen(false)}
-            onSaved={() => void utils.recruitment.list.invalidate()}
+            onSaved={() => {
+              void utils.recruitment.list.invalidate();
+              void utils.recruitment.vacancyCounts.invalidate();
+            }}
             vacancies={vacancyOptsQ.data ?? []}
             branches={recOptsQ.data?.branches ?? []}
             canChooseCompanyWide={canChooseCompanyWide}
@@ -417,6 +433,8 @@ export default function Recruitment() {
             id={detailId}
             onClose={() => setDetailId(null)}
             vacancies={vacancyOptsQ.data ?? []}
+            canSetRating={canSetRating}
+            canConvertEmployee={canConvertEmployee}
             onConvertToEmployee={(applicantId) => {
               setDetailId(null);
               setLocation(`/hr/employees/new?applicantId=${applicantId}`);
@@ -439,6 +457,7 @@ type Vacancy = {
   department: string | null;
   employmentType: string;
   location: string | null;
+  branchId: number | null;
   summary: string | null;
   description: string | null;
   requirements: string | null;
@@ -449,8 +468,21 @@ type Vacancy = {
   sortOrder: number;
 };
 
-function VacanciesTab({ publicUrl }: { publicUrl: string }) {
+function VacanciesTab({
+  publicUrl,
+  branches,
+  canChooseCompanyWide,
+}: {
+  publicUrl: string;
+  branches: { id: number; name: string }[];
+  canChooseCompanyWide: boolean;
+}) {
   const utils = trpc.useUtils();
+  const { can } = useCatalogPeopleOperationAccess();
+  const canCreateVacancy = can("recruitment.vacancyCreate");
+  const canUpdateVacancy = can("recruitment.vacancyUpdate");
+  const canPublishVacancy = can("recruitment.vacancyPublish");
+  const canDeleteVacancy = can("recruitment.vacancyDelete");
   const list = trpc.recruitment.vacancyList.useQuery();
   const counts = trpc.recruitment.vacancyCounts.useQuery();
   const rows = (list.data ?? []) as Vacancy[];
@@ -499,7 +531,7 @@ function VacanciesTab({ publicUrl }: { publicUrl: string }) {
               <Copy className="size-3.5" /> نسخ
             </Button>
             <Button size="sm" variant="outline" className="h-8 text-xs" asChild>
-              <a href={PUBLIC_PATH} target="_blank" rel="noopener noreferrer">
+              <a href={publicUrl} target="_blank" rel="noopener noreferrer">
                 <ExternalLink className="size-3.5" /> فتح المعرض
               </a>
             </Button>
@@ -507,9 +539,11 @@ function VacanciesTab({ publicUrl }: { publicUrl: string }) {
               ({rows.length} وظيفة · {publishedCount} منشورة)
             </span>
           </div>
-          <Button size="sm" className="h-8 text-xs" onClick={() => setEditing("new")}>
-            <Plus className="size-3.5" /> وظيفة جديدة
-          </Button>
+          {canCreateVacancy && (
+            <Button size="sm" className="h-8 text-xs" onClick={() => setEditing("new")}>
+              <Plus className="size-3.5" /> وظيفة جديدة
+            </Button>
+          )}
         </CardContent>
       </Card>
 
@@ -520,9 +554,11 @@ function VacanciesTab({ publicUrl }: { publicUrl: string }) {
           <CardContent className="py-10 text-center">
             <Briefcase className="size-8 mx-auto text-muted-foreground/50" />
             <p className="text-sm text-muted-foreground mt-3">لا وظائف بعد. أضِف أول وظيفة لتظهر في المعرض العام.</p>
-            <Button className="mt-4" onClick={() => setEditing("new")}>
-              <Plus className="size-4" /> وظيفة جديدة
-            </Button>
+            {canCreateVacancy && (
+              <Button className="mt-4" onClick={() => setEditing("new")}>
+                <Plus className="size-4" /> وظيفة جديدة
+              </Button>
+            )}
           </CardContent>
         </Card>
       )}
@@ -570,14 +606,17 @@ function VacanciesTab({ publicUrl }: { publicUrl: string }) {
                   </span>
                 </div>
                 <div className="flex items-center justify-between pt-1 border-t">
-                  <label className={`flex items-center gap-2 text-xs text-muted-foreground pt-2 ${requiresDetails ? "cursor-not-allowed" : "cursor-pointer"}`}>
-                    <Switch checked={publiclyPublished} disabled={publish.isPending || requiresDetails} onCheckedChange={(c) => publish.mutate({ id: v.id, isPublished: c })} />
+                  <label className={`flex items-center gap-2 text-xs text-muted-foreground pt-2 ${requiresDetails || !canPublishVacancy ? "cursor-not-allowed" : "cursor-pointer"}`}>
+                    <Switch checked={publiclyPublished} disabled={!canPublishVacancy || publish.isPending || requiresDetails} onCheckedChange={(c) => publish.mutate({ id: v.id, isPublished: c })} />
                     {requiresDetails ? "أكمل التفاصيل للنشر" : "نشر في المعرض"}
                   </label>
                   <div className="flex items-center gap-1 pt-2">
-                    <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => setEditing(v)}>
-                      <Pencil className="size-3.5" /> تعديل
-                    </Button>
+                    {canUpdateVacancy && (
+                      <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => setEditing(v)}>
+                        <Pencil className="size-3.5" /> تعديل
+                      </Button>
+                    )}
+                    {canDeleteVacancy && (
                     <Button
                       size="sm"
                       variant="ghost"
@@ -598,6 +637,7 @@ function VacanciesTab({ publicUrl }: { publicUrl: string }) {
                     >
                       <Trash2 className="size-3.5" />
                     </Button>
+                    )}
                   </div>
                 </div>
               </CardContent>
@@ -609,6 +649,8 @@ function VacanciesTab({ publicUrl }: { publicUrl: string }) {
       {editing && (
         <VacancyDialog
           vacancy={editing === "new" ? null : editing}
+          branches={branches}
+          canChooseCompanyWide={canChooseCompanyWide}
           onClose={() => setEditing(null)}
           onSaved={() => {
             void utils.recruitment.vacancyList.invalidate();
@@ -621,12 +663,32 @@ function VacanciesTab({ publicUrl }: { publicUrl: string }) {
 }
 
 /* ====================== نافذة إنشاء/تعديل وظيفة ====================== */
-function VacancyDialog({ vacancy, onClose, onSaved }: { vacancy: Vacancy | null; onClose: () => void; onSaved: () => void }) {
+function VacancyDialog({
+  vacancy,
+  branches,
+  canChooseCompanyWide,
+  onClose,
+  onSaved,
+}: {
+  vacancy: Vacancy | null;
+  branches: { id: number; name: string }[];
+  canChooseCompanyWide: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const isEdit = !!vacancy;
   const [title, setTitle] = useState(vacancy?.title ?? "");
   const [department, setDepartment] = useState(vacancy?.department ?? "");
   const [employmentType, setEmploymentType] = useState(vacancy?.employmentType ?? "full_time");
   const [location, setLocation] = useState(vacancy?.location ?? "");
+  const [branchId, setBranchId] = useState(
+    vacancy?.branchId != null
+      ? String(vacancy.branchId)
+      : !canChooseCompanyWide && branches[0]
+        ? String(branches[0].id)
+        : "",
+  );
+  const [sortOrder, setSortOrder] = useState(String(vacancy?.sortOrder ?? 0));
   const [openings, setOpenings] = useState(String(vacancy?.openings ?? 1));
   const [summary, setSummary] = useState(vacancy?.summary ?? "");
   const [description, setDescription] = useState(vacancy?.description ?? "");
@@ -660,11 +722,16 @@ function VacancyDialog({ vacancy, onClose, onSaved }: { vacancy: Vacancy | null;
     if (isPublished && requirements.trim().length < 10) {
       return notify.err("لا يمكن نشر الوظيفة قبل كتابة المتطلبات الأساسية بوضوح");
     }
+    const resolvedBranchId = canChooseCompanyWide
+      ? (branchId ? Number(branchId) : null)
+      : (branchId ? Number(branchId) : vacancy?.branchId ?? undefined);
     const payload = {
       title: title.trim(),
       department: department.trim() || undefined,
       employmentType: employmentType as never,
       location: location.trim() || undefined,
+      branchId: resolvedBranchId,
+      sortOrder: Math.max(0, Math.min(9999, parseInt(sortOrder, 10) || 0)),
       openings: Math.max(1, parseInt(openings, 10) || 1),
       summary: summary.trim() || undefined,
       description: description.trim() || undefined,
@@ -715,12 +782,32 @@ function VacancyDialog({ vacancy, onClose, onSaved }: { vacancy: Vacancy | null;
             </AppSelect>
           </div>
           <div className="space-y-1.5">
-            <Label>المكان / الفرع</Label>
+            <Label>فرع المتابعة الادارية</Label>
+            <AppSelect
+              className={selectClsSm + " w-full"}
+              value={branchId}
+              onValueChange={setBranchId}
+              disabled={!canChooseCompanyWide}
+            >
+              {canChooseCompanyWide && <option value="">عام للشركة (كل الفروع)</option>}
+              {branches.map((b) => (
+                <option key={b.id} value={String(b.id)}>
+                  {b.name}
+                </option>
+              ))}
+            </AppSelect>
+          </div>
+          <div className="space-y-1.5">
+            <Label>المكان المعلن</Label>
             <Input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="مثال: الفرع الرئيسي" />
           </div>
           <div className="space-y-1.5">
             <Label>عدد الشواغر</Label>
             <Input type="number" min={1} value={openings} onChange={(e) => setOpenings(e.target.value)} dir="ltr" className="text-right" />
+          </div>
+          <div className="space-y-1.5">
+            <Label>ترتيب العرض</Label>
+            <Input type="number" min={0} max={9999} value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} dir="ltr" className="text-right" />
           </div>
           <div className="space-y-1.5 sm:col-span-2 lg:col-span-3">
             <Label>سطر تشويقي (يظهر على البطاقة)</Label>

@@ -67,6 +67,15 @@ export async function computeNetSalesByUser(
     .from(digitalSaleDetails)
     .groupBy(digitalSaleDetails.invoiceId)
     .as("commissionDigitalSales");
+  const woByInvoice = runner
+    .select({
+      invoiceId: workOrders.invoiceId,
+      createdBy: sql<number | null>`MIN(${workOrders.createdBy})`.as("woCreatedBy"),
+    })
+    .from(workOrders)
+    .where(isNotNull(workOrders.invoiceId))
+    .groupBy(workOrders.invoiceId)
+    .as("commissionWorkOrders");
   // Double entry can be OFF, leaving postingProfile NULL. Keep the established
   // legacy consignment fallback, but DIGITAL supplier accruals are never consignment.
   const isConsignment = sql`(${accountingEntries.postingProfile} = 'PURCHASE_CONSIGNMENT'
@@ -84,7 +93,7 @@ export async function computeNetSalesByUser(
     .select({
       sellerId: sql<number | null>`COALESCE(
         ${invoiceAttributions.userId},
-        CASE WHEN ${invoices.sourceType} = 'WORKORDER' THEN ${workOrders.createdBy} END,
+        CASE WHEN ${invoices.sourceType} = 'WORKORDER' THEN ${woByInvoice.createdBy} END,
         ${invoices.createdBy}
       )`.as("sellerId"),
       sales: sql<string>`CAST(COALESCE(SUM(
@@ -133,7 +142,7 @@ export async function computeNetSalesByUser(
       invoiceAttributions,
       eq(invoiceAttributions.invoiceId, invoices.id),
     )
-    .leftJoin(workOrders, eq(workOrders.invoiceId, invoices.id))
+    .leftJoin(woByInvoice, eq(woByInvoice.invoiceId, invoices.id))
     .where(
       and(
         isNotNull(accountingEntries.invoiceId),
@@ -143,7 +152,7 @@ export async function computeNetSalesByUser(
         targetUserId != null
           ? sql`COALESCE(
               ${invoiceAttributions.userId},
-              CASE WHEN ${invoices.sourceType} = 'WORKORDER' THEN ${workOrders.createdBy} END,
+              CASE WHEN ${invoices.sourceType} = 'WORKORDER' THEN ${woByInvoice.createdBy} END,
               ${invoices.createdBy}
             ) = ${targetUserId}`
           : undefined,

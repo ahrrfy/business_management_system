@@ -4,9 +4,10 @@
 // ٦/٧/٢٦: أُضيف بُعد الوحدة (module/level): عنصرٌ فشل قيدُ دوره يظهر مع ذلك لمن مُنح
 // وحدته صراحةً (permissionsOverride/دور مخصّص) — مرآةُ بوّابة الخادم requireModuleGate.
 // ⚠️ راحة بصرية فقط — الإنفاذ الأمني الحقيقي خادمي (server/trpc.ts) + RequireRole.
-import { hasModuleAccess, moduleAccessAllowed, POS_STATION_GATES, type AccessLevel, type PermissionMap, type RoleKey } from "@shared/permissions";
+import { hasModuleAccess, moduleAccessAllowed, POS_STATION_GATES, resolvePermissions, type AccessLevel, type PermissionMap, type RoleKey } from "@shared/permissions";
 import {
   OPERATION_PERMISSIONS,
+  buildOperationPolicyFromLegacy,
   getOperationPermission,
   type OperationPolicy,
 } from "@shared/operationPermissions";
@@ -60,8 +61,36 @@ export const CREDIT_APPROVAL_CREATE_GATE: RoleGate = {
 };
 export const CLOSING_ENTRY_GATE: RoleGate = {
   anyOf: [
-    { operations: ["reports.monthlyClosePack", "reports.wipReport"], roles: ["admin", "manager", "accountant", "auditor"], module: "reports", level: "READ" },
+    { operations: ["reports.monthlyClosePack", "reports.wipReport", "periodLock.list", "yearEnd.status", "accounts.reconcile"], roles: ["admin", "manager", "accountant", "auditor"], module: "reports", level: "READ" },
     CREDIT_APPROVAL_CREATE_GATE,
+  ],
+};
+
+/** دفعات الموردين تجمع المشتريات (إعداد الطلب) والخزينة/المحاسبة (مراجعة واعتماد الصرف). */
+export const SUPPLIER_PAYMENTS_GOVERNANCE_GATE: RoleGate = {
+  anyOf: [
+    {
+      operations: [
+        "supplierPayments.pendingPayments",
+        "supplierPayments.pendingRefunds",
+        "supplierPayments.requestPayment",
+        "supplierPayments.requestRefund",
+      ],
+      roles: ["manager", "purchasing"],
+      module: "purchases",
+      level: "FULL",
+    },
+    {
+      operations: [
+        "supplierPayments.pendingPayments",
+        "supplierPayments.pendingRefunds",
+        "supplierPayments.decidePayment",
+        "supplierPayments.decideRefund",
+      ],
+      roles: ["manager", "accountant"],
+      module: "treasury",
+      level: "FULL",
+    },
   ],
 };
 
@@ -255,6 +284,17 @@ export function canSeeGate(
   }
   if (gate.managerOnly) return isAdmin || role === "manager";
   if (gate.roles) return isAdmin || (role != null && gate.roles.includes(role as RoleKey));
+  if (gate.operations?.length) {
+    if (isAdmin) return true;
+    if (!role) return false;
+    const fallbackPolicy = buildOperationPolicyFromLegacy(
+      role,
+      resolvePermissions(role as RoleKey, override),
+      null,
+      override ?? null,
+    );
+    return canSeeGate(gate, role, override, fallbackPolicy);
+  }
   // لا قيد دور ولا وحدة ⇒ مرئي للكل.
   return true;
 }

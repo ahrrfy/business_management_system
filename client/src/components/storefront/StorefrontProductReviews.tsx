@@ -280,7 +280,7 @@ export function StorefrontProductReviews({
           </div>
 
           <p className="mt-2 text-[10px] text-slate-500 dark:text-slate-400">
-            ملاحظة للخصوصية: تُنشر المراجعات المعتمدة بصفة «متسوق موثق» ولا تظهر أرقامك أو بياناتك للعامة.
+            ملاحظة للخصوصية: تنشر المراجعات المعتمدة بصفة متسوق موثق عند توثيق الطلب او بصفة متسوق دون اظهار اسمك او رقم هاتفك للعامة.
           </p>
 
           {/* نص التقييم والملاحظات */}
@@ -386,7 +386,7 @@ export function StorefrontProductReviews({
                     ))}
                   </div>
                   <span className="font-bold text-[10.5px] text-slate-800 dark:text-slate-200">
-                    {rev.reviewerName ?? "مشتري موثّق"}
+                    {rev.isVerifiedPurchase ? "متسوق موثق" : "متسوق"}
                   </span>
                   {rev.isVerifiedPurchase ? (
                     <span className="inline-flex items-center gap-0.5 rounded-full bg-[#eff6ff] px-1.5 py-0.5 text-[9px] font-bold text-[var(--store-brand)] dark:bg-blue-950/50 dark:text-blue-300">

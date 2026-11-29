@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { managerProcedure, router } from "../trpc";
+import { managerProcedure, router, workordersExecProcedure } from "../trpc";
 import { nonNegMoneyString, positiveMoneyString, positiveQtyString } from "../lib/schemas";
 import { logAudit } from "../services/auditService";
 import {
@@ -14,7 +14,7 @@ import {
   createPaperUpcharge,
   createWideMedia,
   deleteFacePrice,
-  estimatePrint,
+  estimatePrintForUser,
   getPrintPricingBundle,
   updateFinishing,
   updatePaperUpcharge,
@@ -67,10 +67,10 @@ const estimateInput = z.discriminatedUnion("category", [
 
 export const printPricingRouter = router({
   // ─── الحاسبة (قراءة حيّة) ──────────────────────────────────────────────
-  estimate: managerProcedure.input(estimateInput).query(({ input }) => estimatePrint(input)),
+  estimate: workordersExecProcedure.input(estimateInput).query(({ input, ctx }) => estimatePrintForUser(input, ctx.user)),
 
   // ─── قراءة كل الإعدادات (للحاسبة + شاشة الإعدادات) ─────────────────────
-  settings: managerProcedure.query(() => getPrintPricingBundle()),
+  settings: workordersExecProcedure.query(() => getPrintPricingBundle()),
 
   // ─── الإعدادات العامّة (وضع/هامش/تجهيز) ───────────────────────────────
   updateSettings: managerProcedure

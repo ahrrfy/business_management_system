@@ -400,7 +400,19 @@ export async function consignmentBalancesReport(branchId?: number) {
   const rows: any = await db.execute(sql`
     SELECT
       s.id AS consignorId, s.name AS consignorName, ${owedExpr} AS owed,
+      s.settlementCycle AS settlementCycle,
+      s.abandonedAfterMonths AS abandonedAfterMonths,
+      CAST(s.autoSettleThreshold AS CHAR) AS autoSettleThreshold,
       COUNT(DISTINCT bs.variantId) AS variantCount,
+      COUNT(DISTINCT CASE
+        WHEN COALESCE(bs.quantity, 0) > 0
+         AND COALESCE(s.abandonedAfterMonths, 12) > 0
+         AND NOT EXISTS (
+           SELECT 1 FROM inventoryMovements im
+           WHERE im.variantId = pv.id
+             AND im.createdAt >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL COALESCE(s.abandonedAfterMonths, 12) MONTH)
+         )
+        THEN pv.id END) AS abandonedVariantCount,
       CAST(COALESCE(SUM(bs.quantity), 0) AS CHAR) AS remainingQty,
       CAST(COALESCE(SUM(bs.quantity * pv.costPrice), 0) AS CHAR) AS remainingValueByShare
     FROM suppliers s
@@ -409,18 +421,29 @@ export async function consignmentBalancesReport(branchId?: number) {
       LEFT JOIN branchStock bs ON bs.variantId = pv.id ${branchCond}
     WHERE s.supplierKind = 'CONSIGNOR'
       ${branchActivityCond}
-    GROUP BY s.id, s.name, s.currentBalance
+    GROUP BY s.id, s.name, s.currentBalance, s.settlementCycle, s.abandonedAfterMonths, s.autoSettleThreshold
     ORDER BY s.name
   `);
   const list = Array.isArray(rows) ? (rows[0] ?? rows) : rows?.rows ?? [];
-  return (list as any[]).map((r) => ({
-    consignorId: Number(r.consignorId),
-    consignorName: String(r.consignorName),
-    owed: String(r.owed ?? "0"),
-    variantCount: Number(r.variantCount ?? 0),
-    remainingQty: Number(r.remainingQty ?? 0),
-    remainingValueByShare: round2(money(r.remainingValueByShare ?? "0")).toFixed(2),
-  }));
+  return (list as any[]).map((r) => {
+    const owedStr = String(r.owed ?? "0");
+    const thresholdStr = r.autoSettleThreshold != null ? String(r.autoSettleThreshold) : null;
+    const exceedsAutoSettle =
+      thresholdStr != null && money(thresholdStr).gt(0) && money(owedStr).gte(money(thresholdStr));
+    return {
+      consignorId: Number(r.consignorId),
+      consignorName: String(r.consignorName),
+      owed: owedStr,
+      settlementCycle: r.settlementCycle ? String(r.settlementCycle) : null,
+      abandonedAfterMonths: r.abandonedAfterMonths != null ? Number(r.abandonedAfterMonths) : null,
+      autoSettleThreshold: thresholdStr,
+      abandonedVariantCount: Number(r.abandonedVariantCount ?? 0),
+      exceedsAutoSettle,
+      variantCount: Number(r.variantCount ?? 0),
+      remainingQty: Number(r.remainingQty ?? 0),
+      remainingValueByShare: round2(money(r.remainingValueByShare ?? "0")).toFixed(2),
+    };
+  });
 }
 
 export interface ConsignmentMarginRow {

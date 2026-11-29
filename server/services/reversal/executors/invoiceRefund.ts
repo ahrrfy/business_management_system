@@ -40,7 +40,7 @@ import { nextVoucherNumber } from "../../voucher/helpers";
 import { recordEffect } from "../effectLedger";
 import type { EffectExecutor, ExecutionOutcome, ReversalRun } from "../types";
 import { invoiceContext } from "./invoiceState";
-import { writeRefundState } from "./refundState";
+import { writeRefundState, type DeferredRefundLeg } from "./refundState";
 
 /** يُبقي جزءاً من المقبوض ديناً علينا للعميل ويسجّله أثراً مفتوحاً — لا دينارَ بلا اسم. */
 async function keepAsCustomerCredit(
@@ -89,7 +89,7 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
     const refundable = round2(effect.outstandingAmount);
     if (refundable.lte(0)) {
       outcomes.push({ status: "REVERSED", signedAmount: new Decimal(0), payloadJson: { nothingToRefund: true } });
-      writeRefundState(run, { materialized: new Decimal(0), deferred: null, refundReceiptId: null, pendingVoucherNumber: null });
+      writeRefundState(run, { materialized: new Decimal(0), deferred: null, deferredLegs: [], refundReceiptId: null, pendingVoucherNumber: null });
       continue;
     }
     const decision = run.decisions.refund;
@@ -107,7 +107,7 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
     // ═══ لا ردَّ الآن: المقبوضُ كلُّه يبقى رصيداً دائناً للعميل ═══
     if (decision.method === "NONE" && (!decision.legs || decision.legs.length === 0)) {
       await keepAsCustomerCredit(tx, run, { customerId, amount: refundable, scope: "credit", receiptId: null, method: "NONE", voucherNumber: null, branchId, invoiceNumber: inv.invoiceNumber });
-      writeRefundState(run, { materialized: new Decimal(0), deferred: null, refundReceiptId: null, pendingVoucherNumber: null });
+      writeRefundState(run, { materialized: new Decimal(0), deferred: null, deferredLegs: [], refundReceiptId: null, pendingVoucherNumber: null });
       outcomes.push({
         status: "LEFT_OPEN",
         why: `لم يُطلب ردٌّ نقديّ — ${refundable.toFixed(2)} د.ع تبقى رصيداً دائناً للعميل على الفاتورة ${inv.invoiceNumber}`,
@@ -142,10 +142,8 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
       let totalMaterialized = new Decimal(0);
       let totalDeferred = new Decimal(0);
       let firstReceiptId: number | null = null;
-      let firstPendingVoucherNumber: string | null = null;
-      let lastDeferredReceiptId: number | null = null;
-      let lastDeferredMethod = "";
       let deferredIdx = 0;
+      const deferredLegs: DeferredRefundLeg[] = [];
       const executedLegsPayload: Array<Record<string, unknown>> = [];
 
       for (const leg of decision.legs) {
@@ -327,11 +325,12 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
             invoiceNumber: inv.invoiceNumber,
           });
           totalDeferred = round2(totalDeferred.plus(legAmount));
-          if (!firstPendingVoucherNumber) {
-            firstPendingVoucherNumber = pendingRefundVoucherNumber;
-          }
-          lastDeferredReceiptId = legReceiptId;
-          lastDeferredMethod = leg.method;
+          deferredLegs.push({
+            receiptId: legReceiptId,
+            voucherNumber: pendingRefundVoucherNumber,
+            method: leg.method,
+            amount: legAmount,
+          });
         }
 
         executedLegsPayload.push({
@@ -356,21 +355,31 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
         invoiceNumber: inv.invoiceNumber,
       });
 
+      const firstDeferredLeg = deferredLegs[0] ?? null;
+      const deferredLegsPayload = deferredLegs.map((d) => ({
+        receiptId: d.receiptId,
+        voucherNumber: d.voucherNumber,
+        method: d.method,
+        amount: d.amount.toFixed(2),
+      }));
+
       writeRefundState(run, {
         materialized: totalMaterialized,
-        deferred: totalDeferred.gt(0)
+        deferred: firstDeferredLeg
           ? {
               amount: totalDeferred,
-              receiptId: lastDeferredReceiptId,
-              method: lastDeferredMethod,
+              receiptId: firstDeferredLeg.receiptId,
+              method: firstDeferredLeg.method,
             }
           : null,
+        deferredLegs,
         refundReceiptId: firstReceiptId,
-        pendingVoucherNumber: firstPendingVoucherNumber,
+        pendingVoucherNumber: firstDeferredLeg?.voucherNumber ?? null,
       });
 
       const payload = {
         legs: executedLegsPayload,
+        deferredLegs: deferredLegsPayload,
         keptAsCredit: remainderAsCredit.toFixed(2),
       };
       if (totalMaterialized.eq(refundable)) {
@@ -391,13 +400,17 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
           payloadJson: payload,
         });
       } else {
+        const voucherSummary = deferredLegs
+          .map((d) => d.voucherNumber)
+          .filter((v): v is string => Boolean(v))
+          .join("، ");
         outcomes.push({
           status: "LEFT_OPEN",
-          why: `الردّ سندُ صرفٍ معلَّق (${firstPendingVoucherNumber}) لا يخرج به مالٌ حتى يعتمده المالك — يبقى ${totalDeferred.toFixed(2)} د.ع رصيداً دائناً للعميل حتى الصرف`,
+          why: `الرد سند صرف معلق (${voucherSummary}) لا يخرج به مال حتى يعتمده المالك - يبقى ${totalDeferred.toFixed(2)} د.ع رصيدا دائنا للعميل حتى الصرف`,
           payloadJson: {
             ...payload,
-            pendingReceiptId: lastDeferredReceiptId,
-            voucherNumber: firstPendingVoucherNumber,
+            pendingReceiptId: firstDeferredLeg?.receiptId ?? null,
+            voucherNumber: firstDeferredLeg?.voucherNumber ?? null,
           },
         });
       }
@@ -407,7 +420,7 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
     // ═══ لا ردَّ الآن: المقبوضُ كلُّه يبقى رصيداً دائناً للعميل ═══
     if (decision.method === "NONE") {
       await keepAsCustomerCredit(tx, run, { customerId, amount: refundable, scope: "credit", receiptId: null, method: "NONE", voucherNumber: null, branchId, invoiceNumber: inv.invoiceNumber });
-      writeRefundState(run, { materialized: new Decimal(0), deferred: null, refundReceiptId: null, pendingVoucherNumber: null });
+      writeRefundState(run, { materialized: new Decimal(0), deferred: null, deferredLegs: [], refundReceiptId: null, pendingVoucherNumber: null });
       outcomes.push({
         status: "LEFT_OPEN",
         why: `لم يُطلب ردٌّ نقديّ — ${refundable.toFixed(2)} د.ع تبقى رصيداً دائناً للعميل على الفاتورة ${inv.invoiceNumber}`,
@@ -430,7 +443,7 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
     const remainderAsCredit = round2(refundable.minus(requested));
     if (requested.lte(0)) {
       await keepAsCustomerCredit(tx, run, { customerId, amount: remainderAsCredit, scope: "credit", receiptId: null, method: decision.method, voucherNumber: null, branchId, invoiceNumber: inv.invoiceNumber });
-      writeRefundState(run, { materialized: new Decimal(0), deferred: null, refundReceiptId: null, pendingVoucherNumber: null });
+      writeRefundState(run, { materialized: new Decimal(0), deferred: null, deferredLegs: [], refundReceiptId: null, pendingVoucherNumber: null });
       outcomes.push({ status: "LEFT_OPEN", why: `لم يُردّ شيءٌ الآن — ${remainderAsCredit.toFixed(2)} د.ع رصيدٌ دائن للعميل`, payloadJson: { keptAsCredit: remainderAsCredit.toFixed(2) } });
       continue;
     }
@@ -576,7 +589,7 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
         .where(eq(invoices.id, run.documentId));
       // ما لم يُردّ من الوعاء يبقى رصيداً دائناً للعميل المسجَّل.
       await keepAsCustomerCredit(tx, run, { customerId, amount: remainderAsCredit, scope: "credit", receiptId: null, method: decision.method, voucherNumber: null, branchId, invoiceNumber: inv.invoiceNumber });
-      writeRefundState(run, { materialized: requested, deferred: null, refundReceiptId: receiptId, pendingVoucherNumber: null });
+      writeRefundState(run, { materialized: requested, deferred: null, deferredLegs: [], refundReceiptId: receiptId, pendingVoucherNumber: null });
       const payload = { method: decision.method, cashBucket, shiftId, reference: cardReference, keptAsCredit: remainderAsCredit.toFixed(2) };
       outcomes.push(
         remainderAsCredit.gt(0)
@@ -588,16 +601,35 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
       // ويُسجَّل أثراً مفتوحاً مستقلاً يُغلقه اعتمادُ السند لا هذه المعاملة.
       await keepAsCustomerCredit(tx, run, { customerId, amount: requested, scope: "refund-pending", receiptId, method: decision.method, voucherNumber: pendingRefundVoucherNumber, branchId, invoiceNumber: inv.invoiceNumber });
       await keepAsCustomerCredit(tx, run, { customerId, amount: remainderAsCredit, scope: "credit", receiptId: null, method: decision.method, voucherNumber: null, branchId, invoiceNumber: inv.invoiceNumber });
+      const singleDeferredLeg: DeferredRefundLeg = {
+        receiptId,
+        voucherNumber: pendingRefundVoucherNumber,
+        method: decision.method,
+        amount: requested,
+      };
       writeRefundState(run, {
         materialized: new Decimal(0),
         deferred: { amount: requested, receiptId, method: decision.method },
+        deferredLegs: [singleDeferredLeg],
         refundReceiptId: receiptId,
         pendingVoucherNumber: pendingRefundVoucherNumber,
       });
       outcomes.push({
         status: "LEFT_OPEN",
         why: `الردّ بـ${decision.method} سندُ صرفٍ معلَّق (${pendingRefundVoucherNumber}) لا يخرج به مالٌ حتى يعتمده المالك — يبقى ${requested.toFixed(2)} د.ع رصيداً دائناً للعميل حتى الصرف`,
-        payloadJson: { pendingReceiptId: receiptId, voucherNumber: pendingRefundVoucherNumber, keptAsCredit: remainderAsCredit.toFixed(2) },
+        payloadJson: {
+          pendingReceiptId: receiptId,
+          voucherNumber: pendingRefundVoucherNumber,
+          deferredLegs: [
+            {
+              receiptId,
+              voucherNumber: pendingRefundVoucherNumber,
+              method: decision.method,
+              amount: requested.toFixed(2),
+            },
+          ],
+          keptAsCredit: remainderAsCredit.toFixed(2),
+        },
       });
     }
   }

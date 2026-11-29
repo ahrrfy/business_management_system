@@ -18,6 +18,7 @@ import { routeOperationAuthority, type ServiceOperationActor } from "../authoriz
 import { and, asc, eq, sql } from "drizzle-orm";
 import {
   auditLogs,
+  digitalOfferingBranches,
   digitalOfferings,
   digitalProviders,
   digitalSaleDetails,
@@ -353,6 +354,7 @@ export async function finalize(
       providerId: number;
       settlementMode: string;
       walletId: number | null;
+      branchWalletId: number | null;
       variantId: number;
       productUnitId: number;
       offeringType: string;
@@ -360,7 +362,7 @@ export async function finalize(
       subscriptionDurationDays: number | null;
     }
   >();
-  for (const it of items) {
+  for (const it of allItems) {
     if (meta.has(Number(it.offeringId))) continue;
     const [row] = await tx
       .select({
@@ -369,8 +371,16 @@ export async function finalize(
         offeringType: digitalOfferings.offeringType,
         faceValue: digitalOfferings.faceValue,
         subscriptionDurationDays: digitalOfferings.subscriptionDurationDays,
+        branchWalletId: digitalOfferingBranches.walletId,
       })
       .from(digitalOfferings)
+      .leftJoin(
+        digitalOfferingBranches,
+        and(
+          eq(digitalOfferingBranches.offeringId, digitalOfferings.id),
+          eq(digitalOfferingBranches.branchId, Number(intent.branchId)),
+        ),
+      )
       .where(eq(digitalOfferings.id, Number(it.offeringId)))
       .limit(1);
     if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "بطاقة غير موجودة" });
@@ -378,6 +388,7 @@ export async function finalize(
       providerId: Number(it.providerId),
       settlementMode: "UNKNOWN",
       walletId: null,
+      branchWalletId: row.branchWalletId != null ? Number(row.branchWalletId) : null,
       variantId: Number(row.variantId),
       productUnitId: Number(row.productUnitId),
       offeringType: row.offeringType,
@@ -432,7 +443,7 @@ export async function finalize(
     throw new TRPCError({ code: "FORBIDDEN", message: "إكمال نيّة المراجعة قرارٌ مديريّ" });
   }
 
-  const lockedWallets = new Map<number, { currentBalance: string; reservedBalance: string; providerId: number }>();
+  const lockedWallets = new Map<number, { name: string; currentBalance: string; reservedBalance: string; providerId: number }>();
   const walletsByProvider = new Map<number, number[]>();
   for (const r of reservations) {
     const walletId = Number(r.walletId);
@@ -451,16 +462,10 @@ export async function finalize(
       .for("update");
     if (!w) throw new TRPCError({ code: "NOT_FOUND", message: "المحفظة غير موجودة" });
     if (Number(w.branchId) !== Number(intent.branchId)) {
-      throw new TRPCError({ code: "CONFLICT", message: "حجز محفظة من فرع آخر — أوقف التثبيت وراجِع الربط" });
-    }
-    const requiredShare = settlement ? sumMoney(items.filter((item) => Number(item.providerId) === Number(w.providerId)).map((item) => item.providerShareSnapshot)) : money(r.amount);
-    if (money(w.currentBalance).lt(requiredShare) || money(w.reservedBalance).lt(r.amount)) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: `رصيد «${w.name}» لم يعد يكفي للاستهلاك المحجوز — راجِع المحفظة`,
-      });
+      throw new TRPCError({ code: "CONFLICT", message: "حجز محفظة من فرع آخر — أوقف التثبيت وراجع الربط" });
     }
     lockedWallets.set(walletId, {
+      name: w.name,
       currentBalance: w.currentBalance,
       reservedBalance: w.reservedBalance,
       providerId: Number(w.providerId),
@@ -469,22 +474,50 @@ export async function finalize(
     providerWallets.push(walletId);
     walletsByProvider.set(Number(w.providerId), providerWallets);
   }
-  for (const [providerId, walletIds] of Array.from(walletsByProvider.entries())) {
-    if (walletIds.length > 1) {
+  for (const [offeringId, m] of Array.from(meta)) {
+    const providerWallets = walletsByProvider.get(m.providerId) ?? [];
+    const walletId =
+      m.branchWalletId != null && lockedWallets.has(m.branchWalletId)
+        ? m.branchWalletId
+        : providerWallets.length === 1
+          ? providerWallets[0]!
+          : null;
+    if (providerWallets.length > 1 && walletId == null) {
       throw new TRPCError({
         code: "CONFLICT",
-        message: `النيّة تربط المزوّد ${providerId} بأكثر من محفظة — يلزم توزيع محفوظ لكل كرت`,
+        message: appErrorMessage({
+          what: "تعذر تحديد محفظة البطاقة الرقمية عند التثبيت",
+          why: `المزود رقم ${m.providerId} مرتبط بأكثر من محفظة محجوزة وتغير ربط البطاقة عن المحافظ المقفولة`,
+          doThis: "أوقف التثبيت وراجع ربط المحفظة الفرعية للبطاقة قبل المتابعة",
+        }),
       });
     }
-  }
-  // وجود reservation هو لقطة PREPAID ثابتة؛ لا نعيد تفسير النيّة بعد تغيير إعداد المزوّد.
-  for (const [offeringId, m] of Array.from(meta)) {
-    const walletId = walletsByProvider.get(m.providerId)?.[0] ?? null;
     meta.set(offeringId, {
       ...m,
       settlementMode: walletId == null ? "POSTPAID" : "PREPAID",
       walletId,
     });
+  }
+  for (const r of reservations) {
+    const walletId = Number(r.walletId);
+    const w = lockedWallets.get(walletId)!;
+    const requiredShare = settlement
+      ? sumMoney(
+          items
+            .filter((item) => meta.get(Number(item.offeringId))?.walletId === walletId)
+            .map((item) => item.providerShareSnapshot),
+        )
+      : money(r.amount);
+    if (money(w.currentBalance).lt(requiredShare) || money(w.reservedBalance).lt(r.amount)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: `رصيد «${w.name}» لم يعد يكفي للاستهلاك المحجوز`,
+          why: "تغير الرصيد الفعلي أو المحجوز للمحفظة قبل تثبيت الفاتورة",
+          doThis: "أوقف التثبيت وراجع حركات المحفظة قبل المتابعة",
+        }),
+      });
+    }
   }
 
   /* ٦. نواة البيع داخل المعاملة نفسها — بيانات الطالب لقطة بيع فقط، بلا عقد أو ملف تشغيلي. */
@@ -595,7 +628,7 @@ export async function finalize(
   for (const r of reservations) {
     const walletId = Number(r.walletId);
     const w = lockedWallets.get(walletId)!;
-    const consumed = settlement ? sumMoney(items.filter((item) => Number(item.providerId) === w.providerId).map((item) => item.providerShareSnapshot)) : money(r.amount);
+    const consumed = settlement ? sumMoney(items.filter((item) => meta.get(Number(item.offeringId))?.walletId === walletId).map((item) => item.providerShareSnapshot)) : money(r.amount);
 
     if (consumed.isZero()) {
       await tx.update(digitalWallets).set({ reservedBalance: toDbMoney(money(w.reservedBalance).minus(r.amount)) }).where(eq(digitalWallets.id, walletId));
@@ -1000,9 +1033,14 @@ export async function reprintDetails(db: DB, invoiceId: number, branchId?: numbe
 }
 
 /** تفاصيل البيع الرقميّ لفاتورة — للطباعة والتقارير. */
-export async function getSaleDetails(db: DB, invoiceId: number, branchId?: number | null) {
+export async function getSaleDetails(
+  db: DB,
+  invoiceId: number,
+  branchId?: number | null,
+  options?: { includeCost?: boolean },
+) {
   await assertInvoiceBranch(db, invoiceId, branchId);
-  return db
+  const rows = await db
     .select({
       id: digitalSaleDetails.id,
       invoiceItemId: digitalSaleDetails.invoiceItemId,
@@ -1028,6 +1066,14 @@ export async function getSaleDetails(db: DB, invoiceId: number, branchId?: numbe
       ...(branchId == null ? [] : [eq(invoices.branchId, branchId)]),
     ))
     .orderBy(asc(digitalSaleDetails.id));
+  if (options?.includeCost === false) {
+    return rows.map((row) => ({
+      ...row,
+      providerShare: null,
+      profit: null,
+    }));
+  }
+  return rows;
 }
 
 async function assertInvoiceBranch(runner: DB | Tx, invoiceId: number, branchId?: number | null): Promise<void> {

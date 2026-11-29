@@ -14,6 +14,33 @@ import { csrfGuard } from "../middleware/csrf";
 
 export const realtimeRouter = Router();
 
+function resolveStreamCompanyId(
+  req: Request,
+  user: { companyId?: unknown },
+): number | null {
+  if (
+    typeof user.companyId === "number" &&
+    Number.isSafeInteger(user.companyId) &&
+    user.companyId > 0
+  ) {
+    return user.companyId;
+  }
+  const reqCompanyId = (req as Request & { companyId?: unknown }).companyId;
+  if (
+    typeof reqCompanyId === "number" &&
+    Number.isSafeInteger(reqCompanyId) &&
+    reqCompanyId > 0
+  ) {
+    return reqCompanyId;
+  }
+  const envRaw = process.env.COMPANY_ID?.trim();
+  if (envRaw) {
+    const parsed = Number(envRaw);
+    if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+  }
+  return null;
+}
+
 /** يحرر تدفقات الجلسة المصادقة فقط؛ إعادة الاتصال العادية تستأنفها دون تغيير أي بيانات. */
 realtimeRouter.post(
   "/pwa-quiesce",
@@ -33,13 +60,17 @@ realtimeRouter.post(
         return;
       }
       const user = auth.user;
+      const companyId = resolveStreamCompanyId(
+        req,
+        user as { companyId?: unknown },
+      );
       const released = await publishToBridgeConfirmed(
         createRealtimeEvent(
           PWA_SSE_QUIESCE_EVENT,
           {},
           {
             userId: user.id,
-            companyId: null,
+            companyId,
           },
         ),
       );
@@ -139,6 +170,10 @@ realtimeRouter.get("/stream", async (req: Request, res: Response) => {
     res.flushHeaders();
 
     // 5. توليد معرّف اتصال فريد وتسجيل العميل في sseManager
+    const companyId = resolveStreamCompanyId(
+      req,
+      user as { companyId?: unknown },
+    );
     const connectionId = `conn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     sseManager.registerClient({
       id: connectionId,
@@ -146,7 +181,7 @@ realtimeRouter.get("/stream", async (req: Request, res: Response) => {
       role: user.role,
       scopedBranchId,
       canCrossBranches: userCanCross,
-      companyId: null,
+      companyId,
       req,
       res,
     });

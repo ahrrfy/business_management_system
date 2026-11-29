@@ -63,7 +63,7 @@ import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/p
 import { ATTRIBUTION_LABELS, FILTER_LABELS } from "@shared/uiContracts";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Paperclip, Printer, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 
 export default function Vouchers() {
@@ -98,6 +98,14 @@ export default function Vouchers() {
     to: "",
     q: "",
   });
+  useEffect(() => {
+    if (typeof window === "undefined" || f.q) return;
+    const sp = new URLSearchParams(window.location.search);
+    const searchAlias = sp.get("search")?.trim();
+    if (searchAlias) {
+      setF({ q: searchAlias });
+    }
+  }, [f.q, setF]);
   const debouncedQ = useDebouncedValue(f.q, 250);
   const [page, setPage] = useState(0);
   const [exporting, setExporting] = useState(false);

@@ -61,7 +61,7 @@ export const walletsRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) =>
-      withTx((tx) => walletService.updateWallet(tx, input, actorOf(ctx))),
+      withTx((tx) => walletService.updateWallet(tx, input, actorOf(ctx), scopedBranchOf(ctx))),
     ),
 
   /* ─── عمليات الرصيد (ش٩) ─────────────────────────────────────────────── */

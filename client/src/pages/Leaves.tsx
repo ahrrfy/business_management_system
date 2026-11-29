@@ -16,11 +16,20 @@ import { EmpAvatar } from "@/lib/hr/ui";
 import { notify } from "@/lib/notify";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc } from "@/lib/trpc";
-import { LEAVE_STATUSES, LEAVE_TYPES, leaveStatusLabel } from "@shared/hr";
+import {
+  baghdadCurrentMonth,
+  baghdadTodayYmd,
+  getScheduleWorkingDates,
+  LEAVE_STATUSES,
+  LEAVE_TYPES,
+  leaveStatusLabel,
+  type HrWorkSchedule,
+} from "@shared/hr";
 import { CalendarDays, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { FilterField, ListToolbar, RowActions } from "@/components/list";
 import { selectClsSm } from "@/lib/ui/formStyles";
+import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 
 
 const STATUS_CLS: Record<string, string> = {
@@ -37,27 +46,24 @@ function LeaveStatusBadge({ status }: { status: string }) {
   );
 }
 
-/** فرق الأيام شاملاً الطرفين (من ٨ إلى ٨ = يوم واحد). */
-function daysBetween(from: string, to: string): number {
-  if (!from || !to) return 0;
-  const a = new Date(from + "T00:00:00");
-  const b = new Date(to + "T00:00:00");
-  if (isNaN(a.getTime()) || isNaN(b.getTime()) || b < a) return 0;
-  return Math.round((b.getTime() - a.getTime()) / 86400000) + 1;
-}
-
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => baghdadTodayYmd();
 
 const PAGE_SIZE = 25;
 
 export default function Leaves() {
   const utils = trpc.useUtils();
+  const me = trpc.auth.me.useQuery();
+  const { can } = useCatalogPeopleOperationAccess();
+  const canAccrueMonthly = Boolean(me.data?.isOwner) && can("leaves.accrueMonth");
+  const canCreateLeave = can("leaves.create");
+  const canDecideLeave = can("leaves.decide");
+  const canCancelLeave = can("leaves.cancel");
   const [status, setStatus] = useState("");
   const [type, setType] = useState("");
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [accrueOpen, setAccrueOpen] = useState(false);
-  const [accrueMonth, setAccrueMonth] = useState(() => today().slice(0, 7));
+  const [accrueMonth, setAccrueMonth] = useState(() => baghdadCurrentMonth());
 
   // فلاتر القائمة (منفصلة عن نموذج الطلب الجديد أدناه — تتشارك الاسم لولا هذا الفصل).
   const [empFilter, setEmpFilter] = useState("");
@@ -71,8 +77,6 @@ export default function Leaves() {
   const [fromDate, setFromDate] = useState(today());
   const [toDate, setToDate] = useState(today());
   const [reason, setReason] = useState("");
-
-  const days = useMemo(() => daysBetween(fromDate, toDate), [fromDate, toDate]);
 
   const input = useMemo(
     () => ({
@@ -89,6 +93,49 @@ export default function Leaves() {
   const list = trpc.leaves.list.useQuery(input);
   const balances = trpc.leaves.balances.useQuery();
   const empOpts = trpc.employees.formOptions.useQuery();
+
+  const leaveEmployees = useMemo(() => {
+    const byId = new Map<
+      number,
+      {
+        id: number;
+        name: string;
+        position?: string | null;
+        employmentStatus?: string | null;
+        workSchedule?: HrWorkSchedule | null;
+      }
+    >();
+    for (const b of balances.data ?? []) {
+      byId.set(b.id, {
+        id: b.id,
+        name: b.name,
+        position: b.position ?? null,
+        employmentStatus: b.employmentStatus ?? "active",
+        workSchedule: b.workSchedule ?? null,
+      });
+    }
+    for (const m of empOpts.data?.managers ?? []) {
+      if (!byId.has(m.id)) {
+        byId.set(m.id, {
+          id: m.id,
+          name: m.name,
+          position: m.position ?? null,
+          employmentStatus: "active",
+          workSchedule: null,
+        });
+      }
+    }
+    return Array.from(byId.values());
+  }, [balances.data, empOpts.data?.managers]);
+
+  const selectedEmpSchedule = useMemo(
+    () => leaveEmployees.find((m) => String(m.id) === employeeId)?.workSchedule ?? null,
+    [leaveEmployees, employeeId],
+  );
+  const days = useMemo(
+    () => getScheduleWorkingDates(fromDate, toDate, selectedEmpSchedule).length,
+    [fromDate, toDate, selectedEmpSchedule],
+  );
 
   // أي تغيير فلترٍ يعيد الترقيم إلى الصفحة الأولى — وإلا قد يفتح على صفحة خارج نطاق النتائج الجديدة.
   useEffect(() => setOffset(0), [status, type, empFilter, filterFrom, filterTo]);
@@ -180,8 +227,13 @@ export default function Leaves() {
   const accrueMonthMut = trpc.leaves.accrueMonth.useMutation({
     onSuccess: async (res) => {
       notify.ok(
-        `تم تدوير واحتساب رصيد الإجازات لشهر ${res.month} بنجاح (${res.employeesAccrued} موظفاً، إجمالي ${res.totalDaysAccrued} يوماً)`,
+        `تم تدوير واحتساب رصيد الاجازات لشهر ${res.month} بنجاح (${res.employeesAccrued} موظف، اجمالي ${res.totalDaysAccrued} يوم)`,
       );
+      if ((res.missingHireDateCount ?? 0) > 0) {
+        notify.warn(
+          `تنبيه: يوجد ${res.missingHireDateCount} موظف نشط بلا تاريخ مباشرة مسجل؛ يرجى استكمال تاريخ المباشرة في بطاقاتهم.`,
+        );
+      }
       setAccrueOpen(false);
       await refresh();
     },
@@ -240,7 +292,17 @@ export default function Leaves() {
     {
       id: "status", header: "الحالة",
       accessorFn: (l) => l.status,
-      cell: ({ row }) => <LeaveStatusBadge status={row.original.status} />,
+      cell: ({ row }) => (
+        <div>
+          <LeaveStatusBadge status={row.original.status} />
+          {(row.original.decidedByName || row.original.decidedAt) && (
+            <div className="text-[11px] text-muted-foreground mt-0.5">
+              {row.original.decidedByName ?? (row.original.decidedBy ? `#${row.original.decidedBy}` : "")}
+              {row.original.decidedAt ? ` · ${fmtDate(row.original.decidedAt)}` : ""}
+            </div>
+          )}
+        </div>
+      ),
       meta: { kind: "status" },
     },
     {
@@ -253,7 +315,7 @@ export default function Leaves() {
             actions={[
               {
                 key: "approve", kind: "approve", label: "موافقة",
-                hidden: l.status !== "pending", disabled: decide.isPending,
+                hidden: !canDecideLeave || l.status !== "pending", disabled: decide.isPending,
                 disabledReason: "توجد عملية قرار قيد التنفيذ",
                 onSelect: () => void (async () => {
                   if (!(await confirm({ variant: "info", title: "الموافقة على الإجازة", description: `الموافقة على إجازة «${l.employeeName || "الموظف"}» (${l.days} يوم) وخصم رصيدها؟`, confirmText: "موافقة" }))) return;
@@ -263,7 +325,7 @@ export default function Leaves() {
               },
               {
                 key: "reject", kind: "reverse", label: "رفض", variant: "destructive",
-                hidden: l.status !== "pending", disabled: decide.isPending,
+                hidden: !canDecideLeave || l.status !== "pending", disabled: decide.isPending,
                 disabledReason: "توجد عملية قرار قيد التنفيذ",
                 onSelect: () => void (async () => {
                   if (!(await confirm({ variant: "warning", title: "رفض الطلب", description: `رفض طلب إجازة «${l.employeeName || "الموظف"}» (${l.days} يوم)؟`, confirmText: "رفض" }))) return;
@@ -272,11 +334,26 @@ export default function Leaves() {
                 gate: { module: "hr", level: "FULL" },
               },
               {
-                key: "cancel", kind: "reverse", label: "إلغاء الإجازة", variant: "destructive",
-                hidden: l.status !== "approved", disabled: cancel.isPending,
-                disabledReason: "توجد عملية إلغاء قيد التنفيذ",
+                key: "withdraw", kind: "reverse", label: "سحب الطلب", variant: "destructive",
+                hidden:
+                  !canCancelLeave ||
+                  l.status !== "pending" ||
+                  me.data?.id == null ||
+                  Number(l.employeeUserId) !== Number(me.data.id),
+                disabled: cancel.isPending,
+                disabledReason: "توجد عملية الغاء قيد التنفيذ",
                 onSelect: () => void (async () => {
-                  if (!(await confirm({ variant: "danger", title: "إلغاء الإجازة", description: `إلغاء إجازة «${l.employeeName || "الموظف"}» (${l.days} يوم) واسترداد الأيام؟ يؤثّر على السجلّات.`, confirmText: "إلغاء الإجازة" }))) return;
+                  if (!(await confirm({ variant: "warning", title: "سحب طلب الاجازة", description: "هل تريد سحب طلب الاجازة المعلق قبل البت فيه؟", confirmText: "سحب الطلب" }))) return;
+                  cancel.mutate({ id: l.id });
+                })(),
+                gate: { module: "hr", level: "FULL" },
+              },
+              {
+                key: "cancel", kind: "reverse", label: "الغاء الاجازة", variant: "destructive",
+                hidden: !canCancelLeave || l.status !== "approved", disabled: cancel.isPending,
+                disabledReason: "توجد عملية الغاء قيد التنفيذ",
+                onSelect: () => void (async () => {
+                  if (!(await confirm({ variant: "danger", title: "الغاء الاجازة", description: `الغاء اجازة «${l.employeeName || "الموظف"}» (${l.days} يوم) واسترداد الايام؟`, confirmText: "الغاء الاجازة" }))) return;
                   cancel.mutate({ id: l.id });
                 })(),
                 gate: { module: "hr", level: "FULL" },
@@ -287,14 +364,14 @@ export default function Leaves() {
       },
       meta: { kind: "actions" },
     },
-  ], [decide.isPending, cancel.isPending]);
+  ], [decide.isPending, cancel.isPending, canDecideLeave, canCancelLeave, me.data?.id]);
 
   // طباعة A4 بهوية المستند بدل window.print() (كان يطبع الشاشة ببطاقات المؤشّرات والتبويبات
   // وشريط الأدوات وأزرار الموافقة/الرفض). الصفوف هي المعروضة نفسها في تبويب «الطلبات»
   // (صفحة الخادم بعد البحث المحلّي) بلا استعلامٍ جديد؛ والمؤشّرات الثلاثة تبقى على الورق
   // كما كانت تظهر أعلى الصفحة — وهي محسوبة خادمياً على كامل المجموعة المفلترة لا على الصفحة.
   function printLeaveRequests() {
-    const empName = (empOpts.data?.managers ?? []).find((m) => String(m.id) === empFilter)?.name;
+    const empName = leaveEmployees.find((m) => String(m.id) === empFilter)?.name;
     printReportDoc({
       title: "طلبات الإجازة",
       headerExtra: [
@@ -344,10 +421,14 @@ export default function Leaves() {
         description="طلبات الإجازات وأرصدتها — سنوية، مرضية، أمومة، بدون راتب."
         actions={
           <div className="flex items-center gap-2">
-            <Button variant="outline" onClick={() => setAccrueOpen(true)}>
-              <CalendarDays className="size-4" /> تدوير الإجازات الشهرية
-            </Button>
-            <Button onClick={() => setOpen(true)}><Plus className="size-4" /> طلب إجازة جديد</Button>
+            {canAccrueMonthly && (
+              <Button variant="outline" onClick={() => setAccrueOpen(true)}>
+                <CalendarDays className="size-4" /> تدوير الإجازات الشهرية
+              </Button>
+            )}
+            {canCreateLeave && (
+              <Button onClick={() => setOpen(true)}><Plus className="size-4" /> طلب إجازة جديد</Button>
+            )}
           </div>
         }
       />
@@ -430,7 +511,11 @@ export default function Leaves() {
                   <FilterField label="الموظف">
                     <AppSelect className="h-9" value={empFilter} onValueChange={(next) => setEmpFilter(next)} aria-label="الموظف">
                       <option value="">كل الموظفين</option>
-                      {(empOpts.data?.managers ?? []).map((m) => <option key={m.id} value={String(m.id)}>{m.name}</option>)}
+                      {leaveEmployees.map((m) => (
+                        <option key={m.id} value={String(m.id)}>
+                          {m.name}{m.employmentStatus === "leave" ? " (في اجازة)" : ""}
+                        </option>
+                      ))}
                     </AppSelect>
                   </FilterField>
                   <FilterField label="من تاريخ">
@@ -498,8 +583,10 @@ export default function Leaves() {
               <Label htmlFor="lv-emp">الموظف</Label>
               <AppSelect id="lv-emp" className={selectClsSm + " w-full h-9"} value={employeeId} onValueChange={(next) => setEmployeeId(next)}>
                 <option value="">— اختر الموظف —</option>
-                {(empOpts.data?.managers ?? []).map((m) => (
-                  <option key={m.id} value={String(m.id)}>{m.name}{m.position ? ` — ${m.position}` : ""}</option>
+                {leaveEmployees.map((m) => (
+                  <option key={m.id} value={String(m.id)}>
+                    {m.name}{m.position ? ` — ${m.position}` : ""}{m.employmentStatus === "leave" ? " (في اجازة)" : ""}
+                  </option>
                 ))}
               </AppSelect>
             </div>
@@ -551,6 +638,7 @@ export default function Leaves() {
               <Input
                 id="accrue-month"
                 type="month"
+                max={baghdadCurrentMonth()}
                 value={accrueMonth}
                 onChange={(e) => setAccrueMonth(e.target.value)}
               />

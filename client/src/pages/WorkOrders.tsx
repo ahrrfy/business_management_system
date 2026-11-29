@@ -30,6 +30,7 @@ import { canCancelWorkOrder } from "@/lib/workOrderRefundPolicy";
 import { EditWorkOrderDialog } from "@/components/workOrders/EditWorkOrderDialog";
 import { mayRequestWorkOrderControl } from "@shared/workOrderControlAuthority";
 import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
+import { canSeeGate, RECEPTION_STATION_GATE } from "@/lib/navVisibility";
 
 import { ErrorState, LoadingState } from "@/components/PageState";
 
@@ -91,7 +92,15 @@ export default function WorkOrders() {
   const canMarkReady = canLifecycleOperation(me.data, "workOrders.markReady", legacyExec);
   const canReadOrders = canLifecycleOperation(me.data, "workOrders.list", true);
   const canReadCounts = canLifecycleOperation(me.data, "workOrders.counts", true);
-  const canShelfAudit = me.data?.role === "admin" || me.data?.role === "manager";
+  const canShelfAudit =
+    (me.data?.role === "admin" || me.data?.role === "manager" || Boolean(me.data?.isOwner)) &&
+    canLifecycleOperation(me.data, "workOrders.shelfAudit", true) &&
+    canSeeGate(
+      RECEPTION_STATION_GATE,
+      me.data?.isOwner ? "admin" : me.data?.role,
+      me.data?.isOwner ? null : ((me.data?.permissionsOverride ?? null) as PermissionMap | null),
+      me.data?.operationPolicyEnabled && !me.data?.isOwner ? me.data?.resolvedOperationPolicy : null,
+    );
   const canReadCustomerContext = !!me.data?.role &&
     hasModuleAccess(me.data.role, (me.data.permissionsOverride ?? null) as PermissionMap | null, "crm", "READ");
   // قائمة الموظَّفين القابِلين للإسناد — مَرفوعة لصَفحة WorkOrders كَي تُستعمَل

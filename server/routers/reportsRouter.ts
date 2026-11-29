@@ -24,6 +24,7 @@ import {
 import { localDayStart, localNextDayStart } from "../services/dateRange";
 import { parseBusinessYmd } from "../services/businessDay";
 import { maskBankFields } from "../lib/redact";
+import { canCrossBranches } from "../lib/branchAuthority";
 import { getDb } from "../db";
 import {
   getAPAging,
@@ -751,14 +752,6 @@ export const reportsRouter = router({
       });
     }),
 
-  // مطابقة الدفتر المزدوج والتحكم بوضعه في نهاية الراوتر لإبقاء جرد الصلاحيات مستقراً.
-  // النقل تنظيمي فقط؛ كلا الإجرائين يظلان ضمن reportsRouter وخلف adminProcedure.
-
-  /** إسقاط ملخّص للموبايل: نفس الفحص الشامل، بلا معرّفات أو أرصدة أو ملاحظات تفصيلية. */
-  reconcileSummary: adminProcedure.query(async () =>
-    toFinancialReconciliationSummary(await getFinancialReconciliationDetails()),
-  ),
-
   /**
    * أكثر المنتجات مبيعاً — ترتيب بالإيراد أو الكمية، فلاتر زمن+فرع.
    *
@@ -920,7 +913,13 @@ export const reportsRouter = router({
     )
     .query(async ({ input, ctx }) => {
       const branchId = scopedBranchId(ctx, input?.branchId);
-      return getFinancialPosition({ branchId, asOf: input?.asOf });
+      const allowCompanyWideExchange =
+        branchId == null && Boolean(ctx.canCrossBranches ?? canCrossBranches(ctx.user));
+      return getFinancialPosition({
+        branchId,
+        asOf: input?.asOf,
+        allowCompanyWideExchange,
+      });
     }),
 
   /**
@@ -930,9 +929,16 @@ export const reportsRouter = router({
    * المصدر صراحةً كي لا يُعرَض LIVE بوصفه تاريخياً.
    */
   inventoryValuationAt: reportsBranchScoped
-    .input(z.object({ cutoffDate: ymdStr }))
+    .input(
+      z.object({
+        cutoffDate: ymdStr,
+        branchId: z.number().int().positive().optional(),
+      }),
+    )
     .query(async ({ input, ctx }) => {
-      return withTx((tx) => readValuationAt(tx, input.cutoffDate, scopedBranchId(ctx)));
+      return withTx((tx) =>
+        readValuationAt(tx, input.cutoffDate, scopedBranchId(ctx, input.branchId)),
+      );
     }),
 
   /** التدفّق النقدي (أساس نقدي مباشر) — صافي المقبوضات حسب اتّجاه/طريقة الدفع. manager + عزل الفرع. */
@@ -1893,33 +1899,6 @@ export const reportsRouter = router({
     }),
 
   /**
-   * Native/mobile production report — bounded rows plus authoritative totals.
-   * The legacy productionReport remains unchanged for the desktop client.
-   */
-  productionReportPage: reportsBranchScoped
-    .input(
-      z.object({
-        from: ymdStr,
-        to: ymdStr,
-        branchId: z.number().int().positive().optional(),
-        limit: z.number().int().min(1).max(100).default(25),
-        offset: z.number().int().min(0).default(0),
-        cursor: z.number().int().positive().optional(),
-      }),
-    )
-    .query(async ({ input, ctx }) => {
-      const branchId = scopedBranchId(ctx, input.branchId);
-      return getProductionReportPage({
-        from: input.from,
-        to: input.to,
-        branchId,
-        limit: input.limit,
-        offset: input.offset,
-        cursor: input.cursor,
-      });
-    }),
-
-  /**
    * ربحية أوامر الشغل (Job Costing) — أمرٌ-أمراً: إيراد (صافٍ قبل الضريبة عبر الفاتورة
    * المرتبطة) − تكلفة مواد − كلفة عملٍ اختيارية بالساعة (workSeconds × laborRatePerHour).
    * تكشف التكلفة/الربح ⇒ نفس بوّابة بقية التقارير (reportViewerProcedure: manager/accountant/
@@ -2086,17 +2065,19 @@ export const reportsRouter = router({
         .optional(),
     )
     .query(async ({ input }) => {
-      const [{ reconcileDoubleEntry }, { canActivate }] = await Promise.all([
+      const [{ reconcileDoubleEntry }, { canActivate }, { getOperationalAuditLogs }] = await Promise.all([
         import("../services/reconcileService"),
         import("../services/accounting/activationGate"),
+        import("../services/reports/operationalAuditService"),
       ]);
       const month = input?.month ?? currentBaghdadMonth();
-      const [details, doubleEntry, activation] = await Promise.all([
+      const [details, doubleEntry, activation, operationalAudit] = await Promise.all([
         getFinancialReconciliationDetails(),
         reconcileDoubleEntry({ month, branchId: input?.branchId ?? null }),
         canActivate({ requireStatutoryCompliance: true }),
+        getOperationalAuditLogs(input?.branchId ?? null),
       ]);
-      return { ...details, doubleEntry, activation };
+      return { ...details, doubleEntry, activation, operationalAudit };
     }),
 
   /** الانتقالات كلها مدققة؛ ACTIVE حصراً عبر البوابة، وOFF طوارئ بسببٍ إلزامي بلا حذف اليومية. */

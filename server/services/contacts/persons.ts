@@ -12,14 +12,16 @@ import { requireDb, withTx } from "../tx";
 export interface ListContactPersonsInput {
   customerId?: number;
   supplierId?: number;
+  includeInactive?: boolean;
 }
 
-/** قائمة أشخاص اتصال طرف — تتطلّب customerId أو supplierId (بلا أيّهما تعيد قائمة فارغة، لا مسحاً كاملاً). */
+/** قائمة اشخاص اتصال طرف — تتطلب customerId او supplierId (بلا ايهما تعيد قائمة فارغة، لا مسحا كاملا). */
 export async function listContactPersons(input: ListContactPersonsInput) {
   const conds = [];
   if (input.customerId != null) conds.push(eq(contactPersons.customerId, input.customerId));
   if (input.supplierId != null) conds.push(eq(contactPersons.supplierId, input.supplierId));
   if (!conds.length) return [];
+  if (input.includeInactive === false) conds.push(eq(contactPersons.isActive, true));
   const db = requireDb();
   return db
     .select()
@@ -110,6 +112,7 @@ export interface UpdateContactPersonInput {
   phone?: string | null;
   role?: string | null;
   isPrimary?: boolean;
+  isActive?: boolean;
   notes?: string | null;
 }
 
@@ -129,6 +132,7 @@ export async function updateContactPerson(input: UpdateContactPersonInput, _acto
     if (input.phone !== undefined) patch.phone = normPersonPhone(input.phone);
     if (input.role !== undefined) patch.role = input.role?.trim() || null;
     if (input.isPrimary !== undefined) patch.isPrimary = input.isPrimary;
+    if (input.isActive !== undefined) patch.isActive = input.isActive;
     if (input.notes !== undefined) patch.notes = input.notes?.trim() || null;
 
     if (Object.keys(patch).length === 0) return { id: input.id, changed: false };

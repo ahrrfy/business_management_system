@@ -322,12 +322,16 @@ export default function Customers() {
         customerId: Number(followTarget.id),
         note: value.note,
         followUpDate: value.followUpDate,
+        kind: value.kind,
+        outcome: value.outcome,
         branchId: effectiveFollowUpBranchId,
       });
       await Promise.all([
         utils.customerNotes.list.invalidate({ customerId: Number(followTarget.id) }),
         utils.customerNotes.dueToday.invalidate(),
         utils.customers.operations.invalidate(),
+        utils.arReminders.queue.invalidate(),
+        utils.arReminders.history.invalidate(),
       ]);
       notify.ok("حُفظت المتابعة");
       setFollowTarget(null);

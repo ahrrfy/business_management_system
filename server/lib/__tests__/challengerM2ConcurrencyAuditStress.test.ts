@@ -22,7 +22,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
-import { roles, users } from "../../../drizzle/schema";
+import { roles, userSessions, users } from "../../../drizzle/schema";
 import { isSessionRevokedByTimestamp } from "../../auth/session";
 import { redactAuditValue } from "../../services/auditService";
 import * as auditService from "../../services/auditService";
@@ -370,7 +370,7 @@ describe("Milestone 2 Challenger 2: Adversarial Stress & Verification Suite", ()
         );
 
         expect(res.changed).toBe(true);
-        expect(updateCalls.length).toBe(2);
+        expect(updateCalls.length).toBe(3);
 
         // 1st update: on roles table
         expect(updateCalls[0].table).toBe(roles);
@@ -381,18 +381,27 @@ describe("Milestone 2 Challenger 2: Adversarial Stress & Verification Suite", ()
         expect(updateCalls[1].table).toBe(users);
         expect(updateCalls[1].patch.sessionsValidFrom).toBeInstanceOf(Date);
         expect(updateCalls[1].patch.sessionsValidFrom.getTime()).toBeGreaterThanOrEqual(beforeNow);
+
+        // 3rd update: revoke active userSessions for those users.
+        expect(updateCalls[2].table).toBe(userSessions);
+        expect(updateCalls[2].patch.revokedAt).toBeInstanceOf(Date);
       });
 
       it("setRoleActive invalidates sessions of ALL users assigned to that custom role", async () => {
         const updateCalls: Array<{ table: any; patch: any }> = [];
         const fakeTx = {
           select: () => ({
-            from: () => ({
-              where: () => ({
-                for: () => ({
-                  limit: async () => [{ id: 88, label: "دور تجريبي" }],
-                }),
-              }),
+            from: (table: any) => ({
+              where: () => {
+                if (table === users) {
+                  return Promise.resolve([{ id: 9 }]);
+                }
+                return {
+                  for: () => ({
+                    limit: async () => [{ id: 88, label: "دور تجريبي" }],
+                  }),
+                };
+              },
             }),
           }),
           update: (table: any) => ({
@@ -408,12 +417,15 @@ describe("Milestone 2 Challenger 2: Adversarial Stress & Verification Suite", ()
 
         await roleService.setRoleActive(88, true, { userId: 1, branchId: 1, role: "admin" });
 
-        expect(updateCalls.length).toBe(2);
+        expect(updateCalls.length).toBe(3);
         expect(updateCalls[0].table).toBe(roles);
         expect(updateCalls[0].patch.isActive).toBe(true);
 
         expect(updateCalls[1].table).toBe(users);
         expect(updateCalls[1].patch.sessionsValidFrom).toBeInstanceOf(Date);
+
+        expect(updateCalls[2].table).toBe(userSessions);
+        expect(updateCalls[2].patch.revokedAt).toBeInstanceOf(Date);
       });
     });
   });

@@ -4,6 +4,7 @@ import {
   goodsReceipts,
   purchaseCharges,
   purchaseChargeControlRequests,
+  purchaseControlSettings,
   purchaseIntegrityCases,
   purchaseReturnRequests,
   purchaseReturnReversalRequests,
@@ -17,7 +18,7 @@ import { assertPurchaseBranch } from "./internal";
 
 export interface PurchaseMonthCloseBlocker {
   code: string;
-  severity: "HIGH" | "CRITICAL";
+  severity: "MEDIUM" | "HIGH" | "CRITICAL";
   count: number;
   message: string;
 }
@@ -43,7 +44,26 @@ export async function getPurchaseMonthCloseBlockersTx(
   const cutoffEnd = new Date(`${input.cutoffDate}T23:59:59.999Z`);
   const scoped = (branchColumn: any, ...conditions: any[]) =>
     input.branchId == null ? and(...conditions) : and(eq(branchColumn, input.branchId), ...conditions);
-  const specs: Array<{ code: string; severity: "HIGH" | "CRITICAL"; message: string; table: any; where: any }> = [
+  let blockUninvoicedAtClose = true;
+  if (input.branchId != null) {
+    const [settingsRow] = await tx
+      .select({ block: purchaseControlSettings.blockUninvoicedReceiptsAtClose })
+      .from(purchaseControlSettings)
+      .where(eq(purchaseControlSettings.branchId, input.branchId))
+      .limit(1);
+    if (settingsRow && settingsRow.block === false) {
+      blockUninvoicedAtClose = false;
+    }
+  } else {
+    const disabledRows = await tx
+      .select({ branchId: purchaseControlSettings.branchId, block: purchaseControlSettings.blockUninvoicedReceiptsAtClose })
+      .from(purchaseControlSettings);
+    if (disabledRows.length > 0 && disabledRows.every((r) => r.block === false)) {
+      blockUninvoicedAtClose = false;
+    }
+  }
+  const grnUninvoicedSeverity: "MEDIUM" | "CRITICAL" = blockUninvoicedAtClose ? "CRITICAL" : "MEDIUM";
+  const specs: Array<{ code: string; severity: "MEDIUM" | "HIGH" | "CRITICAL"; message: string; table: any; where: any }> = [
     { code: "PURCHASE_INTEGRITY_OPEN", severity: "CRITICAL", message: "قضايا نزاهة شراء عالية/حرجة غير محسومة", table: purchaseIntegrityCases, where: scoped(purchaseIntegrityCases.branchId, inArray(purchaseIntegrityCases.status, ["OPEN", "IN_REVIEW", "PENDING_RESOLUTION"]), inArray(purchaseIntegrityCases.severity, ["HIGH", "CRITICAL"]), lte(purchaseIntegrityCases.detectedAt, cutoffEnd)) },
     { code: "PURCHASE_RETURN_PENDING", severity: "HIGH", message: "طلبات مرتجع شراء معلّقة ضمن الفترة", table: purchaseReturnRequests, where: scoped(purchaseReturnRequests.branchId, eq(purchaseReturnRequests.status, "PENDING"), lte(purchaseReturnRequests.requestedAt, cutoffEnd)) },
     { code: "PURCHASE_RETURN_REVERSAL_PENDING", severity: "HIGH", message: "طلبات عكس مرتجع معلّقة ضمن الفترة", table: purchaseReturnReversalRequests, where: scoped(purchaseReturnReversalRequests.branchId, eq(purchaseReturnReversalRequests.status, "PENDING"), lte(purchaseReturnReversalRequests.requestedAt, cutoffEnd)) },
@@ -51,9 +71,9 @@ export async function getPurchaseMonthCloseBlockersTx(
     { code: "SUPPLIER_PAYMENT_REFUND_PENDING", severity: "HIGH", message: "طلبات استرداد دفعة مورد معلّقة", table: supplierPaymentRefundRequests, where: scoped(supplierPaymentRefundRequests.branchId, eq(supplierPaymentRefundRequests.status, "PENDING"), lte(supplierPaymentRefundRequests.requestedAt, cutoffEnd)) },
     { code: "PURCHASE_CHARGE_CONTROL_PENDING", severity: "HIGH", message: "طلبات ترحيل/عكس مصروف شراء معلّقة", table: purchaseChargeControlRequests, where: scoped(purchaseChargeControlRequests.branchId, eq(purchaseChargeControlRequests.status, "PENDING"), lte(purchaseChargeControlRequests.requestedAt, cutoffEnd)) },
     { code: "PURCHASE_CHARGE_PAYABLE_UNSETTLED", severity: "CRITICAL", message: "مصروفات شراء PAYABLE مرحّلة بلا التزام تسوية ذري مرتبط", table: purchaseCharges, where: scoped(purchaseCharges.branchId, eq(purchaseCharges.status, "POSTED"), eq(purchaseCharges.settlement, "PAYABLE"), lte(purchaseCharges.createdAt, cutoffEnd)) },
-    { code: "SUPPLIER_INVOICE_UNPOSTED", severity: "CRITICAL", message: "فواتير مورد داخل الفترة لم تُرحّل أو ما زالت HOLD", table: supplierInvoices, where: scoped(supplierInvoices.branchId, inArray(supplierInvoices.status, ["DRAFT", "ON_HOLD", "MATCHED"]), lte(supplierInvoices.invoiceDate, input.cutoffDate)) },
+    { code: "SUPPLIER_INVOICE_UNPOSTED", severity: "CRITICAL", message: "فواتير مورد داخل الفترة لم ترحل او ما زالت HOLD", table: supplierInvoices, where: scoped(supplierInvoices.branchId, inArray(supplierInvoices.status, ["DRAFT", "ON_HOLD", "MATCHED"]), sql`${supplierInvoices.draftState} <> 'VOIDED'`, lte(supplierInvoices.invoiceDate, input.cutoffDate)) },
     { code: "SUPPLIER_INVOICE_PAYMENT_BLOCKED", severity: "HIGH", message: "فواتير مورد مرحّلة محجوبة بسبب CASH_CLEARING أو مراجعة إرثية", table: supplierInvoices, where: scoped(supplierInvoices.branchId, eq(supplierInvoices.status, "POSTED"), inArray(supplierInvoices.paymentGate, ["BLOCKED_CASH_CLEARING", "BLOCKED_REVIEW"]), lte(supplierInvoices.invoiceDate, input.cutoffDate)) },
-    { code: "GRN_WITHOUT_POSTED_INVOICE", severity: "CRITICAL", message: "أذونات استلام داخل الفترة غير مغطاة كمياً بالكامل بفواتير مورد مرحّلة", table: goodsReceipts, where: scoped(goodsReceipts.branchId, inArray(goodsReceipts.status, ["POSTED", "PARTIALLY_REVERSED"]), lte(goodsReceipts.receivedAt, cutoffEnd), sql`EXISTS (
+    { code: "GRN_WITHOUT_POSTED_INVOICE", severity: grnUninvoicedSeverity, message: "اذونات استلام داخل الفترة غير مغطاة كميا بالكامل بفواتير مورد مرحلة", table: goodsReceipts, where: scoped(goodsReceipts.branchId, inArray(goodsReceipts.status, ["POSTED", "PARTIALLY_REVERSED"]), lte(goodsReceipts.receivedAt, cutoffEnd), sql`EXISTS (
       SELECT 1
       FROM goodsReceiptItems gri
       WHERE gri.goodsReceiptId = ${goodsReceipts.id}
@@ -94,6 +114,8 @@ export async function getPurchaseMonthCloseBlockers(input: { branchId: number; c
 }
 
 export async function assertNoPurchaseMonthCloseBlockersTx(tx: Tx, input: { branchId: number | null; cutoffDate: string }) {
-  const blockers = await getPurchaseMonthCloseBlockersTx(tx, input);
+  const blockers = (await getPurchaseMonthCloseBlockersTx(tx, input)).filter(
+    (row) => row.severity === "CRITICAL" || row.severity === "HIGH",
+  );
   if (blockers.length) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `لا يمكن إغلاق الشهر: ${blockers.map((row) => `${row.message} (${row.count})`).join("، ")}` });
 }

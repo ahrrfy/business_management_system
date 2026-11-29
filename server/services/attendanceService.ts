@@ -18,6 +18,7 @@ import {
 } from "@shared/attendanceHours";
 import { attendance, employees, hrAttendanceSettings, payrollRuns } from "../../drizzle/schema";
 import { escLike } from "../lib/sqlLike";
+import { logger } from "../logger";
 import { requireDb, withTx } from "./tx";
 import type { Tx } from "../db";
 import { extractInsertId } from "../lib/insertId";
@@ -390,6 +391,7 @@ export async function listAttendance(filters?: AttendanceFilters & { limit?: num
   const rows = await db
     .select({
       ...getTableColumns(attendance),
+      employeeUserId: employees.userId,
       firstName: employees.firstName,
       fatherName: employees.fatherName,
       grandfatherName: employees.grandfatherName,
@@ -550,7 +552,6 @@ export async function recomputeMonthRates(
   const period = String(input.period).slice(0, 7);
   let refoldedDays = 0;
   let cleanedGhostDays = 0;
-  let healedSchedules = 0;
 
   if (!existingTx && !input.skipRunLockCheck) {
     const db = requireDb();
@@ -583,6 +584,27 @@ export async function recomputeMonthRates(
       }
     }
 
+    if (!input.skipRunLockCheck) {
+      const [existingRun] = await db
+        .select({ id: payrollRuns.id, status: payrollRuns.status })
+        .from(payrollRuns)
+        .where(eq(payrollRuns.period, period))
+        .limit(1);
+      if (existingRun) {
+        const label =
+          existingRun.status === "paid"
+            ? "مدفوع"
+            : existingRun.status === "approved"
+              ? "معتمد"
+              : "مسودة";
+        throw new Error(
+          existingRun.status === "draft"
+            ? `لا يمكن اعادة الاحتساب: يوجد مسير رواتب (مسودة) لشهر ${period} بنيت بنوده على المبالغ الحالية — احذف المسودة، اعد الاحتساب، ثم ولد المسير من جديد`
+            : `لا يمكن اعادة الاحتساب: مسير رواتب شهر ${period} ${label} — الغ اعتماد المسير اولا`,
+        );
+      }
+    }
+
     try {
       const foldRes = await refoldMonthFingerprintAttendance(period, {
         employeeId: input.employeeId,
@@ -590,8 +612,26 @@ export async function recomputeMonthRates(
       });
       refoldedDays = foldRes.refoldedDays;
       cleanedGhostDays = foldRes.cleanedGhostDays;
-    } catch {
-      // في حال عدم تهيئة جدول البصمات الخام في بيئة اختبار جزئية نتابع إعادة التسعير
+    } catch (err) {
+      const code = (err as { code?: string; errno?: number })?.code;
+      const errno = (err as { errno?: number })?.errno;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        code === "ER_NO_SUCH_TABLE" ||
+        errno === 1146 ||
+        msg.includes("doesn't exist")
+      ) {
+        logger.warn(
+          { err: msg, period },
+          "attendance: جدول البصمات الخام غير مهيأ — متابعة اعادة التسعير",
+        );
+      } else {
+        logger.error(
+          { err, period, employeeId: input.employeeId },
+          "attendance: فشل اعادة طي بصمات الشهر قبل اعادة التسعير",
+        );
+        throw err;
+      }
     }
   }
 
@@ -737,7 +777,7 @@ export async function recomputeMonthRates(
         .where(eq(attendance.id, r.id));
       updated += 1;
     }
-    return { period, scanned: rows.length, updated, refoldedDays, cleanedGhostDays, healedSchedules };
+    return { period, scanned: rows.length, updated, refoldedDays, cleanedGhostDays };
   };
 
   return existingTx ? runBody(existingTx) : withTx(runBody);
@@ -752,7 +792,7 @@ export async function recomputeMonthRates(
 export async function healAndRefoldMonthAttendance(
   period: string,
   opts?: { employeeId?: number; scopedBranchId?: number | null; projectedWages?: ReadonlyMap<number, PayrollWageRow> },
-): Promise<{ period: string; refoldedDays: number; cleanedGhostDays: number; updatedRates: number; healedSchedules: number }> {
+): Promise<{ period: string; refoldedDays: number; cleanedGhostDays: number; updatedRates: number }> {
   const p = String(period).slice(0, 7);
   const db = requireDb();
 
@@ -762,10 +802,8 @@ export async function healAndRefoldMonthAttendance(
     .where(and(eq(payrollRuns.period, p), inArray(payrollRuns.status, ["approved", "paid"])))
     .limit(1);
   if (lockedRun) {
-    return { period: p, refoldedDays: 0, cleanedGhostDays: 0, updatedRates: 0, healedSchedules: 0 };
+    return { period: p, refoldedDays: 0, cleanedGhostDays: 0, updatedRates: 0 };
   }
-
-  const healedSchedules = 0;
 
   // ١) إعادة طيّ البصمات الخام للشهر (تغلق الورديات العابرة لمنتصف الليل وتسترد الساعات)
   const foldRes = await refoldMonthFingerprintAttendance(p, opts);
@@ -781,8 +819,20 @@ export async function healAndRefoldMonthAttendance(
       projectedWages: opts?.projectedWages,
     });
     updatedRates = rateRes.updated;
-  } catch {
-    // في حال كانت الفترة المالية مقفلة محاسبياً نتجاوز التحديث
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("مقفل") || msg.includes("مقفلة")) {
+      logger.warn(
+        { err: msg, period: p },
+        "attendance: تخطي تحديث الاسعار لان الفترة المالية مقفلة",
+      );
+    } else {
+      logger.error(
+        { err, period: p },
+        "attendance: فشل تحديث الاسعار اثناء شفاء واعادة طي الشهر",
+      );
+      throw err;
+    }
   }
 
   return {
@@ -790,7 +840,6 @@ export async function healAndRefoldMonthAttendance(
     refoldedDays: foldRes.refoldedDays,
     cleanedGhostDays: foldRes.cleanedGhostDays,
     updatedRates,
-    healedSchedules,
   };
 }
 
@@ -830,6 +879,7 @@ export async function formOptions(scopedBranchId?: number | null) {
   const rows = await db
     .select({
       id: employees.id,
+      userId: employees.userId,
       firstName: employees.firstName,
       fatherName: employees.fatherName,
       grandfatherName: employees.grandfatherName,
@@ -837,8 +887,6 @@ export async function formOptions(scopedBranchId?: number | null) {
       payType: employees.payType,
     })
     .from(employees)
-    // عزل الفرع: القائمة تغذّي فلتر السجلّ **ونموذج التسجيل اليدوي** ⇒ تسريبُها هنا
-    // يمنح مديرَ فرعٍ معرّفاتِ موظفي غيره فيكتب لهم حضوراً (قرار المالك ١٢/٨).
     .where(
       and(
         eq(employees.employmentStatus, "active"),
@@ -846,7 +894,7 @@ export async function formOptions(scopedBranchId?: number | null) {
       ),
     )
     .orderBy(employees.firstName);
-  return rows.map((e) => ({ id: e.id, name: fullEmployeeName(e), payType: e.payType }));
+  return rows.map((e) => ({ id: e.id, userId: e.userId ?? null, name: fullEmployeeName(e), payType: e.payType }));
 }
 
 /* ─────────────────── إعدادات احتساب الحضور (صفّ مفرد) ─────────────────── */

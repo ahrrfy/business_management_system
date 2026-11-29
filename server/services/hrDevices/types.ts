@@ -56,7 +56,10 @@ export function resolveBridgeConfig(): { enabled: boolean; port: number } {
   const explicit = Number(rawPort || "0");
   const portWasSpecified = rawPort.length > 0;
   const hasExplicitPort = Number.isInteger(explicit) && explicit > 0 && explicit <= 65_535;
+  const rawBridgeFlag = process.env.HR_DEVICE_BRIDGE?.trim().toLowerCase() ?? "";
+  const explicitlyDisabled = rawBridgeFlag === "0" || rawBridgeFlag === "false";
   const enabled =
+    !explicitlyDisabled &&
     (!portWasSpecified || hasExplicitPort) &&
     (process.env.HR_DEVICE_BRIDGE === "1" || hasExplicitPort) &&
     !process.env.CONTROL_DATABASE_URL;

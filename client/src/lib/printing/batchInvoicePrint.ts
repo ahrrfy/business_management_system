@@ -38,6 +38,8 @@ export interface BatchInvoiceItem {
   branchName?: string | null;
   status?: string | null;
   paymentMethod?: string | null;
+  paymentMode?: string | null;
+  collectCreditOnDelivery?: boolean | null;
   currency?: string | null;
   agreedRate?: string | number | null;
   usdTotal?: string | number | null;
@@ -202,6 +204,9 @@ function toSalesV2Data(opts: BatchInvoicesPrintOptions, inv: BatchInvoiceItem): 
     customerName: opts.partyName,
     customerPhone: opts.partyPhone ?? null,
     branchName: inv.branchName ?? null,
+    notes: inv.notes ?? null,
+    paymentMode: inv.paymentMode ?? null,
+    collectCreditOnDelivery: inv.collectCreditOnDelivery ?? null,
     paymentMethod: inv.paymentMethod ? paymentMethodLabel(inv.paymentMethod) : null,
     subtotal: inv.subtotal,
     discountAmount: inv.discountAmount ?? null,
@@ -211,7 +216,7 @@ function toSalesV2Data(opts: BatchInvoicesPrintOptions, inv: BatchInvoiceItem): 
     returnedTotal: inv.returnedTotal ?? null,
     remainingAmount: inv.remainingAmount ?? null,
     items: inv.items.map((it) => ({
-      productName: it.productName,
+      productName: D(it.discount ?? 0).gt(0) ? `${it.productName} (خصم: ${fmtMoneyVal(it.discount)})` : it.productName,
       unitName: it.unitName ?? null,
       quantity: it.quantity,
       unitPrice: it.unitPrice,
@@ -241,7 +246,7 @@ function toPurchaseV2Data(opts: BatchInvoicesPrintOptions, inv: BatchInvoiceItem
     paidAmount: inv.paidAmount ?? null,
     remainingAmount: inv.remainingAmount ?? null,
     items: inv.items.map((it) => ({
-      productName: it.productName,
+      productName: D(it.discount ?? 0).gt(0) ? `${it.productName} (خصم: ${fmtMoneyVal(it.discount)})` : it.productName,
       unitName: it.unitName ?? null,
       quantity: it.quantity,
       unitPrice: it.unitPrice,

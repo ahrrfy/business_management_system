@@ -99,7 +99,7 @@ export async function collectOnReceptionInvoice(
 
   // عزل مدير الفرع (قرار المالك ١٢/٨): enforceBranchId يُفرَض على المدير أيضاً (المالك/الأدمن فقط بلا قيد،
   // owner مُطبَّع ⇒ admin) — كان `|| manager` يجعله null فيُحصّل المدير على فاتورة فرعٍ آخر (بطاقة/تحويل).
-  const elevated = actor.role === "admin";
+  const elevated = actor.role === "admin" || actor.isOwner === true;
   const result = await retryOnDeadlock(() =>
     processPayment(
       {

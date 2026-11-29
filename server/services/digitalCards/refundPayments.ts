@@ -15,6 +15,26 @@ import { createPostingIntent, creditLine, debitLine } from "../accounting/postin
 import type { Actor } from "../tx";
 import { loadRefundCaps } from "../returns/refundCaps";
 import { digitalInvoiceReturnAmounts } from "../returns/cashRounding";
+import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
+
+async function assertActorRefundCapTx(tx: Tx, actor: Actor, amountStr: string): Promise<void> {
+  const amt = money(amountStr);
+  if (amt.lte(0)) return;
+  const authority = await loadCurrentOperationalAuthorityTx(tx, actor.userId);
+  const explicitRefundCap = authority.explicitCaps?.maxRefundAmountIqd;
+  if (authority.isOwner || explicitRefundCap == null) return;
+  const cap = money(explicitRefundCap);
+  if (amt.gt(cap)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تجاوز السقف المالي المسموح لرد قيمة البطاقات الرقمية",
+        why: `مبلغ الاسترداد (${amt.toFixed(2)} د.ع) يتجاوز سقف الاسترداد المسموح لحسابك (${cap.toFixed(2)} د.ع)`,
+        doThis: "اطلب من المدير او المالك تنفيذ عملية رد البطاقة الرقمية",
+      }),
+    });
+  }
+}
 
 function refundError(why: string): never {
   throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
@@ -134,6 +154,7 @@ export async function reserveDigitalCardRefund(tx: Tx, context: DigitalRefundCon
     return { refundId: Number(existing.id), reserved: true as const, evidenced: existing.status !== "RESERVED",
       newReservation: false, grantToken: null, reservationExpiresAt: existing.reservationExpiresAt };
   }
+  await assertActorRefundCapTx(tx, actor, context.amount);
   const grantToken = randomUUID();
   const reservationExpiresAt = new Date(Date.now() + 120_000);
   const inserted = await tx.insert(digitalRefundPayments).values({ branchId: context.branchId, invoiceId: context.invoiceId,
@@ -207,6 +228,7 @@ export async function executeDigitalRefund(tx: Tx, context: DigitalRefundContext
   if (money(context.amount).isZero()) return null;
   const row = await reserveRefund(tx, context, tender, actor, tender.method === "CASH");
   if (row.status === "COMPLETED") return { refundId: Number(row.id), receiptId: Number(row.receiptId), replay: true };
+  await assertActorRefundCapTx(tx, actor, context.amount);
   if (tender.method === "CARD" && Number(row.confirmedBy) !== actor.userId && !(await resolveApprovalActor(tx, actor, { current: true })).isOwner) refundError("اعتمد رد البطاقة بحساب الموظف الذي أكد نجاحه أو بمعالجة المالك");
   if (tender.method === "CASH") {
     assertTreasuryOutException("DIGITAL_CARD_REVERSAL_COMPENSATION");

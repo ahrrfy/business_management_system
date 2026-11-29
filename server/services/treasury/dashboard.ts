@@ -154,6 +154,12 @@ export async function getDashboard(
 
   // ── (د) مقبوضات/مصروفات اليوم (مجموع كل طرق الدفع) ──
   const branchFilterRaw = effectiveBranch != null ? sql`AND branchId = ${effectiveBranch}` : sql``;
+  const cashierReceiptFilter = cashierOwn
+    ? sql`AND ((receipts.cashBucket = 'DRAWER' AND receipts.shiftId IN (SELECT s3.id FROM shifts s3 WHERE s3.userId = ${scope.userId})) OR (receipts.cashBucket IS NULL AND receipts.createdBy = ${scope.userId}))`
+    : sql``;
+  const cashierExpenseFilter = cashierOwn
+    ? sql`AND (expenses.shiftId IN (SELECT s3.id FROM shifts s3 WHERE s3.userId = ${scope.userId}) OR (expenses.shiftId IS NULL AND expenses.createdBy = ${scope.userId}))`
+    : sql``;
   // العهدة الوسيطة (imprest): استبعاد إيصالات الحركة الداخلية من «مقبوضات اليوم» — CH- (تسليم/إرجاع
   // درج→خزينة)، CD- (سحب)، SF-/STF- (عهدة خزينة→درج)، CT- (تحويل بين فروع)، TF- (تمويل رأس مال)،
   // CANCEL-CT- (إلغاء تحويل). CANCEL-VCH/EXP تعويض خارجي يجب ألّا يُخفى. ليست الحركة الداخلية قبضاً؛
@@ -193,6 +199,7 @@ export async function getDashboard(
           )
         )
         ${branchFilterRaw}
+        ${cashierReceiptFilter}
     `),
   );
   const todayExpenses = rowsOf(
@@ -202,17 +209,7 @@ export async function getDashboard(
       WHERE expenseStatus = 'ACTIVE'
         AND expenseDate = CURDATE()
         ${branchFilterRaw}
-    `),
-  );
-
-  // تحويلات نقدية واردة «بالطريق» للفرع (GAP-16: قراءة cashTransfers بدلاً من stockTransfers).
-  // العمود status (mysqlEnum) + toBranchId. admin بلا فرع يرى كل النقد بالطريق.
-  const pendingTransfers = rowsOf(
-    await db.execute(sql`
-      SELECT COUNT(*) AS cnt
-      FROM cashTransfers
-      WHERE cashTransferStatus = 'IN_TRANSIT'
-        ${effectiveBranch != null ? sql`AND toBranchId = ${effectiveBranch}` : sql``}
+        ${cashierExpenseFilter}
     `),
   );
 
@@ -222,7 +219,7 @@ export async function getDashboard(
     openShiftsCount,
     todayReceiptsTotal: toDbMoney(money(todayReceipts[0]?.total ?? 0)),
     todayExpensesTotal: toDbMoney(money(todayExpenses[0]?.total ?? 0)),
-    pendingIncomingTransfers: Number(pendingTransfers[0]?.cnt ?? 0),
+    pendingIncomingTransfers: 0,
     hideTreasury: isCashier(scope.role),
     generatedAt: new Date().toISOString(),
   };

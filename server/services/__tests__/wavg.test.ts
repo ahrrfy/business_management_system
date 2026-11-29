@@ -3,7 +3,8 @@ import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
-import { confirmPurchaseOrder, createPurchaseOrder, receivePurchase } from "../purchaseService";
+import { confirmPurchaseOrder, createPurchaseOrder } from "../purchaseService";
+import { receivePurchase } from "./helpers/legacyReceiveFixture";
 import { decidePurchaseOrderControl } from "../purchase/controls";
 
 const actor = { userId: 1, branchId: 1, role: "admin" as const };

@@ -3,6 +3,7 @@ import { lockEconomicInventoryScope, readEconomicVariant, readEconomicOwnedPosit
 // المتوسّط الجديد = القيمة الدفترية القديمة ÷ الكمية بعد الإضافة، لأنّ المجّاني يضيف قيمةً صفراً)، **بلا قيد
 // PURCHASE ولا دين للمورّد**. الوحدة تُحوَّل لوحدة الأساس؛ يُرفَض البكج/الخدميّ (لا مخزون ذاتيّ). ذرّيّ تحت قفل.
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { asc, eq, inArray, sql } from "drizzle-orm";
 import { branches, branchStock, giftVoucherLines, giftVouchers, productVariants, suppliers } from "../../../drizzle/schema";
 import { extractInsertId } from "../../lib/insertId";
@@ -67,6 +68,16 @@ export async function receiveInboundGift(input: ReceiveInboundGiftInput, actor: 
       }
       if (current.product.isService) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "لا تُستلَم هدية لمنتج خدميّ (بلا مخزون)." });
+      }
+      if (current.product.isConsignment) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر استلام هدية واردة على صنف امانة",
+            why: "اصناف الامانة تخضع لرقابة سندات الامانة وحقوق المودعين ولا تدخل عبر الهدايا الواردة",
+            doThis: "استخدم شاشة سندات الامانة لتسجيل ايداع بضاعة الامانة اصوليا",
+          }),
+        });
       }
       const conv = await convertToBaseQuantity(tx, ln.productUnitId, ln.quantity, ln.variantId);
       converted.push({

@@ -10,7 +10,7 @@ import { createSale } from "../saleService";
 import { returnSale } from "../returnService";
 import { truncateAllTables } from "./__testUtils__";
 import { createWorkOrder, startWorkOrder, markWorkOrderReady, deliverWorkOrder } from "../workOrderService";
-import { requestWorkOrderDesignApproval, decideWorkOrderDesignApproval } from "../workOrder/designApproval";
+import { requestWorkOrderDesignApproval, decideWorkOrderDesignApproval } from "./helpers/legacyDesignApprovalFixture";
 
 const actor = { userId: 1, branchId: 1, role: "admin" as const };
 const db = () => getDb()!;

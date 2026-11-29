@@ -69,6 +69,17 @@ export function baghdadToday(now: Date = new Date()): string {
   return new Date(now.getTime() + BAGHDAD_UTC_OFFSET_MS).toISOString().slice(0, 10);
 }
 
+export function baghdadDateStr(value: Date | string): string {
+  if (typeof value === "string" && YMD_RE.test(value.trim())) {
+    return value.trim();
+  }
+  const parsed = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return String(value).slice(0, 10);
+  }
+  return new Date(parsed.getTime() + BAGHDAD_UTC_OFFSET_MS).toISOString().slice(0, 10);
+}
+
 /**
  * UTC instants enclosing the civil calendar day currently visible in Baghdad.
  *

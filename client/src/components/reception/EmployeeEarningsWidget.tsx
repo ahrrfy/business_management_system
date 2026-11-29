@@ -3,6 +3,7 @@ import { trpc } from "@/lib/trpc";
 import { fmtInt } from "@/lib/money";
 import { Award, Target, TrendingUp, User, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 
 interface EmployeeEarningsWidgetProps {
   compact?: boolean;
@@ -11,7 +12,9 @@ interface EmployeeEarningsWidgetProps {
 
 export function EmployeeEarningsWidget({ compact = false, className }: EmployeeEarningsWidgetProps) {
   const meQ = trpc.auth.me.useQuery();
+  const canReadStatus = !!meQ.data && canLifecycleOperation(meQ.data, "commissions.performance.myStatus", true);
   const statusQ = trpc.commissions.performance.myStatus.useQuery(undefined, {
+    enabled: canReadStatus,
     refetchInterval: 60_000,
     staleTime: 30_000,
   });

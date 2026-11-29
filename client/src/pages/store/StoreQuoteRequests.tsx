@@ -9,6 +9,8 @@ import { OrderCustomizationAssets } from "@/components/store-admin/OrderCustomiz
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Textarea } from "@/components/ui/textarea";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { formatQuantity } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
@@ -37,12 +39,19 @@ const NEXT_STATUS: Partial<Record<Status, ManualStatus>> = {
 
 export default function StoreQuoteRequests() {
   const [status, setStatus] = useState<Status | "ALL">("PENDING");
+  const [noteDrafts, setNoteDrafts] = useState<Record<number, string>>({});
   const utils = trpc.useUtils();
   const requests = trpc.storeAdmin.quoteRequests.list.useQuery(
     status === "ALL" ? undefined : { status },
   );
   const update = trpc.storeAdmin.quoteRequests.setStatus.useMutation({
-    onSuccess: async () => {
+    onSuccess: async (_res, vars) => {
+      setNoteDrafts((prev) => {
+        if (!(vars.requestId in prev)) return prev;
+        const next = { ...prev };
+        delete next[vars.requestId];
+        return next;
+      });
       await utils.storeAdmin.quoteRequests.list.invalidate();
       notify.ok("تم تحديث متابعة طلب عرض السعر");
     },
@@ -68,7 +77,7 @@ export default function StoreQuoteRequests() {
           <CardTitle className="flex items-center gap-2 text-base"><Building2 className="size-4" />طلبات العملاء</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          {requests.isLoading && <div className="py-10 text-center text-sm text-muted-foreground">جار تحميل الطلبات…</div>}
+          {requests.isLoading && <div className="py-10 text-center text-sm text-muted-foreground">{ACTION_LABELS.loading}</div>}
           {requests.isError && <ErrorState message={requests.error.message} onRetry={() => void requests.refetch()} />}
           {(requests.data ?? []).map((request) => {
             const next = NEXT_STATUS[request.status as Status];
@@ -112,12 +121,44 @@ export default function StoreQuoteRequests() {
                     العرض الرسمي هو مسار قبول العميل أو طلب إعادة التسعير. عند القبول يعيد النظام التحقق من السعر والتوفر التشغيلي (ATP)؛ إذا تغيّرا يعود العرض لمراجعة الموظف وإعادة التسعير، ولا ينشئ القبول فاتورة أو طلب بيع.
                   </p>
                 )}
-                {request.staffNote && <p className="mt-3 text-xs leading-5 text-muted-foreground">ملاحظة الفريق: {request.staffNote}</p>}
+                <div className="mt-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-muted-foreground">ملاحظة المتابعة الداخلية (للفريق)</span>
+                    {noteDrafts[request.id] !== undefined && noteDrafts[request.id].trim() !== (request.staffNote ?? "").trim() && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        className="h-7 px-2.5 text-xs"
+                        disabled={update.isPending}
+                        onClick={() =>
+                          update.mutate({
+                            requestId: request.id,
+                            status: request.status as Status,
+                            staffNote: noteDrafts[request.id].trim() || null,
+                          })
+                        }
+                      >
+                        حفظ الملاحظة
+                      </Button>
+                    )}
+                  </div>
+                  <Textarea
+                    rows={2}
+                    maxLength={2000}
+                    value={noteDrafts[request.id] ?? request.staffNote ?? ""}
+                    onChange={(e) =>
+                      setNoteDrafts((prev) => ({ ...prev, [request.id]: e.target.value }))
+                    }
+                    placeholder="دون ملاحظات المتابعة او التسعير الداخلي..."
+                    aria-label={`ملاحظة المتابعة للطلب ${request.requestNumber}`}
+                  />
+                </div>
                 <div className="mt-4 flex flex-wrap justify-end gap-2">
                   {request.status === "CONTACTED" && !request.officialQuotationId && (
                     <Button asChild size="sm">
                       <Link href={`/quotations/new?storeQuoteRequestId=${request.id}`}>
-                        <FileText className="size-4" />إنشاء عرض رسمي
+                        <FileText className="size-4" />انشاء عرض رسمي
                       </Link>
                     </Button>
                   )}
@@ -130,10 +171,23 @@ export default function StoreQuoteRequests() {
                   )}
                   {["PENDING", "CONTACTED", "QUOTED"].includes(request.status) && <Button size="sm"
                     variant="outline" disabled={update.isPending} onClick={async () => {
-                    if (await confirm({ title: "إلغاء طلب عرض السعر", description: request.requestNumber, variant: "danger", confirmText: "تأكيد الإلغاء" }))
-                      update.mutate({ requestId: request.id, status: "CANCELLED" });
-                  }}>إلغاء الطلب</Button>}
-                  {next && <Button disabled={update.isPending} onClick={() => update.mutate({ requestId: request.id, status: next })} size="sm"><Send className="size-4" />{next === "CONTACTED" ? "تسجيل التواصل" : "إغلاق الطلب"}</Button>}
+                    if (await confirm({ title: "الغاء طلب عرض السعر", description: request.requestNumber, variant: "danger", confirmText: "تاكيد الالغاء" })) {
+                      const hasDraft = noteDrafts[request.id] !== undefined;
+                      update.mutate({
+                        requestId: request.id,
+                        status: "CANCELLED",
+                        ...(hasDraft ? { staffNote: noteDrafts[request.id].trim() || null } : {}),
+                      });
+                    }
+                  }}>الغاء الطلب</Button>}
+                  {next && <Button disabled={update.isPending} onClick={() => {
+                    const hasDraft = noteDrafts[request.id] !== undefined;
+                    update.mutate({
+                      requestId: request.id,
+                      status: next,
+                      ...(hasDraft ? { staffNote: noteDrafts[request.id].trim() || null } : {}),
+                    });
+                  }} size="sm"><Send className="size-4" />{next === "CONTACTED" ? "تسجيل التواصل" : "اغلاق الطلب"}</Button>}
                 </div>
                 </CardContent>
               </Card>

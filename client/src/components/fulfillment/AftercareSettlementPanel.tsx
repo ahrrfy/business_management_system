@@ -562,6 +562,7 @@ function AftercareOriginalRights({
   const canConfirmRefund = useOperationPermission(
     "delivery.fulfillment.aftercare.rightsConfirmRefund",
   ).allowed;
+  const canApproveVoucher = useOperationPermission("vouchers.approve").allowed;
   const [rightIndex, setRightIndex] = useState("");
   const [drafts, setDrafts] = useState<
     Record<
@@ -709,7 +710,7 @@ function AftercareOriginalRights({
                       تثبيت الرد المنفذ من إثباته
                     </SubmitButton>
                   )}
-                  {refund.method === "CASH" && me.data?.isOwner && (
+                  {refund.method === "CASH" && canApproveVoucher && (
                     <SubmitButton
                       type="button"
                       variant="outline"

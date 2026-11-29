@@ -8,13 +8,15 @@
 //   • الحدّ الأدنى: إن كان total=0 لهذا المستخدم ⇒ نتخطّى (لا نُشتّت بلا سبب — يطابق سلوك MorningBrief).
 //   • القنوات: صندوق التطبيق + Web Push المتين + FCM الأصلي؛ عدم وجود VAPID لا يلغي الصندوق الداخلي.
 import cron, { type ScheduledTask } from "node-cron";
-import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
-import { branches, payrollObligations, users } from "../../drizzle/schema";
+import { and, asc, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { branches, payrollObligations, pushDailyClaim, users } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { isBackgroundOperationActive, runBackgroundJob } from "../lib/backgroundJobRunner";
 import { getDashboardMetrics } from "./reports/dashboard";
 import { createAppNotification } from "./appNotificationService";
 import { baghdadToday } from "./businessDay";
+import { applyDueEmployeeTransfersTx } from "./employeeTransferService";
+import { withTx } from "./tx";
 import { notifyAnnualZakatDue } from "./zakatSadaqah/zakatReminder";
 
 export async function notifyUpcomingPayrollDue(
@@ -49,7 +51,7 @@ export async function notifyUpcomingPayrollDue(
       family: "ADMIN",
       title: "رواتب مستحقة غداً",
       body: `${dueCount} التزام رواتب مفتوح يستحق غداً ويحتاج التجهيز.`,
-      route: "/payroll",
+      route: "/hr/payroll",
       eventKey: `payroll-due-tomorrow:${tomorrow}:${recipient.id}`,
       entityType: "payrollObligation",
       requiresAction: true,
@@ -92,7 +94,7 @@ function buildBody(counts: MorningBriefCounts, total: number): string {
 function pickMorningBriefUrl(counts: MorningBriefCounts, branchId: number): string {
   if (counts.arRemindersDue > 0 || counts.promisedToday > 0) return "/reports/ar-reminders";
   if (counts.overdueWorkOrders > 0) return `/work-orders?branch=${branchId}`;
-  return "/dashboard";
+  return "/";
 }
 
 /** نتيجة تشغيل واحدة — للاستعمال في السجلّ والاختبار. */
@@ -182,11 +184,17 @@ export async function runMorningBriefPush(): Promise<MorningPushRunResult> {
       }
       const m = await metricsFor(actionBranchId);
       const counts: MorningBriefCounts = { ...m.morningBrief };
-      const total = counts.arRemindersDue + counts.overdueWorkOrders;
-      if (total === 0) {
+      const hasAnything =
+        counts.arRemindersDue > 0 ||
+        counts.promisedToday > 0 ||
+        counts.overdueWorkOrders > 0;
+      if (!hasAnything) {
         result.skippedEmpty++;
         continue;
       }
+      const total =
+        (counts.arRemindersDue > 0 ? counts.arRemindersDue : counts.promisedToday) +
+        counts.overdueWorkOrders;
       const notification = await createAppNotification({
         userId,
         kind: "SYSTEM",
@@ -220,6 +228,17 @@ export async function runMorningBriefPush(): Promise<MorningPushRunResult> {
     result.skippedAlreadySent += zakatReminder.skippedAlreadySent;
   } catch {
     result.failed++;
+  }
+  try {
+    const pruneCutoff = baghdadToday(new Date(Date.now() - 30 * 24 * 60 * 60 * 1_000));
+    await db.delete(pushDailyClaim).where(lt(pushDailyClaim.claimDay, pruneCutoff));
+  } catch {
+    // تقليم السجل التاريخي لا يوقف دورة الاشعارات
+  }
+  try {
+    await withTx((tx) => applyDueEmployeeTransfersTx(tx));
+  } catch {
+    // تنفيذ التنقلات المستحقة محمي بذاته
   }
   return result;
 }

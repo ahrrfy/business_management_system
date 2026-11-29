@@ -405,3 +405,38 @@ export async function getPayrollFinancialLedger(input?: { period?: string }) {
     };
   });
 }
+
+export async function listMyPayslips(userId: number) {
+  const db = requireDb();
+  const [emp] = await db
+    .select({ id: employees.id })
+    .from(employees)
+    .where(eq(employees.userId, userId))
+    .limit(1);
+  if (!emp) return [];
+  return db
+    .select({
+      runId: payrollRuns.id,
+      period: payrollRuns.period,
+      runStatus: payrollRuns.status,
+      accrualDate: payrollRuns.accrualDate,
+      net: payrollItems.net,
+      paidAt: activeEmployeeSalaryPaidAtSql(),
+    })
+    .from(payrollItems)
+    .innerJoin(
+      payrollRuns,
+      and(
+        eq(payrollItems.runId, payrollRuns.id),
+        eq(payrollItems.revisionNo, payrollRuns.revisionNo),
+      ),
+    )
+    .where(
+      and(
+        eq(payrollItems.employeeId, emp.id),
+        inArray(payrollRuns.status, ["approved", "paid"]),
+      ),
+    )
+    .orderBy(desc(payrollRuns.period), desc(payrollRuns.id))
+    .limit(24);
+}

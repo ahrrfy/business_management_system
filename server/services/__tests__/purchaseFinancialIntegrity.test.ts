@@ -1,6 +1,6 @@
 import Decimal from "decimal.js";
 import { describe, expect, it } from "vitest";
-import { assertUniqueReceiveLines, cumulativePurchaseTax } from "../purchaseService";
+import { assertUniqueReceiveLines, cumulativePurchaseTax } from "./helpers/legacyReceiveFixture";
 import { refundablePurchaseCash } from "../purchaseReturnsService";
 
 describe("purchase financial integrity guards", () => {

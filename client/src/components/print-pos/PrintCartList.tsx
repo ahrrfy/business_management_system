@@ -10,6 +10,7 @@ export type PrintCartLine = {
   svc: Svc;
   qty: number;
   price: number;
+  discountPercent?: string;
   recipeSelections?: RecipeLineSelectionWithMeta[];
 };
 

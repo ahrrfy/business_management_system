@@ -1,5 +1,6 @@
 // راوتر سندات القبض/الصرف المستقلّة. managerProcedure (تأثير مالي مباشر على الذمم + الصندوق).
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { assertSafeAttachmentUrl } from "@shared/attachmentUrl";
 import { failOpaque } from "../lib/opaqueFailure";
 import { z } from "zod";
@@ -8,7 +9,6 @@ import {
   approveVoucher,
   cancelVoucher,
   createVoucher,
-  getApprovalThreshold,
   getVoucher,
   listVouchers,
   recentVouchersForParty,
@@ -90,11 +90,6 @@ export const voucherRouter = router({
       role: ctx.user.role,
       isOwner: Boolean(ctx.user.isOwner),
     })),
-  /** معلومات حوكمة الواجهة. العتبة تخص سياسة القبض القائمة؛ كل سند صرف يحتاج اعتماداً. */
-  thresholds: treasuryManagerReadProcedure.query(() => ({
-    approval: getApprovalThreshold(),
-    allPaymentsRequireApproval: true,
-  })),
 
   create: treasuryManagerProcedure
     .input(
@@ -774,10 +769,20 @@ export const voucherCategoryRouter = router({
       return { ok: true };
     }),
 
-  /** دَمج فئة في أخرى (للتنظيف): ينقل سندات A إلى B ثم يُعطّل A. */
-  merge: treasuryManagerProcedure
+  /** دمج فئة في اخرى (للتنظيف): ينقل سندات A الى B ثم يعطل A. */
+  merge: treasuryGlobalProcedure
     .input(z.object({ fromId: z.number().int().positive(), toId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
+      if (!canCrossBranches(ctx.user) && ctx.user.branchId != null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "دمج فئات السندات مقصور على الادارة العامة",
+            why: "فئات السندات مشتركة على مستوى الشركة ودمجها يطال جميع الفروع",
+            doThis: "نفذ الدمج بحساب مسؤول النظام او محاسب الادارة العامة غير المقيد بفرع واحد",
+          }),
+        });
+      }
       if (input.fromId === input.toId) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن دَمج فئة في نفسها" });
       }

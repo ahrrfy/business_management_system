@@ -177,7 +177,7 @@ export async function validateAftercareSourceRightsTx(
       movement.branchId !== source.invoice.branchId ||
       movement.quantity < right.baseQuantity ||
       !(
-        (movement.referenceType === "INVOICE" &&
+        ((movement.referenceType === "INVOICE" || movement.referenceType === "PRINT_SALE") &&
           movement.referenceId === source.invoice.id) ||
         (movement.referenceType === "WORK_ORDER" &&
           movement.referenceId === item.workOrderId)

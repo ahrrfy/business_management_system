@@ -30,10 +30,6 @@ export const hrEnterpriseRouter = router({
       .input(z.object({ employeeId: z.number().int().positive() }))
       .query(({ input, ctx }) => docSvc.listEmployeeDocuments(input.employeeId, ctx.scopedBranchId)),
 
-    get: hrRead
-      .input(z.object({ id: z.number().int().positive() }))
-      .query(({ input, ctx }) => docSvc.getDocumentById(input.id, ctx.scopedBranchId)),
-
     add: hrWrite
       .input(
         z.object({
@@ -52,7 +48,7 @@ export const hrEnterpriseRouter = router({
           documentNumber: z.string().trim().max(100).nullish(),
           issueDate: z.string().nullish(),
           expiryDate: z.string().nullish(),
-          fileUrl: z.string().nullish(),
+          fileUrl: z.string().max(8_000_000).nullish(),
           fileSize: z.number().int().nullish(),
           mimeType: z.string().max(100).nullish(),
           notes: z.string().nullish(),
@@ -79,7 +75,7 @@ export const hrEnterpriseRouter = router({
           documentNumber: z.string().trim().max(100).nullish(),
           issueDate: z.string().nullish(),
           expiryDate: z.string().nullish(),
-          fileUrl: z.string().nullish(),
+          fileUrl: z.string().max(8_000_000).nullish(),
           fileSize: z.number().int().nullish(),
           mimeType: z.string().max(100).nullish(),
           notes: z.string().nullish(),
@@ -211,6 +207,17 @@ export const hrEnterpriseRouter = router({
       .mutation(({ input, ctx }) =>
         bonusSvc.paySpotBonusCash(toActor(ctx), input),
       ),
+
+    cancel: hrWrite
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          reason: z.string().trim().max(255).nullish(),
+        }),
+      )
+      .mutation(({ input, ctx }) =>
+        bonusSvc.cancelSpotBonus(toActor(ctx), input),
+      ),
   }),
 
   // —— التنقلات الإدارية بين الفروع والأقسام ——
@@ -245,10 +252,6 @@ export const hrEnterpriseRouter = router({
 
   // —— طلبات السلف والقروض ——
   loans: router({
-    list: hrRead
-      .input(z.object({ employeeId: z.number().int().positive() }))
-      .query(({ input, ctx }) => loanSvc.listEmployeeLoans(input.employeeId, ctx.scopedBranchId)),
-
     request: hrWrite
       .input(
         z.object({

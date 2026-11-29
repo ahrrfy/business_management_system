@@ -1,5 +1,5 @@
 import type { PrintDoc, PrintResult } from "./print";
-import { esc, fmt } from "./brand";
+import { FONT_ORIGIN, esc, fmt } from "./brand";
 import type { DispatchSlipData } from "./printDeliveryDispatchSlip";
 import { fmtDateTime } from "@/lib/date";
 import type { WorkflowDocumentType } from "@shared/deliveryWorkflow";
@@ -101,7 +101,7 @@ export function workflowPrintPackHtml(documents: Array<{ title: string; html: st
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>حزمة مستندات سير العمل — 80 مم</title>${parsed.map(({ doc }) => doc.head.innerHTML).join("")}<style>
   .workflow-pack-toolbar{position:sticky;top:0;background:#fff;color:#000;border-bottom:1px solid #777;padding:10px;font:700 14px Arial;z-index:20;width:100%}.workflow-pack-toolbar button{padding:8px 14px;margin:3px;border:1px solid #777;background:#fff;color:#000;cursor:pointer}.workflow-pack-item{break-after:page;margin-bottom:8mm}.workflow-pack-item:last-child{break-after:auto}.workflow-pack-title{font:700 11px Arial;border-bottom:1px solid #000;margin-bottom:3mm;padding:2mm}
   @media print{.workflow-pack-toolbar{display:none!important}.workflow-pack-item{margin:0}body{width:80mm!important;margin:0!important}}
-  </style></head><body><nav class="workflow-pack-toolbar">معاينة حزمة 80 مم <button id="doc-btn-print">طباعة الحزمة</button><button id="doc-btn-close">إغلاق</button></nav>${parsed.map(({ title, doc }) => `<section class="workflow-pack-item"><div class="workflow-pack-title">${esc(title)}</div>${doc.body.innerHTML}</section>`).join("")}</body></html>`;
+  </style></head><body data-auto-print="true"><nav class="workflow-pack-toolbar">معاينة حزمة 80 مم <button id="doc-btn-print" type="button">طباعة الحزمة</button><button id="doc-btn-close" type="button">إغلاق</button></nav>${parsed.map(({ title, doc }) => `<section class="workflow-pack-item"><div class="workflow-pack-title">${esc(title)}</div>${doc.body.innerHTML}</section>`).join("")}<script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script></body></html>`;
 }
 
 export interface WorkflowPrintJob {

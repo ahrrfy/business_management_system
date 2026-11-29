@@ -4,7 +4,7 @@
 // الاختبار موثوقاً حيثما وُجد الجدول. الإنتاج يُبذَر بالهجرة 0115 نفسها (SQL ثابت).
 import { beforeEach, describe, expect, it } from "vitest";
 import { accounts } from "../../../drizzle/schema";
-import { CHART_ACCOUNTS } from "../accounting/chartSeed";
+import { CHART_ACCOUNTS } from "./helpers/operationalChartFixture";
 import { chartOfAccounts, listAccounts } from "../accountsService";
 import { getDb } from "../../db";
 

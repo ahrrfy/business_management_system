@@ -378,6 +378,17 @@ export function QuranAudioProvider({ children }: { children: React.ReactNode }) 
     }
     if (isPlaying) {
       playTrack(currentSurah, reciter);
+    } else if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.removeAttribute("src");
+      audioRef.current.load();
+      setCurrentTime(0);
+      setDuration(0);
+      try {
+        localStorage.setItem(STORAGE_POSITION_KEY, "0");
+      } catch {
+        // ignore
+      }
     }
   }, [isPlaying, currentSurah, playTrack]);
 

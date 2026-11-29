@@ -153,8 +153,9 @@ export function buildPrintSplitSubmitPayload(params: {
   invoiceDiscount?: number;
   isReservation: boolean;
   customerName?: string;
+  customerPhone?: string;
 }) {
-  const { cart, splitLegs, total, rawTotal, invoiceDiscount, isReservation, customerName } = params;
+  const { cart, splitLegs, total, rawTotal, invoiceDiscount, isReservation, customerName, customerPhone } = params;
   const splitTotalPaidD = splitLegs.reduce((sum, l) => sum.plus(parsePosLegAmountD(l.amount)), D(0));
   const splitNonCashPaidD = splitLegs.reduce(
     (sum, l) =>
@@ -195,6 +196,7 @@ export function buildPrintSplitSubmitPayload(params: {
     })
     .filter((l) => l.amount > 0);
   const pendingSnapshot = {
+    customerPhone,
     lines: cart.map((c) => ({
       name: c.svc.productName,
       unit: c.svc.unitName,

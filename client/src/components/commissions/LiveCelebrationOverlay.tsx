@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from "react";
 import { Trophy, Award, Sparkles, X, TrendingUp } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { fmtInt } from "@/lib/money";
+import { hasModuleAccess, type PermissionMap } from "@shared/permissions";
+import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 
 interface LiveCelebrationOverlayProps {
   branchId?: number;
@@ -25,9 +27,23 @@ export function LiveCelebrationOverlay({
   const seenIdsRef = useRef<Set<string>>(new Set());
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const me = trpc.auth.me.useQuery();
+  const canReadCelebrations =
+    !!me.data &&
+    (me.data.role === "admin" ||
+      Boolean(me.data.isOwner) ||
+      hasModuleAccess(
+        me.data.role,
+        (me.data.permissionsOverride ?? null) as PermissionMap | null,
+        "commissions",
+        "READ",
+      )) &&
+    canLifecycleOperation(me.data, "commissions.performance.recentCelebrations", true);
+
   const query = trpc.commissions.performance.recentCelebrations.useQuery(
     branchId ? { branchId } : undefined,
     {
+      enabled: canReadCelebrations,
       refetchInterval: 25_000,
       staleTime: 10_000,
     }
@@ -114,15 +130,21 @@ export function LiveCelebrationOverlay({
 
         <div className="mt-3 rounded-xl border border-white/10 bg-white/5 p-2.5">
           <p className="text-xs leading-relaxed text-slate-200 font-bold">
-            أغلق صفقة بقيمة{" "}
+            اغلق صفقة بقيمة{" "}
             <span className="font-black text-amber-300 underline decoration-amber-400/50">
               {fmtInt(Number(currentCelebration.dealAmount))} د.ع
-            </span>{" "}
-            وأضاف{" "}
-            <span className="font-black text-emerald-400">
-              +{fmtInt(Number(currentCelebration.commissionEarned))} د.ع
-            </span>{" "}
-            لعمولته اليوم.. برافو ومبارك للجميع!
+            </span>
+            {Number(currentCelebration.commissionEarned) > 0 ? (
+              <>
+                {" "}واضاف{" "}
+                <span className="font-black text-emerald-400">
+                  +{fmtInt(Number(currentCelebration.commissionEarned))} د.ع
+                </span>{" "}
+                لعمولته التقديرية.. مبارك للجميع!
+              </>
+            ) : (
+              <>.. مبارك للجميع!</>
+            )}
           </p>
         </div>
       </div>

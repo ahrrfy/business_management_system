@@ -26,7 +26,32 @@ import {
   assertApprovedTreasuryOutAvailable,
   authorizeExternalTreasuryDisbursement,
 } from "./cash/cashAvailability";
-import { baghdadToday } from "./businessDay";
+import {
+  isExpenseWithinCap,
+  isPaymentVoucherWithinCap,
+} from "@shared/atomicPermissions";
+import { isRolloutOn } from "../config/rolloutFlags";
+import { planApproval } from "./approval/ownerGate";
+import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
+import { baghdadToday, todayUtcDate } from "./businessDay";
+import {
+  assertHrBranch,
+  lockHrEmployeeTx,
+  resolveHrActorTx,
+} from "./hr/resourceScope";
+import { lockBranchMonthCloseGate } from "./reports/monthCloseGate";
+import { computeSignature, nextVoucherNumber } from "./voucher/helpers";
+
+export const SPOT_BONUS_REFERENCE_PREFIX = "EMP-BONUS:" as const;
+
+export function isSpotBonusSystemReference(
+  reference: string | null | undefined,
+): boolean {
+  return (
+    typeof reference === "string" &&
+    reference.startsWith(SPOT_BONUS_REFERENCE_PREFIX)
+  );
+}
 
 function requireDb() {
   const db = getDb();
@@ -71,7 +96,7 @@ async function currentSpotBonusSourceLock<T>(lock: PromiseLike<T>): Promise<T> {
 }
 
 export type SpotBonusDisbursementType = "CASH_TREASURY" | "PAYROLL_ADDITION";
-export type SpotBonusStatus = "DRAFT" | "APPROVED" | "PAID" | "CANCELLED";
+export type SpotBonusStatus = "DRAFT" | "APPROVED" | "PAID" | "CANCELLED" | "PENDING_APPROVAL";
 
 export interface CreateSpotBonusInput {
   employeeId: number;
@@ -87,19 +112,33 @@ export async function createSpotBonus(
   input: CreateSpotBonusInput,
 ) {
   return withTx(async (tx) => {
-    const [emp] = await tx
-      .select({ id: employees.id, branchId: employees.branchId })
-      .from(employees)
-      .where(eq(employees.id, input.employeeId))
-      .limit(1);
-
-    if (!emp) {
+    const currentActor = await resolveHrActorTx(
+      tx,
+      actor,
+      "hrEnterprise.spotBonuses.create",
+    );
+    const emp = await lockHrEmployeeTx(tx, currentActor, input.employeeId);
+    if (emp.employmentStatus !== "active") {
       throw new TRPCError({
-        code: "NOT_FOUND",
+        code: "PRECONDITION_FAILED",
         message: appErrorMessage({
-          what: "تعذّر تسجيل المكافأة الفورية",
-          why: "الموظف المطلوب غير مسجّل في قاعدة البيانات",
-          doThis: "تحقّق من معرّف الموظف وأعد المحاولة",
+          what: "تعذر تسجيل المكافاة الفورية",
+          why: "الموظف ليس على راس العمل بحالة نشطة حاليا",
+          doThis: "اختر موظفا نشطا قبل اصدار المكافاة",
+        }),
+      });
+    }
+    if (
+      !currentActor.isOwner &&
+      emp.userId != null &&
+      Number(emp.userId) === currentActor.userId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرح باصدار مكافاة ذاتية",
+          why: "منع تعارض المصالح يحظر اصدار مكافاة لحساب المنفذ نفسه لغير المالك",
+          doThis: "اطلب من مدير مفوض اخر او المالك تسجيل المكافاة",
         }),
       });
     }
@@ -116,7 +155,7 @@ export async function createSpotBonus(
       });
     }
 
-    const branchId = emp.branchId ?? actor.branchId;
+    const branchId = emp.branchId ?? currentActor.branchId;
     if (!branchId) {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -136,7 +175,7 @@ export async function createSpotBonus(
       decisionNumber: input.decisionNumber?.trim() || null,
       disbursementType: input.disbursementType ?? "CASH_TREASURY",
       status: "DRAFT",
-      createdById: actor.userId,
+      createdById: currentActor.userId,
     });
 
     return { id: res.insertId, status: "DRAFT" };
@@ -149,6 +188,11 @@ export async function approveSpotBonus(
   id: number,
 ) {
   return withTx(async (tx) => {
+    const currentActor = await resolveHrActorTx(
+      tx,
+      actor,
+      "hrEnterprise.spotBonuses.approve",
+    );
     const [preview] = await tx
       .select()
       .from(employeeSpotBonuses)
@@ -165,6 +209,7 @@ export async function approveSpotBonus(
         }),
       });
     }
+    assertHrBranch(currentActor, preview.branchId);
     if (preview.disbursementType === "PAYROLL_ADDITION") {
       const period = baghdadToday().slice(0, 7);
       const [existingRun] = await currentSpotBonusSourceLock(
@@ -228,7 +273,41 @@ export async function approveSpotBonus(
       });
     }
 
-    if (b.createdById === actor.userId && actor.role !== "admin") {
+    const emp = await lockHrEmployeeTx(
+      tx,
+      currentActor,
+      b.employeeId,
+      b.branchId,
+    );
+    if (emp.employmentStatus !== "active") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذر اعتماد المكافاة",
+          why: "الموظف لم يعد على راس العمل بحالة نشطة",
+          doThis: "الغ المكافاة او تحقق من الحالة الوظيفية للموظف",
+        }),
+      });
+    }
+    if (
+      !currentActor.isOwner &&
+      emp.userId != null &&
+      Number(emp.userId) === currentActor.userId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرح باعتماد المكافاة",
+          why: "منع تعارض المصالح يحظر على المستفيد اعتماد مكافاته بنفسه لغير المالك",
+          doThis: "اطلب من مدير مفوض اخر او المالك اعتماد المكافاة",
+        }),
+      });
+    }
+    if (
+      !currentActor.isOwner &&
+      b.createdById === currentActor.userId &&
+      currentActor.role !== "admin"
+    ) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: appErrorMessage({
@@ -243,12 +322,87 @@ export async function approveSpotBonus(
       .update(employeeSpotBonuses)
       .set({
         status: "APPROVED",
-        approvedById: actor.userId,
+        approvedById: currentActor.userId,
         approvedAt: sql`NOW()`,
       })
       .where(eq(employeeSpotBonuses.id, id));
 
     return { id, status: "APPROVED" };
+  });
+}
+
+export async function cancelSpotBonus(
+  actor: MaybeScopedActor,
+  input: { id: number; reason?: string | null },
+) {
+  return withTx(async (tx) => {
+    const currentActor = await resolveHrActorTx(
+      tx,
+      actor,
+      "hrEnterprise.spotBonuses.approve",
+    );
+    const [b] = await tx
+      .select()
+      .from(employeeSpotBonuses)
+      .where(eq(employeeSpotBonuses.id, input.id))
+      .for("update")
+      .limit(1);
+    if (!b) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذر الغاء المكافاة",
+          why: "سجل المكافاة المطلوب غير موجود",
+          doThis: "حدث بطاقة الموظف واعد المحاولة",
+        }),
+      });
+    }
+    assertHrBranch(currentActor, b.branchId);
+    if (b.status === "CANCELLED") {
+      return { id: b.id, status: "CANCELLED" as const };
+    }
+    if (b.status === "PAID") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن الغاء مكافاة مصروفة",
+          why: "تم صرف المكافاة ماليا وترحيل سندها المحاسبي",
+          doThis: "استخدم مسار عكس السند الموثق في الخزينة ان لزم التصحيح",
+        }),
+      });
+    }
+    if (b.voucherId != null) {
+      const [v] = await tx
+        .select({ id: receipts.id, status: receipts.status })
+        .from(receipts)
+        .where(eq(receipts.id, Number(b.voucherId)))
+        .for("update")
+        .limit(1);
+      if (v?.status === "COMPLETED") {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يمكن الغاء مكافاة مرتبطة بسند منفذ",
+            why: "سند الصرف المرتبط بالمكافاة منفذ ماليا",
+            doThis: "راجع سند الصرف في شاشة الخزينة",
+          }),
+        });
+      }
+      if (v && v.status === "PENDING") {
+        await tx
+          .update(receipts)
+          .set({ status: "FAILED", approvalStatus: "REJECTED" })
+          .where(eq(receipts.id, v.id));
+      }
+    }
+    await tx
+      .update(employeeSpotBonuses)
+      .set({
+        status: "CANCELLED",
+        ...(input.reason?.trim() ? { reason: `${b.reason} [ملغاة: ${input.reason.trim()}]`.slice(0, 255) } : {}),
+      })
+      .where(eq(employeeSpotBonuses.id, b.id));
+    return { id: b.id, status: "CANCELLED" as const };
   });
 }
 
@@ -281,6 +435,11 @@ export async function paySpotBonusCash(
   input: PaySpotBonusCashInput,
 ) {
   return withTx(async (tx) => {
+    await resolveHrActorTx(tx, actor, "hrEnterprise.spotBonuses.payCash");
+    const actorAuthority = await loadCurrentOperationalAuthorityTx(
+      tx,
+      actor.userId,
+    );
     const [b] = await tx
       .select()
       .from(employeeSpotBonuses)
@@ -298,23 +457,10 @@ export async function paySpotBonusCash(
       });
     }
 
-    let effectiveBranchId = actor.branchId;
-    let isVerifiedOwner = false;
-    if (actor.isOwner || actor.branchId == null) {
-      const [userRow] = await tx
-        .select({
-          isActive: users.isActive,
-          isOwner: users.isOwner,
-          branchId: users.branchId,
-        })
-        .from(users)
-        .where(eq(users.id, actor.userId))
-        .for("share");
-      isVerifiedOwner = Boolean(userRow?.isActive && userRow?.isOwner);
-      if (!isVerifiedOwner) {
-        effectiveBranchId = userRow?.branchId ?? actor.branchId ?? null;
-      }
-    }
+    const isVerifiedOwner = actorAuthority.isOwner;
+    const effectiveBranchId = isVerifiedOwner
+      ? actorAuthority.branchId
+      : (actorAuthority.branchId ?? actor.branchId ?? null);
 
     if (
       !isVerifiedOwner &&
@@ -365,6 +511,7 @@ export async function paySpotBonusCash(
     }
 
     const branchId = b.branchId;
+    await lockBranchMonthCloseGate(tx, Number(branchId));
     const cashBucket = input.cashBucket ?? "TREASURY";
     let shiftId: number | null = null;
 
@@ -419,6 +566,17 @@ export async function paySpotBonusCash(
           }),
         });
       }
+
+      if (Number(shift.userId) !== actor.userId) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر صرف المكافاة من درج مستخدم اخر",
+            why: "الوردية المفتوحة المحددة مسجلة باسم مستخدم اخر ولا يجوز السحب من درجها",
+            doThis: "افتح ورديتك الخاصة واصرف من درجك المباشر فقط",
+          }),
+        });
+      }
     }
 
     if (cashBucket === "TREASURY") {
@@ -455,6 +613,8 @@ export async function paySpotBonusCash(
     const [emp] = await tx
       .select({
         id: employees.id,
+        userId: employees.userId,
+        employmentStatus: employees.employmentStatus,
         firstName: employees.firstName,
         fatherName: employees.fatherName,
         grandfatherName: employees.grandfatherName,
@@ -464,7 +624,117 @@ export async function paySpotBonusCash(
       .where(eq(employees.id, b.employeeId))
       .limit(1);
 
-    const empName = emp ? fullEmployeeName(emp) : `موظف #${b.employeeId}`;
+    if (!emp || emp.employmentStatus !== "active") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذر صرف المكافاة",
+          why: "الموظف لم يعد على راس العمل بحالة نشطة",
+          doThis: "الغ المكافاة او راجع الحالة الوظيفية للموظف",
+        }),
+      });
+    }
+    if (
+      !isVerifiedOwner &&
+      emp.userId != null &&
+      Number(emp.userId) === actor.userId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرح بصرف المكافاة ذاتيا",
+          why: "منع تعارض المصالح يحظر على المستفيد صرف مكافاته النقدية لنفسه لغير المالك",
+          doThis: "اطلب من امين صندوق اخر او المالك تنفيذ الصرف النقدي",
+        }),
+      });
+    }
+
+    const empName = fullEmployeeName(emp);
+    const referenceNumber = `${SPOT_BONUS_REFERENCE_PREFIX}${b.id}`;
+
+    if (b.voucherId != null && !isVerifiedOwner) {
+      const [existingPending] = await tx
+        .select({ id: receipts.id, status: receipts.status, approvalStatus: receipts.approvalStatus })
+        .from(receipts)
+        .where(eq(receipts.id, Number(b.voucherId)))
+        .for("share")
+        .limit(1);
+      if (existingPending && existingPending.status === "PENDING" && existingPending.approvalStatus === "PENDING_APPROVAL") {
+        return {
+          id: b.id,
+          status: "PENDING_APPROVAL" as const,
+          receiptId: Number(existingPending.id),
+          amount: toDbMoney(bonusAmount),
+          pendingApproval: true,
+        };
+      }
+    }
+
+    const withinCap =
+      isVerifiedOwner ||
+      (isPaymentVoucherWithinCap(toDbMoney(bonusAmount), actorAuthority.caps) &&
+        isExpenseWithinCap(toDbMoney(bonusAmount), actorAuthority.caps));
+    const ownerPlan = planApproval({
+      actor: { isOwner: isVerifiedOwner },
+      trigger: "MONEY_OUT",
+    });
+    const requiresPendingApproval =
+      !isVerifiedOwner &&
+      (!withinCap || (isRolloutOn("ownerOnlyApproval") && !ownerPlan.executeNow));
+
+    const voucherNumber = await nextVoucherNumber(tx, "PAYMENT", Number(branchId));
+    const voucherDateYmd = todayUtcDate();
+    const voucherDate = new Date(`${voucherDateYmd}T00:00:00.000Z`);
+
+    if (requiresPendingApproval) {
+      const [pendingRes] = await tx.insert(receipts).values({
+        branchId,
+        shiftId: cashBucket === "DRAWER" ? shiftId : null,
+        cashBucket,
+        direction: "OUT",
+        amount: toDbMoney(bonusAmount),
+        paymentMethod: "CASH",
+        referenceNumber,
+        voucherNumber,
+        voucherDate,
+        status: "PENDING",
+        approvalStatus: "PENDING_APPROVAL",
+        approvedBy: null,
+        approvedAt: null,
+        createdBy: actor.userId,
+        partyType: "OTHER",
+        counterpartyName: empName,
+        description: `صرف مكافاة استثنائية #${b.id} — ${empName}`,
+      });
+      const pendingReceiptId = extractInsertId(pendingRes);
+      const pendingSig = computeSignature({
+        id: pendingReceiptId,
+        amount: toDbMoney(bonusAmount),
+        partyType: "OTHER",
+        partyId: null,
+        paymentMethod: "CASH",
+        voucherDate: voucherDateYmd,
+        voucherNumber,
+        createdBy: actor.userId,
+        approvedBy: null,
+        branchId: Number(branchId),
+      });
+      await tx
+        .update(receipts)
+        .set({ signatureHash: pendingSig })
+        .where(eq(receipts.id, pendingReceiptId));
+      await tx
+        .update(employeeSpotBonuses)
+        .set({ voucherId: pendingReceiptId })
+        .where(eq(employeeSpotBonuses.id, b.id));
+      return {
+        id: b.id,
+        status: "PENDING_APPROVAL" as const,
+        receiptId: pendingReceiptId,
+        amount: toDbMoney(bonusAmount),
+        pendingApproval: true,
+      };
+    }
 
     const [receiptRes] = await tx.insert(receipts).values({
       branchId,
@@ -473,17 +743,37 @@ export async function paySpotBonusCash(
       direction: "OUT",
       amount: toDbMoney(bonusAmount),
       paymentMethod: "CASH",
-      referenceNumber: `EMP-BONUS:${b.id}`,
+      referenceNumber,
+      voucherNumber,
+      voucherDate,
       status: "COMPLETED",
       approvalStatus: "APPROVED",
       approvedBy: actor.userId,
       approvedAt: new Date(),
+      executedBy: actor.userId,
+      executedAt: new Date(),
       createdBy: actor.userId,
       partyType: "OTHER",
       counterpartyName: empName,
-      description: `صرف مكافأة استثنائية #${b.id} — ${empName}`,
+      description: `صرف مكافاة استثنائية #${b.id} — ${empName}`,
     });
     const receiptId = extractInsertId(receiptRes);
+    const signatureHash = computeSignature({
+      id: receiptId,
+      amount: toDbMoney(bonusAmount),
+      partyType: "OTHER",
+      partyId: null,
+      paymentMethod: "CASH",
+      voucherDate: voucherDateYmd,
+      voucherNumber,
+      createdBy: actor.userId,
+      approvedBy: actor.userId,
+      branchId: Number(branchId),
+    });
+    await tx
+      .update(receipts)
+      .set({ signatureHash })
+      .where(eq(receipts.id, receiptId));
 
     const assetRole = cashBucket === "DRAWER" ? "CASH" : "TREASURY_CASH";
     const sourceComponents: PostingSourceComponents = {

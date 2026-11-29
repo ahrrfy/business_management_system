@@ -127,6 +127,12 @@ import {
 import type { CreateSaleInput, CreateSaleResult } from "./types";
 import { titleForChannel } from "@shared/productChannelTitles";
 import { appErrorMessage } from "@shared/errors";
+import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
+import {
+  isCreditSaleWithinCap,
+  isDiscountAmountWithinCap,
+  isDiscountPercentWithinCap,
+} from "@shared/atomicPermissions";
 import {
   resolveSaleAttribution,
   recordInvoiceAttributionsInTx,
@@ -428,8 +434,11 @@ async function createSaleInTxInner(
     : input.payment
       ? [input.payment]
       : [];
-  const { paymentMode: _fingerprintExcludedPaymentMode, ...fingerprintInput } =
-    input;
+  const {
+    paymentMode: _fingerprintExcludedPaymentMode,
+    priceApprovedBy: _fingerprintExcludedPriceApprovedBy,
+    ...fingerprintInput
+  } = input;
   const requestFingerprint = input.clientRequestId
     ? idempotencyHash(fingerprintInput)
     : null;
@@ -1990,13 +1999,87 @@ async function createSaleInTxInner(
     }
   }
 
+  let couponPartialShippingSavedD = money(0);
+  if (
+    lockedCoupon &&
+    !authoritativeFreeShippingPromo &&
+    money(lockedCoupon.shippingDiscountAmount ?? 0).gt(0)
+  ) {
+    const requestedShipDisc = round2(Decimal.max(0, money(lockedCoupon.shippingDiscountAmount ?? 0)));
+    if (!shippingRef && !effectiveDeliveryFreeInput && rawInputDeliveryFeeD.gt(0)) {
+      couponPartialShippingSavedD = round2(Decimal.min(rawInputDeliveryFeeD, requestedShipDisc));
+      const reducedFee = round2(Decimal.max(0, rawInputDeliveryFeeD.minus(couponPartialShippingSavedD)));
+      effectiveDeliveryFeeStr = reducedFee.toFixed(2);
+      if (reducedFee.lte(0)) {
+        effectiveDeliveryFreeInput = true;
+        effectiveDeliveryWaivedStr = rawInputDeliveryFeeD.toFixed(2);
+      }
+    } else if (shippingRef && resolvedCourierFeeD.gt(0)) {
+      if (
+        feeHeldPrecheckD.lte(0) &&
+        shippingRef.feeCollection !== "COUNTER" &&
+        requestedShipDisc.gte(resolvedCourierFeeD)
+      ) {
+        effectiveCourierFeeCollection = "SHOP";
+        couponPartialShippingSavedD = resolvedCourierFeeD;
+        if (rawInputDeliveryFeeD.gt(0)) {
+          const reducedFee = round2(
+            Decimal.max(0, rawInputDeliveryFeeD.minus(couponPartialShippingSavedD)),
+          );
+          effectiveDeliveryFeeStr = reducedFee.toFixed(2);
+          if (reducedFee.lte(0)) {
+            effectiveDeliveryFreeInput = true;
+            effectiveDeliveryWaivedStr = rawInputDeliveryFeeD.toFixed(2);
+          }
+        } else {
+          effectiveDeliveryFreeInput = true;
+          if (round2(money(effectiveDeliveryWaivedStr)).lte(0)) {
+            effectiveDeliveryWaivedStr = resolvedCourierFeeD.toFixed(2);
+          }
+        }
+      } else if (
+        effectiveCourierFeeCollection === "SHOP" &&
+        !effectiveDeliveryFreeInput &&
+        rawInputDeliveryFeeD.gt(0)
+      ) {
+        couponPartialShippingSavedD = round2(
+          Decimal.min(rawInputDeliveryFeeD, requestedShipDisc),
+        );
+        const reducedFee = round2(
+          Decimal.max(0, rawInputDeliveryFeeD.minus(couponPartialShippingSavedD)),
+        );
+        effectiveDeliveryFeeStr = reducedFee.toFixed(2);
+        if (reducedFee.lte(0)) {
+          effectiveDeliveryFreeInput = true;
+          effectiveDeliveryWaivedStr = rawInputDeliveryFeeD.toFixed(2);
+        }
+      } else {
+        const hasMerchandiseCouponMatch = computed.some(
+          (line) =>
+            line.promotionId === lockedCoupon.promotionId &&
+            money(line.promotionDiscount).gt(0),
+        );
+        if (!hasMerchandiseCouponMatch) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذر تطبيق خصم الشحن الجزئي على التوصيل",
+              why: `خصم الشحن في الكوبون (${requestedShipDisc.toFixed(2)} د.ع) اقل من اجرة المندوب (${resolvedCourierFeeD.toFixed(2)} د.ع) التي لا تقبل التجزئة عند التحصيل المباشر`,
+              doThis: "حول تحصيل الاجرة الى على المتجر مع ادراج اجرة التوصيل في الفاتورة او استخدم كوبون شحن مجاني يغطي الاجرة كاملة",
+            }),
+          });
+        }
+      }
+    }
+  }
+
   const deliveryFeeD = round2(money(effectiveDeliveryFeeStr ?? "0"));
   const isFreeDelivery = effectiveDeliveryFreeInput && deliveryFeeD.lte(0);
   const waivedDelivery = round2(money(effectiveDeliveryWaivedStr));
   const couponShippingWaivedD =
     authoritativeFreeShippingPromo?.source === "COUPON" && isFreeDelivery
       ? waivedDelivery
-      : money(0);
+      : couponPartialShippingSavedD;
 
   const couponLines = lockedCoupon
     ? computed.filter((line) => line.promotionId === lockedCoupon.promotionId)
@@ -2007,13 +2090,17 @@ async function createSaleInTxInner(
     money(0),
   );
 
+  const finalDeliveryFeeCheckD = deliveryFeeD;
   const couponAppliedFreeShipping =
-    authoritativeFreeShippingPromo?.source === "COUPON" &&
-    (couponShippingWaivedD.gt(0) ||
-      (shippingRef != null && effectiveCourierFeeCollection === "SHOP"));
+    (authoritativeFreeShippingPromo?.source === "COUPON" &&
+      (couponShippingWaivedD.gt(0) ||
+        (shippingRef != null && effectiveCourierFeeCollection === "SHOP"))) ||
+    couponPartialShippingSavedD.gt(0) ||
+    (Boolean(lockedCoupon && money(lockedCoupon.shippingDiscountAmount ?? 0).gt(0)) &&
+      finalDeliveryFeeCheckD.lt(rawInputDeliveryFeeD));
 
   if (lockedCoupon && totalCouponDiscount.lte(0) && !couponAppliedFreeShipping) {
-    throw new TRPCError({ code: "BAD_REQUEST", message: "الكوبون صالح لكنه لا ينطبق على أصناف الفاتورة" });
+    throw new TRPCError({ code: "BAD_REQUEST", message: "الكوبون صالح لكنه لا ينطبق على اصناف الفاتورة" });
   }
 
   let couponDiscount = totalCouponDiscount;
@@ -2049,18 +2136,33 @@ async function createSaleInTxInner(
   // يُحسَب الإعفاء الترويجي مقابل السعر المرجعي (refPromotionDiscount) لا السعر اليدوي المُضخَّم،
   // فلا يستطيع رفع unitPriceOverride محوَ خطّ الأساس المرجعي وتمرير خصم يدوي فوق العتبة بلا موافقة مدير.
   let manualDiscountGateTriggered = false;
+  let maxManualLineDiscountPct = 0;
+  let sumManualLineDiscountsD = money(0);
   let referenceGrossAfterPromos = money(0);
   for (const line of computed) {
     if (line.isGift) continue;
-    const lineRefGross = line.refUnit.times(money(line.quantity));
+    const lineRefGross = round2(line.refUnit.times(money(line.quantity)));
     const lineRefPromoDisc = Decimal.min(
       money(line.promotionDiscount),
       money(line.refPromotionDiscount),
     );
     const lineRefAfterPromo = Decimal.max(
       money(0),
-      lineRefGross.minus(lineRefPromoDisc),
+      round2(lineRefGross.minus(lineRefPromoDisc)),
     );
+    const lineTotalD = round2(money(line.total));
+    if (lineRefAfterPromo.gt(0) && lineTotalD.lt(lineRefAfterPromo)) {
+      const lineManualDisc = round2(lineRefAfterPromo.minus(lineTotalD));
+      sumManualLineDiscountsD = sumManualLineDiscountsD.plus(lineManualDisc);
+      const linePct = lineManualDisc
+        .div(lineRefAfterPromo)
+        .times(100)
+        .toDecimalPlaces(4)
+        .toNumber();
+      if (linePct > maxManualLineDiscountPct) {
+        maxManualLineDiscountPct = linePct;
+      }
+    }
     if (
       lineDiscountExceedsThreshold(lineRefAfterPromo, money(1), line.total)
     ) {
@@ -2193,11 +2295,109 @@ async function createSaleInTxInner(
     invoiceNet,
   );
   if (headDiscountGate) manualDiscountGateTriggered = true;
-  const manualGate = manualDiscountGateTriggered && !input.offlineCapture;
-  // بعد إصدار كرت خارجي لا يجوز أن يحوّل تغيّر WAVG/مرجع السعر بين prepare وfinalize
-  // العملية إلى كرتٍ صادر بلا فاتورة. DIGITAL_SALE_CAPABILITY تعني أن الشروط التجارية
-  // اجتازت بوابة النيّة قبل الفعل الخارجي؛ وهي Symbol داخلية لا يستطيع راوتر/عميل تصنيعها.
+  const loadOptionalAuthorityTx = async (uid: number) => {
+    try {
+      return await loadCurrentOperationalAuthorityTx(tx, uid);
+    } catch (err) {
+      if (
+        err instanceof TRPCError &&
+        err.message.includes("حساب منفذ العملية غير موجود في سجل المستخدمين")
+      ) {
+        return null;
+      }
+      throw err;
+    }
+  };
   const digitalIntentPreflight = capability === DIGITAL_SALE_CAPABILITY;
+  const enforceOperationalSaleCaps =
+    input.sourceType !== "ONLINE" && !digitalIntentPreflight;
+  const operationalExecutorUserId = input.offlineCapture
+    ? effectiveSellerUserId
+    : actor.userId;
+  const sellerAuthority = enforceOperationalSaleCaps
+    ? await loadOptionalAuthorityTx(operationalExecutorUserId)
+    : null;
+  const verifiedOverrideManagerId =
+    input.managerOverrideByUserId ?? input.priceApprovedBy ?? null;
+  const signingManagerAuthority =
+    enforceOperationalSaleCaps &&
+    verifiedOverrideManagerId != null &&
+    Number(verifiedOverrideManagerId) !== Number(operationalExecutorUserId)
+      ? await loadOptionalAuthorityTx(Number(verifiedOverrideManagerId))
+      : enforceOperationalSaleCaps && verifiedOverrideManagerId != null
+        ? sellerAuthority
+        : null;
+  const governingDiscountAuthority =
+    signingManagerAuthority ??
+    (input.priceOverrideApproved && sellerAuthority?.role === "cashier"
+      ? null
+      : sellerAuthority);
+  const explicitDiscountCaps = governingDiscountAuthority?.explicitCaps;
+
+  const totalManualDiscountD = Decimal.max(
+    sumManualLineDiscountsD,
+    Decimal.max(
+      money(0),
+      round2(referenceGrossAfterPromos.minus(round2(invoiceNet))),
+    ),
+  );
+  const overallManualDiscountPct =
+    referenceGrossAfterPromos.gt(0) && totalManualDiscountD.gt(0)
+      ? totalManualDiscountD
+          .div(referenceGrossAfterPromos)
+          .times(100)
+          .toDecimalPlaces(4)
+          .toNumber()
+      : 0;
+  const effectiveManualDiscountPct = Math.max(
+    maxManualLineDiscountPct,
+    overallManualDiscountPct,
+  );
+  const hasAnyManualDiscount =
+    totalManualDiscountD.gt(0) || effectiveManualDiscountPct > 0;
+  const discountPctWithinCap =
+    !hasAnyManualDiscount ||
+    !governingDiscountAuthority ||
+    governingDiscountAuthority.isOwner ||
+    explicitDiscountCaps?.maxDiscountPercent === undefined ||
+    isDiscountPercentWithinCap(
+      effectiveManualDiscountPct,
+      explicitDiscountCaps,
+    );
+  const discountAmtWithinCap =
+    !hasAnyManualDiscount ||
+    !governingDiscountAuthority ||
+    governingDiscountAuthority.isOwner ||
+    explicitDiscountCaps?.maxDiscountAmountIqd === undefined ||
+    isDiscountAmountWithinCap(
+      toDbMoney(totalManualDiscountD),
+      explicitDiscountCaps,
+    );
+  const discountExceedsOperationalCap =
+    enforceOperationalSaleCaps &&
+    hasAnyManualDiscount &&
+    (!discountPctWithinCap || !discountAmtWithinCap);
+
+  if (discountExceedsOperationalCap) {
+    const capErrorCode = input.offlineCapture
+      ? "PRECONDITION_FAILED"
+      : "FORBIDDEN";
+    const whyMsg = !discountPctWithinCap
+      ? `نسبة الخصم اليدوي (${effectiveManualDiscountPct.toFixed(2)}%) تتجاوز السقف المسموح (${explicitDiscountCaps?.maxDiscountPercent ?? 0}%)`
+      : `مبلغ الخصم اليدوي (${totalManualDiscountD.toFixed(2)} د.ع) يتجاوز السقف المسموح (${explicitDiscountCaps?.maxDiscountAmountIqd ?? "0.00"} د.ع)`;
+    throw new TRPCError({
+      code: capErrorCode,
+      message: appErrorMessage({
+        what: "قيمة الخصم تتجاوز السقف التشغيلي — يتطلب موافقة مدير",
+        why: whyMsg,
+        doThis: signingManagerAuthority
+          ? "استعن بحساب مالك او مدير اعلى سقفا لاعتماد هذا الخصم او خفض قيمة الخصم"
+          : "اطلب موافقة مدير يملك سقف خصم كافيا او خفض الخصم ضمن السقف المسموح",
+      }),
+    });
+  }
+
+  const manualGate = manualDiscountGateTriggered && !input.offlineCapture;
   if (
     (belowCost || manualGate) &&
     !input.priceOverrideApproved &&
@@ -2392,7 +2592,7 @@ async function createSaleInTxInner(
         effectiveApprovalId = created.id;
       }
       // SELECT FOR UPDATE داخل validateApproval ⇒ لا double-spend عبر سباق.
-      await validateApproval(
+      const validatedApproval = await validateApproval(
         tx,
         effectiveApprovalId!,
         input.customerId,
@@ -2402,7 +2602,61 @@ async function createSaleInTxInner(
           consumerUserId: actor.userId,
         },
       );
+      if (
+        enforceOperationalSaleCaps &&
+        input.paymentMode !== "COD" &&
+        !input.codDispatchPending
+      ) {
+        const creditApproverAuthority =
+          signingManagerAuthority &&
+          Number(validatedApproval.approvedBy) ===
+            Number(verifiedOverrideManagerId)
+            ? signingManagerAuthority
+            : await loadOptionalAuthorityTx(
+                Number(validatedApproval.approvedBy),
+              );
+        const explicitApproverCaps = creditApproverAuthority?.explicitCaps;
+        if (
+          creditApproverAuthority &&
+          !creditApproverAuthority.isOwner &&
+          explicitApproverCaps?.maxCreditSaleLimitIqd !== undefined &&
+          !isCreditSaleWithinCap(
+            toDbMoney(unpaid),
+            explicitApproverCaps,
+          )
+        ) {
+          throw new TRPCError({
+            code: input.offlineCapture ? "PRECONDITION_FAILED" : "FORBIDDEN",
+            message: appErrorMessage({
+              what: "مبلغ البيع الاجل يتجاوز سقف المدير المعتمد",
+              why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح للمدير المعتمد (${explicitApproverCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+              doThis: "اطلب اعتماد مالك او مدير بسقف ائتماني اعلى او حصل فرقا نقديا يغطي التجاوز",
+            }),
+          });
+        }
+      }
     } else if (!digitalCreditPreflight) {
+      const explicitSellerCaps = sellerAuthority?.explicitCaps;
+      if (
+        enforceOperationalSaleCaps &&
+        !input.allowPreCollectedOverpay &&
+        input.paymentMode !== "COD" &&
+        !input.codDispatchPending &&
+        !input.receptionDeferredAuthorized &&
+        sellerAuthority &&
+        !sellerAuthority.isOwner &&
+        explicitSellerCaps?.maxCreditSaleLimitIqd !== undefined &&
+        !isCreditSaleWithinCap(toDbMoney(unpaid), explicitSellerCaps)
+      ) {
+        throw new TRPCError({
+          code: input.offlineCapture ? "PRECONDITION_FAILED" : "FORBIDDEN",
+          message: appErrorMessage({
+            what: "البيع الاجل يتجاوز السقف التشغيلي — يتطلب موافقة مدير",
+            why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح لحسابك (${explicitSellerCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+            doThis: "اطلب موافقة مدير يملك سقف بيع اجل كافيا او حصل كامل قيمة الفاتورة نقدا",
+          }),
+        });
+      }
       // paymentMode='COD' (٢٨/٨/٢٦، هجرة 0276): يُتجاوز فحصُ السقف — المال يأتي مع المندوب،
       // لا يبقى ديناً على العميل. الحمايةُ بديلة عبر workOrder.deliver عند التسليم.
       await assertCreditLimit(

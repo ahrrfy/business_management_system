@@ -17,7 +17,7 @@ import { openShift } from "../shiftService";
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 
 const TABLES = [
   "idempotencyKeys",

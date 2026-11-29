@@ -14,7 +14,7 @@ import { fmtDate as formatDate } from "../date";
 import { D, moneyInput, round2 } from "../money";
 import { code128Svg } from "./barcode";
 import { qrCodeSvg } from "./qr";
-import { CAIRO_FONT, CO, esc, fmt, logoUrl } from "./brand";
+import { CAIRO_FONT, CO, FONT_ORIGIN, esc, fmt, logoUrl } from "./brand";
 import { fmtQty } from "@shared/quantityFormat";
 import { formatArabicMoneyWords } from "./tafqit";
 import {
@@ -640,17 +640,11 @@ export async function shippingLabelHtml(
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>ملصق شحن ${esc(o.orderNumber)} (${w}×${h}مم)</title>
 ${CAIRO_FONT}
 <style>${sharedCss}</style></head>
-<body>
+<body data-auto-print="true" data-auto-close="true" data-print-delay="80">
   <div class="lbl-container">
     ${selectedBody}
   </div>
-  <script>
-    window.addEventListener('load', function () {
-      var ready = (document.fonts && document.fonts.ready) ? document.fonts.ready : Promise.resolve();
-      ready.then(function () { setTimeout(function () { window.print(); }, 80); });
-    });
-    window.addEventListener('afterprint', function () { window.close(); });
-  </script>
+  <script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>
 </body></html>`;
 }
 

@@ -16,7 +16,7 @@ import { ScrollTableShell } from "@/components/table/ScrollTableShell";
 import type { ColumnDef } from "@tanstack/react-table";
 import { LoadingState } from "@/components/PageState";
 import { confirm } from "@/lib/confirm";
-import { fmtDate, fmtDateTime } from "@/lib/date";
+import { endOfDayISO, fmtDate, fmtDateTime, startOfDayISO } from "@/lib/date";
 import { exportRows } from "@/lib/export";
 import { fmtInt } from "@/lib/money";
 import { formatQuantity } from "@shared/quantityFormat";
@@ -154,8 +154,8 @@ export default function TransfersLog({
     dir: direction,
     branchId: elevated && pickedBranch !== "" ? Number(pickedBranch) : undefined,
     q: dq.trim() || undefined,
-    fromDate: fromDate ? new Date(fromDate + "T00:00:00").toISOString() : undefined,
-    toDate: toDate ? new Date(toDate + "T00:00:00").toISOString() : undefined,
+    fromDate: fromDate ? startOfDayISO(fromDate) : undefined,
+    toDate: toDate ? endOfDayISO(toDate) : undefined,
   };
   const list = trpc.inventory.transfersList.useInfiniteQuery(
     { ...filterInput, limit: 30 },
@@ -551,7 +551,7 @@ export default function TransfersLog({
                     )}
                     <Button onClick={submitReceive} disabled={!recvValid || receive.isPending}>
                       <PackageCheck aria-hidden className="size-4" />
-                      {receive.isPending ? "جارٍ الاستلام…" : totalDiscrepancy > 0 ? `استلام مع عجز ${fmtInt(totalDiscrepancy)}` : "تأكيد الاستلام مطابقاً"}
+                      {receive.isPending ? ACTION_LABELS.saving : totalDiscrepancy > 0 ? `استلام مع عجز ${fmtInt(totalDiscrepancy)}` : "تاكيد الاستلام مطابقا"}
                     </Button>
                   </div>
                 </div>

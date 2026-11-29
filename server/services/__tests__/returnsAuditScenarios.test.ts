@@ -51,7 +51,7 @@ describe("١. تدقيق الأثر المالي والمخزني والتسجي
       'min(1, "يجب تحديد صنف واحد على الأقل للإرجاع")',
     );
     expect(routerSrc).toContain('z.enum(["RESTOCK", "DAMAGED"])');
-    expect(routerSrc).toContain('z.enum(["CASH", "CARD", "STORE_CREDIT"])');
+    expect(routerSrc).toContain('z.enum(["CASH", "CARD", "STORE_CREDIT", "CREDIT_OFFSET"])');
     expect(routerSrc).toContain("postEntry(");
     expect(routerSrc).toContain("returnTotalDec");
   });
@@ -253,7 +253,7 @@ describe("٥. تدقيق ربط الأدراج النقدية والمطابقة
     expect(salesPortalSrc).toContain("const model = useSalesReturnPortal(props)");
     expect(salesModelSrc).toContain("const state = useSalesReturnState(props)");
     expect(salesModelSrc).toMatch(/useSalesReturnSubmission\(\{\s*\.\.\.state,\s*\.\.\.settlement,/);
-    expect(salesModelSrc).toContain("return { ...state, ...settlement, ...lookup, ...cart, ...scan, ...submission }");
+    expect(salesModelSrc).toContain("return { ...state, ...settlement, ...lookup, ...cart, ...submission }");
     expect(salesPortalSrc).toMatch(/<SalesReturnSettlementPanel\s+\{\.\.\.\{[\s\S]*?openDrawersQ,[\s\S]*?selectedShiftId,/);
     expect(salesSettlementSrc).toMatch(/<SalesReturnSettlementMethods\s+\{\.\.\.\{[\s\S]*?openDrawersQ,[\s\S]*?selectedShiftId,/);
     expect(salesMethodsSrc).toMatch(/salesRefundMethod === "CASH" && \(\s*<SalesReturnCashDrawers/);

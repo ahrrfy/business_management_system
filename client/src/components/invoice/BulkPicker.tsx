@@ -139,7 +139,7 @@ export function BulkPicker({ open, onClose, onAddItems, invoiceType, branchId, t
       allowBackorder: r.allowBackorder === true, price: r.price ?? "0",
       priceSource: r.isContractPrice ? "CONTRACT" : "TIER", costBase: r.costPriceBase ?? "0",
     }));
-  }, [isPurchase, posQ.data, purQ.data, purchaseCurrency, purchaseAgreedRate]);
+  }, [isPurchase, isWarehouse, posQ.data, whQ.data, purQ.data, branchId, purchaseCurrency, purchaseAgreedRate]);
 
   // تحديث بيانات الأصناف المحددة من أحدث نتائج rows مع الحفاظ الصارم على ترتيب الإدخال
   useEffect(() => {
@@ -160,7 +160,8 @@ export function BulkPicker({ open, onClose, onAddItems, invoiceType, branchId, t
     });
   }, [rows]);
 
-  const salePricingPending = open && !isPurchase && posQ.isFetching;
+  const activeSaleQ = isWarehouse ? whQ : posQ;
+  const salePricingPending = open && !isPurchase && activeSaleQ.isFetching;
   useEffect(() => {
     // اختيارٌ من سياق عميل/فئة سابق لا يجوز أن يبقى قابلاً للتأكيد بعد التبديل.
     setSelectedMap(new Map());
@@ -225,8 +226,8 @@ export function BulkPicker({ open, onClose, onAddItems, invoiceType, branchId, t
 
   // التحميل الأوّليّ يُظهر شاشة «جارٍ التحميل». أثناء أي جلب تسعير بيع يبقى التأكيد معطّلاً
   // حتى لا تُثبَّت نتيجة من سياق سابق؛ جانب الشراء وحده يُبقي البيانات السابقة.
-  const fetching = (isPurchase ? purQ.isFetching : posQ.isFetching) && open;
-  const initialLoading = (isPurchase ? purQ.isLoading : posQ.isLoading) && open;
+  const fetching = (isPurchase ? purQ.isFetching : activeSaleQ.isFetching) && open;
+  const initialLoading = (isPurchase ? purQ.isLoading : activeSaleQ.isLoading) && open;
   // بلغنا الحدّ الحاليّ ⇒ قد توجد نتائج أكثر تُحمَّل بمزيد من التمرير.
   const maybeMore = rows.length >= limit;
   function handleScroll(e: React.UIEvent<HTMLDivElement>) {

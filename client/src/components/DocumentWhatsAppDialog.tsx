@@ -244,7 +244,13 @@ export function DocumentWhatsAppDialog({
             <Button
               type="button"
               variant="outline"
-              onClick={() => openWhatsApp(phone || defaultPhone, fallbackMessage)}
+              onClick={() => {
+                const trimmedCaption = caption.trim();
+                const manualMsg = trimmedCaption && !fallbackMessage.includes(trimmedCaption)
+                  ? `${trimmedCaption}\n\n${fallbackMessage}`
+                  : (fallbackMessage || trimmedCaption);
+                openWhatsApp(phone || defaultPhone, manualMsg);
+              }}
             >
               فتح واتساب يدوياً
             </Button>

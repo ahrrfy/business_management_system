@@ -13,7 +13,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import QRCode from "qrcode";
 import { COMPANY_IDENTITY as CO } from "../../shared/companyIdentity";
-import { formatActiveDays, type PromotionDesignMeta } from "../../shared/promotionScheduling";
+import { formatActiveDays, todayYmdBaghdad, type PromotionDesignMeta } from "../../shared/promotionScheduling";
 
 const MM_TO_PT = 72 / 25.4;
 const CARD_WIDTH_PT = 54 * MM_TO_PT; // ~153.07 pt
@@ -206,10 +206,14 @@ export async function generateCouponsStandalonePdf(
       thickness: 0.75,
     });
 
-    // 4. عنوان العرض
+    // 4. عنوان العرض والعنوان الفرعي
     curY -= 12;
     const cardTitle = item.title?.trim() || input.programName || "عرض ترويجي حصري";
     drawArCentered(page, cairoFont, cardTitle, centerX, curY, 9.5, BLACK, true);
+    if (item.subtitle?.trim()) {
+      curY -= 10;
+      drawArCentered(page, cairoFont, item.subtitle.trim(), centerX, curY, 7, GRAY_DARK);
+    }
 
     // 5. شارة الخصم البارزة (Hero Discount Badge)
     if (item.heroDiscount?.trim()) {
@@ -286,8 +290,13 @@ export async function generateCouponsStandalonePdf(
     curY -= 11;
     let validText = "صالح حتى انتهاء الحملة";
     if (item.validTo) {
-      const vDate = item.validTo instanceof Date ? item.validTo : new Date(item.validTo);
-      validText = Number.isNaN(vDate.getTime()) ? `صالح لغاية ${item.validTo}` : `صالح لغاية ${vDate.toISOString().slice(0, 10)}`;
+      const rawValid = typeof item.validTo === "string" ? item.validTo.trim() : "";
+      if (/^\d{4}-\d{2}-\d{2}$/.test(rawValid)) {
+        validText = `صالح لغاية ${rawValid}`;
+      } else {
+        const vDate = item.validTo instanceof Date ? item.validTo : new Date(item.validTo);
+        validText = Number.isNaN(vDate.getTime()) ? `صالح لغاية ${item.validTo}` : `صالح لغاية ${todayYmdBaghdad(vDate)}`;
+      }
     }
     drawArCentered(page, cairoFont, validText, centerX, curY, 6.5, GRAY_MUTED);
 

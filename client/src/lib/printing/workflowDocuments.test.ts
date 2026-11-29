@@ -53,6 +53,6 @@ describe("workflow print pack transport boundaries", () => {
   it("retains all receipt bodies and strips auto-print scripts from the combined preview", () => {
     const html = workflowPrintPackHtml([{ title: "A<", html: "<html><body>invoice-one<script>window.print()</script></body></html>" }, { title: "B", html: "<html><body>invoice-two<script src='/run.js'></script></body></html>" }]);
     expect(html).toContain("invoice-one"); expect(html).toContain("invoice-two");
-    expect(html).not.toContain("<script"); expect(html).toContain("A&lt;"); expect(html).toContain("doc-btn-print");
+    expect(html).not.toContain("window.print()"); expect(html).not.toContain("/run.js"); expect(html).toContain("/vendor/doc-toolbar.js"); expect(html).toContain("A&lt;"); expect(html).toContain("doc-btn-print");
   });
 });

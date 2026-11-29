@@ -14,17 +14,19 @@ import {
 } from "../services/purchase/supplierPayments";
 import {
   purchasesManagerProcedure,
-  purchasesReadProcedure,
   router,
+  supplierPaymentsSharedQueueProcedure,
+  supplierPaymentsSharedSourcesProcedure,
   treasuryManagerProcedure,
 } from "../trpc";
 
 const actor = (ctx: {
-  user: { id: number; branchId?: number | null; role?: string };
+  user: { id: number; branchId?: number | null; role?: string; isOwner?: boolean | null };
 }) => ({
   userId: ctx.user.id,
   branchId: Number(ctx.user.branchId ?? 0),
   role: ctx.user.role,
+  isOwner: Boolean(ctx.user.isOwner),
 });
 const key = z.string().trim().min(1).max(120);
 const reason = z.string().trim().min(3).max(500);
@@ -43,7 +45,7 @@ const sourcePageCommon = {
 } as const;
 
 export const supplierPaymentsRouter = router({
-  cashSources: purchasesManagerProcedure
+  cashSources: supplierPaymentsSharedQueueProcedure
     .input(z.object({ branchId: z.number().int().positive() }))
     .query(({ input, ctx }) =>
       listSupplierPaymentCashSources(input.branchId, actor(ctx), { includeBalances: true }),
@@ -153,12 +155,12 @@ export const supplierPaymentsRouter = router({
         SUPPLIER_PAYMENT_TREASURY_DECISION_CAPABILITY,
       ),
     ),
-  pendingPayments: purchasesManagerProcedure
+  pendingPayments: supplierPaymentsSharedQueueProcedure
     .input(z.object({ branchId: z.number().int().positive() }))
     .query(({ input, ctx }) =>
       listPendingSupplierPaymentRequests(input.branchId, actor(ctx)),
     ),
-  pendingRefunds: purchasesManagerProcedure
+  pendingRefunds: supplierPaymentsSharedQueueProcedure
     .input(
       z.object({
         branchId: z.number().int().positive(),
@@ -174,7 +176,7 @@ export const supplierPaymentsRouter = router({
     .query(({ input, ctx }) =>
       listPendingSupplierPaymentRefundRequests(input, actor(ctx)),
     ),
-  paymentSources: purchasesReadProcedure
+  paymentSources: supplierPaymentsSharedSourcesProcedure
     .input(
       z.object({
         ...sourcePageCommon,
@@ -188,7 +190,7 @@ export const supplierPaymentsRouter = router({
       }),
     )
     .query(({ input, ctx }) => listSupplierPaymentSources(input, actor(ctx))),
-  refundSources: purchasesReadProcedure
+  refundSources: supplierPaymentsSharedSourcesProcedure
     .input(
       z.object({
         ...sourcePageCommon,

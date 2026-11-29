@@ -4,7 +4,7 @@
  * صفاً معطَّلاً (يظهر للمدير ليعتمده) ولا يُقبل منه شيء حتى الاعتماد — بوابة قبول
  * صريحة بلا احتكاك تركيب: وجّه الجهاز لخادمنا فيظهر بنفسه في الشاشة.
  * ========================================================================== */
-import { eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { hrFingerprintDevices } from "../../../drizzle/schema";
 import { requireDb } from "../tx";
 import { logger } from "../../logger";
@@ -43,8 +43,32 @@ export function getLink(deviceId: number): DeviceLink | undefined {
   return links.get(deviceId);
 }
 
+/** نافذة النبضة الحية بالثواني — تطابق دورة sweepOffline(600) لبروتوكولي WS وiClock. */
+export const HR_DEVICE_ACTIVE_WINDOW_SECONDS = 600;
+
 export function onlineDeviceIds(): number[] {
   return Array.from(links.keys());
+}
+
+export async function listActiveHeartbeatDeviceIds(
+  windowSeconds: number = HR_DEVICE_ACTIVE_WINDOW_SECONDS,
+): Promise<number[]> {
+  const merged = new Set<number>(onlineDeviceIds());
+  try {
+    const db = requireDb();
+    const rows = await db
+      .select({ id: hrFingerprintDevices.id })
+      .from(hrFingerprintDevices)
+      .where(
+        sql`${hrFingerprintDevices.enabled} = true AND ${hrFingerprintDevices.status} = 'online' AND ${hrFingerprintDevices.lastSeenAt} IS NOT NULL AND ${hrFingerprintDevices.lastSeenAt} >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ${windowSeconds} SECOND)`,
+      );
+    for (const row of rows) {
+      merged.add(Number(row.id));
+    }
+  } catch {
+    /* سقوط آمن إلى خريطة الذاكرة في الاختبارات المعزولة بلا قاعدة بيانات */
+  }
+  return Array.from(merged);
 }
 
 /** تدقيق حيّ يمنع تجاوز preflight بتعديل/سباق DB بعد بدء العامل. */
@@ -83,11 +107,24 @@ export async function resolveDeviceBySn(
     // الالتقاط التلقائي مسموح للصف المعطّل فقط: يسهّل هجرة جهاز جديد دون أن يسمح
     // لاتصال يدّعي SN لجهاز مفعّل بإعادة كتابة عنوان الثقة الخاص به.
     if (!found.enabled && !found.ip && safeObservedIp) {
-      await db
+      const upd = await db
         .update(hrFingerprintDevices)
         .set({ ip: safeObservedIp })
-        .where(eq(hrFingerprintDevices.id, found.id));
-      return { ...found, ip: safeObservedIp };
+        .where(
+          and(
+            eq(hrFingerprintDevices.id, found.id),
+            eq(hrFingerprintDevices.enabled, false),
+            isNull(hrFingerprintDevices.ip),
+          ),
+        );
+      const affected = (upd as unknown as [{ affectedRows?: number }])[0]?.affectedRows ?? 0;
+      if (affected > 0) return { ...found, ip: safeObservedIp };
+      const [refreshed] = await db
+        .select()
+        .from(hrFingerprintDevices)
+        .where(eq(hrFingerprintDevices.id, found.id))
+        .limit(1);
+      return refreshed ?? found;
     }
     return found;
   }

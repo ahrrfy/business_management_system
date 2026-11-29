@@ -20,6 +20,9 @@ import { fmtRelativeTime, PROTOCOL_LABELS } from "./hrDeviceTypes";
 export interface HrDeviceDetailCardProps {
   selectedDevice: any | null;
   selectedOrigin?: any | null;
+  canApprove?: boolean;
+  canMapUsers?: boolean;
+  canManageOrigins?: boolean;
   actionsForDevice: (device: any) => RowAction[];
   onApprove: (id: number) => void;
   isApprovePending: boolean;
@@ -36,6 +39,9 @@ export interface HrDeviceDetailCardProps {
 export function HrDeviceDetailCard({
   selectedDevice,
   selectedOrigin,
+  canApprove = true,
+  canMapUsers = true,
+  canManageOrigins = true,
   actionsForDevice,
   onApprove,
   isApprovePending,
@@ -102,12 +108,14 @@ export function HrDeviceDetailCard({
             </div>
 
             {!selectedDevice.enabled ? (
-              <Button
-                disabled={isApprovePending}
-                onClick={() => onApprove(selectedDevice.id)}
-              >
-                <BadgeCheck aria-hidden className="size-4" /> اعتماد الجهاز
-              </Button>
+              canApprove ? (
+                <Button
+                  disabled={isApprovePending}
+                  onClick={() => onApprove(selectedDevice.id)}
+                >
+                  <BadgeCheck aria-hidden className="size-4" /> اعتماد الجهاز
+                </Button>
+              ) : null
             ) : (
               <Button onClick={() => onShowDevicePunches(selectedDevice.id)}>
                 <Fingerprint aria-hidden className="size-4" /> عرض البصمات
@@ -122,19 +130,21 @@ export function HrDeviceDetailCard({
               >
                 <Activity aria-hidden className="size-4" /> اختبار الاتصال
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!selectedDevice.enabled}
-                onClick={() => onOpenUserMapping(selectedDevice.id)}
-              >
-                <Users aria-hidden className="size-4" /> ربط الموظفين
-              </Button>
+              {canMapUsers && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!selectedDevice.enabled}
+                  onClick={() => onOpenUserMapping(selectedDevice.id)}
+                >
+                  <Users aria-hidden className="size-4" /> ربط الموظفين
+                </Button>
+              )}
             </div>
           </CardHeader>
 
           <CardContent className="space-y-5 p-4">
-            {selectedOrigin && (
+            {selectedOrigin && canManageOrigins && (
               <div className="space-y-2 rounded-lg border border-[color-mix(in_oklch,var(--sem-warn)_35%,transparent)] bg-[var(--sem-warn-bg)] p-3">
                 <div className="flex items-start gap-2">
                   <ShieldQuestion
@@ -200,6 +210,12 @@ export function HrDeviceDetailCard({
                   </dd>
                 </div>
                 <div className="flex justify-between gap-3">
+                  <dt className="text-muted-foreground">آخر بصمة مستلمة</dt>
+                  <dd dir="ltr" className="font-mono">
+                    {selectedDevice.lastPunchAt ?? "—"}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-3">
                   <dt className="text-muted-foreground">آخر مزامنة</dt>
                   <dd>{fmtRelativeTime(selectedDevice.lastHandshakeAt)}</dd>
                 </div>
@@ -207,6 +223,12 @@ export function HrDeviceDetailCard({
                   <dt className="text-muted-foreground">مستخدمو الجهاز</dt>
                   <dd className="tabular-nums">
                     {selectedDevice.usersCount ?? 0}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted-foreground">سجلات ذاكرة الجهاز</dt>
+                  <dd className="tabular-nums">
+                    {(selectedDevice.recordsCount ?? 0).toLocaleString("en-US")}
                   </dd>
                 </div>
               </dl>
@@ -255,6 +277,14 @@ export function HrDeviceDetailCard({
                 معلومات الجهاز
               </h3>
               <dl className="space-y-2 text-xs">
+                {selectedDevice.deviceCode && (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted-foreground">رمز الجهاز</dt>
+                    <dd className="max-w-44 truncate font-mono" dir="ltr">
+                      {selectedDevice.deviceCode}
+                    </dd>
+                  </div>
+                )}
                 <div className="flex justify-between gap-3">
                   <dt className="text-muted-foreground">الرقم التسلسلي</dt>
                   <dd className="max-w-44 truncate font-mono" dir="ltr">

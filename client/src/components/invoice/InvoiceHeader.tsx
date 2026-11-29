@@ -485,7 +485,10 @@ export function InvoiceHeader({ state, dispatch, invoiceType, salesReps, statusB
               >
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {PAYMENT_TERMS.map((t) => (
+                  {(isPurchase
+                    ? PAYMENT_TERMS.filter((t) => t.value !== "INSTALLMENT")
+                    : PAYMENT_TERMS
+                  ).map((t) => (
                     <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
                   ))}
                 </SelectContent>
@@ -500,6 +503,17 @@ export function InvoiceHeader({ state, dispatch, invoiceType, salesReps, statusB
                 dir="ltr"
                 value={state.dueDate}
                 onChange={(e) => dispatch({ type: "SET_FIELD", field: "dueDate", value: e.target.value })}
+              />
+            </FieldGroup>
+          )}
+
+          {invoiceType === "PURCHASE" && (
+            <FieldGroup label="تاريخ التسليم المتوقع" icon={Clock}>
+              <Input
+                type="date"
+                dir="ltr"
+                value={state.expectedDeliveryDate}
+                onChange={(e) => dispatch({ type: "SET_FIELD", field: "expectedDeliveryDate", value: e.target.value })}
               />
             </FieldGroup>
           )}

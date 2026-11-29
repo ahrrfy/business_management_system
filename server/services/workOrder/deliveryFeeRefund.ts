@@ -165,6 +165,46 @@ export async function requestNoncashWorkOrderFeeRefundTx(
  * يعيد المبلغ المردود ({ refunded }) — "0.00" إن لا أمانة. **يجب** أن يُستدعى تحت قفل صفّ أمر
  * الشغل (المستدعون يقفلونه: loadWorkOrder... يُتبَع بكتابة) كي لا يتسابق نداءان على نفس الأمانة.
  */
+export async function workOrderFeeHeldRequiresManagerApprovalTx(
+  tx: Tx,
+  workOrderId: number,
+  actor: { id: number; isOwner?: boolean | null },
+): Promise<boolean> {
+  if (actor.isOwner === true) return false;
+  const collReceipt = (
+    await tx
+      .select({
+        shiftId: receipts.shiftId,
+        paymentMethod: receipts.paymentMethod,
+      })
+      .from(receipts)
+      .where(
+        and(
+          eq(receipts.workOrderId, workOrderId),
+          eq(receipts.referenceNumber, `DLV-FEE-WO-${workOrderId}`),
+          eq(receipts.direction, "IN"),
+          eq(receipts.status, "COMPLETED"),
+        ),
+      )
+      .orderBy(asc(receipts.id))
+      .limit(1)
+  )[0];
+  if (!collReceipt || collReceipt.paymentMethod !== "CASH") return false;
+  if (collReceipt.shiftId == null) return true;
+  const collShift = (
+    await tx
+      .select({ status: shifts.status, userId: shifts.userId })
+      .from(shifts)
+      .where(eq(shifts.id, Number(collReceipt.shiftId)))
+      .limit(1)
+  )[0];
+  const sameOpenShift =
+    collShift != null &&
+    collShift.status === "OPEN" &&
+    Number(collShift.userId) === Number(actor.id);
+  return !sameOpenShift;
+}
+
 export async function refundWorkOrderDeliveryFeeHeld(
   tx: Tx,
   opts: RefundWorkOrderFeeHeldOpts,

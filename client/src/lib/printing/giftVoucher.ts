@@ -91,8 +91,8 @@ export async function printGiftVoucherA4(d: GiftVoucherPrintData): Promise<boole
     <span style="font-size:11px;font-weight:800;color:#0D6B52">هدية مجانية — لا تُحتسب قيمةً بيعيةً ولا يترتّب عليها أيّ دفع.</span></div>`;
 
   const sig = signaturesBlock({
-    qrSvg: qrSvg || true,
-    qrCaption: "للتحقّق من صحّة السند",
+    qrSvg: qrSvg || null,
+    qrCaption: qrSvg ? "للتحقّق من صحّة السند" : null,
     qrSize: 52,
     items: isIn
       ? [

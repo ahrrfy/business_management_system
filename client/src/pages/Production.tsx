@@ -3,6 +3,12 @@ import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Card, CardContent } from "@/components/ui/card";
 import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  canUserCrossBranches,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { Input } from "@/components/ui/input";
 import { FilterField } from "@/components/list/FilterField";
 import { ListToolbar } from "@/components/list/ListToolbar";
@@ -35,9 +41,8 @@ const statusLabel = (s: string) => (s === "CANCELLED" ? "ملغى" : "مُرحَ
 export default function Production() {
   const me = trpc.auth.me.useQuery();
   const utils = trpc.useUtils();
-  const role = me.data?.role ?? "";
-  const canPickBranch = role === "admin" || role === "manager";
-  const branches = trpc.branches.list.useQuery(undefined, { enabled: canPickBranch });
+  const canCross = canUserCrossBranches(me.data);
+  const branches = trpc.branches.list.useQuery(undefined, { enabled: me.data != null });
 
   // الفلاتر في الـURL — تعيش مع فتح التفاصيل والرجوع وتُشارَك رابطاً.
   const [f, setF, resetF] = useUrlFilters({ q: "", status: "", branch: "", from: "", to: "" });
@@ -52,7 +57,7 @@ export default function Production() {
 
   const filterInput = {
     status: (f.status || undefined) as "CONFIRMED" | "CANCELLED" | undefined,
-    branchId: f.branch ? Number(f.branch) : undefined,
+    branchId: resolveScopedBranchFilter(me.data, f.branch),
     from: f.from || undefined,
     to: f.to || undefined,
     q: debouncedQ.trim() || undefined,
@@ -65,7 +70,7 @@ export default function Production() {
 
   const rows: Row[] = list.data?.rows ?? [];
   const hasMore = list.data?.hasMore ?? false;
-  const activeFilterCount = [f.status, f.branch, f.from, f.to].filter(Boolean).length;
+  const activeFilterCount = [f.status, canCross ? f.branch : "", f.from, f.to].filter(Boolean).length;
 
   const exportColumns: ExportColumn<Row>[] = [
     { key: "docNumber", header: "رقم المستند" },
@@ -114,9 +119,7 @@ export default function Production() {
 
   async function printAll() {
     const all = await fetchAll();
-    const branchLabel = f.branch
-      ? (branches.data ?? []).find((b) => Number(b.id) === Number(f.branch))?.name ?? `فرع #${f.branch}`
-      : "الكل";
+    const branchLabel = resolveScopedBranchLabel(me.data, branches.data, f.branch, "الكل");
     const ok = printReportDoc({
       title: "مستندات الإنتاج والتحويل",
       headerExtra: [
@@ -342,18 +345,16 @@ export default function Production() {
                     <option value="CANCELLED">ملغى</option>
                   </AppSelect>
                 </FilterField>
-                {canPickBranch && (
-                  <FilterField label="الفرع" className="w-40">
-                    <AppSelect size="sm" value={f.branch} onValueChange={(v) => patchFilters({ branch: v })} placeholder="— كل الفروع —">
-                      <option value="">— كل الفروع —</option>
-                      {(branches.data ?? []).map((b) => (
-                        <option key={Number(b.id)} value={String(b.id)}>
-                          {b.name}
-                        </option>
-                      ))}
-                    </AppSelect>
-                  </FilterField>
-                )}
+                <FilterField label="الفرع" className="w-40">
+                  <ScopedBranchSelect
+                    user={me.data}
+                    branches={branches.data}
+                    value={f.branch}
+                    onValueChange={(v) => patchFilters({ branch: v })}
+                    allOptionLabel="— كل الفروع —"
+                    className="h-8 text-xs"
+                  />
+                </FilterField>
                 <FilterField label="من">
                   <Input type="date" className={dateCls} value={f.from} onChange={(e) => patchFilters({ from: e.target.value })} />
                 </FilterField>

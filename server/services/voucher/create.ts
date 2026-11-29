@@ -52,6 +52,8 @@ import type { VoucherInput, VoucherResult } from "./types";
 import { createHash } from "node:crypto";
 import { voucherApprovalTrigger } from "@shared/approvalTriggers";
 import { planApproval, resolveApprovalActor } from "../approval/ownerGate";
+import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
+import { isPaymentVoucherWithinCap } from "@shared/atomicPermissions";
 import { logAuditTx } from "../auditService";
 import {
   isCanonicalPurchaseUsdSystemPaymentRequest,
@@ -73,6 +75,7 @@ const SYSTEM_REFERENCE_PREFIXES = [
   "CANCEL-VCH-",
   "TERM-SETTLEMENT-",
   "EMP-ADV-",
+  "EMP-BONUS:",
   "ACCRUAL-REFUND-",
 ] as const;
 
@@ -1039,8 +1042,17 @@ export async function createVoucherTx(
   );
   // المسار الأول — الدستور المالي: سند القبض التشغيلي ينفذ مباشرةً في درج الكاشير المستلم الفعلي.
   // بوابات الاعتماد محصورة في الصرف (خروج مال MONEY_OUT) والطلبات النظامية (محو أثر ERASE_EFFECT).
+  const actorAuthority = await loadCurrentOperationalAuthorityTx(
+    tx,
+    actor.userId,
+  );
+  const exceedsPaymentVoucherCap =
+    direction === "OUT" &&
+    !actorAuthority.isOwner &&
+    !isPaymentVoucherWithinCap(toDbMoney(money(input.amount)), actorAuthority.caps);
   const needsApproval =
     direction === "OUT" ||
+    exceedsPaymentVoucherCap ||
     forcePendingApproval ||
     options?.systemRequest != null;
   const resolvedActor = await resolveApprovalActor(tx, actor);
@@ -1286,13 +1298,13 @@ export async function createVoucherTx(
         resultBalanceAfter = toDbMoney(money(supBefore.currentBalance).plus(amount));
         resultExcessUnallocated = "0.00";
       }
-    } else if (input.partyType === "DELIVERY_PARTY" && input.partyId) {
+    } else if (input.partyType === "DELIVERY_PARTY" && input.partyId && direction === "IN") {
       const [dpBefore] = await tx
         .select({ currentBalance: deliveryParties.currentBalance })
         .from(deliveryParties)
         .where(eq(deliveryParties.id, input.partyId))
         .for("update");
-      const delta = direction === "IN" ? amount.neg() : amount;
+      const delta = amount.neg();
       await adjustDeliveryBalance(
         tx,
         input.partyId,
@@ -1303,18 +1315,16 @@ export async function createVoucherTx(
         resultBalanceAfter = toDbMoney(money(dpBefore.currentBalance).plus(delta));
         resultExcessUnallocated = "0.00";
       }
-      if (direction === "IN") {
-        await appendDeliveryLedgerEntry(tx, {
-          eventKey: `VOUCHER:${receiptId}:COD_REMITTED:${Date.now()}`,
-          partyId: input.partyId,
-          branchId: input.branchId,
-          entryType: "COD_REMITTED",
-          amount: toDbMoney(amount),
-          notes: description,
-          actorUserId: actor.userId,
-          occurredAt: new Date(voucherDate),
-        });
-      }
+      await appendDeliveryLedgerEntry(tx, {
+        eventKey: `VOUCHER:${receiptId}:COD_REMITTED`,
+        partyId: input.partyId,
+        branchId: input.branchId,
+        entryType: "COD_REMITTED",
+        amount: toDbMoney(amount),
+        notes: description,
+        actorUserId: actor.userId,
+        occurredAt: new Date(voucherDate),
+      });
     }
 
     if (resultBalanceBefore != null && resultBalanceAfter != null && input.partyId != null) {

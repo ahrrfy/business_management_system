@@ -23,7 +23,7 @@ import {
 import { signedMoveQty } from "../inventoryService";
 import { money, toDbMoney } from "../money";
 import { requireDb } from "../tx";
-import { chunk, loadSessionHeader, type DbLike } from "./internal";
+import { chunk, formatScopeLabel, loadSessionHeader, type DbLike } from "./internal";
 import { loadActiveStocktakeOverlaps } from "./overlapGuard";
 import {
   findCountInputAnomalies,
@@ -823,9 +823,12 @@ function buildReviewSession(s: Awaited<ReturnType<typeof loadSessionHeader>>) {
     name: s.name,
     branchId: Number(s.branchId),
     branchName: s.branchName ?? "—",
+    scopeType: s.scopeType,
+    scopeLabel: formatScopeLabel(s.scopeType, s.scopeDetail),
     sessionType: s.sessionType,
     status: s.status,
     blind: !!s.blind,
+    waNotify: !!s.waNotify,
     thresholdPct: String(s.thresholdPct),
     thresholdValue: String(s.thresholdValue),
     dualThreshold: String(s.dualThreshold),

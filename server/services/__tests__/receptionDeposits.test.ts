@@ -42,7 +42,7 @@ import { deliverWorkOrder } from "../workOrder/deliver";
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 import {
   approveWorkOrderControlRequest,
   requestWorkOrderControl,

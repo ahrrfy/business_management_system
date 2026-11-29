@@ -262,6 +262,16 @@ export async function createApplicant(
       throw new TRPCError({ code: "NOT_FOUND", message: "الوظيفة غير موجودة" });
     }
   }
+  if (branchId == null && input.preferredBranch?.trim()) {
+    const pref = input.preferredBranch.trim();
+    const branchRows = await db
+      .select({ id: branches.id, name: branches.name })
+      .from(branches);
+    const matchedBranch = branchRows.find((b) => b.name.trim() === pref);
+    if (matchedBranch) {
+      branchId = matchedBranch.id;
+    }
+  }
 
   const expectedSalary = normalizeOptionalMoney(input.expectedSalary);
 
@@ -568,10 +578,13 @@ export async function updateVacancy(
   const existing = await getVacancy(id, scope);
   if (!existing)
     throw new TRPCError({ code: "NOT_FOUND", message: "الوظيفة غير موجودة" });
-  const branchId = resolveTargetBranch(scope, input.branchId, {
-    required: false,
-  });
-  const vacancy = normalizeVacancy({ ...input, branchId });
+  const branchId = input.branchId === undefined
+    ? existing.branchId
+    : resolveTargetBranch(scope, input.branchId, {
+        required: false,
+      });
+  const sortOrder = input.sortOrder === undefined ? existing.sortOrder : input.sortOrder;
+  const vacancy = normalizeVacancy({ ...input, branchId, sortOrder });
   if (vacancy.isPublished) assertPublicVacancyDetails(vacancy);
   await db
     .update(jobVacancies)

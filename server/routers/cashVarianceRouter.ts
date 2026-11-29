@@ -100,12 +100,12 @@ export const cashVarianceRouter = router({
     .query(({ input, ctx }) => listCashVarianceCases(input ?? {}, actorOf(ctx))),
 
   get: treasuryManagerProcedure
-    .input(z.object({ caseId: id }))
-    .query(({ input, ctx }) => getCashVarianceCase(input.caseId, actorOf(ctx))),
-
-  responsibleUsers: treasuryManagerProcedure
-    .input(z.object({ branchId: id }))
-    .query(({ input, ctx }) => listCashVarianceResponsibleUsers(input.branchId, actorOf(ctx))),
+    .input(z.object({ caseId: id, includeEvidenceContent: z.boolean().optional() }))
+    .query(({ input, ctx }) =>
+      getCashVarianceCase(input.caseId, actorOf(ctx), {
+        includeEvidenceContent: input.includeEvidenceContent,
+      }),
+    ),
 
   propose: treasuryManagerProcedure
     .input(proposalInput)

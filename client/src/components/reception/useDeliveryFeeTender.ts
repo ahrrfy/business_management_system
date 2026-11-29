@@ -23,7 +23,7 @@ export function useDeliveryFeeTender(input:{branchId:number;ownerId?:number;meth
   const recovered=restore(recoveryKey);
   const restoredReference=!input.reference.trim()&&recovered?.amount===capturedAmount&&recovered.method===input.method?recovered.reference:null;
   const proof=current?.fingerprint===fingerprint?current:restore(storageKey);
-  const enabled=fee.gt(0);
+  const enabled=fee.gt(0)||(input.method!=="CASH"&&goods.gt(0));
   const supported=input.method==="CASH"||input.method==="CARD"||input.method==="TRANSFER"||input.method==="WALLET";
   const confirmed=!enabled||(supported&&(input.method==="CASH"||!!proof?.confirmed));
   function remember(next:Proof){
@@ -46,7 +46,7 @@ export function useDeliveryFeeTender(input:{branchId:number;ownerId?:number;meth
   }
   const tender:ReceptionDeliveryFeeTender|null=!enabled||!confirmed||!supported?null:{method:input.method as Rail,
     ...(input.method!=="CASH"?{externalPaymentAttemptId:proof!.attemptId!,externalPaymentDeviceId:proof!.deviceId}:{}),
-    ...(goods.gt(0)?{combinedWithPaymentIndex:0}:{}),
+    ...(fee.gt(0)&&goods.gt(0)?{combinedWithPaymentIndex:0}:{}),
   };
   function reset(){try{localStorage.removeItem(storageKey);localStorage.removeItem(recoveryKey);}catch{}setCurrent(null);setError(null);}
   return {capturedAmount,goodsAmount:goods.toFixed(2),restoredReference,tender,confirmed,error,confirm,reset,pending:initiate.isPending||confirmMutation.isPending};

@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/dialog";
 import { InvoiceDispatchDialog, type DispatchableInvoice } from "@/components/delivery/InvoiceDispatchDialog";
 import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
+import { newClientRequestId } from "@/lib/countQueue";
 import { getDeviceCode } from "@/lib/offline/outbox";
 import { useInvoiceReceiptPrinter } from "@/hooks/useInvoiceReceiptPrinter";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
@@ -185,9 +186,18 @@ export function HeldOrdersDrawer({
       collectCtxRef.current = null;
       notify.ok("تم تحصيل المتبقي وتسليم الفاتورة بنجاح");
       if (order) {
-        // طباعة إيصال التسليم المكتمل
+        // طباعة ايصال التسليم المكتمل
         try {
           const now = new Date();
+          const totalDec = round2(D(order.total || 0));
+          const priorPaidDec = round2(D(order.paidAmount || 0));
+          const currentPaidDec = round2(D(vars.amount || 0));
+          const cumulativePaidDec = round2(priorPaidDec.plus(currentPaidDec));
+          const remainingAfterDec = totalDec.gt(cumulativePaidDec)
+            ? round2(totalDec.minus(cumulativePaidDec))
+            : D(0);
+          const currentMethodLabel =
+            vars.method === "CASH" ? "نقدي" : vars.method === "CARD" ? "بطاقة" : "تحويل";
           const rec: Receipt = {
             invoiceId: order.id,
             invoiceNumber: order.invoiceNumber,
@@ -201,18 +211,28 @@ export function HeldOrdersDrawer({
             lines: order.lines.map((l) => ({
               name: l.itemNameSnapshot || "خدمة طباعة",
               unit: "خدمة",
-              qty: Number(l.quantity),
-              price: Number(l.unitPrice),
-              total: Number(l.total),
+              qty: D(l.quantity || 0).toNumber(),
+              price: D(l.unitPrice || 0).toNumber(),
+              total: D(l.total || 0).toNumber(),
             })),
-            subtotal: Number(order.total),
-            total: Number(order.total),
-            received: Number(vars.amount),
+            subtotal: totalDec.toNumber(),
+            total: totalDec.toNumber(),
+            received: cumulativePaidDec.toNumber(),
             change: 0,
-            credit: 0,
-            method: vars.method === "CASH" ? "نقدي" : vars.method === "CARD" ? "بطاقة" : "تحويل",
-            methodCode: vars.method,
-            isCredit: false,
+            credit: remainingAfterDec.toNumber(),
+            method: priorPaidDec.gt(0) ? `عربون + ${currentMethodLabel}` : currentMethodLabel,
+            methodCode: priorPaidDec.gt(0) ? "MIXED" : vars.method,
+            paymentLegs: priorPaidDec.gt(0)
+              ? [
+                  { method: "عربون سابق مقبوض", amount: priorPaidDec.toFixed(2), reference: null },
+                  {
+                    method: `الدفعة الحالية (${currentMethodLabel})`,
+                    amount: currentPaidDec.toFixed(2),
+                    reference: vars.reference ?? null,
+                  },
+                ]
+              : undefined,
+            isCredit: remainingAfterDec.gt(0),
           };
           await printAuthorizedReceipt(rec, true);
         } catch {
@@ -222,6 +242,7 @@ export function HeldOrdersDrawer({
         releaseReservedPrintWindow();
       }
       setSelectedForCollect(null);
+      setCollectMethod("CASH");
       setPaymentRef("");
       setExternalAttempt(null);
       await utils.printPos.listHeldSales.invalidate();
@@ -271,6 +292,20 @@ export function HeldOrdersDrawer({
     });
   }
 
+  function openCollectDialog(order: HeldSaleOrder) {
+    setSelectedForCollect(order);
+    setCollectMethod("CASH");
+    setPaymentRef("");
+    setExternalAttempt(null);
+  }
+
+  function closeCollectDialog() {
+    setSelectedForCollect(null);
+    setCollectMethod("CASH");
+    setPaymentRef("");
+    setExternalAttempt(null);
+  }
+
   async function handleConfirmExternalPayment() {
     if (!selectedForCollect) return;
     const trimmed = paymentRef.trim();
@@ -280,7 +315,7 @@ export function HeldOrdersDrawer({
     }
     try {
       const deviceId = externalAttempt?.deviceId ?? (await getDeviceCode());
-      const requestId = crypto.randomUUID();
+      const requestId = newClientRequestId();
       const initiated = await initiateExternal.mutateAsync({
         branchId,
         channel: "SALES_COLLECTION",
@@ -309,8 +344,8 @@ export function HeldOrdersDrawer({
 
   function handleExecuteCollect() {
     if (!selectedForCollect) return;
-    const remaining = Number(selectedForCollect.remainingAmount);
-    if (collectMethod !== "CASH" && remaining > 0 && !externalAttempt?.confirmed) {
+    const remaining = D(selectedForCollect.remainingAmount || 0);
+    if (collectMethod !== "CASH" && remaining.gt(0) && !externalAttempt?.confirmed) {
       notify.err("يجب تأكيد العملية الإلكترونية قبل التحصيل");
       return;
     }
@@ -324,7 +359,7 @@ export function HeldOrdersDrawer({
       reference: collectMethod !== "CASH" ? paymentRef.trim() : undefined,
       externalPaymentAttemptId: externalAttempt?.attemptId ?? undefined,
       externalPaymentDeviceId: externalAttempt?.deviceId ?? undefined,
-      clientRequestId: crypto.randomUUID(),
+      clientRequestId: newClientRequestId(),
     });
   }
 
@@ -456,7 +491,7 @@ export function HeldOrdersDrawer({
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                       <Button
                         size="sm"
-                        onClick={() => setSelectedForCollect(o)}
+                        onClick={() => openCollectDialog(o)}
                         className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold h-8 col-span-1"
                       >
                         <CheckCircle2 className="size-3.5 ml-1" />
@@ -530,23 +565,38 @@ export function HeldOrdersDrawer({
       </div>
 
       {/* حوار التحصيل السريع */}
-      <Dialog open={!!selectedForCollect} onOpenChange={(open) => !open && setSelectedForCollect(null)}>
+      <Dialog
+        open={!!selectedForCollect}
+        onOpenChange={(isOpen) => {
+          if (!isOpen && !collectMut.isPending) {
+            closeCollectDialog();
+          }
+        }}
+      >
         <DialogContent className="sm:max-w-md" dir="rtl">
           <DialogHeader>
             <DialogTitle>تحصيل وتسليم الفاتورة #{selectedForCollect?.invoiceNumber}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
-            <div className="rounded-lg bg-muted/40 p-3 flex justify-between items-center">
-              <div>
-                <span className="text-xs text-muted-foreground">الزبون</span>
-                <div className="text-sm font-bold">{selectedForCollect?.customerDisplayName}</div>
-              </div>
-              <div className="text-left">
-                <span className="text-xs text-muted-foreground">المتبقي للتحصيل</span>
-                <div className="text-lg font-black text-primary">
-                  {fmt(selectedForCollect?.remainingAmount ?? "0")} د.ع
+            <div className="rounded-lg bg-muted/40 p-3 space-y-2">
+              <div className="flex justify-between items-center">
+                <div>
+                  <span className="text-xs text-muted-foreground">الزبون</span>
+                  <div className="text-sm font-bold">{selectedForCollect?.customerDisplayName}</div>
+                </div>
+                <div className="text-left">
+                  <span className="text-xs text-muted-foreground">المتبقي للتحصيل</span>
+                  <div className="text-lg font-black text-primary">
+                    {fmt(selectedForCollect?.remainingAmount ?? "0")} د.ع
+                  </div>
                 </div>
               </div>
+              {selectedForCollect && D(selectedForCollect.paidAmount || 0).gt(0) && (
+                <div className="flex justify-between items-center border-t border-border/60 pt-2 text-xs text-muted-foreground">
+                  <span>الاجمالي: {fmt(selectedForCollect.total)} د.ع</span>
+                  <span>عربون سابق: {fmt(selectedForCollect.paidAmount)} د.ع</span>
+                </div>
+              )}
             </div>
 
             {/* طريقة التحصيل */}
@@ -606,7 +656,10 @@ export function HeldOrdersDrawer({
             {collectMethod !== "CASH" && (
               <PaymentReferenceField
                 value={paymentRef}
-                onChange={setPaymentRef}
+                onChange={(val) => {
+                  setPaymentRef(val);
+                  setExternalAttempt(null);
+                }}
                 method={collectMethod}
                 confirmed={externalAttempt?.confirmed ?? false}
                 confirming={initiateExternal.isPending || confirmExternal.isPending}
@@ -624,7 +677,7 @@ export function HeldOrdersDrawer({
             )}
           </div>
           <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setSelectedForCollect(null)}>
+            <Button variant="outline" onClick={closeCollectDialog} disabled={collectMut.isPending}>
               إلغاء
             </Button>
             <Button

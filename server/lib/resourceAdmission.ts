@@ -52,7 +52,11 @@ export function storefrontResourceAdmission(): ResourceAdmission {
     if (!Number.isSafeInteger(n) || n < 1) throw new Error(`Invalid ${name}`);
     return n;
   };
-  const mode = process.env.STOREFRONT_RESOURCE_MODE ?? "observe";
+  const defaultMode =
+    process.env.NODE_ENV === "test" || Boolean(process.env.VITEST)
+      ? "observe"
+      : "enforce";
+  const mode = process.env.STOREFRONT_RESOURCE_MODE ?? defaultMode;
   if (mode !== "observe" && mode !== "enforce")
     throw new Error("Invalid STOREFRONT_RESOURCE_MODE");
   defaultAdmission = createResourceAdmission({

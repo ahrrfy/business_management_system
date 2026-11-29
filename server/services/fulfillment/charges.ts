@@ -32,6 +32,8 @@ import { money, toDbMoney } from "../money";
 import { logAuditTx } from "../auditService";
 import { reserveExternalRefundConfirmationTx } from "../externalRefundConfirmation";
 import { assertOperationAuthorityTx, loadOperationUserTx } from "../authorization/operationAuthority";
+import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
+import { isServiceChargeWithinCap } from "../../../shared/atomicPermissions";
 import {
   adjustCustomerBalance,
   adjustDeliveryBalance,
@@ -386,9 +388,29 @@ export function approveFulfillmentCharge(input: Transition, actor: Actor) {
       assertFulfillmentVersion(row, input.expectedVersion);
       if (row.status !== "DRAFT")
         throw fulfillmentError("مستند الأجر ليس مسودة قابلة للاعتماد");
-      if (money(row.externalCost).gt(0) && row.createdBy === actor.userId)
+      const actorAuthority = await loadCurrentOperationalAuthorityTx(
+        tx,
+        actor.userId,
+      );
+      if (
+        money(row.externalCost).gt(0) &&
+        !actorAuthority.isOwner &&
+        Number(row.createdBy) === Number(actor.userId)
+      )
         throw fulfillmentError(
-          "اعتماد المصروف أو استحقاق الجهة يحتاج مسؤولاً مستقلاً عن منشئه",
+          "اعتماد المصروف او استحقاق الجهة يحتاج مسؤولا مستقلا عن منشئه",
+          "FORBIDDEN",
+        );
+      if (
+        actorAuthority.explicitCaps?.maxServiceChargeAmountIqd !== undefined &&
+        !isServiceChargeWithinCap(
+          row.amount,
+          actorAuthority.explicitCaps,
+          actorAuthority.isOwner,
+        )
+      )
+        throw fulfillmentError(
+          "قيمة اجر الخدمة تتجاوز سقف الاعتماد المتاح لحسابك",
           "FORBIDDEN",
         );
       assertChargeClassification({

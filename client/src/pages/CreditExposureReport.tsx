@@ -16,9 +16,13 @@ import { exportRows } from "@/lib/export";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { openWhatsApp } from "@/lib/whatsapp";
 import { RowActions } from "@/components/list";
-import { fmtAr, formatIqd } from "@/lib/money";
+import { D, fmtAr, formatIqd } from "@/lib/money";
 import { fmtDate } from "@/lib/date";
-import { selectCls } from "@/lib/ui/formStyles";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 
 type Row = RouterOutputs["reports"]["creditExposure"]["rows"][number];
 type RiskFilter = "all" | "high" | "medium" | "low";
@@ -39,11 +43,13 @@ function fmtDay(d: string | null): string {
 }
 
 export default function CreditExposureReport() {
-  const [branchId, setBranchId] = useState<number | "">("");
+  const [branchId, setBranchId] = useState<string>("");
   const [risk, setRisk] = useState<RiskFilter>("all");
+  const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
+  const effectiveBranchId = resolveScopedBranchFilter(me.data, branchId);
   const q = trpc.reports.creditExposure.useQuery(
-    { branchId: branchId ? Number(branchId) : undefined },
+    { branchId: effectiveBranchId },
     { staleTime: 60_000 },
   );
 
@@ -51,21 +57,41 @@ export default function CreditExposureReport() {
   const summary = q.data?.summary;
   const rows = useMemo(() => (risk === "all" ? allRows : allRows.filter((r) => r.risk === risk)), [allRows, risk]);
   const filteredTotals = useMemo(() => {
-    const exposure = rows.reduce((s, r) => s + Math.max(0, Number(r.currentBalance || 0)), 0);
-    const overdue = rows.reduce((s, r) => s + Number(r.overdueAmount || 0), 0);
-    return { customers: rows.length, totalExposure: exposure, totalOverdue: overdue };
+    let totalExposure = D(0);
+    let totalOverdue = D(0);
+    let overLimitAmount = D(0);
+    let overLimitCount = 0;
+    let highRiskCount = 0;
+    for (const r of rows) {
+      const bal = D(r.currentBalance || 0);
+      if (bal.gt(0)) totalExposure = totalExposure.plus(bal);
+      totalOverdue = totalOverdue.plus(D(r.overdueAmount || 0));
+      if (r.overLimit) {
+        overLimitCount += 1;
+        overLimitAmount = overLimitAmount.plus(D(r.overLimitAmount || 0));
+      }
+      if (r.risk === "high") highRiskCount += 1;
+    }
+    return {
+      customers: rows.length,
+      totalExposure: totalExposure.toFixed(2),
+      totalOverdue: totalOverdue.toFixed(2),
+      overLimitCount,
+      overLimitAmount: overLimitAmount.toFixed(2),
+      highRiskCount,
+    };
   }, [rows]);
 
   const kpis: KpiItem[] = summary
     ? [
-        { label: "إجمالي التعرّض", value: formatIqd(summary.totalExposure), tone: "info" },
-        { label: "عالي الخطورة", value: fmtAr(summary.highRiskCount), tone: "negative", hint: "عميل" },
-        { label: "تجاوزوا الحدّ", value: fmtAr(summary.overLimitCount), tone: "warning", hint: formatIqd(summary.overLimitAmount) },
-        { label: "إجمالي المتأخّر (+٣٠ يوم)", value: formatIqd(summary.totalOverdue), tone: "negative" },
+        { label: "إجمالي التعرض", value: formatIqd(filteredTotals.totalExposure), tone: "info" },
+        { label: "عالي الخطورة", value: fmtAr(filteredTotals.highRiskCount), tone: "negative", hint: "عميل" },
+        { label: "تجاوزوا الحد", value: fmtAr(filteredTotals.overLimitCount), tone: "warning", hint: formatIqd(filteredTotals.overLimitAmount) },
+        { label: "إجمالي المتأخر (+30 يوم)", value: formatIqd(filteredTotals.totalOverdue), tone: "negative" },
       ]
     : [];
 
-  const branchLabel = branchId ? (branches.data?.find((b) => b.id === branchId)?.name ?? String(branchId)) : "الكل";
+  const branchLabel = resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل");
 
   function reminderMessage(r: Row): string {
     return [
@@ -100,8 +126,8 @@ export default function CreditExposureReport() {
       totalsRow: summary
         ? {
             customerName: "الإجمالي",
-            currentBalance: risk === "all" ? Number(summary.totalExposure) : filteredTotals.totalExposure,
-            overdueAmount: risk === "all" ? Number(summary.totalOverdue) : filteredTotals.totalOverdue,
+            currentBalance: Number(filteredTotals.totalExposure),
+            overdueAmount: Number(filteredTotals.totalOverdue),
           }
         : undefined,
     });
@@ -138,9 +164,9 @@ export default function CreditExposureReport() {
       })),
       summary: summary
         ? [
-            { label: "عدد العملاء", value: fmtAr(risk === "all" ? summary.customers : filteredTotals.customers) },
-            { label: "إجمالي المتأخّر", value: formatIqd(risk === "all" ? summary.totalOverdue : filteredTotals.totalOverdue) },
-            { label: "إجمالي التعرّض", value: formatIqd(risk === "all" ? summary.totalExposure : filteredTotals.totalExposure), large: true, bold: true },
+            { label: "عدد العملاء", value: fmtAr(filteredTotals.customers) },
+            { label: "إجمالي المتأخر", value: formatIqd(filteredTotals.totalOverdue) },
+            { label: "إجمالي التعرض", value: formatIqd(filteredTotals.totalExposure), large: true, bold: true },
           ]
         : undefined,
     });
@@ -235,10 +261,14 @@ export default function CreditExposureReport() {
         <div className="flex flex-wrap items-end gap-4">
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(value) => setBranchId(value ? Number(value) : "")}>
-              <option value="">الكل</option>
-              {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
-            </AppSelect>
+            <ScopedBranchSelect
+              className="h-9"
+              user={me.data}
+              branches={branches.data}
+              value={branchId}
+              onValueChange={setBranchId}
+              allOptionLabel="الكل"
+            />
           </div>
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-muted-foreground">مستوى الخطر</label>

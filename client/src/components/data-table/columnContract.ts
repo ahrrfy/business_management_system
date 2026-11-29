@@ -11,6 +11,7 @@ declare module "@tanstack/react-table" {
     width?: TableColumnWidth;
     wrap?: boolean;
     stickyActions?: boolean;
+    exportValue?: (row: TData) => string | number | boolean | null | undefined;
   }
 }
 

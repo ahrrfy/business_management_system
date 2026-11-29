@@ -1,0 +1,27 @@
+[Unit]
+Description=Al-Roya ERP Owner Encrypted Backup Restore Controller
+After=network.target docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=deploy
+Group=deploy
+WorkingDirectory=/home/deploy/erp
+UMask=0027
+EnvironmentFile=/etc/alroya-erp/owner-restore.env
+ExecStart=/opt/alroya-erp/node-v24.22.3-linux-x64/bin/node /home/deploy/erp/scripts/owner-encrypted-restore.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/deploy/erp/backups /var/lib/alroya-erp/owner-restore
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

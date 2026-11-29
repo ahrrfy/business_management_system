@@ -32,6 +32,7 @@ export interface ReplayOfflineReceptionInput {
   offlineReceiptNumber: string;
   deviceId?: string | null;
   priceOverrideApproved?: boolean;
+  priceApprovedBy?: number | null;
 }
 
 export async function replayOfflineReception(input: ReplayOfflineReceptionInput, actor: Actor) {
@@ -69,6 +70,7 @@ export async function replayOfflineReception(input: ReplayOfflineReceptionInput,
       printSale: input.printSale ?? null,
       workOrders: [],
       priceOverrideApproved: input.priceOverrideApproved ?? false,
+      priceApprovedBy: input.priceApprovedBy ?? null,
       offlineCapture: {
         capturedAt: new Date(input.capturedAt),
         offlineReceiptNumber: input.offlineReceiptNumber,

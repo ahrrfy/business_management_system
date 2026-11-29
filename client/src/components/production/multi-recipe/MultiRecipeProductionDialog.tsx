@@ -50,6 +50,8 @@ export function MultiRecipeProductionDialog({
   const [successResult, setSuccessResult] = useState<ProduceMultiRecipeResult | null>(null);
   const [clientRequestId, setClientRequestId] = useState<string>("");
   const [materialSubstitutions, setMaterialSubstitutions] = useState<MaterialSubstitutionItem[]>([]);
+  const [notes, setNotes] = useState<string>("");
+  const [linkedWorkOrderId, setLinkedWorkOrderId] = useState<string>("");
 
   useEffect(() => {
     if (branchId != null) {
@@ -65,6 +67,8 @@ export function MultiRecipeProductionDialog({
       setSuccessResult(null);
       setClientRequestId("");
       setMaterialSubstitutions([]);
+      setNotes("");
+      setLinkedWorkOrderId("");
       return;
     }
     // توليد مفتاح طلب حتمي واحد لكل جلسة حوار وتدويره فقط عند النجاح
@@ -145,9 +149,12 @@ export function MultiRecipeProductionDialog({
   const handleExecuteProduction = () => {
     if (produceMut.isPending || batches.length === 0 || selectedBranchId == null) return;
 
+    const parsedWoId = linkedWorkOrderId.trim() ? Number(linkedWorkOrderId.trim()) : undefined;
     produceMut.mutate({
       branchId: selectedBranchId,
       clientRequestId: clientRequestId || `MULTI-REC-${Date.now().toString(36)}`,
+      notes: notes.trim() || undefined,
+      linkedWorkOrderId: parsedWoId && Number.isInteger(parsedWoId) && parsedWoId > 0 ? parsedWoId : undefined,
       materialSubstitutions: materialSubstitutions.length > 0 ? materialSubstitutions : undefined,
       batches: batches.map((b) => ({
         recipeId: b.recipeId,
@@ -245,6 +252,10 @@ export function MultiRecipeProductionDialog({
               onUpdateBatch={handleUpdateBatch}
               onRemoveBatch={handleRemoveBatch}
               analysis={analysisQ.data}
+              notes={notes}
+              onNotesChange={setNotes}
+              linkedWorkOrderId={linkedWorkOrderId}
+              onLinkedWorkOrderIdChange={setLinkedWorkOrderId}
             />
 
             {analysisQ.error && (

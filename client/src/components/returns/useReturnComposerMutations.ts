@@ -33,6 +33,7 @@ export function useReturnComposerMutations(
     | "clientRequestId"
     | "inv"
     | "pending"
+    | "approvingRequestId"
     | "canWithdrawPending"
     | "onDone"
   >,
@@ -50,6 +51,7 @@ export function useReturnComposerMutations(
     clientRequestId,
     inv,
     pending,
+    approvingRequestId,
     canWithdrawPending,
     onDone,
   } = ctx;
@@ -360,10 +362,47 @@ export function useReturnComposerMutations(
     }
   }
 
+  const rejectRequest = trpc.returns.rejectRequest.useMutation({
+    onSuccess: async () => {
+      if (approvingRequestId != null) {
+        setUnresolvedApprovals((previous) => {
+          const next = new Set(previous);
+          next.delete(approvingRequestId);
+          return next;
+        });
+      }
+      setError("");
+      setDone("تم رفض طلب المرتجع وتوثيق سبب الرفض.");
+      await invalidateFinancialQueries(queryClient, inv?.branchId);
+      onDone?.({
+        fullyReturned: false,
+        returnedTotal: String(inv?.returnedTotal ?? "0"),
+      });
+    },
+    onError: (e) => setError(e.message),
+  });
+
+  async function submitRejectRequest(rejectReason: string) {
+    if (!approvingRequestId) return false;
+    const clean = rejectReason.trim();
+    if (clean.length < 3) {
+      setError("ادخل سبب رفض واضح (3 احرف على الاقل).");
+      return false;
+    }
+    try {
+      await rejectRequest.mutateAsync({ requestId: approvingRequestId, reason: clean });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   const withdrawing = withdrawControl.isPending || withdrawLegacy.isPending;
   return {
     unresolvedMutation: unresolvedApprovals.size > 0 || unresolvedRequests.size > 0,
     approve,
+    rejectRequest,
+    submitRejectRequest,
     captureOfflineReturn,
     create,
     afterWithdrawal,

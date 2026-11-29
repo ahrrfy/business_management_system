@@ -24,14 +24,7 @@ function cleanComment(value: string) {
   return comment;
 }
 
-function maskReviewerName(name: string): string {
-  const trimmed = name.trim();
-  const parts = trimmed.split(/\s+/);
-  if (parts.length === 1) return parts[0];
-  return `${parts[0]} ${parts[1][0]}.`;
-}
-
-/** لا تظهر علناً إلا مراجعات اعتمدها المتجر، ولا نعيد اسم العميل الكامل لحماية الخصوصية. */
+/** لا تظهر علنا الا مراجعات اعتمدها المتجر، ولا تنشر اي اسماء شخصية وفاء لتعهد الخصوصية. */
 export async function listStorefrontProductReviews(productId: number) {
   const db = getDb();
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة بيانات المتجر غير متاحة" });
@@ -40,7 +33,6 @@ export async function listStorefrontProductReviews(productId: number) {
       id: storefrontProductReviews.id,
       rating: storefrontProductReviews.rating,
       comment: storefrontProductReviews.comment,
-      reviewerName: storefrontProductReviews.reviewerName,
       onlineOrderId: storefrontProductReviews.onlineOrderId,
       createdAt: storefrontProductReviews.createdAt,
     })
@@ -58,7 +50,7 @@ export async function listStorefrontProductReviews(productId: number) {
       id: Number(row.id),
       rating: Number(row.rating),
       comment: row.comment,
-      reviewerName: row.reviewerName ? maskReviewerName(row.reviewerName) : "متسوق موثق",
+      reviewerName: row.onlineOrderId != null ? "متسوق موثق" : "متسوق",
       isVerifiedPurchase: Boolean(row.onlineOrderId != null),
       createdAt: row.createdAt,
     })),

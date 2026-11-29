@@ -132,30 +132,35 @@ describe("Empirical Challenger Wave 5 — GAP-20 & GAP-19 Verification", () => {
       expect(doc.status).toBe("ACTIVE");
     });
 
-    it("Adversarial: listEmployeeDocuments automatically synchronizes expired documents", async () => {
+    it("Adversarial: listEmployeeDocuments computes EXPIRED status purely at read-time without hidden DB writes", async () => {
       const { db, employeeId, branchId } = await seedEmp({ employeeId: 7703, branchId: 701 });
 
       const [res] = await db.insert(s.employeeDocuments).values({
         employeeId,
         documentType: "WORK_PERMIT",
-        title: "إجازة سوق قديمة",
+        title: "اجازة سوق قديمة",
         expiryDate: "2024-06-01",
         status: "ACTIVE",
       });
 
-      // Calling listEmployeeDocuments should sync automatically
       const docs = await listEmployeeDocuments(employeeId, branchId);
       const matched = docs.find((d) => d.id === res.insertId);
       expect(matched).toBeDefined();
       expect(matched!.status).toBe("EXPIRED");
       expect(matched!.calculatedStatus).toBe("EXPIRED");
 
-      // Verify in DB directly
-      const [docInDb] = await db
+      const [docBeforeSync] = await db
         .select()
         .from(s.employeeDocuments)
         .where(eq(s.employeeDocuments.id, res.insertId));
-      expect(docInDb.status).toBe("EXPIRED");
+      expect(docBeforeSync.status).toBe("ACTIVE");
+
+      await syncDocumentExpiry();
+      const [docAfterSync] = await db
+        .select()
+        .from(s.employeeDocuments)
+        .where(eq(s.employeeDocuments.id, res.insertId));
+      expect(docAfterSync.status).toBe("EXPIRED");
     });
   });
 

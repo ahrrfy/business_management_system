@@ -69,10 +69,10 @@ export function CartSalesRepButton({
 }: CartSalesRepButtonProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const empsQ = trpc.employees.list.useQuery(
-    { status: "active", limit: 100 },
-    { staleTime: 60_000 },
-  );
+  const empsQ = trpc.employees.posSalesReps.useQuery(undefined, {
+    enabled: open || salesRepId != null,
+    staleTime: 5 * 60_000,
+  });
   const reps = useMemo(() => salesRepresentativeOptions(empsQ.data?.rows ?? []), [empsQ.data?.rows]);
 
   const selectedRep = useMemo(

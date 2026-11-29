@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   accountingEntries,
@@ -198,6 +199,35 @@ export async function createPurchaseCharge(input: CreatePurchaseChargeInput, act
     const replay = (await tx.select().from(purchaseCharges).where(eq(purchaseCharges.clientRequestId, clientRequestId)).limit(1))[0];
     if (replay) { assertPurchaseBranch(replay, actor); if (!payloadHashMatches(payloadHash, replay.payloadHash)) throw new TRPCError({ code: "CONFLICT", message: "مفتاح الطلب مستعمل بمصروف مختلف" }); return { purchaseChargeId: Number(replay.id), status: replay.status, idempotent: true as const }; }
     assertPurchaseBranch({ branchId: input.branchId }, actor);
+    if (input.payeeSupplierId != null) {
+      const payeeSupplier = (
+        await tx
+          .select({ id: suppliers.id, isActive: suppliers.isActive })
+          .from(suppliers)
+          .where(eq(suppliers.id, input.payeeSupplierId))
+          .limit(1)
+      )[0];
+      if (!payeeSupplier) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "تعذر حفظ مصروف الشراء",
+            why: `المورد المستفيد رقم ${input.payeeSupplierId} غير موجود في سجل الموردين`,
+            doThis: "اختر موردا موجودا ونشطا من قائمة الموردين او اترك حقل المورد فارغا للمصاريف العامة",
+          }),
+        });
+      }
+      if (!payeeSupplier.isActive) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر حفظ مصروف الشراء",
+            why: `المورد المستفيد رقم ${input.payeeSupplierId} معطل حاليا ولا يقبل حركات جديدة`,
+            doThis: "فعل حساب المورد اولا من شاشة الموردين او اختر موردا نشطا",
+          }),
+        });
+      }
+    }
     const account = (await tx.select().from(accounts).where(eq(accounts.id, input.expenseAccountId)).for("update").limit(1))[0];
     if (!account) throw new TRPCError({ code: "NOT_FOUND", message: "حساب المصروف غير موجود" });
     assertExpenseOnlyAccount(account, input.settlement);
@@ -332,11 +362,80 @@ export async function decidePurchaseChargeControl(input: DecidePurchaseChargeCon
   });
 }
 
-export async function listPurchaseCharges(input: { branchId: number; status?: "DRAFT" | "POSTED" | "REVERSED"; limit?: number }, actor: Actor) {
+export async function listPurchaseCharges(
+  input: { branchId: number; status?: "DRAFT" | "POSTED" | "REVERSED"; purchaseOrderId?: number; limit?: number },
+  actor: Actor,
+) {
   assertPurchaseBranch({ branchId: input.branchId }, actor);
   return withTx(async (tx) => {
-    const where = input.status == null ? eq(purchaseCharges.branchId, input.branchId) : and(eq(purchaseCharges.branchId, input.branchId), eq(purchaseCharges.status, input.status));
-    return tx.select().from(purchaseCharges).where(where).orderBy(desc(purchaseCharges.createdAt), desc(purchaseCharges.id)).limit(Math.min(input.limit ?? 100, 200));
+    const conds = [eq(purchaseCharges.branchId, input.branchId)];
+    if (input.status != null) conds.push(eq(purchaseCharges.status, input.status));
+    if (input.purchaseOrderId != null) {
+      conds.push(
+        sql`EXISTS (
+          SELECT 1 FROM purchaseChargeAllocations pca
+          LEFT JOIN goodsReceipts gr_pca ON gr_pca.id = pca.goodsReceiptId
+          WHERE pca.purchaseChargeId = ${purchaseCharges.id}
+            AND (pca.purchaseOrderId = ${input.purchaseOrderId} OR gr_pca.purchaseOrderId = ${input.purchaseOrderId})
+        )`,
+      );
+    }
+    const rows = await tx
+      .select()
+      .from(purchaseCharges)
+      .where(and(...conds))
+      .orderBy(desc(purchaseCharges.createdAt), desc(purchaseCharges.id))
+      .limit(Math.min(input.limit ?? 100, 200));
+    if (rows.length === 0) return [];
+    const chargeIds = rows.map((r) => Number(r.id));
+    const supplierIds = Array.from(new Set(rows.map((r) => r.payeeSupplierId).filter((id): id is number => id != null)));
+    const [allocRows, supRows] = await Promise.all([
+      tx
+        .select({
+          id: purchaseChargeAllocations.id,
+          purchaseChargeId: purchaseChargeAllocations.purchaseChargeId,
+          lineNo: purchaseChargeAllocations.lineNo,
+          purchaseOrderId: purchaseChargeAllocations.purchaseOrderId,
+          goodsReceiptId: purchaseChargeAllocations.goodsReceiptId,
+          supplierInvoiceId: purchaseChargeAllocations.supplierInvoiceId,
+          allocatedAmount: purchaseChargeAllocations.allocatedAmount,
+          poNumber: purchaseOrders.poNumber,
+          receiptNumber: goodsReceipts.receiptNumber,
+          invoiceNumber: supplierInvoices.invoiceNumber,
+        })
+        .from(purchaseChargeAllocations)
+        .leftJoin(purchaseOrders, eq(purchaseOrders.id, purchaseChargeAllocations.purchaseOrderId))
+        .leftJoin(goodsReceipts, eq(goodsReceipts.id, purchaseChargeAllocations.goodsReceiptId))
+        .leftJoin(supplierInvoices, eq(supplierInvoices.id, purchaseChargeAllocations.supplierInvoiceId))
+        .where(inArray(purchaseChargeAllocations.purchaseChargeId, chargeIds))
+        .orderBy(asc(purchaseChargeAllocations.lineNo)),
+      supplierIds.length
+        ? tx.select({ id: suppliers.id, name: suppliers.name }).from(suppliers).where(inArray(suppliers.id, supplierIds))
+        : Promise.resolve([]),
+    ]);
+    const supNameById = new Map(supRows.map((s) => [Number(s.id), s.name]));
+    const allocsByCharge = new Map<number, typeof allocRows>();
+    for (const a of allocRows) {
+      const cid = Number(a.purchaseChargeId);
+      const list = allocsByCharge.get(cid) ?? [];
+      list.push(a);
+      allocsByCharge.set(cid, list);
+    }
+    return rows.map((row) => ({
+      ...row,
+      payeeSupplierName: row.payeeSupplierId != null ? (supNameById.get(Number(row.payeeSupplierId)) ?? null) : null,
+      allocations: (allocsByCharge.get(Number(row.id)) ?? []).map((a) => ({
+        id: Number(a.id),
+        lineNo: Number(a.lineNo),
+        purchaseOrderId: a.purchaseOrderId == null ? null : Number(a.purchaseOrderId),
+        goodsReceiptId: a.goodsReceiptId == null ? null : Number(a.goodsReceiptId),
+        supplierInvoiceId: a.supplierInvoiceId == null ? null : Number(a.supplierInvoiceId),
+        allocatedAmount: String(a.allocatedAmount),
+        poNumber: a.poNumber ?? null,
+        receiptNumber: a.receiptNumber ?? null,
+        invoiceNumber: a.invoiceNumber ?? null,
+      })),
+    }));
   }, { gate: "NONE" });
 }
 

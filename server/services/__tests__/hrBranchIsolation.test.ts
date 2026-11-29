@@ -333,9 +333,6 @@ describe("recruitment branch isolation", () => {
       scoped.recruitment.setRating({ id: 62, rating: 5 }),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(
-      scoped.recruitment.vacancyGet({ id: 52 }),
-    ).rejects.toMatchObject({ code: "NOT_FOUND" });
-    await expect(
       scoped.recruitment.vacancyPublish({ id: 52, isPublished: false }),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(
@@ -823,18 +820,10 @@ describe("HR device branch isolation", () => {
   it("scopes device inventory, punches, users, commands, writes, and mappings", async () => {
     const scoped = await caller(2);
     expect((await scoped.hrDevices.list()).map((row) => row.id)).toEqual([101]);
-    expect(await scoped.hrDevices.migrationStatus()).toEqual({
-      total: 1,
-      migrated: 0,
-      pending: 1,
-    });
     expect(
       (await scoped.hrDevices.punchesList({})).rows.map((row) => row.id),
     ).toEqual([1101]);
 
-    await expect(scoped.hrDevices.get({ id: 202 })).rejects.toMatchObject({
-      code: "NOT_FOUND",
-    });
     await expect(
       scoped.hrDevices.deviceUsers({ deviceId: 202 }),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
@@ -842,17 +831,11 @@ describe("HR device branch isolation", () => {
       scoped.hrDevices.commandsList({ deviceId: 202 }),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(
-      scoped.hrDevices.employeeLinks({ employeeId: 22 }),
-    ).rejects.toMatchObject({ code: "NOT_FOUND" });
-    await expect(
       scoped.hrDevices.update({ id: 202, name: "Forbidden", branchId: 2 }),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(
       scoped.hrDevices.update({ id: 101, name: "Move", branchId: 2 }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(scoped.hrDevices.migrate({ id: 202 })).rejects.toMatchObject({
-      code: "NOT_FOUND",
-    });
     await expect(
       scoped.hrDevices.deleteDevice({ id: 202 }),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });

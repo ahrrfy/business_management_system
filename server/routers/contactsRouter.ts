@@ -64,6 +64,7 @@ const personsRouter = router({
       z.object({
         customerId: z.number().int().positive().optional(),
         supplierId: z.number().int().positive().optional(),
+        includeInactive: z.boolean().optional(),
       }),
     )
     .query(({ input, ctx }) => {
@@ -105,6 +106,7 @@ const personsRouter = router({
         phone: z.string().max(25).nullish(),
         role: z.string().max(60).nullish(),
         isPrimary: z.boolean().optional(),
+        isActive: z.boolean().optional(),
         notes: z.string().max(255).nullish(),
         branchId: z.number().int().positive().optional(),
       }),
@@ -165,7 +167,7 @@ export const contactsRouter = router({
       const requested = input.kinds?.length ? input.kinds : ALL_CONTACT_KINDS;
       const kinds = canAccessSuppliers(ctx, "READ") ? requested : requested.filter((k) => k !== "supplier");
       if (kinds.length === 0) return { rows: [], hasMore: false, nextCursor: null };
-      return searchContacts({ scopedBranchId: ctx.scopedBranchId }, { ...input, kinds });
+      return searchContacts({ scopedBranchId: ctx.scopedBranchId, actor: ctx.user }, { ...input, kinds });
     }),
 
   /** بطاقة ٣٦٠° لطرف واحد (عميل أو مورّد) — تجميع قراءة فقط، الأرصدة محجوبة لغير المدير،
@@ -185,7 +187,7 @@ export const contactsRouter = router({
   findDuplicates: crmReadProcedure
     .input(
       z.object({
-        kind: partyKind,
+        kind: z.enum(["customer", "supplier", "delivery"]),
         id: z.number().int().positive().optional(),
         name: z.string().max(255).optional(),
         phone: z.string().max(25).optional(),
@@ -193,7 +195,7 @@ export const contactsRouter = router({
     )
     .query(({ ctx, input }) => {
       if (input.kind === "supplier") assertSupplierModuleAccess(ctx, "READ");
-      return findContactDuplicates(input);
+      return findContactDuplicates(input, { scopedBranchId: ctx.scopedBranchId });
     }),
 
   waConsent: waConsentRouter,

@@ -13,9 +13,9 @@ import { TRPCError } from "@trpc/server";
 import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { apReminders, suppliers, purchaseOrders } from "../../drizzle/schema";
 import { requireDb } from "./tx";
-import { getAPAging } from "./reports/apAging";
+import { getAPAging, parseSupplierPaymentTermsDays } from "./reports/apAging";
 import { money, toDbMoney } from "./money";
-import { flowNotify } from "./whatsapp";
+import { checkAutomationGate, flowNotify } from "./whatsapp";
 
 /** حدّ الأيام لأوّل تذكير (يوم من أقدم أمر شراء مستحقّ). قرار المالك (مرآة AR). */
 export const REMINDER_MIN_DAYS_OVERDUE = 7;
@@ -80,13 +80,18 @@ export async function getReminderQueue(opts: { branchId: number | null }): Promi
     .map((r) => {
       const unpaid = money(r.unpaidTotal);
       const balance = money(r.currentBalance);
+      const requiredDays =
+        r.creditTermDays != null
+          ? Math.max(REMINDER_MIN_DAYS_OVERDUE, Number(r.creditTermDays))
+          : Math.max(REMINDER_MIN_DAYS_OVERDUE, parseSupplierPaymentTermsDays(r.paymentTerms, REMINDER_MIN_DAYS_OVERDUE));
       return {
         row: r,
         dueAmount: toDbMoney(unpaid.lt(balance) ? unpaid : balance),
         daysOverdue: daysBetween(r.oldestPoDate!, today),
+        requiredDays,
       };
     })
-    .filter((x) => x.daysOverdue >= REMINDER_MIN_DAYS_OVERDUE);
+    .filter((x) => x.daysOverdue >= x.requiredDays);
 
   if (eligible.length === 0) return [];
 
@@ -259,19 +264,30 @@ export async function sendViaApi(
   const db = requireDb();
   const sup = (
     await db
-      .select({ name: suppliers.name, phone: suppliers.phone, waConsent: suppliers.waConsent })
+      .select({
+        name: suppliers.name,
+        contactPhone: sql<string | null>`COALESCE(NULLIF(${suppliers.whatsapp}, ''), ${suppliers.phone})`,
+        waConsent: suppliers.waConsent,
+      })
       .from(suppliers)
       .where(eq(suppliers.id, input.supplierId))
       .limit(1)
   )[0];
-  if (!sup) throw new TRPCError({ code: "NOT_FOUND", message: "المورّد غير موجود." });
-  if (!sup.phone) return { sent: false, reason: "لا رقم هاتف مسجَّل لهذا المورّد." };
+  if (!sup) throw new TRPCError({ code: "NOT_FOUND", message: "المورد غير موجود." });
+  const contactPhone = sup.contactPhone?.trim() || null;
+  if (!contactPhone) return { sent: false, reason: "لا رقم هاتف مسجَّل لهذا المورّد." };
   if (sup.waConsent === "OPTED_OUT") return { sent: false, reason: "opted_out" };
+
+  const gate = await checkAutomationGate("flowArReminder", actor.branchId);
+  if (!gate.ok) return { sent: false, reason: gate.skipped };
+
+  // عزل الفرع أولا قبل أي إشعار خارجي حتى لا يخرج أي تنبيه لمورد يخص فرعا آخر.
+  await assertSupplierHasBranchPO(input.supplierId, actor.branchId);
 
   const result = await flowNotify({
     flowKey: "flowArReminder",
     branchId: actor.branchId,
-    toPhoneE164: sup.phone,
+    toPhoneE164: contactPhone,
     templateName: "payment_reminder",
     bodyParams: [sup.name, formatIQD(input.totalUnpaidSnapshot), COMPANY_NAME_AR],
     dedupeKey: `AP:${input.supplierId}:${todayUTC().replace(/-/g, "")}`,

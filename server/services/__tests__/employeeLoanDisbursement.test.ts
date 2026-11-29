@@ -238,7 +238,7 @@ describe("GAP-02: صرف سلف الموظفين والحوكمة النقدية
     const [advance] = await d
       .select()
       .from(s.employeeAdvances)
-      .where(eq(s.employeeAdvances.id, res.advanceId));
+      .where(eq(s.employeeAdvances.id, res.advanceId!));
     expect(advance).toBeDefined();
     expect(advance.employeeId).toBe(10);
     expect(advance.branchId).toBe(1);
@@ -533,7 +533,7 @@ describe("GAP-02: صرف سلف الموظفين والحوكمة النقدية
     const [adv] = await d
       .select()
       .from(s.employeeAdvances)
-      .where(eq(s.employeeAdvances.id, disburseRes.advanceId));
+      .where(eq(s.employeeAdvances.id, disburseRes.advanceId!));
     expect(adv.amount).toBe("240000.00");
     expect(adv.remaining).toBe("240000.00");
     expect(adv.monthlyDeduction).toBe("240000.00");
@@ -576,7 +576,7 @@ describe("GAP-02: صرف سلف الموظفين والحوكمة النقدية
     const [advance] = await d
       .select()
       .from(s.employeeAdvances)
-      .where(eq(s.employeeAdvances.id, disbursed.advanceId));
+      .where(eq(s.employeeAdvances.id, disbursed.advanceId!));
     const compensating = await d
       .select()
       .from(s.receipts)

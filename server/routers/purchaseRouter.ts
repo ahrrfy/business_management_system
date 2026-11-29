@@ -15,6 +15,7 @@ import {
   listPurchaseTenderSources,
   readPurchaseTenderTx,
 } from "../services/purchase/tender";
+import { readPurchaseRevisionDueDateTx } from "../services/purchase/revisions";
 import {
   accrualObligations,
   accrualObligationEvents,
@@ -32,6 +33,31 @@ import {
 } from "../../drizzle/schema";
 import { nextActionTerminalReason } from "@shared/nextAction";
 import { appErrorMessage } from "@shared/errors";
+import { getPurchaseSettlement } from "@shared/purchaseSettlement";
+import { canCrossBranches } from "../lib/branchAuthority";
+
+const REDACT_COST_KEY_RE = /price|cost|total|amount|subtotal|tax|discount|rate|usd|paid|remaining|balance/i;
+
+function scrubCostJson(val: unknown): unknown {
+  if (Array.isArray(val)) return val.map(scrubCostJson);
+  if (val && typeof val === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      out[k] = REDACT_COST_KEY_RE.test(k) ? null : scrubCostJson(v);
+    }
+    return out;
+  }
+  return val;
+}
+
+function redactPurchaseEventPayload(raw: string | null | undefined): string | null {
+  if (raw == null) return null;
+  try {
+    return JSON.stringify(scrubCostJson(JSON.parse(raw)));
+  } catch {
+    return null;
+  }
+}
 import { derivePurchaseOrderNextActionFromRow } from "../services/nextActionDerivation";
 import { getDb } from "../db";
 import { withTx } from "../services/tx";
@@ -191,15 +217,25 @@ export const purchaseRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      if (!canSeeCostForUser(ctx.user)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذر عرض مؤشرات أسعار الشراء",
+            why: "مؤشرات أسعار الشراء التاريخية تحتوي تكاليف محجوبة عن صلاحيتك",
+            doThis: "أكمل إدخال أمر الشراء بدون مؤشرات التكلفة أو اطلب صلاحية عرض التكلفة من الإدارة",
+          }),
+        });
+      }
       const db = getDb();
       if (!db) return {};
-      const elevated = ctx.user.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط
+      const elevated = canCrossBranches(ctx.user);
       if (!elevated && ctx.user.branchId == null)
         throw new TRPCError({
           code: "FORBIDDEN",
           message: appErrorMessage({
-            what: "تعذّر تصحيح مصدر سداد أمر الشراء",
-            why: "لا يوجد فرع مُسنَد لهذا المستخدم لتنفيذ العملية",
+            what: "تعذر عرض مؤشرات أسعار الشراء",
+            why: "لا يوجد فرع مسند لهذا المستخدم لتنفيذ العملية",
             doThis: "اطلب من مدير النظام إسناد فرع لحسابك ثم أعد المحاولة",
           }),
         });
@@ -276,7 +312,7 @@ export const purchaseRouter = router({
           if (input.supplierId === reference.supplierId)
             result[key].selectedSupplierLastPurchase = reference;
         } else {
-          if (Number(reference.price) < Number(current.lowestPurchase.price))
+          if (money(reference.price).lt(money(current.lowestPurchase.price)))
             current.lowestPurchase = reference;
           if (
             input.supplierId === reference.supplierId &&
@@ -294,6 +330,9 @@ export const purchaseRouter = router({
         .object({
           supplierId: z.number().int().positive(),
           branchId: z.number().int().positive(),
+          orderDate: ymd.optional(),
+          expectedDeliveryDate: ymd.nullish(),
+          dueDate: ymd.nullish(),
           // PROC-03: نسبة الضريبة مُقيّدة [٠،١٠٠] على حدّ الثقة (كانت z.string() بلا قيد ⇒ ضريبة سالبة).
           taxRatePercent: percentString.optional(),
           settlementType: z.enum(["CASH", "CREDIT"]).optional(),
@@ -394,6 +433,9 @@ export const purchaseRouter = router({
         expectedVersion: z.number().int().positive(),
         revisionReason: z.string().trim().min(3).max(500),
         supplierId: z.number().int().positive(),
+        orderDate: ymd.optional(),
+        expectedDeliveryDate: ymd.nullish(),
+        dueDate: ymd.nullish(),
         settlementType: z.enum(["CASH", "CREDIT"]).optional(),
         tender: purchaseTenderSchema.nullish(),
         cashSource: z
@@ -491,12 +533,6 @@ export const purchaseRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      if (ctx.user.role !== "admin" && ctx.user.branchId == null) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "لا فرع مُسنَد لهذا المستخدم — لا يمكن اعتماد أمر شراء",
-        });
-      }
       const res = await submitPurchaseOrderForApproval(
         {
           purchaseOrderId: input.purchaseOrderId,
@@ -510,7 +546,7 @@ export const purchaseRouter = router({
         },
         {
           userId: ctx.user.id,
-          branchId: Number(ctx.user.branchId),
+          branchId: ctx.user.branchId == null ? 0 : Number(ctx.user.branchId),
           role: ctx.user.role,
           isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
         },
@@ -577,23 +613,6 @@ export const purchaseRouter = router({
     }),
 
   /**
-   * تسديد أمر شراءٍ بعد استلامه — الفجوة التي كانت تُبقي الشراء الآجل بلا مسار إقفال
-   * (البيع يملك `sales.pay`؛ الشراء لا نظير له، فكلّ سدادٍ لاحق يخرج لسند صرفٍ عامّ لا
-   * يمسّ `purchaseOrders.paidAmount` ⇒ «المتبقّي» مضخَّم وخطرُ دفعٍ مكرَّر للمورّد).
-   * يُنشئ **طلباً معلّقاً** باعتماد ثانٍ — قرار المالك في كل صرفٍ للمورّد.
-   */
-  pay: purchasesManagerProcedure
-    .input(
-      z.object({
-        purchaseOrderId: z.number().int().positive(),
-        amount: positiveMoneyString,
-        method: supplierPaymentMethod,
-        clientRequestId: z.string().min(1).max(80),
-      }),
-    )
-    .mutation(() => assertLegacyPurchaseWritePathDisabled("purchases.pay")),
-
-  /**
    * صرف أجور الشحن والكمرك لأمر الشراء من درج نقدية وردية المبيعات المفتوحة (DRAWER).
    * يُنشئ/يُكمّل سند الصرف، يُسجّل قيد PAYMENT_OUT على خزينة الدرج، ويُسقط المبلغ من رصيد
    * الوردية المتوقّع لمنع العجز الصامت عند إغلاق الوردية، ويحوّل التزام الشحن إلى PAID.
@@ -654,13 +673,6 @@ export const purchaseRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      // G3: لا إلغاء بلا فرع — assertBranchOwnership داخل الخدمة يحتاج actor.branchId صحيحاً.
-      if (ctx.user.branchId == null) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "لا فرع مُسنَد لهذا المستخدم — لا يمكن إلغاء أمر شراء",
-        });
-      }
       const res = await requestPurchaseOrderControl(
         {
           purchaseOrderId: input.purchaseOrderId,
@@ -671,8 +683,9 @@ export const purchaseRouter = router({
         },
         {
           userId: ctx.user.id,
-          branchId: Number(ctx.user.branchId),
+          branchId: ctx.user.branchId == null ? 0 : Number(ctx.user.branchId),
           role: ctx.user.role,
+          isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
         },
       );
       await logAudit(ctx, {
@@ -702,8 +715,9 @@ export const purchaseRouter = router({
     .mutation(({ input, ctx }) =>
       requestPurchaseOrderControl(input, {
         userId: ctx.user.id,
-        branchId: Number(ctx.user.branchId ?? 0),
+        branchId: ctx.user.branchId == null ? 0 : Number(ctx.user.branchId),
         role: ctx.user.role,
+        isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
       }),
     ),
 
@@ -738,6 +752,10 @@ export const purchaseRouter = router({
       z
         .object({
           limit: z.number().int().min(1).max(200).default(50),
+          purchaseOrderId: z.number().int().positive().optional(),
+          requisitionId: z.number().int().positive().optional(),
+          branchId: z.number().int().positive().optional(),
+          documentType: z.enum(["PURCHASE_ORDER", "REQUISITION"]).optional(),
           cursor: z
             .object({
               purchaseOrderId: z.number().int().positive().nullish(),
@@ -751,18 +769,33 @@ export const purchaseRouter = router({
       const limit = input?.limit ?? 50;
       const actor = {
         userId: ctx.user.id,
-        branchId: Number(ctx.user.branchId ?? 0),
+        branchId: ctx.user.branchId == null ? 0 : Number(ctx.user.branchId),
         role: ctx.user.role,
+        isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
       };
+      const includeOrders =
+        input?.documentType !== "REQUISITION" &&
+        (input?.requisitionId == null || input?.purchaseOrderId != null);
+      const includeRequisitions =
+        input?.documentType !== "PURCHASE_ORDER" &&
+        (input?.purchaseOrderId == null || input?.requisitionId != null);
       const [orders, requisitions] = await Promise.all([
-        listPendingPurchaseOrderControls(actor, {
-          limit,
-          cursor: input?.cursor?.purchaseOrderId,
-        }),
-        listPendingPurchaseRequisitionControls(actor, {
-          limit,
-          cursor: input?.cursor?.requisitionId,
-        }),
+        includeOrders
+          ? listPendingPurchaseOrderControls(actor, {
+              limit,
+              cursor: input?.cursor?.purchaseOrderId,
+              purchaseOrderId: input?.purchaseOrderId,
+              branchId: input?.branchId,
+            })
+          : Promise.resolve([]),
+        includeRequisitions
+          ? listPendingPurchaseRequisitionControls(actor, {
+              limit,
+              cursor: input?.cursor?.requisitionId,
+              requisitionId: input?.requisitionId,
+              branchId: input?.branchId,
+            })
+          : Promise.resolve([]),
       ]);
       const combined = [
         ...orders.map((request) => ({
@@ -775,6 +808,8 @@ export const purchaseRouter = router({
         })),
       ].sort(
         (a, b) =>
+          new Date(b.requestedAt as unknown as string).getTime() -
+            new Date(a.requestedAt as unknown as string).getTime() ||
           Number(b.id) - Number(a.id) ||
           a.documentType.localeCompare(b.documentType),
       );
@@ -810,8 +845,9 @@ export const purchaseRouter = router({
     .query(({ input, ctx }) =>
       getPurchaseOrderControlRequest(input.requestId, {
         userId: ctx.user.id,
-        branchId: Number(ctx.user.branchId ?? 0),
+        branchId: ctx.user.branchId == null ? 0 : Number(ctx.user.branchId),
         role: ctx.user.role,
+        isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
       }),
     ),
 
@@ -855,13 +891,19 @@ export const purchaseRouter = router({
 
   events: purchasesReadProcedure
     .input(z.object({ purchaseOrderId: z.number().int().positive() }))
-    .query(({ input, ctx }) =>
-      listPurchaseOrderEvents(input.purchaseOrderId, {
+    .query(async ({ input, ctx }) => {
+      const rows = await listPurchaseOrderEvents(input.purchaseOrderId, {
         userId: ctx.user.id,
         branchId: Number(ctx.user.branchId ?? 0),
         role: ctx.user.role,
-      }),
-    ),
+        isOwner: Boolean(ctx.user.isOwner),
+      });
+      if (canSeeCostForUser(ctx.user)) return rows;
+      return rows.map((row) => ({
+        ...row,
+        payloadCanonical: redactPurchaseEventPayload(row.payloadCanonical),
+      }));
+    }),
 
   requisitions: purchasesReadProcedure
     .input(
@@ -1045,7 +1087,7 @@ export const purchaseRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
-      const crossBranch = ctx.user.role === "admin";
+      const crossBranch = canCrossBranches(ctx.user);
       if (!crossBranch && ctx.user.branchId == null) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -1152,7 +1194,7 @@ export const purchaseRouter = router({
       const settlements = await loadPurchaseSettlements(db, rows);
       const withLinkedPaid = rows.map((row) => {
         const settlement = settlements.get(Number(row.id)) ?? null;
-        return {
+        const merged = {
           ...row,
           paidAmount: settlement?.paidAmountIqd ?? row.paidAmount,
           paidUsd:
@@ -1169,13 +1211,21 @@ export const purchaseRouter = router({
               ? (settlement?.paidAmountIqd ?? "0.00")
               : "0.00",
         };
+        const calc = getPurchaseSettlement(merged);
+        return {
+          ...merged,
+          isFullySettled: calc.status === "PAID" && !calc.requiresReview,
+          settlementRequiresReview: calc.requiresReview,
+        };
       });
-      // حجب التكلفة (total/paidAmount) عن غير المدير — نمط saleRouter.get:371.
+      // حجب التكلفة (total/paidAmount/shippingCost/customsCost) عن غير المدير — نمط saleRouter.get:371.
       if (!canSeeCostForUser(ctx.user)) {
         return withLinkedPaid.map((row) => ({
           ...row,
           total: null,
           paidAmount: null,
+          shippingCost: null,
+          customsCost: null,
           usdTotal: null,
           paidUsd: null,
           returnedUsd: null,
@@ -1594,6 +1644,10 @@ export const purchaseRouter = router({
         };
       }
 
+      const dueDate = await readPurchaseRevisionDueDateTx(
+        db,
+        po.currentRevisionId == null ? null : Number(po.currentRevisionId),
+      );
       // حجب التكلفة عن غير المدير — نمط saleRouter.get:371. usdTotal/agreedRate تكلفة أيضاً (بعملة أخرى).
       if (!canSeeCostForUser(ctx.user)) {
         // 0204: الخصم وسعرُ ما قبله **تكلفةٌ أيضاً** (يكشفان بنية سعر المورّد) ⇒ يُحجبان مع البقيّة.
@@ -1634,6 +1688,7 @@ export const purchaseRouter = router({
         );
         return {
           ...poMasked,
+          dueDate,
           tender: null,
           legacyCashSource: null,
           goodsPaymentSummary: null,
@@ -1680,6 +1735,7 @@ export const purchaseRouter = router({
       );
       return {
         ...po,
+        dueDate,
         tender,
         legacyCashSource,
         goodsPaymentSummary,

@@ -3,7 +3,11 @@
 //  - نقد يتيم حقيقي (TRUE_ORPHAN): سجلات تاريخية قبل cashBucket (NULL) أو خَلل كاشير بـnull-shift.
 // كلاهما خارج Z-report. تَسوية درج الكاشير تَبقى دقيقة، والمعاملات الإدارية تَدخل تَسوية شهرية مستقلّة.
 import { useMemo, useState, type ReactNode } from "react";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { AlertTriangle, Building2 } from "lucide-react";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ReportShell, type KpiItem } from "@/components/reports/ReportShell";
@@ -35,19 +39,6 @@ const PARTY_LABEL: Record<string, string> = {
   OTHER: "متفرّق",
 };
 
-/**
- * لونُ شارة الدور — **عرضٌ لا مصطلح**، ولذلك يبقى هنا بينما التسميةُ تأتي من
- * [`@/lib/roles`](../lib/roles.ts) المصدرِ الذي تقرأ منه بقيّةُ النظام (الشريط الجانبي
- * والمستخدمون والحساب). الدورُ الذي لا لونَ له يأخذ المحايد بدل أن يختفي: هذه شاشةُ
- * ملاحقةِ دينارٍ ضائع، ونسبةُ الحركة إلى فاعلها أحدُ خمسة يلزمها كلُّ مبلغ.
- */
-const ROLE_BADGE_CLASS: Record<string, string> = {
-  admin: "badge-status-done",
-  manager: "badge-status-pending",
-  cashier: "badge-stock-low",
-  warehouse: "badge-stock-low",
-};
-
 const NOTE =
   "تَبويب «الخزينة الإدارية» (admin/manager بـcashBucket=TREASURY) متوقَّع ومشروع — يَدخل تَسوية الخزينة الشهرية المستقلّة، لا تَسوية درج الكاشير. " +
   "تَبويب «النقد اليتيم الحقيقي» (cashBucket=NULL أو DRAWER+shiftId=null) سجلات تاريخية قبل ١٧/٦/٢٠٢٦ أو خَلل يَستدعي قيد تَسوية يدوي. " +
@@ -68,12 +59,13 @@ export default function CashOrphanReport() {
   const [period, setPeriod] = useState<PeriodValue>(DEFAULT_PERIOD);
   const [branchId, setBranchId] = useState<number | "">("");
   const [tab, setTab] = useState<Tab>("all");
+  const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
 
   const q = trpc.reports.cashOrphans.useQuery({
     from: period.from,
     to: period.to,
-    branchId: branchId ? Number(branchId) : undefined,
+    branchId: resolveScopedBranchFilter(me.data, branchId),
     category: tab === "all" ? undefined : (tab as "TREASURY" | "TRUE_ORPHAN"),
   });
   const co: CO | undefined = q.data;
@@ -218,14 +210,17 @@ export default function CashOrphanReport() {
     </span>
   );
 
-  const branchLabel = branchId
-    ? branches.data?.find((b) => b.id === branchId)?.name ?? String(branchId)
-    : "الكل";
+  const branchLabel = resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل");
 
   function onExport() {
     if (!co) return;
     exportRows(co.rows, {
       filename: `نقد-خارج-الوردية-${tab}-${period.from}-${period.to}`,
+      title: "النقد خارج وردية الكاشير",
+      meta: [
+        { label: "الفترة", value: `${period.from} — ${period.to}` },
+        { label: "الفرع", value: branchLabel },
+      ],
       columns: [
         { key: "createdAt", header: "التاريخ", map: (r) => ymdOf(r.createdAt) },
         { key: "branchName", header: "الفرع", map: (r) => r.branchName ?? "" },
@@ -300,18 +295,14 @@ export default function CashOrphanReport() {
           <PeriodFilter value={period} onChange={setPeriod} />
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect
+            <ScopedBranchSelect
               className="h-9"
+              user={me.data}
+              branches={branches.data}
               value={String(branchId)}
               onValueChange={(value) => setBranchId(value ? Number(value) : "")}
-            >
-              <option value="">الكل</option>
-              {branches.data?.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </AppSelect>
+              allOptionLabel="الكل"
+            />
           </div>
         </div>
       }

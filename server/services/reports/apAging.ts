@@ -57,10 +57,30 @@ const ACCT = {
   dedupeKey: accountingEntries.dedupeKey,
 } as const;
 
+export function parseSupplierPaymentTermsDays(paymentTerms: string | null | undefined, fallbackDays = 7): number {
+  if (!paymentTerms) return fallbackDays;
+  const normalized = paymentTerms
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .trim();
+  if (!normalized) return fallbackDays;
+  if (/نقد|فوري|cash|cod/i.test(normalized)) return 0;
+  const numMatch = normalized.match(/(\d{1,3})/);
+  if (numMatch) {
+    const days = Number(numMatch[1]);
+    if (Number.isFinite(days) && days >= 0 && days <= 365) return days;
+  }
+  if (/شهر|month/i.test(normalized)) return 30;
+  if (/اسبوع|أسبوع|week/i.test(normalized)) return 7;
+  return fallbackDays;
+}
+
 export interface APAgingRow {
   supplierId: number;
   supplierName: string;
   phone: string | null;
+  paymentTerms?: string | null;
+  creditTermDays?: number;
   currentBalance: string;
   d0_30: string;
   d31_60: string;
@@ -131,7 +151,8 @@ export async function getAPAging(
     SELECT
       s.id AS supplierId,
       s.name AS supplierName,
-      s.phone,
+      COALESCE(NULLIF(s.whatsapp, ''), s.phone) AS phone,
+      s.paymentTerms,
       CAST(${currentBalanceExpr} AS CHAR) AS currentBalance,
       CAST(COALESCE(SUM(CASE WHEN DATEDIFF(UTC_DATE(), DATE(gl.recognitionDate)) <= 30 THEN GREATEST(COALESCE(gl.balance, 0), 0) ELSE 0 END), 0) AS CHAR) AS d0_30,
       CAST(COALESCE(SUM(CASE WHEN DATEDIFF(UTC_DATE(), DATE(gl.recognitionDate)) BETWEEN 31 AND 60 THEN GREATEST(COALESCE(gl.balance, 0), 0) ELSE 0 END), 0) AS CHAR) AS d31_60,
@@ -155,7 +176,7 @@ export async function getAPAging(
       GROUP BY ae.purchaseOrderId
     ) gl ON gl.purchaseOrderId = po.id
     -- Disabling a supplier does not extinguish an outstanding payable or advance.
-    GROUP BY s.id, s.name, s.phone
+    GROUP BY s.id, s.name, s.whatsapp, s.phone, s.paymentTerms
     -- currentBalance <> 0 (لا > 0): يُظهر أيضاً الرصيد المدين للمورّد (دفعة مقدّمة «لنا عليه»/رصيد
     -- افتتاحيّ) فلا يختفي أيّ طرفٍ له رصيدٌ غير صفريّ من «الذمم». الموجب دائن، السالب مدين (unbucketed موقَّع).
     HAVING unpaidTotal > 0 OR currentBalance <> 0
@@ -281,8 +302,11 @@ export async function getAPAging(
       const effectiveUnpaid = rawUnpaid;
       const unbucketed = scopedBalance.minus(effectiveUnpaid);
 
+      const paymentTerms = r.paymentTerms ? String(r.paymentTerms) : null;
       return {
         ...(r as APAgingRow),
+        paymentTerms,
+        creditTermDays: parseSupplierPaymentTermsDays(paymentTerms, 7),
         currentBalance: toDbMoney(scopedBalance),
         d0_30: toDbMoney(d0_30),
         d31_60: toDbMoney(d31_60),
@@ -506,7 +530,7 @@ export async function getSupplierStatement(
       .select({
         id: suppliers.id,
         name: suppliers.name,
-        phone: suppliers.phone,
+        phone: sql<string | null>`COALESCE(NULLIF(${suppliers.whatsapp}, ''), ${suppliers.phone})`,
         city: suppliers.city,
         paymentTerms: suppliers.paymentTerms,
         currentBalance: suppliers.currentBalance,
@@ -770,7 +794,9 @@ export async function getSupplierStatement(
     (acc, p) =>
       p.entryType === "PAYMENT_OUT" || p.entryType === "EXCHANGE_SETTLE"
         ? acc.plus(money(p.amount))
-        : acc,
+        : p.entryType === "PAYMENT_IN"
+          ? acc.minus(money(p.amount))
+          : acc,
     money(0),
   );
   const signedEntryDelta = (p: (typeof combinedPayments)[number]) => {

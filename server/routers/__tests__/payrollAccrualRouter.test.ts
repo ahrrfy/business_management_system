@@ -330,7 +330,6 @@ describe("payroll accrual router authority", () => {
     const caller = nonOwnerWithoutBranchCaller();
     await expect(caller.advancesList()).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(caller.advanceBalance({ employeeId: 10 })).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(caller.advanceRepaymentRequest({ id: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(caller.advanceRepaymentRequests()).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(caller.advanceRepaymentLedger()).rejects.toMatchObject({ code: "FORBIDDEN" });
   });

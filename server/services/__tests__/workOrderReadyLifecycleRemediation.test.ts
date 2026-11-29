@@ -23,7 +23,7 @@ import { getWorkOrderReverseDeliveryPreflight } from "../workOrder/reverseDelive
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 import {
   createFulfillmentRequest,
   readyFulfillmentRequest,

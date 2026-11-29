@@ -9,6 +9,7 @@
 // ⚠️ maxLen مرآةُ حدود zod في الخادم (importService.ts): تجاوزها هنا = خطأ صفّي واضح،
 // وإلا رفض الخادم دفعة tRPC كاملة بـBAD_REQUEST متجاوزاً skipFailed (النوع phone حدّه ٢٠ تلقائياً).
 
+import { ASSET_CATEGORY_KEYS } from "@shared/assets";
 import type { ImportField, ImportMeta } from "./import";
 import type { CustomerImportRow, SupplierImportRow, ProductImportRow, AssetImportRow } from "./importTypes";
 
@@ -482,7 +483,7 @@ export const PRODUCT_FIELDS: ImportField<ProductImportRow>[] = [
  *  (Products.tsx لا تمرّر ctx.options بعد — مفتاح يظهر بلا أثر خادمي = وعد كاذب). */
 export const PRODUCT_IMPORT_META: ImportMeta = {
   batchGroupByKey: "productName",
-  supportsServerOptions: false,
+  supportsServerOptions: true,
   // barcode/unit: فحص تكرار الباركود للملف كاملاً (مرآة كشف الخادم الذي يعمل داخل النداء الواحد فقط).
   skuConflictKeys: { sku: "sku", fallback: "barcode", owner: "productName", barcode: "barcode", unit: "unitName" },
 };
@@ -504,26 +505,22 @@ export const ASSET_FIELDS: ImportField<AssetImportRow>[] = [
     label: "الفئة",
     type: "enum",
     required: true,
-    enumValues: [
-      "أراضي وعقارات",
-      "مباني وإنشاءات",
-      "أجهزة حاسوب",
-      "شاشات وعرض",
-      "أثاث مكتبي",
-      "مركبات ونقل",
-      "معدات طباعة",
-      "أجهزة تقنية",
-    ],
+    enumValues: [...ASSET_CATEGORY_KEYS],
     aliases: ["فئة الأصل", "الفئة", "category", "نوع الأصل"],
     enumMap: {
       "مباني وإنشاءات": "buildings",
+      "مباني وانشاءات": "buildings",
       "مباني": "buildings",
       "buildings": "buildings",
       "أراضي وعقارات": "land",
+      "اراضي وعقارات": "land",
       "أراضي": "land",
       "اراضي": "land",
       "land": "land",
       "أجهزة حاسوب": "computers",
+      "اجهزة حاسوب": "computers",
+      "أجهزة وحاسبات": "computers",
+      "اجهزة وحاسبات": "computers",
       "حاسوب": "computers",
       "كمبيوتر": "computers",
       "computers": "computers",
@@ -532,7 +529,11 @@ export const ASSET_FIELDS: ImportField<AssetImportRow>[] = [
       "شاشة": "display",
       "display": "display",
       "أثاث مكتبي": "furniture",
+      "اثاث مكتبي": "furniture",
+      "أثاث وتجهيزات": "furniture",
+      "اثاث وتجهيزات": "furniture",
       "أثاث": "furniture",
+      "اثاث": "furniture",
       "أثاث ومفروشات": "furniture",
       "furniture": "furniture",
       "مركبات ونقل": "vehicles",
@@ -541,13 +542,19 @@ export const ASSET_FIELDS: ImportField<AssetImportRow>[] = [
       "وسائط نقل": "vehicles",
       "vehicles": "vehicles",
       "معدات طباعة": "printing",
+      "معدات الطباعة": "printing",
       "طباعة": "printing",
       "طابعات": "printing",
       "printing": "printing",
       "أجهزة تقنية": "devices",
+      "اجهزة تقنية": "devices",
       "أجهزة": "devices",
+      "اجهزة": "devices",
       "devices": "devices",
+      "machinery": "devices",
+      "intangible": "devices",
       "آلات ومعدات": "devices",
+      "الات ومعدات": "devices",
       "أدوات ومعدات صغيرة": "devices",
       "أدوات": "devices",
       "أخرى": "devices",
@@ -606,8 +613,8 @@ export const ASSET_FIELDS: ImportField<AssetImportRow>[] = [
     key: "model",
     label: "الموديل / الطراز",
     type: "string",
-    aliases: ["الموديل", "الطراز", "model"],
-    maxLen: 100,
+    aliases: ["الموديل", "الطراز", "الماركة", "model", "brand"],
+    maxLen: 120,
     example: "LaserJet Pro M404n",
   },
   {

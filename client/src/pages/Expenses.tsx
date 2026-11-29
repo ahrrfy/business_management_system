@@ -1,6 +1,11 @@
 import { printExpenseRows } from "@/lib/expenseListPrint";
 import { ExpenseDesktopTable } from "@/components/expenses/ExpenseDesktopTable";
 import { ExpenseFilters } from "@/components/expenses/ExpenseFilters";
+import {
+  canUserCrossBranches,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { ErrorState, LoadingState } from "@/components/PageState";
 import { useFocusHighlight } from "@/components/search/useFocusHighlight";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -89,8 +94,9 @@ export default function Expenses() {
   // البحث خادمي الآن (q ممهَّل): البيان/المرجع/المستفيد عبر كل النتائج لا المُحمَّل فقط.
   const dq = useDebouncedValue(query, 250);
   type ExpenseListInput = Extract<RouterInputs["expenses"]["list"], object>;
+  const effectiveBranchId = resolveScopedBranchFilter(me.data, branchId);
   const listInput: ExpenseListInput = {
-    branchId: branchId ? Number(branchId) : undefined,
+    branchId: effectiveBranchId,
     category: (category || undefined) as ExpenseListInput["category"],
     expenseCategoryId: expenseCategoryId ? Number(expenseCategoryId) : undefined,
     status: (status || undefined) as ExpenseListInput["status"],
@@ -189,7 +195,7 @@ export default function Expenses() {
     query.trim()
       ? { key: "q", label: `بحث: ${query.trim()}`, clear: () => setQuery("") }
       : null,
-    branchId
+    canUserCrossBranches(me.data) && branchId
       ? {
           key: "branch",
           label: `الفرع: ${branches.data?.find((branch) => Number(branch.id) === Number(branchId))?.name ?? branchId}`,
@@ -439,7 +445,12 @@ export default function Expenses() {
         notify.err("لا بيانات للتصدير");
         return;
       }
-      exportRows(all, { filename: "المصروفات", columns: exportColumns });
+      exportRows(all, {
+        filename: "المصروفات",
+        title: "سجل المصروفات",
+        meta: [{ label: "الفرع", value: resolveScopedBranchLabel(me.data, branches.data, branchId, "كل الفروع") }],
+        columns: exportColumns,
+      });
     } catch (e) {
       notify.err(e);
     } finally {
@@ -468,9 +479,7 @@ export default function Expenses() {
         return;
       }
       const filterLabels = [
-        branchId
-          ? `الفرع: ${branches.data?.find((b) => b.id === branchId)?.name ?? branchId}`
-          : null,
+        `الفرع: ${resolveScopedBranchLabel(me.data, branches.data, branchId, "كل الفروع")}`,
         category ? `الدلو: ${CATEGORY_LABEL[category] ?? category}` : null,
         expenseCategoryId
           ? `الفئة: ${
@@ -914,7 +923,7 @@ export default function Expenses() {
           if (patch.source !== undefined) setSource(patch.source);
           if (patch.query !== undefined) setQuery(patch.query);
         }} advancedOpen={advancedOpen} setAdvancedOpen={setAdvancedOpen} activeChips={activeChips}
-        resetFilters={resetFilters} branches={branches.data ?? []} categories={expenseCategoryOptions.data ?? []} />
+        resetFilters={resetFilters} user={me.data} branches={branches.data ?? []} categories={expenseCategoryOptions.data ?? []} />
 
       {(Number(totals.needsAudit ?? pageNeedsAudit) > 0 || auditOnly) && (
         <div
@@ -1038,10 +1047,12 @@ export default function Expenses() {
                     {group.entries.length} ·{" "}
                     <span dir="ltr">
                       {fmt(
-                        group.entries.reduce(
-                          (sum, entry) => sum + Number(entry.row.amount),
-                          0,
-                        ),
+                        group.entries
+                          .reduce(
+                            (sum, entry) => sum.plus(D(entry.row.amount || 0)),
+                            D(0),
+                          )
+                          .toFixed(2),
                       )}
                     </span>
                   </span>

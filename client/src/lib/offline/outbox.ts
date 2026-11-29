@@ -401,6 +401,7 @@ const ALLOWED_SALE_LINE_FIELDS = new Set([
   "cashierDiscountAmount",
   "unitCostOverride",
   "isGift",
+  "recipeSelections",
   "sku",
   "barcode",
   "productName",
@@ -430,9 +431,20 @@ function sanitizeSaleLineContract(rawLine: unknown): Record<string, unknown> {
   const src = rawLine as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const k of Array.from(ALLOWED_SALE_LINE_FIELDS)) {
-    if (k in src && src[k] !== undefined) {
-      out[k] = structuredClone(src[k]);
+    if (!(k in src) || src[k] === undefined) continue;
+    if (k === "recipeSelections") {
+      if (Array.isArray(src.recipeSelections) && src.recipeSelections.length > 0) {
+        out.recipeSelections = src.recipeSelections.map((rawSel) => {
+          const sel = (rawSel ?? {}) as Record<string, unknown>;
+          return {
+            recipeLineId: Number(sel.recipeLineId),
+            variantId: Number(sel.variantId),
+          };
+        });
+      }
+      continue;
     }
+    out[k] = structuredClone(src[k]);
   }
   return out;
 }
@@ -508,6 +520,20 @@ interface EncryptedCommercialPreflightBodyV4 {
   clientRequestId: string;
   total: string;
   saleInput: Record<string, unknown>;
+  receiptContext?: Record<string, unknown> | null;
+}
+
+function sanitizeReceiptContextForPreflightPersistence(
+  rawReceiptContext: Record<string, unknown> | null | undefined,
+  rawApproval?: unknown,
+): Record<string, unknown> | null {
+  if (!rawReceiptContext || typeof rawReceiptContext !== "object") return null;
+  const cloned = structuredClone(rawReceiptContext);
+  if ("managerApproval" in cloned) {
+    delete cloned.managerApproval;
+  }
+  assertNoManagerApprovalLeak(cloned, rawApproval);
+  return cloned;
 }
 
 interface SerializedPreflightCipherEnvelopeV4 {
@@ -883,11 +909,16 @@ async function buildSerializedCipherEnvelope(
       record.capturedByUserId,
       record.branchId,
     );
+    const sanitizedReceiptContext =
+      sanitizeReceiptContextForPreflightPersistence(record.receiptContext);
     const body: EncryptedCommercialPreflightBodyV4 = {
       __commercialBodyV4: 1,
       clientRequestId: record.clientRequestId,
       total: record.total,
       saleInput: record.saleInput,
+      ...(sanitizedReceiptContext != null
+        ? { receiptContext: sanitizedReceiptContext }
+        : {}),
     };
     const enc = await encryptJson(body, aad);
     const cipherEnv: SerializedPreflightCipherEnvelopeV4 = {
@@ -973,6 +1004,12 @@ async function decodeSerializedCipherEnvelope(
         return null;
       }
       assertNoManagerApprovalLeak(decoded.saleInput);
+      const restoredReceiptContext =
+        decoded.receiptContext && typeof decoded.receiptContext === "object"
+          ? sanitizeReceiptContextForPreflightPersistence(
+              decoded.receiptContext,
+            )
+          : null;
       return {
         clientRequestId: expectedClientRequestId,
         tabId: Number(env.tabId ?? 1),
@@ -983,6 +1020,7 @@ async function decodeSerializedCipherEnvelope(
         hadManagerApprovalAtSubmit: Boolean(env.hadManagerApprovalAtSubmit),
         semanticPayloadSha256: String(env.semanticPayloadSha256 ?? ""),
         saleInput: decoded.saleInput ?? {},
+        receiptContext: restoredReceiptContext,
         ownerTabInstanceId: String(env.ownerTabInstanceId ?? ""),
         liveLeaseUntilMs: Number(env.liveLeaseUntilMs ?? 0),
         commercialPayloadUnavailable: false,
@@ -1147,8 +1185,17 @@ export async function recordPreflightSaleIntent(input: {
   try {
     return await withCrossTabPreflightLock(input.clientRequestId, async () => {
       const existing = await readMergedSinglePreflightIntent(input.clientRequestId);
+      const rawApproval =
+        input.saleInput && typeof input.saleInput === "object"
+          ? (input.saleInput as Record<string, unknown>).managerApproval
+          : undefined;
       const { sanitizedSaleInput, hadManagerApprovalAtSubmit, semanticPayloadSha256 } =
         await sanitizeSaleInputForPreflightPersistence(input.saleInput);
+      const sanitizedReceiptContext =
+        sanitizeReceiptContextForPreflightPersistence(
+          input.receiptContext ?? existing?.receiptContext ?? null,
+          rawApproval,
+        );
       const nowMs = Date.now();
       const record: PreflightSaleIntentV4 = {
         clientRequestId: input.clientRequestId,
@@ -1160,7 +1207,7 @@ export async function recordPreflightSaleIntent(input: {
         hadManagerApprovalAtSubmit,
         semanticPayloadSha256,
         saleInput: sanitizedSaleInput,
-        receiptContext: input.receiptContext ?? existing?.receiptContext ?? null,
+        receiptContext: sanitizedReceiptContext,
         ownerTabInstanceId: currentTabInstanceId,
         liveLeaseUntilMs: nowMs + PREFLIGHT_LIVE_LEASE_TTL_MS,
         commercialPayloadUnavailable: false,
@@ -1773,8 +1820,25 @@ export async function enqueueOfflineItem(args: {
     const capturedByUserId = Number(args.capturedByUserId ?? profile?.userId ?? 0);
     if (!Number.isInteger(capturedByUserId) || capturedByUserId <= 0) return false;
     const capturedAt = new Date().toISOString();
+    const returnRefundShiftId =
+      args.kind === "RETURN" &&
+      "refund" in args.payload &&
+      args.payload.refund &&
+      typeof args.payload.refund === "object"
+        ? (args.payload.refund as { shiftId?: number | null }).shiftId
+        : null;
+    const rawShiftCandidate =
+      args.payload.shiftId != null
+        ? Number(args.payload.shiftId)
+        : returnRefundShiftId != null
+          ? Number(returnRefundShiftId)
+          : null;
     const capturedShiftId =
-      args.payload.shiftId != null ? Number(args.payload.shiftId) : null;
+      rawShiftCandidate != null &&
+      Number.isFinite(rawShiftCandidate) &&
+      rawShiftCandidate > 0
+        ? rawShiftCandidate
+        : null;
     let captureProof: string | null = null;
     let keyId: string | null = null;
     let grantId: string | null = null;
@@ -1859,7 +1923,7 @@ export async function enqueueOfflineItem(args: {
       ...(grantIssuedAtMs != null ? { grantIssuedAtMs } : {}),
       ...(grantExpiresAtMs != null ? { grantExpiresAtMs } : {}),
       ...(grantToken != null ? { grantToken } : {}),
-      shiftId: args.payload.shiftId,
+      shiftId: args.payload.shiftId ?? capturedShiftId ?? null,
       branchId: args.payload.branchId,
       status: "QUEUED",
       attempts: 0,
@@ -2066,12 +2130,27 @@ export function outboxNeedsLogin(): boolean {
   return flushState.needsLogin;
 }
 
+function isSessionSecurityGateError(
+  code: string | undefined,
+  message: string,
+): boolean {
+  if (code !== "FORBIDDEN") return false;
+  return (
+    message.includes("mustChangePassword") ||
+    message.includes("كلمة المرور المؤقتة") ||
+    message.includes("المصادقة الثنائية") ||
+    /\b2FA\b/i.test(message)
+  );
+}
+
 function classifyTrpcError(err: unknown): { kind: "transport" | "unauthorized" | "server" | "business"; message: string } {
   const anyErr = err as { data?: { code?: string }; message?: string };
   const code = anyErr?.data?.code;
   const message = anyErr?.message || "خطأ غير معروف";
   if (!code) return { kind: "transport", message };
-  if (code === "UNAUTHORIZED") return { kind: "unauthorized", message };
+  if (code === "UNAUTHORIZED" || isSessionSecurityGateError(code, message)) {
+    return { kind: "unauthorized", message };
+  }
   if (code === "INTERNAL_SERVER_ERROR" || code === "TIMEOUT") return { kind: "server", message };
   return { kind: "business", message };
 }
@@ -2372,23 +2451,97 @@ export async function readOutboxSummary(): Promise<OutboxSummary> {
 
 export async function readShiftOutboxSummary(shiftId?: number | null): Promise<{ queued: number; queuedTotal: number }> {
   try {
-    const items = await offlineDb.outbox.where("status").anyOf("QUEUED", "SENDING").toArray();
+    const items = await offlineDb.outbox
+      .where("status")
+      .anyOf("QUEUED", "SENDING", "PARKED")
+      .toArray();
+    const hydrated = await Promise.all(
+      items.map(async (item) => {
+        let decodedPayload: Record<string, unknown> | null = null;
+        try {
+          decodedPayload = (await readItemPayload(item)) as unknown as Record<
+            string,
+            unknown
+          >;
+        } catch {
+          if (item.payload && typeof item.payload === "object" && !isEncryptedEnvelope(item.payload)) {
+            decodedPayload = item.payload as Record<string, unknown>;
+          }
+        }
+        const refundObj =
+          decodedPayload?.refund && typeof decodedPayload.refund === "object"
+            ? (decodedPayload.refund as { shiftId?: number | null; method?: string; amount?: string })
+            : null;
+        const payloadShiftId =
+          (decodedPayload?.shiftId as number | null | undefined) ??
+          refundObj?.shiftId ??
+          null;
+        const resolvedShiftId =
+          item.capturedShiftId ?? item.shiftId ?? payloadShiftId;
+
+        let cashAmountD = validatedTotal(item.total || "0", true);
+        if (decodedPayload) {
+          if (item.kind === "RETURN") {
+            if (refundObj?.method && refundObj.method !== "CASH") {
+              cashAmountD = D(0);
+            } else if (refundObj?.amount != null) {
+              cashAmountD = validatedTotal(refundObj.amount, true);
+            }
+          } else if (item.kind === "RECEPTION") {
+            if (
+              typeof decodedPayload.paymentMethod === "string" &&
+              decodedPayload.paymentMethod !== "CASH"
+            ) {
+              cashAmountD = D(0);
+            } else if (decodedPayload.paidAmount != null) {
+              cashAmountD = validatedTotal(String(decodedPayload.paidAmount), true);
+            }
+          } else {
+            const legs = Array.isArray(decodedPayload.payments)
+              ? (decodedPayload.payments as Array<{ method?: string; amount?: string }>)
+              : null;
+            const singlePay =
+              decodedPayload.payment && typeof decodedPayload.payment === "object"
+                ? (decodedPayload.payment as { method?: string; amount?: string })
+                : null;
+            if (legs && legs.length > 0) {
+              cashAmountD = legs.reduce(
+                (acc, leg) =>
+                  leg?.method === "CASH"
+                    ? acc.plus(validatedTotal(leg.amount ?? "0", true))
+                    : acc,
+                D(0),
+              );
+            } else if (singlePay?.method && singlePay.method !== "CASH") {
+              cashAmountD = D(0);
+            } else if (singlePay?.amount != null) {
+              cashAmountD = validatedTotal(singlePay.amount, true);
+            }
+          }
+        }
+        return { item, resolvedShiftId, cashAmountD };
+      }),
+    );
+
     const shiftItems =
       shiftId != null
-        ? items.filter((i) => {
-            const payloadShiftId =
-              (i.payload as { shiftId?: number | null; refund?: { shiftId?: number | null } } | null)?.shiftId ??
-              (i.payload as { refund?: { shiftId?: number | null } } | null)?.refund?.shiftId;
-            const resolvedShiftId = i.shiftId ?? payloadShiftId;
-            return resolvedShiftId != null && Number(resolvedShiftId) === Number(shiftId);
-          })
-        : items;
+        ? hydrated.filter(
+            ({ resolvedShiftId }) =>
+              resolvedShiftId != null &&
+              Number(resolvedShiftId) === Number(shiftId),
+          )
+        : hydrated;
+
+    const netCashD = shiftItems.reduce(
+      (sum, { item, cashAmountD }) =>
+        item.kind === "RETURN"
+          ? sum.minus(cashAmountD)
+          : sum.plus(cashAmountD),
+      D(0),
+    );
     return {
       queued: shiftItems.length,
-      queuedTotal: shiftItems.reduce(
-        (sum, i) => sum + (i.kind === "RETURN" ? -Number(i.total || 0) : Number(i.total || 0)),
-        0,
-      ),
+      queuedTotal: netCashD.toDecimalPlaces(2).toNumber(),
     };
   } catch {
     return { queued: 0, queuedTotal: 0 };

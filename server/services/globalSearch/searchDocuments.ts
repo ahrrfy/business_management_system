@@ -40,49 +40,47 @@ async function searchInvoices(
   const stripped = stripDocPrefix(query.trim());
   const sfx = phoneSuffix10(query);
   const like_ = `%${escLike(query)}%`;
+  const prefixLike = `${escLike(query)}%`;
+  const isShortNumericDoc = kind === "DOC_NUMBER" && /^\d{1,7}$/.test(query);
 
   if (kind === "PHONE") {
+    const sfxTail = sfx ? `%${escLike(sfx)}` : prefixLike;
     const phoneConds = [
-      sql`${customers.phone} LIKE ${like_} ESCAPE '!'`,
-      sql`${customers.phone2} LIKE ${like_} ESCAPE '!'`,
-      sql`${customers.phone3} LIKE ${like_} ESCAPE '!'`,
-      sql`${customers.whatsapp} LIKE ${like_} ESCAPE '!'`,
-      sql`${invoices.contactPhone} LIKE ${like_} ESCAPE '!'`,
+      sql`${customers.phone} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${customers.phone2} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${customers.phone3} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${customers.whatsapp} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${invoices.contactPhone} LIKE ${sfxTail} ESCAPE '!'`,
     ];
-    if (sfx) {
-      const sfxLike = `%${escLike(sfx)}%`;
-      phoneConds.push(
-        sql`${customers.phone} LIKE ${sfxLike} ESCAPE '!'`,
-        sql`${customers.whatsapp} LIKE ${sfxLike} ESCAPE '!'`,
-        sql`${invoices.contactPhone} LIKE ${sfxLike} ESCAPE '!'`,
-      );
-    }
     conds.push(or(...phoneConds));
   } else if (kind === "BARCODE" || kind === "DOC_NUMBER") {
     const docConds = [
       eq(invoices.invoiceNumber, query),
-      sql`${invoices.invoiceNumber} LIKE ${like_} ESCAPE '!'`,
+      sql`${invoices.invoiceNumber} LIKE ${prefixLike} ESCAPE '!'`,
     ];
+    if (isShortNumericDoc) {
+      docConds.push(sql`${invoices.invoiceNumber} LIKE ${`%-${escLike(query)}`} ESCAPE '!'`);
+    }
     if (stripped !== query) {
-      const strippedLike = `%${escLike(stripped)}%`;
+      const strippedPrefix = `${escLike(stripped)}%`;
       docConds.push(
         eq(invoices.invoiceNumber, stripped),
-        sql`${invoices.invoiceNumber} LIKE ${strippedLike} ESCAPE '!'`,
+        sql`${invoices.invoiceNumber} LIKE ${strippedPrefix} ESCAPE '!'`,
       );
     }
     conds.push(or(...docConds));
   } else {
-    // نص ⇒ نطابق رقم الفاتورة أو ملاحظة أو هاتف
+    // نص ⇒ نطابق بادئة رقم الفاتورة أو ملاحظة أو لاحقة الهاتف
     const textConds = [
-      sql`${invoices.invoiceNumber} LIKE ${like_} ESCAPE '!'`,
+      sql`${invoices.invoiceNumber} LIKE ${prefixLike} ESCAPE '!'`,
       sql`${invoices.notes} LIKE ${like_} ESCAPE '!'`,
     ];
     if (sfx) {
-      const sfxLike = `%${escLike(sfx)}%`;
+      const sfxTail = `%${escLike(sfx)}`;
       textConds.push(
-        sql`${customers.phone} LIKE ${sfxLike} ESCAPE '!'`,
-        sql`${customers.whatsapp} LIKE ${sfxLike} ESCAPE '!'`,
-        sql`${invoices.contactPhone} LIKE ${sfxLike} ESCAPE '!'`,
+        sql`${customers.phone} LIKE ${sfxTail} ESCAPE '!'`,
+        sql`${customers.whatsapp} LIKE ${sfxTail} ESCAPE '!'`,
+        sql`${invoices.contactPhone} LIKE ${sfxTail} ESCAPE '!'`,
       );
     }
     conds.push(or(...textConds));
@@ -149,45 +147,44 @@ async function searchQuotations(
   const stripped = stripDocPrefix(query.trim());
   const sfx = phoneSuffix10(query);
   const like_ = `%${escLike(query)}%`;
+  const prefixLike = `${escLike(query)}%`;
+  const isShortNumericDoc = kind === "DOC_NUMBER" && /^\d{1,7}$/.test(query);
 
   if (kind === "PHONE") {
+    const sfxTail = sfx ? `%${escLike(sfx)}` : prefixLike;
     const phoneConds = [
-      sql`${customers.phone} LIKE ${like_} ESCAPE '!'`,
-      sql`${customers.phone2} LIKE ${like_} ESCAPE '!'`,
-      sql`${customers.phone3} LIKE ${like_} ESCAPE '!'`,
-      sql`${customers.whatsapp} LIKE ${like_} ESCAPE '!'`,
+      sql`${customers.phone} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${customers.phone2} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${customers.phone3} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${customers.whatsapp} LIKE ${sfxTail} ESCAPE '!'`,
     ];
-    if (sfx) {
-      const sfxLike = `%${escLike(sfx)}%`;
-      phoneConds.push(
-        sql`${customers.phone} LIKE ${sfxLike} ESCAPE '!'`,
-        sql`${customers.whatsapp} LIKE ${sfxLike} ESCAPE '!'`,
-      );
-    }
     conds.push(or(...phoneConds));
   } else if (kind === "BARCODE" || kind === "DOC_NUMBER") {
     const docConds = [
       eq(quotations.quoteNumber, query),
-      sql`${quotations.quoteNumber} LIKE ${like_} ESCAPE '!'`,
+      sql`${quotations.quoteNumber} LIKE ${prefixLike} ESCAPE '!'`,
     ];
+    if (isShortNumericDoc) {
+      docConds.push(sql`${quotations.quoteNumber} LIKE ${`%-${escLike(query)}`} ESCAPE '!'`);
+    }
     if (stripped !== query) {
-      const strippedLike = `%${escLike(stripped)}%`;
+      const strippedPrefix = `${escLike(stripped)}%`;
       docConds.push(
         eq(quotations.quoteNumber, stripped),
-        sql`${quotations.quoteNumber} LIKE ${strippedLike} ESCAPE '!'`,
+        sql`${quotations.quoteNumber} LIKE ${strippedPrefix} ESCAPE '!'`,
       );
     }
     conds.push(or(...docConds));
   } else {
     const textConds = [
-      sql`${quotations.quoteNumber} LIKE ${like_} ESCAPE '!'`,
+      sql`${quotations.quoteNumber} LIKE ${prefixLike} ESCAPE '!'`,
       sql`${quotations.notes} LIKE ${like_} ESCAPE '!'`,
     ];
     if (sfx) {
-      const sfxLike = `%${escLike(sfx)}%`;
+      const sfxTail = `%${escLike(sfx)}`;
       textConds.push(
-        sql`${customers.phone} LIKE ${sfxLike} ESCAPE '!'`,
-        sql`${customers.whatsapp} LIKE ${sfxLike} ESCAPE '!'`,
+        sql`${customers.phone} LIKE ${sfxTail} ESCAPE '!'`,
+        sql`${customers.whatsapp} LIKE ${sfxTail} ESCAPE '!'`,
       );
     }
     conds.push(or(...textConds));
@@ -248,51 +245,48 @@ async function searchWorkOrders(
   const stripped = stripDocPrefix(query.trim());
   const sfx = phoneSuffix10(query);
   const like_ = `%${escLike(query)}%`;
+  const prefixLike = `${escLike(query)}%`;
+  const isShortNumericDoc = kind === "DOC_NUMBER" && /^\d{1,7}$/.test(query);
 
   if (kind === "PHONE") {
+    const sfxTail = sfx ? `%${escLike(sfx)}` : prefixLike;
     const phoneConds = [
-      sql`${customers.phone} LIKE ${like_} ESCAPE '!'`,
-      sql`${customers.phone2} LIKE ${like_} ESCAPE '!'`,
-      sql`${customers.phone3} LIKE ${like_} ESCAPE '!'`,
-      sql`${customers.whatsapp} LIKE ${like_} ESCAPE '!'`,
-      sql`${workOrders.deliveryPhone} LIKE ${like_} ESCAPE '!'`,
-      sql`${workOrders.contactPhone} LIKE ${like_} ESCAPE '!'`,
+      sql`${customers.phone} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${customers.phone2} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${customers.phone3} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${customers.whatsapp} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${workOrders.deliveryPhone} LIKE ${sfxTail} ESCAPE '!'`,
+      sql`${workOrders.contactPhone} LIKE ${sfxTail} ESCAPE '!'`,
     ];
-    if (sfx) {
-      const sfxLike = `%${escLike(sfx)}%`;
-      phoneConds.push(
-        sql`${customers.phone} LIKE ${sfxLike} ESCAPE '!'`,
-        sql`${customers.whatsapp} LIKE ${sfxLike} ESCAPE '!'`,
-        sql`${workOrders.deliveryPhone} LIKE ${sfxLike} ESCAPE '!'`,
-        sql`${workOrders.contactPhone} LIKE ${sfxLike} ESCAPE '!'`,
-      );
-    }
     conds.push(or(...phoneConds));
   } else if (kind === "BARCODE" || kind === "DOC_NUMBER") {
     const docConds = [
       eq(workOrders.orderNumber, query),
-      sql`${workOrders.orderNumber} LIKE ${like_} ESCAPE '!'`,
+      sql`${workOrders.orderNumber} LIKE ${prefixLike} ESCAPE '!'`,
     ];
+    if (isShortNumericDoc) {
+      docConds.push(sql`${workOrders.orderNumber} LIKE ${`%-${escLike(query)}`} ESCAPE '!'`);
+    }
     if (stripped !== query) {
-      const strippedLike = `%${escLike(stripped)}%`;
+      const strippedPrefix = `${escLike(stripped)}%`;
       docConds.push(
         eq(workOrders.orderNumber, stripped),
-        sql`${workOrders.orderNumber} LIKE ${strippedLike} ESCAPE '!'`,
+        sql`${workOrders.orderNumber} LIKE ${strippedPrefix} ESCAPE '!'`,
       );
     }
     conds.push(or(...docConds));
   } else {
     const textConds = [
-      sql`${workOrders.orderNumber} LIKE ${like_} ESCAPE '!'`,
+      sql`${workOrders.orderNumber} LIKE ${prefixLike} ESCAPE '!'`,
       sql`${workOrders.title} LIKE ${like_} ESCAPE '!'`,
     ];
     if (sfx) {
-      const sfxLike = `%${escLike(sfx)}%`;
+      const sfxTail = `%${escLike(sfx)}`;
       textConds.push(
-        sql`${customers.phone} LIKE ${sfxLike} ESCAPE '!'`,
-        sql`${customers.whatsapp} LIKE ${sfxLike} ESCAPE '!'`,
-        sql`${workOrders.deliveryPhone} LIKE ${sfxLike} ESCAPE '!'`,
-        sql`${workOrders.contactPhone} LIKE ${sfxLike} ESCAPE '!'`,
+        sql`${customers.phone} LIKE ${sfxTail} ESCAPE '!'`,
+        sql`${customers.whatsapp} LIKE ${sfxTail} ESCAPE '!'`,
+        sql`${workOrders.deliveryPhone} LIKE ${sfxTail} ESCAPE '!'`,
+        sql`${workOrders.contactPhone} LIKE ${sfxTail} ESCAPE '!'`,
       );
     }
     conds.push(or(...textConds));
@@ -357,23 +351,28 @@ async function searchPurchaseOrders(
 
   const stripped = stripDocPrefix(query.trim());
   const like_ = `%${escLike(query)}%`;
+  const prefixLike = `${escLike(query)}%`;
+  const isShortNumericDoc = kind === "DOC_NUMBER" && /^\d{1,7}$/.test(query);
   if (kind === "BARCODE" || kind === "DOC_NUMBER") {
     const docConds = [
       eq(purchaseOrders.poNumber, query),
-      sql`${purchaseOrders.poNumber} LIKE ${like_} ESCAPE '!'`,
+      sql`${purchaseOrders.poNumber} LIKE ${prefixLike} ESCAPE '!'`,
     ];
+    if (isShortNumericDoc) {
+      docConds.push(sql`${purchaseOrders.poNumber} LIKE ${`%-${escLike(query)}`} ESCAPE '!'`);
+    }
     if (stripped !== query) {
-      const strippedLike = `%${escLike(stripped)}%`;
+      const strippedPrefix = `${escLike(stripped)}%`;
       docConds.push(
         eq(purchaseOrders.poNumber, stripped),
-        sql`${purchaseOrders.poNumber} LIKE ${strippedLike} ESCAPE '!'`,
+        sql`${purchaseOrders.poNumber} LIKE ${strippedPrefix} ESCAPE '!'`,
       );
     }
     conds.push(or(...docConds));
   } else {
     conds.push(
       or(
-        sql`${purchaseOrders.poNumber} LIKE ${like_} ESCAPE '!'`,
+        sql`${purchaseOrders.poNumber} LIKE ${prefixLike} ESCAPE '!'`,
         sql`${purchaseOrders.notes} LIKE ${like_} ESCAPE '!'`,
       ),
     );
@@ -429,10 +428,11 @@ async function searchExpenses(
   if (scopedOwnerId !== null) conds.push(eq(expenses.createdBy, scopedOwnerId));
 
   const like_ = `%${escLike(query)}%`;
+  const prefixLike = `${escLike(query)}%`;
   conds.push(
     or(
       sql`${expenses.description} LIKE ${like_} ESCAPE '!'`,
-      sql`${expenses.referenceNumber} LIKE ${like_} ESCAPE '!'`,
+      sql`${expenses.referenceNumber} LIKE ${prefixLike} ESCAPE '!'`,
       sql`${expenses.payee} LIKE ${like_} ESCAPE '!'`,
     ),
   );

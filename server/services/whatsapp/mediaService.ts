@@ -137,10 +137,13 @@ export async function fetchInboundMedia(
   }
   let downloadRes: Response;
   try {
-    downloadRes = await fetchImpl(
-      meta.url,
-      urlGuard.sendAuth ? { headers: { Authorization: `Bearer ${integration.accessToken}` } } : {}
-    );
+    downloadRes = await fetchImpl(meta.url, {
+      ...(urlGuard.sendAuth
+        ? { headers: { Authorization: `Bearer ${integration.accessToken}` } }
+        : {}),
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
   } catch (e: any) {
     return { ok: false, permanent: false, detail: `تعذّر تنزيل الوسائط: ${e?.message ?? "خطأ شبكة"}` };
   }

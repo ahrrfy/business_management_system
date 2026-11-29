@@ -399,37 +399,6 @@ describe("inventory.transferBatch idempotency", () => {
   });
 });
 
-// ─── (5) workOrder.create فرض branchId الفعّال ─────────────────────────
-describe("workOrder.create — كاشير لا يُنشئ أمر شغل بفرع آخر", () => {
-  it("كاشير ف٢ يحاول إنشاء أمر في ف١ ⇒ FORBIDDEN (لا أمر، لا عربون)", async () => {
-    const caller = appRouter.createCaller(makeCtx(await userById(3))); // كاشير ف٢
-    await expect(
-      caller.workOrders.create({
-        branchId: 1, // ❌ ليس فرع المستخدم
-        customerId: 1,
-        title: "بطاقات أعمال",
-        quantity: 100,
-        salePrice: "50.00",
-      }),
-    ).rejects.toThrow(/فرع آخر|FORBIDDEN/);
-    expect((await db().select().from(s.workOrders))).toHaveLength(0);
-    expect((await db().select().from(s.receipts))).toHaveLength(0);
-  });
-
-  it("كاشير ف٢ يُنشئ في فرعه ⇒ مقبول، والأمر في ف٢", async () => {
-    const caller = appRouter.createCaller(makeCtx(await userById(3)));
-    const r = await caller.workOrders.create({
-      branchId: 2,
-      customerId: 1,
-      title: "كروت دعوة",
-      quantity: 50,
-      salePrice: "75.00",
-    });
-    const wo = (await db().select().from(s.workOrders).where(eq(s.workOrders.id, (r as any).workOrderId)))[0];
-    expect(Number(wo.branchId)).toBe(2);
-  });
-});
-
 // ─── (6) reports.* — مدير الفرع لا يَستعلم عن فرع آخر ──────────────────
 describe("reports — عزل الفرع لـtopProducts/slowMovers/profitByCategory", () => {
   it("مدير ف٢ يطلب topProducts لـbranchId=1 ⇒ FORBIDDEN", async () => {

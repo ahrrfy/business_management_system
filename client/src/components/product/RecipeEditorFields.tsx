@@ -124,7 +124,7 @@ export function RecipeEditorFields({
                   if (!q || q !== searchQuery.trim() || materialsQ.isFetching)
                     return;
                   const first = (materialsQ.data ?? [])[0];
-                  if (first) handleAddMaterial(first);
+                  if (first) handleAddMaterial({ ...first, costPrice: first.costPrice ?? "0.00" });
                 }}
                 placeholder="ابحث عن مادة خام لإضافتها للوصفة (اسم الصنف أو SKU)..."
                 className="h-9 text-xs"
@@ -179,7 +179,7 @@ export function RecipeEditorFields({
                   <button
                     key={mat.variantId}
                     type="button"
-                    onClick={() => handleAddMaterial(mat)}
+                    onClick={() => handleAddMaterial({ ...mat, costPrice: mat.costPrice ?? "0.00" })}
                     className="w-full flex items-center justify-between p-2 rounded text-start text-xs hover:bg-muted transition-colors"
                   >
                     <div className="space-y-0.5">

@@ -5,8 +5,24 @@ const DEV_FALLBACK_SECRET = "alroya-dev-local-badge-secret-v1";
 const LEGACY_PLAINTEXT_BADGE_RE = /^MGR-\d+-\d+$/i;
 const DIGEST_BADGE_RE = /^[0-9a-f]{64}$/;
 
-function resolveBadgeKey(): Buffer {
-  const secret = process.env.JWT_SECRET?.trim() || DEV_FALLBACK_SECRET;
+function isStrongBadgeSecret(raw: string | undefined): boolean {
+  const value = raw?.trim() ?? "";
+  return (
+    Buffer.byteLength(value, "utf8") >= 32 &&
+    value !== DEV_FALLBACK_SECRET &&
+    !/^(?:change|default|example|placeholder|secret|test|alroya-dev)/i.test(value)
+  );
+}
+
+export function resolveBadgeKey(env: NodeJS.ProcessEnv = process.env): Buffer {
+  const trimmed = env.JWT_SECRET?.trim();
+  if (env.NODE_ENV === "production") {
+    if (!isStrongBadgeSecret(trimmed)) {
+      throw new Error("BADGE_SECRET_MISSING_OR_WEAK_IN_PRODUCTION");
+    }
+    return Buffer.from(hkdfSync("sha256", trimmed!, "", BADGE_HKDF_INFO, 32));
+  }
+  const secret = trimmed || DEV_FALLBACK_SECRET;
   return Buffer.from(hkdfSync("sha256", secret, "", BADGE_HKDF_INFO, 32));
 }
 

@@ -238,7 +238,7 @@ export async function computeCustomerBranchScopeTx(
         and(
           inArray(invoices.customerId, customerIds),
           input.branchId != null ? eq(invoices.branchId, input.branchId) : undefined,
-          sql`${invoices.status} NOT IN ('CANCELLED', 'RETURNED', 'SUPERSEDED')`,
+          inArray(invoices.status, ["PENDING", "CONFIRMED", "PARTIALLY_PAID"]),
         ),
       )
       .groupBy(invoices.customerId, invoices.branchId),
@@ -596,7 +596,7 @@ export async function settleCustomerReceiptTx(
       and(
         eq(invoices.customerId, r.partyId!),
         eq(invoices.branchId, r.branchId),
-        sql`${invoices.status} IN ('PENDING','PARTIALLY_PAID')`,
+        inArray(invoices.status, ["PENDING", "CONFIRMED", "PARTIALLY_PAID"]),
       ),
     )
     .orderBy(asc(invoices.id))
@@ -1693,7 +1693,7 @@ export async function clearCustomerCreditInterbranchTx(
       and(
         eq(invoices.customerId, input.customerId),
         eq(invoices.branchId, input.targetBranchId),
-        sql`${invoices.status} IN ('PENDING', 'PARTIALLY_PAID')`,
+        inArray(invoices.status, ["PENDING", "CONFIRMED", "PARTIALLY_PAID"]),
         ...(input.invoiceId != null ? [eq(invoices.id, input.invoiceId)] : []),
       ),
     )

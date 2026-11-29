@@ -26,6 +26,8 @@ export interface BatchItem {
   productName: string;
   unitName?: string | null;
   price?: string | null;
+  brand?: string | null;
+  modelName?: string | null;
   sku?: string;
   count: number;
 }
@@ -33,6 +35,9 @@ export interface BatchItem {
 export interface BatchBarcodePdfButtonProps {
   items: BatchItem[];
   size: LabelSize;
+  showName?: boolean;
+  showPrice?: boolean;
+  onBeforeDownload?: () => Promise<boolean>;
   disabled?: boolean;
   className?: string;
 }
@@ -40,6 +45,9 @@ export interface BatchBarcodePdfButtonProps {
 export function BatchBarcodePdfButton({
   items,
   size,
+  showName = true,
+  showPrice = true,
+  onBeforeDownload,
   disabled = false,
   className,
 }: BatchBarcodePdfButtonProps) {
@@ -56,14 +64,22 @@ export function BatchBarcodePdfButton({
     if (!hasItems) return;
 
     downloadBatchBarcodePdf(
-      (input) => generateBatchMut.mutateAsync(input),
+      async (input) => {
+        if (onBeforeDownload) {
+          const ok = await onBeforeDownload();
+          if (!ok) throw new Error("تعذر حفظ الباركود في قاعدة البيانات قبل التصدير");
+        }
+        return generateBatchMut.mutateAsync({ ...input, showName, showPrice });
+      },
       {
         items: validItems.map((item) => ({
           barcode: item.barcode,
-          productName: item.productName,
-          unitName: item.unitName,
-          retailPrice: item.price,
-          sku: item.sku,
+          productName: showName ? item.productName : null,
+          unitName: showName ? item.unitName : null,
+          retailPrice: showPrice ? item.price : null,
+          brand: showName ? item.brand : null,
+          modelName: showName ? item.modelName : null,
+          sku: showName ? item.sku : null,
           count: item.count,
         })),
         layout,

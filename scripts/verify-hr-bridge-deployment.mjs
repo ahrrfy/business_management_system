@@ -51,7 +51,7 @@ function fixtureEnvironment(databaseUrl = sentinel, extra = {}) {
   return {
     HR_DEVICE_PORT: "7788",
     DATABASE_URL: databaseUrl,
-    HR_DEVICE_BRIDGE: "0",
+    HR_DEVICE_BRIDGE: "1",
     TZ: "UTC",
     NODE_ENV: "production",
     HR_BRIDGE_LOAD_DOTENV: "0",
@@ -475,7 +475,7 @@ try {
   const reordered = prepare(null, {
     HR_BRIDGE_LOAD_DOTENV: "0",
     NODE_ENV: "production",
-    HR_DEVICE_BRIDGE: "0",
+    HR_DEVICE_BRIDGE: "1",
     DATABASE_URL: sentinel,
     TZ: "UTC",
     HR_DEVICE_PORT: "7788",
@@ -566,6 +566,16 @@ try {
     }),
   );
   assert.notEqual(second.id, first.id);
+  assert.equal(
+    prepare(
+      "b".repeat(40),
+      fixtureEnvironment("second-secret", {
+        HR_DEVICE_PORT: "7788",
+        HR_DEVICE_BRIDGE: "0",
+      }),
+    ).mode,
+    "disabled",
+  );
   assert.equal(
     releaseTools.loadReleaseEnvironment(fixtureRoot, first.id).DATABASE_URL,
     sentinel,

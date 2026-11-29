@@ -257,7 +257,7 @@ describe("public review approval query contract", () => {
     }
     expect(result).toEqual({
       summary: { count: 1, average: 5 },
-      items: [{ id: 1, rating: 5, comment: approvedReview.comment, reviewerName: "عمار ا.", isVerifiedPurchase: true, createdAt: approvedReview.createdAt }],
+      items: [{ id: 1, rating: 5, comment: approvedReview.comment, reviewerName: "متسوق موثق", isVerifiedPurchase: true, createdAt: approvedReview.createdAt }],
     });
   });
 });

@@ -78,7 +78,16 @@ export default function ReportsTools() {
         return { sheetName: SHEET_LABEL.pl, title: SHEET_LABEL.pl, meta, rows, columns: [{ key: "label", header: "البند" }, moneyCol("amount", "المبلغ")] };
       }
       case "position": {
-        const fp = await utils.reports.financialPosition.fetch(branchArg ? { branchId: branchArg } : undefined);
+        const fp = await utils.reports.financialPosition.fetch({
+          ...(branchArg ? { branchId: branchArg } : {}),
+          asOf: to,
+        });
+        const posMeta = [
+          ...meta,
+          { label: "كما في تاريخ", value: to },
+          ...(fp.historicalNote ? [{ label: "افصاح تاريخي", value: fp.historicalNote }] : []),
+          ...(fp.interbranchNote ? [{ label: "مقاصة الفروع", value: fp.interbranchNote }] : []),
+        ];
         const rows = [
           { label: "النقد", amount: Number(fp.cash) },
           { label: "ذمم مدينة (عملاء)", amount: Number(fp.arDebit) },
@@ -88,13 +97,11 @@ export default function ReportsTools() {
           { label: "ذمم دائنة (موردون)", amount: Number(fp.apCredit) },
           { label: "تسوية مشتريات نقدية معلّقة", amount: Number(fp.cashPurchaseClearingCredit) },
           {
-            // عند تفعيل الدفتر: نُصرّح أنّ الحقوق موازنةُ إجبار لا اشتقاقٌ من الدفتر (الميزانية
-            // المُدقّقة في الدليل المحاسبي النظاميّ) — كي لا يُقرأ رقمُ الإجبار في التصدير كأنه حقيقيّ.
             label: fp.accountingMode === "ACTIVE" ? "حقوق الملكية (موازنةُ إجبار — انظر الدليل المحاسبي النظاميّ)" : "حقوق الملكية",
             amount: Number(fp.equity),
           },
         ];
-        return { sheetName: SHEET_LABEL.position, title: SHEET_LABEL.position, meta, rows, columns: [{ key: "label", header: "البند" }, moneyCol("amount", "المبلغ")] };
+        return { sheetName: SHEET_LABEL.position, title: `${SHEET_LABEL.position} (كما في ${to})`, meta: posMeta, rows, columns: [{ key: "label", header: "البند" }, moneyCol("amount", "المبلغ")] };
       }
       case "cashflow": {
         const cf = await utils.reports.cashFlow.fetch({ from, to, branchId: branchArg });
@@ -107,8 +114,9 @@ export default function ReportsTools() {
       }
       case "arAging": {
         const ar = await utils.reports.arAging.fetch(branchArg ? { branchId: branchArg } : undefined);
+        const arMeta = [{ label: "النطاق الزمني", value: "ارصدة حية حالية" }, { label: "الفرع", value: branchLabel }];
         return {
-          sheetName: SHEET_LABEL.arAging, title: SHEET_LABEL.arAging, meta, rows: ar as any[],
+          sheetName: SHEET_LABEL.arAging, title: SHEET_LABEL.arAging, meta: arMeta, rows: ar as any[],
           columns: [
             { key: "customerName", header: "العميل" },
             moneyCol("d0_30", "0-30"), moneyCol("d31_60", "31-60"), moneyCol("d61_90", "61-90"), moneyCol("d91p", "+90"),
@@ -118,8 +126,9 @@ export default function ReportsTools() {
       }
       case "apAging": {
         const ap = await utils.reports.apAging.fetch(branchArg ? { branchId: branchArg } : undefined);
+        const apMeta = [{ label: "النطاق الزمني", value: "ارصدة حية حالية" }, { label: "الفرع", value: branchLabel }];
         return {
-          sheetName: SHEET_LABEL.apAging, title: SHEET_LABEL.apAging, meta, rows: ap as any[],
+          sheetName: SHEET_LABEL.apAging, title: SHEET_LABEL.apAging, meta: apMeta, rows: ap as any[],
           columns: [
             { key: "supplierName", header: "المورّد" },
             moneyCol("d0_30", "0-30"), moneyCol("d31_60", "31-60"), moneyCol("d61_90", "61-90"), moneyCol("d91p", "+90"),
@@ -135,14 +144,53 @@ export default function ReportsTools() {
         };
       }
       case "inventory": {
-        const iv = await utils.reports.inventoryValuation.fetch(branchArg ? { branchId: branchArg } : undefined);
+        const ivAt = await utils.reports.inventoryValuationAt.fetch({
+          cutoffDate: to,
+          ...(branchArg ? { branchId: branchArg } : {}),
+        });
+        const branchMap = new Map<number, string>(
+          (branches.data ?? []).map((b) => [Number(b.id), b.name]),
+        );
+        const invRows = [
+          ...ivAt.branches.map((b) => {
+            const sv = Number(b.value ?? 0);
+            const tv = Number(b.inTransitValue ?? 0);
+            return {
+              branchName: branchMap.get(Number(b.branchId)) ?? `فرع #${b.branchId}`,
+              stockValue: sv,
+              inTransitValue: tv,
+              totalValue: sv + tv,
+            };
+          }),
+          {
+            branchName: "الاجمالي",
+            stockValue: Number(ivAt.stockValue),
+            inTransitValue: Number(ivAt.inTransitValue),
+            totalValue: Number(ivAt.totalValue),
+          },
+        ];
+        const invSourceNote =
+          ivAt.source === "SNAPSHOT"
+            ? `لقطة اقفال معتمدة (SNAPSHOT) كما في ${to}`
+            : `رصيد حي حالي (LIVE) لعدم وجود لقطة اقفال محفوظة لتاريخ ${to}`;
+        const invTitle =
+          ivAt.source === "SNAPSHOT"
+            ? `${SHEET_LABEL.inventory} (كما في ${to})`
+            : `${SHEET_LABEL.inventory} (رصيد حي حالي — بلا لقطة لتاريخ ${to})`;
         return {
-          sheetName: SHEET_LABEL.inventory, title: SHEET_LABEL.inventory, meta, rows: iv.rows as any[],
+          sheetName: SHEET_LABEL.inventory,
+          title: invTitle,
+          meta: [
+            ...meta,
+            { label: "كما في تاريخ", value: to },
+            { label: "مصدر التقييم", value: invSourceNote },
+          ],
+          rows: invRows,
           columns: [
-            { key: "categoryName", header: "الفئة" },
-            { key: "items", header: "المنتجات", map: (r: any) => Number(r.items) },
-            { key: "totalQty", header: "الكمية", map: (r: any) => Number(r.totalQty) },
-            moneyCol("totalValue", "القيمة"),
+            { key: "branchName", header: "الفرع" },
+            moneyCol("stockValue", "الرصيد المستقر"),
+            moneyCol("inTransitValue", "البضاعة بالطريق"),
+            moneyCol("totalValue", "اجمالي القيمة"),
           ],
         };
       }
@@ -255,21 +303,38 @@ function QualityCheck({ enabled }: { enabled: boolean }) {
   const q = trpc.reports.reconcile.useQuery(undefined, { enabled, staleTime: 30_000 });
   if (!enabled) return null;
 
+  const doubleEntryIssues = q.data
+    ? q.data.doubleEntry.gapCount +
+      q.data.doubleEntry.missingCount +
+      q.data.doubleEntry.scopeMismatchCount +
+      q.data.doubleEntry.unreconstructableCount +
+      q.data.doubleEntry.sourceMismatchCount +
+      q.data.doubleEntry.imbalancedJournalCount
+    : 0;
   const checks = q.data
     ? [
         { label: "أرصدة العملاء", count: q.data.customers.length },
         { label: "أرصدة الموردين", count: q.data.suppliers.length },
+        { label: "عهدة التوصيل", count: q.data.delivery.length },
         { label: "المخزون", count: q.data.inventory.length },
         { label: "الدفتر والربح", count: q.data.ledger.length },
+        { label: "طلبات المتجر", count: q.data.onlineOrders?.length ?? 0 },
+        { label: "ايتام قيود الدفتر", count: q.data.journalOrphans?.length ?? 0 },
+        { label: "استلام غير مفوتر (GRNI)", count: q.data.unbilledGoodsReceipts?.length ?? 0 },
+        { label: "سلف وذمم الموظفين", count: q.data.employeeAdvances?.length ?? 0 },
+        { label: "الدفتر المزدوج", count: doubleEntryIssues },
       ]
     : [];
 
   return (
     <Card>
       <CardContent className="space-y-3 p-5">
-        <h2 className="flex items-center gap-2 text-sm font-semibold">
-          <ShieldCheck className="size-4 text-primary" aria-hidden /> فحص جودة البيانات (تدقيق التوافق)
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-semibold">
+            <ShieldCheck className="size-4 text-primary" aria-hidden /> فحص جودة البيانات (تدقيق التوافق)
+          </h2>
+          <span className="text-[11px] text-muted-foreground">نطاق الفحص: على مستوى الشركة كاملة (ارصدة حية)</span>
+        </div>
         {q.isLoading ? (
           <p className="text-sm text-muted-foreground">جارٍ الفحص…</p>
         ) : (
@@ -283,6 +348,46 @@ function QualityCheck({ enabled }: { enabled: boolean }) {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+        {q.data?.operationalAudit && (
+          <div className="grid gap-3 pt-2 border-t md:grid-cols-2">
+            <div className="space-y-1.5 rounded-md border p-3 text-xs">
+              <div className="font-semibold">سجل دفعات الاستيراد الاخيرة ({fmtAr(q.data.operationalAudit.importBatches.length)})</div>
+              {q.data.operationalAudit.importBatches.length === 0 ? (
+                <p className="text-muted-foreground">لا توجد دفعات استيراد مسجلة.</p>
+              ) : (
+                <div className="space-y-1 max-h-40 overflow-auto">
+                  {q.data.operationalAudit.importBatches.map((b) => (
+                    <div key={b.id} className="flex items-center justify-between gap-2 border-b border-dashed pb-1 last:border-0">
+                      <span className="truncate">{b.batchName} ({b.importType})</span>
+                      <span className="tabular-nums text-muted-foreground" dir="ltr">
+                        {fmtAr(b.successfulRows)}/{fmtAr(b.totalRows)} • {b.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="space-y-1.5 rounded-md border p-3 text-xs">
+              <div className="font-semibold">اوامر استبدال المبيعات المنفذة ({fmtAr(q.data.operationalAudit.exchangeCommands.length)})</div>
+              {q.data.operationalAudit.exchangeCommands.length === 0 ? (
+                <p className="text-muted-foreground">لا توجد اوامر استبدال مبيعات مسجلة.</p>
+              ) : (
+                <div className="space-y-1 max-h-40 overflow-auto">
+                  {q.data.operationalAudit.exchangeCommands.map((ex) => (
+                    <div key={ex.id} className="flex items-center justify-between gap-2 border-b border-dashed pb-1 last:border-0">
+                      <span className="truncate">
+                        {ex.originalInvoiceNumber ?? `#${ex.originalInvoiceId}`} ← {ex.replacementInvoiceNumber ?? `#${ex.replacementInvoiceId}`}
+                      </span>
+                      <span className="tabular-nums text-muted-foreground" dir="ltr">
+                        {ex.settlementKind} • {fmtAr(ex.deltaAmount)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
         {q.data && <p className="text-[11px] text-muted-foreground">آخر فحص: <span dir="ltr" className="tabular-nums">{fmtDateTime(q.data.runAt)}</span></p>}

@@ -191,7 +191,7 @@ export async function createPromotion(
     if (
       toWage &&
       toWage.payType === "hourly" &&
-      input.effectiveDate > todayUtcDate()
+      input.effectiveDate > baghdadToday()
     ) {
       const ratesChanged =
         JSON.stringify(fromWage.dayRates) !== JSON.stringify(toWage.dayRates);
@@ -301,7 +301,7 @@ export async function approvePromotion(id: number, actor: PromotionActor) {
     // effectiveDate (تدقيق ١٧/٧): كان يطبّق الراتب فوراً متجاهلاً تاريخاً مستقبلياً. الآن نطبّقه على
     // الموظف فقط إن حان التاريخ (≤ اليوم UTC)؛ وإلا نعتمد الترقية ونؤجّل التطبيق (appliedAt=null)
     // فتُطبَّق تلقائياً عند بلوغ تاريخها ضمن كنسة توليد الرواتب (applyDuePromotions).
-    const due = p.effectiveDate <= todayUtcDate();
+    const due = p.effectiveDate <= baghdadToday();
     await tx
       .update(employeePromotions)
       .set({
@@ -757,7 +757,7 @@ export async function completeTermination(id: number, actor: PromotionActor) {
     if (emp.employmentStatus === "terminated")
       throw new Error("الموظف منتهي الخدمة مسبقاً");
 
-    const clearance = await getEmployeeClearance(candidate.employeeId, scope);
+    const clearance = await getEmployeeClearance(candidate.employeeId, scope, tx);
     // تصفية البنود الحاجزة: السلف القائمة (OUTSTANDING_ADVANCE) تُعالجها تسوية نهاية الخدمة
     // مباشرة وذرياً عبر recognizeTerminationSettlementTx وterminationAdvanceAllocations،
     // بينما الورديات والعهد والأجهزة تظل حواجز ملزمة.

@@ -1,7 +1,11 @@
 // تقرير طلبات خدمة العملاء — توزيع الحالات (كلها بما فيها الملغاة) + قنوات الاستلام + ربحية المُسلَّم.
 // المصدر: reports.workOrdersReport. عرض + تصدير Excel (توزيع الحالات) + طباعة A4.
 import { useMemo, useState } from "react";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ReportShell, type KpiItem } from "@/components/reports/ReportShell";
 import { PeriodFilter, DEFAULT_PERIOD, type PeriodValue } from "@/components/reports/PeriodFilter";
@@ -9,7 +13,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { fmtAr } from "@/lib/money";
-import { exportRows } from "@/lib/export";
+import { exportSheets } from "@/lib/export";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { LoadingState, ErrorState } from "@/components/PageState";
 
@@ -40,11 +44,12 @@ export default function WorkOrdersReport() {
   const [period, setPeriod] = useState<PeriodValue>(DEFAULT_PERIOD);
   const [branchId, setBranchId] = useState<number | "">("");
 
+  const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
   const q = trpc.reports.workOrdersReport.useQuery({
     from: period.from,
     to: period.to,
-    branchId: branchId ? Number(branchId) : undefined,
+    branchId: resolveScopedBranchFilter(me.data, branchId),
   });
 
   const statusRows = q.data?.statusDistribution ?? [];
@@ -90,18 +95,59 @@ export default function WorkOrdersReport() {
   );
 
   const periodLabel = `${period.from} — ${period.to}`;
-  const branchLabel = branchId
-    ? (branches.data?.find((b) => b.id === branchId)?.name ?? String(branchId))
-    : "الكل";
+  const branchLabel = resolveScopedBranchLabel(me.data, branches.data, branchId, "الكل");
 
   function onExport() {
-    exportRows(statusRows, {
-      filename: `تقرير-طلبات-خدمة-العملاء-${period.from}-${period.to}`,
-      columns: [
-        { key: "label", header: "الحالة" },
-        { key: "count", header: "عدد الأوامر", map: (r) => r.count },
-      ],
-    });
+    const meta = [
+      { label: "الفترة", value: periodLabel },
+      { label: "الفرع", value: branchLabel },
+    ];
+    const deliveredRows = delivered
+      ? [
+          { metric: "اوامر مسلمة", value: delivered.count },
+          { metric: "ايراد المسلم (د.ع)", value: Number(delivered.totalRevenue) },
+          { metric: "تكلفة المواد (د.ع)", value: Number(delivered.totalMaterials) },
+          { metric: "تكلفة العمالة (د.ع)", value: Number(delivered.totalLabor) },
+          { metric: "مجمل ربح الاشغال (د.ع)", value: Number(delivered.grossProfit) },
+        ]
+      : [];
+    exportSheets(`تقرير-طلبات-خدمة-العملاء-${period.from}-${period.to}`, [
+      {
+        sheetName: "توزيع الحالات",
+        title: "تقرير اوامر الشغل — توزيع الحالات",
+        meta,
+        columns: [
+          { key: "label", header: "الحالة" },
+          { key: "count", header: "عدد الاوامر" },
+        ],
+        rows: statusRows as unknown as Record<string, unknown>[],
+        totalsRow: { label: "الاجمالي", count: totalCount },
+      },
+      {
+        sheetName: "حسب القناة",
+        title: "تقرير اوامر الشغل — التوزيع حسب القناة",
+        meta,
+        columns: [
+          { key: "label", header: "القناة" },
+          { key: "count", header: "عدد الاوامر" },
+        ],
+        rows: channelRows as unknown as Record<string, unknown>[],
+      },
+      ...(deliveredRows.length > 0
+        ? [
+            {
+              sheetName: "ربحية المسلم",
+              title: "تقرير اوامر الشغل — ايرادات وربحية الاوامر المسلمة",
+              meta,
+              columns: [
+                { key: "metric", header: "البند" },
+                { key: "value", header: "القيمة", money: true },
+              ],
+              rows: deliveredRows as unknown as Record<string, unknown>[],
+            },
+          ]
+        : []),
+    ]);
   }
 
   function onPrint() {
@@ -143,10 +189,14 @@ export default function WorkOrdersReport() {
           <PeriodFilter value={period} onChange={setPeriod} />
           <div className="flex flex-col gap-1">
             <label className="text-[11px] text-muted-foreground">الفرع</label>
-            <AppSelect className="h-9" value={String(branchId)} onValueChange={(next) => setBranchId(next ? Number(next) : "")}>
-              <option value="">الكل</option>
-              {branches.data?.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
-            </AppSelect>
+            <ScopedBranchSelect
+              className="h-9"
+              user={me.data}
+              branches={branches.data}
+              value={String(branchId)}
+              onValueChange={(next) => setBranchId(next ? Number(next) : "")}
+              allOptionLabel="الكل"
+            />
           </div>
         </div>
       }

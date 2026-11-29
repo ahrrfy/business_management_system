@@ -240,19 +240,20 @@ export async function shiftOpenToCanvas(
   if (typeof document === "undefined") return null;
   await ensureFonts();
 
+  const date    = fmtDate(d.openedAt);
+  const time    = fmtDateTime(d.openedAt).split("، ")[1] ?? "—";
+  const printed = fmtDateTime(d.openedAt);
+
   const estH = 1500;
   const canvas = document.createElement("canvas");
-  canvas.width = W; canvas.height = estH;
+  canvas.width = W;
+  canvas.height = estH;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, estH);
   ctx.fillStyle = "#000";
   (ctx as unknown as { direction: string }).direction = "rtl";
   ctx.textBaseline = "alphabetic";
-
-  const date    = fmtDate(d.openedAt);
-  const time    = fmtDateTime(d.openedAt).split("، ")[1] ?? "—";
-  const printed = fmtDateTime(d.openedAt);
 
   let y = PAD;
   y = await drawHeader(ctx, y);
@@ -267,7 +268,6 @@ export async function shiftOpenToCanvas(
   y = metaRow(ctx, y, "الفرع", d.branchName);
   y = metaRow(ctx, y, "طُبعت في", printed);
 
-  // كتلة الرصيد الافتتاحي المعكوسة الكبيرة
   y += 10;
   const balH = 130;
   invertedBlock(ctx, y, balH);
@@ -278,7 +278,6 @@ export async function shiftOpenToCanvas(
   ctx.fillStyle = "#000";
   y += balH + 16;
 
-  // صندوق تحقق الكاشير
   const vbH = 92;
   strokeBox(ctx, y, vbH, 2);
   ctx.fillStyle = "#000"; ctx.textAlign = "center";
@@ -294,7 +293,7 @@ export async function shiftOpenToCanvas(
   y += 16;
   y = drawFooter(ctx, y, CO.footer);
 
-  return { canvas, height: Math.min(Math.ceil(y) + 10, estH) };
+  return { canvas, height: Math.ceil(y) + 10 };
 }
 
 export async function shiftOpenToRaster(d: ShiftOpenData): Promise<Raster | null> {
@@ -325,15 +324,8 @@ export async function shiftCloseToCanvas(
   await ensureFonts();
 
   const payList = d.payments.filter((p) => !moneyInput(p.total).isZero());
-  const estH = 2200 + payList.length * 48;
-  const canvas = document.createElement("canvas");
-  canvas.width = W; canvas.height = estH;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, estH);
-  ctx.fillStyle = "#000";
-  (ctx as unknown as { direction: string }).direction = "rtl";
-  ctx.textBaseline = "alphabetic";
+  const hasCardRow = payList.some((p) => isCardPaymentMethod(p.method));
+  const cardImg = hasCardRow ? await loadImage(CARD_BRAND_LOGO_URL) : null;
 
   const openedStr = d.openedAt
     ? fmtDateTime(d.openedAt)
@@ -350,6 +342,30 @@ export async function shiftCloseToCanvas(
   const varLabel  = varIsZero ? "مطابق تماماً" : varDec.gt(0) ? "الفرق — زيادة" : "الفرق — عجز";
   const varVal    = varIsZero ? "صفر" : `${varDec.gt(0) ? "+" : "−"} ${fmt(varDec.abs().toFixed(2))} د.ع`;
 
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  const handoverMaxWidth = W - (PAD + 12) * 2;
+  const lineHeight = 30;
+  let referenceLines: string[] = [];
+  let statusLines: string[] = [];
+  let handoverH = 0;
+  if (d.treasuryReturn) {
+    ctx.font = "800 22px Cairo, sans-serif";
+    referenceLines = wrapMeasuredText(ctx, `رقم سند الترحيل: ${d.treasuryReturn.referenceNumber}`, handoverMaxWidth);
+    statusLines = wrapMeasuredText(ctx, "تم الترحيل إلى الخزينة تلقائياً عند إغلاق الوردية", handoverMaxWidth);
+    handoverH = 34 + lineHeight * (1 + referenceLines.length + statusLines.length) + 38;
+  }
+
+  const estH = 2200 + payList.length * 48 + (handoverH > 0 ? 80 + handoverH : 0);
+  canvas.width = W;
+  canvas.height = estH;
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, estH);
+  ctx.fillStyle = "#000";
+  (ctx as unknown as { direction: string }).direction = "rtl";
+  ctx.textBaseline = "alphabetic";
+
   let y = PAD;
   y = await drawHeader(ctx, y);
   y = drawBadge(ctx, y, "إغلاق الوردية", "تقرير نهاية اليوم — Z");
@@ -363,7 +379,6 @@ export async function shiftCloseToCanvas(
   y = metaRow(ctx, y, "الكاشير", d.cashierName, 48);
   y = metaRow(ctx, y, "الفرع", d.branchName, 48);
 
-  // ─── ملخّص المبيعات ───
   y += 6;
   y = sectionHdr(ctx, y, "ملخّص المبيعات");
   const bigRow = (label: string, value: string) => {
@@ -377,12 +392,10 @@ export async function shiftCloseToCanvas(
   bigRow("إجمالي المبيعات", `${fmt(d.salesTotal)} د.ع`);
   if (discounts.gt(0)) bigRow("إجمالي الخصومات", `${fmt(discounts.toFixed(2))} د.ع`);
   if (returns.gt(0)) bigRow("المرتجعات", `${fmt(returns.toFixed(2))} د.ع`);
-  // ش٤ (I14): إفصاح عرابين الطلبات غير المُثبَّتة — يفسّر نقداً في الدرج بلا فاتورة.
   if (moneyInput(d.heldDepositsCount).gt(0)) {
     bigRow(`عرابين طلبات لم تُثبَّت (${d.heldDepositsCount})`, `${fmt(d.heldDepositsTotal ?? 0)} د.ع`);
   }
 
-  // صافي المبيعات — كتلة معكوسة
   const netH = 56;
   invertedBlock(ctx, y, netH);
   ctx.fillStyle = "#fff";
@@ -391,7 +404,6 @@ export async function shiftCloseToCanvas(
   ctx.fillStyle = "#000";
   y += netH + 14;
 
-  // ─── تفصيل طرق الدفع ───
   y = sectionHdr(ctx, y, "تفصيل طرق الدفع");
   ctx.fillStyle = "#000"; ctx.font = "800 22px Cairo, sans-serif";
   ctx.textAlign = "right"; ctx.fillText("الطريقة", PAY_METHOD_R, y);
@@ -401,8 +413,6 @@ export async function shiftCloseToCanvas(
   if (payList.length === 0) {
     ctx.font = "600 22px Cairo, sans-serif"; ctx.textAlign = "center"; ctx.fillText("لا حركات", W / 2, y); y += 30;
   } else {
-    const hasCardRow = payList.some((p) => isCardPaymentMethod(p.method));
-    const cardImg = hasCardRow ? await loadImage(CARD_BRAND_LOGO_URL) : null;
     for (const p of payList) {
       const label = `${paymentMethodTerm(p.method)?.compact ?? p.method} ${p.direction === "IN" ? "وارد" : "صادر"}`;
       const amt = p.direction === "OUT" ? `( ${fmt(p.total)} )` : fmt(p.total);
@@ -427,12 +437,10 @@ export async function shiftCloseToCanvas(
     }
   }
 
-  // ─── تسوية الصندوق النقدي ───
   y += 4;
   y = sectionHdr(ctx, y, "تسوية الصندوق النقدي");
   y = metaRow(ctx, y, "الرصيد الافتتاحي", `${fmt(d.openingBalance)} د.ع`, 48);
 
-  // النقد المتوقع — صندوق بارز
   const ecH = 64;
   strokeBox(ctx, y, ecH, 2);
   ctx.fillStyle = "#000";
@@ -440,7 +448,6 @@ export async function shiftCloseToCanvas(
   ctx.font = "900 26px Cairo, sans-serif"; ctx.textAlign = "left"; ctx.fillText(`${fmt(d.expectedCash)} د.ع`, PAD + 12, y + 42);
   y += ecH + 12;
 
-  // النقد المعدود — صندوق بارز أثقل
   const ccH = 64;
   strokeBox(ctx, y, ccH, 3);
   ctx.fillStyle = "#000";
@@ -448,7 +455,6 @@ export async function shiftCloseToCanvas(
   ctx.font = "900 26px Cairo, sans-serif"; ctx.textAlign = "left"; ctx.fillText(`${fmt(d.countedCash)} د.ع`, PAD + 12, y + 42);
   y += ccH + 16;
 
-  // الفرق — كتلة معكوسة
   const vH = !varIsZero ? 96 : 72;
   invertedBlock(ctx, y, vH);
   ctx.fillStyle = "#fff"; ctx.textAlign = "right";
@@ -460,13 +466,7 @@ export async function shiftCloseToCanvas(
 
   if (d.treasuryReturn) {
     y = sectionHdr(ctx, y, "ترحيل النقد إلى الخزينة");
-    ctx.font = "800 22px Cairo, sans-serif";
-    const handoverMaxWidth = W - (PAD + 12) * 2;
-    const referenceLines = wrapMeasuredText(ctx, `رقم سند الترحيل: ${d.treasuryReturn.referenceNumber}`, handoverMaxWidth);
-    const statusLines = wrapMeasuredText(ctx, "تم الترحيل إلى الخزينة تلقائياً عند إغلاق الوردية", handoverMaxWidth);
-    const lineHeight = 30;
-    const h = 34 + lineHeight * (1 + referenceLines.length + statusLines.length) + 38;
-    strokeBox(ctx, y, h, 2);
+    strokeBox(ctx, y, handoverH, 2);
     ctx.fillStyle = "#000";
     ctx.textAlign = "right";
     ctx.font = "800 22px Cairo, sans-serif";
@@ -480,10 +480,9 @@ export async function shiftCloseToCanvas(
       handoverY += lineHeight;
       ctx.fillText(line, W - PAD - 12, handoverY);
     }
-    y += h + 16;
+    y += handoverH + 16;
   }
 
-  // الإجمالي الكبير — كتلة معكوسة
   const totH = 130;
   invertedBlock(ctx, y, totH);
   ctx.fillStyle = "#fff"; ctx.textAlign = "center";
@@ -502,7 +501,7 @@ export async function shiftCloseToCanvas(
 
   y = drawFooter(ctx, y, "نهاية الوردية — شكراً");
 
-  return { canvas, height: Math.min(Math.ceil(y) + 10, estH) };
+  return { canvas, height: Math.ceil(y) + 10 };
 }
 
 export async function shiftCloseToRaster(d: ShiftCloseData): Promise<Raster | null> {

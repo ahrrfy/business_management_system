@@ -131,34 +131,13 @@ export const customerRouter = router({
         .optional(),
     )
     .query(async ({ input, ctx }) => {
-      const city = input?.city?.trim();
-      if (!city) {
-        const res = await listCustomers(input ?? {});
-        return {
-          ...res,
-          rows: res.rows.map((r) => maskCustomerSensitive(r, ctx.user.role)),
-        };
-      }
-      // فلترة المدينة غير مدعومة في listCustomers (خدمة عملاء لا تخصّ هذه الشريحة) — نجلب حتى سقف
-      // الخدمة الأقصى (٢٠٠٠، محدود أصلاً) ونُصفّي/نُرقّم يدوياً هنا كي لا نمسّ customerService.ts.
-      // city مستبعَدة صراحةً (destructure) لا `city: undefined` — الأخيرة إبقاءٌ للمفتاح يفشل فحص
-      // TypeScript الزائد (listCustomers لا تعرف city) رغم أن القيمة undefined غير مؤذية وقت التشغيل.
-      const cityNeedle = city.toLowerCase();
-      const { city: _cityIgnored, ...listInput } = input ?? {};
-      const superset = await listCustomers({
-        ...listInput,
-        limit: 2000,
-        offset: 0,
+      const res = await listCustomers({
+        ...input,
+        city: input?.city?.trim() || undefined,
       });
-      const filtered = superset.rows.filter((r) =>
-        (r.city ?? "").toLowerCase().includes(cityNeedle),
-      );
-      const limit = input?.limit ?? 100;
-      const offset = input?.offset ?? 0;
-      const page = filtered.slice(offset, offset + limit);
       return {
-        rows: page.map((r) => maskCustomerSensitive(r, ctx.user.role)),
-        total: filtered.length,
+        ...res,
+        rows: res.rows.map((r) => maskCustomerSensitive(r, ctx.user.role)),
       };
     }),
 
@@ -243,6 +222,7 @@ export const customerRouter = router({
           userId: ctx.user.id,
           branchId,
           role: ctx.user.role,
+          isOwner: Boolean((ctx.user as { isOwner?: boolean }).isOwner),
         },
       );
       if (result.created && result.customerId != null) {
@@ -253,7 +233,7 @@ export const customerRouter = router({
           newValue: {
             name: result.name,
             phone: result.phone,
-            deferredEligible: true,
+            deferredEligible: result.deferredEligible,
           },
         });
       }
@@ -314,15 +294,16 @@ export const customerRouter = router({
       // الحقول المالية عن هذا المسار الجديد. كاشير الاستقبال لا يملك سلطة إدخال رصيد افتتاحي
       // عبر بوّابة workorders — سيكشف باباً ماليّاً غير مقصود. نجرّد openingBalance/Direction
       // لكل مَن لا يملك crm=FULL كذلك (المدير/الأدمن كما كان).
-      const elevated = ctx.user.role === "admin" || ctx.user.role === "manager";
+      const isOwner = Boolean((ctx.user as { isOwner?: boolean }).isOwner);
+      const elevated = isOwner || ctx.user.role === "admin" || ctx.user.role === "manager";
       const hasCrmWrite = userHasCrmWriteAccess(ctx.user);
       const safeInput = elevated
         ? input
         : hasCrmWrite
-          ? { ...input, creditLimit: "0" }
+          ? { ...input, creditLimit: "0.00" }
           : {
               ...input,
-              creditLimit: "0",
+              creditLimit: "0.00",
               openingBalance: undefined,
               openingBalanceDirection: undefined,
             };
@@ -330,6 +311,8 @@ export const customerRouter = router({
       const r = await createCustomer(safeInput, {
         userId: ctx.user.id,
         branchId,
+        role: ctx.user.role,
+        isOwner,
       });
       // إعادة تشغيل idempotent = لا كتابة جديدة ⇒ لا نكرّر سجلّ التدقيق.
       if (!r.idempotentReplay) {
@@ -380,17 +363,21 @@ export const customerRouter = router({
       const before = await getCustomer(input.customerId);
       // تعديل رصيدٍ افتتاحيٍّ قائم (يُزيح الرصيد الجاري) للأدمن/المدير وحدهما — غير المرتفعين يعدّلون
       // بقية الحقول بلا مسّ الرصيد (openingBalance=undefined ⇒ يتخطّاه updateCustomer).
-      const elevated = ctx.user.role === "admin" || ctx.user.role === "manager";
+      const isOwner = Boolean((ctx.user as { isOwner?: boolean }).isOwner);
+      const elevated = isOwner || ctx.user.role === "admin" || ctx.user.role === "manager";
       const safeInput = elevated
         ? input
         : {
             ...input,
+            creditLimit: undefined,
             openingBalance: undefined,
             openingBalanceDirection: undefined,
           };
       const res = await updateCustomer(safeInput, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
+        role: ctx.user.role,
+        isOwner,
       });
       await logAudit(ctx, {
         action: "customer.update",
@@ -423,7 +410,7 @@ export const customerRouter = router({
           district: input.district,
           customerType: input.customerType,
           defaultPriceTier: input.defaultPriceTier,
-          creditLimit: input.creditLimit,
+          creditLimit: safeInput.creditLimit,
           notes: input.notes,
         },
       });
@@ -616,11 +603,12 @@ export const customerRouter = router({
       z
         .object({
           customerId: z.number().int().positive().optional(),
+          branchId: z.number().int().positive().optional(),
           limit: z.number().int().positive().max(100).default(20),
         })
         .optional(),
     )
-    .query(async ({ input }) => listCustomerFeedback(input)),
+    .query(async ({ input, ctx }) => listCustomerFeedback(input, ctx.user)),
 
   /**
    * تسجيل تقييم أو شكوى للعميل مع تحليل المشاعر التلقائي
@@ -693,23 +681,6 @@ export const customerRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      // سقف مالي للكاشير (50,000 د.ع) — ما زاد يتطلب صلاحية مدير أو أدمن
-      const isElevatedRole = isElevated(ctx.user.role);
-      const amountDec = new Decimal(input.amount);
-      const CASHIER_GIFT_CAP = new Decimal(50000);
-
-      if (!isElevatedRole && amountDec.greaterThan(CASHIER_GIFT_CAP)) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: appErrorMessage({
-            what: "تجاوز السقف المالي المسموح لقسائم الترضية",
-            why: `سقف قسائم الهدية للكاشير هو 50,000 د.ع. المبلغ المطلوب (${amountDec.toFixed(0)} د.ع) يتطلب اعتماد مدير.`,
-            doThis:
-              "اطلب من مدير الفرع إصدار القسيمة أو قلل المبلغ إلى 50,000 د.ع أو أقل.",
-          }),
-        });
-      }
-
       const actor = {
         userId: ctx.user.id,
         branchId: ctx.user.branchId ?? null,

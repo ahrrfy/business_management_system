@@ -118,6 +118,13 @@ export default function SimpleProductForm({
   const [brand, setBrand] = useState("");
   const [modelName, setModelName] = useState("");
   const [description, setDescription] = useState("");
+  const [internalName, setInternalName] = useState("");
+  const [storeTitle, setStoreTitle] = useState("");
+  const [seoTitle, setSeoTitle] = useState("");
+  const [shortTitle, setShortTitle] = useState("");
+  const [posLabel, setPosLabel] = useState("");
+  const [invoiceLabel, setInvoiceLabel] = useState("");
+  const [marketingCopy, setMarketingCopy] = useState("");
   const [categoryId, setCategoryId] = useState<number | "">("");
   const [sku, setSku] = useState("");
 
@@ -145,7 +152,7 @@ export default function SimpleProductForm({
   const [consignment, setConsignment] = useState<ConsignmentValue>({ isConsignment: false, consignorId: null });
 
   // لقطةُ الاتّساخ المرجعية: الحالةُ الأوّلية، ثمّ **ما أُرسل فعلاً** بعد حفظٍ ناجح (سباق Codex #978).
-  const formSignature = JSON.stringify({ name, productType, brand, modelName, description, categoryId, sku, units, costPrice, stockByBranch, minStock, reorderPoint, isCustomizable, isActive, stockUsage, showInStore, consignment });
+  const formSignature = JSON.stringify({ name, productType, brand, modelName, description, internalName, storeTitle, seoTitle, shortTitle, posLabel, invoiceLabel, marketingCopy, categoryId, sku, units, costPrice, stockByBranch, minStock, reorderPoint, isCustomizable, isActive, stockUsage, showInStore, consignment });
   const liveSigRef = useRef(formSignature);
   liveSigRef.current = formSignature;
   const [initialSignature] = useState(formSignature);
@@ -357,6 +364,13 @@ export default function SimpleProductForm({
       brand: brand.trim() || null,
       modelName: modelName.trim() || null,
       description: description.trim() || null,
+      internalName: internalName.trim() || null,
+      storeTitle: storeTitle.trim() || null,
+      seoTitle: seoTitle.trim() || null,
+      shortTitle: shortTitle.trim() || null,
+      posLabel: posLabel.trim() || null,
+      invoiceLabel: invoiceLabel.trim() || null,
+      marketingCopy: marketingCopy.trim() || null,
       categoryId: categoryId === "" ? undefined : Number(categoryId),
       isCustomizable,
       isService: false,
@@ -372,9 +386,7 @@ export default function SimpleProductForm({
           minStock: clampInt(minStock),
           reorderPoint: clampInt(reorderPoint),
           isActive,
-          openingStockByBranch: branches
-            .map((b) => ({ branchId: b.id, qty: clampInt(stockByBranch[b.id] || "0") }))
-            .filter((x) => x.qty > 0),
+          openingStockByBranch: [],
           units: unitsPayload,
         },
       ],
@@ -425,6 +437,13 @@ export default function SimpleProductForm({
       setBrand("");
       setModelName("");
       setDescription("");
+      setInternalName("");
+      setStoreTitle("");
+      setSeoTitle("");
+      setShortTitle("");
+      setPosLabel("");
+      setInvoiceLabel("");
+      setMarketingCopy("");
       setCategoryId("");
       setSku("");
       setUnits(resetUnits);
@@ -444,6 +463,13 @@ export default function SimpleProductForm({
           brand: "",
           modelName: "",
           description: "",
+          internalName: "",
+          storeTitle: "",
+          seoTitle: "",
+          shortTitle: "",
+          posLabel: "",
+          invoiceLabel: "",
+          marketingCopy: "",
           categoryId: "",
           sku: "",
           units: resetUnits,
@@ -537,8 +563,14 @@ export default function SimpleProductForm({
             <AiProductContentAssistant
               facts={aiProductFacts}
               onApply={(draft) => {
-                setName(draft.seoTitle);
+                if (!name.trim()) setName(draft.seoTitle || draft.shortTitle);
                 setDescription(draft.description);
+                setSeoTitle(draft.seoTitle);
+                setStoreTitle(draft.seoTitle);
+                setShortTitle(draft.shortTitle);
+                setPosLabel(draft.posLabel);
+                setInvoiceLabel(draft.invoiceLabel);
+                setMarketingCopy(draft.marketingCopy);
               }}
             />
           </Field>
@@ -804,24 +836,10 @@ export default function SimpleProductForm({
               </div>
             </Field>
           </div>
-          <div className="flex flex-wrap gap-3 border-t pt-4">
-            {branchesQ.isLoading ? (
-              <p className="text-xs text-muted-foreground py-2">جارٍ تحميل الفروع…</p>
-            ) : branches.length === 0 ? (
-              <p className="text-xs text-muted-foreground py-2">لا توجد فروع مُعرَّفة — أضِف فرعاً أولاً.</p>
-            ) : (
-              branches.map((b) => (
-                <Field key={b.id} label={`مخزون · ${b.name}`}>
-                  <NumberInput
-                    value={stockByBranch[b.id] || ""}
-                    onChange={(val) => setStockByBranch((s) => ({ ...s, [b.id]: val }))}
-                    className="w-28 text-center"
-                    placeholder="0"
-                    ariaLabel={`مخزون افتتاحي — ${b.name}`}
-                  />
-                </Field>
-              ))
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+            <div className="rounded-md border bg-[var(--sem-info-bg)] px-3 py-2 text-xs text-[var(--sem-info)] max-w-2xl">
+              يعرف الصنف الجديد برصيد افتتاحي صفري وفق القاعدة المحاسبية. بعد الحفظ يمكنك تثبيت الرصيد الفعلي عبر فاتورة شراء او جرد افتتاحي معتمد او تسوية مخزون.
+            </div>
             <Field label="الحالة">
               <div className="flex items-center gap-2 h-9">
                 <Switch checked={isActive} onCheckedChange={setIsActive} />

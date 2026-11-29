@@ -146,7 +146,6 @@ export function QuranStationDrawer() {
                       type="button"
                       onClick={() => {
                         setReciter(r);
-                        if (isPlaying) playSurah(currentSurah.id, r.id);
                       }}
                       className={cn(
                         "shrink-0 px-2 py-0.5 rounded-md text-[10px] font-medium transition-colors border",

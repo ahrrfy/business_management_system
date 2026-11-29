@@ -38,7 +38,7 @@ import { AlertTriangle, Check, Copy, Monitor, Zap, KeyRound, Printer, RefreshCw,
 import { notify } from "@/lib/notify";
 import { printManagerBadge } from "@/lib/printing/managerBadge";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useRoute } from "wouter";
+import { Link, useLocation, useRoute, useSearch } from "wouter";
 import { ROLE_LABEL, ROLE_OPTIONS } from "@/lib/roles";
 import { EffectivePermissionsPanel } from "@/components/form/EffectivePermissionsPanel";
 import {
@@ -114,6 +114,10 @@ export default function UserEdit() {
   const [done, setDone] = useState("");
   const [loaded, setLoaded] = useState(false);
 
+  const search = useSearch();
+  const passwordResetCardRef = useRef<HTMLDivElement | null>(null);
+  const passwordResetButtonRef = useRef<HTMLButtonElement | null>(null);
+  const passwordResetFocusedRef = useRef(false);
   const [resetToken, setResetToken] = useState("");
   const [resetExpiresAt, setResetExpiresAt] = useState<Date | string | null>(null);
   const [resetMsg, setResetMsg] = useState("");
@@ -307,6 +311,19 @@ export default function UserEdit() {
   // Ctrl/⌘+S ⇒ حفظ. بلا onCancel/Esc عمداً — الشاشة مكتظّة بقوائم منسدلة (الدور/الفرع) وEsc
   // يتعارض مع إغلاقها (تحذير الهوك نفسه).
   useSaveShortcuts({ onSave: () => submit(), enabled: !update.isPending });
+
+  useEffect(() => {
+    const section = new URLSearchParams(search).get("section");
+    if (section !== "password-reset") {
+      passwordResetFocusedRef.current = false;
+      return;
+    }
+    if (passwordResetFocusedRef.current || detail.isLoading || !detail.data) return;
+    if (!passwordResetCardRef.current) return;
+    passwordResetFocusedRef.current = true;
+    passwordResetCardRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+    passwordResetButtonRef.current?.focus({ preventScroll: true });
+  }, [search, detail.isLoading, detail.data]);
 
   async function handleRoleChange(val: string) {
     const hasIndividualOverrides =
@@ -848,15 +865,15 @@ export default function UserEdit() {
       </form>
 
       <div className="grid gap-4 lg:grid-cols-2 items-start">
-        {/* إصدار رمز استعادة — المدير لا يرى كلمة المرور التي يختارها المستخدم. */}
-        <Card>
+        {/* اصدار رمز استعادة — المدير لا يرى كلمة المرور التي يختارها المستخدم. */}
+        <Card id="password-reset" ref={passwordResetCardRef}>
           <CardHeader><CardTitle className="text-base">استعادة كلمة المرور</CardTitle></CardHeader>
           <CardContent className="space-y-3">
             <p className="text-xs text-muted-foreground">
             أصدر رمزاً أحادي الاستخدام وأرسله للمستخدم عبر قناة موثوقة. يختار المستخدم كلمته
             الجديدة بنفسه من شاشة الدخول؛ لا يعرفها المدير. صلاحية الرمز 15 دقيقة.
           </p>
-            <Button type="button" variant="outline" onClick={() => void doIssueResetToken()} disabled={issueResetToken.isPending}>
+            <Button ref={passwordResetButtonRef} type="button" variant="outline" onClick={() => void doIssueResetToken()} disabled={issueResetToken.isPending}>
             {issueResetToken.isPending ? "جارٍ الإصدار…" : resetToken ? "إصدار رمز بديل" : "إصدار رمز استعادة"}
           </Button>
             {resetMsg && (

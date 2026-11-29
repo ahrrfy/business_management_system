@@ -31,7 +31,7 @@ import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { fmtAr } from "@/lib/money";
 import { Layers, Plus } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 type ProviderRow = RouterOutputs["digitalCards"]["providers"]["list"][number];
 
@@ -52,6 +52,11 @@ const SETTLEMENT_CYCLE: Record<string, string> = {
   MONTHLY: "شهري",
   ON_DEMAND: "عند الطلب",
 };
+const REFERENCE_POLICY: Record<string, string> = {
+  REQUIRED: "الزامي وفريد لكل عملية",
+  OPTIONAL: "اختياري عند توفره",
+  NONE: "غير مطلوب",
+};
 
 export default function DigitalProviders() {
   const digitalAccess = useDigitalGiftOperationAccess();
@@ -65,8 +70,22 @@ export default function DigitalProviders() {
   const [fType, setFType] = useState("TELECOM");
   const [fMode, setFMode] = useState("PREPAID");
   const [fCycle, setFCycle] = useState("ON_DEMAND");
+  const [fRefPolicy, setFRefPolicy] = useState<ProviderRow["referencePolicy"]>("REQUIRED");
   const [fThreshold, setFThreshold] = useState("0");
   const [fNotes, setFNotes] = useState("");
+  const providerDetail = digitalAccess.query(
+    "digitalCards.providers.get",
+    trpc.digitalCards.providers.get.useQuery(
+      { id: editId ?? 0 },
+      { enabled: digitalAccess.can("digitalCards.providers.get") && formOpen && editId != null },
+    ),
+  );
+  useEffect(() => {
+    if (editId != null && providerDetail.data?.id === editId) {
+      setFRefPolicy(providerDetail.data.referencePolicy);
+      setFCycle(providerDetail.data.settlementCycle);
+    }
+  }, [editId, providerDetail.data]);
   const [fLogoImages, setFLogoImages] = useState<ImageItem[]>([]);
 
   function invalidate() {
@@ -106,7 +125,7 @@ export default function DigitalProviders() {
   function openAdd() {
     setEditId(null);
     setFSupplierId(""); setFType("TELECOM"); setFMode("PREPAID");
-    setFCycle("ON_DEMAND"); setFThreshold("0"); setFNotes("");
+    setFCycle("ON_DEMAND"); setFRefPolicy("REQUIRED"); setFThreshold("0"); setFNotes("");
     setFLogoImages([]);
     setFormOpen(true);
   }
@@ -116,6 +135,7 @@ export default function DigitalProviders() {
     setFSupplierId(String(p.supplierId));
     setFType(p.providerType); setFMode(p.settlementMode);
     setFCycle(p.settlementCycle);
+    setFRefPolicy(p.referencePolicy);
     setFThreshold(p.lowBalanceThreshold); setFNotes(p.notes ?? "");
     setFLogoImages(toExistingImageItems(p.logoUrl));
     setFormOpen(true);
@@ -129,6 +149,7 @@ export default function DigitalProviders() {
       updateMut.mutate({
         id: editId,
         providerType: fType as ProviderRow["providerType"],
+        referencePolicy: fRefPolicy,
         settlementCycle: fCycle as ProviderRow["settlementCycle"],
         lowBalanceThreshold: fThreshold || "0",
         ...(logoUrl !== undefined ? { logoUrl } : {}),
@@ -137,13 +158,13 @@ export default function DigitalProviders() {
       return;
     }
     const supplierId = Number(fSupplierId);
-    if (!supplierId) return notify.err("اختر المورّد المرتبط بالمزوّد");
+    if (!supplierId) return notify.err("اختر المورد المرتبط بالمزود");
     createMut.mutate({
       supplierId,
       providerType: fType as ProviderRow["providerType"],
       settlementMode: fMode as ProviderRow["settlementMode"],
       recognitionMode: "PRINCIPAL_GROSS",
-      referencePolicy: "REQUIRED",
+      referencePolicy: fRefPolicy,
       settlementCycle: fCycle as ProviderRow["settlementCycle"],
       lowBalanceThreshold: fThreshold || "0",
       ...(logoUrl ? { logoUrl } : {}),
@@ -371,8 +392,11 @@ export default function DigitalProviders() {
                   {Object.entries(SETTLEMENT_CYCLE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                 </AppSelect>
               </div>
-              <div className="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
-                رقم العملية أو الاشتراك يُحفظ إلزامياً عند كل بيع للمطابقة وحفظ الحقوق.
+              <div className="space-y-1">
+                <label className="text-sm font-medium" htmlFor="dc-ref-policy">سياسة رقم المرجع</label>
+                <AppSelect id="dc-ref-policy" value={fRefPolicy} onValueChange={(v) => setFRefPolicy(v as ProviderRow["referencePolicy"])}>
+                  {Object.entries(REFERENCE_POLICY).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </AppSelect>
               </div>
             </div>
 

@@ -488,27 +488,21 @@ describe("Milestone 1: Attribution Helper Service (attribution.ts)", () => {
       });
     });
 
-    it("safely parses unusual or messy splitRatio strings with robust fallback", () => {
-      // garbage text falls back to standard 70/30
-      const resGarbage = parseSplitRatio("invalid:ratio");
-      expect(resGarbage.primaryPct.toString()).toBe("0.7");
-      expect(resGarbage.secondaryPct.toString()).toBe("0.3");
+    it("rejects malformed, out-of-range, negative, or zero-sum splitRatio strings with BAD_REQUEST and parses 1 as 1%", () => {
+      expect(() => parseSplitRatio("invalid:ratio")).toThrow();
+      expect(() => parseSplitRatio("70%-30%")).toThrow();
+      expect(() => parseSplitRatio("150")).toThrow();
+      expect(() => parseSplitRatio("-10")).toThrow();
+      expect(() => parseSplitRatio("-10/10")).toThrow();
+      expect(() => parseSplitRatio("0/0")).toThrow();
 
-      // out of range percentage (> 100 after / 100) falls back to standard 70/30
-      const resOutOfRange = parseSplitRatio("150");
-      expect(resOutOfRange.primaryPct.toString()).toBe("0.7");
-      expect(resOutOfRange.secondaryPct.toString()).toBe("0.3");
+      const onePct = parseSplitRatio("1");
+      expect(onePct.primaryPct.toString()).toBe("0.01");
+      expect(onePct.secondaryPct.toString()).toBe("0.99");
 
-      // zero-sum split ratio with negative component falls back to standard 70/30
-      const resZeroSumNeg = parseSplitRatio("-10/10");
-      expect(resZeroSumNeg.primaryPct.toString()).toBe("0.7");
-      expect(resZeroSumNeg.secondaryPct.toString()).toBe("0.3");
-
-      // "0/0" edge-case: parseFloat("0/0") yields 0, allocating 0% to primary and 100% to secondary
-      const resDiv0 = parseSplitRatio("0/0");
-      expect(resDiv0.primaryPct.toString()).toBe("0");
-      expect(resDiv0.secondaryPct.toString()).toBe("1");
-      expect(resDiv0.primaryPct.plus(resDiv0.secondaryPct).toString()).toBe("1");
+      const twoPct = parseSplitRatio("2");
+      expect(twoPct.primaryPct.toString()).toBe("0.02");
+      expect(twoPct.secondaryPct.toString()).toBe("0.98");
     });
   });
 });

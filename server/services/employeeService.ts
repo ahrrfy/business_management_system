@@ -14,7 +14,8 @@ import type { Tx } from "../db";
 import { requireDb, withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { toDbMoney } from "./money";
 import { extractInsertId } from "../lib/insertId";
-import { escapeLike } from "../lib/sqlLike";
+import { escLike, escapeLike } from "../lib/sqlLike";
+import { phoneSuffix10 } from "../lib/phone";
 import { assertNotLastActiveAdmin, createUserTx, type CreateUserInput } from "./userService";
 import { assertCanDisablePrivilegedUser } from "./userAdminPolicy";
 import { getEmployeeUsage, isFkBlocked, usageBlockMessage } from "./entityUsage";
@@ -61,17 +62,32 @@ export async function listEmployees(filters?: EmployeeFilters, scope: CompanyBra
   if (filters?.status) conds.push(eq(employees.employmentStatus, filters.status as never));
   if (filters?.payType) conds.push(eq(employees.payType, filters.payType as never));
   if (filters?.q) {
-    const t = `%${escapeLike(filters.q.trim())}%`;
-    conds.push(
-      or(
-        like(employees.firstName, t),
-        like(employees.fatherName, t),
-        like(employees.lastName, t),
-        like(employees.phone, t),
-        like(employees.nationalId, t),
-        like(employees.position, t),
-      ),
-    );
+    const qNorm = filters.q
+      .trim()
+      .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+      .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
+      .replace(/\s+/g, " ");
+    const t = `%${escapeLike(qNorm)}%`;
+    const tEsc = `%${escLike(qNorm)}%`;
+    const orConds = [
+      like(employees.firstName, t),
+      like(employees.fatherName, t),
+      like(employees.grandfatherName, t),
+      like(employees.lastName, t),
+      sql`CONCAT_WS(' ', NULLIF(${employees.firstName}, ''), NULLIF(${employees.fatherName}, ''), NULLIF(${employees.grandfatherName}, ''), NULLIF(${employees.lastName}, '')) LIKE ${tEsc} ESCAPE '!'`,
+      sql`CONCAT_WS(' ', NULLIF(${employees.firstName}, ''), NULLIF(${employees.fatherName}, ''), NULLIF(${employees.lastName}, '')) LIKE ${tEsc} ESCAPE '!'`,
+      sql`CONCAT_WS(' ', NULLIF(${employees.firstName}, ''), NULLIF(${employees.lastName}, '')) LIKE ${tEsc} ESCAPE '!'`,
+      like(employees.department, t),
+      like(employees.email, t),
+      like(employees.phone, t),
+      like(employees.nationalId, t),
+      like(employees.position, t),
+    ];
+    const suf = phoneSuffix10(qNorm);
+    if (suf) {
+      orConds.push(sql`${employees.phone} LIKE ${`%${escLike(suf)}`} ESCAPE '!'`);
+    }
+    conds.push(or(...orConds));
   }
   const where = conds.length ? and(...conds) : undefined;
   const limit = Math.min(filters?.limit ?? 50, 200);
@@ -99,7 +115,54 @@ export async function listEmployees(filters?: EmployeeFilters, scope: CompanyBra
   };
 }
 
+export async function listPosSalesRepresentatives(scope: CompanyBranchScope = COMPANY_SCOPE) {
+  const db = requireDb();
+  const conds = [
+    eq(employees.isActive, true),
+    eq(employees.employmentStatus, "active"),
+    isNotNull(employees.userId),
+  ];
+  const scopedBranch = employeeScopeCondition(scope);
+  if (scopedBranch) conds.push(scopedBranch);
+  const rows = await db
+    .select({
+      id: employees.id,
+      userId: employees.userId,
+      firstName: employees.firstName,
+      fatherName: employees.fatherName,
+      grandfatherName: employees.grandfatherName,
+      lastName: employees.lastName,
+      department: employees.department,
+      position: employees.position,
+      branchName: branches.name,
+    })
+    .from(employees)
+    .leftJoin(branches, eq(employees.branchId, branches.id))
+    .where(and(...conds))
+    .orderBy(desc(employees.id))
+    .limit(200);
+
+  return {
+    rows: rows.map((r) => {
+      const fullName = fullEmployeeName(r);
+      return {
+        id: r.id,
+        userId: r.userId,
+        name: fullName,
+        fullName,
+        department: r.department ?? null,
+        position: r.position ?? r.department ?? null,
+        branchName: r.branchName ?? null,
+      };
+    }),
+  };
+}
+
 export async function getEmployee(id: number, scope: CompanyBranchScope = COMPANY_SCOPE, tx?: Tx) {
+  if (!tx) {
+    const { applyDueEmployeeTransfersTx } = await import("./employeeTransferService");
+    await withTx((t) => applyDueEmployeeTransfersTx(t, undefined, id)).catch(() => 0);
+  }
   const db = tx ?? requireDb();
   const [e] = await db
     .select({ ...getTableColumns(employees), branchName: branches.name })
@@ -155,14 +218,14 @@ export async function formOptions(scope: CompanyBranchScope = COMPANY_SCOPE) {
       .where(scope.branchId == null ? undefined : eq(branches.id, scope.branchId))
       .orderBy(branches.name),
     db
-      .select({ id: employees.id, firstName: employees.firstName, fatherName: employees.fatherName, grandfatherName: employees.grandfatherName, lastName: employees.lastName, position: employees.position })
+      .select({ id: employees.id, firstName: employees.firstName, fatherName: employees.fatherName, grandfatherName: employees.grandfatherName, lastName: employees.lastName, position: employees.position, hireDate: employees.hireDate })
       .from(employees)
       .where(and(...managerConditions))
       .orderBy(employees.firstName),
   ]);
   return {
     branches: brs,
-    managers: mgrs.map((m) => ({ id: m.id, name: fullEmployeeName(m), position: m.position })),
+    managers: mgrs.map((m) => ({ id: m.id, name: fullEmployeeName(m), position: m.position, hireDate: m.hireDate ?? null })),
   };
 }
 
@@ -358,6 +421,8 @@ export async function updateEmployee(
     const keptExempt = input.attendanceExempt === undefined ? !!e.attendanceExempt : !!input.attendanceExempt;
     const next = {
       ...base,
+      ...(input.salary === undefined ? { salary: e.salary } : {}),
+      ...(input.allowances === undefined ? { allowances: e.allowances } : {}),
       ...(input.dayRates === undefined ? { dayRates: e.dayRates } : {}),
       ...(input.workSchedule === undefined ? { workSchedule: e.workSchedule } : {}),
       attendanceExempt: input.payType === "hourly" ? false : keptExempt,
@@ -376,6 +441,9 @@ export async function updateEmployee(
     }
 
     await tx.update(employees).set(next).where(employeeByIdCondition(id, scope));
+    if (next.branchId !== undefined && next.branchId !== e.branchId && e.userId != null && next.branchId != null) {
+      await tx.update(users).set({ branchId: next.branchId }).where(eq(users.id, e.userId));
+    }
     const updated = await getEmployee(id, scope, tx);
     return {
       ...updated!,
@@ -463,7 +531,7 @@ export async function setEmploymentStatus(
     const [e] = await tx.select().from(employees).where(employeeByIdCondition(id, scope)).for("update").limit(1);
     if (!e) throw new TRPCError({ code: "NOT_FOUND", message: "الموظف غير موجود" });
     if (status === "terminated") {
-      const clearance = await getEmployeeClearance(id, scope);
+      const clearance = await getEmployeeClearance(id, scope, tx);
       if (!clearance.clearedToExit) {
         const blockingItems = clearance.items.filter((i) => i.severity === "BLOCKING");
         const summary = blockingItems.map((i) => i.label).join("، ");
@@ -478,54 +546,162 @@ export async function setEmploymentStatus(
       }
     }
 
+    const priorStatus = e.employmentStatus;
+    const priorTerminationDate = e.terminationDate ? String(e.terminationDate) : null;
+    const priorTerminationReason = e.terminationReason ?? null;
+
+    let resolvedActorRole = opts?.actorRole;
+    let resolvedActorIsOwner = opts?.actorIsOwner;
+    if (actorUserId != null && resolvedActorRole == null) {
+      const [actorRow] = await tx
+        .select({ role: users.role, isOwner: users.isOwner })
+        .from(users)
+        .where(eq(users.id, actorUserId))
+        .limit(1);
+      if (actorRow) {
+        resolvedActorRole = actorRow.role;
+        resolvedActorIsOwner = resolvedActorIsOwner ?? Boolean(actorRow.isOwner);
+      }
+    }
+    const hasExplicitActor =
+      actorUserId != null || resolvedActorRole != null || resolvedActorIsOwner != null;
+    const canReactivateTerminated =
+      !hasExplicitActor ||
+      resolvedActorIsOwner === true ||
+      resolvedActorRole === "admin" ||
+      resolvedActorRole === "manager";
+
+    if (status !== "terminated" && priorStatus === "terminated" && !canReactivateTerminated) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرح باعادة تفعيل موظف منتهي الخدمة",
+          why: "اعادة الموظف المفصول او المنتهية خدمته الى راس العمل محصورة بادارة الموارد البشرية او الادارة العليا",
+          doThis: "اطلب من مدير الموارد البشرية او مدير النظام مراجعة ملف الموظف واعادة تعيينه اصوليا",
+        }),
+      });
+    }
+
+    if (status !== "terminated") {
+      let userReactivated = false;
+      if (e.userId) {
+        const [u] = await tx
+          .select({
+            id: users.id,
+            role: users.role,
+            isOwner: users.isOwner,
+            isActive: users.isActive,
+            customRoleId: users.customRoleId,
+          })
+          .from(users)
+          .where(eq(users.id, e.userId))
+          .for("update")
+          .limit(1);
+        if (u) {
+          if (hasExplicitActor) {
+            assertCanDisablePrivilegedUser(
+              { role: resolvedActorRole, isOwner: resolvedActorIsOwner },
+              u,
+            );
+          }
+          if (status === "active" && priorStatus === "terminated" && canReactivateTerminated && !u.isActive) {
+            let roleAllowsActivation = true;
+            if (u.customRoleId != null) {
+              const [cr] = await tx
+                .select({ isActive: roles.isActive })
+                .from(roles)
+                .where(eq(roles.id, u.customRoleId))
+                .limit(1);
+              if (!cr || cr.isActive === false) {
+                roleAllowsActivation = false;
+              }
+            }
+            if (roleAllowsActivation) {
+              await tx.update(users).set({ isActive: true }).where(eq(users.id, e.userId));
+              userReactivated = true;
+            }
+          }
+        }
+      }
+
+      const cappedLinks = await tx
+        .select({
+          id: hrDeviceUsers.id,
+          deviceId: hrDeviceUsers.deviceId,
+          enrollId: hrDeviceUsers.enrollId,
+        })
+        .from(hrDeviceUsers)
+        .where(and(eq(hrDeviceUsers.employeeId, id), isNotNull(hrDeviceUsers.effectiveTo)))
+        .for("update");
+
+      const todayYmd = baghdadToday();
+      for (const link of cappedLinks) {
+        const [conflict] = await tx
+          .select({ id: hrDeviceUsers.id, employeeId: hrDeviceUsers.employeeId })
+          .from(hrDeviceUsers)
+          .where(
+            and(
+              eq(hrDeviceUsers.deviceId, link.deviceId),
+              eq(hrDeviceUsers.enrollId, link.enrollId),
+              isNotNull(hrDeviceUsers.employeeId),
+              ne(hrDeviceUsers.employeeId, id),
+              or(
+                isNull(hrDeviceUsers.effectiveTo),
+                sql`${hrDeviceUsers.effectiveTo} >= ${todayYmd}`,
+              ),
+            ),
+          )
+          .limit(1);
+        if (conflict) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تعارض في رقم بصمة جهاز الحضور",
+              why: `رقم البصمة (${link.enrollId}) على الجهاز #${link.deviceId} مسند حاليا للموظف #${conflict.employeeId}`,
+              doThis: "افصل او عدل ربط جهاز البصمة المتعارض من شاشة اجهزة الحضور قبل اعادة التفعيل",
+            }),
+          });
+        }
+      }
+
+      await tx
+        .update(employees)
+        .set({
+          employmentStatus: status,
+          isActive: true,
+          terminationDate: null,
+          terminationReason: null,
+        })
+        .where(employeeByIdCondition(id, scope));
+
+      let deviceLinksRestored = 0;
+      if (cappedLinks.length > 0) {
+        const restored = await tx
+          .update(hrDeviceUsers)
+          .set({ effectiveTo: null })
+          .where(and(eq(hrDeviceUsers.employeeId, id), isNotNull(hrDeviceUsers.effectiveTo)));
+        deviceLinksRestored = Number((restored as unknown as [{ affectedRows?: number }])[0]?.affectedRows ?? 0);
+      }
+      return {
+        userDisabled: false,
+        userReactivated,
+        priorStatus,
+        priorTerminationDate,
+        priorTerminationReason,
+        deviceLinksReleased: 0,
+        deviceLinksRestored,
+      };
+    }
+
     await tx
       .update(employees)
       .set({
         employmentStatus: status,
-        isActive: status !== "terminated",
-        terminationDate: status === "terminated" ? opts?.terminationDate ?? null : null,
-        terminationReason: status === "terminated" ? opts?.terminationReason ?? null : null,
+        isActive: false,
+        terminationDate: opts?.terminationDate ?? null,
+        terminationReason: opts?.terminationReason ?? null,
       })
       .where(employeeByIdCondition(id, scope));
-
-    /*
-     * **إعادةُ التفعيل ترفع الحدّ** (0207): الربط لم يعد يُقطع عند الإنهاء بل يُحدّ بـ`effectiveTo`،
-     * فصفُّه يبقى قائماً. وتركُ الحدّ مضروباً على موظفٍ عاد إلى رأس العمل يُهمل بصماته **صامتاً**
-     * — وهو نفس عطب «يومٍ يضيع بلا أثر» الذي جاء العمود لإصلاحه، معكوساً. يسبق العودةَ المبكرة
-     * عمداً: قبل 0207 كان القطع نهائياً فيلزم ربطٌ يدويّ جديد، والآن الصفّ حيٌّ فيلزم رفعُ حدّه.
-     */
-    if (status !== "terminated") {
-      if (status === "active" && e.userId) {
-        const [u] = await tx
-          .select({ id: users.id, customRoleId: users.customRoleId })
-          .from(users)
-          .where(eq(users.id, e.userId))
-          .limit(1);
-        let roleAllowsActivation = true;
-        if (u?.customRoleId != null) {
-          const [cr] = await tx
-            .select({ isActive: roles.isActive })
-            .from(roles)
-            .where(eq(roles.id, u.customRoleId))
-            .limit(1);
-          if (!cr || cr.isActive === false) {
-            roleAllowsActivation = false;
-          }
-        }
-        if (roleAllowsActivation) {
-          await tx.update(users).set({ isActive: true }).where(eq(users.id, e.userId));
-        }
-      }
-      const restored = await tx
-        .update(hrDeviceUsers)
-        .set({ effectiveTo: null })
-        .where(and(eq(hrDeviceUsers.employeeId, id), isNotNull(hrDeviceUsers.effectiveTo)));
-      return {
-        userDisabled: false,
-        deviceLinksReleased: 0,
-        deviceLinksRestored: Number((restored as unknown as [{ affectedRows?: number }])[0]?.affectedRows ?? 0),
-      };
-    }
 
     /*
      * إنهاء الخدمة يُغلق بابَي وصولٍ يبقيان مفتوحين لولا ذلك — ذرّياً مع تغيير الحالة:
@@ -591,6 +767,10 @@ export async function setEmploymentStatus(
     const deviceLinksReleased = Number((res as unknown as [{ affectedRows?: number }])[0]?.affectedRows ?? 0);
     return {
       userDisabled,
+      userReactivated: false,
+      priorStatus,
+      priorTerminationDate,
+      priorTerminationReason,
       deviceLinksReleased,
       deviceLinksRestored: 0,
     };

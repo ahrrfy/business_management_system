@@ -58,6 +58,48 @@ import {
 import { stripRecipeSelectionMeta } from "../../../shared/recipeVariantSelection";
 import type { SaleLineInput } from "../sale/types";
 import type { Actor } from "../tx";
+import {
+  loadCurrentOperationalAuthorityTx,
+  type CurrentOperationalAuthority,
+} from "../authorization/currentOperationalAuthority";
+
+export function assertDigitalDiscountWithinCaps(
+  authority: CurrentOperationalAuthority,
+  referenceGross: Decimal,
+  discountAmount: Decimal,
+  label: string,
+): void {
+  if (authority.isOwner || discountAmount.lte(0)) return;
+  const explicitMaxAmt = authority.explicitCaps?.maxDiscountAmountIqd;
+  if (explicitMaxAmt != null) {
+    const maxAmt = money(explicitMaxAmt);
+    if (discountAmount.gt(maxAmt)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: `خصم ${label} يتجاوز السقف المالي المسموح`,
+          why: `مبلغ الخصم اليدوي (${discountAmount.toFixed(2)} د.ع) يتجاوز سقف الخصم المعتمد (${maxAmt.toFixed(2)} د.ع)`,
+          doThis: "قلل قيمة الخصم ضمن السقف المسموح او اطلب اعتماد مدير يملك السقف المطلوب",
+        }),
+      });
+    }
+  }
+  const explicitMaxPct = authority.explicitCaps?.maxDiscountPercent;
+  if (referenceGross.gt(0) && explicitMaxPct != null) {
+    const pct = discountAmount.mul(100).div(referenceGross);
+    const maxPct = new Decimal(explicitMaxPct);
+    if (pct.gt(maxPct)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: `نسبة خصم ${label} تتجاوز السقف المسموح`,
+          why: `نسبة الخصم اليدوي (${pct.toFixed(2)}%) تتجاوز الحد الاقصى المعتمد (${maxPct.toFixed(2)}%)`,
+          doThis: "قلل نسبة الخصم ضمن السقف المسموح او اطلب اعتماد مدير يملك السقف المطلوب",
+        }),
+      });
+    }
+  }
+}
 
 export interface CheckoutSnapshotInput {
   branchId?: number;
@@ -473,6 +515,13 @@ export async function prepareCheckoutSnapshot(
       }
     }
 
+    const discountAuthorizerId =
+      input.priceApprovalCapability === VERIFIED_DIGITAL_PRICE_APPROVAL &&
+      input.priceApprovedBy != null
+        ? input.priceApprovedBy
+        : actor.userId;
+    const discountAuthority = await loadCurrentOperationalAuthorityTx(tx, discountAuthorizerId);
+
     for (let idx = 0; idx < preRegular.length; idx++) {
       const { line, variant, reference, price, priced } = preRegular[idx]!;
       const authPromo = !line.isGift ? authPromoByIdx.get(idx) : undefined;
@@ -505,6 +554,20 @@ export async function prepareCheckoutSnapshot(
         input.priceApprovalCapability !== VERIFIED_DIGITAL_PRICE_APPROVAL
       ) {
         checkoutError(`خصم «${variant.name}» يتطلب موافقة مدير`, "FORBIDDEN");
+      }
+      if (!line.isGift) {
+        const manualLineDiscount = Decimal.max(
+          money(0),
+          lineRefAfterPromo.minus(money(priced.total)),
+        );
+        if (manualLineDiscount.gt(0)) {
+          assertDigitalDiscountWithinCaps(
+            discountAuthority,
+            lineRefAfterPromo,
+            manualLineDiscount,
+            `«${variant.name}»`,
+          );
+        }
       }
       const hasExtraManualDiscount = money(priced.discountAmount).gt(
         recordedPromoDiscount,

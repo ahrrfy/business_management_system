@@ -37,7 +37,7 @@ import {
   hashStorefrontGuestTrackingToken,
   parseAndVerifyStorefrontGuestTrackingToken,
 } from "../lib/storefrontGuestTracking";
-import { baghdadToday } from "./businessDay";
+import { baghdadDateStr, baghdadToday } from "./businessDay";
 import { money, toDateStr } from "./money";
 import { loadVariantAvailability } from "./catalog/variantAvailability";
 import { storefrontPublishableCondition } from "./storefrontEligibilityService";
@@ -781,7 +781,7 @@ async function acceptLockedOfficialQuotation(
 
   if (
     quote.validUntil &&
-    toDateStr(new Date(quote.validUntil as unknown as string)) < baghdadToday()
+    baghdadDateStr(quote.validUntil as unknown as Date | string) < baghdadToday()
   ) {
     // وسم الانتهاء ليس بيعاً ولا حجزاً؛ يمنع تكرار محاولة قبول عرض فات موعده ويعطي الموظف
     // طابوراً صادقاً لإعادة التسعير.

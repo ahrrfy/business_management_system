@@ -39,7 +39,7 @@ assert.match(appLocations, /include\s+snippets\/alroya-spa-location\.conf;/, "fu
 assert.match(publicSite, /include\s+snippets\/alroya-spa-location\.conf;/, "public vhost must include only the shared SPA location after its API allowlist");
 assert.doesNotMatch(publicSite, /include\s+snippets\/alroya-app-locations\.conf;/, "public vhost must not re-import the generic /api/ location");
 
-const proxyPasses = appLocations.match(/proxy_pass\s+http:\/\/127\.0\.0\.1:3000;/g) ?? [];
+const proxyPasses = appLocations.match(/proxy_pass\s+(?:http:\/\/127\.0\.0\.1:3000|\$alroya_backend);/g) ?? [];
 const protectedLocations = appLocations.match(/include\s+snippets\/alroya-proxy-common\.conf;/g) ?? [];
 assert.ok(proxyPasses.length > 0, "shared application locations must proxy to Node");
 assert.equal(protectedLocations.length, proxyPasses.length, "every proxy_pass must include the shared proxy contract");

@@ -5,6 +5,7 @@ import Decimal from "decimal.js";
 import { and, asc, desc, eq, inArray, like, sql } from "drizzle-orm";
 import {
   branchStock,
+  goodsReceiptAccountingLinks,
   goodsReceiptItems,
   goodsReceiptReversalItems,
   goodsReceiptReversalRequestItems,
@@ -41,6 +42,7 @@ import {
   sha256,
   stableCanonical,
 } from "./grniAccounting";
+import { syncRequisitionReceiptProgressTx } from "./requisitions";
 import { assertPurchaseBranch } from "./internal";
 import { payloadHashMatches } from "../idempotency";
 
@@ -799,6 +801,15 @@ export async function createGoodsReceiptInTx(
       .update(purchaseOrders)
       .set({ status: fullyReceived ? "RECEIVED" : "CONFIRMED" })
       .where(eq(purchaseOrders.id, input.purchaseOrderId));
+    const receiptDeltaByRevItem = new Map<number, number>();
+    for (const { line, snapshot } of work) {
+      const accepted = Number(line.acceptedBaseQuantity ?? 0);
+      if (accepted > 0 && snapshot?.id != null) {
+        const revItemId = Number(snapshot.id);
+        receiptDeltaByRevItem.set(revItemId, (receiptDeltaByRevItem.get(revItemId) ?? 0) + accepted);
+      }
+    }
+    await syncRequisitionReceiptProgressTx(tx, input.purchaseOrderRevisionId, receiptDeltaByRevItem);
     await postGoodsReceiptGrniTx(tx, {
       goodsReceiptId,
       purchaseOrderId: input.purchaseOrderId,
@@ -825,6 +836,196 @@ export async function createGoodsReceipt(
   actor: Actor,
 ) {
   return withTx((tx) => createGoodsReceiptInTx(tx, input, actor));
+}
+
+export interface RecreateGoodsReceiptAfterReversalInput {
+  purchaseOrderId: number;
+  clientRequestId: string;
+  supplierDeliveryNote?: string | null;
+  notes?: string | null;
+  lines?: Array<{
+    purchaseOrderItemId: number;
+    acceptedBaseQuantity: number;
+    rejectedBaseQuantity?: number;
+    rejectionReason?: string | null;
+  }>;
+}
+
+export async function recreateGoodsReceiptAfterReversal(
+  input: RecreateGoodsReceiptAfterReversalInput,
+  actor: Actor,
+) {
+  const clientRequestId = requireText(input.clientRequestId, "مفتاح الطلب", 120);
+  const effectiveNotes =
+    input.notes?.trim() || "اعادة استلام محكومة بعد عكس اذن استلام سابق";
+  const effectiveDeliveryNote = input.supplierDeliveryNote?.trim() || null;
+  return withTx(async (tx) => {
+    const existingReplay = (
+      await tx
+        .select()
+        .from(goodsReceipts)
+        .where(eq(goodsReceipts.clientRequestId, clientRequestId))
+        .limit(1)
+    )[0];
+    if (existingReplay) {
+      assertPurchaseBranch(existingReplay, actor);
+      const headerMatches =
+        Number(existingReplay.purchaseOrderId) === Number(input.purchaseOrderId) &&
+        (existingReplay.supplierDeliveryNote ?? null) === effectiveDeliveryNote &&
+        (existingReplay.notes ?? null) === effectiveNotes;
+      let linesMatch = true;
+      if (headerMatches && input.lines && input.lines.length > 0) {
+        const persistedLines = (
+          await tx
+            .select({
+              purchaseOrderItemId: goodsReceiptItems.purchaseOrderItemId,
+              acceptedBaseQuantity: goodsReceiptItems.acceptedBaseQuantity,
+              rejectedBaseQuantity: goodsReceiptItems.rejectedBaseQuantity,
+              rejectionReason: goodsReceiptItems.rejectionReason,
+            })
+            .from(goodsReceiptItems)
+            .where(eq(goodsReceiptItems.goodsReceiptId, existingReplay.id))
+            .orderBy(asc(goodsReceiptItems.purchaseOrderItemId))
+        ).map((l) => ({
+          purchaseOrderItemId: Number(l.purchaseOrderItemId),
+          acceptedBaseQuantity: Number(l.acceptedBaseQuantity),
+          rejectedBaseQuantity: Number(l.rejectedBaseQuantity),
+          rejectionReason: l.rejectionReason?.trim() || null,
+        }));
+        const requestedLines = [...input.lines]
+          .map((l) => ({
+            purchaseOrderItemId: Number(l.purchaseOrderItemId),
+            acceptedBaseQuantity: Number(l.acceptedBaseQuantity),
+            rejectedBaseQuantity: Number(l.rejectedBaseQuantity ?? 0),
+            rejectionReason: l.rejectionReason?.trim() || null,
+          }))
+          .sort((a, b) => a.purchaseOrderItemId - b.purchaseOrderItemId);
+        linesMatch =
+          JSON.stringify(persistedLines) === JSON.stringify(requestedLines);
+      }
+      if (!headerMatches || !linesMatch) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: `تعذر حفظ اذن الاستلام — الاذن ${existingReplay.receiptNumber} مثبت سلفا بهذا المفتاح`,
+            why: "المفتاح نفسه ارسل بامر شراء او كميات او ملاحظات مختلفة عما ثبت مسبقا",
+            doThis: `افتح الاذن ${existingReplay.receiptNumber} لمراجعة ما ثبت او انشئ طلب استلام بمفتاح جديد`,
+          }),
+        });
+      }
+      return { ...existingReplay, idempotentReplay: true as const };
+    }
+
+    const [po] = await tx
+      .select()
+      .from(purchaseOrders)
+      .where(eq(purchaseOrders.id, input.purchaseOrderId))
+      .for("update")
+      .limit(1);
+    if (!po) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذر اعادة استلام امر الشراء",
+          why: `امر الشراء رقم ${input.purchaseOrderId} غير موجود`,
+          doThis: "تاكد من رقم امر الشراء وافتحه من قائمة اوامر الشراء",
+        }),
+      });
+    }
+    assertPurchaseBranch(po, actor);
+    if (po.status !== "CONFIRMED" || po.approvedRevisionId == null) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: `تعذر اعادة الاستلام على امر الشراء ${po.poNumber}`,
+          why: `حالة الامر الحالية (${po.status}) وليست في حالة مؤكد (CONFIRMED) بانتظار اعادة الاستلام`,
+          doThis: "تاكد من اعتماد عكس اذن الاستلام السابق اولا قبل طلب اعادة الاستلام",
+        }),
+      });
+    }
+    const [reversedGrn] = await tx
+      .select({ id: goodsReceipts.id })
+      .from(goodsReceipts)
+      .where(
+        and(
+          eq(goodsReceipts.purchaseOrderId, input.purchaseOrderId),
+          inArray(goodsReceipts.status, ["REVERSED", "PARTIALLY_REVERSED"]),
+        ),
+      )
+      .limit(1);
+    if (!reversedGrn) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: `تعذر اعادة الاستلام على امر الشراء ${po.poNumber}`,
+          why: "هذا المسار مخصص حصرا لاوامر الشراء المعتمدة التي سبق عكس اذن استلامها",
+          doThis: "اعتمد امر الشراء من مسار الاعتماد الاعتيادي او اعكس اذن الاستلام الخاطئ اولا",
+        }),
+      });
+    }
+
+    const poItems = await tx
+      .select()
+      .from(purchaseOrderItems)
+      .where(eq(purchaseOrderItems.purchaseOrderId, input.purchaseOrderId))
+      .orderBy(asc(purchaseOrderItems.id))
+      .for("update");
+    const existingAccepted = await tx
+      .select({
+        purchaseOrderItemId: goodsReceiptItems.purchaseOrderItemId,
+        accepted: sql<string>`COALESCE(SUM(${goodsReceiptItems.acceptedBaseQuantity} - ${goodsReceiptItems.reversedBaseQuantity} - ${goodsReceiptItems.returnedBaseQuantity}),0)`,
+      })
+      .from(goodsReceiptItems)
+      .innerJoin(goodsReceipts, eq(goodsReceipts.id, goodsReceiptItems.goodsReceiptId))
+      .where(eq(goodsReceipts.purchaseOrderId, input.purchaseOrderId))
+      .groupBy(goodsReceiptItems.purchaseOrderItemId);
+    const acceptedByItem = new Map(
+      existingAccepted.map((row) => [Number(row.purchaseOrderItemId), Number(row.accepted)]),
+    );
+
+    const lines =
+      input.lines && input.lines.length > 0
+        ? input.lines
+        : poItems
+            .map((item) => {
+              const remaining = Math.max(
+                0,
+                Number(item.baseQuantity) - (acceptedByItem.get(Number(item.id)) ?? 0),
+              );
+              return {
+                purchaseOrderItemId: Number(item.id),
+                acceptedBaseQuantity: remaining,
+                rejectedBaseQuantity: 0,
+              };
+            })
+            .filter((line) => line.acceptedBaseQuantity > 0);
+
+    if (lines.length === 0) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: `تعذر اعادة الاستلام على امر الشراء ${po.poNumber}`,
+          why: "لا توجد كميات متبقية غير مستلمة على بنود امر الشراء",
+          doThis: "حدث الشاشة للتحقق من حالة الاستلام الحالية للامر",
+        }),
+      });
+    }
+
+    return createGoodsReceiptInTx(
+      tx,
+      {
+        clientRequestId,
+        purchaseOrderId: input.purchaseOrderId,
+        purchaseOrderRevisionId: Number(po.approvedRevisionId),
+        expectedOrderVersion: Number(po.version),
+        supplierDeliveryNote: effectiveDeliveryNote,
+        notes: effectiveNotes,
+        lines,
+      },
+      actor,
+      { allowPurchaseOrderApproverForAutomaticPosting: true },
+    );
+  });
 }
 
 export async function requestGoodsReceiptReversal(
@@ -1375,7 +1576,7 @@ export async function decideGoodsReceiptReversal(
           ...(usdAmount == null
             ? {}
             : {
-                receivedUsd: sql`${purchaseOrderItems.receivedUsd} - ${toDbMoney(usdAmount)}`,
+                receivedUsd: sql`GREATEST(${purchaseOrderItems.receivedUsd} - ${toDbMoney(usdAmount)}, 0)`,
               }),
         })
         .where(
@@ -1417,6 +1618,33 @@ export async function decideGoodsReceiptReversal(
       .update(purchaseOrders)
       .set({ status: "CONFIRMED" })
       .where(eq(purchaseOrders.id, Number(receipt.purchaseOrderId)));
+    if (receipt.purchaseOrderRevisionId != null) {
+      const poItemsForRev = await tx
+        .select({ id: purchaseOrderItems.id, variantId: purchaseOrderItems.variantId, productUnitId: purchaseOrderItems.productUnitId })
+        .from(purchaseOrderItems)
+        .where(eq(purchaseOrderItems.purchaseOrderId, Number(receipt.purchaseOrderId)));
+      const revItems = await tx
+        .select({ id: purchaseOrderRevisionItems.id, variantId: purchaseOrderRevisionItems.variantId, productUnitId: purchaseOrderRevisionItems.productUnitId })
+        .from(purchaseOrderRevisionItems)
+        .where(eq(purchaseOrderRevisionItems.revisionId, Number(receipt.purchaseOrderRevisionId)));
+      const poItemById = new Map(poItemsForRev.map((p) => [Number(p.id), p]));
+      const negativeDelta = new Map<number, number>();
+      for (const { row, quantity: qty } of financialItems) {
+        if (qty <= 0) continue;
+        const poItem = poItemById.get(Number(row.receiptItem.purchaseOrderItemId));
+        if (!poItem) continue;
+        const matchedRevItem = revItems.find(
+          (ri) =>
+            Number(ri.variantId) === Number(poItem.variantId) &&
+            Number(ri.productUnitId) === Number(poItem.productUnitId),
+        );
+        if (matchedRevItem) {
+          const revItemId = Number(matchedRevItem.id);
+          negativeDelta.set(revItemId, (negativeDelta.get(revItemId) ?? 0) - qty);
+        }
+      }
+      await syncRequisitionReceiptProgressTx(tx, Number(receipt.purchaseOrderRevisionId), negativeDelta);
+    }
     await postGoodsReceiptReversalTx(tx, {
       goodsReceiptId: Number(receipt.id),
       reversalId,
@@ -1512,12 +1740,24 @@ export async function getGoodsReceipt(goodsReceiptId: number, actor: Actor) {
           item.variantName ||
           null,
       }));
-      const reversalRequests = await tx
-        .select()
-        .from(goodsReceiptReversalRequests)
-        .where(eq(goodsReceiptReversalRequests.goodsReceiptId, goodsReceiptId))
-        .orderBy(asc(goodsReceiptReversalRequests.requestedAt));
-      return { receipt, items, reversalRequests };
+      const [reversalRequests, reversals, accountingLinks] = await Promise.all([
+        tx
+          .select()
+          .from(goodsReceiptReversalRequests)
+          .where(eq(goodsReceiptReversalRequests.goodsReceiptId, goodsReceiptId))
+          .orderBy(asc(goodsReceiptReversalRequests.requestedAt)),
+        tx
+          .select()
+          .from(goodsReceiptReversals)
+          .where(eq(goodsReceiptReversals.goodsReceiptId, goodsReceiptId))
+          .orderBy(asc(goodsReceiptReversals.postedAt)),
+        tx
+          .select()
+          .from(goodsReceiptAccountingLinks)
+          .where(eq(goodsReceiptAccountingLinks.goodsReceiptId, goodsReceiptId))
+          .orderBy(asc(goodsReceiptAccountingLinks.createdAt)),
+      ]);
+      return { receipt, items, reversalRequests, reversals, accountingLinks };
     },
     { gate: "NONE" },
   );
@@ -1527,7 +1767,7 @@ export async function listGoodsReceipts(
   input: { branchId: number; purchaseOrderId?: number; limit?: number },
   actor: Actor,
 ) {
-  if (actor.role !== "admin" && actor.branchId !== input.branchId)
+  if (actor.role !== "admin" && !actor.isOwner && actor.branchId !== input.branchId)
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
@@ -1538,10 +1778,16 @@ export async function listGoodsReceipts(
     });
   const limit = Math.min(Math.max(input.limit ?? 100, 1), 200);
   return withTx(
-    (tx) =>
-      tx
-        .select()
+    async (tx) => {
+      const { getTableColumns } = await import("drizzle-orm");
+      return tx
+        .select({
+          ...getTableColumns(goodsReceipts),
+          poNumber: purchaseOrders.poNumber,
+          poStatus: purchaseOrders.status,
+        })
         .from(goodsReceipts)
+        .leftJoin(purchaseOrders, eq(purchaseOrders.id, goodsReceipts.purchaseOrderId))
         .where(
           and(
             eq(goodsReceipts.branchId, input.branchId),
@@ -1550,10 +1796,9 @@ export async function listGoodsReceipts(
               : eq(goodsReceipts.purchaseOrderId, input.purchaseOrderId),
           ),
         )
-        // الأحدث أولاً (مراجعة Codex على #1001): سقفٌ ٢٠٠ بلا ترقيمِ صفحات — ترتيبٌ تصاعديّ
-        // كان يُسقط أيّ إذنٍ جديد بعد أن يتجاوز الفرع ٢٠٠ إذن، فيصير غير قابلٍ للعكس أبداً.
         .orderBy(desc(goodsReceipts.receivedAt), desc(goodsReceipts.id))
-        .limit(limit),
+        .limit(limit);
+    },
     { gate: "NONE" },
   );
 }

@@ -58,6 +58,7 @@ import {
   type EvaluationItem,
 } from "@shared/promotionEngine";
 import { requireStorefrontContext } from "./storefrontContextService";
+import { resolveContractPrices } from "./contractPriceService";
 import { withTx } from "./tx";
 import {
   lockCouponForSale,
@@ -1183,6 +1184,7 @@ export async function priceOnlineOrderLines(
     coupon?: LockedCoupon | null;
     deliveryContext?: OnlineOrderDeliveryContext | null;
     allowStaffCatalogUnits?: boolean;
+    customerId?: number | null;
   },
 ): Promise<PricedOnlineOrderLines> {
   const unitIds = Array.from(
@@ -1237,6 +1239,12 @@ export async function priceOnlineOrderLines(
   const byUnit = new Map(rows.map((row) => [Number(row.productUnitId), row]));
   const todayYmd = todayYmdBaghdad();
 
+  const contractPrices =
+    options.customerId != null && options.customerId > 0
+      ? await resolveContractPrices(tx, options.customerId, unitIds, {
+          forUpdate: options.lock,
+        })
+      : new Map<number, string>();
   const customizationBatch = await loadOnlineOrderCustomizationBatch(tx, lines);
   const autoPromoSnapshot = await loadPromotionRuleSnapshot(tx, {
     branchId,
@@ -1264,6 +1272,7 @@ export async function priceOnlineOrderLines(
     PricedOnlineOrderLine & {
       isBaseUnit: boolean;
       isService: boolean;
+      hasContractPrice: boolean;
       baseRetailUnitPrice: string;
       automaticLineDiscount: string;
       automaticPromotionName: string | null;
@@ -1328,7 +1337,9 @@ export async function priceOnlineOrderLines(
         }),
       });
     }
-    const retail = round2(row.price);
+    const contractPriceStr = contractPrices.get(Number(row.productUnitId));
+    const hasContractPrice = contractPriceStr != null;
+    const retail = round2(contractPriceStr ?? row.price);
     const retailWithCustomization = round2(retail.plus(resolvedCustomization.priceDelta));
     if (!retailWithCustomization.isFinite() || retailWithCustomization.gt(MAX_ONLINE_ORDER_MONEY)) {
       throw customizationInputError(
@@ -1349,6 +1360,7 @@ export async function priceOnlineOrderLines(
       isBundle: row.isBundle === true,
       isService: row.isService === true,
       isBaseUnit: row.isBaseUnit !== false,
+      hasContractPrice,
       productUnitId: Number(row.productUnitId),
       quantity,
       baseQuantity: base.toNumber(),
@@ -1360,7 +1372,9 @@ export async function priceOnlineOrderLines(
       automaticPromotionName: null,
       couponLineDiscount: "0.00",
       wholesaleUnitPrice:
-        row.wholesalePrice == null ? null : round2(row.wholesalePrice).toFixed(2),
+        hasContractPrice || row.wholesalePrice == null
+          ? null
+          : round2(row.wholesalePrice).toFixed(2),
       // تُملأ بعد مقارنة مرشحي الجملة/العرض/الكوبون على مستوى السلة كاملة.
       discountPerUnit: "0.00",
       couponDiscountPerUnit: "0.00",
@@ -1421,7 +1435,7 @@ export async function priceOnlineOrderLines(
     isBaseUnit: item.isBaseUnit,
     isBundle: item.isBundle,
     isService: item.isService,
-    hasContractPrice: false,
+    hasContractPrice: item.hasContractPrice,
   }));
 
   const autoEngineRules = snapshotToEngineRules(autoPromoSnapshot)
@@ -1535,11 +1549,12 @@ export async function priceOnlineOrderLines(
   const totalOfferBenefit = offerDiscount.plus(offerShippingWaiver);
 
   let couponShippingWaiver = money(0);
+  const couponPartialShipDisc = round2(Decimal.max(0, money(options.coupon?.shippingDiscountAmount ?? 0)));
   if (
-    options.coupon?.freeShipping &&
-    couponEval?.freeShippingPromotion != null &&
     minSpendSatisfied &&
-    options.deliveryContext
+    options.deliveryContext &&
+    ((options.coupon?.freeShipping && couponEval?.freeShippingPromotion != null) ||
+      (!options.coupon?.freeShipping && couponPartialShipDisc.gt(0)))
   ) {
     const { actualDeliveryFee, freeShippingThreshold } = options.deliveryContext;
     const thresholdFree = Boolean(
@@ -1548,7 +1563,9 @@ export async function priceOnlineOrderLines(
       retailSubtotal.gte(freeShippingThreshold),
     );
     if (!thresholdFree && actualDeliveryFee.gt(0)) {
-      couponShippingWaiver = actualDeliveryFee;
+      couponShippingWaiver = options.coupon?.freeShipping
+        ? actualDeliveryFee
+        : round2(Decimal.min(actualDeliveryFee, couponPartialShipDisc));
     }
   }
 
@@ -1800,30 +1817,31 @@ export async function totalOnlineOrderQuote(
     ? money(applicableThresholdStr)
     : null;
   const freeThreshold = configuredThreshold?.gt(0) ? configuredThreshold : null;
-  if (couponShipping && money(couponShipping.shippingDiscountAmount).gt(0) && !couponShipping.freeShipping) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: appErrorMessage({
-        what: "تعذّر تطبيق خصم الشحن",
-        why: "الخصم الجزئي على أجور الشحن غير مدعوم في متجر التوصيل، الدعم مخصص للشحن المجاني الكامل",
-        doThis: "استخدم كوبون شحن مجاني كامل أو كوبون خصم على الأصناف",
-      }),
-    });
-  }
-
   const thresholdFree = Boolean(freeThreshold && eligibilitySubtotal.gte(freeThreshold));
   const offerFree = Boolean(offerFreeShipping && !thresholdFree && actualDeliveryFee.gt(0));
-  const couponFree = Boolean(
+  const couponFullFree = Boolean(
     couponShipping?.freeShipping && !thresholdFree && !offerFree && actualDeliveryFee.gt(0),
   );
+  const partialShipDiscount =
+    !thresholdFree &&
+    !offerFree &&
+    !couponFullFree &&
+    actualDeliveryFee.gt(0) &&
+    couponShipping &&
+    money(couponShipping.shippingDiscountAmount ?? 0).gt(0)
+      ? round2(Decimal.min(actualDeliveryFee, Decimal.max(0, money(couponShipping.shippingDiscountAmount ?? 0))))
+      : round2(money(0));
+  const couponFree = couponFullFree || (actualDeliveryFee.gt(0) && partialShipDiscount.gte(actualDeliveryFee));
 
   const deliveryFree = thresholdFree || offerFree || couponFree;
   if (deliveryFree) {
     customerDeliveryFee = round2(money(0));
+  } else if (partialShipDiscount.gt(0)) {
+    customerDeliveryFee = round2(Decimal.max(0, actualDeliveryFee.minus(partialShipDiscount)));
   }
 
-  const deliveryWaivedAmount = deliveryFree ? actualDeliveryFee : round2(money(0));
-  const couponDeliveryWaivedAmount = couponFree ? actualDeliveryFee : round2(money(0));
+  const couponDeliveryWaivedAmount = couponFullFree ? actualDeliveryFee : partialShipDiscount;
+  const deliveryWaivedAmount = thresholdFree || offerFree ? actualDeliveryFee : couponDeliveryWaivedAmount;
   const total = round2(subtotal.plus(customerDeliveryFee));
   if (!total.isFinite() || total.gt(MAX_ONLINE_ORDER_MONEY)) {
     throw new TRPCError({
@@ -1841,7 +1859,7 @@ export async function totalOnlineOrderQuote(
     deliveryFree,
     deliveryWaivedAmount: deliveryWaivedAmount.toFixed(2),
     couponDeliveryWaivedAmount: couponDeliveryWaivedAmount.toFixed(2),
-    couponShippingApplied: couponFree,
+    couponShippingApplied: couponFree || partialShipDiscount.gt(0),
     offerShippingApplied: offerFree,
     freeShippingThreshold: freeThreshold?.toFixed(2) ?? null,
     freeShippingRemaining: freeThreshold
@@ -1915,6 +1933,7 @@ export async function quoteOnlineOrder(
         {
           lock: false,
           coupon: lockedCoupon,
+          customerId: input.authenticatedCustomer?.customerId ?? null,
           deliveryContext: {
             actualDeliveryFee,
             freeShippingThreshold: freeThreshold,
@@ -1946,10 +1965,10 @@ export async function quoteOnlineOrder(
       const couponShipping =
         pricing.benefit.type === "COUPON" &&
         pricing.benefit.couponShippingActive &&
-        lockedCoupon?.freeShipping
+        (lockedCoupon?.freeShipping || money(lockedCoupon?.shippingDiscountAmount ?? 0).gt(0))
           ? {
-              freeShipping: true,
-              shippingDiscountAmount: lockedCoupon.shippingDiscountAmount,
+              freeShipping: Boolean(lockedCoupon?.freeShipping),
+              shippingDiscountAmount: lockedCoupon?.shippingDiscountAmount,
             }
           : null;
       const totals = await totalOnlineOrderQuote(
@@ -2222,9 +2241,11 @@ async function createOnlineOrderAttempt(
 
     // ② لقطة تسعير أولية لبناء متطلبات الأقفال. التثبيت المالي الوحيد أدناه يعيد
     // تشغيل المحرك نفسه بقراءة current مقفلة بعد قفل الوحدات.
+    const pricingCustomerId = input.authenticatedCustomer?.customerId ?? customerId;
     const initialPricing = await priceOnlineOrderLines(tx, branchId, normalizedLines, {
       lock: false,
       coupon: lockedCoupon,
+      customerId: pricingCustomerId,
       deliveryContext,
     });
     const items = initialPricing.items;
@@ -2244,7 +2265,7 @@ async function createOnlineOrderAttempt(
       tx,
       branchId,
       normalizedLines,
-      { lock: true, coupon: lockedCoupon, deliveryContext },
+      { lock: true, coupon: lockedCoupon, customerId: pricingCustomerId, deliveryContext },
     );
     const currentItems = currentPricing.items;
     requestedBaseByVariant.clear();
@@ -2398,10 +2419,10 @@ async function createOnlineOrderAttempt(
     const couponShipping =
       currentPricing.benefit.type === "COUPON" &&
       currentPricing.benefit.couponShippingActive &&
-      lockedCoupon?.freeShipping
+      (lockedCoupon?.freeShipping || money(lockedCoupon?.shippingDiscountAmount ?? 0).gt(0))
         ? {
-            freeShipping: true,
-            shippingDiscountAmount: lockedCoupon.shippingDiscountAmount,
+            freeShipping: Boolean(lockedCoupon?.freeShipping),
+            shippingDiscountAmount: lockedCoupon?.shippingDiscountAmount,
           }
         : null;
     const quoteTotals = await totalOnlineOrderQuote(

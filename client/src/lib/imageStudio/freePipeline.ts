@@ -94,31 +94,3 @@ export async function finishCutFromCutout(
   const { dataUrl, sizeKB } = await encodeCanvas(canvas);
   return { dataUrl, sizeKB, mode: useCut ? "CUT" : "FLATTEN", confidence, templateVersion: STUDIO_TEMPLATE.version };
 }
-
-/** مسار CUT الكامل: عزل الخلفية بـ@imgly ثم إكمال التركيب. يرمي إن تعذّر العزل (يلتقطه runFreeStudio). */
-export async function runFreeStudioCut(
-  sourceDataUrl: string,
-  opts: { forceFlatten?: boolean; preset?: StudioPreset } = {},
-): Promise<StudioResult> {
-  // تحميل كسول لـsegment/@imgly (النموذج الثقيل) — لا يدخل حزمة المسار الآمن FLATTEN.
-  const { removeBackgroundToDataUrl } = await import("./segment");
-  const cutoutDataUrl = await removeBackgroundToDataUrl(sourceDataUrl);
-  return finishCutFromCutout(cutoutDataUrl, sourceDataUrl, opts);
-}
-
-/**
- * الواجهة العليا: يجرّب CUT ثم **يتدهور بسلاسة لـFLATTEN** عند فشل العزل (نموذج غير محمَّل/متصفّح عاجز).
- * `safeOnly` ⇒ FLATTEN مباشرةً (بلا محاولة عزل). `forceFlatten` (قرطاسية) ⇒ يُمرَّر لتحليل القناع.
- */
-export async function runFreeStudio(
-  sourceDataUrl: string,
-  opts: { safeOnly?: boolean; forceFlatten?: boolean; preset?: StudioPreset } = {},
-): Promise<StudioResult> {
-  if (opts.safeOnly) return runFreeStudioFlatten(sourceDataUrl, { preset: opts.preset });
-  try {
-    return await runFreeStudioCut(sourceDataUrl, { forceFlatten: opts.forceFlatten, preset: opts.preset });
-  } catch (e) {
-    console.warn("[imageStudio] تعذّر مسار CUT (عزل)، السقوط للمسار الآمن FLATTEN:", e);
-    return runFreeStudioFlatten(sourceDataUrl, { preset: opts.preset });
-  }
-}

@@ -13,6 +13,7 @@ import { useEffect } from "react";
 import type {
   OfflineCatalogRow,
   OfflineCatalogSnapshot,
+  OfflineContractPriceRow,
   OfflineCustomersSnapshot,
   OfflinePriceTier,
   OfflineStockRow,
@@ -30,6 +31,7 @@ import { resolveOfflineBarcodeRows } from "./barcodeResolution";
 
 const META_CATALOG_VERSION = "catalogVersion";
 const META_ACTIVE_PROMOTIONS = "activePromotions";
+const META_CONTRACT_PRICES = "contractPrices";
 const META_CUSTOMERS_VERSION = "customersVersion";
 const META_STOCK_BRANCH = "stockBranchId";
 const META_LAST_SYNC = "lastSyncAt";
@@ -69,6 +71,10 @@ export async function syncOfflineCache(api: OfflineSyncApi, branchId: number): P
         await offlineDb.meta.put({
           key: META_ACTIVE_PROMOTIONS,
           value: JSON.stringify(snap.promotions ?? []),
+        });
+        await offlineDb.meta.put({
+          key: META_CONTRACT_PRICES,
+          value: JSON.stringify(snap.contractPrices ?? []),
         });
       });
       catalogRefreshed = true;
@@ -179,7 +185,6 @@ function tierPrice(row: OfflineCatalogRow, tier: OfflinePriceTier): string | nul
   return row.priceRetail;
 }
 
-/** قراءة قواعد العروض الترويجية المحفوظة محلياً لتقييم السلة في وضع الأوفلاين. */
 export async function loadOfflineActivePromotions(): Promise<PromotionRule[]> {
   try {
     const raw = await getMeta(META_ACTIVE_PROMOTIONS);
@@ -191,12 +196,34 @@ export async function loadOfflineActivePromotions(): Promise<PromotionRule[]> {
   }
 }
 
+export async function loadOfflineContractPrices(
+  customerId?: number | null,
+): Promise<Map<number, string>> {
+  const map = new Map<number, string>();
+  if (customerId == null || customerId <= 0) return map;
+  try {
+    const raw = await getMeta(META_CONTRACT_PRICES);
+    if (!raw) return map;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return map;
+    for (const row of parsed as OfflineContractPriceRow[]) {
+      if (Number(row.customerId) === Number(customerId) && row.price != null) {
+        map.set(Number(row.productUnitId), String(row.price));
+      }
+    }
+    return map;
+  } catch {
+    return map;
+  }
+}
+
 async function toPosRow(
   row: OfflineCatalogRow,
   tier: OfflinePriceTier,
   currentBranchId: number,
   cachedBranchId: number | null,
   activePromotions: PromotionRule[],
+  contractPrices: ReadonlyMap<number, string>,
 ): Promise<OfflinePosRow> {
   const stock = await offlineDb.stock.get(row.variantId);
   const qty = stock?.qty ?? 0;
@@ -204,7 +231,9 @@ async function toPosRow(
   const branchMatches = cachedBranchId != null && cachedBranchId === currentBranchId;
   const hasFreshAtp = stock?.availableBase != null;
   const availableBase = branchMatches && hasFreshAtp ? stock.availableBase! : null;
-  const price = tierPrice(row, tier);
+  const contractPrice = contractPrices.get(row.productUnitId) ?? null;
+  const isContractPrice = contractPrice != null;
+  const price = contractPrice ?? tierPrice(row, tier);
 
   let promotionId: number | null = null;
   let promotionName: string | null = null;
@@ -223,7 +252,7 @@ async function toPosRow(
           unitPrice: price,
           quantity: 1,
           isBaseUnit: row.isBaseUnit,
-          hasContractPrice: false,
+          hasContractPrice: isContractPrice,
           isBundle: row.isBundle,
           isGift: false,
           isService: false,
@@ -270,7 +299,7 @@ async function toPosRow(
     allowBackorder: row.allowBackorder,
     isCustomizable: row.isCustomizable,
     isPrintService: row.isPrintService,
-    isContractPrice: false,
+    isContractPrice,
     isBundle: row.isBundle,
     promotionId,
     promotionName,
@@ -293,7 +322,7 @@ export async function offlineSearchCatalog(
   query: string,
   tier: OfflinePriceTier,
   branchId: number,
-  opts?: { includePrintServices?: boolean; limit?: number },
+  opts?: { includePrintServices?: boolean; limit?: number; customerId?: number | null },
 ): Promise<OfflinePosRow[]> {
   const normalized = normalizeSearchText(query);
   const tokens = normalized.split(/\s+/).filter(Boolean).slice(0, 5);
@@ -320,22 +349,23 @@ export async function offlineSearchCatalog(
     return b.productId - a.productId;
   });
 
-  const [cachedBranch, activePromotions] = await Promise.all([
+  const [cachedBranch, activePromotions, contractPrices] = await Promise.all([
     getCachedStockBranchId(),
     loadOfflineActivePromotions(),
+    loadOfflineContractPrices(opts?.customerId),
   ]);
   return Promise.all(
     matches
       .slice(0, limit)
-      .map((row) => toPosRow(row, tier, branchId, cachedBranch, activePromotions)),
+      .map((row) => toPosRow(row, tier, branchId, cachedBranch, activePromotions, contractPrices)),
   );
 }
 
-/** مطابقة باركود (الأساسي أو أي بديل) بضربة فهرس multiEntry واحدة. */
 export async function offlineFindByBarcode(
   code: string,
   tier: OfflinePriceTier,
   branchId: number,
+  opts?: { customerId?: number | null },
 ): Promise<OfflinePosRow | null> {
   // (٤/٩) نُطبّع مُدخل المسح كما يُطبّعه المسارُ الأونلاين (`canonicalizeBarcodeInput`: تقليم + طيّ
   // الأرقام العربية-الهندية) لا مجرّد trim: باركودات اللقطة مخزَّنةٌ مُطبَّعةً (الكتابة تُطبّع دائماً)،
@@ -354,11 +384,12 @@ export async function offlineFindByBarcode(
   // محلّياً قد تكون غامضةً في الكتالوج الكامل ⇒ خطرُ حسمٍ خاطئ (§٥، أمسكته المراجعة العدائية). الكاشير
   // المنقطع يبحث يدوياً عن هذه الفئة النادرة (٢-٣ أصناف بحرفٍ بادئ)، والاتصالُ يحلّها تلقائياً.
   if (resolution.status !== "FOUND") return null;
-  const [cachedBranch, activePromotions] = await Promise.all([
+  const [cachedBranch, activePromotions, contractPrices] = await Promise.all([
     getCachedStockBranchId(),
     loadOfflineActivePromotions(),
+    loadOfflineContractPrices(opts?.customerId),
   ]);
-  return toPosRow(resolution.row, tier, branchId, cachedBranch, activePromotions);
+  return toPosRow(resolution.row, tier, branchId, cachedBranch, activePromotions, contractPrices);
 }
 
 /** آخر مزامنة ناجحة (ISO) — لصمّام «عمر الكاش» في الشريحة ٣ ولشاشة الحالة. */

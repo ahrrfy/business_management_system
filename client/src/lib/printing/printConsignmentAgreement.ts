@@ -2,7 +2,7 @@
 // مستند مستقلّ على نمط قوالب V2 (نفس الترويسة/الخط/الفوتر). يولّده النظام من حقول بطاقة المودِع؛
 // البنود الثابتة (ملكية البضاعة للمودِع حتى البيع، التلف على المكتبة) مطبوعة دائماً بقرار المالك.
 // كل حقل حرّ يمرّ عبر esc() (اسم/هاتف/عنوان/ملاحظات) — سطح الطباعة يفتح نافذة بسياق التطبيق (منع XSS).
-import { BRAND, CAIRO_FONT, CO, esc, logoUrl, openPrintWindow } from "./brand";
+import { BRAND, CAIRO_FONT, CO, FONT_ORIGIN, esc, logoUrl, openPrintWindow } from "./brand";
 
 export interface ConsignmentAgreementInput {
   supplierName: string;
@@ -72,7 +72,7 @@ ${CAIRO_FONT}
   .ft{margin-top:20px;border-top:1px solid ${BRAND.border};padding-top:8px;text-align:center;font-size:10.5px;color:${BRAND.textFaint}}
   @media print{body{background:#fff}.page{margin:0;box-shadow:none}@page{size:A4;margin:0}}
 </style></head>
-<body><div class="page">
+<body data-auto-print="true" data-print-delay="250"><div class="page">
   <div class="hd">
     <img src="${esc(logoUrl())}" alt="">
     <div class="co">${esc(CO.name)}<small>${esc(CO.sub)}</small></div>
@@ -92,7 +92,7 @@ ${CAIRO_FONT}
   </div>
   <div class="ft">${esc(CO.footerLine)}</div>
 </div>
-<script>window.onload=function(){setTimeout(function(){window.print()},300)}</script>
+<script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>
 </body></html>`;
 
   return openPrintWindow(html);

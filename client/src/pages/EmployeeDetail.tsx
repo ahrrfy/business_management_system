@@ -16,6 +16,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { confirm } from "@/lib/confirm";
 import { fmtDate } from "@/lib/date";
 import { EmpAvatar, EmploymentStatusBadge, iqd } from "@/lib/hr/ui";
+import { D } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { type EmployeeEducation, payTypeLabel, WEEK_DAYS } from "@shared/hr";
@@ -80,7 +81,7 @@ export default function EmployeeDetail() {
 
   const dayRates = (e.dayRates && typeof e.dayRates === "object" ? e.dayRates : {}) as Record<string, number>;
   const education = (Array.isArray(e.education) ? e.education : []) as EmployeeEducation[];
-  const grossMonthly = Number(e.salary ?? 0) + Number(e.allowances ?? 0);
+  const grossMonthly = D(e.salary ?? 0).plus(D(e.allowances ?? 0)).toFixed(2);
   const isTerminated = e.employmentStatus === "terminated";
 
   return (
@@ -109,6 +110,7 @@ export default function EmployeeDetail() {
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
             {can("employees.update") && <Link href={`/hr/employees/${id}/edit`}><Button variant="outline" size="sm">تعديل</Button></Link>}
+            {can("employees.clearance") && <Link href={`/hr/offboarding?employee=${id}`}><Button variant="outline" size="sm">فحص اخلاء الطرف</Button></Link>}
             {e.employmentStatus === "active" ? (
               <Button
                 variant="outline"
@@ -294,7 +296,12 @@ export default function EmployeeDetail() {
         </TabsContent>
 
         <TabsContent value="contracts">
-          <EmployeeContractsTab employeeId={id} />
+          <EmployeeContractsTab
+            employeeId={id}
+            defaultSalary={e.salary}
+            defaultAllowances={e.allowances}
+            defaultJobTitle={e.position}
+          />
         </TabsContent>
 
         <TabsContent value="custody">

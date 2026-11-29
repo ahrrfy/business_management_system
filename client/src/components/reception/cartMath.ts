@@ -152,7 +152,9 @@ export function effectivePrice(line: CartLine): number {
       ? D(line.customBasePrice ?? line.row.price).plus(D(line.custom.unitPrice)).toNumber()
       : Number(line.row.price ?? 0)
   );
-  if (line.disc && line.disc > 0) return base * (1 - line.disc / 100);
+  if (line.disc && line.disc > 0) {
+    return D(base).times(D(100).minus(line.disc)).div(100).toDecimalPlaces(4).toNumber();
+  }
   return base;
 }
 export function lineTotal(line: CartLine): number {
@@ -192,7 +194,7 @@ export function lineTotal(line: CartLine): number {
       return round2(afterPromo).toNumber();
     }
   }
-  return effectivePrice(line) * line.qty;
+  return round2(D(effectivePrice(line)).times(line.qty)).toNumber();
 }
 
 /**
@@ -369,9 +371,40 @@ export function withReceptionLineDiscount(line: CartLine, pct: number | null): C
   return { ...normalized, origPrice: normalized.origPrice ?? D(normalized.row.price).toNumber(), disc: Math.min(100, pct) };
 }
 
+export function cumulativeManualDiscountPct(line: CartLine, nextPct: number | null): number {
+  if (nextPct == null || nextPct <= 0) return 0;
+  const candidate = withReceptionLineDiscount(line, nextPct);
+  const nextNet = round2(D(lineTotal(candidate)));
+  let refGross: Decimal;
+  if (line.custom) {
+    const cBase = customizationBasePrice(line);
+    const refUnit = cBase != null ? D(cBase).plus(D(line.custom.unitPrice)) : D(line.origPrice ?? 0);
+    refGross = round2(refUnit.times(line.qty));
+  } else {
+    const listUnit = D(line.couponPriceSnapshot ?? line.row.price ?? 0);
+    const listGross = round2(listUnit.times(line.qty));
+    const promo = officialReceptionPromoInfo(line);
+    if (promo && promo.promoDiscountD.gt(0)) {
+      refGross = Decimal.max(D(0), round2(listGross.minus(promo.promoDiscountD)));
+    } else if (line.row.promotionEffectivePrice != null && line.couponPriceSnapshot == null) {
+      refGross = round2(D(line.row.promotionEffectivePrice).times(line.qty));
+    } else {
+      refGross = listGross;
+    }
+    if (line.origPrice != null) {
+      const origGross = round2(D(line.origPrice).times(line.qty));
+      if (origGross.gt(refGross)) refGross = origGross;
+    }
+  }
+  if (refGross.lte(0) || nextNet.gte(refGross)) return nextPct;
+  const totalPct = refGross.minus(nextNet).div(refGross).times(100).toDecimalPlaces(2).toNumber();
+  return Math.max(nextPct, totalPct);
+}
+
 export function withReceptionLineQty(line: CartLine, rawQty: number): CartLine {
   if (line.digital) return line;
-  const nextQty = Math.max(1, Math.trunc(rawQty) || 1);
+  const sanitized = Number.isFinite(rawQty) && rawQty > 0 ? D(rawQty).toDecimalPlaces(3).toNumber() : 1;
+  const nextQty = line.custom ? Math.max(1, Math.round(sanitized) || 1) : (sanitized > 0 ? sanitized : 1);
   if (nextQty === line.qty) return line;
   if (line.draftLineDiscount != null && line.qty > 0) {
     const scaled = round2(D(line.draftLineDiscount).times(nextQty).div(line.qty));

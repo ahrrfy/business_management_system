@@ -239,7 +239,9 @@ export async function getTrialBalance(input: {
     .orderBy(asc(accounts.sortOrder), asc(accounts.code));
 
   const branchClause =
-    input.branchId == null ? sql`` : sql` AND je.branchId = ${input.branchId}`;
+    input.branchId == null
+      ? sql``
+      : sql` AND COALESCE(jl.branchId, je.branchId) = ${input.branchId}`;
   const availabilityClause = availableFrom
     ? sql` AND je.entryDate >= ${availableFrom}`
     : sql``;

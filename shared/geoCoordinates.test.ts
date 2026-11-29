@@ -63,6 +63,9 @@ describe("shared/geoCoordinates", () => {
     expect(isAllowedGoogleMapsResolveUrl("http://maps.app.goo.gl/AbCdEf123456")).toBe(false);
     expect(isAllowedGoogleMapsResolveUrl("https://169.254.169.254/latest/meta-data")).toBe(false);
     expect(isAllowedGoogleMapsResolveUrl("https://evil.example.com/maps")).toBe(false);
+    expect(isAllowedGoogleMapsResolveUrl("https://www.google.com/search?q=baghdad")).toBe(false);
+    expect(isAllowedGoogleMapsResolveUrl("https://google.com/url?q=https://example.com")).toBe(false);
+    expect(isAllowedGoogleMapsResolveUrl("https://www.google.com/maps/place/Baghdad")).toBe(true);
     expect(buildGoogleMapsUrl("33.315241", "44.366067")).toBe(
       "https://www.google.com/maps/search/?api=1&query=33.315241,44.366067",
     );

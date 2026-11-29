@@ -41,6 +41,7 @@ import {
   usePurchaseNewHydrationEffects,
 } from "@/components/purchases/PurchaseNewOrderSections";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { canViewOperationData } from "@shared/operationPermissions";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -156,6 +157,7 @@ export default function PurchaseNew() {
 
   /* ─── server data ──────────────────────────────────────────────── */
   const me = trpc.auth.me.useQuery();
+  const showCost = Boolean(me.data && canViewOperationData(me.data, "purchaseCost"));
   const branches = trpc.branches.list.useQuery();
   const requisition = trpc.purchases.requisition.useQuery(
     { requisitionId: requisitionId ?? 1 },
@@ -348,7 +350,7 @@ export default function PurchaseNew() {
       supplierId: state.entityId ?? undefined,
       items: insightItems,
     },
-    { enabled: state.branchId > 0 && insightItems.length > 0 },
+    { enabled: showCost && state.branchId > 0 && insightItems.length > 0 },
   );
 
   // اسم المورّد للطباعة: الحالة تحمل المعرّف وحده (`entityId`) بينما ورقةُ أمر الشراء تُسلَّم
@@ -539,6 +541,12 @@ export default function PurchaseNew() {
     return {
       supplierId: state.entityId!,
       branchId: state.branchId,
+      orderDate: state.date || undefined,
+      expectedDeliveryDate: state.expectedDeliveryDate.trim() || undefined,
+      dueDate:
+        state.paymentTerms !== "CASH" && state.dueDate.trim()
+          ? state.dueDate.trim()
+          : null,
       taxRatePercent: state.taxEnabled ? round2(D(state.taxRatePercent || "0")).toFixed(2) : "0",
       settlementType: state.paymentTerms === "CASH" ? ("CASH" as const) : ("CREDIT" as const),
       ...(tenderState.payload ? { tender: tenderState.payload } : {}),
@@ -860,10 +868,13 @@ export default function PurchaseNew() {
 
   /* ─── keyboard shortcuts (F2/F4/F9/F12/Esc) ────────────────────── */
   const containerRef = useRef<HTMLDivElement>(null);
+  const handleSubmitRef = useRef(handleSubmit);
+  handleSubmitRef.current = handleSubmit;
+  const printOrderRef = useRef(printOrder);
+  printOrderRef.current = printOrder;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // F2 ⇒ تركيز شريط البحث داخل ProductTable
       if (e.key === "F2") {
         e.preventDefault();
         const input = containerRef.current?.querySelector<HTMLInputElement>(
@@ -872,16 +883,14 @@ export default function PurchaseNew() {
         input?.focus();
         return;
       }
-      // F4 ⇒ حفظ المسودة؛ الإرسال للاعتماد إجراء مستقل من قائمة المشتريات.
       if (e.key === "F4") {
         e.preventDefault();
-        if (!create.isPending) handleSubmit();
+        if (!create.isPending) handleSubmitRef.current();
         return;
       }
-      // F9 ⇒ طباعة مستند أمر الشراء (لا الصفحة كما هي).
       if (e.key === "F9") {
         e.preventDefault();
-        printOrder();
+        printOrderRef.current();
         return;
       }
       // F12 ⇒ تفريغ السلة وإعادة تهيئة (يحفظ الفرع)
@@ -987,7 +996,7 @@ export default function PurchaseNew() {
             branchId={state.branchId}
             tier={state.tier}
             invoiceType={INVOICE_TYPE}
-            showCost={true}
+            showCost={showCost}
             purchaseCurrency={state.currency}
             purchaseRate={state.agreedRate}
             purchasePriceInsights={priceInsights.data}
@@ -1077,7 +1086,7 @@ export default function PurchaseNew() {
           />
           <PurchaseNewSidebarCards
             currency={state.currency}
-            grandTotal={totals.grandTotal}
+            grandTotal={docTotals.total}
             agreedRate={state.agreedRate}
             landedGrand={landed.grand.toFixed(2)}
             hasLandedRate={landed.rate.gt(0)}

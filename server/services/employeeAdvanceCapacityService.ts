@@ -23,7 +23,7 @@ import {
 } from "./payrollLegalService";
 import {
   capPenaltyDeduction,
-  countDaysWithin,
+  countScheduledDaysWithin,
   periodAccrualDate,
 } from "./payroll/helpers";
 import { assertPeriodOpen } from "./periodLockService";
@@ -357,15 +357,21 @@ export async function getEmployeeAdvanceCapacityTx(
       (leave) =>
         !leave.paid && leave.from <= statement.to && leave.to >= statement.from,
     );
-    const unpaidLeaveDays = countDaysWithin(
+    const empSchedule =
+      employee.workSchedule && typeof employee.workSchedule === "object"
+        ? (employee.workSchedule as Record<string, { hours?: number } | number>)
+        : null;
+    const unpaidLeaveDays = countScheduledDaysWithin(
       unpaidLeaves,
       statement.from,
       statement.to,
+      empSchedule,
     );
-    const activeServiceDays = countDaysWithin(
+    const activeServiceDays = countScheduledDaysWithin(
       [{ from: statement.from, to: statement.to }],
       statement.from,
       statement.to,
+      empSchedule,
     );
     const grossSubjectToLeave = round2(
       statementEarnedCompensation.plus(approvedSpotBonuses),

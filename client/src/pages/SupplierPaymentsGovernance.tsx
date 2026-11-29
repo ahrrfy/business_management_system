@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearch } from "wouter";
 import { HandCoins } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { LoadingState } from "@/components/PageState";
@@ -25,8 +26,27 @@ export default function SupplierPaymentsGovernance() {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
-  const suppliers = trpc.suppliers.list.useQuery();
+  const canReadSuppliers = !!me.data && canLifecycleOperation(me.data, "suppliers.list", true);
+  const suppliers = trpc.suppliers.list.useQuery(undefined, { enabled: canReadSuppliers });
+  const searchStr = useSearch();
+  const initialQueryParams = useMemo(() => {
+    const sp = new URLSearchParams(searchStr);
+    const sId = Number(sp.get("supplierId"));
+    const poId = Number(sp.get("purchaseOrderId"));
+    return {
+      supplierId: Number.isInteger(sId) && sId > 0 ? String(sId) : "",
+      purchaseOrderId: Number.isInteger(poId) && poId > 0 ? poId : null,
+    };
+  }, [searchStr]);
   const [pickedBranchId, setPickedBranchId] = useState("");
+  const [selectedSupplierFilter, setSelectedSupplierFilter] = useState(
+    initialQueryParams.supplierId,
+  );
+  useEffect(() => {
+    if (initialQueryParams.supplierId) {
+      setSelectedSupplierFilter(initialQueryParams.supplierId);
+    }
+  }, [initialQueryParams.supplierId]);
 
   const canSwitchBranch =
     me.data?.branchId == null ||
@@ -66,23 +86,27 @@ export default function SupplierPaymentsGovernance() {
   const decisionBlockedReason =
     "يتطلب القرار تفويض اعتماد دفعة المورد أو اعتماد استرداد المورد بحسب نوع الطلب.";
   const queryBranchId = branchId === null ? 0 : branchId;
-  const enabled = queryBranchId > 0;
+  const enabled = queryBranchId > 0 && !!me.data;
+  const canReadPaymentSources = canLifecycleOperation(me.data, "supplierPayments.paymentSources", true) || canDecide;
+  const canReadRefundSources = canLifecycleOperation(me.data, "supplierPayments.refundSources", true) || canDecide;
+  const canReadPendingPayments = canLifecycleOperation(me.data, "supplierPayments.pendingPayments", true) || canDecide;
+  const canReadPendingRefunds = canLifecycleOperation(me.data, "supplierPayments.pendingRefunds", true) || canDecide;
   const paymentSourcesQuery = trpc.supplierPayments.paymentSources.useInfiniteQuery(
     { branchId: queryBranchId, limit: 100 },
-    { enabled, getNextPageParam: (last) => last.nextCursor ?? undefined },
+    { enabled: enabled && canReadPaymentSources, getNextPageParam: (last) => last.nextCursor ?? undefined },
   );
   const refundSourcesQuery = trpc.supplierPayments.refundSources.useInfiniteQuery(
     { branchId: queryBranchId, limit: 100 },
-    { enabled, getNextPageParam: (last) => last.nextCursor ?? undefined },
+    { enabled: enabled && canReadRefundSources, getNextPageParam: (last) => last.nextCursor ?? undefined },
   );
   const pendingPaymentsQuery = trpc.supplierPayments.pendingPayments.useQuery(
     { branchId: queryBranchId },
-    { enabled },
+    { enabled: enabled && canReadPendingPayments },
   );
   const pendingRefundsQuery =
     trpc.supplierPayments.pendingRefunds.useInfiniteQuery(
       { branchId: queryBranchId, limit: 100 },
-      { enabled, getNextPageParam: (last) => last.nextCursor ?? undefined },
+      { enabled: enabled && canReadPendingRefunds, getNextPageParam: (last) => last.nextCursor ?? undefined },
     );
   const supplierNames = useMemo(
     () =>
@@ -98,6 +122,7 @@ export default function SupplierPaymentsGovernance() {
         invoiceVersion: Number(row.version),
         supplierId: Number(row.supplierId),
         supplierLabel:
+          (row as { supplierName?: string | null }).supplierName ??
           supplierNames.get(Number(row.supplierId)) ??
           `مورد #${row.supplierId}`,
         currency: row.currency,
@@ -135,7 +160,9 @@ export default function SupplierPaymentsGovernance() {
         id: Number(row.id),
         requestedBy: Number(row.requestedBy),
         requestedAt: row.requestedAt,
-        title: "سداد فواتير مورد",
+        title: (row as { supplierName?: string | null }).supplierName
+          ? `سداد فواتير مورد — ${(row as { supplierName?: string | null }).supplierName}`
+          : "سداد فواتير مورد",
         reference: `SUP-${row.supplierId}`,
         reason: row.reason,
         amount: `${fmt(row.requestedAmount)} د.ع`,
@@ -154,8 +181,10 @@ export default function SupplierPaymentsGovernance() {
           id: Number(row.id),
           requestedBy: Number(row.requestedBy),
           requestedAt: row.requestedAt,
-          title: "استرداد دفعة مورد",
-          reference: `PAY-${row.supplierPaymentId}`,
+          title: (row as { supplierName?: string | null }).supplierName
+            ? `استرداد دفعة مورد — ${(row as { supplierName?: string | null }).supplierName}`
+            : "استرداد دفعة مورد",
+          reference: (row as { paymentNumber?: string | null }).paymentNumber || `PAY-${row.supplierPaymentId}`,
           reason: row.reason,
           amount: `${fmt(row.requestedAmount)} د.ع`,
           evidence: row.evidenceReference,
@@ -225,21 +254,36 @@ export default function SupplierPaymentsGovernance() {
         backHref="/purchases"
         backLabel="المشتريات"
         actions={
-          canSwitchBranch ? (
+          <div className="flex flex-wrap items-center gap-2">
             <AppSelect
-              value={pickedBranchId}
-              onValueChange={setPickedBranchId}
-              className="w-52"
-              aria-label="الفرع"
+              value={selectedSupplierFilter}
+              onValueChange={setSelectedSupplierFilter}
+              className="w-56"
+              aria-label="المورد"
             >
-              <option value="">اختر الفرع</option>
-              {(branches.data ?? []).map((row) => (
-                <option key={row.id} value={row.id}>
+              <option value="">كل الموردين</option>
+              {(suppliers.data ?? []).map((row) => (
+                <option key={row.id} value={String(row.id)}>
                   {row.name}
                 </option>
               ))}
             </AppSelect>
-          ) : undefined
+            {canSwitchBranch ? (
+              <AppSelect
+                value={pickedBranchId}
+                onValueChange={setPickedBranchId}
+                className="w-52"
+                aria-label="الفرع"
+              >
+                <option value="">اختر الفرع</option>
+                {(branches.data ?? []).map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {row.name}
+                  </option>
+                ))}
+              </AppSelect>
+            ) : null}
+          </div>
         }
       />
       <DecideInInboxNotice />
@@ -255,9 +299,31 @@ export default function SupplierPaymentsGovernance() {
       ) : (
         <SupplierPaymentsGovernanceWorkspace
           branchId={branchId}
-          paymentSources={paymentSources}
-          refundSources={refundSources}
-          pendingPayments={pendingPayments}
+          selectedSupplierId={
+            selectedSupplierFilter ? Number(selectedSupplierFilter) : null
+          }
+          initialPurchaseOrderId={initialQueryParams.purchaseOrderId}
+          paymentSources={
+            selectedSupplierFilter
+              ? paymentSources.filter(
+                  (row) => row.supplierId === Number(selectedSupplierFilter),
+                )
+              : paymentSources
+          }
+          refundSources={
+            selectedSupplierFilter
+              ? refundSources.filter(
+                  (row) => row.supplierId === Number(selectedSupplierFilter),
+                )
+              : refundSources
+          }
+          pendingPayments={
+            selectedSupplierFilter
+              ? pendingPayments.filter(
+                  (row) => row.reference === `SUP-${Number(selectedSupplierFilter)}`,
+                )
+              : pendingPayments
+          }
           pendingRefunds={pendingRefunds}
           currentUserId={me.data?.id}
           isOwner={me.data?.isOwner === true}

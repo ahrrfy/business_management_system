@@ -26,7 +26,6 @@ export const cashTransfersRouter = router({
         amount: moneyStr,
         notes: z.string().max(500).nullish(),
         clientRequestId: z.string().min(1).max(80),
-        confirmNegative: z.boolean().optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {

@@ -10,7 +10,7 @@ import { paymentMethodTerm } from "@shared/terms";
  * وخطّ التذييل الجديدة عبر brand.ts + docHtml.ts).
  */
 import { workOrderStatusLabel, workOrderStatusPrintColor } from "@shared/workOrderStatus";
-import { BRAND as B, CAIRO_FONT, CO, RECEIPT_PHONES, STOREFRONT_URL, esc, fmt, fmtC, openPrintWindow, logoUrl } from './brand';
+import { BRAND as B, CAIRO_FONT, CO, FONT_ORIGIN, RECEIPT_PHONES, STOREFRONT_URL, esc, fmt, fmtC, openPrintWindow, logoUrl } from './brand';
 import type { PrintWindowOptions } from "./brand";
 import { fmtQty } from '@shared/quantityFormat';
 import { variantDisplayName } from "@shared/variantDisplay";
@@ -53,9 +53,9 @@ import { labelDocHtml } from './labelDesign';
 
 // ─── إعدادات الشركة المشتركة (تُقرأ من settings مستقبلاً — الآن ثابتات brand.ts) ──
 const COMPANY_SETTINGS = {
-  taxId: CO.taxId,
-  commercialRegistry: CO.commercialRegistry,
-  chamberLicense: CO.chamberLicense,
+  get taxId() { return CO.taxId; },
+  get commercialRegistry() { return CO.commercialRegistry; },
+  get chamberLicense() { return CO.chamberLicense; },
 };
 
 /**
@@ -201,6 +201,10 @@ export async function printInvoiceA4(d: InvoicePrintData, options?: PrintWindowO
     customerName: d.customerName,
     customerAddress: d.customerAddress,
     customerPhone: d.customerPhone,
+    customerTaxId: d.customerTaxId ?? null,
+    notes: d.notes ?? null,
+    paymentMode: d.paymentMode ?? null,
+    collectCreditOnDelivery: d.collectCreditOnDelivery ?? null,
     paymentMethod: d.paymentMethod,
     paymentLegs: d.paymentLegs ?? null,
     copyLabel: d.copyLabel ?? null,
@@ -339,87 +343,6 @@ export async function printQuotation(d: QuotationPrintData): Promise<void> {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// ٣. أمر شراء — A4
-// ═══════════════════════════════════════════════════════════════════════════════
-
-export interface POPrintData {
-  poNumber: string;
-  poDate?: string | null;
-  expectedDate?: string | null;
-  supplierName?: string | null;
-  supplierPhone?: string | null;
-  supplierAddress?: string | null;
-  contactPerson?: string | null;
-  notes?: string | null;
-  items: {
-    productName: string;
-    unitName?: string | null;
-    quantity: string | number;
-    unitPrice: string | number;
-    total: string | number;
-  }[];
-  subtotal: string | number;
-  taxAmount?: string | number | null;
-  total: string | number;
-}
-
-export function printPO(d: POPrintData): void {
-  const cols = [
-    { key: 'name', label: 'المنتج' },
-    { key: 'unit', label: 'الوحدة', width: '14mm', align: 'center' as const },
-    { key: 'qty', label: 'الكمية', width: '14mm', align: 'center' as const },
-    { key: 'price', label: 'سعر الوحدة', width: '22mm', align: 'left' as const },
-    { key: 'amount', label: 'المبلغ', width: '26mm', align: 'left' as const, bold: true },
-  ];
-  const rows = d.items.map(it => ({
-    name: it.productName,
-    unit: it.unitName ?? '',
-    qty: fmtQty(it.quantity),
-    price: fmt(it.unitPrice),
-    amount: fmt(it.total),
-  }));
-
-  const suppFields = [
-    { label: 'الاسم', value: d.supplierName ?? '—' },
-    ...(d.supplierAddress ? [{ label: 'العنوان', value: d.supplierAddress }] : []),
-    ...(d.contactPerson ? [{ label: 'شخص التواصل', value: d.contactPerson }] : []),
-    ...(d.supplierPhone ? [{ label: 'الهاتف', value: d.supplierPhone }] : []),
-  ];
-  const orderFields = [
-    { label: 'رقم الأمر', value: d.poNumber },
-    ...(d.poDate ? [{ label: 'تاريخ الإصدار', value: d.poDate }] : []),
-    ...(d.expectedDate ? [{ label: 'التسليم المتوقع', value: d.expectedDate }] : []),
-  ];
-
-  const summaryItems = [
-    { label: 'المجموع الفرعي', value: fmtC(d.subtotal) },
-    ...(moneyInput(d.taxAmount).gt(0) ? [{ label: 'ضريبة القيمة المضافة', value: fmtC(d.taxAmount) }] : []),
-    { label: 'الإجمالي', value: fmtC(d.total), bold: true, large: true },
-  ];
-
-  const extraHeader = d.expectedDate ? [{ label: 'التسليم المتوقع', value: d.expectedDate }] : [];
-
-  const notesHtml = d.notes
-    ? `<div style="background:${B.bg};border:1px solid ${B.border};border-radius:4px;padding:3mm;margin-bottom:4mm;font-size:9.5px;">
-        <strong>ملاحظات: </strong>${esc(d.notes)}</div>`
-    : '';
-
-  const body = [
-    docHeader('أمر شراء', d.poNumber, d.poDate ?? undefined, extraHeader),
-    docMeta([
-      { title: 'معلومات المورد', fields: suppFields },
-      { title: 'تفاصيل الطلب', fields: orderFields },
-    ]),
-    docTable(cols, rows),
-    docSummary(summaryItems),
-    notesHtml,
-    docFooter(),
-  ].join('');
-
-  openPrintWindow(wrapA4Doc(`أمر شراء ${d.poNumber}`, body));
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
 // ٤. طلب خدمة — A4
 // ═══════════════════════════════════════════════════════════════════════════════
 
@@ -554,66 +477,6 @@ export function printCustomerStmt(d: CustomerStmtPrintData): boolean {
     closingBalance: d.closingBalance,
     settings: COMPANY_SETTINGS,
   });
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// كشف حساب جهة توصيل (COD) — A4: مدين=عهدة خرجت، دائن=مورَّد/مشطوب، + مستحقات الجهة (أجور)
-export interface DeliveryPartyStmtPrintData {
-  partyName: string;
-  partyType?: string | null;
-  partyPhone?: string | null;
-  fromDate?: string | null;
-  toDate?: string | null;
-  transactions: { date: string; ref: string; description: string; debit?: string | number | null; credit?: string | number | null; balance: string | number }[];
-  totalDispatched: string | number;
-  totalSettled: string | number;
-  totalFees: string | number;
-  closingBalance: string | number;
-}
-
-export function printDeliveryPartyStmt(d: DeliveryPartyStmtPrintData): void {
-  const cols = [
-    { key: 'date', label: 'التاريخ', width: '18mm', align: 'center' as const },
-    { key: 'ref', label: 'المرجع', width: '28mm' },
-    { key: 'desc', label: 'البيان' },
-    { key: 'debit', label: 'مدين (عهدة)', width: '22mm', align: 'left' as const },
-    { key: 'credit', label: 'دائن (مورَّد)', width: '22mm', align: 'left' as const },
-    { key: 'bal', label: 'العهدة', width: '22mm', align: 'left' as const, bold: true },
-  ];
-  const rows = d.transactions.map(t => ({
-    date: t.date, ref: t.ref, desc: t.description,
-    debit: t.debit ? fmt(t.debit) : '',
-    credit: t.credit ? fmt(t.credit) : '',
-    bal: fmt(t.balance),
-  }));
-  const partyFields = [
-    { label: 'الجهة', value: d.partyName },
-    ...(d.partyType ? [{ label: 'النوع', value: d.partyType }] : []),
-    ...(d.partyPhone ? [{ label: 'الهاتف', value: d.partyPhone }] : []),
-  ];
-  const summFields = [
-    { label: 'إجمالي العهدة (COD)', value: fmtC(d.totalDispatched) },
-    { label: 'إجمالي المورَّد/المشطوب', value: fmtC(d.totalSettled) },
-    { label: 'مستحقات الجهة (أجور)', value: fmtC(d.totalFees) },
-    { label: 'العهدة القائمة', value: fmtC(d.closingBalance) },
-  ];
-  const period = [d.fromDate, d.toDate].filter(Boolean).join(' — ');
-  const extraHeader = period ? [{ label: 'الفترة', value: period }] : [];
-  const summaryItems = [
-    { label: 'مستحقات الجهة (أجور توصيل)', value: fmtC(d.totalFees) },
-    { label: 'العهدة القائمة (مستحق المكتبة)', value: fmtC(d.closingBalance), bold: true, large: true },
-  ];
-  const body = [
-    docHeader('كشف حساب جهة توصيل', undefined, d.toDate ?? undefined, extraHeader),
-    docMeta([
-      { title: 'معلومات الجهة', fields: partyFields },
-      { title: 'ملخّص الحساب', fields: summFields },
-    ]),
-    docTable(cols, rows),
-    docSummary(summaryItems),
-    docFooter(),
-  ].join('');
-  openPrintWindow(wrapA4Doc(`كشف حساب — ${d.partyName}`, body));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1295,24 +1158,8 @@ ${CAIRO_FONT}
   }
 </style>
 </head>
-<body><main class="shift-close-report">${bodyContent}</main>
-<script>
-  (function () {
-    var images = Array.from(document.images).map(function (image) {
-      return image.complete
-        ? Promise.resolve()
-        : new Promise(function (resolve) {
-            image.addEventListener('load', resolve, { once: true });
-            image.addEventListener('error', resolve, { once: true });
-          });
-    });
-    var fonts = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
-    Promise.all([fonts].concat(images)).then(function () {
-      window.setTimeout(function () { window.focus(); window.print(); }, 100);
-    });
-    window.addEventListener('afterprint', function () { window.close(); }, { once: true });
-  })();
-</script>
+<body data-auto-print="true" data-auto-close="true" data-print-delay="100"><main class="shift-close-report">${bodyContent}</main>
+<script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>
 </body></html>`;
 }
 

@@ -90,12 +90,18 @@ export function RelatedProductStrip({
   onRecommendationClick: (recommendedProductId: number) => void;
 }) {
   const [priceFilter, setPriceFilter] = useState<PriceFilter>("ALL");
-  const filteredProducts = products.filter((product) =>
-    matchesPriceFilter(
-      Number(product.salePrice ?? product.price ?? 0),
-      priceFilter,
-    ),
-  );
+  const filteredProducts = products.filter((product) => {
+    const rawEffective = product.salePrice ?? product.price;
+    const numericPrice =
+      rawEffective == null || String(rawEffective).trim() === ""
+        ? null
+        : Number(rawEffective);
+    const onSale =
+      product.salePrice != null &&
+      product.price != null &&
+      Number(product.salePrice) < Number(product.price);
+    return matchesPriceFilter(numericPrice, priceFilter, onSale);
+  });
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef({
     active: false,

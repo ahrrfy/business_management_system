@@ -1,6 +1,7 @@
 // مواد خام لمنتقي وصفة خدمة الطباعة + قراءة صور منتج.
 import { and, asc, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
-import { productImages, productUnits, productVariants, products } from "../../../drizzle/schema";
+import { productImages, productUnitBarcodes, productUnits, productVariants, products } from "../../../drizzle/schema";
+import { canonicalizeBarcodeInput } from "@shared/barcodeNormalize";
 import { getDb } from "../../db";
 import { escLike } from "../../lib/sqlLike";
 import { notPrintService } from "./search";
@@ -37,12 +38,55 @@ export async function listMaterialsForRecipe(query?: string, limit = 100): Promi
     sql`(${products.stockUsage} IS NULL OR ${products.stockUsage} IN ('MATERIAL_ONLY', 'SALE_AND_MATERIAL'))`,
   ];
   const q = (query ?? "").trim();
+  const normCode = q ? canonicalizeBarcodeInput(q).toLowerCase() : "";
   if (q) {
-    // LIKE-ESCAPE (تدقيق ٢/٧): escLike يهرّب بـ«!» لكن العبارة كانت بلا ESCAPE '!' ⇒ الهروب مُعطَّل
-    // (أحرف البدل %/_ تُفسَّر، وحرف «!» يُطابَق حرفياً فيكسر البحث). نضيف ESCAPE '!' كباقي الاستعلامات.
     const like = `%${escLike(q)}%`;
-    conds.push(or(sql`${products.name} LIKE ${like} ESCAPE '!'`, sql`${productVariants.sku} LIKE ${like} ESCAPE '!'`)!);
+    conds.push(
+      or(
+        sql`${products.name} LIKE ${like} ESCAPE '!'`,
+        sql`${productVariants.sku} LIKE ${like} ESCAPE '!'`,
+        sql`${productVariants.variantName} LIKE ${like} ESCAPE '!'`,
+        sql`EXISTS (
+          SELECT 1 FROM ${productUnits} pu_bc
+          WHERE pu_bc.variantId = ${productVariants.id}
+            AND pu_bc.isActive = 1
+            AND (
+              pu_bc.barcode LIKE ${like} ESCAPE '!'
+              ${normCode ? sql`OR pu_bc.barcodeNormalized = ${normCode}` : sql``}
+            )
+        )`,
+        sql`EXISTS (
+          SELECT 1 FROM ${productUnitBarcodes} ba_bc
+          INNER JOIN ${productUnits} pu_al ON ba_bc.productUnitId = pu_al.id
+          WHERE pu_al.variantId = ${productVariants.id}
+            AND pu_al.isActive = 1
+            AND (
+              ba_bc.barcode LIKE ${like} ESCAPE '!'
+              ${normCode ? sql`OR ba_bc.barcodeNormalized = ${normCode}` : sql``}
+            )
+        )`,
+      )!,
+    );
   }
+  const exactOrder = normCode
+    ? sql`CASE
+        WHEN EXISTS (
+          SELECT 1 FROM ${productUnits} pu_ex
+          WHERE pu_ex.variantId = ${productVariants.id}
+            AND pu_ex.isActive = 1
+            AND pu_ex.barcodeNormalized = ${normCode}
+        ) THEN 0
+        WHEN EXISTS (
+          SELECT 1 FROM ${productUnitBarcodes} ba_ex
+          INNER JOIN ${productUnits} pu_ex2 ON ba_ex.productUnitId = pu_ex2.id
+          WHERE pu_ex2.variantId = ${productVariants.id}
+            AND pu_ex2.isActive = 1
+            AND ba_ex.barcodeNormalized = ${normCode}
+        ) THEN 1
+        WHEN LOWER(${productVariants.sku}) = ${normCode} THEN 2
+        ELSE 3
+      END`
+    : null;
   const rows = await db
     .select({
       variantId: productVariants.id,
@@ -57,7 +101,7 @@ export async function listMaterialsForRecipe(query?: string, limit = 100): Promi
     .innerJoin(products, eq(productVariants.productId, products.id))
     .innerJoin(productUnits, eq(productUnits.variantId, productVariants.id))
     .where(and(...conds))
-    .orderBy(asc(products.name))
+    .orderBy(...(exactOrder ? [exactOrder] : []), asc(products.name))
     .limit(limit);
   const productIds = Array.from(new Set(rows.map((r) => Number(r.productId))));
   const countMap = new Map<number, number>();

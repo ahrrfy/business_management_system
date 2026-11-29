@@ -31,16 +31,20 @@ import {
 import { CameraScanner } from "@/components/scan/CameraScanner";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { normalizeBarcodeScannerInput } from "@/lib/barcodeScannerInput";
-import { fmtAr, formatIqd } from "@/lib/money";
+import { D, fmtAr, formatIqd } from "@/lib/money";
 import { playScanNotFound, playScanSuccess } from "@/lib/audioFeedback";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 
 /** خيار الوحدة البديلة للصنف (قطعة / علبة / كرتون). */
 export interface ShelfUnitOption {
+  productUnitId?: number;
   unitName: string;
   conversionFactor: number;
   price: string | null;
+  originalPrice?: string | null;
+  discountPercent?: string | null;
+  promotionName?: string | null;
   barcode: string | null;
 }
 
@@ -63,6 +67,7 @@ export interface ShelfLookupSuccess {
   productName: string;
   brand: string | null;
   category: string | null;
+  branchName?: string | null;
   unitName: string;
   barcode: string;
   price: string | null;
@@ -177,10 +182,19 @@ export default function ShelfPriceLookup() {
   const isLoading = Boolean(lookupQuery?.isLoading && barcode);
   const isError = Boolean(lookupQuery?.isError);
 
-  // عند تغيّر الصنف الممسوح، إعادة تعيين مؤشر الوحدة المحددة
+  const matchedProduct = lookupData?.found ? lookupData : null;
   useEffect(() => {
-    setSelectedUnitIndex(0);
-  }, [barcode]);
+    if (!matchedProduct?.availableUnits?.length) {
+      setSelectedUnitIndex(0);
+      return;
+    }
+    const idx = matchedProduct.availableUnits.findIndex(
+      (u) =>
+        (u.productUnitId != null && u.productUnitId === matchedProduct.productUnitId) ||
+        u.unitName === matchedProduct.unitName,
+    );
+    setSelectedUnitIndex(idx >= 0 ? idx : 0);
+  }, [barcode, matchedProduct?.productUnitId, matchedProduct?.availableUnits?.length]);
 
   // تغذية صوتية عند عدم العثور
   useEffect(() => {
@@ -231,14 +245,19 @@ export default function ShelfPriceLookup() {
 
   // السعر الفعلي المعروض بحسب الوحدة المختارة
   const displayedPrice = activeUnit ? activeUnit.price : product?.price;
-  const originalPrice = product?.originalPrice;
-  const hasDiscount = Boolean(originalPrice && displayedPrice && originalPrice !== displayedPrice);
+  const originalPrice = activeUnit
+    ? (activeUnit.originalPrice ?? null)
+    : (product?.originalPrice ?? null);
+  const activePromotionName = activeUnit
+    ? (activeUnit.promotionName ?? null)
+    : (product?.promotionName ?? null);
   const discountSavings = useMemo(() => {
-    if (!hasDiscount || !originalPrice || !displayedPrice) return null;
-    const orig = Number(originalPrice);
-    const curr = Number(displayedPrice);
-    return orig > curr ? orig - curr : null;
-  }, [hasDiscount, originalPrice, displayedPrice]);
+    if (!originalPrice || !displayedPrice) return null;
+    const orig = D(originalPrice);
+    const curr = D(displayedPrice);
+    return orig.gt(curr) ? orig.minus(curr).toString() : null;
+  }, [originalPrice, displayedPrice]);
+  const hasDiscount = discountSavings != null;
 
   return (
     <div
@@ -265,7 +284,7 @@ export default function ShelfPriceLookup() {
               </span>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-none mt-0.5">
-              {branchId === 2 ? "فرع المبيعات" : branchId === 1 ? "الفرع الرئيسي" : "معرض المكتبة"}
+              {product?.branchName || (branchId != null ? `فرع #${branchId}` : "معرض المكتبة")}
             </p>
           </div>
         </div>
@@ -475,9 +494,9 @@ export default function ShelfPriceLookup() {
                   <div className="mt-1 flex items-center gap-1.5 text-xs font-extrabold text-money-negative">
                     <Flame className="size-3.5 shrink-0" />
                     <span>وفر {fmtAr(discountSavings)} د.ع اليوم</span>
-                    {product.promotionName && (
+                    {activePromotionName && (
                       <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                        ({product.promotionName})
+                        ({activePromotionName})
                       </span>
                     )}
                   </div>

@@ -3,11 +3,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
-import {
-  createPurchaseOrder,
-  updatePurchaseOrder,
-  receivePurchase as receivePurchaseRaw,
-} from "../purchaseService";
+import { createPurchaseOrder, updatePurchaseOrder } from "../purchaseService";
+import { receivePurchase as receivePurchaseRaw } from "./helpers/legacyReceiveFixture";
 import {
   decidePurchaseOrderControl,
   requestPurchaseOrderControl,

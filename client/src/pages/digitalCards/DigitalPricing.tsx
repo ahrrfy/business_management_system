@@ -1,4 +1,5 @@
 import { useDigitalGiftOperationAccess } from "@/lib/digitalGiftOperationAccess";
+import { ACTION_LABELS } from "@shared/actionLabels";
 // شاشة «أسعار الكروت اليوم» (ش٤). حقلان واضحان لكل صفّ: تكلفة المزوّد وسعر البيع.
 // الهامش وحراس الخسارة يأتيان **من الخادم** عبر معاينة مشتقّة من دالة النشر نفسها —
 // عمداً لا تُعاد قواعد القرار المالي هنا (§٧.٣ من وثيقة التصميم).
@@ -11,10 +12,17 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { confirm } from "@/lib/confirm";
 import { notify } from "@/lib/notify";
-import { fmtAr } from "@/lib/money";
+import { D, fmtAr } from "@/lib/money";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import {
   CopyPlus,
@@ -75,9 +83,28 @@ export default function DigitalPricing() {
   /** السعران قيد التحرير — التكلفة تخصم من المحفظة، والبيع يراه الزبون. */
   const [costs, setCosts] = useState<Record<number, string>>({});
   const [sellPrices, setSellPrices] = useState<Record<number, string>>({});
+  const [mismatchModal, setMismatchModal] = useState<{
+    report: MismatchReport;
+    newSellPrice: string;
+    notes: string;
+  } | null>(null);
+  const initialParams = new URLSearchParams(search);
+  const [missingTodayOnly, setMissingTodayOnly] = useState<boolean>(
+    initialParams.get("filter") === "missingToday",
+  );
+  useEffect(() => {
+    const sp = new URLSearchParams(search);
+    if (sp.has("filter")) {
+      setMissingTodayOnly(sp.get("filter") === "missingToday");
+    }
+    const b = positiveId(sp.get("branchId"));
+    const p = positiveId(sp.get("providerId") ?? sp.get("provider"));
+    if (b != null) setBranchId(b);
+    if (p != null) setProviderId(p);
+  }, [search]);
   const initialScope = useRef({
-    branchId: positiveId(new URLSearchParams(search).get("branchId")),
-    providerId: positiveId(new URLSearchParams(search).get("providerId")),
+    branchId: positiveId(initialParams.get("branchId")),
+    providerId: positiveId(initialParams.get("providerId") ?? initialParams.get("provider")),
   });
   const scopeInitialized = useRef(false);
 
@@ -155,6 +182,10 @@ export default function DigitalPricing() {
   }, [sheet.data?.batch?.id]);
 
   const rows = useMemo(() => sheet.data?.rows ?? [], [sheet.data?.rows]);
+  const displayedRows = useMemo(
+    () => (missingTodayOnly ? rows.filter((r) => r.currentSellPrice == null) : rows),
+    [rows, missingTodayOnly],
+  );
   const filledPriceLines = useMemo<PriceLine[]>(
     () =>
       rows.flatMap((row) => {
@@ -375,31 +406,51 @@ export default function DigitalPricing() {
     });
   }
 
-  async function approveMismatch(report: MismatchReport) {
+  function approveMismatch(report: MismatchReport) {
     if (report.currentSellPrice == null) {
       notify.err(
         `لا يمكن اعتماد بلاغ «${report.offeringName}» بلا سعر بيع نافذ`,
       );
       return;
     }
-    if (
-      !(await confirm({
-        title: `اعتماد تكلفة «${report.offeringName}» ونشرها`,
-        description:
-          `الفرع: ${report.branchName} — المزوّد: ${report.providerName}. ` +
-          `ستتغيّر تكلفة البطاقة من ${fmtAr(report.currentProviderShare)} إلى ${fmtAr(report.reportedProviderShare)}، ` +
-          `ويبقى سعر البيع للعميل ${fmtAr(report.currentSellPrice)} دون تغيير. ` +
-          "سيُنشر القرار فوراً في كاشير هذا الفرع. متابعة؟",
-        confirmText: "اعتماد التكلفة ونشرها",
-      }))
-    )
-      return;
-
-    approveMut.mutate({
-      reportId: report.id,
-      businessDate,
-      sellPrice: report.currentSellPrice,
+    const defaultSell =
+      report.reportedProviderShare != null &&
+      D(report.currentSellPrice).lt(D(report.reportedProviderShare))
+        ? report.reportedProviderShare
+        : report.currentSellPrice;
+    setMismatchModal({
+      report,
+      newSellPrice: defaultSell,
+      notes: "",
     });
+  }
+
+  function submitMismatchApproval() {
+    if (!mismatchModal || mismatchModal.report.currentSellPrice == null) return;
+    const trimmedSell = mismatchModal.newSellPrice.trim();
+    if (!trimmedSell || D(trimmedSell).lte(0)) {
+      notify.err("ادخل سعر بيع صالحا للبطاقة قبل الاعتماد");
+      return;
+    }
+    if (
+      mismatchModal.report.reportedProviderShare != null &&
+      D(trimmedSell).lt(D(mismatchModal.report.reportedProviderShare))
+    ) {
+      notify.err("سعر البيع الجديد اقل من التكلفة المبلغ عنها");
+      return;
+    }
+    approveMut.mutate(
+      {
+        reportId: mismatchModal.report.id,
+        businessDate,
+        sellPrice: mismatchModal.report.currentSellPrice,
+        newSellPrice: trimmedSell,
+        notes: mismatchModal.notes.trim() || undefined,
+      },
+      {
+        onSuccess: () => setMismatchModal(null),
+      },
+    );
   }
 
   const draftBatchId = sheet.data?.batch?.id ?? null;
@@ -487,7 +538,7 @@ export default function DigitalPricing() {
     },
     {
       id: "currentSellPrice",
-      header: "سعر البيع الذي سيبقى",
+      header: "سعر البيع الحالي",
       accessorFn: (r) => (r.currentSellPrice != null ? fmtAr(r.currentSellPrice) : "—"),
       meta: { kind: "money" },
       cell: ({ row }) => <span className="font-medium">{row.original.currentSellPrice != null ? fmtAr(row.original.currentSellPrice) : "—"}</span>,
@@ -712,7 +763,16 @@ export default function DigitalPricing() {
               : ""}
             {sheet.data?.batch ? " — مسوّدة محفوظة" : ""}
           </span>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {missingTodayOnly && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setMissingTodayOnly(false)}
+              >
+                عرض كل البطاقات ({rows.length})
+              </Button>
+            )}
             {draftBatchId != null && (
               <Button
                 variant="outline"
@@ -765,7 +825,7 @@ export default function DigitalPricing() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => {
+                {displayedRows.map((r) => {
                   const p = previewById.get(r.offeringId);
                   return (
                     <tr key={r.offeringId} className="border-t">
@@ -844,10 +904,10 @@ export default function DigitalPricing() {
                     </td>
                   </tr>
                 )}
-                {!sheet.isLoading && rows.length === 0 && (
+                {!sheet.isLoading && displayedRows.length === 0 && (
                   <TableEmptyRow
                     colSpan={6}
-                    message="لا بطاقات فعّالة لهذا المزوّد في هذا الفرع."
+                    message={missingTodayOnly && rows.length > 0 ? "كل بطاقات هذا المزود مسعرة اليوم." : "لا بطاقات فعالة لهذا المزود في هذا الفرع."}
                   />
                 )}
               </tbody>
@@ -855,6 +915,124 @@ export default function DigitalPricing() {
           </ScrollTableShell>
         </CardContent>
       </Card>
+
+      <Dialog
+        open={mismatchModal != null}
+        onOpenChange={(open) => {
+          if (!open && !approveMut.isPending) setMismatchModal(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md" dir="rtl">
+          <DialogHeader>
+            <DialogTitle>
+              اعتماد تكلفة وسعر بيع «{mismatchModal?.report.offeringName}»
+            </DialogTitle>
+          </DialogHeader>
+          {mismatchModal && (
+            <div className="space-y-3 py-2 text-sm">
+              <div className="rounded-md border border-border bg-muted/40 p-3 space-y-1.5">
+                <div className="flex justify-between text-xs text-muted-foreground">
+                  <span>الفرع / المزود</span>
+                  <span className="font-medium text-foreground">
+                    {mismatchModal.report.branchName} - {mismatchModal.report.providerName}
+                  </span>
+                </div>
+                <div className="flex justify-between text-xs text-muted-foreground">
+                  <span>التكلفة في النظام</span>
+                  <span className="tabular-nums font-medium text-foreground">
+                    {fmtAr(mismatchModal.report.currentProviderShare)} د.ع
+                  </span>
+                </div>
+                <div className="flex justify-between text-xs text-muted-foreground">
+                  <span>التكلفة المبلغ عنها من الكاشير</span>
+                  <span className="tabular-nums font-bold text-foreground">
+                    {fmtAr(mismatchModal.report.reportedProviderShare)} د.ع
+                  </span>
+                </div>
+                <div className="flex justify-between text-xs text-muted-foreground">
+                  <span>سعر البيع الحالي</span>
+                  <span className="tabular-nums font-medium text-foreground">
+                    {fmtAr(mismatchModal.report.currentSellPrice)} د.ع
+                  </span>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium block">
+                  سعر البيع المعتمد للعميل (د.ع)
+                </label>
+                <MoneyInput
+                  value={mismatchModal.newSellPrice}
+                  onChange={(v) =>
+                    setMismatchModal((prev) =>
+                      prev ? { ...prev, newSellPrice: v } : null,
+                    )
+                  }
+                  ariaLabel="سعر البيع الجديد للبطاقة"
+                />
+                {mismatchModal.report.reportedProviderShare != null &&
+                  mismatchModal.newSellPrice.trim() !== "" && (
+                    <p
+                      className={`text-xs tabular-nums ${
+                        D(mismatchModal.newSellPrice).lt(
+                          D(mismatchModal.report.reportedProviderShare),
+                        )
+                          ? "text-destructive font-medium"
+                          : "text-muted-foreground"
+                      }`}
+                    >
+                      {D(mismatchModal.newSellPrice).lt(
+                        D(mismatchModal.report.reportedProviderShare),
+                      )
+                        ? "سعر البيع اقل من التكلفة المبلغ عنها ولا يمكن نشره بخسارة"
+                        : `الهامش المتوقع: ${fmtAr(
+                            D(mismatchModal.newSellPrice)
+                              .minus(D(mismatchModal.report.reportedProviderShare))
+                              .toFixed(2),
+                          )} د.ع`}
+                    </p>
+                  )}
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium block">
+                  ملاحظة القرار (اختياري)
+                </label>
+                <Input
+                  value={mismatchModal.notes}
+                  onChange={(e) =>
+                    setMismatchModal((prev) =>
+                      prev ? { ...prev, notes: e.target.value } : null,
+                    )
+                  }
+                  maxLength={500}
+                  placeholder="سبب تعديل او تثبيت السعر..."
+                />
+              </div>
+            </div>
+          )}
+          <DialogFooter className="gap-2">
+            <Button
+              variant="outline"
+              disabled={approveMut.isPending}
+              onClick={() => setMismatchModal(null)}
+            >
+              الغاء
+            </Button>
+            <Button
+              disabled={
+                approveMut.isPending ||
+                !mismatchModal?.newSellPrice.trim() ||
+                (mismatchModal?.report.reportedProviderShare != null &&
+                  D(mismatchModal.newSellPrice || "0").lt(
+                    D(mismatchModal.report.reportedProviderShare),
+                  ))
+              }
+              onClick={submitMismatchApproval}
+            >
+              {approveMut.isPending ? ACTION_LABELS.approving : "اعتماد ونشر فورا"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

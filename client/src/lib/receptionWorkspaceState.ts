@@ -142,6 +142,7 @@ export type ReceptionLocalWorkspaceSnapshot = {
   clientRequestId: string;
   cart: CartLine[];
   checkoutCharges?: Pick<import("@shared/checkoutCharges").CheckoutChargesInput,"serviceCharges"|"approvedChargeAllocations">;
+  orderDelivery?: import("@/components/reception/ReceptionTypes").OrderDeliveryValue | null;
   customer: ReceptionWorkspaceCustomer;
   phoneInput: string;
   customerCreditLimit: string;
@@ -197,6 +198,7 @@ export type ReceptionLocalWorkspaceInput = {
   clientRequestId: string;
   cart: CartLine[];
   checkoutCharges?: Pick<import("@shared/checkoutCharges").CheckoutChargesInput,"serviceCharges"|"approvedChargeAllocations">;
+  orderDelivery?: import("@/components/reception/ReceptionTypes").OrderDeliveryValue | null;
   customer: ReceptionWorkspaceCustomer;
   phoneInput: string;
   customerCreditLimit: string;
@@ -219,6 +221,7 @@ export type ReceptionLocalWorkspaceInput = {
 
 export type ReceptionWorkspaceDirtyInput = {
   checkoutCharges?: import("@shared/checkoutCharges").CheckoutChargesInput;
+  orderDelivery?: import("@/components/reception/ReceptionTypes").OrderDeliveryValue | null;
   cartLength: number;
   customerId: number | null;
   customerName: string;
@@ -565,7 +568,14 @@ function isCart(value: unknown): value is CartLine[] {
       || !boundedString(line.key, 200)
       || line.key.length === 0) return false;
     if (line.recipeSelections !== undefined && !isRecipeSelectionsArray(line.recipeSelections)) return false;
-    if (typeof line.qty !== "number" || !Number.isSafeInteger(line.qty) || line.qty <= 0 || line.qty > MAX_LINE_QUANTITY) return false;
+    if (
+      typeof line.qty !== "number" ||
+      !Number.isFinite(line.qty) ||
+      line.qty <= 0 ||
+      line.qty > MAX_LINE_QUANTITY ||
+      D(line.qty).decimalPlaces() > 3 ||
+      ((line.custom !== undefined || line.digital !== undefined) && !Number.isSafeInteger(line.qty))
+    ) return false;
     if (!isRecord(line.row)) return false;
     const manualService = line.manualService === true;
     if (line.manualService !== undefined && typeof line.manualService !== "boolean") return false;
@@ -665,6 +675,7 @@ export function createReceptionLocalSnapshot(
     clientRequestId: input.clientRequestId,
     cart: (Array.isArray(safeCart) ? safeCart : []) as unknown as CartLine[],
     ...(input.checkoutCharges?{checkoutCharges:{serviceCharges:input.checkoutCharges.serviceCharges??[],approvedChargeAllocations:input.checkoutCharges.approvedChargeAllocations??[]}}:{}),
+    ...(input.orderDelivery !== undefined ? { orderDelivery: input.orderDelivery } : {}),
     customer: { ...input.customer },
     phoneInput: input.phoneInput,
     customerCreditLimit: input.customerCreditLimit,
@@ -1259,7 +1270,13 @@ export function prepareReceptionDraftCart(
   const cart: CartLine[] = [];
   for (const line of lines) {
     const quantity = Number(line.quantity);
-    if (!Number.isSafeInteger(quantity) || quantity <= 0 || quantity > MAX_LINE_QUANTITY) { missingCount += 1; continue; }
+    const isValidQty =
+      Number.isFinite(quantity) &&
+      quantity > 0 &&
+      quantity <= MAX_LINE_QUANTITY &&
+      D(quantity).decimalPlaces() <= 3 &&
+      (line.lineKind !== "CUSTOM" || Number.isSafeInteger(quantity));
+    if (!isValidQty) { missingCount += 1; continue; }
     if (line.lineKind === "CUSTOM") {
       const liveRow = byUnit.get(Number(line.productUnitId));
       if (line.variantId != null && !liveRow) { missingCount += 1; continue; }
@@ -1270,17 +1287,27 @@ export function prepareReceptionDraftCart(
       if (!isRecord(spec) || !Array.isArray(images) || !images.every((image) => isRecord(image) && boundedString(image.url, 8_000_000) && image.url.startsWith("data:image/") && (image.caption == null || boundedString(image.caption, 500)))) {
         missingCount += 1; continue;
       }
-      const safeImages = images as Array<{ url: string; caption?: string | null }>;
-      const { customBasePrice, ...customSpec } = spec;
+      const safeImages = images as Array<{ url: string; caption?: string | null; kind?: string | null }>;
+      const designOnly = safeImages.filter((image) => image.kind !== "PAYMENT_RECEIPT");
+      const receiptFromImages = safeImages.filter((image) => image.kind === "PAYMENT_RECEIPT");
+      const { customBasePrice, paymentReceiptUrl, ...customSpec } = spec;
       if (customBasePrice != null && !finiteNumberInRange(customBasePrice, 0, MAX_MONEY)) { missingCount += 1; continue; }
       const customCandidate = {
         ...emptyRestoredCustomization(line.title ?? ""),
         ...customSpec,
-        designImages: safeImages.map((image, index) => ({ id: `r-${line.id}-${index}`, dataUrl: image.url, name: image.caption ?? undefined, isPrimary: index === 0 })),
+        designImages: designOnly.map((image, index) => ({ id: `r-${line.id}-${index}`, dataUrl: image.url, name: image.caption ?? undefined, isPrimary: index === 0 })),
         paymentReceiptImages: [],
       };
       if (!isCustomization(customCandidate)) { missingCount += 1; continue; }
-      const custom = customCandidate as CustomizationData;
+      const custom: CustomizationData = {
+        ...(customCandidate as CustomizationData),
+        paymentReceiptImages:
+          receiptFromImages.length > 0
+            ? receiptFromImages.map((image, index) => ({ id: `rp-${line.id}-${index}`, dataUrl: image.url, name: image.caption ?? undefined, isPrimary: index === 0 }))
+            : typeof paymentReceiptUrl === "string" && paymentReceiptUrl.startsWith("data:image/")
+              ? [{ id: `rp-${line.id}-0`, dataUrl: paymentReceiptUrl, isPrimary: true }]
+              : [],
+      };
       const row = liveRow ?? ({
         variantId: Number(line.variantId ?? 0), productUnitId: Number(line.productUnitId ?? 0),
         productName: line.title ?? "خدمة / أمر شغل", sku: "SERVICE", unitName: "خدمة",
@@ -1370,6 +1397,7 @@ export function parseReceptionWorkspaceSnapshot(
     "clientRequestId",
     "cart",
     "checkoutCharges",
+    "orderDelivery",
     "customer",
     "phoneInput",
     "customerCreditLimit",
@@ -1385,6 +1413,7 @@ export function parseReceptionWorkspaceSnapshot(
   ])) return null;
   if (!isCart(value.cart) || !validCustomer(value.customer)) return null;
   if(value.checkoutCharges!==undefined&&!validCheckoutChargesIntent(value.checkoutCharges))return null;
+  if(value.orderDelivery!==undefined&&value.orderDelivery!==null&&!validOrderDelivery(value.orderDelivery))return null;
   if (!phoneInputText(value.phoneInput)) return null;
   if (!optionalDecimalText(value.customerCreditLimit)) return null;
   if (value.tierOverride !== null && !TIERS.has(value.tierOverride as Tier)) return null;
@@ -1421,6 +1450,18 @@ export function receptionWorkspaceFingerprint(snapshot: ReceptionWorkspaceSnapsh
   return JSON.stringify(content);
 }
 
+function validOrderDelivery(value: unknown): boolean {
+  if (!isRecord(value) || !hasOnlyKeys(value, ["partyId", "partyName", "fee", "feeCollection", "recipientPhone", "recipientName", "address", "externalTrackingRef"])) return false;
+  return positiveInt(value.partyId)
+    && nullableBoundedString(value.partyName, 255)
+    && decimalText(value.fee)
+    && (value.feeCollection === "COUNTER" || value.feeCollection === "COURIER" || value.feeCollection === "SHOP")
+    && nullableBoundedString(value.recipientPhone, 32)
+    && nullableBoundedString(value.recipientName, 255)
+    && nullableBoundedString(value.address, 500)
+    && nullableBoundedString(value.externalTrackingRef, 100);
+}
+
 function validCheckoutChargesIntent(value:unknown):boolean {
   if(!isRecord(value)||!hasOnlyKeys(value,["serviceCharges","approvedChargeAllocations"]))return false;
   const services=value.serviceCharges,approved=value.approvedChargeAllocations;
@@ -1436,7 +1477,7 @@ function nonZeroText(value: string): boolean {
 }
 
 export function isReceptionWorkspaceDirty(input: ReceptionWorkspaceDirtyInput): boolean {
-  return (input.checkoutCharges?.serviceCharges?.length??0)>0 || (input.checkoutCharges?.approvedChargeAllocations?.length??0)>0 || input.cartLength > 0
+  return input.orderDelivery != null || (input.checkoutCharges?.serviceCharges?.length??0)>0 || (input.checkoutCharges?.approvedChargeAllocations?.length??0)>0 || input.cartLength > 0
     || input.customerId != null
     || input.customerName.trim().length > 0
     || (input.customerPhone?.trim().length ?? 0) > 0
@@ -1497,6 +1538,7 @@ export function useReceptionWorkspacePersistence(
   const workspaceDirty = isReceptionWorkspaceDirty({
     cartLength: options.local.cart.length,
     checkoutCharges: options.local.checkoutCharges,
+    orderDelivery: options.local.orderDelivery,
     customerId: options.local.customer.customerId,
     customerName: options.local.customer.name,
     customerPhone: options.local.customer.phone,
@@ -1771,6 +1813,7 @@ export function useReceptionWorkspacePersistence(
       clientRequestId,
       cart: options.local.cart,
       checkoutCharges: options.local.checkoutCharges,
+      orderDelivery: options.local.orderDelivery,
       customer: {
         customerId: options.local.customer.customerId,
         name: options.local.customer.name,
@@ -1809,6 +1852,7 @@ export function useReceptionWorkspacePersistence(
     effectiveDraftVersion,
     options.local.cart,
     options.local.checkoutCharges,
+    options.local.orderDelivery,
     options.local.channel,
     options.local.channelHandle,
     options.local.couponCode,

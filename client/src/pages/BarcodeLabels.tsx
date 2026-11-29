@@ -32,6 +32,7 @@ import { Check, Info, Layers, Tag, TriangleAlert, X } from "lucide-react";
 import { Link } from "wouter";
 import { canonicalizeBarcodeInput } from "@shared/barcodeNormalize";
 import { variantDisplayName, variantDescriptor } from "@shared/variantDisplay";
+import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { BarcodePdfButton } from "@/components/product/BarcodePdfButton";
 import { PreviewBarcodePdfButton } from "@/components/printing/PreviewBarcodePdfButton";
 import { BatchBarcodePdfButton } from "@/components/printing/BatchBarcodePdfButton";
@@ -74,7 +75,7 @@ type QueueItem = {
 
 /** يبني عنصر قائمة الطباعة من صفّ الكتالوج — نقطة واحدة تلتقط كل حقوله ذات الأثر على الملصق.
  *  `rowTier` = الفئة التي جُلب بها هذا الصفّ فعلاً (يُثبَّت في `pricedTier`). */
-function queueItemFromRow(row: PosRow, key: number, rowTier: LabelTier): QueueItem {
+function queueItemFromRow(row: PosRow, key: number, rowTier: LabelTier, canAutoGenerate = true): QueueItem {
   const primaryBarcode = row.barcode ? canonicalizeBarcodeInput(row.barcode) || null : null;
   return {
     key,
@@ -89,7 +90,7 @@ function queueItemFromRow(row: PosRow, key: number, rowTier: LabelTier): QueueIt
     unitName: row.unitName,
     conversionFactor: row.conversionFactor,
     sku: row.sku,
-    barcode: primaryBarcode ?? internalBarcode(row.productUnitId),
+    barcode: primaryBarcode ?? (canAutoGenerate ? internalBarcode(row.productUnitId) : ""),
     primaryBarcode,
     price: row.price,
     pricedTier: rowTier,
@@ -106,7 +107,7 @@ function queueItemFromRow(row: PosRow, key: number, rowTier: LabelTier): QueueIt
  * ليس مبلغاً ⇒ حساب عدديّ عاديّ (قيد decimal في §٥ على الأموال وحدها).
  */
 /** أقصى نسخ لصفٍّ واحد — حاجزٌ ضدّ تجميد المتصفّح بمصفوفةٍ عملاقة، لا قيدٌ تشغيليّ فعليّ. */
-const MAX_COPIES_PER_ROW = 2000;
+const MAX_COPIES_PER_ROW = 500;
 
 /** يحصر عدد النسخ في [1, MAX] بعد تقريبه لصحيحٍ موجب. */
 function clampCount(n: number): number {
@@ -145,11 +146,13 @@ function renderItemFor(q: QueueItem, tier: LabelTier): LabelRenderItem {
  * (سعر/باركود/عدد) لقطةٌ وقت الإضافة — قد تصبح قديمة إن تغيّر السعر لاحقاً، مقبولٌ لمسوّدة
  * (يُعاد التحقّق الفعليّ عند الطباعة الفعلية من `printLabels`، لا من التخزين المحليّ).
  */
-const QUEUE_STORAGE_KEY = "barcodeLabels.queue.v1";
+function queueStorageKey(userId?: number | null, branchId?: number | null): string {
+  return `barcodeLabels.queue.v2.u${userId ?? "anon"}.b${branchId ?? "none"}`;
+}
 
-function loadQueueDraft(): QueueItem[] {
+function loadQueueDraft(storageKey: string): QueueItem[] {
   try {
-    const raw = localStorage.getItem(QUEUE_STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed)
@@ -164,23 +167,24 @@ function loadQueueDraft(): QueueItem[] {
   }
 }
 
-function saveQueueDraft(queue: QueueItem[]): void {
+function saveQueueDraft(storageKey: string, queue: QueueItem[]): void {
   try {
-    if (queue.length === 0) localStorage.removeItem(QUEUE_STORAGE_KEY);
-    else localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(queue));
+    if (queue.length === 0) localStorage.removeItem(storageKey);
+    else localStorage.setItem(storageKey, JSON.stringify(queue));
   } catch {
-    /* تخزين محلّي ممتلئ/محجوب — نتجاهل، القائمة تبقى في الذاكرة لهذه الجلسة */
+    /* تخزين محلي ممتلئ او محجوب */
   }
 }
 
 export default function BarcodeLabels() {
   const me = trpc.auth.me.useQuery();
-  const canPickBranch = me.data?.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط
-  // منتقي فرع صريح (نمط PR #288): افتراضي فرع المستخدم إن مُسنَد؛ وإلا يلزم اختياراً صريحاً —
-  // كان `?? 1` صامتاً يعرض مخزون الفرع ١ لأدمن بلا فرع مُسنَد فيُظهر «= المخزون» رقماً خاطئاً.
+  const { can: canCatalogOp } = useCatalogPeopleOperationAccess();
+  const canAssignBarcode = canCatalogOp("catalog.assignBarcode");
+  const canPickBranch = me.data?.role === "admin";
   const [pickedBranch, setPickedBranch] = useState<number | "">("");
   const branchesQ = trpc.branches.list.useQuery(undefined, { enabled: canPickBranch });
   const branchId = pickedBranch === "" ? (me.data?.branchId != null ? Number(me.data.branchId) : null) : Number(pickedBranch);
+  const scopedQueueKey = queueStorageKey(me.data?.id ?? null, branchId);
   const utils = trpc.useUtils();
 
   const [search, setSearch] = useState("");
@@ -195,16 +199,24 @@ export default function BarcodeLabels() {
   const SEARCH_PAGE = 200;
   const [searchLimit, setSearchLimit] = useState(SEARCH_PAGE);
   // مسوّدة محفوظة محلياً (نمط مسودة POS) — تُحمَّل مرّةً عند فتح الشاشة فلا يفقدها تحديثٌ عرَضيّ.
-  const [queue, setQueue] = useState<QueueItem[]>(loadQueueDraft);
-  // مرآة حيّة للقائمة تُقرأ تزامنياً داخل المعالجات (انظر `addRows`). تُحدَّث في كل رسم.
+  const [queue, setQueue] = useState<QueueItem[]>(() => loadQueueDraft(scopedQueueKey));
+  const hydratedScopeRef = useRef(scopedQueueKey);
+  useEffect(() => {
+    if (hydratedScopeRef.current === scopedQueueKey) return;
+    hydratedScopeRef.current = scopedQueueKey;
+    const next = loadQueueDraft(scopedQueueKey);
+    setQueue(next);
+    seqRef.current = 1 + next.reduce((m, q) => Math.max(m, q.key), 0);
+  }, [scopedQueueKey]);
   const queueRef = useRef<QueueItem[]>(queue);
   queueRef.current = queue;
-  // مفتاح الصفّ: عدّادٌ في ref لا حالة — لا يحتاج رسماً، ولا يتصادم عند نداءين في نفس اللحظة.
-  // يبدأ فوق أعلى مفتاحٍ محمَّل من المسوّدة كي لا يتصادم مع صفوفها المُستعادة.
   const seqRef = useRef(1 + queue.reduce((m, q) => Math.max(m, q.key), 0));
 
-  // احفظ المسوّدة عند أي تغيير، وحذّر من مغادرة الصفحة (إغلاق تبويب/تحديث) وفيها قائمةٌ غير مُصدَّرة.
-  useEffect(() => { saveQueueDraft(queue); }, [queue]);
+  useEffect(() => {
+    if (hydratedScopeRef.current === scopedQueueKey) {
+      saveQueueDraft(scopedQueueKey, queue);
+    }
+  }, [scopedQueueKey, queue]);
   useUnsavedGuard(queue.length > 0);
   const [showName, setShowName] = useState(true);
   const [showPrice, setShowPrice] = useState(true);
@@ -369,7 +381,7 @@ export default function BarcodeLabels() {
     for (const row of rows) {
       if (seen.has(row.productUnitId)) continue;
       seen.add(row.productUnitId);
-      fresh.push(queueItemFromRow(row, seqRef.current++, rowTier));
+      fresh.push(queueItemFromRow(row, seqRef.current++, rowTier, canAssignBarcode));
     }
     if (!fresh.length) return 0;
     // نُقدّم المرآة تزامنياً كي يدَعمَ نداءان متتاليان في نفس اللحظة إزالةَ التكرار بينهما.
@@ -439,6 +451,39 @@ export default function BarcodeLabels() {
    * نجلب صفوفها **حيّةً** بمسار التسعير نفسه ثم نمرّرها على `addRows` — لا مسار بناءٍ ثانٍ لعنصر
    * الطابور، ولا سعرٌ منسوخ من الشاشة الباعثة. تُقرَأ مرّةً وتُمحى (لا تتكرّر مع إعادة التحميل).
    */
+  const queryProductPrefillRef = useRef(false);
+  useEffect(() => {
+    if (queryProductPrefillRef.current || branchId == null) return;
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const rawPid = params.get("productId");
+    const pid = rawPid ? Number(rawPid) : 0;
+    if (!Number.isInteger(pid) || pid <= 0) return;
+    queryProductPrefillRef.current = true;
+    params.delete("productId");
+    const nextSearch = params.toString();
+    const cleanUrl = window.location.pathname + (nextSearch ? `?${nextSearch}` : "") + window.location.hash;
+    window.history.replaceState(window.history.state, "", cleanUrl);
+    const bId = branchId;
+    const fetchTier = tier;
+    void (async () => {
+      try {
+        const rows = await utils.catalog.labelsByProductIds.fetch({
+          branchId: bId,
+          tier: fetchTier,
+          productIds: [pid],
+        });
+        const added = addRows(rows, fetchTier);
+        if (added > 0) {
+          setInfo(`اضيف ${added} صفا من الصنف المحفوظ الى طابور الطباعة.`);
+        }
+      } catch {
+        setError("تعذر جلب وحدات الصنف لطباعة الملصق — ابحث عنه واضفه يدويا.");
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [branchId]);
+
   const seedConsumedRef = useRef(false);
   useEffect(() => {
     if (seedConsumedRef.current || branchId == null) return;
@@ -611,6 +656,52 @@ export default function BarcodeLabels() {
     }
   }
 
+  async function ensureBarcodesSaved(targets: QueueItem[]): Promise<boolean> {
+    if (targets.some((q) => !q.barcode)) {
+      setError("توجد اصناف بلا باركود محفوظ في القائمة وحسابك لا يملك صلاحية اسناد باركود جديد.");
+      return false;
+    }
+    const unsaved = targets.filter((q) => !q.saved && !!q.barcode);
+    if (!unsaved.length) return true;
+    if (!canAssignBarcode) {
+      setError("حفظ الباركود يحتاج صلاحية مدير المنتجات — اطلب من مدير حفظ باركودات هذه الاصناف اولا.");
+      return false;
+    }
+    try {
+      for (const u of unsaved) {
+        await assign.mutateAsync({ productUnitId: u.productUnitId, barcode: u.barcode });
+        patch(u.key, { saved: true, primaryBarcode: u.barcode });
+      }
+      return true;
+    } catch (e) {
+      const code = (e as { data?: { code?: string } | null })?.data?.code;
+      setError(
+        code === "FORBIDDEN" || code === "UNAUTHORIZED"
+          ? "حفظ الباركود يحتاج صلاحية مدير المنتجات — اطلب من مدير حفظ باركودات هذه الاصناف ثم اطبع."
+          : "تعذر حفظ باركود قبل الطباعة او التصدير — راجع تعارض الباركود ثم اعد المحاولة.",
+      );
+      return false;
+    }
+  }
+
+  const batchPdfItems = useMemo(
+    () =>
+      queue
+        .filter((q) => Boolean(q.barcode))
+        .map((q) => {
+          const rendered = renderItemFor(q, tier);
+          return {
+            barcode: rendered.barcode,
+            productName: rendered.name ?? variantDisplayName(q),
+            unitName: q.unitName,
+            price: rendered.price != null ? String(rendered.price) : null,
+            sku: q.sku,
+            count: q.count,
+          };
+        }),
+    [queue, tier],
+  );
+
   async function printLabels() {
     setError(""); setInfo("");
     if (!queue.length) { setError("أضِف منتجاً واحداً على الأقل."); return; }
@@ -620,24 +711,11 @@ export default function BarcodeLabels() {
     // م٢ (فجوة ALR): لا يخرج ملصقٌ بباركودٍ غير محفوظ — فمسحه لاحقاً يفشل. نحفظ كل باركودٍ غير
     // محفوظ (ومنه الداخليّ ALR المولَّد) عبر assignBarcode قبل الطباعة؛ فإن تعذّر الحفظ لا نطبع
     // ملصقاً غير قابل للمسح.
-    const unsaved = queue.filter((q) => !q.saved && !!q.barcode);
-    if (unsaved.length) {
-      try {
-        for (const u of unsaved) {
-          await assign.mutateAsync({ productUnitId: u.productUnitId, barcode: u.barcode });
-          patch(u.key, { saved: true, primaryBarcode: u.barcode });
-        }
-      } catch (e) {
-        // مراجعة Codex #5: حفظ الباركود صلاحيةُ مدير المنتجات؛ مستخدمُ المخزن يحتاج مديراً لإسناده.
-        const code = (e as { data?: { code?: string } | null })?.data?.code;
-        setError(
-          code === "FORBIDDEN" || code === "UNAUTHORIZED"
-            ? "حفظ الباركود يحتاج صلاحية مدير المنتجات — اطلب من مديرٍ حفظَ باركودات هذه الأصناف ثم اطبع (لا تُطبع ملصقات غير قابلة للمسح)."
-            : "تعذّر حفظ باركودٍ قبل الطباعة — لا تُطبع ملصقات غير قابلة للمسح. راجع تعارض الباركود ثم أعد المحاولة.",
-        );
-        return;
-      }
+    if (queue.some((q) => !q.barcode)) {
+      setError("توجد اصناف بلا باركود محفوظ في القائمة وحسابك لا يملك صلاحية اسناد باركود جديد.");
+      return;
     }
+    if (!(await ensureBarcodesSaved(queue))) return;
     const expanded = queue.flatMap((item) => {
       const rendered = renderItemFor(item, tier);
       return Array.from({ length: item.count }, () => rendered);
@@ -790,7 +868,13 @@ export default function BarcodeLabels() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
             <CardTitle className="text-sm font-bold">معاينة حيّة</CardTitle>
-            <PreviewBarcodePdfButton item={previewItem} size={size} />
+            <PreviewBarcodePdfButton
+              item={previewItem}
+              size={size}
+              showName={showName}
+              showPrice={showPrice}
+              onBeforeDownload={() => (queue.length ? ensureBarcodesSaved([queue[0]]) : Promise.resolve(true))}
+            />
           </CardHeader>
           <CardContent>
             <div className="flex items-start gap-3 flex-wrap">
@@ -985,15 +1069,21 @@ export default function BarcodeLabels() {
                           <CopyInline value={q.barcode} />
                           <BarcodePdfButton
                             barcode={q.barcode}
-                            productName={q.productName}
+                            productName={renderItemFor(q, tier).name ?? variantDisplayName(q)}
                             unitName={q.unitName}
                             retailPrice={(hasActivePromo ? q.promoPrice : q.price) ?? undefined}
                             sku={q.sku}
+                            showName={showName}
+                            showPrice={showPrice}
+                            onBeforeDownload={() => ensureBarcodesSaved([q])}
                           />
-                          {!q.saved && (
+                          {!q.saved && q.barcode && canAssignBarcode && (
                             <Button variant="outline" size="sm" disabled={assign.isPending} onClick={() => saveBarcode(q)}>
                               حفظ الباركود
                             </Button>
+                          )}
+                          {!q.barcode && (
+                            <span className="text-xs text-[var(--sem-warn)]">بلا باركود محفوظ</span>
                           )}
                           {q.saved && <span className="text-xs text-money-positive inline-flex items-center gap-1"><Check aria-hidden className="size-3.5" />محفوظ</span>}
                           {/* وحدةٌ بعدّة باركودات (مصنّعيّ + داخليّ) ⇒ اختر أيّها يُطبع. يظهر فقط حين يوجد خيار. */}
@@ -1065,9 +1155,12 @@ export default function BarcodeLabels() {
               {isRepricing ? "جارٍ تحديث الأسعار…" : `طباعة ${totalLabels} ملصق`}
             </Button>
             <BatchBarcodePdfButton
-              items={queue}
+              items={batchPdfItems}
               size={size}
-              disabled={queue.length === 0 || isRepricing}
+              showName={showName}
+              showPrice={showPrice}
+              onBeforeDownload={() => ensureBarcodesSaved(queue)}
+              disabled={batchPdfItems.length === 0 || isRepricing}
             />
             <Button variant="outline" onClick={setAllCountsToStock} disabled={queue.length === 0}>
               عدد الكلّ = المخزون

@@ -7,9 +7,9 @@
 //   - cancel: adminProcedure.
 // كل كتابة يتبعها logAudit (best-effort) بنمط stocktake.<فعل> على entityType "stocktake".
 import { TRPCError } from "@trpc/server";
-import { asc, and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { auditLogs, users } from "../../drizzle/schema";
+import { users } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { logAudit } from "../services/auditService";
 import { barcodeString } from "../lib/schemas";
@@ -50,6 +50,7 @@ import {
   splitAliasToAlternative,
   trySyncActiveFullStocktakeScopes,
 } from "../services/stocktakeService";
+import { getStocktakeSessionLog } from "../services/stocktake/report";
 import {
   adminProcedure,
   canSeeCostForUser,
@@ -614,6 +615,7 @@ export const stocktakeRouter = router({
       z.object({
         sessionId: idNum,
         variantIds: z.array(idNum).min(1).max(500),
+        autoAdjust: z.boolean().optional().default(true),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -689,12 +691,19 @@ export const stocktakeRouter = router({
     }),
 
   firstSign: inventoryManagerProcedure
-    .input(z.object({ sessionId: idNum }))
+    .input(
+      z.object({
+        sessionId: idNum,
+        autoAdjust: z.boolean().optional().default(true),
+      }),
+    )
     .mutation(async ({ input, ctx }) => {
       await assertManagerStocktakeBranch(ctx, input.sessionId);
-      const res = await firstSignStocktake(input.sessionId, {
-        userId: ctx.user.id,
-      });
+      const res = await firstSignStocktake(
+        input.sessionId,
+        { userId: ctx.user.id },
+        input.autoAdjust,
+      );
       await logAudit(ctx, {
         action: "stocktake.firstSign",
         entityType: "stocktake",
@@ -708,15 +717,23 @@ export const stocktakeRouter = router({
     }),
 
   approve: inventoryManagerProcedure
-    .input(z.object({ sessionId: idNum }))
+    .input(
+      z.object({
+        sessionId: idNum,
+        autoAdjust: z.boolean().optional().default(true),
+      }),
+    )
     .mutation(async ({ input, ctx }) => {
       await assertManagerStocktakeBranch(ctx, input.sessionId);
-      // role يلزم حوكمة الاعتماد الافتتاحي (منشئ≠معتمد وعادّ≠معتمد، admin مُستثنى للتصحيح الإداري).
-      const res = await approveStocktake(input.sessionId, {
-        userId: ctx.user.id,
-        role: ctx.user.role,
-        isOwner: ctx.user.isOwner === true,
-      });
+      const res = await approveStocktake(
+        input.sessionId,
+        {
+          userId: ctx.user.id,
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner === true,
+        },
+        input.autoAdjust,
+      );
       // لا تدقيق مكرّراً لإعادة استدعاء idempotent — الاعتماد الفعلي سُجّل في مرّته الأولى.
       if (!res.alreadyApproved) {
         await logAudit(ctx, {
@@ -824,48 +841,11 @@ export const stocktakeRouter = router({
       });
     }),
 
-  /** سجلّ الجلسة من auditLogs (entityType=stocktake) — يشمل عدّات البوابة (user=null باسم العامل). */
+  /** سجلّ الجلسة من auditLogs وأحداث مراجعة البنود (stocktakeItemReviewEvents). */
   log: inventoryManagerProcedure
     .input(z.object({ sessionId: idNum }))
     .query(async ({ input, ctx }) => {
       await assertManagerStocktakeBranch(ctx, input.sessionId);
-      const db = getDb();
-      if (!db) return [];
-      const rows = await db
-        .select({
-          at: auditLogs.createdAt,
-          userName: users.name,
-          action: auditLogs.action,
-          newValue: auditLogs.newValue,
-        })
-        .from(auditLogs)
-        .leftJoin(users, eq(auditLogs.userId, users.id))
-        .where(
-          and(
-            eq(auditLogs.entityType, "stocktake"),
-            eq(auditLogs.entityId, String(input.sessionId)),
-          ),
-        )
-        .orderBy(asc(auditLogs.id));
-      return rows.map((r) => {
-        const raw = (r.newValue ?? null) as Record<string, unknown> | null;
-        const portalName =
-          raw && typeof raw.countedByName === "string"
-            ? raw.countedByName
-            : null;
-        // detail نصّي مقروء (الشاشة تعرضه كما هو) — لا JSON خاماً للمستخدم.
-        const detail = raw
-          ? Object.entries(raw)
-              .filter(([, v]) => v != null && typeof v !== "object")
-              .map(([k, v]) => `${k}: ${String(v)}`)
-              .join(" · ") || null
-          : null;
-        return {
-          at: r.at,
-          byName: r.userName ?? portalName ?? "النظام",
-          action: r.action,
-          detail,
-        };
-      });
+      return getStocktakeSessionLog(input.sessionId);
     }),
 });

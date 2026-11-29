@@ -13,8 +13,9 @@ import { qrCodeDataUrl } from "@/lib/printing/qr";
 import { describeUserAgent } from "@/lib/userAgent";
 import { REGEXP_ONLY_DIGITS } from "input-otp";
 import { useEffect, useState } from "react";
-import { useLocation } from "wouter";
-import { AlertTriangle, Copy, Monitor, Bell, BellOff, ShieldCheck, ShieldOff, Volume2, VolumeX, KeyRound, Printer, RefreshCw, Trash2, ScanLine } from "lucide-react";
+import { Link, useLocation } from "wouter";
+import { AlertTriangle, Copy, FileText, Monitor, Bell, BellOff, ShieldCheck, ShieldOff, Volume2, VolumeX, KeyRound, Printer, RefreshCw, Trash2, ScanLine } from "lucide-react";
+import { formatIqd } from "@/lib/money";
 import { PageHeader } from "@/components/PageHeader";
 import { MyPerformanceCard } from "@/components/account/MyPerformanceCard";
 import { notify } from "@/lib/notify";
@@ -54,6 +55,7 @@ export default function Account() {
   });
 
   const sessions = trpc.auth.mySessions.useQuery();
+  const myPayslips = trpc.payroll.myPayslips.useQuery(undefined, { enabled: !!me.data });
   const revokeOne = trpc.auth.revokeSession.useMutation({
     onSuccess: async () => { await utils.auth.mySessions.invalidate(); },
   });
@@ -171,6 +173,38 @@ export default function Account() {
 
       {/* أدائي — ذاتي بحت (وحدة الأهداف والعمولات)؛ تختفي لمن لا موظف/خطة/هدف له. */}
       <MyPerformanceCard />
+
+      {myPayslips.data && myPayslips.data.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base flex items-center gap-2">
+              <FileText className="size-4 text-primary" aria-hidden />
+              قسائم راتبي
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {myPayslips.data.map((slip) => (
+                <Link
+                  key={slip.runId}
+                  href={`/hr/payslip/${slip.runId}`}
+                  className="flex items-center justify-between gap-2 rounded-lg border p-3 transition hover:border-primary/40 hover:bg-accent"
+                >
+                  <div>
+                    <div className="font-semibold" dir="ltr">{slip.period}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {slip.paidAt ? "مدفوع" : "معتمد"}
+                    </div>
+                  </div>
+                  <div className="font-bold tabular-nums text-primary" dir="ltr">
+                    {formatIqd(slip.net)}
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>
@@ -648,6 +682,7 @@ function ManagerBadgeAndPinCard() {
   const me = trpc.auth.me.useQuery();
   const [pin, setPin] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
+  const [badgePassword, setBadgePassword] = useState("");
   const [issuedBarcode, setIssuedBarcode] = useState<string | null>(null);
 
   const changePinMut = trpc.users.changeMyPin.useMutation({
@@ -663,8 +698,9 @@ function ManagerBadgeAndPinCard() {
   const genBadgeMut = trpc.users.generateMyBadgeBarcode.useMutation({
     onSuccess: async (res) => {
       setIssuedBarcode(res.barcode);
+      setBadgePassword("");
       await utils.auth.me.invalidate();
-      notify.ok("تم إصدار شارة الباركود بنجاح — اطبعها الآن إذ لا يُعرض الرمز لاحقاً");
+      notify.ok("تم إصدار شارة الباركود بنجاح — اطبعها الآن إذ لا يعرض الرمز فيما بعد");
     },
     onError: (err) => notify.err(err.message || "فشل إصدار شارة الباركود"),
   });
@@ -672,6 +708,7 @@ function ManagerBadgeAndPinCard() {
   const clearBadgeMut = trpc.users.clearMyBadgeBarcode.useMutation({
     onSuccess: async () => {
       setIssuedBarcode(null);
+      setBadgePassword("");
       await utils.auth.me.invalidate();
       notify.ok("تم إلغاء شارة الباركود بنجاح");
     },
@@ -778,6 +815,17 @@ function ManagerBadgeAndPinCard() {
             )}
           </div>
 
+          <div className="space-y-1.5 max-w-sm">
+            <Label htmlFor="badge-current-pw">كلمة المرور الحالية لتأكيد الشارة</Label>
+            <PasswordInput
+              id="badge-current-pw"
+              value={badgePassword}
+              onChange={setBadgePassword}
+              placeholder="أدخل كلمة المرور الحالية"
+              autoComplete="current-password"
+            />
+          </div>
+
           {hasBadge ? (
             <div className="space-y-2">
               {!issuedBarcode && (
@@ -842,14 +890,14 @@ function ManagerBadgeAndPinCard() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={genBadgeMut.isPending}
+                  disabled={genBadgeMut.isPending || !badgePassword.trim()}
                   onClick={async () => {
                     const ok = await confirmDialog({
                       title: "تجديد شارة الباركود",
-                      description: "سيؤدي هذا إلى توليد باركود جديد وإبطال الباركود المطبوع حالياً. هل تريد المتابعة؟",
+                      description: "سيؤدي هذا إلى توليد باركود جديد وإبطال الباركود المطبوع الآن. هل تريد المتابعة؟",
                       confirmText: "تجديد الباركود",
                     });
-                    if (ok) genBadgeMut.mutate();
+                    if (ok) genBadgeMut.mutate({ currentPassword: badgePassword });
                   }}
                 >
                   <RefreshCw className="size-3.5 ml-1" aria-hidden />
@@ -860,7 +908,7 @@ function ManagerBadgeAndPinCard() {
                   variant="outline"
                   size="sm"
                   className="text-destructive hover:text-destructive"
-                  disabled={clearBadgeMut.isPending}
+                  disabled={clearBadgeMut.isPending || !badgePassword.trim()}
                   onClick={async () => {
                     const ok = await confirmDialog({
                       title: "إلغاء شارة الباركود",
@@ -868,7 +916,7 @@ function ManagerBadgeAndPinCard() {
                       confirmText: "إلغاء الشارة",
                       variant: "danger",
                     });
-                    if (ok) clearBadgeMut.mutate();
+                    if (ok) clearBadgeMut.mutate({ currentPassword: badgePassword });
                   }}
                 >
                   <Trash2 className="size-3.5 ml-1" aria-hidden />
@@ -881,8 +929,8 @@ function ManagerBadgeAndPinCard() {
               <Button
                 type="button"
                 size="sm"
-                disabled={genBadgeMut.isPending}
-                onClick={() => genBadgeMut.mutate()}
+                disabled={genBadgeMut.isPending || !badgePassword.trim()}
+                onClick={() => genBadgeMut.mutate({ currentPassword: badgePassword })}
               >
                 <ScanLine className="size-3.5 ml-1" aria-hidden />
                 {genBadgeMut.isPending ? ACTION_LABELS.processing : "إصدار شارة باركود جديدة"}

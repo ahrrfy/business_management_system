@@ -17,6 +17,7 @@ import {
   commissionRunLines,
   commissionRuns,
   employees,
+  invoices,
   onlineOrders,
   salesTargets,
   users,
@@ -308,47 +309,141 @@ export interface CelebrationEvent {
  */
 export async function getRecentCelebrations(scopedBranchId: number | null): Promise<CelebrationEvent[]> {
   const db = requireDb();
-  const twoHoursAgo = new Date(Date.now() - 4 * 60 * 60 * 1000);
+  const windowStart = new Date(Date.now() - 4 * 60 * 60 * 1000);
 
-  const conds = [
-    gte(onlineOrders.orderDate, twoHoursAgo),
+  const onlineConds = [
+    gte(onlineOrders.orderDate, windowStart),
     gte(onlineOrders.total, "500000"),
     eq(onlineOrders.status, "DELIVERED"),
   ];
   if (scopedBranchId != null) {
-    conds.push(eq(onlineOrders.branchId, scopedBranchId));
+    onlineConds.push(eq(onlineOrders.branchId, scopedBranchId));
   }
 
-  const bigOrders = await db
-    .select({
-      id: onlineOrders.id,
-      orderNumber: onlineOrders.orderNumber,
-      total: onlineOrders.total,
-      claimedByUserId: onlineOrders.claimedByUserId,
-      preparedByUserId: onlineOrders.preparedByUserId,
-      createdAt: onlineOrders.createdAt,
-      userName: users.name,
-      photoUrl: employees.photoUrl,
-    })
-    .from(onlineOrders)
-    .leftJoin(users, eq(sql`COALESCE(${onlineOrders.preparedByUserId}, ${onlineOrders.claimedByUserId})`, users.id))
-    .leftJoin(employees, eq(employees.userId, users.id))
-    .where(and(...conds))
-    .orderBy(desc(onlineOrders.orderDate))
-    .limit(5);
+  const invoiceConds = [
+    gte(invoices.invoiceDate, windowStart),
+    gte(invoices.total, "500000"),
+    ne(invoices.status, "CANCELLED"),
+  ];
+  if (scopedBranchId != null) {
+    invoiceConds.push(eq(invoices.branchId, scopedBranchId));
+  }
 
-  return bigOrders.map((o) => {
-    const totalNum = Number(o.total);
-    return {
-      id: `celeb_${o.id}`,
-      employeeId: Number(o.preparedByUserId ?? o.claimedByUserId ?? 0),
-      employeeName: o.userName ?? "زميل المبيعات",
-      employeePhotoUrl: o.photoUrl ?? null,
+  const [bigOrders, bigInvoices] = await Promise.all([
+    db
+      .select({
+        id: onlineOrders.id,
+        orderNumber: onlineOrders.orderNumber,
+        total: onlineOrders.total,
+        userId: sql<number | null>`COALESCE(${onlineOrders.preparedByUserId}, ${onlineOrders.claimedByUserId})`,
+        occurredAt: onlineOrders.orderDate,
+        userName: users.name,
+        employeeId: employees.id,
+        photoUrl: employees.photoUrl,
+      })
+      .from(onlineOrders)
+      .leftJoin(users, eq(sql`COALESCE(${onlineOrders.preparedByUserId}, ${onlineOrders.claimedByUserId})`, users.id))
+      .leftJoin(employees, eq(employees.userId, users.id))
+      .where(and(...onlineConds))
+      .orderBy(desc(onlineOrders.orderDate))
+      .limit(5),
+    db
+      .select({
+        id: invoices.id,
+        orderNumber: invoices.invoiceNumber,
+        total: invoices.total,
+        userId: sql<number | null>`COALESCE(${invoices.salesRepId}, ${invoices.createdBy})`,
+        occurredAt: invoices.invoiceDate,
+        userName: users.name,
+        employeeId: employees.id,
+        photoUrl: employees.photoUrl,
+      })
+      .from(invoices)
+      .leftJoin(users, eq(sql`COALESCE(${invoices.salesRepId}, ${invoices.createdBy})`, users.id))
+      .leftJoin(employees, eq(employees.userId, users.id))
+      .where(and(...invoiceConds))
+      .orderBy(desc(invoices.invoiceDate))
+      .limit(5),
+  ]);
+
+  const candidates = [
+    ...bigOrders.map((o) => ({
+      celebId: `celeb_ord_${o.id}`,
       orderNumber: o.orderNumber,
-      dealAmount: String(totalNum),
-      commissionEarned: "0",
+      dealAmount: money(o.total),
+      userId: o.userId != null ? Number(o.userId) : 0,
+      employeeId: o.employeeId != null ? Number(o.employeeId) : 0,
+      employeeName: o.userName ?? "زميل المبيعات",
+      photoUrl: o.photoUrl ?? null,
+      occurredAt: o.occurredAt,
+    })),
+    ...bigInvoices.map((inv) => ({
+      celebId: `celeb_inv_${inv.id}`,
+      orderNumber: inv.orderNumber,
+      dealAmount: money(inv.total),
+      userId: inv.userId != null ? Number(inv.userId) : 0,
+      employeeId: inv.employeeId != null ? Number(inv.employeeId) : 0,
+      employeeName: inv.userName ?? "زميل المبيعات",
+      photoUrl: inv.photoUrl ?? null,
+      occurredAt: inv.occurredAt,
+    })),
+  ]
+    .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime())
+    .slice(0, 5);
+
+  if (candidates.length === 0) return [];
+
+  const period = currentPeriodUTC();
+  const eligible = await loadEligible(db, period, scopedBranchId);
+  const eligibleByEmp = new Map(eligible.map((e) => [e.employeeId, e]));
+  const planIds = Array.from(
+    new Set(
+      candidates
+        .map((c) => eligibleByEmp.get(c.employeeId)?.planId)
+        .filter((pid): pid is number => pid != null),
+    ),
+  );
+  const plans = planIds.length > 0 ? await loadPlans(db, planIds) : new Map();
+  const baseByUser = planIds.length > 0 ? await computeNetSalesByUser(db, period) : new Map();
+  const carryByEmp = planIds.length > 0 ? await loadCarryIn(db, period) : new Map();
+  const targetRows =
+    planIds.length > 0
+      ? await db
+          .select({ employeeId: salesTargets.employeeId, targetAmount: salesTargets.targetAmount })
+          .from(salesTargets)
+          .where(eq(salesTargets.period, period))
+      : [];
+  const targetByEmp = new Map(targetRows.map((t) => [Number(t.employeeId), money(t.targetAmount)]));
+
+  return candidates.map((c) => {
+    let earned = new Decimal(0);
+    const elig = c.employeeId > 0 ? eligibleByEmp.get(c.employeeId) : undefined;
+    const plan = elig ? plans.get(elig.planId) : undefined;
+    if (plan && c.userId > 0) {
+      const base = baseByUser.get(c.userId);
+      const sales = base?.sales ?? c.dealAmount;
+      const returns = base?.returns ?? new Decimal(0);
+      const consig = base?.consigDeduction ?? new Decimal(0);
+      const carryIn = carryByEmp.get(c.employeeId) ?? new Decimal(0);
+      const effectiveAfter = Decimal.max(0, sales.minus(returns).minus(consig).plus(carryIn));
+      const effectiveBefore = Decimal.max(0, effectiveAfter.minus(c.dealAmount));
+      const target = targetByEmp.get(c.employeeId) ?? null;
+      const pctAfter = target && target.gt(0) ? round2(effectiveAfter.div(target).times(100)) : null;
+      const pctBefore = target && target.gt(0) ? round2(effectiveBefore.div(target).times(100)) : null;
+      const commAfter = applyPlanTier(plan, effectiveAfter, pctAfter).commission;
+      const commBefore = applyPlanTier(plan, effectiveBefore, pctBefore).commission;
+      earned = Decimal.max(0, round2(commAfter.minus(commBefore)));
+    }
+    return {
+      id: c.celebId,
+      employeeId: c.employeeId || c.userId,
+      employeeName: c.employeeName,
+      employeePhotoUrl: c.photoUrl,
+      orderNumber: c.orderNumber,
+      dealAmount: toDbMoney(c.dealAmount),
+      commissionEarned: toDbMoney(earned),
       celebrationType: "BIG_DEAL" as const,
-      timestamp: o.createdAt.toISOString(),
+      timestamp: c.occurredAt.toISOString(),
     };
   });
 }

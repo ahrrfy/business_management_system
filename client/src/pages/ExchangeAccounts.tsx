@@ -9,6 +9,8 @@ import { MoneyInput } from "@/components/form/MoneyInput";
 import { DataTable } from "@/components/data-table/DataTable";
 import { PageHeader } from "@/components/PageHeader";
 import { StatCard } from "@/components/StatCard";
+import { useOperationPermission } from "@/hooks/useOperationPermission";
+import { canSeeGate } from "@/lib/navVisibility";
 import { trpc } from "@/lib/trpc";
 import { notify } from "@/lib/notify";
 import { D, fmtAr } from "@/lib/money";
@@ -22,6 +24,16 @@ import { fmtDateTime } from "@/lib/date";
 export default function ExchangeAccounts() {
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
+  const createPerm = useOperationPermission("exchange.create");
+  const canCreateExchange =
+    !!me.data &&
+    createPerm.allowed &&
+    canSeeGate(
+      { operations: ["exchange.create"], roles: ["manager", "accountant"], module: "treasury", level: "FULL" },
+      me.data.role,
+      (me.data.permissionsOverride ?? null) as never,
+      (me.data as { operationPolicy?: never }).operationPolicy ?? null,
+    );
   const list = trpc.exchange.list.useQuery({ limit: 200, offset: 0 });
   const [editing, setEditing] = useState<ExchangeRow | null>(null);
   const [creating, setCreating] = useState(false);
@@ -101,7 +113,7 @@ export default function ExchangeAccounts() {
                 label: "تعديل",
                 icon: Pencil,
                 onSelect: () => setEditing(row.original),
-                gate: { roles: ["manager", "accountant"], module: "treasury", level: "FULL" },
+                gate: { operations: ["exchange.update"], roles: ["manager", "accountant"], module: "treasury", level: "FULL" },
               },
               {
                 key: "toggle",
@@ -112,7 +124,7 @@ export default function ExchangeAccounts() {
                 disabled: setActive.isPending,
                 disabledReason: "توجد عملية تحديث قيد التنفيذ",
                 onSelect: () => setActive.mutate({ id: row.original.id, isActive: !row.original.isActive }),
-                gate: { roles: ["manager", "accountant"], module: "treasury", level: "FULL" },
+                gate: { operations: ["exchange.setActive"], roles: ["manager", "accountant"], module: "treasury", level: "FULL" },
               },
             ]}
           />
@@ -210,10 +222,12 @@ export default function ExchangeAccounts() {
               <FileSpreadsheet className="size-4" aria-hidden />
               تصدير Excel
             </Button>
-            <Button size="sm" onClick={() => setCreating(true)} className="gap-1.5">
-              <Plus className="h-4 w-4" />
-              صيرفة جديدة
-            </Button>
+            {canCreateExchange && (
+              <Button size="sm" onClick={() => setCreating(true)} className="gap-1.5">
+                <Plus className="h-4 w-4" />
+                صيرفة جديدة
+              </Button>
+            )}
           </div>
         }
       />

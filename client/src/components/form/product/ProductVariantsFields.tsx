@@ -205,7 +205,7 @@ export function ProductVariantsFields({
             </CardTitle>
             <p className="mt-1 text-xs text-muted-foreground">
               {isCreate
-                ? "كل صفّ منتج مخزنيّ مستقل: SKU ورصيد لكل فرع وظهور منفصل في البيع — وباركود مستقل لكل وحدة. افتح تفاصيل الصفّ (السهم) لإضافة «بدائل»."
+                ? "كل صف منتج مخزني مستقل برمز SKU وباركود مستقل لكل وحدة. يعرف الصنف برصيد افتتاحي صفري، ويثبت الرصيد بعد الحفظ عبر فاتورة شراء او جرد افتتاحي معتمد."
                 : "عدّل الموجود أو أضِف جديداً. حذف لون موجود يعطّله (حفظاً للمخزون). المخزون قراءة فقط هنا."}
             </p>
           </div>
@@ -233,12 +233,16 @@ export function ProductVariantsFields({
             includedCount={includedCount}
             existingCount={model.variants.length}
           />
+          {isCreate && (
+            <div className="rounded-md border bg-[var(--sem-info-bg)] px-3 py-2 text-xs text-[var(--sem-info)]">
+              يعرف الصنف الجديد برصيد افتتاحي صفري وفق القاعدة المحاسبية. بعد حفظ الصنف يمكنك ادخال الرصيد عبر فاتورة شراء او جرد افتتاحي معتمد او تسوية مخزون.
+            </div>
+          )}
           {model.variants.length > 0 && (
             <BulkTools
               units={model.units}
               branchName={branches.find((b) => b.id === branchId)?.name ?? "الفرع"}
               onMinAll={bulkMin}
-              onStockAll={isCreate ? bulkStock : () => { /* المخزون يُدار عبر الجرد/الحركات — لا تعديل بالجملة في التعديل */ }}
               onSeq={bulkSeq}
             />
           )}
@@ -254,7 +258,8 @@ export function ProductVariantsFields({
             removeVariant={removeVariant}
             onScan={onScan}
             onColorCommit={commitColorRename}
-            stockEditable={isCreate}
+            stockEditable={false}
+            isConsignment={model.consignment.isConsignment}
             localAliases={isCreate}
             priceHistory={!isCreate}
             emptyHint={isCreate ? undefined : "لا متغيّرات — أضِف عبر المولّد أعلاه."}
@@ -301,7 +306,7 @@ export function ProductVariantsFields({
         </Card>
       )}
 
-      <ImportModal open={importOpen} onOpenChange={setImportOpen} units={model.units} onImport={(rows) => onChange((m) => ({ variants: applyImportRows(m, rows, branchId, isCreate) }))} />
+      <ImportModal open={importOpen} onOpenChange={setImportOpen} units={model.units} hideStock={isCreate} onImport={(rows) => onChange((m) => ({ variants: applyImportRows(m, isCreate ? rows.map((r) => ({ ...r, stock: "0" })) : rows, branchId, isCreate) }))} />
       <LabelPrintModal open={printOpen} onOpenChange={setPrintOpen} variants={model.variants} units={model.units} baseName={name} baseRetail={baseRetail} />
     </>
   );

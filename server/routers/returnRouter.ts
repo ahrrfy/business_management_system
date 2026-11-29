@@ -1182,6 +1182,8 @@ export const returnRouter = router({
               /** منشئ الفاتورة — تحتاجه الشاشة لتعرف مسبقاً أنّ هذا المستخدم محجوبٌ عن اعتماد إرجاعها. */
               createdBy: invoices.createdBy,
               workOrderCreatedBy: workOrders.createdBy,
+              invoiceDate: invoices.invoiceDate,
+              shiftId: invoices.shiftId,
               customerId: invoices.customerId,
               customerName: customers.name,
               subtotal: invoices.subtotal,
@@ -1436,8 +1438,36 @@ export const returnRouter = router({
           "FULL",
           ["manager"],
         );
+      const canApproveUnlimited =
+        ctx.user.isOwner === true ||
+        ctx.user.role === "admin" ||
+        (storedCanonicalOperationAllowed(ctx.user as never, "salesControl.approve") ??
+          moduleAccessAllowed(
+            ctx.user.role as RoleKey,
+            (ctx.user.permissionsOverride ?? null) as PermissionMap | null,
+            "sales",
+            "FULL",
+            ["manager", "admin"],
+          ));
+      const invBusinessDate =
+        inv.invoiceDate instanceof Date
+          ? inv.invoiceDate.toISOString().slice(0, 10)
+          : String(inv.invoiceDate ?? "").slice(0, 10);
 
       return {
+        directReturnPolicy: {
+          canApproveUnlimited,
+          maxRefundAmountIqd:
+            ctx.user.resolvedOperationalCaps?.maxRefundAmountIqd ?? null,
+          ownsTransaction:
+            Number(inv.createdBy) === Number(ctx.user.id) ||
+            (inv.workOrderCreatedBy != null &&
+              Number(inv.workOrderCreatedBy) === Number(ctx.user.id)),
+          sameBusinessDay: invBusinessDate === todayUtcDate(),
+          sameOpenShift: refundShifts.some(
+            (s) => s.isMine && Number(s.shiftId) === Number(inv.shiftId ?? -1),
+          ),
+        },
         /** الوعاء المتبقّي من المقبوض على الفاتورة بكل الطرق — سقف الردّ الأقصى بأيّ رافد. */
         refundPool: caps.pool.toFixed(2),
         refundOptions,
@@ -2021,35 +2051,6 @@ export const returnRouter = router({
     }),
 
   /**
-   * الورديات المفتوحة للمستخدم أو الفرع (لإرجاع مالي أو دفع فرق استبدال في الدرج).
-   */
-  shifts: returnsProcedure.query(async ({ ctx }) => {
-    const actorBranchId =
-      ctx.user.role === "admin" || !ctx.user.branchId
-        ? null
-        : Number(ctx.user.branchId);
-    const openShifts = await getOpenShifts(
-      {},
-      {
-        scopedBranchId: actorBranchId,
-        role:
-          ctx.user.role === "admin" || ctx.user.role === "manager"
-            ? ctx.user.role
-            : "cashier",
-        userId: ctx.user.id,
-      },
-    );
-    return openShifts.map((s) => ({
-      shiftId: s.shiftId,
-      userId: s.userId,
-      userName: s.userName,
-      shiftType: s.shiftType,
-      expectedCash: s.expectedCash,
-      isMine: Number(s.userId) === Number(ctx.user.id),
-    }));
-  }),
-
-  /**
    * جلب تفاصيل صنف بالباركود للإرجاع أو الاستبدال، شاملاً سعر التجزئة وأدنى سعر تاريخي (٦٠ يوماً) والرصيد المخزني.
    */
   lookupItemForReturn: returnsProcedure
@@ -2252,81 +2253,6 @@ export const returnRouter = router({
         lowestHistoricalPrice,
         currentStock: Number(stockRow?.quantity ?? 0),
       };
-    }),
-
-  /**
-   * تنفيذ الإرجاع الاستثنائي بدون فاتورة أو الاستبدال المباشر بصنف آخر، مع التسوية المخزنية والمالية وحفظ الحقوق.
-   */
-  executeNoReceiptOrExchange: salesManagerProcedure
-    .input(
-      z.object({
-        mode: z.enum(["STORE_CREDIT", "DIRECT_EXCHANGE"]),
-        returnItems: z
-          .array(
-            z.object({
-              variantId: z.number().int().positive(),
-              productUnitId: z.number().int().positive().optional(),
-              productName: z.string().min(1),
-              barcode: z.string().nullish(),
-              quantity: z.number().int().positive(),
-              unitPrice: nonNegMoneyString,
-              disposition: z.enum(["RESTOCK", "SCRAP"]),
-            }),
-          )
-          .min(1, "يجب تحديد صنف واحد على الأقل للإرجاع"),
-        exchangeItems: z
-          .array(
-            z.object({
-              variantId: z.number().int().positive(),
-              productUnitId: z.number().int().positive().optional(),
-              productName: z.string().min(1),
-              barcode: z.string().nullish(),
-              quantity: z.number().int().positive(),
-              unitPrice: nonNegMoneyString,
-            }),
-          )
-          .optional(),
-        customer: z
-          .object({
-            name: z.string().trim().max(120).nullish(),
-            phone: z.string().trim().max(40).nullish(),
-          })
-          .nullish(),
-        reason: z.string().trim().max(500).nullish(),
-        settlement: z.object({
-          returnTotal: nonNegMoneyString,
-          exchangeTotal: nonNegMoneyString.optional(),
-          differenceAmount: z.string(),
-          paymentMethod: z.enum(["CASH", "CARD", "STORE_CREDIT"]).optional(),
-          shiftId: z.number().int().positive().optional(),
-          reference: z.string().trim().nullish(),
-        }),
-        clientRequestId: z.string().min(1).max(80).optional(),
-      }),
-    )
-    .mutation(async ({ input, ctx }) => {
-      if (ctx.user.branchId == null) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: appErrorMessage({
-            what: "تعذر تنفيذ عملية الإرجاع أو الاستبدال",
-            why: "لا يوجد فرع مُسنَد لحسابك الحالي",
-            doThis: "تواصل مع مدير النظام لإسناد الفرع التشغيلي لحسابك",
-          }),
-        });
-      }
-      const { executeNoReceiptOrExchangeService } = await import(
-        "../services/returns/noReceiptExchangeService"
-      );
-      return executeNoReceiptOrExchangeService(
-        input,
-        {
-          userId: ctx.user.id,
-          branchId: Number(ctx.user.branchId),
-          role: ctx.user.role,
-        },
-        ctx,
-      );
     }),
 
   /**

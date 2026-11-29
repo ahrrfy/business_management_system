@@ -501,147 +501,9 @@ async function returnEffectCounts() {
 }
 
 describe("إغلاق جنائي لمرتجع الشراء", () => {
-  it.each(["DRAFT", "SENT", "CANCELLED", "CONFIRMED", "RECEIVED"] as const)(
-    "يبقي purchaseReturns.create القديم مغلقاً للأمر %s بلا أي أثر",
-    async (status) => {
-      const order = await makeOrder({ status });
-      const before = await returnEffectCounts();
-
-      await expect(
-        purchasingCaller().purchaseReturns.create({
-          clientRequestId: `return-closure-rejected-${status}`,
-          supplierId: 1,
-          branchId: 1,
-          purchaseOrderRefId: order.purchaseOrderId,
-          items: [
-            { purchaseOrderItemId: order.purchaseOrderItemId, quantity: "1" },
-          ],
-          settlement: "CREDIT",
-        }),
-      ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
-
-      expect(await returnEffectCounts()).toEqual(before);
-    },
-  );
-
-  it.each([
-    ["CONFIRMED", 1],
-    ["RECEIVED", 2],
-  ] as const)(
-    "ينشئ مرتجع CREDIT محكوماً للأمر %s المستلم بعد اعتماد مستقل فقط",
-    async (status, receivedBaseQuantity) => {
-      const source = await makeGovernedReturnSource({
-        acceptedBaseQuantity: receivedBaseQuantity,
-      });
-      expect(source.purchaseOrderStatus).toBe(status);
-      const before = await returnEffectCounts();
-
-      const requested =
-        await purchasingCaller().purchaseReturnGovernance.requestReturn({
-          supplierInvoiceId: source.supplierInvoiceId,
-          matchRunId: source.matchRunId,
-          expectedInvoiceVersion: source.supplierInvoiceVersion,
-          requestKey: `return-closure-credit-request:${randomUUID()}`,
-          settlement: "CREDIT",
-          paymentMethod: "TRANSFER",
-          evidenceType: "RETURN_NOTE",
-          evidenceReference: `credit-return-note:${randomUUID()}`,
-          reason: "إرجاع وحدة معيبة إلى المورد بعد المطابقة الثلاثية",
-          lines: [
-            {
-              matchAllocationId: source.matchAllocationId,
-              baseQuantity: 1,
-              reason: "وحدة تالفة مثبتة بمحضر الفحص",
-            },
-          ],
-        });
-      expect(requested).toMatchObject({ status: "PENDING", idempotent: false });
-      expect(await returnEffectCounts()).toEqual(before);
-
-      const [pendingRequest] = await db()
-        .select()
-        .from(s.purchaseReturnRequests)
-        .where(eq(s.purchaseReturnRequests.id, Number(requested.requestId)));
-      expect(pendingRequest).toMatchObject({
-        status: "PENDING",
-        requestedBy: PURCHASING.userId,
-        reviewedBy: null,
-        baseInvoiceVersion: source.supplierInvoiceVersion,
-      });
-
-      await expect(
-        purchasingCaller().purchaseReturnGovernance.decideReturn({
-          requestId: Number(requested.requestId),
-          decisionKey: `return-closure-maker-decision:${randomUUID()}`,
-          action: "APPROVE",
-          reviewReason: "محاولة منشئ الطلب اعتماد طلبه نفسه مرفوضة",
-        }),
-      ).rejects.toMatchObject({ code: "FORBIDDEN" });
-      expect(await returnEffectCounts()).toEqual(before);
-
-      const approved =
-        await approverCaller().purchaseReturnGovernance.decideReturn({
-          requestId: Number(requested.requestId),
-          decisionKey: `return-closure-credit-decision:${randomUUID()}`,
-          action: "APPROVE",
-          reviewReason: "راجعت المطابقة والكمية والدليل واعتمدت المرتجع",
-        });
-
-      expect(approved).toMatchObject({ status: "APPROVED", idempotent: false });
-      expect(await returnEffectCounts()).toEqual({
-        documents: before.documents + 1,
-        items: before.items + 1,
-        movements: before.movements + 1,
-        entries: before.entries + 1,
-        receipts: before.receipts,
-        idempotency: before.idempotency,
-      });
-
-      const [[document], [item], [decidedRequest]] = await Promise.all([
-        db()
-          .select()
-          .from(s.purchaseReturns)
-          .where(eq(s.purchaseReturns.id, Number(approved.purchaseReturnId))),
-        db()
-          .select()
-          .from(s.purchaseReturnItems)
-          .where(
-            eq(
-              s.purchaseReturnItems.purchaseReturnId,
-              Number(approved.purchaseReturnId),
-            ),
-          ),
-        db()
-          .select()
-          .from(s.purchaseReturnRequests)
-          .where(eq(s.purchaseReturnRequests.id, Number(requested.requestId))),
-      ]);
-      expect(document).toMatchObject({
-        origin: "NATIVE",
-        status: "POSTED",
-        requestId: Number(requested.requestId),
-        supplierInvoiceId: source.supplierInvoiceId,
-        matchRunId: source.matchRunId,
-        purchaseOrderId: source.purchaseOrderId,
-        settlement: "CREDIT",
-        totalAmount: "100.00",
-        cashRefundAmount: "0.00",
-        creditOffsetAmount: "100.00",
-      });
-      expect(item).toMatchObject({
-        goodsReceiptItemId: source.goodsReceiptItemId,
-        matchAllocationId: source.matchAllocationId,
-        baseQuantity: 1,
-        lineTotal: "100.00",
-      });
-      expect(decidedRequest).toMatchObject({
-        status: "APPROVED",
-        requestedBy: PURCHASING.userId,
-        reviewedBy: APPROVER.userId,
-      });
-    },
-  );
-
+  it("لا يعرض purchaseReturns.create القديم على الراوتر", () => {
+    expect(purchasingCaller().purchaseReturns).not.toHaveProperty("create");
+  });
   it("يعتمد مديرٌ آخر (غير مالكٍ ومستقلٌّ عن مُنشئ الطلب) مرتجعاً بنجاح", async () => {
     await db()
       .insert(s.users)
@@ -1075,14 +937,7 @@ describe("إغلاق جنائي لمرتجع الشراء", () => {
     const before = await returnEffectCounts();
     const caller = purchasingCaller();
 
-    await expect(
-      caller.purchases.pay({
-        purchaseOrderId: order.purchaseOrderId,
-        amount: "50.00",
-        method: "CASH",
-        clientRequestId: `return-closure-legacy-pay:${randomUUID()}`,
-      }),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(caller.purchases).not.toHaveProperty("pay");
     await expect(
       (caller.purchaseReturns as any).resolveOrder({
         branchId: 1,

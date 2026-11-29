@@ -27,7 +27,7 @@ import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/p
 // موجة D6 (٢/٩/٢٦): أربعةُ قواميس كانت مُعرَّفةً هنا — نوعُ الحدث وسلطتُه ونوعُ قيد الدفتر
 // وإشارتُه. نُقلت إلى `@shared` كي يحرسها اختبارٌ ويستهلكها أيُّ قارئٍ ثانٍ لنفس الجدولين
 // (تقريرٌ أو كشفُ جهة) بلا اختراع تسميةٍ موازية.
-import { deliveryEventLabel, deliveryEventSourceLabel, statementDifferenceEventDetails } from "@shared/deliveryEventType";
+import { deliveryEventAuthority, deliveryEventLabel, statementDifferenceEventDetails } from "@shared/deliveryEventType";
 import { isShortfallReason, SHORTFALL_REASON_LABEL_AR } from "@shared/shortfallReason";
 import { deliveryLedgerEntryLabel, deliveryLedgerEntrySign } from "@shared/deliveryLedgerEntryType";
 import { ShipmentDetailsPanel } from "./ShipmentDetailsPanel";
@@ -254,8 +254,7 @@ export function ConsignmentTimelineDrawer({ consignmentId, onClose }: Consignmen
               ) : (
                 <ol className="space-y-2 border-s ps-4">
                   {q.data.events.map((ev) => {
-                    const source = (ev.payload as { source?: string } | null)?.source;
-                    const sourceLabel = deliveryEventSourceLabel(source);
+                    const sourceLabel = deliveryEventAuthority(ev.payload);
                     const reason = (ev.payload as { reason?: string } | null)?.reason;
                     const difference = ev.eventType === "STATEMENT_DIFFERENCE" ? statementDifferenceEventDetails(ev.payload) : null;
                     return (

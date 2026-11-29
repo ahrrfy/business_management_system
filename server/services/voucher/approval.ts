@@ -26,11 +26,14 @@ import {
   accrualObligationEvents,
   assetMaintenance,
   auditLogs,
+  cashTransfers,
   customers,
   deliveryParties,
   digitalWalletTransactions,
   digitalWallets,
+  employeeLoanRequests,
   employees,
+  employeeSpotBonuses,
   employeeTerminations,
   exchangeHouses,
   exchangeTransactions,
@@ -61,6 +64,7 @@ import { openShiftIdTx, requireOpenShiftIdTx, shiftIdForCashTx } from "../shiftS
 import {
   assertApprovedTreasuryOutAvailable,
   assertCashOutAvailable,
+  assertCashTransferAvailable,
   assertNonPhysicalOutReceipt,
   authorizeExternalTreasuryDisbursement,
   lockCashSourceForUpdate,
@@ -88,6 +92,8 @@ import {
 } from "./create";
 import {
   createPostingIntent,
+  creditLine,
+  debitLine,
   signedPostingLines,
   type AccountRole,
   type PostingIntent,
@@ -462,6 +468,24 @@ function approvedVoucherPostingPlan(args: {
         );
   }
   if (args.partyType === "DELIVERY_PARTY") {
+    if (args.originalDirectionForCancellation === "IN") {
+      return twoRolePostingPlan(
+        "PAYMENT_OUT_DELIVERY_FLOAT_REVERSAL",
+        "PAYMENT_OUT",
+        "DELIVERY_FLOAT",
+        assetRole,
+        args.amount,
+      );
+    }
+    if (args.originalDirectionForCancellation === "OUT") {
+      return twoRolePostingPlan(
+        "PAYMENT_IN_COURIER_PAYABLE_REVERSAL",
+        "PAYMENT_IN",
+        assetRole,
+        "COURIER_PAYABLE",
+        args.amount,
+      );
+    }
     return args.direction === "IN"
       ? twoRolePostingPlan(
           "PAYMENT_IN_DELIVERY_PARTY",
@@ -547,7 +571,22 @@ export async function approveVoucherTx(
     .from(receipts)
     .where(eq(receipts.id, receiptId))
     .limit(1);
-  if (!preview || preview.voucherNumber == null) {
+  const [linkedTransferPreview] = preview
+    ? await tx
+        .select()
+        .from(cashTransfers)
+        .where(eq(cashTransfers.sentReceiptId, receiptId))
+        .limit(1)
+    : [];
+  const [linkedSpotBonusPreview] =
+    preview && preview.referenceNumber?.startsWith("EMP-BONUS:")
+      ? await tx
+          .select()
+          .from(employeeSpotBonuses)
+          .where(eq(employeeSpotBonuses.voucherId, receiptId))
+          .limit(1)
+      : [];
+  if (!preview || (preview.voucherNumber == null && !linkedTransferPreview)) {
     throw new TRPCError({ code: "NOT_FOUND", message: "السند غير موجود" });
   }
   if (preview.internalNote?.startsWith("COMPONENT_REFUND_PENDING:")) {
@@ -641,9 +680,10 @@ export async function approveVoucherTx(
     }
   }
   if (supplierRequest) {
+    const supplierVoucherNumber = String(preview.voucherNumber ?? "");
     await assertBranchOwnership(tx, previewApproverActor, preview.branchId, "سند المورد");
     if (preview.status === "COMPLETED" && preview.approvalStatus === "APPROVED" && supplierRequest.status === "APPROVED" && preview.signatureHash) {
-      return { receiptId, voucherNumber: preview.voucherNumber, approvalStatus: "APPROVED", signatureHash: preview.signatureHash, replayed: true };
+      return { receiptId, voucherNumber: supplierVoucherNumber, approvalStatus: "APPROVED", signatureHash: preview.signatureHash, replayed: true };
     }
     const [supBefore] = await tx
       .select({ currentBalance: suppliers.currentBalance })
@@ -680,7 +720,7 @@ export async function approveVoucherTx(
     }
     return {
       receiptId,
-      voucherNumber: preview.voucherNumber,
+      voucherNumber: supplierVoucherNumber,
       approvalStatus: "APPROVED",
       signatureHash: completed.signatureHash,
       replayed: result.idempotent,
@@ -695,6 +735,7 @@ export async function approveVoucherTx(
     preview.direction === "IN" && preview.paymentMethod === "CASH";
   const systemRequestPreview = parseSystemPaymentRequest(preview.internalNote);
   if (
+    !linkedSpotBonusPreview &&
     (isSystemPaymentReference(preview.referenceNumber) ||
       hasSystemPaymentRequestEnvelope(preview.internalNote)) &&
     (!systemRequestPreview ||
@@ -837,6 +878,14 @@ export async function approveVoucherTx(
             cashBucket: "DRAWER" as const,
             shiftId: systemRequestPreview.shiftId,
           }
+      : linkedSpotBonusPreview &&
+          preview.cashBucket === "DRAWER" &&
+          preview.shiftId != null
+        ? {
+            branchId: Number(preview.branchId),
+            cashBucket: "DRAWER" as const,
+            shiftId: Number(preview.shiftId),
+          }
         : {
             branchId: Number(preview.branchId),
             cashBucket: "TREASURY" as const,
@@ -846,7 +895,12 @@ export async function approveVoucherTx(
       // إعادة اقتناء أصل قد تعكس CASH في فرع المصدر ثم تصرف من فرع الهدف.
       // كلا الحسابين يجب أن يُقفلا قبل asset/receipt وبترتيب هوية ثابت؛ قفل الهدف
       // وحده يصنع دورة target→source مقابل cash transfer source→target.
-      const disbursementBranchIds = [source.branchId];
+      const disbursementBranchIds = linkedTransferPreview
+        ? [
+            Number(linkedTransferPreview.fromBranchId),
+            Number(linkedTransferPreview.toBranchId),
+          ]
+        : [source.branchId];
       externalTreasuryApproval = await authorizeExternalTreasuryDisbursement(
         tx,
         {
@@ -947,6 +1001,23 @@ export async function approveVoucherTx(
       cashBucket: preResolvedCashIn.cashBucket,
       shiftId: preResolvedCashIn.shiftId,
     });
+  } else if (systemRequestPreview?.kind === "DIGITAL_WALLET_CASH_DEPOSIT") {
+    [prelockedDigitalWallet] = await tx
+      .select()
+      .from(digitalWallets)
+      .where(eq(digitalWallets.id, systemRequestPreview.walletId))
+      .for("update")
+      .limit(1);
+    if (!prelockedDigitalWallet) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر اعتماد طلب ايداع المحفظة الرقمية",
+          why: "المحفظة المرتبطة بطلب الايداع غير موجودة في سجلات النظام",
+          doThis: "تحقق من حالة محفظة المزود ثم ارفض الطلب التالف وانشئ طلبا جديدا",
+        }),
+      });
+    }
   }
   // Match cancellation/bounce ownership: actual cash first, then invoice/plan/lines, then receipts.
   // Saved APPROVED replay must return its original result even after its source was reversed.
@@ -997,9 +1068,29 @@ export async function approveVoucherTx(
     .orderBy(asc(receipts.id))
     .for("update");
   const r = lockedReceiptRows.find((row) => Number(row.id) === receiptId);
-  if (!r || r.voucherNumber == null) {
+  const [linkedTransfer] = r
+    ? await tx
+        .select()
+        .from(cashTransfers)
+        .where(eq(cashTransfers.sentReceiptId, Number(r.id)))
+        .for("update")
+        .limit(1)
+    : [];
+  const [linkedSpotBonus] =
+    r && r.referenceNumber?.startsWith("EMP-BONUS:")
+      ? await tx
+          .select()
+          .from(employeeSpotBonuses)
+          .where(eq(employeeSpotBonuses.voucherId, Number(r.id)))
+          .for("update")
+          .limit(1)
+      : [];
+  if (!r || (r.voucherNumber == null && !linkedTransfer)) {
     throw new TRPCError({ code: "NOT_FOUND", message: "السند غير موجود" });
   }
+  const effectiveVoucherNumber = String(
+    r.voucherNumber ?? linkedTransfer?.transferNumber ?? "",
+  );
   if (systemRequestPreview?.kind === "VOUCHER_CANCELLATION") {
     const lockedIds = lockedReceiptRows.map((row) => Number(row.id));
     const currentAttemptIds = (
@@ -1059,7 +1150,7 @@ export async function approveVoucherTx(
       r.direction,
       systemRequestPreview?.kind ?? null,
     ),
-    subject: `سند ${r.voucherNumber}`,
+    subject: `سند ${effectiveVoucherNumber}`,
     legacy: () => {
       if (
         voucherApprovalRetainsLegacy(
@@ -1091,7 +1182,7 @@ export async function approveVoucherTx(
       });
     return {
       receiptId,
-      voucherNumber: String(r.voucherNumber),
+      voucherNumber: effectiveVoucherNumber,
       approvalStatus: "APPROVED" as const,
       signatureHash: String(r.signatureHash),
       replayed: true,
@@ -1114,6 +1205,57 @@ export async function approveVoucherTx(
       code: "CONFLICT",
       message: "السند ليس طلباً معلّقاً صالحاً للاعتماد",
     });
+  }
+  if (linkedTransfer) {
+    if (
+      !approver.isOwner &&
+      r.createdBy != null &&
+      Number(r.createdBy) === actor.userId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذر اعتماد التحويل النقدي المعلق",
+          why: "لا يجوز لمنشئ سند التحويل اعتماده بنفسه حفاظا على فصل المهام",
+          doThis: "اطلب من مالك نشط اعتماد سند التحويل النقدي من طابور الاعتماد",
+        }),
+      });
+    }
+    if (
+      linkedTransfer.status !== "IN_TRANSIT" ||
+      r.direction !== "OUT" ||
+      r.paymentMethod !== "CASH" ||
+      Number(linkedTransfer.fromBranchId) !== Number(r.branchId) ||
+      !money(linkedTransfer.amount).eq(money(r.amount))
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر اعتماد التحويل النقدي المعلق",
+          why: "حالة التحويل النقدي المرتبط بالسند او مبلغه لم تعد تطابق طلب الارسال المعلق",
+          doThis: "حدث شاشة التحويلات النقدية وتحقق من عدم الغاء التحويل او استلامه مسبقا",
+        }),
+      });
+    }
+  }
+  if (r.referenceNumber?.startsWith("EMP-BONUS:")) {
+    if (
+      !linkedSpotBonus ||
+      linkedSpotBonus.status !== "APPROVED" ||
+      r.direction !== "OUT" ||
+      r.paymentMethod !== "CASH" ||
+      Number(linkedSpotBonus.branchId) !== Number(r.branchId) ||
+      !money(linkedSpotBonus.amount).eq(money(r.amount))
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذر اعتماد صرف المكافاة الاستثنائية المعلقة",
+          why: "حالة المكافاة المرتبطة بالسند او مبلغها لم تعد تطابق طلب الصرف المعلق",
+          doThis: "تحقق من سجل المكافات الاستثنائية وارفض السند التالف عند الحاجة",
+        }),
+      });
+    }
   }
   if (!systemRequest && r.direction === "IN" && r.partyType === "SUPPLIER") {
     await prepareSupplierAdvanceRefundTx(tx, { voucherType: "RECEIPT", branchId: Number(r.branchId),
@@ -1451,7 +1593,12 @@ export async function approveVoucherTx(
   }
   let categoryPostingRole: VoucherCategoryPostingRole | null = null;
   let categoryReversalOfDirection: "IN" | "OUT" | null = null;
-  if (effectivePartyType === "OTHER" && !isEmployeeAdvance) {
+  if (
+    effectivePartyType === "OTHER" &&
+    !isEmployeeAdvance &&
+    !linkedTransfer &&
+    !linkedSpotBonus
+  ) {
     if (cancellationOriginal) {
       if (cancellationOriginal.voucherCategoryId == null) {
         throw new TRPCError({
@@ -1752,6 +1899,36 @@ export async function approveVoucherTx(
           : null;
       cashBucket = cancellationOriginal.cashBucket as "DRAWER" | "TREASURY";
     } else if (
+      linkedSpotBonus &&
+      r.cashBucket === "DRAWER" &&
+      r.shiftId != null
+    ) {
+      const [pinnedShift] = await tx
+        .select({
+          id: shifts.id,
+          status: shifts.status,
+          branchId: shifts.branchId,
+        })
+        .from(shifts)
+        .where(eq(shifts.id, Number(r.shiftId)))
+        .limit(1);
+      if (
+        !pinnedShift ||
+        pinnedShift.status !== "OPEN" ||
+        Number(pinnedShift.branchId) !== branchId
+      ) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذر اعتماد صرف المكافاة من درج الوردية",
+            why: "الوردية المثبتة على طلب صرف المكافاة اغلقت قبل الاعتماد",
+            doThis: "ارفض السند المعلق واعد صرف المكافاة من وردية مفتوحة او من الخزينة",
+          }),
+        });
+      }
+      shiftId = Number(r.shiftId);
+      cashBucket = "DRAWER";
+    } else if (
       (systemRequest?.kind === "PURCHASE_SHIPPING" &&
         systemRequest.fundingSource === "DRAWER") ||
       options?.cashSource?.mode === "DRAWER"
@@ -2041,7 +2218,17 @@ export async function approveVoucherTx(
   }
 
   if (direction === "OUT" && paymentMethod === "CASH" && cashBucket != null) {
-    if (cashBucket === "TREASURY") {
+    if (linkedTransfer) {
+      await assertCashTransferAvailable(tx, {
+        source: { branchId: Number(r.branchId), cashBucket: "TREASURY" },
+        destination: {
+          branchId: Number(linkedTransfer.toBranchId),
+          cashBucket: "TREASURY",
+        },
+        amount: money(r.amount),
+        operation: "اعتماد تحويل نقدي بين الفروع",
+      });
+    } else if (cashBucket === "TREASURY") {
       if (!externalTreasuryApproval) {
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
@@ -2082,6 +2269,8 @@ export async function approveVoucherTx(
   const isAccrualCorrectionRefundMovement =
     systemRequest?.kind === "ACCRUAL_CORRECTION_REFUND";
   const specializedAssetMovement =
+    Boolean(linkedTransfer) ||
+    Boolean(linkedSpotBonus) ||
     systemRequest?.kind === "EXCHANGE_IQD_DEPOSIT" ||
     systemRequest?.kind === "DIGITAL_WALLET_CASH_DEPOSIT" ||
     systemRequest?.kind === "TERMINATION_SETTLEMENT" ||
@@ -2147,6 +2336,15 @@ export async function approveVoucherTx(
       approvedAt,
       shiftId,
       cashBucket,
+      ...(linkedTransfer || linkedSpotBonus || isEmployeeAdvance
+        ? {
+            executedBy: actor.userId,
+            executedAt: approvedAt,
+            ...(linkedTransfer && r.voucherNumber == null
+              ? { voucherNumber: effectiveVoucherNumber }
+              : {}),
+          }
+        : {}),
       ...(terminationSettlementPlan
         ? { voucherDate: new Date(`${voucherDate}T00:00:00.000Z`) }
         : {}),
@@ -2316,9 +2514,10 @@ export async function approveVoucherTx(
         approvedAt: new Date(),
       })
       .where(eq(digitalWalletTransactions.id, systemRequest.transactionId));
+    const walletDepositCreditRole = paymentMethod === "CASH" ? "TREASURY_CASH" : "CARD_BANK";
     const digitalDepositComponents = signedSourceComponents(
       "DIGITAL_WALLET",
-      "TREASURY_CASH",
+      walletDepositCreditRole,
       amount,
     );
     await postEntry(tx, {
@@ -2333,7 +2532,7 @@ export async function approveVoucherTx(
       postingIntent: createPostingIntent(
         "DIGITAL_WALLET_DEPOSIT_ASSET",
         "DIGITAL_WALLET_DEPOSIT",
-        signedPostingLines("DIGITAL_WALLET", "TREASURY_CASH", amount),
+        signedPostingLines("DIGITAL_WALLET", walletDepositCreditRole, amount),
         digitalDepositComponents,
       ),
       postingSourceComponents: digitalDepositComponents,
@@ -2341,6 +2540,60 @@ export async function approveVoucherTx(
       notes: "إيداع رصيد محفظة كروت بعد اعتماد المالك",
       createdBy: actor.userId,
     });
+  }
+
+  if (linkedTransfer) {
+    await postEntry(tx, {
+      entryType: "CASH_TRANSFER_OUT",
+      postingIntent: createPostingIntent(
+        "CASH_TRANSFER_OUT_IN_TRANSIT",
+        "CASH_TRANSFER_OUT",
+        [
+          debitLine("CASH_IN_TRANSIT", r.amount),
+          creditLine("TREASURY_CASH", r.amount),
+        ],
+      ),
+      branchId: Number(r.branchId),
+      receiptId: Number(r.id),
+      amount: money(r.amount),
+      dedupeKey: "CT_OUT:" + linkedTransfer.transferNumber,
+      notes: linkedTransfer.notes ?? undefined,
+      createdBy: actor.userId,
+    });
+  }
+
+  if (linkedSpotBonus) {
+    const spotBonusAssetRole =
+      cashBucket === "DRAWER" ? "CASH" : "TREASURY_CASH";
+    const spotBonusComponents: PostingSourceComponents = {
+      roleDebits: { SALARIES: amount },
+      roleCredits: { [spotBonusAssetRole]: amount },
+    };
+    await postEntry(tx, {
+      entryType: "PAYMENT_OUT",
+      branchId,
+      receiptId: Number(r.id),
+      amount,
+      paymentMethod: "CASH",
+      postingIntent: createPostingIntent(
+        "PAYMENT_OUT_EXPENSE",
+        "PAYMENT_OUT",
+        signedPostingLines("SALARIES", spotBonusAssetRole, amount),
+        spotBonusComponents,
+      ),
+      postingSourceComponents: spotBonusComponents,
+      dedupeKey: `EMPLOYEE_SPOT_BONUS_CASH:${linkedSpotBonus.id}`,
+      notes: r.description ?? undefined,
+      createdBy: actor.userId,
+    });
+    await tx
+      .update(employeeSpotBonuses)
+      .set({
+        status: "PAID",
+        paidAt: approvedAt,
+        voucherId: Number(r.id),
+      })
+      .where(eq(employeeSpotBonuses.id, linkedSpotBonus.id));
   }
 
   // الأثر المالي:
@@ -2624,29 +2877,33 @@ export async function approveVoucherTx(
       }
     }
   } else if (effectivePartyType === "DELIVERY_PARTY" && partyId) {
-    const [dpBefore] = await tx
-      .select({ currentBalance: deliveryParties.currentBalance })
-      .from(deliveryParties)
-      .where(eq(deliveryParties.id, partyId))
-      .for("update");
-    const dpDelta = direction === "IN" ? amount.neg() : amount;
-    await adjustDeliveryBalance(
-      tx,
-      partyId,
-      dpDelta,
-    );
-    if (dpBefore) {
-      approvalBalanceBefore = toDbMoney(dpBefore.currentBalance);
-      approvalBalanceAfter = toDbMoney(money(dpBefore.currentBalance).plus(dpDelta));
-      approvalExcessUnallocated = "0.00";
-    }
-    if (direction === "IN") {
+    const affectsDeliveryCustodyFloat =
+      (direction === "IN" && !cancellationOriginal) ||
+      (direction === "OUT" && cancellationOriginal?.direction === "IN");
+    if (affectsDeliveryCustodyFloat) {
+      const [dpBefore] = await tx
+        .select({ currentBalance: deliveryParties.currentBalance })
+        .from(deliveryParties)
+        .where(eq(deliveryParties.id, partyId))
+        .for("update");
+      const dpDelta = direction === "IN" ? amount.neg() : amount;
+      await adjustDeliveryBalance(tx, partyId, dpDelta);
+      if (dpBefore) {
+        approvalBalanceBefore = toDbMoney(dpBefore.currentBalance);
+        approvalBalanceAfter = toDbMoney(
+          money(dpBefore.currentBalance).plus(dpDelta),
+        );
+        approvalExcessUnallocated = "0.00";
+      }
       await appendDeliveryLedgerEntry(tx, {
-        eventKey: `VOUCHER:${receiptId}:COD_REMITTED:${Date.now()}`,
+        eventKey:
+          direction === "IN"
+            ? `VOUCHER:${receiptId}:COD_REMITTED`
+            : `VOUCHER:${receiptId}:COD_REMITTED_REVERSAL`,
         partyId,
         branchId,
         entryType: "COD_REMITTED",
-        amount: toDbMoney(amount),
+        amount: toDbMoney(direction === "IN" ? amount : amount.neg()),
         notes: r.description,
         actorUserId: actor.userId,
         occurredAt: approvedAt,
@@ -2688,6 +2945,7 @@ export async function approveVoucherTx(
         partyType: r.partyType,
         referenceNumber: r.referenceNumber,
         createdBy: r.createdBy != null ? Number(r.createdBy) : null,
+        approvedBy: actor.userId,
         createdAt: r.createdAt,
       },
       systemRequest,
@@ -2725,7 +2983,7 @@ export async function approveVoucherTx(
     partyId,
     paymentMethod,
     voucherDate: String(voucherDate).slice(0, 10),
-    voucherNumber: String(r.voucherNumber),
+    voucherNumber: effectiveVoucherNumber,
     createdBy: r.createdBy != null ? Number(r.createdBy) : 0,
     approvedBy: actor.userId,
     branchId,
@@ -2737,7 +2995,7 @@ export async function approveVoucherTx(
 
   return {
     receiptId,
-    voucherNumber: String(r.voucherNumber),
+    voucherNumber: effectiveVoucherNumber,
     approvalStatus: "APPROVED" as const,
     signatureHash: hash,
     replayed: false,
@@ -2807,7 +3065,24 @@ export async function rejectVoucher(
         .for("update")
         .limit(1)
     )[0];
-    if (!r || r.voucherNumber == null) {
+    const [linkedTransfer] = r
+      ? await tx
+          .select()
+          .from(cashTransfers)
+          .where(eq(cashTransfers.sentReceiptId, receiptId))
+          .for("update")
+          .limit(1)
+      : [];
+    const [linkedSpotBonus] =
+      r && r.referenceNumber?.startsWith("EMP-BONUS:")
+        ? await tx
+            .select()
+            .from(employeeSpotBonuses)
+            .where(eq(employeeSpotBonuses.voucherId, receiptId))
+            .for("update")
+            .limit(1)
+        : [];
+    if (!r || (r.voucherNumber == null && !linkedTransfer)) {
       throw new TRPCError({ code: "NOT_FOUND", message: "السند غير موجود" });
     }
     if (r.internalNote?.startsWith("COMPONENT_REFUND_PENDING:"))
@@ -2848,7 +3123,7 @@ export async function rejectVoucher(
     assertApprover({
       actor: await resolveApprovalActor(tx, actor),
       trigger: null,
-      subject: `رفض سند ${r.voucherNumber}`,
+      subject: `رفض سند ${r.voucherNumber ?? linkedTransfer?.transferNumber ?? receiptId}`,
       legacy: () => {
         // القديمُ "لا يجوز رفض سند أنشأته بنفسك — يلزم مالك آخر" أُلغي عمداً (الرفضُ حرّ).
       },
@@ -2865,6 +3140,7 @@ export async function rejectVoucher(
     const noteSuffix = `\n[رُفض ${occurredAt.toISOString().slice(0, 19)}: ${trimmedReason}]`;
     const systemRequest = parseSystemPaymentRequest(r.internalNote);
     if (
+      !linkedSpotBonus &&
       (isSystemPaymentReference(r.referenceNumber) ||
         hasSystemPaymentRequestEnvelope(r.internalNote)) &&
       (!systemRequest ||
@@ -2990,9 +3266,40 @@ export async function rejectVoucher(
         .where(eq(digitalWalletTransactions.id, systemRequest.transactionId));
     }
 
+    if (linkedTransfer && linkedTransfer.status !== "RECEIVED") {
+      await tx
+        .update(cashTransfers)
+        .set({
+          status: "CANCELLED",
+          cancelledBy: actor.userId,
+          cancelledAt: occurredAt,
+          cancellationReason: trimmedReason,
+        })
+        .where(eq(cashTransfers.id, linkedTransfer.id));
+    }
+    if (linkedSpotBonus && linkedSpotBonus.status === "APPROVED") {
+      await tx
+        .update(employeeSpotBonuses)
+        .set({ voucherId: null })
+        .where(eq(employeeSpotBonuses.id, linkedSpotBonus.id));
+    }
+    if (systemRequest?.kind === "EMPLOYEE_ADVANCE") {
+      await tx
+        .update(employeeLoanRequests)
+        .set({ receiptId: null })
+        .where(
+          and(
+            eq(employeeLoanRequests.receiptId, receiptId),
+            eq(employeeLoanRequests.status, "APPROVED"),
+          ),
+        );
+    }
+
     return {
       receiptId,
-      voucherNumber: String(r.voucherNumber),
+      voucherNumber: String(
+        r.voucherNumber ?? linkedTransfer?.transferNumber ?? "",
+      ),
       approvalStatus: "REJECTED" as const,
     };
   });

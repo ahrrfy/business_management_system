@@ -2,7 +2,8 @@
 import Decimal from "decimal.js";
 import { eq, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { branches, employees, fixedAssets } from "../../../drizzle/schema";
+import { assetCustodyLog, branches, employees, fixedAssets } from "../../../drizzle/schema";
+import { baghdadToday } from "../businessDay";
 import {
   ASSET_CATEGORY_KEYS,
   DEPRECIATION_METHOD_KEYS,
@@ -49,8 +50,10 @@ export const assetImportRowSchema = z.object({
     .optional()
     .nullable(),
   brand: z.string().trim().max(120).optional().nullable(),
+  model: z.string().trim().max(120).optional().nullable(),
   serial: z.string().trim().max(120).optional().nullable(),
   condition: z.string().trim().max(60).optional().nullable(),
+  notes: z.string().trim().max(1000).optional().nullable(),
   warrantyEnd: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -154,7 +157,16 @@ export async function importAssets(
         ? scope.branchId
         : (r.branchId ?? actor.branchId ?? null);
 
-    if (targetBranchId != null && !validBranchSet.has(targetBranchId)) {
+    if (targetBranchId == null) {
+      rowResults.push({
+        rowNumber: r.rowNumber,
+        status: "failed",
+        message: "فرع الاصل مطلوب لاثبات القيد الافتتاحي حسب الفرع",
+      });
+      continue;
+    }
+
+    if (!validBranchSet.has(targetBranchId)) {
       rowResults.push({
         rowNumber: r.rowNumber,
         status: "failed",
@@ -217,11 +229,29 @@ export async function importAssets(
       continue;
     }
 
+    if (salvage.lt(0) || salvage.gt(cost)) {
+      rowResults.push({
+        rowNumber: r.rowNumber,
+        status: "failed",
+        message: `قيمة الخردة المتبقية (${salvage.toFixed(2)}) لا يجوز ان تتجاوز قيمة الشراء (${cost.toFixed(2)})`,
+      });
+      continue;
+    }
+
     if (r.category === "land" && r.usefulLifeYears > 0) {
       rowResults.push({
         rowNumber: r.rowNumber,
         status: "failed",
         message: "الأراضي لا تخضع للإهلاك ويجب أن يكون عمرها الإنتاجي 0",
+      });
+      continue;
+    }
+
+    if (r.category !== "land" && r.usefulLifeYears <= 0) {
+      rowResults.push({
+        rowNumber: r.rowNumber,
+        status: "failed",
+        message: "العمر الانتاجي يجب ان يكون اكبر من صفر للاصول القابلة للاهلاك",
       });
       continue;
     }
@@ -269,14 +299,53 @@ export async function importAssets(
   // التنفيذ الذري داخل معاملة واحدة
   const batchId = `IMPORT-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
 
+  const openingDate = new Date(`${baghdadToday()}T12:00:00.000Z`);
+
   await withTx(async (tx) => {
+    if (custodianIds.length > 0) {
+      const lockedEmps = await tx
+        .select({
+          id: employees.id,
+          status: employees.employmentStatus,
+          branchId: employees.branchId,
+        })
+        .from(employees)
+        .where(inArray(employees.id, custodianIds))
+        .for("update");
+      const lockedEmpMap = new Map(lockedEmps.map((e) => [Number(e.id), e]));
+      for (const v of validRows) {
+        if (v.input.custodianId == null) continue;
+        const emp = lockedEmpMap.get(v.input.custodianId);
+        if (!emp || emp.status !== "active") {
+          throw new Error(`الموظف صاحب العهدة #${v.input.custodianId} غير نشط عند الحفظ`);
+        }
+        if (v.targetBranchId != null && emp.branchId != null && Number(emp.branchId) !== v.targetBranchId) {
+          throw new Error(`فرع الموظف #${v.input.custodianId} لا يطابق فرع الاصل`);
+        }
+      }
+    }
+
+    const byBranch = new Map<
+      number,
+      { cost: Decimal; openingDep: Decimal; nbv: Decimal; count: number; notesList: string[] }
+    >();
+
     for (const v of validRows) {
       const code = await nextAssetCode(tx);
+      const brandVal = v.input.brand?.trim() || null;
+      const modelVal = v.input.model?.trim() || null;
+      const resolvedBrand =
+        brandVal && modelVal && brandVal !== modelVal
+          ? `${brandVal} - ${modelVal}`.slice(0, 120)
+          : (brandVal ?? modelVal ?? null);
+      const notesVal = v.input.notes?.trim() || null;
+      const conditionVal = v.input.condition?.trim() || (notesVal ? notesVal.slice(0, 60) : null);
+
       const [res] = await tx.insert(fixedAssets).values({
         code,
         name: v.input.name,
         category: v.input.category as never,
-        brand: v.input.brand ?? null,
+        brand: resolvedBrand,
         serial: v.input.serial ?? null,
         branchId: v.targetBranchId,
         location: v.input.location ?? null,
@@ -289,7 +358,7 @@ export async function importAssets(
         depreciationMethod: v.input.depreciationMethod ?? "sl",
         accumulatedDepreciation: toDbMoney(v.initialDepreciation),
         openingDepreciation: toDbMoney(v.initialDepreciation),
-        condition: v.input.condition ?? null,
+        condition: conditionVal,
         warrantyEnd: v.input.warrantyEnd ?? null,
         clientRequestId: `asset-import-${batchId}-${v.input.rowNumber}`,
         recognitionStatus: "ACTIVE",
@@ -297,28 +366,57 @@ export async function importAssets(
       });
 
       const newId = extractInsertId(res);
+      if (v.input.custodianId != null) {
+        await tx.insert(assetCustodyLog).values({
+          assetId: newId,
+          employeeId: v.input.custodianId,
+          fromDate: v.input.purchaseDate,
+          toDate: null,
+          note: notesVal ? `استيراد افتتاحي - ${notesVal}` : "تسليم عهدة عند استيراد الاصل",
+        });
+      }
+
+      if (v.cost.gt(0) && v.targetBranchId != null) {
+        const bKey = Number(v.targetBranchId);
+        const grp = byBranch.get(bKey) ?? {
+          cost: new Decimal(0),
+          openingDep: new Decimal(0),
+          nbv: new Decimal(0),
+          count: 0,
+          notesList: [],
+        };
+        grp.cost = grp.cost.plus(v.cost);
+        grp.openingDep = grp.openingDep.plus(v.initialDepreciation);
+        grp.nbv = grp.nbv.plus(v.netBookValue);
+        grp.count += 1;
+        if (notesVal) grp.notesList.push(`${code}: ${notesVal}`);
+        byBranch.set(bKey, grp);
+      }
+
       rowResults.push({
         rowNumber: v.input.rowNumber,
         status: "created",
         assetCode: code,
-        message: `تم إنشاء الأصل بنجاح (${code})`,
+        message: `تم انشاء الاصل بنجاح (${code})`,
       });
     }
 
-    // إثبات القيد الافتتاحي المجمع لدفعة الأصول في الأستاذ العام
-    if (batchCost.gt(0)) {
-      const lines = [debitLine("FIXED_ASSETS", batchCost)];
+    // اثبات القيد الافتتاحي المجمع لكل فرع على حدة لمنع خلط اصول الفروع
+    const sortedBranches = Array.from(byBranch.entries()).sort(([a], [b]) => a - b);
+    for (const [branchIdKey, grp] of sortedBranches) {
+      if (!grp.cost.gt(0)) continue;
+      const lines = [debitLine("FIXED_ASSETS", grp.cost)];
       const roleCredits: Record<string, Decimal> = {
-        OPENING_EQUITY: batchNbv,
+        OPENING_EQUITY: grp.nbv,
       };
-      if (batchOpeningDep.gt(0)) {
-        lines.push(creditLine("ACCUMULATED_DEPRECIATION", batchOpeningDep));
-        roleCredits.ACCUMULATED_DEPRECIATION = batchOpeningDep;
+      if (grp.openingDep.gt(0)) {
+        lines.push(creditLine("ACCUMULATED_DEPRECIATION", grp.openingDep));
+        roleCredits.ACCUMULATED_DEPRECIATION = grp.openingDep;
       }
-      lines.push(creditLine("OPENING_EQUITY", batchNbv));
+      lines.push(creditLine("OPENING_EQUITY", grp.nbv));
 
       const sourceComponents = {
-        roleDebits: { FIXED_ASSETS: batchCost },
+        roleDebits: { FIXED_ASSETS: grp.cost },
         roleCredits,
         requireRoleComponents: [
           "FIXED_ASSETS",
@@ -327,16 +425,12 @@ export async function importAssets(
         ] as const,
       };
 
-      const entryBranchId =
-        scope.branchId != null
-          ? scope.branchId
-          : (actor.branchId ?? validRows[0]?.targetBranchId ?? null);
-
+      const extraNotes = grp.notesList.length > 0 ? ` - ${grp.notesList.slice(0, 3).join(" | ")}` : "";
       await postEntry(tx, {
         entryType: "OPENING",
-        branchId: entryBranchId ? Number(entryBranchId) : null,
-        amount: batchCost,
-        entryDate: new Date(),
+        branchId: branchIdKey,
+        amount: grp.cost,
+        entryDate: openingDate,
         postingIntent: createPostingIntent(
           "OPENING_FIXED_ASSET",
           "OPENING",
@@ -344,8 +438,8 @@ export async function importAssets(
           sourceComponents,
         ),
         postingSourceComponents: sourceComponents,
-        dedupeKey: `ASSET:BATCH_OPENING:${batchId}`,
-        notes: `قيد استيراد دفعة أصول ثابتة سابقة للنظام (${validRows.length} أصل)`,
+        dedupeKey: `ASSET:BATCH_OPENING:${batchId}:BR:${branchIdKey}`,
+        notes: `قيد استيراد دفعة اصول ثابتة سابقة للنظام - فرع ${branchIdKey} (${grp.count} اصل)${extraNotes}`.slice(0, 500),
         createdBy: actor.userId,
       });
     }

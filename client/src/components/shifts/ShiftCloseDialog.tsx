@@ -10,10 +10,12 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { LoadingState } from "@/components/PageState";
+import { AppSelect } from "@/components/ui/AppSelect";
+import { CashCounter } from "@/components/CashCounter";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { ShiftCashReconciliation } from "@/components/financial";
 import { fmtDateTime } from "@/lib/date";
-import { fmt as fmtMoney } from "@/lib/money";
+import { D, fmt as fmtMoney } from "@/lib/money";
 import { Check } from "lucide-react";
 import type { Decimal } from "decimal.js";
 import {
@@ -59,6 +61,7 @@ export interface ShiftCloseDialogProps {
     legacyEvidenceNote: string;
     legacyClientRequestId: string;
     closeCounted: string;
+    countedBreakdown?: Record<string, number>;
     varianceReasonCode?: ShiftVarianceCode;
     varianceReason?: string;
   }) => void;
@@ -91,11 +94,23 @@ export function ShiftCloseDialog({
 }: ShiftCloseDialogProps) {
   const [varianceReasonCode, setVarianceReasonCode] = useState<ShiftVarianceCode | "">("");
   const [varianceReason, setVarianceReason] = useState("");
+  const [countedBreakdown, setCountedBreakdown] = useState<Record<number, number>>({});
   const [outboxSummary, setOutboxSummary] = useState<{ queued: number; queuedTotal: number }>({ queued: 0, queuedTotal: 0 });
+
+  const countedDec = D(closeCounted || "0");
+  const breakdownEntries = Object.entries(countedBreakdown).filter(([, qty]) => qty > 0);
+  const breakdownTotal = breakdownEntries.reduce(
+    (sum, [denom, qty]) => sum.plus(D(Number(denom)).times(qty)),
+    D(0),
+  );
+  const requiresBreakdown = closeHasVariance && countedDec.gt(0);
+  const hasValidBreakdown =
+    !requiresBreakdown || (breakdownEntries.length > 0 && breakdownTotal.eq(countedDec));
 
   useEffect(() => {
     setVarianceReasonCode("");
     setVarianceReason("");
+    setCountedBreakdown({});
     if (closingShiftId == null) {
       setOutboxSummary({ queued: 0, queuedTotal: 0 });
       return;
@@ -116,6 +131,7 @@ export function ShiftCloseDialog({
         if (!open) {
           setVarianceReasonCode("");
           setVarianceReason("");
+          setCountedBreakdown({});
           onClose();
         }
       }}
@@ -218,33 +234,48 @@ export function ShiftCloseDialog({
                 هذه وردية سالبة موروثة. لا يملك حق تمويلها وتصفيرها وإغلاقها إلا حساب المالك.
               </div>
             ) : (
-              <div className="space-y-1.5 rounded-xl border p-4">
-                <label
-                  htmlFor="close-counted-cash"
-                  className="block text-sm font-bold"
-                >
-                  النقد المعدود (د.ع)
-                </label>
-                <MoneyInput
-                  id="close-counted-cash"
-                  value={closeCounted}
-                  onChange={setCloseCounted}
-                  placeholder="0"
-                  ariaLabel="النقد المعدود عند إغلاق الوردية"
-                  className="h-11 text-center text-lg font-extrabold"
-                />
-                {closeDiff != null && (
-                  <div
-                    className={`flex items-center gap-1 text-sm font-bold ${varianceCls(closeDiff.toFixed(2))}`}
+              <div className="space-y-3 rounded-xl border p-4">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="close-counted-cash"
+                    className="block text-sm font-bold"
                   >
-                    <span>
-                      الفرق: {closeDiff.gte(0) ? "+" : ""}
-                      {fmtMoney(closeDiff.toNumber())} د.ع
-                    </span>
-                    {closeDiff.isZero() && (
-                      <Check aria-hidden className="size-3.5" />
-                    )}
-                  </div>
+                    النقد المعدود (د.ع)
+                  </label>
+                  <MoneyInput
+                    id="close-counted-cash"
+                    value={closeCounted}
+                    onChange={setCloseCounted}
+                    placeholder="0"
+                    ariaLabel="النقد المعدود عند إغلاق الوردية"
+                    className="h-11 text-center text-lg font-extrabold"
+                  />
+                  {closeDiff != null && (
+                    <div
+                      className={`flex items-center gap-1 text-sm font-bold ${varianceCls(closeDiff.toFixed(2))}`}
+                    >
+                      <span>
+                        الفرق: {closeDiff.gte(0) ? "+" : ""}
+                        {fmtMoney(closeDiff.toNumber())} د.ع
+                      </span>
+                      {closeDiff.isZero() && (
+                        <Check aria-hidden className="size-3.5" />
+                      )}
+                    </div>
+                  )}
+                </div>
+                <CashCounter
+                  value={countedBreakdown}
+                  disabled={isPending}
+                  onChange={(counts, totalIQD) => {
+                    setCountedBreakdown(counts);
+                    setCloseCounted(totalIQD);
+                  }}
+                />
+                {requiresBreakdown && !hasValidBreakdown && (
+                  <p className="text-xs font-semibold text-destructive">
+                    تفصيل فئات النقد المعدود مطلوب ويجب أن يطابق المبلغ المعدود عند وجود فرق نقدي.
+                  </p>
                 )}
               </div>
             )}
@@ -260,9 +291,9 @@ export function ShiftCloseDialog({
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold mb-1">سبب الفرق:</label>
-                  <select
+                  <AppSelect
                     value={varianceReasonCode}
-                    onChange={(e) => setVarianceReasonCode(e.target.value as ShiftVarianceCode)}
+                    onValueChange={(next) => setVarianceReasonCode(next as ShiftVarianceCode | "")}
                     className="w-full h-8 rounded-md border border-input bg-background px-2.5 py-1 text-xs shadow-sm"
                   >
                     <option value="">-- اختر سبب الفرق --</option>
@@ -271,7 +302,7 @@ export function ShiftCloseDialog({
                         {SHIFT_VARIANCE_LABELS[code]}
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold mb-1">بيان وتبرير الفرق:</label>
@@ -299,10 +330,16 @@ export function ShiftCloseDialog({
                   legacyEvidenceNote.trim().length < 20 ||
                   !legacyConfirmedZero ||
                   !legacyClientRequestId
-                : !closeCounted || (closeHasVariance && (!varianceReasonCode || !varianceReason.trim())))
+                : !closeCounted || !hasValidBreakdown || (closeHasVariance && (!varianceReasonCode || !varianceReason.trim())))
             }
             onClick={() => {
               if (closingShiftId == null || closeExpected == null) return;
+              const normalizedBreakdown =
+                breakdownEntries.length > 0 && breakdownTotal.eq(countedDec)
+                  ? Object.fromEntries(
+                      breakdownEntries.map(([denom, qty]) => [String(denom), qty]),
+                    )
+                  : undefined;
               onSubmit({
                 isLegacyNegative,
                 closingShiftId,
@@ -311,6 +348,7 @@ export function ShiftCloseDialog({
                 legacyEvidenceNote,
                 legacyClientRequestId,
                 closeCounted,
+                countedBreakdown: normalizedBreakdown,
                 varianceReasonCode: closeHasVariance && varianceReasonCode ? (varianceReasonCode as ShiftVarianceCode) : undefined,
                 varianceReason: closeHasVariance && varianceReason.trim() ? varianceReason.trim() : undefined,
               });

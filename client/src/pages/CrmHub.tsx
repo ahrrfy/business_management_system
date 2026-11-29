@@ -180,15 +180,19 @@ function CustomerComplaintsView() {
   }, [items]);
 
   function handleSendGoogleReviewInvite(item: (typeof items)[number]) {
+    if (!item.customerPhone) {
+      notify.warn("لا يوجد رقم هاتف مسجل لهذا الزبون لارسال دعوة التقييم عبر واتساب");
+      return;
+    }
     const message = buildGoogleReviewInviteWhatsAppMessage({
-      customerName: `زبون #${item.customerId}`,
+      customerName: item.customerName || `زبون #${item.customerId}`,
     });
-    openWhatsApp(null, message);
+    openWhatsApp(item.customerPhone, message);
     markGoogleInviteMut.mutate(
       { customerId: item.customerId, feedbackId: item.id },
       {
         onSuccess: () => {
-          notify.ok("تم فتح المحادثة وتسجيل إرسال دعوة التقييم بنجاح");
+          notify.ok("تم فتح المحادثة وتسجيل ارسال دعوة التقييم بنجاح");
           feedbackQuery.refetch();
         },
       },
@@ -378,9 +382,14 @@ function CustomerComplaintsView() {
 
                     <div>
                       <div className="font-semibold text-sm truncate">
-                        زبون #{item.customerId}
+                        {item.customerName || `زبون #${item.customerId}`}
                         {item.workOrderNumber ? ` • أمر شغل #${item.workOrderNumber}` : ""}
                       </div>
+                      {item.customerPhone && (
+                        <div className="text-xs text-muted-foreground font-mono" dir="ltr">
+                          {item.customerPhone}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap gap-1.5 text-[11px]">
@@ -454,7 +463,7 @@ function CustomerComplaintsView() {
                             onClick={() => {
                               setGiftCustomer({
                                 customerId: item.customerId,
-                                customerName: `زبون #${item.customerId}`,
+                                customerName: item.customerName || `زبون #${item.customerId}`,
                                 feedbackId: item.id,
                               });
                             }}
@@ -497,8 +506,8 @@ function CustomerComplaintsView() {
           setFeedbackModalOpen(false);
           setEditingFeedback(null);
         }}
-        customerId={editingFeedback?.customerId ?? dossierCustomerId ?? 1}
-        customerName={editingFeedback ? `زبون #${editingFeedback.customerId}` : "زبون"}
+        customerId={editingFeedback?.customerId ?? null}
+        customerName={editingFeedback ? (editingFeedback.customerName || `زبون #${editingFeedback.customerId}`) : undefined}
         existingFeedback={
           editingFeedback
             ? {

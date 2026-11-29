@@ -1,11 +1,13 @@
 // قراءة قائمة سندات الهدايا (بعزل الفرع) — الصادرة والواردة معاً مع اسم الطرف.
-import { and, desc, eq, like, or } from "drizzle-orm";
-import { customers, giftVoucherLines, giftVouchers, productUnits, productVariants, products, suppliers } from "../../../drizzle/schema";
+import { and, desc, eq, like, or, sql } from "drizzle-orm";
+import { customers, giftCampaigns, giftVoucherLines, giftVouchers, productUnits, productVariants, products, suppliers } from "../../../drizzle/schema";
+import { money, round2 } from "../money";
 import { requireDb } from "../tx";
 import type { GiftDirection, GiftStatus } from "./helpers";
 
 export interface GiftListScope {
   scopedBranchId: number | null;
+  redactCost?: boolean;
 }
 export interface GiftListFilter {
   direction?: GiftDirection;
@@ -75,6 +77,12 @@ export async function getGiftVoucher(scope: GiftListScope, giftId: number) {
         reason: giftVouchers.reason,
         status: giftVouchers.status,
         sellable: giftVouchers.sellable,
+        totalCost: giftVouchers.totalCost,
+        campaignId: giftVouchers.campaignId,
+        campaignName: giftCampaigns.name,
+        campaignBudgetCost: giftCampaigns.budgetCost,
+        campaignStartDate: giftCampaigns.startDate,
+        campaignEndDate: giftCampaigns.endDate,
         createdAt: giftVouchers.createdAt,
         supplierName: suppliers.name,
         supplierPhone: suppliers.phone,
@@ -84,11 +92,27 @@ export async function getGiftVoucher(scope: GiftListScope, giftId: number) {
       .from(giftVouchers)
       .leftJoin(suppliers, eq(giftVouchers.supplierId, suppliers.id))
       .leftJoin(customers, eq(giftVouchers.customerId, customers.id))
+      .leftJoin(giftCampaigns, eq(giftVouchers.campaignId, giftCampaigns.id))
       .where(eq(giftVouchers.id, giftId))
       .limit(1)
   )[0];
   if (!gv) return null;
-  if (scope.scopedBranchId != null && Number(gv.branchId) !== scope.scopedBranchId) return null; // عزل الفرع
+  if (scope.scopedBranchId != null && Number(gv.branchId) !== scope.scopedBranchId) return null;
+  const includeCost = scope.redactCost === false;
+  let campaignSpent: string | null = null;
+  let campaignRemaining: string | null = null;
+  if (gv.campaignId != null && includeCost) {
+    const [spentRow] = await db
+      .select({
+        spent: sql<string>`COALESCE(SUM(CASE WHEN ${giftVouchers.status} = 'DELIVERED' THEN ${giftVouchers.totalCost} ELSE 0 END), 0)`,
+      })
+      .from(giftVouchers)
+      .where(eq(giftVouchers.campaignId, Number(gv.campaignId)));
+    campaignSpent = round2(money(spentRow?.spent ?? "0")).toFixed(2);
+    if (gv.campaignBudgetCost != null) {
+      campaignRemaining = round2(money(gv.campaignBudgetCost).minus(money(campaignSpent))).toFixed(2);
+    }
+  }
   const lines = await db
     .select({
       productName: products.name,
@@ -102,8 +126,23 @@ export async function getGiftVoucher(scope: GiftListScope, giftId: number) {
     .innerJoin(products, eq(products.id, productVariants.productId))
     .innerJoin(productUnits, eq(productUnits.id, giftVoucherLines.productUnitId))
     .where(eq(giftVoucherLines.giftVoucherId, giftId));
+  const { totalCost: rawTotalCost, campaignBudgetCost: rawBudgetCost, ...gvBase } = gv;
+  const costFields: {
+    totalCost?: string | null;
+    campaignBudgetCost?: string | null;
+    campaignSpent?: string | null;
+    campaignRemaining?: string | null;
+  } = includeCost
+    ? {
+        totalCost: rawTotalCost,
+        campaignBudgetCost: rawBudgetCost,
+        campaignSpent,
+        campaignRemaining,
+      }
+    : {};
   return {
-    ...gv,
+    ...gvBase,
+    ...costFields,
     partyName: gv.direction === "IN" ? gv.supplierName : gv.customerName,
     partyPhone: gv.direction === "IN" ? gv.supplierPhone : gv.customerPhone,
     lines,

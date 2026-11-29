@@ -329,7 +329,8 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
         ? 0
         : Math.floor((Date.parse(`${employmentEnd}T00:00:00Z`) - Date.parse(`${employmentStart}T00:00:00Z`)) / 86_400_000) + 1;
     const ratio = money(activeDays).div(daysInMonth);
-    const fixedPay = round2(money(emp.salary ?? 0).times(ratio).plus(round2(money(emp.allowances ?? 0).times(ratio))));
+    const proratedAllowances = round2(money(emp.allowances ?? 0).times(ratio));
+    const fixedPay = round2(money(emp.salary ?? 0).times(ratio).plus(proratedAllowances));
 
     const hourly = emp.payType === "hourly";
     const exempt = !!emp.attendanceExempt;
@@ -346,7 +347,7 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
       liveBasis === "hourly"
         ? round2(actualPaid).toFixed(2)
         : liveBasis === "attendance"
-          ? round2(money(pay.basePay).plus(money(pay.overtimePay))).toFixed(2)
+          ? round2(money(pay.basePay).plus(proratedAllowances).plus(money(pay.overtimePay))).toFixed(2)
           : fixedPay.toFixed(2);
 
     const dueBasis: StatementDueBasis = empItem ? "payrollSnapshot" : liveBasis;

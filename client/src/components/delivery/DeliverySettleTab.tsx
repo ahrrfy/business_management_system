@@ -75,7 +75,7 @@ export function DeliverySettleTab() {
     ));
 
   const canRecordStatement = lifecycleActionAllowed(me.data, "delivery.recordCompanyStatement", canRemit);
-  const canPayPartyFees = lifecycleActionAllowed(me.data, "delivery.payPartyFees", !!me.data);
+  const canPayPartyFees = lifecycleActionAllowed(me.data, "delivery.payPartyFees", canRemit);
   const [partyId, setPartyId] = useState<string>(() => new URLSearchParams(settleSearch).get("party") ?? "");
   const [returnTarget, setReturnTarget] = useState<ReturnConsignmentTarget | null>(null);
   const obligations = trpc.delivery.obligations.useQuery(branchId > 0 ? { branchId } : undefined);

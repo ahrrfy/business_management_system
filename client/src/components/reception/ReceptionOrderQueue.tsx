@@ -27,6 +27,7 @@ import { DeliveryDepartureOverlay, type DeliveryDepartureData } from "@/componen
 import { MarkPickedUpDialog } from "@/components/delivery/MarkPickedUpDialog";
 import { ManagerApprovalDialog } from "@/components/reception/ManagerApprovalDialog";
 import { ReceptionCommandAlert } from "@/components/reception/ReceptionCommandAlert";
+import { baghdadTodayYmd } from "@shared/hr";
 import { LiveCelebrationOverlay } from "@/components/commissions/LiveCelebrationOverlay";
 import { ReclassifyDeliveryDialog } from "@/components/workOrders/ReclassifyDeliveryDialog";
 import { WorkOrderQuickCancelDialog } from "@/components/workOrders/WorkOrderQuickCancelDialog";
@@ -133,7 +134,7 @@ export default function ReceptionOrderQueue({
   const isShelfAuditManager =
     (role === "admin" || role === "manager") &&
     me.data?.operationPolicy?.grants?.["operation.workOrders.autoClearReady"] !== false;
-  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const todayStr = baghdadTodayYmd();
 
   // تم استبدال الـpolling ببث الأحداث اللحظية عبر SSE (الموجة 2).
   const active = trpc.workOrders.list.useQuery(

@@ -3,8 +3,10 @@ import { PRICE_TIER_LABELS as TIER_LABEL } from "@shared/terms";
 // منتقي عميل → جدول أسعاره التعاقدية (نشطة/معطَّلة) → إضافة سطر: بحث منتج (وحدة قياس محدَّدة
 // من نتيجة البحث نفسها — كل صف نتيجة = متغيّر×وحدة) ثم سعر MoneyInput. السعر التعاقدي النشط
 // يتقدّم على سعر الفئة في POS وفي فرض الخادم معاً (resolveContractPrices واحدة للنقطتين).
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { AppSelect } from "@/components/ui/AppSelect";
+import { fmt, fmtInt } from "@/lib/money";
 import { Download, FileSignature, FileSpreadsheet, Phone, Plus, Printer, User, X } from "lucide-react";
 import CustomerPicker from "@/components/CustomerPicker";
 import { PageHeader } from "@/components/PageHeader";
@@ -30,12 +32,12 @@ import { CustomerDossierDrawer } from "@/components/crm/CustomerDossierDrawer";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { normalizeSearchText } from "@shared/searchNormalize";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { todayYmdBaghdad } from "@shared/promotionScheduling";
 
-type ContractRow = RouterOutputs["customers"]["contractPricesList"][number];
+type ContractRow = RouterOutputs["customers"]["contractPricesPage"]["rows"][number];
 
 
-const fmtMoney = (v: string) =>
-  Number(v).toLocaleString("ar-IQ-u-nu-latn", { maximumFractionDigits: 2 });
+const fmtMoney = (v: string) => fmt(v);
 
 /**
  * فرزُ عمود «آخر تحديث» يلزمه مقارِنٌ صريح: `accessorFn` يُرجع **نصّ العرض**
@@ -63,10 +65,10 @@ export default function ContractPrices() {
   // فرع المستخدم المُسنَد يُستعمَل صامتاً؛ الأدمن/المدير بلا فرع يختار صراحةً قبل تفعيل البحث
   // (بدل فرعٍ ١ صامت يُبنى عليه معاينة سعر/مخزون من فرعٍ قد لا يقصده).
   const [pickedBranch, setPickedBranch] = useState<number | null>(null);
-  const isElevatedRole = me.data?.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط
+  const isElevatedRole = canUserCrossBranches(me.data);
   const noAssignedBranch = me.data != null && me.data.branchId == null;
   const needsBranchChoice = noAssignedBranch && isElevatedRole && pickedBranch == null;
-  const branchId = Number(me.data?.branchId ?? pickedBranch ?? 1);
+  const branchId = me.data?.branchId ?? pickedBranch ?? null;
 
   const [customerId, setCustomerId] = useState<number | null>(null);
   const [dossierCustomerId, setDossierCustomerId] = useState<number | null>(null);
@@ -76,11 +78,22 @@ export default function ContractPrices() {
   );
   const tier = (customer.data?.defaultPriceTier ?? "RETAIL") as PriceTier;
 
-  const list = trpc.customers.contractPricesList.useQuery(
-    { customerId: customerId ?? 0 },
-    { enabled: customerId != null },
+  const list = trpc.customers.contractPricesPage.useInfiniteQuery(
+    { customerId: customerId ?? 0, limit: 100 },
+    {
+      enabled: customerId != null,
+      getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    },
   );
-  const rows = list.data ?? [];
+  useEffect(() => {
+    if (list.hasNextPage && !list.isFetchingNextPage && !list.isError) {
+      void list.fetchNextPage();
+    }
+  }, [list.hasNextPage, list.isFetchingNextPage, list.isError, list.fetchNextPage]);
+  const rows = useMemo(
+    () => list.data?.pages.flatMap((p) => p.rows) ?? [],
+    [list.data],
+  );
 
   // بحث/فلتر محلي بجدول الأسعار التعاقدية (منتج/SKU/ملاحظة) — القائمة كاملة لعميل واحد فمعالجتها
   // محلية بلا حاجة لجولة خادم إضافية.
@@ -104,7 +117,13 @@ export default function ContractPrices() {
     setNote("");
   }
 
-  const invalidate = () => utils.customers.contractPricesList.invalidate();
+  const invalidate = () => {
+    void utils.customers.contractPricesPage.invalidate();
+    void utils.customers.contractPricesList.invalidate();
+    void utils.catalog.posList.invalidate();
+    void utils.catalog.byBarcode.invalidate();
+    void utils.offline.versions.invalidate();
+  };
 
   const upsert = trpc.customers.contractPriceUpsert.useMutation({
     onSuccess: (r) => {
@@ -190,6 +209,7 @@ export default function ContractPrices() {
               key: "toggle",
               kind: "approve",
               label: row.original.isActive ? "تعطيل" : "تفعيل",
+              disabled: setActive.isPending || remove.isPending,
               onSelect: () => setActive.mutate({ id: row.original.id, isActive: !row.original.isActive }),
               gate: { roles: ["manager"], module: "crm", level: "FULL" },
             },
@@ -198,6 +218,7 @@ export default function ContractPrices() {
               kind: "delete",
               label: "حذف",
               variant: "destructive",
+              disabled: setActive.isPending || remove.isPending,
               onSelect: () => void onRemove(row.original),
               gate: { roles: ["manager"], module: "crm", level: "FULL" },
             },
@@ -206,7 +227,7 @@ export default function ContractPrices() {
       ),
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [setActive, customerId]);
+  ], [setActive.isPending, remove.isPending, customerId]);
 
   async function onRemove(r: ContractRow) {
     if (
@@ -229,10 +250,11 @@ export default function ContractPrices() {
       return;
     }
 
+    const baghdadYmd = todayYmdBaghdad();
     printReportDoc({
       title: "ملحق الأسعار الخاصة والتعاقدية",
-      docNum: `CTR-${customerId}-${fmtDate(new Date()).replace(/\//g, "")}`,
-      docDate: fmtDate(new Date()),
+      docNum: `CTR-${customerId}-${baghdadYmd.replace(/-/g, "")}`,
+      docDate: fmtDate(baghdadYmd),
       headerExtra: [
         { label: "الجهة / العميل", value: customer.data.name },
         { label: "رقم الهاتف", value: customer.data.phone || "—" },
@@ -256,7 +278,7 @@ export default function ContractPrices() {
       summary: [
         {
           label: "عدد المواد المشمولة بالاتفاق",
-          value: `${active.length.toLocaleString("ar-IQ-u-nu-latn")} مادة`,
+          value: `${fmtInt(active.length)} مادة`,
           bold: true,
         },
       ],
@@ -273,7 +295,7 @@ export default function ContractPrices() {
       return;
     }
     void exportRows<ContractRow>(filteredRows, {
-      filename: `أسعار-خاصة-${customer.data.name}-${fmtDate(new Date())}`,
+      filename: `أسعار-خاصة-${customer.data.name}-${todayYmdBaghdad()}`,
       title: `ملحق الأسعار الخاصة والتعاقدية — ${customer.data.name}`,
       format,
       columns: [
@@ -418,7 +440,7 @@ export default function ContractPrices() {
             {/* ── إضافة/تحديث سطر تعاقدي ── */}
             <div className="rounded-lg border bg-muted/20 p-3 space-y-3">
               <div className="text-sm font-bold">إضافة سعر تعاقدي</div>
-              {needsBranchChoice ? (
+              {needsBranchChoice || branchId == null ? (
                 <p className="text-xs text-[var(--sem-warn)]">اختر الفرع أعلاه أولاً لتفعيل البحث عن المنتج.</p>
               ) : picked == null ? (
                 <ProductSearchBar

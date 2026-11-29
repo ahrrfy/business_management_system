@@ -133,6 +133,23 @@ async function loadStocktakeProgress(db: DbLike, sessionId: number): Promise<Sto
 
 // تصدير داخلي للحزمة فقط (تستهلكه بقية وحدات stocktake) — لا يُعاد تصديره من البرميل
 // stocktakeService.ts ⇒ يبقى خارج الواجهة العامة.
+const SCOPE_FALLBACK_LABEL: Record<string, string> = {
+  FULL: "جرد شامل للفرع",
+  MOVING: "الاصناف المتحركة",
+  CATEGORY: "حسب الفئة",
+  MANUAL: "اصناف مختارة",
+};
+
+function formatScopeLabel(scopeType: string, scopeDetail: string | null | undefined): string {
+  try {
+    const d = JSON.parse(scopeDetail ?? "");
+    if (d && typeof d.label === "string" && d.label) return d.label;
+  } catch {
+    /* ignore malformed or empty detail */
+  }
+  return SCOPE_FALLBACK_LABEL[scopeType] ?? scopeType;
+}
+
 export {
   chunk,
   loadSessionHeader,
@@ -140,4 +157,5 @@ export {
   lockSession,
   loadStocktakeProgress,
   loadStocktakeProgressMap,
+  formatScopeLabel,
 };

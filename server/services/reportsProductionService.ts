@@ -12,6 +12,7 @@
 //  • كل الأموال عبر decimal.js + money/toDbMoney — ممنوع parseFloat/Number على المال.
 import { sql } from "drizzle-orm";
 import { getDb } from "../db";
+import { localDayStart, localNextDayStart } from "./dateRange";
 import { money, toDbMoney } from "./money";
 
 /** فكّ نتيجة mysql2 (الصفوف في الفهرس 0). */
@@ -97,7 +98,7 @@ export async function getProductionReport(opts: {
         CAST(COALESCE(po.materialsCost, 0) AS CHAR) AS inputsCost,
         CAST(COALESCE(po.laborCost, 0) AS CHAR) AS laborCost,
         CAST(COALESCE(po.abnormalLoss, 0) AS CHAR) AS wasteCost,
-        CAST(COALESCE(po.totalCost, 0) AS CHAR) AS outputsCost,
+        CAST(GREATEST(COALESCE(po.totalCost, 0) - COALESCE(po.abnormalLoss, 0), 0) AS CHAR) AS outputsCost,
         CAST(COALESCE(po.totalCost, 0) AS CHAR) AS totalCost
       FROM productionOrders po
       LEFT JOIN branches b ON b.id = po.branchId
@@ -183,7 +184,7 @@ export async function getProductionReportPage(opts: {
         CAST(COALESCE(po.materialsCost, 0) AS CHAR) AS inputsCost,
         CAST(COALESCE(po.laborCost, 0) AS CHAR) AS laborCost,
         CAST(COALESCE(po.abnormalLoss, 0) AS CHAR) AS wasteCost,
-        CAST(COALESCE(po.totalCost, 0) AS CHAR) AS outputsCost,
+        CAST(GREATEST(COALESCE(po.totalCost, 0) - COALESCE(po.abnormalLoss, 0), 0) AS CHAR) AS outputsCost,
         CAST(COALESCE(po.totalCost, 0) AS CHAR) AS totalCost
       FROM productionOrders po
       LEFT JOIN branches b ON b.id = po.branchId
@@ -204,7 +205,7 @@ export async function getProductionReportPage(opts: {
         CAST(COALESCE(SUM(po.materialsCost), 0) AS CHAR) AS inputsCost,
         CAST(COALESCE(SUM(po.laborCost), 0) AS CHAR) AS laborCost,
         CAST(COALESCE(SUM(po.abnormalLoss), 0) AS CHAR) AS wasteCost,
-        CAST(COALESCE(SUM(po.totalCost), 0) AS CHAR) AS outputsCost,
+        CAST(COALESCE(SUM(GREATEST(COALESCE(po.totalCost, 0) - COALESCE(po.abnormalLoss, 0), 0)), 0) AS CHAR) AS outputsCost,
         CAST(COALESCE(SUM(po.totalCost), 0) AS CHAR) AS totalCost
       FROM productionOrders po
       WHERE po.productionStatus = 'CONFIRMED'
@@ -290,32 +291,33 @@ export async function getWorkOrdersReport(opts: {
   if (!db) return empty;
 
   const branchWo = opts.branchId ? sql`AND wo.branchId = ${opts.branchId}` : sql``;
+  const fromTs = localDayStart(opts.from);
+  const toTs = localNextDayStart(opts.to);
 
-  // أ) توزيع الحالات — تجميع على كل الحالات (بما فيها الملغاة) ضمن النطاق.
+  // أ) توزيع الحالات — تجميع على كل الحالات (بما فيها الملغاة) ضمن النطاق المفهرس.
   const statusRaw = rowsOf(
     await db.execute(sql`
       SELECT wo.workOrderStatus AS status, COUNT(*) AS cnt
       FROM workOrders wo
-      WHERE DATE(wo.createdAt) >= ${opts.from} AND DATE(wo.createdAt) <= ${opts.to}
+      WHERE wo.createdAt >= ${fromTs} AND wo.createdAt < ${toTs}
         ${branchWo}
       GROUP BY wo.workOrderStatus
     `),
   );
   const statusCounts = new Map<string, number>();
   for (const r of statusRaw) statusCounts.set(String(r.status), Number(r.cnt ?? 0));
-  // نُظهر كل الحالات بالترتيب الثابت (صفر للحالات الغائبة) ⇒ جدول مستقرّ مكتمل.
   const statusDistribution: WorkOrderStatusRow[] = WO_STATUS_ORDER.map((s) => ({
     status: s,
     label: WO_STATUS_LABEL[s] ?? s,
     count: statusCounts.get(s) ?? 0,
   }));
 
-  // ب) عدد الأوامر حسب قناة الاستلام (NULL ⇒ OTHER) ضمن النطاق — الأكثر أولاً.
+  // ب) عدد الأوامر حسب قناة الاستلام (NULL ⇒ OTHER) ضمن النطاق المفهرس.
   const channelRaw = rowsOf(
     await db.execute(sql`
       SELECT COALESCE(wo.receptionChannel, 'OTHER') AS channel, COUNT(*) AS cnt
       FROM workOrders wo
-      WHERE DATE(wo.createdAt) >= ${opts.from} AND DATE(wo.createdAt) <= ${opts.to}
+      WHERE wo.createdAt >= ${fromTs} AND wo.createdAt < ${toTs}
         ${branchWo}
       GROUP BY COALESCE(wo.receptionChannel, 'OTHER')
       ORDER BY COUNT(*) DESC
@@ -327,18 +329,27 @@ export async function getWorkOrdersReport(opts: {
     count: Number(r.cnt ?? 0),
   }));
 
-  // ج) ربحية الأوامر المُسلَّمة (DELIVERED) فقط — إيراد البيع مقابل كلفتي المواد والعمالة.
-  // grossProfit = SUM(salePrice) − SUM(materialsCost) − SUM(laborCost). بـdecimal لا parseFloat.
+  // ج) ربحية الأوامر المسلمة (DELIVERED) خلال نطاق التسليم المفهرس (deliveredAt) بعد خصومات ومرتجعات الفاتورة.
+  const grossExRoundSql = sql`GREATEST(COALESCE(inv.total, 0) - COALESCE(inv.cashRoundingAdjustment, 0), 0)`;
+  const remGrossSql = sql`GREATEST(${grossExRoundSql} - COALESCE(inv.returnedTotal, 0), 0)`;
+  const netInvoiceRevSql = sql`CASE
+    WHEN inv.id IS NULL THEN ROUND(GREATEST(COALESCE(wo.salePrice, 0), 0), 2)
+    WHEN inv.invoiceStatus IN ('CANCELLED', 'RETURNED', 'SUPERSEDED') THEN 0
+    WHEN COALESCE(inv.taxAmount, 0) <= 0 OR ${grossExRoundSql} <= 0 THEN ROUND(${remGrossSql}, 2)
+    ELSE ROUND(${remGrossSql} * GREATEST(${grossExRoundSql} - COALESCE(inv.taxAmount, 0), 0) / NULLIF(${grossExRoundSql}, 0), 2)
+  END`;
   const delRaw = rowsOf(
     await db.execute(sql`
       SELECT
         COUNT(*) AS cnt,
-        CAST(COALESCE(SUM(wo.salePrice), 0) AS CHAR) AS totalRevenue,
+        CAST(COALESCE(SUM(${netInvoiceRevSql}), 0) AS CHAR) AS totalRevenue,
         CAST(COALESCE(SUM(wo.materialsCost), 0) AS CHAR) AS totalMaterials,
         CAST(COALESCE(SUM(wo.laborCost), 0) AS CHAR) AS totalLabor
       FROM workOrders wo
+      LEFT JOIN invoices origInv ON origInv.id = wo.invoiceId
+      LEFT JOIN invoices inv ON inv.id = COALESCE(origInv.correctedByInvoiceId, origInv.id)
       WHERE wo.workOrderStatus = 'DELIVERED'
-        AND DATE(wo.createdAt) >= ${opts.from} AND DATE(wo.createdAt) <= ${opts.to}
+        AND wo.deliveredAt >= ${fromTs} AND wo.deliveredAt < ${toTs}
         ${branchWo}
     `),
   )[0] ?? { cnt: 0, totalRevenue: "0", totalMaterials: "0", totalLabor: "0" };

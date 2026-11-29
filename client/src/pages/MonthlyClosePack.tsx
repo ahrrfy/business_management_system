@@ -348,8 +348,16 @@ export default function MonthlyClosePack() {
     setRejectReason("");
   };
   const mRequest = trpc.periodLock.requestClose.useMutation({
-    onSuccess: () => {
-      notify.ok("أُرسل طلب الإقفال — بانتظار اعتماد الإدارة.");
+    onSuccess: (r) => {
+      if (r.autoApproval) {
+        notify.ok(`اقفل شهر ${r.autoApproval.month}.`);
+      } else if (useYearEnd) {
+        notify.ok(
+          "ارسل طلب اقفال ديسمبر — استكمل الاقفال السنوي من تبويب الاقفال السنوي.",
+        );
+      } else {
+        notify.ok("ارسل طلب الاقفال — بانتظار اعتماد الادارة.");
+      }
       afterDecision();
     },
     onError: (e) => notify.err(e),
@@ -626,23 +634,44 @@ export default function MonthlyClosePack() {
                             متابعة الإقفال السنوي
                           </Button>
                         ) : (
-                          <Button
-                            size="sm"
-                            disabled={monthCloseApprovalDisabled({
-                              busy,
-                              readinessLoading: actionReadiness.isLoading,
-                              readinessError: !!actionReadiness.error,
-                              readinessBlocked: actionRd?.blocked,
-                              routeLoading:
-                                isDecember && doubleEntryAvailability.isLoading,
-                              routeError: decemberRouteUnavailable,
-                            })}
-                            onClick={() =>
-                              mApprove.mutate({ requestId: pendingForMonth.id })
-                            }
-                          >
-                            اعتماد الإقفال
-                          </Button>
+                          <>
+                            <Button
+                              size="sm"
+                              disabled={
+                                (!me.data?.isOwner &&
+                                  me.data?.id != null &&
+                                  Number(pendingForMonth.requestedBy) === Number(me.data.id)) ||
+                                monthCloseApprovalDisabled({
+                                  busy,
+                                  readinessLoading: actionReadiness.isLoading,
+                                  readinessError: !!actionReadiness.error,
+                                  readinessBlocked: actionRd?.blocked,
+                                  routeLoading:
+                                    isDecember && doubleEntryAvailability.isLoading,
+                                  routeError: decemberRouteUnavailable,
+                                })
+                              }
+                              title={
+                                !me.data?.isOwner &&
+                                me.data?.id != null &&
+                                Number(pendingForMonth.requestedBy) === Number(me.data.id)
+                                  ? "فصل المهام: لا يمكن لطالب الإقفال اعتماد طلبه بنفسه؛ يلزم اعتماد مسؤول آخر أو المالك"
+                                  : undefined
+                              }
+                              onClick={() =>
+                                mApprove.mutate({ requestId: pendingForMonth.id })
+                              }
+                            >
+                              اعتماد الإقفال
+                            </Button>
+                            {!me.data?.isOwner &&
+                              me.data?.id != null &&
+                              Number(pendingForMonth.requestedBy) === Number(me.data.id) && (
+                                <span className="text-xs text-muted-foreground">
+                                  يتطلب الاعتماد مسؤولاً آخر غير منشئ الطلب (أو المالك).
+                                </span>
+                              )}
+                          </>
                         )}
                         <input
                           className={selectCls}

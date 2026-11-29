@@ -8,6 +8,8 @@ import {
 import type { PipelineOptions } from "./types";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { trpc } from "@/lib/trpc";
 import {
   Dialog,
   DialogContent,
@@ -48,16 +50,39 @@ export function PipelineTransitionDialog({
 }) {
   const [reason, setReason] = useState("");
   const [invoiceId, setInvoiceId] = useState("");
+  const [invoiceSearch, setInvoiceSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(invoiceSearch.trim()), 200);
+    return () => clearTimeout(timer);
+  }, [invoiceSearch]);
   useEffect(() => {
     if (open) {
       setReason("");
       setInvoiceId("");
+      setInvoiceSearch("");
+      setDebouncedSearch("");
     }
   }, [open, branchId, kind, leadStatus, opportunityStage, customerId]);
   const won = kind === "OPPORTUNITY" && opportunityStage === "WON";
+  const scopedOptionsQ = trpc.salesPipeline.options.useQuery(
+    {
+      branchId,
+      search: debouncedSearch || undefined,
+      customerId: customerId ?? null,
+      includeInvoiceId: invoiceId ? Number(invoiceId) : null,
+    },
+    {
+      enabled: open && won && branchId != null && Boolean(debouncedSearch || customerId != null || invoiceId),
+    },
+  );
+  const liveOptions = (scopedOptionsQ.data ?? options) as PipelineOptions;
   const optionsReady =
-    !optionsError && branchId != null && options.selectedBranchId === branchId;
-  const invoices = (optionsReady ? options.invoices : []).filter(
+    !optionsError &&
+    !scopedOptionsQ.isError &&
+    branchId != null &&
+    liveOptions.selectedBranchId === branchId;
+  const invoices = (optionsReady ? liveOptions.invoices : []).filter(
     (item) =>
       customerId == null ||
       item.customerId == null ||
@@ -83,6 +108,13 @@ export function PipelineTransitionDialog({
           {won && (
             <div>
               <Label htmlFor="transition-invoice">فاتورة الفوز</Label>
+              <Input
+                id="transition-invoice-search"
+                value={invoiceSearch}
+                onChange={(event) => setInvoiceSearch(event.target.value)}
+                placeholder="بحث برقم الفاتورة او اسم العميل..."
+                className="mb-1.5"
+              />
               <AppSelect
                 id="transition-invoice"
                 value={invoiceId}

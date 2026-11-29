@@ -17,6 +17,7 @@ import {
 } from "@/components/form/product/productFormModel";
 import { hydrateProductImages } from "@/lib/productImages";
 import SimpleProductEditForm from "@/components/product/SimpleProductEditForm";
+import { ProductVersionHistory } from "@/components/product/ProductVersionHistory";
 import { BarcodeAliasDialog } from "@/components/product/BarcodeAliasDialog";
 import { ProductRecipeSaveContext, useProductRecipeFormSave } from "@/components/product/productRecipeDraft";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -52,6 +53,7 @@ export default function ProductEdit() {
   );
 
   const [advanced, setAdvanced] = useState(false);
+  const [subDirty, setSubDirty] = useState({ customization: false, related: false });
   const [model, setModel] = useState<ProductFormModel>(() => emptyProductFormModel());
   const patch = (p: ProductModelPatch) => setModel((m) => ({ ...m, ...(typeof p === "function" ? p(m) : p) }));
   const modelRef = useRef(model);
@@ -142,14 +144,20 @@ export default function ProductEdit() {
       const variantTotal = Object.values(v.stockByBranch ?? {}).reduce((sum, q) => sum + (Number(q) || 0), 0);
       return acc + variantTotal;
     }, 0);
+    const hasNonZeroStock = product.data.variants.some((v) =>
+      Object.values(v.stockByBranch ?? {}).some((q) => Number(q) !== 0),
+    );
     return {
       isBundle: Boolean(product.data.isBundle),
       isConsignment: Boolean(product.data.isConsignment),
       bundleVariantId: product.data.variants?.[0]?.id ?? null,
       totalStock,
+      hasNonZeroStock,
       savedStockUsage:
         (product.data as { stockUsage?: ProductFormModel["stockUsage"] | null })
           .stockUsage ?? null,
+      onSubEditorDirtyChange: (key: "customization" | "related", d: boolean) =>
+        setSubDirty((prev) => (prev[key] === d ? prev : { ...prev, [key]: d })),
     };
   }, [product.data]);
 
@@ -162,7 +170,7 @@ export default function ProductEdit() {
   const [isSaving, setIsSaving] = useState(false);
   const savingRef = useRef(false);
   const recipeSave = useProductRecipeFormSave(isSaving || update.isPending);
-  const isDirty = productIsDirty || recipeSave.isDirty;
+  const isDirty = productIsDirty || recipeSave.isDirty || subDirty.customization || subDirty.related;
 
   const blockedBy = useMemo(() => [...validateProductForm(model), ...recipeSave.blockedBy], [model, recipeSave.blockedBy]);
 
@@ -255,30 +263,9 @@ export default function ProductEdit() {
         backHref="/products"
         backLabel="رجوع للمنتجات"
         actions={
-          isSimple ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={async () => {
-                const ok = await confirm({
-                  title: "التحويل إلى نموذج المتغيّرات المتقدّم",
-                  description: "النموذج المتقدّم يسمح بإضافة ألوان/قياسات وقوالب وحدات متعددة وصور إضافية. هل تريد المتابعة؟",
-                  confirmText: "نعم، افتح المتقدّم",
-                });
-                if (ok) {
-                  setHydrated(false);
-                  setAdvanced(true);
-                }
-              }}
-            >
-              النموذج المتقدّم
-            </Button>
-          ) : (
-            <Button type="button" variant="outline" size="sm" onClick={exportExcel}>
-              تصدير المتغيّرات (Excel)
-            </Button>
-          )
+          <Button type="button" variant="outline" size="sm" onClick={exportExcel}>
+            تصدير المتغيرات (Excel)
+          </Button>
         }
       />
 
@@ -306,6 +293,13 @@ export default function ProductEdit() {
           categories={categoriesQ.data ?? []}
           takenInDb={takenInDb}
           onOpenAliasDialog={setAliasDialog}
+        />
+        <ProductVersionHistory
+          productId={productId}
+          onRestored={() => {
+            setHydrated(false);
+            void product.refetch();
+          }}
         />
         </fieldset>
       </RecordForm>

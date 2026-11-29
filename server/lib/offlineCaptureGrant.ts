@@ -2,7 +2,8 @@ import crypto from "node:crypto";
 import {
   OFFLINE_GRANT_DURATION_MS,
   buildGrantEnvelopeSigningString,
-  buildOfflineCaptureProofPreimage,
+  buildOfflineCaptureProofPreimageV4,
+  buildOfflineCaptureProofPreimageV5,
   type OfflineCaptureProofFields,
   type OfflineShiftCaptureGrant,
 } from "../../shared/offlineCaptureProof";
@@ -227,17 +228,27 @@ export function verifyOfflineCaptureProofServer(
     };
   }
 
-  const expectedProofHex = crypto
-    .createHmac("sha256", Buffer.from(captureKeyHex, "hex"))
-    .update(buildOfflineCaptureProofPreimage(fields), "utf8")
+  const captureKeyBuf = Buffer.from(captureKeyHex, "hex");
+  const expectedProofHexV5 = crypto
+    .createHmac("sha256", captureKeyBuf)
+    .update(buildOfflineCaptureProofPreimageV5(fields), "utf8")
+    .digest("hex");
+  const expectedProofHexV4 = crypto
+    .createHmac("sha256", captureKeyBuf)
+    .update(buildOfflineCaptureProofPreimageV4(fields), "utf8")
     .digest("hex");
   const prfA = Buffer.from(providedProofHex.toLowerCase(), "hex");
-  const prfB = Buffer.from(expectedProofHex.toLowerCase(), "hex");
-  if (prfA.length !== prfB.length || !crypto.timingSafeEqual(prfA, prfB)) {
+  const prfV5 = Buffer.from(expectedProofHexV5.toLowerCase(), "hex");
+  const prfV4 = Buffer.from(expectedProofHexV4.toLowerCase(), "hex");
+  const matchesV5 =
+    prfA.length === prfV5.length && crypto.timingSafeEqual(prfA, prfV5);
+  const matchesV4 =
+    prfA.length === prfV4.length && crypto.timingSafeEqual(prfA, prfV4);
+  if (!matchesV5 && !matchesV4) {
     return {
       ok: false,
       code: "INVALID_ROW_HMAC_PROOF",
-      message: "فشل التحقق التشفيري من ختم هوية الالتقاط الأصلي — رُصد تلاعب بالهوية أو الوردية أو الحمولة",
+      message: "فشل التحقق التشفيري من ختم هوية الالتقاط الاصلي — رصد تلاعب بالهوية او الوردية او الحمولة",
     };
   }
 

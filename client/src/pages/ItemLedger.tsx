@@ -5,7 +5,11 @@ import { INVENTORY_MOVEMENT_LABEL as MTYPE_LABEL } from "@shared/inventoryTerms"
 import { useEffect, useMemo, useState } from "react";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { Link } from "wouter";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ReportShell, type KpiItem } from "@/components/reports/ReportShell";
@@ -64,14 +68,11 @@ function TypeBadge({ type }: { type: string }) {
 
 export default function ItemLedger() {
   const me = trpc.auth.me.useQuery();
-  const role = me.data?.role ?? "";
-  const canPickBranch = role === "admin" || role === "manager";
-  const myBranch = me.data?.branchId ?? 1;
 
   const [period, setPeriod] = useState<PeriodValue>(DEFAULT_PERIOD);
   const [usePeriod, setUsePeriod] = useState(false);
   const [pickedBranch, setPickedBranch] = useState<number | "">("");
-  const branchId = canPickBranch ? (pickedBranch === "" ? undefined : Number(pickedBranch)) : myBranch;
+  const branchId = resolveScopedBranchFilter(me.data, pickedBranch);
 
   // المتغيّر المختار + بحث المنتقي. `?variantId=` في العنوان (من StockStatus/المنتجات) يفتح
   // بطاقة الصنف مباشرةً — كائنٌ جزئيّ يكفي لبوّابة `picked` (المستهلَكة أدناه كعلمٍ منطقيّ فقط؛
@@ -82,13 +83,12 @@ export default function ItemLedger() {
     return Number.isInteger(v) && v > 0 ? ({ variantId: v } as PosRow) : null;
   });
 
-  const branches = trpc.branches.list.useQuery(undefined, { enabled: canPickBranch });
+  const branches = trpc.branches.list.useQuery(undefined, { enabled: me.data != null });
 
-  // منتقي المتغيّر: نفس endpoint بحث الكاشير/حركات المخزون. فرع البحث = المختار أو فرع المستخدم.
-  const searchBranchId = Number(branchId ?? myBranch);
+  const searchBranchId = branchId ?? (me.data?.branchId != null ? Number(me.data.branchId) : (branches.data?.[0]?.id != null ? Number(branches.data[0].id) : 0));
   const searchResults = trpc.catalog.warehouseList.useQuery(
     { branchId: searchBranchId, tier: "RETAIL", query: search, limit: 200, includeBundles: false },
-    { enabled: search.trim().length > 0 },
+    { enabled: search.trim().length > 0 && searchBranchId > 0 },
   );
 
   // صفّ واحد لكل متغيّر (تفضيل وحدة الأساس).
@@ -153,9 +153,7 @@ export default function ItemLedger() {
     : [];
 
   const periodLabel = usePeriod ? `${period.from} — ${period.to}` : "كل الفترات";
-  const branchLabel = branchId
-    ? (branches.data?.find((b) => Number(b.id) === Number(branchId))?.name ?? String(branchId))
-    : "كل الفروع";
+  const branchLabel = resolveScopedBranchLabel(me.data, branches.data, pickedBranch, "كل الفروع");
 
   function changePeriod(p: PeriodValue) {
     setPeriod(p);
@@ -169,6 +167,11 @@ export default function ItemLedger() {
       const all = await fetchAllRows();
       exportRows(all, {
         filename: `بطاقة-المنتج-${variant?.sku ?? picked?.variantId ?? ""}`,
+        title: "بطاقة المنتج (Kardex)",
+        meta: [
+          { label: "الفرع", value: branchLabel },
+          { label: "الفترة", value: periodLabel },
+        ],
         columns: [
           { key: "date", header: "التاريخ" },
           { key: "type", header: "النوع", map: (r) => MTYPE_LABEL[r.type] ?? r.type },
@@ -308,23 +311,17 @@ export default function ItemLedger() {
             </div>
           </div>
 
-          {canPickBranch && (
-            <div className="flex flex-col gap-1">
-              <label className="text-[11px] text-muted-foreground">الفرع</label>
-              <AppSelect
-                className="h-9"
-                value={pickedBranch === "" ? "" : String(pickedBranch)}
-                onValueChange={(next) => setPickedBranch(next ? Number(next) : "")}
-              >
-                <option value="">كل الفروع</option>
-                {(branches.data ?? []).map((b) => (
-                  <option key={Number(b.id)} value={Number(b.id)}>
-                    {b.name}
-                  </option>
-                ))}
-              </AppSelect>
-            </div>
-          )}
+          <div className="flex flex-col gap-1">
+            <label className="text-[11px] text-muted-foreground">الفرع</label>
+            <ScopedBranchSelect
+              className="h-9"
+              user={me.data}
+              branches={branches.data}
+              value={pickedBranch === "" ? "" : String(pickedBranch)}
+              onValueChange={(next) => setPickedBranch(next ? Number(next) : "")}
+              allOptionLabel="كل الفروع"
+            />
+          </div>
 
           <PeriodFilter value={period} onChange={changePeriod} />
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground pb-2">

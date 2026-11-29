@@ -24,7 +24,7 @@ import { createSale } from "../saleService";
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 
 const TABLES = [
   "orderPayments", "auditLogs", "idempotencyKeys", "accountingEntries", "receipts",

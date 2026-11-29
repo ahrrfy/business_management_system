@@ -208,7 +208,7 @@ ${CAIRO_FONT}
     </button>
     <button id="doc-btn-save-pdf" class="doc-btn doc-btn-save" type="button">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
-      <span>حفظ كملف PDF</span>
+      <span>طباعة / حفظ PDF</span>
     </button>
     <button id="doc-btn-close" class="doc-btn doc-btn-close" type="button">
       <span>إغلاق المعاينة</span>
@@ -383,7 +383,7 @@ ${CAIRO_FONT}
     </button>
     <button id="doc-btn-save-pdf" class="doc-btn doc-btn-save" type="button">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
-      <span>حفظ كملف PDF</span>
+      <span>طباعة / حفظ PDF</span>
     </button>
     <button id="doc-btn-close" class="doc-btn doc-btn-close" type="button">
       <span>إغلاق المعاينة</span>
@@ -409,16 +409,9 @@ ${CAIRO_FONT}
   @page{size:80mm auto;margin:0}
   body{font-family:'Cairo',sans-serif;width:80mm;background:#fff;color:#000;margin:0;padding:3mm;font-size:11.5px;font-weight:700;line-height:1.5;-webkit-font-smoothing:antialiased}
 </style>
-<body>
+<body data-auto-print="true" data-auto-close="true" data-print-delay="150">
 ${bodyContent}
-<script>
-  window.addEventListener('load', function () {
-    window.print();
-    setTimeout(function () {
-      window.close();
-    }, 400);
-  });
-</script>
+<script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script>
 </body></html>`;
 }
 
@@ -439,13 +432,20 @@ export interface CompanySettings {
 }
 
 function coFrom(cs?: CompanySettings) {
+  const baseFooter = cs?.footerLine || CO.footerLine;
+  const customFooter = CO.footer?.trim();
+  const footer = cs?.footerLine
+    ? cs.footerLine
+    : customFooter && !baseFooter.includes(customFooter)
+      ? `${customFooter} · ${baseFooter}`
+      : baseFooter;
   return {
-    name: cs?.name ?? CO.name,
-    sub: cs?.sub ?? CO.sub,
-    taxId: cs?.taxId ?? CO.taxId,
-    cr: cs?.commercialRegistry ?? CO.commercialRegistry,
-    lic: cs?.chamberLicense ?? CO.chamberLicense,
-    footer: cs?.footerLine ?? CO.footerLine,
+    name: cs?.name || CO.name,
+    sub: cs?.sub || CO.sub,
+    taxId: cs?.taxId || CO.taxId,
+    cr: cs?.commercialRegistry || CO.commercialRegistry,
+    lic: cs?.chamberLicense || CO.chamberLicense,
+    footer,
   };
 }
 
@@ -561,7 +561,7 @@ export function pageHeader(meta: DocHeaderMeta, cs?: CompanySettings): string {
 
   return `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px">
   <div style="display:flex;gap:16px;align-items:flex-start">
-    <img src="${esc(logo)}" alt="شعار ${esc(c.sub)}" style="width:96px;height:96px;object-fit:contain;border:1.5px solid ${B.borderLogo};border-radius:6px;padding:6px;flex-shrink:0" onerror="this.style.display='none'" />
+    <img src="${esc(logo)}" alt="شعار ${esc(c.sub)}" style="width:96px;height:96px;object-fit:contain;border:1.5px solid ${B.borderLogo};border-radius:6px;padding:6px;flex-shrink:0" data-hide-on-error="true" />
     <div>
       <div style="font-size:17.5px;font-weight:800;color:${B.ink};line-height:1.3">${esc(c.sub)}</div>
       <div style="font-size:11.75px;font-weight:700;color:${B.green};margin-top:2px">${esc(c.name)}</div>
@@ -891,23 +891,6 @@ export function tafqitLine(
 
 // ─── التوقيعات و QR ──────────────────────────────────────────────────────────
 
-/** QR Placeholder ثابت من التصميم (SVG منقوش). في الإنتاج، يستبدله المتّصل بـSVG قياسي عبر qr.ts. */
-export function qrPlaceholderSvg(sizePx = 42): string {
-  return `<svg width="${sizePx}" height="${sizePx}" viewBox="0 0 8 8" style="border:1px solid ${B.borderMist};border-radius:3px" shape-rendering="crispEdges">
-    <rect width="8" height="8" fill="#fff"></rect>
-    <rect x="0" y="0" width="3" height="3" fill="${B.ink}"></rect><rect x="1" y="1" width="1" height="1" fill="#fff"></rect>
-    <rect x="5" y="0" width="3" height="3" fill="${B.ink}"></rect><rect x="6" y="1" width="1" height="1" fill="#fff"></rect>
-    <rect x="0" y="5" width="3" height="3" fill="${B.ink}"></rect><rect x="1" y="6" width="1" height="1" fill="#fff"></rect>
-    <rect x="4" y="0" width="1" height="1" fill="${B.ink}"></rect><rect x="4" y="2" width="1" height="1" fill="${B.ink}"></rect>
-    <rect x="3" y="3" width="1" height="1" fill="${B.ink}"></rect><rect x="5" y="3" width="1" height="1" fill="${B.ink}"></rect>
-    <rect x="6" y="3" width="1" height="1" fill="${B.ink}"></rect><rect x="4" y="4" width="1" height="1" fill="${B.ink}"></rect>
-    <rect x="6" y="4" width="1" height="1" fill="${B.ink}"></rect><rect x="3" y="5" width="1" height="1" fill="${B.ink}"></rect>
-    <rect x="5" y="5" width="1" height="1" fill="${B.ink}"></rect><rect x="7" y="5" width="1" height="1" fill="${B.ink}"></rect>
-    <rect x="4" y="6" width="1" height="1" fill="${B.ink}"></rect><rect x="3" y="7" width="1" height="1" fill="${B.ink}"></rect>
-    <rect x="5" y="7" width="1" height="1" fill="${B.ink}"></rect><rect x="7" y="7" width="1" height="1" fill="${B.ink}"></rect>
-  </svg>`;
-}
-
 export interface SignatureItem {
   kind: "sig" | "stamp";
   /** نص التسمية أسفل خط التوقيع. غير مستعمل لـstamp. */
@@ -919,8 +902,8 @@ export interface SignatureItem {
 export interface SignatureBlock {
   /** خانات التوقيع/الختم بالترتيب من اليمين إلى اليسار. */
   items: SignatureItem[];
-  /** QR على أقصى اليمين (اختياري). ابعث SVG جاهزاً (من qr.ts) أو true للـPlaceholder. */
-  qrSvg?: string | true | null;
+  /** QR على أقصى اليمين (اختياري). ابعث SVG جاهزاً (من qr.ts) أو null عند عدم توفره. */
+  qrSvg?: string | null;
   /** نص وصف تحت QR. */
   qrCaption?: string | null;
   /** حجم QR بالبكسل — 42 لفواتير عادية، 52 للسندات. */
@@ -934,12 +917,7 @@ export interface SignatureBlock {
 /** يعرض QR (يمين) + خانات التوقيع/الختم. كل خانة = فراغ فوق + خط أفقي 1px أسود + تسمية. */
 export function signaturesBlock(b: SignatureBlock): string {
   const qrSize = b.qrSize ?? 42;
-  const qr =
-    b.qrSvg === true
-      ? qrPlaceholderSvg(qrSize)
-      : typeof b.qrSvg === "string"
-        ? b.qrSvg
-        : "";
+  const qr = typeof b.qrSvg === "string" ? b.qrSvg : "";
   const qrCaption = b.qrCaption
     ? `<div style="font-size:${qrSize >= 52 ? 8.25 : 7.75}px;color:#000;text-align:center;max-width:${qrSize >= 52 ? 80 : 118}px;line-height:1.2">${esc(b.qrCaption)}</div>`
     : "";

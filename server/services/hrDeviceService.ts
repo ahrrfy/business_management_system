@@ -4,7 +4,7 @@
  * القراءة بصلاحية hr/READ والكتابة بـ hr/FULL (في الموجّه). الهجرة عملية ذرّية withTx.
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, getTableColumns, isNull, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, gte, isNull, lte, sql, type SQL } from "drizzle-orm";
 import { HR_FINGERPRINT_TARGET } from "@shared/hr";
 import {
   branches,
@@ -18,7 +18,7 @@ import {
 import { fullEmployeeName } from "@shared/hr";
 import { requireDb, withTx } from "./tx";
 import { extractInsertId } from "../lib/insertId";
-import { onlineDeviceIds } from "./hrDevices/registry";
+import { listActiveHeartbeatDeviceIds } from "./hrDevices/registry";
 import { resolveBridgeConfig } from "./hrDevices/types";
 import {
   enabledDeviceIdentityFailure,
@@ -362,25 +362,30 @@ export async function approveDevice(
  *  يشارك resolveBridgeConfig نفسه مع مسار الإقلاع فلا يتباعد المعروض عن الفعلي. */
 export async function bridgeStatus(scope: CompanyBranchScope = COMPANY_SCOPE) {
   const cfg = resolveBridgeConfig();
-  const visibleDeviceIds = scope.branchId == null ? null : new Set(await listScopedDeviceIds(scope));
+  const [activeIds, scopedIds] = await Promise.all([
+    cfg.enabled ? listActiveHeartbeatDeviceIds() : Promise.resolve<number[]>([]),
+    scope.branchId == null ? Promise.resolve<number[] | null>(null) : listScopedDeviceIds(scope),
+  ]);
+  const visibleDeviceIds = scopedIds == null ? null : new Set(scopedIds);
   return {
     enabled: cfg.enabled,
     port: cfg.enabled ? cfg.port : null,
     onlineDeviceIds: visibleDeviceIds == null
-      ? onlineDeviceIds()
-      : onlineDeviceIds().filter((id) => visibleDeviceIds.has(Number(id))),
+      ? activeIds
+      : activeIds.filter((id) => visibleDeviceIds.has(Number(id))),
   };
 }
 
 export interface PunchFilters {
   deviceId?: number;
-  /** غير المربوطة بموظف فقط (طابور المراجعة). */
   unmatchedOnly?: boolean;
+  employeeId?: number;
+  dateFrom?: string;
+  dateTo?: string;
   limit?: number;
   offset?: number;
 }
 
-/** البصمات الخام (الأحدث أولاً) مع اسم الموظف المربوط والجهاز — شاشة المراجعة والتشخيص. */
 export async function listPunches(filters: PunchFilters = {}, scope: CompanyBranchScope = COMPANY_SCOPE) {
   const db = requireDb();
   const limit = Math.min(Math.max(filters.limit ?? 50, 1), 200);
@@ -390,6 +395,9 @@ export async function listPunches(filters: PunchFilters = {}, scope: CompanyBran
   if (branch) conds.push(branch);
   if (filters.deviceId) conds.push(eq(hrAttendancePunches.deviceId, filters.deviceId));
   if (filters.unmatchedOnly) conds.push(isNull(hrAttendancePunches.employeeId));
+  if (filters.employeeId != null) conds.push(eq(hrAttendancePunches.employeeId, filters.employeeId));
+  if (filters.dateFrom) conds.push(gte(hrAttendancePunches.punchAt, `${filters.dateFrom.slice(0, 10)} 00:00:00`));
+  if (filters.dateTo) conds.push(lte(hrAttendancePunches.punchAt, `${filters.dateTo.slice(0, 10)} 23:59:59`));
   const where = conds.length ? and(...conds) : undefined;
   const rows = await db
     .select({
@@ -439,6 +447,7 @@ export async function listDeviceUsers(deviceId: number, scope: CompanyBranchScop
       cardNo: hrDeviceUsers.cardNo,
       employeeId: hrDeviceUsers.employeeId,
       effectiveFrom: hrDeviceUsers.effectiveFrom,
+      effectiveTo: hrDeviceUsers.effectiveTo,
       syncedAt: hrDeviceUsers.syncedAt,
       hasBackup: sql<number>`CASE WHEN ${hrDeviceUsers.backupData} IS NOT NULL THEN 1 ELSE 0 END`,
       firstName: employees.firstName,
@@ -478,7 +487,9 @@ export async function listEmployeeDeviceLinks(employeeId: number, scope: Company
       enrollId: hrDeviceUsers.enrollId,
       deviceUserName: hrDeviceUsers.name,
       cardNo: hrDeviceUsers.cardNo,
+      isAdmin: hrDeviceUsers.isAdmin,
       effectiveFrom: hrDeviceUsers.effectiveFrom,
+      effectiveTo: hrDeviceUsers.effectiveTo,
       syncedAt: hrDeviceUsers.syncedAt,
     })
     .from(hrDeviceUsers)

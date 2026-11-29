@@ -128,18 +128,6 @@ describe("رفض رصيد زين في كل منافذ قبض المحطة", () =
     } as never),
     ).rejects.toThrow();
 
-    await expect(caller.workOrders.create({
-      branchId: 1,
-      customerId: 1,
-      title: "طلب اختبار",
-      salePrice: "1000.00",
-      deposit: "1000.00",
-      paymentMethod: method,
-      paymentReference: `REF-${method}`,
-      clientRequestId: `WO-${method}`,
-    } as never),
-    ).rejects.toThrow();
-
     await expect(caller.workOrders.deliver({
       workOrderId: 999,
       payment: { amount: "1000.00", method, reference: `REF-${method}` },

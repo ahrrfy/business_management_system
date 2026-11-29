@@ -361,14 +361,12 @@ export async function analyzeMultiRecipeRequirements(
 
       const compCoeffs = lines.map((l) => {
         const sub = itemSubMap.get(l.inputVariantId);
-        return sub
-          ? sub.recipeId != null
-            ? String(sub.qtyPerOutputBase)
-            : l.qtyPerOutputBase
+        return sub && sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
+          ? String(sub.qtyPerOutputBase)
           : l.qtyPerOutputBase;
       });
       const reqMultiple = requiredBatchMultiple(compCoeffs);
-      const isMultipleValid = it.batchQty % reqMultiple === 0;
+      const isMultipleValid = reqMultiple > 0 && it.batchQty > 0 && it.batchQty % reqMultiple === 0;
 
       const rawLabor = it.laborPerUnit != null ? String(it.laborPerUnit).trim() : null;
       const effectiveLaborPerUnit =
@@ -383,11 +381,10 @@ export async function analyzeMultiRecipeRequirements(
         const sub = itemSubMap.get(l.inputVariantId);
         const effectiveVarId = sub ? Number(sub.substituteVariantId) : l.inputVariantId;
         const subDetails = sub ? subDetailsMap.get(effectiveVarId) : null;
-        const effectiveQtyPerOutput = sub
-          ? sub.recipeId != null
+        const effectiveQtyPerOutput =
+          sub && sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
             ? String(sub.qtyPerOutputBase)
-            : l.qtyPerOutputBase
-          : l.qtyPerOutputBase;
+            : l.qtyPerOutputBase;
         const effectiveCostPrice = sub
           ? (subDetails?.costPrice ?? "0.00")
           : (l.costPrice || "0.00");
@@ -725,20 +722,23 @@ export async function produceMultiRecipeBatches(
       const subMap = new Map(relevantSubs.map((s) => [Number(s.originalVariantId), s]));
       const compCoeffs = lines.map((l) => {
         const sub = subMap.get(Number(l.inputVariantId));
-        return sub
-          ? sub.recipeId != null
-            ? String(sub.qtyPerOutputBase)
-            : l.qtyPerOutputBase
+        return sub && sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
+          ? String(sub.qtyPerOutputBase)
           : l.qtyPerOutputBase;
       });
       const reqMultiple = requiredBatchMultiple(compCoeffs);
-      if (b.batchQty % reqMultiple !== 0) {
+      if (reqMultiple <= 0 || b.batchQty % reqMultiple !== 0) {
+        const suggestedMultiple = reqMultiple > 0 ? Math.ceil(b.batchQty / reqMultiple) * reqMultiple : null;
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: appErrorMessage({
             what: "كمية دفعة غير متوافقة مع مضاعفات الوصفة",
-            why: `الوصفة «${r.recipeName}» تقبل فقط مضاعفات الرقم ${reqMultiple} (الكمية المطلوبة: ${b.batchQty})`,
-            doThis: `عدّل كمية الدفعة لتكون من مضاعفات ${reqMultiple} (مثل: ${Math.ceil(b.batchQty / reqMultiple) * reqMultiple})`,
+            why: reqMultiple <= 0
+              ? `معاملات مكونات الوصفة «${r.recipeName}» لا تنتج كمية اساس صحيحة`
+              : `الوصفة «${r.recipeName}» تقبل فقط مضاعفات الرقم ${reqMultiple} (الكمية المطلوبة: ${b.batchQty})`,
+            doThis: suggestedMultiple != null
+              ? `عدل كمية الدفعة لتكون من مضاعفات ${reqMultiple} (مثل: ${suggestedMultiple})`
+              : "راجع كميات مكونات الوصفة او البديل المختار بحيث لا تتجاوز اربع منازل عشرية",
           }),
         });
       }
@@ -822,7 +822,7 @@ export async function produceMultiRecipeBatches(
           substituteVariantId: Number(s.substituteVariantId),
           substituteProductUnitId: s.substituteProductUnitId ?? null,
           qtyPerOutputBase:
-            s.recipeId != null
+            s.qtyPerOutputBase != null && String(s.qtyPerOutputBase).trim() !== ""
               ? String(s.qtyPerOutputBase)
               : line
               ? String(line.qtyPerOutputBase)

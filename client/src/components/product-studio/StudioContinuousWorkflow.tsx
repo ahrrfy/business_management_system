@@ -19,7 +19,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { createProductDisplayThumbnail } from "@/lib/productImageThumbnail";
+import { normalizeAiStudioImage } from "@/lib/imageStudio/aiStudio";
 import { dataUrlSizeKB } from "@/components/form/imageCompression";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { CameraScanner } from "@/components/scan/CameraScanner";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import {
@@ -50,6 +52,7 @@ export interface StudioContinuousWorkflowProps {
     activeJob?: StudioActiveJob | null;
     lock?: StudioProductLock | null;
     canAutoApprove?: boolean;
+    proAvailable?: boolean;
     isUnregistered?: boolean;
     lookupError?: StudioLookupError | null;
   } | null;
@@ -82,25 +85,36 @@ export function StudioContinuousWorkflow({
   const [selectedAction, setSelectedAction] = useState<"ADD" | "REPLACE" | null>(
     null,
   );
+  const [replaceTargetImageId, setReplaceTargetImageId] = useState<number | null>(
+    null,
+  );
+  const [manualSearchOpen, setManualSearchOpen] = useState(false);
+  const [manualQuery, setManualQuery] = useState("");
+  const debouncedManualQuery = useDebouncedValue(manualQuery, 220);
   type QueuedCaptureItem = {
     id: string;
     captured: CapturedImageData;
     aiEnhancedDataUrl: string | null;
     aiEnhancedSizeKB: number | null;
+    removebgDataUrl: string | null;
+    removebgSizeKB: number | null;
     isAiEnhancing: boolean;
     fallbackApplied: boolean;
-    previewMode: "AI" | "ORIGINAL";
+    previewMode: "AI" | "REMOVEBG" | "ORIGINAL";
   };
 
   const [capturedQueue, setCapturedQueue] = useState<QueuedCaptureItem[]>([]);
   const [activeQueueIndex, setActiveQueueIndex] = useState<number>(0);
   const [isSaving, setIsSaving] = useState(false);
+  const [isRemovebgPreview, setIsRemovebgPreview] = useState(false);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
 
   const activeItem = capturedQueue[activeQueueIndex] ?? null;
   const capturedImage = activeItem?.captured ?? null;
   const aiEnhancedDataUrl = activeItem?.aiEnhancedDataUrl ?? null;
   const aiEnhancedSizeKB = activeItem?.aiEnhancedSizeKB ?? null;
+  const removebgDataUrl = activeItem?.removebgDataUrl ?? null;
+  const removebgSizeKB = activeItem?.removebgSizeKB ?? null;
   const previewMode = activeItem?.previewMode ?? "AI";
   const isAiEnhancing = capturedQueue.some((it) => it.isAiEnhancing);
   const fallbackApplied = activeItem?.fallbackApplied ?? false;
@@ -113,9 +127,10 @@ export function StudioContinuousWorkflow({
   );
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const manualSearchInputRef = useRef<HTMLInputElement>(null);
   const savingRef = useRef(false);
   const captureGenRef = useRef(0);
-  const lockedProductIdRef = useRef<number | null>(null);
+  const lockedTargetRef = useRef<{ productId: number; variantId?: number | null } | null>(null);
 
   useEffect(() => {
     setTargetProductId(initialProductId);
@@ -127,6 +142,28 @@ export function StudioContinuousWorkflow({
     submittedBarcode?.trim() ||
       (targetProductId != null && Number(targetProductId) > 0),
   );
+
+  const manualSearchQuery = trpc.productStudio?.quickBarcodeLookup?.useQuery?.(
+    { search: debouncedManualQuery.trim() },
+    {
+      enabled:
+        manualSearchOpen &&
+        debouncedManualQuery.trim().length >= 2 &&
+        mockLookupData === null,
+      retry: false,
+    },
+  );
+  const manualSearchResults =
+    ((manualSearchQuery?.data as {
+      searchResults?: Array<{
+        productId: number;
+        productName: string;
+        variantId?: number | null;
+        variantName?: string | null;
+        sku?: string | null;
+        barcode?: string | null;
+      }>;
+    } | undefined)?.searchResults) ?? [];
 
   // tRPC query الحقيقي (يتعطل عند توفر mockLookupData لتسريع الاختبارات أو العزل)
   const realLookupQuery = trpc.productStudio.quickBarcodeLookup.useQuery(
@@ -157,6 +194,12 @@ export function StudioContinuousWorkflow({
   const lockData = mockLookupData
     ? mockLookupData.lock
     : realLookupQuery.data?.lock;
+  const aiConfigQuery = trpc.imageStudio?.aiConfig?.useQuery?.(undefined, {
+    enabled: mockLookupData === null,
+  });
+  const proAvailable = mockLookupData?.proAvailable != null
+    ? Boolean(mockLookupData.proAvailable)
+    : Boolean(aiConfigQuery?.data?.proAvailable);
   const canAutoApprove = mockLookupData
     ? Boolean(mockLookupData.canAutoApprove)
     : Boolean(realLookupQuery.data?.canAutoApprove);
@@ -207,19 +250,27 @@ export function StudioContinuousWorkflow({
     trpc.productStudio.releaseLock?.useMutation?.();
 
   const releaseActiveLock = () => {
-    const pid = lockedProductIdRef.current;
-    if (pid && releaseLockMutation) {
-      lockedProductIdRef.current = null;
-      releaseLockMutation.mutate({ productId: pid });
+    const locked = lockedTargetRef.current;
+    if (locked && releaseLockMutation) {
+      lockedTargetRef.current = null;
+      releaseLockMutation.mutate({
+        productId: locked.productId,
+        ...(locked.variantId != null ? { variantId: locked.variantId } : {}),
+      });
+    } else {
+      lockedTargetRef.current = null;
     }
   };
 
   useEffect(() => {
     if (step !== "CAPTURE" && step !== "PREVIEW") return;
-    const pid = lockedProductIdRef.current;
-    if (!pid || !heartbeatLockMutation) return;
+    const locked = lockedTargetRef.current;
+    if (!locked || !heartbeatLockMutation) return;
     const timer = window.setInterval(() => {
-      heartbeatLockMutation.mutate({ productId: pid });
+      heartbeatLockMutation.mutate({
+        productId: locked.productId,
+        ...(locked.variantId != null ? { variantId: locked.variantId } : {}),
+      });
     }, 45_000);
     return () => window.clearInterval(timer);
   }, [step, heartbeatLockMutation]);
@@ -230,12 +281,34 @@ export function StudioContinuousWorkflow({
     };
   }, []);
 
-  // تنفيذ المعالجة الذكية بالذكاء الاصطناعي مع الحماية والبديل المحلي الآمن
+  const normalizeIfBrowserCanvasReady = async (
+    rawDataUrl: string,
+    enhance: boolean,
+    fallbackSizeKB?: number,
+  ): Promise<{ dataUrl: string; sizeKB: number }> => {
+    const isJsdom =
+      typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent || "");
+    if (!isJsdom && typeof document !== "undefined") {
+      try {
+        const normalized = await normalizeAiStudioImage(rawDataUrl, { enhance });
+        return { dataUrl: normalized.dataUrl, sizeKB: normalized.sizeKB };
+      } catch {
+        /* في حال تعذر فك الترميز على المتصفح نحتفظ بالناتج الأصلي إن كان ضمن الحد */
+      }
+    }
+    return {
+      dataUrl: rawDataUrl,
+      sizeKB: fallbackSizeKB || dataUrlSizeKB(rawDataUrl),
+    };
+  };
+
   const triggerAiEnhancement = async (
     itemId: string,
     sourceDataUrl: string,
     productId?: number,
     barcode?: string | null,
+    targetMode: "AI" | "REMOVEBG" = "AI",
+    previewFlag: boolean = isRemovebgPreview,
   ) => {
     const gen = captureGenRef.current;
     const patchItem = (patch: Partial<QueuedCaptureItem>) => {
@@ -247,52 +320,68 @@ export function StudioContinuousWorkflow({
     patchItem({ isAiEnhancing: true, fallbackApplied: false });
 
     try {
-      if (mockOnAiTransform) {
-        const res = await mockOnAiTransform({
-          imageDataUrl: sourceDataUrl,
-          mode: "AI",
-          productId,
-          barcode,
-        });
+      const transformInput = {
+        imageDataUrl: sourceDataUrl,
+        mode: targetMode,
+        ...(targetMode === "REMOVEBG" ? { isPreview: previewFlag } : {}),
+        productId,
+        barcode: barcode || undefined,
+      };
+      if (mockOnAiTransform || aiTransformMutation) {
+        const res = mockOnAiTransform
+          ? await mockOnAiTransform({
+              imageDataUrl: sourceDataUrl,
+              mode: targetMode,
+              ...(targetMode === "REMOVEBG" ? { isPreview: previewFlag } : {}),
+              productId,
+              barcode,
+            })
+          : await aiTransformMutation!.mutateAsync(transformInput);
         if (captureGenRef.current !== gen) return;
-        const enhancedUrl = res?.imageDataUrl || sourceDataUrl;
-        patchItem({
-          aiEnhancedDataUrl: enhancedUrl,
-          aiEnhancedSizeKB: res?.sizeKB || dataUrlSizeKB(enhancedUrl),
-          fallbackApplied: Boolean(res?.fallbackApplied),
-        });
-      } else if (aiTransformMutation) {
-        const res = await aiTransformMutation.mutateAsync({
-          imageDataUrl: sourceDataUrl,
-          mode: "AI",
-          productId,
-          barcode: barcode || undefined,
-        });
+        const didFallback = Boolean(res?.fallbackApplied);
+        const rawUrl = res?.imageDataUrl || sourceDataUrl;
+        const normalized = didFallback
+          ? { dataUrl: sourceDataUrl, sizeKB: dataUrlSizeKB(sourceDataUrl) }
+          : await normalizeIfBrowserCanvasReady(rawUrl, targetMode === "AI", res?.sizeKB);
         if (captureGenRef.current !== gen) return;
-        const enhancedUrl = res?.imageDataUrl || sourceDataUrl;
-        patchItem({
-          aiEnhancedDataUrl: enhancedUrl,
-          aiEnhancedSizeKB: dataUrlSizeKB(enhancedUrl),
-          fallbackApplied: Boolean(res?.fallbackApplied),
-        });
+        if (didFallback) {
+          patchItem({
+            aiEnhancedDataUrl: null,
+            aiEnhancedSizeKB: null,
+            fallbackApplied: true,
+            previewMode: "ORIGINAL",
+          });
+        } else if (targetMode === "REMOVEBG") {
+          patchItem({
+            removebgDataUrl: normalized.dataUrl,
+            removebgSizeKB: normalized.sizeKB,
+            fallbackApplied: false,
+          });
+        } else {
+          patchItem({
+            aiEnhancedDataUrl: normalized.dataUrl,
+            aiEnhancedSizeKB: normalized.sizeKB,
+            fallbackApplied: false,
+          });
+        }
       } else {
         if (captureGenRef.current !== gen) return;
-        // بديل محلي سريع في غياب الطفرة
         patchItem({
-          aiEnhancedDataUrl: sourceDataUrl,
-          aiEnhancedSizeKB: dataUrlSizeKB(sourceDataUrl),
+          aiEnhancedDataUrl: null,
+          aiEnhancedSizeKB: null,
           fallbackApplied: true,
+          previewMode: "ORIGINAL",
         });
       }
     } catch (err: unknown) {
       if (captureGenRef.current !== gen) return;
-      // الاستمرارية عند تعطل الذكاء الاصطناعي (Graceful Fallback):
-      // لا يتوقف العمل ولا تضيع الصورة عند تعطل المزود
       console.warn("AI studio enhancement fallback applied:", err);
       patchItem({
-        aiEnhancedDataUrl: sourceDataUrl,
-        aiEnhancedSizeKB: dataUrlSizeKB(sourceDataUrl),
+        ...(targetMode === "REMOVEBG"
+          ? { removebgDataUrl: null, removebgSizeKB: null }
+          : { aiEnhancedDataUrl: null, aiEnhancedSizeKB: null }),
         fallbackApplied: true,
+        previewMode: "ORIGINAL",
       });
     } finally {
       if (captureGenRef.current === gen) {
@@ -312,7 +401,30 @@ export function StudioContinuousWorkflow({
     setSuccessBanner(null);
     setSubmittedBarcode(trimmed);
     setBarcodeInput(trimmed);
+    setManualSearchOpen(false);
     setSelectedAction(null);
+    setReplaceTargetImageId(null);
+    setCapturedQueue([]);
+    setActiveQueueIndex(0);
+    setStep("SCAN");
+  };
+
+  const handleSelectManualProduct = (item: {
+    productId: number;
+    variantId?: number | null;
+    barcode?: string | null;
+  }) => {
+    captureGenRef.current += 1;
+    releaseActiveLock();
+    setSuccessBanner(null);
+    setTargetProductId(item.productId);
+    setTargetVariantId(item.variantId ?? null);
+    setSubmittedBarcode(item.barcode ?? null);
+    setBarcodeInput(item.barcode ?? "");
+    setManualSearchOpen(false);
+    setManualQuery("");
+    setSelectedAction(null);
+    setReplaceTargetImageId(null);
     setCapturedQueue([]);
     setActiveQueueIndex(0);
     setStep("SCAN");
@@ -341,7 +453,10 @@ export function StudioContinuousWorkflow({
           );
           return;
         }
-        lockedProductIdRef.current = productData.id;
+        lockedTargetRef.current = {
+          productId: productData.id,
+          variantId: productData.variantId ?? null,
+        };
       } catch (err: unknown) {
         const msg =
           err instanceof Error ? err.message : "تعذّر حجز قفل التصوير للمنتج";
@@ -362,6 +477,8 @@ export function StudioContinuousWorkflow({
       captured: data,
       aiEnhancedDataUrl: null,
       aiEnhancedSizeKB: null,
+      removebgDataUrl: null,
+      removebgSizeKB: null,
       isAiEnhancing: true,
       fallbackApplied: false,
       previewMode: "AI",
@@ -398,7 +515,7 @@ export function StudioContinuousWorkflow({
   };
 
   // التبديل بين وضع الذكاء الاصطناعي والصورة الأصلية للصورة النشطة
-  const handleTogglePreviewMode = (mode: "AI" | "ORIGINAL") => {
+  const handleTogglePreviewMode = (mode: "AI" | "REMOVEBG" | "ORIGINAL") => {
     if (!activeItem) return;
     setCapturedQueue((prev) =>
       prev.map((it) =>
@@ -411,6 +528,30 @@ export function StudioContinuousWorkflow({
         activeItem.captured.processedDataUrl,
         productData?.id,
         submittedBarcode || productData?.barcode,
+        "AI",
+      );
+    } else if (mode === "REMOVEBG" && !activeItem.removebgDataUrl && !activeItem.isAiEnhancing) {
+      void triggerAiEnhancement(
+        activeItem.id,
+        activeItem.captured.processedDataUrl,
+        productData?.id,
+        submittedBarcode || productData?.barcode,
+        "REMOVEBG",
+        isRemovebgPreview,
+      );
+    }
+  };
+
+  const handleToggleRemovebgPreview = (nextPreview: boolean) => {
+    setIsRemovebgPreview(nextPreview);
+    if (activeItem && activeItem.previewMode === "REMOVEBG" && !activeItem.isAiEnhancing) {
+      void triggerAiEnhancement(
+        activeItem.id,
+        activeItem.captured.processedDataUrl,
+        productData?.id,
+        submittedBarcode || productData?.barcode,
+        "REMOVEBG",
+        nextPreview,
       );
     }
   };
@@ -454,10 +595,23 @@ export function StudioContinuousWorkflow({
     try {
       for (let i = 0; i < capturedQueue.length; i++) {
         const item = capturedQueue[i];
-        const isAi = item.previewMode === "AI";
-        const finalProcessedUrl = isAi
-          ? item.aiEnhancedDataUrl || item.captured.processedDataUrl
-          : item.captured.processedDataUrl;
+        const effectiveMode: "AI" | "PRO" | "ORIGINAL" =
+          item.previewMode === "AI" && !item.fallbackApplied && item.aiEnhancedDataUrl
+            ? "AI"
+            : item.previewMode === "REMOVEBG" && !item.fallbackApplied && item.removebgDataUrl
+              ? "PRO"
+              : "ORIGINAL";
+        const rawSelectedUrl =
+          effectiveMode === "AI"
+            ? item.aiEnhancedDataUrl!
+            : effectiveMode === "PRO"
+              ? item.removebgDataUrl!
+              : item.captured.processedDataUrl;
+        const normalizedSelected =
+          rawSelectedUrl.length > 1_250_000
+            ? (await normalizeIfBrowserCanvasReady(rawSelectedUrl, effectiveMode === "AI")).dataUrl
+            : rawSelectedUrl;
+        const finalProcessedUrl = normalizedSelected;
 
         // توليد مصغرة خفيفة
         let thumbnailDataUrl: string;
@@ -474,6 +628,14 @@ export function StudioContinuousWorkflow({
             ? item.captured.originalDataUrl
             : item.captured.processedDataUrl;
 
+        const effectiveReplaceId =
+          i === 0 && selectedAction === "REPLACE"
+            ? (replaceTargetImageId ??
+               imagesData.find((img) => img.isPrimary)?.id ??
+               imagesData[0]?.id ??
+               undefined)
+            : undefined;
+
         const payload = {
           productId: productData.id,
           variantId: productData.variantId ?? undefined,
@@ -481,9 +643,10 @@ export function StudioContinuousWorkflow({
           originalDataUrl: safeOriginalDataUrl,
           processedDataUrl: finalProcessedUrl,
           thumbnailDataUrl,
-          mode: (isAi ? "AI" : "FLATTEN") as "AI" | "FLATTEN",
+          mode: effectiveMode,
           setAsPrimary:
             i === 0 && (selectedAction === "REPLACE" || imagesData.length === 0),
+          ...(effectiveReplaceId != null ? { replaceImageId: effectiveReplaceId } : {}),
           clientRequestId,
         };
 
@@ -500,6 +663,8 @@ export function StudioContinuousWorkflow({
         void utils.productStudio.invalidate();
         void utils.catalog.adminList.invalidate();
         void utils.catalog.posList.invalidate();
+        void utils.storeAdmin?.catalog?.list?.invalidate?.();
+        void utils.catalog?.getForVariantEdit?.invalidate?.();
       }
 
       onProductHandled?.(productData.id);
@@ -514,10 +679,11 @@ export function StudioContinuousWorkflow({
             ? `تم إرسال ${totalCount} صور لـ «${productData.name}» بنجاح إلى طابور الاعتماد الإداري.`
             : `تم إرسال صورة «${productData.name}» بنجاح إلى طابور الاعتماد الإداري.`,
       );
-      lockedProductIdRef.current = null;
+      lockedTargetRef.current = null;
       setCapturedQueue([]);
       setActiveQueueIndex(0);
       setSelectedAction(null);
+      setReplaceTargetImageId(null);
       setStep("SCAN");
 
       // إعادة الاستعلام لتحديث معرض الصور المعتمدة
@@ -553,7 +719,10 @@ export function StudioContinuousWorkflow({
           {/* الخطوة 1: مسح المنتج */}
           <button
             type="button"
-            onClick={() => setStep("SCAN")}
+            onClick={() => {
+              if (step !== "SCAN") releaseActiveLock();
+              setStep("SCAN");
+            }}
             className={`flex items-center gap-1.5 transition-colors ${
               step === "SCAN"
                 ? "text-primary font-bold"
@@ -656,9 +825,25 @@ export function StudioContinuousWorkflow({
                   <ScanLine aria-hidden className="size-4 text-primary" />
                   <span>مسح واستعلام الباركود</span>
                 </span>
-                <span className="text-xs text-muted-foreground">
-                  كاميرا الهاتف أو القارئ اليدوي
-                </span>
+                <Button
+                  type="button"
+                  variant={manualSearchOpen ? "secondary" : "ghost"}
+                  size="sm"
+                  data-testid="btn-toggle-manual-search"
+                  onClick={() => {
+                    setManualSearchOpen((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        setTimeout(() => manualSearchInputRef.current?.focus(), 0);
+                      }
+                      return next;
+                    });
+                  }}
+                  className="h-7 px-2 text-xs gap-1"
+                >
+                  <Search aria-hidden className="size-3.5" />
+                  <span>بحث بالاسم / SKU</span>
+                </Button>
               </div>
 
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -707,6 +892,53 @@ export function StudioContinuousWorkflow({
                   </Button>
                 </div>
               </div>
+              {manualSearchOpen && (
+                <div className="space-y-2 border-t border-border/70 pt-3" data-testid="studio-manual-search-panel">
+                  <UnifiedSearchInput
+                    ref={manualSearchInputRef}
+                    value={manualQuery}
+                    onChange={setManualQuery}
+                    barcode={false}
+                    debounceMs={0}
+                    placeholder="ابحث باسم المنتج او الموديل او رمز SKU..."
+                    className="w-full min-h-10"
+                  />
+                  {debouncedManualQuery.trim().length >= 2 && (
+                    <div className="max-h-56 overflow-y-auto rounded-lg border bg-background divide-y">
+                      {manualSearchQuery?.isLoading ? (
+                        <div className="p-3 text-center text-xs text-muted-foreground flex items-center justify-center gap-1.5">
+                          <Loader2 aria-hidden className="size-3.5 animate-spin" />
+                          <span>بحث في المنتجات...</span>
+                        </div>
+                      ) : manualSearchResults.length > 0 ? (
+                        manualSearchResults.map((row) => (
+                          <button
+                            key={`${row.productId}-${row.variantId ?? 0}`}
+                            type="button"
+                            onClick={() => handleSelectManualProduct(row)}
+                            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-right text-xs hover:bg-muted transition-colors"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-foreground truncate">
+                                {row.productName}
+                                {row.variantName ? ` — ${row.variantName}` : ""}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground font-mono" dir="ltr">
+                                {[row.sku, row.barcode].filter(Boolean).join(" · ") || `#${row.productId}`}
+                              </div>
+                            </div>
+                            <span className="shrink-0 text-primary font-semibold">اختيار</span>
+                          </button>
+                        ))
+                      ) : (
+                        <p className="p-3 text-center text-xs text-muted-foreground">
+                          لا توجد منتجات مطابقة للبحث.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -729,12 +961,19 @@ export function StudioContinuousWorkflow({
             activeJob={activeJobData}
             lock={lockData}
             selectedAction={selectedAction}
-            onSelectAction={setSelectedAction}
+            selectedReplaceImageId={replaceTargetImageId}
+            onSelectReplaceImage={setReplaceTargetImageId}
+            onSelectAction={(action) => {
+              setSelectedAction(action);
+              if (action === "ADD") setReplaceTargetImageId(null);
+            }}
             onStartCapture={handleStartCapture}
             onManualSearch={() => {
+              releaseActiveLock();
               setSubmittedBarcode(null);
               setBarcodeInput("");
-              searchInputRef.current?.focus();
+              setManualSearchOpen(true);
+              setTimeout(() => manualSearchInputRef.current?.focus(), 0);
             }}
           />
         </div>
@@ -756,7 +995,10 @@ export function StudioContinuousWorkflow({
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => setStep("SCAN")}
+              onClick={() => {
+                releaseActiveLock();
+                setStep("SCAN");
+              }}
               data-testid="btn-back-to-scan"
               className="min-h-10 text-xs text-muted-foreground gap-1.5"
             >
@@ -820,7 +1062,9 @@ export function StudioContinuousWorkflow({
               const thumbSrc =
                 item.previewMode === "AI"
                   ? item.aiEnhancedDataUrl || item.captured.processedDataUrl
-                  : item.captured.processedDataUrl;
+                  : item.previewMode === "REMOVEBG"
+                    ? item.removebgDataUrl || item.captured.processedDataUrl
+                    : item.captured.processedDataUrl;
               const isSelected = idx === activeQueueIndex;
               return (
                 <div
@@ -881,12 +1125,16 @@ export function StudioContinuousWorkflow({
             previewUrl={
               previewMode === "AI"
                 ? aiEnhancedDataUrl || capturedImage.processedDataUrl
-                : capturedImage.processedDataUrl
+                : previewMode === "REMOVEBG"
+                  ? removebgDataUrl || capturedImage.processedDataUrl
+                  : capturedImage.processedDataUrl
             }
             sizeKB={
               previewMode === "AI"
                 ? aiEnhancedSizeKB || capturedImage.sizeKB
-                : capturedImage.sizeKB
+                : previewMode === "REMOVEBG"
+                  ? removebgSizeKB || capturedImage.sizeKB
+                  : capturedImage.sizeKB
             }
             originalUrl={capturedImage.originalDataUrl}
             originalSizeKB={capturedImage.sizeKB}
@@ -895,6 +1143,9 @@ export function StudioContinuousWorkflow({
             fallbackApplied={fallbackApplied}
             previewMode={previewMode}
             onTogglePreviewMode={handleTogglePreviewMode}
+            proAvailable={proAvailable}
+            isRemovebgPreview={isRemovebgPreview}
+            onToggleRemovebgPreview={handleToggleRemovebgPreview}
             canAutoApprove={canAutoApprove}
             submitLabel={
               capturedQueue.length > 1

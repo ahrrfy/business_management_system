@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { eq, sql } from "drizzle-orm";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 
@@ -27,8 +29,33 @@ export const STOREFRONT_PUSH_CAMPAIGN_STATUSES = ["DRAFT", "APPROVED", "SCHEDULE
 export type StorefrontPushCampaignStatus = (typeof STOREFRONT_PUSH_CAMPAIGN_STATUSES)[number];
 export type StorefrontPushKind = "MARKETING" | "TRANSACTIONAL";
 
-export class StorefrontPushValidationError extends Error {}
-export class StorefrontPushConflictError extends Error {}
+export class StorefrontPushValidationError extends TRPCError {
+  constructor(why: string) {
+    super({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعذر تنفيذ طلب حملة الاشعارات",
+        why: why.replace(/[\u064B-\u065F\u0670]/g, ""),
+        doThis: "راجع البيانات المدخلة وشروط الحملة ثم اعد المحاولة",
+      }),
+    });
+    this.name = "StorefrontPushValidationError";
+  }
+}
+
+export class StorefrontPushConflictError extends TRPCError {
+  constructor(why: string) {
+    super({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذر تغيير حالة حملة الاشعارات",
+        why: why.replace(/[\u064B-\u065F\u0670]/g, ""),
+        doThis: "تحقق من حالة الحملة الحالية واطلب المراجعة من مدير اخر عند اللزوم",
+      }),
+    });
+    this.name = "StorefrontPushConflictError";
+  }
+}
 
 /** Explicit retirement switch; set STOREFRONT_MOBILE_PUSH_ENABLED=0 in production to disable polling & new dispatches. */
 function storefrontMobilePushEnabled(): boolean {
@@ -65,6 +92,9 @@ interface DeliveryRow extends RowDataPacket {
   title: string;
   body: string;
   destination: string;
+  kind: StorefrontPushKind;
+  throttlePerMinute: number;
+  recentSentCount: number;
 }
 
 function requirePool() {
@@ -231,16 +261,42 @@ export async function createStorefrontPushCampaign(input: {
   }
   const throttlePerMinute = Math.max(10, Math.min(Math.trunc(input.throttlePerMinute) || 120, 240));
   const [result] = await requirePool().execute<ResultSetHeader>(
-    `INSERT INTO storefrontPushCampaigns (name, kind, title, body, destination, throttlePerMinute, createdBy)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO storefrontPushCampaigns (name, kind, status, title, body, destination, throttlePerMinute, createdBy)
+     VALUES (?, ?, 'DRAFT', ?, ?, ?, ?, ?)`,
     [name, input.kind, title, body, destination, throttlePerMinute, createdBy],
   );
   return { campaignId: result.insertId };
 }
 
-export async function approveStorefrontPushCampaign(campaignId: number, approvedBy: number) {
+export async function approveStorefrontPushCampaign(
+  campaignId: number,
+  approvedBy: number,
+  actor?: { isOwner?: boolean },
+) {
   assertStorefrontMobilePushEnabled();
-  const [result] = await requirePool().execute<ResultSetHeader>(
+  const pool = requirePool();
+  const [existingRows] = await pool.execute<Array<RowDataPacket & { id: number; status: string; kind: StorefrontPushKind; createdBy: number | null }>>(
+    "SELECT id, status, kind, createdBy FROM storefrontPushCampaigns WHERE id = ? LIMIT 1",
+    [campaignId],
+  );
+  const existing = existingRows[0];
+  if (!existing) {
+    throw new StorefrontPushConflictError("الحملة المطلوبة غير موجودة.");
+  }
+  if (existing.status !== "DRAFT") {
+    throw new StorefrontPushConflictError("لا يمكن اعتماد الحملة في حالتها الحالية.");
+  }
+  if (
+    existing.kind === "MARKETING" &&
+    existing.createdBy != null &&
+    Number(existing.createdBy) === Number(approvedBy) &&
+    !actor?.isOwner
+  ) {
+    throw new StorefrontPushConflictError(
+      "منشئ الحملة التسويقية لا يمكنه اعتماد حملته بنفسه؛ يلزم اعتماد مدير اخر او مالك النظام.",
+    );
+  }
+  const [result] = await pool.execute<ResultSetHeader>(
     "UPDATE storefrontPushCampaigns SET status = 'APPROVED', approvedBy = ? WHERE id = ? AND status = 'DRAFT'",
     [approvedBy, campaignId],
   );
@@ -314,14 +370,68 @@ async function claimDeliveries(limit: number): Promise<DeliveryRow[]> {
       `UPDATE storefrontPushDeliveries SET status = 'RETRY', lockedAt = NULL, availableAt = CURRENT_TIMESTAMP, errorCode = 'STALE_LOCK'
         WHERE status = 'PROCESSING' AND lockedAt < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ${STALE_LOCK_SECONDS} SECOND)`,
     );
-    const [rows] = await connection.execute<DeliveryRow[]>(
-      `SELECT d.id, d.campaignId, d.deviceId, d.attemptCount, p.tokenCiphertext, c.title, c.body, c.destination
+    const candidateCap = 200;
+    const baseSelect = `SELECT d.id, d.campaignId, d.deviceId, d.attemptCount, p.tokenCiphertext,
+              c.title, c.body, c.destination, c.kind, c.throttlePerMinute,
+              (
+                SELECT COUNT(*)
+                  FROM storefrontPushDeliveries d_recent
+                 WHERE d_recent.campaignId = c.id
+                   AND (
+                     (d_recent.status = 'SENT' AND d_recent.sentAt >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 60 SECOND))
+                     OR d_recent.status = 'PROCESSING'
+                   )
+              ) AS recentSentCount
          FROM storefrontPushDeliveries d
          JOIN storefrontPushDevices p ON p.id = d.deviceId AND p.revokedAt IS NULL
-         JOIN storefrontPushCampaigns c ON c.id = d.campaignId AND c.status = 'RUNNING'
-        WHERE d.status IN ('PENDING','RETRY') AND d.availableAt <= CURRENT_TIMESTAMP
-        ORDER BY d.availableAt, d.id LIMIT ${Math.max(1, Math.min(limit, 100))} FOR UPDATE SKIP LOCKED`,
+         JOIN storefrontPushCampaigns c ON c.id = d.campaignId AND c.status = 'RUNNING'`;
+    const [initialCandidates] = await connection.execute<DeliveryRow[]>(
+      `${baseSelect}
+        WHERE d.status IN ('PENDING','RETRY')
+          AND d.availableAt <= CURRENT_TIMESTAMP
+        ORDER BY d.availableAt, d.id
+        LIMIT ${candidateCap}
+        FOR UPDATE SKIP LOCKED`,
     );
+    const candidates: DeliveryRow[] = [...initialCandidates];
+    if (
+      initialCandidates.length >= candidateCap &&
+      !initialCandidates.some((row) => row.kind === "MARKETING")
+    ) {
+      const [mktFallback] = await connection.execute<DeliveryRow[]>(
+        `${baseSelect} AND c.kind = 'MARKETING'
+          WHERE d.status IN ('PENDING','RETRY')
+            AND d.availableAt <= CURRENT_TIMESTAMP
+          ORDER BY d.availableAt, d.id
+          LIMIT ${Math.max(4, limit * 2)}
+          FOR UPDATE SKIP LOCKED`,
+      );
+      candidates.push(...mktFallback);
+    }
+    const txPool = candidates.filter((row) => row.kind !== "MARKETING");
+    const mktPool = candidates.filter((row) => row.kind === "MARKETING");
+    const claimedByCampaign = new Map<number, number>();
+    const allowedMkt: DeliveryRow[] = [];
+    for (const row of mktPool) {
+      const capPerMinute = Math.max(1, Number(row.throttlePerMinute ?? 120));
+      const used = Number(row.recentSentCount ?? 0) + (claimedByCampaign.get(Number(row.campaignId)) ?? 0);
+      if (used >= capPerMinute) continue;
+      claimedByCampaign.set(Number(row.campaignId), (claimedByCampaign.get(Number(row.campaignId)) ?? 0) + 1);
+      allowedMkt.push(row);
+    }
+    const txQuota = Math.max(1, Math.ceil(limit / 2));
+    const mktQuota = Math.max(0, limit - txQuota);
+    const pickedTx = txPool.slice(0, txQuota);
+    const pickedMkt = allowedMkt.slice(0, mktQuota);
+    const rows: DeliveryRow[] = [...pickedTx, ...pickedMkt];
+    if (rows.length < limit) {
+      const extraTx = txPool.slice(pickedTx.length, pickedTx.length + (limit - rows.length));
+      rows.push(...extraTx);
+    }
+    if (rows.length < limit) {
+      const extraMkt = allowedMkt.slice(pickedMkt.length, pickedMkt.length + (limit - rows.length));
+      rows.push(...extraMkt);
+    }
     if (rows.length) {
       const placeholders = rows.map(() => "?").join(",");
       await connection.execute(
@@ -454,11 +564,9 @@ export async function runStorefrontPushDeliveryBatch(
   const boundedLimit = Math.max(1, Math.min(Math.trunc(limit) || STOREFRONT_PUSH_WORKER_LIMITS.batchSize, 100));
   const summary = { queuedCampaigns, claimed: 0, sent: 0, retried: 0, gone: 0, failed: 0, errored: 0 };
   while (summary.claimed < boundedLimit && !options.shouldStop?.()) {
-    // لا نطالب إلا موجة ستبدأ الآن؛ stop بين الموجات لا يترك عشرات الصفوف PROCESSING بلا إرسال.
-    const wave = await claimDeliveries(Math.min(
-      STOREFRONT_PUSH_WORKER_LIMITS.maxConcurrency,
-      boundedLimit - summary.claimed,
-    ));
+    const wave = await claimDeliveries(
+      Math.min(STOREFRONT_PUSH_WORKER_LIMITS.maxConcurrency, boundedLimit - summary.claimed),
+    );
     if (!wave.length) break;
     summary.claimed += wave.length;
     const settled = await runStorefrontPushSettled(

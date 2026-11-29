@@ -32,6 +32,8 @@ import {
   salesControlRequests,
   workOrderControlRequests,
 } from "../drizzle/schema";
+import { drizzle } from "drizzle-orm/mysql2";
+import mysql from "mysql2/promise";
 import { closeDb, getDb, type DB } from "../server/db";
 import { idempotencyHash } from "../server/services/idempotency";
 
@@ -180,6 +182,42 @@ async function main(): Promise<number> {
   console.log(
     `→ إعادة ختم بصمات طلبات التحكّم المعلَّقة (${APPLY ? "كتابة" : "معاينة فقط — أضف --apply للكتابة"}${FORCE ? " · --force" : ""})`,
   );
+  const controlUrl = process.env.CONTROL_DATABASE_URL?.trim();
+  if (controlUrl) {
+    const controlConn = await mysql.createConnection(controlUrl);
+    let companies: Array<{ slug?: string; dbName?: string; databaseUrl?: string }> = [];
+    try {
+      const [rows] = await controlConn.query(
+        "SELECT slug, dbName, databaseUrl FROM companies WHERE isActive = 1 ORDER BY id ASC",
+      );
+      companies = Array.isArray(rows) ? (rows as typeof companies) : [];
+    } finally {
+      await controlConn.end().catch(() => undefined);
+    }
+    if (companies.length === 0) {
+      console.error("لم يعثر على شركات نشطة في CONTROL_DATABASE_URL.");
+      return 1;
+    }
+    let exitCode = 0;
+    for (const company of companies) {
+      const label = String(company.slug || company.dbName || "company");
+      const companyUrl = String(company.databaseUrl ?? "").trim();
+      if (!companyUrl) {
+        console.error(`   [${label}] عنوان قاعدة بيانات الشركة مفقود.`);
+        exitCode = 1;
+        continue;
+      }
+      const pool = mysql.createPool(companyUrl);
+      try {
+        const companyDb = drizzle(pool) as unknown as DB;
+        const code = await repairDatabase(companyDb, label);
+        if (code !== 0) exitCode = 1;
+      } finally {
+        await pool.end().catch(() => undefined);
+      }
+    }
+    return exitCode;
+  }
   const db = getDb();
   if (!db) {
     console.error("⛔ DATABASE_URL غير مضبوط — لا قاعدة لإصلاحها.");

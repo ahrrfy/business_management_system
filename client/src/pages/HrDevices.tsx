@@ -66,6 +66,8 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ACTION_LABELS } from "@shared/actionLabels";
+import { canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
+import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 
 const selectCls =
   "h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
@@ -73,6 +75,16 @@ const selectCls =
 
 export default function HrDevices() {
   const utils = trpc.useUtils();
+  const me = trpc.auth.me.useQuery();
+  const { can } = useCatalogPeopleOperationAccess();
+  const canProcessFolds = canUserCrossBranches(me.data) && can("hrDevices.processFolds");
+  const canCreateDevice = can("hrDevices.create");
+  const canApproveDevice = can("hrDevices.approveDevice");
+  const canUpdateDevice = can("hrDevices.update");
+  const canMapUsers = can("hrDevices.mapUser");
+  const canEnqueueCommand = can("hrDevices.enqueueCommand");
+  const canDeleteDevice = can("hrDevices.deleteDevice");
+  const canManageOrigins = can("hrDevices.trustOrigin") && can("hrDevices.dismissOrigin");
   // تحديث دوري: أثناء توجيه جهاز على الحائط تتحول حالته هنا «متصل» خلال ثوانٍ بلا إنعاش يدوي.
   const list = trpc.hrDevices.list.useQuery(undefined, {
     refetchInterval: 15_000,
@@ -252,6 +264,7 @@ export default function HrDevices() {
         !q ||
         [
           d.name,
+          d.deviceCode,
           d.serialNumber,
           d.ip,
           d.branchName,
@@ -499,12 +512,17 @@ export default function HrDevices() {
     ],
     [],
   );
+  const unattributedOrigins = pendingOrigins.filter(
+    (o) => o.deviceId == null && !o.serialNumber,
+  );
   const selectedOrigin = selectedDevice
     ? (pendingOrigins.find(
         (o) =>
           o.deviceId === selectedDevice.id ||
           (!!o.serialNumber && o.serialNumber === selectedDevice.serialNumber),
-      ) ?? null)
+      ) ??
+      unattributedOrigins[0] ??
+      null)
     : null;
   // الوجهة التي تُكتب في الجهاز = النطاق الفرعي المملوك (لا مضيف لوحة الويب) — نطاق ثابت
   // يقبل تغيّر عنوان الخادم بتحديث DNS واحد بدل لمس كل جهاز.
@@ -526,15 +544,16 @@ export default function HrDevices() {
       notify.warn("اسم الجهاز مطلوب");
       return;
     }
+    const emptyOptional = editId != null ? null : undefined;
     const payload = {
       name: form.name.trim(),
-      serialNumber: form.serialNumber.trim() || undefined,
+      serialNumber: form.serialNumber.trim() || emptyOptional,
       protocol: form.protocol as "AIFACE_WS" | "ZKTECO_PUSH",
-      model: form.model.trim() || undefined,
-      location: form.location.trim() || undefined,
-      branchId: form.branchId ? Number(form.branchId) : undefined,
-      deviceCode: form.deviceCode.trim() || undefined,
-      ip: form.ip.trim() || undefined,
+      model: form.model.trim() || emptyOptional,
+      location: form.location.trim() || emptyOptional,
+      branchId: form.branchId ? Number(form.branchId) : emptyOptional,
+      deviceCode: form.deviceCode.trim() || emptyOptional,
+      ip: form.ip.trim() || emptyOptional,
     };
     if (editId != null) update.mutate({ id: editId, ...payload });
     else create.mutate(payload);
@@ -583,16 +602,17 @@ export default function HrDevices() {
       kind: "approve",
       label: "اعتماد الجهاز",
       icon: BadgeCheck,
-      hidden: d.enabled,
+      hidden: d.enabled || !canApproveDevice,
       gate: { module: "hr", level: "FULL" },
       disabled: approve.isPending,
-      disabledReason: "جارٍ اعتماد الجهاز",
+      disabledReason: ACTION_LABELS.saving,
       onSelect: () => approve.mutate({ id: d.id }),
     },
     {
       key: "edit",
       kind: "edit",
       label: "تعديل بيانات الجهاز",
+      hidden: !canUpdateDevice,
       disabled: create.isPending || update.isPending,
       icon: Pencil,
       gate: { module: "hr", level: "FULL" },
@@ -603,7 +623,7 @@ export default function HrDevices() {
       kind: "edit",
       label: "ربط الموظفين",
       icon: Link2,
-      hidden: !d.enabled,
+      hidden: !d.enabled || !canMapUsers,
       gate: { module: "hr", level: "FULL" },
       onSelect: () => setMapDeviceId(d.id),
     },
@@ -612,7 +632,7 @@ export default function HrDevices() {
       kind: "export",
       label: "سحب سجل البصمات",
       icon: DownloadCloud,
-      hidden: !d.enabled,
+      hidden: !d.enabled || !canEnqueueCommand,
       gate: { module: "hr", level: "FULL" },
       disabled: command.isPending,
       disabledReason: "الجهاز ينفّذ أمراً آخر",
@@ -623,10 +643,10 @@ export default function HrDevices() {
       kind: "export",
       label: "سحب مستخدمي الجهاز",
       icon: Users,
-      hidden: !d.enabled,
+      hidden: !d.enabled || !canEnqueueCommand || d.protocol === "ZKTECO_PUSH",
       gate: { module: "hr", level: "FULL" },
       disabled: command.isPending,
-      disabledReason: "الجهاز ينفّذ أمراً آخر",
+      disabledReason: "الجهاز ينفذ امرا اخر",
       onSelect: () => command.mutate({ deviceId: d.id, cmd: "getuserlist" }),
     },
     {
@@ -634,10 +654,10 @@ export default function HrDevices() {
       kind: "edit",
       label: "مزامنة ساعة الجهاز",
       icon: Clock3,
-      hidden: !d.enabled,
+      hidden: !d.enabled || !canEnqueueCommand || d.protocol === "ZKTECO_PUSH",
       gate: { module: "hr", level: "FULL" },
       disabled: command.isPending,
-      disabledReason: "الجهاز ينفّذ أمراً آخر",
+      disabledReason: "الجهاز ينفذ امرا اخر",
       onSelect: () => command.mutate({ deviceId: d.id, cmd: "settime" }),
     },
     {
@@ -646,7 +666,7 @@ export default function HrDevices() {
       label: "حذف الجهاز",
       icon: Trash2,
       variant: "destructive",
-      hidden: d.enabled,
+      hidden: d.enabled || !canDeleteDevice,
       gate: { module: "hr", level: "FULL" },
       disabled: del.isPending,
       disabledReason: ACTION_LABELS.deleting,
@@ -706,16 +726,20 @@ export default function HrDevices() {
         description="إدارة الأجهزة ومتابعة وصول البصمات وحالات الربط."
         actions={
           <div className="flex gap-2">
-            <Button
-              variant="outline"
-              disabled={processFolds.isPending}
-              onClick={() => processFolds.mutate()}
-            >
-              <ListChecks className="size-4" /> معالجة البصمات الآن
-            </Button>
-            <Button disabled={create.isPending || update.isPending} onClick={() => setOpenAdd(true)}>
-              <Plus className="size-4" /> جهاز جديد
-            </Button>
+            {canProcessFolds && (
+              <Button
+                variant="outline"
+                disabled={processFolds.isPending}
+                onClick={() => processFolds.mutate()}
+              >
+                <ListChecks className="size-4" /> معالجة البصمات الآن
+              </Button>
+            )}
+            {canCreateDevice && (
+              <Button disabled={create.isPending || update.isPending} onClick={() => setOpenAdd(true)}>
+                <Plus className="size-4" /> جهاز جديد
+              </Button>
+            )}
           </div>
         }
       />
@@ -747,6 +771,14 @@ export default function HrDevices() {
           </span>
         )}
       </div>
+
+      {unattributedOrigins.length > 0 && !selectedDevice && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--sem-warn)]">
+          <span>
+            رصدت {unattributedOrigins.length} محاولة اتصال محجوبة من عناوين IP غير موثقة ({unattributedOrigins.map((o) => o.ip).join(" ، ")}). اضف جهاز الفرع او اختره من الجدول لاعتماد العنوان وربطه بالجهاز.
+          </span>
+        </div>
+      )}
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_420px]">
         <Card className="min-w-0 overflow-hidden">
@@ -952,6 +984,9 @@ export default function HrDevices() {
         <HrDeviceDetailCard
           selectedDevice={selectedDevice}
           selectedOrigin={selectedOrigin}
+          canApprove={canApproveDevice}
+          canMapUsers={canMapUsers}
+          canManageOrigins={canManageOrigins}
           actionsForDevice={actionsForDevice}
           onApprove={(id) => approve.mutate({ id })}
           isApprovePending={approve.isPending}
@@ -1090,13 +1125,14 @@ export default function HrDevices() {
         isMapping={mapUser.isPending}
         onRetryUsers={() => void deviceUsers.refetch()}
         onRetryEmployees={() => void opts.refetch()}
-        onMapUser={(enrollId, employeeId) => {
+        onMapUser={(enrollId, employeeId, effectiveFrom) => {
           if (mapDeviceId != null && !mappingLock.current && !mapUser.isPending && !deviceUsers.isError && !opts.isError && opts.isSuccess) {
             mappingLock.current = true;
             mapUser.mutate({
               deviceId: mapDeviceId,
               enrollId,
               employeeId,
+              effectiveFrom: effectiveFrom ?? undefined,
             });
           }
         }}

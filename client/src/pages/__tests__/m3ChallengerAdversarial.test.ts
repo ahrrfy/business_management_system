@@ -79,7 +79,7 @@ describe("Adversarial Empirical Stress-Testing: Milestone 3 Hub & Attribution", 
     it("verifies CartSalesRepButton has dialog search, role display, and cashier fallback", () => {
       expect(cartPanelSource).toContain("الكاشير مباشرة (بدون بائع صالة مستقل)");
       expect(cartPanelSource).toContain("بحث باسم بائع الصالة أو المسمى");
-      expect(cartPanelSource).toContain("trpc.employees.list.useQuery");
+      expect(cartPanelSource).toContain("trpc.employees.posSalesReps.useQuery");
       expect(cartPanelSource).toContain("اختيار بائع صالة العرض (Sales Rep Attribution)");
     });
   });

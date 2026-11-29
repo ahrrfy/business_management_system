@@ -20,7 +20,7 @@ import { approveWorkOrderCancellationRefund } from "../workOrder/cancel";
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 import { dispatchToDelivery } from "../delivery/dispatch";
 import { money, round2 } from "../money";
 

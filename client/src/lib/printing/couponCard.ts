@@ -1,4 +1,4 @@
-import { BRAND, CAIRO_FONT, CO, esc, logoUrl } from "./brand";
+import { BRAND, CAIRO_FONT, CO, FONT_ORIGIN, esc, logoUrl } from "./brand";
 import { fmtDate } from "../date";
 import { qrCodeSvg } from "./qr";
 import { publicStorefrontUrl } from "../siteHosts";
@@ -91,7 +91,7 @@ export async function couponCardsHtml(
     footer{border-top:.25mm solid color-mix(in srgb,var(--accent) 30%,#aaa);padding-top:.8mm;text-align:center;word-break:break-word;position:relative;z-index:1;font-weight:700;color:#111}
     @media screen{body{background:#ddd;padding:10mm}.coupon{box-shadow:0 2mm 8mm #0003}body:not(:has(.sheet))>.coupon{margin:0 auto 8mm}.sheet{margin:0 auto 10mm;background:#fff}}
     @media print{body{background:#fff}.coupon{margin:0;box-shadow:none}.sheet{margin:0}}
-  </style></head><body>${body}<script>Promise.all(Array.from(document.images).map(i=>i.complete?Promise.resolve():new Promise(r=>{i.onload=i.onerror=r}))).then(()=>setTimeout(()=>window.print(),100));window.addEventListener('afterprint',()=>window.close());</script></body></html>`;
+  </style></head><body data-auto-print="true" data-auto-close="true" data-print-delay="100">${body}<script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script></body></html>`;
 }
 
 /** يفتح النافذة فور النقر ثم يملؤها بعد توليد QR، كي لا يحجبها المتصفح. */

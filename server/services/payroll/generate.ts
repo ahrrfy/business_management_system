@@ -34,6 +34,7 @@ import { money, round2, toDbMoney } from "../money";
 import { computeLegalComponents, getPayrollLegalSettings } from "../payrollLegalService";
 import { assertPeriodOpen } from "../periodLockService";
 import { applyDuePromotions } from "../promotionService";
+import { applyDueEmployeeTransfersTx } from "../employeeTransferService";
 import { applyDueEmployeeContracts } from "../employeeContractService";
 import { projectPayrollWageBasisTx } from "../hr/payrollWageBasis";
 import { type Actor, requireDb, withTx } from "../tx";
@@ -66,6 +67,9 @@ export async function generatePayroll(period: string, actor: Actor) {
   const db = requireDb();
   const [year, month] = p.split("-").map(Number);
   const periodEndYmd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  const todayYmd = baghdadToday();
+  const liveTransferCutoffYmd =
+    periodEndYmd <= todayYmd ? periodEndYmd : todayYmd;
   let preflightCorrections: Map<number, string> | undefined;
   const [preExists] = await db
     .select({ id: payrollRuns.id })
@@ -223,6 +227,7 @@ export async function generatePayroll(period: string, actor: Actor) {
       recognizedTerminationWages.map((row) => Number(row.employeeId)),
     );
     await applyDueEmployeeContracts(tx, periodEndYmd);
+    await applyDueEmployeeTransfersTx(tx, liveTransferCutoffYmd);
     await applyDuePromotions(tx, periodEndYmd);
 
     // كل الموظفين غير منتهي الخدمة (نشطون + في إجازة).
@@ -739,13 +744,6 @@ export async function generatePayroll(period: string, actor: Actor) {
           ? countDaysWithin(unpaidLeaveSpans.get(Number(e.id)) ?? [], employmentStart, employmentEnd)
           : 0;
       const dailyRate = round2(money(e.salary ?? 0).div(30));
-      /*
-       * المعدّل اليوميّ = الراتب ÷ ٣٠ (قرار مالك، الشائع إقليمياً). لكنّ مقام التناسب الوظيفيّ
-       * هو أيام الشهر الفعلية، والاختلاف كان يُنتج تناقضاً في الأشهر القصيرة: شباط (٢٨ يوماً)
-       * كاملاً بإجازة بلا راتب ⇒ التناسب = ٢٨/٢٨ = ١ فيُدفع الراتب كاملاً، والخصم ٢٨×(الراتب÷٣٠)
-       * = ٩٣٪ فقط ⇒ يتقاضى ٧٪ من راتبه عن شهرٍ لم يعمل فيه يوماً واحداً.
-       * الحسم: إذا استغرقت الإجازة نافذة العمل كلّها فالخصم = الأجر كاملاً مهما قال المعدّل.
-       */
       const fullyOnLeave = activeDays > 0 && unpaidLeaveDays >= activeDays;
       const leaveDeduction = fullyOnLeave
         ? gross
@@ -923,14 +921,10 @@ export async function generatePayroll(period: string, actor: Actor) {
     return { runId, attendanceFlagged, unmappedPunchesCount };
   }).then(async ({ runId, attendanceFlagged, unmappedPunchesCount }) => {
     const resolvedActor = await withTx((tx) => resolveApprovalActor(tx, actor));
-    // أيام الحضور المفتوحة تعني أن الساعات الناقصة لم تُحتسب بعد؛ تبقى التشغيلة مسودة
-    // ليصححها المالك، ثم يعتمدها، ولا تتحول تلقائيا إلى راتب ناقص.
     if (resolvedActor.isOwner && attendanceFlagged.length === 0) {
       await approveRun(runId, { ...actor, isOwner: true, role: "admin" });
     }
     const run = await getRun(runId);
-    // يُرافق النتيجةَ لا الرأسَ المخزَّن: حالةٌ لحظة التوليد تُعرَض ثم تزول بالتصحيح، ولا
-    // معنى لتخزينها فتشيخ. الشاشة تعرضها فور التوليد، وملاحظةُ البند أثرُها الدائم.
     return { ...run, attendanceFlagged, unmappedPunchesCount };
   });
 }

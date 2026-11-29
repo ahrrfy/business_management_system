@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { applyMovement } from "../inventoryService";
-import { createPurchaseOrder, receivePurchase } from "../purchaseService";
+import { createPurchaseOrder } from "../purchaseService";
+import { receivePurchase } from "./helpers/legacyReceiveFixture";
 import { returnSale } from "../returnService";
 import { createSale, processPayment } from "../saleService";
 import { closeShift } from "../shiftService";
@@ -18,7 +19,7 @@ import {
 import {
   decideWorkOrderDesignApproval,
   requestWorkOrderDesignApproval,
-} from "../workOrder/designApproval";
+} from "./helpers/legacyDesignApprovalFixture";
 
 const actor = { userId: 1, branchId: 1 };
 

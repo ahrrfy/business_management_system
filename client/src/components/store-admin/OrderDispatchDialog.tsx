@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Loader2, Truck } from "lucide-react";
 import {
   Dialog,
@@ -38,6 +38,11 @@ export function OrderDispatchDialog({
   const [partyId, setPartyId] = useState<number | null>(null);
   const [externalTrackingRef, setExternalTrackingRef] = useState("");
   const [assignedUserId, setAssignedUserId] = useState("");
+  useEffect(() => {
+    setPartyId(null);
+    setExternalTrackingRef("");
+    setAssignedUserId("");
+  }, [order.id]);
   const partiesQ = trpc.storeAdmin.orders.parties.useQuery();
   // الشركات الخارجية بلا حساب أصبحت تُغلق بكشف الشركة الممسوح؛ لذلك تظهر هنا مع المناديب،
   // ويُفرض عليها رقم البوليصة أدناه بدل حجبها وإبقاء الطلب بلا مسار إرسال.

@@ -11,11 +11,12 @@ import { Button } from "@/components/ui/button";
 import { exportRows } from "@/lib/export";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { D, fmt, fmtInt } from "@/lib/money";
+import { baghdadCurrentYear } from "@shared/hr";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 type Row = RouterOutputs["leaves"]["balanceReport"]["rows"][number];
 
-const CURRENT_YEAR = new Date().getUTCFullYear();
+const CURRENT_YEAR = baghdadCurrentYear();
 
 export default function LeaveReport() {
   const [year, setYear] = useState(CURRENT_YEAR);
@@ -23,33 +24,49 @@ export default function LeaveReport() {
 
   const rows = q.data?.rows ?? [];
   const totalUsed = rows.reduce((acc, r) => acc + r.usedDays, 0);
+  const totalUnpaid = rows.reduce((acc, r) => acc + (r.unpaidUsedDays ?? 0), 0);
   const totalPending = rows.reduce((acc, r) => acc + r.pendingDays, 0);
   const totalAnnualRemaining = rows.reduce((acc, r) => acc.plus(D(r.annualLeaveBalance)), D(0)).toNumber();
 
   const kpis: KpiItem[] = rows.length
     ? [
         { label: "عدد الموظفين", value: rows.length },
-        { label: `أيام معتمدة مستهلكة (${year})`, value: totalUsed, tone: "info" },
-        { label: "أيام معلّقة", value: totalPending, tone: "warning" },
-        { label: "الرصيد السنوي المتبقي (إجمالي)", value: totalAnnualRemaining, tone: "positive" },
+        { label: `ايام مدفوعة مستهلكة (${year})`, value: totalUsed, tone: "info" },
+        { label: `ايام بدون راتب (${year})`, value: totalUnpaid },
+        { label: "ايام معلقة", value: totalPending, tone: "warning" },
+        { label: "الرصيد السنوي المتبقي (اجمالي)", value: totalAnnualRemaining, tone: "positive" },
       ]
     : [];
 
-  // أعمدة DataTable — الأيام بفرزٍ رقميّ (accessorFn ⇒ Number لا فرز نصّيّ)، والمعلّقة بلون
-  // تنبيه توكن (text-stock-low) بدل var() الخام + fallback "—" كالأصل.
   const cols = useMemo<ColumnDef<Row>[]>(
     () => [
       { header: "الموظف", accessorKey: "employeeName" },
       { header: "القسم", accessorFn: (r) => r.department ?? "—" },
       {
-        id: "usedDays",
-        header: `أيام مستهلكة (معتمدة، ${year})`,
-        accessorFn: (r) => Number(r.usedDays),
-        cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtInt(row.original.usedDays)}</span>,
+        id: "annualUsedDays",
+        header: `مستهلك سنوية (${year})`,
+        accessorFn: (r) => Number(r.annualUsedDays ?? 0),
+        cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtInt(row.original.annualUsedDays ?? 0)}</span>,
+      },
+      {
+        id: "sickUsedDays",
+        header: `مستهلك مرضية (${year})`,
+        accessorFn: (r) => Number(r.sickUsedDays ?? 0),
+        cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtInt(row.original.sickUsedDays ?? 0)}</span>,
+      },
+      {
+        id: "unpaidUsedDays",
+        header: `بدون راتب (${year})`,
+        accessorFn: (r) => Number(r.unpaidUsedDays ?? 0),
+        cell: ({ row }) => (
+          <span dir="ltr" className="tabular-nums text-muted-foreground">
+            {row.original.unpaidUsedDays ? fmtInt(row.original.unpaidUsedDays) : "—"}
+          </span>
+        ),
       },
       {
         id: "pendingDays",
-        header: "أيام معلّقة",
+        header: "ايام معلقة",
         accessorFn: (r) => Number(r.pendingDays),
         cell: ({ row }) => (
           <span dir="ltr" className="tabular-nums text-stock-low">
@@ -75,12 +92,14 @@ export default function LeaveReport() {
 
   function onExport() {
     exportRows(rows, {
-      filename: `أرصدة-الإجازات-${year}`,
+      filename: `ارصدة-الاجازات-${year}`,
       columns: [
         { key: "employeeName", header: "الموظف" },
         { key: "department", header: "القسم", map: (r) => r.department ?? "" },
-        { key: "usedDays", header: "أيام مستهلكة (معتمدة)", map: (r) => r.usedDays },
-        { key: "pendingDays", header: "أيام معلّقة", map: (r) => r.pendingDays },
+        { key: "annualUsedDays", header: "مستهلك سنوية", map: (r) => r.annualUsedDays ?? 0 },
+        { key: "sickUsedDays", header: "مستهلك مرضية", map: (r) => r.sickUsedDays ?? 0 },
+        { key: "unpaidUsedDays", header: "مستهلك بدون راتب", map: (r) => r.unpaidUsedDays ?? 0 },
+        { key: "pendingDays", header: "ايام معلقة", map: (r) => r.pendingDays },
         { key: "annualLeaveBalance", header: "الرصيد السنوي المتبقي", map: (r) => r.annualLeaveBalance ?? 0 },
         { key: "sickLeaveBalance", header: "الرصيد المرضي المتبقي", map: (r) => r.sickLeaveBalance ?? 0 },
       ],
@@ -89,26 +108,31 @@ export default function LeaveReport() {
 
   function onPrint() {
     printReportDoc({
-      title: `تقرير أرصدة الإجازات — سنة ${year}`,
+      title: `تقرير ارصدة الاجازات — سنة ${year}`,
       columns: [
         { key: "employeeName", label: "الموظف" },
         { key: "department", label: "القسم" },
-        { key: "usedDays", label: "أيام مستهلكة (معتمدة)", align: "left" },
-        { key: "pendingDays", label: "أيام معلّقة", align: "left" },
+        { key: "annualUsedDays", label: "مستهلك سنوية", align: "left" },
+        { key: "sickUsedDays", label: "مستهلك مرضية", align: "left" },
+        { key: "unpaidUsedDays", label: "بدون راتب", align: "left" },
+        { key: "pendingDays", label: "ايام معلقة", align: "left" },
         { key: "annualLeaveBalance", label: "الرصيد السنوي المتبقي", align: "left" },
         { key: "sickLeaveBalance", label: "الرصيد المرضي المتبقي", align: "left" },
       ],
       rows: rows.map((r) => ({
         employeeName: r.employeeName,
         department: r.department ?? "—",
-        usedDays: String(r.usedDays),
+        annualUsedDays: String(r.annualUsedDays ?? 0),
+        sickUsedDays: String(r.sickUsedDays ?? 0),
+        unpaidUsedDays: String(r.unpaidUsedDays ?? 0),
         pendingDays: String(r.pendingDays),
         annualLeaveBalance: String(r.annualLeaveBalance ?? 0),
         sickLeaveBalance: String(r.sickLeaveBalance ?? 0),
       })),
       summary: [
-        { label: "إجمالي المستهلك", value: String(totalUsed) },
-        { label: "إجمالي المعلّق", value: String(totalPending), large: true, bold: true },
+        { label: "اجمالي المستهلك المدفوع", value: String(totalUsed) },
+        { label: "اجمالي بدون راتب", value: String(totalUnpaid) },
+        { label: "اجمالي المعلق", value: String(totalPending), large: true, bold: true },
       ],
     });
   }

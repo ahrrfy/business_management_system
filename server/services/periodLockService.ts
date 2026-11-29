@@ -37,6 +37,7 @@ export interface ActiveLock {
   closeMonth: string | null;
   closeRevision: number | null;
   predecessorPeriodId: number | null;
+  lockKind: "MONTH_CLOSE" | "YEAR_END" | null;
 }
 
 /** أحدث قفل نشِط (LOCKED). null = لا قفل ⇒ الكل مفتوح. */
@@ -62,18 +63,24 @@ export async function getActiveLock(
     ? await base.for("update").limit(1)
     : await base.limit(1);
   const row = rows[0];
-  return row
-    ? {
-        ...row,
-        id: Number(row.id),
-        closeRevision:
-          row.closeRevision == null ? null : Number(row.closeRevision),
-        predecessorPeriodId:
-          row.predecessorPeriodId == null
-            ? null
-            : Number(row.predecessorPeriodId),
-      }
-    : null;
+  if (!row) return null;
+  const certRows = await tx
+    .select({ kind: monthCloseCertificates.kind })
+    .from(monthCloseCertificates)
+    .where(eq(monthCloseCertificates.periodId, Number(row.id)))
+    .limit(1);
+  return {
+    ...row,
+    id: Number(row.id),
+    closeRevision:
+      row.closeRevision == null ? null : Number(row.closeRevision),
+    predecessorPeriodId:
+      row.predecessorPeriodId == null
+        ? null
+        : Number(row.predecessorPeriodId),
+    lockKind: certRows[0]?.kind ?? null,
+  }
+;
 }
 
 /**

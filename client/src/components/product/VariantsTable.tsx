@@ -298,7 +298,7 @@ function VariantRow({
             <Input
               value={v.stockByBranch[branchId] || "0"}
               readOnly
-              title="الرصيد الحالي — يُدار عبر شاشات الجرد/الحركات"
+              title="الرصيد الافتتاحي صفري عند التعريف، ويدار الرصيد الفعلي عبر فواتير الشراء والجرد والحركات"
               dir="ltr"
               inputMode="numeric"
               className="h-8 text-xs w-16 text-center bg-muted/40 text-muted-foreground cursor-default"
@@ -327,7 +327,7 @@ function VariantRow({
             onClick={() => patch({ isActive: !v.isActive })}
             title={v.isActive ? "مفعّل — انقر للتعطيل" : "معطّل — انقر للتفعيل"}
             aria-label={v.isActive ? "تعطيل المتغيّر" : "تفعيل المتغيّر"}
-            className={cn("h-3.5 w-3.5 rounded-full inline-block transition-colors", v.isActive ? "bg-[var(--sem-pos-bg)]0" : "bg-muted-foreground/40")}
+            className={cn("h-3.5 w-3.5 rounded-full inline-block transition-colors", v.isActive ? "bg-[var(--sem-pos)]" : "bg-muted-foreground/40")}
           />
         </td>
         <td className="px-2 py-2">
@@ -457,7 +457,7 @@ function VariantRow({
               {/* مخزون كل فرع + نقطة إعادة الطلب */}
               <div className="lg:col-span-2 border-t pt-3">
                 <p className="text-[11px] font-semibold text-muted-foreground mb-2">
-                  {stockEditable ? "المخزون الافتتاحي لكل فرع" : "الرصيد الحالي لكل فرع (يُدار عبر الجرد/الحركات)"}
+                  {stockEditable ? "المخزون الافتتاحي لكل فرع" : "الرصيد لكل فرع (يثبت ويدار عبر فواتير الشراء والجرد والحركات)"}
                 </p>
                 <div className="flex flex-wrap gap-3">
                   {branches.map((b) => (

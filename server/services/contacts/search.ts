@@ -7,6 +7,7 @@ import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import { conversations, customers, deliveryParties, suppliers } from "../../../drizzle/schema";
 import { escLike } from "../../lib/sqlLike";
 import { phoneSuffix10 } from "../../lib/phone";
+import { isElevated } from "../../lib/redact";
 import { normalizeSearchText } from "../../../shared/searchNormalize";
 import { requireDb } from "../tx";
 
@@ -23,9 +24,8 @@ export interface UnifiedContact {
 }
 
 export interface ContactsSearchCtx {
-  /** null = عابر للفروع (مدير/أدمن)؛ رقم = عزل فرع (يطال أطراف التوصيل/محادثات واتساب فقط —
-   *  العملاء/الموردون بلا branchId في المخطط ⇒ بحثهما عابر للفروع دوماً، بقرار تصميم موثَّق). */
   scopedBranchId: number | null;
+  actor?: { role?: string | null } | null;
 }
 
 export interface ContactsSearchInput {
@@ -177,12 +177,13 @@ export async function searchContacts(ctx: ContactsSearchCtx, input: ContactsSear
           .where(and(...conds))
           .orderBy(asc(deliveryParties.name))
           .limit(perTypeLimit);
+        const showBalance = isElevated(ctx.actor?.role);
         return rows.map((r) => ({
           kind: "delivery" as const,
           id: Number(r.id),
           name: r.name,
           phone: r.phone,
-          secondary: r.currentBalance != null ? String(r.currentBalance) : null,
+          secondary: showBalance && r.currentBalance != null ? String(r.currentBalance) : null,
           branchId: r.branchId != null ? Number(r.branchId) : null,
         }));
       })(),

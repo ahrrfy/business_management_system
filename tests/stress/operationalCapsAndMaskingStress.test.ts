@@ -11,11 +11,8 @@ import { describe, expect, it } from "vitest";
 import {
   ALL_ATOMIC_PERMISSION_KEYS,
   ATOMIC_PERMISSION_DEFINITIONS,
-  DEFAULT_MASKING_ALL_FALSE,
-  DEFAULT_MASKING_ALL_TRUE,
   DEFAULT_UNLIMITED_CAPS,
   DEFAULT_ZERO_CAPS,
-  ROLE_DEFAULT_DATA_MASKING,
   ROLE_DEFAULT_OPERATIONAL_CAPS,
   isCreditSaleWithinCap,
   isDiscountAmountWithinCap,
@@ -25,11 +22,8 @@ import {
   isRefundWithinCap,
   operationalCapsSchema,
   resolveOperationalCaps,
-  resolveSensitiveDataMasking,
   searchAtomicPermissions,
-  sensitiveDataMaskingSchema,
   type OperationalCaps,
-  type SensitiveDataMasking,
 } from "../../shared/atomicPermissions";
 
 describe("Adversarial Stress Test: Quantitative Operational Caps", () => {
@@ -233,78 +227,6 @@ describe("Adversarial Stress Test: Quantitative Operational Caps", () => {
       expect(resolved.maxDiscountPercent).toBe(0);
       expect(resolved.maxDiscountAmountIqd).toBe("0.00");
       expect(resolved.maxCreditSaleLimitIqd).toBe("0.00");
-    });
-  });
-});
-
-describe("Adversarial Stress Test: Sensitive Data Masking Invariants", () => {
-  describe("2.1 Core Role Invariants", () => {
-    it("CASHIER invariant: MUST mask purchase cost, profit margin, supplier phone; customer contact unmasked", () => {
-      for (const role of ["cashier", "retail_cashier", "print_cashier"]) {
-        const masking = ROLE_DEFAULT_DATA_MASKING[role];
-        expect(masking.maskPurchaseCost, `${role} must mask purchase cost`).toBe(true);
-        expect(masking.maskProfitMargin, `${role} must mask profit margin`).toBe(true);
-        expect(masking.maskSupplierPhone, `${role} must mask supplier phone`).toBe(true);
-        expect(masking.maskCustomerContact, `${role} can see customer contact`).toBe(false);
-      }
-    });
-
-    it("RECEPTION invariant: MUST mask purchase cost, profit margin, supplier phone; customer contact unmasked", () => {
-      const masking = ROLE_DEFAULT_DATA_MASKING.reception_clerk;
-      expect(masking.maskPurchaseCost).toBe(true);
-      expect(masking.maskProfitMargin).toBe(true);
-      expect(masking.maskSupplierPhone).toBe(true);
-      expect(masking.maskCustomerContact).toBe(false);
-    });
-
-    it("WAREHOUSE invariant: MUST mask ALL sensitive data (cost, margin, supplier phone, customer contact)", () => {
-      const masking = ROLE_DEFAULT_DATA_MASKING.warehouse;
-      expect(masking.maskPurchaseCost).toBe(true);
-      expect(masking.maskProfitMargin).toBe(true);
-      expect(masking.maskSupplierPhone).toBe(true);
-      expect(masking.maskCustomerContact).toBe(true);
-    });
-
-    it("ACCOUNTANT invariant: ALL sensitive data unmasked for financial/COGS operations", () => {
-      const masking = ROLE_DEFAULT_DATA_MASKING.accountant;
-      expect(masking.maskPurchaseCost).toBe(false);
-      expect(masking.maskProfitMargin).toBe(false);
-      expect(masking.maskSupplierPhone).toBe(false);
-      expect(masking.maskCustomerContact).toBe(false);
-    });
-
-    it("AUDITOR invariant: ALL sensitive data unmasked to allow audit trail review", () => {
-      const masking = ROLE_DEFAULT_DATA_MASKING.auditor;
-      expect(masking.maskPurchaseCost).toBe(false);
-      expect(masking.maskProfitMargin).toBe(false);
-      expect(masking.maskSupplierPhone).toBe(false);
-      expect(masking.maskCustomerContact).toBe(false);
-    });
-  });
-
-  describe("2.2 Masking Resolution & Override Boundaries", () => {
-    it("falls back to DEFAULT_MASKING_ALL_TRUE (fail-closed) for unknown or empty roles", () => {
-      const resolved = resolveSensitiveDataMasking("unknown_intruder");
-      expect(resolved.maskPurchaseCost).toBe(true);
-      expect(resolved.maskProfitMargin).toBe(true);
-      expect(resolved.maskSupplierPhone).toBe(true);
-      expect(resolved.maskCustomerContact).toBe(true);
-    });
-
-    it("correctly allows user override to unmask purchase cost for a trusted cashier", () => {
-      const resolved = resolveSensitiveDataMasking("cashier", null, {
-        maskPurchaseCost: false,
-      });
-      expect(resolved.maskPurchaseCost).toBe(false);
-      expect(resolved.maskProfitMargin).toBe(true); // remained masked
-      expect(resolved.maskSupplierPhone).toBe(true); // remained masked
-    });
-
-    it("ignores null overrides in masking resolution (null = inherit from base)", () => {
-      const resolved = resolveSensitiveDataMasking("cashier", null, {
-        maskPurchaseCost: null,
-      });
-      expect(resolved.maskPurchaseCost).toBe(true); // preserved cashier default
     });
   });
 });

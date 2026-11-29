@@ -801,10 +801,28 @@ async function startServer() {
     }
     next();
   });
-  const withWorkDrain: express.RequestHandler = (_req, _res, next) =>
-    runtimeWorkDrain.run(async () => {
-      next();
-    });
+  const withWorkDrain: express.RequestHandler = (_req, res, next) => {
+    void runtimeWorkDrain.run(
+      () =>
+        new Promise<void>((resolve) => {
+          let settled = false;
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            res.off("finish", done);
+            res.off("close", done);
+            resolve();
+          };
+          if (res.writableEnded || res.destroyed) {
+            resolve();
+            return;
+          }
+          res.once("finish", done);
+          res.once("close", done);
+          next();
+        }),
+    );
+  };
 
   app.use("/api/trpc", createStorefrontAdmission());
   app.use("/api/trpc", (req, res, next) => {
@@ -875,7 +893,7 @@ async function startServer() {
     }),
   );
 
-  app.use("/api/webhooks", channelWebhooksRouter());
+  app.use("/api/webhooks", withWorkDrain, channelWebhooksRouter());
   app.use("/api/realtime", withWorkDrain, realtimeRouter);
 
   const preferredPort = parseInt(process.env.PORT || "3000", 10);
@@ -991,6 +1009,8 @@ async function startServer() {
     // **لا يمسّ المموّلة أبداً** (المال في receipts — I14). لا cron في بيئة الاختبار.
     if (process.env.NODE_ENV !== "test") {
       const { sweepExpiredDrafts } = await import("./services/reception");
+      const { expireStaleIntents } = await import("./services/digitalCards/intentService");
+      const { withTx } = await import("./services/tx");
       const { runBackgroundJob } = await import("./lib/backgroundJobRunner");
       const cron = (await import("node-cron")).default;
       void runBackgroundJob("reception_draft_sweep", sweepExpiredDrafts).catch(() => {
@@ -998,6 +1018,13 @@ async function startServer() {
       });
       cron.schedule("15 1 * * *", () => {
         void runBackgroundJob("reception_draft_sweep", sweepExpiredDrafts).catch(() => {
+          /* دورة قادمة */
+        });
+      });
+      cron.schedule("*/5 * * * *", () => {
+        void runBackgroundJob("digital_card_intent_expiry", () =>
+          withTx((tx) => expireStaleIntents(tx)),
+        ).catch(() => {
           /* دورة قادمة */
         });
       });
@@ -1089,7 +1116,7 @@ async function startServer() {
       await runtimeWorkDrain.wait(Math.max(1, deadline - Date.now()));
       // Split requires peer ACK; legacy pre-ACK peers use a flushed TCP close only.
       await stopRealtimeBridge({ drain: true, timeoutMs: Math.max(1, deadline - Date.now()) });
-      await closeDb();
+      await closeDb({ permanent: true });
       clearTimeout(force);
       logger.info("أُغلق الخادم والقاعدة بسلام.");
       process.exit(0);

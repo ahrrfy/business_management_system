@@ -109,8 +109,19 @@ export default function CommissionRuns() {
     onError: (e) => notify.err(e),
   });
   const approve = trpc.commissions.runs.approve.useMutation({
-    onSuccess: async () => {
-      notify.ok("أُرسل طلب الاعتماد بانتظار مراجع مستقل");
+    onSuccess: async (res) => {
+      if (res.status === "APPROVED") {
+        notify.ok(
+          res.scopeBranchId == null
+            ? "اعتمدت تشغيلة عمولات الشركة مباشرة بصلاحية المالك"
+            : "اعتمد طلب الفرع مباشرة بصلاحية المالك",
+          res.runApproval?.requiresPayrollRegeneration
+            ? "يوجد مسير رواتب مسودة لهذا الشهر — اعد توليده من شاشة الرواتب ليلتقط العمولة المعتمدة."
+            : undefined,
+        );
+      } else {
+        notify.ok("ارسل طلب الاعتماد بانتظار مراجع مستقل");
+      }
       setApprovalReason("");
       setApprovalRequestKey(crypto.randomUUID());
       await refresh();

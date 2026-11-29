@@ -23,17 +23,17 @@ import { EmptyState } from "@/components/EmptyState";
 import { ErrorState } from "@/components/PageState";
 import { Button } from "@/components/ui/button";
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "@/components/ui/table";
-import { fmt } from "@/lib/money";
+import { D, fmt } from "@/lib/money";
 import { trpc } from "@/lib/trpc";
+import { baghdadTodayYmd } from "@shared/hr";
 import { ACTION_LABELS as L } from "@shared/actionLabels";
 
 function today() {
-  return new Date().toISOString().slice(0, 10);
+  return baghdadTodayYmd();
 }
 function daysAgo(n: number) {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return d.toISOString().slice(0, 10);
+  const [y, m, d] = baghdadTodayYmd().split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d - n)).toISOString().slice(0, 10);
 }
 
 export default function CommissionComparisonReport() {
@@ -44,13 +44,12 @@ export default function CommissionComparisonReport() {
   const rows = q.data ?? [];
   const totals = rows.reduce(
     (acc, r) => ({
-      fees: acc.fees + Number(r.feesTotal),
-      commission: acc.commission + Number(r.commissionTotal),
-      delta: acc.delta + Number(r.delta),
-      // Codex P2 #8 (٢٩/٨): العدّاد صار إرساليّات متمايزة لا سطور توريد ⇒ رقمٌ صادقٌ لعدد الطرود.
+      fees: acc.fees.plus(D(r.feesTotal)),
+      commission: acc.commission.plus(D(r.commissionTotal)),
+      delta: acc.delta.plus(D(r.delta)),
       count: acc.count + r.consignmentCount,
     }),
-    { fees: 0, commission: 0, delta: 0, count: 0 },
+    { fees: D(0), commission: D(0), delta: D(0), count: 0 },
   );
 
   return (
@@ -124,8 +123,8 @@ export default function CommissionComparisonReport() {
                   <TableCell className="text-left tabular-nums" dir="ltr">{fmt(r.feesTotal)}</TableCell>
                   <TableCell className="text-left tabular-nums text-[var(--sem-info)]" dir="ltr">{fmt(r.commissionTotal)}</TableCell>
                   <TableCell className="text-left font-bold tabular-nums" dir="ltr">
-                    <span className={Number(r.delta) > 0 ? "text-[var(--sem-pos)]" : Number(r.delta) < 0 ? "text-[var(--sem-warn)]" : ""}>
-                      {Number(r.delta) > 0 ? "+" : ""}{fmt(r.delta)}
+                    <span className={D(r.delta).gt(0) ? "text-[var(--sem-pos)]" : D(r.delta).lt(0) ? "text-[var(--sem-warn)]" : ""}>
+                      {D(r.delta).gt(0) ? "+" : ""}{fmt(r.delta)}
                     </span>
                   </TableCell>
                   <TableCell className="text-center">
@@ -146,8 +145,8 @@ export default function CommissionComparisonReport() {
                 <TableCell className="text-left tabular-nums" dir="ltr">{fmt(totals.fees.toFixed(2))}</TableCell>
                 <TableCell className="text-left tabular-nums text-[var(--sem-info)]" dir="ltr">{fmt(totals.commission.toFixed(2))}</TableCell>
                 <TableCell className="text-left tabular-nums" dir="ltr">
-                  <span className={totals.delta > 0 ? "text-[var(--sem-pos)]" : totals.delta < 0 ? "text-[var(--sem-warn)]" : ""}>
-                    {totals.delta > 0 ? "+" : ""}{fmt(totals.delta.toFixed(2))}
+                  <span className={totals.delta.gt(0) ? "text-[var(--sem-pos)]" : totals.delta.lt(0) ? "text-[var(--sem-warn)]" : ""}>
+                    {totals.delta.gt(0) ? "+" : ""}{fmt(totals.delta.toFixed(2))}
                   </span>
                 </TableCell>
                 <TableCell />

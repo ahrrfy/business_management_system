@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import {
   accountingEntries,
   commissionRunLines,
@@ -26,9 +26,6 @@ export interface DigitalCommissionReviewInput {
   userId?: number;
 }
 
-const sellerId = sql<number>`COALESCE(${invoiceAttributions.userId},
-  CASE WHEN ${invoices.sourceType} = 'WORKORDER' THEN ${workOrders.createdBy} END,
-  ${invoices.createdBy})`;
 const digitalReturn = sql`(COALESCE(${accountingEntries.postingProfile}, '') = 'RETURN_SALE_DIGITAL'
   OR COALESCE(${accountingEntries.dedupeKey}, '') LIKE 'DIGITAL:REV:%')`;
 
@@ -40,6 +37,18 @@ async function readDigitalSources(
 ) {
   if (!userIds.length) return [];
   const { from, toExclusive } = periodDateRange(period);
+  const woByInvoice = tx
+    .select({
+      invoiceId: workOrders.invoiceId,
+      createdBy: sql<number | null>`MIN(${workOrders.createdBy})`.as("woCreatedBy"),
+    })
+    .from(workOrders)
+    .where(isNotNull(workOrders.invoiceId))
+    .groupBy(workOrders.invoiceId)
+    .as("commissionDigitalWorkOrders");
+  const sellerId = sql<number>`COALESCE(${invoiceAttributions.userId},
+    CASE WHEN ${invoices.sourceType} = 'WORKORDER' THEN ${woByInvoice.createdBy} END,
+    ${invoices.createdBy})`;
   // Match the base reader's event date, beneficiary and original-share semantics.
   // Do not join details here: that would multiply multi-card invoice amounts.
   const events = await tx
@@ -65,7 +74,7 @@ async function readDigitalSources(
           : undefined,
       ),
     )
-    .leftJoin(workOrders, eq(workOrders.invoiceId, invoices.id))
+    .leftJoin(woByInvoice, eq(woByInvoice.invoiceId, invoices.id))
     .where(
       and(
         sql`${accountingEntries.entryDate} >= ${from}`,

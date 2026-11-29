@@ -277,7 +277,7 @@ describe("sales return portal — no cash, no invented customer account", () => 
     await expect(admin.executeSalesReturnCart(request)).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
-  it.each(["no-receipt", "purchase"] as const)("%s stock writer waits for the exclusive financial gate", async route => {
+  it("purchase stock writer waits for the exclusive financial gate", async () => {
     const raw = process.env.DATABASE_URL!;
     assertIsolatedActivationTestTarget(raw);
     await db().insert(s.suppliers).values({ id: 1, name: "مورد الاختبار", currentBalance: "0.00" });
@@ -294,13 +294,7 @@ describe("sales return portal — no cash, no invented customer account", () => 
       const [[identity]] = await gate.query<mysql.RowDataPacket[]>("SELECT CONNECTION_ID() id, DATABASE() db");
       await gate.beginTransaction();
       await gate.query("SELECT id FROM monthCloseSequence WHERE id=1 FOR UPDATE");
-      pending = route === "no-receipt"
-        ? admin.executeNoReceiptOrExchange({
-            mode: "STORE_CREDIT",
-            returnItems: [{ variantId: 1, productUnitId: 1, productName: "دفتر", quantity: 1, unitPrice: "1000", disposition: "RESTOCK" }],
-            settlement: { returnTotal: "1000", differenceAmount: "0" },
-          })
-        : admin.executePurchaseReturnCart({
+      pending = admin.executePurchaseReturnCart({
             supplierId: 1,
             reference: "GATE-SUPPLIER-ACK", evidenceType: "SUPPLIER_ACKNOWLEDGEMENT",
             items: [{ variantId: 1, productUnitId: 1, productName: "دفتر", quantity: 1, unitCost: "500" }],
@@ -338,8 +332,8 @@ describe("sales return portal — no cash, no invented customer account", () => 
       expect(await db().select().from(s.inventoryMovements)).toHaveLength(0);
       expect(await db().select().from(s.receipts)).toHaveLength(0);
       await gate.rollback();
-      await expect(pending).resolves.toMatchObject(route === "no-receipt" ? { ok: true } : { mode: "EXECUTED" });
-      expect((await db().select().from(s.branchStock))[0].quantity).toBe(route === "no-receipt" ? 101 : 99);
+      await expect(pending).resolves.toMatchObject({ mode: "EXECUTED" });
+      expect((await db().select().from(s.branchStock))[0].quantity).toBe(99);
       expect(await db().select().from(s.inventoryMovements)).toHaveLength(1);
     } finally {
       await gate.rollback();

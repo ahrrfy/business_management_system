@@ -515,12 +515,13 @@ export default function CountPortal() {
         : null,
     [openItem, openEntry.scannedBarcode],
   );
+  const openCountedQty = openItem
+    ? (queuedByVariant.get(openItem.variantId)?.qty ?? openItem.myCount?.qty ?? null)
+    : null;
   const openMode: CountMode = openItem
-    ? openItem.isMine
-      ? pendingRecountSet.has(openItem.variantId)
-        ? "RECOUNT"
-        : "FIRST"
-      : openItem.colleagueCounted
+    ? pendingRecountSet.has(openItem.variantId)
+      ? "RECOUNT"
+      : openItem.colleagueCounted && openCountedQty == null
         ? "VERIFY"
         : "FIRST"
     : "FIRST";
@@ -808,7 +809,7 @@ export default function CountPortal() {
   /* ── تكليف مسلَّم: شاشة شكر (ثم قائمة للقراءة فقط عند الطلب) ── */
   const movedToReview = finished?.sessionMovedToReview === true || sessionStatus === "REVIEW";
   if (submittedAssignment && !showListAfterSubmit) {
-    const waNotify = Boolean((st.session as unknown as { waNotify?: boolean }).waNotify);
+    const waNotify = Boolean(st.session.waNotify);
     const sessionProgress = st.progress.session;
     const waMsg = [
       `سلّمت عدّي — جلسة الجرد «${st.session.name}» (${st.session.code})`,
@@ -828,9 +829,7 @@ export default function CountPortal() {
           <PartyPopper aria-hidden className="size-5" />
         </p>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          {movedToReview
-            ? "اكتمل العدّ من جميع العمّال — الجلسة الآن قيد مراجعة المسؤول."
-            : `بانتظار بقية الزملاء — تقدّم الجلسة ${fmtInt(sessionProgress.counted)}/${fmtInt(sessionProgress.total)} منتجاً.`}
+          اكتمل العد من جميع العمال — الجلسة الان قيد مراجعة المسؤول.
         </p>
         {waNotify && (
           <Button variant="outline" size="lg" className="h-12 w-60 text-base font-bold" onClick={() => openWhatsApp(null, waMsg)}>

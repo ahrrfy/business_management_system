@@ -1,5 +1,10 @@
 import { PageHeader } from "@/components/PageHeader";
 import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  canUserCrossBranches,
+  resolveScopedBranchFilter,
+} from "@/components/form/ScopedBranchSelect";
 import { ProductSearchPicker, type PurchaseRow } from "@/components/production/ProductSearchPicker";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,6 +41,7 @@ type Comp = {
   productUnitId: number | null;
   conversionFactor: string;
   qty: string;
+  notes: string;
   allowVariantChoice: boolean;
   activeVariantCount?: number;
 };
@@ -60,7 +66,10 @@ function recipeKindMeta(recipe: any) {
 
 export default function ProductionRecipes() {
   const me = trpc.auth.me.useQuery();
-  const branchId = me.data?.branchId ?? 1;
+  const canCross = canUserCrossBranches(me.data);
+  const branchesQ = trpc.branches.list.useQuery(undefined, { enabled: canCross });
+  const [pickedBranchId, setPickedBranchId] = useState<string>("");
+  const branchId = resolveScopedBranchFilter(me.data, pickedBranchId || me.data?.branchId) ?? null;
   const utils = trpc.useUtils();
   // فلتر «فقط النشطة» — جاهز خادمياً (production.recipes.list يقبل activeOnly) لكنه لم يكن
   // مكشوفاً بالواجهة فتُجلَب كل الوصفات دائماً (بما فيها المعطَّلة) وتُفلتَر بحثاً محلياً فقط.
@@ -68,11 +77,13 @@ export default function ProductionRecipes() {
   const list = trpc.production.recipes.list.useQuery({ activeOnly: activeOnly || undefined });
 
   const [editId, setEditId] = useState<number | null>(null);
+  const [expectedFingerprint, setExpectedFingerprint] = useState<string | null>(null);
   const [createAsInactive, setCreateAsInactive] = useState(false);
   const [name, setName] = useState("");
   const [out, setOut] = useState<OutPick | null>(null);
   const [labor, setLabor] = useState("0");
   const [wastePct, setWastePct] = useState("0"); // كنسبة مئوية للعرض (5 = 5%)
+  const [notes, setNotes] = useState("");
   const [comps, setComps] = useState<Comp[]>([]);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -85,6 +96,7 @@ export default function ProductionRecipes() {
     productName: string;
     sku: string | null;
     qty: string;
+    unitName?: string;
     costPrice?: string | null;
   } | null>(null);
 
@@ -98,7 +110,7 @@ export default function ProductionRecipes() {
   }
 
   function resetForm() {
-    setEditId(null); setCreateAsInactive(false); setName(""); setOut(null); setLabor("0"); setWastePct("0"); setComps([]); setError(""); setShowForm(false);
+    setEditId(null); setExpectedFingerprint(null); setCreateAsInactive(false); setName(""); setOut(null); setLabor("0"); setWastePct("0"); setNotes(""); setComps([]); setError(""); setShowForm(false);
   }
 
   function pickComp(v: PurchaseRow, units: PurchaseRow[]) {
@@ -110,6 +122,7 @@ export default function ProductionRecipes() {
       key: _k++, inputVariantId: v.variantId, productName: v.productName, sku: v.sku,
       costPriceBase: String(v.costPriceBase ?? "0"), units: us,
       productUnitId: base?.productUnitId ?? v.productUnitId, conversionFactor: base?.conversionFactor ?? "1", qty: "1",
+      notes: "",
       allowVariantChoice: false,
     }]);
   }
@@ -117,11 +130,13 @@ export default function ProductionRecipes() {
   async function startEdit(id: number) {
     const r: any = await utils.production.recipes.get.fetch({ id });
     setEditId(id);
+    setExpectedFingerprint(r.recipeFingerprint ?? null);
     setCreateAsInactive(false);
     setName(r.name);
     setOut({ variantId: r.outputVariantId, productName: r.outputProductName ?? `#${r.outputVariantId}`, sku: r.outputSku ?? "", costPriceBase: String(r.outputCostPrice ?? "0"), units: [], unitId: r.outputProductUnitId, unitName: r.outputUnitName ?? "" });
     setLabor(String(r.laborPerOutputBase ?? "0"));
-    setWastePct(String(Math.round(Number(r.wasteStdPct ?? 0) * 100 * 100) / 100));
+    setWastePct(D(r.wasteStdPct ?? 0).times(100).toDecimalPlaces(4).toString());
+    setNotes(String(r.notes ?? ""));
     setComps((r.lines ?? []).map((l: any) => {
       const units: CompUnit[] = (l.units ?? []).map((u: any) => ({ productUnitId: u.productUnitId, unitName: u.unitName, conversionFactor: String(u.conversionFactor), isBaseUnit: u.isBaseUnit }));
       // أعِد بناء الوحدة المخزّنة: إن وُجد inputProductUnitId استعمله، وإلّا الوحدة الأساس (معامل 1).
@@ -133,6 +148,7 @@ export default function ProductionRecipes() {
         key: _k++, inputVariantId: l.inputVariantId, productName: l.inputProductName ?? `#${l.inputVariantId}`, sku: l.inputSku ?? "",
         costPriceBase: String(l.inputCostPrice ?? "0"), units: units.length ? units : [chosen],
         productUnitId: chosen.productUnitId, conversionFactor: chosen.conversionFactor || "1", qty: qty.toString(),
+        notes: String(l.notes ?? ""),
         allowVariantChoice: Boolean(l.allowVariantChoice),
         activeVariantCount: l.activeVariantCount != null ? Number(l.activeVariantCount) : undefined,
       };
@@ -143,6 +159,7 @@ export default function ProductionRecipes() {
   async function duplicate(r: any) {
     await startEdit(Number(r.id));
     setEditId(null);
+    setExpectedFingerprint(null);
     setCreateAsInactive(true);
     setName((r.name ?? "") + " (نسخة)");
   }
@@ -210,23 +227,29 @@ export default function ProductionRecipes() {
   async function save() {
     const err = validate();
     if (err) { setError(err); return; }
+    if (editId && !expectedFingerprint) {
+      setError("تعذر التحقق من بصمة التزامن للوصفة، اغلق النموذج واعد فتحه.");
+      return;
+    }
     setError("");
     const payload = {
       name: name.trim(),
       outputVariantId: out!.variantId,
       outputProductUnitId: out!.unitId,
       laborPerOutputBase: D(labor).toFixed(2),
-      wasteStdPct: D(wastePct).div(100).toFixed(2),
+      wasteStdPct: D(wastePct).div(100).toFixed(6),
+      notes: notes.trim() || null,
       ...(createAsInactive ? { isActive: false } : {}),
       lines: comps.map((c) => ({
         inputVariantId: c.inputVariantId,
         inputProductUnitId: c.productUnitId,
         qtyPerOutputBase: compBaseQty(c).toFixed(4),
+        notes: c.notes.trim() || null,
         allowVariantChoice: Boolean(c.allowVariantChoice),
       })),
     };
     try {
-      if (editId) await updateMut.mutateAsync({ id: editId, ...payload });
+      if (editId) await updateMut.mutateAsync({ id: editId, expectedFingerprint: expectedFingerprint!, ...payload });
       else await saveMut.mutateAsync(payload);
       notify.ok(editId ? "حُدِّثت الوصفة" : createAsInactive ? "أُنشئت النسخة كمسودة معطّلة" : "أُنشئت الوصفة");
       await Promise.all([
@@ -276,11 +299,28 @@ export default function ProductionRecipes() {
         title="وصفات الإنتاج"
         description="إدارة وصفات الإنتاج المخزني ووصفات استهلاك الخدمة. الإنتاج المخزني يُشغَّل من شاشة الإنتاج، ووصفة الخدمة تُستهلك تلقائياً عند البيع."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {canCross && (
+              <ScopedBranchSelect
+                user={me.data}
+                branches={branchesQ.data}
+                value={branchId != null ? String(branchId) : pickedBranchId}
+                onValueChange={setPickedBranchId}
+                allOptionLabel="— فرع التشغيل —"
+                ariaLabel="فرع التشغيل"
+                className="h-9 w-44"
+              />
+            )}
             <Button
               variant="outline"
               className="gap-2"
-              onClick={() => setIsBundleKitOpen(true)}
+              onClick={() => {
+                if (branchId == null && !canCross) {
+                  notify.err("لا يوجد فرع مسند لحسابك لتشغيل انتاج البكج");
+                  return;
+                }
+                setIsBundleKitOpen(true);
+              }}
             >
               <Boxes aria-hidden className="size-4" />
               إنتاج مكونات بكج
@@ -318,8 +358,10 @@ export default function ProductionRecipes() {
                           <button type="button" className="text-[var(--sem-neg)] text-sm" onClick={() => setOut(null)}>تغيير</button>
                         </div>
                       </div>
-                    ) : (
+                    ) : branchId != null ? (
                       <ProductSearchPicker branchId={branchId} excludeOperatingSupply={true} placeholder="ابحث عن المنتج الناتج…" onPick={(v, u) => setOut({ variantId: v.variantId, productName: v.productName, sku: v.sku, costPriceBase: String(v.costPriceBase ?? "0"), units: u.length ? u : [v], unitId: v.productUnitId, unitName: v.unitName })} />
+                    ) : (
+                      <div className="rounded-md border p-2 text-xs text-muted-foreground">اختر فرعا لعرض الاصناف</div>
                     )}
                   </div>
                 </div>
@@ -339,6 +381,14 @@ export default function ProductionRecipes() {
                     </div>
                   </div>
                 </div>
+                <div className="space-y-1">
+                  <Label>ملاحظات الوصفة وسجل الاستبدال (اختياري)</Label>
+                  <Input
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="ملاحظات فنية او توثيق استبدال المواد"
+                  />
+                </div>
               </CardContent>
             </Card>
 
@@ -348,7 +398,11 @@ export default function ProductionRecipes() {
                 <p className="text-xs text-muted-foreground">الكمية لكل وحدة ناتج واحدة. اختر وحدة المكوّن (ورقة / ربطة / غرام…).</p>
               </CardHeader>
               <CardContent className="space-y-2">
-                <ProductSearchPicker branchId={branchId} materialOnly={true} placeholder="أضِف مكوّناً (ورق، غلاف، غراء…)…" onPick={pickComp} />
+                {branchId != null ? (
+                  <ProductSearchPicker branchId={branchId} materialOnly={true} placeholder="اضف مكونا (ورق، غلاف، غراء)..." onPick={pickComp} />
+                ) : (
+                  <div className="rounded-md border p-2 text-xs text-muted-foreground">اختر فرعا لاضافة المكونات</div>
+                )}
                 {comps.map((c) => (
                   <div key={c.key} className="grid grid-cols-12 gap-2 items-center border rounded-md p-2">
                     <div className="col-span-12 md:col-span-4">
@@ -389,7 +443,8 @@ export default function ProductionRecipes() {
                               variantId: c.inputVariantId,
                               productName: c.productName,
                               sku: c.sku,
-                              qty: c.qty,
+                              qty: compBaseQty(c).toFixed(4),
+                              unitName: c.units.find((u) => u.isBaseUnit)?.unitName ?? undefined,
                               costPrice: c.costPriceBase,
                             });
                           }}
@@ -399,6 +454,14 @@ export default function ProductionRecipes() {
                         </button>
                       )}
                       <button type="button" className="text-[var(--sem-neg)] text-sm" onClick={() => setComps((p) => p.filter((x) => x.key !== c.key))}>حذف</button>
+                    </div>
+                    <div className="col-span-12">
+                      <Input
+                        className="h-8 text-xs"
+                        value={c.notes}
+                        onChange={(e) => setComps((p) => p.map((x) => x.key === c.key ? { ...x, notes: e.target.value } : x))}
+                        placeholder="ملاحظة السطر او سبب الاستبدال (اختياري)"
+                      />
                     </div>
                   </div>
                 ))}
@@ -608,6 +671,7 @@ export default function ProductionRecipes() {
       <BundleKitProductionDialog
         open={isBundleKitOpen}
         onOpenChange={setIsBundleKitOpen}
+        branchId={branchId}
       />
 
       <MultiRecipeProductionDialog
@@ -622,7 +686,7 @@ export default function ProductionRecipes() {
           });
         }}
         onClearSelection={() => setSelectedRecipeIds(new Set())}
-        branchId={branchId}
+        branchId={branchId ?? undefined}
       />
 
       {substitutingComp && editId != null && (
@@ -637,6 +701,7 @@ export default function ProductionRecipes() {
           originalProductName={substitutingComp.productName}
           originalSku={substitutingComp.sku}
           originalQtyPerOutputBase={substitutingComp.qty}
+          originalUnitName={substitutingComp.unitName}
           originalCostPrice={substitutingComp.costPrice}
           branchId={branchId}
           defaultScope="permanent"

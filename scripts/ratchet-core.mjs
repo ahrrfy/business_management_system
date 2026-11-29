@@ -42,6 +42,7 @@ export function readBaselineFromMain(relativePath) {
  */
 function coerceCount(v) {
   if (typeof v === "number") return v;
+  if (Array.isArray(v)) return v.length;
   if (v && typeof v === "object") {
     const n = (Array.isArray(v.onlyNew) ? v.onlyNew.length : 0);
     const e = (Array.isArray(v.onlyEdit) ? v.onlyEdit.length : 0);

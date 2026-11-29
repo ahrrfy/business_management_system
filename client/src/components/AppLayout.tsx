@@ -4,6 +4,7 @@ import { NotificationBell } from "@/components/NotificationBell";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { DisplayScaleControl } from "@/components/DisplayScaleControl";
 import { QuranHeaderButton } from "@/components/quran/QuranHeaderButton";
+import { useQuranAudio } from "@/components/quran/QuranAudioContext";
 import { BroadcastTicker } from "@/components/announcements/BroadcastTicker";
 import { PushNotificationPrompt } from "@/components/notifications/PushNotificationPrompt";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
 import { toast } from "sonner";
 import { openSearch } from "@/lib/searchEvents";
 import { resetSessionForLogout } from "@/lib/offline/sessionBoundary";
+import { OfflineSyncChip } from "@/components/offline/OfflineSyncChip";
 import { isDisconnected, useConnectivity } from "@/lib/offline/connectivity";
 import {
   getOfflineProfile,
@@ -31,7 +33,7 @@ import { usePrinterConnection } from "@/hooks/usePrinterConnection";
 import { setDynamicCompanyProfile } from "@/lib/printing/brand";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Menu, Search, Printer, UserCircle2, ChevronLeft, LogOut, Check, PanelRightClose, PanelRightOpen,
+  Menu, Search, Printer, UserCircle2, ChevronLeft, LogOut, Check, PanelRightClose, PanelRightOpen, Pause, Play,
 } from "lucide-react";
 import { Link, useLocation, useSearch } from "wouter";
 import { canSeeGate } from "@/lib/navVisibility";
@@ -48,6 +50,28 @@ import {
   toggleFavorite,
   type NavWorkspace,
 } from "@/lib/navWorkspace";
+
+function CollapsedSidebarQuranControls() {
+  const { isPlaying, hasStartedOnce, togglePlay, currentSurah } = useQuranAudio();
+  return (
+    <>
+      {(isPlaying || hasStartedOnce) && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={togglePlay}
+          className="size-8 text-[color:var(--sidebar-on-strong)] hover:bg-[color:var(--sidebar-soft)]"
+          title={isPlaying ? `ايقاف التلاوة مؤقتا (${currentSurah.name})` : `استئناف التلاوة (${currentSurah.name})`}
+          aria-label={isPlaying ? "ايقاف تلاوة القران مؤقتا" : "استئناف تلاوة القران"}
+        >
+          {isPlaying ? <Pause className="size-4 text-primary" aria-hidden /> : <Play className="size-4" aria-hidden />}
+        </Button>
+      )}
+      <QuranHeaderButton />
+    </>
+  );
+}
 
 const QuranSidebarCard = lazy(() =>
   import("@/components/quran/QuranSidebarCard").then((module) => ({
@@ -543,6 +567,7 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
               );
             })}
           </nav>
+          {!coldStudio && <CollapsedSidebarQuranControls />}
           <NotificationBell enabled={!coldStudio && Boolean(me.data)} identity={String(me.data?.id ?? "")} />
           <ThemeToggle />
           <Link
@@ -631,6 +656,14 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
         </div>
         <main ref={mainRef} tabIndex={-1} className="app-main flex-1 p-2.5 md:p-3.5 pb-24 lg:pb-6 overflow-auto outline-none">{children}</main>
       </div>
+
+      {!coldStudio &&
+        Boolean(me.data) &&
+        loc !== "/pos" &&
+        loc !== "/pos/print" &&
+        loc !== "/reception" && (
+          <OfflineSyncChip userRole={me.data?.role} hideWhenIdle />
+        )}
 
       {/* شريط التنقل السريع للهاتف أسفل الشاشة (<lg) */}
       {shellCapabilities.mountMobileBottomNav && (

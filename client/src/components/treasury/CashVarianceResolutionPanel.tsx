@@ -14,7 +14,8 @@ import { newClientRequestId } from "@/lib/countQueue";
 import { D, formatIqd } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { confirm } from "@/lib/confirm";
-import { selectCls } from "@/lib/ui/formStyles";
+import { AppSelect } from "@/components/ui/AppSelect";
+import { ScopedBranchSelect, canUserCrossBranches } from "@/components/form/ScopedBranchSelect";
 import { LoadingState, ErrorState, TableEmptyRow } from "@/components/PageState";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,7 +42,12 @@ function statusVariant(status: VarianceCase["status"]) {
 export default function CashVarianceResolutionPanel() {
   const [filterBranchId, setFilterBranchId] = useState(0);
   const [status, setStatus] = useState<"ALL" | VarianceCase["status"]>("PROPOSED");
-  const [selectedCaseId, setSelectedCaseId] = useState<number | null>(null);
+  const [selectedCaseId, setSelectedCaseId] = useState<number | null>(() => {
+    if (typeof window === "undefined") return null;
+    const raw = Number(new URLSearchParams(window.location.search).get("caseId") || 0);
+    return Number.isInteger(raw) && raw > 0 ? raw : null;
+  });
+  const [downloadingEvidence, setDownloadingEvidence] = useState(false);
   const [sourceType, setSourceType] = useState<SourceType>("CUSTODY");
   const [sourceId, setSourceId] = useState("");
   const [reasonCode, setReasonCode] = useState<CashVarianceReasonCode>("CUSTODY_LOSS");
@@ -61,9 +67,19 @@ export default function CashVarianceResolutionPanel() {
   const utils = trpc.useUtils();
 
   useEffect(() => {
-    if (filterBranchId || meQ.data?.branchId == null) return;
-    setFilterBranchId(Number(meQ.data.branchId));
-  }, [filterBranchId, meQ.data?.branchId]);
+    if (!canUserCrossBranches(meQ.data)) {
+      if (meQ.data?.branchId != null && filterBranchId !== Number(meQ.data.branchId)) {
+        setFilterBranchId(Number(meQ.data.branchId));
+      }
+      return;
+    }
+    if (filterBranchId > 0) return;
+    if (meQ.data?.branchId != null) {
+      setFilterBranchId(Number(meQ.data.branchId));
+    } else if ((branchesQ.data?.length ?? 0) > 0) {
+      setFilterBranchId(Number(branchesQ.data![0].id));
+    }
+  }, [filterBranchId, meQ.data, branchesQ.data]);
 
   const allowedReasons = CASH_VARIANCE_REASON_CODES_BY_SOURCE[sourceType];
   useEffect(() => {
@@ -138,6 +154,47 @@ export default function CashVarianceResolutionPanel() {
   });
 
   const selected = detailQ.data;
+  const handleOpenEvidence = async (mode: "preview" | "download") => {
+    if (!selected || downloadingEvidence) return;
+    setDownloadingEvidence(true);
+    try {
+      const full = await utils.treasury.cashVariance.get.fetch({
+        caseId: Number(selected.id),
+        includeEvidenceContent: true,
+      });
+      const dataUrl = full.evidenceDocument?.dataUrl;
+      if (!dataUrl) {
+        notify.err("تعذر استرجاع محتوى مرفق الاثبات لهذه الحالة");
+        return;
+      }
+      const commaIdx = dataUrl.indexOf(",");
+      const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : "";
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: full.evidenceDocument?.mimeType || "application/octet-stream" });
+      const blobUrl = URL.createObjectURL(blob);
+      if (mode === "preview") {
+        const opened = window.open(blobUrl, "_blank", "noopener,noreferrer");
+        if (!opened) {
+          const link = document.createElement("a");
+          link.href = blobUrl;
+          link.download = full.evidenceDocument?.fileName || `evidence-${selected.id}`;
+          link.click();
+        }
+      } else {
+        const link = document.createElement("a");
+        link.href = blobUrl;
+        link.download = full.evidenceDocument?.fileName || `evidence-${selected.id}`;
+        link.click();
+      }
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } catch (error) {
+      notify.err(error);
+    } finally {
+      setDownloadingEvidence(false);
+    }
+  };
   const deciding = approveM.isPending || rejectM.isPending;
   const selectedVariance = selected ? D(selected.variance) : D(0);
   const selectedImpact = !selected
@@ -162,12 +219,10 @@ export default function CashVarianceResolutionPanel() {
         <CardContent className="grid gap-3 md:grid-cols-3">
           <label className="space-y-1 text-sm">
             <span>المصدر</span>
-            <select className={selectCls} value={sourceType} onChange={(event) => {
-              setSourceType(event.target.value as SourceType);
-            }}>
+            <AppSelect value={sourceType} onValueChange={(val) => setSourceType(val as SourceType)}>
               <option value="CUSTODY">عهدة CH/CD</option>
               <option value="DAILY_TREASURY">مطابقة خزينة يومية</option>
-            </select>
+            </AppSelect>
           </label>
           <label className="space-y-1 text-sm">
             <span>{sourceType === "CUSTODY" ? "رقم سند العهدة الوارد" : "رقم المطابقة اليومية"}</span>
@@ -175,9 +230,9 @@ export default function CashVarianceResolutionPanel() {
           </label>
           <label className="space-y-1 text-sm">
             <span>سبب الفرق</span>
-            <select className={selectCls} value={reasonCode} onChange={(event) => setReasonCode(event.target.value as CashVarianceReasonCode)}>
+            <AppSelect value={reasonCode} onValueChange={(val) => setReasonCode(val as CashVarianceReasonCode)}>
               {allowedReasons.map((value) => <option key={value} value={value}>{CASH_VARIANCE_REASON_LABELS[value]}</option>)}
-            </select>
+            </AppSelect>
           </label>
           {sourceType === "CUSTODY" ? (
             <div className="rounded-md border bg-muted/20 p-3 text-xs text-muted-foreground">
@@ -262,16 +317,26 @@ export default function CashVarianceResolutionPanel() {
         <CardHeader className="flex-row items-center justify-between gap-3">
           <CardTitle className="text-base">سجل الحالات</CardTitle>
           <div className="flex flex-wrap gap-2">
-            <select className={selectCls} aria-label="فرع سجل فروقات النقد" value={filterBranchId || ""} onChange={(event) => setFilterBranchId(Number(event.target.value))}>
-              <option value="" disabled>اختر فرع السجل</option>
-              {(branchesQ.data ?? []).map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
-            </select>
-            <select className={selectCls} aria-label="حالة فرق النقد" value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
+            <ScopedBranchSelect
+              ariaLabel="فرع سجل فروقات النقد"
+              user={meQ.data}
+              branches={branchesQ.data}
+              value={filterBranchId ? String(filterBranchId) : ""}
+              onValueChange={(value) => setFilterBranchId(Number(value))}
+              allowAllOption={false}
+              className="h-9 w-44"
+            />
+            <AppSelect
+              aria-label="حالة فرق النقد"
+              value={status}
+              onValueChange={(value) => setStatus(value as typeof status)}
+              className="h-9 w-40"
+            >
               <option value="PROPOSED">بانتظار الاعتماد</option>
               <option value="APPROVED">معتمدة</option>
               <option value="REJECTED">مرفوضة</option>
               <option value="ALL">الكل</option>
-            </select>
+            </AppSelect>
           </div>
         </CardHeader>
         <CardContent>
@@ -327,7 +392,28 @@ export default function CashVarianceResolutionPanel() {
                 <dl className="grid gap-2 text-sm md:grid-cols-3">
                   <div><dt className="text-muted-foreground">الحالة</dt><dd><Badge variant={statusVariant(selected.status)}>{STATUS_LABEL[selected.status]}</Badge></dd></div>
                   <div><dt className="text-muted-foreground">السبب</dt><dd>{CASH_VARIANCE_REASON_LABELS[selected.reasonCode]}</dd></div>
-                  <div><dt className="text-muted-foreground">الدليل</dt><dd className="break-all">{selected.evidenceReference}</dd></div>
+                  <div>
+                    <dt className="text-muted-foreground">الدليل والمرفق</dt>
+                    <dd className="space-y-1.5 break-all">
+                      <div>{selected.evidenceReference}</div>
+                      {selected.evidenceDocument && (
+                        <div className="rounded border bg-muted/30 p-2 text-xs space-y-1.5">
+                          <div className="font-medium">{selected.evidenceDocument.fileName}</div>
+                          <div className="text-muted-foreground font-mono" dir="ltr">
+                            {selected.evidenceDocument.mimeType} · {Math.max(1, Math.round(selected.evidenceDocument.byteLength / 1024))} KB · SHA256:{selected.evidenceDocument.sha256.slice(0, 12)}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            <Button type="button" size="sm" variant="outline" disabled={downloadingEvidence} onClick={() => void handleOpenEvidence("preview")}>
+                              {downloadingEvidence ? ACTION_LABELS.loading : "معاينة المرفق"}
+                            </Button>
+                            <Button type="button" size="sm" variant="outline" disabled={downloadingEvidence} onClick={() => void handleOpenEvidence("download")}>
+                              تنزيل المرفق
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </dd>
+                  </div>
                   <div><dt className="text-muted-foreground">المتوقع</dt><dd className="font-bold tabular-nums">{formatIqd(selected.expectedAmount)}</dd></div>
                   <div><dt className="text-muted-foreground">الفعلي</dt><dd className="font-bold tabular-nums">{formatIqd(selected.actualAmount)}</dd></div>
                   <div><dt className="text-muted-foreground">الفرق</dt><dd className="font-bold tabular-nums">{formatIqd(selected.variance)}</dd></div>

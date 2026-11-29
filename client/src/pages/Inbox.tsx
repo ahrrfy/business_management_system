@@ -69,11 +69,10 @@ const CHANNEL_META: Record<string, { label: string; Icon: typeof MessageSquare; 
 const CHANNEL_KEYS = ["WHATSAPP", "INSTAGRAM", "TIKTOK", "STORE", "PHONE", "WALK_IN", "OTHER"] as const;
 type ChannelKey = (typeof CHANNEL_KEYS)[number];
 
-const FILTERS: { key: "all" | "unread" | "archived" | "closed"; label: string }[] = [
+const FILTERS: { key: "all" | "unread" | "archived"; label: string }[] = [
   { key: "all", label: "كل المفتوحة" },
   { key: "unread", label: "غير المقروء" },
   { key: "archived", label: "المؤرشفة" },
-  { key: "closed", label: "المغلقة" },
 ];
 
 /** ساعة حَيّة تُحدَّث كل دَقيقة — تَقود شارة النافِذة الحُرّة وتَعطيل الملحن مَعاً بَلا مُؤقِّتَين مُنفصِلَين. */
@@ -396,11 +395,15 @@ function TemplatePicker({
 
 function ComposerPanel({
   conversationId,
+  channel,
+  outboundSupported,
   apiActive,
   windowOpen,
   onSent,
 }: {
   conversationId: number;
+  channel: string;
+  outboundSupported: boolean;
   apiActive: boolean;
   windowOpen: boolean;
   onSent: () => void;
@@ -412,11 +415,10 @@ function ComposerPanel({
     onSuccess: () => { setBody(""); onSent(); },
     onError: (e) => notify.err(e),
   });
-  // التَعطيل واجِهي فَقط عِند apiActive (تَكامل ACTIVE فِعلي عَلى الفَرع) — بِلا تَكامل يَبقى
-  // الملحن كَما اليَوم تَماماً بِلا أَي قَيد نافِذة (المَبدأ الحاكِم).
+  const unsupportedOut = direction === "OUT" && !outboundSupported;
   const blocked = direction === "OUT" && apiActive && !windowOpen;
   const submit = () => {
-    if (!body.trim() || blocked || send.isPending) return;
+    if (!body.trim() || blocked || unsupportedOut || send.isPending) return;
     send.mutate({ conversationId, direction, body, clientRequestId: crypto.randomUUID() });
   };
   return (
@@ -438,7 +440,16 @@ function ComposerPanel({
 
       {/* النافِذة مُغلَقة (تَكامل ACTIVE فِعلي) ⇒ القَوالِب المُعتَمَدة هي الوَسيلة الوَحيدة (§ب) —
           تَستَبدل الملحن الحُرّ كُلياً، لا زِرّ تَبديل (لا بَديل يُعرَض). */}
-      {blocked ? (
+      {unsupportedOut ? (
+        <div className="rounded-lg border border-dashed bg-muted/30 p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>
+            الارسال الخارجي المباشر غير مفعل لقناة {CHANNEL_META[channel]?.label ?? channel} حاليا. فعل التكامل من شاشة الاعدادات او دون ملاحظة داخلية.
+          </span>
+          <Button type="button" size="sm" variant="outline" onClick={() => setDirection("NOTE")}>
+            التبديل لملاحظة داخلية
+          </Button>
+        </div>
+      ) : blocked ? (
         <TemplatePicker conversationId={conversationId} onSent={onSent} />
       ) : (
         <>
@@ -670,6 +681,8 @@ function ConversationDetail({
       </div>
       <ComposerPanel
         conversationId={id}
+        channel={String(conv.channel)}
+        outboundSupported={conv.outboundSupported ?? (conv.channel === "PHONE" || conv.channel === "WALK_IN" || conv.channel === "OTHER" || conv.apiActive)}
         apiActive={conv.apiActive}
         windowOpen={windowOpen}
         onSent={() => { messages.refetch(); utils.conversations.list.invalidate(); }}

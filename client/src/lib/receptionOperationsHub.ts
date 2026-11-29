@@ -1,4 +1,5 @@
 import { type PermissionMap } from "@shared/permissions";
+import type { OperationPolicy } from "@shared/operationPermissions";
 import {
   canSeeGate,
   INVOICE_LIST_GATE,
@@ -57,7 +58,7 @@ export const RECEPTION_INVOICES_GATE: RoleGate = {
   ],
 };
 
-const RECEPTION_WORKFLOW_GATE: RoleGate = {
+export const RECEPTION_WORKFLOW_GATE: RoleGate = {
   allOf: [
     // الصفحة القائمة تجمع الإسناد مع الإلغاء المباشر والمرتجع. الإلغاء محروس
     // خادمياً للمدير/الفنّي، بينما المرتجع يحتاج sales:FULL؛ تقاطع الصفحة كاملةً
@@ -70,7 +71,7 @@ const RECEPTION_WORKFLOW_GATE: RoleGate = {
   ],
 };
 
-const RECEPTION_HANDOVER_GATE: RoleGate = {
+export const RECEPTION_HANDOVER_GATE: RoleGate = {
   allOf: [RECEPTION_CASHIER_GATE, TREASURY_READ_GATE, PRODUCTS_READ_GATE],
 };
 
@@ -108,9 +109,17 @@ export function visibleReceptionOperationTabs(input: {
   hasBranch: boolean;
   role: string | null | undefined;
   permissionsOverride?: PermissionMap | null;
+  operationPolicy?: OperationPolicy | null;
 }): ReceptionOperationsTabValue[] {
   if (!input.hasBranch) return [];
   return RECEPTION_OPERATION_TAB_DEFINITIONS
-    .filter((tab) => canSeeGate(tab.gate, input.role, input.permissionsOverride))
+    .filter((tab) =>
+      canSeeGate(
+        tab.gate,
+        input.role,
+        input.permissionsOverride,
+        input.operationPolicy,
+      ),
+    )
     .map((tab) => tab.value);
 }

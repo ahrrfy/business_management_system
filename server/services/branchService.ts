@@ -22,23 +22,40 @@ import { withTx, type Actor } from "./tx";
 export type BranchType = "MAIN" | "SALES";
 const CODE_RE = /^[A-Z0-9_-]{2,30}$/;
 
+function resolveBranchCacheCompanyScope(companyId?: number | string | null): string {
+  if (companyId != null && String(companyId).trim() !== "") {
+    return `company:${String(companyId).trim()}`;
+  }
+  const envCompany = process.env.COMPANY_ID?.trim() || process.env.ACTIVE_COMPANY_ID?.trim();
+  if (envCompany) return `company:${envCompany}`;
+  const dbMatch = String(process.env.DATABASE_URL ?? "").match(/\/([^/?]+)(\?.*)?$/);
+  const dbName = dbMatch ? decodeURIComponent(dbMatch[1]) : "default";
+  return `db:${dbName}`;
+}
+
 const activeBranchesCache = createTtlCache<string, (typeof branches.$inferSelect)[]>({
   ttlMs: 60_000,
-  maxEntries: 5,
+  maxEntries: 64,
 });
 
-export function invalidateActiveBranchesCache(): void {
+export function invalidateActiveBranchesCache(companyId?: number | string | null): void {
+  if (companyId !== undefined) {
+    activeBranchesCache.invalidate(`${resolveBranchCacheCompanyScope(companyId)}:active`);
+    return;
+  }
   activeBranchesCache.clear();
 }
 
-/** قائمة الفروع النشطة — مكيَّشة بالذاكرة (TTL 60ث + single-flight) لمنع تكرار ضرب القاعدة في كل شاشة. */
-export async function listActiveBranches(): Promise<(typeof branches.$inferSelect)[]> {
+export async function listActiveBranches(
+  companyId?: number | string | null,
+): Promise<(typeof branches.$inferSelect)[]> {
   if (process.env.NODE_ENV === "test") {
     const db = getDb();
     if (!db) return [];
     return db.select().from(branches).where(eq(branches.isActive, true)).orderBy(asc(branches.id));
   }
-  return activeBranchesCache.get("active", async () => {
+  const cacheKey = `${resolveBranchCacheCompanyScope(companyId)}:active`;
+  return activeBranchesCache.get(cacheKey, async () => {
     const db = getDb();
     if (!db) return [];
     return db.select().from(branches).where(eq(branches.isActive, true)).orderBy(asc(branches.id));

@@ -34,25 +34,6 @@ async function expectForbidden(p: Promise<unknown>) {
 }
 
 describe("RBAC الجديد: شريحة precision-rbac", () => {
-  describe("catalog.updateProduct — مدير فأعلى فقط", () => {
-    it("الكاشير ممنوع", () =>
-      expectForbidden(
-        caller("cashier").catalog.updateProduct({
-          productId: 1, name: "x",
-          variants: [{ id: 1, sku: "s", costPrice: "0", units: [{ unitName: "u", conversionFactor: "1" }] }],
-        })
-      )
-    );
-    it("المخزن ممنوع", () =>
-      expectForbidden(
-        caller("warehouse").catalog.updateProduct({
-          productId: 1, name: "x",
-          variants: [{ id: 1, sku: "s", costPrice: "0", units: [{ unitName: "u", conversionFactor: "1" }] }],
-        })
-      )
-    );
-  });
-
   describe("quotation.* — مدير فأعلى فقط (كانت ثغرة protected)", () => {
     it("الكاشير ممنوع من إنشاء عرض سعر", () =>
       expectForbidden(

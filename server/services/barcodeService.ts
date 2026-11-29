@@ -14,6 +14,7 @@ import { createHmac, timingSafeEqual } from "crypto";
 import Decimal from "decimal.js";
 import { docBarcode, stripDocPrefix } from "@shared/documentNumber";
 import { money, round2 } from "./money";
+import { logger } from "../logger";
 import { getDb } from "../db";
 import { eq, or } from "drizzle-orm";
 import {
@@ -172,8 +173,9 @@ async function lookupOnlineOrderByCode(db: AppDatabase, cleanCode: string): Prom
 
   if (rows && rows.length > 0) {
     const row = rows[0];
+    const isDead = row.status === "CANCELLED";
     return {
-      valid: true,
+      valid: !isDead,
       docType: "ORD",
       number: row.orderNumber,
       date: toIsoDate(row.orderDate),
@@ -205,6 +207,7 @@ async function lookupInvoiceByCode(db: AppDatabase, cleanCode: string): Promise<
       invoiceNumber: invoices.invoiceNumber,
       invoiceDate: invoices.invoiceDate,
       total: invoices.total,
+      returnedTotal: invoices.returnedTotal,
       branchId: invoices.branchId,
       status: invoices.status,
       customerName: customers.name,
@@ -216,14 +219,25 @@ async function lookupInvoiceByCode(db: AppDatabase, cleanCode: string): Promise<
 
   if (rows && rows.length > 0) {
     const row = rows[0];
+    const fullyReturned =
+      money(row.total ?? "0").gt(0) &&
+      money(row.returnedTotal ?? "0").gte(money(row.total ?? "0"));
+    const isDead =
+      row.status === "CANCELLED" ||
+      row.status === "RETURNED" ||
+      fullyReturned;
+    const effectiveStatus =
+      fullyReturned && row.status !== "CANCELLED"
+        ? "RETURNED"
+        : (row.status ?? undefined);
     return {
-      valid: true,
+      valid: !isDead,
       docType: "INV",
       number: row.invoiceNumber,
       date: toIsoDate(row.invoiceDate),
       amount: String(row.total),
       branchId: row.branchId !== null && row.branchId !== undefined ? Number(row.branchId) : undefined,
-      status: row.status ?? undefined,
+      status: effectiveStatus,
       customerName: row.customerName || undefined,
     };
   }
@@ -261,8 +275,9 @@ async function lookupWorkOrderByCode(db: AppDatabase, cleanCode: string): Promis
 
   if (rows && rows.length > 0) {
     const row = rows[0];
+    const isDead = row.status === "CANCELLED";
     return {
-      valid: true,
+      valid: !isDead,
       docType: "WO",
       number: row.orderNumber,
       date: toIsoDate(row.createdAt),
@@ -305,8 +320,9 @@ async function lookupPurchaseOrderByCode(db: AppDatabase, cleanCode: string): Pr
 
   if (rows && rows.length > 0) {
     const row = rows[0];
+    const isDead = row.status === "CANCELLED";
     return {
-      valid: true,
+      valid: !isDead,
       docType: "PO",
       number: row.poNumber,
       date: toIsoDate(row.orderDate),
@@ -350,8 +366,9 @@ async function lookupConsignmentByCode(db: AppDatabase, cleanCode: string): Prom
 
   if (rows && rows.length > 0) {
     const row = rows[0];
+    const isDead = row.status === "CANCELLED" || row.status === "RETURNED";
     return {
-      valid: true,
+      valid: !isDead,
       docType: "CN",
       number: row.consignmentNumber,
       date: toIsoDate(row.dispatchedAt),
@@ -388,8 +405,8 @@ function enforceVerifyScope(
   }
   if (
     options?.branchScopeId != null &&
-    res.branchId != null &&
-    res.branchId !== options.branchScopeId
+    res.docType !== "CUST" &&
+    (res.branchId == null || res.branchId !== options.branchScopeId)
   ) {
     return null;
   }
@@ -422,10 +439,39 @@ export async function verifyPayload(
           amount,
           branchId: Number.isNaN(parsedBranch) ? undefined : parsedBranch,
         };
-        if (docType === "PO" && options?.allowPurchaseOrders === false) {
-          return { valid: false };
+        const scopedSigned = enforceVerifyScope(signedRes, options);
+        if (!scopedSigned) return { valid: false };
+
+        const db = getDb();
+        if (db) {
+          let live: VerifyResult | null = null;
+          if (docType === "INV") live = await lookupInvoiceByCode(db, number);
+          else if (docType === "ORD") live = await lookupOnlineOrderByCode(db, number);
+          else if (docType === "WO") live = await lookupWorkOrderByCode(db, number);
+          else if (docType === "PO") live = await lookupPurchaseOrderByCode(db, number);
+          else if (docType === "CN") live = await lookupConsignmentByCode(db, number);
+          if (live) {
+            if (!live.valid) {
+              return {
+                valid: false,
+                docType: live.docType,
+                number: live.number,
+                status: live.status,
+              };
+            }
+            return (
+              enforceVerifyScope(
+                {
+                  ...scopedSigned,
+                  status: live.status ?? scopedSigned.status,
+                  customerName: live.customerName ?? scopedSigned.customerName,
+                },
+                options,
+              ) ?? { valid: false }
+            );
+          }
         }
-        return signedRes;
+        return scopedSigned;
       }
       // حمولة موقّعة فاسدة/مزوّرة لا تسقط أبداً إلى قاعدة البيانات
       return { valid: false };
@@ -493,13 +539,14 @@ export async function verifyPayload(
 
       const cnRes = enforceVerifyScope(await lookupConsignmentByCode(db, cleanCode), options);
       if (cnRes) return cnRes;
-    } catch {
-      // أي خطأ استعلام في DB يُعيد valid: false بأمان
+    } catch (err) {
+      logger.warn({ err }, "barcodeService.verifyPayload db lookup error");
       return { valid: false };
     }
 
     return { valid: false };
-  } catch {
+  } catch (err) {
+    logger.error({ err }, "barcodeService.verifyPayload unexpected error");
     return { valid: false };
   }
 }

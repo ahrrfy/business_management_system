@@ -302,9 +302,26 @@ export const salesPipelineRouter = router({
     getSalesPipelineDashboard(scopeOf(ctx)),
   ),
   options: crmReadProcedure
-    .input(z.object({ branchId: id.nullish() }).optional())
+    .input(
+      z
+        .object({
+          branchId: id.nullish(),
+          search: z.string().trim().max(120).optional(),
+          customerId: id.nullish(),
+          includeCustomerId: id.nullish(),
+          includeQuotationId: id.nullish(),
+          includeInvoiceId: id.nullish(),
+        })
+        .optional(),
+    )
     .query(({ input, ctx }) =>
-      getSalesPipelineOptions(input?.branchId, actorOf(ctx)),
+      getSalesPipelineOptions(input?.branchId, actorOf(ctx), scopeOf(ctx), {
+        search: input?.search,
+        customerId: input?.customerId ?? null,
+        includeCustomerId: input?.includeCustomerId ?? null,
+        includeQuotationId: input?.includeQuotationId ?? null,
+        includeInvoiceId: input?.includeInvoiceId ?? null,
+      }),
     ),
   leads: leadsRouter,
   opportunities: opportunitiesRouter,

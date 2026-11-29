@@ -11,7 +11,6 @@ import {
   createWorkOrderDesignRevisionTx,
   ensureCurrentDesignRevisionTx,
   normalizeDesignContentImages,
-  supersedePendingDesignApprovalsTx,
   workOrderDesignContentHash,
 } from "./designApproval";
 import {
@@ -163,12 +162,6 @@ export async function setWorkOrderDesign(
             : {}),
         })
         .where(eq(workOrders.id, Number(wo.id)));
-      await supersedePendingDesignApprovalsTx(
-        tx,
-        Number(wo.id),
-        actor.userId,
-        revision.id,
-      );
 
       await recordWorkOrderEvent(tx, {
         workOrderId: Number(wo.id),

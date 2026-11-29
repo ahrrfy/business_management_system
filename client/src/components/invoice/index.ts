@@ -32,7 +32,6 @@ export { useInvoiceLiveStockSync } from "./useInvoiceLiveStockSync";
 export { derivePaymentTerms } from "./paymentTerms";
 export { calcTotals, calcLineTotal, calcMargin, allocateLineTax, fmtMoney, fmtNum, type InvoiceTotals } from "./totals";
 
-export { InvoiceTypeTabs, type InvoiceTypeTabsProps } from "./InvoiceTypeTabs";
 export { InvoiceHeader, type InvoiceHeaderProps } from "./InvoiceHeader";
 export { EntityPicker, type EntityPickerProps } from "./EntityPicker";
 export { ProductSearchBar, type ProductSearchBarProps } from "./ProductSearchBar";

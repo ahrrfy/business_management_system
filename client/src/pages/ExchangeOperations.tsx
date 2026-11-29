@@ -1,14 +1,16 @@
 // تبويب «العمليات» — إيداع نقد / سحب / شراء دولار من الصيرفة.
 // الإيداع والسحب نقلُ أصلٍ بين الخزينة والصيرفة؛ شراء الدولار (نموذج الدَّين، قرار مالك ٣/٨) يزيد
 // ذمّتنا الدولارية على الصيرفة (الدولار يُسلَّم فوراً نقداً) ولا يمسّ الدينار إطلاقاً.
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { ArrowDownToLine, ArrowUpFromLine, Check, Clock, DollarSign, FileSpreadsheet, Printer, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import { ScopedBranchSelect } from "@/components/form/ScopedBranchSelect";
 import { PageHeader } from "@/components/PageHeader";
+import { useOperationPermission } from "@/hooks/useOperationPermission";
 import { trpc } from "@/lib/trpc";
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { notify } from "@/lib/notify";
@@ -35,31 +37,37 @@ export default function ExchangeOperations() {
   // إيداع/سحب دولار مباشر (معزول تماماً عن الدينار) — مستقلّ عن شراء الدولار (تحويل داخلي).
   const [currency, setCurrency] = useState<Currency>("IQD");
   const [amount, setAmount] = useState("");
-  const [depositRate, setDepositRate] = useState(""); // سعر مرجعي لإيداع الدولار (يُحدّث WAVG)
   const [usdAmount, setUsdAmount] = useState("");
   const [rate, setRate] = useState("");
   const [notes, setNotes] = useState("");
   const [warn, setWarn] = useState<string | null>(null);
+  const pendingRetryRef = useRef<(() => void) | null>(null);
 
   const rows = (houses.data ?? []) as ExchangeRow[];
   const house = rows.find((h) => h.id === houseId) ?? null;
-  const isAdmin = me.data?.role === "admin";
-  const effBranch = isAdmin ? branchId : (me.data?.branchId ?? branchId);
-  // كتابات الصيرفة كلها treasuryManagerProcedure(["manager","accountant"],"treasury","FULL") في الخادم —
-  // منح treasury=READ يفتح الشاشة قراءةً لكن الخادم يرفض التنفيذ بـ403 ⇒ نعطّل أزرار التنفيذ
-  // بنفس دالّة الخادم moduleAccessAllowed (لا قائمة أدوار حرفية) فلا تباعُد — نمط InvoiceDetail.
+  const isAdmin = me.data?.role === "admin" || me.data?.isOwner === true;
+  const depositPerm = useOperationPermission("exchange.deposit");
+  const withdrawPerm = useOperationPermission("exchange.withdraw");
+  const buyUsdPerm = useOperationPermission("exchange.buyUsd");
+  const approveDepositPerm = useOperationPermission("exchange.approveDeposit");
   const canWrite = !!me.data?.role &&
     moduleAccessAllowed(me.data.role as RoleKey, (me.data.permissionsOverride ?? null) as PermissionMap | null, "treasury", "FULL", ["manager", "accountant"]);
+  const canDeposit = canWrite && depositPerm.allowed;
+  const canWithdraw = canWrite && withdrawPerm.allowed;
+  const canBuyUsd = canWrite && buyUsdPerm.allowed;
+  const canApproveDeposit = canWrite && approveDepositPerm.allowed;
+  const canSelectBranch = isAdmin || (canWrite && me.data?.branchId == null);
+  const effBranch = canSelectBranch ? branchId : (me.data?.branchId ?? branchId);
 
-  const onErr = (e: any, retry: () => void) => {
-    if (e?.data?.code === "PRECONDITION_FAILED") {
+  const onErr = (e: any, retry?: () => void) => {
+    if (e?.data?.code === "PRECONDITION_FAILED" && retry) {
       setWarn(e.message);
-      pendingRetry = retry;
+      pendingRetryRef.current = retry;
       return;
     }
     notify.err(e.message);
   };
-  const reset = () => { setAmount(""); setDepositRate(""); setUsdAmount(""); setRate(""); setNotes(""); setWarn(null); };
+  const reset = () => { setAmount(""); setUsdAmount(""); setRate(""); setNotes(""); setWarn(null); pendingRetryRef.current = null; };
   const afterOk = (msg: string) => {
     notify.ok(msg);
     reset();
@@ -79,7 +87,10 @@ export default function ExchangeOperations() {
     },
     onError: (e) => notify.err(e.message),
   });
-  const withdraw = trpc.exchange.withdraw.useMutation({ onSuccess: () => afterOk("تمّ السحب"), onError: (e) => onErr(e, () => doWithdraw(true)) });
+  const withdraw = trpc.exchange.withdraw.useMutation({
+    onSuccess: () => afterOk("تمّ السحب"),
+    onError: (e) => onErr(e, currency === "IQD" ? () => doWithdraw(true) : undefined),
+  });
   const buyUsd = trpc.exchange.buyUsd.useMutation({ onSuccess: (r) => afterOk(`تمّ شراء الدولار — متوسط الكلفة الجديد ${r.newRate}`), onError: (e) => onErr(e, () => doBuyUsd(true)) });
 
   // اعتماد ثانٍ (SOD، تدقيق ٢٥/٧) لإيداع الدولار المباشر المعلّق: طابور + اعتماد (الخادم يرفض اعتماد المُنشئ لسنده).
@@ -101,13 +112,11 @@ export default function ExchangeOperations() {
   const doDeposit = () => {
     if (!guard()) return;
     if (!isMoneyStr(amount)) { notify.err("أدخل مبلغاً صحيحاً"); return; }
-    if (currency === "USD" && !isRateStr(depositRate)) { notify.err("أدخل سعراً مرجعياً صحيحاً لإيداع الدولار"); return; }
     deposit.mutate({
       exchangeHouseId: houseId,
       branchId: effBranch,
       amount,
       currency,
-      exchangeRate: currency === "USD" ? depositRate : undefined,
       notes: notes || undefined,
       clientRequestId: newClientRequestId("exdep"),
     });
@@ -209,10 +218,15 @@ export default function ExchangeOperations() {
           </div>
           <div>
             <label className="text-xs text-muted-foreground mb-1 block">الفرع</label>
-            <AppSelect className={`${selectCls} w-full`} value={String(effBranch)} onValueChange={(value) => setBranchId(Number(value))} disabled={!isAdmin}>
-              <option value={0}>— اختر —</option>
-              {(branches.data ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </AppSelect>
+            <ScopedBranchSelect
+              className={`${selectCls} w-full`}
+              user={canSelectBranch ? { ...me.data, role: "admin" } : me.data}
+              branches={branches.data}
+              value={String(effBranch)}
+              onValueChange={(value) => setBranchId(Number(value))}
+              allOptionValue="0"
+              allOptionLabel="— اختر —"
+            />
           </div>
         </div>
 
@@ -261,31 +275,18 @@ export default function ExchangeOperations() {
               <label className="text-xs text-muted-foreground mb-1 block">مبلغ الإيداع ({currency === "USD" ? "$" : "د.ع"})</label>
               <MoneyInput value={amount} onChange={setAmount} placeholder="0.00" />
             </div>
-            {currency === "USD" ? (
-              <div>
-                <label className="text-xs text-muted-foreground mb-1 block">سعر مرجعي (دينار/دولار)</label>
-                <MoneyInput value={depositRate} onChange={setDepositRate} decimals={4} placeholder="1450" />
-              </div>
-            ) : (
-              <div>
-                <label className="text-xs text-muted-foreground mb-1 block">ملاحظات</label>
-                <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
-              </div>
-            )}
-            {currency === "USD" && (
-              <div className="sm:col-span-2">
-                <label className="text-xs text-muted-foreground mb-1 block">ملاحظات</label>
-                <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
-              </div>
-            )}
+            <div>
+              <label className="text-xs text-muted-foreground mb-1 block">ملاحظات</label>
+              <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
+            </div>
             <div className="sm:col-span-2">
-              <Button onClick={doDeposit} disabled={pending || !canWrite} className="gap-1.5">
+              <Button onClick={doDeposit} disabled={pending || !canDeposit} className="gap-1.5">
                 <ArrowDownToLine className="h-4 w-4" />
                 {pending ? "جارٍ…" : currency === "IQD" ? "رفع طلب الإيداع" : "تنفيذ الإيداع"}
               </Button>
               <p className="text-[11px] text-muted-foreground mt-1.5">
                 {currency === "USD"
-                  ? "دولار مباشر لمحفظة الصيرفة الدولارية (لا يمسّ رصيدنا الديناري إطلاقاً). السعر المرجعي يُحدّث متوسط كلفة المحفظة (WAVG)."
+                  ? "دولار مباشر من حيازة الفرع الدولارية إلى محفظة الصيرفة الدولارية بكلفة الحيازة الدفترية (WAVG) دون المساس بالرصيد الديناري."
                   : "يُنشئ طلب صرف من خزينة الفرع. لا يخرج النقد ولا يزيد رصيد الصيرفة قبل اعتماد مالكٍ آخر من شاشة سندات الصرف."}
               </p>
             </div>
@@ -303,7 +304,7 @@ export default function ExchangeOperations() {
               <Input value={notes} onChange={(e) => setNotes(e.target.value)} />
             </div>
             <div className="sm:col-span-2">
-              <Button onClick={() => doWithdraw(false)} disabled={pending || !canWrite} className="gap-1.5">
+              <Button onClick={() => doWithdraw(false)} disabled={pending || !canWithdraw} className="gap-1.5">
                 <ArrowUpFromLine className="h-4 w-4" />{pending ? "جارٍ…" : "تنفيذ السحب"}
               </Button>
               <p className="text-[11px] text-muted-foreground mt-1.5">
@@ -332,7 +333,12 @@ export default function ExchangeOperations() {
               </div>
             </div>
             <div className="sm:col-span-3">
-              <Button onClick={() => doBuyUsd(false)} disabled={pending || !canWrite} className="gap-1.5">
+              {canWrite && !canBuyUsd && (
+                <p className="text-xs text-muted-foreground mb-2">
+                  حسابك لا يملك صلاحية تثبيت وتحديث اسعار الصرف لشراء الدولار.
+                </p>
+              )}
+              <Button onClick={() => doBuyUsd(false)} disabled={pending || !canBuyUsd} className="gap-1.5">
                 <DollarSign className="h-4 w-4" />{pending ? "جارٍ…" : "تنفيذ الشراء"}
               </Button>
               <p className="text-[11px] text-muted-foreground mt-1.5">
@@ -347,8 +353,8 @@ export default function ExchangeOperations() {
             <div className="text-sm font-semibold text-[var(--sem-warn)] mb-1">تحذير: الرصيد قد يصبح سالباً</div>
             <div className="text-xs text-[var(--sem-warn)] mb-3">{warn}</div>
             <div className="flex justify-end gap-2">
-              <Button variant="outline" size="sm" onClick={() => setWarn(null)}>إلغاء</Button>
-              <Button size="sm" onClick={() => { setWarn(null); pendingRetry?.(); }} disabled={pending}>متابعة على أيّ حال</Button>
+              <Button variant="outline" size="sm" onClick={() => { setWarn(null); pendingRetryRef.current = null; }}>إلغاء</Button>
+              <Button size="sm" onClick={() => { const fn = pendingRetryRef.current; setWarn(null); pendingRetryRef.current = null; fn?.(); }} disabled={pending}>متابعة على أيّ حال</Button>
             </div>
           </div>
         )}
@@ -396,7 +402,7 @@ export default function ExchangeOperations() {
                   size="sm"
                   variant="outline"
                   onClick={() => approveDep.mutate({ txnId: Number(p.id) })}
-                  disabled={approveDep.isPending || !canWrite}
+                  disabled={approveDep.isPending || !canApproveDeposit}
                   className="gap-1.5"
                 >
                   <Check className="h-3.5 w-3.5" aria-hidden />اعتماد
@@ -409,6 +415,3 @@ export default function ExchangeOperations() {
     </div>
   );
 }
-
-// مرجع دالّة إعادة المحاولة بعد تأكيد التجاوز (خارج الحالة لتفادي إعادة الإنشاء).
-let pendingRetry: (() => void) | null = null;

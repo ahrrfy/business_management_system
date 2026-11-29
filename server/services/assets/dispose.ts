@@ -4,6 +4,7 @@ import { appErrorMessage } from "@shared/errors";
 import Decimal from "decimal.js";
 import { and, eq, isNull } from "drizzle-orm";
 import {
+  accrualObligations,
   assetCustodyLog,
   fixedAssets,
   receipts,
@@ -19,7 +20,8 @@ import {
   type PostingSourceComponents,
 } from "../accounting/postingEngine";
 import { postEntry } from "../ledgerService";
-import { money, toDbMoney } from "../money";
+import { money, toDateStr, toDbMoney } from "../money";
+import { computeSignature, nextVoucherNumber } from "../voucher/helpers";
 import { type Actor, withTx } from "../tx";
 import { companyBranchScope } from "../companyBranchScope";
 import { computeDepreciation } from "./depreciation";
@@ -189,8 +191,35 @@ export async function disposeAsset(
         code: "BAD_REQUEST",
         message: appErrorMessage({
           what: "تعذر استبعاد الأصل",
-          why: "الأصل مُستبعَد أو خارج الخدمة مسبقاً",
+          why: "الأصل مستبعد أو خارج الخدمة مسبقا",
           doThis: "تحقق من حالة الأصل في سجل الأصول الثابتة؛ لا يمكن إخراج أصل مستبعد أو مشطوب مرة ثانية",
+        }),
+      });
+    }
+    const obligations = await tx
+      .select({
+        id: accrualObligations.id,
+        status: accrualObligations.status,
+      })
+      .from(accrualObligations)
+      .where(eq(accrualObligations.assetId, assetId))
+      .for("update");
+    const pendingObligation = obligations.find((ob) =>
+      [
+        "ACCRUED_UNPAID",
+        "PAYMENT_PENDING",
+        "CORRECTION_PENDING",
+        "REFUND_PENDING",
+      ].includes(ob.status),
+    );
+    if (pendingObligation) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذر استبعاد أو بيع الأصل الثابت",
+          why: "لا يزال على الأصل التزام استحواذ أو صيانة غير مسوى أو سند صرف معلق أو قيد تصحيح",
+          doThis:
+            "أكمل تسوية التزام الأصل واعتماد سند صرفه أو معالجة التصحيح المعلق أولا ثم أعد الاستبعاد",
         }),
       });
     }
@@ -280,16 +309,54 @@ export async function disposeAsset(
 
     // (أ) النقد المتحصّل: إيصال IN (خزينة) + قيد PAYMENT_IN ⇒ النقد مرئيّ في الدفتر والخزينة (لا يُجيَّب).
     if (proceeds.gt(0)) {
+      if (branchId == null) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذر تسجيل تحصيل بيع الأصل الثابت",
+            why: "بيع الأصل نقدا يتطلب فرعا محددا لتوثيق سند قبض الخزينة",
+            doThis: "انقل الأصل إلى فرع تشغيلي محدد أو نفذ البيع بحساب مرتبط بفرع",
+          }),
+        });
+      }
+      const disposalVoucherNumber = await nextVoucherNumber(tx, "RECEIPT", branchId);
+      const disposalVoucherDate = toDateStr(entryDate);
+      const disposalDescription = `تحصيل بيع أصل ثابت ${a.code} — ${a.name}`;
       const rRes = await tx.insert(receipts).values({
         branchId,
         cashBucket: "TREASURY",
         direction: "IN",
         amount: toDbMoney(proceeds),
         paymentMethod: "CASH",
+        voucherNumber: disposalVoucherNumber,
+        voucherDate: new Date(`${disposalVoucherDate}T00:00:00.000Z`),
+        referenceNumber: `ASSET-DISP:${assetId}`,
+        partyType: "OTHER",
+        counterpartyName: (input as { buyer?: string | null }).buyer?.trim() || "مشتري أصل ثابت",
+        description: disposalDescription,
         status: "COMPLETED",
+        approvalStatus: "APPROVED",
+        approvedBy: actor.userId,
+        approvedAt: new Date(),
         createdBy: actor.userId,
       });
       const receiptId = extractInsertId(rRes);
+      const disposalSig = computeSignature({
+        id: receiptId,
+        amount: toDbMoney(proceeds),
+        partyType: "OTHER",
+        partyId: null,
+        paymentMethod: "CASH",
+        voucherDate: disposalVoucherDate,
+        voucherNumber: disposalVoucherNumber,
+        createdBy: actor.userId,
+        approvedBy: actor.userId,
+        branchId,
+      });
+      await tx
+        .update(receipts)
+        .set({ signatureHash: disposalSig })
+        .where(eq(receipts.id, receiptId));
       const proceedsLines = gain.isZero()
         ? fullDisposalLines(
             purchaseValue,

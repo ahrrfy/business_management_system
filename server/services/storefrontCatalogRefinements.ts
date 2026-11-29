@@ -28,7 +28,7 @@ export function matchesStorefrontRefinements(
 ): boolean {
   if (input.brand?.trim() && product.brand?.trim() !== input.brand.trim())
     return false;
-  const price = money(product.salePrice ?? product.price ?? "0");
+  const rawPrice = product.salePrice ?? product.price;
   switch (input.priceFilter) {
     case "ON_SALE":
       return (
@@ -37,11 +37,11 @@ export function matchesStorefrontRefinements(
         money(product.salePrice).lt(product.price)
       );
     case "UNDER_5000":
-      return price.lt(5000);
+      return rawPrice != null && money(rawPrice).lt(5000);
     case "FROM_5000_TO_15000":
-      return price.gte(5000) && price.lte(15000);
+      return rawPrice != null && money(rawPrice).gte(5000) && money(rawPrice).lte(15000);
     case "OVER_15000":
-      return price.gt(15000);
+      return rawPrice != null && money(rawPrice).gt(15000);
     default:
       return true;
   }

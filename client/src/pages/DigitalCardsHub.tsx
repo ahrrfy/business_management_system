@@ -7,7 +7,6 @@ const DigitalOfferings = lazy(() => import("@/pages/digitalCards/DigitalOffering
 const DigitalPricing = lazy(() => import("@/pages/digitalCards/DigitalPricing"));
 const DigitalProviders = lazy(() => import("@/pages/digitalCards/DigitalProviders"));
 const DigitalReview = lazy(() => import("@/pages/digitalCards/DigitalReview"));
-const DigitalSubscriptions = lazy(() => import("@/pages/digitalCards/DigitalSubscriptions"));
 const DigitalWallets = lazy(() => import("@/pages/digitalCards/DigitalWallets"));
 
 // Each tab summarizes its own operations; action controls still check their exact path.
@@ -18,7 +17,6 @@ const TABS: HubTab[] = [
   // المراجعة قبل التعريفات: عملياتٌ عالقة تنتظر قراراً، وتأخيرها يُجمّد رصيد محفظة.
   { value: "review", label: "عمليات تحتاج معالجة", Component: DigitalReview },
   { value: "offerings", label: "البطاقات والاشتراكات", Component: DigitalOfferings },
-  { value: "subscriptions", label: "مبيعات الاشتراكات", Component: DigitalSubscriptions },
   { value: "providers", label: "المزوّدون", Component: DigitalProviders },
   { value: "wallets", label: "أرصدة أجهزة المزوّدين", Component: DigitalWallets },
 ];
@@ -30,7 +28,6 @@ export default function DigitalCardsHub() {
     pricing: ["pricing.getMorningSheet", "pricing.mismatchReports", "pricing.saveDraft", "pricing.publish", "pricing.copyPrevious", "pricing.approveMismatch", "pricing.rejectMismatch", "pricing.cancelDraft", "pricing.approveBigChange"],
     review: ["sales.needsReview", "sales.reviewDetails", "sales.requestReviewResolution", "sales.approveReviewResolution", "sales.rejectReviewResolution", "wallets.reconciliations", "sales.expireStale"],
     offerings: ["offerings.list", "offerings.get", "offerings.create", "offerings.update", "offerings.toggle"],
-    subscriptions: ["subscriptions.list"],
     providers: ["providers.list", "providers.create", "providers.update", "providers.toggle", "providers.applyLogoToOfferings"],
     wallets: ["wallets.list", "wallets.statement", "wallets.create", "wallets.update", "wallets.deposit", "wallets.withdraw", "wallets.reconcile", "wallets.requestAdjustment", "wallets.approveAdjustment", "wallets.rejectAdjustment"],
   };

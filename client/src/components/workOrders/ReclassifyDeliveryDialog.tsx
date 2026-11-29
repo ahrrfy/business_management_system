@@ -14,10 +14,16 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Store, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { AppSelect } from "@/components/ui/AppSelect";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { IntlPhoneInput } from "@/components/form/IntlPhoneInput";
+import {
+  ManagerApprovalDialog,
+  type ManagerApprovalInput,
+} from "@/components/reception/ManagerApprovalDialog";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { fmt } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
@@ -40,9 +46,11 @@ export interface ReclassifyPayload {
   hasDelivery: boolean;
   deliveryAddress?: string | null;
   deliveryPhone?: string | null;
+  deliveryRegionId?: number | null;
   deliveryCost?: string | null;
   confirmFeeRefund?: boolean;
   refundShiftId?: number | null;
+  managerApproval?: ManagerApprovalInput;
 }
 
 export function ReclassifyDeliveryDialog({
@@ -62,6 +70,7 @@ export function ReclassifyDeliveryDialog({
   const [cost, setCost] = useState("0");
   const [confirmRefund, setConfirmRefund] = useState(false);
   const [refundShiftId, setRefundShiftId] = useState<number | null>(null);
+  const [showManagerApproval, setShowManagerApproval] = useState(false);
 
   const feeHeldQ = trpc.workOrders.deliveryFeeHeld.useQuery(
     { workOrderId: order?.id ?? 0 },
@@ -79,12 +88,14 @@ export function ReclassifyDeliveryDialog({
       setCost(order.deliveryCost ?? "0");
       setConfirmRefund(false);
       setRefundShiftId(null);
+      setShowManagerApproval(false);
     }
   }, [order?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const mustRefundFee = !hasDelivery && heldNet > 0;
   const drawerShifts = feeHeldQ.data?.openShifts ?? [];
   const needShiftPick = mustRefundFee && heldCashNet > 0 && drawerShifts.length > 1;
+  const requiresManagerApproval = mustRefundFee && heldCashNet > 0 && Boolean(feeHeldQ.data?.requiresManagerApproval);
 
   if (!order) return null;
   const originalHasDelivery = !!order.hasDelivery;
@@ -92,30 +103,38 @@ export function ReclassifyDeliveryDialog({
   const priceMayHaveChanged =
     hasDelivery !== originalHasDelivery || (hasDelivery && cost !== originalCost);
 
+  const buildPayload = (approval?: ManagerApprovalInput): ReclassifyPayload => ({
+    hasDelivery,
+    deliveryAddress: hasDelivery ? address.trim() : null,
+    deliveryPhone: hasDelivery ? (phone.trim() || null) : null,
+    deliveryRegionId: hasDelivery ? undefined : null,
+    deliveryCost: hasDelivery ? cost || "0" : "0",
+    confirmFeeRefund: mustRefundFee ? true : undefined,
+    refundShiftId:
+      mustRefundFee && heldCashNet > 0
+        ? (refundShiftId ?? (drawerShifts.length === 1 ? drawerShifts[0]!.shiftId : undefined))
+        : undefined,
+    ...(approval ? { managerApproval: approval } : {}),
+  });
+
   const submit = () => {
     if (hasDelivery && !address.trim()) {
       notify.err("عنوان التوصيل مطلوب عند تفعيل التوصيل");
       return;
     }
     if (mustRefundFee && !confirmRefund) {
-      notify.err("أكّد تسليم أمانة الأجرة للزبون أولاً");
+      notify.err("اكد تسليم امانة الاجرة للزبون اولا");
       return;
     }
     if (needShiftPick && refundShiftId == null) {
-      notify.err("اختر درج الردّ النقديّ");
+      notify.err("اختر درج الرد النقدي");
       return;
     }
-    onConfirm({
-      hasDelivery,
-      deliveryAddress: hasDelivery ? address.trim() : null,
-      deliveryPhone: phone.trim() || null,
-      deliveryCost: hasDelivery ? cost || "0" : "0",
-      confirmFeeRefund: mustRefundFee ? true : undefined,
-      refundShiftId:
-        mustRefundFee && heldCashNet > 0
-          ? (refundShiftId ?? (drawerShifts.length === 1 ? drawerShifts[0]!.shiftId : undefined))
-          : undefined,
-    });
+    if (requiresManagerApproval) {
+      setShowManagerApproval(true);
+      return;
+    }
+    onConfirm(buildPayload());
   };
 
   return (
@@ -210,19 +229,19 @@ export function ReclassifyDeliveryDialog({
                 <Label className="text-[11px] text-[var(--sem-warn)]">
                   أكثر من درجٍ مفتوح — من أيّ درجٍ يخرج النقد؟
                 </Label>
-                <select
-                  aria-label="درج ردّ الأمانة النقدي"
-                  className="h-9 w-full rounded-md border bg-card px-2 text-xs font-bold"
+                <AppSelect
+                  aria-label="درج رد الامانة النقدي"
+                  className="h-9 w-full text-xs font-bold"
                   value={refundShiftId != null ? String(refundShiftId) : ""}
-                  onChange={(e) => setRefundShiftId(e.target.value ? Number(e.target.value) : null)}
+                  onValueChange={(val) => setRefundShiftId(val ? Number(val) : null)}
                 >
-                  <option value="">اختر الدرج…</option>
+                  <option value="">اختر الدرج...</option>
                   {drawerShifts.map((sh) => (
                     <option key={sh.shiftId} value={String(sh.shiftId)}>
                       {sh.userName} — وردية #{sh.shiftId}
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </div>
             )}
             <label className="flex items-center gap-2 text-xs font-bold text-[var(--sem-warn)]">
@@ -247,10 +266,21 @@ export function ReclassifyDeliveryDialog({
             onClick={submit}
             disabled={pending || (mustRefundFee && !confirmRefund)}
           >
-            {pending ? "جارٍ…" : "حفظ"}
+            {pending ? ACTION_LABELS.saving : "حفظ"}
           </Button>
         </div>
       </div>
+      {showManagerApproval && (
+        <ManagerApprovalDialog
+          title="اعتماد مدير — رد امانة اجرة التوصيل"
+          description="رد امانة الاجرة النقدية عبر وردية اخرى او بعد اغلاق وردية القبض يتطلب اعتماد مدير مختلف."
+          onCancel={() => setShowManagerApproval(false)}
+          onApprove={(approval) => {
+            setShowManagerApproval(false);
+            onConfirm(buildPayload(approval));
+          }}
+        />
+      )}
     </div>
   );
 }

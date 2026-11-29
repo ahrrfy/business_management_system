@@ -202,7 +202,9 @@ export function isAllowedGoogleMapsResolveUrl(rawUrl: string): boolean {
     if (parsed.port && parsed.port !== "443") return false;
     const host = parsed.hostname.toLowerCase();
     if (!ALLOWED_GOOGLE_MAPS_SHORT_HOSTS.includes(host)) return false;
-    if (host === "goo.gl" && !parsed.pathname.startsWith("/maps")) return false;
+    if (host === "goo.gl" || host === "www.google.com" || host === "google.com") {
+      return parsed.pathname === "/maps" || parsed.pathname.startsWith("/maps/");
+    }
     return parsed.pathname.length > 1;
   } catch {
     return false;

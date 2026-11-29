@@ -429,6 +429,9 @@ export async function getShelfBeneficiariesStats(options?: {
     }
 
     const slots = [
+      { h: 0, label: "12:00 ص - 3:00 ص" },
+      { h: 3, label: "3:00 ص - 6:00 ص" },
+      { h: 6, label: "6:00 ص - 9:00 ص" },
       { h: 9, label: "9:00 ص - 12:00 م" },
       { h: 12, label: "12:00 م - 3:00 م" },
       { h: 15, label: "3:00 م - 6:00 م" },

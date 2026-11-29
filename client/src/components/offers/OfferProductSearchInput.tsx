@@ -86,6 +86,7 @@ export function OfferProductSearchInput({
   const [warning, setWarning] = useState<string | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [checkedIds, setCheckedIds] = useState<Set<number>>(new Set());
+  const checkedProductsRef = useRef<Map<number, { product: any; matchedQuery: string }>>(new Map());
 
   // Auto-focus & Persistent Focus retention engine
   const ensureFocus = useCallback(() => {
@@ -114,6 +115,15 @@ export function OfferProductSearchInput({
       staleTime: 5000,
     }
   );
+
+  useEffect(() => {
+    const activeQ = debouncedQuery.trim();
+    for (const p of searchQ.data ?? []) {
+      if (checkedIds.has(p.variantId)) {
+        checkedProductsRef.current.set(p.variantId, { product: p, matchedQuery: activeQ });
+      }
+    }
+  }, [searchQ.data, checkedIds, debouncedQuery]);
 
   const buildOfferItem = useCallback((product: any, matchedBarcode?: string): SelectedOfferItem | null => {
     const units = product.units ?? [];
@@ -183,6 +193,7 @@ export function OfferProductSearchInput({
       }
 
       onAddItem(newItem);
+      checkedProductsRef.current.delete(product.variantId);
       setCheckedIds((prev) => {
         if (!prev.has(product.variantId)) return prev;
         const next = new Set(prev);
@@ -202,27 +213,36 @@ export function OfferProductSearchInput({
   );
 
   const handleBatchAdd = useCallback(() => {
-    const rows = (searchQ.data ?? []).filter(
-      (p) => checkedIds.has(p.variantId) && !selectedItems.some((i) => i.variantId === p.variantId)
-    );
-    if (rows.length === 0) return;
     const activeQ = debouncedQuery.trim();
-    const built = rows.map((p) => buildOfferItem(p, activeQ)).filter((x): x is SelectedOfferItem => x != null);
+    const currentByVariant = new Map<number, any>();
+    for (const p of searchQ.data ?? []) {
+      currentByVariant.set(p.variantId, p);
+    }
+    const built: SelectedOfferItem[] = [];
+    for (const variantId of Array.from(checkedIds)) {
+      if (selectedItems.some((i) => i.variantId === variantId)) continue;
+      const cached = checkedProductsRef.current.get(variantId);
+      const product = currentByVariant.get(variantId) ?? cached?.product;
+      if (!product) continue;
+      const item = buildOfferItem(product, cached?.matchedQuery ?? activeQ);
+      if (item) built.push(item);
+    }
     if (built.length === 0) return;
     if (onAddItems) {
       onAddItems(built);
     } else {
       for (const item of built) onAddItem(item);
     }
+    checkedProductsRef.current.clear();
     setCheckedIds(new Set());
     setWarning(null);
     playAudioFeedback("scan");
     ensureFocus();
   }, [searchQ.data, checkedIds, selectedItems, debouncedQuery, buildOfferItem, onAddItems, onAddItem, ensureFocus]);
 
-  // Execute fast barcode lookup
+  // Execute fast barcode lookup (strictly for scanner burst or exact single barcode match)
   const executeBarcodeLookup = useCallback(
-    async (code: string) => {
+    async (code: string, isScannerBurst = false) => {
       const cleanCode = code.trim();
       if (!cleanCode) return;
 
@@ -236,13 +256,32 @@ export function OfferProductSearchInput({
         if (!results || results.length === 0) {
           setWarning("لم يتم العثور على الصنف");
           playAudioFeedback("error");
-          setQuery("");
+          if (isScannerBurst) setQuery("");
           ensureFocus();
           return;
         }
 
-        // Add the top matched product
-        handleAddProduct(results[0], cleanCode);
+        const normScan = normalizeBarcodeScannerInput(cleanCode);
+        const exactMatches = results.filter((p: any) =>
+          (p.units ?? []).some((u: any) => {
+            if (u.barcode && normalizeBarcodeScannerInput(String(u.barcode)) === normScan) return true;
+            return Array.isArray(u.altBarcodes) && u.altBarcodes.some((alt: string) => normalizeBarcodeScannerInput(String(alt)) === normScan);
+          }),
+        );
+
+        if (isScannerBurst) {
+          handleAddProduct(exactMatches[0] ?? results[0], cleanCode);
+          return;
+        }
+
+        if (exactMatches.length === 1) {
+          handleAddProduct(exactMatches[0], cleanCode);
+          return;
+        }
+
+        // Manual text search on Enter: keep dropdown open so user picks intentionally instead of adding results[0] blindly.
+        setDebouncedQuery(cleanCode);
+        setIsOpen(true);
       } catch {
         setWarning("حدث خطأ أثناء البحث عن الصنف");
         playAudioFeedback("error");
@@ -259,10 +298,11 @@ export function OfferProductSearchInput({
     if (e.key === "Enter") {
       e.preventDefault();
       const flushRes = detectorRef.current.flush();
-      const codeToSearch = flushRes.accepted && flushRes.code ? flushRes.code : query.trim();
+      const isBurst = Boolean(flushRes.accepted && flushRes.code);
+      const codeToSearch = isBurst ? flushRes.code! : query.trim();
 
       if (codeToSearch) {
-        void executeBarcodeLookup(codeToSearch);
+        void executeBarcodeLookup(codeToSearch, isBurst);
       }
       return;
     }

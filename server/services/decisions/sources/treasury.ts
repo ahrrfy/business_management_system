@@ -810,8 +810,16 @@ export const cashVarianceSource: DecisionSource = {
       .filter((r) => !sodHidden({ blocked: [r.proposedByUserId], actor, trigger: "ERASE_EFFECT" }))
       .map((r) => {
         const shortage = Number(r.variance) < 0;
+        const evDoc = r.evidenceDocument;
         const operationalContext: DecisionOperationalContext = {
           badgeLabel: shortage ? "عجز نقد وردية" : "فائض نقد وردية",
+          sourceDocument: {
+            type: "مرفق الاثبات",
+            number: evDoc
+              ? `${evDoc.fileName} (${Math.max(1, Math.round(evDoc.byteLength / 1024))} KB)`
+              : `حالة #${r.id}`,
+            href: `/treasury?tab=cash-variance&caseId=${r.id}`,
+          },
           underlyingParty: r.responsibleNameSnapshot
             ? {
                 type: "EMPLOYEE",
@@ -825,12 +833,18 @@ export const cashVarianceSource: DecisionSource = {
             { label: "المبلغ المتوقع", value: `${r.expectedAmount} د.ع` },
             { label: "المعدود فعلياً", value: `${r.actualAmount} د.ع` },
             { label: "الفارق النهائي", value: `${r.variance} د.ع` },
+            {
+              label: "ملف الاثبات وبصمته",
+              value: evDoc
+                ? `${evDoc.fileName} · SHA256:${evDoc.sha256.slice(0, 12)}`
+                : r.evidenceReference,
+            },
           ],
           smartNotice: {
             tone: shortage ? "warn" : "info",
             text: shortage
-              ? "اعتماد عجز النقد يسجل فارقاً سالباً ويحمّل المسؤولية المالية للموظف أو حساب تسوية العجز."
-              : "اعتماد زيادة النقد يثبت الفائض لصالح أرباح/تسويات الصندوق.",
+              ? "اعتماد عجز النقد يسجل فارقا سالبا ويحمل المسؤولية المالية للموظف او حساب تسوية العجز."
+              : "اعتماد زيادة النقد يقيد الفائض في حساب التزام معلق (OTHER_LIABILITY) ولا يسجله ايرادا او ربحا حتى تثبت تسويته.",
           },
         };
 

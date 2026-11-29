@@ -9,7 +9,12 @@ import { PeriodFilter, DEFAULT_PERIOD, type PeriodValue } from "@/components/rep
 import { DataTable } from "@/components/data-table/DataTable";
 import { ErrorState } from "@/components/PageState";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  ScopedBranchSelect,
+  canUserCrossBranches,
+  resolveScopedBranchFilter,
+  resolveScopedBranchLabel,
+} from "@/components/form/ScopedBranchSelect";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { fmtAr } from "@/lib/money";
 import { exportRows } from "@/lib/export";
@@ -30,7 +35,7 @@ export default function AttendanceReport() {
   const [employeeId, setEmployeeId] = useState<number | "">("");
   // اسم الموظف المختار — يُلتقط لحظة الاختيار من نتيجة البحث، بلا استعلامٍ إضافي لجلبه.
   const [empName, setEmpName] = useState("");
-  const [branchId, setBranchId] = useState<number | "">("");
+  const [branchId, setBranchId] = useState<string>("");
 
   /*
    * منتقي الموظف كان `employees.list({limit:200})` عارياً — يقتطع صامتاً فوق ٢٠٠ موظف (لا
@@ -56,20 +61,26 @@ export default function AttendanceReport() {
   // فلتر الفرع — للمرتفعين العابرين للفروع فقط (نمط Invoices.tsx: hr/READ لا يحمل عزل فروعٍ
   // أصلاً لأي دور، فهذا مجرّد تضييقٍ اختياريّ لا صلاحيةٍ جديدة).
   const me = trpc.auth.me.useQuery();
-  const isElevated = me.data?.role === "admin" || me.data?.role === "manager";
-  const branches = trpc.branches.list.useQuery(undefined, { enabled: isElevated });
+  const canSelectAnyBranch =
+    canUserCrossBranches(me.data) ||
+    ((me.data?.role === "accountant" || me.data?.role === "auditor") &&
+      me.data?.branchId == null);
+  const branchActor = canSelectAnyBranch && me.data ? { ...me.data, role: "admin" } : me.data;
+  const branches = trpc.branches.list.useQuery();
+  const effectiveBranchId = resolveScopedBranchFilter(branchActor, branchId);
 
   const q = trpc.attendance.report.useQuery({
     from: period.from,
     to: period.to,
     employeeId: employeeId ? Number(employeeId) : undefined,
-    branchId: isElevated && branchId ? Number(branchId) : undefined,
+    branchId: effectiveBranchId,
   });
 
   const rows = q.data?.rows ?? [];
   const totals = q.data?.totals;
   const periodLabel = `${period.from} — ${period.to}`;
   const empLabel = employeeId ? empName || `#${employeeId}` : "الكل";
+  const branchLabel = resolveScopedBranchLabel(branchActor, branches.data, branchId, "كل الفروع");
 
   const kpis: KpiItem[] = totals
     ? [
@@ -134,6 +145,7 @@ export default function AttendanceReport() {
       title: "تقرير الحضور والانصراف",
       headerExtra: [
         { label: "الفترة", value: periodLabel },
+        { label: "الفرع", value: branchLabel },
         { label: "الموظف", value: empLabel },
       ],
       columns: [
@@ -220,20 +232,18 @@ export default function AttendanceReport() {
               </div>
             )}
           </div>
-          {isElevated && (
-            <div className="flex flex-col gap-1">
-              <label className="text-[11px] text-muted-foreground" id="att-report-branch-label">الفرع</label>
-              <AppSelect
-                aria-label="الفرع"
-                className="h-9 w-40"
-                value={branchId === "" ? "" : String(branchId)}
-                onValueChange={(v) => setBranchId(v ? Number(v) : "")}
-              >
-                <option value="">كل الفروع</option>
-                {(branches.data ?? []).map((b) => <option key={b.id} value={String(b.id)}>{b.name}</option>)}
-              </AppSelect>
-            </div>
-          )}
+          <div className="flex flex-col gap-1">
+            <label className="text-[11px] text-muted-foreground" id="att-report-branch-label">الفرع</label>
+            <ScopedBranchSelect
+              ariaLabel="الفرع"
+              className="h-9 w-40"
+              user={branchActor}
+              branches={branches.data}
+              value={branchId}
+              onValueChange={setBranchId}
+              allOptionLabel="كل الفروع"
+            />
+          </div>
         </div>
       }
     >

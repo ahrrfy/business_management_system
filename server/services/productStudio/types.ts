@@ -1,7 +1,5 @@
-import type {
-  productImageJobs,
-  productStudioCampaigns,
-} from "../../../drizzle/schema";
+import type { productImageJobs } from "../../../drizzle/schema";
+import type { StudioCampaignStatus } from "@shared/studioCampaignStatus";
 import type { ServiceOperationAuthority } from "../authorization/operationAuthority";
 
 export const MAX_STUDIO_THUMBNAIL_BYTES = 128 * 1024;
@@ -32,5 +30,4 @@ export interface ProductStudioActor {
 
 export type StudioStatus = typeof productImageJobs.$inferSelect.status;
 export type StudioPriority = typeof productImageJobs.$inferSelect.priority;
-export type StudioCampaignStatus =
-  typeof productStudioCampaigns.$inferSelect.status;
+export type { StudioCampaignStatus };

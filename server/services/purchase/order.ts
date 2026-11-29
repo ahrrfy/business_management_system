@@ -1071,11 +1071,34 @@ export async function createPurchaseOrder(
     // بضاعة الأمانة (§٥-ط، الحارس ١ — أخطر باب ازدواج AP): لا أمر شراء لمورّد من نوع CONSIGNOR —
     // بضاعته تُستلم بسند إيداع لا بأمر شراء (وإلا نشأ دين عند الاستلام + دين ثانٍ عند البيع).
     const [sup] = await tx
-      .select({ kind: suppliers.supplierKind })
+      .select({
+        kind: suppliers.supplierKind,
+        isActive: suppliers.isActive,
+        minOrderAmount: suppliers.minOrderAmount,
+        leadTimeDays: suppliers.leadTimeDays,
+      })
       .from(suppliers)
       .where(eq(suppliers.id, input.supplierId))
       .limit(1);
-    if (sup?.kind === "CONSIGNOR")
+    if (!sup)
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذر انشاء امر الشراء",
+          why: "المورد المحدد غير موجود في السجلات",
+          doThis: "اختر موردا مسجلا ونشطا من قائمة الموردين ثم اعد المحاولة",
+        }),
+      });
+    if (!sup.isActive)
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذر انشاء امر الشراء",
+          why: "المورد المحدد معطل حاليا ولا يقبل اوامر شراء جديدة",
+          doThis: "فعل المورد من شاشة الموردين اولا او اختر موردا نشطا اخر",
+        }),
+      });
+    if (sup.kind === "CONSIGNOR")
       throw new TRPCError({
         code: "BAD_REQUEST",
         message:
@@ -1113,6 +1136,28 @@ export async function createPurchaseOrder(
       rateDeviationReason: input.rateDeviationReason,
       actor,
     });
+    if (sup.minOrderAmount != null && money(sup.minOrderAmount).gt(0) && total.lt(money(sup.minOrderAmount))) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "قيمة امر الشراء اقل من الحد الادنى المعتمد للمورد",
+          why: `اجمالي الامر (${total.toFixed(2)} د.ع) يقل عن الحد الادنى المسجل لبطاقة المورد (${money(sup.minOrderAmount).toFixed(2)} د.ع)`,
+          doThis: "زد كميات الطلب لبلوغ الحد الادنى للمورد او حدث سياسة الحد الادنى في بطاقة المورد",
+        }),
+      });
+    }
+    const resolvedOrderDate =
+      input.orderDate && /^\d{4}-\d{2}-\d{2}$/.test(input.orderDate)
+        ? new Date(`${input.orderDate}T12:00:00.000Z`)
+        : new Date();
+    const expectedDeliveryDate =
+      input.expectedDeliveryDate && /^\d{4}-\d{2}-\d{2}$/.test(input.expectedDeliveryDate)
+        ? new Date(`${input.expectedDeliveryDate}T00:00:00.000Z`)
+        : input.expectedDeliveryDate === null
+          ? null
+          : sup.leadTimeDays != null && Number(sup.leadTimeDays) > 0
+            ? new Date(resolvedOrderDate.getTime() + Number(sup.leadTimeDays) * 86_400_000)
+            : null;
     const settlementType = input.settlementType ?? "CREDIT";
     if (agreedCurrency === "USD" && settlementType === "CASH") {
       throw new TRPCError({
@@ -1136,6 +1181,7 @@ export async function createPurchaseOrder(
       poNumber,
       supplierId: input.supplierId,
       branchId: input.branchId,
+      orderDate: resolvedOrderDate,
       subtotal: subtotal.toFixed(2),
       taxAmount: tax.toFixed(2),
       taxRatePercent: taxRate.toFixed(2),
@@ -1154,6 +1200,7 @@ export async function createPurchaseOrder(
         ? usdInvoiceDiscountVal.toFixed(2)
         : null,
       agreedRate: agreedRateVal ? toDbRate(agreedRateVal) : null,
+      expectedDeliveryDate,
       notes: input.notes ?? null,
       createdBy: actor.userId,
     });
@@ -1168,6 +1215,7 @@ export async function createPurchaseOrder(
       purchaseOrderId,
       actorUserId: actor.userId,
       reason: input.revisionReason?.trim() || "إنشاء أمر الشراء",
+      dueDate: settlementType === "CREDIT" ? (input.dueDate ?? null) : null,
       cashSource: declaredCashSource,
       tender: declaredTender,
     });
@@ -1429,14 +1477,31 @@ export async function updatePurchaseOrder(
 
     // بضاعة الأمانة: تبديل المورّد إلى مودِع أمانة يفتح باب ازدواج AP نفسه الذي يحرسه الإنشاء.
     const [sup] = await tx
-      .select({ kind: suppliers.supplierKind })
+      .select({
+        kind: suppliers.supplierKind,
+        isActive: suppliers.isActive,
+        minOrderAmount: suppliers.minOrderAmount,
+      })
       .from(suppliers)
       .where(eq(suppliers.id, input.supplierId))
       .limit(1);
     if (!sup)
       throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذر تعديل امر الشراء",
+          why: "المورد المحدد غير موجود في السجلات",
+          doThis: "اختر موردا مسجلا ونشطا من قائمة الموردين ثم اعد المحاولة",
+        }),
+      });
+    if (!sup.isActive)
+      throw new TRPCError({
         code: "BAD_REQUEST",
-        message: "المورّد غير موجود",
+        message: appErrorMessage({
+          what: "تعذر تعديل امر الشراء",
+          why: "المورد المحدد معطل حاليا ولا يقبل ربط اوامر شراء",
+          doThis: "فعل المورد من شاشة الموردين اولا او اختر موردا نشطا اخر",
+        }),
       });
     if (sup.kind === "CONSIGNOR")
       throw new TRPCError({
@@ -1473,6 +1538,16 @@ export async function updatePurchaseOrder(
       actor,
       excludePurchaseOrderId: input.purchaseOrderId,
     });
+    if (sup.minOrderAmount != null && money(sup.minOrderAmount).gt(0) && total.lt(money(sup.minOrderAmount))) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "قيمة امر الشراء بعد التعديل اقل من الحد الادنى للمورد",
+          why: `اجمالي الامر (${total.toFixed(2)} د.ع) يقل عن الحد الادنى المسجل لبطاقة المورد (${money(sup.minOrderAmount).toFixed(2)} د.ع)`,
+          doThis: "زد كميات الطلب لبلوغ الحد الادنى للمورد او حدث سياسة الحد الادنى في بطاقة المورد",
+        }),
+      });
+    }
     const effectiveSettlementType = input.settlementType ?? po.settlementType;
     if (agreedCurrency === "USD" && effectiveSettlementType === "CASH") {
       throw new TRPCError({
@@ -1488,11 +1563,23 @@ export async function updatePurchaseOrder(
 
     const previousRevisionId =
       po.currentRevisionId == null ? null : Number(po.currentRevisionId);
+    const nextOrderDate =
+      input.orderDate && /^\d{4}-\d{2}-\d{2}$/.test(input.orderDate)
+        ? new Date(`${input.orderDate}T12:00:00.000Z`)
+        : po.orderDate;
+    const nextExpectedDeliveryDate =
+      input.expectedDeliveryDate !== undefined
+        ? input.expectedDeliveryDate && /^\d{4}-\d{2}-\d{2}$/.test(input.expectedDeliveryDate)
+          ? new Date(`${input.expectedDeliveryDate}T00:00:00.000Z`)
+          : null
+        : po.expectedDeliveryDate;
     await tx
       .update(purchaseOrders)
       .set({
         supplierId: input.supplierId,
         settlementType: effectiveSettlementType,
+        orderDate: nextOrderDate,
+        expectedDeliveryDate: nextExpectedDeliveryDate,
         subtotal: subtotal.toFixed(2),
         taxAmount: tax.toFixed(2),
         taxRatePercent: taxRate.toFixed(2),
@@ -1555,6 +1642,7 @@ export async function updatePurchaseOrder(
       purchaseOrderId: input.purchaseOrderId,
       actorUserId: actor.userId,
       reason: input.revisionReason,
+      dueDate: effectiveSettlementType === "CREDIT" ? (input.dueDate ?? null) : null,
       cashSource: declaredCashSource,
       tender: declaredTender,
     });

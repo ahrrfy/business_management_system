@@ -591,6 +591,12 @@ describe("workOrders.approveCancellationRefund authority", () => {
       expect.objectContaining({
         user: expect.objectContaining({ id: 3, isOwner: true }),
       }),
+      {
+        mode: "EXTERNAL_CONFIRM",
+        alternativeBucket: undefined,
+        refundShiftId: undefined,
+        reason: undefined,
+      },
     );
   });
 

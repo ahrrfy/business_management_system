@@ -61,12 +61,19 @@ export function refundApprovalResult(replayed: boolean): string {
     : "ثُبّت رد العربون وقيد الدفع بعد تأكيد التنفيذ الخارجي.";
 }
 
-export type WorkOrderRefundStatus = "NONE" | "PENDING" | "APPROVED";
+export type WorkOrderRefundStatus = "NONE" | "PENDING" | "APPROVED" | "REJECTED";
 
 export function durableRefundStatusNotice(
   status: WorkOrderRefundStatus,
   amount: string,
 ): { title: string; description: string; awaitingOwner: boolean } | null {
+  if (status === "REJECTED") {
+    return {
+      title: "رفض الرد الخارجي وبانتظار تسوية بديلة",
+      description: `تعذر رد ${amount} د.ع على الوسيلة الاصلية؛ افتح طلبات رد العربون لتنفيذ تسوية بديلة من الخزينة الادارية او درج الاستقبال.`,
+      awaitingOwner: true,
+    };
+  }
   if (status === "PENDING") {
     return {
       title: "ردّ العربون بانتظار اعتماد المالك",

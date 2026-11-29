@@ -49,16 +49,17 @@ function normalizedKey(value: string, label: string): string {
   return normalizedText(value, label, 8, 120);
 }
 
+type DeliveryWriteOffRequestActor = Actor & { requestAuthorized?: boolean };
 type DeliveryWriteOffReviewActor = Actor & { reviewAuthorized?: boolean };
 
-function assertRequestWriteOffAuthority(actor: Actor): void {
-  if (actor.role !== "admin") {
+function assertRequestWriteOffAuthority(actor: DeliveryWriteOffRequestActor): void {
+  if (actor.isOwner !== true && actor.role !== "admin" && actor.role !== "manager" && actor.requestAuthorized !== true) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: appErrorMessage({
-        what: "تعذّر فتح طلب شطب عهدة COD",
-        why: "طلبات شطب عهدة COD محصورة بالمالك أو الأدمن بقرار المالك، وحسابك ليس منهما",
-        doThis: "اطلب من المالك أو الأدمن فتح الطلب من شاشة «مناديب التوصيل»",
+        what: "تعذر فتح طلب شطب عهدة COD",
+        why: "رفع طلبات شطب عهدة COD يتطلب صلاحية مدير الفرع او المالك او الادمن، وهي غير مسندة الى حسابك",
+        doThis: "اطلب من مدير الفرع او المالك او الادمن فتح الطلب من شاشة جهات التوصيل",
       }),
     });
   }
@@ -187,7 +188,7 @@ function exactDecisionReplay(
 }
 
 /** مستند نيّة فقط: لا قيد، لا تغيير فاتورة/إرسالية، ولا خفض عهدة. */
-export async function requestDeliveryCodWriteOff(input: DeliveryWriteOffRequestInput, actor: Actor) {
+export async function requestDeliveryCodWriteOff(input: DeliveryWriteOffRequestInput, actor: DeliveryWriteOffRequestActor) {
   assertRequestWriteOffAuthority(actor);
   const requestKey = normalizedKey(input.requestKey, "مفتاح الطلب");
   const payload = requestPayload(input);
@@ -228,13 +229,13 @@ export async function requestDeliveryCodWriteOff(input: DeliveryWriteOffRequestI
         }),
       });
     }
-    if (party.branchId == null || Number(party.branchId) !== payload.branchId) {
+    if (party.branchId != null && Number(party.branchId) !== payload.branchId) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: appErrorMessage({
-          what: "تعذّر فتح طلب شطب عهدة COD",
-          why: `جهة التوصيل تخصّ فرعاً آخر (فرع ${party.branchId ?? "غير محدَّد"}) لا فرع الطلب (${payload.branchId})`,
-          doThis: "افتح الطلب من فرع الجهة، أو اختر جهةً تخصّ فرع الطلب",
+          what: "تعذر فتح طلب شطب عهدة COD",
+          why: `جهة التوصيل تخص فرعا اخر (فرع ${party.branchId}) لا فرع الطلب (${payload.branchId})`,
+          doThis: "افتح الطلب من فرع الجهة، او اختر جهة تخص فرع الطلب او مشتركة بين الفروع",
         }),
       });
     }

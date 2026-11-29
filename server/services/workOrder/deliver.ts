@@ -178,7 +178,38 @@ export async function deliverWorkOrderInTx(
     // معالجة التسليم المباشر لأمر شغل سبق إصدار فاتورته عند الإسناد للتوصيل ثم أُلغي الإسناد
     // أو أُعيد الطرد إلى READY دون عكس البيع: نسوّي الفاتورة القائمة دون إنشاء فاتورة أو SALE ثانٍ.
     // الترتيب القياسي الصارم للأقفال: workOrders -> shifts -> cashSource -> customers -> invoices.
-    if (wo.invoiceId != null) {
+    const priorInvoicePreview =
+      wo.invoiceId != null
+        ? (
+            await tx
+              .select({
+                id: invoices.id,
+                status: invoices.status,
+                customerId: invoices.customerId,
+                total: invoices.total,
+                returnedTotal: invoices.returnedTotal,
+                paidAmount: invoices.paidAmount,
+              })
+              .from(invoices)
+              .where(eq(invoices.id, Number(wo.invoiceId)))
+              .limit(1)
+          )[0] ?? null
+        : null;
+    if (wo.invoiceId != null && !priorInvoicePreview) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذر تسليم الطلب — الفاتورة المرتبطة غير موجودة",
+          why: `امر الشغل مرتبط بمعرف فاتورة (${Number(wo.invoiceId)}) غير موجود في السجلات`,
+          doThis: "راجع سجل الفواتير المرتبطة بالطلب مع المدير قبل اعادة المحاولة",
+        }),
+      });
+    }
+    const hasLivePriorInvoice =
+      priorInvoicePreview != null && !isDeadInvoiceStatus(priorInvoicePreview.status);
+
+    if (hasLivePriorInvoice) {
+      const invPreview = priorInvoicePreview!;
       const paidNow = money(input.payment?.amount ?? "0");
       let paymentReference = input.payment?.reference?.trim() || null;
       if (paidNow.lt(0)) {
@@ -203,28 +234,6 @@ export async function deliverWorkOrderInTx(
             what: "مرجع عملية البطاقة/التحويل مطلوب",
             why: "وسائل الدفع غير النقدية تتطلّب رقم مرجع لإثبات التحصيل",
             doThis: "أدخل رقم مرجع عملية البطاقة أو التحويل ثم أعد المحاولة",
-          }),
-        });
-      }
-
-      const [invPreview] = await tx
-        .select({
-          id: invoices.id,
-          customerId: invoices.customerId,
-          total: invoices.total,
-          returnedTotal: invoices.returnedTotal,
-          paidAmount: invoices.paidAmount,
-        })
-        .from(invoices)
-        .where(eq(invoices.id, Number(wo.invoiceId)))
-        .limit(1);
-      if (!invPreview) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: appErrorMessage({
-            what: "تعذّر تسليم الطلب — الفاتورة المرتبطة غير موجودة",
-            why: `أمر الشغل مرتبط بمعرّف فاتورة (${Number(wo.invoiceId)}) غير موجود في السجلات`,
-            doThis: "راجع سجل الفواتير المرتبطة بالطلب مع المدير قبل إعادة المحاولة",
           }),
         });
       }
@@ -418,6 +427,16 @@ export async function deliverWorkOrderInTx(
       );
 
       if (paidNow.gt(0)) {
+        if ((input as { enforceExternalPaymentProof?: boolean }).enforceExternalPaymentProof && input.payment!.method !== "CASH" && (!input.payment!.externalPaymentAttemptId || !input.payment!.externalPaymentDeviceId)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذر تسليم امر الشغل بدفعة غير نقدية غير موثقة",
+              why: "التحصيل بوسيلة غير نقدية يتطلب تاكيد محاولة الدفع الخارجي اولا",
+              doThis: "اكد عملية الدفع الخارجي ثم اعد تنفيذ التسليم",
+            }),
+          });
+        }
         const writePriorInvoiceReceipt = async (resolvedRef: string | null) => {
           const rRes = await tx.insert(receipts).values({
             branchId: Number(wo.branchId),
@@ -985,6 +1004,16 @@ export async function deliverWorkOrderInTx(
 
     // Optional payment receipt + PAYMENT_IN entry.
     if (paidNow.gt(0)) {
+      if ((input as { enforceExternalPaymentProof?: boolean }).enforceExternalPaymentProof && input.payment!.method !== "CASH" && (!input.payment!.externalPaymentAttemptId || !input.payment!.externalPaymentDeviceId)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذر تسليم امر الشغل بدفعة غير نقدية غير موثقة",
+            why: "التحصيل بوسيلة غير نقدية يتطلب تاكيد محاولة الدفع الخارجي اولا",
+            doThis: "اكد عملية الدفع الخارجي ثم اعد تنفيذ التسليم",
+          }),
+        });
+      }
       const shiftId = input.payment!.method === "CASH" ? deliveryShiftId : null;
       const writeNewInvoiceReceipt = async (resolvedRef: string | null) => {
         const rRes = await tx.insert(receipts).values({

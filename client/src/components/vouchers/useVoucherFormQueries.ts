@@ -28,6 +28,8 @@ export function useVoucherFormQueries(
     | "invoiceId"
   >,
 ) {
+  const me = trpc.auth.me.useQuery();
+  const isOwner = Boolean(me.data?.isOwner);
   const {
     isReceipt,
     direction,
@@ -143,7 +145,7 @@ export function useVoucherFormQueries(
   // كل OUT طلبٌ بلا أثر حتى ينفّذ مالكٌ آخر «اعتماد وصرف» خادمياً؛ IN يبقى فورياً.
   const amountDec = useMemo(() => moneyInput(amount), [amount]);
 
-  const awaitsOwnerDisbursement = direction === "OUT" && amountDec.gt(0);
+  const awaitsOwnerDisbursement = direction === "OUT" && !isOwner && amountDec.gt(0);
 
   // لا عَتبة مُرفق: المُرفق اختياريّ دائماً (٣١/٧، قرار المالك).
 
@@ -210,6 +212,7 @@ export function useVoucherFormQueries(
     hardBlock,
     treasuryNotice,
     amountDec,
+    isOwner,
     awaitsOwnerDisbursement,
     partyKeyForRecent,
     recent,

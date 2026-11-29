@@ -43,6 +43,7 @@ import {
 } from "./printThermalReturnReceipt";
 import { ProductSearchBar } from "@/components/invoice/ProductSearchBar";
 import type { InvoiceLine } from "@/components/invoice/types";
+import { ACTION_LABELS } from "@shared/actionLabels";
 import { canViewOperationData } from "@shared/operationPermissions";
 import { lifecycleActionAllowed } from "@/lib/lifecycleActionPermission";
 
@@ -145,7 +146,6 @@ function PurchaseReturnPortalScoped({
   const [pendingRequestId, setPendingRequestId] = useState<number | null>(
     restored?.requestId ?? null,
   );
-  const [purchaseBarcode, setPurchaseBarcode] = useState("");
   const [purchaseCart, setPurchaseCart] = useState<PurchaseCartItem[]>(
     () =>
       restored?.proposal.items.map((item, i) => ({
@@ -157,6 +157,10 @@ function PurchaseReturnPortalScoped({
   const [purchaseSettlement, setPurchaseSettlement] = useState<
     "CREDIT_OFFSET" | "CASH_IN" | "CARD_TRANSFER"
   >(restored?.proposal.settlement.method ?? "CREDIT_OFFSET");
+  const [paymentInstrument, setPaymentInstrument] = useState<
+    "TRANSFER" | "CARD" | "WALLET"
+  >(restored?.proposal.settlement.paymentInstrument ?? "TRANSFER");
+  const [cashTarget, setCashTarget] = useState<"DRAWER" | "TREASURY">("DRAWER");
   useEffect(() => {
     if (initialPoRef && !submittedInput.current) setPurchaseRef(initialPoRef);
   }, [initialPoRef]);
@@ -187,8 +191,6 @@ function PurchaseReturnPortalScoped({
   const selectedDrawer = useMemo(() => {
     return openDrawers.find((d) => d.shiftId === selectedShiftId) ?? null;
   }, [openDrawers, selectedShiftId]);
-
-  const purchaseBarcodeRef = useRef<HTMLInputElement>(null);
 
   const suppliersQuery = trpc.suppliers.list.useQuery(undefined, {
     enabled: canReadSuppliers,
@@ -234,7 +236,11 @@ function PurchaseReturnPortalScoped({
     const costStr = String(line.price || line.costBase || "0");
 
     setPurchaseCart((prev) => {
-      const existingIdx = prev.findIndex((i) => i.variantId === variantId);
+      const existingIdx = prev.findIndex(
+        (i) =>
+          i.variantId === variantId &&
+          (i.productUnitId ?? null) === (line.productUnitId ?? null),
+      );
       if (existingIdx >= 0) {
         const target = prev[existingIdx];
         const updated = [...prev];
@@ -244,7 +250,7 @@ function PurchaseReturnPortalScoped({
         setLastAddedId(itemToPlace.id);
         return [itemToPlace, ...updated];
       }
-      const newId = `${variantId}-${Date.now()}`;
+      const newId = `${variantId}-${line.productUnitId ?? "base"}-${Date.now()}`;
       setLastAddedId(newId);
       return [
         {
@@ -263,65 +269,6 @@ function PurchaseReturnPortalScoped({
     });
 
     notify.ok(`أُضيف لمرتجع المشتريات: ${line.name}`);
-  };
-
-  const [purchaseScanPending, setPurchaseScanPending] = useState(false);
-  const handlePurchaseScan = async (barcodeToScan?: string) => {
-    if (submittedInput.current || inFlight.current || !mounted.current) return;
-    if (!costVisible)
-      return notify.warn("هذه العملية تحتاج تفويض عرض التكلفة والربح");
-    const raw = (barcodeToScan ?? purchaseBarcode).trim();
-    if (!raw) return;
-    setPurchaseScanPending(true);
-    try {
-      const res = await utils.returns.lookupItemForReturn.fetch({
-        barcode: raw,
-      });
-      if (submittedInput.current || inFlight.current || !mounted.current)
-        return;
-      if (!res) {
-        notify.warn(`لم يتم العثور على منتج بالباركود: ${raw}`);
-        return;
-      }
-      if (res.costPrice == null)
-        return notify.warn("سعر التكلفة محجوب؛ لا يمكن إدراج الصنف بتكلفة صفر");
-      const variantId = res.variantId;
-      const costStr = String(res.costPrice || "0");
-
-      setPurchaseCart((prev) => {
-        const existingIdx = prev.findIndex((i) => i.variantId === variantId);
-        if (existingIdx >= 0) {
-          const target = prev[existingIdx];
-          const updated = [...prev];
-          const [moved] = updated.splice(existingIdx, 1);
-          const itemToPlace = { ...moved, quantity: target.quantity + 1 };
-          setLastAddedId(itemToPlace.id);
-          return [itemToPlace, ...updated];
-        }
-        const newId = `${variantId}-${Date.now()}`;
-        setLastAddedId(newId);
-        return [
-          {
-            id: newId,
-            variantId,
-            productUnitId: res.productUnitId,
-            productName: res.productName,
-            barcode: res.barcode ?? raw,
-            quantity: 1,
-            unitPrice: costStr,
-          },
-          ...prev,
-        ];
-      });
-
-      setPurchaseBarcode("");
-      notify.ok(`أُضيف لمرتجع المورد: ${res.productName}`);
-      purchaseBarcodeRef.current?.focus();
-    } catch {
-      notify.err("خطأ أثناء قراءة الصنف");
-    } finally {
-      setPurchaseScanPending(false);
-    }
   };
 
   const handleExecutePurchaseReturn = async () => {
@@ -353,16 +300,16 @@ function PurchaseReturnPortalScoped({
         return;
       }
 
-      if (purchaseSettlement === "CASH_IN") {
+      if (purchaseSettlement === "CASH_IN" && cashTarget === "DRAWER") {
         if (openDrawers.length === 0) {
           notify.warn(
-            "لا توجد وردية كاشير مفتوحة حالياً في الفرع لتوريد النقد إليها — افتح وردية أولاً أو اختر طريقة أخرى",
+            "لا توجد وردية كاشير مفتوحة حاليا في الفرع لتوريد النقد اليها — افتح وردية اولا او اختر التوريد الى الخزينة",
           );
           return;
         }
         if (!selectedShiftId) {
           notify.warn(
-            "يرجى اختيار درج النقدية / الوردية التي سيتم توريد النقد إليها",
+            "يرجى اختيار درج النقدية / الوردية التي سيتم توريد النقد اليها",
           );
           return;
         }
@@ -384,13 +331,16 @@ function PurchaseReturnPortalScoped({
           })),
           settlement: {
             method: purchaseSettlement,
+            ...(purchaseSettlement === "CARD_TRANSFER" && paymentInstrument !== "TRANSFER"
+              ? { paymentInstrument }
+              : {}),
             totalAmount: String(purchaseTotal),
             reference:
               purchaseSettlement === "CARD_TRANSFER"
                 ? purchaseRef.trim()
                 : undefined,
             shiftId:
-              purchaseSettlement === "CASH_IN"
+              purchaseSettlement === "CASH_IN" && cashTarget === "DRAWER"
                 ? (selectedShiftId ?? undefined)
                 : undefined,
           },
@@ -415,8 +365,14 @@ function PurchaseReturnPortalScoped({
         purchaseSettlement === "CREDIT_OFFSET"
           ? "معادلة ذمم (تقليل ذمة المورد علينا)"
           : purchaseSettlement === "CASH_IN"
-            ? `مردود نقدي وتوريد إلى درج [${selectedDrawer?.userName || "الكاشير"}]`
-            : "حوالة بنكية";
+            ? cashTarget === "TREASURY"
+              ? "مردود نقدي وتوريد الى الخزينة الادارية"
+              : `مردود نقدي وتوريد الى درج [${selectedDrawer?.userName || "الكاشير"}]`
+            : paymentInstrument === "CARD"
+              ? "بطاقة مصرفية"
+              : paymentInstrument === "WALLET"
+                ? "محفظة الكترونية"
+                : "حوالة بنكية";
 
       inFlight.current = true;
       setBusy(true);
@@ -512,7 +468,9 @@ function PurchaseReturnPortalScoped({
       sessionStorage.removeItem(storageKey);
       submittedInput.current = null;
       setFrozen(false);
-      purchaseBarcodeRef.current?.focus();
+      window.document
+        .querySelector<HTMLInputElement>("input[data-product-search='1']")
+        ?.focus();
     } catch (e: any) {
       notify.err(e.message || "تعذر تنفيذ مرتجع المشتريات");
     } finally {
@@ -953,20 +911,43 @@ function PurchaseReturnPortalScoped({
                         )}
                       </div>
 
-                      {openDrawersQ.isLoading ? (
+                      <div className="flex gap-1.5 pb-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={cashTarget === "DRAWER" ? "default" : "outline"}
+                          className="h-7 text-[11px] flex-1"
+                          onClick={() => setCashTarget("DRAWER")}
+                        >
+                          درج وردية مفتوحة
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={cashTarget === "TREASURY" ? "default" : "outline"}
+                          className="h-7 text-[11px] flex-1"
+                          onClick={() => setCashTarget("TREASURY")}
+                        >
+                          الخزينة الادارية
+                        </Button>
+                      </div>
+                      {cashTarget === "TREASURY" ? (
+                        <div className="p-2 rounded border bg-muted/30 text-[11px] text-muted-foreground">
+                          سيودع النقد المسترد مباشرة في الخزينة الادارية للفرع بعد اعتماد المالك.
+                        </div>
+                      ) : openDrawersQ.isLoading ? (
                         <div className="text-[11px] text-muted-foreground p-2 text-center">
-                          جارٍ فحص أدراج النقدية المفتوحة...
+                          {ACTION_LABELS.loading}
                         </div>
                       ) : openDrawers.length === 0 ? (
-                        <div className="p-2.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 text-[11px] flex items-start gap-2">
-                          <AlertTriangle className="size-4 shrink-0 text-amber-600 mt-0.5" />
+                        <div className="p-2.5 rounded border border-border bg-muted/40 text-foreground text-[11px] flex items-start gap-2">
+                          <AlertTriangle className="size-4 shrink-0 text-primary mt-0.5" />
                           <div>
                             <div className="font-bold">
                               لا توجد وردية كاشير مفتوحة حالياً
                             </div>
                             <div className="text-[10px] text-muted-foreground">
-                              يجب فتح وردية في هذا الفرع لاستلام النقد في الدرج،
-                              أو اختيار طريقة تسوية أخرى كمعادلة الذمم.
+                              يجب فتح وردية في هذا الفرع لاستلام النقد في الدرج، او اختيار الخزينة الادارية اعلاه.
                             </div>
                           </div>
                         </div>
@@ -1053,6 +1034,24 @@ function PurchaseReturnPortalScoped({
                       <CheckCircle2 className="size-4 text-blue-600" />
                     )}
                   </button>
+                  {purchaseSettlement === "CARD_TRANSFER" && (
+                    <div className="p-2.5 rounded-lg border bg-muted/20 space-y-1.5">
+                      <label className="text-[11px] font-semibold text-foreground">
+                        وسيلة التحصيل غير النقدي
+                      </label>
+                      <AppSelect
+                        value={paymentInstrument}
+                        onValueChange={(v) =>
+                          setPaymentInstrument(v as "TRANSFER" | "CARD" | "WALLET")
+                        }
+                        aria-label="وسيلة التحصيل غير النقدي"
+                      >
+                        <option value="TRANSFER">حوالة مصرفية</option>
+                        <option value="CARD">بطاقة مصرفية</option>
+                        <option value="WALLET">محفظة الكترونية</option>
+                      </AppSelect>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1072,8 +1071,8 @@ function PurchaseReturnPortalScoped({
                 <FileText className="size-5" />
                 <span>
                   {purchaseReturnMutation.isPending
-                    ? "جاري تسجيل المرتجع..."
-                    : "إرسال طلب استثناء باعتماد المالك"}
+                    ? ACTION_LABELS.saving
+                    : "ارسال طلب استثناء باعتماد المالك"}
                 </span>
               </Button>
             </CardContent>

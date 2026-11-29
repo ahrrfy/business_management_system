@@ -94,13 +94,9 @@ export function formatPurchaseEventActor(
 export const PURCHASE_ORDER_STATUS_LABELS: Record<string, string> = {
   DRAFT: "مسودة",
   SENT: "بانتظار الاعتماد",
-  CONFIRMED: "بانتظار الاعتماد",
-  APPROVED: "معتمد",
-  PARTIALLY_RECEIVED: "مستلم جزئياً",
+  CONFIRMED: "مؤكد / بانتظار الاستلام",
   RECEIVED: "مستلم",
   CANCELLED: "ملغى",
-  REJECTED: "مرفوض",
-  CLOSED: "مغلق",
 };
 
 export function purchaseOrderStatusLabel(

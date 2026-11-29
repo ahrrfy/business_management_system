@@ -37,7 +37,7 @@ vi.mock("@shared/operationPermissions", () => ({
       domain: "returns",
       resource: "المرتجعات",
       lifecycleStage: "APPROVAL",
-      label: "اعتماد مرتجع",
+      label: "اعتماد طلب الارجاع",
       branch: true,
       delegable: true,
     },
@@ -200,7 +200,7 @@ describe("Canonical operation delegation editor", () => {
     });
     filter("overrides");
     expect(host.textContent).toContain("إسناد التوصيل");
-    expect(host.textContent).toContain("اعتماد مرتجع");
+    expect(host.textContent).toContain("اعتماد طلب الارجاع");
     expect(host.textContent).not.toContain("طلب مرتجع");
     const domain = host.querySelector<HTMLSelectElement>('select[id$="-domain"]')!;
     act(() => {
@@ -229,7 +229,7 @@ describe("Canonical operation delegation editor", () => {
     render("user");
     select("تفويض إسناد التوصيل", "deny");
     expect(latest?.grants).toEqual({ "operation.delivery.dispatch": false });
-    select("تفويض اعتماد مرتجع", "allow");
+    select("تفويض اعتماد طلب الارجاع", "allow");
     expect(latest?.grants).toEqual({
       "operation.delivery.dispatch": false,
       "operation.returns.approve": true,

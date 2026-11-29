@@ -64,24 +64,37 @@ export function useReceptionShortcuts(input: ReceptionShortcutsInput) {
         e.preventDefault();
         return;
       }
-      if (blockingDialogOpen && e.key !== "Escape") return;
       if (showCustomization) return;
+      const hasOpenDomDialog =
+        typeof document !== "undefined" &&
+        document.querySelector('[role="dialog"], [role="alertdialog"]') != null;
       if (showReceiptOverlay) {
-        if (e.key === "Escape") {
+        if (e.key === "Escape" && !e.defaultPrevented) {
           e.preventDefault();
           setShowReceiptOverlay(false);
         }
-        if (e.key === "F9") {
+        if (e.key === "F9" && !blockingDialogOpen) {
           e.preventDefault();
           onReprint();
         }
         return;
       }
       if (cashDropping || approvalOpen) {
-        if (e.key === "Escape") {
+        if (e.key === "Escape" && !e.defaultPrevented) {
           e.preventDefault();
           setCashDropping(false);
           onCloseApproval();
+        }
+        return;
+      }
+      if (blockingDialogOpen || discountOpen || depositMenuOpen || hasOpenDomDialog) {
+        if (e.key === "Escape" && !e.defaultPrevented && !hasOpenDomDialog) {
+          if (depositOpen) setDepositOpen(false);
+          else if (showInbox) setShowInbox(false);
+          else if (depositMenuOpen) setDepositMenuOpen(false);
+          else if (discountOpen) onCloseDiscount();
+          else if (showDrop) setShowDrop(false);
+          else if (cardsOpen) setCardsOpen(false);
         }
         return;
       }

@@ -23,6 +23,7 @@ export type ReturnCartInput = {
   }>;
   settlement: {
     method: "CREDIT_OFFSET" | "CASH_IN" | "CARD_TRANSFER";
+    paymentInstrument?: "CARD" | "TRANSFER" | "WALLET";
     totalAmount: string;
     shiftId?: number | null;
     reference?: string | null;
@@ -76,15 +77,19 @@ export async function executeGovernedReturnCart(
                 input.settlement.method === "CREDIT_OFFSET" ? "CREDIT" : "CASH",
               paymentMethod:
                 input.settlement.method === "CARD_TRANSFER"
-                  ? "TRANSFER"
+                  ? (input.settlement.paymentInstrument ?? "TRANSFER")
                   : "CASH",
               cashRoute:
-                input.settlement.method === "CASH_IN"
-                  ? {
-                      cashBucket: "DRAWER",
-                      shiftId: input.settlement.shiftId ?? 0,
-                    }
-                  : undefined,
+                !input.settlement.shiftId
+                  ? input.settlement.method === "CASH_IN"
+                    ? { cashBucket: "TREASURY", shiftId: null }
+                    : undefined
+                  : input.settlement.method === "CASH_IN"
+                    ? {
+                        cashBucket: "DRAWER",
+                        shiftId: input.settlement.shiftId,
+                      }
+                    : undefined,
               externalReference:
                 input.settlement.reference?.trim() || undefined,
               evidenceType: input.evidenceType,

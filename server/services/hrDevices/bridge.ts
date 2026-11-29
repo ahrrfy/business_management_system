@@ -130,10 +130,17 @@ export async function startHrDeviceBridge(
     }
     const remote = req.socket.remoteAddress;
     if (!isRequestAuthorized(req, security, cachedLearnedOrigins())) {
+      const normalizedRemote = normalizeRemoteAddress(remote) || "unknown";
       logger.warn(
-        { remote: normalizeRemoteAddress(remote) },
+        { remote: normalizedRemote },
         "hrDevices: رفض طلب غير مصرح",
       );
+      const tracked = recordBlockedOrigin(remote)
+        .catch((err) =>
+          logger.warn({ err, remote: normalizedRemote }, "hrDevices: تعذر رصد مصدر محجوب"),
+        )
+        .finally(() => maintenanceTasks.delete(tracked));
+      maintenanceTasks.add(tracked);
       res.writeHead(403, { "Content-Type": "text/plain", Connection: "close" });
       res.end("forbidden");
       return;

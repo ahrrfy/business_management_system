@@ -1,4 +1,5 @@
-import { ShieldCheck } from "lucide-react";
+import { ACTION_LABELS } from "@shared/actionLabels";
+import { AlertTriangle, ShieldCheck } from "lucide-react";
 import Decimal from "decimal.js";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,6 +37,44 @@ interface WorkOrderDeliveryPaymentCardProps {
   onToggleSelfDebt?: (next: boolean) => void;
   onClearMgrApproval: () => void;
   onRequestMgrApproval: () => void;
+  externalPaymentConfirmed?: boolean;
+  externalPaymentPending?: boolean;
+  externalPaymentError?: string | null;
+  onConfirmExternalPayment?: () => void;
+}
+
+export function WorkOrderBlockedBanner({
+  blockedReason,
+  canUnblock,
+  isPending,
+  onUnblock,
+}: {
+  blockedReason?: string | null;
+  canUnblock: boolean;
+  isPending: boolean;
+  onUnblock: () => void;
+}) {
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--sem-warn)]/50 bg-[var(--sem-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--sem-warn)]"
+    >
+      <div className="flex items-start gap-2">
+        <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0" />
+        <div>
+          <p className="font-extrabold">امر الشغل موقوف مؤقتا (BLOCKED)</p>
+          <p className="mt-0.5 text-foreground/85">
+            {blockedReason?.trim() || "توجد ملاحظة او تحديث تصميم يتطلب المراجعة ورفع الايقاف قبل متابعة التنفيذ او اعلان الجاهزية."}
+          </p>
+        </div>
+      </div>
+      {canUnblock && (
+        <Button type="button" size="sm" variant="outline" disabled={isPending} onClick={onUnblock}>
+          {isPending ? ACTION_LABELS.processing : "رفع الايقاف ومتابعة التنفيذ"}
+        </Button>
+      )}
+    </div>
+  );
 }
 
 export function WorkOrderDeliveryPaymentCard({
@@ -54,6 +93,10 @@ export function WorkOrderDeliveryPaymentCard({
   onToggleSelfDebt,
   onClearMgrApproval,
   onRequestMgrApproval,
+  externalPaymentConfirmed = true,
+  externalPaymentPending = false,
+  externalPaymentError = null,
+  onConfirmExternalPayment,
 }: WorkOrderDeliveryPaymentCardProps) {
   const payAmountD = D(payAmount || "0");
   const unpaidRemainder = positiveDiff(remainingDue.toFixed(2), payAmountD.toFixed(2));
@@ -112,6 +155,22 @@ export function WorkOrderDeliveryPaymentCard({
                 <p className="text-[11px] text-[var(--sem-warn)]">
                   مطلوب لمطابقة دفعة {WO_PAYMENT_METHODS.find((m) => m.v === payMethod)?.label} مع كشف الحساب.
                 </p>
+              )}
+              {onConfirmExternalPayment && payAmountD.gt(0) && (
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={externalPaymentPending || externalPaymentConfirmed || !payReference.trim()}
+                    onClick={onConfirmExternalPayment}
+                  >
+                    {externalPaymentConfirmed ? "الدفع مؤكد" : externalPaymentPending ? ACTION_LABELS.processing : "تاكيد الدفع على الجهاز"}
+                  </Button>
+                  {externalPaymentError && (
+                    <span className="text-[11px] font-bold text-destructive">{externalPaymentError}</span>
+                  )}
+                </div>
               )}
             </div>
           )}

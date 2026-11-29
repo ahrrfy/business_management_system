@@ -20,40 +20,13 @@ export interface StudioOperationActor {
 
 /** Account provisioning stays on its existing fixed authority gate. */
 export const STUDIO_MANAGER_OPERATIONS = new Set([
-  "productStudio.assignees",
-  "productStudio.createCampaign",
-  "productStudio.updateCampaignDetails",
-  "productStudio.transitionCampaign",
-  "productStudio.previewCampaignBacklog",
-  "productStudio.createCampaignBacklog",
-  "productStudio.drainCampaignBacklog",
-  "productStudio.distributeCampaignTasks",
-  "productStudio.updateCampaignAssignees",
-  "productStudio.campaigns",
-  "productStudio.campaignBoard",
-  "productStudio.campaignAnalytics",
   "productStudio.productImages",
   "productStudio.managerImages",
   "productStudio.deleteImage",
   "productStudio.setImagePrimary",
-  "productStudio.setProductImagePrimary",
   "productStudio.reorderImages",
-  "productStudio.imageHealthCounts",
-  "productStudio.discoverImageGaps",
-  "productStudio.gapProductIds",
-  "productStudio.topGapCategories",
-  "productStudio.sendDueNotifications",
-  "productStudio.assign",
-  "productStudio.bulkAssign",
-  "productStudio.reassign",
-  "productStudio.bulkReassign",
-  "productStudio.bulkSetPriority",
-  "productStudio.updateSchedule",
   "productStudio.approve",
   "productStudio.reject",
-  "productStudio.revert",
-  "productStudio.cancel",
-  "productStudio.cancelCampaignBacklog",
   "productStudio.bulkApproveStudioTasks",
   "productStudio.bulkRejectStudioTasks",
   "productStudio.listTemporaryStudioPhotographers",
@@ -96,31 +69,22 @@ export function isStudioManager(actor: StudioOperationActor): boolean {
 export const STUDIO_REVIEW_READ_OPERATIONS = new Set([
   "productStudio.tasks",
   "productStudio.candidatePreview",
-  "productStudio.taskPreviousImages",
 ]);
 export const STUDIO_TASK_MANAGEMENT_OPERATIONS = new Set([
-  "productStudio.assign",
-  "productStudio.bulkAssign",
-  "productStudio.reassign",
-  "productStudio.bulkReassign",
-  "productStudio.bulkSetPriority",
-  "productStudio.updateSchedule",
   "productStudio.approve",
   "productStudio.reject",
-  "productStudio.revert",
-  "productStudio.cancel",
-  "productStudio.cancelCampaignBacklog",
+  "productStudio.bulkApproveStudioTasks",
+  "productStudio.bulkRejectStudioTasks",
 ]);
 
-/** Complete RPC surface used by StudioPhotographerWorkspace. */
+/** Complete RPC surface used by active Studio photographer workflows. */
 export const STUDIO_PHOTOGRAPHER_OPERATIONS = [
   "productStudio.tasks",
-  "productStudio.myCampaigns",
-  "productStudio.taskPreviousImages",
-  "productStudio.nextPhotographerTask",
-  "productStudio.claimByBarcode",
-  "productStudio.submitCandidate",
-  "productStudio.revert",
+  "productStudio.resolveBarcode",
+  "productStudio.productImages",
+  "productStudio.variantMatrix",
+  "productStudio.quickBarcodeLookup",
+  "productStudio.quickSaveBarcodeProductImage",
   "productStudio.acquireOrCheckLock",
   "productStudio.heartbeatLock",
   "productStudio.releaseLock",
@@ -200,13 +164,13 @@ export async function canStudioPhotographTx(
   const user = await loadOperationUserTx(tx, userId);
   const capture = canonicalOperationAllowed(
     user,
-    "productStudio.submitCandidate",
+    "productStudio.quickSaveBarcodeProductImage",
   );
   if (capture !== undefined) {
     return (
       capture &&
       canonicalOperationAllowed(user, "productStudio.tasks") === true &&
-      canonicalOperationAllowed(user, "productStudio.claimByBarcode") === true
+      canonicalOperationAllowed(user, "productStudio.quickBarcodeLookup") === true
     );
   }
   return hasModuleAccess(

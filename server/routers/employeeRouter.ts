@@ -19,7 +19,7 @@ import * as svc from "../services/employeeService";
 import { getEmployeeClearance } from "../services/hr/offboarding";
 import type { CreateUserInput } from "../services/userService";
 import { getEmployeeUsage } from "../services/entityUsage";
-import { adminProcedure, protectedProcedure, requireModule, router } from "../trpc";
+import { adminProcedure, protectedProcedure, requireModule, router, salesOrReceptionCashierProcedure } from "../trpc";
 import { isDupEntry, toArabicMessage } from "@shared/errorMap.ar";
 import { companyBranchScope, resolveTargetBranch } from "../services/companyBranchScope"; import { assertOperationAuthorized } from "../operationAuthorization"; import { healAndRefoldMonthAttendance } from "../services/attendanceService"; import { baghdadToday } from "../services/businessDay";
 
@@ -152,6 +152,10 @@ export const employeeRouter = router({
   }),
 
   formOptions: hrRead.query(({ ctx }) => svc.formOptions(companyBranchScope(ctx.user))),
+
+  posSalesReps: salesOrReceptionCashierProcedure.query(({ ctx }) =>
+    svc.listPosSalesRepresentatives(companyBranchScope(ctx.user)),
+  ),
 
   create: hrWrite.input(employeeInput).mutation(async ({ input, ctx }) => {
     try {
@@ -314,7 +318,18 @@ export const employeeRouter = router({
         entityId: input.id,
         // الأثران الجانبيان للفصل يُسجَّلان صراحةً: تعطيلُ حسابٍ وتحريرُ ربطِ جهازٍ فعلان
         // أمنيّان يجب أن يظهرا في التدقيق لا أن يُستنتَجا.
-        newValue: { status: input.status, userDisabled: e.userDisabled, deviceLinksReleased: e.deviceLinksReleased },
+        oldValue: {
+          status: e.priorStatus,
+          terminationDate: e.priorTerminationDate,
+          terminationReason: e.priorTerminationReason,
+        },
+        newValue: {
+          status: input.status,
+          userDisabled: e.userDisabled,
+          userReactivated: e.userReactivated,
+          deviceLinksReleased: e.deviceLinksReleased,
+          deviceLinksRestored: e.deviceLinksRestored,
+        },
       });
       return e;
     }),

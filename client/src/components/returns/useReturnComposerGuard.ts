@@ -1,13 +1,75 @@
 import { useMemo } from "react";
-import { fmt } from "@/lib/money";
+import type Decimal from "decimal.js";
+import { D, fmt } from "@/lib/money";
+import { evaluateRefundOperationalDecision } from "@shared/operationalDecision";
 import { ReturnComposerProps } from "./returnComposerTypes";
 import type { useReturnComposerState } from "./useReturnComposerState";
 import type { useReturnComposerSettlement } from "./useReturnComposerSettlement";
+
+export function canExecuteReturnDirectly(params: {
+  meData: { id?: number; role?: string; isOwner?: boolean } | null | undefined;
+  directAllowed: boolean;
+  inv: ReturnType<typeof useReturnComposerState>["inv"];
+  method: "CASH" | "CARD";
+  refundD: Decimal;
+  approvingRequestId?: number | null;
+}): boolean {
+  const { meData, directAllowed, inv, method, refundD, approvingRequestId } = params;
+  if (approvingRequestId) return true;
+  if (
+    meData?.isOwner === true ||
+    meData?.role === "admin" ||
+    inv?.directReturnPolicy?.canApproveUnlimited === true
+  ) {
+    return true;
+  }
+  if (!directAllowed || !inv) return false;
+  const sourcePaidIqd = inv.sourcePaidAmountIqd ?? inv.paidAmount ?? "0";
+  const policy = inv.directReturnPolicy;
+  const needsCashShift = method === "CASH" && refundD.gt(0);
+  const myShifts = (inv.refundShifts ?? []).filter((s) => s.isMine);
+  const cashSourceReady = !needsCashShift || myShifts.length > 0;
+  const drawerHasFunds =
+    !needsCashShift ||
+    myShifts.some((s) => D(s.expectedCash ?? "0").gte(refundD));
+  const paidByMethod = inv.paidByMethod ?? [];
+  const originalPaymentMethods = paidByMethod.map((p) => p.method);
+  const originalPaymentAmounts =
+    paidByMethod.length > 0
+      ? Object.fromEntries(paidByMethod.map((p) => [p.method, p.amount]))
+      : undefined;
+
+  const decision = evaluateRefundOperationalDecision({
+    operationAllowed: directAllowed,
+    sameBranch: true,
+    ownsTransaction: policy?.ownsTransaction,
+    sameOpenShift: policy?.sameOpenShift,
+    sameBusinessDay: policy?.sameBusinessDay,
+    cashSourceReady,
+    accountingPeriodOpen: true,
+    hasDownstreamEffects: false,
+    hasSourceDocument: true,
+    refundAmountIqd: refundD.gt(0) ? refundD.toFixed(2) : "0.00",
+    sourcePaidAmountIqd: sourcePaidIqd,
+    maxRefundAmountIqd: policy ? policy.maxRefundAmountIqd : null,
+    refundMethod: method,
+    originalPaymentMethods,
+    originalPaymentAmounts,
+    drawerHasFunds,
+    approvalOperation: "salesControl.requestReturn",
+  });
+  return decision.result === "DIRECT";
+}
+
 export function useReturnComposerGuard(
   ctx: Pick<
     ReturnType<typeof useReturnComposerState> &
       ReturnType<typeof useReturnComposerSettlement> &
       ReturnComposerProps,
+    | "me"
+    | "directReturnPermission"
+    | "inv"
+    | "method"
     | "refundRailPermission"
     | "executesImmediately"
     | "requestDetail"
@@ -29,8 +91,11 @@ export function useReturnComposerGuard(
   >,
 ) {
   const {
+    me,
+    directReturnPermission,
+    inv,
+    method,
     refundRailPermission,
-    executesImmediately,
     requestDetail,
     railState,
     reason,
@@ -57,6 +122,26 @@ export function useReturnComposerGuard(
    * «النظام يجبرني على اختيار درجٍ لردّ نقودٍ لم تُقبض».
    */
   const noRefundNeeded = refundD.lte(0);
+
+  const executesImmediately = useMemo(
+    () =>
+      canExecuteReturnDirectly({
+        meData: me.data,
+        directAllowed: directReturnPermission.allowed,
+        inv,
+        method,
+        refundD,
+        approvingRequestId,
+      }),
+    [
+      me.data,
+      directReturnPermission.allowed,
+      inv,
+      method,
+      refundD,
+      approvingRequestId,
+    ],
+  );
 
   const requiresExecutableRail = Boolean(
     approvingRequestId || executesImmediately,
@@ -139,5 +224,5 @@ export function useReturnComposerGuard(
     railState,
     reason,
   ]);
-  return { noRefundNeeded, requiresExecutableRail, blockReason };
+  return { executesImmediately, noRefundNeeded, requiresExecutableRail, blockReason };
 }

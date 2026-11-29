@@ -65,6 +65,7 @@ export interface ReceptionResumeDraftInput {
   setDetachedRecoveryPending: React.Dispatch<React.SetStateAction<boolean>>;
   clearCouponIfApplied: () => void;
   setCheckoutCharges: React.Dispatch<React.SetStateAction<import("@shared/checkoutCharges").CheckoutChargesInput>>;
+  setOrderDelivery?: React.Dispatch<React.SetStateAction<import("@/components/reception/ReceptionTypes").OrderDeliveryValue | null>>;
   setCart: React.Dispatch<
     React.SetStateAction<import("@/components/reception/cartMath").CartLine[]>
   >;
@@ -117,6 +118,7 @@ export async function ReceptionResumeDraft(
     setDetachedRecoveryPending,
     clearCouponIfApplied,
     setCheckoutCharges,
+    setOrderDelivery,
     setCart,
     setReceptionPhone,
     prevCustomerIdRef,
@@ -271,6 +273,7 @@ export async function ReceptionResumeDraft(
     clearCouponIfApplied();
     setCart(prepared.cart);
     setCheckoutCharges(d.checkoutCharges??{});
+    setOrderDelivery?.((d as { orderDelivery?: import("@/components/reception/ReceptionTypes").OrderDeliveryValue | null }).orderDelivery ?? null);
     setReceptionPhone(toLocalIqMobileDigits(d.contactPhone ?? ""));
     const restoredCustomerId =
       d.customerId != null ? Number(d.customerId) : null;

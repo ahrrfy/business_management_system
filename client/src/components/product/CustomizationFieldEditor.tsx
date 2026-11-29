@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
@@ -8,9 +9,25 @@ import {
   moveEditorOption,
   removeEditorOption,
   renameEditorOption,
+  setEditorOptionPriceDelta,
+  setEditorOptionValue,
   type EditorField,
   type FieldType,
 } from "./customizationTemplateEditorModel";
+
+const SWATCH_PRESET_HEX: Record<string, string> = {
+  black: "#111827",
+  blue: "#2563eb",
+  red: "#dc2626",
+  green: "#16a34a",
+  gold: "#ca8a04",
+  white: "#f8fafc",
+};
+
+function resolveSwatchHex(val: string): string {
+  if (/^#[0-9a-fA-F]{6}$/.test(val.trim())) return val.trim();
+  return SWATCH_PRESET_HEX[val.trim().toLowerCase()] ?? "#2563eb";
+}
 function DependencyValuesControl({
   field,
   fields,
@@ -143,17 +160,18 @@ export function CustomizationFieldEditor({
         </label>
         <label className="text-xs font-bold">
           طريقة الإجابة
-          <select
+          <AppSelect
             value={field.fieldType}
-            onChange={(event) => onTypeChange(event.target.value as FieldType)}
-            className="mt-1.5 h-9 w-full rounded-md border bg-background px-2 text-sm"
+            onValueChange={(val) => onTypeChange(val as FieldType)}
+            className="mt-1.5 h-9 w-full"
+            aria-label="طريقة الاجابة"
           >
             {Object.entries(FIELD_TYPE_LABELS).map(([value, label]) => (
               <option key={value} value={value}>
                 {label}
               </option>
             ))}
-          </select>
+          </AppSelect>
         </label>
         <label className="flex h-9 items-center gap-2 text-xs font-bold">
           <input
@@ -183,7 +201,25 @@ export function CustomizationFieldEditor({
           </div>
           {editorOptions(field.optionsText).map(
             (option, optionIndex, options) => (
-              <div key={option.value} className="flex items-center gap-1">
+              <div key={`${optionIndex}-${option.value}`} className="flex flex-wrap items-center gap-1.5">
+                {field.fieldType === "SWATCH" && (
+                  <input
+                    type="color"
+                    value={resolveSwatchHex(option.value)}
+                    onChange={(event) =>
+                      onUpdate({
+                        optionsText: setEditorOptionValue(
+                          field.optionsText,
+                          option.value,
+                          event.target.value,
+                        ),
+                      })
+                    }
+                    className="h-9 w-10 shrink-0 cursor-pointer rounded border bg-background p-0.5"
+                    aria-label={`لون المعاينة للخيار ${optionIndex + 1}`}
+                    title="لون المعاينة"
+                  />
+                )}
                 <Input
                   value={option.label}
                   onChange={(event) =>
@@ -195,7 +231,26 @@ export function CustomizationFieldEditor({
                       ),
                     })
                   }
+                  className="min-w-[8rem] flex-1"
                   aria-label={`اسم الخيار ${optionIndex + 1}`}
+                />
+                <Input
+                  value={option.priceDelta}
+                  onChange={(event) =>
+                    onUpdate({
+                      optionsText: setEditorOptionPriceDelta(
+                        field.optionsText,
+                        option.value,
+                        event.target.value,
+                      ),
+                    })
+                  }
+                  dir="ltr"
+                  inputMode="decimal"
+                  placeholder="فرق السعر"
+                  className="w-24 text-center"
+                  aria-label={`فرق سعر الخيار ${optionIndex + 1}`}
+                  title="فرق السعر الاضافي لهذا الخيار (د.ع)"
                 />
                 <Button
                   type="button"
@@ -297,12 +352,24 @@ export function CustomizationFieldEditor({
             />{" "}
             ظاهر للزبون
           </label>
-          <select
+          <AppSelect
             value={field.dependencyKey}
-            onChange={(event) =>
-              onUpdate({ dependencyKey: event.target.value })
-            }
-            className="h-9 rounded-md border bg-background px-2"
+            onValueChange={(nextKey) => {
+              if (!nextKey) {
+                onUpdate({ dependencyKey: "", dependencyValues: "" });
+                return;
+              }
+              const parentField = fields.find((f) => f.fieldKey === nextKey);
+              const parentOpts =
+                parentField && ["SELECT", "SWATCH"].includes(parentField.fieldType)
+                  ? editorOptions(parentField.optionsText)
+                  : [];
+              const nextVals =
+                field.dependencyValues.trim() || (parentOpts[0]?.value ?? "");
+              onUpdate({ dependencyKey: nextKey, dependencyValues: nextVals });
+            }}
+            className="h-9"
+            aria-label="الاعتماد المشروط للحقل"
           >
             <option value="">يظهر دائماً</option>
             {fieldKeys
@@ -312,7 +379,7 @@ export function CustomizationFieldEditor({
                   يظهر حسب {key}
                 </option>
               ))}
-          </select>
+          </AppSelect>
           <DependencyValuesControl
             field={field}
             fields={fields}

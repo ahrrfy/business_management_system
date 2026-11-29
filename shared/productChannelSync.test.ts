@@ -123,6 +123,17 @@ describe("productChannelSync — اختبارات انضباط وتزامن عن
     expect(result.shortTitle).toBe("دفتر");
     expect(result.isNameUpdated).toBe(false);
     expect(result.patch).toEqual({});
+
+    // عند تعديل الاسم مع وجود عناوين مخصصة سابقة (مختلفة عن الاسم القديم) وعدم ارسالها، يحافظ على التخصيص
+    const renamedWithCustom = resolveChannelLabelsOnUpdate(
+      { name: "دفتر جامعي طبعة جديدة" },
+      existing,
+    );
+    expect(renamedWithCustom.posLabel).toBe("دفتر مخصص للكاشير");
+    expect(renamedWithCustom.invoiceLabel).toBe("دفتر فاتورة");
+    expect(renamedWithCustom.storeTitle).toBe("دفتر متجر");
+    expect(renamedWithCustom.shortTitle).toBe("دفتر");
+    expect(renamedWithCustom.patch).toEqual({});
   });
 
   it("⭐ تكافؤ أوفلاين/أونلاين: لقطة الكتالوج الأوفلايني تطابق titleForChannel للكاشير", () => {

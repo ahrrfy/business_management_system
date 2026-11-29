@@ -22,8 +22,10 @@ import { fmtDate, fmtDateTime } from "@/lib/date";
 import { exportRows } from "@/lib/export";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
+import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
 import { RowActions } from "@/components/list/RowActions";
 import { useState } from "react";
+import { Link } from "wouter";
 
 /** صفوفٌ مشتقّة من عقد الخادم فلا تنجرف عنه. */
 type LockHistoryRow = RouterOutputs["periodLock"]["history"]["rows"][number];
@@ -34,6 +36,13 @@ const PANEL_TABLE = { embedded: true, searchable: false, bounded: false, pageSiz
 
 export default function PeriodLockPage() {
   const utils = trpc.useUtils();
+  const me = trpc.auth.me.useQuery();
+  const isOwner = me.data?.isOwner === true;
+  const canUnlockPeriod = canLifecycleOperation(
+    me.data,
+    "periodLock.unlock",
+    Boolean(me.data?.isOwner) || me.data?.role === "admin",
+  );
   const status = trpc.periodLock.status.useQuery();
   const history = trpc.periodLock.history.useQuery();
   const certificates = trpc.periodLock.certificates.useQuery({ limit: 50 });
@@ -114,6 +123,11 @@ export default function PeriodLockPage() {
               هذه خطوة مالك لمرة واحدة. إن وُجد قفل إرثي فسيُقرّ به دون ادعاء
               وجود شهادة تاريخية؛ وإن لم يوجد يبدأ التسلسل من الشهر المحدد.
             </p>
+            {!isOwner && (
+              <p role="status" className="rounded border bg-muted/40 p-2 text-xs text-muted-foreground">
+                تهيئة نقطة بدء التسلسل محصورة بحساب المالك النشط فقط.
+              </p>
+            )}
             {!lock ? (
               <div className="grid gap-2">
                 <label className="text-sm font-medium">
@@ -156,6 +170,7 @@ export default function PeriodLockPage() {
             </div>
             <Button
               disabled={
+                !isOwner ||
                 bootstrapMut.isPending ||
                 bootstrapReason.trim().length < 10 ||
                 bootstrapReference.trim().length < 3 ||
@@ -226,52 +241,69 @@ export default function PeriodLockPage() {
                   أي قيد محاسبي بتاريخ ≤ {fmtDate(lock.cutoffDate)} سيُرفَض.
                 </span>
               </p>
-              <div className="grid gap-2">
-                <label className="text-sm font-medium">سبب فتح الفترة</label>
-                <input
-                  value={unlockReason}
-                  onChange={(e) => setUnlockReason(e.target.value)}
-                  maxLength={500}
-                  placeholder="اذكر سبب التصحيح والمستند أو التذكرة المرتبطة"
-                  className="h-9 px-3 rounded-md border bg-transparent text-sm"
-                />
-                <label className="text-sm font-medium">كلمة مرور المدير</label>
-                <input
-                  type="password"
-                  value={unlockPassword}
-                  onChange={(e) => setUnlockPassword(e.target.value)}
-                  autoComplete="current-password"
-                  className="h-9 px-3 rounded-md border bg-transparent text-sm"
-                />
-              </div>
-              <Button
-                variant="destructive"
-                onClick={async () => {
-                  if (unlockReason.trim().length < 10 || !unlockPassword) {
-                    notify.err(
-                      "أدخل سبباً واضحاً وكلمة مرور المدير قبل فتح الفترة",
-                    );
-                    return;
-                  }
-                  if (
-                    await confirm({
-                      title: "فتح القفل",
-                      description:
-                        "هل أنت متأكد من فتح أحدث قفل؟ هذا يسمح بكتابة قيود تاريخية.",
-                      variant: "danger",
-                    })
-                  ) {
-                    unlockMut.mutate({
-                      expectedPeriodId: lock.id,
-                      reason: unlockReason.trim(),
-                      password: unlockPassword,
-                    });
-                  }
-                }}
-                disabled={unlockMut.isPending}
-              >
-                فتح أحدث قفل
-              </Button>
+              {lock.lockKind === "YEAR_END" ? (
+                <div className="rounded border bg-muted/40 p-3 text-sm space-y-2">
+                  <p className="text-muted-foreground">
+                    هذا القفل سنوي (إقفال نهاية السنة) ولا يفتح من هذه الشاشة؛ استخدم مسار إعادة فتح السنة المالية.
+                  </p>
+                  <Button asChild size="sm" variant="outline">
+                    <Link href="/accounting/year-end">فتح شاشة الإقفال السنوي</Link>
+                  </Button>
+                </div>
+              ) : !canUnlockPeriod ? (
+                <p role="status" className="rounded border bg-muted/40 p-2 text-xs text-muted-foreground">
+                  فتح الفترة المالية يتطلب صلاحية إعادة فتح الفترات المقفلة.
+                </p>
+              ) : (
+                <>
+                  <div className="grid gap-2">
+                    <label className="text-sm font-medium">سبب فتح الفترة</label>
+                    <input
+                      value={unlockReason}
+                      onChange={(e) => setUnlockReason(e.target.value)}
+                      maxLength={500}
+                      placeholder="اذكر سبب التصحيح والمستند أو التذكرة المرتبطة"
+                      className="h-9 px-3 rounded-md border bg-transparent text-sm"
+                    />
+                    <label className="text-sm font-medium">كلمة مرور المدير</label>
+                    <input
+                      type="password"
+                      value={unlockPassword}
+                      onChange={(e) => setUnlockPassword(e.target.value)}
+                      autoComplete="current-password"
+                      className="h-9 px-3 rounded-md border bg-transparent text-sm"
+                    />
+                  </div>
+                  <Button
+                    variant="destructive"
+                    onClick={async () => {
+                      if (unlockReason.trim().length < 10 || !unlockPassword) {
+                        notify.err(
+                          "أدخل سبباً واضحاً وكلمة مرور المدير قبل فتح الفترة",
+                        );
+                        return;
+                      }
+                      if (
+                        await confirm({
+                          title: "فتح القفل",
+                          description:
+                            "هل أنت متأكد من فتح أحدث قفل؟ هذا يسمح بكتابة قيود تاريخية.",
+                          variant: "danger",
+                        })
+                      ) {
+                        unlockMut.mutate({
+                          expectedPeriodId: lock.id,
+                          reason: unlockReason.trim(),
+                          password: unlockPassword,
+                        });
+                      }
+                    }}
+                    disabled={unlockMut.isPending}
+                  >
+                    فتح أحدث قفل
+                  </Button>
+                </>
+              )}
             </div>
           ) : (
             <p className="text-muted-foreground">

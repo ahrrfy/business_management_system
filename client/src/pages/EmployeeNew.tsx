@@ -323,8 +323,8 @@ export default function EmployeeNew() {
       department: form.department || undefined, position: form.position.trim() || undefined,
       branchId: form.branchId ? Number(form.branchId) : undefined, managerId: form.managerId ? Number(form.managerId) : undefined, hireDate: form.hireDate || undefined,
       payType: form.payType,
-      salary: form.payType === "monthly" ? (form.salary.trim() || undefined) : undefined,
-      allowances: form.payType === "monthly" ? (form.allowances.trim() || "0") : "0",
+      salary: payLocked ? undefined : form.payType === "monthly" ? (form.salary.trim() || undefined) : undefined,
+      allowances: payLocked ? undefined : form.payType === "monthly" ? (form.allowances.trim() || "0") : (isEdit ? undefined : "0"),
       // حقول الحزمة **تُحذَف** حين تكون مقفلة: الخادم يفسّر الغياب «لا تُمسّ» ⇒ لا يُرسل
       // النموذج قيمةً افتراضيةً تُقارَن بجدولٍ فارغٍ في القاعدة فتُقرأ تغييراً وهمياً.
       dayRates: payLocked ? undefined : form.payType === "hourly" ? dayRates : undefined,

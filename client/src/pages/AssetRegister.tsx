@@ -168,6 +168,9 @@ export default function AssetRegister() {
   const report = trpc.assets.registerReport.useQuery({
     category: (f.category || undefined) as never,
     branchId: f.branchId ? Number(f.branchId) : undefined,
+    status: (f.status || undefined) as never,
+    includeDisposed: f.includeDisposed === "1",
+    q: f.q.trim() || undefined,
   }, { enabled: can("assets.registerReport") });
   const list = trpc.assets.list.useQuery({
     category: (f.category || undefined) as never,
@@ -197,7 +200,10 @@ export default function AssetRegister() {
       const diff = D(r.accumulated ?? 0).sub(D((r as any).openingDepreciation ?? 0));
       return acc.add(diff.gt(0) ? diff : D(0));
     }, D(0));
-    const totalBookValue = rows.reduce((acc, r) => acc.add(D(r.bookValue ?? 0)), D(0));
+    const totalBookValue = rows.reduce(
+      (acc, r) => acc.add(r.status === "disposed" || r.status === "retired" ? D(0) : D(r.bookValue ?? 0)),
+      D(0),
+    );
 
     printReportDoc({
       title: "سجلّ الأصول الثابتة والإهلاك",

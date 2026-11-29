@@ -32,6 +32,7 @@ import { Clock, Coffee, Fingerprint, PenLine, Plus, RefreshCw, Split, Trash2, Tr
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { selectClsSm } from "@/lib/ui/formStyles";
+import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 
 type AttendanceRow = RouterOutputs["attendance"]["list"]["rows"][number];
 type DayStatus = "PRESENT" | "LATE" | "ABSENT" | "LEAVE";
@@ -113,13 +114,11 @@ type RangeKey = (typeof RANGES)[number]["key"];
 /** تاريخ اليوم **بتوقيت الجهاز** لا UTC: تواريخ البصمات توقيتُ حائطٍ محليّ، وقبل الثالثة
  *  فجراً كان UTC يُرجع «أمس» فيفتح السجلّ على يومٍ فارغ. */
 function todayLocal(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return baghdadTodayYmd();
 }
 function shiftDays(ymd: string, n: number): string {
   const [y, m, d] = ymd.split("-").map(Number);
-  const t = new Date(y, m - 1, d + n);
-  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
 /** حدّا المدى لكل نطاق — `null` يعني «بلا حدّ» (الشهر يُمرَّر بـperiod). */
 function rangeBounds(key: RangeKey, from: string, to: string): { dateFrom?: string; dateTo?: string } {
@@ -229,6 +228,14 @@ export default function Attendance() {
         : null;
 
   const utils = trpc.useUtils();
+  const me = trpc.auth.me.useQuery();
+  const { can } = useCatalogPeopleOperationAccess();
+  const canRecordAttendance = can("attendance.record");
+  const canRecomputeRates = can("attendance.recomputeRates");
+  const canUpdateSettings = can("attendance.updateSettings");
+  const isAdminOrOwner = me.data?.role === "admin" || Boolean(me.data?.isOwner);
+  const isSelfEmployee = (empUserId: number | null | undefined) =>
+    !isAdminOrOwner && me.data?.id != null && empUserId != null && Number(empUserId) === Number(me.data.id);
   const opts = trpc.attendance.formOptions.useQuery();
 
   // فلتر البطاقات (بلا بحث): البطاقات مؤشّرُ الشهر/الفلتر — سلوك محفوظ كما كان.
@@ -593,6 +600,10 @@ export default function Attendance() {
         if (r.periodLocked) {
           return <span className="text-[11px] text-muted-foreground">مقفل</span>;
         }
+        if (!canRecordAttendance) return null;
+        if (isSelfEmployee(r.employeeUserId)) {
+          return <span className="text-[11px] text-muted-foreground" title="فصل المهام يمنع تعديل حضورك الشخصي">ذاتي</span>;
+        }
         return (
           <button
             type="button"
@@ -604,7 +615,7 @@ export default function Attendance() {
         );
       },
     },
-  ], [navigate, partialTotals, visHours, visAmount]);
+  ], [navigate, partialTotals, visHours, visAmount, canRecordAttendance, isAdminOrOwner, me.data?.id]);
 
   return (
     <div className="space-y-2.5">
@@ -614,17 +625,19 @@ export default function Attendance() {
         description="نظام احتساب بالساعة — أجر اليوم = صافي ساعات العمل × سعر ساعة ذلك اليوم. يدعم الدوام المتصل، الاستراحة/الزمنية، والدوام المجزّأ على فترتين أو أكثر."
         actions={
           <div className="flex items-center gap-2 flex-wrap">
-            <AttendanceSettingsCard />
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={fixing}
-              onClick={() => void runSmartRecompute()}
-              title="مزامنة وتحديث بصمات الشهر وإعادة احتساب الساعات والأسعار تلقائياً مع الحفاظ على التعديلات اليدوية"
-            >
-              <RefreshCw aria-hidden className={`size-4 ${fixing ? "animate-spin" : ""}`} />
-              {fixing ? ACTION_LABELS.processing : `تحديث البصمات وإعادة الاحتساب (${monthLabel(activePeriod)})`}
-            </Button>
+            {canUpdateSettings && <AttendanceSettingsCard />}
+            {canRecomputeRates && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={fixing}
+                onClick={() => void runSmartRecompute()}
+                title="مزامنة وتحديث بصمات الشهر وإعادة احتساب الساعات والأسعار تلقائيا مع الحفاظ على التعديلات اليدوية"
+              >
+                <RefreshCw aria-hidden className={`size-4 ${fixing ? "animate-spin" : ""}`} />
+                {fixing ? ACTION_LABELS.processing : `تحديث البصمات وإعادة الاحتساب (${monthLabel(activePeriod)})`}
+              </Button>
+            )}
             <Button asChild variant="outline" size="sm">
               <Link href="/reports/attendance-monthly"><Clock className="size-4" /> التقرير الشهريّ</Link>
             </Button>
@@ -697,12 +710,14 @@ export default function Attendance() {
               أشهرُ المسيّرات المُقفَلة مستثناة — لقطتُها هي ما صُرف فعلاً فتبقى كما هي.
             </span>
           </div>
-          <Button size="sm" variant="outline" disabled={fixing} onClick={() => void runSmartRecompute(stalePeriods)}>
-            <RefreshCw aria-hidden className="size-3.5" />
-            {fixing
-              ? ACTION_LABELS.processing
-              : `إعادة احتساب ${stalePeriods.length > 1 ? `${stalePeriods.length} أشهر` : monthLabel(stalePeriods[0] ?? activePeriod)}`}
-          </Button>
+          {canRecomputeRates && (
+            <Button size="sm" variant="outline" disabled={fixing} onClick={() => void runSmartRecompute(stalePeriods)}>
+              <RefreshCw aria-hidden className="size-3.5" />
+              {fixing
+                ? ACTION_LABELS.processing
+                : `إعادة احتساب ${stalePeriods.length > 1 ? `${stalePeriods.length} أشهر` : monthLabel(stalePeriods[0] ?? activePeriod)}`}
+            </Button>
+          )}
         </div>
       )}
 
@@ -791,7 +806,7 @@ export default function Attendance() {
                 { key: "source", header: "المصدر", map: (r) => (r.source === "fingerprint" ? "بصمة" : "يدوي") },
               ],
             }}
-            add={{ label: "إدخال / تصحيح يدوي", onClick: () => { setForm(emptyForm()); setOpen(true); } }}
+            add={canRecordAttendance ? { label: "إدخال / تصحيح يدوي", onClick: () => { setForm(emptyForm()); setOpen(true); } } : undefined}
           />
         </CardHeader>
         <CardContent className="p-0">
@@ -828,7 +843,7 @@ export default function Attendance() {
               <Label htmlFor="att-emp">الموظف</Label>
               <AppSelect id="att-emp" className="h-9 border-input px-2 text-sm" value={form.employeeId} onValueChange={(next) => setForm({ ...form, employeeId: next })}>
                 <option value="">— اختر الموظف —</option>
-                {(opts.data ?? []).map((e) => <option key={e.id} value={String(e.id)}>{e.name}</option>)}
+                {(opts.data ?? []).filter((e) => !isSelfEmployee(e.userId)).map((e) => <option key={e.id} value={String(e.id)}>{e.name}</option>)}
               </AppSelect>
             </div>
             <div className="grid grid-cols-2 gap-3">

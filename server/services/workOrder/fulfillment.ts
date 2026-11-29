@@ -97,9 +97,9 @@ export async function updateWorkOrderDeliveryMethod(
       .update(workOrders)
       .set({
         hasDelivery: !!input.hasDelivery,
-        deliveryAddress: input.deliveryAddress?.trim() || null,
-        deliveryPhone: input.deliveryPhone?.trim() || null,
-        deliveryCost,
+        deliveryAddress: input.hasDelivery ? (input.deliveryAddress?.trim() || null) : null,
+        deliveryPhone: input.hasDelivery ? (input.deliveryPhone?.trim() || null) : null,
+        deliveryCost: input.hasDelivery ? deliveryCost : "0.00",
         // بعد ردّ أمانة COUNTER (أو فتح طلب ردّها غير النقدي): أعِد وسم التحصيل إلى COURIER كي لا يتوقّع
         // مسارُ الإرسال أمانةً محتجزةً إن أُعيد الطلب توصيلاً لاحقاً.
         ...(money(refundedFee).gt(0) || pendingFeeRefundRequested ? { deliveryFeeCollection: "COURIER" as const } : {}),

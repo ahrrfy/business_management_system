@@ -30,11 +30,15 @@ const optionalBranch = z.number().int().positive().optional();
  * الفرع الصحيح. التجميع عبر الفروع متاح على مستوى الخدمة (branchId=null — تستهلكه لوحة التحكم
  * قراءةً فقط)، ولا يُعرَض من هذا الراوتر إلا حين تملك الشاشة تمرير فرعٍ لكل صفّ (قرار مالك معلَّق).
  */
+function isElevatedCollectionsActor(user: { role: string; isOwner?: boolean | null }): boolean {
+  return user.role === "admin" || user.isOwner === true;
+}
+
 function scopedBranch(
-  ctx: { user: { role: string; branchId?: number | null } },
+  ctx: { user: { role: string; isOwner?: boolean | null; branchId?: number | null } },
   inputBranchId?: number,
 ): number {
-  if (ctx.user.role === "admin") {
+  if (isElevatedCollectionsActor(ctx.user)) {
     const resolved =
       inputBranchId ??
       (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
@@ -69,10 +73,10 @@ function scopedBranch(
  *  ١/٢ (تنجرف مع auto_increment في أي قاعدة حيّة/اختبار)، فأيّ رقم حرفيّ ثابت هنا قد يشير لفرع غير
  *  موجود فيَفشل الإدراج بخرق قيد FK بدل رسالة واضحة — أو أسوأ، يشير صدفةً لفرع خاطئ فعلاً. */
 function openingWriteBranch(
-  ctx: { user: { role: string; branchId?: number | null } },
+  ctx: { user: { role: string; isOwner?: boolean | null; branchId?: number | null } },
   inputBranchId?: number,
 ): number {
-  if (ctx.user.role !== "admin") {
+  if (!isElevatedCollectionsActor(ctx.user)) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "مدينو الرصيد الافتتاحي متاحون للأدمن فقط.",
@@ -106,7 +110,7 @@ export const arRemindersRouter = router({
     )
     .query(({ ctx, input }) => {
       if (input?.allBranches) {
-        if (ctx.user.role !== "admin") {
+        if (!isElevatedCollectionsActor(ctx.user)) {
           throw new TRPCError({
             code: "FORBIDDEN",
             message: appErrorMessage({
@@ -119,10 +123,14 @@ export const arRemindersRouter = router({
         return getReminderQueue({ branchId: null, includeOpening: true });
       }
       if (input?.openingScope) {
-        if (ctx.user.role !== "admin") {
+        if (!isElevatedCollectionsActor(ctx.user)) {
           throw new TRPCError({
             code: "FORBIDDEN",
-            message: "مدينو الرصيد الافتتاحي متاحون للأدمن فقط.",
+            message: appErrorMessage({
+              what: "عرض مديني الرصيد الافتتاحي غير متاح",
+              why: "نطاق الأرصدة الافتتاحية المجمعة متاح للإدارة العامة فقط",
+              doThis: "اعرض تذكيرات الفرع المسند لحسابك",
+            }),
           });
         }
         return getReminderQueue({ branchId: null, openingOnly: true });
@@ -147,7 +155,7 @@ export const arRemindersRouter = router({
     )
     .query(({ ctx, input }) => {
       if (input?.allBranches) {
-        if (ctx.user.role !== "admin") {
+        if (!isElevatedCollectionsActor(ctx.user)) {
           throw new TRPCError({
             code: "FORBIDDEN",
             message: appErrorMessage({
@@ -160,10 +168,14 @@ export const arRemindersRouter = router({
         return getReminderHistory({ branchId: null, limit: input?.limit });
       }
       if (input?.openingScope) {
-        if (ctx.user.role !== "admin") {
+        if (!isElevatedCollectionsActor(ctx.user)) {
           throw new TRPCError({
             code: "FORBIDDEN",
-            message: "مدينو الرصيد الافتتاحي متاحون للأدمن فقط.",
+            message: appErrorMessage({
+              what: "عرض سجل مديني الرصيد الافتتاحي غير متاح",
+              why: "هذا السجل المجمع على مستوى الشركة متاح للإدارة العامة فقط",
+              doThis: "اعرض سجل التذكيرات الخاص بفرعك",
+            }),
           });
         }
         return getReminderHistory({ branchId: null, limit: input?.limit });

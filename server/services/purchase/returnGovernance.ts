@@ -2886,6 +2886,40 @@ async function decidePurchaseReturnReversalAuthorized(
         .orderBy(asc(purchaseReturnItems.id))
         .for("update");
       const itemById = new Map(items.map((row) => [Number(row.id), row]));
+      const reversalPoItemIds = Array.from(
+        new Set(
+          items.flatMap((row) =>
+            row.purchaseOrderItemId == null ? [] : [Number(row.purchaseOrderItemId)],
+          ),
+        ),
+      ).sort((a, b) => a - b);
+      const reversalGrnItemIds = Array.from(
+        new Set(
+          items.flatMap((row) =>
+            row.goodsReceiptItemId == null ? [] : [Number(row.goodsReceiptItemId)],
+          ),
+        ),
+      ).sort((a, b) => a - b);
+      if (reversalPoItemIds.length) {
+        const lockedPoItems = await tx
+          .select({ id: purchaseOrderItems.id })
+          .from(purchaseOrderItems)
+          .where(inArray(purchaseOrderItems.id, reversalPoItemIds))
+          .orderBy(asc(purchaseOrderItems.id))
+          .for("update");
+        if (lockedPoItems.length !== reversalPoItemIds.length)
+          returnConflict("أحد بنود أمر الشراء المرتبطة بالمرتجع لم يعد موجودا");
+      }
+      if (reversalGrnItemIds.length) {
+        const lockedGrnItems = await tx
+          .select({ id: goodsReceiptItems.id })
+          .from(goodsReceiptItems)
+          .where(inArray(goodsReceiptItems.id, reversalGrnItemIds))
+          .orderBy(asc(goodsReceiptItems.id))
+          .for("update");
+        if (lockedGrnItems.length !== reversalGrnItemIds.length)
+          returnConflict("أحد بنود إذن الاستلام المرتبطة بالمرتجع لم يعد موجودا");
+      }
       const reversed = await tx
         .select({
           itemId: purchaseReturnReversalItems.purchaseReturnItemId,
@@ -3316,8 +3350,8 @@ async function decidePurchaseReturnReversalAuthorized(
           totalAmount: toDbMoney(lineTotal),
           inventoryMovementId: movement.movementId,
         });
-        if (item.purchaseOrderItemId != null)
-          await tx
+        if (item.purchaseOrderItemId != null) {
+          const poUpdated = await tx
             .update(purchaseOrderItems)
             .set({
               returnedBaseQuantity: sql`${purchaseOrderItems.returnedBaseQuantity} - ${row.baseQuantity}`,
@@ -3328,8 +3362,11 @@ async function decidePurchaseReturnReversalAuthorized(
                 sql`${purchaseOrderItems.returnedBaseQuantity} >= ${row.baseQuantity}`,
               ),
             );
-        if (item.goodsReceiptItemId != null)
-          await tx
+          if (extractAffectedRows(poUpdated) !== 1)
+            returnConflict("رصيد المرتجع المسجل على بند أمر الشراء لا يكفي لإتمام العكس");
+        }
+        if (item.goodsReceiptItemId != null) {
+          const grnUpdated = await tx
             .update(goodsReceiptItems)
             .set({
               returnedBaseQuantity: sql`${goodsReceiptItems.returnedBaseQuantity} - ${row.baseQuantity}`,
@@ -3340,6 +3377,9 @@ async function decidePurchaseReturnReversalAuthorized(
                 sql`${goodsReceiptItems.returnedBaseQuantity} >= ${row.baseQuantity}`,
               ),
             );
+          if (extractAffectedRows(grnUpdated) !== 1)
+            returnConflict("رصيد المرتجع المسجل على بند إذن الاستلام لا يكفي لإتمام العكس");
+        }
       }
       if (total.gt(0))
         await adjustSupplierBalance(

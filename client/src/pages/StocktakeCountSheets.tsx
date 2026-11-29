@@ -6,6 +6,7 @@ import { canLifecycleOperation } from "@/lib/lifecycleOperationAccess";
  */
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { AppSelect } from "@/components/ui/AppSelect";
 import { PageHeader } from "@/components/PageHeader";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fmtDate } from "@/lib/date";
@@ -22,6 +23,7 @@ import { Printer } from "lucide-react";
 //     لكل تكليف { assignment, items: [{ productName, variantName, sku, barcode, baseUnit }] } ───
 
 type SheetItem = {
+  categoryName?: string | null;
   productName: string;
   variantName?: string | null;
   color?: string | null;
@@ -61,15 +63,32 @@ export default function StocktakeCountSheets() {
   const getQData = canOperation("stocktakes.get") ? getQ.data : undefined;
 
   const [tab, setTab] = useState("0");
+  const [distributionMode, setDistributionMode] = useState<"SHARED" | "SPLIT">("SHARED");
+  const [printTarget, setPrintTarget] = useState<"CURRENT" | "ALL">("CURRENT");
 
-  // دفاعي: المخرج إمّا مصفوفة تكليفات مباشرة أو { session, sheets }
-  const sheets: Sheet[] = useMemo(() => {
+  const baseSheets: Sheet[] = useMemo(() => {
     const raw = sheetsQData as unknown;
     if (!raw) return [];
     if (Array.isArray(raw)) return raw as Sheet[];
-    const o = raw as { sheets?: Sheet[]; assignments?: Sheet[] };
-    return o.sheets ?? o.assignments ?? [];
+    const o = raw as { sheets?: Sheet[]; assignments?: Sheet[]; items?: SheetItem[] };
+    const rawSheets = o.sheets ?? o.assignments ?? [];
+    const sessionItems = o.items ?? rawSheets[0]?.items ?? [];
+    return rawSheets.map((sh) => ({
+      ...sh,
+      items: sh.items.length > 0 ? sh.items : sessionItems,
+    }));
   }, [sheetsQData]);
+
+  const sheets: Sheet[] = useMemo(() => {
+    if (distributionMode !== "SPLIT" || baseSheets.length <= 1) return baseSheets;
+    const allItems = baseSheets[0]?.items ?? [];
+    const count = baseSheets.length;
+    const perWorker = Math.ceil(allItems.length / count);
+    return baseSheets.map((sh, idx) => ({
+      ...sh,
+      items: allItems.slice(idx * perWorker, (idx + 1) * perWorker),
+    }));
+  }, [baseSheets, distributionMode]);
 
   const sess: SessionHeader | undefined = useMemo(() => {
     const g = getQData as unknown as ({ session?: SessionHeader } & SessionHeader) | undefined;
@@ -91,12 +110,17 @@ export default function StocktakeCountSheets() {
 
   function doPrint() {
     if (!sheets.length) return;
+    const activeIdx = Math.min(Math.max(0, Number(tab) || 0), sheets.length - 1);
+    const targetSheets =
+      printTarget === "CURRENT" && distributionMode === "SHARED"
+        ? [sheets[activeIdx]!]
+        : sheets;
     printCountSheets({
       code,
       name: sess?.name,
       branchName,
       date: sess?.createdAt,
-      sheets: sheets.map((sh) => ({
+      sheets: targetSheets.map((sh) => ({
         workerName: sh.assignment.name,
         zone: sh.assignment.zone,
         items: sh.items,
@@ -107,11 +131,33 @@ export default function StocktakeCountSheets() {
   return (
     <div className="space-y-4 max-w-5xl">
       <PageHeader
-        title={<span className="flex items-center gap-2">قوائم العدّ الورقية <Badge variant="secondary" className="font-mono" dir="ltr">{code}</Badge></span>}
-        description="قائمة مستقلة لكل عامل بمنتجات منطقته — بلا أرصدة دفترية (جرد أعمى). تُطبع وتُسلَّم ورقياً عند تعذّر استخدام الهاتف، ثم تُدخل الكميات في النظام. رمز الدخول (PIN) لا يُطبع على الورقة."
+        title={<span className="flex items-center gap-2">قوائم العد الورقية <Badge variant="secondary" className="font-mono" dir="ltr">{code}</Badge></span>}
+        description="قائمة ورقية بكامل اصناف نطاق الجلسة المشتركة مرتبة بالتصنيف والاسم (بلا ارصدة دفترية) مع ترويسة باسم العامل المختار للتوقيع، او بتقسيم متوازن عند الطلب."
         backHref={`/stocktakes/${sessionId}`}
-        backLabel="متابعة العدّ"
+        backLabel="متابعة العد"
         actions={<>
+          {baseSheets.length > 1 && (
+            <AppSelect
+              value={distributionMode}
+              onValueChange={(v) => setDistributionMode(v as "SHARED" | "SPLIT")}
+              className="h-9 w-48"
+              aria-label="نمط توزيع الاصناف"
+            >
+              <option value="SHARED">نطاق الجلسة الكامل لكل عامل</option>
+              <option value="SPLIT">تقسيم متوازن على العمال</option>
+            </AppSelect>
+          )}
+          {distributionMode === "SHARED" && sheets.length > 1 && (
+            <AppSelect
+              value={printTarget}
+              onValueChange={(v) => setPrintTarget(v as "CURRENT" | "ALL")}
+              className="h-9 w-44"
+              aria-label="نطاق الطباعة"
+            >
+              <option value="CURRENT">طباعة العامل المحدد</option>
+              <option value="ALL">طباعة جميع العمال</option>
+            </AppSelect>
+          )}
           <Link href="/stocktakes">
             <Button variant="outline">قائمة الجلسات</Button>
           </Link>

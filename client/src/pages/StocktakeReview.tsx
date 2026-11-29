@@ -106,11 +106,19 @@ export default function StocktakeReview() {
     { enabled: (idOk && canReview) && canOperation("stocktakes.review") },
   );
   const reviewData = canOperation("stocktakes.review") ? review.data : undefined;
+  const sessionLog = trpc.stocktakes.log.useQuery(
+    { sessionId },
+    { enabled: idOk && canReview && canOperation("stocktakes.log") },
+  );
+  const itemReviewEvents = (sessionLog.data ?? []).filter(
+    (entry) => (entry as { kind?: string }).kind === "ITEM_REVIEW",
+  );
 
   /* ───── الطفرات ───── */
   const invalidate = async () =>
     Promise.all([
       utils.stocktakes.review.invalidate(),
+      utils.stocktakes.log.invalidate(),
       utils.stocktakes.monitor.invalidate(),
       utils.stocktakes.remaining.invalidate(),
       utils.stocktakes.list.invalidate(),
@@ -432,7 +440,7 @@ export default function StocktakeReview() {
         "سيُقفل عدّ هذه المنتجات إدارياً كي لا يتغير بعد المراجعة، بينما يستمر العمال في عدّ المنتجات المتبقية. لا تُرحّل حركة مخزون أو قيد مالي حتى الاعتماد النهائي للجلسة.",
       confirmText: "اعتماد المحدد ومتابعة الجرد",
     });
-    if (ok) (canOperation("stocktakes.approveItems") && approveItems.mutate({ sessionId, variantIds: ids }));
+    if (ok) (canOperation("stocktakes.approveItems") && approveItems.mutate({ sessionId, variantIds: ids, autoAdjust }));
   }
 
   function submitReopen() {
@@ -545,7 +553,7 @@ export default function StocktakeReview() {
       r.diff != null &&
       r.diff !== 0 &&
       !r.overThreshold &&
-      s.directUnderThreshold
+      effectiveDirectUnderThreshold
     ) {
       // ضمن الحدّ: تثبيت التصنيف فوراً كقرار تسوية صريح — نفس أثر التسوية التلقائية مع حفظ السبب
       // (وإلا ضاع السبب وسُجِّل «غير محدد» في القرار التلقائي عند الاعتماد).
@@ -599,7 +607,7 @@ export default function StocktakeReview() {
         }))
       )
         return;
-      (canOperation("stocktakes.firstSign") && firstSign.mutate({ sessionId }));
+      (canOperation("stocktakes.firstSign") && firstSign.mutate({ sessionId, autoAdjust }));
     } else setConfirmOpen(true);
   }
 
@@ -867,6 +875,24 @@ export default function StocktakeReview() {
             </Link>
           </span>
         </div>
+      )}
+      {itemReviewEvents.length > 0 && (
+        <Card className="p-3 space-y-2">
+          <div className="flex items-center justify-between text-xs font-extrabold">
+            <span>سجل الاعتماد المرحلي واعادة الفتح للبنود ({nf(itemReviewEvents.length)})</span>
+          </div>
+          <div className="max-h-40 overflow-y-auto divide-y text-xs">
+            {itemReviewEvents.slice(-15).reverse().map((ev, idx) => (
+              <div key={idx} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                <div>
+                  <span className="font-bold">{ev.action}</span>
+                  {ev.detail && <span className="ms-2 text-muted-foreground">{ev.detail}</span>}
+                </div>
+                <span className="text-muted-foreground">{ev.byName} · {dt(ev.at)}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
       )}
       {s.status === "CANCELLED" && (
         <div className="rounded-lg border border-money-negative/40 bg-money-negative/10 px-4 py-2.5 text-sm text-money-negative">
@@ -1141,8 +1167,8 @@ export default function StocktakeReview() {
         )}
       </Card>
 
-      <ReviewDecisionDialogs {...{ conflictRow, setConflictFor, canOperation, resolveConflict, isOperational, sessionId, openRecount, reopenFor, setReopenFor, reopenReason, setReopenReason, submitReopen, reopenItemReview, recountFor, setRecountFor, recountReason, setRecountReason, submitRecount, requestRecount }} />
-      <ReviewApprovalDialogs {...{ valuationRefreshOpen, setValuationRefreshOpen, valuationIntegrity, valuationRefreshReason, setValuationRefreshReason, refreshOpeningValuation, submitValuationRefresh, canOperation, confirmOpen, setConfirmOpen, isOpening, s, autoCount, adjustExplicit, keepCount, totals, hasShort, hasOver, ledgerPreview, noReasonCount, negativeSettleCount, barriers, approve, sessionId }} actorName={me.data?.name} />
+      <ReviewDecisionDialogs {...{ conflictRow, setConflictFor, canOperation, resolveConflict, isOperational, sessionId, openRecount, reopenFor, setReopenFor, reopenReason, setReopenReason, submitReopen, reopenItemReview, recountFor, setRecountFor, recountReason, setRecountReason, submitRecount, requestRecount }} sessionMeta={{ code: s.code, name: s.name, waNotify: Boolean(s.waNotify) }} />
+      <ReviewApprovalDialogs {...{ valuationRefreshOpen, setValuationRefreshOpen, valuationIntegrity, valuationRefreshReason, setValuationRefreshReason, refreshOpeningValuation, submitValuationRefresh, canOperation, confirmOpen, setConfirmOpen, isOpening, s, autoCount, adjustExplicit, keepCount, totals, hasShort, hasOver, ledgerPreview, noReasonCount, negativeSettleCount, barriers, approve, sessionId, autoAdjust }} actorName={me.data?.name} />
     </div>
   );
 }

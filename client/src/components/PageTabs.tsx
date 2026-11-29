@@ -20,15 +20,29 @@ import { canSeeGate, type RoleGate } from "@/lib/navVisibility";
 import type { OperationPolicy } from "@shared/operationPermissions";
 
 export type HubTab = {
-  /** معرّف التبويب (قيمة ?tab=). */
+  /** معرف التبويب (قيمة ?tab=). */
   value: string;
-  /** نصّ التبويب الظاهر. */
+  /** نص التبويب الظاهر. */
   label: string;
-  /** قيد دور اختياري (يُخفي التبويب لغير المسموح). */
+  /** قيد دور اختياري (يخفي التبويب لغير المسموح). */
   gate?: RoleGate;
-  /** الصفحة المُضمَّنة (lazy) — تُحمَّل عند تنشيط التبويب فقط. */
+  /** مسارات عمليات بديلة يكفي منح اي منها لاظهار التبويب. */
+  anyOperations?: readonly string[];
+  /** الصفحة المضمنة (lazy) — تحمل عند تنشيط التبويب فقط. */
   Component: React.ComponentType;
 };
+
+function resolveHubTabGate(tab: HubTab): RoleGate | undefined {
+  if (!tab.anyOperations?.length) return tab.gate;
+  const mergedOps = Array.from(new Set([...(tab.gate?.operations ?? []), ...tab.anyOperations]));
+  if (!tab.gate) return { operations: mergedOps };
+  if (tab.gate.anyOf || tab.gate.allOf) {
+    return {
+      allOf: [tab.gate, { operations: mergedOps }],
+    };
+  }
+  return { ...tab.gate, operations: mergedOps };
+}
 
 function TabFallback() {
   return (
@@ -83,7 +97,7 @@ export function PageTabs({
         .resolvedOperationPolicy
     : null;
   const visible = tabs.filter((t) =>
-    canSeeGate(t.gate, role, permsOverride, operationPolicy),
+    canSeeGate(resolveHubTabGate(t), role, permsOverride, operationPolicy),
   );
   const requested = new URLSearchParams(search).get("tab");
   const active = visible.find((t) => t.value === requested)

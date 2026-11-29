@@ -2,6 +2,7 @@ import {
   deliverySourceView,
   type DeliverySourceReference,
 } from "@shared/deliverySource";
+import { moneyInput, round2 } from "@/lib/money";
 import { CO, fmt } from "./brand";
 import { printDoc, type PrintDoc, type PrintResult, type PrintWindowOptions } from "./print";
 import {
@@ -59,7 +60,7 @@ export function buildDeliveryDispatchSlipDoc(
   if (
     aftercare &&
     (d.codAmount == null ||
-      Number(d.codAmount) !== 0 ||
+      !round2(moneyInput(d.codAmount)).isZero() ||
       d.feeCollection !== "SHOP")
   ) {
     throw new Error("بوليصة المعالجة تتطلب تحصيلاً صفرياً وأجرة على المكتبة");
@@ -82,11 +83,11 @@ export function buildDeliveryDispatchSlipDoc(
       : `رقم ${d.orderKind === "invoice" ? "الفاتورة" : "الطلب"}: #${d.orderNumber}`;
   const hasCod = d.codAmount != null;
   const hasFee = d.deliveryFee != null;
-  const codNum = Number(d.codAmount || 0);
-  const feeNum = Number(d.deliveryFee || 0);
+  const codDec = round2(moneyInput(d.codAmount));
+  const feeDec = round2(moneyInput(d.deliveryFee));
   const courierFee = d.feeCollection === "COURIER";
   const totalAtDoorKnown = hasCod && (!courierFee || hasFee);
-  const totalAtDoor = courierFee ? codNum + feeNum : codNum;
+  const totalAtDoor = (courierFee ? round2(codDec.plus(feeDec)) : codDec).toFixed(2);
   const feeExplanation =
     d.feeCollection === "SHOP"
       ? "على المكتبة (مجاناً)"
@@ -97,21 +98,26 @@ export function buildDeliveryDispatchSlipDoc(
           : "جهة التحمل غير متاحة تاريخياً";
   const hasSalePrice = d.salePrice != null;
   const hasDeposit = d.deposit != null;
-  const depositNum = Number(d.deposit || 0);
+  const depositDec = round2(moneyInput(d.deposit));
+  const salePriceDec = round2(moneyInput(d.salePrice));
   const isFullyPrepaid =
     hasSalePrice &&
     hasDeposit &&
     hasCod &&
-    depositNum >= Number(d.salePrice) &&
-    codNum === 0;
+    depositDec.gte(salePriceDec) &&
+    codDec.isZero();
   const rows = d.items?.length
     ? d.items.map((item) => {
-        const quantity = Number(item.quantity ?? 1);
+        const quantityDec = moneyInput(item.quantity ?? 1);
+        const lineTotal =
+          item.total != null
+            ? item.total
+            : round2(moneyInput(item.unitPrice ?? item.price).times(quantityDec)).toFixed(2);
         return [
           item.title || item.productName || item.name || "بند الطلب",
           String(item.quantity ?? 1),
           item.total != null || item.unitPrice != null || item.price != null
-            ? `${fmt(item.total ?? Number(item.unitPrice ?? item.price) * quantity)} د.ع`
+            ? `${fmt(lineTotal)} د.ع`
             : "غير متاح تاريخياً",
         ];
       })
@@ -143,7 +149,7 @@ export function buildDeliveryDispatchSlipDoc(
       ...(hasSalePrice
         ? [{ label: "قيمة الطلب", value: `${fmt(d.salePrice!)} د.ع` }]
         : []),
-      ...(hasDeposit && depositNum > 0
+      ...(hasDeposit && depositDec.gt(0)
         ? [
             {
               label: isFullyPrepaid ? "مدفوع مسبقاً بالكامل" : "العربون",
@@ -157,11 +163,11 @@ export function buildDeliveryDispatchSlipDoc(
               label: "أجرة التوصيل على العميل",
               value: "مجاناً (على المكتبة)",
             },
-            ...(hasFee && feeNum > 0
+            ...(hasFee && feeDec.gt(0)
               ? [
                   {
                     label: "أجرة جهة التوصيل (تسوية المكتبة)",
-                    value: `${fmt(feeNum)} د.ع`,
+                    value: `${fmt(feeDec.toFixed(2))} د.ع`,
                   },
                 ]
               : []),
@@ -170,8 +176,8 @@ export function buildDeliveryDispatchSlipDoc(
             {
               label: `أجرة التوصيل — ${feeExplanation}`,
               value: hasFee
-                ? feeNum > 0
-                  ? `${fmt(feeNum)} د.ع`
+                ? feeDec.gt(0)
+                  ? `${fmt(feeDec.toFixed(2))} د.ع`
                   : "مجاناً"
                 : "غير متاحة تاريخياً",
             },

@@ -140,7 +140,10 @@ export const giftsRouter = router({
     .query(async ({ input, ctx }) => {
       const elevated = ctx.user.role === "admin"; // عزل مدير الفرع (قرار المالك ١٢/٨): المالك/الأدمن فقط
       const scopedBranchId = elevated ? null : Number(ctx.user.branchId);
-      const gift = await getGiftVoucher({ scopedBranchId }, input.giftId);
+      const gift = await getGiftVoucher(
+        { scopedBranchId, redactCost: !canSeeCostForUser(ctx.user) },
+        input.giftId,
+      );
       if (!gift) throw new TRPCError({ code: "NOT_FOUND", message: "سند الهدية غير موجود" });
       return gift;
     }),
@@ -218,10 +221,10 @@ export const giftsRouter = router({
 
   // اعتماد هدية صادرة معلَّقة (مدير آخر، SOD-04). الخدمة تفرض دور المدير + عزل الفرع + منع اعتماد الذات.
   approveGift: giftsWrite
-    .input(z.object({ giftId: z.number().int().positive() }))
+    .input(z.object({ giftId: z.number().int().positive(), allowBudgetOverride: z.boolean().optional() }))
     .mutation(async ({ input, ctx }) => {
       const actor = { userId: ctx.user.id, branchId: Number(ctx.user.branchId ?? 0), role: ctx.user.role };
-      return approveGift(input.giftId, actor);
+      return approveGift(input.giftId, actor, { allowBudgetOverride: input.allowBudgetOverride });
     }),
   // و-١: إلغاء طلب هديةٍ معلَّق — المخرج الوحيد غير الاعتماد. صفر أثرٍ ماليّ (الأثر لا يُطبَّق
   // إلّا عند الاعتماد)، والخدمة تفرض: معلَّقة فقط + صاحب الطلب أو مدير + عزل الفرع.

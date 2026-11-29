@@ -43,6 +43,10 @@ import { assertTelecomCollectAllowed } from "./reception/telecom";
 import { canonicalIraqiMobile } from "../lib/phone";
 import { lockMaterializedCashReceiptSourceForWrite } from "./cash/cashAvailability";
 import { assertOperationAuthorityTx } from "./authorization/operationAuthority";
+import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
+import { isCreditSaleWithinCap } from "@shared/atomicPermissions";
+import { readOpeningWindowState } from "./openingModeService";
+import { toDbMoney } from "./money";
 import { assertOfflineReplayNotDiscardedTx } from "./offline/replayStatus";
 import type { ReceptionPaymentLeg } from "@shared/receptionPayments";
 import { normalizeReceptionPayments, lockReceptionSplitProofs, finishReceptionSplit } from "./reception/splitPayments";
@@ -536,6 +540,65 @@ async function checkoutReceptionCoreInTx(
           }),
         });
       }
+      const loadOptionalReceptionAuthorityTx = async (uid: number) => {
+        try {
+          return await loadCurrentOperationalAuthorityTx(tx, uid);
+        } catch (err) {
+          if (
+            err instanceof TRPCError &&
+            err.message.includes("حساب منفذ العملية غير موجود في سجل المستخدمين")
+          ) {
+            return null;
+          }
+          throw err;
+        }
+      };
+      const receptionActorAuthority = await loadOptionalReceptionAuthorityTx(
+        actor.userId,
+      );
+      const receptionOverrideManagerAuthority =
+        input.priceApprovedBy != null &&
+        Number(input.priceApprovedBy) !== Number(actor.userId)
+          ? await loadOptionalReceptionAuthorityTx(
+              Number(input.priceApprovedBy),
+            )
+          : null;
+      const governingReceptionAuthority =
+        receptionOverrideManagerAuthority ?? receptionActorAuthority;
+      const explicitReceptionCaps = governingReceptionAuthority?.explicitCaps;
+      const estimatedCartGross = round2(
+        money(input.regularSale?.amount ?? "0").plus(
+          money(input.printSale?.amount ?? "0"),
+        ),
+      );
+      const estimatedPaid = round2(
+        splitPlan
+          ? money(splitPlan.summary.appliedAmount)
+          : money(input.paidAmount ?? "0"),
+      );
+      const estimatedDeferredUnpaid = round2(
+        estimatedCartGross.minus(estimatedPaid),
+      );
+      if (
+        estimatedDeferredUnpaid.gt(0) &&
+        governingReceptionAuthority &&
+        !governingReceptionAuthority.isOwner &&
+        explicitReceptionCaps?.maxCreditSaleLimitIqd !== undefined &&
+        !(await readOpeningWindowState(tx)).active &&
+        !isCreditSaleWithinCap(
+          toDbMoney(estimatedDeferredUnpaid),
+          explicitReceptionCaps,
+        )
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "البيع الاجل بدون عربون يتجاوز السقف التشغيلي — يتطلب موافقة مدير",
+            why: `الذمة المتبقية (${estimatedDeferredUnpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح (${explicitReceptionCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+            doThis: "اطلب موافقة مدير يملك سقف بيع اجل كافيا او اقبض قيمة الطلب نقدا",
+          }),
+        });
+      }
       receptionDeferredAuthorized = true;
     }
 
@@ -815,6 +878,7 @@ async function checkoutReceptionCoreInTx(
           allowNegativeStock: input.offlineCapture != null,
           creditApproved: false,
           receptionDeferredAuthorized,
+          priceApprovedBy: input.priceApprovedBy ?? null,
           priceOverrideApproved: input.priceOverrideApproved === true,
           attribution:
             input.attribution ??
@@ -873,6 +937,7 @@ async function checkoutReceptionCoreInTx(
           offlineCapture: input.offlineCapture ?? null,
           creditApproved: false,
           receptionDeferredAuthorized,
+          priceApprovedBy: input.priceApprovedBy ?? null,
           priceOverrideApproved: input.priceOverrideApproved === true,
         },
         actor,

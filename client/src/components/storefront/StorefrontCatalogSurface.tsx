@@ -1,4 +1,5 @@
 import { BannerCarousel } from "@/components/store-admin/BannerCarousel";
+import { useOptionalStorefrontConsent } from "@/components/storefront/ConsentChoice";
 import { StorefrontCategories } from "@/components/storefront/StorefrontCategories";
 import { type BannerItem } from "@/components/storefront/StorefrontInlineStrip";
 import { type StorefrontProductForCartAction } from "@/components/storefront/StorefrontRecommendations";
@@ -13,6 +14,8 @@ import {
   type PriceFilter,
   SHARE_FEEDBACK_TONE_CLASS,
   type ShareFeedbackTone,
+  STOREFRONT_SOURCE_LABELS,
+  type StorefrontSource,
   storefrontCategoryCount,
 } from "@/components/storefront/storefrontCatalogModel";
 import { type RouterOutputs, trpc } from "@/lib/trpc";
@@ -103,6 +106,8 @@ export interface StorefrontCatalogSurfaceProps {
   activeOfferId?: number | null;
   onSelectOffer?: (offer: LiveStoreOffer) => void;
   onClearOffer?: () => void;
+  supportingFailures?: StorefrontSource[];
+  retrySupportingSources?: () => void;
 }
 
 export function StorefrontCatalogSurface({
@@ -154,7 +159,14 @@ export function StorefrontCatalogSurface({
   activeOfferId = null,
   onSelectOffer,
   onClearOffer,
+  supportingFailures = [],
+  retrySupportingSources,
 }: StorefrontCatalogSurfaceProps) {
+  const consentCtx = useOptionalStorefrontConsent();
+  const showMarketingPromotions = consentCtx?.consent == null ? true : consentCtx.marketingAllowed;
+  const effectiveFeedStrips = showMarketingPromotions ? feedStrips : [];
+  const effectiveInlineBanners = showMarketingPromotions ? inlineBanners : [];
+
   const contextualCategoryBanners = React.useMemo(() => {
     if (categoryId == null || search || showWishlist) return [];
     const targetPath = `/store/category/${categoryId}`;
@@ -173,7 +185,13 @@ export function StorefrontCatalogSurface({
   const closestFallbackQ = trpc.storefront.catalog.useQuery(
     {
       search: search.trim(),
-      availability: "IN_STOCK",
+      categoryId: searchScope.categoryId,
+      categoryIds: searchScope.categoryIds ?? null,
+      promotionId: searchScope.promotionId ?? null,
+      productIds: searchScope.productIds,
+      brand: searchScope.brand || undefined,
+      priceFilter: searchScope.priceFilter,
+      availability: searchScope.availability,
       relaxedFallback: true,
       limit: 24,
     },
@@ -216,6 +234,32 @@ export function StorefrontCatalogSurface({
         </div>
       )}
 
+      {supportingFailures.length > 0 && (
+        <div
+          role="alert"
+          className="mb-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-4 py-2.5 text-xs font-bold text-[var(--sem-warn)]"
+        >
+          <span className="flex items-center gap-2">
+            <AlertTriangle aria-hidden className="size-4 shrink-0" />
+            <span>
+              تعذر تحميل {supportingFailures.map((s) => STOREFRONT_SOURCE_LABELS[s]).join("، ")}
+              {supportingFailures.includes("settings")
+                ? " — يتوقف إتمام الطلب مؤقتا حتى استعادة إعدادات المتجر."
+                : " — يمكنك متابعة التصفح أو إعادة المحاولة."}
+            </span>
+          </span>
+          {retrySupportingSources && (
+            <button
+              type="button"
+              onClick={retrySupportingSources}
+              className="rounded-lg border border-[var(--sem-warn)]/40 bg-white/80 px-3 py-1 text-xs font-extrabold text-[var(--sem-warn)] transition hover:bg-white dark:bg-slate-900"
+            >
+              إعادة المحاولة
+            </button>
+          )}
+        </div>
+      )}
+
       {settingsQ.isSuccess && !storeOpen && (
         <div className="mb-3.5 rounded-xl border border-[var(--sem-neg)]/30 bg-[var(--sem-neg-bg)] px-4 py-2.5 text-center text-xs font-bold text-[var(--sem-neg)]">
           المتجر مغلق مؤقتا — يمكنك تصفح المنتجات والعودة لاحقا لإتمام الطلب.
@@ -250,6 +294,7 @@ export function StorefrontCatalogSurface({
 
       {!isSearching &&
         !showWishlist &&
+        showMarketingPromotions &&
         offers.length > 0 &&
         onSelectOffer &&
         onClearOffer && (
@@ -347,8 +392,8 @@ export function StorefrontCatalogSurface({
                 getProductCartQty={getProductCartQty}
                 handleProductQuantityDelta={handleProductQuantityDelta}
                 search={search}
-                feedStrips={feedStrips}
-                inlineBanners={inlineBanners}
+                feedStrips={effectiveFeedStrips}
+                inlineBanners={effectiveInlineBanners}
               />
             </div>
           ) : (
@@ -394,8 +439,8 @@ export function StorefrontCatalogSurface({
             getProductCartQty={getProductCartQty}
             handleProductQuantityDelta={handleProductQuantityDelta}
             search={search}
-            feedStrips={feedStrips}
-            inlineBanners={inlineBanners}
+            feedStrips={effectiveFeedStrips}
+            inlineBanners={effectiveInlineBanners}
           />
         )}
 

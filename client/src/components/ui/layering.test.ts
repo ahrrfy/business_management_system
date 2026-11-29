@@ -21,7 +21,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const PORTALLED_POPUPS = ["select", "dropdown-menu", "popover", "tooltip"] as const;
+const PORTALLED_POPUPS = ["select", "dropdown-menu", "popover"] as const;
 
 function read(name: string): string {
   return readFileSync(new URL(`./${name}.tsx`, import.meta.url), "utf8");

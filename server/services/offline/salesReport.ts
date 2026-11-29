@@ -3,10 +3,13 @@
 // وزمن الترحيل (replay-lag = createdAt − capturedAt)، ووسم «مُزامنة لاحقاً» (رُحِّلت بعد إغلاق
 // ورديتها) — وهي معايير نجاح التجربة المقرَّرة (نسبة نجاح المزامنة/الزمن/صفر ازدواج).
 
-import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
+import Decimal from "decimal.js";
+import { and, desc, eq, gte, lte, notInArray, sql } from "drizzle-orm";
+import { VOIDED_INVOICE_STATUSES } from "@shared/predicates";
 import { invoices, shifts } from "../../../drizzle/schema";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "../../db";
+import { money, toDbMoney } from "../money";
 
 export interface OfflineSalesReportRow {
   invoiceId: number;
@@ -43,7 +46,10 @@ export async function buildOfflineSalesReport(filter: {
   const db = getDb();
   if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "قاعدة البيانات غير متاحة" });
 
-  const conds = [eq(invoices.originatedOffline, true)];
+  const conds = [
+    eq(invoices.originatedOffline, true),
+    notInArray(invoices.status, [...VOIDED_INVOICE_STATUSES]),
+  ];
   // نطاق التاريخ على لحظة الترحيل (createdAt) — يوم UTC كامل الحدود (إطار businessDay).
   if (filter.from) conds.push(gte(invoices.createdAt, new Date(`${filter.from}T00:00:00Z`)));
   if (filter.to) conds.push(lte(invoices.createdAt, new Date(`${filter.to}T23:59:59.999Z`)));
@@ -57,6 +63,7 @@ export async function buildOfflineSalesReport(filter: {
       branchId: invoices.branchId,
       shiftId: invoices.shiftId,
       total: invoices.total,
+      returnedTotal: invoices.returnedTotal,
       capturedAt: invoices.capturedAt,
       createdAt: invoices.createdAt,
       status: invoices.status,
@@ -75,13 +82,17 @@ export async function buildOfflineSalesReport(filter: {
       ? Math.max(0, Math.round((synced.getTime() - captured.getTime()) / 60_000))
       : null;
     const lateSynced = !!(r.shiftClosedAt && synced.getTime() > new Date(r.shiftClosedAt).getTime());
+    const netTotal =
+      r.status === "RETURNED"
+        ? money(0)
+        : Decimal.max(0, money(r.total).minus(money(r.returnedTotal ?? 0)));
     return {
       invoiceId: Number(r.invoiceId),
       invoiceNumber: r.invoiceNumber,
       offlineReceiptNumber: r.offlineReceiptNumber,
       branchId: Number(r.branchId),
       shiftId: r.shiftId == null ? null : Number(r.shiftId),
-      total: String(r.total),
+      total: toDbMoney(netTotal),
       capturedAt: captured ? captured.toISOString() : null,
       syncedAt: synced.toISOString(),
       replayLagMinutes: lagMinutes,
@@ -93,7 +104,7 @@ export async function buildOfflineSalesReport(filter: {
   const [agg] = await db
     .select({
       count: sql<number>`count(*)`,
-      total: sql<string>`coalesce(sum(${invoices.total}), 0)`,
+      total: sql<string>`coalesce(sum(case when ${invoices.status} = 'RETURNED' then 0 else greatest(0, ${invoices.total} - coalesce(${invoices.returnedTotal}, 0)) end), 0)`,
     })
     .from(invoices)
     .where(and(...conds));

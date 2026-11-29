@@ -46,7 +46,8 @@ function threeDigits(num: number): string {
 
 /** يحوّل عدداً صحيحاً موجباً إلى كلمات عربية (بلا بادئة/لاحقة). */
 export function toArabicWords(nRaw: number | string): string {
-  const parsed = typeof nRaw === 'string' ? Number(nRaw) : nRaw;
+  const cleaned = typeof nRaw === 'string' ? nRaw.replace(/,/g, '').trim() : nRaw;
+  const parsed = cleaned === '' || cleaned == null ? NaN : Number(cleaned);
   // Math.round على القيمة المطلقة = HALF_UP (يطابق قاعدة money.ts للمبالغ الموجبة).
   const n = Number.isFinite(parsed) ? Math.round(Math.abs(parsed)) : 0;
   if (n === 0) return 'صفر';
@@ -56,10 +57,11 @@ export function toArabicWords(nRaw: number | string): string {
     const c = Math.floor(rem / sc.value);
     rem %= sc.value;
     if (!c) continue;
-    if (c === 1)       segs.push(sc.s);
-    else if (c === 2)  segs.push(sc.d);
-    else if (c <= 10)  segs.push(`${threeDigits(c)} ${sc.p}`);
-    else               segs.push(`${threeDigits(c)} ${sc.s}`);
+    const mod100 = c % 100;
+    if (c === 1)                          segs.push(sc.s);
+    else if (c === 2)                     segs.push(sc.d);
+    else if (mod100 >= 3 && mod100 <= 10) segs.push(`${threeDigits(c)} ${sc.p}`);
+    else                                  segs.push(`${threeDigits(c)} ${sc.s}`);
   }
   if (rem > 0) segs.push(threeDigits(rem));
   return segs.join(' و');

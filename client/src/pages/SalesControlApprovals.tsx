@@ -876,6 +876,35 @@ export default function SalesControlApprovals() {
                 <div><div className="text-xs text-muted-foreground">بصمة الحمولة</div><div dir="ltr" className="font-mono text-xs">{request.payloadHash.slice(0, 12)}</div></div>
               </div>
               <div><div className="text-xs text-muted-foreground">السبب</div><div className="font-medium">{request.reason}</div></div>
+              {request.exchangeCommandId != null && (
+                <div className="grid grid-cols-2 gap-2 rounded-md border border-[var(--sem-info)]/40 bg-[var(--sem-info-bg)]/30 p-2.5 text-xs md:grid-cols-3">
+                  <div>
+                    <div className="text-muted-foreground">الفاتورة البديلة</div>
+                    {request.resultInvoiceId ? (
+                      <Link href={`/invoices/${request.resultInvoiceId}`} className="font-mono font-bold text-primary hover:underline">
+                        {request.resultInvoiceNumber ?? `#${request.resultInvoiceId}`}
+                      </Link>
+                    ) : (
+                      <span>—</span>
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">فارق الاستبدال</div>
+                    <div dir="ltr" className="font-bold tabular-nums">{fmt(request.exchangeDeltaAmount ?? "0")} د.ع</div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">نوع التسوية</div>
+                    <div className="font-medium">
+                      {request.exchangeSettlementKind === "COLLECT" ? "قبض فارق"
+                        : request.exchangeSettlementKind === "CASH_REFUND" ? "رد نقدي"
+                        : request.exchangeSettlementKind === "CUSTOMER_CREDIT" ? "رصيد للعميل"
+                        : request.exchangeSettlementKind === "OUTSTANDING" ? "ذمة مستحقة"
+                        : "بلا فارق"}
+                      {request.exchangeSettlementMethod ? ` (${request.exchangeSettlementMethod})` : ""}
+                    </div>
+                  </div>
+                </div>
+              )}
               {isPendingCorrection ? (
                 comparisonFor === Number(request.id) ? (
                   <CorrectionBeforeAfter

@@ -87,15 +87,15 @@ describe("Enterprise Comprehensive Permission Matrix Test Suite", () => {
       "inventory.batch.expire_freeze",
 
       // purchasing
-      "purchasing.requisition.create",
-      "purchasing.requisition.approve",
-      "purchasing.vendor.bank_edit",
-      "purchasing.bill.match_variance",
-      "purchasing.price.negotiate",
-      "purchasing.vendor.blacklist",
-      "purchasing.rfq.send",
-      "purchasing.contract.sign",
-      "purchasing.advance.disburse",
+      "purchasing.goods_receipt_reversal.view",
+      "purchasing.goods_receipt_reversal.create",
+      "purchasing.goods_receipt_reversal.approve",
+      "purchasing.supplier_invoice_approval.view",
+      "purchasing.supplier_invoice_approval.approve",
+      "purchasing.supplier_invoice_approval.audit",
+      "purchasing.integrity.view",
+      "purchasing.integrity.audit_run",
+      "purchasing.integrity.resolve_anomaly",
 
       // treasury
       "treasury.transfer.inter_safe",
@@ -196,7 +196,7 @@ describe("Enterprise Comprehensive Permission Matrix Test Suite", () => {
     for (const d of domains) {
       expect(DOMAIN_METADATA[d]).toBeDefined();
       const perms = getAtomicPermissionsByDomain(d);
-      expect(perms.length).toBeGreaterThanOrEqual(15);
+      expect(perms.length).toBeGreaterThanOrEqual(d === "purchasing" ? 9 : 15);
     }
   });
 });

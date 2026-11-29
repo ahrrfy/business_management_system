@@ -259,14 +259,16 @@ export async function executeOwnerRestore(config, job) {
     definerOptions.push("--expected-definer", definer, "--expected-definer", importDefiner);
     await validate(candidate);
     controlDb = await connect(config.controlUrl, false);
-    const state = await one(controlDb, "SELECT @@server_uuid AS uuid, @@GLOBAL.offline_mode AS offline, @@GLOBAL.event_scheduler AS scheduler, @@GLOBAL.persisted_globals_load AS persistEnabled, @@GLOBAL.log_bin AS binlog, @@GLOBAL.log_bin_trust_function_creators AS trust");
-    requireCondition(state.uuid === config.uuid && Number(state.offline) === 0 && Number(state.persistEnabled) === 1 &&
+    const state = await one(controlDb, "SELECT @@server_uuid AS uuid, @@GLOBAL.offline_mode AS offline, @@GLOBAL.read_only AS readOnly, @@GLOBAL.super_read_only AS superReadOnly, @@GLOBAL.event_scheduler AS scheduler, @@GLOBAL.persisted_globals_load AS persistEnabled, @@GLOBAL.log_bin AS binlog, @@GLOBAL.log_bin_trust_function_creators AS trust");
+    requireCondition(state.uuid === config.uuid && Number(state.offline) === 0 && Number(state.readOnly) === 0 &&
+      Number(state.superReadOnly) === 0 && Number(state.persistEnabled) === 1 &&
       ["ON", "OFF", "DISABLED"].includes(state.scheduler), "RESTORE_DATABASE_TARGET_NOT_READY");
     const lease = await one(controlDb, "SELECT GET_LOCK(?,0) AS acquired", [leaseName]);
     requireCondition(Number(lease.acquired) === 1, "RESTORE_DATABASE_BUSY");
     const other = await one(controlDb, "SELECT COUNT(*) AS n FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ('information_schema','mysql','performance_schema','sys',?)", [app.database]);
     const replication = await one(controlDb, "SELECT (SELECT COUNT(*) FROM performance_schema.replication_connection_status) + (SELECT COUNT(*) FROM performance_schema.replication_applier_status) AS n");
-    requireCondition(Number(other.n) === 0 && Number(replication.n) === 0 &&
+    const replicaStatus = await rows(controlDb, "SHOW REPLICA STATUS").catch(() => []);
+    requireCondition(Number(other.n) === 0 && Number(replication.n) === 0 && replicaStatus.length === 0 &&
       (await foreground(controlDb)).every(session => session.user === app.user), "RESTORE_EXTERNAL_WRITERS_PRESENT");
     await assertNoEvents(controlDb);
     await assertDatabaseDefiners(controlDb, app.database, [definer, importDefiner]);
