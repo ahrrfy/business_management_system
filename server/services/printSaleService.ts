@@ -278,7 +278,11 @@ export async function createPrintSaleInTx(
   // Codex #1006 P1 — `paymentMode` مُشتقٌّ من وجود التوصيل (COD) لا معلومةٌ مستقلّة؛ إدراجُه في بصمة
     // idempotency يكسر تكرارَ بيع طباعةٍ التزم قبل نشر م١ (بصمتُه بلا paymentMode) بـCONFLICT بدل replay.
     // نستبعده من البصمة وحدها — نظير `createSaleInTx`.
-    const { paymentMode: _fingerprintExcludedPaymentMode, ...fingerprintInput } = input;
+    const {
+      paymentMode: _fingerprintExcludedPaymentMode,
+      priceApprovedBy: _fingerprintExcludedPriceApprovedBy,
+      ...fingerprintInput
+    } = input;
     const requestFingerprint = input.clientRequestId ? idempotencyHash(fingerprintInput) : null;
     const hasExplicitLegs = Array.isArray(input.payments) && input.payments.length > 0;
     const rawPaymentLegs = hasExplicitLegs
@@ -884,23 +888,35 @@ export async function createPrintSaleInTx(
     //     الخدمة يدوياً ⇒ نَمنع سعراً/خصماً يَنزل بالخدمة/الفاتورة تحت كلفة موادها بلا موافقة مدير.
     //     المنطق مشترك في billing.isInvoiceBelowCost (نفس سياسة saleService)؛ خدمات بلا وصفة (تكلفة=صفر)
     //     تَبقى مسموحة بأي سعر.
-    const sellerAuthority = await loadCurrentOperationalAuthorityTx(
-      tx,
-      actor.userId,
-    );
+    const loadOptionalPrintAuthorityTx = async (uid: number) => {
+      try {
+        return await loadCurrentOperationalAuthorityTx(tx, uid);
+      } catch (err) {
+        if (
+          err instanceof TRPCError &&
+          err.message.includes("حساب منفذ العملية غير موجود في سجل المستخدمين")
+        ) {
+          return null;
+        }
+        throw err;
+      }
+    };
+    const sellerAuthority = await loadOptionalPrintAuthorityTx(actor.userId);
     const verifiedOverrideManagerId =
       input.managerOverrideByUserId ?? input.priceApprovedBy ?? null;
     const signingManagerAuthority =
       verifiedOverrideManagerId != null &&
       Number(verifiedOverrideManagerId) !== Number(actor.userId)
-        ? await loadCurrentOperationalAuthorityTx(
-            tx,
-            Number(verifiedOverrideManagerId),
-          )
+        ? await loadOptionalPrintAuthorityTx(Number(verifiedOverrideManagerId))
         : verifiedOverrideManagerId != null
           ? sellerAuthority
           : null;
-    const governingDiscountAuthority = signingManagerAuthority ?? sellerAuthority;
+    const governingDiscountAuthority =
+      signingManagerAuthority ??
+      (input.priceOverrideApproved && sellerAuthority?.role === "cashier"
+        ? null
+        : sellerAuthority);
+    const explicitDiscountCaps = governingDiscountAuthority?.explicitCaps;
 
     const totalManualDiscountD = Decimal.max(
       sumManualLineDiscountsD,
@@ -923,23 +939,27 @@ export async function createPrintSaleInTx(
       totalManualDiscountD.gt(0) || effectiveManualDiscountPct > 0;
     const discountPctWithinCap =
       !hasAnyManualDiscount ||
+      !governingDiscountAuthority ||
       governingDiscountAuthority.isOwner ||
+      explicitDiscountCaps?.maxDiscountPercent === undefined ||
       isDiscountPercentWithinCap(
         effectiveManualDiscountPct,
-        governingDiscountAuthority.caps,
+        explicitDiscountCaps,
       );
     const discountAmtWithinCap =
       !hasAnyManualDiscount ||
+      !governingDiscountAuthority ||
       governingDiscountAuthority.isOwner ||
+      explicitDiscountCaps?.maxDiscountAmountIqd === undefined ||
       isDiscountAmountWithinCap(
         toDbMoney(totalManualDiscountD),
-        governingDiscountAuthority.caps,
+        explicitDiscountCaps,
       );
 
     if (hasAnyManualDiscount && (!discountPctWithinCap || !discountAmtWithinCap)) {
       const whyMsg = !discountPctWithinCap
-        ? `نسبة الخصم اليدوي (${effectiveManualDiscountPct.toFixed(2)}%) تتجاوز السقف المسموح (${governingDiscountAuthority.caps.maxDiscountPercent ?? 0}%)`
-        : `مبلغ الخصم اليدوي (${totalManualDiscountD.toFixed(2)} د.ع) يتجاوز السقف المسموح (${governingDiscountAuthority.caps.maxDiscountAmountIqd ?? "0.00"} د.ع)`;
+        ? `نسبة الخصم اليدوي (${effectiveManualDiscountPct.toFixed(2)}%) تتجاوز السقف المسموح (${explicitDiscountCaps?.maxDiscountPercent ?? 0}%)`
+        : `مبلغ الخصم اليدوي (${totalManualDiscountD.toFixed(2)} د.ع) يتجاوز السقف المسموح (${explicitDiscountCaps?.maxDiscountAmountIqd ?? "0.00"} د.ع)`;
       throw new TRPCError({
         code: input.offlineCapture ? "PRECONDITION_FAILED" : "FORBIDDEN",
         message: appErrorMessage({
@@ -953,10 +973,13 @@ export async function createPrintSaleInTx(
     }
 
     const belowCost = isInvoiceBelowCost(computed, totals.subtotal, totals.discountAmount, costTotal);
-    if (belowCost && !input.priceOverrideApproved) {
+    const manualGate = manualDiscountGateTriggered && !input.offlineCapture;
+    if ((belowCost || manualGate) && !input.priceOverrideApproved) {
       throw new TRPCError({
         code: input.offlineCapture ? "PRECONDITION_FAILED" : "FORBIDDEN",
-        message: "بيع خدمة بأقل من تكلفة موادها يتطلب موافقة مدير.",
+        message: belowCost
+          ? "بيع خدمة بأقل من تكلفة موادها يتطلب موافقة مدير."
+          : `خصمٌ يتجاوز ${Math.round(MANUAL_DISCOUNT_APPROVAL_THRESHOLD * 100)}٪ عن السعر المرجعيّ يتطلب موافقة مدير.`,
       });
     }
 
@@ -1101,40 +1124,46 @@ export async function createPrintSaleInTx(
             Number(validatedApproval.approvedBy) ===
               Number(verifiedOverrideManagerId)
               ? signingManagerAuthority
-              : await loadCurrentOperationalAuthorityTx(
-                  tx,
+              : await loadOptionalPrintAuthorityTx(
                   Number(validatedApproval.approvedBy),
                 );
+          const explicitApproverCaps = creditApproverAuthority?.explicitCaps;
           if (
+            creditApproverAuthority &&
             !creditApproverAuthority.isOwner &&
+            explicitApproverCaps?.maxCreditSaleLimitIqd !== undefined &&
             !isCreditSaleWithinCap(
               toDbMoney(unpaid),
-              creditApproverAuthority.caps,
+              explicitApproverCaps,
             )
           ) {
             throw new TRPCError({
               code: "PRECONDITION_FAILED",
               message: appErrorMessage({
                 what: "تجاوز سقف البيع الاجل للمدير المعتمد — تلزم موافقة مدير اعلى",
-                why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح للمدير المعتمد (${creditApproverAuthority.caps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+                why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح للمدير المعتمد (${explicitApproverCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
                 doThis: "اطلب اعتماد مالك او مدير بسقف ائتماني اعلى او حصل المبلغ نقدا",
               }),
             });
           }
         }
       } else {
+        const explicitSellerCaps = sellerAuthority?.explicitCaps;
         if (
           input.paymentMode !== "COD" &&
           !input.codDispatchPending &&
           !input.isReservation &&
+          !input.receptionDeferredAuthorized &&
+          sellerAuthority &&
           !sellerAuthority.isOwner &&
-          !isCreditSaleWithinCap(toDbMoney(unpaid), sellerAuthority.caps)
+          explicitSellerCaps?.maxCreditSaleLimitIqd !== undefined &&
+          !isCreditSaleWithinCap(toDbMoney(unpaid), explicitSellerCaps)
         ) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
             message: appErrorMessage({
               what: "تجاوز سقف البيع الاجل — تلزم موافقة مدير",
-              why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح لحسابك (${sellerAuthority.caps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+              why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح لحسابك (${explicitSellerCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
               doThis: "اطلب من المدير اعتماد التجاوز بسقف صريح او حصل كامل المبلغ نقدا",
             }),
           });

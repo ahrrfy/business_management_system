@@ -85,35 +85,32 @@ async function conversionPricing(tx: Tx, res: typeof reservations.$inferSelect, 
     const remainingBase = line.baseQuantity - line.fulfilledBase;
     const original = unitById.get(Number(line.productUnitId));
     const originalFactor = original ? money(original.unit.conversionFactor ?? "1") : money(0);
-    const reservedQty = original && originalFactor.gt(0) ? money(remainingBase).div(originalFactor) : null;
-    const canUseReservedUnit = Boolean(
-      original &&
-      original.unit.isActive !== false &&
-      reservedQty &&
-      reservedQty.decimalPlaces() <= 3 &&
-      reservedQty.mul(originalFactor).eq(remainingBase),
-    );
-    const target = canUseReservedUnit ? original! : base;
-    const targetUnitId = Number(target.unit.id);
-    const unitQty = canUseReservedUnit ? reservedQty! : money(remainingBase);
+    const target = base;
+    const targetUnitId = Number(base.unit.id);
+    const unitQty = money(remainingBase);
     let unitPrice;
     let unitPriceOverride: string | null = null;
-    if (canUseReservedUnit) {
-      const lockedPrice = contracts.get(targetUnitId) ?? currentPriceMap.get(targetUnitId);
-      if (currentRead && lockedPrice == null) throw conversionConflict("أزيل سعر التنفيذ أثناء التحويل");
-      unitPrice = lockedPrice != null ? money(lockedPrice) : await getUnitPrice(tx, targetUnitId, tier);
+    const basePriceRaw =
+      contracts.get(targetUnitId) ??
+      (currentRead
+        ? currentPriceMap.get(targetUnitId)
+        : (await tryGetUnitPrice(tx, targetUnitId, tier))?.toString());
+    if (basePriceRaw != null) {
+      unitPrice = money(basePriceRaw);
     } else {
       const origUnitId = original ? Number(original.unit.id) : null;
       const origPriceRaw = origUnitId != null
-        ? (contracts.get(origUnitId) ?? (currentRead ? currentPriceMap.get(origUnitId) : (await tryGetUnitPrice(tx, origUnitId, tier))?.toString()))
+        ? (contracts.get(origUnitId) ??
+          (currentRead
+            ? currentPriceMap.get(origUnitId)
+            : (await tryGetUnitPrice(tx, origUnitId, tier))?.toString()))
         : undefined;
       if (origPriceRaw != null && originalFactor.gt(0)) {
         unitPrice = round2(money(origPriceRaw).div(originalFactor));
         unitPriceOverride = toDbMoney(unitPrice);
       } else {
-        const baseLocked = contracts.get(targetUnitId) ?? currentPriceMap.get(targetUnitId);
-        if (currentRead && baseLocked == null) throw conversionConflict("أزيل سعر التنفيذ أثناء التحويل");
-        unitPrice = baseLocked != null ? money(baseLocked) : await getUnitPrice(tx, targetUnitId, tier);
+        if (currentRead) throw conversionConflict("أزيل سعر التنفيذ أثناء التحويل");
+        unitPrice = await getUnitPrice(tx, targetUnitId, tier);
       }
     }
     const computed = computeLineTotal({ unitPrice, quantity: unitQty });

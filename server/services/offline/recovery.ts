@@ -642,6 +642,7 @@ export async function postRecoveryItem(
           branchId: Number(item.branchId),
           shiftId: targetShiftId,
           priceOverrideApproved: true,
+          priceApprovedBy: actor.userId,
         },
         {
           skipCaptureWindow: true,

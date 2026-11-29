@@ -810,6 +810,9 @@ export async function correctSaleInTx(
       creditApproved: input.creditApproved,
       creditApprovalId: input.creditApprovalId,
       managerOverrideByUserId: input.managerOverrideByUserId,
+      priceApprovedBy: input.priceOverrideApproved
+        ? (input.managerOverrideByUserId ?? actor.userId)
+        : undefined,
       priceOverrideApproved: input.priceOverrideApproved,
       clientRequestId: correctionReqId,
     }, actor,

@@ -236,7 +236,9 @@ export const receptionRouter = router({
   onlineQueueSummary: receptionDuplicateReadProcedure
     .input(z.object({ branchId: z.number().int().positive().nullish() }).optional())
     .query(({ input, ctx }) => {
-      const branchId = effectiveBranch(ctx, input?.branchId ?? null);
+      const branchId = canCrossBranches(ctx.user)
+        ? (input?.branchId ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : null))
+        : (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
       return onlineOrderCommandSummary(branchId);
     }),
 
@@ -263,7 +265,9 @@ export const receptionRouter = router({
       excludeDraftId: z.number().int().positive().optional(),
     }))
     .query(({ input, ctx }) => {
-      const branchId = effectiveBranch(ctx, input.branchId);
+      const branchId = canCrossBranches(ctx.user)
+        ? (input.branchId ?? (ctx.user.branchId != null ? Number(ctx.user.branchId) : null))
+        : (ctx.user.branchId != null ? Number(ctx.user.branchId) : null);
       if (!branchId) throw new TRPCError({
         code: "FORBIDDEN",
         message: appErrorMessage({

@@ -434,8 +434,11 @@ async function createSaleInTxInner(
     : input.payment
       ? [input.payment]
       : [];
-  const { paymentMode: _fingerprintExcludedPaymentMode, ...fingerprintInput } =
-    input;
+  const {
+    paymentMode: _fingerprintExcludedPaymentMode,
+    priceApprovedBy: _fingerprintExcludedPriceApprovedBy,
+    ...fingerprintInput
+  } = input;
   const requestFingerprint = input.clientRequestId
     ? idempotencyHash(fingerprintInput)
     : null;
@@ -1996,23 +1999,6 @@ async function createSaleInTxInner(
     }
   }
 
-  const deliveryFeeD = round2(money(effectiveDeliveryFeeStr ?? "0"));
-  const isFreeDelivery = effectiveDeliveryFreeInput && deliveryFeeD.lte(0);
-  const waivedDelivery = round2(money(effectiveDeliveryWaivedStr));
-  const couponShippingWaivedD =
-    authoritativeFreeShippingPromo?.source === "COUPON" && isFreeDelivery
-      ? waivedDelivery
-      : money(0);
-
-  const couponLines = lockedCoupon
-    ? computed.filter((line) => line.promotionId === lockedCoupon.promotionId)
-    : [];
-
-  const totalCouponDiscount = couponLines.reduce(
-    (sum, line) => sum.plus(money(line.promotionDiscount)),
-    money(0),
-  );
-
   let couponPartialShippingSavedD = money(0);
   if (
     lockedCoupon &&
@@ -2033,7 +2019,24 @@ async function createSaleInTxInner(
     }
   }
 
-  const finalDeliveryFeeCheckD = round2(money(effectiveDeliveryFeeStr ?? "0"));
+  const deliveryFeeD = round2(money(effectiveDeliveryFeeStr ?? "0"));
+  const isFreeDelivery = effectiveDeliveryFreeInput && deliveryFeeD.lte(0);
+  const waivedDelivery = round2(money(effectiveDeliveryWaivedStr));
+  const couponShippingWaivedD =
+    authoritativeFreeShippingPromo?.source === "COUPON" && isFreeDelivery
+      ? waivedDelivery
+      : couponPartialShippingSavedD;
+
+  const couponLines = lockedCoupon
+    ? computed.filter((line) => line.promotionId === lockedCoupon.promotionId)
+    : [];
+
+  const totalCouponDiscount = couponLines.reduce(
+    (sum, line) => sum.plus(money(line.promotionDiscount)),
+    money(0),
+  );
+
+  const finalDeliveryFeeCheckD = deliveryFeeD;
   const couponAppliedFreeShipping =
     (authoritativeFreeShippingPromo?.source === "COUPON" &&
       (couponShippingWaivedD.gt(0) ||
@@ -2238,26 +2241,44 @@ async function createSaleInTxInner(
     invoiceNet,
   );
   if (headDiscountGate) manualDiscountGateTriggered = true;
+  const loadOptionalAuthorityTx = async (uid: number) => {
+    try {
+      return await loadCurrentOperationalAuthorityTx(tx, uid);
+    } catch (err) {
+      if (
+        err instanceof TRPCError &&
+        err.message.includes("حساب منفذ العملية غير موجود في سجل المستخدمين")
+      ) {
+        return null;
+      }
+      throw err;
+    }
+  };
   const digitalIntentPreflight = capability === DIGITAL_SALE_CAPABILITY;
   const enforceOperationalSaleCaps =
     input.sourceType !== "ONLINE" && !digitalIntentPreflight;
+  const operationalExecutorUserId = input.offlineCapture
+    ? effectiveSellerUserId
+    : actor.userId;
   const sellerAuthority = enforceOperationalSaleCaps
-    ? await loadCurrentOperationalAuthorityTx(tx, effectiveSellerUserId)
+    ? await loadOptionalAuthorityTx(operationalExecutorUserId)
     : null;
   const verifiedOverrideManagerId =
     input.managerOverrideByUserId ?? input.priceApprovedBy ?? null;
   const signingManagerAuthority =
     enforceOperationalSaleCaps &&
     verifiedOverrideManagerId != null &&
-    Number(verifiedOverrideManagerId) !== Number(effectiveSellerUserId)
-      ? await loadCurrentOperationalAuthorityTx(
-          tx,
-          Number(verifiedOverrideManagerId),
-        )
+    Number(verifiedOverrideManagerId) !== Number(operationalExecutorUserId)
+      ? await loadOptionalAuthorityTx(Number(verifiedOverrideManagerId))
       : enforceOperationalSaleCaps && verifiedOverrideManagerId != null
         ? sellerAuthority
         : null;
-  const governingDiscountAuthority = signingManagerAuthority ?? sellerAuthority;
+  const governingDiscountAuthority =
+    signingManagerAuthority ??
+    (input.priceOverrideApproved && sellerAuthority?.role === "cashier"
+      ? null
+      : sellerAuthority);
+  const explicitDiscountCaps = governingDiscountAuthority?.explicitCaps;
 
   const totalManualDiscountD = Decimal.max(
     sumManualLineDiscountsD,
@@ -2284,17 +2305,19 @@ async function createSaleInTxInner(
     !hasAnyManualDiscount ||
     !governingDiscountAuthority ||
     governingDiscountAuthority.isOwner ||
+    explicitDiscountCaps?.maxDiscountPercent === undefined ||
     isDiscountPercentWithinCap(
       effectiveManualDiscountPct,
-      governingDiscountAuthority.caps,
+      explicitDiscountCaps,
     );
   const discountAmtWithinCap =
     !hasAnyManualDiscount ||
     !governingDiscountAuthority ||
     governingDiscountAuthority.isOwner ||
+    explicitDiscountCaps?.maxDiscountAmountIqd === undefined ||
     isDiscountAmountWithinCap(
       toDbMoney(totalManualDiscountD),
-      governingDiscountAuthority.caps,
+      explicitDiscountCaps,
     );
   const discountExceedsOperationalCap =
     enforceOperationalSaleCaps &&
@@ -2306,8 +2329,8 @@ async function createSaleInTxInner(
       ? "PRECONDITION_FAILED"
       : "FORBIDDEN";
     const whyMsg = !discountPctWithinCap
-      ? `نسبة الخصم اليدوي (${effectiveManualDiscountPct.toFixed(2)}%) تتجاوز السقف المسموح (${governingDiscountAuthority?.caps.maxDiscountPercent ?? 0}%)`
-      : `مبلغ الخصم اليدوي (${totalManualDiscountD.toFixed(2)} د.ع) يتجاوز السقف المسموح (${governingDiscountAuthority?.caps.maxDiscountAmountIqd ?? "0.00"} د.ع)`;
+      ? `نسبة الخصم اليدوي (${effectiveManualDiscountPct.toFixed(2)}%) تتجاوز السقف المسموح (${explicitDiscountCaps?.maxDiscountPercent ?? 0}%)`
+      : `مبلغ الخصم اليدوي (${totalManualDiscountD.toFixed(2)} د.ع) يتجاوز السقف المسموح (${explicitDiscountCaps?.maxDiscountAmountIqd ?? "0.00"} د.ع)`;
     throw new TRPCError({
       code: capErrorCode,
       message: appErrorMessage({
@@ -2320,11 +2343,9 @@ async function createSaleInTxInner(
     });
   }
 
+  const manualGate = manualDiscountGateTriggered && !input.offlineCapture;
   if (
-    (belowCost ||
-      (manualDiscountGateTriggered &&
-        !hasAnyManualDiscount &&
-        !input.priceOverrideApproved)) &&
+    (belowCost || manualGate) &&
     !input.priceOverrideApproved &&
     !digitalIntentPreflight
   ) {
@@ -2537,41 +2558,46 @@ async function createSaleInTxInner(
           Number(validatedApproval.approvedBy) ===
             Number(verifiedOverrideManagerId)
             ? signingManagerAuthority
-            : await loadCurrentOperationalAuthorityTx(
-                tx,
+            : await loadOptionalAuthorityTx(
                 Number(validatedApproval.approvedBy),
               );
+        const explicitApproverCaps = creditApproverAuthority?.explicitCaps;
         if (
+          creditApproverAuthority &&
           !creditApproverAuthority.isOwner &&
+          explicitApproverCaps?.maxCreditSaleLimitIqd !== undefined &&
           !isCreditSaleWithinCap(
             toDbMoney(unpaid),
-            creditApproverAuthority.caps,
+            explicitApproverCaps,
           )
         ) {
           throw new TRPCError({
             code: input.offlineCapture ? "PRECONDITION_FAILED" : "FORBIDDEN",
             message: appErrorMessage({
               what: "مبلغ البيع الاجل يتجاوز سقف المدير المعتمد",
-              why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح للمدير المعتمد (${creditApproverAuthority.caps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+              why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح للمدير المعتمد (${explicitApproverCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
               doThis: "اطلب اعتماد مالك او مدير بسقف ائتماني اعلى او حصل فرقا نقديا يغطي التجاوز",
             }),
           });
         }
       }
     } else if (!digitalCreditPreflight) {
+      const explicitSellerCaps = sellerAuthority?.explicitCaps;
       if (
         enforceOperationalSaleCaps &&
         input.paymentMode !== "COD" &&
         !input.codDispatchPending &&
+        !input.receptionDeferredAuthorized &&
         sellerAuthority &&
         !sellerAuthority.isOwner &&
-        !isCreditSaleWithinCap(toDbMoney(unpaid), sellerAuthority.caps)
+        explicitSellerCaps?.maxCreditSaleLimitIqd !== undefined &&
+        !isCreditSaleWithinCap(toDbMoney(unpaid), explicitSellerCaps)
       ) {
         throw new TRPCError({
           code: input.offlineCapture ? "PRECONDITION_FAILED" : "FORBIDDEN",
           message: appErrorMessage({
             what: "البيع الاجل يتجاوز السقف التشغيلي — يتطلب موافقة مدير",
-            why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح لحسابك (${sellerAuthority.caps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+            why: `الذمة المتبقية (${unpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح لحسابك (${explicitSellerCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
             doThis: "اطلب موافقة مدير يملك سقف بيع اجل كافيا او حصل كامل قيمة الفاتورة نقدا",
           }),
         });

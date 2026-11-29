@@ -17,6 +17,7 @@ import { customers, deliveryParties, invoiceItems, invoices, onlineOrderItems, o
 import { loadBundleUnitCosts } from "../bundleService";
 import { resolveContractPrices } from "../contractPriceService";
 import { getDb } from "../../db";
+import { canCrossBranches } from "../../lib/branchAuthority";
 import { dispatchInvoiceInTx } from "../delivery/dispatchInvoice";
 import { createSaleInTx, notifySaleCustomerAfterCommit } from "../sale/create";
 import { returnSale } from "../returnService";
@@ -262,13 +263,41 @@ export async function dispatchOnlineOrder(input: DispatchOnlineOrderInput, actor
         const costStr = Boolean(r.isBundle) && bundleCosts.has(vid) ? bundleCosts.get(vid)! : String(r.costPrice ?? "0");
         baseCostByVariant.set(vid, money(costStr));
       }
+      const dispatchUnitIds = Array.from(new Set(items.map((it) => Number(it.productUnitId))));
+      const dispatchRetailRows = dispatchUnitIds.length > 0
+        ? await tx
+            .select({
+              unitId: productPrices.productUnitId,
+              price: productPrices.price,
+            })
+            .from(productPrices)
+            .where(
+              and(
+                inArray(productPrices.productUnitId, dispatchUnitIds),
+                eq(productPrices.priceTier, "RETAIL"),
+              ),
+            )
+        : [];
+      const retailPriceByUnit = new Map(
+        dispatchRetailRows.map((r) => [Number(r.unitId), money(r.price)]),
+      );
       const anyLineBelowCost = items.some((it) => {
         const baseCost = baseCostByVariant.get(Number(it.variantId)) ?? money(0);
         if (baseCost.lte(0)) return false;
-        const lineCostFloor = baseCost.times(Number(it.baseQuantity)).toDecimalPlaces(2);
-        return money(it.total).toDecimalPlaces(2).lt(lineCostFloor);
+        const lineCostFloor = round2(baseCost.times(Number(it.baseQuantity)));
+        const actualTotal = round2(money(it.total));
+        if (!actualTotal.lt(lineCostFloor)) return false;
+        const catalogRetail = retailPriceByUnit.get(Number(it.productUnitId));
+        if (
+          catalogRetail &&
+          actualTotal.gte(round2(catalogRetail.times(money(it.quantity))))
+        ) {
+          return false;
+        }
+        return true;
       });
-      const effectivePriceOverrideApproved = allowBelowCostApproved || !anyLineBelowCost;
+      const effectivePriceOverrideApproved =
+        canCrossBranches(actor) || allowBelowCostApproved || !anyLineBelowCost;
       const saleInput = {
         branchId,
         customerId: Number(cur.customerId),
@@ -372,21 +401,45 @@ export async function dispatchOnlineOrder(input: DispatchOnlineOrderInput, actor
           : [];
         const metaByUnitId = new Map(unitMetaRows.map((r) => [Number(r.unitId), r]));
         const contractPrices = await resolveContractPrices(tx, Number(cur.customerId), unitIds);
+        const consumedInvItemIds = new Set<number>();
         const linePricing = items.map((it, idx) => {
           const uid = Number(it.productUnitId);
+          const itemQtyD = money(it.quantity);
+          const actualLineTotal = round2(money(it.total));
+          const matchedInvItem =
+            createdInvItems.find(
+              (inv) =>
+                !consumedInvItemIds.has(Number(inv.id)) &&
+                Number(inv.productUnitId) === uid &&
+                money(inv.quantity).eq(itemQtyD) &&
+                round2(money(inv.total)).eq(actualLineTotal),
+            ) ??
+            createdInvItems.find(
+              (inv) =>
+                !consumedInvItemIds.has(Number(inv.id)) &&
+                Number(inv.productUnitId) === uid &&
+                money(inv.quantity).eq(itemQtyD),
+            ) ??
+            createdInvItems.find(
+              (inv) =>
+                !consumedInvItemIds.has(Number(inv.id)) &&
+                Number(inv.productUnitId) === uid,
+            );
+          if (matchedInvItem) {
+            consumedInvItemIds.add(Number(matchedInvItem.id));
+          }
           const meta = metaByUnitId.get(uid);
           const contractStr = contractPrices.get(uid);
           const hasContractPrice = contractStr != null;
           const baseRetail = round2(money(contractStr ?? meta?.retailPrice ?? it.unitPrice));
           const custDelta = round2(money(it.customizationSnapshot?.unitPriceDelta ?? 0));
           const retailWithCust = round2(baseRetail.plus(custDelta));
-          const retailLineGross = round2(retailWithCust.times(money(it.quantity)));
-          const actualLineTotal = round2(money(it.total));
+          const retailLineGross = round2(retailWithCust.times(itemQtyD));
           const realizedDisc = Decimal.max(money(0), round2(retailLineGross.minus(actualLineTotal)));
           return {
             idx,
             item: it,
-            invItem: createdInvItems[idx],
+            invItem: matchedInvItem,
             meta,
             hasContractPrice,
             baseRetail,

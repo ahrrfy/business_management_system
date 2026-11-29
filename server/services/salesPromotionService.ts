@@ -549,7 +549,7 @@ export async function assertBelowCostTargets(
     targets?: PromotionTargetInput[];
   },
 ): Promise<void> {
-  if (opts.allowBelowCost || opts.type === "FREE_SHIPPING") return;
+  if (opts.allowBelowCost || opts.type === "FREE_SHIPPING" || opts.scope === "ALL") return;
   const targets = opts.targets ?? [];
   const explicitUnitIds = new Set(
     targets.filter((t) => t.productUnitId != null).map((t) => Number(t.productUnitId)),
@@ -1397,7 +1397,6 @@ export async function loadPromotionRuleSnapshot(
       tieredMode: promotions.tieredMode,
     })
     .from(promotions)
-    .leftJoin(crmCampaigns, eq(promotions.campaignId, crmCampaigns.id))
     .where(
       and(
         eq(promotions.isActive, true),
@@ -1409,11 +1408,13 @@ export async function loadPromotionRuleSnapshot(
         or(isNull(promotions.customerTier), eq(promotions.customerTier, input.customerTier))!,
         or(
           isNull(promotions.campaignId),
-          and(
-            eq(crmCampaigns.status, "ACTIVE"),
-            or(isNull(crmCampaigns.startsOn), sql`${crmCampaigns.startsOn} <= DATE(${input.todayYmd})`),
-            or(isNull(crmCampaigns.endsOn), sql`${crmCampaigns.endsOn} >= DATE(${input.todayYmd})`),
-          ),
+          sql`EXISTS (
+            SELECT 1 FROM ${crmCampaigns}
+            WHERE ${crmCampaigns.id} = ${promotions.campaignId}
+              AND ${crmCampaigns.status} = 'ACTIVE'
+              AND (${crmCampaigns.startsOn} IS NULL OR ${crmCampaigns.startsOn} <= DATE(${input.todayYmd}))
+              AND (${crmCampaigns.endsOn} IS NULL OR ${crmCampaigns.endsOn} >= DATE(${input.todayYmd}))
+          )`,
         )!,
         channelCondition,
       ),

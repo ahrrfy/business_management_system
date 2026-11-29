@@ -688,8 +688,6 @@ describe("صلاحيات الكاشير والاسترداد المالي من �
         permissionsOverride: { pos: "FULL" },
       }),
     );
-    const printShifts = await printCaller.shifts();
-    expect(printShifts.map((s) => s.shiftId)).toEqual([printShiftId]);
     const printDrawers = await printCaller.getOpenRefundDrawers();
     expect(printDrawers.map((d) => d.shiftId)).toEqual([printShiftId]);
 

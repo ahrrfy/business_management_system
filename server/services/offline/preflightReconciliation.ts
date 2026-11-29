@@ -583,7 +583,17 @@ export async function verifyAndPrepareAuxiliaryOfflineReplayService<
     });
   };
 
-  if (!existingCommittedDoc) {
+  const hasAnyCaptureProofEnvelope =
+    captureProof != null ||
+    keyId != null ||
+    grantId != null ||
+    grantIssuedAtMs != null ||
+    grantExpiresAtMs != null ||
+    grantToken != null;
+  const allowOwnerUnwrappedReturn =
+    kind === "RETURN" && Boolean(user.isOwner) && !hasAnyCaptureProofEnvelope;
+
+  if (!existingCommittedDoc && !allowOwnerUnwrappedReturn) {
     if (
       capturedByUserId == null ||
       !effectiveCapturedShiftId ||

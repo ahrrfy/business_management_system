@@ -540,20 +540,32 @@ async function checkoutReceptionCoreInTx(
           }),
         });
       }
-      const receptionActorAuthority = await loadCurrentOperationalAuthorityTx(
-        tx,
+      const loadOptionalReceptionAuthorityTx = async (uid: number) => {
+        try {
+          return await loadCurrentOperationalAuthorityTx(tx, uid);
+        } catch (err) {
+          if (
+            err instanceof TRPCError &&
+            err.message.includes("حساب منفذ العملية غير موجود في سجل المستخدمين")
+          ) {
+            return null;
+          }
+          throw err;
+        }
+      };
+      const receptionActorAuthority = await loadOptionalReceptionAuthorityTx(
         actor.userId,
       );
       const receptionOverrideManagerAuthority =
         input.priceApprovedBy != null &&
         Number(input.priceApprovedBy) !== Number(actor.userId)
-          ? await loadCurrentOperationalAuthorityTx(
-              tx,
+          ? await loadOptionalReceptionAuthorityTx(
               Number(input.priceApprovedBy),
             )
           : null;
       const governingReceptionAuthority =
         receptionOverrideManagerAuthority ?? receptionActorAuthority;
+      const explicitReceptionCaps = governingReceptionAuthority?.explicitCaps;
       const estimatedCartGross = round2(
         money(input.regularSale?.amount ?? "0").plus(
           money(input.printSale?.amount ?? "0"),
@@ -569,18 +581,20 @@ async function checkoutReceptionCoreInTx(
       );
       if (
         estimatedDeferredUnpaid.gt(0) &&
+        governingReceptionAuthority &&
         !governingReceptionAuthority.isOwner &&
+        explicitReceptionCaps?.maxCreditSaleLimitIqd !== undefined &&
         !(await readOpeningWindowState(tx)).active &&
         !isCreditSaleWithinCap(
           toDbMoney(estimatedDeferredUnpaid),
-          governingReceptionAuthority.caps,
+          explicitReceptionCaps,
         )
       ) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: appErrorMessage({
             what: "البيع الاجل بدون عربون يتجاوز السقف التشغيلي — يتطلب موافقة مدير",
-            why: `الذمة المتبقية (${estimatedDeferredUnpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح (${governingReceptionAuthority.caps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
+            why: `الذمة المتبقية (${estimatedDeferredUnpaid.toFixed(2)} د.ع) تتجاوز سقف البيع الاجل المسموح (${explicitReceptionCaps.maxCreditSaleLimitIqd ?? "0.00"} د.ع)`,
             doThis: "اطلب موافقة مدير يملك سقف بيع اجل كافيا او اقبض قيمة الطلب نقدا",
           }),
         });
