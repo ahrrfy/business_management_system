@@ -329,6 +329,22 @@ describe("بيع مباشر آجل في الاستقبال — deferredDirect", 
     expect(printInv.paymentMode).toBe("COD");
     expect(printInv.paidAmount).toBe("0.00");
 
+    // ٣-ب) العميل المعطّل (isActive=false) يظل محجوباً في حجز الطباعة غير المدفوع
+    await d.update(s.customers).set({ isActive: false }).where(eq(s.customers.id, 1));
+    await expect(
+      caller.printPos.createSale({
+        branchId: 1,
+        shiftId: printShift.shiftId,
+        customerId: 1,
+        isReservation: true,
+        priceTier: "RETAIL",
+        lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
+        payment: { amount: "0.00", method: "CASH" },
+        clientRequestId: "print-cod-inactive-customer",
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await d.update(s.customers).set({ isActive: true }).where(eq(s.customers.id, 1));
+
     // ٤) البيع الآجل الصريح (CREDIT) لنفس الموظف ذي السقف الصفري يظل مرفوضاً باشتراط موافقة مدير
     await d.update(s.products).set({ productType: "STANDARD", isService: false }).where(eq(s.products.id, 1));
     await expect(

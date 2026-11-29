@@ -452,9 +452,11 @@ export async function createPrintSaleInTx(
     // ٣. فئة التسعير الفعّالة + قفل العميل (يُسلسِل البيوع الآجلة فلا يتجاوز اثنان حدّ الائتمان معاً).
     //    فحصُ الحدّ نفسه في `assertCreditLimit` أدناه (يقرأ الصفّ المقفول بنفس المعاملة).
     let customerTier: PriceTier | null = null;
+    let lockedCustomer: typeof customers.$inferSelect | null = null;
     if (input.customerId) {
       const c = await tx.select().from(customers).where(eq(customers.id, input.customerId)).for("update").limit(1);
       if (!c[0]) throw new TRPCError({ code: "NOT_FOUND", message: "العميل غير موجود" });
+      lockedCustomer = c[0];
       customerTier = c[0].defaultPriceTier as PriceTier;
     }
     const tier = resolveTier({ override: input.priceTier ?? null, customerTier });
@@ -1177,6 +1179,19 @@ export async function createPrintSaleInTx(
         // على `PRECONDITION_FAILED` (أو رسالةٍ فيها «موافقة مدير»)، و`assertCreditLimit` يرمي
         // `FORBIDDEN` ⇒ يصير الرفضُ نهائياً بلا مسار اعتماد. نُبقي الحارسَ الواحد (وعبورَ COD)
         // ونترجم حجبَه إلى `PRECONDITION_FAILED` كي يُتاح إعادةُ المحاولة بموافقة مدير مُتحقَّقة.
+        if (
+          lockedCustomer &&
+          (lockedCustomer.deletedAt != null || lockedCustomer.isActive === false)
+        ) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "تعذر البيع الاجل او الحجز للعميل",
+              why: "حساب العميل معطل او محذوف ولا يسمح بفتح ذمة او حجز غير مدفوع عليه",
+              doThis: "فعل حساب العميل اولا من ملف العملاء او اتمم العملية نقدا لعميل فعال",
+            }),
+          });
+        }
         const effectivePrintPaymentMode =
           input.paymentMode ?? (input.isReservation ? "COD" : undefined);
         try {

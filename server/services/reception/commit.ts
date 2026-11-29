@@ -390,6 +390,23 @@ export function materialize(
     };
   };
 
+  const resolvedDelivery =
+    input.delivery ??
+    (() => {
+      const savedOrderDelivery = decodeDraftNotes(draft.notes).orderDelivery;
+      if (!savedOrderDelivery || (goods.length === 0 && prints.length === 0))
+        return null;
+      return {
+        partyId: savedOrderDelivery.partyId,
+        fee: savedOrderDelivery.fee || "0",
+        feeCollection: savedOrderDelivery.feeCollection,
+        recipientName: savedOrderDelivery.recipientName || undefined,
+        recipientPhone: savedOrderDelivery.recipientPhone || undefined,
+        address: savedOrderDelivery.address || undefined,
+        externalTrackingRef: savedOrderDelivery.externalTrackingRef || undefined,
+      };
+    })();
+
   return {
     branchId: Number(draft.branchId),
     ...(normalizeCheckoutChargesIntent(draft.checkoutCharges)??{}),chargePayments:input.chargePayments,
@@ -412,7 +429,7 @@ export function materialize(
         : null,
     ...(input.paymentMode != null ? { paymentMode: input.paymentMode } : {}),
     ...(input.paymentMode === "COD" &&
-    !input.delivery &&
+    !resolvedDelivery &&
     (goods.length > 0 || prints.length > 0)
       ? { deferredDirect: true }
       : {}),
@@ -427,19 +444,7 @@ export function materialize(
     cashRoundingOverride: mixedRoundTarget,
     deliveryFeeHeld: input.deliveryFeeHeld ?? null,
     ...(input.deliveryFeeTender != null ? {deliveryFeeTender:input.deliveryFeeTender} : {}),
-    delivery: input.delivery ?? (() => {
-      const savedOrderDelivery = decodeDraftNotes(draft.notes).orderDelivery;
-      if (!savedOrderDelivery || (goods.length === 0 && prints.length === 0)) return null;
-      return {
-        partyId: savedOrderDelivery.partyId,
-        fee: savedOrderDelivery.fee || "0",
-        feeCollection: savedOrderDelivery.feeCollection,
-        recipientName: savedOrderDelivery.recipientName || undefined,
-        recipientPhone: savedOrderDelivery.recipientPhone || undefined,
-        address: savedOrderDelivery.address || undefined,
-        externalTrackingRef: savedOrderDelivery.externalTrackingRef || undefined,
-      };
-    })(),
+    delivery: resolvedDelivery,
     openingSellUnavailableConfirmed: input.openingSellUnavailableConfirmed === true,
     priceApprovedBy: input.priceApprovedBy ?? null,
     regularSale: goods.length ? { lines: goods.map(goodsSaleLine), amount: goodsAmount.toFixed(2) } : null,
@@ -611,8 +616,11 @@ export async function commitDraft(input: CommitDraftInput, actor: Actor & { role
     );
     // ش٧ (قرار المالك ٦/٨): طلبٌ يُسنَد لمندوبٍ **مُستثنى** — الزبون يدفع عند الاستلام، فلا
     // يُجبَر الكاشير على «قبض» مالٍ لم يستلمه (فائضُ درجٍ يُحاسَب عليه). المتبقّي عهدةُ مندوب.
+    const hasEffectiveDelivery = Boolean(
+      input.delivery || (hasDirect && decodeDraftNotes(draft.notes).orderDelivery),
+    );
     const isCodReservation = input.paymentMode === "COD" && draft.customerId != null;
-    if (!input.delivery && !isCodReservation && hasDirect && !input.collectNow && input.payments === undefined && heldNet.lt(directTotal)) {
+    if (!hasEffectiveDelivery && !isCodReservation && hasDirect && !input.collectNow && input.payments === undefined && heldNet.lt(directTotal)) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: heldNet.gt(0)

@@ -2,6 +2,7 @@ import Decimal from "decimal.js";
 import { describe, expect, it } from "vitest";
 import { buildReceptionCheckoutPayload } from "../ReceptionCheckoutPayload";
 import { materialize } from "../../../../../server/services/reception/commit";
+import { encodeDraftNotes } from "../../../../../server/services/reception/draft";
 import { money } from "../../../../../server/services/money";
 
 const D = (v: Decimal.Value) => new Decimal(v);
@@ -160,5 +161,66 @@ describe("كاشير الاستقبال — عقود الدفع عند الاس�
     expect(materialized.paymentMode).toBe("COD");
     expect(materialized.paidAmount).toBe("0.00");
     expect(materialized.deferredDirect).toBe(true);
+  });
+
+  it("لا يفعّل deferredDirect عند تثبيت مسودة COD تحمل orderDelivery محفوظة في الملاحظات دون إرسال input.delivery", () => {
+    const materialized = materialize(
+      {
+        id: 78,
+        branchId: 1,
+        draftNumber: "5002",
+        customerId: 5,
+        contactName: "عميل الاستقبال",
+        contactPhone: "07701234567",
+        priceTier: "RETAIL",
+        channel: "WALK_IN",
+        channelHandle: null,
+        conversationId: null,
+        notes: encodeDraftNotes(null, {
+          partyId: 3,
+          partyName: "مندوب المنصور",
+          fee: "5000.00",
+          feeCollection: "COURIER",
+        }),
+        checkoutCharges: null,
+        commitRequestId: "draft-cod-commit-78",
+        status: "OPEN",
+        version: 1,
+      } as never,
+      [
+        {
+          id: 2,
+          draftId: 78,
+          lineKind: "GOODS",
+          variantId: 10,
+          productUnitId: 100,
+          title: "دفتر",
+          quantity: "3",
+          unitPrice: "5000.00",
+          discountAmount: "0.00",
+          lineTotal: "15000.00",
+          promotionId: null,
+          promotionDiscount: null,
+          printSpec: null,
+          designImages: null,
+          customizationText: null,
+          dueDate: null,
+          assignedTo: null,
+          sortOrder: 0,
+        } as never,
+      ],
+      {
+        draftId: 78,
+        version: 1,
+        expectedTotal: "15000.00",
+        shiftId: 9,
+        collectNow: null,
+        paymentMode: "COD",
+      },
+      money("0.00"),
+      { factorByUnit: new Map([[100, 1]]), serviceByVariant: new Map([[10, false]]) },
+    );
+    expect(materialized.delivery?.partyId).toBe(3);
+    expect(materialized.deferredDirect).toBeUndefined();
   });
 });
