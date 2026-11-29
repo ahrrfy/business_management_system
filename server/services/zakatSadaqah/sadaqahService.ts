@@ -429,6 +429,7 @@ export async function upsertSadaqahRule(
         for (const ym of Array.from(candidateMonths).sort()) {
           const ymRuns = await tx
             .select({
+              branchId: sadaqahMonthlyRuns.branchId,
               status: sadaqahMonthlyRuns.status,
               paidAmount: sadaqahMonthlyRuns.paidAmount,
             })
@@ -443,17 +444,53 @@ export async function upsertSadaqahRule(
                   : []),
               ),
             );
-          const isLocked = ymRuns.some(
+          const lockedRuns = ymRuns.filter(
             (r) => r.status === "DISBURSED" || money(r.paidAmount).gt(0),
           );
-          if (!isLocked) {
-            await reconcileMonthSadaqahPoolInTx(
-              tx,
-              ym,
-              actor.userId,
-              targetBranchScope,
-              { forceCurrentRule: false },
-            );
+          if (targetBranchScope != null) {
+            if (lockedRuns.length === 0) {
+              await reconcileMonthSadaqahPoolInTx(
+                tx,
+                ym,
+                actor.userId,
+                targetBranchScope,
+                { forceCurrentRule: false },
+              );
+            }
+          } else {
+            const companyLocked = lockedRuns.some((r) => r.branchId == null);
+            if (!companyLocked) {
+              const lockedBranchIds = new Set(
+                lockedRuns
+                  .filter((r) => r.branchId != null)
+                  .map((r) => Number(r.branchId)),
+              );
+              if (lockedBranchIds.size === 0) {
+                await reconcileMonthSadaqahPoolInTx(
+                  tx,
+                  ym,
+                  actor.userId,
+                  null,
+                  { forceCurrentRule: false },
+                );
+              } else {
+                const allBranchRows = await tx
+                  .select({ id: branches.id })
+                  .from(branches);
+                for (const b of allBranchRows) {
+                  const bId = Number(b.id);
+                  if (!lockedBranchIds.has(bId)) {
+                    await reconcileMonthSadaqahPoolInTx(
+                      tx,
+                      ym,
+                      actor.userId,
+                      bId,
+                      { forceCurrentRule: false },
+                    );
+                  }
+                }
+              }
+            }
           }
         }
       }
