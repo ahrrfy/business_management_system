@@ -8,6 +8,8 @@ import { isPublicStorefrontProcedure } from "./publicStorefrontHost";
 const INTERNAL_10MB_PROCEDURES = new Set([
   "catalog.createProduct",
   "catalog.updateProductVariants",
+  "hrEnterprise.documents.add",
+  "hrEnterprise.documents.update",
 ]);
 
 const INTERNAL_4MB_PROCEDURES = new Set([

@@ -856,7 +856,66 @@ export async function recreateGoodsReceiptAfterReversal(
   actor: Actor,
 ) {
   const clientRequestId = requireText(input.clientRequestId, "مفتاح الطلب", 120);
+  const effectiveNotes =
+    input.notes?.trim() || "اعادة استلام محكومة بعد عكس اذن استلام سابق";
+  const effectiveDeliveryNote = input.supplierDeliveryNote?.trim() || null;
   return withTx(async (tx) => {
+    const existingReplay = (
+      await tx
+        .select()
+        .from(goodsReceipts)
+        .where(eq(goodsReceipts.clientRequestId, clientRequestId))
+        .limit(1)
+    )[0];
+    if (existingReplay) {
+      assertPurchaseBranch(existingReplay, actor);
+      const headerMatches =
+        Number(existingReplay.purchaseOrderId) === Number(input.purchaseOrderId) &&
+        (existingReplay.supplierDeliveryNote ?? null) === effectiveDeliveryNote &&
+        (existingReplay.notes ?? null) === effectiveNotes;
+      let linesMatch = true;
+      if (headerMatches && input.lines && input.lines.length > 0) {
+        const persistedLines = (
+          await tx
+            .select({
+              purchaseOrderItemId: goodsReceiptItems.purchaseOrderItemId,
+              acceptedBaseQuantity: goodsReceiptItems.acceptedBaseQuantity,
+              rejectedBaseQuantity: goodsReceiptItems.rejectedBaseQuantity,
+              rejectionReason: goodsReceiptItems.rejectionReason,
+            })
+            .from(goodsReceiptItems)
+            .where(eq(goodsReceiptItems.goodsReceiptId, existingReplay.id))
+            .orderBy(asc(goodsReceiptItems.purchaseOrderItemId))
+        ).map((l) => ({
+          purchaseOrderItemId: Number(l.purchaseOrderItemId),
+          acceptedBaseQuantity: Number(l.acceptedBaseQuantity),
+          rejectedBaseQuantity: Number(l.rejectedBaseQuantity),
+          rejectionReason: l.rejectionReason?.trim() || null,
+        }));
+        const requestedLines = [...input.lines]
+          .map((l) => ({
+            purchaseOrderItemId: Number(l.purchaseOrderItemId),
+            acceptedBaseQuantity: Number(l.acceptedBaseQuantity),
+            rejectedBaseQuantity: Number(l.rejectedBaseQuantity ?? 0),
+            rejectionReason: l.rejectionReason?.trim() || null,
+          }))
+          .sort((a, b) => a.purchaseOrderItemId - b.purchaseOrderItemId);
+        linesMatch =
+          JSON.stringify(persistedLines) === JSON.stringify(requestedLines);
+      }
+      if (!headerMatches || !linesMatch) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: `تعذر حفظ اذن الاستلام — الاذن ${existingReplay.receiptNumber} مثبت سلفا بهذا المفتاح`,
+            why: "المفتاح نفسه ارسل بامر شراء او كميات او ملاحظات مختلفة عما ثبت مسبقا",
+            doThis: `افتح الاذن ${existingReplay.receiptNumber} لمراجعة ما ثبت او انشئ طلب استلام بمفتاح جديد`,
+          }),
+        });
+      }
+      return { ...existingReplay, idempotentReplay: true as const };
+    }
+
     const [po] = await tx
       .select()
       .from(purchaseOrders)
@@ -959,10 +1018,8 @@ export async function recreateGoodsReceiptAfterReversal(
         purchaseOrderId: input.purchaseOrderId,
         purchaseOrderRevisionId: Number(po.approvedRevisionId),
         expectedOrderVersion: Number(po.version),
-        supplierDeliveryNote: input.supplierDeliveryNote ?? null,
-        notes:
-          input.notes?.trim() ||
-          "اعادة استلام محكومة بعد عكس اذن استلام سابق",
+        supplierDeliveryNote: effectiveDeliveryNote,
+        notes: effectiveNotes,
         lines,
       },
       actor,

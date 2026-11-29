@@ -25,6 +25,7 @@ import { readValuationAt } from "./inventory/valuationSnapshot";
 import { receiptCashEventAtSql } from "./cash/cashEventAt";
 import { internalCashMovementSql } from "./reports/financialCashMovement";
 import { utcDayRange } from "./businessDay";
+import { entryNotHoldReceiptCond } from "./reception/holdReceipts";
 import { readCharityLiabilityBalances } from "./zakatSadaqah/posting";
 
 /** أعمدة القيد بالاسم المستعار `ae` — أثر AP الموحَّد (PURCHASE القديم + GRNI/ADJUST الحديث). */
@@ -1265,10 +1266,49 @@ export async function getFinancialPosition(
           WHERE ae.customerId IS NOT NULL
             ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
             ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
-            AND (ae.receiptId IS NULL OR ae.receiptId NOT IN (
-              SELECT id FROM receipts WHERE workOrderId IS NOT NULL
-            ))
+            AND ${entryNotHoldReceiptCond(sql`ae.receiptId`)}
+            AND (ae.notes IS NULL OR (ae.notes NOT LIKE '[DRAFT_DEPOSIT:%' AND ae.notes NOT LIKE '[WO_DEPOSIT:%'))
           GROUP BY ae.customerId
+          UNION ALL
+          SELECT sae.customerId AS customerId,
+            -SUM(CAST(op.amount AS DECIMAL(15,2))) AS net
+          FROM orderPayments op
+          INNER JOIN accountingEntries sae
+            ON sae.invoiceId = op.appliedId
+            AND sae.entryType = 'SALE'
+          WHERE op.orderPayKind = 'APPLICATION'
+            AND op.orderPayAppliedKind = 'INVOICE'
+            AND op.appliedId IS NOT NULL
+            AND sae.customerId IS NOT NULL
+            ${asOf ? sql`AND sae.entryDate <= ${asOf}` : sql``}
+            ${bId ? sql`AND sae.branchId = ${bId}` : sql``}
+          GROUP BY sae.customerId
+          UNION ALL
+          SELECT sae.customerId AS customerId,
+            -SUM(CAST(wo.deposit AS DECIMAL(15,2))) AS net
+          FROM workOrders wo
+          INNER JOIN accountingEntries sae
+            ON sae.invoiceId = wo.invoiceId
+            AND sae.entryType = 'SALE'
+          WHERE wo.invoiceId IS NOT NULL
+            AND wo.deposit > 0
+            AND sae.customerId IS NOT NULL
+            ${asOf ? sql`AND sae.entryDate <= ${asOf}` : sql``}
+            ${bId ? sql`AND sae.branchId = ${bId}` : sql``}
+          GROUP BY sae.customerId
+          UNION ALL
+          SELECT sae.customerId AS customerId,
+            -SUM(CAST(ds.saleAmount AS DECIMAL(15,2))) AS net
+          FROM digitalIntentSettlements ds
+          INNER JOIN accountingEntries sae
+            ON sae.invoiceId = ds.invoiceId
+            AND sae.entryType = 'SALE'
+          WHERE ds.invoiceId IS NOT NULL
+            AND ds.saleAmount > 0
+            AND sae.customerId IS NOT NULL
+            ${asOf ? sql`AND sae.entryDate <= ${asOf}` : sql``}
+            ${bId ? sql`AND sae.branchId = ${bId}` : sql``}
+          GROUP BY sae.customerId
           UNION ALL
           SELECT jl.customerId AS customerId,
             SUM(CAST(jl.debit AS DECIMAL(15,2)) - CAST(jl.credit AS DECIMAL(15,2))) AS net

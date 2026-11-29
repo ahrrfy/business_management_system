@@ -601,42 +601,25 @@ export async function issueCustomerInstantGift(
 
     let program = existingProgramRow;
     if (!program) {
-      const existingPromo = (
-        await tx
-          .select({ id: promotions.id })
-          .from(promotions)
-          .where(
-            and(
-              eq(promotions.applicationMode, "COUPON"),
-              eq(promotions.type, "AMOUNT"),
-              eq(promotions.discountAmount, amountDec.toFixed(2)),
-              isNull(promotions.branchId),
-              eq(promotions.isActive, true),
-            ),
-          )
-          .limit(1)
-      )[0];
-      let promoId = existingPromo ? Number(existingPromo.id) : 0;
-      if (!promoId) {
-        const [promoInsert] = await tx.insert(promotions).values({
-          name: `قسائم اهداء وترضية (${amountDec.toFixed(0)} د.ع)`,
-          type: "AMOUNT",
-          discountAmount: amountDec.toFixed(2),
-          discountPercent: "0.00",
-          scope: "ALL",
-          effectiveFrom: now,
-          effectiveTo: null,
-          branchId: null,
-          minLineAmount: "0.00",
-          priority: 10,
-          isActive: true,
-          applicationMode: "COUPON",
-          createdBy: actor.userId,
-          createdAt: now,
-          updatedAt: now,
-        });
-        promoId = extractInsertId(promoInsert);
-      }
+      const [promoInsert] = await tx.insert(promotions).values({
+        name: `قسائم اهداء وترضية (${amountDec.toFixed(0)} د.ع)`,
+        type: "AMOUNT",
+        discountAmount: amountDec.toFixed(2),
+        discountPercent: "0.00",
+        scope: "ALL",
+        effectiveFrom: now,
+        effectiveTo: null,
+        branchId: null,
+        minOrderSpend: "0.00",
+        minLineAmount: "0.00",
+        priority: 10,
+        isActive: true,
+        applicationMode: "COUPON",
+        createdBy: actor.userId,
+        createdAt: now,
+        updatedAt: now,
+      });
+      const promoId = extractInsertId(promoInsert);
 
       const [progInsert] = await tx.insert(couponPrograms).values({
         promotionId: promoId,
