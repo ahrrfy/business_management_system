@@ -1,4 +1,5 @@
 import { activeDeliveryInvoiceIdsTx } from "../delivery/guards";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { loadRefundCaps } from "../returns/refundCaps";
 import {
   applyCustomerHistoricalCreditTx,
@@ -242,6 +243,7 @@ export async function autoSettleCustomerAccountTx(
       if (newStatus === "PAID") {
         settledCount++;
         settledInvoiceNumbers.push(inv.invoiceNumber);
+        await syncInvoiceSadaqahInTx(tx, Number(inv.id), actor.userId);
       } else {
         partiallySettledCount++;
       }
@@ -269,6 +271,7 @@ export async function autoSettleCustomerAccountTx(
         if (newStatus === "PAID") {
           settledCount++;
           settledInvoiceNumbers.push(inv.invoiceNumber);
+          await syncInvoiceSadaqahInTx(tx, Number(inv.id), actor.userId);
         } else {
           partiallySettledCount++;
         }
@@ -367,6 +370,7 @@ export async function autoSettleCustomerAccountTx(
           settledCount++;
           settledInvoiceNumbers.push(inv.invoiceNumber);
         }
+        await syncInvoiceSadaqahInTx(tx, Number(inv.id), actor.userId);
       } else {
         partiallySettledCount++;
       }

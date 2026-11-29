@@ -232,11 +232,11 @@ export async function requestCommissionRunApproval(
     if (result.scopeBranchId == null) {
       const db = requireDb();
       const [runRow] = await db
-        .select({ id: commissionRuns.id, period: commissionRuns.period })
+        .select({ id: commissionRuns.id, period: commissionRuns.period, status: commissionRuns.status })
         .from(commissionRuns)
         .where(eq(commissionRuns.id, result.runId))
         .limit(1);
-      if (runRow) {
+      if (runRow && runRow.status !== "draft") {
         const [draftPayroll] = await db
           .select({ id: payrollRuns.id })
           .from(payrollRuns)
@@ -245,7 +245,7 @@ export async function requestCommissionRunApproval(
         runApproval = {
           id: Number(runRow.id),
           period: runRow.period,
-          status: "approved",
+          status: runRow.status,
           requiresPayrollRegeneration: Boolean(draftPayroll),
         };
       }

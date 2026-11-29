@@ -40,6 +40,7 @@ import {
   payrollItems,
   payrollRuns,
   receipts,
+  sadaqahInvoiceAllocations,
   shifts,
   stockAdjustmentRequests,
   stocktakeSessions,
@@ -778,6 +779,18 @@ export async function getMonthCloseReadiness(
       journalEntries.branchId,
     ),
   );
+  const unsettledSadaqahAllocs = await countOf(
+    db,
+    sadaqahInvoiceAllocations,
+    withBranch(
+      and(
+        eq(sadaqahInvoiceAllocations.accrualMonth, input.month),
+        eq(sadaqahInvoiceAllocations.status, "ELIGIBLE_ACCRUED"),
+        isNull(sadaqahInvoiceAllocations.settledInRunId),
+      ) as SQL,
+      sadaqahInvoiceAllocations.branchId,
+    ),
+  );
   const purchaseBlockers = await getPurchaseMonthCloseBlockersTx(db as Tx, {
     branchId,
     cutoffDate: to,
@@ -853,6 +866,13 @@ export async function getMonthCloseReadiness(
       ledgerGaps,
       "WARN",
       `${ledgerGaps} حدثاً ماليّاً بلا قيدٍ مزدوج في هذا الشهر (نوعٌ غير مُخطَّط بعد).`,
+    ),
+    mk(
+      "unsettledSadaqahPool",
+      "صدقات شهرية غير معتمدة المسيّر",
+      unsettledSadaqahAllocs,
+      "WARN",
+      `${unsettledSadaqahAllocs} فاتورة مستحقة في صندوق صدقة ${input.month} لم تُجمع في مسيّر معتمد بعد (مصروفها مُثبت استحقاقياً، ويُستحب اعتماد وصرف مسيّر الشهر).`,
     ),
   ];
 

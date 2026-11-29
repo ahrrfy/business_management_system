@@ -13,6 +13,7 @@
  * يرفض المعاملة كاملةً بدلاً من إنشاء رصيد سالب.
  */
 import { TRPCError } from "@trpc/server";
+import { syncInvoiceSadaqahInTx } from "./zakatSadaqah/invoiceHook";
 import type {
   CheckoutChargesInput,
   CheckoutChargesResult,
@@ -1397,6 +1398,7 @@ export async function createPrintSaleInTx(
     if (input.customerId) {
       await adjustCustomerBalance(tx, input.customerId, effectiveTotalD.minus(paidNow));
     }
+    await syncInvoiceSadaqahInTx(tx, invoiceId, actor.userId);
     if (input.clientRequestId && requestFingerprint) {
       await recordIdempotencyKey(tx, "printSale.create", input.clientRequestId, invoiceId, requestFingerprint);
     }

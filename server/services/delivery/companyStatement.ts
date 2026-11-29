@@ -31,6 +31,7 @@
  */
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, inArray } from "drizzle-orm";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { deliveryCompanyStatementBatches, deliveryCompanyStatements, deliveryConsignments, deliveryLedgerEntries, deliveryParties, deliveryRemittanceLines, deliveryRemittances, invoices } from "../../../drizzle/schema";
 import { getDb, type Tx } from "../../db";
 import { isDupEntry } from "@shared/errorMap.ar";
@@ -869,6 +870,9 @@ export async function recordCompanyStatement(
           toMoneyStatus: "SETTLED", actorUserId: actor.userId,
           payload: { source: "COMPANY_STATEMENT", statementNumber, shortfallAssigned: toDbMoney(transfer) },
         });
+        if (cn.invoiceId != null) {
+          await syncInvoiceSadaqahInTx(tx, Number(cn.invoiceId), actor.userId);
+        }
       }
     }
   }

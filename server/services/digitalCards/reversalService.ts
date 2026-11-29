@@ -17,6 +17,7 @@
  * كلتاهما مديريّة وتُسجَّل في التدقيق، وكلتاهما ذرّية: إمّا الكلّ أو لا شيء.
  */
 import { TRPCError } from "@trpc/server";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { assertServiceOperationTx, loadOperationUserTx, type ServiceOperationActor, type StoredOperationSnapshot } from "../authorization/operationAuthority";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
@@ -585,6 +586,7 @@ export async function approveReversal(
     .set({ fulfillmentStatus: "REVERSED" })
     .where(inArray(digitalSaleDetails.id, details.map((d) => Number(d.id))));
   await markDigitalInvoiceItemsReturned(tx, details);
+  await syncInvoiceSadaqahInTx(tx, input.invoiceId, actor.userId);
 
   await auditLog(tx, actor, "digitalCards.reversal.approved", input.invoiceId, {
     details: details.length,
@@ -778,6 +780,7 @@ export async function lossRefund(
     })
     .where(inArray(digitalSaleDetails.id, details.map((d) => Number(d.id))));
   await markDigitalInvoiceItemsReturned(tx, details);
+  await syncInvoiceSadaqahInTx(tx, input.invoiceId, actor.userId);
 
   await auditLog(tx, actor, "digitalCards.reversal.lossRefund", input.invoiceId, {
     details: details.length,

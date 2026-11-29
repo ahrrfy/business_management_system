@@ -50,7 +50,6 @@ import {
   reservationStock,
   stocktakeItems,
   stocktakeSessions,
-  workOrderItems,
   workOrderMaterials,
 } from "../../../drizzle/schema";
 import { appErrorMessage } from "@shared/errors";

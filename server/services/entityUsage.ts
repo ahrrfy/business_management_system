@@ -63,7 +63,6 @@ import {
   stocktakeItems,
   stocktakeSessions,
   receptionDraftLines,
-  workOrderItems,
   workOrderMaterials,
   workOrders,
   yearEndSnapshots,

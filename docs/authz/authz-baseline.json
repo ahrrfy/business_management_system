@@ -88,8 +88,6 @@
     "printPricingRouter.createPaperUpcharge@server/routers/printPricingRouter.ts",
     "printPricingRouter.createWideMedia@server/routers/printPricingRouter.ts",
     "printPricingRouter.deleteFacePrice@server/routers/printPricingRouter.ts",
-    "printPricingRouter.estimate@server/routers/printPricingRouter.ts",
-    "printPricingRouter.settings@server/routers/printPricingRouter.ts",
     "printPricingRouter.updateFinishing@server/routers/printPricingRouter.ts",
     "printPricingRouter.updatePaperUpcharge@server/routers/printPricingRouter.ts",
     "printPricingRouter.updateSettings@server/routers/printPricingRouter.ts",

@@ -39,37 +39,37 @@ export const WAVE5_RETIRED_TABLES_ORDERED = Object.freeze([
   "nativePushDevices",
   "superAppExpoPushOutbox",
   "superAppExpoPushDevices",
-  // Product Studio Campaigns (retired in W0 D04-F14)
-  "productStudioCampaignAssignees",
-  "productStudioCampaignCategories",
-  "productStudioCampaignProducts",
-  "productStudioCampaigns",
-  "productStudioSubmitQuota",
   // Legacy Work-Order & Reception tables (retired in W0 D02-F39)
   "workOrderDesignApprovals",
   "workOrderItems",
-  // Legacy RBAC / WhatsApp / Print / Subscriptions tables
+  // Legacy RBAC / Print / Subscriptions tables
   "roleBranches",
-  "waKeywordRules",
   "invoiceEvents",
   "printJobs",
   "digitalSubscriptionContracts",
 ]);
 
-/** Explicitly preserved tables that have active runtime enforcement. */
+/** Explicitly preserved tables that have active runtime/FK/cron enforcement. */
 export const ACTIVE_PROTECTED_TABLES = Object.freeze([
   "imageStudioUsageDaily",
   "imageStudioBranchUsageDaily",
   "imageStudioBranchBudgets",
   "imageStudioUserRateState",
   "deliveryOpeningExclusions",
+  // Active FK from productImageJobs.campaignId + productStudio.tasks/approveTask + 5m notification cron
+  "productStudioCampaignAssignees",
+  "productStudioCampaignCategories",
+  "productStudioCampaignProducts",
+  "productStudioCampaigns",
+  "productStudioSubmitQuota",
+  // Active inbound triage query when waHubSettings.triageMode === "KEYWORD_ONLY"
+  "waKeywordRules",
 ]);
 
 /** Tables present in the 0118 baseline snapshot requiring EXPLICITLY_DROPPED_TABLES registration. */
 export const PRE_0118_SNAPSHOT_DROPPED_TABLES = Object.freeze([
   "printJobs",
   "roleBranches",
-  "waKeywordRules",
   "workOrderItems",
 ]);
 
@@ -198,15 +198,18 @@ function runSelfTest() {
   assert.ok(idx("nativePushDeliveryLog") < idx("nativePushOutbox"));
   assert.ok(idx("nativePushOutbox") < idx("nativePushDevices"));
   assert.ok(idx("superAppExpoPushOutbox") < idx("superAppExpoPushDevices"));
-  assert.ok(idx("productStudioCampaignAssignees") < idx("productStudioCampaigns"));
-  assert.ok(idx("productStudioCampaignCategories") < idx("productStudioCampaigns"));
-  assert.ok(idx("productStudioCampaignProducts") < idx("productStudioCampaigns"));
 
   // 2. Protected active tables refused
-  assert.throws(
-    () => generateWave5DropMigrationSql(["imageStudioUsageDaily"]),
-    /PROTECTED_ACTIVE_TABLE_REFUSED:imageStudioUsageDaily/,
-  );
+  for (const protectedTable of [
+    "imageStudioUsageDaily",
+    "productStudioCampaigns",
+    "waKeywordRules",
+  ]) {
+    assert.throws(
+      () => generateWave5DropMigrationSql([protectedTable]),
+      new RegExp(`PROTECTED_ACTIVE_TABLE_REFUSED:${protectedTable}`),
+    );
+  }
 
   // 3. Safe GPG stdin argv (zero secrets in argv)
   const gpgArgv = buildSafeGpgArchiveArgv("/tmp/wave5-outbox.json.gpg");

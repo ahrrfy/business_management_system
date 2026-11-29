@@ -3,7 +3,7 @@ export const FINANCIAL_ALERTS_REFRESH_MS = 30_000;
 
 export const FINANCIAL_QUERY_ROOTS = [
   "treasury", "shifts", "cashTransfers", "cashRemediation", "accounts", "reports",
-  "statutoryAccounting", "executive", "decisions", "sales", "salesControl",
+  "statutoryAccounting", "zakatSadaqah", "executive", "decisions", "sales", "salesControl",
   "purchases", "purchaseReturns", "purchaseReturnGovernance", "purchaseIntegrity",
   "supplierPayments", "purchaseCharges", "goodsReceiptReversal", "supplierInvoiceApproval",
   "returns", "customers", "suppliers", "vouchers", "voucherCategories", "expenses", "expenseCategories", "installments",

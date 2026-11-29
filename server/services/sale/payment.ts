@@ -1,5 +1,6 @@
 // تسجيل دفعة لاحقة على فاتورة آجلة؛ يُحدّث الحالة والذمم.
 import { TRPCError } from "@trpc/server";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { eq } from "drizzle-orm";
 import { invoices, receipts, shifts } from "../../../drizzle/schema";
 import { appErrorMessage } from "@shared/errors";
@@ -672,6 +673,8 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           receiptId: firstReceiptId,
           receiptIds,
         });
+
+        await syncInvoiceSadaqahInTx(tx, input.invoiceId, actor.userId);
 
         return {
           invoiceId: input.invoiceId,

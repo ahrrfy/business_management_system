@@ -1,4 +1,5 @@
 import { creditCollectionChoiceTx } from "./creditCollectionTerms";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 // courier — شاشة المندوب/الشركة الذاتية «توصيلاتي» لكل الإرساليات الموحدة.
 //
 // الإسناد ينشئ deliveryConsignment لمصدر أمر شغل أو فاتورة أو طلب متجر. هنا ينتقل الطرد
@@ -2324,6 +2325,9 @@ export async function confirmConsignmentDelivery(
     );
 
     await syncConsignmentSourceDeliveredTx(tx, cn, actor, deliveredAt);
+    if (cn.invoiceId != null) {
+      await syncInvoiceSadaqahInTx(tx, Number(cn.invoiceId), actor.userId);
+    }
 
     await recordIdempotencyKey(
       tx,

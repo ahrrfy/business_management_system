@@ -1,6 +1,7 @@
 // توريد إجمالي COD وتسوية حسم أجرة المتجر من الالتزام الأصلي في المعاملة نفسها.
 // صافي النقد = الإجمالي − الأجور المحسومة − الاستقطاع الإضافي − العجز المصنف.
 import { TRPCError } from "@trpc/server";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import Decimal from "decimal.js";
 import { recordAssignedChargeRemittanceTx } from "../fulfillment/chargeDelivery";
 import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
@@ -1345,6 +1346,12 @@ export async function recordDeliveryRemittanceInTx(
       notes: `عجز توريد ${remittanceNumber} — ${SHORTFALL_REASON_LABEL_AR[shortfallReason]}`,
       actorUserId: actor.userId,
     });
+  }
+
+  for (const w of work) {
+    if (w.invoiceId != null) {
+      await syncInvoiceSadaqahInTx(tx, Number(w.invoiceId), actor.userId);
+    }
   }
 
   if (input.clientRequestId)

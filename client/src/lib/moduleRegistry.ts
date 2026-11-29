@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
   BarChart3, Boxes, Briefcase, Building2, ClipboardCheck, CreditCard, DollarSign,
-  FileCheck2, Gift, Images, Landmark, ListChecks, Lock, Package, PackageCheck, Printer,
+  FileCheck2, Gift, HeartHandshake, Images, Landmark, ListChecks, Lock, Package, PackageCheck, Printer,
   Receipt, RotateCcw, ScanLine, Server, Settings, ShoppingCart, Sparkles, Store, Truck, Users, Wallet,
   WalletCards, BellRing,
 } from "lucide-react";
@@ -67,6 +67,7 @@ export const APPLICATION_MODULES: readonly ApplicationModule[] = [
   { id: "reports", href: "/reports", label: "التقارير والكشوفات", description: "مالية وتشغيلية ورقابية", section: 3, icon: BarChart3, module: "reports" },
   { id: "chartOfAccounts", href: "/chart-of-accounts", label: "شجرة الحسابات", description: "دليل الحسابات والهيكل المالي", section: 3, icon: Landmark, operations: ["accounts.tree"], roles: ["admin", "manager", "accountant", "auditor"], module: "reports" },
   { id: "statutoryAccounting", href: "/statutory-accounting", label: "الدليل المحاسبي النظامي", description: "تقارير وخرائط الامتثال المحاسبي", section: 3, icon: FileCheck2, operations: ["statutoryAccounting.profiles", "statutoryAccounting.readiness"], roles: ["admin", "manager", "accountant", "auditor"], module: "reports" },
+  { id: "zakatSadaqah", href: "/zakat-sadaqah", label: "الزكاة والصدقة", description: "صندوق الصدقة المحمي بالربح وزكاة رأس المال", section: 3, icon: HeartHandshake, operations: ["zakatSadaqah.overview"], roles: ["admin", "manager", "accountant", "auditor"], module: "reports" },
   { id: "exchange", href: "/exchange", label: "الصيرفة", description: "صرف وتسوية العملات", section: 3, icon: DollarSign, operations: ["exchange.list"], roles: ["admin", "manager", "accountant"], module: "treasury" },
   { id: "assets", href: "/assets", label: "الأصول الثابتة", description: "سجلّ وإهلاك وعهدة", section: 5, icon: Server, managerOnly: true, module: "assets" },
   { id: "announcements", href: "/announcements", label: "إعلانات وتوجيهات الشركة", description: "بث السبتلايت وتوجيهات الكادر والإقرارات", section: 5, icon: BellRing, roles: ["admin", "manager"], module: "announcements" },

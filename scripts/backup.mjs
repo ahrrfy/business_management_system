@@ -51,11 +51,7 @@ if (process.env.BACKUP_REQUIRE_MOUNTPOINT) {
   }
 }
 
-const container = process.env.DB_CONTAINER ?? "erp-mysql";
-const backupDir = process.env.BACKUP_DIR ?? "backups";
-const noRotate = process.argv.includes("--no-rotate");
 const allCompanies = process.argv.includes("--all-companies");
-
 if (allCompanies && process.env.BACKUP_ALL_COMPANIES_CHILD !== "1") {
   const controlUrl = process.env.CONTROL_DATABASE_URL?.trim();
   if (!controlUrl) {
@@ -102,6 +98,10 @@ if (allCompanies && process.env.BACKUP_ALL_COMPANIES_CHILD !== "1") {
     await controlConn?.end().catch(() => {});
   }
 }
+
+const container = process.env.DB_CONTAINER ?? "erp-mysql";
+const backupDir = process.env.BACKUP_DIR ?? "backups";
+const noRotate = process.argv.includes("--no-rotate");
 
 // --source-data=2 يكتب موضع binlog وقت اللقطة كتعليق ⇒ نقطة بداية دقيقة للاستعادة النقطية-الزمنية.
 // يتطلّب امتياز RELOAD (عام على الخادم كله، لا يُمنَح لكل قاعدة على حدة) — متاح لمسارات root

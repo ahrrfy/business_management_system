@@ -271,6 +271,7 @@ const ROOT_LABELS = {
   sessionContext: "سياق الجلسة",
   decisions: "مطلوب مني الآن",
   invoicePrinting: "طباعة فواتير المبيعات",
+  zakatSadaqah: "الزكاة والصدقة",
 };
 const STAGES = [
   [/approve|reject|decide|review|accept|deny/i, "APPROVAL", "اعتماد ومراجعة"],
@@ -430,6 +431,11 @@ const COST_VISIBILITY_PATHS = new Set([
   "printPricing.settings",
   "audit.list",
   "audit.facets",
+  "zakatSadaqah.overview",
+  "zakatSadaqah.previewRule",
+  "zakatSadaqah.listAllocations",
+  "zakatSadaqah.zakatPreview",
+  "zakatSadaqah.listZakatAssessments",
 ]);
 const NAVIGATION_MODULE_OVERRIDES = {
   "audit.list": "reports",
@@ -1774,6 +1780,16 @@ Object.assign(WORDS, {
   sweep: "تصفية",
   online: "الالكتروني",
   reps: "مندوبي",
+  zakat: "الزكاة",
+  sadaqah: "الصدقة",
+  upgrade: "ترقية",
+  live: "المباشر",
+  assessment: "الشهادة",
+  assessments: "الشهادات",
+  beneficiary: "الجهة المستحقة",
+  beneficiaries: "الجهات المستحقة",
+  disbursement: "الصرف",
+  disbursements: "دفعات الصرف",
 });
 
 function labelFor(path, kind) {

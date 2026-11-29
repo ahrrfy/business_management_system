@@ -391,7 +391,7 @@ export const voucherRouter = router({
 /* ============================ فئات السندات (admin CRUD) ============================ */
 import { and, asc, eq, gte, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
-import { customers, deliveryParties, invoices, receipts, suppliers, users, voucherCategories } from "../../drizzle/schema";
+import { charityDisbursements, customers, deliveryParties, invoices, receipts, suppliers, users, voucherCategories } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { escLike } from "../lib/sqlLike";
 import { localDayStart, localNextDayStart } from "../services/dateRange";
@@ -864,25 +864,36 @@ export const voucherCategoryRouter = router({
       if (ctx.user.branchId == null) return [];
       scope.push(eq(receipts.branchId, Number(ctx.user.branchId)));
     }
-    const rows = await db
-      .select({
-        id: receipts.id,
-        voucherNumber: receipts.voucherNumber,
-        voucherDate: receipts.voucherDate,
-        direction: receipts.direction,
-        amount: receipts.amount,
-        counterpartyName: receipts.counterpartyName,
-        description: receipts.description,
-        status: receipts.status,
-        approvalStatus: receipts.approvalStatus,
-        referenceNumber: receipts.referenceNumber,
-        internalNote: receipts.internalNote,
-      })
-      .from(receipts)
-      .where(and(...scope))
-      .orderBy(sql`${receipts.id} DESC`)
-      .limit(500);
+    const [rows, charityRows] = await Promise.all([
+      db
+        .select({
+          id: receipts.id,
+          voucherNumber: receipts.voucherNumber,
+          voucherDate: receipts.voucherDate,
+          direction: receipts.direction,
+          amount: receipts.amount,
+          counterpartyName: receipts.counterpartyName,
+          description: receipts.description,
+          status: receipts.status,
+          approvalStatus: receipts.approvalStatus,
+          referenceNumber: receipts.referenceNumber,
+          internalNote: receipts.internalNote,
+        })
+        .from(receipts)
+        .where(and(...scope))
+        .orderBy(sql`${receipts.id} DESC`)
+        .limit(500),
+      db
+        .select({ receiptId: charityDisbursements.receiptId })
+        .from(charityDisbursements),
+    ]);
+    const charityReceiptIds = new Set(
+      charityRows.map((r) => Number(r.receiptId)),
+    );
     return rows.map((row) => {
+      const isCharityReceipt =
+        charityReceiptIds.has(Number(row.id)) ||
+        Boolean(row.internalNote?.startsWith("CHARITY_DISBURSEMENT:"));
       const request = parseSystemPaymentRequest(row.internalNote);
       const canonicalSpecialized =
         request != null &&
@@ -891,15 +902,19 @@ export const voucherCategoryRouter = router({
         row.internalNote,
       );
       const reservedSystemSource =
-        reservedSystemEnvelope || isSystemPaymentReference(row.referenceNumber);
+        isCharityReceipt ||
+        reservedSystemEnvelope ||
+        isSystemPaymentReference(row.referenceNumber);
       return {
         ...row,
         specialized: reservedSystemSource,
-        remediationMessage: canonicalSpecialized
-          ? "يحتاج مساراً تخصصياً من الوحدة المصدرية"
-          : reservedSystemSource
-            ? "طلب نظامي غير canonical؛ يحتاج مراجعة تدقيق ولا يُصنّف يدوياً"
-          : "يحتاج تعيين فئة وحساب مقابل",
+        remediationMessage: isCharityReceipt
+          ? "سند صرف زكاة/صدقة موثّق بقيد تسوية مستقل ولا يُصنّف يدوياً"
+          : canonicalSpecialized
+            ? "يحتاج مساراً تخصصياً من الوحدة المصدرية"
+            : reservedSystemSource
+              ? "طلب نظامي غير canonical؛ يحتاج مراجعة تدقيق ولا يُصنّف يدوياً"
+              : "يحتاج تعيين فئة وحساب مقابل",
       };
     });
   }),
@@ -944,7 +959,14 @@ export const voucherCategoryRouter = router({
           }
           throw new TRPCError({ code: "CONFLICT", message: "صُنّف السند بالفعل؛ لا يُعاد تصنيفه بعد الحفظ" });
         }
+        const [charityDisbLink] = await tx
+          .select({ id: charityDisbursements.id })
+          .from(charityDisbursements)
+          .where(eq(charityDisbursements.receiptId, Number(receipt.id)))
+          .limit(1);
         if (
+          charityDisbLink != null ||
+          receipt.internalNote?.startsWith("CHARITY_DISBURSEMENT:") ||
           hasSystemPaymentRequestEnvelope(receipt.internalNote) ||
           isSystemPaymentReference(receipt.referenceNumber)
         ) {

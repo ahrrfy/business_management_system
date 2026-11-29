@@ -43,6 +43,8 @@ export const ACCOUNT_ROLES = [
   "LOAN_RECEIVABLE",
   "INVESTMENT_PAYABLE",
   "DEFERRED_REVENUE",
+  "SADAQAH_PAYABLE",
+  "ZAKAT_PAYABLE",
   "OTHER_LIABILITY",
   "CAPITAL",
   "RETAINED_EARNINGS",
@@ -70,6 +72,7 @@ export const ACCOUNT_ROLES = [
   "ASSET_DISPOSAL_LOSS",
   "PURCHASE_PRICE_VARIANCE",
   "INVENTORY_REVALUATION",
+  "SADAQAH_EXPENSE",
   "LOSSES",
   "OTHER_EXPENSE",
 ] as const;
@@ -143,6 +146,8 @@ export type PostingProfile =
   | "PAYMENT_OUT_PAYROLL_SS_REMIT"
   | "PAYMENT_OUT_ACCRUED_EXPENSE_SETTLEMENT"
   | "PAYMENT_OUT_FIXED_ASSET_ACCRUAL_SETTLEMENT"
+  | "PAYMENT_OUT_SADAQAH_SETTLEMENT"
+  | "PAYMENT_OUT_ZAKAT_SETTLEMENT"
   | "PAYMENT_OUT_OTHER"
   | "PAYMENT_OUT_CATEGORY"
   | "PAYMENT_OUT_CATEGORY_REVERSAL"
@@ -198,6 +203,14 @@ export type PostingProfile =
   | "ADJUST_EXPENSE_ACCRUAL_REVERSAL"
   | "ADJUST_FIXED_ASSET_ACCRUAL"
   | "ADJUST_FIXED_ASSET_ACCRUAL_REVERSAL"
+  | "ADJUST_SADAQAH_ACCRUAL"
+  | "ADJUST_SADAQAH_ACCRUAL_REVERSAL"
+  | "ADJUST_SADAQAH_INTERBRANCH_OUT"
+  | "ADJUST_SADAQAH_INTERBRANCH_IN"
+  | "ADJUST_ZAKAT_EQUITY_ACCRUAL"
+  | "ADJUST_ZAKAT_EQUITY_REVERSAL"
+  | "ADJUST_ZAKAT_INTERBRANCH_OUT"
+  | "ADJUST_ZAKAT_INTERBRANCH_IN"
   | "ADJUST_EXCHANGE_CONTROL_RECLASS"
   | "CASH_DAILY_SHORTAGE"
   | "CASH_DAILY_SURPLUS"
@@ -330,6 +343,8 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "PAYMENT_OUT_PAYROLL_SS_REMIT",
     "PAYMENT_OUT_ACCRUED_EXPENSE_SETTLEMENT",
     "PAYMENT_OUT_FIXED_ASSET_ACCRUAL_SETTLEMENT",
+    "PAYMENT_OUT_SADAQAH_SETTLEMENT",
+    "PAYMENT_OUT_ZAKAT_SETTLEMENT",
     "PAYMENT_OUT_OTHER",
     "PAYMENT_OUT_CATEGORY",
     "PAYMENT_OUT_CATEGORY_REVERSAL",
@@ -398,6 +413,14 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "ADJUST_EXPENSE_ACCRUAL_REVERSAL",
     "ADJUST_FIXED_ASSET_ACCRUAL",
     "ADJUST_FIXED_ASSET_ACCRUAL_REVERSAL",
+    "ADJUST_SADAQAH_ACCRUAL",
+    "ADJUST_SADAQAH_ACCRUAL_REVERSAL",
+    "ADJUST_SADAQAH_INTERBRANCH_OUT",
+    "ADJUST_SADAQAH_INTERBRANCH_IN",
+    "ADJUST_ZAKAT_EQUITY_ACCRUAL",
+    "ADJUST_ZAKAT_EQUITY_REVERSAL",
+    "ADJUST_ZAKAT_INTERBRANCH_OUT",
+    "ADJUST_ZAKAT_INTERBRANCH_IN",
     "ADJUST_EXCHANGE_CONTROL_RECLASS",
     "CASH_DAILY_SHORTAGE",
     "CASH_DAILY_SURPLUS",
@@ -699,6 +722,7 @@ const EXPENSE_ROLES = [
   "ASSET_DISPOSAL_LOSS",
   "PURCHASE_PRICE_VARIANCE",
   "INVENTORY_REVALUATION",
+  "SADAQAH_EXPENSE",
   "LOSSES",
   "OTHER_EXPENSE",
 ] as const;
@@ -1482,6 +1506,28 @@ export const PROFILE_POLICIES = Object.freeze({
         sourceAssertion("amount", "CREDIT_MINUS_DEBIT", CASH_ASSETS),
       ],
       requireRoleComponents: ["ACCRUED_EXPENSES", ...CASH_ASSETS],
+    },
+  ),
+  PAYMENT_OUT_SADAQAH_SETTLEMENT: profilePolicy(
+    "PAYMENT_OUT",
+    ["SADAQAH_PAYABLE"],
+    CASH_ASSETS,
+    {
+      sourceAssertions: [
+        sourceAssertion("amount", "CREDIT_MINUS_DEBIT", CASH_ASSETS),
+      ],
+      requireRoleComponents: ["SADAQAH_PAYABLE", ...CASH_ASSETS],
+    },
+  ),
+  PAYMENT_OUT_ZAKAT_SETTLEMENT: profilePolicy(
+    "PAYMENT_OUT",
+    ["ZAKAT_PAYABLE"],
+    CASH_ASSETS,
+    {
+      sourceAssertions: [
+        sourceAssertion("amount", "CREDIT_MINUS_DEBIT", CASH_ASSETS),
+      ],
+      requireRoleComponents: ["ZAKAT_PAYABLE", ...CASH_ASSETS],
     },
   ),
   PAYMENT_OUT_FIXED_ASSET: profilePolicy(
@@ -2309,6 +2355,110 @@ export const PROFILE_POLICIES = Object.freeze({
       requireRoleComponents: ["FIXED_ASSETS", "ACCRUED_EXPENSES"],
     },
   ),
+  ADJUST_SADAQAH_ACCRUAL: profilePolicy(
+    "ADJUST",
+    ["SADAQAH_EXPENSE"],
+    ["SADAQAH_PAYABLE"],
+    {
+      reversible: false,
+      sourceAssertions: [
+        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", ["SADAQAH_EXPENSE"]),
+      ],
+      requireRoleComponents: ["SADAQAH_EXPENSE", "SADAQAH_PAYABLE"],
+    },
+  ),
+  ADJUST_SADAQAH_ACCRUAL_REVERSAL: profilePolicy(
+    "ADJUST",
+    ["SADAQAH_PAYABLE"],
+    ["SADAQAH_EXPENSE"],
+    {
+      reversible: false,
+      sourceAssertions: [
+        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", ["SADAQAH_EXPENSE"]),
+      ],
+      requireRoleComponents: ["SADAQAH_EXPENSE", "SADAQAH_PAYABLE"],
+    },
+  ),
+  ADJUST_SADAQAH_INTERBRANCH_OUT: profilePolicy(
+    "ADJUST",
+    ["SADAQAH_PAYABLE"],
+    ["INTERBRANCH_CLEARING"],
+    {
+      reversible: false,
+      sourceAssertions: [
+        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", ["SADAQAH_PAYABLE"]),
+      ],
+      requireRoleComponents: ["SADAQAH_PAYABLE", "INTERBRANCH_CLEARING"],
+    },
+  ),
+  ADJUST_SADAQAH_INTERBRANCH_IN: profilePolicy(
+    "ADJUST",
+    ["INTERBRANCH_CLEARING"],
+    ["SADAQAH_PAYABLE"],
+    {
+      reversible: false,
+      sourceAssertions: [
+        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", ["INTERBRANCH_CLEARING"]),
+      ],
+      requireRoleComponents: ["INTERBRANCH_CLEARING", "SADAQAH_PAYABLE"],
+    },
+  ),
+  ADJUST_ZAKAT_INTERBRANCH_OUT: profilePolicy(
+    "ADJUST",
+    ["ZAKAT_PAYABLE"],
+    ["INTERBRANCH_CLEARING"],
+    {
+      reversible: false,
+      sourceAssertions: [
+        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", ["ZAKAT_PAYABLE"]),
+      ],
+      requireRoleComponents: ["ZAKAT_PAYABLE", "INTERBRANCH_CLEARING"],
+    },
+  ),
+  ADJUST_ZAKAT_INTERBRANCH_IN: profilePolicy(
+    "ADJUST",
+    ["INTERBRANCH_CLEARING"],
+    ["ZAKAT_PAYABLE"],
+    {
+      reversible: false,
+      sourceAssertions: [
+        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", ["INTERBRANCH_CLEARING"]),
+      ],
+      requireRoleComponents: ["INTERBRANCH_CLEARING", "ZAKAT_PAYABLE"],
+    },
+  ),
+  ADJUST_ZAKAT_EQUITY_ACCRUAL: profilePolicy(
+    "ADJUST",
+    ["RETAINED_EARNINGS", "OWNER_CURRENT"],
+    ["ZAKAT_PAYABLE"],
+    {
+      reversible: false,
+      sourceAssertions: [
+        sourceAssertion("amount", "CREDIT_MINUS_DEBIT", ["ZAKAT_PAYABLE"]),
+      ],
+      requireRoleComponents: [
+        "RETAINED_EARNINGS",
+        "OWNER_CURRENT",
+        "ZAKAT_PAYABLE",
+      ],
+    },
+  ),
+  ADJUST_ZAKAT_EQUITY_REVERSAL: profilePolicy(
+    "ADJUST",
+    ["ZAKAT_PAYABLE"],
+    ["RETAINED_EARNINGS", "OWNER_CURRENT"],
+    {
+      reversible: false,
+      sourceAssertions: [
+        sourceAssertion("amount", "CREDIT_MINUS_DEBIT", ["ZAKAT_PAYABLE"]),
+      ],
+      requireRoleComponents: [
+        "RETAINED_EARNINGS",
+        "OWNER_CURRENT",
+        "ZAKAT_PAYABLE",
+      ],
+    },
+  ),
   ADJUST_FIXED_ASSET_ACCRUAL_REVERSAL: profilePolicy(
     "ADJUST",
     ["ACCRUED_EXPENSES"],
@@ -2981,6 +3131,10 @@ export const ACTIVATION_REQUIRED_POSTING_PROFILES = Object.freeze([
   "ADJUST_TERMINATION_ADVANCE_TRANSFER_REVERSAL",
   "ADJUST_CUSTOMER_AR_INTERBRANCH_OUT",
   "ADJUST_CUSTOMER_AR_INTERBRANCH_IN",
+  "ADJUST_SADAQAH_INTERBRANCH_OUT",
+  "ADJUST_SADAQAH_INTERBRANCH_IN",
+  "ADJUST_ZAKAT_INTERBRANCH_OUT",
+  "ADJUST_ZAKAT_INTERBRANCH_IN",
   "PAYMENT_OUT_PAYROLL_NET",
   "PAYMENT_IN_PAYROLL_NET_RETURN",
   "PAYMENT_OUT_PAYROLL_TAX_REMIT",

@@ -33,6 +33,10 @@ function db() {
 async function reset() {
   await truncateTables([
     "auditLogs",
+    "sadaqahCarryovers",
+    "sadaqahInvoiceAllocations",
+    "sadaqahMonthlyRuns",
+    "sadaqahRules",
     "cashVarianceCaseEvents",
     "cashVarianceCases",
     "cashDailyReconciliations",
@@ -137,6 +141,7 @@ describe("getMonthCloseReadiness — بوّابة الإقفال الشهري (�
       "pendingStockAdjustments",
       "pendingVouchers",
       "unclosedDailyCashReconciliations",
+      "unsettledSadaqahPool",
     ]);
   });
 

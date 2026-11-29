@@ -703,7 +703,6 @@ describe("cash-nonnegative-core — عقد أبواب CASH OUT", () => {
     "exchange/withdraw.ts", // نقد عائد من محفظة الصيرفة
     "printSaleService.ts", // قبض بيع
     "purchaseReturnsService.ts", // رد مورد داخل
-    "returns/noReceiptExchangeService.ts", // تحصيل فرق استبدال مباشر داخل فقط
     "sale/create.ts", // قبض بيع
     "sale/payment.ts", // دفعة عميل داخلة
     "treasuryFundingService.ts", // تمويل خزينة داخل
@@ -768,6 +767,7 @@ describe("cash-nonnegative-core — عقد أبواب CASH OUT", () => {
       "digitalCards/walletOpsService.ts",
       "voucher/approval.ts",
       "employeeSpotBonusService.ts",
+      "zakatSadaqah/disbursementHelper.ts",
     ];
     for (const relative of externalLifecycleFiles) {
       const source = readFileSync(path.join(root, relative), "utf8");
