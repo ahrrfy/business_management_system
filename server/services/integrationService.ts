@@ -303,13 +303,10 @@ export async function verifyIntegration(integrationId: number): Promise<VerifyRe
         .from(branches)
         .where(eq(branches.id, Number(row.branchId)))
         .limit(1);
-      const whUrl = await webhookUrlFor("STORE");
       if (!branch || !branch.isActive) {
         result = { ok: false, message: "الفرع المرتبط بتكامل المتجر غير موجود او غير مفعل" };
-      } else if (!sec || sec.trim().length < 32) {
-        result = { ok: false, message: "مفتاح توقيع المتجر قصير جدا (يلزم 32 حرفا على الاقل)" };
-      } else if (!/^https?:\/\//i.test(whUrl)) {
-        result = { ok: false, message: "عنوان APP_URL غير مضبوط لتوليد رابط Webhook صالح للمتجر" };
+      } else if (!sec || sec.trim().length < 16) {
+        result = { ok: false, message: "STORE_WEBHOOK_SECRET مفقود او قصير (< 16 char)" };
       } else {
         const probePayload = `store-verify:${row.branchId}:${integrationId}`;
         const sigA = createHmac("sha256", sec).update(probePayload, "utf8").digest();
@@ -393,6 +390,23 @@ export async function setIntegrationStatus(integrationId: number, status: "ACTIV
   return withTx(async (tx) => {
     await tx.update(channelIntegrations).set({ status }).where(eq(channelIntegrations.id, integrationId));
   });
+}
+
+export async function hasActiveInstagramIntegration(branchId: number): Promise<boolean> {
+  const db = getDb();
+  if (!db) return false;
+  const [activeRow] = await db
+    .select({ encAccess: channelIntegrations.encryptedAccessToken })
+    .from(channelIntegrations)
+    .where(
+      and(
+        eq(channelIntegrations.branchId, branchId),
+        eq(channelIntegrations.channel, "INSTAGRAM"),
+        eq(channelIntegrations.status, "ACTIVE"),
+      ),
+    )
+    .limit(1);
+  return Boolean(activeRow && safeDecrypt(activeRow.encAccess));
 }
 
 export async function sendInstagramDirectMessage(

@@ -186,7 +186,7 @@ export async function detectL4(db: Db, limit = 200, options?: DetectOptions): Pr
            v.costPrice AS cost,
            (SELECT COUNT(*) FROM invoiceItems ii
             JOIN invoices inv ON inv.id = ii.invoiceId
-            WHERE ii.variantId = v.id AND inv.status NOT IN ('CANCELLED', 'SUPERSEDED')) AS salesCount,
+            WHERE ii.variantId = v.id AND inv.invoiceStatus NOT IN ('CANCELLED', 'SUPERSEDED')) AS salesCount,
            (SELECT COALESCE(SUM(bs.quantity), 0) FROM branchStock bs WHERE bs.variantId = v.id) AS totalStock
     FROM productVariants v
     JOIN products p ON p.id = v.productId
@@ -199,13 +199,13 @@ export async function detectL4(db: Db, limit = 200, options?: DetectOptions): Pr
       AND (
         (SELECT COUNT(*) FROM invoiceItems ii
          JOIN invoices inv ON inv.id = ii.invoiceId
-         WHERE ii.variantId = v.id AND inv.status NOT IN ('CANCELLED', 'SUPERSEDED')) > 0
+         WHERE ii.variantId = v.id AND inv.invoiceStatus NOT IN ('CANCELLED', 'SUPERSEDED')) > 0
         OR (SELECT COALESCE(SUM(bs.quantity), 0) FROM branchStock bs WHERE bs.variantId = v.id) > 0
       )
       ${notOverriddenSql("L4", options)}
     ORDER BY (SELECT COUNT(*) FROM invoiceItems ii
               JOIN invoices inv ON inv.id = ii.invoiceId
-              WHERE ii.variantId = v.id AND inv.status NOT IN ('CANCELLED', 'SUPERSEDED')) DESC
+              WHERE ii.variantId = v.id AND inv.invoiceStatus NOT IN ('CANCELLED', 'SUPERSEDED')) DESC
     LIMIT ${limit}
   `);
   const list = (rows as unknown as [Array<{ pid: number; vid: number; sku: string; name: string; cost: string | null; salesCount: number; totalStock: number }>, unknown])[0];

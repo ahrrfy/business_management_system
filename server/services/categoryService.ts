@@ -203,7 +203,7 @@ async function assertValidParent(exec: any, parentId: number, selfId: number | n
       code: "BAD_REQUEST",
       message: appErrorMessage({
         what: "تعذر ربط الفئة بالأب المحدد",
-        why: "لا يمكن أن تكون الفئة أبا لنفسها",
+        why: "لا يمكن أن تكون الفئة أباً لنفسها",
         doThis: "اختر فئة رئيسية أخرى أو اتركها فئة رئيسية مستقلة",
       }),
     });
@@ -219,7 +219,7 @@ async function assertValidParent(exec: any, parentId: number, selfId: number | n
       code: "BAD_REQUEST",
       message: appErrorMessage({
         what: "تعذر ربط الفئة بالأب المحدد",
-        why: "الفئة الرئيسية المحددة غير موجودة",
+        why: "الفئة الرئيسية المحدَّدة غير موجودة",
         doThis: "حدث قائمة الفئات واختر فئة رئيسية موجودة",
       }),
     });
@@ -251,7 +251,7 @@ async function assertValidParent(exec: any, parentId: number, selfId: number | n
       code: "BAD_REQUEST",
       message: appErrorMessage({
         what: "تعذر إنشاء فئة فرعية",
-        why: "لا يمكن ربط فئة فرعية تحت فئة فرعية أخرى لأن الحد الأقصى مستويان",
+        why: "لا يمكن ربط فئة فرعية تحت فئة فرعية أخرى لأن الحدّ الأقصى مستويان",
         doThis: "اختر فئة رئيسية في المستوى الأول",
       }),
     });
@@ -276,7 +276,7 @@ async function assertNameFree(exec: any, name: string, excludeId?: number) {
       code: "CONFLICT",
       message: appErrorMessage({
         what: "تعذر حفظ اسم الفئة",
-        why: `الفئة «${name}» موجودة مسبقا`,
+        why: `الفئة «${name}» موجودة مسبقاً`,
         doThis: "أدخل اسما مختلفا غير مستخدم لفئة أخرى",
       }),
     });
@@ -330,7 +330,7 @@ export async function updateCategory(
         code: "NOT_FOUND",
         message: appErrorMessage({
           what: "تعذر تحديث الفئة",
-          why: "الفئة المطلوبة غير موجودة",
+          why: "الفئة غير موجودة",
           doThis: "حدث قائمة الفئات ثم حاول مجددا",
         }),
       });
@@ -367,7 +367,7 @@ export async function updateCategory(
               code: "BAD_REQUEST",
               message: appErrorMessage({
                 what: "تعذر تحويل الفئة إلى فئة فرعية",
-                why: "هذه الفئة تحتوي فئات فرعية ولا يتجاوز الهيكل مستويين",
+                why: "هذه الفئة تحوي فئات فرعية ولا يتجاوز الهيكل مستويين",
                 doThis: "انقل أو احذف الفئات الفرعية التابعة لها أولا ثم أعد المحاولة",
               }),
             });

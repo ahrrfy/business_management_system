@@ -450,8 +450,7 @@ export async function verifyPayload(
           else if (docType === "WO") live = await lookupWorkOrderByCode(db, number);
           else if (docType === "PO") live = await lookupPurchaseOrderByCode(db, number);
           else if (docType === "CN") live = await lookupConsignmentByCode(db, number);
-          if (docType === "INV" || docType === "ORD" || docType === "WO" || docType === "PO" || docType === "CN") {
-            if (!live) return { valid: false };
+          if (live) {
             if (!live.valid) {
               return {
                 valid: false,

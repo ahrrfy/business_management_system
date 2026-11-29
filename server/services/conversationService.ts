@@ -6,7 +6,7 @@ import { getDb } from "../db";
 import type { Tx } from "../db";
 import { phoneMatchSuffix } from "../lib/similarMatch";
 import { logger } from "../logger";
-import { sendInstagramDirectMessage } from "./integrationService";
+import { hasActiveInstagramIntegration, sendInstagramDirectMessage } from "./integrationService";
 import { withTx, type Actor } from "./tx";
 import {
   baghdadYmdCompact,
@@ -395,7 +395,12 @@ export async function dispatchOutboundChannelMessage(params: {
   mediaType: string | null;
   authorUserId: number;
 }) {
-  if (params.channel === "PHONE" || params.channel === "WALK_IN" || params.channel === "OTHER") {
+  if (
+    params.channel === "WHATSAPP" ||
+    params.channel === "PHONE" ||
+    params.channel === "WALK_IN" ||
+    params.channel === "OTHER"
+  ) {
     return addMessage({
       conversationId: params.conversationId,
       direction: "OUT",
@@ -406,6 +411,17 @@ export async function dispatchOutboundChannelMessage(params: {
     });
   }
   if (params.channel === "INSTAGRAM") {
+    const igActive = await hasActiveInstagramIntegration(params.branchId);
+    if (!igActive) {
+      return addMessage({
+        conversationId: params.conversationId,
+        direction: "OUT",
+        body: params.body,
+        mediaUrl: params.mediaUrl,
+        mediaType: params.mediaType,
+        authorUserId: params.authorUserId,
+      });
+    }
     const text = params.body?.trim() ?? "";
     if (!text || params.mediaUrl) {
       throw new TRPCError({
@@ -427,13 +443,13 @@ export async function dispatchOutboundChannelMessage(params: {
       deliveryStatus: "SENT",
     });
   }
-  throw new TRPCError({
-    code: "PRECONDITION_FAILED",
-    message: appErrorMessage({
-      what: "الارسال المباشر غير مفعل لهذه القناة",
-      why: `لا يوجد ناقل ارسال خارجي نشط لقناة ${params.channel} في هذا الفرع`,
-      doThis: "فعل تكامل القناة من شاشة الاعدادات او دون ملاحظة داخلية بدلا من رسالة صادرة",
-    }),
+  return addMessage({
+    conversationId: params.conversationId,
+    direction: "OUT",
+    body: params.body,
+    mediaUrl: params.mediaUrl,
+    mediaType: params.mediaType,
+    authorUserId: params.authorUserId,
   });
 }
 

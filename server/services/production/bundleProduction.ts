@@ -317,7 +317,7 @@ export async function analyzeBundleRequirements(
         recipeId: l.recipeId,
         inputVariantId: Number(sub.substituteVariantId),
         qtyPerOutputBase:
-          sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
+          sub.recipeId != null && sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
             ? String(sub.qtyPerOutputBase)
             : String(l.qtyPerOutputBase),
         materialName: subDetails?.name ?? `بديل #${sub.substituteVariantId}`,
@@ -553,78 +553,32 @@ export async function analyzeBundleRequirements(
       }
     }
 
-    // المواد الخام المستهلكة عبر كل مكونات البكج (مع مراعاة الرصيد الجاهز بالمخزن في وضع NET_SHORTAGE)
-    const rawMaterialConsumers = new Map<
-      number,
-      {
-        name: string;
-        consumers: Array<{ compQty: number; onHand: number; scrapQty: number; qtyPerOutput: Decimal }>;
-      }
-    >();
+    // المواد الخام المستهلكة عبر كل مكونات البكج
+    const rawMaterialUsagePerBundle = new Map<number, { name: string; usage: Decimal }>();
     for (const comp of components) {
       if (!comp.isManufactured || !comp.recipeId) continue;
       const lines = linesByRecipeId.get(comp.recipeId) ?? [];
-      const qtyByMat = new Map<number, { name: string; qtyPerOutput: Decimal }>();
       for (const l of lines) {
         const matId = Number(l.inputVariantId);
-        const q = new Decimal(l.qtyPerOutputBase);
-        if (q.lte(0)) continue;
-        const prev = qtyByMat.get(matId);
-        if (prev) {
-          prev.qtyPerOutput = prev.qtyPerOutput.plus(q);
+        const unitUsage = new Decimal(l.qtyPerOutputBase).times(comp.componentBaseQuantity);
+        const current = rawMaterialUsagePerBundle.get(matId);
+        if (current) {
+          current.usage = current.usage.plus(unitUsage);
         } else {
-          qtyByMat.set(matId, { name: l.materialName ?? `#${matId}`, qtyPerOutput: q });
-        }
-      }
-      const compQty = Math.max(1, comp.componentBaseQuantity);
-      const onHand = input.mode === "FULL_QUANTITY" ? 0 : Math.max(0, comp.onHandStock);
-      const scrapQty = Math.max(0, Number(userBatchMap?.get(comp.variantId)?.scrapQty ?? 0));
-      for (const [matId, matEntry] of Array.from(qtyByMat.entries())) {
-        const cur = rawMaterialConsumers.get(matId);
-        if (cur) {
-          cur.consumers.push({ compQty, onHand, scrapQty, qtyPerOutput: matEntry.qtyPerOutput });
-        } else {
-          rawMaterialConsumers.set(matId, {
-            name: matEntry.name,
-            consumers: [{ compQty, onHand, scrapQty, qtyPerOutput: matEntry.qtyPerOutput }],
+          rawMaterialUsagePerBundle.set(matId, {
+            name: l.materialName ?? `#${matId}`,
+            usage: unitUsage,
           });
         }
       }
     }
 
-    for (const [matId, entry] of Array.from(rawMaterialConsumers.entries())) {
-      const totalRate = entry.consumers.reduce(
-        (acc, c) => acc.plus(c.qtyPerOutput.times(c.compQty)),
-        new Decimal(0),
-      );
-      if (totalRate.gt(0)) {
-        const availDec = new Decimal(Math.max(0, availabilityMap.get(matId)?.availableBase ?? 0));
-        const maxOnHandBundles = entry.consumers.reduce(
-          (mx, c) => Math.max(mx, Math.ceil(c.onHand / c.compQty)),
-          0,
-        );
-        let lo = 0;
-        let hi = Math.min(
-          Number.MAX_SAFE_INTEGER,
-          maxOnHandBundles + availDec.div(totalRate).floor().toNumber() + 1,
-        );
-        while (lo < hi) {
-          const mid = Math.floor((lo + hi + 1) / 2);
-          let needed = new Decimal(0);
-          for (const c of entry.consumers) {
-            const mfgNeeded = Math.max(0, mid * c.compQty - c.onHand);
-            if (mfgNeeded > 0) {
-              needed = needed.plus(c.qtyPerOutput.times(mfgNeeded + c.scrapQty));
-            }
-          }
-          if (needed.lte(availDec)) {
-            lo = mid;
-          } else {
-            hi = mid - 1;
-          }
-        }
-        if (lo < maxBundlesPossible) {
-          maxBundlesPossible = lo;
+    for (const [matId, entry] of Array.from(rawMaterialUsagePerBundle.entries())) {
+      if (entry.usage.gt(0)) {
+        const avail = Math.max(0, availabilityMap.get(matId)?.availableBase ?? 0);
+        const limit = Math.max(0, new Decimal(avail).div(entry.usage).floor().toNumber());
+        if (limit < maxBundlesPossible) {
+          maxBundlesPossible = limit;
           limitingFactorName = entry.name;
           limitingFactorType = "RAW_MATERIAL";
         }
@@ -839,7 +793,7 @@ export async function produceBundleComponents(
       const batchInputIds = new Set(lines.map((l) => Number(l.inputVariantId)));
       const relevantSubs = [
         ...(input.materialSubstitutions ?? []),
-        ...(b.materialSubstitutions ?? []),
+        ...(b.materialSubstitutions ?? []).map((s) => ({ ...s, recipeId: s.recipeId ?? b.recipeId })),
       ].filter(
         (s) =>
           batchInputIds.has(Number(s.originalVariantId)) &&
@@ -848,7 +802,7 @@ export async function produceBundleComponents(
       const subMap = new Map(relevantSubs.map((s) => [Number(s.originalVariantId), s]));
       const compCoeffs = lines.map((l) => {
         const sub = subMap.get(Number(l.inputVariantId));
-        return sub && sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
+        return sub && sub.recipeId != null && sub.qtyPerOutputBase != null && String(sub.qtyPerOutputBase).trim() !== ""
           ? String(sub.qtyPerOutputBase)
           : String(l.qtyPerOutputBase);
       });
@@ -940,7 +894,7 @@ export async function produceBundleComponents(
       const batchInputIds = new Set(batchLines.map((l) => Number(l.inputVariantId)));
       const rawSubs = [
         ...(input.materialSubstitutions ?? []),
-        ...(batch.materialSubstitutions ?? []),
+        ...(batch.materialSubstitutions ?? []).map((s) => ({ ...s, recipeId: s.recipeId ?? batch.recipeId })),
       ].filter(
         (s) =>
           batchInputIds.has(Number(s.originalVariantId)) &&
@@ -955,7 +909,7 @@ export async function produceBundleComponents(
           substituteVariantId: Number(s.substituteVariantId),
           substituteProductUnitId: s.substituteProductUnitId ?? null,
           qtyPerOutputBase:
-            s.qtyPerOutputBase != null && String(s.qtyPerOutputBase).trim() !== ""
+            s.recipeId != null && s.qtyPerOutputBase != null && String(s.qtyPerOutputBase).trim() !== ""
               ? String(s.qtyPerOutputBase)
               : line
               ? String(line.qtyPerOutputBase)

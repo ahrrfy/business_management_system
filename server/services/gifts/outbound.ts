@@ -522,7 +522,7 @@ export async function approveGift(
             code: "BAD_REQUEST",
             message: appErrorMessage({
               what: "تعذر اعتماد الهدية",
-              why: `الحملة المرتبطة بهذا السند اغلقت (حالتها ${lockedCampaign.status}) بين الانشاء والاعتماد`,
+              why: `الحملة المرتبطة بهذا السند أُغلقت (حالتها ${lockedCampaign.status}) بين الإنشاء والاعتماد`,
               doThis: "اطلب من الادمن اعتماد السند اداريا او الغ السند وانشئ هدية بحملة نشطة",
             }),
           });

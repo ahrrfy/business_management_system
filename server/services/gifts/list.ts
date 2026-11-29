@@ -98,9 +98,10 @@ export async function getGiftVoucher(scope: GiftListScope, giftId: number) {
   )[0];
   if (!gv) return null;
   if (scope.scopedBranchId != null && Number(gv.branchId) !== scope.scopedBranchId) return null;
+  const includeCost = scope.redactCost === false;
   let campaignSpent: string | null = null;
   let campaignRemaining: string | null = null;
-  if (gv.campaignId != null && !scope.redactCost) {
+  if (gv.campaignId != null && includeCost) {
     const [spentRow] = await db
       .select({
         spent: sql<string>`COALESCE(SUM(CASE WHEN ${giftVouchers.status} = 'DELIVERED' THEN ${giftVouchers.totalCost} ELSE 0 END), 0)`,
@@ -125,13 +126,23 @@ export async function getGiftVoucher(scope: GiftListScope, giftId: number) {
     .innerJoin(products, eq(products.id, productVariants.productId))
     .innerJoin(productUnits, eq(productUnits.id, giftVoucherLines.productUnitId))
     .where(eq(giftVoucherLines.giftVoucherId, giftId));
-  const redact = Boolean(scope.redactCost);
+  const { totalCost: rawTotalCost, campaignBudgetCost: rawBudgetCost, ...gvBase } = gv;
+  const costFields: {
+    totalCost?: string | null;
+    campaignBudgetCost?: string | null;
+    campaignSpent?: string | null;
+    campaignRemaining?: string | null;
+  } = includeCost
+    ? {
+        totalCost: rawTotalCost,
+        campaignBudgetCost: rawBudgetCost,
+        campaignSpent,
+        campaignRemaining,
+      }
+    : {};
   return {
-    ...gv,
-    totalCost: redact ? null : gv.totalCost,
-    campaignBudgetCost: redact ? null : gv.campaignBudgetCost,
-    campaignSpent,
-    campaignRemaining,
+    ...gvBase,
+    ...costFields,
     partyName: gv.direction === "IN" ? gv.supplierName : gv.customerName,
     partyPhone: gv.direction === "IN" ? gv.supplierPhone : gv.customerPhone,
     lines,

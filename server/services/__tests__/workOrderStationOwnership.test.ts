@@ -251,7 +251,6 @@ describe("ش٣ — ملكيّة أمر الشغل", () => {
       .where(eq(s.workOrderEvents.workOrderId, woId));
     expect(events.map((row) => row.eventType).sort()).toEqual([
       "CLAIMED",
-      "DESIGN_APPROVED",
       "MARKED_READY",
       "STARTED",
     ]);

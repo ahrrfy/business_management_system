@@ -358,7 +358,13 @@ export async function getStocktakeCountSheets(
         zone: a.zone,
         status: a.status,
       },
-      items: sessionItems,
+      items: sessionItems.map(({ productName, variantName, sku, barcode, baseUnit }) => ({
+        productName,
+        variantName,
+        sku,
+        barcode,
+        baseUnit,
+      })),
     })),
   };
 }
