@@ -2843,4 +2843,189 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
     const fullPos = await getFinancialPosition();
     expect(fullPos.sadaqahPayable).toBe("3500.00");
   });
+
+  it("backfills inactive-to-active rules including delivery completion months, self-heals legacy pre-2026-11-01 unpaid allocations, and deducts zero-refund damaged consignment returns", async () => {
+    await seedTestCompany("OFF");
+
+    // 1) حفظ القاعدة أولاً وهي غير مفعّلة (isActive: false)
+    await upsertSadaqahRule(
+      {
+        isActive: false,
+        mode: "PROFIT_PERCENTAGE",
+        minInvoiceAmount: "50000.00",
+        ratePercent: "5.00",
+        fixedAmount: "0.00",
+      },
+      OWNER_ACTOR,
+    );
+
+    // 2) فاتورة مدفوعة مسبقاً في 2026-11-28 وسُلّمت عبر التوصيل في 2026-12-02 قبل تفعيل القاعدة
+    const crossMonthPrepaidId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-NOV-PAID-DEC-DELIVERED",
+      total: "100000.00",
+      cost: "60000.00",
+      paidAmount: "100000.00",
+      status: "PAID",
+      deliveryParcelStatus: "DELIVERED",
+      deliveryMoneyStatus: "SETTLED",
+      effectiveDate: new Date("2026-11-28T10:00:00Z"),
+    });
+    await db()
+      .update(s.deliveryConsignments)
+      .set({
+        courierDeliveredAt: new Date("2026-12-02T14:00:00Z"),
+        settledAt: new Date("2026-12-02T14:00:00Z"),
+      })
+      .where(eq(s.deliveryConsignments.invoiceId, crossMonthPrepaidId));
+
+    // تفعيل القاعدة بدون تمرير retroactiveCurrentMonth يجب أن يملأ تلقائياً شهر التوريد الفعلي (2026-12)
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "PROFIT_PERCENTAGE",
+        minInvoiceAmount: "50000.00",
+        ratePercent: "5.00",
+        fixedAmount: "0.00",
+      },
+      OWNER_ACTOR,
+    );
+
+    const decOv = await getZakatSadaqahOverview({ month: "2026-12" });
+    expect(decOv.sadaqahKpi.monthNetPayable).toBe("2000.00");
+    expect(decOv.sadaqahKpi.qualifiedInvoicesCount).toBe(1);
+
+    // 3) محاكاة تخصيص قديم غير مصروف لفاتورة صادرة قبل 2026-11-01 (في 2026-10-20) ثم قراءة نظرة 2026-11 -> يُعكس تلقائياً إلى 0.00
+    const legacyOctInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-LEGACY-OCT-UNPAID-ALLOC",
+      total: "100000.00",
+      cost: "60000.00",
+      paidAmount: "100000.00",
+      status: "PAID",
+      effectiveDate: new Date("2026-10-20T10:00:00Z"),
+    });
+    await withTx(async (tx) => {
+      const legacyEntryId = await postEntry(tx, {
+        entryType: "ADJUST",
+        branchId: 1,
+        invoiceId: legacyOctInvId,
+        revenue: money(0),
+        cost: money(2000),
+        profit: money(-2000),
+        amount: money(2000),
+        dedupeKey: `SADAQAH_ACCRUAL:INV:${legacyOctInvId}:R1`,
+        notes: "تخصيص قديم قبل تحديث شرط تاريخ الإصدار",
+      });
+      await tx.insert(s.sadaqahInvoiceAllocations).values({
+        invoiceId: legacyOctInvId,
+        branchId: 1,
+        accrualMonth: "2026-11",
+        netSaleAmount: "100000.00",
+        realizedProfit: "40000.00",
+        allocatedAmount: "2000.00",
+        status: "ELIGIBLE_ACCRUED",
+        lastAccountingEntryId: legacyEntryId,
+        revision: 1,
+      });
+    });
+
+    const novOvCleaned = await getZakatSadaqahOverview({ month: "2026-11" });
+    expect(novOvCleaned.sadaqahKpi.monthNetPayable).toBe("0.00");
+    expect(novOvCleaned.sadaqahKpi.qualifiedInvoicesCount).toBe(0);
+    expect(novOvCleaned.sadaqahKpi.totalUnpaidPoolAllMonths).toBe("2000.00");
+
+    // 4) مرتجع تالف لبند أمانة مخصوم بالكامل (returnedTotal = 0.00) يُخصم تلفه من الربح الفعلي للفاتورة
+    await withTx(async (tx) => {
+      const [supRes] = await tx.insert(s.suppliers).values({
+        name: "مودع أمانة",
+        supplierKind: "CONSIGNOR",
+      });
+      const consignorId = extractInsertId(supRes);
+      const [prodRes] = await tx.insert(s.products).values({
+        name: "سلعة أمانة",
+        isConsignment: true,
+        consignorId,
+      });
+      const productId = extractInsertId(prodRes);
+      const [varRes] = await tx.insert(s.productVariants).values({
+        productId,
+        sku: "CONS-ZERO-REF-V1",
+        costPrice: "10000.00",
+      });
+      const variantId = extractInsertId(varRes);
+
+      const invDate = new Date("2026-11-18T10:00:00Z");
+      const [invRes] = await tx.insert(s.invoices).values({
+        invoiceNumber: "INV-NOV-CONS-DAMAGED-ZERO-REF",
+        sourceType: "POS",
+        branchId: 1,
+        subtotal: "100000.00",
+        total: "100000.00",
+        costTotal: "60000.00",
+        paidAmount: "100000.00",
+        returnedTotal: "0.00",
+        status: "PAID",
+        invoiceDate: invDate,
+        paymentDate: invDate,
+        paymentMethod: "CASH",
+      });
+      const consInvId = extractInsertId(invRes);
+
+      await tx.insert(s.invoiceItems).values({
+        invoiceId: consInvId,
+        variantId,
+        quantity: "1.000",
+        baseQuantity: 1,
+        returnedBaseQuantity: 1,
+        returnedRestockedBaseQuantity: 0,
+        unitPrice: "0.00",
+        unitCost: "10000.00",
+        lineCost: "10000.00",
+        total: "0.00",
+        isGift: false,
+      });
+
+      await postEntry(tx, {
+        entryType: "SALE",
+        branchId: 1,
+        invoiceId: consInvId,
+        revenue: money(100000),
+        cost: money(60000),
+        profit: money(40000),
+        amount: money(100000),
+        entryDate: invDate,
+        dedupeKey: `SALE:CONS:${consInvId}`,
+      });
+      // قيد شراء الأمانة الأصلي ثم عكسه على الفاتورة عند المرتجع التالف (صافي PURCHASE على الفاتورة = 0، لكن التلف 10,000 تتحمله الشركة)
+      await postEntry(tx, {
+        entryType: "PURCHASE",
+        branchId: 1,
+        invoiceId: consInvId,
+        supplierId: consignorId,
+        cost: money(10000),
+        amount: money(10000),
+        entryDate: invDate,
+        dedupeKey: `CONS_PUR:${consInvId}:1`,
+      });
+      await postEntry(tx, {
+        entryType: "PURCHASE",
+        branchId: 1,
+        invoiceId: consInvId,
+        supplierId: consignorId,
+        cost: money(-10000),
+        amount: money(-10000),
+        entryDate: invDate,
+        dedupeKey: `CONS_PUR_REV:${consInvId}:1`,
+      });
+
+      await syncInvoiceSadaqahInTx(tx, consInvId, OWNER_ACTOR.userId, {
+        effectiveDate: invDate,
+      });
+    });
+
+    // الربح الفعلي بعد خصم تلف الأمانة (40,000 - 10,000 = 30,000) × 5% = 1,500.00 د.ع (بدلاً من 2,000.00)
+    const novOvAfterConsDamaged = await getZakatSadaqahOverview({
+      month: "2026-11",
+    });
+    expect(novOvAfterConsDamaged.sadaqahKpi.monthNetPayable).toBe("1500.00");
+  });
 });

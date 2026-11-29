@@ -400,7 +400,6 @@ export async function buildInvoiceSadaqahFactsBatchTx(
 
   const damagedCheckInvoiceIds: number[] = [];
   for (const inv of headerList) {
-    if (!money(inv.returnedTotal ?? "0").gt(0)) continue;
     const lRows = ledgerByInvoiceId.get(inv.id);
     if (!lRows) continue;
     const hasSale = lRows.some(
@@ -868,13 +867,13 @@ export async function syncInvoiceSadaqahInTx(
   const nowDate = options?.effectiveDate ?? new Date();
   const baseCompletionMonth = built.completionMonth;
 
+  const isPreEffectiveStart =
+    built.invoiceDateStr < SADAQAH_EFFECTIVE_START_DATE ||
+    built.invoiceDateMonth < SADAQAH_EFFECTIVE_START_MONTH ||
+    baseCompletionMonth < SADAQAH_EFFECTIVE_START_MONTH;
+
   // لا تُحتسب الصدقة إطلاقاً لأي فاتورة صدرت قبل 2026-11-01 أو اكتمل بيعها قبل 2026-11
-  if (
-    !existing &&
-    (built.invoiceDateStr < SADAQAH_EFFECTIVE_START_DATE ||
-      built.invoiceDateMonth < SADAQAH_EFFECTIVE_START_MONTH ||
-      baseCompletionMonth < SADAQAH_EFFECTIVE_START_MONTH)
-  ) {
+  if (!existing && isPreEffectiveStart) {
     return;
   }
 
@@ -986,6 +985,16 @@ export async function syncInvoiceSadaqahInTx(
         sadaqahShareOfProfitPct: "0.00",
         companyShareOfProfitPct: "0.00",
         reasonAr: "سقط استحقاق الصدقة بسبب إرجاع الفاتورة أو إلغائها.",
+      };
+    } else if (!lockedSettledRun && isPreEffectiveStart) {
+      evaluation = {
+        eligible: false,
+        status: "RETURNED_DROPPED",
+        allocatedAmount: "0.00",
+        companyRetainedProfit: toDbMoney(Decimal.max(0, profitNowD)),
+        sadaqahShareOfProfitPct: "0.00",
+        companyShareOfProfitPct: profitNowD.gt(0) ? "100.00" : "0.00",
+        reasonAr: `مستبعدة لأن تاريخ إصدار الفاتورة يسبق بدء سريان المنظومة (${SADAQAH_EFFECTIVE_START_DATE}).`,
       };
     } else if (isIncomplete) {
       evaluation = {
@@ -1499,6 +1508,7 @@ export async function reconcileMonthSadaqahPoolInTx(
           built.fact.hasUnsettledDelivery !== true &&
           built.fact.isReturnedDelivery !== true;
         if (
+          built.invoiceDateStr >= SADAQAH_EFFECTIVE_START_DATE &&
           sameFinancials &&
           isStillComplete &&
           (prev.status === "ELIGIBLE_ACCRUED" ||
