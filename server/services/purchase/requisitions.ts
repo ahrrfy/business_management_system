@@ -1135,12 +1135,15 @@ export async function syncRequisitionReceiptProgressTx(
       if (!target) continue;
       const allocCap = Math.max(0, Number(alloc.allocatedBaseQuantity));
       if (rawDelta > 0) {
-        const room = Math.max(0, Math.max(Number(target.approved), allocCap) - target.nextReceived);
-        const step = Math.min(remaining, room > 0 ? room : remaining, allocCap > 0 ? allocCap : remaining);
+        const cap = allocCap > 0 ? Math.min(Number(target.approved), allocCap) : Number(target.approved);
+        const room = Math.max(0, cap - target.nextReceived);
+        if (room <= 0) continue;
+        const step = Math.min(remaining, room);
         target.nextReceived += step;
         remaining -= step;
       } else {
         const reducible = Math.min(remaining, target.nextReceived, allocCap > 0 ? allocCap : remaining);
+        if (reducible <= 0) continue;
         target.nextReceived = Math.max(0, target.nextReceived - reducible);
         remaining -= reducible;
       }
