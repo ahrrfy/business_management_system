@@ -19,7 +19,6 @@ const DAY_MS = 86_400_000;
 const TABLES = [
   "auditLogs",
   "workOrderEvents",
-  "workOrderDesignApprovals",
   "workOrderDesignRevisions",
   "serviceTypes",
   "inventoryMovements",

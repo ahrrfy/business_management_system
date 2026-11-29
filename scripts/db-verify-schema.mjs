@@ -688,6 +688,9 @@ const snap = JSON.parse(
 const EXPLICITLY_DROPPED_TABLES = new Set([
   "tasks",
   "taskEvents",
+  "printJobs",
+  "roleBranches",
+  "workOrderItems",
 ]);
 
 const expected = {};

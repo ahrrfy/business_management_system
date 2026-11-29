@@ -65,7 +65,6 @@ const TABLES = [
   "customerReceiptAllocations",
   "customerReceiptSettlements",
   "workOrderControlRequests",
-  "workOrderDesignApprovals",
   "workOrderDesignRevisions",
   "workOrderEvents",
   "idempotencyKeys",

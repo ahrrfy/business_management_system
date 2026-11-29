@@ -23,7 +23,7 @@ const caller = (ctx: any = adminCtx) => appRouter.createCaller(ctx);
 const TABLES = [
   "idempotencyKeys", "accountingEntries", "receipts", "expenses", "inventoryMovements", "invoiceItems", "invoices",
   "purchaseOrderItems", "purchaseOrders", "branchStock", "productPrices", "productUnits", "productVariants", "products",
-  "shifts", "workOrderImages", "workOrderItems", "workOrderMaterials", "workOrders", "customers", "suppliers", "branches", "users",
+  "shifts", "workOrderImages", "workOrderMaterials", "workOrders", "customers", "suppliers", "branches", "users",
   "auditLogs",
 ];
 function db() { const d = getDb(); if (!d) throw new Error("no DB"); return d; }

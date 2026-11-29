@@ -60,7 +60,7 @@ import {
 
 const TABLES = [
   "workOrderEvents", "workOrderControlRequests",
-  "workOrderDesignApprovals", "workOrderDesignRevisions",
+  "workOrderDesignRevisions",
   "serviceTypes", "auditLogs",
   "orderPayments", "receptionDraftLines", "receptionDrafts",
   "idempotencyKeys", "accountingEntries", "receipts",

@@ -41,10 +41,10 @@ const TABLES = [
   "branchStock", "productPrices", "productUnits", "productVariants", "productImages", "products",
   "shifts", "purchaseOrderEvents", "purchaseOrderControlRequests", "purchaseOrderRequisitionAllocations",
   "purchaseOrderRevisionItems", "purchaseOrderRevisions", "purchaseOrderItems", "purchaseOrders",
-  "workOrderEvents", "workOrderControlRequests", "workOrderDesignApprovals", "workOrderDesignRevisions",
-  "workOrderMaterials", "workOrderItems", "workOrderImages", "workOrders", "serviceTypes",
+  "workOrderEvents", "workOrderControlRequests", "workOrderDesignRevisions",
+  "workOrderMaterials", "workOrderImages", "workOrders", "serviceTypes",
   "onlineOrderItems", "onlineOrders", "attendance", "employees", "importBatches",
-  "printJobs", "auditLogs", "customers", "suppliers", "categories",
+  "auditLogs", "customers", "suppliers", "categories",
   "users", "branches", // users.branchId → branches.id ⇒ users must be truncated before branches
 ];
 

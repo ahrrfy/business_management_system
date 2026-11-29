@@ -31,7 +31,7 @@ import {
 const TABLES = [
   "idempotencyKeys",
   "accountingEntries", "receipts", "inventoryMovements",
-  "workOrderControlRequests", "workOrderEvents", "workOrderDesignApprovals", "workOrderDesignRevisions",
+  "workOrderControlRequests", "workOrderEvents", "workOrderDesignRevisions",
   "workOrderMaterials", "workOrderImages", "workOrders",
   "serviceTypes",
   "branchStock", "shifts", "customers",

@@ -327,26 +327,6 @@ export const roles = mysqlTable("roles", {
 export type Role = typeof roles.$inferSelect;
 export type InsertRole = typeof roles.$inferInsert;
 
-/**
- * RBAC ش٦ — فروع الدور الصريحة (نطاق متعدّد القيم). **أساسٌ خاملٌ مؤجَّل التفعيل**: غير موصولٍ بأي
- * مخنق إنفاذ بعد ⇒ جدولٌ فارغ = صفر أثر (كل الأدوار بسلوكها الحاليّ). التفعيل حملةٌ واعية تحوّل مخانق
- * العزل الـ٧٣ إلى فحص عضوية `IN(allowedBranchIds)` — قرار المالك.
- */
-export const roleBranches = mysqlTable(
-  "roleBranches",
-  {
-    id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
-    roleId: bigint("roleId", { mode: "number" })
-      .notNull()
-      .references(() => roles.id, { onDelete: "cascade" }),
-    branchId: bigint("branchId", { mode: "number" })
-      .notNull()
-      .references(() => branches.id, { onDelete: "cascade" }),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-  },
-  (t) => ({ uqRoleBranch: unique("uq_role_branch").on(t.roleId, t.branchId) }),
-);
-export type RoleBranch = typeof roleBranches.$inferSelect;
 
 /**
  * تتبّع الجلسات الفردية (لكل تسجيل دخول) — مكمِّل لا بديل لـ`users.sessionsValidFrom`
@@ -5153,42 +5133,6 @@ export type InsertWorkOrderMaterial = typeof workOrderMaterials.$inferInsert;
 
 /* ============================ أصناف نقطة البيع المصغّرة + مرفقات أمر الشغل (v3) ============================ */
 
-/**
- * v3-add-screens: أصناف نقطة البيع المصغّرة داخل أمر الشغل
- * (منتجات جاهزة تُباع جنباً إلى جنب مع خدمات التخصيص). تكون لها أسعار البيع لا التكلفة.
- * المخزون لا يُخصم تلقائياً هنا — يُحوَّل لفاتورة عند التسليم وفق منطق billing الموجود.
- */
-export const workOrderItems = mysqlTable(
-  "workOrderItems",
-  {
-    id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
-    workOrderId: bigint("workOrderId", { mode: "number" })
-      .notNull()
-      .references(() => workOrders.id, { onDelete: "cascade" }),
-    variantId: bigint("variantId", { mode: "number" })
-      .notNull()
-      .references(() => productVariants.id),
-    productUnitId: bigint("productUnitId", { mode: "number" }).references(
-      () => productUnits.id,
-    ),
-    quantity: decimal("quantity", { precision: 15, scale: 3 }).notNull(),
-    baseQuantity: int("baseQuantity").notNull(),
-    unitPrice: decimal("unitPrice", { precision: 15, scale: 2 }).notNull(),
-    discountAmount: decimal("discountAmount", {
-      precision: 15,
-      scale: 2,
-    }).default("0"),
-    total: decimal("total", { precision: 15, scale: 2 }).notNull(),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-  },
-  (table) => ({
-    woIdx: index("idx_woi_wo").on(table.workOrderId),
-    variantIdx: index("idx_woi_variant").on(table.variantId),
-  }),
-);
-
-export type WorkOrderItem = typeof workOrderItems.$inferSelect;
-export type InsertWorkOrderItem = typeof workOrderItems.$inferInsert;
 
 /** v3-add-screens: صور نموذج العمل المطلوب (مرفقات سحب-وإفلات على أمر الشغل). */
 export const workOrderImages = mysqlTable(
@@ -9700,46 +9644,6 @@ export const idempotencyKeys = mysqlTable(
 
 export type IdempotencyKey = typeof idempotencyKeys.$inferSelect;
 
-export const printJobs = mysqlTable(
-  "printJobs",
-  {
-    id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
-    jobType: mysqlEnum("printJobType", [
-      "INVOICE",
-      "SHIFT_REPORT",
-      "OPENING_BALANCE",
-      "RECEIPT",
-      "WORK_ORDER",
-    ])
-      .default("INVOICE")
-      .notNull(),
-    invoiceId: bigint("invoiceId", { mode: "number" }).references(
-      () => invoices.id,
-    ),
-    referenceId: bigint("referenceId", { mode: "number" }),
-    payload: json("payload"),
-    status: mysqlEnum("printStatus", [
-      "PENDING",
-      "PRINTING",
-      "PRINTED",
-      "FAILED",
-    ])
-      .default("PENDING")
-      .notNull(),
-    attempts: int("attempts").default(0),
-    maxAttempts: int("maxAttempts").default(3),
-    errorMessage: text("errorMessage"),
-    printedAt: timestamp("printedAt"),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-  },
-  (table) => ({
-    statusIdx: index("idx_print_status").on(table.status),
-  }),
-);
-
-export type PrintJob = typeof printJobs.$inferSelect;
-export type InsertPrintJob = typeof printJobs.$inferInsert;
 
 /** سجل تدقيق طباعة append-only. كل انتقال (طلب/فتح حوار/إرسال/فشل) صف مستقل لا يُعدَّل. */
 export const documentPrintEvents = mysqlTable(
@@ -14562,91 +14466,6 @@ export const workOrderDesignRevisions = mysqlTable(
 );
 export type WorkOrderDesignRevision = typeof workOrderDesignRevisions.$inferSelect;
 
-/** طلب اعتماد نسخة تصميم محددة؛ القرار لا يُنقل إلى نسخة لاحقة وتفصل القيود الطالب عن المراجع. */
-export const workOrderDesignApprovals = mysqlTable(
-  "workOrderDesignApprovals",
-  {
-    id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
-    requestKey: varchar("requestKey", { length: 120 }).notNull().unique(),
-    workOrderId: bigint("workOrderId", { mode: "number" }).notNull().references(() => workOrders.id),
-    branchId: bigint("branchId", { mode: "number" }).notNull().references(() => branches.id),
-    revisionId: bigint("revisionId", { mode: "number" }).notNull(),
-    status: mysqlEnum("status", ["PENDING", "APPROVED", "REJECTED", "SUPERSEDED"]).default("PENDING").notNull(),
-    requestedBy: int("requestedBy").notNull().references(() => users.id),
-    requestNote: varchar("requestNote", { length: 500 }),
-    decisionKey: varchar("decisionKey", { length: 120 }).unique(),
-    decisionHash: char("decisionHash", { length: 64 }),
-    decisionReason: varchar("decisionReason", { length: 500 }),
-    evidenceType: mysqlEnum("evidenceType", ["WHATSAPP_MESSAGE", "CUSTOMER_SIGNATURE", "EMAIL", "ATTACHMENT", "OTHER"]),
-    evidenceReference: varchar("evidenceReference", { length: 500 }),
-    reviewedBy: int("reviewedBy").references(() => users.id),
-    reviewedAt: timestamp("reviewedAt"),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-  },
-  (table) => ({
-    revisionUq: unique("uq_wo_design_approval_revision").on(table.revisionId),
-    workStatusIdx: index("idx_wo_design_approval_work_status").on(table.workOrderId, table.status),
-    branchStatusIdx: index("idx_wo_design_approval_branch_status").on(table.branchId, table.status),
-    requesterIdx: index("idx_wo_design_approval_requester").on(table.requestedBy),
-    reviewerIdx: index("idx_wo_design_approval_reviewer").on(table.reviewedBy),
-    revisionFk: foreignKey({
-      name: "fk_wo_design_approval_revision",
-      columns: [table.revisionId],
-      foreignColumns: [workOrderDesignRevisions.id],
-    }),
-    decisionShape: check(
-      "chk_wo_design_approval_decision",
-      sql`(
-        (${table.status} = 'PENDING' AND ${table.reviewedBy} IS NULL AND ${table.reviewedAt} IS NULL AND ${table.decisionKey} IS NULL AND ${table.decisionHash} IS NULL)
-        OR (${table.status} IN ('APPROVED','REJECTED') AND ${table.reviewedBy} IS NOT NULL AND ${table.reviewedAt} IS NOT NULL AND ${table.decisionKey} IS NOT NULL AND ${table.decisionHash} IS NOT NULL AND ${table.decisionReason} IS NOT NULL AND ${table.evidenceType} IS NOT NULL AND ${table.evidenceReference} IS NOT NULL)
-        OR (${table.status} = 'SUPERSEDED' AND ${table.reviewedBy} IS NULL AND ${table.reviewedAt} IS NULL)
-      )`,
-    ),
-    makerChecker: check(
-      "chk_wo_design_approval_maker_checker",
-      sql`(${table.reviewedBy} IS NULL OR ${table.reviewedBy} <> ${table.requestedBy})`,
-    ),
-  }),
-);
-export type WorkOrderDesignApproval = typeof workOrderDesignApprovals.$inferSelect;
-
-/**
- * سجلّ أحداث الفاتورة (Slice 9، ٢٨/٨/٢٦، هجرة 0281) — مرآةُ `workOrderEvents`.
- *
- * الفاتورةُ تعبُر مسار حياتها بأحداثٍ متعدّدة: إنشاء، تعديل، تصحيح (SUPERSEDED)، إلغاء،
- * مرتجع، سداد. اليوم مسارُ auditLogs يعرض بعضها، لكنّه مبعثرٌ بلا `fromStatus/toStatus`
- * مُنمَّطة. هذا السجلّ يوفّر الطبقة الثانية المنظَّمة (كنمط deliveryEvents).
- *
- * **Dual-write:** كسائر السجلّات الجديدة — المسارات الحرِجة تكتب هنا بالتوازي مع
- * السلوك القائم بلا كسر.
- */
-export const invoiceEvents = mysqlTable(
-  "invoiceEvents",
-  {
-    id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
-    /** `inv:<invoiceId>:<eventType>[:<seq>]` — نفس اصطلاح workOrderEvents. */
-    eventKey: varchar("eventKey", { length: 160 }).notNull().unique(),
-    invoiceId: bigint("invoiceId", { mode: "number" })
-      .notNull()
-      .references(() => invoices.id, { onDelete: "cascade" }),
-    eventType: varchar("eventType", { length: 60 }).notNull(),
-    fromStatus: varchar("fromStatus", { length: 30 }),
-    toStatus: varchar("toStatus", { length: 30 }),
-    payload: json("payload"),
-    actorUserId: int("actorUserId").references(() => users.id),
-    branchId: bigint("branchId", { mode: "number" }),
-    occurredAt: timestamp("occurredAt").defaultNow().notNull(),
-  },
-  (table) => ({
-    invoiceTimeIdx: index("idx_invoice_event_inv_time").on(
-      table.invoiceId,
-      table.occurredAt,
-    ),
-    eventTypeIdx: index("idx_invoice_event_type").on(table.eventType),
-  }),
-);
-export type InvoiceEvent = typeof invoiceEvents.$inferSelect;
 
 /**
  * مناطق التوصيل (Slice 7، ٢٨/٨/٢٦، هجرة 0279) — يُنقل التسعير من ثابتٍ في الكود
@@ -15144,115 +14963,6 @@ export const pushSubscriptions = mysqlTable(
 export type PushSubscription = typeof pushSubscriptions.$inferSelect;
 export type InsertPushSubscription = typeof pushSubscriptions.$inferInsert;
 
-/** رموز FCM لتطبيق Android الأصلي. الرمز مشفر، والبحث/منع التكرار يتمان بهاش غير عكوس. */
-export const nativePushDevices = mysqlTable(
-  "nativePushDevices",
-  {
-    id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
-    userId: int("userId")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    tokenHash: char("tokenHash", { length: 64 }).notNull().unique(),
-    tokenCiphertext: text("tokenCiphertext").notNull(),
-    devicePublicKeyHash: char("devicePublicKeyHash", { length: 64 }).notNull(),
-    platform: mysqlEnum("platform", ["ANDROID"]).default("ANDROID").notNull(),
-    environment: mysqlEnum("environment", ["dev", "staging", "prod"]).notNull(),
-    appVersion: varchar("appVersion", { length: 64 }).notNull(),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-    lastSeenAt: timestamp("lastSeenAt").defaultNow().notNull(),
-    revokedAt: timestamp("revokedAt"),
-  },
-  (table) => ({
-    userActiveIdx: index("idx_native_push_user_active").on(
-      table.userId,
-      table.revokedAt,
-      table.environment,
-    ),
-    deviceOwnerIdx: index("idx_native_push_device_owner").on(
-      table.userId,
-      table.devicePublicKeyHash,
-      table.revokedAt,
-    ),
-  }),
-);
-export type NativePushDevice = typeof nativePushDevices.$inferSelect;
-export type InsertNativePushDevice = typeof nativePushDevices.$inferInsert;
-
-/**
- * أجهزة Expo الخاصة بسوبر العربية فقط. لا نعيد استخدام جدول Android الأصلي ولا
- * جدول متجر العملاء: الأول يحمل Firebase Installation ID والثاني هوية عميل
- * المتجر، بينما هذا الجدول يربط Expo Push Token المشفّر بمفتاح إثبات جهاز موظف.
- */
-export const superAppExpoPushDevices = mysqlTable(
-  "superAppExpoPushDevices",
-  {
-    id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
-    userId: int("userId")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    tokenHash: char("tokenHash", { length: 64 }).notNull().unique(),
-    tokenCiphertext: text("tokenCiphertext").notNull(),
-    devicePublicKeyHash: char("devicePublicKeyHash", { length: 64 }).notNull(),
-    platform: mysqlEnum("platform", ["ANDROID", "IOS"]).notNull(),
-    environment: mysqlEnum("environment", ["dev", "staging", "prod"]).notNull(),
-    appVersion: varchar("appVersion", { length: 64 }).notNull(),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-    lastSeenAt: timestamp("lastSeenAt").defaultNow().notNull(),
-    revokedAt: timestamp("revokedAt"),
-  },
-  (table) => ({
-    userActiveIdx: index("idx_superapp_expo_push_user_active").on(
-      table.userId,
-      table.revokedAt,
-      table.environment,
-    ),
-    deviceOwnerIdx: index("idx_superapp_expo_push_device_owner").on(
-      table.userId,
-      table.devicePublicKeyHash,
-      table.revokedAt,
-    ),
-  }),
-);
-export type SuperAppExpoPushDevice = typeof superAppExpoPushDevices.$inferSelect;
-
-/**
- * صندوق مستقل لتطبيق الموظفين. حمولة القفل هنا لا تتضمن راتباً أو حضوراً أو
- * اسماً أو معرّف عمل؛ تفاصيل الحدث لا تقرأ إلا بعد فتح جلسة Expo الموثقة.
- */
-export const superAppExpoPushOutbox = mysqlTable(
-  "superAppExpoPushOutbox",
-  {
-    id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
-    userId: int("userId")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    eventKey: varchar("eventKey", { length: 190 }).notNull().unique(),
-    payload: json("payload").notNull(),
-    environment: mysqlEnum("environment", ["dev", "staging", "prod"]).notNull(),
-    status: mysqlEnum("status", ["PENDING", "PROCESSING", "RETRY", "SENT", "DEAD"])
-      .default("PENDING")
-      .notNull(),
-    attemptCount: int("attemptCount").default(0).notNull(),
-    availableAt: timestamp("availableAt").defaultNow().notNull(),
-    lockedAt: timestamp("lockedAt"),
-    completedAt: timestamp("completedAt"),
-    lastError: varchar("lastError", { length: 64 }),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-  },
-  (table) => ({
-    dueIdx: index("idx_superapp_expo_push_outbox_due").on(
-      table.status,
-      table.availableAt,
-      table.id,
-    ),
-    userCreatedIdx: index("idx_superapp_expo_push_outbox_user_created").on(
-      table.userId,
-      table.createdAt,
-    ),
-  }),
-);
-export type SuperAppExpoPushOutboxRow = typeof superAppExpoPushOutbox.$inferSelect;
 
 /** أجهزة عملاء متجر العملاء: رمز Expo Push مشفر، ومعرّفه التجزئي فقط للفهرسة ومنع التكرار. لا يرتبط
  * برقم هاتف؛ الربط الاختياري بالعميل يتم بعد تحقق Firebase في طبقة هوية منفصلة. */
@@ -15389,84 +15099,6 @@ export const storefrontPushDeliveries = mysqlTable(
 export type StorefrontPushDelivery =
   typeof storefrontPushDeliveries.$inferSelect;
 
-/** سجل إرسال FCM بلا محتوى الرسالة الحسّاس. */
-export const nativePushDeliveryLog = mysqlTable(
-  "nativePushDeliveryLog",
-  {
-    id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
-    userId: int("userId")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    tokenHash: char("tokenHash", { length: 64 }).notNull(),
-    notificationId: varchar("notificationId", { length: 96 }).notNull(),
-    kind: varchar("kind", { length: 40 }).notNull(),
-    destination: varchar("destination", { length: 256 }).notNull(),
-    status: mysqlEnum("status", ["SENT", "GONE", "FAILED"]).notNull(),
-    statusCode: int("statusCode").notNull(),
-    messageId: varchar("messageId", { length: 255 }),
-    errorCode: varchar("errorCode", { length: 64 }),
-    sentAt: timestamp("sentAt").defaultNow().notNull(),
-  },
-  (table) => ({
-    userSentIdx: index("idx_native_push_delivery_user_sent").on(
-      table.userId,
-      table.sentAt,
-    ),
-    notificationIdx: index("idx_native_push_delivery_notification").on(
-      table.notificationId,
-    ),
-    notificationTokenUnique: unique(
-      "nativePushDeliveryLog_notification_token_unique",
-    ).on(table.notificationId, table.tokenHash),
-  }),
-);
-export type NativePushDelivery = typeof nativePushDeliveryLog.$inferSelect;
-
-/**
- * Transactional outbox for native push. The safe, already-redacted payload is committed in the
- * same transaction as appNotifications. Workers claim due rows and retry with bounded backoff.
- */
-export const nativePushOutbox = mysqlTable(
-  "nativePushOutbox",
-  {
-    id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
-    userId: int("userId")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    eventKey: varchar("eventKey", { length: 190 }).notNull().unique(),
-    payload: json("payload").notNull(),
-    environment: mysqlEnum("environment", ["dev", "staging", "prod"]).notNull(),
-    status: mysqlEnum("status", [
-      "PENDING",
-      "PROCESSING",
-      "RETRY",
-      "SENT",
-      "DEAD",
-    ])
-      .default("PENDING")
-      .notNull(),
-    attemptCount: int("attemptCount").default(0).notNull(),
-    availableAt: timestamp("availableAt").defaultNow().notNull(),
-    lockedAt: timestamp("lockedAt"),
-    completedAt: timestamp("completedAt"),
-    lastError: varchar("lastError", { length: 64 }),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-    updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-  },
-  (table) => ({
-    dueIdx: index("idx_native_push_outbox_due").on(
-      table.status,
-      table.availableAt,
-      table.id,
-    ),
-    userCreatedIdx: index("idx_native_push_outbox_user_created").on(
-      table.userId,
-      table.createdAt,
-    ),
-  }),
-);
-export type NativePushOutboxRow = typeof nativePushOutbox.$inferSelect;
-export type InsertNativePushOutbox = typeof nativePushOutbox.$inferInsert;
 
 /** Web Push durable outbox. Unlike the legacy fire-and-forget path, a transient push provider
  * failure keeps the row retryable while the in-app notification remains the source of truth. */
@@ -17994,60 +17626,6 @@ export const digitalSaleDetails = mysqlTable(
 export type DigitalSaleDetail = typeof digitalSaleDetails.$inferSelect;
 export type InsertDigitalSaleDetail = typeof digitalSaleDetails.$inferInsert;
 
-/**
- * عقود الاشتراكات التعليمية: يولدها البيع الناجح فقط من لقطات البيع المثبتة.
- * لا تغير أسعاراً أو محافظاً؛ التجديد بيع جديد يشير إلى العقد السابق.
- */
-export const digitalSubscriptionContracts = mysqlTable(
-  "digitalSubscriptionContracts",
-  {
-    id: bigint("id", { mode: "number" }).autoincrement().primaryKey(),
-    offeringId: bigint("offeringId", { mode: "number" })
-      .notNull()
-      .references(() => digitalOfferings.id),
-    branchId: bigint("branchId", { mode: "number" })
-      .notNull()
-      .references(() => branches.id),
-    invoiceId: bigint("invoiceId", { mode: "number" })
-      .notNull()
-      .references(() => invoices.id),
-    invoiceItemId: bigint("invoiceItemId", { mode: "number" })
-      .notNull()
-      .references(() => invoiceItems.id)
-      .unique("uq_dsub_invoice_item"),
-    studentCustomerId: bigint("studentCustomerId", { mode: "number" })
-      .notNull()
-      .references(() => customers.id),
-    studentNameSnapshot: varchar("studentNameSnapshot", {
-      length: 255,
-    }).notNull(),
-    durationDays: int("durationDays").notNull(),
-    startsAt: timestamp("startsAt").notNull(),
-    expiresAt: timestamp("expiresAt").notNull(),
-    previousContractId: bigint("previousContractId", { mode: "number" }),
-    status: mysqlEnum("status", ["ACTIVE", "CANCELLED"])
-      .default("ACTIVE")
-      .notNull(),
-    createdBy: int("createdBy")
-      .notNull()
-      .references(() => users.id),
-    createdAt: timestamp("createdAt").defaultNow().notNull(),
-  },
-  (t) => ({
-    subscriberOfferingIdx: index("idx_dsub_subscriber_offering").on(
-      t.studentCustomerId,
-      t.offeringId,
-    ),
-    branchExpiryIdx: index("idx_dsub_branch_expiry").on(
-      t.branchId,
-      t.expiresAt,
-    ),
-  }),
-);
-export type DigitalSubscriptionContract =
-  typeof digitalSubscriptionContracts.$inferSelect;
-export type InsertDigitalSubscriptionContract =
-  typeof digitalSubscriptionContracts.$inferInsert;
 
 /**
  * مطابقة أرصدة المحفظة الرقمية: مقارنة الرصيد المتوقّع بالفعلي لكل محفظة × يوم.

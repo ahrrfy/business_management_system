@@ -23,7 +23,7 @@ const TABLES = [
   "accountingEntries", "receipts", "inventoryMovements",
   "invoiceItems", "invoices", "idempotencyKeys",
   "branchStock", "productPrices", "productUnits", "productVariants", "products",
-  "shifts", "workOrderMaterials", "workOrderItems", "workOrderImages", "workOrders",
+  "shifts", "workOrderMaterials", "workOrderImages", "workOrders",
   "customers", "users", "branches",
 ];
 

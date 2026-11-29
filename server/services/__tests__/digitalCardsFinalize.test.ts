@@ -19,7 +19,6 @@ const manager = { userId: 2, branchId: 1, role: "manager" };
 const DATE = "2026-07-29";
 
 const TABLES = [
-  "digitalSubscriptionContracts",
   "creditApprovals",
   "digitalSaleDetails", "digitalSaleExecutionClaims", "digitalSaleIntentItems", "digitalWalletReservations", "digitalSaleIntents",
   "digitalWalletTransactions", "digitalCurrentPrices", "digitalPriceVersions", "digitalPriceBatches",
@@ -550,7 +549,7 @@ describe("ش٨ — البيع من مزوّد آجل (§٦.٣)", () => {
     expect((await db().select().from(s.digitalWalletTransactions)).length).toBe(0);
     // النظام يبيع الاشتراك ويحفظ لقطة الطالب فقط؛ لا ينشئ ملفاً أو عقد انتهاء/تجديد.
     expect((await db().select().from(s.studentProfiles)).length).toBe(0);
-    expect((await db().select().from(s.digitalSubscriptionContracts)).length).toBe(0);
+    expect("digitalSubscriptionContracts" in s).toBe(false);
     const [detail] = await db().select().from(s.digitalSaleDetails).where(eq(s.digitalSaleDetails.invoiceId, res.invoiceId));
     expect(detail.studentNameSnapshot).toBe("مريم");
     expect(detail.studentPhoneSnapshot).toBe("+9647701234567");

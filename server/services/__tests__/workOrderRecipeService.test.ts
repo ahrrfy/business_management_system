@@ -23,7 +23,6 @@ const TABLES = [
   "inventoryMovements",
   "workOrderControlRequests",
   "workOrderEvents",
-  "workOrderDesignApprovals",
   "workOrderDesignRevisions",
   "workOrderMaterials",
   "workOrderImages",

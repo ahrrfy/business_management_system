@@ -26,7 +26,7 @@ const ownerUser = { userId: 4, branchId: 1, role: "admin", isOwner: true };
 const DATE = "2026-07-29";
 
 const TABLES = [
-  "digitalSubscriptionContracts", "digitalSaleDetails", "digitalSaleExecutionClaims", "digitalSaleIntentItems", "digitalIntentInventoryReservations", "digitalWalletReservations", "digitalSaleIntents",
+  "digitalSaleDetails", "digitalSaleExecutionClaims", "digitalSaleIntentItems", "digitalIntentInventoryReservations", "digitalWalletReservations", "digitalSaleIntents",
   "creditApprovals",
   "digitalWalletTransactions", "digitalCurrentPrices", "digitalPriceVersions", "digitalPriceBatches",
   "digitalOfferingBranches", "digitalOfferings", "digitalWallets", "digitalProviders",
