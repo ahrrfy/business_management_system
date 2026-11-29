@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { desc, eq, sql } from "drizzle-orm";
+import { asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import {
   charityDisbursements,
   exchangeTransactions,
@@ -14,10 +14,12 @@ import {
   type ZakatCalculationOptions,
   type ZakatSystemSnapshot,
 } from "../../../shared/zakatCalculator";
-import type {
-  ZakatCalendarType,
-  ZakatEquitySourceRole,
-  ZakatInventoryValuationMode,
+import {
+  extractZakatAssessmentCycleYear,
+  resolveTargetZakatCycleYear,
+  type ZakatCalendarType,
+  type ZakatEquitySourceRole,
+  type ZakatInventoryValuationMode,
 } from "../../../shared/zakatSadaqahTerms";
 import { getDb, type Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
@@ -667,7 +669,44 @@ export async function saveZakatAssessmentDraft(
     let assessmentNumber: string;
 
     if (!existingRow) {
-      const year = snapshotToUse.asOfDate.slice(0, 4);
+      const priorAssessments = await tx
+        .select({
+          id: zakatAssessments.id,
+          assessmentNumber: zakatAssessments.assessmentNumber,
+          asOfDate: zakatAssessments.asOfDate,
+          status: zakatAssessments.status,
+        })
+        .from(zakatAssessments)
+        .orderBy(asc(zakatAssessments.id))
+        .for("update");
+
+      const targetYear = resolveTargetZakatCycleYear(
+        snapshotToUse.asOfDate,
+        priorAssessments,
+      );
+
+      // حارس عدم تثنية الزكاة في العام الواحد («لا ثِنَى في الصدقة»): يمنع إصدار شهادة ثانية لدورة حول اعتُمدت بالفعل
+      const alreadyFinalizedForYear = priorAssessments.find(
+        (a) =>
+          (a.status === "APPROVED" ||
+            a.status === "PARTIALLY_PAID" ||
+            a.status === "PAID") &&
+          extractZakatAssessmentCycleYear(a.assessmentNumber, a.asOfDate) ===
+            targetYear,
+      );
+      if (alreadyFinalizedForYear) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: `تم احتساب واعتماد الزكاة السنوية لدورة عام (${targetYear}) مسبقاً`,
+            why: `توجد شهادة معتمدة (${alreadyFinalizedForYear.assessmentNumber}) لهذا الحول السنوي، والزكاة تجب مرة واحدة سنوياً ولا تُكرر في عام واحد`,
+            doThis:
+              "راجع الشهادة المعتمدة الحالية لسداد المتبقي منها، أو انتظر حلول دورة شهر 10 للعام القادم",
+          }),
+        });
+      }
+
+      const year = String(targetYear);
       const seq = await nextCounterValue(tx, `zakat_cert_${year}`);
       assessmentNumber = `ZK-${year}-${String(seq).padStart(4, "0")}`;
 
@@ -743,11 +782,37 @@ export async function approveZakatAssessmentTx(
   assessmentId: number,
   actor: Actor,
 ) {
+  // حجز جميع صفوف فهرس الشهادات بترتيب المفتاح الأساسي التصاعدي الموحد (id ASC FOR UPDATE) أولاً
+  // لمنع أي تعارض في ترتيب الأقفال (InnoDB deadlock) عند محاولة اعتماد مسودتين متوازيتين في نفس اللحظة.
+  const allCerts = await tx
+    .select({
+      id: zakatAssessments.id,
+      assessmentNumber: zakatAssessments.assessmentNumber,
+      asOfDate: zakatAssessments.asOfDate,
+      status: zakatAssessments.status,
+    })
+    .from(zakatAssessments)
+    .orderBy(asc(zakatAssessments.id))
+    .for("update");
+
+  const targetMeta = allCerts.find(
+    (c) => Number(c.id) === Number(assessmentId),
+  );
+  if (!targetMeta) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "شهادة الزكاة غير موجودة",
+        why: `لا توجد شهادة زكاة بالمعرف (#${assessmentId})`,
+        doThis: "احفظ مسودة شهادة الزكاة أولاً ثم اعتمدها",
+      }),
+    });
+  }
+
   const [cert] = await tx
     .select()
     .from(zakatAssessments)
     .where(eq(zakatAssessments.id, assessmentId))
-    .for("update")
     .limit(1);
 
   if (!cert) {
@@ -767,6 +832,30 @@ export async function approveZakatAssessmentTx(
     cert.status === "PAID"
   ) {
     return cert;
+  }
+
+  const certCycleYear = extractZakatAssessmentCycleYear(
+    cert.assessmentNumber,
+    cert.asOfDate,
+  );
+  const duplicateApproved = allCerts.find(
+    (c) =>
+      Number(c.id) !== Number(cert.id) &&
+      (c.status === "APPROVED" ||
+        c.status === "PARTIALLY_PAID" ||
+        c.status === "PAID") &&
+      extractZakatAssessmentCycleYear(c.assessmentNumber, c.asOfDate) ===
+        certCycleYear,
+  );
+  if (duplicateApproved) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: `لا يمكن اعتماد شهادتي زكاة لنفس الدورة السنوية (${certCycleYear})`,
+        why: `اعتُمدت مسبقاً الشهادة (${duplicateApproved.assessmentNumber}) لنفس الحول السنوي، فلا يُخصم استحقاق الزكاة مرتين في عام واحد`,
+        doThis: "استخدم الشهادة المعتمدة القائمة لإتمام دفعات الصرف",
+      }),
+    });
   }
 
   const [freshActor] = await tx
@@ -1013,11 +1102,27 @@ export async function disburseZakatAssessment(
 export async function listZakatAssessments() {
   const db = getDb();
   if (!db) return [];
-  const rows = await db
-    .select()
-    .from(zakatAssessments)
-    .orderBy(desc(zakatAssessments.id))
-    .limit(50);
+  const finalizedStatuses: Array<"APPROVED" | "PARTIALLY_PAID" | "PAID"> = [
+    "APPROVED",
+    "PARTIALLY_PAID",
+    "PAID",
+  ];
+  const [finalizedRows, recentDraftRows] = await Promise.all([
+    db
+      .select()
+      .from(zakatAssessments)
+      .where(inArray(zakatAssessments.status, finalizedStatuses))
+      .orderBy(desc(zakatAssessments.id)),
+    db
+      .select()
+      .from(zakatAssessments)
+      .where(notInArray(zakatAssessments.status, finalizedStatuses))
+      .orderBy(desc(zakatAssessments.id))
+      .limit(50),
+  ]);
+  const rows = [...finalizedRows, ...recentDraftRows].sort(
+    (a, b) => Number(b.id) - Number(a.id),
+  );
 
   return rows.map((r) => ({
     id: Number(r.id),

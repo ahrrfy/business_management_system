@@ -1,6 +1,15 @@
 import { useCallback, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { CheckCircle2, Eye, Printer, RefreshCw, Save } from "lucide-react";
+import {
+  BellRing,
+  CalendarClock,
+  CheckCircle2,
+  Eye,
+  Printer,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+} from "lucide-react";
 import { DataTable } from "@/components/data-table/DataTable";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -22,17 +31,40 @@ import {
   type ZakatWorksheetLine,
 } from "@shared/zakatCalculator";
 import {
+  computeAnnualZakatCycleStatus,
+  formatSadaqahMonthAr,
   ZAKAT_CALENDAR_TERMS,
+  ZAKAT_CYCLE_STATE_TERMS,
+  ZAKAT_DEFAULT_CALENDAR_TYPE,
   ZAKAT_EQUITY_SOURCE_TERMS,
   ZAKAT_VALUATION_TERMS,
   zakatAssessmentStatusCompact,
   zakatCalendarCompact,
+  zakatCycleStateCompact,
   zakatEquitySourceCompact,
   zakatValuationCompact,
   type ZakatCalendarType,
+  type ZakatCycleState,
   type ZakatEquitySourceRole,
   type ZakatInventoryValuationMode,
 } from "@shared/zakatSadaqahTerms";
+
+function cycleStateBadgeVariant(
+  state: ZakatCycleState,
+): "success" | "warning" | "danger" | "info" | "secondary" {
+  switch (state) {
+    case "SETTLED_FOR_YEAR":
+      return "success";
+    case "DUE_NOW":
+      return "warning";
+    case "OVERDUE":
+      return "danger";
+    case "REMINDER_SOON":
+      return "info";
+    default:
+      return "secondary";
+  }
+}
 import type { DisburseTarget } from "./DisburseCharityDialog";
 
 type AssessmentRow = RouterOutputs["zakatSadaqah"]["listZakatAssessments"][number];
@@ -57,10 +89,12 @@ export function ZakatAnnualWorksheetView({
   const [viewingCertId, setViewingCertId] = useState<number | null>(null);
   const [useLiveSnapshot, setUseLiveSnapshot] = useState(false);
   const [label, setLabel] = useState(
-    `شهادة زكاة رأس المال السنوية — ${todayStr.slice(0, 4)}`,
+    `شهادة الزكاة السنوية (شهر 10 الميلادي) — ${todayStr.slice(0, 4)}`,
   );
   const [asOfDate, setAsOfDate] = useState(todayStr);
-  const [calendarType, setCalendarType] = useState<ZakatCalendarType>("HIJRI");
+  const [calendarType, setCalendarType] = useState<ZakatCalendarType>(
+    ZAKAT_DEFAULT_CALENDAR_TYPE,
+  );
   const [inventoryValuationMode, setInventoryValuationMode] =
     useState<ZakatInventoryValuationMode>("SELLING_PRICE");
   const [equitySourceRole, setEquitySourceRole] =
@@ -76,6 +110,14 @@ export function ZakatAnnualWorksheetView({
     /^\d+(\.\d{1,2})?$/.test(doubtfulAr || "0");
 
   const assessmentsQuery = trpc.zakatSadaqah.listZakatAssessments.useQuery();
+  const annualCycle = useMemo(
+    () =>
+      computeAnnualZakatCycleStatus({
+        todayDateStr: todayStr,
+        assessments: assessmentsQuery.data ?? [],
+      }),
+    [todayStr, assessmentsQuery.data],
+  );
   const viewingCert = useMemo(
     () =>
       viewingCertId != null
@@ -90,7 +132,7 @@ export function ZakatAnnualWorksheetView({
     {
       draftId: useLiveSnapshot ? null : draftId,
       asOfDate,
-      calendarType: "HIJRI",
+      calendarType: ZAKAT_DEFAULT_CALENDAR_TYPE,
       goldPrice24kIqd: "135000",
       inventoryValuationMode: "SELLING_PRICE",
       manualInventoryAdjustmentIqd: "0",
@@ -521,6 +563,61 @@ export function ZakatAnnualWorksheetView({
   return (
     <div className="space-y-4">
       <Card>
+        <CardContent className="p-4 grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="flex items-start gap-2.5">
+            <CalendarClock className="size-4 text-primary shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-sm font-bold">
+                  الجدولة السنوية الثابتة (شهر 10 الميلادي)
+                </span>
+                <Badge
+                  variant={cycleStateBadgeVariant(annualCycle.cycleState)}
+                  title={ZAKAT_CYCLE_STATE_TERMS[annualCycle.cycleState].tooltip}
+                >
+                  {zakatCycleStateCompact(annualCycle.cycleState)}
+                </Badge>
+              </div>
+              <div className="text-xs text-muted-foreground leading-relaxed">
+                موعد الاحتساب والصرف السنوي المعتمد:{" "}
+                <strong className="text-foreground">
+                  {formatSadaqahMonthAr(annualCycle.nextDueMonth)}
+                </strong>{" "}
+                (حتى {annualCycle.nextDueEndDate})، ويتكرر كل شهر 10 من كل عام.
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck className="size-4 text-primary shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="text-sm font-bold">
+                الامتثال الشرعي السني ومعيار أيوفي (35)
+              </div>
+              <div className="text-xs text-muted-foreground leading-relaxed">
+                تطبق نسبة السنة الميلادية (2.5775%) افتراضيا جبرا لفارق أيام
+                السنة الشمسية مع تقويم عروض التجارة بسعر البيع ومنع تكرار الزكاة
+                في العام الواحد.
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5">
+            <BellRing className="size-4 text-primary shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="text-sm font-bold">
+                التذكير السنوي الآلي للمالك والإدارة
+              </div>
+              <div className="text-xs text-muted-foreground leading-relaxed">
+                يرسل النظام تذكيرا تحضيريا في أواخر شهر 9 ثم إشعار الاستحقاق عند
+                دخول شهر 10 دون إجهاد للخادم، ويتوقف تلقائيا فور إتمام الصرف.
+              </div>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
         <CardContent className="p-4 space-y-4">
           {viewingCert && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
@@ -642,10 +739,10 @@ export function ZakatAnnualWorksheetView({
                 disabled={isReadOnlyCertView}
                 onValueChange={(v) => setCalendarType(v as ZakatCalendarType)}
               >
-                <option value="HIJRI">{ZAKAT_CALENDAR_TERMS.HIJRI.compact}</option>
                 <option value="GREGORIAN">
-                  {ZAKAT_CALENDAR_TERMS.GREGORIAN.compact}
+                  {ZAKAT_CALENDAR_TERMS.GREGORIAN.compact} (الافتراضي)
                 </option>
+                <option value="HIJRI">{ZAKAT_CALENDAR_TERMS.HIJRI.compact}</option>
               </AppSelect>
             </div>
 
