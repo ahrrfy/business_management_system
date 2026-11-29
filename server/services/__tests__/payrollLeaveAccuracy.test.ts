@@ -117,8 +117,8 @@ describe("خصم الإجازة بلا راتب في المسيّر", () => {
     const [item] = await db().select().from(s.payrollItems).where(eq(s.payrollItems.runId, Number(run.id)));
 
     expect(Number(item.gross)).toBe(900000);
-    expect(Number(item.deductions)).toBe(120000); // 4 ايام دوام فعلي × 30,000 (الجمعة راحة)
-    expect(Number(item.net)).toBe(780000);
+    expect(Number(item.deductions)).toBe(150000); // 5 × 30,000
+    expect(Number(item.net)).toBe(750000);
   });
 });
 

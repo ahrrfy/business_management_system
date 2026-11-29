@@ -4,10 +4,7 @@ import Decimal from "decimal.js";
 import { appErrorMessage } from "@shared/errors";
 import { fullEmployeeName } from "@shared/hr";
 import { levelSatisfies } from "@shared/permissions";
-import {
-  isExpenseWithinCap,
-  isPaymentVoucherWithinCap,
-} from "@shared/atomicPermissions";
+import { isPaymentVoucherWithinCap } from "@shared/atomicPermissions";
 import {
   accountingEntries,
   employeeAdvances,
@@ -293,15 +290,10 @@ export async function requestEmployeeLoan(
     const branchId = capacity.branchId;
     assertLegacyBranchMatchesEmployee(input.branchId, branchId);
 
-    const actorAuthority = await loadCurrentOperationalAuthorityTx(
-      tx,
-      actor.userId,
-    );
     const rawAttachment = input.attachmentUrl?.trim() || null;
     if (rawAttachment && rawAttachment.startsWith("data:")) {
       assertValidImageDataUrl(rawAttachment, 3_000_000, false);
     }
-    const initialStatus = actorAuthority.isOwner ? ("APPROVED" as const) : ("PENDING" as const);
 
     const [res] = await tx.insert(employeeLoanRequests).values({
       employeeId: input.employeeId,
@@ -312,11 +304,8 @@ export async function requestEmployeeLoan(
       payrollPeriod: period,
       clientRequestId,
       reason: input.reason?.trim() || null,
-      status: initialStatus,
+      status: "PENDING",
       createdById: actor.userId,
-      ...(actorAuthority.isOwner
-        ? { reviewedById: actor.userId, reviewedAt: sql`NOW()` }
-        : {}),
     });
     if (rawAttachment) {
       await tx.insert(employeeDocuments).values({
@@ -331,7 +320,7 @@ export async function requestEmployeeLoan(
 
     return {
       id: res.insertId,
-      status: initialStatus,
+      status: "PENDING" as const,
       payrollPeriod: period,
       maxAvailable: capacity.maxAvailable,
       replayed: false,
@@ -986,21 +975,6 @@ export async function disburseEmployeeLoan(
       });
     }
 
-    if (
-      !actorAuthority.isOwner &&
-      emp.userId != null &&
-      Number(emp.userId) === actor.userId
-    ) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: appErrorMessage({
-          what: "غير مصرح بصرف السلفة ذاتيا",
-          why: "منع تعارض المصالح يحظر على المستفيد صرف سلفته لنفسه لغير المالك",
-          doThis: "اطلب من امين صندوق اخر او المالك تنفيذ الصرف النقدي",
-        }),
-      });
-    }
-
     const empName = fullEmployeeName(emp);
 
     const branchId = lr.branchId ?? emp?.branchId ?? actor.branchId;
@@ -1051,8 +1025,10 @@ export async function disburseEmployeeLoan(
 
     const withinCap =
       actorAuthority.isOwner ||
-      (isPaymentVoucherWithinCap(toDbMoney(loanAmount), actorAuthority.caps) &&
-        isExpenseWithinCap(toDbMoney(loanAmount), actorAuthority.caps));
+      isPaymentVoucherWithinCap(
+        toDbMoney(loanAmount),
+        actorAuthority.explicitCaps,
+      );
     const ownerPlan = planApproval({
       actor: { isOwner: actorAuthority.isOwner },
       trigger: "MONEY_OUT",

@@ -275,7 +275,7 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
       code: "FORBIDDEN",
       message: appErrorMessage({
         what: "لا صلاحية لعرض كشف حضور هذا الموظف",
-        why: "الموظف يتبع فرعا آخر خارج نطاق صلاحيات فرعك الحالي",
+        why: "هذا الموظف من فرعٍ آخر خارج نطاق صلاحيات فرعك الحالي",
         doThis: "اختر موظفا تابعا لفرعك أو راجع الإدارة العامة",
       }),
     });
