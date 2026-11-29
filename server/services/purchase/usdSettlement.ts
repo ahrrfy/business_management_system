@@ -884,7 +884,7 @@ export async function reversePurchaseUsdSettlementTx(
   ) {
     failConflict("طلب عكس تسديد USD لا يطابق الأصل أو سيجعل المدفوع سالباً");
   }
-  await unapplySupplierBookSettlementSourceTx(
+  const unappliedBook = await unapplySupplierBookSettlementSourceTx(
     tx,
     {
       sourceReceiptId: Number(args.originalReceipt.id),
@@ -905,7 +905,13 @@ export async function reversePurchaseUsdSettlementTx(
     reversed: true,
   });
   await adjustSupplierBalance(tx, Number(po.supplierId), amounts.carryingIqd);
-  await adjustSupplierBalanceUsd(tx, Number(po.supplierId), amounts.settledUsd);
+  const rawUsdRestore = amounts.settledUsd.minus(money(unappliedBook.usdUndo));
+  const residualUsdRestore = rawUsdRestore.gt(0)
+    ? round2(rawUsdRestore)
+    : money(0);
+  if (residualUsdRestore.gt(0)) {
+    await adjustSupplierBalanceUsd(tx, Number(po.supplierId), residualUsdRestore);
+  }
   await tx
     .update(purchaseOrders)
     .set({

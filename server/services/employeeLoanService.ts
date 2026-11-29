@@ -777,8 +777,11 @@ export async function disburseEmployeeLoan(
         receipt.status !== "COMPLETED" ||
         receipt.approvalStatus !== "APPROVED" ||
         Number(receipt.createdBy) !== Number(request.createdById) ||
-        Number(receipt.approvedBy) !== Number(request.reviewedById) ||
-        Number(receipt.executedBy) !== Number(request.disbursedById) ||
+        (Number(receipt.approvedBy) !==
+          Number(request.reviewedById ?? request.disbursedById) &&
+          Number(receipt.approvedBy) !== Number(request.disbursedById)) ||
+        Number(receipt.executedBy ?? receipt.approvedBy) !==
+          Number(request.disbursedById) ||
         !money(receipt.amount).eq(request.amount) ||
         Number(entry.branchId) !== Number(request.branchId) ||
         Number(entry.receiptId) !== Number(request.receiptId) ||

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, sql } from "drizzle-orm";
 
 import { appErrorMessage } from "../../../shared/errors";
 import {
@@ -999,6 +999,7 @@ export async function redeemStorefrontLoyaltyPoints(input: {
 }
 
 let lastLoyaltyExpirySweepAtMs = 0;
+let lastLoyaltyExpiryCursorId = 0;
 const LOYALTY_EXPIRY_SWEEP_TTL_MS = 60_000;
 
 async function expireAccountPointsInTx(
@@ -1101,63 +1102,90 @@ export async function sweepExpiredLoyaltyPoints(options?: {
     lastLoyaltyExpirySweepAtMs = now.getTime();
   }
 
-  const candidates = await db
-    .select({
-      accountId: loyaltyAccounts.id,
-      customerId: loyaltyAccounts.customerId,
-      programId: loyaltyAccounts.programId,
-    })
-    .from(loyaltyAccounts)
-    .innerJoin(loyaltyPrograms, eq(loyaltyAccounts.programId, loyaltyPrograms.id))
-    .where(
-      and(
-        sql`${loyaltyAccounts.pointsBalance} > 0`,
-        sql`${loyaltyPrograms.expiresAfterDays} IS NOT NULL AND ${loyaltyPrograms.expiresAfterDays} > 0`,
-        options?.customerId != null ? eq(loyaltyAccounts.customerId, options.customerId) : undefined,
-      ),
-    )
-    .orderBy(asc(loyaltyAccounts.id))
-    .limit(200);
-
+  const BATCH_LIMIT = 200;
+  const MAX_BATCHES = options?.customerId != null ? 1 : 25;
+  let cursorId = options?.customerId != null ? 0 : lastLoyaltyExpiryCursorId;
+  let wrappedAround = false;
   let expiredAccounts = 0;
   let expiredPointsTotal = money(0);
 
-  for (const cand of candidates) {
-    const expiredDelta = await retryOnDeadlock(() =>
-      withTx(async (tx) => {
-        await tx
-          .select({ id: customers.id })
-          .from(customers)
-          .where(eq(customers.id, Number(cand.customerId)))
-          .for("update")
-          .limit(1);
-        const prog = (
-          await tx
-            .select()
-            .from(loyaltyPrograms)
-            .where(eq(loyaltyPrograms.id, Number(cand.programId)))
-            .for("update")
-            .limit(1)
-        )[0];
-        const acc = (
-          await tx
-            .select()
-            .from(loyaltyAccounts)
-            .where(eq(loyaltyAccounts.id, Number(cand.accountId)))
-            .for("update")
-            .limit(1)
-        )[0];
-        if (!prog || !acc) return money(0);
-        const before = round2(money(acc.pointsBalance ?? "0"));
-        const afterStr = await expireAccountPointsInTx(tx, acc, prog, now);
-        const after = round2(money(afterStr));
-        return round2(Decimal.max(0, before.minus(after)));
-      }),
-    );
-    if (expiredDelta.gt(0)) {
-      expiredAccounts += 1;
-      expiredPointsTotal = expiredPointsTotal.plus(expiredDelta);
+  for (let batchIdx = 0; batchIdx < MAX_BATCHES; batchIdx++) {
+    const candidates = await db
+      .select({
+        accountId: loyaltyAccounts.id,
+        customerId: loyaltyAccounts.customerId,
+        programId: loyaltyAccounts.programId,
+      })
+      .from(loyaltyAccounts)
+      .innerJoin(loyaltyPrograms, eq(loyaltyAccounts.programId, loyaltyPrograms.id))
+      .where(
+        and(
+          gt(loyaltyAccounts.id, cursorId),
+          sql`${loyaltyAccounts.pointsBalance} > 0`,
+          sql`${loyaltyPrograms.expiresAfterDays} IS NOT NULL AND ${loyaltyPrograms.expiresAfterDays} > 0`,
+          options?.customerId != null ? eq(loyaltyAccounts.customerId, options.customerId) : undefined,
+        ),
+      )
+      .orderBy(asc(loyaltyAccounts.id))
+      .limit(BATCH_LIMIT);
+
+    if (candidates.length === 0) {
+      if (options?.customerId == null && cursorId > 0 && !wrappedAround) {
+        cursorId = 0;
+        wrappedAround = true;
+        continue;
+      }
+      cursorId = 0;
+      break;
     }
+
+    for (const cand of candidates) {
+      const expiredDelta = await retryOnDeadlock(() =>
+        withTx(async (tx) => {
+          await tx
+            .select({ id: customers.id })
+            .from(customers)
+            .where(eq(customers.id, Number(cand.customerId)))
+            .for("update")
+            .limit(1);
+          const prog = (
+            await tx
+              .select()
+              .from(loyaltyPrograms)
+              .where(eq(loyaltyPrograms.id, Number(cand.programId)))
+              .for("update")
+              .limit(1)
+          )[0];
+          const acc = (
+            await tx
+              .select()
+              .from(loyaltyAccounts)
+              .where(eq(loyaltyAccounts.id, Number(cand.accountId)))
+              .for("update")
+              .limit(1)
+          )[0];
+          if (!prog || !acc) return money(0);
+          const before = round2(money(acc.pointsBalance ?? "0"));
+          const afterStr = await expireAccountPointsInTx(tx, acc, prog, now);
+          const after = round2(money(afterStr));
+          return round2(Decimal.max(0, before.minus(after)));
+        }),
+      );
+      if (expiredDelta.gt(0)) {
+        expiredAccounts += 1;
+        expiredPointsTotal = expiredPointsTotal.plus(expiredDelta);
+      }
+    }
+
+    cursorId = Number(candidates[candidates.length - 1]!.accountId);
+    if (candidates.length < BATCH_LIMIT) {
+      cursorId = 0;
+      break;
+    }
+  }
+
+  if (options?.customerId == null) {
+    lastLoyaltyExpiryCursorId = cursorId;
   }
 
   return {

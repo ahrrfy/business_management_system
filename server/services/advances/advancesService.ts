@@ -518,6 +518,7 @@ type EmployeeAdvanceReceipt = {
   partyType?: string | null;
   referenceNumber?: string | null;
   createdBy: number | null;
+  approvedBy?: number | null;
   /** Required when materializing a new advance; older assertion-only callers may omit it. */
   createdAt?: Date | null;
 };
@@ -705,11 +706,34 @@ export async function activateAdvanceForApprovedVoucherTx(
       }),
     });
   }
+  const [originatingLoanRequest] = await tx
+    .select()
+    .from(employeeLoanRequests)
+    .where(eq(employeeLoanRequests.receiptId, receipt.id))
+    .for("update")
+    .limit(1);
+  if (
+    originatingLoanRequest &&
+    originatingLoanRequest.status !== "APPROVED" &&
+    originatingLoanRequest.status !== "DISBURSED"
+  ) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "لا يمكن اعتماد طلب السلفة",
+        why: "حالة طلب السلفة المرتبط بالسند تغيّرت ولم تعد معتمدة للصرف",
+        doThis: "ارفض السند المعلّق وتحقق من حالة طلب السلفة في الموارد البشرية",
+      }),
+    });
+  }
   await assertAdvanceOutstandingLimitTx(tx, request.employeeId, amount);
   const capacity = await getEmployeeAdvanceCapacityTx(tx, {
     employeeId: request.employeeId,
     scopedBranchId: request.branchId,
     period,
+    excludeRequestId: originatingLoanRequest
+      ? Number(originatingLoanRequest.id)
+      : undefined,
     lock: true,
   });
   assertAdvanceWithinCapacity(amount, capacity);
@@ -727,6 +751,26 @@ export async function activateAdvanceForApprovedVoucherTx(
     createdBy: receipt.createdBy!,
   });
   const advanceId = extractInsertId(result);
+  if (originatingLoanRequest?.status === "APPROVED") {
+    await tx
+      .update(employeeLoanRequests)
+      .set({
+        status: "DISBURSED",
+        advanceId,
+        receiptId: receipt.id,
+        payrollPeriod: period,
+        installmentsCount: 1,
+        monthlyDeduction: toDbMoney(amount),
+        disbursedById: receipt.approvedBy ?? receipt.createdBy!,
+        disbursedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(employeeLoanRequests.id, originatingLoanRequest.id),
+          eq(employeeLoanRequests.status, "APPROVED"),
+        ),
+      );
+  }
   await autoSyncEmployeeAdvanceToDraftPayrollTx(
     tx,
     request.employeeId,

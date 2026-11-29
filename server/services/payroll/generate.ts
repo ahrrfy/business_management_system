@@ -67,6 +67,9 @@ export async function generatePayroll(period: string, actor: Actor) {
   const db = requireDb();
   const [year, month] = p.split("-").map(Number);
   const periodEndYmd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  const todayYmd = baghdadToday();
+  const liveTransferCutoffYmd =
+    periodEndYmd <= todayYmd ? periodEndYmd : todayYmd;
   let preflightCorrections: Map<number, string> | undefined;
   const [preExists] = await db
     .select({ id: payrollRuns.id })
@@ -224,7 +227,7 @@ export async function generatePayroll(period: string, actor: Actor) {
       recognizedTerminationWages.map((row) => Number(row.employeeId)),
     );
     await applyDueEmployeeContracts(tx, periodEndYmd);
-    await applyDueEmployeeTransfersTx(tx, periodEndYmd);
+    await applyDueEmployeeTransfersTx(tx, liveTransferCutoffYmd);
     await applyDuePromotions(tx, periodEndYmd);
 
     // كل الموظفين غير منتهي الخدمة (نشطون + في إجازة).

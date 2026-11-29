@@ -2842,7 +2842,7 @@ export async function unapplySupplierBookSettlementSourceTx(
     reversalKey: string;
   },
   actor: Actor,
-): Promise<void> {
+): Promise<{ usdUndo: string }> {
   const identity = [
     input.sourceAccountingEntryId,
     input.sourceReceiptId,
@@ -2866,7 +2866,7 @@ export async function unapplySupplierBookSettlementSourceTx(
             input.sourceExchangeTransactionId!,
           );
   const [source] = await tx.select().from(sources).where(where).for("update");
-  if (!source) return;
+  if (!source) return { usdUndo: "0.00" };
   if (sha256(source.sourceSnapshot) !== source.sourceHash)
     fail("تلفت بصمة مصدر الربط الدفتري");
   const history = JSON.parse(source.reversalHistory) as {
@@ -2877,7 +2877,7 @@ export async function unapplySupplierBookSettlementSourceTx(
   if (prior) {
     if (input.amount !== undefined && !money(prior.amount).eq(input.amount))
       fail("مفتاح العكس مكرر بمبلغ مختلف");
-    return;
+    return { usdUndo: "0.00" };
   }
   const amount =
     input.amount === undefined
@@ -2975,6 +2975,7 @@ export async function unapplySupplierBookSettlementSourceTx(
     },
   });
   enqueueFinancialRefresh(tx, source.branchId);
+  return { usdUndo: toDbMoney(usdUndo) };
 }
 
 /**

@@ -762,19 +762,6 @@ export async function discardRecoveryItem(
         reviewedAt: new Date(),
       })
       .where(eq(offlineRecoveryItems.id, id));
-    if (!existingIdemp) {
-      await tx
-        .insert(idempotencyKeys)
-        .values({
-          operation: opForChannel,
-          clientRequestId: item.clientRequestId,
-          refId: -1,
-          payloadHash: null,
-        })
-        .onDuplicateKeyUpdate({
-          set: { refId: sql`refId` },
-        });
-    }
 
     if (auditCtx) {
       await logAuditTx(tx, auditCtx, {

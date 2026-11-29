@@ -2355,7 +2355,7 @@ async function createSaleInTxInner(
         ? `خصم الفاتورة يتجاوز ${Math.round(MANUAL_DISCOUNT_APPROVAL_THRESHOLD * 100)}٪ عن مرجعها`
         : `خصمٌ يتجاوز ${Math.round(MANUAL_DISCOUNT_APPROVAL_THRESHOLD * 100)}٪ عن السعر المرجعيّ`;
     throw new TRPCError({
-      code: input.offlineCapture ? "PRECONDITION_FAILED" : "FORBIDDEN",
+      code: "FORBIDDEN",
       message: `${reason} يتطلب موافقة مدير.`,
     });
   }
@@ -2585,6 +2585,7 @@ async function createSaleInTxInner(
       const explicitSellerCaps = sellerAuthority?.explicitCaps;
       if (
         enforceOperationalSaleCaps &&
+        !input.allowPreCollectedOverpay &&
         input.paymentMode !== "COD" &&
         !input.codDispatchPending &&
         !input.receptionDeferredAuthorized &&

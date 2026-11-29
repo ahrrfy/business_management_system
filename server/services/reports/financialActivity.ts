@@ -99,6 +99,7 @@ export function voucherFinancialEffect(row: VoucherActivityRow): {
     row.partyType !== "OTHER" ||
     !row.voucherNumber ||
     row.workOrderId != null ||
+    row.referenceNumber?.startsWith("ASSET-DISP:") ||
     hasSystemPaymentRequestEnvelope(row.internalNote)
   )
     return zero;
