@@ -19,8 +19,28 @@ import { eq } from "drizzle-orm";
 export interface CurrentOperationalAuthority {
   branchId: number | null;
   caps: Required<OperationalCaps>;
+  /** Caps explicitly persisted on the custom role or user record (excluding static role defaults). */
+  explicitCaps?: OperationalCaps;
   isOwner: boolean;
   role: string;
+}
+
+function mergeExplicitOperationalCaps(
+  roleRaw: unknown,
+  userRaw: unknown,
+): OperationalCaps {
+  const roleParsed = roleRaw != null ? operationalCapsSchema.safeParse(roleRaw) : null;
+  const userParsed = userRaw != null ? operationalCapsSchema.safeParse(userRaw) : null;
+  const out: OperationalCaps = {};
+  if (roleParsed?.success && roleParsed.data) {
+    Object.assign(out, roleParsed.data);
+  }
+  if (userParsed?.success && userParsed.data) {
+    for (const [k, v] of Object.entries(userParsed.data)) {
+      if (v !== undefined) (out as Record<string, unknown>)[k] = v;
+    }
+  }
+  return out;
 }
 
 /**
@@ -126,6 +146,7 @@ export async function loadCurrentOperationalAuthorityTx(
           ownerCaps.success ? ownerCaps.data : undefined,
         ).maxServiceChargeAmountIqd,
       },
+      explicitCaps: {},
       isOwner: true,
       role: "admin",
     };
@@ -137,6 +158,7 @@ export async function loadCurrentOperationalAuthorityTx(
       return {
         branchId: user.branchId == null ? null : Number(user.branchId),
         caps: resolveOperationalCaps("user"),
+        explicitCaps: {},
         isOwner: false,
         role: "user",
       };
@@ -172,6 +194,10 @@ export async function loadCurrentOperationalAuthorityTx(
         user.operationalCaps as OperationalCaps | null,
         customFallbackCapRole,
       ),
+      explicitCaps: mergeExplicitOperationalCaps(
+        customRole.operationalCaps,
+        user.operationalCaps,
+      ),
       isOwner: false,
       role: customRole.baseRole,
     };
@@ -198,6 +224,7 @@ export async function loadCurrentOperationalAuthorityTx(
       user.operationalCaps as OperationalCaps | null,
       fallbackCapRole,
     ),
+    explicitCaps: mergeExplicitOperationalCaps(null, user.operationalCaps),
     isOwner: false,
     role: user.role,
   };
