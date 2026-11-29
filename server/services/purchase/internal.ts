@@ -21,7 +21,7 @@ export function assertPurchaseBranch(po: { branchId: number | string }, actor: A
         what: "تعذر تنفيذ العملية على مستند المشتريات",
         why: !actor.branchId || !Number.isFinite(actor.branchId)
           ? "لا يوجد فرع مسند لهذا المستخدم في الجلسة الحالية"
-          : "المستند يتبع فرعا اخر غير مسند لحسابك",
+          : "لا تستطيع التعديل على فرع آخر غير مسند لحسابك",
         doThis: "اعمل ضمن فرعك المسند او اطلب التنفيذ من الادارة العامة",
       }),
     });
@@ -34,7 +34,7 @@ export async function purchaseOrderPayableBalanceTx(tx: Tx, purchaseOrderId: num
     {
       entryType: accountingEntries.entryType,
       amount: accountingEntries.amount,
-      liabilityAccount: accountingEntries.purchaseLiabilityAccount,
+      liabilityAccount: sql`'AP'`,
       dedupeKey: accountingEntries.dedupeKey,
     },
     { includeOpening: false },

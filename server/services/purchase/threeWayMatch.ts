@@ -572,7 +572,7 @@ export async function runThreeWayMatchInTx(
     const expectedInvoiceGross = round2(
       invoiceNetTotal.plus(money(invoice.taxAmount)),
     );
-    const totalVariance = round2(invoiceNetTotal.minus(grnTotal));
+    const totalVariance = round2(money(invoice.totalAmount).minus(grnTotal));
     const holdCodes: string[] = [];
     if (
       money(invoice.taxAmount).isNegative() ||
