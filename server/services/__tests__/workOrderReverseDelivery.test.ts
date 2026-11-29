@@ -28,7 +28,7 @@ const TABLES = [
   "documentEffects",
   "deliveryOutbox", "deliveryEvents", "deliveryLedgerEntries", "deliveryRemittanceLines",
   "deliveryRemittances", "deliveryConsignments", "deliveryParties",
-  "workOrderControlRequests", "workOrderDesignApprovals", "workOrderDesignRevisions",
+  "workOrderControlRequests", "workOrderDesignRevisions",
   "workOrderEvents", "idempotencyKeys", "auditLogs", "accountingEntries",
   "receipts", "inventoryMovements", "workOrderMaterials", "workOrderImages", "workOrders",
   "invoiceItems", "invoices", "branchStock", "productPrices", "productUnits", "productVariants",

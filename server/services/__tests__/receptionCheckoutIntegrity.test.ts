@@ -23,7 +23,6 @@ const TABLES = [
   "receipts",
   "workOrderMaterials",
   "workOrderImages",
-  "workOrderItems",
   "workOrders",
   "invoiceItems",
   "invoices",

@@ -28,7 +28,7 @@ import {
 
 const TABLES = [
   "orderPayments", "auditLogs", "idempotencyKeys", "accountingEntries", "receipts",
-  "workOrderEvents", "workOrderDesignApprovals", "workOrderDesignRevisions", "serviceTypes",
+  "workOrderEvents", "workOrderDesignRevisions", "serviceTypes",
   "workOrderMaterials", "workOrders", "invoiceItems", "invoices",
   "inventoryMovements", "branchStock", "productPrices", "productUnits", "productVariants",
   "products", "shifts", "customers", "branches", "users", "roles",

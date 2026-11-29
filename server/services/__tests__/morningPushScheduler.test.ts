@@ -33,7 +33,6 @@ beforeAll(() => {
 
 const TABLES = [
   "payrollObligations",
-  "nativePushOutbox",
   "webPushOutbox",
   "appNotifications",
   "appNotificationPreferences",

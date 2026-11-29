@@ -9,7 +9,6 @@ const TABLES = [
   "announcementReads",
   "announcements",
   "appNotifications",
-  "nativePushOutbox",
   "users",
   "branches",
 ];

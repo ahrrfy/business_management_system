@@ -28,9 +28,9 @@ const getInsertId = (res: any): number => Number(res?.[0]?.insertId ?? res?.inse
 async function reset() {
   await truncateTables([
     "accountingEntries", "receipts", "inventoryMovements", "invoiceItems", "invoices",
-    "workOrderDesignApprovals", "workOrderDesignRevisions", "workOrderEvents", "auditLogs",
+    "workOrderDesignRevisions", "workOrderEvents", "auditLogs",
     "serviceTypes",
-    "workOrderMaterials", "workOrderItems", "workOrderImages", "workOrders",
+    "workOrderMaterials", "workOrderImages", "workOrders",
     "branchStock", "productPrices", "productUnits", "productVariants", "products",
     "shifts", "customers", "branches", "users",
   ]);

@@ -34,7 +34,7 @@ const TABLES = [
   "idempotencyKeys", "accountingEntries", "receipts",
   "deliveryConsignments", "deliveryRemittances", "deliveryParties",
   "invoiceItems", "invoices", "inventoryMovements", "branchStock",
-  "workOrderEvents", "workOrderDesignApprovals", "workOrderDesignRevisions", "workOrderMaterials", "workOrderImages", "workOrders",
+  "workOrderEvents", "workOrderDesignRevisions", "workOrderMaterials", "workOrderImages", "workOrders",
   "serviceTypes",
   "productPrices", "productUnits", "productVariants", "products",
   "shifts", "customers", "branches", "users",

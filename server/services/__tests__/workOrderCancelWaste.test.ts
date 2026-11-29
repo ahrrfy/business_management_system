@@ -35,7 +35,7 @@ import { money, round2 } from "../money";
 
 const TABLES = [
   "idempotencyKeys", "accountingEntries", "receipts", "inventoryMovements",
-  "workOrderControlRequests", "workOrderEvents", "workOrderDesignApprovals", "workOrderDesignRevisions",
+  "workOrderControlRequests", "workOrderEvents", "workOrderDesignRevisions",
   "workOrderMaterials", "workOrderImages", "workOrders",
   "invoiceItems", "invoices", "branchStock", "productPrices", "productUnits",
   "productVariants", "products", "shifts", "customers", "serviceTypes", "branches", "users", "auditLogs",

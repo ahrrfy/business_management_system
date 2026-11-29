@@ -26,7 +26,7 @@ import {
 const TABLES = [
   "deliveryOutbox", "deliveryEvents", "deliveryLedgerEntries", "deliveryConsignments",
   "deliveryParties", "orderPayments", "idempotencyKeys", "auditLogs", "accountingEntries",
-  "workOrderDesignApprovals", "workOrderDesignRevisions",
+  "workOrderDesignRevisions",
   "receipts", "workOrderMaterials", "workOrders", "invoiceItems", "invoices",
   "inventoryMovements", "branchStock", "productPrices", "productUnits", "productVariants",
   "products", "shifts", "customers", "serviceTypes", "branches", "users",

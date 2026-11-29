@@ -24,7 +24,7 @@ const cleanSections: FinancialReconciliationSummary["sections"] = {
 beforeEach(async () => {
   const database = db();
   await database.execute(sql`SET FOREIGN_KEY_CHECKS = 0`);
-  for (const table of ["nativePushOutbox", "webPushOutbox", "appNotifications", "appNotificationPreferences", "users"]) {
+  for (const table of ["webPushOutbox", "appNotifications", "appNotificationPreferences", "users"]) {
     await database.execute(sql.raw(`TRUNCATE TABLE \`${table}\``));
   }
   await database.execute(sql`SET FOREIGN_KEY_CHECKS = 1`);

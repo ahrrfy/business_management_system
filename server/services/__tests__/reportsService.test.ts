@@ -52,7 +52,6 @@ const TABLES = [
   "purchaseOrderRevisions",
   "workOrderEvents",
   "workOrderControlRequests",
-  "workOrderDesignApprovals",
   "workOrderDesignRevisions",
   "serviceTypes",
   "accountingEntries",

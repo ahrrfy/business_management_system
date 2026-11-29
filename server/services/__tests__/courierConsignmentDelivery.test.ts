@@ -43,7 +43,7 @@ const TABLES = [
   "deliveryOutbox", "deliveryEvents", "deliveryLedgerEntries", "deliveryRemittanceLines", "deliveryPartyMembers",
   "deliveryConsignments", "deliveryRemittances", "deliveryParties",
   "invoiceItems", "invoices", "inventoryMovements", "branchStock",
-  "workOrderDesignApprovals", "workOrderDesignRevisions", "workOrderMaterials", "workOrderImages", "workOrders", "serviceTypes",
+  "workOrderDesignRevisions", "workOrderMaterials", "workOrderImages", "workOrders", "serviceTypes",
   "productPrices", "productUnits", "productVariants", "products",
   "shifts", "customers", "branches", "users",
 ];

@@ -26,8 +26,8 @@ const caller = (ctx: any = adminCtx) => appRouter.createCaller(ctx);
 const TABLES = [
   "idempotencyKeys", "accountingEntries", "receipts", "expenses", "inventoryMovements", "invoiceItems", "invoices",
   "purchaseOrderItems", "purchaseOrders", "branchStock", "productPrices", "productUnits", "productVariants", "products",
-  "workOrderDesignApprovals", "workOrderDesignRevisions", "workOrderEvents",
-  "shifts", "workOrderImages", "workOrderItems", "workOrderMaterials", "workOrders", "serviceTypes", "customers", "suppliers", "branches", "users",
+  "workOrderDesignRevisions", "workOrderEvents",
+  "shifts", "workOrderImages", "workOrderMaterials", "workOrders", "serviceTypes", "customers", "suppliers", "branches", "users",
 ];
 function db() { const d = getDb(); if (!d) throw new Error("no DB"); return d; }
 async function reset() {
@@ -250,14 +250,14 @@ describe("ذرّية سلة الاستقبال المختلطة", () => {
 });
 
 describe("إغلاق ثغرة الأصناف اليتيمة (workOrderItems)", () => {
-  it("create لا يكتب workOrderItems حتى لو مُرّرت items (الأصناف الجاهزة تُباع بفاتورة مستقلّة)", async () => {
+  it("create يتجاهل items المُمرَّرة بعد التقاعد الفيزيائي لجدول workOrderItems", async () => {
     const wo = await createWorkOrder(
       { branchId: 1, baseVariantId: 1, title: "لوحة", salePrice: "50.00",
         items: [{ variantId: 1, productUnitId: 1, quantity: "2", baseQuantity: 2, unitPrice: "10", total: "20" }] } as any,
       actor,
     );
-    const items = await db().select().from(s.workOrderItems).where(eq(s.workOrderItems.workOrderId, wo.workOrderId));
-    expect(items).toHaveLength(0);
+    expect(wo.workOrderId).toBeGreaterThan(0);
+    expect("workOrderItems" in s).toBe(false);
   });
 });
 

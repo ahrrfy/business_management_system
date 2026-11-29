@@ -68,11 +68,11 @@ const TABLES = [
   "goodsReceiptAccountingLinks", "goodsReceiptItems", "goodsReceipts",
   "externalPaymentAttempts",
   "purchaseOrderEvents", "purchaseOrderControlRequests", "purchaseOrderRequisitionAllocations", "purchaseOrderRevisionItems", "purchaseOrderRevisions",
-  "workOrderEvents", "workOrderControlRequests", "workOrderDesignApprovals", "workOrderDesignRevisions", "serviceTypes",
+  "workOrderEvents", "workOrderControlRequests", "workOrderDesignRevisions", "serviceTypes",
   "salesExchangeCommands", "salesControlRequests", "returnRequests", "idempotencyKeys", "auditLogs",
   "accountingEntries", "receipts", "expenses", "inventoryMovements", "invoiceItems", "invoices",
   "purchaseOrderItems", "purchaseOrders", "branchStock", "productPrices", "productUnits", "productVariants", "products",
-  "shifts", "workOrderImages", "workOrderItems", "workOrderMaterials", "workOrders", "customers", "suppliers", "branches", "users",
+  "shifts", "workOrderImages", "workOrderMaterials", "workOrders", "customers", "suppliers", "branches", "users",
 ];
 function db() { const d = getDb(); if (!d) throw new Error("no DB"); return d; }
 async function reset() {
