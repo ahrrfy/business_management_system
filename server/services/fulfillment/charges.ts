@@ -393,17 +393,19 @@ export function approveFulfillmentCharge(input: Transition, actor: Actor) {
         actor.userId,
       );
       if (
+        money(row.externalCost).gt(0) &&
         !actorAuthority.isOwner &&
         Number(row.createdBy) === Number(actor.userId)
       )
         throw fulfillmentError(
-          "اعتماد المستند يحتاج مسؤولا مستقلا عن منشئه",
+          "اعتماد المصروف او استحقاق الجهة يحتاج مسؤولا مستقلا عن منشئه",
           "FORBIDDEN",
         );
       if (
+        actorAuthority.explicitCaps?.maxServiceChargeAmountIqd !== undefined &&
         !isServiceChargeWithinCap(
           row.amount,
-          actorAuthority.caps,
+          actorAuthority.explicitCaps,
           actorAuthority.isOwner,
         )
       )

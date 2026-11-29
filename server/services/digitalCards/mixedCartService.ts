@@ -70,8 +70,9 @@ export function assertDigitalDiscountWithinCaps(
   label: string,
 ): void {
   if (authority.isOwner || discountAmount.lte(0)) return;
-  if (authority.caps.maxDiscountAmountIqd !== null) {
-    const maxAmt = money(authority.caps.maxDiscountAmountIqd);
+  const explicitMaxAmt = authority.explicitCaps?.maxDiscountAmountIqd;
+  if (explicitMaxAmt != null) {
+    const maxAmt = money(explicitMaxAmt);
     if (discountAmount.gt(maxAmt)) {
       throw new TRPCError({
         code: "FORBIDDEN",
@@ -83,9 +84,10 @@ export function assertDigitalDiscountWithinCaps(
       });
     }
   }
-  if (referenceGross.gt(0) && authority.caps.maxDiscountPercent !== null) {
+  const explicitMaxPct = authority.explicitCaps?.maxDiscountPercent;
+  if (referenceGross.gt(0) && explicitMaxPct != null) {
     const pct = discountAmount.mul(100).div(referenceGross);
-    const maxPct = new Decimal(authority.caps.maxDiscountPercent);
+    const maxPct = new Decimal(explicitMaxPct);
     if (pct.gt(maxPct)) {
       throw new TRPCError({
         code: "FORBIDDEN",
@@ -546,6 +548,13 @@ export async function prepareCheckoutSnapshot(
         referenceGrossTotal = referenceGrossTotal.plus(lineRefAfterPromo);
         manualLineDiscountGate ||= lineNeedsApproval;
       }
+      if (
+        lineNeedsApproval &&
+        actor.role !== "admin" &&
+        input.priceApprovalCapability !== VERIFIED_DIGITAL_PRICE_APPROVAL
+      ) {
+        checkoutError(`خصم «${variant.name}» يتطلب موافقة مدير`, "FORBIDDEN");
+      }
       if (!line.isGift) {
         const manualLineDiscount = Decimal.max(
           money(0),
@@ -559,13 +568,6 @@ export async function prepareCheckoutSnapshot(
             `«${variant.name}»`,
           );
         }
-      }
-      if (
-        lineNeedsApproval &&
-        actor.role !== "admin" &&
-        input.priceApprovalCapability !== VERIFIED_DIGITAL_PRICE_APPROVAL
-      ) {
-        checkoutError(`خصم «${variant.name}» يتطلب موافقة مدير`, "FORBIDDEN");
       }
       const hasExtraManualDiscount = money(priced.discountAmount).gt(
         recordedPromoDiscount,

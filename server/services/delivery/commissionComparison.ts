@@ -21,7 +21,7 @@
  *  - **P2 #8/H2 parity**: نستعمل نفس المعاملات التي يستعملها H2 في `fees.ts`:
  *    `computeCourierCommission(rules, {deliveryFee: fee, orderTotal: 0})` — تطابق حسابيّ.
  */
-import { and, desc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import Decimal from "decimal.js";
 import { courierCommissionRules, deliveryConsignments, deliveryParties, invoices } from "../../../drizzle/schema";
 import { getDb } from "../../db";
@@ -93,7 +93,7 @@ export async function commissionComparison(
       .orderBy(
         sql`CASE WHEN ${courierCommissionRules.partyId} IS NOT NULL THEN 0 ELSE 1 END`,
         sql`CASE WHEN ${courierCommissionRules.branchId} IS NOT NULL THEN 0 ELSE 1 END`,
-        desc(courierCommissionRules.id),
+        asc(courierCommissionRules.id),
       );
     const rulesInput: CourierCommissionRuleInput[] = rulesRows.map((r) => ({
       id: Number(r.id),

@@ -16,6 +16,7 @@ import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 // (أو الكاشير على الهاتف معه)، فلا مجال لرسالةٍ تصف الحالة وتقف. كلُّ رفضٍ رقميّ يذكر
 // **الرقمين والفرق واتّجاهه**، وكلُّ رفضٍ حالة يذكر **الحالة القائمة والخطوة الناقصة باسم زرّها
 // في شاشة «توصيلاتي»** («قبول الطلب» ⇐ «استلمت الطرد» ⇐ «خرج للتوصيل» ⇐ «تم التسليم»).
+import { timingSafeEqual } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { assertNotReturnDeclared, declareConsignmentReturn } from "./declaredReturn";
@@ -608,7 +609,9 @@ function assertVerifiedHandshakeOtp(
     });
   }
   const expectedOtp = computeOrderDeliveryOtp(order.orderNumber, order.createdAt);
-  if (clean !== expectedOtp) {
+  const cleanBuf = Buffer.from(clean, "utf8");
+  const expectedBuf = Buffer.from(expectedOtp, "utf8");
+  if (cleanBuf.length !== expectedBuf.length || !timingSafeEqual(cleanBuf, expectedBuf)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
@@ -759,12 +762,6 @@ export async function confirmCourierDelivery(
       });
     }
 
-    // التحقق الخادمي الالزامي من رمز التسليم السري للعميل (Delivery Handshake OTP)
-    if (order.status !== "DELIVERED") {
-      assertVerifiedHandshakeOtp(order, input.handshakeOtp, order.orderNumber);
-    } else if (input.handshakeOtp != null && input.handshakeOtp.trim() !== "") {
-      assertVerifiedHandshakeOtp(order, input.handshakeOtp, order.orderNumber);
-    }
     // يجب أن يكون مُرسَلاً (SHIPPED) أو مُسلَّماً (DELIVERED — استرداد idempotent). غيرهما: لم يُجهَّز بعد.
     if (order.status !== "SHIPPED" && order.status !== "DELIVERED") {
       throw new TRPCError({
@@ -844,6 +841,10 @@ export async function confirmCourierDelivery(
           doThis: `اختم التسليم من بطاقة الإرسالية ${cnDup.n} في «توصيلاتي»، ومنها يجري التوريد`,
         }),
       });
+    }
+
+    if (input.handshakeOtp != null && String(input.handshakeOtp).trim() !== "") {
+      assertVerifiedHandshakeOtp(order, input.handshakeOtp, order.orderNumber);
     }
 
     // القيمة المُحصَّلة تُشتقّ من **الفاتورة** (صافي − مسدَّد) لا من حالة الطلب ⇒ التأكيد idempotent
@@ -1560,10 +1561,24 @@ export async function confirmConsignmentDelivery(
           });
         assertViewedClaim(leader);
         assertViewedMembers(members.map((member) => Number(member.id)), members.length !== allMembers.length);
-        for (const member of members) {
-          const linkedOnline = await findConsignmentOnlineOrderTx(tx, member);
-          if (linkedOnline) {
-            assertVerifiedHandshakeOtp(linkedOnline, input.handshakeOtp, leader.consignmentNumber);
+        if (input.handshakeOtp != null && String(input.handshakeOtp).trim() !== "") {
+          let matchedAnyOnline = false;
+          for (const member of members) {
+            const linkedOnline = await findConsignmentOnlineOrderTx(tx, member);
+            if (linkedOnline) {
+              matchedAnyOnline = true;
+              assertVerifiedHandshakeOtp(linkedOnline, input.handshakeOtp, leader.consignmentNumber);
+            }
+          }
+          if (!matchedAnyOnline) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: appErrorMessage({
+                what: `تعذر ختم تسليم الارسالية ${leader.consignmentNumber}`,
+                why: "تم تقديم رمز تسليم سري (Handshake OTP) لارسالية غير مرتبطة بطلب متجر",
+                doThis: "احذف حقل رمز التسليم السري ووثق مصدر التأكيد الحقيقي للارسالية",
+              }),
+            });
           }
         }
         const invoiceRows = await tx
@@ -1855,14 +1870,8 @@ export async function confirmConsignmentDelivery(
           }),
         });
       }
-      if (linkedOnline) {
-        const requiresOtpVerification =
-          !input.statementWitness ||
-          input.statementWitness.kind === "STAFF_CONFIRMED" ||
-          (candidateOtp != null && String(candidateOtp).trim() !== "");
-        if (requiresOtpVerification) {
-          assertVerifiedHandshakeOtp(linkedOnline, candidateOtp, cn.consignmentNumber);
-        }
+      if (linkedOnline && candidateOtp != null && String(candidateOtp).trim() !== "") {
+        assertVerifiedHandshakeOtp(linkedOnline, candidateOtp, cn.consignmentNumber);
       }
     }
 

@@ -9,7 +9,7 @@
  * كلّ العمليّات محكومةٌ في `withTx` بمنطقٍ بسيط (لا فروع متزامنة). الفهرس `idx_courier_commission_party`
  * يخدم القراءة السريعة عند المعاينة والتسوية اللاحقة.
  */
-import { desc, eq, isNull, or, sql } from "drizzle-orm";
+import { asc, eq, isNull, or, sql } from "drizzle-orm";
 import { courierCommissionRules } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { withTx } from "../tx";
@@ -28,7 +28,7 @@ export async function listCommissionRulesForParty(tx: Pick<Tx, "select">, partyI
     .orderBy(
       sql`CASE WHEN ${courierCommissionRules.partyId} IS NOT NULL THEN 0 ELSE 1 END`,
       sql`CASE WHEN ${courierCommissionRules.branchId} IS NOT NULL THEN 0 ELSE 1 END`,
-      desc(courierCommissionRules.id),
+      asc(courierCommissionRules.id),
     );
 }
 

@@ -335,19 +335,6 @@ export async function returnConsignment(
     if (scopedBranch != null && Number(cnPreview.branchId) !== scopedBranch) {
       throw new TRPCError({ code: "FORBIDDEN", message: "الإرسالية تخصّ فرعاً آخر" });
     }
-    if (
-      (cnPreview.workOrderId != null || cnPreview.sourceType === "WORK_ORDER") &&
-      actor.workOrderDisposition == null
-    ) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: appErrorMessage({
-          what: "تعذر استلام مرتجع الارسالية المرتبطة بامر عمل",
-          why: "لم يحدد مصير امر العمل عند ارجاع الطرد (اعادته لجاهز للتسليم او الغاؤه نهائيا)",
-          doThis: "اختر مصير امر العمل من نافذة استلام المرتجع ثم اعد المحاولة",
-        }),
-      });
-    }
     const isPreviewReturnToReady =
       cnPreview.workOrderId != null && workOrderDisposition === "RETURN_TO_READY";
     if (actor.clientRequestId) {
