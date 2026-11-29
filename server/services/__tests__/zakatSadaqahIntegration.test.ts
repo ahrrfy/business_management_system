@@ -30,6 +30,7 @@ import {
   disburseMonthlySadaqahRun,
   getZakatSadaqahOverview,
   prepareMonthlySadaqahRun,
+  previewSadaqahRuleImpact,
   upsertCharityBeneficiary,
   upsertSadaqahRule,
 } from "../zakatSadaqah/sadaqahService";
@@ -2617,5 +2618,229 @@ describe("Zakat & Sadaqah Full End-to-End Accounting Integration", () => {
     expect(janAfterRetro.grossAllocated).toBe("300.00");
     expect(janAfterRetro.carryoverDeducted).toBe("100.00");
     expect(janAfterRetro.netPayable).toBe("200.00");
+  });
+
+  it("strictly excludes pre-2026-11-01 invoices paid/remitted later, rolls end-of-month unsettled courier parcels into the remittance month, and suspends/resumes prepaid dispatched invoices", async () => {
+    await seedTestCompany("ACTIVE");
+
+    await upsertSadaqahRule(
+      {
+        isActive: true,
+        mode: "PROFIT_PERCENTAGE",
+        minInvoiceAmount: "50000.00",
+        ratePercent: "5.00",
+        fixedAmount: "0.00",
+      },
+      OWNER_ACTOR,
+    );
+
+    // 1) فاتورة آجلة صادرة قبل 2026-11-01 (في 2026-10-25) وسُددت في 2026-11-08 -> مستبعدة تماماً (0.00 د.ع)
+    const octCreditInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-OCT-CREDIT-LATE-PAY",
+      total: "100000.00",
+      cost: "60000.00",
+      paidAmount: "0.00",
+      status: "PENDING",
+      effectiveDate: new Date("2026-10-25T10:00:00Z"),
+    });
+    await withTx(async (tx) => {
+      const paidAt = new Date("2026-11-08T12:00:00Z");
+      await tx
+        .update(s.invoices)
+        .set({
+          status: "PAID",
+          paidAmount: "100000.00",
+          paymentDate: paidAt,
+        })
+        .where(eq(s.invoices.id, octCreditInvId));
+      await syncInvoiceSadaqahInTx(tx, octCreditInvId, OWNER_ACTOR.userId, {
+        effectiveDate: paidAt,
+      });
+    });
+
+    // وفاتورة توصيل صادرة في 2026-10-30 ووُرّد مبلغها في 2026-11-04 -> مستبعدة تماماً (0.00 د.ع)
+    const octDeliveryInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-OCT-DELIVERY-LATE-REMIT",
+      total: "100000.00",
+      cost: "60000.00",
+      paidAmount: "100000.00",
+      status: "PAID",
+      deliveryParcelStatus: "ASSIGNED",
+      deliveryMoneyStatus: "UNSETTLED",
+      effectiveDate: new Date("2026-10-30T18:00:00Z"),
+    });
+    await withTx(async (tx) => {
+      const settledAt = new Date("2026-11-04T11:00:00Z");
+      await tx
+        .update(s.deliveryConsignments)
+        .set({
+          status: "DELIVERED",
+          parcelStatus: "DELIVERED",
+          moneyStatus: "SETTLED",
+          collectedAmount: "100000.00",
+          courierDeliveredAt: settledAt,
+          settledAt,
+        })
+        .where(eq(s.deliveryConsignments.invoiceId, octDeliveryInvId));
+      await syncInvoiceSadaqahInTx(tx, octDeliveryInvId, OWNER_ACTOR.userId, {
+        effectiveDate: settledAt,
+      });
+    });
+
+    const novOverviewAfterOct = await getZakatSadaqahOverview({
+      month: "2026-11",
+    });
+    expect(novOverviewAfterOct.effectiveStartDate).toBe("2026-11-01");
+    expect(novOverviewAfterOct.sadaqahKpi.monthNetPayable).toBe("0.00");
+    expect(novOverviewAfterOct.sadaqahKpi.qualifiedInvoicesCount).toBe(0);
+
+    // 2) طلب توصيل صادر في نهاية الشهر (2026-11-29) سُلّم للزبون في 2026-11-30 ولم يُورّد إلا في 2026-12-03
+    const eomDeliveryInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-NOV-29-COURIER-EOM",
+      total: "100000.00",
+      cost: "60000.00",
+      paidAmount: "100000.00",
+      status: "PAID",
+      deliveryParcelStatus: "ASSIGNED",
+      deliveryMoneyStatus: "UNSETTLED",
+      effectiveDate: new Date("2026-11-29T16:00:00Z"),
+    });
+
+    // سُلّم الطرد للعميل في 2026-11-30 لكن النقد ما يزال بعهدة شركة التوصيل (UNSETTLED)
+    await withTx(async (tx) => {
+      const deliveredAt = new Date("2026-11-30T19:00:00Z");
+      await tx
+        .update(s.deliveryConsignments)
+        .set({
+          parcelStatus: "DELIVERED",
+          moneyStatus: "UNSETTLED",
+          courierDeliveredAt: deliveredAt,
+        })
+        .where(eq(s.deliveryConsignments.invoiceId, eomDeliveryInvId));
+      await syncInvoiceSadaqahInTx(tx, eomDeliveryInvId, OWNER_ACTOR.userId, {
+        effectiveDate: deliveredAt,
+      });
+    });
+
+    const novOverviewBeforeRemit = await getZakatSadaqahOverview({
+      month: "2026-11",
+    });
+    expect(novOverviewBeforeRemit.sadaqahKpi.monthNetPayable).toBe("0.00");
+    expect(novOverviewBeforeRemit.sadaqahKpi.inFlightDeliveriesCount).toBe(1);
+
+    // عند توريد شركة التوصيل في بداية الشهر اللاحق (2026-12-03) تنتقل الصدقة (40,000 × 5% = 2,000 د.ع) تلقائياً إلى شهر 2026-12!
+    await withTx(async (tx) => {
+      const remittedAt = new Date("2026-12-03T10:30:00Z");
+      await tx
+        .update(s.deliveryConsignments)
+        .set({
+          status: "DELIVERED",
+          parcelStatus: "DELIVERED",
+          moneyStatus: "SETTLED",
+          collectedAmount: "100000.00",
+          settledAt: remittedAt,
+        })
+        .where(eq(s.deliveryConsignments.invoiceId, eomDeliveryInvId));
+      await syncInvoiceSadaqahInTx(tx, eomDeliveryInvId, OWNER_ACTOR.userId, {
+        effectiveDate: remittedAt,
+      });
+    });
+
+    const novOverviewAfterRemit = await getZakatSadaqahOverview({
+      month: "2026-11",
+    });
+    expect(novOverviewAfterRemit.sadaqahKpi.monthNetPayable).toBe("0.00");
+    expect(novOverviewAfterRemit.sadaqahKpi.inFlightDeliveriesCount).toBe(0);
+
+    const decOverview = await getZakatSadaqahOverview({ month: "2026-12" });
+    expect(decOverview.sadaqahKpi.monthNetPayable).toBe("2000.00");
+    expect(decOverview.sadaqahKpi.qualifiedInvoicesCount).toBe(1);
+    expect(decOverview.sadaqahKpi.totalUnpaidPoolAllMonths).toBe("2000.00");
+
+    const decPreview = await previewSadaqahRuleImpact({
+      mode: "PROFIT_PERCENTAGE",
+      minInvoiceAmount: "50000.00",
+      ratePercent: "5.00",
+      fixedAmount: "0.00",
+      month: "2026-12",
+    });
+    expect(decPreview.monthSimulation.qualifyingInvoices).toBe(1);
+    expect(decPreview.monthSimulation.estimatedMonthlySadaqah).toBe("2000.00");
+
+    // 3) فاتورة مدفوعة مسبقاً (POS PAID) في 2026-11-12 ثم أُسندت للتوصيل: تُعلّق صدقتها أثناء الطريق وتعود فور التسليم
+    const prepaidPosInvId = await createTestInvoiceWithLedger({
+      invoiceNumber: "INV-NOV-12-PREPAID-DISPATCH",
+      total: "80000.00",
+      cost: "50000.00",
+      paidAmount: "80000.00",
+      status: "PAID",
+      effectiveDate: new Date("2026-11-12T09:00:00Z"),
+    });
+    expect(
+      (await getZakatSadaqahOverview({ month: "2026-11" })).sadaqahKpi
+        .monthNetPayable,
+    ).toBe("1500.00");
+
+    let prepaidPartyId = 0;
+    await withTx(async (tx) => {
+      const [pRes] = await tx.insert(s.deliveryParties).values({
+        name: "مندوب التوصيل المسبق",
+        partyType: "INDIVIDUAL",
+        phone: "07709998888",
+      });
+      prepaidPartyId = extractInsertId(pRes);
+      await tx.insert(s.deliveryConsignments).values({
+        consignmentNumber: "CN-PREPAID-1112",
+        branchId: 1,
+        partyId: prepaidPartyId,
+        invoiceId: prepaidPosInvId,
+        sourceType: "INVOICE",
+        sourceId: prepaidPosInvId,
+        codAmount: "0.00",
+        collectedAmount: "0.00",
+        parcelStatus: "ASSIGNED",
+        moneyStatus: "NOT_APPLICABLE",
+      });
+      await syncInvoiceSadaqahInTx(tx, prepaidPosInvId, OWNER_ACTOR.userId, {
+        effectiveDate: new Date("2026-11-12T10:00:00Z"),
+      });
+    });
+
+    const novWhileInTransit = await getZakatSadaqahOverview({
+      month: "2026-11",
+    });
+    expect(novWhileInTransit.sadaqahKpi.monthNetPayable).toBe("0.00");
+    expect(novWhileInTransit.sadaqahKpi.inFlightDeliveriesCount).toBe(1);
+    expect(novWhileInTransit.sadaqahKpi.totalUnpaidPoolAllMonths).toBe(
+      "2000.00",
+    );
+
+    await withTx(async (tx) => {
+      const delivDoneAt = new Date("2026-11-14T15:00:00Z");
+      await tx
+        .update(s.deliveryConsignments)
+        .set({
+          status: "DELIVERED",
+          parcelStatus: "DELIVERED",
+          moneyStatus: "NOT_APPLICABLE",
+          courierDeliveredAt: delivDoneAt,
+        })
+        .where(eq(s.deliveryConsignments.invoiceId, prepaidPosInvId));
+      await syncInvoiceSadaqahInTx(tx, prepaidPosInvId, OWNER_ACTOR.userId, {
+        effectiveDate: delivDoneAt,
+      });
+    });
+
+    const novAfterDelivered = await getZakatSadaqahOverview({
+      month: "2026-11",
+    });
+    expect(novAfterDelivered.sadaqahKpi.monthNetPayable).toBe("1500.00");
+    expect(novAfterDelivered.sadaqahKpi.inFlightDeliveriesCount).toBe(0);
+    expect(novAfterDelivered.sadaqahKpi.totalUnpaidPoolAllMonths).toBe(
+      "3500.00",
+    );
+
+    const fullPos = await getFinancialPosition();
+    expect(fullPos.sadaqahPayable).toBe("3500.00");
   });
 });

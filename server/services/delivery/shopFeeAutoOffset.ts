@@ -21,6 +21,7 @@ import {
   deliveryRemitIntent,
 } from "./posting";
 import type { DeliveryTxActor } from "./types";
+import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 
 interface ParcelOffsetAllocation {
   consignmentId: number;
@@ -378,10 +379,14 @@ export async function autoOffsetShopDeliveryFeeOnDispatchTx(
 
   let remainingForParcels = round2(offsetAmount.minus(fromPartyFloat));
   const parcelAllocations: ParcelOffsetAllocation[] = [];
+  const affectedInvoiceIds = new Set<number>();
   for (const cand of deliveredCandidates) {
     if (remainingForParcels.lte(0)) break;
     const take = round2(Decimal.min(remainingForParcels, cand.rem));
     if (take.lte(0)) continue;
+    if (cand.row.invoiceId != null) {
+      affectedInvoiceIds.add(Number(cand.row.invoiceId));
+    }
     const newCollected = round2(
       money(cand.row.collectedAmount ?? "0").plus(take),
     );
@@ -546,6 +551,15 @@ export async function autoOffsetShopDeliveryFeeOnDispatchTx(
     payload: payload as unknown as Record<string, unknown>,
   });
 
+  if (invoiceId != null) {
+    affectedInvoiceIds.add(invoiceId);
+  }
+  for (const affectedInvId of Array.from(affectedInvoiceIds)) {
+    await syncInvoiceSadaqahInTx(tx, affectedInvId, input.actor.userId, {
+      effectiveDate: now,
+    });
+  }
+
   return { offsetAmount: toDbMoney(offsetAmount), fullySettled };
 }
 
@@ -605,6 +619,10 @@ export async function reverseAutoOffsetShopDeliveryFeeTx(
     });
   }
 
+  const revAffectedInvoiceIds = new Set<number>();
+  if (active.invoiceId != null) {
+    revAffectedInvoiceIds.add(Number(active.invoiceId));
+  }
   for (const alloc of active.parcelAllocations) {
     const amt = round2(money(alloc.amount));
     if (amt.lte(0)) continue;
@@ -615,6 +633,9 @@ export async function reverseAutoOffsetShopDeliveryFeeTx(
       .for("update")
       .limit(1);
     if (targetCn) {
+      if (targetCn.invoiceId != null) {
+        revAffectedInvoiceIds.add(Number(targetCn.invoiceId));
+      }
       const nextCollected = round2(
         Decimal.max(0, money(targetCn.collectedAmount ?? "0").minus(amt)),
       );
@@ -710,6 +731,12 @@ export async function reverseAutoOffsetShopDeliveryFeeTx(
       reason: input.reason ?? null,
     },
   });
+
+  for (const affectedInvId of Array.from(revAffectedInvoiceIds)) {
+    await syncInvoiceSadaqahInTx(tx, affectedInvId, input.actor.userId, {
+      effectiveDate: now,
+    });
+  }
 
   return { restoredAmount: toDbMoney(offsetAmount) };
 }

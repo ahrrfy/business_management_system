@@ -1,12 +1,24 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, asc, desc, eq, gt, gte, isNull, lt, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  ne,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import {
   accountingEntries,
   branches,
   charityBeneficiaries,
   charityDisbursements,
+  deliveryConsignments,
   invoices,
   receipts,
   sadaqahCarryovers,
@@ -23,6 +35,7 @@ import {
   type SadaqahRuleConfig,
 } from "../../../shared/sadaqahRuleEngine";
 import {
+  SADAQAH_EFFECTIVE_START_DATE,
   SADAQAH_EFFECTIVE_START_MONTH,
   monthDisbursementDueDate,
   type CharityBeneficiaryCategory,
@@ -41,14 +54,15 @@ import {
   type CharityPaymentMethod,
 } from "./disbursementHelper";
 import {
-  buildInvoiceSadaqahFactTx,
+  buildInvoiceSadaqahFactsBatchTx,
+  collectMonthCandidateInvoiceIdsTx,
   reconcileMonthSadaqahPoolInTx,
 } from "./invoiceHook";
 import {
   assertRolesPostingReadinessTx,
+  readCharityLiabilityBalances,
   reconcileCompanyRunInterbranchLedgerTx,
 } from "./posting";
-import { getFinancialPosition } from "../reportsFinancialService";
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -321,6 +335,71 @@ export async function upsertSadaqahRule(
           );
         }
       }
+    } else if (!existing && input.isActive) {
+      // عند التفعيل الأول للقاعدة في النطاق: نزامن تلقائياً الفواتير التامة الصادرة من 2026-11-01 فصاعداً
+      // لمرة واحدة فقط داخل معاملة الحفظ، لتبقى استعلامات العرض للقراءة الصرفة بلا أي كتابة أو أقفال.
+      const systemStartUtc = new Date(`${SADAQAH_EFFECTIVE_START_DATE}T00:00:00Z`);
+      const monthRows = await tx
+        .select({
+          invYm: sql<string>`DATE_FORMAT(${invoices.invoiceDate}, '%Y-%m')`,
+          payYm: sql<string | null>`DATE_FORMAT(${invoices.paymentDate}, '%Y-%m')`,
+        })
+        .from(invoices)
+        .where(
+          and(
+            eq(invoices.status, "PAID"),
+            gte(invoices.invoiceDate, systemStartUtc),
+            sql`(${invoices.total} - COALESCE(${invoices.returnedTotal}, 0) - COALESCE(${invoices.deliveryFee}, 0)) > ${toDbMoney(minD)}`,
+            ...(targetBranchScope != null
+              ? [eq(invoices.branchId, targetBranchScope)]
+              : []),
+          ),
+        )
+        .groupBy(
+          sql`DATE_FORMAT(${invoices.invoiceDate}, '%Y-%m')`,
+          sql`DATE_FORMAT(${invoices.paymentDate}, '%Y-%m')`,
+        );
+
+      const candidateMonths = new Set<string>();
+      for (const r of monthRows) {
+        if (r.invYm && r.invYm >= SADAQAH_EFFECTIVE_START_MONTH) {
+          candidateMonths.add(r.invYm);
+        }
+        if (r.payYm && r.payYm >= SADAQAH_EFFECTIVE_START_MONTH) {
+          candidateMonths.add(r.payYm);
+        }
+      }
+
+      for (const ym of Array.from(candidateMonths).sort()) {
+        const ymRuns = await tx
+          .select({
+            status: sadaqahMonthlyRuns.status,
+            paidAmount: sadaqahMonthlyRuns.paidAmount,
+          })
+          .from(sadaqahMonthlyRuns)
+          .where(
+            and(
+              eq(sadaqahMonthlyRuns.month, ym),
+              ...(targetBranchScope != null
+                ? [
+                    sql`(${sadaqahMonthlyRuns.branchId} IS NULL OR ${sadaqahMonthlyRuns.branchId} = ${targetBranchScope})`,
+                  ]
+                : []),
+            ),
+          );
+        const isLocked = ymRuns.some(
+          (r) => r.status === "DISBURSED" || money(r.paidAmount).gt(0),
+        );
+        if (!isLocked) {
+          await reconcileMonthSadaqahPoolInTx(
+            tx,
+            ym,
+            actor.userId,
+            targetBranchScope,
+            { forceCurrentRule: false },
+          );
+        }
+      }
     }
 
     await logAuditTx(tx, actor, {
@@ -387,7 +466,7 @@ export async function previewSadaqahRuleImpact(input: {
   );
 
   const db = getDb();
-  if (!db) {
+  if (!db || month < SADAQAH_EFFECTIVE_START_MONTH) {
     return {
       month,
       sampleEvaluation,
@@ -401,87 +480,58 @@ export async function previewSadaqahRuleImpact(input: {
     };
   }
 
-  const [y, m] = month.split("-").map(Number);
-  const start = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
-  const endExclusive = new Date(Date.UTC(y, m, 1, 0, 0, 0));
+  // قراءة مجمعة خفيفة ومفهرسة (بلا معاملة ولا أقفال ولا حلقات N+1) للفواتير التامة الصادرة من 2026-11-01 فصاعداً
+  const candidateIds = await collectMonthCandidateInvoiceIdsTx(db, {
+    month,
+    branchId: input.branchScopeId ?? null,
+    paidOnly: true,
+  });
 
-  const simulation = await db.transaction(
-    async (tx) => {
-      let scannedCompletedInvoices = 0;
-      let qualifyingInvoices = 0;
-      let protectedZeroInvoices = 0;
-      let belowThresholdInvoices = 0;
-      let estimatedD = money(0);
-      let cursorId = 0;
-      const BATCH_SIZE = 500;
+  let scannedCompletedInvoices = 0;
+  let qualifyingInvoices = 0;
+  let protectedZeroInvoices = 0;
+  let belowThresholdInvoices = 0;
+  let estimatedD = money(0);
+  const CHUNK_SIZE = 500;
 
-      while (true) {
-        const invRows = await tx
-          .select({ id: invoices.id })
-          .from(invoices)
-          .where(
-            and(
-              gt(invoices.id, cursorId),
-              eq(invoices.status, "PAID"),
-              gte(
-                sql`COALESCE(${invoices.paymentDate}, ${invoices.invoiceDate})`,
-                start,
-              ),
-              lt(
-                sql`COALESCE(${invoices.paymentDate}, ${invoices.invoiceDate})`,
-                endExclusive,
-              ),
-              ...(input.branchScopeId != null
-                ? [eq(invoices.branchId, input.branchScopeId)]
-                : []),
-            ),
-          )
-          .orderBy(asc(invoices.id))
-          .limit(BATCH_SIZE);
-
-        if (invRows.length === 0) {
-          break;
-        }
-
-        for (const row of invRows) {
-          cursorId = Number(row.id);
-          const built = await buildInvoiceSadaqahFactTx(tx, cursorId);
-          if (!built) continue;
-          const ev = evaluateInvoiceSadaqah(built.fact, candidateRule);
-          if (ev.status === "NOT_COMPLETED" || ev.status === "RETURNED_DROPPED") {
-            continue;
-          }
-          scannedCompletedInvoices += 1;
-          if (ev.status === "ELIGIBLE_ACCRUED") {
-            qualifyingInvoices += 1;
-            estimatedD = estimatedD.plus(money(ev.allocatedAmount));
-          } else if (ev.status === "PROTECTED_ZERO") {
-            protectedZeroInvoices += 1;
-          } else if (ev.status === "BELOW_THRESHOLD") {
-            belowThresholdInvoices += 1;
-          }
-        }
-
-        if (invRows.length < BATCH_SIZE) {
-          break;
-        }
+  for (let offset = 0; offset < candidateIds.length; offset += CHUNK_SIZE) {
+    const chunk = candidateIds.slice(offset, offset + CHUNK_SIZE);
+    const factsMap = await buildInvoiceSadaqahFactsBatchTx(db, chunk);
+    for (const invId of chunk) {
+      const built = factsMap.get(invId);
+      if (
+        !built ||
+        built.invoiceDateStr < SADAQAH_EFFECTIVE_START_DATE ||
+        built.completionMonth !== month
+      ) {
+        continue;
       }
-
-      return {
-        scannedCompletedInvoices,
-        qualifyingInvoices,
-        protectedZeroInvoices,
-        belowThresholdInvoices,
-        estimatedMonthlySadaqah: toDbMoney(round2(estimatedD)),
-      };
-    },
-    { accessMode: "read only", isolationLevel: "repeatable read" },
-  );
+      const ev = evaluateInvoiceSadaqah(built.fact, candidateRule);
+      if (ev.status === "NOT_COMPLETED" || ev.status === "RETURNED_DROPPED") {
+        continue;
+      }
+      scannedCompletedInvoices += 1;
+      if (ev.status === "ELIGIBLE_ACCRUED") {
+        qualifyingInvoices += 1;
+        estimatedD = estimatedD.plus(money(ev.allocatedAmount));
+      } else if (ev.status === "PROTECTED_ZERO") {
+        protectedZeroInvoices += 1;
+      } else if (ev.status === "BELOW_THRESHOLD") {
+        belowThresholdInvoices += 1;
+      }
+    }
+  }
 
   return {
     month,
     sampleEvaluation,
-    monthSimulation: simulation,
+    monthSimulation: {
+      scannedCompletedInvoices,
+      qualifyingInvoices,
+      protectedZeroInvoices,
+      belowThresholdInvoices,
+      estimatedMonthlySadaqah: toDbMoney(round2(estimatedD)),
+    },
   };
 }
 
@@ -1653,6 +1703,7 @@ export async function getZakatSadaqahOverview(input?: {
     return {
       month,
       effectiveStartMonth: SADAQAH_EFFECTIVE_START_MONTH,
+      effectiveStartDate: SADAQAH_EFFECTIVE_START_DATE,
       disbursementDueDate,
       rule,
       sadaqahKpi: {
@@ -1662,6 +1713,7 @@ export async function getZakatSadaqahOverview(input?: {
         totalUnpaidPoolAllMonths: "0.00",
         qualifiedInvoicesCount: 0,
         protectedInvoicesCount: 0,
+        inFlightDeliveriesCount: 0,
         currentRunId: null as number | null,
         currentRunStatus: null as string | null,
         currentRunPaidAmount: "0.00",
@@ -1681,48 +1733,7 @@ export async function getZakatSadaqahOverview(input?: {
     };
   }
 
-  // مزامنة تلقائية لأي فواتير تامة البيع في الشهر الفعال (بدءاً من 2026-11) لم تُقيد بعد
-  if (rule.isActive && month >= SADAQAH_EFFECTIVE_START_MONTH) {
-    const [y, m] = month.split("-").map(Number);
-    const start = new Date(Date.UTC(y!, m! - 1, 1, 0, 0, 0));
-    const endExclusive = new Date(Date.UTC(y!, m!, 1, 0, 0, 0));
-    const [unsynced] = await db
-      .select({ id: invoices.id })
-      .from(invoices)
-      .leftJoin(
-        sadaqahInvoiceAllocations,
-        eq(sadaqahInvoiceAllocations.invoiceId, invoices.id),
-      )
-      .where(
-        and(
-          eq(invoices.status, "PAID"),
-          isNull(sadaqahInvoiceAllocations.id),
-          gte(
-            sql`COALESCE(${invoices.paymentDate}, ${invoices.invoiceDate})`,
-            start,
-          ),
-          lt(
-            sql`COALESCE(${invoices.paymentDate}, ${invoices.invoiceDate})`,
-            endExclusive,
-          ),
-          ...(input?.branchId != null
-            ? [eq(invoices.branchId, input.branchId)]
-            : []),
-        ),
-      )
-      .limit(1);
-    if (unsynced) {
-      await withTx((tx) =>
-        reconcileMonthSadaqahPoolInTx(
-          tx,
-          month,
-          null,
-          input?.branchId ?? null,
-        ),
-      );
-    }
-  }
-
+  // استعلامات قراءة صرفة ومفهرسة على اتصال واحد بلا معاملات ولا أقفال ولا فحص مركز مالي شامل
   const branchFilter =
     input?.branchId != null
       ? eq(sadaqahInvoiceAllocations.branchId, input.branchId)
@@ -1756,10 +1767,41 @@ export async function getZakatSadaqahOverview(input?: {
       ),
     );
 
-  const finPos = await getFinancialPosition({
-    branchId: input?.branchId,
-    verify: false,
+  const charityBalances = await readCharityLiabilityBalances(db, {
+    branchId: input?.branchId ?? null,
   });
+
+  let inFlightDeliveriesCount = 0;
+  if (rule.isActive) {
+    const systemStartUtc = new Date(`${SADAQAH_EFFECTIVE_START_DATE}T00:00:00Z`);
+    const minInvoiceD = money(rule.minInvoiceAmount);
+    const [inFlightRow] = await db
+      .select({
+        cnt: sql<number>`COUNT(DISTINCT ${invoices.id})`,
+      })
+      .from(deliveryConsignments)
+      .innerJoin(invoices, eq(invoices.id, deliveryConsignments.invoiceId))
+      .where(
+        and(
+          gte(invoices.invoiceDate, systemStartUtc),
+          notInArray(invoices.status, ["CANCELLED", "RETURNED", "SUPERSEDED"]),
+          notInArray(deliveryConsignments.parcelStatus, [
+            "CANCELLED",
+            "RETURNED",
+            "FAILED",
+          ]),
+          or(
+            ne(deliveryConsignments.parcelStatus, "DELIVERED"),
+            inArray(deliveryConsignments.moneyStatus, ["UNSETTLED", "PARTIAL"]),
+          ),
+          sql`(${invoices.total} - COALESCE(${invoices.returnedTotal}, 0) - COALESCE(${invoices.deliveryFee}, 0)) > ${toDbMoney(minInvoiceD)}`,
+          ...(input?.branchId != null
+            ? [eq(invoices.branchId, input.branchId)]
+            : []),
+        ),
+      );
+    inFlightDeliveriesCount = Number(inFlightRow?.cnt ?? 0);
+  }
 
   const [currentRun] = await db
     .select()
@@ -1811,7 +1853,7 @@ export async function getZakatSadaqahOverview(input?: {
   });
 
   const openCarryD = money(carryRow?.openCarry ?? "0.00");
-  const totalUnpaidPoolD = Decimal.max(0, money(finPos.sadaqahPayable ?? "0"));
+  const totalUnpaidPoolD = Decimal.max(0, charityBalances.sadaqahPayable);
 
   const sadaqahYtdD = money(ytdRow?.sadaqahYtd ?? "0");
   const zakatYtdD = allowCompanyZakat
@@ -1821,6 +1863,7 @@ export async function getZakatSadaqahOverview(input?: {
   return {
     month,
     effectiveStartMonth: SADAQAH_EFFECTIVE_START_MONTH,
+    effectiveStartDate: SADAQAH_EFFECTIVE_START_DATE,
     disbursementDueDate,
     rule,
     sadaqahKpi: {
@@ -1837,6 +1880,7 @@ export async function getZakatSadaqahOverview(input?: {
       totalUnpaidPoolAllMonths: toDbMoney(round2(totalUnpaidPoolD)),
       qualifiedInvoicesCount: Number(monthStats?.qualifiedCount ?? 0),
       protectedInvoicesCount: Number(monthStats?.protectedCount ?? 0),
+      inFlightDeliveriesCount,
       currentRunId: currentRun ? Number(currentRun.id) : null,
       currentRunStatus: currentRun?.status ?? null,
       currentRunPaidAmount: currentRun ? String(currentRun.paidAmount) : "0.00",

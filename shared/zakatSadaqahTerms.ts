@@ -10,11 +10,12 @@
 import type { Term } from "./terms";
 
 /**
- * الشهر الرسمي لبدء سريان منظومة الصدقة الجارية التلقائية (تشرين الثاني / نوفمبر 2026).
- * كل الفواتير التامة البيع اعتباراً من هذا الشهر (2026-11-01 فصاعداً) مشمولة بالاحتساب والصرف نهاية الشهر،
- * ولا يُرجع بأثر رجعي لأي شهر يسبق 2026-11.
+ * الشهر والتاريخ الرسميان لبدء سريان منظومة الصدقة الجارية التلقائية (2026-11-01 فصاعداً).
+ * تُحتسب فقط الفواتير الصادرة اعتباراً من 2026-11-01 متى اكتمل بيعها وتحصيلها وتوريدها،
+ * وتُستبعد كلياً أي فاتورة أُصدرت قبل 2026-11-01 حتى لو حُصّلت لاحقاً.
  */
 export const SADAQAH_EFFECTIVE_START_MONTH = "2026-11";
+export const SADAQAH_EFFECTIVE_START_DATE = "2026-11-01";
 
 export const CHARITY_PAYMENT_METHODS = ["CASH", "TRANSFER", "CARD", "WALLET"] as const;
 export type CharityPaymentMethodCode = (typeof CHARITY_PAYMENT_METHODS)[number];

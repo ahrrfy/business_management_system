@@ -17,7 +17,10 @@ import { notify } from "@/lib/notify";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
-import type { ZakatWorksheetLine } from "@shared/zakatCalculator";
+import {
+  computeZakatAssessment,
+  type ZakatWorksheetLine,
+} from "@shared/zakatCalculator";
 import {
   ZAKAT_CALENDAR_TERMS,
   ZAKAT_EQUITY_SOURCE_TERMS,
@@ -82,18 +85,23 @@ export function ZakatAnnualWorksheetView({
     [assessmentsQuery.data, viewingCertId],
   );
 
+  // استعلام اللقطة المحاسبية يرتبط حصراً بمعرف المسودة وتاريخ الحول — وتُحسب الخيارات وسعر الذهب محلياً في 0ms!
   const previewQuery = trpc.zakatSadaqah.zakatPreview.useQuery(
     {
       draftId: useLiveSnapshot ? null : draftId,
       asOfDate,
-      calendarType,
-      goldPrice24kIqd,
-      inventoryValuationMode,
-      manualInventoryAdjustmentIqd: manualInvAdj || "0",
-      doubtfulReceivablesDeductionIqd: doubtfulAr || "0",
-      equitySourceRole,
+      calendarType: "HIJRI",
+      goldPrice24kIqd: "135000",
+      inventoryValuationMode: "SELLING_PRICE",
+      manualInventoryAdjustmentIqd: "0",
+      doubtfulReceivablesDeductionIqd: "0",
+      equitySourceRole: "RETAINED_EARNINGS",
     },
-    { enabled: validGold && viewingCert == null },
+    {
+      enabled: viewingCert == null,
+      staleTime: 60_000,
+      placeholderData: (prev) => prev,
+    },
   );
 
   const saveDraftMutation = trpc.zakatSadaqah.saveZakatDraft.useMutation({
@@ -133,12 +141,33 @@ export function ZakatAnnualWorksheetView({
     onError: (err) => notify.err(err),
   });
 
-  const calc = viewingCert
-    ? viewingCert.calculationJson
-    : previewQuery.data?.calculation;
   const snap = viewingCert
     ? viewingCert.snapshotJson
     : previewQuery.data?.snapshot;
+
+  const calc = useMemo(() => {
+    if (viewingCert) return viewingCert.calculationJson;
+    if (!snap || !validGold) return previewQuery.data?.calculation;
+    return computeZakatAssessment(snap, {
+      calendarType,
+      goldPrice24kIqd,
+      inventoryValuationMode,
+      manualInventoryAdjustmentIqd: manualInvAdj || "0",
+      doubtfulReceivablesDeductionIqd: doubtfulAr || "0",
+      equitySourceRole,
+    });
+  }, [
+    viewingCert,
+    snap,
+    validGold,
+    previewQuery.data?.calculation,
+    calendarType,
+    goldPrice24kIqd,
+    inventoryValuationMode,
+    manualInvAdj,
+    doubtfulAr,
+    equitySourceRole,
+  ]);
 
   const printZakatCalculation = useCallback(
     (
