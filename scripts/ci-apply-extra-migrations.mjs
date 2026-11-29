@@ -172,8 +172,6 @@ const EXTRA_MIGRATIONS = [
   // ٣١/٨/٢٦: db:push ينشئ العمود والجدول لكنه لا ينشئ trigger نسخة أمر الشغل.
   // إعادة التطبيق idempotent وتضمن أن كل كاتب قديم أو جديد يرفع version مركزياً.
   "drizzle/migrations/0298_work_order_control_requests.sql",
-  // ٣١/٨/٢٦: جداول نسخ التصميم/الاعتماد CREATE IF NOT EXISTS؛ يلزم تطبيقها أيضاً بعد db:push.
-  "drizzle/migrations/0299_work_order_design_approvals.sql",
   // ٣١/٨/٢٦: مراجعات PO وطلبات الشراء؛ يعيد بناء trigger النسخة بعد db:push.
   "drizzle/migrations/0300_purchase_order_revisions_requisitions.sql",
   // ٣١/٨/٢٦: إذن الاستلام المستقل/GRNI وعكسه؛ يعيد trigger النسخة ويرحّل القيود القديمة بصدق.
