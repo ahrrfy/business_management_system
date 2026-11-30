@@ -15,7 +15,7 @@ export function useReceptionCheckoutCharges(input:{branchId:number;shiftId?:numb
   const [last,setLast]=useState<SavedCheckout>();
   const current=useRef(input);current.current=input;
   const amount=checkoutExtraTotal(input.value);
-  function committed(result:Partial<CheckoutChargesResult>,token:string,ownReservation=false){const saved=savedCheckout(result,token);if(saved){setLast(saved);const p=Promise.resolve(printCheckoutAllocationReceipt(saved.result,token));if(ownReservation)void p.catch(()=>{}).finally(()=>releaseReservedPrintWindow());else void p.catch(()=>{});}else if(ownReservation)releaseReservedPrintWindow();}
+  function committed(result:Partial<CheckoutChargesResult>,token:string,ownReservation=false,skipPrint=false){const saved=savedCheckout(result,token);if(saved){setLast(saved);if(!skipPrint){const p=Promise.resolve(printCheckoutAllocationReceipt(saved.result,token));if(ownReservation)void p.catch(()=>{}).finally(()=>releaseReservedPrintWindow());else void p.catch(()=>{});}else if(ownReservation)releaseReservedPrintWindow();}else if(ownReservation)releaseReservedPrintWindow();}
   async function submitOnly(args:{payments?:TenderPayment[];method:string;payInput:string;proof:ReceptionDeliveryFeeTender|null;confirmed:boolean}){
     if(input.disabled||mutation.isPending||!input.shiftId)return;
     if(!args.confirmed){notify.err("أكّد نجاح عملية القبض الحالية لدى المزوّد أولاً");return;}

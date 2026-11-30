@@ -388,6 +388,7 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
         });
       }
       const hasCashLeg = legs.some((leg) => leg.method === "CASH");
+      const hasCardLeg = legs.some((leg) => leg.method === "CARD");
       let prelockedShiftId: number | null = null;
       if (hasCashLeg) {
         prelockedShiftId =
@@ -409,7 +410,7 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           cashBucket: "DRAWER",
           shiftId: prelockedShiftId,
         });
-      } else if (input.shiftId != null) {
+      } else if (hasCardLeg && input.shiftId != null) {
         const sRows = await tx
           .select()
           .from(shifts)
@@ -431,7 +432,7 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
             Number(invPreview.branchId),
           );
         }
-      } else {
+      } else if (hasCardLeg) {
         prelockedShiftId = await openShiftIdTx(
           tx,
           actor.userId,
@@ -618,7 +619,7 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           const rRes = await tx.insert(receipts).values({
             invoiceId: input.invoiceId,
             branchId: Number(inv.branchId),
-            shiftId,
+            shiftId: leg.method === "CASH" || leg.method === "CARD" ? shiftId : null,
             // cashBucket=DRAWER للنقد، NULL لغير النقد — مرآة لـcreateSale ولـvoucherService.
             cashBucket: leg.method === "CASH" ? "DRAWER" : null,
             direction: "IN",

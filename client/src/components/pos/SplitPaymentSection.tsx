@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { AlertTriangle, Banknote, Split, X } from "lucide-react";
+import { isPosPaymentMethodEnabled } from "@shared/posPaymentPolicy";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { D } from "@/lib/money";
 import { MoneyInput } from "@/components/form/MoneyInput";
@@ -44,6 +46,14 @@ export function SplitPaymentSection({
   splitNonCashOverpay = false,
   deliveryFeeHeld = 0,
 }: SplitPaymentSectionProps) {
+  useEffect(() => {
+    for (const leg of paymentLegs) {
+      if (!isPosPaymentMethodEnabled(leg.method)) {
+        onUpdateLeg(leg.id, { method: "CARD", paymentRef: "" });
+      }
+    }
+  }, [paymentLegs, onUpdateLeg]);
+
   if (paymentLegs.length === 0) {
     return (
       <div style={{ padding: "2px 11px 2px", flexShrink: 0, display: "flex" }}>

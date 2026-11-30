@@ -918,7 +918,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
             return committed;
           })()
         : await checkoutM.mutateAsync(directCheckoutPayload);
-      checkoutCommitted = true; extraCheckout.committed(result,reqIdRef.current);
+      checkoutCommitted = true; extraCheckout.committed(result,reqIdRef.current,false,Boolean(opts.skipPrint));
 
       const invoiceId = result.regularSale?.invoiceId ?? result.printSale?.invoiceId ?? null;
       const createdWoIds = result.workOrders.map((order) => order.workOrderId);

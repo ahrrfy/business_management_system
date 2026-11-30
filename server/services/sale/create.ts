@@ -103,6 +103,7 @@ import { mixedAwarePaymentMethod } from "./payment";
 import { paymentAssetRole } from "./paymentPosting";
 import { userNameSnapshot } from "../userSnapshot";
 import { assertInboundPaymentMethodEnabled } from "../inboundPaymentPolicy";
+import { assertPosPaymentMethodEnabled } from "../posPaymentPolicy";
 import { lockMaterializedCashReceiptSourceForWrite } from "../cash/cashAvailability";
 import {
   checkIdempotency,
@@ -458,7 +459,11 @@ async function createSaleInTxInner(
   }
   // نواة الفاتورة هي حدّ الأمان الأخير: لا نعتمد على راوتر أو marker لإثبات قبض خارجي.
   for (const leg of rawPaymentLegs) {
-    assertInboundPaymentMethodEnabled(leg.method);
+    if (input.sourceType === "ORDER") {
+      assertInboundPaymentMethodEnabled(leg.method);
+    } else {
+      assertPosPaymentMethodEnabled(leg.method);
+    }
     if (hasExplicitLegs && money(leg.amount).lte(0)) {
       throw new TRPCError({
         code: "BAD_REQUEST",
