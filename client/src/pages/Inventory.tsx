@@ -603,8 +603,7 @@ export default function Inventory() {
                 key: "moves",
                 kind: "view",
                 label: "حركات المنتج",
-                // شاشة الحركات تقرأ ?q= من URL فتفتح مفلترة على SKU
-                href: `/inventory-movements?q=${encodeURIComponent(r.sku)}`,
+                href: `/inventory-movements?variantId=${r.variantId}`,
                 gate: { module: "inventory", level: "READ" },
               },
             ]}

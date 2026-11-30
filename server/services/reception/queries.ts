@@ -9,6 +9,7 @@
 import { and, desc, eq, gte, inArray, isNull, like, ne, or, sql, type SQL } from "drizzle-orm";
 import { normalizeKnownSystemBarcode } from "@shared/barcodeScanner";
 import { stripDocPrefix } from "@shared/documentNumber";
+import { digitsArabicToLatin } from "@shared/numberNormalize";
 import {
   customers,
   deliveryConsignments,
@@ -57,10 +58,9 @@ export async function listReceptionInvoices(input: ReceptionInvoiceQueueInput) {
   ];
   if (input.shiftIds && input.shiftIds.length > 0) {
     baseConds.push(inArray(invoices.shiftId, input.shiftIds));
-  } else {
+  } else if (input.sinceDays != null) {
     // حدّ اليوم بإطار businessDay (UTC) — لا مكوّنات محلية (حارس check:date-boundaries).
-    const sinceDays = input.sinceDays ?? 7;
-    baseConds.push(gte(invoices.invoiceDate, new Date(utcTodayStart().getTime() - sinceDays * 86_400_000)));
+    baseConds.push(gte(invoices.invoiceDate, new Date(utcTodayStart().getTime() - input.sinceDays * 86_400_000)));
   }
 
   switch (input.paymentState ?? "ALL") {
@@ -77,7 +77,32 @@ export async function listReceptionInvoices(input: ReceptionInvoiceQueueInput) {
       baseConds.push(eq(invoices.status, "PAID"));
       break;
   }
-  if (input.method) baseConds.push(eq(invoices.paymentMethod, input.method));
+  if (input.method) {
+    const pm = input.method;
+    baseConds.push(
+      sql`(
+        ${invoices.paymentMethod} = ${pm}
+        OR EXISTS (
+          SELECT 1 FROM \`receipts\` r_pm
+          WHERE r_pm.\`invoiceId\` = ${invoices.id}
+            AND r_pm.\`direction\` = 'IN'
+            AND r_pm.\`receiptStatus\` = 'COMPLETED'
+            AND r_pm.\`receiptApprovalStatus\` = 'APPROVED'
+            AND r_pm.\`paymentMethod\` = ${pm}
+            AND (r_pm.\`referenceNumber\` IS NULL OR r_pm.\`referenceNumber\` NOT LIKE 'DLV-FEE-%')
+        )
+        OR EXISTS (
+          SELECT 1 FROM \`orderPayments\` op_pm
+          WHERE op_pm.\`orderPayKind\` = 'APPLICATION'
+            AND op_pm.\`orderPayMethod\` = ${pm}
+            AND (
+              (op_pm.\`orderPayAppliedKind\` = 'INVOICE' AND op_pm.\`appliedId\` = ${invoices.id})
+              OR (op_pm.\`orderPayAppliedKind\` = 'WORKORDER' AND ${workOrders.id} IS NOT NULL AND op_pm.\`appliedId\` = ${workOrders.id})
+            )
+        )
+      )`,
+    );
+  }
 
   switch (input.deliveryState ?? "ALL") {
     case "NOT_DISPATCHED":
@@ -91,8 +116,9 @@ export async function listReceptionInvoices(input: ReceptionInvoiceQueueInput) {
       break;
   }
 
-  const q = input.q?.trim();
-  if (q) {
+  const rawQ = input.q?.trim();
+  if (rawQ) {
+    const q = digitsArabicToLatin(rawQ).trim();
     const pat = `%${escLike(q)}%`;
     const normalized = normalizeKnownSystemBarcode(q).trim();
     const pipeSegment = normalized.includes("|")
@@ -112,6 +138,7 @@ export async function listReceptionInvoices(input: ReceptionInvoiceQueueInput) {
       like(workOrders.orderNumber, pat),
       strippedPat ? like(workOrders.orderNumber, strippedPat) : undefined,
       like(invoices.sourceId, pat),
+      sql`EXISTS (SELECT 1 FROM \`receipts\` r_q WHERE r_q.\`invoiceId\` = ${invoices.id} AND r_q.\`referenceNumber\` LIKE ${pat} ESCAPE '!')`,
     );
     if (cond) baseConds.push(cond);
   }

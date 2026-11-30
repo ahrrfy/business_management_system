@@ -6,10 +6,10 @@ import { DeliveryFeePaymentSummary } from "./DeliveryFeePaymentSummary";
 
 import { useMediaQuery } from "@/hooks/useMobile";
 import { useEffect, useState } from "react";
-import { Check, X, AlertTriangle, Banknote, ChevronDown, ChevronUp, Send, Wallet, Calculator } from "lucide-react";
+import { Check, X, AlertTriangle, Banknote, ChevronDown, ChevronUp, Calculator } from "lucide-react";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
-import { POS_EXTERNAL_PAYMENT_PROOF_HINT } from "@shared/posPaymentPolicy";
+import { POS_EXTERNAL_PAYMENT_PROOF_HINT, isPosPaymentMethodEnabled } from "@shared/posPaymentPolicy";
 import { normalizeNumberInput } from "@shared/numberNormalize";
 import { type PaymentMethod, type NumMode, QUICK_AMTS, fmt, type PosColors as C } from "./posShared";
 import { PaymentTotals } from "./PaymentTotals";
@@ -42,6 +42,7 @@ export interface PaymentPanelProps {
   numMode: NumMode; setNumMode: (m: NumMode) => void;
   numPress: (k: string) => void;
   onPay: () => void; onQuickPay: () => void;
+  onSaveOnly?: () => void; saveOnlyDisabled?: boolean; saveOnlyDisabledReason?: string;
   cartLen: number; selId: number | null;
   isPending: boolean; canPay: boolean; hasCustomer: boolean;
   saleError: string | null; onDismissError: () => void;
@@ -55,7 +56,7 @@ export interface PaymentPanelProps {
   splitPayment?: Omit<SplitPaymentSectionProps, "C" | "total" | "cartLen">;
 }
 
-export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoiceDiscountPct, setInvoiceDiscountPct, invoiceDiscountAllowed, effectiveHeaderCapPct, cashRoundingDelta, payInput, setPayInput, paid, change, credit, isChange, isOwing, method, setMethod, paymentRef, setPaymentRef, externalPaymentConfirmed, externalPaymentPending, onConfirmExternalPayment, dueDate, setDueDate, numMode, setNumMode, numPress, onPay, onQuickPay, cartLen, isPending, canPay, hasCustomer, isCreditBlocked = false, saleError, onDismissError, stacked, couponInput, couponCode, couponLabel, setCouponInput, onApplyCoupon, onClearCoupon, couponPending, deliveryFeeHeld = 0, feeMethod, codMode = false, invoiceDiscountType, invoiceDiscountValue, onInvoiceDiscountChange, maxDiscountAmount, splitPayment,
+export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoiceDiscountPct, setInvoiceDiscountPct, invoiceDiscountAllowed, effectiveHeaderCapPct, cashRoundingDelta, payInput, setPayInput, paid, change, credit, isChange, isOwing, method, setMethod, paymentRef, setPaymentRef, externalPaymentConfirmed, externalPaymentPending, onConfirmExternalPayment, dueDate, setDueDate, numMode, setNumMode, numPress, onPay, onQuickPay, onSaveOnly, saveOnlyDisabled, saveOnlyDisabledReason, cartLen, isPending, canPay, hasCustomer, isCreditBlocked = false, saleError, onDismissError, stacked, couponInput, couponCode, couponLabel, setCouponInput, onApplyCoupon, onClearCoupon, couponPending, deliveryFeeHeld = 0, feeMethod, codMode = false, invoiceDiscountType, invoiceDiscountValue, onInvoiceDiscountChange, maxDiscountAmount, splitPayment,
   extraChargesSlot,chargeOnlyDue,
 }: PaymentPanelProps) {
   const isSplitPayment = (splitPayment?.paymentLegs.length ?? 0) > 0;
@@ -69,6 +70,12 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
     } catch { setDisplayPay(payInput); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [payInput]);
+  useEffect(() => {
+    if (!isPosPaymentMethodEnabled(method)) {
+      setMethod("CARD");
+      setPaymentRef("");
+    }
+  }, [method, setMethod, setPaymentRef]);
   const [couponOpen, setCouponOpen] = useState(false);
   const showCoupon = !!couponCode || couponOpen;
   const [numpadOpen, setNumpadOpen] = useState<boolean>(() => {
@@ -96,16 +103,20 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
   const HU = stacked ? "vh" : "cqh";
   const fluid = (min: number, ratio: number, max: number) => `clamp(${min}px, ${ratio}${HU}, ${max}px)`;
 
-  const payMethodStyle = (active: boolean, disabled = false): React.CSSProperties => ({
-    flex: 1, minWidth: 0, display: "flex", flexDirection: "row" as const, alignItems: "center", justifyContent: "center",
-    gap: 4, height: fluid(32, 4.4, 38), fontSize: dense ? 12 : 12.5, fontWeight: 800,
-    border: `2px solid ${active ? C.primary : C.border}`,
-    borderRadius: 8, cursor: disabled ? "not-allowed" : "pointer", fontFamily: "inherit",
-    background: active ? C.primary : C.card, color: active ? C.primaryFg : C.fg,
-    transition: "background .1s, color .1s, border-color .1s, box-shadow .1s", userSelect: "none" as const,
-    boxShadow: active ? `0 2px 8px color-mix(in oklch, ${C.primary} 28%, transparent)` : "none",
-    opacity: disabled ? 0.55 : 1,
-  });
+  const payMethodStyle = (kind: "CASH" | "CARD", active: boolean, disabled = false): React.CSSProperties => {
+    const tone = kind === "CASH" ? C.cash : C.cardPay;
+    const soft = kind === "CASH" ? C.cashSoft : C.cardPaySoft;
+    return {
+      flex: 1, minWidth: 0, display: "flex", flexDirection: "row" as const, alignItems: "center", justifyContent: "center",
+      gap: 6, height: fluid(36, 4.8, 42), fontSize: dense ? 13 : 13.5, fontWeight: 900,
+      border: `2px solid ${active ? tone : `color-mix(in oklch, ${tone} 42%, ${C.border})`}`,
+      borderRadius: 9, cursor: disabled ? "not-allowed" : "pointer", fontFamily: "inherit",
+      background: active ? tone : soft, color: active ? "#ffffff" : tone,
+      transition: "background .12s, color .12s, border-color .12s, box-shadow .12s", userSelect: "none" as const,
+      boxShadow: active ? `0 3px 10px color-mix(in oklch, ${tone} 35%, transparent)` : "none",
+      opacity: disabled ? 0.55 : 1,
+    };
+  };
 
   const modeLabel = numMode === "QTY"  ? "الكمية — المنتج المحدد"
     : numMode === "DISC" ? "خصم % على المنتج"
@@ -154,21 +165,15 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", scrollbarWidth: "thin" }}>
       {extraChargesSlot}
 
-      {/* طريقة الدفع — ٤ أزرار متساوية في صفٍّ واحد بأعلى اللوحة لسرعة الاختيار */}
+      {/* طريقة الدفع — زرّان بارزان بألوان مميزة (نقدي أخضر زمردي / بطاقة أزرق ملكي) */}
       {!isSplitPayment && (
-      <div style={{ padding: "4px 11px 2px", flexShrink: 0 }}>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 5 }}>
-          <button type="button" style={payMethodStyle(method === "CASH")}     onClick={() => setMethod("CASH")}>
-            <Banknote aria-hidden size={16} />نقدي
+      <div style={{ padding: "5px 11px 3px", flexShrink: 0 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 7 }}>
+          <button type="button" style={payMethodStyle("CASH", method === "CASH")} onClick={() => setMethod("CASH")}>
+            <Banknote aria-hidden size={18} /><span>نقدي</span>
           </button>
-          <button type="button" style={{ ...payMethodStyle(method === "CARD"), gap: 3, paddingInline: 2 }} onClick={() => setMethod("CARD")}>
-            <CardBrandLogos size="xs" pill={method === "CARD"} className="min-w-0 shrink px-0.5 py-0" imgClassName="h-3 w-auto max-w-[30px]" /><span style={{ whiteSpace: "nowrap" }}>بطاقة</span>
-          </button>
-          <button type="button" style={payMethodStyle(method === "TRANSFER")} onClick={() => setMethod("TRANSFER")}>
-            <Send aria-hidden size={16} />تحويل
-          </button>
-          <button type="button" style={payMethodStyle(method === "WALLET")}   onClick={() => setMethod("WALLET")}>
-            <Wallet aria-hidden size={16} />محفظة
+          <button type="button" style={payMethodStyle("CARD", method === "CARD")} onClick={() => setMethod("CARD")}>
+            <CardBrandLogos size="xs" pill={method === "CARD"} className="min-w-0 shrink px-1 py-0.5" imgClassName="h-3.5 w-auto max-w-[34px]" /><span style={{ whiteSpace: "nowrap" }}>بطاقة</span>
           </button>
         </div>
         {method !== "CASH" && (
@@ -371,6 +376,7 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
         canPay={canPay} isPending={isPending} hasCustomer={hasCustomer}
         method={method} externalPaymentConfirmed={externalPaymentConfirmed}
         onPay={onPay} onQuickPay={onQuickPay}
+        onSaveOnly={onSaveOnly} saveOnlyDisabled={saveOnlyDisabled} saveOnlyDisabledReason={saveOnlyDisabledReason}
         onEnableSplit={!isSplitPayment && splitPayment ? splitPayment.onEnableSplit : undefined}
       />
     </div>

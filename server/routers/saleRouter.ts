@@ -37,7 +37,8 @@ import {
 import { alias } from "drizzle-orm/mysql-core";
 import { paginateKeyset, countIfOffset } from "../lib/paginateKeyset";
 import { escLike } from "../lib/sqlLike";
-import { normalizeSearchText } from "@shared/searchNormalize";
+import { digitsArabicToLatin } from "@shared/numberNormalize";
+import { normalizeSearchText, tokenizeSearchQuery } from "@shared/searchNormalize";
 import { stripDocPrefix } from "@shared/documentNumber";
 import {
   DEAD_INVOICE_STATUSES,
@@ -898,12 +899,46 @@ export function buildSalesListConds(
         );
     }
   }
-  if (input?.paymentMethod)
-    conds.push(
-      input.paymentMethod === "NONE"
-        ? isNull(invoices.paymentMethod)
-        : eq(invoices.paymentMethod, input.paymentMethod),
-    );
+  if (input?.paymentMethod) {
+    const pm = input.paymentMethod;
+    if (pm === "NONE") {
+      conds.push(
+        and(
+          isNull(invoices.paymentMethod),
+          or(
+            sql`CAST(${invoices.paidAmount} AS DECIMAL(15,2)) = 0`,
+            sql`${INVOICE_OPEN_BALANCE} > 0`,
+          )!,
+        )!,
+      );
+    } else if (pm === "MIXED") {
+      conds.push(eq(invoices.paymentMethod, "MIXED"));
+    } else {
+      conds.push(
+        sql`(
+          ${invoices.paymentMethod} = ${pm}
+          OR EXISTS (
+            SELECT 1 FROM \`receipts\` r_pm
+            WHERE r_pm.\`invoiceId\` = ${invoices.id}
+              AND r_pm.\`direction\` = 'IN'
+              AND r_pm.\`receiptStatus\` = 'COMPLETED'
+              AND r_pm.\`receiptApprovalStatus\` = 'APPROVED'
+              AND r_pm.\`paymentMethod\` = ${pm}
+              AND (r_pm.\`referenceNumber\` IS NULL OR r_pm.\`referenceNumber\` NOT LIKE 'DLV-FEE-%')
+          )
+          OR EXISTS (
+            SELECT 1 FROM \`orderPayments\` op_pm
+            WHERE op_pm.\`orderPayKind\` = 'APPLICATION'
+              AND op_pm.\`orderPayMethod\` = ${pm}
+              AND (
+                (op_pm.\`orderPayAppliedKind\` = 'INVOICE' AND op_pm.\`appliedId\` = ${invoices.id})
+                OR (op_pm.\`orderPayAppliedKind\` = 'WORKORDER' AND ${workOrders.id} IS NOT NULL AND op_pm.\`appliedId\` = ${workOrders.id})
+              )
+          )
+        )`,
+      );
+    }
+  }
   // أربعةُ فروعٍ كانت تكتب المسند بيدها؛ صارت تستهلك `INVOICE_OPEN_BALANCE` (وضع `COLLECTIBLE`)
   // لأنّ سؤال الفروع الأربعة واحد: «كم يصحّ أن نطالب به الآن؟».
   // ⚠️ القصُّ لا يغيّر أيّ صفٍّ هنا لأنّ المقارنة تليه مباشرةً: `GREATEST(x,0) > 0 ≡ x > 0`
@@ -967,15 +1002,28 @@ export function buildSalesListConds(
   if (scopedOwnerId == null && input?.salespersonId)
     conds.push(eq(invoices.createdBy, input.salespersonId));
   if (input?.q) {
-    // رقم الفاتورة يُطابَق خاماً (رموز/أرقام لا معنى للتطبيع العربي فيها)، واسم العميل عبر
-    // customers.searchNorm المطبَّع عربياً (D2 ١/٧ — «احمد» يجد «أحمد»)، نفس نمط customerService.
-    // ⚠️ يتطلّب join على customers في **كل** مستهلك لهذه الشروط (list وlistSummary معاً).
-    // ١٨/٨: يُقبَل البحث بـ**رقم العرض القصير** (`10023`) وبـ**رمز الآلة** (`INV-10023`،
-    // وهو ما يرسله الماسح) — تُنزَع البادئة حين يكون الباقي رقماً. والصيغة التاريخية
-    // (`INV-1-20260818-00073`) تبقى كما هي فتُطابَق حرفياً.
-    const term = stripDocPrefix(input.q);
+    const asciiInput = digitsArabicToLatin(input.q).trim();
+    const pipeUnwrapped = /^(?:INV|WO|CN|ORD)\|/i.test(asciiInput)
+      ? (asciiInput.split("|")[1]?.trim() || asciiInput)
+      : asciiInput;
+    const term = stripDocPrefix(pipeUnwrapped);
     const raw = `%${escLike(term)}%`;
     const folded = `%${escLike(normalizeSearchText(term))}%`;
+    const nameTokens = tokenizeSearchQuery(term);
+    const multiTokenNameMatch =
+      nameTokens.length > 1
+        ? and(
+            ...nameTokens.map((tok) => {
+              const tokPat = `%${escLike(tok)}%`;
+              return or(
+                sql`coalesce(${customers.searchNorm}, '') LIKE ${tokPat} ESCAPE '!'`,
+                sql`coalesce(${workOrderInvoiceCustomer.searchNorm}, '') LIKE ${tokPat} ESCAPE '!'`,
+                sql`coalesce(${invoices.contactName}, '') LIKE ${tokPat} ESCAPE '!'`,
+                sql`coalesce(${deliveryConsignments.recipientName}, '') LIKE ${tokPat} ESCAPE '!'`,
+              )!;
+            }),
+          )
+        : undefined;
     const phoneSuffix = phoneSuffix10(term);
     const phoneConds = [
       sql`coalesce(${customers.phone}, '') LIKE ${raw} ESCAPE '!'`,
@@ -1001,20 +1049,17 @@ export function buildSalesListConds(
     conds.push(
       or(
         sql`${invoices.invoiceNumber} LIKE ${raw} ESCAPE '!'`,
+        sql`coalesce(${invoices.offlineReceiptNumber}, '') LIKE ${raw} ESCAPE '!'`,
         sql`coalesce(${customers.searchNorm}, '') LIKE ${folded} ESCAPE '!'`,
         sql`coalesce(${workOrderInvoiceCustomer.searchNorm}, '') LIKE ${folded} ESCAPE '!'`,
         sql`coalesce(${invoices.contactName}, '') LIKE ${raw} ESCAPE '!'`,
         sql`coalesce(${deliveryConsignments.recipientName}, '') LIKE ${raw} ESCAPE '!'`,
-        // ١٨/٨ (بلاغ المالك): **رقم أمر الشغل** — هو الرقم الذي بيد الزبون وعلى باركود
-        // التذكرة (`WO-1-…`)، بينما الفاتورة تُرقَّم من مولّدٍ آخر (`INV-1-…`) و`sourceId`
-        // يحمل المعرّف العدديّ `WO-{id}` لا رقم الأمر ⇒ مسحُ التذكرة في شاشة الفواتير كان
-        // يعيد «لا فواتير مطابقة» حتماً. الـleftJoin على workOrders قائمٌ في كل مستهلكي
-        // هذه الشروط (يفرضه عزل الموظف) فالتوسعة بلا كلفة بنيوية.
+        multiTokenNameMatch,
         sql`coalesce(${workOrders.orderNumber}, '') LIKE ${raw} ESCAPE '!'`,
         sql`coalesce(${onlineOrders.orderNumber}, '') LIKE ${raw} ESCAPE '!'`,
         sql`coalesce(${deliveryConsignments.consignmentNumber}, '') LIKE ${raw} ESCAPE '!'`,
-        // مطابقةٌ تامّة لا LIKE: `sourceId` يحمل أيضاً clientRequestId (uuid) لفواتير POS،
-        // فـLIKE على جزءٍ قصير يلوّث النتائج.
+        sql`EXISTS (SELECT 1 FROM \`receipts\` r_q WHERE r_q.\`invoiceId\` = ${invoices.id} AND r_q.\`referenceNumber\` LIKE ${raw} ESCAPE '!')`,
+        sql`EXISTS (SELECT 1 FROM \`externalPaymentAttempts\` epa_q WHERE epa_q.\`invoiceId\` = ${invoices.id} AND epa_q.\`externalReference\` LIKE ${raw} ESCAPE '!')`,
         eq(invoices.sourceId, term),
         ...numConds,
         ...phoneConds,

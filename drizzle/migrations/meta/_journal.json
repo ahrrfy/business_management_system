@@ -2759,6 +2759,13 @@
       "when": 1788148895000,
       "tag": "0437_wave5_retire_dead_tables",
       "breakpoints": true
+    },
+    {
+      "idx": 438,
+      "version": "5",
+      "when": 1788148896000,
+      "tag": "0438_migrate_pos_transfer_wallet_to_card",
+      "breakpoints": true
     }
   ]
 }

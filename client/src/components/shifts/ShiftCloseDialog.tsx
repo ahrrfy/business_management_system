@@ -136,7 +136,7 @@ export function ShiftCloseDialog({
         }
       }}
     >
-      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-6xl">
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>
             إغلاق وردية #{closingShiftId} — {closingRowUserName ?? ""}
@@ -147,33 +147,27 @@ export function ShiftCloseDialog({
         ) : (
           <>
             {outboxSummary.queued > 0 && (
-              <div role="alert" className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs font-semibold text-amber-800 dark:text-amber-300">
+              <div role="alert" className="rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn)]/10 px-4 py-3 text-xs font-semibold text-foreground">
                 تنبيه: توجد {outboxSummary.queued} عملية أوفلاين غير مُزامَنة على هذا الجهاز لهذه الوردية بصافي أثر نقدي ({fmtMoney(outboxSummary.queuedTotal)} د.ع) لم تدخل معادلة الإغلاق بعد.
               </div>
             )}
-            <div className="rounded-xl border bg-muted/30 px-4 py-3 text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold">
-                  ملخص الفواتير (للمعلومة فقط)
-                </span>
-                <span className="tabular-nums" dir="ltr">
-                  {closeReportData?.invoiceCount ?? 0} فاتورة ·{" "}
-                  {fmtMoney(Number(closeReportData?.salesTotal ?? 0))} د.ع
-                </span>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="rounded-xl border bg-primary/5 px-4 py-3">
+                <div className="text-xs text-muted-foreground">النقد المتوقع تسليمه من الدرج</div>
+                <div className="mt-0.5 text-lg font-extrabold tabular-nums text-primary" dir="ltr">
+                  {closeExpected != null ? `${fmtMoney(closeExpected.toNumber())} د.ع` : "—"}
+                </div>
               </div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                هذا الإجمالي لا يدخل معادلة الإغلاق؛ التسوية أدناه مبنية على
-                إيصالات النقد الفعلية لهذه الوردية.
-              </p>
+              <div className="rounded-xl border bg-muted/30 px-4 py-3">
+                <div className="text-xs text-muted-foreground">ملخص فواتير البيع (للمعلومة)</div>
+                <div className="mt-0.5 text-sm font-bold tabular-nums" dir="ltr">
+                  {closeReportData?.invoiceCount ?? 0} فاتورة · {fmtMoney(Number(closeReportData?.salesTotal ?? 0))} د.ع
+                </div>
+              </div>
             </div>
             <ShiftCashReconciliation
               data={closeReconciliation}
-              defaultExpandedKeys={[
-                "cashSales",
-                "cashReturns",
-                "cashExpenses",
-                "cashDrops",
-              ]}
+              defaultExpandedKeys={[]}
               formatMoney={(value) =>
                 value == null || value === "" ? "—" : fmtMoney(String(value))
               }

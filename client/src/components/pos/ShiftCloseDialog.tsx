@@ -85,6 +85,10 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
         openingBalance: r.openingBalance,
         invoiceCount:   rep?.invoiceCount ?? 0,
         salesTotal:     rep?.salesTotal ?? "0",
+        discountsTotal: rep?.discountTotal ?? "0",
+        returnsTotal:   rep?.returnsTotal ?? "0",
+        heldDepositsCount: rep?.heldDepositsCount ?? 0,
+        heldDepositsTotal: rep?.heldDepositsTotal ?? "0",
         payments:       (rep?.payments ?? []).map((p) => ({
           method:    p.method,
           direction: p.direction as "IN" | "OUT",
@@ -199,28 +203,45 @@ export function ShiftCloseDialog({ C, shift, branchId, onClose, onClosed, me, br
               showExpected={showExpected}
             />
 
-            {/* Payment breakdown — طرق الدفع غير النقدية لتوضيح أنها لا تدخل نقد الدرج */}
-            {(report?.payments ?? []).filter((p) => Number(p.total) > 0 && p.method !== "CASH").length > 0 && (
-              <div style={{ margin: "10px 0 4px", fontSize: 12, color: C.mutedFg, fontWeight: 700 }}>طرق دفع غير نقدية بالوردية:</div>
-            )}
-            {(report?.payments ?? []).filter((p) => Number(p.total) > 0 && p.method !== "CASH").map((p) => (
-              <div key={`${p.method}-${p.direction}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5, padding: "5px 0", borderBottom: `1px dashed ${C.border}` }}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-semibold ${paymentMethodClass(p.method)}`}>
-                    {p.method === "CARD" && <CardBrandLogos size="xs" />}
-                    <span>{paymentMethodLabel(p.method)}</span>
-                  </span>
-                  <span style={{ color: C.mutedFg }}>{p.direction === "IN" ? "وارد" : "صادر"} ({p.count})</span>
-                </span>
-                <span style={{ fontWeight: 700, color: p.direction === "OUT" ? C.danger : C.fg, direction: "ltr" }}>{fmt(Number(p.total))} د.ع</span>
-              </div>
-            ))}
-            {/* تلميح تعليميّ للكاشير: يظهر فقط عند وجود مبيعات غير نقدية — يزيل حَيرة «العجز الوهميّ». */}
-            {(report?.payments ?? []).some((p) => p.direction === "IN" && p.method !== "CASH" && Number(p.total) > 0) && (
-              <div style={{ marginTop: 8, padding: "8px 10px", background: "color-mix(in oklch, var(--sem-info) 8%, transparent)", border: "1px solid color-mix(in oklch, var(--sem-info) 25%, transparent)", borderRadius: 7, fontSize: 11.5, color: C.mutedFg, lineHeight: 1.55 }}>
-                <strong style={{ color: C.fg }}>ملاحظة:</strong> مبيعات البطاقة/التحويل/المحفظة لا تدخل عدّ نقد الدرج. عدّ النقد الفعليّ فقط — النظام يعلم بها ولن يُظهر عجزاً بسببها.
-              </div>
-            )}
+            {/* طرق الدفع غير النقدية (البطاقة) مع صافي المطابقة */}
+            {(() => {
+              const nonCashRows = (report?.payments ?? []).filter((p) => Number(p.total) > 0 && p.method !== "CASH");
+              if (nonCashRows.length === 0) return null;
+              let cardIn = D(0);
+              let cardOut = D(0);
+              for (const p of nonCashRows) {
+                if (p.method !== "CARD") continue;
+                if (p.direction === "IN") cardIn = cardIn.plus(D(p.total));
+                else cardOut = cardOut.plus(D(p.total));
+              }
+              const hasCard = cardIn.gt(0) || cardOut.gt(0);
+              return (
+                <div style={{ margin: "10px 0", padding: "10px 12px", borderRadius: 10, border: `1px solid ${C.border}`, background: "color-mix(in oklch, var(--pos-card-pay) 6%, transparent)" }}>
+                  <div style={{ fontSize: 12, color: C.fg, fontWeight: 800, marginBottom: 6 }}>مطابقة مقبوضات البطاقة (خارج نقد الدرج)</div>
+                  {nonCashRows.map((p) => (
+                    <div key={`${p.method}-${p.direction}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5, padding: "4px 0" }}>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                        <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-semibold ${paymentMethodClass(p.method)}`}>
+                          {p.method === "CARD" && <CardBrandLogos size="xs" />}
+                          <span>{paymentMethodLabel(p.method)}</span>
+                        </span>
+                        <span style={{ color: C.mutedFg }}>{p.direction === "IN" ? "وارد" : "صادر"} ({p.count})</span>
+                      </span>
+                      <span style={{ fontWeight: 700, color: p.direction === "OUT" ? C.danger : C.fg, direction: "ltr" }}>{fmt(Number(p.total))} د.ع</span>
+                    </div>
+                  ))}
+                  {hasCard && (
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6, paddingTop: 6, borderTop: `1px dashed ${C.border}`, fontSize: 12.5, fontWeight: 800, color: C.fg }}>
+                      <span>صافي البطاقة</span>
+                      <span style={{ direction: "ltr", color: "var(--pos-card-pay)" }}>{fmt(cardIn.minus(cardOut).toNumber())} د.ع</span>
+                    </div>
+                  )}
+                  <div style={{ marginTop: 6, fontSize: 11.5, color: C.mutedFg, lineHeight: 1.5 }}>
+                    مبيعات البطاقة تُحوَّل مباشرة للحساب المصرفي ولا تدخل في عدّ نقد الدرج؛ عدّ النقد الورقي الموجود أمامك فقط.
+                  </div>
+                </div>
+              );
+            })()}
 
             <div
               style={{ marginTop: 16 }}

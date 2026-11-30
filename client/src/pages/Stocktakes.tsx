@@ -965,7 +965,7 @@ function ReconDriftCard({
                   </p>
                 </div>
                 <Link
-                  href={`/inventory-movements?q=${d.id}`}
+                  href={`/inventory-movements?variantId=${d.id}`}
                   className="text-xs font-semibold text-primary hover:underline"
                 >
                   الحركات ↗

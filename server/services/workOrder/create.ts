@@ -564,21 +564,11 @@ export async function createWorkOrderInTx(
     "مادة أمر الشغل",
   );
 
-  // البطاقة/التحويل/المحفظة مسارات غير نقدية قابلة للمطابقة؛ يلزم مرجع يمنع دفعة مجهولة المصدر.
-  if (
-    (input.paymentMethod === "CARD" ||
-      input.paymentMethod === "TRANSFER" ||
-      input.paymentMethod === "WALLET") &&
-    !input.paymentReference?.trim()
-  ) {
+  // البطاقة مسار غير نقدي قابل للمطابقة؛ يلزم مرجع يمنع دفعة مجهولة المصدر.
+  if (input.paymentMethod === "CARD" && !input.paymentReference?.trim()) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message:
-        input.paymentMethod === "CARD"
-          ? "رقم العملية المرجعي مطلوب لدفع البطاقة"
-          : input.paymentMethod === "WALLET"
-            ? "رقم عملية المحفظة مطلوب"
-            : "رقم مرجع التحويل مطلوب",
+      message: "رقم العملية المرجعي مطلوب لدفع البطاقة",
     });
   }
 
@@ -742,7 +732,7 @@ export async function createWorkOrderInTx(
     // ش٥ (§٩.٤): عربون زين على الإنشاء المفرد المباشر (بلا shiftId من سلة الاستقبال) يمرّ
     // بضوابطه هنا — مسار السلة/المسوّدة أُسقط عنه (checkoutReceptionInTx فحص مبلغ القبض كله
     // سلفاً؛ إعادة الفحص لكل أمرٍ كانت سترفض سلّةً بأمرين على كودٍ واحدٍ مشروع).
-    if (depositMethod === "TELECOM" && basketShiftId == null) {
+    if ((depositMethod as string) === "TELECOM" && basketShiftId == null) {
       await assertTelecomCollectAllowed(tx, {
         userId: actor.userId,
         branchId: input.branchId,

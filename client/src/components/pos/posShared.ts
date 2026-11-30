@@ -213,6 +213,10 @@ export const POS_COLORS = {
   delKey: "var(--pos-delkey)",
   delFg: "var(--pos-del-fg)",
   overlay: "var(--pos-overlay)",
+  cash: "var(--pos-cash)",
+  cashSoft: "var(--pos-cash-soft)",
+  cardPay: "var(--pos-card-pay)",
+  cardPaySoft: "var(--pos-card-pay-soft)",
 } as const;
 
 export type PosColors = typeof POS_COLORS;

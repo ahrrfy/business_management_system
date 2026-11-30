@@ -215,5 +215,46 @@ describe("shiftCloseToCanvas — عقد تخطيط الورق الحراري", (
     expect(countRight).toBeLessThan(methodLeft);
     expect(methodRight).toBeLessThanOrEqual(560);
   });
+
+  it("يحسب صافي المبيعات دون خصم مزدوج ويحافظ على اتجاه RTL للنصوص العربية المرقّمة", async () => {
+    const harness = makeCanvasHarness();
+    vi.stubGlobal("document", {
+      fonts: { load: () => Promise.resolve([]) },
+      createElement: () => harness.canvas,
+    });
+    vi.stubGlobal("Image", class {
+      onerror: (() => void) | null = null;
+      set src(_value: string) { queueMicrotask(() => this.onerror?.()); }
+    });
+
+    await shiftCloseToCanvas({
+      shiftId: 405,
+      openedAt: "2026-08-31T08:00:00.000Z",
+      closedAt: new Date("2026-08-31T10:15:00.000Z"),
+      cashierName: "كاشير",
+      branchName: "الفرع الرئيسي",
+      openingBalance: 10_000,
+      invoiceCount: 5,
+      salesTotal: 90_000,
+      discountsTotal: 10_000,
+      returnsTotal: 5_000,
+      payments: [
+        { method: "CASH", direction: "IN", count: 3, total: 60_000 },
+        { method: "CARD", direction: "IN", count: 2, total: 30_000 },
+        { method: "CARD", direction: "OUT", count: 1, total: 5_000 },
+      ],
+      expectedCash: 70_000,
+      countedCash: 70_000,
+      variance: 0,
+      treasuryReturn: { amount: 70_000, referenceNumber: "HND-405" },
+    });
+
+    expect(harness.draws.some((d) => d.text === "85,000 د.ع")).toBe(true);
+    expect(harness.draws.some((d) => d.text === "75,000 د.ع")).toBe(false);
+    expect(harness.draws.some((d) => d.text === "25,000 د.ع")).toBe(true);
+    expect(harness.draws.some((d) => d.text === "المبلغ النقدي المرحّل للخزينة")).toBe(true);
+    const invCountDraw = harness.draws.find((d) => d.text === "5 فاتورة");
+    expect(invCountDraw?.direction).toBe("rtl");
+  });
 });
 

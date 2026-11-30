@@ -124,6 +124,7 @@ function fillTextDirection(
 }
 
 function valueDirection(text: string): CanvasDirection {
+  if (/[\u0600-\u06FF]/.test(text)) return "rtl";
   return /^[#(+−\-\d]/.test(text.trim()) ? "ltr" : "rtl";
 }
 
@@ -211,8 +212,8 @@ function drawSignatures(ctx: CanvasRenderingContext2D, y: number, leftLabel: str
   ctx.fillRect(W / 2 + 20, y, W / 2 - PAD - 30, 2);
   y += 28;
   ctx.font = "700 20px Cairo, sans-serif"; ctx.textAlign = "center";
-  ctx.fillText(rightLabel, W * 0.27, y);
-  ctx.fillText(leftLabel, W * 0.73, y);
+  ctx.fillText(leftLabel, W * 0.27, y);
+  ctx.fillText(rightLabel, W * 0.73, y);
   return y + 16;
 }
 
@@ -335,7 +336,16 @@ export async function shiftCloseToCanvas(
 
   const discounts = round2(moneyInput(d.discountsTotal));
   const returns   = round2(moneyInput(d.returnsTotal));
-  const netSales  = round2(moneyInput(d.salesTotal).minus(discounts).minus(returns));
+  // salesTotal (invoices.total) مخصوم منه الخصم سلفاً؛ نطرح المرتجعات فقط دون خصم مزدوج.
+  const netSales  = round2(moneyInput(d.salesTotal).minus(returns));
+  let cardInTotal  = round2(moneyInput(0));
+  let cardOutTotal = round2(moneyInput(0));
+  for (const p of payList) {
+    if (!isCardPaymentMethod(p.method)) continue;
+    if (p.direction === "IN") cardInTotal = round2(cardInTotal.plus(moneyInput(p.total)));
+    else cardOutTotal = round2(cardOutTotal.plus(moneyInput(p.total)));
+  }
+  const cardNetTotal = round2(cardInTotal.minus(cardOutTotal));
 
   const varDec    = round2(moneyInput(d.variance));
   const varIsZero = varDec.isZero();
@@ -358,7 +368,7 @@ export async function shiftCloseToCanvas(
     handoverH = 34 + lineHeight * (1 + referenceLines.length + statusLines.length) + 38;
   }
 
-  const estH = 2200 + payList.length * 48 + (handoverH > 0 ? 80 + handoverH : 0);
+  const estH = 2280 + payList.length * 48 + (handoverH > 0 ? 80 + handoverH : 0);
   canvas.width = W;
   canvas.height = estH;
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, estH);
@@ -390,7 +400,7 @@ export async function shiftCloseToCanvas(
   };
   bigRow("عدد الفواتير", `${d.invoiceCount} فاتورة`);
   bigRow("إجمالي المبيعات", `${fmt(d.salesTotal)} د.ع`);
-  if (discounts.gt(0)) bigRow("إجمالي الخصومات", `${fmt(discounts.toFixed(2))} د.ع`);
+  if (discounts.gt(0)) bigRow("خصومات ممنوحة (ضمن الإجمالي)", `${fmt(discounts.toFixed(2))} د.ع`);
   if (returns.gt(0)) bigRow("المرتجعات", `${fmt(returns.toFixed(2))} د.ع`);
   if (moneyInput(d.heldDepositsCount).gt(0)) {
     bigRow(`عرابين طلبات لم تُثبَّت (${d.heldDepositsCount})`, `${fmt(d.heldDepositsTotal ?? 0)} د.ع`);
@@ -434,6 +444,9 @@ export async function shiftCloseToCanvas(
       fitFont(ctx, 800, 23, 16, amt, PAY_AMOUNT_MAX_W);
       ctx.textAlign = "left"; fillTextDirection(ctx, amt, PAY_AMOUNT_X, y, "ltr");
       dashedLine(ctx, y + 12); y += 48;
+    }
+    if (hasCardRow) {
+      y = metaRow(ctx, y, "صافي مقبوضات البطاقة", `${fmt(cardNetTotal.toFixed(2))} د.ع`, 48);
     }
   }
 
@@ -483,11 +496,13 @@ export async function shiftCloseToCanvas(
     y += handoverH + 16;
   }
 
+  const handoverCashAmount = d.treasuryReturn?.amount ?? d.countedCash;
   const totH = 130;
   invertedBlock(ctx, y, totH);
   ctx.fillStyle = "#fff"; ctx.textAlign = "center";
-  ctx.font = "700 22px Cairo, sans-serif"; ctx.fillText("إجمالي مبيعات الوردية", W / 2, y + 34);
-  ctx.font = "900 48px Cairo, sans-serif"; ctx.fillText(fmt(d.salesTotal), W / 2, y + 90);
+  ctx.font = "700 22px Cairo, sans-serif";
+  ctx.fillText(d.treasuryReturn ? "المبلغ النقدي المرحّل للخزينة" : "صافي النقد المعدود بالصندوق", W / 2, y + 34);
+  ctx.font = "900 48px Cairo, sans-serif"; ctx.fillText(fmt(handoverCashAmount), W / 2, y + 90);
   ctx.font = "800 24px Cairo, sans-serif"; ctx.fillText("دينار عراقي", W / 2, y + 120);
   ctx.fillStyle = "#000";
   y += totH + 16;

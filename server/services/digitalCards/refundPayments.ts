@@ -14,6 +14,7 @@ import { postEntry } from "../ledgerService";
 import { createPostingIntent, creditLine, debitLine } from "../accounting/postingEngine";
 import type { Actor } from "../tx";
 import { loadRefundCaps } from "../returns/refundCaps";
+import { resolveNonCashAttributionShiftIdTx } from "../shiftService";
 import { digitalInvoiceReturnAmounts } from "../returns/cashRounding";
 import { loadCurrentOperationalAuthorityTx } from "../authorization/currentOperationalAuthority";
 
@@ -234,7 +235,14 @@ export async function executeDigitalRefund(tx: Tx, context: DigitalRefundContext
     assertTreasuryOutException("DIGITAL_CARD_REVERSAL_COMPENSATION");
     await assertCashOutAvailable(tx, { branchId: context.branchId, cashBucket: "TREASURY", amount: money(context.amount), operation: "رد قيمة كروت رقمية" });
   }
-  const inserted = await tx.insert(receipts).values({ invoiceId: context.invoiceId, branchId: context.branchId, shiftId: null,
+  const attributionShiftId =
+    tender.method === "CARD"
+      ? await resolveNonCashAttributionShiftIdTx(tx, {
+          userId: actor.userId,
+          branchId: context.branchId,
+        })
+      : null;
+  const inserted = await tx.insert(receipts).values({ invoiceId: context.invoiceId, branchId: context.branchId, shiftId: attributionShiftId,
     direction: "OUT", amount: context.amount, paymentMethod: tender.method, cashBucket: tender.method === "CASH" ? "TREASURY" : null,
     referenceNumber: row.normalizedReference, status: "COMPLETED", partyType: context.customerId != null ? "CUSTOMER" : "OTHER",
     partyId: context.customerId, description: context.reason, createdBy: actor.userId });

@@ -37,6 +37,8 @@ export interface presentReceptionCheckoutInput {
   setShowReceiptOverlay: React.Dispatch<React.SetStateAction<boolean>>;
   resetAfterCommittedWorkspace: () => boolean;
   utils: ReturnType<typeof trpc.useUtils>;
+  skipPrint?: boolean;
+  deferFirstPrint?: (invoiceId: number | null | undefined) => void;
 }
 export async function presentReceptionCheckout({
   receiptsToPrint,
@@ -54,24 +56,32 @@ export async function presentReceptionCheckout({
   setShowReceiptOverlay,
   resetAfterCommittedWorkspace,
   utils,
+  skipPrint = false,
+  deferFirstPrint,
 }: presentReceptionCheckoutInput) {
   let browserFallbacks = 0;
   let printFailures = 0;
-  for (const receipt of receiptsToPrint) {
-    try {
-      const result = await printAuthorizedReceiptData(receipt);
-      if (!result.ok) printFailures += 1;
-      else if (result.via === "browser") browserFallbacks += 1;
-    } catch {
-      printFailures += 1;
+  if (skipPrint) {
+    for (const receipt of receiptsToPrint) {
+      deferFirstPrint?.(receipt.invoiceId);
     }
-  }
-  for (const workOrder of workOrdersToPrint) {
-    try {
-      const result = await printWorkOrderReceipt(workOrder);
-      if (result.via === "browser") browserFallbacks += 1;
-    } catch {
-      printFailures += 1;
+  } else {
+    for (const receipt of receiptsToPrint) {
+      try {
+        const result = await printAuthorizedReceiptData(receipt);
+        if (!result.ok) printFailures += 1;
+        else if (result.via === "browser") browserFallbacks += 1;
+      } catch {
+        printFailures += 1;
+      }
+    }
+    for (const workOrder of workOrdersToPrint) {
+      try {
+        const result = await printWorkOrderReceipt(workOrder);
+        if (result.via === "browser") browserFallbacks += 1;
+      } catch {
+        printFailures += 1;
+      }
     }
   }
 
@@ -82,8 +92,9 @@ export async function presentReceptionCheckout({
   ]
     .filter(Boolean)
     .join(" + ");
-  const printDescription =
-    printFailures > 0
+  const printDescription = skipPrint
+    ? "حُفظت العملية بدون طباعة إيصال — يمكنك طباعتها لاحقاً (F9)"
+    : printFailures > 0
       ? `تم الحفظ، لكن تعذّرت طباعة ${printFailures} مستند`
       : browserFallbacks > 0
         ? "فُتحت نافذة الطباعة لأن الطابعة المباشرة غير متصلة"
@@ -91,7 +102,9 @@ export async function presentReceptionCheckout({
   if (isReserve) {
     notify.ok(
       `تم تأكيد فاتورة الدفع عند الاستلام #${result.regularSale?.invoiceNumber ?? ""}`,
-      "جاهزة للتسليم المباشر (/reception/handover) أو الإسناد للتوصيل (/reception/workflow)",
+      skipPrint
+        ? "حُفظت بدون طباعة — جاهزة للتسليم المباشر أو الإسناد للتوصيل"
+        : "جاهزة للتسليم المباشر (/reception/handover) أو الإسناد للتوصيل (/reception/workflow)",
     );
   } else {
     notify.ok(`تمّ ${summary}`, printDescription);
@@ -114,7 +127,7 @@ export async function presentReceptionCheckout({
     workOrders: workOrdersToPrint,
     printFailures,
   });
-  setShowReceiptOverlay(true);
+  if (!skipPrint) setShowReceiptOverlay(true);
   resetAfterCommittedWorkspace();
   // تحديث القوائم.
   utils.workOrders.list.invalidate().catch(() => {});

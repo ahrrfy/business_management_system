@@ -171,7 +171,7 @@ export default function PrintPOS() {
   const C: C = dark ? DARK : LIGHT;
 
   const me = trpc.auth.me.useQuery();
-  const { printAuthorizedReceipt, printAuthorizedDocument } = useInvoiceReceiptPrinter(me.data, me.data?.id);
+  const { printAuthorizedReceipt, printAuthorizedDocument, deferFirstPrint } = useInvoiceReceiptPrinter(me.data, me.data?.id);
   const branches = trpc.branches.list.useQuery();
   // الأدمن/المدير بلا فرع مُسنَد: اختيار الفرع صريحاً قبل فتح الوردية بدل الإسناد الصامت للفرع ١
   // (نظريّ — الأدمن المبذور مُسنَد لفرع). لا يمسّ مستخدماً له فرع (الشرط يسقط فيبقى branchId=فرعه).
@@ -286,7 +286,7 @@ export default function PrintPOS() {
   const [shifting, setShifting] = useState(false);
   const [opening, setOpening] = useState("0");
   const [editPriceUid, setEditPriceUid] = useState<number | null>(null);
-  const [creditPrompt, setCreditPrompt] = useState<string | null>(null); const pendingSubmitIntentRef = useRef<{ forceFullPayment: boolean; isReservation: boolean }>({ forceFullPayment: false, isReservation: false });
+  const [creditPrompt, setCreditPrompt] = useState<string | null>(null); const pendingSubmitIntentRef = useRef<{ forceFullPayment: boolean; isReservation: boolean; skipPrint?: boolean }>({ forceFullPayment: false, isReservation: false, skipPrint: false });
   const [mgrEmail, setMgrEmail] = useState("");
   const [mgrPwd, setMgrPwd] = useState("");
   const [message, setMessage] = useState<{ kind: "ok" | "warn" | "err"; text: string;
@@ -534,23 +534,29 @@ export default function PrintPOS() {
       const completedCheckout=savedCheckout(r,submitted.clientRequestId??" ");
       if(completedCheckout)patchTab(p?.tabId??tab.id,{lastCheckout:completedCheckout});
       const rec=buildPrintPosReceipt(r,p,me.data?.name??undefined,shift?.id??null);
-      setReceipt(rec);
+      const wasSkipPrint = Boolean(pendingSubmitIntentRef.current.skipPrint);
       setLastInv({ num: r.invoiceNumber, total: p?.cashTotal ?? 0 });
       patchTab(p?.tabId??tab.id,{cart:[],payInput:"",extraCharges:undefined,checkoutRequestId:undefined,customerId:null,contactName:"",contactPhone:"",channel:"WALK_IN",selUid:null,paymentRef:"",externalPayment:null,splitMode:false,splitLegs:[],invoiceDiscountType:"percent",invoiceDiscountValue:""});
       setClientRequestId(crypto.randomUUID());
-      const printed = await printAuthorizedReceipt(rec).catch((error) => { notify.err(error); return { ok: false as const, via: "browser" as const }; });
-      setMessage({
-        kind: !printed.ok ? "err" : printed.via === "browser" ? "warn" : "ok",
-        text: !printed.ok
-          ? `تمّ البيع وتعذّرت الطباعة؛ راجع صلاحية الطباعة والطابعة للفاتورة ${r.invoiceNumber}`
-          : printed.via === "server"
-          ? `تمّ البيع والطباعة المباشرة — فاتورة ${r.invoiceNumber}`
-          : printed.via === "thermal"
-            ? `تمّ البيع والطباعة على الطابعة الحرارية — فاتورة ${r.invoiceNumber}`
-            : `تمّ البيع — افتُتحت نافذة الطباعة لأن الطابعة المباشرة غير متاحة (${r.invoiceNumber})`,
-      });
+      if (wasSkipPrint) {
+        deferFirstPrint(r.invoiceId, "THERMAL");
+        setMessage({ kind: "ok", text: `تمّ حفظ الفاتورة (${r.invoiceNumber}) بدون طباعة` });
+      } else {
+        setReceipt(rec);
+        const printed = await printAuthorizedReceipt(rec).catch((error) => { notify.err(error); return { ok: false as const, via: "browser" as const }; });
+        setMessage({
+          kind: !printed.ok ? "err" : printed.via === "browser" ? "warn" : "ok",
+          text: !printed.ok
+            ? `تمّ البيع وتعذّرت الطباعة؛ راجع صلاحية الطباعة والطابعة للفاتورة ${r.invoiceNumber}`
+            : printed.via === "server"
+            ? `تمّ البيع والطباعة المباشرة — فاتورة ${r.invoiceNumber}`
+            : printed.via === "thermal"
+              ? `تمّ البيع والطباعة على الطابعة الحرارية — فاتورة ${r.invoiceNumber}`
+              : `تمّ البيع — افتُتحت نافذة الطباعة لأن الطابعة المباشرة غير متاحة (${r.invoiceNumber})`,
+        });
+      }
       await Promise.all([utils.printPos.services.invalidate(), shiftQ.refetch()]);
-      setCreditPrompt(null); setMgrEmail(""); setMgrPwd(""); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false };
+      setCreditPrompt(null); setMgrEmail(""); setMgrPwd(""); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false, skipPrint: false };
     },
     onError: (e) => {
       const code = (e.data as { code?: string } | undefined)?.code;
@@ -834,13 +840,13 @@ export default function PrintPOS() {
     } finally { if (!readyToPrint) releaseReservedPrintWindow(); }
   }
 
-  function submit(forceFullPayment: boolean, approval?: ManagerApprovalInput, isReservation?: boolean) {
+  function submit(forceFullPayment: boolean, approval?: ManagerApprovalInput, isReservation?: boolean, skipPrint = false) {
     if (!cart.length && extraChargeD.gt(0)) {
       void submitChargesOnly();
       return;
     }
     if (!shift || !cart.length || sale.isPending || correctSaleMut.isPending) return;
-    pendingSubmitIntentRef.current = { forceFullPayment, isReservation: Boolean(isReservation) }; reservePrintWindow(); setMessage(null);
+    pendingSubmitIntentRef.current = { forceFullPayment, isReservation: Boolean(isReservation), skipPrint }; if (!skipPrint) reservePrintWindow(); setMessage(null);
 
     // إذا كانت هناك فاتورة محجوزة قيد التعديل
     if (tab.editingInvoice) {
@@ -904,13 +910,14 @@ export default function PrintPOS() {
       return;
     }
 
-    // Quick pay means full payment, not a forced change of the selected method to CASH.
+    // Quick pay or empty payInput (for non-reservation) means full payment, matching Retail POS.
     const method: PaymentMethod = tab.method;
-    const confirmedForAmount = forceFullPayment ? externalFullPaymentConfirmed : externalPaymentConfirmed;
+    const implicitFull = forceFullPayment || (!isReservation && tab.payInput.trim() === "");
+    const confirmedForAmount = implicitFull ? externalFullPaymentConfirmed : externalPaymentConfirmed;
     if (method !== "CASH" && !confirmedForAmount && !isReservation) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "أدخل مرجع العملية وثبّت نجاح الدفع لدى المزوّد للمبلغ الحالي قبل الإتمام." }); return; }
     const cashTotal = method === "CASH" ? riqd(total) : total;
-    const paid = forceFullPayment ? cashTotal : Number(tab.payInput || 0);
-    const isCredit = !forceFullPayment && !isReservation && paid < cashTotal;
+    const paid = implicitFull ? cashTotal : Number(tab.payInput || 0);
+    const isCredit = !implicitFull && !isReservation && paid < cashTotal;
 
     if (isReservation) {
       if (tab.customerId == null && !tab.contactName.trim() && !tab.contactPhone.trim()) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "الدفع عند الاستلام يتطلّب تحديد عميل مسجل أو إدخال اسم/هاتف الزبون." }); return; }
@@ -1249,7 +1256,8 @@ export default function PrintPOS() {
         externalPaymentPending={initiateExternalPayment.isPending || confirmExternalPaymentMutation.isPending}
         onConfirmExternalPayment={() => { void confirmCurrentExternalPayment(); }}
         onPay={() => submit(false)}
-        onQuickPay={() => submit(true)}
+        onSaveOnly={() => submit(false, undefined, false, true)}
+        saveOnlyDisabled={offline}
         onReserve={() => submit(false, undefined, true)}
         isPending={sale.isPending || correctSaleMut.isPending}
         customerId={tab.customerId}
@@ -1307,7 +1315,7 @@ export default function PrintPOS() {
       )}
       {creditPrompt && (
         <CreditApprovalDialog C={C as any} message={creditPrompt} mgrEmail={mgrEmail} setMgrEmail={setMgrEmail} mgrPwd={mgrPwd} setMgrPwd={setMgrPwd}
-          isPending={sale.isPending} branchId={branchId} currentUserId={me.data?.id} onApprove={(appr) => submit(pendingSubmitIntentRef.current.forceFullPayment, appr ?? (mgrEmail && mgrPwd ? { email: mgrEmail, password: mgrPwd } : undefined), pendingSubmitIntentRef.current.isReservation)} onCancel={() => { setCreditPrompt(null); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false }; }} />
+          isPending={sale.isPending} branchId={branchId} currentUserId={me.data?.id} onApprove={(appr) => submit(pendingSubmitIntentRef.current.forceFullPayment, appr ?? (mgrEmail && mgrPwd ? { email: mgrEmail, password: mgrPwd } : undefined), pendingSubmitIntentRef.current.isReservation, Boolean(pendingSubmitIntentRef.current.skipPrint))} onCancel={() => { setCreditPrompt(null); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false, skipPrint: false }; }} />
       )}
       <HeldOrdersDrawer
         open={heldDrawerOpen}

@@ -1,23 +1,26 @@
 import { useState, useEffect } from "react";
-import { Check, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Check, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { AppSelect } from "@/components/ui/AppSelect";
+import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { ManagerApprovalDialog, type ManagerApprovalInput } from "@/components/reception/ManagerApprovalDialog";
 import { fmtDate } from "@/lib/date";
-import { fmt, formatIqd } from "@/lib/money";
+import { D, fmt, formatIqd } from "@/lib/money";
 import { notify } from "@/lib/notify";
+import { paymentMethodClass, paymentMethodLabel } from "@/lib/paymentMethod";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { releaseReservedPrintWindow, reservePrintWindow } from "@/lib/printing/brand";
 import { printShiftClose } from "@/lib/printing/print";
+import { POS_STATION_LABEL, type PosStation } from "@shared/permissions";
 import {
   SHIFT_VARIANCE_CODES,
   SHIFT_VARIANCE_LABELS,
   type ShiftVarianceCode,
 } from "@shared/shiftCashGovernance";
 import { ShiftCashReconciliationMini } from "../pos/ShiftCashReconciliationMini";
-import { readShiftOutboxSummary } from "@/lib/offline/outbox";
+import { readShiftOutboxSummary, subscribeOutbox } from "@/lib/offline/outbox";
 
 export interface ReceptionShiftCloseDialogProps {
   open: boolean;
@@ -51,11 +54,16 @@ export function ReceptionShiftCloseDialog({
       return;
     }
     let active = true;
-    void readShiftOutboxSummary(shift.id).then((res) => {
-      if (active) setOutboxSummary(res);
-    });
+    const load = () => {
+      void readShiftOutboxSummary(shift.id).then((res) => {
+        if (active) setOutboxSummary(res);
+      });
+    };
+    load();
+    const off = subscribeOutbox(load);
     return () => {
       active = false;
+      off();
     };
   }, [open, shift.id]);
 
@@ -79,15 +87,21 @@ export function ReceptionShiftCloseDialog({
   const closeShiftM = trpc.shifts.close.useMutation({
     onSuccess: async (r) => {
       const rep = reportQ.data;
+      const deptLabel = shift.shiftType && shift.shiftType in POS_STATION_LABEL
+        ? POS_STATION_LABEL[shift.shiftType as PosStation]
+        : "الاستقبال";
       void printShiftClose({
         shiftId: r.shiftId,
         openedAt: shift.openedAt ?? null,
         closedAt: new Date(),
         cashierName,
         branchName,
+        departmentName: deptLabel,
         openingBalance: r.openingBalance,
         invoiceCount: rep?.invoiceCount ?? 0,
         salesTotal: rep?.salesTotal ?? "0",
+        discountsTotal: rep?.discountTotal ?? "0",
+        returnsTotal: rep?.returnsTotal ?? "0",
         payments: (rep?.payments ?? []).map((p) => ({
           method: p.method,
           direction: p.direction as "IN" | "OUT",
@@ -119,18 +133,33 @@ export function ReceptionShiftCloseDialog({
     onError: (e) => { releaseReservedPrintWindow(); notify.err(e); },
   });
 
-  // رقم الخادم نفسه الذي يفرضه closeShift (DRAWER فقط)؛ لا نعيد تركيب المعادلة من تقرير طرق الدفع.
-  const recExpected = Number(reportQ.data?.expectedCash ?? shift.openingBalance ?? 0);
-  // فقدان التركيز من حقل المعدود يُثبّت انتهاء الإدخال ويكشف المطابقة تلقائياً بلا زر إضافي.
+  // رقم الخادم نفسه الذي يفرضه closeShift (DRAWER فقط)؛ نستخدم Decimal لتفادي كسور الفاصلة العائمة.
+  const closeBlocked = outboxSummary.queued > 0;
+  const expectedD = reportQ.data != null
+    ? D(reportQ.data.expectedCash).plus(D(outboxSummary.queuedTotal))
+    : D(shift.openingBalance ?? 0);
+  const recExpected = expectedD.toNumber();
+  const countedD = counted ? D(counted) : null;
   const showRecExpected = isElevatedRole || countEntered;
-  const recDiff = showRecExpected && counted ? Number(counted) - recExpected : null;
-  const hasRecVariance = recDiff != null && Math.abs(recDiff) >= 0.01;
+  const recDiffD = showRecExpected && countedD != null ? countedD.minus(expectedD) : null;
+  const recDiff = recDiffD?.toNumber() ?? null;
+  const hasRecVariance = recDiffD != null && recDiffD.abs().gt("0.005");
 
   const canCloseWithVariance = isElevatedRole
     ? !!(varianceReasonCode && varianceReason.trim())
     : !!(varianceReasonCode && varianceReason.trim() && managerApproval);
 
   if (!open) return null;
+
+  const nonCashRows = (reportQ.data?.payments ?? []).filter((p) => Number(p.total) > 0 && p.method !== "CASH");
+  let cardIn = D(0);
+  let cardOut = D(0);
+  for (const p of nonCashRows) {
+    if (p.method !== "CARD") continue;
+    if (p.direction === "IN") cardIn = cardIn.plus(D(p.total));
+    else cardOut = cardOut.plus(D(p.total));
+  }
+  const hasCard = cardIn.gt(0) || cardOut.gt(0);
 
   return (
     <div
@@ -142,62 +171,35 @@ export function ReceptionShiftCloseDialog({
         className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-card p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <h3 className="mb-1 text-lg font-extrabold">إنهاء الوردية وعدّ النقدية</h3>
+        <h3 className="mb-1 text-lg font-extrabold">إغلاق الوردية #{shift.id}</h3>
         <p className="mb-4 text-xs text-muted-foreground">{fmtDate(new Date())}</p>
-        {outboxSummary.queued > 0 && (
-          <div role="alert" className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs font-semibold text-amber-800 dark:text-amber-300">
-            تنبيه: توجد {outboxSummary.queued} عملية أوفلاين غير مُزامَنة لهذه الوردية بصافي نقدي {formatIqd(outboxSummary.queuedTotal)} — يُنصح بإتمام المزامنة قبل إغلاق الصندوق لتجنب فروقات الجرد.
+        {closeBlocked && (
+          <div role="alert" className="mb-4 rounded-xl border border-[var(--sem-warn)]/40 bg-[var(--sem-warn)]/10 p-3 text-xs font-semibold text-foreground">
+            <div className="flex items-center gap-1.5 font-extrabold">
+              <AlertTriangle aria-hidden className="size-4 shrink-0 text-[var(--sem-warn)]" />
+              توجد {outboxSummary.queued} فاتورة غير مُزامَنة لهذه الوردية ({formatIqd(outboxSummary.queuedTotal)})
+            </div>
+            <p className="mt-1 text-muted-foreground">
+              أكمل مزامنة العمليات المحلية أولاً قبل إغلاق الوردية لضمان تطابق Z-Report مع الصندوق.
+            </p>
           </div>
         )}
         {reportQ.isLoading ? (
           <div className="py-6 text-center text-muted-foreground">جارٍ تجهيز ملخص اليوم…</div>
         ) : (
           <>
-            {(
-              [
-                ["عدد الفواتير", `${reportQ.data?.invoiceCount ?? 0}`],
-                ["إجمالي المبيعات", `${fmt(Number(reportQ.data?.salesTotal ?? 0))} د.ع`],
-                ...(Number(reportQ.data?.woInvoicesCount ?? 0) > 0
-                  ? [
-                      [
-                        `منها فواتير تسليم طلبات (${reportQ.data?.woInvoicesCount})`,
-                        `${fmt(Number(reportQ.data?.woInvoicesTotal ?? 0))} د.ع`,
-                      ] as [string, string],
-                    ]
-                  : []),
-                ...(Number(reportQ.data?.heldDepositsCount ?? 0) > 0
-                  ? [
-                      [
-                        `عرابين طلبات لم تُثبَّت (${reportQ.data?.heldDepositsCount})`,
-                        `${fmt(Number(reportQ.data?.heldDepositsTotal ?? 0))} د.ع`,
-                      ] as [string, string],
-                    ]
-                  : []),
-                ...(Number(reportQ.data?.deliveryInCount ?? 0) > 0
-                  ? [
-                      [
-                        `منها توريدات مناديب (${reportQ.data?.deliveryInCount})`,
-                        `${fmt(Number(reportQ.data?.deliveryInTotal ?? 0))} د.ع`,
-                      ] as [string, string],
-                    ]
-                  : []),
-                ...(Number(reportQ.data?.deliveryOutCount ?? 0) > 0
-                  ? [
-                      [
-                        `مدفوعات توصيل صادرة (${reportQ.data?.deliveryOutCount})`,
-                        `${fmt(Number(reportQ.data?.deliveryOutTotal ?? 0))} د.ع`,
-                      ] as [string, string],
-                    ]
-                  : []),
-              ] as [string, string][]
-            ).map(([l, v]) => (
-              <div key={l} className="flex justify-between border-b py-2 text-sm">
-                <span className="text-muted-foreground">{l}</span>
-                <span className="font-bold tabular-nums" dir="ltr">
-                  {v}
-                </span>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/35 px-3 py-2 text-xs">
+              <span className="text-muted-foreground">ملخص فواتير البيع</span>
+              <span className="font-bold tabular-nums text-foreground">
+                {reportQ.data?.invoiceCount ?? 0} فاتورة · {fmt(Number(reportQ.data?.salesTotal ?? 0))} د.ع
+              </span>
+            </div>
+            {Number(reportQ.data?.heldDepositsCount ?? 0) > 0 && (
+              <div className="mb-2 flex items-center justify-between rounded-lg border border-border/60 px-3 py-1.5 text-xs">
+                <span className="text-muted-foreground">عرابين طلبات لم تُثبَّت ({reportQ.data?.heldDepositsCount})</span>
+                <span className="font-bold tabular-nums" dir="ltr">{fmt(Number(reportQ.data?.heldDepositsTotal ?? 0))} د.ع</span>
               </div>
-            ))}
+            )}
 
             {/* تفصيل وبيان نقد الوردية ومصادر النقد المتوقع */}
             <ShiftCashReconciliationMini
@@ -208,6 +210,37 @@ export function ReceptionShiftCloseDialog({
               expectedCash={recExpected}
               showExpected={showRecExpected}
             />
+
+            {nonCashRows.length > 0 && (
+              <div className="my-2.5 rounded-xl border border-border/70 bg-[color-mix(in_oklch,var(--pos-card-pay)_6%,transparent)] p-3 text-xs space-y-1.5">
+                <div className="font-extrabold text-foreground">مطابقة مقبوضات البطاقة (خارج نقد الدرج)</div>
+                {nonCashRows.map((p) => (
+                  <div key={`${p.method}-${p.direction}`} className="flex items-center justify-between py-0.5">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-semibold", paymentMethodClass(p.method))}>
+                        {p.method === "CARD" && <CardBrandLogos size="xs" />}
+                        <span>{paymentMethodLabel(p.method)}</span>
+                      </span>
+                      <span className="text-muted-foreground">{p.direction === "IN" ? "وارد" : "صادر"} ({p.count})</span>
+                    </span>
+                    <span className={cn("font-bold tabular-nums", p.direction === "OUT" ? "text-destructive" : "text-foreground")} dir="ltr">
+                      {fmt(Number(p.total))} د.ع
+                    </span>
+                  </div>
+                ))}
+                {hasCard && (
+                  <div className="flex items-center justify-between border-t border-dashed border-border pt-1.5 font-extrabold">
+                    <span>صافي البطاقة</span>
+                    <span className="tabular-nums text-[var(--pos-card-pay)]" dir="ltr">
+                      {fmt(cardIn.minus(cardOut).toNumber())} د.ع
+                    </span>
+                  </div>
+                )}
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  مبيعات البطاقة تُحوَّل مباشرة للحساب المصرفي ولا تدخل في عدّ نقد الدرج؛ عدّ النقد الورقي الموجود أمامك فقط.
+                </p>
+              </div>
+            )}
             <div
               className="my-4 space-y-1.5"
               onBlur={() => setCountEntered(counted.trim() !== "")}
@@ -322,7 +355,7 @@ export function ReceptionShiftCloseDialog({
               </Button>
               <Button
                 className="flex-1"
-                disabled={!counted || closeShiftM.isPending || (hasRecVariance && !canCloseWithVariance)}
+                disabled={!counted || closeShiftM.isPending || closeBlocked || (hasRecVariance && !canCloseWithVariance)}
                 onClick={() => {
                   reservePrintWindow();
                   closeShiftM.mutate({
@@ -335,16 +368,18 @@ export function ReceptionShiftCloseDialog({
                 }}
               >
                 {closeShiftM.isPending
-                  ? "جارٍ الإنهاء…"
-                  : hasRecVariance
-                  ? canCloseWithVariance
-                    ? isElevatedRole
-                      ? "تأكيد الإنهاء المعتمد وطباعة الملخص"
-                      : "تأكيد الإنهاء باعتماد المدير وطباعة الملخص"
-                    : isElevatedRole
-                      ? "حدد سبب الفرق وتبريره"
-                      : "يتطلب اعتماد المدير وبيان السبب"
-                  : "تأكيد الإنهاء وطباعة الملخص"}
+                  ? "جارٍ الإغلاق…"
+                  : closeBlocked
+                    ? "أكمل المزامنة أولاً"
+                    : hasRecVariance
+                      ? canCloseWithVariance
+                        ? isElevatedRole
+                          ? "إغلاق معتمد وطباعة Z"
+                          : "إغلاق باعتماد المدير وطباعة Z"
+                        : isElevatedRole
+                          ? "حدد سبب الفرق وبيانه"
+                          : "يتطلب اعتماد المدير وبيان السبب"
+                      : "إغلاق وطباعة Z"}
               </Button>
             </div>
           </>

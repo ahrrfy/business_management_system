@@ -409,6 +409,34 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           cashBucket: "DRAWER",
           shiftId: prelockedShiftId,
         });
+      } else if (input.shiftId != null) {
+        const sRows = await tx
+          .select()
+          .from(shifts)
+          .where(eq(shifts.id, input.shiftId))
+          .for("update")
+          .limit(1);
+        const s = sRows[0];
+        if (
+          s &&
+          s.status === "OPEN" &&
+          Number(s.branchId) === Number(invPreview.branchId) &&
+          Number(s.userId) === Number(actor.userId)
+        ) {
+          prelockedShiftId = Number(s.id);
+        } else {
+          prelockedShiftId = await openShiftIdTx(
+            tx,
+            actor.userId,
+            Number(invPreview.branchId),
+          );
+        }
+      } else {
+        prelockedShiftId = await openShiftIdTx(
+          tx,
+          actor.userId,
+          Number(invPreview.branchId),
+        );
       }
 
       const writePayment = async (
@@ -590,7 +618,7 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           const rRes = await tx.insert(receipts).values({
             invoiceId: input.invoiceId,
             branchId: Number(inv.branchId),
-            shiftId: leg.method === "CASH" ? shiftId : null,
+            shiftId,
             // cashBucket=DRAWER للنقد، NULL لغير النقد — مرآة لـcreateSale ولـvoucherService.
             cashBucket: leg.method === "CASH" ? "DRAWER" : null,
             direction: "IN",

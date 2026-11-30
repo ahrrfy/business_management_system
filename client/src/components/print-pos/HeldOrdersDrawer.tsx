@@ -92,7 +92,7 @@ export function HeldOrdersDrawer({
   const [dispatchOpen, setDispatchOpen] = useState(false);
 
   // حالة نموذج التحصيل السريع
-  const [collectMethod, setCollectMethod] = useState<"CASH" | "CARD" | "TRANSFER">("CASH");
+  const [collectMethod, setCollectMethod] = useState<"CASH" | "CARD">("CASH");
   const [paymentRef, setPaymentRef] = useState("");
   const [externalAttempt, setExternalAttempt] = useState<{
     attemptId: number | null;
@@ -102,7 +102,7 @@ export function HeldOrdersDrawer({
 
   // حالة حوار الإلغاء والاسترداد المالي للطلب المحجوز
   const [selectedForCancel, setSelectedForCancel] = useState<HeldSaleOrder | null>(null);
-  const [cancelRefundMethod, setCancelRefundMethod] = useState<"CASH" | "CARD" | "TRANSFER">("CASH");
+  const [cancelRefundMethod, setCancelRefundMethod] = useState<"CASH" | "CARD">("CASH");
   const [cancelRef, setCancelRef] = useState("");
   const [cancelReason, setCancelReason] = useState("");
 
@@ -602,7 +602,7 @@ export function HeldOrdersDrawer({
             {/* طريقة التحصيل */}
             <div>
               <label className="text-xs font-bold mb-1.5 block">طريقة الاستلام</label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -610,10 +610,10 @@ export function HeldOrdersDrawer({
                     setPaymentRef("");
                     setExternalAttempt(null);
                   }}
-                  className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border-2 text-xs font-bold transition-all ${
+                  className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border-2 text-xs font-black transition-all ${
                     collectMethod === "CASH"
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-border bg-card text-foreground"
+                      ? "border-[var(--pos-cash)] bg-[var(--pos-cash)] text-white shadow-sm"
+                      : "border-[var(--pos-cash)]/45 bg-[var(--pos-cash-soft)] text-[var(--pos-cash)]"
                   }`}
                 >
                   <Banknote className="size-4" />
@@ -625,29 +625,14 @@ export function HeldOrdersDrawer({
                     setCollectMethod("CARD");
                     setExternalAttempt(null);
                   }}
-                  className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border-2 text-xs font-bold transition-all ${
+                  className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border-2 text-xs font-black transition-all ${
                     collectMethod === "CARD"
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-border bg-card text-foreground"
+                      ? "border-[var(--pos-card-pay)] bg-[var(--pos-card-pay)] text-white shadow-sm"
+                      : "border-[var(--pos-card-pay)]/45 bg-[var(--pos-card-pay-soft)] text-[var(--pos-card-pay)]"
                   }`}
                 >
-                  <CardBrandLogos size="sm" />
+                  <CardBrandLogos size="sm" pill={collectMethod === "CARD"} />
                   بطاقة
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCollectMethod("TRANSFER");
-                    setExternalAttempt(null);
-                  }}
-                  className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border-2 text-xs font-bold transition-all ${
-                    collectMethod === "TRANSFER"
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-border bg-card text-foreground"
-                  }`}
-                >
-                  <ArrowLeftRight className="size-4" />
-                  تحويل
                 </button>
               </div>
             </div>
@@ -751,14 +736,14 @@ export function HeldOrdersDrawer({
 
                 <div>
                   <label className="text-xs font-bold mb-1.5 block">طريقة الاسترداد المالي</label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => setCancelRefundMethod("CASH")}
-                      className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border-2 text-xs font-bold transition-all ${
+                      className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border-2 text-xs font-black transition-all ${
                         cancelRefundMethod === "CASH"
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border bg-card text-foreground"
+                          ? "border-[var(--pos-cash)] bg-[var(--pos-cash)] text-white shadow-sm"
+                          : "border-[var(--pos-cash)]/45 bg-[var(--pos-cash-soft)] text-[var(--pos-cash)]"
                       }`}
                     >
                       <Banknote className="size-4" />
@@ -767,26 +752,14 @@ export function HeldOrdersDrawer({
                     <button
                       type="button"
                       onClick={() => setCancelRefundMethod("CARD")}
-                      className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border-2 text-xs font-bold transition-all ${
+                      className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border-2 text-xs font-black transition-all ${
                         cancelRefundMethod === "CARD"
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border bg-card text-foreground"
+                          ? "border-[var(--pos-card-pay)] bg-[var(--pos-card-pay)] text-white shadow-sm"
+                          : "border-[var(--pos-card-pay)]/45 bg-[var(--pos-card-pay-soft)] text-[var(--pos-card-pay)]"
                       }`}
                     >
-                      <CardBrandLogos size="sm" />
+                      <CardBrandLogos size="sm" pill={cancelRefundMethod === "CARD"} />
                       بطاقة
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCancelRefundMethod("TRANSFER")}
-                      className={`flex h-10 items-center justify-center gap-1.5 rounded-lg border-2 text-xs font-bold transition-all ${
-                        cancelRefundMethod === "TRANSFER"
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border bg-card text-foreground"
-                      }`}
-                    >
-                      <ArrowLeftRight className="size-4" />
-                      تحويل
                     </button>
                   </div>
                 </div>

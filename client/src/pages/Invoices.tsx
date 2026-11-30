@@ -950,10 +950,8 @@ export default function Invoices() {
                     {m.label}
                   </option>
                 ))}
-                {/* «آجل» = `invoices.paymentMethod IS NULL` (بيعٌ نافذ بلا طريقة قبضٍ مسجَّلة).
-                    مرآةُ فلتر تقرير المبيعات — كان تمييز الآجل مستحيلاً من هذه الشاشة رغم أنّ
-                    العمود يعرضه «—»، فلا سبيل لحصر الذمم من حيث تُدار الفواتير. */}
-                <option value="NONE">آجل (بلا طريقة مسجَّلة)</option>
+                <option value="MIXED">مقسّم (نقدي + بطاقة)</option>
+                <option value="NONE">آجل / غير مسدّدة</option>
               </AppSelect>
             </div>
             <div className="space-y-1">

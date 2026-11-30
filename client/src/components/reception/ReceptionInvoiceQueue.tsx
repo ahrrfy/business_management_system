@@ -52,8 +52,8 @@ import { getDeviceCode } from "@/lib/offline/outbox";
 type QueueOut = RouterOutputs["reception"]["invoiceQueue"];
 type Row = QueueOut["rows"][number];
 
-type RangeChip = "MY_SHIFT" | "TODAY" | "WEEK";
-type PayChip = "ALL" | "UNSETTLED" | "PAID" | "CARD";
+type RangeChip = "MY_SHIFT" | "TODAY" | "WEEK" | "ALL_TIME";
+type PayChip = "ALL" | "UNSETTLED" | "PAID" | "CASH" | "CARD";
 
 export function ReceptionInvoiceQueue({
   branchId,
@@ -91,12 +91,18 @@ export function ReceptionInvoiceQueue({
           : payChip === "PAID"
             ? ("PAID" as const)
             : undefined,
-      method: payChip === "CARD" ? ("CARD" as const) : undefined,
+      method:
+        payChip === "CARD"
+          ? ("CARD" as const)
+          : payChip === "CASH"
+            ? ("CASH" as const)
+            : undefined,
       limit: 50,
       cursor,
     };
-    if (debouncedQ.trim()) return { ...base, sinceDays: 90 };
+    if (debouncedQ.trim()) return base;
     if (range === "MY_SHIFT" && currentShiftId) return { ...base, shiftIds: [currentShiftId] };
+    if (range === "ALL_TIME") return base;
     return { ...base, sinceDays: range === "TODAY" ? 0 : 7 };
   }, [branchId, debouncedQ, payChip, range, currentShiftId, cursor]);
 
@@ -193,6 +199,9 @@ export function ReceptionInvoiceQueue({
         <button type="button" className={chip(range === "WEEK")} onClick={() => { setRange("WEEK"); resetPaging(); }}>
           ٧ أيام
         </button>
+        <button type="button" className={chip(range === "ALL_TIME")} onClick={() => { setRange("ALL_TIME"); resetPaging(); }}>
+          كل الفترات
+        </button>
         <span className="mx-1 h-5 w-px bg-border" aria-hidden />
         <button type="button" className={chip(payChip === "ALL")} onClick={() => { setPayChip("ALL"); resetPaging(); }}>
           الكل
@@ -202,6 +211,9 @@ export function ReceptionInvoiceQueue({
         </button>
         <button type="button" className={chip(payChip === "PAID")} onClick={() => { setPayChip((p) => (p === "PAID" ? "ALL" : "PAID")); resetPaging(); }}>
           مسدّدة
+        </button>
+        <button type="button" className={chip(payChip === "CASH")} onClick={() => { setPayChip((p) => (p === "CASH" ? "ALL" : "CASH")); resetPaging(); }}>
+          <span>نقدي</span>
         </button>
         <button type="button" className={chip(payChip === "CARD")} onClick={() => { setPayChip((p) => (p === "CARD" ? "ALL" : "CARD")); resetPaging(); }}>
           <CardBrandLogos size="xs" />
@@ -633,46 +645,47 @@ function CollectPaymentDialog({
           <Label className="text-[11px]">المبلغ المقبوض</Label>
           <MoneyInput value={amount} onChange={setAmount} ariaLabel="مبلغ الدفعة" className="h-10 text-sm font-bold" />
         </div>
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-2 gap-2">
           {(
             [
               { v: "CASH", label: "نقدي" },
               { v: "CARD", label: "بطاقة" },
-              { v: "TRANSFER", label: "تحويل" },
-              { v: "WALLET", label: "محفظة" },
-              { v: "TELECOM", label: "رصيد زين" },
             ] as const
-          ).map((p) => (
-            <button
-              key={p.v}
-              type="button"
-              onClick={() => {
-                if (!isPosPaymentMethodEnabled(p.v)) return;
-                setMethod(p.v);
-                setReference("");
-                setExternalAttempt(null);
-                setTelecomConfirmed(false);
-              }}
-              disabled={!isPosPaymentMethodEnabled(p.v)}
-              aria-describedby={!isPosPaymentMethodEnabled(p.v) ? "reception-collection-external-disabled" : undefined}
-              title={isPosPaymentMethodEnabled(p.v) ? p.label : posPaymentRejectionMessage(p.v)}
-              className={cn(
-                "min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg border-2 px-2 text-xs font-extrabold",
-                method === p.v
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : isPosPaymentMethodEnabled(p.v)
-                    ? "bg-card hover:bg-muted"
-                    : "cursor-not-allowed bg-muted/40 text-muted-foreground/45",
-              )}
-            >
-              {p.v === "CARD" && <CardBrandLogos size="xs" />}
-              <span>{p.label}</span>
-            </button>
-          ))}
+          ).map((p) => {
+            const active = method === p.v;
+            const isCash = p.v === "CASH";
+            return (
+              <button
+                key={p.v}
+                type="button"
+                onClick={() => {
+                  if (!isPosPaymentMethodEnabled(p.v)) return;
+                  setMethod(p.v);
+                  setReference("");
+                  setExternalAttempt(null);
+                  setTelecomConfirmed(false);
+                }}
+                disabled={!isPosPaymentMethodEnabled(p.v)}
+                title={isPosPaymentMethodEnabled(p.v) ? p.label : posPaymentRejectionMessage(p.v)}
+                className={cn(
+                  "min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-lg border-2 px-3 text-xs font-black transition-all",
+                  !isPosPaymentMethodEnabled(p.v)
+                    ? "cursor-not-allowed bg-muted/40 text-muted-foreground/45"
+                    : isCash
+                      ? active
+                        ? "border-[var(--pos-cash)] bg-[var(--pos-cash)] text-white shadow-sm"
+                        : "border-[var(--pos-cash)]/45 bg-[var(--pos-cash-soft)] text-[var(--pos-cash)]"
+                      : active
+                        ? "border-[var(--pos-card-pay)] bg-[var(--pos-card-pay)] text-white shadow-sm"
+                        : "border-[var(--pos-card-pay)]/45 bg-[var(--pos-card-pay-soft)] text-[var(--pos-card-pay)]",
+                )}
+              >
+                {p.v === "CARD" && <CardBrandLogos size="xs" pill={active} />}
+                <span>{p.label}</span>
+              </button>
+            );
+          })}
         </div>
-        <p id="reception-collection-external-disabled" className="text-[10px] leading-relaxed text-muted-foreground">
-          {INBOUND_TELECOM_DISABLED_MESSAGE}
-        </p>
         {needRef && method !== "TELECOM" && (
           <PaymentReferenceField
             value={reference}

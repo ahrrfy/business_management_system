@@ -1,9 +1,21 @@
-/**
- * اسم توافق لمسارات نقاط البيع والاستقبال. التنفيذ الحاكم موحّد مع كل قبض
- * يدخله الموظف، كي لا تنجرف سياسة POS عن بقية منافذ القبض مستقبلاً.
- */
-import { assertInboundPaymentMethodEnabled } from "./inboundPaymentPolicy";
+import { TRPCError } from "@trpc/server";
+import {
+  isPosPaymentMethodEnabled,
+  posPaymentRejectionMessage,
+  type PosEnabledPaymentMethod,
+} from "@shared/posPaymentPolicy";
 
-export function assertPosPaymentMethodEnabled(method: string | null | undefined): void {
-  assertInboundPaymentMethodEnabled(method);
+/**
+ * الحارس الحاكم لمنافذ البيع والكاشير والاستقبال: يقبل النقد والبطاقة فقط، بينما
+ * تبقى سندات القبض والصرف الإدارية محكومة بسياسة `assertInboundPaymentMethodEnabled`.
+ */
+export function assertPosPaymentMethodEnabled(
+  method: string | null | undefined,
+): asserts method is PosEnabledPaymentMethod {
+  if (!isPosPaymentMethodEnabled(method)) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: posPaymentRejectionMessage(method),
+    });
+  }
 }
