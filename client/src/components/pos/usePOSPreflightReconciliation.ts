@@ -10,6 +10,7 @@ import {
   markPreflightIntentLiveInMemory,
   markPreflightSaleIntentUnconfirmed,
   recordPreflightSaleIntent,
+  sanitizeSaleInputForPreflightPersistence,
   unmarkPreflightIntentLiveInMemory,
 } from "@/lib/offline/outbox";
 import { trpc } from "@/lib/trpc";
@@ -116,15 +117,39 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
   const [foreignOwnerPendingCount, setForeignOwnerPendingCount] = useState(0);
   const [activeInOtherTabCount, setActiveInOtherTabCount] = useState(0);
   const [earliestOtherTabLeaseExpiryMs, setEarliestOtherTabLeaseExpiryMs] = useState<number | null>(null);
+  const [verifyingRejectedCount, setVerifyingRejectedCount] = useState(0);
   const [preflightRecheckTick, setPreflightRecheckTick] = useState(0);
   const reconcilingPreflightRef = useRef(false);
   const lastPreflightAttemptMsRef = useRef(0);
   const attemptedSameKeyReplayIdsRef = useRef<Set<string>>(new Set());
+  const dispatchEpochByReqIdRef = useRef<
+    Map<string, { seq: number; semanticPayloadSha256?: string }>
+  >(new Map());
 
+  const isVerifyingRejection = verifyingRejectedCount > 0;
   const hasBlockingConflict =
-    unconfirmedSaleIntents.length > 0 || foreignOwnerPendingCount > 0 || activeInOtherTabCount > 0;
+    isVerifyingRejection ||
+    unconfirmedSaleIntents.length > 0 ||
+    foreignOwnerPendingCount > 0 ||
+    activeInOtherTabCount > 0;
+
+  const recordDispatchEpoch = useCallback(
+    (clientRequestId: string, semanticPayloadSha256?: string) => {
+      const prevSeq = dispatchEpochByReqIdRef.current.get(clientRequestId)?.seq ?? 0;
+      const next = {
+        seq: prevSeq + 1,
+        semanticPayloadSha256: semanticPayloadSha256 || undefined,
+      };
+      dispatchEpochByReqIdRef.current.set(clientRequestId, next);
+      return next;
+    },
+    [],
+  );
 
   const getBlockingMessage = useCallback(() => {
+    if (isVerifyingRejection) {
+      return "يجري التحقق السريع من عدم التزام المحاولة السابقة على الخادم — انتظر لحظة ثم أعد المحاولة.";
+    }
     if (activeInOtherTabCount > 0) {
       return "توجد عملية بيع قيد الإرسال حالياً في تبويب آخر على هذا المتصفح — انتظر اكتمالها أولاً.";
     }
@@ -132,7 +157,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
       return "توجد فاتورة معلّقة لموظف آخر على هذا الجهاز — سجّل دخول الموظف الأصلي أو المدير لمصالحتها أولاً.";
     }
     return "توجد فاتورة بحالة غير مؤكدة على الخادم — انتظر المصالحة التلقائية أو سيّج الإلغاء خادمياً قبل بدء بيع جديد.";
-  }, [activeInOtherTabCount, foreignOwnerPendingCount]);
+  }, [isVerifyingRejection, activeInOtherTabCount, foreignOwnerPendingCount]);
 
   const refreshRecoverablePreflightQueue = useCallback(async () => {
     if (viewerUserId == null) {
@@ -207,6 +232,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
     async (doneReqId: string) => {
       reconcilingPreflightRef.current = false;
       attemptedSameKeyReplayIdsRef.current.delete(doneReqId);
+      dispatchEpochByReqIdRef.current.delete(doneReqId);
       unmarkPreflightIntentLiveInMemory(doneReqId);
       await clearPreflightSaleIntent(doneReqId);
       await refreshRecoverablePreflightQueue();
@@ -225,6 +251,12 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
     }) => {
       const { err, reqId, tabId = 1, offlineCapturable, captureOfflineSale, clearPendingSaleCtx } = params;
       reconcilingPreflightRef.current = false;
+      const epochEntry = dispatchEpochByReqIdRef.current.get(reqId);
+      const capturedSeq = epochEntry?.seq;
+      const expectedSemanticSha256 = epochEntry?.semanticPayloadSha256;
+      const isCurrentDispatchEpoch = () =>
+        dispatchEpochByReqIdRef.current.get(reqId)?.seq === capturedSeq;
+
       const errData = err.data as unknown as { code?: string; httpStatus?: number } | null | undefined;
       const code = errData?.code;
       if (isAmbiguousPreflightTransportError(errData)) {
@@ -232,6 +264,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
         if (offlineCapturable) {
           void captureOfflineSale()
             .then(async (capturedOk) => {
+              if (!isCurrentDispatchEpoch()) return;
               if (capturedOk) {
                 await clearPreflightSaleIntent(reqId);
               } else {
@@ -244,7 +277,9 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
               await refreshRecoverablePreflightQueue();
             })
             .finally(() => {
-              unmarkPreflightIntentLiveInMemory(reqId);
+              if (isCurrentDispatchEpoch()) {
+                unmarkPreflightIntentLiveInMemory(reqId);
+              }
             });
           return;
         }
@@ -268,11 +303,19 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
         setSaleError(err.message);
       }
 
+      setVerifyingRejectedCount((n) => n + 1);
       void utils.offline.lookupPreflightSaleOutcome
-        .fetch({ branchId, clientRequestId: reqId, mode: "OBSERVE" })
+        .fetch({
+          branchId,
+          clientRequestId: reqId,
+          expectedSemanticSha256,
+          mode: "OBSERVE",
+        })
         .then(async (lookup) => {
+          if (!isCurrentDispatchEpoch()) return;
           if (lookup.outcome === "COMMITTED") {
             attemptedSameKeyReplayIdsRef.current.delete(reqId);
+            dispatchEpochByReqIdRef.current.delete(reqId);
             await clearPreflightSaleIntent(reqId);
             await refreshRecoverablePreflightQueue();
             setLastInv({ num: lookup.invoiceNumber, total: Number(lookup.total) });
@@ -294,25 +337,40 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
             return;
           }
           attemptedSameKeyReplayIdsRef.current.delete(reqId);
+          dispatchEpochByReqIdRef.current.delete(reqId);
           await clearPreflightSaleIntent(reqId);
           patchTab(tabId, { clientRequestId: newClientRequestId() });
           await refreshRecoverablePreflightQueue();
         })
-        .catch(async () => {
-          if (code === "CONFLICT") {
+        .catch(async (lookupErr: unknown) => {
+          if (!isCurrentDispatchEpoch()) return;
+          const lookupErrData = (lookupErr as { data?: { code?: string; httpStatus?: number } } | null)
+            ?.data;
+          // Semantic CONFLICT on lookup means an older invoice with a DIFFERENT cart already used `reqId`:
+          // preserve the cashier's unsold cart, clear the stale intent, and rotate `clientRequestId`.
+          if (lookupErrData?.code === "CONFLICT") {
+            attemptedSameKeyReplayIdsRef.current.delete(reqId);
+            dispatchEpochByReqIdRef.current.delete(reqId);
+            await clearPreflightSaleIntent(reqId);
+            patchTab(tabId, { clientRequestId: newClientRequestId() });
+          } else if (code === "CONFLICT" && isAmbiguousPreflightTransportError(lookupErrData)) {
             await markPreflightSaleIntentUnconfirmed(
               reqId,
               "تعذّر إثبات نتيجة تعارض المعرّف على الخادم؛ سيتحقق النظام تلقائياً فور استقرار الاتصال",
             );
           } else {
             attemptedSameKeyReplayIdsRef.current.delete(reqId);
+            dispatchEpochByReqIdRef.current.delete(reqId);
             await clearPreflightSaleIntent(reqId);
             patchTab(tabId, { clientRequestId: newClientRequestId() });
           }
           await refreshRecoverablePreflightQueue();
         })
         .finally(() => {
-          unmarkPreflightIntentLiveInMemory(reqId);
+          setVerifyingRejectedCount((n) => Math.max(0, n - 1));
+          if (isCurrentDispatchEpoch()) {
+            unmarkPreflightIntentLiveInMemory(reqId);
+          }
         });
     },
     [
@@ -334,6 +392,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
         const existingOutbox = await offlineDb.outbox?.get?.(intent.clientRequestId);
         if (existingOutbox) {
           attemptedSameKeyReplayIdsRef.current.delete(intent.clientRequestId);
+          dispatchEpochByReqIdRef.current.delete(intent.clientRequestId);
           await clearPreflightSaleIntent(intent.clientRequestId);
           await refreshRecoverablePreflightQueue();
           if (existingOutbox.status === "SENT") {
@@ -365,6 +424,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
         });
         if (res.outcome === "COMMITTED") {
           attemptedSameKeyReplayIdsRef.current.delete(intent.clientRequestId);
+          dispatchEpochByReqIdRef.current.delete(intent.clientRequestId);
           await clearPreflightSaleIntent(intent.clientRequestId);
           await refreshRecoverablePreflightQueue();
           setLastInv({ num: res.invoiceNumber, total: Number(res.total) });
@@ -377,6 +437,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
         }
         if (res.outcome === "FENCED_NOT_COMMITTED") {
           attemptedSameKeyReplayIdsRef.current.delete(intent.clientRequestId);
+          dispatchEpochByReqIdRef.current.delete(intent.clientRequestId);
           await clearPreflightSaleIntent(intent.clientRequestId);
           await refreshRecoverablePreflightQueue();
           patchTab(intent.tabId, { clientRequestId: newClientRequestId() });
@@ -399,7 +460,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
 
   const replayUnconfirmedIntentManually = useCallback(
     (intent: PreflightSaleIntentV4) => {
-      if (offline || !hasAuthenticatedUser || isSalePending) return;
+      if (offline || !hasAuthenticatedUser || isSalePending || isVerifyingRejection) return;
       if (
         viewerUserId == null ||
         Number(intent.capturedByUserId) !== Number(viewerUserId) ||
@@ -410,10 +471,19 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
         return;
       }
       attemptedSameKeyReplayIdsRef.current.add(intent.clientRequestId);
+      recordDispatchEpoch(intent.clientRequestId, intent.semanticPayloadSha256);
       markPreflightIntentLiveInMemory(intent.clientRequestId);
       onTriggerSameKeyReplay(intent);
     },
-    [offline, hasAuthenticatedUser, isSalePending, viewerUserId, onTriggerSameKeyReplay],
+    [
+      offline,
+      hasAuthenticatedUser,
+      isSalePending,
+      isVerifyingRejection,
+      viewerUserId,
+      recordDispatchEpoch,
+      onTriggerSameKeyReplay,
+    ],
   );
 
   useEffect(() => {
@@ -422,6 +492,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
       !hasAuthenticatedUser ||
       !unconfirmedSaleIntent ||
       isSalePending ||
+      isVerifyingRejection ||
       reconcilingPreflightRef.current
     ) {
       return;
@@ -429,7 +500,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
     const elapsedMs = Date.now() - lastPreflightAttemptMsRef.current;
     const delayMs = elapsedMs >= 1500 ? 0 : 1500 - elapsedMs;
     const timer = window.setTimeout(() => {
-      if (reconcilingPreflightRef.current || isSalePending) return;
+      if (reconcilingPreflightRef.current || isSalePending || isVerifyingRejection) return;
       reconcilingPreflightRef.current = true;
       lastPreflightAttemptMsRef.current = Date.now();
       void (async () => {
@@ -442,6 +513,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
           });
           if (lookup.outcome === "COMMITTED") {
             attemptedSameKeyReplayIdsRef.current.delete(unconfirmedSaleIntent.clientRequestId);
+            dispatchEpochByReqIdRef.current.delete(unconfirmedSaleIntent.clientRequestId);
             await clearPreflightSaleIntent(unconfirmedSaleIntent.clientRequestId);
             await refreshRecoverablePreflightQueue();
             setLastInv({ num: lookup.invoiceNumber, total: Number(lookup.total) });
@@ -454,6 +526,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
           }
           if (lookup.outcome === "FENCED_NOT_COMMITTED") {
             attemptedSameKeyReplayIdsRef.current.delete(unconfirmedSaleIntent.clientRequestId);
+            dispatchEpochByReqIdRef.current.delete(unconfirmedSaleIntent.clientRequestId);
             await clearPreflightSaleIntent(unconfirmedSaleIntent.clientRequestId);
             await refreshRecoverablePreflightQueue();
             patchTab(unconfirmedSaleIntent.tabId, { clientRequestId: newClientRequestId() });
@@ -474,6 +547,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
               });
               if (fenced.outcome === "COMMITTED") {
                 attemptedSameKeyReplayIdsRef.current.delete(unconfirmedSaleIntent.clientRequestId);
+                dispatchEpochByReqIdRef.current.delete(unconfirmedSaleIntent.clientRequestId);
                 await clearPreflightSaleIntent(unconfirmedSaleIntent.clientRequestId);
                 await refreshRecoverablePreflightQueue();
                 setLastInv({ num: fenced.invoiceNumber, total: Number(fenced.total) });
@@ -490,6 +564,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
               }
             }
             attemptedSameKeyReplayIdsRef.current.delete(unconfirmedSaleIntent.clientRequestId);
+            dispatchEpochByReqIdRef.current.delete(unconfirmedSaleIntent.clientRequestId);
             await clearPreflightSaleIntent(unconfirmedSaleIntent.clientRequestId);
             await refreshRecoverablePreflightQueue();
             patchTab(unconfirmedSaleIntent.tabId, { clientRequestId: newClientRequestId() });
@@ -506,6 +581,10 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
             })
           ) {
             attemptedSameKeyReplayIdsRef.current.add(unconfirmedSaleIntent.clientRequestId);
+            recordDispatchEpoch(
+              unconfirmedSaleIntent.clientRequestId,
+              unconfirmedSaleIntent.semanticPayloadSha256,
+            );
             markPreflightIntentLiveInMemory(unconfirmedSaleIntent.clientRequestId);
             onTriggerSameKeyReplay(unconfirmedSaleIntent);
             return;
@@ -536,6 +615,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
     viewerUserId,
     unconfirmedSaleIntent,
     isSalePending,
+    isVerifyingRejection,
     branchId,
     utils,
     refreshRecoverablePreflightQueue,
@@ -543,6 +623,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
     setLastInv,
     patchTab,
     resetCommittedTab,
+    recordDispatchEpoch,
     setCreditPrompt,
     onTriggerSameKeyReplay,
   ]);
@@ -558,6 +639,9 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
       onPersistFailed: () => void;
       dispatch: () => void;
     }) => {
+      const { semanticPayloadSha256 } = await sanitizeSaleInputForPreflightPersistence(
+        params.saleInput,
+      );
       const persisted = await recordPreflightSaleIntent({
         clientRequestId: params.clientRequestId,
         tabId: params.tabId,
@@ -576,17 +660,19 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
         setSaleError(msg);
         return false;
       }
+      recordDispatchEpoch(params.clientRequestId, semanticPayloadSha256);
       markPreflightIntentLiveInMemory(params.clientRequestId);
       params.dispatch();
       return true;
     },
-    [branchId, viewerUserId, setSaleError],
+    [branchId, viewerUserId, recordDispatchEpoch, setSaleError],
   );
 
   const canReplayPrimaryIntent = Boolean(
     !offline &&
       hasAuthenticatedUser &&
       !isSalePending &&
+      !isVerifyingRejection &&
       unconfirmedSaleIntent &&
       viewerUserId != null &&
       Number(unconfirmedSaleIntent.capturedByUserId) === Number(viewerUserId) &&
@@ -600,6 +686,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
     unconfirmedSaleIntent,
     foreignOwnerPendingCount,
     activeInOtherTabCount,
+    isVerifyingRejection,
     hasBlockingConflict,
     canReplayPrimaryIntent,
     getBlockingMessage,

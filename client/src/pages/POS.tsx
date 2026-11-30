@@ -811,6 +811,7 @@ export default function POS() {
   async function submitSale(approval?: ManagerApprovalInput) {
     const isSameKeyManagerRetry = Boolean(
       approval &&
+        !preflight.isVerifyingRejection &&
         preflight.unconfirmedSaleIntent &&
         preflight.unconfirmedSaleIntents.length === 1 &&
         preflight.unconfirmedSaleIntent.clientRequestId === activeTab.clientRequestId &&

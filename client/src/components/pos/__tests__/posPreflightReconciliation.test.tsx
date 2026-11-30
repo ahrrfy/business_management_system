@@ -57,6 +57,13 @@ vi.mock("@/lib/offline/outbox", () => ({
   markPreflightIntentLiveInMemory: vi.fn((id: string) => {
     state.liveIds.add(id);
   }),
+  sanitizeSaleInputForPreflightPersistence: vi.fn(
+    async (saleInput: Record<string, unknown>) => ({
+      sanitizedSaleInput: saleInput,
+      hadManagerApprovalAtSubmit: Boolean(saleInput.managerApproval),
+      semanticPayloadSha256: "a".repeat(64),
+    }),
+  ),
   unmarkPreflightIntentLiveInMemory: vi.fn((id: string) => {
     state.liveIds.delete(id);
   }),
@@ -416,5 +423,108 @@ describe("POS preflight reconciliation & anti-deadlock state machine", () => {
       replayBtn!.click();
     });
     expect(onTriggerSameKeyReplay).toHaveBeenCalledWith(staleIntent);
+  });
+
+  it("passes expectedSemanticSha256 on error lookup and preserves unsold cart on semantic CONFLICT", async () => {
+    state.lookup.mockRejectedValueOnce({
+      data: { code: "CONFLICT", httpStatus: 409 },
+      message: "تعارض في البصمة الدلالية للفاتورة الملتزمة",
+    });
+
+    await act(async () => {
+      root!.render(<Harness />);
+    });
+    await flushMicrotasks();
+
+    await act(async () => {
+      await api.recordAndDispatchPreflightSale({
+        clientRequestId: "reused-req-id-1",
+        tabId: 3,
+        shiftId: 1697,
+        total: "42000.00",
+        saleInput: { branchId: 1, shiftId: 1697, lines: [{ variantId: 77, quantity: "2" }] },
+        onPersistFailed: vi.fn(),
+        dispatch: () => {
+          api.handleMutationError({
+            err: {
+              data: { code: "CONFLICT", httpStatus: 409 },
+              message: "تعارض في البصمة الدلالية للطلب المكرر",
+            },
+            reqId: "reused-req-id-1",
+            tabId: 3,
+            offlineCapturable: false,
+            captureOfflineSale: async () => false,
+            clearPendingSaleCtx: vi.fn(),
+          });
+        },
+      });
+    });
+    await flushMicrotasks();
+
+    expect(state.lookup).toHaveBeenCalledWith({
+      branchId: 1,
+      clientRequestId: "reused-req-id-1",
+      expectedSemanticSha256: "a".repeat(64),
+      mode: "OBSERVE",
+    });
+    expect(setLastInv).not.toHaveBeenCalled();
+    expect(patchTab).not.toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({ cart: [] }),
+    );
+    expect(patchTab).toHaveBeenCalledWith(3, { clientRequestId: "rotated-req-1" });
+    expect(state.intents.has("reused-req-id-1")).toBe(false);
+    expect(api.hasBlockingConflict).toBe(false);
+  });
+
+  it("blocks premature retries while slow post-rejection lookup is in flight", async () => {
+    let resolveLookup!: (v: { outcome: "UNKNOWN" }) => void;
+    state.lookup.mockImplementationOnce(
+      () =>
+        new Promise<{ outcome: "UNKNOWN" }>((resolve) => {
+          resolveLookup = resolve;
+        }),
+    );
+
+    await act(async () => {
+      root!.render(<Harness />);
+    });
+    await flushMicrotasks();
+
+    await act(async () => {
+      await api.recordAndDispatchPreflightSale({
+        clientRequestId: "slow-lookup-req-1",
+        tabId: 1,
+        shiftId: 1697,
+        total: "18000.00",
+        saleInput: { branchId: 1, shiftId: 1697, lines: [{ variantId: 12, quantity: "1" }] },
+        onPersistFailed: vi.fn(),
+        dispatch: () => {
+          api.handleMutationError({
+            err: {
+              data: { code: "BAD_REQUEST", httpStatus: 400 },
+              message: "الكمية المطلوبة غير متوفرة",
+            },
+            reqId: "slow-lookup-req-1",
+            tabId: 1,
+            offlineCapturable: false,
+            captureOfflineSale: async () => false,
+            clearPendingSaleCtx: vi.fn(),
+          });
+        },
+      });
+    });
+
+    expect(api.isVerifyingRejection).toBe(true);
+    expect(api.hasBlockingConflict).toBe(true);
+
+    await act(async () => {
+      resolveLookup({ outcome: "UNKNOWN" });
+    });
+    await flushMicrotasks();
+
+    expect(api.isVerifyingRejection).toBe(false);
+    expect(api.hasBlockingConflict).toBe(false);
+    expect(state.intents.has("slow-lookup-req-1")).toBe(false);
   });
 });
