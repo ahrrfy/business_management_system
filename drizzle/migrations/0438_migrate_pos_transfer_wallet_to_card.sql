@@ -40,6 +40,19 @@ SET epa.`externalPaymentMethod` = 'CARD',
       CONCAT('BRANCH:', epa.`branchId`, ':CARD')
     )
 WHERE epa.`externalPaymentMethod` IN ('TRANSFER', 'WALLET')
+  AND (
+    epa.`externalPaymentChannel` IN ('POS', 'PRINT_POS')
+    OR (
+      epa.`externalPaymentChannel` = 'SALES_COLLECTION'
+      AND epa.`consumedAt` IS NOT NULL
+      AND epa.`receiptId` IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM `receipts` r
+        WHERE r.`id` = epa.`receiptId`
+          AND r.`paymentMethod` = 'CARD'
+      )
+    )
+  )
   AND NOT EXISTS (
     SELECT 1
     FROM (
