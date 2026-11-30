@@ -72,7 +72,7 @@ import { userNameSnapshot } from "../userSnapshot";
 import { mixedAwarePaymentMethod } from "./payment";
 import type { PriceTier } from "../pricing";
 import type { SaleLineInput } from "./types";
-import { assertPosPaymentMethodEnabled } from "../posPaymentPolicy";
+import { assertInboundPaymentMethodEnabled } from "../inboundPaymentPolicy";
 import { assertInvoiceReversalDeliverySafeTx } from "./invoiceCancellationGuard";
 import { invoiceDeliveryAmendmentTx, rebindCorrectedInvoiceDeliveryTx, reverseInvoiceDeliveryExcessTx } from "../delivery/invoiceAmendment";
 import {
@@ -173,7 +173,7 @@ export async function correctSaleInTx(
   actor: Actor & { role?: string },
 ): Promise<CorrectSaleResult> {
   if (input.additionalPayment) {
-    assertPosPaymentMethodEnabled(input.additionalPayment.method);
+    assertInboundPaymentMethodEnabled(input.additionalPayment.method);
     if (input.additionalPayment.method === "CASH") {
       if (
         input.additionalPayment.externalPaymentAttemptId != null ||

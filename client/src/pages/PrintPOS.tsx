@@ -883,9 +883,11 @@ export default function PrintPOS() {
       return;
     }
 
+    const implicitFull = forceFullPayment || (!isReservation && !isSplitPayment && tab.payInput.trim() === "");
+
     if (offline) {
       if (isReservation || isSplitPayment) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "الدفع عند الاستلام والبيع الآجل والدفع المقسّم يتطلّب الاتصال بالخادم." }); return; }
-      void captureOfflinePrintSale(forceFullPayment);
+      void captureOfflinePrintSale(implicitFull);
       return;
     }
 
@@ -912,7 +914,6 @@ export default function PrintPOS() {
 
     // Quick pay or empty payInput (for non-reservation) means full payment, matching Retail POS.
     const method: PaymentMethod = tab.method;
-    const implicitFull = forceFullPayment || (!isReservation && tab.payInput.trim() === "");
     const confirmedForAmount = implicitFull ? externalFullPaymentConfirmed : externalPaymentConfirmed;
     if (method !== "CASH" && !confirmedForAmount && !isReservation) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "أدخل مرجع العملية وثبّت نجاح الدفع لدى المزوّد للمبلغ الحالي قبل الإتمام." }); return; }
     const cashTotal = method === "CASH" ? riqd(total) : total;

@@ -284,13 +284,16 @@ function buildMovementColumns(onFocusVariant: (variantId: number) => void): Colu
               label: "فتح المرجع",
               hidden:
                 !r.referenceId ||
+                (r.referenceType === "GOODS_RECEIPT" && !r.purchaseOrderId) ||
                 !["INVOICE", "PRINT_SALE", "SALES_RETURN", "PURCHASE_ORDER", "GOODS_RECEIPT", "PURCHASE", "WORK_ORDER", "WORK_ORDER_CANCEL", "TRANSFER"].includes(
                   r.referenceType ?? "",
                 ),
               href:
                 r.referenceType === "INVOICE" || r.referenceType === "PRINT_SALE" || r.referenceType === "SALES_RETURN"
                   ? `/invoices/${r.referenceId}`
-                  : r.referenceType === "PURCHASE_ORDER" || r.referenceType === "GOODS_RECEIPT" || r.referenceType === "PURCHASE"
+                  : r.referenceType === "GOODS_RECEIPT"
+                  ? `/purchases/${r.purchaseOrderId}`
+                  : r.referenceType === "PURCHASE_ORDER" || r.referenceType === "PURCHASE"
                   ? `/purchases/${r.referenceId}`
                   : r.referenceType === "WORK_ORDER" || r.referenceType === "WORK_ORDER_CANCEL"
                   ? `/work-orders/${r.referenceId}`
@@ -743,7 +746,7 @@ export default function InventoryMovements() {
                 {focusedItem.soldInvoicesCount > 0 && (
                   <div>
                     <Link
-                      href={`/invoices?q=${encodeURIComponent(focusedItem.productName)}`}
+                      href={`/invoices?${focusedItem.variantId != null ? `variantId=${focusedItem.variantId}` : `productId=${focusedItem.productId}`}`}
                       className="inline-flex items-center gap-1 font-bold text-primary hover:underline"
                     >
                       <span>استعراض فواتير بيع هذا البكج ({fmtInt(focusedItem.soldInvoicesCount)})</span>
@@ -764,7 +767,7 @@ export default function InventoryMovements() {
                 </p>
                 {focusedItem.soldInvoicesCount > 0 && (
                   <Link
-                    href={`/invoices?q=${encodeURIComponent(focusedItem.productName)}`}
+                    href={`/invoices?${focusedItem.variantId != null ? `variantId=${focusedItem.variantId}` : `productId=${focusedItem.productId}`}`}
                     className="inline-flex items-center gap-1 font-bold text-primary hover:underline"
                   >
                     <span>استعراض فواتير هذا الصنف ({fmtInt(focusedItem.soldInvoicesCount)})</span>

@@ -19,7 +19,7 @@ import { alias } from "drizzle-orm/mysql-core";
 const escLike = (s: string) => s.replace(/[!%_]/g, "!$&");
 import { z } from "zod";
 import { isQuantity } from "@shared/quantity";
-import { branches, branchStock, bundleComponents, inventoryMovements, invoiceItems, invoices, productVariants, products, stockAdjustmentRequests, stockTransfers, users, variantBranchThresholds } from "../../drizzle/schema";
+import { branches, branchStock, bundleComponents, goodsReceipts, inventoryMovements, invoiceItems, invoices, productVariants, products, stockAdjustmentRequests, stockTransfers, users, variantBranchThresholds } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { createAppNotification } from "../services/appNotificationService";
 import { logAudit } from "../services/auditService";
@@ -1124,6 +1124,7 @@ export const inventoryRouter = router({
             relatedBranchName: relatedBranches.name,
             referenceType: inventoryMovements.referenceType,
             referenceId: inventoryMovements.referenceId,
+            purchaseOrderId: goodsReceipts.purchaseOrderId,
             documentNumber: inventoryMovements.documentNumber,
             notes: inventoryMovements.notes,
             signedDelta: inventoryMovements.signedDelta,
@@ -1135,6 +1136,13 @@ export const inventoryRouter = router({
           .innerJoin(products, eq(products.id, productVariants.productId))
           .innerJoin(branches, eq(branches.id, inventoryMovements.branchId))
           .leftJoin(relatedBranches, eq(relatedBranches.id, inventoryMovements.relatedBranchId))
+          .leftJoin(
+            goodsReceipts,
+            and(
+              eq(inventoryMovements.referenceType, "GOODS_RECEIPT"),
+              eq(goodsReceipts.id, inventoryMovements.referenceId),
+            ),
+          )
           .leftJoin(users, eq(users.id, inventoryMovements.createdBy))
           .where(where ?? sql`1=1`)
           .orderBy(desc(inventoryMovements.id))
@@ -1346,6 +1354,7 @@ export const inventoryRouter = router({
             branchId: Number(r.branchId),
             relatedBranchId: r.relatedBranchId == null ? null : Number(r.relatedBranchId),
             referenceId: r.referenceId == null ? null : Number(r.referenceId),
+            purchaseOrderId: r.purchaseOrderId == null ? null : Number(r.purchaseOrderId),
             createdBy: r.createdBy == null ? null : Number(r.createdBy),
             signedQty,
             balanceAfter,

@@ -1463,17 +1463,28 @@ export async function resolveNonCashAttributionShiftIdTx(
     .from(shifts)
     .where(and(eq(shifts.branchId, input.branchId), eq(shifts.status, "OPEN")));
   if (open.length === 0) return null;
+  let candidateId: number | null = null;
   if (input.explicitShiftId != null) {
     const match = open.find((s) => Number(s.id) === Number(input.explicitShiftId));
-    if (match) return Number(match.id);
+    if (match) candidateId = Number(match.id);
   }
-  if (input.invoiceShiftId != null) {
+  if (candidateId == null && input.invoiceShiftId != null) {
     const match = open.find((s) => Number(s.id) === Number(input.invoiceShiftId));
-    if (match) return Number(match.id);
+    if (match) candidateId = Number(match.id);
   }
-  const own = open.find((s) => Number(s.userId) === Number(input.userId));
-  if (own) return Number(own.id);
-  return open.length === 1 ? Number(open[0]!.id) : null;
+  if (candidateId == null) {
+    const own = open.find((s) => Number(s.userId) === Number(input.userId));
+    if (own) candidateId = Number(own.id);
+    else if (open.length === 1) candidateId = Number(open[0]!.id);
+  }
+  if (candidateId == null) return null;
+  const locked = await tx
+    .select({ id: shifts.id, status: shifts.status })
+    .from(shifts)
+    .where(eq(shifts.id, candidateId))
+    .for("update")
+    .limit(1);
+  return locked[0]?.status === "OPEN" ? candidateId : null;
 }
 
 /**

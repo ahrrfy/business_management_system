@@ -171,7 +171,7 @@ describe("ذرّية سلة الاستقبال المختلطة", () => {
     expect(Number(stock.quantity)).toBe(19);
   });
 
-  it("عربون التحويل بمرجعه يُنشئ أمر الشغل بإيصالٍ خارج درج النقد", async () => {
+  it("عربون البطاقة بمرجعه يُنشئ أمر الشغل بإيصالٍ خارج درج النقد", async () => {
     const opened = await openShift(
       { branchId: 1, openingBalance: "0", shiftType: "RECEPTION" },
       { ...actor, role: "admin" },
@@ -179,23 +179,23 @@ describe("ذرّية سلة الاستقبال المختلطة", () => {
     await checkoutReception({
       branchId: 1,
       shiftId: opened.shiftId,
-      paymentMethod: "TRANSFER",
+      paymentMethod: "CARD",
       paymentReference: "TRX-WO-1001",
-      clientRequestId: "reception-transfer-deposit",
+      clientRequestId: "reception-card-deposit",
       workOrders: [{
         baseVariantId: null,
-        title: "عمل بعربون تحويل",
+        title: "عمل بعربون بطاقة",
         quantity: 1,
         salePrice: "100.00",
         deposit: "40.00",
-        paymentMethod: "TRANSFER",
+        paymentMethod: "CARD",
         paymentReference: "TRX-WO-1001",
       }],
     }, { ...actor, role: "admin" });
 
     expect(await db().select().from(s.workOrders)).toHaveLength(1);
     const [receipt] = await db().select().from(s.receipts);
-    expect(receipt.paymentMethod).toBe("TRANSFER");
+    expect(receipt.paymentMethod).toBe("CARD");
     expect(receipt.referenceNumber).toBe("TRX-WO-1001");
     expect(receipt.cashBucket).toBeNull();
   });

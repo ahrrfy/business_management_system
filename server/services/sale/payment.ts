@@ -23,7 +23,7 @@ import { openShiftIdTx } from "../shiftService";
 import { lockCashSourceForUpdate } from "../cash/cashAvailability";
 import { type Actor, withTx } from "../tx";
 import type { Tx } from "../../db";
-import { assertPosPaymentMethodEnabled } from "../posPaymentPolicy";
+import { assertInboundPaymentMethodEnabled } from "../inboundPaymentPolicy";
 import type { PaymentMethod } from "./types";
 import { paymentAssetRole } from "./paymentPosting";
 import {
@@ -95,7 +95,7 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
   const seenAttemptIds = new Set<number>();
   for (const leg of legs) {
     // يسبق idempotency وقراءة الفاتورة؛ المرجع اليدوي ليس تسوية بنكية أو مزوّداً موثوقاً.
-    assertPosPaymentMethodEnabled(leg.method);
+    assertInboundPaymentMethodEnabled(leg.method);
     if (leg.method === "CASH") {
       if (
         leg.externalPaymentAttemptId != null ||

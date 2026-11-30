@@ -133,9 +133,9 @@ import {
   type PosExternalPaymentMethod,
 } from "../services/posExternalPayment";
 import {
-  POS_EXTERNAL_PAYMENT_DISABLED_MESSAGE,
-  isPosPaymentMethodEnabled,
-} from "@shared/posPaymentPolicy";
+  INBOUND_PAYMENT_DISABLED_MESSAGE,
+  isInboundPaymentMethodEnabled,
+} from "@shared/inboundPaymentPolicy";
 import {
   managerApprovalSchema,
   type ManagerApprovalInput,
@@ -698,8 +698,8 @@ const externalMethod = z.enum([
   "TELECOM",
 ]);
 const posCashPaymentMethod = posPaymentMethod
-  .refine(isPosPaymentMethodEnabled, {
-    message: POS_EXTERNAL_PAYMENT_DISABLED_MESSAGE,
+  .refine(isInboundPaymentMethodEnabled, {
+    message: INBOUND_PAYMENT_DISABLED_MESSAGE,
   })
   .transform((value) => value as "CASH");
 const tier = z.enum(["RETAIL", "WHOLESALE", "GOVERNMENT"]);
@@ -802,6 +802,8 @@ const salesListInput = z
     // أو أُغلقت بشطب موجَّه، RETURNED=أُرجعت، ANY=لها إرسالية، NONE=بلا توصيل.
     delivery: z.enum(["ANY", "OPEN", "SETTLED", "RETURNED", "NONE"]).optional(),
     deliveryPartyId: z.number().int().positive().optional(),
+    variantId: z.number().int().positive().optional(),
+    productId: z.number().int().positive().optional(),
   })
   .optional();
 
@@ -898,6 +900,15 @@ export function buildSalesListConds(
           ),
         );
     }
+  }
+  if (input?.variantId) {
+    conds.push(
+      sql`EXISTS (SELECT 1 FROM \`invoiceItems\` ii WHERE ii.\`invoiceId\` = ${invoices.id} AND ii.\`variantId\` = ${input.variantId})`,
+    );
+  } else if (input?.productId) {
+    conds.push(
+      sql`EXISTS (SELECT 1 FROM \`invoiceItems\` ii INNER JOIN \`productVariants\` pv ON pv.\`id\` = ii.\`variantId\` WHERE ii.\`invoiceId\` = ${invoices.id} AND pv.\`productId\` = ${input.productId})`,
+    );
   }
   if (input?.paymentMethod) {
     const pm = input.paymentMethod;

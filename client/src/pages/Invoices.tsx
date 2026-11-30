@@ -244,6 +244,8 @@ export default function Invoices() {
     customerId: "",
     delivery: "",
     deliveryPartyId: "",
+    variantId: "",
+    productId: "",
     q: "",
   });
   // البحث خادميّ (رقم الفاتورة/اسم العميل): كان محلّياً على الصفحة المُحمَّلة وحدها ⇒ يقول
@@ -323,9 +325,11 @@ export default function Invoices() {
       customerId: f.customerId ? Number(f.customerId) : undefined,
       delivery: (f.delivery || undefined) as keyof typeof DELIVERY_FILTER | undefined,
       deliveryPartyId: f.deliveryPartyId ? Number(f.deliveryPartyId) : undefined,
+      variantId: f.variantId ? Number(f.variantId) : undefined,
+      productId: f.productId ? Number(f.productId) : undefined,
       q: qDebounced || undefined,
     }),
-    [f.from, f.to, f.status, f.sourceType, f.channel, f.balanceState, f.salespersonId, f.paymentMethod, f.branchId, f.customerId, f.delivery, f.deliveryPartyId, qDebounced],
+    [f.from, f.to, f.status, f.sourceType, f.channel, f.balanceState, f.salespersonId, f.paymentMethod, f.branchId, f.customerId, f.delivery, f.deliveryPartyId, f.variantId, f.productId, qDebounced],
   );
 
   // عدّاد الفلاتر المفعّلة (بلا حقل البحث — اتفاقية ListToolbar) لزرّ «مسح الفلاتر».
@@ -340,6 +344,7 @@ export default function Invoices() {
     f.customerId,
     f.delivery,
     f.deliveryPartyId,
+    f.variantId || f.productId,
     isElevated ? f.branchId : "",
   ].filter(Boolean).length;
 
