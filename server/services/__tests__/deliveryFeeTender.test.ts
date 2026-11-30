@@ -49,7 +49,7 @@ async function snapshot(invoiceId:number){
  return {inv,rows,cash:cash.net,fee:rows.find(r=>r.referenceNumber===`DLV-FEE-INV-${invoiceId}`)!};
 }
 describe("actual tender allocation for held delivery fee",()=>{
- it.each(["CARD","TRANSFER","WALLET"] as const)("one %s proof covers goods plus fee without cash or double collection",async(method)=>{
+ it.each(["CARD"] as const)("one %s proof covers goods plus fee without cash or double collection",async(method)=>{
   const attemptId=await proof("55000","POS",method);const saleInput=input();
   saleInput.payment={method,amount:"50000",externalPaymentAttemptId:attemptId};
   saleInput.deliveryFeeTender={method,combinedWithPaymentIndex:0};

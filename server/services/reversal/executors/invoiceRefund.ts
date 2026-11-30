@@ -36,6 +36,7 @@ import { adjustCustomerBalance, postEntry } from "../../ledgerService";
 import { round2, toDbMoney } from "../../money";
 import { isSurfacedRefundMethod } from "../../returns/refundCaps";
 import { paymentAssetRole } from "../../sale/paymentPosting";
+import { resolveNonCashAttributionShiftIdTx } from "../../shiftService";
 import { nextVoucherNumber } from "../../voucher/helpers";
 import { recordEffect } from "../effectLedger";
 import type { EffectExecutor, ExecutionOutcome, ReversalRun } from "../types";
@@ -212,6 +213,11 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
               flavor === "CANCEL"
                 ? "استرداد إلغاء فاتورة على البطاقة"
                 : "استرداد مرتجع بيع على البطاقة",
+          });
+          shiftId = await resolveNonCashAttributionShiftIdTx(tx, {
+            userId: run.actor.userId,
+            branchId,
+            invoiceShiftId: inv.shiftId != null ? Number(inv.shiftId) : null,
           });
         } else {
           if (customerId == null) {
@@ -503,6 +509,11 @@ export const invoiceRefundExecutor: EffectExecutor = async (tx, effects, run) =>
         cashBucket: null,
         approvalStatus: "APPROVED",
         operation: flavor === "CANCEL" ? "استرداد إلغاء فاتورة على البطاقة" : "استرداد مرتجع بيع على البطاقة",
+      });
+      shiftId = await resolveNonCashAttributionShiftIdTx(tx, {
+        userId: run.actor.userId,
+        branchId,
+        invoiceShiftId: inv.shiftId != null ? Number(inv.shiftId) : null,
       });
     } else {
       if (customerId == null) {

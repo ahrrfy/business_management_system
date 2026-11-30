@@ -109,6 +109,7 @@ import { money, round2, toDbMoney } from "./money";
 import {
   openShiftIdTx,
   resolveBranchCashShiftTx,
+  resolveNonCashAttributionShiftIdTx,
   shiftIdForCashTx,
 } from "./shiftService";
 import {
@@ -2790,6 +2791,12 @@ export async function returnSaleInTx(
         cashBucket: null,
         approvalStatus: "APPROVED",
         operation: "استرداد مرتجع بيع على البطاقة",
+      });
+      shiftId = await resolveNonCashAttributionShiftIdTx(tx, {
+        userId: actor.userId,
+        branchId: Number(inv.branchId),
+        explicitShiftId: refund!.shiftId ?? null,
+        invoiceShiftId: inv.shiftId != null ? Number(inv.shiftId) : null,
       });
     } else {
       if (

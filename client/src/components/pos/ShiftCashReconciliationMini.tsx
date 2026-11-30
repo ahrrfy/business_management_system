@@ -135,14 +135,14 @@ export function ShiftCashReconciliationMini({
       {/* ملخص تفكيك معادلة النقد الصندوقي */}
       <div className="rounded-xl border border-border/70 bg-card/60 p-3 space-y-1.5">
         <div className="flex items-center justify-between pb-1.5 border-b border-border/50 text-[11.5px] font-semibold text-muted-foreground">
-          <span>بيان مصادر نقد الصندوق (الدرج)</span>
-          <span className="text-[10.5px]">المعادلة الحسابية</span>
+          <span>حركة النقد في الدرج</span>
+          <span className="text-[10.5px]">المعادلة الصندوقية</span>
         </div>
 
         {/* 1. الرصيد الافتتاحي */}
         <div className="flex items-center justify-between text-muted-foreground">
-          <span>الرصيد الافتتاحي</span>
-          <span className="font-semibold text-foreground" dir="ltr">{fmt(Number(openingBalance))} د.ع</span>
+          <span>الرصيد الافتتاحي بالدرج</span>
+          <span className="font-semibold text-foreground tabular-nums" dir="ltr">{fmt(Number(openingBalance))} د.ع</span>
         </div>
 
         {/* 2. مبيعات نقدية للوردية */}
@@ -200,14 +200,14 @@ export function ShiftCashReconciliationMini({
           </div>
         )}
 
-        {/* 7. سحب نقد إلى الخزينة (Cash Drop) */}
+        {/* 7. سحب نقد إلى الخزينة */}
         {dropsD.gt(0) && (
-          <div className="flex items-center justify-between text-amber-600 dark:text-amber-400">
+          <div className="flex items-center justify-between text-[var(--sem-warn)]">
             <span className="flex items-center gap-1">
               <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
-              توريد أمانات نقد للخزينة (Cash Drop)
+              توريد نقد للخزينة أثناء الوردية
             </span>
-            <span className="font-bold" dir="ltr">−{fmt(dropsD.toNumber())} د.ع</span>
+            <span className="font-bold tabular-nums" dir="ltr">−{fmt(dropsD.toNumber())} د.ع</span>
           </div>
         )}
 

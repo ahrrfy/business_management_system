@@ -105,7 +105,8 @@ describe("reception payment controls", () => {
     const buttons = [...host.querySelectorAll("button")];
     expect(host.textContent).not.toContain("بلا عربون");
     expect(host.textContent).not.toContain("تحصيل الإجمالي وطباعة");
-    const save = buttons.find((b) => b.textContent === "تثبيت الدفعات وطباعة");
+    expect(host.textContent).not.toContain("إتمام البيع المباشر");
+    const save = buttons.find((b) => b.textContent?.includes("حفظ الفاتورة وطباعة"));
     expect(save).toBeDefined();
     act(() => save!.click());
     expect(submit).toHaveBeenCalledExactlyOnceWith({ quickFullPay: false });
@@ -114,15 +115,25 @@ describe("reception payment controls", () => {
         ?.readOnly,
     ).toBe(true);
   });
-  it("preserves ordinary cash/card controls and the legacy single-payment submission", () => {
+  it("preserves ordinary cash/card controls, unified save & print, and save-only without printing", () => {
     render();
     expect(host.textContent).toContain("نقدي");
     expect(host.textContent).toContain("بطاقة");
-    const save = [...host.querySelectorAll("button")].find(
-      (b) => b.textContent === "إتمام البيع المباشر",
+    expect(host.textContent).not.toContain("إتمام البيع المباشر");
+    expect(host.textContent).not.toContain("تحصيل المطلوب وطباعة");
+    const savePrint = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent?.includes("حفظ الفاتورة وطباعة"),
     );
-    act(() => save!.click());
+    expect(savePrint).toBeDefined();
+    act(() => savePrint!.click());
     expect(submit).toHaveBeenCalledWith({ quickFullPay: false });
+    submit.mockClear();
+    const saveOnly = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === "حفظ فقط",
+    );
+    expect(saveOnly).toBeDefined();
+    act(() => saveOnly!.click());
+    expect(submit).toHaveBeenCalledWith({ quickFullPay: false, skipPrint: true });
     expect(
       host.querySelector<HTMLInputElement>('input[inputmode="decimal"]')
         ?.readOnly,
@@ -150,7 +161,7 @@ describe("reception payment controls", () => {
     act(() => proof!.click());
     expect(confirmFee).toHaveBeenCalledOnce();
     const save = [...host.querySelectorAll("button")].find(
-      (b) => b.textContent === "تثبيت الدفعات وطباعة",
+      (b) => b.textContent?.includes("حفظ الفاتورة وطباعة"),
     );
     expect(save?.disabled).toBe(true);
     expect(submit).not.toHaveBeenCalled();

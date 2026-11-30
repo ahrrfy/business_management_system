@@ -24,15 +24,14 @@ import { fmtInt, formatQuantity } from "@/lib/money";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { ArrowUpRight, Layers, Package, X } from "lucide-react";
 import { useMemo, useState } from "react";
+import { Link } from "wouter";
 import { MovementSource, movementSourceText } from "@/components/inventory/MovementSource";
 
 /* ============================ Constants & helpers ============================ */
 
 type MovementType = "IN" | "OUT" | "ADJUST" | "RETURN" | "TRANSFER_IN" | "TRANSFER_OUT";
-
-
-
 
 // تعريب referenceType (نصّ خام في DB يُكتَب من عشرات نقاط الخدمة) — القيم غير المدرَجة تُعرَض
 // كما هي (fallback في MovementRefBadge أدناه)، فلا تُخفي حركةً بمرجعٍ نادر عن الفلتر أو العرض.
@@ -40,9 +39,14 @@ const REFERENCE_TYPE_LABELS: Record<string, string> = {
   STOCKTAKE: "جرد مخزني",
   OPENING: "رصيد افتتاحي",
   INVOICE: "فاتورة بيع",
-  PURCHASE_ORDER: "أمر شراء",
+  PRINT_SALE: "بيع طباعة",
+  SALES_RETURN: "مرتجع مبيعات",
+  GOODS_RECEIPT: "استلام شراء",
   PURCHASE: "استلام شراء",
+  PURCHASE_ORDER: "أمر شراء",
+  PURCHASE_RETURN: "مرتجع مشتريات",
   RETURN: "مرتجع",
+  ADJUST: "تسوية مخزنية",
   TRANSFER: "تحويل بين الفروع",
   WORK_ORDER: "أمر شغل",
   WORK_ORDER_CANCEL: "إلغاء أمر شغل",
@@ -50,14 +54,15 @@ const REFERENCE_TYPE_LABELS: Record<string, string> = {
   PRODUCTION_CANCEL: "إلغاء إنتاج",
   CONSIGN_IN: "إيداع أمانة",
   CONSIGN_OUT: "سحب أمانة",
-  DELIVERY_RETURN: "إرجاع أمانة",
+  DELIVERY_RETURN: "إرجاع أمانة توصيل",
   GIFT_IN: "وارد هدايا",
   GIFT_OUT: "صادر هدايا",
   EXPENSE: "مصروف",
   EXPENSE_CANCEL: "إلغاء مصروف",
-  PRINT_SALE: "بيع طباعة",
 };
-const REFERENCE_TYPE_OPTIONS = Object.entries(REFERENCE_TYPE_LABELS).map(([value, label]) => ({ value, label }));
+const REFERENCE_TYPE_OPTIONS = Object.entries(REFERENCE_TYPE_LABELS)
+  .filter(([value]) => value !== "PURCHASE")
+  .map(([value, label]) => ({ value, label }));
 
 const POSITIVE_TYPES = new Set<MovementType>(["IN", "RETURN", "TRANSFER_IN"]);
 const NEGATIVE_TYPES = new Set<MovementType>(["OUT", "TRANSFER_OUT"]);
@@ -121,7 +126,8 @@ const PAGE_SIZE = 50;
  * `accessorFn` على كل عمودٍ ذي قيمة يُمرّر **التسمية المعروضة** لا الرمز الخامّ، فـ«نسخ
  * القيمة» يُخرج ما يقرأه المستعمِل. عمودُ الإجراءات معفى (لا قيمة له).
  */
-const movementColumns: ColumnDef<RichRow, unknown>[] = [
+function buildMovementColumns(onFocusVariant: (variantId: number) => void): ColumnDef<RichRow, unknown>[] {
+  return [
   {
     id: "createdAt",
     header: "التاريخ والوقت",
@@ -138,8 +144,17 @@ const movementColumns: ColumnDef<RichRow, unknown>[] = [
       const { primary, secondary } = variantLine(row.original);
       return (
         <div>
-          <div className="font-medium">{primary}</div>
-          <CopyInline value={secondary} className="text-muted-foreground" />
+          <button
+            type="button"
+            onClick={() => onFocusVariant(row.original.variantId)}
+            title="عرض سجل ورصيد هذا الصنف وحده"
+            className="text-start font-medium hover:text-primary hover:underline"
+          >
+            {primary}
+          </button>
+          <div>
+            <CopyInline value={secondary} className="text-muted-foreground" />
+          </div>
         </div>
       );
     },
@@ -158,7 +173,7 @@ const movementColumns: ColumnDef<RichRow, unknown>[] = [
     meta: { kind: "number" },
     cell: ({ row }) => (
       <span
-        className={`font-semibold ${
+        className={`font-semibold tabular-nums ${
           row.original.signedQty > 0
             ? "text-money-positive"
             : row.original.signedQty < 0
@@ -169,6 +184,20 @@ const movementColumns: ColumnDef<RichRow, unknown>[] = [
         {fmtSignedQty(row.original.signedQty)}
       </span>
     ),
+  },
+  {
+    id: "balanceAfter",
+    header: "الرصيد بعد الحركة",
+    accessorFn: (r) => (r.balanceAfter != null ? formatQuantity(r.balanceAfter) : "—"),
+    meta: { kind: "number" },
+    cell: ({ row }) =>
+      row.original.balanceAfter != null ? (
+        <span className="font-bold tabular-nums text-foreground" dir="ltr">
+          {formatQuantity(row.original.balanceAfter)}
+        </span>
+      ) : (
+        <span className="text-xs text-muted-foreground">—</span>
+      ),
   },
   {
     id: "branch",
@@ -244,29 +273,37 @@ const movementColumns: ColumnDef<RichRow, unknown>[] = [
         <RowActions
           actions={[
             {
+              key: "focusItem",
+              kind: "view",
+              label: "حركات هذا الصنف فقط",
+              onSelect: () => onFocusVariant(r.variantId),
+            },
+            {
               key: "ref",
               kind: "view",
               label: "فتح المرجع",
               hidden:
                 !r.referenceId ||
-                (r.referenceType !== "INVOICE" &&
-                  r.referenceType !== "PURCHASE_ORDER" &&
-                  r.referenceType !== "WORK_ORDER" &&
-                  r.referenceType !== "TRANSFER"),
+                (r.referenceType === "GOODS_RECEIPT" && !r.purchaseOrderId) ||
+                !["INVOICE", "PRINT_SALE", "SALES_RETURN", "PURCHASE_ORDER", "GOODS_RECEIPT", "PURCHASE", "WORK_ORDER", "WORK_ORDER_CANCEL", "TRANSFER"].includes(
+                  r.referenceType ?? "",
+                ),
               href:
-                r.referenceType === "INVOICE"
+                r.referenceType === "INVOICE" || r.referenceType === "PRINT_SALE" || r.referenceType === "SALES_RETURN"
                   ? `/invoices/${r.referenceId}`
-                  : r.referenceType === "PURCHASE_ORDER"
+                  : r.referenceType === "GOODS_RECEIPT"
+                  ? `/purchases/${r.purchaseOrderId}`
+                  : r.referenceType === "PURCHASE_ORDER" || r.referenceType === "PURCHASE"
                   ? `/purchases/${r.referenceId}`
-                  : r.referenceType === "WORK_ORDER"
+                  : r.referenceType === "WORK_ORDER" || r.referenceType === "WORK_ORDER_CANCEL"
                   ? `/work-orders/${r.referenceId}`
                   : `/inventory?tab=transfers&focus=${r.referenceId}`,
               gate:
-                r.referenceType === "INVOICE"
+                r.referenceType === "INVOICE" || r.referenceType === "PRINT_SALE" || r.referenceType === "SALES_RETURN"
                   ? { module: "sales", level: "READ" }
-                  : r.referenceType === "PURCHASE_ORDER"
+                  : r.referenceType === "PURCHASE_ORDER" || r.referenceType === "GOODS_RECEIPT" || r.referenceType === "PURCHASE"
                   ? { module: "purchases", level: "READ" }
-                  : r.referenceType === "WORK_ORDER"
+                  : r.referenceType === "WORK_ORDER" || r.referenceType === "WORK_ORDER_CANCEL"
                   ? { module: "workorders", level: "READ" }
                   : {
                       roles: ["warehouse", "manager"],
@@ -280,6 +317,7 @@ const movementColumns: ColumnDef<RichRow, unknown>[] = [
     },
   },
 ];
+}
 
 export default function InventoryMovements() {
   const utils = trpc.useUtils();
@@ -297,9 +335,14 @@ export default function InventoryMovements() {
   // variantId أدقّ من q (لا يلتبس بمنتج آخر بنفس الاسم الجزئي) — يُفضَّل حين يتوفّر.
   const initialParams = useMemo(() => new URLSearchParams(window.location.search), []);
   const [q, setQ] = useState(() => initialParams.get("q") ?? "");
-  const [variantId] = useState<number | undefined>(() => {
+  const debouncedQ = useDebouncedValue(q, 250);
+  const [variantId, setVariantId] = useState<number | undefined>(() => {
     const v = Number(initialParams.get("variantId"));
     return Number.isInteger(v) && v > 0 ? v : undefined;
+  });
+  const [productId, setProductId] = useState<number | undefined>(() => {
+    const p = Number(initialParams.get("productId"));
+    return Number.isInteger(p) && p > 0 ? p : undefined;
   });
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
@@ -308,13 +351,38 @@ export default function InventoryMovements() {
   const debouncedCreatedByName = useDebouncedValue(createdByName, 250);
   const [page, setPage] = useState(0);
 
-  /**
-   * عدّاد الفلاتر المفعّلة + تصفيرها — لم تكن الشاشة تملك زرّ تصفيرٍ أصلاً، فالموظّف
-   * يُضيّق سبعة فلاتر ثمّ لا يجد سبيلاً للعودة إلى الكلّ إلّا بإعادة تحميل الصفحة.
-   * البحث محسوبٌ هنا لأنّه أحد الفلاتر السبعة المرئية (لا حقلَ بحثٍ عامّاً منفصلاً).
-   */
+  const syncItemUrl = (nextVariantId?: number, nextProductId?: number) => {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("q");
+      if (nextVariantId) url.searchParams.set("variantId", String(nextVariantId));
+      else url.searchParams.delete("variantId");
+      if (nextProductId) url.searchParams.set("productId", String(nextProductId));
+      else url.searchParams.delete("productId");
+      window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+    } catch { /* noop */ }
+  };
+
+  const focusVariant = (nextVariantId: number) => {
+    setVariantId(nextVariantId);
+    setProductId(undefined);
+    setQ("");
+    setPage(0);
+    syncItemUrl(nextVariantId, undefined);
+  };
+
+  const clearFocusedItem = () => {
+    setVariantId(undefined);
+    setProductId(undefined);
+    setPage(0);
+    syncItemUrl(undefined, undefined);
+  };
+
+  const movementColumns = useMemo(() => buildMovementColumns(focusVariant), []);
+
   const activeFilterCount =
     (canPickBranch && pickedBranch !== "" ? 1 : 0) +
+    (variantId != null || productId != null ? 1 : 0) +
     (movementType ? 1 : 0) +
     (q ? 1 : 0) +
     (fromDate ? 1 : 0) +
@@ -324,6 +392,8 @@ export default function InventoryMovements() {
 
   const resetFilters = () => {
     setPickedBranch("");
+    setVariantId(undefined);
+    setProductId(undefined);
     setMovementType("");
     setQ("");
     setFromDate("");
@@ -331,6 +401,7 @@ export default function InventoryMovements() {
     setReferenceType("");
     setCreatedByName("");
     setPage(0);
+    syncItemUrl(undefined, undefined);
   };
 
   const offset = page * PAGE_SIZE;
@@ -340,7 +411,8 @@ export default function InventoryMovements() {
       branchId: branchId ?? undefined,
       movementType: movementType || undefined,
       variantId,
-      q: q.trim() || undefined,
+      productId,
+      q: debouncedQ.trim() || undefined,
       fromDate: fromDate ? new Date(fromDate + "T00:00:00").toISOString() : undefined,
       toDate: toDate ? new Date(toDate + "T00:00:00").toISOString() : undefined,
       referenceType: referenceType || undefined,
@@ -348,15 +420,68 @@ export default function InventoryMovements() {
       limit: PAGE_SIZE,
       offset,
     }),
-    [branchId, movementType, variantId, q, fromDate, toDate, referenceType, debouncedCreatedByName, offset]
+    [branchId, movementType, variantId, productId, debouncedQ, fromDate, toDate, referenceType, debouncedCreatedByName, offset]
   );
 
   const movements = trpc.inventory.movementsRich.useQuery(queryInput, {
     enabled: me.data != null,
   });
 
+  const searchBranchId =
+    branchId ??
+    (me.data?.branchId != null
+      ? Number(me.data.branchId)
+      : branches.data?.[0]?.id != null
+        ? Number(branches.data[0].id)
+        : 0);
+  const candidateSearch = trpc.catalog.warehouseList.useQuery(
+    {
+      branchId: searchBranchId,
+      tier: "RETAIL",
+      query: debouncedQ.trim(),
+      limit: 12,
+      includeBundles: true,
+      includeServices: true,
+    },
+    {
+      enabled:
+        me.data != null &&
+        variantId == null &&
+        productId == null &&
+        searchBranchId > 0 &&
+        debouncedQ.trim().length >= 2,
+    },
+  );
+  const quickPickVariants = useMemo(() => {
+    const seen = new Set<number>();
+    const out: Array<{
+      variantId: number;
+      label: string;
+      sku: string;
+      isBundle: boolean;
+      isService: boolean;
+    }> = [];
+    for (const row of candidateSearch.data ?? []) {
+      if (seen.has(row.variantId)) continue;
+      seen.add(row.variantId);
+      out.push({
+        variantId: row.variantId,
+        label: variantDisplayName(row),
+        sku: row.sku,
+        isBundle: Boolean(row.isBundle),
+        isService: Boolean(row.isService),
+      });
+      if (out.length >= 6) break;
+    }
+    return out;
+  }, [candidateSearch.data]);
+
   const rows: RichRow[] = movements.data?.rows ?? [];
   const total = movements.data?.total ?? 0;
+  const focusedItem = movements.data?.focusedItem ?? null;
+  const canOpenKardex =
+    me.data?.isOwner === true ||
+    ["admin", "manager", "accountant", "auditor"].includes(me.data?.role ?? "");
   /*
    * لا `currentPage`/`totalPages` هنا بعد اليوم: شريط `TablePager` داخل `DataTable` يشتقّهما
    * من `serverPagination` نفسه ويطبعهما («عرض 1–50 من N · صفحة X من Y»)، فحسابُهما ثانيةً
@@ -394,6 +519,7 @@ export default function InventoryMovements() {
         // Excel: الكمية **الموقَّعة** (تدقيق ١١/٨) — تُجمَع إلى صافي تغيّر الرصيد وتطابق الشاشة/الطباعة
         // (كانت قيمةً مطلقةً تتجاهل الاتجاه فلا يصحّ جمعها).
         { key: "signedQty", header: "الكمية (موقَّعة)", map: (r) => r.signedQty },
+        { key: "balanceAfter", header: "الرصيد بعد الحركة", map: (r) => (r.balanceAfter != null ? r.balanceAfter : "") },
         { key: "branchName", header: "الفرع" },
         { key: "relatedBranchName", header: "فرع مرتبط", map: (r) => r.relatedBranchName ?? "" },
         {
@@ -458,14 +584,14 @@ export default function InventoryMovements() {
               <option value="TRANSFER_OUT">تحويل صادر</option>
             </AppSelect>
           </FilterField>
-          <FilterField label="بحث (اسم/SKU)">
+          <FilterField label="بحث (اسم / باركود / SKU / رقم مستند)">
             <SearchField
               value={q}
               onChange={(value) => {
                 setQ(value);
                 setPage(0);
               }}
-              placeholder="مثال: ورق A4"
+              placeholder="مثال: ورق A4 أو باركود أو رقم فاتورة…"
             />
           </FilterField>
           <FilterField label="من تاريخ">
@@ -516,6 +642,143 @@ export default function InventoryMovements() {
             />
           </FilterField>
       </FilterShell>
+
+      {variantId == null && productId == null && quickPickVariants.length > 0 && (
+        <Card>
+          <CardContent className="flex flex-wrap items-center gap-1.5 px-3 py-2 text-xs">
+            <span className="font-semibold text-muted-foreground">تحديد صنف بعينه لعرض رصيده التراكمي بدقة:</span>
+            {quickPickVariants.map((item) => (
+              <button
+                key={item.variantId}
+                type="button"
+                onClick={() => focusVariant(item.variantId)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-primary/30 bg-primary/5 px-2.5 py-1 font-bold text-primary transition-colors hover:bg-primary/15"
+              >
+                <Package aria-hidden className="size-3.5" />
+                <span>{item.label}</span>
+                {item.sku ? <span className="font-mono text-[10px] opacity-75">({item.sku})</span> : null}
+              </button>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {focusedItem && (
+        <Card className="border-primary/35 bg-primary/5">
+          <CardContent className="space-y-3 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="grid size-9 place-items-center rounded-lg bg-primary/15 text-primary">
+                  {focusedItem.isBundle ? <Layers aria-hidden className="size-5" /> : <Package aria-hidden className="size-5" />}
+                </span>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-black">
+                      {variantDisplayName({
+                        productName: focusedItem.productName,
+                        variantName: focusedItem.variantName,
+                        color: focusedItem.color,
+                        size: focusedItem.size,
+                        variantKind: focusedItem.variantKind,
+                      })}
+                    </span>
+                    {focusedItem.sku && (
+                      <span className="rounded bg-background px-2 py-0.5 font-mono text-xs text-muted-foreground border">
+                        {focusedItem.sku}
+                      </span>
+                    )}
+                    {!focusedItem.isBundle && !focusedItem.isService && focusedItem.productType !== "DIGITAL_CARD" && (
+                      <span className="badge-status-active rounded-full px-2.5 py-0.5 text-xs font-bold">
+                        الرصيد الحالي: <span dir="ltr">{formatQuantity(focusedItem.currentStock)}</span>
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    معروض الآن سجلّ هذا الصنف وحده دون اختلاط بأي صنف آخر يشترك معه في الاسم أو الكود.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {canOpenKardex && focusedItem.variantId != null && !focusedItem.isBundle && !focusedItem.isService && (
+                  <Link href={`/reports/item-ledger?variantId=${focusedItem.variantId}`}>
+                    <Button variant="outline" size="sm" className="gap-1.5">
+                      <span>بطاقة الصنف (Kardex)</span>
+                      <ArrowUpRight aria-hidden className="size-3.5" />
+                    </Button>
+                  </Link>
+                )}
+                <Button variant="outline" size="sm" onClick={clearFocusedItem} className="gap-1.5">
+                  <X aria-hidden className="size-3.5" />
+                  <span>عرض كل الأصناف</span>
+                </Button>
+              </div>
+            </div>
+
+            {focusedItem.isBundle && (
+              <div className="rounded-lg border bg-background p-3 text-xs space-y-2">
+                <p className="font-bold text-foreground">
+                  هذا الصنف «حزمة / بكج مجمّع» — لا يُمسك له رصيد مستقل، بل تُخصم الكميات تلقائياً من مكوّناته المخزنية عند البيع
+                  {focusedItem.soldInvoicesCount > 0 ? ` (مُباع في ${fmtInt(focusedItem.soldInvoicesCount)} فاتورة)` : ""}.
+                </p>
+                {focusedItem.bundleComponents.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-muted-foreground font-semibold">افتح حركات المكوّنات:</span>
+                    {focusedItem.bundleComponents.map((comp) => (
+                      <button
+                        key={comp.variantId}
+                        type="button"
+                        onClick={() => focusVariant(comp.variantId)}
+                        className="inline-flex items-center gap-1 rounded-md border border-primary/35 bg-primary/5 px-2.5 py-1 font-bold text-primary hover:bg-primary/15"
+                      >
+                        <span>
+                          {variantDisplayName({
+                            productName: comp.productName,
+                            variantName: comp.variantName,
+                            color: comp.color,
+                            size: comp.size,
+                          })}
+                        </span>
+                        <span className="text-[10px] opacity-80">(×{comp.quantity})</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {focusedItem.soldInvoicesCount > 0 && (
+                  <div>
+                    <Link
+                      href={`/invoices?${focusedItem.variantId != null ? `variantId=${focusedItem.variantId}` : `productId=${focusedItem.productId}`}`}
+                      className="inline-flex items-center gap-1 font-bold text-primary hover:underline"
+                    >
+                      <span>استعراض فواتير بيع هذا البكج ({fmtInt(focusedItem.soldInvoicesCount)})</span>
+                      <ArrowUpRight aria-hidden className="size-3.5" />
+                    </Link>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {(focusedItem.isService || focusedItem.productType === "DIGITAL_CARD") && (
+              <div className="rounded-lg border bg-background p-3 text-xs space-y-1.5">
+                <p className="font-bold text-foreground">
+                  {focusedItem.productType === "DIGITAL_CARD"
+                    ? "هذا الصنف «بطاقة رقمية» تُسحب فوريّاً من بوابة المزوّد ولا يُمسك لها مخزون مادي."
+                    : "هذا الصنف «خدمة غير مخزنية» — مبيعاته مسجّلة مالياً في الفواتير دون حركات مخزون مادي."}
+                  {focusedItem.soldInvoicesCount > 0 ? ` (مُسجّل في ${fmtInt(focusedItem.soldInvoicesCount)} فاتورة)` : ""}
+                </p>
+                {focusedItem.soldInvoicesCount > 0 && (
+                  <Link
+                    href={`/invoices?${focusedItem.variantId != null ? `variantId=${focusedItem.variantId}` : `productId=${focusedItem.productId}`}`}
+                    className="inline-flex items-center gap-1 font-bold text-primary hover:underline"
+                  >
+                    <span>استعراض فواتير هذا الصنف ({fmtInt(focusedItem.soldInvoicesCount)})</span>
+                    <ArrowUpRight aria-hidden className="size-3.5" />
+                  </Link>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Table */}
       <Card>

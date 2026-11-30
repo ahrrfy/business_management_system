@@ -1029,4 +1029,37 @@ describe("reception draft transition races", () => {
       expect(restored.cart[0]?.recipeSelections).toEqual([{ recipeLineId: 12, variantId: 305 }]);
     }
   });
+
+  it("persists partial phone digits and mid-entry decimal inputs without false INVALIDATED errors", () => {
+    const now = Date.now();
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value); },
+      removeItem: (key: string) => { values.delete(key); },
+    };
+    for (const partialPhone of ["0", "07", "078", "+96478"]) {
+      const raw = serializeReceptionWorkspaceSnapshot(
+        createReceptionLocalSnapshot(
+          {
+            ...localInput(),
+            cart: [],
+            phoneInput: partialPhone,
+            customer: { customerId: null, name: "", phone: partialPhone, isNew: false },
+            payInput: "10.",
+            invoiceDiscountPct: ".5",
+          },
+          now,
+        ),
+      );
+      expect(writeReceptionWorkspaceSnapshot(storage, "erp:reception-workspace:v3:test", raw)).toBe("WRITTEN");
+      const parsed = parseReceptionWorkspaceSnapshot(values.get("erp:reception-workspace:v3:test") ?? null, now);
+      expect(parsed?.kind).toBe("LOCAL");
+      if (parsed?.kind === "LOCAL") {
+        expect(parsed.phoneInput).toBe(partialPhone);
+        expect(parsed.payment.amount).toBe("10.");
+        expect(parsed.invoiceDiscountPct).toBe(".5");
+      }
+    }
+  });
 });

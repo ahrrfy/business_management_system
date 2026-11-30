@@ -678,17 +678,13 @@ function CashPositionBox({
   negative?: boolean;
 }) {
   return (
-    <div className={`flex min-h-12 flex-col justify-center rounded border px-2.5 py-1.5 text-center ${emphasized ? "border-money-positive/40 bg-money-positive/5" : negative ? "border-money-negative/40 bg-money-negative/5" : "bg-muted/10"}`}>
-      <span className="text-[11px] text-muted-foreground">{label}</span>
-      <strong className={`mt-0.5 text-sm tabular-nums ${emphasized ? "text-money-positive" : negative ? "text-money-negative" : "text-foreground"}`} dir="ltr">
+    <div className={`flex min-h-14 flex-col justify-center rounded-lg border px-3 py-2 text-center ${emphasized ? "border-money-positive/40 bg-money-positive/5" : negative ? "border-money-negative/40 bg-money-negative/5" : "bg-muted/15"}`}>
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <strong className={`mt-0.5 text-base font-extrabold tabular-nums ${emphasized ? "text-money-positive" : negative ? "text-money-negative" : "text-foreground"}`} dir="ltr">
         {value == null ? "—" : `${fmtAr(value)} د.ع`}
       </strong>
     </div>
   );
-}
-
-function CashEquationSign({ children }: { children: string }) {
-  return <span className="self-center text-center text-base font-bold text-muted-foreground" aria-hidden>{children}</span>;
 }
 
 /** لوحة «المتوقَّع مقابل المعدود مقابل الفرق» — بلونٍ دلاليّ واضح على مجموع اليوم. */
@@ -741,16 +737,17 @@ function ReconciliationHero({ dc, daily }: { dc: DC; daily?: RouterOutputs["trea
               </span>
             </div>
 
-            <div className="grid grid-cols-2 items-stretch gap-1.5 sm:grid-cols-[1fr_auto_1fr_auto_1fr_auto_1.1fr_1fr_1fr]">
-              <CashPositionBox label="رصيد الخزينة التراكمي" value={position.expectedTreasuryCash} />
-              <CashEquationSign>+</CashEquationSign>
-              <CashPositionBox label="النقد في الأدراج" value={position.expectedDrawersCash} />
-              <CashEquationSign>+</CashEquationSign>
-              <CashPositionBox label="النقد بالطريق" value={position.cashInTransit} />
-              <CashEquationSign>=</CashEquationSign>
-              <CashPositionBox label="الرقم النهائي المتوقع" value={position.expectedCashOnHand} emphasized />
-              <CashPositionBox label="النقد المعدود فعلياً" value={finalCountUsable ? saved!.countedTreasuryCash : null} />
-              <CashPositionBox label="فرق المطابقة النهائي" value={finalVariance} emphasized={finalMatched} negative={finalVariance != null && !finalMatched} />
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <CashPositionBox label="رصيد الخزينة التراكمي" value={position.expectedTreasuryCash} />
+                <CashPositionBox label="النقد في الأدراج" value={position.expectedDrawersCash} />
+                <CashPositionBox label="النقد بالطريق" value={position.cashInTransit} />
+              </div>
+              <div className="grid grid-cols-1 gap-2 border-t border-dashed pt-2 sm:grid-cols-3">
+                <CashPositionBox label="الرقم النهائي المتوقع" value={position.expectedCashOnHand} emphasized />
+                <CashPositionBox label="النقد المعدود فعلياً" value={finalCountUsable ? saved!.countedTreasuryCash : null} />
+                <CashPositionBox label="فرق المطابقة النهائي" value={finalVariance} emphasized={finalMatched} negative={finalVariance != null && !finalMatched} />
+              </div>
             </div>
           </section>
         )}

@@ -109,7 +109,7 @@ export default function POS() {
   // ش٥ — إقلاع دون اتصال: هوية الجهاز وورديته من آخر جلسة أونلاين معلومة
   const [pickedBranch, setPickedBranch] = useState<number | null>(null);
   const { offlineBoot, offlineSaleOn } = usePOSOfflineBoot(me.data);
-  const { printAuthorizedReceipt, printAuthorizedDocument, receiptPrinting } = useInvoiceReceiptPrinter(me.data, offlineBoot?.userId);
+  const { printAuthorizedReceipt, printAuthorizedDocument, deferFirstPrint, receiptPrinting } = useInvoiceReceiptPrinter(me.data, offlineBoot?.userId);
   const branchId = me.data?.branchId ?? offlineBoot?.branchId ?? pickedBranch ?? 1;
   const activeBranchName = (branches.data ?? []).find((branch) => Number(branch.id) === branchId)?.name ?? `فرع #${branchId}`;
   const isElevatedRole = me.data?.role === "admin" || me.data?.role === "manager";
@@ -636,8 +636,9 @@ export default function POS() {
   // يكرّر الفاتورة، ولا يتصادم بيع تبويب مع آخر. يتجدّد مفتاح التبويب بعد نجاح بيعه فقط.
   // لقطة البيع (تُلتقط لحظة الإرسال) تجمّد التبويب المُباع وأرقامه ⇒ يُبنى الإيصال ويُفرَّغ
   // التبويب الصحيح في onSuccess حتى لو بدّل الكاشير التبويب أثناء جريان البيع — عزل مالي تام.
-  const saleCtxRef = useRef<POSSaleReceiptContext | null>(null);
+  const saleCtxRef = useRef<(POSSaleReceiptContext & { skipPrint?: boolean }) | null>(null);
   const saleLabelWinRef = useRef<Window | null>(null);
+  const creditSkipPrintRef = useRef(false);
 
   function captureSaleCtx(): POSSaleReceiptContext {
     return buildPosSaleReceiptContext({
@@ -707,31 +708,38 @@ export default function POS() {
       };
       const serverTotal = r.total != null ? Number(r.total) : ctx.total;
       const alignedRec: Receipt = { ...rec, total: serverTotal };
-      setReceipt(alignedRec);
       setLastInv({ num: r.invoiceNumber, total: serverTotal });
       const saleMsg = r.consignmentNumber
         ? `أُسند الطرد ${r.consignmentNumber} للتوصيل`
         : alignedRec.bounceBackCoupon ? `قسيمة هدية صادرة: ${alignedRec.bounceBackCoupon.code} (خصم ${alignedRec.bounceBackCoupon.discountText})` : "افتح من شريط «آخر فاتورة» أعلاه";
-      notify.ok(`تم البيع — فاتورة ${r.invoiceNumber}`, saleMsg);
       patchTab(ctx.tabId, { extraCharges: undefined, cart: [], payInput: "", selId: null, couponInput: "", couponCode: null, couponLabel: null, couponFreeShippingPromo: null, clientRequestId: newClientRequestId(), paymentRef: "", externalPayment: null, paymentLegs: [], dueDate: "", invoiceDiscountPct: "", delivery: null });
 
       const lblWin = saleLabelWinRef.current; saleLabelWinRef.current = null;
-      if (alignedRec.delivery || alignedRec.consignmentNumber) void printPosDeliveryShippingLabel({ ...alignedRec, customerPhone: ctx.customerPhone, delivery: alignedRec.delivery ? { ...alignedRec.delivery, ...ctx.labelMeta } : null }, printAuthorizedDocument, lblWin, false).catch(() => {});
-      else { try { lblWin?.close(); } catch { /* noop */ } }
-      try {
-      const printed = await printAuthorizedReceipt(alignedRec);
-      if (!printed.ok) notify.err("تعذّرت الطباعة", "حجب المتصفح نافذة الطباعة البديلة؛ اسمح بالنوافذ المنبثقة ثم أعد المحاولة");
-      else if (printed.via === "server") notify.ok("تمت الطباعة المباشرة", `فاتورة ${r.invoiceNumber} أُرسلت إلى طابعة الكاشير`);
-      else if (printed.via === "thermal") notify.ok("تمت الطباعة الحرارية", `فاتورة ${r.invoiceNumber} أُرسلت إلى الطابعة المربوطة`);
-      else notify.warn("الطابعة المباشرة غير متاحة", "افتُتحت نافذة الطباعة؛ اربط طابعة الكاشير من رمز الطابعة لتعمل مباشرة لاحقاً");
-      } catch (cause) { notify.warn("الفاتورة محفوظة؛ تعذّرت الطباعة", errMsg(cause)); }
+      if (ctx.skipPrint) {
+        try { lblWin?.close(); } catch { /* noop */ }
+        deferFirstPrint(r.invoiceId, "THERMAL");
+        if (alignedRec.delivery || alignedRec.consignmentNumber) deferFirstPrint(r.invoiceId, "SHIPPING_LABEL");
+        notify.ok(`تم حفظ الفاتورة ${r.invoiceNumber} بدون طباعة`, saleMsg);
+      } else {
+        setReceipt(alignedRec);
+        notify.ok(`تم البيع — فاتورة ${r.invoiceNumber}`, saleMsg);
+        if (alignedRec.delivery || alignedRec.consignmentNumber) void printPosDeliveryShippingLabel({ ...alignedRec, customerPhone: ctx.customerPhone, delivery: alignedRec.delivery ? { ...alignedRec.delivery, ...ctx.labelMeta } : null }, printAuthorizedDocument, lblWin, false).catch(() => {});
+        else { try { lblWin?.close(); } catch { /* noop */ } }
+        try {
+          const printed = await printAuthorizedReceipt(alignedRec);
+          if (!printed.ok) notify.err("تعذّرت الطباعة", "حجب المتصفح نافذة الطباعة البديلة؛ اسمح بالنوافذ المنبثقة ثم أعد المحاولة");
+          else if (printed.via === "server") notify.ok("تمت الطباعة المباشرة", `فاتورة ${r.invoiceNumber} أُرسلت إلى طابعة الكاشير`);
+          else if (printed.via === "thermal") notify.ok("تمت الطباعة الحرارية", `فاتورة ${r.invoiceNumber} أُرسلت إلى الطابعة المربوطة`);
+          else notify.warn("الطابعة المباشرة غير متاحة", "افتُتحت نافذة الطباعة؛ اربط طابعة الكاشير من رمز الطابعة لتعمل مباشرة لاحقاً");
+        } catch (cause) { notify.warn("الفاتورة محفوظة؛ تعذّرت الطباعة", errMsg(cause)); }
+      }
       await Promise.all([
         utils.catalog.posList.invalidate(),
         utils.catalog.stockByUnitIds.invalidate(),
         utils.customers.list.invalidate(),
         shiftQ.refetch(),
       ]);
-      setCreditPrompt(null); setMgrEmail(""); setMgrPwd(""); setSaleError(null);
+      setCreditPrompt(null); creditSkipPrintRef.current = false; setMgrEmail(""); setMgrPwd(""); setSaleError(null);
     },
     onError: (e, variables) => {
       const reqId = (variables as { clientRequestId?: string } | undefined)?.clientRequestId ?? activeTab.clientRequestId;
@@ -808,7 +816,7 @@ export default function POS() {
     }
   }
 
-  async function submitSale(approval?: ManagerApprovalInput) {
+  async function submitSale(approval?: ManagerApprovalInput, skipPrint = approval ? creditSkipPrintRef.current : false) {
     const isSameKeyManagerRetry = Boolean(
       approval &&
         !preflight.isVerifyingRejection &&
@@ -846,6 +854,7 @@ export default function POS() {
     if (!approval && !codMode) {
       const creditMsg = evaluatePosCreditPrompt({ selectedCustomer, isCredit, creditAmount: credit });
       if (creditMsg) {
+        creditSkipPrintRef.current = skipPrint;
         setCreditPrompt(creditMsg);
         return;
       }
@@ -861,9 +870,9 @@ export default function POS() {
       return;
     }
     // §٩: التقريب النقدي IQD يُحسب على الخادم للبيع النقدي الكامل (يُسجَّل ADJUST لفرق التقريب).
-    const submittedCtx = captureSaleCtx();
+    const submittedCtx = { ...captureSaleCtx(), skipPrint };
     saleCtxRef.current = submittedCtx;
-    reservePrintWindow(); if (deliveryPayload) saleLabelWinRef.current = preopenShippingLabelWindow();
+    if (!skipPrint) { reservePrintWindow(); if (deliveryPayload) saleLabelWinRef.current = preopenShippingLabelWindow(); }
     const splitLegs = activeTab.paymentLegs ?? [];
     const deviceId = isSplitPayment
       ? (splitLegs.find((l) => l.method !== "CASH")?.externalPayment?.deviceId ?? (await getDeviceCode().catch(() => undefined)))
@@ -1206,7 +1215,10 @@ export default function POS() {
           setDueDate={(v) => patchActive({ dueDate: v })}
           numMode={activeTab.numMode} setNumMode={setNumMode}
           numPress={numPress}
-          onPay={submitSale} onQuickPay={quickPay}
+          onPay={() => { void submitSale(undefined, false); }} onQuickPay={quickPay}
+          onSaveOnly={() => { void submitSale(undefined, true); }}
+          saveOnlyDisabled={cartHasDigital || offline || !cart.length}
+          saveOnlyDisabledReason={cartHasDigital ? "الكروت الرقمية تتطلّب طباعة القسيمة فوراً" : offline ? "البيع دون اتصال يتطلّب طباعة الإيصال المؤقت للزبون" : undefined}
           cartLen={cart.length} selId={activeTab.selId}
           isPending={sale.isPending || durable.busy}
           canPay={canPay}

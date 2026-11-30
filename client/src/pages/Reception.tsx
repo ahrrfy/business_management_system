@@ -113,7 +113,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   const [, navigate] = useLocation();
   const pageSearch = useSearch();
   const me = trpc.auth.me.useQuery();
-  const { printAuthorizedReceipt, printAuthorizedReceiptData, printAuthorizedDocument } = useInvoiceReceiptPrinter(me.data, me.data?.id);
+  const { printAuthorizedReceipt, printAuthorizedReceiptData, printAuthorizedDocument, deferFirstPrint } = useInvoiceReceiptPrinter(me.data, me.data?.id);
   const canAction = (path: string) => receptionOperationAllowed(me.data, path);
   const canActionRef = useRef(canAction); canActionRef.current = canAction;
   function requireAction(path: string) { if (!canActionRef.current(path)) throw new Error("هذه العملية غير مفوضة لحسابك"); }
@@ -749,7 +749,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
 
   async function printDraftTicketById(draftId: number) { return ReceptionDraftTicket({ utils }, draftId); }
 
-  async function handleSubmit(opts: { quickFullPay: boolean; openingConfirmed?: boolean; isReservation?: boolean }) {
+  async function handleSubmit(opts: { quickFullPay: boolean; openingConfirmed?: boolean; isReservation?: boolean; skipPrint?: boolean }) {
     if (blockingDialogOpen) return;
     if(extraChargeAmount.gt(0)&&(offline||hasDigitalCards))return notify.err("الأجور الإضافية تحتاج اتصالاً بالخادم ولا تشمل الكروت الرقمية");
     if (!receptionCheckoutPaths(hasDigitalCards, !!activeDraftRef.current, offline, assignsDelivery).every(canActionRef.current)) return notify.err("تفويضات تنفيذ هذه العملية غير مكتملة");
@@ -785,8 +785,8 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       return;
     }
 
-    reservePrintWindow();
-    const receptionLabelWin = orderDelivery && !routeDeliveryToWO ? preopenShippingLabelWindow() : null;
+    if (!opts.skipPrint) reservePrintWindow();
+    const receptionLabelWin = !opts.skipPrint && orderDelivery && !routeDeliveryToWO ? preopenShippingLabelWindow() : null;
 
     // هوية العميل: في البيع النقدي العابر اختياري، وفي التخصيص أو عند إدخال هاتف صحيح يُربط بالعميل
     let customerId: number | null = customer.customerId ?? null;
@@ -918,7 +918,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
             return committed;
           })()
         : await checkoutM.mutateAsync(directCheckoutPayload);
-      checkoutCommitted = true; extraCheckout.committed(result,reqIdRef.current);
+      checkoutCommitted = true; extraCheckout.committed(result,reqIdRef.current,false,Boolean(opts.skipPrint));
 
       const invoiceId = result.regularSale?.invoiceId ?? result.printSale?.invoiceId ?? null;
       const createdWoIds = result.workOrders.map((order) => order.workOrderId);
@@ -964,14 +964,14 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
       const { printedChange, printedCredit, receiptsToPrint, workOrdersToPrint } = buildReceptionCheckoutReceipts({ customerName, receiptPhone, method: splitTender.active && splitTender.hasCash ? "CASH" : method, inputPaidD, expectedNowD, appliedPaidD, result, shift, orderDelivery, printLines, regularLines, saleAmount, printAmount, checkoutPaymentMode, printedAt, me, hasCarrierInvoice, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, customWithDeposits, effectiveWoDelivery });
       // نجاح الحفظ لا يُلغى إذا تعذّرت الطابعة. نحاول المسارات بالترتيب الموحّد:
       // جسر الخادم ← WebUSB ← نافذة طباعة المتصفح، ثم نُفرغ السلة دائماً.
-      await presentReceptionCheckout({ receiptsToPrint, printAuthorizedReceiptData, workOrdersToPrint, invoiceId, createdWoIds, isReserve, result, setLastSale, effectiveGrandD, printedChange, printedCredit, checkoutPaymentMode, setShowReceiptOverlay, resetAfterCommittedWorkspace, utils });
+      await presentReceptionCheckout({ receiptsToPrint, printAuthorizedReceiptData, workOrdersToPrint, invoiceId, createdWoIds, isReserve, result, setLastSale, effectiveGrandD, printedChange, printedCredit, checkoutPaymentMode, setShowReceiptOverlay, resetAfterCommittedWorkspace, utils, skipPrint: Boolean(opts.skipPrint), deferFirstPrint });
       releaseReservedPrintWindow();
-      if (builtDeparture) {
+      if (builtDeparture && !opts.skipPrint) {
         const autoSummary: LastSaleSummary = { invoiceNumbers: [result.regularSale?.invoiceNumber, result.printSale?.invoiceNumber].filter(Boolean) as string[], workOrderNumbers: result.workOrders.map((o) => o.orderNumber).filter(Boolean), totalStr: round2(effectiveGrandD).toFixed(2), changeStr: printedChange, creditStr: printedCredit, paymentMode: checkoutPaymentMode, receipts: receiptsToPrint, workOrders: workOrdersToPrint, printFailures: 0 };
         const renderAutoLabel = async () => { const lblRes = await triggerReceptionShippingLabel(autoSummary, builtDeparture, receiptPhone, { into: receptionLabelWin, isReprint: false }); return lblRes.ok ? { ok: true as const, via: "browser" as const } : { ok: false as const, via: "browser" as const, reason: "popup-blocked" as const }; };
         if (!workOrdersToPrint.length && invoiceId) void printAuthorizedDocument(invoiceId, "SHIPPING_LABEL", false, renderAutoLabel).catch(() => {});
         else void renderAutoLabel().catch(() => {});
-      } else { try { receptionLabelWin?.close(); } catch { /* noop */ } }
+      } else { if (builtDeparture && opts.skipPrint && invoiceId) deferFirstPrint(invoiceId, "SHIPPING_LABEL"); try { receptionLabelWin?.close(); } catch { /* noop */ } }
     } catch (e: unknown) {
       try { receptionLabelWin?.close(); } catch { /* noop */ }
       // الاستقبال (٨/٨): حاصر البيع بالسالب في وضع الافتتاح — الصنف غير مجرود (رصيد سالب) وطلبٌ
@@ -1243,7 +1243,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
         couponPending={couponPreview.isPending}
         submitting={submitting||extraCheckout.pending} submitAllowed={submitAllowed}
         cartEmpty={cart.length === 0&&!extraChargeAmount.gt(0)}
-        hasShift={!!shift}
+        hasShift={!!shift} saveOnlyDisabled={offline || hasDigitalCards} saveOnlyDisabledReason={hasDigitalCards ? "الكروت الرقمية تتطلّب طباعة القسيمة فوراً" : offline ? "البيع دون اتصال يتطلّب طباعة الإيصال المؤقت للزبون" : undefined}
         onSubmit={(opts) => void handleSubmit(opts)}
       />
 

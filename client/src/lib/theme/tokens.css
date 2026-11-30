@@ -108,6 +108,10 @@
   --pos-overlay: oklch(0.15 0.01 75 / .88);
   --pos-branch-bg: oklch(0.945 0.030 262);
   --pos-branch-bord: oklch(0.86 0.055 262);
+  --pos-cash: oklch(0.505 0.145 152);
+  --pos-cash-soft: oklch(0.952 0.035 152);
+  --pos-card-pay: oklch(0.49 0.175 258);
+  --pos-card-pay-soft: oklch(0.948 0.032 258);
 }
 
 .dark {
@@ -193,6 +197,10 @@
   --pos-overlay: rgb(1 4 9 / .92);
   --pos-branch-bg: #111d2e;
   --pos-branch-bord: #1f6feb;
+  --pos-cash: #10b981;
+  --pos-cash-soft: #0f291e;
+  --pos-card-pay: #3b82f6;
+  --pos-card-pay-soft: #111f38;
 }
 
 /*

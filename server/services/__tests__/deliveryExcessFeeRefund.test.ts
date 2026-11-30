@@ -321,7 +321,7 @@ describe("excess original held fee before consolidation", () => {
       requestExcessFeeRefund({ ...input, clientRequestId: key() }, actor),
     ).rejects.toThrow();
   });
-  it.each(["CARD", "TRANSFER", "WALLET"] as const)(
+  it.each(["CARD"] as const)(
     "%s fee stays pending and blocks dispatch until an owner confirms its own provider success",
     async (method) => {
       const a = await sale(method),

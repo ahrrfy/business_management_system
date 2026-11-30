@@ -30,6 +30,7 @@ import { isDupEntry } from "@shared/errorMap.ar";
 import { logger } from "../logger";
 import { money, round2, toDbMoney } from "./money";
 import { assertPosPaymentMethodEnabled } from "./posPaymentPolicy";
+import { assertInboundPaymentMethodEnabled } from "./inboundPaymentPolicy";
 import { createSaleInTx, DIGITAL_SALE_CAPABILITY, notifySaleCustomerAfterCommit,
 } from "./sale/create";
 import type { CreateSaleInput, CreateSaleResult } from "./sale/types";
@@ -328,6 +329,17 @@ function publicAttempt(row: LockedExternalPaymentAttempt) {
   };
 }
 
+function assertChannelPaymentMethodEnabled(
+  channel: PosExternalPaymentChannel,
+  method: string | null | undefined,
+): void {
+  if (channel === "SALES_COLLECTION") {
+    assertInboundPaymentMethodEnabled(method);
+    return;
+  }
+  assertPosPaymentMethodEnabled(method);
+}
+
 /**
  * ينشئ INITIATED فقط. لا إيصال ولا فاتورة ولا ذمّة هنا؛ التأكيد والاستهلاك خطوتان منفصلتان.
  * requestId يجعل إعادة إرسال نفس النقرة idempotent، بينما قيد المرجع العالمي يحسم السباق الحقيقي.
@@ -335,7 +347,7 @@ function publicAttempt(row: LockedExternalPaymentAttempt) {
 export async function initiateExternalPaymentAttempt(input: ExternalPaymentAttemptInput, actor: Actor,
 ) {
   // fail-closed قبل أي قراءة/كتابة: لا يوجد مزوّد موثوق أو تسوية تؤكد القبض.
-  assertPosPaymentMethodEnabled(input.method);
+  assertChannelPaymentMethodEnabled(input.channel, input.method);
   assertVerificationInput(input);
   const amount = money(input.amount);
   if (!amount.isFinite() || !amount.gt(0)) {
@@ -487,7 +499,7 @@ export async function createConfirmedExternalPaymentAttemptTx(
   input: ExternalPaymentAttemptInput,
   actor: Actor,
 ): Promise<LockedExternalPaymentAttempt> {
-  assertPosPaymentMethodEnabled(input.method);
+  assertChannelPaymentMethodEnabled(input.channel, input.method);
   assertVerificationInput(input);
   const amount = money(input.amount);
   if (!amount.isFinite() || !amount.gt(0)) {
@@ -716,7 +728,7 @@ export async function lockConfirmedExternalPaymentAttempt(
   input: ExternalPaymentBindingInput,
   actor: Actor,
 ): Promise<LockedExternalPaymentAttempt> {
-  assertPosPaymentMethodEnabled(input.method);
+  assertChannelPaymentMethodEnabled(input.channel, input.method);
   if (input.method === "CASH") {
     throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({
       what: "تعذّر إتمام القبض النقديّ",
@@ -844,7 +856,7 @@ export async function assertExternalPaymentReplay(
   actor: Actor,
   expectedReceiptId?: number | null,
 ): Promise<void> {
-  assertPosPaymentMethodEnabled(input.method);
+  assertChannelPaymentMethodEnabled(input.channel, input.method);
   if (input.method === "CASH") {
     if (input.attemptId != null) throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
       what: "تعذّر إعادة إرسال البيع النقديّ",

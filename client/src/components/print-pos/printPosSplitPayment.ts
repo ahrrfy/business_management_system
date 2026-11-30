@@ -51,28 +51,28 @@ export function buildInitialPrintSplitLegs(params: {
   paymentRef?: string;
 }): PosPaymentLegDraft[] {
   const currentEntered = Number(params.payInput || 0);
-  const firstAmt =
-    currentEntered > 0 && currentEntered < params.total
-      ? String(currentEntered)
-      : params.total > 0
-        ? String(Math.floor(params.total / 2))
-        : "";
-  const secondAmt = Math.max(0, params.total - Number(firstAmt || 0));
-  const firstMethod: PaymentMethod = params.method;
-  const secondMethod: PaymentMethod = firstMethod === "CASH" ? "CARD" : "CASH";
+  const hasPartial = currentEntered > 0 && currentEntered < params.total;
+  const enteredAmt = hasPartial
+    ? String(currentEntered)
+    : params.total > 0
+      ? String(Math.floor(params.total / 2))
+      : "";
+  const rem = Math.max(0, params.total - Number(enteredAmt || 0));
+  const remAmt = rem > 0 ? String(rem) : "";
+  const startedOnCard = params.method === "CARD" && hasPartial;
   return [
     {
       id: crypto.randomUUID(),
-      method: firstMethod,
-      amount: firstAmt,
-      paymentRef: params.paymentRef ?? "",
+      method: "CASH",
+      amount: startedOnCard ? remAmt : enteredAmt,
+      paymentRef: "",
       externalPayment: null,
     },
     {
       id: crypto.randomUUID(),
-      method: secondMethod,
-      amount: secondAmt > 0 ? String(secondAmt) : "",
-      paymentRef: "",
+      method: "CARD",
+      amount: startedOnCard ? enteredAmt : remAmt,
+      paymentRef: params.method === "CARD" ? (params.paymentRef ?? "") : "",
       externalPayment: null,
     },
   ];
@@ -83,15 +83,9 @@ export function appendPrintSplitLeg(
   total: number,
   currentSplitTotalPaid: number,
 ): PosPaymentLegDraft[] {
-  if (existing.length >= 4) return existing;
+  if (existing.length >= 2) return existing;
   const usedMethods = new Set(existing.map((l) => l.method));
-  const nextMethod: PaymentMethod = !usedMethods.has("CASH")
-    ? "CASH"
-    : !usedMethods.has("CARD")
-      ? "CARD"
-      : !usedMethods.has("TRANSFER")
-        ? "TRANSFER"
-        : "WALLET";
+  const nextMethod: PaymentMethod = !usedMethods.has("CASH") ? "CASH" : "CARD";
   const rem = Math.max(0, total - currentSplitTotalPaid);
   return [
     ...existing,

@@ -1,18 +1,17 @@
 import { SplitTenderButton } from "@/components/payments/SplitTenderButton";
 
-import { CreditCard, ShieldCheck, X } from "lucide-react";
+import { Banknote, CreditCard, ShieldCheck, X } from "lucide-react";
 
 import { fmt } from "@/lib/money";
 import { cn } from "@/lib/utils";
-import { isPosPaymentMethodEnabled } from "@shared/posPaymentPolicy";
+import { POS_ENABLED_PAYMENT_METHODS, isPosPaymentMethodEnabled } from "@shared/posPaymentPolicy";
 
 import { normalizeNumberInput } from "@shared/numberNormalize";
 
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import type { PaymentPanelProps } from "./PaymentPanel";
-import { INBOUND_ENABLED_PAYMENT_METHODS } from "@shared/inboundPaymentPolicy";
 import { paymentMethodCompact } from "@shared/terms";
-const POS_METHODS = INBOUND_ENABLED_PAYMENT_METHODS.filter(v => v === "CASH" || v === "CARD").map((v) => ({
+const POS_METHODS = POS_ENABLED_PAYMENT_METHODS.map((v) => ({
   v,
   label: paymentMethodCompact(v),
 }));
@@ -51,10 +50,10 @@ export function ReceptionTenderControls(
       {splitTender && (
         <SplitTenderButton
           draft={splitTender}
-          due={String(expectedNow)}
+          due={String(props.chargesOnly ? (props.extraChargeAmount ?? 0) : expectedNow)}
           disabled={
             submitting ||
-            cartEmpty ||
+            (cartEmpty && !props.chargesOnly) ||
             !hasShift ||
             (!splitTender.active && !!splitDisabledReason)
           }
@@ -73,11 +72,16 @@ export function ReceptionTenderControls(
           onChange={(e) => {
             const val = e.target.value;
             setDisplayPay(val);
+            if (!val.trim()) {
+              setPayInput("");
+              return;
+            }
             try {
               const norm = normalizeNumberInput(val).normalized;
-              setPayInput(norm);
+              if (norm === "" || /^(?:\d+\.?\d*|\.\d+)$/.test(norm)) setPayInput(norm);
             } catch {
-              setPayInput(val);
+              const fallback = val.trim().replace(/[،,]/g, ".");
+              if (/^(?:\d+\.?\d*|\.\d+)$/.test(fallback)) setPayInput(fallback);
             }
           }}
           className="h-8 w-24 rounded bg-transparent px-2 text-sm font-black tabular-nums outline-none focus:bg-accent/50"
@@ -95,27 +99,39 @@ export function ReceptionTenderControls(
       </div>
 
       {(!splitTender?.active || heldDelivery > 0) && (
-        <div className="flex items-center rounded-lg border bg-card p-0.5">
+        <div className="flex items-center gap-1.5">
           {splitTender?.active && (
-            <span className="px-2 text-xs">قبض أجرة التوصيل:</span>
+            <span className="px-1.5 text-xs font-bold">قبض أجرة التوصيل:</span>
           )}
-          {POS_METHODS.map((p) => (
-            <button
-              key={p.v}
-              type="button"
-              disabled={!isPosPaymentMethodEnabled(p.v)}
-              onClick={() => setMethod(p.v)}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold transition-colors",
-                method === p.v
-                  ? "bg-primary text-primary-foreground shadow-xs"
-                  : "text-muted-foreground hover:bg-muted",
-              )}
-            >
-              {p.v === "CARD" && <CardBrandLogos size="xs" />}
-              <span>{p.label}</span>
-            </button>
-          ))}
+          {POS_METHODS.map((p) => {
+            const active = method === p.v;
+            const isCash = p.v === "CASH";
+            return (
+              <button
+                key={p.v}
+                type="button"
+                disabled={!isPosPaymentMethodEnabled(p.v)}
+                onClick={() => setMethod(p.v)}
+                className={cn(
+                  "inline-flex h-9 items-center gap-1.5 rounded-lg border-2 px-3.5 text-xs font-black transition-all",
+                  isCash
+                    ? active
+                      ? "border-[var(--pos-cash)] bg-[var(--pos-cash)] text-white shadow-sm"
+                      : "border-[var(--pos-cash)]/45 bg-[var(--pos-cash-soft)] text-[var(--pos-cash)] hover:border-[var(--pos-cash)]"
+                    : active
+                      ? "border-[var(--pos-card-pay)] bg-[var(--pos-card-pay)] text-white shadow-sm"
+                      : "border-[var(--pos-card-pay)]/45 bg-[var(--pos-card-pay-soft)] text-[var(--pos-card-pay)] hover:border-[var(--pos-card-pay)]",
+                )}
+              >
+                {isCash ? (
+                  <Banknote aria-hidden className="size-4" />
+                ) : (
+                  <CardBrandLogos size="xs" pill={active} />
+                )}
+                <span>{p.label}</span>
+              </button>
+            );
+          })}
         </div>
       )}
 

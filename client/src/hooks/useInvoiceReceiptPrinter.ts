@@ -101,5 +101,10 @@ export function useInvoiceReceiptPrinter(
   function printAuthorizedReceipt(rec: Receipt, reprint = false) {
     return printAuthorizedReceiptData(buildBrandedReceipt(rec), reprint);
   }
-  return { printAuthorizedReceipt, printAuthorizedReceiptData, printAuthorizedDocument, receiptPrinting };
+  function deferFirstPrint(invoiceId: number | null | undefined, purpose: InvoicePrintPurpose = "THERMAL") {
+    if (invoiceId != null && invoiceId > 0 && user?.id) {
+      beginInvoicePrintAttempt(user.id, invoiceId, purpose, false);
+    }
+  }
+  return { printAuthorizedReceipt, printAuthorizedReceiptData, printAuthorizedDocument, deferFirstPrint, receiptPrinting };
 }

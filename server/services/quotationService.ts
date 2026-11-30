@@ -40,7 +40,7 @@ import {
 } from "./idempotency";
 import { withTx, type Actor } from "./tx";
 import { extractInsertId } from "../lib/insertId";
-import { assertPosPaymentMethodEnabled } from "./posPaymentPolicy";
+import { assertInboundPaymentMethodEnabled } from "./inboundPaymentPolicy";
 import {
   assertExternalPaymentReplay,
   consumeConfirmedExternalPaymentAttemptTx,
@@ -620,7 +620,7 @@ export interface ConvertQuotationInput {
 export async function convertQuotation(input: ConvertQuotationInput, actor: Actor & { role?: string },
 ) {
   if (input.payment) {
-    assertPosPaymentMethodEnabled(input.payment.method);
+    assertInboundPaymentMethodEnabled(input.payment.method);
     if (input.payment.method === "CASH") {
       if (
         input.payment.externalPaymentAttemptId != null ||

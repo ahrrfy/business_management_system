@@ -126,30 +126,33 @@ export function usePOSTabHelpers({
     const currentEntered = Number(normEntered);
     const hasPartialEntered =
       normEntered !== "" && Number.isFinite(currentEntered) && currentEntered > 0 && currentEntered < totalAmount;
-    const firstAmt = hasPartialEntered
+    const enteredAmt = hasPartialEntered
       ? String(currentEntered)
       : totalAmount > 0
         ? String(Math.floor(totalAmount / 2))
         : "";
-    const secondAmtNum = Math.max(0, round2(D(totalAmount).minus(D(firstAmt || 0))).toNumber());
-    const firstMethod: PaymentMethod = activeTab.method;
-    const secondMethod: PaymentMethod = firstMethod === "CASH" ? "CARD" : "CASH";
-    const legs: PosPaymentLegDraft[] = [
-      {
-        id: newClientRequestId(),
-        method: firstMethod,
-        amount: firstAmt,
-        paymentRef: activeTab.paymentRef ?? "",
-        externalPayment: hasPartialEntered ? (activeTab.externalPayment ?? null) : null,
-      },
-      {
-        id: newClientRequestId(),
-        method: secondMethod,
-        amount: secondAmtNum > 0 ? String(secondAmtNum) : "",
-        paymentRef: "",
-        externalPayment: null,
-      },
-    ];
+    const remainderNum = Math.max(0, round2(D(totalAmount).minus(D(enteredAmt || 0))).toNumber());
+    const remainderAmt = remainderNum > 0 ? String(remainderNum) : "";
+    const startedOnCard = activeTab.method === "CARD" && hasPartialEntered;
+    const cashLeg: PosPaymentLegDraft = {
+      id: newClientRequestId(),
+      method: "CASH",
+      amount: startedOnCard ? remainderAmt : enteredAmt,
+      paymentRef: "",
+      externalPayment: null,
+    };
+    const cardLeg: PosPaymentLegDraft = {
+      id: newClientRequestId(),
+      method: "CARD",
+      amount: startedOnCard ? enteredAmt : remainderAmt,
+      paymentRef: activeTab.method === "CARD" ? (activeTab.paymentRef ?? "") : "",
+      externalPayment: startedOnCard ? (activeTab.externalPayment ?? null) : null,
+    };
+    // إذا كانت دفعة البطاقة الجزئية مؤكدة سلفاً مع أجور توصيل/خدمة على الشق الأول، نبقيها أولاً كي لا تبطل بصمة المبلغ.
+    const legs: PosPaymentLegDraft[] =
+      startedOnCard && activeTab.externalPayment != null
+        ? [cardLeg, cashLeg]
+        : [cashLeg, cardLeg];
     patchActive({ paymentLegs: legs });
   };
 
@@ -159,7 +162,7 @@ export function usePOSTabHelpers({
       paymentLegs: [],
       ...(first
         ? {
-            method: first.method,
+            method: first.method === "CARD" ? "CARD" : "CASH",
             payInput: first.amount,
             paymentRef: first.paymentRef,
             externalPayment: first.externalPayment,
@@ -170,15 +173,9 @@ export function usePOSTabHelpers({
 
   const addPaymentLeg = (remainingAmount: number) => {
     const existing = activeTab.paymentLegs ?? [];
-    if (existing.length >= 4) return;
+    if (existing.length >= 2) return;
     const usedMethods = new Set(existing.map((l) => l.method));
-    const nextMethod: PaymentMethod = !usedMethods.has("CASH")
-      ? "CASH"
-      : !usedMethods.has("CARD")
-        ? "CARD"
-        : !usedMethods.has("TRANSFER")
-          ? "TRANSFER"
-          : "WALLET";
+    const nextMethod: PaymentMethod = !usedMethods.has("CASH") ? "CASH" : "CARD";
     patchActive({
       paymentLegs: [
         ...existing,

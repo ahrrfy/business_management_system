@@ -1165,14 +1165,20 @@ export async function getShiftReport(shiftId: number) {
     count: group.count,
   }));
 
+  const activeInvoiceCond = notInArray(invoices.status, [
+    "CANCELLED",
+    "SUPERSEDED",
+  ]);
   const inv = (
     await db
       .select({
         count: sql<number>`COUNT(*)`,
         total: sql<string>`COALESCE(SUM(${invoices.total}), 0)`,
+        discountTotal: sql<string>`COALESCE(SUM(${invoices.discountAmount}), 0)`,
+        returnsTotal: sql<string>`COALESCE(SUM(${invoices.returnedTotal}), 0)`,
       })
       .from(invoices)
-      .where(eq(invoices.shiftId, shiftId))
+      .where(and(eq(invoices.shiftId, shiftId), activeInvoiceCond))
   )[0];
 
   // إفصاح فواتير تسليم الطلبات (مراجعة ٥/٨): «مبيعاتي» في وردية الاستقبال تشمل فواتير
@@ -1190,6 +1196,7 @@ export async function getShiftReport(shiftId: number) {
         and(
           eq(invoices.shiftId, shiftId),
           eq(invoices.sourceType, "WORKORDER"),
+          activeInvoiceCond,
         ),
       )
   )[0];
@@ -1235,7 +1242,14 @@ export async function getShiftReport(shiftId: number) {
       outTotal: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND (${receipts.referenceNumber} LIKE 'DR-%' OR ${receipts.referenceNumber} LIKE 'CN-%' OR ${receipts.referenceNumber} LIKE 'DLV-FEE-%') THEN ${receipts.amount} ELSE 0 END), 0)`,
     })
     .from(receipts)
-    .where(eq(receipts.shiftId, shiftId));
+    .where(
+      and(
+        eq(receipts.shiftId, shiftId),
+        eq(receipts.paymentMethod, "CASH"),
+        inArray(receipts.status, MATERIALIZED_RECEIPT_STATUSES),
+        eq(receipts.approvalStatus, "APPROVED"),
+      ),
+    );
   const dlv = dlvRows[0];
 
   // أوفلاين (ش٤) — «مبيعات مُزامنة لاحقاً»: فواتير أوفلاينية رُحِّلت **بعد** إغلاق الوردية
@@ -1255,6 +1269,7 @@ export async function getShiftReport(shiftId: number) {
             eq(invoices.shiftId, shiftId),
             eq(invoices.originatedOffline, true),
             gt(invoices.createdAt, sh.closedAt),
+            activeInvoiceCond,
           ),
         )
     )[0];
@@ -1270,6 +1285,8 @@ export async function getShiftReport(shiftId: number) {
     expectedCash: toDbMoney(expectedCash),
     invoiceCount: Number(inv?.count ?? 0),
     salesTotal: inv?.total ?? "0.00",
+    discountTotal: inv?.discountTotal ?? "0.00",
+    returnsTotal: inv?.returnsTotal ?? "0.00",
     woInvoicesCount: Number(woInv?.count ?? 0),
     woInvoicesTotal: woInv?.total ?? "0.00",
     heldDepositsCount: heldDeposits.count,
@@ -1425,6 +1442,49 @@ export async function openShiftIdTx(
     .limit(1);
   if (!locked[0] || locked[0].status !== "OPEN") return null;
   return id;
+}
+
+/**
+ * نسب الحركات غير النقدية (مثل استرداد البطاقة الفوري) إلى الوردية المفتوحة المناسبة دون
+ * أخذ قفل درجٍ أو التأثير في `computeExpectedCash` (`cashBucket = NULL`)، وبلا تعديل رجعي
+ * لأي وردية مغلقة.
+ */
+export async function resolveNonCashAttributionShiftIdTx(
+  tx: Tx,
+  input: {
+    userId: number;
+    branchId: number;
+    explicitShiftId?: number | null;
+    invoiceShiftId?: number | null;
+  },
+): Promise<number | null> {
+  const open = await tx
+    .select({ id: shifts.id, userId: shifts.userId })
+    .from(shifts)
+    .where(and(eq(shifts.branchId, input.branchId), eq(shifts.status, "OPEN")));
+  if (open.length === 0) return null;
+  let candidateId: number | null = null;
+  if (input.explicitShiftId != null) {
+    const match = open.find((s) => Number(s.id) === Number(input.explicitShiftId));
+    if (match) candidateId = Number(match.id);
+  }
+  if (candidateId == null && input.invoiceShiftId != null) {
+    const match = open.find((s) => Number(s.id) === Number(input.invoiceShiftId));
+    if (match) candidateId = Number(match.id);
+  }
+  if (candidateId == null) {
+    const own = open.find((s) => Number(s.userId) === Number(input.userId));
+    if (own) candidateId = Number(own.id);
+    else if (open.length === 1) candidateId = Number(open[0]!.id);
+  }
+  if (candidateId == null) return null;
+  const locked = await tx
+    .select({ id: shifts.id, status: shifts.status })
+    .from(shifts)
+    .where(eq(shifts.id, candidateId))
+    .for("update")
+    .limit(1);
+  return locked[0]?.status === "OPEN" ? candidateId : null;
 }
 
 /**

@@ -71,10 +71,8 @@ export const METHOD_CLS: Record<PaymentMethod, string> = {
 export type PosPaymentMethod = Exclude<PaymentMethod, "CHECK" | "TELECOM" | "EXCHANGE" | "MIXED">;
 
 export const POS_METHODS: readonly { v: PosPaymentMethod; label: string }[] = [
-  { v: "CASH",     label: "نقدي" },
-  { v: "CARD",     label: "بطاقة" },
-  { v: "TRANSFER", label: "تحويل" },
-  { v: "WALLET",   label: "محفظة" },
+  { v: "CASH", label: "نقدي" },
+  { v: "CARD", label: "بطاقة" },
 ] as const;
 
 /**

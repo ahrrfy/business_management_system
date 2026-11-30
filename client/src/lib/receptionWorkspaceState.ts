@@ -440,7 +440,10 @@ function decimalText(value: unknown, opts: { positive?: boolean; max?: number } 
 }
 
 function optionalDecimalText(value: unknown, opts: { max?: number } = {}): value is string {
-  return value === "" || decimalText(value, opts);
+  if (value === "") return true;
+  if (!boundedString(value, 64) || !/^(?:\d+\.?\d*|\.\d+)$/.test(value)) return false;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= (opts.max ?? MAX_MONEY);
 }
 
 function dateInputText(value: unknown): value is string {
@@ -452,7 +455,7 @@ function dateInputText(value: unknown): value is string {
 }
 
 function phoneInputText(value: unknown): value is string {
-  return value === "" || (boundedString(value, 16) && /^\+?\d{7,15}$/.test(value));
+  return boundedString(value, 32) && /^[+\d\s()-]{0,32}$/.test(value);
 }
 
 function isDesignImage(value: unknown): boolean {
@@ -1587,7 +1590,6 @@ export function useReceptionWorkspacePersistence(
   latestLocalRef.current = options.local;
 
   const degradePersistence = useCallback((key: string) => {
-    persistenceDisabledRef.current = true;
     persistedFingerprintRef.current = null;
     pendingWriteRef.current = null;
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -1617,6 +1619,7 @@ export function useReceptionWorkspacePersistence(
       persistedFingerprintRef.current = pending.fingerprint;
       pendingWriteRef.current = null;
       warningShownRef.current = false;
+      setDegradedKey(null);
     } else if (result === "INVALIDATED") {
       degradePersistence(pending.key);
     } else {
@@ -1914,6 +1917,7 @@ export function useReceptionWorkspacePersistence(
         persistedFingerprintRef.current = pending.fingerprint;
         pendingWriteRef.current = null;
         warningShownRef.current = false;
+        setDegradedKey(null);
       } else if (result === "INVALIDATED") {
         degradePersistence(pending.key);
       } else {

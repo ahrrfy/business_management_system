@@ -23,7 +23,7 @@ import { openShiftIdTx } from "../shiftService";
 import { lockCashSourceForUpdate } from "../cash/cashAvailability";
 import { type Actor, withTx } from "../tx";
 import type { Tx } from "../../db";
-import { assertPosPaymentMethodEnabled } from "../posPaymentPolicy";
+import { assertInboundPaymentMethodEnabled } from "../inboundPaymentPolicy";
 import type { PaymentMethod } from "./types";
 import { paymentAssetRole } from "./paymentPosting";
 import {
@@ -95,7 +95,7 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
   const seenAttemptIds = new Set<number>();
   for (const leg of legs) {
     // يسبق idempotency وقراءة الفاتورة؛ المرجع اليدوي ليس تسوية بنكية أو مزوّداً موثوقاً.
-    assertPosPaymentMethodEnabled(leg.method);
+    assertInboundPaymentMethodEnabled(leg.method);
     if (leg.method === "CASH") {
       if (
         leg.externalPaymentAttemptId != null ||
@@ -388,6 +388,7 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
         });
       }
       const hasCashLeg = legs.some((leg) => leg.method === "CASH");
+      const hasCardLeg = legs.some((leg) => leg.method === "CARD");
       let prelockedShiftId: number | null = null;
       if (hasCashLeg) {
         prelockedShiftId =
@@ -409,6 +410,34 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           cashBucket: "DRAWER",
           shiftId: prelockedShiftId,
         });
+      } else if (hasCardLeg && input.shiftId != null) {
+        const sRows = await tx
+          .select()
+          .from(shifts)
+          .where(eq(shifts.id, input.shiftId))
+          .for("update")
+          .limit(1);
+        const s = sRows[0];
+        if (
+          s &&
+          s.status === "OPEN" &&
+          Number(s.branchId) === Number(invPreview.branchId) &&
+          Number(s.userId) === Number(actor.userId)
+        ) {
+          prelockedShiftId = Number(s.id);
+        } else {
+          prelockedShiftId = await openShiftIdTx(
+            tx,
+            actor.userId,
+            Number(invPreview.branchId),
+          );
+        }
+      } else if (hasCardLeg) {
+        prelockedShiftId = await openShiftIdTx(
+          tx,
+          actor.userId,
+          Number(invPreview.branchId),
+        );
       }
 
       const writePayment = async (
@@ -590,7 +619,7 @@ export async function processPayment(input: ProcessPaymentInput, actor: Actor) {
           const rRes = await tx.insert(receipts).values({
             invoiceId: input.invoiceId,
             branchId: Number(inv.branchId),
-            shiftId: leg.method === "CASH" ? shiftId : null,
+            shiftId: leg.method === "CASH" || leg.method === "CARD" ? shiftId : null,
             // cashBucket=DRAWER للنقد، NULL لغير النقد — مرآة لـcreateSale ولـvoucherService.
             cashBucket: leg.method === "CASH" ? "DRAWER" : null,
             direction: "IN",

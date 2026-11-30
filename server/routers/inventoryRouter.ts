@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { resolvePermissions, type AccessLevel, type RoleKey } from "@shared/permissions";
 import type { ProductBarcodeMatch } from "@shared/productScan";
 import { appErrorMessage } from "@shared/errors";
@@ -19,7 +19,7 @@ import { alias } from "drizzle-orm/mysql-core";
 const escLike = (s: string) => s.replace(/[!%_]/g, "!$&");
 import { z } from "zod";
 import { isQuantity } from "@shared/quantity";
-import { branches, branchStock, inventoryMovements, productVariants, products, stockAdjustmentRequests, stockTransfers, users, variantBranchThresholds } from "../../drizzle/schema";
+import { branches, branchStock, bundleComponents, goodsReceipts, inventoryMovements, invoiceItems, invoices, productVariants, products, stockAdjustmentRequests, stockTransfers, users, variantBranchThresholds } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { createAppNotification } from "../services/appNotificationService";
 import { logAudit } from "../services/auditService";
@@ -1031,6 +1031,7 @@ export const inventoryRouter = router({
           branchId: z.number().int().positive().optional(),
           movementType: z.enum(MOVEMENT_TYPES).optional(),
           variantId: z.number().int().positive().optional(),
+          productId: z.number().int().positive().optional(),
           q: z.string().optional(),
           fromDate: z.string().optional(),
           toDate: z.string().optional(),
@@ -1047,7 +1048,7 @@ export const inventoryRouter = router({
     )
     .query(async ({ input, ctx }) => {
       const db = getDb();
-      if (!db) return { rows: [], total: 0, hasMore: false, nextCursor: null as number | null };
+      if (!db) return { rows: [], total: 0, hasMore: false, nextCursor: null as number | null, focusedItem: null };
       const i = input ?? { limit: 200, offset: 0 };
 
       // «قراءة الكل» (قرار المالك ٢٣/٧): المدير يقرأ حركات أيّ فرع (إشراف) — scopedBranchId=null له فيمرّ i.branchId (null=الكل).
@@ -1057,7 +1058,14 @@ export const inventoryRouter = router({
       if (branchFilter != null) conds.push(eq(inventoryMovements.branchId, branchFilter));
       if (i.movementType) conds.push(eq(inventoryMovements.movementType, i.movementType));
       if (i.variantId) conds.push(eq(inventoryMovements.variantId, i.variantId));
-      if (i.referenceType) conds.push(eq(inventoryMovements.referenceType, i.referenceType));
+      if (i.productId) conds.push(eq(productVariants.productId, i.productId));
+      if (i.referenceType) {
+        if (i.referenceType === "GOODS_RECEIPT" || i.referenceType === "PURCHASE") {
+          conds.push(inArray(inventoryMovements.referenceType, ["GOODS_RECEIPT", "PURCHASE"]));
+        } else {
+          conds.push(eq(inventoryMovements.referenceType, i.referenceType));
+        }
+      }
       const createdByName = i.createdByName?.trim();
       if (createdByName) {
         const pat = `%${escLike(createdByName)}%`;
@@ -1065,10 +1073,10 @@ export const inventoryRouter = router({
       }
       const search = i.q?.trim();
       if (search) {
-        const pat = `%${escLike(search)}%`;
-        conds.push(
-          sql`(${products.name} LIKE ${pat} ESCAPE '!' OR ${productVariants.sku} LIKE ${pat} ESCAPE '!' OR ${productVariants.variantName} LIKE ${pat} ESCAPE '!' OR ${inventoryMovements.documentNumber} LIKE ${pat} ESCAPE '!')`
-        );
+        const variantMatch = buildVariantCatalogSearchWhere(search);
+        const docPat = `%${escLike(search)}%`;
+        const docMatch = sql`${inventoryMovements.documentNumber} LIKE ${docPat} ESCAPE '!'`;
+        conds.push(variantMatch ? or(variantMatch, docMatch)! : docMatch);
       }
       if (i.fromDate) {
         const from = new Date(i.fromDate);
@@ -1116,6 +1124,7 @@ export const inventoryRouter = router({
             relatedBranchName: relatedBranches.name,
             referenceType: inventoryMovements.referenceType,
             referenceId: inventoryMovements.referenceId,
+            purchaseOrderId: goodsReceipts.purchaseOrderId,
             documentNumber: inventoryMovements.documentNumber,
             notes: inventoryMovements.notes,
             signedDelta: inventoryMovements.signedDelta,
@@ -1127,6 +1136,13 @@ export const inventoryRouter = router({
           .innerJoin(products, eq(products.id, productVariants.productId))
           .innerJoin(branches, eq(branches.id, inventoryMovements.branchId))
           .leftJoin(relatedBranches, eq(relatedBranches.id, inventoryMovements.relatedBranchId))
+          .leftJoin(
+            goodsReceipts,
+            and(
+              eq(inventoryMovements.referenceType, "GOODS_RECEIPT"),
+              eq(goodsReceipts.id, inventoryMovements.referenceId),
+            ),
+          )
           .leftJoin(users, eq(users.id, inventoryMovements.createdBy))
           .where(where ?? sql`1=1`)
           .orderBy(desc(inventoryMovements.id))
@@ -1154,22 +1170,202 @@ export const inventoryRouter = router({
       );
 
       const stocktakeSources = await loadMovementStocktakeSources(db, rows);
+
+      // سياق الصنف المحدّد + الرصيد التراكمي الدقيق بعد كل حركة عند استعراض متغيّر واحد دون فلاتر جزئية.
+      let focusedItem: {
+        productId: number;
+        variantId: number | null;
+        productName: string;
+        variantName: string | null;
+        color: string | null;
+        size: string | null;
+        variantKind: string | null;
+        sku: string;
+        isBundle: boolean;
+        isService: boolean;
+        productType: string | null;
+        currentStock: number;
+        soldInvoicesCount: number;
+        bundleComponents: Array<{
+          variantId: number;
+          productName: string;
+          variantName: string | null;
+          color: string | null;
+          size: string | null;
+          sku: string;
+          quantity: number;
+        }>;
+      } | null = null;
+
+      if (i.variantId || i.productId) {
+        const metaRows = await db
+          .select({
+            productId: products.id,
+            variantId: productVariants.id,
+            productName: products.name,
+            variantName: productVariants.variantName,
+            color: productVariants.color,
+            size: productVariants.size,
+            variantKind: productVariants.variantKind,
+            sku: productVariants.sku,
+            isBundle: products.isBundle,
+            isService: products.isService,
+            productType: products.productType,
+          })
+          .from(products)
+          .leftJoin(productVariants, eq(productVariants.productId, products.id))
+          .where(
+            i.variantId
+              ? eq(productVariants.id, i.variantId)
+              : eq(products.id, i.productId!),
+          )
+          .limit(2);
+
+        const meta = metaRows[0];
+        if (meta) {
+          const singleVariantId =
+            i.variantId ?? (metaRows.length === 1 && meta.variantId != null ? Number(meta.variantId) : null);
+          const stockConds: any[] = [];
+          if (singleVariantId != null) {
+            stockConds.push(eq(branchStock.variantId, singleVariantId));
+          } else {
+            stockConds.push(
+              sql`${branchStock.variantId} IN (SELECT id FROM ${productVariants} WHERE productId = ${Number(meta.productId)})`,
+            );
+          }
+          if (branchFilter != null) stockConds.push(eq(branchStock.branchId, branchFilter));
+          const stockRow = (
+            await db
+              .select({ qty: sql<number>`COALESCE(SUM(${branchStock.quantity}), 0)` })
+              .from(branchStock)
+              .where(and(...stockConds))
+          )[0];
+
+          const soldConds: any[] = [
+            notInArray(invoices.status, ["CANCELLED", "SUPERSEDED"]),
+          ];
+          if (branchFilter != null) soldConds.push(eq(invoices.branchId, branchFilter));
+          if (singleVariantId != null) {
+            soldConds.push(eq(invoiceItems.variantId, singleVariantId));
+          } else {
+            soldConds.push(
+              sql`${invoiceItems.variantId} IN (SELECT id FROM ${productVariants} WHERE productId = ${Number(meta.productId)})`,
+            );
+          }
+          const soldRow = (
+            await db
+              .select({ c: sql<number>`COUNT(DISTINCT ${invoices.id})` })
+              .from(invoiceItems)
+              .innerJoin(invoices, eq(invoices.id, invoiceItems.invoiceId))
+              .where(and(...soldConds))
+          )[0];
+
+          const compVariants = alias(productVariants, "comp_pv");
+          const compProducts = alias(products, "comp_p");
+          const compRows =
+            meta.isBundle && singleVariantId != null
+              ? await db
+                  .select({
+                    variantId: compVariants.id,
+                    productName: compProducts.name,
+                    variantName: compVariants.variantName,
+                    color: compVariants.color,
+                    size: compVariants.size,
+                    sku: compVariants.sku,
+                    quantity: bundleComponents.componentBaseQuantity,
+                  })
+                  .from(bundleComponents)
+                  .innerJoin(compVariants, eq(compVariants.id, bundleComponents.componentVariantId))
+                  .innerJoin(compProducts, eq(compProducts.id, compVariants.productId))
+                  .where(eq(bundleComponents.bundleVariantId, singleVariantId))
+                  .orderBy(asc(bundleComponents.sortOrder), asc(bundleComponents.id))
+              : [];
+
+          focusedItem = {
+            productId: Number(meta.productId),
+            variantId: singleVariantId,
+            productName: meta.productName,
+            variantName: singleVariantId != null ? meta.variantName : null,
+            color: singleVariantId != null ? meta.color : null,
+            size: singleVariantId != null ? meta.size : null,
+            variantKind: singleVariantId != null ? meta.variantKind : null,
+            sku: meta.sku ?? "",
+            isBundle: Boolean(meta.isBundle),
+            isService: Boolean(meta.isService),
+            productType: meta.productType ?? null,
+            currentStock: Number(stockRow?.qty ?? 0),
+            soldInvoicesCount: Number(soldRow?.c ?? 0),
+            bundleComponents: compRows.map((c) => ({
+              variantId: Number(c.variantId),
+              productName: c.productName,
+              variantName: c.variantName,
+              color: c.color,
+              size: c.size,
+              sku: c.sku,
+              quantity: Number(c.quantity),
+            })),
+          };
+        }
+      }
+
+      const effectiveSingleVariantId =
+        i.variantId ?? (focusedItem?.variantId != null ? focusedItem.variantId : null);
+      const canShowRunningBalance =
+        effectiveSingleVariantId != null &&
+        !i.movementType &&
+        !i.referenceType &&
+        !createdByName &&
+        !search &&
+        rows.length > 0;
+
+      const balanceAfterById = new Map<number, number>();
+      if (canShowRunningBalance && effectiveSingleVariantId != null) {
+        const topId = Number(rows[0]!.id);
+        const balConds: any[] = [
+          eq(inventoryMovements.variantId, effectiveSingleVariantId),
+          sql`${inventoryMovements.id} <= ${topId}`,
+        ];
+        if (branchFilter != null) balConds.push(eq(inventoryMovements.branchId, branchFilter));
+        const balRow = (
+          await db
+            .select({
+              bal: sql<number>`COALESCE(SUM(${inventoryMovements.signedDelta}), 0)`,
+            })
+            .from(inventoryMovements)
+            .where(and(...balConds))
+        )[0];
+        let runningAfter = Number(balRow?.bal ?? 0);
+        for (const r of rows) {
+          const idNum = Number(r.id);
+          const delta = signedMoveQty(r.movementType, r.quantity, r.notes, r.signedDelta);
+          balanceAfterById.set(idNum, Number(runningAfter.toFixed(4)));
+          runningAfter -= delta;
+        }
+      }
+
       return {
-        rows: rows.map((r) => ({
-          ...r,
-          stocktakeSource: stocktakeSources.get(Number(r.id)) ?? null,
-          variantId: Number(r.variantId),
-          branchId: Number(r.branchId),
-          relatedBranchId: r.relatedBranchId == null ? null : Number(r.relatedBranchId),
-          referenceId: r.referenceId == null ? null : Number(r.referenceId),
-          createdBy: r.createdBy == null ? null : Number(r.createdBy),
-          // تدقيق ١١/٨ (S2) + P1-#3 (٢٥/٨): الكمية الموقَّعة من العمود الجديد `signedDelta` أوّلاً
-          // (يُعبَّأ على كل كتابة)، مع fallback إلى الاشتقاق من النوع/النصّ للصفوف القديمة قبل 0265.
-          signedQty: signedMoveQty(r.movementType, r.quantity, r.notes, r.signedDelta),
-        })),
+        rows: rows.map((r) => {
+          const signedQty = signedMoveQty(r.movementType, r.quantity, r.notes, r.signedDelta);
+          const balanceAfter = balanceAfterById.get(Number(r.id)) ?? null;
+          return {
+            ...r,
+            stocktakeSource: stocktakeSources.get(Number(r.id)) ?? null,
+            variantId: Number(r.variantId),
+            branchId: Number(r.branchId),
+            relatedBranchId: r.relatedBranchId == null ? null : Number(r.relatedBranchId),
+            referenceId: r.referenceId == null ? null : Number(r.referenceId),
+            purchaseOrderId: r.purchaseOrderId == null ? null : Number(r.purchaseOrderId),
+            createdBy: r.createdBy == null ? null : Number(r.createdBy),
+            signedQty,
+            balanceAfter,
+            balanceBefore:
+              balanceAfter != null ? Number((balanceAfter - signedQty).toFixed(4)) : null,
+          };
+        }),
         total,
         hasMore,
         nextCursor,
+        focusedItem,
       };
     }),
 

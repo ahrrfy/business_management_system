@@ -20,13 +20,15 @@ import { retryOnDup } from "../lib/retryDup";
 import { paginateKeyset } from "../lib/paginateKeyset";
 import { escLike } from "../lib/sqlLike";
 import { phoneSuffix10 } from "../lib/phone";
-import { POS_EXTERNAL_PAYMENT_DISABLED_MESSAGE, isPosPaymentMethodEnabled,
-} from "@shared/posPaymentPolicy";
+import {
+  INBOUND_PAYMENT_DISABLED_MESSAGE,
+  isInboundPaymentMethodEnabled,
+} from "@shared/inboundPaymentPolicy";
 
 const quotationPaymentMethodSchema = z
   .enum(["CASH", "CARD", "CHECK", "TRANSFER", "WALLET", "TELECOM"])
-  .refine(isPosPaymentMethodEnabled, {
-    message: POS_EXTERNAL_PAYMENT_DISABLED_MESSAGE,
+  .refine(isInboundPaymentMethodEnabled, {
+    message: INBOUND_PAYMENT_DISABLED_MESSAGE,
   });
 const tier = z.enum(["RETAIL", "WHOLESALE", "GOVERNMENT"]);
 // تاريخ فلترة YYYY-MM-DD (فلتر الفترة الخادمي على createdAt).

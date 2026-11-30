@@ -18,7 +18,7 @@ import {
 import { requireDb } from "../services/tx";
 import { logger } from "../logger";
 import { branchScopedProcedure, requireAtomicPermission, requireModule, router } from "../trpc";
-import { POS_EXTERNAL_PAYMENT_DISABLED_MESSAGE, isPosPaymentMethodEnabled } from "@shared/posPaymentPolicy";
+import { INBOUND_PAYMENT_DISABLED_MESSAGE, isInboundPaymentMethodEnabled } from "@shared/inboundPaymentPolicy";
 import { publishRealtimeEvent } from "../realtime";
 import { REALTIME_EVENT_TYPES } from "../../shared/realtimeEvents";
 import { canonicalOperationAllowed } from "../operationAuthorization";
@@ -51,7 +51,7 @@ const reservationStatus = z.enum(["ACTIVE", "PARTIALLY_FULFILLED", "FULFILLED", 
 const reservationChannel = z.enum(["PHONE", "WALK_IN", "WHATSAPP", "STORE"]);
 const reservationCashPaymentMethod = z
   .enum(["CASH", "CARD", "CHECK", "TRANSFER", "WALLET", "TELECOM"])
-  .refine(isPosPaymentMethodEnabled, { message: POS_EXTERNAL_PAYMENT_DISABLED_MESSAGE })
+  .refine(isInboundPaymentMethodEnabled, { message: INBOUND_PAYMENT_DISABLED_MESSAGE })
   .transform((value) => value as "CASH");
 
 function assertElevated(role: string | undefined) {

@@ -983,9 +983,10 @@ export default function Products() {
                           key: "moves",
                           kind: "view",
                           label: "حركات المنتج",
-                          hidden: !r.sku,
-                          // شاشة الحركات تقرأ ?q= من URL (نمط CustomerStatement) فتفتح مفلترة على SKU.
-                          href: `/inventory-movements?q=${encodeURIComponent(r.sku ?? "")}`,
+                          href:
+                            r.variantId != null
+                              ? `/inventory-movements?variantId=${r.variantId}`
+                              : `/inventory-movements?productId=${r.productId}`,
                           gate: { operations: ["inventory.movementsRich"], module: "inventory", level: "READ" },
                         },
                         {

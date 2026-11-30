@@ -34,12 +34,15 @@ const readPrintPos = () =>
  * أوقف بيع البطاقة كلّياً. لذلك: لا شاشة تُقفل طريقةً بنصٍّ ثابت — الإقفال من السياسة وحدها.
  */
 describe("عقد الدفع غير النقدي في نقاط البيع", () => {
-  it("السياسة تسمح بالطرق المدعومة وترفض المجهول ورصيد زين (fail-closed)", () => {
-    for (const method of INBOUND_ENABLED_PAYMENT_METHODS) {
-      expect(isPosPaymentMethodEnabled(method)).toBe(true);
-    }
+  it("السياسة تسمح بالنقد والبطاقة في الكاشير وترفض التحويل والمحفظة والمجهول ورصيد زين (fail-closed)", () => {
     expect(isPosPaymentMethodEnabled("CASH")).toBe(true);
     expect(isPosPaymentMethodEnabled("CARD")).toBe(true);
+    expect(isPosPaymentMethodEnabled("TRANSFER")).toBe(false);
+    expect(isPosPaymentMethodEnabled("WALLET")).toBe(false);
+    // السندات الإدارية تبقى مستقلة وتدعم سياسة القبض العامة:
+    for (const method of INBOUND_ENABLED_PAYMENT_METHODS) {
+      expect(isInboundPaymentMethodEnabled(method)).toBe(true);
+    }
     // رصيد زين لا يُقبض على الفاتورة — مساره شاشة البطاقات الرقمية.
     expect(isPosPaymentMethodEnabled("TELECOM")).toBe(false);
     // قرار المالك (٢٢/٧): لا تعامل بالصكوك — CHECK للسجلّات التاريخية فقط.
@@ -50,12 +53,13 @@ describe("عقد الدفع غير النقدي في نقاط البيع", () =>
     expect(isInboundPaymentMethodEnabled("CARD")).toBe(true);
   });
 
-  it("الكاشير يُتيح البطاقة/التحويل/المحفظة ولا يفتح الإتمام قبل التأكيد الخادميّ", () => {
+  it("الكاشير يُتيح النقد والبطاقة فقط ولا يفتح الإتمام قبل التأكيد الخادميّ", () => {
     const source = readRetailPos();
 
+    expect(source).toContain('onClick={() => setMethod("CASH")}');
     expect(source).toContain('onClick={() => setMethod("CARD")}');
-    expect(source).toContain('onClick={() => setMethod("TRANSFER")}');
-    expect(source).toContain('onClick={() => setMethod("WALLET")}');
+    expect(source).not.toContain('onClick={() => setMethod("TRANSFER")}');
+    expect(source).not.toContain('onClick={() => setMethod("WALLET")}');
     // البوّابة الحقيقية: المحاولة المؤكَّدة تُرسَل مع البيع، وحقل المرجع يحكم فتح الإتمام.
     expect(source).toContain("initiateExternalPayment");
     expect(source).toContain("confirmExternalPaymentMutation");
@@ -65,11 +69,12 @@ describe("عقد الدفع غير النقدي في نقاط البيع", () =>
     expect(source).not.toContain('disabled aria-describedby="pos-external-payment-disabled"');
   });
 
-  it("شاشة المطبعة (PrintPOS) تتبع العقد نفسه", () => {
+  it("شاشة المطبعة (PrintPOS) تتبع العقد نفسه (نقدي + بطاقة فقط)", () => {
     const source = readPrintPos();
 
+    expect(source).toContain('onClick={() => setMethod("CASH")}');
     expect(source).toContain('onClick={() => setMethod("CARD")}');
-    expect(source).toContain('onClick={() => setMethod("TRANSFER")}');
+    expect(source).not.toContain('onClick={() => setMethod("TRANSFER")}');
     expect(source).toContain("externalPaymentConfirmed");
     expect(source).toContain("PaymentReferenceField");
     // لا إقفال مبثوث: لا زرّ طريقةٍ مُعطَّلٌ بنصٍّ ثابت في الشاشة.

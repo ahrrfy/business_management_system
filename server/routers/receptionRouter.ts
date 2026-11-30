@@ -289,7 +289,7 @@ export const receptionRouter = router({
       z.object({
         branchId: z.number().int().positive().nullish(),
         shiftIds: z.array(z.number().int().positive()).max(20).optional(),
-        sinceDays: z.number().int().min(0).max(90).optional(),
+        sinceDays: z.number().int().min(0).max(3650).optional(),
         q: z.string().trim().max(500).optional(),
         deliveryState: z.enum(["ALL", "NOT_DISPATCHED", "DISPATCHED", "DELIVERED"]).optional(),
         paymentState: z.enum(["ALL", "UNSETTLED", "UNPAID", "PARTIAL", "PAID"]).optional(),
@@ -396,7 +396,7 @@ export const receptionRouter = router({
           }),
         });
       }
-      if ((input.method === "CARD" || input.method === "TRANSFER" || input.method === "WALLET") && (!input.externalPaymentAttemptId || !input.externalPaymentDeviceId)) {
+      if (input.method === "CARD" && (!input.externalPaymentAttemptId || !input.externalPaymentDeviceId)) {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: appErrorMessage({

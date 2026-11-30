@@ -289,9 +289,9 @@ describe("بوّابة الدفع الخارجي: محاولةٌ مؤكَّدة 
     await expectNoBusinessEffects();
   });
 
-  it("الدفع المقسّم بدفعتين غير نقديتين (بطاقة + تحويل) يربط كل محاولة بسندها ويقبل الإعادة بنفس المفتاح", async () => {
+  it("الدفع المقسّم بدفعتين غير نقديتين (بطاقتين) يربط كل محاولة بسندها ويقبل الإعادة بنفس المفتاح", async () => {
     const cardRef = unique("CARD-2NC");
-    const transferRef = unique("XFER-2NC");
+    const secondCardRef = unique("CARD2-2NC");
     const cardInit = await initiateExternalPaymentAttempt({
       branchId: 1,
       channel: "POS",
@@ -301,13 +301,13 @@ describe("بوّابة الدفع الخارجي: محاولةٌ مؤكَّدة 
       requestId: unique("REQ-2NC-CARD"),
       deviceId: "TEST-POS-DEVICE",
     }, cashier);
-    const xferInit = await initiateExternalPaymentAttempt({
+    const secondCardInit = await initiateExternalPaymentAttempt({
       branchId: 1,
       channel: "POS",
-      method: "TRANSFER",
+      method: "CARD",
       amount: "40.00",
-      reference: transferRef,
-      requestId: unique("REQ-2NC-XFER"),
+      reference: secondCardRef,
+      requestId: unique("REQ-2NC-CARD2"),
       deviceId: "TEST-POS-DEVICE",
     }, cashier);
     await confirmExternalPaymentAttempt({
@@ -317,7 +317,7 @@ describe("بوّابة الدفع الخارجي: محاولةٌ مؤكَّدة 
       deviceId: "TEST-POS-DEVICE",
     }, cashier);
     await confirmExternalPaymentAttempt({
-      attemptId: xferInit.attemptId,
+      attemptId: secondCardInit.attemptId,
       branchId: 1,
       channel: "POS",
       deviceId: "TEST-POS-DEVICE",
@@ -333,7 +333,7 @@ describe("بوّابة الدفع الخارجي: محاولةٌ مؤكَّدة 
       requireExternalPaymentAttempt: true,
       lines: [{ variantId: 1, productUnitId: 1, quantity: "1" }],
       payments: [
-        { method: "TRANSFER" as const, amount: "40.00", reference: transferRef, externalPaymentAttemptId: xferInit.attemptId },
+        { method: "CARD" as const, amount: "40.00", reference: secondCardRef, externalPaymentAttemptId: secondCardInit.attemptId },
         { method: "CARD" as const, amount: "60.00", reference: cardRef, externalPaymentAttemptId: cardInit.attemptId },
       ],
     };
@@ -349,12 +349,12 @@ describe("بوّابة الدفع الخارجي: محاولةٌ مؤكَّدة 
     expect(first.createdReceiptId).toBe(Number(receipts[0].id));
     expect(replayed.createdReceiptIds).toEqual(first.createdReceiptIds);
     expect(replayed.createdReceiptId).toBe(first.createdReceiptId);
-    const cardReceipt = receipts.find((r) => r.paymentMethod === "CARD")!;
-    const xferReceipt = receipts.find((r) => r.paymentMethod === "TRANSFER")!;
+    const cardReceipt = receipts.find((r) => r.referenceNumber === cardRef)!;
+    const secondCardReceipt = receipts.find((r) => r.referenceNumber === secondCardRef)!;
     const cardAttempt = (await db().select().from(s.externalPaymentAttempts).where(eq(s.externalPaymentAttempts.id, cardInit.attemptId)))[0];
-    const xferAttempt = (await db().select().from(s.externalPaymentAttempts).where(eq(s.externalPaymentAttempts.id, xferInit.attemptId)))[0];
+    const secondCardAttempt = (await db().select().from(s.externalPaymentAttempts).where(eq(s.externalPaymentAttempts.id, secondCardInit.attemptId)))[0];
     expect(Number(cardAttempt.receiptId)).toBe(Number(cardReceipt.id));
-    expect(Number(xferAttempt.receiptId)).toBe(Number(xferReceipt.id));
+    expect(Number(secondCardAttempt.receiptId)).toBe(Number(secondCardReceipt.id));
   });
 
   it("الدفع المقسّم المحتوي على شِقّ نقدي يفرض وجود وردية مفتوحة ويمنع التسجيل على وردية مستخدم آخر (SHIFT-OWN)", async () => {
@@ -426,7 +426,7 @@ describe("بوّابة الدفع الخارجي: محاولةٌ مؤكَّدة 
     const printInit = await initiateExternalPaymentAttempt({
       branchId: 1,
       channel: "PRINT_POS",
-      method: "WALLET",
+      method: "CARD",
       amount: "150.00",
       reference: printRef,
       requestId: unique("REQ-PRINT-SHIFT-GUARD"),
@@ -447,7 +447,7 @@ describe("بوّابة الدفع الخارجي: محاولةٌ مؤكَّدة 
       lines: [{ variantId: 2, productUnitId: 2, quantity: "1" }],
       payments: [
         { method: "CASH", amount: "100.00" },
-        { method: "WALLET", amount: "150.00", reference: printRef, externalPaymentAttemptId: printInit.attemptId },
+        { method: "CARD", amount: "150.00", reference: printRef, externalPaymentAttemptId: printInit.attemptId },
       ],
     }, cashier)).rejects.toThrow(/يَلزم وردية مفتوحة للبيع النقدي/);
 
@@ -455,7 +455,7 @@ describe("بوّابة الدفع الخارجي: محاولةٌ مؤكَّدة 
     const ownerPrintInit = await initiateExternalPaymentAttempt({
       branchId: 1,
       channel: "PRINT_POS",
-      method: "WALLET",
+      method: "CARD",
       amount: "150.00",
       reference: ownerPrintRef,
       requestId: unique("REQ-PRINT-SHIFT-GUARD-OWNER"),
@@ -477,21 +477,21 @@ describe("بوّابة الدفع الخارجي: محاولةٌ مؤكَّدة 
       lines: [{ variantId: 2, productUnitId: 2, quantity: "1" }],
       payments: [
         { method: "CASH", amount: "100.00" },
-        { method: "WALLET", amount: "150.00", reference: ownerPrintRef, externalPaymentAttemptId: ownerPrintInit.attemptId },
+        { method: "CARD", amount: "150.00", reference: ownerPrintRef, externalPaymentAttemptId: ownerPrintInit.attemptId },
       ],
     }, owner)).rejects.toThrow(/لا تَستطيع التسجيل على وردية مستخدم آخر/);
 
     await expectNoBusinessEffects();
   });
 
-  it("بيع المطبعة بالدفع المقسّم (نقدي + محفظة بمحاولة مؤكَّدة) يُنشئ فاتورة MIXED وإيصالين ويربط المحاولة", async () => {
-    const walletRef = unique("PRINT-WALLET-REF");
+  it("بيع المطبعة بالدفع المقسّم (نقدي + بطاقة بمحاولة مؤكَّدة) يُنشئ فاتورة MIXED وإيصالين ويربط المحاولة", async () => {
+    const printCardRef = unique("PRINT-CARD-REF");
     const initiated = await initiateExternalPaymentAttempt({
       branchId: 1,
       channel: "PRINT_POS",
-      method: "WALLET",
+      method: "CARD",
       amount: "150.00",
-      reference: walletRef,
+      reference: printCardRef,
       requestId: unique("REQ-PRINT-SPLIT"),
       deviceId: "TEST-PRINT-DEVICE",
     }, cashier);
@@ -511,7 +511,7 @@ describe("بوّابة الدفع الخارجي: محاولةٌ مؤكَّدة 
       lines: [{ variantId: 2, productUnitId: 2, quantity: "1" }],
       payments: [
         { method: "CASH", amount: "100.00" },
-        { method: "WALLET", amount: "150.00", reference: walletRef, externalPaymentAttemptId: initiated.attemptId },
+        { method: "CARD", amount: "150.00", reference: printCardRef, externalPaymentAttemptId: initiated.attemptId },
       ],
     }, cashier);
 
@@ -524,14 +524,14 @@ describe("بوّابة الدفع الخارجي: محاولةٌ مؤكَّدة 
     const receipts = await db().select().from(s.receipts);
     expect(receipts).toHaveLength(2);
     const cashReceipt = receipts.find((r) => r.paymentMethod === "CASH")!;
-    const walletReceipt = receipts.find((r) => r.paymentMethod === "WALLET")!;
+    const cardReceipt = receipts.find((r) => r.paymentMethod === "CARD")!;
     expect(cashReceipt.amount).toBe("100.00");
     expect(cashReceipt.cashBucket).toBe("DRAWER");
-    expect(walletReceipt.amount).toBe("150.00");
-    expect(walletReceipt.cashBucket).toBeNull();
+    expect(cardReceipt.amount).toBe("150.00");
+    expect(cardReceipt.cashBucket).toBeNull();
 
     const attemptRow = (await db().select().from(s.externalPaymentAttempts).where(eq(s.externalPaymentAttempts.id, initiated.attemptId)))[0];
-    expect(Number(attemptRow.receiptId)).toBe(Number(walletReceipt.id));
+    expect(Number(attemptRow.receiptId)).toBe(Number(cardReceipt.id));
   });
 
   it("إرجاع فاتورة MIXED يسقط بأمان إلى مسار ردّ صالح (CASH) دون إدخال MIXED في enum سندات القبض", async () => {

@@ -2,16 +2,14 @@ import React, { useEffect, useState } from "react";
 import {
   Banknote,
   CreditCard,
-  RefreshCw,
   Clock,
-  Zap,
+  Save,
   Check,
   Pencil,
 } from "lucide-react";
 import { normalizeNumberInput } from "@shared/numberNormalize";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { D, roundCashIQD } from "@/lib/money";
-import { METHOD_LABEL } from "@/lib/paymentMethod";
 import { CopyButton } from "@/components/CopyButton";
 import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
@@ -45,7 +43,9 @@ export interface PrintBottomToolbarProps {
   externalPaymentPending: boolean;
   onConfirmExternalPayment: () => void;
   onPay: () => void;
-  onQuickPay: () => void;
+  onQuickPay?: () => void;
+  onSaveOnly?: () => void;
+  saveOnlyDisabled?: boolean;
   onReserve: () => void;
   isPending: boolean;
   customerId: number | null;
@@ -133,7 +133,8 @@ export function PrintBottomToolbar({
   externalPaymentPending,
   onConfirmExternalPayment,
   onPay,
-  onQuickPay,
+  onSaveOnly,
+  saveOnlyDisabled = false,
   onReserve,
   isPending,
   customerId,
@@ -157,6 +158,13 @@ export function PrintBottomToolbar({
     }
   }, [payInput]);
 
+  useEffect(() => {
+    if (method !== "CASH" && method !== "CARD") {
+      setMethod("CARD");
+      setPaymentRef("");
+    }
+  }, [method, setMethod, setPaymentRef]);
+
   const cartLen = cart.length;
   const splitPaidD = splitMode ? D(splitTotalPaidExact ?? splitTotalPaid) : D(0);
   const paid = splitMode ? splitPaidD.toNumber() : Number(payInput || 0);
@@ -174,14 +182,15 @@ export function PrintBottomToolbar({
   const hasCustomerInfo =
     customerId != null || contactName.trim().length > 0 || contactPhone.trim().length > 0;
   const canReserve = cartLen > 0 && !hasZeroLine && hasCustomerInfo && !editingInvoice && (!splitMode || splitLegsValid);
+  const effectiveExtConfirmed = payInput.trim() === "" ? externalFullPaymentConfirmed : externalPaymentConfirmed;
   const canPay =
     cartLen > 0 &&
     !hasZeroLine &&
     (editingInvoice != null ||
       (splitMode
         ? splitLegsValid && (!isOwing || customerId != null)
-        : (!isOwing || customerId != null) && externalPaymentConfirmed));
-  const canQuickPay = !splitMode && cartLen > 0 && !hasZeroLine && !editingInvoice && externalFullPaymentConfirmed;
+        : (!isOwing || customerId != null) && effectiveExtConfirmed));
+  const canSaveOnly = canPay && !isPending && !saveOnlyDisabled && editingInvoice == null;
 
   return (
     <div
@@ -434,7 +443,7 @@ export function PrintBottomToolbar({
       {/* فاصل */}
       <div style={{ width: 1, height: 36, background: C.border, flexShrink: 0 }} />
 
-      {/* ── الوسط: طرق التحصيل ملونة وكبيرة ومميزة (نقدي / بطاقة / تحويل) ── */}
+      {/* ── الوسط: طرق التحصيل ملونة وكبيرة ومميزة (نقدي / بطاقة) ── */}
       <div style={{ display: "flex", alignItems: "center", gap: 7, flexShrink: 0 }}>
         <span style={{ fontSize: 12.5, fontWeight: 800, color: C.mutedFg }}>التحصيل:</span>
 
@@ -462,19 +471,6 @@ export function PrintBottomToolbar({
           activeGradient="linear-gradient(135deg, #2563eb, #1d4ed8)"
           activeBorder="#1d4ed8"
           shadowColor="rgba(37, 99, 235, 0.35)"
-        />
-
-        {/* تحويل — بنفسجي مميز */}
-        <Method
-          m="TRANSFER"
-          Icon={RefreshCw}
-          label="تحويل"
-          active={!splitMode && method === "TRANSFER"}
-          onClick={() => setMethod("TRANSFER")}
-          activeColor="#8b5cf6"
-          activeGradient="linear-gradient(135deg, #8b5cf6, #7c3aed)"
-          activeBorder="#7c3aed"
-          shadowColor="rgba(139, 92, 246, 0.35)"
         />
 
         {onToggleSplitMode && !editingInvoice && (
@@ -584,51 +580,52 @@ export function PrintBottomToolbar({
               <span>الدفع عند الاستلام</span>
             </button>
 
-            {/* دفع سريع — برتقالي متوهج */}
-            <button
-              type="button"
-              disabled={!canQuickPay || isPending}
-              onClick={onQuickPay}
-              title={
-                isPending
-                  ? ACTION_LABELS.saving
-                  : !cartLen
-                    ? "أضف خدمة أوّلاً"
-                    : hasZeroLine
-                      ? "أدخل سعراً للخدمات ذات السعر اليدوي"
-                      : !externalFullPaymentConfirmed
-                        ? "أكمل مرجع الدفع الخارجي وتأكيده"
-                        : `دفع سريع وطباعة — ${METHOD_LABEL[method]}`
-              }
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                height: 42,
-                minHeight: 0,
-                padding: "0 18px",
-                borderRadius: 9,
-                border: canQuickPay ? "1.5px solid #ea580c" : "none",
-                background: canQuickPay
-                  ? "linear-gradient(135deg, #f97316, #ea580c)"
-                  : C.muted,
-                color: canQuickPay ? "#fff" : C.mutedFg,
-                fontWeight: 900,
-                fontSize: 13.5,
-                cursor: canQuickPay ? "pointer" : "not-allowed",
-                fontFamily: "inherit",
-                whiteSpace: "nowrap",
-                boxShadow: canQuickPay ? "0 3px 12px rgba(249, 115, 22, 0.4)" : "none",
-                transition: "all 0.15s ease",
-              }}
-            >
-              <Zap size={16} aria-hidden />
-              <span>دفع سريع</span>
-            </button>
+            {/* حفظ فقط — بدون طباعة إيصال */}
+            {onSaveOnly && (
+              <button
+                type="button"
+                disabled={!canSaveOnly}
+                onClick={onSaveOnly}
+                title={
+                  isPending
+                    ? ACTION_LABELS.saving
+                    : saveOnlyDisabled
+                      ? "البيع دون اتصال يتطلّب طباعة الإيصال المؤقت للزبون"
+                      : !cartLen
+                        ? "أضف خدمة أوّلاً"
+                        : hasZeroLine
+                          ? "أدخل سعراً للخدمات ذات السعر اليدوي"
+                          : !effectiveExtConfirmed
+                            ? "أكمل مرجع البطاقة وتأكيده"
+                            : "حفظ الفاتورة في النظام بدون طباعة إيصال"
+                }
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  height: 42,
+                  minHeight: 0,
+                  padding: "0 16px",
+                  borderRadius: 9,
+                  border: canSaveOnly ? `1.5px solid ${C.primary}` : `1.5px solid ${C.border}`,
+                  background: canSaveOnly ? C.card : C.muted,
+                  color: canSaveOnly ? C.fg : C.mutedFg,
+                  fontWeight: 900,
+                  fontSize: 13.5,
+                  cursor: canSaveOnly ? "pointer" : "not-allowed",
+                  fontFamily: "inherit",
+                  whiteSpace: "nowrap",
+                  transition: "all 0.15s ease",
+                }}
+              >
+                <Save size={16} aria-hidden />
+                <span>حفظ فقط</span>
+              </button>
+            )}
           </>
         )}
 
-        {/* إتمام الدفع الرئيسي — أخضر زمردي عريض وقوي */}
+        {/* حفظ الفاتورة وطباعة الرئيسي — أخضر زمردي عريض وقوي */}
         <button
           type="button"
           disabled={!canPay || isPending}
@@ -642,11 +639,11 @@ export function PrintBottomToolbar({
                   ? "أدخل سعراً للخدمات ذات السعر اليدوي"
                   : isOwing && customerId == null
                     ? "الآجل يحتاج عميلاً مسجلاً — أو اكمل المبلغ"
-                    : !externalPaymentConfirmed && !editingInvoice
-                      ? "أكمل مرجع الدفع الخارجي وتأكيده"
+                    : !effectiveExtConfirmed && !editingInvoice
+                      ? "أكمل مرجع البطاقة وتأكيده"
                       : editingInvoice
                         ? "اعتماد الفاتورة البديلة المعدلة وإغلاق السابقة"
-                        : `إتمام الدفع — ${fmt(total)} د.ع`
+                        : `حفظ الفاتورة وطباعة (F4) — ${fmt(total)} د.ع`
           }
           style={{
             display: "inline-flex",
@@ -685,12 +682,12 @@ export function PrintBottomToolbar({
           ) : editingInvoice ? (
             <>
               <Check size={19} strokeWidth={3} aria-hidden />
-              <span>اعتماد التعديل</span>
+              <span>اعتماد التعديل وطباعة</span>
             </>
           ) : isOwing && customerId != null ? (
             <>
               <Check size={19} strokeWidth={3} aria-hidden />
-              <span>إتمام البيع (آجل)</span>
+              <span>حفظ (آجل) وطباعة</span>
               <kbd
                 style={{
                   background: "rgba(255,255,255,.28)",
@@ -709,7 +706,7 @@ export function PrintBottomToolbar({
           ) : (
             <>
               <Check size={19} strokeWidth={3} aria-hidden />
-              <span>إتمام الدفع</span>
+              <span>حفظ الفاتورة وطباعة</span>
               <kbd
                 style={{
                   background: "rgba(255,255,255,.28)",

@@ -111,7 +111,7 @@ describe("Reception Return & Cancel — Authorization Parity & Frictionless UX",
     expect(recInvoiceQueue).toContain("<InvoiceDetailDrawer");
     expect(recInvoiceQueue).toContain("<SalesReturnDrawer");
     expect(recInvoiceQueue).toContain("<QuickCancelInvoiceDialog");
-    expect(recInvoiceQueue).toContain("sinceDays: 90");
+    expect(recInvoiceQueue).toContain('range === "ALL_TIME"');
     expect(recInvoiceQueue).not.toContain('target="_blank"');
     expect(recInvoiceQueue).not.toContain("function ReturnRequestDialog");
 

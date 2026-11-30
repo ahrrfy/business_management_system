@@ -264,7 +264,11 @@ export async function ReceptionRestoreWorkspace(
         : snapshot.invoiceDiscountPct,
     );
     setPayInput(snapshot.payment.amount);
-    setMethod(snapshot.payment.method);
+    setMethod(
+      snapshot.payment.method === "CASH" || snapshot.payment.method === "CARD"
+        ? snapshot.payment.method
+        : "CARD",
+    );
     setPaymentReference("");
     setDeferred(false);
     setCouponInput(snapshot.coupon.input);

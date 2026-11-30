@@ -124,7 +124,9 @@ export interface PaymentPanelProps {
   cartEmpty: boolean;
   hasShift: boolean;
   submitAllowed?: boolean;
-  onSubmit: (opts: { quickFullPay: boolean; isReservation?: boolean }) => void;
+  saveOnlyDisabled?: boolean;
+  saveOnlyDisabledReason?: string;
+  onSubmit: (opts: { quickFullPay: boolean; isReservation?: boolean; skipPrint?: boolean }) => void;
   deliveryFeePayment?: {
     capturedAmount: string;
     confirmed: boolean;
@@ -190,10 +192,11 @@ export function PaymentPanel(props: PaymentPanelProps) {
     splitTender,
     splitDisabledReason,
   } = props;
+  const splitDue = String(props.chargesOnly ? (props.extraChargeAmount ?? 0) : expectedNow);
   const submitAllowed =
     suppliedSubmitAllowed &&
     (deliveryFeePayment?.confirmed ?? true) &&
-    (!splitTender?.active || splitTender.problem(String(expectedNow)) == null);
+    (!splitTender?.active || splitTender.problem(splitDue) == null);
   // ٢٣/٨ (Codex P1 v2): حقلُ المبلغ يفصل «العرض» عن «القيمة الملتزمة». هذا يحلّ ثلاث حالات:
   // (١) الكاشير يكتب `1,` كخطوةٍ في الطريق إلى `1,5` أو `1,234` — نُبقي الحرفَ ظاهراً في الحقل
   //     لكن لا نلتزم قيمةً غير قابلةٍ للحلّ.
@@ -294,20 +297,14 @@ export function PaymentPanel(props: PaymentPanelProps) {
           )}
         </div>
       )}
-      {splitTender?.active && splitTender.problem(String(expectedNow)) && (
+      {splitTender?.active && splitTender.problem(splitDue) && (
         <p role="status" className="px-3 pb-2 text-xs text-muted-foreground">
-          {splitTender.problem(String(expectedNow))}
+          {splitTender.problem(splitDue)}
         </p>
       )}
       {/* صفّ الإجراءات: مبلغ مدفوع + رقائق سريعة | طريقة الدفع | عربون/كوبون | زرّا الإتمام.
           pe-28 يحجز حافّة الشريط اليسرى فارغةً — شارة مزامنة الأوفلاين (fixed bottom-3 left-3
           مشتركة بكل شاشات الكاشير) تطفو فوق تلك الزاوية بالضبط في أي شاشةٍ بشريطٍ سفليّ حافّة-لحافّة. */}
-      {splitTender?.active && splitTender.problem(String(expectedNow)) && (
-        <p role="status" className="px-3 pb-2 text-xs text-muted-foreground">
-          {splitTender.problem(String(expectedNow))}
-        </p>
-      )}
-      {/* صفّ الإجراءات: مبلغ مدفوع + رقائق سريعة | طريقة الدفع | عربون/كوبون | زرّا الإتمام */}
       <div className="flex flex-wrap items-center justify-between gap-3 pe-28">
         <ReceptionTenderControls
           {...props}

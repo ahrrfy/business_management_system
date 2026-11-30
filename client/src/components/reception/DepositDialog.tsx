@@ -26,7 +26,7 @@ const D = (v: string | number) => new Decimal(v || 0);
 const round2 = (v: Decimal) => v.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
 const fmt = (n: number | string) => Number(n).toLocaleString("en-US", { maximumFractionDigits: 0 });
 
-const METHOD_LABEL: Record<"CASH" | "CARD" | "TRANSFER" | "WALLET" | "TELECOM", string> = paymentMethodLabels(["CASH", "CARD", "TRANSFER", "WALLET", "TELECOM"] as const);
+const METHOD_LABEL: Record<"CASH" | "CARD", string> = paymentMethodLabels(["CASH", "CARD"] as const);
 
 export default function DepositDialog({
   branchId,
@@ -93,7 +93,7 @@ export default function DepositDialog({
         date: new Date().toLocaleString("ar-IQ-u-nu-latn"),
         contactName,
         amount: round2(D(amount)).toFixed(2),
-        methodLabel: METHOD_LABEL[method],
+        methodLabel: (METHOD_LABEL as Record<string, string>)[method] ?? method,
         reference: method === "CASH" ? null : reference.trim(),
         collectedTotal: String(r.collectedTotal),
         orderTotal,
@@ -164,36 +164,40 @@ export default function DepositDialog({
             </p>
           )}
         </div>
-        <div className="flex gap-1.5">
-          {(Object.keys(METHOD_LABEL) as Array<keyof typeof METHOD_LABEL>).map((v) => (
-            <button
-              key={v}
-              type="button"
-              onClick={() => {
-                if (!isPosPaymentMethodEnabled(v)) return;
-                setMethod(v);
-                setTelecomConfirmed(false);
-              }}
-              disabled={!isPosPaymentMethodEnabled(v)}
-              aria-describedby={!isPosPaymentMethodEnabled(v) ? "reception-deposit-external-disabled" : undefined}
-              title={isPosPaymentMethodEnabled(v) ? METHOD_LABEL[v] : posPaymentRejectionMessage(v)}
-              className={cn(
-                "inline-flex min-h-[40px] flex-1 items-center justify-center gap-1 rounded-lg border-2 px-1.5 text-xs font-extrabold",
-                method === v
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : isPosPaymentMethodEnabled(v)
-                    ? "bg-card hover:bg-muted"
-                    : "cursor-not-allowed bg-muted/40 text-muted-foreground/45",
-              )}
-            >
-              {v === "CARD" && <CardBrandLogos size="xs" />}
-              <span>{METHOD_LABEL[v]}</span>
-            </button>
-          ))}
+        <div className="grid grid-cols-2 gap-2">
+          {(Object.keys(METHOD_LABEL) as Array<keyof typeof METHOD_LABEL>).map((v) => {
+            const active = method === v;
+            const isCash = v === "CASH";
+            return (
+              <button
+                key={v}
+                type="button"
+                onClick={() => {
+                  if (!isPosPaymentMethodEnabled(v)) return;
+                  setMethod(v);
+                  setTelecomConfirmed(false);
+                }}
+                disabled={!isPosPaymentMethodEnabled(v)}
+                title={isPosPaymentMethodEnabled(v) ? METHOD_LABEL[v] : posPaymentRejectionMessage(v)}
+                className={cn(
+                  "inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border-2 px-3 text-xs font-black transition-all",
+                  !isPosPaymentMethodEnabled(v)
+                    ? "cursor-not-allowed bg-muted/40 text-muted-foreground/45"
+                    : isCash
+                      ? active
+                        ? "border-[var(--pos-cash)] bg-[var(--pos-cash)] text-white shadow-sm"
+                        : "border-[var(--pos-cash)]/45 bg-[var(--pos-cash-soft)] text-[var(--pos-cash)]"
+                      : active
+                        ? "border-[var(--pos-card-pay)] bg-[var(--pos-card-pay)] text-white shadow-sm"
+                        : "border-[var(--pos-card-pay)]/45 bg-[var(--pos-card-pay-soft)] text-[var(--pos-card-pay)]",
+                )}
+              >
+                {v === "CARD" && <CardBrandLogos size="xs" pill={active} />}
+                <span>{METHOD_LABEL[v]}</span>
+              </button>
+            );
+          })}
         </div>
-        <p id="reception-deposit-external-disabled" className="text-[10px] leading-relaxed text-muted-foreground">
-          {INBOUND_TELECOM_DISABLED_MESSAGE}
-        </p>
         {needRef && (
           <div className="space-y-2">
             <Input

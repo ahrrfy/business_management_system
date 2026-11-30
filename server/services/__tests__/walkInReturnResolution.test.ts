@@ -203,7 +203,8 @@ describe("returnSale — resolution الزبون العابر", () => {
     )))[0]).toMatchObject({
       amount: "1250.00",
       paymentMethod: "CARD",
-      shiftId: null,
+      shiftId: 1,
+      cashBucket: null,
       referenceNumber: "CARD-REFUND-1250",
     });
     expect((await getShiftReport(1))?.expectedCash).toBe(beforeCash);
