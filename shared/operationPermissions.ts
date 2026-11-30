@@ -583,6 +583,62 @@ export function resolveOperationPolicy(
       grants[refundPreflight.key] = true;
     }
   }
+  const posResilienceCompanions: ReadonlyArray<
+    readonly [string, readonly string[]]
+  > = [
+    [
+      "offline.lookupPreflightSaleOutcome",
+      [
+        "sales.create",
+        "offline.replaySale",
+        "printPos.createSale",
+        "offline.replayPrintSale",
+        "workOrders.receptionCheckout",
+        "reception.draftCommit",
+        "offline.replayReception",
+        "returns.create",
+        "offline.replayReturn",
+        "offline.recoveryQueue",
+      ],
+    ],
+    ["offline.reissueOutboxSale", ["sales.create", "offline.replaySale"]],
+    [
+      "offline.dismissOutboxItem",
+      [
+        "sales.create",
+        "offline.replaySale",
+        "printPos.createSale",
+        "offline.replayPrintSale",
+        "workOrders.receptionCheckout",
+        "reception.draftCommit",
+        "offline.replayReception",
+        "returns.create",
+        "offline.replayReturn",
+      ],
+    ],
+    [
+      "catalog.activePromotions",
+      ["sales.create", "printPos.createSale", "workOrders.receptionCheckout"],
+    ],
+    [
+      "employees.posSalesReps",
+      ["sales.create", "workOrders.receptionCheckout", "reception.draftCommit"],
+    ],
+  ];
+  for (const [companionPath, nativePaths] of posResilienceCompanions) {
+    const companion = getOperationPermission(companionPath);
+    if (!companion?.delegable) continue;
+    const explicitlyDenied =
+      userPolicy?.grants[companion.key] === false ||
+      (userPolicy?.grants[companion.key] !== true &&
+        rolePolicy?.grants[companion.key] === false);
+    if (
+      !explicitlyDenied &&
+      nativePaths.some((native) => grants[`operation.${native}`] === true)
+    ) {
+      grants[companion.key] = true;
+    }
+  }
   // These are station companions, not independent business authority. Every
   // mutation still checks its original native operation for the actual source.
   // Cap even an explicit companion grant when all of its native grants are gone.
