@@ -14,6 +14,69 @@ import {
 } from "@/lib/offline/outbox";
 import { trpc } from "@/lib/trpc";
 
+export const AUTO_SAME_KEY_REPLAY_MAX_AGE_MS = 90_000;
+
+/** Identifies records stranded by pre-fix 4xx rejection handling when server lookup was denied. */
+export function isLegacyPost4xxStuckIntent(
+  intent: Pick<PreflightSaleIntentV4, "failureReason"> | null | undefined,
+): boolean {
+  const reason = intent?.failureReason;
+  if (!reason) return false;
+  return (
+    reason.includes("إثبات نتيجة الطلب الأصلي") ||
+    reason.includes("لم يتأكد التزام العملية على الخادم")
+  );
+}
+
+/** True only when transport dropped, timed out, or returned HTTP 5xx (ambiguous commit state). */
+export function isAmbiguousPreflightTransportError(
+  errData: { code?: string; httpStatus?: number } | null | undefined,
+): boolean {
+  const code = errData?.code;
+  if (!code || code === "INTERNAL_SERVER_ERROR" || code === "TIMEOUT") {
+    return true;
+  }
+  return errData?.httpStatus != null && errData.httpStatus >= 500;
+}
+
+/** Matches only genuine manager-override prompts (credit limit / below-cost / discount cap). */
+export function isManagerApprovalPromptSaleError(
+  message: string | null | undefined,
+): boolean {
+  if (!message) return false;
+  return (
+    message.includes("حدّ الائتمان") ||
+    message.includes("حد الائتمان") ||
+    message.includes("بأقل من التكلفة") ||
+    message.includes("موافقة مدير") ||
+    message.includes("اعتماد مالك او مدير") ||
+    message.includes("اعتماد مالك أو مدير")
+  );
+}
+
+/** Restricts silent automatic same-key replay to fresh intents (<= 90s) owned by the active cashier. */
+export function shouldAutoReplayUnconfirmedIntent(params: {
+  intent: PreflightSaleIntentV4;
+  viewerUserId: number | null;
+  nowMs?: number;
+  alreadyAttempted: boolean;
+}): boolean {
+  const { intent, viewerUserId, nowMs = Date.now(), alreadyAttempted } = params;
+  if (alreadyAttempted || viewerUserId == null) return false;
+  if (Number(intent.capturedByUserId) !== Number(viewerUserId)) return false;
+  if (intent.hadManagerApprovalAtSubmit) return false;
+  if (isLegacyPost4xxStuckIntent(intent)) return false;
+  if (
+    intent.commercialPayloadUnavailable ||
+    Object.keys(intent.saleInput ?? {}).length === 0
+  ) {
+    return false;
+  }
+  const createdMs = Date.parse(intent.createdAtIso);
+  const baseMs = Number.isFinite(createdMs) ? createdMs : intent.updatedAtMs;
+  return nowMs - baseMs <= AUTO_SAME_KEY_REPLAY_MAX_AGE_MS;
+}
+
 interface UsePOSPreflightReconciliationOptions {
   branchId: number;
   offline: boolean;
@@ -117,6 +180,29 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
     return () => window.clearTimeout(timer);
   }, [activeInOtherTabCount, earliestOtherTabLeaseExpiryMs, refreshRecoverablePreflightQueue]);
 
+  const resetCommittedTab = useCallback(
+    (tabId: number) => {
+      patchTab(tabId, {
+        extraCharges: undefined,
+        cart: [],
+        payInput: "",
+        selId: null,
+        couponInput: "",
+        couponCode: null,
+        couponLabel: null,
+        couponFreeShippingPromo: null,
+        clientRequestId: newClientRequestId(),
+        paymentRef: "",
+        externalPayment: null,
+        paymentLegs: [],
+        dueDate: "",
+        invoiceDiscountPct: "",
+        delivery: null,
+      });
+    },
+    [patchTab],
+  );
+
   const handleMutationSuccess = useCallback(
     async (doneReqId: string) => {
       reconcilingPreflightRef.current = false;
@@ -132,15 +218,16 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
     (params: {
       err: { data?: unknown; message: string };
       reqId: string;
+      tabId?: number;
       offlineCapturable: boolean;
       captureOfflineSale: () => Promise<boolean>;
       clearPendingSaleCtx: () => void;
     }) => {
-      const { err, reqId, offlineCapturable, captureOfflineSale, clearPendingSaleCtx } = params;
+      const { err, reqId, tabId = 1, offlineCapturable, captureOfflineSale, clearPendingSaleCtx } = params;
       reconcilingPreflightRef.current = false;
       const errData = err.data as unknown as { code?: string; httpStatus?: number } | null | undefined;
       const code = errData?.code;
-      if (!code || (errData?.httpStatus != null && errData.httpStatus >= 500)) {
+      if (isAmbiguousPreflightTransportError(errData)) {
         clearPendingSaleCtx();
         if (offlineCapturable) {
           void captureOfflineSale()
@@ -170,18 +257,17 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
         return;
       }
 
-      unmarkPreflightIntentLiveInMemory(reqId);
       releaseReservedPrintWindow();
-      const isManagerPromptError = Boolean(
-        code === "PRECONDITION_FAILED" ||
-          (err.message &&
-            (err.message.includes("حدّ الائتمان") ||
-              err.message.includes("بأقل من التكلفة") ||
-              err.message.includes("موافقة مدير"))),
-      );
+      const isManagerPromptError = isManagerApprovalPromptSaleError(err.message);
       if (isManagerPromptError) {
         attemptedSameKeyReplayIdsRef.current.add(reqId);
+        setCreditPrompt(err.message);
+      } else {
+        clearPendingSaleCtx();
+        notify.errBig(err);
+        setSaleError(err.message);
       }
+
       void utils.offline.lookupPreflightSaleOutcome
         .fetch({ branchId, clientRequestId: reqId, mode: "OBSERVE" })
         .then(async (lookup) => {
@@ -189,42 +275,57 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
             attemptedSameKeyReplayIdsRef.current.delete(reqId);
             await clearPreflightSaleIntent(reqId);
             await refreshRecoverablePreflightQueue();
+            setLastInv({ num: lookup.invoiceNumber, total: Number(lookup.total) });
+            resetCommittedTab(tabId);
+            setCreditPrompt(null);
+            setSaleError(null);
             notify.ok(
               `الفاتورة ${lookup.invoiceNumber} ملتزمة مسبقاً`,
               "تأكّد الخادم من التزام الفاتورة مسبقاً ولا حاجة لإعادة الإرسال",
             );
             return;
           }
-          if (lookup.outcome === "FENCED_NOT_COMMITTED") {
-            attemptedSameKeyReplayIdsRef.current.delete(reqId);
-            await clearPreflightSaleIntent(reqId);
+          if (lookup.outcome === "UNKNOWN_IN_FLIGHT") {
+            await markPreflightSaleIntentUnconfirmed(
+              reqId,
+              "العملية لا تزال قيد التنفيذ على الخادم؛ انتظر التحقق التلقائي",
+            );
             await refreshRecoverablePreflightQueue();
             return;
           }
-          await markPreflightSaleIntentUnconfirmed(
-            reqId,
-            lookup.outcome === "UNKNOWN_IN_FLIGHT"
-              ? "العملية لا تزال قيد التنفيذ على الخادم؛ انتظر التحقق التلقائي"
-              : "لم يتأكد التزام العملية على الخادم؛ أكمل بنفس المعرّف أو سيّج الإلغاء خادمياً",
-          );
+          attemptedSameKeyReplayIdsRef.current.delete(reqId);
+          await clearPreflightSaleIntent(reqId);
+          patchTab(tabId, { clientRequestId: newClientRequestId() });
           await refreshRecoverablePreflightQueue();
         })
         .catch(async () => {
-          await markPreflightSaleIntentUnconfirmed(
-            reqId,
-            "تعذّر إثبات نتيجة الطلب الأصلي على الخادم بعد رد غير حاسم",
-          );
+          if (code === "CONFLICT") {
+            await markPreflightSaleIntentUnconfirmed(
+              reqId,
+              "تعذّر إثبات نتيجة تعارض المعرّف على الخادم؛ سيتحقق النظام تلقائياً فور استقرار الاتصال",
+            );
+          } else {
+            attemptedSameKeyReplayIdsRef.current.delete(reqId);
+            await clearPreflightSaleIntent(reqId);
+            patchTab(tabId, { clientRequestId: newClientRequestId() });
+          }
           await refreshRecoverablePreflightQueue();
+        })
+        .finally(() => {
+          unmarkPreflightIntentLiveInMemory(reqId);
         });
-
-      if (isManagerPromptError) {
-        setCreditPrompt(err.message);
-      } else {
-        notify.errBig(err);
-        setSaleError(err.message);
-      }
     },
-    [branchId, releaseReservedPrintWindow, refreshRecoverablePreflightQueue, setCreditPrompt, setSaleError, utils],
+    [
+      branchId,
+      patchTab,
+      releaseReservedPrintWindow,
+      refreshRecoverablePreflightQueue,
+      resetCommittedTab,
+      setCreditPrompt,
+      setSaleError,
+      setLastInv,
+      utils,
+    ],
   );
 
   const fenceAndCancelUnconfirmedIntent = useCallback(
@@ -267,7 +368,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
           await clearPreflightSaleIntent(intent.clientRequestId);
           await refreshRecoverablePreflightQueue();
           setLastInv({ num: res.invoiceNumber, total: Number(res.total) });
-          patchTab(intent.tabId, { clientRequestId: newClientRequestId() });
+          resetCommittedTab(intent.tabId);
           notify.ok(
             `الفاتورة ملتزمة فعلياً — ${res.invoiceNumber}`,
             "كانت الفاتورة قد التزمت على الخادم مسبقاً؛ تمت المصالحة دون تكرار.",
@@ -293,7 +394,26 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
         notify.errBig(err);
       }
     },
-    [offline, hasAuthenticatedUser, utils, branchId, refreshRecoverablePreflightQueue, setLastInv, patchTab],
+    [offline, hasAuthenticatedUser, utils, branchId, refreshRecoverablePreflightQueue, setLastInv, patchTab, resetCommittedTab],
+  );
+
+  const replayUnconfirmedIntentManually = useCallback(
+    (intent: PreflightSaleIntentV4) => {
+      if (offline || !hasAuthenticatedUser || isSalePending) return;
+      if (
+        viewerUserId == null ||
+        Number(intent.capturedByUserId) !== Number(viewerUserId) ||
+        intent.hadManagerApprovalAtSubmit ||
+        intent.commercialPayloadUnavailable ||
+        Object.keys(intent.saleInput ?? {}).length === 0
+      ) {
+        return;
+      }
+      attemptedSameKeyReplayIdsRef.current.add(intent.clientRequestId);
+      markPreflightIntentLiveInMemory(intent.clientRequestId);
+      onTriggerSameKeyReplay(intent);
+    },
+    [offline, hasAuthenticatedUser, isSalePending, viewerUserId, onTriggerSameKeyReplay],
   );
 
   useEffect(() => {
@@ -312,41 +432,24 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
       if (reconcilingPreflightRef.current || isSalePending) return;
       reconcilingPreflightRef.current = true;
       lastPreflightAttemptMsRef.current = Date.now();
-      void utils.offline.lookupPreflightSaleOutcome
-        .fetch({
-          branchId,
-          clientRequestId: unconfirmedSaleIntent.clientRequestId,
-          expectedSemanticSha256: unconfirmedSaleIntent.semanticPayloadSha256 || undefined,
-          mode: "OBSERVE",
-        })
-        .then(async (lookup) => {
+      void (async () => {
+        try {
+          const lookup = await utils.offline.lookupPreflightSaleOutcome.fetch({
+            branchId,
+            clientRequestId: unconfirmedSaleIntent.clientRequestId,
+            expectedSemanticSha256: unconfirmedSaleIntent.semanticPayloadSha256 || undefined,
+            mode: "OBSERVE",
+          });
           if (lookup.outcome === "COMMITTED") {
             attemptedSameKeyReplayIdsRef.current.delete(unconfirmedSaleIntent.clientRequestId);
             await clearPreflightSaleIntent(unconfirmedSaleIntent.clientRequestId);
             await refreshRecoverablePreflightQueue();
             setLastInv({ num: lookup.invoiceNumber, total: Number(lookup.total) });
-            patchTab(unconfirmedSaleIntent.tabId, {
-              extraCharges: undefined,
-              cart: [],
-              payInput: "",
-              selId: null,
-              couponInput: "",
-              couponCode: null,
-              couponLabel: null,
-              couponFreeShippingPromo: null,
-              clientRequestId: newClientRequestId(),
-              paymentRef: "",
-              externalPayment: null,
-              paymentLegs: [],
-              dueDate: "",
-              invoiceDiscountPct: "",
-              delivery: null,
-            });
+            resetCommittedTab(unconfirmedSaleIntent.tabId);
             notify.ok(
               `تمت مصالحة الفاتورة المعلّقة — ${lookup.invoiceNumber}`,
               "ثبت التزام الفاتورة على الخادم مسبقاً دون تكرار",
             );
-            reconcilingPreflightRef.current = false;
             return;
           }
           if (lookup.outcome === "FENCED_NOT_COMMITTED") {
@@ -354,30 +457,62 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
             await clearPreflightSaleIntent(unconfirmedSaleIntent.clientRequestId);
             await refreshRecoverablePreflightQueue();
             patchTab(unconfirmedSaleIntent.tabId, { clientRequestId: newClientRequestId() });
-            reconcilingPreflightRef.current = false;
             return;
           }
           if (lookup.outcome === "UNKNOWN_IN_FLIGHT") {
-            reconcilingPreflightRef.current = false;
             window.setTimeout(() => setPreflightRecheckTick((n) => n + 1), 1500);
             return;
           }
-          const sameOwner =
-            Number(unconfirmedSaleIntent.capturedByUserId) === Number(viewerUserId);
-          const hasReplayableBody =
-            !unconfirmedSaleIntent.commercialPayloadUnavailable &&
-            Object.keys(unconfirmedSaleIntent.saleInput ?? {}).length > 0;
+
+          if (isLegacyPost4xxStuckIntent(unconfirmedSaleIntent)) {
+            if (unconfirmedSaleIntent.semanticPayloadSha256) {
+              const fenced = await utils.offline.lookupPreflightSaleOutcome.fetch({
+                branchId,
+                clientRequestId: unconfirmedSaleIntent.clientRequestId,
+                expectedSemanticSha256: unconfirmedSaleIntent.semanticPayloadSha256,
+                mode: "FENCE_IF_UNCOMMITTED",
+              });
+              if (fenced.outcome === "COMMITTED") {
+                attemptedSameKeyReplayIdsRef.current.delete(unconfirmedSaleIntent.clientRequestId);
+                await clearPreflightSaleIntent(unconfirmedSaleIntent.clientRequestId);
+                await refreshRecoverablePreflightQueue();
+                setLastInv({ num: fenced.invoiceNumber, total: Number(fenced.total) });
+                resetCommittedTab(unconfirmedSaleIntent.tabId);
+                notify.ok(
+                  `تمت مصالحة الفاتورة المعلّقة — ${fenced.invoiceNumber}`,
+                  "ثبت التزام الفاتورة على الخادم مسبقاً دون تكرار",
+                );
+                return;
+              }
+              if (fenced.outcome === "UNKNOWN_IN_FLIGHT") {
+                window.setTimeout(() => setPreflightRecheckTick((n) => n + 1), 1500);
+                return;
+              }
+            }
+            attemptedSameKeyReplayIdsRef.current.delete(unconfirmedSaleIntent.clientRequestId);
+            await clearPreflightSaleIntent(unconfirmedSaleIntent.clientRequestId);
+            await refreshRecoverablePreflightQueue();
+            patchTab(unconfirmedSaleIntent.tabId, { clientRequestId: newClientRequestId() });
+            return;
+          }
+
           if (
-            sameOwner &&
-            !unconfirmedSaleIntent.hadManagerApprovalAtSubmit &&
-            hasReplayableBody &&
-            !attemptedSameKeyReplayIdsRef.current.has(unconfirmedSaleIntent.clientRequestId)
+            shouldAutoReplayUnconfirmedIntent({
+              intent: unconfirmedSaleIntent,
+              viewerUserId,
+              alreadyAttempted: attemptedSameKeyReplayIdsRef.current.has(
+                unconfirmedSaleIntent.clientRequestId,
+              ),
+            })
           ) {
             attemptedSameKeyReplayIdsRef.current.add(unconfirmedSaleIntent.clientRequestId);
             markPreflightIntentLiveInMemory(unconfirmedSaleIntent.clientRequestId);
             onTriggerSameKeyReplay(unconfirmedSaleIntent);
             return;
           }
+          const sameOwner =
+            viewerUserId != null &&
+            Number(unconfirmedSaleIntent.capturedByUserId) === Number(viewerUserId);
           if (sameOwner && unconfirmedSaleIntent.hadManagerApprovalAtSubmit) {
             patchTab(unconfirmedSaleIntent.tabId, {
               clientRequestId: unconfirmedSaleIntent.clientRequestId,
@@ -387,11 +522,12 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
               "لم يُعثر على التزام سابق لهذه الفاتورة بعد؛ أدخل موافقة المدير الحية لإتمامها بنفس المعرّف الأصلي أو استخدم زر التسييج والإلغاء الخادمي.",
             );
           }
+        } catch {
+          /* retry on next connectivity/focus/state transition */
+        } finally {
           reconcilingPreflightRef.current = false;
-        })
-        .catch(() => {
-          reconcilingPreflightRef.current = false;
-        });
+        }
+      })();
     }, delayMs);
     return () => window.clearTimeout(timer);
   }, [
@@ -406,6 +542,7 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
     preflightRecheckTick,
     setLastInv,
     patchTab,
+    resetCommittedTab,
     setCreditPrompt,
     onTriggerSameKeyReplay,
   ]);
@@ -446,14 +583,28 @@ export function usePOSPreflightReconciliation(options: UsePOSPreflightReconcilia
     [branchId, viewerUserId, setSaleError],
   );
 
+  const canReplayPrimaryIntent = Boolean(
+    !offline &&
+      hasAuthenticatedUser &&
+      !isSalePending &&
+      unconfirmedSaleIntent &&
+      viewerUserId != null &&
+      Number(unconfirmedSaleIntent.capturedByUserId) === Number(viewerUserId) &&
+      !unconfirmedSaleIntent.hadManagerApprovalAtSubmit &&
+      !unconfirmedSaleIntent.commercialPayloadUnavailable &&
+      Object.keys(unconfirmedSaleIntent.saleInput ?? {}).length > 0,
+  );
+
   return {
     unconfirmedSaleIntents,
     unconfirmedSaleIntent,
     foreignOwnerPendingCount,
     activeInOtherTabCount,
     hasBlockingConflict,
+    canReplayPrimaryIntent,
     getBlockingMessage,
     fenceAndCancelUnconfirmedIntent,
+    replayUnconfirmedIntentManually,
     handleMutationSuccess,
     handleMutationError,
     recordAndDispatchPreflightSale,

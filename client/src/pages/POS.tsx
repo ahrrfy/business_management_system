@@ -735,11 +735,13 @@ export default function POS() {
     },
     onError: (e, variables) => {
       const reqId = (variables as { clientRequestId?: string } | undefined)?.clientRequestId ?? activeTab.clientRequestId;
+      const errTabId = saleCtxRef.current?.tabId ?? activeTab.id;
       try { saleLabelWinRef.current?.close(); } catch { /* noop */ } saleLabelWinRef.current = null;
       const offlineCapturable = !!shift && cart.length > 0 && !cart.some((c) => c.digital) && !isSplitPayment && activeTab.method === "CASH" && !isCredit && !activeTab.couponCode && !deliveryBlocksOfflineCapture(activeTab.delivery);
       preflightRef.current?.handleMutationError({
         err: e,
         reqId,
+        tabId: errTabId,
         offlineCapturable,
         captureOfflineSale,
         clearPendingSaleCtx: () => { saleCtxRef.current = null; },
@@ -1118,7 +1120,10 @@ export default function POS() {
         foreignOwnerPendingCount={preflight.foreignOwnerPendingCount}
         activeInOtherTabCount={preflight.activeInOtherTabCount}
         canServerFence={!offline && Boolean(me.data)}
+        canReplayPrimaryIntent={preflight.canReplayPrimaryIntent}
+        isReplaying={sale.isPending}
         onFenceIntent={(intent) => void preflight.fenceAndCancelUnconfirmedIntent(intent)}
+        onReplayIntent={(intent) => preflight.replayUnconfirmedIntentManually(intent)}
       />
 
       {cartHasDigital && (

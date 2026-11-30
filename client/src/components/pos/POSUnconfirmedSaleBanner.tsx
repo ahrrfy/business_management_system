@@ -5,7 +5,10 @@ interface POSUnconfirmedSaleBannerProps {
   foreignOwnerPendingCount: number;
   activeInOtherTabCount: number;
   canServerFence: boolean;
+  canReplayPrimaryIntent?: boolean;
+  isReplaying?: boolean;
   onFenceIntent: (intent: PreflightSaleIntentV4) => void;
+  onReplayIntent?: (intent: PreflightSaleIntentV4) => void;
 }
 
 /** Alert banner surfaced when an online POS sale outcome is unconfirmed or blocked across tabs/users. */
@@ -14,7 +17,10 @@ export function POSUnconfirmedSaleBanner({
   foreignOwnerPendingCount,
   activeInOtherTabCount,
   canServerFence,
+  canReplayPrimaryIntent = false,
+  isReplaying = false,
   onFenceIntent,
+  onReplayIntent,
 }: POSUnconfirmedSaleBannerProps) {
   const primaryIntent = unconfirmedSaleIntents[0] ?? null;
   if (
@@ -54,23 +60,48 @@ export function POSUnconfirmedSaleBanner({
             : "توجد فاتورة بحالة غير مؤكدة لموظف آخر على هذا الجهاز — سجّل دخول الموظف الأصلي أو المدير لمصالحتها بأمان."}
       </span>
       {canServerFence && primaryIntent && (
-        <button
-          type="button"
-          data-testid="pos-fence-unconfirmed-sale-btn"
-          onClick={() => onFenceIntent(primaryIntent)}
-          style={{
-            border: "1px solid #991b1b",
-            background: "#fff",
-            color: "#991b1b",
-            borderRadius: 6,
-            padding: "4px 10px",
-            fontSize: 12,
-            fontWeight: 700,
-            cursor: "pointer",
-          }}
-        >
-          تسييج وإلغاء الطلب غير الملتزم خادمياً
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {canReplayPrimaryIntent && onReplayIntent && (
+            <button
+              type="button"
+              data-testid="pos-replay-unconfirmed-sale-btn"
+              disabled={isReplaying}
+              onClick={() => onReplayIntent(primaryIntent)}
+              style={{
+                border: "1px solid #1d4ed8",
+                background: "#eff6ff",
+                color: "#1e40af",
+                borderRadius: 6,
+                padding: "4px 10px",
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: isReplaying ? "not-allowed" : "pointer",
+                opacity: isReplaying ? 0.6 : 1,
+              }}
+            >
+              إعادة إرسال البيع بنفس المعرف
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="pos-fence-unconfirmed-sale-btn"
+            disabled={isReplaying}
+            onClick={() => onFenceIntent(primaryIntent)}
+            style={{
+              border: "1px solid #991b1b",
+              background: "#fff",
+              color: "#991b1b",
+              borderRadius: 6,
+              padding: "4px 10px",
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: isReplaying ? "not-allowed" : "pointer",
+              opacity: isReplaying ? 0.6 : 1,
+            }}
+          >
+            تسييج وإلغاء الطلب غير الملتزم خادمياً
+          </button>
+        </div>
       )}
     </div>
   );

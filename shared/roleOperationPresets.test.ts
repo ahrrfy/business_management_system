@@ -274,6 +274,57 @@ describe("role operation presets", () => {
     expect(withUserRevokeOverLegacy.grants["operation.workOrders.claim"]).toBe(false);
     expect(withUserRevokeOverLegacy.grants["operation.workOrders.release"]).toBe(true);
   });
+
+  it("bridges already-saved cashier custom role policies into POS preflight reconciliation and outbox recovery companions", () => {
+    const staleRetailCashierRolePolicy = {
+      version: 1 as const,
+      grants: {
+        "operation.sales.create": true,
+        "operation.offline.replaySale": true,
+      },
+    };
+    const resolvedRetail = resolveOperationPolicy(
+      "cashier",
+      ROLE_TEMPLATES.cashier,
+      staleRetailCashierRolePolicy,
+    );
+    expect(resolvedRetail.grants["operation.offline.lookupPreflightSaleOutcome"]).toBe(true);
+    expect(resolvedRetail.grants["operation.offline.reissueOutboxSale"]).toBe(true);
+    expect(resolvedRetail.grants["operation.offline.dismissOutboxItem"]).toBe(true);
+    expect(resolvedRetail.grants["operation.catalog.activePromotions"]).toBe(true);
+    expect(resolvedRetail.grants["operation.employees.posSalesReps"]).toBe(true);
+
+    const staleReceptionRolePolicy = {
+      version: 1 as const,
+      grants: {
+        "operation.workOrders.receptionCheckout": true,
+        "operation.offline.replayReception": true,
+      },
+    };
+    const resolvedReception = resolveOperationPolicy(
+      "cashier",
+      ROLE_TEMPLATES.cashier,
+      staleReceptionRolePolicy,
+    );
+    expect(resolvedReception.grants["operation.offline.lookupPreflightSaleOutcome"]).toBe(true);
+    expect(resolvedReception.grants["operation.offline.dismissOutboxItem"]).toBe(true);
+    expect(resolvedReception.grants["operation.offline.reissueOutboxSale"]).toBe(false);
+
+    const withExplicitUserRevoke = resolveOperationPolicy(
+      "cashier",
+      ROLE_TEMPLATES.cashier,
+      staleRetailCashierRolePolicy,
+      {
+        version: 1 as const,
+        grants: {
+          "operation.offline.lookupPreflightSaleOutcome": false,
+        },
+      },
+    );
+    expect(
+      withExplicitUserRevoke.grants["operation.offline.lookupPreflightSaleOutcome"],
+    ).toBe(false);
+  });
 });
 
 function rolePermissions(role: (typeof SECTION_CASHIER_ROLES)[number]) {

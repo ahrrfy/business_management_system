@@ -299,7 +299,7 @@ export const offlineRouter = router({
     }),
   ),
 
-  lookupPreflightSaleOutcome: salesCashierProcedure
+  lookupPreflightSaleOutcome: returnsProcedure
     .input(
       z.object({
         branchId: z.number().int().positive(),
