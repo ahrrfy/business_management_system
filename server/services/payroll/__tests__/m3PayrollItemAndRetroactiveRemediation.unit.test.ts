@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   payrollObligationAllocations: [] as Row[],
   payrollAccountingEvents: [] as Row[],
   payrollPenaltyAllocations: [] as Row[],
+  employeePenalties: [] as Row[],
   accountingEntries: [] as Row[],
   receipts: [] as Row[],
   shifts: [] as Row[],
@@ -85,6 +86,15 @@ function makeFakeTx(): Tx {
       return [{ id: 1, attendancePayEnabled: state.attendancePayEnabled, attendancePayFrom: "2026-01-01", maxDailyHours: "12.00" }];
     }
     if (table === "users") {
+      const idEq = eqPairsOut.find((p) => p.col === "id");
+      if (idEq) return state.users.filter((u) => Number(u.id) === Number(idEq.val));
+      const { stringsOut } = extractSqlInfo(cond);
+      if (stringsOut.join(" ").includes("!=")) {
+        const excludeId = paramsOut.find((p) => typeof p === "number");
+        return state.users.filter(
+          (u) => u.role === "admin" && u.isActive && Number(u.id) !== Number(excludeId),
+        );
+      }
       const uid = paramsOut.find((p) => typeof p === "number");
       return uid != null ? state.users.filter((u) => Number(u.id) === uid) : [...state.users];
     }
@@ -306,10 +316,62 @@ function makeFakeTx(): Tx {
       return nums.length > 0 ? state.receipts.filter((r) => nums.includes(Number(r.id))) : [...state.receipts];
     }
     if (table === "shifts") {
+      const uidPair = eqPairsOut.find((p) => p.col === "user_id" || p.col === "userId");
+      const statusPair = eqPairsOut.find((p) => p.col === "status");
+      const idPair = eqPairsOut.find((p) => p.col === "id");
+      if (uidPair || statusPair || idPair) {
+        return state.shifts.filter(
+          (s) =>
+            (!uidPair || Number(s.userId) === Number(uidPair.val)) &&
+            (!statusPair || s.status === statusPair.val) &&
+            (!idPair || Number(s.id) === Number(idPair.val)),
+        );
+      }
       const sid = paramsOut.find((p): p is number => typeof p === "number");
       return sid != null ? state.shifts.filter((s) => Number(s.id) === sid) : [...state.shifts];
     }
-    if (table === "payrollPenaltyAllocations") return [...state.payrollPenaltyAllocations];
+    if (table === "employeePenalties") {
+      const nums = paramsOut.filter((p): p is number => typeof p === "number");
+      const list = nums.length > 0
+        ? state.employeePenalties.filter((p) => nums.includes(Number(p.employeeId)))
+        : [...state.employeePenalties];
+      return list.map((p) => ({ ...p, amount: p.deductionAmount }));
+    }
+    if (table === "payrollPenaltyAllocations") {
+      const nums = paramsOut.filter((p): p is number => typeof p === "number");
+      const filtered = nums.length > 0
+        ? state.payrollPenaltyAllocations.filter((a) => nums.includes(Number(a.penaltyId)))
+        : [...state.payrollPenaltyAllocations];
+      if (joined.includes("payrollRuns")) {
+        return filtered.map((a) => {
+          const run = state.payrollRuns.find((r) => Number(r.id) === Number(a.runId));
+          const item = state.payrollItems.find((i) => Number(i.id) === Number(a.itemId));
+          const ob = item
+            ? state.payrollObligations.find(
+                (o) =>
+                  Number(o.itemId) === Number(item.id) &&
+                  Number(o.runId) === Number(a.runId) &&
+                  Number(o.revisionNo) === Number(item.revisionNo) &&
+                  o.kind === "SALARY_NET",
+              )
+            : null;
+          return {
+            penaltyId: a.penaltyId,
+            runId: a.runId,
+            itemId: a.itemId,
+            revisionNo: item?.revisionNo ?? 0,
+            amount: a.amount,
+            period: run?.period ?? "",
+            runStatus: run?.status ?? "draft",
+            itemRunId: item?.runId ?? a.runId,
+            itemEmployeeId: item?.employeeId ?? 0,
+            itemSnapshotComplete: item?.penaltySnapshotComplete ?? true,
+            obligationStatus: ob?.status ?? null,
+          };
+        });
+      }
+      return filtered;
+    }
     if (table === "attendance") return [...state.attendance];
     if (table === "leaveRequests") return [...state.leaveRequests];
     return [];
@@ -515,6 +577,8 @@ vi.mock("../../hr/employeeStatement", () => ({
 }));
 
 import { reverseOrAdjustPaidPayrollItem } from "../itemRemediation";
+import { reopenPayrollAccrualTx } from "../obligations";
+import { readPenaltySourcesTx } from "../penaltyAllocations";
 import { returnSalaryPaymentTx } from "../settlement";
 import {
   dryRunAudit,
@@ -726,6 +790,7 @@ describe("M3 single-employee payroll reversal & retroactive termination unit beh
     state.payrollObligationAllocations = [];
     state.payrollAccountingEvents = [];
     state.payrollPenaltyAllocations = [];
+    state.employeePenalties = [];
     state.accountingEntries = [];
     state.receipts = [];
     state.shifts = [];
@@ -1149,5 +1214,198 @@ describe("M3 single-employee payroll reversal & retroactive termination unit beh
         clientRequestId: "m3-bug3-invalid-retdate",
       }),
     ).rejects.toThrow(/غير صالح/);
+  });
+
+  it("T5-01: readPenaltySourcesTx excludes reversed/cancelled allocations while keeping payrollPenaltyAllocations immutable", async () => {
+    seedPaidTwoEmployeeRun();
+    state.payrollItems[0].penaltySnapshotComplete = true;
+    state.payrollItems[0].wageReduction = "50000.00";
+    state.payrollItems[0].deductions = "150000.00";
+    state.payrollItems[0].net = "390000.00";
+    state.payrollObligations[0].originalAmount = "390000.00";
+    state.payrollObligations[0].remainingAmount = "0.00";
+    state.employeePenalties.push({
+      id: 951,
+      employeeId: 37,
+      decisionNumber: "PEN-T5-01",
+      decisionDate: "2026-11-05",
+      deductionAmount: "50000.00",
+      status: "APPROVED",
+      payrollRunId: null,
+    });
+    state.payrollPenaltyAllocations.push({
+      id: 1,
+      penaltyId: 951,
+      runId: 10,
+      itemId: 101,
+      amount: "50000.00",
+      decisionNumberSnapshot: "PEN-T5-01",
+      decisionDateSnapshot: "2026-11-05",
+    });
+
+    // Reverse item 101 -> obligation REVERSED + ACCRUAL_REVERSAL event, while payrollPenaltyAllocations remains intact
+    await reverseOrAdjustPaidPayrollItem(ownerActor, {
+      runId: 10,
+      itemId: 101,
+      mode: "CONVERT_TO_RECEIVABLE",
+      reason: "عكس بند يحمل تخصيص عقوبة للتحقق من تحرير الرصيد",
+      clientRequestId: "t5-01-rev-penalty",
+    });
+    expect(state.payrollPenaltyAllocations).toHaveLength(1);
+
+    const tx = makeFakeTx();
+    const decSources = await readPenaltySourcesTx(tx, [37], "2026-12", true);
+    expect(decSources).toHaveLength(1);
+    expect(decSources[0]).toMatchObject({
+      id: 951,
+      capturedRunIds: [],
+    });
+    expect(decSources[0].remaining.toFixed(2)).toBe("50000.00");
+
+    // Earlier period (2026-10) is NOT blocked by the reversed 2026-11 allocation
+    const octSources = await readPenaltySourcesTx(tx, [37], "2026-10", true);
+    expect(octSources).toBeDefined();
+  });
+
+  it("T5-02c: remediateRetroactiveTerminationAndPayroll acquires CashSource -> shifts -> users strictly BEFORE employees FOR UPDATE", async () => {
+    seedPaidTwoEmployeeRun();
+    state.employees[0].userId = 37;
+    state.users.push({ id: 37, isOwner: false, isActive: true, role: "cashier" });
+    const { payrollHash } = await import("../helpers");
+    state.payrollAccountingEvents[1].sourceHash = payrollHash({
+      kind: "SALARY_PAYMENT",
+      obligationSourceKey: "PAYROLL:OBL:10:0:101:SALARY_NET",
+      amount: "440000.00",
+      method: "CASH",
+      referenceNumber: null,
+      paymentYmd: "2026-11-30",
+    });
+    state.employeeTerminations.push({
+      id: 902,
+      employeeId: 37,
+      terminationType: "استقالة",
+      lastDay: "2026-10-31",
+      settlement: "0.00",
+      earnedGrossWages: "0.00",
+      wageReductions: "0.00",
+      advanceRecovery: "0.00",
+      incomeTax: "0.00",
+      employeeSocialSecurity: "0.00",
+      employerSocialSecurity: "0.00",
+      leaveCompensation: "0.00",
+      noticeCompensation: "0.00",
+      eosBenefit: "0.00",
+      otherSettlement: "0.00",
+      otherSettlementLabel: null,
+      settlementEvidenceNote: "توثيق ترتيب الأقفال العالمي لإنهاء الخدمة بأثر رجعي",
+      zeroAmountsAttested: true,
+      settlementPaymentMethod: "CASH",
+      settlementPaymentReference: null,
+      reason: "استقالة بأثر رجعي",
+      status: "pending",
+      createdBy: 2,
+    });
+    state.lockEvents = [];
+
+    const res = await remediateRetroactiveTerminationAndPayroll(ownerActor, {
+      employeeId: 37,
+      existingTerminationId: 902,
+      payrollReversalMode: "CASH_RETURNED",
+      cashBucket: "TREASURY",
+      returnedAt: "2026-12-01",
+      reason: "اختبار ترتيب أقفال المعالجة التصحيحية",
+      clientRequestId: "t5-02c-lock-order",
+    });
+
+    expect(res.userDisabled).toBe(true);
+    expect(state.cashLockCalls).toHaveLength(1);
+    const empUpdateIdx = state.lockEvents.findIndex(
+      (e) => e.table === "employees" && e.mode === "update",
+    );
+    expect(empUpdateIdx).toBeGreaterThan(0);
+    const shiftsIdx = state.lockEvents.findIndex((e) => e.table === "shifts");
+    expect(shiftsIdx).toBeGreaterThanOrEqual(0);
+    expect(shiftsIdx).toBeLessThan(empUpdateIdx);
+    const userIndices = state.lockEvents
+      .map((e, i) => (e.table === "users" ? i : -1))
+      .filter((i) => i >= 0);
+    expect(userIndices.length).toBeGreaterThanOrEqual(2);
+    expect(userIndices.every((i) => i < empUpdateIdx)).toBe(true);
+    expect(userIndices.every((i) => i > shiftsIdx)).toBe(true);
+    const postEmpShiftsOrUsers = state.lockEvents
+      .slice(empUpdateIdx + 1)
+      .filter((e) => e.table === "shifts" || e.table === "users");
+    expect(postEmpShiftsOrUsers).toHaveLength(0);
+  });
+
+  it("T5-03: reopenPayrollAccrualTx rejects partially item-reversed runs with PRECONDITION_FAILED", async () => {
+    seedPaidTwoEmployeeRun();
+    state.payrollRuns[0].status = "approved";
+    state.payrollObligations[0].status = "OPEN";
+    state.payrollObligations[0].remainingAmount = "440000.00";
+    state.payrollObligations[1].status = "OPEN";
+    state.payrollObligations[1].remainingAmount = "600000.00";
+    state.payrollAccountingEvents = state.payrollAccountingEvents.filter(
+      (e) => e.eventKind !== "SALARY_PAYMENT",
+    );
+
+    // Reverse item 101 only (UNPAID_ACCRUAL_REVERSAL)
+    const rev = await reverseOrAdjustPaidPayrollItem(ownerActor, {
+      runId: 10,
+      itemId: 101,
+      mode: "CASH_RETURNED",
+      reason: "عكس بند واحد في مسير معتمد",
+      clientRequestId: "t5-03-partial-rev",
+    });
+    expect(rev.mode).toBe("UNPAID_ACCRUAL_REVERSAL");
+
+    // Reopening the partially item-reversed run must fail closed with PRECONDITION_FAILED
+    await expect(
+      reopenPayrollAccrualTx(makeFakeTx(), {
+        run: state.payrollRuns[0] as never,
+        actorUserId: ownerActor.userId,
+        occurredAt: new Date("2026-12-01T12:00:00Z"),
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(state.payrollRuns[0].status).toBe("approved");
+    expect(state.payrollRuns[0].revisionNo).toBe(0);
+  });
+
+  it("T5-04: reverseOrAdjustPaidPayrollItem replays idempotently across Baghdad midnight when returnedAt is omitted", async () => {
+    seedPaidTwoEmployeeRun();
+    const { payrollHash } = await import("../helpers");
+    state.payrollAccountingEvents[1].sourceHash = payrollHash({
+      kind: "SALARY_PAYMENT",
+      obligationSourceKey: "PAYROLL:OBL:10:0:101:SALARY_NET",
+      amount: "440000.00",
+      method: "CASH",
+      referenceNumber: null,
+      paymentYmd: "2026-11-30",
+    });
+
+    // 2026-11-30T20:59:59Z == 2026-11-30T23:59:59 Asia/Baghdad
+    vi.setSystemTime(new Date("2026-11-30T20:59:59Z"));
+    const first = await reverseOrAdjustPaidPayrollItem(ownerActor, {
+      runId: 10,
+      itemId: 101,
+      mode: "CASH_RETURNED",
+      cashBucket: "TREASURY",
+      reason: "إرجاع نقدي قبل منتصف ليل بغداد",
+      clientRequestId: "t5-04-midnight-idem",
+    });
+    expect(first.replayed).toBe(false);
+
+    // 2026-11-30T21:00:00Z == 2026-12-01T00:00:00 Asia/Baghdad
+    vi.setSystemTime(new Date("2026-11-30T21:00:00Z"));
+    const replay = await reverseOrAdjustPaidPayrollItem(ownerActor, {
+      runId: 10,
+      itemId: 101,
+      mode: "CASH_RETURNED",
+      cashBucket: "TREASURY",
+      reason: "إرجاع نقدي قبل منتصف ليل بغداد",
+      clientRequestId: "t5-04-midnight-idem",
+    });
+    expect(replay.replayed).toBe(true);
+    expect(replay.itemId).toBe(101);
   });
 });

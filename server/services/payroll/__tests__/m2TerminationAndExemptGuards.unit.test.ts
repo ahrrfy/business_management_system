@@ -69,7 +69,14 @@ function makeFakeReader(): Tx {
     }
 
     if (primaryTable === "users") {
-      return [...state.users];
+      const uid = paramsOut.find((p): p is number => typeof p === "number");
+      return uid != null
+        ? state.users.filter((u) => Number(u.id) === uid)
+        : [...state.users];
+    }
+
+    if (primaryTable === "shifts") {
+      return [];
     }
 
     if (primaryTable === "payrollRuns") {
@@ -761,5 +768,84 @@ describe("M2 termination, zero-attendance exempt, statement & retroactive payrol
     expect(termShareLocks.length).toBeGreaterThan(0);
     expect(termShareLocks.every((e) => e.joinedTables.length === 0)).toBe(true);
     expect(state.lockEvents.some((e) => e.table === "employees" && e.mode === "share")).toBe(false);
+  });
+
+  it("T5-02b: completeTerminationTx acquires shifts and users locks strictly BEFORE employees FOR UPDATE", async () => {
+    state.users = [
+      { id: 1, isOwner: true, isActive: true, role: "admin" },
+      { id: 37, isOwner: false, isActive: true, role: "cashier" },
+    ];
+    state.employees = [
+      {
+        id: 37,
+        userId: 37,
+        branchId: 1,
+        payType: "monthly",
+        salary: "540000.00",
+        firstName: "علي",
+        lastName: "الباكستاني",
+        hireDate: "2025-01-01",
+        terminationDate: null,
+        employmentStatus: "active",
+        workSchedule: null,
+        dayRates: null,
+        attendanceExempt: true,
+        isActive: true,
+      },
+    ];
+    state.employeeTerminations = [
+      {
+        id: 56,
+        employeeId: 37,
+        terminationType: "استقالة",
+        lastDay: "2026-10-31",
+        settlement: "0.00",
+        earnedGrossWages: "0.00",
+        wageReductions: "0.00",
+        advanceRecovery: "0.00",
+        incomeTax: "0.00",
+        employeeSocialSecurity: "0.00",
+        employerSocialSecurity: "0.00",
+        leaveCompensation: "0.00",
+        noticeCompensation: "0.00",
+        eosBenefit: "0.00",
+        otherSettlement: "0.00",
+        otherSettlementLabel: null,
+        settlementEvidenceNote: "تسوية نهائية موثقة",
+        zeroAmountsAttested: true,
+        settlementPaymentMethod: "CASH",
+        settlementPaymentReference: null,
+        status: "pending",
+        createdBy: 2,
+      },
+    ];
+    state.payrollRuns = [];
+    state.payrollItems = [];
+    state.lockEvents = [];
+
+    const ok = await completeTerminationTx(makeFakeReader(), 56, 37, ownerActor);
+    expect(ok.terminationId).toBe(56);
+    expect(ok.userDisabled).toBe(true);
+
+    const empUpdateIdx = state.lockEvents.findIndex(
+      (e) => e.table === "employees" && e.mode === "update",
+    );
+    expect(empUpdateIdx).toBeGreaterThan(0);
+
+    const shiftsIdx = state.lockEvents.findIndex((e) => e.table === "shifts");
+    expect(shiftsIdx).toBeGreaterThanOrEqual(0);
+    expect(shiftsIdx).toBeLessThan(empUpdateIdx);
+
+    const userIndices = state.lockEvents
+      .map((e, i) => (e.table === "users" ? i : -1))
+      .filter((i) => i >= 0);
+    expect(userIndices.length).toBeGreaterThanOrEqual(2);
+    expect(userIndices.every((i) => i < empUpdateIdx)).toBe(true);
+    expect(userIndices.every((i) => i > shiftsIdx)).toBe(true);
+
+    const postEmpForbidden = state.lockEvents
+      .slice(empUpdateIdx + 1)
+      .filter((e) => e.table === "shifts" || e.table === "users");
+    expect(postEmpForbidden).toHaveLength(0);
   });
 });

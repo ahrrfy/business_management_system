@@ -6,7 +6,7 @@
  * المبالغ كلها عبر money.ts (toDbMoney). الكتابات متعددة الأطراف داخل withTx.
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import { fullEmployeeName } from "@shared/hr";
 import type { Tx } from "../db";
 import { baghdadToday, todayUtcDate } from "./businessDay";
@@ -18,6 +18,7 @@ import {
   payrollAccountingEvents,
   payrollItems,
   payrollRuns,
+  shifts,
   users,
 } from "../../drizzle/schema";
 import { requireDb, withTx, type Actor } from "./tx";
@@ -32,8 +33,7 @@ import {
   wageProfileOf,
   type WageProfile,
 } from "./hr/wageProfile";
-import { companyBranchScope } from "./companyBranchScope";
-import { assertNotLastActiveAdmin } from "./userService";
+import { type CompanyBranchScope, companyBranchScope } from "./companyBranchScope";
 import { assertCanDisablePrivilegedUser } from "./userAdminPolicy";
 import { appErrorMessage } from "@shared/errors";
 import { getEmployeeClearance } from "./hr/offboarding";
@@ -717,26 +717,154 @@ export interface RetroactivePayrollConflictCause {
   conflicts: RetroactivePayrollConflictItem[];
 }
 
-export async function completeTerminationTx(
+export interface TerminationPrelockedLocks {
+  openShifts: Array<{ id: number; branchId: number; openedAt: Date }>;
+  recognizer: { id: number; isOwner: boolean; isActive: boolean } | null;
+  linkedUser: { id: number; role: string; isOwner: boolean; isActive: boolean } | null;
+  hasOtherActiveAdmin: boolean;
+  employee: {
+    id: number;
+    branchId: number | null;
+    userId: number | null;
+    employmentStatus: string;
+    firstName: string;
+    lastName: string;
+    isActive: boolean;
+  };
+}
+
+/**
+ * ترتيب الأقفال الصارم لإنهاء الخدمة:
+ *   shifts FOR SHARE -> users (SHARE للفاعل / UPDATE للموظف والبديل عند الحاجة) -> employees FOR UPDATE
+ * يمنع أي انعكاس قفل مع معاملات الرواتب أو السلف أو الدرج.
+ */
+export async function acquireTerminationLocksTx(
   tx: Tx,
-  id: number,
-  expectedEmployeeId: number,
-  actor: PromotionActor,
-  options?: { skipRetroactivePayrollRunIds?: number[] },
-) {
-  const scope = companyBranchScope(actor);
+  employeeId: number,
+  actorUserId: number,
+  scope: CompanyBranchScope,
+): Promise<TerminationPrelockedLocks> {
+  const [empPreview] = await tx
+    .select({ userId: employees.userId })
+    .from(employees)
+    .where(
+      and(
+        eq(employees.id, employeeId),
+        scope.branchId == null
+          ? undefined
+          : eq(employees.branchId, scope.branchId),
+      ),
+    )
+    .limit(1);
+  if (!empPreview) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "سجل إنهاء الخدمة غير موجود",
+        why: "تعذّر العثور على الموظف أو أنه خارج نطاق الفرع الحالي",
+        doThis: "حدّث القائمة وتحقق من رقم الموظف والفرع",
+      }),
+    });
+  }
+  const previewUserId =
+    empPreview.userId == null ? null : Number(empPreview.userId);
+
+  const openShifts =
+    previewUserId != null
+      ? await tx
+          .select({
+            id: shifts.id,
+            branchId: shifts.branchId,
+            openedAt: shifts.openedAt,
+          })
+          .from(shifts)
+          .where(and(eq(shifts.userId, previewUserId), eq(shifts.status, "OPEN")))
+          .for("share")
+      : [];
+
+  const lockRecognizer = async (): Promise<TerminationPrelockedLocks["recognizer"]> => {
+    const [row] = await tx
+      .select({ id: users.id, isOwner: users.isOwner, isActive: users.isActive })
+      .from(users)
+      .where(eq(users.id, actorUserId))
+      .for("share")
+      .limit(1);
+    return row ? { id: Number(row.id), isOwner: Boolean(row.isOwner), isActive: Boolean(row.isActive) } : null;
+  };
+  const lockLinkedUser = async (): Promise<TerminationPrelockedLocks["linkedUser"]> => {
+    if (previewUserId == null) return null;
+    const [row] = await tx
+      .select({
+        id: users.id,
+        role: users.role,
+        isOwner: users.isOwner,
+        isActive: users.isActive,
+      })
+      .from(users)
+      .where(eq(users.id, previewUserId))
+      .for("update")
+      .limit(1);
+    return row
+      ? {
+          id: Number(row.id),
+          role: String(row.role),
+          isOwner: Boolean(row.isOwner),
+          isActive: Boolean(row.isActive),
+        }
+      : null;
+  };
+
+  let recognizer: TerminationPrelockedLocks["recognizer"] = null;
+  let linkedUser: TerminationPrelockedLocks["linkedUser"] = null;
+  if (previewUserId != null && previewUserId === actorUserId) {
+    linkedUser = await lockLinkedUser();
+    recognizer = linkedUser
+      ? {
+          id: linkedUser.id,
+          isOwner: linkedUser.isOwner,
+          isActive: linkedUser.isActive,
+        }
+      : null;
+  } else if (previewUserId != null && previewUserId < actorUserId) {
+    linkedUser = await lockLinkedUser();
+    recognizer = await lockRecognizer();
+  } else {
+    recognizer = await lockRecognizer();
+    linkedUser = await lockLinkedUser();
+  }
+
+  let hasOtherActiveAdmin = true;
+  if (linkedUser?.isActive && linkedUser.role === "admin" && linkedUser.id !== Number(actorUserId)) {
+    const [otherAdmin] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          eq(users.role, "admin"),
+          eq(users.isActive, true),
+          ne(users.id, linkedUser.id),
+        ),
+      )
+      .orderBy(asc(users.id))
+      .for("update")
+      .limit(1);
+    hasOtherActiveAdmin = Boolean(otherAdmin);
+  }
+
   const [emp] = await tx
     .select({
+      id: employees.id,
       branchId: employees.branchId,
       userId: employees.userId,
       employmentStatus: employees.employmentStatus,
       firstName: employees.firstName,
       lastName: employees.lastName,
+      isActive: employees.isActive,
     })
     .from(employees)
     .where(
       and(
-        eq(employees.id, expectedEmployeeId),
+        eq(employees.id, employeeId),
         scope.branchId == null
           ? undefined
           : eq(employees.branchId, scope.branchId),
@@ -745,11 +873,56 @@ export async function completeTerminationTx(
     .for("update")
     .limit(1);
   // لا نكشف للفاعل أن معرّف الإنهاء موجود لكنه تابع لفرع آخر.
-  if (!emp)
+  if (!emp) {
     throw new TRPCError({
       code: "NOT_FOUND",
       message: "سجل إنهاء الخدمة غير موجود",
     });
+  }
+  const actualUserId = emp.userId == null ? null : Number(emp.userId);
+  if (actualUserId !== previewUserId) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تغيّر حساب المستخدم المرتبط بالموظف أثناء الإجراء",
+        why: "تم تعديل ربط حساب الدخول للموظف بالتزامن مع إكمال إنهاء الخدمة",
+        doThis: "حدّث الشاشة وأعد المحاولة",
+      }),
+    });
+  }
+
+  return {
+    openShifts,
+    recognizer,
+    linkedUser,
+    hasOtherActiveAdmin,
+    employee: {
+      id: Number(emp.id),
+      branchId: emp.branchId == null ? null : Number(emp.branchId),
+      userId: actualUserId,
+      employmentStatus: emp.employmentStatus,
+      firstName: emp.firstName,
+      lastName: emp.lastName,
+      isActive: emp.isActive !== false,
+    },
+  };
+}
+
+export async function completeTerminationTx(
+  tx: Tx,
+  id: number,
+  expectedEmployeeId: number,
+  actor: PromotionActor,
+  options?: {
+    skipRetroactivePayrollRunIds?: number[];
+    prelockedLocks?: TerminationPrelockedLocks;
+  },
+) {
+  const scope = companyBranchScope(actor);
+  const locks =
+    options?.prelockedLocks ??
+    (await acquireTerminationLocksTx(tx, expectedEmployeeId, actor.userId, scope));
+  const emp = locks.employee;
   const [t] = await tx
     .select()
     .from(employeeTerminations)
@@ -770,7 +943,16 @@ export async function completeTerminationTx(
   if (emp.employmentStatus === "terminated")
     throw new Error("الموظف منتهي الخدمة مسبقاً");
 
-  const clearance = await getEmployeeClearance(expectedEmployeeId, scope, tx);
+  const clearance = await getEmployeeClearance(expectedEmployeeId, scope, tx, {
+    prelockedOpenShifts: locks.openShifts,
+    prelockedEmployee: {
+      id: emp.id,
+      userId: emp.userId,
+      firstName: emp.firstName,
+      lastName: emp.lastName,
+      isActive: emp.isActive,
+    },
+  });
   // تصفية البنود الحاجزة: السلف القائمة (OUTSTANDING_ADVANCE) تُعالجها تسوية نهاية الخدمة
   // مباشرة وذرياً عبر recognizeTerminationSettlementTx وterminationAdvanceAllocations،
   // بينما الورديات والعهد والأجهزة تظل حواجز ملزمة.
@@ -790,14 +972,9 @@ export async function completeTerminationTx(
   }
 
   // All recognition gates run before disabling the user/device or mutating
-  // employment. The employee row lock is also the cross-flow serialization
-  // point used by payroll approval, closing both race directions.
-  const [recognizer] = await tx
-    .select({ id: users.id, isOwner: users.isOwner, isActive: users.isActive })
-    .from(users)
-    .where(eq(users.id, actor.userId))
-    .for("share")
-    .limit(1);
+  // employment. User & shift locks were already acquired in global order before
+  // the employee row lock.
+  const recognizer = locks.recognizer;
   if (!recognizer?.isActive || !recognizer.isOwner) {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -949,12 +1126,7 @@ export async function completeTerminationTx(
 
   let userDisabled = false;
   if (emp.userId != null) {
-    const [linkedUser] = await tx
-      .select({ id: users.id, role: users.role, isOwner: users.isOwner, isActive: users.isActive })
-      .from(users)
-      .where(eq(users.id, emp.userId))
-      .for("update")
-      .limit(1);
+    const linkedUser = locks.linkedUser;
     if (linkedUser) {
       assertCanDisablePrivilegedUser(
         { ...actor, isOwner: recognizer.isOwner },
@@ -969,8 +1141,13 @@ export async function completeTerminationTx(
             "لا تُنهِ خدمة سجلّك الشخصيّ — سيُعطَّل حسابك وتخرج فوراً. اطلب من مديرٍ آخر تنفيذها.",
         });
       }
-      if (linkedUser.role === "admin")
-        await assertNotLastActiveAdmin(tx, linkedUser.id);
+      if (linkedUser.role === "admin" && !locks.hasOtherActiveAdmin) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "لا يمكن تعطيل/تخفيض آخر مدير نشط في النظام — عيّن مديراً آخر أولاً.",
+        });
+      }
       await tx
         .update(users)
         .set({ isActive: false, sessionsValidFrom: new Date() })

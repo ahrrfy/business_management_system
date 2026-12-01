@@ -18,6 +18,7 @@ const ALL_TABLES = [
   "payrollAccountingEvents",
   "payrollObligations",
   "payrollPenaltyAllocations",
+  "employeePenalties",
   "payrollItems",
   "payrollRuns",
   "journalLines",
@@ -1591,5 +1592,254 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
 
     await assertAllJournalEntriesBalanced();
     expect(await reconcileEmployeeAdvances()).toHaveLength(0);
+  });
+
+  it("T5-01: reversing a paid payroll item releases its disciplinary penalty allocation for full collection in 2026-12", async () => {
+    const ownerCaller = makeCaller(await userById(OWNER_ID));
+
+    const [penRes] = await db().insert(s.employeePenalties).values({
+      employeeId: EMP_37_ID,
+      branchId: 1,
+      penaltyType: "SALARY_DEDUCTION",
+      decisionNumber: "PEN-T5-01-E2E",
+      decisionDate: "2026-11-05",
+      reason: "عقوبة اختبار تحرير التخصيص عند عكس بند فردي",
+      deductionAmount: "50000.00",
+      status: "APPROVED",
+      createdById: OWNER_ID,
+      approvedById: OWNER_ID,
+    });
+    const penaltyId = Number(penRes.insertId);
+
+    const novDraft = await ownerCaller.payroll.generate({ period: "2026-11" });
+    const emp37NovItem = novDraft!.items!.find(
+      (i) => Number(i.employeeId) === EMP_37_ID,
+    )!;
+    expect(emp37NovItem.penaltyDeduction).toBe("50000.00");
+
+    await ownerCaller.payroll.approve({
+      id: Number(novDraft!.id),
+      confirmedZeroAttendanceEmployeeIds: [EMP_37_ID],
+    });
+    const novPaid = await ownerCaller.payroll.pay({
+      id: Number(novDraft!.id),
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+    });
+    expect(novPaid?.status).toBe("paid");
+
+    const [penAfterNov] = await db()
+      .select()
+      .from(s.employeePenalties)
+      .where(eq(s.employeePenalties.id, penaltyId));
+    expect(penAfterNov.status).toBe("APPLIED");
+
+    vi.setSystemTime(new Date("2026-12-05T10:00:00Z"));
+    await ownerCaller.hrRemediation.reversePaidPayrollItem({
+      runId: Number(novPaid!.id),
+      itemId: Number(emp37NovItem.id),
+      mode: "CASH_RETURNED",
+      cashBucket: "TREASURY",
+      returnedAt: "2026-12-05",
+      reason: "عكس بند EMP-37 لتحرير العقوبة للشهر اللاحق",
+      clientRequestId: "t5-01-rev-emp37",
+    });
+
+    const [penAfterRev] = await db()
+      .select()
+      .from(s.employeePenalties)
+      .where(eq(s.employeePenalties.id, penaltyId));
+    expect(penAfterRev.status).toBe("APPROVED");
+    expect(penAfterRev.payrollRunId).toBeNull();
+
+    // Immutable allocation audit row from Nov remains preserved
+    const novAllocs = await db()
+      .select()
+      .from(s.payrollPenaltyAllocations)
+      .where(eq(s.payrollPenaltyAllocations.penaltyId, penaltyId));
+    expect(novAllocs).toHaveLength(1);
+
+    vi.setSystemTime(new Date("2026-12-31T10:00:00Z"));
+    await seedFullMonthAttendance(EMP_5_ID, "2026-12");
+    await seedFullMonthAttendance(EMP_HUSSEIN_ID, "2026-12");
+    const decDraft = await ownerCaller.payroll.generate({ period: "2026-12" });
+    const emp37DecItem = decDraft!.items!.find(
+      (i) => Number(i.employeeId) === EMP_37_ID,
+    )!;
+    expect(emp37DecItem.penaltyDeduction).toBe("50000.00");
+
+    await ownerCaller.payroll.approve({
+      id: Number(decDraft!.id),
+      confirmedZeroAttendanceEmployeeIds: [EMP_37_ID],
+    });
+    const decPaid = await ownerCaller.payroll.pay({
+      id: Number(decDraft!.id),
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+    });
+    expect(decPaid?.status).toBe("paid");
+
+    const [penAfterDec] = await db()
+      .select()
+      .from(s.employeePenalties)
+      .where(eq(s.employeePenalties.id, penaltyId));
+    expect(penAfterDec.status).toBe("APPLIED");
+    expect(Number(penAfterDec.payrollRunId)).toBe(Number(decPaid!.id));
+
+    await assertAllJournalEntriesBalanced();
+  });
+
+  it("T5-02: global lock order paths complete cleanly for DISBURSE_LATE (DRAWER) and retroactive termination with linked user", async () => {
+    const ownerCaller = makeCaller(await userById(OWNER_ID));
+
+    await db().insert(s.shifts).values({
+      id: 952,
+      branchId: 1,
+      userId: OWNER_ID,
+      status: "OPEN",
+      openingBalance: "250000.00",
+    });
+    const [loanRes] = await db().insert(s.employeeLoanRequests).values({
+      employeeId: EMP_5_ID,
+      branchId: 1,
+      amount: "20000.00",
+      installmentsCount: 1,
+      monthlyDeduction: "20000.00",
+      payrollPeriod: "2026-11",
+      clientRequestId: "t5-02-expired-loan-drawer",
+      reason: "سلفة متأخرة من الدرج",
+      status: "APPROVED",
+      createdById: NON_OWNER_HR_ID,
+    });
+
+    const novDraft = await ownerCaller.payroll.generate({ period: "2026-11" });
+    await ownerCaller.payroll.approve({
+      id: Number(novDraft!.id),
+      confirmedZeroAttendanceEmployeeIds: [EMP_37_ID],
+    });
+    await ownerCaller.payroll.pay({
+      id: Number(novDraft!.id),
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+    });
+
+    vi.setSystemTime(new Date("2026-12-02T10:00:00Z"));
+    const lateDrawer = await ownerCaller.hrRemediation.resolveExpiredAdvance({
+      loanRequestId: Number(loanRes.insertId),
+      action: "DISBURSE_LATE",
+      cashBucket: "DRAWER",
+      targetMode: "OTHER_DEDUCTION",
+      reason: "صرف متأخر من الدرج بترتيب الأقفال الصحيح",
+      clientRequestId: "t5-02-late-drawer",
+    });
+    expect(lateDrawer.status).toBe("DISBURSED");
+
+    const retro = await ownerCaller.hrRemediation.remediateRetroactiveTermination({
+      employeeId: EMP_37_ID,
+      terminationInput: {
+        terminationType: "استقالة",
+        lastDay: "2026-10-31",
+        earnedGrossWages: "0.00",
+        settlementEvidenceNote: "اختبار ترتيب الأقفال للإنهاء بأثر رجعي",
+        zeroAmountsAttested: true,
+      },
+      payrollReversalMode: "CONVERT_TO_RECEIVABLE",
+      reason: "عكس راتب EMP-37 وإكمال إنهاء شهر 10",
+      clientRequestId: "t5-02-retro-37",
+    });
+    expect(retro.userDisabled).toBe(true);
+
+    const [disabledUser] = await db()
+      .select({ isActive: s.users.isActive })
+      .from(s.users)
+      .where(eq(s.users.id, 37));
+    expect(disabledUser.isActive).toBe(false);
+
+    await assertAllJournalEntriesBalanced();
+    expect(await reconcileEmployeeAdvances()).toHaveLength(0);
+  });
+
+  it("T5-03: payroll.cancel rejects reopening a partially item-reversed approved run while remaining items stay payable", async () => {
+    const ownerCaller = makeCaller(await userById(OWNER_ID));
+
+    const novDraft = await ownerCaller.payroll.generate({ period: "2026-11" });
+    const emp37Item = novDraft!.items!.find(
+      (i) => Number(i.employeeId) === EMP_37_ID,
+    )!;
+    await ownerCaller.payroll.approve({
+      id: Number(novDraft!.id),
+      confirmedZeroAttendanceEmployeeIds: [EMP_37_ID],
+    });
+
+    const rev = await ownerCaller.hrRemediation.reversePaidPayrollItem({
+      runId: Number(novDraft!.id),
+      itemId: Number(emp37Item.id),
+      mode: "CASH_RETURNED",
+      reason: "عكس بند EMP-37 قبل الصرف من مسير معتمد",
+      clientRequestId: "t5-03-unpaid-rev-37",
+    });
+    expect(rev.mode).toBe("UNPAID_ACCRUAL_REVERSAL");
+    expect(rev.runStatusAfter).toBe("approved");
+
+    await expect(
+      ownerCaller.payroll.cancel({
+        id: Number(novDraft!.id),
+        reason: "محاولة إعادة فتح مسير بعد عكس أحد بنوده",
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    // Remaining employees can still be paid without bricking the run
+    const paid = await ownerCaller.payroll.pay({
+      id: Number(novDraft!.id),
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+    });
+    expect(paid?.status).toBe("paid");
+    await assertAllJournalEntriesBalanced();
+  });
+
+  it("T5-04: reversePaidPayrollItem replays idempotently across Baghdad midnight when returnedAt is omitted", async () => {
+    const ownerCaller = makeCaller(await userById(OWNER_ID));
+
+    const novDraft = await ownerCaller.payroll.generate({ period: "2026-11" });
+    const emp37Item = novDraft!.items!.find(
+      (i) => Number(i.employeeId) === EMP_37_ID,
+    )!;
+    await ownerCaller.payroll.approve({
+      id: Number(novDraft!.id),
+      confirmedZeroAttendanceEmployeeIds: [EMP_37_ID],
+    });
+    const novPaid = await ownerCaller.payroll.pay({
+      id: Number(novDraft!.id),
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+    });
+
+    // 2026-11-30T20:59:59Z == 2026-11-30 23:59:59 Asia/Baghdad
+    vi.setSystemTime(new Date("2026-11-30T20:59:59Z"));
+    const first = await ownerCaller.hrRemediation.reversePaidPayrollItem({
+      runId: Number(novPaid!.id),
+      itemId: Number(emp37Item.id),
+      mode: "CASH_RETURNED",
+      cashBucket: "TREASURY",
+      reason: "إرجاع نقدي قبل منتصف ليل بغداد بدون تمرير التاريخ",
+      clientRequestId: "t5-04-baghdad-midnight",
+    });
+    expect(first.replayed).toBe(false);
+
+    // 2026-11-30T21:00:00Z == 2026-12-01 00:00:00 Asia/Baghdad
+    vi.setSystemTime(new Date("2026-11-30T21:00:00Z"));
+    const replay = await ownerCaller.hrRemediation.reversePaidPayrollItem({
+      runId: Number(novPaid!.id),
+      itemId: Number(emp37Item.id),
+      mode: "CASH_RETURNED",
+      cashBucket: "TREASURY",
+      reason: "إرجاع نقدي قبل منتصف ليل بغداد بدون تمرير التاريخ",
+      clientRequestId: "t5-04-baghdad-midnight",
+    });
+    expect(replay.replayed).toBe(true);
+    expect(replay.itemId).toBe(Number(emp37Item.id));
+
+    await assertAllJournalEntriesBalanced();
   });
 });

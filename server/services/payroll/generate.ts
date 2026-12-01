@@ -48,7 +48,7 @@ import { getRun } from "./queries";
 import { encodeTerminationWageCoverage } from "./terminationCoverage";
 import { buildPayrollLegalPolicyEvidence } from "./legalSnapshot";
 import { logAuditTx } from "../auditService";
-import { allocatePenaltyCap, readPenaltySourcesTx, refreshPenaltyStatesTx, savePenaltyAllocationsTx } from "./penaltyAllocations";
+import { allocatePenaltyCap, findLaterActivePenaltyAllocationTx, readPenaltySourcesTx, refreshPenaltyStatesTx, savePenaltyAllocationsTx } from "./penaltyAllocations";
 import {
   findZeroAttendanceExemptEmployeesTx,
   listPendingTerminationsForPeriodTx,
@@ -156,24 +156,7 @@ export async function generatePayroll(period: string, actor: Actor) {
         .for("update");
       const penaltyIds = penaltyAllocations.map((row) => Number(row.penaltyId));
       if (penaltyIds.length) {
-        const [later] = await tx
-          .select({
-            period: payrollRuns.period,
-            penaltyId: payrollPenaltyAllocations.penaltyId,
-          })
-          .from(payrollPenaltyAllocations)
-          .innerJoin(
-            payrollRuns,
-            eq(payrollPenaltyAllocations.runId, payrollRuns.id),
-          )
-          .where(
-            and(
-              inArray(payrollPenaltyAllocations.penaltyId, penaltyIds),
-              sql`${payrollRuns.period} > ${p}`,
-            ),
-          )
-          .for("share")
-          .limit(1);
+        const later = await findLaterActivePenaltyAllocationTx(tx, penaltyIds, p);
         if (later) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",

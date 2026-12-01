@@ -28,6 +28,92 @@ export type PenaltySource = {
   capturedRunIds: number[];
 };
 
+export async function readReversedPenaltyItemKeysTx(
+  tx: Tx,
+  runIds: number[],
+  lock = true,
+): Promise<Set<string>> {
+  const uniqueRunIds = Array.from(new Set(runIds.map(Number).filter(Boolean)));
+  if (!uniqueRunIds.length) return new Set();
+  const query = tx
+    .select({ sourceKey: payrollAccountingEvents.sourceKey })
+    .from(payrollAccountingEvents)
+    .where(
+      and(
+        inArray(payrollAccountingEvents.runId, uniqueRunIds),
+        eq(payrollAccountingEvents.eventKind, "ACCRUAL_REVERSAL"),
+      ),
+    );
+  const rows = lock ? await query.for("share") : await query;
+  return new Set(rows.map((row) => row.sourceKey));
+}
+
+function isPenaltyAllocationActive(
+  row: {
+    runId: number | string;
+    revisionNo: number | string;
+    itemId: number | string;
+    runStatus: string;
+    obligationStatus: string | null;
+  },
+  reversedItemKeys: Set<string>,
+): boolean {
+  if (row.runStatus === "cancelled") return false;
+  if (row.obligationStatus === "REVERSED") return false;
+  return !reversedItemKeys.has(
+    `PAYROLL:ACCRUAL-REV:${Number(row.runId)}:${Number(row.revisionNo)}:${Number(row.itemId)}`,
+  );
+}
+
+/** Check whether any penalty in a draft has an active (non-cancelled, non-reversed) allocation in a later period. */
+export async function findLaterActivePenaltyAllocationTx(
+  tx: Tx,
+  penaltyIds: number[],
+  period: string,
+): Promise<{ period: string; penaltyId: number } | null> {
+  if (!penaltyIds.length) return null;
+  const rows = await tx
+    .select({
+      penaltyId: payrollPenaltyAllocations.penaltyId,
+      runId: payrollPenaltyAllocations.runId,
+      itemId: payrollPenaltyAllocations.itemId,
+      revisionNo: payrollItems.revisionNo,
+      period: payrollRuns.period,
+      runStatus: payrollRuns.status,
+      obligationStatus: payrollObligations.status,
+    })
+    .from(payrollPenaltyAllocations)
+    .innerJoin(payrollRuns, eq(payrollPenaltyAllocations.runId, payrollRuns.id))
+    .innerJoin(payrollItems, eq(payrollPenaltyAllocations.itemId, payrollItems.id))
+    .leftJoin(
+      payrollObligations,
+      and(
+        eq(payrollObligations.itemId, payrollItems.id),
+        eq(payrollObligations.runId, payrollRuns.id),
+        eq(payrollObligations.revisionNo, payrollItems.revisionNo),
+        eq(payrollObligations.kind, "SALARY_NET"),
+      ),
+    )
+    .where(
+      and(
+        inArray(payrollPenaltyAllocations.penaltyId, penaltyIds),
+        sql`${payrollRuns.period} > ${period}`,
+      ),
+    )
+    .orderBy(payrollPenaltyAllocations.id)
+    .for("share");
+  if (!rows.length) return null;
+  const reversedKeys = await readReversedPenaltyItemKeysTx(
+    tx,
+    rows.map((r) => Number(r.runId)),
+    true,
+  );
+  const active = rows.find((row) => isPenaltyAllocationActive(row, reversedKeys));
+  return active
+    ? { period: String(active.period), penaltyId: Number(active.penaltyId) }
+    : null;
+}
+
 /** Current, individually linked reservations, never inferred from legacy APPLIED rows. */
 export async function readPenaltySourcesTx(
   tx: Tx,
@@ -69,22 +155,39 @@ export async function readPenaltySourcesTx(
   const allocationsQuery = tx.select({
     penaltyId: payrollPenaltyAllocations.penaltyId,
     runId: payrollPenaltyAllocations.runId,
+    itemId: payrollPenaltyAllocations.itemId,
+    revisionNo: payrollItems.revisionNo,
     amount: payrollPenaltyAllocations.amount,
     period: payrollRuns.period,
+    runStatus: payrollRuns.status,
     itemRunId: payrollItems.runId,
     itemEmployeeId: payrollItems.employeeId,
     itemSnapshotComplete: payrollItems.penaltySnapshotComplete,
+    obligationStatus: payrollObligations.status,
   }).from(payrollPenaltyAllocations)
     .innerJoin(payrollRuns, eq(payrollPenaltyAllocations.runId, payrollRuns.id))
-    .innerJoin(payrollItems, eq(payrollPenaltyAllocations.itemId, payrollItems.id)).where(inArray(
-    payrollPenaltyAllocations.penaltyId, sources.map((source) => Number(source.id)),
-  )).orderBy(payrollPenaltyAllocations.id);
+    .innerJoin(payrollItems, eq(payrollPenaltyAllocations.itemId, payrollItems.id))
+    .leftJoin(payrollObligations, and(
+      eq(payrollObligations.itemId, payrollItems.id),
+      eq(payrollObligations.runId, payrollRuns.id),
+      eq(payrollObligations.revisionNo, payrollItems.revisionNo),
+      eq(payrollObligations.kind, "SALARY_NET"),
+    ))
+    .where(inArray(
+      payrollPenaltyAllocations.penaltyId, sources.map((source) => Number(source.id)),
+    )).orderBy(payrollPenaltyAllocations.id);
   const allocations = lock ? await allocationsQuery.for("share") : await allocationsQuery;
+  const reversedItemKeys = await readReversedPenaltyItemKeysTx(
+    tx,
+    allocations.map((allocation) => Number(allocation.runId)),
+    lock,
+  );
   return sources.flatMap((source) => {
-    const rows = allocations.filter((allocation) => Number(allocation.penaltyId) === Number(source.id));
-    if (rows.some((row) => !row.itemSnapshotComplete || Number(row.itemRunId) !== Number(row.runId) || Number(row.itemEmployeeId) !== Number(source.employeeId))) {
+    const allRows = allocations.filter((allocation) => Number(allocation.penaltyId) === Number(source.id));
+    if (allRows.some((row) => !row.itemSnapshotComplete || Number(row.itemRunId) !== Number(row.runId) || Number(row.itemEmployeeId) !== Number(source.employeeId))) {
       throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذّر حساب متبقي العقوبة", why: `تخصيص القرار #${source.id} لا يستند إلى لقطة الموظف والمسيّر`, doThis: "راجع تخصيصات القرار قبل متابعة الرواتب" }) });
     }
+    const rows = allRows.filter((row) => isPenaltyAllocationActive(row, reversedItemKeys));
     const hasFuture = rows.some((allocation) => allocation.period > period);
     const hasCurrent = existingRunId != null && rows.some((allocation) => Number(allocation.runId) === existingRunId);
     if (hasFuture && !hasCurrent) {
@@ -214,10 +317,32 @@ export async function assertRunPenaltyAllocationsTx(tx: Tx, runId: number): Prom
   }
   const penaltyIds = Array.from(new Set(rows.map((row) => Number(row.allocation.penaltyId))));
   if (penaltyIds.length) {
-    const all = await tx.select({ penaltyId: payrollPenaltyAllocations.penaltyId, amount: payrollPenaltyAllocations.amount })
-      .from(payrollPenaltyAllocations).where(inArray(payrollPenaltyAllocations.penaltyId, penaltyIds)).for("share");
+    const all = await tx.select({
+      penaltyId: payrollPenaltyAllocations.penaltyId,
+      runId: payrollPenaltyAllocations.runId,
+      itemId: payrollPenaltyAllocations.itemId,
+      revisionNo: payrollItems.revisionNo,
+      amount: payrollPenaltyAllocations.amount,
+      runStatus: payrollRuns.status,
+      obligationStatus: payrollObligations.status,
+    }).from(payrollPenaltyAllocations)
+      .innerJoin(payrollRuns, eq(payrollPenaltyAllocations.runId, payrollRuns.id))
+      .innerJoin(payrollItems, eq(payrollPenaltyAllocations.itemId, payrollItems.id))
+      .leftJoin(payrollObligations, and(
+        eq(payrollObligations.itemId, payrollItems.id),
+        eq(payrollObligations.runId, payrollRuns.id),
+        eq(payrollObligations.revisionNo, payrollItems.revisionNo),
+        eq(payrollObligations.kind, "SALARY_NET"),
+      ))
+      .where(inArray(payrollPenaltyAllocations.penaltyId, penaltyIds)).for("share");
+    const reversedItemKeys = await readReversedPenaltyItemKeysTx(
+      tx,
+      all.map((a) => Number(a.runId)),
+      true,
+    );
+    const activeAll = all.filter((a) => isPenaltyAllocationActive(a, reversedItemKeys));
     for (const row of rows) {
-      const total = all.filter((a) => Number(a.penaltyId) === Number(row.allocation.penaltyId))
+      const total = activeAll.filter((a) => Number(a.penaltyId) === Number(row.allocation.penaltyId))
         .reduce((sum, a) => sum.plus(money(a.amount)), new Decimal(0));
       if (total.gt(money(row.sourceAmount))) throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
         what: "تعذّرت مطابقة استقطاع العقوبة", why: `تجاوزت تخصيصات القرار #${row.allocation.penaltyId} أصل المبلغ`,
@@ -395,6 +520,7 @@ export async function refreshPenaltyStatesTx(tx: Tx, penaltyIds: number[]): Prom
     : [];
   const reversedZeroItemKeys = new Set(zeroAccrualReversals.map((r) => r.sourceKey));
   for (const row of zeroRows) {
+    if (row.runStatus === "cancelled") continue;
     const isItemReversed = reversedZeroItemKeys.has(
       `PAYROLL:ACCRUAL-REV:${Number(row.runId)}:${Number(row.revisionNo)}:${Number(row.itemId)}`,
     );
@@ -417,6 +543,7 @@ export async function refreshPenaltyStatesTx(tx: Tx, penaltyIds: number[]): Prom
       throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذّرت تسوية العقوبة", why: "لا يطابق التخصيص موظف القرار أو مسيّره", doThis: "راجع تفاصيل التخصيص قبل إعادة المحاولة" }) });
     }
     const settled = allocations.filter((row) => {
+      if (row.runStatus === "cancelled") return false;
       if (row.obligationStatus === "REVERSED") return false;
       if (reversedZeroItemKeys.has(`PAYROLL:ACCRUAL-REV:${Number(row.runId)}:${Number(row.revisionNo)}:${Number(row.itemId)}`)) {
         return false;

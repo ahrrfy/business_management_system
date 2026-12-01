@@ -30,7 +30,7 @@ import {
 import { assertPayrollActiveOwnerChecker } from "./settlement";
 import { decodeTerminationWageCoverage } from "./terminationCoverage";
 import { assertCommissionArtifactReadyForPayrollTx } from "../commissions/payrollReadiness";
-import { assertPenaltyCapAtApprovalTx, assertRunPenaltyAllocationsTx, assertZeroNetEvidenceIfPaymentExistsTx, assertZeroNetPenaltySettlementTx, readPenaltySourcesTx, refreshPenaltyStatesTx } from "./penaltyAllocations";
+import { assertPenaltyCapAtApprovalTx, assertRunPenaltyAllocationsTx, assertZeroNetEvidenceIfPaymentExistsTx, assertZeroNetPenaltySettlementTx, findLaterActivePenaltyAllocationTx, readPenaltySourcesTx, refreshPenaltyStatesTx } from "./penaltyAllocations";
 import { syncAllAdvancesForDraftRunTx } from "./syncAdvances";
 import {
   listPendingAdvanceReceiptsForPeriodTx,
@@ -679,11 +679,7 @@ export async function cancelRun(
         .from(payrollPenaltyAllocations).where(eq(payrollPenaltyAllocations.runId, id)).for("update");
       const penaltyIds = penaltyAllocations.map((row) => Number(row.penaltyId));
       if (penaltyIds.length) {
-        const [later] = await tx.select({ period: payrollRuns.period, penaltyId: payrollPenaltyAllocations.penaltyId })
-          .from(payrollPenaltyAllocations)
-          .innerJoin(payrollRuns, eq(payrollPenaltyAllocations.runId, payrollRuns.id))
-          .where(and(inArray(payrollPenaltyAllocations.penaltyId, penaltyIds), sql`${payrollRuns.period} > ${run.period}`))
-          .for("share").limit(1);
+        const later = await findLaterActivePenaltyAllocationTx(tx, penaltyIds, run.period);
         if (later) throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
           what: "تعذّر حذف مسودة الرواتب",
           why: `للعقوبة #${later.penaltyId} تخصيص في مسيّر لاحق (${later.period})`,

@@ -755,4 +755,45 @@ describe("M1 Iteration 2 behavioral invariants (F2 & F5)", () => {
     expect(state.lockTrace[0]).toBe("lockBranchMonthCloseGate");
     expect(state.lockTrace[1]).toBe("lockCashSourceForUpdate");
   });
+
+  it("T5-02a: DISBURSE_LATE (DRAWER) locks monthCloseGate and CashSource (shifts) strictly BEFORE users FOR SHARE", async () => {
+    state.tables.employeeLoanRequests.push({
+      id: 84,
+      employeeId: 5,
+      branchId: 1,
+      amount: "20000.00",
+      installmentsCount: 1,
+      monthlyDeduction: "20000.00",
+      payrollPeriod: "2026-11",
+      clientRequestId: "nov-84",
+      reason: "سلفة متأخرة من الدرج",
+      status: "APPROVED",
+      receiptId: null,
+      advanceId: null,
+      createdById: 2,
+    });
+    state.lockTrace = [];
+    state.forLockTrace = [];
+
+    const res = await resolveExpiredLoanRequest(ownerActor, {
+      loanRequestId: 84,
+      action: "DISBURSE_LATE",
+      reason: "صرف متأخر بموافقة المالك من الدرج",
+      cashBucket: "DRAWER",
+      targetMode: "OTHER_DEDUCTION",
+      clientRequestId: "t5-02a-drawer-late",
+    });
+
+    expect(res.status).toBe("DISBURSED");
+    expect(state.lockTrace[0]).toBe("lockBranchMonthCloseGate");
+    expect(state.lockTrace[1]).toBe("lockCashSourceForUpdate");
+    const userShareIdx = state.forLockTrace.indexOf("users:share");
+    const firstEmployeeIdx = state.forLockTrace.findIndex((e) =>
+      e.startsWith("employees:"),
+    );
+    expect(userShareIdx).toBeGreaterThanOrEqual(0);
+    if (firstEmployeeIdx >= 0) {
+      expect(userShareIdx).toBeLessThan(firstEmployeeIdx);
+    }
+  });
 });

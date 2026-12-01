@@ -420,12 +420,14 @@ export async function resolveExpiredLoanRequest(
   const currentPeriod = baghdadToday().slice(0, 7);
 
   return withTx(async (tx) => {
-    await assertOperationAuthorityTx(
-      tx,
-      actor,
-      "hrEnterprise.loans.resolveExpired",
-      currentHrWriteAllowed,
-    );
+    if (input.action !== "DISBURSE_LATE") {
+      await assertOperationAuthorityTx(
+        tx,
+        actor,
+        "hrEnterprise.loans.resolveExpired",
+        currentHrWriteAllowed,
+      );
+    }
 
     const [preview] = await tx
       .select()
@@ -444,7 +446,8 @@ export async function resolveExpiredLoanRequest(
     }
     resolveScopedBranchId(actor, Number(preview.branchId));
 
-    // الإجراءان DISBURSE_LATE و RECOVER_HANDED_CASH محصوران بمالك النظام النشط قبل أي فحص replay
+    // الإجراءان DISBURSE_LATE و RECOVER_HANDED_CASH محصوران بمالك النظام النشط قبل أي فحص replay.
+    // لـ DISBURSE_LATE نجري فحصاً غير قافل هنا ثم نثبّت أقفال users FOR SHARE بعد قفل مصدر النقد (CashSource -> Users SHARE).
     if (
       input.action === "DISBURSE_LATE" ||
       input.action === "RECOVER_HANDED_CASH"
@@ -452,7 +455,7 @@ export async function resolveExpiredLoanRequest(
       const resolvedOwner = await resolveApprovalActor(
         tx,
         { ...actor, branchId: actor.branchId ?? Number(preview.branchId) },
-        { current: true },
+        { current: input.action === "RECOVER_HANDED_CASH" },
       );
       if (!resolvedOwner.isOwner) {
         throw new TRPCError({
@@ -538,6 +541,14 @@ export async function resolveExpiredLoanRequest(
             .where(eq(accountingEntries.dedupeKey, dedupeKey))
             .limit(1);
           if (entry) {
+            if (input.action === "DISBURSE_LATE") {
+              await assertOperationAuthorityTx(
+                tx,
+                actor,
+                "hrEnterprise.loans.resolveExpired",
+                currentHrWriteAllowed,
+              );
+            }
             return {
               id: Number(preview.id),
               advanceId: Number(preview.advanceId),
@@ -769,23 +780,13 @@ export async function resolveExpiredLoanRequest(
           branchIds: [branchId],
           operation: "صرف متأخر لسلفة منتهية الشهر من الخزينة",
         });
+        await assertOperationAuthorityTx(
+          tx,
+          actor,
+          "hrEnterprise.loans.resolveExpired",
+          currentHrWriteAllowed,
+        );
       } else {
-        const [owner] = await tx
-          .select({ id: users.id, isActive: users.isActive, isOwner: users.isOwner })
-          .from(users)
-          .where(eq(users.id, actor.userId))
-          .for("share")
-          .limit(1);
-        if (!owner?.isActive || !owner.isOwner) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: appErrorMessage({
-              what: "غير مصرّح بالصرف المتأخر",
-              why: "يلزم حساب مالك نشط لتنفيذ الصرف المتأخر لسلفة منتهية الشهر",
-              doThis: "تأكد من تفعيل حساب المالك وأعد المحاولة",
-            }),
-          });
-        }
         shiftId = await requireOpenShiftIdTx(
           tx,
           actor.userId,
@@ -809,6 +810,28 @@ export async function resolveExpiredLoanRequest(
               what: "تعذّر الصرف من درج مستخدم آخر",
               why: "الوردية المفتوحة لا تتبع حساب المنفذ الحالي",
               doThis: "افتح ورديتك الخاصة أو اختر الخزينة",
+            }),
+          });
+        }
+        await assertOperationAuthorityTx(
+          tx,
+          actor,
+          "hrEnterprise.loans.resolveExpired",
+          currentHrWriteAllowed,
+        );
+        const [owner] = await tx
+          .select({ id: users.id, isActive: users.isActive, isOwner: users.isOwner })
+          .from(users)
+          .where(eq(users.id, actor.userId))
+          .for("share")
+          .limit(1);
+        if (!owner?.isActive || !owner.isOwner) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "غير مصرّح بالصرف المتأخر",
+              why: "يلزم حساب مالك نشط لتنفيذ الصرف المتأخر لسلفة منتهية الشهر",
+              doThis: "تأكد من تفعيل حساب المالك وأعد المحاولة",
             }),
           });
         }

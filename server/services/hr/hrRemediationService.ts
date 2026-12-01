@@ -42,8 +42,8 @@ import {
   type ReversePayrollItemResult,
 } from "../payroll/itemRemediation";
 import { findZeroAttendanceExemptEmployeesTx } from "../payroll/readinessChecks";
-import { assertPayrollActiveOwnerChecker } from "../payroll/settlement";
 import {
+  acquireTerminationLocksTx,
   completeTerminationTx,
   reconcileTerminationWage,
   type PromotionActor,
@@ -1303,19 +1303,28 @@ export async function remediateRetroactiveTerminationAndPayroll(
       }
     }
 
-    // Strict global lock order: CashSource -> users SHARE -> employees -> employeeTerminations -> payrollRuns
+    // Strict global lock order: CashSource -> shifts SHARE -> users (SHARE/UPDATE) -> employees FOR UPDATE -> employeeTerminations -> payrollRuns
     const fullActor: PromotionActor = {
       ...actor,
       branchId: actor.branchId ?? null,
     };
-    await assertPayrollActiveOwnerChecker(
-      tx,
-      { ...actor, branchId: actor.branchId ?? 0 },
-      [],
-      "المعالجة التصحيحية لإنهاء الخدمة بأثر رجعي",
-    );
-
     const scope = companyBranchScope(fullActor);
+    const termLocks = await acquireTerminationLocksTx(
+      tx,
+      input.employeeId,
+      actor.userId,
+      scope,
+    );
+    if (!termLocks.recognizer?.isActive || !termLocks.recognizer.isOwner) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "المعالجة التصحيحية محصورة بحساب مالك النظام النشط",
+          why: "المعالجة التصحيحية لإنهاء الخدمة بأثر رجعي تتطلب صلاحية المالك النشط",
+          doThis: "سجّل الدخول بحساب مالك نشط لتنفيذ هذه المعالجة",
+        }),
+      });
+    }
     const [lockedEmp] = await tx
       .select()
       .from(employees)
@@ -1327,7 +1336,6 @@ export async function remediateRetroactiveTerminationAndPayroll(
             : eq(employees.branchId, scope.branchId),
         ),
       )
-      .for("update")
       .limit(1);
     if (!lockedEmp) {
       throw new TRPCError({
@@ -1607,6 +1615,7 @@ export async function remediateRetroactiveTerminationAndPayroll(
           prelockedCashSource: cashSpecByItemId.get(itemId) ?? null,
           prelockedRun,
           prelockedEmployee: lockedEmp,
+          prelockedActorVerified: true,
         },
       );
       reversedItems.push(reversed);
@@ -1620,7 +1629,7 @@ export async function remediateRetroactiveTerminationAndPayroll(
       terminationId,
       input.employeeId,
       { ...fullActor, isOwner: true, role: "admin" },
-      { skipRetroactivePayrollRunIds: reversedRunIds },
+      { skipRetroactivePayrollRunIds: reversedRunIds, prelockedLocks: termLocks },
     );
 
     await recordIdempotencyKey(

@@ -382,17 +382,20 @@ export async function reversePayrollItemTx(
     prelockedCashSource?: CashSourceLockSpec | null;
     prelockedRun?: typeof payrollRuns.$inferSelect;
     prelockedEmployee?: typeof employees.$inferSelect;
+    prelockedActorVerified?: boolean;
   },
 ): Promise<ReversePayrollItemResult> {
   const reason = validateReason(input.reason);
   validateActualYmd(input.returnedAt, "تاريخ المعالجة");
 
-  await assertPayrollActiveOwnerChecker(
-    tx,
-    actor,
-    [],
-    "معالجة بند مسيّر رواتب",
-  );
+  if (!options?.prelockedActorVerified) {
+    await assertPayrollActiveOwnerChecker(
+      tx,
+      actor,
+      [],
+      "معالجة بند مسيّر رواتب",
+    );
+  }
 
   let run = options?.prelockedRun;
   if (!run) {
@@ -732,6 +735,7 @@ export async function reversePayrollItemTx(
       {
         prelockedCash: options?.prelockedCashSource ?? null,
         skipRunStatusReset: true,
+        prelockedActorVerified: options?.prelockedActorVerified,
       },
     );
     salaryReturnEventId = returnRes.eventId;
@@ -943,7 +947,7 @@ export async function reverseOrAdjustPaidPayrollItem(
       mode: input.mode,
       cashBucket: input.mode === "CASH_RETURNED" ? input.cashBucket ?? null : null,
       shiftId: input.mode === "CASH_RETURNED" ? input.shiftId ?? null : null,
-      returnedAt: input.mode === "CASH_RETURNED" ? returnedYmd : null,
+      returnedAt: input.mode === "CASH_RETURNED" ? input.returnedAt ?? null : null,
       referenceNumber: input.referenceNumber?.trim() || null,
     });
 
@@ -1142,6 +1146,7 @@ export async function reverseOrAdjustPaidPayrollItem(
       prelockedCashSource,
       prelockedRun: lockedRun,
       prelockedEmployee: lockedEmployee,
+      prelockedActorVerified: true,
     });
 
     await recordIdempotencyKey(

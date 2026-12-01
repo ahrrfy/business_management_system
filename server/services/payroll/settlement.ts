@@ -954,6 +954,7 @@ export interface ReturnSalaryPaymentTxOptions {
     shiftId: number | null;
   } | null;
   skipRunStatusReset?: boolean;
+  prelockedActorVerified?: boolean;
 }
 
 function validateReturnReason(raw: string): string {
@@ -1002,12 +1003,14 @@ export async function returnSalaryPaymentTx(
       message: "حدث دفع الراتب غير موجود.",
     });
   }
-  await assertPayrollActiveOwnerChecker(
-    tx,
-    actor,
-    [original.event.createdBy],
-    "إعادة راتب مدفوع",
-  );
+  if (!options?.prelockedActorVerified) {
+    await assertPayrollActiveOwnerChecker(
+      tx,
+      actor,
+      [original.event.createdBy],
+      "إعادة راتب مدفوع",
+    );
+  }
   await verifyApprovalSnapshotIfPresentTx(tx, original.run);
   await assertRunPenaltyAllocationsTx(tx, Number(original.run.id));
   await assertZeroNetPenaltySettlementTx(tx, original.run);

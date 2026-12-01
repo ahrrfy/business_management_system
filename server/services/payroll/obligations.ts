@@ -684,6 +684,30 @@ export async function reopenPayrollAccrualTx(
         "لا يمكن إعادة المسيّر لمسودة قبل إعادة كل راتب/تحويل قانوني فعلياً وإثباته بإيصال.",
     });
   }
+  const hasReversedObligation = obligations.some(
+    (obligation) => obligation.status === "REVERSED",
+  );
+  const [existingItemReversal] = await tx
+    .select({ id: payrollAccountingEvents.id })
+    .from(payrollAccountingEvents)
+    .where(
+      and(
+        eq(payrollAccountingEvents.runId, runId),
+        eq(payrollAccountingEvents.revisionNo, revisionNo),
+        eq(payrollAccountingEvents.eventKind, "ACCRUAL_REVERSAL"),
+      ),
+    )
+    .limit(1);
+  if (hasReversedObligation || existingItemReversal) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "لا يمكن إعادة فتح مسيّر رواتب يحتوي على بنود معكوسة فردياً",
+        why: "تم عكس بند موظف واحد أو أكثر في هذه المراجعة مسبقاً، وإعادة الفتح قد تعيد إدراج البند المعكوس في المسودة",
+        doThis: "استكمل معالجة البنود المتبقية عبر مسار عكس البند الفردي دون إعادة فتح المسيّر الكامل",
+      }),
+    });
+  }
   const frozen = await verifyApprovalSnapshotTx(tx, input.run);
   const accrualEvents = await tx
     .select()
