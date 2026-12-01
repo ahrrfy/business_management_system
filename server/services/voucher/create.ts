@@ -34,6 +34,7 @@ import { openShiftIdTx, shiftIdForCashTx } from "../shiftService";
 import {
   assertNonPhysicalOutReceipt,
   lockMaterializedCashReceiptSourceForWrite,
+  type LockedCashSource,
 } from "../cash/cashAvailability";
 import { assertInboundPaymentMethodEnabled } from "../inboundPaymentPolicy";
 import type { Tx } from "../../db";
@@ -493,6 +494,19 @@ export function parseSystemPaymentRequest(
  * من مالك نشط مختلف عبر approveVoucher() هو منفذ الأثر المالي الوحيد (SOD).
  * سند القبض يحتفظ بسياسة الاعتماد القائمة.
  */
+export interface PrelockedVoucherContext {
+  monthCloseGateBranchId?: number;
+  actor?: {
+    userId: number;
+    role: string;
+    branchId: number | null;
+    isOwner: boolean;
+    isActive: boolean;
+    accessExpiresAt?: Date | null;
+  };
+  treasuryCashSources?: readonly LockedCashSource[];
+}
+
 export async function createVoucherTx(
   tx: Tx,
   input: VoucherInput,
@@ -505,6 +519,8 @@ export async function createVoucherTx(
     deferOwnerAutoApproval?: boolean;
     /** إذن تجاوز صريح للمقاصة بين الفروع عبر بروتوكول نظامي معتمد (VULN-FIN-02). */
     allowInterBranchClearing?: boolean;
+    /** أقفال مسبقة (بوابة الإقفال، الفاعل، مصدر النقد) لمنع انعكاس القفل بعد employees. */
+    prelockedContext?: PrelockedVoucherContext;
   },
 ): Promise<VoucherResult> {
   const normalizedReferenceNumber = input.referenceNumber?.trim() || null;
@@ -1032,7 +1048,9 @@ export async function createVoucherTx(
 
   // بوابة الفرع تتسلسل مع اعتماد إقفال الشركة. نعيد فحص تاريخ السند بعد نيلها حتى لا
   // يُنشأ PENDING_APPROVAL بأثر رجعي بعد أن التزم القفل في أثناء الانتظار.
-  await lockBranchMonthCloseGate(tx, input.branchId);
+  if (options?.prelockedContext?.monthCloseGateBranchId !== input.branchId) {
+    await lockBranchMonthCloseGate(tx, input.branchId);
+  }
   await assertPeriodOpen(tx, utcDayStart(voucherDate));
 
   const voucherNumber = await nextVoucherNumber(
@@ -1042,12 +1060,20 @@ export async function createVoucherTx(
   );
   // المسار الأول — الدستور المالي: سند القبض التشغيلي ينفذ مباشرةً في درج الكاشير المستلم الفعلي.
   // بوابات الاعتماد محصورة في الصرف (خروج مال MONEY_OUT) والطلبات النظامية (محو أثر ERASE_EFFECT).
-  const actorAuthority = await loadCurrentOperationalAuthorityTx(
-    tx,
-    actor.userId,
-  );
+  const prelockedActor = options?.prelockedContext?.actor;
+  const hasPrelockedActiveOwner =
+    prelockedActor != null &&
+    prelockedActor.userId === Number(actor.userId) &&
+    prelockedActor.isActive &&
+    prelockedActor.isOwner &&
+    (prelockedActor.accessExpiresAt == null ||
+      prelockedActor.accessExpiresAt.getTime() > Date.now());
+  const actorAuthority = hasPrelockedActiveOwner
+    ? null
+    : await loadCurrentOperationalAuthorityTx(tx, actor.userId);
   const exceedsPaymentVoucherCap =
     direction === "OUT" &&
+    actorAuthority != null &&
     !actorAuthority.isOwner &&
     !isPaymentVoucherWithinCap(toDbMoney(money(input.amount)), actorAuthority.caps);
   const needsApproval =
@@ -1055,7 +1081,9 @@ export async function createVoucherTx(
     exceedsPaymentVoucherCap ||
     forcePendingApproval ||
     options?.systemRequest != null;
-  const resolvedActor = await resolveApprovalActor(tx, actor);
+  const resolvedActor = hasPrelockedActiveOwner
+    ? { ...actor, isOwner: true }
+    : await resolveApprovalActor(tx, actor);
   const ownerApprovalPlan = planApproval({
     actor: resolvedActor,
     trigger: voucherApprovalTrigger(
@@ -1377,13 +1405,19 @@ export async function createVoucherTx(
     // الاستيراد الديناميكي يمنع دورة create ⇄ approval وقت تهيئة الوحدات؛ الاعتماد نفسه
     // يجري داخل tx الحالية، لذلك لا يمكن أن يبقى طلب المالك معلّقاً إذا فشل الأثر المالي.
     const { approveVoucherTx } = await import("./approval");
+    const approvalOptions = {
+      ...((supplierBookPlan || input.allowSupplierOverpay) && input.supplierCashSource
+        ? { cashSource: input.supplierCashSource }
+        : {}),
+      ...(options?.prelockedContext
+        ? { prelockedContext: options.prelockedContext }
+        : {}),
+    };
     const approval = await approveVoucherTx(
       tx,
       receiptId,
       resolvedActor,
-      (supplierBookPlan || input.allowSupplierOverpay) && input.supplierCashSource
-        ? { cashSource: input.supplierCashSource }
-        : undefined,
+      Object.keys(approvalOptions).length > 0 ? approvalOptions : undefined,
     );
     if (approval.balanceBefore != null) resultBalanceBefore = approval.balanceBefore;
     if (approval.balanceAfter != null) resultBalanceAfter = approval.balanceAfter;
@@ -1470,6 +1504,7 @@ export async function createSystemPaymentRequestTx(
   input: Omit<VoucherInput, "voucherType">,
   actor: Actor,
   request: SystemPaymentRequest,
+  options?: { prelockedContext?: PrelockedVoucherContext },
 ): Promise<VoucherResult> {
   const result = await createVoucherTx(
     tx,
@@ -1477,6 +1512,9 @@ export async function createSystemPaymentRequestTx(
     actor,
     {
       systemRequest: request,
+      ...(options?.prelockedContext
+        ? { prelockedContext: options.prelockedContext }
+        : {}),
     },
   );
   // ن-٢-هـ (Codex ٢٩/٨): إشعارُ المُعتمِدين مركزيّاً هنا — كلّ مسارٍ يُنشئ سنداً

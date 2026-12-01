@@ -88,6 +88,7 @@ import {
   parseTerminationSettlementReference,
   parseSystemPaymentRequest,
   terminationSettlementReference,
+  type PrelockedVoucherContext,
   type SystemPaymentRequest,
 } from "./create";
 import {
@@ -546,6 +547,7 @@ export interface ApproveVoucherOptions {
     mode: "DRAWER" | "TREASURY";
     shiftId?: number | null;
   };
+  prelockedContext?: PrelockedVoucherContext;
 }
 
 export async function approveVoucher(
@@ -901,6 +903,10 @@ export async function approveVoucherTx(
             Number(linkedTransferPreview.toBranchId),
           ]
         : [source.branchId];
+      const prelockedActor =
+        options?.prelockedContext?.actor?.userId === Number(actor.userId)
+          ? options.prelockedContext.actor
+          : undefined;
       externalTreasuryApproval = await authorizeExternalTreasuryDisbursement(
         tx,
         {
@@ -913,6 +919,18 @@ export async function approveVoucherTx(
           operation: cancellationOriginalPreview
             ? "اعتماد إلغاء سند قبض نقدي"
             : "اعتماد سند الصرف النقدي",
+          ...(options?.prelockedContext?.treasuryCashSources
+            ? { prelockedTreasurySources: options.prelockedContext.treasuryCashSources }
+            : {}),
+          ...(prelockedActor
+            ? {
+                prelockedActiveOwner: {
+                  userId: prelockedActor.userId,
+                  isActive: prelockedActor.isActive,
+                  isOwner: prelockedActor.isOwner,
+                },
+              }
+            : {}),
         },
       );
       if (systemRequestPreview?.kind === "EXCHANGE_IQD_DEPOSIT") {
@@ -1029,12 +1047,25 @@ export async function approveVoucherTx(
   }
   // قفل مشاركة يكفي لتثبيت isActive/isOwner حتى نهاية المعاملة، ويبقى متوافقاً
   // مع FK createdBy في كتّاب النقد الآخرين. الترتيب الحاكم للنقد: source → user SHARE → receipt.
-  const [approver] = await tx
-    .select()
-    .from(users)
-    .where(eq(users.id, actor.userId))
-    .for("share")
-    .limit(1);
+  const prelockedApprover =
+    options?.prelockedContext?.actor?.userId === Number(actor.userId)
+      ? options.prelockedContext.actor
+      : undefined;
+  const approver = prelockedApprover
+    ? {
+        isActive: prelockedApprover.isActive,
+        isOwner: prelockedApprover.isOwner,
+        role: prelockedApprover.role,
+        branchId: prelockedApprover.branchId,
+      }
+    : (
+        await tx
+          .select()
+          .from(users)
+          .where(eq(users.id, actor.userId))
+          .for("share")
+          .limit(1)
+      )[0];
   if (!approver?.isActive || !approver.isOwner) {
     throw new TRPCError({
       code: "FORBIDDEN",

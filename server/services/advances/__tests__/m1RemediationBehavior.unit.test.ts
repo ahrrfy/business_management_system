@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
   },
   lockTrace: [] as string[],
   forLockTrace: [] as string[],
+  orderedEvents: [] as string[],
   onBeforeLoanRequestLock: null as null | (() => void),
   actorIsOwner: true,
   actorUserId: 1,
@@ -120,6 +121,7 @@ function makeFakeTx(): Tx {
             },
             for(mode?: string) {
               state.forLockTrace.push(`${tableName}:${mode ?? "update"}`);
+              state.orderedEvents.push(`${tableName}:${mode ?? "update"}`);
               if (
                 tableName === "employeeLoanRequests" &&
                 mode === "update" &&
@@ -230,12 +232,15 @@ vi.mock("../../tx", async (importOriginal) => ({
 
 vi.mock("../../authorization/operationAuthority", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../authorization/operationAuthority")>()),
-  assertOperationAuthorityTx: vi.fn(async () => ({
-    userId: state.actorUserId,
-    isOwner: state.actorIsOwner,
-    isActive: true,
-    resolvedPermissions: { hr: "FULL" },
-  })),
+  assertOperationAuthorityTx: vi.fn(async () => {
+    state.orderedEvents.push("assertOperationAuthorityTx");
+    return {
+      userId: state.actorUserId,
+      isOwner: state.actorIsOwner,
+      isActive: true,
+      resolvedPermissions: { hr: "FULL" },
+    };
+  }),
 }));
 
 vi.mock("../../authorization/currentOperationalAuthority", () => ({
@@ -247,15 +252,21 @@ vi.mock("../../authorization/currentOperationalAuthority", () => ({
 
 vi.mock("../../approval/ownerGate", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../approval/ownerGate")>()),
-  resolveApprovalActor: vi.fn(async (_tx, actor: Actor) => ({
-    userId: actor.userId,
-    isOwner: Boolean(actor.isOwner),
-  })),
+  resolveApprovalActor: vi.fn(async (_tx, actor: Actor, opts?: { current?: boolean }) => {
+    if (opts?.current) {
+      state.orderedEvents.push("resolveApprovalActor:current");
+    }
+    return {
+      userId: actor.userId,
+      isOwner: Boolean(actor.isOwner),
+    };
+  }),
 }));
 
 vi.mock("../../reports/monthCloseGate", () => ({
   lockBranchMonthCloseGate: vi.fn(async () => {
     state.lockTrace.push("lockBranchMonthCloseGate");
+    state.orderedEvents.push("lockBranchMonthCloseGate");
   }),
 }));
 
@@ -795,5 +806,46 @@ describe("M1 Iteration 2 behavioral invariants (F2 & F5)", () => {
     if (firstEmployeeIdx >= 0) {
       expect(userShareIdx).toBeLessThan(firstEmployeeIdx);
     }
+  });
+
+  it("T5-02e (RECOVER_HANDED_CASH): locks monthCloseGate strictly BEFORE users FOR SHARE and employees FOR UPDATE", async () => {
+    state.tables.employeeLoanRequests.push({
+      id: 85,
+      employeeId: 5,
+      branchId: 1,
+      amount: "20000.00",
+      installmentsCount: 1,
+      monthlyDeduction: "20000.00",
+      payrollPeriod: "2026-11",
+      clientRequestId: "nov-85",
+      reason: "استرداد سلفة منتهية مصروفة مسبقاً",
+      status: "APPROVED",
+      receiptId: null,
+      advanceId: null,
+      createdById: 2,
+    });
+    state.lockTrace = [];
+    state.forLockTrace = [];
+    state.orderedEvents = [];
+
+    const res = await resolveExpiredLoanRequest(ownerActor, {
+      loanRequestId: 85,
+      action: "RECOVER_HANDED_CASH",
+      reason: "إقرار المالك باستلام الموظف للنقد في شهر 2026-11",
+      clientRequestId: "t5-02e-recover-order",
+    });
+
+    expect(res.status).toBe("DISBURSED");
+    const gateIdx = state.orderedEvents.indexOf("lockBranchMonthCloseGate");
+    const authIdx = state.orderedEvents.indexOf("assertOperationAuthorityTx");
+    const ownerCurIdx = state.orderedEvents.indexOf("resolveApprovalActor:current");
+    const empIdx = state.orderedEvents.indexOf("employees:update");
+    const lrIdx = state.orderedEvents.indexOf("employeeLoanRequests:update");
+    expect(gateIdx).toBe(0);
+    expect(authIdx).toBeGreaterThan(gateIdx);
+    expect(ownerCurIdx).toBeGreaterThan(gateIdx);
+    expect(empIdx).toBeGreaterThan(authIdx);
+    expect(empIdx).toBeGreaterThan(ownerCurIdx);
+    expect(lrIdx).toBeGreaterThan(empIdx);
   });
 });

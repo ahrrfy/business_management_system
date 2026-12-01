@@ -27,7 +27,12 @@ import { extractInsertId } from "../lib/insertId";
 import Decimal from "decimal.js";
 import { money, round2, toDbMoney } from "./money";
 import { getEmployeeStatement } from "./hr/employeeStatement";
-import { createSystemPaymentRequestTx } from "./voucher/create";
+import { lockCashSourceForUpdate, type LockedCashSource } from "./cash/cashAvailability";
+import { lockBranchMonthCloseGate } from "./reports/monthCloseGate";
+import {
+  createSystemPaymentRequestTx,
+  type PrelockedVoucherContext,
+} from "./voucher/create";
 import {
   wageProfileColumns,
   wageProfileOf,
@@ -719,7 +724,14 @@ export interface RetroactivePayrollConflictCause {
 
 export interface TerminationPrelockedLocks {
   openShifts: Array<{ id: number; branchId: number; openedAt: Date }>;
-  recognizer: { id: number; isOwner: boolean; isActive: boolean } | null;
+  recognizer: {
+    id: number;
+    role: string;
+    branchId: number | null;
+    isOwner: boolean;
+    isActive: boolean;
+    accessExpiresAt: Date | null;
+  } | null;
   linkedUser: { id: number; role: string; isOwner: boolean; isActive: boolean } | null;
   hasOtherActiveAdmin: boolean;
   employee: {
@@ -735,7 +747,7 @@ export interface TerminationPrelockedLocks {
 
 /**
  * ترتيب الأقفال الصارم لإنهاء الخدمة:
- *   shifts FOR SHARE -> users (SHARE للفاعل / UPDATE للموظف والبديل عند الحاجة) -> employees FOR UPDATE
+ *   shifts FOR SHARE -> users (تصاعدياً بالمعرّف، قفل واحد لكل صف بلا ترقية S->X) -> employees FOR UPDATE
  * يمنع أي انعكاس قفل مع معاملات الرواتب أو السلف أو الدرج.
  */
 export async function acquireTerminationLocksTx(
@@ -782,73 +794,133 @@ export async function acquireTerminationLocksTx(
           .for("share")
       : [];
 
-  const lockRecognizer = async (): Promise<TerminationPrelockedLocks["recognizer"]> => {
-    const [row] = await tx
-      .select({ id: users.id, isOwner: users.isOwner, isActive: users.isActive })
-      .from(users)
-      .where(eq(users.id, actorUserId))
-      .for("share")
-      .limit(1);
-    return row ? { id: Number(row.id), isOwner: Boolean(row.isOwner), isActive: Boolean(row.isActive) } : null;
-  };
-  const lockLinkedUser = async (): Promise<TerminationPrelockedLocks["linkedUser"]> => {
-    if (previewUserId == null) return null;
-    const [row] = await tx
-      .select({
-        id: users.id,
-        role: users.role,
-        isOwner: users.isOwner,
-        isActive: users.isActive,
-      })
-      .from(users)
-      .where(eq(users.id, previewUserId))
-      .for("update")
-      .limit(1);
-    return row
-      ? {
-          id: Number(row.id),
-          role: String(row.role),
-          isOwner: Boolean(row.isOwner),
-          isActive: Boolean(row.isActive),
-        }
-      : null;
-  };
-
-  let recognizer: TerminationPrelockedLocks["recognizer"] = null;
-  let linkedUser: TerminationPrelockedLocks["linkedUser"] = null;
-  if (previewUserId != null && previewUserId === actorUserId) {
-    linkedUser = await lockLinkedUser();
-    recognizer = linkedUser
-      ? {
-          id: linkedUser.id,
-          isOwner: linkedUser.isOwner,
-          isActive: linkedUser.isActive,
-        }
-      : null;
-  } else if (previewUserId != null && previewUserId < actorUserId) {
-    linkedUser = await lockLinkedUser();
-    recognizer = await lockRecognizer();
-  } else {
-    recognizer = await lockRecognizer();
-    linkedUser = await lockLinkedUser();
-  }
-
-  let hasOtherActiveAdmin = true;
-  if (linkedUser?.isActive && linkedUser.role === "admin" && linkedUser.id !== Number(actorUserId)) {
-    const [otherAdmin] = await tx
+  // قراءة تمهيدية غير قافلة لحساب الموظف وأول مدير نشط بديل، ثم قفل كافة معرفات users
+  // المميزة بترتيب تصاعدي صارم وبقفل واحد لكل صف (FOR UPDATE أو FOR SHARE) بلا ترقية S -> X.
+  const actorUserIdNum = Number(actorUserId);
+  const [linkedUserPreview] =
+    previewUserId != null
+      ? await tx
+          .select({ id: users.id, role: users.role, isActive: users.isActive })
+          .from(users)
+          .where(eq(users.id, previewUserId))
+          .limit(1)
+      : [];
+  let candidateOtherAdminId: number | null = null;
+  if (
+    linkedUserPreview?.isActive &&
+    linkedUserPreview.role === "admin" &&
+    Number(linkedUserPreview.id) !== actorUserIdNum
+  ) {
+    const [otherAdminPreview] = await tx
       .select({ id: users.id })
       .from(users)
       .where(
         and(
           eq(users.role, "admin"),
           eq(users.isActive, true),
-          ne(users.id, linkedUser.id),
+          ne(users.id, Number(linkedUserPreview.id)),
         ),
       )
       .orderBy(asc(users.id))
-      .for("update")
       .limit(1);
-    hasOtherActiveAdmin = Boolean(otherAdmin);
+    candidateOtherAdminId = otherAdminPreview ? Number(otherAdminPreview.id) : null;
+  }
+
+  const userIdsToLock = Array.from(
+    new Set(
+      [actorUserIdNum, previewUserId, candidateOtherAdminId].filter(
+        (uid): uid is number => uid != null,
+      ),
+    ),
+  ).sort((a, b) => a - b);
+
+  let recognizer: TerminationPrelockedLocks["recognizer"] = null;
+  let linkedUser: TerminationPrelockedLocks["linkedUser"] = null;
+  let lockedCandidateOtherAdmin: { id: number; role: string; isActive: boolean } | null =
+    null;
+
+  for (const uid of userIdsToLock) {
+    const needsExclusive =
+      uid === previewUserId || uid === candidateOtherAdminId;
+    const query = tx
+      .select({
+        id: users.id,
+        role: users.role,
+        branchId: users.branchId,
+        isOwner: users.isOwner,
+        isActive: users.isActive,
+        accessExpiresAt: users.accessExpiresAt,
+      })
+      .from(users)
+      .where(eq(users.id, uid));
+    const [row] = await (needsExclusive ? query.for("update") : query.for("share")).limit(1);
+
+    if (uid === actorUserIdNum) {
+      recognizer = row
+        ? {
+            id: Number(row.id),
+            role: String(row.role),
+            branchId: row.branchId == null ? null : Number(row.branchId),
+            isOwner: Boolean(row.isOwner),
+            isActive: Boolean(row.isActive),
+            accessExpiresAt: row.accessExpiresAt ?? null,
+          }
+        : null;
+    }
+    if (uid === previewUserId) {
+      linkedUser = row
+        ? {
+            id: Number(row.id),
+            role: String(row.role),
+            isOwner: Boolean(row.isOwner),
+            isActive: Boolean(row.isActive),
+          }
+        : null;
+    }
+    if (uid === candidateOtherAdminId) {
+      lockedCandidateOtherAdmin = row
+        ? {
+            id: Number(row.id),
+            role: String(row.role),
+            isActive: Boolean(row.isActive),
+          }
+        : null;
+    }
+  }
+
+  let hasOtherActiveAdmin = true;
+  if (
+    linkedUser?.isActive &&
+    linkedUser.role === "admin" &&
+    linkedUser.id !== actorUserIdNum
+  ) {
+    if (!(linkedUserPreview?.isActive && linkedUserPreview.role === "admin")) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّرت صلاحيات المستخدم المرتبط أثناء الإجراء",
+          why: "تمت ترقية أو تفعيل حساب المستخدم المرتبط كمدير بالتزامن مع إكمال إنهاء الخدمة",
+          doThis: "حدّث الشاشة وأعد المحاولة",
+        }),
+      });
+    }
+    if (candidateOtherAdminId == null) {
+      hasOtherActiveAdmin = false;
+    } else if (
+      !lockedCandidateOtherAdmin?.isActive ||
+      lockedCandidateOtherAdmin.role !== "admin"
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّرت صلاحيات المدير البديل أثناء الإجراء",
+          why: "تم تعديل حالة أو دور المدير النشط البديل بالتزامن مع إكمال إنهاء الخدمة",
+          doThis: "حدّث الشاشة وأعد المحاولة",
+        }),
+      });
+    } else {
+      hasOtherActiveAdmin = true;
+    }
   }
 
   const [emp] = await tx
@@ -916,9 +988,80 @@ export async function completeTerminationTx(
   options?: {
     skipRetroactivePayrollRunIds?: number[];
     prelockedLocks?: TerminationPrelockedLocks;
+    prelockedVoucherContext?: PrelockedVoucherContext;
   },
 ) {
   const scope = companyBranchScope(actor);
+  let prelockedMonthCloseGateBranchId =
+    options?.prelockedVoucherContext?.monthCloseGateBranchId;
+  let prelockedTreasuryCashSources: readonly LockedCashSource[] | undefined =
+    options?.prelockedVoucherContext?.treasuryCashSources;
+
+  if (!options?.prelockedLocks) {
+    // قراءة تمهيدية غير قافلة لاكتشاف التسوية الموجبة وقفل monthCloseGate/TREASURY قبل acquireTerminationLocksTx
+    const [termPreview] = await tx
+      .select({
+        employeeId: employeeTerminations.employeeId,
+        settlement: employeeTerminations.settlement,
+        settlementPaymentMethod: employeeTerminations.settlementPaymentMethod,
+      })
+      .from(employeeTerminations)
+      .where(
+        and(
+          eq(employeeTerminations.id, id),
+          eq(employeeTerminations.employeeId, expectedEmployeeId),
+        ),
+      )
+      .limit(1);
+    const [empPreview] = termPreview
+      ? await tx
+          .select({ branchId: employees.branchId })
+          .from(employees)
+          .where(
+            and(
+              eq(employees.id, expectedEmployeeId),
+              scope.branchId == null
+                ? undefined
+                : eq(employees.branchId, scope.branchId),
+            ),
+          )
+          .limit(1)
+      : [];
+    const previewBranchId =
+      empPreview?.branchId != null ? Number(empPreview.branchId) : null;
+    if (
+      termPreview &&
+      money(termPreview.settlement).gt(0) &&
+      previewBranchId != null &&
+      Number.isInteger(previewBranchId) &&
+      previewBranchId > 0
+    ) {
+      if (prelockedMonthCloseGateBranchId !== previewBranchId) {
+        await lockBranchMonthCloseGate(tx, previewBranchId);
+        prelockedMonthCloseGateBranchId = previewBranchId;
+      }
+      if (
+        termPreview.settlementPaymentMethod === "CASH" &&
+        !prelockedTreasuryCashSources?.some(
+          (s) =>
+            s.branchId === previewBranchId &&
+            s.cashBucket === "TREASURY" &&
+            s.shiftId == null,
+        )
+      ) {
+        const lockedTreasury = await lockCashSourceForUpdate(tx, {
+          branchId: previewBranchId,
+          cashBucket: "TREASURY",
+          shiftId: null,
+        });
+        prelockedTreasuryCashSources = [
+          ...(prelockedTreasuryCashSources ?? []),
+          lockedTreasury,
+        ];
+      }
+    }
+  }
+
   const locks =
     options?.prelockedLocks ??
     (await acquireTerminationLocksTx(tx, expectedEmployeeId, actor.userId, scope));
@@ -1214,6 +1357,27 @@ export async function completeTerminationTx(
       t.settlementPaymentMethod,
       t.settlementPaymentReference,
     );
+    const hasPrelockedGate = prelockedMonthCloseGateBranchId === branchId;
+    const hasPrelockedTreasury =
+      payment.method !== "CASH" ||
+      Boolean(
+        prelockedTreasuryCashSources?.some(
+          (s) =>
+            s.branchId === branchId &&
+            s.cashBucket === "TREASURY" &&
+            s.shiftId == null,
+        ),
+      );
+    if (!hasPrelockedGate || !hasPrelockedTreasury) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّرت بيانات تسوية نهاية الخدمة أثناء الإجراء",
+          why: "تغيّر فرع الموظف أو مبلغ التسوية أو طريقة الدفع بالتزامن مع إكمال إنهاء الخدمة",
+          doThis: "حدّث الشاشة وأعد المحاولة",
+        }),
+      });
+    }
     const request = await createSystemPaymentRequestTx(tx, {
       branchId,
       amount: toDbMoney(settlement),
@@ -1235,6 +1399,19 @@ export async function completeTerminationTx(
       paymentEvidenceReference: payment.referenceNumber,
       settlementSnapshotHash: recognition.snapshotHash,
       obligationId: Number(recognition.obligationId),
+    }, {
+      prelockedContext: {
+        monthCloseGateBranchId: branchId,
+        actor: {
+          userId: actor.userId,
+          role: recognizer.role,
+          branchId: recognizer.branchId,
+          isOwner: recognizer.isOwner,
+          isActive: recognizer.isActive,
+          accessExpiresAt: recognizer.accessExpiresAt,
+        },
+        treasuryCashSources: prelockedTreasuryCashSources,
+      },
     });
     settlementVoucher = {
       receiptId: request.receiptId,

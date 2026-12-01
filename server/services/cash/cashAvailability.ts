@@ -132,12 +132,26 @@ export interface ExternalTreasuryDisbursementApproval {
 
 const externalTreasuryApprovals = new WeakSet<object>();
 const approvalTransactions = new WeakMap<object, Tx>();
+const lockedCashSourceRecords = new WeakMap<
+  LockedCashSource,
+  { tx: Tx; allowClosedCashDay: boolean }
+>();
+const approvalPrelockedSources = new WeakMap<
+  ExternalTreasuryDisbursementApproval,
+  Map<number, LockedCashSource>
+>();
 
 export interface AuthorizeExternalTreasuryDisbursementInput {
   actor: Actor;
   makerUserIds: Array<number | null | undefined>;
   branchIds: number[];
   operation: string;
+  prelockedTreasurySources?: readonly LockedCashSource[];
+  prelockedActiveOwner?: {
+    userId: number;
+    isActive: boolean;
+    isOwner: boolean;
+  } | null;
 }
 
 /**
@@ -155,30 +169,58 @@ export async function authorizeExternalTreasuryDisbursement(
       message: `${input.operation}: لا يوجد مصدر خزينة صالح للاعتماد`,
     });
   }
+  const prelockedByBranch = new Map<number, LockedCashSource>();
+  for (const candidate of input.prelockedTreasurySources ?? []) {
+    const meta = lockedCashSourceRecords.get(candidate);
+    if (
+      meta &&
+      meta.tx === tx &&
+      !meta.allowClosedCashDay &&
+      candidate.cashBucket === "TREASURY" &&
+      candidate.shiftId == null
+    ) {
+      prelockedByBranch.set(Number(candidate.branchId), candidate);
+    }
+  }
   for (const branchId of branchIds) {
+    if (prelockedByBranch.has(branchId)) continue;
     await lockCashSourceForUpdate(tx, { branchId, cashBucket: "TREASURY", shiftId: null });
   }
 
-  const [owner] = await tx
-    .select({ id: users.id, isActive: users.isActive, isOwner: users.isOwner })
-    .from(users)
-    .where(eq(users.id, input.actor.userId))
-    .for("share")
-    .limit(1);
-  if (!owner?.isActive || !owner.isOwner) {
+  const ownerRow =
+    input.prelockedActiveOwner &&
+    input.prelockedActiveOwner.userId === Number(input.actor.userId)
+      ? {
+          id: input.prelockedActiveOwner.userId,
+          isActive: input.prelockedActiveOwner.isActive,
+          isOwner: input.prelockedActiveOwner.isOwner,
+        }
+      : (
+          await tx
+            .select({ id: users.id, isActive: users.isActive, isOwner: users.isOwner })
+            .from(users)
+            .where(eq(users.id, input.actor.userId))
+            .for("share")
+            .limit(1)
+        )[0];
+  if (!ownerRow?.isActive || !ownerRow.isOwner) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: `${input.operation}: التنفيذ النقدي من الخزينة محصور بحساب مالك نشط`,
     });
   }
+  const approverId = Number(ownerRow.id);
 
   const approval = Object.freeze({
     kind: "EXTERNAL_DISBURSEMENT" as const,
-    approverId: Number(owner.id),
+    approverId,
     branchIds: Object.freeze(branchIds),
   });
   externalTreasuryApprovals.add(approval);
   approvalTransactions.set(approval, tx);
+  if (prelockedByBranch.size > 0) {
+    approvalPrelockedSources.set(approval, prelockedByBranch);
+  }
   return approval;
 }
 
@@ -198,11 +240,18 @@ export async function assertApprovedTreasuryOutAvailable(
       message: `${input.operation}: إثبات اعتماد الصرف الخارجي مفقود أو لا يخص هذه المعاملة/الخزينة`,
     });
   }
-  return assertCashOutAvailable(tx, {
-    ...input,
-    cashBucket: "TREASURY",
-    shiftId: null,
-  });
+  const prelockedSource = approvalPrelockedSources
+    .get(approval)
+    ?.get(Number(input.branchId));
+  return assertCashOutAvailable(
+    tx,
+    {
+      ...input,
+      cashBucket: "TREASURY",
+      shiftId: null,
+    },
+    prelockedSource ? { prelockedSource } : undefined,
+  );
 }
 
 export type NonPhysicalOutClassification =
@@ -430,12 +479,17 @@ export async function lockCashSourceForUpdate(
       throw new TRPCError({ code: "BAD_REQUEST", message: "وردية مصدر النقد لا تطابق الفرع" });
     }
     await assertCurrentCashDayWritable(tx, input.branchId, input.allowClosedCashDay === true);
-    return {
+    const locked: LockedCashSource = {
       cashBucket: "DRAWER",
       branchId: input.branchId,
       shiftId: Number(shift.id),
       openingBalance: String(shift.openingBalance),
     };
+    lockedCashSourceRecords.set(locked, {
+      tx,
+      allowClosedCashDay: input.allowClosedCashDay === true,
+    });
+    return locked;
   }
 
   const branch = (
@@ -448,12 +502,17 @@ export async function lockCashSourceForUpdate(
   )[0];
   if (!branch) throw new TRPCError({ code: "NOT_FOUND", message: "الفرع غير موجود" });
   await assertCurrentCashDayWritable(tx, input.branchId, input.allowClosedCashDay === true);
-  return {
+  const locked: LockedCashSource = {
     cashBucket: "TREASURY",
     branchId: input.branchId,
     shiftId: null,
     openingBalance: null,
   };
+  lockedCashSourceRecords.set(locked, {
+    tx,
+    allowClosedCashDay: input.allowClosedCashDay === true,
+  });
+  return locked;
 }
 
 function insufficientCash(
@@ -494,6 +553,7 @@ function insufficientCash(
 export async function assertCashOutAvailable(
   tx: Tx,
   input: CashOutAvailabilityInput,
+  options?: { prelockedSource?: LockedCashSource },
 ): Promise<CashOutAvailabilityResult> {
   const requested = money(input.amount);
   if (!requested.isFinite() || requested.lte(0)) {
@@ -504,7 +564,18 @@ export async function assertCashOutAvailable(
   }
 
   let available: Decimal;
-  const source = await lockCashSourceForUpdate(tx, input);
+  const prelocked = options?.prelockedSource;
+  const prelockedMeta = prelocked ? lockedCashSourceRecords.get(prelocked) : undefined;
+  const source =
+    prelocked &&
+    prelockedMeta &&
+    prelockedMeta.tx === tx &&
+    !prelockedMeta.allowClosedCashDay &&
+    prelocked.branchId === input.branchId &&
+    prelocked.cashBucket === input.cashBucket &&
+    (prelocked.shiftId ?? null) === (input.shiftId ?? null)
+      ? prelocked
+      : await lockCashSourceForUpdate(tx, input);
   if (source.cashBucket === "DRAWER") {
     available = await computeDrawerCashBalance(
       tx,

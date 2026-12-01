@@ -420,7 +420,10 @@ export async function resolveExpiredLoanRequest(
   const currentPeriod = baghdadToday().slice(0, 7);
 
   return withTx(async (tx) => {
-    if (input.action !== "DISBURSE_LATE") {
+    if (
+      input.action !== "DISBURSE_LATE" &&
+      input.action !== "RECOVER_HANDED_CASH"
+    ) {
       await assertOperationAuthorityTx(
         tx,
         actor,
@@ -447,7 +450,7 @@ export async function resolveExpiredLoanRequest(
     resolveScopedBranchId(actor, Number(preview.branchId));
 
     // الإجراءان DISBURSE_LATE و RECOVER_HANDED_CASH محصوران بمالك النظام النشط قبل أي فحص replay.
-    // لـ DISBURSE_LATE نجري فحصاً غير قافل هنا ثم نثبّت أقفال users FOR SHARE بعد قفل مصدر النقد (CashSource -> Users SHARE).
+    // نجري هنا فحصاً غير قافل ثم نثبّت أقفال users FOR SHARE بعد lockBranchMonthCloseGate (وCashSource لـ DISBURSE_LATE).
     if (
       input.action === "DISBURSE_LATE" ||
       input.action === "RECOVER_HANDED_CASH"
@@ -455,7 +458,7 @@ export async function resolveExpiredLoanRequest(
       const resolvedOwner = await resolveApprovalActor(
         tx,
         { ...actor, branchId: actor.branchId ?? Number(preview.branchId) },
-        { current: input.action === "RECOVER_HANDED_CASH" },
+        { current: false },
       );
       if (!resolvedOwner.isOwner) {
         throw new TRPCError({
@@ -541,13 +544,31 @@ export async function resolveExpiredLoanRequest(
             .where(eq(accountingEntries.dedupeKey, dedupeKey))
             .limit(1);
           if (entry) {
-            if (input.action === "DISBURSE_LATE") {
+            if (
+              input.action === "DISBURSE_LATE" ||
+              input.action === "RECOVER_HANDED_CASH"
+            ) {
               await assertOperationAuthorityTx(
                 tx,
                 actor,
                 "hrEnterprise.loans.resolveExpired",
                 currentHrWriteAllowed,
               );
+              const replayOwner = await resolveApprovalActor(
+                tx,
+                { ...actor, branchId: actor.branchId ?? Number(preview.branchId) },
+                { current: true },
+              );
+              if (!replayOwner.isOwner) {
+                throw new TRPCError({
+                  code: "FORBIDDEN",
+                  message: appErrorMessage({
+                    what: "الإجراء محصور بحساب مالك النظام النشط",
+                    why: "تسوية أو صرف السلف المنتهية الشهر يترتب عليها أثر مالي ومحاسبي يتطلب إقرار المالك",
+                    doThis: "اطلب من مالك النظام تنفيذ هذه المعالجة",
+                  }),
+                });
+              }
             }
             return {
               id: Number(preview.id),
@@ -1042,8 +1063,30 @@ export async function resolveExpiredLoanRequest(
     }
 
     // RECOVER_HANDED_CASH: إقرار المالك بأن الموظف استلم النقد في الشهر المنتهي دون تسجيل الصرف
+    // ترتيب الأقفال الصارم: monthCloseGate (branches FOR UPDATE) -> Users SHARE -> receipts -> employees FOR UPDATE
     await lockBranchMonthCloseGate(tx, branchId);
     await assertPeriodOpen(tx, new Date());
+    await assertOperationAuthorityTx(
+      tx,
+      actor,
+      "hrEnterprise.loans.resolveExpired",
+      currentHrWriteAllowed,
+    );
+    const currentOwner = await resolveApprovalActor(
+      tx,
+      { ...actor, branchId: actor.branchId ?? branchId },
+      { current: true },
+    );
+    if (!currentOwner.isOwner) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "الإجراء محصور بحساب مالك النظام النشط",
+          why: "تسوية أو صرف السلف المنتهية الشهر يترتب عليها أثر مالي ومحاسبي يتطلب إقرار المالك",
+          doThis: "اطلب من مالك النظام تنفيذ هذه المعالجة",
+        }),
+      });
+    }
     const lockedReceipt = await lockLinkedReceiptForExpiredRequestTx(
       tx,
       previewReceiptId,

@@ -25,7 +25,13 @@ import {
   type ResolveExpiredLoanInput,
 } from "../advances";
 import { baghdadToday } from "../businessDay";
-import { lockMaterializedCashReceiptSourceForWrite } from "../cash/cashAvailability";
+import {
+  lockCashSourceForUpdate,
+  lockMaterializedCashReceiptSourceForWrite,
+  type LockedCashSource,
+} from "../cash/cashAvailability";
+import { lockBranchMonthCloseGate } from "../reports/monthCloseGate";
+import type { PrelockedVoucherContext } from "../voucher/create";
 import { companyBranchScope } from "../companyBranchScope";
 import {
   checkIdempotency,
@@ -1100,14 +1106,18 @@ export async function remediateRetroactiveTerminationAndPayroll(
       };
     }
 
-    // Preview read to discover lastDay, conflicting payroll items, and required cash locks
+    // Preview read to discover lastDay, settlement voucher prelocks, conflicting payroll items, and required cash locks
     let previewLastDay: string;
+    let previewSettlement = money(0);
+    let previewSettlementMethod: string | null = null;
     if (input.existingTerminationId != null) {
       const [termPreview] = await tx
         .select({
           id: employeeTerminations.id,
           employeeId: employeeTerminations.employeeId,
           lastDay: employeeTerminations.lastDay,
+          settlement: employeeTerminations.settlement,
+          settlementPaymentMethod: employeeTerminations.settlementPaymentMethod,
         })
         .from(employeeTerminations)
         .where(eq(employeeTerminations.id, input.existingTerminationId))
@@ -1123,9 +1133,20 @@ export async function remediateRetroactiveTerminationAndPayroll(
         });
       }
       previewLastDay = String(termPreview.lastDay).slice(0, 10);
+      previewSettlement = money(termPreview.settlement);
+      previewSettlementMethod = termPreview.settlementPaymentMethod;
     } else {
       previewLastDay = input.terminationInput!.lastDay;
+      previewSettlement = normalizeTerminationBreakdown(input.terminationInput!).total;
+      previewSettlementMethod = input.terminationInput!.paymentMethod ?? "CASH";
     }
+    const [empBranchPreview] = await tx
+      .select({ branchId: employees.branchId })
+      .from(employees)
+      .where(eq(employees.id, input.employeeId))
+      .limit(1);
+    const previewBranchId =
+      empBranchPreview?.branchId != null ? Number(empBranchPreview.branchId) : null;
 
     if (!isValidCalendarYmd(previewLastDay) || previewLastDay > baghdadToday()) {
       throw new TRPCError({
@@ -1291,6 +1312,14 @@ export async function remediateRetroactiveTerminationAndPayroll(
           a.cashBucket.localeCompare(b.cashBucket) ||
           (a.shiftId ?? 0) - (b.shiftId ?? 0),
       );
+      if (
+        previewSettlement.gt(0) &&
+        previewBranchId != null &&
+        Number.isInteger(previewBranchId) &&
+        previewBranchId > 0
+      ) {
+        await lockBranchMonthCloseGate(tx, previewBranchId);
+      }
       for (const spec of sortedSpecs) {
         await lockMaterializedCashReceiptSourceForWrite(tx, {
           branchId: spec.branchId,
@@ -1301,9 +1330,39 @@ export async function remediateRetroactiveTerminationAndPayroll(
           approvalStatus: "APPROVED",
         });
       }
+    } else if (
+      previewSettlement.gt(0) &&
+      previewBranchId != null &&
+      Number.isInteger(previewBranchId) &&
+      previewBranchId > 0
+    ) {
+      await lockBranchMonthCloseGate(tx, previewBranchId);
     }
 
-    // Strict global lock order: CashSource -> shifts SHARE -> users (SHARE/UPDATE) -> employees FOR UPDATE -> employeeTerminations -> payrollRuns
+    const prelockedTreasuryCashSources: LockedCashSource[] = [];
+    if (
+      previewSettlement.gt(0) &&
+      previewBranchId != null &&
+      Number.isInteger(previewBranchId) &&
+      previewBranchId > 0 &&
+      previewSettlementMethod === "CASH"
+    ) {
+      const lockedTreasury = await lockCashSourceForUpdate(tx, {
+        branchId: previewBranchId,
+        cashBucket: "TREASURY",
+        shiftId: null,
+      });
+      prelockedTreasuryCashSources.push(lockedTreasury);
+    }
+    const prelockedMonthCloseGateBranchId =
+      previewSettlement.gt(0) &&
+      previewBranchId != null &&
+      Number.isInteger(previewBranchId) &&
+      previewBranchId > 0
+        ? previewBranchId
+        : undefined;
+
+    // Strict global lock order: monthCloseGate -> CashSource -> shifts SHARE -> users (SHARE/UPDATE) -> employees FOR UPDATE -> employeeTerminations -> payrollRuns
     const fullActor: PromotionActor = {
       ...actor,
       branchId: actor.branchId ?? null,
@@ -1624,12 +1683,31 @@ export async function remediateRetroactiveTerminationAndPayroll(
     const reversedRunIds = Array.from(
       new Set(reversedItems.map((r) => r.runId)),
     );
+    const prelockedVoucherContext: PrelockedVoucherContext | undefined =
+      prelockedMonthCloseGateBranchId != null
+        ? {
+            monthCloseGateBranchId: prelockedMonthCloseGateBranchId,
+            actor: {
+              userId: actor.userId,
+              role: termLocks.recognizer.role,
+              branchId: termLocks.recognizer.branchId,
+              isOwner: termLocks.recognizer.isOwner,
+              isActive: termLocks.recognizer.isActive,
+              accessExpiresAt: termLocks.recognizer.accessExpiresAt,
+            },
+            treasuryCashSources: prelockedTreasuryCashSources,
+          }
+        : undefined;
     const completion = await completeTerminationTx(
       tx,
       terminationId,
       input.employeeId,
       { ...fullActor, isOwner: true, role: "admin" },
-      { skipRetroactivePayrollRunIds: reversedRunIds, prelockedLocks: termLocks },
+      {
+        skipRetroactivePayrollRunIds: reversedRunIds,
+        prelockedLocks: termLocks,
+        prelockedVoucherContext,
+      },
     );
 
     await recordIdempotencyKey(

@@ -28,6 +28,9 @@ const state = vi.hoisted(() => ({
   accountingEntries: [] as Row[],
   receipts: [] as Row[],
   shifts: [] as Row[],
+  monthCloseSequence: [{ id: 1, status: "OPEN", version: 1 }] as Row[],
+  cashDailyReconciliations: [] as Row[],
+  roles: [] as Row[],
   idempotencyKeys: [] as Row[],
   auditLogs: [] as Row[],
   hrDeviceUsers: [] as Row[],
@@ -46,6 +49,10 @@ function extractSqlInfo(
   paramsOut: unknown[] = [],
   eqPairsOut: Array<{ col: string; val: unknown }> = [],
 ) {
+  if (typeof cond === "string") {
+    paramsOut.push(cond);
+    return { stringsOut, paramsOut, eqPairsOut };
+  }
   if (!cond || typeof cond !== "object") return { stringsOut, paramsOut, eqPairsOut };
   if (Array.isArray(cond)) {
     for (const c of cond) extractSqlInfo(c, stringsOut, paramsOut, eqPairsOut);
@@ -82,6 +89,9 @@ function makeFakeTx(): Tx {
     const { paramsOut, eqPairsOut } = extractSqlInfo(cond);
 
     if (table === "branches") return [...state.branches];
+    if (table === "monthCloseSequence") return [...state.monthCloseSequence];
+    if (table === "cashDailyReconciliations") return [...state.cashDailyReconciliations];
+    if (table === "roles") return [...state.roles];
     if (table === "hrAttendanceSettings") {
       return [{ id: 1, attendancePayEnabled: state.attendancePayEnabled, attendancePayFrom: "2026-01-01", maxDailyHours: "12.00" }];
     }
@@ -216,13 +226,15 @@ function makeFakeTx(): Tx {
       const revPair = eqPairsOut.find((p) => p.col === "revisionNo" || p.col === "revision_no");
       const runPair = eqPairsOut.find((p) => p.col === "runId" || p.col === "run_id");
       const itemPair = eqPairsOut.find((p) => p.col === "itemId" || p.col === "item_id");
+      const termPair = eqPairsOut.find((p) => p.col === "terminationId" || p.col === "termination_id");
       const nums = paramsOut.filter((p): p is number => typeof p === "number");
       return state.payrollObligations.filter((o) => {
         if (kind && o.kind !== kind) return false;
         if (revPair && Number(o.revisionNo) !== Number(revPair.val)) return false;
         if (runPair && Number(o.runId) !== Number(runPair.val)) return false;
         if (itemPair && Number(o.itemId) !== Number(itemPair.val)) return false;
-        if (runPair || itemPair) return true;
+        if (termPair && Number(o.terminationId) !== Number(termPair.val)) return false;
+        if (runPair || itemPair || termPair) return true;
         if (nums.includes(Number(o.itemId)) || nums.includes(Number(o.runId))) return true;
         return nums.length === 0;
       });
@@ -245,12 +257,14 @@ function makeFakeTx(): Tx {
       const revPair = eqPairsOut.find((p) => p.col === "revisionNo" || p.col === "revision_no");
       const runPair = eqPairsOut.find((p) => p.col === "runId" || p.col === "run_id");
       const obPair = eqPairsOut.find((p) => p.col === "obligationId" || p.col === "obligation_id");
+      const termPair = eqPairsOut.find((p) => p.col === "terminationId" || p.col === "termination_id");
       const nums = paramsOut.filter((p): p is number => typeof p === "number");
       let list = [...state.payrollAccountingEvents];
       if (kind) list = list.filter((e) => e.eventKind === kind);
       if (revPair) list = list.filter((e) => Number(e.revisionNo) === Number(revPair.val));
       if (runPair) list = list.filter((e) => Number(e.runId) === Number(runPair.val));
       if (obPair) list = list.filter((e) => Number(e.obligationId) === Number(obPair.val));
+      if (termPair) list = list.filter((e) => Number(e.terminationId) === Number(termPair.val));
       if (nums.length === 1 && !kind && joined.includes("receipts") && !joined.includes("payrollRuns")) {
         // Querying existingReturn by reversalOfId = original.event.id
         list = list.filter((e) => Number(e.reversalOfId) === nums[0]);
@@ -309,6 +323,35 @@ function makeFakeTx(): Tx {
       return state.idempotencyKeys.filter((k) => (!op || k.operation === op) && (!key || k.clientRequestId === key));
     }
     if (table === "receipts") {
+      const { stringsOut } = extractSqlInfo(cond);
+      const sqlStr = stringsOut.join(" ").toLowerCase();
+      if (sqlStr.includes("like")) {
+        const pattern = paramsOut.find((p): p is string => typeof p === "string") ?? "";
+        const prefix = pattern.replace(/%$/, "");
+        return state.receipts.filter(
+          (r) =>
+            String(r.voucherNumber ?? "").startsWith(prefix) ||
+            String(r.referenceNumber ?? "").startsWith(prefix),
+        );
+      }
+      const idPair = eqPairsOut.find((p) => p.col === "id");
+      if (idPair) {
+        return state.receipts.filter((r) => Number(r.id) === Number(idPair.val));
+      }
+      const branchPair = eqPairsOut.find((p) => p.col === "branchId" || p.col === "branch_id");
+      const bucketPair = eqPairsOut.find((p) => p.col === "cashBucket" || p.col === "cash_bucket");
+      const methodPair = eqPairsOut.find((p) => p.col === "paymentMethod" || p.col === "payment_method");
+      const approvalPair = eqPairsOut.find((p) => p.col === "approvalStatus" || p.col === "receiptApprovalStatus");
+      if (branchPair || bucketPair || methodPair || approvalPair) {
+        return state.receipts.filter(
+          (r) =>
+            (!branchPair || Number(r.branchId) === Number(branchPair.val)) &&
+            (!bucketPair || r.cashBucket === bucketPair.val) &&
+            (!methodPair || r.paymentMethod === methodPair.val) &&
+            (!approvalPair || r.approvalStatus === approvalPair.val) &&
+            (!paramsOut.includes("COMPLETED") || r.status === "COMPLETED" || r.status === "REVERSED"),
+        );
+      }
       const nums = paramsOut.filter((p): p is number => typeof p === "number");
       if (paramsOut.includes("PENDING_APPROVAL")) {
         return state.receipts.filter((r) => r.approvalStatus === "PENDING_APPROVAL");
@@ -378,6 +421,7 @@ function makeFakeTx(): Tx {
   }
 
   const txObj = {
+    execute: async () => [[{ v: ++state.nextId }]],
     select() {
       return {
         from(table: Parameters<typeof getTableName>[0]) {
@@ -559,10 +603,47 @@ vi.mock("../../cash/cashAvailability", async (importOriginal) => ({
 
 vi.mock("../../terminationSettlementService", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../terminationSettlementService")>()),
-  recognizeTerminationSettlementTx: vi.fn(async () => ({
-    obligationId: 999,
-    snapshotHash: "a".repeat(64),
-  })),
+  recognizeTerminationSettlementTx: vi.fn(
+    async (
+      _tx: Tx,
+      input: {
+        terminationId: number;
+        employeeId: number;
+        branchId: number;
+        recognizedAt: Date;
+        breakdown: { total: Decimal };
+      },
+    ) => {
+      const hash = "a".repeat(64);
+      const term = state.employeeTerminations.find(
+        (t) => Number(t.id) === Number(input.terminationId),
+      );
+      if (term) {
+        term.recognizedAt = input.recognizedAt;
+        term.settlementSnapshotHash = hash;
+      }
+      if (input.breakdown?.total?.gt?.(0)) {
+        state.payrollObligations.push({
+          id: 999,
+          terminationId: input.terminationId,
+          runId: null,
+          itemId: null,
+          employeeId: input.employeeId,
+          branchIdSnapshot: input.branchId,
+          revisionNo: 0,
+          kind: "SALARY_NET",
+          originalAmount: input.breakdown.total.toFixed(2),
+          remainingAmount: input.breakdown.total.toFixed(2),
+          status: "OPEN",
+          sourceKey: `TERM:OBL:${input.terminationId}:SALARY_NET`,
+        });
+      }
+      return {
+        obligationId: 999,
+        snapshotHash: hash,
+      };
+    },
+  ),
 }));
 
 vi.mock("../../hr/offboarding", () => ({
@@ -584,6 +665,7 @@ import {
   dryRunAudit,
   remediateRetroactiveTerminationAndPayroll,
 } from "../../hr/hrRemediationService";
+import { completeTerminationTx } from "../../promotionService";
 
 const ownerActor: Actor = { userId: 1, branchId: 1, role: "admin", isOwner: true };
 const managerActor: Actor = { userId: 2, branchId: 1, role: "manager", isOwner: false };
@@ -779,6 +861,13 @@ describe("M3 single-employee payroll reversal & retroactive termination unit beh
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-01T10:00:00.000Z"));
     state.nextId = 1000;
+    state.users = [
+      { id: 1, isOwner: true, isActive: true, role: "admin" },
+      { id: 2, isOwner: false, isActive: true, role: "manager" },
+    ];
+    state.monthCloseSequence = [{ id: 1, status: "OPEN", version: 1 }];
+    state.cashDailyReconciliations = [];
+    state.roles = [];
     state.employees = [];
     state.employeeAdvances = [];
     state.employeeLoanRequests = [];
@@ -1407,5 +1496,189 @@ describe("M3 single-employee payroll reversal & retroactive termination unit beh
     });
     expect(replay.replayed).toBe(true);
     expect(replay.itemId).toBe(101);
+  });
+
+  it("T5-02e: completeTerminationTx & remediateRetroactiveTerminationAndPayroll with positive CASH settlement acquire zero branches/cash/shifts/users locks after employees FOR UPDATE", async () => {
+    // 1. Direct completeTerminationTx with settlement = 500,000.00 CASH and unmocked createSystemPaymentRequestTx/createVoucherTx/approveVoucherTx
+    state.employees.push({
+      id: 37,
+      userId: 37,
+      branchId: 1,
+      firstName: "موظف",
+      lastName: "تسوية",
+      payType: "monthly",
+      salary: "540000.00",
+      attendanceExempt: true,
+      employmentStatus: "active",
+      terminationDate: null,
+      isActive: true,
+    });
+    state.users.push({ id: 37, isOwner: false, isActive: true, role: "cashier" });
+    state.receipts.push({
+      id: 1,
+      branchId: 1,
+      direction: "IN",
+      cashBucket: "TREASURY",
+      paymentMethod: "CASH",
+      amount: "1000000.00",
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      voucherNumber: "RV-1-20261201-00001",
+    });
+    state.employeeTerminations.push({
+      id: 905,
+      employeeId: 37,
+      terminationType: "استقالة",
+      lastDay: "2026-10-31",
+      settlement: "500000.00",
+      earnedGrossWages: "500000.00",
+      wageReductions: "0.00",
+      advanceRecovery: "0.00",
+      incomeTax: "0.00",
+      employeeSocialSecurity: "0.00",
+      employerSocialSecurity: "0.00",
+      leaveCompensation: "0.00",
+      noticeCompensation: "0.00",
+      eosBenefit: "0.00",
+      otherSettlement: "0.00",
+      otherSettlementLabel: null,
+      settlementEvidenceNote: "تسوية إيجابية موثقة لاختبار ترتيب الأقفال",
+      zeroAmountsAttested: true,
+      settlementPaymentMethod: "CASH",
+      settlementPaymentReference: null,
+      reason: "استقالة موثقة",
+      status: "pending",
+      createdBy: 2,
+    });
+    state.lockEvents = [];
+
+    const directRes = await completeTerminationTx(
+      makeFakeTx(),
+      905,
+      37,
+      ownerActor as never,
+    );
+    expect(directRes.settlementVoucher).not.toBeNull();
+    expect(directRes.settlementVoucher?.receiptId).toBeGreaterThan(0);
+
+    const empUpdateIdx1 = state.lockEvents.findIndex(
+      (e) => e.table === "employees" && e.mode === "update",
+    );
+    expect(empUpdateIdx1).toBeGreaterThan(0);
+    expect(
+      state.lockEvents.slice(0, empUpdateIdx1).some((e) => e.table === "branches"),
+    ).toBe(true);
+    expect(
+      state.lockEvents
+        .slice(0, empUpdateIdx1)
+        .some((e) => e.table === "cashDailyReconciliations"),
+    ).toBe(true);
+    expect(
+      state.lockEvents.slice(0, empUpdateIdx1).some((e) => e.table === "users"),
+    ).toBe(true);
+    const postEmpForbidden1 = state.lockEvents
+      .slice(empUpdateIdx1 + 1)
+      .filter(
+        (e) =>
+          e.table === "branches" ||
+          e.table === "cashDailyReconciliations" ||
+          e.table === "shifts" ||
+          e.table === "users",
+      );
+    expect(postEmpForbidden1).toHaveLength(0);
+
+    // 2. Retroactive remediation path with settlement = 500,000.00 CASH + paid 2026-11 reversal
+    state.employees = [];
+    state.employeeAdvances = [];
+    state.employeeTerminations = [];
+    state.advanceSettlements = [];
+    state.payrollRuns = [];
+    state.payrollItems = [];
+    state.payrollObligations = [];
+    state.payrollObligationAllocations = [];
+    state.payrollAccountingEvents = [];
+    state.accountingEntries = [];
+    state.receipts = [];
+    state.idempotencyKeys = [];
+    state.auditLogs = [];
+    state.users = [
+      { id: 1, isOwner: true, isActive: true, role: "admin" },
+      { id: 2, isOwner: false, isActive: true, role: "manager" },
+      { id: 37, isOwner: false, isActive: true, role: "cashier" },
+    ];
+    seedPaidTwoEmployeeRun();
+    state.employees[0].userId = 37;
+    state.receipts.push({
+      id: 302,
+      branchId: 1,
+      direction: "IN",
+      cashBucket: "TREASURY",
+      paymentMethod: "CASH",
+      amount: "1000000.00",
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      voucherNumber: "RV-1-20261201-00002",
+    });
+    const { payrollHash } = await import("../helpers");
+    state.payrollAccountingEvents[1].sourceHash = payrollHash({
+      kind: "SALARY_PAYMENT",
+      obligationSourceKey: "PAYROLL:OBL:10:0:101:SALARY_NET",
+      amount: "440000.00",
+      method: "CASH",
+      referenceNumber: null,
+      paymentYmd: "2026-11-30",
+    });
+    state.employeeTerminations.push({
+      id: 906,
+      employeeId: 37,
+      terminationType: "استقالة",
+      lastDay: "2026-10-31",
+      settlement: "500000.00",
+      earnedGrossWages: "500000.00",
+      wageReductions: "0.00",
+      advanceRecovery: "0.00",
+      incomeTax: "0.00",
+      employeeSocialSecurity: "0.00",
+      employerSocialSecurity: "0.00",
+      leaveCompensation: "0.00",
+      noticeCompensation: "0.00",
+      eosBenefit: "0.00",
+      otherSettlement: "0.00",
+      otherSettlementLabel: null,
+      settlementEvidenceNote: "تسوية إيجابية عبر المعالجة التصحيحية",
+      zeroAmountsAttested: true,
+      settlementPaymentMethod: "CASH",
+      settlementPaymentReference: null,
+      reason: "استقالة بأثر رجعي",
+      status: "pending",
+      createdBy: 2,
+    });
+    state.lockEvents = [];
+
+    const retroRes = await remediateRetroactiveTerminationAndPayroll(ownerActor, {
+      employeeId: 37,
+      existingTerminationId: 906,
+      payrollReversalMode: "CASH_RETURNED",
+      cashBucket: "TREASURY",
+      returnedAt: "2026-12-01",
+      reason: "اختبار ترتيب أقفال المعالجة التصحيحية مع تسوية موجبة",
+      clientRequestId: "t5-02e-retro-positive",
+    });
+    expect(retroRes.settlementVoucher).not.toBeNull();
+
+    const empUpdateIdx2 = state.lockEvents.findIndex(
+      (e) => e.table === "employees" && e.mode === "update",
+    );
+    expect(empUpdateIdx2).toBeGreaterThan(0);
+    const postEmpForbidden2 = state.lockEvents
+      .slice(empUpdateIdx2 + 1)
+      .filter(
+        (e) =>
+          e.table === "branches" ||
+          e.table === "cashDailyReconciliations" ||
+          e.table === "shifts" ||
+          e.table === "users",
+      );
+    expect(postEmpForbidden2).toHaveLength(0);
   });
 });

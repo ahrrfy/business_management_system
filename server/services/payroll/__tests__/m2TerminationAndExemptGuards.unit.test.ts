@@ -19,7 +19,12 @@ const state = vi.hoisted(() => ({
   hrDeviceUsers: [] as Row[],
   branches: [{ id: 1, name: "الفرع الرئيسي" }] as Row[],
   auditLogs: [] as Row[],
-  lockEvents: [] as Array<{ table: string; joinedTables: string[]; mode: string }>,
+  lockEvents: [] as Array<{
+    table: string;
+    joinedTables: string[];
+    mode: string;
+    userId?: number;
+  }>,
   approvePayrollAccrualCalled: false,
   recognizeTerminationCalled: false,
 }));
@@ -28,8 +33,9 @@ function extractSqlInfo(
   cond: unknown,
   stringsOut: string[] = [],
   paramsOut: unknown[] = [],
+  eqPairsOut: Array<{ col: string; val: unknown }> = [],
 ) {
-  if (!cond || typeof cond !== "object") return { stringsOut, paramsOut };
+  if (!cond || typeof cond !== "object") return { stringsOut, paramsOut, eqPairsOut };
   if ("value" in cond && Array.isArray((cond as { value?: unknown }).value)) {
     stringsOut.push((cond as { value: string[] }).value.join(" "));
   }
@@ -38,9 +44,22 @@ function extractSqlInfo(
   }
   const chunks = (cond as { queryChunks?: unknown[] }).queryChunks;
   if (Array.isArray(chunks)) {
-    for (const c of chunks) extractSqlInfo(c, stringsOut, paramsOut);
+    for (let i = 0; i < chunks.length; i++) {
+      const c = chunks[i];
+      if (c && typeof c === "object" && "name" in c && typeof (c as { name?: unknown }).name === "string") {
+        const nextParam = chunks
+          .slice(i + 1, i + 3)
+          .find((x) => x && typeof x === "object" && "encoder" in x && "value" in x) as
+          | { value: unknown }
+          | undefined;
+        if (nextParam) {
+          eqPairsOut.push({ col: String((c as { name: string }).name), val: nextParam.value });
+        }
+      }
+      extractSqlInfo(c, stringsOut, paramsOut, eqPairsOut);
+    }
   }
-  return { stringsOut, paramsOut };
+  return { stringsOut, paramsOut, eqPairsOut };
 }
 
 function makeFakeReader(): Tx {
@@ -50,7 +69,7 @@ function makeFakeReader(): Tx {
     fields: Record<string, unknown> | undefined,
     cond: unknown,
   ): Row[] {
-    const { stringsOut, paramsOut } = extractSqlInfo(cond);
+    const { stringsOut, paramsOut, eqPairsOut } = extractSqlInfo(cond);
     const condText = stringsOut.join(" ");
 
     if (primaryTable === "hrAttendanceSettings") {
@@ -69,6 +88,19 @@ function makeFakeReader(): Tx {
     }
 
     if (primaryTable === "users") {
+      const idEq = eqPairsOut.find((p) => p.col === "id");
+      if (condText.includes("<>") || condText.includes("!=")) {
+        const excludeId = paramsOut.find((p): p is number => typeof p === "number");
+        return state.users
+          .filter(
+            (u) =>
+              u.role === "admin" &&
+              u.isActive &&
+              (excludeId == null || Number(u.id) !== Number(excludeId)),
+          )
+          .sort((a, b) => Number(a.id) - Number(b.id));
+      }
+      if (idEq) return state.users.filter((u) => Number(u.id) === Number(idEq.val));
       const uid = paramsOut.find((p): p is number => typeof p === "number");
       return uid != null
         ? state.users.filter((u) => Number(u.id) === uid)
@@ -211,10 +243,20 @@ function makeFakeReader(): Tx {
           let lockMode: string | null = null;
           const recordLock = () => {
             if (lockMode) {
+              let lockedUserId: number | undefined;
+              if (primaryTable === "users") {
+                const { eqPairsOut, paramsOut } = extractSqlInfo(cond);
+                const idEq = eqPairsOut.find((p) => p.col === "id");
+                const uid = idEq
+                  ? Number(idEq.val)
+                  : paramsOut.find((p): p is number => typeof p === "number");
+                if (uid != null && Number.isFinite(uid)) lockedUserId = uid;
+              }
               state.lockEvents.push({
                 table: primaryTable,
                 joinedTables: [...joinedTables],
                 mode: lockMode,
+                ...(lockedUserId != null ? { userId: lockedUserId } : {}),
               });
             }
           };
@@ -847,5 +889,112 @@ describe("M2 termination, zero-attendance exempt, statement & retroactive payrol
       .slice(empUpdateIdx + 1)
       .filter((e) => e.table === "shifts" || e.table === "users");
     expect(postEmpForbidden).toHaveLength(0);
+  });
+
+  it("T5-02d: acquireTerminationLocksTx locks admin users strictly ascending with zero S->X upgrades when linkedUser.role === admin", async () => {
+    // Case 1: actorUserId === candidateOtherAdminId (actor=1 active admin owner, linkedUser=5 active admin)
+    state.users = [
+      { id: 1, isOwner: true, isActive: true, role: "admin" },
+      { id: 5, isOwner: false, isActive: true, role: "admin" },
+    ];
+    state.employees = [
+      {
+        id: 50,
+        userId: 5,
+        branchId: 1,
+        payType: "monthly",
+        salary: "500000.00",
+        firstName: "مدير",
+        lastName: "ثاني",
+        hireDate: "2025-01-01",
+        terminationDate: null,
+        employmentStatus: "active",
+        workSchedule: null,
+        dayRates: null,
+        attendanceExempt: true,
+        isActive: true,
+      },
+    ];
+    state.employeeTerminations = [
+      {
+        id: 57,
+        employeeId: 50,
+        terminationType: "استقالة",
+        lastDay: "2026-10-31",
+        settlement: "0.00",
+        earnedGrossWages: "0.00",
+        wageReductions: "0.00",
+        advanceRecovery: "0.00",
+        incomeTax: "0.00",
+        employeeSocialSecurity: "0.00",
+        employerSocialSecurity: "0.00",
+        leaveCompensation: "0.00",
+        noticeCompensation: "0.00",
+        eosBenefit: "0.00",
+        otherSettlement: "0.00",
+        otherSettlementLabel: null,
+        settlementEvidenceNote: "تسوية موثقة لمدير",
+        zeroAmountsAttested: true,
+        settlementPaymentMethod: "CASH",
+        settlementPaymentReference: null,
+        status: "pending",
+        createdBy: 2,
+      },
+    ];
+    state.payrollRuns = [];
+    state.payrollItems = [];
+    state.lockEvents = [];
+
+    const res1 = await completeTerminationTx(makeFakeReader(), 57, 50, ownerActor);
+    expect(res1.terminationId).toBe(57);
+    expect(res1.userDisabled).toBe(true);
+
+    const empIdx1 = state.lockEvents.findIndex(
+      (e) => e.table === "employees" && e.mode === "update",
+    );
+    const userLocks1 = state.lockEvents.filter((e) => e.table === "users");
+    expect(userLocks1).toEqual([
+      { table: "users", joinedTables: [], mode: "update", userId: 1 },
+      { table: "users", joinedTables: [], mode: "update", userId: 5 },
+    ]);
+    expect(
+      state.lockEvents
+        .map((e, i) => (e.table === "users" ? i : -1))
+        .filter((i) => i >= 0)
+        .every((i) => i < empIdx1),
+    ).toBe(true);
+
+    // Case 2: otherAdmin.id < linkedUser.id (otherAdmin=3, linkedUser=5, actor=10 non-admin owner)
+    state.users = [
+      { id: 3, isOwner: false, isActive: true, role: "admin" },
+      { id: 5, isOwner: false, isActive: true, role: "admin" },
+      { id: 10, isOwner: true, isActive: true, role: "manager" },
+    ];
+    state.employees[0].employmentStatus = "active";
+    state.employees[0].isActive = true;
+    state.employees[0].terminationDate = null;
+    state.employeeTerminations[0].status = "pending";
+    state.lockEvents = [];
+
+    const actor10: Actor = { userId: 10, branchId: 1, role: "manager", isOwner: true };
+    const res2 = await completeTerminationTx(makeFakeReader(), 57, 50, actor10);
+    expect(res2.terminationId).toBe(57);
+    expect(res2.userDisabled).toBe(true);
+
+    const empIdx2 = state.lockEvents.findIndex(
+      (e) => e.table === "employees" && e.mode === "update",
+    );
+    const userLocks2 = state.lockEvents.filter((e) => e.table === "users");
+    expect(userLocks2).toEqual([
+      { table: "users", joinedTables: [], mode: "update", userId: 3 },
+      { table: "users", joinedTables: [], mode: "update", userId: 5 },
+      { table: "users", joinedTables: [], mode: "share", userId: 10 },
+    ]);
+    expect(
+      state.lockEvents
+        .map((e, i) => (e.table === "users" ? i : -1))
+        .filter((i) => i >= 0)
+        .every((i) => i < empIdx2),
+    ).toBe(true);
   });
 });
