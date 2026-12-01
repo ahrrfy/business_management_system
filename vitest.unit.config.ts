@@ -803,6 +803,8 @@ export const UNIT_TEST_FILES: string[] = [
   "server/services/payroll/__tests__/m2TerminationAndExemptGuards.unit.test.ts",
   "server/services/payroll/__tests__/m3PayrollItemAndRetroactiveRemediation.unit.test.ts",
   "client/src/pages/__tests__/HrRemediation.test.tsx",
+  "server/routers/__tests__/hrRemediationRouterAuthority.unit.test.ts",
+  "client/src/pages/__tests__/hrAdvancesTerminationRemediationUi.test.tsx",
 ];
 
 export default defineConfig({
