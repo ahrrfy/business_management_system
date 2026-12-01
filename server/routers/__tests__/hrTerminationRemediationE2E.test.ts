@@ -617,7 +617,19 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
     const hrCaller = makeCaller(await userById(NON_OWNER_HR_ID));
     const ownerCaller = makeCaller(await userById(OWNER_ID));
 
-    // Seed expired loan for EMP_5
+    // Generate + pay 2026-11 including EMP_37 (0h exempt) and EMP_HUSSEIN (clean)
+    const draft = await ownerCaller.payroll.generate({ period: "2026-11" });
+    await ownerCaller.payroll.approve({
+      id: Number(draft!.id),
+      confirmedZeroAttendanceEmployeeIds: [EMP_37_ID],
+    });
+    await ownerCaller.payroll.pay({
+      id: Number(draft!.id),
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+    });
+
+    // Seed expired loan for EMP_5 after payroll.pay so approveRun is not blocked by an unmaterialized request
     await db().insert(s.employeeLoanRequests).values({
       employeeId: EMP_5_ID,
       branchId: 1,
@@ -629,18 +641,6 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
       reason: "سلفة لم تصرف",
       status: "PENDING",
       createdById: NON_OWNER_HR_ID,
-    });
-
-    // Generate + pay 2026-11 including EMP_37 (0h exempt) and EMP_HUSSEIN (clean)
-    const draft = await ownerCaller.payroll.generate({ period: "2026-11" });
-    await ownerCaller.payroll.approve({
-      id: Number(draft!.id),
-      confirmedZeroAttendanceEmployeeIds: [EMP_37_ID],
-    });
-    await ownerCaller.payroll.pay({
-      id: Number(draft!.id),
-      paymentMethod: "CASH",
-      cashBucket: "TREASURY",
     });
 
     // Create pending termination for EMP_37 with lastDay=2026-10-31
@@ -1161,7 +1161,7 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
     expect(multiRev.runStatusAfter).toBe("paid");
 
     // 1-employee run in 2026-12 -> reversing the only employee cancels the run
-    vi.setSystemTime(new Date("2026-12-28T10:00:00Z"));
+    vi.setSystemTime(new Date("2026-12-31T10:00:00Z"));
     await db()
       .update(s.employees)
       .set({ employmentStatus: "terminated", terminationDate: "2026-11-30" })
@@ -1465,17 +1465,12 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
     const ownerCaller = makeCaller(await userById(OWNER_ID));
 
     // Seed Hussein (-150k) & paid Nov 2026 payroll including EMP-37 (540k), EMP-5, Hussein
-    await db().insert(s.employeeAdvances).values({
+    await ownerCaller.hrEnterprise.loans.requestAndDisburse({
       employeeId: EMP_HUSSEIN_ID,
-      branchId: 1,
       amount: "150000.00",
-      remaining: "150000.00",
-      monthlyDeduction: "150000.00",
-      sourceType: "SALARY_ADVANCE",
-      payrollPeriod: "2026-11",
-      status: "ACTIVE",
-      note: "سلفة حسين",
-      createdBy: OWNER_ID,
+      reason: "سلفة حسين",
+      cashBucket: "TREASURY",
+      clientRequestId: "t4-04-hussein-adv",
     });
 
     const draft = await ownerCaller.payroll.generate({ period: "2026-11" });
@@ -1546,7 +1541,7 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
     ).toBe("SETTLED");
 
     // Dec 2026 payroll excludes EMP-37
-    vi.setSystemTime(new Date("2026-12-28T10:00:00Z"));
+    vi.setSystemTime(new Date("2026-12-31T10:00:00Z"));
     await seedFullMonthAttendance(EMP_5_ID, "2026-12");
     await seedFullMonthAttendance(EMP_HUSSEIN_ID, "2026-12");
     const decDraft = await ownerCaller.payroll.generate({ period: "2026-12" });

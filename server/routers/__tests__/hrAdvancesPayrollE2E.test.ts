@@ -471,6 +471,7 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
 
     const approved = await ownerCaller.payroll.approve({ id: Number(draft!.id) });
     expect(approved?.status).toBe("approved");
+    vi.setSystemTime(new Date("2026-11-30T10:00:00Z"));
     const paid = await ownerCaller.payroll.pay({
       id: Number(draft!.id),
       paymentMethod: "TRANSFER",
@@ -513,6 +514,7 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
 
     const draft = await ownerCaller.payroll.generate({ period: "2026-11" });
     await ownerCaller.payroll.approve({ id: Number(draft!.id) });
+    vi.setSystemTime(new Date("2026-11-30T10:00:00Z"));
     const paid = await ownerCaller.payroll.pay({
       id: Number(draft!.id),
       paymentMethod: "CASH",
@@ -546,6 +548,7 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
 
     const draft = await ownerCaller.payroll.generate({ period: "2026-11" });
     await ownerCaller.payroll.approve({ id: Number(draft!.id) });
+    vi.setSystemTime(new Date("2026-11-30T10:00:00Z"));
     await ownerCaller.payroll.pay({
       id: Number(draft!.id),
       paymentMethod: "CASH",
@@ -598,6 +601,7 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
     });
 
     await ownerCaller.payroll.approve({ id: Number(draft!.id) });
+    vi.setSystemTime(new Date("2026-11-30T10:00:00Z"));
     const paid = await ownerCaller.payroll.pay({
       id: Number(draft!.id),
       paymentMethod: "TRANSFER",
@@ -688,6 +692,10 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
       cashBucket: "DRAWER",
     });
     expect(disburseRes.status).toBe("PENDING_APPROVAL");
+    await db()
+      .update(s.receipts)
+      .set({ createdAt: new Date("2026-11-28T10:00:00Z") })
+      .where(eq(s.receipts.id, Number(disburseRes.receiptId)));
 
     const preflight = await ownerCaller.payroll.preflightReadiness({
       period: "2026-11",
@@ -701,6 +709,17 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
     await expect(
       ownerCaller.payroll.approve({ id: Number(draft!.id) }),
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    // Owner needs an open shift in branch 1 to disburse EMPLOYEE_ADVANCE from drawer upon voucher approval
+    await db().insert(s.shifts).values({
+      id: 104,
+      branchId: 1,
+      userId: OWNER_ID,
+      openingBalance: "500000.00",
+      status: "OPEN",
+      shiftType: "RETAIL",
+      openGuard: `${OWNER_ID}:1:RETAIL`,
+    });
 
     // Owner approves the pending EMP-ADV voucher -> unlocks approveRun
     await ownerCaller.vouchers.approve({
@@ -872,7 +891,7 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
       clientRequestId: "t1-f5-04-src",
     });
 
-    vi.setSystemTime(new Date("2026-12-28T10:00:00Z"));
+    vi.setSystemTime(new Date("2026-12-31T10:00:00Z"));
     await seedFullMonthAttendance(EMP_5_ID, "2026-12");
     await seedFullMonthAttendance(EMP_32_ID, "2026-12");
     await seedFullMonthAttendance(EMP_HUSSEIN_ID, "2026-12");
@@ -1035,7 +1054,7 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
 
   // ── Tier 2: F3 Boundary & Corner Cases ──────────────────────────────────
 
-  it("T2-F3-01: advance exceeding gross salary caps deduction at gross (net=0.00, never negative) and leaves remainder ACTIVE", async () => {
+  it("T2-F3-01: OTHER_DEDUCTION exceeding gross salary caps deduction at gross (net=0.00, never negative) and leaves remainder ACTIVE, while unpayable SALARY_ADVANCE blocks approveRun", async () => {
     const ownerCaller = makeCaller(await userById(OWNER_ID));
     await db().update(s.employees).set({ salary: "100000.00" }).where(eq(s.employees.id, EMP_32_ID));
     await db().insert(s.employeeAdvances).values({
@@ -1044,15 +1063,16 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
       amount: "150000.00",
       remaining: "150000.00",
       monthlyDeduction: "150000.00",
-      sourceType: "SALARY_ADVANCE",
-      payrollPeriod: "2026-11",
+      sourceType: "OTHER_DEDUCTION",
+      payrollPeriod: null,
       status: "ACTIVE",
-      note: "سلفة تفوق الراتب",
+      note: "استقطاع يفوق الراتب",
       createdBy: OWNER_ID,
     });
 
     const draft = await ownerCaller.payroll.generate({ period: "2026-11" });
     await ownerCaller.payroll.approve({ id: Number(draft!.id) });
+    vi.setSystemTime(new Date("2026-11-30T10:00:00Z"));
     const paid = await ownerCaller.payroll.pay({
       id: Number(draft!.id),
       paymentMethod: "CASH",
@@ -1069,6 +1089,28 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
       .where(eq(s.employeeAdvances.employeeId, EMP_32_ID));
     expect(adv.remaining).toBe("50000.00");
     expect(adv.status).toBe("ACTIVE");
+
+    // Verify an unpayable SALARY_ADVANCE (> net) IS blocked by approveRun with PRECONDITION_FAILED
+    vi.setSystemTime(new Date("2026-12-31T10:00:00Z"));
+    await seedFullMonthAttendance(EMP_5_ID, "2026-12");
+    await seedFullMonthAttendance(EMP_32_ID, "2026-12");
+    await seedFullMonthAttendance(EMP_HUSSEIN_ID, "2026-12");
+    await db().insert(s.employeeAdvances).values({
+      employeeId: EMP_5_ID,
+      branchId: 1,
+      amount: "500000.00",
+      remaining: "500000.00",
+      monthlyDeduction: "500000.00",
+      sourceType: "SALARY_ADVANCE",
+      payrollPeriod: "2026-12",
+      status: "ACTIVE",
+      note: "سلفة شهرية تتجاوز صافي الراتب",
+      createdBy: OWNER_ID,
+    });
+    const decDraft = await ownerCaller.payroll.generate({ period: "2026-12" });
+    await expect(
+      ownerCaller.payroll.approve({ id: Number(decDraft!.id) }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
   });
 
   it("T2-F3-02: exact-equality boundary (gross=150,000, advance=150,000) settles to 0.00 with zero-net clean pay", async () => {
@@ -1089,6 +1131,7 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
 
     const draft = await ownerCaller.payroll.generate({ period: "2026-11" });
     await ownerCaller.payroll.approve({ id: Number(draft!.id) });
+    vi.setSystemTime(new Date("2026-11-30T10:00:00Z"));
     const paid = await ownerCaller.payroll.pay({
       id: Number(draft!.id),
       paymentMethod: "CASH",
@@ -1184,6 +1227,7 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
     });
 
     await ownerCaller.payroll.approve({ id: Number(draft!.id) });
+    vi.setSystemTime(new Date("2026-11-30T10:00:00Z"));
     await ownerCaller.payroll.pay({
       id: Number(draft!.id),
       paymentMethod: "CASH",
@@ -1437,7 +1481,7 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
     expect(await db().select().from(s.employeeAdvances)).toHaveLength(0);
   });
 
-  it("T2-F5-04: multi-request batch for EMP-5 (4k, 5k, 5k, 50k, 50k): 3 recovered (109k) + 2 cancelled (0 rows)", async () => {
+  it("T2-F5-04: multi-request batch for EMP-5 (4k, 5k, 5k, 50k, 50k): 3 recovered (105k) + 2 cancelled (0 rows)", async () => {
     const hrCaller = makeCaller(await userById(NON_OWNER_HR_ID));
     const ownerCaller = makeCaller(await userById(OWNER_ID));
     const amounts = ["4000.00", "5000.00", "5000.00", "50000.00", "50000.00"];
@@ -1549,6 +1593,7 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
     });
 
     await ownerCaller.payroll.approve({ id: Number(draft!.id) });
+    vi.setSystemTime(new Date("2026-11-30T10:00:00Z"));
     const paid = await ownerCaller.payroll.pay({
       id: Number(draft!.id),
       paymentMethod: "TRANSFER",
@@ -1596,11 +1641,26 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
       cashBucket: "DRAWER",
     });
     expect(disb.status).toBe("PENDING_APPROVAL");
+    await db()
+      .update(s.receipts)
+      .set({ createdAt: new Date("2026-11-28T10:00:00Z") })
+      .where(eq(s.receipts.id, Number(disb.receiptId)));
 
     const draft = await ownerCaller.payroll.generate({ period: "2026-11" });
     await expect(
       ownerCaller.payroll.approve({ id: Number(draft!.id) }),
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    // Owner needs an open shift in branch 1 to disburse EMPLOYEE_ADVANCE from drawer upon voucher approval
+    await db().insert(s.shifts).values({
+      id: 105,
+      branchId: 1,
+      userId: OWNER_ID,
+      openingBalance: "500000.00",
+      status: "OPEN",
+      shiftType: "RETAIL",
+      openGuard: `${OWNER_ID}:1:RETAIL`,
+    });
 
     await ownerCaller.vouchers.approve({ receiptId: Number(disb.receiptId) });
     const approved = await ownerCaller.payroll.approve({ id: Number(draft!.id) });
@@ -1655,7 +1715,7 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     await ownerCaller.payroll.cancel({ id: Number(novDraft!.id) });
 
-    vi.setSystemTime(new Date("2026-12-28T10:00:00Z"));
+    vi.setSystemTime(new Date("2026-12-31T10:00:00Z"));
     await seedFullMonthAttendance(EMP_5_ID, "2026-12");
     await seedFullMonthAttendance(EMP_32_ID, "2026-12");
     await seedFullMonthAttendance(EMP_HUSSEIN_ID, "2026-12");
@@ -1776,6 +1836,7 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
 
     const approved = await ownerCaller.payroll.approve({ id: Number(draft!.id) });
     expect(approved?.status).toBe("approved");
+    vi.setSystemTime(new Date("2026-11-30T10:00:00Z"));
     const paid = await ownerCaller.payroll.pay({
       id: Number(draft!.id),
       paymentMethod: "TRANSFER",
@@ -1805,17 +1866,12 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
     const hrCaller = makeCaller(await userById(NON_OWNER_HR_ID));
     const ownerCaller = makeCaller(await userById(OWNER_ID));
 
-    await db().insert(s.employeeAdvances).values({
+    await ownerCaller.hrEnterprise.loans.requestAndDisburse({
       employeeId: EMP_HUSSEIN_ID,
-      branchId: 1,
       amount: "150000.00",
-      remaining: "150000.00",
-      monthlyDeduction: "150000.00",
-      sourceType: "SALARY_ADVANCE",
-      payrollPeriod: "2026-11",
-      status: "ACTIVE",
-      note: "سلفة حسين",
-      createdBy: OWNER_ID,
+      reason: "سلفة حسين",
+      cashBucket: "TREASURY",
+      clientRequestId: "t4-02-hussein-150k",
     });
 
     const emp5Reqs: number[] = [];
@@ -1868,7 +1924,7 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
     }
 
     // Move to end of Dec for full Dec payroll execution
-    vi.setSystemTime(new Date("2026-12-28T10:00:00Z"));
+    vi.setSystemTime(new Date("2026-12-31T10:00:00Z"));
     await seedFullMonthAttendance(EMP_5_ID, "2026-12");
     await seedFullMonthAttendance(EMP_32_ID, "2026-12");
     await seedFullMonthAttendance(EMP_HUSSEIN_ID, "2026-12");
@@ -1974,6 +2030,7 @@ describe("HR Advances & Payroll Full-Transaction E2E (Layer 2)", () => {
     expect(preflight.hasBlockers).toBe(false);
 
     await ownerCaller.payroll.approve({ id: Number(draft!.id) });
+    vi.setSystemTime(new Date("2026-11-30T10:00:00Z"));
     const paid = await ownerCaller.payroll.pay({
       id: Number(draft!.id),
       paymentMethod: "CASH",
