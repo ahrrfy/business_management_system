@@ -20,7 +20,8 @@ import {
 } from "../purchase/supplierBookSettlement";
 import { applyExchangeAccountSettlementTx } from "../exchange/supplierInvoiceSettlement";
 import { loadPurchaseSettlements } from "../purchase/settlementProjection";
-import { approveVoucher, createVoucher } from "../voucherService";
+import { settlePurchaseUsdDirect } from "../purchase/usdSettlement";
+import { approveVoucher, cancelVoucher, createVoucher } from "../voucherService";
 import { withTx } from "../tx";
 import { randomUUID } from "node:crypto";
 import { getAPAging } from "../reports/apAging";
@@ -1555,7 +1556,7 @@ describe("owned full-source supplier book settlement", () => {
       clientRequestId: "SIN-NAT-REF",
       origin: "NATIVE",
       liabilityClass: "NATIVE_AP",
-      paymentGate: "SETTLED",
+      paymentGate: "OPEN",
       supplierId: 1,
       branchId: 1,
       status: "POSTED",
@@ -1653,6 +1654,10 @@ describe("owned full-source supplier book settlement", () => {
         invoiceHash: "1".repeat(64),
       }),
     );
+    await db()
+      .update(s.supplierPaymentRequestAllocations)
+      .set({ activeInvoiceGuard: null })
+      .where(eq(s.supplierPaymentRequestAllocations.id, reqAlloc1Id));
     const sp1Id = extractInsertId(
       await db().insert(s.supplierPayments).values({
         paymentNumber: "SP-NAT-1",
@@ -1742,13 +1747,17 @@ describe("owned full-source supplier book settlement", () => {
       await db().insert(s.supplierPaymentRequestAllocations).values({
         requestId: req2Id,
         supplierInvoiceId: 2,
-        invoiceVersion: 2,
+        invoiceVersion: 1,
         requestedAmount: "40.00",
         requestedCurrencyAmount: "40.00",
         invoiceSnapshot: "{}",
         invoiceHash: "2".repeat(64),
       }),
     );
+    await db()
+      .update(s.supplierPaymentRequestAllocations)
+      .set({ activeInvoiceGuard: null })
+      .where(eq(s.supplierPaymentRequestAllocations.id, reqAlloc2Id));
     const sp2Id = extractInsertId(
       await db().insert(s.supplierPayments).values({
         paymentNumber: "SP-NAT-2",
@@ -1778,6 +1787,10 @@ describe("owned full-source supplier book settlement", () => {
       refundedCurrencyAmount: "0.00",
       invoiceHash: "2".repeat(64),
     });
+    await db()
+      .update(s.supplierInvoices)
+      .set({ paymentGate: "SETTLED" })
+      .where(eq(s.supplierInvoices.id, 2));
     const preview = await previewSupplierBookSettlement({ supplierId: 1, branchId: 1 });
     expect(preview.remaining).toBe("0.00");
   });
@@ -2029,13 +2042,41 @@ describe("owned full-source supplier book settlement", () => {
         { userId: 9, branchId: 1, role: "manager", isOwner: true },
       );
 
-      // Suppose the +500 PAYMENT_IN is reversed and a new USD invoice of 500.00 IQD / 0.35 USD
-      // opens while supplier currentBalanceUsd is 0.30 USD; consuming retained excess allocates
-      // the remaining 500.00 IQD and increments appliedUsdDelta by 0.30 (total 1.20 USD).
+      // Suppose the +500 PAYMENT_IN is reversed (with matching CANCEL-VCH OUT entry) and a new USD
+      // invoice of 500.00 IQD / 0.35 USD opens while supplier currentBalanceUsd is 0.30 USD;
+      // consuming retained excess allocates the remaining 500.00 IQD and increments appliedUsdDelta by 0.30 (total 1.20 USD).
       await tx
         .update(s.receipts)
         .set({ status: "REVERSED" })
         .where(eq(s.receipts.id, in40));
+      const cancelIn40Rec = extractInsertId(
+        await tx.insert(s.receipts).values({
+          direction: "OUT",
+          branchId: 1,
+          amount: "500.00",
+          paymentMethod: "CASH",
+          cashBucket: "TREASURY",
+          referenceNumber: `CANCEL-VCH-${in40}`,
+          status: "COMPLETED",
+          approvalStatus: "APPROVED",
+          partyType: "SUPPLIER",
+          partyId: 4,
+          description: "عكس سند قبض",
+          voucherDate: new Date("2026-01-11T00:00:00Z"),
+          approvedBy: 9,
+          approvedAt: new Date("2026-01-11T00:00:00Z"),
+          createdBy: 9,
+        }),
+      );
+      await tx.insert(s.accountingEntries).values({
+        entryType: "PAYMENT_OUT",
+        entryDate: new Date("2026-01-11T00:00:00Z"),
+        supplierId: 4,
+        branchId: 1,
+        receiptId: cancelIn40Rec,
+        amount: "500.00",
+        createdBy: 9,
+      });
       await tx.insert(s.purchaseOrders).values({
         id: 41,
         poNumber: "PO-EX-41",
@@ -2120,8 +2161,8 @@ describe("owned full-source supplier book settlement", () => {
     await db().insert(s.suppliers).values({
       id: 50,
       name: "Shvan Supplier",
-      currentBalance: "0.00",
-      currentBalanceUsd: "0.00",
+      currentBalance: "914760.00",
+      currentBalanceUsd: "594.00",
     });
     await db().insert(s.purchaseOrders).values({
       id: 56,
@@ -2132,11 +2173,14 @@ describe("owned full-source supplier book settlement", () => {
       settlementType: "CREDIT",
       subtotal: "914760.00",
       total: "914760.00",
-      paidAmount: "914760.00",
+      paidAmount: "0.00",
+      paidUsd: "0.00",
+      returnedUsd: "0.00",
       orderDate: new Date("2026-08-20T00:00:00Z"),
       agreedCurrency: "USD",
       usdTotal: "594.00",
       agreedRate: "1540.0000",
+      createdBy: 7,
     });
     const purEntry = extractInsertId(
       await db().insert(s.accountingEntries).values({
@@ -2149,6 +2193,22 @@ describe("owned full-source supplier book settlement", () => {
         createdBy: 7,
       }),
     );
+    // Execute real direct PO USD settlement BEFORE the legacy invoice row exists
+    const usdPayment = await settlePurchaseUsdDirect(
+      {
+        purchaseOrderId: 56,
+        settledUsd: "594.00",
+        chargedIqd: "914760.00",
+        feeIqd: "0.00",
+        method: "WALLET",
+        referenceNumber: "WALLET-REF-56",
+        clientRequestId: "usd-settle-po-56",
+      },
+      { userId: 7, branchId: 1, role: "accountant" },
+    );
+    await approveVoucher(usdPayment.receiptId, actor);
+
+    // Backfill the LEGACY_UNKNOWN invoice linked to PO 56
     await db().insert(s.supplierInvoices).values({
       id: 50,
       invoiceNumber: "LEGACY-AP-7663",
@@ -2172,37 +2232,6 @@ describe("owned full-source supplier book settlement", () => {
       payloadHash: "1".repeat(64),
       evidenceType: "LEGACY_LEDGER",
       postingEntryId: purEntry,
-    });
-    const usdRec = extractInsertId(
-      await db().insert(s.receipts).values({
-        direction: "OUT",
-        branchId: 1,
-        amount: "914760.00",
-        paymentMethod: "WALLET",
-        referenceNumber: "PO-USD-PAY-56-TEST",
-        internalNote:
-          '@SYSTEM_PAYMENT_REQUEST:{"kind":"PURCHASE_SUPPLIER_USD","purchaseOrderId":56,"requestToken":"test-req-56","settledUsd":"594.00","carryingIqd":"914760.00","chargedIqd":"914760.00","feeIqd":"0.00","expectedAmount":"914760.00","sourceTotal":"914760.00","sourceUsdTotal":"594.00","sourceAgreedRate":"1540.0000","paymentMethod":"WALLET","paymentEvidenceReference":"0","cardLastFour":null,"legacyReceiptId":null}',
-        status: "COMPLETED",
-        approvalStatus: "APPROVED",
-        partyType: "SUPPLIER",
-        partyId: 50,
-        description: "Direct USD settlement",
-        voucherDate: new Date("2026-08-22T00:00:00Z"),
-        approvedBy: 9,
-        approvedAt: new Date("2026-08-22T00:00:00Z"),
-        createdBy: 9,
-      }),
-    );
-    await db().insert(s.accountingEntries).values({
-      entryType: "PAYMENT_OUT",
-      entryDate: new Date("2026-08-22T00:00:00Z"),
-      supplierId: 50,
-      branchId: 1,
-      purchaseOrderId: 56,
-      receiptId: usdRec,
-      amount: "914760.00",
-      dedupeKey: `POUSD-PAY:${usdRec}`,
-      createdBy: 9,
     });
 
     // CASH PO 123 paid 100.00 + AP CREDIT return 27.00 + PAYMENT_IN 27.00
@@ -2276,7 +2305,7 @@ describe("owned full-source supplier book settlement", () => {
       clientRequestId: "SIN-CASH-155",
       origin: "NATIVE",
       liabilityClass: "NATIVE_AP",
-      paymentGate: "SETTLED",
+      paymentGate: "OPEN",
       supplierId: 50,
       branchId: 1,
       status: "POSTED",
@@ -2373,6 +2402,10 @@ describe("owned full-source supplier book settlement", () => {
         invoiceHash: "3".repeat(64),
       }),
     );
+    await db()
+      .update(s.supplierPaymentRequestAllocations)
+      .set({ activeInvoiceGuard: null })
+      .where(eq(s.supplierPaymentRequestAllocations.id, cashReqAllocId));
     const spId = extractInsertId(
       await db().insert(s.supplierPayments).values({
         paymentNumber: "SP-CASH-155",
@@ -2401,6 +2434,10 @@ describe("owned full-source supplier book settlement", () => {
       refundedCurrencyAmount: "0.00",
       invoiceHash: "3".repeat(64),
     });
+    await db()
+      .update(s.supplierInvoices)
+      .set({ paymentGate: "SETTLED" })
+      .where(eq(s.supplierInvoices.id, 155));
     const retAe = extractInsertId(
       await db().insert(s.accountingEntries).values({
         entryType: "RETURN",
@@ -2486,22 +2523,30 @@ describe("owned full-source supplier book settlement", () => {
     expect(inv50.paymentGate).toBe("SETTLED");
     expect(inv50.legacySettledAmount).toBe("0.00");
 
-    // Reversing the POUSD-PAY receipt unapplies the reversible book source and reopens Invoice 50
-    const usdUndone = await withTx((tx) =>
-      unapplySupplierBookSettlementSourceTx(
-        tx,
-        {
-          sourceReceiptId: usdRec,
-          reversalKey: "VOUCHER_CANCELLATION:999",
-        },
-        actor,
-      ),
-    );
-    expect(usdUndone.usdUndo).toBe("0.00");
+    // Cancelling the adopted POUSD-PAY receipt through the production cancelVoucher + approveVoucher
+    // flow coordinates unapply with reversePurchaseUsdSettlementTx without double-subtracting PO caches
+    const cancellation = await cancelVoucher(usdPayment.receiptId, {
+      userId: 7,
+      branchId: 1,
+      role: "accountant",
+    });
+    await approveVoucher(Number(cancellation.approvalReceiptId), actor);
     const [inv50Reopened] = await db()
       .select()
       .from(s.supplierInvoices)
       .where(eq(s.supplierInvoices.id, 50));
     expect(inv50Reopened.paymentGate).toBe("OPEN");
+    const [po56After] = await db()
+      .select()
+      .from(s.purchaseOrders)
+      .where(eq(s.purchaseOrders.id, 56));
+    expect(po56After.paidAmount).toBe("0.00");
+    expect(po56After.paidUsd).toBe("0.00");
+    const [sup50After] = await db()
+      .select()
+      .from(s.suppliers)
+      .where(eq(s.suppliers.id, 50));
+    expect(sup50After.currentBalance).toBe("914760.00");
+    expect(sup50After.currentBalanceUsd).toBe("594.00");
   });
 });
