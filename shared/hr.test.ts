@@ -4,10 +4,15 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  ADVANCE_WORKFLOW_STEPS,
+  advanceWorkflowStepIndex,
   ATTENDANCE_STATE_LABELS,
   baghdadCurrentMonth,
   baghdadCurrentYear,
   baghdadTodayYmd,
+  CASH_BUCKET_LABELS,
+  EXPIRED_ADVANCE_REMEDIATION_OPTIONS,
+  EXPIRED_LOAN_REMEDIATION_ACTIONS,
   PAYROLL_ITEM_ATTENTION_PREFIX,
   payrollItemNeedsAttention,
   recentBaghdadMonths,
@@ -44,5 +49,27 @@ describe("وسم بند المسيّر المحتاج انتباهاً", () => {
     expect(recentBaghdadMonths(3, earlyBaghdad)).toEqual(["2026-01", "2025-12", "2025-11"]);
     expect(ATTENDANCE_STATE_LABELS.inProgress).toBe("قيد الدوام الآن");
     expect(ATTENDANCE_STATE_LABELS.restDay).toBe("استراحة أسبوعية");
+  });
+
+  it("تحدد خطوات دورة حياة السلفة وخيارات الدلو ومعالجة السلف المنتهية بدقة", () => {
+    expect(ADVANCE_WORKFLOW_STEPS.map((s) => s.step)).toEqual([1, 2, 3]);
+    expect(advanceWorkflowStepIndex("PENDING")).toBe(1);
+    expect(advanceWorkflowStepIndex("PENDING_APPROVAL")).toBe(1);
+    expect(advanceWorkflowStepIndex("APPROVED")).toBe(2);
+    expect(advanceWorkflowStepIndex("ACTIVE")).toBe(3);
+    expect(advanceWorkflowStepIndex("SETTLED")).toBe(3);
+    expect(advanceWorkflowStepIndex("DISBURSED")).toBe(3);
+    expect(advanceWorkflowStepIndex("EXPIRED")).toBe(0);
+    expect(CASH_BUCKET_LABELS.DRAWER).toContain("درج");
+    expect(CASH_BUCKET_LABELS.TREASURY).toContain("خزينة");
+    expect(EXPIRED_LOAN_REMEDIATION_ACTIONS).toEqual([
+      "CANCEL",
+      "REISSUE_CURRENT_PERIOD",
+      "DISBURSE_LATE",
+      "RECOVER_HANDED_CASH",
+    ]);
+    expect(
+      EXPIRED_ADVANCE_REMEDIATION_OPTIONS.filter((o) => o.ownerOnly).map((o) => o.action),
+    ).toEqual(["DISBURSE_LATE", "RECOVER_HANDED_CASH"]);
   });
 });

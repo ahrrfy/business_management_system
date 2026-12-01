@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { nonNegMoneyString, positiveMoneyString } from "../lib/schemas";
-import { branchScopedProcedure, requireModule, router } from "../trpc";
+import { branchScopedProcedure, ownerProcedure, requireModule, router } from "../trpc";
 import type { MaybeScopedActor } from "../services/tx";
 import * as docSvc from "../services/employeeDocumentService";
 import * as penaltySvc from "../services/employeePenaltyService";
@@ -9,10 +9,15 @@ import * as bonusSvc from "../services/employeeSpotBonusService";
 import * as custodySvc from "../services/employeeCustodyService";
 import * as transferSvc from "../services/employeeTransferService";
 import * as loanSvc from "../services/employeeLoanService";
+import {
+  listExpiredLoanRequests,
+  resolveExpiredLoanRequest,
+} from "../services/advances";
 import { getLeaveEncashmentPreview } from "../services/leaveService";
 
 const hrRead = branchScopedProcedure.use(requireModule("hr", "READ"));
 const hrWrite = branchScopedProcedure.use(requireModule("hr", "FULL"));
+const ownerHrWrite = ownerProcedure.use(requireModule("hr", "FULL"));
 
 function toActor(ctx: { user: { id: number; branchId: number | null; role: string; isOwner?: boolean }; scopedBranchId?: number | null }): MaybeScopedActor {
   return {
@@ -301,14 +306,97 @@ export const hrEnterpriseRouter = router({
       ),
 
     disburseReadiness: hrRead
-      .input(z.object({ id: z.number().int().positive() }))
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          cashBucket: z.enum(["DRAWER", "TREASURY"]).optional(),
+        }),
+      )
       .query(({ input, ctx }) =>
-        loanSvc.getEmployeeLoanDisbursementReadiness(toActor(ctx), input.id),
+        loanSvc.getEmployeeLoanDisbursementReadiness(toActor(ctx), input.id, {
+          cashBucket: input.cashBucket,
+        }),
       ),
 
     disburse: hrWrite
-      .input(z.object({ id: z.number().int().positive() }))
-      .mutation(({ input, ctx }) => loanSvc.disburseEmployeeLoan(toActor(ctx), input.id)),
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          cashBucket: z.enum(["DRAWER", "TREASURY"]).optional(),
+        }),
+      )
+      .mutation(({ input, ctx }) =>
+        loanSvc.disburseEmployeeLoan(toActor(ctx), input.id, {
+          cashBucket: input.cashBucket,
+        }),
+      ),
+
+    requestAndDisburse: ownerHrWrite
+      .input(
+        z.object({
+          employeeId: z.number().int().positive(),
+          branchId: z.number().int().positive().optional(),
+          amount: positiveMoneyString,
+          installmentsCount: z.number().int().min(1).max(60).optional(),
+          monthlyDeduction: positiveMoneyString.optional(),
+          reason: z.string().trim().max(255).nullish(),
+          attachmentUrl: z.string().max(3_000_000).nullish(),
+          cashBucket: z.enum(["DRAWER", "TREASURY"]).optional(),
+          clientRequestId: z
+            .string()
+            .trim()
+            .min(8)
+            .max(80)
+            .regex(/^[A-Za-z0-9._:-]+$/),
+        }),
+      )
+      .mutation(({ input, ctx }) =>
+        loanSvc.requestAndDisburseEmployeeLoan(
+          toActor(ctx),
+          input,
+          "hrEnterprise.loans.requestAndDisburse",
+        ),
+      ),
+
+    listExpired: hrRead
+      .input(
+        z
+          .object({
+            employeeId: z.number().int().positive().optional(),
+            branchId: z.number().int().positive().optional(),
+            period: z
+              .string()
+              .trim()
+              .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+              .optional(),
+          })
+          .optional(),
+      )
+      .query(({ input, ctx }) =>
+        listExpiredLoanRequests(toActor(ctx), input),
+      ),
+
+    resolveExpired: hrWrite
+      .input(
+        z.object({
+          loanRequestId: z.number().int().positive(),
+          action: z.enum([
+            "CANCEL",
+            "REISSUE_CURRENT_PERIOD",
+            "DISBURSE_LATE",
+            "RECOVER_HANDED_CASH",
+          ]),
+          reason: z.string().trim().min(3).max(255),
+          cashBucket: z.enum(["DRAWER", "TREASURY"]).optional(),
+          targetMode: z
+            .enum(["OTHER_DEDUCTION", "CURRENT_PERIOD_SALARY_ADVANCE"])
+            .optional(),
+          clientRequestId: z.string().trim().max(80),
+        }),
+      )
+      .mutation(({ input, ctx }) =>
+        resolveExpiredLoanRequest(toActor(ctx), input),
+      ),
   }),
 
   // —— سجل العهد العينية ومعدات العمل ——

@@ -63,3 +63,4 @@ export {
   getBiometricPayrollReadiness,
   type BiometricPayrollReadiness,
 } from "./payroll/biometricReadiness";
+export { getPayrollPreflightReadiness } from "./payroll/preflightReadiness";

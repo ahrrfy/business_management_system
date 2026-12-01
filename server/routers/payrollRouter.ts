@@ -312,6 +312,17 @@ export const payrollRouter = router({
       }),
     ),
 
+  preflightReadiness: hrRead
+    .input(z.object({ period }))
+    .query(({ input, ctx }) =>
+      svc.getPayrollPreflightReadiness(input.period, {
+        userId: ctx.user.id,
+        role: ctx.user.role,
+        branchId: ctx.user.branchId ?? 0,
+        isOwner: ctx.user.isOwner,
+      }),
+    ),
+
   historicalAttendanceCandidates: ownerHrRead
     .input(z.object({ period }))
     .query(({ input, ctx }) => listHistoricalAttendanceCandidates(input.period, {
@@ -841,27 +852,60 @@ export const payrollRouter = router({
         attachmentUrl: z.string().max(3_000_000).nullish(),
         // idempotency (تدقيق ١٧/٧): منع صرف نقدي مزدوج عند إعادة الإرسال.
         clientRequestId: z.string().trim().min(1).max(64),
+        // مسار المالك المختصر: صرف فوري من الخزينة أو درج الوردية في نفس المعاملة
+        disburseImmediately: z.boolean().optional(),
+        cashBucket: z.enum(["DRAWER", "TREASURY"]).optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const res = await loanSvc.requestEmployeeLoan(
-        {
-          userId: ctx.user.id,
-          branchId: scopedPayrollBranch(ctx.user) ?? null,
-          role: ctx.user.role,
-          isOwner: ctx.user.isOwner,
-        },
-        {
-          employeeId: input.employeeId,
-          branchId: input.branchId,
-          amount: input.amount,
-          installmentsCount: input.installmentsCount,
-          monthlyDeduction: input.monthlyDeduction,
-          reason: input.note,
-          attachmentUrl: input.attachmentUrl,
-          clientRequestId: input.clientRequestId,
-        },
-      );
+      const actor = {
+        userId: ctx.user.id,
+        branchId: scopedPayrollBranch(ctx.user) ?? null,
+        role: ctx.user.role,
+        isOwner: ctx.user.isOwner,
+      };
+      if (input.disburseImmediately === true) {
+        const res = await loanSvc.requestAndDisburseEmployeeLoan(
+          actor,
+          {
+            employeeId: input.employeeId,
+            branchId: input.branchId,
+            amount: input.amount,
+            installmentsCount: input.installmentsCount,
+            monthlyDeduction: input.monthlyDeduction,
+            reason: input.note,
+            attachmentUrl: input.attachmentUrl,
+            cashBucket: input.cashBucket,
+            clientRequestId: input.clientRequestId,
+          },
+          "payroll.advanceGrant",
+        );
+        await logAudit(ctx, {
+          action: "payroll.advanceGrant",
+          entityType: "employeeLoanRequest",
+          entityId: res?.id != null ? Number(res.id) : undefined,
+          newValue: {
+            employeeId: input.employeeId,
+            amount: input.amount,
+            payrollPeriod: res.payrollPeriod,
+            cashBucket: res.cashBucket,
+            advanceId: res.advanceId,
+            receiptId: res.receiptId,
+            financialEffect: "DISBURSED",
+          },
+        });
+        return res;
+      }
+      const res = await loanSvc.requestEmployeeLoan(actor, {
+        employeeId: input.employeeId,
+        branchId: input.branchId,
+        amount: input.amount,
+        installmentsCount: input.installmentsCount,
+        monthlyDeduction: input.monthlyDeduction,
+        reason: input.note,
+        attachmentUrl: input.attachmentUrl,
+        clientRequestId: input.clientRequestId,
+      });
       await logAudit(ctx, {
         action: "payroll.advanceGrant",
         entityType: "employeeLoanRequest",

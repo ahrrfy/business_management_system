@@ -27,7 +27,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { confirm } from "@/lib/confirm";
 import { currentBaghdadMonth } from "@/lib/businessMonth";
 import { ACTION_LABELS } from "@shared/actionLabels";
-import { baghdadTodayYmd } from "@shared/hr";
+import {
+  baghdadTodayYmd,
+  CASH_BUCKET_LABELS,
+  type LoanCashBucket,
+} from "@shared/hr";
 import { fmtDate } from "@/lib/date";
 import { iqd } from "@/lib/hr/ui";
 import { newClientRequestId } from "@/lib/countQueue";
@@ -35,6 +39,15 @@ import { D, fmtAr, moneyInput } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { ArrowRightLeft, Award, Calculator, Coins, Plus } from "lucide-react";
+import {
+  AdvanceDisburseDialog,
+  type AdvanceDisburseTarget,
+} from "./AdvanceDisburseDialog";
+import { AdvanceWorkflowStepper } from "./AdvanceWorkflowStepper";
+import {
+  ExpiredAdvanceRemediationDialog,
+  type ExpiredAdvanceTarget,
+} from "./ExpiredAdvanceRemediationDialog";
 
 type AdvanceRow = RouterOutputs["payroll"]["advancesList"][number];
 
@@ -117,8 +130,18 @@ export function EmployeeEnterpriseOperationsTab({
   // Loan State
   const [loanAmount, setLoanAmount] = useState("");
   const [loanReason, setLoanReason] = useState("");
+  const [loanExecMode, setLoanExecMode] = useState<
+    "REQUEST_ONLY" | "REQUEST_AND_DISBURSE"
+  >("REQUEST_ONLY");
+  const [loanCashBucket, setLoanCashBucket] =
+    useState<LoanCashBucket>("TREASURY");
+  const [disburseTarget, setDisburseTarget] =
+    useState<AdvanceDisburseTarget | null>(null);
+  const [expiredTarget, setExpiredTarget] =
+    useState<ExpiredAdvanceTarget | null>(null);
   const loanRequestIdRef = useRef(newClientRequestId());
   const effectiveUserId = currentUserId ?? me.data?.id;
+  const isOwner = me.data?.isOwner === true;
   const advanceCapacity = advanceCapacityQ.data?.capacity;
   const loanMaxAvailable = D(advanceCapacity?.maxAvailable ?? 0);
   const loanAmountValue = moneyInput(loanAmount);
@@ -207,21 +230,31 @@ export function EmployeeEnterpriseOperationsTab({
     onError: (err) => notify.err(err),
   });
 
-  const disburseLoanMut = trpc.hrEnterprise.loans.disburse.useMutation({
-    onSuccess: async () => {
-      notify.ok(
-        "تم صرف السلفة من درج وردية المنفّذ وربطها بمسيّر الشهر الحالي",
-      );
-      await Promise.all([
-        utils.payroll.advancesList.invalidate({
-          employeeId,
-          period: loanPeriod,
-        }),
-        utils.payroll.advanceBalance.invalidate({ employeeId }),
-      ]);
-    },
-    onError: (err) => notify.err(err),
-  });
+  const requestAndDisburseMut =
+    trpc.hrEnterprise.loans.requestAndDisburse.useMutation({
+      onSuccess: async () => {
+        const createdPeriod = currentBaghdadMonth();
+        loanRequestIdRef.current = newClientRequestId();
+        notify.ok(
+          loanCashBucket === "TREASURY"
+            ? "تم طلب واعتماد وصرف السلفة من خزينة الفرع وربطها بمسيّر الشهر"
+            : "تم طلب واعتماد وصرف السلفة من درج الوردية وربطها بمسيّر الشهر",
+        );
+        setOpenLoan(false);
+        setLoanAmount("");
+        setLoanReason("");
+        setLoanExecMode("REQUEST_ONLY");
+        setLoanPeriod(createdPeriod);
+        await Promise.all([
+          utils.payroll.advancesList.invalidate({
+            employeeId,
+            period: createdPeriod,
+          }),
+          utils.payroll.advanceBalance.invalidate({ employeeId }),
+        ]);
+      },
+      onError: (err) => notify.err(err),
+    });
 
   const createTransferMut = trpc.hrEnterprise.transfers.request.useMutation({
     onSuccess: async () => {
@@ -419,7 +452,7 @@ export function EmployeeEnterpriseOperationsTab({
                               : loan.workflowStatus === "REJECTED"
                                 ? "مرفوضة — بلا أثر مالي"
                                 : loan.workflowStatus === "EXPIRED"
-                                  ? "انتهى شهرها — يلزم إلغاؤها وإعادة الطلب"
+                                  ? "انتهى شهرها — يلزم إلغاؤها أو معالجتها"
                                   : loan.workflowStatus ===
                                       "LEGACY_UNCLASSIFIED"
                                     ? "تاريخية غير مصنفة — محجوبة حتى المراجعة"
@@ -438,13 +471,17 @@ export function EmployeeEnterpriseOperationsTab({
                                           ? "ملغاة"
                                           : loan.workflowStatus}
                         </span>
+                        <AdvanceWorkflowStepper
+                          workflowStatus={loan.workflowStatus}
+                        />
                       </TableCell>
                       <TableCell>
-                        <div className="flex items-center gap-1">
+                        <div className="flex flex-wrap items-center gap-1">
                           {loan.workflowStatus === "PENDING" &&
                             loan.requestId != null &&
-                            Number(loan.createdBy) !==
-                              Number(effectiveUserId) && (
+                            (isOwner ||
+                              Number(loan.createdBy) !==
+                                Number(effectiveUserId)) && (
                               <>
                                 <Button
                                   variant="ghost"
@@ -489,44 +526,43 @@ export function EmployeeEnterpriseOperationsTab({
                                 variant="outline"
                                 size="sm"
                                 className="h-7 text-xs"
-                                disabled={
-                                  !can("hrEnterprise.loans.disburse") ||
-                                  !can(
-                                    "hrEnterprise.loans.disburseReadiness",
-                                  ) ||
-                                  disburseLoanMut.isPending
+                                disabled={!can("hrEnterprise.loans.disburse")}
+                                onClick={() =>
+                                  setDisburseTarget({
+                                    requestId: loan.requestId!,
+                                    employeeName:
+                                      loan.employeeName ??
+                                      `الموظف #${employeeId}`,
+                                    amount: String(loan.amount),
+                                    payrollPeriod: loan.payrollPeriod,
+                                  })
                                 }
-                                onClick={async () => {
-                                  try {
-                                    const readiness =
-                                      await utils.hrEnterprise.loans.disburseReadiness.fetch(
-                                        { id: loan.requestId! },
-                                      );
-                                    if (!readiness.ready) {
-                                      notify.err(
-                                        new Error(
-                                          readiness.blockers.join("، ") ||
-                                            "درج الوردية غير جاهز للصرف",
-                                        ),
-                                      );
-                                      return;
-                                    }
-                                    const ok = await confirm({
-                                      variant: "warning",
-                                      title: "صرف السلفة من درج الوردية",
-                                      description: `الوردية #${readiness.shiftId} — رصيد الدرج قبل الصرف ${iqd(readiness.availableBefore ?? 0)}، مبلغ السلفة ${iqd(readiness.amount)}، والمتبقي بعده ${iqd(readiness.availableAfter ?? 0)}. ستُخصم السلفة كاملة من راتب ${loan.payrollPeriod}.`,
-                                      confirmText: "صرف",
-                                    });
-                                    if (ok)
-                                      disburseLoanMut.mutate({
-                                        id: loan.requestId!,
-                                      });
-                                  } catch (error) {
-                                    notify.err(error);
-                                  }
-                                }}
                               >
                                 فحص وصرف
+                              </Button>
+                            )}
+                          {loan.workflowStatus === "EXPIRED" &&
+                            loan.requestId != null && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 text-xs"
+                                disabled={
+                                  !can("hrEnterprise.loans.resolveExpired")
+                                }
+                                onClick={() =>
+                                  setExpiredTarget({
+                                    requestId: loan.requestId!,
+                                    employeeName:
+                                      loan.employeeName ??
+                                      `الموظف #${employeeId}`,
+                                    amount: String(loan.amount),
+                                    payrollPeriod: loan.payrollPeriod,
+                                    status: loan.workflowStatus,
+                                  })
+                                }
+                              >
+                                معالجة السلفة المنتهية
                               </Button>
                             )}
                           {loan.requestId != null &&
@@ -896,6 +932,16 @@ export function EmployeeEnterpriseOperationsTab({
                 );
                 return;
               }
+              if (isOwner && loanExecMode === "REQUEST_AND_DISBURSE") {
+                requestAndDisburseMut.mutate({
+                  employeeId,
+                  amount: loanAmountValue.toFixed(2),
+                  reason: loanReason.trim() || undefined,
+                  cashBucket: loanCashBucket,
+                  clientRequestId: loanRequestIdRef.current,
+                });
+                return;
+              }
               createLoanMut.mutate({
                 employeeId,
                 amount: loanAmountValue.toFixed(2),
@@ -994,6 +1040,51 @@ export function EmployeeEnterpriseOperationsTab({
                   rows={2}
                 />
               </div>
+
+              {isOwner && (
+                <div className="space-y-2 rounded border bg-muted/30 p-2.5">
+                  <div className="space-y-1">
+                    <Label htmlFor="loan-exec-mode">طريقة التنفيذ (صلاحية المالك)</Label>
+                    <AppSelect
+                      id="loan-exec-mode"
+                      value={loanExecMode}
+                      onValueChange={(v) =>
+                        setLoanExecMode(
+                          v as "REQUEST_ONLY" | "REQUEST_AND_DISBURSE",
+                        )
+                      }
+                      className="w-full"
+                    >
+                      <option value="REQUEST_ONLY">
+                        تسجيل طلب سلفة فقط (بلا صرف نقدي)
+                      </option>
+                      <option value="REQUEST_AND_DISBURSE">
+                        طلب واعتماد وصرف فوري
+                      </option>
+                    </AppSelect>
+                  </div>
+                  {loanExecMode === "REQUEST_AND_DISBURSE" && (
+                    <div className="space-y-1">
+                      <Label htmlFor="loan-exec-bucket">مصدر الصرف الفوري</Label>
+                      <AppSelect
+                        id="loan-exec-bucket"
+                        value={loanCashBucket}
+                        onValueChange={(v) =>
+                          setLoanCashBucket(v as LoanCashBucket)
+                        }
+                        className="w-full"
+                      >
+                        <option value="TREASURY">
+                          {CASH_BUCKET_LABELS.TREASURY}
+                        </option>
+                        <option value="DRAWER">
+                          {CASH_BUCKET_LABELS.DRAWER}
+                        </option>
+                      </AppSelect>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
             <DialogFooter>
               <Button
@@ -1006,8 +1097,11 @@ export function EmployeeEnterpriseOperationsTab({
               <Button
                 type="submit"
                 disabled={
-                  !can("hrEnterprise.loans.request") ||
+                  (isOwner && loanExecMode === "REQUEST_AND_DISBURSE"
+                    ? !can("hrEnterprise.loans.requestAndDisburse")
+                    : !can("hrEnterprise.loans.request")) ||
                   createLoanMut.isPending ||
+                  requestAndDisburseMut.isPending ||
                   advanceCapacityQ.isLoading ||
                   advanceCapacityQ.isFetching ||
                   advanceCapacityQ.isError ||
@@ -1018,7 +1112,11 @@ export function EmployeeEnterpriseOperationsTab({
                   loanOverAvailable
                 }
               >
-                {createLoanMut.isPending ? ACTION_LABELS.saving : "ارسال الطلب"}
+                {createLoanMut.isPending || requestAndDisburseMut.isPending
+                  ? ACTION_LABELS.saving
+                  : isOwner && loanExecMode === "REQUEST_AND_DISBURSE"
+                    ? "طلب واعتماد وصرف فوري"
+                    : "ارسال الطلب"}
               </Button>
             </DialogFooter>
           </form>
@@ -1258,6 +1356,42 @@ export function EmployeeEnterpriseOperationsTab({
           </form>
         </DialogContent>
       </Dialog>
+
+      {disburseTarget && (
+        <AdvanceDisburseDialog
+          open={!!disburseTarget}
+          target={disburseTarget}
+          isOwner={isOwner}
+          onClose={() => setDisburseTarget(null)}
+          onDisbursed={async () => {
+            await Promise.all([
+              utils.payroll.advancesList.invalidate({
+                employeeId,
+                period: loanPeriod,
+              }),
+              utils.payroll.advanceBalance.invalidate({ employeeId }),
+            ]);
+          }}
+        />
+      )}
+
+      {expiredTarget && (
+        <ExpiredAdvanceRemediationDialog
+          open={!!expiredTarget}
+          target={expiredTarget}
+          isOwner={isOwner}
+          onClose={() => setExpiredTarget(null)}
+          onResolved={async () => {
+            await Promise.all([
+              utils.payroll.advancesList.invalidate({
+                employeeId,
+                period: loanPeriod,
+              }),
+              utils.payroll.advanceBalance.invalidate({ employeeId }),
+            ]);
+          }}
+        />
+      )}
     </Card>
   );
 }

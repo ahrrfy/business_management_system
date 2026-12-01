@@ -27,6 +27,10 @@ import { assertCommissionArtifactReadyForPayrollTx } from "../commissions/payrol
 import { assertPenaltyCapAtApprovalTx, assertRunPenaltyAllocationsTx, assertZeroNetEvidenceIfPaymentExistsTx, assertZeroNetPenaltySettlementTx, readPenaltySourcesTx, refreshPenaltyStatesTx } from "./penaltyAllocations";
 import { syncAllAdvancesForDraftRunTx } from "./syncAdvances";
 import {
+  listPendingAdvanceReceiptsForPeriodTx,
+  listUnmaterializedLoanRequestsForPeriodTx,
+} from "../advances";
+import {
   assertNoLegacyUnclassifiedAdvanceTx,
   assertPayrollEmployeeMembershipStable,
   lockPayrollEmployeesTx,
@@ -256,6 +260,42 @@ export async function approveRun(id: number, actor: Actor) {
       lockedEmployees,
       "اعتماد مسيّر الرواتب",
     );
+    const unmaterializedLoans = await listUnmaterializedLoanRequestsForPeriodTx(
+      tx,
+      run.period,
+      { employeeIds: sourceEmployeeIds, lock: true },
+    );
+    const pendingAdvanceReceipts = await listPendingAdvanceReceiptsForPeriodTx(
+      tx,
+      run.period,
+      { employeeIds: sourceEmployeeIds },
+    );
+    if (unmaterializedLoans.length > 0 || pendingAdvanceReceipts.length > 0) {
+      const summaryParts: string[] = [];
+      if (unmaterializedLoans.length > 0) {
+        const names = unmaterializedLoans
+          .slice(0, 3)
+          .map((l) => `${l.employeeName} (${l.amount})`)
+          .join("، ");
+        summaryParts.push(
+          `${unmaterializedLoans.length} طلب سلفة غير مصروف (${names}${unmaterializedLoans.length > 3 ? "…" : ""})`,
+        );
+      }
+      if (pendingAdvanceReceipts.length > 0) {
+        summaryParts.push(
+          `${pendingAdvanceReceipts.length} سند صرف سلفة معلق بانتظار اعتماد المالك`,
+        );
+      }
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن اعتماد مسيّر الرواتب",
+          why: `توجد طلبات أو سندات سلف غير مصروفة لشهر ${run.period}: ${summaryParts.join(" و ")}`,
+          doThis:
+            "إما صرف السلف المعتمدة أو إلغاء الطلبات/السندات المعلقة من شاشة السلف قبل اعتماد المسيّر",
+        }),
+      });
+    }
     const items = currentItems.map((item) => ({
       ...item,
       currentBranchId:

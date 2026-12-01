@@ -19,7 +19,7 @@ import {
   computeNet,
   payrollBreakdown,
 } from "../payroll/helpers";
-import { generatePayroll } from "../payrollService";
+import { approveRun, generatePayroll } from "../payrollService";
 import {
   approveEmployeePenalty,
   cancelEmployeePenalty,
@@ -541,15 +541,18 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
       approvedAt: new Date("2026-05-02T10:00:00Z"),
     });
 
-    // توليد المسير بواسطة المالك -> يطلق الاعتماد التلقائي
-    const run = await generatePayroll("2026-05", {
+    // توليد المسير بواسطة المالك ينشئ مسودة للمراجعة ثم يُعتمد عبر approveRun
+    const ownerActor = {
       userId: 2,
       branchId: 1,
       isOwner: true,
       role: "manager",
-    });
+    };
+    const draftRun = await generatePayroll("2026-05", ownerActor);
 
-    expect(run).toBeDefined();
+    expect(draftRun).toBeDefined();
+    expect(draftRun!.status).toBe("draft");
+    const run = await approveRun(Number(draftRun!.id), ownerActor);
     expect(run!.status).toBe("approved");
     expect(run!.items.length).toBe(1);
 
@@ -606,15 +609,18 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
       approvedAt: new Date("2026-06-02T10:00:00Z"),
     });
 
-    // توليد المسير بواسطة المالك
-    const run = await generatePayroll("2026-06", {
+    // توليد المسير بواسطة المالك ينشئ مسودة ثم يُعتمد
+    const ownerActor = {
       userId: 2,
       branchId: 1,
       isOwner: true,
       role: "manager",
-    });
+    };
+    const draftRun = await generatePayroll("2026-06", ownerActor);
 
-    expect(run).toBeDefined();
+    expect(draftRun).toBeDefined();
+    expect(draftRun!.status).toBe("draft");
+    const run = await approveRun(Number(draftRun!.id), ownerActor);
     expect(run!.status).toBe("approved");
 
     const item = run!.items[0];
@@ -661,14 +667,17 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
       approvedAt: new Date("2026-07-02T10:00:00Z"),
     });
 
-    const run = await generatePayroll("2026-07", {
+    const ownerActor = {
       userId: 2,
       branchId: 1,
       isOwner: true,
       role: "manager",
-    });
+    };
+    const draftRun = await generatePayroll("2026-07", ownerActor);
 
-    expect(run).toBeDefined();
+    expect(draftRun).toBeDefined();
+    expect(draftRun!.status).toBe("draft");
+    const run = await approveRun(Number(draftRun!.id), ownerActor);
     expect(run!.status).toBe("approved");
 
     const item = run!.items[0];
@@ -721,14 +730,17 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
       },
     ]);
 
-    const run = await generatePayroll("2026-08", {
+    const ownerActor = {
       userId: 2,
       branchId: 1,
       isOwner: true,
       role: "manager",
-    });
+    };
+    const draftRun = await generatePayroll("2026-08", ownerActor);
 
-    expect(run).toBeDefined();
+    expect(draftRun).toBeDefined();
+    expect(draftRun!.status).toBe("draft");
+    const run = await approveRun(Number(draftRun!.id), ownerActor);
     expect(run!.status).toBe("approved");
 
     const item = run!.items[0];
@@ -803,15 +815,18 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
       createdBy: 1,
     });
 
-    // توليد المسير بواسطة المالك
-    const run = await generatePayroll("2026-09", {
+    // توليد المسير بواسطة المالك ينشئ مسودة ثم يُعتمد
+    const ownerActor = {
       userId: 2,
       branchId: 1,
       isOwner: true,
       role: "manager",
-    });
+    };
+    const draftRun = await generatePayroll("2026-09", ownerActor);
 
-    expect(run).toBeDefined();
+    expect(draftRun).toBeDefined();
+    expect(draftRun!.status).toBe("draft");
+    const run = await approveRun(Number(draftRun!.id), ownerActor);
     expect(run!.status).toBe("approved");
 
     const item = run!.items[0];

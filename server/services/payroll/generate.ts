@@ -27,7 +27,11 @@ import {
 import { extractInsertId } from "../../lib/insertId";
 import { logger } from "../../logger";
 import { processPendingFolds } from "../hrDevices";
-import { suggestDeductionsTx } from "../advances";
+import {
+  listPendingAdvanceReceiptsForPeriodTx,
+  listUnmaterializedLoanRequestsForPeriodTx,
+  suggestDeductionsTx,
+} from "../advances";
 import { healAndRefoldMonthAttendance, recomputeMonthRates } from "../attendanceService";
 import { computeAttendancePay, DEFAULT_WORK_SCHEDULE, type AttendancePayResult, type WorkSchedule } from "../hr/attendancePay";
 import { money, round2, toDbMoney } from "../money";
@@ -43,8 +47,6 @@ import { assertPeriod, capPenaltyDeduction, computeNet, countDaysWithin, expandS
 import { getRun } from "./queries";
 import { encodeTerminationWageCoverage } from "./terminationCoverage";
 import { buildPayrollLegalPolicyEvidence } from "./legalSnapshot";
-import { resolveApprovalActor } from "../approval/ownerGate";
-import { approveRun } from "./lifecycle";
 import { logAuditTx } from "../auditService";
 import { allocatePenaltyCap, readPenaltySourcesTx, refreshPenaltyStatesTx, savePenaltyAllocationsTx } from "./penaltyAllocations";
 
@@ -918,13 +920,35 @@ export async function generatePayroll(period: string, actor: Actor) {
       );
     const unmappedPunchesCount = Number(unmappedRow?.count ?? 0);
 
-    return { runId, attendanceFlagged, unmappedPunchesCount };
-  }).then(async ({ runId, attendanceFlagged, unmappedPunchesCount }) => {
-    const resolvedActor = await withTx((tx) => resolveApprovalActor(tx, actor));
-    if (resolvedActor.isOwner && attendanceFlagged.length === 0) {
-      await approveRun(runId, { ...actor, isOwner: true, role: "admin" });
-    }
+    const generatedEmployeeIds = emps.map((e) => Number(e.id));
+    const pendingLoanRequests = await listUnmaterializedLoanRequestsForPeriodTx(
+      tx,
+      p,
+      { employeeIds: generatedEmployeeIds },
+    );
+    const linkedReceiptIds = new Set(
+      pendingLoanRequests
+        .map((r) => r.receiptId)
+        .filter((rid): rid is number => rid != null),
+    );
+    const pendingAdvanceReceipts = (
+      await listPendingAdvanceReceiptsForPeriodTx(tx, p, {
+        employeeIds: generatedEmployeeIds,
+      })
+    ).filter((r) => !linkedReceiptIds.has(r.receiptId));
+    const readinessWarnings = {
+      pendingLoanRequests,
+      pendingAdvanceReceipts,
+    };
+
+    return {
+      runId,
+      attendanceFlagged,
+      unmappedPunchesCount,
+      readinessWarnings,
+    };
+  }).then(async ({ runId, attendanceFlagged, unmappedPunchesCount, readinessWarnings }) => {
     const run = await getRun(runId);
-    return { ...run, attendanceFlagged, unmappedPunchesCount };
+    return { ...run, attendanceFlagged, unmappedPunchesCount, readinessWarnings };
   });
 }

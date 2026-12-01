@@ -33,6 +33,11 @@ import { EmpAvatar, iqd } from "@/lib/hr/ui";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { D, fmtAr, moneyInput } from "@/lib/money";
+import { ACTION_LABELS } from "@shared/actionLabels";
+import {
+  CASH_BUCKET_LABELS,
+  type LoanCashBucket,
+} from "@shared/hr";
 import {
   moduleAccessAllowed,
   type PermissionMap,
@@ -40,6 +45,15 @@ import {
 } from "@shared/permissions";
 import { Check, HandCoins, Plus, Wallet, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
+import {
+  AdvanceDisburseDialog,
+  type AdvanceDisburseTarget,
+} from "@/components/hr/AdvanceDisburseDialog";
+import { AdvanceWorkflowStepper } from "@/components/hr/AdvanceWorkflowStepper";
+import {
+  ExpiredAdvanceRemediationDialog,
+  type ExpiredAdvanceTarget,
+} from "@/components/hr/ExpiredAdvanceRemediationDialog";
 import { EmployeeAdvanceRepaymentPanel } from "@/components/hr/EmployeeAdvanceRepaymentPanel";
 import { toExcelMoney } from "@/lib/payrollAccrual";
 import { selectClsSm } from "@/lib/ui/formStyles";
@@ -227,6 +241,7 @@ export default function EmployeeAdvances() {
   // server/routers/payrollRouter.ts:522/547. إخفاءُ زرّ «منح سلفة» على من لا يستطيع الحفظ (بدل
   // فتحِ حوارٍ يُرفض عند submit).
   const me = trpc.auth.me.useQuery();
+  const isOwner = me.data?.isOwner === true;
   const canGrant = can(
     "payroll.advanceGrant",
     !!me.data?.role &&
@@ -254,6 +269,10 @@ export default function EmployeeAdvances() {
   const [period, setPeriod] = useState(() => currentBaghdadMonth());
   const [q, setQ] = useState("");
   const [grantOpen, setGrantOpen] = useState(false);
+  const [disburseTarget, setDisburseTarget] =
+    useState<AdvanceDisburseTarget | null>(null);
+  const [expiredTarget, setExpiredTarget] =
+    useState<ExpiredAdvanceTarget | null>(null);
 
   const empOpts = trpc.employees.formOptions.useQuery(undefined, {
     enabled: can("employees.formOptions"),
@@ -337,21 +356,9 @@ export default function EmployeeAdvances() {
     onSuccess: async (res) => {
       notify.ok(
         res.status === "APPROVED"
-          ? "تم اعتماد طلب السلفة؛ جاهز للصرف من درج الوردية"
+          ? "تم اعتماد طلب السلفة؛ جاهز للصرف من الدرج أو الخزينة"
           : "تم رفض طلب السلفة",
       );
-      await refresh();
-    },
-    onError: (e) => notify.err(e),
-  });
-
-  const disburseRequestM = trpc.hrEnterprise.loans.disburse.useMutation({
-    onSuccess: async (res) => {
-      if ((res as { status?: string }).status === "PENDING_APPROVAL") {
-        notify.ok("تجاوز المبلغ سقف الصرف الفردي؛ رفع سند صرف معلق لاعتماد المالك");
-      } else {
-        notify.ok("تم صرف السلفة نقدا من درج الوردية وترحيل القيد المحاسبي");
-      }
       await refresh();
     },
     onError: (e) => notify.err(e),
@@ -449,7 +456,12 @@ export default function EmployeeAdvances() {
       header: "الحالة",
       accessorFn: (r) => STATUS_LABEL[r.status] ?? r.status,
       meta: { kind: "status" },
-      cell: ({ row }) => <StatusBadge status={row.original.status} />,
+      cell: ({ row }) => (
+        <div>
+          <StatusBadge status={row.original.status} />
+          <AdvanceWorkflowStepper workflowStatus={row.original.workflowStatus} />
+        </div>
+      ),
     },
     {
       id: "actions",
@@ -470,9 +482,7 @@ export default function EmployeeAdvances() {
           const canReviewReq = can("hrEnterprise.loans.review", canGrant);
           const canDisburseReq = can("hrEnterprise.loans.disburse", canGrant);
           const busyReq =
-            cancelRequestM.isPending ||
-            reviewRequestM.isPending ||
-            disburseRequestM.isPending;
+            cancelRequestM.isPending || reviewRequestM.isPending;
           return (
             <div className="flex flex-wrap items-center gap-2">
               {r.status === "PENDING_APPROVAL" && canReviewReq && (
@@ -483,7 +493,7 @@ export default function EmployeeAdvances() {
                   onClick={async () => {
                     const ok = await confirm({
                       title: `اعتماد طلب سلفة ${r.employeeName}`,
-                      description: `اعتماد سلفة بمبلغ ${iqd(r.amount)} د.ع تمهيدا لصرفها من درج الوردية؟`,
+                      description: `اعتماد سلفة بمبلغ ${iqd(r.amount)} د.ع تمهيداً لصرفها؟`,
                       confirmText: "اعتماد الطلب",
                     });
                     if (ok) {
@@ -502,20 +512,37 @@ export default function EmployeeAdvances() {
                   type="button"
                   className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-1"
                   disabled={busyReq}
-                  onClick={async () => {
-                    const ok = await confirm({
-                      title: `صرف سلفة ${r.employeeName}`,
-                      description: `سيصرف مبلغ ${iqd(r.amount)} د.ع نقدا من درج ورديتك المفتوحة ويدرج على مسير الشهر.`,
-                      confirmText: "تنفيذ الصرف",
-                    });
-                    if (ok) {
-                      disburseRequestM.mutate({ id: r.requestId! });
-                    }
-                  }}
+                  onClick={() =>
+                    setDisburseTarget({
+                      requestId: r.requestId!,
+                      employeeName: r.employeeName,
+                      amount: String(r.amount),
+                      payrollPeriod: r.payrollPeriod,
+                    })
+                  }
                 >
                   <Wallet className="size-3.5" aria-hidden /> صرف
                 </button>
               )}
+              {r.status === "EXPIRED" &&
+                can("hrEnterprise.loans.resolveExpired", canGrant) && (
+                  <button
+                    type="button"
+                    className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-1"
+                    disabled={busyReq}
+                    onClick={() =>
+                      setExpiredTarget({
+                        requestId: r.requestId!,
+                        employeeName: r.employeeName,
+                        amount: String(r.amount),
+                        payrollPeriod: r.payrollPeriod,
+                        status: r.workflowStatus,
+                      })
+                    }
+                  >
+                    معالجة
+                  </button>
+                )}
               <button
                 type="button"
                 className="text-xs text-destructive font-medium hover:underline inline-flex items-center gap-1"
@@ -826,22 +853,45 @@ export default function EmployeeAdvances() {
 
       <GrantDialog
         open={grantOpen}
+        isOwner={isOwner}
         onClose={() => setGrantOpen(false)}
         onDone={() => {
           setPeriod(currentBaghdadMonth());
           void refresh();
         }}
       />
+
+      {disburseTarget && (
+        <AdvanceDisburseDialog
+          open={!!disburseTarget}
+          target={disburseTarget}
+          isOwner={isOwner}
+          onClose={() => setDisburseTarget(null)}
+          onDisbursed={refresh}
+        />
+      )}
+
+      {expiredTarget && (
+        <ExpiredAdvanceRemediationDialog
+          open={!!expiredTarget}
+          target={expiredTarget}
+          isOwner={isOwner}
+          onClose={() => setExpiredTarget(null)}
+          onResolved={refresh}
+        />
+      )}
     </div>
   );
 }
 
 function GrantDialog({
   open,
+  isOwner,
   onClose,
   onDone,
 }: {
   open: boolean;
+  isOwner: boolean;
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -849,6 +899,10 @@ function GrantDialog({
   const [employeeId, setEmployeeId] = useState<string>("");
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  const [execMode, setExecMode] = useState<
+    "REQUEST_ONLY" | "REQUEST_AND_DISBURSE"
+  >("REQUEST_ONLY");
+  const [cashBucket, setCashBucket] = useState<LoanCashBucket>("TREASURY");
 
   const empsQ = trpc.employees.list.useQuery(
     { status: "active", limit: 200 },
@@ -877,13 +931,16 @@ function GrantDialog({
     onSuccess: (res) => {
       reqIdRef.current = crypto.randomUUID();
       notify.ok(
-        res.status === "APPROVED"
-          ? `سجل واعتمد طلب السلفة #${res.id} تلقائيا؛ جاهز للصرف النقدي من درج الوردية`
-          : `سجل طلب السلفة #${res.id} بلا اثر نقدي؛ ينتظر الاعتماد ثم الصرف من درج الوردية`,
+        res.status === "DISBURSED"
+          ? `تم طلب واعتماد وصرف السلفة #${res.id} وربطها بمسيّر الشهر`
+          : res.status === "APPROVED"
+            ? `سجل واعتمد طلب السلفة #${res.id} تلقائياً؛ جاهز للصرف`
+            : `سجل طلب السلفة #${res.id} بلا أثر نقدي؛ ينتظر الاعتماد ثم الصرف`,
       );
       setEmployeeId("");
       setAmount("");
       setNote("");
+      setExecMode("REQUEST_ONLY");
       onClose();
       onDone();
     },
@@ -903,7 +960,7 @@ function GrantDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>منح سلفة موظف</DialogTitle>
         </DialogHeader>
@@ -1016,6 +1073,44 @@ function GrantDialog({
               maxLength={200}
             />
           </div>
+          {isOwner && (
+            <div className="space-y-2 rounded border bg-muted/30 p-2.5 text-xs">
+              <div>
+                <Label htmlFor="adv-exec-mode">طريقة التنفيذ (صلاحية المالك)</Label>
+                <AppSelect
+                  id="adv-exec-mode"
+                  className={`${selectClsSm} w-full h-9 mt-1`}
+                  value={execMode}
+                  onValueChange={(v) =>
+                    setExecMode(v as "REQUEST_ONLY" | "REQUEST_AND_DISBURSE")
+                  }
+                >
+                  <option value="REQUEST_ONLY">
+                    تسجيل طلب سلفة فقط (بلا صرف نقدي)
+                  </option>
+                  <option value="REQUEST_AND_DISBURSE">
+                    طلب واعتماد وصرف فوري
+                  </option>
+                </AppSelect>
+              </div>
+              {execMode === "REQUEST_AND_DISBURSE" && (
+                <div>
+                  <Label htmlFor="adv-exec-bucket">مصدر الصرف الفوري</Label>
+                  <AppSelect
+                    id="adv-exec-bucket"
+                    className={`${selectClsSm} w-full h-9 mt-1`}
+                    value={cashBucket}
+                    onValueChange={(v) => setCashBucket(v as LoanCashBucket)}
+                  >
+                    <option value="TREASURY">
+                      {CASH_BUCKET_LABELS.TREASURY}
+                    </option>
+                    <option value="DRAWER">{CASH_BUCKET_LABELS.DRAWER}</option>
+                  </AppSelect>
+                </div>
+              )}
+            </div>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
@@ -1040,17 +1135,24 @@ function GrantDialog({
               ) {
                 return;
               }
+              const immediate = isOwner && execMode === "REQUEST_AND_DISBURSE";
               grantM.mutate({
                 employeeId: Number(selected.id),
                 branchId: Number(selected.branchId),
                 amount: amountValue.toFixed(2),
                 note: note.trim() || null,
                 clientRequestId: reqIdRef.current,
+                disburseImmediately: immediate || undefined,
+                cashBucket: immediate ? cashBucket : undefined,
               });
             }}
             disabled={!can("payroll.advanceGrant") || !canSave}
           >
-            {grantM.isPending ? "جارٍ التسجيل…" : "تسجيل طلب السلفة"}
+            {grantM.isPending
+              ? ACTION_LABELS.saving
+              : isOwner && execMode === "REQUEST_AND_DISBURSE"
+                ? "طلب واعتماد وصرف فوري"
+                : "تسجيل طلب السلفة"}
           </Button>
         </DialogFooter>
       </DialogContent>

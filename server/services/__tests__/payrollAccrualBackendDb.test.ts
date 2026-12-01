@@ -413,11 +413,11 @@ async function seedPayerShift() {
   });
 }
 
-async function seedApprovedLoanForPayer(key: string) {
+async function seedApprovedLoanForPayer(key: string, employeeId = 10) {
   const runner = db();
   await seedPayerShift();
   const inserted = await runner.insert(s.employeeLoanRequests).values({
-    employeeId: 10,
+    employeeId,
     branchId: 1,
     amount: "100.00",
     installmentsCount: 1,
@@ -1771,7 +1771,7 @@ describe("payroll accrual lifecycle — DB invariants", () => {
     vi.setSystemTime(PAYROLL_LOCK_TEST_NOW);
     const runner = db();
     const runId = await seedDraft(PAYROLL_LOCK_TEST_PERIOD);
-    const loanId = await seedApprovedLoanForPayer("approve-disburse");
+    const loanId = await seedApprovedLoanForPayer("approve-disburse", 11);
     const barrier = pauseNextForUpdate("payrollRuns");
     let approval: ReturnType<typeof approveRun> | undefined;
     let disbursement: ReturnType<typeof disburseEmployeeLoan> | undefined;
@@ -1854,6 +1854,7 @@ describe("payroll accrual lifecycle — DB invariants", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(PAYROLL_LOCK_TEST_NOW);
     let runId: number;
+    let concurrentLoanEmployeeId = 11;
     if (hasPenalty) {
       await db().insert(s.employeePenalties).values({ id: 930, employeeId: 10, branchId: 1,
         penaltyType: "SALARY_DEDUCTION", decisionNumber: "PEN-LOCK-RACE", decisionDate: "2026-10-01",
@@ -1861,11 +1862,23 @@ describe("payroll accrual lifecycle — DB invariants", () => {
       const run = await generatePayroll(PAYROLL_LOCK_TEST_PERIOD, NON_OWNER_HR);
       expect(requirePayrollRows(run?.items).find((item) => Number(item.employeeId) === 10)?.penaltyDeduction).toBe("50.00");
       runId = Number(run!.id);
+      await db().insert(s.employees).values({
+        id: 12,
+        branchId: 1,
+        firstName: "موظف",
+        lastName: "خارج المسودة",
+        payType: "monthly",
+        salary: "500.00",
+      });
+      concurrentLoanEmployeeId = 12;
     } else {
       runId = await seedDraft(PAYROLL_LOCK_TEST_PERIOD);
     }
     if (action === "payment") await approveRun(runId, CHECKER);
-    const loanId = await seedApprovedLoanForPayer(`${action}-read-disburse`);
+    const loanId = await seedApprovedLoanForPayer(
+      `${action}-read-disburse`,
+      concurrentLoanEmployeeId,
+    );
     let signalPay!: () => void, signalEmployee!: () => void, signalRead!: () => void;
     let releasePay!: () => void, releaseEmployee!: () => void, releaseRead!: () => void;
     const payLocked = new Promise<void>((resolve) => { signalPay = resolve; });
