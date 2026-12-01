@@ -10,6 +10,8 @@ import {
   productUnits,
   productVariants,
   reservationStock,
+  workOrderMaterials,
+  workOrders,
 } from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
 import { lockInventoryVariants } from "../inventory/stockLock";
@@ -102,6 +104,8 @@ export interface LoadVariantAvailabilityOptions {
   lockVariantsPrelocked?: boolean;
   /** الطلب الجاري إدراجه يخصّص مخزونه في صفوفه؛ نستثنيه عند فحصه الذاتي فقط. */
   excludeOnlineOrderId?: number;
+  /** أمر الشغل الجاري بدؤه أو تعديل مواده يخصّص خاماته وهو بحالة RECEIVED؛ نستثنيه عند فحصه الذاتي فقط. */
+  excludeWorkOrderId?: number;
 }
 
 // أثناء النشر المختلط قد يكتب إصدارٌ قديم NULL؛ تاريخ الطلب هو fallback حتمي لا حجزٌ أبدي.
@@ -283,6 +287,102 @@ async function loadOnlineAllocatedBase(
   return result;
 }
 
+/**
+ * تخصيص خامات وأصناف أوامر الشغل المستلمة (RECEIVED) التي لم يبدأ تنفيذها بعد:
+ * عند البدء (IN_PROGRESS) يُخصم الرصيد فعلياً من branchStock وتخرج الحالة تلقائياً من RECEIVED
+ * في نفس المعاملة الذرية، وعند الإلغاء (CANCELLED) تتحرر فوراً بلا جدول حجز منفصل ينجرف.
+ *
+ * سلامة الأقفال (منع deadlock مع أوامر الشغل):
+ *   1. نقرأ `workOrderMaterials` أولاً قراءةً حالية (`FOR SHARE` تحت `lockInventoryVariants`)؛
+ *      فإن لم توجد أسطر للصنف نخرج فوراً بصفر أقفال على جدول `workOrders`.
+ *   2. نستبعد بلقطة غير قافلة كل أمر تجاوز حالة `RECEIVED` أو يتبع فرعاً آخر — لأن `RECEIVED`
+ *      حالة ابتدائية أحادية الاتجاه لا يعود إليها أي أمر بعد مغادرتها، و`branchId` ثابت؛
+ *      فلا نلمس ولا نقفل رؤوس أوامر `IN_PROGRESS`/`READY`/`DELIVERED`/`CANCELLED` أبداً.
+ *   3. نقفل بالمفتاح الأساسي (`LOCK_REC_NOT_GAP` بلا أقفال فجوات) الأوامر المرشحة المتبقية فقط،
+ *      بينما تقفل مسارات `startWorkOrder` و`setWorkOrderMaterialsInTx` أصناف المخزون قبل رأس الأمر.
+ */
+async function loadWorkOrderAllocatedBase(
+  db: QueryDb,
+  branchId: number,
+  variantIds: number[],
+  options: LoadVariantAvailabilityOptions,
+): Promise<Map<number, number>> {
+  const result = new Map<number, number>();
+  if (!variantIds.length) return result;
+
+  const matConditions = [
+    eq(products.isBundle, false),
+    eq(products.isService, false),
+    inArray(workOrderMaterials.variantId, variantIds),
+  ];
+  if (options.excludeWorkOrderId != null) {
+    matConditions.push(ne(workOrderMaterials.workOrderId, options.excludeWorkOrderId));
+  }
+
+  const matQuery = db
+    .select({
+      workOrderId: workOrderMaterials.workOrderId,
+      variantId: workOrderMaterials.variantId,
+      baseQuantity: workOrderMaterials.baseQuantity,
+    })
+    .from(workOrderMaterials)
+    .innerJoin(productVariants, eq(workOrderMaterials.variantId, productVariants.id))
+    .innerJoin(products, eq(productVariants.productId, products.id))
+    .where(and(...matConditions))
+    .orderBy(asc(workOrderMaterials.variantId), asc(workOrderMaterials.id));
+  const matRows = options.lock ? await matQuery.for("share") : await matQuery;
+  if (!matRows.length) return result;
+
+  const candidateOrderIds = Array.from(
+    new Set(matRows.map((row) => Number(row.workOrderId))),
+  ).sort((a, b) => a - b);
+
+  // تصفية غير قافلة تستبعد الأوامر التاريخية التي غادرت RECEIVED سلفاً أو تخص فرعاً آخر،
+  // مع الإبقاء على ما ظهر RECEIVED في اللقطة أو أُدرج بعدها للتحقق الحالي على المفتاح الأساسي.
+  const snapshotOrders = await db
+    .select({
+      id: workOrders.id,
+      branchId: workOrders.branchId,
+      status: workOrders.status,
+    })
+    .from(workOrders)
+    .where(inArray(workOrders.id, candidateOrderIds));
+  const snapshotById = new Map(
+    snapshotOrders.map((row) => [Number(row.id), row]),
+  );
+  const activeCandidateIds = candidateOrderIds.filter((id) => {
+    const snap = snapshotById.get(id);
+    if (!snap) return true;
+    return Number(snap.branchId) === branchId && snap.status === "RECEIVED";
+  });
+  if (!activeCandidateIds.length) return result;
+
+  const woQuery = db
+    .select({ id: workOrders.id })
+    .from(workOrders)
+    .where(
+      and(
+        inArray(workOrders.id, activeCandidateIds),
+        eq(workOrders.branchId, branchId),
+        eq(workOrders.status, "RECEIVED"),
+      ),
+    )
+    .orderBy(asc(workOrders.id));
+  const receivedRows = options.lock ? await woQuery.for("share") : await woQuery;
+  if (!receivedRows.length) return result;
+  const receivedOrderIds = new Set(receivedRows.map((row) => Number(row.id)));
+
+  for (const row of matRows) {
+    if (!receivedOrderIds.has(Number(row.workOrderId))) continue;
+    const variantId = Number(row.variantId);
+    result.set(
+      variantId,
+      addQuantities(result.get(variantId) ?? 0, Math.max(0, Number(row.baseQuantity))),
+    );
+  }
+  return result;
+}
+
 export async function loadVariantAvailability(
   db: QueryDb,
   branchId: number,
@@ -323,6 +423,7 @@ export async function loadVariantAvailability(
   // deadlocks with an economic writer holding product S while waiting for variant X.
   const directRows = options.lock ? await directQuery.for("share") : await directQuery;
   const onlineAllocated = await loadOnlineAllocatedBase(db, branchId, ids, options);
+  const workOrderAllocated = await loadWorkOrderAllocatedBase(db, branchId, ids, options);
 
   const result = new Map<number, VariantAvailability>();
   const bundleIds: number[] = [];
@@ -330,7 +431,13 @@ export async function loadVariantAvailability(
     const variantId = Number(row.variantId);
     const onHandBase = Number(row.onHandBase ?? 0);
     const formalReservationBase = Math.max(0, Number(row.reservedBase ?? 0));
-    const reservedBase = addQuantities(formalReservationBase, Math.max(0, onlineAllocated.get(variantId) ?? 0));
+    const reservedBase = addQuantities(
+      formalReservationBase,
+      addQuantities(
+        Math.max(0, onlineAllocated.get(variantId) ?? 0),
+        Math.max(0, workOrderAllocated.get(variantId) ?? 0),
+      ),
+    );
     const isBundle = row.isBundle === true;
     result.set(variantId, {
       onHandBase,

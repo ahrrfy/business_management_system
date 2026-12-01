@@ -1087,7 +1087,34 @@ export default function Inventory() {
                 ),
               },
               { id: "type", header: "النوع", cell: ({ row }) => <span className="text-xs">{MTYPE[row.original.movementType] ?? row.original.movementType}</span> },
-              { id: "qty", header: "الكمية (أساس)", meta: { kind: "number", align: "center" }, cell: ({ row }) => formatQuantity(row.original.quantity) },
+              {
+                id: "qty",
+                header: "الكمية (أساس)",
+                meta: { kind: "number", align: "center" },
+                cell: ({ row }) => {
+                  const s = row.original.signedQty;
+                  const text =
+                    s > 0
+                      ? `+${formatQuantity(s)}`
+                      : s < 0
+                        ? `−${formatQuantity(Math.abs(s))}`
+                        : formatQuantity(0);
+                  return (
+                    <span
+                      className={`font-semibold tabular-nums ${
+                        s > 0
+                          ? "text-money-positive"
+                          : s < 0
+                            ? "text-money-negative"
+                            : "text-muted-foreground"
+                      }`}
+                      dir="ltr"
+                    >
+                      {text}
+                    </span>
+                  );
+                },
+              },
               {
                 id: "ref",
                 header: "المرجع",

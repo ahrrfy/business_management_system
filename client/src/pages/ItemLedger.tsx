@@ -18,10 +18,12 @@ import { Card, CardContent } from "@/components/ui/card";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { Button } from "@/components/ui/button";
 import { ArrowUpRight } from "lucide-react";
+import { fmtDateTime } from "@/lib/date";
 import { exportRows } from "@/lib/export";
 import { fmtInt, formatQuantity } from "@/lib/money";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { LoadingState, ErrorState } from "@/components/PageState";
+import { MovementSource, movementSourceText } from "@/components/inventory/MovementSource";
 
 import { fetchAllPaged } from "@/lib/fetchAllRows";
 import { variantDisplayName } from "@shared/variantDisplay";
@@ -173,11 +175,15 @@ export default function ItemLedger() {
           { label: "الفترة", value: periodLabel },
         ],
         columns: [
-          { key: "date", header: "التاريخ" },
+          { key: "date", header: "التاريخ والوقت", map: (r) => (r.createdAt ? fmtDateTime(r.createdAt) : r.date) },
           { key: "type", header: "النوع", map: (r) => MTYPE_LABEL[r.type] ?? r.type },
           { key: "signedQty", header: "الكمية", map: (r) => r.signedQty },
           { key: "balance", header: "الرصيد", map: (r) => r.balance },
-          { key: "reference", header: "المرجع", map: (r) => r.reference ?? "" },
+          {
+            key: "reference",
+            header: "المرجع",
+            map: (r) => (r.stocktakeSource ? movementSourceText(r.stocktakeSource) : (r.reference ?? "")),
+          },
         ],
       });
     } finally {
@@ -208,11 +214,11 @@ export default function ItemLedger() {
           { key: "ref", label: "المرجع" },
         ],
         rows: all.map((r) => ({
-          date: r.date,
+          date: r.createdAt ? fmtDateTime(r.createdAt) : r.date,
           type: MTYPE_LABEL[r.type] ?? r.type,
           qty: signedDisplay(r.signedQty),
           balance: formatQuantity(r.balance),
-          ref: r.reference ?? "—",
+          ref: r.stocktakeSource ? movementSourceText(r.stocktakeSource) : (r.reference ?? "—"),
         })),
         summary: [
           { label: "رصيد افتتاحي", value: formatQuantity(opening) },
@@ -226,10 +232,15 @@ export default function ItemLedger() {
   /** أعمدة بطاقة الصنف + ذيلٌ يحمل الرصيد الختاميّ تحت عمود الرصيد نفسه. */
   const ledgerColumns = useMemo<ColumnDef<LedgerRow, unknown>[]>(() => [
     {
-      id: "date", header: "التاريخ",
-      accessorFn: (r) => r.date,
+      id: "date", header: "التاريخ والوقت",
+      accessorFn: (r) => (r.createdAt ? fmtDateTime(r.createdAt) : r.date),
+      cell: ({ row }) => (
+        <span className="text-xs">
+          {row.original.createdAt ? fmtDateTime(row.original.createdAt) : row.original.date}
+        </span>
+      ),
       footer: () => (rows.length ? "الرصيد الختامي" : null),
-      meta: { kind: "date" },
+      meta: { kind: "datetime" },
     },
     {
       id: "type", header: "النوع",
@@ -256,8 +267,14 @@ export default function ItemLedger() {
     },
     {
       id: "reference", header: "المرجع",
-      accessorFn: (r) => r.reference ?? "—",
-      cell: ({ row }) => <span className="text-xs text-muted-foreground">{row.original.reference ?? "—"}</span>,
+      accessorFn: (r) =>
+        r.stocktakeSource ? movementSourceText(r.stocktakeSource) : (r.reference ?? "—"),
+      cell: ({ row }) =>
+        row.original.stocktakeSource ? (
+          <MovementSource source={row.original.stocktakeSource} />
+        ) : (
+          <span className="text-xs text-muted-foreground">{row.original.reference ?? "—"}</span>
+        ),
       meta: { kind: "text", wrap: true },
     },
   ], [rows.length, closing]);

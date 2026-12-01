@@ -425,15 +425,36 @@ describe("③ idempotency طبيعيّة + حرّاس", () => {
       .update(s.products)
       .set({ allowBackorder: true })
       .where(eq(s.products.id, 1));
-    const woId = await newWorkOrder([{ variantId: 1, baseQuantity: 501 }]);
+    await expect(
+      newWorkOrder([{ variantId: 1, baseQuantity: 501 }]),
+    ).rejects.toThrowError(/المخزون غير كافٍ/);
+
+    const woId = await newWorkOrder([{ variantId: 1, baseQuantity: 500 }]);
+    await db()
+      .update(s.branchStock)
+      .set({ quantity: 499 })
+      .where(and(eq(s.branchStock.variantId, 1), eq(s.branchStock.branchId, 1)));
 
     await expect(startApprovedWorkOrder(woId)).rejects.toThrowError(
       /المخزون غير كافٍ/,
     );
 
     expect((await loadWo(woId)).status).toBe("RECEIVED");
-    expect(await stockOf(1)).toBe(500);
+    expect(await stockOf(1)).toBe(499);
     expect(await movementCount(woId)).toBe(0);
+  });
+
+  it("بدء أمرين متزامنين يتشاركان المادة نفسها لا يسبب deadlock ويحترم السقف المشترك", async () => {
+    const woA = await newWorkOrder([{ variantId: 1, baseQuantity: 200 }]);
+    const woB = await newWorkOrder([{ variantId: 1, baseQuantity: 200 }]);
+
+    const [resA, resB] = await Promise.all([
+      startWorkOrder(woA, CASHIER),
+      startWorkOrder(woB, CASHIER),
+    ]);
+    expect(resA.status).toBe("IN_PROGRESS");
+    expect(resB.status).toBe("IN_PROGRESS");
+    expect(await stockOf(1)).toBe(100);
   });
 
   it("لا يسمح allowBackorder بزيادة مادة مستهلَكة فوق الرصيد", async () => {

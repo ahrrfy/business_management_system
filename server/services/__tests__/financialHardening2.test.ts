@@ -601,6 +601,7 @@ describe("#2ب استرداد العربون عند إلغاء أمر الشغل
   it("إلغاء أمر بعربون مقبوض ⇒ receipt(OUT)+PAYMENT_OUT يعكس PAYMENT_IN (صافي الدفتر صفر)", async () => {
     await db().insert(s.customers).values({ id: 1, name: "عميل", defaultPriceTier: "RETAIL", currentBalance: "0",
     });
+    await setStock(1, 1, 5);
     const shift = await openShift({ branchId: 1, openingBalance: "0", shiftType: "RECEPTION" }, actor);
     const wo = await createWorkOrder({ branchId: 1, customerId: 1, baseVariantId: 1, title: "لوحة", salePrice: "20.00", deposit: "5.00", paymentMethod: "CASH",
       }, actor,
@@ -658,6 +659,7 @@ describe("#2ج حارس وردية لعربون نقدي عند الإنشاء",
   it("بلا عربون ⇒ لا يلزم وردية", async () => {
     await db().insert(s.customers).values({ id: 1, name: "عميل", defaultPriceTier: "RETAIL", currentBalance: "0",
     });
+    await setStock(1, 1, 5);
     await expect(
       createWorkOrder({ branchId: 1, customerId: 1, baseVariantId: 1, title: "لوحة", salePrice: "20.00", deposit: "0", paymentMethod: "CASH",
         }, actor,

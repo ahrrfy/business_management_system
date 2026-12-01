@@ -12,6 +12,7 @@ import { appErrorMessage } from "@shared/errors";
 import { formatDocumentNumber, stripDocPrefix } from "@shared/documentNumber";
 import { and, asc, desc, eq, inArray, like, or, sql } from "drizzle-orm";
 import {
+   branchStock,
   productionRecipeLines,
   productionRecipes,
   products,
@@ -49,14 +50,16 @@ import type { CreateWorkOrderInput } from "./types";
 import type { Tx } from "../../db";
 import { paymentAssetRole } from "../sale/paymentPosting";
 import { lockMaterializedCashReceiptSourceForWrite } from "../cash/cashAvailability";
-import { assertStockedOwnedMaterials } from "../inventory/materialEligibility";
+import { assertStockedOwnedMaterials, type StockedOwnedMaterial } from "../inventory/materialEligibility";
+import { loadVariantAvailability } from "../catalog/variantAvailability";
+import { readOpeningWindowState } from "../openingModeService";
 import {
   assertNoUnexpectedRecipeSelections,
   exactRecipeMaterialQuantity,
   resolveRecipeLineSelections,
   type ServiceRecipeLine,
 } from "../serviceRecipeConsumption";
-import { addQuantities, isQuantity } from "@shared/quantity";
+import { addQuantities, isQuantity, subtractQuantities } from "@shared/quantity";
 import {
   createWorkOrderDesignRevisionTx,
   normalizeDesignContentImages,
@@ -212,6 +215,131 @@ async function requireLockedReceptionShift(
     });
   }
   return Number(row.id);
+}
+
+/**
+ * حارس توفر وحجز مخزون خامات أمر الشغل عند الإنشاء أو زيادة الخامات قبل البدء (RECEIVED):
+ * يطابق قواعد `startWorkOrder` تماماً (يحترم الحجوزات وطلبات المتجر وأوامر الشغل المستلمة الأخرى،
+ * ولا يقبل السالب إلا ضمن نافذة وضع الافتتاح لصنف غير مُفتتَح بتكلفة موجبة وضمن السقف)،
+ * كي لا يُقبل أمر شغل ويُقبض عربونه على صنف نافد ثم يتعطّل عند بدء التنفيذ.
+ */
+export async function assertWorkOrderMaterialAvailabilityTx(
+  tx: Tx,
+  branchId: number,
+  requirements: readonly { variantId: number; baseQuantity: number }[],
+  materialInfo: ReadonlyMap<number, StockedOwnedMaterial>,
+  options: { excludeWorkOrderId?: number } = {},
+): Promise<void> {
+  if (!requirements.length) return;
+  const variantIds = Array.from(
+    new Set(requirements.map((r) => Number(r.variantId))),
+  ).sort((a, b) => a - b);
+
+  const availability = await loadVariantAvailability(tx, branchId, variantIds, {
+    lock: true,
+    excludeWorkOrderId: options.excludeWorkOrderId,
+  });
+
+  await tx
+    .insert(branchStock)
+    .values(variantIds.map((variantId) => ({ variantId, branchId, quantity: 0 })))
+    .onDuplicateKeyUpdate({ set: { variantId: sql`${branchStock.variantId}` } });
+  const stockRows = await tx
+    .select({
+      variantId: branchStock.variantId,
+      quantity: branchStock.quantity,
+      openedAt: branchStock.openedAt,
+    })
+    .from(branchStock)
+    .where(and(eq(branchStock.branchId, branchId), inArray(branchStock.variantId, variantIds)))
+    .orderBy(asc(branchStock.variantId))
+    .for("update");
+  const stockByVariant = new Map(
+    stockRows.map((row) => [Number(row.variantId), row]),
+  );
+
+  let openingState: { active: boolean; maxQty: number } | null = null;
+  const getOpening = async () => {
+    if (!openingState) openingState = await readOpeningWindowState(tx);
+    return openingState;
+  };
+
+  for (const req of requirements) {
+    const vid = Number(req.variantId);
+    const qty = req.baseQuantity;
+    if (qty <= 0) continue;
+    const stockRow = stockByVariant.get(vid);
+    const currentQty = Number(stockRow?.quantity ?? 0);
+    const reservedBase = availability.get(vid)?.reservedBase ?? 0;
+    const availableAfterAllocations = Math.max(
+      0,
+      subtractQuantities(currentQty, reservedBase),
+    );
+    if (qty <= availableAfterAllocations) continue;
+
+    const opening = await getOpening();
+    const info = materialInfo.get(vid);
+    const label = info?.name ?? `الصنف #${vid}`;
+    const unitCost = round2(money(info?.costPrice ?? "0"));
+    const unopenedAllowed =
+      opening.active &&
+      stockRow?.openedAt == null &&
+      unitCost.gt(0) &&
+      qty <= opening.maxQty;
+    if (unopenedAllowed) {
+      const projectedNet = subtractQuantities(
+        subtractQuantities(currentQty, reservedBase),
+        qty,
+      );
+      if (projectedNet < -opening.maxQty) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: `بلغ «${label}» حدّ البيع بالسالب في وضع الافتتاح`,
+            why: `الحدّ ${opening.maxQty} وحدة أساس، والتخصيص سيصل بالرصيد إلى ${projectedNet}`,
+            doThis:
+              "اعتمد جرداً افتتاحياً يثبت رصيده الحقيقي (المخزون ← الجرد) ثم أعد المحاولة، أو ورد الصنف بشراء يرفع رصيده",
+          }),
+        });
+      }
+      continue;
+    }
+
+    if (reservedBase > 0 && currentQty >= qty) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: `رصيد «${label}» في هذا الفرع محجوز لطلب آخر`,
+          why: `المتاح بعد الحجوزات وأوامر الشغل المستلمة ${availableAfterAllocations} وحدة أساس، والمطلوب ${qty}`,
+          doThis:
+            (availableAfterAllocations > 0
+              ? `أنقص الكمية إلى ${availableAfterAllocations} وحدة أساس، أو `
+              : "") +
+            "أكمل أو ألغ الطلب الذي يحجز الكمية، أو اطلب من أمين المخزن تحويل الفرق من فرع آخر",
+        }),
+      });
+    }
+
+    const openingHint = opening.active
+      ? !unitCost.gt(0)
+        ? " — بدء أو استلام الأمر بالسالب في وضع الافتتاح يتطلب تكلفة مدخلة للمادة"
+        : qty > opening.maxQty
+          ? ` — كمية المادة تتجاوز سقف السطر السالب في وضع الافتتاح (${opening.maxQty} وحدة أساس)`
+          : " — المادة مفتتحة (مجرودة) ورصيدها مثبت يخضع للفحص الصارم"
+      : "";
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: `المخزون غير كافٍ لتخصيص «${label}» لأمر الشغل في هذا الفرع${openingHint}`,
+        why: `المتاح ${availableAfterAllocations} وحدة أساس والمطلوب ${qty}`,
+        doThis:
+          (availableAfterAllocations > 0
+            ? `أنقص الكمية إلى ${availableAfterAllocations} وحدة أساس، أو `
+            : "") +
+          "اطلب من أمين المخزن جرد الصنف أو تحويل الكمية من فرع آخر قبل استلام الأمر وقبض عربونه",
+      }),
+    });
+  }
 }
 
 /** Create a work order in RECEIVED status — stock is NOT consumed yet. */
@@ -558,10 +686,16 @@ export async function createWorkOrderInTx(
     });
     materials.sort((a, b) => a.variantId - b.variantId);
   }
-  await assertStockedOwnedMaterials(
+  const materialInfo = await assertStockedOwnedMaterials(
     tx,
     materials.map((material) => material.variantId),
     "مادة أمر الشغل",
+  );
+  await assertWorkOrderMaterialAvailabilityTx(
+    tx,
+    input.branchId,
+    materials,
+    materialInfo,
   );
 
   // البطاقة مسار غير نقدي قابل للمطابقة؛ يلزم مرجع يمنع دفعة مجهولة المصدر.

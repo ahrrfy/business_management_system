@@ -174,6 +174,11 @@ export interface ApplyMovementArgs {
    */
   onlineOrderAllocationExemptionId?: number;
   /**
+   * استثناء تخصيص أمر الشغل الجاري فقط عند بدئه (startWorkOrder) أو تعديل مواده.
+   * يبقى تخصيص أوامر الشغل المستلمة الأخرى والحجز الرسمي وطلبات المتجر محمياً تحت نفس القفل.
+   */
+  workOrderAllocationExemptionId?: number;
+  /**
    * مجموع الحجز الرسمي الجاري + الحجوزات الأحدث منه المسموح بتجاوزها وفق FIFO، بوحدة الأساس.
    * يُطرح من formalReservationBase وحده (وبحدّه)، فلا يعفي حجزاً أقدم ولا تخصيص طلب إلكتروني.
    */
@@ -310,6 +315,7 @@ export async function applyMovement(tx: Tx, a: ApplyMovementArgs): Promise<Apply
       ? (await loadVariantAvailability(tx, a.branchId, [a.variantId], {
         lock: true,
         excludeOnlineOrderId: a.onlineOrderAllocationExemptionId,
+        excludeWorkOrderId: a.workOrderAllocationExemptionId,
       })).get(a.variantId)
     : undefined;
 
@@ -351,13 +357,14 @@ export async function applyMovement(tx: Tx, a: ApplyMovementArgs): Promise<Apply
   );
   const reservedBase = Math.max(0, subtractQuantities(lockedAvailability?.reservedBase ?? 0, formalReservationExemption));
   const availableAfterAllocations = Math.max(0, subtractQuantities(currentQty, reservedBase));
-  // «يُباع بالطلب» يعبر حاجز الحجوزات أيضاً — وإلّا بقي الصنف محجوباً كلّما وُجد حجزٌ قائم،
-  // وهو نقيض معنى الصفة: الطلب المحجوز يُغطّى من التوريد التالي كما يُغطّى البيع الجديد.
+  // «يُباع بالطلب» و«وضع الافتتاح» يعبران حاجز الحجوزات أيضاً — الأول لأن الطلب المحجوز يُغطّى
+  // من التوريد التالي، والثاني لأن الصنف غير مجرود بعد ويُضبط سقفه التراكمي أدناه شاملاً التخصيصات.
   if (
     DEDUCTING.has(a.movementType) &&
     reservedBase > 0 &&
     a.baseQuantity > availableAfterAllocations &&
     a.allowNegative !== true &&
+    !unopenedAllowed &&
     !(await isBackorder())
   ) {
     throw new TRPCError({
@@ -425,9 +432,16 @@ export async function applyMovement(tx: Tx, a: ApplyMovementArgs): Promise<Apply
   if (backorderAllowed) {
     notes = `${a.notes ? `${a.notes} — ` : ""}[بيع بالطلب: بانتظار التوريد بشراءٍ أو إنتاج]`;
   }
-  if (DEDUCTING.has(a.movementType) && negativeAllowed && newQuantity < 0) {
+  const hasOwnAllocationExemption =
+    a.workOrderAllocationExemptionId != null ||
+    a.onlineOrderAllocationExemptionId != null;
+  const effectiveFloorQty =
+    unopenedAllowed && !hasOwnAllocationExemption
+      ? subtractQuantities(newQuantity, reservedBase)
+      : newQuantity;
+  if (DEDUCTING.has(a.movementType) && negativeAllowed && effectiveFloorQty < 0) {
     const cap = await readNegativeFloorCap(tx);
-    if (newQuantity < -cap) {
+    if (effectiveFloorQty < -cap) {
       // «يُباع بالطلب» يُوسَم ولا يُرفَض — نظير allowNegative تماماً. الرفض هنا كان سيُعيد
       // نصبَ الحاجز الذي وُجدت الصفة لإزالته، وفي أسوأ لحظة: بعد أن التزم الموظّف للزبون.
       if (!a.allowNegative && !backorderAllowed) {
@@ -437,7 +451,10 @@ export async function applyMovement(tx: Tx, a: ApplyMovementArgs): Promise<Apply
           code: "CONFLICT",
           message: appErrorMessage({
             what: `بلغ «${await describeVariantForMessage(tx, a.variantId)}» حدّ البيع بالسالب في وضع الافتتاح`,
-            why: `الحدّ ${cap} وحدة أساس، والرصيد سيصبح ${newQuantity}`,
+            why:
+              effectiveFloorQty !== newQuantity
+                ? `الحدّ ${cap} وحدة أساس، والرصيد بعد احتساب التخصيصات القائمة سيصل إلى ${effectiveFloorQty}`
+                : `الحدّ ${cap} وحدة أساس، والرصيد سيصبح ${newQuantity}`,
             doThis:
               "اعتمد جرداً افتتاحياً يثبّت رصيده الحقيقي (المخزون ← الجرد) ثمّ أعِد بيعه، " +
               "أو ورِّد الصنف بشراءٍ يرفع رصيده فوق الحدّ",
