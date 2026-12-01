@@ -22,6 +22,7 @@ import { trpc } from "@/lib/trpc";
 import { type EmployeeEducation, payTypeLabel, WEEK_DAYS } from "@shared/hr";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { useState } from "react";
+import { AlertTriangle } from "lucide-react";
 import { Link, useLocation, useParams } from "wouter";
 import { PageHeader } from "@/components/PageHeader";
 
@@ -152,6 +153,32 @@ export default function EmployeeDetail() {
           </div>
         </CardContent>
       </Card>
+
+      {e.pendingTermination && (
+        <Card
+          role="region"
+          aria-label="إجراء إنهاء خدمة قيد التنفيذ"
+          className="border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]"
+        >
+          <CardContent className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-medium text-[var(--sem-warn)]">
+              <AlertTriangle className="size-4 shrink-0" aria-hidden />
+              <span>
+                يوجد إجراء إنهاء خدمة قيد التنفيذ — آخر يوم عمل:{" "}
+                <span dir="ltr" className="tabular-nums">
+                  {e.pendingTermination.lastDay}
+                </span>
+              </span>
+            </div>
+            <Link
+              href={`/hr?tab=promotions&sub=terminations&employee=${id}`}
+              className="font-medium text-primary underline underline-offset-2"
+            >
+              مراجعة وإكمال إنهاء الخدمة
+            </Link>
+          </CardContent>
+        </Card>
+      )}
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="flex flex-wrap">

@@ -413,11 +413,11 @@ async function seedPayerShift() {
   });
 }
 
-async function seedApprovedLoanForPayer(key: string) {
+async function seedApprovedLoanForPayer(key: string, employeeId = 10) {
   const runner = db();
   await seedPayerShift();
   const inserted = await runner.insert(s.employeeLoanRequests).values({
-    employeeId: 10,
+    employeeId,
     branchId: 1,
     amount: "100.00",
     installmentsCount: 1,
@@ -478,7 +478,7 @@ async function waitForPayrollLockWait(): Promise<void> {
          JOIN performance_schema.data_locks requested
            ON requested.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
         WHERE requested.OBJECT_SCHEMA = DATABASE()
-          AND requested.OBJECT_NAME IN ('employees', 'payrollRuns', 'shifts')`,
+          AND requested.OBJECT_NAME IN ('employees', 'payrollRuns', 'shifts', 'branches')`,
     );
     if (Number((rows as Array<{ n: number }>)[0]?.n ?? 0) > 0) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1771,7 +1771,7 @@ describe("payroll accrual lifecycle — DB invariants", () => {
     vi.setSystemTime(PAYROLL_LOCK_TEST_NOW);
     const runner = db();
     const runId = await seedDraft(PAYROLL_LOCK_TEST_PERIOD);
-    const loanId = await seedApprovedLoanForPayer("approve-disburse");
+    const loanId = await seedApprovedLoanForPayer("approve-disburse", 11);
     const barrier = pauseNextForUpdate("payrollRuns");
     let approval: ReturnType<typeof approveRun> | undefined;
     let disbursement: ReturnType<typeof disburseEmployeeLoan> | undefined;
@@ -1779,22 +1779,27 @@ describe("payroll accrual lifecycle — DB invariants", () => {
       approval = approveRun(runId, CHECKER);
       await barrier.lockReached;
       disbursement = disburseEmployeeLoan(PAYER, loanId);
-      await waitForPayrollLockWait();
-      barrier.release();
-      const [approved, disbursed] = await Promise.allSettled([
-        approval,
-        disbursement,
-      ]);
-      expect(approved.status).toBe("fulfilled");
+      const capturedDisbursement = disbursement.then(
+        () => ({ status: "fulfilled" as const }),
+        (reason: unknown) => ({ status: "rejected" as const, reason }),
+      );
+      const disbursed = await capturedDisbursement;
       expect(disbursed).toMatchObject({
         status: "rejected",
-        reason: { code: "PRECONDITION_FAILED" },
+        reason: { code: "CONFLICT" },
       });
       if (disbursed.status === "rejected") {
         expect(String(disbursed.reason)).not.toMatch(
           /ER_LOCK_DEADLOCK|deadlock/i,
         );
       }
+      barrier.release();
+      const approvedRun = await approval;
+      expect(approvedRun?.status).toBe("approved");
+      await expect(disburseEmployeeLoan(PAYER, loanId)).rejects.toMatchObject({
+        code: "PRECONDITION_FAILED",
+        message: expect.stringContaining("تم اعتماد مسيّر راتب هذا الشهر"),
+      });
 
       const [loan] = await runner
         .select()
@@ -1854,6 +1859,7 @@ describe("payroll accrual lifecycle — DB invariants", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(PAYROLL_LOCK_TEST_NOW);
     let runId: number;
+    let concurrentLoanEmployeeId = 11;
     if (hasPenalty) {
       await db().insert(s.employeePenalties).values({ id: 930, employeeId: 10, branchId: 1,
         penaltyType: "SALARY_DEDUCTION", decisionNumber: "PEN-LOCK-RACE", decisionDate: "2026-10-01",
@@ -1861,11 +1867,23 @@ describe("payroll accrual lifecycle — DB invariants", () => {
       const run = await generatePayroll(PAYROLL_LOCK_TEST_PERIOD, NON_OWNER_HR);
       expect(requirePayrollRows(run?.items).find((item) => Number(item.employeeId) === 10)?.penaltyDeduction).toBe("50.00");
       runId = Number(run!.id);
+      await db().insert(s.employees).values({
+        id: 12,
+        branchId: 1,
+        firstName: "موظف",
+        lastName: "خارج المسودة",
+        payType: "monthly",
+        salary: "500.00",
+      });
+      concurrentLoanEmployeeId = 12;
     } else {
       runId = await seedDraft(PAYROLL_LOCK_TEST_PERIOD);
     }
     if (action === "payment") await approveRun(runId, CHECKER);
-    const loanId = await seedApprovedLoanForPayer(`${action}-read-disburse`);
+    const loanId = await seedApprovedLoanForPayer(
+      `${action}-read-disburse`,
+      concurrentLoanEmployeeId,
+    );
     let signalPay!: () => void, signalEmployee!: () => void, signalRead!: () => void;
     let releasePay!: () => void, releaseEmployee!: () => void, releaseRead!: () => void;
     const payLocked = new Promise<void>((resolve) => { signalPay = resolve; });
@@ -1896,12 +1914,22 @@ describe("payroll accrual lifecycle — DB invariants", () => {
     try {
       payment = action === "approval" ? approveRun(runId, CHECKER) : payRun(runId, PAYER, { paymentMethod: "CASH", paymentDate: "2026-10-31" });
       await payLocked;
-      disbursement = disburseEmployeeLoan(PAYER, loanId);
+      if (action === "approval") {
+        releasePay();
+        await readLocked;
+        disbursement = disburseEmployeeLoan(PAYER, loanId);
+      } else {
+        disbursement = disburseEmployeeLoan(PAYER, loanId);
+      }
       // Attach the rejection handler before releasing either blocked transaction.
       const captured = disbursement.then(() => null, (error: unknown) => error as { code?: string; message?: string });
-      await waitForPayrollLockWait();
-      releasePay();
-      await Promise.all([employeeLocked, readLocked]);
+      if (action === "payment") {
+        await waitForPayrollLockWait();
+        releasePay();
+        await Promise.all([employeeLocked, readLocked]);
+      } else {
+        await employeeLocked;
+      }
       releaseEmployee();
       const error = await captured;
       expect(error).toMatchObject({ code: "PRECONDITION_FAILED" });
@@ -2018,12 +2046,14 @@ describe("payroll accrual lifecycle — DB invariants", () => {
       });
       await barrier.lockReached;
       disbursement = disburseEmployeeLoan(PAYER, loanId);
+      const captured = disbursement.then(
+        () => ({ status: "fulfilled" as const }),
+        (reason: unknown) => ({ status: "rejected" as const, reason }),
+      );
       await waitForPayrollLockWait();
       barrier.release();
-      const [paid, disbursed] = await Promise.allSettled([
-        payment,
-        disbursement,
-      ]);
+      const [paid] = await Promise.allSettled([payment]);
+      const disbursed = await captured;
       expect(paid.status).toBe("fulfilled");
       expect(disbursed).toMatchObject({
         status: "rejected",

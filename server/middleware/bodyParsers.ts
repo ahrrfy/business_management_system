@@ -23,6 +23,7 @@ function isInternal3MbProcedure(proc: string): boolean {
     proc === "expenses.requestAccrualCorrection" ||
     proc === "payroll.createRemittance" ||
     proc === "payroll.advanceGrant" ||
+    proc === "hrEnterprise.loans.requestAndDisburse" ||
     proc === "assets.addDocument" ||
     proc === "recruitment.create" ||
     proc.startsWith("storeAdmin.banners.") ||

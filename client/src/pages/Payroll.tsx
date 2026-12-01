@@ -19,6 +19,7 @@ import { PayrollPaymentDialog } from "@/components/hr/PayrollPaymentDialog";
 import { PayrollHistoricalResolutionBar } from "@/components/hr/PayrollHistoricalResolutionBar";
 import { BiometricReadinessBanner } from "@/components/payroll/BiometricReadinessBanner";
 import { HistoricalAttendanceAttestation } from "@/components/payroll/HistoricalAttendanceAttestation";
+import { PayrollPreflightBanner } from "@/components/payroll/PayrollPreflightBanner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -163,9 +164,31 @@ export default function Payroll() {
   const [genOpen, setGenOpen] = useState(false);
   const [genPeriod, setGenPeriod] = useState(thisMonth());
   const [payOpen, setPayOpen] = useState(false);
+  const [zeroExemptConfirmation, setZeroExemptConfirmation] = useState<{
+    runId: number | null;
+    ids: number[];
+  }>({ runId: null, ids: [] });
+  const activeRunId = run?.id ? Number(run.id) : null;
+  const confirmedZeroExemptIds =
+    zeroExemptConfirmation.runId === activeRunId ? zeroExemptConfirmation.ids : [];
+  const toggleZeroExemptEmployee = (employeeId: number, checked: boolean) => {
+    setZeroExemptConfirmation((prev) => {
+      const base = prev.runId === activeRunId ? prev.ids : [];
+      const next = checked
+        ? base.includes(employeeId)
+          ? base
+          : [...base, employeeId]
+        : base.filter((id) => id !== employeeId);
+      return { runId: activeRunId, ids: next };
+    });
+  };
 
   const refresh = async () => {
-    await Promise.all([utils.payroll.list.invalidate(), utils.payroll.get.invalidate()]);
+    await Promise.all([
+      utils.payroll.list.invalidate(),
+      utils.payroll.get.invalidate(),
+      utils.payroll.preflightReadiness.invalidate(),
+    ]);
   };
 
   const generate = trpc.payroll.generate.useMutation({
@@ -177,16 +200,31 @@ export default function Payroll() {
        */
       const openCount = r?.attendanceFlagged?.length ?? 0;
       const unmappedCount = (r as { unmappedPunchesCount?: number })?.unmappedPunchesCount ?? 0;
-      if (openCount > 0 || unmappedCount > 0) {
+      const readinessWarnings = (r as {
+        readinessWarnings?: {
+          pendingLoanRequests?: unknown[];
+          pendingAdvanceReceipts?: unknown[];
+          pendingTerminations?: unknown[];
+          zeroAttendanceExemptEmployees?: unknown[];
+        };
+      })?.readinessWarnings;
+      const pendingAdvanceCount =
+        (readinessWarnings?.pendingLoanRequests?.length ?? 0) +
+        (readinessWarnings?.pendingAdvanceReceipts?.length ?? 0);
+      const zeroExemptCount =
+        readinessWarnings?.zeroAttendanceExemptEmployees?.length ?? 0;
+      if (openCount > 0 || unmappedCount > 0 || pendingAdvanceCount > 0 || zeroExemptCount > 0) {
         const details: string[] = [];
         if (openCount > 0) details.push(`${openCount} موظف بأيام بلا انصراف`);
         if (unmappedCount > 0) details.push(`${unmappedCount} بصمة غير مربوطة بموظف`);
+        if (pendingAdvanceCount > 0) details.push(`${pendingAdvanceCount} طلب/سند سلفة غير مصروف`);
+        if (zeroExemptCount > 0) details.push(`${zeroExemptCount} موظف راتب ثابت بصفر حضور`);
         notify.warn(
-          `تم توليد المسيّر — ${details.join(" و ")}`,
-          "يُرجى مراجعة الحضور وربط البصمات قبل الاعتماد.",
+          `تم توليد مسوّدة المسيّر — ${details.join(" و ")}`,
+          "يُرجى مراجعة الحضور والسلف وتأكيد الجاهزية قبل اعتماد الاستحقاق.",
         );
       } else {
-        notify.ok("تم توليد المسيّر");
+        notify.ok("تم توليد مسوّدة المسيّر — راجع البنود والسلف قبل الاعتماد");
       }
       setGenOpen(false);
       if (r?.id) setSelectedId(Number(r.id));
@@ -231,6 +269,41 @@ export default function Payroll() {
   const commissionBlock = commissionBlocking && run
     ? describeCommissionBlock(commissionReadiness!, run.period, Number(me.data?.id ?? 0))
     : null;
+  const preflightQ = trpc.payroll.preflightReadiness.useQuery(
+    { period: run?.period ?? "" },
+    { enabled: ownerAccess && isDraft && !!run?.period },
+  );
+  const confirmedZeroExemptSet = new Set(confirmedZeroExemptIds);
+  const pendingAdvancePreflightCount =
+    (preflightQ.data?.pendingLoanRequests.length ?? 0) +
+    (preflightQ.data?.pendingAdvanceReceipts.length ?? 0);
+  const pendingTerminationCount = preflightQ.data?.pendingTerminations.length ?? 0;
+  const terminatedInDraftCount =
+    preflightQ.data?.terminatedInDraftEmployees?.length ?? 0;
+  const unconfirmedZeroExemptCount = (preflightQ.data?.zeroAttendanceExemptEmployees ?? []).filter(
+    (emp) => !confirmedZeroExemptSet.has(emp.employeeId),
+  ).length;
+  const preflightPendingCount =
+    pendingAdvancePreflightCount +
+    pendingTerminationCount +
+    terminatedInDraftCount +
+    unconfirmedZeroExemptCount;
+  const advancePreflightBlocking =
+    isDraft &&
+    (preflightQ.isLoading ||
+      preflightQ.isError ||
+      preflightPendingCount > 0);
+  const advancePreflightTitle = preflightQ.isLoading
+    ? "جارٍ فحص جاهزية المسيّر قبل اعتماد الاستحقاق"
+    : preflightQ.isError
+      ? "تعذّر فحص جاهزية المسيّر — أعد المحاولة قبل اعتماد الاستحقاق"
+      : terminatedInDraftCount > 0
+        ? "توجد أسماء منتهية خدمتهم داخل مسودة المسيّر — احذف المسودة وأعد التوليد أولاً"
+        : pendingTerminationCount > 0
+          ? "توجد إجراءات إنهاء خدمة معلّقة — أكملها من شاشة الترقيات وإنهاء الخدمة أولاً"
+          : unconfirmedZeroExemptCount > 0
+            ? "يلزم تأكيد بقاء الموظفين المعفيين من الحضور بصفر بصمات على رأس العمل أولاً"
+            : "توجد طلبات أو سندات سلف غير مصروفة/معلقة لهذا الشهر — قم بصرفها أو إلغائها أولاً";
   const openSalaryObligations = (run?.obligations ?? []).filter((obligation) =>
     obligation.kind === "SALARY_NET" &&
     Number(obligation.revisionNo) === Number(run?.revisionNo ?? -1) &&
@@ -691,21 +764,32 @@ export default function Payroll() {
           <div className="flex-1" />
           {isDraft && (
             <>
-              <Button
-                variant="outline"
-                size="sm"
-                title={
-                  !isOwner
-                    ? "الاعتماد محصور بحساب مالك نشط"
-                    : commissionBlock
-                      ? `${commissionBlock.title} — ${commissionBlock.body}`
-                      : undefined
-                }
-                onClick={async () => { if (!(await confirm({ variant: "warning", title: `اعتماد استحقاق رواتب ${run.period}`, description: "سيُثبّت مصروف الفترة والتزامات الصافي والضريبة والضمان ونهاية الخدمة بتاريخ نهاية الشهر، بلا حركة نقدية. تُقفل البنود وتُحفظ بصمات السياسة واللقطة.", confirmText: "اعتماد الاستحقاق" }))) return; approve.mutate({ id: Number(run.id) }); }}
-                disabled={busy || !isOwner || commissionBlocking}
-              >
-                <Check className="size-4" /> اعتماد الاستحقاق
-              </Button>
+              {advancePreflightBlocking ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled
+                  title={advancePreflightTitle}
+                >
+                  <Check className="size-4" /> اعتماد الاستحقاق
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  title={
+                    !isOwner
+                      ? "الاعتماد محصور بحساب مالك نشط"
+                      : commissionBlock
+                        ? `${commissionBlock.title} — ${commissionBlock.body}`
+                        : undefined
+                  }
+                  onClick={async () => { if (!(await confirm({ variant: "warning", title: `اعتماد استحقاق رواتب ${run.period}`, description: "سيُثبّت مصروف الفترة والتزامات الصافي والضريبة والضمان ونهاية الخدمة بتاريخ نهاية الشهر، بلا حركة نقدية. تُقفل البنود وتُحفظ بصمات السياسة واللقطة.", confirmText: "اعتماد الاستحقاق" }))) return; approve.mutate({ id: Number(run.id), confirmedZeroAttendanceEmployeeIds: confirmedZeroExemptIds.length > 0 ? confirmedZeroExemptIds : undefined }); }}
+                  disabled={busy || !isOwner || commissionBlocking}
+                >
+                  <Check className="size-4" /> اعتماد الاستحقاق
+                </Button>
+              )}
               {Number(run.revisionNo) === 0 && (
                 <Button variant="outline" size="sm" className="text-destructive" onClick={async () => { if (!(await confirmDelete({ description: `حذف مسودة رواتب ${run.period} وكل بنودها (${run.employeeCount} موظف) نهائيا؟` }))) return; cancel.mutate({ id: Number(run.id) }); }} disabled={busy}>
                   <X className="size-4" /> حذف المسودة
@@ -723,7 +807,12 @@ export default function Payroll() {
               </Button>}
             </>
           )}
-          {isPaid && <span className="text-xs text-muted-foreground">{D(openSalaryAmount).gt(0) ? `أُعيد جزء من الصرف: متبقٍ لإعادة الدفع ${iqd(openSalaryAmount)} د.ع على ${openSalaryObligations.length} موظف.` : "لإعادة المسيّر: أثبت أولاً إعادة كل دفعة راتب فعلياً من سجل الدفعات أدناه، ثم أعده إلى المسوّدة."}</span>}
+          {isPaid && (
+            <span className="text-xs text-muted-foreground flex flex-wrap items-center gap-2">
+              <span>{D(openSalaryAmount).gt(0) ? `أُعيد جزء من الصرف: متبقٍ لإعادة الدفع ${iqd(openSalaryAmount)} د.ع على ${openSalaryObligations.length} موظف.` : "لإعادة المسيّر: أثبت أولاً إعادة كل دفعة راتب فعلياً من سجل الدفعات أدناه، ثم أعده إلى المسوّدة."}</span>
+              <Link href={`/hr?tab=remediation&period=${encodeURIComponent(run.period)}`} className="font-medium text-primary hover:underline">المعالجة التصحيحية</Link>
+            </span>
+          )}
         </div>
       )}
 
@@ -740,6 +829,17 @@ export default function Payroll() {
           employeeIds={items.map((it) => Number(it.employeeId))}
           items={items.map((it) => ({ id: it.id, employeeId: it.employeeId, employeeName: it.employeeName }))}
           onResolved={refresh}
+        />
+      )}
+
+      {run && isDraft && (
+        <PayrollPreflightBanner
+          period={run.period}
+          enabled={ownerAccess && isDraft}
+          mode="draft"
+          onResolved={refresh}
+          confirmedZeroAttendanceEmployeeIds={confirmedZeroExemptIds}
+          onToggleZeroAttendanceEmployee={toggleZeroExemptEmployee}
         />
       )}
 
@@ -895,6 +995,7 @@ export default function Payroll() {
             </div>
             <BiometricReadinessBanner period={genPeriod} />
             <HistoricalAttendanceAttestation period={genPeriod} enabled={genOpen && ownerAccess} />
+            <PayrollPreflightBanner period={genPeriod} enabled={genOpen && ownerAccess} mode="generate" />
             <p className="text-xs text-muted-foreground">
               يُولَّد مسيّر مسوّدة لكل الموظفين غير منتهي الخدمة: الراتب الأساسي + البدلات للشهريين، ومجموع أجر الساعات للساعيين.
               الإضافي والاستقطاع صفر ابتداءً ويُحرَّران من زر «تعديل» قبل الاعتماد.

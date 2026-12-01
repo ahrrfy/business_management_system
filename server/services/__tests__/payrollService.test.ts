@@ -77,13 +77,18 @@ beforeEach(async () => {
 });
 
 describe("payrollService — generate", () => {
-  it("يعتمد المالك النشط المسيّر الذي ولّده ضمن العملية نفسها", async () => {
+  it("ينشئ المالك النشط مسودة مسيّر للمراجعة قبل اعتماده بنفسه", async () => {
     await createEmployee({ firstName: "مالك", lastName: "النظام", payType: "monthly", salary: "750000", allowances: "0" });
 
-    const run = await generatePayroll("2026-09", { ...APPROVER, role: "manager", isOwner: true });
+    const ownerActor = { ...APPROVER, role: "manager", isOwner: true };
+    const run = await generatePayroll("2026-09", ownerActor);
 
-    expect(run!.status).toBe("approved");
-    expect(Number(run!.approvedBy)).toBe(APPROVER.userId);
+    expect(run!.status).toBe("draft");
+    expect(run!.approvedBy).toBeNull();
+
+    const approved = await approveRun(Number(run!.id), ownerActor);
+    expect(approved!.status).toBe("approved");
+    expect(Number(approved!.approvedBy)).toBe(APPROVER.userId);
   });
 
   it("ينشئ مسيّر مسودة بصافٍ صحيح لموظف شهري (أساسي + مخصّصات)", async () => {

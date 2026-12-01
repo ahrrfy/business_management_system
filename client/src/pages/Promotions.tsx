@@ -38,6 +38,7 @@ import {
 import { printTerminationSettlement } from "@/lib/printing/printTerminationSettlement";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { WagePackageFields, wageValueFromEmployee, type WagePackageValue } from "@/components/form/WagePackageFields";
+import { RetroactiveTerminationBanner } from "@/components/hr/RetroactiveTerminationBanner";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { baghdadTodayYmd, TERMINATION_TYPES } from "@shared/hr";
 import { describeWageDiff, type WageProfileShape } from "@shared/wageDiff";
@@ -46,24 +47,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearch } from "wouter";
 
 const today = () => baghdadTodayYmd();
-const selectCls =
-  "h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+const selectCls = "h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
-const promoStatusCls: Record<string, string> = {
-  approved: "badge-status-active",
-  pending: "badge-status-pending",
-};
+const promoStatusCls: Record<string, string> = { approved: "badge-status-active", pending: "badge-status-pending" };
 type PromoRow = RouterOutputs["promotions"]["listPromotions"][number];
 type TermRow = RouterOutputs["promotions"]["listTerminations"][number];
 
 const promoStatusLabel = (s: string) => (s === "approved" ? "معتمدة" : "قيد الاعتماد");
-const termStatusCls: Record<string, string> = {
-  completed: "badge-status-cancelled",
-  pending: "badge-status-pending",
-};
+const termStatusCls: Record<string, string> = { completed: "badge-status-cancelled", pending: "badge-status-pending" };
 const termStatusLabel = (s: string) => (s === "completed" ? "مكتملة" : "قيد التنفيذ");
-const eventTime = (value?: Date | string | null) =>
-  value ? new Date(value).getTime() : Number.NEGATIVE_INFINITY;
+const eventTime = (value?: Date | string | null) => (value ? new Date(value).getTime() : Number.NEGATIVE_INFINITY);
 const terminationPaymentIsOutstanding = (t: {
   latestSettlementPaymentEventKind?: "SALARY_PAYMENT" | "SALARY_PAYMENT_RETURN" | null;
   settlementPaidAt?: Date | string | null;
@@ -259,21 +252,17 @@ export default function Promotions() {
   const wagePlannedAhead = tLastDay > today();
   const wageEnforced = wageDiverged && !wagePlannedAhead && wageStatement.data?.dueBasis === "attendance";
   const [tWageReason, setTWageReason] = useState("");
-  const [reverseTarget, setReverseTarget] = useState<{
-    id: number;
-    employeeName: string;
-    mode: "payment" | "recognition" | "reissue";
-  } | null>(null);
+  const [reverseTarget, setReverseTarget] = useState<{ id: number; employeeName: string; mode: "payment" | "recognition" | "reissue" } | null>(null);
   const [reverseReason, setReverseReason] = useState("");
   const [reverseMethod, setReverseMethod] = useState<"CASH" | "CARD" | "TRANSFER" | "WALLET">("CASH");
   const [reverseReference, setReverseReference] = useState("");
   const [reverseDate, setReverseDate] = useState(today());
+  const [retroConflict, setRetroConflict] = useState<{ employeeId: number; lastPeriod: string; message: string } | null>(null);
+  const completingTermRef = useRef<{ employeeId: number; lastPeriod: string } | null>(null);
 
   const resetTerm = () => {
-    setTEmp(""); setTType(TERMINATION_TYPES[0]); setTLastDay(today());
-    setTBreakdown(EMPTY_TERMINATION_SETTLEMENT);
-    setTPaymentMethod("CASH"); setTPaymentReference(""); setTEvidenceNote("");
-    setTZeroAmountsAttested(false); setTReason("");
+    setTEmp(""); setTType(TERMINATION_TYPES[0]); setTLastDay(today()); setTBreakdown(EMPTY_TERMINATION_SETTLEMENT);
+    setTPaymentMethod("CASH"); setTPaymentReference(""); setTEvidenceNote(""); setTZeroAmountsAttested(false); setTReason("");
   };
   const createTerm = trpc.promotions.createTermination.useMutation({
     onSuccess: async () => { notify.ok("سُجّل إجراء إنهاء الخدمة (قيد التنفيذ)"); setTermOpen(false); resetTerm(); await utils.promotions.listTerminations.invalidate(); },
@@ -281,6 +270,7 @@ export default function Promotions() {
   });
   const completeTerm = trpc.promotions.completeTermination.useMutation({
     onSuccess: async (data) => {
+      setRetroConflict(null);
       // الأثران الأمنيّان يُصرَّح بهما بدل أن يمرّا صامتين — الخدمة تُرجعهما فعلاً.
       const sideEffects = [
         data?.userDisabled ? "وعُطِّل حساب دخوله للنظام" : null,
@@ -294,7 +284,12 @@ export default function Promotions() {
       }
       await Promise.all([utils.promotions.listTerminations.invalidate(), utils.employees.list.invalidate()]);
     },
-    onError: (e) => notify.err(e),
+    onError: (e) => {
+      notify.err(e);
+      if (completingTermRef.current && (e.message.includes("المعالجة التصحيحية") || e.message.includes("توجد رواتب معتمدة أو مدفوعة"))) {
+        setRetroConflict({ ...completingTermRef.current, message: e.message });
+      }
+    },
   });
   const reversePayment = trpc.promotions.reverseTerminationPayment.useMutation({
     onSuccess: async (data) => {
@@ -712,6 +707,7 @@ export default function Promotions() {
                     : "منشئ الإجراء لا يجوز أن يثبت استحقاقه",
                 onSelect: async () => {
                   if (!(await confirm({ variant: "danger", title: "إكمال إنهاء الخدمة", description: `إنهاء خدمة «${t.employeeName}» نهائي، سيُستثنى الموظف من المسيّرات. اكتب «إنهاء الخدمة» للتأكيد.`, confirmText: "إنهاء الخدمة", requireText: "إنهاء الخدمة" }))) return;
+                  completingTermRef.current = { employeeId: Number(t.employeeId), lastPeriod: String(t.lastDay).slice(0, 7) };
                   completeTerm.mutate({ id: t.id });
                 },
               }] : []),
@@ -829,7 +825,8 @@ export default function Promotions() {
         </TabsContent>
 
         {/* ===== إنهاء الخدمات ===== */}
-        <TabsContent value="terminations">
+        <TabsContent value="terminations" className="space-y-3">
+          {retroConflict && <RetroactiveTerminationBanner {...retroConflict} onDismiss={() => setRetroConflict(null)} />}
           {terminations.isError ? (
             <Card><CardContent className="p-0">
               <ErrorState message="تعذّر تحميل إنهاءات الخدمة." onRetry={() => terminations.refetch()} />

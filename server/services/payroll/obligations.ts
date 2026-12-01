@@ -454,6 +454,84 @@ export async function approvePayrollAccrualTx(
   return { approvalSnapshotHash, accrualDate };
 }
 
+export function buildPayrollItemSnapshotHash(input: {
+  item: PayrollItemRow;
+  branchId: number;
+  revisionNo: number;
+  breakdown: PayrollBreakdown;
+  penaltyAllocations?: Awaited<ReturnType<typeof readPenaltySnapshotsTx>> extends Map<number, infer T> ? T : never;
+}): string {
+  return payrollHash(
+    canonicalItem(
+      input.item,
+      input.branchId,
+      input.revisionNo,
+      input.breakdown,
+      input.penaltyAllocations ?? [],
+    ),
+  );
+}
+
+export async function refreshPayrollRunApprovalSnapshotTx(
+  tx: Tx,
+  runId: number,
+): Promise<void> {
+  const [run] = await tx
+    .select()
+    .from(payrollRuns)
+    .where(eq(payrollRuns.id, runId))
+    .for("update")
+    .limit(1);
+  if (
+    !run ||
+    !run.accrualDate ||
+    !run.legalPolicyHash ||
+    !run.approvalSnapshotHash
+  ) {
+    return;
+  }
+  const items = await tx
+    .select()
+    .from(payrollItems)
+    .where(eq(payrollItems.runId, runId))
+    .orderBy(asc(payrollItems.id))
+    .for("update");
+  const penaltySnapshots = await readPenaltySnapshotsTx(
+    tx,
+    items.map((row) => Number(row.id)),
+  );
+  const frozen: PayrollApprovalItem[] = items.map((row) => {
+    const branchId = Number(row.branchIdSnapshot ?? run.branchId ?? 0);
+    const breakdown = payrollBreakdown(row);
+    const snapshotHash =
+      typeof row.snapshotHash === "string" && row.snapshotHash.length === 64
+        ? row.snapshotHash
+        : payrollHash(
+            canonicalItem(
+              row,
+              branchId,
+              Number(run.revisionNo),
+              breakdown,
+              penaltySnapshots.get(Number(row.id)) ?? [],
+            ),
+          );
+    return { row, branchId, breakdown, snapshotHash };
+  });
+  const approvalSnapshotHash = payrollHash(
+    canonicalApproval({
+      run,
+      revisionNo: Number(run.revisionNo),
+      accrualDate: String(run.accrualDate),
+      legalPolicyHash: run.legalPolicyHash,
+      items: frozen,
+    }),
+  );
+  await tx
+    .update(payrollRuns)
+    .set({ approvalSnapshotHash })
+    .where(eq(payrollRuns.id, runId));
+}
+
 export async function verifyApprovalSnapshotTx(
   tx: Tx,
   run: PayrollRunRow,
@@ -542,27 +620,30 @@ export async function verifyApprovalSnapshotIfPresentTx(tx: Tx, run: PayrollRunR
   return false;
 }
 
-async function reverseAdvanceSettlementsTx(
+export async function reverseAdvanceSettlementsTx(
   tx: Tx,
   input: {
     runId: number;
     revisionNo: number;
+    employeeId?: number;
     actorUserId: number;
     occurredAt: Date;
   },
 ): Promise<void> {
   // Preview only discovers the canonical advance ids. Every producer/canceller
   // locks employeeAdvances first (ascending id), then its append-only ledger.
+  const applyWhere = and(
+    eq(advanceSettlements.runId, input.runId),
+    eq(advanceSettlements.revisionNo, input.revisionNo),
+    eq(advanceSettlements.direction, "APPLY"),
+    input.employeeId != null
+      ? eq(advanceSettlements.employeeId, input.employeeId)
+      : undefined,
+  );
   const applicationPreview = await tx
     .select({ advanceId: advanceSettlements.advanceId })
     .from(advanceSettlements)
-    .where(
-      and(
-        eq(advanceSettlements.runId, input.runId),
-        eq(advanceSettlements.revisionNo, input.revisionNo),
-        eq(advanceSettlements.direction, "APPLY"),
-      ),
-    );
+    .where(applyWhere);
   const advanceIds = Array.from(new Set(applicationPreview.map((row) => Number(row.advanceId))))
     .sort((a, b) => a - b);
   const lockedAdvances = advanceIds.length > 0
@@ -579,13 +660,7 @@ async function reverseAdvanceSettlementsTx(
   const applications = await tx
     .select()
     .from(advanceSettlements)
-    .where(
-      and(
-        eq(advanceSettlements.runId, input.runId),
-        eq(advanceSettlements.revisionNo, input.revisionNo),
-        eq(advanceSettlements.direction, "APPLY"),
-      ),
-    )
+    .where(applyWhere)
     .orderBy(asc(advanceSettlements.advanceId), asc(advanceSettlements.id))
     .for("update");
   if (
@@ -685,6 +760,30 @@ export async function reopenPayrollAccrualTx(
       code: "PRECONDITION_FAILED",
       message:
         "لا يمكن إعادة المسيّر لمسودة قبل إعادة كل راتب/تحويل قانوني فعلياً وإثباته بإيصال.",
+    });
+  }
+  const hasReversedObligation = obligations.some(
+    (obligation) => obligation.status === "REVERSED",
+  );
+  const [existingItemReversal] = await tx
+    .select({ id: payrollAccountingEvents.id })
+    .from(payrollAccountingEvents)
+    .where(
+      and(
+        eq(payrollAccountingEvents.runId, runId),
+        eq(payrollAccountingEvents.revisionNo, revisionNo),
+        eq(payrollAccountingEvents.eventKind, "ACCRUAL_REVERSAL"),
+      ),
+    )
+    .limit(1);
+  if (hasReversedObligation || existingItemReversal) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "لا يمكن إعادة فتح مسيّر رواتب يحتوي على بنود معكوسة فردياً",
+        why: "تم عكس بند موظف واحد أو أكثر في هذه المراجعة مسبقاً، وإعادة الفتح قد تعيد إدراج البند المعكوس في المسودة",
+        doThis: "استكمل معالجة البنود المتبقية عبر مسار عكس البند الفردي دون إعادة فتح المسيّر الكامل",
+      }),
     });
   }
   const frozen = await verifyApprovalSnapshotTx(tx, input.run);

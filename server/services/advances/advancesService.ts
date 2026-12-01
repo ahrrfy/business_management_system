@@ -6,8 +6,12 @@
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
-import { fullEmployeeName } from "@shared/hr";
+import { and, asc, desc, eq, gt, inArray, isNull, like, or, sql } from "drizzle-orm";
+import {
+  fullEmployeeName,
+  type PayrollPreflightPendingLoan,
+  type PayrollPreflightPendingReceipt,
+} from "@shared/hr";
 import { appErrorMessage } from "@shared/errors";
 import { levelSatisfies } from "@shared/permissions";
 import { voucherApprovalTrigger } from "@shared/approvalTriggers";
@@ -21,6 +25,7 @@ import {
   employeeLoanRequests,
   employees,
   idempotencyKeys,
+  payrollAccountingEvents,
   receipts,
   terminationAdvanceAllocations,
   voucherCategories,
@@ -1035,11 +1040,13 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
     const isNoncashWaiver =
       adv.sourceType === "OTHER_DEDUCTION" && adv.receiptId == null;
     const reason = input.reason?.trim();
-    let voucherNotice: string;
+    let voucherNotice =
+      "أُلغي الاستقطاع غير النقدي بلا حركة نقد أو مخزون؛ بقي أثر المصدر محفوظاً وبُرّئت ذمة الموظف بقيد تسوية مقابل.";
     if (isNoncashWaiver) {
+      const trimmedNote = (adv.note ?? "").trim();
       const custodyMatch =
         /^استقطاع تعويض عهدة (?:تالفة|مفقودة): [\s\S]* \(#(\d+)\)$/.exec(
-          (adv.note ?? "").trim(),
+          trimmedNote,
         );
       if (custodyMatch) {
         const custodyId = Number(custodyMatch[1]);
@@ -1085,9 +1092,150 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
             postingSourceComponents,
           });
         }
+      } else {
+        const expiredRecoveryMatch = /\(طلب #(\d+)\)/.exec(trimmedNote);
+        if (expiredRecoveryMatch) {
+          const loanReqId = Number(expiredRecoveryMatch[1]);
+          const [sourceEntry] = await tx
+            .select({
+              id: accountingEntries.id,
+              postingProfile: accountingEntries.postingProfile,
+            })
+            .from(accountingEntries)
+            .where(
+              eq(
+                accountingEntries.dedupeKey,
+                `EXPIRED_ADVANCE_RECOVERY:${loanReqId}`,
+              ),
+            )
+            .for("update")
+            .limit(1);
+          const waiverAmount = money(adv.remaining);
+          if (sourceEntry && waiverAmount.gt(0)) {
+            const postingSourceComponents = {
+              roleDebits: { OTHER_REVENUE: waiverAmount },
+              roleCredits: { EMPLOYEE_ADVANCES: waiverAmount },
+            };
+            const postingIntent = createPostingIntent(
+              "ADJUST_CUSTODY_RECOVERY_REVERSAL",
+              "ADJUST",
+              [
+                debitLine("OTHER_REVENUE", waiverAmount),
+                creditLine("EMPLOYEE_ADVANCES", waiverAmount),
+              ],
+              postingSourceComponents,
+            );
+            await postEntry(tx, {
+              entryType: "ADJUST",
+              branchId: Number(adv.branchId),
+              dedupeKey: `EXPIRED_ADVANCE_RECOVERY_WAIVER:${adv.id}`,
+              amount: waiverAmount,
+              notes: `إلغاء تسوية سلفة منتهية (طلب #${loanReqId}) — إعفاء استقطاع #${adv.id}${reason ? `: ${reason}` : ""}`.slice(
+                0,
+                255,
+              ),
+              createdBy: actor.userId,
+              postingIntent,
+              postingSourceComponents,
+            });
+          }
+        } else {
+          const payrollRecoveryMatch =
+            /^ذمة استرداد راتب مدفوع — مسيّر \d{4}-\d{2} \((?:#(\d+) \/ )?بند #(\d+)\)/.exec(
+              trimmedNote,
+            );
+          if (!payrollRecoveryMatch) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: appErrorMessage({
+                what: "تعذّر إلغاء الاستقطاع غير النقدي",
+                why: "مصدر الاستقطاع المحاسبي غير موثّق أو غير مدعوم للإلغاء المباشر",
+                doThis: "راجع مصدر الذمة مع المحاسب لتسويتها بقيد موازن",
+              }),
+            });
+          }
+          const ownerCheck = await resolveApprovalActor(tx, actor, {
+            current: false,
+          });
+          if (!ownerCheck.isOwner) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: appErrorMessage({
+                what: "إلغاء ذمة استرداد الراتب المدفوع محصور بمالك النظام النشط",
+                why: "إسقاط ذمة ناتجة عن تحويل راتب مدفوع يترتب عليه أثر محاسبي مباشر يتطلب صلاحية المالك",
+                doThis: "اطلب من مالك النظام تنفيذ هذه المعالجة",
+              }),
+            });
+          }
+          const matchedRunId = payrollRecoveryMatch[1]
+            ? Number(payrollRecoveryMatch[1])
+            : null;
+          const matchedItemId = Number(payrollRecoveryMatch[2]);
+          const sourcePattern =
+            matchedRunId != null
+              ? `PAYROLL:ACCRUAL-REV:${matchedRunId}:%:${matchedItemId}`
+              : `PAYROLL:ACCRUAL-REV:%:${matchedItemId}`;
+          const [sourceEvent] = await tx
+            .select({
+              id: payrollAccountingEvents.id,
+              accountingEntryId: payrollAccountingEvents.accountingEntryId,
+              sourceKey: payrollAccountingEvents.sourceKey,
+            })
+            .from(payrollAccountingEvents)
+            .where(
+              and(
+                eq(payrollAccountingEvents.eventKind, "ACCRUAL_REVERSAL"),
+                matchedRunId != null
+                  ? eq(payrollAccountingEvents.runId, matchedRunId)
+                  : undefined,
+                like(payrollAccountingEvents.sourceKey, sourcePattern),
+              ),
+            )
+            .for("update")
+            .limit(1);
+          if (!sourceEvent) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: appErrorMessage({
+                what: "تعذّر إلغاء ذمة استرداد الراتب المدفوع",
+                why: `قيد عكس استحقاق البند #${matchedItemId} المرتبط بالذمة مفقود`,
+                doThis: "نفّذ مطابقة مالية مع المحاسب قبل إسقاط الذمة",
+              }),
+            });
+          }
+          const waiverAmount = money(adv.remaining);
+          if (waiverAmount.gt(0)) {
+            const postingSourceComponents = {
+              roleDebits: { SALARIES: waiverAmount },
+              roleCredits: { EMPLOYEE_ADVANCES: waiverAmount },
+            };
+            const postingIntent = createPostingIntent(
+              "ADJUST_PAYROLL_ACCRUAL",
+              "ADJUST",
+              [
+                debitLine("SALARIES", waiverAmount),
+                creditLine("EMPLOYEE_ADVANCES", waiverAmount),
+              ],
+              postingSourceComponents,
+            );
+            await postEntry(tx, {
+              entryType: "ADJUST",
+              branchId: Number(adv.branchId),
+              dedupeKey: `PAYROLL_RECEIVABLE_WAIVER:${adv.id}`,
+              amount: waiverAmount,
+              notes: `إلغاء ذمة استرداد راتب مدفوع (بند #${matchedItemId}) — إلغاء استقطاع #${adv.id}${reason ? `: ${reason}` : ""}`.slice(
+                0,
+                255,
+              ),
+              createdBy: actor.userId,
+              postingIntent,
+              postingSourceComponents,
+            });
+          }
+          voucherNotice =
+            "أُلغيت ذمة استرداد الراتب المدفوع بقيد تسوية محاسبي متوازن؛ بقي أثر عكس الراتب محفوظاً وبُرّئت ذمة الموظف.";
+        }
       }
-      voucherNotice =
-        "أُلغي الاستقطاع غير النقدي بلا حركة نقد أو مخزون؛ بقي أثر المصدر محفوظاً وبُرّئت ذمة الموظف بقيد تسوية مقابل.";
     } else {
       if (adv.receiptId == null) {
         throw new TRPCError({
@@ -1366,4 +1514,166 @@ export async function restoreAdvanceSettlementsTx(tx: Tx, runId: number): Promis
       .where(eq(employeeAdvances.id, Number(adv.id)));
   }
   await tx.delete(advanceSettlements).where(eq(advanceSettlements.runId, runId));
+}
+
+/**
+ * يسرد طلبات السلف غير المصروفة (PENDING / APPROVED) لفترة مسيّر محددة لمنع تجاهلها صامتاً
+ * أثناء التوليد أو الاعتماد.
+ */
+export async function listUnmaterializedLoanRequestsForPeriodTx(
+  tx: Tx,
+  period: string,
+  options?: { employeeIds?: number[]; branchId?: number | null; lock?: boolean },
+): Promise<PayrollPreflightPendingLoan[]> {
+  if (options?.employeeIds && options.employeeIds.length === 0) return [];
+  const conds = [
+    eq(employeeLoanRequests.payrollPeriod, period),
+    inArray(employeeLoanRequests.status, ["PENDING", "APPROVED"]),
+    options?.branchId != null
+      ? eq(employeeLoanRequests.branchId, options.branchId)
+      : undefined,
+    options?.employeeIds && options.employeeIds.length > 0
+      ? inArray(employeeLoanRequests.employeeId, options.employeeIds)
+      : undefined,
+  ].filter(Boolean);
+
+  const baseQuery = tx
+    .select({
+      requestId: employeeLoanRequests.id,
+      employeeId: employeeLoanRequests.employeeId,
+      firstName: employees.firstName,
+      fatherName: employees.fatherName,
+      grandfatherName: employees.grandfatherName,
+      lastName: employees.lastName,
+      branchId: employeeLoanRequests.branchId,
+      amount: employeeLoanRequests.amount,
+      status: employeeLoanRequests.status,
+      payrollPeriod: employeeLoanRequests.payrollPeriod,
+      receiptId: employeeLoanRequests.receiptId,
+      reason: employeeLoanRequests.reason,
+      createdAt: employeeLoanRequests.createdAt,
+    })
+    .from(employeeLoanRequests)
+    .innerJoin(employees, eq(employeeLoanRequests.employeeId, employees.id))
+    .where(and(...conds))
+    .orderBy(asc(employeeLoanRequests.id));
+
+  const rows = options?.lock
+    ? await baseQuery.for("share")
+    : await baseQuery;
+
+  return rows.map((row) => ({
+    requestId: Number(row.requestId),
+    employeeId: Number(row.employeeId),
+    employeeName: fullEmployeeName(row),
+    branchId: Number(row.branchId),
+    amount: String(row.amount),
+    status: row.status === "APPROVED" ? "APPROVED" : "PENDING",
+    payrollPeriod: String(row.payrollPeriod ?? period),
+    receiptId: row.receiptId == null ? null : Number(row.receiptId),
+    reason: row.reason ?? null,
+    createdAt: row.createdAt,
+  }));
+}
+
+/**
+ * يسرد سندات صرف السلف المعلقة بانتظار اعتماد المالك (EMP-ADV-* / PENDING_APPROVAL)
+ * التي تخص شهر مسيّر محدد (بحسب تقويم بغداد لتاريخ إنشاء السند).
+ */
+export async function listPendingAdvanceReceiptsForPeriodTx(
+  tx: Tx,
+  period: string,
+  options?: { employeeIds?: number[]; branchId?: number | null },
+): Promise<PayrollPreflightPendingReceipt[]> {
+  if (options?.employeeIds && options.employeeIds.length === 0) return [];
+  const conds = [
+    sql`${receipts.referenceNumber} LIKE 'EMP-ADV-%'`,
+    eq(receipts.approvalStatus, "PENDING_APPROVAL"),
+    sql`${receipts.status} NOT IN ('REVERSED', 'REJECTED')`,
+    options?.branchId != null ? eq(receipts.branchId, options.branchId) : undefined,
+  ].filter(Boolean);
+
+  const pendingReceipts = await tx
+    .select({
+      id: receipts.id,
+      branchId: receipts.branchId,
+      amount: receipts.amount,
+      referenceNumber: receipts.referenceNumber,
+      voucherNumber: receipts.voucherNumber,
+      internalNote: receipts.internalNote,
+      createdAt: receipts.createdAt,
+    })
+    .from(receipts)
+    .where(and(...conds))
+    .orderBy(asc(receipts.id));
+
+  const matched: Array<{
+    receiptId: number;
+    referenceNumber: string | null;
+    voucherNumber: string | null;
+    employeeId: number | null;
+    branchId: number;
+    amount: string;
+    createdAt: Date;
+  }> = [];
+  const employeeIdSet = new Set<number>();
+
+  for (const r of pendingReceipts) {
+    if (baghdadToday(r.createdAt).slice(0, 7) !== period) continue;
+    let empId: number | null = null;
+    const parsed = parseSystemPaymentRequest(r.internalNote);
+    if (parsed?.kind === "EMPLOYEE_ADVANCE") {
+      empId = Number(parsed.employeeId);
+    } else {
+      const m = r.referenceNumber?.match(/^EMP-ADV-(\d+)-/);
+      if (m) empId = Number(m[1]);
+    }
+    if (
+      options?.employeeIds &&
+      options.employeeIds.length > 0 &&
+      (empId == null || !options.employeeIds.includes(empId))
+    ) {
+      continue;
+    }
+    if (empId != null) employeeIdSet.add(empId);
+    matched.push({
+      receiptId: Number(r.id),
+      referenceNumber: r.referenceNumber ?? null,
+      voucherNumber: r.voucherNumber ?? null,
+      employeeId: empId,
+      branchId: Number(r.branchId),
+      amount: String(r.amount),
+      createdAt: r.createdAt,
+    });
+  }
+
+  if (matched.length === 0) return [];
+
+  const empNames = new Map<number, string>();
+  if (employeeIdSet.size > 0) {
+    const empRows = await tx
+      .select({
+        id: employees.id,
+        firstName: employees.firstName,
+        fatherName: employees.fatherName,
+        grandfatherName: employees.grandfatherName,
+        lastName: employees.lastName,
+      })
+      .from(employees)
+      .where(inArray(employees.id, Array.from(employeeIdSet)));
+    for (const e of empRows) {
+      empNames.set(Number(e.id), fullEmployeeName(e));
+    }
+  }
+
+  return matched.map((m) => ({
+    receiptId: m.receiptId,
+    referenceNumber: m.referenceNumber,
+    voucherNumber: m.voucherNumber,
+    employeeId: m.employeeId,
+    employeeName: m.employeeId != null ? empNames.get(m.employeeId) ?? null : null,
+    branchId: m.branchId,
+    amount: m.amount,
+    createdAt: m.createdAt,
+  }));
 }

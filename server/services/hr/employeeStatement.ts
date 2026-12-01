@@ -240,6 +240,7 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
         allowances: employees.allowances,
         hireDate: employees.hireDate,
         terminationDate: employees.terminationDate,
+        employmentStatus: employees.employmentStatus,
         workSchedule: employees.workSchedule,
         dayRates: employees.dayRates,
         attendanceExempt: employees.attendanceExempt,
@@ -283,10 +284,13 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
 
   // نافذة عمله داخل الشهر. employmentEndOverride هو حد «حتى اليوم» في حاسبة السلفة؛
   // يجب أن يقيّد صفوف الحضور نفسها لا أيام الجدول فقط، وإلا دخل حضور مستقبلي مؤرخ مسبقاً.
+  const terminatedWithMissingDate = emp.employmentStatus === "terminated" && !emp.terminationDate;
   const employmentStart = emp.hireDate && emp.hireDate > monthStart ? String(emp.hireDate) : monthStart;
-  const employmentEnd = [monthEnd, emp.terminationDate ? String(emp.terminationDate) : null, input.employmentEndOverride || null]
-    .filter((d): d is string => !!d)
-    .reduce((a, b) => (b < a ? b : a));
+  const employmentEnd = terminatedWithMissingDate
+    ? ""
+    : [monthEnd, emp.terminationDate ? String(emp.terminationDate) : null, input.employmentEndOverride || null]
+        .filter((d): d is string => !!d)
+        .reduce((a, b) => (b < a ? b : a));
 
   const selectAttRows = () =>
     db
@@ -654,6 +658,8 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
       payType: emp.payType,
       salary: emp.salary,
       attendanceExempt: !!emp.attendanceExempt,
+      employmentStatus: emp.employmentStatus,
+      terminationDate: emp.terminationDate ? String(emp.terminationDate) : null,
     },
     period: p,
     from: employmentStart,

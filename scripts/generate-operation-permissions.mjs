@@ -233,6 +233,7 @@ const ROOT_LABELS = {
   assets: "الأصول",
   employees: "الموظفون",
   hrEnterprise: "إدارة الموارد البشرية",
+  hrRemediation: "المعالجة التصحيحية للموارد البشرية",
   attendance: "الحضور والانصراف",
   payroll: "الرواتب",
   installments: "الأقساط",
@@ -1790,6 +1791,8 @@ Object.assign(WORDS, {
   beneficiaries: "الجهات المستحقة",
   disbursement: "الصرف",
   disbursements: "دفعات الصرف",
+  remediate: "معالجة تصحيحية",
+  retroactive: "بأثر رجعي",
 });
 
 function labelFor(path, kind) {

@@ -12,5 +12,6 @@
 
 export * from "./advancesService";
 export * from "./employeeAdvanceCancellation";
+export * from "./expiredAdvanceRemediation";
 export * from "./historicalAdvanceRecovery";
 export * from "./legacyAdvanceClassification";

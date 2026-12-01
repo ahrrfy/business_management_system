@@ -7,7 +7,7 @@ import Decimal from "decimal.js";
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import { hasUnclosedAttendancePunch } from "@shared/attendanceHours";
-import { PAYROLL_ITEM_ATTENTION_PREFIX, fullEmployeeName } from "@shared/hr";
+import { PAYROLL_ITEM_ATTENTION_PREFIX, fullEmployeeName, type PayrollPreflightPendingTermination } from "@shared/hr";
 import {
   attendance,
   commissionRunLines,
@@ -27,7 +27,11 @@ import {
 import { extractInsertId } from "../../lib/insertId";
 import { logger } from "../../logger";
 import { processPendingFolds } from "../hrDevices";
-import { suggestDeductionsTx } from "../advances";
+import {
+  listPendingAdvanceReceiptsForPeriodTx,
+  listUnmaterializedLoanRequestsForPeriodTx,
+  suggestDeductionsTx,
+} from "../advances";
 import { healAndRefoldMonthAttendance, recomputeMonthRates } from "../attendanceService";
 import { computeAttendancePay, DEFAULT_WORK_SCHEDULE, type AttendancePayResult, type WorkSchedule } from "../hr/attendancePay";
 import { money, round2, toDbMoney } from "../money";
@@ -43,10 +47,12 @@ import { assertPeriod, capPenaltyDeduction, computeNet, countDaysWithin, expandS
 import { getRun } from "./queries";
 import { encodeTerminationWageCoverage } from "./terminationCoverage";
 import { buildPayrollLegalPolicyEvidence } from "./legalSnapshot";
-import { resolveApprovalActor } from "../approval/ownerGate";
-import { approveRun } from "./lifecycle";
 import { logAuditTx } from "../auditService";
-import { allocatePenaltyCap, readPenaltySourcesTx, refreshPenaltyStatesTx, savePenaltyAllocationsTx } from "./penaltyAllocations";
+import { allocatePenaltyCap, findLaterActivePenaltyAllocationTx, readPenaltySourcesTx, refreshPenaltyStatesTx, savePenaltyAllocationsTx } from "./penaltyAllocations";
+import {
+  findZeroAttendanceExemptEmployeesTx,
+  listPendingTerminationsForPeriodTx,
+} from "./readinessChecks";
 
 export async function generatePayroll(period: string, actor: Actor) {
   const p = assertPeriod(period);
@@ -150,24 +156,7 @@ export async function generatePayroll(period: string, actor: Actor) {
         .for("update");
       const penaltyIds = penaltyAllocations.map((row) => Number(row.penaltyId));
       if (penaltyIds.length) {
-        const [later] = await tx
-          .select({
-            period: payrollRuns.period,
-            penaltyId: payrollPenaltyAllocations.penaltyId,
-          })
-          .from(payrollPenaltyAllocations)
-          .innerJoin(
-            payrollRuns,
-            eq(payrollPenaltyAllocations.runId, payrollRuns.id),
-          )
-          .where(
-            and(
-              inArray(payrollPenaltyAllocations.penaltyId, penaltyIds),
-              sql`${payrollRuns.period} > ${p}`,
-            ),
-          )
-          .for("share")
-          .limit(1);
+        const later = await findLaterActivePenaltyAllocationTx(tx, penaltyIds, p);
         if (later) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
@@ -375,6 +364,26 @@ export async function generatePayroll(period: string, actor: Actor) {
     // يجب أن تستطيع توليد مسيّر تسويتهم (بنود أجرٍ صفري بعمولة) — كان الحارس المبكر يمنعها.
     if (emps.length === 0) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا يوجد موظفون لتوليد مسيّر لهم" });
+    }
+
+    const pendingTerminations = await listPendingTerminationsForPeriodTx(
+      tx,
+      periodEndYmd,
+      { employeeIds: emps.map((e) => Number(e.id)), lockShare: false },
+    );
+    if (pendingTerminations.length > 0) {
+      const summary = pendingTerminations
+        .slice(0, 3)
+        .map((t) => `${t.employeeName} (آخر يوم: ${t.lastDay})`)
+        .join("، ");
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن توليد مسيّر الرواتب",
+          why: `توجد ${pendingTerminations.length} إجراءات إنهاء خدمة معلّقة بتاريخ استحقاق ضمن أو قبل شهر ${p}: ${summary}${pendingTerminations.length > 3 ? "…" : ""}`,
+          doThis: "أكمل إجراءات إنهاء الخدمة المعلّقة من شاشة الترقيات وإنهاء الخدمة ثم أعد توليد المسيّر",
+        }),
+      });
     }
 
     const projected = await projectPayrollWageBasisTx(tx, emps.filter((employee) => !zeroGrossIds.has(Number(employee.id))), periodEndYmd);
@@ -918,13 +927,53 @@ export async function generatePayroll(period: string, actor: Actor) {
       );
     const unmappedPunchesCount = Number(unmappedRow?.count ?? 0);
 
-    return { runId, attendanceFlagged, unmappedPunchesCount };
-  }).then(async ({ runId, attendanceFlagged, unmappedPunchesCount }) => {
-    const resolvedActor = await withTx((tx) => resolveApprovalActor(tx, actor));
-    if (resolvedActor.isOwner && attendanceFlagged.length === 0) {
-      await approveRun(runId, { ...actor, isOwner: true, role: "admin" });
-    }
+    const generatedEmployeeIds = emps.map((e) => Number(e.id));
+    const pendingLoanRequests = await listUnmaterializedLoanRequestsForPeriodTx(
+      tx,
+      p,
+      { employeeIds: generatedEmployeeIds },
+    );
+    const linkedReceiptIds = new Set(
+      pendingLoanRequests
+        .map((r) => r.receiptId)
+        .filter((rid): rid is number => rid != null),
+    );
+    const pendingAdvanceReceipts = (
+      await listPendingAdvanceReceiptsForPeriodTx(tx, p, {
+        employeeIds: generatedEmployeeIds,
+      })
+    ).filter((r) => !linkedReceiptIds.has(r.receiptId));
+    const zeroAttendanceExemptEmployees = attendancePayOn
+      ? await findZeroAttendanceExemptEmployeesTx(
+          tx,
+          p,
+          emps.filter((e) => !zeroGrossIds.has(Number(e.id))),
+          {
+            attendancePayEnabled: attendancePayOn,
+            payFrom,
+            maxDailyHours: maxDaily,
+            dailyAttendance,
+            openAttendance,
+            paidLeaveSpans,
+            unpaidLeaveSpans,
+          },
+        )
+      : [];
+    const readinessWarnings = {
+      pendingLoanRequests,
+      pendingAdvanceReceipts,
+      pendingTerminations: [] as PayrollPreflightPendingTermination[],
+      zeroAttendanceExemptEmployees,
+    };
+
+    return {
+      runId,
+      attendanceFlagged,
+      unmappedPunchesCount,
+      readinessWarnings,
+    };
+  }).then(async ({ runId, attendanceFlagged, unmappedPunchesCount, readinessWarnings }) => {
     const run = await getRun(runId);
-    return { ...run, attendanceFlagged, unmappedPunchesCount };
+    return { ...run, attendanceFlagged, unmappedPunchesCount, readinessWarnings };
   });
 }

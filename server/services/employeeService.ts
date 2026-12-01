@@ -6,7 +6,7 @@
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, getTableColumns, isNotNull, isNull, like, ne, or, sql } from "drizzle-orm";
 import { fullEmployeeName, type EmployeeEducation } from "@shared/hr";
-import { branches, employees, hrDeviceUsers, jobApplicants, roles, users } from "../../drizzle/schema";
+import { branches, employees, employeeTerminations, hrDeviceUsers, jobApplicants, roles, users } from "../../drizzle/schema";
 // اليوم التجاريّ ببغداد لا UTC: عند الواحدة ليلاً يكون تاريخ UTC هو **أمس**، فيُحدّ الربط
 // بيومٍ سابقٍ ويضيع يومُ الإنهاء نفسه — وهو عين ما جاء هذا التغيير لينقذه.
 import { baghdadToday } from "./businessDay";
@@ -191,7 +191,32 @@ export async function getEmployee(id: number, scope: CompanyBranchScope = COMPAN
   // ربوط جهاز الحضور — تُعرَض وتُدار من بطاقة الموظف، ومصدر حقيقتها يبقى hrDeviceUsers
   // (علاقة تحتمل جهازين للفرعين واستبدال جهازٍ تالف، لا حقلاً مكرَّراً على employees).
   const deviceLinks = await listEmployeeDeviceLinks(id, scope);
-  return { ...e, annualLeaveBalance: e.annualLeaveBalance == null ? null : Number(e.annualLeaveBalance), sickLeaveBalance: e.sickLeaveBalance == null ? null : Number(e.sickLeaveBalance), fullName: fullEmployeeName(e), managerName, linkedUser, deviceLinks };
+  const [pendingTerm] = await db
+    .select({
+      id: employeeTerminations.id,
+      lastDay: employeeTerminations.lastDay,
+      terminationType: employeeTerminations.terminationType,
+    })
+    .from(employeeTerminations)
+    .where(and(eq(employeeTerminations.employeeId, id), eq(employeeTerminations.status, "pending")))
+    .orderBy(desc(employeeTerminations.id))
+    .limit(1);
+  return {
+    ...e,
+    annualLeaveBalance: e.annualLeaveBalance == null ? null : Number(e.annualLeaveBalance),
+    sickLeaveBalance: e.sickLeaveBalance == null ? null : Number(e.sickLeaveBalance),
+    fullName: fullEmployeeName(e),
+    managerName,
+    linkedUser,
+    deviceLinks,
+    pendingTermination: pendingTerm
+      ? {
+          id: Number(pendingTerm.id),
+          lastDay: String(pendingTerm.lastDay),
+          terminationType: pendingTerm.terminationType,
+        }
+      : null,
+  };
 }
 
 /** Mask employee identifiers outside the authenticated branch as NOT_FOUND. */

@@ -20,6 +20,7 @@ const Promotions = lazy(() => import("@/pages/Promotions"));
 const Recruitment = lazy(() => import("@/pages/Recruitment"));
 const HrDevices = lazy(() => import("@/pages/HrDevices"));
 const EmployeeOffboarding = lazy(() => import("@/pages/EmployeeOffboarding"));
+const HrRemediation = lazy(() => import("@/pages/HrRemediation"));
 
 // مرآة بوّابات الخادم (لا قائمة أدوار هناك): tabs الموارد البشرية على requireModule("hr","READ")
 // وtabs العمولات على requireModule("commissions","READ") — أدوار القالب تمرّ بقائمة roles،
@@ -91,6 +92,12 @@ const TABS: HubTab[] = [
     label: "أجهزة البصمة",
     gate: HR_GATE,
     Component: HrDevices,
+  },
+  {
+    value: "remediation",
+    label: "المعالجة التصحيحية",
+    gate: HR_GATE,
+    Component: HrRemediation,
   },
 ];
 

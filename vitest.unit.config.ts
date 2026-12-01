@@ -793,6 +793,20 @@ export const UNIT_TEST_FILES: string[] = [
   "server/__tests__/deepSecurityHardeningWave.unit.test.ts",
   "server/services/__tests__/inventoryMovementsRemediation.unit.test.ts",
   "server/services/purchase/__tests__/supplierBookFifo.unit.test.ts",
+  "server/services/advances/__tests__/expiredAdvanceRemediation.unit.test.ts",
+  "server/services/advances/__tests__/m1RemediationBehavior.unit.test.ts",
+  "client/src/components/payroll/PayrollPreflightBanner.test.tsx",
+  "client/src/components/hr/__tests__/AdvanceDisburseDialog.test.tsx",
+  "client/src/components/hr/__tests__/ExpiredAdvanceRemediationDialog.test.tsx",
+  "client/src/components/hr/__tests__/EmployeeEnterpriseOperationsTab.loans.test.tsx",
+  "client/src/pages/__tests__/Payroll.preflightFailClosed.test.tsx",
+  "client/src/pages/__tests__/EmployeeAdvances.m1Filters.test.tsx",
+  "client/src/pages/__tests__/EmployeeDetail.pendingTermination.test.tsx",
+  "server/services/payroll/__tests__/m2TerminationAndExemptGuards.unit.test.ts",
+  "server/services/payroll/__tests__/m3PayrollItemAndRetroactiveRemediation.unit.test.ts",
+  "client/src/pages/__tests__/HrRemediation.test.tsx",
+  "server/routers/__tests__/hrRemediationRouterAuthority.unit.test.ts",
+  "client/src/pages/__tests__/hrAdvancesTerminationRemediationUi.test.tsx",
 ];
 
 export default defineConfig({

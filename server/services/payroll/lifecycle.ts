@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
-import { payrollItemNeedsAttention } from "@shared/hr";
+import { fullEmployeeName, payrollItemNeedsAttention } from "@shared/hr";
 import {
   commissionRuns,
   employeePenalties,
@@ -19,13 +19,23 @@ import {
   reopenPayrollAccrualTx,
   verifyApprovalSnapshotIfPresentTx,
 } from "./obligations";
+import { logAuditTx } from "../auditService";
 import { money } from "../money";
+import { periodAccrualDate } from "./helpers";
 import { getRun } from "./queries";
+import {
+  findZeroAttendanceExemptEmployeesTx,
+  listPendingTerminationsForPeriodTx,
+} from "./readinessChecks";
 import { assertPayrollActiveOwnerChecker } from "./settlement";
 import { decodeTerminationWageCoverage } from "./terminationCoverage";
 import { assertCommissionArtifactReadyForPayrollTx } from "../commissions/payrollReadiness";
-import { assertPenaltyCapAtApprovalTx, assertRunPenaltyAllocationsTx, assertZeroNetEvidenceIfPaymentExistsTx, assertZeroNetPenaltySettlementTx, readPenaltySourcesTx, refreshPenaltyStatesTx } from "./penaltyAllocations";
+import { assertPenaltyCapAtApprovalTx, assertRunPenaltyAllocationsTx, assertZeroNetEvidenceIfPaymentExistsTx, assertZeroNetPenaltySettlementTx, findLaterActivePenaltyAllocationTx, readPenaltySourcesTx, refreshPenaltyStatesTx } from "./penaltyAllocations";
 import { syncAllAdvancesForDraftRunTx } from "./syncAdvances";
+import {
+  listPendingAdvanceReceiptsForPeriodTx,
+  listUnmaterializedLoanRequestsForPeriodTx,
+} from "../advances";
 import {
   assertNoLegacyUnclassifiedAdvanceTx,
   assertPayrollEmployeeMembershipStable,
@@ -69,7 +79,11 @@ async function currentPayrollSourceRead<T>(read: PromiseLike<T>): Promise<T> {
 }
 
 /** اعتماد الاستحقاق الشهري؛ لا نقد ولا إيصال في هذه المرحلة. */
-export async function approveRun(id: number, actor: Actor) {
+export async function approveRun(
+  id: number,
+  actor: Actor,
+  options?: { confirmedZeroAttendanceEmployeeIds?: number[] },
+) {
   const replayed = await withTx(async (tx) => {
     const [preview] = await tx
       .select()
@@ -256,11 +270,162 @@ export async function approveRun(id: number, actor: Actor) {
       lockedEmployees,
       "اعتماد مسيّر الرواتب",
     );
+    const unmaterializedLoans = await listUnmaterializedLoanRequestsForPeriodTx(
+      tx,
+      run.period,
+      { employeeIds: sourceEmployeeIds, lock: true },
+    );
+    const linkedReceiptIds = new Set(
+      unmaterializedLoans
+        .map((l) => l.receiptId)
+        .filter((rid): rid is number => rid != null),
+    );
+    const pendingAdvanceReceipts = (
+      await listPendingAdvanceReceiptsForPeriodTx(tx, run.period, {
+        employeeIds: sourceEmployeeIds,
+      })
+    ).filter((r) => !linkedReceiptIds.has(r.receiptId));
+    if (unmaterializedLoans.length > 0 || pendingAdvanceReceipts.length > 0) {
+      const summaryParts: string[] = [];
+      if (unmaterializedLoans.length > 0) {
+        const names = unmaterializedLoans
+          .slice(0, 3)
+          .map((l) => `${l.employeeName} (${l.amount})`)
+          .join("، ");
+        summaryParts.push(
+          `${unmaterializedLoans.length} طلب سلفة غير مصروف (${names}${unmaterializedLoans.length > 3 ? "…" : ""})`,
+        );
+      }
+      if (pendingAdvanceReceipts.length > 0) {
+        summaryParts.push(
+          `${pendingAdvanceReceipts.length} سند صرف سلفة معلق بانتظار اعتماد المالك`,
+        );
+      }
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن اعتماد مسيّر الرواتب",
+          why: `توجد طلبات أو سندات سلف غير مصروفة لشهر ${run.period}: ${summaryParts.join(" و ")}`,
+          doThis:
+            "إما صرف السلف المعتمدة أو إلغاء الطلبات/السندات المعلقة من شاشة السلف قبل اعتماد المسيّر",
+        }),
+      });
+    }
     const items = currentItems.map((item) => ({
       ...item,
       currentBranchId:
         lockedEmployees.get(Number(item.employeeId))?.branchId ?? null,
     }));
+    const periodEndYmd = periodAccrualDate(run.period);
+    const pendingTerminations = await listPendingTerminationsForPeriodTx(
+      tx,
+      periodEndYmd,
+      {
+        employeeIds: sourceEmployeeIds,
+        lockShare: true,
+        employeesAlreadyLocked: true,
+      },
+    );
+    if (pendingTerminations.length > 0) {
+      const summary = pendingTerminations
+        .slice(0, 3)
+        .map((t) => `${t.employeeName} (آخر يوم: ${t.lastDay})`)
+        .join("، ");
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن اعتماد مسيّر الرواتب",
+          why: `توجد ${pendingTerminations.length} إجراءات إنهاء خدمة معلّقة بتاريخ استحقاق ضمن أو قبل شهر ${run.period}: ${summary}${pendingTerminations.length > 3 ? "…" : ""}`,
+          doThis: "أكمل إجراءات إنهاء الخدمة المعلّقة من شاشة الترقيات وإنهاء الخدمة ثم أعد اعتماد المسيّر",
+        }),
+      });
+    }
+    const monthStart = `${run.period}-01`;
+    const staleTerminatedItems = currentItems
+      .filter((item) => money(item.gross).gt(0) || money(item.overtime).gt(0))
+      .map((item) => {
+        const emp = lockedEmployees.get(Number(item.employeeId));
+        if (!emp) return null;
+        const termDate =
+          (emp.terminationDate as unknown) instanceof Date
+            ? (emp.terminationDate as unknown as Date).toISOString().slice(0, 10)
+            : emp.terminationDate != null
+              ? String(emp.terminationDate).slice(0, 10)
+              : null;
+        const isStaleTerminated =
+          (emp.employmentStatus === "terminated" && !termDate) ||
+          (termDate != null && termDate < monthStart);
+        if (!isStaleTerminated) return null;
+        return {
+          employeeId: Number(item.employeeId),
+          employeeName: fullEmployeeName(emp),
+          terminationDate: termDate,
+        };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry != null);
+    if (staleTerminatedItems.length > 0) {
+      const staleSummary = staleTerminatedItems
+        .slice(0, 3)
+        .map((e) =>
+          e.terminationDate
+            ? `${e.employeeName} (تاريخ الإنهاء: ${e.terminationDate})`
+            : `${e.employeeName} (منتهي الخدمة)`,
+        )
+        .join("، ");
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن اعتماد مسودة مسيّر الرواتب",
+          why: `تحتوي المسودة على بنود رواتب لـ ${staleTerminatedItems.length} موظف منتهية خدمتهم قبل شهر ${run.period}: ${staleSummary}${staleTerminatedItems.length > 3 ? "…" : ""}`,
+          doThis:
+            "احذف مسودة المسيّر غير المعتمدة ثم أعد توليد المسيّر لاستبعاد الموظفين المنتهية خدمتهم",
+        }),
+      });
+    }
+    const zeroExemptCandidates = currentItems
+      .filter((item) => money(item.gross).gt(0))
+      .map((item) => lockedEmployees.get(Number(item.employeeId)))
+      .filter((emp): emp is NonNullable<typeof emp> => emp != null);
+    const zeroAttendanceExempt = await findZeroAttendanceExemptEmployeesTx(
+      tx,
+      run.period,
+      zeroExemptCandidates,
+    );
+    if (zeroAttendanceExempt.length > 0) {
+      const confirmedSet = new Set(
+        (options?.confirmedZeroAttendanceEmployeeIds ?? []).map(Number),
+      );
+      const unconfirmed = zeroAttendanceExempt.filter(
+        (e) => !confirmedSet.has(e.employeeId),
+      );
+      if (unconfirmed.length > 0) {
+        const names = unconfirmed
+          .slice(0, 3)
+          .map((e) => `${e.employeeName} (غياب ${e.absentDays} يوم)`)
+          .join("، ");
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "يلزم تأكيد المالك لاعتماد موظفين معفيين من الحضور بصفر بصمات",
+            why: `الموظفون التالية أسماؤهم مسجلون براتب ثابت (إعفاء حضور) مع صفر ساعات حضور في ${run.period}: ${names}${unconfirmed.length > 3 ? "…" : ""}`,
+            doThis: "تحقق من بقائهم على رأس العمل وأشّر تأكيدهم في تنبيه الجاهزية أو أنهِ خدمتهم قبل الاعتماد",
+          }),
+        });
+      }
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId: actor.branchId },
+        {
+          action: "payroll.zeroAttendanceExempt.confirmed",
+          entityType: "payrollRun",
+          entityId: id,
+          newValue: {
+            period: run.period,
+            employees: zeroAttendanceExempt,
+          },
+        },
+      );
+    }
     if (items.length !== Number(run.employeeCount)) {
       throw new TRPCError({
         code: "CONFLICT",
@@ -514,11 +679,7 @@ export async function cancelRun(
         .from(payrollPenaltyAllocations).where(eq(payrollPenaltyAllocations.runId, id)).for("update");
       const penaltyIds = penaltyAllocations.map((row) => Number(row.penaltyId));
       if (penaltyIds.length) {
-        const [later] = await tx.select({ period: payrollRuns.period, penaltyId: payrollPenaltyAllocations.penaltyId })
-          .from(payrollPenaltyAllocations)
-          .innerJoin(payrollRuns, eq(payrollPenaltyAllocations.runId, payrollRuns.id))
-          .where(and(inArray(payrollPenaltyAllocations.penaltyId, penaltyIds), sql`${payrollRuns.period} > ${run.period}`))
-          .for("share").limit(1);
+        const later = await findLaterActivePenaltyAllocationTx(tx, penaltyIds, run.period);
         if (later) throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
           what: "تعذّر حذف مسودة الرواتب",
           why: `للعقوبة #${later.penaltyId} تخصيص في مسيّر لاحق (${later.period})`,

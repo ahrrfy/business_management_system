@@ -6,7 +6,7 @@
  * المبالغ كلها عبر money.ts (toDbMoney). الكتابات متعددة الأطراف داخل withTx.
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import { fullEmployeeName } from "@shared/hr";
 import type { Tx } from "../db";
 import { baghdadToday, todayUtcDate } from "./businessDay";
@@ -15,8 +15,10 @@ import {
   employees,
   employeeTerminations,
   hrDeviceUsers,
+  payrollAccountingEvents,
   payrollItems,
   payrollRuns,
+  shifts,
   users,
 } from "../../drizzle/schema";
 import { requireDb, withTx, type Actor } from "./tx";
@@ -25,14 +27,18 @@ import { extractInsertId } from "../lib/insertId";
 import Decimal from "decimal.js";
 import { money, round2, toDbMoney } from "./money";
 import { getEmployeeStatement } from "./hr/employeeStatement";
-import { createSystemPaymentRequestTx } from "./voucher/create";
+import { lockCashSourceForUpdate, type LockedCashSource } from "./cash/cashAvailability";
+import { lockBranchMonthCloseGate } from "./reports/monthCloseGate";
+import {
+  createSystemPaymentRequestTx,
+  type PrelockedVoucherContext,
+} from "./voucher/create";
 import {
   wageProfileColumns,
   wageProfileOf,
   type WageProfile,
 } from "./hr/wageProfile";
-import { companyBranchScope } from "./companyBranchScope";
-import { assertNotLastActiveAdmin } from "./userService";
+import { type CompanyBranchScope, companyBranchScope } from "./companyBranchScope";
 import { assertCanDisablePrivilegedUser } from "./userAdminPolicy";
 import { appErrorMessage } from "@shared/errors";
 import { getEmployeeClearance } from "./hr/offboarding";
@@ -406,7 +412,7 @@ export async function applyDuePromotions(
 /* ===== إنهاء الخدمات ===== */
 
 /** استعلام إنهاءات الخدمة (مع اسم الموظف) — بمعرّف لصفّ واحد أو بلا معرّف للقائمة كاملةً. */
-async function terminationRows(actor: PromotionActor, id?: number) {
+async function terminationRows(actor: PromotionActor, id?: number, employeeId?: number) {
   const db = requireDb();
   const scope = companyBranchScope(actor);
   const branchPredicate =
@@ -489,21 +495,22 @@ async function terminationRows(actor: PromotionActor, id?: number) {
     })
     .from(employeeTerminations)
     .leftJoin(employees, eq(employeeTerminations.employeeId, employees.id));
+  const conds = [
+    id != null ? eq(employeeTerminations.id, id) : undefined,
+    employeeId != null ? eq(employeeTerminations.employeeId, employeeId) : undefined,
+    branchPredicate,
+  ].filter(Boolean);
   const rows =
     id != null
-      ? await base
-          .where(and(eq(employeeTerminations.id, id), branchPredicate))
-          .limit(1)
-      : branchPredicate
-        ? await base
-            .where(branchPredicate)
-            .orderBy(desc(employeeTerminations.id))
+      ? await base.where(and(...conds)).limit(1)
+      : conds.length > 0
+        ? await base.where(and(...conds)).orderBy(desc(employeeTerminations.id))
         : await base.orderBy(desc(employeeTerminations.id));
   return rows.map((r) => ({ ...r, employeeName: fullEmployeeName(r) }));
 }
 
-export async function listTerminations(actor: PromotionActor) {
-  return terminationRows(actor);
+export async function listTerminations(actor: PromotionActor, employeeId?: number) {
+  return terminationRows(actor, undefined, employeeId);
 }
 
 export interface TerminationInput {
@@ -539,7 +546,7 @@ const WAGE_RECONCILE_TOLERANCE_IQD = 1000;
  *     أساسٌ آخر، والمقارنة به قائمة لكنّ إلزامها ليس من هذه الشريحة.
  *   • غير ذلك ⇒ **يُنفَّذ**: الفارق فوق العتبة يلزمه سببٌ صريح.
  */
-async function reconcileTerminationWage(
+export async function reconcileTerminationWage(
   tx: Tx,
   input: TerminationInput,
   emp: { id: number; payType?: string | null; attendanceExempt?: boolean | null },
@@ -694,8 +701,734 @@ async function getTermination(id: number, actor: PromotionActor) {
  * إكمال إنهاء الخدمة (ذرّي): حالة الطلب والموظف، حساب النظام والجلسات، ربط جهاز الحضور،
  * وسند التسوية المعلّق وحدة عمل واحدة؛ أي فشل يعيدها جميعاً بلا حالة نصفية.
  */
-export async function completeTermination(id: number, actor: PromotionActor) {
+export interface RetroactivePayrollConflictItem {
+  runId: number;
+  itemId: number;
+  period: string;
+  status: "approved" | "paid";
+  gross: string;
+  overtime: string;
+  commission: string;
+  net: string;
+}
+
+export interface RetroactivePayrollConflictCause {
+  code: "RETROACTIVE_PAYROLL_CONFLICT";
+  employeeId: number;
+  terminationId: number;
+  lastDay: string;
+  lastPeriod: string;
+  hasLaterPeriodConflict: boolean;
+  conflicts: RetroactivePayrollConflictItem[];
+}
+
+export interface TerminationPrelockedLocks {
+  openShifts: Array<{ id: number; branchId: number; openedAt: Date }>;
+  recognizer: {
+    id: number;
+    role: string;
+    branchId: number | null;
+    isOwner: boolean;
+    isActive: boolean;
+    accessExpiresAt: Date | null;
+  } | null;
+  linkedUser: { id: number; role: string; isOwner: boolean; isActive: boolean } | null;
+  hasOtherActiveAdmin: boolean;
+  employee: {
+    id: number;
+    branchId: number | null;
+    userId: number | null;
+    employmentStatus: string;
+    firstName: string;
+    lastName: string;
+    isActive: boolean;
+  };
+}
+
+/**
+ * ترتيب الأقفال الصارم لإنهاء الخدمة:
+ *   shifts FOR SHARE -> users (تصاعدياً بالمعرّف، قفل واحد لكل صف بلا ترقية S->X) -> employees FOR UPDATE
+ * يمنع أي انعكاس قفل مع معاملات الرواتب أو السلف أو الدرج.
+ */
+export async function acquireTerminationLocksTx(
+  tx: Tx,
+  employeeId: number,
+  actorUserId: number,
+  scope: CompanyBranchScope,
+): Promise<TerminationPrelockedLocks> {
+  const [empPreview] = await tx
+    .select({ userId: employees.userId })
+    .from(employees)
+    .where(
+      and(
+        eq(employees.id, employeeId),
+        scope.branchId == null
+          ? undefined
+          : eq(employees.branchId, scope.branchId),
+      ),
+    )
+    .limit(1);
+  if (!empPreview) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: appErrorMessage({
+        what: "سجل إنهاء الخدمة غير موجود",
+        why: "تعذّر العثور على الموظف أو أنه خارج نطاق الفرع الحالي",
+        doThis: "حدّث القائمة وتحقق من رقم الموظف والفرع",
+      }),
+    });
+  }
+  const previewUserId =
+    empPreview.userId == null ? null : Number(empPreview.userId);
+
+  const openShifts =
+    previewUserId != null
+      ? await tx
+          .select({
+            id: shifts.id,
+            branchId: shifts.branchId,
+            openedAt: shifts.openedAt,
+          })
+          .from(shifts)
+          .where(and(eq(shifts.userId, previewUserId), eq(shifts.status, "OPEN")))
+          .for("share")
+      : [];
+
+  // قراءة تمهيدية غير قافلة لحساب الموظف وأول مدير نشط بديل، ثم قفل كافة معرفات users
+  // المميزة بترتيب تصاعدي صارم وبقفل واحد لكل صف (FOR UPDATE أو FOR SHARE) بلا ترقية S -> X.
+  const actorUserIdNum = Number(actorUserId);
+  const [linkedUserPreview] =
+    previewUserId != null
+      ? await tx
+          .select({ id: users.id, role: users.role, isActive: users.isActive })
+          .from(users)
+          .where(eq(users.id, previewUserId))
+          .limit(1)
+      : [];
+  let candidateOtherAdminId: number | null = null;
+  if (
+    linkedUserPreview?.isActive &&
+    linkedUserPreview.role === "admin" &&
+    Number(linkedUserPreview.id) !== actorUserIdNum
+  ) {
+    const [otherAdminPreview] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          eq(users.role, "admin"),
+          eq(users.isActive, true),
+          ne(users.id, Number(linkedUserPreview.id)),
+        ),
+      )
+      .orderBy(asc(users.id))
+      .limit(1);
+    candidateOtherAdminId = otherAdminPreview ? Number(otherAdminPreview.id) : null;
+  }
+
+  const userIdsToLock = Array.from(
+    new Set(
+      [actorUserIdNum, previewUserId, candidateOtherAdminId].filter(
+        (uid): uid is number => uid != null,
+      ),
+    ),
+  ).sort((a, b) => a - b);
+
+  let recognizer: TerminationPrelockedLocks["recognizer"] = null;
+  let linkedUser: TerminationPrelockedLocks["linkedUser"] = null;
+  let lockedCandidateOtherAdmin: { id: number; role: string; isActive: boolean } | null =
+    null;
+
+  for (const uid of userIdsToLock) {
+    const needsExclusive =
+      uid === previewUserId || uid === candidateOtherAdminId;
+    const query = tx
+      .select({
+        id: users.id,
+        role: users.role,
+        branchId: users.branchId,
+        isOwner: users.isOwner,
+        isActive: users.isActive,
+        accessExpiresAt: users.accessExpiresAt,
+      })
+      .from(users)
+      .where(eq(users.id, uid));
+    const [row] = await (needsExclusive ? query.for("update") : query.for("share")).limit(1);
+
+    if (uid === actorUserIdNum) {
+      recognizer = row
+        ? {
+            id: Number(row.id),
+            role: String(row.role),
+            branchId: row.branchId == null ? null : Number(row.branchId),
+            isOwner: Boolean(row.isOwner),
+            isActive: Boolean(row.isActive),
+            accessExpiresAt: row.accessExpiresAt ?? null,
+          }
+        : null;
+    }
+    if (uid === previewUserId) {
+      linkedUser = row
+        ? {
+            id: Number(row.id),
+            role: String(row.role),
+            isOwner: Boolean(row.isOwner),
+            isActive: Boolean(row.isActive),
+          }
+        : null;
+    }
+    if (uid === candidateOtherAdminId) {
+      lockedCandidateOtherAdmin = row
+        ? {
+            id: Number(row.id),
+            role: String(row.role),
+            isActive: Boolean(row.isActive),
+          }
+        : null;
+    }
+  }
+
+  let hasOtherActiveAdmin = true;
+  if (
+    linkedUser?.isActive &&
+    linkedUser.role === "admin" &&
+    linkedUser.id !== actorUserIdNum
+  ) {
+    if (!(linkedUserPreview?.isActive && linkedUserPreview.role === "admin")) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّرت صلاحيات المستخدم المرتبط أثناء الإجراء",
+          why: "تمت ترقية أو تفعيل حساب المستخدم المرتبط كمدير بالتزامن مع إكمال إنهاء الخدمة",
+          doThis: "حدّث الشاشة وأعد المحاولة",
+        }),
+      });
+    }
+    if (candidateOtherAdminId == null) {
+      hasOtherActiveAdmin = false;
+    } else if (
+      !lockedCandidateOtherAdmin?.isActive ||
+      lockedCandidateOtherAdmin.role !== "admin"
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّرت صلاحيات المدير البديل أثناء الإجراء",
+          why: "تم تعديل حالة أو دور المدير النشط البديل بالتزامن مع إكمال إنهاء الخدمة",
+          doThis: "حدّث الشاشة وأعد المحاولة",
+        }),
+      });
+    } else {
+      hasOtherActiveAdmin = true;
+    }
+  }
+
+  const [emp] = await tx
+    .select({
+      id: employees.id,
+      branchId: employees.branchId,
+      userId: employees.userId,
+      employmentStatus: employees.employmentStatus,
+      firstName: employees.firstName,
+      lastName: employees.lastName,
+      isActive: employees.isActive,
+    })
+    .from(employees)
+    .where(
+      and(
+        eq(employees.id, employeeId),
+        scope.branchId == null
+          ? undefined
+          : eq(employees.branchId, scope.branchId),
+      ),
+    )
+    .for("update")
+    .limit(1);
+  // لا نكشف للفاعل أن معرّف الإنهاء موجود لكنه تابع لفرع آخر.
+  if (!emp) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "سجل إنهاء الخدمة غير موجود",
+    });
+  }
+  const actualUserId = emp.userId == null ? null : Number(emp.userId);
+  if (actualUserId !== previewUserId) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تغيّر حساب المستخدم المرتبط بالموظف أثناء الإجراء",
+        why: "تم تعديل ربط حساب الدخول للموظف بالتزامن مع إكمال إنهاء الخدمة",
+        doThis: "حدّث الشاشة وأعد المحاولة",
+      }),
+    });
+  }
+
+  return {
+    openShifts,
+    recognizer,
+    linkedUser,
+    hasOtherActiveAdmin,
+    employee: {
+      id: Number(emp.id),
+      branchId: emp.branchId == null ? null : Number(emp.branchId),
+      userId: actualUserId,
+      employmentStatus: emp.employmentStatus,
+      firstName: emp.firstName,
+      lastName: emp.lastName,
+      isActive: emp.isActive !== false,
+    },
+  };
+}
+
+export async function completeTerminationTx(
+  tx: Tx,
+  id: number,
+  expectedEmployeeId: number,
+  actor: PromotionActor,
+  options?: {
+    skipRetroactivePayrollRunIds?: number[];
+    prelockedLocks?: TerminationPrelockedLocks;
+    prelockedVoucherContext?: PrelockedVoucherContext;
+  },
+) {
   const scope = companyBranchScope(actor);
+  let prelockedMonthCloseGateBranchId =
+    options?.prelockedVoucherContext?.monthCloseGateBranchId;
+  let prelockedTreasuryCashSources: readonly LockedCashSource[] | undefined =
+    options?.prelockedVoucherContext?.treasuryCashSources;
+
+  if (!options?.prelockedLocks) {
+    // قراءة تمهيدية غير قافلة لاكتشاف التسوية الموجبة وقفل monthCloseGate/TREASURY قبل acquireTerminationLocksTx
+    const [termPreview] = await tx
+      .select({
+        employeeId: employeeTerminations.employeeId,
+        settlement: employeeTerminations.settlement,
+        settlementPaymentMethod: employeeTerminations.settlementPaymentMethod,
+      })
+      .from(employeeTerminations)
+      .where(
+        and(
+          eq(employeeTerminations.id, id),
+          eq(employeeTerminations.employeeId, expectedEmployeeId),
+        ),
+      )
+      .limit(1);
+    const [empPreview] = termPreview
+      ? await tx
+          .select({ branchId: employees.branchId })
+          .from(employees)
+          .where(
+            and(
+              eq(employees.id, expectedEmployeeId),
+              scope.branchId == null
+                ? undefined
+                : eq(employees.branchId, scope.branchId),
+            ),
+          )
+          .limit(1)
+      : [];
+    const previewBranchId =
+      empPreview?.branchId != null ? Number(empPreview.branchId) : null;
+    if (
+      termPreview &&
+      money(termPreview.settlement).gt(0) &&
+      previewBranchId != null &&
+      Number.isInteger(previewBranchId) &&
+      previewBranchId > 0
+    ) {
+      if (prelockedMonthCloseGateBranchId !== previewBranchId) {
+        await lockBranchMonthCloseGate(tx, previewBranchId);
+        prelockedMonthCloseGateBranchId = previewBranchId;
+      }
+      if (
+        termPreview.settlementPaymentMethod === "CASH" &&
+        !prelockedTreasuryCashSources?.some(
+          (s) =>
+            s.branchId === previewBranchId &&
+            s.cashBucket === "TREASURY" &&
+            s.shiftId == null,
+        )
+      ) {
+        const lockedTreasury = await lockCashSourceForUpdate(tx, {
+          branchId: previewBranchId,
+          cashBucket: "TREASURY",
+          shiftId: null,
+        });
+        prelockedTreasuryCashSources = [
+          ...(prelockedTreasuryCashSources ?? []),
+          lockedTreasury,
+        ];
+      }
+    }
+  }
+
+  const locks =
+    options?.prelockedLocks ??
+    (await acquireTerminationLocksTx(tx, expectedEmployeeId, actor.userId, scope));
+  const emp = locks.employee;
+  const [t] = await tx
+    .select()
+    .from(employeeTerminations)
+    .where(
+      and(
+        eq(employeeTerminations.id, id),
+        eq(employeeTerminations.employeeId, expectedEmployeeId),
+      ),
+    )
+    .for("update")
+    .limit(1);
+  if (!t)
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "سجل إنهاء الخدمة غير موجود",
+    });
+  if (t.status === "completed") throw new Error("إنهاء الخدمة مكتمل مسبقاً");
+  if (emp.employmentStatus === "terminated")
+    throw new Error("الموظف منتهي الخدمة مسبقاً");
+
+  const clearance = await getEmployeeClearance(expectedEmployeeId, scope, tx, {
+    prelockedOpenShifts: locks.openShifts,
+    prelockedEmployee: {
+      id: emp.id,
+      userId: emp.userId,
+      firstName: emp.firstName,
+      lastName: emp.lastName,
+      isActive: emp.isActive,
+    },
+  });
+  // تصفية البنود الحاجزة: السلف القائمة (OUTSTANDING_ADVANCE) تُعالجها تسوية نهاية الخدمة
+  // مباشرة وذرياً عبر recognizeTerminationSettlementTx وterminationAdvanceAllocations،
+  // بينما الورديات والعهد والأجهزة تظل حواجز ملزمة.
+  const blockingItems = clearance.items.filter(
+    (i) => i.severity === "BLOCKING" && i.key !== "OUTSTANDING_ADVANCE",
+  );
+  if (blockingItems.length > 0) {
+    const summary = blockingItems.map((i) => i.label).join("، ");
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "لا يمكن إكمال إنهاء خدمة الموظف",
+        why: `توجد ذمم وبنود مفتوحة تمنع إنهاء الخدمة (${summary})`,
+        doThis: "سوِّ كافة الذمم المفتوحة (الورديات، العهد) قبل إنهاء الخدمة",
+      }),
+    });
+  }
+
+  // All recognition gates run before disabling the user/device or mutating
+  // employment. User & shift locks were already acquired in global order before
+  // the employee row lock.
+  const recognizer = locks.recognizer;
+  if (!recognizer?.isActive || !recognizer.isOwner) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "إثبات استحقاق نهاية الخدمة يتطلب مالكاً نشطاً.",
+    });
+  }
+  const breakdown = normalizeTerminationBreakdown({
+    earnedGrossWages: t.earnedGrossWages,
+    wageReductions: t.wageReductions,
+    advanceRecovery: t.advanceRecovery,
+    incomeTax: t.incomeTax,
+    employeeSocialSecurity: t.employeeSocialSecurity,
+    employerSocialSecurity: t.employerSocialSecurity,
+    leaveCompensation: t.leaveCompensation,
+    noticeCompensation: t.noticeCompensation,
+    eosBenefit: t.eosBenefit,
+    otherSettlement: t.otherSettlement,
+    otherSettlementLabel: t.otherSettlementLabel,
+  });
+  if (!breakdown.total.eq(money(t.settlement))) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "مجموع تفكيك التسوية لا يطابق الإجمالي المخزن.",
+    });
+  }
+  if (!actor.isOwner && t.createdBy != null && Number(t.createdBy) === Number(actor.userId)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "فصل المهام: منشئ إجراء إنهاء الخدمة لا يثبت استحقاقه ولا يكمله بنفسه.",
+    });
+  }
+  if (t.lastDay > baghdadToday()) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "لا يُكمَل إنهاء الخدمة قبل آخر يوم عمل. يبقى الإجراء معلقاً حتى تاريخه.",
+    });
+  }
+  {
+    const lastPeriod = t.lastDay.slice(0, 7);
+    const skipRunIds = new Set((options?.skipRetroactivePayrollRunIds ?? []).map(Number));
+    const overlappingRows = await tx
+      .select({
+        runId: payrollRuns.id,
+        itemId: payrollItems.id,
+        revisionNo: payrollRuns.revisionNo,
+        period: payrollRuns.period,
+        status: payrollRuns.status,
+        gross: payrollItems.gross,
+        overtime: payrollItems.overtime,
+        commission: payrollItems.commission,
+        net: payrollItems.net,
+      })
+      .from(payrollItems)
+      .innerJoin(payrollRuns, eq(payrollRuns.id, payrollItems.runId))
+      .where(
+        and(
+          eq(payrollItems.employeeId, Number(t.employeeId)),
+          eq(payrollItems.revisionNo, payrollRuns.revisionNo),
+          gte(payrollRuns.period, lastPeriod),
+          inArray(payrollRuns.status, ["approved", "paid"]),
+        ),
+      )
+      .orderBy(asc(payrollRuns.period), asc(payrollRuns.id))
+      // Current locking read: if payroll approval held the employee first,
+      // wait for its commit and observe the approved/paid item rather than
+      // an older REPEATABLE READ snapshot.
+      .for("share");
+
+    const overlappingRunIds = Array.from(
+      new Set(overlappingRows.map((row) => Number(row.runId))),
+    );
+    const reversedEvents =
+      overlappingRunIds.length > 0
+        ? await tx
+            .select({ sourceKey: payrollAccountingEvents.sourceKey })
+            .from(payrollAccountingEvents)
+            .where(
+              and(
+                inArray(payrollAccountingEvents.runId, overlappingRunIds),
+                eq(payrollAccountingEvents.eventKind, "ACCRUAL_REVERSAL"),
+              ),
+            )
+            .for("share")
+        : [];
+    const reversedSourceKeys = new Set(reversedEvents.map((e) => e.sourceKey));
+
+    const conflicts: RetroactivePayrollConflictItem[] = [];
+    for (const row of overlappingRows) {
+      const runId = Number(row.runId);
+      if (skipRunIds.has(runId)) continue;
+      const itemId = Number(row.itemId);
+      const revNo = Number(row.revisionNo);
+      if (
+        reversedSourceKeys.has(
+          `PAYROLL:ACCRUAL-REV:${runId}:${revNo}:${itemId}`,
+        )
+      ) {
+        continue;
+      }
+      const period = String(row.period);
+      const hasWageOrOvertime = money(row.gross).gt(0) || money(row.overtime).gt(0);
+      const hasAnyPositivePay =
+        hasWageOrOvertime || money(row.commission).gt(0) || money(row.net).gt(0);
+      const isConflict = period === lastPeriod ? hasWageOrOvertime : hasAnyPositivePay;
+      if (isConflict) {
+        conflicts.push({
+          runId,
+          itemId: Number(row.itemId),
+          period,
+          status: row.status === "paid" ? "paid" : "approved",
+          gross: String(row.gross),
+          overtime: String(row.overtime),
+          commission: String(row.commission),
+          net: String(row.net),
+        });
+      }
+    }
+    if (conflicts.length > 0) {
+      const hasLaterPeriodConflict = conflicts.some((c) => c.period > lastPeriod);
+      const periodsSummary = Array.from(new Set(conflicts.map((c) => c.period))).join("، ");
+      const cause: RetroactivePayrollConflictCause = {
+        code: "RETROACTIVE_PAYROLL_CONFLICT",
+        employeeId: Number(t.employeeId),
+        terminationId: id,
+        lastDay: t.lastDay,
+        lastPeriod,
+        hasLaterPeriodConflict,
+        conflicts,
+      };
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: hasLaterPeriodConflict
+            ? "توجد رواتب معتمدة أو مدفوعة بعد شهر إنهاء الخدمة"
+            : "أجور شهر إنهاء الخدمة مثبتة في مسيّر معتمد أو مدفوع",
+          why: hasLaterPeriodConflict
+            ? `للموظف بنود رواتب في الفترة (${periodsSummary}) اللاحقة لآخر يوم عمل (${t.lastDay})`
+            : `للموظف أجر مثبت في مسيّر شهر ${lastPeriod} ولا يجوز إثبات تسوية نهاية الخدمة فوقه`,
+          doThis: hasLaterPeriodConflict
+            ? "استخدم مسار المعالجة التصحيحية لإنهاء الخدمة بأثر رجعي وعكس بنود الرواتب اللاحقة أولاً"
+            : "اعكس المسيّر أو استخدم مسار المعالجة التصحيحية قبل إكمال إنهاء الخدمة",
+        }),
+        cause: cause as never,
+      });
+    }
+  }
+
+  let userDisabled = false;
+  if (emp.userId != null) {
+    const linkedUser = locks.linkedUser;
+    if (linkedUser) {
+      assertCanDisablePrivilegedUser(
+        { ...actor, isOwner: recognizer.isOwner },
+        linkedUser,
+      );
+    }
+    if (linkedUser?.isActive) {
+      if (Number(linkedUser.id) === Number(actor.userId)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "لا تُنهِ خدمة سجلّك الشخصيّ — سيُعطَّل حسابك وتخرج فوراً. اطلب من مديرٍ آخر تنفيذها.",
+        });
+      }
+      if (linkedUser.role === "admin" && !locks.hasOtherActiveAdmin) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "لا يمكن تعطيل/تخفيض آخر مدير نشط في النظام — عيّن مديراً آخر أولاً.",
+        });
+      }
+      await tx
+        .update(users)
+        .set({ isActive: false, sessionsValidFrom: new Date() })
+        .where(eq(users.id, linkedUser.id));
+      userDisabled = true;
+    }
+  }
+
+  /*
+   * **حدٌّ لا قطع** (0207) — نفس علّة `setEmploymentStatus`، ومسارٌ ثانٍ للإنهاء كان يُبطلها:
+   * إكمالُ التسوية يقع بعد يوم العمل الأخير، فقطعُ الربط هنا يمحو نسبةَ بصمات ذلك اليوم
+   * إن لم تكن طُويت بعد. `t.lastDay` هو يوم العمل الأخير بعينه، وهو الحدّ الصحيح.
+   */
+  const deviceRelease = await tx
+    .update(hrDeviceUsers)
+    .set({ effectiveTo: t.lastDay })
+    .where(eq(hrDeviceUsers.employeeId, t.employeeId));
+  const deviceLinksReleased = Number(
+    (deviceRelease as unknown as [{ affectedRows?: number }])[0]
+      ?.affectedRows ?? 0,
+  );
+
+  await tx
+    .update(employees)
+    .set({
+      employmentStatus: "terminated",
+      isActive: false,
+      terminationDate: t.lastDay,
+      terminationReason: t.reason ?? null,
+    })
+    .where(eq(employees.id, t.employeeId));
+
+  const recognition = await recognizeTerminationSettlementTx(tx, {
+    terminationId: id,
+    employeeId: Number(t.employeeId),
+    branchId: Number(emp.branchId),
+    lastDay: t.lastDay,
+    breakdown,
+    evidenceNote: t.settlementEvidenceNote,
+    zeroAmountsAttested: t.zeroAmountsAttested,
+    actorUserId: actor.userId,
+    recognizedAt: new Date(`${t.lastDay}T12:00:00.000Z`),
+  });
+  await tx
+    .update(employeeTerminations)
+    .set({ status: "completed" })
+    .where(eq(employeeTerminations.id, id));
+
+  // تسوية المستحقات النهائية = صرفُ نقدٍ لموظف = **عملية حسّاسة** ⇒ فصل مهام إلزاميّ (المخاطرة الجهازية
+  // طلب التسوية يمرّ بباب السند المركزي. إن كان المنفّذ مالكاً نشطاً
+  // يُعتمد ويُرحّل داخل المعاملة نفسها؛ وغير المالك يبقى خاضعاً لمسار الاعتماد.
+  const settlement = breakdown.total;
+  let settlementVoucher: { receiptId: number; voucherNumber: string } | null =
+    null;
+  if (settlement.gt(0)) {
+    const branchId = Number(emp.branchId);
+    if (!Number.isInteger(branchId) || branchId <= 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "لا يمكن إنشاء سند تسوية لموظف بلا فرع مُسنَد",
+      });
+    }
+    const payment = assertTerminationPaymentMethod(
+      t.settlementPaymentMethod,
+      t.settlementPaymentReference,
+    );
+    const hasPrelockedGate = prelockedMonthCloseGateBranchId === branchId;
+    const hasPrelockedTreasury =
+      payment.method !== "CASH" ||
+      Boolean(
+        prelockedTreasuryCashSources?.some(
+          (s) =>
+            s.branchId === branchId &&
+            s.cashBucket === "TREASURY" &&
+            s.shiftId == null,
+        ),
+      );
+    if (!hasPrelockedGate || !hasPrelockedTreasury) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّرت بيانات تسوية نهاية الخدمة أثناء الإجراء",
+          why: "تغيّر فرع الموظف أو مبلغ التسوية أو طريقة الدفع بالتزامن مع إكمال إنهاء الخدمة",
+          doThis: "حدّث الشاشة وأعد المحاولة",
+        }),
+      });
+    }
+    const request = await createSystemPaymentRequestTx(tx, {
+      branchId,
+      amount: toDbMoney(settlement),
+      paymentMethod: payment.method,
+      partyType: "OTHER",
+      counterpartyName: fullEmployeeName(emp),
+      description: `تسوية نهاية خدمة — ${t.terminationType}`,
+      referenceNumber: `TERM-SETTLEMENT-${id}-A1`,
+      cardLastFour: payment.method === "CARD" ? payment.referenceNumber : null,
+      voucherDate: baghdadToday(),
+      clientRequestId: `termination-settlement-${id}`,
+    }, { ...actor, branchId }, {
+      kind: "TERMINATION_SETTLEMENT",
+      terminationId: id,
+      employeeId: t.employeeId,
+      expectedAmount: toDbMoney(settlement),
+      attempt: 1,
+      originReturnEventId: null,
+      paymentEvidenceReference: payment.referenceNumber,
+      settlementSnapshotHash: recognition.snapshotHash,
+      obligationId: Number(recognition.obligationId),
+    }, {
+      prelockedContext: {
+        monthCloseGateBranchId: branchId,
+        actor: {
+          userId: actor.userId,
+          role: recognizer.role,
+          branchId: recognizer.branchId,
+          isOwner: recognizer.isOwner,
+          isActive: recognizer.isActive,
+          accessExpiresAt: recognizer.accessExpiresAt,
+        },
+        treasuryCashSources: prelockedTreasuryCashSources,
+      },
+    });
+    settlementVoucher = {
+      receiptId: request.receiptId,
+      voucherNumber: request.voucherNumber,
+    };
+  }
+
+  return {
+    terminationId: id,
+    settlementVoucher,
+    recognition,
+    userDisabled,
+    deviceLinksReleased,
+  };
+}
+
+export async function completeTermination(id: number, actor: PromotionActor) {
   // Discover the employee outside the accounting transaction. A plain SELECT
   // inside MySQL's RR transaction would establish a stale snapshot before
   // waiting for payroll's employee lock. The transaction below therefore
@@ -711,277 +1444,7 @@ export async function completeTermination(id: number, actor: PromotionActor) {
       message: "سجل إنهاء الخدمة غير موجود",
     });
   }
-  return withTx(async (tx) => {
-    const [emp] = await tx
-      .select({
-        branchId: employees.branchId,
-        userId: employees.userId,
-        employmentStatus: employees.employmentStatus,
-        firstName: employees.firstName,
-        lastName: employees.lastName,
-      })
-      .from(employees)
-      .where(
-        and(
-          eq(employees.id, candidate.employeeId),
-          scope.branchId == null
-            ? undefined
-            : eq(employees.branchId, scope.branchId),
-        ),
-      )
-      .for("update")
-      .limit(1);
-    // لا نكشف للفاعل أن معرّف الإنهاء موجود لكنه تابع لفرع آخر.
-    if (!emp)
-      throw new TRPCError({
-        code: "NOT_FOUND",
-        message: "سجل إنهاء الخدمة غير موجود",
-      });
-    const [t] = await tx
-      .select()
-      .from(employeeTerminations)
-      .where(
-        and(
-          eq(employeeTerminations.id, id),
-          eq(employeeTerminations.employeeId, candidate.employeeId),
-        ),
-      )
-      .for("update")
-      .limit(1);
-    if (!t)
-      throw new TRPCError({
-        code: "NOT_FOUND",
-        message: "سجل إنهاء الخدمة غير موجود",
-      });
-    if (t.status === "completed") throw new Error("إنهاء الخدمة مكتمل مسبقاً");
-    if (emp.employmentStatus === "terminated")
-      throw new Error("الموظف منتهي الخدمة مسبقاً");
-
-    const clearance = await getEmployeeClearance(candidate.employeeId, scope, tx);
-    // تصفية البنود الحاجزة: السلف القائمة (OUTSTANDING_ADVANCE) تُعالجها تسوية نهاية الخدمة
-    // مباشرة وذرياً عبر recognizeTerminationSettlementTx وterminationAdvanceAllocations،
-    // بينما الورديات والعهد والأجهزة تظل حواجز ملزمة.
-    const blockingItems = clearance.items.filter(
-      (i) => i.severity === "BLOCKING" && i.key !== "OUTSTANDING_ADVANCE",
-    );
-    if (blockingItems.length > 0) {
-      const summary = blockingItems.map((i) => i.label).join("، ");
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: appErrorMessage({
-          what: "لا يمكن إكمال إنهاء خدمة الموظف",
-          why: `توجد ذمم وبنود مفتوحة تمنع إنهاء الخدمة (${summary})`,
-          doThis: "سوِّ كافة الذمم المفتوحة (الورديات، العهد) قبل إنهاء الخدمة",
-        }),
-      });
-    }
-
-    // All recognition gates run before disabling the user/device or mutating
-    // employment. The employee row lock is also the cross-flow serialization
-    // point used by payroll approval, closing both race directions.
-    const [recognizer] = await tx
-      .select({ id: users.id, isOwner: users.isOwner, isActive: users.isActive })
-      .from(users)
-      .where(eq(users.id, actor.userId))
-      .for("share")
-      .limit(1);
-    if (!recognizer?.isActive || !recognizer.isOwner) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: "إثبات استحقاق نهاية الخدمة يتطلب مالكاً نشطاً.",
-      });
-    }
-    const breakdown = normalizeTerminationBreakdown({
-      earnedGrossWages: t.earnedGrossWages,
-      wageReductions: t.wageReductions,
-      advanceRecovery: t.advanceRecovery,
-      incomeTax: t.incomeTax,
-      employeeSocialSecurity: t.employeeSocialSecurity,
-      employerSocialSecurity: t.employerSocialSecurity,
-      leaveCompensation: t.leaveCompensation,
-      noticeCompensation: t.noticeCompensation,
-      eosBenefit: t.eosBenefit,
-      otherSettlement: t.otherSettlement,
-      otherSettlementLabel: t.otherSettlementLabel,
-    });
-    if (!breakdown.total.eq(money(t.settlement))) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: "مجموع تفكيك التسوية لا يطابق الإجمالي المخزن.",
-      });
-    }
-    if (!actor.isOwner && t.createdBy != null && Number(t.createdBy) === Number(actor.userId)) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message:
-          "فصل المهام: منشئ إجراء إنهاء الخدمة لا يثبت استحقاقه ولا يكمله بنفسه.",
-      });
-    }
-    if (t.lastDay > baghdadToday()) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message:
-          "لا يُكمَل إنهاء الخدمة قبل آخر يوم عمل. يبقى الإجراء معلقاً حتى تاريخه.",
-      });
-    }
-    {
-      const [coveredPayroll] = await tx
-        .select({
-          runId: payrollRuns.id,
-          gross: payrollItems.gross,
-          overtime: payrollItems.overtime,
-        })
-        .from(payrollItems)
-        .innerJoin(payrollRuns, eq(payrollRuns.id, payrollItems.runId))
-        .where(
-          and(
-            eq(payrollItems.employeeId, Number(t.employeeId)),
-            eq(payrollRuns.period, t.lastDay.slice(0, 7)),
-            inArray(payrollRuns.status, ["approved", "paid"]),
-          ),
-        )
-        // Current locking read: if payroll approval held the employee first,
-        // wait for its commit and observe the approved/paid item rather than
-        // an older REPEATABLE READ snapshot.
-        .for("share")
-        .limit(1);
-      if (
-        coveredPayroll &&
-        (money(coveredPayroll.gross).gt(0) ||
-          money(coveredPayroll.overtime).gt(0))
-      ) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "أجور شهر إنهاء الخدمة مثبتة في مسيّر معتمد/مدفوع. اعكس المسيّر أولاً؛ لا يفسر النظام الصفر المعتمد في التسوية على أنه إذن بإثبات الأجر مرة أخرى.",
-        });
-      }
-    }
-
-    let userDisabled = false;
-    if (emp.userId != null) {
-      const [linkedUser] = await tx
-        .select({ id: users.id, role: users.role, isOwner: users.isOwner, isActive: users.isActive })
-        .from(users)
-        .where(eq(users.id, emp.userId))
-        .for("update")
-        .limit(1);
-      if (linkedUser) {
-        assertCanDisablePrivilegedUser(
-          { ...actor, isOwner: recognizer.isOwner },
-          linkedUser,
-        );
-      }
-      if (linkedUser?.isActive) {
-        if (Number(linkedUser.id) === Number(actor.userId)) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "لا تُنهِ خدمة سجلّك الشخصيّ — سيُعطَّل حسابك وتخرج فوراً. اطلب من مديرٍ آخر تنفيذها.",
-          });
-        }
-        if (linkedUser.role === "admin")
-          await assertNotLastActiveAdmin(tx, linkedUser.id);
-        await tx
-          .update(users)
-          .set({ isActive: false, sessionsValidFrom: new Date() })
-          .where(eq(users.id, linkedUser.id));
-        userDisabled = true;
-      }
-    }
-
-    /*
-     * **حدٌّ لا قطع** (0207) — نفس علّة `setEmploymentStatus`، ومسارٌ ثانٍ للإنهاء كان يُبطلها:
-     * إكمالُ التسوية يقع بعد يوم العمل الأخير، فقطعُ الربط هنا يمحو نسبةَ بصمات ذلك اليوم
-     * إن لم تكن طُويت بعد. `t.lastDay` هو يوم العمل الأخير بعينه، وهو الحدّ الصحيح.
-     */
-    const deviceRelease = await tx
-      .update(hrDeviceUsers)
-      .set({ effectiveTo: t.lastDay })
-      .where(eq(hrDeviceUsers.employeeId, t.employeeId));
-    const deviceLinksReleased = Number(
-      (deviceRelease as unknown as [{ affectedRows?: number }])[0]
-        ?.affectedRows ?? 0,
-    );
-
-    await tx
-      .update(employees)
-      .set({
-        employmentStatus: "terminated",
-        isActive: false,
-        terminationDate: t.lastDay,
-        terminationReason: t.reason ?? null,
-      })
-      .where(eq(employees.id, t.employeeId));
-
-    const recognition = await recognizeTerminationSettlementTx(tx, {
-      terminationId: id,
-      employeeId: Number(t.employeeId),
-      branchId: Number(emp.branchId),
-      lastDay: t.lastDay,
-      breakdown,
-      evidenceNote: t.settlementEvidenceNote,
-      zeroAmountsAttested: t.zeroAmountsAttested,
-      actorUserId: actor.userId,
-      recognizedAt: new Date(`${t.lastDay}T12:00:00.000Z`),
-    });
-    await tx
-      .update(employeeTerminations)
-      .set({ status: "completed" })
-      .where(eq(employeeTerminations.id, id));
-
-    // تسوية المستحقات النهائية = صرفُ نقدٍ لموظف = **عملية حسّاسة** ⇒ فصل مهام إلزاميّ (المخاطرة الجهازية
-    // طلب التسوية يمرّ بباب السند المركزي. إن كان المنفّذ مالكاً نشطاً
-    // يُعتمد ويُرحّل داخل المعاملة نفسها؛ وغير المالك يبقى خاضعاً لمسار الاعتماد.
-    const settlement = breakdown.total;
-    let settlementVoucher: { receiptId: number; voucherNumber: string } | null =
-      null;
-    if (settlement.gt(0)) {
-      const branchId = Number(emp.branchId);
-      if (!Number.isInteger(branchId) || branchId <= 0) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "لا يمكن إنشاء سند تسوية لموظف بلا فرع مُسنَد",
-        });
-      }
-      const payment = assertTerminationPaymentMethod(
-        t.settlementPaymentMethod,
-        t.settlementPaymentReference,
-      );
-      const request = await createSystemPaymentRequestTx(tx, {
-        branchId,
-        amount: toDbMoney(settlement),
-        paymentMethod: payment.method,
-        partyType: "OTHER",
-        counterpartyName: fullEmployeeName(emp),
-        description: `تسوية نهاية خدمة — ${t.terminationType}`,
-        referenceNumber: `TERM-SETTLEMENT-${id}-A1`,
-        cardLastFour: payment.method === "CARD" ? payment.referenceNumber : null,
-        voucherDate: baghdadToday(),
-        clientRequestId: `termination-settlement-${id}`,
-      }, { ...actor, branchId }, {
-        kind: "TERMINATION_SETTLEMENT",
-        terminationId: id,
-        employeeId: t.employeeId,
-        expectedAmount: toDbMoney(settlement),
-        attempt: 1,
-        originReturnEventId: null,
-        paymentEvidenceReference: payment.referenceNumber,
-        settlementSnapshotHash: recognition.snapshotHash,
-        obligationId: Number(recognition.obligationId),
-      });
-      settlementVoucher = {
-        receiptId: request.receiptId,
-        voucherNumber: request.voucherNumber,
-      };
-    }
-
-    return {
-      terminationId: id,
-      settlementVoucher,
-      recognition,
-      userDisabled,
-      deviceLinksReleased,
-    };
-  });
+  return withTx((tx) =>
+    completeTerminationTx(tx, id, Number(candidate.employeeId), actor),
+  );
 }

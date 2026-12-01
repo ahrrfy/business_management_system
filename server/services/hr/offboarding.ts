@@ -81,35 +81,54 @@ export async function getEmployeeClearance(
   employeeId: number,
   scope: CompanyBranchScope = { branchId: null },
   tx?: Tx,
+  options?: {
+    prelockedOpenShifts?: Array<{ id: number; branchId: number; openedAt: Date }>;
+    prelockedEmployee?: {
+      id: number;
+      userId: number | null;
+      firstName: string;
+      lastName: string;
+      isActive: boolean | null;
+    };
+  },
 ): Promise<EmployeeClearance> {
   const db = tx ?? requireDb();
-  const empQuery = db
-    .select({
-      id: employees.id,
-      userId: employees.userId,
-      firstName: employees.firstName,
-      lastName: employees.lastName,
-      isActive: employees.isActive,
-    })
-    .from(employees)
-    .where(
-      scope.branchId == null
-        ? eq(employees.id, employeeId)
-        : and(eq(employees.id, employeeId), eq(employees.branchId, scope.branchId)),
-    )
-    .limit(1);
-  const [emp] = tx ? await empQuery.for("share") : await empQuery;
+  let emp = options?.prelockedEmployee;
+  if (!emp) {
+    const empQuery = db
+      .select({
+        id: employees.id,
+        userId: employees.userId,
+        firstName: employees.firstName,
+        lastName: employees.lastName,
+        isActive: employees.isActive,
+      })
+      .from(employees)
+      .where(
+        scope.branchId == null
+          ? eq(employees.id, employeeId)
+          : and(eq(employees.id, employeeId), eq(employees.branchId, scope.branchId)),
+      )
+      .limit(1);
+    const [loadedEmp] = tx ? await empQuery.for("share") : await empQuery;
+    emp = loadedEmp;
+  }
   if (!emp) throw new Error("الموظّف غير موجود");
 
   const userId = emp.userId == null ? null : Number(emp.userId);
   const items: ClearanceItem[] = [];
 
   if (userId != null) {
-    const shiftsQuery = db
-      .select({ id: shifts.id, branchId: shifts.branchId, openedAt: shifts.openedAt })
-      .from(shifts)
-      .where(and(eq(shifts.userId, userId), eq(shifts.status, "OPEN")));
-    const openShifts = tx ? await shiftsQuery.for("share") : await shiftsQuery;
+    let openShifts: Array<{ id: number; branchId: number; openedAt: Date }>;
+    if (options?.prelockedOpenShifts !== undefined) {
+      openShifts = options.prelockedOpenShifts;
+    } else {
+      const shiftsQuery = db
+        .select({ id: shifts.id, branchId: shifts.branchId, openedAt: shifts.openedAt })
+        .from(shifts)
+        .where(and(eq(shifts.userId, userId), eq(shifts.status, "OPEN")));
+      openShifts = tx ? await shiftsQuery.for("share") : await shiftsQuery;
+    }
     if (openShifts.length) {
       items.push({
         key: "OPEN_SHIFT",

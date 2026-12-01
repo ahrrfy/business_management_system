@@ -426,3 +426,119 @@ export const HR_DEVICE_PROTOCOL_LABELS: Record<string, string> = {
 /* ===== الترقيات/إنهاء الخدمات ===== */
 export const TERMINATION_TYPES = ["انتهاء عقد", "استقالة", "فصل", "تقاعد"] as const;
 
+/* ===== دورة حياة السلف وجاهزية مسيّر الرواتب ===== */
+export const ADVANCE_WORKFLOW_STEPS = [
+  { step: 1, key: "REQUESTED", label: "1. طلب سلفة" },
+  { step: 2, key: "APPROVED", label: "2. اعتماد الطلب" },
+  { step: 3, key: "DISBURSED", label: "3. صرف نقدي (درج / خزينة)" },
+] as const;
+
+export function advanceWorkflowStepIndex(workflowStatus: string): 1 | 2 | 3 | 0 {
+  if (workflowStatus === "PENDING" || workflowStatus === "PENDING_APPROVAL") return 1;
+  if (workflowStatus === "APPROVED") return 2;
+  if (workflowStatus === "ACTIVE" || workflowStatus === "SETTLED" || workflowStatus === "DISBURSED") return 3;
+  return 0;
+}
+
+export type LoanCashBucket = "DRAWER" | "TREASURY";
+
+export const CASH_BUCKET_LABELS: Readonly<Record<LoanCashBucket, string>> = {
+  DRAWER: "درج ورديتي المفتوحة",
+  TREASURY: "خزينة الفرع (صلاحية المالك)",
+};
+
+export const EXPIRED_LOAN_REMEDIATION_ACTIONS = [
+  "CANCEL",
+  "REISSUE_CURRENT_PERIOD",
+  "DISBURSE_LATE",
+  "RECOVER_HANDED_CASH",
+] as const;
+export type ExpiredLoanRemediationAction = (typeof EXPIRED_LOAN_REMEDIATION_ACTIONS)[number];
+
+export const EXPIRED_ADVANCE_REMEDIATION_OPTIONS: ReadonlyArray<{
+  action: ExpiredLoanRemediationAction;
+  label: string;
+  description: string;
+  ownerOnly: boolean;
+}> = [
+  {
+    action: "CANCEL",
+    label: "لم يُصرف نقداً — إلغاء الطلب نهائياً",
+    description: "يُلغي الطلب المنتهي بلا أثر نقدي أو قيد محاسبي عندما لم يتسلم الموظف أي مبلغ.",
+    ownerOnly: false,
+  },
+  {
+    action: "REISSUE_CURRENT_PERIOD",
+    label: "لم يُصرف — إلغاء القديم وإعادة الطلب للشهر الحالي",
+    description: "يُلغي الطلب المنتهي ويُنشئ طلباً جديداً في الشهر الجاري وفق السعة الحالية للموظف.",
+    ownerOnly: false,
+  },
+  {
+    action: "DISBURSE_LATE",
+    label: "صرف متأخر اليوم (درج أو خزينة) وتسوية في المسير القادم",
+    description: "يصرف المبلغ نقداً اليوم بقيد وسند نظامي ويُدرجه ذمة قابلة للاستقطاع في المسير المفتوح.",
+    ownerOnly: true,
+  },
+  {
+    action: "RECOVER_HANDED_CASH",
+    label: "صُرف نقداً للموظف مسبقاً — إثبات وتسوية كاستقطاع بالمسير القادم",
+    description: "يثبت بإقرار المالك أن النقد سُلّم مسبقاً دون حركة خزينة/درج اليوم، ويُنشئ ذمة خصم بالمسير المفتوح.",
+    ownerOnly: true,
+  },
+];
+
+export interface PayrollPreflightPendingLoan {
+  requestId: number;
+  employeeId: number;
+  employeeName: string;
+  branchId: number;
+  amount: string;
+  status: "PENDING" | "APPROVED";
+  payrollPeriod: string;
+  receiptId: number | null;
+  reason: string | null;
+  createdAt: Date | string;
+}
+
+export interface PayrollPreflightPendingReceipt {
+  receiptId: number;
+  referenceNumber: string | null;
+  voucherNumber: string | null;
+  employeeId: number | null;
+  employeeName: string | null;
+  branchId: number;
+  amount: string;
+  createdAt: Date | string;
+}
+
+export interface PayrollPreflightPendingTermination {
+  terminationId: number;
+  employeeId: number;
+  employeeName: string;
+  lastDay: string;
+}
+
+export interface PayrollPreflightZeroAttendanceExempt {
+  employeeId: number;
+  employeeName: string;
+  scheduledHours: string;
+  absentDays: number;
+}
+
+export interface PayrollPreflightTerminatedInDraft {
+  employeeId: number;
+  employeeName: string;
+  terminationDate: string | null;
+}
+
+export interface PayrollPreflightReadiness {
+  period: string;
+  pendingLoanRequests: PayrollPreflightPendingLoan[];
+  pendingAdvanceReceipts: PayrollPreflightPendingReceipt[];
+  pendingTerminations: PayrollPreflightPendingTermination[];
+  zeroAttendanceExemptEmployees: PayrollPreflightZeroAttendanceExempt[];
+  terminatedInDraftEmployees?: PayrollPreflightTerminatedInDraft[];
+  hasBlockers: boolean;
+}
+
+
