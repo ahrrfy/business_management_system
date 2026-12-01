@@ -6,7 +6,7 @@ import {
 } from "./returnEvidence";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, notExists, or, sql } from "drizzle-orm";
 import {
   accountingEntries,
   auditLogs,
@@ -2312,7 +2312,22 @@ export async function hasSupplierBookSettlementScopeTx(
             eq(accountingEntries.entryType, "PAYMENT_IN"),
             sql`${accountingEntries.amount} > 0`,
             sql`(${accountingEntries.dedupeKey} IS NULL OR (${accountingEntries.dedupeKey} NOT LIKE 'PURCHASE_CHARGE_REVERSAL:%' AND ${accountingEntries.dedupeKey} NOT LIKE 'SUPPLIER_PAYMENT_REFUND_REQUEST:%' AND ${accountingEntries.dedupeKey} NOT LIKE 'POUSD-CANCEL-PAY:%' AND ${accountingEntries.dedupeKey} NOT LIKE 'PURCHASE_RETURN%'))`,
-            sql`(${accountingEntries.receiptId} IS NULL OR EXISTS (SELECT 1 FROM receipts r WHERE r.id = ${accountingEntries.receiptId} AND r.status = 'COMPLETED' AND r.approvalStatus = 'APPROVED' AND (r.referenceNumber IS NULL OR (r.referenceNumber NOT LIKE 'CANCEL-VCH-%' AND r.referenceNumber NOT LIKE 'SUPPLIER-REFUND-REQ:%'))))`,
+            or(
+              sql`${accountingEntries.receiptId} IS NULL`,
+              exists(
+                tx
+                  .select({ id: receipts.id })
+                  .from(receipts)
+                  .where(
+                    and(
+                      eq(receipts.id, accountingEntries.receiptId),
+                      eq(receipts.status, "COMPLETED"),
+                      eq(receipts.approvalStatus, "APPROVED"),
+                      sql`(${receipts.referenceNumber} IS NULL OR (${receipts.referenceNumber} NOT LIKE 'CANCEL-VCH-%' AND ${receipts.referenceNumber} NOT LIKE 'SUPPLIER-REFUND-REQ:%'))`,
+                    ),
+                  ),
+              ),
+            ),
           ),
           and(
             eq(accountingEntries.entryType, "PURCHASE"),
@@ -2320,7 +2335,17 @@ export async function hasSupplierBookSettlementScopeTx(
             sql`${accountingEntries.amount} > 0`,
             sql`(${accountingEntries.dedupeKey} IS NULL OR ${accountingEntries.dedupeKey} NOT LIKE 'ASSET_ACQ:%')`,
             sql`(${accountingEntries.postingProfile} IS NULL OR ${accountingEntries.postingProfile} <> 'ASSET_ACQUISITION')`,
-            sql`NOT EXISTS (SELECT 1 FROM supplierInvoices si WHERE si.postingEntryId = ${accountingEntries.id} OR si.reversalEntryId = ${accountingEntries.id})`,
+            notExists(
+              tx
+                .select({ id: supplierInvoices.id })
+                .from(supplierInvoices)
+                .where(
+                  or(
+                    eq(supplierInvoices.postingEntryId, accountingEntries.id),
+                    eq(supplierInvoices.reversalEntryId, accountingEntries.id),
+                  ),
+                ),
+            ),
           ),
         ),
       ),
@@ -2340,7 +2365,22 @@ export async function hasSupplierBookSettlementScopeTx(
             eq(accountingEntries.entryType, "RETURN"),
             sql`${accountingEntries.amount} < 0`,
             sql`${accountingEntries.receiptId} IS NULL`,
-            sql`NOT EXISTS (SELECT 1 FROM purchaseReturns pr WHERE pr.accountingEntryId = ${accountingEntries.id})`,
+            notExists(
+              tx
+                .select({ id: purchaseReturns.id })
+                .from(purchaseReturns)
+                .where(
+                  eq(purchaseReturns.accountingEntryId, accountingEntries.id),
+                ),
+            ),
+            notExists(
+              tx
+                .select({ id: sources.id })
+                .from(sources)
+                .where(
+                  eq(sources.sourceAccountingEntryId, accountingEntries.id),
+                ),
+            ),
           ),
           and(
             inArray(accountingEntries.entryType, [
@@ -2350,10 +2390,59 @@ export async function hasSupplierBookSettlementScopeTx(
             sql`${accountingEntries.amount} > 0`,
             sql`${accountingEntries.receiptId} IS NOT NULL`,
             sql`(${accountingEntries.dedupeKey} IS NULL OR ${accountingEntries.dedupeKey} NOT LIKE 'PURCHASE_CHARGE_%')`,
-            sql`EXISTS (SELECT 1 FROM receipts r WHERE r.id = ${accountingEntries.receiptId} AND r.status = 'COMPLETED' AND r.approvalStatus = 'APPROVED' AND r.direction = 'OUT' AND (r.referenceNumber IS NULL OR (r.referenceNumber NOT LIKE 'CANCEL-VCH-%' AND r.referenceNumber NOT LIKE 'ASSET-SUP-SETTLE-%')))`,
-            sql`NOT EXISTS (SELECT 1 FROM supplierPayments sp WHERE sp.accountingEntryId = ${accountingEntries.id} OR sp.receiptId = ${accountingEntries.receiptId})`,
-            sql`NOT EXISTS (SELECT 1 FROM legacySupplierInvoiceSettlements lp WHERE lp.sourceAccountingEntryId = ${accountingEntries.id} OR lp.sourceReceiptId = ${accountingEntries.receiptId})`,
-            sql`NOT EXISTS (SELECT 1 FROM supplierBookSettlementSources sbs WHERE sbs.sourceAccountingEntryId = ${accountingEntries.id} OR sbs.sourceReceiptId = ${accountingEntries.receiptId})`,
+            exists(
+              tx
+                .select({ id: receipts.id })
+                .from(receipts)
+                .where(
+                  and(
+                    eq(receipts.id, accountingEntries.receiptId),
+                    eq(receipts.status, "COMPLETED"),
+                    eq(receipts.approvalStatus, "APPROVED"),
+                    eq(receipts.direction, "OUT"),
+                    sql`(${receipts.referenceNumber} IS NULL OR (${receipts.referenceNumber} NOT LIKE 'CANCEL-VCH-%' AND ${receipts.referenceNumber} NOT LIKE 'ASSET-SUP-SETTLE-%'))`,
+                  ),
+                ),
+            ),
+            notExists(
+              tx
+                .select({ id: supplierPayments.id })
+                .from(supplierPayments)
+                .where(
+                  or(
+                    eq(supplierPayments.accountingEntryId, accountingEntries.id),
+                    eq(supplierPayments.receiptId, accountingEntries.receiptId),
+                  ),
+                ),
+            ),
+            notExists(
+              tx
+                .select({ id: legacySupplierInvoiceSettlements.id })
+                .from(legacySupplierInvoiceSettlements)
+                .where(
+                  or(
+                    eq(
+                      legacySupplierInvoiceSettlements.sourceAccountingEntryId,
+                      accountingEntries.id,
+                    ),
+                    eq(
+                      legacySupplierInvoiceSettlements.sourceReceiptId,
+                      accountingEntries.receiptId,
+                    ),
+                  ),
+                ),
+            ),
+            notExists(
+              tx
+                .select({ id: sources.id })
+                .from(sources)
+                .where(
+                  or(
+                    eq(sources.sourceAccountingEntryId, accountingEntries.id),
+                    eq(sources.sourceReceiptId, accountingEntries.receiptId),
+                  ),
+                ),
+            ),
           ),
         ),
       ),
