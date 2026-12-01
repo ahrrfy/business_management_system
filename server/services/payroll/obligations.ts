@@ -454,6 +454,84 @@ export async function approvePayrollAccrualTx(
   return { approvalSnapshotHash, accrualDate };
 }
 
+export function buildPayrollItemSnapshotHash(input: {
+  item: PayrollItemRow;
+  branchId: number;
+  revisionNo: number;
+  breakdown: PayrollBreakdown;
+  penaltyAllocations?: Awaited<ReturnType<typeof readPenaltySnapshotsTx>> extends Map<number, infer T> ? T : never;
+}): string {
+  return payrollHash(
+    canonicalItem(
+      input.item,
+      input.branchId,
+      input.revisionNo,
+      input.breakdown,
+      input.penaltyAllocations ?? [],
+    ),
+  );
+}
+
+export async function refreshPayrollRunApprovalSnapshotTx(
+  tx: Tx,
+  runId: number,
+): Promise<void> {
+  const [run] = await tx
+    .select()
+    .from(payrollRuns)
+    .where(eq(payrollRuns.id, runId))
+    .for("update")
+    .limit(1);
+  if (
+    !run ||
+    !run.accrualDate ||
+    !run.legalPolicyHash ||
+    !run.approvalSnapshotHash
+  ) {
+    return;
+  }
+  const items = await tx
+    .select()
+    .from(payrollItems)
+    .where(eq(payrollItems.runId, runId))
+    .orderBy(asc(payrollItems.id))
+    .for("update");
+  const penaltySnapshots = await readPenaltySnapshotsTx(
+    tx,
+    items.map((row) => Number(row.id)),
+  );
+  const frozen: PayrollApprovalItem[] = items.map((row) => {
+    const branchId = Number(row.branchIdSnapshot ?? run.branchId ?? 0);
+    const breakdown = payrollBreakdown(row);
+    const snapshotHash =
+      typeof row.snapshotHash === "string" && row.snapshotHash.length === 64
+        ? row.snapshotHash
+        : payrollHash(
+            canonicalItem(
+              row,
+              branchId,
+              Number(run.revisionNo),
+              breakdown,
+              penaltySnapshots.get(Number(row.id)) ?? [],
+            ),
+          );
+    return { row, branchId, breakdown, snapshotHash };
+  });
+  const approvalSnapshotHash = payrollHash(
+    canonicalApproval({
+      run,
+      revisionNo: Number(run.revisionNo),
+      accrualDate: String(run.accrualDate),
+      legalPolicyHash: run.legalPolicyHash,
+      items: frozen,
+    }),
+  );
+  await tx
+    .update(payrollRuns)
+    .set({ approvalSnapshotHash })
+    .where(eq(payrollRuns.id, runId));
+}
+
 export async function verifyApprovalSnapshotTx(
   tx: Tx,
   run: PayrollRunRow,

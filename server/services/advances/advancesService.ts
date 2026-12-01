@@ -6,7 +6,7 @@
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, like, or, sql } from "drizzle-orm";
 import {
   fullEmployeeName,
   type PayrollPreflightPendingLoan,
@@ -25,6 +25,7 @@ import {
   employeeLoanRequests,
   employees,
   idempotencyKeys,
+  payrollAccountingEvents,
   receipts,
   terminationAdvanceAllocations,
   voucherCategories,
@@ -1039,11 +1040,13 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
     const isNoncashWaiver =
       adv.sourceType === "OTHER_DEDUCTION" && adv.receiptId == null;
     const reason = input.reason?.trim();
-    let voucherNotice: string;
+    let voucherNotice =
+      "أُلغي الاستقطاع غير النقدي بلا حركة نقد أو مخزون؛ بقي أثر المصدر محفوظاً وبُرّئت ذمة الموظف بقيد تسوية مقابل.";
     if (isNoncashWaiver) {
+      const trimmedNote = (adv.note ?? "").trim();
       const custodyMatch =
         /^استقطاع تعويض عهدة (?:تالفة|مفقودة): [\s\S]* \(#(\d+)\)$/.exec(
-          (adv.note ?? "").trim(),
+          trimmedNote,
         );
       if (custodyMatch) {
         const custodyId = Number(custodyMatch[1]);
@@ -1090,7 +1093,7 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
           });
         }
       } else {
-        const expiredRecoveryMatch = /\(طلب #(\d+)\)/.exec((adv.note ?? "").trim());
+        const expiredRecoveryMatch = /\(طلب #(\d+)\)/.exec(trimmedNote);
         if (expiredRecoveryMatch) {
           const loanReqId = Number(expiredRecoveryMatch[1]);
           const [sourceEntry] = await tx
@@ -1136,10 +1139,103 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
               postingSourceComponents,
             });
           }
+        } else {
+          const payrollRecoveryMatch =
+            /^ذمة استرداد راتب مدفوع — مسيّر \d{4}-\d{2} \((?:#(\d+) \/ )?بند #(\d+)\)/.exec(
+              trimmedNote,
+            );
+          if (!payrollRecoveryMatch) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: appErrorMessage({
+                what: "تعذّر إلغاء الاستقطاع غير النقدي",
+                why: "مصدر الاستقطاع المحاسبي غير موثّق أو غير مدعوم للإلغاء المباشر",
+                doThis: "راجع مصدر الذمة مع المحاسب لتسويتها بقيد موازن",
+              }),
+            });
+          }
+          const ownerCheck = await resolveApprovalActor(tx, actor, {
+            current: false,
+          });
+          if (!ownerCheck.isOwner) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: appErrorMessage({
+                what: "إلغاء ذمة استرداد الراتب المدفوع محصور بمالك النظام النشط",
+                why: "إسقاط ذمة ناتجة عن تحويل راتب مدفوع يترتب عليه أثر محاسبي مباشر يتطلب صلاحية المالك",
+                doThis: "اطلب من مالك النظام تنفيذ هذه المعالجة",
+              }),
+            });
+          }
+          const matchedRunId = payrollRecoveryMatch[1]
+            ? Number(payrollRecoveryMatch[1])
+            : null;
+          const matchedItemId = Number(payrollRecoveryMatch[2]);
+          const sourcePattern =
+            matchedRunId != null
+              ? `PAYROLL:ACCRUAL-REV:${matchedRunId}:%:${matchedItemId}`
+              : `PAYROLL:ACCRUAL-REV:%:${matchedItemId}`;
+          const [sourceEvent] = await tx
+            .select({
+              id: payrollAccountingEvents.id,
+              accountingEntryId: payrollAccountingEvents.accountingEntryId,
+              sourceKey: payrollAccountingEvents.sourceKey,
+            })
+            .from(payrollAccountingEvents)
+            .where(
+              and(
+                eq(payrollAccountingEvents.eventKind, "ACCRUAL_REVERSAL"),
+                matchedRunId != null
+                  ? eq(payrollAccountingEvents.runId, matchedRunId)
+                  : undefined,
+                like(payrollAccountingEvents.sourceKey, sourcePattern),
+              ),
+            )
+            .for("update")
+            .limit(1);
+          if (!sourceEvent) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: appErrorMessage({
+                what: "تعذّر إلغاء ذمة استرداد الراتب المدفوع",
+                why: `قيد عكس استحقاق البند #${matchedItemId} المرتبط بالذمة مفقود`,
+                doThis: "نفّذ مطابقة مالية مع المحاسب قبل إسقاط الذمة",
+              }),
+            });
+          }
+          const waiverAmount = money(adv.remaining);
+          if (waiverAmount.gt(0)) {
+            const postingSourceComponents = {
+              roleDebits: { SALARIES: waiverAmount },
+              roleCredits: { EMPLOYEE_ADVANCES: waiverAmount },
+            };
+            const postingIntent = createPostingIntent(
+              "ADJUST_PAYROLL_ACCRUAL",
+              "ADJUST",
+              [
+                debitLine("SALARIES", waiverAmount),
+                creditLine("EMPLOYEE_ADVANCES", waiverAmount),
+              ],
+              postingSourceComponents,
+            );
+            await postEntry(tx, {
+              entryType: "ADJUST",
+              branchId: Number(adv.branchId),
+              dedupeKey: `PAYROLL_RECEIVABLE_WAIVER:${adv.id}`,
+              amount: waiverAmount,
+              notes: `إلغاء ذمة استرداد راتب مدفوع (بند #${matchedItemId}) — إلغاء استقطاع #${adv.id}${reason ? `: ${reason}` : ""}`.slice(
+                0,
+                255,
+              ),
+              createdBy: actor.userId,
+              postingIntent,
+              postingSourceComponents,
+            });
+          }
+          voucherNotice =
+            "أُلغيت ذمة استرداد الراتب المدفوع بقيد تسوية محاسبي متوازن؛ بقي أثر عكس الراتب محفوظاً وبُرّئت ذمة الموظف.";
         }
       }
-      voucherNotice =
-        "أُلغي الاستقطاع غير النقدي بلا حركة نقد أو مخزون؛ بقي أثر المصدر محفوظاً وبُرّئت ذمة الموظف بقيد تسوية مقابل.";
     } else {
       if (adv.receiptId == null) {
         throw new TRPCError({

@@ -13,6 +13,9 @@ const mocks = vi.hoisted(() => ({
   auditData: null as Record<string, unknown> | null,
   auditRefetch: vi.fn(async () => ({})),
   resolveExpiredMutateAsync: vi.fn(async () => ({ action: "CANCEL" })),
+  loanReviewMutate: vi.fn(),
+  loanCancelMutate: vi.fn(),
+  loanDisburseMutate: vi.fn(),
   reverseItemMutate: vi.fn(),
   remediateRetroMutate: vi.fn(),
   openShifts: [
@@ -175,6 +178,25 @@ vi.mock("@/lib/trpc", () => ({
       loans: {
         listExpired: { useQuery: () => ({ data: [], isLoading: false }) },
         resolveExpired: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
+        review: { useMutation: () => ({ mutate: mocks.loanReviewMutate, isPending: false }) },
+        cancel: { useMutation: () => ({ mutate: mocks.loanCancelMutate, isPending: false }) },
+        disburseReadiness: {
+          useQuery: (_input: unknown, opts?: { enabled?: boolean }) => ({
+            data: opts?.enabled
+              ? {
+                  ready: true,
+                  shiftId: 44,
+                  availableBefore: "500000.00",
+                  availableAfter: "386000.00",
+                  blockers: [],
+                }
+              : undefined,
+            isLoading: false,
+            isError: false,
+            refetch: vi.fn(),
+          }),
+        },
+        disburse: { useMutation: () => ({ mutate: mocks.loanDisburseMutate, isPending: false }) },
       },
     },
     hrRemediation: {
@@ -562,5 +584,95 @@ describe("M3 HR Remediation UI", () => {
     act(() => reverseBtn2.click());
     const bucketSelect = container.querySelector("#item-rem-bucket") as HTMLSelectElement;
     expect(bucketSelect.value).toBe("DRAWER");
+  });
+
+  it("P2-2 regression: routes non-expired current-month loans to review/disburse/cancel instead of ExpiredAdvanceRemediationDialog", async () => {
+    mocks.auditData = {
+      ...(mocks.auditData ?? {}),
+      postTerminationPayrollItems: [],
+      zeroAttendanceExemptItems: [],
+      pendingTerminations: [],
+      undisbursedAdvances: [
+        {
+          requestId: 810,
+          employeeId: 105,
+          employeeName: "موظف الشهر الحالي معلق",
+          branchId: 1,
+          branchName: "الفرع الرئيسي",
+          amount: "50000.00",
+          payrollPeriod: "2026-12",
+          status: "PENDING",
+          isExpired: false,
+          receiptId: null,
+          reason: "سلفة حالية",
+          createdAt: "2026-12-01T08:00:00.000Z",
+          recommendedActions: ["CANCEL"],
+        },
+        {
+          requestId: 811,
+          employeeId: 106,
+          employeeName: "موظف الشهر الحالي معتمد",
+          branchId: 1,
+          branchName: "الفرع الرئيسي",
+          amount: "114000.00",
+          payrollPeriod: "2026-12",
+          status: "APPROVED",
+          isExpired: false,
+          receiptId: null,
+          reason: "سلفة معتمدة",
+          createdAt: "2026-12-01T09:00:00.000Z",
+          recommendedActions: ["CANCEL"],
+        },
+      ],
+    };
+
+    act(() => root.render(<HrRemediation />));
+    expect(
+      Array.from(container.querySelectorAll("button")).some((b) =>
+        b.textContent?.includes("معالجة السلفة"),
+      ),
+    ).toBe(false);
+
+    const approveBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("موافقة"),
+    )!;
+    await act(async () => {
+      approveBtn.click();
+    });
+    expect(mocks.loanReviewMutate).toHaveBeenCalledWith({
+      id: 810,
+      action: "APPROVE",
+    });
+
+    const cancelBtns = Array.from(container.querySelectorAll("button")).filter((b) =>
+      b.textContent?.includes("إلغاء الطلب"),
+    );
+    expect(cancelBtns).toHaveLength(2);
+    await act(async () => {
+      cancelBtns[0].click();
+    });
+    expect(mocks.loanCancelMutate).toHaveBeenCalledWith({
+      id: 810,
+      reason: "أُلغي من شاشة المعالجة التصحيحية قبل الصرف",
+    });
+
+    const disburseBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("صرف السلفة"),
+    )!;
+    act(() => disburseBtn.click());
+    const dialog = container.querySelector('[role="dialog"]')!;
+    expect(dialog).toBeTruthy();
+    expect(dialog.textContent).toContain("صرف سلفة معتمدة");
+    expect(dialog.textContent).not.toContain("معالجة السلفة المنتهية");
+    expect(mocks.resolveExpiredMutateAsync).not.toHaveBeenCalled();
+
+    const execDisburseBtn = Array.from(dialog.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("تنفيذ الصرف"),
+    )!;
+    act(() => execDisburseBtn.click());
+    expect(mocks.loanDisburseMutate).toHaveBeenCalledWith({
+      id: 811,
+      cashBucket: "DRAWER",
+    });
   });
 });

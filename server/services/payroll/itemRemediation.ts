@@ -35,8 +35,10 @@ import {
 } from "../accounting/postingEngine";
 import { type Actor, withTx } from "../tx";
 import { payrollAccrualPosting, postPayrollAccountingEvent } from "./accounting";
-import { payrollBreakdown } from "./helpers";
+import { payrollBreakdown, recomputeRunTotals } from "./helpers";
 import {
+  buildPayrollItemSnapshotHash,
+  refreshPayrollRunApprovalSnapshotTx,
   reverseAdvanceSettlementsTx,
   verifyApprovalSnapshotIfPresentTx,
 } from "./obligations";
@@ -80,6 +82,7 @@ export interface ReversePayrollItemResult {
   salaryReturnEventId: number | null;
   returnReceiptId: number | null;
   receivableAdvanceId: number | null;
+  preservedCommissionItemId?: number | null;
   reversedAmount: string;
   runStatusAfter: "draft" | "approved" | "paid" | "cancelled";
   replayed: boolean;
@@ -847,7 +850,7 @@ export async function reversePayrollItemTx(
       payrollPeriod: null,
       status: "ACTIVE",
       receiptId: null,
-      note: `ذمة استرداد راتب مدفوع — مسيّر ${run.period} (بند #${item.id}) — ${reason}`.slice(
+      note: `ذمة استرداد راتب مدفوع — مسيّر ${run.period} (#${run.id} / بند #${item.id}) — ${reason}`.slice(
         0,
         250,
       ),
@@ -910,6 +913,236 @@ export async function reversePayrollItemTx(
     reversedAmount: toDbMoney(breakdown.net),
     runStatusAfter,
     replayed: false,
+  };
+}
+
+export async function preserveTerminationMonthCommissionItemTx(
+  tx: Tx,
+  input: {
+    runId: number;
+    reversedItemId: number;
+    actorUserId: number;
+    reason: string;
+  },
+): Promise<{
+  itemId: number;
+  commission: string;
+  runStatusAfter: "approved";
+} | null> {
+  const [run] = await tx
+    .select()
+    .from(payrollRuns)
+    .where(eq(payrollRuns.id, input.runId))
+    .for("update")
+    .limit(1);
+  if (!run || !run.accrualDate) return null;
+
+  const [origItem] = await tx
+    .select()
+    .from(payrollItems)
+    .where(
+      and(
+        eq(payrollItems.id, input.reversedItemId),
+        eq(payrollItems.runId, Number(run.id)),
+      ),
+    )
+    .limit(1);
+  if (!origItem) return null;
+
+  const commission = round2(money(origItem.commission));
+  if (!commission.gt(0)) return null;
+
+  const revisionNo = Number(run.revisionNo);
+  const employeeId = Number(origItem.employeeId);
+  const branchId = Number(origItem.branchIdSnapshot ?? run.branchId ?? 0);
+  if (!Number.isInteger(branchId) || branchId <= 0) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "تعذّر حفظ بند عمولة شهر إنهاء الخدمة",
+        why: `لا توجد لقطة فرع صالحة للبند #${origItem.id}`,
+        doThis: "تحقق من فرع الموظف قبل إعادة المحاولة",
+      }),
+    });
+  }
+
+  const runItems = await tx
+    .select({
+      id: payrollItems.id,
+      employeeId: payrollItems.employeeId,
+      revisionNo: payrollItems.revisionNo,
+    })
+    .from(payrollItems)
+    .where(
+      and(
+        eq(payrollItems.runId, Number(run.id)),
+        eq(payrollItems.revisionNo, revisionNo),
+      ),
+    )
+    .orderBy(asc(payrollItems.id));
+  const revEvents = await tx
+    .select({ sourceKey: payrollAccountingEvents.sourceKey })
+    .from(payrollAccountingEvents)
+    .where(
+      and(
+        eq(payrollAccountingEvents.runId, Number(run.id)),
+        eq(payrollAccountingEvents.revisionNo, revisionNo),
+        eq(payrollAccountingEvents.eventKind, "ACCRUAL_REVERSAL"),
+      ),
+    );
+  const reversedKeys = new Set(revEvents.map((e) => e.sourceKey));
+  const existingActiveForEmp = runItems.find(
+    (r) =>
+      Number(r.employeeId) === employeeId &&
+      !reversedKeys.has(
+        `PAYROLL:ACCRUAL-REV:${Number(run.id)}:${revisionNo}:${Number(r.id)}`,
+      ),
+  );
+  if (existingActiveForEmp) {
+    return {
+      itemId: Number(existingActiveForEmp.id),
+      commission: toDbMoney(commission),
+      runStatusAfter: "approved",
+    };
+  }
+
+  const commMoney = toDbMoney(commission);
+  const commBreakdown = payrollBreakdown({
+    gross: "0.00",
+    overtime: "0.00",
+    commission: commMoney,
+    deductions: "0.00",
+    wageReduction: "0.00",
+    advanceDeduction: "0.00",
+    socialSecurityEmployee: "0.00",
+    incomeTax: "0.00",
+    socialSecurityEmployer: "0.00",
+    endOfServiceAccrual: "0.00",
+    net: commMoney,
+  });
+
+  const itemInsert = await tx.insert(payrollItems).values({
+    runId: Number(run.id),
+    employeeId,
+    branchIdSnapshot: branchId,
+    revisionNo,
+    payType: origItem.payType,
+    hours: null,
+    gross: "0.00",
+    allowances: "0.00",
+    overtime: "0.00",
+    commission: commMoney,
+    deductions: "0.00",
+    wageReduction: "0.00",
+    penaltySnapshotComplete: true,
+    advanceDeduction: "0.00",
+    socialSecurityEmployee: "0.00",
+    incomeTax: "0.00",
+    socialSecurityEmployer: "0.00",
+    endOfServiceAccrual: "0.00",
+    net: commMoney,
+    note: `استحقاق عمولة شهر إنهاء الخدمة بعد عكس الأجر — ${input.reason}`.slice(
+      0,
+      255,
+    ),
+  });
+  const commItemId = extractInsertId(itemInsert);
+
+  const [commItem] = await tx
+    .select()
+    .from(payrollItems)
+    .where(eq(payrollItems.id, commItemId))
+    .limit(1);
+  const snapshotHash = buildPayrollItemSnapshotHash({
+    item: commItem ?? {
+      id: commItemId,
+      runId: Number(run.id),
+      employeeId,
+      branchIdSnapshot: branchId,
+      revisionNo,
+      payType: origItem.payType,
+      hours: null,
+      gross: "0.00",
+      allowances: "0.00",
+      overtime: "0.00",
+      commission: commMoney,
+      deductions: "0.00",
+      wageReduction: "0.00",
+      penaltySnapshotComplete: true,
+      advanceDeduction: "0.00",
+      socialSecurityEmployee: "0.00",
+      incomeTax: "0.00",
+      socialSecurityEmployer: "0.00",
+      endOfServiceAccrual: "0.00",
+      net: commMoney,
+      snapshotHash: null,
+      note: null,
+      createdAt: new Date(),
+    },
+    branchId,
+    revisionNo,
+    breakdown: commBreakdown,
+    penaltyAllocations: [],
+  });
+  await tx
+    .update(payrollItems)
+    .set({ snapshotHash })
+    .where(eq(payrollItems.id, commItemId));
+
+  await tx.insert(payrollObligations).values({
+    runId: Number(run.id),
+    itemId: commItemId,
+    employeeId,
+    branchIdSnapshot: branchId,
+    revisionNo,
+    kind: "SALARY_NET",
+    originalAmount: commMoney,
+    remainingAmount: commMoney,
+    dueDate: String(run.accrualDate),
+    status: "OPEN",
+    sourceType: "PAYROLL_APPROVAL",
+    sourceKey: `PAYROLL:OBL:${Number(run.id)}:${revisionNo}:${commItemId}:SALARY_NET`,
+  });
+
+  const posting = payrollAccrualPosting(commBreakdown);
+  await postPayrollAccountingEvent(tx, {
+    runId: Number(run.id),
+    branchId,
+    revisionNo,
+    eventKind: "ACCRUAL",
+    sourceKey: `PAYROLL:ACCRUAL:${Number(run.id)}:${revisionNo}:${commItemId}`,
+    sourceHashPayload: {
+      kind: "ACCRUAL",
+      itemSnapshotHash: snapshotHash,
+      legalPolicyHash: run.legalPolicyHash ?? null,
+    },
+    occurredAt: new Date(`${String(run.accrualDate)}T12:00:00.000Z`),
+    actorUserId: input.actorUserId,
+    entryType: "ADJUST",
+    amount: posting.amount,
+    postingIntent: posting.intent,
+    postingSourceComponents: posting.source,
+    notes: `استحقاق عمولة شهر إنهاء الخدمة — مسيّر ${run.period} — موظف #${employeeId}`,
+  });
+
+  await recomputeRunTotals(tx, Number(run.id));
+  await tx
+    .update(payrollRuns)
+    .set({
+      status: "approved",
+      paidAt: null,
+      paidBy: null,
+      cancelledAt: null,
+      cancelledBy: null,
+      cancelReason: null,
+    })
+    .where(eq(payrollRuns.id, Number(run.id)));
+  await refreshPayrollRunApprovalSnapshotTx(tx, Number(run.id));
+
+  return {
+    itemId: commItemId,
+    commission: commMoney,
+    runStatusAfter: "approved",
   };
 }
 

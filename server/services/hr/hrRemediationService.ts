@@ -41,6 +41,7 @@ import {
 import { money, round2, toDbMoney } from "../money";
 import { assertPeriod, periodAccrualDate } from "../payroll/helpers";
 import {
+  preserveTerminationMonthCommissionItemTx,
   resolveCashReturnLockSpecTx,
   reversePayrollItemTx,
   type CashSourceLockSpec,
@@ -1677,6 +1678,21 @@ export async function remediateRetroactiveTerminationAndPayroll(
           prelockedActorVerified: true,
         },
       );
+      if (
+        String(conflict.period) === lastPeriod &&
+        money(conflict.commission).gt(0)
+      ) {
+        const preserved = await preserveTerminationMonthCommissionItemTx(tx, {
+          runId,
+          reversedItemId: itemId,
+          actorUserId: actor.userId,
+          reason,
+        });
+        if (preserved) {
+          reversed.runStatusAfter = preserved.runStatusAfter;
+          reversed.preservedCommissionItemId = preserved.itemId;
+        }
+      }
       reversedItems.push(reversed);
     }
 

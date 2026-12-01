@@ -5,6 +5,7 @@ import { AlertTriangle, CheckCircle2, FlaskConical, RefreshCcw, ShieldAlert } fr
 import { recentBaghdadMonths } from "@shared/hr";
 import { DataTable } from "@/components/data-table/DataTable";
 import { canUserCrossBranches, resolveScopedBranchFilter, ScopedBranchSelect } from "@/components/form/ScopedBranchSelect";
+import { AdvanceDisburseDialog, type AdvanceDisburseTarget } from "@/components/hr/AdvanceDisburseDialog";
 import { ExpiredAdvanceRemediationDialog, type ExpiredAdvanceTarget } from "@/components/hr/ExpiredAdvanceRemediationDialog";
 import { PayrollItemRemediationDialog, type PayrollItemRemediationTarget } from "@/components/hr/PayrollItemRemediationDialog";
 import { RetroactiveTerminationDialog, type RetroactiveTerminationTarget } from "@/components/hr/RetroactiveTerminationDialog";
@@ -13,7 +14,9 @@ import { ErrorState } from "@/components/PageState";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { confirm } from "@/lib/confirm";
 import { iqd } from "@/lib/hr/ui";
+import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 
 type DryRunAudit = RouterOutputs["hrRemediation"]["dryRunAudit"];
@@ -38,6 +41,7 @@ export default function HrRemediation() {
   const [branchFilter, setBranchFilter] = useState("all");
   const [employeeFilter, setEmployeeFilter] = useState<number | undefined>(initialEmployee);
   const [expiredTarget, setExpiredTarget] = useState<ExpiredAdvanceTarget | null>(null);
+  const [disburseTarget, setDisburseTarget] = useState<AdvanceDisburseTarget | null>(null);
   const [itemTarget, setItemTarget] = useState<PayrollItemRemediationTarget | null>(null);
   const [retroTarget, setRetroTarget] = useState<RetroactiveTerminationTarget | null>(null);
 
@@ -58,6 +62,21 @@ export default function HrRemediation() {
   );
   const resolveExpiredMut = trpc.hrRemediation.resolveExpiredAdvance.useMutation();
   const refreshAudit = async () => { await auditQ.refetch(); };
+  const reviewLoanMut = trpc.hrEnterprise.loans.review.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم اعتماد طلب السلفة");
+      await refreshAudit();
+    },
+    onError: (err) => notify.err(err),
+  });
+  const cancelLoanMut = trpc.hrEnterprise.loans.cancel.useMutation({
+    onSuccess: async () => {
+      notify.ok("تم إلغاء طلب السلفة قبل الصرف");
+      await refreshAudit();
+    },
+    onError: (err) => notify.err(err),
+  });
+  const loanActionBusy = reviewLoanMut.isPending || cancelLoanMut.isPending;
 
   const advColumns = useMemo<ColumnDef<UndisbursedAdvanceRow>[]>(() => [
     {
@@ -93,19 +112,90 @@ export default function HrRemediation() {
     {
       id: "actions",
       header: "إجراء",
-      cell: ({ row }) => (
-        <Button type="button" size="sm" variant="outline" onClick={() => setExpiredTarget({
-          requestId: row.original.requestId,
-          employeeName: row.original.employeeName,
-          amount: row.original.amount,
-          payrollPeriod: row.original.payrollPeriod,
-          status: row.original.status,
-        })}>
-          معالجة السلفة
-        </Button>
-      ),
+      cell: ({ row }) =>
+        row.original.isExpired ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              setExpiredTarget({
+                requestId: row.original.requestId,
+                employeeName: row.original.employeeName,
+                amount: row.original.amount,
+                payrollPeriod: row.original.payrollPeriod,
+                status: row.original.status,
+              })
+            }
+          >
+            معالجة السلفة
+          </Button>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {row.original.status === "PENDING" && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={loanActionBusy}
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: `اعتماد طلب سلفة ${row.original.employeeName}`,
+                    description: `اعتماد طلب السلفة للشهر الحالي (${iqd(row.original.amount)} د.ع) تمهيداً لصرفها؟`,
+                    confirmText: "اعتماد الطلب",
+                  });
+                  if (ok) {
+                    reviewLoanMut.mutate({ id: row.original.requestId, action: "APPROVE" });
+                  }
+                }}
+              >
+                موافقة
+              </Button>
+            )}
+            {row.original.status === "APPROVED" && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={loanActionBusy}
+                onClick={() =>
+                  setDisburseTarget({
+                    requestId: row.original.requestId,
+                    employeeName: row.original.employeeName,
+                    amount: row.original.amount,
+                    payrollPeriod: row.original.payrollPeriod,
+                  })
+                }
+              >
+                صرف السلفة
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={loanActionBusy}
+              onClick={async () => {
+                const ok = await confirm({
+                  variant: "danger",
+                  title: `إلغاء طلب سلفة ${row.original.employeeName}`,
+                  description: "سيُلغى الطلب غير المصروف للشهر الحالي دون أثر مالي.",
+                  confirmText: "إلغاء الطلب",
+                });
+                if (ok) {
+                  cancelLoanMut.mutate({
+                    id: row.original.requestId,
+                    reason: "أُلغي من شاشة المعالجة التصحيحية قبل الصرف",
+                  });
+                }
+              }}
+            >
+              إلغاء الطلب
+            </Button>
+          </div>
+        ),
     },
-  ], []);
+  ], [loanActionBusy]);
 
   const postTermColumns = useMemo<ColumnDef<PostTermRow>[]>(() => [
     {
@@ -364,6 +454,7 @@ export default function HrRemediation() {
       )}
 
       <ExpiredAdvanceRemediationDialog open={Boolean(expiredTarget)} target={expiredTarget} isOwner={isOwner} submitOverride={resolveExpiredMut} onClose={() => setExpiredTarget(null)} onResolved={refreshAudit} />
+      <AdvanceDisburseDialog open={Boolean(disburseTarget)} target={disburseTarget} isOwner={isOwner} onClose={() => setDisburseTarget(null)} onDisbursed={refreshAudit} />
       <PayrollItemRemediationDialog open={Boolean(itemTarget)} target={itemTarget} onClose={() => setItemTarget(null)} onSuccess={refreshAudit} />
       <RetroactiveTerminationDialog open={Boolean(retroTarget)} target={retroTarget} onClose={() => setRetroTarget(null)} onSuccess={refreshAudit} />
     </div>

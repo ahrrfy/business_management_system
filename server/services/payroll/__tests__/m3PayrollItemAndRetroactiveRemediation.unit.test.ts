@@ -242,8 +242,13 @@ function makeFakeTx(): Tx {
     if (table === "payrollAccountingEvents") {
       const sk = paramsOut.find((p): p is string => typeof p === "string" && p.startsWith("PAYROLL:"));
       if (sk) {
+        const matcher = sk.includes("%")
+          ? new RegExp(`^${sk.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*")}$`)
+          : null;
         return state.payrollAccountingEvents
-          .filter((e) => e.sourceKey === sk)
+          .filter((e) =>
+            matcher ? matcher.test(String(e.sourceKey ?? "")) : e.sourceKey === sk,
+          )
           .map((e) => {
             const ob = state.payrollObligations.find((o) => Number(o.id) === Number(e.obligationId));
             const run = state.payrollRuns.find((r) => Number(r.id) === Number(e.runId));
@@ -304,6 +309,10 @@ function makeFakeTx(): Tx {
       );
     }
     if (table === "advanceSettlements") {
+      const advPair = eqPairsOut.find((p) => p.col === "advanceId" || p.col === "advance_id");
+      if (advPair) {
+        return state.advanceSettlements.filter((s) => Number(s.advanceId) === Number(advPair.val));
+      }
       const empId = paramsOut.find((p) => typeof p === "number" && state.employees.some((e) => Number(e.id) === p));
       const revOf = paramsOut.find((p) => typeof p === "number" && state.advanceSettlements.some((s) => Number(s.id) === p));
       if (paramsOut.includes("REVERSE") && revOf != null) {
@@ -480,6 +489,8 @@ function makeFakeTx(): Tx {
             const row = { ...v, id };
             if (tableName === "receipts") state.receipts.push(row);
             if (tableName === "accountingEntries") state.accountingEntries.push(row);
+            if (tableName === "payrollItems") state.payrollItems.push(row);
+            if (tableName === "payrollObligations") state.payrollObligations.push(row);
             if (tableName === "payrollAccountingEvents") state.payrollAccountingEvents.push(row);
             if (tableName === "payrollObligationAllocations") state.payrollObligationAllocations.push(row);
             if (tableName === "advanceSettlements") state.advanceSettlements.push(row);
@@ -521,6 +532,12 @@ function makeFakeTx(): Tx {
                 const rid = paramsOut.find((p): p is number => typeof p === "number");
                 for (const r of state.payrollRuns) {
                   if (rid == null || Number(r.id) === rid) Object.assign(r, patch);
+                }
+              }
+              if (tableName === "payrollItems") {
+                const itemId = paramsOut.find((p): p is number => typeof p === "number");
+                for (const item of state.payrollItems) {
+                  if (itemId == null || Number(item.id) === itemId) Object.assign(item, patch);
                 }
               }
               if (tableName === "receipts") {
@@ -657,6 +674,17 @@ vi.mock("../../hr/employeeStatement", () => ({
   })),
 }));
 
+vi.mock("../../authorization/operationAuthority", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../authorization/operationAuthority")>()),
+  assertOperationAuthorityTx: vi.fn(async () => ({
+    userId: 1,
+    isOwner: true,
+    isActive: true,
+    resolvedPermissions: { hr: "FULL" },
+  })),
+}));
+
+import { cancelAdvance } from "../../advances/advancesService";
 import { reverseOrAdjustPaidPayrollItem } from "../itemRemediation";
 import { reopenPayrollAccrualTx } from "../obligations";
 import { readPenaltySourcesTx } from "../penaltyAllocations";
@@ -1680,5 +1708,427 @@ describe("M3 single-employee payroll reversal & retroactive termination unit beh
           e.table === "users",
       );
     expect(postEmpForbidden2).toHaveLength(0);
+  });
+
+  it("P2-1: cancelAdvance waives CONVERT_TO_RECEIVABLE payroll-recovery receivables with balanced ADJUST_PAYROLL_ACCRUAL and owner gate, rejecting unverified OTHER_DEDUCTION", async () => {
+    seedPaidTwoEmployeeRun();
+    const res = await reverseOrAdjustPaidPayrollItem(ownerActor, {
+      runId: 10,
+      itemId: 101,
+      mode: "CONVERT_TO_RECEIVABLE",
+      reason: "تحويل الراتب إلى ذمة موظف",
+      clientRequestId: "p2-1-convert-receivable",
+    });
+    const receivableId = res.receivableAdvanceId!;
+    expect(receivableId).toBeGreaterThan(0);
+
+    // Non-owner cannot cancel a payroll-recovery receivable
+    await expect(
+      cancelAdvance(
+        { advanceId: receivableId, reason: "محاولة إلغاء غير مصرح بها" },
+        managerActor,
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // Owner cancellation posts balanced Dr SALARIES / Cr EMPLOYEE_ADVANCES and preserves 0.00 ledger drift
+    const cancelled = await cancelAdvance(
+      { advanceId: receivableId, reason: "إعفاء بقرار المالك" },
+      ownerActor,
+    );
+    expect(cancelled.status).toBe("CANCELLED");
+
+    const waiverEntry = state.postedEntries.find(
+      (e) => e.dedupeKey === `PAYROLL_RECEIVABLE_WAIVER:${receivableId}`,
+    ) as {
+      postingIntent?: import("../../accounting/postingEngine").PostingIntent;
+      postingSourceComponents?: {
+        roleDebits?: Record<string, Decimal>;
+        roleCredits?: Record<string, Decimal>;
+      };
+      amount?: Decimal;
+    };
+    expect(waiverEntry).toBeDefined();
+    expect(waiverEntry.postingIntent?.profile).toBe("ADJUST_PAYROLL_ACCRUAL");
+    const { validatePostingIntentPolicy } = await import("../../accounting/postingEngine");
+    const validated = validatePostingIntentPolicy(
+      waiverEntry.postingIntent!,
+      "ADJUST",
+      {
+        amount: waiverEntry.amount!,
+        roleDebits: waiverEntry.postingSourceComponents?.roleDebits,
+        roleCredits: waiverEntry.postingSourceComponents?.roleCredits,
+      },
+    );
+    expect(validated.profile).toBe("ADJUST_PAYROLL_ACCRUAL");
+    expect(new Decimal(waiverEntry.postingSourceComponents?.roleDebits?.SALARIES ?? 0).toFixed(2)).toBe("440000.00");
+    expect(new Decimal(waiverEntry.postingSourceComponents?.roleCredits?.EMPLOYEE_ADVANCES ?? 0).toFixed(2)).toBe("440000.00");
+
+    // Operational active balance matches GL net on EMPLOYEE_ADVANCES (100,000 restored advance; 0.00 drift)
+    const activeRemaining = state.employeeAdvances
+      .filter((a) => a.status === "ACTIVE")
+      .reduce((sum, a) => sum.plus(new Decimal(String(a.remaining))), new Decimal(0));
+    expect(activeRemaining.toFixed(2)).toBe("100000.00");
+
+    // Unverified OTHER_DEDUCTION without receipt or matching GL source is rejected instead of silent cancellation
+    state.employeeAdvances.push({
+      id: 777,
+      employeeId: 37,
+      branchId: 1,
+      amount: "25000.00",
+      remaining: "25000.00",
+      monthlyDeduction: "25000.00",
+      sourceType: "OTHER_DEDUCTION",
+      payrollPeriod: null,
+      status: "ACTIVE",
+      receiptId: null,
+      note: "ذمة غير موثقة المصدر",
+      createdBy: 1,
+    });
+    await expect(
+      cancelAdvance({ advanceId: 777, reason: "إلغاء ذمة غير موثقة" }, ownerActor),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("P2-3: remediateRetroactiveTerminationAndPayroll preserves month-M approved commission coverage when reversing termination-month wages", async () => {
+    state.employees.push(
+      {
+        id: 37,
+        branchId: 1,
+        firstName: "موظف",
+        lastName: "عمولة",
+        payType: "monthly",
+        salary: "540000.00",
+        attendanceExempt: false,
+        employmentStatus: "active",
+        terminationDate: null,
+        isActive: true,
+      },
+      {
+        id: 38,
+        branchId: 1,
+        firstName: "موظف",
+        lastName: "ثاني",
+        payType: "monthly",
+        salary: "600000.00",
+        attendanceExempt: false,
+        employmentStatus: "active",
+        terminationDate: null,
+        isActive: true,
+      },
+    );
+    state.payrollRuns.push({
+      id: 20,
+      period: "2026-10",
+      status: "paid",
+      revisionNo: 0,
+      branchId: 1,
+      accrualDate: "2026-10-31",
+      legalPolicyHash: "a".repeat(64),
+      approvalSnapshotHash: "b".repeat(64),
+      employeeCount: 2,
+      totalGross: "1140000.00",
+      totalOvertime: "0.00",
+      totalCommission: "75000.00",
+      totalDeductions: "0.00",
+      totalNet: "1215000.00",
+    });
+    state.payrollItems.push(
+      {
+        id: 201,
+        runId: 20,
+        employeeId: 37,
+        branchIdSnapshot: 1,
+        revisionNo: 0,
+        payType: "monthly",
+        gross: "540000.00",
+        overtime: "0.00",
+        commission: "75000.00",
+        deductions: "0.00",
+        wageReduction: "0.00",
+        advanceDeduction: "0.00",
+        socialSecurityEmployee: "0.00",
+        incomeTax: "0.00",
+        socialSecurityEmployer: "0.00",
+        endOfServiceAccrual: "0.00",
+        net: "615000.00",
+        snapshotHash: "c".repeat(64),
+      },
+      {
+        id: 202,
+        runId: 20,
+        employeeId: 38,
+        branchIdSnapshot: 1,
+        revisionNo: 0,
+        payType: "monthly",
+        gross: "600000.00",
+        overtime: "0.00",
+        commission: "0.00",
+        deductions: "0.00",
+        wageReduction: "0.00",
+        advanceDeduction: "0.00",
+        socialSecurityEmployee: "0.00",
+        incomeTax: "0.00",
+        socialSecurityEmployer: "0.00",
+        endOfServiceAccrual: "0.00",
+        net: "600000.00",
+        snapshotHash: "d".repeat(64),
+      },
+    );
+    state.payrollObligations.push(
+      {
+        id: 301,
+        runId: 20,
+        itemId: 201,
+        employeeId: 37,
+        branchIdSnapshot: 1,
+        revisionNo: 0,
+        kind: "SALARY_NET",
+        originalAmount: "615000.00",
+        remainingAmount: "0.00",
+        status: "SETTLED",
+        sourceKey: "PAYROLL:OBL:20:0:201:SALARY_NET",
+      },
+      {
+        id: 302,
+        runId: 20,
+        itemId: 202,
+        employeeId: 38,
+        branchIdSnapshot: 1,
+        revisionNo: 0,
+        kind: "SALARY_NET",
+        originalAmount: "600000.00",
+        remainingAmount: "0.00",
+        status: "SETTLED",
+        sourceKey: "PAYROLL:OBL:20:0:202:SALARY_NET",
+      },
+    );
+    state.receipts.push({
+      id: 401,
+      branchId: 1,
+      shiftId: null,
+      cashBucket: "TREASURY",
+      direction: "OUT",
+      amount: "615000.00",
+      paymentMethod: "CASH",
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      counterpartyName: "موظف عمولة",
+      voucherDate: new Date("2026-10-31T00:00:00.000Z"),
+      createdAt: new Date("2026-10-31T00:00:00.000Z"),
+    });
+    state.accountingEntries.push(
+      { id: 501, dedupeKey: "PAYROLL:ACCRUAL:20:0:201", amount: "615000.00", entryType: "ADJUST" },
+      { id: 502, dedupeKey: "PAYROLL:20:37", amount: "615000.00", entryType: "PAYMENT_OUT" },
+    );
+    const { payrollHash } = await import("../helpers");
+    state.payrollAccountingEvents.push(
+      {
+        id: 601,
+        runId: 20,
+        branchIdSnapshot: 1,
+        revisionNo: 0,
+        eventKind: "ACCRUAL",
+        accountingEntryId: 501,
+        sourceKey: "PAYROLL:ACCRUAL:20:0:201",
+        sourceHash: "accrual-hash-201",
+      },
+      {
+        id: 602,
+        runId: 20,
+        obligationId: 301,
+        branchIdSnapshot: 1,
+        revisionNo: 0,
+        eventKind: "SALARY_PAYMENT",
+        accountingEntryId: 502,
+        receiptId: 401,
+        sourceKey: "PAYROLL:20:37",
+        sourceHash: payrollHash({
+          kind: "SALARY_PAYMENT",
+          obligationSourceKey: "PAYROLL:OBL:20:0:201:SALARY_NET",
+          amount: "615000.00",
+          method: "CASH",
+          referenceNumber: null,
+          paymentYmd: "2026-10-31",
+        }),
+        settlementEvidence: null,
+      },
+    );
+    state.payrollObligationAllocations.push({
+      id: 701,
+      obligationId: 301,
+      accountingEventId: 602,
+      direction: "APPLY",
+      amount: "615000.00",
+      reversalOfId: null,
+    });
+    state.employeeTerminations.push({
+      id: 920,
+      employeeId: 37,
+      terminationType: "استقالة",
+      lastDay: "2026-10-15",
+      settlement: "0.00",
+      earnedGrossWages: "0.00",
+      wageReductions: "0.00",
+      advanceRecovery: "0.00",
+      incomeTax: "0.00",
+      employeeSocialSecurity: "0.00",
+      employerSocialSecurity: "0.00",
+      leaveCompensation: "0.00",
+      noticeCompensation: "0.00",
+      eosBenefit: "0.00",
+      otherSettlement: "0.00",
+      otherSettlementLabel: null,
+      settlementEvidenceNote: "تسوية شهر الإنهاء مع الحفاظ على عمولة المبيعات",
+      zeroAmountsAttested: true,
+      settlementPaymentMethod: "CASH",
+      settlementPaymentReference: null,
+      reason: "إنهاء خدمة في منتصف شهر 10",
+      status: "pending",
+      createdBy: 2,
+    });
+
+    const result = await remediateRetroactiveTerminationAndPayroll(ownerActor, {
+      employeeId: 37,
+      existingTerminationId: 920,
+      payrollReversalMode: "CASH_RETURNED",
+      cashBucket: "TREASURY",
+      returnedAt: "2026-12-01",
+      reason: "عكس أجر شهر الإنهاء مع الإبقاء على تغطية العمولة المعتمدة",
+      clientRequestId: "p2-3-preserve-comm-1",
+    });
+
+    expect(result.reversedItems).toHaveLength(1);
+    const revItem = result.reversedItems[0];
+    expect(revItem.preservedCommissionItemId).toBeGreaterThan(0);
+
+    // Replacement commission-only item exists for employee 37 with zero base wages and 64-char snapshotHash
+    const preservedItem = state.payrollItems.find(
+      (i) => Number(i.id) === Number(revItem.preservedCommissionItemId),
+    )!;
+    expect(preservedItem).toBeDefined();
+    expect(preservedItem.gross).toBe("0.00");
+    expect(preservedItem.overtime).toBe("0.00");
+    expect(preservedItem.commission).toBe("75000.00");
+    expect(preservedItem.net).toBe("75000.00");
+    expect(String(preservedItem.snapshotHash)).toHaveLength(64);
+
+    // Active (unreversed) payroll items cover employee 37 exactly once with commission 75000.00
+    const revKeys = new Set(
+      state.payrollAccountingEvents
+        .filter((e) => e.eventKind === "ACCRUAL_REVERSAL")
+        .map((e) => String(e.sourceKey)),
+    );
+    const activeItemsForEmp37 = state.payrollItems.filter(
+      (i) =>
+        Number(i.runId) === 20 &&
+        Number(i.employeeId) === 37 &&
+        !revKeys.has(`PAYROLL:ACCRUAL-REV:20:0:${i.id}`),
+    );
+    expect(activeItemsForEmp37).toHaveLength(1);
+    expect(activeItemsForEmp37[0].commission).toBe("75000.00");
+
+    // OPEN SALARY_NET obligation and ACCRUAL event exist for the preserved commission item
+    const commObligation = state.payrollObligations.find(
+      (o) =>
+        Number(o.itemId) === Number(preservedItem.id) &&
+        o.kind === "SALARY_NET",
+    );
+    expect(commObligation).toMatchObject({
+      originalAmount: "75000.00",
+      remainingAmount: "75000.00",
+      status: "OPEN",
+    });
+    const runAfter = state.payrollRuns.find((r) => Number(r.id) === 20)!;
+    expect(runAfter.status).toBe("approved");
+  });
+
+  it("P2-3b: leaves an existing month-M commission-only item untouched during retroactive termination", async () => {
+    state.employees.push({
+      id: 37,
+      branchId: 1,
+      firstName: "موظف",
+      lastName: "عمولة فقط",
+      payType: "monthly",
+      salary: "540000.00",
+      attendanceExempt: false,
+      employmentStatus: "active",
+      terminationDate: null,
+      isActive: true,
+    });
+    state.payrollRuns.push({
+      id: 21,
+      period: "2026-10",
+      status: "paid",
+      revisionNo: 0,
+      branchId: 1,
+      accrualDate: "2026-10-31",
+      legalPolicyHash: "a".repeat(64),
+      approvalSnapshotHash: "b".repeat(64),
+      employeeCount: 1,
+      totalGross: "0.00",
+      totalOvertime: "0.00",
+      totalCommission: "75000.00",
+      totalDeductions: "0.00",
+      totalNet: "75000.00",
+    });
+    state.payrollItems.push({
+      id: 211,
+      runId: 21,
+      employeeId: 37,
+      branchIdSnapshot: 1,
+      revisionNo: 0,
+      payType: "monthly",
+      gross: "0.00",
+      overtime: "0.00",
+      commission: "75000.00",
+      deductions: "0.00",
+      wageReduction: "0.00",
+      advanceDeduction: "0.00",
+      socialSecurityEmployee: "0.00",
+      incomeTax: "0.00",
+      socialSecurityEmployer: "0.00",
+      endOfServiceAccrual: "0.00",
+      net: "75000.00",
+      snapshotHash: "e".repeat(64),
+    });
+    state.employeeTerminations.push({
+      id: 921,
+      employeeId: 37,
+      terminationType: "استقالة",
+      lastDay: "2026-10-15",
+      settlement: "0.00",
+      earnedGrossWages: "0.00",
+      wageReductions: "0.00",
+      advanceRecovery: "0.00",
+      incomeTax: "0.00",
+      employeeSocialSecurity: "0.00",
+      employerSocialSecurity: "0.00",
+      leaveCompensation: "0.00",
+      noticeCompensation: "0.00",
+      eosBenefit: "0.00",
+      otherSettlement: "0.00",
+      otherSettlementLabel: null,
+      settlementEvidenceNote: "إنهاء مع بند عمولة فقط في شهر الإنهاء",
+      zeroAmountsAttested: true,
+      settlementPaymentMethod: "CASH",
+      settlementPaymentReference: null,
+      reason: "إنهاء خدمة",
+      status: "pending",
+      createdBy: 2,
+    });
+
+    const result = await remediateRetroactiveTerminationAndPayroll(ownerActor, {
+      employeeId: 37,
+      existingTerminationId: 921,
+      payrollReversalMode: "CASH_RETURNED",
+      cashBucket: "TREASURY",
+      returnedAt: "2026-12-01",
+      reason: "إنهاء خدمة مع الحفاظ على بند العمولة الصفرية",
+      clientRequestId: "p2-3-comm-only-untouched",
+    });
+
+    expect(result.reversedItems).toHaveLength(0);
+    expect(state.payrollItems).toHaveLength(1);
+    expect(state.payrollItems[0].commission).toBe("75000.00");
   });
 });
