@@ -170,6 +170,7 @@ describe("M3 HR & Payroll Remediation Integration (DB)", () => {
       },
     );
 
+    vi.setSystemTime(new Date("2026-12-01T10:00:00.000Z"));
     const gen = await generatePayroll("2026-11", ownerActor);
     const runId = Number(gen!.id);
     await approveRun(runId, ownerActor, {
@@ -177,7 +178,6 @@ describe("M3 HR & Payroll Remediation Integration (DB)", () => {
     });
     await payRun(runId, ownerActor, { paymentMethod: "CASH", cashBucket: "TREASURY" });
 
-    vi.setSystemTime(new Date("2026-12-01T10:00:00.000Z"));
     const items = await d
       .select()
       .from(s.payrollItems)
