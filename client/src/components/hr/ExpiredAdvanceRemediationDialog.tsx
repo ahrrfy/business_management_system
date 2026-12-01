@@ -51,6 +51,9 @@ export function ExpiredAdvanceRemediationDialog({
   const [targetMode, setTargetMode] = useState<
     "OTHER_DEDUCTION" | "CURRENT_PERIOD_SALARY_ADVANCE"
   >("OTHER_DEDUCTION");
+  const [selectedFallbackId, setSelectedFallbackId] = useState<number | null>(
+    null,
+  );
   const reqIdRef = useRef(newClientRequestId());
 
   const expiredListQ = trpc.hrEnterprise.loans.listExpired.useQuery(
@@ -58,12 +61,27 @@ export function ExpiredAdvanceRemediationDialog({
     { enabled: open && !target },
   );
 
+  const fallbackRows = expiredListQ.data ?? [];
+  const fallbackRow =
+    fallbackRows.find((r) => r.id === selectedFallbackId) ?? fallbackRows[0];
+  const fallbackTarget: ExpiredAdvanceTarget | null = fallbackRow
+    ? {
+        requestId: fallbackRow.id,
+        employeeName: fallbackRow.employeeName,
+        amount: String(fallbackRow.amount),
+        payrollPeriod: fallbackRow.payrollPeriod,
+        status: fallbackRow.status,
+      }
+    : null;
+  const effectiveTarget = target ?? fallbackTarget;
+
   useEffect(() => {
     if (open) {
       setAction("CANCEL");
       setReason("");
       setCashBucket("TREASURY");
       setTargetMode("OTHER_DEDUCTION");
+      setSelectedFallbackId(null);
       reqIdRef.current = newClientRequestId();
     }
   }, [open, target?.requestId]);
@@ -96,40 +114,56 @@ export function ExpiredAdvanceRemediationDialog({
     action === "DISBURSE_LATE" || action === "RECOVER_HANDED_CASH" ? 10 : 3;
   const reasonTrimmed = reason.trim();
   const canSubmit =
-    !!target &&
+    !!effectiveTarget &&
     reasonTrimmed.length >= minReasonLen &&
     !resolveMut.isPending;
 
-  const fallbackFirst = expiredListQ.data?.[0];
-
   return (
-    <Dialog open={open && !!(target || fallbackFirst)} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={open && !!effectiveTarget} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
             معالجة السلفة المنتهية
-            {target ? ` — ${target.employeeName}` : ""}
+            {effectiveTarget ? ` — ${effectiveTarget.employeeName}` : ""}
           </DialogTitle>
         </DialogHeader>
-        {target && (
+        {effectiveTarget && (
           <div className="space-y-3 py-2 text-sm">
+            {!target && fallbackRows.length > 1 && (
+              <div className="space-y-1.5">
+                <Label htmlFor="exp-adv-pick">اختر طلب السلفة المنتهي</Label>
+                <AppSelect
+                  id="exp-adv-pick"
+                  value={String(effectiveTarget.requestId)}
+                  onValueChange={(v) => setSelectedFallbackId(Number(v))}
+                  className="w-full"
+                >
+                  {fallbackRows.map((row) => (
+                    <option key={row.id} value={String(row.id)}>
+                      #{row.id} — {row.employeeName} ({iqd(row.amount)} د.ع /{" "}
+                      {row.payrollPeriod})
+                    </option>
+                  ))}
+                </AppSelect>
+              </div>
+            )}
             <div className="rounded border bg-muted/40 p-2.5 text-xs space-y-1">
               <div className="flex justify-between gap-3">
                 <span className="text-muted-foreground">طلب رقم:</span>
                 <span dir="ltr" className="tabular-nums font-medium">
-                  #{target.requestId}
+                  #{effectiveTarget.requestId}
                 </span>
               </div>
               <div className="flex justify-between gap-3">
                 <span className="text-muted-foreground">مبلغ السلفة:</span>
                 <strong dir="ltr" className="tabular-nums">
-                  {iqd(target.amount)} د.ع
+                  {iqd(effectiveTarget.amount)} د.ع
                 </strong>
               </div>
               <div className="flex justify-between gap-3">
                 <span className="text-muted-foreground">شهر الطلب الأصلي:</span>
                 <span dir="ltr" className="tabular-nums">
-                  {target.payrollPeriod ?? "—"}
+                  {effectiveTarget.payrollPeriod ?? "—"}
                 </span>
               </div>
             </div>
@@ -222,19 +256,19 @@ export function ExpiredAdvanceRemediationDialog({
             type="button"
             disabled={!canSubmit}
             onClick={async () => {
-              if (!target) return;
+              if (!effectiveTarget) return;
               const ok = await confirm({
                 variant:
                   action === "DISBURSE_LATE" || action === "RECOVER_HANDED_CASH"
                     ? "warning"
                     : "danger",
-                title: `تأكيد معالجة طلب السلفة #${target.requestId}`,
+                title: `تأكيد معالجة طلب السلفة #${effectiveTarget.requestId}`,
                 description: selectedOption?.description ?? "",
                 confirmText: "تنفيذ المعالجة",
               });
               if (!ok) return;
               resolveMut.mutate({
-                loanRequestId: target.requestId,
+                loanRequestId: effectiveTarget.requestId,
                 action,
                 reason: reasonTrimmed,
                 cashBucket: action === "DISBURSE_LATE" ? cashBucket : undefined,

@@ -39,7 +39,15 @@ import {
   assertAdvanceWithinCapacity,
   getEmployeeAdvanceCapacityTx,
 } from "../employeeAdvanceCapacityService";
-import { insertCompletedAdvanceDisbursementReceiptAndLedgerTx } from "../employeeLoanService";
+import {
+  allocateAdvanceVoucherClientRequestIdTx,
+  insertCompletedAdvanceDisbursementReceiptAndLedgerTx,
+} from "../employeeLoanService";
+import {
+  checkIdempotency,
+  idempotencyHash,
+  recordIdempotencyKey,
+} from "../idempotency";
 import { postEntry } from "../ledgerService";
 import {
   createPostingIntent,
@@ -279,7 +287,7 @@ async function assertNoLinkedCompletedOrPendingReceiptTx(
     .limit(1);
   if (!linkedReceipt) return;
   if (
-    linkedReceipt.status === "COMPLETED" &&
+    linkedReceipt.status === "COMPLETED" ||
     linkedReceipt.approvalStatus === "APPROVED"
   ) {
     throw new TRPCError({
@@ -388,59 +396,119 @@ export async function resolveExpiredLoanRequest(
     }
     resolveScopedBranchId(actor, Number(preview.branchId));
 
-    // إعادة idempotent سريعة عند تكرار الطلب نفسه بعد تنفيذه
-    if (input.action === "CANCEL" && preview.status === "CANCELLED") {
-      return {
-        id: Number(preview.id),
-        action: input.action,
-        status: "CANCELLED" as const,
-        replayed: true,
-      };
-    }
+    // الإجراءان DISBURSE_LATE و RECOVER_HANDED_CASH محصوران بمالك النظام النشط قبل أي فحص replay
     if (
-      input.action === "REISSUE_CURRENT_PERIOD" &&
-      preview.status === "CANCELLED"
+      input.action === "DISBURSE_LATE" ||
+      input.action === "RECOVER_HANDED_CASH"
     ) {
-      const [reissued] = await tx
-        .select()
-        .from(employeeLoanRequests)
-        .where(eq(employeeLoanRequests.clientRequestId, clientRequestId))
-        .limit(1);
-      if (reissued && Number(reissued.employeeId) === Number(preview.employeeId)) {
-        return {
-          id: Number(preview.id),
-          newRequestId: Number(reissued.id),
-          action: input.action,
-          status: reissued.status,
-          payrollPeriod: reissued.payrollPeriod,
-          replayed: true,
-        };
+      const resolvedOwner = await resolveApprovalActor(
+        tx,
+        { ...actor, branchId: actor.branchId ?? Number(preview.branchId) },
+        { current: true },
+      );
+      if (!resolvedOwner.isOwner) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "الإجراء محصور بحساب مالك النظام النشط",
+            why: "تسوية أو صرف السلف المنتهية الشهر يترتب عليها أثر مالي ومحاسبي يتطلب إقرار المالك",
+            doThis: "اطلب من مالك النظام تنفيذ هذه المعالجة",
+          }),
+        });
       }
     }
-    if (
-      (input.action === "DISBURSE_LATE" ||
-        input.action === "RECOVER_HANDED_CASH") &&
-      preview.status === "DISBURSED" &&
-      preview.advanceId != null
-    ) {
-      const dedupeKey =
-        input.action === "DISBURSE_LATE"
-          ? `EXPIRED_ADVANCE_DISBURSE:${preview.id}`
-          : `EXPIRED_ADVANCE_RECOVERY:${preview.id}`;
-      const [entry] = await tx
-        .select({ id: accountingEntries.id })
-        .from(accountingEntries)
-        .where(eq(accountingEntries.dedupeKey, dedupeKey))
-        .limit(1);
-      if (entry) {
-        return {
-          id: Number(preview.id),
-          advanceId: Number(preview.advanceId),
-          receiptId: preview.receiptId == null ? null : Number(preview.receiptId),
-          action: input.action,
-          status: "DISBURSED" as const,
-          replayed: true,
-        };
+
+    const idemOp = "loan.expired.resolve";
+    const idemKey = clientRequestId ? `${preview.id}:${clientRequestId}` : null;
+    const idemPayloadHash = idempotencyHash({
+      loanRequestId: Number(preview.id),
+      action: input.action,
+      cashBucket:
+        input.action === "DISBURSE_LATE" ? input.cashBucket ?? null : null,
+      targetMode: input.action === "DISBURSE_LATE" ? targetMode : null,
+    });
+
+    // إعادة idempotent سريعة فقط عند تطابق مفتاح الطلب + الإجراء + الخيارات
+    if (idemKey) {
+      const existingRefId = await checkIdempotency(
+        tx,
+        idemOp,
+        idemKey,
+        idemPayloadHash,
+        { requireStoredHash: true },
+      );
+      if (existingRefId != null) {
+        if (
+          input.action === "CANCEL" &&
+          preview.status === "CANCELLED" &&
+          Number(existingRefId) === Number(preview.id)
+        ) {
+          return {
+            id: Number(preview.id),
+            action: input.action,
+            status: "CANCELLED" as const,
+            replayed: true,
+          };
+        }
+        if (
+          input.action === "REISSUE_CURRENT_PERIOD" &&
+          preview.status === "CANCELLED"
+        ) {
+          const [reissued] = await tx
+            .select()
+            .from(employeeLoanRequests)
+            .where(eq(employeeLoanRequests.id, Number(existingRefId)))
+            .limit(1);
+          if (
+            reissued &&
+            Number(reissued.employeeId) === Number(preview.employeeId)
+          ) {
+            return {
+              id: Number(preview.id),
+              newRequestId: Number(reissued.id),
+              action: input.action,
+              status: reissued.status,
+              payrollPeriod: reissued.payrollPeriod,
+              replayed: true,
+            };
+          }
+        }
+        if (
+          (input.action === "DISBURSE_LATE" ||
+            input.action === "RECOVER_HANDED_CASH") &&
+          preview.status === "DISBURSED" &&
+          preview.advanceId != null &&
+          Number(existingRefId) === Number(preview.advanceId)
+        ) {
+          const dedupeKey =
+            input.action === "DISBURSE_LATE"
+              ? `EXPIRED_ADVANCE_DISBURSE:${preview.id}`
+              : `EXPIRED_ADVANCE_RECOVERY:${preview.id}`;
+          const [entry] = await tx
+            .select({ id: accountingEntries.id })
+            .from(accountingEntries)
+            .where(eq(accountingEntries.dedupeKey, dedupeKey))
+            .limit(1);
+          if (entry) {
+            return {
+              id: Number(preview.id),
+              advanceId: Number(preview.advanceId),
+              receiptId:
+                preview.receiptId == null ? null : Number(preview.receiptId),
+              action: input.action,
+              status: "DISBURSED" as const,
+              replayed: true,
+            };
+          }
+        }
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعارض في مفتاح معالجة السلفة المنتهية",
+            why: "مفتاح الإرسال مسجّل مسبقاً ولا يطابق الحالة الحالية لطلب السلفة",
+            doThis: "حدّث قائمة السلف وأعد المحاولة بمفتاح طلب جديد",
+          }),
+        });
       }
     }
 
@@ -488,6 +556,15 @@ export async function resolveExpiredLoanRequest(
           rejectionReason: reason,
         })
         .where(eq(employeeLoanRequests.id, lr.id));
+      if (idemKey) {
+        await recordIdempotencyKey(
+          tx,
+          idemOp,
+          idemKey,
+          Number(lr.id),
+          idemPayloadHash,
+        );
+      }
       await logAuditTx(tx, actorAuditSource, {
         action: "employeeLoan.expired.cancel",
         entityType: "employeeLoanRequest",
@@ -506,26 +583,16 @@ export async function resolveExpiredLoanRequest(
 
     if (input.action === "REISSUE_CURRENT_PERIOD") {
       const [existingNew] = await tx
-        .select()
+        .select({ id: employeeLoanRequests.id })
         .from(employeeLoanRequests)
         .where(eq(employeeLoanRequests.clientRequestId, clientRequestId))
         .limit(1);
       if (existingNew) {
-        if (Number(existingNew.employeeId) === Number(preview.employeeId)) {
-          return {
-            id: Number(preview.id),
-            newRequestId: Number(existingNew.id),
-            action: input.action,
-            status: existingNew.status,
-            payrollPeriod: existingNew.payrollPeriod,
-            replayed: true,
-          };
-        }
         throw new TRPCError({
           code: "CONFLICT",
           message: appErrorMessage({
             what: "مفتاح إعادة الإصدار مستعمل مسبقاً",
-            why: "مفتاح الإرسال المرسل مرتبط بطلب موظف آخر",
+            why: "مفتاح الإرسال المرسل مرتبط بطلب سلفة آخر",
             doThis: "أعد فتح النافذة وأرسل بمفتاح جديد",
           }),
         });
@@ -585,6 +652,15 @@ export async function resolveExpiredLoanRequest(
         createdById: actor.userId,
       });
       const newRequestId = extractInsertId(reissuedRes);
+      if (idemKey) {
+        await recordIdempotencyKey(
+          tx,
+          idemOp,
+          idemKey,
+          newRequestId,
+          idemPayloadHash,
+        );
+      }
       await logAuditTx(tx, actorAuditSource, {
         action: "employeeLoan.expired.reissue",
         entityType: "employeeLoanRequest",
@@ -607,23 +683,6 @@ export async function resolveExpiredLoanRequest(
       };
     }
 
-    // الإجراءان DISBURSE_LATE و RECOVER_HANDED_CASH محصوران بمالك النظام النشط فقط
-    const resolvedOwner = await resolveApprovalActor(
-      tx,
-      { ...actor, branchId: actor.branchId ?? Number(preview.branchId) },
-      { current: true },
-    );
-    if (!resolvedOwner.isOwner) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: appErrorMessage({
-          what: "الإجراء محصور بحساب مالك النظام النشط",
-          why: "تسوية أو صرف السلف المنتهية الشهر يترتب عليها أثر مالي ومحاسبي يتطلب إقرار المالك",
-          doThis: "اطلب من مالك النظام تنفيذ هذه المعالجة",
-        }),
-      });
-    }
-
     const branchId = Number(preview.branchId);
 
     if (input.action === "DISBURSE_LATE") {
@@ -631,7 +690,10 @@ export async function resolveExpiredLoanRequest(
       let shiftId: number | null = null;
       let treasuryApproval: ExternalTreasuryDisbursementApproval | null = null;
 
-      // ترتيب الأقفال الصارم: CashSource -> Users SHARE -> employees FOR UPDATE -> employeeLoanRequests
+      // ترتيب الأقفال الصارم: monthCloseGate -> CashSource -> Users SHARE -> employees FOR UPDATE -> employeeLoanRequests
+      await lockBranchMonthCloseGate(tx, branchId);
+      await assertPeriodOpen(tx, new Date());
+
       if (cashBucket === "TREASURY") {
         treasuryApproval = await authorizeExternalTreasuryDisbursement(tx, {
           actor: {
@@ -750,8 +812,6 @@ export async function resolveExpiredLoanRequest(
         Number(lr.employeeId),
         Number(lr.id),
       );
-      await lockBranchMonthCloseGate(tx, branchId);
-      await assertPeriodOpen(tx, new Date());
 
       const loanAmount = money(lr.amount);
       if (cashBucket === "TREASURY") {
@@ -787,8 +847,10 @@ export async function resolveExpiredLoanRequest(
       const attachmentUrl = attDoc?.fileUrl ?? null;
       const empName = fullEmployeeName(emp);
       const dedupeKey = `EXPIRED_ADVANCE_DISBURSE:${lr.id}`;
-      const sourceClientRequestId =
+      const baseClientRequestId =
         lr.clientRequestId?.trim() || `EXPIRED-${lr.id}-${clientRequestId}`;
+      const sourceClientRequestId =
+        await allocateAdvanceVoucherClientRequestIdTx(tx, baseClientRequestId);
 
       const { receiptId } =
         await insertCompletedAdvanceDisbursementReceiptAndLedgerTx(tx, {
@@ -849,6 +911,15 @@ export async function resolveExpiredLoanRequest(
         Number(lr.employeeId),
         currentPeriod,
       );
+      if (idemKey) {
+        await recordIdempotencyKey(
+          tx,
+          idemOp,
+          idemKey,
+          advanceId,
+          idemPayloadHash,
+        );
+      }
 
       await logAuditTx(tx, actorAuditSource, {
         action: "employeeLoan.expired.disburseLate",
@@ -1011,6 +1082,15 @@ export async function resolveExpiredLoanRequest(
       Number(lr.employeeId),
       currentPeriod,
     );
+    if (idemKey) {
+      await recordIdempotencyKey(
+        tx,
+        idemOp,
+        idemKey,
+        advanceId,
+        idemPayloadHash,
+      );
+    }
 
     await logAuditTx(tx, actorAuditSource, {
       action: "employeeLoan.expired.recoverHandedCash",

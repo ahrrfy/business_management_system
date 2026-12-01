@@ -460,7 +460,7 @@ export async function reviewEmployeeLoanRequest(
   });
 }
 
-/** إلغاء طلب لم يُصرف بعد. العملية صفرية الأثر ولا تمس إيصالاً أو سلفة فعالة. */
+/** إلغاء طلب لم يُصرف بعد. العملية صفرية الأثر وتغلق أي سند صرف معلّق مرتبط بالطلب. */
 export async function cancelEmployeeLoanRequest(
   actor: MaybeScopedActor,
   input: { id: number; reason?: string | null },
@@ -472,6 +472,46 @@ export async function cancelEmployeeLoanRequest(
       "hrEnterprise.loans.cancel",
       currentHrWriteAllowed,
     );
+    const [preview] = await tx
+      .select({ id: employeeLoanRequests.id, receiptId: employeeLoanRequests.receiptId })
+      .from(employeeLoanRequests)
+      .where(eq(employeeLoanRequests.id, input.id))
+      .limit(1);
+    if (!preview) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء طلب السلفة",
+          why: "طلب السلفة غير موجود ضمن السجلات المتاحة",
+          doThis: "حدّث قائمة السلف واختر الطلب من فرعه الصحيح",
+        }),
+      });
+    }
+
+    // ترتيب الأقفال: receipts أولاً ثم employeeLoanRequests لمطابقة مسار اعتماد/رفض السندات
+    let linkedReceipt: {
+      id: number;
+      status: string;
+      approvalStatus: string;
+      voucherNumber: string | null;
+      description: string | null;
+    } | null = null;
+    if (preview.receiptId != null) {
+      const [r] = await tx
+        .select({
+          id: receipts.id,
+          status: receipts.status,
+          approvalStatus: receipts.approvalStatus,
+          voucherNumber: receipts.voucherNumber,
+          description: receipts.description,
+        })
+        .from(receipts)
+        .where(eq(receipts.id, Number(preview.receiptId)))
+        .for("update")
+        .limit(1);
+      linkedReceipt = r ?? null;
+    }
+
     const [request] = await tx
       .select()
       .from(employeeLoanRequests)
@@ -488,6 +528,19 @@ export async function cancelEmployeeLoanRequest(
         }),
       });
     }
+    if (
+      request.receiptId != null &&
+      Number(request.receiptId) !== Number(preview.receiptId ?? 0)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّرت حالة سند الصرف المرتبط بالطلب",
+          why: "تم إنشاء أو تعديل سند صرف للطلب أثناء محاولة الإلغاء",
+          doThis: "حدّث القائمة وأعد المحاولة",
+        }),
+      });
+    }
     assertRequestBranch(actor, Number(request.branchId));
     if (request.status === "CANCELLED") {
       return { id: input.id, status: "CANCELLED" as const, replayed: true };
@@ -501,6 +554,34 @@ export async function cancelEmployeeLoanRequest(
           doThis: "إن صُرفت السلفة فاستخدم عكس سند الصرف أو تسوية السلفة المرتبطة بها",
         }),
       });
+    }
+    if (linkedReceipt) {
+      if (
+        linkedReceipt.status === "COMPLETED" ||
+        linkedReceipt.approvalStatus === "APPROVED"
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "لا يمكن إلغاء طلب السلفة",
+            why: `الطلب مرتبط بسند صرف منفّذ أو معتمد (${linkedReceipt.voucherNumber ?? `#${linkedReceipt.id}`})`,
+            doThis: "عكس سند الصرف من شاشة السندات قبل إلغاء الطلب",
+          }),
+        });
+      }
+      if (
+        linkedReceipt.status === "PENDING" &&
+        linkedReceipt.approvalStatus === "PENDING_APPROVAL"
+      ) {
+        await tx
+          .update(receipts)
+          .set({
+            status: "FAILED",
+            approvalStatus: "REJECTED",
+            description: `${linkedReceipt.description ?? `صرف سلفة موظف #${request.id}`} — [أُلغي طلب السلفة]`,
+          })
+          .where(eq(receipts.id, Number(linkedReceipt.id)));
+      }
     }
     const [updated] = await tx
       .update(employeeLoanRequests)
@@ -691,6 +772,111 @@ export async function getEmployeeLoanDisbursementReadiness(
       }
       throw error;
     }
+  });
+}
+
+const ADVANCE_IDEMPOTENCY_BASE_MAX = 88;
+
+export function matchesAdvanceLoanClientRequestId(
+  sourceClientRequestId: string,
+  requestClientRequestId: string | null | undefined,
+): boolean {
+  if (!requestClientRequestId) return false;
+  const trimmed = requestClientRequestId.trim();
+  if (!trimmed) return false;
+  if (sourceClientRequestId === trimmed) return true;
+  const safeBase =
+    trimmed.length > ADVANCE_IDEMPOTENCY_BASE_MAX
+      ? trimmed.slice(0, ADVANCE_IDEMPOTENCY_BASE_MAX)
+      : trimmed;
+  return sourceClientRequestId.startsWith(`${safeBase}:retry:`);
+}
+
+/**
+ * تخصيص مفتاح `sourceClientRequestId` غير متصادم في `idempotencyKeys` لعملية `voucher.create`:
+ * إذا كان المفتاح الأساسي محجوزاً لسند مرفوض/فاشل/معكوس سابق، يشتق مفتاحاً فريداً جديداً
+ * (`:retry:<priorReceiptId>`) لتمكين إعادة الصرف أو الصرف المباشر دون ER_DUP_ENTRY.
+ */
+export async function allocateAdvanceVoucherClientRequestIdTx(
+  tx: Tx,
+  baseKey: string,
+): Promise<string> {
+  const trimmed = baseKey.trim();
+  if (!trimmed) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "مفتاح منع التكرار مفقود",
+        why: "تعذّر توليد مرجع سند السلفة بدون clientRequestId صالح",
+        doThis: "أعد إنشاء الطلب أو استخدم مسار معالجة السلف المنتهية",
+      }),
+    });
+  }
+  const safeBase =
+    trimmed.length > ADVANCE_IDEMPOTENCY_BASE_MAX
+      ? trimmed.slice(0, ADVANCE_IDEMPOTENCY_BASE_MAX)
+      : trimmed;
+  let candidate = trimmed.length > 112 ? safeBase : trimmed;
+
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const [existingKey] = await tx
+      .select({ refId: idempotencyKeys.refId })
+      .from(idempotencyKeys)
+      .where(
+        and(
+          eq(idempotencyKeys.operation, "voucher.create"),
+          eq(idempotencyKeys.clientRequestId, `ADVANCE:${candidate}`),
+        ),
+      )
+      .for("update")
+      .limit(1);
+
+    if (!existingKey) {
+      return candidate;
+    }
+
+    const [existingReceipt] = await tx
+      .select({
+        id: receipts.id,
+        status: receipts.status,
+        approvalStatus: receipts.approvalStatus,
+        voucherNumber: receipts.voucherNumber,
+      })
+      .from(receipts)
+      .where(eq(receipts.id, Number(existingKey.refId)))
+      .for("share")
+      .limit(1);
+
+    if (
+      existingReceipt &&
+      existingReceipt.status !== "FAILED" &&
+      existingReceipt.status !== "REVERSED" &&
+      existingReceipt.approvalStatus !== "REJECTED"
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "يوجد سند صرف نشط مرتبط بهذا الطلب",
+          why: `السند ${existingReceipt.voucherNumber ?? `#${existingReceipt.id}`} ما زال بحالة (${existingReceipt.status}/${existingReceipt.approvalStatus})`,
+          doThis: "راجع السند في شاشة السندات قبل إعادة محاولة الصرف",
+        }),
+      });
+    }
+
+    const priorRefId = Number(existingKey.refId);
+    candidate =
+      attempt === 0
+        ? `${safeBase}:retry:${priorRefId}`
+        : `${safeBase}:retry:${priorRefId}:${attempt}`;
+  }
+
+  throw new TRPCError({
+    code: "CONFLICT",
+    message: appErrorMessage({
+      what: "تعذّر تخصيص مفتاح صرف فريد للسلفة",
+      why: "تجاوز الطلب عدد المحاولات المسموح به لإعادة إنشاء السند",
+      doThis: "أنشئ طلب سلفة جديداً أو راجع السجل المالي للطلب",
+    }),
   });
 }
 
@@ -934,7 +1120,10 @@ async function replayDisbursedLoanRequestTx(
       systemRequest,
       receipt.referenceNumber,
     ) ||
-    systemRequest.sourceClientRequestId !== request.clientRequestId ||
+    !matchesAdvanceLoanClientRequestId(
+      systemRequest.sourceClientRequestId,
+      request.clientRequestId,
+    ) ||
     systemRequest.employeeId !== Number(request.employeeId) ||
     systemRequest.branchId !== Number(request.branchId) ||
     !money(systemRequest.expectedAmount).eq(request.amount) ||
@@ -1114,6 +1303,29 @@ export async function disburseEmployeeLoan(
       }
     }
 
+    let lockedLinkedReceipt: {
+      id: number;
+      status: string;
+      approvalStatus: string;
+      voucherNumber: string | null;
+      description: string | null;
+    } | null = null;
+    if (preview.receiptId != null) {
+      const [r] = await tx
+        .select({
+          id: receipts.id,
+          status: receipts.status,
+          approvalStatus: receipts.approvalStatus,
+          voucherNumber: receipts.voucherNumber,
+          description: receipts.description,
+        })
+        .from(receipts)
+        .where(eq(receipts.id, Number(preview.receiptId)))
+        .for("update")
+        .limit(1);
+      lockedLinkedReceipt = r ?? null;
+    }
+
     const capacity = await getEmployeeAdvanceCapacityTx(tx, {
       employeeId: Number(preview.employeeId),
       scopedBranchId: scopedBranch(actor),
@@ -1139,6 +1351,20 @@ export async function disburseEmployeeLoan(
       });
     }
     assertRequestBranch(actor, Number(lr.branchId));
+    if (
+      lr.status !== "DISBURSED" &&
+      lr.receiptId != null &&
+      Number(lr.receiptId) !== Number(preview.receiptId ?? 0)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّر السند المرتبط بطلب السلفة أثناء الصرف",
+          why: "تم إنشاء أو تعديل سند صرف لهذا الطلب بالتزامن",
+          doThis: "حدّث القائمة وأعد المحاولة",
+        }),
+      });
+    }
 
     if (lr.status === "DISBURSED") {
       return replayDisbursedLoanRequestTx(tx, lr, options?.cashBucket);
@@ -1238,21 +1464,41 @@ export async function disburseEmployeeLoan(
       .limit(1);
     const attachmentUrl = attDoc?.fileUrl ?? null;
 
-    if (lr.receiptId != null && !actorAuthority.isOwner) {
-      const [existingPending] = await tx
-        .select({ id: receipts.id, status: receipts.status, approvalStatus: receipts.approvalStatus })
-        .from(receipts)
-        .where(eq(receipts.id, Number(lr.receiptId)))
-        .for("share")
-        .limit(1);
-      if (existingPending && existingPending.status === "PENDING" && existingPending.approvalStatus === "PENDING_APPROVAL") {
-        return {
-          id,
-          advanceId: null,
-          receiptId: Number(existingPending.id),
-          status: "PENDING_APPROVAL" as const,
-          pendingApproval: true,
-          replayed: true,
+    let pendingReceiptToSupersede: {
+      id: number;
+      description: string | null;
+    } | null = null;
+    if (lr.receiptId != null && lockedLinkedReceipt) {
+      if (
+        lockedLinkedReceipt.status === "COMPLETED" ||
+        lockedLinkedReceipt.approvalStatus === "APPROVED"
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "السلفة مرتبطة بسند صرف مكتمل أو معتمد",
+            why: `السند ${lockedLinkedReceipt.voucherNumber ?? `#${lockedLinkedReceipt.id}`} منفّذ أو معتمد بالفعل`,
+            doThis: "حدّث قائمة السلف أو راجع السند من شاشة السندات",
+          }),
+        });
+      }
+      if (
+        lockedLinkedReceipt.status === "PENDING" &&
+        lockedLinkedReceipt.approvalStatus === "PENDING_APPROVAL"
+      ) {
+        if (!actorAuthority.isOwner) {
+          return {
+            id,
+            advanceId: null,
+            receiptId: Number(lockedLinkedReceipt.id),
+            status: "PENDING_APPROVAL" as const,
+            pendingApproval: true,
+            replayed: true,
+          };
+        }
+        pendingReceiptToSupersede = {
+          id: Number(lockedLinkedReceipt.id),
+          description: lockedLinkedReceipt.description,
         };
       }
     }
@@ -1293,7 +1539,23 @@ export async function disburseEmployeeLoan(
       });
     }
 
-    const sourceClientRequestId = String(lr.clientRequestId);
+    if (pendingReceiptToSupersede) {
+      await tx
+        .update(receipts)
+        .set({
+          status: "FAILED",
+          approvalStatus: "REJECTED",
+          approvedBy: actor.userId,
+          approvedAt: new Date(),
+          description: `${pendingReceiptToSupersede.description ?? `صرف سلفة موظف #${lr.id}`} — [استُبدل بصرف المالك المباشر]`,
+        })
+        .where(eq(receipts.id, pendingReceiptToSupersede.id));
+    }
+
+    const sourceClientRequestId = await allocateAdvanceVoucherClientRequestIdTx(
+      tx,
+      String(lr.clientRequestId),
+    );
 
     if (requiresPendingApproval) {
       const voucherNumber = await nextVoucherNumber(tx, "PAYMENT", branchId);

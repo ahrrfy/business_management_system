@@ -140,7 +140,7 @@ export function EmployeeEnterpriseOperationsTab({
   const [expiredTarget, setExpiredTarget] =
     useState<ExpiredAdvanceTarget | null>(null);
   const loanRequestIdRef = useRef(newClientRequestId());
-  const effectiveUserId = currentUserId ?? me.data?.id;
+  const effectiveUserId = me.data?.id ?? currentUserId;
   const isOwner = me.data?.isOwner === true;
   const advanceCapacity = advanceCapacityQ.data?.capacity;
   const loanMaxAvailable = D(advanceCapacity?.maxAvailable ?? 0);

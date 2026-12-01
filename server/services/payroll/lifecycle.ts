@@ -265,11 +265,16 @@ export async function approveRun(id: number, actor: Actor) {
       run.period,
       { employeeIds: sourceEmployeeIds, lock: true },
     );
-    const pendingAdvanceReceipts = await listPendingAdvanceReceiptsForPeriodTx(
-      tx,
-      run.period,
-      { employeeIds: sourceEmployeeIds },
+    const linkedReceiptIds = new Set(
+      unmaterializedLoans
+        .map((l) => l.receiptId)
+        .filter((rid): rid is number => rid != null),
     );
+    const pendingAdvanceReceipts = (
+      await listPendingAdvanceReceiptsForPeriodTx(tx, run.period, {
+        employeeIds: sourceEmployeeIds,
+      })
+    ).filter((r) => !linkedReceiptIds.has(r.receiptId));
     if (unmaterializedLoans.length > 0 || pendingAdvanceReceipts.length > 0) {
       const summaryParts: string[] = [];
       if (unmaterializedLoans.length > 0) {

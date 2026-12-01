@@ -298,23 +298,15 @@ export default function EmployeeAdvances() {
     enabled: can("branches.list"),
   });
 
+  const ignorePeriodFilter = status === "LEGACY_UNCLASSIFIED" || status === "EXPIRED";
   const listInput = useMemo(
     () => ({
-      status: (status || undefined) as
-        | "ACTIVE"
-        | "PENDING_APPROVAL"
-        | "APPROVED"
-        | "REJECTED"
-        | "EXPIRED"
-        | "LEGACY_UNCLASSIFIED"
-        | "SETTLED"
-        | "CANCELLED"
-        | undefined,
+      status: (status || undefined) as Exclude<typeof status, ""> | undefined,
       employeeId: empFilter ? Number(empFilter) : undefined,
       branchId: effectiveBranchId,
-      period: period || undefined,
+      period: ignorePeriodFilter ? undefined : period || undefined,
     }),
-    [status, empFilter, effectiveBranchId, period],
+    [status, empFilter, effectiveBranchId, period, ignorePeriodFilter],
   );
   const listQ = trpc.payroll.advancesList.useQuery(listInput, {
     enabled: can("payroll.advancesList"),
@@ -483,29 +475,50 @@ export default function EmployeeAdvances() {
           const canDisburseReq = can("hrEnterprise.loans.disburse", canGrant);
           const busyReq =
             cancelRequestM.isPending || reviewRequestM.isPending;
+          const canApproveSelfOrOther =
+            isOwner || (me.data?.id != null && Number(r.createdBy) !== Number(me.data.id));
           return (
             <div className="flex flex-wrap items-center gap-2">
-              {r.status === "PENDING_APPROVAL" && canReviewReq && (
-                <button
-                  type="button"
-                  className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-1"
-                  disabled={busyReq}
-                  onClick={async () => {
-                    const ok = await confirm({
-                      title: `اعتماد طلب سلفة ${r.employeeName}`,
-                      description: `اعتماد سلفة بمبلغ ${iqd(r.amount)} د.ع تمهيداً لصرفها؟`,
-                      confirmText: "اعتماد الطلب",
-                    });
-                    if (ok) {
-                      reviewRequestM.mutate({
-                        id: r.requestId!,
-                        action: "APPROVE",
+              {r.status === "PENDING_APPROVAL" && canReviewReq && canApproveSelfOrOther && (
+                <>
+                  <button
+                    type="button"
+                    className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-1"
+                    disabled={busyReq}
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: `اعتماد طلب سلفة ${r.employeeName}`,
+                        description: `اعتماد سلفة بمبلغ ${iqd(r.amount)} د.ع تمهيداً لصرفها؟`,
+                        confirmText: "اعتماد الطلب",
                       });
-                    }
-                  }}
-                >
-                  <Check className="size-3.5" aria-hidden /> موافقة
-                </button>
+                      if (ok) reviewRequestM.mutate({ id: r.requestId!, action: "APPROVE" });
+                    }}
+                  >
+                    <Check className="size-3.5" aria-hidden /> موافقة
+                  </button>
+                  <button
+                    type="button"
+                    className="text-xs text-destructive font-medium hover:underline inline-flex items-center gap-1"
+                    disabled={busyReq}
+                    onClick={async () => {
+                      const ok = await confirm({
+                        variant: "danger",
+                        title: `رفض طلب سلفة ${r.employeeName}`,
+                        description: `رفض طلب السلفة بمبلغ ${iqd(r.amount)} د.ع؟`,
+                        confirmText: "رفض الطلب",
+                      });
+                      if (ok) {
+                        reviewRequestM.mutate({
+                          id: r.requestId!,
+                          action: "REJECT",
+                          rejectionReason: "تم الرفض من الإدارة",
+                        });
+                      }
+                    }}
+                  >
+                    <X className="size-3.5" aria-hidden /> رفض
+                  </button>
+                </>
               )}
               {r.status === "APPROVED" && canDisburseReq && (
                 <button
@@ -710,10 +723,17 @@ export default function EmployeeAdvances() {
                   <Input
                     type="month"
                     className="h-9 w-36"
-                    value={period}
+                    value={ignorePeriodFilter ? "" : period}
                     onChange={(event) => setPeriod(event.target.value)}
                     aria-label="شهر السلف"
-                    disabled={status === "LEGACY_UNCLASSIFIED"}
+                    disabled={ignorePeriodFilter}
+                    title={
+                      status === "EXPIRED"
+                        ? "يعرض جميع طلبات الأشهر السابقة المنتهية"
+                        : status === "LEGACY_UNCLASSIFIED"
+                          ? "السجلات التاريخية غير مقيدة بشهر"
+                          : undefined
+                    }
                   />
                 </FilterField>
                 <FilterField label="الحالة">

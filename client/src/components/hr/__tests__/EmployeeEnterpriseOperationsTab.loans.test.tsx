@@ -213,4 +213,23 @@ describe("EmployeeEnterpriseOperationsTab loans lifecycle visibility", () => {
     expect(buttons).not.toContain("موافقة");
     expect(buttons).not.toContain("رفض");
   });
+
+  it("prefers authenticated me.data.id over mismatched currentUserId prop for Maker-Checker guard", () => {
+    mocks.isOwner = false;
+    mocks.currentUserId = 7;
+    act(() =>
+      root.render(
+        <EmployeeEnterpriseOperationsTab
+          employeeId={5}
+          branchId={1}
+          currentUserId={99}
+        />,
+      ),
+    );
+    const buttons = Array.from(container.querySelectorAll("button")).map((b) =>
+      b.textContent?.trim(),
+    );
+    expect(buttons).not.toContain("موافقة");
+    expect(buttons).not.toContain("رفض");
+  });
 });

@@ -250,13 +250,19 @@ export default function Payroll() {
     { period: run?.period ?? "" },
     { enabled: ownerAccess && isDraft && !!run?.period },
   );
+  const preflightPendingCount =
+    (preflightQ.data?.pendingLoanRequests.length ?? 0) +
+    (preflightQ.data?.pendingAdvanceReceipts.length ?? 0);
   const advancePreflightBlocking =
     isDraft &&
-    Boolean(
-      preflightQ.data &&
-        (preflightQ.data.pendingLoanRequests.length > 0 ||
-          preflightQ.data.pendingAdvanceReceipts.length > 0),
-    );
+    (preflightQ.isLoading ||
+      preflightQ.isError ||
+      preflightPendingCount > 0);
+  const advancePreflightTitle = preflightQ.isLoading
+    ? "جارٍ فحص جاهزية السلف قبل اعتماد الاستحقاق"
+    : preflightQ.isError
+      ? "تعذّر فحص جاهزية السلف — أعد المحاولة قبل اعتماد الاستحقاق"
+      : "توجد طلبات أو سندات سلف غير مصروفة/معلقة لهذا الشهر — قم بصرفها أو إلغائها أولاً";
   const openSalaryObligations = (run?.obligations ?? []).filter((obligation) =>
     obligation.kind === "SALARY_NET" &&
     Number(obligation.revisionNo) === Number(run?.revisionNo ?? -1) &&
@@ -722,7 +728,7 @@ export default function Payroll() {
                   variant="outline"
                   size="sm"
                   disabled
-                  title="توجد طلبات أو سندات سلف غير مصروفة/معلقة لهذا الشهر — قم بصرفها أو إلغائها أولاً"
+                  title={advancePreflightTitle}
                 >
                   <Check className="size-4" /> اعتماد الاستحقاق
                 </Button>

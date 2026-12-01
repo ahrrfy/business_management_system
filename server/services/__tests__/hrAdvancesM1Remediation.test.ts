@@ -16,6 +16,7 @@ import {
   resolveExpiredLoanRequest,
 } from "../advances";
 import {
+  cancelEmployeeLoanRequest,
   disburseEmployeeLoan,
   requestAndDisburseEmployeeLoan,
   requestEmployeeLoan,
@@ -356,5 +357,196 @@ describe("M1 HR Advances Lifecycle, Payroll Guards & Expired Remediation (F2-F5)
     );
     const diffsAfterWaive = await reconcileEmployeeAdvances();
     expect(diffsAfterWaive).toHaveLength(0);
+  });
+
+  it("F5 extended: covers REISSUE_CURRENT_PERIOD, DISBURSE_LATE (TREASURY & DRAWER), and post-completion non-owner/CANCEL guards", async () => {
+    const d = db();
+    // بذرة وردية مفتوحة للمالك لاختبار DISBURSE_LATE من الدرج مع عهدة نقدية ابتدائية
+    const [shiftRes] = await d.insert(s.shifts).values({
+      branchId: 1,
+      userId: 1,
+      status: "OPEN",
+      openingBalance: "500000.00",
+    });
+    const ownerShiftId = Number(shiftRes.insertId);
+    await d.insert(s.receipts).values({
+      branchId: 1,
+      shiftId: ownerShiftId,
+      direction: "IN",
+      cashBucket: "DRAWER",
+      amount: "500000.00",
+      paymentMethod: "CASH",
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      referenceNumber: "M1-DRAWER-SEED",
+      createdBy: 1,
+    });
+
+    const novReissue = await requestEmployeeLoan(managerActor, {
+      employeeId: 5,
+      amount: "30000.00",
+      reason: "سلفة لإعادة الإصدار",
+      clientRequestId: "m1-ext-reissue-src",
+    });
+    const novLateTreasury = await requestEmployeeLoan(managerActor, {
+      employeeId: 5,
+      amount: "40000.00",
+      reason: "سلفة للصرف المتأخر خزينة",
+      clientRequestId: "m1-ext-late-treasury",
+    });
+    await reviewEmployeeLoanRequest(ownerActor, {
+      id: novLateTreasury.id,
+      action: "APPROVE",
+    });
+    const novLateDrawer = await requestEmployeeLoan(managerActor, {
+      employeeId: 32,
+      amount: "25000.00",
+      reason: "سلفة للصرف المتأخر درج",
+      clientRequestId: "m1-ext-late-drawer",
+    });
+    await reviewEmployeeLoanRequest(ownerActor, {
+      id: novLateDrawer.id,
+      action: "APPROVE",
+    });
+
+    vi.setSystemTime(new Date("2026-12-01T10:00:00Z"));
+
+    // 1. REISSUE_CURRENT_PERIOD
+    const reissued = await resolveExpiredLoanRequest(managerActor, {
+      loanRequestId: novReissue.id,
+      action: "REISSUE_CURRENT_PERIOD",
+      reason: "إعادة إصدار لشهر ديسمبر",
+      clientRequestId: "m1-ext-reissue-key",
+    });
+    expect(reissued.status).toBe("PENDING");
+    expect(reissued.payrollPeriod).toBe("2026-12");
+
+    // لا يجوز استدعاء CANCEL بعد REISSUE_CURRENT_PERIOD
+    await expect(
+      resolveExpiredLoanRequest(managerActor, {
+        loanRequestId: novReissue.id,
+        action: "CANCEL",
+        reason: "إلغاء لاحق غير صالح",
+        clientRequestId: "m1-ext-cancel-after-reissue",
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    // 2. DISBURSE_LATE من TREASURY بصيغة OTHER_DEDUCTION
+    const lateTreasuryRes = await resolveExpiredLoanRequest(ownerActor, {
+      loanRequestId: novLateTreasury.id,
+      action: "DISBURSE_LATE",
+      reason: "صرف متأخر من الخزينة بإقرار المالك",
+      cashBucket: "TREASURY",
+      targetMode: "OTHER_DEDUCTION",
+      clientRequestId: "m1-ext-late-t-key",
+    });
+    expect(lateTreasuryRes.status).toBe("DISBURSED");
+
+    // رفض غير المالك حتى بعد التنفيذ بنفس المفتاح
+    await expect(
+      resolveExpiredLoanRequest(managerActor, {
+        loanRequestId: novLateTreasury.id,
+        action: "DISBURSE_LATE",
+        reason: "صرف متأخر من الخزينة بإقرار المالك",
+        cashBucket: "TREASURY",
+        targetMode: "OTHER_DEDUCTION",
+        clientRequestId: "m1-ext-late-t-key",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // 3. DISBURSE_LATE من DRAWER بصيغة CURRENT_PERIOD_SALARY_ADVANCE
+    const lateDrawerRes = await resolveExpiredLoanRequest(ownerActor, {
+      loanRequestId: novLateDrawer.id,
+      action: "DISBURSE_LATE",
+      reason: "صرف متأخر من الدرج كسلفة شهر جاري",
+      cashBucket: "DRAWER",
+      targetMode: "CURRENT_PERIOD_SALARY_ADVANCE",
+      clientRequestId: "m1-ext-late-d-key",
+    });
+    expect(lateDrawerRes.status).toBe("DISBURSED");
+
+    const diffs = await reconcileEmployeeAdvances();
+    expect(diffs).toHaveLength(0);
+  });
+
+  it("F2/F4 lifecycle: closes PENDING_APPROVAL receipt on cancel and supersedes it on Owner disburse without ER_DUP_ENTRY", async () => {
+    const d = db();
+    // وردية للمدير لإنشاء سند معلق (عند تفعيل قيد المبلغ/الاعتماد)
+    const [mgrShift] = await d.insert(s.shifts).values({
+      branchId: 1,
+      userId: 2,
+      status: "OPEN",
+      openingBalance: "500000.00",
+    });
+    await d.insert(s.receipts).values({
+      branchId: 1,
+      shiftId: Number(mgrShift.insertId),
+      direction: "IN",
+      cashBucket: "DRAWER",
+      amount: "500000.00",
+      paymentMethod: "CASH",
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      referenceNumber: "M1-MGR-DRAWER-SEED",
+      createdBy: 2,
+    });
+
+    const reqApprove = await requestEmployeeLoan(managerActor, {
+      employeeId: 5,
+      amount: "100000.00",
+      reason: "طلب يمر بسند معلق ثم يصرفه المالك",
+      clientRequestId: "m1-pending-supersede",
+    });
+    await reviewEmployeeLoanRequest(ownerActor, {
+      id: reqApprove.id,
+      action: "APPROVE",
+    });
+    // محاكاة صرف غير مالك يتجاوز الحد (إنشاء سند PENDING_APPROVAL وربطه بالطلب)
+    const pendingRes = await disburseEmployeeLoan(managerActor, reqApprove.id, {
+      cashBucket: "DRAWER",
+    });
+    if ("pendingApproval" in pendingRes && pendingRes.pendingApproval) {
+      // صرف المالك المباشر يستبدل السند المعلق بلا ER_DUP_ENTRY
+      const ownerDisb = await disburseEmployeeLoan(ownerActor, reqApprove.id, {
+        cashBucket: "TREASURY",
+      });
+      expect(ownerDisb.status).toBe("DISBURSED");
+      const [oldReceipt] = await d
+        .select()
+        .from(s.receipts)
+        .where(eq(s.receipts.id, pendingRes.receiptId!));
+      expect(oldReceipt.status).toBe("FAILED");
+      expect(oldReceipt.approvalStatus).toBe("REJECTED");
+    }
+
+    // إلغاء طلب مرتبط بسند معلق يغلق السند ولا يحجب approveRun
+    const reqCancel = await requestEmployeeLoan(managerActor, {
+      employeeId: 32,
+      amount: "90000.00",
+      reason: "طلب يُلغى مع سند معلق",
+      clientRequestId: "m1-pending-cancel",
+    });
+    await reviewEmployeeLoanRequest(ownerActor, {
+      id: reqCancel.id,
+      action: "APPROVE",
+    });
+    const pendingCancelRes = await disburseEmployeeLoan(managerActor, reqCancel.id, {
+      cashBucket: "DRAWER",
+    });
+    if ("pendingApproval" in pendingCancelRes && pendingCancelRes.pendingApproval) {
+      await cancelEmployeeLoanRequest(managerActor, {
+        id: reqCancel.id,
+        reason: "إلغاء الطلب والسند المعلق",
+      });
+      const [closedReceipt] = await d
+        .select()
+        .from(s.receipts)
+        .where(eq(s.receipts.id, pendingCancelRes.receiptId!));
+      expect(closedReceipt.status).toBe("FAILED");
+      expect(closedReceipt.approvalStatus).toBe("REJECTED");
+    }
+
+    const preflight = await getPayrollPreflightReadiness("2026-11", ownerActor);
+    expect(preflight.hasBlockers).toBe(false);
   });
 });
