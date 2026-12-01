@@ -369,7 +369,7 @@ export async function generatePayroll(period: string, actor: Actor) {
     const pendingTerminations = await listPendingTerminationsForPeriodTx(
       tx,
       periodEndYmd,
-      { employeeIds: emps.map((e) => Number(e.id)), lockShare: true },
+      { employeeIds: emps.map((e) => Number(e.id)), lockShare: false },
     );
     if (pendingTerminations.length > 0) {
       const summary = pendingTerminations

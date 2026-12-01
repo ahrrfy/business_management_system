@@ -285,6 +285,18 @@ describe("M2 HR Termination & Zero-Attendance Exempt Guards (F6)", () => {
   });
 
   it("F6.2 (stale draft): completing month-M termination after M+1 draft exists flags preflightReadiness and blocks approveRun", async () => {
+    const d = db();
+    await d.insert(s.leaveRequests).values({
+      employeeId: 38,
+      leaveType: "unpaid",
+      fromDate: "2026-11-01",
+      toDate: "2026-11-30",
+      days: 30,
+      paid: false,
+      status: "approved",
+      decidedBy: 1,
+    });
+
     const draft = await generatePayroll("2026-11", ownerActor);
     expect(draft.status).toBe("draft");
     expect(draft.items?.some((it) => Number(it.employeeId) === 37)).toBe(true);

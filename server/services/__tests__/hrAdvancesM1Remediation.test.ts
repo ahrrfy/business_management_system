@@ -333,20 +333,22 @@ describe("M1 HR Advances Lifecycle, Payroll Guards & Expired Remediation (F2-F5)
     expect(settledAdv.status).toBe("SETTLED");
     expect(settledAdv.remaining).toBe("0.00");
 
-    // التحقق من مسار إعفاء استرداد منتهي (waiver) قبل التسوية
-    const novWaiverReq = await requestEmployeeLoan(managerActor, {
+    // التحقق من مسار إعفاء استرداد منتهي (waiver) لطلب منتهي من 2026-11 بعد اعتماد مسيّر ديسمبر
+    const [novWaiverRes] = await d.insert(s.employeeLoanRequests).values({
       employeeId: 32,
+      branchId: 1,
       amount: "10000.00",
-      reason: "طلب للاختبار العكسي",
+      installmentsCount: 1,
+      monthlyDeduction: "10000.00",
+      payrollPeriod: "2026-11",
       clientRequestId: "m1-f5-waive-src",
+      reason: "طلب للاختبار العكسي",
+      status: "PENDING",
+      createdById: managerActor.userId,
     });
-    // نُعيد تعيينه إلى 2026-11 لمحاكاة انتهاء الشهر
-    await d
-      .update(s.employeeLoanRequests)
-      .set({ payrollPeriod: "2026-11" })
-      .where(eq(s.employeeLoanRequests.id, novWaiverReq.id));
+    const novWaiverReqId = Number(novWaiverRes.insertId);
     const recWaive = await resolveExpiredLoanRequest(ownerActor, {
-      loanRequestId: novWaiverReq.id,
+      loanRequestId: novWaiverReqId,
       action: "RECOVER_HANDED_CASH",
       reason: "إثبات مسبق ثم إعفاء الموظف من الاستقطاع",
       clientRequestId: "m1-f5-waive-rec",
@@ -409,7 +411,7 @@ describe("M1 HR Advances Lifecycle, Payroll Guards & Expired Remediation (F2-F5)
       action: "APPROVE",
     });
 
-    vi.setSystemTime(new Date("2026-12-01T10:00:00Z"));
+    vi.setSystemTime(new Date("2026-12-05T10:00:00Z"));
 
     // 1. REISSUE_CURRENT_PERIOD
     const reissued = await resolveExpiredLoanRequest(managerActor, {

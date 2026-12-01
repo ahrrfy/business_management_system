@@ -1170,6 +1170,18 @@ describe("promotionService — إنهاء الخدمة (تسوية بفصل مه
       net: "500.00",
     });
 
+    await db().insert(s.receipts).values({
+      branchId: 1,
+      direction: "IN",
+      amount: "500.00",
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      referenceNumber: "TEST-TERMINATION-RACE-FUND",
+      createdBy: 3,
+    });
+
     const outcomes = await Promise.allSettled([
       approveRun(93, MANAGER_B),
       completeTermination(termination!.id, MANAGER_A),

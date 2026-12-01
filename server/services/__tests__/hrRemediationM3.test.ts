@@ -68,6 +68,7 @@ async function resetDb() {
 }
 
 const ownerActor: Actor = { userId: 1, branchId: 1, role: "admin", isOwner: true };
+const managerActor: Actor = { userId: 2, branchId: 1, role: "manager", isOwner: false };
 
 async function seedBase() {
   const d = db();
@@ -82,6 +83,15 @@ async function seedBase() {
       role: "admin",
       branchId: 1,
       isOwner: true,
+      isActive: true,
+    },
+    {
+      id: 2,
+      openId: "m3-manager",
+      name: "مدير الفرع",
+      role: "manager",
+      branchId: 1,
+      isOwner: false,
       isActive: true,
     },
   ]);
@@ -148,6 +158,7 @@ describe("M3 HR & Payroll Remediation Integration (DB)", () => {
       },
     ]);
 
+    vi.setSystemTime(new Date("2026-11-28T10:00:00.000Z"));
     await requestAndDisburseEmployeeLoan(
       ownerActor,
       {
@@ -166,6 +177,7 @@ describe("M3 HR & Payroll Remediation Integration (DB)", () => {
     });
     await payRun(runId, ownerActor, { paymentMethod: "CASH", cashBucket: "TREASURY" });
 
+    vi.setSystemTime(new Date("2026-12-01T10:00:00.000Z"));
     const items = await d
       .select()
       .from(s.payrollItems)
@@ -231,7 +243,7 @@ describe("M3 HR & Payroll Remediation Integration (DB)", () => {
         settlementEvidenceNote: "وثيقة إنهاء خدمة موقعة نهاية شهر 10",
         zeroAmountsAttested: true,
       },
-      ownerActor,
+      managerActor,
     );
 
     const terms = await d

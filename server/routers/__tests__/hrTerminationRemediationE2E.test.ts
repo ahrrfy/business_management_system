@@ -1699,6 +1699,18 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
       status: "OPEN",
       openingBalance: "250000.00",
     });
+    const novDraft = await ownerCaller.payroll.generate({ period: "2026-11" });
+    await ownerCaller.payroll.approve({
+      id: Number(novDraft!.id),
+      confirmedZeroAttendanceEmployeeIds: [EMP_37_ID],
+    });
+    await ownerCaller.payroll.pay({
+      id: Number(novDraft!.id),
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+    });
+
+    // Seed expired 2026-11 loan after 2026-11 payroll.pay so approveRun is not blocked by an un-disbursed request
     const [loanRes] = await db().insert(s.employeeLoanRequests).values({
       employeeId: EMP_5_ID,
       branchId: 1,
@@ -1710,17 +1722,6 @@ describe("HR Termination & Post-Operation Remediation E2E (Layer 2)", () => {
       reason: "سلفة متأخرة من الدرج",
       status: "APPROVED",
       createdById: NON_OWNER_HR_ID,
-    });
-
-    const novDraft = await ownerCaller.payroll.generate({ period: "2026-11" });
-    await ownerCaller.payroll.approve({
-      id: Number(novDraft!.id),
-      confirmedZeroAttendanceEmployeeIds: [EMP_37_ID],
-    });
-    await ownerCaller.payroll.pay({
-      id: Number(novDraft!.id),
-      paymentMethod: "CASH",
-      cashBucket: "TREASURY",
     });
 
     vi.setSystemTime(new Date("2026-12-02T10:00:00Z"));
