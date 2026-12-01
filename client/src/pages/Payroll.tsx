@@ -164,6 +164,24 @@ export default function Payroll() {
   const [genOpen, setGenOpen] = useState(false);
   const [genPeriod, setGenPeriod] = useState(thisMonth());
   const [payOpen, setPayOpen] = useState(false);
+  const [zeroExemptConfirmation, setZeroExemptConfirmation] = useState<{
+    runId: number | null;
+    ids: number[];
+  }>({ runId: null, ids: [] });
+  const activeRunId = run?.id ? Number(run.id) : null;
+  const confirmedZeroExemptIds =
+    zeroExemptConfirmation.runId === activeRunId ? zeroExemptConfirmation.ids : [];
+  const toggleZeroExemptEmployee = (employeeId: number, checked: boolean) => {
+    setZeroExemptConfirmation((prev) => {
+      const base = prev.runId === activeRunId ? prev.ids : [];
+      const next = checked
+        ? base.includes(employeeId)
+          ? base
+          : [...base, employeeId]
+        : base.filter((id) => id !== employeeId);
+      return { runId: activeRunId, ids: next };
+    });
+  };
 
   const refresh = async () => {
     await Promise.all([
@@ -186,19 +204,24 @@ export default function Payroll() {
         readinessWarnings?: {
           pendingLoanRequests?: unknown[];
           pendingAdvanceReceipts?: unknown[];
+          pendingTerminations?: unknown[];
+          zeroAttendanceExemptEmployees?: unknown[];
         };
       })?.readinessWarnings;
       const pendingAdvanceCount =
         (readinessWarnings?.pendingLoanRequests?.length ?? 0) +
         (readinessWarnings?.pendingAdvanceReceipts?.length ?? 0);
-      if (openCount > 0 || unmappedCount > 0 || pendingAdvanceCount > 0) {
+      const zeroExemptCount =
+        readinessWarnings?.zeroAttendanceExemptEmployees?.length ?? 0;
+      if (openCount > 0 || unmappedCount > 0 || pendingAdvanceCount > 0 || zeroExemptCount > 0) {
         const details: string[] = [];
         if (openCount > 0) details.push(`${openCount} موظف بأيام بلا انصراف`);
         if (unmappedCount > 0) details.push(`${unmappedCount} بصمة غير مربوطة بموظف`);
         if (pendingAdvanceCount > 0) details.push(`${pendingAdvanceCount} طلب/سند سلفة غير مصروف`);
+        if (zeroExemptCount > 0) details.push(`${zeroExemptCount} موظف راتب ثابت بصفر حضور`);
         notify.warn(
           `تم توليد مسوّدة المسيّر — ${details.join(" و ")}`,
-          "يُرجى مراجعة الحضور والسلف قبل اعتماد الاستحقاق.",
+          "يُرجى مراجعة الحضور والسلف وتأكيد الجاهزية قبل اعتماد الاستحقاق.",
         );
       } else {
         notify.ok("تم توليد مسوّدة المسيّر — راجع البنود والسلف قبل الاعتماد");
@@ -250,19 +273,32 @@ export default function Payroll() {
     { period: run?.period ?? "" },
     { enabled: ownerAccess && isDraft && !!run?.period },
   );
-  const preflightPendingCount =
+  const confirmedZeroExemptSet = new Set(confirmedZeroExemptIds);
+  const pendingAdvancePreflightCount =
     (preflightQ.data?.pendingLoanRequests.length ?? 0) +
     (preflightQ.data?.pendingAdvanceReceipts.length ?? 0);
+  const pendingTerminationCount = preflightQ.data?.pendingTerminations.length ?? 0;
+  const unconfirmedZeroExemptCount = (preflightQ.data?.zeroAttendanceExemptEmployees ?? []).filter(
+    (emp) => !confirmedZeroExemptSet.has(emp.employeeId),
+  ).length;
+  const preflightPendingCount =
+    pendingAdvancePreflightCount +
+    pendingTerminationCount +
+    unconfirmedZeroExemptCount;
   const advancePreflightBlocking =
     isDraft &&
     (preflightQ.isLoading ||
       preflightQ.isError ||
       preflightPendingCount > 0);
   const advancePreflightTitle = preflightQ.isLoading
-    ? "جارٍ فحص جاهزية السلف قبل اعتماد الاستحقاق"
+    ? "جارٍ فحص جاهزية المسيّر قبل اعتماد الاستحقاق"
     : preflightQ.isError
-      ? "تعذّر فحص جاهزية السلف — أعد المحاولة قبل اعتماد الاستحقاق"
-      : "توجد طلبات أو سندات سلف غير مصروفة/معلقة لهذا الشهر — قم بصرفها أو إلغائها أولاً";
+      ? "تعذّر فحص جاهزية المسيّر — أعد المحاولة قبل اعتماد الاستحقاق"
+      : pendingTerminationCount > 0
+        ? "توجد إجراءات إنهاء خدمة معلّقة — أكملها من شاشة الترقيات وإنهاء الخدمة أولاً"
+        : unconfirmedZeroExemptCount > 0
+          ? "يلزم تأكيد بقاء الموظفين المعفيين من الحضور بصفر بصمات على رأس العمل أولاً"
+          : "توجد طلبات أو سندات سلف غير مصروفة/معلقة لهذا الشهر — قم بصرفها أو إلغائها أولاً";
   const openSalaryObligations = (run?.obligations ?? []).filter((obligation) =>
     obligation.kind === "SALARY_NET" &&
     Number(obligation.revisionNo) === Number(run?.revisionNo ?? -1) &&
@@ -743,7 +779,7 @@ export default function Payroll() {
                         ? `${commissionBlock.title} — ${commissionBlock.body}`
                         : undefined
                   }
-                  onClick={async () => { if (!(await confirm({ variant: "warning", title: `اعتماد استحقاق رواتب ${run.period}`, description: "سيُثبّت مصروف الفترة والتزامات الصافي والضريبة والضمان ونهاية الخدمة بتاريخ نهاية الشهر، بلا حركة نقدية. تُقفل البنود وتُحفظ بصمات السياسة واللقطة.", confirmText: "اعتماد الاستحقاق" }))) return; approve.mutate({ id: Number(run.id) }); }}
+                  onClick={async () => { if (!(await confirm({ variant: "warning", title: `اعتماد استحقاق رواتب ${run.period}`, description: "سيُثبّت مصروف الفترة والتزامات الصافي والضريبة والضمان ونهاية الخدمة بتاريخ نهاية الشهر، بلا حركة نقدية. تُقفل البنود وتُحفظ بصمات السياسة واللقطة.", confirmText: "اعتماد الاستحقاق" }))) return; approve.mutate({ id: Number(run.id), confirmedZeroAttendanceEmployeeIds: confirmedZeroExemptIds.length > 0 ? confirmedZeroExemptIds : undefined }); }}
                   disabled={busy || !isOwner || commissionBlocking}
                 >
                   <Check className="size-4" /> اعتماد الاستحقاق
@@ -792,6 +828,8 @@ export default function Payroll() {
           enabled={ownerAccess && isDraft}
           mode="draft"
           onResolved={refresh}
+          confirmedZeroAttendanceEmployeeIds={confirmedZeroExemptIds}
+          onToggleZeroAttendanceEmployee={toggleZeroExemptEmployee}
         />
       )}
 

@@ -5,13 +5,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Payroll from "@/pages/Payroll";
 
 const mocks = vi.hoisted(() => ({
+  approveMutate: vi.fn(),
+  confirmResult: true,
   preflight: {
     data: {
       period: "2026-11",
       pendingLoanRequests: [] as unknown[],
       pendingAdvanceReceipts: [] as unknown[],
-      pendingTerminations: [] as unknown[],
-      zeroAttendanceExemptEmployees: [] as unknown[],
+      pendingTerminations: [] as Array<{
+        terminationId: number;
+        employeeId: number;
+        employeeName: string;
+        lastDay: string;
+      }>,
+      zeroAttendanceExemptEmployees: [] as Array<{
+        employeeId: number;
+        employeeName: string;
+        scheduledHours: string;
+        absentDays: number;
+      }>,
       hasBlockers: false,
     },
     isLoading: false,
@@ -83,7 +95,7 @@ vi.mock("@/lib/trpc", () => ({
       },
       preflightReadiness: { useQuery: () => mocks.preflight },
       generate: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
-      approve: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
+      approve: { useMutation: () => ({ mutate: mocks.approveMutate, isPending: false }) },
       cancel: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
       updateItem: { useMutation: () => ({ mutate: vi.fn(), isPending: false }) },
       legalSettings: { useQuery: () => ({ data: undefined }) },
@@ -113,8 +125,37 @@ vi.mock("@/components/payroll/BiometricReadinessBanner", () => ({
 vi.mock("@/components/payroll/HistoricalAttendanceAttestation", () => ({
   HistoricalAttendanceAttestation: () => null,
 }));
+vi.mock("@/lib/confirm", () => ({
+  confirm: vi.fn(async () => mocks.confirmResult),
+  confirmDelete: vi.fn(async () => true),
+}));
 vi.mock("@/components/payroll/PayrollPreflightBanner", () => ({
-  PayrollPreflightBanner: () => <div data-testid="preflight-banner" />,
+  PayrollPreflightBanner: ({
+    onToggleZeroAttendanceEmployee,
+    confirmedZeroAttendanceEmployeeIds,
+  }: {
+    onToggleZeroAttendanceEmployee?: (employeeId: number, checked: boolean) => void;
+    confirmedZeroAttendanceEmployeeIds?: number[];
+  }) => (
+    <div data-testid="preflight-banner">
+      {mocks.preflight.data?.zeroAttendanceExemptEmployees?.map((e) => (
+        <button
+          key={e.employeeId}
+          type="button"
+          data-testid={`toggle-exempt-${e.employeeId}`}
+          data-checked={String(Boolean(confirmedZeroAttendanceEmployeeIds?.includes(e.employeeId)))}
+          onClick={() =>
+            onToggleZeroAttendanceEmployee?.(
+              e.employeeId,
+              !confirmedZeroAttendanceEmployeeIds?.includes(e.employeeId),
+            )
+          }
+        >
+          تأكيد {e.employeeId}
+        </button>
+      ))}
+    </div>
+  ),
 }));
 vi.mock("@/components/ui/AppSelect", () => ({
   AppSelect: ({ children }: { children?: React.ReactNode }) => <select>{children}</select>,
@@ -208,5 +249,69 @@ describe("Payroll preflight fail-closed button gating", () => {
     };
     await act(async () => root.render(<Payroll />));
     expect(findApproveButton(host)?.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("blocks approve when pendingTerminations exist and gates zeroAttendanceExempt behind confirmation checkbox", async () => {
+    mocks.approveMutate.mockReset();
+    mocks.preflight = {
+      data: {
+        period: "2026-11",
+        pendingLoanRequests: [],
+        pendingAdvanceReceipts: [],
+        pendingTerminations: [
+          {
+            terminationId: 90,
+            employeeId: 40,
+            employeeName: "أحمد",
+            lastDay: "2026-11-20",
+          },
+        ],
+        zeroAttendanceExemptEmployees: [],
+        hasBlockers: true,
+      },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    };
+    await act(async () => root.render(<Payroll />));
+    expect(findApproveButton(host)?.hasAttribute("disabled")).toBe(true);
+
+    mocks.preflight = {
+      data: {
+        period: "2026-11",
+        pendingLoanRequests: [],
+        pendingAdvanceReceipts: [],
+        pendingTerminations: [],
+        zeroAttendanceExemptEmployees: [
+          {
+            employeeId: 37,
+            employeeName: "علي الباكستاني",
+            scheduledHours: "208.00",
+            absentDays: 26,
+          },
+        ],
+        hasBlockers: true,
+      },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    };
+    await act(async () => root.render(<Payroll />));
+    expect(findApproveButton(host)?.hasAttribute("disabled")).toBe(true);
+
+    const toggleBtn = host.querySelector('[data-testid="toggle-exempt-37"]') as HTMLButtonElement | null;
+    expect(toggleBtn).not.toBeNull();
+    await act(async () => {
+      toggleBtn!.click();
+    });
+    expect(findApproveButton(host)?.hasAttribute("disabled")).toBe(false);
+
+    await act(async () => {
+      findApproveButton(host)!.click();
+    });
+    expect(mocks.approveMutate).toHaveBeenCalledWith({
+      id: 10,
+      confirmedZeroAttendanceEmployeeIds: [37],
+    });
   });
 });

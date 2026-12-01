@@ -102,6 +102,7 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
       allowances: employees.allowances,
       hireDate: employees.hireDate,
       terminationDate: employees.terminationDate,
+      employmentStatus: employees.employmentStatus,
       workSchedule: employees.workSchedule,
       dayRates: employees.dayRates,
       attendanceExempt: employees.attendanceExempt,
@@ -115,7 +116,9 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
 
   let eligible = emps.filter((e) => {
     const hiredBeforeEnd = !e.hireDate || String(e.hireDate).slice(0, 10) <= `${p}-31`;
-    const notLeftBefore = !e.terminationDate || String(e.terminationDate).slice(0, 10) >= monthStart;
+    const notLeftBefore =
+      (e.employmentStatus !== "terminated" || !!e.terminationDate) &&
+      (!e.terminationDate || String(e.terminationDate).slice(0, 10) >= monthStart);
     return hiredBeforeEnd && notLeftBefore;
   });
 

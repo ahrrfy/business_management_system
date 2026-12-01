@@ -19,8 +19,14 @@ import {
   reopenPayrollAccrualTx,
   verifyApprovalSnapshotIfPresentTx,
 } from "./obligations";
+import { logAuditTx } from "../auditService";
 import { money } from "../money";
+import { periodAccrualDate } from "./helpers";
 import { getRun } from "./queries";
+import {
+  findZeroAttendanceExemptEmployeesTx,
+  listPendingTerminationsForPeriodTx,
+} from "./readinessChecks";
 import { assertPayrollActiveOwnerChecker } from "./settlement";
 import { decodeTerminationWageCoverage } from "./terminationCoverage";
 import { assertCommissionArtifactReadyForPayrollTx } from "../commissions/payrollReadiness";
@@ -73,7 +79,11 @@ async function currentPayrollSourceRead<T>(read: PromiseLike<T>): Promise<T> {
 }
 
 /** اعتماد الاستحقاق الشهري؛ لا نقد ولا إيصال في هذه المرحلة. */
-export async function approveRun(id: number, actor: Actor) {
+export async function approveRun(
+  id: number,
+  actor: Actor,
+  options?: { confirmedZeroAttendanceEmployeeIds?: number[] },
+) {
   const replayed = await withTx(async (tx) => {
     const [preview] = await tx
       .select()
@@ -306,6 +316,70 @@ export async function approveRun(id: number, actor: Actor) {
       currentBranchId:
         lockedEmployees.get(Number(item.employeeId))?.branchId ?? null,
     }));
+    const periodEndYmd = periodAccrualDate(run.period);
+    const pendingTerminations = await listPendingTerminationsForPeriodTx(
+      tx,
+      periodEndYmd,
+      { employeeIds: sourceEmployeeIds, lockShare: true },
+    );
+    if (pendingTerminations.length > 0) {
+      const summary = pendingTerminations
+        .slice(0, 3)
+        .map((t) => `${t.employeeName} (آخر يوم: ${t.lastDay})`)
+        .join("، ");
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن اعتماد مسيّر الرواتب",
+          why: `توجد ${pendingTerminations.length} إجراءات إنهاء خدمة معلّقة بتاريخ استحقاق ضمن أو قبل شهر ${run.period}: ${summary}${pendingTerminations.length > 3 ? "…" : ""}`,
+          doThis: "أكمل إجراءات إنهاء الخدمة المعلّقة من شاشة الترقيات وإنهاء الخدمة ثم أعد اعتماد المسيّر",
+        }),
+      });
+    }
+    const zeroExemptCandidates = currentItems
+      .filter((item) => money(item.gross).gt(0))
+      .map((item) => lockedEmployees.get(Number(item.employeeId)))
+      .filter((emp): emp is NonNullable<typeof emp> => emp != null);
+    const zeroAttendanceExempt = await findZeroAttendanceExemptEmployeesTx(
+      tx,
+      run.period,
+      zeroExemptCandidates,
+    );
+    if (zeroAttendanceExempt.length > 0) {
+      const confirmedSet = new Set(
+        (options?.confirmedZeroAttendanceEmployeeIds ?? []).map(Number),
+      );
+      const unconfirmed = zeroAttendanceExempt.filter(
+        (e) => !confirmedSet.has(e.employeeId),
+      );
+      if (unconfirmed.length > 0) {
+        const names = unconfirmed
+          .slice(0, 3)
+          .map((e) => `${e.employeeName} (غياب ${e.absentDays} يوم)`)
+          .join("، ");
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "يلزم تأكيد المالك لاعتماد موظفين معفيين من الحضور بصفر بصمات",
+            why: `الموظفون التالية أسماؤهم مسجلون براتب ثابت (إعفاء حضور) مع صفر ساعات حضور في ${run.period}: ${names}${unconfirmed.length > 3 ? "…" : ""}`,
+            doThis: "تحقق من بقائهم على رأس العمل وأشّر تأكيدهم في تنبيه الجاهزية أو أنهِ خدمتهم قبل الاعتماد",
+          }),
+        });
+      }
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId: actor.branchId },
+        {
+          action: "payroll.zeroAttendanceExempt.confirmed",
+          entityType: "payrollRun",
+          entityId: id,
+          newValue: {
+            period: run.period,
+            employees: zeroAttendanceExempt,
+          },
+        },
+      );
+    }
     if (items.length !== Number(run.employeeCount)) {
       throw new TRPCError({
         code: "CONFLICT",

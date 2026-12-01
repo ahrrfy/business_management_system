@@ -179,6 +179,17 @@ export function validateResolveExpiredLoanInput(
     });
   }
 
+  if (clientRequestId.length > 80) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "مفتاح منع التكرار طويل جداً",
+        why: `طول clientRequestId (${clientRequestId.length}) يتجاوز الحد الأقصى المسموح (80 حرفاً)`,
+        doThis: "أعد المحاولة بمفتاح طلب لا يتجاوز 80 حرفاً",
+      }),
+    });
+  }
+
   if (input.action === "DISBURSE_LATE" && !input.cashBucket) {
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -268,12 +279,18 @@ export async function listExpiredLoanRequests(
   });
 }
 
-async function assertNoLinkedCompletedOrPendingReceiptTx(
+type LockedLinkedReceipt = {
+  id: number;
+  status: string;
+  approvalStatus: string;
+  voucherNumber: string | null;
+};
+
+async function lockLinkedReceiptForExpiredRequestTx(
   tx: Tx,
-  receiptId: number | null,
-  allowCancelPendingVoucher: boolean,
-): Promise<void> {
-  if (receiptId == null) return;
+  previewReceiptId: number | null,
+): Promise<LockedLinkedReceipt | null> {
+  if (previewReceiptId == null) return null;
   const [linkedReceipt] = await tx
     .select({
       id: receipts.id,
@@ -282,39 +299,70 @@ async function assertNoLinkedCompletedOrPendingReceiptTx(
       voucherNumber: receipts.voucherNumber,
     })
     .from(receipts)
-    .where(eq(receipts.id, Number(receiptId)))
+    .where(eq(receipts.id, Number(previewReceiptId)))
     .for("update")
     .limit(1);
-  if (!linkedReceipt) return;
+  return linkedReceipt
+    ? {
+        id: Number(linkedReceipt.id),
+        status: String(linkedReceipt.status),
+        approvalStatus: String(linkedReceipt.approvalStatus),
+        voucherNumber: linkedReceipt.voucherNumber ?? null,
+      }
+    : null;
+}
+
+async function assertNoLinkedCompletedOrPendingReceiptTx(
+  tx: Tx,
+  lockedReceipt: LockedLinkedReceipt | null,
+  previewReceiptId: number | null,
+  lrReceiptId: number | null,
+  allowCancelPendingVoucher: boolean,
+): Promise<void> {
+  const normalizedPreviewId =
+    previewReceiptId == null ? null : Number(previewReceiptId);
+  const normalizedCurrentId =
+    lrReceiptId == null ? null : Number(lrReceiptId);
+  if (normalizedCurrentId !== normalizedPreviewId) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تغيّر السند المرتبط بطلب السلفة أثناء التنفيذ",
+        why: "تم ربط أو تعديل سند صرف للطلب بالتزامن مع المعالجة",
+        doThis: "حدّث قائمة السلف المنتهية وأعد المحاولة",
+      }),
+    });
+  }
+  if (!lockedReceipt) return;
   if (
-    linkedReceipt.status === "COMPLETED" ||
-    linkedReceipt.approvalStatus === "APPROVED"
+    lockedReceipt.status === "COMPLETED" ||
+    lockedReceipt.approvalStatus === "APPROVED"
   ) {
     throw new TRPCError({
       code: "CONFLICT",
       message: appErrorMessage({
         what: "لا يمكن معالجة الطلب المرتبط بسند صرف مكتمل",
-        why: `السند ${linkedReceipt.voucherNumber ?? `#${linkedReceipt.id}`} منفّذ ومعتمد بالفعل`,
+        why: `السند ${lockedReceipt.voucherNumber ?? `#${lockedReceipt.id}`} منفّذ ومعتمد بالفعل`,
         doThis: "عالج السند أو الغه من شاشة السندات أولاً لتجنب تكرار الصرف أو الخصم",
       }),
     });
   }
   if (
-    linkedReceipt.status === "PENDING" &&
-    linkedReceipt.approvalStatus === "PENDING_APPROVAL"
+    lockedReceipt.status === "PENDING" &&
+    lockedReceipt.approvalStatus === "PENDING_APPROVAL"
   ) {
     if (allowCancelPendingVoucher) {
       await tx
         .update(receipts)
         .set({ status: "FAILED", approvalStatus: "REJECTED" })
-        .where(eq(receipts.id, Number(linkedReceipt.id)));
+        .where(eq(receipts.id, lockedReceipt.id));
       return;
     }
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: appErrorMessage({
         what: "يوجد سند صرف معلّق بانتظار اعتماد المالك لهذا الطلب",
-        why: `السند ${linkedReceipt.voucherNumber ?? `#${linkedReceipt.id}`} ما زال بحالة PENDING_APPROVAL`,
+        why: `السند ${lockedReceipt.voucherNumber ?? `#${lockedReceipt.id}`} ما زال بحالة PENDING_APPROVAL`,
         doThis: "ارفض أو ألغِ السند المعلق أولاً أو اعتمده من شاشة السندات لمنع ازدواج الصرف",
       }),
     });
@@ -517,7 +565,14 @@ export async function resolveExpiredLoanRequest(
       branchId: actor.branchId ?? Number(preview.branchId),
     };
 
+    const previewReceiptId =
+      preview.receiptId == null ? null : Number(preview.receiptId);
+
     if (input.action === "CANCEL") {
+      const lockedReceipt = await lockLinkedReceiptForExpiredRequestTx(
+        tx,
+        previewReceiptId,
+      );
       const [lr] = await tx
         .select()
         .from(employeeLoanRequests)
@@ -546,6 +601,8 @@ export async function resolveExpiredLoanRequest(
       }
       await assertNoLinkedCompletedOrPendingReceiptTx(
         tx,
+        lockedReceipt,
+        previewReceiptId,
         lr.receiptId == null ? null : Number(lr.receiptId),
         true,
       );
@@ -598,6 +655,10 @@ export async function resolveExpiredLoanRequest(
         });
       }
 
+      const lockedReceipt = await lockLinkedReceiptForExpiredRequestTx(
+        tx,
+        previewReceiptId,
+      );
       const capacity = await getEmployeeAdvanceCapacityTx(tx, {
         employeeId: Number(preview.employeeId),
         scopedBranchId: canCrossBranches(actor) ? null : Number(preview.branchId),
@@ -622,6 +683,8 @@ export async function resolveExpiredLoanRequest(
       }
       await assertNoLinkedCompletedOrPendingReceiptTx(
         tx,
+        lockedReceipt,
+        previewReceiptId,
         lr.receiptId == null ? null : Number(lr.receiptId),
         false,
       );
@@ -751,6 +814,11 @@ export async function resolveExpiredLoanRequest(
         }
       }
 
+      const lockedReceipt = await lockLinkedReceiptForExpiredRequestTx(
+        tx,
+        previewReceiptId,
+      );
+
       if (targetMode === "CURRENT_PERIOD_SALARY_ADVANCE") {
         const capacity = await getEmployeeAdvanceCapacityTx(tx, {
           employeeId: Number(preview.employeeId),
@@ -804,6 +872,8 @@ export async function resolveExpiredLoanRequest(
 
       await assertNoLinkedCompletedOrPendingReceiptTx(
         tx,
+        lockedReceipt,
+        previewReceiptId,
         lr.receiptId == null ? null : Number(lr.receiptId),
         false,
       );
@@ -951,6 +1021,10 @@ export async function resolveExpiredLoanRequest(
     // RECOVER_HANDED_CASH: إقرار المالك بأن الموظف استلم النقد في الشهر المنتهي دون تسجيل الصرف
     await lockBranchMonthCloseGate(tx, branchId);
     await assertPeriodOpen(tx, new Date());
+    const lockedReceipt = await lockLinkedReceiptForExpiredRequestTx(
+      tx,
+      previewReceiptId,
+    );
 
     const [emp] = await tx
       .select({
@@ -994,6 +1068,8 @@ export async function resolveExpiredLoanRequest(
     }
     await assertNoLinkedCompletedOrPendingReceiptTx(
       tx,
+      lockedReceipt,
+      previewReceiptId,
       lr.receiptId == null ? null : Number(lr.receiptId),
       false,
     );

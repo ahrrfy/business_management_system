@@ -1,6 +1,7 @@
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { iqd } from "@/lib/hr/ui";
 import { trpc } from "@/lib/trpc";
 import { AlertTriangle, CheckCircle2, RefreshCcw } from "lucide-react";
@@ -11,6 +12,8 @@ interface PayrollPreflightBannerProps {
   enabled?: boolean;
   mode: "generate" | "draft";
   onResolved?: () => Promise<void> | void;
+  confirmedZeroAttendanceEmployeeIds?: number[];
+  onToggleZeroAttendanceEmployee?: (employeeId: number, checked: boolean) => void;
 }
 
 export function PayrollPreflightBanner({
@@ -18,6 +21,8 @@ export function PayrollPreflightBanner({
   enabled = true,
   mode,
   onResolved,
+  confirmedZeroAttendanceEmployeeIds,
+  onToggleZeroAttendanceEmployee,
 }: PayrollPreflightBannerProps) {
   const validPeriod = Boolean(period && /^\d{4}-\d{2}$/.test(period));
   const preflightQ = trpc.payroll.preflightReadiness.useQuery(
@@ -69,6 +74,7 @@ export function PayrollPreflightBanner({
   const hasTerminations = data.pendingTerminations.length > 0;
   const hasZeroExempt = data.zeroAttendanceExemptEmployees.length > 0;
   const hasAnyWarning = hasLoans || hasReceipts || hasTerminations || hasZeroExempt;
+  const confirmedSet = new Set(confirmedZeroAttendanceEmployeeIds ?? []);
 
   if (!hasAnyWarning) {
     if (mode === "draft") return null;
@@ -112,12 +118,22 @@ export function PayrollPreflightBanner({
                 <RefreshCcw className="size-3" aria-hidden /> تحديث الفحص
               </Button>
             )}
-            <Link
-              href="/hr?tab=advances"
-              className="whitespace-nowrap font-medium text-primary hover:underline"
-            >
-              صرف أو إلغاء الطلب
-            </Link>
+            {(hasLoans || hasReceipts) && (
+              <Link
+                href="/hr?tab=advances"
+                className="whitespace-nowrap font-medium text-primary hover:underline"
+              >
+                صرف أو إلغاء الطلب
+              </Link>
+            )}
+            {hasTerminations && (
+              <Link
+                href="/hr?tab=promotions&sub=terminations"
+                className="whitespace-nowrap font-medium text-primary hover:underline"
+              >
+                مراجعة إنهاءات الخدمة
+              </Link>
+            )}
           </div>
         </div>
 
@@ -197,10 +213,29 @@ export function PayrollPreflightBanner({
             </div>
             <ul className="space-y-1 pr-5 list-disc text-[11px]">
               {data.pendingTerminations.map((t) => (
-                <li key={t.terminationId}>
-                  <b>{t.employeeName}</b> — آخر يوم عمل{" "}
-                  <span dir="ltr" className="tabular-nums">
-                    {t.lastDay}
+                <li
+                  key={t.terminationId}
+                  className="flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span>
+                    <b>{t.employeeName}</b> — آخر يوم عمل{" "}
+                    <span dir="ltr" className="tabular-nums">
+                      {t.lastDay}
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <Link
+                      href={`/hr?tab=promotions&sub=terminations&employee=${t.employeeId}`}
+                      className="text-primary underline underline-offset-2"
+                    >
+                      استكمال إنهاء الخدمة
+                    </Link>
+                    <Link
+                      href={`/hr/employees/${t.employeeId}`}
+                      className="text-primary underline underline-offset-2"
+                    >
+                      ملف الموظف
+                    </Link>
                   </span>
                 </li>
               ))}
@@ -209,20 +244,55 @@ export function PayrollPreflightBanner({
         )}
 
         {hasZeroExempt && (
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <div className="font-medium">
               موظفو راتب ثابت بصفر حضور ({data.zeroAttendanceExemptEmployees.length}):
             </div>
-            <ul className="space-y-1 pr-5 list-disc text-[11px]">
-              {data.zeroAttendanceExemptEmployees.map((e) => (
-                <li key={e.employeeId}>
-                  <b>{e.employeeName}</b> — غياب {e.absentDays} يوم (
-                  <span dir="ltr" className="tabular-nums">
-                    {e.scheduledHours}
-                  </span>{" "}
-                  ساعة مجدولة)
-                </li>
-              ))}
+            <ul className="space-y-1.5 pr-5 list-disc text-[11px]">
+              {data.zeroAttendanceExemptEmployees.map((e) => {
+                const checkboxId = `zero-exempt-confirm-${e.employeeId}`;
+                return (
+                  <li key={e.employeeId} className="space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        <b>{e.employeeName}</b> — غياب {e.absentDays} يوم (
+                        <span dir="ltr" className="tabular-nums">
+                          {e.scheduledHours}
+                        </span>{" "}
+                        ساعة مجدولة)
+                      </span>
+                      <span className="flex items-center gap-2">
+                        <Link
+                          href={`/hr/employees/${e.employeeId}`}
+                          className="text-primary underline underline-offset-2"
+                        >
+                          ملف الموظف
+                        </Link>
+                        <Link
+                          href={`/hr?tab=promotions&sub=terminations&employee=${e.employeeId}`}
+                          className="text-primary underline underline-offset-2"
+                        >
+                          إنهاء الخدمة
+                        </Link>
+                      </span>
+                    </div>
+                    {mode === "draft" && onToggleZeroAttendanceEmployee && (
+                      <div className="flex items-center gap-2">
+                        <Checkbox
+                          id={checkboxId}
+                          checked={confirmedSet.has(e.employeeId)}
+                          onCheckedChange={(checked) =>
+                            onToggleZeroAttendanceEmployee(e.employeeId, checked === true)
+                          }
+                        />
+                        <label htmlFor={checkboxId} className="cursor-pointer select-none">
+                          تأكيد بقاء الموظف على رأس العمل رغم غياب البصمات
+                        </label>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         )}

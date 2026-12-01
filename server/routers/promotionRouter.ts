@@ -160,9 +160,11 @@ export const promotionRouter = router({
     }),
 
   /* ===== إنهاء الخدمات ===== */
-  listTerminations: hrRead.query(({ ctx }) =>
-    svc.listTerminations(promotionActor(ctx.user)),
-  ),
+  listTerminations: hrRead
+    .input(z.object({ employeeId: z.number().int().positive().optional() }).optional())
+    .query(({ input, ctx }) =>
+      svc.listTerminations(promotionActor(ctx.user), input?.employeeId),
+    ),
 
   createTermination: hrWrite
     .input(

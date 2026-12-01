@@ -1245,7 +1245,8 @@ export async function disburseEmployeeLoan(
       });
     }
 
-    // مصدر النقد (خزينة أو درج) ثم الموظف (قفل تجميع السعة) ثم الطلب.
+    // بوابة إغلاق الشهر أولاً، ثم مصدر النقد (خزينة أو درج)، ثم السند، ثم الموظف فالطلب.
+    await lockBranchMonthCloseGate(tx, Number(preview.branchId));
     let shiftId: number | null = null;
     let treasuryApproval: ExternalTreasuryDisbursementApproval | null = null;
     if (cashBucket === "TREASURY") {
@@ -1450,7 +1451,16 @@ export async function disburseEmployeeLoan(
       });
     }
 
-    await lockBranchMonthCloseGate(tx, Number(branchId));
+    if (Number(branchId) !== Number(preview.branchId)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّر فرع طلب السلفة أثناء التنفيذ",
+          why: "فرع الطلب المقفل لا يطابق الفرع الذي أُقفلت بوابته",
+          doThis: "حدّث الصفحة وأعد المحاولة",
+        }),
+      });
+    }
 
     const [attDoc] = await tx
       .select({ fileUrl: employeeDocuments.fileUrl })
@@ -1830,7 +1840,8 @@ export async function requestAndDisburseEmployeeLoan(
     assertRequestBranch(actor, previewBranchId);
     assertLegacyBranchMatchesEmployee(input.branchId, previewBranchId);
 
-    // ترتيب الأقفال الصارم: CashSource / Users SHARE قبل employees FOR UPDATE
+    // ترتيب الأقفال الصارم: monthCloseGate ثم CashSource / Users SHARE قبل employees FOR UPDATE
+    await lockBranchMonthCloseGate(tx, previewBranchId);
     let shiftId: number | null = null;
     let treasuryApproval: ExternalTreasuryDisbursementApproval | null = null;
     if (cashBucket === "TREASURY") {
@@ -1949,7 +1960,6 @@ export async function requestAndDisburseEmployeeLoan(
 
     assertAdvanceWithinCapacity(amount, capacity);
     const branchId = capacity.branchId;
-    await lockBranchMonthCloseGate(tx, branchId);
 
     const [emp] = await tx
       .select({

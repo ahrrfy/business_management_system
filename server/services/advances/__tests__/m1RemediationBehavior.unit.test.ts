@@ -25,6 +25,8 @@ const state = vi.hoisted(() => ({
     accountingEntries: 300,
   },
   lockTrace: [] as string[],
+  forLockTrace: [] as string[],
+  onBeforeLoanRequestLock: null as null | (() => void),
   actorIsOwner: true,
   actorUserId: 1,
 }));
@@ -116,7 +118,17 @@ function makeFakeTx(): Tx {
             orderBy() {
               return chain;
             },
-            for() {
+            for(mode?: string) {
+              state.forLockTrace.push(`${tableName}:${mode ?? "update"}`);
+              if (
+                tableName === "employeeLoanRequests" &&
+                mode === "update" &&
+                state.onBeforeLoanRequestLock
+              ) {
+                const cb = state.onBeforeLoanRequestLock;
+                state.onBeforeLoanRequestLock = null;
+                cb();
+              }
               return chain;
             },
             limit(n: number) {
@@ -325,6 +337,7 @@ import { resolveExpiredLoanRequest } from "../expiredAdvanceRemediation";
 import {
   cancelEmployeeLoanRequest,
   disburseEmployeeLoan,
+  requestAndDisburseEmployeeLoan,
 } from "../../employeeLoanService";
 
 const ownerActor: Actor = { userId: 1, branchId: 1, role: "admin", isOwner: true };
@@ -367,6 +380,8 @@ describe("M1 Iteration 2 behavioral invariants (F2 & F5)", () => {
       accountingEntries: 300,
     };
     state.lockTrace = [];
+    state.forLockTrace = [];
+    state.onBeforeLoanRequestLock = null;
     state.actorIsOwner = true;
     state.actorUserId = 1;
   });
@@ -640,5 +655,104 @@ describe("M1 Iteration 2 behavioral invariants (F2 & F5)", () => {
           k.clientRequestId === "ADVANCE:loan-req-72:retry:599",
       ),
     ).toBe(true);
+  });
+
+  it("M2 polish: locks receipts before employeeLoanRequests in resolveExpiredLoanRequest and lockBranchMonthCloseGate before DRAWER CashSource", async () => {
+    state.tables.receipts.push({
+      id: 580,
+      branchId: 1,
+      status: "PENDING",
+      approvalStatus: "PENDING_APPROVAL",
+      voucherNumber: "PV-1-580",
+    });
+    state.tables.employeeLoanRequests.push({
+      id: 80,
+      employeeId: 5,
+      branchId: 1,
+      amount: "25000.00",
+      installmentsCount: 1,
+      monthlyDeduction: "25000.00",
+      payrollPeriod: "2026-11",
+      clientRequestId: "nov-80",
+      reason: "سلفة مع سند معلق",
+      status: "APPROVED",
+      receiptId: 580,
+      advanceId: null,
+      createdById: 2,
+    });
+
+    state.forLockTrace = [];
+    await resolveExpiredLoanRequest(ownerActor, {
+      loanRequestId: 80,
+      action: "CANCEL",
+      reason: "إلغاء مع سند معلق",
+      clientRequestId: "cancel-80",
+    });
+    expect(state.forLockTrace.indexOf("receipts:update")).toBeGreaterThanOrEqual(0);
+    expect(state.forLockTrace.indexOf("employeeLoanRequests:update")).toBeGreaterThan(
+      state.forLockTrace.indexOf("receipts:update"),
+    );
+
+    // Concurrent receipt change throws CONFLICT
+    state.tables.employeeLoanRequests.push({
+      id: 81,
+      employeeId: 5,
+      branchId: 1,
+      amount: "25000.00",
+      installmentsCount: 1,
+      monthlyDeduction: "25000.00",
+      payrollPeriod: "2026-11",
+      clientRequestId: "nov-81",
+      reason: "سلفة متزامنة",
+      status: "APPROVED",
+      receiptId: null,
+      advanceId: null,
+      createdById: 2,
+    });
+    state.onBeforeLoanRequestLock = () => {
+      const target = state.tables.employeeLoanRequests.find((r) => r.id === 81);
+      if (target) target.receiptId = 580;
+    };
+    await expect(
+      resolveExpiredLoanRequest(ownerActor, {
+        loanRequestId: 81,
+        action: "CANCEL",
+        reason: "إلغاء مع سباق السند",
+        clientRequestId: "cancel-81-race",
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // DRAWER disburseEmployeeLoan locks monthCloseGate BEFORE lockCashSourceForUpdate
+    state.tables.employeeLoanRequests.push({
+      id: 82,
+      employeeId: 5,
+      branchId: 1,
+      amount: "20000.00",
+      installmentsCount: 1,
+      monthlyDeduction: "20000.00",
+      payrollPeriod: "2026-12",
+      clientRequestId: "dec-82",
+      reason: "سلفة صرف من الدرج",
+      status: "APPROVED",
+      receiptId: null,
+      advanceId: null,
+      createdById: 2,
+    });
+    state.lockTrace = [];
+    await disburseEmployeeLoan(ownerActor, 82, { cashBucket: "DRAWER" });
+    expect(state.lockTrace[0]).toBe("lockBranchMonthCloseGate");
+    expect(state.lockTrace[1]).toBe("lockCashSourceForUpdate");
+
+    // DRAWER requestAndDisburseEmployeeLoan locks monthCloseGate BEFORE lockCashSourceForUpdate
+    state.lockTrace = [];
+    await requestAndDisburseEmployeeLoan(ownerActor, {
+      employeeId: 5,
+      amount: "15000.00",
+      clientRequestId: "one-step-drawer-83",
+      reason: "سلفة فورية من الدرج",
+      cashBucket: "DRAWER",
+    });
+    expect(state.lockTrace[0]).toBe("lockBranchMonthCloseGate");
+    expect(state.lockTrace[1]).toBe("lockCashSourceForUpdate");
   });
 });

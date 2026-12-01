@@ -169,4 +169,57 @@ describe("PayrollPreflightBanner", () => {
     act(() => root.render(<PayrollPreflightBanner period="2026-11" mode="draft" />));
     expect(container.textContent).toBe("");
   });
+
+  it("renders pending terminations and zero-attendance exempt employees with confirmation checkbox in draft mode", () => {
+    const onToggle = vi.fn();
+    readinessData = {
+      period: "2026-11",
+      pendingLoanRequests: [],
+      pendingAdvanceReceipts: [],
+      pendingTerminations: [
+        {
+          terminationId: 88,
+          employeeId: 40,
+          employeeName: "أحمد كريم",
+          lastDay: "2026-11-25",
+        },
+      ],
+      zeroAttendanceExemptEmployees: [
+        {
+          employeeId: 37,
+          employeeName: "علي الباكستاني",
+          scheduledHours: "208.00",
+          absentDays: 26,
+        },
+      ],
+      hasBlockers: true,
+    };
+    act(() =>
+      root.render(
+        <PayrollPreflightBanner
+          period="2026-11"
+          mode="draft"
+          confirmedZeroAttendanceEmployeeIds={[]}
+          onToggleZeroAttendanceEmployee={onToggle}
+        />,
+      ),
+    );
+    const text = container.textContent ?? "";
+    expect(text).toContain("أحمد كريم");
+    expect(text).toContain("2026-11-25");
+    expect(text).toContain("علي الباكستاني");
+    expect(text).toContain("26 يوم");
+
+    const links = Array.from(container.querySelectorAll("a")).map((a) =>
+      a.getAttribute("href"),
+    );
+    expect(links).toContain("/hr?tab=promotions&sub=terminations&employee=40");
+    expect(links).toContain("/hr/employees/37");
+    expect(links).toContain("/hr?tab=promotions&sub=terminations&employee=37");
+
+    const checkbox = container.querySelector('[role="checkbox"]') as HTMLButtonElement | null;
+    expect(checkbox).not.toBeNull();
+    act(() => checkbox!.click());
+    expect(onToggle).toHaveBeenCalledWith(37, true);
+  });
 });

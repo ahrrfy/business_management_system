@@ -424,14 +424,21 @@ export const payrollRouter = router({
     }),
 
   approve: ownerHrWrite
-    .input(z.object({ id: z.number().int().positive() }))
+    .input(z.object({
+      id: z.number().int().positive(),
+      confirmedZeroAttendanceEmployeeIds: z.array(z.number().int().positive()).max(500).optional(),
+    }))
     .mutation(async ({ input, ctx }) => {
-      const run = await svc.approveRun(input.id, {
-        userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 0,
-        role: ctx.user.role,
-        isOwner: !!ctx.user.isOwner,
-      });
+      const run = await svc.approveRun(
+        input.id,
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId ?? 0,
+          role: ctx.user.role,
+          isOwner: !!ctx.user.isOwner,
+        },
+        { confirmedZeroAttendanceEmployeeIds: input.confirmedZeroAttendanceEmployeeIds },
+      );
       if (!run.replayed) await logAudit(ctx, { action: "payroll.approve", entityType: "payrollRun", entityId: input.id, newValue: { period: run?.period, approvedBy: ctx.user.id } });
       if (!run.replayed && run?.period) await notifyPayrollUsers(input.id, run.period, "approved", ctx.user.name);
       return run;

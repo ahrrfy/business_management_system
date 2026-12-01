@@ -81,6 +81,15 @@ describe("expiredAdvanceRemediation pure unit helpers", () => {
       }),
     ).toThrow(/clientRequestId/);
 
+    expect(() =>
+      validateResolveExpiredLoanInput({
+        loanRequestId: 1,
+        action: "REISSUE_CURRENT_PERIOD",
+        reason: "إعادة إصدار للشهر الجديد",
+        clientRequestId: "x".repeat(81),
+      }),
+    ).toThrow(/80/);
+
     expect(
       validateResolveExpiredLoanInput({
         loanRequestId: 5,

@@ -7,7 +7,7 @@ import Decimal from "decimal.js";
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import { hasUnclosedAttendancePunch } from "@shared/attendanceHours";
-import { PAYROLL_ITEM_ATTENTION_PREFIX, fullEmployeeName } from "@shared/hr";
+import { PAYROLL_ITEM_ATTENTION_PREFIX, fullEmployeeName, type PayrollPreflightPendingTermination } from "@shared/hr";
 import {
   attendance,
   commissionRunLines,
@@ -49,6 +49,10 @@ import { encodeTerminationWageCoverage } from "./terminationCoverage";
 import { buildPayrollLegalPolicyEvidence } from "./legalSnapshot";
 import { logAuditTx } from "../auditService";
 import { allocatePenaltyCap, readPenaltySourcesTx, refreshPenaltyStatesTx, savePenaltyAllocationsTx } from "./penaltyAllocations";
+import {
+  findZeroAttendanceExemptEmployeesTx,
+  listPendingTerminationsForPeriodTx,
+} from "./readinessChecks";
 
 export async function generatePayroll(period: string, actor: Actor) {
   const p = assertPeriod(period);
@@ -377,6 +381,26 @@ export async function generatePayroll(period: string, actor: Actor) {
     // يجب أن تستطيع توليد مسيّر تسويتهم (بنود أجرٍ صفري بعمولة) — كان الحارس المبكر يمنعها.
     if (emps.length === 0) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا يوجد موظفون لتوليد مسيّر لهم" });
+    }
+
+    const pendingTerminations = await listPendingTerminationsForPeriodTx(
+      tx,
+      periodEndYmd,
+      { employeeIds: emps.map((e) => Number(e.id)), lockShare: true },
+    );
+    if (pendingTerminations.length > 0) {
+      const summary = pendingTerminations
+        .slice(0, 3)
+        .map((t) => `${t.employeeName} (آخر يوم: ${t.lastDay})`)
+        .join("، ");
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن توليد مسيّر الرواتب",
+          why: `توجد ${pendingTerminations.length} إجراءات إنهاء خدمة معلّقة بتاريخ استحقاق ضمن أو قبل شهر ${p}: ${summary}${pendingTerminations.length > 3 ? "…" : ""}`,
+          doThis: "أكمل إجراءات إنهاء الخدمة المعلّقة من شاشة الترقيات وإنهاء الخدمة ثم أعد توليد المسيّر",
+        }),
+      });
     }
 
     const projected = await projectPayrollWageBasisTx(tx, emps.filter((employee) => !zeroGrossIds.has(Number(employee.id))), periodEndYmd);
@@ -936,9 +960,27 @@ export async function generatePayroll(period: string, actor: Actor) {
         employeeIds: generatedEmployeeIds,
       })
     ).filter((r) => !linkedReceiptIds.has(r.receiptId));
+    const zeroAttendanceExemptEmployees = attendancePayOn
+      ? await findZeroAttendanceExemptEmployeesTx(
+          tx,
+          p,
+          emps.filter((e) => !zeroGrossIds.has(Number(e.id))),
+          {
+            attendancePayEnabled: attendancePayOn,
+            payFrom,
+            maxDailyHours: maxDaily,
+            dailyAttendance,
+            openAttendance,
+            paidLeaveSpans,
+            unpaidLeaveSpans,
+          },
+        )
+      : [];
     const readinessWarnings = {
       pendingLoanRequests,
       pendingAdvanceReceipts,
+      pendingTerminations: [] as PayrollPreflightPendingTermination[],
+      zeroAttendanceExemptEmployees,
     };
 
     return {
