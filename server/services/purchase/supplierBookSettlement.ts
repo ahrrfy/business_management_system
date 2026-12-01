@@ -182,6 +182,43 @@ type ContextOptions = {
   manualSource?: { entryId: number; allocations: SupplierVoucherAllocation[] };
 };
 
+function parsePurchaseUsdSystemRequest(note: string | null | undefined): {
+  purchaseOrderId: number;
+  carryingIqd: string;
+  settledUsd: string;
+  expectedAmount: string;
+} | null {
+  if (!note?.startsWith("@SYSTEM_PAYMENT_REQUEST:")) return null;
+  try {
+    const parsed = JSON.parse(note.slice("@SYSTEM_PAYMENT_REQUEST:".length)) as {
+      kind?: unknown;
+      purchaseOrderId?: unknown;
+      carryingIqd?: unknown;
+      settledUsd?: unknown;
+      expectedAmount?: unknown;
+    } | null;
+    if (
+      parsed?.kind !== "PURCHASE_SUPPLIER_USD" ||
+      typeof parsed.purchaseOrderId !== "number" ||
+      !Number.isSafeInteger(parsed.purchaseOrderId) ||
+      parsed.purchaseOrderId <= 0 ||
+      typeof parsed.carryingIqd !== "string" ||
+      typeof parsed.settledUsd !== "string" ||
+      typeof parsed.expectedAmount !== "string"
+    ) {
+      return null;
+    }
+    return {
+      purchaseOrderId: parsed.purchaseOrderId,
+      carryingIqd: parsed.carryingIqd,
+      settledUsd: parsed.settledUsd,
+      expectedAmount: parsed.expectedAmount,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function readSystemRequestKind(note: string | null | undefined): string | null {
   if (!note?.startsWith("@SYSTEM_PAYMENT_REQUEST:")) return null;
   try {
@@ -643,20 +680,36 @@ async function loadContext(
       .filter((l) => l.branchId != null)
       .map((l) => Number(l.branchId!)),
   ]);
-  const openingOnly =
-    (options.exchangeAccount ||
-      options.allowSupplierOverpay ||
-      Boolean(options.futurePayment)) &&
-    !branchIds.size &&
-    !invoices.length;
-  if (!openingOnly && (branchIds.size !== 1 || !branchIds.has(input.branchId)))
+  const emptyBranchScope = !branchIds.size && !invoices.length;
+  if (
+    !emptyBranchScope &&
+    (branchIds.size !== 1 || !branchIds.has(input.branchId))
+  )
     fail(
       "سجلات هذا الحساب لا تتبع فرع السداد وحده؛ راجع كشف المورد وحدّد الذمة لكل فرع قبل الصرف",
     );
   const links = await invoiceOrders(tx, invoices);
   const formalCredits = await loadSupplierFormalCreditTotals(tx, ids);
+  const reversedByReturnId = new Map<number, Decimal>();
+  for (const rev of reversed) {
+    reversedByReturnId.set(
+      rev.purchaseReturnId,
+      (reversedByReturnId.get(rev.purchaseReturnId) ?? money(0)).plus(
+        rev.totalAmount,
+      ),
+    );
+  }
   const targets: BookTarget[] = [];
   const classify: Invoice[] = [];
+  const classifyPoUsdPayments = new Map<
+    number,
+    Array<{
+      entry: (typeof entries)[number];
+      receipt: (typeof originalReceipts)[number];
+      usdReq: NonNullable<ReturnType<typeof parsePurchaseUsdSystemRequest>>;
+      orderId: number;
+    }>
+  >();
   const retainedReturns: {
     invoiceId: number;
     returnIds: number[];
@@ -680,8 +733,86 @@ async function loadContext(
       !["CONFIRMED", "RECEIVED"].includes(order.status) ||
       (options.exchangeAccount && invoice.draftState === "VOIDED")
     ) {
-      // Fully paid CASH documents keep their original independently proven settlement.
-      if (order?.settlementType === "CASH") continue;
+      // Fully paid CASH documents keep their original independently proven settlement,
+      // while any verified AP CREDIT return on a fully paid CASH invoice remains an account credit.
+      if (order?.settlementType === "CASH") {
+        const cashCredit = money(formalCredits.get(invoice.id) ?? 0);
+        if (
+          cashCredit.gt(0) &&
+          order.branchId === input.branchId &&
+          ["CONFIRMED", "RECEIVED"].includes(order.status) &&
+          !(options.exchangeAccount && invoice.draftState === "VOIDED")
+        ) {
+          const cashPaidNative = native
+            .filter((a) => a.supplierInvoiceId === invoice.id)
+            .reduce(
+              (s, a) => s.plus(a.allocatedAmount).minus(a.refundedAmount),
+              money(0),
+            );
+          const cashBooked = book.get(invoice.id);
+          const cashReturnRows = formal.filter(
+            (row) =>
+              row.supplierInvoiceId === invoice.id &&
+              row.settlement === "CREDIT" &&
+              money(row.creditOffsetAmount).gt(0),
+          );
+          const netCashReturnCredit = cashReturnRows.reduce(
+            (sum, row) =>
+              sum.plus(
+                Decimal.max(
+                  money(row.creditOffsetAmount).minus(
+                    reversedByReturnId.get(row.id) ?? 0,
+                  ),
+                  0,
+                ),
+              ),
+            money(0),
+          );
+          if (
+            cashPaidNative
+              .plus(invoice.legacySettledAmount)
+              .plus(cashBooked?.paidAmount ?? 0)
+              .eq(invoice.totalAmount) &&
+            cashReturnRows.length > 0 &&
+            netCashReturnCredit.eq(cashCredit) &&
+            cashReturnRows.every((row) => {
+              const entry = entries.find((e) => e.id === row.accountingEntryId);
+              return (
+                row.status !== "REVERSED" &&
+                row.branchId === input.branchId &&
+                row.cashRefundReceiptId == null &&
+                money(row.cashRefundAmount).isZero() &&
+                !bookSources.some(
+                  (source) =>
+                    source.sourceAccountingEntryId === row.accountingEntryId,
+                ) &&
+                entry?.entryType === "RETURN" &&
+                entry.purchaseLiabilityAccount === "AP" &&
+                entry.receiptId == null &&
+                entry.branchId === input.branchId
+              );
+            })
+          ) {
+            const cashCurrencyTotal =
+              invoice.currency === "USD"
+                ? money(invoice.usdTotal ?? 0)
+                : money(invoice.totalAmount);
+            const cashCreditUsd =
+              invoice.currency === "USD" && money(invoice.totalAmount).gt(0)
+                ? round2(
+                    cashCurrencyTotal.mul(cashCredit).div(invoice.totalAmount),
+                  )
+                : money(0);
+            retainedReturns.push({
+              invoiceId: invoice.id,
+              returnIds: cashReturnRows.map((row) => row.id),
+              iqd: toDbMoney(cashCredit),
+              usd: toDbMoney(cashCreditUsd),
+            });
+          }
+        }
+        continue;
+      }
       fail(`حالة أمر شراء الفاتورة ${invoice.id} غير مؤهلة`);
     }
     if (
@@ -726,10 +857,82 @@ async function loadContext(
         (s, i) => s.plus(i.totalAmount),
         money(0),
       );
+      type ProvenPoUsdItem = {
+        entry: (typeof entries)[number];
+        receipt: (typeof originalReceipts)[number];
+        usdReq: NonNullable<ReturnType<typeof parsePurchaseUsdSystemRequest>>;
+        orderId: number;
+      };
+      let provenPoUsdItems: ProvenPoUsdItem[] | null = null;
+      if (
+        poPaymentEntries.length > 0 &&
+        poInvoices.length === 1 &&
+        invoice.origin === "LEGACY" &&
+        invoice.currency === "USD" &&
+        order.agreedCurrency === "USD" &&
+        money(invoice.legacySettledAmount).isZero()
+      ) {
+        let sumCarryingIqd = money(0);
+        let sumSettledUsd = money(0);
+        const collected: ProvenPoUsdItem[] = [];
+        const allProvenUsd = poPaymentEntries.every((pe) => {
+          if (
+            pe.entryType !== "PAYMENT_OUT" ||
+            pe.supplierId !== input.supplierId ||
+            pe.branchId !== input.branchId ||
+            pe.receiptId == null ||
+            pe.dedupeKey !== `POUSD-PAY:${pe.receiptId}` ||
+            payments.some(
+              (p) =>
+                p.accountingEntryId === pe.id || p.receiptId === pe.receiptId,
+            ) ||
+            legacy.some(
+              (l) =>
+                l.sourceAccountingEntryId === pe.id ||
+                l.sourceReceiptId === pe.receiptId,
+            ) ||
+            bookSources.some(
+              (b) =>
+                b.sourceAccountingEntryId === pe.id ||
+                b.sourceReceiptId === pe.receiptId,
+            )
+          ) {
+            return false;
+          }
+          const rec = originalReceipts.find((r) => r.id === pe.receiptId);
+          const usdReq = parsePurchaseUsdSystemRequest(rec?.internalNote);
+          if (
+            !rec ||
+            !usdReq ||
+            rec.status !== "COMPLETED" ||
+            rec.approvalStatus !== "APPROVED" ||
+            rec.direction !== "OUT" ||
+            rec.branchId !== input.branchId ||
+            usdReq.purchaseOrderId !== order.id ||
+            !money(usdReq.carryingIqd).eq(pe.amount) ||
+            !money(usdReq.expectedAmount).eq(rec.amount) ||
+            !money(usdReq.settledUsd).gt(0)
+          ) {
+            return false;
+          }
+          sumCarryingIqd = sumCarryingIqd.plus(usdReq.carryingIqd);
+          sumSettledUsd = sumSettledUsd.plus(usdReq.settledUsd);
+          collected.push({ entry: pe, receipt: rec, usdReq, orderId: order.id });
+          return true;
+        });
+        if (
+          allProvenUsd &&
+          sumCarryingIqd.gt(0) &&
+          sumCarryingIqd.lte(invoice.totalAmount) &&
+          sumSettledUsd.lte(money(invoice.usdTotal ?? 0))
+        ) {
+          provenPoUsdItems = collected;
+        }
+      }
       if (
         invoice.origin !== "LEGACY" ||
         !money(invoice.legacySettledAmount).isZero() ||
-        poPaymentEntries.length > 0 ||
+        (poPaymentEntries.length > 0 && provenPoUsdItems == null) ||
         !ownEntry ||
         !money(ownEntry.amount).eq(invoice.totalAmount) ||
         recognized.some((e) => e.branchId !== input.branchId) ||
@@ -748,8 +951,20 @@ async function loadContext(
       )
         fail(`تعذر إثبات أصل الذمة الإرثية ${invoice.id}`);
       classify.push(invoice);
+      if (provenPoUsdItems != null) {
+        classifyPoUsdPayments.set(invoice.id, provenPoUsdItems);
+      }
     } else if (!["NATIVE_AP", "LEGACY_AP"].includes(invoice.liabilityClass))
       fail(`تصنيف ذمة غير مدعوم للفـاتورة ${invoice.id}`);
+    const provenPoUsdForInvoice = classifyPoUsdPayments.get(invoice.id) ?? [];
+    const provenPoUsdIqd = provenPoUsdForInvoice.reduce(
+      (s, item) => s.plus(item.usdReq.carryingIqd),
+      money(0),
+    );
+    const provenPoUsdCurrency = provenPoUsdForInvoice.reduce(
+      (s, item) => s.plus(item.usdReq.settledUsd),
+      money(0),
+    );
     const paidNative = native
       .filter((a) => a.supplierInvoiceId === invoice.id)
       .reduce(
@@ -767,6 +982,7 @@ async function loadContext(
     const booked = book.get(invoice.id);
     const paid = paidNative
       .plus(invoice.legacySettledAmount)
+      .plus(provenPoUsdIqd)
       .plus(booked?.paidAmount ?? 0);
     const used = paid.plus(credit).plus(booked?.creditedAmount ?? 0);
     const currencyTotal =
@@ -792,6 +1008,7 @@ async function loadContext(
         : money(invoice.legacySettledAmount);
     const paidCurrency = paidNativeCurrency
       .plus(legacyCurrency)
+      .plus(provenPoUsdCurrency)
       .plus(booked?.paidCurrencyAmount ?? 0);
     const currencyUsed = paidCurrency
       .plus(creditCurrency)
@@ -874,21 +1091,12 @@ async function loadContext(
       );
       const excessIqd = Decimal.max(used.minus(invoice.totalAmount), 0);
       const excessUsd = Decimal.max(currencyUsed.minus(currencyTotal), 0);
-      const nativeReversedByReturnId = new Map<number, Decimal>();
-      for (const rev of reversed) {
-        nativeReversedByReturnId.set(
-          rev.purchaseReturnId,
-          (nativeReversedByReturnId.get(rev.purchaseReturnId) ?? money(0)).plus(
-            rev.totalAmount,
-          ),
-        );
-      }
       const netNativeReturnCredit = nativeReturnRows.reduce(
         (sum, row) =>
           sum.plus(
             Decimal.max(
               money(row.creditOffsetAmount).minus(
-                nativeReversedByReturnId.get(row.id) ?? 0,
+                reversedByReturnId.get(row.id) ?? 0,
               ),
               0,
             ),
@@ -922,7 +1130,7 @@ async function loadContext(
           invoiceId: invoice.id,
           returnIds: nativeReturnRows.map((row) => row.id),
           iqd: toDbMoney(excessIqd),
-          usd: toDbMoney(excessUsd),
+          usd: invoice.currency === "USD" ? toDbMoney(excessUsd) : "0.00",
         });
         targets.push({
           supplierInvoiceId: invoice.id,
@@ -1196,11 +1404,19 @@ async function loadContext(
   const candidate: BookSource[] = [];
   let accountObligationsNet = manualJournalApNet;
   let excludedFromPlanApNet = money(0);
+  const invoiceEntryIds = new Set<number>(
+    invoices
+      .flatMap((inv) => [inv.postingEntryId, inv.reversalEntryId])
+      .filter((id): id is number => id != null),
+  );
+  // First pass: accumulate account-level AP obligations before building candidate
+  // sources so earlier entry IDs still observe net account obligations.
   for (const entry of entries) {
     if (entry.purchaseLiabilityAccount === "CASH_CLEARING") continue;
     if (
       entry.entryType === "PURCHASE" &&
       entry.purchaseOrderId == null &&
+      !invoiceEntryIds.has(entry.id) &&
       money(entry.amount).gt(0)
     ) {
       if (isExcludedNonTradeApEntry(entry)) {
@@ -1217,33 +1433,11 @@ async function loadContext(
       excludedFromPlanApNet = excludedFromPlanApNet.plus(entry.amount);
       continue;
     }
-    if (entry.entryType === "OPENING" && money(entry.amount).lt(0)) {
-      if (bookSources.some((b) => b.sourceAccountingEntryId === entry.id))
-        continue;
-      if (options.retainedExcessOnly) {
-        excludedFromPlanApNet = excludedFromPlanApNet.plus(entry.amount);
-        continue;
-      }
-      candidate.push({
-        entryId: entry.id,
-        receiptId: null,
-        exchangeId: null,
-        kind: "CREDIT",
-        date: day(entry.entryDate),
-        allowUnallocated: true,
-        ignoreTargetDate: true,
-        amount: toDbMoney(money(entry.amount).abs()),
-        snapshot: {
-          entry,
-          purpose: "NEGATIVE_OPENING_CREDIT_V1",
-          onAccountRetained: true,
-        },
-      });
-      continue;
-    }
     if (
       entry.entryType === "PAYMENT_IN" &&
       !entry.dedupeKey?.startsWith("PURCHASE_CHARGE_REVERSAL:") &&
+      !entry.dedupeKey?.startsWith("SUPPLIER_PAYMENT_REFUND_REQUEST:") &&
+      !entry.dedupeKey?.startsWith("POUSD-CANCEL-PAY:") &&
       money(entry.amount).gt(0)
     ) {
       const receipt =
@@ -1273,7 +1467,10 @@ async function loadContext(
           continue;
         }
       }
-      if (advanceRefundReceiptIds.has(receipt.id)) {
+      if (
+        advanceRefundReceiptIds.has(receipt.id) ||
+        receipt.referenceNumber?.startsWith("SUPPLIER-REFUND-REQ:")
+      ) {
         continue;
       }
       if (
@@ -1284,6 +1481,46 @@ async function loadContext(
         continue;
       }
       accountObligationsNet = accountObligationsNet.plus(entry.amount);
+    }
+  }
+  // Second pass: build candidate PAYMENT and CREDIT book sources.
+  for (const entry of entries) {
+    if (entry.purchaseLiabilityAccount === "CASH_CLEARING") continue;
+    if (
+      (entry.entryType === "PURCHASE" &&
+        entry.purchaseOrderId == null &&
+        !invoiceEntryIds.has(entry.id) &&
+        money(entry.amount).gt(0)) ||
+      (entry.entryType === "ADJUST" &&
+        entry.dedupeKey?.startsWith("FULFILLMENT_CHARGE_COST:")) ||
+      (entry.entryType === "PAYMENT_IN" &&
+        !entry.dedupeKey?.startsWith("PURCHASE_CHARGE_REVERSAL:") &&
+        money(entry.amount).gt(0))
+    ) {
+      continue;
+    }
+    if (entry.entryType === "OPENING" && money(entry.amount).lt(0)) {
+      if (bookSources.some((b) => b.sourceAccountingEntryId === entry.id))
+        continue;
+      if (options.retainedExcessOnly) {
+        excludedFromPlanApNet = excludedFromPlanApNet.plus(entry.amount);
+        continue;
+      }
+      candidate.push({
+        entryId: entry.id,
+        receiptId: null,
+        exchangeId: null,
+        kind: "CREDIT",
+        date: day(entry.entryDate),
+        allowUnallocated: true,
+        ignoreTargetDate: true,
+        amount: toDbMoney(money(entry.amount).abs()),
+        snapshot: {
+          entry,
+          purpose: "NEGATIVE_OPENING_CREDIT_V1",
+          onAccountRetained: true,
+        },
+      });
       continue;
     }
     if (entry.purchaseOrderId != null || entry.branchId !== input.branchId)
@@ -1345,14 +1582,30 @@ async function loadContext(
       if (options.retainedExcessOnly) {
         excludedFromPlanApNet = excludedFromPlanApNet.plus(entry.amount);
       } else {
+        const date = day(entry.entryDate);
+        const applyOn = options.verifiedAccountCreditsAt;
+        const accountDate = applyOn && date <= applyOn ? applyOn : undefined;
+        const onAccountFlow = Boolean(
+          options.onAccountVoucher ||
+            options.allowSupplierOverpay ||
+            accountObligationsNet.gt(0),
+        );
         candidate.push({
           entryId: entry.id,
           receiptId: null,
           exchangeId: null,
           kind: "CREDIT",
-          date: day(entry.entryDate),
+          date,
+          ...(accountDate ? { eligibleThrough: accountDate } : {}),
+          ...(options.onAccountVoucher ? { ignoreTargetDate: true } : {}),
+          ...(onAccountFlow ? { allowUnallocated: true } : {}),
           amount: toDbMoney(money(entry.amount).abs()),
-          snapshot: { entry, receipt: null, exchange: null },
+          snapshot: {
+            entry,
+            receipt: null,
+            exchange: null,
+            ...(accountDate ? { accountAllocationDate: accountDate } : {}),
+          },
         });
       }
       continue;
@@ -1694,6 +1947,19 @@ async function loadContext(
     formal,
     reversed,
   };
+  const classifyPoUsdObj = Object.fromEntries(
+    Array.from(classifyPoUsdPayments.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([invId, items]) => [
+        invId,
+        items.map((item) => ({
+          entryId: item.entry.id,
+          receiptId: item.receipt.id,
+          carryingIqd: item.usdReq.carryingIqd,
+          settledUsd: item.usdReq.settledUsd,
+        })),
+      ]),
+  );
   const planHash = hash({
     basis: "BOOK_FIFO_V1",
     scope: input,
@@ -1706,6 +1972,7 @@ async function loadContext(
     exceptionAllocations,
     plan,
     ...(retainedReturns.length ? { retainedReturns } : {}),
+    ...(classifyPoUsdPayments.size ? { classifyPoUsd: classifyPoUsdObj } : {}),
     classify: classify.map((i) => i.id),
   });
   return {
@@ -1716,12 +1983,14 @@ async function loadContext(
     orders,
     links,
     classify,
+    classifyPoUsdPayments,
     targets,
     retainedReturns,
     usdBefore: toDbMoney(usdBefore),
     usdAfter: toDbMoney(usdAfter),
     usdDelta: toDbMoney(usdDelta),
     accountObligationsNet: toDbMoney(accountObligationsNet),
+    retainedPoolAfter: toDbMoney(retainedPoolAfter),
     freeExcessPoolAfter: toDbMoney(freeExcessPoolAfter),
   };
 }
@@ -1730,8 +1999,10 @@ export type AccountExchangePlan = {
   supplierId: number;
   branchId: number;
   amountIqd: string;
+  unallocatedAmount?: string;
   tenderUsd: string;
   bookUsd: string;
+  appliedUsdDelta?: string;
   allocations: BookAllocation[];
   evidenceHash: string;
 };
@@ -1796,11 +2067,23 @@ export async function prepareSupplierBookExchangeTx(
     (target) => target.date <= input.date && money(target.amount).gt(0),
   );
   let allocations: BookAllocation[];
+  let unallocatedAmount = "0.00";
   if (!usd) {
-    const eligible = targets.reduce(
+    const retainedReturnIqd = c.retainedReturns.reduce(
+      (sum, row) => sum.plus(row.iqd),
+      money(0),
+    );
+    const netAccountPayable = Decimal.max(
+      0,
+      money(c.accountObligationsNet)
+        .minus(retainedReturnIqd)
+        .minus(c.retainedPoolAfter),
+    );
+    const eligibleTargets = targets.reduce(
       (sum, target) => sum.plus(target.amount),
       money(0),
     );
+    const eligible = eligibleTargets.plus(netAccountPayable);
     if (amount.gt(eligible))
       fail(`المستحق القابل للسداد حتى اليوم ${toDbMoney(eligible)} د.ع`);
     const plan = buildSupplierBookFifo(targets, [
@@ -1810,11 +2093,13 @@ export async function prepareSupplierBookExchangeTx(
         exchangeId: null,
         kind: "PAYMENT",
         date: input.date,
+        allowUnallocated: netAccountPayable.gt(0),
         amount: input.amount,
         snapshot: { previewOnly: true },
       },
     ]);
     allocations = plan.sources[0].allocations;
+    unallocatedAmount = plan.sources[0].unallocatedAmount;
   } else {
     allocations = [];
     let left = amount;
@@ -1871,9 +2156,11 @@ export async function prepareSupplierBookExchangeTx(
     invoices: touched,
   });
 
-  const amountIqd = toDbMoney(
-    allocations.reduce((sum, row) => sum.plus(row.amount), money(0)),
+  const allocatedIqd = allocations.reduce(
+    (sum, row) => sum.plus(row.amount),
+    money(0),
   );
+  const amountIqd = toDbMoney(allocatedIqd.plus(unallocatedAmount));
   const bookUsd = toDbMoney(
     allocations.reduce(
       (sum, row) =>
@@ -1886,14 +2173,19 @@ export async function prepareSupplierBookExchangeTx(
   );
   if (usd ? !money(bookUsd).eq(amount) : !money(amountIqd).eq(amount))
     fail("مجموع التوزيع لا يساوي المبلغ المدفوع");
-  if (money(bookUsd).gt(c.usdBefore))
+  if (usd && money(bookUsd).gt(c.usdBefore))
     fail("توزيع المبلغ يتجاوز ما تبقّى من فواتير الدولار");
+  const appliedUsdDelta = usd
+    ? bookUsd
+    : boundedSupplierUsdDelta(c.financial.supplier.currentBalanceUsd, bookUsd);
   return {
     supplierId: input.supplierId,
     branchId: input.branchId,
     amountIqd,
+    ...(money(unallocatedAmount).gt(0) ? { unallocatedAmount } : {}),
     tenderUsd: usd ? toDbMoney(amount) : "0.00",
     bookUsd,
+    appliedUsdDelta,
     allocations,
     evidenceHash: c.planHash,
   };
@@ -1958,6 +2250,132 @@ const liveVoucherPlans = new WeakMap<
   }
 >();
 
+/** Shared scope detector for voucher gate upgrade and book voucher preflight. */
+export async function hasSupplierBookSettlementScopeTx(
+  tx: Tx,
+  supplierId: number,
+): Promise<boolean> {
+  const [opening] = await tx
+    .select({ id: accountingEntries.id })
+    .from(accountingEntries)
+    .where(
+      and(
+        eq(accountingEntries.supplierId, supplierId),
+        eq(accountingEntries.entryType, "OPENING"),
+        sql`${accountingEntries.amount} <> 0`,
+      ),
+    )
+    .limit(1);
+  if (opening) return true;
+  const [legacyInvoice] = await tx
+    .select({ id: supplierInvoices.id })
+    .from(supplierInvoices)
+    .where(
+      and(
+        eq(supplierInvoices.supplierId, supplierId),
+        eq(supplierInvoices.status, "POSTED"),
+        inArray(supplierInvoices.liabilityClass, [
+          "LEGACY_AP",
+          "LEGACY_UNKNOWN",
+        ]),
+      ),
+    )
+    .limit(1);
+  if (legacyInvoice) return true;
+  const [poCredit] = await tx
+    .select({ id: purchaseReturns.id })
+    .from(purchaseReturns)
+    .where(
+      and(
+        eq(purchaseReturns.supplierId, supplierId),
+        sql`${purchaseReturns.supplierInvoiceId} IS NULL`,
+        sql`${purchaseReturns.creditOffsetAmount} > 0`,
+      ),
+    )
+    .limit(1);
+  if (poCredit) return true;
+  const [existingBookSource] = await tx
+    .select({ id: sources.id })
+    .from(sources)
+    .where(eq(sources.supplierId, supplierId))
+    .limit(1);
+  if (existingBookSource) return true;
+  const [accountObligation] = await tx
+    .select({ id: accountingEntries.id })
+    .from(accountingEntries)
+    .where(
+      and(
+        eq(accountingEntries.supplierId, supplierId),
+        sql`(${accountingEntries.purchaseLiabilityAccount} IS NULL OR ${accountingEntries.purchaseLiabilityAccount} <> 'CASH_CLEARING')`,
+        or(
+          and(
+            eq(accountingEntries.entryType, "PAYMENT_IN"),
+            sql`${accountingEntries.amount} > 0`,
+            sql`(${accountingEntries.dedupeKey} IS NULL OR (${accountingEntries.dedupeKey} NOT LIKE 'PURCHASE_CHARGE_REVERSAL:%' AND ${accountingEntries.dedupeKey} NOT LIKE 'SUPPLIER_PAYMENT_REFUND_REQUEST:%' AND ${accountingEntries.dedupeKey} NOT LIKE 'POUSD-CANCEL-PAY:%' AND ${accountingEntries.dedupeKey} NOT LIKE 'PURCHASE_RETURN%'))`,
+            sql`(${accountingEntries.receiptId} IS NULL OR EXISTS (SELECT 1 FROM receipts r WHERE r.id = ${accountingEntries.receiptId} AND r.status = 'COMPLETED' AND r.approvalStatus = 'APPROVED' AND (r.referenceNumber IS NULL OR (r.referenceNumber NOT LIKE 'CANCEL-VCH-%' AND r.referenceNumber NOT LIKE 'SUPPLIER-REFUND-REQ:%'))))`,
+          ),
+          and(
+            eq(accountingEntries.entryType, "PURCHASE"),
+            sql`${accountingEntries.purchaseOrderId} IS NULL`,
+            sql`${accountingEntries.amount} > 0`,
+            sql`(${accountingEntries.dedupeKey} IS NULL OR ${accountingEntries.dedupeKey} NOT LIKE 'ASSET_ACQ:%')`,
+            sql`(${accountingEntries.postingProfile} IS NULL OR ${accountingEntries.postingProfile} <> 'ASSET_ACQUISITION')`,
+            sql`NOT EXISTS (SELECT 1 FROM supplierInvoices si WHERE si.postingEntryId = ${accountingEntries.id} OR si.reversalEntryId = ${accountingEntries.id})`,
+          ),
+        ),
+      ),
+    )
+    .limit(1);
+  if (accountObligation) return true;
+  const [unclaimedBookEntry] = await tx
+    .select({ id: accountingEntries.id })
+    .from(accountingEntries)
+    .where(
+      and(
+        eq(accountingEntries.supplierId, supplierId),
+        sql`${accountingEntries.purchaseOrderId} IS NULL`,
+        sql`(${accountingEntries.purchaseLiabilityAccount} IS NULL OR ${accountingEntries.purchaseLiabilityAccount} <> 'CASH_CLEARING')`,
+        or(
+          and(
+            eq(accountingEntries.entryType, "RETURN"),
+            sql`${accountingEntries.amount} < 0`,
+            sql`${accountingEntries.receiptId} IS NULL`,
+            sql`NOT EXISTS (SELECT 1 FROM purchaseReturns pr WHERE pr.accountingEntryId = ${accountingEntries.id})`,
+          ),
+          and(
+            inArray(accountingEntries.entryType, [
+              "PAYMENT_OUT",
+              "EXCHANGE_SETTLE",
+            ]),
+            sql`${accountingEntries.amount} > 0`,
+            sql`${accountingEntries.receiptId} IS NOT NULL`,
+            sql`(${accountingEntries.dedupeKey} IS NULL OR ${accountingEntries.dedupeKey} NOT LIKE 'PURCHASE_CHARGE_%')`,
+            sql`EXISTS (SELECT 1 FROM receipts r WHERE r.id = ${accountingEntries.receiptId} AND r.status = 'COMPLETED' AND r.approvalStatus = 'APPROVED' AND r.direction = 'OUT' AND (r.referenceNumber IS NULL OR (r.referenceNumber NOT LIKE 'CANCEL-VCH-%' AND r.referenceNumber NOT LIKE 'ASSET-SUP-SETTLE-%')))`,
+            sql`NOT EXISTS (SELECT 1 FROM supplierPayments sp WHERE sp.accountingEntryId = ${accountingEntries.id} OR sp.receiptId = ${accountingEntries.receiptId})`,
+            sql`NOT EXISTS (SELECT 1 FROM legacySupplierInvoiceSettlements lp WHERE lp.sourceAccountingEntryId = ${accountingEntries.id} OR lp.sourceReceiptId = ${accountingEntries.receiptId})`,
+            sql`NOT EXISTS (SELECT 1 FROM supplierBookSettlementSources sbs WHERE sbs.sourceAccountingEntryId = ${accountingEntries.id} OR sbs.sourceReceiptId = ${accountingEntries.receiptId})`,
+          ),
+        ),
+      ),
+    )
+    .limit(1);
+  if (unclaimedBookEntry) return true;
+  const [manualAp] = await tx
+    .select({ id: journalLines.id })
+    .from(journalLines)
+    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.journalId))
+    .where(
+      and(
+        eq(journalLines.supplierId, supplierId),
+        inArray(journalLines.role, ["AP", "ACCOUNTS_PAYABLE"]),
+        eq(journalEntries.status, "POSTED"),
+        eq(journalEntries.postingProfile, "MANUAL_JOURNAL"),
+      ),
+    )
+    .limit(1);
+  return Boolean(manualAp);
+}
+
 /** Read-only preflight. Callers acquire the exclusive governance gate before domain locks. */
 export async function prepareSupplierBookVoucherTx(
   tx: Tx,
@@ -2001,79 +2419,9 @@ export async function prepareSupplierBookVoucherTx(
     actor.role !== "admin"
   )
     fail("فرع سند الصرف خارج نطاق المستخدم");
-  const [opening] = await tx
-    .select({ id: accountingEntries.id })
-    .from(accountingEntries)
-    .where(
-      and(
-        eq(accountingEntries.supplierId, input.supplierId),
-        eq(accountingEntries.entryType, "OPENING"),
-        sql`${accountingEntries.amount} > 0`,
-      ),
-    )
-    .limit(1);
-  const [legacyInvoice] = await tx
-    .select({ id: supplierInvoices.id })
-    .from(supplierInvoices)
-    .where(
-      and(
-        eq(supplierInvoices.supplierId, input.supplierId),
-        eq(supplierInvoices.status, "POSTED"),
-        inArray(supplierInvoices.liabilityClass, [
-          "LEGACY_AP",
-          "LEGACY_UNKNOWN",
-        ]),
-      ),
-    )
-    .limit(1);
-  const [poCredit] = await tx
-    .select({ id: purchaseReturns.id })
-    .from(purchaseReturns)
-    .where(
-      and(
-        eq(purchaseReturns.supplierId, input.supplierId),
-        sql`${purchaseReturns.supplierInvoiceId} IS NULL`,
-        sql`${purchaseReturns.creditOffsetAmount} > 0`,
-      ),
-    )
-    .limit(1);
-  const [existingBookSource] = await tx
-    .select({ id: sources.id })
-    .from(sources)
-    .where(eq(sources.supplierId, input.supplierId))
-    .limit(1);
-  const [accountObligation] = await tx
-    .select({ id: accountingEntries.id })
-    .from(accountingEntries)
-    .where(
-      and(
-        eq(accountingEntries.supplierId, input.supplierId),
-        eq(accountingEntries.entryType, "PAYMENT_IN"),
-        sql`(${accountingEntries.dedupeKey} IS NULL OR ${accountingEntries.dedupeKey} NOT LIKE 'PURCHASE_CHARGE_REVERSAL:%')`,
-      ),
-    )
-    .limit(1);
-  const [manualAp] = await tx
-    .select({ id: journalLines.id })
-    .from(journalLines)
-    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.journalId))
-    .where(
-      and(
-        eq(journalLines.supplierId, input.supplierId),
-        inArray(journalLines.role, ["AP", "ACCOUNTS_PAYABLE"]),
-        eq(journalEntries.status, "POSTED"),
-        eq(journalEntries.postingProfile, "MANUAL_JOURNAL"),
-      ),
-    )
-    .limit(1);
   if (
-    !opening &&
-    !legacyInvoice &&
-    !poCredit &&
-    !existingBookSource &&
-    !accountObligation &&
-    !manualAp &&
-    !input.allowSupplierOverpay
+    !input.allowSupplierOverpay &&
+    !(await hasSupplierBookSettlementScopeTx(tx, input.supplierId))
   )
     return null;
   if (!money(input.amount).gt(0)) fail("المورد أو مبلغ سند الصرف غير صالح");
@@ -2412,11 +2760,13 @@ async function persistBookSourcesAndAllocationsTx(
   touched: Set<number>;
   settledAmount: Decimal;
   usdDelta: Decimal;
+  retainedSourceUsdDeltas: Map<number, Decimal>;
 }> {
   const sourceIds: number[] = [];
   const touched = new Set<number>();
   let settledAmount = money(0);
   let usdDelta = money(0);
+  const retainedSourceUsdDeltas = new Map<number, Decimal>();
 
   for (const source of params.plannedSources) {
     const rawSnapshot = source.snapshot;
@@ -2462,6 +2812,14 @@ async function persistBookSourcesAndAllocationsTx(
         touched.add(a.supplierInvoiceId);
         if (params.usdInvoiceIds.has(a.supplierInvoiceId)) {
           usdDelta = usdDelta.plus(a.currencyAmount);
+          if (source.retainedSourceId != null) {
+            retainedSourceUsdDeltas.set(
+              sourceId,
+              (retainedSourceUsdDeltas.get(sourceId) ?? money(0)).plus(
+                a.currencyAmount,
+              ),
+            );
+          }
         }
       }
       const [prior] = source.retainedSourceId
@@ -2507,7 +2865,47 @@ async function persistBookSourcesAndAllocationsTx(
     }
   }
 
-  return { sourceIds, touched, settledAmount, usdDelta };
+  return { sourceIds, touched, settledAmount, usdDelta, retainedSourceUsdDeltas };
+}
+
+async function recordRetainedSourceAppliedUsdTx(
+  tx: Tx,
+  retainedSourceUsdDeltas: ReadonlyMap<number, Decimal>,
+  appliedSafeUsd: Decimal,
+) {
+  if (!retainedSourceUsdDeltas.size || !appliedSafeUsd.gt(0)) return;
+  let remaining = appliedSafeUsd;
+  for (const [sourceId, rawUsd] of Array.from(
+    retainedSourceUsdDeltas.entries(),
+  ).sort(([a], [b]) => a - b)) {
+    if (!remaining.gt(0)) break;
+    const share = Decimal.min(remaining, rawUsd);
+    if (!share.gt(0)) continue;
+    remaining = remaining.minus(share);
+    const [src] = await tx
+      .select()
+      .from(sources)
+      .where(eq(sources.id, sourceId))
+      .for("update");
+    if (!src) continue;
+    const parsed = JSON.parse(src.sourceSnapshot) as Record<
+      string,
+      unknown
+    > | null;
+    if (parsed && typeof parsed.appliedUsdDelta === "string") {
+      const nextSnapshot = canonical({
+        ...parsed,
+        appliedUsdDelta: toDbMoney(money(parsed.appliedUsdDelta).plus(share)),
+      });
+      await tx
+        .update(sources)
+        .set({
+          sourceSnapshot: nextSnapshot,
+          sourceHash: sha256(nextSnapshot),
+        })
+        .where(eq(sources.id, sourceId));
+    }
+  }
 }
 
 async function adoptSupplierBookSettlementInTx(
@@ -2570,20 +2968,22 @@ async function adoptSupplierBookSettlementInTx(
   );
   if (c.planHash !== input.expectedPlanHash)
     fail("تغير دليل المصدر أو التخصيص منذ المعاينة");
-  if (!c.sources.length) fail("لا توجد مصادر جديدة كاملة قابلة للربط");
+  if (!c.sources.length && !c.classify.length)
+    fail("لا توجد مصادر جديدة كاملة قابلة للربط");
   for (const invoice of c.classify) {
     const oldHash = invoice.legacySettlementEvidenceHash;
+    const nextEvidenceHash = hash({
+      oldHash,
+      planHash: c.planHash,
+      invoiceId: invoice.id,
+    });
     await tx
       .update(supplierInvoices)
       .set({
         liabilityClass: "LEGACY_AP",
         paymentGate: "OPEN",
         paymentGateReason: "إثبات أصل CREDIT بقيد شراء وأمر مطابقين",
-        legacySettlementEvidenceHash: hash({
-          oldHash,
-          planHash: c.planHash,
-          invoiceId: invoice.id,
-        }),
+        legacySettlementEvidenceHash: nextEvidenceHash,
         version: invoice.version + 1,
       })
       .where(eq(supplierInvoices.id, invoice.id));
@@ -2592,45 +2992,109 @@ async function adoptSupplierBookSettlementInTx(
       entityType: "supplierInvoice",
       entityId: String(invoice.id),
       oldValue: invoice,
-      newValue: { liabilityClass: "LEGACY_AP", planHash: c.planHash },
+      newValue: {
+        liabilityClass: "LEGACY_AP",
+        planHash: c.planHash,
+      },
     });
   }
   const usdInvoiceIds = new Set(
     c.invoices.filter((i) => i.currency === "USD").map((i) => i.id),
   );
-  const { sourceIds, touched } = await persistBookSourcesAndAllocationsTx(tx, {
-    supplierId: input.supplierId,
-    branchId: input.branchId,
-    adoptedBy: owner.id,
-    adoptionKeyPrefix: input.requestKey,
-    planHash: c.planHash,
-    plannedSources: c.sources,
-    usdInvoiceIds,
-  });
-  for (const invoice of c.classify) touched.add(invoice.id);
+  const { sourceIds, touched, retainedSourceUsdDeltas } =
+    await persistBookSourcesAndAllocationsTx(tx, {
+      supplierId: input.supplierId,
+      branchId: input.branchId,
+      adoptedBy: owner.id,
+      adoptionKeyPrefix: input.requestKey,
+      planHash: c.planHash,
+      plannedSources: c.sources,
+      usdInvoiceIds,
+    });
+  for (const invoice of c.classify) {
+    touched.add(invoice.id);
+    const poUsdItems = c.classifyPoUsdPayments.get(invoice.id) ?? [];
+    for (const item of poUsdItems) {
+      const sourceSnapshot = canonical({
+        version: 1,
+        purpose: "PURCHASE_USD_INVOICE_SETTLEMENT",
+        sourceReceiptId: Number(item.receipt.id),
+        sourceAccountingEntryId: Number(item.entry.id),
+        settledIqd: item.usdReq.carryingIqd,
+        settledUsd: item.usdReq.settledUsd,
+        appliedUsdDelta: "0.00",
+        entry: item.entry,
+        receipt: item.receipt,
+        request: item.usdReq,
+      });
+      const targetSnapshot = canonical({
+        purchaseOrderId: item.orderId,
+        invoice: {
+          ...invoice,
+          liabilityClass: "LEGACY_AP",
+          paymentGate: "OPEN",
+          version: invoice.version + 1,
+        },
+        amount: item.usdReq.carryingIqd,
+        currencyAmount: item.usdReq.settledUsd,
+      });
+      const poUsdSourceId = extractInsertId(
+        await tx.insert(sources).values({
+          supplierId: input.supplierId,
+          branchId: input.branchId,
+          sourceAccountingEntryId: item.entry.id,
+          sourceReceiptId: item.receipt.id,
+          sourceExchangeTransactionId: null,
+          kind: "PAYMENT",
+          amount: item.usdReq.carryingIqd,
+          sourceSnapshot,
+          sourceHash: sha256(sourceSnapshot),
+          planHash: c.planHash,
+          adoptionKey: `${input.requestKey}:POUSD:${item.entry.id}`,
+          adoptedBy: owner.id,
+          reversalHistory: "[]",
+        }),
+      );
+      sourceIds.push(poUsdSourceId);
+      await tx.insert(allocations).values({
+        sourceId: poUsdSourceId,
+        supplierInvoiceId: invoice.id,
+        openingEntryId: null,
+        allocatedAmount: item.usdReq.carryingIqd,
+        allocatedCurrencyAmount: item.usdReq.settledUsd,
+        targetSnapshot,
+        targetHash: sha256(targetSnapshot),
+      });
+    }
+  }
   await refreshTargets(tx, Array.from(touched));
   const resolvedCaseIds: number[] = [];
-  const issues = await tx
-    .select()
-    .from(purchaseIntegrityCases)
-    .where(
-      and(
-        eq(purchaseIntegrityCases.supplierId, input.supplierId),
-        eq(purchaseIntegrityCases.branchId, input.branchId),
-        inArray(purchaseIntegrityCases.supplierInvoiceId, Array.from(touched)),
-        inArray(purchaseIntegrityCases.code, [
-          "LEGACY_AP_CLASSIFICATION",
-          "LEGACY_PAYMENT_ALLOCATION_AMBIGUOUS",
-        ]),
-        inArray(purchaseIntegrityCases.status, [
-          "OPEN",
-          "IN_REVIEW",
-          "PENDING_RESOLUTION",
-        ]),
-      ),
-    )
-    .orderBy(asc(purchaseIntegrityCases.id))
-    .for("update");
+  const issues = touched.size
+    ? await tx
+        .select()
+        .from(purchaseIntegrityCases)
+        .where(
+          and(
+            eq(purchaseIntegrityCases.supplierId, input.supplierId),
+            eq(purchaseIntegrityCases.branchId, input.branchId),
+            inArray(
+              purchaseIntegrityCases.supplierInvoiceId,
+              Array.from(touched),
+            ),
+            inArray(purchaseIntegrityCases.code, [
+              "LEGACY_AP_CLASSIFICATION",
+              "LEGACY_PAYMENT_ALLOCATION_AMBIGUOUS",
+            ]),
+            inArray(purchaseIntegrityCases.status, [
+              "OPEN",
+              "IN_REVIEW",
+              "PENDING_RESOLUTION",
+            ]),
+          ),
+        )
+        .orderBy(asc(purchaseIntegrityCases.id))
+        .for("update")
+    : [];
   for (const issue of issues) {
     if (issue.status === "PENDING_RESOLUTION")
       fail(`قضية ${issue.id} لها قرار حل معلق؛ لا يجوز استبداله ضمن التصحيح`);
@@ -2673,6 +3137,11 @@ async function adoptSupplierBookSettlementInTx(
     tx,
     input.supplierId,
     safeUsdDelta.negated(),
+  );
+  await recordRetainedSourceAppliedUsdTx(
+    tx,
+    retainedSourceUsdDeltas,
+    safeUsdDelta,
   );
   const after = await loadFinancialIdentity(tx, input.supplierId);
   const immutable = (state: typeof after) => ({
@@ -2917,6 +3386,15 @@ export async function unapplySupplierBookSettlementSourceTx(
   // An explicit advance refunds its unused money first, then releases invoice allocations.
   let left = amount.minus(Decimal.min(amount, unusedAdvance));
   let usdUndo = money(0);
+  let priorReversedUsd = money(0);
+  for (const row of rows) {
+    const target = JSON.parse(row.targetSnapshot) as {
+      invoice?: { currency?: string };
+    };
+    if (target.invoice?.currency === "USD") {
+      priorReversedUsd = priorReversedUsd.plus(row.reversedCurrencyAmount);
+    }
+  }
   const touched = new Set<number>();
   for (const row of [...rows].reverse()) {
     if (left.isZero()) break;
@@ -2947,6 +3425,16 @@ export async function unapplySupplierBookSettlementSourceTx(
     left = left.minus(undo);
   }
   if (!left.isZero()) fail("لم تغط تخصيصات المصدر مبلغ العكس");
+  const parsedSourceSnapshot = JSON.parse(source.sourceSnapshot) as {
+    appliedUsdDelta?: unknown;
+  } | null;
+  if (typeof parsedSourceSnapshot?.appliedUsdDelta === "string") {
+    const remainingAppliedUsd = Decimal.max(
+      0,
+      money(parsedSourceSnapshot.appliedUsdDelta).minus(priorReversedUsd),
+    );
+    usdUndo = Decimal.min(usdUndo, remainingAppliedUsd);
+  }
   const totalReversed = money(source.reversedAmount).plus(amount);
   await tx
     .update(sources)
@@ -3124,6 +3612,7 @@ export async function consumeRetainedSupplierBookExcessTx(
       touched,
       settledAmount: branchSettled,
       usdDelta: branchUsdDelta,
+      retainedSourceUsdDeltas,
     } = await persistBookSourcesAndAllocationsTx(tx, {
       supplierId,
       branchId,
@@ -3142,6 +3631,11 @@ export async function consumeRetainedSupplierBookExcessTx(
       );
       if (safeUsd.gt(0)) {
         await adjustSupplierBalanceUsd(tx, supplierId, safeUsd.negated());
+        await recordRetainedSourceAppliedUsdTx(
+          tx,
+          retainedSourceUsdDeltas,
+          safeUsd,
+        );
       }
       await logAuditTx(tx, actor, {
         action: "supplier.bookSettlement.consumeExcess",
