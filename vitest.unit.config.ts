@@ -792,6 +792,7 @@ export const UNIT_TEST_FILES: string[] = [
   "client/src/pages/store/__tests__/StoreQuoteRequests.test.tsx",
   "server/__tests__/deepSecurityHardeningWave.unit.test.ts",
   "server/services/__tests__/inventoryMovementsRemediation.unit.test.ts",
+  "server/services/purchase/__tests__/supplierBookFifo.unit.test.ts",
 ];
 
 export default defineConfig({

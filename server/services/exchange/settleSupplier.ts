@@ -147,19 +147,24 @@ export async function settleSupplierViaExchange(
       currency: input.currency, amount: toDbMoney(walletAmount), date: voucherDate,
       requestId: input.clientRequestId!,
     }, actor) : null;
+    const currentSupplier = accountSettlement
+      ? (await tx.select().from(suppliers).where(eq(suppliers.id, input.supplierId)).limit(1))[0] ?? supplier
+      : supplier;
     const invoiceSettlement = automatic ? null : await prepareExchangeInvoiceSettlementTx(tx, {
-      order: purchaseOrder, supplier, settledIqd: toDbMoney(settledIqd), settledUsd: toDbMoney(settledUsd),
+      order: purchaseOrder, supplier: currentSupplier, settledIqd: toDbMoney(settledIqd), settledUsd: toDbMoney(settledUsd),
     }, actor);
     if (accountSettlement) {
       settledIqd = money(accountSettlement.amountIqd);
       settledUsd = money(accountSettlement.tenderUsd);
     } else if (invoiceSettlement) settledIqd = money(invoiceSettlement.amountIqd);
-    const bookUsd = accountSettlement ? money(accountSettlement.bookUsd) : settledUsd;
+    const bookUsd = accountSettlement
+      ? money(accountSettlement.appliedUsdDelta ?? accountSettlement.bookUsd)
+      : settledUsd;
     if (settledIqd.lte(0)) throw new TRPCError({ code: "BAD_REQUEST", message: "الدين المُسوّى يجب أن يكون موجباً" });
-    if (settledIqd.gt(money(supplier.currentBalance))) {
+    if (settledIqd.gt(money(currentSupplier.currentBalance))) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "قيمة التسديد تتجاوز رصيد المورد الدفتري" });
     }
-    if (bookUsd.gt(0) && bookUsd.gt(money(supplier.currentBalanceUsd))) {
+    if (bookUsd.gt(0) && bookUsd.gt(money(currentSupplier.currentBalanceUsd))) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "مبلغ الدولار يتجاوز رصيد المورد الدولاري" });
     }
 
