@@ -192,9 +192,20 @@ function buildMovementColumns(onFocusVariant: (variantId: number) => void): Colu
     meta: { kind: "number" },
     cell: ({ row }) =>
       row.original.balanceAfter != null ? (
-        <span className="font-bold tabular-nums text-foreground" dir="ltr">
-          {formatQuantity(row.original.balanceAfter)}
-        </span>
+        <div>
+          <span className="font-bold tabular-nums text-foreground" dir="ltr">
+            {formatQuantity(row.original.balanceAfter)}
+          </span>
+          {row.original.branchBalanceAfter != null &&
+            row.original.branchBalanceAfter !== row.original.balanceAfter && (
+              <div className="text-[11px] text-muted-foreground">
+                فرع الحركة:{" "}
+                <span className="tabular-nums" dir="ltr">
+                  {formatQuantity(row.original.branchBalanceAfter)}
+                </span>
+              </div>
+            )}
+        </div>
       ) : (
         <span className="text-xs text-muted-foreground">—</span>
       ),

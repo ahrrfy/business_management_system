@@ -23,6 +23,7 @@ import { recordWorkOrderEvent } from "../workOrderEvents";
 import { applyMovement } from "../inventoryService";
 import { exactRecipeMaterialQuantity } from "../serviceRecipeConsumption";
 import { assertStockedOwnedMaterials } from "../inventory/materialEligibility";
+import { lockInventoryVariants } from "../inventory/stockLock";
 import { postEntry } from "../ledgerService";
 import {
   createPostingIntent,
@@ -129,6 +130,34 @@ export async function claimWorkOrder(
   return { workOrderId: result.workOrderId, assignedTo: result.assignedTo };
 }
 
+function assertStartWorkOrderEligible(
+  wo: typeof workOrders.$inferSelect,
+  actor: Actor & { role?: string },
+  scope: Awaited<ReturnType<typeof workOrderOperationScopeTx>>,
+) {
+  assertWorkOrderBranch(wo, actor);
+  // Starting an unassigned order is the atomic claim. Assigned orders remain
+  // protected from being taken by another operator.
+  assertOperatorOwns(wo, actor, scope, true);
+  if (wo.status !== "RECEIVED")
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "لا يمكن بدء أمر ليس في حالة الاستلام",
+    });
+  if (wo.kanbanState === "BLOCKED") {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "تعذر بدء تنفيذ امر الشغل المتوقف",
+        why: wo.blockedReason
+          ? `الامر موقوف حاليا: ${wo.blockedReason}`
+          : "الامر في حالة ايقاف على اللوحة ولا يجوز سحب مواده قبل معالجة سبب الايقاف",
+        doThis: "راجع سبب الايقاف وارفع الايقاف عن الامر اولا ثم اعد بدء التنفيذ",
+      }),
+    });
+  }
+}
+
 /** Move RECEIVED → IN_PROGRESS: consume materials from stock (OUT movements) + snapshot unitCost. */
 export async function startWorkOrder(
   workOrderId: number,
@@ -136,28 +165,95 @@ export async function startWorkOrder(
 ) {
   const result = await withTx(async (tx) => {
     const scope = await workOrderOperationScopeTx(tx, actor, "workOrders.start");
-    const wo = await loadWorkOrder(tx, workOrderId);
-    assertWorkOrderBranch(wo, actor);
-    // Starting an unassigned order is the atomic claim. Assigned orders remain
-    // protected from being taken by another operator.
-    assertOperatorOwns(wo, actor, scope, true);
-    if (wo.status !== "RECEIVED")
+    // ── قفل أصناف المخزون (products ← productVariants) قبل قفل رأس الأمر ──
+    // يطابق نمط `dispatchOnlineOrder`: لو بدأ أمران متزامنان يتشاركان خامةً واحدة، يتسلسلان
+    // على قفل الصنف قبل أخذ `FOR UPDATE` على `workOrders`، فلا ينشأ تعارض عكسي مع `loadWorkOrderAllocatedBase`.
+    const [woHint] = await tx
+      .select()
+      .from(workOrders)
+      .where(eq(workOrders.id, workOrderId))
+      .limit(1);
+    if (!woHint) {
       throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "لا يمكن بدء أمر ليس في حالة الاستلام",
-      });
-    if (wo.kanbanState === "BLOCKED") {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
+        code: "NOT_FOUND",
         message: appErrorMessage({
-          what: "تعذر بدء تنفيذ امر الشغل المتوقف",
-          why: wo.blockedReason
-            ? `الامر موقوف حاليا: ${wo.blockedReason}`
-            : "الامر في حالة ايقاف على اللوحة ولا يجوز سحب مواده قبل معالجة سبب الايقاف",
-          doThis: "راجع سبب الايقاف وارفع الايقاف عن الامر اولا ثم اعد بدء التنفيذ",
+          what: "تعذّر بدء تنفيذ طلب الخدمة",
+          why: `طلب الخدمة رقم #${workOrderId} غير موجود`,
+          doThis: "حدّث قائمة أوامر الشغل وتحقّق من رقم الطلب ثم أعد المحاولة",
         }),
       });
     }
+    assertStartWorkOrderEligible(woHint, actor, scope);
+
+    const hintMats = await tx
+      .select({ variantId: workOrderMaterials.variantId })
+      .from(workOrderMaterials)
+      .where(eq(workOrderMaterials.workOrderId, workOrderId));
+    let prelockCandidates = hintMats.map((m) => Number(m.variantId));
+    if (woHint.baseVariantId != null) {
+      const hintBaseId = Number(woHint.baseVariantId);
+      const [hintBaseProd] = await tx
+        .select({ isService: products.isService })
+        .from(productVariants)
+        .innerJoin(products, eq(productVariants.productId, products.id))
+        .where(eq(productVariants.id, hintBaseId))
+        .limit(1);
+      if (hintBaseProd?.isService === true) {
+        const filtered = prelockCandidates.filter((vid) => vid !== hintBaseId);
+        if (filtered.length !== prelockCandidates.length && filtered.length === 0) {
+          const [hintRecipe] = await tx
+            .select({ id: productionRecipes.id })
+            .from(productionRecipes)
+            .where(
+              and(
+                eq(productionRecipes.outputVariantId, hintBaseId),
+                eq(productionRecipes.isActive, true),
+              ),
+            )
+            .limit(1);
+          if (hintRecipe) {
+            const hintLines = await tx
+              .select({ inputVariantId: productionRecipeLines.inputVariantId })
+              .from(productionRecipeLines)
+              .where(eq(productionRecipeLines.recipeId, Number(hintRecipe.id)));
+            prelockCandidates = hintLines.map((l) => Number(l.inputVariantId));
+          } else {
+            prelockCandidates = [];
+          }
+        } else {
+          prelockCandidates = filtered;
+        }
+      }
+    }
+    const prelockVariantIds = Array.from(new Set(prelockCandidates)).sort(
+      (a, b) => a - b,
+    );
+    if (prelockVariantIds.length > 0) {
+      const prelockRefs = await tx
+        .select({ id: productVariants.id, productId: productVariants.productId })
+        .from(productVariants)
+        .where(inArray(productVariants.id, prelockVariantIds))
+        .orderBy(asc(productVariants.id));
+      const prelockProductIds = Array.from(
+        new Set(prelockRefs.map((r) => Number(r.productId))),
+      ).sort((a, b) => a - b);
+      if (prelockProductIds.length > 0) {
+        await tx
+          .select({ id: products.id })
+          .from(products)
+          .where(inArray(products.id, prelockProductIds))
+          .orderBy(asc(products.id))
+          .for("update");
+      }
+      await lockInventoryVariants(
+        tx,
+        prelockRefs.map((r) => Number(r.id)),
+      );
+    }
+    const prelockedSet = new Set(prelockVariantIds);
+
+    const wo = await loadWorkOrder(tx, workOrderId);
+    assertStartWorkOrderEligible(wo, actor, scope);
     /**
      * ⛔ **حُذف حارسُ اعتماد التصميم من مسار التنفيذ** (قرار المالك ١/٩/٢٦).
      *
@@ -260,6 +356,16 @@ export async function startWorkOrder(
     const variantIds = Array.from(
       new Set(activeMats.map((m) => Number(m.variantId))),
     ).sort((a, b) => a - b);
+    if (variantIds.some((id) => !prelockedSet.has(id))) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّرت خامات أمر الشغل أثناء بدء التنفيذ",
+          why: "أُضيفت مادة جديدة على الأمر في لحظة بدء التنفيذ قبل تثبيت قفلها",
+          doThis: "حدّث صفحة أمر الشغل وراجع قائمة الخامات ثم أعد بدء التنفيذ",
+        }),
+      });
+    }
     const materialInfo = await assertStockedOwnedMaterials(
       tx,
       variantIds,
@@ -346,6 +452,7 @@ export async function startWorkOrder(
             ? "وضع الافتتاح — استهلاك مادة أمر شغل مسموح بالسالب لصنف غير مُفتتَح"
             : undefined,
           allowNegativeUnopened,
+          workOrderAllocationExemptionId: workOrderId,
         });
       } catch (e) {
         // إثراء رسالة الرفض أثناء نافذة الافتتاح: يشرح لماذا لم يُسمح باستهلاك المادة بالسالب.

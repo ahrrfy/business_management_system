@@ -184,6 +184,12 @@ describe("inventory movement stocktake provenance", () => {
       sessionType: "NORMAL",
       approvedByName: "المعتمد النهائي",
       countedByName: "العاد الأول",
+      countedQty: 9,
+      countedAt: new Date("2026-10-20T09:00:00Z"),
+      finalQty: null,
+      diffQty: null,
+      netAfterCount: null,
+      bookBeforeAdjust: null,
       decidedByName: "صاحب قرار الفرق",
       autoApplied: false,
     };
@@ -262,6 +268,28 @@ describe("inventory movement stocktake provenance", () => {
       autoApplied: true,
       decidedByName: null,
       approvedByName: "المعتمد النهائي",
+    });
+  });
+
+  it("exposes exact count equation (countedQty, countedAt, netAfterCount, bookBeforeAdjust, finalQty) for post-count movements", async () => {
+    await db()
+      .update(s.stocktakeCounts)
+      .set({ qty: 5, countedAt: new Date("2026-08-06T15:59:38Z") })
+      .where(eq(s.stocktakeCounts.sessionId, 1));
+    await db()
+      .update(s.stocktakeDecisions)
+      .set({ finalQty: 2, diffQty: 5, autoApplied: true, decidedBy: null })
+      .where(eq(s.stocktakeDecisions.sessionId, 1));
+    await movement({ quantity: 5, signedDelta: 5 });
+    const { rows } = await (await caller()).inventory.movementsRich({});
+    expect(rows[0].stocktakeSource).toMatchObject({
+      countedQty: 5,
+      countedAt: new Date("2026-08-06T15:59:38Z"),
+      finalQty: 2,
+      diffQty: 5,
+      netAfterCount: -3,
+      bookBeforeAdjust: -3,
+      autoApplied: true,
     });
   });
 

@@ -330,11 +330,12 @@ export async function applyExchangeAccountSettlementTx(
       money(value).eq(plan.amountIqd),
     ) ||
     !plan.allocations
-      .reduce((sum, row) => sum.plus(row.amount), money(0))
+      .reduce((sum, row) => sum.plus(row.amount), money(plan.unallocatedAmount ?? 0))
       .eq(plan.amountIqd)
   )
     invalid("سند الصيرفة وقيده لا يطابقان توزيع الدفعة على حساب المورد");
 
+  const hasUnallocated = money(plan.unallocatedAmount ?? 0).gt(0);
   const sourceSnapshot = stableCanonical(
     JSON.parse(
       JSON.stringify({
@@ -342,6 +343,10 @@ export async function applyExchangeAccountSettlementTx(
         version: 1,
         evidenceHash: plan.evidenceHash,
         bookUsd: plan.bookUsd,
+        ...(plan.appliedUsdDelta != null
+          ? { appliedUsdDelta: plan.appliedUsdDelta }
+          : {}),
+        ...(hasUnallocated ? { onAccountRetained: true } : {}),
         entry,
         receipt,
         exchange,
@@ -367,21 +372,23 @@ export async function applyExchangeAccountSettlementTx(
       reversalHistory: "[]",
     }),
   );
-  await tx.insert(supplierBookSettlementAllocations).values(
-    plan.allocations.map((row) => ({
-      sourceId,
-      supplierInvoiceId: row.supplierInvoiceId,
-      openingEntryId: row.openingEntryId,
-      allocatedAmount: row.amount,
-      allocatedCurrencyAmount: row.currencyAmount,
-      targetSnapshot: row.targetSnapshot,
-      targetHash: row.targetHash,
-    })),
-  );
-  await refreshTargets(
-    tx,
-    plan.allocations.flatMap((row) =>
-      row.supplierInvoiceId == null ? [] : [row.supplierInvoiceId],
-    ),
-  );
+  if (plan.allocations.length > 0) {
+    await tx.insert(supplierBookSettlementAllocations).values(
+      plan.allocations.map((row) => ({
+        sourceId,
+        supplierInvoiceId: row.supplierInvoiceId,
+        openingEntryId: row.openingEntryId,
+        allocatedAmount: row.amount,
+        allocatedCurrencyAmount: row.currencyAmount,
+        targetSnapshot: row.targetSnapshot,
+        targetHash: row.targetHash,
+      })),
+    );
+    await refreshTargets(
+      tx,
+      plan.allocations.flatMap((row) =>
+        row.supplierInvoiceId == null ? [] : [row.supplierInvoiceId],
+      ),
+    );
+  }
 }

@@ -33,7 +33,10 @@ import {
 } from "../purchase/supplierPayments";
 import { type Actor, withGovernanceTx, withTx } from "../tx";
 import { logAuditTx } from "../auditService";
-import type { LiveSupplierBookVoucherPlan } from "../purchase/supplierBookSettlement";
+import {
+  hasSupplierBookSettlementScopeTx,
+  type LiveSupplierBookVoucherPlan,
+} from "../purchase/supplierBookSettlement";
 import { assertBranchOwnership } from "./helpers";
 import {
   linkedSupplierVoucherRequest,
@@ -75,37 +78,7 @@ export async function supplierScopeNeedsBookGateTx(
   const [legacy] = await tx.select({ id: supplierInvoices.id }).from(supplierInvoices)
     .where(and(eq(supplierInvoices.supplierId, supplierId), eq(supplierInvoices.origin, "LEGACY"), eq(supplierInvoices.status, "POSTED"))).limit(1);
   if (legacy) return true;
-  const [opening] = await tx.select({ id: accountingEntries.id }).from(accountingEntries)
-    .where(and(eq(accountingEntries.supplierId, supplierId), eq(accountingEntries.entryType, "OPENING"))).limit(1);
-  if (opening) return true;
-  const [poCredit] = await tx.select({ id: purchaseReturns.id }).from(purchaseReturns).where(and(eq(purchaseReturns.supplierId, supplierId), sql`${purchaseReturns.supplierInvoiceId} IS NULL`, sql`${purchaseReturns.creditOffsetAmount} > 0`)).limit(1);
-  if (poCredit) return true;
-  const [bookSource] = await tx.select({ id: supplierBookSettlementSources.id }).from(supplierBookSettlementSources).where(eq(supplierBookSettlementSources.supplierId, supplierId)).limit(1);
-  if (bookSource) return true;
-  const [accountObligation] = await tx.select({ id: accountingEntries.id }).from(accountingEntries)
-    .where(
-      and(
-        eq(accountingEntries.supplierId, supplierId),
-        eq(accountingEntries.entryType, "PAYMENT_IN"),
-        sql`(${accountingEntries.dedupeKey} IS NULL OR ${accountingEntries.dedupeKey} NOT LIKE 'PURCHASE_CHARGE_REVERSAL:%')`,
-      ),
-    )
-    .limit(1);
-  if (accountObligation) return true;
-  const [manualLine] = await tx
-    .select({ id: journalLines.id })
-    .from(journalLines)
-    .innerJoin(journalEntries, eq(journalEntries.id, journalLines.journalId))
-    .where(
-      and(
-        eq(journalLines.supplierId, supplierId),
-        inArray(journalLines.role, ["AP", "ACCOUNTS_PAYABLE"]),
-        eq(journalEntries.status, "POSTED"),
-        eq(journalEntries.postingProfile, "MANUAL_JOURNAL"),
-      ),
-    )
-    .limit(1);
-  return !!manualLine;
+  return hasSupplierBookSettlementScopeTx(tx, supplierId);
 }
 
 export async function loadSupplierBookVoucherMarkerTx(tx: DB | Tx, receiptId: number) {

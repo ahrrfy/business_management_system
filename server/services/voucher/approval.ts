@@ -2432,10 +2432,12 @@ export async function approveVoucherTx(
 
   if (cancellationOriginal) {
     await restoreSupplierAdvanceRefundTx(tx, cancellationOriginal.id, receiptId, actor);
-    await unapplySupplierBookSettlementSourceTx(tx, {
-      sourceReceiptId: Number(cancellationOriginal.id),
-      reversalKey: `VOUCHER_CANCELLATION:${receiptId}`,
-    }, actor);
+    if (cancellationSourceRequest?.kind !== "PURCHASE_SUPPLIER_USD") {
+      await unapplySupplierBookSettlementSourceTx(tx, {
+        sourceReceiptId: Number(cancellationOriginal.id),
+        reversalKey: `VOUCHER_CANCELLATION:${receiptId}`,
+      }, actor);
+    }
   }
 
   if (

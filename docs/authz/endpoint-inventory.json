@@ -12611,7 +12611,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/inventoryRouter.ts:1384"
+      "loc": "server/routers/inventoryRouter.ts:1397"
     },
     {
       "surface": "trpc",
@@ -12630,7 +12630,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/inventoryRouter.ts:1519"
+      "loc": "server/routers/inventoryRouter.ts:1532"
     },
     {
       "surface": "trpc",
@@ -12725,7 +12725,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/inventoryRouter.ts:1557"
+      "loc": "server/routers/inventoryRouter.ts:1570"
     },
     {
       "surface": "trpc",
@@ -12744,7 +12744,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/inventoryRouter.ts:1539"
+      "loc": "server/routers/inventoryRouter.ts:1552"
     },
     {
       "surface": "trpc",
@@ -12763,7 +12763,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/inventoryRouter.ts:1410"
+      "loc": "server/routers/inventoryRouter.ts:1423"
     },
     {
       "surface": "trpc",
@@ -12858,7 +12858,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/inventoryRouter.ts:1637"
+      "loc": "server/routers/inventoryRouter.ts:1650"
     },
     {
       "surface": "trpc",
@@ -12953,7 +12953,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/inventoryRouter.ts:1430"
+      "loc": "server/routers/inventoryRouter.ts:1443"
     },
     {
       "surface": "trpc",
@@ -12991,7 +12991,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/inventoryRouter.ts:1600"
+      "loc": "server/routers/inventoryRouter.ts:1613"
     },
     {
       "surface": "trpc",
@@ -13010,7 +13010,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "",
-      "loc": "server/routers/inventoryRouter.ts:1615"
+      "loc": "server/routers/inventoryRouter.ts:1628"
     },
     {
       "surface": "trpc",
@@ -13029,7 +13029,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/inventoryRouter.ts:1486"
+      "loc": "server/routers/inventoryRouter.ts:1499"
     },
     {
       "surface": "trpc",
@@ -13048,7 +13048,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/inventoryRouter.ts:1462"
+      "loc": "server/routers/inventoryRouter.ts:1475"
     },
     {
       "surface": "trpc",
@@ -13067,7 +13067,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "",
-      "loc": "server/routers/inventoryRouter.ts:1620"
+      "loc": "server/routers/inventoryRouter.ts:1633"
     },
     {
       "surface": "trpc",

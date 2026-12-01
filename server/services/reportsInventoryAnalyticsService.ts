@@ -10,9 +10,39 @@ import { sql } from "drizzle-orm";
 import { addQuantities } from "@shared/quantity";
 import { getDb } from "../db";
 import { signedMoveQty } from "./inventoryService";
+import {
+  loadMovementStocktakeSources,
+  type MovementStocktakeSource,
+} from "./inventory/movementSources";
 import { money, toDbMoney } from "./money";
 import { VOIDED_INVOICE_STATUSES } from "@shared/invoiceStatus";
 import { invoiceLineReportProjectionSql } from "./fulfillment/componentRightsReportSql";
+
+const LEDGER_REF_LABELS: Record<string, string> = {
+  STOCKTAKE: "جرد مخزني",
+  OPENING: "رصيد افتتاحي",
+  INVOICE: "فاتورة بيع",
+  PRINT_SALE: "بيع طباعة",
+  SALES_RETURN: "مرتجع مبيعات",
+  GOODS_RECEIPT: "استلام شراء",
+  PURCHASE: "استلام شراء",
+  PURCHASE_ORDER: "أمر شراء",
+  PURCHASE_RETURN: "مرتجع مشتريات",
+  RETURN: "مرتجع",
+  ADJUST: "تسوية مخزنية",
+  TRANSFER: "تحويل بين الفروع",
+  WORK_ORDER: "أمر شغل",
+  WORK_ORDER_CANCEL: "إلغاء أمر شغل",
+  PRODUCTION: "إنتاج",
+  PRODUCTION_CANCEL: "إلغاء إنتاج",
+  CONSIGN_IN: "إيداع أمانة",
+  CONSIGN_OUT: "سحب أمانة",
+  DELIVERY_RETURN: "إرجاع أمانة توصيل",
+  GIFT_IN: "وارد هدايا",
+  GIFT_OUT: "صادر هدايا",
+  EXPENSE: "مصروف",
+  EXPENSE_CANCEL: "إلغاء مصروف",
+};
 
 /** فكّ نتيجة mysql2 (الصفوف في الفهرس 0). */
 function rowsOf(res: unknown): any[] {
@@ -28,10 +58,12 @@ function rowsOf(res: unknown): any[] {
 export interface ItemLedgerRow {
   id: number;
   date: string; // YYYY-MM-DD
+  createdAt: Date | string; // الطابع الزمني الكامل لعرض ساعة الحركة بدقة
   type: string; // movementType الخام (IN/OUT/…)
   signedQty: number; // الكمية بإشارتها (الوحدة الأساس)
   balance: number; // الرصيد المتحرّك التراكمي بعد هذه الحركة
-  reference: string | null; // "referenceType #referenceId" أو null
+  reference: string | null; // تسمية المرجع المعرّبة مع الرقم المرجعي
+  stocktakeSource: MovementStocktakeSource | null;
 }
 
 export interface ItemLedgerResult {
@@ -188,13 +220,15 @@ export async function getItemLedger(opts: {
     await db.execute(sql`
       SELECT
         im0.id AS id,
+        im0.createdAt AS createdAt,
         DATE_FORMAT(im0.createdAt, '%Y-%m-%d') AS date,
         im0.movementType AS movementType,
         im0.quantity AS quantity,
         im0.notes AS notes,
         im0.signedDelta AS signedDelta,
         im0.referenceType AS referenceType,
-        im0.referenceId AS referenceId
+        im0.referenceId AS referenceId,
+        im0.documentNumber AS documentNumber
       FROM inventoryMovements im0
       ${rangeWhere}
       ORDER BY im0.createdAt ASC, im0.id ASC
@@ -202,8 +236,18 @@ export async function getItemLedger(opts: {
     `),
   );
 
+  const stocktakeSources = await loadMovementStocktakeSources(
+    db,
+    moveRows.map((r) => ({
+      id: Number(r.id),
+      referenceType: r.referenceType ? String(r.referenceType) : null,
+      referenceId: r.referenceId == null ? null : Number(r.referenceId),
+    })),
+  );
+
   let running = pageOpening;
   const rows: ItemLedgerRow[] = moveRows.map((r) => {
+    const id = Number(r.id);
     const signed = signedMoveQty(
       String(r.movementType),
       Number(r.quantity ?? 0),
@@ -213,14 +257,26 @@ export async function getItemLedger(opts: {
     running = addQuantities(running, signed);
     const refType = r.referenceType ? String(r.referenceType) : null;
     const refId = r.referenceId == null ? null : Number(r.referenceId);
-    const reference = refType ? (refId ? `${refType} #${refId}` : refType) : null;
+    const docNum = r.documentNumber != null && String(r.documentNumber).trim() !== ""
+      ? String(r.documentNumber).trim()
+      : null;
+    const refLabel = refType ? (LEDGER_REF_LABELS[refType] ?? refType) : null;
+    const reference = refLabel
+      ? docNum
+        ? `${refLabel} ${docNum}`
+        : refId != null
+          ? `${refLabel} #${refId}`
+          : refLabel
+      : null;
     return {
-      id: Number(r.id),
+      id,
       date: String(r.date),
+      createdAt: r.createdAt instanceof Date ? r.createdAt : String(r.createdAt ?? r.date),
       type: String(r.movementType),
       signedQty: signed,
       balance: running,
       reference,
+      stocktakeSource: stocktakeSources.get(id) ?? null,
     };
   });
 

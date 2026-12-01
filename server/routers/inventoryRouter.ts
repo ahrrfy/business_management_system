@@ -18,7 +18,7 @@ import { alias } from "drizzle-orm/mysql-core";
 // استخدام ! كحرف هروب بـ ESCAPE '!' — بديل آمن عن \ (لا يُصاب بـNO_BACKSLASH_ESCAPES MySQL mode).
 const escLike = (s: string) => s.replace(/[!%_]/g, "!$&");
 import { z } from "zod";
-import { isQuantity } from "@shared/quantity";
+import { addQuantities, isQuantity, subtractQuantities } from "@shared/quantity";
 import { branches, branchStock, bundleComponents, goodsReceipts, inventoryMovements, invoiceItems, invoices, productVariants, products, stockAdjustmentRequests, stockTransfers, users, variantBranchThresholds } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { createAppNotification } from "../services/appNotificationService";
@@ -1319,6 +1319,7 @@ export const inventoryRouter = router({
         rows.length > 0;
 
       const balanceAfterById = new Map<number, number>();
+      const branchBalanceAfterById = new Map<number, number>();
       if (canShowRunningBalance && effectiveSingleVariantId != null) {
         const topId = Number(rows[0]!.id);
         const balConds: any[] = [
@@ -1326,20 +1327,30 @@ export const inventoryRouter = router({
           sql`${inventoryMovements.id} <= ${topId}`,
         ];
         if (branchFilter != null) balConds.push(eq(inventoryMovements.branchId, branchFilter));
-        const balRow = (
-          await db
-            .select({
-              bal: sql<number>`COALESCE(SUM(${inventoryMovements.signedDelta}), 0)`,
-            })
-            .from(inventoryMovements)
-            .where(and(...balConds))
-        )[0];
-        let runningAfter = Number(balRow?.bal ?? 0);
+        const branchBalRows = await db
+          .select({
+            branchId: inventoryMovements.branchId,
+            bal: sql<number>`COALESCE(SUM(${inventoryMovements.signedDelta}), 0)`,
+          })
+          .from(inventoryMovements)
+          .where(and(...balConds))
+          .groupBy(inventoryMovements.branchId);
+        const branchRunning = new Map<number, number>();
+        let runningAfter = 0;
+        for (const b of branchBalRows) {
+          const bQty = Number(b.bal ?? 0);
+          branchRunning.set(Number(b.branchId), bQty);
+          runningAfter = addQuantities(runningAfter, bQty);
+        }
         for (const r of rows) {
           const idNum = Number(r.id);
+          const bId = Number(r.branchId);
           const delta = signedMoveQty(r.movementType, r.quantity, r.notes, r.signedDelta);
-          balanceAfterById.set(idNum, Number(runningAfter.toFixed(4)));
-          runningAfter -= delta;
+          const bAfter = branchRunning.get(bId) ?? 0;
+          balanceAfterById.set(idNum, runningAfter);
+          branchBalanceAfterById.set(idNum, bAfter);
+          runningAfter = subtractQuantities(runningAfter, delta);
+          branchRunning.set(bId, subtractQuantities(bAfter, delta));
         }
       }
 
@@ -1347,6 +1358,7 @@ export const inventoryRouter = router({
         rows: rows.map((r) => {
           const signedQty = signedMoveQty(r.movementType, r.quantity, r.notes, r.signedDelta);
           const balanceAfter = balanceAfterById.get(Number(r.id)) ?? null;
+          const branchBalanceAfter = branchBalanceAfterById.get(Number(r.id)) ?? null;
           return {
             ...r,
             stocktakeSource: stocktakeSources.get(Number(r.id)) ?? null,
@@ -1358,8 +1370,9 @@ export const inventoryRouter = router({
             createdBy: r.createdBy == null ? null : Number(r.createdBy),
             signedQty,
             balanceAfter,
+            branchBalanceAfter,
             balanceBefore:
-              balanceAfter != null ? Number((balanceAfter - signedQty).toFixed(4)) : null,
+              balanceAfter != null ? subtractQuantities(balanceAfter, signedQty) : null,
           };
         }),
         total,

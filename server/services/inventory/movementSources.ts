@@ -1,5 +1,6 @@
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
+import { subtractQuantities } from "@shared/quantity";
 import {
   inventoryMovements,
   stocktakeCounts,
@@ -17,6 +18,12 @@ export interface MovementStocktakeSource {
   approvedByName: string | null;
   decidedByName: string | null;
   countedByName: string | null;
+  countedQty: number | null;
+  countedAt: Date | null;
+  finalQty: number | null;
+  diffQty: number | null;
+  netAfterCount: number | null;
+  bookBeforeAdjust: number | null;
   autoApplied: boolean | null;
 }
 
@@ -50,6 +57,8 @@ export async function loadMovementStocktakeSources(
       sessionType: stocktakeSessions.sessionType,
       approvedByName: approver.name,
       decidedByName: decider.name,
+      finalQty: stocktakeDecisions.finalQty,
+      diffQty: stocktakeDecisions.diffQty,
       autoApplied: stocktakeDecisions.autoApplied,
     })
     .from(inventoryMovements)
@@ -98,6 +107,8 @@ export async function loadMovementStocktakeSources(
       sessionId: stocktakeCounts.sessionId,
       variantId: stocktakeCounts.variantId,
       kind: stocktakeCounts.kind,
+      qty: stocktakeCounts.qty,
+      countedAt: stocktakeCounts.countedAt,
       countedByName: stocktakeCounts.countedByName,
       isConflict: stocktakeCounts.isConflict,
       resolvedPick: stocktakeCounts.resolvedPick,
@@ -138,6 +149,18 @@ export async function loadMovementStocktakeSources(
           ? verify
           : first
         : null);
+    const countedQty = used?.qty != null ? Number(used.qty) : null;
+    const countedAt = used?.countedAt ?? null;
+    const finalQty = source.finalQty != null ? Number(source.finalQty) : null;
+    const diffQty = source.diffQty != null ? Number(source.diffQty) : null;
+    const netAfterCount =
+      finalQty != null && countedQty != null
+        ? subtractQuantities(finalQty, countedQty)
+        : null;
+    const bookBeforeAdjust =
+      finalQty != null && diffQty != null
+        ? subtractQuantities(finalQty, diffQty)
+        : null;
     result.set(Number(source.movementId), {
       sessionId: Number(source.sessionId),
       code: source.code,
@@ -145,6 +168,12 @@ export async function loadMovementStocktakeSources(
       approvedByName: source.approvedByName,
       decidedByName: source.decidedByName,
       countedByName: used?.countedByName ?? null,
+      countedQty,
+      countedAt,
+      finalQty,
+      diffQty,
+      netAfterCount,
+      bookBeforeAdjust,
       autoApplied: source.autoApplied,
     });
   }
