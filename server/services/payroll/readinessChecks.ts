@@ -62,48 +62,82 @@ export async function listPendingTerminationsForPeriodTx(
     employeeIds?: number[];
     branchId?: number | null;
     lockShare?: boolean;
+    employeesAlreadyLocked?: boolean;
   },
 ): Promise<PayrollPreflightPendingTermination[]> {
   if (options?.employeeIds && options.employeeIds.length === 0) {
     return [];
   }
+  const uniqueEmployeeIds = options?.employeeIds
+    ? Array.from(new Set(options.employeeIds.map(Number))).sort((a, b) => a - b)
+    : undefined;
   const monthStart = `${periodEndYmd.slice(0, 7)}-01`;
-  const conds = [
-    eq(employeeTerminations.status, "pending"),
-    lte(employeeTerminations.lastDay, periodEndYmd),
+  const empConds = [
     sql`(${employees.hireDate} IS NULL OR ${employees.hireDate} <= ${periodEndYmd})`,
     sql`(${employees.terminationDate} IS NULL OR ${employees.terminationDate} >= ${monthStart})`,
     sql`(${employees.employmentStatus} <> 'terminated' OR ${employees.terminationDate} IS NOT NULL)`,
     options?.branchId != null
       ? eq(employees.branchId, options.branchId)
       : undefined,
-    options?.employeeIds && options.employeeIds.length > 0
-      ? inArray(employeeTerminations.employeeId, options.employeeIds)
+    uniqueEmployeeIds && uniqueEmployeeIds.length > 0
+      ? inArray(employees.id, uniqueEmployeeIds)
       : undefined,
   ].filter(Boolean);
 
-  const query = tx
+  // Lock employees in ascending id order BEFORE employeeTerminations (matching
+  // completeTerminationTx's employees -> employeeTerminations lock order).
+  // Never join employees inside a locking employeeTerminations query.
+  const empQuery = tx
     .select({
-      terminationId: employeeTerminations.id,
-      employeeId: employeeTerminations.employeeId,
-      lastDay: employeeTerminations.lastDay,
+      id: employees.id,
       firstName: employees.firstName,
       fatherName: employees.fatherName,
       grandfatherName: employees.grandfatherName,
       lastName: employees.lastName,
     })
+    .from(employees)
+    .where(and(...empConds))
+    .orderBy(asc(employees.id));
+
+  const eligibleEmployees =
+    options?.lockShare && !options?.employeesAlreadyLocked
+      ? await empQuery.for("share")
+      : await empQuery;
+  if (eligibleEmployees.length === 0) {
+    return [];
+  }
+
+  const empMap = new Map(
+    eligibleEmployees.map((emp) => [Number(emp.id), emp]),
+  );
+  const eligibleEmployeeIds = Array.from(empMap.keys()).sort((a, b) => a - b);
+
+  const termQuery = tx
+    .select({
+      terminationId: employeeTerminations.id,
+      employeeId: employeeTerminations.employeeId,
+      lastDay: employeeTerminations.lastDay,
+    })
     .from(employeeTerminations)
-    .innerJoin(employees, eq(employeeTerminations.employeeId, employees.id))
-    .where(and(...conds))
+    .where(
+      and(
+        eq(employeeTerminations.status, "pending"),
+        lte(employeeTerminations.lastDay, periodEndYmd),
+        inArray(employeeTerminations.employeeId, eligibleEmployeeIds),
+      ),
+    )
     .orderBy(asc(employeeTerminations.employeeId), asc(employeeTerminations.id));
 
-  const rows = options?.lockShare ? await query.for("share") : await query;
-  return rows.map((row) => ({
-    terminationId: Number(row.terminationId),
-    employeeId: Number(row.employeeId),
-    employeeName: fullEmployeeName(row),
-    lastDay: String(row.lastDay).slice(0, 10),
-  }));
+  const rows = options?.lockShare ? await termQuery.for("share") : await termQuery;
+  return rows.map((row) => {
+    const emp = empMap.get(Number(row.employeeId));
+    return {
+      terminationId: Number(row.terminationId),
+      employeeId: Number(row.employeeId),
+      employeeName: emp ? fullEmployeeName(emp) : `#${row.employeeId}`,
+      lastDay: String(row.lastDay).slice(0, 10),
+    };
+  });
 }
 
 export async function findZeroAttendanceExemptEmployeesTx(

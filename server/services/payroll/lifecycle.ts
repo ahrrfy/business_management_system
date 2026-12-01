@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
-import { payrollItemNeedsAttention } from "@shared/hr";
+import { fullEmployeeName, payrollItemNeedsAttention } from "@shared/hr";
 import {
   commissionRuns,
   employeePenalties,
@@ -320,7 +320,11 @@ export async function approveRun(
     const pendingTerminations = await listPendingTerminationsForPeriodTx(
       tx,
       periodEndYmd,
-      { employeeIds: sourceEmployeeIds, lockShare: true },
+      {
+        employeeIds: sourceEmployeeIds,
+        lockShare: true,
+        employeesAlreadyLocked: true,
+      },
     );
     if (pendingTerminations.length > 0) {
       const summary = pendingTerminations
@@ -333,6 +337,48 @@ export async function approveRun(
           what: "لا يمكن اعتماد مسيّر الرواتب",
           why: `توجد ${pendingTerminations.length} إجراءات إنهاء خدمة معلّقة بتاريخ استحقاق ضمن أو قبل شهر ${run.period}: ${summary}${pendingTerminations.length > 3 ? "…" : ""}`,
           doThis: "أكمل إجراءات إنهاء الخدمة المعلّقة من شاشة الترقيات وإنهاء الخدمة ثم أعد اعتماد المسيّر",
+        }),
+      });
+    }
+    const monthStart = `${run.period}-01`;
+    const staleTerminatedItems = currentItems
+      .filter((item) => money(item.gross).gt(0) || money(item.overtime).gt(0))
+      .map((item) => {
+        const emp = lockedEmployees.get(Number(item.employeeId));
+        if (!emp) return null;
+        const termDate =
+          (emp.terminationDate as unknown) instanceof Date
+            ? (emp.terminationDate as unknown as Date).toISOString().slice(0, 10)
+            : emp.terminationDate != null
+              ? String(emp.terminationDate).slice(0, 10)
+              : null;
+        const isStaleTerminated =
+          (emp.employmentStatus === "terminated" && !termDate) ||
+          (termDate != null && termDate < monthStart);
+        if (!isStaleTerminated) return null;
+        return {
+          employeeId: Number(item.employeeId),
+          employeeName: fullEmployeeName(emp),
+          terminationDate: termDate,
+        };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry != null);
+    if (staleTerminatedItems.length > 0) {
+      const staleSummary = staleTerminatedItems
+        .slice(0, 3)
+        .map((e) =>
+          e.terminationDate
+            ? `${e.employeeName} (تاريخ الإنهاء: ${e.terminationDate})`
+            : `${e.employeeName} (منتهي الخدمة)`,
+        )
+        .join("، ");
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن اعتماد مسودة مسيّر الرواتب",
+          why: `تحتوي المسودة على بنود رواتب لـ ${staleTerminatedItems.length} موظف منتهية خدمتهم قبل شهر ${run.period}: ${staleSummary}${staleTerminatedItems.length > 3 ? "…" : ""}`,
+          doThis:
+            "احذف مسودة المسيّر غير المعتمدة ثم أعد توليد المسيّر لاستبعاد الموظفين المنتهية خدمتهم",
         }),
       });
     }

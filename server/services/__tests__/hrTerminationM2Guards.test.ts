@@ -283,4 +283,40 @@ describe("M2 HR Termination & Zero-Attendance Exempt Guards (F6)", () => {
       },
     });
   });
+
+  it("F6.2 (stale draft): completing month-M termination after M+1 draft exists flags preflightReadiness and blocks approveRun", async () => {
+    const draft = await generatePayroll("2026-11", ownerActor);
+    expect(draft.status).toBe("draft");
+    expect(draft.items?.some((it) => Number(it.employeeId) === 37)).toBe(true);
+
+    const term = await createTermination(
+      {
+        employeeId: 37,
+        terminationType: "استقالة",
+        lastDay: "2026-10-31",
+        breakdown: { earnedGrossWages: "0.00" },
+        settlementEvidenceNote: "إنهاء خدمة بعد توليد مسودة شهر ١١",
+        zeroAmountsAttested: true,
+      },
+      managerActor,
+    );
+    await completeTermination(Number(term!.id), ownerActor);
+
+    const preflight = await getPayrollPreflightReadiness("2026-11", ownerActor);
+    expect(preflight.terminatedInDraftEmployees).toEqual([
+      expect.objectContaining({
+        employeeId: 37,
+        terminationDate: "2026-10-31",
+      }),
+    ]);
+    expect(preflight.hasBlockers).toBe(true);
+
+    await expect(
+      approveRun(Number(draft.id), ownerActor, {
+        confirmedZeroAttendanceEmployeeIds: [37],
+      }),
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+  });
 });

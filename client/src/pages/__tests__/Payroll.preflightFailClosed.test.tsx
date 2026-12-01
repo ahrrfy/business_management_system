@@ -25,6 +25,28 @@ const mocks = vi.hoisted(() => ({
         absentDays: number;
       }>,
       hasBlockers: false,
+    } as {
+      period: string;
+      pendingLoanRequests: unknown[];
+      pendingAdvanceReceipts: unknown[];
+      pendingTerminations: Array<{
+        terminationId: number;
+        employeeId: number;
+        employeeName: string;
+        lastDay: string;
+      }>;
+      zeroAttendanceExemptEmployees: Array<{
+        employeeId: number;
+        employeeName: string;
+        scheduledHours: string;
+        absentDays: number;
+      }>;
+      terminatedInDraftEmployees?: Array<{
+        employeeId: number;
+        employeeName: string;
+        terminationDate: string | null;
+      }>;
+      hasBlockers: boolean;
     },
     isLoading: false,
     isError: false,
@@ -313,5 +335,32 @@ describe("Payroll preflight fail-closed button gating", () => {
       id: 10,
       confirmedZeroAttendanceEmployeeIds: [37],
     });
+  });
+
+  it("blocks approve when terminatedInDraftEmployees exist in the draft run", async () => {
+    mocks.preflight = {
+      data: {
+        period: "2026-11",
+        pendingLoanRequests: [],
+        pendingAdvanceReceipts: [],
+        pendingTerminations: [],
+        zeroAttendanceExemptEmployees: [],
+        terminatedInDraftEmployees: [
+          {
+            employeeId: 37,
+            employeeName: "علي الباكستاني",
+            terminationDate: "2026-10-31",
+          },
+        ],
+        hasBlockers: true,
+      },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    };
+    await act(async () => root.render(<Payroll />));
+    const approveBtn = findApproveButton(host);
+    expect(approveBtn?.hasAttribute("disabled")).toBe(true);
+    expect(approveBtn?.getAttribute("title")).toContain("احذف المسودة");
   });
 });

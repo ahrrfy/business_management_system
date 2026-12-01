@@ -525,12 +525,19 @@ export interface PayrollPreflightZeroAttendanceExempt {
   absentDays: number;
 }
 
+export interface PayrollPreflightTerminatedInDraft {
+  employeeId: number;
+  employeeName: string;
+  terminationDate: string | null;
+}
+
 export interface PayrollPreflightReadiness {
   period: string;
   pendingLoanRequests: PayrollPreflightPendingLoan[];
   pendingAdvanceReceipts: PayrollPreflightPendingReceipt[];
   pendingTerminations: PayrollPreflightPendingTermination[];
   zeroAttendanceExemptEmployees: PayrollPreflightZeroAttendanceExempt[];
+  terminatedInDraftEmployees?: PayrollPreflightTerminatedInDraft[];
   hasBlockers: boolean;
 }
 

@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   hrDeviceUsers: [] as Row[],
   branches: [{ id: 1, name: "الفرع الرئيسي" }] as Row[],
   auditLogs: [] as Row[],
+  lockEvents: [] as Array<{ table: string; joinedTables: string[]; mode: string }>,
   approvePayrollAccrualCalled: false,
   recognizeTerminationCalled: false,
 }));
@@ -72,7 +73,7 @@ function makeFakeReader(): Tx {
     }
 
     if (primaryTable === "payrollRuns") {
-      if (condText.includes("draft")) {
+      if (condText.includes("draft") || paramsOut.includes("draft")) {
         return state.payrollRuns.filter((r) => r.status === "draft");
       }
       return [...state.payrollRuns];
@@ -117,31 +118,25 @@ function makeFakeReader(): Tx {
     }
 
     if (primaryTable === "employeeTerminations") {
-      if (joinedTables.includes("employees")) {
+      if (paramsOut.includes("pending")) {
         const ymdParams = paramsOut.filter(
           (p): p is string => typeof p === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p),
         );
         const periodEndCutoff = ymdParams[0] ?? null;
+        const empIds = paramsOut.filter((p): p is number => typeof p === "number");
         return state.employeeTerminations
           .filter(
             (t) =>
               t.status === "pending" &&
-              (periodEndCutoff == null || String(t.lastDay) <= periodEndCutoff),
+              (periodEndCutoff == null || String(t.lastDay).slice(0, 10) <= periodEndCutoff) &&
+              (empIds.length === 0 || empIds.includes(Number(t.employeeId))),
           )
-          .map((t) => {
-            const emp = state.employees.find((e) => e.id === t.employeeId);
-            if (!emp) return null;
-            return {
-              terminationId: t.id,
-              employeeId: t.employeeId,
-              lastDay: t.lastDay,
-              firstName: emp.firstName,
-              fatherName: emp.fatherName ?? null,
-              grandfatherName: emp.grandfatherName ?? null,
-              lastName: emp.lastName,
-            };
-          })
-          .filter((r): r is NonNullable<typeof r> => r !== null);
+          .sort((a, b) => Number(a.employeeId) - Number(b.employeeId) || Number(a.id) - Number(b.id))
+          .map((t) => ({
+            terminationId: t.id,
+            employeeId: t.employeeId,
+            lastDay: t.lastDay,
+          }));
       }
       return [...state.employeeTerminations];
     }
@@ -157,6 +152,29 @@ function makeFakeReader(): Tx {
           branchName:
             state.branches.find((b) => b.id === e.branchId)?.name ?? null,
         }));
+      }
+      if (condText.includes("terminated")) {
+        const ymdParams = paramsOut.filter(
+          (p): p is string => typeof p === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p),
+        );
+        const periodEndCutoff = ymdParams[0] ?? null;
+        const monthStartCutoff = ymdParams[1] ?? null;
+        const numericParams = paramsOut.filter((p): p is number => typeof p === "number");
+        return [...state.employees]
+          .filter((e) => {
+            if (e.employmentStatus === "terminated" && !e.terminationDate) return false;
+            if (periodEndCutoff && e.hireDate && String(e.hireDate).slice(0, 10) > periodEndCutoff) {
+              return false;
+            }
+            if (monthStartCutoff && e.terminationDate && String(e.terminationDate).slice(0, 10) < monthStartCutoff) {
+              return false;
+            }
+            if (numericParams.length > 0 && !numericParams.includes(Number(e.id))) {
+              return false;
+            }
+            return true;
+          })
+          .sort((a, b) => Number(a.id) - Number(b.id));
       }
       return [...state.employees];
     }
@@ -183,6 +201,16 @@ function makeFakeReader(): Tx {
           const primaryTable = getTableName(table);
           const joinedTables: string[] = [];
           let cond: unknown = null;
+          let lockMode: string | null = null;
+          const recordLock = () => {
+            if (lockMode) {
+              state.lockEvents.push({
+                table: primaryTable,
+                joinedTables: [...joinedTables],
+                mode: lockMode,
+              });
+            }
+          };
           const chain = {
             innerJoin(t: Parameters<typeof getTableName>[0]) {
               joinedTables.push(getTableName(t));
@@ -199,16 +227,19 @@ function makeFakeReader(): Tx {
             orderBy() {
               return chain;
             },
-            for() {
+            for(mode: string) {
+              lockMode = mode;
               return chain;
             },
             limit(n: number) {
+              recordLock();
               return Promise.resolve(runQuery(primaryTable, joinedTables, fields, cond).slice(0, n));
             },
             then<TResult1 = Row[], TResult2 = never>(
               onfulfilled?: ((value: Row[]) => TResult1 | PromiseLike<TResult1>) | null,
               onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
             ) {
+              recordLock();
               return Promise.resolve(runQuery(primaryTable, joinedTables, fields, cond)).then(
                 onfulfilled,
                 onrejected,
@@ -342,6 +373,7 @@ describe("M2 termination, zero-attendance exempt, statement & retroactive payrol
     state.payrollItems = [];
     state.users = [{ id: 1, isOwner: true, isActive: true, role: "admin" }];
     state.auditLogs = [];
+    state.lockEvents = [];
     state.approvePayrollAccrualCalled = false;
     state.recognizeTerminationCalled = false;
   });
@@ -576,5 +608,158 @@ describe("M2 termination, zero-attendance exempt, statement & retroactive payrol
 
     const report = await getMonthlyAttendanceReport({ period: "2026-11" });
     expect(report.rows).toHaveLength(0);
+  });
+
+  it("blocks stale M+1 draft for employees terminated before M+1 while allowing commission-only settlement items", async () => {
+    state.employees = [
+      {
+        id: 37,
+        branchId: 1,
+        payType: "monthly",
+        salary: "540000.00",
+        firstName: "علي",
+        lastName: "الباكستاني",
+        hireDate: "2025-01-01",
+        terminationDate: "2026-10-31",
+        employmentStatus: "terminated",
+        workSchedule: null,
+        dayRates: null,
+        attendanceExempt: true,
+      },
+    ];
+    state.payrollRuns = [
+      { id: 10, period: "2026-11", status: "draft", revisionNo: 0, employeeCount: 1, createdBy: 2 },
+    ];
+    state.payrollItems = [
+      { id: 101, runId: 10, employeeId: 37, gross: "540000.00", overtime: "0.00", commission: "0.00", net: "540000.00", note: null, revisionNo: 0 },
+    ];
+
+    const preflightWithStale = await getPayrollPreflightReadiness("2026-11", ownerActor);
+    expect(preflightWithStale.terminatedInDraftEmployees).toEqual([
+      {
+        employeeId: 37,
+        employeeName: "علي الباكستاني",
+        terminationDate: "2026-10-31",
+      },
+    ]);
+    expect(preflightWithStale.hasBlockers).toBe(true);
+
+    await expect(approveRun(10, ownerActor)).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    expect(state.approvePayrollAccrualCalled).toBe(false);
+
+    // Overtime-only stale item for legacy terminated employee (terminationDate = null) is also blocked
+    state.employees[0]!.terminationDate = null;
+    state.payrollItems[0]!.gross = "0.00";
+    state.payrollItems[0]!.overtime = "5000.00";
+    const preflightLegacy = await getPayrollPreflightReadiness("2026-11", ownerActor);
+    expect(preflightLegacy.terminatedInDraftEmployees).toEqual([
+      {
+        employeeId: 37,
+        employeeName: "علي الباكستاني",
+        terminationDate: null,
+      },
+    ]);
+    expect(preflightLegacy.hasBlockers).toBe(true);
+    await expect(approveRun(10, ownerActor)).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+
+    // Commission-only settlement item (gross === 0 && overtime === 0) remains permitted
+    state.employees[0]!.terminationDate = "2026-10-31";
+    state.payrollItems[0]!.gross = "0.00";
+    state.payrollItems[0]!.overtime = "0.00";
+    state.payrollItems[0]!.commission = "25000.00";
+    state.payrollItems[0]!.net = "25000.00";
+    const preflightCommissionOnly = await getPayrollPreflightReadiness("2026-11", ownerActor);
+    expect(preflightCommissionOnly.terminatedInDraftEmployees).toEqual([]);
+    expect(preflightCommissionOnly.hasBlockers).toBe(false);
+
+    await approveRun(10, ownerActor);
+    expect(state.approvePayrollAccrualCalled).toBe(true);
+  });
+
+  it("locks employees FOR SHARE before employeeTerminations FOR SHARE without join, and skips employee re-lock when employeesAlreadyLocked is true", async () => {
+    state.employees = [
+      {
+        id: 37,
+        branchId: 1,
+        payType: "monthly",
+        salary: "540000.00",
+        firstName: "علي",
+        lastName: "الباكستاني",
+        hireDate: "2025-01-01",
+        terminationDate: null,
+        employmentStatus: "active",
+        workSchedule: null,
+        dayRates: null,
+        attendanceExempt: false,
+      },
+      {
+        id: 38,
+        branchId: 1,
+        payType: "monthly",
+        salary: "600000.00",
+        firstName: "حسن",
+        lastName: "سالم",
+        hireDate: "2025-01-01",
+        terminationDate: null,
+        employmentStatus: "active",
+        workSchedule: null,
+        dayRates: null,
+        attendanceExempt: false,
+      },
+    ];
+    state.employeeTerminations = [
+      { id: 42, employeeId: 37, status: "pending", lastDay: "2026-10-31" },
+    ];
+
+    state.lockEvents = [];
+    const generatePathRows = await listPendingTerminationsForPeriodTx(
+      makeFakeReader(),
+      "2026-11-30",
+      { employeeIds: [38, 37], lockShare: true },
+    );
+    expect(generatePathRows).toEqual([
+      {
+        terminationId: 42,
+        employeeId: 37,
+        employeeName: "علي الباكستاني",
+        lastDay: "2026-10-31",
+      },
+    ]);
+    expect(state.lockEvents).toEqual([
+      { table: "employees", joinedTables: [], mode: "share" },
+      { table: "employeeTerminations", joinedTables: [], mode: "share" },
+    ]);
+
+    state.lockEvents = [];
+    const approvePathRows = await listPendingTerminationsForPeriodTx(
+      makeFakeReader(),
+      "2026-11-30",
+      { employeeIds: [38, 37], lockShare: true, employeesAlreadyLocked: true },
+    );
+    expect(approvePathRows).toHaveLength(1);
+    expect(state.lockEvents).toEqual([
+      { table: "employeeTerminations", joinedTables: [], mode: "share" },
+    ]);
+
+    // approveRun also locks employeeTerminations without joining or re-locking employees
+    state.employeeTerminations = [];
+    state.payrollRuns = [
+      { id: 10, period: "2026-11", status: "draft", revisionNo: 0, employeeCount: 1, createdBy: 2 },
+    ];
+    state.payrollItems = [
+      { id: 101, runId: 10, employeeId: 37, gross: "540000.00", overtime: "0.00", commission: "0.00", net: "540000.00", note: null, revisionNo: 0 },
+    ];
+    state.lockEvents = [];
+    await approveRun(10, ownerActor);
+    const termShareLocks = state.lockEvents.filter(
+      (e) => e.table === "employeeTerminations" && e.mode === "share",
+    );
+    expect(termShareLocks.length).toBeGreaterThan(0);
+    expect(termShareLocks.every((e) => e.joinedTables.length === 0)).toBe(true);
+    expect(state.lockEvents.some((e) => e.table === "employees" && e.mode === "share")).toBe(false);
   });
 });

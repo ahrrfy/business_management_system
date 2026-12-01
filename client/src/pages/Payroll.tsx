@@ -278,12 +278,15 @@ export default function Payroll() {
     (preflightQ.data?.pendingLoanRequests.length ?? 0) +
     (preflightQ.data?.pendingAdvanceReceipts.length ?? 0);
   const pendingTerminationCount = preflightQ.data?.pendingTerminations.length ?? 0;
+  const terminatedInDraftCount =
+    preflightQ.data?.terminatedInDraftEmployees?.length ?? 0;
   const unconfirmedZeroExemptCount = (preflightQ.data?.zeroAttendanceExemptEmployees ?? []).filter(
     (emp) => !confirmedZeroExemptSet.has(emp.employeeId),
   ).length;
   const preflightPendingCount =
     pendingAdvancePreflightCount +
     pendingTerminationCount +
+    terminatedInDraftCount +
     unconfirmedZeroExemptCount;
   const advancePreflightBlocking =
     isDraft &&
@@ -294,11 +297,13 @@ export default function Payroll() {
     ? "جارٍ فحص جاهزية المسيّر قبل اعتماد الاستحقاق"
     : preflightQ.isError
       ? "تعذّر فحص جاهزية المسيّر — أعد المحاولة قبل اعتماد الاستحقاق"
-      : pendingTerminationCount > 0
-        ? "توجد إجراءات إنهاء خدمة معلّقة — أكملها من شاشة الترقيات وإنهاء الخدمة أولاً"
-        : unconfirmedZeroExemptCount > 0
-          ? "يلزم تأكيد بقاء الموظفين المعفيين من الحضور بصفر بصمات على رأس العمل أولاً"
-          : "توجد طلبات أو سندات سلف غير مصروفة/معلقة لهذا الشهر — قم بصرفها أو إلغائها أولاً";
+      : terminatedInDraftCount > 0
+        ? "توجد أسماء منتهية خدمتهم داخل مسودة المسيّر — احذف المسودة وأعد التوليد أولاً"
+        : pendingTerminationCount > 0
+          ? "توجد إجراءات إنهاء خدمة معلّقة — أكملها من شاشة الترقيات وإنهاء الخدمة أولاً"
+          : unconfirmedZeroExemptCount > 0
+            ? "يلزم تأكيد بقاء الموظفين المعفيين من الحضور بصفر بصمات على رأس العمل أولاً"
+            : "توجد طلبات أو سندات سلف غير مصروفة/معلقة لهذا الشهر — قم بصرفها أو إلغائها أولاً";
   const openSalaryObligations = (run?.obligations ?? []).filter((obligation) =>
     obligation.kind === "SALARY_NET" &&
     Number(obligation.revisionNo) === Number(run?.revisionNo ?? -1) &&

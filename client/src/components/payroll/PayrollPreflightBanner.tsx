@@ -69,11 +69,18 @@ export function PayrollPreflightBanner({
   const data = preflightQ.data;
   if (!data) return null;
 
+  const terminatedInDraft = data.terminatedInDraftEmployees ?? [];
   const hasLoans = data.pendingLoanRequests.length > 0;
   const hasReceipts = data.pendingAdvanceReceipts.length > 0;
   const hasTerminations = data.pendingTerminations.length > 0;
+  const hasTerminatedInDraft = terminatedInDraft.length > 0;
   const hasZeroExempt = data.zeroAttendanceExemptEmployees.length > 0;
-  const hasAnyWarning = hasLoans || hasReceipts || hasTerminations || hasZeroExempt;
+  const hasAnyWarning =
+    hasLoans ||
+    hasReceipts ||
+    hasTerminations ||
+    hasTerminatedInDraft ||
+    hasZeroExempt;
   const confirmedSet = new Set(confirmedZeroAttendanceEmployeeIds ?? []);
 
   if (!hasAnyWarning) {
@@ -237,6 +244,46 @@ export function PayrollPreflightBanner({
                       ملف الموظف
                     </Link>
                   </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {hasTerminatedInDraft && (
+          <div className="space-y-1">
+            <div className="font-medium text-destructive">
+              موظفون منتهية خدمتهم داخل مسوّدة المسير ({terminatedInDraft.length}):
+            </div>
+            <div className="text-[11px] text-muted-foreground">
+              أُنهيت خدمة الموظفين التاليين قبل هذا الشهر بعد توليد المسوّدة — احذف المسوّدة وأعد توليد المسيّر لاستبعادهم قبل الاعتماد:
+            </div>
+            <ul className="space-y-1 pr-5 list-disc text-[11px]">
+              {terminatedInDraft.map((e) => (
+                <li
+                  key={e.employeeId}
+                  className="flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span>
+                    <b>{e.employeeName}</b>
+                    {e.terminationDate ? (
+                      <>
+                        {" "}
+                        — تاريخ الإنهاء{" "}
+                        <span dir="ltr" className="tabular-nums">
+                          {e.terminationDate}
+                        </span>
+                      </>
+                    ) : (
+                      " — منتهي الخدمة"
+                    )}
+                  </span>
+                  <Link
+                    href={`/hr/employees/${e.employeeId}`}
+                    className="text-primary underline underline-offset-2"
+                  >
+                    ملف الموظف
+                  </Link>
                 </li>
               ))}
             </ul>

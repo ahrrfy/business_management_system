@@ -222,4 +222,33 @@ describe("PayrollPreflightBanner", () => {
     act(() => checkbox!.click());
     expect(onToggle).toHaveBeenCalledWith(37, true);
   });
+
+  it("renders terminatedInDraftEmployees blocker section with delete/regenerate guidance and profile link", () => {
+    readinessData = {
+      period: "2026-11",
+      pendingLoanRequests: [],
+      pendingAdvanceReceipts: [],
+      pendingTerminations: [],
+      zeroAttendanceExemptEmployees: [],
+      terminatedInDraftEmployees: [
+        {
+          employeeId: 37,
+          employeeName: "علي الباكستاني",
+          terminationDate: "2026-10-31",
+        },
+      ],
+      hasBlockers: true,
+    };
+    act(() => root.render(<PayrollPreflightBanner period="2026-11" mode="draft" />));
+    const text = container.textContent ?? "";
+    expect(text).toContain("موظفون منتهية خدمتهم داخل مسوّدة المسير");
+    expect(text).toContain("علي الباكستاني");
+    expect(text).toContain("2026-10-31");
+    expect(text).toContain("احذف المسوّدة وأعد توليد المسيّر");
+
+    const links = Array.from(container.querySelectorAll("a")).map((a) =>
+      a.getAttribute("href"),
+    );
+    expect(links).toContain("/hr/employees/37");
+  });
 });

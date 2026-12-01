@@ -1,5 +1,9 @@
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
-import type { PayrollPreflightReadiness } from "@shared/hr";
+import {
+  fullEmployeeName,
+  type PayrollPreflightReadiness,
+  type PayrollPreflightTerminatedInDraft,
+} from "@shared/hr";
 import {
   employees,
   employeeTerminations,
@@ -62,11 +66,13 @@ export async function getPayrollPreflightReadiness(
 
     let pendingTerminations;
     let exemptCandidates: ZeroAttendanceCandidateEmployee[];
+    const terminatedInDraftEmployees: PayrollPreflightTerminatedInDraft[] = [];
 
     if (draftRun) {
       const draftItems = await tx
         .select({
           gross: payrollItems.gross,
+          overtime: payrollItems.overtime,
           id: employees.id,
           payType: employees.payType,
           salary: employees.salary,
@@ -89,13 +95,38 @@ export async function getPayrollPreflightReadiness(
             branchId != null ? eq(employees.branchId, branchId) : undefined,
           ),
         );
+      for (const item of draftItems) {
+        if (!(money(item.gross).gt(0) || money(item.overtime).gt(0))) continue;
+        const termDate =
+          (item.terminationDate as unknown) instanceof Date
+            ? (item.terminationDate as unknown as Date).toISOString().slice(0, 10)
+            : item.terminationDate != null
+              ? String(item.terminationDate).slice(0, 10)
+              : null;
+        const isStaleTerminated =
+          (item.employmentStatus === "terminated" && !termDate) ||
+          (termDate != null && termDate < monthStart);
+        if (isStaleTerminated) {
+          terminatedInDraftEmployees.push({
+            employeeId: Number(item.id),
+            employeeName: fullEmployeeName(item),
+            terminationDate: termDate,
+          });
+        }
+      }
+      const staleTerminatedIds = new Set(
+        terminatedInDraftEmployees.map((e) => e.employeeId),
+      );
       const draftEmployeeIds = draftItems.map((item) => Number(item.id));
       pendingTerminations = await listPendingTerminationsForPeriodTx(
         tx,
         periodEndYmd,
         { employeeIds: draftEmployeeIds, branchId },
       );
-      exemptCandidates = draftItems.filter((item) => money(item.gross).gt(0));
+      exemptCandidates = draftItems.filter(
+        (item) =>
+          money(item.gross).gt(0) && !staleTerminatedIds.has(Number(item.id)),
+      );
     } else {
       pendingTerminations = await listPendingTerminationsForPeriodTx(
         tx,
@@ -155,11 +186,13 @@ export async function getPayrollPreflightReadiness(
       pendingAdvanceReceipts,
       pendingTerminations,
       zeroAttendanceExemptEmployees,
+      terminatedInDraftEmployees,
       hasBlockers:
         pendingLoanRequests.length > 0 ||
         pendingAdvanceReceipts.length > 0 ||
         pendingTerminations.length > 0 ||
-        zeroAttendanceExemptEmployees.length > 0,
+        zeroAttendanceExemptEmployees.length > 0 ||
+        terminatedInDraftEmployees.length > 0,
     };
   });
 }
