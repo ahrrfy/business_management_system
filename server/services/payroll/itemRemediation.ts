@@ -301,19 +301,16 @@ async function recomputeRunStatusAfterItemReversalTx(
     )
     .for("update");
 
+  const hasOpen = salaryObligations.some(
+    (o) => o.status === "OPEN" || o.status === "PARTIAL",
+  );
+  const hasSettled = salaryObligations.some((o) => o.status === "SETTLED");
+
   let nextStatus: "approved" | "paid" | "cancelled";
-  if (salaryObligations.length > 0) {
-    const hasOpen = salaryObligations.some(
-      (o) => o.status === "OPEN" || o.status === "PARTIAL",
-    );
-    const hasSettled = salaryObligations.some((o) => o.status === "SETTLED");
-    if (hasOpen) {
-      nextStatus = "approved";
-    } else if (hasSettled) {
-      nextStatus = "paid";
-    } else {
-      nextStatus = "cancelled";
-    }
+  if (hasOpen) {
+    nextStatus = "approved";
+  } else if (hasSettled) {
+    nextStatus = "paid";
   } else {
     const accruals = await tx
       .select({
@@ -343,7 +340,7 @@ async function recomputeRunStatusAfterItemReversalTx(
       (a) => !reversedIds.has(Number(a.id)),
     );
     nextStatus = hasRemainingAccrual
-      ? run.status === "paid"
+      ? salaryObligations.length === 0 && run.status === "paid"
         ? "paid"
         : "approved"
       : "cancelled";

@@ -308,6 +308,8 @@ describe("M3 HR Remediation UI", () => {
           absentDays: 26,
           alreadyReversed: false,
           activePaymentEventId: 701,
+          paymentMethod: "CASH",
+          cashBucket: "TREASURY",
         },
       ],
       postTerminationPayrollItems: [
@@ -489,5 +491,76 @@ describe("M3 HR Remediation UI", () => {
     const dismissBtn = container.querySelector('button[aria-label="إغلاق التنبيه"]') as HTMLButtonElement;
     act(() => dismissBtn.click());
     expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("Bug 4 regression: HrRemediation forwards paymentMethod=TRANSFER and cashBucket=DRAWER from zeroAttendanceExemptItems to PayrollItemRemediationDialog", () => {
+    mocks.auditData = {
+      ...(mocks.auditData ?? {}),
+      postTerminationPayrollItems: [],
+      zeroAttendanceExemptItems: [
+        {
+          employeeId: 137,
+          employeeName: "موظف تحويل بنكي",
+          branchId: 1,
+          branchName: "الفرع الرئيسي",
+          runId: 301,
+          runStatus: "paid",
+          itemId: 401,
+          gross: "540000.00",
+          overtime: "0.00",
+          net: "540000.00",
+          scheduledHours: "208",
+          absentDays: 26,
+          alreadyReversed: false,
+          activePaymentEventId: 701,
+          paymentMethod: "TRANSFER",
+          cashBucket: null,
+        },
+      ],
+    };
+
+    act(() => root.render(<HrRemediation />));
+    const reverseBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("عكس البند"),
+    )!;
+    act(() => reverseBtn.click());
+
+    const dialog = container.querySelector('[role="dialog"]')!;
+    expect(dialog).toBeTruthy();
+    expect(dialog.textContent).toContain("مدفوع (TRANSFER)");
+    expect(dialog.querySelector("#item-rem-ref")).toBeTruthy();
+    expect(dialog.querySelector("#item-rem-bucket")).toBeNull();
+
+    // Also verify DRAWER cashBucket defaults the bucket selector to DRAWER
+    mocks.auditData = {
+      ...(mocks.auditData ?? {}),
+      zeroAttendanceExemptItems: [
+        {
+          employeeId: 138,
+          employeeName: "موظف درج نقطة بيع",
+          branchId: 1,
+          branchName: "الفرع الرئيسي",
+          runId: 302,
+          runStatus: "paid",
+          itemId: 402,
+          gross: "300000.00",
+          overtime: "0.00",
+          net: "300000.00",
+          scheduledHours: "208",
+          absentDays: 26,
+          alreadyReversed: false,
+          activePaymentEventId: 702,
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
+        },
+      ],
+    };
+    act(() => root.render(<HrRemediation />));
+    const reverseBtn2 = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("عكس البند"),
+    )!;
+    act(() => reverseBtn2.click());
+    const bucketSelect = container.querySelector("#item-rem-bucket") as HTMLSelectElement;
+    expect(bucketSelect.value).toBe("DRAWER");
   });
 });

@@ -136,6 +136,8 @@ export interface HrRemediationDryRunAuditResult {
     absentDays: number;
     alreadyReversed: boolean;
     activePaymentEventId: number | null;
+    paymentMethod: string | null;
+    cashBucket: string | null;
   }>;
   postTerminationPayrollItems: Array<{
     runId: number;
@@ -223,6 +225,15 @@ function toYmd(value: string | Date | null | undefined): string | null {
   if (value instanceof Date) return value.toISOString().slice(0, 10);
   const s = String(value).slice(0, 10);
   return YMD_RE.test(s) ? s : null;
+}
+
+function isValidCalendarYmd(ymd: string): boolean {
+  if (!YMD_RE.test(ymd)) return false;
+  const parsed = Date.parse(`${ymd}T00:00:00.000Z`);
+  return (
+    !Number.isNaN(parsed) &&
+    new Date(parsed).toISOString().slice(0, 10) === ymd
+  );
 }
 
 function resolveAuditBranchScope(
@@ -736,6 +747,8 @@ export async function dryRunAudit(
           absentDays: flagged.absentDays,
           alreadyReversed,
           activePaymentEventId: activePay?.eventId ?? null,
+          paymentMethod: activePay?.paymentMethod ?? null,
+          cashBucket: activePay?.cashBucket ?? null,
         });
       }
 
@@ -987,17 +1000,30 @@ export async function remediateRetroactiveTerminationAndPayroll(
   }
   if (
     input.terminationInput &&
-    (!YMD_RE.test(input.terminationInput.lastDay) ||
+    (!isValidCalendarYmd(input.terminationInput.lastDay) ||
       input.terminationInput.lastDay > baghdadToday())
   ) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
         what: "تاريخ آخر يوم عمل غير صالح للمعالجة بأثر رجعي",
-        why: "يجب أن يكون آخر يوم عمل بصيغة YYYY-MM-DD ولا يتجاوز تاريخ اليوم",
+        why: "يجب أن يكون آخر يوم عمل تاريخاً تقويمياً صحيحاً بصيغة YYYY-MM-DD ولا يتجاوز تاريخ اليوم",
         doThis: "صحّح تاريخ آخر يوم عمل وأعد المحاولة",
       }),
     });
+  }
+  if (input.returnedAt != null) {
+    const retYmd = input.returnedAt.trim();
+    if (!isValidCalendarYmd(retYmd) || retYmd > baghdadToday()) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تاريخ إعادة الراتب غير صالح",
+          why: "يجب أن يكون تاريخ الإرجاع تاريخاً تقويمياً صحيحاً بصيغة YYYY-MM-DD ولا يتجاوز تاريخ اليوم",
+          doThis: "صحّح تاريخ إعادة الراتب وأعد المحاولة",
+        }),
+      });
+    }
   }
 
   return withTx(async (tx) => {
@@ -1101,13 +1127,13 @@ export async function remediateRetroactiveTerminationAndPayroll(
       previewLastDay = input.terminationInput!.lastDay;
     }
 
-    if (previewLastDay > baghdadToday()) {
+    if (!isValidCalendarYmd(previewLastDay) || previewLastDay > baghdadToday()) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: appErrorMessage({
-          what: "لا يمكن إكمال إنهاء خدمة مستقبلي",
-          why: `تاريخ آخر يوم عمل (${previewLastDay}) أكبر من تاريخ اليوم`,
-          doThis: "استخدم تاريخ اليوم أو تاريخاً سابقاً للمعالجة التصحيحية",
+          what: "تاريخ آخر يوم عمل غير صالح للمعالجة بأثر رجعي",
+          why: `تاريخ آخر يوم عمل (${previewLastDay}) غير صالح أو أكبر من تاريخ اليوم`,
+          doThis: "استخدم تاريخاً تقويمياً صحيحاً لا يتجاوز تاريخ اليوم",
         }),
       });
     }
@@ -1171,6 +1197,7 @@ export async function remediateRetroactiveTerminationAndPayroll(
         .select({
           id: payrollObligations.id,
           itemId: payrollObligations.itemId,
+          revisionNo: payrollObligations.revisionNo,
           branchIdSnapshot: payrollObligations.branchIdSnapshot,
         })
         .from(payrollObligations)
@@ -1226,7 +1253,9 @@ export async function remediateRetroactiveTerminationAndPayroll(
 
       for (const item of itemsToReversePreview) {
         const ob = salaryObs.find(
-          (o) => Number(o.itemId) === Number(item.itemId),
+          (o) =>
+            Number(o.itemId) === Number(item.itemId) &&
+            Number(o.revisionNo) === Number(item.revisionNo),
         );
         if (!ob) continue;
         const activePay = payEvs.find(

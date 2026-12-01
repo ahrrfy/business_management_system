@@ -43,8 +43,13 @@ function extractSqlInfo(
   cond: unknown,
   stringsOut: string[] = [],
   paramsOut: unknown[] = [],
+  eqPairsOut: Array<{ col: string; val: unknown }> = [],
 ) {
-  if (!cond || typeof cond !== "object") return { stringsOut, paramsOut };
+  if (!cond || typeof cond !== "object") return { stringsOut, paramsOut, eqPairsOut };
+  if (Array.isArray(cond)) {
+    for (const c of cond) extractSqlInfo(c, stringsOut, paramsOut, eqPairsOut);
+    return { stringsOut, paramsOut, eqPairsOut };
+  }
   if ("value" in cond && Array.isArray((cond as { value?: unknown }).value)) {
     stringsOut.push((cond as { value: string[] }).value.join(" "));
   }
@@ -53,14 +58,27 @@ function extractSqlInfo(
   }
   const chunks = (cond as { queryChunks?: unknown[] }).queryChunks;
   if (Array.isArray(chunks)) {
-    for (const c of chunks) extractSqlInfo(c, stringsOut, paramsOut);
+    for (let i = 0; i < chunks.length; i++) {
+      const c = chunks[i];
+      if (c && typeof c === "object" && "name" in c && typeof (c as { name?: unknown }).name === "string") {
+        const nextParam = chunks
+          .slice(i + 1, i + 3)
+          .find((x) => x && typeof x === "object" && "encoder" in x && "value" in x) as
+          | { value: unknown }
+          | undefined;
+        if (nextParam) {
+          eqPairsOut.push({ col: String((c as { name: string }).name), val: nextParam.value });
+        }
+      }
+      extractSqlInfo(c, stringsOut, paramsOut, eqPairsOut);
+    }
   }
-  return { stringsOut, paramsOut };
+  return { stringsOut, paramsOut, eqPairsOut };
 }
 
 function makeFakeTx(): Tx {
   function filterRows(table: string, cond: unknown, joined: string[]): Row[] {
-    const { paramsOut } = extractSqlInfo(cond);
+    const { paramsOut, eqPairsOut } = extractSqlInfo(cond);
 
     if (table === "branches") return [...state.branches];
     if (table === "hrAttendanceSettings") {
@@ -185,9 +203,16 @@ function makeFakeTx(): Tx {
     }
     if (table === "payrollObligations") {
       const kind = paramsOut.find((p): p is string => ["SALARY_NET", "INCOME_TAX", "SOCIAL_SECURITY", "EOS_PROVISION"].includes(String(p)));
+      const revPair = eqPairsOut.find((p) => p.col === "revisionNo" || p.col === "revision_no");
+      const runPair = eqPairsOut.find((p) => p.col === "runId" || p.col === "run_id");
+      const itemPair = eqPairsOut.find((p) => p.col === "itemId" || p.col === "item_id");
       const nums = paramsOut.filter((p): p is number => typeof p === "number");
       return state.payrollObligations.filter((o) => {
         if (kind && o.kind !== kind) return false;
+        if (revPair && Number(o.revisionNo) !== Number(revPair.val)) return false;
+        if (runPair && Number(o.runId) !== Number(runPair.val)) return false;
+        if (itemPair && Number(o.itemId) !== Number(itemPair.val)) return false;
+        if (runPair || itemPair) return true;
         if (nums.includes(Number(o.itemId)) || nums.includes(Number(o.runId))) return true;
         return nums.length === 0;
       });
@@ -207,9 +232,15 @@ function makeFakeTx(): Tx {
       const kind = paramsOut.find((p): p is string =>
         ["ACCRUAL", "ACCRUAL_REVERSAL", "SALARY_PAYMENT", "SALARY_PAYMENT_RETURN"].includes(String(p)),
       );
+      const revPair = eqPairsOut.find((p) => p.col === "revisionNo" || p.col === "revision_no");
+      const runPair = eqPairsOut.find((p) => p.col === "runId" || p.col === "run_id");
+      const obPair = eqPairsOut.find((p) => p.col === "obligationId" || p.col === "obligation_id");
       const nums = paramsOut.filter((p): p is number => typeof p === "number");
       let list = [...state.payrollAccountingEvents];
       if (kind) list = list.filter((e) => e.eventKind === kind);
+      if (revPair) list = list.filter((e) => Number(e.revisionNo) === Number(revPair.val));
+      if (runPair) list = list.filter((e) => Number(e.runId) === Number(runPair.val));
+      if (obPair) list = list.filter((e) => Number(e.obligationId) === Number(obPair.val));
       if (nums.length === 1 && !kind && joined.includes("receipts") && !joined.includes("payrollRuns")) {
         // Querying existingReturn by reversalOfId = original.event.id
         list = list.filter((e) => Number(e.reversalOfId) === nums[0]);
@@ -361,9 +392,11 @@ function makeFakeTx(): Tx {
         set(patch: Row) {
           return {
             where(cond: unknown) {
-              const { paramsOut } = extractSqlInfo(cond);
+              const { paramsOut, eqPairsOut } = extractSqlInfo(cond);
               if (tableName === "payrollObligations") {
+                const revPair = eqPairsOut.find((p) => p.col === "revisionNo" || p.col === "revision_no");
                 for (const o of state.payrollObligations) {
+                  if (revPair && Number(o.revisionNo) !== Number(revPair.val)) continue;
                   if (paramsOut.includes(Number(o.id)) || paramsOut.includes(Number(o.itemId))) {
                     if (!patch.status || o.kind !== "SALARY_NET" || paramsOut.includes(Number(o.id)) || !paramsOut.includes("INCOME_TAX")) {
                       if (paramsOut.includes("INCOME_TAX") && o.kind === "SALARY_NET") continue;
@@ -866,6 +899,8 @@ describe("M3 single-employee payroll reversal & retroactive termination unit beh
     expect(preAudit.summary.pendingTerminationCount).toBe(1);
     expect(preAudit.summary.postTerminationPayrollCount).toBe(1);
     expect(preAudit.summary.zeroAttendanceExemptCount).toBe(1);
+    expect(preAudit.zeroAttendanceExemptItems[0]?.paymentMethod).toBe("CASH");
+    expect(preAudit.zeroAttendanceExemptItems[0]?.cashBucket).toBe("TREASURY");
 
     const retro = await remediateRetroactiveTerminationAndPayroll(ownerActor, {
       employeeId: 37,
@@ -906,5 +941,213 @@ describe("M3 single-employee payroll reversal & retroactive termination unit beh
     await expect(
       dryRunAudit(managerActor, { period: "2026-11", branchId: 2 }),
     ).rejects.toThrow(/فرع خارج الصلاحية/);
+  });
+
+  it("Bug 1 regression: remediateRetroactiveTerminationAndPayroll with CASH_RETURNED succeeds on revisionNo=1 when revisionNo=0 REVERSED obligation exists on same itemId", async () => {
+    seedPaidTwoEmployeeRun();
+    const { payrollHash } = await import("../helpers");
+    state.payrollRuns[0].revisionNo = 1;
+    state.payrollItems[0].revisionNo = 1;
+    state.payrollItems[1].revisionNo = 1;
+    state.advanceSettlements[0].revisionNo = 1;
+    state.advanceSettlements[0].sourceKey = "PAYROLL:ADV:10:1:101:501";
+
+    // Retain stale revisionNo = 0 REVERSED obligation on itemId 101 + add active revisionNo = 1 SETTLED obligation
+    state.payrollObligations[0].status = "REVERSED";
+    state.payrollObligations[0].revisionNo = 0;
+    state.payrollObligations[1].revisionNo = 1;
+    state.payrollObligations.push({
+      id: 205,
+      runId: 10,
+      itemId: 101,
+      employeeId: 37,
+      branchIdSnapshot: 1,
+      revisionNo: 1,
+      kind: "SALARY_NET",
+      originalAmount: "440000.00",
+      remainingAmount: "0.00",
+      status: "SETTLED",
+      sourceKey: "PAYROLL:OBL:10:1:101:SALARY_NET",
+    });
+
+    state.payrollAccountingEvents[0].revisionNo = 1;
+    state.payrollAccountingEvents[0].sourceKey = "PAYROLL:ACCRUAL:10:1:101";
+    state.payrollAccountingEvents[1].revisionNo = 1;
+    state.payrollAccountingEvents[1].obligationId = 205;
+    state.payrollAccountingEvents[1].sourceHash = payrollHash({
+      kind: "SALARY_PAYMENT",
+      obligationSourceKey: "PAYROLL:OBL:10:1:101:SALARY_NET",
+      amount: "440000.00",
+      method: "CASH",
+      referenceNumber: null,
+      paymentYmd: "2026-11-30",
+    });
+    state.payrollObligationAllocations[0].obligationId = 205;
+
+    state.employeeTerminations.push({
+      id: 901,
+      employeeId: 37,
+      terminationType: "استقالة",
+      lastDay: "2026-10-31",
+      settlement: "0.00",
+      earnedGrossWages: "0.00",
+      wageReductions: "0.00",
+      advanceRecovery: "0.00",
+      incomeTax: "0.00",
+      employeeSocialSecurity: "0.00",
+      employerSocialSecurity: "0.00",
+      leaveCompensation: "0.00",
+      noticeCompensation: "0.00",
+      eosBenefit: "0.00",
+      otherSettlement: "0.00",
+      otherSettlementLabel: null,
+      settlementEvidenceNote: "مراجعة بشرية موثقة لإنهاء الشهر السابق",
+      zeroAmountsAttested: true,
+      settlementPaymentMethod: "CASH",
+      settlementPaymentReference: null,
+      reason: "إنهاء بأثر رجعي على مسيّر معاد الفتح",
+      status: "pending",
+      createdBy: 1,
+    });
+
+    const res = await remediateRetroactiveTerminationAndPayroll(ownerActor, {
+      employeeId: 37,
+      existingTerminationId: 901,
+      payrollReversalMode: "CASH_RETURNED",
+      cashBucket: "TREASURY",
+      returnedAt: "2026-12-01",
+      reason: "إرجاع نقد مسيّر معاد الفتح واستكمال الإنهاء",
+      clientRequestId: "m3-bug1-rev1-cash-1",
+    });
+
+    expect(res.replayed).toBe(false);
+    expect(res.reversedItems).toHaveLength(1);
+    expect(res.reversedItems[0].mode).toBe("CASH_RETURNED");
+    expect(res.reversedItems[0].salaryReturnEventId).not.toBeNull();
+    expect(state.cashLockCalls).toHaveLength(1);
+    expect(state.payrollObligations.find((o) => Number(o.id) === 205)?.status).toBe("REVERSED");
+    expect(state.employeeTerminations.find((t) => Number(t.id) === 901)?.status).toBe("completed");
+  });
+
+  it("Bug 2 regression: reversing sole positive-net item leaves run non-cancelled when a zero-net item still has an active ACCRUAL, allowing subsequent reversal", async () => {
+    seedPaidTwoEmployeeRun();
+    const { payrollHash } = await import("../helpers");
+    state.payrollAccountingEvents[1].sourceHash = payrollHash({
+      kind: "SALARY_PAYMENT",
+      obligationSourceKey: "PAYROLL:OBL:10:0:101:SALARY_NET",
+      amount: "440000.00",
+      method: "CASH",
+      referenceNumber: null,
+      paymentYmd: "2026-11-30",
+    });
+
+    // Make Emp 38 (item 102) a zero-net item with active ACCRUAL and settled advance (no SALARY_NET obligation)
+    state.payrollItems[1].gross = "100000.00";
+    state.payrollItems[1].deductions = "100000.00";
+    state.payrollItems[1].advanceDeduction = "100000.00";
+    state.payrollItems[1].net = "0.00";
+    state.payrollObligations = state.payrollObligations.filter((o) => Number(o.itemId) === 101);
+    state.employeeAdvances.push({
+      id: 502,
+      employeeId: 38,
+      branchId: 1,
+      amount: "100000.00",
+      remaining: "0.00",
+      sourceType: "SALARY_ADVANCE",
+      payrollPeriod: "2026-11",
+      status: "SETTLED",
+    });
+    state.advanceSettlements.push({
+      id: 702,
+      runId: 10,
+      advanceId: 502,
+      employeeId: 38,
+      amount: "100000.00",
+      revisionNo: 0,
+      direction: "APPLY",
+      reversalOfId: null,
+      sourceKey: "PAYROLL:ADV:10:0:102:502",
+    });
+    state.payrollAccountingEvents.push({
+      id: 503,
+      runId: 10,
+      branchIdSnapshot: 1,
+      revisionNo: 0,
+      eventKind: "ACCRUAL",
+      accountingEntryId: 403,
+      sourceKey: "PAYROLL:ACCRUAL:10:0:102",
+      sourceHash: "accrual-hash-102",
+    });
+
+    const r1 = await reverseOrAdjustPaidPayrollItem(ownerActor, {
+      runId: 10,
+      itemId: 101,
+      mode: "CASH_RETURNED",
+      cashBucket: "TREASURY",
+      returnedAt: "2026-12-01",
+      reason: "عكس البند الوحيد ذو صافي موجب مع بقاء بند صفري الصافي",
+      clientRequestId: "m3-bug2-step1-1234",
+    });
+
+    expect(r1.runStatusAfter).not.toBe("cancelled");
+    expect(r1.runStatusAfter).toBe("approved");
+
+    const r2 = await reverseOrAdjustPaidPayrollItem(ownerActor, {
+      runId: 10,
+      itemId: 102,
+      mode: "CASH_RETURNED",
+      reason: "عكس بند صافي الصفر المتبقي بعد عكس البند الموجب",
+      clientRequestId: "m3-bug2-step2-1234",
+    });
+
+    expect(r2.mode).toBe("UNPAID_ACCRUAL_REVERSAL");
+    expect(r2.accrualReversalEventId).not.toBeNull();
+    expect(r2.runStatusAfter).toBe("cancelled");
+    expect(state.employeeAdvances.find((a) => Number(a.id) === 502)?.status).toBe("ACTIVE");
+    expect(state.employeeAdvances.find((a) => Number(a.id) === 502)?.remaining).toBe("100000.00");
+  });
+
+  it("Bug 3 regression: remediateRetroactiveTerminationAndPayroll rejects invalid calendar lastDay and returnedAt with BAD_REQUEST", async () => {
+    seedPaidTwoEmployeeRun();
+
+    await expect(
+      remediateRetroactiveTerminationAndPayroll(ownerActor, {
+        employeeId: 37,
+        terminationInput: {
+          terminationType: "استقالة",
+          lastDay: "2026-02-30",
+          settlementEvidenceNote: "توثيق اختبار تاريخ غير صالح تقويمياً",
+          zeroAmountsAttested: true,
+        },
+        payrollReversalMode: "CONVERT_TO_RECEIVABLE",
+        reason: "اختبار رفض تاريخ تقويمي غير صالح لآخر يوم عمل",
+        clientRequestId: "m3-bug3-invalid-lastday",
+      }),
+    ).rejects.toThrow(/غير صالح/);
+
+    state.employeeTerminations.push({
+      id: 901,
+      employeeId: 37,
+      terminationType: "استقالة",
+      lastDay: "2026-10-31",
+      settlement: "0.00",
+      reason: "طلب معلق",
+      status: "pending",
+      createdBy: 1,
+    });
+    // Even with zero conflicting items, invalid returnedAt must fail BAD_REQUEST
+    state.payrollRuns = [];
+    state.payrollItems = [];
+
+    await expect(
+      remediateRetroactiveTerminationAndPayroll(ownerActor, {
+        employeeId: 37,
+        existingTerminationId: 901,
+        payrollReversalMode: "CASH_RETURNED",
+        returnedAt: "2026-02-30",
+        reason: "اختبار رفض تاريخ إرجاع غير صالح تقويمياً",
+        clientRequestId: "m3-bug3-invalid-retdate",
+      }),
+    ).rejects.toThrow(/غير صالح/);
   });
 });

@@ -196,7 +196,7 @@ export default function HrRemediation() {
               runId: row.original.runId!, itemId: row.original.itemId!, employeeId: row.original.employeeId,
               employeeName: row.original.employeeName, period, branchId: row.original.branchId,
               gross: row.original.gross, net: row.original.net, activePaymentEventId: row.original.activePaymentEventId,
-              paymentMethod: null, cashBucket: null,
+              paymentMethod: row.original.paymentMethod, cashBucket: row.original.cashBucket,
             })}>
               عكس البند
             </Button>
