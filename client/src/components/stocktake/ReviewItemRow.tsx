@@ -156,6 +156,14 @@ export function ReviewItemRow({
               : r.conflict.by2}
           </p>
         )}
+        {r.hasPreCountWorkOrderMove && (
+          <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-[var(--sem-warn-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--sem-warn)]">
+            <AlertTriangle aria-hidden className="size-3 shrink-0" />
+            <span>
+              تنبيه قطع زمني: بدء تنفيذ امر شغل بعد العد لامر استلم قبل العد — تحقق هل سحبت القطعة قبل العد لمنع الخصم المزدوج
+            </span>
+          </p>
+        )}
       </td>
       {/* عدّه */}
       <td className="p-2.5 text-xs text-muted-foreground">

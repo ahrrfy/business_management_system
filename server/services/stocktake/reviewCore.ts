@@ -17,6 +17,7 @@ import {
   stocktakeItems,
   stocktakeSessions,
   users,
+  workOrders,
 } from "../../../drizzle/schema";
 // INV-001: signedMoveQty (وadjustSignedDelta) في inventoryService — مصدر واحد للإشارة يستعمله
 // الكاردكس والجرد معاً ⇒ لا تَباعُد في حساب الرصيد المُوقَّع.
@@ -91,7 +92,14 @@ export interface ReviewRow {
     by2: string;
     resolvedPick: "FIRST" | "VERIFY" | null;
   } | null;
-  movesAfter: { type: string; qty: number; ref: string; at: Date }[];
+  movesAfter: {
+    type: string;
+    qty: number;
+    ref: string;
+    at: Date;
+    preCountOrderCreatedAt: Date | null;
+  }[];
+  hasPreCountWorkOrderMove: boolean;
   netAfter: number;
   interveningStocktake: { sessionId: number; at: Date } | null;
   activeStocktakeOverlap: { sessionId: number; code: string } | null;
@@ -307,8 +315,10 @@ async function loadReviewCore(
     signedDelta: number | null;
     referenceType: string | null;
     referenceId: number | null;
+    documentNumber: string | null;
     notes: string | null;
     createdAt: Date;
+    woCreatedAt: Date | null;
   };
   const movesByVariant = new Map<number, MoveRow[]>();
   // A matching/KEEP approval also supersedes an old physical count even when it
@@ -336,17 +346,26 @@ async function loadReviewCore(
           signedDelta: inventoryMovements.signedDelta,
           referenceType: inventoryMovements.referenceType,
           referenceId: inventoryMovements.referenceId,
+          documentNumber: inventoryMovements.documentNumber,
           notes: inventoryMovements.notes,
           createdAt: inventoryMovements.createdAt,
           originatedOffline: invoices.originatedOffline,
           capturedAt: invoices.capturedAt,
+          woCreatedAt: workOrders.createdAt,
         })
         .from(inventoryMovements)
         .leftJoin(
           invoices,
           and(
-            inArray(inventoryMovements.referenceType, ["SALE", "PRINT_SALE"]),
+            inArray(inventoryMovements.referenceType, ["INVOICE", "SALE", "PRINT_SALE"]),
             eq(inventoryMovements.referenceId, invoices.id),
+          ),
+        )
+        .leftJoin(
+          workOrders,
+          and(
+            eq(inventoryMovements.referenceType, "WORK_ORDER"),
+            eq(inventoryMovements.referenceId, workOrders.id),
           ),
         )
         .where(
@@ -372,6 +391,8 @@ async function loadReviewCore(
           createdAt: effectiveAt,
           variantId: v,
           referenceId: m.referenceId == null ? null : Number(m.referenceId),
+          documentNumber: m.documentNumber ?? null,
+          woCreatedAt: m.woCreatedAt ?? null,
         });
         movesByVariant.set(v, list);
       }
@@ -478,10 +499,17 @@ async function loadReviewCore(
       type: MOVE_LABEL[m.movementType] ?? m.movementType,
       qty: signedMoveQty(m.movementType, m.quantity, m.notes, m.signedDelta),
       ref: m.referenceType
-        ? `${m.referenceType}${m.referenceId != null ? `#${m.referenceId}` : ""}`
+        ? `${m.referenceType}${m.documentNumber ? `#${m.documentNumber}` : m.referenceId != null ? `#${m.referenceId}` : ""}`
         : "—",
       at: m.createdAt,
+      preCountOrderCreatedAt:
+        used != null && m.woCreatedAt != null && m.woCreatedAt < used.countedAt
+          ? m.woCreatedAt
+          : null,
     }));
+    const hasPreCountWorkOrderMove = movesAfter.some(
+      (m) => m.preCountOrderCreatedAt != null,
+    );
     const netAfter = movesAfter.reduce((acc, m) => addQuantities(acc, m.qty), 0);
 
     const interveningStocktakeMovement =
@@ -521,12 +549,20 @@ async function loadReviewCore(
     const valueOk = valueDec != null && valueDec.abs().lte(thresholdValue);
     // افتتاحي: كل فرق «ضمن الحد» (تسوية تلقائية بلا قرار صنفي) وكل فرق ≠0 يتطلب التوقيعين
     // (يُبقي شاشة المراجعة متّسقة مع إجبار التوقيعين الجلسي في firstSign/finalize).
-    const withinThreshold = isOpening
-      ? diff != null
-      : diff != null && pctOk && valueOk;
-    const overThreshold = isOpening
+    // أوامر الشغل المنشأة قبل لحظة العد الفعلي ثم المبدوء تنفيذها بعدها قد تكون سحبت من الرف قبل العد
+    // (مثل الحادثة التاريخية على WO#1 في الجرد الافتتاحي) ⇒ نمنع التسوية التلقائية الصامتة ونلزم قراراً صريحاً.
+    const preCountWoRequiresExplicitDecision =
+      hasPreCountWorkOrderMove && s.status !== "APPROVED";
+    const withinThreshold = preCountWoRequiresExplicitDecision
       ? false
-      : diff != null && diff !== 0 && !withinThreshold;
+      : isOpening
+        ? diff != null
+        : diff != null && pctOk && valueOk;
+    const overThreshold = preCountWoRequiresExplicitDecision
+      ? diff != null && diff !== 0
+      : isOpening
+        ? false
+        : diff != null && diff !== 0 && !withinThreshold;
     const requiresDualSign = isOpening
       ? diff != null && diff !== 0
       : valueDec != null && valueDec.abs().gt(dualThreshold);
@@ -623,6 +659,7 @@ async function loadReviewCore(
       verify: verifyObj,
       conflict,
       movesAfter,
+      hasPreCountWorkOrderMove,
       netAfter,
       interveningStocktake,
       activeStocktakeOverlap,

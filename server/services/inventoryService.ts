@@ -174,6 +174,11 @@ export interface ApplyMovementArgs {
    */
   onlineOrderAllocationExemptionId?: number;
   /**
+   * استثناء تخصيص أمر الشغل الجاري فقط عند بدئه (startWorkOrder) أو تعديل مواده.
+   * يبقى تخصيص أوامر الشغل المستلمة الأخرى والحجز الرسمي وطلبات المتجر محمياً تحت نفس القفل.
+   */
+  workOrderAllocationExemptionId?: number;
+  /**
    * مجموع الحجز الرسمي الجاري + الحجوزات الأحدث منه المسموح بتجاوزها وفق FIFO، بوحدة الأساس.
    * يُطرح من formalReservationBase وحده (وبحدّه)، فلا يعفي حجزاً أقدم ولا تخصيص طلب إلكتروني.
    */
@@ -310,6 +315,7 @@ export async function applyMovement(tx: Tx, a: ApplyMovementArgs): Promise<Apply
       ? (await loadVariantAvailability(tx, a.branchId, [a.variantId], {
         lock: true,
         excludeOnlineOrderId: a.onlineOrderAllocationExemptionId,
+        excludeWorkOrderId: a.workOrderAllocationExemptionId,
       })).get(a.variantId)
     : undefined;
 

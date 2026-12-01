@@ -10,6 +10,8 @@ import {
   productUnits,
   productVariants,
   reservationStock,
+  workOrderMaterials,
+  workOrders,
 } from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
 import { lockInventoryVariants } from "../inventory/stockLock";
@@ -102,6 +104,8 @@ export interface LoadVariantAvailabilityOptions {
   lockVariantsPrelocked?: boolean;
   /** الطلب الجاري إدراجه يخصّص مخزونه في صفوفه؛ نستثنيه عند فحصه الذاتي فقط. */
   excludeOnlineOrderId?: number;
+  /** أمر الشغل الجاري بدؤه أو تعديل مواده يخصّص خاماته وهو بحالة RECEIVED؛ نستثنيه عند فحصه الذاتي فقط. */
+  excludeWorkOrderId?: number;
 }
 
 // أثناء النشر المختلط قد يكتب إصدارٌ قديم NULL؛ تاريخ الطلب هو fallback حتمي لا حجزٌ أبدي.
@@ -283,6 +287,57 @@ async function loadOnlineAllocatedBase(
   return result;
 }
 
+/**
+ * تخصيص خامات وأصناف أوامر الشغل المستلمة (RECEIVED) التي لم يبدأ تنفيذها بعد:
+ * عند البدء (IN_PROGRESS) يُخصم الرصيد فعلياً من branchStock وتخرج الحالة تلقائياً من RECEIVED
+ * في نفس المعاملة الذرية، وعند الإلغاء (CANCELLED) تتحرر فوراً بلا جدول حجز منفصل ينجرف.
+ */
+async function loadWorkOrderAllocatedBase(
+  db: QueryDb,
+  branchId: number,
+  variantIds: number[],
+  options: LoadVariantAvailabilityOptions,
+): Promise<Map<number, number>> {
+  const result = new Map<number, number>();
+  if (!variantIds.length) return result;
+
+  const woConditions = [
+    eq(workOrders.branchId, branchId),
+    eq(workOrders.status, "RECEIVED"),
+  ];
+  if (options.excludeWorkOrderId != null) {
+    woConditions.push(ne(workOrders.id, options.excludeWorkOrderId));
+  }
+
+  const query = db
+    .select({
+      variantId: workOrderMaterials.variantId,
+      baseQuantity: workOrderMaterials.baseQuantity,
+    })
+    .from(workOrderMaterials)
+    .innerJoin(workOrders, eq(workOrderMaterials.workOrderId, workOrders.id))
+    .innerJoin(productVariants, eq(workOrderMaterials.variantId, productVariants.id))
+    .innerJoin(products, eq(productVariants.productId, products.id))
+    .where(
+      and(
+        ...woConditions,
+        eq(products.isBundle, false),
+        eq(products.isService, false),
+        inArray(workOrderMaterials.variantId, variantIds),
+      ),
+    )
+    .orderBy(asc(workOrderMaterials.variantId), asc(workOrderMaterials.id));
+  const rows = options.lock ? await query.for("share") : await query;
+  for (const row of rows) {
+    const variantId = Number(row.variantId);
+    result.set(
+      variantId,
+      addQuantities(result.get(variantId) ?? 0, Math.max(0, Number(row.baseQuantity))),
+    );
+  }
+  return result;
+}
+
 export async function loadVariantAvailability(
   db: QueryDb,
   branchId: number,
@@ -323,6 +378,7 @@ export async function loadVariantAvailability(
   // deadlocks with an economic writer holding product S while waiting for variant X.
   const directRows = options.lock ? await directQuery.for("share") : await directQuery;
   const onlineAllocated = await loadOnlineAllocatedBase(db, branchId, ids, options);
+  const workOrderAllocated = await loadWorkOrderAllocatedBase(db, branchId, ids, options);
 
   const result = new Map<number, VariantAvailability>();
   const bundleIds: number[] = [];
@@ -330,7 +386,13 @@ export async function loadVariantAvailability(
     const variantId = Number(row.variantId);
     const onHandBase = Number(row.onHandBase ?? 0);
     const formalReservationBase = Math.max(0, Number(row.reservedBase ?? 0));
-    const reservedBase = addQuantities(formalReservationBase, Math.max(0, onlineAllocated.get(variantId) ?? 0));
+    const reservedBase = addQuantities(
+      formalReservationBase,
+      addQuantities(
+        Math.max(0, onlineAllocated.get(variantId) ?? 0),
+        Math.max(0, workOrderAllocated.get(variantId) ?? 0),
+      ),
+    );
     const isBundle = row.isBundle === true;
     result.set(variantId, {
       onHandBase,

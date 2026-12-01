@@ -346,6 +346,7 @@ export async function startWorkOrder(
             ? "وضع الافتتاح — استهلاك مادة أمر شغل مسموح بالسالب لصنف غير مُفتتَح"
             : undefined,
           allowNegativeUnopened,
+          workOrderAllocationExemptionId: workOrderId,
         });
       } catch (e) {
         // إثراء رسالة الرفض أثناء نافذة الافتتاح: يشرح لماذا لم يُسمح باستهلاك المادة بالسالب.

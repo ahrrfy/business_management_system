@@ -50,6 +50,7 @@ import { postEntry } from "../ledgerService";
 import { money, round2 } from "../money";
 import { type Actor, withTx } from "../tx";
 import { assertWorkOrderBranch, loadWorkOrder } from "./helpers";
+import { assertWorkOrderMaterialAvailabilityTx } from "./create";
 import type { WorkOrderMaterialInput } from "./types";
 import { recordWorkOrderEvent } from "../workOrderEvents";
 import type { ApprovedWorkOrderControl } from "./update";
@@ -431,6 +432,16 @@ export async function setWorkOrderMaterialsInTx(
     // قبل البدء لا توجد دفعات صرف: نعيد كتابة الوصفة المجمّعة بكلفة صفر. بعد البدء عُدّلت
     // الصفوف أعلاه **موضعياً** كي تبقى كل دفعة وتكلفتها التاريخية دليلاً للرجوع والإلغاء.
     if (!consumed) {
+      const increasedForReceived = desiredIds
+        .filter((vid) => (desiredQty.get(vid) ?? 0) > (currentQty.get(vid) ?? 0))
+        .map((vid) => ({ variantId: vid, baseQuantity: desiredQty.get(vid)! }));
+      await assertWorkOrderMaterialAvailabilityTx(
+        tx,
+        Number(wo.branchId),
+        increasedForReceived,
+        materialInfo,
+        { excludeWorkOrderId: input.workOrderId },
+      );
       await tx.delete(workOrderMaterials).where(eq(workOrderMaterials.workOrderId, input.workOrderId));
       for (const vid of desiredIds) {
         await tx.insert(workOrderMaterials).values({
