@@ -186,4 +186,73 @@ describe("توسعة وضع الافتتاح — بدء أمر الشغل بال
     expect(res.status).toBe("IN_PROGRESS");
     expect(await stockOf(1)).toBe(-5);
   });
+
+  it("أمران مستلمان ضمن سقف وضع الافتتاح يبدآن كلاهما تباعاً دون تعارض حجز كاذب", async () => {
+    const { createWorkOrder } = await import("../workOrder/create");
+    const { applyMovement } = await import("../inventoryService");
+    const { withTx } = await import("../tx");
+    await enableOpeningMode({ maxNegativeQtyPerLine: 5 });
+
+    const c1 = await createWorkOrder(
+      {
+        branchId: 1,
+        orderNumber: "WO-OPEN-1",
+        title: "طلب افتتاح 1",
+        salePrice: "25.00",
+        materials: [{ variantId: 1, baseQuantity: 2 }],
+      },
+      actor,
+    );
+    const c2 = await createWorkOrder(
+      {
+        branchId: 1,
+        orderNumber: "WO-OPEN-2",
+        title: "طلب افتتاح 2",
+        salePrice: "35.00",
+        materials: [{ variantId: 1, baseQuantity: 3 }],
+      },
+      actor,
+    );
+    const wo1Id = Number((c1 as { workOrderId: number }).workOrderId);
+    const wo2Id = Number((c2 as { workOrderId: number }).workOrderId);
+
+    // طلب ثالث يتجاوز السقف المشترك (−5) يُرفض عند الاستلام
+    await expect(
+      createWorkOrder(
+        {
+          branchId: 1,
+          orderNumber: "WO-OPEN-3",
+          title: "طلب افتتاح 3",
+          salePrice: "15.00",
+          materials: [{ variantId: 1, baseQuantity: 1 }],
+        },
+        actor,
+      ),
+    ).rejects.toThrowError(/حدّ البيع بالسالب في وضع الافتتاح/);
+
+    // بيع مباشر غير مخصّص لا يسرق السقف المحجوز للأمرين المستلمين
+    await expect(
+      withTx((tx) =>
+        applyMovement(tx, {
+          variantId: 1,
+          branchId: 1,
+          baseQuantity: 1,
+          movementType: "OUT",
+          referenceType: "INVOICE",
+          referenceId: 999,
+          createdBy: actor.userId,
+          allowNegativeUnopened: true,
+        }),
+      ),
+    ).rejects.toThrowError(/حدّ البيع بالسالب في وضع الافتتاح/);
+
+    // كلا الأمرين المقبولين يبدآن بنجاح تباعاً
+    const r1 = await startWorkOrder(wo1Id, actor);
+    expect(r1.status).toBe("IN_PROGRESS");
+    expect(await stockOf(1)).toBe(-2);
+
+    const r2 = await startWorkOrder(wo2Id, actor);
+    expect(r2.status).toBe("IN_PROGRESS");
+    expect(await stockOf(1)).toBe(-5);
+  });
 });

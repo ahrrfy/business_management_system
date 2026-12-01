@@ -237,7 +237,6 @@ export async function assertWorkOrderMaterialAvailabilityTx(
 
   const availability = await loadVariantAvailability(tx, branchId, variantIds, {
     lock: true,
-    lockVariantsPrelocked: true,
     excludeWorkOrderId: options.excludeWorkOrderId,
   });
 

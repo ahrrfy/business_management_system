@@ -159,6 +159,10 @@ describe("inventory movements & work-order availability remediation", () => {
       code: "CONFLICT",
       message: expect.stringMatching(/المخزون غير كافٍ/),
     });
+    expect(availabilityMock).toHaveBeenCalledWith(mocked.tx, 1, [2724], {
+      lock: true,
+      excludeWorkOrderId: undefined,
+    });
   });
 
   it("rejects creating a work order when remaining on-hand units are already allocated to another RECEIVED work order", async () => {

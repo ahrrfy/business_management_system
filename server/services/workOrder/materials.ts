@@ -112,35 +112,79 @@ export async function setWorkOrderMaterialsInTx(
       }
     }
 
+    const assertEditable = (row: typeof workOrders.$inferSelect): boolean => {
+      assertWorkOrderBranch(row, actor);
+      if (Number(row.version) !== Number(input.expectedVersion)) {
+        throw new TRPCError({ code: "CONFLICT", message: "تغيّر أمر الشغل منذ فتحه — حدّث الصفحة ثم أعد المحاولة" });
+      }
+      if (row.invoiceId != null) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message:
+            "صدرت فاتورة لهذا الأمر — لا تعدّل المواد بعد الفوترة؛ استعمل «عكس الفاتورة مع إعادة فتح الأمر» أولاً لتعديل الخامات نظامياً",
+        });
+      }
+      if (row.status === "DELIVERED") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "الأمر مُسلَّم وصدرت فاتورته — عالِج الفرق بمرتجعٍ أو بفاتورةٍ جديدة، لا بتعديل بنوده",
+        });
+      }
+      if (row.status === "CANCELLED") {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "لا تُعدَّل بنود أمرٍ ملغى" });
+      }
+      // المواد لم تُستهلَك بعد إلّا بعد البدء ⇒ الأثر المخزنيّ/الدفتريّ مشروطٌ بذلك وحده.
+      const isConsumed = row.status === "IN_PROGRESS" || row.status === "READY";
+      if (isConsumed && control.approvedControlRequestId == null) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "تعديل المواد بعد بدء التنفيذ يتطلب طلباً واعتماد مديرٍ آخر",
+        });
+      }
+      return isConsumed;
+    };
+
+    // قفل الكتالوج قبل قفل رأس أمر الشغل في المسار المباشر (RECEIVED) منعاً لدورة أقفال
+    // مع `loadWorkOrderAllocatedBase` عند بدء/تعديل أمرين يتشاركان المادة نفسها بالتوازي.
+    let prelockedSet: Set<number> | null = null;
+    if (control.approvedControlRequestId == null) {
+      const [woHint] = await tx
+        .select()
+        .from(workOrders)
+        .where(eq(workOrders.id, input.workOrderId))
+        .limit(1);
+      if (!woHint) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "تعذّر تعديل مواد أمر الشغل",
+            why: `طلب الخدمة رقم #${input.workOrderId} غير موجود`,
+            doThis: "حدّث قائمة أوامر الشغل وتحقّق من رقم الطلب ثم أعد المحاولة",
+          }),
+        });
+      }
+      assertEditable(woHint);
+      const preRows = await tx
+        .select({ variantId: workOrderMaterials.variantId })
+        .from(workOrderMaterials)
+        .where(eq(workOrderMaterials.workOrderId, input.workOrderId));
+      const hintBaseVariantId = woHint.baseVariantId == null ? null : Number(woHint.baseVariantId);
+      const hintEffective =
+        woHint.baseConsumesInventory === false && hintBaseVariantId != null
+          ? input.materials.filter((m) => Number(m.variantId) !== hintBaseVariantId)
+          : input.materials;
+      const prelockIds = Array.from(
+        new Set([
+          ...preRows.map((r) => Number(r.variantId)),
+          ...hintEffective.map((m) => Number(m.variantId)),
+        ]),
+      ).sort((a, b) => a - b);
+      await lockEconomicInventoryScope(tx, prelockIds);
+      prelockedSet = new Set(prelockIds);
+    }
+
     const wo = await loadWorkOrder(tx, input.workOrderId);
-    assertWorkOrderBranch(wo, actor);
-    if (Number(wo.version) !== Number(input.expectedVersion)) {
-      throw new TRPCError({ code: "CONFLICT", message: "تغيّر أمر الشغل منذ فتحه — حدّث الصفحة ثم أعد المحاولة" });
-    }
-    if (wo.invoiceId != null) {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message:
-          "صدرت فاتورة لهذا الأمر — لا تعدّل المواد بعد الفوترة؛ استعمل «عكس الفاتورة مع إعادة فتح الأمر» أولاً لتعديل الخامات نظامياً",
-      });
-    }
-    if (wo.status === "DELIVERED") {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "الأمر مُسلَّم وصدرت فاتورته — عالِج الفرق بمرتجعٍ أو بفاتورةٍ جديدة، لا بتعديل بنوده",
-      });
-    }
-    if (wo.status === "CANCELLED") {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "لا تُعدَّل بنود أمرٍ ملغى" });
-    }
-    // المواد لم تُستهلَك بعد إلّا بعد البدء ⇒ الأثر المخزنيّ/الدفتريّ مشروطٌ بذلك وحده.
-    const consumed = wo.status === "IN_PROGRESS" || wo.status === "READY";
-    if (consumed && control.approvedControlRequestId == null) {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: "تعديل المواد بعد بدء التنفيذ يتطلب طلباً واعتماد مديرٍ آخر",
-      });
-    }
+    const consumed = assertEditable(wo);
 
     const currentRows = await tx
       .select({
@@ -169,6 +213,16 @@ export async function setWorkOrderMaterialsInTx(
     const touchedIds = Array.from(
       new Set(Array.from(currentQty.keys()).concat(Array.from(desiredQty.keys()))),
     ).sort((a, b) => a - b);
+    if (prelockedSet && touchedIds.some((id) => !prelockedSet.has(id))) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّر أمر الشغل منذ فتحه",
+          why: "عُدّلت خامات الأمر في اللحظة نفسها من جلسة أخرى قبل تثبيت التعديل",
+          doThis: "حدّث صفحة أمر الشغل لترى أحدث الخامات ثم أعد حفظ تعديلك",
+        }),
+      });
+    }
     const scope = await lockEconomicInventoryScope(tx, touchedIds);
     const added: SetWorkOrderMaterialsResult["added"] = [];
     const removed: SetWorkOrderMaterialsResult["removed"] = [];
