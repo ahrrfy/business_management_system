@@ -37,7 +37,8 @@ describe("dependency security coverage", () => {
     expect(rootOverrides["qs@<6.16.1"]).toBe("6.16.1");
     expect(rootOverrides["esbuild@>=0.26.0 <0.28.2"]).toBe("0.28.2");
     expect(rootOverrides["@imgly/background-removal>zod"]).toBe("$zod");
-    expect(rootOverrides["glob@>=9.0.0 <14.0.2"]).toBe("14.0.2");
+    expect(rootOverrides["cross-spawn@<7.1.0"]).toBe("7.1.0");
+    expect(rootOverrides["glob@>=9.0.0 <14.0.6"]).toBe("14.0.6");
     expect(rootOverrides["minimatch@>=9.0.0 <11.0.1"]).toBe("11.0.1");
     expect(rootOverrides.deepmerge).toBe("npm:@stackline/deepmerge@1.1.0");
 
@@ -149,7 +150,7 @@ describe("dependency security coverage", () => {
         if (nodeForge) expect(nodeForge).toBe("1.4.3");
         const globVer = /^      glob:\s*(.+)$/.exec(line)?.[1]?.trim();
         if (globVer && !globVer.startsWith("7.")) {
-          expect(isAtLeastSemver(globVer, 14, 0, 2)).toBe(true);
+          expect(isAtLeastSemver(globVer, 14, 0, 6)).toBe(true);
         }
         const mmVer = /^      minimatch:\s*(.+)$/.exec(line)?.[1]?.trim();
         if (mmVer && !isAtLeastSemver(mmVer, 11, 0, 1)) {
