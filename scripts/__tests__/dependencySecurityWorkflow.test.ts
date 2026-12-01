@@ -39,7 +39,8 @@ describe("dependency security coverage", () => {
     expect(rootOverrides["@imgly/background-removal>zod"]).toBe("$zod");
     expect(rootOverrides["cross-spawn@<7.1.0"]).toBe("7.1.0");
     expect(rootOverrides["glob@>=9.0.0 <14.0.6"]).toBe("14.0.6");
-    expect(rootOverrides["minimatch@>=9.0.0 <11.0.1"]).toBe("11.0.1");
+    expect(rootOverrides["@eslint/config-array>minimatch"]).toBe("11.0.9");
+    expect(rootOverrides["minimatch@>=9.0.0 <11.0.9"]).toBe("11.0.9");
     expect(rootOverrides.deepmerge).toBe("npm:@stackline/deepmerge@1.1.0");
 
     const osvConfig = read("osv-scanner.toml");
@@ -153,7 +154,7 @@ describe("dependency security coverage", () => {
           expect(isAtLeastSemver(globVer, 14, 0, 6)).toBe(true);
         }
         const mmVer = /^      minimatch:\s*(.+)$/.exec(line)?.[1]?.trim();
-        if (mmVer && !isAtLeastSemver(mmVer, 11, 0, 1)) {
+        if (mmVer && !isAtLeastSemver(mmVer, 11, 0, 9)) {
           expect(["3.1.5", "5.1.9"]).toContain(mmVer);
           expect(
             allowedLegacyMinimatchPrefixes.some((p) => parent.startsWith(p)),
