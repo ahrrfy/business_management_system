@@ -801,6 +801,8 @@ export const UNIT_TEST_FILES: string[] = [
   "client/src/pages/__tests__/EmployeeAdvances.m1Filters.test.tsx",
   "client/src/pages/__tests__/EmployeeDetail.pendingTermination.test.tsx",
   "server/services/payroll/__tests__/m2TerminationAndExemptGuards.unit.test.ts",
+  "server/services/payroll/__tests__/m3PayrollItemAndRetroactiveRemediation.unit.test.ts",
+  "client/src/pages/__tests__/HrRemediation.test.tsx",
 ];
 
 export default defineConfig({

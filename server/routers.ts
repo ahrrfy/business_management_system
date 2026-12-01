@@ -43,6 +43,7 @@ import { productionRouter } from "./routers/productionRouter";
 import { assetsRouter } from "./routers/assetsRouter";
 import { employeeRouter } from "./routers/employeeRouter";
 import { hrEnterpriseRouter } from "./routers/hrEnterpriseRouter";
+import { hrRemediationRouter } from "./routers/hrRemediationRouter";
 import { attendanceRouter } from "./routers/attendanceRouter";
 import { payrollRouter } from "./routers/payrollRouter";
 import { installmentRouter } from "./routers/installmentRouter";
@@ -161,6 +162,7 @@ export const appRouter = router({
   assets: assetsRouter,
   employees: employeeRouter,
   hrEnterprise: hrEnterpriseRouter,
+  hrRemediation: hrRemediationRouter,
   attendance: attendanceRouter,
   payroll: payrollRouter,
   installments: installmentRouter,

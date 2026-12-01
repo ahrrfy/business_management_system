@@ -31,16 +31,30 @@ export interface ExpiredAdvanceTarget {
   status: string;
 }
 
+export interface ExpiredAdvanceSubmitOverride {
+  mutateAsync: (input: {
+    loanRequestId: number;
+    action: ExpiredLoanRemediationAction;
+    reason: string;
+    cashBucket?: LoanCashBucket;
+    targetMode?: "OTHER_DEDUCTION" | "CURRENT_PERIOD_SALARY_ADVANCE";
+    clientRequestId: string;
+  }) => Promise<unknown>;
+  isPending: boolean;
+}
+
 export function ExpiredAdvanceRemediationDialog({
   open,
   target,
   isOwner,
+  submitOverride,
   onClose,
   onResolved,
 }: {
   open: boolean;
   target: ExpiredAdvanceTarget | null;
   isOwner: boolean;
+  submitOverride?: ExpiredAdvanceSubmitOverride;
   onClose: () => void;
   onResolved: () => Promise<void> | void;
 }) {
@@ -86,24 +100,31 @@ export function ExpiredAdvanceRemediationDialog({
     }
   }, [open, target?.requestId]);
 
+  const handleResolvedSuccess = async (selectedAction: ExpiredLoanRemediationAction) => {
+    reqIdRef.current = newClientRequestId();
+    if (selectedAction === "CANCEL") {
+      notify.ok("تم إلغاء طلب السلفة المنتهية دون أثر مالي");
+    } else if (selectedAction === "REISSUE_CURRENT_PERIOD") {
+      notify.ok("أُلغي الطلب المنتهي وأُعيد إنشاؤه للشهر الحالي");
+    } else if (selectedAction === "DISBURSE_LATE") {
+      notify.ok("تم تنفيذ الصرف المتأخر وإدراج الذمة للمسير المفتوح");
+    } else {
+      notify.ok("تم إثبات التسليم النقدي المسبق وإدراج الاستقطاع في المسير القادم");
+    }
+    await utils.hrEnterprise.loans.listExpired.invalidate();
+    onClose();
+    await onResolved();
+  };
+
   const resolveMut = trpc.hrEnterprise.loans.resolveExpired.useMutation({
     onSuccess: async (res) => {
-      reqIdRef.current = newClientRequestId();
-      if (res.action === "CANCEL") {
-        notify.ok("تم إلغاء طلب السلفة المنتهية دون أثر مالي");
-      } else if (res.action === "REISSUE_CURRENT_PERIOD") {
-        notify.ok("أُلغي الطلب المنتهي وأُعيد إنشاؤه للشهر الحالي");
-      } else if (res.action === "DISBURSE_LATE") {
-        notify.ok("تم تنفيذ الصرف المتأخر وإدراج الذمة للمسير المفتوح");
-      } else {
-        notify.ok("تم إثبات التسليم النقدي المسبق وإدراج الاستقطاع في المسير القادم");
-      }
-      await utils.hrEnterprise.loans.listExpired.invalidate();
-      onClose();
-      await onResolved();
+      await handleResolvedSuccess(res.action);
     },
     onError: (err) => notify.err(err),
   });
+  const isSubmitting = submitOverride
+    ? submitOverride.isPending
+    : resolveMut.isPending;
 
   const availableOptions = EXPIRED_ADVANCE_REMEDIATION_OPTIONS.filter(
     (opt) => !opt.ownerOnly || isOwner,
@@ -116,7 +137,7 @@ export function ExpiredAdvanceRemediationDialog({
   const canSubmit =
     !!effectiveTarget &&
     reasonTrimmed.length >= minReasonLen &&
-    !resolveMut.isPending;
+    !isSubmitting;
 
   return (
     <Dialog open={open && !!effectiveTarget} onOpenChange={(o) => !o && onClose()}>
@@ -267,17 +288,27 @@ export function ExpiredAdvanceRemediationDialog({
                 confirmText: "تنفيذ المعالجة",
               });
               if (!ok) return;
-              resolveMut.mutate({
+              const payload = {
                 loanRequestId: effectiveTarget.requestId,
                 action,
                 reason: reasonTrimmed,
                 cashBucket: action === "DISBURSE_LATE" ? cashBucket : undefined,
                 targetMode: action === "DISBURSE_LATE" ? targetMode : undefined,
                 clientRequestId: reqIdRef.current,
-              });
+              };
+              if (submitOverride) {
+                try {
+                  await submitOverride.mutateAsync(payload);
+                  await handleResolvedSuccess(action);
+                } catch (err) {
+                  notify.err(err);
+                }
+                return;
+              }
+              resolveMut.mutate(payload);
             }}
           >
-            {resolveMut.isPending ? ACTION_LABELS.processing : "تنفيذ المعالجة"}
+            {isSubmitting ? ACTION_LABELS.processing : "تنفيذ المعالجة"}
           </Button>
         </DialogFooter>
       </DialogContent>

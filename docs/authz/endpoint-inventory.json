@@ -1,14 +1,14 @@
 {
   "summary": {
     "generatedFrom": "static scan (read-only)",
-    "trpcTotal": 1455,
+    "trpcTotal": 1459,
     "byKind": {
-      "mutation": 787,
-      "query": 668
+      "mutation": 790,
+      "query": 669
     },
     "byAuthority": {
       "module-gate": 775,
-      "module-map": 472,
+      "module-map": 476,
       "admin": 62,
       "none": 43,
       "raw-role": 31,
@@ -20,14 +20,14 @@
       "operation-gate": 1
     },
     "bySensitivity": {
-      "LOW": 662,
-      "MEDIUM": 576,
-      "HIGH": 217
+      "LOW": 663,
+      "MEDIUM": 578,
+      "HIGH": 218
     },
     "byModule": {
       "store": 199,
       "(none)": 156,
-      "hr": 137,
+      "hr": 141,
       "reports": 116,
       "treasury": 95,
       "inventory": 83,
@@ -65,9 +65,9 @@
       "workorders|store": 2
     },
     "flagCounts": {
-      "LOCAL_GATE": 264,
-      "SENSITIVE_ACTION": 217,
-      "NO_BRANCH_SCOPE": 184,
+      "LOCAL_GATE": 268,
+      "SENSITIVE_ACTION": 218,
+      "NO_BRANCH_SCOPE": 188,
       "ADMIN_ONLY": 64,
       "RAW_ROLE_GATE": 40,
       "UNAUTHENTICATED": 32,
@@ -79,11 +79,11 @@
     "expressRoutes": 22,
     "expressMounts": 15,
     "jobs": 27,
-    "routerFiles": 116,
-    "proposedPermissions": 1215,
+    "routerFiles": 117,
+    "proposedPermissions": 1219,
     "proposedDomains": {
       "store": 199,
-      "hr": 146,
+      "hr": 150,
       "treasury": 122,
       "reports": 118,
       "inventory": 99,
@@ -11817,6 +11817,82 @@
     },
     {
       "surface": "trpc",
+      "router": "hrRemediationRouter",
+      "proposedPermission": "hr.hr_remediation.dry_run_audit",
+      "name": "dryRunAudit",
+      "kind": "query",
+      "procedure": "ownerHrRead",
+      "authority": "module-map",
+      "module": "hr",
+      "level": "READ",
+      "roles": "",
+      "gateRoles": "",
+      "inheritedAuthority": null,
+      "branch": "none",
+      "sensitivity": "LOW",
+      "sensitivityWhy": "قراءة",
+      "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
+      "loc": "server/routers/hrRemediationRouter.ts:58"
+    },
+    {
+      "surface": "trpc",
+      "router": "hrRemediationRouter",
+      "proposedPermission": "hr.hr_remediation.remediate_retroactive_termination",
+      "name": "remediateRetroactiveTermination",
+      "kind": "mutation",
+      "procedure": "ownerHrWrite",
+      "authority": "module-map",
+      "module": "hr",
+      "level": "FULL",
+      "roles": "",
+      "gateRoles": "",
+      "inheritedAuthority": null,
+      "branch": "none",
+      "sensitivity": "MEDIUM",
+      "sensitivityWhy": "كتابة",
+      "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
+      "loc": "server/routers/hrRemediationRouter.ts:120"
+    },
+    {
+      "surface": "trpc",
+      "router": "hrRemediationRouter",
+      "proposedPermission": "hr.hr_remediation.resolve_expired_advance",
+      "name": "resolveExpiredAdvance",
+      "kind": "mutation",
+      "procedure": "ownerHrWrite",
+      "authority": "module-map",
+      "module": "hr",
+      "level": "FULL",
+      "roles": "",
+      "gateRoles": "",
+      "inheritedAuthority": null,
+      "branch": "none",
+      "sensitivity": "MEDIUM",
+      "sensitivityWhy": "كتابة",
+      "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
+      "loc": "server/routers/hrRemediationRouter.ts:75"
+    },
+    {
+      "surface": "trpc",
+      "router": "hrRemediationRouter",
+      "proposedPermission": "hr.hr_remediation.reverse",
+      "name": "reversePaidPayrollItem",
+      "kind": "mutation",
+      "procedure": "ownerHrWrite",
+      "authority": "module-map",
+      "module": "hr",
+      "level": "FULL",
+      "roles": "",
+      "gateRoles": "",
+      "inheritedAuthority": null,
+      "branch": "none",
+      "sensitivity": "HIGH",
+      "sensitivityWhy": "فعل حسّاس: reverse",
+      "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
+      "loc": "server/routers/hrRemediationRouter.ts:93"
+    },
+    {
+      "surface": "trpc",
       "router": "imageStudioRouter",
       "proposedPermission": "catalog.image_studio.ai_config",
       "name": "aiConfig",
@@ -13979,7 +14055,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:724"
+      "loc": "server/routers/payrollRouter.ts:731"
     },
     {
       "surface": "trpc",
@@ -13998,7 +14074,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/payrollRouter.ts:923"
+      "loc": "server/routers/payrollRouter.ts:930"
     },
     {
       "surface": "trpc",
@@ -14017,7 +14093,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: grant",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/payrollRouter.ts:842"
+      "loc": "server/routers/payrollRouter.ts:849"
     },
     {
       "surface": "trpc",
@@ -14036,7 +14112,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:754"
+      "loc": "server/routers/payrollRouter.ts:761"
     },
     {
       "surface": "trpc",
@@ -14055,7 +14131,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:741"
+      "loc": "server/routers/payrollRouter.ts:748"
     },
     {
       "surface": "trpc",
@@ -14074,7 +14150,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:694"
+      "loc": "server/routers/payrollRouter.ts:701"
     },
     {
       "surface": "trpc",
@@ -14112,7 +14188,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/payrollRouter.ts:806"
+      "loc": "server/routers/payrollRouter.ts:813"
     },
     {
       "surface": "trpc",
@@ -14131,7 +14207,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: approve",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/payrollRouter.ts:574"
+      "loc": "server/routers/payrollRouter.ts:581"
     },
     {
       "surface": "trpc",
@@ -14207,7 +14283,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: cancel",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/payrollRouter.ts:467"
+      "loc": "server/routers/payrollRouter.ts:474"
     },
     {
       "surface": "trpc",
@@ -14245,7 +14321,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:542"
+      "loc": "server/routers/payrollRouter.ts:549"
     },
     {
       "surface": "trpc",
@@ -14359,7 +14435,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:639"
+      "loc": "server/routers/payrollRouter.ts:646"
     },
     {
       "surface": "trpc",
@@ -14435,7 +14511,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|HANDLER_ROLE_CHECK|ADMIN_ONLY",
-      "loc": "server/routers/payrollRouter.ts:507"
+      "loc": "server/routers/payrollRouter.ts:514"
     },
     {
       "surface": "trpc",
@@ -14454,7 +14530,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:440"
+      "loc": "server/routers/payrollRouter.ts:447"
     },
     {
       "surface": "trpc",
@@ -14473,7 +14549,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:600"
+      "loc": "server/routers/payrollRouter.ts:607"
     },
     {
       "surface": "trpc",
@@ -14511,7 +14587,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: reject",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/payrollRouter.ts:824"
+      "loc": "server/routers/payrollRouter.ts:831"
     },
     {
       "surface": "trpc",
@@ -14530,7 +14606,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: reject",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/payrollRouter.ts:587"
+      "loc": "server/routers/payrollRouter.ts:594"
     },
     {
       "surface": "trpc",
@@ -14549,7 +14625,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:530"
+      "loc": "server/routers/payrollRouter.ts:537"
     },
     {
       "surface": "trpc",
@@ -14568,7 +14644,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:766"
+      "loc": "server/routers/payrollRouter.ts:773"
     },
     {
       "surface": "trpc",
@@ -14587,7 +14663,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:788"
+      "loc": "server/routers/payrollRouter.ts:795"
     },
     {
       "surface": "trpc",
@@ -14606,7 +14682,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:618"
+      "loc": "server/routers/payrollRouter.ts:625"
     },
     {
       "surface": "trpc",
@@ -14625,7 +14701,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:482"
+      "loc": "server/routers/payrollRouter.ts:489"
     },
     {
       "surface": "trpc",
@@ -14644,7 +14720,7 @@
       "sensitivity": "LOW",
       "sensitivityWhy": "قراءة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:525"
+      "loc": "server/routers/payrollRouter.ts:532"
     },
     {
       "surface": "trpc",
@@ -14701,7 +14777,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/payrollRouter.ts:644"
+      "loc": "server/routers/payrollRouter.ts:651"
     },
     {
       "surface": "trpc",
@@ -16582,7 +16658,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/promotionRouter.ts:216"
+      "loc": "server/routers/promotionRouter.ts:218"
     },
     {
       "surface": "trpc",
@@ -16620,7 +16696,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/promotionRouter.ts:167"
+      "loc": "server/routers/promotionRouter.ts:169"
     },
     {
       "surface": "trpc",
@@ -16677,7 +16753,7 @@
       "sensitivity": "MEDIUM",
       "sensitivityWhy": "كتابة",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE",
-      "loc": "server/routers/promotionRouter.ts:276"
+      "loc": "server/routers/promotionRouter.ts:278"
     },
     {
       "surface": "trpc",
@@ -16715,7 +16791,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: reverse",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/promotionRouter.ts:246"
+      "loc": "server/routers/promotionRouter.ts:248"
     },
     {
       "surface": "trpc",
@@ -16734,7 +16810,7 @@
       "sensitivity": "HIGH",
       "sensitivityWhy": "فعل حسّاس: reverse",
       "flags": "NO_BRANCH_SCOPE|LOCAL_GATE|SENSITIVE_ACTION",
-      "loc": "server/routers/promotionRouter.ts:303"
+      "loc": "server/routers/promotionRouter.ts:305"
     },
     {
       "surface": "trpc",

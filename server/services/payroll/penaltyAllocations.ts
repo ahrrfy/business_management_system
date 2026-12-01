@@ -381,7 +381,24 @@ export async function refreshPenaltyStatesTx(tx: Tx, penaltyIds: number[]): Prom
   const payments = zeroRunIds.length ? await tx.select({ runId: payrollAccountingEvents.runId, revisionNo: payrollAccountingEvents.revisionNo })
     .from(payrollAccountingEvents).where(and(inArray(payrollAccountingEvents.runId, zeroRunIds),
       eq(payrollAccountingEvents.eventKind, "SALARY_PAYMENT"))).for("share") : [];
+  const zeroAccrualReversals = zeroRunIds.length
+    ? await tx
+        .select({ sourceKey: payrollAccountingEvents.sourceKey })
+        .from(payrollAccountingEvents)
+        .where(
+          and(
+            inArray(payrollAccountingEvents.runId, zeroRunIds),
+            eq(payrollAccountingEvents.eventKind, "ACCRUAL_REVERSAL"),
+          ),
+        )
+        .for("share")
+    : [];
+  const reversedZeroItemKeys = new Set(zeroAccrualReversals.map((r) => r.sourceKey));
   for (const row of zeroRows) {
+    const isItemReversed = reversedZeroItemKeys.has(
+      `PAYROLL:ACCRUAL-REV:${Number(row.runId)}:${Number(row.revisionNo)}:${Number(row.itemId)}`,
+    );
+    if (isItemReversed) continue;
     const paymentRecorded = payments.some((payment) => Number(payment.runId) === Number(row.runId) && Number(payment.revisionNo) === Number(row.runRevisionNo));
     if (Number(row.revisionNo) !== Number(row.runRevisionNo) ||
         (row.runStatus !== "draft" && (row.runStatus === "paid" || paymentRecorded) && !zeroEvidence.has(Number(row.itemId)))) {
@@ -399,7 +416,16 @@ export async function refreshPenaltyStatesTx(tx: Tx, penaltyIds: number[]): Prom
     if (allocations.some((row) => !row.itemSnapshotComplete || Number(row.itemRunId) !== Number(row.runId) || Number(row.itemEmployeeId) !== Number(source.employeeId))) {
       throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذّرت تسوية العقوبة", why: "لا يطابق التخصيص موظف القرار أو مسيّره", doThis: "راجع تفاصيل التخصيص قبل إعادة المحاولة" }) });
     }
-    const settled = allocations.filter((row) => row.obligationStatus === "SETTLED" || (money(row.net).isZero() && zeroEvidence.has(Number(row.itemId))));
+    const settled = allocations.filter((row) => {
+      if (row.obligationStatus === "REVERSED") return false;
+      if (reversedZeroItemKeys.has(`PAYROLL:ACCRUAL-REV:${Number(row.runId)}:${Number(row.revisionNo)}:${Number(row.itemId)}`)) {
+        return false;
+      }
+      return (
+        row.obligationStatus === "SETTLED" ||
+        (money(row.net).isZero() && zeroEvidence.has(Number(row.itemId)))
+      );
+    });
     const paid = round2(settled.reduce((sum, row) => sum.plus(money(row.amount)), new Decimal(0)));
     if (paid.gt(money(source.deductionAmount))) throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذّرت تسوية العقوبة", why: `تسوية العقوبة #${source.id} تتجاوز أصلها`, doThis: "راجع التخصيصات قبل إعادة المحاولة" }) });
     const complete = paid.eq(money(source.deductionAmount)) && paid.gt(0);

@@ -807,7 +807,12 @@ export default function Payroll() {
               </Button>}
             </>
           )}
-          {isPaid && <span className="text-xs text-muted-foreground">{D(openSalaryAmount).gt(0) ? `أُعيد جزء من الصرف: متبقٍ لإعادة الدفع ${iqd(openSalaryAmount)} د.ع على ${openSalaryObligations.length} موظف.` : "لإعادة المسيّر: أثبت أولاً إعادة كل دفعة راتب فعلياً من سجل الدفعات أدناه، ثم أعده إلى المسوّدة."}</span>}
+          {isPaid && (
+            <span className="text-xs text-muted-foreground flex flex-wrap items-center gap-2">
+              <span>{D(openSalaryAmount).gt(0) ? `أُعيد جزء من الصرف: متبقٍ لإعادة الدفع ${iqd(openSalaryAmount)} د.ع على ${openSalaryObligations.length} موظف.` : "لإعادة المسيّر: أثبت أولاً إعادة كل دفعة راتب فعلياً من سجل الدفعات أدناه، ثم أعده إلى المسوّدة."}</span>
+              <Link href={`/hr?tab=remediation&period=${encodeURIComponent(run.period)}`} className="font-medium text-primary hover:underline">المعالجة التصحيحية</Link>
+            </span>
+          )}
         </div>
       )}
 

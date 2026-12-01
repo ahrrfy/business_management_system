@@ -1,0 +1,910 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getTableName } from "drizzle-orm";
+import Decimal from "decimal.js";
+import type { Tx } from "../../../db";
+import type { Actor } from "../../tx";
+
+type Row = Record<string, unknown>;
+
+const state = vi.hoisted(() => ({
+  nextId: 1000,
+  branches: [{ id: 1, name: "الفرع الرئيسي" }] as Row[],
+  users: [
+    { id: 1, isOwner: true, isActive: true, role: "admin" },
+    { id: 2, isOwner: false, isActive: true, role: "manager" },
+  ] as Row[],
+  employees: [] as Row[],
+  employeeAdvances: [] as Row[],
+  employeeLoanRequests: [] as Row[],
+  employeeTerminations: [] as Row[],
+  advanceSettlements: [] as Row[],
+  payrollRuns: [] as Row[],
+  payrollItems: [] as Row[],
+  payrollObligations: [] as Row[],
+  payrollObligationAllocations: [] as Row[],
+  payrollAccountingEvents: [] as Row[],
+  payrollPenaltyAllocations: [] as Row[],
+  accountingEntries: [] as Row[],
+  receipts: [] as Row[],
+  shifts: [] as Row[],
+  idempotencyKeys: [] as Row[],
+  auditLogs: [] as Row[],
+  hrDeviceUsers: [] as Row[],
+  attendance: [] as Row[],
+  leaveRequests: [] as Row[],
+  attendancePayEnabled: true,
+  lockEvents: [] as Array<{ table: string; mode: string }>,
+  postedEntries: [] as Array<Record<string, unknown>>,
+  periodOpenCalls: [] as Date[],
+  cashLockCalls: [] as Array<Record<string, unknown>>,
+}));
+
+function extractSqlInfo(
+  cond: unknown,
+  stringsOut: string[] = [],
+  paramsOut: unknown[] = [],
+) {
+  if (!cond || typeof cond !== "object") return { stringsOut, paramsOut };
+  if ("value" in cond && Array.isArray((cond as { value?: unknown }).value)) {
+    stringsOut.push((cond as { value: string[] }).value.join(" "));
+  }
+  if ("value" in cond && "encoder" in cond) {
+    paramsOut.push((cond as { value: unknown }).value);
+  }
+  const chunks = (cond as { queryChunks?: unknown[] }).queryChunks;
+  if (Array.isArray(chunks)) {
+    for (const c of chunks) extractSqlInfo(c, stringsOut, paramsOut);
+  }
+  return { stringsOut, paramsOut };
+}
+
+function makeFakeTx(): Tx {
+  function filterRows(table: string, cond: unknown, joined: string[]): Row[] {
+    const { paramsOut } = extractSqlInfo(cond);
+
+    if (table === "branches") return [...state.branches];
+    if (table === "hrAttendanceSettings") {
+      return [{ id: 1, attendancePayEnabled: state.attendancePayEnabled, attendancePayFrom: "2026-01-01", maxDailyHours: "12.00" }];
+    }
+    if (table === "users") {
+      const uid = paramsOut.find((p) => typeof p === "number");
+      return uid != null ? state.users.filter((u) => Number(u.id) === uid) : [...state.users];
+    }
+    if (table === "employees") {
+      const nums = paramsOut.filter((p): p is number => typeof p === "number");
+      return nums.length > 0 && !joined.length
+        ? state.employees.filter((e) => nums.includes(Number(e.id)))
+        : [...state.employees];
+    }
+    if (table === "employeeAdvances") {
+      const nums = paramsOut.filter((p): p is number => typeof p === "number");
+      return nums.length > 0
+        ? state.employeeAdvances.filter((a) => nums.includes(Number(a.id)))
+        : [...state.employeeAdvances];
+    }
+    if (table === "employeeLoanRequests") {
+      return state.employeeLoanRequests
+        .filter((lr) => lr.status === "PENDING" || lr.status === "APPROVED")
+        .map((lr) => {
+          const emp = state.employees.find((e) => Number(e.id) === Number(lr.employeeId));
+          return {
+            ...lr,
+            requestId: lr.id,
+            firstName: emp?.firstName ?? null,
+            fatherName: emp?.fatherName ?? null,
+            grandfatherName: emp?.grandfatherName ?? null,
+            lastName: emp?.lastName ?? null,
+          };
+        });
+    }
+    if (table === "employeeTerminations") {
+      if (joined.includes("employees")) {
+        return state.employeeTerminations
+          .filter((t) => t.status === "pending")
+          .map((t) => {
+            const emp = state.employees.find((e) => Number(e.id) === Number(t.employeeId));
+            return {
+              ...t,
+              terminationId: t.id,
+              branchId: emp?.branchId ?? 1,
+              firstName: emp?.firstName ?? null,
+              fatherName: emp?.fatherName ?? null,
+              grandfatherName: emp?.grandfatherName ?? null,
+              lastName: emp?.lastName ?? null,
+            };
+          });
+      }
+      const nums = paramsOut.filter((p): p is number => typeof p === "number");
+      if (paramsOut.includes("pending")) {
+        return state.employeeTerminations.filter(
+          (t) => t.status === "pending" && (nums.length === 0 || nums.includes(Number(t.employeeId))),
+        );
+      }
+      return nums.length > 0
+        ? state.employeeTerminations.filter((t) => nums.includes(Number(t.id)) || nums.includes(Number(t.employeeId)))
+        : [...state.employeeTerminations];
+    }
+    if (table === "payrollRuns") {
+      const strPeriod = paramsOut.find((p): p is string => typeof p === "string" && /^\d{4}-\d{2}$/.test(p));
+      const nums = paramsOut.filter((p): p is number => typeof p === "number");
+      return state.payrollRuns.filter((r) => {
+        if (strPeriod && r.period !== strPeriod) return false;
+        if (nums.length > 0 && !nums.includes(Number(r.id))) return false;
+        return true;
+      });
+    }
+    if (table === "payrollItems") {
+      const nums = paramsOut.filter((p): p is number => typeof p === "number");
+      if (joined.includes("payrollRuns")) {
+        return state.payrollItems
+          .map((it) => {
+            const run = state.payrollRuns.find((r) => Number(r.id) === Number(it.runId));
+            const emp = state.employees.find((e) => Number(e.id) === Number(it.employeeId));
+            if (!run) return null;
+            return {
+              ...it,
+              runId: run.id,
+              itemId: it.id,
+              employeeId: it.employeeId,
+              period: run.period,
+              revisionNo: run.revisionNo,
+              status: run.status,
+              itemBranchId: it.branchIdSnapshot,
+              empBranchId: emp?.branchId ?? 1,
+            };
+          })
+          .filter((r): r is NonNullable<typeof r> => {
+            if (!r) return false;
+            if (joined.includes("employees")) {
+              return nums.length === 0 || nums.includes(Number(r.itemId));
+            }
+            if (r.status !== "approved" && r.status !== "paid") return false;
+            if (nums.length > 0 && !nums.includes(Number(r.employeeId))) return false;
+            return true;
+          });
+      }
+      if (joined.includes("employees")) {
+        return state.payrollItems.map((it) => {
+          const emp = state.employees.find((e) => Number(e.id) === Number(it.employeeId));
+          return {
+            ...emp,
+            ...it,
+            itemId: it.id,
+            itemBranchId: it.branchIdSnapshot,
+            empBranchId: emp?.branchId ?? 1,
+          };
+        });
+      }
+      const itemIdMatch = nums.find((n) => state.payrollItems.some((i) => Number(i.id) === n));
+      if (itemIdMatch != null) {
+        return state.payrollItems.filter((i) => Number(i.id) === itemIdMatch);
+      }
+      return nums.length > 0
+        ? state.payrollItems.filter((i) => nums.includes(Number(i.runId)))
+        : [...state.payrollItems];
+    }
+    if (table === "payrollObligations") {
+      const kind = paramsOut.find((p): p is string => ["SALARY_NET", "INCOME_TAX", "SOCIAL_SECURITY", "EOS_PROVISION"].includes(String(p)));
+      const nums = paramsOut.filter((p): p is number => typeof p === "number");
+      return state.payrollObligations.filter((o) => {
+        if (kind && o.kind !== kind) return false;
+        if (nums.includes(Number(o.itemId)) || nums.includes(Number(o.runId))) return true;
+        return nums.length === 0;
+      });
+    }
+    if (table === "payrollAccountingEvents") {
+      const sk = paramsOut.find((p): p is string => typeof p === "string" && p.startsWith("PAYROLL:"));
+      if (sk) {
+        return state.payrollAccountingEvents
+          .filter((e) => e.sourceKey === sk)
+          .map((e) => {
+            const ob = state.payrollObligations.find((o) => Number(o.id) === Number(e.obligationId));
+            const run = state.payrollRuns.find((r) => Number(r.id) === Number(e.runId));
+            const rec = e.receiptId != null ? state.receipts.find((r) => Number(r.id) === Number(e.receiptId)) : null;
+            return joined.length > 0 ? { event: e, receipt: rec ?? null, obligation: ob ?? null, run: run ?? null, ...e } : e;
+          });
+      }
+      const kind = paramsOut.find((p): p is string =>
+        ["ACCRUAL", "ACCRUAL_REVERSAL", "SALARY_PAYMENT", "SALARY_PAYMENT_RETURN"].includes(String(p)),
+      );
+      const nums = paramsOut.filter((p): p is number => typeof p === "number");
+      let list = [...state.payrollAccountingEvents];
+      if (kind) list = list.filter((e) => e.eventKind === kind);
+      if (nums.length === 1 && !kind && joined.includes("receipts") && !joined.includes("payrollRuns")) {
+        // Querying existingReturn by reversalOfId = original.event.id
+        list = list.filter((e) => Number(e.reversalOfId) === nums[0]);
+      } else if (nums.length === 1 && !kind && joined.includes("payrollRuns")) {
+        // Querying original by event.id
+        list = list.filter((e) => Number(e.id) === nums[0]);
+      }
+      if (joined.length > 0) {
+        return list.map((e) => {
+          const ob = state.payrollObligations.find((o) => Number(o.id) === Number(e.obligationId));
+          const run = state.payrollRuns.find((r) => Number(r.id) === Number(e.runId));
+          const rec = e.receiptId != null ? state.receipts.find((r) => Number(r.id) === Number(e.receiptId)) : null;
+          const alloc = state.payrollObligationAllocations.find(
+            (a) => Number(a.accountingEventId) === Number(e.id) && a.direction === "REVERSE",
+          );
+          return {
+            ...e,
+            event: e,
+            receipt: rec ?? null,
+            obligation: ob ?? null,
+            run: run ?? null,
+            allocation: alloc ?? null,
+            paymentMethod: rec?.paymentMethod ?? null,
+            amount: rec?.amount ?? null,
+            cashBucket: rec?.cashBucket ?? null,
+            shiftId: rec?.shiftId ?? null,
+            branchId: ob?.branchIdSnapshot ?? e.branchIdSnapshot,
+          };
+        });
+      }
+      return list;
+    }
+    if (table === "payrollObligationAllocations") {
+      const evId = paramsOut.find((p): p is number => typeof p === "number");
+      return state.payrollObligationAllocations.filter(
+        (a) => (evId == null || Number(a.accountingEventId) === evId) && (!paramsOut.includes("APPLY") || a.direction === "APPLY"),
+      );
+    }
+    if (table === "advanceSettlements") {
+      const empId = paramsOut.find((p) => typeof p === "number" && state.employees.some((e) => Number(e.id) === p));
+      const revOf = paramsOut.find((p) => typeof p === "number" && state.advanceSettlements.some((s) => Number(s.id) === p));
+      if (paramsOut.includes("REVERSE") && revOf != null) {
+        return state.advanceSettlements.filter((s) => s.direction === "REVERSE" && Number(s.reversalOfId) === revOf);
+      }
+      return state.advanceSettlements.filter(
+        (s) => s.direction === "APPLY" && (empId == null || Number(s.employeeId) === empId),
+      );
+    }
+    if (table === "accountingEntries") {
+      const dk = paramsOut.find((p): p is string => typeof p === "string");
+      return dk ? state.accountingEntries.filter((a) => a.dedupeKey === dk) : [...state.accountingEntries];
+    }
+    if (table === "idempotencyKeys") {
+      const op = paramsOut.find((p): p is string => typeof p === "string");
+      const key = paramsOut.filter((p): p is string => typeof p === "string")[1];
+      return state.idempotencyKeys.filter((k) => (!op || k.operation === op) && (!key || k.clientRequestId === key));
+    }
+    if (table === "receipts") {
+      const nums = paramsOut.filter((p): p is number => typeof p === "number");
+      if (paramsOut.includes("PENDING_APPROVAL")) {
+        return state.receipts.filter((r) => r.approvalStatus === "PENDING_APPROVAL");
+      }
+      return nums.length > 0 ? state.receipts.filter((r) => nums.includes(Number(r.id))) : [...state.receipts];
+    }
+    if (table === "shifts") {
+      const sid = paramsOut.find((p): p is number => typeof p === "number");
+      return sid != null ? state.shifts.filter((s) => Number(s.id) === sid) : [...state.shifts];
+    }
+    if (table === "payrollPenaltyAllocations") return [...state.payrollPenaltyAllocations];
+    if (table === "attendance") return [...state.attendance];
+    if (table === "leaveRequests") return [...state.leaveRequests];
+    return [];
+  }
+
+  const txObj = {
+    select() {
+      return {
+        from(table: Parameters<typeof getTableName>[0]) {
+          const primaryTable = getTableName(table);
+          const joined: string[] = [];
+          let cond: unknown = null;
+          let lockMode: string | null = null;
+          const recordLock = () => {
+            if (lockMode) state.lockEvents.push({ table: primaryTable, mode: lockMode });
+          };
+          const chain = {
+            innerJoin(t: Parameters<typeof getTableName>[0]) {
+              joined.push(getTableName(t));
+              return chain;
+            },
+            leftJoin(t: Parameters<typeof getTableName>[0]) {
+              joined.push(getTableName(t));
+              return chain;
+            },
+            where(c: unknown) {
+              cond = c;
+              return chain;
+            },
+            orderBy() {
+              return chain;
+            },
+            for(mode: string) {
+              lockMode = mode;
+              return chain;
+            },
+            limit(n: number) {
+              recordLock();
+              return Promise.resolve(filterRows(primaryTable, cond, joined).slice(0, n));
+            },
+            then<T1 = Row[], T2 = never>(
+              onfulfilled?: ((v: Row[]) => T1 | PromiseLike<T1>) | null,
+              onrejected?: ((r: unknown) => T2 | PromiseLike<T2>) | null,
+            ) {
+              recordLock();
+              return Promise.resolve(filterRows(primaryTable, cond, joined)).then(onfulfilled, onrejected);
+            },
+          };
+          return chain;
+        },
+      };
+    },
+    insert(table: Parameters<typeof getTableName>[0]) {
+      const tableName = getTableName(table);
+      return {
+        values(vals: Row | Row[]) {
+          const list = Array.isArray(vals) ? vals : [vals];
+          let insertedId = 0;
+          for (const v of list) {
+            const id = Number(v.id ?? ++state.nextId);
+            insertedId = id;
+            const row = { ...v, id };
+            if (tableName === "receipts") state.receipts.push(row);
+            if (tableName === "accountingEntries") state.accountingEntries.push(row);
+            if (tableName === "payrollAccountingEvents") state.payrollAccountingEvents.push(row);
+            if (tableName === "payrollObligationAllocations") state.payrollObligationAllocations.push(row);
+            if (tableName === "advanceSettlements") state.advanceSettlements.push(row);
+            if (tableName === "employeeAdvances") state.employeeAdvances.push(row);
+            if (tableName === "employeeTerminations") state.employeeTerminations.push(row);
+            if (tableName === "idempotencyKeys") state.idempotencyKeys.push(row);
+            if (tableName === "auditLogs") state.auditLogs.push(row);
+          }
+          return Promise.resolve([{ insertId: insertedId }]);
+        },
+      };
+    },
+    update(table: Parameters<typeof getTableName>[0]) {
+      const tableName = getTableName(table);
+      return {
+        set(patch: Row) {
+          return {
+            where(cond: unknown) {
+              const { paramsOut } = extractSqlInfo(cond);
+              if (tableName === "payrollObligations") {
+                for (const o of state.payrollObligations) {
+                  if (paramsOut.includes(Number(o.id)) || paramsOut.includes(Number(o.itemId))) {
+                    if (!patch.status || o.kind !== "SALARY_NET" || paramsOut.includes(Number(o.id)) || !paramsOut.includes("INCOME_TAX")) {
+                      if (paramsOut.includes("INCOME_TAX") && o.kind === "SALARY_NET") continue;
+                      Object.assign(o, patch);
+                    }
+                  }
+                }
+              }
+              if (tableName === "employeeAdvances") {
+                const advId = paramsOut.find((p): p is number => typeof p === "number");
+                for (const a of state.employeeAdvances) {
+                  if (advId == null || Number(a.id) === advId) Object.assign(a, patch);
+                }
+              }
+              if (tableName === "payrollRuns") {
+                const rid = paramsOut.find((p): p is number => typeof p === "number");
+                for (const r of state.payrollRuns) {
+                  if (rid == null || Number(r.id) === rid) Object.assign(r, patch);
+                }
+              }
+              if (tableName === "receipts") {
+                const recId = paramsOut.find((p): p is number => typeof p === "number");
+                for (const r of state.receipts) {
+                  if (recId == null || Number(r.id) === recId) Object.assign(r, patch);
+                }
+              }
+              if (tableName === "employees") {
+                const eid = paramsOut.find((p): p is number => typeof p === "number");
+                for (const e of state.employees) {
+                  if (eid == null || Number(e.id) === eid) Object.assign(e, patch);
+                }
+              }
+              if (tableName === "employeeTerminations") {
+                const tid = paramsOut.find((p): p is number => typeof p === "number");
+                for (const t of state.employeeTerminations) {
+                  if (tid == null || Number(t.id) === tid) Object.assign(t, patch);
+                }
+              }
+              return Promise.resolve([{ affectedRows: 1 }]);
+            },
+          };
+        },
+      };
+    },
+  };
+
+  return txObj as unknown as Tx;
+}
+
+vi.mock("../../tx", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../tx")>()),
+  requireDb: () => makeFakeTx(),
+  withTx: async <T>(fn: (tx: Tx) => Promise<T>): Promise<T> => fn(makeFakeTx()),
+}));
+
+vi.mock("../obligations", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../obligations")>()),
+  verifyApprovalSnapshotIfPresentTx: vi.fn(async () => true),
+}));
+
+vi.mock("../penaltyAllocations", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../penaltyAllocations")>()),
+  assertRunPenaltyAllocationsTx: vi.fn(async () => {}),
+  assertZeroNetEvidenceIfPaymentExistsTx: vi.fn(async () => {}),
+  assertZeroNetPenaltySettlementTx: vi.fn(async () => {}),
+  refreshPenaltyStatesTx: vi.fn(async () => {}),
+}));
+
+vi.mock("../../ledgerService", () => ({
+  postEntry: vi.fn(async (tx: Tx, input: Record<string, unknown>) => {
+    state.postedEntries.push(input);
+    const id = ++state.nextId;
+    await (tx as unknown as { insert: (t: unknown) => { values: (v: Row) => Promise<unknown> } })
+      .insert({} as never);
+    state.accountingEntries.push({
+      id,
+      dedupeKey: input.dedupeKey,
+      amount: String(input.amount),
+      entryType: input.entryType,
+    });
+    return { entryId: id };
+  }),
+}));
+
+vi.mock("../../periodLockService", () => ({
+  assertPeriodOpen: vi.fn(async (_tx: Tx, dt: Date) => {
+    state.periodOpenCalls.push(dt);
+  }),
+}));
+
+vi.mock("../../cash/cashAvailability", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../cash/cashAvailability")>()),
+  lockMaterializedCashReceiptSourceForWrite: vi.fn(async (_tx: Tx, input: Record<string, unknown>) => {
+    state.cashLockCalls.push(input);
+    return { branchId: input.branchId, cashBucket: input.cashBucket };
+  }),
+}));
+
+vi.mock("../../terminationSettlementService", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../terminationSettlementService")>()),
+  recognizeTerminationSettlementTx: vi.fn(async () => ({
+    obligationId: 999,
+    snapshotHash: "a".repeat(64),
+  })),
+}));
+
+vi.mock("../../hr/offboarding", () => ({
+  getEmployeeClearance: vi.fn(async () => ({ items: [] })),
+}));
+
+vi.mock("../../hr/employeeStatement", () => ({
+  getEmployeeStatement: vi.fn(async () => ({
+    expectedEarnedGrossWages: "0.00",
+    dueBasis: "exempt",
+  })),
+}));
+
+import { reverseOrAdjustPaidPayrollItem } from "../itemRemediation";
+import { returnSalaryPaymentTx } from "../settlement";
+import {
+  dryRunAudit,
+  remediateRetroactiveTerminationAndPayroll,
+} from "../../hr/hrRemediationService";
+
+const ownerActor: Actor = { userId: 1, branchId: 1, role: "admin", isOwner: true };
+const managerActor: Actor = { userId: 2, branchId: 1, role: "manager", isOwner: false };
+
+function seedPaidTwoEmployeeRun() {
+  state.employees.push(
+    {
+      id: 37,
+      branchId: 1,
+      firstName: "موظف",
+      lastName: "منتهي",
+      payType: "monthly",
+      salary: "540000.00",
+      attendanceExempt: true,
+      employmentStatus: "active",
+      terminationDate: null,
+      isActive: true,
+    },
+    {
+      id: 38,
+      branchId: 1,
+      firstName: "موظف",
+      lastName: "نشط",
+      payType: "monthly",
+      salary: "600000.00",
+      attendanceExempt: false,
+      employmentStatus: "active",
+      terminationDate: null,
+      isActive: true,
+    },
+  );
+  state.employeeAdvances.push({
+    id: 501,
+    employeeId: 37,
+    branchId: 1,
+    amount: "100000.00",
+    remaining: "0.00",
+    sourceType: "SALARY_ADVANCE",
+    payrollPeriod: "2026-11",
+    status: "SETTLED",
+  });
+  state.payrollRuns.push({
+    id: 10,
+    period: "2026-11",
+    status: "paid",
+    revisionNo: 0,
+    branchId: 1,
+    accrualDate: "2026-11-30",
+    legalPolicyHash: "h1",
+    approvalSnapshotHash: "snap-1",
+    employeeCount: 2,
+    totalGross: "1140000.00",
+    totalOvertime: "0.00",
+    totalCommission: "0.00",
+    totalDeductions: "100000.00",
+    totalNet: "1040000.00",
+  });
+  state.payrollItems.push(
+    {
+      id: 101,
+      runId: 10,
+      employeeId: 37,
+      branchIdSnapshot: 1,
+      revisionNo: 0,
+      gross: "540000.00",
+      overtime: "0.00",
+      commission: "0.00",
+      deductions: "100000.00",
+      wageReduction: "0.00",
+      advanceDeduction: "100000.00",
+      socialSecurityEmployee: "0.00",
+      incomeTax: "0.00",
+      socialSecurityEmployer: "0.00",
+      endOfServiceAccrual: "0.00",
+      net: "440000.00",
+      snapshotHash: "item-101-hash",
+    },
+    {
+      id: 102,
+      runId: 10,
+      employeeId: 38,
+      branchIdSnapshot: 1,
+      revisionNo: 0,
+      gross: "600000.00",
+      overtime: "0.00",
+      commission: "0.00",
+      deductions: "0.00",
+      wageReduction: "0.00",
+      advanceDeduction: "0.00",
+      socialSecurityEmployee: "0.00",
+      incomeTax: "0.00",
+      socialSecurityEmployer: "0.00",
+      endOfServiceAccrual: "0.00",
+      net: "600000.00",
+      snapshotHash: "item-102-hash",
+    },
+  );
+  state.advanceSettlements.push({
+    id: 701,
+    runId: 10,
+    advanceId: 501,
+    employeeId: 37,
+    amount: "100000.00",
+    revisionNo: 0,
+    direction: "APPLY",
+    reversalOfId: null,
+    sourceKey: "PAYROLL:ADV:10:0:101:501",
+  });
+  state.payrollObligations.push(
+    {
+      id: 201,
+      runId: 10,
+      itemId: 101,
+      employeeId: 37,
+      branchIdSnapshot: 1,
+      revisionNo: 0,
+      kind: "SALARY_NET",
+      originalAmount: "440000.00",
+      remainingAmount: "0.00",
+      status: "SETTLED",
+      sourceKey: "PAYROLL:OBL:10:0:101:SALARY_NET",
+    },
+    {
+      id: 202,
+      runId: 10,
+      itemId: 102,
+      employeeId: 38,
+      branchIdSnapshot: 1,
+      revisionNo: 0,
+      kind: "SALARY_NET",
+      originalAmount: "600000.00",
+      remainingAmount: "0.00",
+      status: "SETTLED",
+      sourceKey: "PAYROLL:OBL:10:0:102:SALARY_NET",
+    },
+  );
+  state.receipts.push({
+    id: 301,
+    branchId: 1,
+    shiftId: null,
+    cashBucket: "TREASURY",
+    direction: "OUT",
+    amount: "440000.00",
+    paymentMethod: "CASH",
+    status: "COMPLETED",
+    approvalStatus: "APPROVED",
+    counterpartyName: "موظف منتهي",
+    voucherDate: new Date("2026-11-30T00:00:00.000Z"),
+    createdAt: new Date("2026-11-30T00:00:00.000Z"),
+  });
+  state.accountingEntries.push(
+    { id: 401, dedupeKey: "PAYROLL:ACCRUAL:10:0:101", amount: "540000.00", entryType: "ADJUST" },
+    { id: 402, dedupeKey: "PAYROLL:10:37", amount: "440000.00", entryType: "PAYMENT_OUT" },
+  );
+  state.payrollAccountingEvents.push(
+    {
+      id: 501,
+      runId: 10,
+      branchIdSnapshot: 1,
+      revisionNo: 0,
+      eventKind: "ACCRUAL",
+      accountingEntryId: 401,
+      sourceKey: "PAYROLL:ACCRUAL:10:0:101",
+      sourceHash: "accrual-hash-101",
+    },
+    {
+      id: 502,
+      runId: 10,
+      obligationId: 201,
+      branchIdSnapshot: 1,
+      revisionNo: 0,
+      eventKind: "SALARY_PAYMENT",
+      accountingEntryId: 402,
+      receiptId: 301,
+      sourceKey: "PAYROLL:10:37",
+      sourceHash: "pay-hash-37",
+      settlementEvidence: null,
+    },
+  );
+  state.payrollObligationAllocations.push({
+    id: 601,
+    obligationId: 201,
+    accountingEventId: 502,
+    direction: "APPLY",
+    amount: "440000.00",
+    reversalOfId: null,
+  });
+}
+
+describe("M3 single-employee payroll reversal & retroactive termination unit behavior", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T10:00:00.000Z"));
+    state.nextId = 1000;
+    state.employees = [];
+    state.employeeAdvances = [];
+    state.employeeLoanRequests = [];
+    state.employeeTerminations = [];
+    state.advanceSettlements = [];
+    state.payrollRuns = [];
+    state.payrollItems = [];
+    state.payrollObligations = [];
+    state.payrollObligationAllocations = [];
+    state.payrollAccountingEvents = [];
+    state.payrollPenaltyAllocations = [];
+    state.accountingEntries = [];
+    state.receipts = [];
+    state.shifts = [];
+    state.idempotencyKeys = [];
+    state.auditLogs = [];
+    state.attendance = [];
+    state.leaveRequests = [];
+    state.lockEvents = [];
+    state.postedEntries = [];
+    state.periodOpenCalls = [];
+    state.cashLockCalls = [];
+    state.attendancePayEnabled = true;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("rejects non-owners BEFORE checking idempotency replay", async () => {
+    seedPaidTwoEmployeeRun();
+    state.idempotencyKeys.push({
+      operation: "payroll.item.reverse",
+      clientRequestId: "101:req-non-owner-123",
+      refId: 501,
+    });
+    await expect(
+      reverseOrAdjustPaidPayrollItem(managerActor, {
+        runId: 10,
+        itemId: 101,
+        mode: "CONVERT_TO_RECEIVABLE",
+        reason: "محاولة غير مصرح بها",
+        clientRequestId: "req-non-owner-123",
+      }),
+    ).rejects.toThrow(/مالك النظام/);
+  });
+
+  it("converts a single paid employee item to OTHER_DEDUCTION receivable with balanced Dr==Cr, advance restoration, and idempotency replay", async () => {
+    seedPaidTwoEmployeeRun();
+    const res = await reverseOrAdjustPaidPayrollItem(ownerActor, {
+      runId: 10,
+      itemId: 101,
+      mode: "CONVERT_TO_RECEIVABLE",
+      reason: "تحويل راتب مدفوع بعد الإنهاء إلى ذمة موظف",
+      clientRequestId: "m3-convert-123456",
+    });
+
+    expect(res.mode).toBe("CONVERT_TO_RECEIVABLE");
+    expect(res.replayed).toBe(false);
+    expect(res.runStatusAfter).toBe("paid");
+    expect(res.receivableAdvanceId).not.toBeNull();
+    expect(state.periodOpenCalls.length).toBeGreaterThan(0);
+
+    // Verify GL posting intent balances Dr == Cr and debits EMPLOYEE_ADVANCES = net + restoredAdvance = 540000
+    const revEntry = state.postedEntries[0] as {
+      postingSourceComponents: {
+        roleDebits: Record<string, string>;
+        roleCredits: Record<string, string>;
+      };
+      amount: Decimal;
+    };
+    expect(revEntry.postingSourceComponents.roleDebits.EMPLOYEE_ADVANCES).toBe("540000.00");
+    expect(revEntry.postingSourceComponents.roleCredits.SALARIES).toBe("540000.00");
+    expect(new Decimal(revEntry.amount).toFixed(2)).toBe("-540000.00");
+
+    // Restored advance + new receivable advance both ACTIVE with payrollPeriod: null on new OTHER_DEDUCTION
+    const activeAdv = state.employeeAdvances.filter((a) => a.status === "ACTIVE");
+    expect(activeAdv).toHaveLength(2);
+    const createdReceivable = activeAdv.find((a) => a.sourceType === "OTHER_DEDUCTION")!;
+    expect(createdReceivable.payrollPeriod).toBeNull();
+    expect(createdReceivable.remaining).toBe("440000.00");
+
+    // Co-worker 38 remains SETTLED
+    expect(state.payrollObligations.find((o) => Number(o.id) === 202)?.status).toBe("SETTLED");
+
+    // Double-reversal via returnSalaryPaymentTx is blocked
+    await expect(
+      returnSalaryPaymentTx(
+        makeFakeTx(),
+        { accountingEventId: 502, reason: "محاولة إرجاع مزدوجة" },
+        ownerActor,
+        { prelockedCash: { branchId: 1, cashBucket: "TREASURY", shiftId: null } },
+      ),
+    ).rejects.toThrow(/عكس استحقاق هذا البند مسبقاً/);
+
+    // Idempotent replay succeeds without creating duplicate entries
+    const replay = await reverseOrAdjustPaidPayrollItem(ownerActor, {
+      runId: 10,
+      itemId: 101,
+      mode: "CONVERT_TO_RECEIVABLE",
+      reason: "تحويل راتب مدفوع بعد الإنهاء إلى ذمة موظف",
+      clientRequestId: "m3-convert-123456",
+    });
+    expect(replay.replayed).toBe(true);
+    expect(state.postedEntries).toHaveLength(1);
+  });
+
+  it("reverses a single paid item via CASH_RETURNED keeping co-worker paid and run status paid", async () => {
+    seedPaidTwoEmployeeRun();
+    // Fix sourceHash on event 502 to match legacy receipt hash check
+    const { payrollHash } = await import("../helpers");
+    state.payrollAccountingEvents[1].sourceHash = payrollHash({
+      kind: "SALARY_PAYMENT",
+      obligationSourceKey: "PAYROLL:OBL:10:0:101:SALARY_NET",
+      amount: "440000.00",
+      method: "CASH",
+      referenceNumber: null,
+      paymentYmd: "2026-11-30",
+    });
+
+    const res = await reverseOrAdjustPaidPayrollItem(ownerActor, {
+      runId: 10,
+      itemId: 101,
+      mode: "CASH_RETURNED",
+      cashBucket: "TREASURY",
+      returnedAt: "2026-12-01",
+      reason: "إرجاع نقد الراتب إلى الخزينة الرئيسية",
+      clientRequestId: "m3-cash-ret-12345",
+    });
+
+    expect(res.mode).toBe("CASH_RETURNED");
+    expect(res.salaryReturnEventId).not.toBeNull();
+    expect(res.returnReceiptId).not.toBeNull();
+    expect(res.runStatusAfter).toBe("paid");
+    expect(state.cashLockCalls.length).toBe(1);
+    expect(state.payrollObligations.find((o) => Number(o.id) === 201)?.status).toBe("REVERSED");
+    expect(state.payrollObligations.find((o) => Number(o.id) === 202)?.status).toBe("SETTLED");
+  });
+
+  it("atomically executes retroactive termination in month M and reverses month M+1 paid payroll, then dryRunAudit reports zero issues", async () => {
+    seedPaidTwoEmployeeRun();
+    state.employeeTerminations.push({
+      id: 901,
+      employeeId: 37,
+      terminationType: "استقالة",
+      lastDay: "2026-10-31",
+      settlement: "0.00",
+      earnedGrossWages: "0.00",
+      wageReductions: "0.00",
+      advanceRecovery: "0.00",
+      incomeTax: "0.00",
+      employeeSocialSecurity: "0.00",
+      employerSocialSecurity: "0.00",
+      leaveCompensation: "0.00",
+      noticeCompensation: "0.00",
+      eosBenefit: "0.00",
+      otherSettlement: "0.00",
+      otherSettlementLabel: null,
+      settlementEvidenceNote: "مراجعة بشرية موثقة لنهاية الشهر السابق",
+      zeroAmountsAttested: true,
+      settlementPaymentMethod: "CASH",
+      settlementPaymentReference: null,
+      reason: "انقطاع عن العمل",
+      status: "pending",
+      createdBy: 1,
+    });
+    state.employeeLoanRequests.push({
+      id: 801,
+      employeeId: 38,
+      branchId: 1,
+      amount: "25000.00",
+      payrollPeriod: "2026-11",
+      status: "PENDING",
+      receiptId: null,
+      reason: "سلفة عالقة",
+      createdAt: new Date("2026-11-15T10:00:00Z"),
+    });
+
+    const preAudit = await dryRunAudit(ownerActor, { period: "2026-11" });
+    expect(state.lockEvents).toHaveLength(0); // Strictly read-only, zero locks!
+    expect(preAudit.summary.undisbursedLoanCount).toBe(1);
+    expect(preAudit.summary.pendingTerminationCount).toBe(1);
+    expect(preAudit.summary.postTerminationPayrollCount).toBe(1);
+    expect(preAudit.summary.zeroAttendanceExemptCount).toBe(1);
+
+    const retro = await remediateRetroactiveTerminationAndPayroll(ownerActor, {
+      employeeId: 37,
+      existingTerminationId: 901,
+      payrollReversalMode: "CONVERT_TO_RECEIVABLE",
+      reason: "استكمال إنهاء الخدمة بأثر رجعي وعكس راتب شهر 11",
+      clientRequestId: "m3-retro-37-123456",
+    });
+
+    expect(retro.replayed).toBe(false);
+    expect(retro.reversedItems).toHaveLength(1);
+    expect(retro.lastDay).toBe("2026-10-31");
+    expect(state.employees.find((e) => Number(e.id) === 37)?.employmentStatus).toBe("terminated");
+    expect(state.employeeTerminations.find((t) => Number(t.id) === 901)?.status).toBe("completed");
+  });
+
+  it("handles unpaid approved item reversal (UNPAID_ACCRUAL_REVERSAL) and enforces dryRunAudit branch isolation", async () => {
+    seedPaidTwoEmployeeRun();
+    // Convert run 10 / item 101 into an unpaid approved item
+    state.payrollRuns[0].status = "approved";
+    state.payrollObligations[0].status = "OPEN";
+    state.payrollObligations[0].remainingAmount = "440000.00";
+    state.payrollAccountingEvents = state.payrollAccountingEvents.filter(
+      (e) => e.eventKind !== "SALARY_PAYMENT",
+    );
+
+    const unpaidRes = await reverseOrAdjustPaidPayrollItem(ownerActor, {
+      runId: 10,
+      itemId: 101,
+      mode: "CASH_RETURNED",
+      reason: "عكس استحقاق بند معتمد لم يُصرف بعد",
+      clientRequestId: "m3-unpaid-rev-1234",
+    });
+    expect(unpaidRes.mode).toBe("UNPAID_ACCRUAL_REVERSAL");
+    expect(unpaidRes.salaryReturnEventId).toBeNull();
+    expect(state.payrollObligations[0].status).toBe("REVERSED");
+
+    await expect(
+      dryRunAudit(managerActor, { period: "2026-11", branchId: 2 }),
+    ).rejects.toThrow(/فرع خارج الصلاحية/);
+  });
+});

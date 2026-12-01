@@ -141,6 +141,12 @@ export function PayrollPreflightBanner({
                 مراجعة إنهاءات الخدمة
               </Link>
             )}
+            <Link
+              href={`/hr?tab=remediation&period=${encodeURIComponent(period)}`}
+              className="whitespace-nowrap font-medium text-primary hover:underline"
+            >
+              المعالجة التصحيحية
+            </Link>
           </div>
         </div>
 

@@ -37,6 +37,7 @@ import {
   employeeTerminations,
   employees,
   journalEntries,
+  payrollAccountingEvents,
   payrollItems,
   payrollRuns,
   receipts,
@@ -625,6 +626,7 @@ export async function getMonthCloseReadiness(
       : options?.tx && options.lockBlockers
         ? await options.tx
             .select({
+              id: payrollItems.id,
               employeeId: payrollItems.employeeId,
               snapshotHash: payrollItems.snapshotHash,
               commission: payrollItems.commission,
@@ -635,6 +637,7 @@ export async function getMonthCloseReadiness(
         : db
           ? await db
               .select({
+                id: payrollItems.id,
                 employeeId: payrollItems.employeeId,
                 snapshotHash: payrollItems.snapshotHash,
                 commission: payrollItems.commission,
@@ -642,6 +645,50 @@ export async function getMonthCloseReadiness(
               .from(payrollItems)
               .where(payrollItemWhere)
           : [];
+  const reversedEventRows =
+    !approvedRun || payrollItemRows.length === 0
+      ? []
+      : options?.tx
+        ? await options.tx
+            .select({ sourceKey: payrollAccountingEvents.sourceKey })
+            .from(payrollAccountingEvents)
+            .where(
+              and(
+                eq(payrollAccountingEvents.runId, Number(approvedRun.id)),
+                eq(
+                  payrollAccountingEvents.revisionNo,
+                  Number(approvedRun.revisionNo),
+                ),
+                eq(payrollAccountingEvents.eventKind, "ACCRUAL_REVERSAL"),
+              ),
+            )
+            .for("share")
+        : db
+          ? await db
+              .select({ sourceKey: payrollAccountingEvents.sourceKey })
+              .from(payrollAccountingEvents)
+              .where(
+                and(
+                  eq(payrollAccountingEvents.runId, Number(approvedRun.id)),
+                  eq(
+                    payrollAccountingEvents.revisionNo,
+                    Number(approvedRun.revisionNo),
+                  ),
+                  eq(payrollAccountingEvents.eventKind, "ACCRUAL_REVERSAL"),
+                ),
+              )
+          : [];
+  const reversedSourceKeys = new Set(
+    reversedEventRows.map((row) => row.sourceKey),
+  );
+  const activePayrollItemRows = approvedRun
+    ? payrollItemRows.filter(
+        (row) =>
+          !reversedSourceKeys.has(
+            `PAYROLL:ACCRUAL-REV:${Number(approvedRun.id)}:${Number(approvedRun.revisionNo)}:${Number(row.id)}`,
+          ),
+      )
+    : payrollItemRows;
   const terminationCoveredIds = new Set(
     terminationCoverageRows.map((row) => Number(row.employeeId)),
   );
@@ -656,7 +703,7 @@ export async function getMonthCloseReadiness(
     }
   }
   const snapshottedIds = new Set(
-    payrollItemRows.map((row) => Number(row.employeeId)),
+    activePayrollItemRows.map((row) => Number(row.employeeId)),
   );
   const missingEmployeeIds = Array.from(eligibleIds).filter(
     (id) => !snapshottedIds.has(id),
@@ -667,7 +714,7 @@ export async function getMonthCloseReadiness(
     (id) => !eligibleIds.has(id),
   );
   const payrollCommissionByEmployee = new Map(
-    payrollItemRows.map((row) => [
+    activePayrollItemRows.map((row) => [
       Number(row.employeeId),
       money(row.commission),
     ]),
@@ -713,7 +760,7 @@ export async function getMonthCloseReadiness(
     missingEmployeeIds.length === 0 &&
     unexpectedEmployeeIds.length === 0 &&
     commissionLinkComplete &&
-    payrollItemRows.length === snapshottedIds.size;
+    activePayrollItemRows.length === snapshottedIds.size;
   const payrollExpected =
     eligibleIds.size > 0 ||
     commissionRunRows.length > 0 ||

@@ -15,6 +15,7 @@ import {
   employees,
   employeeTerminations,
   hrDeviceUsers,
+  payrollAccountingEvents,
   payrollItems,
   payrollRuns,
   users,
@@ -540,7 +541,7 @@ const WAGE_RECONCILE_TOLERANCE_IQD = 1000;
  *     أساسٌ آخر، والمقارنة به قائمة لكنّ إلزامها ليس من هذه الشريحة.
  *   • غير ذلك ⇒ **يُنفَّذ**: الفارق فوق العتبة يلزمه سببٌ صريح.
  */
-async function reconcileTerminationWage(
+export async function reconcileTerminationWage(
   tx: Tx,
   input: TerminationInput,
   emp: { id: number; payType?: string | null; attendanceExempt?: boolean | null },
@@ -843,6 +844,7 @@ export async function completeTerminationTx(
       .select({
         runId: payrollRuns.id,
         itemId: payrollItems.id,
+        revisionNo: payrollRuns.revisionNo,
         period: payrollRuns.period,
         status: payrollRuns.status,
         gross: payrollItems.gross,
@@ -866,10 +868,37 @@ export async function completeTerminationTx(
       // an older REPEATABLE READ snapshot.
       .for("share");
 
+    const overlappingRunIds = Array.from(
+      new Set(overlappingRows.map((row) => Number(row.runId))),
+    );
+    const reversedEvents =
+      overlappingRunIds.length > 0
+        ? await tx
+            .select({ sourceKey: payrollAccountingEvents.sourceKey })
+            .from(payrollAccountingEvents)
+            .where(
+              and(
+                inArray(payrollAccountingEvents.runId, overlappingRunIds),
+                eq(payrollAccountingEvents.eventKind, "ACCRUAL_REVERSAL"),
+              ),
+            )
+            .for("share")
+        : [];
+    const reversedSourceKeys = new Set(reversedEvents.map((e) => e.sourceKey));
+
     const conflicts: RetroactivePayrollConflictItem[] = [];
     for (const row of overlappingRows) {
       const runId = Number(row.runId);
       if (skipRunIds.has(runId)) continue;
+      const itemId = Number(row.itemId);
+      const revNo = Number(row.revisionNo);
+      if (
+        reversedSourceKeys.has(
+          `PAYROLL:ACCRUAL-REV:${runId}:${revNo}:${itemId}`,
+        )
+      ) {
+        continue;
+      }
       const period = String(row.period);
       const hasWageOrOvertime = money(row.gross).gt(0) || money(row.overtime).gt(0);
       const hasAnyPositivePay =

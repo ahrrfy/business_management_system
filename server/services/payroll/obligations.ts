@@ -542,27 +542,30 @@ export async function verifyApprovalSnapshotIfPresentTx(tx: Tx, run: PayrollRunR
   return false;
 }
 
-async function reverseAdvanceSettlementsTx(
+export async function reverseAdvanceSettlementsTx(
   tx: Tx,
   input: {
     runId: number;
     revisionNo: number;
+    employeeId?: number;
     actorUserId: number;
     occurredAt: Date;
   },
 ): Promise<void> {
   // Preview only discovers the canonical advance ids. Every producer/canceller
   // locks employeeAdvances first (ascending id), then its append-only ledger.
+  const applyWhere = and(
+    eq(advanceSettlements.runId, input.runId),
+    eq(advanceSettlements.revisionNo, input.revisionNo),
+    eq(advanceSettlements.direction, "APPLY"),
+    input.employeeId != null
+      ? eq(advanceSettlements.employeeId, input.employeeId)
+      : undefined,
+  );
   const applicationPreview = await tx
     .select({ advanceId: advanceSettlements.advanceId })
     .from(advanceSettlements)
-    .where(
-      and(
-        eq(advanceSettlements.runId, input.runId),
-        eq(advanceSettlements.revisionNo, input.revisionNo),
-        eq(advanceSettlements.direction, "APPLY"),
-      ),
-    );
+    .where(applyWhere);
   const advanceIds = Array.from(new Set(applicationPreview.map((row) => Number(row.advanceId))))
     .sort((a, b) => a - b);
   const lockedAdvances = advanceIds.length > 0
@@ -579,13 +582,7 @@ async function reverseAdvanceSettlementsTx(
   const applications = await tx
     .select()
     .from(advanceSettlements)
-    .where(
-      and(
-        eq(advanceSettlements.runId, input.runId),
-        eq(advanceSettlements.revisionNo, input.revisionNo),
-        eq(advanceSettlements.direction, "APPLY"),
-      ),
-    )
+    .where(applyWhere)
     .orderBy(asc(advanceSettlements.advanceId), asc(advanceSettlements.id))
     .for("update");
   if (
