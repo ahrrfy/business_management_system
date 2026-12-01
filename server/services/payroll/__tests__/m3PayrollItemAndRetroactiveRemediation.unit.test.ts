@@ -684,7 +684,7 @@ vi.mock("../../authorization/operationAuthority", async (importOriginal) => ({
   })),
 }));
 
-import { cancelAdvance } from "../../advances/advancesService";
+import { cancelAdvance } from "../../advances";
 import { reverseOrAdjustPaidPayrollItem } from "../itemRemediation";
 import { reopenPayrollAccrualTx } from "../obligations";
 import { readPenaltySourcesTx } from "../penaltyAllocations";
