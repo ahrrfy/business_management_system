@@ -1107,6 +1107,47 @@ describe("StudioContinuousWorkflow & Components Test Suite", () => {
       expect(input.value).toBe("6266680000196");
       expect(queryBtn.disabled).toBe(false);
     });
+
+    it("keeps scanned input text visible after async burst-settle timer on repeat scan without Enter", async () => {
+      vi.useFakeTimers();
+      try {
+        await act(async () => {
+          root.render(
+            <StudioContinuousWorkflow
+              initialBarcode="6266680000196"
+              mockLookupData={{
+                product: null,
+                isUnregistered: true,
+              }}
+            />,
+          );
+        });
+
+        const input = host.querySelector('input[type="text"]') as HTMLInputElement;
+        const queryBtn = host.querySelector('[data-testid="btn-query-barcode"]') as HTMLButtonElement;
+        const code = "6266680000196";
+
+        await act(async () => {
+          for (const ch of code) {
+            input.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key: ch,
+                code: `Digit${ch}`,
+                bubbles: true,
+                cancelable: true,
+              }),
+            );
+            vi.advanceTimersByTime(5);
+          }
+          vi.advanceTimersByTime(500);
+        });
+
+        expect(input.value).toBe("6266680000196");
+        expect(queryBtn.disabled).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   // =========================================================================

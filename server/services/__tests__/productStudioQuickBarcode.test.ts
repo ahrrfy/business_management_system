@@ -977,6 +977,22 @@ describe("quickAiTransform", () => {
       expect(redSearch.searchResults.map((r) => r.variantId)).toEqual([8952]);
     }
 
+    // 3b. Inactive color variant does not leak non-matching active siblings for non-manager search
+    await db().insert(s.productVariants).values({
+      id: 8953,
+      productId: 895,
+      variantName: null,
+      color: "أبيض",
+      sku: "PR-PANTERE140-WHT",
+      costPrice: "500",
+      isActive: false,
+    });
+    const inactiveColorSearch = await quickBarcodeLookup(photographer, { search: "E140 WHITE" });
+    expect("searchResults" in inactiveColorSearch).toBe(true);
+    if ("searchResults" in inactiveColorSearch) {
+      expect(inactiveColorSearch.searchResults.filter((r) => r.productId === 895)).toEqual([]);
+    }
+
     // 4. Multi-variant modelName lookup rejects ambiguity with CONFLICT rather than guessing a color
     await expect(
       quickBarcodeLookup(photographer, { barcode: "E140" }),

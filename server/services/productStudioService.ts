@@ -692,11 +692,10 @@ async function queryStudioProductsInternal(
     }
     const perVariant = Array.from(byVariant.values());
     if (perVariant.length === 0) {
-      return [formatRow(candidates[0])];
+      const hasAnyVariant = candidates.some((c) => c.context.variantId != null);
+      return !showInactive && hasAnyVariant ? [] : [formatRow(candidates[0])];
     }
-    const rankedMatches = perVariant.filter((c) => c.match.rank <= 4);
-    const chosen = rankedMatches.length > 0 ? rankedMatches : perVariant;
-    return chosen.map(formatRow);
+    return perVariant.filter((c) => c.match.rank <= 4).map(formatRow);
   });
   const last = page[page.length - 1];
   return {

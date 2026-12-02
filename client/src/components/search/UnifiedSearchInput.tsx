@@ -198,22 +198,18 @@ export const UnifiedSearchInput = React.forwardRef<HTMLInputElement, UnifiedSear
       }
 
       if (barcode && onScan) {
-        let scanCleared = false;
         barcodeInput.handleKeyDown(e, (scannedVal) => {
           if (debounceTimerRef.current) {
             clearTimeout(debounceTimerRef.current);
             debounceTimerRef.current = undefined;
           }
-          if (scannedVal === "") {
-            scanCleared = true;
-          }
           setLocalValue(scannedVal);
           triggerChange(scannedVal, true);
-        });
-        if (e.defaultPrevented) {
-          if (scanCleared) {
+          if (scannedVal === "") {
             setSyncSeq((n) => n + 1);
           }
+        });
+        if (e.defaultPrevented) {
           return;
         }
       }
