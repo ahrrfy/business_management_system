@@ -898,5 +898,134 @@ describe("quickAiTransform", () => {
       expect(match890?.barcode).toBeNull();
     }
   });
+
+  it("expands sibling variants, matches bilingual model+color queries, rejects GS1 prefix collisions, and enforces branchId on quickSave", async () => {
+    await db().insert(s.products).values({
+      id: 895,
+      name: "مساحة panter E140",
+      brand: "panter",
+      modelName: "E140",
+      categoryId: 50,
+      isActive: true,
+      isService: false,
+    });
+    await db().insert(s.productVariants).values([
+      {
+        id: 8951,
+        productId: 895,
+        variantName: null,
+        color: "ازرق",
+        sku: "PR-PANTERE140-P09N",
+        costPrice: "500",
+        isActive: true,
+      },
+      {
+        id: 8952,
+        productId: 895,
+        variantName: null,
+        color: "أحمر",
+        sku: "PR-PANTERE140-RED",
+        costPrice: "500",
+        isActive: true,
+      },
+    ]);
+    await db().insert(s.productUnits).values([
+      {
+        id: 8951,
+        variantId: 8951,
+        unitName: "قطعة",
+        barcode: "6266680000189",
+        conversionFactor: "1",
+        isBaseUnit: true,
+        isActive: true,
+      },
+      {
+        id: 8952,
+        variantId: 8952,
+        unitName: "قطعة",
+        barcode: null,
+        conversionFactor: "1",
+        isBaseUnit: true,
+        isActive: true,
+      },
+    ]);
+
+    // 1. Shared GS1 EAN-13 prefix must NEVER fuzzy/prefix match an unregistered sibling barcode
+    await expect(
+      quickBarcodeLookup(photographer, { barcode: "6266680000226" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    // 2. Manual search by model returns BOTH sibling variants with color display labels (never collapsed to 1)
+    const modelSearch = await quickBarcodeLookup(photographer, { search: "E140" });
+    expect("searchResults" in modelSearch).toBe(true);
+    if ("searchResults" in modelSearch) {
+      const e140Rows = modelSearch.searchResults.filter((r) => r.productId === 895);
+      expect(e140Rows).toHaveLength(2);
+      expect(e140Rows.map((r) => r.variantId)).toEqual([8951, 8952]);
+      expect(e140Rows.map((r) => r.variantName)).toEqual(["ازرق", "أحمر"]);
+    }
+
+    // 3. Bilingual query ("E140 BLUE" / "E140 RED") narrows to the exact color variant
+    const blueSearch = await quickBarcodeLookup(photographer, { search: "E140 BLUE" });
+    expect("searchResults" in blueSearch).toBe(true);
+    if ("searchResults" in blueSearch) {
+      expect(blueSearch.searchResults.map((r) => r.variantId)).toEqual([8951]);
+    }
+    const redSearch = await quickBarcodeLookup(photographer, { search: "E140 RED" });
+    expect("searchResults" in redSearch).toBe(true);
+    if ("searchResults" in redSearch) {
+      expect(redSearch.searchResults.map((r) => r.variantId)).toEqual([8952]);
+    }
+
+    // 4. Multi-variant modelName lookup rejects ambiguity with CONFLICT rather than guessing a color
+    await expect(
+      quickBarcodeLookup(photographer, { barcode: "E140" }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // 5. quickSave resolves branchId from user DB row if omitted on actor, and rejects branchless non-cross-branch actors
+    await db().insert(s.users).values({
+      id: 109,
+      openId: "quick-photo-nobranch",
+      name: "مصور بلا فرع",
+      role: "print_operator",
+      branchId: null,
+    });
+    const noBranchActor: ProductStudioActor = {
+      userId: 109,
+      branchId: null,
+      role: "print_operator",
+    };
+    await expect(
+      quickSaveBarcodeProductImage(noBranchActor, {
+        productId: 895,
+        variantId: 8952,
+        barcode: null,
+        originalDataUrl: PNG_1X1,
+        processedDataUrl: PNG_1X1,
+        thumbnailDataUrl: WEBP_1X1,
+        mode: "FLATTEN",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    const actorWithoutCachedBranch: ProductStudioActor = {
+      userId: 102,
+      branchId: null,
+      role: "print_operator",
+    };
+    const saved = await quickSaveBarcodeProductImage(actorWithoutCachedBranch, {
+      productId: 895,
+      variantId: 8952,
+      barcode: null,
+      originalDataUrl: PNG_1X1,
+      processedDataUrl: PNG_1X1,
+      thumbnailDataUrl: WEBP_1X1,
+      mode: "FLATTEN",
+    });
+    const [createdJob] = await db()
+      .select()
+      .from(s.productImageJobs)
+      .where(eq(s.productImageJobs.id, saved.jobId));
+    expect(createdJob.branchId).toBe(1);
+  });
 });
 

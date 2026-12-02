@@ -122,6 +122,7 @@ export const UnifiedSearchInput = React.forwardRef<HTMLInputElement, UnifiedSear
 
     // حالة محلية تضمن استجابة بصرية فورية وسلسة 60fps بدون تجميد أو تقطيع
     const [localValue, setLocalValue] = React.useState(value);
+    const [syncSeq, setSyncSeq] = React.useState(0);
 
     // مؤقت الترحيل المؤجل (Debounce)
     const debounceTimerRef = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -133,7 +134,7 @@ export const UnifiedSearchInput = React.forwardRef<HTMLInputElement, UnifiedSear
         debounceTimerRef.current = undefined;
       }
       setLocalValue(value);
-    }, [value]);
+    }, [value, syncSeq]);
 
     // مرجع مستقر لـ onChange لمنع إعادة بناء المؤقتات
     const onChangeRef = React.useRef(onChange);
@@ -197,14 +198,24 @@ export const UnifiedSearchInput = React.forwardRef<HTMLInputElement, UnifiedSear
       }
 
       if (barcode && onScan) {
+        let scanCleared = false;
         barcodeInput.handleKeyDown(e, (scannedVal) => {
           if (debounceTimerRef.current) {
             clearTimeout(debounceTimerRef.current);
+            debounceTimerRef.current = undefined;
+          }
+          if (scannedVal === "") {
+            scanCleared = true;
           }
           setLocalValue(scannedVal);
           triggerChange(scannedVal, true);
         });
-        if (e.defaultPrevented) return;
+        if (e.defaultPrevented) {
+          if (scanCleared) {
+            setSyncSeq((n) => n + 1);
+          }
+          return;
+        }
       }
 
       externalOnKeyDown?.(e);

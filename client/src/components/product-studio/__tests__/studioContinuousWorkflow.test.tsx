@@ -1067,6 +1067,45 @@ describe("StudioContinuousWorkflow & Components Test Suite", () => {
         attachBtn.click();
       });
       expect(onAttach).toHaveBeenCalledTimes(1);
+
+      // Equivalent UPC-A / EAN-13 barcode does not show redundant attach banner
+      await act(async () => {
+        root.render(
+          <StudioProductCardStatus
+            product={{ ...sampleProduct, unitId: 501, barcode: "0036000291452" }}
+            pendingBarcodeToLink="036000291452"
+            canAttachBarcode={true}
+            onAttachBarcode={onAttach}
+          />,
+        );
+      });
+      expect(host.querySelector('[data-testid="studio-pending-barcode-link-banner"]')).toBeNull();
+    });
+
+    it("keeps scanned input text visible on repeat Enter submit instead of blanking while query button is enabled", async () => {
+      await act(async () => {
+        root.render(
+          <StudioContinuousWorkflow
+            initialBarcode="6266680000196"
+            mockLookupData={{
+              product: null,
+              isUnregistered: true,
+            }}
+          />,
+        );
+      });
+
+      const input = host.querySelector('input[type="text"]') as HTMLInputElement;
+      const queryBtn = host.querySelector('[data-testid="btn-query-barcode"]') as HTMLButtonElement;
+      expect(input.value).toBe("6266680000196");
+      expect(queryBtn.disabled).toBe(false);
+
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      });
+
+      expect(input.value).toBe("6266680000196");
+      expect(queryBtn.disabled).toBe(false);
     });
   });
 
