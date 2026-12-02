@@ -802,5 +802,62 @@ describe("quickAiTransform", () => {
     expect(result.imageDataUrl).toBe(`data:image/png;base64,${fakeCutout.toString("base64")}`);
     expect(fakeFetch).toHaveBeenCalled();
   });
+
+  it("resolves AIM-prefixed scanner payload, unique SKU barcode fallback, and multi-token manual search", async () => {
+    // 1. AIM prefix ]E0 on registered barcode
+    const aimLookup = await quickBarcodeLookup(photographer, { barcode: "]E06291100223344" });
+    expect(aimLookup.found).toBe(true);
+    expect(aimLookup.product.id).toBe(801);
+
+    // 2. Product where factory barcode was stored in SKU while unit barcode is empty
+    await db().insert(s.products).values({
+      id: 890,
+      name: "دفتر ملاحظات سلك 100 ورقة",
+      brand: "Papco",
+      modelName: "A4-Spiral",
+      categoryId: 50,
+      isActive: true,
+      isService: false,
+    });
+    await db().insert(s.productVariants).values({
+      id: 890,
+      productId: 890,
+      variantName: "غلاف أزرق",
+      sku: "6266680000196",
+      costPrice: "1500",
+      isActive: true,
+    });
+    await db().insert(s.productUnits).values({
+      id: 890,
+      variantId: 890,
+      unitName: "قطعة",
+      barcode: null,
+      conversionFactor: "1",
+      isBaseUnit: true,
+      isActive: true,
+    });
+
+    const skuFallback = await quickBarcodeLookup(photographer, { barcode: "6266680000196" });
+    expect(skuFallback.found).toBe(true);
+    expect(skuFallback.product.id).toBe(890);
+    expect(skuFallback.product.unitId).toBe(890);
+
+    // 3. Multi-token manual search across non-adjacent words + brand/model returns real SKU
+    const multiWordSearch = await quickBarcodeLookup(photographer, { search: "دفتر سلك" });
+    expect("searchResults" in multiWordSearch).toBe(true);
+    if ("searchResults" in multiWordSearch) {
+      expect(
+        multiWordSearch.searchResults.some(
+          (r) => r.productId === 890 && r.sku === "6266680000196",
+        ),
+      ).toBe(true);
+    }
+
+    const modelSearch = await quickBarcodeLookup(photographer, { search: "Papco Spiral" });
+    expect("searchResults" in modelSearch).toBe(true);
+    if ("searchResults" in modelSearch) {
+      expect(modelSearch.searchResults.some((r) => r.productId === 890)).toBe(true);
+    }
+  });
 });
 
