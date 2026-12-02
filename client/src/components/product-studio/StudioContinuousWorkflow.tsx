@@ -432,6 +432,7 @@ export function StudioContinuousWorkflow({
     setTargetProductId(null);
     setTargetVariantId(null);
     setPendingBarcodeToLink(null);
+    setIsAttachingBarcode(false);
     setSuccessBanner(null);
     setSubmittedBarcode(cleaned);
     setBarcodeInput(cleaned);
@@ -450,6 +451,7 @@ export function StudioContinuousWorkflow({
   }) => {
     captureGenRef.current += 1;
     releaseActiveLock();
+    setIsAttachingBarcode(false);
     setSuccessBanner(null);
     setTargetProductId(item.productId);
     setTargetVariantId(item.variantId ?? null);
@@ -473,6 +475,7 @@ export function StudioContinuousWorkflow({
 
   const handleAttachScannedBarcode = async () => {
     if (!pendingBarcodeToLink || !productData?.unitId || isAttachingBarcode) return;
+    const gen = captureGenRef.current;
     const barcodeToAttach = pendingBarcodeToLink;
     const mode: "PRIMARY" | "ALIAS" = productData.barcode ? "ALIAS" : "PRIMARY";
     setIsAttachingBarcode(true);
@@ -498,23 +501,28 @@ export function StudioContinuousWorkflow({
         throw new Error("عملية ربط الباركود غير متاحة حاليا");
       }
 
-      setPendingBarcodeToLink(null);
-      setSubmittedBarcode(barcodeToAttach);
-      setBarcodeInput(barcodeToAttach);
       if (utils) {
         void utils.productStudio?.invalidate?.();
         void utils.catalog?.adminList?.invalidate?.();
         void utils.catalog?.posList?.invalidate?.();
       }
+      if (captureGenRef.current !== gen) return;
+
+      setPendingBarcodeToLink(null);
+      setSubmittedBarcode(barcodeToAttach);
+      setBarcodeInput(barcodeToAttach);
       if (!mockLookupData && realLookupQuery.refetch) {
         void realLookupQuery.refetch();
       }
       toast.success("تم ربط الباركود بالمنتج بنجاح");
     } catch (err: unknown) {
+      if (captureGenRef.current !== gen) return;
       const msg = err instanceof Error ? err.message : "تعذر ربط الباركود بالمنتج";
       toast.error(msg);
     } finally {
-      setIsAttachingBarcode(false);
+      if (captureGenRef.current === gen) {
+        setIsAttachingBarcode(false);
+      }
     }
   };
 

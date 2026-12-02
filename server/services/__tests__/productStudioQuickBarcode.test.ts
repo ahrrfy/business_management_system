@@ -858,6 +858,45 @@ describe("quickAiTransform", () => {
     if ("searchResults" in modelSearch) {
       expect(modelSearch.searchResults.some((r) => r.productId === 890)).toBe(true);
     }
+
+    // 4. Second variant matched by color + inactive lowest-ID unit does not leak inactive unit barcode
+    await db().insert(s.productVariants).values({
+      id: 891,
+      productId: 890,
+      variantName: "غلاف ثاني",
+      color: "زمردي",
+      sku: "PAPCO-EMERALD",
+      costPrice: "1500",
+      isActive: true,
+    });
+    await db().insert(s.productUnits).values([
+      {
+        id: 891,
+        variantId: 891,
+        unitName: "رزمة قديمة",
+        barcode: "6290000999888",
+        conversionFactor: "10",
+        isBaseUnit: false,
+        isActive: false,
+      },
+      {
+        id: 892,
+        variantId: 891,
+        unitName: "قطعة",
+        barcode: null,
+        conversionFactor: "1",
+        isBaseUnit: true,
+        isActive: true,
+      },
+    ]);
+
+    const colorSearch = await quickBarcodeLookup(photographer, { search: "دفتر زمردي" });
+    expect("searchResults" in colorSearch).toBe(true);
+    if ("searchResults" in colorSearch) {
+      const match890 = colorSearch.searchResults.find((r) => r.productId === 890);
+      expect(match890?.variantId).toBe(891);
+      expect(match890?.barcode).toBeNull();
+    }
   });
 });
 

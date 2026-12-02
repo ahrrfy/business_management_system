@@ -526,12 +526,19 @@ async function queryStudioProductsInternal(actor: ProductStudioActor, input: Stu
     .select({
       productId: products.id,
       productName: products.name,
+      brand: products.brand,
+      modelName: products.modelName,
       isActive: products.isActive,
       variantId: productVariants.id,
       variantName: productVariants.variantName,
+      variantActive: productVariants.isActive,
+      color: productVariants.color,
+      size: productVariants.size,
       sku: productVariants.sku,
       unitId: productUnits.id,
       unitName: productUnits.unitName,
+      unitActive: productUnits.isActive,
+      isBaseUnit: productUnits.isBaseUnit,
       primaryBarcode: productUnits.barcode,
       aliasBarcode: productUnitBarcodes.barcode,
     })
@@ -544,6 +551,25 @@ async function queryStudioProductsInternal(actor: ProductStudioActor, input: Stu
   const contextFor = (row: (typeof contexts)[number]) => {
     const productNorm = normalizeSearchText(row.productName);
     const variantNorm = normalizeSearchText(row.variantName ?? "");
+    const brandTextNorm = normalizeSearchText(row.brand ?? "");
+    const modelTextNorm = normalizeSearchText(row.modelName ?? "");
+    const skuTextNorm = normalizeSearchText(row.sku ?? "");
+    const colorSizeTextNorm = normalizeSearchText(`${row.color ?? ""} ${row.size ?? ""}`);
+    const primaryLower = (row.primaryBarcode ?? "").toLowerCase();
+    const aliasLower = (row.aliasBarcode ?? "").toLowerCase();
+    const matchesAllTokens =
+      tokens.length === 0 ||
+      tokens.every(
+        (tok) =>
+          productNorm.includes(tok) ||
+          variantNorm.includes(tok) ||
+          brandTextNorm.includes(tok) ||
+          modelTextNorm.includes(tok) ||
+          skuTextNorm.includes(tok) ||
+          colorSizeTextNorm.includes(tok) ||
+          primaryLower.includes(tok) ||
+          aliasLower.includes(tok),
+      );
     // الباركود يُطبَّع على طرفَي المقارنة معاً (كالـSKU في السطر التالي): `q` مرّ أصلاً
     // بـ`normalizeSearchText` (الذي **يُصغّر الأحرف**)، بينما القيمة المخزّنة تصل بحالتها
     // الأصليّة. المقارنة الحرفيّة `row.primaryBarcode === q` كانت تُسقط أيّ باركود أبجديّ-رقميّ
@@ -555,17 +581,36 @@ async function queryStudioProductsInternal(actor: ProductStudioActor, input: Stu
       return { rank: 1, kind: "BARCODE_PRIMARY" as const, barcode: row.primaryBarcode };
     if (barcodeQuery && row.aliasBarcode != null && barcodesEquivalent(row.aliasBarcode, barcodeQuery))
       return { rank: 1, kind: "BARCODE_ALIAS" as const, barcode: row.aliasBarcode };
-    if (q && normalizeSearchText(row.sku ?? "") === q) return { rank: 2, kind: "SKU" as const, barcode: null };
+    if (q && skuTextNorm === q) return { rank: 2, kind: "SKU" as const, barcode: null };
     if (q && numericId > 0 && Number(row.productId) === numericId) return { rank: 2, kind: "PRODUCT_ID" as const, barcode: null };
-    if (q && (productNorm.startsWith(q) || variantNorm.startsWith(q))) return { rank: 3, kind: "NAME_PREFIX" as const, barcode: null };
-    return { rank: 4, kind: "NAME_CONTAINS" as const, barcode: null };
+    if (
+      q &&
+      matchesAllTokens &&
+      (productNorm.startsWith(q) || variantNorm.startsWith(q) || brandTextNorm.startsWith(q) || modelTextNorm.startsWith(q))
+    ) {
+      return { rank: 3, kind: "NAME_PREFIX" as const, barcode: null };
+    }
+    if (matchesAllTokens) return { rank: 4, kind: "NAME_CONTAINS" as const, barcode: null };
+    return { rank: 5, kind: "NAME_CONTAINS" as const, barcode: null };
   };
   const rows = page.map((product) => {
     const candidates = contexts
       .filter((context) => Number(context.productId) === Number(product.id))
       .map((context) => ({ context, match: contextFor(context) }))
-      .sort((a, b) => a.match.rank - b.match.rank || Number(a.context.variantId ?? 0) - Number(b.context.variantId ?? 0) || Number(a.context.unitId ?? 0) - Number(b.context.unitId ?? 0));
+      .sort(
+        (a, b) =>
+          a.match.rank - b.match.rank ||
+          Number(Boolean(b.context.variantActive)) - Number(Boolean(a.context.variantActive)) ||
+          Number(Boolean(b.context.unitActive)) - Number(Boolean(a.context.unitActive)) ||
+          Number(Boolean(b.context.isBaseUnit)) - Number(Boolean(a.context.isBaseUnit)) ||
+          Number(a.context.variantId ?? 0) - Number(b.context.variantId ?? 0) ||
+          Number(a.context.unitId ?? 0) - Number(b.context.unitId ?? 0),
+      );
     const selected = candidates[0];
+    const eligiblePrimaryBarcode =
+      selected?.context.variantActive && selected?.context.unitActive
+        ? (selected.context.primaryBarcode ?? null)
+        : null;
     return {
       productId: Number(product.id),
       productName: product.name,
@@ -576,7 +621,7 @@ async function queryStudioProductsInternal(actor: ProductStudioActor, input: Stu
       sku: selected?.context.sku ?? null,
       unitId: selected?.context.unitId == null ? null : Number(selected.context.unitId),
       unitName: selected?.context.unitName ?? null,
-      primaryBarcode: selected?.context.primaryBarcode ?? null,
+      primaryBarcode: eligiblePrimaryBarcode,
       matchKind: selected?.match.kind ?? ("NAME_CONTAINS" as StudioProductMatchKind),
       matchedBarcode: selected?.match.barcode ?? null,
     };
