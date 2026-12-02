@@ -992,6 +992,82 @@ describe("StudioContinuousWorkflow & Components Test Suite", () => {
       expect(host.textContent).toContain("المنتج أو بديله أو وحدته معطّل في الكتالوج");
       expect(host.querySelector('[data-testid="unregistered-barcode-feedback"]')).toBeNull();
     });
+
+    it("does NOT show unregistered warning while typing before submitting or while query is loading", async () => {
+      await act(async () => {
+        root.render(<StudioContinuousWorkflow />);
+      });
+
+      const input = host.querySelector('input[type="text"]') as HTMLInputElement;
+      expect(input).not.toBeNull();
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      await act(async () => {
+        setter?.call(input, "6266680000196");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+
+      expect(host.querySelector('[data-testid="studio-unregistered-barcode-card"]')).toBeNull();
+
+      await act(async () => {
+        root.render(
+          <StudioContinuousWorkflow
+            initialBarcode="6266680000196"
+            mockLookupData={{
+              product: null,
+              isLoading: true,
+              isUnregistered: false,
+            }}
+          />,
+        );
+      });
+
+      expect(host.querySelector('[data-testid="studio-lookup-loading-card"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="studio-unregistered-barcode-card"]')).toBeNull();
+    });
+
+    it("preserves scanned unregistered barcode during manual search and supports one-tap attach", async () => {
+      await act(async () => {
+        root.render(
+          <StudioContinuousWorkflow
+            initialBarcode="6266680000196"
+            mockLookupData={{
+              product: null,
+              isUnregistered: true,
+            }}
+          />,
+        );
+      });
+
+      const manualBtn = host.querySelector('[data-testid="studio-unregistered-barcode-card"] button') as HTMLButtonElement;
+      expect(manualBtn).not.toBeNull();
+      await act(async () => {
+        manualBtn.click();
+      });
+
+      const hint = host.querySelector('[data-testid="pending-barcode-manual-hint"]');
+      expect(hint).not.toBeNull();
+      expect(hint?.textContent).toContain("6266680000196");
+
+      const onAttach = vi.fn();
+      await act(async () => {
+        root.render(
+          <StudioProductCardStatus
+            product={{ ...sampleProduct, unitId: 501, barcode: null }}
+            pendingBarcodeToLink="6266680000196"
+            canAttachBarcode={true}
+            onAttachBarcode={onAttach}
+          />,
+        );
+      });
+
+      const attachBtn = host.querySelector('[data-testid="btn-attach-scanned-barcode"]') as HTMLButtonElement;
+      expect(attachBtn).not.toBeNull();
+      await act(async () => {
+        attachBtn.click();
+      });
+      expect(onAttach).toHaveBeenCalledTimes(1);
+    });
   });
 
   // =========================================================================

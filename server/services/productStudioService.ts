@@ -9,7 +9,8 @@ import { appErrorMessage } from "@shared/errors";
 import type { PermissionMap } from "@shared/permissions";
 import type { OperationPolicy } from "@shared/operationPermissions";
 import { hasModuleAccess, resolvePermissions } from "@shared/permissions";
-import { ARABIC_FOLD_PAIRS, normalizeSearchText } from "@shared/searchNormalize";
+import { ARABIC_FOLD_PAIRS, normalizeSearchText, tokenizeSearchQuery } from "@shared/searchNormalize";
+import { normalizeBarcodeScannerInput, unwrapBarcodeScanEnvelope } from "@shared/barcodeScanner";
 import { foldDigitsSql } from "../lib/similarMatch";
 import { escLike } from "../lib/sqlLike";
 import { acquireCatalogBarcodeWriteLock, addUnitBarcodeAliasTx, normalizedMatchAny, resolveBarcodeOwnerResult } from "./catalog/barcodeAliases";
@@ -428,11 +429,15 @@ function decodeStudioProductCursor(value: string, query: string, includeInactive
 
 type StudioProductMatchKind = "BARCODE_PRIMARY" | "BARCODE_ALIAS" | "SKU" | "PRODUCT_ID" | "NAME_PREFIX" | "NAME_CONTAINS";
 
-function normalizedStudioVariantNameSql() {
-  let normalized = sql`lower(coalesce(${productVariants.variantName}, ''))`;
+function normalizedStudioTextSql(expr: ReturnType<typeof sql>) {
+  let normalized = sql`lower(coalesce(${expr}, ''))`;
   normalized = sql`regexp_replace(${normalized}, '[ً-ٰٟ]', '')`;
   for (const [from, to] of ARABIC_FOLD_PAIRS) normalized = sql`replace(${normalized}, ${from}, ${to})`;
   return foldDigitsSql(normalized);
+}
+
+function normalizedStudioVariantNameSql() {
+  return normalizedStudioTextSql(sql`${productVariants.variantName}`);
 }
 
 export async function listStudioProducts(actor: ProductStudioActor, input: StudioProductSearchInput = {}) {
@@ -443,14 +448,18 @@ export async function listStudioProducts(actor: ProductStudioActor, input: Studi
 async function queryStudioProductsInternal(actor: ProductStudioActor, input: StudioProductSearchInput = {}) {
   const db = requireDb();
   const q = normalizeSearchText(input.search ?? "").slice(0, 80);
-  const barcodeQuery = canonicalizeBarcodeInput(input.search ?? "");
+  const tokens = tokenizeSearchQuery(input.search ?? "");
+  const barcodeQuery = canonicalizeBarcodeInput(normalizeBarcodeScannerInput(unwrapBarcodeScanEnvelope(input.search ?? "")) || (input.search ?? ""));
   const showInactive = input.includeInactive === true && isManager(actor);
   const cursor = input.cursor ? decodeStudioProductCursor(input.cursor, q, showInactive) : null;
   const numericId = /^\d+$/.test(q) ? Number(q) : 0;
-  const contains = `%${escLike(q)}%`;
   const prefix = `${escLike(q)}%`;
-  const productName = sql<string>`coalesce(${products.searchNorm}, lower(${products.name}))`;
+  const productName = foldDigitsSql(sql`coalesce(${products.searchNorm}, lower(${products.name}))`);
   const variantName = normalizedStudioVariantNameSql();
+  const brandNorm = normalizedStudioTextSql(sql`${products.brand}`);
+  const modelNorm = normalizedStudioTextSql(sql`${products.modelName}`);
+  const skuNorm = normalizedStudioTextSql(sql`${productVariants.sku}`);
+  const colorSizeNorm = normalizedStudioTextSql(sql`concat_ws(' ', ${productVariants.color}, ${productVariants.size})`);
   // (٤/٩) المقارنة على العمود **المُطبَّع** (تقليم + حالة موحّدة + طيّ الأرقام) لا الخامّ: `q` مرّ بـ
   // `normalizeSearchText` (يقلّم ويصغّر ويطوي الأرقام)، فمساواةٌ خامّة تُخطئ أيّ صفٍّ حُفظ قبل تطبيع
   // الحفظ بمسافةٍ طرفية أو رقمٍ عربيّ-هنديّ ⇒ لا يدخل الصفحةَ أصلاً ولا يصل إلى `contextFor`
@@ -462,9 +471,24 @@ async function queryStudioProductsInternal(actor: ProductStudioActor, input: Stu
     : undefined;
   const exactSku = q ? sql`lower(${productVariants.sku}) = ${q}` : undefined;
   const exactProductId = numericId > 0 ? eq(products.id, numericId) : undefined;
-  const namePrefix = q ? or(like(productName, prefix), like(variantName, prefix)) : undefined;
-  const nameContains = q ? or(like(productName, contains), like(variantName, contains)) : undefined;
-  const matches = q ? or(exactBarcode, exactSku, exactProductId, nameContains) : undefined;
+  const namePrefix = q ? or(like(productName, prefix), like(variantName, prefix), like(brandNorm, prefix), like(modelNorm, prefix)) : undefined;
+  const searchableTokenCols = [
+    productName,
+    variantName,
+    brandNorm,
+    modelNorm,
+    skuNorm,
+    colorSizeNorm,
+    sql`lower(coalesce(${productUnits.barcode}, ''))`,
+    sql`lower(coalesce(${productUnitBarcodes.barcode}, ''))`,
+  ];
+  const tokenizedContains = tokens.length > 0
+    ? and(...tokens.map((tok) => {
+        const tokPattern = `%${escLike(tok)}%`;
+        return or(...searchableTokenCols.map((col) => like(col, tokPattern)));
+      }))
+    : undefined;
+  const matches = q ? or(exactBarcode, exactSku, exactProductId, tokenizedContains) : undefined;
   const rank = sql<number>`min(case
     when ${exactBarcode ?? sql`false`} then 1
     when ${exactSku ?? sql`false`} or ${exactProductId ?? sql`false`} then 2
@@ -502,12 +526,19 @@ async function queryStudioProductsInternal(actor: ProductStudioActor, input: Stu
     .select({
       productId: products.id,
       productName: products.name,
+      brand: products.brand,
+      modelName: products.modelName,
       isActive: products.isActive,
       variantId: productVariants.id,
       variantName: productVariants.variantName,
+      variantActive: productVariants.isActive,
+      color: productVariants.color,
+      size: productVariants.size,
       sku: productVariants.sku,
       unitId: productUnits.id,
       unitName: productUnits.unitName,
+      unitActive: productUnits.isActive,
+      isBaseUnit: productUnits.isBaseUnit,
       primaryBarcode: productUnits.barcode,
       aliasBarcode: productUnitBarcodes.barcode,
     })
@@ -520,6 +551,25 @@ async function queryStudioProductsInternal(actor: ProductStudioActor, input: Stu
   const contextFor = (row: (typeof contexts)[number]) => {
     const productNorm = normalizeSearchText(row.productName);
     const variantNorm = normalizeSearchText(row.variantName ?? "");
+    const brandTextNorm = normalizeSearchText(row.brand ?? "");
+    const modelTextNorm = normalizeSearchText(row.modelName ?? "");
+    const skuTextNorm = normalizeSearchText(row.sku ?? "");
+    const colorSizeTextNorm = normalizeSearchText(`${row.color ?? ""} ${row.size ?? ""}`);
+    const primaryLower = (row.primaryBarcode ?? "").toLowerCase();
+    const aliasLower = (row.aliasBarcode ?? "").toLowerCase();
+    const matchesAllTokens =
+      tokens.length === 0 ||
+      tokens.every(
+        (tok) =>
+          productNorm.includes(tok) ||
+          variantNorm.includes(tok) ||
+          brandTextNorm.includes(tok) ||
+          modelTextNorm.includes(tok) ||
+          skuTextNorm.includes(tok) ||
+          colorSizeTextNorm.includes(tok) ||
+          primaryLower.includes(tok) ||
+          aliasLower.includes(tok),
+      );
     // الباركود يُطبَّع على طرفَي المقارنة معاً (كالـSKU في السطر التالي): `q` مرّ أصلاً
     // بـ`normalizeSearchText` (الذي **يُصغّر الأحرف**)، بينما القيمة المخزّنة تصل بحالتها
     // الأصليّة. المقارنة الحرفيّة `row.primaryBarcode === q` كانت تُسقط أيّ باركود أبجديّ-رقميّ
@@ -531,17 +581,36 @@ async function queryStudioProductsInternal(actor: ProductStudioActor, input: Stu
       return { rank: 1, kind: "BARCODE_PRIMARY" as const, barcode: row.primaryBarcode };
     if (barcodeQuery && row.aliasBarcode != null && barcodesEquivalent(row.aliasBarcode, barcodeQuery))
       return { rank: 1, kind: "BARCODE_ALIAS" as const, barcode: row.aliasBarcode };
-    if (q && normalizeSearchText(row.sku ?? "") === q) return { rank: 2, kind: "SKU" as const, barcode: null };
+    if (q && skuTextNorm === q) return { rank: 2, kind: "SKU" as const, barcode: null };
     if (q && numericId > 0 && Number(row.productId) === numericId) return { rank: 2, kind: "PRODUCT_ID" as const, barcode: null };
-    if (q && (productNorm.startsWith(q) || variantNorm.startsWith(q))) return { rank: 3, kind: "NAME_PREFIX" as const, barcode: null };
-    return { rank: 4, kind: "NAME_CONTAINS" as const, barcode: null };
+    if (
+      q &&
+      matchesAllTokens &&
+      (productNorm.startsWith(q) || variantNorm.startsWith(q) || brandTextNorm.startsWith(q) || modelTextNorm.startsWith(q))
+    ) {
+      return { rank: 3, kind: "NAME_PREFIX" as const, barcode: null };
+    }
+    if (matchesAllTokens) return { rank: 4, kind: "NAME_CONTAINS" as const, barcode: null };
+    return { rank: 5, kind: "NAME_CONTAINS" as const, barcode: null };
   };
   const rows = page.map((product) => {
     const candidates = contexts
       .filter((context) => Number(context.productId) === Number(product.id))
       .map((context) => ({ context, match: contextFor(context) }))
-      .sort((a, b) => a.match.rank - b.match.rank || Number(a.context.variantId ?? 0) - Number(b.context.variantId ?? 0) || Number(a.context.unitId ?? 0) - Number(b.context.unitId ?? 0));
+      .sort(
+        (a, b) =>
+          a.match.rank - b.match.rank ||
+          Number(Boolean(b.context.variantActive)) - Number(Boolean(a.context.variantActive)) ||
+          Number(Boolean(b.context.unitActive)) - Number(Boolean(a.context.unitActive)) ||
+          Number(Boolean(b.context.isBaseUnit)) - Number(Boolean(a.context.isBaseUnit)) ||
+          Number(a.context.variantId ?? 0) - Number(b.context.variantId ?? 0) ||
+          Number(a.context.unitId ?? 0) - Number(b.context.unitId ?? 0),
+      );
     const selected = candidates[0];
+    const eligiblePrimaryBarcode =
+      selected?.context.variantActive && selected?.context.unitActive
+        ? (selected.context.primaryBarcode ?? null)
+        : null;
     return {
       productId: Number(product.id),
       productName: product.name,
@@ -549,8 +618,10 @@ async function queryStudioProductsInternal(actor: ProductStudioActor, input: Stu
       isBundle: Boolean(product.isBundle),
       variantId: selected?.context.variantId == null ? null : Number(selected.context.variantId),
       variantName: selected?.context.variantName ?? null,
+      sku: selected?.context.sku ?? null,
       unitId: selected?.context.unitId == null ? null : Number(selected.context.unitId),
       unitName: selected?.context.unitName ?? null,
+      primaryBarcode: eligiblePrimaryBarcode,
       matchKind: selected?.match.kind ?? ("NAME_CONTAINS" as StudioProductMatchKind),
       matchedBarcode: selected?.match.barcode ?? null,
     };
@@ -1052,9 +1123,11 @@ async function resolveStudioBarcodeInternal(
   barcode: string,
   options?: { checkDelegatedManager?: boolean },
 ) {
+  const db = requireDb();
+  const cleanedBarcode = normalizeBarcodeScannerInput(unwrapBarcodeScanEnvelope(barcode)) || barcode;
   // مسح الباركود له محلّل واحد في النظام كلّه. استعمال بحث الاستوديو النصي هنا كان يضغط
   // المسافات الداخلية، يفسّر الرقم القصير كمعرّف منتج، ولا يعرف تكافؤ UPC-A/EAN-13.
-  const resolution = await resolveBarcodeOwnerResult(requireDb(), barcode);
+  const resolution = await resolveBarcodeOwnerResult(db, cleanedBarcode);
   if (resolution.status === "AMBIGUOUS") {
     throw new TRPCError({
       code: "CONFLICT",
@@ -1065,12 +1138,25 @@ async function resolveStudioBarcodeInternal(
       }),
     });
   }
-  const owner = resolution.status === "FOUND" ? resolution.owner : null;
-  if (owner && !owner.isService) {
-    const isActive = owner.productActive && owner.variantActive && owner.unitActive;
-    const canManage = options?.checkDelegatedManager
+  const resolveCanManage = async () =>
+    options?.checkDelegatedManager
       ? isManager(actor) || (await withTx((tx) => hasStudioManagementOperationsTx(tx, actor), { gate: "NONE" }))
       : isManager(actor);
+
+  const owner = resolution.status === "FOUND" ? resolution.owner : null;
+  if (owner) {
+    if (owner.isService) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: `«${owner.productName}» خدمةٌ لا منتجٌ سلعي`,
+          why: "الخدمات غير المخزنية لا تُفتح لها مهامّ تصوير في الاستوديو",
+          doThis: "اختر منتجاً سلعياً من الكتالوج",
+        }),
+      });
+    }
+    const isActive = owner.productActive && owner.variantActive && owner.unitActive;
+    const canManage = await resolveCanManage();
     if (!isActive && !canManage) {
       throw new TRPCError({ code: "NOT_FOUND", message: appErrorMessage({ what: `«${owner.productName}» لا يُفتح له عمل تصوير`, why: "المنتج أو بديله أو وحدته معطّل في الكتالوج، والمعطّل لا تُنشأ له مهمّة تصوير", doThis: "اطلب من المدير تفعيل المنتج ووحدته من صفحة المنتجات، ثمّ أعد مسح الباركود" }) });
     }
@@ -1081,11 +1167,84 @@ async function resolveStudioBarcodeInternal(
       variantName: owner.variantName,
       unitId: owner.productUnitId,
       unitName: owner.unitName,
+      unitBarcode: owner.primaryBarcode ?? cleanedBarcode,
       isActive,
       isBundle: owner.isBundle,
       matchKind: owner.matchKind === "PRIMARY" ? "BARCODE_PRIMARY" as const : "BARCODE_ALIAS" as const,
     };
   }
+
+  // مسار احتياطي محكوم بالتفرّد: أصناف أُدخل رمز باركودها المصنعي في حقل SKU للمتغيّر بينما تُرك الباركود فارغاً
+  const skuCandidate = canonicalizeBarcodeInput(cleanedBarcode);
+  const skuCondition = skuCandidate.length >= 3 ? normalizedMatchAny(productVariants.sku, [skuCandidate]) : undefined;
+  if (skuCondition) {
+    const skuVariants = await db
+      .select({ variantId: productVariants.id })
+      .from(productVariants)
+      .innerJoin(products, eq(products.id, productVariants.productId))
+      .where(and(eq(products.isService, false), skuCondition))
+      .groupBy(productVariants.id)
+      .limit(2);
+    if (skuVariants.length > 1) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "الرمز الممسوح يخصّ أكثر من متغيّر (SKU)",
+          why: "أكثر من متغيّر في الكتالوج يحمل نفس رمز SKU المطابق لهذا المسح، فلا يُحسَم آلياً",
+          doThis: "ابحث عن المنتج بالاسم واختر المتغيّر الصحيح، واطلب من المدير توحيد الباركودات",
+        }),
+      });
+    }
+    if (skuVariants.length === 1) {
+      const targetVarId = Number(skuVariants[0].variantId);
+      const [varRow] = await db
+        .select({
+          productId: products.id,
+          productName: products.name,
+          productActive: products.isActive,
+          isBundle: products.isBundle,
+          variantId: productVariants.id,
+          variantName: productVariants.variantName,
+          variantActive: productVariants.isActive,
+        })
+        .from(productVariants)
+        .innerJoin(products, eq(products.id, productVariants.productId))
+        .where(eq(productVariants.id, targetVarId))
+        .limit(1);
+      if (varRow) {
+        const [unitRow] = await db
+          .select({
+            id: productUnits.id,
+            unitName: productUnits.unitName,
+            barcode: productUnits.barcode,
+            isActive: productUnits.isActive,
+          })
+          .from(productUnits)
+          .where(eq(productUnits.variantId, targetVarId))
+          .orderBy(desc(productUnits.isActive), desc(productUnits.isBaseUnit), asc(productUnits.id))
+          .limit(1);
+        const unitActive = unitRow ? Boolean(unitRow.isActive) : true;
+        const isActive = Boolean(varRow.productActive) && Boolean(varRow.variantActive) && unitActive;
+        const canManage = await resolveCanManage();
+        if (!isActive && !canManage) {
+          throw new TRPCError({ code: "NOT_FOUND", message: appErrorMessage({ what: `«${varRow.productName}» لا يُفتح له عمل تصوير`, why: "المنتج أو بديله أو وحدته معطّل في الكتالوج، والمعطّل لا تُنشأ له مهمّة تصوير", doThis: "اطلب من المدير تفعيل المنتج ووحدته من صفحة المنتجات، ثمّ أعد مسح الباركود" }) });
+        }
+        return {
+          productId: Number(varRow.productId),
+          productName: varRow.productName,
+          variantId: Number(varRow.variantId),
+          variantName: varRow.variantName ?? null,
+          unitId: unitRow ? Number(unitRow.id) : 0,
+          unitName: unitRow?.unitName ?? "",
+          unitBarcode: unitRow?.barcode ?? null,
+          isActive,
+          isBundle: Boolean(varRow.isBundle),
+          matchKind: "SKU" as const,
+        };
+      }
+    }
+  }
+
   throw new TRPCError({ code: "NOT_FOUND", message: appErrorMessage({ what: "تعذّر فتح عملٍ بهذا الباركود", why: "الرمز الممسوح لا يطابق باركود أيّ منتجٍ أو بديلٍ في الكتالوج", doThis: "ابحث عن المنتج بالاسم من حقل البحث في الاستوديو، أو اطلب من المدير إضافة هذا الباركود إلى المنتج" }) });
 }
 
@@ -7101,8 +7260,8 @@ export async function quickBarcodeLookup(
         productName: r.productName,
         variantId: r.variantId == null ? null : Number(r.variantId),
         variantName: r.variantName ?? null,
-        sku: r.unitName ?? null,
-        barcode: r.matchedBarcode ?? null,
+        sku: r.sku ?? r.unitName ?? null,
+        barcode: r.matchedBarcode ?? r.primaryBarcode ?? null,
       })),
     };
   }
@@ -7202,8 +7361,11 @@ async function quickBarcodeLookupDirect(
     productId = Number(resolved.productId);
     variantId = resolved.variantId == null ? null : Number(resolved.variantId);
     variantName = resolved.variantName ?? null;
-    unitId = resolved.unitId;
-    unitName = resolved.unitName;
+    unitId = resolved.unitId || null;
+    unitName = resolved.unitName || null;
+    if (resolved.unitBarcode) {
+      barcode = resolved.unitBarcode.trim();
+    }
     variantActive = Boolean(resolved.isActive);
     unitActive = Boolean(resolved.isActive);
   }

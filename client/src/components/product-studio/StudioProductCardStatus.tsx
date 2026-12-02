@@ -5,6 +5,8 @@ import {
   Check,
   Clock,
   Image as ImageIcon,
+  Link2,
+  Loader2,
   Lock,
   Plus,
   RefreshCw,
@@ -64,8 +66,13 @@ export interface StudioLookupError {
 export interface StudioProductCardStatusProps {
   product?: StudioProductDetails | null;
   barcode?: string | null;
+  isLoading?: boolean;
   isUnregistered?: boolean;
   lookupError?: StudioLookupError | null;
+  pendingBarcodeToLink?: string | null;
+  canAttachBarcode?: boolean;
+  isAttachingBarcode?: boolean;
+  onAttachBarcode?: () => void;
   images?: StudioProductImage[];
   activeJob?: StudioActiveJob | null;
   lock?: StudioProductLock | null;
@@ -100,8 +107,13 @@ export function deriveProductStudioStatus(
 export function StudioProductCardStatus({
   product,
   barcode,
+  isLoading = false,
   isUnregistered = false,
   lookupError = null,
+  pendingBarcodeToLink = null,
+  canAttachBarcode = false,
+  isAttachingBarcode = false,
+  onAttachBarcode,
   images = [],
   activeJob = null,
   lock = null,
@@ -113,6 +125,31 @@ export function StudioProductCardStatus({
   onManualSearch,
   className = "",
 }: StudioProductCardStatusProps) {
+  // حالة جار الاستعلام عن المنتج أو الباركود
+  if (isLoading && !product) {
+    return (
+      <div
+        dir="rtl"
+        data-testid="studio-lookup-loading-card"
+        className={`w-full max-w-xl mx-auto rounded-xl border border-border bg-card p-4 sm:p-5 text-right shadow-sm transition-all ${className}`}
+      >
+        <div className="flex items-center gap-3">
+          <Loader2 aria-hidden className="size-5 animate-spin text-primary shrink-0" />
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-foreground">
+              جار الاستعلام عن المنتج...
+            </p>
+            {barcode && (
+              <span className="font-mono text-xs font-semibold text-muted-foreground dir-ltr inline-block px-1.5 py-0.5 bg-muted rounded">
+                {barcode}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // حالة خطأ محدد من الخادم (صلاحية، منتج معطّل، باركود مكرر، أو خطأ اتصال)
   if (lookupError && !product) {
     const errorTitle =
@@ -172,8 +209,8 @@ export function StudioProductCardStatus({
     );
   }
 
-  // حالة الباركود غير المسجل بالنظام
-  if (isUnregistered || (!product && barcode)) {
+  // حالة الباركود غير المسجل بالنظام (فقط بعد استعلام فعلي مؤكد، لا أثناء الكتابة أو التحميل)
+  if (isUnregistered) {
     return (
       <div
         dir="rtl"
@@ -255,6 +292,57 @@ export function StudioProductCardStatus({
               </p>
             )}
           </div>
+        </div>
+      )}
+
+      {/* 1ب. راية ربط الباركود الممسوح غير المسجل بالمنتج المختار يدويا */}
+      {pendingBarcodeToLink && pendingBarcodeToLink !== product.barcode && (
+        <div
+          data-testid="studio-pending-barcode-link-banner"
+          className="rounded-lg border border-primary/30 bg-primary/5 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Link2 aria-hidden className="size-4 text-primary shrink-0 mt-0.5" />
+            <div className="space-y-0.5 min-w-0">
+              <p className="text-xs sm:text-sm font-bold text-foreground">
+                الباركود الممسوح{" "}
+                <span className="font-mono dir-ltr inline-block px-1.5 py-0.5 bg-muted rounded">
+                  {pendingBarcodeToLink}
+                </span>{" "}
+                غير مسجل على هذا المنتج
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {canAttachBarcode && product.unitId
+                  ? product.barcode
+                    ? "اربطه كباركود بديل لهذه الوحدة ليعمل فورا في الكاشير والجرد والاستوديو."
+                    : "احفظه كباركود أساسي لهذا المنتج ليعمل فورا في الكاشير والجرد والاستوديو."
+                  : "يمكنك متابعة التصوير الآن وطلب ربط الباركود من المدير."}
+              </p>
+            </div>
+          </div>
+          {canAttachBarcode && product.unitId != null && product.unitId > 0 && onAttachBarcode && (
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              disabled={isAttachingBarcode}
+              onClick={onAttachBarcode}
+              data-testid="btn-attach-scanned-barcode"
+              className="min-h-9 shrink-0 font-semibold text-xs gap-1.5"
+            >
+              {isAttachingBarcode ? (
+                <>
+                  <Loader2 aria-hidden className="size-3.5 animate-spin" />
+                  <span>جار الربط...</span>
+                </>
+              ) : (
+                <>
+                  <Link2 aria-hidden className="size-3.5" />
+                  <span>ربط الباركود بالمنتج</span>
+                </>
+              )}
+            </Button>
+          )}
         </div>
       )}
 

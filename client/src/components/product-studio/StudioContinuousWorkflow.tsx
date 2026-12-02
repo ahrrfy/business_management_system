@@ -22,8 +22,12 @@ import { createProductDisplayThumbnail } from "@/lib/productImageThumbnail";
 import { normalizeAiStudioImage } from "@/lib/imageStudio/aiStudio";
 import { dataUrlSizeKB } from "@/components/form/imageCompression";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { catalogPeopleOperationAllowed } from "@/lib/catalogPeopleOperationAccess";
 import { CameraScanner } from "@/components/scan/CameraScanner";
 import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
+import { barcodesEquivalent } from "@shared/barcodeNormalize";
+import { normalizeBarcodeScannerInput, unwrapBarcodeScanEnvelope } from "@shared/barcodeScanner";
+import type { OperationUser } from "@shared/operationPermissions";
 import {
   StudioProductCardStatus,
   type StudioActiveJob,
@@ -52,10 +56,18 @@ export interface StudioContinuousWorkflowProps {
     activeJob?: StudioActiveJob | null;
     lock?: StudioProductLock | null;
     canAutoApprove?: boolean;
+    canAttachBarcode?: boolean;
     proAvailable?: boolean;
+    isLoading?: boolean;
     isUnregistered?: boolean;
     lookupError?: StudioLookupError | null;
   } | null;
+  /** تجاوز ربط الباركود للاختبارات الآلية */
+  mockOnAttachBarcode?: (data: {
+    productUnitId: number;
+    barcode: string;
+    mode: "PRIMARY" | "ALIAS";
+  }) => Promise<unknown>;
   /** تجاوز عملية الحفظ للاختبارات الآلية */
   mockOnSave?: (data: any) => Promise<any>;
   /** تجاوز عملية معالجة الذكاء الاصطناعي للاختبارات الآلية */
@@ -71,6 +83,7 @@ export function StudioContinuousWorkflow({
   mockLookupData = null,
   mockOnSave,
   mockOnAiTransform,
+  mockOnAttachBarcode,
   className = "",
 }: StudioContinuousWorkflowProps) {
   const utils = trpc.useUtils?.();
@@ -81,6 +94,10 @@ export function StudioContinuousWorkflow({
   const [submittedBarcode, setSubmittedBarcode] = useState<string | null>(
     initialBarcode || null,
   );
+  const [pendingBarcodeToLink, setPendingBarcodeToLink] = useState<string | null>(
+    null,
+  );
+  const [isAttachingBarcode, setIsAttachingBarcode] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [selectedAction, setSelectedAction] = useState<"ADD" | "REPLACE" | null>(
     null,
@@ -180,8 +197,8 @@ export function StudioContinuousWorkflow({
 
   // دمج بيانات الاستعلام الحقيقية أو المحاكاة للاختبارات
   const isQueryLoading = mockLookupData
-    ? false
-    : Boolean(realLookupQuery.isLoading);
+    ? Boolean(mockLookupData.isLoading)
+    : Boolean(hasLookupInput && (realLookupQuery.isLoading || realLookupQuery.isFetching));
   const productData = mockLookupData
     ? mockLookupData.product
     : realLookupQuery.data?.product;
@@ -197,12 +214,23 @@ export function StudioContinuousWorkflow({
   const aiConfigQuery = trpc.imageStudio?.aiConfig?.useQuery?.(undefined, {
     enabled: mockLookupData === null,
   });
+  const meQuery = trpc.auth?.me?.useQuery?.(undefined, {
+    enabled: mockLookupData === null,
+  });
+  const currentUser = meQuery?.data as OperationUser | undefined;
   const proAvailable = mockLookupData?.proAvailable != null
     ? Boolean(mockLookupData.proAvailable)
     : Boolean(aiConfigQuery?.data?.proAvailable);
   const canAutoApprove = mockLookupData
     ? Boolean(mockLookupData.canAutoApprove)
     : Boolean(realLookupQuery.data?.canAutoApprove);
+  const canAttachBarcode = mockLookupData
+    ? (mockLookupData.canAttachBarcode ?? Boolean(mockLookupData.canAutoApprove))
+    : Boolean(
+        productData?.barcode
+          ? catalogPeopleOperationAllowed(currentUser, "catalog.addUnitBarcodeAlias")
+          : catalogPeopleOperationAllowed(currentUser, "catalog.assignBarcode"),
+      );
 
   // فصل خطأ الباركود غير المسجل فعلاً عن أخطاء الصلاحية/التعطيل/التضارب/الشبكة
   const rawLookupError = !mockLookupData && realLookupQuery.isError ? realLookupQuery.error : null;
@@ -223,15 +251,20 @@ export function StudioContinuousWorkflow({
         }
       : null;
 
-  // فحص الباركود غير المسجل
+  // فحص الباركود غير المسجل (لا يُفعّل عند الاستعلام المباشر بمعرّف المنتج من البحث اليدوي)
   const isUnregistered = mockLookupData
     ? Boolean(mockLookupData.isUnregistered)
     : Boolean(
         submittedBarcode &&
+          (targetProductId == null || Number(targetProductId) <= 0) &&
           !isQueryLoading &&
           !lookupError &&
           (isTrulyUnregisteredError || !realLookupQuery.data?.product),
       );
+
+  // طفرات ربط الباركود بالمنتج عند اكتشاف باركود مصنعي غير مسجل
+  const assignBarcodeMutation = trpc.catalog?.assignBarcode?.useMutation?.();
+  const addBarcodeAliasMutation = trpc.catalog?.addUnitBarcodeAlias?.useMutation?.();
 
   // طفرة الحفظ الفوري
   const saveMutation =
@@ -390,17 +423,19 @@ export function StudioContinuousWorkflow({
     }
   };
 
-  // معالجة بدء البحث بالباركود
+  // معالجة بدء البحث بالباركود (مع تنظيف بادئات الماسح مثل ]E0 وأغلفة روابط التحقق)
   const handleStartSearch = (code: string) => {
-    const trimmed = code.trim();
-    if (!trimmed) return;
+    const cleaned = (normalizeBarcodeScannerInput(unwrapBarcodeScanEnvelope(code)) || code).trim();
+    if (!cleaned) return;
     captureGenRef.current += 1;
     releaseActiveLock();
     setTargetProductId(null);
     setTargetVariantId(null);
+    setPendingBarcodeToLink(null);
+    setIsAttachingBarcode(false);
     setSuccessBanner(null);
-    setSubmittedBarcode(trimmed);
-    setBarcodeInput(trimmed);
+    setSubmittedBarcode(cleaned);
+    setBarcodeInput(cleaned);
     setManualSearchOpen(false);
     setSelectedAction(null);
     setReplaceTargetImageId(null);
@@ -416,11 +451,19 @@ export function StudioContinuousWorkflow({
   }) => {
     captureGenRef.current += 1;
     releaseActiveLock();
+    setIsAttachingBarcode(false);
     setSuccessBanner(null);
     setTargetProductId(item.productId);
     setTargetVariantId(item.variantId ?? null);
     setSubmittedBarcode(item.barcode ?? null);
     setBarcodeInput(item.barcode ?? "");
+    if (
+      item.barcode &&
+      pendingBarcodeToLink &&
+      barcodesEquivalent(item.barcode, pendingBarcodeToLink)
+    ) {
+      setPendingBarcodeToLink(null);
+    }
     setManualSearchOpen(false);
     setManualQuery("");
     setSelectedAction(null);
@@ -428,6 +471,59 @@ export function StudioContinuousWorkflow({
     setCapturedQueue([]);
     setActiveQueueIndex(0);
     setStep("SCAN");
+  };
+
+  const handleAttachScannedBarcode = async () => {
+    if (!pendingBarcodeToLink || !productData?.unitId || isAttachingBarcode) return;
+    const gen = captureGenRef.current;
+    const barcodeToAttach = pendingBarcodeToLink;
+    const mode: "PRIMARY" | "ALIAS" = productData.barcode ? "ALIAS" : "PRIMARY";
+    setIsAttachingBarcode(true);
+    try {
+      if (mockOnAttachBarcode) {
+        await mockOnAttachBarcode({
+          productUnitId: productData.unitId,
+          barcode: barcodeToAttach,
+          mode,
+        });
+      } else if (mode === "PRIMARY" && assignBarcodeMutation) {
+        await assignBarcodeMutation.mutateAsync({
+          productUnitId: productData.unitId,
+          barcode: barcodeToAttach,
+        });
+      } else if (mode === "ALIAS" && addBarcodeAliasMutation) {
+        await addBarcodeAliasMutation.mutateAsync({
+          productUnitId: productData.unitId,
+          barcode: barcodeToAttach,
+          note: "ربط من استوديو صور المنتجات",
+        });
+      } else {
+        throw new Error("عملية ربط الباركود غير متاحة حاليا");
+      }
+
+      if (utils) {
+        void utils.productStudio?.invalidate?.();
+        void utils.catalog?.adminList?.invalidate?.();
+        void utils.catalog?.posList?.invalidate?.();
+      }
+      if (captureGenRef.current !== gen) return;
+
+      setPendingBarcodeToLink(null);
+      setSubmittedBarcode(barcodeToAttach);
+      setBarcodeInput(barcodeToAttach);
+      if (!mockLookupData && realLookupQuery.refetch) {
+        void realLookupQuery.refetch();
+      }
+      toast.success("تم ربط الباركود بالمنتج بنجاح");
+    } catch (err: unknown) {
+      if (captureGenRef.current !== gen) return;
+      const msg = err instanceof Error ? err.message : "تعذر ربط الباركود بالمنتج";
+      toast.error(msg);
+    } finally {
+      if (captureGenRef.current === gen) {
+        setIsAttachingBarcode(false);
+      }
+    }
   };
 
   // معالجة كشف الباركود عبر الكاميرا
@@ -831,6 +927,9 @@ export function StudioContinuousWorkflow({
                   size="sm"
                   data-testid="btn-toggle-manual-search"
                   onClick={() => {
+                    if (!manualSearchOpen && isUnregistered && submittedBarcode) {
+                      setPendingBarcodeToLink(submittedBarcode);
+                    }
                     setManualSearchOpen((prev) => {
                       const next = !prev;
                       if (next) {
@@ -851,7 +950,12 @@ export function StudioContinuousWorkflow({
                   <UnifiedSearchInput
                     ref={searchInputRef}
                     value={barcodeInput}
-                    onChange={(val) => setBarcodeInput(val)}
+                    onChange={(val) => {
+                      setBarcodeInput(val);
+                      if (!val.trim() && !targetProductId) {
+                        setSubmittedBarcode(null);
+                      }
+                    }}
                     onScan={(scanned) => handleStartSearch(scanned)}
                     onSubmit={() => handleStartSearch(barcodeInput)}
                     barcode={true}
@@ -894,6 +998,28 @@ export function StudioContinuousWorkflow({
               </div>
               {manualSearchOpen && (
                 <div className="space-y-2 border-t border-border/70 pt-3" data-testid="studio-manual-search-panel">
+                  {pendingBarcodeToLink && (
+                    <div
+                      data-testid="pending-barcode-manual-hint"
+                      className="flex items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs"
+                    >
+                      <span className="text-foreground">
+                        الباركود الممسوح:{" "}
+                        <span className="font-mono font-bold dir-ltr inline-block px-1.5 py-0.5 bg-muted rounded">
+                          {pendingBarcodeToLink}
+                        </span>{" "}
+                        — اختر المنتج المطابق لتصويره وربط الباركود به
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPendingBarcodeToLink(null)}
+                        aria-label="إلغاء الاحتفاظ بالباركود الممسوح"
+                        className="text-muted-foreground hover:text-foreground p-0.5 rounded"
+                      >
+                        <X aria-hidden className="size-3.5" />
+                      </button>
+                    </div>
+                  )}
                   <UnifiedSearchInput
                     ref={manualSearchInputRef}
                     value={manualQuery}
@@ -954,9 +1080,16 @@ export function StudioContinuousWorkflow({
           {/* بطاقة تفاصيل المنتج وشارات الحالة الثلاث */}
           <StudioProductCardStatus
             product={productData}
-            barcode={submittedBarcode || barcodeInput}
+            barcode={submittedBarcode || productData?.barcode || undefined}
+            isLoading={isQueryLoading}
             isUnregistered={isUnregistered}
             lookupError={lookupError}
+            pendingBarcodeToLink={pendingBarcodeToLink}
+            canAttachBarcode={canAttachBarcode}
+            isAttachingBarcode={isAttachingBarcode}
+            onAttachBarcode={() => {
+              void handleAttachScannedBarcode();
+            }}
             images={imagesData}
             activeJob={activeJobData}
             lock={lockData}
@@ -970,6 +1103,9 @@ export function StudioContinuousWorkflow({
             onStartCapture={handleStartCapture}
             onManualSearch={() => {
               releaseActiveLock();
+              if (submittedBarcode) {
+                setPendingBarcodeToLink(submittedBarcode);
+              }
               setSubmittedBarcode(null);
               setBarcodeInput("");
               setManualSearchOpen(true);
