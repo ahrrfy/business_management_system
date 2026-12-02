@@ -16,6 +16,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { resolveStudioImageSrc } from "@/lib/productImages";
+import { barcodesEquivalent } from "@shared/barcodeNormalize";
 
 export interface StudioProductImage {
   id: number;
@@ -296,7 +297,7 @@ export function StudioProductCardStatus({
       )}
 
       {/* 1ب. راية ربط الباركود الممسوح غير المسجل بالمنتج المختار يدويا */}
-      {pendingBarcodeToLink && pendingBarcodeToLink !== product.barcode && (
+      {pendingBarcodeToLink && (!product.barcode || !barcodesEquivalent(pendingBarcodeToLink, product.barcode)) && (
         <div
           data-testid="studio-pending-barcode-link-banner"
           className="rounded-lg border border-primary/30 bg-primary/5 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"

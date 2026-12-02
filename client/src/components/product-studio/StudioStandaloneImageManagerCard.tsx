@@ -43,6 +43,7 @@ export function StudioStandaloneImageManagerCard() {
       searchResults?: Array<{
         productId: number;
         productName: string;
+        variantId?: number | null;
         variantName?: string | null;
         sku?: string | null;
         barcode?: string | null;
@@ -134,7 +135,7 @@ export function StudioStandaloneImageManagerCard() {
               <div className="max-h-52 overflow-y-auto rounded-md border bg-background divide-y">
                 {searchMatches.map((m) => (
                   <button
-                    key={m.productId}
+                    key={`${m.productId}-${m.variantId ?? 0}`}
                     type="button"
                     onClick={() => {
                       setProductId(Number(m.productId));

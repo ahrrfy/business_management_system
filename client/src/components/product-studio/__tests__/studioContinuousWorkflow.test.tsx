@@ -1067,6 +1067,86 @@ describe("StudioContinuousWorkflow & Components Test Suite", () => {
         attachBtn.click();
       });
       expect(onAttach).toHaveBeenCalledTimes(1);
+
+      // Equivalent UPC-A / EAN-13 barcode does not show redundant attach banner
+      await act(async () => {
+        root.render(
+          <StudioProductCardStatus
+            product={{ ...sampleProduct, unitId: 501, barcode: "0036000291452" }}
+            pendingBarcodeToLink="036000291452"
+            canAttachBarcode={true}
+            onAttachBarcode={onAttach}
+          />,
+        );
+      });
+      expect(host.querySelector('[data-testid="studio-pending-barcode-link-banner"]')).toBeNull();
+    });
+
+    it("keeps scanned input text visible on repeat Enter submit instead of blanking while query button is enabled", async () => {
+      await act(async () => {
+        root.render(
+          <StudioContinuousWorkflow
+            initialBarcode="6266680000196"
+            mockLookupData={{
+              product: null,
+              isUnregistered: true,
+            }}
+          />,
+        );
+      });
+
+      const input = host.querySelector('input[type="text"]') as HTMLInputElement;
+      const queryBtn = host.querySelector('[data-testid="btn-query-barcode"]') as HTMLButtonElement;
+      expect(input.value).toBe("6266680000196");
+      expect(queryBtn.disabled).toBe(false);
+
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      });
+
+      expect(input.value).toBe("6266680000196");
+      expect(queryBtn.disabled).toBe(false);
+    });
+
+    it("keeps scanned input text visible after async burst-settle timer on repeat scan without Enter", async () => {
+      vi.useFakeTimers();
+      try {
+        await act(async () => {
+          root.render(
+            <StudioContinuousWorkflow
+              initialBarcode="6266680000196"
+              mockLookupData={{
+                product: null,
+                isUnregistered: true,
+              }}
+            />,
+          );
+        });
+
+        const input = host.querySelector('input[type="text"]') as HTMLInputElement;
+        const queryBtn = host.querySelector('[data-testid="btn-query-barcode"]') as HTMLButtonElement;
+        const code = "6266680000196";
+
+        await act(async () => {
+          for (const ch of code) {
+            input.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key: ch,
+                code: `Digit${ch}`,
+                bubbles: true,
+                cancelable: true,
+              }),
+            );
+            vi.advanceTimersByTime(5);
+          }
+          vi.advanceTimersByTime(500);
+        });
+
+        expect(input.value).toBe("6266680000196");
+        expect(queryBtn.disabled).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

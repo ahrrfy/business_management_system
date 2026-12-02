@@ -429,6 +429,43 @@ function decodeStudioProductCursor(value: string, query: string, includeInactive
 
 type StudioProductMatchKind = "BARCODE_PRIMARY" | "BARCODE_ALIAS" | "SKU" | "PRODUCT_ID" | "NAME_PREFIX" | "NAME_CONTAINS";
 
+const STUDIO_COLOR_GROUPS: readonly (readonly string[])[] = [
+  ["blue", "blu", "ازرق"],
+  ["red", "احمر"],
+  ["black", "blk", "اسود"],
+  ["white", "wht", "ابيض"],
+  ["green", "grn", "اخضر"],
+  ["yellow", "yel", "اصفر"],
+  ["pink", "pnk", "وردي", "زهري"],
+  ["purple", "pur", "بنفسجي"],
+  ["orange", "org", "برتقالي"],
+  ["brown", "بني"],
+  ["gray", "grey", "رمادي", "رصاصي"],
+];
+
+const STUDIO_COLOR_SYNONYM_MAP = new Map<string, string[]>(
+  STUDIO_COLOR_GROUPS.flatMap((group) =>
+    group.map((term) => [term, Array.from(group)] as [string, string[]]),
+  ),
+);
+
+function expandStudioSearchTokens(token: string): string[] {
+  const norm = normalizeSearchText(token);
+  if (!norm) return [];
+  return STUDIO_COLOR_SYNONYM_MAP.get(norm) ?? [norm];
+}
+
+function variantDisplayLabel(row: {
+  variantName?: string | null;
+  color?: string | null;
+  size?: string | null;
+}): string | null {
+  const explicit = row.variantName?.trim();
+  if (explicit) return explicit;
+  const attrs = [row.color?.trim(), row.size?.trim()].filter(Boolean);
+  return attrs.length > 0 ? attrs.join(" / ") : null;
+}
+
 function normalizedStudioTextSql(expr: ReturnType<typeof sql>) {
   let normalized = sql`lower(coalesce(${expr}, ''))`;
   normalized = sql`regexp_replace(${normalized}, '[ً-ٰٟ]', '')`;
@@ -445,7 +482,11 @@ export async function listStudioProducts(actor: ProductStudioActor, input: Studi
   return queryStudioProductsInternal(actor, input);
 }
 
-async function queryStudioProductsInternal(actor: ProductStudioActor, input: StudioProductSearchInput = {}) {
+async function queryStudioProductsInternal(
+  actor: ProductStudioActor,
+  input: StudioProductSearchInput = {},
+  options: { expandVariants?: boolean } = {},
+) {
   const db = requireDb();
   const q = normalizeSearchText(input.search ?? "").slice(0, 80);
   const tokens = tokenizeSearchQuery(input.search ?? "");
@@ -484,8 +525,13 @@ async function queryStudioProductsInternal(actor: ProductStudioActor, input: Stu
   ];
   const tokenizedContains = tokens.length > 0
     ? and(...tokens.map((tok) => {
-        const tokPattern = `%${escLike(tok)}%`;
-        return or(...searchableTokenCols.map((col) => like(col, tokPattern)));
+        const expanded = expandStudioSearchTokens(tok);
+        return or(
+          ...expanded.flatMap((term) => {
+            const tokPattern = `%${escLike(term)}%`;
+            return searchableTokenCols.map((col) => like(col, tokPattern));
+          }),
+        );
       }))
     : undefined;
   const matches = q ? or(exactBarcode, exactSku, exactProductId, tokenizedContains) : undefined;
@@ -559,16 +605,18 @@ async function queryStudioProductsInternal(actor: ProductStudioActor, input: Stu
     const aliasLower = (row.aliasBarcode ?? "").toLowerCase();
     const matchesAllTokens =
       tokens.length === 0 ||
-      tokens.every(
-        (tok) =>
-          productNorm.includes(tok) ||
-          variantNorm.includes(tok) ||
-          brandTextNorm.includes(tok) ||
-          modelTextNorm.includes(tok) ||
-          skuTextNorm.includes(tok) ||
-          colorSizeTextNorm.includes(tok) ||
-          primaryLower.includes(tok) ||
-          aliasLower.includes(tok),
+      tokens.every((tok) =>
+        expandStudioSearchTokens(tok).some(
+          (term) =>
+            productNorm.includes(term) ||
+            variantNorm.includes(term) ||
+            brandTextNorm.includes(term) ||
+            modelTextNorm.includes(term) ||
+            skuTextNorm.includes(term) ||
+            colorSizeTextNorm.includes(term) ||
+            primaryLower.includes(term) ||
+            aliasLower.includes(term),
+        ),
       );
     // الباركود يُطبَّع على طرفَي المقارنة معاً (كالـSKU في السطر التالي): `q` مرّ أصلاً
     // بـ`normalizeSearchText` (الذي **يُصغّر الأحرف**)، بينما القيمة المخزّنة تصل بحالتها
@@ -593,7 +641,7 @@ async function queryStudioProductsInternal(actor: ProductStudioActor, input: Stu
     if (matchesAllTokens) return { rank: 4, kind: "NAME_CONTAINS" as const, barcode: null };
     return { rank: 5, kind: "NAME_CONTAINS" as const, barcode: null };
   };
-  const rows = page.map((product) => {
+  const rows = page.flatMap((product) => {
     const candidates = contexts
       .filter((context) => Number(context.productId) === Number(product.id))
       .map((context) => ({ context, match: contextFor(context) }))
@@ -606,25 +654,48 @@ async function queryStudioProductsInternal(actor: ProductStudioActor, input: Stu
           Number(a.context.variantId ?? 0) - Number(b.context.variantId ?? 0) ||
           Number(a.context.unitId ?? 0) - Number(b.context.unitId ?? 0),
       );
-    const selected = candidates[0];
-    const eligiblePrimaryBarcode =
-      selected?.context.variantActive && selected?.context.unitActive
-        ? (selected.context.primaryBarcode ?? null)
-        : null;
-    return {
-      productId: Number(product.id),
-      productName: product.name,
-      isActive: Boolean(product.isActive),
-      isBundle: Boolean(product.isBundle),
-      variantId: selected?.context.variantId == null ? null : Number(selected.context.variantId),
-      variantName: selected?.context.variantName ?? null,
-      sku: selected?.context.sku ?? null,
-      unitId: selected?.context.unitId == null ? null : Number(selected.context.unitId),
-      unitName: selected?.context.unitName ?? null,
-      primaryBarcode: eligiblePrimaryBarcode,
-      matchKind: selected?.match.kind ?? ("NAME_CONTAINS" as StudioProductMatchKind),
-      matchedBarcode: selected?.match.barcode ?? null,
+
+    const formatRow = (selected: (typeof candidates)[number] | undefined) => {
+      const eligiblePrimaryBarcode =
+        selected?.context.variantActive && selected?.context.unitActive
+          ? (selected.context.primaryBarcode ?? null)
+          : null;
+      return {
+        productId: Number(product.id),
+        productName: product.name,
+        isActive: Boolean(product.isActive),
+        isBundle: Boolean(product.isBundle),
+        variantId: selected?.context.variantId == null ? null : Number(selected.context.variantId),
+        variantName: selected ? variantDisplayLabel(selected.context) : null,
+        sku: selected?.context.sku ?? null,
+        unitId: selected?.context.unitId == null ? null : Number(selected.context.unitId),
+        unitName: selected?.context.unitName ?? null,
+        primaryBarcode: eligiblePrimaryBarcode,
+        matchKind: selected?.match.kind ?? ("NAME_CONTAINS" as StudioProductMatchKind),
+        matchedBarcode: selected?.match.barcode ?? null,
+      };
     };
+
+    if (!options.expandVariants) {
+      return [formatRow(candidates[0])];
+    }
+
+    const byVariant = new Map<number, (typeof candidates)[number]>();
+    for (const candidate of candidates) {
+      if (!showInactive && candidate.context.variantId != null && !candidate.context.variantActive) {
+        continue;
+      }
+      const key = candidate.context.variantId == null ? 0 : Number(candidate.context.variantId);
+      if (!byVariant.has(key)) {
+        byVariant.set(key, candidate);
+      }
+    }
+    const perVariant = Array.from(byVariant.values());
+    if (perVariant.length === 0) {
+      const hasAnyVariant = candidates.some((c) => c.context.variantId != null);
+      return !showInactive && hasAnyVariant ? [] : [formatRow(candidates[0])];
+    }
+    return perVariant.filter((c) => c.match.rank <= 4).map(formatRow);
   });
   const last = page[page.length - 1];
   return {
@@ -1241,6 +1312,77 @@ async function resolveStudioBarcodeInternal(
           isBundle: Boolean(varRow.isBundle),
           matchKind: "SKU" as const,
         };
+      }
+    } else {
+      const modelCond = normalizedMatchAny(products.modelName, [skuCandidate]);
+      if (modelCond) {
+        const modelVariants = await db
+          .select({ variantId: productVariants.id })
+          .from(productVariants)
+          .innerJoin(products, eq(products.id, productVariants.productId))
+          .where(and(eq(products.isService, false), modelCond))
+          .groupBy(productVariants.id)
+          .limit(2);
+        if (modelVariants.length > 1) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "رمز الموديل يخصّ أكثر من متغيّر",
+              why: "هذا الموديل يضمّ عدّة ألوان أو مقاسات، فلا يُحسَم آلياً لمتغيّر واحد",
+              doThis: "ابحث عن المنتج بالاسم أو الموديل واختر اللون/المتغيّر الصحيح",
+            }),
+          });
+        }
+        if (modelVariants.length === 1) {
+          const targetVarId = Number(modelVariants[0].variantId);
+          const [varRow] = await db
+            .select({
+              productId: products.id,
+              productName: products.name,
+              productActive: products.isActive,
+              isBundle: products.isBundle,
+              variantId: productVariants.id,
+              variantName: productVariants.variantName,
+              color: productVariants.color,
+              size: productVariants.size,
+              variantActive: productVariants.isActive,
+            })
+            .from(productVariants)
+            .innerJoin(products, eq(products.id, productVariants.productId))
+            .where(eq(productVariants.id, targetVarId))
+            .limit(1);
+          if (varRow) {
+            const [unitRow] = await db
+              .select({
+                id: productUnits.id,
+                unitName: productUnits.unitName,
+                barcode: productUnits.barcode,
+                isActive: productUnits.isActive,
+              })
+              .from(productUnits)
+              .where(eq(productUnits.variantId, targetVarId))
+              .orderBy(desc(productUnits.isActive), desc(productUnits.isBaseUnit), asc(productUnits.id))
+              .limit(1);
+            const unitActive = unitRow ? Boolean(unitRow.isActive) : true;
+            const isActive = Boolean(varRow.productActive) && Boolean(varRow.variantActive) && unitActive;
+            const canManage = await resolveCanManage();
+            if (!isActive && !canManage) {
+              throw new TRPCError({ code: "NOT_FOUND", message: appErrorMessage({ what: `«${varRow.productName}» لا يُفتح له عمل تصوير`, why: "المنتج أو بديله أو وحدته معطّل في الكتالوج، والمعطّل لا تُنشأ له مهمّة تصوير", doThis: "اطلب من المدير تفعيل المنتج ووحدته من صفحة المنتجات، ثمّ أعد مسح الباركود" }) });
+            }
+            return {
+              productId: Number(varRow.productId),
+              productName: varRow.productName,
+              variantId: Number(varRow.variantId),
+              variantName: variantDisplayLabel(varRow),
+              unitId: unitRow ? Number(unitRow.id) : 0,
+              unitName: unitRow?.unitName ?? "",
+              unitBarcode: unitRow?.barcode ?? null,
+              isActive,
+              isBundle: Boolean(varRow.isBundle),
+              matchKind: "SKU" as const,
+            };
+          }
+        }
       }
     }
   }
@@ -7245,7 +7387,7 @@ export async function quickBarcodeLookup(
   const rawSearch = typeof barcodeInput === "string" ? "" : (barcodeInput.search ?? "").trim();
 
   if (rawSearch && !rawBarcode.trim() && (inputProductId == null || Number(inputProductId) <= 0)) {
-    const found = await queryStudioProductsInternal(actor, { search: rawSearch });
+    const found = await queryStudioProductsInternal(actor, { search: rawSearch }, { expandVariants: true });
     return {
       found: false as const,
       product: null,
@@ -7843,6 +7985,15 @@ export async function quickSaveBarcodeProductImage(
       }
 
       await assertQuickStudioTargetEligibleTx(tx, actor, input, { lockProduct: true });
+      let resolvedBranchId = actor.branchId ?? null;
+      if (resolvedBranchId == null) {
+        const [actorRow] = await tx
+          .select({ branchId: users.branchId })
+          .from(users)
+          .where(eq(users.id, actor.userId))
+          .limit(1);
+        resolvedBranchId = actorRow?.branchId != null ? Number(actorRow.branchId) : null;
+      }
       const replaceTarget =
         input.replaceImageId != null
           ? await resolveReplaceTargetTx(tx, {
@@ -7916,7 +8067,7 @@ export async function quickSaveBarcodeProductImage(
           productId: input.productId,
           variantId: input.variantId ?? null,
           campaignId: null,
-          branchId: actor.branchId ?? null,
+          branchId: resolvedBranchId,
           sourceContentHash: replaceOriginalSnap?.contentHash ?? original?.hash ?? processed.hash,
           originalObjectKey: replaceTarget ? (replaceOriginalSnap?.objectKey ?? null) : (originalKey ?? processedKey),
           processedObjectKey: processedKey,
@@ -8080,6 +8231,26 @@ export async function quickSaveBarcodeProductImage(
       // قفل صفّ المنتج الأب أولاً وإعادة التحقّق من الأهلية لتسلسل حجز الفتحات حتى حين لا توجد مهمّة نشطة بعد (slot 1).
       await assertQuickStudioTargetEligibleTx(tx, actor, input, { lockProduct: true });
 
+      let resolvedBranchId = actor.branchId ?? null;
+      if (resolvedBranchId == null) {
+        const [actorRow] = await tx
+          .select({ branchId: users.branchId })
+          .from(users)
+          .where(eq(users.id, actor.userId))
+          .limit(1);
+        resolvedBranchId = actorRow?.branchId != null ? Number(actorRow.branchId) : null;
+      }
+      if (resolvedBranchId == null && !canCrossBranches(actor)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر إرسال الصورة للمراجعة",
+            why: "حسابك بلا فرعٍ مُسنَد، ومهمّة المراجعة يجب أن تتبع فرعاً محدداً حتى لا تصبح يتيمة",
+            doThis: "اطلب من مدير النظام ربط حسابك بفرع من صفحة المستخدمين ثم أعد المحاولة",
+          }),
+        });
+      }
+
       let replaceSourceImageId: number | null = null;
       let replaceOriginalSnap: { objectKey: string | null; mime: string | null; contentHash: string } | null = null;
       if (input.replaceImageId != null) {
@@ -8173,7 +8344,7 @@ export async function quickSaveBarcodeProductImage(
           productId: input.productId,
           variantId: input.variantId ?? null,
           campaignId: null,
-          branchId: actor.branchId ?? null,
+          branchId: resolvedBranchId,
           sourceImageId: replaceSourceImageId,
           sourceContentHash: replaceOriginalSnap?.contentHash ?? original?.hash ?? processed.hash,
           originalObjectKey: replaceSourceImageId != null ? (replaceOriginalSnap?.objectKey ?? null) : (originalKey ?? processedKey),

@@ -957,7 +957,7 @@ export function StudioContinuousWorkflow({
                       }
                     }}
                     onScan={(scanned) => handleStartSearch(scanned)}
-                    onSubmit={() => handleStartSearch(barcodeInput)}
+                    onSubmit={(val) => handleStartSearch(val || barcodeInput)}
                     barcode={true}
                     disabled={isQueryLoading}
                     placeholder="امسح الباركود أو اكتبه ثم اضغط Enter..."
