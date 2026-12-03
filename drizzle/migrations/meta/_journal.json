@@ -2766,6 +2766,13 @@
       "when": 1788148896000,
       "tag": "0438_migrate_pos_transfer_wallet_to_card",
       "breakpoints": true
+    },
+    {
+      "idx": 439,
+      "version": "5",
+      "when": 1788148897000,
+      "tag": "0439_hot_path_composite_indexes_and_receipt_generated_cols",
+      "breakpoints": true
     }
   ]
 }

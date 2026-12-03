@@ -844,6 +844,7 @@ export const products = mysqlTable(
     // شاشة «المطلوب توريده» تصفّي بها قبل ضمّ الرصيد السالب.
     backorderIdx: index("idx_product_allow_backorder").on(table.allowBackorder),
     stockUsageIdx: index("idx_product_stock_usage").on(table.stockUsage),
+    activeIdIdx: index("idx_product_active_id").on(table.isActive, table.id),
     // الاستثناءات بنيويّةً لا بالنيّة: الوسم بلا معنى على خدمة/بكج (لا رصيد ذاتيّ لهما)،
     // وخطِرٌ على الأمانة (بيعُ ما لم يُودَع يُنشئ التزاماً كاذباً للمودِع).
     backorderStockedOnlyCheck: check(
@@ -1170,6 +1171,13 @@ export const productUnits = mysqlTable(
     variantIdx: index("idx_unit_variant").on(table.variantId),
     barcodeIdx: index("idx_unit_barcode").on(table.barcode),
     barcodeNormalizedIdx: index("idx_unit_barcode_normalized").on(table.barcodeNormalized),
+    varActBaseConvIdx: index("idx_unit_var_act_base_conv").on(
+      table.variantId,
+      table.isActive,
+      table.isBaseUnit,
+      table.conversionFactor,
+      table.id,
+    ),
   }),
 );
 
@@ -1605,6 +1613,11 @@ export const inventoryMovements = mysqlTable(
       table.branchId,
       table.variantId,
       table.movementType,
+    ),
+    branchVariantDeltaIdx: index("idx_move_branch_variant_delta").on(
+      table.branchId,
+      table.variantId,
+      table.signedDelta,
     ),
   }),
 );
@@ -2154,6 +2167,16 @@ export const shifts = mysqlTable(
       table.shiftType,
       table.userId,
     ),
+    branchOpenedIdx: index("idx_shift_branch_opened").on(
+      table.branchId,
+      table.openedAt,
+      table.id,
+    ),
+    branchStatusClosedIdx: index("idx_shift_branch_status_closed").on(
+      table.branchId,
+      table.status,
+      table.closedAt,
+    ),
   }),
 );
 
@@ -2383,6 +2406,10 @@ export const invoices = mysqlTable(
     // ش٠ (٥/٨، V2): طابور الاستقبال يفلتر على shiftId ويرتّب/يقطع بـid (keyset) — كان تعليق
     // delivery/queries.ts يدّعي أن العمود «مفهرَس» ولا فهرس له فعلاً ⇒ مسح كامل مع نموّ الجدول.
     shiftIdx: index("idx_invoice_shift").on(table.shiftId, table.id),
+    statusDateIdx: index("idx_invoice_status_date").on(
+      table.status,
+      table.invoiceDate,
+    ),
   }),
 );
 
@@ -3394,6 +3421,16 @@ export const receipts = mysqlTable(
     // 0379: التنفيذ المالي فعل مستقل عن إنشاء الطلب واعتماده.
     executedBy: int("executedBy").references(() => users.id),
     executedAt: timestamp("executedAt"),
+    refNorm: varchar("refNorm", { length: 100 }).generatedAlwaysAs(
+      sql.raw("UPPER(TRIM(`referenceNumber`))"),
+      { mode: "stored" },
+    ),
+    cashEventAt: timestamp("cashEventAt").generatedAlwaysAs(
+      sql.raw(
+        "(CASE WHEN `executedAt` IS NOT NULL THEN `executedAt` WHEN `approvedBy` IS NOT NULL AND `approvedAt` IS NOT NULL THEN `approvedAt` ELSE `createdAt` END)",
+      ),
+      { mode: "stored" },
+    ),
   },
   (table) => ({
     invoiceIdx: index("idx_receipt_invoice").on(table.invoiceId),
@@ -3448,6 +3485,30 @@ export const receipts = mysqlTable(
       table.paymentMethod,
       table.createdBy,
       table.createdAt,
+    ),
+    custodyPairIdx: index("idx_receipt_custody_pair").on(
+      table.branchId,
+      table.cashBucket,
+      table.paymentMethod,
+      table.approvalStatus,
+      table.status,
+      table.refNorm,
+      table.amount,
+    ),
+    eventTimelineIdx: index("idx_receipt_event_timeline").on(
+      table.approvalStatus,
+      table.status,
+      table.cashEventAt,
+      table.id,
+    ),
+    bucketEventIdx: index("idx_receipt_bucket_event").on(
+      table.cashBucket,
+      table.paymentMethod,
+      table.approvalStatus,
+      table.status,
+      table.branchId,
+      table.cashEventAt,
+      table.id,
     ),
   }),
 );
@@ -5222,6 +5283,13 @@ export const productImages = mysqlTable(
     // نفس سبب فهرسة مفاتيح المهام: إثبات غياب المرجع قبل الحذف.
     objectKeyIdx: index("idx_pimg_object_key").on(table.objectKey),
     originalKeyIdx: index("idx_pimg_original_key").on(table.originalKey),
+    prodRevPrimSortIdx: index("idx_prod_img_prod_rev_prim_sort").on(
+      table.productId,
+      table.reviewStatus,
+      table.isPrimary,
+      table.sortOrder,
+      table.id,
+    ),
   }),
 );
 
@@ -9639,6 +9707,11 @@ export const idempotencyKeys = mysqlTable(
       table.operation,
       table.createdAt,
     ),
+    opRefIdIdx: index("idx_idem_op_ref_id").on(
+      table.operation,
+      table.refId,
+      table.id,
+    ),
   }),
 );
 
@@ -9736,6 +9809,12 @@ export const auditLogs = mysqlTable(
     ),
     screenPathIdIdx: index("idx_audit_screen_path_id").on(
       table.screenPath,
+      table.id,
+    ),
+    entityActionIdIdx: index("idx_audit_entity_action_id").on(
+      table.entityType,
+      table.action,
+      table.entityId,
       table.id,
     ),
   }),
@@ -14290,6 +14369,11 @@ export const deliveryEvents = mysqlTable(
     consignmentTimeIdx: index("idx_delivery_event_cn_time").on(
       table.consignmentId,
       table.occurredAt,
+    ),
+    consignmentTypeIdIdx: index("idx_delivery_event_cn_type_id").on(
+      table.consignmentId,
+      table.eventType,
+      table.id,
     ),
   }),
 );

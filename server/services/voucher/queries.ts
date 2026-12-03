@@ -15,22 +15,27 @@ import {
   parseExpensePaymentResubmitKey,
 } from "./resubmitLineage";
 
-const resubmitLineageKeySql = sql<string | null>`(
-  SELECT lineageKey.clientRequestId
-  FROM idempotencyKeys AS lineageKey
-  WHERE lineageKey.operation = 'voucher.create'
-    AND lineageKey.refId = ${receipts.id}
-    AND lineageKey.clientRequestId REGEXP '^system-(asset|expense)-resubmit-[1-9][0-9]*-A[1-9][0-9]*$'
-  ORDER BY lineageKey.id DESC
-  LIMIT 1
-)`;
-const resubmitLineageCountSql = sql<number>`(
-  SELECT COUNT(*)
-  FROM idempotencyKeys AS lineageCount
-  WHERE lineageCount.operation = 'voucher.create'
-    AND lineageCount.refId = ${receipts.id}
-    AND lineageCount.clientRequestId REGEXP '^system-(asset|expense)-resubmit-[1-9][0-9]*-A[1-9][0-9]*$'
-)`;
+const RESUBMIT_KEY_SQL_MATCH_RE =
+  /^system-(asset|expense)-resubmit-[1-9][0-9]*-A[1-9][0-9]*$/i;
+
+function asAuditRecord(value: unknown): Record<string, unknown> | null {
+  if (!value) return null;
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  }
+  return typeof value === "object" ? (value as Record<string, unknown>) : null;
+}
+
+function unquoteJsonField(record: Record<string, unknown> | null, field: string): string | null {
+  const val = record?.[field];
+  if (val == null) return null;
+  return typeof val === "string" ? val : String(val);
+}
 
 async function attachResubmitLineage<
   T extends {
@@ -128,18 +133,6 @@ export async function listVouchers(input: ListVouchersInput = {}) {
   const partyCustomer = alias(customers, "voucherListCustomer");
   const partySupplier = alias(suppliers, "voucherListSupplier");
   const partyDelivery = alias(deliveryParties, "voucherListDeliveryParty");
-  // receiptId ليس فريداً بنيوياً في exchangeTransactions. join مباشر يضاعف السند ويشوّه
-  // limit/offset عند وجود أكثر من حركة تاريخية مرتبطة به. نختار أحدث حركة لكل سند داخل
-  // subquery مجمّع، فيبقى الاستعلام واحداً وصفٌ واحدٌ حتماً لكل receipt (بلا N+1).
-  const latestExchangeTxn = db
-    .select({
-      receiptId: exchangeTransactions.receiptId,
-      transactionId: sql<number>`MAX(${exchangeTransactions.id})`.as("transactionId"),
-    })
-    .from(exchangeTransactions)
-    .where(isNotNull(exchangeTransactions.receiptId))
-    .groupBy(exchangeTransactions.receiptId)
-    .as("voucherListLatestExchangeTxn");
   const wheres: any[] = [isNotNull(receipts.voucherNumber)];
   if (input.status) wheres.push(eq(receipts.status, input.status));
   if (input.branchId) wheres.push(eq(receipts.branchId, input.branchId));
@@ -173,7 +166,7 @@ export async function listVouchers(input: ListVouchersInput = {}) {
   if (input.from) wheres.push(gte(receipts.createdAt, localDayStart(input.from)));
   if (input.to) wheres.push(lt(receipts.createdAt, localNextDayStart(input.to)));
 
-  const rows = await db
+  const baseRows = await db
     .select({
       id: receipts.id,
       voucherNumber: receipts.voucherNumber,
@@ -193,7 +186,6 @@ export async function listVouchers(input: ListVouchersInput = {}) {
       createdAt: receipts.createdAt,
       createdBy: receipts.createdBy,
       createdByName: sql<string | null>`COALESCE(${creator.name}, ${creator.username})`,
-      // vouchers-pro:
       voucherCategoryId: receipts.voucherCategoryId,
       counterpartyName: receipts.counterpartyName,
       partyName: sql<string | null>`CASE
@@ -210,48 +202,8 @@ export async function listVouchers(input: ListVouchersInput = {}) {
       approvedAt: receipts.approvedAt,
       signatureHash: receipts.signatureHash,
       cashBucket: receipts.cashBucket,
-      // attachment-upload (٥/٧): ربط الفاتورة — رقم الفاتورة للعرض (بلا استعلام إضافي بالواجهة).
       invoiceId: receipts.invoiceId,
       invoiceNumber: invoices.invoiceNumber,
-      exchangeHouseId: exchangeTransactions.exchangeHouseId,
-      exchangeHouseName: exchangeHouses.name,
-      resubmitClientRequestId: resubmitLineageKeySql,
-      resubmitLineageCount: resubmitLineageCountSql,
-      partyBalanceBefore: sql<string | null>`(
-        SELECT JSON_UNQUOTE(JSON_EXTRACT(alSnap.newValue, '$.balanceBefore'))
-        FROM auditLogs AS alSnap
-        WHERE alSnap.entityType = 'receipt'
-          AND alSnap.entityId = CONVERT(${receipts.id}, CHAR) COLLATE utf8mb4_unicode_ci
-          AND alSnap.action = 'voucher.balanceSnapshot'
-        ORDER BY alSnap.id DESC
-        LIMIT 1
-      )`,
-      partyBalanceAfter: sql<string | null>`(
-        SELECT JSON_UNQUOTE(JSON_EXTRACT(alSnap.newValue, '$.balanceAfter'))
-        FROM auditLogs AS alSnap
-        WHERE alSnap.entityType = 'receipt'
-          AND alSnap.entityId = CONVERT(${receipts.id}, CHAR) COLLATE utf8mb4_unicode_ci
-          AND alSnap.action = 'voucher.balanceSnapshot'
-        ORDER BY alSnap.id DESC
-        LIMIT 1
-      )`,
-      _advanceRefundMark: sql<number | null>`(
-        SELECT alAdv.id
-        FROM auditLogs AS alAdv
-        WHERE alAdv.entityType = 'receipt'
-          AND alAdv.entityId = CONVERT(${receipts.id}, CHAR) COLLATE utf8mb4_unicode_ci
-          AND alAdv.action = ${ADVANCE_REFUND_ACTION}
-        LIMIT 1
-      )`,
-      _storedReceiptPurpose: sql<string | null>`(
-        SELECT JSON_UNQUOTE(JSON_EXTRACT(alPur.newValue, '$.purpose'))
-        FROM auditLogs AS alPur
-        WHERE alPur.entityType = 'receipt'
-          AND alPur.entityId = CONVERT(${receipts.id}, CHAR) COLLATE utf8mb4_unicode_ci
-          AND alPur.action = 'voucher.supplierReceiptPurpose'
-        ORDER BY alPur.id DESC
-        LIMIT 1
-      )`,
     })
     .from(receipts)
     .leftJoin(branches, eq(branches.id, receipts.branchId))
@@ -261,13 +213,134 @@ export async function listVouchers(input: ListVouchersInput = {}) {
     .leftJoin(partyCustomer, and(eq(receipts.partyType, "CUSTOMER"), eq(partyCustomer.id, receipts.partyId)))
     .leftJoin(partySupplier, and(eq(receipts.partyType, "SUPPLIER"), eq(partySupplier.id, receipts.partyId)))
     .leftJoin(partyDelivery, and(eq(receipts.partyType, "OTHER"), eq(partyDelivery.id, receipts.partyId)))
-    .leftJoin(latestExchangeTxn, eq(latestExchangeTxn.receiptId, receipts.id))
-    .leftJoin(exchangeTransactions, eq(exchangeTransactions.id, latestExchangeTxn.transactionId))
-    .leftJoin(exchangeHouses, eq(exchangeHouses.id, exchangeTransactions.exchangeHouseId))
     .where(and(...wheres))
     .orderBy(desc(receipts.id))
     .limit(input.limit ?? 100)
     .offset(input.offset ?? 0);
+
+  if (baseRows.length === 0) return [];
+
+  const pageIds = baseRows.map((r) => Number(r.id));
+  const pageIdStrings = pageIds.map(String);
+
+  const [exchangeRows, lineageKeyRows, auditRows] = await Promise.all([
+    db
+      .select({
+        receiptId: exchangeTransactions.receiptId,
+        exchangeHouseId: exchangeTransactions.exchangeHouseId,
+        exchangeHouseName: exchangeHouses.name,
+      })
+      .from(exchangeTransactions)
+      .leftJoin(exchangeHouses, eq(exchangeHouses.id, exchangeTransactions.exchangeHouseId))
+      .where(inArray(exchangeTransactions.receiptId, pageIds))
+      .orderBy(desc(exchangeTransactions.id)),
+    db
+      .select({
+        refId: idempotencyKeys.refId,
+        clientRequestId: idempotencyKeys.clientRequestId,
+      })
+      .from(idempotencyKeys)
+      .where(
+        and(
+          eq(idempotencyKeys.operation, "voucher.create"),
+          inArray(idempotencyKeys.refId, pageIds),
+        ),
+      )
+      .orderBy(desc(idempotencyKeys.id)),
+    db
+      .select({
+        id: auditLogs.id,
+        entityId: auditLogs.entityId,
+        action: auditLogs.action,
+        newValue: auditLogs.newValue,
+      })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.entityType, "receipt"),
+          inArray(auditLogs.action, [
+            "voucher.balanceSnapshot",
+            ADVANCE_REFUND_ACTION,
+            "voucher.supplierReceiptPurpose",
+          ]),
+          inArray(auditLogs.entityId, pageIdStrings),
+        ),
+      )
+      .orderBy(desc(auditLogs.id)),
+  ]);
+
+  const exchangeByReceiptId = new Map<
+    number,
+    { exchangeHouseId: number | null; exchangeHouseName: string | null }
+  >();
+  for (const ex of exchangeRows) {
+    if (ex.receiptId == null) continue;
+    const rid = Number(ex.receiptId);
+    if (!exchangeByReceiptId.has(rid)) {
+      exchangeByReceiptId.set(rid, {
+        exchangeHouseId: ex.exchangeHouseId != null ? Number(ex.exchangeHouseId) : null,
+        exchangeHouseName: ex.exchangeHouseName ?? null,
+      });
+    }
+  }
+
+  const lineageByReceiptId = new Map<
+    number,
+    { clientRequestId: string | null; count: number }
+  >();
+  for (const lk of lineageKeyRows) {
+    if (!RESUBMIT_KEY_SQL_MATCH_RE.test(lk.clientRequestId)) continue;
+    const rid = Number(lk.refId);
+    const existing = lineageByReceiptId.get(rid);
+    if (!existing) {
+      lineageByReceiptId.set(rid, { clientRequestId: lk.clientRequestId, count: 1 });
+    } else {
+      existing.count += 1;
+    }
+  }
+
+  const balanceByReceiptId = new Map<string, { before: string | null; after: string | null }>();
+  const advanceRefundMarkSet = new Set<string>();
+  const storedPurposeByReceiptId = new Map<string, string | null>();
+  for (const al of auditRows) {
+    const eid = al.entityId;
+    if (!eid) continue;
+    if (al.action === "voucher.balanceSnapshot") {
+      if (!balanceByReceiptId.has(eid)) {
+        const rec = asAuditRecord(al.newValue);
+        balanceByReceiptId.set(eid, {
+          before: unquoteJsonField(rec, "balanceBefore"),
+          after: unquoteJsonField(rec, "balanceAfter"),
+        });
+      }
+    } else if (al.action === ADVANCE_REFUND_ACTION) {
+      advanceRefundMarkSet.add(eid);
+    } else if (al.action === "voucher.supplierReceiptPurpose") {
+      if (!storedPurposeByReceiptId.has(eid)) {
+        const rec = asAuditRecord(al.newValue);
+        storedPurposeByReceiptId.set(eid, unquoteJsonField(rec, "purpose"));
+      }
+    }
+  }
+
+  const rows = baseRows.map((r) => {
+    const rid = Number(r.id);
+    const ridStr = String(rid);
+    const ex = exchangeByReceiptId.get(rid);
+    const lin = lineageByReceiptId.get(rid);
+    const bal = balanceByReceiptId.get(ridStr);
+    return {
+      ...r,
+      exchangeHouseId: ex?.exchangeHouseId ?? null,
+      exchangeHouseName: ex?.exchangeHouseName ?? null,
+      resubmitClientRequestId: lin?.clientRequestId ?? null,
+      resubmitLineageCount: lin?.count ?? 0,
+      partyBalanceBefore: bal?.before ?? null,
+      partyBalanceAfter: bal?.after ?? null,
+      _advanceRefundMark: advanceRefundMarkSet.has(ridStr) ? 1 : null,
+      _storedReceiptPurpose: storedPurposeByReceiptId.get(ridStr) ?? null,
+    };
+  });
   const withLineage = await attachResubmitLineage(db, rows);
   return withLineage.map(({ _advanceRefundMark, _storedReceiptPurpose, ...r }) => ({
     ...r,

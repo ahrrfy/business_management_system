@@ -4,7 +4,6 @@ import { appErrorMessage } from "@shared/errors";
 import { getDb } from "../../db";
 import { money, toDbMoney } from "../money";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "../cash/cashAvailability";
-import { receiptCashEventAtSql } from "../cash/cashEventAt";
 import { isPotentialCashCustodyRecipient } from "../cash/custodyBlindCount";
 import { PAY_METHOD_AR, isCashier, rowsOf } from "./helpers";
 import {
@@ -100,12 +99,12 @@ export async function getRecentMovements(
     effectiveBranch != null ? sql`AND e.branchId = ${effectiveBranch}` : sql``;
   // زمن الحركة النقدية = approvedAt لطلبات اعتماد فصل المهام، وcreatedAt للحركات الفورية.
   // طلب D1 اعتُمِد D2 يجب أن يظهر في D2، لا بأثر رجعي في يوم إنشائه.
-  const receiptCashEventAt = receiptCashEventAtSql("r");
+  const innerLimit = limit + offset;
   const fromFilterR = input.from
-    ? sql`AND ${receiptCashEventAt} >= ${input.from}`
+    ? sql`AND r.cashEventAt >= ${input.from}`
     : sql``;
   const toFilterR = input.to
-    ? sql`AND ${receiptCashEventAt} < DATE_ADD(${input.to}, INTERVAL 1 DAY)`
+    ? sql`AND r.cashEventAt < DATE_ADD(${input.to}, INTERVAL 1 DAY)`
     : sql``;
   const fromFilterE = input.from
     ? sql`AND e.createdAt >= ${input.from}`
@@ -172,8 +171,16 @@ export async function getRecentMovements(
         AND r.paymentMethod = 'CASH'
         AND r.cashBucket = 'DRAWER'
         AND (
-          UPPER(TRIM(r.referenceNumber)) LIKE 'CH-%'
-          OR UPPER(TRIM(r.referenceNumber)) LIKE 'CD-%'
+          r.refNorm LIKE 'CH-%'
+          OR r.refNorm LIKE 'CD-%'
+        )
+        AND r.branchId = ${scope.actorBranchId}
+        AND (r.createdBy IS NULL OR r.createdBy <> ${scope.userId})
+        AND NOT EXISTS (
+          SELECT 1
+          FROM shifts s_bc
+          WHERE s_bc.id = r.shiftId
+            AND s_bc.userId = ${scope.userId}
         )
         AND EXISTS (
           SELECT 1
@@ -189,19 +196,16 @@ export async function getRecentMovements(
           WHERE custodyEvidence.receiptId = r.id
             AND custodyEvidence.entryType IN ('CASH_TRANSFER_OUT', 'CASH_HANDOVER')
         ) = 1
-        AND r.branchId = ${scope.actorBranchId}
-        AND (r.createdBy IS NULL OR r.createdBy <> ${scope.userId})
-        AND (s.userId IS NULL OR s.userId <> ${scope.userId})
         AND EXISTS (
           SELECT 1
           FROM receipts pendingCustody
           WHERE pendingCustody.branchId = r.branchId
-            AND UPPER(TRIM(pendingCustody.referenceNumber)) = UPPER(TRIM(r.referenceNumber))
-            AND pendingCustody.direction = 'IN'
-            AND pendingCustody.paymentMethod = 'CASH'
             AND pendingCustody.cashBucket = 'TREASURY'
-            AND pendingCustody.receiptStatus = 'PENDING'
+            AND pendingCustody.paymentMethod = 'CASH'
             AND pendingCustody.receiptApprovalStatus = 'APPROVED'
+            AND pendingCustody.receiptStatus = 'PENDING'
+            AND pendingCustody.refNorm = r.refNorm
+            AND pendingCustody.direction = 'IN'
             AND pendingCustody.voucherNumber IS NULL
             AND pendingCustody.invoiceId IS NULL
             AND pendingCustody.workOrderId IS NULL
@@ -259,8 +263,22 @@ export async function getRecentMovements(
           ex.costCenter AS costCenter,
           (SELECT ae.id FROM accountingEntries ae WHERE ae.receiptId = r.id ORDER BY ae.id DESC LIMIT 1) AS ledgerEntryId,
           COALESCE(ex.expenseDate, r.voucherDate, DATE(r.createdAt)) AS documentDate,
-          ${receiptCashEventAt} AS createdAt
-        FROM receipts r
+          r.cashEventAt AS createdAt
+        FROM (
+          SELECT r.id
+          FROM receipts r
+          WHERE r.receiptApprovalStatus = 'APPROVED'
+            AND r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
+            ${branchFilterR}
+            ${fromFilterR}
+            ${toFilterR}
+            ${bucketFilterR}
+            ${ownShiftR}
+            ${blindCountFilterR}
+          ORDER BY r.cashEventAt DESC, r.id DESC
+          LIMIT ${innerLimit}
+        ) top_r
+        INNER JOIN receipts r ON r.id = top_r.id
         LEFT JOIN branches b ON b.id = r.branchId
         LEFT JOIN expenses ex ON ex.receiptId = r.id
         LEFT JOIN users cu ON cu.id = r.createdBy
@@ -271,14 +289,8 @@ export async function getRecentMovements(
         LEFT JOIN users au ON au.id = r.approvedBy
         LEFT JOIN shifts s ON s.id = r.shiftId
         LEFT JOIN users su ON su.id = s.userId
-        WHERE r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
-          AND r.receiptApprovalStatus = 'APPROVED'
-          ${branchFilterR}
-          ${fromFilterR}
-          ${toFilterR}
-          ${bucketFilterR}
-          ${ownShiftR}
-          ${blindCountFilterR}
+        ORDER BY r.cashEventAt DESC, r.id DESC
+        LIMIT ${innerLimit}
       )
       UNION ALL
       (
@@ -320,22 +332,28 @@ export async function getRecentMovements(
           (SELECT ae.id FROM accountingEntries ae WHERE ae.dedupeKey = CONCAT(e.expenseStockReason, ':', e.id) ORDER BY ae.id DESC LIMIT 1) AS ledgerEntryId,
           e.expenseDate AS documentDate,
           e.createdAt AS createdAt
-        FROM expenses e
+        FROM (
+          SELECT e.id
+          FROM expenses e
+          WHERE e.expenseStatus = 'ACTIVE'
+            AND e.receiptId IS NULL
+            ${branchFilterE}
+            ${fromFilterE}
+            ${toFilterE}
+            ${bucketFilterE}
+            ${ownShiftE}
+          ORDER BY e.createdAt DESC, e.id DESC
+          LIMIT ${innerLimit}
+        ) top_e
+        INNER JOIN expenses e ON e.id = top_e.id
         LEFT JOIN branches b ON b.id = e.branchId
         LEFT JOIN users cu ON cu.id = e.createdBy
         LEFT JOIN shifts s ON s.id = e.shiftId
         LEFT JOIN users su ON su.id = s.userId
-        WHERE e.expenseStatus = 'ACTIVE'
-          -- Cash expenses already appear through their linked receipt above.
-          -- Keep only non-cash/stock expenses that have no receipt.
-          AND e.receiptId IS NULL
-          ${branchFilterE}
-          ${fromFilterE}
-          ${toFilterE}
-          ${bucketFilterE}
-          ${ownShiftE}
+        ORDER BY e.createdAt DESC, e.id DESC
+        LIMIT ${innerLimit}
       )
-      ORDER BY createdAt DESC
+      ORDER BY createdAt DESC, rawId DESC
       LIMIT ${limit} OFFSET ${offset}
     `),
   );

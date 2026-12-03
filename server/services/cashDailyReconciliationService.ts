@@ -10,7 +10,6 @@ import {
   gte,
   inArray,
   lt,
-  notInArray,
   or,
   sql,
 } from "drizzle-orm";
@@ -41,7 +40,6 @@ import {
   lockCashSourceForUpdate,
   MATERIALIZED_RECEIPT_STATUS_SQL,
 } from "./cash/cashAvailability";
-import { cashEventAtSql, receiptCashEventAtSql } from "./cash/cashEventAt";
 import { SHIFT_FLOAT_CONTRACT_CUTOFF } from "./cash/shiftFloatContract";
 import {
   validateCashBreakdown,
@@ -198,28 +196,32 @@ function assertBranchScope(actor: Actor, branchId: number) {
   }
 }
 
-export async function buildDailyCashEvidenceTx(
+async function buildDailyCashEvidencePairTx(
   tx: Tx,
   branchId: number,
   businessDate: string,
   options?: { excludeReceiptIds?: number[] },
-): Promise<Evidence> {
+): Promise<{ fullEvidence: Evidence; filteredEvidence: Evidence }> {
   const { start, endExclusive } = utcDayRange(businessDate, businessDate);
   const today = businessDate === todayUtcDate();
-  const treasuryCashEventAt = cashEventAtSql({
-    executedAt: receipts.executedAt,
-    approvedBy: receipts.approvedBy,
-    createdBy: receipts.createdBy,
-    approvedAt: receipts.approvedAt,
-    createdAt: receipts.createdAt,
-  });
+  const excludedSet = new Set<number>(
+    (options?.excludeReceiptIds ?? []).map(Number),
+  );
+  const hasExclusions = excludedSet.size > 0;
 
-  const treasuryHash = createHash("sha256");
+  const fullTreasuryHash = createHash("sha256");
+  let fullTreasuryReceiptCount = 0;
+  let fullTreasuryFirstReceiptId = 0;
+  let fullTreasuryLastReceiptId = 0;
+  let fullExpected = money(0);
+
+  const filteredTreasuryHash = hasExclusions ? createHash("sha256") : null;
+  let filteredTreasuryReceiptCount = 0;
+  let filteredTreasuryFirstReceiptId = 0;
+  let filteredTreasuryLastReceiptId = 0;
+  let filteredExpected = money(0);
+
   let treasuryCursor = 0;
-  let treasuryReceiptCount = 0;
-  let treasuryFirstReceiptId = 0;
-  let treasuryLastReceiptId = 0;
-  let expected = money(0);
   while (true) {
     const page = await tx
       .select({
@@ -236,11 +238,8 @@ export async function buildDailyCashEvidenceTx(
           eq(receipts.paymentMethod, "CASH"),
           eq(receipts.approvalStatus, "APPROVED"),
           or(eq(receipts.status, "COMPLETED"), eq(receipts.status, "REVERSED")),
-          lt(treasuryCashEventAt, endExclusive),
+          lt(receipts.cashEventAt, endExclusive),
           gt(receipts.id, treasuryCursor),
-          ...(options?.excludeReceiptIds?.length
-            ? [notInArray(receipts.id, options.excludeReceiptIds)]
-            : []),
         ),
       )
       .orderBy(asc(receipts.id))
@@ -248,21 +247,41 @@ export async function buildDailyCashEvidenceTx(
     if (page.length === 0) break;
     for (const row of page) {
       const id = Number(row.id);
-      if (treasuryFirstReceiptId === 0) treasuryFirstReceiptId = id;
-      treasuryLastReceiptId = id;
-      treasuryReceiptCount += 1;
-      expected =
+      const serialized = JSON.stringify([
+        id,
+        row.direction,
+        row.amount,
+        row.status,
+      ]);
+      if (fullTreasuryFirstReceiptId === 0) fullTreasuryFirstReceiptId = id;
+      fullTreasuryLastReceiptId = id;
+      fullTreasuryReceiptCount += 1;
+      fullExpected =
         row.direction === "IN"
-          ? expected.plus(row.amount)
-          : expected.minus(row.amount);
-      treasuryHash.update(
-        JSON.stringify([id, row.direction, row.amount, row.status]),
-      );
-      treasuryHash.update("\n");
+          ? fullExpected.plus(row.amount)
+          : fullExpected.minus(row.amount);
+      fullTreasuryHash.update(serialized);
+      fullTreasuryHash.update("\n");
+
+      if (filteredTreasuryHash && !excludedSet.has(id)) {
+        if (filteredTreasuryFirstReceiptId === 0)
+          filteredTreasuryFirstReceiptId = id;
+        filteredTreasuryLastReceiptId = id;
+        filteredTreasuryReceiptCount += 1;
+        filteredExpected =
+          row.direction === "IN"
+            ? filteredExpected.plus(row.amount)
+            : filteredExpected.minus(row.amount);
+        filteredTreasuryHash.update(serialized);
+        filteredTreasuryHash.update("\n");
+      }
+      treasuryCursor = id;
     }
-    treasuryCursor = treasuryLastReceiptId;
   }
-  const treasuryDigest = treasuryHash.digest("hex");
+  const fullTreasuryDigest = fullTreasuryHash.digest("hex");
+  const filteredTreasuryDigest = filteredTreasuryHash
+    ? filteredTreasuryHash.digest("hex")
+    : fullTreasuryDigest;
 
   const dayShifts = await tx
     .select({
@@ -379,14 +398,28 @@ export async function buildDailyCashEvidenceTx(
           MAX(target.amount) AS amount,
           MAX(target.referenceNumber) AS referenceNumber
         FROM receipts source
+        INNER JOIN (
+          SELECT
+            receiptId,
+            MAX(branchId) AS branchId,
+            MAX(amount) AS amount
+          FROM accountingEntries
+          WHERE entryType IN ('CASH_TRANSFER_OUT', 'CASH_HANDOVER')
+            AND receiptId IS NOT NULL
+          GROUP BY receiptId
+          HAVING COUNT(*) = 1
+        ) sourceEvidence
+          ON sourceEvidence.receiptId = source.id
+          AND sourceEvidence.branchId = source.branchId
+          AND sourceEvidence.amount = source.amount
         INNER JOIN receipts target
           ON target.branchId = source.branchId
-          AND UPPER(TRIM(target.referenceNumber)) = UPPER(TRIM(source.referenceNumber))
+          AND target.cashBucket = 'TREASURY'
+          AND target.paymentMethod = 'CASH'
+          AND target.receiptApprovalStatus = 'APPROVED'
+          AND target.refNorm = source.refNorm
           AND target.amount = source.amount
           AND target.direction = 'IN'
-          AND target.paymentMethod = 'CASH'
-          AND target.cashBucket = 'TREASURY'
-          AND target.receiptApprovalStatus = 'APPROVED'
           AND target.voucherNumber IS NULL
           AND target.invoiceId IS NULL
           AND target.workOrderId IS NULL
@@ -401,31 +434,17 @@ export async function buildDailyCashEvidenceTx(
           AND source.cashBucket = 'DRAWER'
           AND source.receiptStatus = 'COMPLETED'
           AND source.receiptApprovalStatus = 'APPROVED'
-          AND ${receiptCashEventAtSql("source")} < ${endExclusive}
+          AND source.cashEventAt < ${endExclusive}
           AND source.id > ${pendingCursor}
           AND (
-            UPPER(TRIM(source.referenceNumber)) LIKE 'CH-%'
-            OR UPPER(TRIM(source.referenceNumber)) LIKE 'CD-%'
+            source.refNorm LIKE 'CH-%'
+            OR source.refNorm LIKE 'CD-%'
           )
-          AND EXISTS (
-            SELECT 1
-            FROM accountingEntries sourceEntry
-            WHERE sourceEntry.receiptId = source.id
-              AND sourceEntry.entryType IN ('CASH_TRANSFER_OUT', 'CASH_HANDOVER')
-              AND sourceEntry.branchId = source.branchId
-              AND sourceEntry.amount = source.amount
-          )
-          AND (
-            SELECT COUNT(*)
-            FROM accountingEntries sourceEntry
-            WHERE sourceEntry.receiptId = source.id
-              AND sourceEntry.entryType IN ('CASH_TRANSFER_OUT', 'CASH_HANDOVER')
-          ) = 1
         GROUP BY source.id
         HAVING COUNT(DISTINCT target.id) = 1
           AND MAX(CASE
             WHEN target.receiptStatus = 'PENDING'
-              OR ${receiptCashEventAtSql("target")} >= ${endExclusive}
+              OR target.cashEventAt >= ${endExclusive}
             THEN 1 ELSE 0
           END) = 1
         ORDER BY source.id ASC
@@ -488,11 +507,11 @@ export async function buildDailyCashEvidenceTx(
     AND received.direction = 'IN'
     AND received.paymentMethod = 'CASH'
     AND received.cashBucket = 'TREASURY'
-    AND UPPER(TRIM(received.referenceNumber)) = UPPER(TRIM(t.transferNumber))
+    AND received.refNorm = UPPER(TRIM(t.transferNumber))
     AND received.amount = t.amount
     AND received.receiptStatus = 'COMPLETED'
     AND received.receiptApprovalStatus = 'APPROVED'
-    AND ${receiptCashEventAtSql("received")} < ${endExclusive}
+    AND received.cashEventAt < ${endExclusive}
     AND EXISTS (
       SELECT 1
       FROM accountingEntries receivedEntry
@@ -524,11 +543,11 @@ export async function buildDailyCashEvidenceTx(
     AND reversal.direction = 'IN'
     AND reversal.paymentMethod = 'CASH'
     AND reversal.cashBucket = 'TREASURY'
-    AND UPPER(TRIM(reversal.referenceNumber)) = CONCAT('CANCEL-', UPPER(TRIM(t.transferNumber)))
+    AND reversal.refNorm = CONCAT('CANCEL-', UPPER(TRIM(t.transferNumber)))
     AND reversal.amount = t.amount
     AND reversal.receiptStatus = 'COMPLETED'
     AND reversal.receiptApprovalStatus = 'APPROVED'
-    AND ${receiptCashEventAtSql("reversal")} < ${endExclusive}
+    AND reversal.cashEventAt < ${endExclusive}
     AND EXISTS (
       SELECT 1
       FROM accountingEntries reversalEntry
@@ -555,16 +574,16 @@ export async function buildDailyCashEvidenceTx(
         (
           t.fromBranchId = ${branchId}
           AND (
-            ${receiptCashEventAtSql("sent")} < ${endExclusive}
+            sent.cashEventAt < ${endExclusive}
             OR (
               t.reversalReceiptId IS NOT NULL
-              AND ${receiptCashEventAtSql("reversal")} < ${endExclusive}
+              AND reversal.cashEventAt < ${endExclusive}
             )
           )
         )
         OR (
           t.toBranchId = ${branchId}
-          AND ${receiptCashEventAtSql("sent")} < ${endExclusive}
+          AND sent.cashEventAt < ${endExclusive}
         )
       )
       AND NOT COALESCE((
@@ -573,11 +592,11 @@ export async function buildDailyCashEvidenceTx(
         AND sent.direction = 'OUT'
         AND sent.paymentMethod = 'CASH'
         AND sent.cashBucket = 'TREASURY'
-        AND UPPER(TRIM(sent.referenceNumber)) = UPPER(TRIM(t.transferNumber))
+        AND sent.refNorm = UPPER(TRIM(t.transferNumber))
         AND sent.amount = t.amount
         AND sent.receiptStatus = 'COMPLETED'
         AND sent.receiptApprovalStatus = 'APPROVED'
-        AND ${receiptCashEventAtSql("sent")} < ${endExclusive}
+        AND sent.cashEventAt < ${endExclusive}
         AND EXISTS (
           SELECT 1
           FROM accountingEntries sentEntry
@@ -593,17 +612,17 @@ export async function buildDailyCashEvidenceTx(
           WHERE sentEntryCount.receiptId = sent.id
             AND sentEntryCount.createdAt < ${endExclusive}
         ) = CASE WHEN t.receivedReceiptId IS NOT NULL
-          AND ${receiptCashEventAtSql("received")} < ${endExclusive} THEN 2 ELSE 1 END
+          AND received.cashEventAt < ${endExclusive} THEN 2 ELSE 1 END
         AND (${validReceivedTransferAtCutoff} OR ${validReversalTransferAtCutoff})
         AND NOT (${validReceivedTransferAtCutoff} AND ${validReversalTransferAtCutoff})
         AND (
           t.receivedReceiptId IS NULL
-          OR ${receiptCashEventAtSql("received")} >= ${endExclusive}
+          OR received.cashEventAt >= ${endExclusive}
           OR ${validReceivedTransferAtCutoff}
         )
         AND (
           t.reversalReceiptId IS NULL
-          OR ${receiptCashEventAtSql("reversal")} >= ${endExclusive}
+          OR reversal.cashEventAt >= ${endExclusive}
           OR ${validReversalTransferAtCutoff}
         )
       ), 0)
@@ -615,14 +634,29 @@ export async function buildDailyCashEvidenceTx(
     FROM (
       SELECT source.id AS receiptId
       FROM receipts source
+      INNER JOIN (
+        SELECT
+          receiptId,
+          MAX(branchId) AS branchId,
+          MAX(amount) AS amount,
+          MAX(entryType) AS entryType
+        FROM accountingEntries
+        WHERE entryType IN ('CASH_TRANSFER_OUT', 'CASH_HANDOVER')
+          AND receiptId IS NOT NULL
+        GROUP BY receiptId
+        HAVING COUNT(*) = 1
+      ) sourceEvidence
+        ON sourceEvidence.receiptId = source.id
+        AND sourceEvidence.branchId = source.branchId
+        AND sourceEvidence.amount = source.amount
       LEFT JOIN receipts target
         ON target.branchId = source.branchId
-        AND UPPER(TRIM(target.referenceNumber)) = UPPER(TRIM(source.referenceNumber))
+        AND target.cashBucket = 'TREASURY'
+        AND target.paymentMethod = 'CASH'
+        AND target.receiptApprovalStatus = 'APPROVED'
+        AND target.refNorm = source.refNorm
         AND target.amount = source.amount
         AND target.direction = 'IN'
-        AND target.paymentMethod = 'CASH'
-        AND target.cashBucket = 'TREASURY'
-        AND target.receiptApprovalStatus = 'APPROVED'
         AND target.voucherNumber IS NULL
         AND target.invoiceId IS NULL
         AND target.workOrderId IS NULL
@@ -631,79 +665,66 @@ export async function buildDailyCashEvidenceTx(
           target.receiptStatus = 'PENDING'
           OR target.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
         )
-        AND (
-          target.receiptStatus = 'PENDING'
-          OR ${receiptCashEventAtSql("target")} >= ${endExclusive}
-          OR EXISTS (
-            SELECT 1
-            FROM accountingEntries sourceHandoverEntry
-            WHERE sourceHandoverEntry.receiptId = source.id
-              AND sourceHandoverEntry.entryType = 'CASH_HANDOVER'
-              AND sourceHandoverEntry.branchId = source.branchId
-              AND sourceHandoverEntry.amount = source.amount
-          )
-          OR (
-            EXISTS (
-              SELECT 1
-              FROM accountingEntries sourceTransferEntry
-              WHERE sourceTransferEntry.receiptId = source.id
-                AND sourceTransferEntry.entryType = 'CASH_TRANSFER_OUT'
-                AND sourceTransferEntry.branchId = source.branchId
-                AND sourceTransferEntry.amount = source.amount
-            )
-            AND (
-              EXISTS (
-                SELECT 1
-                FROM accountingEntries targetEntry
-                WHERE targetEntry.receiptId = target.id
-                  AND targetEntry.entryType = 'CASH_TRANSFER_IN'
-                  AND targetEntry.dedupeKey = CONCAT('CASH_CUSTODY_ACCEPT:', target.id)
-                  AND targetEntry.branchId = target.branchId
-                  AND targetEntry.amount = target.amount
-              )
-              OR EXISTS (
-                SELECT 1
-                FROM cashVarianceCases cvc
-                INNER JOIN cashVarianceCaseEvents cvce
-                  ON cvce.caseId = cvc.id
-                  AND cvce.cashVarianceEventType = 'APPROVED'
-                INNER JOIN accountingEntries cvEntry
-                  ON cvEntry.id = cvce.accountingEntryId
-                  AND cvEntry.dedupeKey = CONCAT('CASH_VARIANCE:', cvc.id)
-                WHERE cvc.cashVarianceSourceType = 'CUSTODY'
-                  AND cvc.custodyReceiptId = target.id
-                  AND cvc.branchId = target.branchId
-              )
-            )
-          )
-        )
+      LEFT JOIN (
+        SELECT
+          receiptId,
+          branchId,
+          amount
+        FROM accountingEntries
+        WHERE entryType = 'CASH_TRANSFER_IN'
+          AND receiptId IS NOT NULL
+          AND dedupeKey = CONCAT('CASH_CUSTODY_ACCEPT:', receiptId)
+        GROUP BY receiptId, branchId, amount
+      ) targetAccept
+        ON targetAccept.receiptId = target.id
+        AND targetAccept.branchId = target.branchId
+        AND targetAccept.amount = target.amount
+      LEFT JOIN (
+        SELECT
+          cvc.custodyReceiptId AS receiptId,
+          cvc.branchId AS branchId
+        FROM cashVarianceCases cvc
+        INNER JOIN cashVarianceCaseEvents cvce
+          ON cvce.caseId = cvc.id
+          AND cvce.cashVarianceEventType = 'APPROVED'
+        INNER JOIN accountingEntries cvEntry
+          ON cvEntry.id = cvce.accountingEntryId
+          AND cvEntry.dedupeKey = CONCAT('CASH_VARIANCE:', cvc.id)
+        WHERE cvc.cashVarianceSourceType = 'CUSTODY'
+          AND cvc.custodyReceiptId IS NOT NULL
+        GROUP BY cvc.custodyReceiptId, cvc.branchId
+      ) targetVariance
+        ON targetVariance.receiptId = target.id
+        AND targetVariance.branchId = target.branchId
       WHERE source.branchId = ${branchId}
         AND source.direction = 'OUT'
         AND source.paymentMethod = 'CASH'
         AND source.cashBucket = 'DRAWER'
         AND source.receiptStatus = 'COMPLETED'
         AND source.receiptApprovalStatus = 'APPROVED'
-        AND ${receiptCashEventAtSql("source")} < ${endExclusive}
+        AND source.cashEventAt < ${endExclusive}
         AND (
-          UPPER(TRIM(source.referenceNumber)) LIKE 'CH-%'
-          OR UPPER(TRIM(source.referenceNumber)) LIKE 'CD-%'
+          source.refNorm LIKE 'CH-%'
+          OR source.refNorm LIKE 'CD-%'
         )
-        AND EXISTS (
-          SELECT 1
-          FROM accountingEntries sourceEntry
-          WHERE sourceEntry.receiptId = source.id
-            AND sourceEntry.entryType IN ('CASH_TRANSFER_OUT', 'CASH_HANDOVER')
-            AND sourceEntry.branchId = source.branchId
-            AND sourceEntry.amount = source.amount
-        )
-        AND (
-          SELECT COUNT(*)
-          FROM accountingEntries sourceEntry
-          WHERE sourceEntry.receiptId = source.id
-            AND sourceEntry.entryType IN ('CASH_TRANSFER_OUT', 'CASH_HANDOVER')
-        ) = 1
       GROUP BY source.id
-      HAVING COUNT(DISTINCT target.id) <> 1
+      HAVING COUNT(DISTINCT CASE
+        WHEN target.id IS NOT NULL
+          AND (
+            target.receiptStatus = 'PENDING'
+            OR target.cashEventAt >= ${endExclusive}
+            OR sourceEvidence.entryType = 'CASH_HANDOVER'
+            OR (
+              sourceEvidence.entryType = 'CASH_TRANSFER_OUT'
+              AND (
+                targetAccept.receiptId IS NOT NULL
+                OR targetVariance.receiptId IS NOT NULL
+              )
+            )
+          )
+        THEN target.id
+        ELSE NULL
+      END) <> 1
 
       UNION ALL
 
@@ -711,17 +732,17 @@ export async function buildDailyCashEvidenceTx(
       FROM receipts target
       LEFT JOIN receipts source
         ON source.branchId = target.branchId
-        AND UPPER(TRIM(source.referenceNumber)) = UPPER(TRIM(target.referenceNumber))
+        AND source.cashBucket = 'DRAWER'
+        AND source.paymentMethod = 'CASH'
+        AND source.receiptApprovalStatus = 'APPROVED'
+        AND source.receiptStatus = 'COMPLETED'
+        AND source.refNorm = target.refNorm
         AND source.amount = target.amount
         AND source.direction = 'OUT'
-        AND source.paymentMethod = 'CASH'
-        AND source.cashBucket = 'DRAWER'
-        AND source.receiptStatus = 'COMPLETED'
-        AND source.receiptApprovalStatus = 'APPROVED'
-        AND ${receiptCashEventAtSql("source")} < ${endExclusive}
+        AND source.cashEventAt < ${endExclusive}
         AND (
-          UPPER(TRIM(source.referenceNumber)) LIKE 'CH-%'
-          OR UPPER(TRIM(source.referenceNumber)) LIKE 'CD-%'
+          source.refNorm LIKE 'CH-%'
+          OR source.refNorm LIKE 'CD-%'
         )
       LEFT JOIN (
         SELECT
@@ -731,12 +752,44 @@ export async function buildDailyCashEvidenceTx(
           MAX(entryType) AS entryType
         FROM accountingEntries
         WHERE entryType IN ('CASH_TRANSFER_OUT', 'CASH_HANDOVER')
+          AND receiptId IS NOT NULL
         GROUP BY receiptId
         HAVING COUNT(*) = 1
       ) sourceEvidence
         ON sourceEvidence.receiptId = source.id
         AND sourceEvidence.branchId = source.branchId
         AND sourceEvidence.amount = source.amount
+      LEFT JOIN (
+        SELECT
+          receiptId,
+          branchId,
+          amount
+        FROM accountingEntries
+        WHERE entryType = 'CASH_TRANSFER_IN'
+          AND receiptId IS NOT NULL
+          AND dedupeKey = CONCAT('CASH_CUSTODY_ACCEPT:', receiptId)
+        GROUP BY receiptId, branchId, amount
+      ) targetAccept
+        ON targetAccept.receiptId = target.id
+        AND targetAccept.branchId = target.branchId
+        AND targetAccept.amount = target.amount
+      LEFT JOIN (
+        SELECT
+          cvc.custodyReceiptId AS receiptId,
+          cvc.branchId AS branchId
+        FROM cashVarianceCases cvc
+        INNER JOIN cashVarianceCaseEvents cvce
+          ON cvce.caseId = cvc.id
+          AND cvce.cashVarianceEventType = 'APPROVED'
+        INNER JOIN accountingEntries cvEntry
+          ON cvEntry.id = cvce.accountingEntryId
+          AND cvEntry.dedupeKey = CONCAT('CASH_VARIANCE:', cvc.id)
+        WHERE cvc.cashVarianceSourceType = 'CUSTODY'
+          AND cvc.custodyReceiptId IS NOT NULL
+        GROUP BY cvc.custodyReceiptId, cvc.branchId
+      ) targetVariance
+        ON targetVariance.receiptId = target.id
+        AND targetVariance.branchId = target.branchId
       WHERE target.branchId = ${branchId}
         AND target.direction = 'IN'
         AND target.paymentMethod = 'CASH'
@@ -747,14 +800,14 @@ export async function buildDailyCashEvidenceTx(
         AND target.workOrderId IS NULL
         AND target.reservationId IS NULL
         AND (
-          UPPER(TRIM(target.referenceNumber)) LIKE 'CH-%'
-          OR UPPER(TRIM(target.referenceNumber)) LIKE 'CD-%'
+          target.refNorm LIKE 'CH-%'
+          OR target.refNorm LIKE 'CD-%'
         )
         AND (
           (target.receiptStatus = 'PENDING' AND target.createdAt < ${endExclusive})
           OR (
             target.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
-            AND ${receiptCashEventAtSql("target")} < ${endExclusive}
+            AND target.cashEventAt < ${endExclusive}
           )
         )
       GROUP BY target.id
@@ -762,33 +815,13 @@ export async function buildDailyCashEvidenceTx(
         WHEN sourceEvidence.receiptId IS NOT NULL
           AND (
             target.receiptStatus = 'PENDING'
-            OR ${receiptCashEventAtSql("target")} >= ${endExclusive}
+            OR target.cashEventAt >= ${endExclusive}
             OR sourceEvidence.entryType = 'CASH_HANDOVER'
             OR (
               sourceEvidence.entryType = 'CASH_TRANSFER_OUT'
               AND (
-                EXISTS (
-                  SELECT 1
-                  FROM accountingEntries targetEntry
-                  WHERE targetEntry.receiptId = target.id
-                    AND targetEntry.entryType = 'CASH_TRANSFER_IN'
-                    AND targetEntry.dedupeKey = CONCAT('CASH_CUSTODY_ACCEPT:', target.id)
-                    AND targetEntry.branchId = target.branchId
-                    AND targetEntry.amount = target.amount
-                )
-                OR EXISTS (
-                  SELECT 1
-                  FROM cashVarianceCases cvc
-                  INNER JOIN cashVarianceCaseEvents cvce
-                    ON cvce.caseId = cvc.id
-                    AND cvce.cashVarianceEventType = 'APPROVED'
-                  INNER JOIN accountingEntries cvEntry
-                    ON cvEntry.id = cvce.accountingEntryId
-                    AND cvEntry.dedupeKey = CONCAT('CASH_VARIANCE:', cvc.id)
-                  WHERE cvc.cashVarianceSourceType = 'CUSTODY'
-                    AND cvc.custodyReceiptId = target.id
-                    AND cvc.branchId = target.branchId
-                )
+                targetAccept.receiptId IS NOT NULL
+                OR targetVariance.receiptId IS NOT NULL
               )
             )
           )
@@ -803,29 +836,30 @@ export async function buildDailyCashEvidenceTx(
     LEFT JOIN (
       SELECT r.shiftId, SUM(CASE
         WHEN r.direction = 'OUT'
-          AND UPPER(TRIM(r.referenceNumber)) LIKE 'CH-%'
-          AND EXISTS (
-            SELECT 1
-            FROM accountingEntries handoverEntry
-            WHERE handoverEntry.receiptId = r.id
-              AND handoverEntry.entryType IN ('CASH_TRANSFER_OUT', 'CASH_HANDOVER')
-              AND handoverEntry.branchId = r.branchId
-              AND handoverEntry.amount = r.amount
-          )
-          AND (
-            SELECT COUNT(*)
-            FROM accountingEntries handoverEntry
-            WHERE handoverEntry.receiptId = r.id
-              AND handoverEntry.entryType IN ('CASH_TRANSFER_OUT', 'CASH_HANDOVER')
-          ) = 1
+          AND r.refNorm LIKE 'CH-%'
+          AND handoverEvidence.receiptId IS NOT NULL
           THEN r.amount ELSE 0 END) AS handoversCash
       FROM receipts r
+      LEFT JOIN (
+        SELECT
+          receiptId,
+          MAX(branchId) AS branchId,
+          MAX(amount) AS amount
+        FROM accountingEntries
+        WHERE entryType IN ('CASH_TRANSFER_OUT', 'CASH_HANDOVER')
+          AND receiptId IS NOT NULL
+        GROUP BY receiptId
+        HAVING COUNT(*) = 1
+      ) handoverEvidence
+        ON handoverEvidence.receiptId = r.id
+        AND handoverEvidence.branchId = r.branchId
+        AND handoverEvidence.amount = r.amount
       WHERE r.branchId = ${branchId}
         AND r.cashBucket = 'DRAWER'
         AND r.paymentMethod = 'CASH'
         AND r.receiptStatus = 'COMPLETED'
         AND r.receiptApprovalStatus = 'APPROVED'
-        AND ${receiptCashEventAtSql("r")} < ${endExclusive}
+        AND r.cashEventAt < ${endExclusive}
       GROUP BY r.shiftId
     ) drawer ON drawer.shiftId = s.id
     WHERE s.branchId = ${branchId}
@@ -851,7 +885,7 @@ export async function buildDailyCashEvidenceTx(
       AND r.paymentMethod = 'CASH'
       AND r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
       AND r.receiptApprovalStatus = 'APPROVED'
-      AND ${receiptCashEventAtSql("r")} < ${endExclusive}
+      AND r.cashEventAt < ${endExclusive}
       AND (
         r.cashBucket IS NULL
         OR (
@@ -904,55 +938,96 @@ export async function buildDailyCashEvidenceTx(
     ));
   const invalidOpeningFloatCount = Number(invalidOpeningFloat?.count ?? 0);
 
-  const canonical = JSON.stringify({
-    branchId,
-    businessDate,
-    treasury: [
-      treasuryReceiptCount,
-      treasuryFirstReceiptId,
-      treasuryLastReceiptId,
-      treasuryDigest,
-      toDbMoney(expected),
-    ],
-    shifts: dayShifts.map((row) => [
-      row.id,
-      row.status,
-      row.expectedCash,
-      row.countedCash,
-      row.variance,
-      row.reconciliationStatus,
-    ]),
-    pendingCustody: [
+  const makeEvidence = (
+    tReceiptCount: number,
+    tFirstReceiptId: number,
+    tLastReceiptId: number,
+    tDigest: string,
+    tExpected: ReturnType<typeof money>,
+  ): Evidence => {
+    const canonical = JSON.stringify({
+      branchId,
+      businessDate,
+      treasury: [
+        tReceiptCount,
+        tFirstReceiptId,
+        tLastReceiptId,
+        tDigest,
+        toDbMoney(tExpected),
+      ],
+      shifts: dayShifts.map((row) => [
+        row.id,
+        row.status,
+        row.expectedCash,
+        row.countedCash,
+        row.variance,
+        row.reconciliationStatus,
+      ]),
+      pendingCustody: [
+        pendingCustodyCount,
+        pendingFirstId,
+        pendingLastId,
+        pendingDigest,
+      ],
+      finalPositionBlockers: [
+        interbranchTransitCount,
+        unpairedCustodySourceCount,
+        residualDrawerCount,
+        unscopedCashCount,
+        invalidOpeningFloatCount,
+      ],
+    });
+    return {
+      expectedTreasuryCash: toDbMoney(tExpected),
+      evidenceHash: createHash("sha256").update(canonical).digest("hex"),
+      shiftCount: dayShifts.length,
+      openShiftCount,
+      unmatchedShiftCount,
       pendingCustodyCount,
-      pendingFirstId,
-      pendingLastId,
-      pendingDigest,
-    ],
-    finalPositionBlockers: [
-      interbranchTransitCount,
       unpairedCustodySourceCount,
+      custodyVarianceCount,
+      interbranchTransitCount,
       residualDrawerCount,
       unscopedCashCount,
       invalidOpeningFloatCount,
-    ],
-  });
-
-  return {
-    expectedTreasuryCash: toDbMoney(expected),
-    evidenceHash: createHash("sha256").update(canonical).digest("hex"),
-    shiftCount: dayShifts.length,
-    openShiftCount,
-    unmatchedShiftCount,
-    pendingCustodyCount,
-    unpairedCustodySourceCount,
-    custodyVarianceCount,
-    interbranchTransitCount,
-    residualDrawerCount,
-    unscopedCashCount,
-    invalidOpeningFloatCount,
-    treasuryReceiptCount,
-    treasuryLastReceiptId,
+      treasuryReceiptCount: tReceiptCount,
+      treasuryLastReceiptId: tLastReceiptId,
+    };
   };
+
+  const fullEvidence = makeEvidence(
+    fullTreasuryReceiptCount,
+    fullTreasuryFirstReceiptId,
+    fullTreasuryLastReceiptId,
+    fullTreasuryDigest,
+    fullExpected,
+  );
+  const filteredEvidence = hasExclusions
+    ? makeEvidence(
+        filteredTreasuryReceiptCount,
+        filteredTreasuryFirstReceiptId,
+        filteredTreasuryLastReceiptId,
+        filteredTreasuryDigest,
+        filteredExpected,
+      )
+    : fullEvidence;
+
+  return { fullEvidence, filteredEvidence };
+}
+
+export async function buildDailyCashEvidenceTx(
+  tx: Tx,
+  branchId: number,
+  businessDate: string,
+  options?: { excludeReceiptIds?: number[] },
+): Promise<Evidence> {
+  const { filteredEvidence } = await buildDailyCashEvidencePairTx(
+    tx,
+    branchId,
+    businessDate,
+    options,
+  );
+  return filteredEvidence;
 }
 
 async function assertTreasurySnapshotStillCurrentTx(
@@ -962,13 +1037,6 @@ async function assertTreasurySnapshotStillCurrentTx(
   evidence: Evidence,
 ): Promise<void> {
   const { endExclusive } = utcDayRange(businessDate, businessDate);
-  const eventAt = cashEventAtSql({
-    executedAt: receipts.executedAt,
-    approvedBy: receipts.approvedBy,
-    createdBy: receipts.createdBy,
-    approvedAt: receipts.approvedAt,
-    createdAt: receipts.createdAt,
-  });
   const snapshot = (
     await tx
       .select({
@@ -984,7 +1052,7 @@ async function assertTreasurySnapshotStillCurrentTx(
           eq(receipts.paymentMethod, "CASH"),
           eq(receipts.approvalStatus, "APPROVED"),
           or(eq(receipts.status, "COMPLETED"), eq(receipts.status, "REVERSED")),
-          lt(eventAt, endExclusive),
+          lt(receipts.cashEventAt, endExclusive),
         ),
       )
   )[0];
@@ -1197,11 +1265,6 @@ export async function getDailyCashReconciliation(
   assertBranchScope(actor, input.branchId);
   return withTx(
     async (tx) => {
-      const currentEvidence = await buildDailyCashEvidenceTx(
-        tx,
-        input.branchId,
-        input.businessDate,
-      );
       const row =
         (
           await tx
@@ -1217,17 +1280,15 @@ export async function getDailyCashReconciliation(
         )[0] ?? null;
       const resolution =
         row == null ? null : await findApprovedDailyResolutionTx(tx, row);
-      const evidence =
-        resolution == null
-          ? currentEvidence
-          : await buildDailyCashEvidenceTx(
-              tx,
-              input.branchId,
-              input.businessDate,
-              {
-                excludeReceiptIds: [resolution.adjustmentReceiptId],
-              },
-            );
+      const { fullEvidence: currentEvidence, filteredEvidence: evidence } =
+        await buildDailyCashEvidencePairTx(
+          tx,
+          input.branchId,
+          input.businessDate,
+          resolution != null
+            ? { excludeReceiptIds: [resolution.adjustmentReceiptId] }
+            : undefined,
+        );
       const blockers = blockersFor(evidence);
       const stale = Boolean(row && row.evidenceHash !== evidence.evidenceHash);
       if (stale)

@@ -1119,7 +1119,7 @@ export const inventoryRouter = router({
             variantKind: productVariants.variantKind,
             sku: productVariants.sku,
             branchId: inventoryMovements.branchId,
-            branchName: branches.name,
+            branchName: sql<string>`COALESCE(${branches.name}, '')`,
             relatedBranchId: inventoryMovements.relatedBranchId,
             relatedBranchName: relatedBranches.name,
             referenceType: inventoryMovements.referenceType,
@@ -1134,7 +1134,7 @@ export const inventoryRouter = router({
           .from(inventoryMovements)
           .innerJoin(productVariants, eq(productVariants.id, inventoryMovements.variantId))
           .innerJoin(products, eq(products.id, productVariants.productId))
-          .innerJoin(branches, eq(branches.id, inventoryMovements.branchId))
+          .leftJoin(branches, eq(branches.id, inventoryMovements.branchId))
           .leftJoin(relatedBranches, eq(relatedBranches.id, inventoryMovements.relatedBranchId))
           .leftJoin(
             goodsReceipts,
@@ -1160,7 +1160,7 @@ export const inventoryRouter = router({
             .from(inventoryMovements)
             .innerJoin(productVariants, eq(productVariants.id, inventoryMovements.variantId))
             .innerJoin(products, eq(products.id, productVariants.productId))
-            .innerJoin(branches, eq(branches.id, inventoryMovements.branchId))
+            .leftJoin(branches, eq(branches.id, inventoryMovements.branchId))
             // leftJoin مطلوب فقط لأن createdByName قد يُصفّي على users.name (أعلاه) — بلا أثر إن غاب.
             .leftJoin(users, eq(users.id, inventoryMovements.createdBy))
             .where(baseWhere);
