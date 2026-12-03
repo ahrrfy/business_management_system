@@ -143,16 +143,15 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
     d.items.length > 0
       ? d.items.map((item) => {
           const baseTitle = item.itemNameSnapshot?.trim() || item.productName?.trim() || "منتج";
-          const desc = item.itemNameSnapshot?.trim()
-            ? ""
-            : variantDescriptor({
-                productName: baseTitle,
-                variantName: item.variantName,
-                color: item.color,
-                size: item.size,
-                variantKind: item.variantKind,
-                sku: item.sku,
-              });
+          // اللقطة عنوان المنتج/الأمر فقط؛ واصف الصنف يبقى لسطور البضاعة كي تتميّز ألوانها ومقاساتها.
+          const desc = variantDescriptor({
+            productName: baseTitle,
+            variantName: item.variantName,
+            color: item.color,
+            size: item.size,
+            variantKind: item.variantKind,
+            sku: item.sku,
+          });
           return {
             name: [
               baseTitle,

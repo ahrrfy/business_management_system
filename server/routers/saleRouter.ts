@@ -3197,6 +3197,7 @@ export const saleRouter = router({
             revenue: accountingEntries.revenue,
             cost: accountingEntries.cost,
             profit: accountingEntries.profit,
+            taxAmount: accountingEntries.taxAmount,
             entryDate: accountingEntries.entryDate,
             dedupeKey: accountingEntries.dedupeKey,
             notes: accountingEntries.notes,
@@ -3327,13 +3328,42 @@ export const saleRouter = router({
             ? round2(itemsLineCostSumD)
             : money(inv.costTotal ?? 0);
       const goodsCostD = Decimal.max(0, round2(ledgerCogsD.minus(effectiveMaterialsCostD)));
+      // الضريبة المحتفَظ بها بعد المرتجعات الجزئية — نفس إسقاط reportInvoiceGoodsRevenueSql:
+      // returnedTotal يشمل الضريبة المستردة، فنطرح ضريبة الصافي المتبقي لا الضريبة الأصلية كاملة.
+      const originalTaxD = money(inv.taxAmount ?? 0);
+      const remainingGrossD = Decimal.max(
+        0,
+        round2(money(inv.total).minus(money(inv.returnedTotal ?? 0))),
+      );
+      const returnTaxRows = invoiceAccountingRows.filter(
+        (ae) => ae.entryType === "RETURN",
+      );
+      let remainingTaxD: Decimal;
+      if (
+        originalTaxD.isZero() ||
+        remainingGrossD.isZero() ||
+        inv.status === "RETURNED"
+      ) {
+        remainingTaxD = money(0);
+      } else if (returnTaxRows.length > 0) {
+        remainingTaxD = Decimal.max(
+          0,
+          round2(
+            returnTaxRows.reduce(
+              (acc, ae) => acc.plus(money(ae.taxAmount ?? 0)),
+              originalTaxD,
+            ),
+          ),
+        );
+      } else {
+        const grossBaseD = money(inv.total);
+        remainingTaxD = grossBaseD.gt(0)
+          ? round2(remainingGrossD.mul(originalTaxD).div(grossBaseD))
+          : money(0);
+      }
       const netSaleD = Decimal.max(
         0,
-        round2(
-          money(inv.total)
-            .minus(money(inv.returnedTotal ?? 0))
-            .minus(money(inv.taxAmount ?? 0)),
-        ),
+        round2(remainingGrossD.minus(remainingTaxD)),
       );
       const grossProfitD = round2(netSaleD.minus(ledgerCogsD));
       const marginPctD = netSaleD.gt(0)
@@ -3410,9 +3440,14 @@ export const saleRouter = router({
         const workOrderNoCost = workOrderFull
           ? (({ materialsCost: _wmc, laborCost: _wlc, ...rest }) => rest)(workOrderFull)
           : null;
-        const accountingNoCost = invoiceAccountingRows.map(
-          ({ cost: _ac, profit: _ap, ...rest }) => rest,
-        );
+        // قيود ADJUST (تسويات التكلفة التاريخية/الهدر/الصدقة) مبالغها مشتقة من التكلفة أو الربح،
+        // وملاحظات قيد SALE لأمر الشغل تحمل تفصيل المواد والأجور ⇒ نُسقط الأولى ونمسح الملاحظات.
+        const accountingNoCost = invoiceAccountingRows
+          .filter((ae) => ae.entryType !== "ADJUST")
+          .map(({ cost: _ac, profit: _ap, notes: _an, ...rest }) => ({
+            ...rest,
+            notes: null,
+          }));
         return {
           ...invNoCost,
           ...refundPreview,

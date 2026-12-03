@@ -292,6 +292,47 @@ describe("P&L vanished streams, retroactive WO COGS, and cogsBreakdown reconcili
     expect(directAeScans).toHaveLength(1);
   });
 
+  it("does not double-count COST_ONLY historical attestation (COGS debit + LOSSES credit) in LEGACY_DERIVED", async () => {
+    mockState.db = {
+      select: makeSelectChain(() => []),
+      execute: vi.fn(async (query: SQL) => {
+        const q = compileSql(query);
+        if (q.includes("FROM doubleEntrySettings")) {
+          return [[{ mode: "OFF", cycleId: null }]];
+        }
+        if (q.includes("workOrderMaterialsCogs") && q.includes("FROM accountingEntries ae")) {
+          expect(q).toContain("WO-RETRO-COGS:%:LOSS");
+          return [
+            [
+              {
+                revenue: "100000.00",
+                // 20,000 SALE COGS + 10,000 COST_ONLY WO-RETRO-COGS:<inv>:v1:LOSS
+                cogs: "30000.00",
+                workOrderMaterialsCogs: "10000.00",
+                merchandiseCogs: "20000.00",
+                // the stocktake had already expensed the same 10,000 of flex roll as a shortage
+                stocktakeProfit: "-10000.00",
+                woRetroLossOffset: "10000.00",
+              },
+            ],
+          ];
+        }
+        return [[]];
+      }),
+    };
+
+    const snap = await plSnapshot("2026-11-01", "2026-11-30", 1);
+    expect(snap.cogs).toBe("30000.00");
+    expect(snap.grossProfit).toBe("70000.00");
+    const byKey = new Map(snap.expenseLines.map((l) => [l.key, l.amount]));
+    expect(byKey.get("STOCKTAKE_ADJUST")).toBe("10000.00");
+    expect(byKey.get("WO_RETRO_LOSS_RECLASS")).toBe("-10000.00");
+    // Net profit equals the pre-attestation figure (100,000 − 20,000 − 10,000): the consumption is
+    // reclassified from stocktake loss into work-order COGS, never expensed twice.
+    expect(snap.totalExpenses).toBe("0.00");
+    expect(snap.netProfit).toBe("70000.00");
+  });
+
   it("populates matching cogsBreakdown in DOUBLE_ENTRY_ACTIVE mode across posting profiles", async () => {
     mockState.db = {
       select: makeSelectChain(() => []),

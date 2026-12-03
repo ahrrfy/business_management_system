@@ -175,11 +175,18 @@ export default function PrintPricingCalculator() {
 
   function sendToReceptionCart() {
     if (!result || !debounced || !jobDescription) return;
-    const actualQty =
+    const requestedQty =
       debounced.category === "SMALL"
         ? Math.max(1, Math.round(Number(debounced.copies || 1)))
         : Math.max(1, Math.round(Number(debounced.quantity || 1)));
-    const effectiveUnitPrice = round2(D(result.suggestedPrice).div(actualQty)).toFixed(2);
+    // حفظ الإجمالي المعروض للعميل حرفياً: المسودة تعيد حساب الإجمالي = round2(سعر الوحدة × الكمية)،
+    // فإن لم يقبل الإجمالي القسمة على الكمية بمنزلتين نرسل الطلب مهمةً واحدة بإجماليه الكامل
+    // (عدد النسخ/القطع محفوظ في الوصف، والخامات المشتقة كمّيات إجمالية للمهمة لا للوحدة).
+    const suggestedTotal = D(result.suggestedPrice);
+    const perUnit = round2(suggestedTotal.div(requestedQty));
+    const conservesTotal = round2(perUnit.times(requestedQty)).eq(round2(suggestedTotal));
+    const actualQty = conservesTotal ? requestedQty : 1;
+    const effectiveUnitPrice = (conservesTotal ? perUnit : round2(suggestedTotal)).toFixed(2);
     const derivedMaterials = (
       result as typeof result & { derivedMaterials?: DraftMaterialInput[] | null }
     ).derivedMaterials;

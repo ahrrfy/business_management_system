@@ -402,8 +402,9 @@ async function nextRetroCogsDedupeKeyTx(
     .for("update");
   let maxRev = 0;
   for (const r of existing) {
+    // الذيل `<rev>` أو `<rev>:LOSS` (قيد COST_ONLY المقابل لحساب الخسائر) — نقرأ رقم المراجعة وحده.
     const tail = String(r.dedupeKey ?? "").slice(prefix.length);
-    const n = Number(tail);
+    const n = Number(tail.split(":")[0]);
     if (Number.isSafeInteger(n) && n > maxRev) maxRev = n;
   }
   const rev = maxRev + 1;
@@ -866,10 +867,14 @@ export async function attestHistoricalWorkOrderMaterialsInTx(
     let revSeq = 0;
     if (!deltaCost.eq(0)) {
       const next = await nextRetroCogsDedupeKeyTx(tx, invoiceId);
-      retroEntryDedupeKey = next.dedupeKey;
-      revSeq = next.rev;
       const counterRole: AccountRole =
         input.mode === "STOCK_AND_COST" ? "INVENTORY" : "LOSSES";
+      // الطرف المقابل LOSSES (COST_ONLY/تأكيد الخدمة الخالصة) يعيد تصنيف خسارة جرد سبق احتسابها إلى COGS؛
+      // اللاحقة `:LOSS` تسمح لقائمة الدخل المشتقة (LEGACY_DERIVED) بإسقاط الأثر المقابل على الخسائر
+      // فلا يُخصم الاستهلاك نفسه من صافي الربح مرتين (مرة بالجرد ومرة بتكلفة المواد).
+      retroEntryDedupeKey =
+        counterRole === "LOSSES" ? `${next.dedupeKey}:LOSS` : next.dedupeKey;
+      revSeq = next.rev;
       const absAmt = deltaCost.abs();
       const retroLines = deltaCost.gt(0)
         ? [debitLine("COGS", absAmt), creditLine(counterRole, absAmt)]

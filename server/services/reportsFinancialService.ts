@@ -356,6 +356,7 @@ export async function plSnapshot(
           ELSE 0 END), 0) AS CHAR) AS merchandiseCogs,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType IN ('INTERNAL_USE', 'WASTAGE') THEN ae.cost ELSE 0 END), 0) AS CHAR) AS stockLoss,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'WO-WIP-WASTE:%' OR ae.dedupeKey LIKE 'WO-REVERSE-WASTE:%') THEN ae.cost ELSE 0 END), 0) AS CHAR) AS woWaste,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'WO-RETRO-COGS:%:LOSS' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS woRetroLossOffset,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'PURCHRET_LANDED:%' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS purchRetLanded,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'RETURN' AND ae.supplierId IS NOT NULL THEN ae.profit ELSE 0 END), 0) AS CHAR) AS purchRetPriceVar,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'ASSET_DISP_PL:%' THEN ae.revenue ELSE 0 END), 0) AS CHAR) AS assetDispPl,
@@ -511,6 +512,9 @@ export async function plSnapshot(
     amount: "0",
   };
   const woWasteRow = { amount: String(aeSummary.woWaste ?? "0") };
+  const woRetroLossOffsetRow = {
+    amount: String(aeSummary.woRetroLossOffset ?? "0"),
+  };
   const prl = { amount: String(aeSummary.purchRetLanded ?? "0") };
   const prv = { amount: String(aeSummary.purchRetPriceVar ?? "0") };
   const dpl = { amount: String(aeSummary.assetDispPl ?? "0") };
@@ -698,6 +702,19 @@ export async function plSnapshot(
       amount: toDbMoney(workOrderWasteAmount),
     });
     totalExpenses = totalExpenses.add(workOrderWasteAmount);
+  }
+
+  // توثيق COST_ONLY التاريخي: مدين COGS / دائن LOSSES. أُضيف طرف COGS أعلاه ضمن WO-RETRO-COGS،
+  // وهذا السطر يعكس طرف الخسائر (مصروف سالب) كي لا يُحتسب استهلاكٌ امتصّه الجرد مرّتين.
+  const woRetroLossOffset = money(woRetroLossOffsetRow.amount ?? 0);
+  if (!woRetroLossOffset.isZero()) {
+    const expenseEffect = woRetroLossOffset.neg();
+    expenseLines.push({
+      key: "WO_RETRO_LOSS_RECLASS",
+      label: "إعادة تصنيف خسائر جرد إلى تكلفة مواد أوامر الشغل",
+      amount: toDbMoney(expenseEffect),
+    });
+    totalExpenses = totalExpenses.add(expenseEffect);
   }
 
   const cashVarianceLoss = money(cashVarianceLossRow.amount ?? 0);

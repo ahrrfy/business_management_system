@@ -106,16 +106,16 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
         : null;
 
     const mappedItems = effectiveRawItems.map((it, i) => {
-      const displayName =
-        it.itemNameSnapshot?.trim() ||
-        variantDisplayName({
-          productName: it.productName ?? "",
-          variantName: it.variantName,
-          color: it.color,
-          size: it.size,
-          variantKind: it.variantKind,
-          sku: it.sku,
-        });
+      // لقطة الاسم عنوانٌ أساسي على مستوى المنتج/أمر الشغل؛ نُبقي واصف الصنف (اللون/المقاس/المتغير)
+      // لسطور البضاعة كي لا تتطابق أصناف المنتج الواحد في النسخة المطبوعة.
+      const displayName = variantDisplayName({
+        productName: it.itemNameSnapshot?.trim() || it.productName || "",
+        variantName: it.variantName,
+        color: it.color,
+        size: it.size,
+        variantKind: it.variantKind,
+        sku: it.sku,
+      });
       const specText = formatSpecSnapshotForPrint(
         it.specSnapshotJson,
         effectiveRawItems.length === 1 ? data.workOrder?.customizationText : null,
