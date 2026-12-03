@@ -25,13 +25,20 @@ const INVOICE_ALIAS_OPEN_BALANCE_COLS = {
   returnedTotal: sql`i.returnedTotal`,
 };
 
-export async function getMyTaskBriefCounts(
+import { createTtlCache } from "../../lib/ttlCache";
+
+const dashboardTaskBriefCache = createTtlCache<
+  string,
+  { open: number; overdueInScope: number }
+>({
+  ttlMs: 30_000,
+  maxEntries: 256,
+});
+
+async function computeMyTaskBriefCountsUncached(
   userId: number,
   overdueBranchId?: number | null,
 ): Promise<{ open: number; overdueInScope: number }> {
-  if (!Number.isInteger(userId) || userId <= 0) {
-    return { open: 0, overdueInScope: 0 };
-  }
   const db = getDb();
   if (!db) return { open: 0, overdueInScope: 0 };
   try {
@@ -72,6 +79,27 @@ export async function getMyTaskBriefCounts(
   } catch {
     return { open: 0, overdueInScope: 0 };
   }
+}
+
+export async function getMyTaskBriefCounts(
+  userId: number,
+  overdueBranchId?: number | null,
+  opts?: { skipCache?: boolean },
+): Promise<{ open: number; overdueInScope: number }> {
+  if (!Number.isInteger(userId) || userId <= 0) {
+    return { open: 0, overdueInScope: 0 };
+  }
+  const isTest = process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
+  const shouldSkipCache = opts?.skipCache ?? isTest;
+  if (shouldSkipCache) {
+    return computeMyTaskBriefCountsUncached(userId, overdueBranchId);
+  }
+  const key = financialCacheKey(
+    `taskBrief:${userId}:${overdueBranchId ?? "all"}`,
+  );
+  return dashboardTaskBriefCache.get(key, () =>
+    computeMyTaskBriefCountsUncached(userId, overdueBranchId),
+  );
 }
 
 export async function getMyOpenTasksCount(
@@ -119,8 +147,6 @@ export interface DashboardMetricsResult {
   };
 }
 
-import { createTtlCache } from "../../lib/ttlCache";
-
 export type SharedDashboardMetrics = Omit<DashboardMetricsResult, "morningBrief"> & {
   morningBrief: Omit<DashboardMetricsResult["morningBrief"], "myOpenTasks">;
 };
@@ -132,6 +158,7 @@ const dashboardSharedMetricsCache = createTtlCache<string, SharedDashboardMetric
 
 export function clearDashboardMetricsCache(): void {
   dashboardSharedMetricsCache.clear();
+  dashboardTaskBriefCache.clear();
 }
 
 /**
@@ -183,7 +210,9 @@ export async function getDashboardMetrics(
   const [shared, taskBrief] = await Promise.all([
     sharedPromise,
     opts.userId != null
-      ? getMyTaskBriefCounts(opts.userId, branchId)
+      ? getMyTaskBriefCounts(opts.userId, branchId, {
+          skipCache: opts.skipCache,
+        })
       : Promise.resolve({ open: 0, overdueInScope: 0 }),
   ]);
 

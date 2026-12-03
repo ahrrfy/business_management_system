@@ -21,7 +21,7 @@ import {
   verifyNativeDeviceRegistration,
   type NativeDeviceRegistration,
 } from "../auth/deviceProof";
-import { signSession } from "../auth/session";
+import { invalidateAuthSessionCache, signSession } from "../auth/session";
 import {
   signTwoFactorTicket,
   verifyTwoFactorTicket,
@@ -224,10 +224,10 @@ export const authRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      await consumePasswordResetToken(input.token, input.newPassword, {
+      const reset = await consumePasswordResetToken(input.token, input.newPassword, {
         user: null,
         req: ctx.req,
-      });
+      }); invalidateAuthSessionCache(reset.userId); evictUserRealtimeStreams(reset.userId);
       // أي كوكي حالية صارت غير صالحة بعد sessionsValidFrom؛ امسحها كي لا تبقى الواجهة
       // في حالة ملتبسة، ثم يدخل المستخدم بكلمته الجديدة عبر المسار الطبيعي و2FA إن كان مفعلاً.
       ctx.res.clearCookie(COOKIE_NAME, getSessionCookieOptions(ctx.req));
@@ -324,7 +324,7 @@ export const authRouter = router({
               },
             );
           } else {
-            if (user && !ok) await recordAccountAuthenticationFailure(user.id);
+            if (user && !ok) { await recordAccountAuthenticationFailure(user.id); invalidateAuthSessionCache(user.id); }
             await logAudit(
               { user: user ?? null, req: ctx.req },
               {
@@ -442,7 +442,7 @@ export const authRouter = router({
               { err: e, userId: user.id },
               "auth.login.post_update_failed",
             ),
-          );
+          ); invalidateAuthSessionCache(user.id);
 
         await logAudit(
           { user, req: ctx.req },
@@ -559,7 +559,7 @@ export const authRouter = router({
         }
 
         if (!okCode) {
-          await recordAccountAuthenticationFailure(user.id);
+          await recordAccountAuthenticationFailure(user.id); invalidateAuthSessionCache(user.id);
           recordIpFailure(rateKey);
           await logAudit(
             { user, req: ctx.req },
@@ -620,7 +620,7 @@ export const authRouter = router({
               { err: e, userId: user.id },
               "auth.login.post_update_failed",
             ),
-          );
+          ); invalidateAuthSessionCache(user.id);
 
         if (usedRecovery) {
           await logAudit(
@@ -676,7 +676,7 @@ export const authRouter = router({
           message: "كلمة المرور غير صحيحة",
         });
       }
-      const r = await startTwoFactorSetup(ctx.user);
+      const r = await startTwoFactorSetup(ctx.user); invalidateAuthSessionCache(ctx.user.id);
       await logAudit(ctx, {
         action: "auth.2fa.setup_start",
         entityType: "user",
@@ -689,7 +689,7 @@ export const authRouter = router({
   twoFactorSetupConfirm: protectedProcedure
     .input(z.object({ code: z.string().min(1).max(16) }))
     .mutation(async ({ input, ctx }) => {
-      const r = await confirmTwoFactorSetup(ctx.user.id, input.code.trim());
+      const r = await confirmTwoFactorSetup(ctx.user.id, input.code.trim()); invalidateAuthSessionCache(ctx.user.id);
       await logAudit(ctx, {
         action: "auth.2fa.enabled",
         entityType: "user",
@@ -744,7 +744,7 @@ export const authRouter = router({
       }
       if (!passOk || !codeOk) {
         // جلسة مخطوفة لا تستطيع brute-force التعطيل — الفشل يقفل الحساب كفشل الدخول تماماً.
-        await recordAccountAuthenticationFailure(fresh.id);
+        await recordAccountAuthenticationFailure(fresh.id); invalidateAuthSessionCache(fresh.id);
         await logAudit(ctx, {
           action: "auth.2fa.disable_failed",
           entityType: "user",
@@ -756,7 +756,7 @@ export const authRouter = router({
           message: "كلمة المرور أو رمز التحقق غير صحيح",
         });
       }
-      await reissueCurrentUserSession(ctx, (await disableTwoFactor(fresh.id)).validFrom);
+      await reissueCurrentUserSession(ctx, (await disableTwoFactor(fresh.id)).validFrom); invalidateAuthSessionCache(fresh.id);
       await logAudit(ctx, {
         action: "auth.2fa.disabled",
         entityType: "user",
@@ -802,13 +802,13 @@ export const authRouter = router({
         ? await consumeTotpCode(fresh.id, input.code.trim())
         : false;
       if (!passOk || !codeOk) {
-        await recordAccountAuthenticationFailure(fresh.id);
+        await recordAccountAuthenticationFailure(fresh.id); invalidateAuthSessionCache(fresh.id);
         throw new TRPCError({
           code: "UNAUTHORIZED",
           message: "كلمة المرور أو رمز التحقق غير صحيح",
         });
       }
-      const r = await regenerateRecoveryCodes(ctx.user.id);
+      const r = await regenerateRecoveryCodes(ctx.user.id); invalidateAuthSessionCache(ctx.user.id);
       await logAudit(ctx, {
         action: "auth.2fa.recovery_regenerated",
         entityType: "user",
@@ -845,7 +845,7 @@ export const authRouter = router({
         entityType: "user",
         entityId: ctx.user.id,
       });
-      evictUserRealtimeStreams(ctx.user.id);
+      invalidateAuthSessionCache(ctx.user.id); evictUserRealtimeStreams(ctx.user.id);
     }
     ctx.res.clearCookie(COOKIE_NAME, getSessionCookieOptions(ctx.req));
     return { success: true } as const;
@@ -945,7 +945,7 @@ export const authRouter = router({
         entityType: "user",
         entityId: ctx.user.id,
       });
-      return { success: true };
+      invalidateAuthSessionCache(ctx.user.id); return { success: true };
     }),
 
   /** إبطال كل جلسات المستخدم الحالي (تسجيل خروج من كل الأجهزة). */
@@ -971,7 +971,7 @@ export const authRouter = router({
       entityType: "user",
       entityId: ctx.user.id,
     });
-    evictUserRealtimeStreams(ctx.user.id);
+    invalidateAuthSessionCache(ctx.user.id); evictUserRealtimeStreams(ctx.user.id);
     ctx.res.clearCookie(COOKIE_NAME, getSessionCookieOptions(ctx.req));
     return { success: true };
   }),
@@ -1004,7 +1004,7 @@ export const authRouter = router({
       if (ctx.sessionId != null && input.sessionId === ctx.sessionId) {
         ctx.res.clearCookie(COOKIE_NAME, getSessionCookieOptions(ctx.req));
       }
-      return { success: true };
+      invalidateAuthSessionCache(ctx.user.id); return { success: true };
     }),
 });
 

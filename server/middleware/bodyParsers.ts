@@ -87,17 +87,28 @@ export function selectJsonBodyLimitForTrpcPath(path: string): "10mb" | "4mb" | "
  * وتحتاج Buffer خاماً كاملاً لتوقيع HMAC، لا كائناً محلولاً مسبقاً.
  */
 export function applyBodyParsers(app: Express): void {
+  const json10mb = express.json({ limit: "10mb" });
+  const json4mb = express.json({ limit: "4mb" });
+  const json3mb = express.json({ limit: "3mb" });
+  const json1mb = express.json({ limit: "1mb" });
+  const urlencoded1mb = express.urlencoded({ limit: "1mb", extended: true });
+  const elevatedJsonParsers = {
+    "10mb": json10mb,
+    "4mb": json4mb,
+    "3mb": json3mb,
+  } as const;
+
   // حجم الجسم: ١mb افتراضياً لكل المسارات (سطح هجوم DoS أصغر على /auth.login وغيرها).
   // الاستثناء الوحيد: /api/print/raw يرفع لـ١٠mb لأن العميل يرسل raster ESC/POS كبير
   // (نقطية الإيصال العربي مُولَّدة على Canvas) — لا حدّ ١mb لأنه يقطع الطباعة الفعلية.
-  app.use("/api/print/raw", express.json({ limit: "10mb" }));
+  app.use("/api/print/raw", json10mb);
   // attachment-upload (٥/٧): سند بمرفق صورة (data URL مضغوطة حتى ٧٠٠ك ⇒ ~٩٣٣ك نصاً) قد يُقارب/يتجاوز
   // ١mb مع بقية حمولة السند. استثناء مماثل لـ/api/print/raw أعلاه — لكن بفحص substring لا مسار ثابت
   // (batch tRPC قد يُجمِّع عدّة إجراءات في مسار واحد ك"vouchers.create,other").
   app.use("/api/trpc", (req, res, next) => {
     const elevatedLimit = selectJsonBodyLimitForTrpcPath(req.path);
     if (elevatedLimit) {
-      return express.json({ limit: elevatedLimit })(req, res, next);
+      return elevatedJsonParsers[elevatedLimit](req, res, next);
     }
     next();
   });
@@ -105,10 +116,10 @@ export function applyBodyParsers(app: Express): void {
   // (express.raw() الخاص بها في channelWebhooks.ts) لتوقيع HMAC، لا كائناً محلولاً مسبقاً هنا.
   app.use((req, res, next) => {
     if (req.path.startsWith("/api/webhooks") || req.path === "/api/backups/restore-upload") return next();
-    return express.json({ limit: "1mb" })(req, res, next);
+    return json1mb(req, res, next);
   });
   app.use((req, res, next) => {
     if (req.path.startsWith("/api/webhooks") || req.path === "/api/backups/restore-upload") return next();
-    return express.urlencoded({ limit: "1mb", extended: true })(req, res, next);
+    return urlencoded1mb(req, res, next);
   });
 }

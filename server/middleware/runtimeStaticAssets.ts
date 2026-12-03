@@ -103,6 +103,23 @@ export function createRuntimeFrontendAssets(
   erpRoot: string,
   storefrontRoot = process.env.STOREFRONT_STATIC_ROOT,
 ): RequestHandler {
+  const staticHandlersByRoot = new Map<string, RequestHandler>();
+  const getStaticHandler = (root: string): RequestHandler => {
+    const key = path.resolve(root);
+    let handler = staticHandlersByRoot.get(key);
+    if (!handler) {
+      handler = express.static(key, {
+        index: false,
+        redirect: false,
+        fallthrough: true,
+        immutable: true,
+        maxAge: "1y",
+        dotfiles: "deny",
+      });
+      staticHandlersByRoot.set(key, handler);
+    }
+    return handler;
+  };
   return (req, res, next) => {
     if (!/^\/assets(?:\/|$)/.test(req.path)) return next();
     if (!["GET", "HEAD"].includes(req.method)) {
@@ -161,14 +178,7 @@ export function createRuntimeFrontendAssets(
         serve();
         return;
       }
-      express.static(root, {
-        index: false,
-        redirect: false,
-        fallthrough: true,
-        immutable: true,
-        maxAge: "1y",
-        dotfiles: "deny",
-      })(req, res, serve);
+      getStaticHandler(root)(req, res, serve);
     };
     serve();
   };
@@ -179,19 +189,32 @@ export function createRuntimeStaticAssets(
   storefrontRoot = process.env.STOREFRONT_STATIC_ROOT,
 ): Router {
   const router = Router();
-  router.use("/fonts", (req, res, next) =>
-    express.static(
-      path.join(runtimePublicRoot(req, publicRoot, storefrontRoot), "fonts"),
-      {
+  const fontHandlersByDir = new Map<string, RequestHandler>();
+  const getFontHandler = (fontsDir: string): RequestHandler => {
+    const key = path.resolve(fontsDir);
+    let handler = fontHandlersByDir.get(key);
+    if (!handler) {
+      handler = express.static(key, {
         index: false,
         redirect: false,
         fallthrough: false,
         dotfiles: "deny",
-        // These names are not content-hashed; preserve the existing revalidation policy.
-        setHeaders: (res) => {
-          res.setHeader("Cache-Control", "no-cache");
+        setHeaders: (res, filePath) => {
+          res.setHeader(
+            "Cache-Control",
+            filePath.toLowerCase().endsWith(".woff2")
+              ? "public, max-age=31536000, immutable"
+              : "no-cache",
+          );
         },
-      },
+      });
+      fontHandlersByDir.set(key, handler);
+    }
+    return handler;
+  };
+  router.use("/fonts", (req, res, next) =>
+    getFontHandler(
+      path.join(runtimePublicRoot(req, publicRoot, storefrontRoot), "fonts"),
     )(req, res, next),
   );
   router.all("/manifest.webmanifest", (req, res, next) => {

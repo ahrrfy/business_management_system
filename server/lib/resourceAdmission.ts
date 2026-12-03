@@ -34,13 +34,13 @@ export type ResourceAdmission = ReturnType<typeof createResourceAdmission>;
 // Recorded lab candidate, with observe mandatory by default. These units are
 // admission headroom; the isolated latency target was not met (see report).
 export const STOREFRONT_RESOURCE_CANDIDATE = Object.freeze({
-  maxActiveCost: 18,
+  maxActiveCost: 64,
   publicMaxActiveCost: 14,
   readMaxActiveCost: 12,
   orderMaxActiveCost: 2,
-  maxQueued: 8,
-  maxQueuedCost: 24,
-  queueTimeoutMs: 150,
+  maxQueued: 32,
+  maxQueuedCost: 96,
+  queueTimeoutMs: 2500,
 });
 let defaultAdmission: ResourceAdmission | undefined;
 export function storefrontResourceAdmission(): ResourceAdmission {
@@ -59,6 +59,14 @@ export function storefrontResourceAdmission(): ResourceAdmission {
   const mode = process.env.STOREFRONT_RESOURCE_MODE ?? defaultMode;
   if (mode !== "observe" && mode !== "enforce")
     throw new Error("Invalid STOREFRONT_RESOURCE_MODE");
+  const maxQueued = positive(
+    "STOREFRONT_RESOURCE_QUEUE",
+    STOREFRONT_RESOURCE_CANDIDATE.maxQueued,
+  );
+  const maxQueuedCost = positive(
+    "STOREFRONT_RESOURCE_QUEUE_COST",
+    STOREFRONT_RESOURCE_CANDIDATE.maxQueuedCost,
+  );
   defaultAdmission = createResourceAdmission({
     mode,
     maxActiveCost: positive(
@@ -77,25 +85,19 @@ export function storefrontResourceAdmission(): ResourceAdmission {
       "STOREFRONT_RESOURCE_ORDER_COST",
       STOREFRONT_RESOURCE_CANDIDATE.orderMaxActiveCost,
     ),
-    maxQueued: positive(
-      "STOREFRONT_RESOURCE_QUEUE",
-      STOREFRONT_RESOURCE_CANDIDATE.maxQueued,
-    ),
-    maxQueuedCost: positive(
-      "STOREFRONT_RESOURCE_QUEUE_COST",
-      STOREFRONT_RESOURCE_CANDIDATE.maxQueuedCost,
-    ),
+    maxQueued,
+    maxQueuedCost,
     queueTimeoutMs: positive(
       "STOREFRONT_RESOURCE_WAIT_MS",
       STOREFRONT_RESOURCE_CANDIDATE.queueTimeoutMs,
     ),
     readMaxQueued: positive(
       "STOREFRONT_RESOURCE_READ_QUEUE",
-      Math.max(1, positive("STOREFRONT_RESOURCE_QUEUE", 8) - 2),
+      Math.min(6, Math.max(1, maxQueued - 2)),
     ),
     readMaxQueuedCost: positive(
       "STOREFRONT_RESOURCE_READ_QUEUE_COST",
-      Math.max(1, positive("STOREFRONT_RESOURCE_QUEUE_COST", 24) - 4),
+      Math.min(20, Math.max(1, maxQueuedCost - 4)),
     ),
   });
   return defaultAdmission;

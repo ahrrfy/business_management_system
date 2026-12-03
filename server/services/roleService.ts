@@ -38,7 +38,13 @@ import {
 } from "@shared/roleOperationPresets";
 import { nanoid } from "nanoid";
 import { roles, userSessions, users } from "../../drizzle/schema";
+import {
+  invalidateAuthSessionCache,
+  isAuthSessionCacheEnabled,
+  onAuthSessionCacheInvalidate,
+} from "../auth/session";
 import { getDb } from "../db";
+import { createTtlCache } from "../lib/ttlCache";
 import { evictUserRealtimeStreams } from "../realtime";
 import { enqueuePostCommit, withTx, type Actor } from "./tx";
 import { extractInsertId } from "../lib/insertId";
@@ -180,12 +186,58 @@ export async function getRole(id: number) {
   return (await db.select().from(roles).where(eq(roles.id, id)).limit(1))[0] ?? null;
 }
 
-/** يُحمّل دوراً مخصّصاً نشطاً لحلّ الصلاحيات في context (خفيف — يُستدعى للمستخدمين ذوي الدور المخصّص فقط). */
-export async function loadActiveCustomRole(id: number) {
+const activeCustomRoleCache = createTtlCache<
+  number,
+  typeof roles.$inferSelect | null
+>({
+  ttlMs: 20_000,
+  maxEntries: 256,
+});
+const rolePolicyInvalidationListeners = new Set<(roleId?: number) => void>();
+
+export function onRolePolicyCacheInvalidate(
+  listener: (roleId?: number) => void,
+): () => void {
+  rolePolicyInvalidationListeners.add(listener);
+  return () => {
+    rolePolicyInvalidationListeners.delete(listener);
+  };
+}
+
+export function invalidateRolePolicyCache(roleId?: number): void {
+  if (roleId == null) {
+    activeCustomRoleCache.clear();
+  } else {
+    activeCustomRoleCache.invalidate(roleId);
+  }
+  for (const listener of Array.from(rolePolicyInvalidationListeners)) {
+    listener(roleId);
+  }
+}
+
+onAuthSessionCacheInvalidate((userId) => {
+  if (userId == null) activeCustomRoleCache.clear();
+});
+
+async function fetchActiveCustomRoleFromDb(id: number) {
   const db = getDb();
   if (!db) return null;
-  const r = (await db.select().from(roles).where(and(eq(roles.id, id), eq(roles.isActive, true))).limit(1))[0];
+  const r = (
+    await db
+      .select()
+      .from(roles)
+      .where(and(eq(roles.id, id), eq(roles.isActive, true)))
+      .limit(1)
+  )[0];
   return r ?? null;
+}
+
+/** يُحمّل دوراً مخصّصاً نشطاً لحلّ الصلاحيات في context (خفيف — يُستدعى للمستخدمين ذوي الدور المخصّص فقط). */
+export async function loadActiveCustomRole(id: number) {
+  if (!isAuthSessionCacheEnabled()) {
+    return fetchActiveCustomRoleFromDb(id);
+  }
+  return activeCustomRoleCache.get(id, () => fetchActiveCustomRoleFromDb(id));
 }
 
 export async function createRole(input: CreateRoleInput, _actor: Actor) {
@@ -233,6 +285,10 @@ export async function createRole(input: CreateRoleInput, _actor: Actor) {
           0,
           1,
         );
+      invalidateRolePolicyCache(id);
+      enqueuePostCommit(tx, () => {
+        invalidateRolePolicyCache(id);
+      });
       return { id, key, operationPolicyRevision: operationPolicy ? 1 : 0 };
     } catch (e) {
       rethrowDup(e);
@@ -353,9 +409,19 @@ export async function updateRole(input: UpdateRoleInput, _actor: Actor) {
           ),
         );
       enqueuePostCommit(tx, () => {
-        for (const uid of affectedUserIds) evictUserRealtimeStreams(uid);
+        invalidateRolePolicyCache(input.id);
+        for (const uid of affectedUserIds) {
+          invalidateAuthSessionCache(uid);
+          evictUserRealtimeStreams(uid);
+        }
+      });
+    } else {
+      enqueuePostCommit(tx, () => {
+        invalidateRolePolicyCache(input.id);
       });
     }
+    invalidateRolePolicyCache(input.id);
+    for (const uid of affectedUserIds) invalidateAuthSessionCache(uid);
     return { id: input.id, changed: true, operationPolicyRevision };
   });
 }
@@ -394,9 +460,19 @@ export async function setRoleActive(id: number, isActive: boolean, _actor: Actor
           ),
         );
       enqueuePostCommit(tx, () => {
-        for (const uid of affectedUserIds) evictUserRealtimeStreams(uid);
+        invalidateRolePolicyCache(id);
+        for (const uid of affectedUserIds) {
+          invalidateAuthSessionCache(uid);
+          evictUserRealtimeStreams(uid);
+        }
+      });
+    } else {
+      enqueuePostCommit(tx, () => {
+        invalidateRolePolicyCache(id);
       });
     }
+    invalidateRolePolicyCache(id);
+    for (const uid of affectedUserIds) invalidateAuthSessionCache(uid);
     return { id, isActive };
   });
 }
@@ -415,6 +491,10 @@ export async function deleteRole(id: number, _actor: Actor) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا يمكن حذف دور مُسنَد لمستخدمين — عطّله أو غيّر أدوارهم أولاً." });
     }
     await tx.delete(roles).where(eq(roles.id, id));
+    invalidateRolePolicyCache(id);
+    enqueuePostCommit(tx, () => {
+      invalidateRolePolicyCache(id);
+    });
     return { id, deleted: true };
   });
 }

@@ -57,8 +57,9 @@ import {
 } from "../../drizzle/schema";
 import { getDb, type Tx } from "../db";
 import { hashPassword, verifyPassword } from "../auth/password";
+import { invalidateAuthSessionCache } from "../auth/session";
 import { escapeLike } from "../lib/sqlLike";
-import { withTx, type Actor, type MaybeScopedActor } from "./tx";
+import { enqueuePostCommit, withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { extractInsertId } from "../lib/insertId";
 import { getUserUsage, isFkBlocked, usageBlockMessage } from "./entityUsage";
 import { logAuditTx } from "./auditService";
@@ -403,6 +404,10 @@ export async function createUserTx(
           0,
           1,
         );
+      invalidateAuthSessionCache(userId);
+      enqueuePostCommit(tx, () => {
+        invalidateAuthSessionCache(userId);
+      });
       return { userId, operationPolicyRevision: operationPolicy ? 1 : 0 };
     } catch (e) { rethrowDup(e); }
   }
@@ -695,6 +700,10 @@ export async function updateUser(
         operationPolicyRevision,
         clearedLegacyChanges,
       );
+    invalidateAuthSessionCache(input.userId);
+    enqueuePostCommit(tx, () => {
+      invalidateAuthSessionCache(input.userId);
+    });
     if (patch.sessionsValidFrom instanceof Date) {
       evictUserRealtimeStreams(input.userId);
     }
@@ -730,6 +739,10 @@ export async function deleteUser(userId: number, actor: Actor) {
       }
       throw e;
     }
+    invalidateAuthSessionCache(userId);
+    enqueuePostCommit(tx, () => {
+      invalidateAuthSessionCache(userId);
+    });
     return { userId, deleted: true };
   });
 }
@@ -783,6 +796,7 @@ export async function setUserActive(userId: number, isActive: boolean, actor: Ac
     await tx.update(users).set({ isActive: true }).where(eq(users.id, userId));
     return { userId, isActive: true };
   });
+  invalidateAuthSessionCache(userId);
   if (!result.isActive) {
     evictUserRealtimeStreams(userId);
   }
@@ -831,6 +845,7 @@ export async function resetUserPassword(
       );
     return { userId, success: true };
   });
+  invalidateAuthSessionCache(userId);
   evictUserRealtimeStreams(userId);
   return result;
 }
@@ -875,6 +890,7 @@ export async function changePassword(userId: number, oldPassword: string, newPas
       );
     return { userId, success: true, validFrom };
   });
+  invalidateAuthSessionCache(userId);
   return result;
 }
 
@@ -898,6 +914,7 @@ export async function revokeUserSessions(userId: number, _actor: Actor) {
     await tx.update(userSessions).set({ revokedAt }).where(and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt)));
     return { userId, revokedAt, subject: u };
   });
+  invalidateAuthSessionCache(userId);
   evictUserRealtimeStreams(userId);
   // ن-٢-د (٢٤/٨) — إشعارٌ إداريّ: مديرٌ أنهى جلسة موظّف ⇒ يُخطَر بقيّة الإداريّين. يقع بعد
   // نجاح المعاملة كي لا يُنشأ إشعارٌ لعملٍ لم يحدث. fail-open داخل الخدمة.
@@ -944,6 +961,7 @@ export async function resetUserTwoFactor(
     });
     return { success: true as const, revokedAt: now };
   });
+  invalidateAuthSessionCache(userId);
   evictUserRealtimeStreams(userId);
   return out;
 }
@@ -1071,6 +1089,7 @@ export async function revokeUserSessionRow(
     }
     return { ...row, revokedAt };
   });
+  invalidateAuthSessionCache(expectedUserId);
   evictUserRealtimeStreams(expectedUserId);
   return out;
 }
@@ -1456,6 +1475,7 @@ export async function setUserPin(
 
   const pinHash = await hashPassword(pin);
   await db.update(users).set({ pinHash }).where(eq(users.id, userId));
+  invalidateAuthSessionCache(userId);
 
   return { success: true };
 }
@@ -1485,6 +1505,7 @@ export async function clearUserPin(
   assertCanAdministerUser(actor, target);
 
   await db.update(users).set({ pinHash: null }).where(eq(users.id, userId));
+  invalidateAuthSessionCache(userId);
   return { success: true };
 }
 
@@ -1540,6 +1561,7 @@ export async function generateUserBadgeBarcode(
     }
   }
   await db.update(users).set({ badgeBarcode: badgeHash }).where(eq(users.id, userId));
+  invalidateAuthSessionCache(userId);
 
   return { barcode };
 }
@@ -1569,6 +1591,7 @@ export async function clearUserBadgeBarcode(
   assertCanAdministerUser(actor, target);
 
   await db.update(users).set({ badgeBarcode: null }).where(eq(users.id, userId));
+  invalidateAuthSessionCache(userId);
   return { success: true };
 }
 
@@ -1671,6 +1694,7 @@ export async function changeMyPin(
 
   const pinHash = await hashPassword(pin);
   await db.update(users).set({ pinHash }).where(eq(users.id, userId));
+  invalidateAuthSessionCache(userId);
   return { success: true };
 }
 
@@ -1825,6 +1849,7 @@ export async function generateMyBadgeBarcode(
     }
   }
   await db.update(users).set({ badgeBarcode: badgeHash }).where(eq(users.id, userId));
+  invalidateAuthSessionCache(userId);
   return { barcode };
 }
 
@@ -1850,6 +1875,7 @@ export async function clearMyBadgeBarcode(
   await verifySelfServicePassword(target, currentPassword, "تعذر إلغاء شارة الاعتماد");
 
   await db.update(users).set({ badgeBarcode: null }).where(eq(users.id, userId));
+  invalidateAuthSessionCache(userId);
   return { success: true };
 }
 
