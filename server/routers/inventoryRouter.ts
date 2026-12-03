@@ -1110,7 +1110,7 @@ export const inventoryRouter = router({
             where,
             lim,
             off,
-            directPage: !search && !i.createdByName?.trim(),
+            directPage: !search && !i.createdByName?.trim() && !i.productId,
             relatedBranches,
           }),
       });
@@ -1120,7 +1120,7 @@ export const inventoryRouter = router({
         usingCursor,
         async () => {
           const baseWhere = conds.length ? and(...conds) : sql`1=1`;
-          if (!search && !i.createdByName?.trim()) {
+          if (!search && !i.createdByName?.trim() && !i.productId) {
             const directCount = await db
               .select({ c: sql<number>`count(*)` })
               .from(inventoryMovements)

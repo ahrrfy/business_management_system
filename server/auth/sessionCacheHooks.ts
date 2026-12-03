@@ -1,4 +1,5 @@
 const authSessionInvalidationListeners = new Set<(userId?: number) => void>();
+const rolePolicyInvalidationListeners = new Set<(roleId?: number) => void>();
 let authSessionCacheTestOverride: boolean | null = null;
 
 export function isAuthSessionCacheEnabled(): boolean {
@@ -27,5 +28,20 @@ export function onAuthSessionCacheInvalidate(
 export function invalidateAuthSessionCache(userId?: number): void {
   for (const listener of Array.from(authSessionInvalidationListeners)) {
     listener(userId);
+  }
+}
+
+export function onRolePolicyCacheInvalidate(
+  listener: (roleId?: number) => void,
+): () => void {
+  rolePolicyInvalidationListeners.add(listener);
+  return () => {
+    rolePolicyInvalidationListeners.delete(listener);
+  };
+}
+
+export function invalidateRolePolicyCache(roleId?: number): void {
+  for (const listener of Array.from(rolePolicyInvalidationListeners)) {
+    listener(roleId);
   }
 }

@@ -211,6 +211,7 @@ export default function DayCloseReport() {
   };
 
   const daily = dailyQ.data;
+  const reportPlaceholderOrStale = q.isPlaceholderData;
   const dailyEvidenceUnavailable =
     effectiveBranchId !== "" &&
     (dailyQ.isFetching || dailyQ.isError || dailyQ.data == null);
@@ -357,7 +358,7 @@ export default function DayCloseReport() {
   );
 
   function onExport() {
-    if (!dc) return;
+    if (!dc || reportPlaceholderOrStale) return;
     if (dc.withheldBlindCountShiftCount > 0) {
       notify.warn("التقرير جزئي", "أكمل العدّ المستقل للعهد النقدية قبل تصدير تقرير الإقفال.");
       return;
@@ -491,7 +492,7 @@ export default function DayCloseReport() {
 
   // طباعة A4 — نفس أعمدة الشاشة/التصدير (تفصيل كل وردية)، ولا اقتطاع (اليوم الواحد محدودُ الورديات أصلاً).
   function onPrint() {
-    if (!dc) return;
+    if (!dc || reportPlaceholderOrStale) return;
     if (dc.withheldBlindCountShiftCount > 0) {
       notify.warn("التقرير جزئي", "أكمل العدّ المستقل للعهد النقدية قبل طباعة تقرير الإقفال.");
       return;
@@ -583,8 +584,8 @@ export default function DayCloseReport() {
       kpis={kpis}
       onExport={onExport}
       onPrint={onPrint}
-      exportDisabled={!dc || dailyEvidenceUnavailable || !dc.cashPosition || dc.withheldBlindCountShiftCount > 0}
-      printDisabled={!dc || dailyEvidenceUnavailable || !dc.cashPosition || dc.withheldBlindCountShiftCount > 0}
+      exportDisabled={!dc || dailyEvidenceUnavailable || !dc.cashPosition || reportPlaceholderOrStale || dc.withheldBlindCountShiftCount > 0}
+      printDisabled={!dc || dailyEvidenceUnavailable || !dc.cashPosition || reportPlaceholderOrStale || dc.withheldBlindCountShiftCount > 0}
       filters={
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">

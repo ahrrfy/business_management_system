@@ -64,7 +64,7 @@ upgrade_lan_https_proxy() {
   fi
 
   backup_file "${target}"
-  local tmp="${target}.candidate.$$"
+  local tmp="${target}.candidate.$$.mjs"
   python3 - "${target}" "${tmp}" <<'PY'
 import pathlib
 import sys
@@ -195,7 +195,7 @@ upgrade_ops_reconciler() {
   fi
 
   backup_file "${target}"
-  local tmp="${target}.candidate.$$"
+  local tmp="${target}.candidate.$$.py"
   python3 - "${target}" "${tmp}" <<'PY'
 import pathlib
 import sys

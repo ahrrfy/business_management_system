@@ -654,7 +654,7 @@ export function DataTable<T, K = string>({
     const payload = { value, rowHeaders, rowValues, columnHeader, columnValues };
     if (!hasCopyablePayload(payload)) return;
     e.preventDefault();
-    copyMenuRef.current?.openAt(e.clientX, e.clientY, payload);
+    copyMenuRef.current?.openAt(e.clientX, e.clientY, payload, td);
   };
 
   const allVisibleSelected = selectionEnabled && visibleIds.length > 0 && visibleIds.every((id) => selection!.isSelected(id));

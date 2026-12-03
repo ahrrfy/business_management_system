@@ -43,7 +43,12 @@ export type CopyContextMenuProps = CopyContextPayload & {
 };
 
 export type DelegatedCopyContextMenuHandle = {
-  openAt: (clientX: number, clientY: number, payload: CopyContextPayload) => void;
+  openAt: (
+    clientX: number,
+    clientY: number,
+    payload: CopyContextPayload,
+    anchorEl?: Element | null,
+  ) => void;
 };
 
 /** هَل قيمَتُنا «قابِلة لِلنَسخ» — لَيسَت null/undefined/فارِغة بَعد الـtrim. */
@@ -128,6 +133,7 @@ export const DelegatedCopyContextMenu = React.forwardRef<DelegatedCopyContextMen
       x: number;
       y: number;
       payload: CopyContextPayload;
+      portalContainer: HTMLElement | null;
     } | null>(null);
 
     const closeMenu = React.useCallback(() => {
@@ -137,14 +143,33 @@ export const DelegatedCopyContextMenu = React.forwardRef<DelegatedCopyContextMen
     React.useImperativeHandle(
       ref,
       () => ({
-        openAt(clientX, clientY, nextPayload) {
+        openAt(clientX, clientY, nextPayload, anchorEl) {
           if (!hasCopyablePayload(nextPayload)) return;
+          const dialogContainer =
+            (anchorEl?.closest?.("[role='dialog'], [role='alertdialog']") as HTMLElement | null) ??
+            null;
           const maxX = typeof window !== "undefined" ? Math.max(8, window.innerWidth - 208) : clientX;
           const maxY = typeof window !== "undefined" ? Math.max(8, window.innerHeight - 148) : clientY;
+          let x = Math.max(8, Math.min(clientX, maxX));
+          let y = Math.max(8, Math.min(clientY, maxY));
+          if (dialogContainer && typeof window !== "undefined") {
+            const cs = window.getComputedStyle(dialogContainer);
+            const hasContainingTransform =
+              (cs.transform && cs.transform !== "none") ||
+              (cs.translate && cs.translate !== "none") ||
+              (cs.perspective && cs.perspective !== "none") ||
+              (cs.filter && cs.filter !== "none");
+            if (hasContainingTransform) {
+              const rect = dialogContainer.getBoundingClientRect();
+              x -= rect.left;
+              y -= rect.top;
+            }
+          }
           setMenuState({
-            x: Math.max(8, Math.min(clientX, maxX)),
-            y: Math.max(8, Math.min(clientY, maxY)),
+            x,
+            y,
             payload: nextPayload,
+            portalContainer: dialogContainer,
           });
         },
       }),
@@ -163,6 +188,7 @@ export const DelegatedCopyContextMenu = React.forwardRef<DelegatedCopyContextMen
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.key === "Escape") {
           event.preventDefault();
+          event.stopImmediatePropagation();
           closeMenu();
           return;
         }
@@ -201,14 +227,20 @@ export const DelegatedCopyContextMenu = React.forwardRef<DelegatedCopyContextMen
     const itemCls =
       "focus:bg-accent focus:text-accent-foreground hover:bg-accent hover:text-accent-foreground [&_svg]:text-muted-foreground relative flex w-full cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none";
 
+    const portalHost =
+      menuState.portalContainer && menuState.portalContainer.isConnected
+        ? menuState.portalContainer
+        : document.body;
+
     return createPortal(
       <div
         ref={menuRef}
         role="menu"
         data-slot="context-menu-content"
-        style={{ position: "fixed", left: menuState.x, top: menuState.y }}
-        className="bg-popover text-popover-foreground z-50 min-w-[12rem] overflow-hidden rounded-md border p-1 shadow-md"
+        style={{ position: "fixed", left: menuState.x, top: menuState.y, pointerEvents: "auto" }}
+        className="bg-popover text-popover-foreground pointer-events-auto z-50 min-w-[12rem] overflow-hidden rounded-md border p-1 shadow-md"
         onContextMenu={(e) => e.preventDefault()}
+        onPointerDown={(e) => e.stopPropagation()}
       >
         {canCopyValue && (
           <button
@@ -262,7 +294,7 @@ export const DelegatedCopyContextMenu = React.forwardRef<DelegatedCopyContextMen
           </button>
         )}
       </div>,
-      document.body,
+      portalHost,
     );
   },
 );

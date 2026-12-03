@@ -100,19 +100,58 @@ describe("Track 1 schema, treasury, and SQL hot-path optimizations", () => {
     });
   });
 
-  describe("RC-03: listVouchers page-first pagination & batch lookups", () => {
-    it("short-circuits immediately without lineage/audit/exchange queries when page is empty", async () => {
-      let selectCalls = 0;
+  describe("RC-03: listVouchers page-first pagination & single-query derived hydration", () => {
+    it("short-circuits immediately when the derived page returns empty", async () => {
+      let queryExecutions = 0;
       const fakeDb = {
         select: () => {
-          selectCalls += 1;
           const chain: Record<string, unknown> = {};
           chain.from = () => chain;
           chain.leftJoin = () => chain;
           chain.where = () => chain;
-          chain.orderBy = () => chain;
           chain.limit = () => chain;
-          chain.offset = async () => [];
+          chain.offset = () => chain;
+          chain.as = () => ({
+            id: "id",
+            voucherNumber: "voucherNumber",
+            branchId: "branchId",
+            branchName: "branchName",
+            shiftId: "shiftId",
+            direction: "direction",
+            amount: "amount",
+            paymentMethod: "paymentMethod",
+            partyType: "partyType",
+            partyId: "partyId",
+            description: "description",
+            referenceNumber: "referenceNumber",
+            cardLastFour: "cardLastFour",
+            checkNumber: "checkNumber",
+            status: "status",
+            createdAt: "createdAt",
+            createdBy: "createdBy",
+            createdByName: "createdByName",
+            voucherCategoryId: "voucherCategoryId",
+            counterpartyName: "counterpartyName",
+            partyName: "partyName",
+            voucherDate: "voucherDate",
+            attachmentUrl: "attachmentUrl",
+            approvalStatus: "approvalStatus",
+            approvedBy: "approvedBy",
+            approvedByName: "approvedByName",
+            approvedAt: "approvedAt",
+            signatureHash: "signatureHash",
+            cashBucket: "cashBucket",
+            invoiceId: "invoiceId",
+            invoiceNumber: "invoiceNumber",
+          });
+          chain.orderBy = () => {
+            const ordered: Record<string, unknown> = { ...chain };
+            ordered.then = (resolve: (v: unknown) => unknown) => {
+              queryExecutions += 1;
+              return Promise.resolve([]).then(resolve);
+            };
+            return ordered;
+          };
           return chain;
         },
       };
@@ -120,11 +159,11 @@ describe("Track 1 schema, treasury, and SQL hot-path optimizations", () => {
 
       const res = await listVouchers({ limit: 50, offset: 0 });
       expect(res).toEqual([]);
-      expect(selectCalls).toBe(1);
+      expect(queryExecutions).toBe(1);
     });
 
-    it("hydrates exchange house, balance snapshots, supplier receipt purpose, and resubmit lineage in batch", async () => {
-      const basePage = [
+    it("hydrates exchange house, balance snapshots, supplier receipt purpose, and resubmit lineage in 1 SQL round-trip", async () => {
+      const hydratedPage = [
         {
           id: 101,
           voucherNumber: "RV-1-20261203-00001",
@@ -157,6 +196,14 @@ describe("Track 1 schema, treasury, and SQL hot-path optimizations", () => {
           cashBucket: null,
           invoiceId: null,
           invoiceNumber: null,
+          exchangeHouseId: 9,
+          exchangeHouseName: "Baghdad FX",
+          resubmitClientRequestId: null,
+          resubmitLineageCount: 0,
+          partyBalanceBefore: "1000000.00",
+          partyBalanceAfter: "1250000.00",
+          _advanceRefundMark: null,
+          _storedReceiptPurpose: "CREDIT_OBLIGATION",
         },
         {
           id: 102,
@@ -190,6 +237,14 @@ describe("Track 1 schema, treasury, and SQL hot-path optimizations", () => {
           cashBucket: "TREASURY" as const,
           invoiceId: null,
           invoiceNumber: null,
+          exchangeHouseId: null,
+          exchangeHouseName: null,
+          resubmitClientRequestId: "system-expense-resubmit-90-A1",
+          resubmitLineageCount: 1,
+          partyBalanceBefore: null,
+          partyBalanceAfter: null,
+          _advanceRefundMark: null,
+          _storedReceiptPurpose: null,
         },
         {
           id: 103,
@@ -223,51 +278,66 @@ describe("Track 1 schema, treasury, and SQL hot-path optimizations", () => {
           cashBucket: "TREASURY" as const,
           invoiceId: null,
           invoiceNumber: null,
+          exchangeHouseId: null,
+          exchangeHouseName: null,
+          resubmitClientRequestId: "SYSTEM-expense-resubmit-90-a1",
+          resubmitLineageCount: 1,
+          partyBalanceBefore: null,
+          partyBalanceAfter: null,
+          _advanceRefundMark: null,
+          _storedReceiptPurpose: null,
         },
       ];
 
-      let callIndex = 0;
-      const batchOutputs = [
-        // 1: exchangeTransactions ordered by id DESC (first seen per receiptId wins)
-        [
-          { receiptId: 101, exchangeHouseId: 9, exchangeHouseName: "Baghdad FX" },
-          { receiptId: 101, exchangeHouseId: 5, exchangeHouseName: "Old FX" },
-        ],
-        // 2: idempotencyKeys ordered by id DESC
-        [
-          { refId: 102, clientRequestId: "system-expense-resubmit-90-A1" },
-          { refId: 103, clientRequestId: "SYSTEM-expense-resubmit-90-a1" },
-          { refId: 101, clientRequestId: "manual-voucher-req-1" },
-        ],
-        // 3: auditLogs ordered by id DESC
-        [
-          {
-            id: 500,
-            entityId: "101",
-            action: "voucher.balanceSnapshot",
-            newValue: { balanceBefore: "1000000.00", balanceAfter: "1250000.00" },
-          },
-          {
-            id: 499,
-            entityId: "101",
-            action: "voucher.supplierReceiptPurpose",
-            newValue: { purpose: "CREDIT_OBLIGATION" },
-          },
-        ],
-      ];
-
+      let queryExecutions = 0;
       const fakeDb = {
         select: () => {
-          const idx = callIndex++;
           const chain: Record<string, unknown> = {};
           chain.from = () => chain;
           chain.leftJoin = () => chain;
           chain.where = () => chain;
           chain.limit = () => chain;
-          chain.offset = async () => basePage;
+          chain.offset = () => chain;
+          chain.as = () => ({
+            id: "id",
+            voucherNumber: "voucherNumber",
+            branchId: "branchId",
+            branchName: "branchName",
+            shiftId: "shiftId",
+            direction: "direction",
+            amount: "amount",
+            paymentMethod: "paymentMethod",
+            partyType: "partyType",
+            partyId: "partyId",
+            description: "description",
+            referenceNumber: "referenceNumber",
+            cardLastFour: "cardLastFour",
+            checkNumber: "checkNumber",
+            status: "status",
+            createdAt: "createdAt",
+            createdBy: "createdBy",
+            createdByName: "createdByName",
+            voucherCategoryId: "voucherCategoryId",
+            counterpartyName: "counterpartyName",
+            partyName: "partyName",
+            voucherDate: "voucherDate",
+            attachmentUrl: "attachmentUrl",
+            approvalStatus: "approvalStatus",
+            approvedBy: "approvedBy",
+            approvedByName: "approvedByName",
+            approvedAt: "approvedAt",
+            signatureHash: "signatureHash",
+            cashBucket: "cashBucket",
+            invoiceId: "invoiceId",
+            invoiceNumber: "invoiceNumber",
+          });
           chain.orderBy = () => {
-            if (idx === 0) return chain;
-            return Promise.resolve(batchOutputs[idx - 1]);
+            const ordered: Record<string, unknown> = { ...chain };
+            ordered.then = (resolve: (v: unknown) => unknown) => {
+              queryExecutions += 1;
+              return Promise.resolve(hydratedPage).then(resolve);
+            };
+            return ordered;
           };
           return chain;
         },
@@ -275,7 +345,7 @@ describe("Track 1 schema, treasury, and SQL hot-path optimizations", () => {
       getDbMock.mockReturnValue(fakeDb);
 
       const rows = await listVouchers({ limit: 50, offset: 0 });
-      expect(callIndex).toBe(4);
+      expect(queryExecutions).toBe(1);
       expect(rows).toHaveLength(3);
 
       expect(rows[0]).toMatchObject({

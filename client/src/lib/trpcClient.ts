@@ -103,8 +103,21 @@ export function isHeavyErpProcedure(path: string): boolean {
   return HEAVY_ERP_PROCEDURE_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
 
-export function resolveErpTrpcLane(path: string): ErpTrpcLane {
-  if (isNonBatchedStorefrontProcedure(path)) return "storefront_single";
+const HEADER_SETTING_ERP_QUERIES: ReadonlySet<string> = new Set([
+  "productStudio.candidatePreview",
+]);
+
+export function isHeaderSettingErpQuery(path: string): boolean {
+  return HEADER_SETTING_ERP_QUERIES.has(path);
+}
+
+export function resolveErpTrpcLane(
+  path: string,
+  opType: "query" | "mutation" | "subscription" = "query",
+): ErpTrpcLane {
+  if (opType === "mutation" || isNonBatchedStorefrontProcedure(path)) {
+    return "storefront_single";
+  }
   if (isPublicStorefrontProcedure(path)) return "storefront_public";
   if (isHeavyErpProcedure(path)) return "erp_heavy";
   return "erp_fast";
@@ -177,10 +190,13 @@ export function createErpTrpcClient(
         retryDelayMs: () => 600,
       }),
       splitLink({
-        condition: (op) => isNonBatchedStorefrontProcedure(op.path),
+        condition: (op) =>
+          op.type === "mutation" || isNonBatchedStorefrontProcedure(op.path),
         true: httpLink(sharedHttpOptions),
         false: splitLink({
-          condition: (op) => isPublicStorefrontProcedure(op.path),
+          condition: (op) =>
+            isPublicStorefrontProcedure(op.path) ||
+            isHeaderSettingErpQuery(op.path),
           true: httpBatchLink({
             ...sharedHttpOptions,
             maxURLLength: MAX_TRPC_URL_LENGTH,

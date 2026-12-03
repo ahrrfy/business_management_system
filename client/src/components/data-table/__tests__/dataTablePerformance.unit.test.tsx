@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { ColumnDef } from "@tanstack/react-table";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DataTable } from "@/components/data-table/DataTable";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
 vi.mock("@/lib/notify", () => ({
   notify: {
@@ -232,5 +233,55 @@ describe("DataTable Performance Regression Budget (50 x 12)", () => {
     expect(colLines[0]).toBe("الرقم");
     expect(colLines[1]).toBe("VCH-0001");
     expect(colLines[50]).toBe("VCH-0050");
+  });
+
+  it("يدعم نسخ خلايا الجداول داخل نوافذ Radix الحوارية دون حجب أحداث المؤشر أو إغلاق النافذة", async () => {
+    const onOpenChange = vi.fn();
+    act(() => {
+      root.render(
+        <Dialog open onOpenChange={onOpenChange}>
+          <DialogContent aria-describedby={undefined}>
+            <DialogTitle>فواتير الوردية</DialogTitle>
+            <DataTable columns={COLUMNS_12} data={ROWS_50.slice(0, 5)} searchable={false} />
+          </DialogContent>
+        </Dialog>,
+      );
+    });
+
+    // Radix Dialog sets body pointer-events to none while modal is open
+    expect(document.body.style.pointerEvents).toBe("none");
+
+    const dialogTd = document.body.querySelector<HTMLTableCellElement>(
+      "td[data-row-idx='0'][data-col-idx='0']",
+    );
+    expect(dialogTd).not.toBeNull();
+
+    act(() => {
+      dialogTd!.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 180,
+          clientY: 140,
+        }),
+      );
+    });
+
+    const menuContent = document.body.querySelector<HTMLElement>(
+      "[data-slot='context-menu-content']",
+    );
+    expect(menuContent).not.toBeNull();
+    expect(menuContent!.style.pointerEvents).toBe("auto");
+
+    const firstItem = menuContent!.querySelector<HTMLElement>(
+      "[data-slot='context-menu-item']",
+    );
+    expect(firstItem).not.toBeNull();
+
+    await act(async () => {
+      firstItem!.click();
+    });
+    expect(writeTextMock).toHaveBeenLastCalledWith("VCH-0001");
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
 });

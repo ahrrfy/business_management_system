@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { sendTrpcError } from "../../../server/middleware/trpcError";
 import {
   createErpTrpcClient,
+  isHeaderSettingErpQuery,
   isHeavyErpProcedure,
   isPublicStorefrontProcedure,
   resolveErpTrpcLane,
@@ -279,6 +280,83 @@ describe("tRPC browser transport", () => {
         message: "انتظر لحظة قبل المحاولة",
         data: { code: "TOO_MANY_REQUESTS", httpStatus: 429 },
       });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("يرسل جميع الطفرات والاستعلامات التي تضبط الكوكيز أو الترويسات عبر مسار غير متدفق لمنع ERR_HTTP_HEADERS_SENT", async () => {
+    expect(resolveErpTrpcLane("auth.login", "mutation")).toBe("storefront_single");
+    expect(resolveErpTrpcLane("auth.logout", "mutation")).toBe("storefront_single");
+    expect(resolveErpTrpcLane("auth.changePassword", "mutation")).toBe("storefront_single");
+    expect(isHeaderSettingErpQuery("productStudio.candidatePreview")).toBe(true);
+
+    const t = initTRPC
+      .context<{ res: express.Response }>()
+      .create({ transformer: superjson });
+    const cookieRouter = t.router({
+      auth: t.router({
+        login: t.procedure.mutation(async ({ ctx }) => {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+          ctx.res.cookie("erp_sid", "fresh-token", { httpOnly: true, path: "/" });
+          return { ok: true };
+        }),
+      }),
+      productStudio: t.router({
+        candidatePreview: t.procedure.query(async ({ ctx }) => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          ctx.res.setHeader("Cache-Control", "private, no-store, max-age=0");
+          return { preview: "ok" };
+        }),
+      }),
+    });
+
+    const app = express();
+    app.use(
+      "/api/trpc",
+      createExpressMiddleware({
+        router: cookieRouter,
+        createContext: ({ res }) => ({ res }),
+        allowMethodOverride: true,
+      }),
+    );
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+
+    let lastSetCookie: string | null = null;
+    let lastCacheControl: string | null = null;
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const rawUrl = String(input);
+        const rewritten = rawUrl.startsWith("/api/trpc")
+          ? `http://127.0.0.1:${port}${rawUrl}`
+          : rawUrl;
+        const res = await realFetch(rewritten, init);
+        if (rewritten.includes("auth.login")) {
+          lastSetCookie = res.headers.get("set-cookie");
+        }
+        if (rewritten.includes("productStudio.candidatePreview")) {
+          lastCacheControl = res.headers.get("cache-control");
+        }
+        return res;
+      }),
+    );
+
+    try {
+      const client = createErpTrpcClient() as unknown as ReturnType<
+        typeof createTRPCClient<typeof cookieRouter>
+      >;
+      await expect(client.auth.login.mutate()).resolves.toEqual({ ok: true });
+      expect(lastSetCookie).toContain("erp_sid=fresh-token");
+
+      await expect(client.productStudio.candidatePreview.query()).resolves.toEqual({
+        preview: "ok",
+      });
+      expect(lastCacheControl).toBe("private, no-store, max-age=0");
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

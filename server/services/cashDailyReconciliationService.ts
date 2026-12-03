@@ -222,6 +222,7 @@ async function buildDailyCashEvidencePairTx(
   let filteredExpected = money(0);
 
   let treasuryCursor = 0;
+  const treasuryCashEventAt = receipts.cashEventAt;
   while (true) {
     const page = await tx
       .select({
@@ -238,7 +239,7 @@ async function buildDailyCashEvidencePairTx(
           eq(receipts.paymentMethod, "CASH"),
           eq(receipts.approvalStatus, "APPROVED"),
           or(eq(receipts.status, "COMPLETED"), eq(receipts.status, "REVERSED")),
-          lt(receipts.cashEventAt, endExclusive),
+          lt(treasuryCashEventAt, endExclusive),
           gt(receipts.id, treasuryCursor),
         ),
       )
@@ -278,10 +279,10 @@ async function buildDailyCashEvidencePairTx(
       treasuryCursor = id;
     }
   }
-  const fullTreasuryDigest = fullTreasuryHash.digest("hex");
+  const treasuryDigest = fullTreasuryHash.digest("hex");
   const filteredTreasuryDigest = filteredTreasuryHash
     ? filteredTreasuryHash.digest("hex")
-    : fullTreasuryDigest;
+    : treasuryDigest;
 
   const dayShifts = await tx
     .select({
@@ -1013,7 +1014,7 @@ async function buildDailyCashEvidencePairTx(
     fullTreasuryReceiptCount,
     fullTreasuryFirstReceiptId,
     fullTreasuryLastReceiptId,
-    fullTreasuryDigest,
+    treasuryDigest,
     fullExpected,
   );
   const filteredEvidence = hasExclusions

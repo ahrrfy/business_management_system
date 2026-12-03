@@ -19,18 +19,17 @@ import { getSessionContext } from "./auth/session";
 import {
   isAuthSessionCacheEnabled,
   onAuthSessionCacheInvalidate,
+  onRolePolicyCacheInvalidate,
 } from "./auth/sessionCacheHooks";
-import * as roleModule from "./services/roleService";
 import { loadActiveCustomRole } from "./services/roleService";
 
-type RoleCacheHooks = {
-  onRolePolicyCacheInvalidate?: (cb: (roleId?: number) => void) => () => void;
-};
 const sessionCacheHooks = {
   isAuthSessionCacheEnabled,
   onAuthSessionCacheInvalidate,
 };
-const roleCacheHooks = roleModule as unknown as Record<string, unknown> as RoleCacheHooks;
+const roleCacheHooks = {
+  onRolePolicyCacheInvalidate,
+};
 import {
   buildOperationPolicyFromLegacy,
   storedOperationPolicySchema,

@@ -40,8 +40,10 @@ import { nanoid } from "nanoid";
 import { roles, userSessions, users } from "../../drizzle/schema";
 import {
   invalidateAuthSessionCache,
+  invalidateRolePolicyCache,
   isAuthSessionCacheEnabled,
   onAuthSessionCacheInvalidate,
+  onRolePolicyCacheInvalidate,
 } from "../auth/sessionCacheHooks";
 import { getDb } from "../db";
 import { createTtlCache } from "../lib/ttlCache";
@@ -193,27 +195,15 @@ const activeCustomRoleCache = createTtlCache<
   ttlMs: 20_000,
   maxEntries: 256,
 });
-const rolePolicyInvalidationListeners = new Set<(roleId?: number) => void>();
+export { invalidateRolePolicyCache, onRolePolicyCacheInvalidate };
 
-export function onRolePolicyCacheInvalidate(
-  listener: (roleId?: number) => void,
-): () => void {
-  rolePolicyInvalidationListeners.add(listener);
-  return () => {
-    rolePolicyInvalidationListeners.delete(listener);
-  };
-}
-
-export function invalidateRolePolicyCache(roleId?: number): void {
+onRolePolicyCacheInvalidate((roleId) => {
   if (roleId == null) {
     activeCustomRoleCache.clear();
   } else {
     activeCustomRoleCache.invalidate(roleId);
   }
-  for (const listener of Array.from(rolePolicyInvalidationListeners)) {
-    listener(roleId);
-  }
-}
+});
 
 onAuthSessionCacheInvalidate((userId) => {
   if (userId == null) activeCustomRoleCache.clear();
