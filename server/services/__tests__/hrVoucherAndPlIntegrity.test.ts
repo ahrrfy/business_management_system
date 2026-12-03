@@ -38,6 +38,7 @@ import {
 } from "../employeeSpotBonusService";
 import { postEntry } from "../ledgerService";
 import { money } from "../money";
+import { reconcileDoubleEntry } from "../reconcileService";
 import {
   advanceRepaymentPosting,
   approveAdvanceRepaymentRequest,
@@ -647,7 +648,7 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
     ).toContain("سداد سلفة");
   });
 
-  it("(b) EMP-BONUS: immediate spot bonus appears under Salaries in ProfitLoss even in OFF mode, and blocks manual reclassification & generic cancel", async () => {
+  it("(b) EMP-BONUS: immediate spot bonus and EMP-BONUS-RETURN appear under key SALARIES in ProfitLoss across OFF, SHADOW, and ACTIVE modes with zero SHADOW drift, and block manual reclassification & generic cancel", async () => {
     const txDate = todayUtcDate();
     const created = await createSpotBonus(MAKER, {
       employeeId: 10,
@@ -662,24 +663,26 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
     });
     expect(paid.status).toBe("PAID");
 
+    // 1. OFF mode (including legacy rows without postingIntentJson): key MUST be "SALARIES"
     const plOff = await plSnapshot(txDate, txDate, BRANCH_MAIN);
     expect(plOff.accountingBasis).toBe("LEGACY_DERIVED");
     expect(money(plOff.revenue).toFixed(2)).toBe("0.00");
     expect(money(plOff.totalExpenses).toFixed(2)).toBe("125000.00");
     expect(plOff.expenseLines).toEqual([
-      expect.objectContaining({
+      {
+        key: "SALARIES",
         label: "الرواتب والأجور",
         amount: "125000.00",
-      }),
+      },
     ]);
 
-    // Also verify spot bonus return (EMP-BONUS-RETURN: / returnReceiptId) offsets Salaries in OFF mode without inflating revenue
+    // Partial return in OFF mode reduces SALARIES line cleanly without inflating revenue
     await withTx(async (tx) => {
       const [retRes] = await tx.insert(s.receipts).values({
         branchId: BRANCH_MAIN,
         cashBucket: "TREASURY",
         direction: "IN",
-        amount: "125000.00",
+        amount: "25000.00",
         paymentMethod: "CASH",
         referenceNumber: `EMP-BONUS-RETURN:${created.id}`,
         status: "COMPLETED",
@@ -688,7 +691,7 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
         approvedAt: new Date(),
         partyType: "OTHER",
         counterpartyName: "علي الربيعي",
-        description: `استرداد مكافأة استثنائية #${created.id}`,
+        description: `استرداد جزئي لمكافأة استثنائية #${created.id}`,
         createdBy: OWNER.userId,
       });
       await tx
@@ -696,33 +699,211 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
         .set({ returnReceiptId: retRes.insertId })
         .where(eq(s.employeeSpotBonuses.id, created.id));
       const retSource: PostingSourceComponents = {
-        roleDebits: { TREASURY_CASH: "125000.00" },
-        roleCredits: { SALARIES: "125000.00" },
+        roleDebits: { TREASURY_CASH: "25000.00" },
+        roleCredits: { SALARIES: "25000.00" },
       };
       await postEntry(tx, {
         entryType: "PAYMENT_IN",
         branchId: BRANCH_MAIN,
         receiptId: retRes.insertId,
-        amount: money("125000.00"),
+        amount: money("25000.00"),
         paymentMethod: "CASH",
-        dedupeKey: `EMPLOYEE_SPOT_BONUS_RETURN:${created.id}`,
+        dedupeKey: `EMPLOYEE_SPOT_BONUS_RETURN:${created.id}:PART1`,
         notes: `استرداد مكافأة استثنائية #${created.id}`,
         createdBy: OWNER.userId,
         postingIntent: createPostingIntent(
           "PAYMENT_IN_SPOT_BONUS_RETURN",
           "PAYMENT_IN",
           [
-            debitLine("TREASURY_CASH", "125000.00"),
-            creditLine("SALARIES", "125000.00"),
+            debitLine("TREASURY_CASH", "25000.00"),
+            creditLine("SALARIES", "25000.00"),
           ],
           retSource,
         ),
         postingSourceComponents: retSource,
       });
     });
-    const plAfterReturn = await plSnapshot(txDate, txDate, BRANCH_MAIN);
-    expect(money(plAfterReturn.revenue).toFixed(2)).toBe("0.00");
-    expect(money(plAfterReturn.totalExpenses).toFixed(2)).toBe("0.00");
+    const plOffAfterPartial = await plSnapshot(txDate, txDate, BRANCH_MAIN);
+    expect(money(plOffAfterPartial.revenue).toFixed(2)).toBe("0.00");
+    expect(money(plOffAfterPartial.totalExpenses).toFixed(2)).toBe("100000.00");
+    expect(plOffAfterPartial.expenseLines).toEqual([
+      {
+        key: "SALARIES",
+        label: "الرواتب والأجور",
+        amount: "100000.00",
+      },
+    ]);
+
+    // 2. SHADOW mode -> verify EMP-BONUS + EMP-BONUS-RETURN + Payroll Run reconcile with 0.00 drift and identical P&L in SHADOW vs ACTIVE
+    const prep0 = await prepareDoubleEntryShadowOpening({
+      actorId: OWNER.userId,
+      allocations: [],
+    });
+    const prep = await prepareDoubleEntryShadowOpening({
+      actorId: OWNER.userId,
+      allocations: prep0.preview.branchTotals
+        .filter((bt) => !money(bt.difference).isZero())
+        .map((bt) => ({
+          branchId: bt.branchId,
+          role: "CAPITAL" as const,
+          debit: money(bt.difference).lt(0) ? money(bt.difference).abs().toFixed(2) : "0.00",
+          credit: money(bt.difference).gt(0) ? money(bt.difference).toFixed(2) : "0.00",
+        })),
+    });
+    await withTx((tx) =>
+      startDoubleEntryShadow(tx, {
+        actorId: OWNER.userId,
+        preparationToken: prep.preparationToken,
+        expectedOpeningHash: prep.preview.openingHash,
+        allocations: prep.preview.manualAllocations,
+        auditContext: {
+          user: { id: OWNER.userId, role: "admin", branchId: BRANCH_MAIN },
+          req: { headers: {}, ip: "127.0.0.1" },
+        } as never,
+      }),
+    );
+
+    const shadowBonus = await createSpotBonus(MAKER, {
+      employeeId: 11,
+      amount: "150000.00",
+      reason: "مكافأة أداء تحت مراقبة الظل",
+      disbursementType: "CASH_TREASURY",
+    });
+    await approveSpotBonus(OWNER, shadowBonus.id);
+    await paySpotBonusCash(OWNER, {
+      id: shadowBonus.id,
+      cashBucket: "TREASURY",
+    });
+
+    await withTx(async (tx) => {
+      const [retRes2] = await tx.insert(s.receipts).values({
+        branchId: BRANCH_MAIN,
+        cashBucket: "TREASURY",
+        direction: "IN",
+        amount: "30000.00",
+        paymentMethod: "CASH",
+        referenceNumber: `EMP-BONUS-RETURN:${shadowBonus.id}`,
+        status: "COMPLETED",
+        approvalStatus: "APPROVED",
+        approvedBy: OWNER.userId,
+        approvedAt: new Date(),
+        partyType: "OTHER",
+        counterpartyName: "حسن الكاشير",
+        description: `استرداد جزئي لمكافأة استثنائية #${shadowBonus.id}`,
+        createdBy: OWNER.userId,
+      });
+      await tx
+        .update(s.employeeSpotBonuses)
+        .set({ returnReceiptId: retRes2.insertId })
+        .where(eq(s.employeeSpotBonuses.id, shadowBonus.id));
+      const retSource2: PostingSourceComponents = {
+        roleDebits: { TREASURY_CASH: "30000.00" },
+        roleCredits: { SALARIES: "30000.00" },
+      };
+      await postEntry(tx, {
+        entryType: "PAYMENT_IN",
+        branchId: BRANCH_MAIN,
+        receiptId: retRes2.insertId,
+        amount: money("30000.00"),
+        paymentMethod: "CASH",
+        dedupeKey: `EMPLOYEE_SPOT_BONUS_RETURN:${shadowBonus.id}`,
+        notes: `استرداد مكافأة استثنائية #${shadowBonus.id}`,
+        createdBy: OWNER.userId,
+        postingIntent: createPostingIntent(
+          "PAYMENT_IN_SPOT_BONUS_RETURN",
+          "PAYMENT_IN",
+          [
+            debitLine("TREASURY_CASH", "30000.00"),
+            creditLine("SALARIES", "30000.00"),
+          ],
+          retSource2,
+        ),
+        postingSourceComponents: retSource2,
+      });
+    });
+
+    // Net spot bonus across OFF(100,000) + SHADOW(120,000) = 220,000.00 in LEGACY_DERIVED;
+    // in SHADOW cycle window alone, journal has 150,000 - 30,000 = 120,000.00
+    const plShadowBeforePayroll = await plSnapshot(txDate, txDate, BRANCH_MAIN);
+    expect(plShadowBeforePayroll.accountingBasis).toBe("LEGACY_DERIVED");
+    expect(money(plShadowBeforePayroll.revenue).toFixed(2)).toBe("0.00");
+    expect(money(plShadowBeforePayroll.totalExpenses).toFixed(2)).toBe("220000.00");
+    expect(plShadowBeforePayroll.expenseLines).toEqual([
+      {
+        key: "SALARIES",
+        label: "الرواتب والأجور",
+        amount: "220000.00",
+      },
+    ]);
+
+    // Combine with an approved Payroll Run in the same period to verify zero double-counting & zero SHADOW drift
+    const currentPeriod = txDate.slice(0, 7);
+    const [yr, mo] = currentPeriod.split("-").map(Number);
+    const lastDay = new Date(Date.UTC(yr!, mo!, 0)).getUTCDate();
+    const monthStart = `${currentPeriod}-01`;
+    const monthEnd = `${currentPeriod}-${String(lastDay).padStart(2, "0")}`;
+    const run = await generatePayroll(currentPeriod, MAKER as never);
+    await approveRun(Number(run.id), OWNER as never);
+
+    const plShadowWithPayroll = await plSnapshot(monthStart, monthEnd, BRANCH_MAIN);
+    expect(plShadowWithPayroll.accountingBasis).toBe("LEGACY_DERIVED");
+    expect(
+      plShadowWithPayroll.expenseLines.some((l) => l.key.startsWith("VOUCHER:")),
+    ).toBe(false);
+    expect(plShadowWithPayroll.expenseLines).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: "SALARIES", amount: "220000.00" }),
+        expect.objectContaining({ key: "PAYROLL", amount: "1750000.00" }),
+      ]),
+    );
+    expect(money(plShadowWithPayroll.totalExpenses).toFixed(2)).toBe("1970000.00");
+
+    const shadowRecon = await reconcileDoubleEntry({
+      month: currentPeriod,
+      branchId: BRANCH_MAIN,
+    });
+    expect(shadowRecon.ok).toBe(true);
+    expect(shadowRecon.drift).toBe("0.00");
+    expect(shadowRecon.gapCount).toBe(0);
+    expect(shadowRecon.missingCount).toBe(0);
+    expect(shadowRecon.sourceMismatchCount).toBe(0);
+    expect(shadowRecon.roles).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: "SALARIES",
+          // SHADOW cycle includes shadowBonus (150,000 - 30,000 = 120,000) + payroll accrual (1,750,000) = 1,870,000.00
+          expected: "1870000.00",
+          actual: "1870000.00",
+          drift: "0.00",
+        }),
+      ]),
+    );
+
+    // 3. Switch to ACTIVE mode -> key is "SALARIES" and matches SHADOW cycle journal (1,870,000.00)
+    await db()
+      .update(s.doubleEntrySettings)
+      .set({
+        mode: "ACTIVE",
+        policyApprovalReference: "TEST-POL-BONUS",
+        policyApprovalPolicyHash: POSTING_POLICY_HASH,
+        policyApprovalCycleId: prep.preview.cycleId,
+        policyApprovalOpeningHash: prep.preview.openingHash,
+        policyAccountantName: "محاسب",
+        policyApprovedAt: new Date(),
+        policyApprovedBy: OWNER.userId,
+      })
+      .where(eq(s.doubleEntrySettings.id, 1));
+
+    const plActive = await plSnapshot(monthStart, monthEnd, BRANCH_MAIN);
+    expect(plActive.accountingBasis).toBe("DOUBLE_ENTRY_ACTIVE");
+    expect(money(plActive.revenue).toFixed(2)).toBe("0.00");
+    expect(money(plActive.totalExpenses).toFixed(2)).toBe("1870000.00");
+    expect(plActive.expenseLines).toEqual([
+      expect.objectContaining({
+        key: "SALARIES",
+        amount: "1870000.00",
+      }),
+    ]);
 
     // UnclassifiedOther excludes EMP-BONUS:
     const unclassified = await categoryAdminCaller().unclassifiedOther();

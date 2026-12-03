@@ -664,11 +664,29 @@ export async function plSnapshot(
     const amt = money(vr.amount ?? 0);
     if (!amt.isZero()) {
       const cat = String(vr.category);
-      expenseLines.push({
-        key: `VOUCHER:${cat}`,
-        label: EXPENSE_CATEGORY_AR[cat] ?? cat,
-        amount: toDbMoney(amt),
-      });
+      if (cat === "الرواتب والأجور" || cat === "SALARIES") {
+        const existingSalaries = expenseLines.find((l) => l.key === "SALARIES");
+        if (existingSalaries) {
+          const merged = money(existingSalaries.amount).add(amt);
+          if (merged.isZero()) {
+            expenseLines.splice(expenseLines.indexOf(existingSalaries), 1);
+          } else {
+            existingSalaries.amount = toDbMoney(merged);
+          }
+        } else {
+          expenseLines.push({
+            key: "SALARIES",
+            label: "الرواتب والأجور",
+            amount: toDbMoney(amt),
+          });
+        }
+      } else {
+        expenseLines.push({
+          key: `VOUCHER:${cat}`,
+          label: EXPENSE_CATEGORY_AR[cat] ?? cat,
+          amount: toDbMoney(amt),
+        });
+      }
       totalExpenses = totalExpenses.add(amt);
     }
   }
