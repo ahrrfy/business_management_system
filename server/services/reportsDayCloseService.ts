@@ -1209,12 +1209,62 @@ export async function getDayCloseReconciliation(opts: {
 
         // أي نصف عقد منفرد يجعل الرقم النهائي غير قابل للإثبات: هدف بلا خروج مادي،
         // أو خروج بلا هدف استلام. لا نخمن مكان النقد ولا نسرّب مبلغ عهدة غير موثقة.
+        const custodyTargetGrouped = db
+          .select({
+            branchId: custodyTargetReceipt.branchId,
+            refNorm: custodyTargetReceipt.refNorm,
+            amount: custodyTargetReceipt.amount,
+            anyTransferAcceptedOrInTransit: sql<number>`MAX(CASE WHEN ${or(
+              eq(custodyTargetReceipt.status, "PENDING"),
+              and(
+                inArray(custodyTargetReceipt.status, [...MATERIALIZED_RECEIPT_STATUSES]),
+                gte(custodyTargetEventAt, endExclusive),
+              ),
+              isNotNull(custodyTargetAcceptEvidence.receiptId),
+            )} THEN 1 ELSE 0 END)`.as("anyTransferAcceptedOrInTransit"),
+          })
+          .from(custodyTargetReceipt)
+          .leftJoin(
+            custodyTargetAcceptEvidence,
+            and(
+              eq(custodyTargetAcceptEvidence.receiptId, custodyTargetReceipt.id),
+              eq(custodyTargetAcceptEvidence.branchId, custodyTargetReceipt.branchId),
+              eq(custodyTargetAcceptEvidence.amount, custodyTargetReceipt.amount),
+            ),
+          )
+          .where(and(
+            ...targetScope,
+            eq(custodyTargetReceipt.cashBucket, "TREASURY"),
+            eq(custodyTargetReceipt.paymentMethod, "CASH"),
+            eq(custodyTargetReceipt.approvalStatus, "APPROVED"),
+            eq(custodyTargetReceipt.direction, "IN"),
+            isNull(custodyTargetReceipt.voucherNumber),
+            isNull(custodyTargetReceipt.invoiceId),
+            isNull(custodyTargetReceipt.workOrderId),
+            isNull(custodyTargetReceipt.reservationId),
+            targetCustodyReference,
+            custodyTargetContractState,
+          ))
+          .groupBy(
+            custodyTargetReceipt.branchId,
+            custodyTargetReceipt.refNorm,
+            custodyTargetReceipt.amount,
+          )
+          .as("dayCloseCustodyTargetGrouped");
         const [invalidCustodySource] = await db
           .select({ count: sql<number>`COUNT(*)` })
           .from(custodySourceReceipt)
           .innerJoin(
             custodySourceEvidence,
             eq(custodySourceEvidence.receiptId, custodySourceReceipt.id),
+          )
+          .leftJoin(
+            custodyTargetGrouped,
+            and(
+              eq(custodyTargetGrouped.branchId, custodySourceReceipt.branchId),
+              eq(custodyTargetGrouped.refNorm, custodySourceReceipt.refNorm),
+              eq(custodyTargetGrouped.amount, custodySourceReceipt.amount),
+            ),
           )
           .where(and(
             ...sourceScope,
@@ -1227,22 +1277,13 @@ export async function getDayCloseReconciliation(opts: {
             lt(custodySourceEventAt, endExclusive),
             or(
               ne(custodySourceReceipt.status, "COMPLETED"),
-              notExists(
-                db.select({ id: custodyTargetReceipt.id })
-                  .from(custodyTargetReceipt)
-                  .leftJoin(
-                    custodyTargetAcceptEvidence,
-                    and(
-                      eq(custodyTargetAcceptEvidence.receiptId, custodyTargetReceipt.id),
-                      eq(custodyTargetAcceptEvidence.branchId, custodyTargetReceipt.branchId),
-                      eq(custodyTargetAcceptEvidence.amount, custodyTargetReceipt.amount),
-                    ),
-                  )
-                  .where(and(
-                    matchingCustodyTargetBase,
-                    custodyTargetContractState,
-                    custodyTargetPostingContract,
-                  )),
+              isNull(custodyTargetGrouped.branchId),
+              and(
+                ne(custodySourceEvidence.entryType, "CASH_HANDOVER"),
+                or(
+                  ne(custodySourceEvidence.entryType, "CASH_TRANSFER_OUT"),
+                  ne(custodyTargetGrouped.anyTransferAcceptedOrInTransit, 1),
+                ),
               ),
             ),
           ));

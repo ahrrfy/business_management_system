@@ -3095,17 +3095,51 @@ export async function listSupplierPaymentSources(
       const postedCurrencyAmount = sql<string>`${bookPaidCurrencyAmount} + COALESCE(${postedAllocAgg.currencyAmount}, 0)`;
       const pendingAmount = sql<string>`COALESCE(${pendingReqAgg.amount}, 0)`;
       const pendingCurrencyAmount = sql<string>`COALESCE(${pendingReqAgg.currencyAmount}, 0)`;
-      const hasCreditReturnCandidate = sql`EXISTS (
-        SELECT 1 FROM purchaseReturns fpr0
-        WHERE fpr0.settlement = 'CREDIT'
-          AND fpr0.origin <> 'OWNER_EXCEPTION'
-          AND (
-            fpr0.supplierId = ${supplierInvoices.supplierId}
-            OR fpr0.supplierInvoiceId = ${supplierInvoices.id}
-          )
-      )`;
+      const creditReturnRows = await tx
+        .selectDistinct({
+          supplierId: purchaseReturns.supplierId,
+          supplierInvoiceId: purchaseReturns.supplierInvoiceId,
+        })
+        .from(purchaseReturns)
+        .where(
+          and(
+            eq(purchaseReturns.settlement, "CREDIT"),
+            sql`${purchaseReturns.origin} <> 'OWNER_EXCEPTION'`,
+          ),
+        );
+      const creditReturnSupplierIds = Array.from(
+        new Set(
+          creditReturnRows
+            .map((r) => r.supplierId)
+            .filter((id): id is number => id != null),
+        ),
+      );
+      const creditReturnInvoiceIds = Array.from(
+        new Set(
+          creditReturnRows
+            .map((r) => r.supplierInvoiceId)
+            .filter((id): id is number => id != null),
+        ),
+      );
+      const creditCandidateClauses = [
+        ...(creditReturnSupplierIds.length > 0
+          ? [inArray(supplierInvoices.supplierId, creditReturnSupplierIds)]
+          : []),
+        ...(creditReturnInvoiceIds.length > 0
+          ? [inArray(supplierInvoices.id, creditReturnInvoiceIds)]
+          : []),
+      ];
+      const hasCreditReturnCandidate =
+        creditCandidateClauses.length === 0
+          ? null
+          : creditCandidateClauses.length === 1
+            ? creditCandidateClauses[0]!
+            : or(...creditCandidateClauses)!;
       const formalCredit = supplierFormalCreditTotalsSql(supplierInvoices.id);
-      const netCreditReturns = sql<string>`CASE WHEN ${hasCreditReturnCandidate} THEN (${formalCredit.amount}) ELSE 0 END`;
+      const netCreditReturns =
+        hasCreditReturnCandidate == null
+          ? sql<string>`0`
+          : sql<string>`CASE WHEN ${hasCreditReturnCandidate} THEN (${formalCredit.amount}) ELSE 0 END`;
       const remainingAmount = sql<string>`GREATEST(
         GREATEST(${supplierInvoices.totalAmount} - (${netCreditReturns}) - ${bookCreditedAmount}, 0)
         - ${supplierInvoices.legacySettledAmount}
@@ -3127,7 +3161,9 @@ export async function listSupplierPaymentSources(
         ELSE 0
       END`;
       const eligibleWhere = and(
-        sql`(NOT (${hasCreditReturnCandidate}) OR (${formalCredit.eligible}))`,
+        hasCreditReturnCandidate == null
+          ? undefined
+          : sql`(NOT (${hasCreditReturnCandidate}) OR (${formalCredit.eligible}))`,
         eq(supplierInvoices.branchId, input.branchId),
         input.supplierId == null
           ? undefined

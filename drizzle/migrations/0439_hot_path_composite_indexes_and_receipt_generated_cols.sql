@@ -1,7 +1,40 @@
 -- 0439: Hot-path composite indexes and receipts stored generated columns (refNorm, cashEventAt)
 -- Online DDL (ALGORITHM=INPLACE, LOCK=NONE) used on all secondary index creations.
--- Stored generated columns on receipts are added/repaired first before indexing them.
+-- First align fk_receipts_approvedby from ON DELETE SET NULL to ON DELETE RESTRICT (matching
+-- createdBy and executedBy) so MySQL 8.0 permits stored generated column cashEventAt referencing
+-- approvedBy without ER_CANNOT_ADD_FOREIGN (1215) and preserves audit provenance.
 
+SET @fk_approvedby_set_null = (
+  SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS
+  WHERE CONSTRAINT_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'receipts'
+    AND CONSTRAINT_NAME = 'fk_receipts_approvedby'
+    AND DELETE_RULE = 'SET NULL'
+);
+SET @sql_0439 = IF(
+  @fk_approvedby_set_null > 0,
+  'ALTER TABLE `receipts` DROP FOREIGN KEY `fk_receipts_approvedby`',
+  'SELECT 1'
+);
+PREPARE stmt_0439 FROM @sql_0439;
+EXECUTE stmt_0439;
+DEALLOCATE PREPARE stmt_0439;
+--> statement-breakpoint
+SET @fk_approvedby_exists = (
+  SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS
+  WHERE CONSTRAINT_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'receipts'
+    AND CONSTRAINT_NAME = 'fk_receipts_approvedby'
+);
+SET @sql_0439 = IF(
+  @fk_approvedby_exists = 0,
+  'ALTER TABLE `receipts` ADD CONSTRAINT `fk_receipts_approvedby` FOREIGN KEY (`approvedBy`) REFERENCES `users` (`id`)',
+  'SELECT 1'
+);
+PREPARE stmt_0439 FROM @sql_0439;
+EXECUTE stmt_0439;
+DEALLOCATE PREPARE stmt_0439;
+--> statement-breakpoint
 SET @ref_exists = (
   SELECT COUNT(*) FROM information_schema.COLUMNS
   WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'receipts' AND COLUMN_NAME = 'refNorm'

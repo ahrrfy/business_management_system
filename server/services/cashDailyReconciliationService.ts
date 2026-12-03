@@ -649,22 +649,36 @@ async function buildDailyCashEvidencePairTx(
         ON sourceEvidence.receiptId = source.id
         AND sourceEvidence.branchId = source.branchId
         AND sourceEvidence.amount = source.amount
-      LEFT JOIN receipts target
+      LEFT JOIN (
+        SELECT
+          t_inner.id,
+          t_inner.branchId,
+          t_inner.refNorm,
+          t_inner.amount,
+          t_inner.receiptStatus,
+          t_inner.cashEventAt
+        FROM receipts t_inner
+        WHERE t_inner.branchId = ${branchId}
+          AND t_inner.cashBucket = 'TREASURY'
+          AND t_inner.paymentMethod = 'CASH'
+          AND t_inner.receiptApprovalStatus = 'APPROVED'
+          AND t_inner.direction = 'IN'
+          AND t_inner.voucherNumber IS NULL
+          AND t_inner.invoiceId IS NULL
+          AND t_inner.workOrderId IS NULL
+          AND t_inner.reservationId IS NULL
+          AND (
+            t_inner.refNorm LIKE 'CH-%'
+            OR t_inner.refNorm LIKE 'CD-%'
+          )
+          AND (
+            t_inner.receiptStatus = 'PENDING'
+            OR t_inner.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
+          )
+      ) target
         ON target.branchId = source.branchId
-        AND target.cashBucket = 'TREASURY'
-        AND target.paymentMethod = 'CASH'
-        AND target.receiptApprovalStatus = 'APPROVED'
         AND target.refNorm = source.refNorm
         AND target.amount = source.amount
-        AND target.direction = 'IN'
-        AND target.voucherNumber IS NULL
-        AND target.invoiceId IS NULL
-        AND target.workOrderId IS NULL
-        AND target.reservationId IS NULL
-        AND (
-          target.receiptStatus = 'PENDING'
-          OR target.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
-        )
       LEFT JOIN (
         SELECT
           receiptId,
