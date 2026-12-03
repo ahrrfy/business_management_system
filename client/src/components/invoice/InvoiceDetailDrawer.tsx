@@ -27,6 +27,10 @@ import { QuickCancelInvoiceDialog } from "./QuickCancelInvoiceDialog";
 import ReverseDeliveryRequestDialog from "@/components/workOrders/ReverseDeliveryRequestDialog";
 import { useInvoiceActionPermissions } from "@/hooks/useInvoiceActionPermissions";
 import { financialIntentScopeKey, loadFinancialIntent, type FinancialIntentScope } from "@/lib/persistedFinancialIntent";
+import { InvoiceCrossLinksBar, canUserReadModule } from "./InvoiceCrossLinksBar";
+import { InvoiceWorkOrderSection, resolveInvoiceDisplayItems } from "./InvoiceWorkOrderSection";
+import { InvoiceMaterialsPanel } from "./InvoiceMaterialsPanel";
+import { InvoiceCostProfitCard } from "./InvoiceCostProfitCard";
 
 export interface InvoiceDetailDrawerProps {
   invoiceId: number | null;
@@ -66,6 +70,7 @@ export function InvoiceDetailDrawer({
 
   const me = trpc.auth.me.useQuery();
   const {
+    canOpenStatement,
     canReturnInvoice,
     canCancelInvoice,
     canCancelUnpaidCodInvoice,
@@ -173,7 +178,7 @@ export function InvoiceDetailDrawer({
                 <div>
                   <div className="text-xs text-muted-foreground">العميل</div>
                   <div className="font-semibold truncate">
-                    {inv.customerId ? (
+                    {inv.customerId && canOpenStatement ? (
                       <Link href={`/customers-statement?id=${inv.customerId}`} className="text-primary hover:underline" title="كشف الحساب">
                         {inv.customerName ?? `#${inv.customerId}`}
                       </Link>
@@ -190,9 +195,13 @@ export function InvoiceDetailDrawer({
                   <div className="text-xs text-muted-foreground">المصدر / القناة</div>
                   <div>
                     {sourceTypeLabel(inv.sourceType)}
-                    {(inv.onlineOrderNumber || inv.workOrderNumber) && (
-                      <span className="block font-mono text-[11px] text-muted-foreground" dir="ltr">{inv.onlineOrderNumber ?? inv.workOrderNumber}</span>
-                    )}
+                    {inv.workOrderNumber && linkedWorkOrderId != null && canUserReadModule(me.data, "workorders") ? (
+                      <Link href={`/work-orders/${linkedWorkOrderId}`} className="block font-mono text-[11px] text-primary hover:underline" dir="ltr">
+                        #{inv.workOrderNumber}
+                      </Link>
+                    ) : (inv.onlineOrderNumber || inv.workOrderNumber) ? (
+                      <span className="block font-mono text-[11px] text-muted-foreground" dir="ltr">{inv.onlineOrderNumber ?? `#${inv.workOrderNumber}`}</span>
+                    ) : null}
                   </div>
                 </div>
                 <div>
@@ -226,15 +235,25 @@ export function InvoiceDetailDrawer({
               </div>
             </div>
 
-            <div>
-              <div className="text-xs font-semibold mb-1.5 flex items-center justify-between">
-                <span>البنود ({inv.items.length})</span>
-                {inv.notes ? <span className="text-muted-foreground font-normal">ملاحظات: {inv.notes}</span> : null}
-              </div>
-              <div className="rounded-md border overflow-hidden">
-                <DataTable<InvoiceItemRow> embedded searchable={false} bounded={false} pageSize={Infinity} data={inv.items} columns={invoiceItemColumns(inv.subtotal)} emptyText="لا بنود مسجلة." />
-              </div>
-            </div>
+            <InvoiceCrossLinksBar inv={inv} user={me.data} compact />
+            <InvoiceWorkOrderSection inv={inv} user={me.data} compact />
+
+            {(() => {
+              const displayItems = resolveInvoiceDisplayItems(inv);
+              return (
+                <div>
+                  <div className="text-xs font-semibold mb-1.5 flex items-center justify-between">
+                    <span>البنود ({displayItems.length})</span>
+                  </div>
+                  <div className="rounded-md border overflow-hidden">
+                    <DataTable<InvoiceItemRow> embedded searchable={false} bounded={false} pageSize={Infinity} data={displayItems} columns={invoiceItemColumns(inv.subtotal)} emptyText="لا بنود مسجلة." />
+                  </div>
+                </div>
+              );
+            })()}
+
+            <InvoiceMaterialsPanel inv={inv} user={me.data} compact />
+            <InvoiceCostProfitCard inv={inv} user={me.data} compact />
 
             {inv.returns && inv.returns.length > 0 && (
               <div>
@@ -290,7 +309,7 @@ export function InvoiceDetailDrawer({
                     طباعة A4
                   </Button>
                 ) : null}
-                {inv.customerId ? (
+                {inv.customerId && canOpenStatement ? (
                   <Button asChild size="sm" variant="ghost">
                     <Link href={`/customers-statement?id=${inv.customerId}`}>
                       <User aria-hidden className="size-4" />

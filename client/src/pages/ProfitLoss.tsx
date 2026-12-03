@@ -16,10 +16,17 @@ import { exportRows } from "@/lib/export";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 
 type PL = RouterOutputs["reports"]["profitAndLoss"];
-type Snap = PL["current"];
+type CogsBreakdownShape = {
+  merchandiseCogs?: string;
+  workOrderMaterialsCogs?: string;
+  consignmentCogs?: string;
+  manualJournalCogs?: string;
+  workOrderWaste?: string;
+};
+type Snap = PL["current"] & { cogsBreakdown?: CogsBreakdownShape | null };
 
 /** سطرُ قائمة الأرباح والخسائر — يُستهلَك في العرض والتصدير والطباعة معاً. */
-type PLLine = { label: string; cur: string; prev?: string; bold?: boolean; neg?: boolean };
+type PLLine = { label: string; cur: string; prev?: string; bold?: boolean; neg?: boolean; sub?: boolean };
 
 /** مبلغٌ سالبُ الأثر يُعرَض بين قوسين وبلون المال السالب (عرفٌ محاسبيّ قائم). */
 function plAmount(value: string, neg?: boolean): string {
@@ -48,8 +55,8 @@ export default function ProfitLoss() {
     compareTo: cmp?.to,
   });
 
-  const cur = q.data?.current;
-  const prev = q.data?.previous;
+  const cur = q.data?.current as Snap | undefined;
+  const prev = q.data?.previous as Snap | undefined;
 
   const kpis: KpiItem[] = cur
     ? [
@@ -69,13 +76,65 @@ export default function ProfitLoss() {
   const lines = useMemo(() => {
     if (!cur) return [] as PLLine[];
     const prevMap = new Map((prev?.expenseLines ?? []).map((l) => [l.key, l.amount]));
+    const curBreak = cur.cogsBreakdown;
+    const prevBreak = prev?.cogsBreakdown;
     const rows: PLLine[] = [
       { label: "الإيراد", cur: cur.revenue, prev: prev?.revenue, bold: true },
-      { label: "تكلفة المبيعات", cur: cur.cogs, prev: prev?.cogs, neg: true },
-      { label: "مجمل الربح", cur: cur.grossProfit, prev: prev?.grossProfit, bold: true },
+      { label: "تكلفة المبيعات", cur: cur.cogs, prev: prev?.cogs, neg: true, bold: Boolean(curBreak) },
     ];
+    if (curBreak) {
+      if (curBreak.merchandiseCogs != null) {
+        rows.push({
+          label: "  · تكلفة البضاعة المباعة",
+          cur: curBreak.merchandiseCogs,
+          prev: prevBreak?.merchandiseCogs,
+          neg: true,
+          sub: true,
+        });
+      }
+      if (curBreak.workOrderMaterialsCogs != null) {
+        rows.push({
+          label: "  · تكلفة مواد ومستهلكات أوامر الشغل",
+          cur: curBreak.workOrderMaterialsCogs,
+          prev: prevBreak?.workOrderMaterialsCogs,
+          neg: true,
+          sub: true,
+        });
+      }
+      if (curBreak.consignmentCogs != null && !D(curBreak.consignmentCogs).isZero()) {
+        rows.push({
+          label: "  · تكلفة الأمانة",
+          cur: curBreak.consignmentCogs,
+          prev: prevBreak?.consignmentCogs,
+          neg: true,
+          sub: true,
+        });
+      }
+      if (curBreak.manualJournalCogs != null && !D(curBreak.manualJournalCogs).isZero()) {
+        rows.push({
+          label: "  · قيود تكلفة يدوية",
+          cur: curBreak.manualJournalCogs,
+          prev: prevBreak?.manualJournalCogs,
+          neg: true,
+          sub: true,
+        });
+      }
+    }
+    rows.push({ label: "مجمل الربح", cur: cur.grossProfit, prev: prev?.grossProfit, bold: true });
     for (const l of cur.expenseLines) {
       rows.push({ label: `— ${l.label}`, cur: l.amount, prev: prevMap.get(l.key), neg: true });
+    }
+    if (
+      curBreak?.workOrderWaste != null &&
+      !D(curBreak.workOrderWaste).isZero() &&
+      !cur.expenseLines.some((l) => l.key === "WORK_ORDER_WASTE")
+    ) {
+      rows.push({
+        label: "— هدر وتلف أوامر الشغل",
+        cur: curBreak.workOrderWaste,
+        prev: prevBreak?.workOrderWaste,
+        neg: true,
+      });
     }
     rows.push({ label: "إجمالي المصروفات التشغيلية", cur: cur.totalExpenses, prev: prev?.totalExpenses, neg: true, bold: true });
     rows.push({ label: "صافي الربح", cur: cur.netProfit, prev: prev?.netProfit, bold: true });

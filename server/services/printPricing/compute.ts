@@ -11,6 +11,11 @@
 // السعر المقترح = الكلفة × (١+هامش٪) [MARGIN] أو الكلفة نفسها [DIRECT].
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
+import { addQuantities, quantityNumber } from "@shared/quantity";
+import type {
+  DraftMaterialInput,
+  PrintMaterialConsumptionBasis,
+} from "@shared/workOrderInvoiceContract";
 import { money, round2, sumMoney, toDbMoney } from "../money";
 import type {
   CostLine,
@@ -21,6 +26,14 @@ import type {
   PrintEstimateResult,
 } from "@shared/printPricing";
 
+export type PrintMaterialBasisInput = PrintMaterialConsumptionBasis | "PER_UNIT";
+
+export interface PrintMaterialBinding {
+  materialVariantId?: number | null;
+  consumptionBasis?: PrintMaterialBasisInput | null;
+  consumptionFactor?: string | null;
+}
+
 /** إعدادات التسعير المحلولة (من الصفّ المفرد). */
 export interface ResolvedPricingSettings {
   pricingMode: PricingMode;
@@ -28,16 +41,16 @@ export interface ResolvedPricingSettings {
   setupFee: string;
 }
 
-export interface ResolvedPaperUpcharge {
+export interface ResolvedPaperUpcharge extends PrintMaterialBinding {
   name: string;
   unit: PaperUpchargeUnit;
   upcharge: string;
 }
-export interface ResolvedMedia {
+export interface ResolvedMedia extends PrintMaterialBinding {
   name: string;
   pricePerSqm: string;
 }
-export interface ResolvedFinishing {
+export interface ResolvedFinishing extends PrintMaterialBinding {
   name: string;
   unit: FinishingUnit;
   price: string;
@@ -56,9 +69,57 @@ export interface ResolvedEstimateConfig {
   finishings: ResolvedFinishing[];
 }
 
+export type PrintEstimateWithMaterialsResult = PrintEstimateResult & {
+  derivedMaterials: DraftMaterialInput[];
+};
+
 /** يُنسّق عدداً عربيّ العرض بلا كسور زائدة (للتفاصيل النصّية فقط — ليس مالاً). */
 function n(x: Decimal | number | string): string {
   return new Decimal(x).toDecimalPlaces(3).toString();
+}
+
+function resolveMaterialQuantity(
+  basis: PrintMaterialBasisInput,
+  factorRaw: string | null | undefined,
+  ctx: {
+    units: number;
+    faces?: number;
+    sheets?: number;
+    area?: Decimal;
+  },
+): number {
+  const factor =
+    factorRaw != null && factorRaw.trim() !== ""
+      ? new Decimal(factorRaw)
+      : new Decimal(1);
+  if (!factor.isFinite() || factor.lte(0)) return 0;
+
+  let baseDriver: Decimal;
+  switch (basis) {
+    case "PER_SQM":
+      baseDriver = ctx.area ?? new Decimal(ctx.units);
+      break;
+    case "PER_SHEET":
+      baseDriver = new Decimal(ctx.sheets ?? ctx.units);
+      break;
+    case "PER_FACE":
+      baseDriver = new Decimal(ctx.faces ?? ctx.units);
+      break;
+    case "PER_JOB":
+      baseDriver = new Decimal(1);
+      break;
+    case "PER_COPY":
+    case "PER_UNIT":
+    default:
+      baseDriver = new Decimal(ctx.units);
+      break;
+  }
+
+  const exact = baseDriver
+    .times(factor)
+    .toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
+  if (exact.lte(0)) return 0;
+  return quantityNumber(exact);
 }
 
 /** يبني سطر تشطيب واحد: الكمّية حسب الوحدة (لكل نسخة/كمية × units، أو لكل شغلة ×١). */
@@ -74,18 +135,41 @@ function finishingLine(f: ResolvedFinishing, index: number, units: number): Cost
 }
 
 /**
- * يحسب تقدير التسعير من مدخلٍ وإعدادٍ محلولَين. **نقيّة** (لا آثار جانبية).
+ * يحسب تقدير التسعير والمواد الخام المشتقّة من مدخلٍ وإعدادٍ محلولَين. **نقيّة** (لا آثار جانبية).
  * يرمي BAD_REQUEST عند نقص إعدادٍ إلزاميّ (سعر وجه/وسيط) — رسالة عربية واضحة.
  */
 export function computePrintEstimate(
   input: PrintEstimateInput,
   config: ResolvedEstimateConfig,
-): PrintEstimateResult {
+): PrintEstimateWithMaterialsResult {
   const lines: CostLine[] = [];
   let units: number;
   let faces: number | undefined;
   let sheets: number | undefined;
   let areaSqm: string | undefined;
+  let exactArea: Decimal | undefined;
+
+  const byVariant = new Map<number, { baseQuantity: number; labelSnapshot: string }>();
+  const appendMaterial = (
+    binding: PrintMaterialBinding,
+    defaultBasis: PrintMaterialBasisInput,
+    label: string,
+  ) => {
+    const variantId =
+      binding.materialVariantId != null ? Number(binding.materialVariantId) : 0;
+    if (!Number.isSafeInteger(variantId) || variantId <= 0) return;
+    const qty = resolveMaterialQuantity(
+      binding.consumptionBasis ?? defaultBasis,
+      binding.consumptionFactor,
+      { units, faces, sheets, area: exactArea },
+    );
+    if (qty <= 0) return;
+    const existing = byVariant.get(variantId);
+    byVariant.set(variantId, {
+      baseQuantity: existing ? addQuantities(existing.baseQuantity, qty) : qty,
+      labelSnapshot: existing?.labelSnapshot ?? label,
+    });
+  };
 
   if (input.category === "SMALL") {
     if (config.facePrice == null) {
@@ -118,6 +202,7 @@ export function computePrintEstimate(
         amount: toDbMoney(amount),
         detail: `${toDbMoney(pu.upcharge)} × ${qty} ${pu.unit === "PER_FACE" ? "وجه" : "ورقة"}`,
       });
+      appendMaterial(pu, pu.unit, pu.name);
     }
   } else {
     if (config.media == null) {
@@ -129,6 +214,7 @@ export function computePrintEstimate(
     units = input.quantity;
     // المساحة بالمتر المربّع (دقّة كاملة داخلياً؛ العرض ٣ منازل).
     const area = money(input.width).times(money(input.height)).times(input.quantity);
+    exactArea = area;
     areaSqm = area.toDecimalPlaces(3).toString();
 
     const printCost = round2(money(config.media.pricePerSqm).times(area));
@@ -138,10 +224,14 @@ export function computePrintEstimate(
       amount: toDbMoney(printCost),
       detail: `${n(area)}م² × ${toDbMoney(config.media.pricePerSqm)}`,
     });
+    appendMaterial(config.media, "PER_SQM", config.media.name);
   }
 
   // التشطيب (مشترك بين الفئتين) — units = النسخ (صغير) أو الكمية (عريض).
-  config.finishings.forEach((f, i) => lines.push(finishingLine(f, i, units)));
+  config.finishings.forEach((f, i) => {
+    lines.push(finishingLine(f, i, units));
+    appendMaterial(f, f.unit, f.name);
+  });
 
   // رسم التجهيز/التصميم (اختياريّ) — يُطبَّق افتراضياً إن كان > 0.
   const applySetup = input.applySetupFee !== false;
@@ -165,6 +255,15 @@ export function computePrintEstimate(
   const suggestedPrice = mode === "MARGIN" ? round2(totalCost.times(factor)) : round2(totalCost);
   const unitPrice = units > 0 ? round2(money(suggestedPrice).div(units)) : round2(suggestedPrice);
 
+  const derivedMaterials: DraftMaterialInput[] = Array.from(byVariant.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([variantId, item]) => ({
+      variantId,
+      baseQuantity: item.baseQuantity,
+      labelSnapshot: item.labelSnapshot,
+      source: "PRINT_CALCULATOR" as const,
+    }));
+
   return {
     category: input.category,
     faces,
@@ -177,5 +276,6 @@ export function computePrintEstimate(
     marginPercent: marginPercent.toDecimalPlaces(3).toString(),
     suggestedPrice: toDbMoney(suggestedPrice),
     unitPrice: toDbMoney(unitPrice),
+    derivedMaterials,
   };
 }

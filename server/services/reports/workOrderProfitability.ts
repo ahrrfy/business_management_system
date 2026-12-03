@@ -25,8 +25,12 @@
 // كل الأموال decimal.js عبر money.ts (round2 HALF_UP) وتُعاد نصوصاً — ممنوع parseFloat.
 import Decimal from "decimal.js";
 import { sql } from "drizzle-orm";
+import {
+  deriveWorkOrderHistoricalCostStatus,
+  type HistoricalWorkOrderCostStatus,
+} from "@shared/workOrderInvoiceContract";
 import { getDb } from "../../db";
-import { localDayStart, localNextDayStart } from "../dateRange";
+import { utcDayStart, utcNextDayStart } from "../businessDay";
 import { money, round2, toDbMoney } from "../money";
 
 /** فكّ نتيجة mysql2 (الصفوف في الفهرس 0) — نمط reportsProductionService. */
@@ -71,6 +75,8 @@ export interface WorkOrderProfitabilityRow {
   profit: string;
   /** هامش الربح ٪ بمنزلتين؛ null عند إيراد صفري. */
   marginPct: string | null;
+  /** حالة موثوقية تكلفة المواد للأوامر التاريخية مقابل الموثّقة. */
+  historicalCostStatus: HistoricalWorkOrderCostStatus;
 }
 
 export interface WorkOrderProfitabilityResult {
@@ -123,8 +129,8 @@ export async function workOrderProfitability(
   // عمود enum الخام اسمه workOrderStatus (الوسيط الأول لـmysqlEnum) لا status — فخّ موثَّق.
   const branchCond = input.branchId ? sql`AND wo.branchId = ${input.branchId}` : sql``;
   const scope = sql`wo.workOrderStatus = 'DELIVERED'
-    AND wo.deliveredAt >= ${localDayStart(input.from)}
-    AND wo.deliveredAt < ${localNextDayStart(input.to)} ${branchCond}`;
+    AND wo.deliveredAt >= ${utcDayStart(input.from)}
+    AND wo.deliveredAt < ${utcNextDayStart(input.to)} ${branchCond}`;
   const raw = rowsOf(
     await db.execute(sql`
       SELECT
@@ -144,12 +150,21 @@ export async function workOrderProfitability(
         CAST(inv.cashRoundingAdjustment AS CHAR) AS invCashRounding,
         CAST(COALESCE(wo.materialsCost, 0) AS CHAR) AS materialsCost,
         CAST(COALESCE(wo.laborCost, 0) AS CHAR) AS quotedLaborCost,
-        wo.workSeconds AS workSeconds
+        wo.workSeconds AS workSeconds,
+        (SELECT COUNT(*) FROM workOrderMaterials wom WHERE wom.workOrderId = wo.id) AS materialsCount,
+        COALESCE((
+          SELECT MAX(CASE WHEN ii.serviceMaterialsSnapshotted = 1 THEN 1 ELSE 0 END)
+          FROM invoiceItems ii
+          WHERE ii.invoiceId = COALESCE(inv.id, wo.invoiceId)
+        ), 0) AS serviceMaterialsSnapshotted,
+        COALESCE(baseProd.allowZeroMaterialsWorkOrder, 0) AS allowZeroMaterials
       FROM workOrders wo
       LEFT JOIN customers c ON c.id = wo.customerId
       LEFT JOIN branches b ON b.id = wo.branchId
       LEFT JOIN invoices origInv ON origInv.id = wo.invoiceId
       LEFT JOIN invoices inv ON inv.id = COALESCE(origInv.correctedByInvoiceId, origInv.id)
+      LEFT JOIN productVariants basePv ON basePv.id = wo.baseVariantId
+      LEFT JOIN products baseProd ON baseProd.id = basePv.productId
       WHERE ${scope}
       ORDER BY wo.deliveredAt DESC, wo.id DESC
       LIMIT ${limit} OFFSET ${offset}
@@ -194,6 +209,16 @@ export async function workOrderProfitability(
 
     const profit = round2(revenue.minus(materials).minus(laborD ?? new Decimal(0)));
     const marginPct = revenue.gt(0) ? round2(profit.div(revenue).times(100)).toFixed(2) : null;
+    const historicalCostStatus = deriveWorkOrderHistoricalCostStatus({
+      sourceType: "WORKORDER",
+      invoiceStatus: r.invStatus ?? null,
+      workOrderId: Number(r.id),
+      workOrderStatus: "DELIVERED",
+      materialsCost: toDbMoney(materials),
+      materialsCount: Number(r.materialsCount ?? 0),
+      serviceMaterialsSnapshotted: Number(r.serviceMaterialsSnapshotted ?? 0) === 1,
+      allowZeroMaterials: Number(r.allowZeroMaterials ?? 0) === 1,
+    });
 
     return {
       id: Number(r.id),
@@ -211,6 +236,7 @@ export async function workOrderProfitability(
       laborCost: laborD == null ? null : toDbMoney(laborD),
       profit: toDbMoney(profit),
       marginPct,
+      historicalCostStatus,
     };
   });
 

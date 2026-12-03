@@ -1008,13 +1008,16 @@ export default function WorkOrderDetail() {
         {canStartWorkOrder && data.status === "RECEIVED" && (
           <Button
             onClick={async () => {
+              const hasNoMaterials = (data.materials ?? []).length === 0;
               if (!(await confirm({
                 variant: "warning",
-                title: "بدء تنفيذ طلب الخدمة",
-                description: `سيبدأ تنفيذ أمر «${data.title}» (${data.orderNumber}) وتُخصم المواد من المخزون. هل تريد المتابعة؟`,
-                confirmText: "بدء التنفيذ",
+                title: hasNoMaterials ? "تأكيد بدء خدمة بلا خامات مخزنية" : "بدء تنفيذ طلب الخدمة",
+                description: hasNoMaterials
+                  ? `لا توجد خامات مخزنية محدّدة على أمر «${data.title}» (${data.orderNumber}). هل تؤكّد أن الأمر خدمة خالصة بلا استهلاك خامات وتريد بدء التنفيذ بتكلفة مواد صفرية؟`
+                  : `سيبدأ تنفيذ أمر «${data.title}» (${data.orderNumber}) وتُخصم المواد من المخزون. هل تريد المتابعة؟`,
+                confirmText: hasNoMaterials ? "تأكيد خدمة بلا خامات" : "بدء التنفيذ",
               }))) return;
-              start.mutate({ workOrderId });
+              start.mutate(hasNoMaterials ? { workOrderId, confirmZeroMaterials: true } : { workOrderId });
             }}
             disabled={start.isPending}
           >

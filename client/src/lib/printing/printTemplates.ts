@@ -110,9 +110,11 @@ export interface InvoicePrintData {
   companyTaxId?: string | null;
   paymentMethod?: string | null;
   salespersonName?: string | null;
+  workOrderNumber?: string | null;
   notes?: string | null;
   items: {
     productName: string;
+    specText?: string | null;
     unitName?: string | null;
     quantity: string | number;
     unitPrice: string | number;
@@ -202,6 +204,7 @@ export async function printInvoiceA4(d: InvoicePrintData, options?: PrintWindowO
     customerAddress: d.customerAddress,
     customerPhone: d.customerPhone,
     customerTaxId: d.customerTaxId ?? null,
+    workOrderNumber: d.workOrderNumber ?? null,
     notes: d.notes ?? null,
     paymentMode: d.paymentMode ?? null,
     collectCreditOnDelivery: d.collectCreditOnDelivery ?? null,
@@ -214,6 +217,7 @@ export async function printInvoiceA4(d: InvoicePrintData, options?: PrintWindowO
     customerBalanceAfter: facts.balanceAfter,
     items: d.items.map((it) => ({
       productName: it.productName,
+      specText: it.specText ?? null,
       unitName: it.unitName,
       quantity: it.quantity,
       unitPrice: it.unitPrice,
@@ -883,6 +887,8 @@ export interface ReceiptBrowserData {
   time?: string | null;
   cashierName?: string | null;
   customerName?: string | null;
+  workOrderNumber?: string | null;
+  notes?: string | null;
   /** أثر النسخة المعدلة؛ يثبت رقم الأصل ومَن طلب/اعتمد التعديل على الحرارية. */
   revision?: {
     originalReceiptNumber: string;
@@ -893,6 +899,7 @@ export interface ReceiptBrowserData {
   } | null;
   items: {
     name: string;
+    specText?: string | null;
     quantity: number;
     price: string | number;
     total: string | number;

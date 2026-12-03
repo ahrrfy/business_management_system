@@ -46,6 +46,7 @@ import {
   saveZakatAssessmentDraft,
 } from "../services/zakatSadaqah/zakatService";
 import {
+  canSeeCostForUser,
   reportViewerProcedure,
   router,
   treasuryGlobalProcedure,
@@ -116,6 +117,22 @@ function resolveCharityReadScope(
   return requestedBranchId != null ? Number(requestedBranchId) : undefined;
 }
 
+function assertCostAuthorized(
+  user: Parameters<typeof canSeeCostForUser>[0],
+  actionTitle: string,
+): void {
+  if (!canSeeCostForUser(user)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: `صلاحية ${actionTitle} غير متاحة لحسابك`,
+        why: "تعرض هذه الشاشة بيانات الأرباح المحققة وتكلفة المبيعات المحجوبة عن صلاحيات حسابك الحالي",
+        doThis: "اطلب من مدير النظام منح صلاحية الاطلاع على التكلفة والربحية لحسابك إن كان ذلك ضمن مهامك",
+      }),
+    });
+  }
+}
+
 export const zakatSadaqahRouter = router({
   overview: reportViewerProcedure
     .input(
@@ -126,17 +143,19 @@ export const zakatSadaqahRouter = router({
         })
         .optional(),
     )
-    .query(({ input, ctx }) =>
-      getZakatSadaqahOverview({
+    .query(({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "عرض نظرة الزكاة والصدقة");
+      return getZakatSadaqahOverview({
         month: input?.month,
         branchId: resolveCharityReadScope(ctx.user, input?.branchId),
         includeCompanyZakat: canCrossBranches(ctx.user),
-      }),
-    ),
+      });
+    }),
 
-  getRule: reportViewerProcedure.query(({ ctx }) =>
-    getSadaqahRule(resolveCharityReadScope(ctx.user) ?? null),
-  ),
+  getRule: reportViewerProcedure.query(({ ctx }) => {
+    assertCostAuthorized(ctx.user, "عرض قاعدة استقطاع الصدقة");
+    return getSadaqahRule(resolveCharityReadScope(ctx.user) ?? null);
+  }),
 
   previewRule: reportViewerProcedure
     .input(
@@ -151,13 +170,14 @@ export const zakatSadaqahRouter = router({
         sampleInvoiceProfit: signedMoneyString.optional(),
       }),
     )
-    .query(({ input, ctx }) =>
-      previewSadaqahRuleImpact({
+    .query(({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "معاينة أثر قاعدة الصدقة");
+      return previewSadaqahRuleImpact({
         ...input,
         branchScopeId:
           resolveCharityReadScope(ctx.user, input.branchScopeId) ?? null,
-      }),
-    ),
+      });
+    }),
 
   upsertRule: treasuryGlobalProcedure
     .input(
@@ -200,15 +220,16 @@ export const zakatSadaqahRouter = router({
         })
         .optional(),
     )
-    .query(({ input, ctx }) =>
-      listSadaqahAllocations({
+    .query(({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "عرض مخصصات صدقة الفواتير");
+      return listSadaqahAllocations({
         month: input?.month,
         status: input?.status,
         branchId: resolveCharityReadScope(ctx.user, input?.branchId),
         search: input?.search,
         limit: input?.limit,
-      }),
-    ),
+      });
+    }),
 
   listMonthlyRuns: reportViewerProcedure
     .input(
@@ -218,9 +239,10 @@ export const zakatSadaqahRouter = router({
         })
         .optional(),
     )
-    .query(({ input, ctx }) =>
-      listSadaqahMonthlyRuns(resolveCharityReadScope(ctx.user, input?.branchId)),
-    ),
+    .query(({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "عرض مسيرات الصدقة الشهرية");
+      return listSadaqahMonthlyRuns(resolveCharityReadScope(ctx.user, input?.branchId));
+    }),
 
   prepareRun: treasuryGlobalProcedure
     .input(
@@ -294,6 +316,7 @@ export const zakatSadaqahRouter = router({
       }),
     )
     .query(({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "معاينة شهادة الزكاة السنوية");
       assertCompanyWideAccess(ctx.user, "معاينة شهادة الزكاة السنوية");
       return previewZakatWorksheet(input);
     }),
@@ -336,6 +359,7 @@ export const zakatSadaqahRouter = router({
     }),
 
   listZakatAssessments: reportViewerProcedure.query(({ ctx }) => {
+    assertCostAuthorized(ctx.user, "عرض شهادات الزكاة السنوية");
     assertCompanyWideAccess(ctx.user, "عرض شهادات الزكاة السنوية");
     return listZakatAssessments();
   }),

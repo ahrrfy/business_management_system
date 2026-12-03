@@ -19,12 +19,16 @@ interface InvoiceHeaderCardProps {
   data: InvoiceDetailData;
   remaining: ReturnType<typeof round2>;
   canOpenStatement: boolean;
+  canReadWorkOrders?: boolean;
+  canReadTreasury?: boolean;
 }
 
 export function InvoiceHeaderCard({
   data,
   remaining,
   canOpenStatement,
+  canReadWorkOrders = false,
+  canReadTreasury = false,
 }: InvoiceHeaderCardProps) {
   const hasDiscount = D(data.discountAmount ?? "0").gt(0);
   const hasTax = D(data.taxAmount ?? "0").gt(0);
@@ -108,10 +112,39 @@ export function InvoiceHeaderCard({
             </Field>
             <Field label="موظف المبيعات">{data.salespersonName ?? "—"}</Field>
             <Field label="الوردية">
-              {data.shiftId
-                ? `#${data.shiftId} — ${shiftTypeLabel(data.shiftType)}`
-                : "—"}
+              {data.shiftId ? (
+                canReadTreasury ? (
+                  <Link
+                    href={`/treasury?tab=shifts&shiftId=${data.shiftId}`}
+                    className="text-primary hover:underline"
+                    title="فتح سجل الوردية"
+                  >
+                    #{data.shiftId} — {shiftTypeLabel(data.shiftType)}
+                  </Link>
+                ) : (
+                  `#${data.shiftId} — ${shiftTypeLabel(data.shiftType)}`
+                )
+              ) : (
+                "—"
+              )}
             </Field>
+            {data.workOrderNumber && (
+              <Field label="أمر الشغل">
+                {data.workOrderId && canReadWorkOrders ? (
+                  <Link
+                    href={`/work-orders/${data.workOrderId}`}
+                    className="font-mono text-primary hover:underline"
+                    dir="ltr"
+                  >
+                    #{data.workOrderNumber}
+                  </Link>
+                ) : (
+                  <span className="font-mono" dir="ltr">
+                    #{data.workOrderNumber}
+                  </span>
+                )}
+              </Field>
+            )}
             <Field label="محطة البيع">
               <span dir="ltr" className="font-mono text-xs">
                 {data.deviceId ?? "—"}

@@ -50,6 +50,10 @@ import { InvoiceDispatchDialog } from "@/components/delivery/InvoiceDispatchDial
 import { FulfillmentSourceActions } from "@/components/fulfillment/FulfillmentSourceActions";
 import { CancelDeliveryAssignmentDialog } from "@/components/delivery/CancelDeliveryAssignmentDialog";
 import ReverseDeliveryRequestDialog from "@/components/workOrders/ReverseDeliveryRequestDialog";
+import { InvoiceCrossLinksBar, canUserReadModule } from "@/components/invoice/InvoiceCrossLinksBar";
+import { InvoiceWorkOrderSection, resolveInvoiceDisplayItems } from "@/components/invoice/InvoiceWorkOrderSection";
+import { InvoiceMaterialsPanel } from "@/components/invoice/InvoiceMaterialsPanel";
+import { InvoiceCostProfitCard } from "@/components/invoice/InvoiceCostProfitCard";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearch } from "wouter";
 import {
@@ -874,7 +878,12 @@ export default function InvoiceDetail() {
         data={data}
         remaining={remaining}
         canOpenStatement={canOpenStatement}
+        canReadWorkOrders={canUserReadModule(me.data, "workorders")}
+        canReadTreasury={canUserReadModule(me.data, "treasury")}
       />
+
+      <InvoiceCrossLinksBar inv={data} user={me.data} />
+      <InvoiceWorkOrderSection inv={data} user={me.data} />
 
       {(data.returns ?? []).length > 0 && (
         <Card>
@@ -909,11 +918,14 @@ export default function InvoiceDetail() {
             bounded={false}
             pageSize={Infinity}
             columns={invoiceItemColumns(data.subtotal)}
-            data={data.items}
+            data={resolveInvoiceDisplayItems(data)}
             emptyText="لا بنود في هذه الفاتورة."
           />
         </CardContent>
       </Card>
+
+      <InvoiceMaterialsPanel inv={data} user={me.data} />
+      <InvoiceCostProfitCard inv={data} user={me.data} />
 
       {/* ش١٢: الكروت الرقمية ومسار عكسها — لا تُعرض إن لم تكن الفاتورة تحوي كروتاً. */}
       <InvoiceDigitalCards invoiceId={invoiceId} />

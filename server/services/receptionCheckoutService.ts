@@ -20,9 +20,15 @@ import {
   invoices,
   receipts,
   shifts,
+  workOrders as workOrdersTable,
 } from "../../drizzle/schema";
 import type { SaleLineInput, PaymentMethod } from "./sale/types";
-import type { SaleAttributionInput } from "./commissions/attribution";
+import {
+  recordInvoiceAttributionsInTx,
+  resolveSaleAttribution,
+  type SaleAttributionInput,
+} from "./commissions/attribution";
+import { userNameSnapshot } from "./userSnapshot";
 import type { PriceTier } from "./pricing";
 import { createSaleInTx } from "./sale/create";
 import type { PrintSaleLineInput } from "./printSaleService";
@@ -943,6 +949,63 @@ async function checkoutReceptionCoreInTx(
         },
         actor,
       );
+      if (
+        res &&
+        !res.idempotentReplay &&
+        (input.attribution != null ||
+          input.salesRepId != null ||
+          input.receptionistUserId != null)
+      ) {
+        const resolvedPrintAttribution =
+          input.attribution ??
+          (input.receptionistUserId
+            ? {
+                repId: input.receptionistUserId,
+                role: "RECEPTIONIST" as const,
+                mode: "SPLIT" as const,
+                splitRatio: "0.70",
+              }
+            : undefined);
+        const attributionPlan = resolveSaleAttribution({
+          branchId: input.branchId,
+          cashierUserId: actor.userId,
+          attribution: resolvedPrintAttribution,
+          salesRepId:
+            resolvedPrintAttribution?.repId ??
+            input.salesRepId ??
+            input.receptionistUserId,
+          assistedByUserId: resolvedPrintAttribution?.assistedById ?? null,
+          attributionMode: resolvedPrintAttribution?.mode ?? null,
+          baseAmount: round2(money(res.total)),
+        });
+        const primarySnapshot = await userNameSnapshot(
+          tx,
+          attributionPlan.primaryUserId,
+        );
+        if (primarySnapshot != null) {
+          await tx
+            .update(invoices)
+            .set({
+              salesRepId: attributionPlan.primaryUserId,
+              attributionMode: attributionPlan.attributionMode,
+              salespersonNameSnapshot: primarySnapshot,
+            })
+            .where(eq(invoices.id, res.invoiceId));
+          const allParticipantsExist = (
+            await Promise.all(
+              attributionPlan.lines.map((l) => userNameSnapshot(tx, l.userId)),
+            )
+          ).every((snap) => snap != null);
+          if (allParticipantsExist) {
+            await recordInvoiceAttributionsInTx(tx, {
+              branchId: input.branchId,
+              invoiceId: res.invoiceId,
+              plan: attributionPlan,
+              teamPoolId: resolvedPrintAttribution?.teamPoolId ?? null,
+            });
+          }
+        }
+      }
       if (!sharedTrackingNumber && res?.invoiceNumber) {
         sharedTrackingNumber = stripDocPrefix(res.invoiceNumber).split("-")[0];
       }
@@ -1254,6 +1317,23 @@ async function checkoutReceptionCoreInTx(
       );
       if (!sharedTrackingNumber && created?.orderNumber) {
         sharedTrackingNumber = stripDocPrefix(created.orderNumber).split("-")[0];
+      }
+      const attributedWoSellerId =
+        input.attribution?.repId ?? input.salesRepId ?? input.receptionistUserId ?? null;
+      if (
+        created &&
+        !(created as { idempotentReplay?: boolean }).idempotentReplay &&
+        attributedWoSellerId != null &&
+        Number(attributedWoSellerId) > 0 &&
+        Number(attributedWoSellerId) !== actor.userId
+      ) {
+        const sellerSnap = await userNameSnapshot(tx, Number(attributedWoSellerId));
+        if (sellerSnap != null) {
+          await tx
+            .update(workOrdersTable)
+            .set({ createdBy: Number(attributedWoSellerId) })
+            .where(eq(workOrdersTable.id, created.workOrderId));
+        }
       }
       // ش٤: العربون الموزَّع يرافق النتيجة — تطبعه تذكرة الأمر («مدفوع مقدماً/المتبقّي») بلا
       // إعادة حسابٍ واجهيّ قد ينحرف عن الجشع الخادميّ.

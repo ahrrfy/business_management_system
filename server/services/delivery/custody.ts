@@ -215,8 +215,8 @@ async function invoiceDraftsTx(
     })
     .from(invoiceItems)
     .innerJoin(invoices, eq(invoices.id, invoiceItems.invoiceId))
-    .innerJoin(productVariants, eq(productVariants.id, invoiceItems.variantId))
-    .innerJoin(products, eq(products.id, productVariants.productId))
+    .leftJoin(productVariants, eq(productVariants.id, invoiceItems.variantId))
+    .leftJoin(products, eq(products.id, productVariants.productId))
     .where(eq(invoiceItems.invoiceId, invoiceId));
   const itemIds = items.map((item) => Number(item.id));
   const components = itemIds.length
@@ -233,7 +233,7 @@ async function invoiceDraftsTx(
     : [];
   const physicalExpectedByVariant = new Map<number, number>();
   for (const item of items) {
-    if (item.isService || item.productType === "DIGITAL_CARD") continue;
+    if (item.variantId == null || item.isService || item.productType === "DIGITAL_CARD") continue;
     if (item.isBundle) {
       for (const component of components.filter(
         (row) => Number(row.invoiceItemId) === Number(item.id),
@@ -272,7 +272,7 @@ async function invoiceDraftsTx(
   );
   const drafts: CustodyDraft[] = [];
   for (const item of items) {
-    if (item.isService || item.productType === "DIGITAL_CARD") continue;
+    if (item.variantId == null || item.isService || item.productType === "DIGITAL_CARD") continue;
     if (item.isBundle) {
       for (const component of components.filter(
         (row) => Number(row.invoiceItemId) === Number(item.id),

@@ -136,6 +136,8 @@ export const WO_TIMELINE_LABEL: Record<string, string> = {
   "workOrder.approveControl": "اعتمد طلب التحكم الاداري",
   "workOrder.rejectControl": "رفض طلب التحكم الاداري",
   "workOrder.withdrawControl": "سحب طلب التحكم قبل المراجعة",
+  "workOrder.historicalCostAttest": "توثيق التكلفة الفعلية التاريخية",
+  "workOrder.reconcileInvoiceHistory": "مصالحة سجل الفواتير التاريخي",
 };
 
 /** الأفعال التي **يجب** أن يغطّيها القاموس — يطابقها الاختبار مع الراوتر. */

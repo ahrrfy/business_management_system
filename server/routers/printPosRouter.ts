@@ -347,7 +347,11 @@ export const printPosRouter = router({
         .from(invoiceItems)
         .where(inArray(invoiceItems.invoiceId, invIds));
 
-      const selectionsByItem = await loadLineRecipeSelections(db, items);
+      const itemsWithVariant = items.filter(
+        (item): item is (typeof items)[number] & { variantId: number } =>
+          item.variantId != null,
+      );
+      const selectionsByItem = await loadLineRecipeSelections(db, itemsWithVariant);
       const itemsByInv = new Map<
         number,
         Array<Omit<(typeof items)[number], "recipeSelections"> & { recipeSelections?: RecipeLineSelectionWithMeta[] }>
@@ -434,7 +438,11 @@ export const printPosRouter = router({
         .from(invoiceItems)
         .where(eq(invoiceItems.invoiceId, inv.id));
 
-      const selectionsByItem = await loadLineRecipeSelections(db, rawLines);
+      const rawLinesWithVariant = rawLines.filter(
+        (line): line is (typeof rawLines)[number] & { variantId: number } =>
+          line.variantId != null,
+      );
+      const selectionsByItem = await loadLineRecipeSelections(db, rawLinesWithVariant);
       const lines = rawLines.map(({ recipeSelections: _rawSelections, ...baseLine }) => {
         const selections = selectionsByItem.get(Number(baseLine.id));
         return selections?.length ? { ...baseLine, recipeSelections: selections } : baseLine;

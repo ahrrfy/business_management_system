@@ -212,6 +212,12 @@ describe("حوكمة عكس تسليم أمر الشغل", () => {
 
   it("فاتورة صفرية البنود والمدفوع صفر تُعكسان من المسار الموحد", async () => {
     const order = await deliveredOrder({ key: "zero-lines" });
+    // بعد 0439 يُنشئ التسليم بنداً مخصّصاً دائماً؛ نحذفه هنا لمحاكاة فاتورة أمر شغل تاريخية صفرية البنود قبل Backfill.
+    const materializedItems = await db().select().from(s.invoiceItems).where(eq(s.invoiceItems.invoiceId, order.invoiceId));
+    expect(materializedItems).toHaveLength(1);
+    expect(materializedItems[0]!.variantId).toBeNull();
+    expect(Number(materializedItems[0]!.workOrderId)).toBe(order.workOrderId);
+    await db().delete(s.invoiceItems).where(eq(s.invoiceItems.invoiceId, order.invoiceId));
     expect(await db().select().from(s.invoiceItems).where(eq(s.invoiceItems.invoiceId, order.invoiceId))).toHaveLength(0);
     await approveReverse(order.workOrderId);
     const invoice = (await db().select().from(s.invoices).where(eq(s.invoices.id, order.invoiceId)))[0]!;

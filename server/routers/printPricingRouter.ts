@@ -1,6 +1,13 @@
+import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { z } from "zod";
-import { managerProcedure, router, workordersExecProcedure } from "../trpc";
-import { nonNegMoneyString, positiveMoneyString, positiveQtyString } from "../lib/schemas";
+import { canSeeCostForUser, managerProcedure, router, workordersExecProcedure } from "../trpc";
+import {
+  nonNegMoneyString,
+  positiveMoneyString,
+  positiveQtyString,
+  positiveRateString,
+} from "../lib/schemas";
 import { logAudit } from "../services/auditService";
 import {
   COLOR_MODES,
@@ -9,13 +16,14 @@ import {
   PAPER_UPCHARGE_UNITS,
   PRICING_MODES,
 } from "@shared/printPricing";
+import { PRINT_MATERIAL_CONSUMPTION_BASES } from "@shared/workOrderInvoiceContract";
 import {
   createFinishing,
   createPaperUpcharge,
   createWideMedia,
   deleteFacePrice,
   estimatePrintForUser,
-  getPrintPricingBundle,
+  getPrintPricingBundleForUser,
   updateFinishing,
   updatePaperUpcharge,
   updatePrintPricingSettings,
@@ -24,9 +32,9 @@ import {
 } from "../services/printPricing";
 
 /**
- * محرّك تسعير الطباعة الرقمية (Digital) — البند⑥ الطبقة٢. حاسبة + إعدادات، **محصورة بالمدير**
- * (managerProcedure) بالكامل: الأسعار سياسةٌ تجارية، والحاسبة أداة تسعيرٍ داخلية. v1 مستقلّة
- * (لا ربط بعروض/أوامر شغل بعد). كل حقل ماليّ عبر مخطّطات server/lib/schemas (حارس المال).
+ * محرّك تسعير الطباعة الرقمية (Digital) — حاسبة + إعدادات + ربط الأصناف المخزنية الخام.
+ * القراءة متاحة لمنفّذي أوامر الشغل/الاستقبال مع حجب الكلفة والهامش لغير المخوّل (RBAC-07)،
+ * وتعديل الإعدادات والهوامش محصور بالمدير المخوّل بالتكلفة.
  */
 
 // نسبة الهامش (٪) — تسمح بأكثر من ١٠٠٪ (markup مشروع) لكن ضمن decimal(6,3) ≤ ٩٩٩٫٩٩٩.
@@ -36,6 +44,17 @@ const marginPercentString = z
   .refine((s) => Number(s) <= 999.999, "نسبة الهامش مرتفعة جداً");
 
 const positiveInt = z.number().int().min(1).max(1_000_000);
+
+const consumptionBasisEnum = z.enum([
+  ...PRINT_MATERIAL_CONSUMPTION_BASES,
+  "PER_UNIT",
+] as const);
+
+const materialBindingFields = {
+  materialVariantId: z.number().int().positive().nullable().optional(),
+  consumptionBasis: consumptionBasisEnum.nullable().optional(),
+  consumptionFactor: positiveRateString.nullable().optional(),
+};
 
 const commonEstimate = {
   applySetupFee: z.boolean().optional(),
@@ -67,10 +86,14 @@ const estimateInput = z.discriminatedUnion("category", [
 
 export const printPricingRouter = router({
   // ─── الحاسبة (قراءة حيّة) ──────────────────────────────────────────────
-  estimate: workordersExecProcedure.input(estimateInput).query(({ input, ctx }) => estimatePrintForUser(input, ctx.user)),
+  estimate: workordersExecProcedure
+    .input(estimateInput)
+    .query(({ input, ctx }) => estimatePrintForUser(input, ctx.user)),
 
-  // ─── قراءة كل الإعدادات (للحاسبة + شاشة الإعدادات) ─────────────────────
-  settings: workordersExecProcedure.query(() => getPrintPricingBundle()),
+  // ─── قراءة كل الإعدادات (للحاسبة + شاشة الإعدادات مع حجب الهامش لغير المخوّل) ─
+  settings: workordersExecProcedure.query(({ ctx }) =>
+    getPrintPricingBundleForUser(ctx.user),
+  ),
 
   // ─── الإعدادات العامّة (وضع/هامش/تجهيز) ───────────────────────────────
   updateSettings: managerProcedure
@@ -82,8 +105,26 @@ export const printPricingRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
+      if (
+        (input.defaultMarginPercent !== undefined || input.pricingMode !== undefined) &&
+        !canSeeCostForUser(ctx.user)
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر تعديل سياسة هامش تسعير الطباعة",
+            why: "حسابك غير مخوّل بعرض أو تعديل التكلفة والهامش",
+            doThis: "اطلب تنفيذ التعديل من المالك أو مدير مخوّل برؤية التكلفة والربح",
+          }),
+        });
+      }
       await updatePrintPricingSettings(input, Number(ctx.user.id));
-      await logAudit(ctx, { action: "printPricing.updateSettings", entityType: "printPricingSettings", entityId: 1, newValue: input });
+      await logAudit(ctx, {
+        action: "printPricing.updateSettings",
+        entityType: "printPricingSettings",
+        entityId: 1,
+        newValue: input,
+      });
       return { ok: true };
     }),
 
@@ -98,7 +139,11 @@ export const printPricingRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       await upsertFacePrice(input, Number(ctx.user.id));
-      await logAudit(ctx, { action: "printPricing.upsertFacePrice", entityType: "printFacePrices", newValue: input });
+      await logAudit(ctx, {
+        action: "printPricing.upsertFacePrice",
+        entityType: "printFacePrices",
+        newValue: input,
+      });
       return { ok: true };
     }),
 
@@ -106,7 +151,11 @@ export const printPricingRouter = router({
     .input(z.object({ id: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
       await deleteFacePrice(input.id);
-      await logAudit(ctx, { action: "printPricing.deleteFacePrice", entityType: "printFacePrices", entityId: input.id });
+      await logAudit(ctx, {
+        action: "printPricing.deleteFacePrice",
+        entityType: "printFacePrices",
+        entityId: input.id,
+      });
       return { ok: true };
     }),
 
@@ -117,11 +166,17 @@ export const printPricingRouter = router({
         name: z.string().trim().min(1).max(120),
         unit: z.enum(PAPER_UPCHARGE_UNITS),
         upcharge: positiveMoneyString,
+        ...materialBindingFields,
       }),
     )
     .mutation(async ({ input, ctx }) => {
       const res = await createPaperUpcharge(input);
-      await logAudit(ctx, { action: "printPricing.createPaperUpcharge", entityType: "printPaperUpcharges", entityId: res.id, newValue: input });
+      await logAudit(ctx, {
+        action: "printPricing.createPaperUpcharge",
+        entityType: "printPaperUpcharges",
+        entityId: res.id,
+        newValue: input,
+      });
       return res;
     }),
 
@@ -133,20 +188,37 @@ export const printPricingRouter = router({
         unit: z.enum(PAPER_UPCHARGE_UNITS).optional(),
         upcharge: positiveMoneyString.optional(),
         isActive: z.boolean().optional(),
+        ...materialBindingFields,
       }),
     )
     .mutation(async ({ input, ctx }) => {
       await updatePaperUpcharge(input);
-      await logAudit(ctx, { action: "printPricing.updatePaperUpcharge", entityType: "printPaperUpcharges", entityId: input.id, newValue: input });
+      await logAudit(ctx, {
+        action: "printPricing.updatePaperUpcharge",
+        entityType: "printPaperUpcharges",
+        entityId: input.id,
+        newValue: input,
+      });
       return { ok: true };
     }),
 
   // ─── الوسائط العريضة (فلكس) ───────────────────────────────────────────
   createWideMedia: managerProcedure
-    .input(z.object({ name: z.string().trim().min(1).max(120), pricePerSqm: positiveMoneyString }))
+    .input(
+      z.object({
+        name: z.string().trim().min(1).max(120),
+        pricePerSqm: positiveMoneyString,
+        ...materialBindingFields,
+      }),
+    )
     .mutation(async ({ input, ctx }) => {
       const res = await createWideMedia(input);
-      await logAudit(ctx, { action: "printPricing.createWideMedia", entityType: "printWideMedia", entityId: res.id, newValue: input });
+      await logAudit(ctx, {
+        action: "printPricing.createWideMedia",
+        entityType: "printWideMedia",
+        entityId: res.id,
+        newValue: input,
+      });
       return res;
     }),
 
@@ -157,20 +229,38 @@ export const printPricingRouter = router({
         name: z.string().trim().min(1).max(120).optional(),
         pricePerSqm: positiveMoneyString.optional(),
         isActive: z.boolean().optional(),
+        ...materialBindingFields,
       }),
     )
     .mutation(async ({ input, ctx }) => {
       await updateWideMedia(input);
-      await logAudit(ctx, { action: "printPricing.updateWideMedia", entityType: "printWideMedia", entityId: input.id, newValue: input });
+      await logAudit(ctx, {
+        action: "printPricing.updateWideMedia",
+        entityType: "printWideMedia",
+        entityId: input.id,
+        newValue: input,
+      });
       return { ok: true };
     }),
 
   // ─── خيارات التشطيب ───────────────────────────────────────────────────
   createFinishing: managerProcedure
-    .input(z.object({ name: z.string().trim().min(1).max(120), unit: z.enum(FINISHING_UNITS), price: positiveMoneyString }))
+    .input(
+      z.object({
+        name: z.string().trim().min(1).max(120),
+        unit: z.enum(FINISHING_UNITS),
+        price: positiveMoneyString,
+        ...materialBindingFields,
+      }),
+    )
     .mutation(async ({ input, ctx }) => {
       const res = await createFinishing(input);
-      await logAudit(ctx, { action: "printPricing.createFinishing", entityType: "printFinishingOptions", entityId: res.id, newValue: input });
+      await logAudit(ctx, {
+        action: "printPricing.createFinishing",
+        entityType: "printFinishingOptions",
+        entityId: res.id,
+        newValue: input,
+      });
       return res;
     }),
 
@@ -182,11 +272,17 @@ export const printPricingRouter = router({
         unit: z.enum(FINISHING_UNITS).optional(),
         price: positiveMoneyString.optional(),
         isActive: z.boolean().optional(),
+        ...materialBindingFields,
       }),
     )
     .mutation(async ({ input, ctx }) => {
       await updateFinishing(input);
-      await logAudit(ctx, { action: "printPricing.updateFinishing", entityType: "printFinishingOptions", entityId: input.id, newValue: input });
+      await logAudit(ctx, {
+        action: "printPricing.updateFinishing",
+        entityType: "printFinishingOptions",
+        entityId: input.id,
+        newValue: input,
+      });
       return { ok: true };
     }),
 });

@@ -147,7 +147,11 @@ export async function readLegacyVoucherActivity(
         'PAYMENT_OUT_CATEGORY','PAYMENT_IN_CATEGORY','PAYMENT_OUT_CATEGORY_REVERSAL','PAYMENT_IN_CATEGORY_REVERSAL'
       ))
       AND r.receiptStatus IN ('COMPLETED','REVERSED') AND r.receiptApprovalStatus = 'APPROVED'
-      AND (ae.dedupeKey IS NULL OR ae.dedupeKey NOT LIKE 'FULFILLMENT_CHARGE_%')`;
+      AND (ae.dedupeKey IS NULL OR (
+        ae.dedupeKey NOT LIKE 'FULFILLMENT_CHARGE_%'
+        AND ae.dedupeKey NOT LIKE 'PURCHASE_CHARGE_%'
+        AND ae.dedupeKey NOT LIKE 'CASH_VARIANCE:%'
+      ))`;
   const rows = rowsOf(
     await db.execute(sql`${selection}
     AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}

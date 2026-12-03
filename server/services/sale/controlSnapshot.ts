@@ -23,7 +23,7 @@ export interface InvoiceControlSnapshot {
   header: InvoiceControlHeader;
   items: Array<{
     id: number;
-    variantId: number;
+    variantId: number | null;
     productUnitId: number | null;
     baseQuantity: number;
     returnedBaseQuantity: number;
@@ -85,7 +85,7 @@ export async function loadInvoiceControlSnapshotTx(
     header: invoiceControlHeaderFromRow(invoice),
     items: items.map((item) => ({
       id: Number(item.id),
-      variantId: Number(item.variantId),
+      variantId: item.variantId == null ? null : Number(item.variantId),
       productUnitId: item.productUnitId == null ? null : Number(item.productUnitId),
       baseQuantity: Number(item.baseQuantity),
       returnedBaseQuantity: Number(item.returnedBaseQuantity ?? 0),
@@ -142,7 +142,7 @@ export async function assertLockedInvoiceControlSnapshotTx(
     header: invoiceControlHeaderFromRow(lockedInvoice),
     items: items.map((item) => ({
       id: Number(item.id),
-      variantId: Number(item.variantId),
+      variantId: item.variantId == null ? null : Number(item.variantId),
       productUnitId: item.productUnitId == null ? null : Number(item.productUnitId),
       baseQuantity: Number(item.baseQuantity),
       returnedBaseQuantity: Number(item.returnedBaseQuantity ?? 0),

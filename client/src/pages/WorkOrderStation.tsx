@@ -327,8 +327,17 @@ function StationDetail({ id, onChanged, canOperateWorkOrders }: { id: number; on
 
   async function doStart() {
     if (!canStart) return;
-    if (!(await confirm({ variant: "warning", title: "بدء التنفيذ", description: `بدء تنفيذ «${d!.title}» يخصم المواد المطلوبة من المخزون تلقائياً. متابعة؟`, confirmText: "بدء التنفيذ", cancelText: "تراجع" }))) return;
-    start.mutate({ workOrderId: d!.id });
+    const hasNoMaterials = (d!.materials ?? []).length === 0;
+    if (!(await confirm({
+      variant: "warning",
+      title: hasNoMaterials ? "تأكيد بدء خدمة بلا خامات مخزنية" : "بدء التنفيذ",
+      description: hasNoMaterials
+        ? `لا توجد خامات مخزنية محدّدة على أمر «${d!.title}» (${d!.orderNumber}). هل تؤكّد أن الأمر خدمة خالصة بلا استهلاك خامات وتريد بدء التنفيذ بتكلفة مواد صفرية؟`
+        : `بدء تنفيذ «${d!.title}» يخصم المواد المطلوبة من المخزون تلقائياً. متابعة؟`,
+      confirmText: hasNoMaterials ? "تأكيد خدمة بلا خامات" : "بدء التنفيذ",
+      cancelText: "تراجع",
+    }))) return;
+    start.mutate(hasNoMaterials ? { workOrderId: d!.id, confirmZeroMaterials: true } : { workOrderId: d!.id });
   }
   async function doReady() {
     if (!canMarkReady) return;

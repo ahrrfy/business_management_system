@@ -21,6 +21,8 @@ import {
   pruneRecipeSelections,
   RecipeVariantSelectorList,
 } from "@/components/recipe/RecipeVariantSelectorList";
+import type { DraftMaterialInput } from "@shared/workOrderInvoiceContract";
+import { CustomizationMaterialsPicker } from "@/components/reception/CustomizationMaterialsPicker";
 
 /**
  * نافذة التخصيص — تجمع مواصفات أمر الشغل لصنف مخصّص في سلّة الاستقبال.
@@ -55,6 +57,7 @@ export type CustomizationData = {
   paymentReceiptImages: ImageItem[];
   deposit: string;
   recipeSelections?: RecipeLineSelectionWithMeta[];
+  selectedMaterials?: DraftMaterialInput[];
 };
 
 /**
@@ -337,7 +340,7 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
             </div>
           </div>
 
-          {/* اختيار ألوان/متغيرات المواد عند الطلب (ظاهر فوق الطيّ دائماً) */}
+          {/* اختيار ألوان/متغيرات المواد عند الطلب أو الخامات المستهلكة للخدمات المخصصة */}
           {customizableLines.length > 0 && (
             <RecipeVariantSelectorList
               lines={customizableLines}
@@ -346,6 +349,13 @@ export function CustomizationDialog({ open, productName, price, quantity = 1, pr
               quantity={quantity}
               conversionFactor={conversionFactor}
               allowShortageIntake
+            />
+          )}
+          {(!variantId || variantId === 0 || customizableLines.length === 0) && (
+            <CustomizationMaterialsPicker
+              branchId={branchId}
+              value={data.selectedMaterials}
+              onChange={(next) => upd("selectedMaterials", next)}
             />
           )}
 

@@ -41,7 +41,10 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
     .map(
       (it) => `
     <tr>
-      <td style="padding:0.75mm 1mm;font-weight:900;font-size:11.5px;color:#000;line-height:1.25;border:1px solid #000;">${esc(it.name)}</td>
+      <td style="padding:0.75mm 1mm;font-weight:900;font-size:11.5px;color:#000;line-height:1.25;border:1px solid #000;">
+        <div>${esc(it.name)}</div>
+        ${it.specText ? `<div style="font-size:9.5px;font-weight:700;color:#222;margin-top:0.5mm;white-space:pre-wrap;">${esc(it.specText)}</div>` : ""}
+      </td>
       <td style="text-align:center;padding:0.75mm 1mm;font-weight:900;font-size:12px;color:#000;white-space:nowrap;font-variant-numeric:tabular-nums;border:1px solid #000;direction:ltr;">${fmtQty(it.quantity)}</td>
       <td style="text-align:left;padding:0.75mm 1mm;font-weight:800;font-size:11.5px;color:#000;direction:ltr;white-space:nowrap;font-variant-numeric:tabular-nums;border:1px solid #000;">${fmt(it.price)}</td>
       <td style="text-align:left;padding:0.75mm 1mm;font-weight:900;font-size:12px;color:#000;direction:ltr;white-space:nowrap;font-variant-numeric:tabular-nums;border:1px solid #000;">${fmt(it.total)}</td>
@@ -156,6 +159,7 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
   const body = `<div class="compact-receipt" style="width:72mm;max-width:100%;margin:0 auto;overflow-wrap:anywhere">
 
   ${receiptHeaderHtml(d, barSvg)}
+  ${d.workOrderNumber ? `<div style="border:1.5px solid #000;padding:0.8mm 1.5mm;margin:1.2mm 0;text-align:center;font-size:10.5px;font-weight:900;">أمر الشغل: #${esc(d.workOrderNumber)}</div>` : ""}
   ${d.copyLabel ? `<div style="border:2px solid #000;padding:1mm 1.5mm;margin:1.5mm 0;text-align:center;font-size:10.5px;font-weight:900;">${esc(d.copyLabel)}</div>` : ""}
   ${
     d.revision
@@ -181,6 +185,7 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
   </table>
 
   ${digitalHtml}
+  ${d.notes ? `<div style="border:1px solid #000;padding:1mm 1.5mm;margin:1.5mm 0;font-size:10px;font-weight:800;white-space:pre-wrap;">ملاحظات: ${esc(d.notes)}</div>` : ""}
 
   ${facts.dead ? `<div style="font-weight:900">الحالة: ${esc(facts.statusLabel)}</div>` : ""}
   <!-- جدول الإجماليات والتفقيط -->

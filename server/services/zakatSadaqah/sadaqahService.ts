@@ -20,17 +20,25 @@ import {
   charityBeneficiaries,
   charityDisbursements,
   deliveryConsignments,
+  invoiceItems,
   invoices,
+  productVariants,
+  products,
   receipts,
   sadaqahCarryovers,
   sadaqahInvoiceAllocations,
   sadaqahMonthlyRuns,
   sadaqahRules,
   users,
+  workOrderMaterials,
   workOrders,
   zakatAssessments,
 } from "../../../drizzle/schema";
 import { appErrorMessage } from "@shared/errors";
+import {
+  deriveWorkOrderHistoricalCostStatus,
+  type HistoricalWorkOrderCostStatus,
+} from "@shared/workOrderInvoiceContract";
 import {
   computeMonthlySadaqahRunTotals,
   evaluateInvoiceSadaqah,
@@ -1563,6 +1571,7 @@ export async function listSadaqahAllocations(input: {
       sourceType: invoices.sourceType,
       invoiceStatus: invoices.status,
       invoiceTotal: invoices.total,
+      invoiceCostTotal: invoices.costTotal,
       branchId: sadaqahInvoiceAllocations.branchId,
       branchName: branches.name,
       accrualMonth: sadaqahInvoiceAllocations.accrualMonth,
@@ -1573,10 +1582,16 @@ export async function listSadaqahAllocations(input: {
       settledInRunId: sadaqahInvoiceAllocations.settledInRunId,
       reasonSnapshot: sadaqahInvoiceAllocations.reasonSnapshot,
       updatedAt: sadaqahInvoiceAllocations.updatedAt,
+      workOrderId: workOrders.id,
+      workOrderNumber: workOrders.orderNumber,
+      workOrderStatus: workOrders.status,
+      materialsCost: workOrders.materialsCost,
+      baseVariantId: workOrders.baseVariantId,
     })
     .from(sadaqahInvoiceAllocations)
     .innerJoin(invoices, eq(invoices.id, sadaqahInvoiceAllocations.invoiceId))
     .leftJoin(branches, eq(branches.id, sadaqahInvoiceAllocations.branchId))
+    .leftJoin(workOrders, eq(workOrders.invoiceId, invoices.id))
     .where(
       and(
         ...(input.month
@@ -1596,17 +1611,144 @@ export async function listSadaqahAllocations(input: {
     .orderBy(desc(sadaqahInvoiceAllocations.id))
     .limit(limit);
 
-  return rows.map((r) => ({
-    ...r,
-    id: Number(r.id),
-    invoiceId: Number(r.invoiceId),
-    branchId: Number(r.branchId),
-    settledInRunId: r.settledInRunId != null ? Number(r.settledInRunId) : null,
-    invoiceTotal: String(r.invoiceTotal),
-    netSaleAmount: String(r.netSaleAmount),
-    realizedProfit: String(r.realizedProfit),
-    allocatedAmount: String(r.allocatedAmount),
-  }));
+  const woInvoiceIds = Array.from(
+    new Set(
+      rows
+        .filter((r) => r.sourceType === "WORKORDER" || r.workOrderId != null)
+        .map((r) => Number(r.invoiceId)),
+    ),
+  );
+  const woIds = Array.from(
+    new Set(
+      rows
+        .filter((r) => r.workOrderId != null)
+        .map((r) => Number(r.workOrderId)),
+    ),
+  );
+  const baseVariantIds = Array.from(
+    new Set(
+      rows
+        .filter((r) => r.baseVariantId != null)
+        .map((r) => Number(r.baseVariantId)),
+    ),
+  );
+
+  const itemSummaryByInvId = new Map<
+    number,
+    {
+      lineCost: Decimal;
+      serviceMaterialsSnapshotted: boolean;
+      allowZeroMaterials: boolean;
+      zeroMaterialsConfirmed: boolean;
+    }
+  >();
+  const materialsCountByWoId = new Map<number, number>();
+  const allowZeroByVariantId = new Map<number, boolean>();
+
+  if (woInvoiceIds.length > 0) {
+    const itemRows = await db
+      .select({
+        invoiceId: invoiceItems.invoiceId,
+        lineCost: invoiceItems.lineCost,
+        serviceMaterialsSnapshotted: invoiceItems.serviceMaterialsSnapshotted,
+        specSnapshotJson: invoiceItems.specSnapshotJson,
+      })
+      .from(invoiceItems)
+      .where(inArray(invoiceItems.invoiceId, woInvoiceIds));
+    for (const it of itemRows) {
+      const invId = Number(it.invoiceId);
+      const cur = itemSummaryByInvId.get(invId) ?? {
+        lineCost: money(0),
+        serviceMaterialsSnapshotted: false,
+        allowZeroMaterials: false,
+        zeroMaterialsConfirmed: false,
+      };
+      cur.lineCost = cur.lineCost.plus(money(it.lineCost ?? 0));
+      if (it.serviceMaterialsSnapshotted) cur.serviceMaterialsSnapshotted = true;
+      if (it.specSnapshotJson?.allowZeroMaterials) cur.allowZeroMaterials = true;
+      if (it.specSnapshotJson?.zeroMaterialsConfirmed)
+        cur.zeroMaterialsConfirmed = true;
+      itemSummaryByInvId.set(invId, cur);
+    }
+  }
+
+  if (woIds.length > 0) {
+    const matCountRows = await db
+      .select({
+        workOrderId: workOrderMaterials.workOrderId,
+        cnt: sql<number>`COUNT(*)`,
+      })
+      .from(workOrderMaterials)
+      .where(inArray(workOrderMaterials.workOrderId, woIds))
+      .groupBy(workOrderMaterials.workOrderId);
+    for (const mr of matCountRows) {
+      materialsCountByWoId.set(Number(mr.workOrderId), Number(mr.cnt ?? 0));
+    }
+  }
+
+  if (baseVariantIds.length > 0) {
+    const varRows = await db
+      .select({
+        variantId: productVariants.id,
+        allowZero: products.allowZeroMaterialsWorkOrder,
+      })
+      .from(productVariants)
+      .innerJoin(products, eq(products.id, productVariants.productId))
+      .where(inArray(productVariants.id, baseVariantIds));
+    for (const vr of varRows) {
+      allowZeroByVariantId.set(Number(vr.variantId), Boolean(vr.allowZero));
+    }
+  }
+
+  return rows.map((r) => {
+    const invId = Number(r.invoiceId);
+    const woId = r.workOrderId != null ? Number(r.workOrderId) : null;
+    const itemSummary = itemSummaryByInvId.get(invId);
+    const allowZeroFromProduct =
+      r.baseVariantId != null
+        ? (allowZeroByVariantId.get(Number(r.baseVariantId)) ?? false)
+        : false;
+    const historicalCostStatus: HistoricalWorkOrderCostStatus =
+      deriveWorkOrderHistoricalCostStatus({
+        sourceType: r.sourceType,
+        invoiceStatus: r.invoiceStatus,
+        workOrderId: woId,
+        workOrderStatus: r.workOrderStatus ?? null,
+        materialsCost: r.materialsCost ?? null,
+        lineCost: itemSummary ? toDbMoney(itemSummary.lineCost) : null,
+        costTotal: r.invoiceCostTotal,
+        materialsCount: woId != null ? (materialsCountByWoId.get(woId) ?? 0) : null,
+        serviceMaterialsSnapshotted:
+          itemSummary?.serviceMaterialsSnapshotted ?? null,
+        allowZeroMaterials:
+          allowZeroFromProduct || (itemSummary?.allowZeroMaterials ?? false),
+        zeroMaterialsConfirmed: itemSummary?.zeroMaterialsConfirmed ?? false,
+      });
+
+    return {
+      id: Number(r.id),
+      invoiceId: invId,
+      invoiceNumber: r.invoiceNumber,
+      sourceType: r.sourceType,
+      invoiceStatus: r.invoiceStatus,
+      invoiceTotal: String(r.invoiceTotal),
+      invoiceCostTotal: String(r.invoiceCostTotal),
+      materialsCost: r.materialsCost != null ? String(r.materialsCost) : null,
+      workOrderId: woId,
+      workOrderNumber: r.workOrderNumber ?? null,
+      historicalCostStatus,
+      branchId: Number(r.branchId),
+      branchName: r.branchName,
+      accrualMonth: r.accrualMonth,
+      netSaleAmount: String(r.netSaleAmount),
+      realizedProfit: String(r.realizedProfit),
+      allocatedAmount: String(r.allocatedAmount),
+      status: r.status,
+      settledInRunId: r.settledInRunId != null ? Number(r.settledInRunId) : null,
+      reasonSnapshot: r.reasonSnapshot,
+      updatedAt: r.updatedAt,
+    };
+  });
 }
 
 export async function getInvoiceSadaqahSummary(invoiceId: number) {

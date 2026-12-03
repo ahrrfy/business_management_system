@@ -21,6 +21,7 @@ export const UNIT_TEST_FILES: string[] = [
   "shared/geoCoordinates.test.ts",
   "server/services/__tests__/comprehensiveBugFixCampaign.unit.test.ts",
   "shared/workOrderMaterialCost.test.ts",
+  "shared/workOrderInvoiceContract.test.ts",
   "server/services/__tests__/fractionalInventory.unit.test.ts",
   "server/services/inventory/transitProjection.fractions.test.ts",
   "server/services/__tests__/fractionalInventoryClosure.unit.test.ts",
@@ -809,6 +810,10 @@ export const UNIT_TEST_FILES: string[] = [
   "server/routers/__tests__/hrRemediationRouterAuthority.unit.test.ts",
   "client/src/pages/__tests__/hrAdvancesTerminationRemediationUi.test.tsx",
   "server/services/__tests__/treasuryAndSqlHotPaths.unit.test.ts",
+  "server/services/workOrder/__tests__/materializeInvoiceItems.unit.test.ts",
+  "server/services/workOrder/__tests__/historicalAttestation.unit.test.ts",
+  "server/services/reports/__tests__/pnlAndWorkOrderReconciliation.unit.test.ts",
+  "server/__tests__/rbacCostRedaction.unit.test.ts",
 ];
 
 export default defineConfig({

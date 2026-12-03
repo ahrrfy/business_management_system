@@ -19,16 +19,23 @@ import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 
 import { appErrorMessage } from "@shared/errors";
+import { addQuantities, isQuantity, quantityDecimal } from "@shared/quantity";
+import { splitWorkOrderMaterialValue } from "@shared/workOrderMaterialCost";
 
 import { and, eq } from "drizzle-orm";
-import { invoices, orderPayments, receipts, workOrders } from "../../../../drizzle/schema";
+import { invoices, orderPayments, receipts, workOrderMaterials, workOrders } from "../../../../drizzle/schema";
 import { extractInsertId } from "../../../lib/insertId";
 import { createPostingIntent, creditLine, debitLine } from "../../accounting/postingEngine";
 import { assertCashOutAvailable, assertNonPhysicalOutReceipt, assertTreasuryOutException } from "../../cash/cashAvailability";
+import { lockEconomicInventoryScope, readEconomicVariant } from "../../inventory/economicOwnership";
+import { applyValuedInboundMovement } from "../../inventoryService";
 import { postEntry } from "../../ledgerService";
 import { money, round2, toDbMoney } from "../../money";
 import { paymentAssetRole } from "../../sale/paymentPosting";
-import type { WorkOrderRefundSourcePlan } from "../../workOrder/reverseDelivery";
+import type {
+  ReverseDeliveryMaterialDecision,
+  WorkOrderRefundSourcePlan,
+} from "../../workOrder/reverseDelivery";
 import type { EffectExecutor, ExecutionOutcome, ReversalRun } from "../types";
 
 export type WorkOrderRow = typeof workOrders.$inferSelect;
@@ -52,6 +59,8 @@ export interface WorkOrderDeliveryContext {
   cashBucket: "DRAWER" | "TREASURY" | null;
   approvedControlRequestId: number;
   reopen: boolean;
+  /** قرارات مصير الخامات الاختيارية عند الإقفال النهائي (`reopen = false`). عند غيابها يُعتمد الهدر الكامل افتراضياً (`TRAP-07`). */
+  materials?: readonly ReverseDeliveryMaterialDecision[];
   reason: string;
 }
 
@@ -123,20 +132,149 @@ export const workOrderDeliveryLedgerExecutor: EffectExecutor = async (tx, effect
       postingIntent: createPostingIntent("RETURN_SALE_FLEX_WORKORDER", "RETURN", reverseLines, reverseSource),
       postingSourceComponents: reverseSource,
     });
-    if (!ctx.reopen && materialsCost.gt(0)) {
-      const wasteSource = { roleDebits: { LOSSES: materialsCost }, roleCredits: { WORK_IN_PROGRESS: materialsCost } };
+    let wastedCost = !ctx.reopen ? materialsCost : money(0);
+    let returnedCost = money(0);
+    if (!ctx.reopen && ctx.materials && ctx.materials.length > 0) {
+      const mats = await tx
+        .select()
+        .from(workOrderMaterials)
+        .where(eq(workOrderMaterials.workOrderId, workOrderId));
+      mats.sort((a, b) => Number(a.variantId) - Number(b.variantId));
+
+      const known = new Map(mats.map((m) => [Number(m.id), Number(m.baseQuantity)]));
+      const decisions = new Map<number, { returnBase: number; wasteBase: number }>();
+      for (const d of ctx.materials) {
+        const id = Number(d.workOrderMaterialId);
+        const consumed = known.get(id);
+        if (consumed == null) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: `تعذّر عكس تسليم طلب الخدمة ${ctx.wo.orderNumber}`,
+              why: `قرار الخامة يذكر السطر رقم ${id} وهو ليس من أسطر خامة هذا الأمر`,
+              doThis: "حدّث صفحة أمر الشغل وافتح نافذة عكس التسليم من جديد",
+            }),
+          });
+        }
+        if (decisions.has(id)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: `تعذّر عكس تسليم طلب الخدمة ${ctx.wo.orderNumber}`,
+              why: `سطر الخامة ${id} له قراران مكرّران في الطلب نفسه`,
+              doThis: "اترك قراراً واحداً لكلّ سطر خامة",
+            }),
+          });
+        }
+        const ret = Number(d.returnBase);
+        const waste = Number(d.wasteBase);
+        if (!isQuantity(ret) || !isQuantity(waste) || ret < 0 || waste < 0) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: `تعذّر عكس تسليم طلب الخدمة ${ctx.wo.orderNumber}`,
+              why: `كمّيات سطر الخامة ${id} غير صالحة (راجع ${d.returnBase} · هدر ${d.wasteBase})`,
+              doThis: "أدخل كميات غير سالبة للراجع والهدر بالوحدة الأساس",
+            }),
+          });
+        }
+        const declared = quantityDecimal(ret).plus(waste);
+        if (!declared.eq(consumed)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: `تعذّر عكس تسليم طلب الخدمة ${ctx.wo.orderNumber}`,
+              why: `مجموع الراجع والهدر (${declared.toString()}) لا يساوي المستهلك (${consumed}) في السطر ${id}`,
+              doThis: `اضبط الرقمين حتى يبلغ مجموعهما ${consumed} بالضبط`,
+            }),
+          });
+        }
+        decisions.set(id, { returnBase: ret, wasteBase: waste });
+      }
+      if (mats.some((m) => !decisions.has(Number(m.id)))) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: `تعذّر عكس تسليم طلب الخدمة ${ctx.wo.orderNumber}`,
+            why: "قرار الخامات غير مكتمل لجميع أسطر الأمر",
+            doThis: "حدّد لكل سطر خامة كم يعود للمخزون وكم يُسجّل هدراً",
+          }),
+        });
+      }
+
+      const variantIds = Array.from(new Set(mats.map((m) => Number(m.variantId)))).sort((a, b) => a - b);
+      const scope = await lockEconomicInventoryScope(tx, variantIds);
+      const nonStockVariants = new Set<number>();
+      for (const vid of variantIds) {
+        const current = await readEconomicVariant(tx, scope, vid);
+        if (current.product.isService || current.product.isBundle) {
+          nonStockVariants.add(vid);
+        }
+      }
+
+      const returnedByVariant = new Map<number, { quantity: number; value: Decimal }>();
+      for (const m of mats) {
+        const vid = Number(m.variantId);
+        if (nonStockVariants.has(vid)) continue;
+        const d = decisions.get(Number(m.id))!;
+        const lineValue = splitWorkOrderMaterialValue(m, d.returnBase).returnedValue;
+        if (d.returnBase > 0) {
+          const prev = returnedByVariant.get(vid) ?? { quantity: 0, value: money(0) };
+          prev.quantity = addQuantities(prev.quantity, d.returnBase);
+          prev.value = prev.value.plus(lineValue);
+          returnedByVariant.set(vid, prev);
+        }
+        returnedCost = returnedCost.plus(lineValue);
+      }
+      returnedCost = round2(returnedCost);
+      for (const [vid, returned] of Array.from(returnedByVariant.entries()).sort((a, b) => a[0] - b[0])) {
+        await applyValuedInboundMovement(tx, {
+          variantId: vid,
+          branchId: Number(ctx.wo.branchId),
+          baseQuantity: returned.quantity,
+          historicalValue: returned.value,
+          referenceType: "WORK_ORDER_CANCEL",
+          referenceId: workOrderId,
+          documentNumber: ctx.wo.orderNumber,
+          createdBy: run.actor.userId,
+        });
+      }
+      if (returnedCost.gt(0)) {
+        const restockSource = { roleDebits: { INVENTORY: returnedCost }, roleCredits: { WORK_IN_PROGRESS: returnedCost } };
+        await postEntry(tx, {
+          entryType: "ADJUST",
+          dedupeKey: `WO-REVERSE-RESTOCK:${workOrderId}:${invoiceId}`,
+          branchId: Number(ctx.wo.branchId),
+          invoiceId,
+          cost: returnedCost,
+          amount: returnedCost,
+          notes: `ردّ خامات صالحة لأمر الشغل المسترجَع ${ctx.wo.orderNumber} — ${ctx.reason}`,
+          postingIntent: createPostingIntent("ADJUST_WIP_CANCEL", "ADJUST", [debitLine("INVENTORY", returnedCost), creditLine("WORK_IN_PROGRESS", returnedCost)], restockSource),
+          postingSourceComponents: restockSource,
+        });
+      }
+      wastedCost = Decimal.max(0, round2(materialsCost.minus(returnedCost)));
+    }
+    if (!ctx.reopen && wastedCost.gt(0)) {
+      const wasteSource = { roleDebits: { LOSSES: wastedCost }, roleCredits: { WORK_IN_PROGRESS: wastedCost } };
       await postEntry(tx, {
         entryType: "ADJUST", dedupeKey: `WO-REVERSE-WASTE:${workOrderId}:${invoiceId}`,
-        branchId: Number(ctx.wo.branchId), invoiceId, cost: materialsCost, amount: materialsCost,
+        branchId: Number(ctx.wo.branchId), invoiceId, cost: wastedCost, profit: wastedCost.neg(), amount: wastedCost,
         notes: `هدر خامة أمر الشغل المسترجَع ${ctx.wo.orderNumber} — ${ctx.reason}`,
-        postingIntent: createPostingIntent("ADJUST_WIP_WASTE", "ADJUST", [debitLine("LOSSES", materialsCost), creditLine("WORK_IN_PROGRESS", materialsCost)], wasteSource),
+        postingIntent: createPostingIntent("ADJUST_WIP_WASTE", "ADJUST", [debitLine("LOSSES", wastedCost), creditLine("WORK_IN_PROGRESS", wastedCost)], wasteSource),
         postingSourceComponents: wasteSource,
       });
     }
     outcomes.push({
       status: "REVERSED",
       signedAmount: effect.outstandingAmount.negated(),
-      payloadJson: { entryType: "RETURN", dedupeKey: `WO-REVERSE:${workOrderId}:${invoiceId}`, wasted: !ctx.reopen ? materialsCost.toFixed(2) : "0.00", total: total.toFixed(2) },
+      payloadJson: {
+        entryType: "RETURN",
+        dedupeKey: `WO-REVERSE:${workOrderId}:${invoiceId}`,
+        wasted: !ctx.reopen ? wastedCost.toFixed(2) : "0.00",
+        ...(returnedCost.gt(0) ? { restocked: returnedCost.toFixed(2) } : {}),
+        total: total.toFixed(2),
+      },
     });
   }
   return outcomes;

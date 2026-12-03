@@ -483,13 +483,47 @@ function isRecipeSelectionsArray(value: unknown): boolean {
   );
 }
 
+function isDraftMaterialItem(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (
+    !hasOnlyKeys(value, [
+      "variantId",
+      "productUnitId",
+      "baseQuantity",
+      "quantity",
+      "labelSnapshot",
+      "unitNameSnapshot",
+      "source",
+      "consumptionBasis",
+    ])
+  ) {
+    return false;
+  }
+  return (
+    typeof value.variantId === "number" &&
+    Number.isSafeInteger(value.variantId) &&
+    value.variantId > 0 &&
+    nullablePositiveInt(value.productUnitId) &&
+    typeof value.baseQuantity === "number" &&
+    Number.isFinite(value.baseQuantity) &&
+    value.baseQuantity > 0 &&
+    value.baseQuantity <= MAX_LINE_QUANTITY
+  );
+}
+
+function isDraftMaterialsArray(value: unknown): boolean {
+  return Array.isArray(value) && value.length <= 100 && value.every(isDraftMaterialItem);
+}
+
 function isCustomization(value: Record<string, unknown>): boolean {
   if (!hasOnlyKeys(value, [
     "title", "unitPrice", "laborCost", "assignedTo", "size", "material", "customizationText",
     "priority", "dueDate", "hasDelivery", "deliveryAddress", "deliveryPhone", "deliveryCost",
     "deliveryFeeCollection", "designImages", "paymentReceiptImages", "deposit", "recipeSelections",
+    "selectedMaterials",
   ])) return false;
   if (value.recipeSelections !== undefined && !isRecipeSelectionsArray(value.recipeSelections)) return false;
+  if (value.selectedMaterials !== undefined && !isDraftMaterialsArray(value.selectedMaterials)) return false;
   return boundedString(value.title, 500)
     && optionalDecimalText(value.unitPrice)
     && optionalDecimalText(value.laborCost)
@@ -1217,6 +1251,7 @@ export type ReceptionRestorableDraftLine = {
   lineKind: string;
   printSpec: string | null;
   designImages: string | null;
+  materialsJson?: ReadonlyArray<import("@shared/workOrderInvoiceContract").DraftMaterialInput> | null;
   variantId: number | null;
   productUnitId: number | null;
   title: string | null;
@@ -1298,6 +1333,9 @@ export function prepareReceptionDraftCart(
       const customCandidate = {
         ...emptyRestoredCustomization(line.title ?? ""),
         ...customSpec,
+        ...(line.materialsJson && isDraftMaterialsArray(line.materialsJson)
+          ? { selectedMaterials: [...line.materialsJson] }
+          : {}),
         designImages: designOnly.map((image, index) => ({ id: `r-${line.id}-${index}`, dataUrl: image.url, name: image.caption ?? undefined, isPrimary: index === 0 })),
         paymentReceiptImages: [],
       };

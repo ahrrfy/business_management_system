@@ -425,7 +425,26 @@ export default function WorkOrders() {
     if (to === "IN_PROGRESS") {
       if (!canStart) return;
       if (!(await confirm({ variant: "warning", title: "بدء تنفيذ طلب الخدمة", description: `بدء تنفيذ «${order.title}» (${order.orderNumber}) يخصم المواد المطلوبة من المخزون تلقائياً. متابعة؟`, confirmText: "بدء التنفيذ", cancelText: "تراجع" }))) return;
-      optimisticMove(order.id, "IN_PROGRESS"); start.mutate({ workOrderId: order.id });
+      optimisticMove(order.id, "IN_PROGRESS");
+      start.mutate(
+        { workOrderId: order.id },
+        {
+          onError: async (err) => {
+            if (err.message.includes("بلا خامات محدّدة")) {
+              if (await confirm({
+                variant: "warning",
+                title: "تأكيد بدء خدمة بلا خامات مخزنية",
+                description: `لا توجد خامات مخزنية محدّدة على أمر «${order.title}» (${order.orderNumber}). هل تؤكّد أن الطلب خدمة خالصة بلا استهلاك خامات؟`,
+                confirmText: "تأكيد خدمة بلا خامات",
+                cancelText: "إلغاء وإضافة الخامات",
+              })) {
+                optimisticMove(order.id, "IN_PROGRESS");
+                start.mutate({ workOrderId: order.id, confirmZeroMaterials: true });
+              }
+            }
+          },
+        },
+      );
     }
     else if (to === "READY") {
       if (!canMarkReady) return;

@@ -562,9 +562,17 @@ export async function buildInvoiceSadaqahFactsBatchTx(
       } else if (
         row.entryType === "ADJUST" &&
         row.dedupeKey != null &&
-        row.dedupeKey.startsWith("ADJUST:IQD:")
+        (row.dedupeKey.startsWith("ADJUST:IQD:") ||
+          row.dedupeKey.startsWith("WO-RETRO-COGS:"))
       ) {
-        profitD = profitD.plus(money(row.profit));
+        if (row.dedupeKey.startsWith("WO-RETRO-COGS:")) {
+          const retroProfit = money(row.profit);
+          profitD = retroProfit.isZero()
+            ? profitD.minus(money(row.cost))
+            : profitD.plus(retroProfit);
+        } else {
+          profitD = profitD.plus(money(row.profit));
+        }
       } else if (row.entryType === "PURCHASE" && row.purchaseOrderId == null) {
         profitD = profitD.minus(money(row.cost));
       } else if (row.entryType === "GIFT_OUT") {

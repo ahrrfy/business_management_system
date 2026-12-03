@@ -10,9 +10,11 @@ import { readReceptionSplitMetadata, splitPaymentError } from "./splitPayments";
 // الرأس — نفس منطق isCompleteReplay القائم، فلا تعود workOrderIds فارغةً أبداً.
 import { toWorkOrderChannel } from "@shared/receptionChannel";
 import { recipeSelectionsSchema, stripRecipeSelectionMeta, type RecipeLineSelection } from "@shared/recipeVariantSelection";
+import type { DraftMaterialInput } from "@shared/workOrderInvoiceContract";
 import { formatDocumentNumber } from "@shared/documentNumber";
 import { linkConversationToWorkOrderTx } from "../conversationService";
 import { TRPCError } from "@trpc/server";
+import Decimal from "decimal.js";
 import { z } from "zod";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import {
@@ -102,6 +104,9 @@ export interface CommitDraftInput extends CheckoutChargesInput {
   /** ش٧ (قرار المالك ٦/٨): إسناد الطلب لمندوبٍ **داخل معاملة التثبيت** — المتبقّي عهدةٌ عليه
    *  لا نقدٌ في الدرج ولا ذمّةٌ على زبونٍ عابر. */
   delivery?: ReceptionCheckoutInput["delivery"];
+  attribution?: ReceptionCheckoutInput["attribution"];
+  receptionistUserId?: number | null;
+  salesRepId?: number | null;
 }
 
 export interface CommitDraftResult extends ReceptionPaymentMetadata,Partial<CheckoutChargesResult> {
@@ -236,6 +241,17 @@ export function materialize(
     paymentReceiptUrl: z.string().nullish(),
     paymentReceiptImages: z.array(z.object({ dataUrl: z.string(), name: z.string().nullish() }).passthrough()).optional(),
     recipeSelections: recipeSelectionsSchema.optional(),
+    materials: z
+      .array(
+        z
+          .object({
+            variantId: z.number().int().positive(),
+            baseQuantity: z.number().positive(),
+            productUnitId: z.number().int().positive().nullish(),
+          })
+          .passthrough(),
+      )
+      .optional(),
   }).passthrough();
 
   const parseDraftSpec = (printSpec: string | null | undefined, lineTitle?: string | null) => {
@@ -352,6 +368,40 @@ export function materialize(
         : formatDocumentNumber(draft.draftNumber, index + 1)
       : undefined;
     const recipeSelections = parseRecipeSelections(l.printSpec, l.title);
+    const rawExplicitMats: readonly DraftMaterialInput[] =
+      Array.isArray(l.materialsJson) && l.materialsJson.length > 0
+        ? l.materialsJson
+        : Array.isArray(s.materials)
+          ? s.materials
+          : [];
+    const mergedMats = new Map<number, Decimal>();
+    for (const m of rawExplicitMats) {
+      const mVid = Number(m.variantId);
+      if (!Number.isInteger(mVid) || mVid <= 0) continue;
+      if (isServiceVariant && variantId != null && mVid === variantId) continue;
+      const mQty = new Decimal(String(m.baseQuantity ?? 0)).toDecimalPlaces(
+        4,
+        Decimal.ROUND_HALF_UP,
+      );
+      if (mQty.lte(0)) continue;
+      mergedMats.set(
+        mVid,
+        (mergedMats.get(mVid) ?? new Decimal(0))
+          .plus(mQty)
+          .toDecimalPlaces(4, Decimal.ROUND_HALF_UP),
+      );
+    }
+    if (variantId != null && !isServiceVariant) {
+      const baseRequired = money(l.quantity)
+        .times(money(factor))
+        .toDecimalPlaces(4, Decimal.ROUND_HALF_UP);
+      const prevBase = mergedMats.get(variantId) ?? new Decimal(0);
+      mergedMats.set(variantId, Decimal.max(prevBase, baseRequired));
+    }
+    const resolvedMaterials = Array.from(mergedMats.entries())
+      .sort((a, b) => a[0] - b[0])
+      .filter(([, q]) => q.gt(0))
+      .map(([mVid, q]) => ({ variantId: mVid, baseQuantity: q.toNumber() }));
     return {
       orderNumber,
       baseVariantId: variantId,
@@ -359,15 +409,7 @@ export function materialize(
       title: l.title ?? "خدمة / أمر شغل",
       customizationText: l.customizationText ?? null,
       quantity: qtyInt,
-      materials: variantId != null && !isServiceVariant
-        ? [{
-            variantId,
-            baseQuantity: money(l.quantity)
-              .times(money(factor))
-              .toDecimalPlaces(4)
-              .toNumber(),
-          }]
-        : [],
+      materials: resolvedMaterials,
       ...(recipeSelections ? { recipeSelections } : {}),
       laborCost: s.laborCost ? money(s.laborCost).toFixed(2) : "0",
       salePrice: money(l.lineTotal).toFixed(2),
@@ -445,6 +487,9 @@ export function materialize(
     deliveryFeeHeld: input.deliveryFeeHeld ?? null,
     ...(input.deliveryFeeTender != null ? {deliveryFeeTender:input.deliveryFeeTender} : {}),
     delivery: resolvedDelivery,
+    ...(input.attribution !== undefined ? { attribution: input.attribution } : {}),
+    ...(input.receptionistUserId !== undefined ? { receptionistUserId: input.receptionistUserId } : {}),
+    ...(input.salesRepId !== undefined ? { salesRepId: input.salesRepId } : {}),
     openingSellUnavailableConfirmed: input.openingSellUnavailableConfirmed === true,
     priceApprovedBy: input.priceApprovedBy ?? null,
     regularSale: goods.length ? { lines: goods.map(goodsSaleLine), amount: goodsAmount.toFixed(2) } : null,

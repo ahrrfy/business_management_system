@@ -15,7 +15,12 @@ import {
 import { initTRPC, TRPCError } from "@trpc/server";
 import { withStorefrontProcedureWork } from "./middleware/storefrontAdmission";
 import { canViewOperationData, hasOperationPolicy, operationDecision, operationRecordScope, type OperationUser } from "@shared/operationPermissions";
-import { assertOperationAuthorized, canonicalOperationAllowed } from "./operationAuthorization";
+import {
+  assertCostAuthorized,
+  assertOperationAuthorized,
+  canonicalOperationAllowed,
+  canSeeCostForUser,
+} from "./operationAuthorization";
 import superjson from "superjson";
 import type { TrpcContext } from "./context";
 import { isCryptoReady } from "./services/cryptoService";
@@ -647,23 +652,7 @@ export const warehouseProcedure = auditedProcedure.use(requireRole("warehouse", 
 /** هل يُسمح لهذا الدور برؤية التكلفة/هامش الربح؟ (يشمل المحاسب الآن). */
 export const canSeeCost = (role: string) => _canSeeCost(role);
 
-/**
- * RBAC-COST (تدقيق ٢/٧): رؤية التكلفة/الربح لمستخدمٍ بعينه — تحترم خريطة الدور المخصّص لا القالب فقط.
- * كان canSeeCost(role) يتبع baseRole ⇒ دور مخصّص أساسه manager يرى التكلفة رغم تقييد خريطته. الآن:
- * القالب لا يرى ⇒ لا (كما هو)، وإن كان دوراً مخصّصاً (له override) فالرؤية مشروطة بأن صلاحية «التقارير»
- * (نطاق التكلفة/الربح) ليست NONE. الأدوار القالبية (بلا override) بلا تغيير.
- */
-export function canSeeCostForUser(user: OperationUser): boolean {
-  if (user.isOwner === true) return true;
-  if (hasOperationPolicy(user)) {
-    return canViewOperationData(user, "purchaseCost") && canViewOperationData(user, "profitMargin");
-  }
-  if (!_canSeeCost(user.role)) return false;
-  const override = user.permissionsOverride as Record<string, AccessLevel> | null | undefined;
-  if (!override) return true;
-  const map = resolvePermissions(user.role as RoleKey, override);
-  return (map.reports ?? "NONE") !== "NONE";
-}
+export { assertCostAuthorized, canSeeCostForUser };
 
 /**
  * هل يُسمح لهذا المستخدم برؤية أرقام التقارير المالية (AR/إيراد)؟ — **نفس بوّابة**

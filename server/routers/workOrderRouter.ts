@@ -14,11 +14,13 @@ import { canCrossBranches, resolveActorBranchId } from "../lib/branchAuthority";
 import { REFUND_RAILS } from "@shared/refundRail";
 import {
   auditLogs,
+  branchStock,
   customers,
   invoices,
   onlineOrders,
   deliveryConsignments,
   deliveryParties,
+  productUnits,
   productVariants,
   products,
   roles,
@@ -31,6 +33,7 @@ import {
   workOrderMaterials,
   workOrders,
 } from "../../drizzle/schema";
+import { buildCatalogSearchOrder, buildCatalogSearchWhere } from "../services/catalog/search";
 import { phoneSuffix10 } from "../lib/phone";
 import { getDb } from "../db";
 import {
@@ -70,7 +73,8 @@ import { nextActionTerminalReason } from "@shared/nextAction";
 import { deriveWorkOrderNextActionFromRow } from "../services/nextActionDerivation";
 import { setWorkOrderDesign } from "../services/workOrder/design";
 import { maySeeDrawerCash as sharedMaySeeDrawerCash } from "@shared/workOrderControlAuthority";
-import { canSeeCostForUser, ownerProcedure, protectedProcedure, router, workordersCashierProcedure, workordersDirectCancelProcedure, workordersExecProcedure, workordersManagerProcedure, workordersReadProcedure } from "../trpc";
+import { canSeeCostForUser, assertCostAuthorized, ownerProcedure, protectedProcedure, router, workordersCashierProcedure, workordersDirectCancelProcedure, workordersExecProcedure, workordersManagerProcedure, workordersReadProcedure } from "../trpc";
+import { attestHistoricalWorkOrderMaterialsInTx } from "../services/workOrder/historicalAttestation";
 import { hasModuleAccess, type PermissionMap } from "@shared/permissions";
 import { storedOperationUser } from "../services/authorization/operationAuthority";
 import { workOrderAssigneeAllowed } from "../services/authorization/operationRecipientEligibility";
@@ -103,6 +107,43 @@ const workOrderCreatorUser = alias(users, "workOrderCreatorUser");
 const materialsEditorUser = alias(users, "materialsEditorUser"); // محرّر البنود الأخير (0199)
 const consignmentByInv = alias(deliveryConsignments, "dc_by_inv");
 const partyByInv = alias(deliveryParties, "dp_by_inv");
+
+const WORK_ORDER_COST_SENSITIVE_KEYS = new Set([
+  "materialsCost",
+  "laborCost",
+  "unitCost",
+  "lineCost",
+  "costTotal",
+  "profit",
+]);
+
+function stripWorkOrderSensitiveCostValue<T>(value: T): T {
+  if (value == null) return value;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+      try {
+        const parsed = JSON.parse(value);
+        return JSON.stringify(stripWorkOrderSensitiveCostValue(parsed)) as unknown as T;
+      } catch {
+        return value;
+      }
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => stripWorkOrderSensitiveCostValue(item)) as unknown as T;
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (WORK_ORDER_COST_SENSITIVE_KEYS.has(k)) continue;
+      out[k] = stripWorkOrderSensitiveCostValue(v);
+    }
+    return out as T;
+  }
+  return value;
+}
 const activeInvoiceConsignmentJoinCondition = and(
   isNotNull(workOrders.invoiceId),
   eq(consignmentByInv.invoiceId, workOrders.invoiceId),
@@ -668,6 +709,7 @@ export const workOrderRouter = router({
       userId: ctx.user.id,
       branchId: ctx.user.branchId ?? 0,
       role: ctx.user.role,
+      isOwner: Boolean(ctx.user.isOwner),
     }, input.note, {
       refundRail: input.refundRail ?? null,
       refundShiftId: input.refundShiftId ?? null,
@@ -1928,7 +1970,11 @@ export const workOrderRouter = router({
       .leftJoin(users, eq(auditLogs.userId, users.id))
       .where(and(eq(auditLogs.entityType, "workOrder"), eq(auditLogs.entityId, String(input.workOrderId))))
       .orderBy(asc(auditLogs.id));
-    return rows;
+    if (canSeeCostForUser(ctx.user)) return rows;
+    return rows.map((r) => ({
+      ...r,
+      newValue: stripWorkOrderSensitiveCostValue(r.newValue),
+    }));
   }),
 
   /**
@@ -1968,7 +2014,11 @@ export const workOrderRouter = router({
       .leftJoin(users, eq(workOrderEvents.actorUserId, users.id))
       .where(eq(workOrderEvents.workOrderId, input.workOrderId))
       .orderBy(asc(workOrderEvents.occurredAt));
-    return rows;
+    if (canSeeCostForUser(ctx.user)) return rows;
+    return rows.map((r) => ({
+      ...r,
+      payload: stripWorkOrderSensitiveCostValue(r.payload),
+    }));
   }),
 
   /** نقطة الالتزام الوحيدة لشاشة الاستقبال: كل مستندات السلة المختلطة في معاملة واحدة. */
@@ -2226,7 +2276,9 @@ export const workOrderRouter = router({
           materialsCost: res.materialsCost,
         },
       });
-      return res;
+      if (canSeeCostForUser(ctx.user)) return res;
+      const { materialsCost: _materialsCost, ...safeRes } = res;
+      return { ...safeRes, materialsCost: null };
     }),
 
   update: workordersCashierProcedure
@@ -2312,10 +2364,51 @@ export const workOrderRouter = router({
   // التنفيذ (بدء/تجهيز) متاح لفني المطبعة على أوامره المسحوبة + الكاشير/المدير. التسليم/الفوترة
   // يبقيان cashierProcedure (مالٌ ونقد) — لا يُسلّم الفني ولا يُصدر فاتورة.
   start: workordersExecProcedure
-    .input(z.object({ workOrderId: z.number().int().positive() }))
+    .input(
+      z.object({
+        workOrderId: z.number().int().positive(),
+        confirmZeroMaterials: z.boolean().optional(),
+      }),
+    )
     .mutation(async ({ input, ctx }) => {
       // سجلُّ التدقيق يُكتب داخل المعاملة (`lifecycle.ts:startWorkOrder`) — لا تكرار هنا.
-      return await startWorkOrder(input.workOrderId, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1, role: ctx.user.role });
+      const invokeStart = startWorkOrder as unknown as (
+        workOrderId: number,
+        actor: {
+          userId: number;
+          branchId: number;
+          role: string;
+          isOwner?: boolean;
+          confirmZeroMaterials?: boolean;
+          requireMaterialsOrConfirmation?: boolean;
+        },
+        options?: {
+          confirmZeroMaterials?: boolean;
+          requireMaterialsOrConfirmation?: boolean;
+        },
+      ) => ReturnType<typeof startWorkOrder>;
+      const res = await invokeStart(
+        input.workOrderId,
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId ?? 1,
+          role: ctx.user.role,
+          isOwner: Boolean(ctx.user.isOwner),
+          ...(input.confirmZeroMaterials !== undefined
+            ? { confirmZeroMaterials: input.confirmZeroMaterials }
+            : {}),
+          requireMaterialsOrConfirmation: true,
+        },
+        {
+          ...(input.confirmZeroMaterials !== undefined
+            ? { confirmZeroMaterials: input.confirmZeroMaterials }
+            : {}),
+          requireMaterialsOrConfirmation: true,
+        },
+      );
+      if (canSeeCostForUser(ctx.user)) return res;
+      const { materialsCost: _materialsCost, ...safeRes } = res;
+      return { ...safeRes, materialsCost: null };
     }),
 
   markReady: workordersExecProcedure
@@ -2681,7 +2774,9 @@ export const workOrderRouter = router({
   searchMaterials: workordersCashierProcedure
     .input(
       z.object({
-        workOrderId: z.number().int().positive(),
+        workOrderId: z.number().int().positive().optional(),
+        branchId: z.number().int().positive().optional(),
+        includeConsumables: z.boolean().optional(),
         query: z.string().max(120),
         limit: z.number().int().positive().max(100).default(20),
       }),
@@ -2689,14 +2784,16 @@ export const workOrderRouter = router({
     .query(async ({ input, ctx }) => {
       if (
         !operationDecision(ctx.user as OperationUser, "workOrders.setMaterials").allowed &&
-        !operationDecision(ctx.user as OperationUser, "workOrders.requestControl").allowed
+        !operationDecision(ctx.user as OperationUser, "workOrders.requestControl").allowed &&
+        !operationDecision(ctx.user as OperationUser, "workOrders.receptionCheckout").allowed &&
+        !operationDecision(ctx.user as OperationUser, "reception.draftSync").allowed
       ) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: appErrorMessage({
             what: "تعذّر البحث في مواد أمر الشغل",
-            why: "عملية تعديل مواد أمر الشغل غير مفوضة لهذا الحساب",
-            doThis: "اطلب من المدير منح صلاحية تعديل مواد أمر الشغل لحسابك",
+            why: "عملية تعديل أو استقبال مواد أمر الشغل غير مفوضة لهذا الحساب",
+            doThis: "اطلب من المدير منح صلاحية الاستقبال أو تعديل مواد أمر الشغل لحسابك",
           }),
         });
       }
@@ -2710,12 +2807,78 @@ export const workOrderRouter = router({
           }),
         });
       }
-      return searchWorkOrderMaterials(input, {
-        userId: ctx.user.id,
-        branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : 0,
-        role: ctx.user.role,
-        isOwner: Boolean(ctx.user.isOwner),
-      });
+      if (input.workOrderId != null) {
+        return searchWorkOrderMaterials(
+          { workOrderId: input.workOrderId, query: input.query, limit: input.limit },
+          {
+            userId: ctx.user.id,
+            branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : 0,
+            role: ctx.user.role,
+            isOwner: Boolean(ctx.user.isOwner),
+          },
+        );
+      }
+      const db = getDb();
+      if (!db) return [];
+      const trimmed = input.query.trim();
+      if (trimmed.length < 2) return [];
+      const targetBranchId = canCrossBranches(ctx.user)
+        ? Number(input.branchId ?? ctx.user.branchId ?? 1)
+        : Number(ctx.user.branchId);
+      const eligibleSql = and(
+        eq(products.isActive, true),
+        eq(productVariants.isActive, true),
+        eq(productUnits.isActive, true),
+        eq(products.isService, false),
+        eq(products.isBundle, false),
+        eq(products.isConsignment, false),
+        sql`(${products.productType} IS NULL OR ${products.productType} <> 'DIGITAL_CARD')`,
+        input.includeConsumables && (ctx.user.isOwner === true || ctx.user.role === "admin")
+          ? sql`(${products.stockUsage} IS NULL OR ${products.stockUsage} IN ('MATERIAL_ONLY', 'SALE_AND_MATERIAL', 'OPERATING_SUPPLY'))`
+          : sql`(${products.stockUsage} IS NULL OR ${products.stockUsage} IN ('MATERIAL_ONLY', 'SALE_AND_MATERIAL'))`,
+      )!;
+      const searchCond = buildCatalogSearchWhere(trimmed);
+      const whereCond = searchCond ? and(eligibleSql, searchCond) : eligibleSql;
+      const orderBy = searchCond ? buildCatalogSearchOrder(trimmed) : [desc(products.id)];
+      const rows = await db
+        .select({
+          variantId: productVariants.id,
+          productId: products.id,
+          productName: products.name,
+          variantName: productVariants.variantName,
+          color: productVariants.color,
+          size: productVariants.size,
+          sku: productVariants.sku,
+          productUnitId: productUnits.id,
+          unitName: productUnits.unitName,
+          conversionFactor: productUnits.conversionFactor,
+          isBaseUnit: productUnits.isBaseUnit,
+          stockBase: branchStock.quantity,
+        })
+        .from(productUnits)
+        .innerJoin(productVariants, eq(productUnits.variantId, productVariants.id))
+        .innerJoin(products, eq(productVariants.productId, products.id))
+        .leftJoin(
+          branchStock,
+          and(eq(branchStock.variantId, productVariants.id), eq(branchStock.branchId, targetBranchId)),
+        )
+        .where(whereCond)
+        .orderBy(...orderBy)
+        .limit(Math.min(Math.max(input.limit ?? 20, 1), 100));
+      return rows.map((r) => ({
+        variantId: Number(r.variantId),
+        productId: Number(r.productId),
+        productName: r.productName,
+        variantName: r.variantName,
+        color: r.color,
+        size: r.size,
+        sku: r.sku,
+        productUnitId: Number(r.productUnitId),
+        unitName: r.unitName,
+        conversionFactor: String(r.conversionFactor ?? "1"),
+        isBaseUnit: Boolean(r.isBaseUnit),
+        stockBase: Number(r.stockBase ?? 0),
+      }));
     }),
 
   lookupMaterialByBarcode: workordersCashierProcedure
@@ -2755,5 +2918,56 @@ export const workOrderRouter = router({
         role: ctx.user.role,
         isOwner: Boolean(ctx.user.isOwner),
       });
+    }),
+
+  attestHistoricalMaterials: workordersManagerProcedure
+    .input(
+      z.object({
+        workOrderId: z.number().int().positive(),
+        mode: z.enum(["STOCK_AND_COST", "COST_ONLY", "CONFIRM_PURE_SERVICE_ZERO_COST"]),
+        materials: z
+          .array(
+            z.object({
+              variantId: z.number().int().positive(),
+              baseQuantity: z
+                .union([z.number(), z.string()])
+                .refine(
+                  (v) => isQuantity(v) && Number(v) >= 0.0001,
+                  "كمية الخامة يجب أن تكون أكبر من صفر وحتى 4 منازل عشرية",
+                ),
+              unitCostOverride: positiveMoneyString.nullish(),
+            }),
+          )
+          .max(100),
+        reason: z.string().trim().min(5).max(500),
+        clientRequestId: z.string().trim().min(1).max(64).nullish(),
+        allowConsumables: z.boolean().optional(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user);
+      return withTx((tx) =>
+        attestHistoricalWorkOrderMaterialsInTx(
+          tx,
+          {
+            userId: ctx.user.id,
+            branchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : 0,
+            role: ctx.user.role,
+            isOwner: Boolean(ctx.user.isOwner),
+          },
+          {
+            workOrderId: input.workOrderId,
+            mode: input.mode,
+            materials: input.materials.map((m) => ({
+              variantId: m.variantId,
+              baseQuantity: m.baseQuantity,
+              unitCostOverride: m.unitCostOverride ?? null,
+            })),
+            reason: input.reason,
+            clientRequestId: input.clientRequestId ?? null,
+            allowConsumables: input.allowConsumables,
+          },
+        ),
+      );
     }),
 });

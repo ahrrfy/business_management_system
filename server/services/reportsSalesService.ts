@@ -11,6 +11,7 @@
 //   مطابِقةً لدفتر P&L (لا تُحيَّد تكلفة المرتجع التالف).
 import { sql } from "drizzle-orm";
 import { getDb } from "../db";
+import { utcDayStart, utcNextDayStart } from "./businessDay";
 import { money, toDbMoney } from "./money";
 import { VOIDED_INVOICE_STATUSES } from "@shared/invoiceStatus";
 import { openBalanceExpr } from "@shared/predicates/openBalance";
@@ -120,6 +121,7 @@ export async function getSalesRegister(opts: {
   const qCond = q
     ? sql`AND (
         i.invoiceNumber LIKE ${`%${q}%`}
+        OR ii.itemNameSnapshot LIKE ${`%${q}%`}
         OR EXISTS (SELECT 1 FROM customers c2 WHERE c2.id = i.customerId AND c2.name LIKE ${`%${q}%`})
         OR EXISTS (
           SELECT 1 FROM productVariants pv2 JOIN products p2 ON p2.id = pv2.productId
@@ -132,7 +134,7 @@ export async function getSalesRegister(opts: {
   // S2 (٢٩/٦/٢٦): نطاق قابل للفهرسة [from، nextDay(to)) بدل DATE(i.invoiceDate) (غير قابل للفهرسة كان
   // يفرض مسح كل الفواتير). يحتاج فهرساً مُغطّياً بترتيب (التاريخ ثم الحالة) — هجرة 0032. نفس نتيجة الحدّين الشاملين.
   const invoiceWhere = sql`
-    i.invoiceDate >= ${`${opts.from} 00:00:00`} AND i.invoiceDate < ${`${nextDayStr(opts.to)} 00:00:00`}
+    i.invoiceDate >= ${utcDayStart(opts.from)} AND i.invoiceDate < ${utcNextDayStart(opts.to)}
     AND i.invoiceStatus NOT IN ${VOIDED_STATUS_SQL}
     ${branchCond}
   `;
@@ -150,7 +152,7 @@ export async function getSalesRegister(opts: {
         DATE_FORMAT(i.invoiceDate, '%Y-%m-%d') AS invoiceDate,
         c.name AS customerName,
         su.name AS soldByName,
-        p.name AS productName,
+        COALESCE(ii.itemNameSnapshot, p.name, 'أمر شغل مخصص') AS productName,
         CAST(CASE WHEN ii.baseQuantity > 0
           THEN ii.quantity * (ii.baseQuantity - ii.returnedBaseQuantity) / ii.baseQuantity
           ELSE ii.quantity END AS CHAR) AS quantity,
@@ -161,8 +163,8 @@ export async function getSalesRegister(opts: {
       FROM invoiceItems ii
       JOIN invoices i ON i.id = ii.invoiceId
       JOIN (${projection}) rp ON rp.id = ii.id
-      JOIN productVariants pv ON pv.id = ii.variantId
-      JOIN products p ON p.id = pv.productId
+      LEFT JOIN productVariants pv ON pv.id = ii.variantId
+      LEFT JOIN products p ON p.id = pv.productId
       LEFT JOIN customers c ON c.id = i.customerId
       LEFT JOIN users su ON su.id = i.createdBy
       LEFT JOIN branches b ON b.id = i.branchId
@@ -301,7 +303,7 @@ export async function getSalesByDimension(opts: {
   // S2 (٢٩/٦/٢٦): نطاق قابل للفهرسة [from، nextDay(to)) بدل DATE(i.invoiceDate) (غير قابل للفهرسة كان
   // يفرض مسح كل الفواتير). يحتاج فهرساً مُغطّياً بترتيب (التاريخ ثم الحالة) — هجرة 0032. نفس نتيجة الحدّين الشاملين.
   const where = sql`
-    i.invoiceDate >= ${`${opts.from} 00:00:00`} AND i.invoiceDate < ${`${nextDayStr(opts.to)} 00:00:00`}
+    i.invoiceDate >= ${utcDayStart(opts.from)} AND i.invoiceDate < ${utcNextDayStart(opts.to)}
     AND i.invoiceStatus NOT IN ${VOIDED_STATUS_SQL}
     ${branchCond}
   `;
@@ -313,11 +315,13 @@ export async function getSalesByDimension(opts: {
   //  • invoices = عدد الفواتير المميَّزة التي ظهر فيها الصنف.
   if (opts.dimension === "product") {
     const projection = invoiceLineReportProjectionSql(where);
+    const productKeySql = sql`CASE WHEN p.id IS NOT NULL THEN CAST(p.id AS CHAR) ELSE CONCAT('WO:', COALESCE(ii.itemNameSnapshot, 'أمر شغل مخصص')) END`;
+    const productLabelSql = sql`COALESCE(p.name, ii.itemNameSnapshot, 'أمر شغل مخصص')`;
     const rows = rowsOf(
       await db.execute(sql`
         SELECT
-          CAST(p.id AS CHAR) AS \`key\`,
-          p.name AS label,
+          ${productKeySql} AS \`key\`,
+          ${productLabelSql} AS label,
           COUNT(DISTINCT i.id) AS invoices,
           -- #reports-1 (تدقيق التثبيت): مرآة إصلاح getTopProducts — الإيراد يُصافى بالمرتجعات
           -- تناسبياً (guard على baseQuantity=0 للخدمات) ⇒ يتّسق مع تبويب المنتجات على نفس الشاشة.
@@ -332,10 +336,10 @@ export async function getSalesByDimension(opts: {
         FROM invoiceItems ii
         JOIN invoices i ON i.id = ii.invoiceId
         JOIN (${projection}) rp ON rp.id = ii.id
-        JOIN productVariants pv ON pv.id = ii.variantId
-        JOIN products p ON p.id = pv.productId
+        LEFT JOIN productVariants pv ON pv.id = ii.variantId
+        LEFT JOIN products p ON p.id = pv.productId
         WHERE ${where}
-        GROUP BY p.id, p.name
+        GROUP BY ${productKeySql}, ${productLabelSql}
         ORDER BY SUM(${rightsLineRevenueSql}) DESC
       `),
     );

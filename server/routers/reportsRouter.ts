@@ -1,7 +1,11 @@
 import { TRPCError } from "@trpc/server";
-import { INVOICE_STATUSES } from "@shared/invoiceStatus";
+import { INVOICE_STATUSES, VOIDED_INVOICE_STATUSES } from "@shared/invoiceStatus";
 import { openBalanceExpr } from "@shared/predicates/openBalance";
-import { and, asc, desc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import {
+  deriveWorkOrderHistoricalCostStatus,
+  type HistoricalWorkOrderCostStatus,
+} from "@shared/workOrderInvoiceContract";
+import { and, asc, desc, eq, inArray, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import { z } from "zod";
 import { hasOperationPolicy, operationDecision } from "@shared/operationPermissions";
@@ -20,9 +24,16 @@ import {
   purchaseReturns,
   suppliers,
   users,
+  workOrderMaterials,
+  workOrders,
 } from "../../drizzle/schema";
-import { localDayStart, localNextDayStart } from "../services/dateRange";
-import { parseBusinessYmd } from "../services/businessDay";
+import { parseBusinessYmd, utcDayStart, utcNextDayStart } from "../services/businessDay";
+import {
+  reportInvoiceDeliveryRevenueSql,
+  reportInvoiceGoodsRevenueSql,
+  reportPaidLineCostSql,
+  reportWorkOrderCogsSql,
+} from "../services/fulfillment/componentRightsReportSql";
 import { maskBankFields } from "../lib/redact";
 import { canCrossBranches } from "../lib/branchAuthority";
 import { getDb } from "../db";
@@ -172,6 +183,22 @@ function scopedBranchId(
   return Number(ctx.user.branchId);
 }
 
+function assertCostAuthorized(
+  user: Parameters<typeof canSeeCostForUser>[0],
+  reportTitle: string,
+): void {
+  if (!canSeeCostForUser(user)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: `صلاحية عرض ${reportTitle} غير متاحة لحسابك`,
+        why: "يتضمن هذا التقرير بيانات التكلفة أو هامش الربح المحجوبة عن صلاحيات حسابك الحالي",
+        doThis: "اطلب من مدير النظام منح صلاحية الاطلاع على التكلفة والربحية لحسابك إن كان ذلك ضمن مهامك",
+      }),
+    });
+  }
+}
+
 export const reportsRouter = router({
   arAging: reportsBranchScoped
     .input(
@@ -206,6 +233,7 @@ export const reportsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "رقيب الشذوذ");
       const branchId = scopedBranchId(ctx, input.branchId);
       return getAnomalyWatch({ from: input.from, to: input.to, branchId });
     }),
@@ -231,6 +259,7 @@ export const reportsRouter = router({
         .optional(),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "تقرير المخزون الراكد بالتكلفة");
       const branchId = scopedBranchId(ctx, input?.branchId);
       return getDeadStockValue({ branchId, sinceDays: input?.sinceDays });
     }),
@@ -247,6 +276,7 @@ export const reportsRouter = router({
         .optional(),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "تقرير المخزون السالب بالتكلفة");
       const branchId = scopedBranchId(ctx, input?.branchId);
       return getNegativeStock({ branchId, limit: input?.limit });
     }),
@@ -278,6 +308,7 @@ export const reportsRouter = router({
         .optional(),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "تقرير فروقات الجرد بالتكلفة");
       const branchId = scopedBranchId(ctx, input?.branchId);
       return getStocktakeVariance({
         branchId,
@@ -297,6 +328,7 @@ export const reportsRouter = router({
         .optional(),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "تقرير أعمال قيد التنفيذ (WIP)");
       const branchId = scopedBranchId(ctx, input?.branchId);
       return getWIPReport({ branchId, limit: input?.limit });
     }),
@@ -501,24 +533,33 @@ export const reportsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      const showCost = canSeeCostForUser(ctx.user);
       const db = getDb();
       if (!db)
         return {
           rows: [],
           nextCursor: null as number | null,
-          totals: { count: 0, total: "0", paid: "0", unpaid: "0" },
+          totals: {
+            count: 0,
+            total: "0",
+            netSales: "0.00",
+            netCOGS: showCost ? "0.00" : null,
+            profit: showCost ? "0.00" : null,
+            paid: "0",
+            unpaid: "0",
+          },
         };
 
       const conditions = [];
-      // نصف مفتوح [from, to+يوم) بمنتصف ليلٍ محلي (Date("YYYY-MM-DD") = UTC ⇒ انزياح +03:00).
+      // نصف مفتوح [from, to+يوم) بمنتصف ليل UTC الحتمي (businessDay.ts).
       if (input.from) {
         conditions.push(
-          sql`${invoices.invoiceDate} >= ${localDayStart(input.from)}`,
+          sql`${invoices.invoiceDate} >= ${utcDayStart(input.from)}`,
         );
       }
       if (input.to) {
         conditions.push(
-          sql`${invoices.invoiceDate} < ${localNextDayStart(input.to)}`,
+          sql`${invoices.invoiceDate} < ${utcNextDayStart(input.to)}`,
         );
       }
       const effectiveBranchId = scopedBranchId(ctx, input.branchId);
@@ -531,11 +572,9 @@ export const reportsRouter = router({
       if (input.statuses && input.statuses.length > 0) {
         conditions.push(inArray(invoices.status, input.statuses));
       } else {
-        // بلا فلترٍ صريح: تُستبعَد **المستبدلة وحدها** — مرآةً حرفيةً لعقد `sales.listSummary`
-        // («المجاميع التاريخية تبقي الملغاة كما في العقد القائم؛ المستبدلة وحدها تُستبعَد لأنّ
-        // البديلة تمثّل نفس العملية»). كان التقرير بلا أيّ استثناءٍ أساسيّ فيحتسب الأصل الميت
-        // والبديلة معاً في «الإجمالي» و«غير المدفوع». من يريدها صراحةً يطلبها في `statuses`.
-        conditions.push(ne(invoices.status, "SUPERSEDED"));
+        // بلا فلتر صريح: تُستبعَد الفواتير المُبطَلة (CANCELLED, SUPERSEDED) لئلا تُضخّم المبيعات
+        // وإجماليات التقرير؛ تبقى RETURNED ظاهرةً بصافي مبيعات صفر عبر returnedTotal.
+        conditions.push(notInArray(invoices.status, [...VOIDED_INVOICE_STATUSES]));
       }
       if (input.paymentMethods && input.paymentMethods.length > 0) {
         const withCredit = input.paymentMethods.includes("NONE");
@@ -594,29 +633,71 @@ export const reportsRouter = router({
         .orderBy(desc(invoices.id))
         .limit(input.limit);
 
-      // الإجماليات على كامل نطاق الفلتر لا الصفحة المجلوبة (تدقيق ١٧/٧، خطر #5): كانت تُحسب بـreduce
-      // على صفوف الصفحة (≤ limit) فتُعطي المحاسب إجماليات ناقصة تبدو نهائية لنطاق يتجاوز الحدّ. الآن
-      // SUM خادميّ على كل المطابق. قاعدة §٥: CAST AS CHAR ثم decimal.js — لا parseFloat على المال.
-      const totalsRow = (
-        await db
-          .select({
-            cnt: sql<number>`COUNT(*)`,
-            total: sql<string>`CAST(COALESCE(SUM(${invoices.total}), 0) AS CHAR)`,
-            paid: sql<string>`CAST(COALESCE(SUM(${invoices.paidAmount}), 0) AS CHAR)`,
-            // «غير المدفوع» سؤالٌ تحصيليّ ⇒ وضع `COLLECTIBLE` (مقصوصٌ بـ`GREATEST`) — نفسُ
-            // الشكل القائم حرفياً، والقصُّ هو ما يمنع فاتورةً دُفِع فيها زائداً من أن تُنقص
-            // ذمّةَ فاتورةٍ أخرى في نفس المجموع.
-            // ⚠️ فلترُ الحالة يبقى عقدَ التقرير نفسَه (`statuses` من المستعمِل، وإلّا استبعادُ
-            // `SUPERSEDED` وحدها مرآةً لـ`sales.listSummary`) لا مجموعةَ المسند — مقصودٌ:
-            // المستعمِل يختار حالاتِه، والمُوحَّد هنا الحسابُ لا الفلتر.
-            unpaid: sql<string>`CAST(COALESCE(SUM(${openBalanceExpr({ total: invoices.total, paidAmount: invoices.paidAmount, returnedTotal: invoices.returnedTotal }, "COLLECTIBLE")}), 0) AS CHAR)`,
-          })
-          .from(invoices)
-          .where(filterWhere)
-      )[0] ?? { cnt: 0, total: "0", paid: "0", unpaid: "0" };
+      // الإجماليات على كامل نطاق الفلتر لا الصفحة المجلوبة: تُحسب من صافي المبيعات والتكلفة الفعلية
+      // والربح (متطابقةً مع loadSalesInvoiceProjection) لا من جمع invoices.total الخام.
+      const matchingIdsSubquery = db
+        .select({ id: invoices.id })
+        .from(invoices)
+        .where(filterWhere);
+      const voidedStatusSql = sql.join(
+        VOIDED_INVOICE_STATUSES.map((st) => sql`${st}`),
+        sql`, `,
+      );
+      const totLineCostSql = reportPaidLineCostSql(sql`CASE
+        WHEN ii.baseQuantity <= 0 THEN ii.lineCost
+        WHEN ii.returnedRestockedBaseQuantity >= ii.baseQuantity THEN 0
+        ELSE ii.lineCost - ROUND(ii.lineCost * ii.returnedRestockedBaseQuantity / ii.baseQuantity, 2)
+      END`);
+      const totNetRevSql = sql`CASE WHEN i.invoiceStatus IN (${voidedStatusSql}) THEN 0
+        ELSE (${reportInvoiceGoodsRevenueSql()}) + (${reportInvoiceDeliveryRevenueSql()}) END`;
+      const totNetCostSql = sql`CASE WHEN i.invoiceStatus IN (${voidedStatusSql}) THEN 0
+        ELSE COALESCE(${reportWorkOrderCogsSql()}, lineCosts.netCost, i.costTotal) END`;
+      const totOpenBalanceSql = openBalanceExpr(
+        {
+          total: sql`i.total`,
+          paidAmount: sql`i.paidAmount`,
+          returnedTotal: sql`i.returnedTotal`,
+        },
+        "COLLECTIBLE",
+      );
+      const [totalsQueryRes] = await db.execute(sql`
+        SELECT
+          COUNT(*) AS cnt,
+          CAST(COALESCE(SUM(${totNetRevSql}), 0) AS CHAR) AS netSales,
+          CAST(COALESCE(SUM(${totNetCostSql}), 0) AS CHAR) AS netCOGS,
+          CAST(COALESCE(SUM(CASE WHEN i.invoiceStatus IN (${voidedStatusSql}) THEN 0 ELSE i.paidAmount END), 0) AS CHAR) AS paid,
+          CAST(COALESCE(SUM(CASE WHEN i.invoiceStatus IN (${voidedStatusSql}) THEN 0 ELSE ${totOpenBalanceSql} END), 0) AS CHAR) AS unpaid
+        FROM invoices i
+        INNER JOIN (${matchingIdsSubquery}) mf ON mf.id = i.id
+        LEFT JOIN (
+          SELECT ii.invoiceId, SUM(${totLineCostSql}) AS netCost
+          FROM invoiceItems ii
+          INNER JOIN (${matchingIdsSubquery}) mf2 ON mf2.id = ii.invoiceId
+          GROUP BY ii.invoiceId
+        ) lineCosts ON lineCosts.invoiceId = i.id
+      `);
+      const totalsRow = ((totalsQueryRes as unknown as Array<{
+        cnt?: number | string;
+        netSales?: string;
+        netCOGS?: string;
+        paid?: string;
+        unpaid?: string;
+      }>)[0]) ?? {
+        cnt: 0,
+        netSales: "0",
+        netCOGS: "0",
+        paid: "0",
+        unpaid: "0",
+      };
+      const totalNetSales = money(totalsRow.netSales ?? "0");
+      const totalNetCogs = money(totalsRow.netCOGS ?? "0");
+      const totalProfit = totalNetSales.minus(totalNetCogs);
       const totals = {
         count: Number(totalsRow.cnt ?? 0),
-        total: money(totalsRow.total ?? "0"),
+        total: totalNetSales,
+        netSales: totalNetSales,
+        netCOGS: totalNetCogs,
+        profit: totalProfit,
         paid: money(totalsRow.paid ?? "0"),
         unpaid: money(totalsRow.unpaid ?? "0"),
       };
@@ -633,7 +714,7 @@ export const reportsRouter = router({
         Array<{
           id: number;
           productId: number | null;
-          variantId: number;
+          variantId: number | null;
           productName: string;
           unitName: string | null;
           sku: string | null;
@@ -650,7 +731,7 @@ export const reportsRouter = router({
             invoiceId: invoiceItems.invoiceId,
             productId: productVariants.productId,
             variantId: invoiceItems.variantId,
-            productName: sql<string>`COALESCE(${invoiceItems.itemNameSnapshot}, ${products.name}, 'بند')`,
+            productName: sql<string>`COALESCE(${invoiceItems.itemNameSnapshot}, ${products.name}, 'أمر شغل مخصص')`,
             unitName: productUnits.unitName,
             sku: productVariants.sku,
             quantity: invoiceItems.quantity,
@@ -668,7 +749,7 @@ export const reportsRouter = router({
           list.push({
             id: Number(it.id),
             productId: it.productId != null ? Number(it.productId) : null,
-            variantId: Number(it.variantId),
+            variantId: it.variantId != null ? Number(it.variantId) : null,
             productName: it.productName,
             unitName: it.unitName ?? null,
             sku: it.sku ?? null,
@@ -680,14 +761,103 @@ export const reportsRouter = router({
           itemsByInvoiceId.set(Number(it.invoiceId), list);
         }
       }
-      const showCost = canSeeCostForUser(ctx.user);
+
+      const woPageInvoiceIds = rows
+        .filter((r) => r.sourceType === "WORKORDER")
+        .map((r) => Number(r.id));
+      const historicalStatusByInvId = new Map<number, HistoricalWorkOrderCostStatus>();
+      if (showCost && woPageInvoiceIds.length > 0) {
+        const [woMetaRows, itemSnapRows] = await Promise.all([
+          db
+            .select({
+              invoiceId: workOrders.invoiceId,
+              woId: workOrders.id,
+              woStatus: workOrders.status,
+              materialsCost: workOrders.materialsCost,
+              allowZero: products.allowZeroMaterialsWorkOrder,
+              materialsCount: sql<number>`(SELECT COUNT(*) FROM workOrderMaterials wom WHERE wom.workOrderId = ${workOrders.id})`,
+            })
+            .from(workOrders)
+            .leftJoin(productVariants, eq(productVariants.id, workOrders.baseVariantId))
+            .leftJoin(products, eq(products.id, productVariants.productId))
+            .where(inArray(workOrders.invoiceId, woPageInvoiceIds)),
+          db
+            .select({
+              invoiceId: invoiceItems.invoiceId,
+              lineCost: invoiceItems.lineCost,
+              serviceMaterialsSnapshotted: invoiceItems.serviceMaterialsSnapshotted,
+              specSnapshotJson: invoiceItems.specSnapshotJson,
+            })
+            .from(invoiceItems)
+            .where(inArray(invoiceItems.invoiceId, woPageInvoiceIds)),
+        ]);
+        const woByInvId = new Map(
+          woMetaRows
+            .filter((w) => w.invoiceId != null)
+            .map((w) => [Number(w.invoiceId), w]),
+        );
+        const snapByInvId = new Map<
+          number,
+          {
+            lineCost: Decimal;
+            snapshotted: boolean;
+            allowZero: boolean;
+            confirmedZero: boolean;
+          }
+        >();
+        for (const isr of itemSnapRows) {
+          const invId = Number(isr.invoiceId);
+          const cur = snapByInvId.get(invId) ?? {
+            lineCost: money(0),
+            snapshotted: false,
+            allowZero: false,
+            confirmedZero: false,
+          };
+          cur.lineCost = cur.lineCost.plus(money(isr.lineCost ?? 0));
+          if (isr.serviceMaterialsSnapshotted) cur.snapshotted = true;
+          if (isr.specSnapshotJson?.allowZeroMaterials) cur.allowZero = true;
+          if (isr.specSnapshotJson?.zeroMaterialsConfirmed) cur.confirmedZero = true;
+          snapByInvId.set(invId, cur);
+        }
+        for (const r of rows) {
+          if (r.sourceType !== "WORKORDER") continue;
+          const invId = Number(r.id);
+          const wm = woByInvId.get(invId);
+          const sn = snapByInvId.get(invId);
+          const net = projection.get(invId);
+          historicalStatusByInvId.set(
+            invId,
+            deriveWorkOrderHistoricalCostStatus({
+              sourceType: r.sourceType,
+              invoiceStatus: r.status,
+              workOrderId: wm ? Number(wm.woId) : null,
+              workOrderStatus: wm?.woStatus ?? null,
+              materialsCost: net?.netCOGS ?? wm?.materialsCost ?? null,
+              lineCost: sn ? toDbMoney(sn.lineCost) : null,
+              costTotal: r.costTotal,
+              materialsCount: wm ? Number(wm.materialsCount ?? 0) : null,
+              serviceMaterialsSnapshotted: sn?.snapshotted ?? null,
+              allowZeroMaterials: Boolean(wm?.allowZero) || Boolean(sn?.allowZero),
+              zeroMaterialsConfirmed: Boolean(sn?.confirmedZero),
+            }),
+          );
+        }
+      }
+
       const projectedRows = rows.map(row => {
         const net = projection.get(row.id);
         if (!net) throw new Error("Sales report invoice projection missing");
-        return { ...row, netRevenue: net.netRevenue,
+        const histStatus: HistoricalWorkOrderCostStatus =
+          row.sourceType === "WORKORDER"
+            ? (historicalStatusByInvId.get(Number(row.id)) ?? "UNATTESTED_ZERO_COST")
+            : "NOT_APPLICABLE";
+        return {
+          ...row,
+          netRevenue: net.netRevenue,
           costTotal: showCost ? row.costTotal : null,
           netCOGS: showCost ? net.netCOGS : null,
           profit: showCost ? net.profit : null,
+          historicalCostStatus: showCost ? histStatus : null,
           ...(input.includeItems ? { items: itemsByInvoiceId.get(row.id) ?? [] } : {}),
         };
       });
@@ -698,6 +868,9 @@ export const reportsRouter = router({
         totals: {
           count: totals.count,
           total: toDbMoney(totals.total),
+          netSales: toDbMoney(totals.netSales),
+          netCOGS: showCost ? toDbMoney(totals.netCOGS) : null,
+          profit: showCost ? toDbMoney(totals.profit) : null,
           paid: toDbMoney(totals.paid),
           unpaid: toDbMoney(totals.unpaid),
         },
@@ -775,6 +948,7 @@ export const reportsRouter = router({
         .optional(),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "تقرير الأصناف الأكثر مبيعاً والربحية");
       const branchId = scopedBranchId(ctx, input?.branchId);
       return getTopProducts({ ...(input ?? {}), branchId });
     }),
@@ -809,6 +983,7 @@ export const reportsRouter = router({
         .optional(),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "تقرير الربح حسب الفئة");
       const branchId = scopedBranchId(ctx, input?.branchId);
       return getProfitByCategory({ ...(input ?? {}), branchId });
     }),
@@ -828,6 +1003,7 @@ export const reportsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "قائمة الأرباح والخسائر");
       const branchId = scopedBranchId(ctx, input.branchId);
       return getProfitAndLoss({
         from: input.from,
@@ -912,6 +1088,7 @@ export const reportsRouter = router({
         .optional(),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "تقرير المركز المالي");
       const branchId = scopedBranchId(ctx, input?.branchId);
       const allowCompanyWideExchange =
         branchId == null && Boolean(ctx.canCrossBranches ?? canCrossBranches(ctx.user));
@@ -936,6 +1113,7 @@ export const reportsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "تقييم المخزون في تاريخ");
       return withTx((tx) =>
         readValuationAt(tx, input.cutoffDate, scopedBranchId(ctx, input.branchId)),
       );
@@ -969,6 +1147,7 @@ export const reportsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "سجل المبيعات والربحية");
       const branchId = scopedBranchId(ctx, input.branchId);
       return getSalesRegister({
         from: input.from,
@@ -998,6 +1177,7 @@ export const reportsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "تقرير المبيعات والربحية حسب البعد");
       const branchId = scopedBranchId(ctx, input.branchId);
       return getSalesByDimension({
         from: input.from,
@@ -1019,6 +1199,7 @@ export const reportsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "حزمة الإقفال الشهري");
       const branchId = scopedBranchId(ctx, input.branchId);
       return getMonthlyClosePack({ month: input.month, branchId });
     }),
@@ -1051,6 +1232,7 @@ export const reportsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "تقرير المشتريات");
       const branchId = scopedBranchId(ctx, input.branchId);
       const report = await getPurchasesReport({ from: input.from, to: input.to, branchId });
       if (!input.includeItems || report.rows.length === 0) {
@@ -1301,8 +1483,8 @@ export const reportsRouter = router({
             and(
               eq(invoices.customerId, input.partyId),
               branchId != null ? eq(invoices.branchId, branchId) : undefined,
-              input.from ? sql`${invoices.invoiceDate} >= ${localDayStart(input.from)}` : undefined,
-              input.to ? sql`${invoices.invoiceDate} < ${localNextDayStart(input.to)}` : undefined,
+              input.from ? sql`${invoices.invoiceDate} >= ${utcDayStart(input.from)}` : undefined,
+              input.to ? sql`${invoices.invoiceDate} < ${utcNextDayStart(input.to)}` : undefined,
               input.statusFilter === "COMPLETED_ONLY"
                 ? sql`${invoices.status} NOT IN ('CANCELLED', 'SUPERSEDED')`
                 : input.statusFilter === "OPEN_ONLY"
@@ -1472,8 +1654,8 @@ export const reportsRouter = router({
           and(
             eq(purchaseOrders.supplierId, input.partyId),
             branchId != null ? eq(purchaseOrders.branchId, branchId) : undefined,
-            input.from ? sql`${purchaseOrders.orderDate} >= ${localDayStart(input.from)}` : undefined,
-            input.to ? sql`${purchaseOrders.orderDate} < ${localNextDayStart(input.to)}` : undefined,
+            input.from ? sql`${purchaseOrders.orderDate} >= ${utcDayStart(input.from)}` : undefined,
+            input.to ? sql`${purchaseOrders.orderDate} < ${utcNextDayStart(input.to)}` : undefined,
             input.statusFilter === "COMPLETED_ONLY" || input.statusFilter === "OPEN_ONLY"
               ? inArray(purchaseOrders.status, ["CONFIRMED", "RECEIVED"])
               : undefined,
@@ -1655,6 +1837,7 @@ export const reportsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "سجل المشتريات");
       const branchId = scopedBranchId(ctx, input.branchId);
       return getPurchaseRegister({
         from: input.from,
@@ -1686,6 +1869,7 @@ export const reportsRouter = router({
       z.object({ branchId: z.number().int().positive().optional() }).optional(),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "تقرير تقييم المخزون بالتكلفة");
       const branchId = scopedBranchId(ctx, input?.branchId);
       return getInventoryValuation({ branchId });
     }),
@@ -1894,6 +2078,7 @@ export const reportsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "تقرير الإنتاج والتكلفة");
       const branchId = scopedBranchId(ctx, input.branchId);
       return getProductionReport({ from: input.from, to: input.to, branchId });
     }),
@@ -1923,6 +2108,7 @@ export const reportsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "تقرير ربحية أوامر الشغل");
       const branchId = scopedBranchId(ctx, input.branchId);
       return workOrderProfitability({
         from: input.from,
@@ -1944,6 +2130,7 @@ export const reportsRouter = router({
       }),
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user, "تقرير أوامر الشغل والتكلفة");
       const branchId = scopedBranchId(ctx, input.branchId);
       return getWorkOrdersReport({ from: input.from, to: input.to, branchId });
     }),

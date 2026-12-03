@@ -28,6 +28,11 @@ import { barcodeIdentityColumn, barcodeIdentitySql } from "./barcodeIdentitySql"
 import type { DigitalCheckoutSnapshot } from "../shared/digitalSale";
 import type { CheckoutChargesInput } from "../shared/checkoutCharges";
 import type { OperationPolicy } from "../shared/operationPermissions";
+import type {
+  DraftMaterialInput,
+  PrintMaterialConsumptionBasis,
+  WorkOrderInvoiceSpecSnapshot,
+} from "../shared/workOrderInvoiceContract";
 import { aftercareExecutions, fulfillmentRequests } from "./fulfillmentSchema";
 export * from "./fulfillmentSchema";
 export * from "./fulfillmentRightsSchema";
@@ -815,6 +820,10 @@ export const products = mysqlTable(
       "SALE_AND_MATERIAL",
       "OPERATING_SUPPLY",
     ]),
+    // يسمح ببدء/إكمال أمر شغل مرتبط بهذه الخدمة دون استهلاك مواد خام (خدمة تصميم/عمل يدوي خالص).
+    allowZeroMaterialsWorkOrder: boolean("allowZeroMaterialsWorkOrder")
+      .default(false)
+      .notNull(),
     isActive: boolean("isActive").default(true),
     // لوحة hPanel للمتجر (١٢/٧، هجرة 0072): تمييز المنتج (يتصدّر) + إظهاره/إخفاؤه من واجهة المتجر.
     isFeatured: boolean("isFeatured").default(false).notNull(),
@@ -2418,9 +2427,9 @@ export const invoiceItems = mysqlTable(
     invoiceId: bigint("invoiceId", { mode: "number" })
       .notNull()
       .references(() => invoices.id, { onDelete: "cascade" }),
-    variantId: bigint("variantId", { mode: "number" })
-      .notNull()
-      .references(() => productVariants.id),
+    variantId: bigint("variantId", { mode: "number" }).references(
+      () => productVariants.id,
+    ),
     productUnitId: bigint("productUnitId", { mode: "number" }).references(
       () => productUnits.id,
     ),
@@ -2475,12 +2484,20 @@ export const invoiceItems = mysqlTable(
     itemNameSnapshot: varchar("itemNameSnapshot", { length: 512 }),
     // اختيارات متغيّرات/ألوان سطور الوصفة الصريحة لحظة البيع (لفتح/تعديل الفواتير المحجوزة بلا استنتاج).
     recipeSelections: json("recipeSelections").$type<Array<{ recipeLineId: number; variantId: number }>>(),
+    // لقطة مواصفات أمر الشغل المجمّدة على بند الفاتورة (المقاس/الخامة/التشطيب/نص التخصيص).
+    specSnapshotJson: json("specSnapshotJson").$type<WorkOrderInvoiceSpecSnapshot | null>(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
   (table) => ({
     invoiceIdx: index("idx_item_invoice").on(table.invoiceId),
     variantIdx: index("idx_item_variant").on(table.variantId),
     productUnitIdx: index("idx_item_productUnit").on(table.productUnitId),
+    workOrderIdx: index("idx_item_work_order").on(table.workOrderId),
+    workOrderFk: foreignKey({
+      name: "fk_item_work_order",
+      columns: [table.workOrderId],
+      foreignColumns: [workOrders.id],
+    }).onDelete("restrict"),
     // S1 (٢٩/٦/٢٦): مطابقة المرتجعات/COGS المتمحورة حول الصنف (variantId+invoiceId). هجرة 0031.
     variantInvoiceIdx: index("idx_item_variant_invoice").on(
       table.variantId,
@@ -2489,6 +2506,10 @@ export const invoiceItems = mysqlTable(
     // promotions v2: تقرير أثر العرض بحسب معرّف العرض.
     promotionIdx: index("idx_item_promotion").on(table.promotionId),
     nameSnapshotIdx: index("idx_item_name_snapshot").on(table.itemNameSnapshot),
+    anchorCheck: check(
+      "chk_invoice_items_anchor",
+      sql`(${table.variantId} IS NOT NULL OR ${table.workOrderId} IS NOT NULL)`,
+    ),
   }),
 );
 
@@ -5048,6 +5069,8 @@ export const receptionDraftLines = mysqlTable(
     designImages: mediumtext("designImages"),
     /** مواصفة السطر المخصّص (JSON بنية CustomizationData عدا الصور) — للاستئناف الوفيّ. */
     printSpec: text("printSpec"),
+    /** المواد الخام/المستهلكات المخصّصة لسطر الاستقبال قبل التثبيت (تُمرَّر ذرّياً لأمر الشغل/الطباعة). */
+    materialsJson: json("materialsJson").$type<DraftMaterialInput[] | null>(),
     dueDate: date("dueDate"),
     assignedTo: int("assignedTo"),
     priceOverride: boolean("priceOverride").default(false).notNull(),
@@ -16185,6 +16208,9 @@ export const printPaperUpcharges = mysqlTable("printPaperUpcharges", {
     .default("PER_SHEET")
     .notNull(),
   upcharge: decimal("upcharge", { precision: 15, scale: 2 }).notNull(),
+  materialVariantId: bigint("materialVariantId", { mode: "number" }),
+  consumptionBasis: varchar("consumptionBasis", { length: 32 }).$type<PrintMaterialConsumptionBasis | null>(),
+  consumptionFactor: decimal("consumptionFactor", { precision: 15, scale: 4 }),
   isActive: boolean("isActive").default(true).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
@@ -16195,6 +16221,9 @@ export const printWideMedia = mysqlTable("printWideMedia", {
   id: int("id").autoincrement().primaryKey(),
   name: varchar("name", { length: 120 }).notNull(),
   pricePerSqm: decimal("pricePerSqm", { precision: 15, scale: 2 }).notNull(),
+  materialVariantId: bigint("materialVariantId", { mode: "number" }),
+  consumptionBasis: varchar("consumptionBasis", { length: 32 }).$type<PrintMaterialConsumptionBasis | null>(),
+  consumptionFactor: decimal("consumptionFactor", { precision: 15, scale: 4 }),
   isActive: boolean("isActive").default(true).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
@@ -16208,6 +16237,9 @@ export const printFinishingOptions = mysqlTable("printFinishingOptions", {
     .default("PER_COPY")
     .notNull(),
   price: decimal("price", { precision: 15, scale: 2 }).notNull(),
+  materialVariantId: bigint("materialVariantId", { mode: "number" }),
+  consumptionBasis: varchar("consumptionBasis", { length: 32 }).$type<PrintMaterialConsumptionBasis | null>(),
+  consumptionFactor: decimal("consumptionFactor", { precision: 15, scale: 4 }),
   isActive: boolean("isActive").default(true).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });

@@ -9,6 +9,8 @@ import { initiateExternalPaymentAttempt, confirmExternalPaymentAttempt } from ".
 // workordersReadProcedure مرفوضة هنا عمداً — V9: بوّابة خريطةٍ بلا قائمة أدوار تفتح الطابور
 // لـwarehouse/user/auditor.
 import { WORK_ORDER_CHANNELS } from "@shared/receptionChannel";
+import { isQuantity } from "@shared/quantity";
+import { PRINT_MATERIAL_CONSUMPTION_BASES } from "@shared/workOrderInvoiceContract";
 import { appErrorMessage } from "@shared/errors";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
@@ -78,6 +80,22 @@ const inboundPaymentMethod = payMethodEnum
 // ش٢ — عقود المسوّدة (§٦): بوّابة **exec** (كاشير/مدير/فنّي طباعة — المسوّدة بلا مالٍ فتُحرَّر
 // بأوسع أدوار المحطة)؛ التثبيت والمال يبقيان خلف بوّابة الكاشير (ش٣/ش٤).
 const quantityString = z.string().regex(/^\d+(\.\d{1,3})?$/, "كمية غير صالحة");
+const draftMaterialItemSchema = z.object({
+  variantId: z.number().int().positive(),
+  productUnitId: z.number().int().positive().nullish(),
+  baseQuantity: z
+    .number()
+    .positive("كمية المادة يجب أن تكون أكبر من صفر")
+    .refine(isQuantity, "كمية المادة تقبل حتى ٤ منازل عشرية"),
+  quantity: z.union([z.string().max(32), z.number()]).nullish(),
+  labelSnapshot: z.string().trim().max(255).nullish(),
+  unitNameSnapshot: z.string().trim().max(64).nullish(),
+  source: z
+    .enum(["MANUAL", "RECIPE", "PRINT_CALCULATOR", "BASE_ITEM"])
+    .nullish(),
+  consumptionBasis: z.enum(PRINT_MATERIAL_CONSUMPTION_BASES).nullish(),
+});
+
 const draftLineSchema = z.object({
   lineKind: z.enum(["GOODS", "PRINT", "CUSTOM"]),
   sortOrder: z.number().int().min(0).optional(),
@@ -94,6 +112,8 @@ const draftLineSchema = z.object({
   designImages: z.string().max(8_000_000).nullish(),
   printSpec: z.string().max(20_000).nullish(),
   recipeSelections: recipeSelectionsSchema.optional(),
+  materials: z.array(draftMaterialItemSchema).max(100).nullish(),
+  materialsJson: z.array(draftMaterialItemSchema).max(100).nullish(),
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
   assignedTo: z.number().int().positive().nullish(),
   priceOverride: z.boolean().optional(),
@@ -126,6 +146,7 @@ const draftHeaderSchema = z.object({
 });
 const draftPrintSpecObjectSchema = z.object({
   recipeSelections: recipeSelectionsSchema.optional(),
+  selectedMaterials: z.array(draftMaterialItemSchema).max(100).optional(),
   paymentReceiptUrl: z.string().nullish(),
   paymentReceiptImages: z.array(z.object({ dataUrl: z.string(), name: z.string().nullish() }).passthrough()).optional(),
 }).passthrough();

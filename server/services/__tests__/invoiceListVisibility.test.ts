@@ -124,7 +124,7 @@ async function receptionWorkOrderInvoice() {
     evidence: { type: "WHATSAPP_MESSAGE", reference: `wamid.invoice-visibility.${randomUUID()}` },
   }, { userId: 1, branchId: 1, role: "manager" });
   const caller = await callerFor(2);
-  await caller.workOrders.start({ workOrderId: woId });
+  await caller.workOrders.start({ workOrderId: woId, confirmZeroMaterials: true });
   await caller.workOrders.markReady({ workOrderId: woId });
   const delivered = await caller.workOrders.deliver({ workOrderId: woId });
   return { orderNumber: wo.orderNumber, invoiceId: delivered.invoiceId as number, shiftId: shift.shiftId };

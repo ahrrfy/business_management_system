@@ -1,8 +1,12 @@
 import { fmtDate, fmtDateTime, fmtTime, type DateInput } from "@/lib/date";
-import { D } from "@/lib/money";
+import { D, round2 } from "@/lib/money";
 import { paymentMethodLabel } from "@/lib/paymentMethod";
 import type { ReceiptBrowserData } from "./print";
 import { variantDescriptor } from "@shared/variantDisplay";
+import {
+  buildWorkOrderInvoiceItemName,
+  type WorkOrderInvoiceSpecSnapshot,
+} from "@shared/workOrderInvoiceContract";
 import { invoicePrintAmounts } from "./receiptLayoutInvoiceAmounts";
 import { deriveInvoicePromoSummary } from "./promoPrintSummary";
 
@@ -15,6 +19,14 @@ export interface InvoiceReceiptSource {
   /** G3 (١١/٨): رقم الوردية التي أُنشئت عليها الفاتورة — يُطبع في ترويسة إيصال إعادة الطباعة
    *  ليوثّق أصل المعاملة (invoices.shiftId). */
   shiftId?: number | null;
+  workOrderNumber?: string | null;
+  notes?: string | null;
+  workOrder?: {
+    orderNumber?: string | null;
+    title?: string | null;
+    customizationText?: string | null;
+    quantity?: number | null;
+  } | null;
   subtotal: string | number;
   discountAmount?: string | number | null;
   taxAmount?: string | number | null;
@@ -44,6 +56,8 @@ export interface InvoiceReceiptSource {
   deliveryWaivedAmount?: string | number | null;
   items: {
     productName?: string | null;
+    itemNameSnapshot?: string | null;
+    specSnapshotJson?: WorkOrderInvoiceSpecSnapshot | null;
     variantName?: string | null;
     color?: string | null;
     size?: string | null;
@@ -70,6 +84,27 @@ export interface InvoiceReceiptSource {
     paymentMethod?: string | null;
     referenceNumber?: string | null;
   }> | null;
+}
+
+function receiptSpecText(
+  spec?: WorkOrderInvoiceSpecSnapshot | null,
+  fallback?: string | null,
+): string | null {
+  if (spec) {
+    const parts = [
+      spec.dimensionsLabel ? `المقاس: ${spec.dimensionsLabel}` : null,
+      spec.mediaName ? `الخامة: ${spec.mediaName}` : null,
+      spec.finishingLabels?.length ? spec.finishingLabels.join("، ") : null,
+      spec.customizationText &&
+      spec.customizationText !== spec.dimensionsLabel &&
+      spec.customizationText !== spec.mediaName
+        ? spec.customizationText
+        : null,
+    ].filter(Boolean);
+    if (parts.length > 0) return parts.join(" · ");
+  }
+  const clean = fallback?.trim();
+  return clean || null;
 }
 
 /**
@@ -101,6 +136,65 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
         }));
       })();
 
+  const resolvedWoNumber =
+    d.workOrder?.orderNumber?.trim() || d.workOrderNumber?.trim() || null;
+
+  const mappedItems: ReceiptBrowserData["items"] =
+    d.items.length > 0
+      ? d.items.map((item) => {
+          const baseTitle = item.itemNameSnapshot?.trim() || item.productName?.trim() || "منتج";
+          // اللقطة عنوان المنتج/الأمر فقط؛ واصف الصنف يبقى لسطور البضاعة كي تتميّز ألوانها ومقاساتها.
+          const desc = variantDescriptor({
+            productName: baseTitle,
+            variantName: item.variantName,
+            color: item.color,
+            size: item.size,
+            variantKind: item.variantKind,
+            sku: item.sku,
+          });
+          return {
+            name: [
+              baseTitle,
+              desc || null,
+              item.unitName ? `(${item.unitName})` : null,
+              item.isGift ? "هدية مجاناً" : null,
+            ]
+              .filter(Boolean)
+              .join(" — "),
+            specText: receiptSpecText(
+              item.specSnapshotJson,
+              d.items.length === 1 ? d.workOrder?.customizationText : null,
+            ),
+            quantity: D(item.quantity).toNumber(),
+            price: item.unitPrice,
+            total: item.total,
+          };
+        })
+      : resolvedWoNumber || d.workOrder?.title?.trim() || d.notes?.trim()
+        ? (() => {
+            const qty = Math.max(1, Number(d.workOrder?.quantity ?? 1));
+            return [
+              {
+                name: buildWorkOrderInvoiceItemName({
+                  orderNumber: resolvedWoNumber,
+                  title: d.workOrder?.title ?? null,
+                  fallbackLabel: d.notes ?? null,
+                }),
+                specText: receiptSpecText(null, d.workOrder?.customizationText ?? null),
+                quantity: qty,
+                price: round2(D(d.subtotal).div(qty)).toFixed(2),
+                total: d.subtotal,
+              },
+            ];
+          })()
+        : [];
+
+  const trimmedNotes = d.notes?.trim() || null;
+  const dedupedNotes =
+    trimmedNotes && mappedItems.length === 1 && mappedItems[0]!.name.trim() === trimmedNotes
+      ? null
+      : trimmedNotes;
+
   return {
     receiptNumber: d.invoiceNumber,
     ...(d.id != null ? { invoiceId: d.id } : {}),
@@ -109,27 +203,9 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
     cashierName: d.salespersonName ?? null,
     customerName: d.customerName ?? null,
     shiftId: d.shiftId ?? null,
-    items: d.items.map((item) => {
-      const desc = variantDescriptor({
-        productName: item.productName ?? "منتج",
-        variantName: item.variantName,
-        color: item.color,
-        size: item.size,
-        variantKind: item.variantKind,
-        sku: item.sku,
-      });
-      return {
-        name: [
-          item.productName ?? "منتج",
-          desc || null,
-          item.unitName ? `(${item.unitName})` : null,
-          item.isGift ? "هدية مجاناً" : null,
-        ].filter(Boolean).join(" — "),
-        quantity: D(item.quantity).toNumber(),
-        price: item.unitPrice,
-        total: item.total,
-      };
-    }),
+    workOrderNumber: resolvedWoNumber,
+    notes: dedupedNotes,
+    items: mappedItems,
     subtotal: d.subtotal,
     discount: d.discountAmount ?? null,
     tax: d.taxAmount ?? null,

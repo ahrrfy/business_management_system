@@ -24,6 +24,7 @@ export type OfficialDocumentKind = "INVOICE" | "QUOTATION";
 export interface OfficialDocumentPdfData {
   kind: OfficialDocumentKind;
   number: string;
+  workOrderNumber?: string | null;
   date: string | Date | null;
   validUntil?: string | Date | null;
   customerName?: string | null;
@@ -50,6 +51,7 @@ export interface OfficialDocumentPdfData {
   notes?: string | null;
   items: Array<{
     productName: string;
+    specText?: string | null;
     variantName?: string | null;
     unitName?: string | null;
     quantity: string | number;
@@ -406,6 +408,8 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
   labelValue("التاريخ", dateText(data.date), PAGE_W - MARGIN - 205, y - 30, true);
   if (data.kind === "QUOTATION") {
     labelValue("صالح حتى", dateText(data.validUntil), PAGE_W - MARGIN - 330, y - 30, true);
+  } else if (data.workOrderNumber) {
+    labelValue("أمر الشغل", `#${data.workOrderNumber}`, PAGE_W - MARGIN - 330, y - 30, true);
   }
   labelValue("العميل", data.customerName || "عميل نقدي", PAGE_W - MARGIN - 16, y - 64);
   if (data.customerPhone) {
@@ -447,26 +451,31 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
 
   drawTableHeader();
   for (let index = 0; index < data.items.length; index += 1) {
-    if (y - ROW_H < 170) {
+    const item = data.items[index];
+    const specLine = item.specText?.trim() || "";
+    const effectiveRowH = specLine ? 38 : ROW_H;
+    if (y - effectiveRowH < 170) {
       addPage();
       drawTableHeader();
     }
-    const item = data.items[index];
-    const rowY = y - ROW_H;
+    const rowY = y - effectiveRowH;
     page.drawRectangle({
       x: MARGIN,
       y: rowY,
       width: CONTENT_W,
-      height: ROW_H,
+      height: effectiveRowH,
       color: index % 2 ? ZEBRA : WHITE,
       borderColor: BORDER,
       borderWidth: 0.4,
     });
-    colSeparators(y, ROW_H);
-    const baseline = rowY + 9;
+    colSeparators(y, effectiveRowH);
+    const baseline = specLine ? rowY + 21 : rowY + 9;
     const product = [item.productName, item.variantName].filter(Boolean).join(" — ");
     drawArCentered(page, String(index + 1), col.idx.x + col.idx.w / 2, baseline, 9);
     drawAr(page, fitAr(product, 9.5, col.product.w - 14), col.product.x + col.product.w - 7, baseline, 9.5);
+    if (specLine) {
+      drawAr(page, fitAr(specLine, 8, col.product.w - 14), col.product.x + col.product.w - 7, rowY + 8, 8, { color: INK });
+    }
     drawArCentered(page, item.unitName || "-", col.unit.x + col.unit.w / 2, baseline, 9);
     drawNumCentered(page, qtyText(item.quantity), col.qty.x + col.qty.w / 2, baseline, 9.5, { bold: true });
     drawNumRight(page, money(item.unitPrice), col.price.x + col.price.w - 8, baseline, 9.5);
