@@ -11,7 +11,7 @@ import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 import { fulfillmentError } from "../fulfillment/core";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import { hasModuleAccess } from "@shared/permissions";
 import {
@@ -1432,7 +1432,13 @@ export async function convertDeliveryShortfallToAdvance(
         employmentStatus: employees.employmentStatus,
       })
       .from(employees)
-      .where(eq(employees.userId, previewLinkedUserId))
+      .where(
+        and(
+          eq(employees.userId, previewLinkedUserId),
+          eq(employees.employmentStatus, "active"),
+        ),
+      )
+      .orderBy(desc(employees.id))
       .limit(1);
     if (!empPreview || empPreview.employmentStatus !== "active") {
       throw new TRPCError({

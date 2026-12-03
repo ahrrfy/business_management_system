@@ -24,7 +24,7 @@ import {
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { confirm } from "@/lib/confirm";
-import { fmt } from "@/lib/money";
+import { fmt, moneyInput } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { SpotBonusReturnDialog } from "./SpotBonusReturnDialog";
@@ -255,8 +255,8 @@ export function EmployeeSpotBonusesPanel({
             onSubmit={(e) => {
               e.preventDefault();
               if (
-                !bonusAmount ||
-                Number(bonusAmount) <= 0 ||
+                !bonusAmount.trim() ||
+                moneyInput(bonusAmount).lte(0) ||
                 !bonusReason.trim()
               ) {
                 notify.err("يرجى إدخال مبلغ وسبب المكافأة");

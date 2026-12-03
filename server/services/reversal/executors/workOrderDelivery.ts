@@ -27,9 +27,11 @@ import { invoices, orderPayments, receipts, workOrderMaterials, workOrders } fro
 import { extractInsertId } from "../../../lib/insertId";
 import { createPostingIntent, creditLine, debitLine } from "../../accounting/postingEngine";
 import { assertCashOutAvailable, assertNonPhysicalOutReceipt, assertTreasuryOutException } from "../../cash/cashAvailability";
+import { appendDeliveryLedgerEntry } from "../../delivery/lifecycle";
+import { deliveryCustodyReturnIntent } from "../../delivery/posting";
 import { lockEconomicInventoryScope, readEconomicVariant } from "../../inventory/economicOwnership";
 import { applyValuedInboundMovement } from "../../inventoryService";
-import { postEntry } from "../../ledgerService";
+import { adjustDeliveryBalance, postEntry } from "../../ledgerService";
 import { money, round2, toDbMoney } from "../../money";
 import { paymentAssetRole } from "../../sale/paymentPosting";
 import type {
@@ -41,6 +43,14 @@ import type { EffectExecutor, ExecutionOutcome, ReversalRun } from "../types";
 export type WorkOrderRow = typeof workOrders.$inferSelect;
 export type WorkOrderInvoiceRow = typeof invoices.$inferSelect;
 
+export interface WorkOrderShortfallCustodyPlan {
+  consignmentId: number;
+  remittanceId?: number | null;
+  partyId: number;
+  branchId: number;
+  amount: Decimal;
+}
+
 /** سياقُ تشغيلة عكس التسليم — تكتبه الخدمةُ قبل `reverse()` ويقرأه المنفّذون. */
 export interface WorkOrderDeliveryContext {
   wo: WorkOrderRow;
@@ -50,6 +60,8 @@ export interface WorkOrderDeliveryContext {
   completedOut: Decimal;
   /** خطّةُ الردّ المطابِقة للمقبوضات (مُطبَّعة ومرتّبة). */
   plans: readonly WorkOrderRefundSourcePlan[];
+  /** عجزُ التوصيل غير النقديّ المفتوح على المندوب (مقفول ومُحقَّق بـ FIFO قبل تشغيل المحرّك). */
+  shortfallCustody?: WorkOrderShortfallCustodyPlan | null;
   /** درجُ الاستقبال المقفول للردود النقديّة — `null` حين لا ردَّ نقديّاً أو حين المصدرُ الخزينة. */
   cashShiftId: number | null;
   /**
@@ -92,9 +104,13 @@ export function workOrderDeliveryFigures(ctx: WorkOrderDeliveryContext) {
   const materialsCost = round2(money(ctx.wo.materialsCost ?? "0"));
   const rawDeposit = money(ctx.wo.deposit ?? "0");
   const depositClosed = round2(rawDeposit.lt(total) ? rawDeposit : total);
-  // رصيد العميل المخزّن يعكس أصل المقبوض قبل ردوده، لا paidAmount الصافي بعدها. طرحُ
-  // `total - netPaid` كان يطرح OUT السابق مرّةً ثانية ويقلب الرصيد سالباً عند رد جزئي سابق.
-  const grossPaidBeforeRefunds = round2(ctx.netPaid.plus(ctx.completedOut));
+  // رصيد العميل المخزّن يعكس أصل المقبوض قبل ردوده + عجز التوصيل المفتوح الذي سيُعكَس الآن
+  // بقيد DELIVERY_RETURN_CUSTODY؛ أمّا الجزء الذي سدّده المندوب سلفاً للمتجر فيبقى رصيداً دائناً
+  // للعميل حتى يُردّ له لاحقاً كي يتطابق AR في الدفتر المزدوج مع reconcileCustomerBalances.
+  const reversedShortfall = round2(ctx.shortfallCustody?.amount ?? money(0));
+  const grossPaidBeforeRefunds = round2(
+    ctx.netPaid.plus(ctx.completedOut).plus(reversedShortfall),
+  );
   const unpaid = round2(total.minus(grossPaidBeforeRefunds));
   const safeUnpaid = unpaid.lt(0) ? money(0) : unpaid;
   return { total, materialsCost, depositClosed, safeUnpaid };
@@ -407,6 +423,72 @@ export const workOrderDeliveryRefundExecutor: EffectExecutor = async (tx, effect
         payloadJson: { sourceReceiptId, cashBucket: ctx.cashBucket, shiftId: ctx.cashShiftId, plans: plans.map((p) => ({ amount: p.amount, counterRole: p.counterRole, method: p.refundMethod })) },
       });
     }
+  }
+  return outcomes;
+};
+
+/** عكسُ عجز التوصيل غير النقديّ المفتوح على المندوب: SHORTFALL_SETTLED + DELIVERY_RETURN_CUSTODY. */
+export const workOrderDeliveryCustodyExecutor: EffectExecutor = async (tx, effects, run) => {
+  const ctx = readWorkOrderDeliveryContext(run);
+  const custody = ctx.shortfallCustody;
+  const workOrderId = Number(ctx.wo.id);
+  const invoiceId = Number(ctx.inv.id);
+  const outcomes: ExecutionOutcome[] = [];
+  for (const effect of effects) {
+    const partyId = Number(effect.effectRowId ?? custody?.partyId ?? 0);
+    const consignmentId = Number(custody?.consignmentId ?? 0);
+    const branchId = Number(custody?.branchId ?? ctx.wo.branchId);
+    const shortfall = round2(effect.outstandingAmount);
+    if (partyId <= 0 || consignmentId <= 0 || shortfall.lte(0)) {
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: appErrorMessage({
+          what: `تعذّر عكس عهدة التوصيل لأمر الشغل ${ctx.wo.orderNumber}`,
+          why: "سياق عجز التوصيل ناقص الهوية أو المبلغ عند تنفيذ العكس",
+          doThis: "أعد المحاولة أو راجع سجل الإرسالية والمندوب",
+        }),
+      });
+    }
+    await adjustDeliveryBalance(tx, partyId, shortfall.neg());
+    await appendDeliveryLedgerEntry(tx, {
+      eventKey: `CN:${consignmentId}:SHORTFALL_SETTLED:WO_REVERSED:${invoiceId}`,
+      partyId,
+      consignmentId,
+      remittanceId: custody?.remittanceId ?? null,
+      branchId,
+      entryType: "SHORTFALL_SETTLED",
+      amount: toDbMoney(shortfall),
+      notes: `عكس عجز تسليم أمر الشغل #${workOrderId}: ${ctx.reason}`.slice(0, 255),
+      actorUserId: run.actor.userId,
+    });
+    const dedupeKey = `DELIVERY_RETURN:${consignmentId}:WO_REVERSED:${invoiceId}`;
+    await postEntry(tx, {
+      entryType: "DELIVERY_REMIT",
+      dedupeKey,
+      postingIntent: deliveryCustodyReturnIntent(shortfall),
+      postingSourceComponents: {
+        roleDebits: { AR: shortfall },
+        roleCredits: { DELIVERY_FLOAT: shortfall },
+      },
+      branchId,
+      invoiceId,
+      customerId: ctx.inv.customerId == null ? null : Number(ctx.inv.customerId),
+      deliveryPartyId: partyId,
+      amount: shortfall,
+      createdBy: run.actor.userId,
+      notes: `عكس عجز توصيل أمر الشغل #${workOrderId} (${ctx.wo.orderNumber})`,
+    });
+    outcomes.push({
+      status: "REVERSED",
+      signedAmount: shortfall.negated(),
+      effectTable: "deliveryParties",
+      effectRowId: partyId,
+      payloadJson: {
+        consignmentId,
+        entryType: "DELIVERY_REMIT",
+        dedupeKey,
+      },
+    });
   }
   return outcomes;
 };

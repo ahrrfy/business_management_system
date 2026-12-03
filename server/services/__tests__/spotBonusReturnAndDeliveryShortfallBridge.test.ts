@@ -1328,4 +1328,295 @@ describe("Task 3: Spot Bonus Return, Delivery Shortfall-to-Advance Bridge & Work
     expect(commMap.get(CHECKER.userId)).toBeUndefined();
     expect(commMap.get(MAKER.userId)).toBeUndefined();
   });
+
+  it("(d) Fix Round 1: rejects non-active employee in empPreview, applies FIFO so settled CN#1 remittance shortfall never consumes CN#2 open shortfall, records DELIVERY_CUSTODY via reversalEngine, and ignores legacy non-numeric REVERSED eventKeys", async () => {
+    const runner = db();
+
+    await runner.insert(s.deliveryParties).values({
+      id: 1,
+      name: "حيدر المندوب",
+      partyType: "INDIVIDUAL",
+      userId: COURIER_USER.userId,
+      branchId: BRANCH_MAIN,
+      currentBalance: "0.00",
+    });
+    await runner.insert(s.deliveryPartyMembers).values({
+      partyId: 1,
+      userId: COURIER_USER.userId,
+      memberRole: "DRIVER",
+      isActive: true,
+    });
+
+    // Helper to create, approve design, start, mark ready, and dispatch a COD work order
+    const createAndDispatchWo = async (
+      key: string,
+      salePrice: string,
+      trackingRef: string,
+    ) => {
+      const wo = await createWorkOrder(
+        {
+          branchId: BRANCH_MAIN,
+          customerId: 1,
+          baseVariantId: 1,
+          title: `طلب ${key}`,
+          quantity: 1,
+          salePrice,
+          deposit: "0",
+          hasDelivery: true,
+          paymentMode: "COD",
+          materials: [{ variantId: 1, baseQuantity: 1 }],
+          clientRequestId: `wo-r1-${key}`,
+        } as never,
+        { ...CASHIER, shiftId: cashierReceptionShiftId } as never,
+      );
+      const woId = Number((wo as { workOrderId: number }).workOrderId);
+      const dReq = await requestWorkOrderDesignApproval(
+        {
+          workOrderId: woId,
+          requestKey: `dreq-${key}-${randomUUID()}`,
+          note: "تصميم",
+        },
+        CASHIER,
+      );
+      await decideWorkOrderDesignApproval(
+        {
+          approvalId: Number(dReq.approval.id),
+          decisionKey: `ddec-${key}-${randomUUID()}`,
+          decision: "APPROVED",
+          reason: "موافقة",
+          evidence: {
+            type: "WHATSAPP_MESSAGE",
+            reference: `wamid.${key}.${randomUUID()}`,
+          },
+        },
+        MAKER,
+      );
+      await startWorkOrder(woId, CASHIER);
+      await markWorkOrderReady(woId, CASHIER);
+      const disp = await dispatchToDelivery(
+        {
+          workOrderId: woId,
+          partyId: 1,
+          assignedUserId: COURIER_USER.userId,
+          clientRequestId: `disp-r1-${key}`,
+          externalTrackingRef: trackingRef,
+        },
+        CASHIER as never,
+      );
+      return { workOrderId: woId, ...disp };
+    };
+
+    // 2. CN#1 (30,000): courier collects full 30,000 from customer, remits 20,000 cash + 10,000 remittance shortfall
+    const wo1 = await createAndDispatchWo("cn1", "30000.00", "TRK-R1-CN1");
+    await recordStaffDeliveryConfirmation(
+      {
+        consignmentId: wo1.consignmentId,
+        collectedAmount: "30000.00",
+        evidence: "تأكيد استلام العميل كامل المبلغ",
+        clientRequestId: "confirm-r1-cn1",
+      },
+      MAKER,
+    );
+    await recordDeliveryRemittance(
+      {
+        branchId: BRANCH_MAIN,
+        partyId: 1,
+        targetShiftId: cashierReceptionShiftId,
+        lines: [
+          { consignmentId: wo1.consignmentId, collectedAmount: "30000.00" },
+        ],
+        countedCash: "20000.00",
+        shortfall: { reason: "WRONG_PRICE_QUOTED" },
+        clientRequestId: "remit-r1-cn1",
+      },
+      CASHIER,
+    );
+
+    // Verify terminated employee status is rejected cleanly, then active status succeeds
+    await runner
+      .update(s.employees)
+      .set({ employmentStatus: "terminated", isActive: false })
+      .where(eq(s.employees.id, 11));
+    await expect(
+      deliverySettleSvc.convertDeliveryShortfallToAdvance(CHECKER, {
+        partyId: 1,
+        amount: "4000.00",
+        reason: "محاولة تحويل لموظف منتهية خدمته",
+        clientRequestId: "bridge-r1-term-blocked",
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await runner
+      .update(s.employees)
+      .set({ employmentStatus: "active", isActive: true })
+      .where(eq(s.employees.id, 11));
+
+    const bridgedPart =
+      await deliverySettleSvc.convertDeliveryShortfallToAdvance(CHECKER, {
+        partyId: 1,
+        amount: "4000.00",
+        reason: "تحويل جزء من عجز التوريد الأول للراتب",
+        clientRequestId: "bridge-r1-part1",
+      });
+    const [bridgedAdv] = await runner
+      .select()
+      .from(s.employeeAdvances)
+      .where(eq(s.employeeAdvances.id, bridgedPart.advanceId));
+    expect(bridgedAdv?.employeeId).toBe(11);
+
+    // Settle remaining 6,000 of CN#1's remittance shortfall in cash via settleDeliveryBalance -> CN#1 shortfall is now 100% settled!
+    await deliverySettleSvc.settleDeliveryBalance(
+      {
+        branchId: BRANCH_MAIN,
+        partyId: 1,
+        amount: "6000.00",
+        shiftType: "RECEPTION",
+        targetShiftId: cashierReceptionShiftId,
+        clientRequestId: "settle-r1-cn1-rest",
+      },
+      CASHIER,
+    );
+    expect(
+      (
+        await runner
+          .select()
+          .from(s.deliveryParties)
+          .where(eq(s.deliveryParties.id, 1))
+      )[0]?.currentBalance,
+    ).toBe("0.00");
+
+    // 3. CN#2 (40,000): courier collects 40,000, remits 25,000 cash + 15,000 NEW remittance shortfall
+    const wo2 = await createAndDispatchWo("cn2", "40000.00", "TRK-R1-CN2");
+    await recordStaffDeliveryConfirmation(
+      {
+        consignmentId: wo2.consignmentId,
+        collectedAmount: "40000.00",
+        evidence: "تأكيد تسليم الطلب الثاني",
+        clientRequestId: "confirm-r1-cn2",
+      },
+      MAKER,
+    );
+    await recordDeliveryRemittance(
+      {
+        branchId: BRANCH_MAIN,
+        partyId: 1,
+        targetShiftId: cashierReceptionShiftId,
+        lines: [
+          { consignmentId: wo2.consignmentId, collectedAmount: "40000.00" },
+        ],
+        countedCash: "25000.00",
+        shortfall: { reason: "WRONG_PRICE_QUOTED" },
+        clientRequestId: "remit-r1-cn2",
+      },
+      CASHIER,
+    );
+    expect(
+      (
+        await runner
+          .select()
+          .from(s.deliveryParties)
+          .where(eq(s.deliveryParties.id, 1))
+      )[0]?.currentBalance,
+    ).toBe("15000.00");
+
+    // 4. Reverse WO#1 (CN#1): since CN#1's 10,000 shortfall was ALREADY settled FIFO, CN#2's 15,000 open shortfall MUST stay 15,000.00!
+    const pre1 = await getWorkOrderReverseDeliveryPreflight(
+      wo1.workOrderId,
+      MAKER,
+    );
+    if (!pre1.eligible) throw new Error("wo1 preflight must be eligible");
+    const req1 = await requestWorkOrderControl(
+      {
+        requestType: "REVERSE_DELIVERY",
+        requestKey: "rev-r1-cn1",
+        workOrderId: wo1.workOrderId,
+        baseVersion: pre1.version,
+        reason: "عكس الطلب الأول بعد سداد عجزه",
+        payload: {
+          expectedVersion: pre1.version,
+          reopen: true,
+          refundShiftId: cashierReceptionShiftId,
+          refundSources: pre1.refundSources,
+        },
+      },
+      MAKER,
+    );
+    await approveWorkOrderControlRequest(Number(req1.id), CHECKER, "موافقة ١");
+
+    expect(
+      (
+        await runner
+          .select()
+          .from(s.deliveryParties)
+          .where(eq(s.deliveryParties.id, 1))
+      )[0]?.currentBalance,
+    ).toBe("15000.00");
+    expect(await reconcileDeliveryFloat()).toEqual([]);
+
+    // 5. Reverse WO#2 (CN#2): CN#2's 15,000 shortfall IS still open -> reversed via reversalEngine DELIVERY_CUSTODY effect!
+    const pre2 = await getWorkOrderReverseDeliveryPreflight(
+      wo2.workOrderId,
+      MAKER,
+    );
+    if (!pre2.eligible) throw new Error("wo2 preflight must be eligible");
+    const req2 = await requestWorkOrderControl(
+      {
+        requestType: "REVERSE_DELIVERY",
+        requestKey: "rev-r1-cn2",
+        workOrderId: wo2.workOrderId,
+        baseVersion: pre2.version,
+        reason: "عكس الطلب الثاني وعجزه المفتوح",
+        payload: {
+          expectedVersion: pre2.version,
+          reopen: false,
+          refundShiftId: cashierReceptionShiftId,
+          refundSources: pre2.refundSources,
+        },
+      },
+      MAKER,
+    );
+    await approveWorkOrderControlRequest(Number(req2.id), CHECKER, "موافقة ٢");
+
+    expect(
+      (
+        await runner
+          .select()
+          .from(s.deliveryParties)
+          .where(eq(s.deliveryParties.id, 1))
+      )[0]?.currentBalance,
+    ).toBe("0.00");
+    expect(await reconcileDeliveryFloat()).toEqual([]);
+    expect(await reconcileCustomerBalances()).toEqual([]);
+
+    const custodyEffects = await runner
+      .select()
+      .from(s.documentEffects)
+      .where(
+        and(
+          eq(s.documentEffects.documentType, "WORK_ORDER"),
+          eq(s.documentEffects.documentId, wo2.workOrderId),
+          eq(s.documentEffects.effectKind, "DELIVERY_CUSTODY"),
+        ),
+      );
+    expect(custodyEffects).toHaveLength(2);
+    expect(
+      custodyEffects
+        .reduce((acc, row) => acc.plus(money(row.signedAmount)), money(0))
+        .toFixed(2),
+    ).toBe("0.00");
+
+    // 6. Legacy non-numeric REVERSED eventKey safety in commissions/base.ts
+    await runner.insert(s.workOrderEvents).values({
+      eventKey: `wo:${wo1.workOrderId}:REVERSED`,
+      workOrderId: wo1.workOrderId,
+      eventType: "REVERSED",
+      branchId: BRANCH_MAIN,
+      actorUserId: CHECKER.userId,
+    });
+    const commMap = await computeNetSalesByUser(
+      runner,
+      baghdadToday().slice(0, 7),
+      BRANCH_MAIN,
+    );
+    expect(commMap).toBeInstanceOf(Map);
+  });
 });

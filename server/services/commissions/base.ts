@@ -103,7 +103,12 @@ export async function computeNetSalesByUser(
     })
     .from(workOrderEvents)
     .innerJoin(workOrders, eq(workOrders.id, workOrderEvents.workOrderId))
-    .where(eq(workOrderEvents.eventType, "REVERSED"))
+    .where(
+      and(
+        eq(workOrderEvents.eventType, "REVERSED"),
+        sql`${workOrderEvents.eventKey} REGEXP ':[0-9]+$'`,
+      ),
+    )
     .groupBy(reversedEventInvoiceId)
     .as("commissionWorkOrdersByEvent");
   const woBySourceId = alias(workOrders, "commissionWorkOrdersBySource");

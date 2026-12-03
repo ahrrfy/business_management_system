@@ -13,7 +13,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { confirm } from "@/lib/confirm";
-import { fmt } from "@/lib/money";
+import { D, fmt, moneyInput, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 
@@ -30,7 +30,10 @@ export function ConvertShortfallToAdvanceDialog({
   onClose: () => void;
   onDone: () => void;
 }) {
-  const initialAmount = String(Number(party.currentBalance ?? 0));
+  const initialBalance = D(party.currentBalance ?? 0);
+  const initialAmount = initialBalance.gt(0)
+    ? round2(initialBalance).toFixed(2)
+    : "";
   const [amount, setAmount] = useState(initialAmount);
   const [monthlyDeduction, setMonthlyDeduction] = useState(initialAmount);
   const [reason, setReason] = useState("");
@@ -47,13 +50,15 @@ export function ConvertShortfallToAdvanceDialog({
     onError: (err) => notify.err(err),
   });
 
+  const amountVal = moneyInput(amount);
+  const deductionVal = moneyInput(monthlyDeduction);
   const amountValid =
-    /^\d+(\.\d{1,2})?$/.test(amount) && Number(amount) > 0;
+    /^\d+(\.\d{1,2})?$/.test(amount) && amountVal.gt(0);
   const deductionValid =
     !monthlyDeduction.trim() ||
     (/^\d+(\.\d{1,2})?$/.test(monthlyDeduction) &&
-      Number(monthlyDeduction) > 0 &&
-      Number(monthlyDeduction) <= Number(amount));
+      deductionVal.gt(0) &&
+      deductionVal.lte(amountVal));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

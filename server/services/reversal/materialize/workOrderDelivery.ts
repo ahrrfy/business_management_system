@@ -77,6 +77,24 @@ export async function materializeWorkOrderDeliveryEffects(
     });
   }
 
+  // ═══ عهدةُ عجز التوصيل المفتوحة على المندوب (DELIVERY_CUSTODY) ═══
+  if (ctx.shortfallCustody && ctx.shortfallCustody.amount.gt(0)) {
+    const shortfall = round2(ctx.shortfallCustody.amount);
+    await reconcile(tx, run, args, {
+      kind: "DELIVERY_CUSTODY",
+      table: "deliveryParties",
+      rowId: ctx.shortfallCustody.partyId,
+      applyAmount: shortfall,
+      applyQuantity: 0,
+      targetAmount: shortfall,
+      targetQuantity: 0,
+      payload: {
+        consignmentId: ctx.shortfallCustody.consignmentId,
+        invoiceId,
+      },
+    });
+  }
+
   // ═══ المقبوضات مصدراً مصدراً ═══
   for (const source of sources) {
     await reconcile(tx, run, args, {

@@ -7,7 +7,7 @@ import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { appErrorMessage } from "@shared/errors";
 import { assertNoActiveAftercareForInvoiceTx } from "../fulfillment/aftercareSources";
 import Decimal from "decimal.js";
-import { and, desc, eq, inArray, isNull, like, notLike, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, like, notLike, or, sql } from "drizzle-orm";
 import {
   accountingEntries,
   deliveryConsignments,
@@ -29,12 +29,11 @@ import { logAuditTx } from "../auditService";
 import { assertTreasuryOutException, lockMaterializedCashReceiptSourceForWrite } from "../cash/cashAvailability";
 import { effectiveDeliveryLedgerEntrySql } from "../delivery/legacyLedger";
 import { appendDeliveryEvent, appendDeliveryLedgerEntry } from "../delivery/lifecycle";
-import { deliveryCustodyReturnIntent } from "../delivery/posting";
 import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "../idempotency";
-import { adjustCustomerBalance, adjustDeliveryBalance, postEntry } from "../ledgerService";
 import { money, round2, toDbMoney } from "../money";
 import { assertPeriodOpen } from "../periodLockService";
 import { appliedCollectionsForWorkOrder } from "../deposits";
+import type { WorkOrderShortfallCustodyPlan } from "../reversal/executors/workOrderDelivery";
 import { reverseWorkOrderDeliveryEffectsInTx } from "../reversal/workOrderDeliveryReversal";
 import { type Actor, withTx } from "../tx";
 import { recordWorkOrderEvent } from "../workOrderEvents";
@@ -777,12 +776,200 @@ export async function reverseWorkOrderDeliveryInTx(
     throw new TRPCError({ code: "FORBIDDEN", message: "منشئ الأمر أو الفنّي المسند إليه لا يعتمد عكس تسليمه" });
   }
 
+  // ═══ قفلُ جهة التوصيل وحسابُ العجز غير النقديّ المفتوح (FIFO) قبل محرّك العكس ═══
+  // يلتزم بترتيب الأقفال الكلّي: Delivery subledgers (deliveryParties -> deliveryLedgerEntries)
+  // قبل كتابة receipts / accountingEntries في محرّك العكس.
+  let shortfallCustody: WorkOrderShortfallCustodyPlan | null = null;
+  if (consignment && consignment.partyId != null) {
+    const cnId = Number(consignment.id);
+    const partyId = Number(consignment.partyId);
+    const cnBranchId = Number(consignment.branchId ?? wo.branchId);
+    const cappedInvoicePaid = Decimal.min(
+      money(inv.total),
+      money(inv.paidAmount ?? "0"),
+    );
+    const nonCashSettledGap = round2(
+      Decimal.max(
+        0,
+        cappedInvoicePaid.minus(round2(evidence.netPaid.plus(evidence.completedOut))),
+      ),
+    );
+    if (nonCashSettledGap.gt(0)) {
+      const [lockedParty] = await tx
+        .select({ currentBalance: deliveryParties.currentBalance })
+        .from(deliveryParties)
+        .where(eq(deliveryParties.id, partyId))
+        .for("update")
+        .limit(1);
+      const partyStoredBalance = round2(
+        Decimal.max(0, money(lockedParty?.currentBalance ?? "0")),
+      );
+      if (partyStoredBalance.gt(0)) {
+        const partyShortfallRows = await tx
+          .select({
+            id: deliveryLedgerEntries.id,
+            consignmentId: deliveryLedgerEntries.consignmentId,
+            remittanceId: deliveryLedgerEntries.remittanceId,
+            entryType: deliveryLedgerEntries.entryType,
+            amount: deliveryLedgerEntries.amount,
+          })
+          .from(deliveryLedgerEntries)
+          .where(
+            and(
+              eq(deliveryLedgerEntries.partyId, partyId),
+              inArray(deliveryLedgerEntries.entryType, [
+                "SHORTFALL_ASSIGNED",
+                "SHORTFALL_SETTLED",
+              ]),
+              effectiveDeliveryLedgerEntrySql(),
+            ),
+          )
+          .orderBy(asc(deliveryLedgerEntries.id))
+          .for("update");
+
+        interface ShortfallBucket {
+          id: number;
+          consignmentId: number | null;
+          remittanceId: number | null;
+          remaining: Decimal;
+        }
+        const buckets: ShortfallBucket[] = [];
+        const targetedSettlements: Array<{
+          consignmentId: number | null;
+          remittanceId: number | null;
+          amount: Decimal;
+        }> = [];
+        let unallocatedSettled = money(0);
+
+        for (const row of partyShortfallRows) {
+          const amt = round2(Decimal.max(0, money(row.amount ?? "0")));
+          if (amt.isZero()) continue;
+          const rowCnId = row.consignmentId == null ? null : Number(row.consignmentId);
+          const rowRemitId = row.remittanceId == null ? null : Number(row.remittanceId);
+          if (row.entryType === "SHORTFALL_ASSIGNED") {
+            buckets.push({
+              id: Number(row.id),
+              consignmentId: rowCnId,
+              remittanceId: rowRemitId,
+              remaining: amt,
+            });
+          } else if (rowCnId != null || rowRemitId != null) {
+            targetedSettlements.push({
+              consignmentId: rowCnId,
+              remittanceId: rowRemitId,
+              amount: amt,
+            });
+          } else {
+            unallocatedSettled = round2(unallocatedSettled.plus(amt));
+          }
+        }
+
+        // ١) التسويات الموجّهة لإرساليةٍ أو توريدٍ بعينه تُستهلك من دلوها أوّلاً
+        for (const s of targetedSettlements) {
+          let left = s.amount;
+          if (s.consignmentId != null) {
+            for (const b of buckets) {
+              if (left.lte(0)) break;
+              if (b.consignmentId !== s.consignmentId || b.remaining.lte(0)) continue;
+              const take = round2(Decimal.min(b.remaining, left));
+              b.remaining = round2(b.remaining.minus(take));
+              left = round2(left.minus(take));
+            }
+          }
+          if (left.gt(0) && s.remittanceId != null) {
+            for (const b of buckets) {
+              if (left.lte(0)) break;
+              if (b.consignmentId != null || b.remittanceId !== s.remittanceId || b.remaining.lte(0)) continue;
+              const take = round2(Decimal.min(b.remaining, left));
+              b.remaining = round2(b.remaining.minus(take));
+              left = round2(left.minus(take));
+            }
+          }
+          if (left.gt(0)) {
+            unallocatedSettled = round2(unallocatedSettled.plus(left));
+          }
+        }
+
+        // ٢) التسويات العامّة على حساب المندوب (delivery.settle / convertShortfallToAdvance) تُطبَّق FIFO (id ASC)
+        for (const b of buckets) {
+          if (unallocatedSettled.lte(0)) break;
+          if (b.remaining.lte(0)) continue;
+          const take = round2(Decimal.min(b.remaining, unallocatedSettled));
+          b.remaining = round2(b.remaining.minus(take));
+          unallocatedSettled = round2(unallocatedSettled.minus(take));
+        }
+
+        const cnDirectUnsettled = round2(
+          buckets
+            .filter((b) => b.consignmentId === cnId)
+            .reduce((acc, b) => acc.plus(b.remaining), money(0)),
+        );
+        let remitUnsettled = money(0);
+        let matchedRemittanceId: number | null = null;
+        if (cnDirectUnsettled.lt(nonCashSettledGap)) {
+          const remitLines = await tx
+            .select({
+              remittanceId: deliveryRemittanceLines.remittanceId,
+              grossApplied: deliveryRemittanceLines.grossApplied,
+              feeOffset: deliveryRemittanceLines.feeOffset,
+              writtenOffAmount: deliveryRemittanceLines.writtenOffAmount,
+              cashReceived: deliveryRemittanceLines.cashReceived,
+            })
+            .from(deliveryRemittanceLines)
+            .where(eq(deliveryRemittanceLines.consignmentId, cnId))
+            .orderBy(asc(deliveryRemittanceLines.id))
+            .for("update");
+          for (const rl of remitLines) {
+            const lineShortfall = round2(
+              Decimal.max(
+                0,
+                money(rl.grossApplied ?? "0")
+                  .minus(money(rl.feeOffset ?? "0"))
+                  .minus(money(rl.writtenOffAmount ?? "0"))
+                  .minus(money(rl.cashReceived ?? "0")),
+              ),
+            );
+            if (lineShortfall.lte(0)) continue;
+            const rId = Number(rl.remittanceId);
+            let lineLeft = lineShortfall;
+            for (const b of buckets) {
+              if (lineLeft.lte(0)) break;
+              if (b.consignmentId != null || b.remittanceId !== rId || b.remaining.lte(0)) continue;
+              const take = round2(Decimal.min(b.remaining, lineLeft));
+              b.remaining = round2(b.remaining.minus(take));
+              lineLeft = round2(lineLeft.minus(take));
+              remitUnsettled = round2(remitUnsettled.plus(take));
+              matchedRemittanceId ??= rId;
+            }
+          }
+        }
+
+        const reversedShortfall = round2(
+          Decimal.min(
+            nonCashSettledGap,
+            round2(cnDirectUnsettled.plus(remitUnsettled)),
+            partyStoredBalance,
+          ),
+        );
+        if (reversedShortfall.gt(0)) {
+          shortfallCustody = {
+            consignmentId: cnId,
+            remittanceId: matchedRemittanceId,
+            partyId,
+            branchId: cnBranchId,
+            amount: reversedShortfall,
+          };
+        }
+      }
+    }
+  }
+
   /**
    * ═══ ق٧ — الأثرُ الماليّ كلُّه عبر محرّك العكس (م٢) ═══
    * قيدُ العكس (RETURN_SALE_FLEX_WORKORDER + هدرُ الخامة عند الإقفال) · إسقاطُ غير المسدَّد من
-   * الذمّة · ردُّ المقبوضات مصدراً مصدراً (نقدٌ فوريّ / سندٌ معلَّق) — كلُّها منفّذون في
-   * `server/services/reversal/executors/workOrderDelivery.ts`، والسجلُّ يُصالَح من الحقيقة أوّلاً
-   * ويُفرض عليه Σ = 0 لما عُكس كاملاً. هنا تبقى حالةُ الفاتورة والأمر والإرسالية والأحداث.
+   * الذمّة · عكسُ عجز التوصيل المفتوح (DELIVERY_CUSTODY) · ردُّ المقبوضات مصدراً مصدراً (نقدٌ
+   * فوريّ / سندٌ معلَّق) — كلُّها منفّذون في `server/services/reversal/executors/workOrderDelivery.ts`،
+   * والسجلُّ يُصالَح من الحقيقة أوّلاً ويُفرض عليه Σ = 0 لما عُكس كاملاً. هنا تبقى حالةُ الفاتورة والأمر والإرسالية والأحداث.
    */
   const effects = await reverseWorkOrderDeliveryEffectsInTx(tx, {
     wo, inv,
@@ -794,6 +981,7 @@ export async function reverseWorkOrderDeliveryInTx(
       remaining: source.amount,
     })),
     plans: requestedPlans,
+    shortfallCustody,
     cashShiftId,
     cashBucket,
     approvedControlRequestId: control.approvedControlRequestId,
@@ -805,7 +993,22 @@ export async function reverseWorkOrderDeliveryInTx(
   const immediateCashRefund = effects.immediateCashRefund;
   const pendingRefundReceiptIds = effects.pendingRefundReceiptIds;
 
-  const paidAfterImmediate = round2(evidence.netPaid.minus(immediateCashRefund));
+  const reversedShortfallAmount = round2(shortfallCustody?.amount ?? money(0));
+  const unreversedCourierPaid = round2(
+    Decimal.max(
+      0,
+      Decimal.min(money(inv.total), money(inv.paidAmount ?? "0")).minus(
+        round2(
+          evidence.netPaid
+            .plus(evidence.completedOut)
+            .plus(reversedShortfallAmount),
+        ),
+      ),
+    ),
+  );
+  const paidAfterImmediate = round2(
+    evidence.netPaid.minus(immediateCashRefund).plus(unreversedCourierPaid),
+  );
   if (paidAfterImmediate.lt(0)) throw new TRPCError({ code: "CONFLICT", message: "الرد النقدي يتجاوز صافي المقبوض المثبت" });
   await tx.update(invoices).set({
     status: "RETURNED", returnedTotal: toDbMoney(total), paidAmount: toDbMoney(paidAfterImmediate),
@@ -843,155 +1046,6 @@ export async function reverseWorkOrderDeliveryInTx(
         reason,
       });
     }
-
-    // C-06: إن كان الطرد المسلّم يحمل عجزاً غير نقدي (SHORTFALL_ASSIGNED) على المندوب بدل قبض العميل،
-    // نُبرئ عهدة المندوب بـ SHORTFALL_SETTLED + DELIVERY_RETURN_CUSTODY (Dr AR / Cr DELIVERY_FLOAT)
-    // ونعيد الذمة إلى العميل قبل إسقاطها عبر محرك العكس، فلا يبقى عجز شبح ولا تصير ذمة العميل سالبة.
-    if (consignment.partyId != null && effects.safeUnpaid.gt(0)) {
-      const cnId = Number(consignment.id);
-      const partyId = Number(consignment.partyId);
-      const cnBranchId = Number(consignment.branchId ?? wo.branchId);
-      const cnShortfallRows = await tx
-        .select({
-          entryType: deliveryLedgerEntries.entryType,
-          amount: deliveryLedgerEntries.amount,
-        })
-        .from(deliveryLedgerEntries)
-        .where(
-          and(
-            eq(deliveryLedgerEntries.consignmentId, cnId),
-            effectiveDeliveryLedgerEntrySql(),
-            inArray(deliveryLedgerEntries.entryType, [
-              "SHORTFALL_ASSIGNED",
-              "SHORTFALL_SETTLED",
-            ]),
-          ),
-        )
-        .for("update");
-      const cnOpenShortfall = round2(
-        Decimal.max(
-          0,
-          cnShortfallRows.reduce(
-            (sum, row) =>
-              row.entryType === "SHORTFALL_ASSIGNED"
-                ? sum.plus(money(row.amount))
-                : sum.minus(money(row.amount)),
-            money(0),
-          ),
-        ),
-      );
-      let remitLineShortfall = money(0);
-      if (cnOpenShortfall.isZero() && consignment.remittanceId != null) {
-        const [remitLine] = await tx
-          .select({
-            grossApplied: deliveryRemittanceLines.grossApplied,
-            feeOffset: deliveryRemittanceLines.feeOffset,
-            writtenOffAmount: deliveryRemittanceLines.writtenOffAmount,
-            cashReceived: deliveryRemittanceLines.cashReceived,
-          })
-          .from(deliveryRemittanceLines)
-          .where(eq(deliveryRemittanceLines.consignmentId, cnId))
-          .for("update")
-          .limit(1);
-        if (remitLine) {
-          remitLineShortfall = round2(
-            Decimal.max(
-              0,
-              money(remitLine.grossApplied)
-                .minus(money(remitLine.feeOffset))
-                .minus(money(remitLine.writtenOffAmount))
-                .minus(money(remitLine.cashReceived)),
-            ),
-          );
-        }
-      }
-      const candidateShortfall = round2(
-        Decimal.min(
-          effects.safeUnpaid,
-          cnOpenShortfall.plus(remitLineShortfall),
-        ),
-      );
-      if (candidateShortfall.gt(0)) {
-        const [partyRow] = await tx
-          .select({ currentBalance: deliveryParties.currentBalance })
-          .from(deliveryParties)
-          .where(eq(deliveryParties.id, partyId))
-          .for("update")
-          .limit(1);
-        const [partyShortfallRow] = await tx
-          .select({
-            v: sql<string>`COALESCE(SUM(CASE
-              WHEN ${deliveryLedgerEntries.entryType} = 'SHORTFALL_ASSIGNED' THEN ${deliveryLedgerEntries.amount}
-              WHEN ${deliveryLedgerEntries.entryType} = 'SHORTFALL_SETTLED' THEN -${deliveryLedgerEntries.amount}
-              ELSE 0 END), 0)`,
-          })
-          .from(deliveryLedgerEntries)
-          .where(
-            and(
-              eq(deliveryLedgerEntries.partyId, partyId),
-              effectiveDeliveryLedgerEntrySql(),
-              inArray(deliveryLedgerEntries.entryType, [
-                "SHORTFALL_ASSIGNED",
-                "SHORTFALL_SETTLED",
-              ]),
-            ),
-          );
-        const partyOpenShortfall = round2(
-          Decimal.max(0, money(partyShortfallRow?.v ?? "0")),
-        );
-        const partyStoredBalance = round2(
-          Decimal.max(0, money(partyRow?.currentBalance ?? "0")),
-        );
-        const reversedShortfall = round2(
-          Decimal.min(
-            candidateShortfall,
-            partyOpenShortfall,
-            partyStoredBalance,
-          ),
-        );
-        if (reversedShortfall.gt(0)) {
-          await adjustDeliveryBalance(tx, partyId, reversedShortfall.neg());
-          await appendDeliveryLedgerEntry(tx, {
-            eventKey: `CN:${cnId}:SHORTFALL_SETTLED:WO_REVERSED:${invoiceId}`,
-            partyId,
-            consignmentId: cnId,
-            branchId: cnBranchId,
-            entryType: "SHORTFALL_SETTLED",
-            amount: toDbMoney(reversedShortfall),
-            notes: `عكس عجز تسليم أمر الشغل #${workOrderId}: ${reason}`.slice(
-              0,
-              255,
-            ),
-            actorUserId: actor.userId,
-            occurredAt: reversedAt,
-          });
-          await postEntry(tx, {
-            entryType: "DELIVERY_REMIT",
-            dedupeKey: `DELIVERY_RETURN:${cnId}:WO_REVERSED:${invoiceId}`,
-            postingIntent: deliveryCustodyReturnIntent(reversedShortfall),
-            postingSourceComponents: {
-              roleDebits: { AR: reversedShortfall },
-              roleCredits: { DELIVERY_FLOAT: reversedShortfall },
-            },
-            branchId: cnBranchId,
-            invoiceId,
-            customerId: inv.customerId == null ? null : Number(inv.customerId),
-            deliveryPartyId: partyId,
-            amount: reversedShortfall,
-            createdBy: actor.userId,
-            notes: `عكس عجز توصيل أمر الشغل #${workOrderId} (${wo.orderNumber})`,
-          });
-          if (inv.customerId != null) {
-            await adjustCustomerBalance(
-              tx,
-              Number(inv.customerId),
-              reversedShortfall,
-            );
-          }
-        }
-      }
-    }
-
     await tx.update(deliveryConsignments).set({
       status: "RETURNED", parcelStatus: "RETURNED", moneyStatus: "CANCELLED",
       returnedAt: reversedAt, settledAt: reversedAt,
