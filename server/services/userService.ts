@@ -57,7 +57,7 @@ import {
 } from "../../drizzle/schema";
 import { getDb, type Tx } from "../db";
 import { hashPassword, verifyPassword } from "../auth/password";
-import { invalidateAuthSessionCache } from "../auth/session";
+import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
 import { escapeLike } from "../lib/sqlLike";
 import { enqueuePostCommit, withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { extractInsertId } from "../lib/insertId";

@@ -1,4 +1,6 @@
 import http from "node:http";
+import zlib from "node:zlib";
+import compression from "compression";
 import express from "express";
 import superjson from "superjson";
 import { initTRPC } from "@trpc/server";
@@ -195,6 +197,16 @@ describe("tRPC browser transport", () => {
 
     const seenHeaders: Array<http.IncomingHttpHeaders> = [];
     const app = express();
+    app.use((req, res, next) => {
+      const acceptEncoding = req.headers["accept-encoding"];
+      if (typeof acceptEncoding === "string" && /\bgzip\b/i.test(acceptEncoding)) {
+        req.headers["accept-encoding"] = "gzip";
+      }
+      return compression({
+        level: 1,
+        flush: zlib.constants.Z_SYNC_FLUSH,
+      })(req, res, next);
+    });
     app.use("/api/trpc/guardedErr", (_req, res) => {
       sendTrpcError(res, {
         httpStatus: 429,

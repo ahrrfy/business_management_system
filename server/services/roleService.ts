@@ -42,7 +42,7 @@ import {
   invalidateAuthSessionCache,
   isAuthSessionCacheEnabled,
   onAuthSessionCacheInvalidate,
-} from "../auth/session";
+} from "../auth/sessionCacheHooks";
 import { getDb } from "../db";
 import { createTtlCache } from "../lib/ttlCache";
 import { evictUserRealtimeStreams } from "../realtime";

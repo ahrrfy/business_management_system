@@ -21,10 +21,10 @@ import {
   verifyNativeDeviceRegistration,
   type NativeDeviceRegistration,
 } from "../auth/deviceProof";
-import { invalidateAuthSessionCache, signSession } from "../auth/session";
+import { signSession } from "../auth/session";
+import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
 import {
-  signTwoFactorTicket,
-  verifyTwoFactorTicket,
+  signTwoFactorTicket, verifyTwoFactorTicket,
 } from "../auth/twoFactorTicket";
 import { getSessionCookieOptions } from "../cookies";
 import {

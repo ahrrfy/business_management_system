@@ -91,6 +91,7 @@ child.on("exit", (code) => {
   console.log(`✓ المستخدم ${user} محصور بقاعدة ${db} وجاهز لـDATABASE_URL.`);
   if (controlRequested) console.log(`✓ المستخدم ${controlUser} محصور بقاعدة ${controlDb} وجاهز لـCONTROL_DATABASE_URL.`);
   const perfGrantSql = [
+    "SET SESSION sql_log_bin = 0;",
     `GRANT SELECT ON \`performance_schema\`.* TO '${user}'@'%';`,
     ...(controlRequested ? [`GRANT SELECT ON \`performance_schema\`.* TO '${controlUser}'@'%';`] : []),
     "FLUSH PRIVILEGES;",

@@ -461,6 +461,7 @@ async function startServer() {
   const defaultCompression = compression();
   const fastTrpcCompression = compression({
     level: 1,
+    flush: zlib.constants.Z_SYNC_FLUSH,
     brotli: {
       params: {
         [zlib.constants.BROTLI_PARAM_QUALITY]: 1,

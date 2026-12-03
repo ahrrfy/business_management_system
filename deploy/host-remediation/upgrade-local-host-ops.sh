@@ -418,6 +418,7 @@ SET PERSIST innodb_lock_wait_timeout = 10;
 SET PERSIST long_query_time = 0.5;
 SET PERSIST slow_query_log = ON;
 SET PERSIST_ONLY innodb_flush_method = 'O_DIRECT';
+SET SESSION sql_log_bin = 0;
 GRANT SELECT ON `performance_schema`.* TO 'erp_app'@'%';
 FLUSH PRIVILEGES;
 SQL

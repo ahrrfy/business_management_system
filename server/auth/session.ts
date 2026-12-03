@@ -38,35 +38,28 @@ type CachedAuthSessionRow = {
   sessionRow: UserSession | null;
 };
 
+import {
+  invalidateAuthSessionCache,
+  isAuthSessionCacheEnabled,
+  onAuthSessionCacheInvalidate,
+  setAuthSessionCacheTestOverride,
+} from "./sessionCacheHooks";
+
+export {
+  invalidateAuthSessionCache,
+  isAuthSessionCacheEnabled,
+  onAuthSessionCacheInvalidate,
+  setAuthSessionCacheTestOverride,
+};
+
 const authSessionCache = new Map<string, CachedAuthSessionRow>();
 const inFlightAuthSessionLoads = new Map<
   string,
   Promise<{ rows: User[]; srows: UserSession[] }>
 >();
-const authSessionInvalidationListeners = new Set<(userId?: number) => void>();
 let authSessionCacheEpoch = 0;
-let authSessionCacheTestOverride: boolean | null = null;
 
-export function isAuthSessionCacheEnabled(): boolean {
-  if (authSessionCacheTestOverride !== null) return authSessionCacheTestOverride;
-  return process.env.NODE_ENV !== "test" && !process.env.VITEST;
-}
-
-export function setAuthSessionCacheTestOverride(enabled: boolean | null): void {
-  authSessionCacheTestOverride = enabled;
-  invalidateAuthSessionCache();
-}
-
-export function onAuthSessionCacheInvalidate(
-  listener: (userId?: number) => void,
-): () => void {
-  authSessionInvalidationListeners.add(listener);
-  return () => {
-    authSessionInvalidationListeners.delete(listener);
-  };
-}
-
-export function invalidateAuthSessionCache(userId?: number): void {
+onAuthSessionCacheInvalidate((userId) => {
   authSessionCacheEpoch += 1;
   if (userId == null) {
     authSessionCache.clear();
@@ -79,10 +72,7 @@ export function invalidateAuthSessionCache(userId?: number): void {
       if (key.startsWith(`${userId}:`)) inFlightAuthSessionLoads.delete(key);
     }
   }
-  for (const listener of Array.from(authSessionInvalidationListeners)) {
-    listener(userId);
-  }
-}
+});
 
 onBridgeEvent((event) => {
   if (

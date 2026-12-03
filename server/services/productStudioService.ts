@@ -37,7 +37,7 @@ import { mysqlCodeFrom } from "@shared/errorMap.ar";
 import { evaluateStagingRetention, loadR2GcDeletionAuthorization, resolveR2GcMode } from "../lib/imageStore/r2RetentionPolicy";
 import { studioObjectRoot } from "../lib/imageStore/tenantNamespace";
 import { canCrossBranches } from "../lib/branchAuthority";
-import { invalidateAuthSessionCache } from "../auth/session";
+import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
 import { evictUserRealtimeStreams } from "../realtime";
 import { utcDayStart, utcNextDayStart } from "./businessDay";
 import { createAppNotification } from "./appNotificationService";

@@ -88,15 +88,20 @@ export function selectJsonBodyLimitForTrpcPath(path: string): "10mb" | "4mb" | "
  */
 export function applyBodyParsers(app: Express): void {
   const json10mb = express.json({ limit: "10mb" });
-  const json4mb = express.json({ limit: "4mb" });
-  const json3mb = express.json({ limit: "3mb" });
   const json1mb = express.json({ limit: "1mb" });
   const urlencoded1mb = express.urlencoded({ limit: "1mb", extended: true });
-  const elevatedJsonParsers = {
-    "10mb": json10mb,
-    "4mb": json4mb,
-    "3mb": json3mb,
-  } as const;
+  const elevatedJsonParsers = new Map<
+    "10mb" | "4mb" | "3mb",
+    ReturnType<typeof express.json>
+  >([["10mb", json10mb]]);
+  const getElevatedJsonParser = (elevatedLimit: "10mb" | "4mb" | "3mb") => {
+    let parser = elevatedJsonParsers.get(elevatedLimit);
+    if (!parser) {
+      parser = express.json({ limit: elevatedLimit });
+      elevatedJsonParsers.set(elevatedLimit, parser);
+    }
+    return parser;
+  };
 
   // حجم الجسم: ١mb افتراضياً لكل المسارات (سطح هجوم DoS أصغر على /auth.login وغيرها).
   // الاستثناء الوحيد: /api/print/raw يرفع لـ١٠mb لأن العميل يرسل raster ESC/POS كبير
@@ -108,7 +113,7 @@ export function applyBodyParsers(app: Express): void {
   app.use("/api/trpc", (req, res, next) => {
     const elevatedLimit = selectJsonBodyLimitForTrpcPath(req.path);
     if (elevatedLimit) {
-      return elevatedJsonParsers[elevatedLimit](req, res, next);
+      return getElevatedJsonParser(elevatedLimit)(req, res, next);
     }
     next();
   });

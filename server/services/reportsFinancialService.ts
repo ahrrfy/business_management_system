@@ -238,14 +238,7 @@ export async function plSnapshot(
     ? sql`AND COALESCE(jl.branchId, je.branchId) = ${branchId}`
     : sql``;
 
-  const [
-    aeScanRes,
-    exRowsRes,
-    voucherActivity,
-    prRes,
-    manualPlRes,
-    consignmentCogsVal,
-  ] = await Promise.all([
+  const headPlQueries = Promise.all([
     db.execute(sql`
       SELECT
         CAST(COALESCE(SUM(CASE
@@ -294,32 +287,51 @@ export async function plSnapshot(
       ORDER BY SUM(e.amount) DESC
     `),
     readLegacyVoucherActivity(db, from, to, branchId),
-    db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.amount), 0) AS CHAR) AS amount
-      FROM payrollAccountingEvents pae
-      INNER JOIN accountingEntries ae ON ae.id = pae.accountingEntryId
-      WHERE pae.payrollAccountingEventKind IN (
-        'ACCRUAL', 'ACCRUAL_REVERSAL', 'EOS_SETTLEMENT', 'EOS_SETTLEMENT_REVERSAL'
-      )
-        AND ae.entryType = 'ADJUST'
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
-    db.execute(sql`
-      SELECT
-        jl.role AS role,
-        CAST(COALESCE(SUM(jl.debit), 0) AS CHAR) AS debit,
-        CAST(COALESCE(SUM(jl.credit), 0) AS CHAR) AS credit
-      FROM journalLines jl
-      INNER JOIN journalEntries je ON je.id = jl.journalId
-      WHERE je.status = 'POSTED'
-        AND je.postingProfile = 'MANUAL_JOURNAL'
-        AND je.entryDate >= ${from} AND je.entryDate <= ${to}
-        ${branchJl}
-      GROUP BY jl.role
-    `),
-    readConsignmentCogs(db, from, to, branchId),
   ]);
+  void headPlQueries.catch(() => {});
+
+  let tailPlQueries!: Promise<[Awaited<ReturnType<typeof db.execute>>, Awaited<ReturnType<typeof readConsignmentCogs>>]>;
+  const launchTailWithPayroll = <T>(prExec: Promise<T>): Promise<T> => {
+    tailPlQueries = Promise.all([
+      db.execute(sql`
+        SELECT
+          jl.role AS role,
+          CAST(COALESCE(SUM(jl.debit), 0) AS CHAR) AS debit,
+          CAST(COALESCE(SUM(jl.credit), 0) AS CHAR) AS credit
+        FROM journalLines jl
+        INNER JOIN journalEntries je ON je.id = jl.journalId
+        WHERE je.status = 'POSTED'
+          AND je.postingProfile = 'MANUAL_JOURNAL'
+          AND je.entryDate >= ${from} AND je.entryDate <= ${to}
+          ${branchJl}
+        GROUP BY jl.role
+      `),
+      readConsignmentCogs(db, from, to, branchId),
+    ]);
+    void tailPlQueries.catch(() => {});
+    return prExec;
+  };
+
+  const pr = rowsOf(
+    await launchTailWithPayroll(
+      db.execute(sql`
+        SELECT CAST(COALESCE(SUM(ae.amount), 0) AS CHAR) AS amount
+        FROM payrollAccountingEvents pae
+        INNER JOIN accountingEntries ae ON ae.id = pae.accountingEntryId
+        WHERE pae.payrollAccountingEventKind IN (
+          'ACCRUAL', 'ACCRUAL_REVERSAL', 'EOS_SETTLEMENT', 'EOS_SETTLEMENT_REVERSAL'
+        )
+          AND ae.entryType = 'ADJUST'
+          AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
+          ${branchAe}
+      `),
+    ),
+  )[0] ?? { amount: "0" };
+
+  const [
+    [aeScanRes, exRowsRes, voucherActivity],
+    [manualPlRes, consignmentCogsVal],
+  ] = await Promise.all([headPlQueries, tailPlQueries]);
 
   const aeSummary = rowsOf(aeScanRes)[0] ?? {};
   const rc = {
@@ -328,8 +340,9 @@ export async function plSnapshot(
   };
   const exRows = rowsOf(exRowsRes);
   const voucherExpenseRows = voucherActivity.expenseLines;
-  const pr = rowsOf(prRes)[0] ?? { amount: "0" };
-  const sl = { amount: String(aeSummary.stockLoss ?? "0") };
+  const sl = rowsOf([[{ amount: String(aeSummary.stockLoss ?? "0") }]])[0] ?? {
+    amount: "0",
+  };
   const prl = { amount: String(aeSummary.purchRetLanded ?? "0") };
   const prv = { amount: String(aeSummary.purchRetPriceVar ?? "0") };
   const dpl = { amount: String(aeSummary.assetDispPl ?? "0") };

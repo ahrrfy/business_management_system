@@ -176,11 +176,14 @@ export async function getRecentMovements(
         )
         AND r.branchId = ${scope.actorBranchId}
         AND (r.createdBy IS NULL OR r.createdBy <> ${scope.userId})
-        AND NOT EXISTS (
-          SELECT 1
-          FROM shifts s_bc
-          WHERE s_bc.id = r.shiftId
-            AND s_bc.userId = ${scope.userId}
+        AND (
+          r.shiftId IS NULL
+          OR EXISTS (
+            SELECT 1
+            FROM shifts s
+            WHERE s.id = r.shiftId
+              AND (s.userId IS NULL OR s.userId <> ${scope.userId})
+          )
         )
         AND EXISTS (
           SELECT 1

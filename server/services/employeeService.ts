@@ -10,7 +10,7 @@ import { branches, employees, employeeTerminations, employeeTransfers, hrDeviceU
 // اليوم التجاريّ ببغداد لا UTC: عند الواحدة ليلاً يكون تاريخ UTC هو **أمس**، فيُحدّ الربط
 // بيومٍ سابقٍ ويضيع يومُ الإنهاء نفسه — وهو عين ما جاء هذا التغيير لينقذه.
 import { baghdadToday } from "./businessDay";
-import { invalidateAuthSessionCache } from "../auth/session";
+import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
 import type { Tx } from "../db";
 import { enqueuePostCommit, requireDb, withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { toDbMoney } from "./money";

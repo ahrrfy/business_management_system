@@ -808,6 +808,7 @@ export const UNIT_TEST_FILES: string[] = [
   "client/src/pages/__tests__/HrRemediation.test.tsx",
   "server/routers/__tests__/hrRemediationRouterAuthority.unit.test.ts",
   "client/src/pages/__tests__/hrAdvancesTerminationRemediationUi.test.tsx",
+  "server/services/__tests__/treasuryAndSqlHotPaths.unit.test.ts",
 ];
 
 export default defineConfig({

@@ -15,19 +15,21 @@ import {
 } from "@shared/atomicPermissions";
 import type { User } from "../drizzle/schema";
 import type { NativeClientId } from "./auth/deviceProof";
-import * as sessionModule from "./auth/session";
 import { getSessionContext } from "./auth/session";
+import {
+  isAuthSessionCacheEnabled,
+  onAuthSessionCacheInvalidate,
+} from "./auth/sessionCacheHooks";
 import * as roleModule from "./services/roleService";
 import { loadActiveCustomRole } from "./services/roleService";
 
-type SessionCacheHooks = {
-  isAuthSessionCacheEnabled?: () => boolean;
-  onAuthSessionCacheInvalidate?: (cb: (userId?: number) => void) => () => void;
-};
 type RoleCacheHooks = {
   onRolePolicyCacheInvalidate?: (cb: (roleId?: number) => void) => () => void;
 };
-const sessionCacheHooks = sessionModule as unknown as Record<string, unknown> as SessionCacheHooks;
+const sessionCacheHooks = {
+  isAuthSessionCacheEnabled,
+  onAuthSessionCacheInvalidate,
+};
 const roleCacheHooks = roleModule as unknown as Record<string, unknown> as RoleCacheHooks;
 import {
   buildOperationPolicyFromLegacy,
@@ -292,8 +294,31 @@ export async function resolveCustomRole(user: AuthUser): Promise<void> {
     Boolean(checkEnabled?.()) &&
     Number.isSafeInteger(user.id) &&
     user.id > 0;
+  const preloadedRole = user.customRoleId
+    ? await loadActiveCustomRole(user.customRoleId)
+    : undefined;
   const cacheKey = canCache
-    ? `${user.id}:${user.role ?? ""}:${user.customRoleId ?? "builtin"}:${user.operationPolicyRevision ?? 0}`
+    ? JSON.stringify([
+        user.id,
+        user.role ?? "",
+        user.customRoleId ?? null,
+        user.operationPolicyRevision ?? 0,
+        user.operationPolicy ?? null,
+        user.permissionsOverride ?? null,
+        user.atomicPermissions ?? null,
+        user.operationalCaps ?? null,
+        preloadedRole
+          ? [
+              preloadedRole.id,
+              preloadedRole.baseRole,
+              preloadedRole.operationPolicyRevision ?? 0,
+              preloadedRole.operationPolicy ?? null,
+              preloadedRole.permissions ?? null,
+              preloadedRole.atomicPermissions ?? null,
+              preloadedRole.operationalCaps ?? null,
+            ]
+          : null,
+      ])
     : "";
   if (canCache) {
     const cached = resolvedAuthPolicyCache.get(cacheKey);
@@ -305,7 +330,7 @@ export async function resolveCustomRole(user: AuthUser): Promise<void> {
     }
   }
   const startEpoch = resolvedAuthPolicyEpoch;
-  await resolveCustomRoleUncached(user);
+  await resolveCustomRoleUncached(user, preloadedRole);
   if (canCache && resolvedAuthPolicyEpoch === startEpoch) {
     resolvedAuthPolicyCache.delete(cacheKey);
     resolvedAuthPolicyCache.set(cacheKey, {
@@ -321,7 +346,10 @@ export async function resolveCustomRole(user: AuthUser): Promise<void> {
   }
 }
 
-async function resolveCustomRoleUncached(user: AuthUser): Promise<void> {
+async function resolveCustomRoleUncached(
+  user: AuthUser,
+  preloadedRole?: Awaited<ReturnType<typeof loadActiveCustomRole>>,
+): Promise<void> {
   const legacyIndividual = {
     permissionsOverride: user.permissionsOverride as PermissionMap | null,
     atomicPermissions: user.atomicPermissions as AtomicPermissionsMap | null,
@@ -405,7 +433,10 @@ async function resolveCustomRoleUncached(user: AuthUser): Promise<void> {
       );
     return;
   }
-  const role = await loadActiveCustomRole(user.customRoleId);
+  const role =
+    preloadedRole !== undefined
+      ? preloadedRole
+      : await loadActiveCustomRole(user.customRoleId);
   if (!role) {
     // ش٢ — إغلاق الفشل المفتوح: كان دورٌ مخصّص معطَّل/محذوف يُبقي baseRole المخزَّن (users.role)
     // ساري المفعول — وقد يكون «cashier» الكامل ⇒ الحساب يستعيد الأقسام الثلاثة صامتاً (تسريب
