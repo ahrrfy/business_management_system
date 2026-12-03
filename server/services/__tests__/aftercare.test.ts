@@ -925,12 +925,16 @@ describe("aftercare real document, stock, custody and fee integration", () => {
       },
       MAKER,
     );
-    expect(
-      await db()
-        .select()
-        .from(s.invoiceItems)
-        .where(eq(s.invoiceItems.invoiceId, delivered.invoiceId)),
-    ).toHaveLength(0);
+    const deliveredItems = await db()
+      .select()
+      .from(s.invoiceItems)
+      .where(eq(s.invoiceItems.invoiceId, delivered.invoiceId));
+    expect(deliveredItems).toHaveLength(1);
+    expect(deliveredItems[0]).toMatchObject({
+      variantId: null,
+      workOrderId: order.workOrderId,
+      productNameSnapshot: "تصميم خدمي بمخرجين",
+    });
     const sourceState = async () => ({
       workOrder: await db()
         .select()

@@ -99,6 +99,7 @@ export async function lockAftercareSourceTx(
     .where(eq(invoiceItems.invoiceId, invoice.id))
     .orderBy(invoiceItems.id)
     .for("update");
+  const hasStockedItems = items.some((item) => item.variantId != null);
   // Recheck the true backlink after obtaining the source mutex; the discovery read
   // above must not take a shared WO lock before upgrading it to FOR UPDATE.
   if (orderSource) {
@@ -109,7 +110,7 @@ export async function lockAftercareSourceTx(
       .limit(2)
       .for("share");
     if (
-      (input.invoiceId != null || !items.length) &&
+      (input.invoiceId != null || !hasStockedItems) &&
       (linkedOrders.length !== 1 || linkedOrders[0].id !== orderSource.id)
     )
       throw fulfillmentError(
@@ -118,7 +119,7 @@ export async function lockAftercareSourceTx(
       );
   }
   const pureWorkOrder =
-    !items.length &&
+    !hasStockedItems &&
     orderSource?.baseVariantId == null &&
     orderSource?.invoiceId === invoice.id &&
     invoice.sourceType === "WORKORDER"

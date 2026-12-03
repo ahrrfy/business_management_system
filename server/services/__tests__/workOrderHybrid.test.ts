@@ -91,9 +91,13 @@ describe("تسليم أمر خدمة خالص (بلا منتج أساس) — ك�
     const inv = (await db().select().from(s.invoices).where(eq(s.invoices.id, d.invoiceId)))[0];
     expect(inv.total).toBe("100.00");
     expect(inv.status).toBe("PAID");
-    // أمر خدمة ⇒ لا سطر مخزون (variantId NOT NULL يَمنع سطراً وهمياً).
+    // أمر خدمة مخصّص (0440): يتجسّد سطر فاتورة خدمي واحد بـvariantId=null مرتبط بأمر الشغل دون أي حركة مخزون.
     const items = await db().select().from(s.invoiceItems).where(eq(s.invoiceItems.invoiceId, d.invoiceId));
-    expect(items).toHaveLength(0);
+    expect(items).toHaveLength(1);
+    expect(items[0].variantId).toBeNull();
+    expect(items[0].workOrderId).toBe(wo.workOrderId);
+    expect(items[0].total).toBe("100.00");
+    expect(await db().select().from(s.inventoryMovements)).toHaveLength(0);
     // قيد SALE واحد بإيراد كامل.
     const sale = (await db().select().from(s.accountingEntries)).filter((e) => e.entryType === "SALE");
     expect(sale).toHaveLength(1);

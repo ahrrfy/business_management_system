@@ -34,6 +34,15 @@ describe("RBAC Cost, Margin, Profit & Printout Redaction (RBAC-01..RBAC-10)", ()
     expect(() =>
       assertOperationAuthorized(legacyCustomRoleUser, "production.recipes.listForImport"),
     ).toThrow();
+    expect(() =>
+      assertOperationAuthorized(legacyCustomRoleUser, "catalog.forPurchase"),
+    ).toThrow();
+    expect(() =>
+      assertOperationAuthorized(
+        { role: "purchasing", isOwner: false, operationPolicyEnabled: false },
+        "catalog.forPurchase",
+      ),
+    ).not.toThrow();
   });
 
   it("RBAC-01: blocks custom roles based on manager when no operationPolicy grants cost visibility", () => {

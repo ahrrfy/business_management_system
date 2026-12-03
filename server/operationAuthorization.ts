@@ -64,12 +64,28 @@ export function canonicalOperationAllowed(user: OperationUser, path: string): bo
     && operationDecision(user, path).allowed;
 }
 
+const PURCHASE_OR_REDACTED_ROLE_GATED_PATHS = new Set([
+  "catalog.forPurchase",
+  "printPricing.estimate",
+  "printPricing.settings",
+]);
+
 /** Reserved authorities keep their own guard; a new unclassified path fails closed. */
 export function assertOperationAuthorized(user: OperationUser | null | undefined, path: string): void {
   if (!user || user.isOwner === true) return;
   const operation = getOperationPermission(path);
   if (!hasOperationPolicy(user)) {
-    if (operation?.requiresCostVisibility) {
+    const customHolder = user as {
+      customRoleId?: number | null;
+      customRoleKey?: string | null;
+    };
+    const isCustomRole =
+      (typeof customHolder.customRoleId === "number" && customHolder.customRoleId > 0) ||
+      Boolean(customHolder.customRoleKey);
+    if (
+      operation?.requiresCostVisibility &&
+      (isCustomRole || !PURCHASE_OR_REDACTED_ROLE_GATED_PATHS.has(path))
+    ) {
       assertCostAuthorized(user);
     }
     return;

@@ -208,7 +208,7 @@ describe("طابور الفرع", () => {
     expect(numbers(await tech.workOrders.list({ unassignedOnly: true }))).toEqual(["WO-HIND"]);
 
     // 5. يبدأ التنفيذ، يغير إشارة المرحلة (الكانبان)، ويجهز الطلب للتسليم
-    await tech.workOrders.start({ workOrderId: saraRow.id });
+    await tech.workOrders.start({ workOrderId: saraRow.id, confirmZeroMaterials: true });
     await tech.workOrders.setKanbanState({ workOrderId: saraRow.id, kanbanState: "READY" });
     await tech.workOrders.markReady({ workOrderId: saraRow.id });
 
