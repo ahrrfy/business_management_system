@@ -123,6 +123,9 @@ export function voucherFinancialEffect(row: VoucherActivityRow): {
     row.returnSettlement ||
     row.accrualSettlement ||
     row.charitySettlement ||
+    row.payrollSettlement ||
+    row.postingProfile === "PAYMENT_OUT_PAYROLL_NET" ||
+    row.postingProfile === "PAYMENT_IN_PAYROLL_NET_RETURN" ||
     isHrBalanceSheetMovement(row)
   )
     return zero;

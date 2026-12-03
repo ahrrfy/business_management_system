@@ -24,7 +24,10 @@ import { requireDb } from "../services/tx";
 import * as loanSvc from "../services/employeeLoanService";
 import { getEmployeeAdvanceCapacity } from "../services/employeeAdvanceCapacityService";
 import { baghdadToday } from "../services/businessDay";
-import { activeEmployeeSalaryPaidAtSql } from "../services/payroll/queries";
+import {
+  activeEmployeeSalaryPaidAtSql,
+  listActivePayrollNotificationRecipients,
+} from "../services/payroll/queries";
 import { readLockedPenaltyBreakdownsTx } from "../services/payroll/penaltyRead";
 import { listHistoricalAttendanceCandidates } from "../services/hr/payrollHistoricalAttendanceCandidates";
 import { attestHistoricalAttendanceExemption } from "../services/hr/payrollHistoricalAttendanceCorrection";
@@ -110,12 +113,8 @@ function blockedAdvanceCapacity(
 }
 
 async function notifyPayrollUsers(runId: number, periodValue: string, stage: "approved" | "paid", actorName?: string | null) {
-  const recipients = await requireDb()
-    .select({ employeeId: payrollItems.employeeId, userId: employees.userId })
-    .from(payrollItems)
-    .innerJoin(employees, eq(payrollItems.employeeId, employees.id))
-    .where(eq(payrollItems.runId, runId));
-  await Promise.all(recipients.filter((row) => row.userId != null).map((row) =>
+  const recipients = await listActivePayrollNotificationRecipients(runId, stage);
+  await Promise.all(recipients.map((row) =>
     createAppNotification({
       userId: Number(row.userId),
       kind: "PAYROLL_READY",

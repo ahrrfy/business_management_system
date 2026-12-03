@@ -71,33 +71,81 @@ export async function listRuns() {
     .select()
     .from(payrollRuns)
     .orderBy(desc(payrollRuns.period), desc(payrollRuns.id));
-  const payments = await db
-    .select({
-      event: payrollAccountingEvents,
-      amount: accountingEntries.amount,
-      receiptAmount: receipts.amount,
-      receipt: receipts,
-      receiptStatus: receipts.status,
-    })
-    .from(payrollAccountingEvents)
-    .innerJoin(
-      payrollRuns,
-      and(
-        eq(payrollAccountingEvents.runId, payrollRuns.id),
-        eq(payrollAccountingEvents.revisionNo, payrollRuns.revisionNo),
+  const [payments, allItems, revEvents, revObligations] = await Promise.all([
+    db
+      .select({
+        event: payrollAccountingEvents,
+        amount: accountingEntries.amount,
+        receiptAmount: receipts.amount,
+        receipt: receipts,
+        receiptStatus: receipts.status,
+      })
+      .from(payrollAccountingEvents)
+      .innerJoin(
+        payrollRuns,
+        and(
+          eq(payrollAccountingEvents.runId, payrollRuns.id),
+          eq(payrollAccountingEvents.revisionNo, payrollRuns.revisionNo),
+        ),
+      )
+      .innerJoin(
+        accountingEntries,
+        eq(payrollAccountingEvents.accountingEntryId, accountingEntries.id),
+      )
+      .leftJoin(receipts, eq(payrollAccountingEvents.receiptId, receipts.id))
+      .where(
+        and(
+          eq(payrollAccountingEvents.eventKind, "SALARY_PAYMENT"),
+          sql`NOT EXISTS (SELECT 1 FROM payrollAccountingEvents reversed WHERE reversed.reversalOfId = ${payrollAccountingEvents.id})`,
+        ),
       ),
-    )
-    .innerJoin(
-      accountingEntries,
-      eq(payrollAccountingEvents.accountingEntryId, accountingEntries.id),
-    )
-    .leftJoin(receipts, eq(payrollAccountingEvents.receiptId, receipts.id))
-    .where(
-      and(
-        eq(payrollAccountingEvents.eventKind, "SALARY_PAYMENT"),
-        sql`NOT EXISTS (SELECT 1 FROM payrollAccountingEvents reversed WHERE reversed.reversalOfId = ${payrollAccountingEvents.id})`,
+    db
+      .select()
+      .from(payrollItems)
+      .innerJoin(
+        payrollRuns,
+        and(
+          eq(payrollItems.runId, payrollRuns.id),
+          eq(payrollItems.revisionNo, payrollRuns.revisionNo),
+        ),
       ),
-    );
+    db
+      .select({
+        runId: payrollAccountingEvents.runId,
+        revisionNo: payrollAccountingEvents.revisionNo,
+        sourceKey: payrollAccountingEvents.sourceKey,
+      })
+      .from(payrollAccountingEvents)
+      .where(eq(payrollAccountingEvents.eventKind, "ACCRUAL_REVERSAL")),
+    db
+      .select({
+        runId: payrollObligations.runId,
+        revisionNo: payrollObligations.revisionNo,
+        itemId: payrollObligations.itemId,
+        status: payrollObligations.status,
+      })
+      .from(payrollObligations),
+  ]);
+
+  const reversedKeys = new Set(revEvents.map((ev) => ev.sourceKey));
+  const obsByItem = new Map<string, string[]>();
+  for (const ob of revObligations) {
+    if (ob.runId == null || ob.itemId == null) continue;
+    const k = `${Number(ob.runId)}:${Number(ob.revisionNo)}:${Number(ob.itemId)}`;
+    const arr = obsByItem.get(k) ?? [];
+    arr.push(ob.status);
+    obsByItem.set(k, arr);
+  }
+
+  const itemsByRun = new Map<number, Array<typeof payrollItems.$inferSelect>>();
+  for (const joined of allItems) {
+    const it = joined.payrollItems;
+    const rid = Number(it.runId);
+    const list = itemsByRun.get(rid) ?? [];
+    list.push(it);
+    itemsByRun.set(rid, list);
+  }
+
   return rows.map((run) => {
     const active = payments
       .filter((row) => row.event.runId === run.id)
@@ -117,8 +165,123 @@ export async function listRuns() {
           (row.event.receiptId == null && evidence != null)
         );
       });
+
+    const revNo = Number(run.revisionNo);
+    const runItems = itemsByRun.get(Number(run.id)) ?? [];
+    const activeItems = runItems.filter((it) => {
+      const k = `${Number(run.id)}:${revNo}:${Number(it.id)}`;
+      const statuses = obsByItem.get(k) ?? [];
+      const reversed =
+        reversedKeys.has(`PAYROLL:ACCRUAL-REV:${k}`) ||
+        (statuses.length > 0 && statuses.every((st) => st === "REVERSED"));
+      return !reversed;
+    });
+
+    const hasItems = runItems.length > 0;
+    const itemGross = (it: typeof payrollItems.$inferSelect) =>
+      Number(it.snapshotVersion ?? 2) >= 3
+        ? money(it.gross)
+            .plus(money(it.spotBonus ?? 0))
+            .plus(money(it.leaveEncashment ?? 0))
+        : money(it.gross);
+
     return {
       ...run,
+      activeEmployeeCount:
+        run.status === "cancelled"
+          ? 0
+          : hasItems
+            ? new Set(activeItems.map((it) => Number(it.employeeId))).size
+            : Number(run.employeeCount),
+      activeTotalGross:
+        run.status === "cancelled"
+          ? "0.00"
+          : hasItems
+            ? activeItems
+                .reduce((s, it) => s.plus(itemGross(it)), money(0))
+                .toFixed(2)
+            : money(run.totalGross).toFixed(2),
+      activeTotalOvertime:
+        run.status === "cancelled"
+          ? "0.00"
+          : hasItems
+            ? activeItems
+                .reduce((s, it) => s.plus(money(it.overtime)), money(0))
+                .toFixed(2)
+            : money(run.totalOvertime).toFixed(2),
+      activeTotalCommission:
+        run.status === "cancelled"
+          ? "0.00"
+          : hasItems
+            ? activeItems
+                .reduce((s, it) => s.plus(money(it.commission)), money(0))
+                .toFixed(2)
+            : money(run.totalCommission).toFixed(2),
+      activeTotalDeductions:
+        run.status === "cancelled"
+          ? "0.00"
+          : hasItems
+            ? activeItems
+                .reduce((s, it) => s.plus(money(it.deductions)), money(0))
+                .toFixed(2)
+            : money(run.totalDeductions).toFixed(2),
+      activeTotalAdvanceDeduction:
+        run.status === "cancelled"
+          ? "0.00"
+          : hasItems
+            ? activeItems
+                .reduce((s, it) => s.plus(money(it.advanceDeduction)), money(0))
+                .toFixed(2)
+            : "0.00",
+      activeTotalNet:
+        run.status === "cancelled"
+          ? "0.00"
+          : hasItems
+            ? activeItems
+                .reduce((s, it) => s.plus(money(it.net)), money(0))
+                .toFixed(2)
+            : money(run.totalNet).toFixed(2),
+      activeTotalIncomeTax:
+        run.status === "cancelled"
+          ? "0.00"
+          : hasItems
+            ? activeItems
+                .reduce((s, it) => s.plus(money(it.incomeTax)), money(0))
+                .toFixed(2)
+            : money(run.totalIncomeTax).toFixed(2),
+      activeTotalSocialSecurityEmployee:
+        run.status === "cancelled"
+          ? "0.00"
+          : hasItems
+            ? activeItems
+                .reduce(
+                  (s, it) => s.plus(money(it.socialSecurityEmployee)),
+                  money(0),
+                )
+                .toFixed(2)
+            : money(run.totalSocialSecurityEmployee).toFixed(2),
+      activeTotalSocialSecurityEmployer:
+        run.status === "cancelled"
+          ? "0.00"
+          : hasItems
+            ? activeItems
+                .reduce(
+                  (s, it) => s.plus(money(it.socialSecurityEmployer)),
+                  money(0),
+                )
+                .toFixed(2)
+            : money(run.totalSocialSecurityEmployer).toFixed(2),
+      activeTotalEndOfServiceAccrual:
+        run.status === "cancelled"
+          ? "0.00"
+          : hasItems
+            ? activeItems
+                .reduce(
+                  (s, it) => s.plus(money(it.endOfServiceAccrual)),
+                  money(0),
+                )
+                .toFixed(2)
+            : money(run.totalEndOfServiceAccrual).toFixed(2),
       totalActualSalaryPaid: active
         .reduce((sum, row) => sum.plus(money(row.amount)), money(0))
         .toFixed(2),
@@ -206,14 +369,85 @@ export async function getRun(id: number) {
         .map((event) => Number(event.reversalOfId)),
     );
     const penaltyBreakdowns = await readLockedPenaltyBreakdownsTx(tx, [run], items.map((item) => Number(item.id)));
+    const activeRevision = Number(run.revisionNo);
+    const reversedSourceKeys = new Set(
+      accountingEvents
+        .filter(
+          (event) =>
+            event.eventKind === "ACCRUAL_REVERSAL" &&
+            Number(event.revisionNo) === activeRevision,
+        )
+        .map((event) => event.sourceKey),
+    );
+    const obligationsByItem = new Map<number, typeof obligations>();
+    for (const ob of obligations) {
+      if (ob.itemId == null || Number(ob.revisionNo) !== activeRevision) continue;
+      const list = obligationsByItem.get(Number(ob.itemId)) ?? [];
+      list.push(ob);
+      obligationsByItem.set(Number(ob.itemId), list);
+    }
+    const mappedItems = items.map((it) => {
+      const penalty = penaltyBreakdowns.get(Number(it.id));
+      const itemObs = obligationsByItem.get(Number(it.id)) ?? [];
+      const isReversed =
+        Number(it.revisionNo) !== activeRevision ||
+        reversedSourceKeys.has(
+          `PAYROLL:ACCRUAL-REV:${Number(run.id)}:${activeRevision}:${Number(it.id)}`,
+        ) ||
+        (itemObs.length > 0 && itemObs.every((o) => o.status === "REVERSED"));
+      return {
+        ...it,
+        isReversed,
+        employeeName: fullEmployeeName(it),
+        penaltyDeduction:
+          penalty?.penaltyDeduction ??
+          (it.penaltySnapshotComplete ? "0.00" : null),
+        penaltyLines: penalty?.penaltyLines ?? [],
+      };
+    });
+    const activeItems = mappedItems.filter((it) => !it.isReversed);
+    const itemGross = (it: (typeof mappedItems)[number]) =>
+      Number(it.snapshotVersion ?? 2) >= 3
+        ? money(it.gross)
+            .plus(money(it.spotBonus ?? 0))
+            .plus(money(it.leaveEncashment ?? 0))
+        : money(it.gross);
     return {
       ...run,
-      items: items.map((it) => {
-        const penalty = penaltyBreakdowns.get(Number(it.id));
-        return { ...it, employeeName: fullEmployeeName(it),
-          penaltyDeduction: penalty?.penaltyDeduction ?? (it.penaltySnapshotComplete ? "0.00" : null),
-          penaltyLines: penalty?.penaltyLines ?? [] };
-      }),
+      items: mappedItems,
+      activeTotals: {
+        employeeCount: new Set(activeItems.map((it) => Number(it.employeeId))).size,
+        totalGross: activeItems
+          .reduce((s, it) => s.plus(itemGross(it)), money(0))
+          .toFixed(2),
+        totalOvertime: activeItems
+          .reduce((s, it) => s.plus(money(it.overtime)), money(0))
+          .toFixed(2),
+        totalCommission: activeItems
+          .reduce((s, it) => s.plus(money(it.commission)), money(0))
+          .toFixed(2),
+        totalDeductions: activeItems
+          .reduce((s, it) => s.plus(money(it.deductions)), money(0))
+          .toFixed(2),
+        totalAdvanceDeduction: activeItems
+          .reduce((s, it) => s.plus(money(it.advanceDeduction)), money(0))
+          .toFixed(2),
+        totalNet: activeItems
+          .reduce((s, it) => s.plus(money(it.net)), money(0))
+          .toFixed(2),
+        totalIncomeTax: activeItems
+          .reduce((s, it) => s.plus(money(it.incomeTax)), money(0))
+          .toFixed(2),
+        totalSocialSecurityEmployee: activeItems
+          .reduce((s, it) => s.plus(money(it.socialSecurityEmployee)), money(0))
+          .toFixed(2),
+        totalSocialSecurityEmployer: activeItems
+          .reduce((s, it) => s.plus(money(it.socialSecurityEmployer)), money(0))
+          .toFixed(2),
+        totalEndOfServiceAccrual: activeItems
+          .reduce((s, it) => s.plus(money(it.endOfServiceAccrual)), money(0))
+          .toFixed(2),
+      },
       obligations,
       accountingEvents,
       employeePaymentSnapshots: salaryPayments.map((payment) => {
@@ -271,7 +505,10 @@ export async function getPayrollFinancialLedger(input?: { period?: string }) {
   const filters = [
     inArray(payrollAccountingEvents.eventKind, [...FINANCIAL_MOVEMENT_KINDS]),
     input?.period
-      ? sql`DATE_FORMAT(COALESCE(${receipts.voucherDate}, ${receipts.createdAt}, ${payrollAccountingEvents.occurredAt}), '%Y-%m') = ${input.period}`
+      ? sql`(
+          ${payrollRuns.period} = ${input.period}
+          OR DATE_FORMAT(COALESCE(${receipts.voucherDate}, ${receipts.createdAt}, ${payrollAccountingEvents.occurredAt}), '%Y-%m') = ${input.period}
+        )`
       : undefined,
   ].filter(Boolean) as ReturnType<typeof eq>[];
   const rows = await db
@@ -435,8 +672,82 @@ export async function listMyPayslips(userId: number) {
       and(
         eq(payrollItems.employeeId, emp.id),
         inArray(payrollRuns.status, ["approved", "paid"]),
+        sql`NOT EXISTS (
+          SELECT 1 FROM \`payrollAccountingEvents\` rev
+          WHERE rev.\`runId\` = ${payrollRuns.id}
+            AND rev.\`revisionNo\` = ${payrollRuns.revisionNo}
+            AND rev.\`payrollAccountingEventKind\` = 'ACCRUAL_REVERSAL'
+            AND rev.\`sourceKey\` = CONCAT('PAYROLL:ACCRUAL-REV:', ${payrollRuns.id}, ':', ${payrollRuns.revisionNo}, ':', ${payrollItems.id})
+        )`,
       ),
     )
     .orderBy(desc(payrollRuns.period), desc(payrollRuns.id))
     .limit(24);
+}
+
+/**
+ * المستفيدون النشطون الفعليون لإشعارات اعتماد/صرف المسيّر (يستبعد البنود المعكوسة
+ * والموظفين المنتهية خدمتهم والحسابات المعطلة).
+ */
+export async function listActivePayrollNotificationRecipients(
+  runId: number,
+  stage: "approved" | "paid",
+): Promise<Array<{ employeeId: number; userId: number }>> {
+  const db = requireDb();
+  const rows = await db
+    .select({
+      itemId: payrollItems.id,
+      employeeId: payrollItems.employeeId,
+      userId: employees.userId,
+      net: payrollItems.net,
+    })
+    .from(payrollItems)
+    .innerJoin(
+      payrollRuns,
+      and(
+        eq(payrollItems.runId, payrollRuns.id),
+        eq(payrollItems.revisionNo, payrollRuns.revisionNo),
+      ),
+    )
+    .innerJoin(employees, eq(payrollItems.employeeId, employees.id))
+    .innerJoin(users, eq(employees.userId, users.id))
+    .where(
+      and(
+        eq(payrollItems.runId, runId),
+        inArray(payrollRuns.status, ["approved", "paid"]),
+        eq(employees.isActive, true),
+        sql`${employees.employmentStatus} <> 'terminated'`,
+        eq(users.isActive, true),
+        sql`NOT EXISTS (
+          SELECT 1 FROM \`payrollAccountingEvents\` rev
+          WHERE rev.\`runId\` = ${payrollRuns.id}
+            AND rev.\`revisionNo\` = ${payrollRuns.revisionNo}
+            AND rev.\`payrollAccountingEventKind\` = 'ACCRUAL_REVERSAL'
+            AND rev.\`sourceKey\` = CONCAT('PAYROLL:ACCRUAL-REV:', ${payrollRuns.id}, ':', ${payrollRuns.revisionNo}, ':', ${payrollItems.id})
+        )`,
+        stage === "paid"
+          ? sql`(
+              ${payrollItems.net} <= 0
+              OR EXISTS (
+                SELECT 1 FROM \`payrollObligations\` ob
+                WHERE ob.\`runId\` = ${payrollRuns.id}
+                  AND ob.\`revisionNo\` = ${payrollRuns.revisionNo}
+                  AND ob.\`itemId\` = ${payrollItems.id}
+                  AND ob.\`payrollObligationKind\` = 'SALARY_NET'
+                  AND ob.\`payrollObligationStatus\` = 'SETTLED'
+              )
+            )`
+          : undefined,
+      ),
+    );
+
+  const byUser = new Map<number, { employeeId: number; userId: number }>();
+  for (const r of rows) {
+    if (r.userId == null) continue;
+    byUser.set(Number(r.userId), {
+      employeeId: Number(r.employeeId),
+      userId: Number(r.userId),
+    });
+  }
+  return Array.from(byUser.values());
 }

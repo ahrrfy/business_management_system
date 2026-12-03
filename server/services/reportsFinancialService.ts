@@ -371,7 +371,31 @@ export async function plSnapshot(
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'DIGITAL_WRITEOFF' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS digitalWriteoff,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%' OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%') THEN ae.cost ELSE 0 END), 0) AS CHAR) AS sadaqahCost,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'AFTERCARE_ISSUE:%' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS aftercareQualityCost,
-        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COST:%' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS fulfillmentExternalCost
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COST:%' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS fulfillmentExternalCost,
+        CAST(COALESCE(SUM(CASE
+          WHEN ae.entryType = 'ADJUST' AND (
+            ae.postingProfile = 'ADJUST_CUSTODY_RECOVERY'
+            OR (ae.postingProfile IS NULL AND (ae.dedupeKey LIKE 'CUSTODY_LOSS:%' OR ae.dedupeKey LIKE 'EXPIRED_ADVANCE_RECOVERY:%'))
+            OR (ae.postingProfile IS NULL AND ae.dedupeKey IS NULL AND (ae.notes LIKE 'تعويض عهدة %' OR ae.notes LIKE 'إثبات ذمة سلفة منتهية الشهر %'))
+          ) THEN ABS(ae.amount)
+          WHEN ae.entryType = 'ADJUST' AND (
+            ae.postingProfile = 'ADJUST_CUSTODY_RECOVERY_REVERSAL'
+            OR (ae.postingProfile IS NULL AND (ae.dedupeKey LIKE 'CUSTODY_LOSS_WAIVER:%' OR ae.dedupeKey LIKE 'EXPIRED_ADVANCE_RECOVERY_WAIVER:%'))
+            OR (ae.postingProfile IS NULL AND ae.dedupeKey IS NULL AND (ae.notes LIKE 'إعفاء تعويض عهدة %' OR ae.notes LIKE 'إلغاء تسوية سلفة منتهية %'))
+          ) THEN -ABS(ae.amount)
+          ELSE 0 END), 0) AS CHAR) AS custodyRecoveryNetRevenue,
+        CAST(COALESCE(SUM(CASE
+          WHEN ae.entryType = 'ADJUST'
+            AND (
+              ae.dedupeKey LIKE 'PAYROLL_RECEIVABLE_WAIVER:%'
+              OR (ae.dedupeKey IS NULL AND ae.notes LIKE 'إلغاء ذمة استرداد راتب مدفوع %')
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM payrollAccountingEvents pae_w
+              WHERE pae_w.accountingEntryId = ae.id
+            )
+          THEN ABS(ae.amount)
+          ELSE 0 END), 0) AS CHAR) AS payrollReceivableWaiver
       FROM accountingEntries ae
       LEFT JOIN invoices inv_ae ON inv_ae.id = ae.invoiceId
       WHERE ae.entryDate >= ${from} AND ae.entryDate <= ${to}
@@ -394,6 +418,7 @@ export async function plSnapshot(
     [
       Awaited<ReturnType<typeof db.execute>>,
       Awaited<ReturnType<typeof readConsignmentCogs>>,
+      Awaited<ReturnType<typeof db.execute>>,
       Awaited<ReturnType<typeof db.execute>>,
       Awaited<ReturnType<typeof db.execute>>,
       Awaited<ReturnType<typeof db.execute>>,
@@ -453,11 +478,40 @@ export async function plSnapshot(
           WHEN ae.entryType = 'PAYMENT_IN' THEN -ae.amount
           ELSE ae.amount
         END), 0) AS CHAR) AS amount
-        FROM cashVarianceCaseEvents cve
-        INNER JOIN cashVarianceCases cvc ON cvc.id = cve.caseId
+        FROM cashVarianceCases cvc
+        INNER JOIN cashVarianceCaseEvents cve ON cvc.id = cve.caseId
         INNER JOIN accountingEntries ae ON ae.id = cve.accountingEntryId
         WHERE cve.cashVarianceEventType = 'APPROVED'
           AND cve.cashVarianceCounterAccountRole = 'LOSSES'
+          AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
+          ${branchAe}
+      `),
+      // فروق تقريب صرف الرواتب النقدي (250 د.ع) وعكوسها حتى يتطابق LEGACY_DERIVED مع يومية ACTIVE.
+      db.execute(sql`
+        SELECT CAST(COALESCE(SUM(
+          CASE
+            WHEN pae.payrollAccountingEventKind = 'SALARY_PAYMENT' THEN
+              COALESCE(
+                CAST(JSON_UNQUOTE(JSON_EXTRACT(pae.settlementEvidence, '$.signedDifference')) AS DECIMAL(15,2)),
+                ae.amount - COALESCE((
+                  SELECT SUM(poa.amount) FROM payrollObligationAllocations poa
+                  WHERE poa.accountingEventId = pae.id AND poa.payrollAllocationDirection = 'APPLY'
+                ), ae.amount)
+              )
+            WHEN pae.payrollAccountingEventKind = 'SALARY_PAYMENT_RETURN' THEN
+              -COALESCE(
+                CAST(JSON_UNQUOTE(JSON_EXTRACT(pae.settlementEvidence, '$.signedDifference')) AS DECIMAL(15,2)),
+                ae.amount - COALESCE((
+                  SELECT SUM(poa.amount) FROM payrollObligationAllocations poa
+                  WHERE poa.accountingEventId = pae.id AND poa.payrollAllocationDirection = 'REVERSE'
+                ), ae.amount)
+              )
+            ELSE 0
+          END
+        ), 0) AS CHAR) AS amount
+        FROM payrollAccountingEvents pae
+        INNER JOIN accountingEntries ae ON ae.id = pae.accountingEntryId
+        WHERE pae.payrollAccountingEventKind IN ('SALARY_PAYMENT', 'SALARY_PAYMENT_RETURN')
           AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
           ${branchAe}
       `),
@@ -490,6 +544,7 @@ export async function plSnapshot(
       accrualExpenseRes,
       purchaseChargeRes,
       cashVarianceLossRes,
+      payrollCashRoundingRes,
     ],
   ] = await Promise.all([headPlQueries, tailPlQueries]);
 
@@ -547,6 +602,15 @@ export async function plSnapshot(
   const cashVarianceLossRow = rowsOf(cashVarianceLossRes)[0] ?? {
     amount: "0",
   };
+  const payrollCashRoundingRow = rowsOf(payrollCashRoundingRes)[0] ?? {
+    amount: "0",
+  };
+  const custodyRecoveryNetRevenue = money(
+    String(aeSummary.custodyRecoveryNetRevenue ?? "0"),
+  );
+  const payrollReceivableWaiverAmt = money(
+    String(aeSummary.payrollReceivableWaiver ?? "0"),
+  );
   const manualPlRows = rowsOf(manualPlRes) as Array<{
     role: string;
     debit: string;
@@ -607,6 +671,7 @@ export async function plSnapshot(
   const workOrderWasteAmount = money(woWasteRow.amount ?? 0);
 
   const revenue = money(rc.revenue ?? 0)
+    .plus(custodyRecoveryNetRevenue)
     .plus(voucherActivity.revenue)
     .plus(manualRevenue);
   const cogs = money(rc.cogs ?? 0)
@@ -700,6 +765,25 @@ export async function plSnapshot(
       amount: toDbMoney(payroll),
     });
     totalExpenses = totalExpenses.add(payroll);
+  }
+
+  if (!payrollReceivableWaiverAmt.isZero()) {
+    expenseLines.push({
+      key: "PAYROLL_RECEIVABLE_WAIVER",
+      label: "إعفاء ذمم استرداد رواتب",
+      amount: toDbMoney(payrollReceivableWaiverAmt),
+    });
+    totalExpenses = totalExpenses.add(payrollReceivableWaiverAmt);
+  }
+
+  const payrollCashRounding = money(payrollCashRoundingRow.amount ?? 0);
+  if (!payrollCashRounding.isZero()) {
+    expenseLines.push({
+      key: "CASH_ROUNDING_DIFF",
+      label: "فروق تقريب نقد الرواتب (250 د.ع)",
+      amount: toDbMoney(payrollCashRounding),
+    });
+    totalExpenses = totalExpenses.add(payrollCashRounding);
   }
 
   // خسائر المخزون (نثرية + تلف إنتاج) — سطر مستقلّ يضمن عدم تضخيم صافي الربح بإغفالها.
@@ -2008,12 +2092,35 @@ export async function getFinancialPosition(
   // اللقطة التسديد الجزئي والعكس بلا استنتاج من حالة المسيّر. ربط الدورة الحالية يمنع خلط دورات SHADOW.
   const payrollMode = rowsOf(
     await db.execute(sql`
-    SELECT mode, shadowCycleId AS cycleId FROM doubleEntrySettings WHERE id = 1 LIMIT 1
+    SELECT
+      des.mode AS mode,
+      des.shadowCycleId AS cycleId,
+      COALESCE(
+        (SELECT DATE_FORMAT(MIN(je_open.entryDate), '%Y-%m-%d')
+         FROM journalEntries je_open
+         WHERE je_open.cycleId = des.shadowCycleId
+           AND je_open.postingProfile = 'SHADOW_OPENING_V1'),
+        DATE_FORMAT(des.shadowStartedAt, '%Y-%m-%d')
+      ) AS cycleOpeningDate
+    FROM doubleEntrySettings des
+    WHERE des.id = 1
+    LIMIT 1
   `),
-  )[0] as { mode?: string; cycleId?: string | null } | undefined;
-  const payrollLiabilityRows =
+  )[0] as
+    | {
+        mode?: string;
+        cycleId?: string | null;
+        cycleOpeningDate?: string | null;
+      }
+    | undefined;
+  const usePayrollCycleJournal = Boolean(
     payrollMode?.cycleId &&
-    (payrollMode.mode === "ACTIVE" || payrollMode.mode === "SHADOW")
+      (payrollMode.mode === "ACTIVE" || payrollMode.mode === "SHADOW") &&
+      (!asOf ||
+        !payrollMode.cycleOpeningDate ||
+        asOf >= payrollMode.cycleOpeningDate),
+  );
+  const payrollLiabilityRows = usePayrollCycleJournal
       ? (rowsOf(
           await db.execute(sql`
         SELECT
@@ -2022,7 +2129,7 @@ export async function getFinancialPosition(
         FROM journalLines jl
         INNER JOIN journalEntries je ON je.id = jl.journalId
         WHERE je.status = 'POSTED'
-          AND je.cycleId = ${payrollMode.cycleId}
+          AND je.cycleId = ${payrollMode!.cycleId!}
           AND jl.role IN (
             'ACCRUED_SALARY', 'PAYROLL_TAX_PAYABLE',
             'SOCIAL_SECURITY_PAYABLE', 'EOS_PROVISION'
@@ -2050,7 +2157,22 @@ export async function getFinancialPosition(
                   WHERE reversal.payrollAccountingEventKind IN ('ACCRUAL_REVERSAL', 'EOS_SETTLEMENT_REVERSAL')
                     AND DATE(reversal.occurredAt) <= ${asOf}
                     AND (
-                      (po.runId IS NOT NULL AND reversal.runId = po.runId AND reversal.revisionNo = po.revisionNo)
+                      (
+                        po.runId IS NOT NULL
+                        AND reversal.runId = po.runId
+                        AND reversal.revisionNo = po.revisionNo
+                        AND (
+                          (reversal.obligationId IS NOT NULL AND reversal.obligationId = po.id)
+                          OR (
+                            reversal.obligationId IS NULL
+                            AND (
+                              (po.itemId IS NOT NULL AND reversal.sourceKey = CONCAT('PAYROLL:ACCRUAL-REV:', po.runId, ':', po.revisionNo, ':', po.itemId))
+                              OR (reversal.sourceKey NOT LIKE CONCAT('PAYROLL:ACCRUAL-REV:', po.runId, ':', po.revisionNo, ':%'))
+                            )
+                            AND (po.payrollObligationKind <> 'SALARY_NET' OR po.payrollObligationStatus <> 'SETTLED')
+                          )
+                        )
+                      )
                       OR (po.terminationId IS NOT NULL AND reversal.terminationId = po.terminationId)
                     )
                 ) THEN 0
@@ -2101,11 +2223,9 @@ export async function getFinancialPosition(
   const socialSecurityPayable =
     payrollLiabilityByRole.get("SOCIAL_SECURITY_PAYABLE") ?? money(0);
   const eosProvision = payrollLiabilityByRole.get("EOS_PROVISION") ?? money(0);
-  const employeeAdvanceCycleId =
-    payrollMode?.cycleId &&
-    (payrollMode.mode === "ACTIVE" || payrollMode.mode === "SHADOW")
-      ? payrollMode.cycleId
-      : null;
+  const employeeAdvanceCycleId = usePayrollCycleJournal
+    ? (payrollMode?.cycleId ?? null)
+    : null;
   const employeeAdvanceRow =
     employeeAdvanceCycleId
       ? (rowsOf(
@@ -2125,7 +2245,10 @@ export async function getFinancialPosition(
             await db.execute(sql`
           SELECT CAST(COALESCE(SUM(
             CASE
-              WHEN ea.advanceStatus = 'CANCELLED' AND DATE(ea.updatedAt) <= ${asOf} THEN 0
+              WHEN (
+                (ea.cancelledAt IS NOT NULL AND ea.advanceStatus = 'CANCELLED' AND DATE(ea.cancelledAt) <= ${asOf})
+                OR (ea.cancelledAt IS NULL AND ea.advanceStatus = 'CANCELLED' AND DATE(ea.updatedAt) <= ${asOf})
+              ) THEN 0
               ELSE ea.amount
             - COALESCE((
                 SELECT SUM(CASE WHEN aset.advanceSettlementDirection = 'APPLY' THEN aset.amount ELSE -aset.amount END)
@@ -2183,16 +2306,14 @@ export async function getFinancialPosition(
   const employeeAdvanceReceivable = money(employeeAdvanceRow?.balance ?? 0).sub(
     historicalAdvanceRestatementRow?.netRecovery ?? 0,
   );
-  const interbranchRow =
-    payrollMode?.cycleId &&
-    (payrollMode.mode === "ACTIVE" || payrollMode.mode === "SHADOW")
+  const interbranchRow = usePayrollCycleJournal
       ? (rowsOf(
           await db.execute(sql`
         SELECT CAST(COALESCE(SUM(jl.debit - jl.credit), 0) AS CHAR) AS balance
         FROM journalLines jl
         INNER JOIN journalEntries je ON je.id = jl.journalId
         WHERE je.status = 'POSTED'
-          AND je.cycleId = ${payrollMode.cycleId}
+          AND je.cycleId = ${payrollMode!.cycleId!}
           AND jl.role = 'INTERBRANCH_CLEARING'
           ${bId ? sql`AND je.branchId = ${bId}` : sql``}
           ${asOf ? sql`AND je.entryDate <= ${asOf}` : sql``}
@@ -2229,7 +2350,9 @@ export async function getFinancialPosition(
   } = await readCharityLiabilityBalances(db, {
     branchId: bId,
     asOf,
-    modeOverride: payrollMode ?? null,
+    modeOverride: usePayrollCycleJournal
+      ? (payrollMode ?? null)
+      : { mode: "OFF", cycleId: null },
   });
 
   // الأصول = نقد + مدينون + سُلف للموردين (ذمة لنا) + مخزون + أصول ثابتة + رصيدنا لدى الصرّافين

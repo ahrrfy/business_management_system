@@ -298,8 +298,45 @@ export async function readLiveZakatSnapshot(
           WHERE vc.postingRole = 'LOAN_RECEIVABLE'
             AND r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
             AND r.receiptApprovalStatus = 'APPROVED'
+            AND NOT EXISTS (SELECT 1 FROM employeeAdvances ea WHERE ea.receiptId = r.id)
+            AND NOT EXISTS (SELECT 1 FROM employeeAdvanceRepaymentRequests ear WHERE ear.receiptId = r.id)
         `),
       );
+
+  const [unaccruedHrRow] = rowsOf(
+    await db.execute(sql`
+      SELECT CAST(
+        COALESCE((
+          SELECT SUM(esb.amount)
+          FROM employeeSpotBonuses esb
+          WHERE esb.status = 'APPROVED'
+            AND esb.paidAt IS NULL
+            AND (
+              esb.payrollRunId IS NULL
+              OR NOT EXISTS (
+                SELECT 1 FROM payrollRuns pr_s
+                WHERE pr_s.id = esb.payrollRunId
+                  AND pr_s.payrollStatus IN ('approved', 'paid')
+              )
+            )
+        ), 0)
+        + COALESCE((
+          SELECT SUM(cr.totalCommission)
+          FROM commissionRuns cr
+          WHERE cr.commissionRunStatus = 'approved'
+            AND cr.totalCommission > 0
+            AND (
+              cr.payrollRunId IS NULL
+              OR NOT EXISTS (
+                SELECT 1 FROM payrollRuns pr_c
+                WHERE pr_c.id = cr.payrollRunId
+                  AND pr_c.payrollStatus IN ('approved', 'paid')
+              )
+            )
+        ), 0)
+      AS CHAR) AS val
+    `),
+  );
 
   const [loanPayableRow] = activeCycleId
     ? rowsOf(
@@ -441,7 +478,10 @@ export async function readLiveZakatSnapshot(
       round2(
         Decimal.max(0, money(fp.apDebit))
           .plus(Decimal.max(0, money(fp.cashPurchaseClearingDebit)))
-          .plus(Decimal.max(0, money(fp.employeeAdvanceReceivable))),
+          .plus(Decimal.max(0, money(fp.employeeAdvanceReceivable)))
+          .plus(Decimal.max(0, money(fp.accruedSalaryLiability).neg()))
+          .plus(Decimal.max(0, money(fp.payrollTaxPayable).neg()))
+          .plus(Decimal.max(0, money(fp.socialSecurityPayable).neg())),
       ),
     ),
     goodLoansReceivable: toDbMoney(
@@ -480,7 +520,9 @@ export async function readLiveZakatSnapshot(
       round2(
         Decimal.max(0, money(fp.accruedSalaryLiability))
           .plus(Decimal.max(0, money(fp.payrollTaxPayable)))
-          .plus(Decimal.max(0, money(fp.socialSecurityPayable))),
+          .plus(Decimal.max(0, money(fp.socialSecurityPayable)))
+          .plus(Decimal.max(0, money(fp.employeeAdvanceReceivable).neg()))
+          .plus(Decimal.max(0, money(String(unaccruedHrRow?.val ?? "0")))),
       ),
     ),
     accruedUnpaidExpenses: toDbMoney(

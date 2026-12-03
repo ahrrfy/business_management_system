@@ -25,33 +25,71 @@ export async function notifyUpcomingPayrollDue(
   const db = getDb();
   if (!db) return { created: 0, skippedAlreadySent: 0 };
   const tomorrow = baghdadToday(new Date(now.getTime() + 24 * 60 * 60 * 1_000));
-  const due = (await db
-    .select({ count: sql<number>`COUNT(*)` })
+  const dueRows = await db
+    .select({
+      branchId: payrollObligations.branchIdSnapshot,
+      count: sql<number>`COUNT(*)`,
+    })
     .from(payrollObligations)
     .where(and(
       eq(payrollObligations.kind, "SALARY_NET"),
       inArray(payrollObligations.status, ["OPEN", "PARTIAL"]),
       eq(payrollObligations.dueDate, tomorrow),
       sql`${payrollObligations.remainingAmount} > 0`,
-    )))[0];
-  const dueCount = Number(due?.count ?? 0);
-  if (dueCount === 0) return { created: 0, skippedAlreadySent: 0 };
+    ))
+    .groupBy(payrollObligations.branchIdSnapshot);
+
+  let totalDueCount = 0;
+  const dueByBranch = new Map<number, number>();
+  for (const row of dueRows) {
+    const cnt = Number(row.count ?? 0);
+    totalDueCount += cnt;
+    if (row.branchId != null) {
+      dueByBranch.set(Number(row.branchId), cnt);
+    }
+  }
+  if (totalDueCount === 0) return { created: 0, skippedAlreadySent: 0 };
 
   const recipients = await db
-    .select({ id: users.id })
+    .select({
+      id: users.id,
+      role: users.role,
+      branchId: users.branchId,
+      isOwner: users.isOwner,
+    })
     .from(users)
     .where(and(
       eq(users.isActive, true),
       or(inArray(users.role, ["admin", "manager"]), eq(users.isOwner, true)),
     ));
-  const outcomes = await Promise.all(recipients.map((recipient) =>
+
+  const eligibleRecipients = recipients
+    .map((recipient) => {
+      const isCompanyScope =
+        recipient.isOwner || recipient.role === "admin";
+      const dueCount = isCompanyScope
+        ? totalDueCount
+        : recipient.branchId != null
+          ? (dueByBranch.get(Number(recipient.branchId)) ?? 0)
+          : 0;
+      return {
+        ...recipient,
+        isCompanyScope,
+        dueCount,
+      };
+    })
+    .filter((r) => r.dueCount > 0);
+
+  const outcomes = await Promise.all(eligibleRecipients.map((recipient) =>
     createAppNotification({
       userId: recipient.id,
       kind: "SYSTEM",
       family: "ADMIN",
       title: "رواتب مستحقة غداً",
-      body: `${dueCount} التزام رواتب مفتوح يستحق غداً ويحتاج التجهيز.`,
-      route: "/hr/payroll",
+      body: recipient.isCompanyScope
+        ? `${recipient.dueCount} التزام رواتب مفتوح يستحق غداً ويحتاج التجهيز.`
+        : `${recipient.dueCount} التزام رواتب مفتوح لفرعك يستحق غداً ويحتاج المتابعة.`,
+      route: recipient.isCompanyScope ? "/hr/payroll" : "/hr?tab=employees",
       eventKey: `payroll-due-tomorrow:${tomorrow}:${recipient.id}`,
       entityType: "payrollObligation",
       requiresAction: true,

@@ -1048,27 +1048,81 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
       "أُلغي الاستقطاع غير النقدي بلا حركة نقد أو مخزون؛ بقي أثر المصدر محفوظاً وبُرّئت ذمة الموظف بقيد تسوية مقابل.";
     if (isNoncashWaiver) {
       const trimmedNote = (adv.note ?? "").trim();
+      const waiverAmount = money(adv.remaining);
+      const linkedSourceEntry =
+        adv.sourceEntryId != null
+          ? (
+              await tx
+                .select({
+                  id: accountingEntries.id,
+                  dedupeKey: accountingEntries.dedupeKey,
+                  postingProfile: accountingEntries.postingProfile,
+                })
+                .from(accountingEntries)
+                .where(eq(accountingEntries.id, Number(adv.sourceEntryId)))
+                .for("update")
+                .limit(1)
+            )[0] ?? null
+          : null;
+
+      if (adv.sourceEntryId != null && !linkedSourceEntry) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر إلغاء الاستقطاع غير النقدي",
+            why: `القيد المحاسبي المصدري (#${adv.sourceEntryId}) المرتبط بالذمة مفقود`,
+            doThis: "نفّذ مطابقة مالية مع المحاسب قبل إسقاط الذمة",
+          }),
+        });
+      }
+
       const custodyMatch =
         /^استقطاع تعويض عهدة (?:تالفة|مفقودة): [\s\S]* \(#(\d+)\)$/.exec(
           trimmedNote,
         );
-      if (custodyMatch) {
-        const custodyId = Number(custodyMatch[1]);
-        const [sourceEntry] = await tx
-          .select({
-            id: accountingEntries.id,
-            postingProfile: accountingEntries.postingProfile,
-          })
-          .from(accountingEntries)
-          .where(eq(accountingEntries.dedupeKey, `CUSTODY_LOSS:${custodyId}`))
-          .for("update")
-          .limit(1);
-        const waiverAmount = money(adv.remaining);
-        if (
-          sourceEntry &&
-          sourceEntry.postingProfile !== "ADJUST_INVENTORY_LOSS" &&
-          waiverAmount.gt(0)
-        ) {
+      const isCustodyBySource =
+        linkedSourceEntry?.dedupeKey?.startsWith("CUSTODY_LOSS:") ?? false;
+      const isExpiredRecoveryBySource =
+        linkedSourceEntry?.dedupeKey?.startsWith("EXPIRED_ADVANCE_RECOVERY:") ??
+        false;
+      const isPayrollReceivableBySource =
+        linkedSourceEntry != null &&
+        ((linkedSourceEntry.dedupeKey?.startsWith("PAYROLL:ACCRUAL-REV:") ??
+          false) ||
+          linkedSourceEntry.postingProfile ===
+            "ADJUST_PAYROLL_ACCRUAL_REVERSAL");
+
+      if (isCustodyBySource || (adv.sourceEntryId == null && custodyMatch)) {
+        const custodyId = isCustodyBySource
+          ? Number(linkedSourceEntry!.dedupeKey!.split(":")[1])
+          : Number(custodyMatch![1]);
+        const sourceEntry =
+          linkedSourceEntry ??
+          (
+            await tx
+              .select({
+                id: accountingEntries.id,
+                dedupeKey: accountingEntries.dedupeKey,
+                postingProfile: accountingEntries.postingProfile,
+              })
+              .from(accountingEntries)
+              .where(eq(accountingEntries.dedupeKey, `CUSTODY_LOSS:${custodyId}`))
+              .for("update")
+              .limit(1)
+          )[0];
+        if (!sourceEntry || sourceEntry.postingProfile === "ADJUST_INVENTORY_LOSS") {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تعذّر إلغاء تعويض العهدة",
+              why: !sourceEntry
+                ? `قيد إثبات العهدة المصدري (#${custodyId}) مفقود`
+                : "قيد العهدة المصدري مرتبط بخسارة مخزون فعلية ولا يقبل الإعفاء الصامت بلا تسوية مخزنية",
+              doThis: "راجع قيد العهدة الأصلي مع المحاسب قبل إسقاط الذمة",
+            }),
+          });
+        }
+        if (waiverAmount.gt(0)) {
           const postingSourceComponents = {
             roleDebits: { OTHER_REVENUE: waiverAmount },
             roleCredits: { EMPLOYEE_ADVANCES: waiverAmount },
@@ -1098,24 +1152,43 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
         }
       } else {
         const expiredRecoveryMatch = /\(طلب #(\d+)\)/.exec(trimmedNote);
-        if (expiredRecoveryMatch) {
-          const loanReqId = Number(expiredRecoveryMatch[1]);
-          const [sourceEntry] = await tx
-            .select({
-              id: accountingEntries.id,
-              postingProfile: accountingEntries.postingProfile,
-            })
-            .from(accountingEntries)
-            .where(
-              eq(
-                accountingEntries.dedupeKey,
-                `EXPIRED_ADVANCE_RECOVERY:${loanReqId}`,
-              ),
-            )
-            .for("update")
-            .limit(1);
-          const waiverAmount = money(adv.remaining);
-          if (sourceEntry && waiverAmount.gt(0)) {
+        if (
+          isExpiredRecoveryBySource ||
+          (adv.sourceEntryId == null && expiredRecoveryMatch)
+        ) {
+          const loanReqId = isExpiredRecoveryBySource
+            ? Number(linkedSourceEntry!.dedupeKey!.split(":")[1])
+            : Number(expiredRecoveryMatch![1]);
+          const sourceEntry =
+            linkedSourceEntry ??
+            (
+              await tx
+                .select({
+                  id: accountingEntries.id,
+                  dedupeKey: accountingEntries.dedupeKey,
+                  postingProfile: accountingEntries.postingProfile,
+                })
+                .from(accountingEntries)
+                .where(
+                  eq(
+                    accountingEntries.dedupeKey,
+                    `EXPIRED_ADVANCE_RECOVERY:${loanReqId}`,
+                  ),
+                )
+                .for("update")
+                .limit(1)
+            )[0];
+          if (!sourceEntry) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: appErrorMessage({
+                what: "تعذّر إلغاء تسوية السلفة المنتهية",
+                why: `قيد إثبات ذمة السلفة المنتهية (طلب #${loanReqId}) مفقود`,
+                doThis: "راجع قيد الاسترداد الأصلي مع المحاسب قبل إسقاط الذمة",
+              }),
+            });
+          }
+          if (waiverAmount.gt(0)) {
             const postingSourceComponents = {
               roleDebits: { OTHER_REVENUE: waiverAmount },
               roleCredits: { EMPLOYEE_ADVANCES: waiverAmount },
@@ -1148,7 +1221,7 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
             /^ذمة استرداد راتب مدفوع — مسيّر \d{4}-\d{2} \((?:#(\d+) \/ )?بند #(\d+)\)/.exec(
               trimmedNote,
             );
-          if (!payrollRecoveryMatch) {
+          if (!isPayrollReceivableBySource && !payrollRecoveryMatch) {
             throw new TRPCError({
               code: "CONFLICT",
               message: appErrorMessage({
@@ -1171,10 +1244,16 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
               }),
             });
           }
-          const matchedRunId = payrollRecoveryMatch[1]
-            ? Number(payrollRecoveryMatch[1])
-            : null;
-          const matchedItemId = Number(payrollRecoveryMatch[2]);
+          const sourceKeySegments =
+            linkedSourceEntry?.dedupeKey?.split(":") ?? [];
+          const matchedRunId = isPayrollReceivableBySource
+            ? Number(sourceKeySegments[2] ?? 0) || null
+            : payrollRecoveryMatch?.[1]
+              ? Number(payrollRecoveryMatch[1])
+              : null;
+          const matchedItemId = isPayrollReceivableBySource
+            ? Number(sourceKeySegments.at(-1) ?? 0)
+            : Number(payrollRecoveryMatch![2]);
           const sourcePattern =
             matchedRunId != null
               ? `PAYROLL:ACCRUAL-REV:${matchedRunId}:%:${matchedItemId}`
@@ -1189,6 +1268,12 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
             .where(
               and(
                 eq(payrollAccountingEvents.eventKind, "ACCRUAL_REVERSAL"),
+                linkedSourceEntry != null
+                  ? eq(
+                      payrollAccountingEvents.accountingEntryId,
+                      Number(linkedSourceEntry.id),
+                    )
+                  : undefined,
                 matchedRunId != null
                   ? eq(payrollAccountingEvents.runId, matchedRunId)
                   : undefined,
@@ -1207,7 +1292,6 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
               }),
             });
           }
-          const waiverAmount = money(adv.remaining);
           if (waiverAmount.gt(0)) {
             const postingSourceComponents = {
               roleDebits: { SALARIES: waiverAmount },
@@ -1293,7 +1377,7 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
       .slice(0, 255);
     const [cancelled] = await tx
       .update(employeeAdvances)
-      .set({ status: "CANCELLED", note })
+      .set({ status: "CANCELLED", cancelledAt: new Date(), note })
       .where(
         and(
           scopedCondition,

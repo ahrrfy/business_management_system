@@ -11,7 +11,8 @@ import { UnifiedSearchInput } from "@/components/search/UnifiedSearchInput";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { FilterField } from "@/components/list";
-import { fmtAr } from "@/lib/money";
+import { D, fmtAr, round2 } from "@/lib/money";
+import { toExcelMoney } from "@/lib/payrollAccrual";
 import { exportRows } from "@/lib/export";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 
@@ -146,7 +147,7 @@ export default function HrChangesReport() {
         employeeName: t.employeeName,
         detail: t.type,
         date: t.lastDay,
-        amount: String(Number(t.settlement)),
+        amount: round2(D(t.settlement)).toFixed(2),
         status: TERM_STATUS_LABEL[t.status] ?? t.status,
       })),
     ];
@@ -157,7 +158,7 @@ export default function HrChangesReport() {
         { key: "employeeName", header: "الموظف" },
         { key: "detail", header: "التفاصيل" },
         { key: "date", header: "التاريخ" },
-        { key: "amount", header: "التسوية", map: (r) => (r.amount === "" ? "" : Number(r.amount)) },
+        { key: "amount", header: "التسوية", money: true, map: (r) => (r.amount === "" ? "" : toExcelMoney(r.amount)) },
         { key: "status", header: "الحالة" },
       ],
     });

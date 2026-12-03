@@ -609,7 +609,7 @@ export async function closeShift(
           signedPostingLines("EMPLOYEE_ADVANCES", "CASH", shortageAmount),
           sourceComponents,
         );
-        await postEntry(tx, {
+        const shortageEntryId = await postEntry(tx, {
           entryType: "PAYMENT_OUT",
           branchId: Number(sh.branchId),
           receiptId: outReceiptId,
@@ -634,6 +634,7 @@ export async function closeShift(
           payrollPeriod: null,
           status: "ACTIVE",
           receiptId: outReceiptId,
+          sourceEntryId: shortageEntryId,
           note: `ذمة عجز وردية #${input.shiftId} — معتمد (${reasonCode}: ${reason})`.slice(0, 255),
           createdBy: actor.userId,
           grantedAt: new Date(),
