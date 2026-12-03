@@ -548,7 +548,7 @@ export default function TreasuryTransfers() {
             <Button
               variant="outline"
               size="sm"
-              disabled={page === 0}
+              disabled={page === 0 || list.isFetching}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
             >
               السابق
@@ -556,7 +556,7 @@ export default function TreasuryTransfers() {
             <Button
               variant="outline"
               size="sm"
-              disabled={!hasMore}
+              disabled={!hasMore || list.isFetching}
               onClick={() => setPage((p) => p + 1)}
             >
               التالي
