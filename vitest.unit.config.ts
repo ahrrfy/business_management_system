@@ -300,6 +300,7 @@ export const UNIT_TEST_FILES: string[] = [
   "client/src/components/workspace/OperationalWorkspace.test.ts",
   "client/src/components/table/TablePager.test.ts",
   "client/src/components/data-table/__tests__/DataTableSorting.test.tsx",
+  "client/src/components/data-table/__tests__/dataTablePerformance.unit.test.tsx",
   "client/src/components/ui/MobileDataCard.test.ts",
   "client/src/components/storefront/TurnstileWidget.test.ts",
   "client/src/components/quran/__tests__/quranAudio.test.ts",

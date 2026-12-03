@@ -66,20 +66,13 @@ export default function CashVarianceResolutionPanel() {
   const canReject = treasuryOperationAllowed(meQ.data, "treasury.cashVariance.reject", true);
   const utils = trpc.useUtils();
 
-  useEffect(() => {
-    if (!canUserCrossBranches(meQ.data)) {
-      if (meQ.data?.branchId != null && filterBranchId !== Number(meQ.data.branchId)) {
-        setFilterBranchId(Number(meQ.data.branchId));
-      }
-      return;
-    }
-    if (filterBranchId > 0) return;
-    if (meQ.data?.branchId != null) {
-      setFilterBranchId(Number(meQ.data.branchId));
-    } else if ((branchesQ.data?.length ?? 0) > 0) {
-      setFilterBranchId(Number(branchesQ.data![0].id));
-    }
-  }, [filterBranchId, meQ.data, branchesQ.data]);
+  const effectiveBranchId = !canUserCrossBranches(meQ.data)
+    ? Number(meQ.data?.branchId ?? 0)
+    : filterBranchId > 0
+      ? filterBranchId
+      : meQ.data?.branchId != null
+        ? Number(meQ.data.branchId)
+        : Number(branchesQ.data?.[0]?.id ?? 0);
 
   const allowedReasons = CASH_VARIANCE_REASON_CODES_BY_SOURCE[sourceType];
   useEffect(() => {
@@ -89,9 +82,9 @@ export default function CashVarianceResolutionPanel() {
   }, [allowedReasons, reasonCode]);
 
   const listQ = trpc.treasury.cashVariance.list.useInfiniteQuery(
-    { branchId: filterBranchId, status: status === "ALL" ? undefined : status, limit: 50 },
+    { branchId: effectiveBranchId, status: status === "ALL" ? undefined : status, limit: 50 },
     {
-      enabled: canList && filterBranchId > 0,
+      enabled: canList && effectiveBranchId > 0,
       getNextPageParam: (last) => last.nextCursor ?? undefined,
     },
   );
@@ -252,7 +245,7 @@ export default function CashVarianceResolutionPanel() {
             <Input
               type="file"
               accept={CASH_VARIANCE_EVIDENCE_MIME_TYPES.join(",")}
-              disabled={!canRegisterEvidence || registerEvidenceM.isPending || filterBranchId <= 0}
+              disabled={!canRegisterEvidence || registerEvidenceM.isPending || effectiveBranchId <= 0}
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 setEvidenceDocumentId(null);
@@ -264,7 +257,7 @@ export default function CashVarianceResolutionPanel() {
                 }
                 const reader = new FileReader();
                 reader.onload = () => registerEvidenceM.mutate({
-                  branchId: filterBranchId,
+                  branchId: effectiveBranchId,
                   fileName: file.name,
                   dataUrl: String(reader.result),
                   clientRequestId: newClientRequestId(),
@@ -321,7 +314,7 @@ export default function CashVarianceResolutionPanel() {
               ariaLabel="فرع سجل فروقات النقد"
               user={meQ.data}
               branches={branchesQ.data}
-              value={filterBranchId ? String(filterBranchId) : ""}
+              value={effectiveBranchId ? String(effectiveBranchId) : ""}
               onValueChange={(value) => setFilterBranchId(Number(value))}
               allowAllOption={false}
               className="h-9 w-44"

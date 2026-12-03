@@ -481,10 +481,11 @@ export default function SupplierStatement() {
 
   // حُمولة نَسخ الكَشف بِثَلاث صِيَغ (نَصّ مُلَخَّص / واتساب مُفَصَّل / TSV لِلَصق في Excel).
   // تُبنى مَرّة واحِدة على دَفتَر الحَرَكات المُجمَّع لِضَمان اتِّساق المَجاميع مَع الطِباعة والتَصدير.
-  const copyPayload = useMemo(() => {
-    if (!stmt.data || !ledger) return { plain: "", whatsapp: "", tsv: "" };
+  const canCopyStatement = Boolean(stmt.data && ledger);
+  const buildPlainCopy = () => {
+    if (!stmt.data || !ledger) return "";
     const d = stmt.data;
-    const plain = buildStatementMessage({
+    return buildStatementMessage({
       entityName: d.supplier.name,
       entityType: "supplier",
       currentBalance: d.summary.currentBalance,
@@ -492,7 +493,11 @@ export default function SupplierStatement() {
       totalPaid: d.summary.totalPaid,
       unpaid: d.summary.unpaid,
     });
-    const whatsapp = formatStatementAsWhatsApp({
+  };
+  const buildWhatsappCopy = () => {
+    if (!stmt.data || !ledger) return "";
+    const d = stmt.data;
+    return formatStatementAsWhatsApp({
       entityName: d.supplier.name,
       entityType: "supplier",
       lines: filteredLedgerRows.map((r) => ({
@@ -505,7 +510,10 @@ export default function SupplierStatement() {
       closingBalance: ledger.closingBalance,
       asOfDate: to || undefined,
     });
-    const tsv = formatTableAsTSV(
+  };
+  const buildTsvCopy = () => {
+    if (!stmt.data || !ledger) return "";
+    return formatTableAsTSV(
       ["التاريخ", "المرجع", "البيان", "المنفذ", "مدين", "دائن", "قبل", "الرصيد", "حالة السداد", "المدفوع", "تخفيض الذمة", "المتبقي"],
       filteredLedgerRows.map((r) => ({
         "التاريخ": r.date,
@@ -522,8 +530,7 @@ export default function SupplierStatement() {
         "المتبقي": r.remainingAmount ?? "",
       })),
     );
-    return { plain, whatsapp, tsv };
-  }, [stmt.data, ledger, filteredLedgerRows, to]);
+  };
 
   const printStatement = async () => {
     if (!stmt.data || !ledger) return;
@@ -632,23 +639,16 @@ export default function SupplierStatement() {
             )}
             {stmt.data && (
               <CopyAsMenu
-                plain={copyPayload.plain}
-                whatsapp={copyPayload.whatsapp}
-                tsv={copyPayload.tsv}
+                plain={canCopyStatement ? buildPlainCopy : undefined}
+                whatsapp={canCopyStatement ? buildWhatsappCopy : undefined}
+                tsv={canCopyStatement ? buildTsvCopy : undefined}
                 label="نسخ الكشف"
               />
             )}
             {stmt.data && (
               <WhatsAppShare
                 phone={stmt.data.supplier.phone}
-                message={buildStatementMessage({
-                  entityName: stmt.data.supplier.name,
-                  entityType: "supplier",
-                  currentBalance: stmt.data.summary.currentBalance,
-                  totalSales: stmt.data.summary.totalPurchases,
-                  totalPaid: stmt.data.summary.totalPaid,
-                  unpaid: stmt.data.summary.unpaid,
-                })}
+                message={buildPlainCopy}
                 label="إرسال كشف الحساب"
               />
             )}
@@ -704,7 +704,7 @@ export default function SupplierStatement() {
                   partyType="SUPPLIER"
                   partyName={stmt.data.supplier.name}
                   phone={stmt.data.supplier.phone}
-                  whatsappMessage={copyPayload.plain}
+                  whatsappMessage={canCopyStatement ? buildPlainCopy : undefined}
                   canWriteVoucher={canWriteVoucher}
                   onOpenQuickVoucher={(type) => setQuickVoucherType(type)}
                   onOpenDossier={() => setDossierOpen(true)}
@@ -879,7 +879,7 @@ export default function SupplierStatement() {
               <DataTable<LedgerRow>
                 embedded
                 bounded={false}
-                pageSize={Infinity}
+                pageSize={50}
                 columns={ledgerColumns}
                 data={filteredLedgerRows}
                 searchPlaceholder="ابحث بالمرجع أو البيان أو المنفذ…"

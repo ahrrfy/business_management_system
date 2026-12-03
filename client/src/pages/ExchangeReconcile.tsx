@@ -252,7 +252,7 @@ export default function ExchangeReconcile() {
                 embedded
                 searchable={false}
                 bounded={false}
-                pageSize={Infinity}
+                pageSize={50}
                 data={r.pending as PendingRow[]}
                 columns={pendingColumns}
                 emptyText="لا بنود معلّقة."

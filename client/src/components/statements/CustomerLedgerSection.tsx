@@ -299,7 +299,7 @@ export function CustomerLedgerSection(props: CustomerLedgerSectionProps) {
                   <span className="tabular-nums font-semibold" dir="ltr">{fmt(openingBalance)}</span>
                 </div>
               )}
-              <DataTable<CustomerLedgerRow> embedded bounded={false} pageSize={Infinity} columns={ledgerColumns} data={filteredLedgerRows} searchable={false} emptyText="لا حركات في هذا النطاق." />
+              <DataTable<CustomerLedgerRow> embedded bounded={false} pageSize={50} columns={ledgerColumns} data={filteredLedgerRows} searchable={false} emptyText="لا حركات في هذا النطاق." />
             </CardContent>
           </Card>
         </TabsContent>

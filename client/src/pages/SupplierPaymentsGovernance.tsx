@@ -53,23 +53,16 @@ export default function SupplierPaymentsGovernance() {
     me.data?.role === "admin" ||
     Boolean(me.data?.isOwner);
 
-  useEffect(() => {
-    if (!canSwitchBranch && me.data?.branchId != null) {
-      setPickedBranchId(String(me.data.branchId));
-    } else if (!pickedBranchId) {
-      if (me.data?.branchId != null) {
-        setPickedBranchId(String(me.data.branchId));
-      } else if ((branches.data?.length ?? 0) > 0) {
-        setPickedBranchId(String(branches.data![0].id));
-      }
-    }
-  }, [canSwitchBranch, me.data?.branchId, branches.data, pickedBranchId]);
+  const defaultBranchId =
+    me.data?.branchId != null
+      ? Number(me.data.branchId)
+      : (branches.data?.length ?? 0) > 0
+        ? Number(branches.data![0].id)
+        : null;
   const branchId = canSwitchBranch
     ? pickedBranchId
       ? Number(pickedBranchId)
-      : me.data?.branchId != null
-        ? Number(me.data.branchId)
-        : null
+      : defaultBranchId
     : me.data?.branchId != null
       ? Number(me.data.branchId)
       : null;
@@ -270,7 +263,7 @@ export default function SupplierPaymentsGovernance() {
             </AppSelect>
             {canSwitchBranch ? (
               <AppSelect
-                value={pickedBranchId}
+                value={pickedBranchId || (branchId != null ? String(branchId) : "")}
                 onValueChange={setPickedBranchId}
                 className="w-52"
                 aria-label="الفرع"

@@ -28,6 +28,7 @@ import { allocateLineTax, derivePaymentTerms } from "@/components/invoice";
 import { variantDisplayName } from "@shared/variantDisplay";
 import { CardBrandLogos, CardBrandIcon } from "@/components/ui/CardBrandLogos";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
+import { keepPreviousData } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
@@ -365,11 +366,17 @@ export default function Invoices() {
     sel.clear();
   }, [filterInput, page, sel.clear]);
 
-  const rows = trpc.sales.list.useQuery({
-    ...filterInput,
-    limit: PAGE_SIZE,
-    offset: page * PAGE_SIZE,
-  }, { enabled: salesOperationAllowed(me.data, "sales.list", true) });
+  const rows = trpc.sales.list.useQuery(
+    {
+      ...filterInput,
+      limit: PAGE_SIZE,
+      offset: page * PAGE_SIZE,
+    },
+    {
+      enabled: salesOperationAllowed(me.data, "sales.list", true),
+      placeholderData: keepPreviousData,
+    },
+  );
   const data = salesOperationAllowed(me.data, "sales.list", true) ? rows.data ?? [] : [];
 
   // مجاميع كل النتائج المطابقة للفلتر (خادمياً، لا الصفحة المعروضة فقط) — نفس قيم فلتر list حتماً.
@@ -1087,6 +1094,7 @@ export default function Invoices() {
           onPageChange: setPage,
           pageSize: PAGE_SIZE,
           total,
+          isFetching: rows.isFetching,
         }}
         statusSummary={
           salesOperationAllowed(me.data, "sales.listSummary", true) && summary.data ? (

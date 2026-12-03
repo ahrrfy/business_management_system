@@ -1093,51 +1093,73 @@ describe("DataTable Universal Sorting with serverPagination", () => {
   });
 
   it("يحافظ على تزامن ترتيب كروت الهاتف mobileCardRenderer مع صفوف الجدول عند الفرز", () => {
-    act(() => {
-      root.render(
-        <DataTable
-          columns={supplierColumns}
-          data={supplierData}
-          searchable={false}
-          serverPagination={{
-            page: 0,
-            onPageChange: () => {},
-            pageSize: 50,
-            total: 100,
-          }}
-          mobileCardRenderer={(row) => (
-            <div data-testid="mobile-card" key={row.id}>
-              <span>{row.name}</span>: <span>{row.balance}</span>
-            </div>
-          )}
-        />,
-      );
-    });
+    const prevWidth = window.innerWidth;
+    try {
+      window.innerWidth = 1024;
+      act(() => {
+        root.render(
+          <DataTable
+            columns={supplierColumns}
+            data={supplierData}
+            searchable={false}
+            serverPagination={{
+              page: 0,
+              onPageChange: () => {},
+              pageSize: 50,
+              total: 100,
+            }}
+            mobileCardRenderer={(row) => (
+              <div data-testid="mobile-card" key={row.id}>
+                <span>{row.name}</span>: <span>{row.balance}</span>
+              </div>
+            )}
+          />,
+        );
+      });
 
-    const balanceTh = host.querySelectorAll<HTMLTableCellElement>("thead th")[1];
+      const balanceTh = host.querySelectorAll<HTMLTableCellElement>("thead th")[1];
 
-    // الفرز تنازلياً
-    act(() => {
-      balanceTh.click();
-    });
+      // على سطح المكتب لا تركب كروت الهاتف بالتزامن مع الجدول
+      expect(host.querySelectorAll("[data-testid='mobile-card']").length).toBe(0);
 
-    const tableRows = host.querySelectorAll("tbody tr");
-    const mobileCards = host.querySelectorAll("[data-testid='mobile-card']");
+      // الفرز تنازلياً على سطح المكتب
+      act(() => {
+        balanceTh.click();
+      });
 
-    expect(mobileCards.length).toBe(4);
-    // الترتيب في الكروت مطابق للجدول تماماً: الأعلى أولاً
-    expect(tableRows[0].textContent).toContain("مكتبة الرؤية");
-    expect(mobileCards[0].textContent).toContain("مكتبة الرؤية");
-    expect(tableRows[3].textContent).toContain("دار البيان");
-    expect(mobileCards[3].textContent).toContain("دار البيان");
+      const tableRows = host.querySelectorAll("tbody tr");
+      expect(tableRows[0].textContent).toContain("مكتبة الرؤية");
+      expect(tableRows[3].textContent).toContain("دار البيان");
 
-    // الفرز تصاعدياً
-    act(() => {
-      balanceTh.click();
-    });
-    const updatedCards = host.querySelectorAll("[data-testid='mobile-card']");
-    expect(updatedCards[0].textContent).toContain("دار البيان");
-    expect(updatedCards[3].textContent).toContain("مكتبة الرؤية");
+      // التحول لعرض الهاتف: تركب الكروت وحدها بنفس ترتيب الفرز التنازلي
+      act(() => {
+        window.innerWidth = 375;
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(host.querySelectorAll("table").length).toBe(0);
+      const mobileCards = host.querySelectorAll("[data-testid='mobile-card']");
+      expect(mobileCards.length).toBe(4);
+      expect(mobileCards[0].textContent).toContain("مكتبة الرؤية");
+      expect(mobileCards[3].textContent).toContain("دار البيان");
+
+      // العودة لسطح المكتب والفرز تصاعدياً ثم التحقق على الهاتف
+      act(() => {
+        window.innerWidth = 1024;
+        window.dispatchEvent(new Event("resize"));
+      });
+      act(() => {
+        host.querySelectorAll<HTMLTableCellElement>("thead th")[1].click();
+      });
+      act(() => {
+        window.innerWidth = 375;
+        window.dispatchEvent(new Event("resize"));
+      });
+      const updatedCards = host.querySelectorAll("[data-testid='mobile-card']");
+      expect(updatedCards[0].textContent).toContain("دار البيان");
+      expect(updatedCards[3].textContent).toContain("مكتبة الرؤية");
+    } finally {
+      window.innerWidth = prevWidth;
+    }
   });
 
   it("يطبق الفرز النشط تلقائياً على البيانات الجديدة عند انتقال الصفحة في serverPagination", () => {

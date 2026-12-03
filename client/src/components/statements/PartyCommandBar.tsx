@@ -80,7 +80,7 @@ export interface PartyCommandBarProps {
   partyType: "SUPPLIER" | "CUSTOMER";
   partyName: string;
   phone?: string | null;
-  whatsappMessage?: string;
+  whatsappMessage?: string | (() => string);
   canWriteVoucher?: boolean;
   onOpenQuickVoucher: (type: "PAYMENT" | "RECEIPT") => void;
   onOpenDossier?: () => void;
