@@ -571,7 +571,7 @@ export default function CardAccount() {
               embedded
               searchable={false}
               bounded={false}
-              pageSize={Infinity}
+              pageSize={50}
               data={recons.data ?? []}
               loading={recons.isLoading}
               errorState={{ isError: recons.isError, message: recons.error?.message, onRetry: () => void recons.refetch() }}

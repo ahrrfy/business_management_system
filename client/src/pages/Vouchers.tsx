@@ -61,6 +61,7 @@ import { trpc } from "@/lib/trpc";
 import { INBOUND_ENABLED_PAYMENT_METHODS } from "@shared/inboundPaymentPolicy";
 import { moduleAccessAllowed, type PermissionMap, type RoleKey } from "@shared/permissions";
 import { ATTRIBUTION_LABELS, FILTER_LABELS } from "@shared/uiContracts";
+import { keepPreviousData } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Paperclip, Printer, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -112,7 +113,7 @@ export default function Vouchers() {
   const [batchPrintDetail, setBatchPrintDetail] = useState<"normal" | "detailed">("normal");
   const [batchPrinting, setBatchPrinting] = useState(false);
   const [drawerVoucherId, setDrawerVoucherId] = useState<number | null>(null);
-  const limit = 100;
+  const limit = 50;
 
   /** أي تغيير فلتر يعيد الترقيم للصفحة الأولى. */
   function applyFilter(patch: Partial<typeof f>) {
@@ -177,9 +178,15 @@ export default function Vouchers() {
   );
 
   const input = useMemo(() => ({ ...filterInput, limit, offset: page * limit }), [filterInput, page]);
-  const list = trpc.vouchers.list.useQuery(input, { enabled: treasuryOperationAllowed(me.data, "vouchers.list", true) });
+  const list = trpc.vouchers.list.useQuery(input, {
+    enabled: treasuryOperationAllowed(me.data, "vouchers.list", true),
+    placeholderData: keepPreviousData,
+  });
   const all = list.data ?? [];
-  const agg = trpc.vouchers.aggregate.useQuery(filterInput, { enabled: treasuryOperationAllowed(me.data, "vouchers.aggregate", true) });
+  const agg = trpc.vouchers.aggregate.useQuery(filterInput, {
+    enabled: treasuryOperationAllowed(me.data, "vouchers.aggregate", true),
+    placeholderData: keepPreviousData,
+  });
 
   const invalidateVoucherData = () => Promise.all([utils.vouchers.list.invalidate(), utils.vouchers.aggregate.invalidate()]);
 

@@ -21,7 +21,7 @@ export function LowStockReorderBanner({
   const [, navigate] = useLocation();
   const useServerLowStock = propLowVariantIds === undefined;
   const lowStockQ = trpc.inventory.lowStock.useQuery(
-    { branchId },
+    branchId != null ? { branchId } : undefined,
     { enabled: useServerLowStock, staleTime: 30_000 },
   );
 

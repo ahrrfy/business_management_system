@@ -3,6 +3,7 @@
 // لا تُجمع حركة اليوم أو وردية أُغلقت ونُقلت للخزينة مرةً ثانية مع رصيد الخزينة.
 import { shiftTypeLabel } from "@/lib/labels";
 import { DataTable } from "@/components/data-table/DataTable";
+import { keepPreviousData } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   ScopedBranchSelect,
@@ -129,15 +130,30 @@ export default function DayCloseReport() {
   const utils = trpc.useUtils();
 
   const scopedFilterBranchId = resolveScopedBranchFilter(me.data, branchId);
-  const q = trpc.reports.dayCloseReconciliation.useQuery({
-    date,
-    branchId: scopedFilterBranchId,
-  }, { enabled: treasuryOperationAllowed(me.data, "reports.dayCloseReconciliation", true) });
+  const q = trpc.reports.dayCloseReconciliation.useQuery(
+    {
+      date,
+      branchId: scopedFilterBranchId,
+    },
+    {
+      enabled: treasuryOperationAllowed(me.data, "reports.dayCloseReconciliation", true),
+      placeholderData: keepPreviousData,
+    },
+  );
   const dc: DC | undefined = q.data;
   const effectiveBranchId: number | "" = dc?.branchId ?? scopedFilterBranchId ?? "";
   const dailyQ = trpc.treasury.dailyCashReconciliation.useQuery(
     { branchId: Number(effectiveBranchId || 0), businessDate: date },
     { enabled: effectiveBranchId !== "" && treasuryOperationAllowed(me.data, "treasury.dailyCashReconciliation", true) },
+  );
+  trpc.treasury.missedDailyCount.context.useQuery(
+    { branchId: Number(effectiveBranchId || 0), businessDate: date },
+    {
+      enabled:
+        effectiveBranchId !== "" &&
+        date < todayUtc() &&
+        treasuryOperationAllowed(me.data, "treasury.missedDailyCount.context", true),
+    },
   );
   const userRole = me.data?.role ?? "";
   const canManageDaily = moduleAccessAllowed(

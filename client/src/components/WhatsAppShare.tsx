@@ -14,7 +14,7 @@ interface Props {
   phone?: string | null;
   whatsapp?: string | null;
   alternativePhones?: Array<string | null | undefined>;
-  message: string;
+  message: string | (() => string);
   label?: string;
   size?: "sm" | "default" | "icon-sm";
   className?: string;
@@ -53,7 +53,8 @@ export function WhatsAppShare({
       className={`gap-1.5 hover:brightness-110 ${solid ? "shadow-sm" : ""} ${className ?? ""}`}
       onClick={() => {
         if (isDisabled || !targetPhone) return;
-        openWhatsApp(targetPhone, message);
+        const resolvedMessage = typeof message === "function" ? message() : message;
+        openWhatsApp(targetPhone, resolvedMessage);
         onAfterOpen?.();
       }}
       type="button"

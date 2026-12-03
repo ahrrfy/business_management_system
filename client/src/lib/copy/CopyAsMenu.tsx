@@ -15,17 +15,18 @@ import { cn } from "@/lib/utils";
 import { useClipboard } from "@/hooks/useClipboard";
 
 export type CopyFormat = "plain" | "whatsapp" | "tsv";
+export type CopyValueOrGetter = string | (() => string);
 
 type ButtonVariant = React.ComponentProps<typeof Button>["variant"];
 type ButtonSize = "sm" | "default" | "icon-sm" | "icon";
 
 export type CopyAsMenuProps = {
   /** نص خام لـplain (الافتراضي). */
-  plain?: string;
+  plain?: CopyValueOrGetter;
   /** نص منسّق لواتساب. لو غاب، الخيار يختفي. */
-  whatsapp?: string;
+  whatsapp?: CopyValueOrGetter;
   /** نص TSV. لو غاب، الخيار يختفي. */
-  tsv?: string;
+  tsv?: CopyValueOrGetter;
   /** تسمية مخصّصة للزر. الافتراضي «نسخ». */
   label?: string;
   size?: ButtonSize;
@@ -45,6 +46,12 @@ const FORMAT_MENU_LABEL_AR: Record<CopyFormat, string> = {
   tsv: "نسخ كـTSV",
 };
 
+function hasCopySource(v: CopyValueOrGetter | undefined): v is CopyValueOrGetter {
+  if (v == null) return false;
+  if (typeof v === "function") return true;
+  return String(v) !== "";
+}
+
 /** زر نسخ متعدّد الصيغ. عند توفّر صيغة واحدة فقط يعمل كزر نسخ مباشر بلا قائمة. */
 export function CopyAsMenu({
   plain,
@@ -57,18 +64,18 @@ export function CopyAsMenu({
 }: CopyAsMenuProps) {
   const { copied, copy } = useClipboard({ successMessage: null });
 
-  // اجمع الصيغ المتاحة بترتيب ثابت (plain أوّلاً).
+  // اجمع الصيغ المتاحة بترتيب ثابت (plain أوّلاً) دون تقييم الدوال الكسولة أثناء الرندرة.
   const formats = React.useMemo(() => {
-    const list: { key: CopyFormat; value: string }[] = [];
-    if (plain != null && String(plain) !== "") list.push({ key: "plain", value: String(plain) });
-    if (whatsapp != null && String(whatsapp) !== "")
-      list.push({ key: "whatsapp", value: String(whatsapp) });
-    if (tsv != null && String(tsv) !== "") list.push({ key: "tsv", value: String(tsv) });
+    const list: { key: CopyFormat; source: CopyValueOrGetter }[] = [];
+    if (hasCopySource(plain)) list.push({ key: "plain", source: plain });
+    if (hasCopySource(whatsapp)) list.push({ key: "whatsapp", source: whatsapp });
+    if (hasCopySource(tsv)) list.push({ key: "tsv", source: tsv });
     return list;
   }, [plain, whatsapp, tsv]);
 
   const handleCopy = React.useCallback(
-    async (fmt: CopyFormat, value: string) => {
+    async (fmt: CopyFormat, source: CopyValueOrGetter) => {
+      const value = typeof source === "function" ? source() : String(source);
       const ok = await copy(value);
       if (ok) {
         const { notify } = await import("@/lib/notify");
@@ -105,7 +112,7 @@ export function CopyAsMenu({
         variant={variant}
         size={size}
         className={className}
-        onClick={() => void handleCopy(only.key, only.value)}
+        onClick={() => void handleCopy(only.key, only.source)}
         aria-label={label}
         title={label}
       >
@@ -138,7 +145,7 @@ export function CopyAsMenu({
             key={f.key}
             onSelect={(e) => {
               e.preventDefault();
-              void handleCopy(f.key, f.value);
+              void handleCopy(f.key, f.source);
             }}
             aria-label={FORMAT_MENU_LABEL_AR[f.key]}
           >

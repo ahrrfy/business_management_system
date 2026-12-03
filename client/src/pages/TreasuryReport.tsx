@@ -540,13 +540,10 @@ export default function TreasuryReport() {
               <h2 className="text-sm font-bold">تفاصيل تسوية الورديات النقدية</h2>
               <p className="mt-1 text-xs text-muted-foreground">المتوقّع والمعدود هنا للنقد الموجود في الدرج فقط؛ لا تدخل البطاقة أو التحويل في مبلغ إغلاق الكاشير.</p>
             </div>
-            {/* مُضمَّن: البطاقة تحمل العنوان والشرح؛ و`pageSize=Infinity` إلزاميّ مع `embedded`
-                لأنّ شريط الحالة (وفيه أزرار الترقيم) مكتومٌ — بلا ذلك تُحبَس الصفوف بعد الخمسين
-                بلا وسيلة وصول. الارتفاع المقيّد والترويسة اللاصقة كما كانا. */}
             <DataTable<TS["shifts"]["rows"][number]>
               embedded
               searchable={false}
-              pageSize={Infinity}
+              pageSize={50}
               maxHeightClass="max-h-[calc(100dvh-19rem)]"
               data={ts.shifts.rows}
               columns={shiftColumns}

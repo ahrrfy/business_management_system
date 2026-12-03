@@ -38,7 +38,7 @@ function ymd(d: Date): string {
  * (اعتماد ثنائيّ عبر طابور السندات القائم). راجع design §٩.
  */
 /** الخصائص المشتركة لجداول هذه الشاشة: كلٌّ داخل بطاقةٍ تحمل عنوانَه. */
-const PANEL_TABLE = { embedded: true, searchable: false, bounded: false, pageSize: Infinity } as const;
+const PANEL_TABLE = { embedded: true, searchable: false, bounded: false, pageSize: 50 } as const;
 
 export default function ConsignmentSettlements() {
   const me = trpc.auth.me.useQuery();

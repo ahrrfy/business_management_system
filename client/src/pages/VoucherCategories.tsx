@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
+import { TablePager } from "@/components/table/TablePager";
 import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { fmtDate } from "@/lib/date";
@@ -80,7 +81,27 @@ export default function VoucherCategories() {
   const can = (path: string) => treasuryOperationAllowed(me.data, `voucherCategories.${path}`, legacyCanManage);
   const canManage = ["create", "update", "setActive", "restoreDefaults", "syncFromExpenseCategories", "syncFromRevenueCategories", "assignHistoricalCategory", "merge"].some(can);
   const [query, setQuery] = useState("");
+  const [unclassifiedPage, setUnclassifiedPage] = useState(0);
+  const UNCLASSIFIED_PAGE_SIZE = 50;
   const rows = list.data ?? [];
+  const unclassifiedRows = unclassified.data ?? [];
+  const maxUnclassifiedPage = Math.max(0, Math.ceil(unclassifiedRows.length / UNCLASSIFIED_PAGE_SIZE) - 1);
+  const safeUnclassifiedPage = Math.min(unclassifiedPage, maxUnclassifiedPage);
+  const pagedUnclassifiedRows = useMemo(
+    () =>
+      unclassifiedRows.slice(
+        safeUnclassifiedPage * UNCLASSIFIED_PAGE_SIZE,
+        (safeUnclassifiedPage + 1) * UNCLASSIFIED_PAGE_SIZE,
+      ),
+    [unclassifiedRows, safeUnclassifiedPage],
+  );
+  const compatibleByDirection = useMemo(() => {
+    const activeValid = rows.filter((c) => c.isActive && c.postingRole != null);
+    return {
+      IN: activeValid.filter((c) => c.direction === "BOTH" || c.direction === "IN"),
+      OUT: activeValid.filter((c) => c.direction === "BOTH" || c.direction === "OUT"),
+    };
+  }, [rows]);
   // أعمدة قائمة الفئات — داخل المكوّن لأنّها تستدعي إجراءات الشاشة (تعديل/تفعيل/دمج).
   const columns = useMemo<ColumnDef<Row, unknown>[]>(
     () => [
@@ -596,7 +617,7 @@ export default function VoucherCategories() {
         </Card>
       )}
 
-      {(unclassified.data?.length ?? 0) > 0 && (
+      {unclassifiedRows.length > 0 && (
         <Card className="border-[var(--sem-warn)]/40">
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2">
@@ -619,15 +640,12 @@ export default function VoucherCategories() {
                   </tr>
                 </thead>
                 <tbody>
-                  {(unclassified.data ?? []).map((receipt) => {
+                  {pagedUnclassifiedRows.map((receipt) => {
                     const receiptId = Number(receipt.id);
-                    const compatible = rows.filter(
-                      (category) =>
-                        category.isActive &&
-                        category.postingRole != null &&
-                        (category.direction === "BOTH" ||
-                          category.direction === receipt.direction),
-                    );
+                    const compatible =
+                      receipt.direction === "IN"
+                        ? compatibleByDirection.IN
+                        : compatibleByDirection.OUT;
                     const selected = historicalAssignments[receiptId] ?? "";
                     return (
                       <tr key={receiptId} className="border-t align-top">
@@ -712,6 +730,16 @@ export default function VoucherCategories() {
                 </tbody>
               </table>
             </ScrollTableShell>
+            {unclassifiedRows.length > UNCLASSIFIED_PAGE_SIZE && (
+              <TablePager
+                page={safeUnclassifiedPage}
+                onPageChange={setUnclassifiedPage}
+                pageSize={UNCLASSIFIED_PAGE_SIZE}
+                rowsOnPage={pagedUnclassifiedRows.length}
+                total={unclassifiedRows.length}
+                isLoading={unclassified.isFetching}
+              />
+            )}
           </CardContent>
         </Card>
       )}
@@ -870,7 +898,7 @@ export default function VoucherCategories() {
                لاصقة. (الطباعة لم تعُد تقرأ DOM بعد التحوّل إلى `printReportDoc` — تبني المستند
                من `visibleRows` كاملةً ⇒ لا اقتطاع صامت أياً كان الترقيم. يبقى `Infinity`
                قراراً عرضياً قائماً بذاته، ولم يُمَسّ.) */
-            pageSize={Infinity}
+            pageSize={50}
             externalFiltersActive={query.trim() !== ""}
             loading={list.isLoading}
             errorState={{ isError: list.isError, message: list.error?.message, onRetry: () => void list.refetch() }}
