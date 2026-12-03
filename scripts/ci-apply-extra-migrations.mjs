@@ -292,6 +292,30 @@ if (!url) {
 const conn = await createConnection({ uri: url, multipleStatements: true });
 
 try {
+  // Align receipts.approvedBy FK with RESTRICT before 0036 runs on db:push schemas where
+  // receipts.cashEventAt (STORED GENERATED referencing approvedBy) already exists (MySQL 8.0
+  // forbids ON DELETE SET NULL on columns referenced by stored generated columns).
+  if (migrationsToApply.includes("drizzle/migrations/0036_vouchers_pro.sql")) {
+    await conn.query(`
+      SET @can_prebind_approvedby = (
+        SELECT IF(
+          (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'receipts' AND COLUMN_NAME = 'approvedBy') = 1
+          AND (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users') = 1
+          AND (SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'receipts' AND COLUMN_NAME = 'approvedBy' AND REFERENCED_TABLE_NAME = 'users') = 0,
+          1,
+          0
+        )
+      );
+      SET @prebind_sql = IF(
+        @can_prebind_approvedby = 1,
+        'ALTER TABLE \`receipts\` ADD CONSTRAINT \`fk_receipts_approvedby\` FOREIGN KEY (\`approvedBy\`) REFERENCES \`users\`(\`id\`)',
+        'SELECT 1'
+      );
+      PREPARE stmt_prebind_0439 FROM @prebind_sql;
+      EXECUTE stmt_prebind_0439;
+      DEALLOCATE PREPARE stmt_prebind_0439;
+    `);
+  }
   for (const path of migrationsToApply) {
     const abs = resolve(path);
     const sql = await readFile(abs, "utf-8");
