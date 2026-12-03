@@ -231,9 +231,29 @@ export function computeNet(
   return clampNonNegative ? Decimal.max(0, val) : val;
 }
 
+/** الإجمالي الفعّال للبند: يشمل spotBonus وleaveEncashment عند snapshotVersion >= 3 ويحفظ التوافق الرجعي لـ < 3. */
+export function effectivePayrollItemGross(item: {
+  snapshotVersion?: unknown;
+  gross: unknown;
+  spotBonus?: unknown;
+  leaveEncashment?: unknown;
+}): Decimal {
+  return Number(item.snapshotVersion ?? 2) >= 3
+    ? round2(
+        money(item.gross as never)
+          .plus(money((item.spotBonus ?? 0) as never))
+          .plus(money((item.leaveEncashment ?? 0) as never)),
+      )
+    : round2(money(item.gross as never));
+}
+
 /** يجمع بنود المسيّر (داخل tx) ويحدّث رأس المسيّر بالمجاميع وعدد الموظفين. */
-export async function recomputeRunTotals(tx: Tx, runId: number): Promise<void> {
-  const items = await tx
+export async function recomputeRunTotals(
+  tx: Tx,
+  runId: number,
+  options?: { lockForUpdate?: boolean },
+): Promise<void> {
+  const baseQuery = tx
     .select({
       snapshotVersion: payrollItems.snapshotVersion,
       gross: payrollItems.gross,
@@ -250,7 +270,11 @@ export async function recomputeRunTotals(tx: Tx, runId: number): Promise<void> {
       eosAccrual: payrollItems.endOfServiceAccrual,
     })
     .from(payrollItems)
-    .where(eq(payrollItems.runId, runId));
+    .where(eq(payrollItems.runId, runId))
+    .orderBy(payrollItems.id);
+  const items = options?.lockForUpdate
+    ? await baseQuery.for("update")
+    : await baseQuery;
   let g = new Decimal(0);
   let ot = new Decimal(0);
   let com = new Decimal(0);
@@ -261,11 +285,7 @@ export async function recomputeRunTotals(tx: Tx, runId: number): Promise<void> {
   let ssr = new Decimal(0);
   let eos = new Decimal(0);
   for (const it of items) {
-    const itemGross =
-      Number(it.snapshotVersion ?? 2) >= 3
-        ? money(it.gross).plus(money(it.spotBonus)).plus(money(it.leaveEncashment))
-        : money(it.gross);
-    g = g.plus(itemGross);
+    g = g.plus(effectivePayrollItemGross(it));
     ot = ot.plus(money(it.overtime));
     com = com.plus(money(it.commission));
     ded = ded.plus(money(it.deductions));

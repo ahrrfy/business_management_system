@@ -31,6 +31,10 @@ import {
   buildPayrollItemSnapshotHash,
   verifyApprovalSnapshotTx,
 } from "../payroll/obligations";
+import {
+  autoSyncEmployeeAdvanceToDraftPayrollTx,
+  syncAllAdvancesForDraftRunTx,
+} from "../payroll/syncAdvances";
 import { PAYROLL_LEGAL_DEFAULTS } from "../payrollLegalService";
 import { reconcileDeliveryFloat } from "../reconcileService";
 import { withTx } from "../tx";
@@ -400,6 +404,113 @@ describe("Task 0: Payroll snapshot backward compatibility (v2 vs v3), posting pr
         verifyApprovalSnapshotTx(tx, approvedRun, { readOnly: true }),
       ),
     ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("preserves snapshotVersion = 3 spotBonus and leaveEncashment in totalGross and item net across syncAdvances", async () => {
+    const runner = db();
+    const policy = buildPayrollLegalPolicyEvidence(PAYROLL_LEGAL_DEFAULTS);
+    const period = "2026-09";
+
+    const runRes = await runner.insert(s.payrollRuns).values({
+      period,
+      branchId: 1,
+      status: "draft",
+      revisionNo: 1,
+      snapshotVersion: 3,
+      legalPolicySnapshot: policy.snapshot,
+      legalPolicyHash: policy.hash,
+    });
+    const runId = extractInsertId(runRes);
+
+    const itemRes = await runner.insert(s.payrollItems).values({
+      runId,
+      employeeId: 10,
+      branchIdSnapshot: 1,
+      revisionNo: 1,
+      snapshotVersion: 3,
+      payType: "monthly",
+      gross: "1000000.00",
+      spotBonus: "50000.00",
+      leaveEncashment: "25000.00",
+      allowances: "0.00",
+      overtime: "10000.00",
+      commission: "15000.00",
+      deductions: "0.00",
+      wageReduction: "0.00",
+      penaltySnapshotComplete: true,
+      advanceDeduction: "0.00",
+      socialSecurityEmployee: "0.00",
+      incomeTax: "0.00",
+      socialSecurityEmployer: "0.00",
+      endOfServiceAccrual: "0.00",
+      net: "1100000.00",
+    });
+    const itemId = extractInsertId(itemRes);
+
+    await withTx((tx) => recomputeRunTotals(tx, runId));
+
+    // 1. Grant an advance after draft creation and run syncAllAdvancesForDraftRunTx (as approveRun does)
+    await runner.insert(s.employeeAdvances).values({
+      employeeId: 10,
+      branchId: 1,
+      amount: "60000.00",
+      remaining: "60000.00",
+      sourceType: "SALARY_ADVANCE",
+      payrollPeriod: period,
+      status: "ACTIVE",
+      createdBy: 1,
+    });
+
+    const changed = await withTx((tx) => syncAllAdvancesForDraftRunTx(tx, runId));
+    expect(changed).toBe(true);
+
+    const [syncedRun1] = await runner
+      .select()
+      .from(s.payrollRuns)
+      .where(eq(s.payrollRuns.id, runId));
+    const [syncedItem1] = await runner
+      .select()
+      .from(s.payrollItems)
+      .where(eq(s.payrollItems.id, itemId));
+
+    expect(syncedRun1.totalGross).toBe("1075000.00");
+    expect(syncedRun1.totalDeductions).toBe("60000.00");
+    expect(syncedRun1.totalNet).toBe("1040000.00");
+    expect(syncedItem1.advanceDeduction).toBe("60000.00");
+    expect(syncedItem1.net).toBe("1040000.00");
+    expect(() => payrollBreakdown(syncedItem1)).not.toThrow();
+
+    // 2. Grant a second advance and exercise autoSyncEmployeeAdvanceToDraftPayrollTx
+    await runner.insert(s.employeeAdvances).values({
+      employeeId: 10,
+      branchId: 1,
+      amount: "40000.00",
+      remaining: "40000.00",
+      sourceType: "SALARY_ADVANCE",
+      payrollPeriod: period,
+      status: "ACTIVE",
+      createdBy: 1,
+    });
+
+    await withTx((tx) =>
+      autoSyncEmployeeAdvanceToDraftPayrollTx(tx, 10, period),
+    );
+
+    const [syncedRun2] = await runner
+      .select()
+      .from(s.payrollRuns)
+      .where(eq(s.payrollRuns.id, runId));
+    const [syncedItem2] = await runner
+      .select()
+      .from(s.payrollItems)
+      .where(eq(s.payrollItems.id, itemId));
+
+    expect(syncedRun2.totalGross).toBe("1075000.00");
+    expect(syncedRun2.totalDeductions).toBe("100000.00");
+    expect(syncedRun2.totalNet).toBe("1000000.00");
+    expect(syncedItem2.advanceDeduction).toBe("100000.00");
+    expect(syncedItem2.net).toBe("1000000.00");
+    expect(() => payrollBreakdown(syncedItem2)).not.toThrow();
   });
 
   it("validates new & updated posting profiles and keeps reconcileDeliveryFloat at 0.00 drift in OFF and P2 modes", async () => {

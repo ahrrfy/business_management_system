@@ -3,7 +3,11 @@ import Decimal from "decimal.js";
 import { payrollItems, payrollRuns } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { money, round2, toDbMoney } from "../money";
-import { computeNet } from "./helpers";
+import {
+  computeNet,
+  effectivePayrollItemGross,
+  recomputeRunTotals,
+} from "./helpers";
 import { suggestDeductionsTx } from "../advances";
 
 /**
@@ -12,61 +16,7 @@ import { suggestDeductionsTx } from "../advances";
  * current locking read, including unchanged items committed while it waited.
  */
 async function recomputeRunTotalsCurrentTx(tx: Tx, runId: number): Promise<void> {
-  const items = await tx
-    .select({
-      gross: payrollItems.gross,
-      overtime: payrollItems.overtime,
-      commission: payrollItems.commission,
-      deductions: payrollItems.deductions,
-      net: payrollItems.net,
-      ssEmployee: payrollItems.socialSecurityEmployee,
-      incomeTax: payrollItems.incomeTax,
-      ssEmployer: payrollItems.socialSecurityEmployer,
-      eosAccrual: payrollItems.endOfServiceAccrual,
-    })
-    .from(payrollItems)
-    .where(eq(payrollItems.runId, runId))
-    .orderBy(payrollItems.id)
-    .for("update");
-  let gross = new Decimal(0);
-  let overtime = new Decimal(0);
-  let commission = new Decimal(0);
-  let deductions = new Decimal(0);
-  let net = new Decimal(0);
-  let socialSecurityEmployee = new Decimal(0);
-  let incomeTax = new Decimal(0);
-  let socialSecurityEmployer = new Decimal(0);
-  let endOfServiceAccrual = new Decimal(0);
-  for (const item of items) {
-    gross = gross.plus(money(item.gross));
-    overtime = overtime.plus(money(item.overtime));
-    commission = commission.plus(money(item.commission));
-    deductions = deductions.plus(money(item.deductions));
-    net = net.plus(money(item.net));
-    socialSecurityEmployee = socialSecurityEmployee.plus(
-      money(item.ssEmployee),
-    );
-    incomeTax = incomeTax.plus(money(item.incomeTax));
-    socialSecurityEmployer = socialSecurityEmployer.plus(
-      money(item.ssEmployer),
-    );
-    endOfServiceAccrual = endOfServiceAccrual.plus(money(item.eosAccrual));
-  }
-  await tx
-    .update(payrollRuns)
-    .set({
-      employeeCount: items.length,
-      totalGross: toDbMoney(gross),
-      totalOvertime: toDbMoney(overtime),
-      totalCommission: toDbMoney(commission),
-      totalDeductions: toDbMoney(deductions),
-      totalNet: toDbMoney(net),
-      totalSocialSecurityEmployee: toDbMoney(socialSecurityEmployee),
-      totalIncomeTax: toDbMoney(incomeTax),
-      totalSocialSecurityEmployer: toDbMoney(socialSecurityEmployer),
-      totalEndOfServiceAccrual: toDbMoney(endOfServiceAccrual),
-    })
-    .where(eq(payrollRuns.id, runId));
+  await recomputeRunTotals(tx, runId, { lockForUpdate: true });
 }
 
 /**
@@ -120,8 +70,9 @@ export async function syncAllAdvancesForDraftRunTx(tx: Tx, runId: number): Promi
       0,
       round2(money(item.deductions).minus(oldAdvance).minus(statutoryDeduction).minus(wageReduction)),
     );
+    const effectiveGross = effectivePayrollItemGross(item);
     const grossEarned = round2(
-      money(item.gross).plus(money(item.overtime)).plus(money(item.commission)),
+      effectiveGross.plus(money(item.overtime)).plus(money(item.commission)),
     );
     const absorbableWage = Decimal.max(
       0,
@@ -136,7 +87,7 @@ export async function syncAllAdvancesForDraftRunTx(tx: Tx, runId: number): Promi
         newAdvanceDeduction.plus(statutoryDeduction).plus(wageReduction).plus(manualExtraDeduction),
       );
       const newNet = computeNet(
-        money(item.gross),
+        effectiveGross,
         money(item.overtime),
         money(item.commission),
         newDeductions,
@@ -194,7 +145,10 @@ export async function autoSyncEmployeeAdvanceToDraftPayrollTx(
       itemId: payrollItems.id,
       runId: payrollItems.runId,
       employeeId: payrollItems.employeeId,
+      snapshotVersion: payrollItems.snapshotVersion,
       gross: payrollItems.gross,
+      spotBonus: payrollItems.spotBonus,
+      leaveEncashment: payrollItems.leaveEncashment,
       overtime: payrollItems.overtime,
       commission: payrollItems.commission,
       deductions: payrollItems.deductions,
@@ -244,8 +198,9 @@ export async function autoSyncEmployeeAdvanceToDraftPayrollTx(
             .minus(wageReduction),
         ),
       );
+      const effectiveGross = effectivePayrollItemGross(item);
       const grossEarned = round2(
-        money(item.gross)
+        effectiveGross
           .plus(money(item.overtime))
           .plus(money(item.commission)),
       );
@@ -271,7 +226,7 @@ export async function autoSyncEmployeeAdvanceToDraftPayrollTx(
             .plus(manualExtraDeduction),
         );
         const newNet = computeNet(
-          money(item.gross),
+          effectiveGross,
           money(item.overtime),
           money(item.commission),
           newDeductions,
