@@ -152,6 +152,14 @@ beforeEach(() => {
   );
   state.conn = "online";
   state.userId = 7;
+  state.summary = {
+    queued: 0,
+    parked: 1,
+    sentRecent: 0,
+    queuedTotal: 0,
+    flushing: false,
+    needsLogin: false,
+  };
   state.item.kind = "RECEPTION";
   state.item.lastError = null;
   state.profile = {
@@ -331,12 +339,27 @@ it("keeps a pending PIN write locked across closing and reopening", async () => 
     "5678",
   ]);
 });
+it("skips automatic flushOutbox and posList.invalidate when queued count is zero", async () => {
+  state.summary = { ...state.summary, queued: 0 };
+  await render();
+  expect(state.flush).not.toHaveBeenCalled();
+  expect(state.invalidate).not.toHaveBeenCalled();
+
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(state.flush).not.toHaveBeenCalled();
+  expect(state.invalidate).not.toHaveBeenCalled();
+});
+
 it("preserves all replay routes and capture identity on automatic sync", async () => {
+  state.summary = { ...state.summary, queued: 1 };
   await render();
   expect(state.flush).toHaveBeenCalledWith(
     expect.anything(),
     expect.objectContaining({ currentUserId: 7 }),
   );
+  expect(state.invalidate).not.toHaveBeenCalled();
   const api = state.flush.mock.calls[0][0];
   const args = {
     payload: { clientRequestId: "request-48", amount: "1250.25" },
@@ -357,9 +380,19 @@ it("preserves all replay routes and capture identity on automatic sync", async (
   }
 });
 
-it("does not hold the synchronization lock while refreshing catalog queries", async () => {
+it("does not hold the synchronization lock while refreshing catalog queries after replaying items", async () => {
+  state.summary = { ...state.summary, queued: 1 };
+  state.flush.mockImplementationOnce(async (api: any) => {
+    await api.SALE({
+      payload: { clientRequestId: "request-48", amount: "1250.25" },
+      capturedAt: "2026-10-25T10:00:00Z",
+      offlineReceiptNumber: "OFF-48",
+      deviceId: "DEVICE-48",
+    });
+  });
   state.invalidate.mockReturnValue(new Promise(() => {}));
   await render();
+  expect(state.invalidate).toHaveBeenCalledOnce();
   await open();
   expect(button("مزامنة الآن").disabled).toBe(false);
 });

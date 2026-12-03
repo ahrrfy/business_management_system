@@ -10,13 +10,14 @@ import {
 } from "@/lib/offline/connectivity";
 import { shouldMountGlobalStudioTools } from "@/lib/productStudio/coldOfflinePolicy";
 import { screenAttributionHeaders } from "@/lib/screenAttribution";
+import { SEARCH_OPEN_EVENT } from "@/lib/searchEvents";
 import { trpc } from "@/lib/trpc";
 import { createErpTrpcClient } from "@/lib/trpcClient";
 import { UNAUTHED_ERR_MSG } from "@shared/const";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TRPCClientError } from "@trpc/client";
 import { ThemeProvider } from "next-themes";
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { useLocation } from "wouter";
 import {
@@ -36,7 +37,18 @@ import "./sentry"; // مراقبة أخطاء العميل (لا أثر دون V
 
 const LazyCommandPalette = lazy(() =>
   import("@/components/CommandPalette").then((m) => ({
-    default: m.CommandPalette,
+    default: function DeferredCommandPaletteHost({
+      autoOpen,
+    }: {
+      autoOpen: boolean;
+    }) {
+      useEffect(() => {
+        if (autoOpen) {
+          window.dispatchEvent(new Event(SEARCH_OPEN_EVENT));
+        }
+      }, [autoOpen]);
+      return <m.CommandPalette />;
+    },
   })),
 );
 
@@ -65,11 +77,59 @@ function GlobalOverlays() {
     !isBlockedOverlayRoute &&
     !shouldBootStandalonePublicShell(loc, hostname) &&
     shouldMountGlobalStudioTools({ location: loc, offline });
+  const [paletteActivated, setPaletteActivated] = useState(false);
+  useEffect(() => {
+    if (!mountCommandPalette || paletteActivated) return;
+    const isEditable = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target.isContentEditable
+      );
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const cmdK =
+        (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k";
+      const editable =
+        isEditable(e.target) ||
+        (typeof document !== "undefined" &&
+          isEditable(document.activeElement));
+      const hasLocalSlash =
+        typeof document !== "undefined" &&
+        Array.from(
+          document.querySelectorAll<HTMLInputElement>(
+            'input[data-slash-search="1"]:not(:disabled), input[data-product-search="1"]:not(:disabled)',
+          ),
+        ).some((el) => el.getClientRects().length > 0);
+      const slashOpener =
+        e.key === "/" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !editable &&
+        !hasLocalSlash;
+      if (cmdK || slashOpener) {
+        e.preventDefault();
+        setPaletteActivated(true);
+      }
+    };
+    const onOpenSearch = () => setPaletteActivated(true);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener(SEARCH_OPEN_EVENT, onOpenSearch);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener(SEARCH_OPEN_EVENT, onOpenSearch);
+    };
+  }, [mountCommandPalette, paletteActivated]);
   return (
     <>
-      {mountCommandPalette && (
+      {mountCommandPalette && paletteActivated && (
         <Suspense fallback={null}>
-          <LazyCommandPalette />
+          <LazyCommandPalette autoOpen />
         </Suspense>
       )}
       <ConfirmHost />
@@ -156,10 +216,35 @@ function clearErpRealtimeRetryTimer() {
 
 function isCurrentlyOnErpRoute(): boolean {
   if (typeof window === "undefined") return false;
+  const cleanPath =
+    (window.location.pathname || "/").split("?", 1)[0].split("#", 1)[0] || "/";
+  if (cleanPath === "/login") return false;
   return !shouldBootStandalonePublicShell(
     window.location.pathname,
     window.location.hostname,
   );
+}
+
+function hasAuthenticatedErpUser(): boolean {
+  const queries = queryClient.getQueryCache().findAll({
+    predicate: (q) => {
+      const path = q.queryKey[0];
+      return Array.isArray(path) && path[0] === "auth" && path[1] === "me";
+    },
+  });
+  return queries.some((q) => {
+    const data = q.state.data as { id?: unknown } | null | undefined;
+    return Boolean(data && typeof data === "object" && data.id != null);
+  });
+}
+
+function subscribeAuthMePresence(onStoreChange: () => void): () => void {
+  return queryClient.getQueryCache().subscribe((event) => {
+    const path = event.query?.queryKey?.[0];
+    if (Array.isArray(path) && path[0] === "auth" && path[1] === "me") {
+      onStoreChange();
+    }
+  });
 }
 
 function ensureErpRealtimeBooted(attempt = 0) {
@@ -202,7 +287,11 @@ function ensureErpRealtimeBooted(attempt = 0) {
 initConnectivity({
   onBackOnline: () => {
     void queryClient.invalidateQueries();
-    if (!erpRealtimeBooted && isCurrentlyOnErpRoute()) {
+    if (
+      !erpRealtimeBooted &&
+      isCurrentlyOnErpRoute() &&
+      hasAuthenticatedErpUser()
+    ) {
       ensureErpRealtimeBooted(0);
     }
   },
@@ -222,15 +311,26 @@ if (import.meta.hot) {
 /** يشغّل قناة اللحظية وإنعاش الاستعلامات المالية للشاشات الداخلية فقط (لا على /store والمسارات العامة). */
 function ErpRealtimeBoot() {
   const [loc] = useLocation();
+  const isAuthenticated = useSyncExternalStore(
+    subscribeAuthMePresence,
+    hasAuthenticatedErpUser,
+    () => false,
+  );
   useEffect(() => {
     const hostname =
       typeof window !== "undefined" ? window.location.hostname : "";
-    if (shouldBootStandalonePublicShell(loc, hostname)) {
+    const cleanPath = (loc || "/").split("?", 1)[0].split("#", 1)[0] || "/";
+    if (
+      cleanPath === "/login" ||
+      !isAuthenticated ||
+      shouldBootStandalonePublicShell(loc, hostname)
+    ) {
       clearErpRealtimeRetryTimer();
+      reconcileRealtimeRouteFn?.();
       return;
     }
     ensureErpRealtimeBooted();
-  }, [loc]);
+  }, [loc, isAuthenticated]);
   return null;
 }
 

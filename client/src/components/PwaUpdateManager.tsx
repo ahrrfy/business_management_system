@@ -49,6 +49,99 @@ const UPDATE_CHECK_TIMEOUT_MS = 8_000;
 const UPDATE_ACTIVATION_TIMEOUT_MS = 12_000;
 const RELOAD_MARKER_KEY = "alroya.pwa-update.reload-requested";
 const RELOAD_MARKER_MAX_AGE_MS = 2 * 60 * 1_000;
+const SW_IDLE_REGISTER_TIMEOUT_MS = 2_500;
+const SW_FALLBACK_REGISTER_DELAY_MS = 1_200;
+
+export function scheduleDeferredSwRegistration(
+  start: () => void,
+  env?: {
+    readyState?: DocumentReadyState;
+    addLoadListener?: (cb: () => void) => void;
+    removeLoadListener?: (cb: () => void) => void;
+    requestIdleCallback?: (
+      cb: () => void,
+      opts?: { timeout: number },
+    ) => number;
+    cancelIdleCallback?: (id: number) => void;
+    setTimeoutFn?: (cb: () => void, ms: number) => number;
+    clearTimeoutFn?: (id: number) => void;
+  },
+): () => void {
+  const win = (typeof window !== "undefined" ? window : undefined) as
+    | (Window & {
+        requestIdleCallback?: (
+          cb: () => void,
+          opts?: { timeout: number },
+        ) => number;
+        cancelIdleCallback?: (id: number) => void;
+      })
+    | undefined;
+  const readyState =
+    env?.readyState ??
+    (typeof document !== "undefined" ? document.readyState : "complete");
+  const addLoad =
+    env?.addLoadListener ??
+    ((cb: () => void) => window.addEventListener("load", cb, { once: true }));
+  const removeLoad =
+    env?.removeLoadListener ??
+    ((cb: () => void) => window.removeEventListener("load", cb));
+  const ric = env?.requestIdleCallback ?? win?.requestIdleCallback?.bind(win);
+  const cic = env?.cancelIdleCallback ?? win?.cancelIdleCallback?.bind(win);
+  const setTimer =
+    env?.setTimeoutFn ??
+    ((cb: () => void, ms: number) => window.setTimeout(cb, ms));
+  const clearTimer =
+    env?.clearTimeoutFn ?? ((id: number) => window.clearTimeout(id));
+
+  let cancelled = false;
+  let loadListener: (() => void) | null = null;
+  let idleId: number | null = null;
+  let timerId: number | null = null;
+
+  const queueIdle = () => {
+    if (cancelled) return;
+    if (typeof ric === "function") {
+      idleId = ric(
+        () => {
+          idleId = null;
+          if (!cancelled) start();
+        },
+        { timeout: SW_IDLE_REGISTER_TIMEOUT_MS },
+      );
+    } else {
+      timerId = setTimer(() => {
+        timerId = null;
+        if (!cancelled) start();
+      }, SW_FALLBACK_REGISTER_DELAY_MS);
+    }
+  };
+
+  if (readyState === "complete") {
+    queueIdle();
+  } else {
+    loadListener = () => {
+      loadListener = null;
+      queueIdle();
+    };
+    addLoad(loadListener);
+  }
+
+  return () => {
+    cancelled = true;
+    if (loadListener) {
+      removeLoad(loadListener);
+      loadListener = null;
+    }
+    if (idleId !== null && typeof cic === "function") {
+      cic(idleId);
+      idleId = null;
+    }
+    if (timerId !== null) {
+      clearTimer(timerId);
+      timerId = null;
+    }
+  };
+}
 
 type UpdatePhase = "saving" | "activating" | "reopening";
 export type PwaUpdateDelivery = "AUTO_APPLY" | "PROMPT" | "NONE";
@@ -333,57 +426,62 @@ export function PwaUpdateManager() {
     if (!("serviceWorker" in navigator)) return;
     let disposed = false;
 
-    void import("virtual:pwa-register")
-      .then(({ registerSW }) => {
-        registerSW({
-          immediate: true,
-          onNeedReload() {
-            // Workbox قد يستعيد التحكم بعد timeout أو تحديث تبويب آخر؛ القرار
-            // يبقى لمسار الحفظ والتحقق أدناه، فلا يعيد فتح إدخالات جديدة تلقائياً.
-          },
-          onNeedRefresh() {
-            if (!disposed) {
-              updateWasSignaledRef.current = true;
-              void navigator.serviceWorker
-                .getRegistration()
-                .then((registration) => {
-                  if (!disposed) revealUpdate(registration ?? null);
-                })
-                .catch((error) => {
-                  console.warn(
-                    "[pwa] waiting registration lookup failed",
-                    error,
-                  );
-                  if (!disposed) revealUpdate();
-                });
-            }
-          },
-          onOfflineReady() {
-            notify.ok(
-              pwaOfflineReadyMessage({
-                hostname: window.location.hostname,
-                pathname: window.location.pathname,
-              }),
-            );
-          },
-          onRegisteredSW(_swUrl, registration) {
-            registrationRef.current = registration ?? null;
-            if (registration?.waiting) revealUpdate(registration);
-          },
-          onRegisterError(error) {
-            // النسخة الفعالة تبقى صالحة؛ نسجل السبب ولا نعطّل عمل الموظف.
-            console.warn("[pwa] registration/update check failed", error);
-          },
+    const cancelSchedule = scheduleDeferredSwRegistration(() => {
+      if (disposed) return;
+      void import("virtual:pwa-register")
+        .then(({ registerSW }) => {
+          if (disposed) return;
+          registerSW({
+            immediate: true,
+            onNeedReload() {
+              // Workbox قد يستعيد التحكم بعد timeout أو تحديث تبويب آخر؛ القرار
+              // يبقى لمسار الحفظ والتحقق أدناه، فلا يعيد فتح إدخالات جديدة تلقائياً.
+            },
+            onNeedRefresh() {
+              if (!disposed) {
+                updateWasSignaledRef.current = true;
+                void navigator.serviceWorker
+                  .getRegistration()
+                  .then((registration) => {
+                    if (!disposed) revealUpdate(registration ?? null);
+                  })
+                  .catch((error) => {
+                    console.warn(
+                      "[pwa] waiting registration lookup failed",
+                      error,
+                    );
+                    if (!disposed) revealUpdate();
+                  });
+              }
+            },
+            onOfflineReady() {
+              notify.ok(
+                pwaOfflineReadyMessage({
+                  hostname: window.location.hostname,
+                  pathname: window.location.pathname,
+                }),
+              );
+            },
+            onRegisteredSW(_swUrl, registration) {
+              registrationRef.current = registration ?? null;
+              if (registration?.waiting) revealUpdate(registration);
+            },
+            onRegisterError(error) {
+              // النسخة الفعالة تبقى صالحة؛ نسجل السبب ولا نعطّل عمل الموظف.
+              console.warn("[pwa] registration/update check failed", error);
+            },
+          });
+        })
+        .catch((error) => {
+          if (import.meta.env.PROD) {
+            console.warn("[pwa] update module failed to load", error);
+          }
         });
-      })
-      .catch((error) => {
-        if (import.meta.env.PROD) {
-          console.warn("[pwa] update module failed to load", error);
-        }
-      });
+    });
 
     return () => {
       disposed = true;
+      cancelSchedule();
     };
   }, [swEnabled]);
 

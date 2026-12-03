@@ -43,6 +43,8 @@ export async function invalidateFinancialQueries(queryClient: QueryClient, branc
   ]);
 }
 
+export const VISIBILITY_RESYNC_MIN_HIDDEN_MS = 120_000;
+
 /** One installation per QueryClient; no polling, extra sockets or per-cell subscriptions. */
 export function installFinancialQueryRefresh(queryClient: QueryClient): () => void {
   let pending = false;
@@ -57,6 +59,12 @@ export function installFinancialQueryRefresh(queryClient: QueryClient): () => vo
   let alertsDue = 0;
   let alertsRunning = false;
   let alertsRepairEligible = false;
+  let seenInitialConnect = false;
+  let wasDisconnected = false;
+  let hiddenAt: number | null =
+    typeof document !== "undefined" && document.visibilityState === "hidden"
+      ? Date.now()
+      : null;
 
   const visible = () => document.visibilityState !== "hidden" && navigator.onLine;
   const scheduleAlerts = () => {
@@ -132,20 +140,64 @@ export function installFinancialQueryRefresh(queryClient: QueryClient): () => vo
     REALTIME_EVENT_TYPES.FINANCIAL_DATA_CHANGED,
     (event: RealtimeEvent<FinancialDataChangedPayload>) => queue(event.payload.branchIds),
   );
-  // SSE has no durable replay. A new connection (also forwarded to follower tabs) repairs gaps.
-  const reconnect = realtimeManager.subscribe(REALTIME_EVENT_TYPES.CONNECTED, () => queue(null));
+  const offStatus = realtimeManager.subscribeStatus?.((status) => {
+    if (
+      seenInitialConnect &&
+      (status === "disconnected" ||
+        status === "offline" ||
+        status === "idle_disconnected")
+    ) {
+      wasDisconnected = true;
+    }
+  });
+  // Skip initial boot CONNECTED greeting; only resync when reconnecting after an actual disconnect.
+  const reconnect = realtimeManager.subscribe(REALTIME_EVENT_TYPES.CONNECTED, () => {
+    if (!seenInitialConnect) {
+      seenInitialConnect = true;
+      if (!wasDisconnected) return;
+    }
+    wasDisconnected = false;
+    queue(null);
+  });
   const resync = realtimeManager.subscribe(REALTIME_EVENT_TYPES.RESYNC_REQUIRED, () => queue(null));
-  const resume = () => { if (visible()) { queue(null); scheduleAlerts(); } };
-  document.addEventListener("visibilitychange", resume);
-  window.addEventListener("online", resume);
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "hidden") {
+      hiddenAt ??= Date.now();
+      return;
+    }
+    const hiddenDurationMs = hiddenAt == null ? 0 : Date.now() - hiddenAt;
+    hiddenAt = null;
+    if (!visible()) return;
+    if (hiddenDurationMs >= VISIBILITY_RESYNC_MIN_HIDDEN_MS) {
+      queue(null);
+    } else {
+      schedule();
+    }
+    scheduleAlerts();
+  };
+  const onOnline = () => {
+    if (visible()) {
+      wasDisconnected = false;
+      queue(null);
+      scheduleAlerts();
+    }
+  };
+  const onOffline = () => {
+    if (seenInitialConnect) wasDisconnected = true;
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("online", onOnline);
+  window.addEventListener("offline", onOffline);
   return () => {
     stopped = true;
     if (timer) clearTimeout(timer);
     if (alertsTimer) clearTimeout(alertsTimer);
     unsubscribe();
+    offStatus?.();
     reconnect();
     resync();
-    document.removeEventListener("visibilitychange", resume);
-    window.removeEventListener("online", resume);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    window.removeEventListener("online", onOnline);
+    window.removeEventListener("offline", onOffline);
   };
 }
