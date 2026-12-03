@@ -48,8 +48,23 @@ export function DayCloseCellDetailsHover({
   field,
   children,
 }: DayCloseCellDetailsHoverProps) {
+  const [activated, setActivated] = React.useState(false);
+
+  if (!activated) {
+    const activate = () => setActivated(true);
+    return (
+      <span
+        className="inline-block"
+        onPointerEnter={activate}
+        onFocus={activate}
+      >
+        {children}
+      </span>
+    );
+  }
+
   return (
-    <HoverCard openDelay={100} closeDelay={150}>
+    <HoverCard defaultOpen openDelay={100} closeDelay={150}>
       <HoverCardTrigger asChild>
         <span className="inline-block">{children}</span>
       </HoverCardTrigger>

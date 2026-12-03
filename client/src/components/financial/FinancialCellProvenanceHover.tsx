@@ -84,8 +84,38 @@ export function FinancialCellProvenanceHover({
   className,
   disabled = false,
 }: FinancialCellProvenanceHoverProps) {
+  const [activated, setActivated] = React.useState(false);
+
   if (!data || disabled) {
     return <>{children}</>;
+  }
+
+  if (!activated) {
+    const activate = () => setActivated(true);
+    if (React.isValidElement(children)) {
+      const childProps = (children as React.ReactElement<Record<string, unknown>>).props ?? {};
+      const prevPointerEnter = childProps.onPointerEnter as ((e: React.PointerEvent) => void) | undefined;
+      const prevFocus = childProps.onFocus as ((e: React.FocusEvent) => void) | undefined;
+      return React.cloneElement(children as React.ReactElement<Record<string, unknown>>, {
+        onPointerEnter: (e: React.PointerEvent) => {
+          prevPointerEnter?.(e);
+          activate();
+        },
+        onFocus: (e: React.FocusEvent) => {
+          prevFocus?.(e);
+          activate();
+        },
+      });
+    }
+    return (
+      <span
+        className="inline-block cursor-pointer"
+        onPointerEnter={activate}
+        onFocus={activate}
+      >
+        {children}
+      </span>
+    );
   }
 
   const movement = data.movementType || "balance";
@@ -113,7 +143,7 @@ export function FinancialCellProvenanceHover({
     .join(" · ");
 
   return (
-    <HoverCard openDelay={100} closeDelay={150}>
+    <HoverCard defaultOpen openDelay={100} closeDelay={150}>
       <HoverCardTrigger asChild>
         {React.isValidElement(children) ? (
           children

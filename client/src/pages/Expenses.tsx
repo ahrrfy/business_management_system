@@ -25,6 +25,7 @@ import { treasuryOperationAllowed } from "@/lib/treasuryOperationAccess";
 import { expenseOperationAccess } from "@/lib/expenseOperationAccess";
 import type { RoleKey } from "@shared/permissions";
 import { AlertTriangle, Ban, CircleCheck, CircleDollarSign, Landmark, Layers3, Loader2, Printer, ShieldAlert, WalletCards } from "lucide-react";
+import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { preopenDocumentWindow } from "@/lib/printing/brand";
 import { Link } from "wouter";
@@ -127,7 +128,10 @@ export default function Expenses() {
     ...listInput,
     limit: PAGE_SIZE,
     offset: page * PAGE_SIZE,
-  }, { enabled: treasuryOperationAllowed(me.data, "expenses.list", true) });
+  }, {
+    enabled: treasuryOperationAllowed(me.data, "expenses.list", true),
+    placeholderData: keepPreviousData,
+  });
   const rows = (list.data?.rows ?? []) as ExpenseRow[];
   const totals = (list.data?.totals ?? {}) as ExpenseTotals;
   const total = Number(totals.count ?? 0);

@@ -403,7 +403,6 @@ EOF
 # 4. Apply MySQL 8.0 NVMe & observability tuning
 # ---------------------------------------------------------------------------
 tune_local_mysql() {
-  local mysql_Defaults="/root/.my.cnf"
   local container="${DB_CONTAINER:-}"
   log "Applying MySQL 8.0 persisted parameters (O_DIRECT, io_capacity=2000, slow_query_log=ON)..."
   if [[ "${DRY_RUN}" -eq 1 ]]; then
@@ -424,6 +423,15 @@ FLUSH PRIVILEGES;
 SQL
 )"
 
+  for cnf in /etc/alroya/mysql-local.cnf /etc/alroya/mysql-client.cnf /root/.my.cnf; do
+    if [[ -f "${cnf}" ]] && command -v mysql >/dev/null 2>&1; then
+      if mysql --defaults-extra-file="${cnf}" <<< "${sql_cmds}" 2>/dev/null; then
+        log "OK: Applied MySQL 8.0 tuning via ${cnf}."
+        return 0
+      fi
+    fi
+  done
+
   if [[ -z "${container}" ]] && command -v docker >/dev/null 2>&1; then
     container="$(docker ps --format '{{.Names}}' | grep -E 'mysql' | head -n 1 || true)"
   fi
@@ -432,13 +440,6 @@ SQL
     if docker exec -i "${container}" mysql --defaults-file=/root/.my.cnf -uroot <<< "${sql_cmds}" 2>/dev/null \
       || docker exec -i "${container}" mysql -uroot <<< "${sql_cmds}" 2>/dev/null; then
       log "OK: Applied MySQL 8.0 tuning on container ${container}."
-      return 0
-    fi
-  fi
-
-  if [[ -f "${mysql_Defaults}" ]] && command -v mysql >/dev/null 2>&1; then
-    if mysql --defaults-extra-file="${mysql_Defaults}" <<< "${sql_cmds}" 2>/dev/null; then
-      log "OK: Applied MySQL 8.0 tuning via ${mysql_Defaults}."
       return 0
     fi
   fi

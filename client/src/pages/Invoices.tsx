@@ -381,7 +381,10 @@ export default function Invoices() {
 
   // مجاميع كل النتائج المطابقة للفلتر (خادمياً، لا الصفحة المعروضة فقط) — نفس قيم فلتر list حتماً.
   // count منها = إجمالي الترقيم (نفس buildSalesListConds ⇒ مطابقة مضمونة بالبناء).
-  const summary = trpc.sales.listSummary.useQuery(filterInput, { enabled: salesOperationAllowed(me.data, "sales.listSummary", true) });
+  const summary = trpc.sales.listSummary.useQuery(filterInput, {
+    enabled: salesOperationAllowed(me.data, "sales.listSummary", true),
+    placeholderData: keepPreviousData,
+  });
   const total = salesOperationAllowed(me.data, "sales.listSummary", true) ? summary.data?.count : undefined;
 
   // طباعة A4 من القائمة: نجلب التفاصيل (sales.get) ثم نطبع بنفس قالب شاشة الفاتورة.

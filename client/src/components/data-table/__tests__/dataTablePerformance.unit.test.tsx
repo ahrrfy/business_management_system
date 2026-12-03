@@ -284,4 +284,38 @@ describe("DataTable Performance Regression Budget (50 x 12)", () => {
     expect(writeTextMock).toHaveBeenLastCalledWith("VCH-0001");
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
+
+  it("يقصر الرندرة الأولية للجداول غير المرقمة (pageSize=Infinity) على 100 صف مع إتاحة عرض الكل", () => {
+    const rows260: PerfRow[] = Array.from({ length: 260 }, (_, idx) => ({
+      ...ROWS_50[idx % ROWS_50.length],
+      id: idx + 1,
+      code: `STMT-${String(idx + 1).padStart(4, "0")}`,
+    }));
+
+    act(() => {
+      root.render(
+        <DataTable
+          columns={COLUMNS_12}
+          data={rows260}
+          pageSize={Infinity}
+          searchable={false}
+        />,
+      );
+    });
+
+    const tbody = host.querySelector("tbody")!;
+    const sentinel = tbody.querySelector("[data-testid='datatable-window-sentinel']");
+    expect(sentinel).not.toBeNull();
+    // 100 data rows + 1 sentinel row = 101 rows instead of 260
+    expect(tbody.querySelectorAll("tr").length).toBe(101);
+
+    const showAllBtn = sentinel!.querySelector("button");
+    expect(showAllBtn).not.toBeNull();
+    act(() => {
+      showAllBtn!.click();
+    });
+
+    expect(tbody.querySelector("[data-testid='datatable-window-sentinel']")).toBeNull();
+    expect(tbody.querySelectorAll("tr").length).toBe(260);
+  });
 });
