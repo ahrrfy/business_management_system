@@ -6,10 +6,13 @@ import { TRPCError } from "@trpc/server";
 import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { appErrorMessage } from "@shared/errors";
 import { assertNoActiveAftercareForInvoiceTx } from "../fulfillment/aftercareSources";
+import Decimal from "decimal.js";
 import { and, desc, eq, inArray, isNull, like, notLike, or, sql } from "drizzle-orm";
 import {
   accountingEntries,
   deliveryConsignments,
+  deliveryLedgerEntries,
+  deliveryParties,
   deliveryRemittanceLines,
   deliveryRemittances,
   invoiceItems,
@@ -24,8 +27,11 @@ import { lockEconomicInventoryScope } from "../inventory/economicOwnership";
 import type { Tx } from "../../db";
 import { logAuditTx } from "../auditService";
 import { assertTreasuryOutException, lockMaterializedCashReceiptSourceForWrite } from "../cash/cashAvailability";
+import { effectiveDeliveryLedgerEntrySql } from "../delivery/legacyLedger";
 import { appendDeliveryEvent, appendDeliveryLedgerEntry } from "../delivery/lifecycle";
+import { deliveryCustodyReturnIntent } from "../delivery/posting";
 import { checkIdempotency, idempotencyHash, recordIdempotencyKey } from "../idempotency";
+import { adjustCustomerBalance, adjustDeliveryBalance, postEntry } from "../ledgerService";
 import { money, round2, toDbMoney } from "../money";
 import { assertPeriodOpen } from "../periodLockService";
 import { appliedCollectionsForWorkOrder } from "../deposits";
@@ -837,6 +843,155 @@ export async function reverseWorkOrderDeliveryInTx(
         reason,
       });
     }
+
+    // C-06: إن كان الطرد المسلّم يحمل عجزاً غير نقدي (SHORTFALL_ASSIGNED) على المندوب بدل قبض العميل،
+    // نُبرئ عهدة المندوب بـ SHORTFALL_SETTLED + DELIVERY_RETURN_CUSTODY (Dr AR / Cr DELIVERY_FLOAT)
+    // ونعيد الذمة إلى العميل قبل إسقاطها عبر محرك العكس، فلا يبقى عجز شبح ولا تصير ذمة العميل سالبة.
+    if (consignment.partyId != null && effects.safeUnpaid.gt(0)) {
+      const cnId = Number(consignment.id);
+      const partyId = Number(consignment.partyId);
+      const cnBranchId = Number(consignment.branchId ?? wo.branchId);
+      const cnShortfallRows = await tx
+        .select({
+          entryType: deliveryLedgerEntries.entryType,
+          amount: deliveryLedgerEntries.amount,
+        })
+        .from(deliveryLedgerEntries)
+        .where(
+          and(
+            eq(deliveryLedgerEntries.consignmentId, cnId),
+            effectiveDeliveryLedgerEntrySql(),
+            inArray(deliveryLedgerEntries.entryType, [
+              "SHORTFALL_ASSIGNED",
+              "SHORTFALL_SETTLED",
+            ]),
+          ),
+        )
+        .for("update");
+      const cnOpenShortfall = round2(
+        Decimal.max(
+          0,
+          cnShortfallRows.reduce(
+            (sum, row) =>
+              row.entryType === "SHORTFALL_ASSIGNED"
+                ? sum.plus(money(row.amount))
+                : sum.minus(money(row.amount)),
+            money(0),
+          ),
+        ),
+      );
+      let remitLineShortfall = money(0);
+      if (cnOpenShortfall.isZero() && consignment.remittanceId != null) {
+        const [remitLine] = await tx
+          .select({
+            grossApplied: deliveryRemittanceLines.grossApplied,
+            feeOffset: deliveryRemittanceLines.feeOffset,
+            writtenOffAmount: deliveryRemittanceLines.writtenOffAmount,
+            cashReceived: deliveryRemittanceLines.cashReceived,
+          })
+          .from(deliveryRemittanceLines)
+          .where(eq(deliveryRemittanceLines.consignmentId, cnId))
+          .for("update")
+          .limit(1);
+        if (remitLine) {
+          remitLineShortfall = round2(
+            Decimal.max(
+              0,
+              money(remitLine.grossApplied)
+                .minus(money(remitLine.feeOffset))
+                .minus(money(remitLine.writtenOffAmount))
+                .minus(money(remitLine.cashReceived)),
+            ),
+          );
+        }
+      }
+      const candidateShortfall = round2(
+        Decimal.min(
+          effects.safeUnpaid,
+          cnOpenShortfall.plus(remitLineShortfall),
+        ),
+      );
+      if (candidateShortfall.gt(0)) {
+        const [partyRow] = await tx
+          .select({ currentBalance: deliveryParties.currentBalance })
+          .from(deliveryParties)
+          .where(eq(deliveryParties.id, partyId))
+          .for("update")
+          .limit(1);
+        const [partyShortfallRow] = await tx
+          .select({
+            v: sql<string>`COALESCE(SUM(CASE
+              WHEN ${deliveryLedgerEntries.entryType} = 'SHORTFALL_ASSIGNED' THEN ${deliveryLedgerEntries.amount}
+              WHEN ${deliveryLedgerEntries.entryType} = 'SHORTFALL_SETTLED' THEN -${deliveryLedgerEntries.amount}
+              ELSE 0 END), 0)`,
+          })
+          .from(deliveryLedgerEntries)
+          .where(
+            and(
+              eq(deliveryLedgerEntries.partyId, partyId),
+              effectiveDeliveryLedgerEntrySql(),
+              inArray(deliveryLedgerEntries.entryType, [
+                "SHORTFALL_ASSIGNED",
+                "SHORTFALL_SETTLED",
+              ]),
+            ),
+          );
+        const partyOpenShortfall = round2(
+          Decimal.max(0, money(partyShortfallRow?.v ?? "0")),
+        );
+        const partyStoredBalance = round2(
+          Decimal.max(0, money(partyRow?.currentBalance ?? "0")),
+        );
+        const reversedShortfall = round2(
+          Decimal.min(
+            candidateShortfall,
+            partyOpenShortfall,
+            partyStoredBalance,
+          ),
+        );
+        if (reversedShortfall.gt(0)) {
+          await adjustDeliveryBalance(tx, partyId, reversedShortfall.neg());
+          await appendDeliveryLedgerEntry(tx, {
+            eventKey: `CN:${cnId}:SHORTFALL_SETTLED:WO_REVERSED:${invoiceId}`,
+            partyId,
+            consignmentId: cnId,
+            branchId: cnBranchId,
+            entryType: "SHORTFALL_SETTLED",
+            amount: toDbMoney(reversedShortfall),
+            notes: `عكس عجز تسليم أمر الشغل #${workOrderId}: ${reason}`.slice(
+              0,
+              255,
+            ),
+            actorUserId: actor.userId,
+            occurredAt: reversedAt,
+          });
+          await postEntry(tx, {
+            entryType: "DELIVERY_REMIT",
+            dedupeKey: `DELIVERY_RETURN:${cnId}:WO_REVERSED:${invoiceId}`,
+            postingIntent: deliveryCustodyReturnIntent(reversedShortfall),
+            postingSourceComponents: {
+              roleDebits: { AR: reversedShortfall },
+              roleCredits: { DELIVERY_FLOAT: reversedShortfall },
+            },
+            branchId: cnBranchId,
+            invoiceId,
+            customerId: inv.customerId == null ? null : Number(inv.customerId),
+            deliveryPartyId: partyId,
+            amount: reversedShortfall,
+            createdBy: actor.userId,
+            notes: `عكس عجز توصيل أمر الشغل #${workOrderId} (${wo.orderNumber})`,
+          });
+          if (inv.customerId != null) {
+            await adjustCustomerBalance(
+              tx,
+              Number(inv.customerId),
+              reversedShortfall,
+            );
+          }
+        }
+      }
+    }
+
     await tx.update(deliveryConsignments).set({
       status: "RETURNED", parcelStatus: "RETURNED", moneyStatus: "CANCELLED",
       returnedAt: reversedAt, settledAt: reversedAt,
@@ -902,11 +1057,22 @@ export async function reverseWorkOrderDeliveryInTx(
       });
     }
   }
+  const preservedCreatorId =
+    wo.createdBy != null
+      ? Number(wo.createdBy)
+      : inv.salesRepId != null
+        ? Number(inv.salesRepId)
+        : inv.createdBy != null
+          ? Number(inv.createdBy)
+          : null;
   await tx.update(workOrders).set(input.reopen === true ? {
     status: "READY", invoiceId: null, deliveredAt: null,
     deposit: "0.00", depositReceiptId: null, paymentMethod: null,
     cancelReason: null, cancelledAt: null, cancelledBy: null,
     kanbanState: "NORMAL", blockedReason: null,
+    ...(wo.createdBy == null && preservedCreatorId != null
+      ? { createdBy: preservedCreatorId }
+      : {}),
   } : {
     status: "CANCELLED", deliveredAt: null, cancelReason: reason,
     cancelledAt: reversedAt, cancelledBy: actor.userId,

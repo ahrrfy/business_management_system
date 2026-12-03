@@ -38,8 +38,18 @@ export { dispatchToDelivery } from "./delivery/dispatch";
 export type { RemittanceLineInput, RemittanceInput } from "./delivery/remittance";
 export { recordDeliveryRemittance } from "./delivery/remittance";
 export { returnConsignment } from "./delivery/returns";
-export type { SettleInput, WriteOffInput, RecoverWriteOffInput } from "./delivery/settle";
-export { settleDeliveryBalance, writeOffDeliveryShortfall, recoverDeliveryWriteOff } from "./delivery/settle";
+export type {
+  SettleInput,
+  WriteOffInput,
+  RecoverWriteOffInput,
+  ConvertDeliveryShortfallToAdvanceInput,
+} from "./delivery/settle";
+export {
+  settleDeliveryBalance,
+  writeOffDeliveryShortfall,
+  recoverDeliveryWriteOff,
+  convertDeliveryShortfallToAdvance,
+} from "./delivery/settle";
 // كشف شركة التوصيل (١٩/٨): مستند التسوية الموحّد — يقود التسليم والتحصيل والتوريد معاً.
 export {
   recordCompanyStatement,

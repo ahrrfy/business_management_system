@@ -16,11 +16,14 @@
  * ========================================================================== */
 import Decimal from "decimal.js";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/mysql-core";
 import {
   accountingEntries,
   digitalSaleDetails,
   invoiceAttributions,
+  invoiceItems,
   invoices,
+  workOrderEvents,
   workOrders,
 } from "../../../drizzle/schema";
 import type { DB, Tx } from "../../db";
@@ -67,15 +70,49 @@ export async function computeNetSalesByUser(
     .from(digitalSaleDetails)
     .groupBy(digitalSaleDetails.invoiceId)
     .as("commissionDigitalSales");
-  const woByInvoice = runner
+  const woByDirectInvoice = runner
     .select({
       invoiceId: workOrders.invoiceId,
-      createdBy: sql<number | null>`MIN(${workOrders.createdBy})`.as("woCreatedBy"),
+      createdBy: sql<number | null>`MIN(${workOrders.createdBy})`.as(
+        "woDirectCreatedBy",
+      ),
     })
     .from(workOrders)
     .where(isNotNull(workOrders.invoiceId))
     .groupBy(workOrders.invoiceId)
-    .as("commissionWorkOrders");
+    .as("commissionWorkOrdersDirect");
+  const woByItemInvoice = runner
+    .select({
+      invoiceId: invoiceItems.invoiceId,
+      createdBy: sql<number | null>`MIN(${workOrders.createdBy})`.as(
+        "woItemCreatedBy",
+      ),
+    })
+    .from(invoiceItems)
+    .innerJoin(workOrders, eq(workOrders.id, invoiceItems.workOrderId))
+    .where(isNotNull(invoiceItems.workOrderId))
+    .groupBy(invoiceItems.invoiceId)
+    .as("commissionWorkOrdersByItem");
+  const reversedEventInvoiceId = sql<number>`CAST(SUBSTRING_INDEX(${workOrderEvents.eventKey}, ':', -1) AS UNSIGNED)`;
+  const woByReversedEvent = runner
+    .select({
+      invoiceId: reversedEventInvoiceId.as("revInvoiceId"),
+      createdBy: sql<number | null>`MIN(${workOrders.createdBy})`.as(
+        "woEventCreatedBy",
+      ),
+    })
+    .from(workOrderEvents)
+    .innerJoin(workOrders, eq(workOrders.id, workOrderEvents.workOrderId))
+    .where(eq(workOrderEvents.eventType, "REVERSED"))
+    .groupBy(reversedEventInvoiceId)
+    .as("commissionWorkOrdersByEvent");
+  const woBySourceId = alias(workOrders, "commissionWorkOrdersBySource");
+  const resolvedWorkOrderCreatorSql = sql<number | null>`COALESCE(
+    ${woByDirectInvoice.createdBy},
+    ${woByItemInvoice.createdBy},
+    ${woByReversedEvent.createdBy},
+    ${woBySourceId.createdBy}
+  )`;
   // Double entry can be OFF, leaving postingProfile NULL. Keep the established
   // legacy consignment fallback, but DIGITAL supplier accruals are never consignment.
   const isConsignment = sql`(${accountingEntries.postingProfile} = 'PURCHASE_CONSIGNMENT'
@@ -93,7 +130,7 @@ export async function computeNetSalesByUser(
     .select({
       sellerId: sql<number | null>`COALESCE(
         ${invoiceAttributions.userId},
-        CASE WHEN ${invoices.sourceType} = 'WORKORDER' THEN ${woByInvoice.createdBy} END,
+        CASE WHEN ${invoices.sourceType} = 'WORKORDER' THEN ${resolvedWorkOrderCreatorSql} END,
         ${invoices.createdBy}
       )`.as("sellerId"),
       sales: sql<string>`CAST(COALESCE(SUM(
@@ -126,14 +163,18 @@ export async function computeNetSalesByUser(
           ELSE 0
         END
       )`,
-      workOrderCount: sql<number>`SUM(
+      workOrderCount: sql<number>`GREATEST(0, SUM(
         CASE
           WHEN (${invoiceAttributions.role} = 'RECEPTIONIST' OR ${invoices.sourceType} = 'WORKORDER')
             AND ${accountingEntries.entryType} = 'SALE'
           THEN 1
+          WHEN (${invoiceAttributions.role} = 'RECEPTIONIST' OR ${invoices.sourceType} = 'WORKORDER')
+            AND ${accountingEntries.entryType} = 'RETURN'
+            AND ${invoices.status} IN ('RETURNED', 'CANCELLED', 'SUPERSEDED')
+          THEN -1
           ELSE 0
         END
-      )`,
+      ))`,
     })
     .from(accountingEntries)
     .innerJoin(invoices, eq(invoices.id, accountingEntries.invoiceId))
@@ -142,7 +183,23 @@ export async function computeNetSalesByUser(
       invoiceAttributions,
       eq(invoiceAttributions.invoiceId, invoices.id),
     )
-    .leftJoin(woByInvoice, eq(woByInvoice.invoiceId, invoices.id))
+    .leftJoin(
+      woByDirectInvoice,
+      eq(woByDirectInvoice.invoiceId, invoices.id),
+    )
+    .leftJoin(woByItemInvoice, eq(woByItemInvoice.invoiceId, invoices.id))
+    .leftJoin(woByReversedEvent, eq(woByReversedEvent.invoiceId, invoices.id))
+    .leftJoin(
+      woBySourceId,
+      and(
+        eq(invoices.sourceType, "WORKORDER"),
+        sql`${invoices.sourceId} REGEXP '^WO-[0-9]+(:R[0-9]+)?$'`,
+        eq(
+          woBySourceId.id,
+          sql`CAST(SUBSTRING_INDEX(SUBSTRING(${invoices.sourceId}, 4), ':', 1) AS UNSIGNED)`,
+        ),
+      ),
+    )
     .where(
       and(
         isNotNull(accountingEntries.invoiceId),
@@ -152,7 +209,7 @@ export async function computeNetSalesByUser(
         targetUserId != null
           ? sql`COALESCE(
               ${invoiceAttributions.userId},
-              CASE WHEN ${invoices.sourceType} = 'WORKORDER' THEN ${woByInvoice.createdBy} END,
+              CASE WHEN ${invoices.sourceType} = 'WORKORDER' THEN ${resolvedWorkOrderCreatorSql} END,
               ${invoices.createdBy}
             ) = ${targetUserId}`
           : undefined,

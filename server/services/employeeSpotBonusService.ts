@@ -25,7 +25,14 @@ import {
   assertCashOutAvailable,
   assertApprovedTreasuryOutAvailable,
   authorizeExternalTreasuryDisbursement,
+  lockCashSourceForUpdate,
 } from "./cash/cashAvailability";
+import { logAuditTx } from "./auditService";
+import {
+  checkIdempotency,
+  idempotencyHash,
+  recordIdempotencyKey,
+} from "./idempotency";
 import {
   isExpenseWithinCap,
   isPaymentVoucherWithinCap,
@@ -43,13 +50,15 @@ import { lockBranchMonthCloseGate } from "./reports/monthCloseGate";
 import { computeSignature, nextVoucherNumber } from "./voucher/helpers";
 
 export const SPOT_BONUS_REFERENCE_PREFIX = "EMP-BONUS:" as const;
+export const SPOT_BONUS_RETURN_REFERENCE_PREFIX = "EMP-BONUS-RETURN:" as const;
 
 export function isSpotBonusSystemReference(
   reference: string | null | undefined,
 ): boolean {
   return (
     typeof reference === "string" &&
-    reference.startsWith(SPOT_BONUS_REFERENCE_PREFIX)
+    (reference.startsWith(SPOT_BONUS_REFERENCE_PREFIX) ||
+      reference.startsWith(SPOT_BONUS_RETURN_REFERENCE_PREFIX))
   );
 }
 
@@ -339,8 +348,48 @@ export async function cancelSpotBonus(
     const currentActor = await resolveHrActorTx(
       tx,
       actor,
-      "hrEnterprise.spotBonuses.approve",
+      "hrEnterprise.spotBonuses.cancel",
     );
+    const [preview] = await tx
+      .select({
+        id: employeeSpotBonuses.id,
+        employeeId: employeeSpotBonuses.employeeId,
+        branchId: employeeSpotBonuses.branchId,
+      })
+      .from(employeeSpotBonuses)
+      .where(eq(employeeSpotBonuses.id, input.id))
+      .limit(1);
+    if (!preview) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذر الغاء المكافاة",
+          why: "سجل المكافاة المطلوب غير موجود",
+          doThis: "حدث بطاقة الموظف واعد المحاولة",
+        }),
+      });
+    }
+    assertHrBranch(currentActor, preview.branchId);
+    const emp = await lockHrEmployeeTx(
+      tx,
+      currentActor,
+      preview.employeeId,
+      preview.branchId,
+    );
+    if (
+      !currentActor.isOwner &&
+      emp.userId != null &&
+      Number(emp.userId) === currentActor.userId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرح بالغاء المكافاة ذاتيا",
+          why: "منع تعارض المصالح يحظر على المستفيد الغاء مكافاته بنفسه لغير المالك",
+          doThis: "اطلب من مدير مفوض اخر او المالك الغاء المكافاة",
+        }),
+      });
+    }
     const [b] = await tx
       .select()
       .from(employeeSpotBonuses)
@@ -367,7 +416,7 @@ export async function cancelSpotBonus(
         message: appErrorMessage({
           what: "لا يمكن الغاء مكافاة مصروفة",
           why: "تم صرف المكافاة ماليا وترحيل سندها المحاسبي",
-          doThis: "استخدم مسار عكس السند الموثق في الخزينة ان لزم التصحيح",
+          doThis: "استخدم مسار استرداد المكافاة الفورية الموثق لاثبات رجوع المال",
         }),
       });
     }
@@ -820,6 +869,482 @@ export async function paySpotBonusCash(
       .where(eq(employeeSpotBonuses.id, b.id));
 
     return { id: b.id, status: "PAID", receiptId };
+  });
+}
+
+export type SpotBonusReturnPaymentMethod =
+  | "CASH"
+  | "CARD"
+  | "TRANSFER"
+  | "WALLET";
+
+export interface ReturnSpotBonusCashInput {
+  id: number;
+  paymentMethod?: SpotBonusReturnPaymentMethod;
+  cashBucket?: "TREASURY" | "DRAWER" | null;
+  shiftId?: number | null;
+  referenceNumber?: string | null;
+  cardLastFour?: string | null;
+  reason: string;
+  clientRequestId?: string | null;
+}
+
+function spotBonusReturnAssetRole(
+  paymentMethod: SpotBonusReturnPaymentMethod,
+  cashBucket: "TREASURY" | "DRAWER" | null,
+): "CASH" | "TREASURY_CASH" | "CARD_BANK" | "PAYMENT_WALLET" {
+  if (paymentMethod === "WALLET") return "PAYMENT_WALLET";
+  if (paymentMethod === "CARD" || paymentMethod === "TRANSFER") {
+    return "CARD_BANK";
+  }
+  return cashBucket === "DRAWER" ? "CASH" : "TREASURY_CASH";
+}
+
+/** استرداد مكافأة استثنائية مصروفة مالياً مع إثبات وعاء القبض وقيد PAYMENT_IN_SPOT_BONUS_RETURN. */
+export async function returnSpotBonusCash(
+  actor: MaybeScopedActor,
+  input: ReturnSpotBonusCashInput,
+) {
+  return withTx(async (tx) => {
+    const reason = input.reason?.trim() ?? "";
+    if (reason.length < 3) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر استرداد المكافأة الاستثنائية",
+          why: "سبب الاسترداد إلزامي ويجب ألا يقل عن 3 أحرف",
+          doThis: "اكتب سبب استرداد واضحاً ثم أعد المحاولة",
+        }),
+      });
+    }
+
+    const paymentMethod: SpotBonusReturnPaymentMethod =
+      input.paymentMethod ?? "CASH";
+    const externalRef = input.referenceNumber?.trim() || null;
+    const cardLastFour = input.cardLastFour?.trim() || null;
+    if (cardLastFour != null && !/^\d{4}$/.test(cardLastFour)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر استرداد المكافأة الاستثنائية",
+          why: "آخر 4 أرقام للبطاقة يجب أن تتكوّن من 4 أرقام لاتينية بالضبط",
+          doThis: "أدخل آخر 4 أرقام صحيحة للبطاقة ثم أعد الحفظ",
+        }),
+      });
+    }
+    if (paymentMethod === "CARD" && !cardLastFour && !externalRef) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر استرداد المكافأة بالبطاقة",
+          why: "يلزم إدخال آخر 4 أرقام من البطاقة أو رقم مرجع حركة الجهاز",
+          doThis: "أدخل آخر 4 أرقام أو مرجع البطاقة ثم أعد المحاولة",
+        }),
+      });
+    }
+    if (
+      (paymentMethod === "TRANSFER" || paymentMethod === "WALLET") &&
+      !externalRef
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر استرداد المكافأة",
+          why: "رقم المرجع إلزامي عند الاسترداد بحوالة مصرفية أو محفظة إلكترونية",
+          doThis: "أدخل رقم مرجع الحوالة أو المحفظة ثم أعد المحاولة",
+        }),
+      });
+    }
+
+    const [preview] = await tx
+      .select({
+        id: employeeSpotBonuses.id,
+        employeeId: employeeSpotBonuses.employeeId,
+        branchId: employeeSpotBonuses.branchId,
+      })
+      .from(employeeSpotBonuses)
+      .where(eq(employeeSpotBonuses.id, input.id))
+      .limit(1);
+    if (!preview) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر استرداد المكافأة",
+          why: "سجل المكافأة المطلوب غير موجود",
+          doThis: "تحقّق من رقم المكافأة وأعد المحاولة",
+        }),
+      });
+    }
+
+    const branchId = Number(preview.branchId);
+    // 1. Global Total Lock Order: monthCloseSequence -> Cash Source -> users -> employees -> employeeSpotBonuses -> receipts
+    await lockBranchMonthCloseGate(tx, branchId);
+
+    let resolvedBucket: "TREASURY" | "DRAWER" | null = null;
+    let resolvedShiftId: number | null = null;
+    let lockedShiftUserId: number | null = null;
+
+    if (paymentMethod === "CASH") {
+      resolvedBucket = input.cashBucket ?? "TREASURY";
+      if (resolvedBucket === "DRAWER") {
+        resolvedShiftId =
+          input.shiftId ?? (await openShiftIdTx(tx, actor.userId, branchId));
+        if (!resolvedShiftId) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر استرداد المكافأة إلى الدرج",
+              why: "لا توجد وردية مفتوحة لإيداع مبلغ المكافأة المستردة في درجها",
+              doThis: "افتح وردية أولاً أو اختر الاسترداد إلى الخزينة الرئيسية",
+            }),
+          });
+        }
+        const [shift] = await tx
+          .select()
+          .from(shifts)
+          .where(eq(shifts.id, resolvedShiftId))
+          .for("update")
+          .limit(1);
+        if (!shift) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: appErrorMessage({
+              what: "تعذّر استرداد المكافأة",
+              why: "الوردية المحددة غير موجودة",
+              doThis: "اختر وردية مفتوحة صحيحة وأعد المحاولة",
+            }),
+          });
+        }
+        if (shift.status !== "OPEN") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر استرداد المكافأة إلى الدرج",
+              why: "الوردية المحددة مغلقة حالياً",
+              doThis: "اختر وردية مفتوحة حالياً أو استرد المبلغ إلى الخزينة",
+            }),
+          });
+        }
+        if (Number(shift.branchId) !== branchId) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر استرداد المكافأة",
+              why: "الوردية المحددة تتبع فرعاً آخر غير فرع المكافأة",
+              doThis: "اختر وردية مفتوحة في نفس فرع المكافأة",
+            }),
+          });
+        }
+        lockedShiftUserId = Number(shift.userId);
+        await lockCashSourceForUpdate(tx, {
+          branchId,
+          cashBucket: "DRAWER",
+          shiftId: resolvedShiftId,
+        });
+      } else {
+        await lockCashSourceForUpdate(tx, {
+          branchId,
+          cashBucket: "TREASURY",
+          shiftId: null,
+        });
+      }
+    }
+
+    const currentActor = await resolveHrActorTx(
+      tx,
+      actor,
+      "hrEnterprise.spotBonuses.returnCash",
+    );
+    const actorAuthority = await loadCurrentOperationalAuthorityTx(
+      tx,
+      actor.userId,
+    );
+    const isVerifiedOwner = actorAuthority.isOwner === true;
+    assertHrBranch(currentActor, branchId);
+
+    if (
+      paymentMethod === "CASH" &&
+      resolvedBucket === "DRAWER" &&
+      !isVerifiedOwner &&
+      lockedShiftUserId !== actor.userId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر استرداد المكافأة إلى درج مستخدم آخر",
+          why: "الوردية المحددة مسجّلة باسم مستخدم آخر ولا يجوز لغير المالك الإيداع في درج غيره",
+          doThis: "استرد المبلغ في درج ورديتك الشخصية أو اطلب تنفيذ الاسترداد من المالك",
+        }),
+      });
+    }
+
+    const emp = await lockHrEmployeeTx(
+      tx,
+      currentActor,
+      preview.employeeId,
+      branchId,
+    );
+    if (
+      !isVerifiedOwner &&
+      emp.userId != null &&
+      Number(emp.userId) === actor.userId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرّح باسترداد المكافأة ذاتياً",
+          why: "منع تعارض المصالح يحظر على المستفيد تنفيذ استرداد مكافأته بنفسه لغير المالك",
+          doThis: "اطلب من مدير مفوّض آخر أو المالك تنفيذ استرداد المكافأة",
+        }),
+      });
+    }
+
+    const [b] = await tx
+      .select()
+      .from(employeeSpotBonuses)
+      .where(eq(employeeSpotBonuses.id, input.id))
+      .for("update")
+      .limit(1);
+    if (!b) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر استرداد المكافأة",
+          why: "سجل المكافأة المطلوب غير موجود",
+          doThis: "تحقّق من رقم المكافأة وأعد المحاولة",
+        }),
+      });
+    }
+
+    const clientRequestId = input.clientRequestId?.trim() || null;
+    const payloadHash = idempotencyHash({
+      id: Number(b.id),
+      paymentMethod,
+      cashBucket: resolvedBucket,
+      shiftId: resolvedShiftId,
+      referenceNumber: externalRef,
+      cardLastFour,
+      reason,
+    });
+    if (clientRequestId) {
+      const existingReceiptId = await checkIdempotency(
+        tx,
+        "hrEnterprise.spotBonuses.returnCash",
+        clientRequestId,
+        payloadHash,
+      );
+      if (existingReceiptId != null) {
+        return {
+          id: b.id,
+          status: "CANCELLED" as const,
+          returnReceiptId: existingReceiptId,
+          idempotentReplay: true as const,
+        };
+      }
+    }
+
+    if (b.returnReceiptId != null && b.status === "CANCELLED") {
+      if (!clientRequestId) {
+        return {
+          id: b.id,
+          status: "CANCELLED" as const,
+          returnReceiptId: Number(b.returnReceiptId),
+          idempotentReplay: true as const,
+        };
+      }
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر استرداد المكافأة",
+          why: "هذه المكافأة مستردّة وملغاة مسبقاً بسند قبض موثّق",
+          doThis: "حدّث بطاقة الموظف لمراجعة سند الاسترداد المسجّل",
+        }),
+      });
+    }
+
+    if (b.status !== "PAID" || b.disbursementType !== "CASH_TREASURY" || b.voucherId == null) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن استرداد هذه المكافأة",
+          why: `حالة المكافأة الحالية (${b.status}) ليست مصروفة نقدياً بسند منفّذ`,
+          doThis: "استخدم الإلغاء الإداري للمكافآت غير المصروفة، أو تحقّق من حالة الصرف أولاً",
+        }),
+      });
+    }
+
+    if (!isVerifiedOwner && Number(b.createdById) === actor.userId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرّح باسترداد المكافأة",
+          why: "مبدأ فصل المهام (Maker-Checker) يمنع منشئ المكافأة من تنفيذ عكسها المالي دون المالك",
+          doThis: "اطلب من مدير مفوّض آخر أو المالك تنفيذ استرداد المكافأة",
+        }),
+      });
+    }
+
+    const [payoutReceipt] = await tx
+      .select({ id: receipts.id, status: receipts.status })
+      .from(receipts)
+      .where(eq(receipts.id, Number(b.voucherId)))
+      .for("update")
+      .limit(1);
+    if (!payoutReceipt || payoutReceipt.status !== "COMPLETED") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر استرداد المكافأة",
+          why: "سند الصرف الأصلي المرتبط بالمكافأة ليس منفّذاً بحالة مكتملة",
+          doThis: "راجع حالة سند الصرف الأصلي في شاشة الخزينة أولاً",
+        }),
+      });
+    }
+
+    const bonusAmount = money(b.amount);
+    const empName = fullEmployeeName(emp);
+    const returnSysRef = `${SPOT_BONUS_RETURN_REFERENCE_PREFIX}${b.id}`;
+    const voucherNumber = await nextVoucherNumber(tx, "RECEIPT", branchId);
+    const voucherDateYmd = todayUtcDate();
+    const voucherDate = new Date(`${voucherDateYmd}T00:00:00.000Z`);
+    const returnedAt = new Date();
+    const refSuffix = externalRef
+      ? ` · مرجع: ${externalRef}`
+      : cardLastFour
+        ? ` · بطاقة: *${cardLastFour}`
+        : "";
+
+    const [retRes] = await tx.insert(receipts).values({
+      branchId,
+      shiftId: resolvedBucket === "DRAWER" ? resolvedShiftId : null,
+      cashBucket: resolvedBucket,
+      direction: "IN",
+      amount: toDbMoney(bonusAmount),
+      paymentMethod,
+      referenceNumber: returnSysRef,
+      voucherNumber,
+      voucherDate,
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+      approvedBy: actor.userId,
+      approvedAt: returnedAt,
+      executedBy: actor.userId,
+      executedAt: returnedAt,
+      createdBy: actor.userId,
+      partyType: "OTHER",
+      counterpartyName: empName,
+      description: `استرداد مكافأة استثنائية #${b.id} — ${empName} (${reason})${refSuffix}`.slice(
+        0,
+        255,
+      ),
+      internalNote: JSON.stringify({
+        kind: "EMPLOYEE_SPOT_BONUS_RETURN",
+        bonusId: Number(b.id),
+        payoutReceiptId: Number(b.voucherId),
+        externalReference: externalRef,
+        cardLastFour,
+      }),
+    });
+    const returnReceiptId = extractInsertId(retRes);
+    const signatureHash = computeSignature({
+      id: returnReceiptId,
+      amount: toDbMoney(bonusAmount),
+      partyType: "OTHER",
+      partyId: null,
+      paymentMethod,
+      voucherDate: voucherDateYmd,
+      voucherNumber,
+      createdBy: actor.userId,
+      approvedBy: actor.userId,
+      branchId,
+    });
+    await tx
+      .update(receipts)
+      .set({ signatureHash })
+      .where(eq(receipts.id, returnReceiptId));
+
+    const assetRole = spotBonusReturnAssetRole(paymentMethod, resolvedBucket);
+    const sourceComponents: PostingSourceComponents = {
+      roleDebits: { [assetRole]: bonusAmount },
+      roleCredits: { SALARIES: bonusAmount },
+    };
+    const postingIntent = createPostingIntent(
+      "PAYMENT_IN_SPOT_BONUS_RETURN",
+      "PAYMENT_IN",
+      signedPostingLines(assetRole, "SALARIES", bonusAmount),
+      sourceComponents,
+    );
+
+    await postEntry(tx, {
+      entryType: "PAYMENT_IN",
+      branchId,
+      receiptId: returnReceiptId,
+      amount: bonusAmount,
+      paymentMethod,
+      postingIntent,
+      postingSourceComponents: sourceComponents,
+      createdBy: actor.userId,
+      notes: `EMPLOYEE_SPOT_BONUS_RETURN: استرداد مكافأة استثنائية #${b.id} — ${reason}`.slice(
+        0,
+        255,
+      ),
+      dedupeKey: `EMPLOYEE_SPOT_BONUS_RETURN:${b.id}`,
+    });
+
+    await tx
+      .update(employeeSpotBonuses)
+      .set({
+        status: "CANCELLED",
+        returnReceiptId,
+        returnedAt,
+        returnedById: actor.userId,
+        returnReason: reason.slice(0, 255),
+        ...(cardLastFour ? { cardLastFour } : {}),
+      })
+      .where(eq(employeeSpotBonuses.id, b.id));
+
+    if (clientRequestId) {
+      await recordIdempotencyKey(
+        tx,
+        "hrEnterprise.spotBonuses.returnCash",
+        clientRequestId,
+        returnReceiptId,
+        payloadHash,
+      );
+    }
+
+    await logAuditTx(
+      tx,
+      {
+        user: { id: actor.userId, branchId },
+        req: undefined,
+      } as unknown as Parameters<typeof logAuditTx>[1],
+      {
+        action: "hrEnterprise.spotBonuses.returnCash",
+        entityType: "employeeSpotBonus",
+        entityId: Number(b.id),
+        oldValue: {
+          status: b.status,
+          voucherId: b.voucherId,
+          amount: b.amount,
+        },
+        newValue: {
+          status: "CANCELLED",
+          returnReceiptId,
+          paymentMethod,
+          cashBucket: resolvedBucket,
+          shiftId: resolvedShiftId,
+          reason,
+        },
+      },
+    );
+
+    return {
+      id: b.id,
+      status: "CANCELLED" as const,
+      returnReceiptId,
+      idempotentReplay: false as const,
+    };
   });
 }
 

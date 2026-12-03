@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { preopenDocumentWindow } from "@/lib/printing/print";
 import { printShortfallSettlementVoucher } from "@/lib/printing/cashierLifecycleReceipts";
 import { AppSelect } from "@/components/ui/AppSelect";
-import { ShieldCheck, Truck, XCircle } from "lucide-react";
+import { ArrowLeftRight, ShieldCheck, Truck, XCircle } from "lucide-react";
 import { ErrorState } from "@/components/PageState";
+import { ConvertShortfallToAdvanceDialog } from "@/components/delivery/ConvertShortfallToAdvanceDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/form/MoneyInput";
@@ -46,9 +47,11 @@ export default function DeliveryParties() {
   ));
   // مرآة deliveryCashierProcedure بما فيها المنح الصريح.
   const canSettle = lifecycleActionAllowed(me.data, "delivery.settle", !!role && moduleAccessAllowed(role, override, "store", "FULL", ["cashier", "manager"]));
+  const canConvertShortfall = lifecycleActionAllowed(me.data, "delivery.convertShortfallToAdvance", !!role && moduleAccessAllowed(role, override, "store", "FULL", ["manager"]));
   const utils = trpc.useUtils();
   const [showCreate, setShowCreate] = useState(false);
   const [settleFor, setSettleFor] = useState<Party | null>(null);
+  const [convertFor, setConvertFor] = useState<Party | null>(null);
   const [writeOffFor, setWriteOffFor] = useState<Party | null>(null);
   // «ذمة قائمة» (م١ PR-C): نقدٌ بيد الجهة أو طرودٌ مفتوحة أو أجورٌ لها — فلتر اللوحة (filterOutstanding)، محفوظ في querystring.
   // detail: لوحة تفاصيل الجهة (٩/٨) — في الرابط كي تفتحها روابط الفواتير مباشرة.
@@ -154,7 +157,35 @@ export default function DeliveryParties() {
       />
 
       {showCreate && <CreatePartyDialog onClose={() => setShowCreate(false)} onDone={() => { setShowCreate(false); utils.delivery.listParties.invalidate(); }} />}
-      {settleFor && <SettleDialog party={settleFor} onClose={() => setSettleFor(null)} onDone={() => { setSettleFor(null); utils.delivery.listParties.invalidate(); }} />}
+      {settleFor && (
+        <SettleDialog
+          party={settleFor}
+          onClose={() => setSettleFor(null)}
+          onDone={() => { setSettleFor(null); utils.delivery.listParties.invalidate(); }}
+          onConvertToAdvance={
+            canConvertShortfall && settleFor.partyType === "INDIVIDUAL" && settleFor.userId != null
+              ? () => {
+                  const target = settleFor;
+                  setSettleFor(null);
+                  setConvertFor(target);
+                }
+              : undefined
+          }
+        />
+      )}
+      {convertFor && (
+        <ConvertShortfallToAdvanceDialog
+          party={convertFor}
+          defaultBranchId={parsedBranchId && Number.isFinite(parsedBranchId) && parsedBranchId > 0 ? parsedBranchId : undefined}
+          onClose={() => setConvertFor(null)}
+          onDone={() => {
+            setConvertFor(null);
+            void utils.delivery.listParties.invalidate();
+            void utils.delivery.partyBoard.invalidate();
+            void utils.delivery.partyStatement.invalidate();
+          }}
+        />
+      )}
       {writeOffFor && <WriteOffDialog party={writeOffFor} defaultBranchId={parsedBranchId && Number.isFinite(parsedBranchId) && parsedBranchId > 0 ? parsedBranchId : undefined} onClose={() => setWriteOffFor(null)} onDone={() => { setWriteOffFor(null); utils.delivery.listParties.invalidate(); void utils.delivery.listWriteOffRequests.invalidate(); }} />}
       {detailFor && (
         <DeliveryPartyDetail
@@ -221,7 +252,17 @@ function CreatePartyDialog({ onClose, onDone }: { onClose: () => void; onDone: (
   );
 }
 
-function SettleDialog({ party, onClose, onDone }: { party: Party; onClose: () => void; onDone: () => void }) {
+function SettleDialog({
+  party,
+  onClose,
+  onDone,
+  onConvertToAdvance,
+}: {
+  party: Party;
+  onClose: () => void;
+  onDone: () => void;
+  onConvertToAdvance?: () => void;
+}) {
   const me = trpc.auth.me.useQuery();
   const [amount, setAmount] = useState(String(Number(party.currentBalance ?? 0)));
   // IDEMPOTENCY (تدقيق ٢/٧): مفتاح ثابت لكل جلسة حوار (لا UUID جديد لكل نقرة) ⇒ النقر المزدوج
@@ -265,6 +306,17 @@ function SettleDialog({ party, onClose, onDone }: { party: Party; onClose: () =>
       )}
       <label className="mb-1.5 block text-sm font-bold">المبلغ المُسدَّد (د.ع)</label>
       <MoneyInput value={amount} onChange={setAmount} className="mb-4 h-11 text-end text-lg font-bold tabular-nums" ariaLabel="مبلغ التسديد" />
+      {onConvertToAdvance && (
+        <Button
+          type="button"
+          variant="secondary"
+          className="mb-3 w-full gap-1.5 text-xs"
+          onClick={onConvertToAdvance}
+        >
+          <ArrowLeftRight aria-hidden className="size-3.5" />
+          تحويل العجز المصنّف إلى سلفة راتب (للمندوب الموظف)
+        </Button>
+      )}
       <div className="flex gap-2.5">
         <Button variant="outline" className="flex-1" onClick={onClose}>إلغاء</Button>
         <Button className="flex-1" disabled={m.isPending || !/^\d+(\.\d{1,2})?$/.test(amount) || Number(amount) <= 0} onClick={() => { winRef.current = preopenDocumentWindow(); m.mutate({ partyId: party.id, amount, clientRequestId: reqId }); }}>{m.isPending ? ACTION_LABELS.saving : "تسجيل التسوية"}</Button>

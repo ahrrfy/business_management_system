@@ -223,6 +223,29 @@ export const hrEnterpriseRouter = router({
       .mutation(({ input, ctx }) =>
         bonusSvc.cancelSpotBonus(toActor(ctx), input),
       ),
+
+    returnCash: hrWrite
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          paymentMethod: z
+            .enum(["CASH", "CARD", "TRANSFER", "WALLET"])
+            .optional(),
+          cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+          shiftId: z.number().int().positive().nullish(),
+          referenceNumber: z.string().trim().max(100).nullish(),
+          cardLastFour: z
+            .string()
+            .trim()
+            .regex(/^\d{4}$/)
+            .nullish(),
+          reason: z.string().trim().min(3).max(255),
+          clientRequestId: z.string().trim().min(4).max(100).nullish(),
+        }),
+      )
+      .mutation(({ input, ctx }) =>
+        bonusSvc.returnSpotBonusCash(toActor(ctx), input),
+      ),
   }),
 
   // —— التنقلات الإدارية بين الفروع والأقسام ——

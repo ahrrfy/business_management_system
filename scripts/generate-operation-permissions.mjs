@@ -344,6 +344,8 @@ const EXACT_LABELS = {
   "workOrders.autoClearReady": "تصفية الطلبات المدفوعة مسبقاً عبر جرد الرف",
   "workOrders.setDeliveryMethod": "تغيير طريقة استلام أو توصيل أمر الشغل",
   "delivery.approveWriteOffRequest": "اعتماد طلب شطب ذمة توصيل متعثرة",
+  "delivery.convertShortfallToAdvance": "تحويل عجز مندوب التوصيل الداخلي إلى سلفة راتب",
+  "hrEnterprise.spotBonuses.returnCash": "استرداد مكافأة استثنائية مصروفة مالياً",
   "delivery.fulfillment.requests.cancel": "إلغاء طلب تجهيز توصيل",
   "delivery.fulfillment.requests.candidates": "عرض المستندات المؤهلة لطلب التجهيز",
   "delivery.fulfillment.requests.list": "عرض قائمة طلبات التجهيز",
