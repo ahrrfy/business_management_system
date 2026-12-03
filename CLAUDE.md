@@ -20,7 +20,7 @@ client/src/pages (٢٦٧ صفحة، wouter + TanStack Query)
    └─ client/src/lib/trpc.ts ──POST /api/trpc──▶ server/routers.ts (برميل يجمع ٩٦ راوتراً)
         └─ server/routers/*  : تحقّق zod + اختيار الإجراء المُبوَّب (بلا منطق أعمال)
              └─ server/services/*  : منطق الأعمال داخل withTx (٨٠٦ ملفاً/حزمة)
-                  └─ drizzle/schema.ts (٣٤٤ جدولاً، ١٩٢٣٨ سطراً) ──▶ MySQL 8
+                  └─ drizzle/schema.ts (٣٤٤ جدولاً، ١٩٢٢٣ سطراً) ──▶ MySQL 8
 ```
 
 - **قاعدة الطبقات:** الراوتر بلا منطق أعمال، والخدمة **لا تقرأ `ctx`** — تستقبل `Actor { userId, branchId, role }` (`server/services/tx.ts`). كسرُ هذا يُعمي حرّاس الصلاحيات ويجعل الخدمة غير قابلة لإعادة الاستعمال من قناةٍ أخرى (أوفلاين/أندرويد/استيراد).

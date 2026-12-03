@@ -563,12 +563,9 @@ export default function Invoices() {
           return (
             <div className="flex min-w-0 flex-col items-start gap-0.5">
               <InvoiceChannelBadge row={r} />
-              {r.workOrderNumber ? (
-                canUserReadModule(me.data, "workorders") ? (
-                  <button type="button" onClick={() => navigate(`/work-orders/${r.workOrderId}`)} className="font-mono text-[10px] text-muted-foreground underline-offset-2 hover:underline" dir="ltr" title="فتح أمر الشغل">{r.workOrderNumber}</button>
-                ) : (
-                  <span className="font-mono text-[10px] text-muted-foreground" dir="ltr">{r.workOrderNumber}</span>
-                )
+              {r.workOrderNumber ? (canUserReadModule(me.data, "workorders")
+                ? <button type="button" onClick={() => navigate(`/work-orders/${r.workOrderId}`)} className="font-mono text-[10px] text-muted-foreground underline-offset-2 hover:underline" dir="ltr" title="فتح أمر الشغل">{r.workOrderNumber}</button>
+                : <span className="font-mono text-[10px] text-muted-foreground" dir="ltr">{r.workOrderNumber}</span>
               ) : r.onlineOrderNumber ? (
                 <button type="button" onClick={() => navigate(`/store-admin?tab=orders&search=${encodeURIComponent(r.onlineOrderNumber!)}`)} className="font-mono text-[10px] text-muted-foreground underline-offset-2 hover:underline" dir="ltr" title="فتح طلب المتجر">
                   {r.onlineOrderNumber}
