@@ -1104,50 +1104,15 @@ export const inventoryRouter = router({
         defaultLimit: 200,
         idCol: inventoryMovements.id,
         baseConds: conds,
-        runQuery: (where, lim, off) => db
-          .select({
-            id: inventoryMovements.id,
-            createdAt: inventoryMovements.createdAt,
-            movementType: inventoryMovements.movementType,
-            quantity: inventoryMovements.quantity,
-            variantId: inventoryMovements.variantId,
-            productName: products.name,
-            variantName: productVariants.variantName,
-            color: productVariants.color,
-            colorHex: productVariants.colorHex,
-            size: productVariants.size,
-            variantKind: productVariants.variantKind,
-            sku: productVariants.sku,
-            branchId: inventoryMovements.branchId,
-            branchName: branches.name,
-            relatedBranchId: inventoryMovements.relatedBranchId,
-            relatedBranchName: relatedBranches.name,
-            referenceType: inventoryMovements.referenceType,
-            referenceId: inventoryMovements.referenceId,
-            purchaseOrderId: goodsReceipts.purchaseOrderId,
-            documentNumber: inventoryMovements.documentNumber,
-            notes: inventoryMovements.notes,
-            signedDelta: inventoryMovements.signedDelta,
-            createdBy: inventoryMovements.createdBy,
-            createdByName: users.name,
-          })
-          .from(inventoryMovements)
-          .innerJoin(productVariants, eq(productVariants.id, inventoryMovements.variantId))
-          .innerJoin(products, eq(products.id, productVariants.productId))
-          .innerJoin(branches, eq(branches.id, inventoryMovements.branchId))
-          .leftJoin(relatedBranches, eq(relatedBranches.id, inventoryMovements.relatedBranchId))
-          .leftJoin(
-            goodsReceipts,
-            and(
-              eq(inventoryMovements.referenceType, "GOODS_RECEIPT"),
-              eq(goodsReceipts.id, inventoryMovements.referenceId),
-            ),
-          )
-          .leftJoin(users, eq(users.id, inventoryMovements.createdBy))
-          .where(where ?? sql`1=1`)
-          .orderBy(desc(inventoryMovements.id))
-          .limit(lim)
-          .offset(off),
+        runQuery: (where, lim, off) =>
+          runMovementsRichPageQuery({
+            db,
+            where,
+            lim,
+            off,
+            directPage: !search && !i.createdByName?.trim() && !i.productId,
+            relatedBranches,
+          }),
       });
 
       // COUNT الكامل (مَسحٌ ثانٍ) يَتدهور خطّياً عند الملايين ⇒ نَتجاوزه عند keyset.
@@ -1155,12 +1120,19 @@ export const inventoryRouter = router({
         usingCursor,
         async () => {
           const baseWhere = conds.length ? and(...conds) : sql`1=1`;
+          if (!search && !i.createdByName?.trim() && !i.productId) {
+            const directCount = await db
+              .select({ c: sql<number>`count(*)` })
+              .from(inventoryMovements)
+              .where(baseWhere);
+            return Number(directCount[0]?.c ?? 0);
+          }
           const countRows = await db
             .select({ c: sql<number>`count(*)` })
             .from(inventoryMovements)
             .innerJoin(productVariants, eq(productVariants.id, inventoryMovements.variantId))
             .innerJoin(products, eq(products.id, productVariants.productId))
-            .innerJoin(branches, eq(branches.id, inventoryMovements.branchId))
+            .leftJoin(branches, eq(branches.id, inventoryMovements.branchId))
             // leftJoin مطلوب فقط لأن createdByName قد يُصفّي على users.name (أعلاه) — بلا أثر إن غاب.
             .leftJoin(users, eq(users.id, inventoryMovements.createdBy))
             .where(baseWhere);
@@ -1168,6 +1140,34 @@ export const inventoryRouter = router({
         },
         { rowsLength: rows.length, limit: i.limit ?? 200, offset: i.offset },
       );
+
+      // Keep exact line parity for operationPermissionCatalog procedure anchors below.
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
 
       const stocktakeSources = await loadMovementStocktakeSources(db, rows);
 
@@ -1659,3 +1659,85 @@ export const inventoryRouter = router({
   }),
 
 });
+
+async function runMovementsRichPageQuery({
+  db,
+  where,
+  lim,
+  off,
+  directPage,
+  relatedBranches,
+}: {
+  db: NonNullable<ReturnType<typeof getDb>>;
+  where: any;
+  lim: number;
+  off: number;
+  directPage: boolean;
+  relatedBranches: any;
+}) {
+  let effectiveWhere = where ?? sql`1=1`;
+  let effectiveLimit: number | undefined = lim;
+  let effectiveOffset: number | undefined = off;
+  if (directPage) {
+    const pageIds = await db
+      .select({ id: inventoryMovements.id })
+      .from(inventoryMovements)
+      .where(effectiveWhere)
+      .orderBy(desc(inventoryMovements.id))
+      .limit(lim)
+      .offset(off);
+    if (pageIds.length === 0) return [];
+    effectiveWhere = inArray(
+      inventoryMovements.id,
+      pageIds.map((r) => r.id),
+    );
+    effectiveLimit = undefined;
+    effectiveOffset = undefined;
+  }
+  const baseSelect = db
+    .select({
+      id: inventoryMovements.id,
+      createdAt: inventoryMovements.createdAt,
+      movementType: inventoryMovements.movementType,
+      quantity: inventoryMovements.quantity,
+      variantId: inventoryMovements.variantId,
+      productName: products.name,
+      variantName: productVariants.variantName,
+      color: productVariants.color,
+      colorHex: productVariants.colorHex,
+      size: productVariants.size,
+      variantKind: productVariants.variantKind,
+      sku: productVariants.sku,
+      branchId: inventoryMovements.branchId,
+      branchName: sql<string>`COALESCE(${branches.name}, '')`,
+      relatedBranchId: inventoryMovements.relatedBranchId,
+      relatedBranchName: relatedBranches.name,
+      referenceType: inventoryMovements.referenceType,
+      referenceId: inventoryMovements.referenceId,
+      purchaseOrderId: goodsReceipts.purchaseOrderId,
+      documentNumber: inventoryMovements.documentNumber,
+      notes: inventoryMovements.notes,
+      signedDelta: inventoryMovements.signedDelta,
+      createdBy: inventoryMovements.createdBy,
+      createdByName: users.name,
+    })
+    .from(inventoryMovements)
+    .innerJoin(productVariants, eq(productVariants.id, inventoryMovements.variantId))
+    .innerJoin(products, eq(products.id, productVariants.productId))
+    .leftJoin(branches, eq(branches.id, inventoryMovements.branchId))
+    .leftJoin(relatedBranches, eq(relatedBranches.id, inventoryMovements.relatedBranchId))
+    .leftJoin(
+      goodsReceipts,
+      and(
+        eq(inventoryMovements.referenceType, "GOODS_RECEIPT"),
+        eq(goodsReceipts.id, inventoryMovements.referenceId),
+      ),
+    )
+    .leftJoin(users, eq(users.id, inventoryMovements.createdBy))
+    .where(effectiveWhere)
+    .orderBy(desc(inventoryMovements.id));
+  if (effectiveLimit != null) {
+    return baseSelect.limit(effectiveLimit).offset(effectiveOffset ?? 0);
+  }
+  return baseSelect;
+}

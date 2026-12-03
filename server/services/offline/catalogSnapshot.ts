@@ -39,7 +39,28 @@ import { normalizeSearchText } from "@shared/searchNormalize";
 import { canonicalizeBarcodeInput } from "@shared/barcodeNormalize";
 import { titleForChannel } from "@shared/productChannelTitles";
 import { TRPCError } from "@trpc/server";
+import { REALTIME_EVENT_TYPES } from "@shared/realtimeEvents";
 import { getDb } from "../../db";
+import { createTtlCache } from "../../lib/ttlCache";
+import { onBridgeEvent } from "../../realtime/bridge";
+
+const offlineVersionsCache = createTtlCache<string, OfflineVersions>({
+  ttlMs: 15_000,
+  maxEntries: 64,
+});
+
+export function invalidateOfflineVersionsCache(): void {
+  offlineVersionsCache.clear();
+}
+
+onBridgeEvent((event) => {
+  if (
+    event.type !== REALTIME_EVENT_TYPES.CONNECTED &&
+    event.type !== REALTIME_EVENT_TYPES.PING
+  ) {
+    offlineVersionsCache.clear();
+  }
+});
 
 function requireDbOrThrow() {
   const db = getDb();
@@ -78,6 +99,7 @@ function customerBranchPredicate(branchId?: number | null) {
 export interface OfflineSnapshotScopeOptions {
   branchId?: number | null;
   includePhones?: boolean;
+  skipCache?: boolean;
 }
 
 async function catalogVersionParts(
@@ -202,7 +224,7 @@ async function customersVersionPart(
   ].join("|");
 }
 
-export async function buildOfflineVersions(
+async function computeOfflineVersionsUncached(
   opts: OfflineSnapshotScopeOptions = {},
 ): Promise<OfflineVersions> {
   const db = requireDbOrThrow();
@@ -211,6 +233,20 @@ export async function buildOfflineVersions(
     customersVersionPart(db, opts),
   ]);
   return { catalogVersion, customersVersion };
+}
+
+export async function buildOfflineVersions(
+  opts: OfflineSnapshotScopeOptions = {},
+): Promise<OfflineVersions> {
+  const isTest = process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
+  const shouldSkipCache = opts.skipCache ?? isTest;
+  if (shouldSkipCache) {
+    return computeOfflineVersionsUncached(opts);
+  }
+  const key = `${opts.branchId == null ? "all" : `b${opts.branchId}`}:${opts.includePhones !== false ? "ph1" : "ph0"}`;
+  return offlineVersionsCache.get(key, () =>
+    computeOfflineVersionsUncached(opts),
+  );
 }
 
 /** ظهور الكاشير: منتج/لون/وحدة نشطة كلها. خدمات الطباعة والاستنساخ تُضمَّن بوسمها

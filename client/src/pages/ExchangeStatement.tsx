@@ -475,7 +475,7 @@ export default function ExchangeStatement() {
             embedded
             searchable={false}
             bounded={false}
-            pageSize={Infinity}
+            pageSize={50}
             columns={physicalUsdColumns}
             data={st.data.physicalUsdByBranch}
             emptyText="لا توجد حيازة دولار فعلية."

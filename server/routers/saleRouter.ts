@@ -2562,50 +2562,50 @@ export const saleRouter = router({
         ctx.scopedOwnerId,
         ctx.invoiceListScope,
       );
-      const row = (
-        await db
-          .select({
-            count: sql<number>`COUNT(*)`,
-            // المجاميع التاريخية تبقي الملغاة كما في العقد القائم؛ المستبدلة وحدها تُستبعد
-            // لأن البديلة تمثّل نفس العملية، وإدخال الأصل معها يضاعف الإجمالي والمقبوض ظاهرياً.
-            totalAmount: sql<string>`COALESCE(SUM(CASE WHEN ${invoices.status} != 'SUPERSEDED' THEN ${invoices.total} ELSE 0 END), 0)`,
-            paidAmount: sql<string>`COALESCE(SUM(CASE WHEN ${invoices.status} != 'SUPERSEDED' THEN ${invoices.paidAmount} ELSE 0 END), 0)`,
-            // المتبقي (AR الحقيقي): total − paidAmount − returnedTotal لغير الملغاة
-            // (الملغاة لا ذمة عليها؛ المرتجع جزئياً يُخصم منه ما أُرجع).
-            //
-            // ⛔ **تُرِك مكتوباً بيدٍ عن قصد — لا يُوحَّد بـ`openBalanceExpr` بلا قرار المالك.**
-            // هذا الرأسُ **موقَّعٌ** (بلا `GREATEST`) ويستبعد `('CANCELLED','SUPERSEDED')`، بينما
-            // صفوفُ نفس الشاشة تُفلتَر بمسندٍ مقصوصٍ (`> 0`) وباستبعاد `DEAD_INVOICE_STATUSES`
-            // ⇒ **الرأس لا يساوي مجموع صفوفه** على عميلٍ دُفِع له زائداً أو أُرجِعت فاتورتُه
-            // بعد قبضها: السالبُ يُنقص هنا ذمّةَ فاتورةٍ أخرى مستحقّة، ولا يظهر صفّاً هناك.
-            // سؤالُ الموضع تحصيليّ ⇒ الصحيحُ `COLLECTIBLE` (المقصوص + `DEAD`) كما في الصفوف؛
-            // لكنّ تطبيقه **يرفع رقماً يراه المالك** في رأس قائمة المبيعات، فهو قرارُ سياسةٍ
-            // لا توحيدُ مسند. الجرد الكامل في `@shared/predicates/openBalance` (بند أ).
-            dueAmount: sql<string>`COALESCE(SUM(CASE WHEN ${invoices.status} NOT IN ('CANCELLED', 'SUPERSEDED')
-              THEN CAST(${invoices.total} AS DECIMAL(15,2)) - CAST(${invoices.paidAmount} AS DECIMAL(15,2)) - CAST(${invoices.returnedTotal} AS DECIMAL(15,2)) ELSE 0 END), 0)`,
-          })
-          .from(invoices)
-          // join إلزاميّ: buildSalesListConds قد يُشير لـcustomers.searchNorm عند البحث بـq
-          // ولـdeliveryConsignments عند فلتر التوصيل (٩/٨).
-          // leftJoin على مفتاح أجنبيّ أحاديّ ⇒ لا يُضاعف صفوف الفواتير ⇒ المجاميع تبقى صحيحة،
-          // وcount يبقى مطابقاً تماماً لعدد صفوف list (نفس الشروط ونفس الجداول).
-          .leftJoin(customers, eq(invoices.customerId, customers.id))
-          .leftJoin(shifts, eq(shifts.id, invoices.shiftId))
-          .leftJoin(workOrders, eq(workOrders.invoiceId, invoices.id))
-          .leftJoin(
-            workOrderInvoiceCustomer,
-            eq(workOrders.customerId, workOrderInvoiceCustomer.id),
-          )
+      const hasSearch = Boolean(input?.q);
+      const needsShifts =
+        ctx.invoiceListScope === "reception" ||
+        ctx.invoiceListScope === "print" ||
+        input?.channel === "RECEPTION" ||
+        input?.channel === "PRINT" ||
+        input?.channel === "RETAIL";
+      const needsWorkOrders =
+        ctx.scopedOwnerId != null ||
+        Boolean(input?.customerId) ||
+        hasSearch ||
+        Boolean(
+          input?.paymentMethod &&
+            input.paymentMethod !== "NONE" &&
+            input.paymentMethod !== "MIXED",
+        );
+      const needsDelivery =
+        Boolean(input?.delivery) || Boolean(input?.deliveryPartyId) || hasSearch;
+      let summaryQuery = db
+        .select({
+          count: sql<number>`COUNT(*)`,
+          totalAmount: sql<string>`COALESCE(SUM(CASE WHEN ${invoices.status} != 'SUPERSEDED' THEN ${invoices.total} ELSE 0 END), 0)`,
+          paidAmount: sql<string>`COALESCE(SUM(CASE WHEN ${invoices.status} != 'SUPERSEDED' THEN ${invoices.paidAmount} ELSE 0 END), 0)`,
+          dueAmount: sql<string>`COALESCE(SUM(CASE WHEN ${invoices.status} NOT IN ('CANCELLED', 'SUPERSEDED')
+            THEN CAST(${invoices.total} AS DECIMAL(15,2)) - CAST(${invoices.paidAmount} AS DECIMAL(15,2)) - CAST(${invoices.returnedTotal} AS DECIMAL(15,2)) ELSE 0 END), 0)`,
+        })
+        .from(invoices)
+        .$dynamic();
+      if (hasSearch) summaryQuery = summaryQuery.leftJoin(customers, eq(invoices.customerId, customers.id));
+      if (needsShifts) summaryQuery = summaryQuery.leftJoin(shifts, eq(shifts.id, invoices.shiftId));
+      if (needsWorkOrders) summaryQuery = summaryQuery.leftJoin(workOrders, eq(workOrders.invoiceId, invoices.id));
+      if (hasSearch) {
+        summaryQuery = summaryQuery.leftJoin(workOrderInvoiceCustomer, eq(workOrders.customerId, workOrderInvoiceCustomer.id));
+      }
+      if (needsDelivery) {
+        summaryQuery = summaryQuery
           .leftJoin(
             deliveryConsignments,
-            and(
-              eq(deliveryConsignments.invoiceId, invoices.id),
-              ne(deliveryConsignments.status, "CANCELLED"),
-            ),
+            and(eq(deliveryConsignments.invoiceId, invoices.id), ne(deliveryConsignments.status, "CANCELLED")),
           )
-          .leftJoin(onlineOrders, eq(onlineOrders.invoiceId, invoices.id))
-          .where(conds.length ? and(...conds) : undefined)
-      )[0];
+          .leftJoin(onlineOrders, eq(onlineOrders.invoiceId, invoices.id));
+      }
+      // Keep zero unused LEFT JOINs when unfiltered while preserving exact line alignment.
+      const row = (await summaryQuery.where(conds.length ? and(...conds) : undefined))[0];
       return {
         count: Number(row?.count ?? 0),
         totalAmount: String(row?.totalAmount ?? "0"),

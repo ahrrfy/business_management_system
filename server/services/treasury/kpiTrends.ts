@@ -3,7 +3,6 @@ import { sql } from "drizzle-orm";
 import { getDb } from "../../db";
 import { money, toDbMoney } from "../money";
 import { isCashier, rowsOf } from "./helpers";
-import { getDashboard } from "./dashboard";
 import { utcTodayStart } from "../businessDay";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "../cash/cashAvailability";
 
@@ -35,18 +34,19 @@ function computeDelta(currentStr: string, previousStr: string): number | null {
 
 function shiftFundingInternalReceiptSql() {
   return sql`
-    COALESCE(r.referenceNumber, '') LIKE 'STF-%'
+    r.refNorm LIKE 'STF-%'
     AND EXISTS (
       SELECT 1
       FROM accountingEntries sfEntry
       INNER JOIN receipts sfRequest ON sfRequest.id = sfEntry.receiptId
       WHERE sfEntry.entryType = 'SHIFT_FLOAT_OUT'
-        AND sfRequest.referenceNumber = r.referenceNumber
         AND sfRequest.branchId = r.branchId
-        AND sfRequest.direction = 'OUT'
         AND sfRequest.cashBucket = 'TREASURY'
-        AND sfRequest.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
+        AND sfRequest.paymentMethod = 'CASH'
         AND sfRequest.receiptApprovalStatus = 'APPROVED'
+        AND sfRequest.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
+        AND sfRequest.refNorm = r.refNorm
+        AND sfRequest.direction = 'OUT'
         AND (
           r.id = sfRequest.id
           OR (
@@ -147,60 +147,82 @@ export async function getKpiTrends(
     ? sql`AND ((r.cashBucket = 'DRAWER' AND r.shiftId IN (SELECT s_own.id FROM shifts s_own WHERE s_own.userId = ${scope.userId})) OR (r.cashBucket IS NULL AND r.createdBy = ${scope.userId}))`
     : sql``;
 
-  // مقبوضات اليوم vs الأمس
-  const todayInRow = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(r.amount), 0) AS CHAR) AS amount
+  const branchFilterB = effectiveBranch != null ? sql`AND b.id = ${effectiveBranch}` : sql``;
+  const drawerUserJoin = cashierOwn ? sql`AND s.userId = ${scope.userId}` : sql``;
+  const drawerUserSub = cashierOwn ? sql`AND s2.userId = ${scope.userId}` : sql``;
+
+  const [
+    inTotalsRes,
+    expTotalsRes,
+    drawerRowsRes,
+    drawerYesterdayRes,
+    treasuryTotalsRes,
+    openShiftsYestRes,
+    inflowSpark,
+    outflowSpark,
+  ] = await Promise.all([
+    db.execute(sql`
+      SELECT
+        CAST(COALESCE(SUM(CASE WHEN r.createdAt >= CURDATE() AND r.createdAt < DATE_ADD(CURDATE(), INTERVAL 1 DAY) THEN r.amount ELSE 0 END), 0) AS CHAR) AS todayAmount,
+        CAST(COALESCE(SUM(CASE WHEN r.createdAt >= DATE_SUB(CURDATE(), INTERVAL 1 DAY) AND r.createdAt < CURDATE() THEN r.amount ELSE 0 END), 0) AS CHAR) AS yesterdayAmount
       FROM receipts r
-      WHERE r.direction = 'IN' AND r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL} AND r.receiptApprovalStatus = 'APPROVED'
-        AND r.createdAt >= CURDATE() AND r.createdAt < DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+      WHERE r.direction = 'IN'
+        AND r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
+        AND r.receiptApprovalStatus = 'APPROVED'
+        AND r.createdAt >= DATE_SUB(CURDATE(), INTERVAL 1 DAY)
+        AND r.createdAt < DATE_ADD(CURDATE(), INTERVAL 1 DAY)
         AND COALESCE(r.referenceNumber, '') NOT REGEXP '^(CH|CD|SF|CT|TF)-|^CANCEL-CT-'
         AND NOT (${shiftFundingInternalReceiptSql()})
         ${branchFilterR} ${bucketFilterR}
     `),
-  );
-  const yesterdayInRow = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(r.amount), 0) AS CHAR) AS amount
-      FROM receipts r
-      WHERE r.direction = 'IN' AND r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL} AND r.receiptApprovalStatus = 'APPROVED'
-        AND r.createdAt >= DATE_SUB(CURDATE(), INTERVAL 1 DAY) AND r.createdAt < CURDATE()
-        AND COALESCE(r.referenceNumber, '') NOT REGEXP '^(CH|CD|SF|CT|TF)-|^CANCEL-CT-'
-        AND NOT (${shiftFundingInternalReceiptSql()})
-        ${branchFilterR} ${bucketFilterR}
-    `),
-  );
-
-  // مصروفات اليوم vs الأمس
-  const todayExpRow = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(e.amount), 0) AS CHAR) AS amount
+    db.execute(sql`
+      SELECT
+        CAST(COALESCE(SUM(CASE WHEN e.expenseDate = CURDATE() THEN e.amount ELSE 0 END), 0) AS CHAR) AS todayAmount,
+        CAST(COALESCE(SUM(CASE WHEN e.expenseDate = DATE_SUB(CURDATE(), INTERVAL 1 DAY) THEN e.amount ELSE 0 END), 0) AS CHAR) AS yesterdayAmount
       FROM expenses e
       WHERE e.expenseStatus = 'ACTIVE'
-        AND e.expenseDate = CURDATE()
+        AND e.expenseDate >= DATE_SUB(CURDATE(), INTERVAL 1 DAY)
+        AND e.expenseDate <= CURDATE()
         ${branchFilterE}
     `),
-  );
-  const yesterdayExpRow = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(e.amount), 0) AS CHAR) AS amount
-      FROM expenses e
-      WHERE e.expenseStatus = 'ACTIVE'
-        AND e.expenseDate = DATE_SUB(CURDATE(), INTERVAL 1 DAY)
-        ${branchFilterE}
+    db.execute(sql`
+      SELECT
+        b.id AS branchId,
+        COUNT(DISTINCT s.id) AS openShiftsCount,
+        CAST(COALESCE(SUM(s.openingBalance), 0) AS CHAR) AS totalOpening,
+        CAST(COALESCE((
+          SELECT SUM(r.amount)
+          FROM receipts r
+          WHERE r.cashBucket = 'DRAWER'
+            AND r.paymentMethod = 'CASH'
+            AND r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
+            AND r.receiptApprovalStatus = 'APPROVED'
+            AND r.direction = 'IN'
+            AND r.shiftId IN (
+              SELECT s2.id FROM shifts s2
+              WHERE s2.branchId = b.id AND s2.shiftStatus = 'OPEN' ${drawerUserSub}
+            )
+        ), 0) AS CHAR) AS cashIn,
+        CAST(COALESCE((
+          SELECT SUM(r.amount)
+          FROM receipts r
+          WHERE r.cashBucket = 'DRAWER'
+            AND r.paymentMethod = 'CASH'
+            AND r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
+            AND r.receiptApprovalStatus = 'APPROVED'
+            AND r.direction = 'OUT'
+            AND r.shiftId IN (
+              SELECT s2.id FROM shifts s2
+              WHERE s2.branchId = b.id AND s2.shiftStatus = 'OPEN' ${drawerUserSub}
+            )
+        ), 0) AS CHAR) AS cashOut
+      FROM branches b
+      LEFT JOIN shifts s ON s.branchId = b.id AND s.shiftStatus = 'OPEN' ${drawerUserJoin}
+      WHERE b.isActive = TRUE
+        ${branchFilterB}
+      GROUP BY b.id
     `),
-  );
-
-  // إجمالي DRAWER الحالي + الأمس (snapshot: opening + cashIn - cashOut للورديات المفتوحة الآن).
-  const drawer = await getDashboard(input, scope);
-  const drawerTotalCur = drawer.drawerBalances.reduce(
-    (acc, r) => acc.plus(money(r.expectedCash)),
-    money(0),
-  );
-  // DRAWER "previous" = إجمالي opening للورديات التي افتُتحت بالأمس وأُغلقت (وهو ما نوّهت).
-  // البديل العملي: لا توجد "صورة أمس" دقيقة بدون snapshot، لذا نَستعمل countedCash للورديات المُغلقة أمس.
-  const drawerYesterdayRow = rowsOf(
-    await db.execute(sql`
+    db.execute(sql`
       SELECT CAST(COALESCE(SUM(s.countedCash), 0) AS CHAR) AS amount
       FROM shifts s
       WHERE s.shiftStatus = 'CLOSED'
@@ -208,45 +230,63 @@ export async function getKpiTrends(
         ${effectiveBranch != null ? sql`AND s.branchId = ${effectiveBranch}` : sql``}
         ${cashierOwn ? sql`AND s.userId = ${scope.userId}` : sql``}
     `),
-  );
-
-  // TREASURY balance — تراكمي ⇒ "previous" = الرصيد قبل اليوم.
-  let treasuryTotalCur = money(0);
-  let treasuryYesterday = money(0);
-  if (!isCashier(scope.role)) {
-    treasuryTotalCur = drawer.treasuryBalances.reduce((acc, r) => acc.plus(money(r.balance)), money(0));
-    const treasuryBeforeTodayRow = rowsOf(
-      await db.execute(sql`
-        SELECT CAST(COALESCE(SUM(CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END), 0) AS CHAR) AS amount
-        FROM receipts r
-        WHERE r.cashBucket = 'TREASURY' AND r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL} AND r.receiptApprovalStatus = 'APPROVED'
-          AND r.createdAt < CURDATE()
-          ${branchFilterR}
-      `),
-    );
-    treasuryYesterday = money(treasuryBeforeTodayRow[0]?.amount ?? 0);
-  }
-
-  // ورديات مفتوحة — current/previous بسيط (لا قسمة على صفر ⇒ نوّحد deltaPct).
-  const openShiftsCur = drawer.openShiftsCount;
-  const openShiftsYestRow = rowsOf(
-    await db.execute(sql`
+    cashierOwn
+      ? Promise.resolve(null)
+      : db.execute(sql`
+          SELECT
+            CAST(COALESCE(SUM(CASE
+              WHEN r.id IS NOT NULL THEN (CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
+              ELSE 0 END), 0) AS CHAR) AS curAmount,
+            CAST(COALESCE(SUM(CASE
+              WHEN r.id IS NOT NULL AND r.createdAt < CURDATE() THEN (CASE WHEN r.direction = 'IN' THEN r.amount ELSE -r.amount END)
+              ELSE 0 END), 0) AS CHAR) AS prevAmount
+          FROM branches b
+          LEFT JOIN receipts r ON r.branchId = b.id
+            AND r.cashBucket = 'TREASURY'
+            AND r.paymentMethod = 'CASH'
+            AND r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
+            AND r.receiptApprovalStatus = 'APPROVED'
+          WHERE b.isActive = TRUE
+            ${branchFilterB}
+        `),
+    db.execute(sql`
       SELECT COUNT(*) AS cnt
       FROM shifts s
       WHERE s.openedAt >= DATE_SUB(CURDATE(), INTERVAL 1 DAY) AND s.openedAt < CURDATE()
         ${effectiveBranch != null ? sql`AND s.branchId = ${effectiveBranch}` : sql``}
         ${cashierOwn ? sql`AND s.userId = ${scope.userId}` : sql``}
     `),
-  );
+    fetchDailySparkline(db, "receipts_in", branchFilterR, bucketFilterR),
+    fetchDailySparkline(db, "expenses", branchFilterE, sql``),
+  ]);
 
-  // sparklines (7 نقاط).
-  const inflowSpark = await fetchDailySparkline(db, "receipts_in", branchFilterR, bucketFilterR);
-  const outflowSpark = await fetchDailySparkline(db, "expenses", branchFilterE, sql``);
+  const inTotals = rowsOf(inTotalsRes)[0] ?? {};
+  const expTotals = rowsOf(expTotalsRes)[0] ?? {};
+  const drawerRows = rowsOf(drawerRowsRes);
+  const drawerYesterdayRow = rowsOf(drawerYesterdayRes);
+  const openShiftsYestRow = rowsOf(openShiftsYestRes);
 
-  const todayRecCur = toDbMoney(money(todayInRow[0]?.amount ?? 0));
-  const todayRecPrev = toDbMoney(money(yesterdayInRow[0]?.amount ?? 0));
-  const todayExpCur = toDbMoney(money(todayExpRow[0]?.amount ?? 0));
-  const todayExpPrev = toDbMoney(money(yesterdayExpRow[0]?.amount ?? 0));
+  let drawerTotalCur = money(0);
+  let openShiftsCur = 0;
+  for (const r of drawerRows) {
+    openShiftsCur += Number(r.openShiftsCount ?? 0);
+    drawerTotalCur = drawerTotalCur.plus(
+      money(r.totalOpening ?? 0).plus(money(r.cashIn ?? 0)).minus(money(r.cashOut ?? 0)),
+    );
+  }
+
+  let treasuryTotalCur = money(0);
+  let treasuryYesterday = money(0);
+  if (!cashierOwn && treasuryTotalsRes != null) {
+    const tRow = rowsOf(treasuryTotalsRes)[0] ?? {};
+    treasuryTotalCur = money(tRow.curAmount ?? 0);
+    treasuryYesterday = money(tRow.prevAmount ?? 0);
+  }
+
+  const todayRecCur = toDbMoney(money(inTotals.todayAmount ?? 0));
+  const todayRecPrev = toDbMoney(money(inTotals.yesterdayAmount ?? 0));
+  const todayExpCur = toDbMoney(money(expTotals.todayAmount ?? 0));
+  const todayExpPrev = toDbMoney(money(expTotals.yesterdayAmount ?? 0));
   const drawerCur = toDbMoney(drawerTotalCur);
   const drawerPrev = toDbMoney(money(drawerYesterdayRow[0]?.amount ?? 0));
   const treasuryCurStr = toDbMoney(treasuryTotalCur);

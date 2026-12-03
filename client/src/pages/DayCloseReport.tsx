@@ -3,6 +3,7 @@
 // لا تُجمع حركة اليوم أو وردية أُغلقت ونُقلت للخزينة مرةً ثانية مع رصيد الخزينة.
 import { shiftTypeLabel } from "@/lib/labels";
 import { DataTable } from "@/components/data-table/DataTable";
+import { keepPreviousData } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   ScopedBranchSelect,
@@ -129,15 +130,30 @@ export default function DayCloseReport() {
   const utils = trpc.useUtils();
 
   const scopedFilterBranchId = resolveScopedBranchFilter(me.data, branchId);
-  const q = trpc.reports.dayCloseReconciliation.useQuery({
-    date,
-    branchId: scopedFilterBranchId,
-  }, { enabled: treasuryOperationAllowed(me.data, "reports.dayCloseReconciliation", true) });
+  const q = trpc.reports.dayCloseReconciliation.useQuery(
+    {
+      date,
+      branchId: scopedFilterBranchId,
+    },
+    {
+      enabled: treasuryOperationAllowed(me.data, "reports.dayCloseReconciliation", true),
+      placeholderData: keepPreviousData,
+    },
+  );
   const dc: DC | undefined = q.data;
   const effectiveBranchId: number | "" = dc?.branchId ?? scopedFilterBranchId ?? "";
   const dailyQ = trpc.treasury.dailyCashReconciliation.useQuery(
     { branchId: Number(effectiveBranchId || 0), businessDate: date },
     { enabled: effectiveBranchId !== "" && treasuryOperationAllowed(me.data, "treasury.dailyCashReconciliation", true) },
+  );
+  trpc.treasury.missedDailyCount.context.useQuery(
+    { branchId: Number(effectiveBranchId || 0), businessDate: date },
+    {
+      enabled:
+        effectiveBranchId !== "" &&
+        date < todayUtc() &&
+        treasuryOperationAllowed(me.data, "treasury.missedDailyCount.context", true),
+    },
   );
   const userRole = me.data?.role ?? "";
   const canManageDaily = moduleAccessAllowed(
@@ -195,6 +211,7 @@ export default function DayCloseReport() {
   };
 
   const daily = dailyQ.data;
+  const reportPlaceholderOrStale = q.isPlaceholderData;
   const dailyEvidenceUnavailable =
     effectiveBranchId !== "" &&
     (dailyQ.isFetching || dailyQ.isError || dailyQ.data == null);
@@ -341,7 +358,7 @@ export default function DayCloseReport() {
   );
 
   function onExport() {
-    if (!dc) return;
+    if (!dc || reportPlaceholderOrStale) return;
     if (dc.withheldBlindCountShiftCount > 0) {
       notify.warn("التقرير جزئي", "أكمل العدّ المستقل للعهد النقدية قبل تصدير تقرير الإقفال.");
       return;
@@ -475,7 +492,7 @@ export default function DayCloseReport() {
 
   // طباعة A4 — نفس أعمدة الشاشة/التصدير (تفصيل كل وردية)، ولا اقتطاع (اليوم الواحد محدودُ الورديات أصلاً).
   function onPrint() {
-    if (!dc) return;
+    if (!dc || reportPlaceholderOrStale) return;
     if (dc.withheldBlindCountShiftCount > 0) {
       notify.warn("التقرير جزئي", "أكمل العدّ المستقل للعهد النقدية قبل طباعة تقرير الإقفال.");
       return;
@@ -567,8 +584,8 @@ export default function DayCloseReport() {
       kpis={kpis}
       onExport={onExport}
       onPrint={onPrint}
-      exportDisabled={!dc || dailyEvidenceUnavailable || !dc.cashPosition || dc.withheldBlindCountShiftCount > 0}
-      printDisabled={!dc || dailyEvidenceUnavailable || !dc.cashPosition || dc.withheldBlindCountShiftCount > 0}
+      exportDisabled={!dc || dailyEvidenceUnavailable || !dc.cashPosition || reportPlaceholderOrStale || dc.withheldBlindCountShiftCount > 0}
+      printDisabled={!dc || dailyEvidenceUnavailable || !dc.cashPosition || reportPlaceholderOrStale || dc.withheldBlindCountShiftCount > 0}
       filters={
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">

@@ -260,6 +260,71 @@ function enforceBuildContracts(): Plugin {
   };
 }
 
+const ERP_OFFLINE_SHELL_SOURCES = new Set([
+  "index.html",
+  "src/App.tsx",
+  "src/erp.css",
+  "src/styles/erp-variants.css",
+  "src/pages/Login.tsx",
+  "src/components/auth/LoginShowcase.tsx",
+  "src/pages/PointOfSale.tsx",
+  "src/pages/POS.tsx",
+  "src/pages/PrintPOS.tsx",
+  "src/pages/Reception.tsx",
+  "src/pages/Returns.tsx",
+  "src/pages/Storefront.tsx",
+  "src/pages/ShelfPriceLookup.tsx",
+  "src/lib/realtime/index.ts",
+  "src/lib/realtime/financialQueries.ts",
+]);
+
+const ERP_OFFLINE_SHELL_NAMES = new Set([
+  "App",
+  "Login",
+  "LoginShowcase",
+  "PointOfSale",
+  "POS",
+  "PrintPOS",
+  "Reception",
+  "Returns",
+  "Storefront",
+  "ShelfPriceLookup",
+]);
+
+function resolveErpPrecacheAllowedAssets(outDir: string): Set<string> | null {
+  const manifestPath = path.join(outDir, ".vite", "manifest.json");
+  if (!fs.existsSync(manifestPath)) return null;
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as Record<
+    string,
+    { name?: string; src?: string; file?: string; css?: string[]; imports?: string[] }
+  >;
+  const visited = new Set<string>();
+  const allowed = new Set<string>();
+  const visit = (key: string) => {
+    if (visited.has(key)) return;
+    const entry = manifest[key];
+    if (!entry) return;
+    visited.add(key);
+    if (entry.file) allowed.add(entry.file.replace(/^\.?\//, ""));
+    for (const cssFile of entry.css ?? []) {
+      allowed.add(cssFile.replace(/^\.?\//, ""));
+    }
+    for (const dep of entry.imports ?? []) {
+      visit(dep);
+    }
+  };
+  for (const [key, entry] of Object.entries(manifest)) {
+    if (
+      ERP_OFFLINE_SHELL_SOURCES.has(key) ||
+      (entry.src && ERP_OFFLINE_SHELL_SOURCES.has(entry.src)) ||
+      (entry.name && ERP_OFFLINE_SHELL_NAMES.has(entry.name))
+    ) {
+      visit(key);
+    }
+  }
+  return allowed.size > 0 ? allowed : null;
+}
+
 function enforceSentryBuildContract(
   clientDsn: string,
   missing: string[],
@@ -371,7 +436,36 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
             "**/ort*.mjs",
             "**/exceljs-*.js",
             "**/imgly-assets/**",
+            ...(storefront
+              ? []
+              : [
+                  "**/charts-*.js",
+                  "**/*Report*-*.js",
+                  "**/*Studio*-*.js",
+                  "**/*Zakat*-*.js",
+                  "**/Quran*-*.js",
+                  "**/CommandPalette-*.js",
+                ]),
           ],
+          ...(storefront
+            ? {}
+            : {
+                manifestTransforms: [
+                  async (manifestEntries) => {
+                    const outDir = path.resolve(projectRoot, "dist/public");
+                    const allowedAssets = resolveErpPrecacheAllowedAssets(outDir);
+                    if (!allowedAssets) {
+                      return { manifest: manifestEntries, warnings: [] };
+                    }
+                    const filtered = manifestEntries.filter((entry) => {
+                      const cleanUrl = entry.url.replace(/^\.?\//, "");
+                      if (!cleanUrl.startsWith("assets/")) return true;
+                      return allowedAssets.has(cleanUrl);
+                    });
+                    return { manifest: filtered, warnings: [] };
+                  },
+                ],
+              }),
           // حقن معالج Web Push المخصَّص في SW المولَّد (دون التخلّي عن generateSW — يُبقي
           // آليّة autoUpdate وworkbox precache/runtimeCaching كما هي). الملف في public/ ⇒ يُنسَخ
           // إلى /push-handler.js حرفياً، فيصير مُتاحاً لـimportScripts داخل SW.
@@ -583,88 +677,141 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
             if (chunkInfo.name === "App") return "assets/erp-routes-[hash].js";
             return "assets/[name]-[hash].js";
           },
-          manualChunks(id) {
-            // Product customization and reviews share the detail view. Keep their
-            // code out of the catalog chunk without weakening its size budget.
-            if (
-              id.includes("/client/src/components/storefront/StorefrontCustomizerStudio.tsx") ||
-              id.includes("/client/src/components/storefront/StorefrontProductReviews.tsx")
-            )
-              return "storefront-product-content";
-            // Legacy permission dictionaries remain needed for untouched roles, but do not
-            // belong in the account-sharing or application entry chunks.
-            if (id.includes("/shared/atomicPermissionExtensions.ts"))
-              return "permission-extensions";
-            if (id.includes("/shared/atomicPermissions.ts"))
-              return "legacy-permissions";
-            // The ERP shell is reused by every operational page; isolate its common
-            // dependencies instead of accumulating them in the SPA entry.
-            // AppLayout is dynamically reached via lazy("./App") from BootstrapApp.
-            if (
-              id.includes("/client/src/lib/navVisibility.ts") ||
-              id.includes("/client/src/lib/moduleRegistry.ts")
-            )
-              return "erp-navigation";
-            // Isolate the ERP-only offline queue, crypto, PIN lock, and capture-proof engine
-            // so erp-routes stays cleanly under the 500KB chunk budget without affecting storefront.
-            if (
-              !storefront &&
-              (id.includes("/client/src/lib/offline/") ||
-                id.includes("/shared/offlineCaptureProof.ts"))
-            )
-              return "erp-offline";
-            if (
-              id.includes("/shared/operationPermissionCatalog.part1.generated")
-            )
-              return "operation-catalog-1";
-            if (
-              id.includes("/shared/operationPermissionCatalog.part2.generated")
-            )
-              return "operation-catalog-2";
-            if (id.includes("/node_modules/zod/")) return "validation-vendor";
-            // كل أيقونات lucide في حُزمة واحدة بدل ~٨٠ ملفاً صغيراً. كان كل أيقونة حُزمةً
-            // منفصلة ⇒ كل صفحة تطلب عشرات ملفات الأصول دفعةً واحدة، فتُشبع خادم الأصول
-            // (Express + compression على threadpool ٤ خيوط) وتتعلّق الطلبات على «جار التحميل».
-            if (id.includes("node_modules/lucide-react")) return "icons";
-            // الرسوم البيانية (~400KB) تُستعمل عند فتح لوحات التحليل فقط. عزل Recharts
-            // يمنع ابتلاعها داخل حزمة صفحة الخزينة وتجاوز سقف 500KB لبقية الشاشات.
-            if (id.includes("node_modules/recharts")) return "charts";
-            // حزمة Excel ضخمة (~936KB) ومطلوبة فقط عند التصدير ⇒ افصلها كي لا تُثقل أي صفحة أخرى.
-            if (id.includes("node_modules/exceljs")) return EXCEL_CHUNK_NAME;
-            // حزم الحركة والتأثيرات البصرية المستقلة (framer-motion)
-            if (
-              id.includes("/node_modules/framer-motion/") ||
-              id.includes("/node_modules/motion-dom/") ||
-              id.includes("/node_modules/motion-utils/")
-            )
-              return "motion";
-            // مكتبات البنية المشتركة تتغير بوتيرة أبطأ من شيفرة النظام. فصلها يقلل
-            // حجم الحزمة الأساسية ويحافظ على كاش المتصفح عند نشر تعديلات الشاشات.
-            if (
-              id.includes("/node_modules/react/") ||
-              id.includes("/node_modules/react-dom/") ||
-              id.includes("/node_modules/scheduler/") ||
-              id.includes("/node_modules/wouter/")
-            )
-              return "framework";
-            if (
-              id.includes("/node_modules/@tanstack/") ||
-              id.includes("/node_modules/@trpc/") ||
-              id.includes("/node_modules/superjson/") ||
-              id.includes("/node_modules/decimal.js/")
-            )
-              return "data-client";
-            if (
-              id.includes("/node_modules/@radix-ui/") ||
-              id.includes("/node_modules/@floating-ui/") ||
-              id.includes("/node_modules/tailwind-merge/") ||
-              id.includes("/node_modules/clsx/") ||
-              id.includes("/node_modules/sonner/")
-            )
-              return "ui-vendor";
-            if (id.includes("/node_modules/@sentry/")) return "observability";
-            if (id.includes("/node_modules/dexie/")) return "offline-store";
-          },
+          manualChunks: (() => {
+            let staticBootClosure: Set<string> | null = null;
+            const getStaticBootClosure = (
+              getModuleInfo: (moduleId: string) => {
+                isEntry?: boolean;
+                importedIds?: readonly string[];
+              } | null,
+              seedId: string,
+            ): Set<string> => {
+              if (staticBootClosure) return staticBootClosure;
+              const visited = new Set<string>();
+              const walk = (modId: string) => {
+                if (visited.has(modId)) return;
+                visited.add(modId);
+                const info = getModuleInfo(modId);
+                if (!info?.importedIds) return;
+                for (const nextId of info.importedIds) {
+                  walk(nextId);
+                }
+              };
+              // Find entry module(s) if already loaded; always include main.tsx / storefront-main.tsx if present
+              const seedInfo = getModuleInfo(seedId);
+              if (seedInfo?.isEntry) walk(seedId);
+              const entryPath = path
+                .resolve(
+                  projectRoot,
+                  storefront
+                    ? "client/src/storefront-main.tsx"
+                    : "client/src/main.tsx",
+                )
+                .replace(/\\/g, "/");
+              for (const candidate of [
+                entryPath,
+                path.resolve(projectRoot, "client/index.html").replace(/\\/g, "/"),
+                path.resolve(projectRoot, "client/storefront.html").replace(/\\/g, "/"),
+              ]) {
+                if (getModuleInfo(candidate)) walk(candidate);
+              }
+              if (visited.size > 0) staticBootClosure = visited;
+              return visited;
+            };
+
+            return function manualChunks(id, meta) {
+              // Legacy permission dictionaries remain needed for untouched roles, but do not
+              // belong in the account-sharing or application entry chunks.
+              if (id.includes("/shared/atomicPermissionExtensions.ts"))
+                return "permission-extensions";
+              if (id.includes("/shared/atomicPermissions.ts"))
+                return "legacy-permissions";
+              // The ERP shell is reused by every operational page; isolate its common
+              // dependencies instead of accumulating them in the SPA entry.
+              // AppLayout is dynamically reached via lazy("./App") from BootstrapApp.
+              if (
+                id.includes("/client/src/lib/navVisibility.ts") ||
+                id.includes("/client/src/lib/moduleRegistry.ts")
+              )
+                return "erp-navigation";
+              // Isolate the ERP-only offline queue, crypto, PIN lock, and capture-proof engine
+              // so erp-routes stays cleanly under the 500KB chunk budget without affecting storefront.
+              // Keep lightweight connectivity.ts out so index.html never preloads Dexie/outbox.
+              if (
+                !storefront &&
+                !id.includes("/client/src/lib/offline/connectivity.ts") &&
+                (id.includes("/client/src/lib/offline/") ||
+                  id.includes("/shared/offlineCaptureProof.ts"))
+              )
+                return "erp-offline";
+              if (
+                id.includes("/shared/operationPermissionCatalog.part1.generated")
+              )
+                return "operation-catalog-1";
+              if (
+                id.includes("/shared/operationPermissionCatalog.part2.generated")
+              )
+                return "operation-catalog-2";
+              if (id.includes("/node_modules/zod/")) return "validation-vendor";
+              // كل أيقونات lucide في حُزمة واحدة بدل ~٨٠ ملفاً صغيراً. كان كل أيقونة حُزمةً
+              // منفصلة ⇒ كل صفحة تطلب عشرات ملفات الأصول دفعةً واحدة، فتُشبع خادم الأصول
+              // (Express + compression على threadpool ٤ خيوط) وتتعلّق الطلبات على «جار التحميل».
+              if (id.includes("node_modules/lucide-react")) return "icons";
+              // الرسوم البيانية (~400KB) تُستعمل عند فتح لوحات التحليل فقط. عزل Recharts
+              // يمنع ابتلاعها داخل حزمة صفحة الخزينة وتجاوز سقف 500KB لبقية الشاشات.
+              if (id.includes("node_modules/recharts")) return "charts";
+              // حزمة Excel ضخمة (~936KB) ومطلوبة فقط عند التصدير ⇒ افصلها كي لا تُثقل أي صفحة أخرى.
+              if (id.includes("node_modules/exceljs")) return EXCEL_CHUNK_NAME;
+              // حزم الحركة والتأثيرات البصرية المستقلة (framer-motion)
+              if (
+                id.includes("/node_modules/framer-motion/") ||
+                id.includes("/node_modules/motion-dom/") ||
+                id.includes("/node_modules/motion-utils/")
+              )
+                return "motion";
+              // مكتبات البنية المشتركة تتغير بوتيرة أبطأ من شيفرة النظام. فصلها يقلل
+              // حجم الحزمة الأساسية ويحافظ على كاش المتصفح عند نشر تعديلات الشاشات.
+              if (
+                id.includes("/node_modules/react/") ||
+                id.includes("/node_modules/react-dom/") ||
+                id.includes("/node_modules/scheduler/") ||
+                id.includes("/node_modules/wouter/")
+              )
+                return "framework";
+              if (
+                id.includes("/node_modules/@tanstack/") ||
+                id.includes("/node_modules/@trpc/") ||
+                id.includes("/node_modules/superjson/") ||
+                id.includes("/node_modules/decimal.js/")
+              )
+                return "data-client";
+              if (
+                id.includes("/node_modules/@radix-ui/") ||
+                id.includes("/node_modules/@floating-ui/") ||
+                id.includes("/node_modules/tailwind-merge/") ||
+                id.includes("/node_modules/clsx/") ||
+                id.includes("/node_modules/sonner/")
+              )
+                return "ui-vendor";
+              if (id.includes("/node_modules/@sentry/")) return "observability";
+              if (id.includes("/node_modules/dexie/")) return "offline-store";
+              // Prevent Rollup from hoisting shared boot modules into lazy erp-offline chunks.
+              if (
+                !storefront &&
+                !id.startsWith("\0") &&
+                (id.includes("/client/src/") || id.includes("/shared/")) &&
+                !id.endsWith(".css") &&
+                !id.endsWith("/client/src/main.tsx") &&
+                !meta.getModuleInfo(id)?.isEntry
+              ) {
+                const normId = id.split("?", 1)[0]!.replace(/\\/g, "/");
+                const bootClosure = getStaticBootClosure(meta.getModuleInfo, normId);
+                if (bootClosure.has(id) || bootClosure.has(normId)) {
+                  return "boot-core";
+                }
+              }
+            };
+          })(),
         },
       },
     },

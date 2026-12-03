@@ -5,7 +5,6 @@ import {
 } from "./supplierFormalCreditProjection";
 import {
   loadSupplierBookInvoiceTotals,
-  supplierBookInvoiceTotalsSql,
 } from "./supplierBookProjection";
 import { createHash } from "node:crypto";
 import {
@@ -33,6 +32,8 @@ import {
   supplierInvoiceMatchRuns,
   supplierInvoiceMatchAllocations,
   supplierInvoices,
+  supplierBookSettlementAllocations,
+  supplierBookSettlementSources,
   supplierPaymentAllocations,
   supplierPaymentRefundItems,
   supplierPaymentRefundRequestItems,
@@ -3041,35 +3042,106 @@ export async function listSupplierPaymentSources(
   assertPurchaseBranch({ branchId: input.branchId }, actor);
   return withTx(
     async (tx) => {
-      const book = supplierBookInvoiceTotalsSql(supplierInvoices.id);
-      const postedAmount = sql<string>`${book.paidAmount} + COALESCE((
-        SELECT SUM(spa.allocatedAmount - spa.refundedAmount)
-        FROM supplierPaymentAllocations spa
-        WHERE spa.supplierInvoiceId = ${supplierInvoices.id}
-      ), 0)`;
-      const postedCurrencyAmount = sql<string>`${book.paidCurrencyAmount} + COALESCE((
-        SELECT SUM(spa.allocatedCurrencyAmount - spa.refundedCurrencyAmount)
-        FROM supplierPaymentAllocations spa
-        WHERE spa.supplierInvoiceId = ${supplierInvoices.id}
-      ), 0)`;
-      const pendingAmount = sql<string>`COALESCE((
-        SELECT SUM(spra.requestedAmount)
-        FROM supplierPaymentRequestAllocations spra
-        INNER JOIN supplierPaymentRequests spr ON spr.id = spra.requestId
-        WHERE spra.supplierInvoiceId = ${supplierInvoices.id}
-          AND spr.status = 'PENDING'
-      ), 0)`;
-      const pendingCurrencyAmount = sql<string>`COALESCE((
-        SELECT SUM(spra.requestedCurrencyAmount)
-        FROM supplierPaymentRequestAllocations spra
-        INNER JOIN supplierPaymentRequests spr ON spr.id = spra.requestId
-        WHERE spra.supplierInvoiceId = ${supplierInvoices.id}
-          AND spr.status = 'PENDING'
-      ), 0)`;
+      const bookAgg = tx
+        .select({
+          supplierInvoiceId: supplierBookSettlementAllocations.supplierInvoiceId,
+          paidAmount: sql<string>`COALESCE(SUM(CASE WHEN ${supplierBookSettlementSources.kind} = 'PAYMENT' THEN ${supplierBookSettlementAllocations.allocatedAmount} - ${supplierBookSettlementAllocations.reversedAmount} ELSE 0 END), 0)`.as("bookPaidAmount"),
+          paidCurrencyAmount: sql<string>`COALESCE(SUM(CASE WHEN ${supplierBookSettlementSources.kind} = 'PAYMENT' THEN ${supplierBookSettlementAllocations.allocatedCurrencyAmount} - ${supplierBookSettlementAllocations.reversedCurrencyAmount} ELSE 0 END), 0)`.as("bookPaidCurrencyAmount"),
+          creditedAmount: sql<string>`COALESCE(SUM(CASE WHEN ${supplierBookSettlementSources.kind} = 'CREDIT' THEN ${supplierBookSettlementAllocations.allocatedAmount} - ${supplierBookSettlementAllocations.reversedAmount} ELSE 0 END), 0)`.as("bookCreditedAmount"),
+          creditedCurrencyAmount: sql<string>`COALESCE(SUM(CASE WHEN ${supplierBookSettlementSources.kind} = 'CREDIT' THEN ${supplierBookSettlementAllocations.allocatedCurrencyAmount} - ${supplierBookSettlementAllocations.reversedCurrencyAmount} ELSE 0 END), 0)`.as("bookCreditedCurrencyAmount"),
+        })
+        .from(supplierBookSettlementAllocations)
+        .innerJoin(
+          supplierBookSettlementSources,
+          eq(supplierBookSettlementSources.id, supplierBookSettlementAllocations.sourceId),
+        )
+        .where(
+          and(
+            sql`${supplierBookSettlementAllocations.supplierInvoiceId} IS NOT NULL`,
+            inArray(supplierBookSettlementSources.status, ["APPLIED", "PARTIALLY_REVERSED"]),
+          ),
+        )
+        .groupBy(supplierBookSettlementAllocations.supplierInvoiceId)
+        .as("supplierPaymentSourcesBookAgg");
+      const postedAllocAgg = tx
+        .select({
+          supplierInvoiceId: supplierPaymentAllocations.supplierInvoiceId,
+          amount: sql<string>`COALESCE(SUM(${supplierPaymentAllocations.allocatedAmount} - ${supplierPaymentAllocations.refundedAmount}), 0)`.as("allocAmount"),
+          currencyAmount: sql<string>`COALESCE(SUM(${supplierPaymentAllocations.allocatedCurrencyAmount} - ${supplierPaymentAllocations.refundedCurrencyAmount}), 0)`.as("allocCurrencyAmount"),
+        })
+        .from(supplierPaymentAllocations)
+        .groupBy(supplierPaymentAllocations.supplierInvoiceId)
+        .as("supplierPaymentSourcesPostedAgg");
+      const pendingReqAgg = tx
+        .select({
+          supplierInvoiceId: supplierPaymentRequestAllocations.supplierInvoiceId,
+          amount: sql<string>`COALESCE(SUM(${supplierPaymentRequestAllocations.requestedAmount}), 0)`.as("pendingReqAmount"),
+          currencyAmount: sql<string>`COALESCE(SUM(${supplierPaymentRequestAllocations.requestedCurrencyAmount}), 0)`.as("pendingReqCurrencyAmount"),
+        })
+        .from(supplierPaymentRequestAllocations)
+        .innerJoin(
+          supplierPaymentRequests,
+          eq(supplierPaymentRequests.id, supplierPaymentRequestAllocations.requestId),
+        )
+        .where(eq(supplierPaymentRequests.status, "PENDING"))
+        .groupBy(supplierPaymentRequestAllocations.supplierInvoiceId)
+        .as("supplierPaymentSourcesPendingAgg");
+
+      const bookPaidAmount = sql<string>`COALESCE(${bookAgg.paidAmount}, 0)`;
+      const bookPaidCurrencyAmount = sql<string>`COALESCE(${bookAgg.paidCurrencyAmount}, 0)`;
+      const bookCreditedAmount = sql<string>`COALESCE(${bookAgg.creditedAmount}, 0)`;
+      const bookCreditedCurrencyAmount = sql<string>`COALESCE(${bookAgg.creditedCurrencyAmount}, 0)`;
+      const postedAmount = sql<string>`${bookPaidAmount} + COALESCE(${postedAllocAgg.amount}, 0)`;
+      const postedCurrencyAmount = sql<string>`${bookPaidCurrencyAmount} + COALESCE(${postedAllocAgg.currencyAmount}, 0)`;
+      const pendingAmount = sql<string>`COALESCE(${pendingReqAgg.amount}, 0)`;
+      const pendingCurrencyAmount = sql<string>`COALESCE(${pendingReqAgg.currencyAmount}, 0)`;
+      const creditReturnRows = await tx
+        .selectDistinct({
+          supplierId: purchaseReturns.supplierId,
+          supplierInvoiceId: purchaseReturns.supplierInvoiceId,
+        })
+        .from(purchaseReturns)
+        .where(
+          and(
+            eq(purchaseReturns.settlement, "CREDIT"),
+            sql`${purchaseReturns.origin} <> 'OWNER_EXCEPTION'`,
+          ),
+        );
+      const creditReturnSupplierIds = Array.from(
+        new Set(
+          creditReturnRows
+            .map((r) => r.supplierId)
+            .filter((id): id is number => id != null),
+        ),
+      );
+      const creditReturnInvoiceIds = Array.from(
+        new Set(
+          creditReturnRows
+            .map((r) => r.supplierInvoiceId)
+            .filter((id): id is number => id != null),
+        ),
+      );
+      const creditCandidateClauses = [
+        ...(creditReturnSupplierIds.length > 0
+          ? [inArray(supplierInvoices.supplierId, creditReturnSupplierIds)]
+          : []),
+        ...(creditReturnInvoiceIds.length > 0
+          ? [inArray(supplierInvoices.id, creditReturnInvoiceIds)]
+          : []),
+      ];
+      const hasCreditReturnCandidate =
+        creditCandidateClauses.length === 0
+          ? null
+          : creditCandidateClauses.length === 1
+            ? creditCandidateClauses[0]!
+            : or(...creditCandidateClauses)!;
       const formalCredit = supplierFormalCreditTotalsSql(supplierInvoices.id);
-      const netCreditReturns = formalCredit.amount;
+      const netCreditReturns =
+        hasCreditReturnCandidate == null
+          ? sql<string>`0`
+          : sql<string>`CASE WHEN ${hasCreditReturnCandidate} THEN (${formalCredit.amount}) ELSE 0 END`;
       const remainingAmount = sql<string>`GREATEST(
-        GREATEST(${supplierInvoices.totalAmount} - ${netCreditReturns} - ${book.creditedAmount}, 0)
+        GREATEST(${supplierInvoices.totalAmount} - (${netCreditReturns}) - ${bookCreditedAmount}, 0)
         - ${supplierInvoices.legacySettledAmount}
         - (${postedAmount})
         - ${pendingAmount},
@@ -3079,9 +3151,9 @@ export async function listSupplierPaymentSources(
         WHEN ${supplierInvoices.currency} = 'IQD' THEN ${remainingAmount}
         WHEN ${supplierInvoices.agreedRate} > 0 THEN GREATEST(
           ${supplierInvoices.usdTotal}
-          - CASE WHEN ${supplierInvoices.totalAmount} > 0 THEN ROUND(${supplierInvoices.usdTotal} * LEAST(GREATEST(${netCreditReturns},0), ${supplierInvoices.totalAmount}) / ${supplierInvoices.totalAmount}, 2) ELSE 0 END
+          - CASE WHEN ${supplierInvoices.totalAmount} > 0 THEN ROUND(${supplierInvoices.usdTotal} * LEAST(GREATEST((${netCreditReturns}),0), ${supplierInvoices.totalAmount}) / ${supplierInvoices.totalAmount}, 2) ELSE 0 END
           - ROUND(${supplierInvoices.legacySettledAmount} / ${supplierInvoices.agreedRate}, 2)
-          - ${book.creditedCurrencyAmount}
+          - ${bookCreditedCurrencyAmount}
           - (${postedCurrencyAmount})
           - ${pendingCurrencyAmount},
           0
@@ -3089,7 +3161,9 @@ export async function listSupplierPaymentSources(
         ELSE 0
       END`;
       const eligibleWhere = and(
-        formalCredit.eligible,
+        hasCreditReturnCandidate == null
+          ? undefined
+          : sql`(NOT (${hasCreditReturnCandidate}) OR (${formalCredit.eligible}))`,
         eq(supplierInvoices.branchId, input.branchId),
         input.supplierId == null
           ? undefined
@@ -3141,20 +3215,38 @@ export async function listSupplierPaymentSources(
             ),
       );
       const limit = Math.min(input.limit ?? 100, 200);
-      const total = Number(
-        (
-          await tx
-            .select({ count: sql<number>`COUNT(*)` })
-            .from(supplierInvoices)
-            .where(eligibleWhere)
-        )[0]?.count ?? 0,
-      );
-      const invoices = await tx
-        .select()
+      const invoiceRowsWithWindow = await tx
+        .select({
+          invoice: supplierInvoices,
+          ...(input.cursor == null
+            ? { totalCount: sql<number>`COUNT(*) OVER()`.as("totalCount") }
+            : {}),
+        })
         .from(supplierInvoices)
+        .leftJoin(bookAgg, eq(bookAgg.supplierInvoiceId, supplierInvoices.id))
+        .leftJoin(postedAllocAgg, eq(postedAllocAgg.supplierInvoiceId, supplierInvoices.id))
+        .leftJoin(pendingReqAgg, eq(pendingReqAgg.supplierInvoiceId, supplierInvoices.id))
         .where(pageWhere)
         .orderBy(asc(supplierInvoices.invoiceDate), asc(supplierInvoices.id))
         .limit(limit + 1);
+      const total =
+        input.cursor == null
+          ? Number(
+              (invoiceRowsWithWindow[0] as { totalCount?: number } | undefined)
+                ?.totalCount ?? 0,
+            )
+          : Number(
+              (
+                await tx
+                  .select({ count: sql<number>`COUNT(*)` })
+                  .from(supplierInvoices)
+                  .leftJoin(bookAgg, eq(bookAgg.supplierInvoiceId, supplierInvoices.id))
+                  .leftJoin(postedAllocAgg, eq(postedAllocAgg.supplierInvoiceId, supplierInvoices.id))
+                  .leftJoin(pendingReqAgg, eq(pendingReqAgg.supplierInvoiceId, supplierInvoices.id))
+                  .where(eligibleWhere)
+              )[0]?.count ?? 0,
+            );
+      const invoices = invoiceRowsWithWindow.map((r) => r.invoice);
       const hasMore = invoices.length > limit;
       const page = hasMore ? invoices.slice(0, limit) : invoices;
       if (!page.length)
@@ -3162,7 +3254,7 @@ export async function listSupplierPaymentSources(
       const ids = page.map((row) => Number(row.id));
       const pageSupplierIds = Array.from(new Set(page.map((row) => Number(row.supplierId))));
       const [reservations, pageSuppliers] = await Promise.all([
-        invoiceReservations(tx, ids),
+        invoiceReservations(tx, ids, false),
         pageSupplierIds.length
           ? tx
               .select({ id: suppliers.id, name: suppliers.name })

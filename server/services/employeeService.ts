@@ -6,12 +6,13 @@
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, getTableColumns, isNotNull, isNull, like, ne, or, sql } from "drizzle-orm";
 import { fullEmployeeName, type EmployeeEducation } from "@shared/hr";
-import { branches, employees, employeeTerminations, hrDeviceUsers, jobApplicants, roles, users } from "../../drizzle/schema";
+import { branches, employees, employeeTerminations, employeeTransfers, hrDeviceUsers, jobApplicants, roles, users } from "../../drizzle/schema";
 // اليوم التجاريّ ببغداد لا UTC: عند الواحدة ليلاً يكون تاريخ UTC هو **أمس**، فيُحدّ الربط
 // بيومٍ سابقٍ ويضيع يومُ الإنهاء نفسه — وهو عين ما جاء هذا التغيير لينقذه.
 import { baghdadToday } from "./businessDay";
+import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
 import type { Tx } from "../db";
-import { requireDb, withTx, type Actor, type MaybeScopedActor } from "./tx";
+import { enqueuePostCommit, requireDb, withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { toDbMoney } from "./money";
 import { extractInsertId } from "../lib/insertId";
 import { escLike, escapeLike } from "../lib/sqlLike";
@@ -159,11 +160,26 @@ export async function listPosSalesRepresentatives(scope: CompanyBranchScope = CO
 }
 
 export async function getEmployee(id: number, scope: CompanyBranchScope = COMPANY_SCOPE, tx?: Tx) {
-  if (!tx) {
-    const { applyDueEmployeeTransfersTx } = await import("./employeeTransferService");
-    await withTx((t) => applyDueEmployeeTransfersTx(t, undefined, id)).catch(() => 0);
-  }
   const db = tx ?? requireDb();
+  if (!tx) {
+    const todayYmd = baghdadToday();
+    const [hasDueTransfer] = await db
+      .select({ one: sql<number>`1` })
+      .from(employeeTransfers)
+      .where(
+        and(
+          eq(employeeTransfers.employeeId, id),
+          eq(employeeTransfers.status, "APPROVED"),
+          sql`${employeeTransfers.effectiveDate} <= ${todayYmd}`,
+        ),
+      )
+      .limit(1)
+      .catch(() => []);
+    if (hasDueTransfer) {
+      const { applyDueEmployeeTransfersTx } = await import("./employeeTransferService");
+      await withTx((t) => applyDueEmployeeTransfersTx(t, todayYmd, id)).catch(() => 0);
+    }
+  }
   const [e] = await db
     .select({ ...getTableColumns(employees), branchName: branches.name })
     .from(employees)
@@ -467,7 +483,10 @@ export async function updateEmployee(
 
     await tx.update(employees).set(next).where(employeeByIdCondition(id, scope));
     if (next.branchId !== undefined && next.branchId !== e.branchId && e.userId != null && next.branchId != null) {
-      await tx.update(users).set({ branchId: next.branchId }).where(eq(users.id, e.userId));
+      const linkedUserId = e.userId;
+      await tx.update(users).set({ branchId: next.branchId }).where(eq(users.id, linkedUserId));
+      invalidateAuthSessionCache(linkedUserId);
+      enqueuePostCommit(tx, () => invalidateAuthSessionCache(linkedUserId));
     }
     const updated = await getEmployee(id, scope, tx);
     return {
@@ -642,7 +661,10 @@ export async function setEmploymentStatus(
               }
             }
             if (roleAllowsActivation) {
-              await tx.update(users).set({ isActive: true }).where(eq(users.id, e.userId));
+              const linkedUserId = e.userId;
+              await tx.update(users).set({ isActive: true }).where(eq(users.id, linkedUserId));
+              invalidateAuthSessionCache(linkedUserId);
+              enqueuePostCommit(tx, () => invalidateAuthSessionCache(linkedUserId));
               userReactivated = true;
             }
           }
@@ -765,7 +787,10 @@ export async function setEmploymentStatus(
             message: "لا تُنهِ خدمة سجلّك الشخصيّ — سيُعطَّل حسابك وتخرج فوراً. اطلب من مديرٍ آخر تنفيذها.",
           });
         }
-        await tx.update(users).set({ isActive: false, sessionsValidFrom: new Date() }).where(eq(users.id, e.userId));
+        const linkedUserId = e.userId;
+        await tx.update(users).set({ isActive: false, sessionsValidFrom: new Date() }).where(eq(users.id, linkedUserId));
+        invalidateAuthSessionCache(linkedUserId);
+        enqueuePostCommit(tx, () => invalidateAuthSessionCache(linkedUserId));
         userDisabled = true;
       }
     }

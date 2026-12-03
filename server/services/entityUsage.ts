@@ -137,7 +137,15 @@ export async function getUserUsage(userId: number, conn?: any): Promise<UsageSum
     [
       "receipts",
       "سندات قبض/صرف",
-      countRows(db, receipts, eq(receipts.createdBy, userId)),
+      countRows(
+        db,
+        receipts,
+        or(
+          eq(receipts.createdBy, userId),
+          eq(receipts.approvedBy, userId),
+          eq(receipts.executedBy, userId),
+        ),
+      ),
     ],
     [
       "payroll",

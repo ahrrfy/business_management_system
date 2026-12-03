@@ -991,6 +991,9 @@ export default function Inventory() {
 
       <LowStockReorderBanner
         branchId={f.branch ? Number(f.branch) : undefined}
+        lowCount={lowStockSummary.data?.lowCount ?? 0}
+        outOfStockCount={lowStockSummary.data?.outOfStockCount ?? 0}
+        lowVariantIds={lowStockSummary.data?.lowVariantIds ?? []}
         canManagePurchases={canManagePurchases}
       />
 

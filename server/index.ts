@@ -28,6 +28,7 @@ import express, {
 import cors from "cors";
 import helmet from "helmet";
 import compression from "compression";
+import zlib from "node:zlib";
 import rateLimit from "express-rate-limit";
 import { pinoHttp } from "pino-http";
 import { nanoid } from "nanoid";
@@ -457,7 +458,26 @@ async function startServer() {
   );
 
   // HTTP compression (gzip/brotli) — مهم على الشبكات البطيئة (العراق).
-  app.use(compression());
+  const defaultCompression = compression();
+  const fastTrpcCompression = compression({
+    level: 1,
+    flush: zlib.constants.Z_SYNC_FLUSH,
+    brotli: {
+      params: {
+        [zlib.constants.BROTLI_PARAM_QUALITY]: 1,
+      },
+    },
+  } as compression.CompressionOptions);
+  app.use((req, res, next) => {
+    if (isTrpcSurface(req)) {
+      const acceptEncoding = req.headers["accept-encoding"];
+      if (typeof acceptEncoding === "string" && /\bgzip\b/i.test(acceptEncoding)) {
+        req.headers["accept-encoding"] = "gzip";
+      }
+      return fastTrpcCompression(req, res, next);
+    }
+    return defaultCompression(req, res, next);
+  });
 
   // حجم الجسم لكل المسارات (استثناءات /api/print/raw، /api/trpc الحجمية، وjson/urlencoded
   // العامّان يتخطّيان /api/webhooks) — مُستخرَجة إلى middleware/bodyParsers.ts (نقل حرفي صفري

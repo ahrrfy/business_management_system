@@ -15,7 +15,7 @@ const loadStorefrontPage = () => import("@/pages/Storefront");
 if (typeof window !== "undefined" && import.meta.env.MODE !== "test") {
   const bootPath = (window.location.pathname || "/").split("?", 1)[0];
   if (
-    bootPath === "/" ||
+    (bootPath === "/" && isPublicHost(window.location.hostname)) ||
     bootPath === "/store" ||
     bootPath.startsWith("/store/product/") ||
     bootPath.startsWith("/store/category/")

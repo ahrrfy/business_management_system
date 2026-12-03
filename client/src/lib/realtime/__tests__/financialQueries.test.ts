@@ -159,6 +159,7 @@ describe("event-driven financial queries", () => {
   it("defers hidden work then repairs missed changes on returning to the screen", async () => {
     const { queryFn } = read("treasury");
     hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
     emit();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(queryFn).not.toHaveBeenCalled();
@@ -167,11 +168,37 @@ describe("event-driven financial queries", () => {
     await vi.advanceTimersByTimeAsync(750);
     expect(queryFn).toHaveBeenCalledOnce();
   });
-  it.each([E.CONNECTED, E.RESYNC_REQUIRED])("repairs missed events on %s without periodic requests", async (type) => {
-    const { queryFn } = read("accounts");
-    bus.get(type)?.(createRealtimeEvent(type, {}));
+  it("does not wipe financial caches on short print-dialog or tab switches (< 2 min) without missed events, but resyncs after >= 2 min hidden", async () => {
+    const { queryFn } = read("treasury");
+    hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(45_000);
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(queryFn).not.toHaveBeenCalled();
+
+    hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(120_000);
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
     await vi.advanceTimersByTimeAsync(750);
     expect(queryFn).toHaveBeenCalledOnce();
+  });
+  it("skips initial boot CONNECTED storm and only resyncs on reconnect CONNECTED or RESYNC_REQUIRED", async () => {
+    const { queryFn } = read("accounts");
+    bus.get(E.CONNECTED)?.(createRealtimeEvent(E.CONNECTED, {}));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(queryFn).not.toHaveBeenCalled();
+
+    bus.get(E.CONNECTED)?.(createRealtimeEvent(E.CONNECTED, {}));
+    await vi.advanceTimersByTimeAsync(750);
+    expect(queryFn).toHaveBeenCalledOnce();
+
+    bus.get(E.RESYNC_REQUIRED)?.(createRealtimeEvent(E.RESYNC_REQUIRED, {}));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(queryFn).toHaveBeenCalledTimes(2);
   });
   it("keeps the final update when another event arrives during a slow fetch", async () => {
     const { queryFn, queryKey } = read("treasury");

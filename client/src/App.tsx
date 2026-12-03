@@ -11,7 +11,7 @@
 // حَدّ Suspense واحد حَول `Switch` (لا حَول كل Route) ⇒ تَنقّل المَسارات يُظهر fallback
 // مَرّة واحدة فَقط أثناء جَلب chunk الوِجهة، والـAppLayout (الشَريط الجانبي/الترويسة) يَبقى
 // مَرسوماً. fallback نَفس نَصّ `Protected` ⇒ تَتابع بصري سَلِس.
-import { Suspense, useCallback, useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppLayout } from "@/components/AppLayout";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { OfflineBootGate, OnlineGate } from "@/components/offline/OfflineGate";
@@ -36,7 +36,7 @@ import { isPublicHost, redirectTargetUrl, resolveHostRedirect } from "@/lib/site
 import { STUDIO_ACCESS_ROLES } from "@shared/permissions";
 import { AUDIT_LOGS_GATE, CLOSING_ENTRY_GATE, EDITOR_OPERATION_GATES, INVOICE_CORRECTION_GATE, INVOICE_LIST_GATE, PURCHASE_RETURNS_GOVERNANCE_GATE, RECEPTION_STATION_GATE, RETURNS_WORKSPACE_GATE, SALE_CREATION_OPERATION_GATE, SUPPLIER_PAYMENTS_GOVERNANCE_GATE, WORK_ORDERS_HUB_GATE } from "@/lib/navVisibility";
 import { RECEPTION_HANDOVER_GATE, RECEPTION_INVOICES_GATE, RECEPTION_WORKFLOW_GATE } from "@/lib/receptionOperationsHub";
-import { QuranAudioProvider, pauseGlobalQuranAudio } from "@/components/quran/QuranAudioContext";
+import { QuranAudioProvider, pauseGlobalQuranAudio, useQuranAudio } from "@/components/quran/QuranAudioContext";
 
 const Login = lazy(() => import("@/pages/Login"));
 const QuranStationDrawer = lazy(() =>
@@ -690,10 +690,22 @@ export default function App() {
     </Switch>
     </Suspense>
     {/* محطة القرآن الكريم الموسعة — تفتح كدرج جانبي عند الطلب من أي شاشة */}
+    <DeferredQuranStationDrawer />
+    </ErrorBoundary>
+    </QuranAudioProvider>
+  );
+}
+
+function DeferredQuranStationDrawer() {
+  const { drawerOpen } = useQuranAudio();
+  const [hasOpened, setHasOpened] = useState(false);
+  useEffect(() => {
+    if (drawerOpen) setHasOpened(true);
+  }, [drawerOpen]);
+  if (!hasOpened && !drawerOpen) return null;
+  return (
     <Suspense fallback={null}>
       <QuranStationDrawer />
     </Suspense>
-    </ErrorBoundary>
-    </QuranAudioProvider>
   );
 }

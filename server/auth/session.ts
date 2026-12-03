@@ -23,9 +23,65 @@ import {
 import { getDb } from "../db";
 import { extractAffectedRows } from "../lib/insertId";
 import { logger } from "../logger";
+import { onBridgeEvent } from "../realtime/bridge";
+import { SSE_USER_EVICT_EVENT } from "../realtime/sseManager";
 
 /** لا كتابة على كل طلب — نحدّث `lastSeenAt` فقط إن كانت أقدم من هذه المهلة. */
 const LAST_SEEN_TOUCH_MS = 5 * 60 * 1000;
+const AUTH_SESSION_CACHE_TTL_MS = 20_000;
+const AUTH_SESSION_CACHE_MAX_ENTRIES = 512;
+
+type CachedAuthSessionRow = {
+  at: number;
+  userId: number;
+  user: User;
+  sessionRow: UserSession | null;
+};
+
+import {
+  invalidateAuthSessionCache,
+  isAuthSessionCacheEnabled,
+  onAuthSessionCacheInvalidate,
+  setAuthSessionCacheTestOverride,
+} from "./sessionCacheHooks";
+
+export {
+  invalidateAuthSessionCache,
+  isAuthSessionCacheEnabled,
+  onAuthSessionCacheInvalidate,
+  setAuthSessionCacheTestOverride,
+};
+
+const authSessionCache = new Map<string, CachedAuthSessionRow>();
+const inFlightAuthSessionLoads = new Map<
+  string,
+  Promise<{ rows: User[]; srows: UserSession[] }>
+>();
+let authSessionCacheEpoch = 0;
+
+onAuthSessionCacheInvalidate((userId) => {
+  authSessionCacheEpoch += 1;
+  if (userId == null) {
+    authSessionCache.clear();
+    inFlightAuthSessionLoads.clear();
+  } else {
+    for (const [key, entry] of Array.from(authSessionCache.entries())) {
+      if (entry.userId === userId) authSessionCache.delete(key);
+    }
+    for (const key of Array.from(inFlightAuthSessionLoads.keys())) {
+      if (key.startsWith(`${userId}:`)) inFlightAuthSessionLoads.delete(key);
+    }
+  }
+});
+
+onBridgeEvent((event) => {
+  if (
+    event.type === SSE_USER_EVICT_EVENT &&
+    typeof event.scope?.userId === "number"
+  ) {
+    invalidateAuthSessionCache(event.scope.userId);
+  }
+});
 const NATIVE_PROOF_REPLAY_TTL_MS = 2 * 60 * 1000;
 const NATIVE_PROOF_DB_PRUNE_INTERVAL_MS = 30 * 1000;
 const consumedNativeProofNonces = new Map<string, number>();
@@ -497,28 +553,86 @@ export async function getSessionContext(req: Request): Promise<SessionContext> {
     return { user: null, sessionId: null, nativeClientId: null };
   }
 
-  const queries = [
-    Promise.resolve(
-      db.select().from(users).where(eq(users.id, session.uid)).limit(1),
-    ),
-    Promise.resolve(
-      hasSid
-        ? db
-            .select()
-            .from(userSessions)
-            .where(eq(userSessions.id, session.sid as number))
-            .limit(1)
-        : Promise.resolve([] as UserSession[]),
-    ),
-  ] as const;
-  let rows: User[], srows: UserSession[];
-  try {
-    [rows, srows] = await Promise.all(queries);
-  } catch (error) {
-    // Context may catch authentication failures. Keep its promise pending until
-    // every launched SQL sibling settles, preserving the original first error.
-    await Promise.allSettled(queries);
-    throw error;
+  const canCacheSession = isAuthSessionCacheEnabled() && !session.dpk;
+  const cacheKey = `${session.uid}:${hasSid ? session.sid : "legacy"}`;
+  let rows: User[] | undefined;
+  let srows: UserSession[] | undefined;
+  let servedFromCache = false;
+
+  if (canCacheSession) {
+    const cached = authSessionCache.get(cacheKey);
+    if (cached && Date.now() - cached.at <= AUTH_SESSION_CACHE_TTL_MS) {
+      authSessionCache.delete(cacheKey);
+      authSessionCache.set(cacheKey, cached);
+      rows = [{ ...cached.user }];
+      srows = cached.sessionRow ? [{ ...cached.sessionRow }] : [];
+      servedFromCache = true;
+    }
+  }
+
+  if (!rows || !srows) {
+    const startEpoch = authSessionCacheEpoch;
+    const loadFromDb = async (): Promise<{ rows: User[]; srows: UserSession[] }> => {
+      const queries = [
+        Promise.resolve(
+          db.select().from(users).where(eq(users.id, session.uid)).limit(1),
+        ),
+        Promise.resolve(
+          hasSid
+            ? db
+                .select()
+                .from(userSessions)
+                .where(eq(userSessions.id, session.sid as number))
+                .limit(1)
+            : Promise.resolve([] as UserSession[]),
+        ),
+      ] as const;
+      try {
+        const [uRows, sessRows] = await Promise.all(queries);
+        return { rows: uRows, srows: sessRows };
+      } catch (error) {
+        // Context may catch authentication failures. Keep its promise pending until
+        // every launched SQL sibling settles, preserving the original first error.
+        await Promise.allSettled(queries);
+        throw error;
+      }
+    };
+
+    if (canCacheSession) {
+      let pending = inFlightAuthSessionLoads.get(cacheKey);
+      if (!pending) {
+        pending = loadFromDb().finally(() => {
+          if (inFlightAuthSessionLoads.get(cacheKey) === pending) {
+            inFlightAuthSessionLoads.delete(cacheKey);
+          }
+        });
+        inFlightAuthSessionLoads.set(cacheKey, pending);
+      }
+      const loaded = await pending;
+      rows = loaded.rows.map((u) => ({ ...u }));
+      srows = loaded.srows.map((s) => ({ ...s }));
+      if (
+        authSessionCacheEpoch === startEpoch &&
+        rows[0] &&
+        (!hasSid || srows[0])
+      ) {
+        authSessionCache.delete(cacheKey);
+        authSessionCache.set(cacheKey, {
+          at: Date.now(),
+          userId: rows[0].id,
+          user: { ...rows[0] },
+          sessionRow: hasSid && srows[0] ? { ...srows[0] } : null,
+        });
+        if (authSessionCache.size > AUTH_SESSION_CACHE_MAX_ENTRIES) {
+          const oldest = authSessionCache.keys().next().value;
+          if (oldest !== undefined) authSessionCache.delete(oldest);
+        }
+      }
+    } else {
+      const loaded = await loadFromDb();
+      rows = loaded.rows;
+      srows = loaded.srows;
+    }
   }
 
   const user = rows[0];
@@ -613,10 +727,23 @@ export async function getSessionContext(req: Request): Promise<SessionContext> {
     // المتجر الحاليّ» من هذه الأعمدة ليعتمد تلقائياً عنوان الجهاز بعد أن يغيّره المزوّد
     // (server/services/hrDevices/originTrust.ts). عنوانٌ متجمّد هنا = تعافٍ لا يعمل هناك.
     if (Date.now() - srow.lastSeenAt.getTime() > LAST_SEEN_TOUCH_MS) {
+      const now = new Date();
       const observedIp = currentRequestIp(req);
+      if (servedFromCache) {
+        const cached = authSessionCache.get(cacheKey);
+        if (cached?.sessionRow) {
+          cached.sessionRow = {
+            ...cached.sessionRow,
+            lastSeenAt: now,
+            ...(observedIp && observedIp !== srow.ipAddress
+              ? { ipAddress: observedIp }
+              : {}),
+          };
+        }
+      }
       db.update(userSessions)
         .set({
-          lastSeenAt: new Date(),
+          lastSeenAt: now,
           ...(observedIp && observedIp !== srow.ipAddress
             ? { ipAddress: observedIp }
             : {}),

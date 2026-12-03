@@ -322,13 +322,13 @@ export async function listProductsAdmin(
             id: productImages.id,
             productId: productImages.productId,
             variantId: productImages.variantId,
-            thumbDataUrl: productImages.thumbDataUrl,
+            thumbDataUrl: sql<string | null>`CASE WHEN ${productImages.objectKey} IS NOT NULL AND ${productImages.contentHash} IS NOT NULL THEN NULL ELSE ${productImages.thumbDataUrl} END`,
             objectKey: productImages.objectKey,
             contentHash: productImages.contentHash,
             origin: productImages.origin,
             isPrimary: productImages.isPrimary,
             sortOrder: productImages.sortOrder,
-            legacyUrl: sql<string | null>`CASE WHEN ${productImages.thumbDataUrl} IS NULL AND ${productImages.contentHash} IS NULL AND ${productImages.objectKey} IS NULL THEN ${productImages.url} ELSE NULL END`,
+            legacyUrl: sql<string | null>`CASE WHEN ${productImages.objectKey} IS NULL THEN ${productImages.url} ELSE NULL END`,
           })
           .from(productImages)
           .where(
@@ -417,7 +417,11 @@ export async function listProductsAdmin(
           })
         : null;
       const primaryImageThumb = bestImg
-        ? (usableThumb || versionedInventoryUrl || bestImg.thumbDataUrl || null)
+        ? (versionedInventoryUrl ||
+          (usableThumb && !/^data:/i.test(usableThumb) ? usableThumb : null) ||
+          usableThumb ||
+          bestImg.thumbDataUrl ||
+          null)
         : null;
       const imageCount = prodImgs.length;
       const variantImageCount = vid != null ? varImgs.length : prodImgs.length;

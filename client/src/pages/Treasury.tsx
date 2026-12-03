@@ -1,8 +1,5 @@
 import { BranchBalanceCard } from "@/components/treasury/BranchBalanceCard";
-import { BranchComparisonChart } from "@/components/treasury/BranchComparisonChart";
-import { CashFlowChart } from "@/components/treasury/CashFlowChart";
 import { OpenShiftsPanel } from "@/components/treasury/OpenShiftsPanel";
-import { PaymentMethodDonut } from "@/components/treasury/PaymentMethodDonut";
 import { TreasuryKpiCard } from "@/components/treasury/TreasuryKpiCard";
 import { DeliveryCustodyCard } from "@/components/treasury/DeliveryCustodyCard";
 import { PendingHandoversSection, CustodyQueryNotice } from "@/components/treasury/PendingHandoversSection";
@@ -55,8 +52,24 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
+
+const BranchComparisonChart = lazy(() =>
+  import("@/components/treasury/BranchComparisonChart").then((m) => ({
+    default: m.BranchComparisonChart,
+  })),
+);
+const CashFlowChart = lazy(() =>
+  import("@/components/treasury/CashFlowChart").then((m) => ({
+    default: m.CashFlowChart,
+  })),
+);
+const PaymentMethodDonut = lazy(() =>
+  import("@/components/treasury/PaymentMethodDonut").then((m) => ({
+    default: m.PaymentMethodDonut,
+  })),
+);
 
 type Period = "today" | "yesterday" | "week" | "month";
 type PendingHandover = RouterOutputs["treasury"]["pendingHandoverReceipts"][number];
@@ -960,21 +973,31 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
       </div>}
 
       {/* ═══ صف ٢: المخطّط الزمني + الدونات ═══ */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-        {!operationalOnly && treasuryOperationAllowed(me.data, "treasury.getCashFlowSeries", true) && <div className="lg:col-span-2">
-          <CashFlowChart
-            data={cashFlowData ?? []}
-            loading={cashFlow.isLoading}
-          />
-        </div>}
-        {!operationalOnly && treasuryOperationAllowed(me.data, "treasury.getPaymentMethodBreakdown", true) && <div>
-          <PaymentMethodDonut
-            data={breakdownData ?? []}
-            loading={breakdown.isLoading}
-            direction="in"
-          />
-        </div>}
-      </div>
+      {!operationalOnly && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+          {treasuryOperationAllowed(me.data, "treasury.getCashFlowSeries", true) && (
+            <div className="lg:col-span-2">
+              <Suspense fallback={<div className="h-[300px] rounded-md border bg-card animate-pulse" />}>
+                <CashFlowChart
+                  data={cashFlowData ?? []}
+                  loading={cashFlow.isLoading}
+                />
+              </Suspense>
+            </div>
+          )}
+          {treasuryOperationAllowed(me.data, "treasury.getPaymentMethodBreakdown", true) && (
+            <div>
+              <Suspense fallback={<div className="h-[300px] rounded-md border bg-card animate-pulse" />}>
+                <PaymentMethodDonut
+                  data={breakdownData ?? []}
+                  loading={breakdown.isLoading}
+                  direction="in"
+                />
+              </Suspense>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* ═══ صف ٣: بطاقات الفروع ═══ */}
       {!operationalOnly && treasuryOperationAllowed(me.data, "treasury.getDashboard", true) && <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1031,11 +1054,13 @@ export default function Treasury({ operationalOnly = false }: { operationalOnly?
 
       {/* ═══ صف ٤: مقارنة الفروع ═══ */}
       {!operationalOnly && treasuryOperationAllowed(me.data, "treasury.getDashboard", true) && comparisonRows.length >= 2 && (
-        <BranchComparisonChart
-          data={comparisonRows}
-          showTreasury={!hideTreasury}
-          loading={dashboard.isLoading}
-        />
+        <Suspense fallback={<div className="h-[260px] rounded-md border bg-card animate-pulse" />}>
+          <BranchComparisonChart
+            data={comparisonRows}
+            showTreasury={!hideTreasury}
+            loading={dashboard.isLoading}
+          />
+        </Suspense>
       )}
 
       {/* ═══ صف ٥: جدول الحركات + الورديات ═══ */}

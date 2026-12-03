@@ -45,7 +45,6 @@ import { getDb } from "../db";
 import { logger } from "../logger";
 import { utcDayRange } from "./businessDay";
 import { MATERIALIZED_RECEIPT_STATUSES, materializedDrawerCashConditions } from "./cash/cashAvailability";
-import { cashEventAtSql } from "./cash/cashEventAt";
 import { SHIFT_FLOAT_CONTRACT_CUTOFF } from "./cash/shiftFloatContract";
 import {
   isPotentialCashCustodyRecipient,
@@ -285,16 +284,13 @@ export async function getDayCloseReconciliation(opts: {
   // نطاق اليوم التجاريّ [start, endExclusive) على openedAt (اتّساقاً مع بقية تقارير الخزينة).
   const { start, endExclusive } = utcDayRange(opts.date, opts.date);
 
-  const eventAt = cashEventAtSql({
-    executedAt: receipts.executedAt,
-    approvedBy: receipts.approvedBy,
-    createdBy: receipts.createdBy,
-    approvedAt: receipts.approvedAt,
-    createdAt: receipts.createdAt,
-  });
+  const eventAt = receipts.cashEventAt;
   const custodyEvidenceReceipt = alias(receipts, "dayCloseCustodyEvidenceReceipt");
   const custodySourceEvidence = db
-    .select({ receiptId: accountingEntries.receiptId })
+    .select({
+      receiptId: accountingEntries.receiptId,
+      entryType: sql<string>`MAX(${accountingEntries.entryType})`.as("entryType"),
+    })
     .from(accountingEntries)
     .innerJoin(
       custodyEvidenceReceipt,
@@ -313,13 +309,7 @@ export async function getDayCloseReconciliation(opts: {
     .as("dayCloseCustodySourceEvidence");
   const openingFloatReceipt = alias(receipts, "dayCloseOpeningFloatReceipt");
   const openingFloatEntry = alias(accountingEntries, "dayCloseOpeningFloatEntry");
-  const openingFloatEventAt = cashEventAtSql({
-    executedAt: openingFloatReceipt.executedAt,
-    approvedBy: openingFloatReceipt.approvedBy,
-    createdBy: openingFloatReceipt.createdBy,
-    approvedAt: openingFloatReceipt.approvedAt,
-    createdAt: openingFloatReceipt.createdAt,
-  });
+  const openingFloatEventAt = openingFloatReceipt.cashEventAt;
   const openingFloatEntryJoin = and(
     eq(openingFloatEntry.entryType, "SHIFT_FLOAT_OUT"),
     eq(openingFloatEntry.dedupeKey, sql`CONCAT('SHIFT_FLOAT:', ${shifts.id})`),
@@ -391,13 +381,7 @@ export async function getDayCloseReconciliation(opts: {
     const pendingReceipt = alias(receipts, "blindCountPendingReceipt");
     const firstCount = alias(cashCustodyCounts, "blindCountFirstCount");
     const sourceShift = alias(shifts, "blindCountSourceShift");
-    const sourceEventAt = cashEventAtSql({
-      executedAt: sourceReceipt.executedAt,
-      approvedBy: sourceReceipt.approvedBy,
-      createdBy: sourceReceipt.createdBy,
-      approvedAt: sourceReceipt.approvedAt,
-      createdAt: sourceReceipt.createdAt,
-    });
+    const sourceEventAt = sourceReceipt.cashEventAt;
     const pendingBlindRows = await db
       .select({
         shiftId: sourceReceipt.shiftId,
@@ -414,13 +398,13 @@ export async function getDayCloseReconciliation(opts: {
         pendingReceipt,
         and(
           eq(pendingReceipt.branchId, sourceReceipt.branchId),
-          sql`UPPER(TRIM(${pendingReceipt.referenceNumber})) = UPPER(TRIM(${sourceReceipt.referenceNumber}))`,
+          eq(pendingReceipt.cashBucket, "TREASURY"),
+          eq(pendingReceipt.paymentMethod, "CASH"),
+          eq(pendingReceipt.approvalStatus, "APPROVED"),
+          eq(pendingReceipt.status, "PENDING"),
+          eq(pendingReceipt.refNorm, sourceReceipt.refNorm),
           eq(pendingReceipt.amount, sourceReceipt.amount),
           eq(pendingReceipt.direction, "IN"),
-          eq(pendingReceipt.paymentMethod, "CASH"),
-          eq(pendingReceipt.cashBucket, "TREASURY"),
-          eq(pendingReceipt.status, "PENDING"),
-          eq(pendingReceipt.approvalStatus, "APPROVED"),
           isNull(pendingReceipt.voucherNumber),
           isNull(pendingReceipt.invoiceId),
           isNull(pendingReceipt.workOrderId),
@@ -438,8 +422,8 @@ export async function getDayCloseReconciliation(opts: {
           eq(sourceReceipt.status, "COMPLETED"),
           eq(sourceReceipt.approvalStatus, "APPROVED"),
           or(
-            sql`UPPER(TRIM(${sourceReceipt.referenceNumber})) LIKE 'CH-%'`,
-            sql`UPPER(TRIM(${sourceReceipt.referenceNumber})) LIKE 'CD-%'`,
+            sql`${sourceReceipt.refNorm} LIKE 'CH-%'`,
+            sql`${sourceReceipt.refNorm} LIKE 'CD-%'`,
           ),
           eq(sourceShift.branchId, sourceReceipt.branchId),
           lt(sourceEventAt, endExclusive),
@@ -484,7 +468,7 @@ export async function getDayCloseReconciliation(opts: {
     const isDrawerCash = and(
       inArray(receipts.shiftId, shiftIds),
       ...materializedDrawerCashConditions(),
-      sql`COALESCE(UPPER(TRIM(${receipts.referenceNumber})), '') <> CONCAT('SV-', ${shifts.id})`,
+      sql`COALESCE(${receipts.refNorm}, '') <> CONCAT('SV-', ${shifts.id})`,
     );
     const aggRows = await db
       .select({
@@ -493,8 +477,8 @@ export async function getDayCloseReconciliation(opts: {
         cashOut: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' THEN ${receipts.amount} ELSE 0 END), 0)`,
         salesCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND ${receipts.voucherNumber} IS NULL AND ${receipts.invoiceId} IS NOT NULL THEN ${receipts.amount} ELSE 0 END), 0)`,
         collectionsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND ${receipts.voucherNumber} IS NOT NULL THEN ${receipts.amount} ELSE 0 END), 0)`,
-        handoversCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NOT NULL AND UPPER(TRIM(${receipts.referenceNumber})) LIKE 'CH-%' THEN ${receipts.amount} ELSE 0 END), 0)`,
-        cashDropsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NOT NULL AND UPPER(TRIM(${receipts.referenceNumber})) LIKE 'CD-%' THEN ${receipts.amount} ELSE 0 END), 0)`,
+        handoversCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NOT NULL AND ${receipts.refNorm} LIKE 'CH-%' THEN ${receipts.amount} ELSE 0 END), 0)`,
+        cashDropsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NOT NULL AND ${receipts.refNorm} LIKE 'CD-%' THEN ${receipts.amount} ELSE 0 END), 0)`,
         expensesCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NULL AND (${receipts.voucherNumber} IS NOT NULL OR ${expenses.id} IS NOT NULL OR ${purchaseCharges.id} IS NOT NULL) THEN ${receipts.amount} ELSE 0 END), 0)`,
         returnsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NULL AND ${receipts.voucherNumber} IS NULL AND ${expenses.id} IS NULL AND ${purchaseCharges.id} IS NULL AND ${receipts.invoiceId} IS NOT NULL THEN ${receipts.amount} ELSE 0 END), 0)`,
       })
@@ -540,15 +524,15 @@ export async function getDayCloseReconciliation(opts: {
       isNotNull(receipts.invoiceId),
       isNull(receipts.referenceNumber),
       and(
-        notLike(sql`UPPER(TRIM(${receipts.referenceNumber}))`, "CH-%"),
-        notLike(sql`UPPER(TRIM(${receipts.referenceNumber}))`, "CD-%"),
-        notLike(sql`UPPER(TRIM(${receipts.referenceNumber}))`, "SF-%"),
-        notLike(sql`UPPER(TRIM(${receipts.referenceNumber}))`, "STF-%"),
-        notLike(sql`UPPER(TRIM(${receipts.referenceNumber}))`, "CT-%"),
-        notLike(sql`UPPER(TRIM(${receipts.referenceNumber}))`, "CANCEL-CT-%"),
-        notLike(sql`UPPER(TRIM(${receipts.referenceNumber}))`, "TF-%"),
-        notLike(sql`UPPER(TRIM(${receipts.referenceNumber}))`, "TEST-TREASURY%"),
-        notLike(sql`UPPER(TRIM(${receipts.referenceNumber}))`, "TREASURY-SEED%"),
+        notLike(receipts.refNorm, "CH-%"),
+        notLike(receipts.refNorm, "CD-%"),
+        notLike(receipts.refNorm, "SF-%"),
+        notLike(receipts.refNorm, "STF-%"),
+        notLike(receipts.refNorm, "CT-%"),
+        notLike(receipts.refNorm, "CANCEL-CT-%"),
+        notLike(receipts.refNorm, "TF-%"),
+        notLike(receipts.refNorm, "TEST-TREASURY%"),
+        notLike(receipts.refNorm, "TREASURY-SEED%"),
       ),
     ),
     // كل حركة نقد مادية في الخزينة تدخل المطابقة مرة واحدة، بما فيها الرواتب والضرائب.
@@ -600,7 +584,7 @@ export async function getDayCloseReconciliation(opts: {
     const isDrawerCash = and(
       inArray(receipts.shiftId, shiftIds),
       ...materializedDrawerCashConditions(),
-      sql`COALESCE(UPPER(TRIM(${receipts.referenceNumber})), '') <> CONCAT('SV-', ${shifts.id})`,
+      sql`COALESCE(${receipts.refNorm}, '') <> CONCAT('SV-', ${shifts.id})`,
     );
     const partyCustomer = alias(customers, "partyCustomer");
     const invoiceCustomer = alias(customers, "invoiceCustomer");
@@ -1116,61 +1100,36 @@ export async function getDayCloseReconciliation(opts: {
 
         const custodySourceReceipt = alias(receipts, "dayCloseCustodySourceReceipt");
         const custodyTargetReceipt = alias(receipts, "dayCloseCustodyTargetReceipt");
-        const custodySourceEventAt = cashEventAtSql({
-          executedAt: custodySourceReceipt.executedAt,
-          approvedBy: custodySourceReceipt.approvedBy,
-          createdBy: custodySourceReceipt.createdBy,
-          approvedAt: custodySourceReceipt.approvedAt,
-          createdAt: custodySourceReceipt.createdAt,
-        });
-        const custodyTargetEventAt = cashEventAtSql({
-          executedAt: custodyTargetReceipt.executedAt,
-          approvedBy: custodyTargetReceipt.approvedBy,
-          createdBy: custodyTargetReceipt.createdBy,
-          approvedAt: custodyTargetReceipt.approvedAt,
-          createdAt: custodyTargetReceipt.createdAt,
-        });
+        const custodySourceEventAt = custodySourceReceipt.cashEventAt;
+        const custodyTargetEventAt = custodyTargetReceipt.cashEventAt;
+        const custodyTargetAcceptEvidence = db
+          .select({
+            receiptId: accountingEntries.receiptId,
+            branchId: accountingEntries.branchId,
+            amount: accountingEntries.amount,
+          })
+          .from(accountingEntries)
+          .where(and(
+            eq(accountingEntries.entryType, "CASH_TRANSFER_IN"),
+            isNotNull(accountingEntries.receiptId),
+            sql`${accountingEntries.dedupeKey} = CONCAT('CASH_CUSTODY_ACCEPT:', ${accountingEntries.receiptId})`,
+          ))
+          .groupBy(
+            accountingEntries.receiptId,
+            accountingEntries.branchId,
+            accountingEntries.amount,
+          )
+          .as("dayCloseCustodyTargetAcceptEvidence");
         const custodyTargetPostingContract = or(
           eq(custodyTargetReceipt.status, "PENDING"),
           and(
             inArray(custodyTargetReceipt.status, [...MATERIALIZED_RECEIPT_STATUSES]),
             gte(custodyTargetEventAt, endExclusive),
           ),
-          exists(
-            db.select({ id: accountingEntries.id })
-              .from(accountingEntries)
-              .where(and(
-                eq(accountingEntries.receiptId, custodySourceReceipt.id),
-                eq(accountingEntries.entryType, "CASH_HANDOVER"),
-                eq(accountingEntries.branchId, custodySourceReceipt.branchId),
-                eq(accountingEntries.amount, custodySourceReceipt.amount),
-              )),
-          ),
+          eq(custodySourceEvidence.entryType, "CASH_HANDOVER"),
           and(
-            exists(
-              db.select({ id: accountingEntries.id })
-                .from(accountingEntries)
-                .where(and(
-                  eq(accountingEntries.receiptId, custodySourceReceipt.id),
-                  eq(accountingEntries.entryType, "CASH_TRANSFER_OUT"),
-                  eq(accountingEntries.branchId, custodySourceReceipt.branchId),
-                  eq(accountingEntries.amount, custodySourceReceipt.amount),
-                )),
-            ),
-            exists(
-              db.select({ id: accountingEntries.id })
-                .from(accountingEntries)
-                .where(and(
-                  eq(accountingEntries.receiptId, custodyTargetReceipt.id),
-                  eq(accountingEntries.entryType, "CASH_TRANSFER_IN"),
-                  eq(
-                    accountingEntries.dedupeKey,
-                    sql`CONCAT('CASH_CUSTODY_ACCEPT:', ${custodyTargetReceipt.id})`,
-                  ),
-                  eq(accountingEntries.branchId, custodyTargetReceipt.branchId),
-                  eq(accountingEntries.amount, custodyTargetReceipt.amount),
-                )),
-            ),
+            eq(custodySourceEvidence.entryType, "CASH_TRANSFER_OUT"),
+            isNotNull(custodyTargetAcceptEvidence.receiptId),
           ),
         );
         const sourceScope = scopedBranchIds.length > 0
@@ -1179,31 +1138,29 @@ export async function getDayCloseReconciliation(opts: {
         const targetScope = scopedBranchIds.length > 0
           ? [inArray(custodyTargetReceipt.branchId, scopedBranchIds)]
           : [];
-        const matchingCustodyTarget = and(
+        const matchingCustodyTargetBase = and(
           eq(custodyTargetReceipt.branchId, custodySourceReceipt.branchId),
-          sql`UPPER(TRIM(${custodyTargetReceipt.referenceNumber})) = UPPER(TRIM(${custodySourceReceipt.referenceNumber}))`,
-          eq(custodyTargetReceipt.amount, custodySourceReceipt.amount),
-          eq(custodyTargetReceipt.direction, "IN"),
           eq(custodyTargetReceipt.cashBucket, "TREASURY"),
           eq(custodyTargetReceipt.paymentMethod, "CASH"),
           eq(custodyTargetReceipt.approvalStatus, "APPROVED"),
+          eq(custodyTargetReceipt.refNorm, custodySourceReceipt.refNorm),
+          eq(custodyTargetReceipt.amount, custodySourceReceipt.amount),
+          eq(custodyTargetReceipt.direction, "IN"),
           isNull(custodyTargetReceipt.voucherNumber),
           isNull(custodyTargetReceipt.invoiceId),
           isNull(custodyTargetReceipt.workOrderId),
           isNull(custodyTargetReceipt.reservationId),
-          custodyTargetPostingContract,
         );
-        const matchingCustodySource = and(
+        const matchingCustodySourceBase = and(
           eq(custodySourceReceipt.branchId, custodyTargetReceipt.branchId),
-          sql`UPPER(TRIM(${custodySourceReceipt.referenceNumber})) = UPPER(TRIM(${custodyTargetReceipt.referenceNumber}))`,
-          eq(custodySourceReceipt.amount, custodyTargetReceipt.amount),
-          eq(custodySourceReceipt.direction, "OUT"),
           eq(custodySourceReceipt.cashBucket, "DRAWER"),
           eq(custodySourceReceipt.paymentMethod, "CASH"),
           eq(custodySourceReceipt.approvalStatus, "APPROVED"),
           eq(custodySourceReceipt.status, "COMPLETED"),
+          eq(custodySourceReceipt.refNorm, custodyTargetReceipt.refNorm),
+          eq(custodySourceReceipt.amount, custodyTargetReceipt.amount),
+          eq(custodySourceReceipt.direction, "OUT"),
           lt(custodySourceEventAt, endExclusive),
-          custodyTargetPostingContract,
         );
         const custodyInTransitTarget = or(
           eq(custodyTargetReceipt.status, "PENDING"),
@@ -1217,12 +1174,12 @@ export async function getDayCloseReconciliation(opts: {
           inArray(custodyTargetReceipt.status, [...MATERIALIZED_RECEIPT_STATUSES]),
         );
         const custodyReference = or(
-          sql`UPPER(TRIM(${custodySourceReceipt.referenceNumber})) LIKE 'CH-%'`,
-          sql`UPPER(TRIM(${custodySourceReceipt.referenceNumber})) LIKE 'CD-%'`,
+          sql`${custodySourceReceipt.refNorm} LIKE 'CH-%'`,
+          sql`${custodySourceReceipt.refNorm} LIKE 'CD-%'`,
         );
         const targetCustodyReference = or(
-          sql`UPPER(TRIM(${custodyTargetReceipt.referenceNumber})) LIKE 'CH-%'`,
-          sql`UPPER(TRIM(${custodyTargetReceipt.referenceNumber})) LIKE 'CD-%'`,
+          sql`${custodyTargetReceipt.refNorm} LIKE 'CH-%'`,
+          sql`${custodyTargetReceipt.refNorm} LIKE 'CD-%'`,
         );
 
         // العهدة بالطريق تبدأ عند حدث خروج الدرج، لا عند إنشاء إيصال الاستلام. قد يُنشأ
@@ -1246,18 +1203,68 @@ export async function getDayCloseReconciliation(opts: {
             exists(
               db.select({ id: custodyTargetReceipt.id })
                 .from(custodyTargetReceipt)
-                .where(and(matchingCustodyTarget, custodyInTransitTarget)),
+                .where(and(matchingCustodyTargetBase, custodyInTransitTarget)),
             ),
           ));
 
         // أي نصف عقد منفرد يجعل الرقم النهائي غير قابل للإثبات: هدف بلا خروج مادي،
         // أو خروج بلا هدف استلام. لا نخمن مكان النقد ولا نسرّب مبلغ عهدة غير موثقة.
+        const custodyTargetGrouped = db
+          .select({
+            branchId: custodyTargetReceipt.branchId,
+            refNorm: custodyTargetReceipt.refNorm,
+            amount: custodyTargetReceipt.amount,
+            anyTransferAcceptedOrInTransit: sql<number>`MAX(CASE WHEN ${or(
+              eq(custodyTargetReceipt.status, "PENDING"),
+              and(
+                inArray(custodyTargetReceipt.status, [...MATERIALIZED_RECEIPT_STATUSES]),
+                gte(custodyTargetEventAt, endExclusive),
+              ),
+              isNotNull(custodyTargetAcceptEvidence.receiptId),
+            )} THEN 1 ELSE 0 END)`.as("anyTransferAcceptedOrInTransit"),
+          })
+          .from(custodyTargetReceipt)
+          .leftJoin(
+            custodyTargetAcceptEvidence,
+            and(
+              eq(custodyTargetAcceptEvidence.receiptId, custodyTargetReceipt.id),
+              eq(custodyTargetAcceptEvidence.branchId, custodyTargetReceipt.branchId),
+              eq(custodyTargetAcceptEvidence.amount, custodyTargetReceipt.amount),
+            ),
+          )
+          .where(and(
+            ...targetScope,
+            eq(custodyTargetReceipt.cashBucket, "TREASURY"),
+            eq(custodyTargetReceipt.paymentMethod, "CASH"),
+            eq(custodyTargetReceipt.approvalStatus, "APPROVED"),
+            eq(custodyTargetReceipt.direction, "IN"),
+            isNull(custodyTargetReceipt.voucherNumber),
+            isNull(custodyTargetReceipt.invoiceId),
+            isNull(custodyTargetReceipt.workOrderId),
+            isNull(custodyTargetReceipt.reservationId),
+            targetCustodyReference,
+            custodyTargetContractState,
+          ))
+          .groupBy(
+            custodyTargetReceipt.branchId,
+            custodyTargetReceipt.refNorm,
+            custodyTargetReceipt.amount,
+          )
+          .as("dayCloseCustodyTargetGrouped");
         const [invalidCustodySource] = await db
           .select({ count: sql<number>`COUNT(*)` })
           .from(custodySourceReceipt)
           .innerJoin(
             custodySourceEvidence,
             eq(custodySourceEvidence.receiptId, custodySourceReceipt.id),
+          )
+          .leftJoin(
+            custodyTargetGrouped,
+            and(
+              eq(custodyTargetGrouped.branchId, custodySourceReceipt.branchId),
+              eq(custodyTargetGrouped.refNorm, custodySourceReceipt.refNorm),
+              eq(custodyTargetGrouped.amount, custodySourceReceipt.amount),
+            ),
           )
           .where(and(
             ...sourceScope,
@@ -1270,16 +1277,27 @@ export async function getDayCloseReconciliation(opts: {
             lt(custodySourceEventAt, endExclusive),
             or(
               ne(custodySourceReceipt.status, "COMPLETED"),
-              notExists(
-                db.select({ id: custodyTargetReceipt.id })
-                  .from(custodyTargetReceipt)
-                  .where(and(matchingCustodyTarget, custodyTargetContractState)),
+              isNull(custodyTargetGrouped.branchId),
+              and(
+                ne(custodySourceEvidence.entryType, "CASH_HANDOVER"),
+                or(
+                  ne(custodySourceEvidence.entryType, "CASH_TRANSFER_OUT"),
+                  ne(custodyTargetGrouped.anyTransferAcceptedOrInTransit, 1),
+                ),
               ),
             ),
           ));
         const [invalidCustodyTarget] = await db
           .select({ count: sql<number>`COUNT(*)` })
           .from(custodyTargetReceipt)
+          .leftJoin(
+            custodyTargetAcceptEvidence,
+            and(
+              eq(custodyTargetAcceptEvidence.receiptId, custodyTargetReceipt.id),
+              eq(custodyTargetAcceptEvidence.branchId, custodyTargetReceipt.branchId),
+              eq(custodyTargetAcceptEvidence.amount, custodyTargetReceipt.amount),
+            ),
+          )
           .where(and(
             ...targetScope,
             eq(custodyTargetReceipt.direction, "IN"),
@@ -1300,7 +1318,7 @@ export async function getDayCloseReconciliation(opts: {
                   custodySourceEvidence,
                   eq(custodySourceEvidence.receiptId, custodySourceReceipt.id),
                 )
-                .where(matchingCustodySource),
+                .where(and(matchingCustodySourceBase, custodyTargetPostingContract)),
             ),
           ));
         const duplicateCustodyTargets = await db
@@ -1312,7 +1330,15 @@ export async function getDayCloseReconciliation(opts: {
           )
           .innerJoin(
             custodyTargetReceipt,
-            and(matchingCustodyTarget, custodyTargetContractState),
+            and(matchingCustodyTargetBase, custodyTargetContractState),
+          )
+          .leftJoin(
+            custodyTargetAcceptEvidence,
+            and(
+              eq(custodyTargetAcceptEvidence.receiptId, custodyTargetReceipt.id),
+              eq(custodyTargetAcceptEvidence.branchId, custodyTargetReceipt.branchId),
+              eq(custodyTargetAcceptEvidence.amount, custodyTargetReceipt.amount),
+            ),
           )
           .where(and(
             ...sourceScope,
@@ -1323,16 +1349,25 @@ export async function getDayCloseReconciliation(opts: {
             eq(custodySourceReceipt.status, "COMPLETED"),
             custodyReference,
             lt(custodySourceEventAt, endExclusive),
+            custodyTargetPostingContract,
           ))
           .groupBy(custodySourceReceipt.id)
           .having(sql`COUNT(DISTINCT ${custodyTargetReceipt.id}) > 1`);
         const duplicateCustodySources = await db
           .select({ receiptId: custodyTargetReceipt.id })
           .from(custodyTargetReceipt)
-          .innerJoin(custodySourceReceipt, matchingCustodySource)
+          .innerJoin(custodySourceReceipt, matchingCustodySourceBase)
           .innerJoin(
             custodySourceEvidence,
             eq(custodySourceEvidence.receiptId, custodySourceReceipt.id),
+          )
+          .leftJoin(
+            custodyTargetAcceptEvidence,
+            and(
+              eq(custodyTargetAcceptEvidence.receiptId, custodyTargetReceipt.id),
+              eq(custodyTargetAcceptEvidence.branchId, custodyTargetReceipt.branchId),
+              eq(custodyTargetAcceptEvidence.amount, custodyTargetReceipt.amount),
+            ),
           )
           .where(and(
             ...targetScope,
@@ -1347,6 +1382,7 @@ export async function getDayCloseReconciliation(opts: {
             targetCustodyReference,
             lt(custodyTargetEventAt, endExclusive),
             custodyTargetContractState,
+            custodyTargetPostingContract,
           ))
           .groupBy(custodyTargetReceipt.id)
           .having(sql`COUNT(DISTINCT ${custodySourceReceipt.id}) > 1`);
@@ -1360,33 +1396,15 @@ export async function getDayCloseReconciliation(opts: {
         const sentReceipt = alias(receipts, "dayCloseTransferSentReceipt");
         const receivedReceipt = alias(receipts, "dayCloseTransferReceivedReceipt");
         const reversalReceipt = alias(receipts, "dayCloseTransferReversalReceipt");
-        const sentEventAt = cashEventAtSql({
-          executedAt: sentReceipt.executedAt,
-          approvedBy: sentReceipt.approvedBy,
-          createdBy: sentReceipt.createdBy,
-          approvedAt: sentReceipt.approvedAt,
-          createdAt: sentReceipt.createdAt,
-        });
-        const receivedEventAt = cashEventAtSql({
-          executedAt: receivedReceipt.executedAt,
-          approvedBy: receivedReceipt.approvedBy,
-          createdBy: receivedReceipt.createdBy,
-          approvedAt: receivedReceipt.approvedAt,
-          createdAt: receivedReceipt.createdAt,
-        });
-        const reversalEventAt = cashEventAtSql({
-          executedAt: reversalReceipt.executedAt,
-          approvedBy: reversalReceipt.approvedBy,
-          createdBy: reversalReceipt.createdBy,
-          approvedAt: reversalReceipt.approvedAt,
-          createdAt: reversalReceipt.createdAt,
-        });
+        const sentEventAt = sentReceipt.cashEventAt;
+        const receivedEventAt = receivedReceipt.cashEventAt;
+        const reversalEventAt = reversalReceipt.cashEventAt;
         const sentReceiptContract = and(
           eq(sentReceipt.branchId, cashTransfers.fromBranchId),
           eq(sentReceipt.direction, "OUT"),
           eq(sentReceipt.paymentMethod, "CASH"),
           eq(sentReceipt.cashBucket, "TREASURY"),
-          sql`UPPER(TRIM(${sentReceipt.referenceNumber})) = UPPER(TRIM(${cashTransfers.transferNumber}))`,
+          sql`${sentReceipt.refNorm} = UPPER(TRIM(${cashTransfers.transferNumber}))`,
           eq(sentReceipt.amount, cashTransfers.amount),
           eq(sentReceipt.approvalStatus, "APPROVED"),
           eq(sentReceipt.status, "COMPLETED"),
@@ -1416,7 +1434,7 @@ export async function getDayCloseReconciliation(opts: {
           eq(receivedReceipt.direction, "IN"),
           eq(receivedReceipt.paymentMethod, "CASH"),
           eq(receivedReceipt.cashBucket, "TREASURY"),
-          sql`UPPER(TRIM(${receivedReceipt.referenceNumber})) = UPPER(TRIM(${cashTransfers.transferNumber}))`,
+          sql`${receivedReceipt.refNorm} = UPPER(TRIM(${cashTransfers.transferNumber}))`,
           eq(receivedReceipt.amount, cashTransfers.amount),
           eq(receivedReceipt.approvalStatus, "APPROVED"),
           eq(receivedReceipt.status, "COMPLETED"),
@@ -1459,7 +1477,7 @@ export async function getDayCloseReconciliation(opts: {
           eq(reversalReceipt.direction, "IN"),
           eq(reversalReceipt.paymentMethod, "CASH"),
           eq(reversalReceipt.cashBucket, "TREASURY"),
-          sql`UPPER(TRIM(${reversalReceipt.referenceNumber})) = CONCAT('CANCEL-', UPPER(TRIM(${cashTransfers.transferNumber})))`,
+          sql`${reversalReceipt.refNorm} = CONCAT('CANCEL-', UPPER(TRIM(${cashTransfers.transferNumber})))`,
           eq(reversalReceipt.amount, cashTransfers.amount),
           eq(reversalReceipt.approvalStatus, "APPROVED"),
           eq(reversalReceipt.status, "COMPLETED"),
@@ -1576,7 +1594,7 @@ export async function getDayCloseReconciliation(opts: {
             shiftId: receipts.shiftId,
             cashIn: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' THEN ${receipts.amount} ELSE 0 END), 0)`.as("cashIn"),
             cashOut: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' THEN ${receipts.amount} ELSE 0 END), 0)`.as("cashOut"),
-            handoversCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NOT NULL AND UPPER(TRIM(${receipts.referenceNumber})) LIKE 'CH-%' THEN ${receipts.amount} ELSE 0 END), 0)`.as("handoversCash"),
+            handoversCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NOT NULL AND ${receipts.refNorm} LIKE 'CH-%' THEN ${receipts.amount} ELSE 0 END), 0)`.as("handoversCash"),
           })
           .from(receipts)
           .innerJoin(

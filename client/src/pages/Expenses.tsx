@@ -9,6 +9,7 @@ import {
 import { ErrorState, LoadingState } from "@/components/PageState";
 import { useFocusHighlight } from "@/components/search/useFocusHighlight";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useIsMobile } from "@/hooks/useMobile";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { TablePager } from "@/components/table/TablePager";
@@ -45,6 +46,7 @@ import {
 import { Label } from "@/components/ui/label";
 
 export default function Expenses() {
+  const isMobile = useIsMobile();
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const branches = trpc.branches.list.useQuery();
@@ -1033,7 +1035,7 @@ export default function Expenses() {
           </div>
         </div>
         <CardContent className="p-0">
-          {list.isLoading ? <LoadingState /> : list.isError ? <ErrorState message={list.error.message} onRetry={() => void list.refetch()} /> : <>
+          {list.isLoading ? <LoadingState /> : list.isError ? <ErrorState message={list.error.message} onRetry={() => void list.refetch()} /> : isMobile ? (
           <div className="space-y-3 p-3 md:hidden">
             {groupedRows.map((group) => (
               <section
@@ -1077,13 +1079,13 @@ export default function Expenses() {
               </p>
             )}
           </div>
-
+          ) : (
           <ExpenseDesktopTable groupedRows={groupedRows} rowProps={rowProps}
             expandedDescriptions={expandedDescriptions} expandedTraces={expandedTraces}
             toggleDescription={toggleDescription} toggleTrace={toggleTrace} actionsFor={actionsFor}
             canTrace={treasuryOperationAllowed(me.data, "expenses.trace", true)} loaded={!!list.data}
             visibleCount={visibleEntries.length} auditOnly={auditOnly} query={query} />
-          </>}
+          )}
         </CardContent>
         <TablePager
           page={page}

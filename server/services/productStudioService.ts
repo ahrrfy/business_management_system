@@ -37,6 +37,7 @@ import { mysqlCodeFrom } from "@shared/errorMap.ar";
 import { evaluateStagingRetention, loadR2GcDeletionAuthorization, resolveR2GcMode } from "../lib/imageStore/r2RetentionPolicy";
 import { studioObjectRoot } from "../lib/imageStore/tenantNamespace";
 import { canCrossBranches } from "../lib/branchAuthority";
+import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
 import { evictUserRealtimeStreams } from "../realtime";
 import { utcDayStart, utcNextDayStart } from "./businessDay";
 import { createAppNotification } from "./appNotificationService";
@@ -2920,6 +2921,7 @@ export async function cleanupExpiredTemporaryStudioPhotographers(now = new Date(
         },
         { gate: "NONE" },
       );
+      invalidateAuthSessionCache(uid);
       evictUserRealtimeStreams(uid);
       cleaned += 1;
     } catch {
@@ -2937,6 +2939,7 @@ export async function cleanupExpiredTemporaryStudioPhotographers(now = new Date(
         },
         { gate: "NONE" },
       );
+      invalidateAuthSessionCache(uid);
       evictUserRealtimeStreams(uid);
       cleaned += 1;
     }
@@ -3174,6 +3177,7 @@ export async function revokeTemporaryStudioPhotographer(actor: ProductStudioActo
       },
       { gate: "NONE" },
     );
+    invalidateAuthSessionCache(userId);
     evictUserRealtimeStreams(userId);
     return { revoked: true, deleted: true };
   } catch {
@@ -3202,6 +3206,7 @@ export async function revokeTemporaryStudioPhotographer(actor: ProductStudioActo
       },
       { gate: "NONE" },
     );
+    invalidateAuthSessionCache(userId);
     evictUserRealtimeStreams(userId);
     return { revoked: true, deleted: false };
   }
@@ -3877,7 +3882,9 @@ export async function listStudioTasks(
       hasCandidate: sql<boolean>`${productImageJobs.processedObjectKey} is not null`,
       previewThumbUrl:
         input.scope === "REVIEW"
-          ? productImageJobs.processedUrl
+          ? isManager(actor)
+            ? productImageJobs.processedUrl
+            : sql<string | null>`CASE WHEN ${productImageJobs.assignedTo} = ${actor.userId} THEN ${productImageJobs.processedUrl} ELSE NULL END`
           : sql<string | null>`null`,
       createdAt: productImageJobs.createdAt,
       updatedAt: productImageJobs.updatedAt,
@@ -3941,10 +3948,10 @@ export async function listStudioTasks(
           id: productImages.id,
           productId: productImages.productId,
           variantId: productImages.variantId,
-          url: productImages.url,
+          url: sql<string>`CASE WHEN ${productImages.objectKey} IS NOT NULL AND ${productImages.contentHash} IS NOT NULL THEN '' ELSE ${productImages.url} END`,
           objectKey: productImages.objectKey,
           contentHash: productImages.contentHash,
-          thumbDataUrl: productImages.thumbDataUrl,
+          thumbDataUrl: sql<string | null>`CASE WHEN ${productImages.objectKey} IS NOT NULL AND ${productImages.contentHash} IS NOT NULL THEN NULL ELSE ${productImages.thumbDataUrl} END`,
           isPrimary: productImages.isPrimary,
         })
         .from(productImages)
@@ -3979,12 +3986,12 @@ export async function listStudioTasks(
       entry.count += 1;
       if (entry.thumbs.length < 3) {
         const src =
-          img.thumbDataUrl ||
           inventoryProductImageUrl(Number(img.id), {
             url: img.url,
             objectKey: img.objectKey,
             contentHash: img.contentHash,
           }) ||
+          img.thumbDataUrl ||
           (!/^\/api\/img\/product\//i.test(img.url) ? img.url : null);
         if (src) {
           entry.thumbs.push({
@@ -7062,10 +7069,10 @@ export async function getStudioProductVariantMatrix(actor: ProductStudioActor, p
       id: productImages.id,
       variantId: productImages.variantId,
       isPrimary: productImages.isPrimary,
-      thumbDataUrl: productImages.thumbDataUrl,
+      thumbDataUrl: sql<string | null>`CASE WHEN ${productImages.objectKey} IS NOT NULL AND ${productImages.contentHash} IS NOT NULL THEN NULL ELSE ${productImages.thumbDataUrl} END`,
       contentHash: productImages.contentHash,
       objectKey: productImages.objectKey,
-      url: productImages.url,
+      url: sql<string>`CASE WHEN ${productImages.objectKey} IS NOT NULL AND ${productImages.contentHash} IS NOT NULL THEN '' ELSE ${productImages.url} END`,
     })
     .from(productImages)
     .where(and(eq(productImages.productId, productId), eq(productImages.reviewStatus, "APPROVED")))
@@ -7158,12 +7165,12 @@ export async function getStudioProductVariantMatrix(actor: ProductStudioActor, p
       units: structuredUnits,
       approvedImagesCount: vImages.length,
       primaryImageThumb: primaryImg
-        ? (primaryImg.thumbDataUrl ||
-          inventoryProductImageUrl(Number(primaryImg.id), {
+        ? (inventoryProductImageUrl(Number(primaryImg.id), {
             url: primaryImg.url,
             objectKey: primaryImg.objectKey,
             contentHash: primaryImg.contentHash,
           }) ||
+          primaryImg.thumbDataUrl ||
           null)
         : null,
       primaryImageId: primaryImg ? Number(primaryImg.id) : null,
@@ -7194,12 +7201,12 @@ export async function getStudioProductVariantMatrix(actor: ProductStudioActor, p
     isFullyCovered,
     parentImagesCount: parentImages.length,
     parentPrimaryImageThumb: parentImages[0]
-      ? (parentImages[0].thumbDataUrl ||
-        inventoryProductImageUrl(Number(parentImages[0].id), {
+      ? (inventoryProductImageUrl(Number(parentImages[0].id), {
           url: parentImages[0].url,
           objectKey: parentImages[0].objectKey,
           contentHash: parentImages[0].contentHash,
         }) ||
+        parentImages[0].thumbDataUrl ||
         null)
       : null,
     items: matrixItems,

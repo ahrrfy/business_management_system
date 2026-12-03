@@ -84,10 +84,14 @@ export function publicBatchCost(
 class RequestWorkScope {
   closed = false;
   private running = 0;
+  private onDispose?: () => void;
   constructor(
     private ticket: ResourceTicket,
     readonly gate: ResourceAdmission,
-  ) {}
+    onDispose?: () => void,
+  ) {
+    this.onDispose = onDispose;
+  }
   beginWork(tail = false) {
     if (this.closed && (!tail || this.running === 0))
       throw new ResourceAdmissionError("aborted");
@@ -102,7 +106,13 @@ class RequestWorkScope {
   }
   close() {
     this.closed = true;
+    const dispose = this.onDispose;
+    this.onDispose = undefined;
+    dispose?.();
     this.releaseIfDrained();
+  }
+  dispose() {
+    this.close();
   }
   private releaseIfDrained() {
     if (this.closed && this.running === 0) this.ticket.release();
@@ -120,19 +130,94 @@ class RequestWorkScope {
   }
 }
 const scopes = new WeakMap<Request, RequestWorkScope>();
+
+type RequestListenerHub = {
+  res: Response;
+  abortSubs: Set<() => void>;
+  endSubs: Set<() => void>;
+  ensureAttached(): void;
+  detachIfIdle(): void;
+};
+const listenerHubs = new WeakMap<Request, RequestListenerHub>();
+
+function getRequestListenerHub(
+  req: Request,
+  res: Response,
+): RequestListenerHub | null {
+  if (!req || typeof req !== "object" || !res || typeof res !== "object")
+    return null;
+  const existing = listenerHubs.get(req);
+  if (existing && existing.res === res) return existing;
+  const abortSubs = new Set<() => void>();
+  const endSubs = new Set<() => void>();
+  let attached = false;
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    res.off?.("finish", onFinish);
+    res.off?.("close", onClose);
+    req.off?.("aborted", onAbort);
+    if (listenerHubs.get(req) === hub) listenerHubs.delete(req);
+  };
+  const fireAll = (includeAbort: boolean) => {
+    const aborts = includeAbort ? Array.from(abortSubs) : [];
+    const ends = Array.from(endSubs);
+    abortSubs.clear();
+    endSubs.clear();
+    detach();
+    for (const fn of aborts) fn();
+    for (const fn of ends) fn();
+  };
+  const onAbort = () => fireAll(true);
+  const onClose = () => fireAll(!res.writableEnded);
+  const onFinish = () => fireAll(false);
+  const hub: RequestListenerHub = {
+    res,
+    abortSubs,
+    endSubs,
+    ensureAttached() {
+      if (attached) return;
+      attached = true;
+      res.once?.("finish", onFinish);
+      res.once?.("close", onClose);
+      req.once?.("aborted", onAbort);
+    },
+    detachIfIdle() {
+      if (abortSubs.size === 0 && endSubs.size === 0) detach();
+    },
+  };
+  listenerHubs.set(req, hub);
+  return hub;
+}
+
 function requestAbort(req: Request, res: Response) {
   const abort = new AbortController();
+  if (req?.aborted || res?.destroyed) {
+    abort.abort();
+    return { signal: abort.signal, dispose() {} };
+  }
   const stop = () => {
-    if (!res.writableEnded) abort.abort();
+    if (!res?.writableEnded) abort.abort();
   };
-  req?.once?.("aborted", stop);
-  res?.once?.("close", stop);
-  if (req?.aborted || res?.destroyed) abort.abort();
+  const hub = getRequestListenerHub(req, res);
+  if (!hub) {
+    req?.once?.("aborted", stop);
+    res?.once?.("close", stop);
+    return {
+      signal: abort.signal,
+      dispose() {
+        req?.off?.("aborted", stop);
+        res?.off?.("close", stop);
+      },
+    };
+  }
+  hub.abortSubs.add(stop);
+  hub.ensureAttached();
   return {
     signal: abort.signal,
     dispose() {
-      req?.off?.("aborted", stop);
-      res?.off?.("close", stop);
+      hub.abortSubs.delete(stop);
+      hub.detachIfIdle();
     },
   };
 }
@@ -143,18 +228,36 @@ function attachScope(
   gate: ResourceAdmission,
   register = true,
 ) {
-  const scope = new RequestWorkScope(ticket, gate);
+  if (req.aborted || res.destroyed || res.writableEnded) {
+    const closedScope = new RequestWorkScope(ticket, gate);
+    if (register) scopes.set(req, closedScope);
+    closedScope.close();
+    return closedScope;
+  }
+  const hub = getRequestListenerHub(req, res);
+  let onEnd: (() => void) | undefined;
+  const scope = new RequestWorkScope(ticket, gate, () => {
+    if (hub && onEnd) {
+      hub.endSubs.delete(onEnd);
+      hub.detachIfIdle();
+    }
+  });
   if (register) scopes.set(req, scope);
-  const close = () => {
-    scope.close();
-    res.off("finish", close);
-    res.off("close", close);
-    req.off("aborted", close);
-  };
-  res.once("finish", close);
-  res.once("close", close);
-  req.once("aborted", close);
-  if (req.aborted || res.destroyed || res.writableEnded) close();
+  if (hub) {
+    onEnd = () => scope.close();
+    hub.endSubs.add(onEnd);
+    hub.ensureAttached();
+  } else {
+    const close = () => {
+      scope.close();
+      res.off("finish", close);
+      res.off("close", close);
+      req.off("aborted", close);
+    };
+    res.once("finish", close);
+    res.once("close", close);
+    req.once("aborted", close);
+  }
   return scope;
 }
 export function sendResourceError(req: Request, res: Response, error: unknown) {
@@ -321,7 +424,7 @@ export async function withStorefrontProcedureWork<T>(
     try {
       return await local.run(invoke);
     } finally {
-      local.close();
+      local.dispose();
     }
   } catch (error) {
     if (!(error instanceof ResourceAdmissionError)) throw error;

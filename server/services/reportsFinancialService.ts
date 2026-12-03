@@ -22,7 +22,6 @@ import { readLegacyVoucherActivity } from "./reports/financialActivity";
 import { readConsignmentCogs } from "./reports/consignmentCogs";
 import { financialActivityJournalSql } from "./reports/financialJournal";
 import { readValuationAt } from "./inventory/valuationSnapshot";
-import { receiptCashEventAtSql } from "./cash/cashEventAt";
 import { internalCashMovementSql } from "./reports/financialCashMovement";
 import { utcDayRange } from "./businessDay";
 import { entryNotHoldReceiptCond } from "./reception/holdReceipts";
@@ -235,32 +234,50 @@ export async function plSnapshot(
 
   const branchAe = branchId ? sql`AND ae.branchId = ${branchId}` : sql``;
   const branchEx = branchId ? sql`AND e.branchId = ${branchId}` : sql``;
+  const branchJl = branchId
+    ? sql`AND COALESCE(jl.branchId, je.branchId) = ${branchId}`
+    : sql``;
 
-  // الإيراد/التكلفة الصافيان (SALE + RETURN). entryDate عمود DATE ⇒ حدّان شاملان.
-  const rc = rowsOf(
-    await db.execute(sql`
+  const headPlQueries = Promise.all([
+    db.execute(sql`
       SELECT
-        CAST(COALESCE(SUM(ae.revenue), 0) AS CHAR) AS revenue,
-        CAST(COALESCE(SUM(ae.cost), 0) AS CHAR) AS cogs
+        CAST(COALESCE(SUM(CASE
+          WHEN (ae.entryType IN ('SALE','RETURN') OR
+            (ae.entryType = 'ADJUST' AND
+              (ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_ACCRUAL:%'
+                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_RECOGNITION:%'
+                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CREDIT:%')))
+            AND (ae.entryType <> 'RETURN' OR ae.supplierId IS NULL)
+          THEN ae.revenue ELSE 0 END), 0) AS CHAR) AS revenue,
+        CAST(COALESCE(SUM(CASE
+          WHEN (ae.entryType IN ('SALE','RETURN') OR
+            (ae.entryType = 'ADJUST' AND
+              (ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_ACCRUAL:%'
+                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_RECOGNITION:%'
+                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CREDIT:%')))
+            AND (ae.entryType <> 'RETURN' OR ae.supplierId IS NULL)
+          THEN ae.cost ELSE 0 END), 0) AS CHAR) AS cogs,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType IN ('INTERNAL_USE', 'WASTAGE') THEN ae.cost ELSE 0 END), 0) AS CHAR) AS stockLoss,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'PURCHRET_LANDED:%' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS purchRetLanded,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'RETURN' AND ae.supplierId IS NOT NULL THEN ae.profit ELSE 0 END), 0) AS CHAR) AS purchRetPriceVar,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'ASSET_DISP_PL:%' THEN ae.revenue ELSE 0 END), 0) AS CHAR) AS assetDispPl,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'DEPR:%' OR ae.dedupeKey LIKE 'DEPR_ADJ:%') THEN ae.cost ELSE 0 END), 0) AS CHAR) AS depreciation,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType IN ('DELIVERY_FEE', 'DELIVERY_WRITEOFF') THEN ae.cost ELSE 0 END), 0) AS CHAR) AS deliveryCost,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'EXCHANGE_FEE' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS exchangeFee,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'EXCHANGE_FX_DIFF' THEN ae.amount ELSE 0 END), 0) AS CHAR) AS exchangeFxDiff,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'STOCKTAKE:%' THEN ae.profit ELSE 0 END), 0) AS CHAR) AS stocktakeProfit,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'ADJUST:IQD:%' THEN ae.profit ELSE 0 END), 0) AS CHAR) AS iqdRoundingProfit,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'REVAL:%' THEN ae.profit ELSE 0 END), 0) AS CHAR) AS revalProfit,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'GIFT_OUT' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS giftCost,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'DIGITAL_WRITEOFF' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS digitalWriteoff,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%' OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%') THEN ae.cost ELSE 0 END), 0) AS CHAR) AS sadaqahCost,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'AFTERCARE_ISSUE:%' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS aftercareQualityCost,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COST:%' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS fulfillmentExternalCost
       FROM accountingEntries ae
-      WHERE (ae.entryType IN ('SALE','RETURN') OR
-        (ae.entryType = 'ADJUST' AND
-          (ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_ACCRUAL:%'
-            OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_RECOGNITION:%'
-            OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CREDIT:%')))
-        -- PURCHASE-RETURN (تدقيق ٢/٧): مرتجع الشراء يُقيَّد أيضاً بنوع RETURN لكن بـsupplierId (لا
-        -- invoiceId/customerId)، وقيمته على cost سالبة ⇒ كان يُخفِّض COGS ويَنفخ الربح بلا أي بيع.
-        -- COGS = تكلفة المُباع فقط ⇒ نستثني مرتجعات الشراء (supplierId NOT NULL) ونُبقي مرتجعات البيع.
-        AND (ae.entryType <> 'RETURN' OR ae.supplierId IS NULL)
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
+      WHERE ae.entryDate >= ${from} AND ae.entryDate <= ${to}
         ${branchAe}
     `),
-  )[0] ?? { revenue: "0", cogs: "0" };
-
-  // المصروفات التشغيلية النقدية مصنّفةً من سجلّ المصروفات (ACTIVE + source=CASH فقط).
-  // صرف المخزون (source=STOCK: نثرية/تلف) يُحتسَب من الدفتر أدناه (سطر خسائر المخزون) لتفادي الازدواج.
-  const exRows = rowsOf(
-    await db.execute(sql`
+    db.execute(sql`
       SELECT e.expenseCategory AS category, CAST(COALESCE(SUM(e.amount), 0) AS CHAR) AS amount
       FROM expenses e
       WHERE e.expenseStatus = 'ACTIVE' AND e.expenseSource = 'CASH'
@@ -269,240 +286,89 @@ export async function plSnapshot(
       GROUP BY e.expenseCategory
       ORDER BY SUM(e.amount) DESC
     `),
-  );
+    readLegacyVoucherActivity(db, from, to, branchId),
+  ]);
+  void headPlQueries.catch(() => {});
 
-  // Recognition follows the persisted counter-account, not OTHER or a cash direction.
-  // Refunds/settlements already represented by their source cannot create another expense.
-  const voucherActivity = await readLegacyVoucherActivity(db, from, to, branchId);
-  const voucherExpenseRows = voucherActivity.expenseLines;
+  let tailPlQueries!: Promise<[Awaited<ReturnType<typeof db.execute>>, Awaited<ReturnType<typeof readConsignmentCogs>>]>;
+  const launchTailWithPayroll = <T>(prExec: Promise<T>): Promise<T> => {
+    tailPlQueries = Promise.all([
+      db.execute(sql`
+        SELECT
+          jl.role AS role,
+          CAST(COALESCE(SUM(jl.debit), 0) AS CHAR) AS debit,
+          CAST(COALESCE(SUM(jl.credit), 0) AS CHAR) AS credit
+        FROM journalLines jl
+        INNER JOIN journalEntries je ON je.id = jl.journalId
+        WHERE je.status = 'POSTED'
+          AND je.postingProfile = 'MANUAL_JOURNAL'
+          AND je.entryDate >= ${from} AND je.entryDate <= ${to}
+          ${branchJl}
+        GROUP BY jl.role
+      `),
+      readConsignmentCogs(db, from, to, branchId),
+    ]);
+    void tailPlQueries.catch(() => {});
+    return prExec;
+  };
 
-  // الرواتب على أساس الاستحقاق: حدث الاعتماد يحمل الأجر المكتسب + حصة الشركة في الضمان +
-  // استحقاق نهاية الخدمة، ويُؤرَّخ بنهاية فترة الخدمة. إعادة المسيّر للمسودة تنشئ ACCRUAL_REVERSAL
-  // سالباً **بتاريخ الاستحقاق نفسه لا بيوم الضغط** ([`payroll/obligations.ts`](payroll/obligations.ts)
-  // — «العكس يصحّح فترة الخدمة نفسها»): فالفترة التي حملت التكلفة هي التي تتخلّص منها، ولا تبقى
-  // مُحمَّلةً بمصروفٍ سُحب. وأمانُ ذلك من `assertPeriodOpen` على تاريخ الاستحقاق: شهرٌ مُقفَل يمنع
-  // العكس كلّياً (FORBIDDEN) بدل أن يُعدّل أرقامه بأثرٍ رجعيّ.
-  // ⚠️ كان هذا التعليق يقول «في تاريخ العكس» — عكسَ ما تفعله الشيفرة، وهو ما ولّد وصفاً خاطئاً
-  // لعلّةٍ غير موجودة في ورقة الإصلاحات (ب-٢). يحرس العقدَ الآن `payrollReversalExpense.test.ts`.
-  // لا نقرأ PAYMENT_OUT إطلاقاً: صافي الراتب
-  // وتحويل الضريبة/الضمان تسويات لالتزامات سبق الاعتراف بها، وضمّها هنا يكرر المصروف ويحوّله لأساس نقدي.
   const pr = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.amount), 0) AS CHAR) AS amount
-      FROM payrollAccountingEvents pae
-      INNER JOIN accountingEntries ae ON ae.id = pae.accountingEntryId
-      WHERE pae.payrollAccountingEventKind IN (
-        'ACCRUAL', 'ACCRUAL_REVERSAL', 'EOS_SETTLEMENT', 'EOS_SETTLEMENT_REVERSAL'
-      )
-        AND ae.entryType = 'ADJUST'
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
+    await launchTailWithPayroll(
+      db.execute(sql`
+        SELECT CAST(COALESCE(SUM(ae.amount), 0) AS CHAR) AS amount
+        FROM payrollAccountingEvents pae
+        INNER JOIN accountingEntries ae ON ae.id = pae.accountingEntryId
+        WHERE pae.payrollAccountingEventKind IN (
+          'ACCRUAL', 'ACCRUAL_REVERSAL', 'EOS_SETTLEMENT', 'EOS_SETTLEMENT_REVERSAL'
+        )
+          AND ae.entryType = 'ADJUST'
+          AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
+          ${branchAe}
+      `),
+    ),
   )[0] ?? { amount: "0" };
 
-  // خسائر المخزون (نثرية + تلف) بالكلفة من الدفتر — تشمل صرف المخزون (expenseService) **وهدر الإنتاج**
-  // (productionService يقيّد WASTAGE بلا صفّ مصروفات) معاً وبلا ازدواج (المصروفات أعلاه نقدية فقط).
-  const sl = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.cost), 0) AS CHAR) AS amount
-      FROM accountingEntries ae
-      WHERE ae.entryType IN ('INTERNAL_USE', 'WASTAGE')
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
-  )[0] ?? { amount: "0" };
+  const [
+    [aeScanRes, exRowsRes, voucherActivity],
+    [manualPlRes, consignmentCogsVal],
+  ] = await Promise.all([headPlQueries, tailPlQueries]);
 
-  // landed-cost على مرتجعات الشراء (متابعة #311، قرار المالك ٢٢/٧/٢٦): الشحن/الكمرك الوارد **غير مسترد**
-  // عند إرجاع البضاعة للمورّد ⇒ نصيبُه من المرتجَع يُقيَّد خسارةً (ADJUST بمفتاح PURCHRET_LANDED، cost موجب).
-  // سطرٌ مستقلّ خارج SALE/RETURN فلا يمسّ إيراد/تكلفة المبيعات، ويَخفض صافي الربح صحيحاً (حيّاً وفي إقفال السنة).
-  const prl = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.cost), 0) AS CHAR) AS amount
-      FROM accountingEntries ae
-      WHERE ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'PURCHRET_LANDED:%'
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
-  )[0] ?? { amount: "0" };
-
-  // فرق سعر مرتجع الشراء عن WAVG الحالي محفوظ على قيد RETURN القانوني نفسه؛
-  // profit موجب=مكسب، سالب=خسارة. لا ADJUST ثانياً كي لا يتكرر خط PPV في دفتر القيد المزدوج.
-  const prv = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.profit), 0) AS CHAR) AS amount
-      FROM accountingEntries ae
-      WHERE ae.entryType = 'RETURN' AND ae.supplierId IS NOT NULL
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
-  )[0] ?? { amount: "0" };
-
-  // FA-02 (تكامل الأصول↔P&L، تحقيق عدائي ٢٠/٦): ربح/خسارة التصرّف بالأصول قيدُ ADJUST بمفتاح
-  // ASSET_DISP_PL، revenue=الربح موقَّعاً (موجب ربح/سالب خسارة). كان يُهمَل في P&L (يَجمع SALE/RETURN
-  // فقط) ⇒ صافي الربح لا يَعكس بيع الأصول. نَجمعه هنا ونُدرجه سطراً غير تشغيليّ في صافي الربح.
-  const dpl = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.revenue), 0) AS CHAR) AS amount
-      FROM accountingEntries ae
-      WHERE ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'ASSET_DISP_PL:%'
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
-  )[0] ?? { amount: "0" };
-
-  // FI-02: مصروف الإهلاك المُرحَّل (ADJUST بمفتاح DEPR، cost=الإهلاك الشهريّ) — مصروف غير نقديّ.
-  const dep = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.cost), 0) AS CHAR) AS amount
-      FROM accountingEntries ae
-      WHERE ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'DEPR:%' OR ae.dedupeKey LIKE 'DEPR_ADJ:%')
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
-  )[0] ?? { amount: "0" };
-
-  // delivery-cod: أجور التوصيل (DELIVERY_FEE، netting من التحصيل) + شطب عجز العهدة (DELIVERY_WRITEOFF،
-  // بلا نقد) — خسائر بالكلفة تَخفض صافي الربح. (DELIVERY_DISPATCH/REMIT حركات عهدة revenue=cost=0 ⇒ لا أثر.)
-  const dl = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.cost), 0) AS CHAR) AS amount
-      FROM accountingEntries ae
-      WHERE ae.entryType IN ('DELIVERY_FEE', 'DELIVERY_WRITEOFF')
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
-  )[0] ?? { amount: "0" };
-
-  // exchange-house: عمولات الصيرفة (EXCHANGE_FEE، cost) — مصروف تشغيليّ يَخفض صافي الربح.
-  const xf = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.cost), 0) AS CHAR) AS amount
-      FROM accountingEntries ae
-      WHERE ae.entryType = 'EXCHANGE_FEE'
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
-  )[0] ?? { amount: "0" };
-
-  // exchange-house: فرق صرف محقَّق (EXCHANGE_FX_DIFF، amount موقَّع: موجب=مكسب/سالب=خسارة) — بند غير تشغيليّ.
-  // معزول عن إيراد البيع (SALE/RETURN فقط)، لكنه يُؤثّر في صافي الربح (مكسب/خسارة مالية حقيقية).
-  const xfx = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.amount), 0) AS CHAR) AS amount
-      FROM accountingEntries ae
-      WHERE ae.entryType = 'EXCHANGE_FX_DIFF'
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
-  )[0] ?? { amount: "0" };
-
-  // STOCKTAKE (تدقيق ٢/٧): فروقات الجرد تُقيَّد ADJUST بمفتاح STOCKTAKE:%، profit موقَّع
-  // (سالب=عجز/خسارة، موجب=زيادة/مكسب). كانت مُغفَلة كلياً من قائمة الدخل ⇒ خسائر الجرد لا تُخفض الربح.
-  const stk = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.profit), 0) AS CHAR) AS amount
-      FROM accountingEntries ae
-      WHERE ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'STOCKTAKE:%'
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
-  )[0] ?? { amount: "0" };
-
-  // IQD-ROUND (تدقيق ٢/٧): تقريب النقد العراقي يُقيَّد ADJUST بمفتاح ADJUST:IQD:%، profit موقَّع
-  // (موجب=مكسب تقريب لأعلى، سالب=تنازل عند التقريب لأسفل). كان مُغفَلاً ⇒ الإيراد/الربح ينحرفان بمجموع التقريب.
-  const iqd = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.profit), 0) AS CHAR) AS amount
-      FROM accountingEntries ae
-      WHERE ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'ADJUST:IQD:%'
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
-  )[0] ?? { amount: "0" };
-
-  // INVENTORY-REVALUATION (تدقيق ٢٧/٧ — H3): إعادة تقييم المخزون عند تعديل التكلفة يدوياً تُقيَّد
-  // ADJUST بمفتاح REVAL:%، profit موقَّع (موجب=مكسب لأن التكلفة ارتفعت، سالب=خسارة). لولا ضمّها هنا
-  // لتحرّكت حقوق الملكية (المخزون الحيّ) دون أن تُفسَّر في قائمة الدخل — فخّ «قيد جديد يختفي من الربح».
-  const revalRow = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.profit), 0) AS CHAR) AS amount
-      FROM accountingEntries ae
-      WHERE ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'REVAL:%'
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
-  )[0] ?? { amount: "0" };
-
-  // GIFT_OUT (G-م٢، ٢٧/٧): هدايا صادرة للعملاء بالكلفة — مصروف ترويجيّ يَخفض صافي الربح. بلا invoiceId
-  // (خارج وعاء العمولة). فخّ «قيد جديد يختفي من الربح» (خطر §٦ #1): يجب ضمّه هنا صراحةً وإلا حرّك حقوق
-  // الملكية (المخزون الحيّ) دون أن يُفسَّر في قائمة الدخل.
-  const gf = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.cost), 0) AS CHAR) AS amount
-      FROM accountingEntries ae
-      WHERE ae.entryType = 'GIFT_OUT'
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
-  )[0] ?? { amount: "0" };
-
-  // شطب البطاقة الرقمية يُثبت خسارةً فعلية حين استهلك المزوّد الرصيد وتعذّر إثبات البيع.
-  const digitalWriteoff = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.cost), 0) AS CHAR) AS amount
-      FROM accountingEntries ae
-      WHERE ae.entryType = 'DIGITAL_WRITEOFF'
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
-  )[0] ?? { amount: "0" };
-
-  // الصدقة الجارية المؤسسية المستقطعة تلقائياً من أرباح الفواتير التامة البيع (وعكوس مرتجعاتها).
-  // الزكاة السنوية لا تدخل هنا إطلاقاً لأنها تُخصم من حقوق الملكية مباشرة.
-  const sadaqahRow = rowsOf(
-    await db.execute(sql`
-      SELECT CAST(COALESCE(SUM(ae.cost), 0) AS CHAR) AS amount
-      FROM accountingEntries ae
-      WHERE ae.entryType = 'ADJUST'
-        AND (ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%' OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%')
-        AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-        ${branchAe}
-    `),
-  )[0] ?? { amount: "0" };
-
-  // Recognise quality/outsource costs at issue/accrual, never again at payment.
-  const fulfillmentCostRows = rowsOf(
-    await db.execute(sql`
-    SELECT CASE WHEN ae.dedupeKey LIKE 'AFTERCARE_ISSUE:%'
-      THEN 'AFTERCARE_QUALITY' ELSE 'FULFILLMENT_EXTERNAL_COST' END AS category,
-      CAST(COALESCE(SUM(ae.cost), 0) AS CHAR) AS amount
-    FROM accountingEntries ae
-    WHERE ae.entryType = 'ADJUST'
-      AND (ae.dedupeKey LIKE 'AFTERCARE_ISSUE:%' OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COST:%')
-      AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
-      ${branchAe}
-    GROUP BY category
-  `),
-  );
-
-  const branchJl = branchId
-    ? sql`AND COALESCE(jl.branchId, je.branchId) = ${branchId}`
-    : sql``;
-  const manualPlRows = rowsOf(
-    await db.execute(sql`
-      SELECT
-        jl.role AS role,
-        CAST(COALESCE(SUM(jl.debit), 0) AS CHAR) AS debit,
-        CAST(COALESCE(SUM(jl.credit), 0) AS CHAR) AS credit
-      FROM journalLines jl
-      INNER JOIN journalEntries je ON je.id = jl.journalId
-      WHERE je.status = 'POSTED'
-        AND je.postingProfile = 'MANUAL_JOURNAL'
-        AND je.entryDate >= ${from} AND je.entryDate <= ${to}
-        ${branchJl}
-      GROUP BY jl.role
-    `),
-  ) as Array<{ role: string; debit: string; credit: string }>;
+  const aeSummary = rowsOf(aeScanRes)[0] ?? {};
+  const rc = {
+    revenue: String(aeSummary.revenue ?? "0"),
+    cogs: String(aeSummary.cogs ?? "0"),
+  };
+  const exRows = rowsOf(exRowsRes);
+  const voucherExpenseRows = voucherActivity.expenseLines;
+  const sl = rowsOf([[{ amount: String(aeSummary.stockLoss ?? "0") }]])[0] ?? {
+    amount: "0",
+  };
+  const prl = { amount: String(aeSummary.purchRetLanded ?? "0") };
+  const prv = { amount: String(aeSummary.purchRetPriceVar ?? "0") };
+  const dpl = { amount: String(aeSummary.assetDispPl ?? "0") };
+  const dep = { amount: String(aeSummary.depreciation ?? "0") };
+  const dl = { amount: String(aeSummary.deliveryCost ?? "0") };
+  const xf = { amount: String(aeSummary.exchangeFee ?? "0") };
+  const xfx = { amount: String(aeSummary.exchangeFxDiff ?? "0") };
+  const stk = { amount: String(aeSummary.stocktakeProfit ?? "0") };
+  const iqd = { amount: String(aeSummary.iqdRoundingProfit ?? "0") };
+  const revalRow = { amount: String(aeSummary.revalProfit ?? "0") };
+  const gf = { amount: String(aeSummary.giftCost ?? "0") };
+  const digitalWriteoff = { amount: String(aeSummary.digitalWriteoff ?? "0") };
+  const sadaqahRow = { amount: String(aeSummary.sadaqahCost ?? "0") };
+  const fulfillmentCostRows = [
+    ...(money(String(aeSummary.aftercareQualityCost ?? "0")).isZero()
+      ? []
+      : [{ category: "AFTERCARE_QUALITY", amount: String(aeSummary.aftercareQualityCost) }]),
+    ...(money(String(aeSummary.fulfillmentExternalCost ?? "0")).isZero()
+      ? []
+      : [{ category: "FULFILLMENT_EXTERNAL_COST", amount: String(aeSummary.fulfillmentExternalCost) }]),
+  ];
+  const manualPlRows = rowsOf(manualPlRes) as Array<{
+    role: string;
+    debit: string;
+    credit: string;
+  }>;
 
   let manualRevenue = money(0);
   let manualCogs = money(0);
@@ -535,7 +401,7 @@ export async function plSnapshot(
     .plus(voucherActivity.revenue)
     .plus(manualRevenue);
   const cogs = money(rc.cogs ?? 0)
-    .plus(await readConsignmentCogs(db, from, to, branchId))
+    .plus(consignmentCogsVal)
     .plus(manualCogs);
   const grossProfit = revenue.sub(cogs);
 
@@ -1626,27 +1492,9 @@ export async function getFinancialPosition(
     )), 0) AS CHAR) AS v
     FROM (
       SELECT dc.id,
-        COALESCE((SELECT SUM(ae.amount)
-          FROM accountingEntries ae
-          WHERE ae.entryType = 'PAYMENT_IN'
-            AND ae.branchId = dc.branchId AND ae.deliveryPartyId = dc.partyId
-            AND LEFT(ae.dedupeKey, CHAR_LENGTH(CONCAT('FULFILLMENT_COURIER_EXCESS:', dc.id, ':')))
-              = CONCAT('FULFILLMENT_COURIER_EXCESS:', dc.id, ':')
-            ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
-        ), 0) AS excessCollected,
-        COALESCE((SELECT SUM(fcp.amount)
-          FROM fulfillmentChargePayments fcp
-          WHERE fcp.consignmentId = dc.id AND fcp.branchId = dc.branchId
-            AND fcp.kind = 'COURIER_REMITTANCE'
-            ${asOf ? sql`AND DATE(fcp.createdAt) <= ${asOf}` : sql``}
-        ), 0) AS fulfillmentRemitted,
-        COALESCE((SELECT SUM(CASE
-          WHEN fcp.kind = 'COURIER_COLLECTION' THEN fcp.amount
-          WHEN fcp.kind = 'COURIER_REMITTANCE' THEN -fcp.amount ELSE 0 END)
-          FROM fulfillmentChargePayments fcp
-          WHERE fcp.consignmentId = dc.id AND fcp.branchId = dc.branchId
-            ${asOf ? sql`AND DATE(fcp.createdAt) <= ${asOf}` : sql``}
-        ), 0) AS fulfillmentCustody,
+        COALESCE(MAX(excessByConsignment.amount), 0) AS excessCollected,
+        COALESCE(MAX(fcpByConsignment.remitted), 0) AS fulfillmentRemitted,
+        COALESCE(MAX(fcpByConsignment.custody), 0) AS fulfillmentCustody,
         COALESCE(SUM(CASE
           WHEN dle.entryType IN ('COD_REMITTED','COD_RETURNED','COD_WRITTEN_OFF','SHORTFALL_SETTLED') THEN dle.amount
           ELSE 0 END), 0) AS custodyReleased,
@@ -1657,6 +1505,37 @@ export async function getFinancialPosition(
       FROM deliveryConsignments dc
         JOIN invoices i ON i.id = dc.invoiceId
         LEFT JOIN deliveryLedgerEntries dle ON dle.consignmentId = dc.id AND ${effectiveDeliveryLedgerEntrySql("dle")}
+        LEFT JOIN (
+          SELECT
+            SUBSTRING_INDEX(ae.dedupeKey, ':', 2) AS excessPrefix,
+            ae.branchId,
+            ae.deliveryPartyId,
+            SUM(ae.amount) AS amount
+          FROM accountingEntries ae
+          WHERE ae.entryType = 'PAYMENT_IN'
+            AND ae.dedupeKey LIKE 'FULFILLMENT!_COURIER!_EXCESS:%:%' ESCAPE '!'
+            ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
+          GROUP BY excessPrefix, ae.branchId, ae.deliveryPartyId
+        ) excessByConsignment
+          ON excessByConsignment.excessPrefix = CONCAT('FULFILLMENT_COURIER_EXCESS:', dc.id)
+          AND excessByConsignment.branchId = dc.branchId
+          AND excessByConsignment.deliveryPartyId = dc.partyId
+        LEFT JOIN (
+          SELECT
+            fcp.consignmentId,
+            fcp.branchId,
+            SUM(CASE WHEN fcp.kind = 'COURIER_REMITTANCE' THEN fcp.amount ELSE 0 END) AS remitted,
+            SUM(CASE
+              WHEN fcp.kind = 'COURIER_COLLECTION' THEN fcp.amount
+              WHEN fcp.kind = 'COURIER_REMITTANCE' THEN -fcp.amount
+              ELSE 0 END) AS custody
+          FROM fulfillmentChargePayments fcp
+          WHERE fcp.consignmentId IS NOT NULL
+            ${asOf ? sql`AND DATE(fcp.createdAt) <= ${asOf}` : sql``}
+          GROUP BY fcp.consignmentId, fcp.branchId
+        ) fcpByConsignment
+          ON fcpByConsignment.consignmentId = dc.id
+          AND fcpByConsignment.branchId = dc.branchId
       WHERE i.customerId IS NOT NULL
         AND dc.fulfillmentRequestId IS NULL
         AND NOT EXISTS (
@@ -1778,14 +1657,17 @@ export async function getFinancialPosition(
           intent_line.credit - intent_line.debit AS delta
         FROM accountingEntries ae
         JOIN JSON_TABLE(
-          COALESCE(ae.postingIntentJson, JSON_OBJECT('lines', JSON_ARRAY())),
+          ae.postingIntentJson,
           '$.lines[*]' COLUMNS (
             role_name VARCHAR(64) PATH '$.role',
             debit DECIMAL(15,2) PATH '$.debit',
             credit DECIMAL(15,2) PATH '$.credit'
           )
         ) AS intent_line
-        WHERE intent_line.role_name = 'DEFERRED_REVENUE'
+        WHERE ae.postingIntentJson IS NOT NULL
+          AND intent_line.role_name = 'DEFERRED_REVENUE'
+          ${bId ? sql`AND ae.branchId = ${bId}` : sql``}
+          ${asOf ? sql`AND ae.entryDate <= ${asOf}` : sql``}
 
         UNION ALL
 
@@ -2232,7 +2114,6 @@ export async function getCashFlow(opts: {
   const db = getDb();
   if (!db) return base;
   const { start, endExclusive } = utcDayRange(opts.from, opts.to);
-  const cashAt = receiptCashEventAtSql("r");
   const rows = rowsOf(await db.execute(sql`
     SELECT r.direction, r.paymentMethod AS method,
       ${internalCashMovementSql()} AS internalMovement,
@@ -2240,8 +2121,8 @@ export async function getCashFlow(opts: {
     FROM receipts r
     WHERE r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
       AND r.receiptApprovalStatus = 'APPROVED'
-      AND ${cashAt} >= ${start.toISOString().slice(0, 19).replace("T", " ")}
-      AND ${cashAt} < ${endExclusive.toISOString().slice(0, 19).replace("T", " ")}
+      AND r.cashEventAt >= ${start.toISOString().slice(0, 19).replace("T", " ")}
+      AND r.cashEventAt < ${endExclusive.toISOString().slice(0, 19).replace("T", " ")}
       ${opts.branchId ? sql`AND r.branchId = ${opts.branchId}` : sql``}
     GROUP BY r.direction, r.paymentMethod, internalMovement
   `));

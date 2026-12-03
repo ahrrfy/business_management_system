@@ -90,4 +90,33 @@ child.on("exit", (code) => {
   if (code !== 0) fail(`فشل إنشاء مستخدم التطبيق (رمز ${code ?? "unknown"}).`);
   console.log(`✓ المستخدم ${user} محصور بقاعدة ${db} وجاهز لـDATABASE_URL.`);
   if (controlRequested) console.log(`✓ المستخدم ${controlUser} محصور بقاعدة ${controlDb} وجاهز لـCONTROL_DATABASE_URL.`);
+  const perfGrantSql = [
+    "SET SESSION sql_log_bin = 0;",
+    `GRANT SELECT ON \`performance_schema\`.* TO '${user}'@'%';`,
+    ...(controlRequested ? [`GRANT SELECT ON \`performance_schema\`.* TO '${controlUser}'@'%';`] : []),
+    "FLUSH PRIVILEGES;",
+  ].join("\n");
+  try {
+    const perfChild = spawn(
+      "docker",
+      ["exec", "-i", "-e", "MYSQL_PWD", container, "mysql", "-uroot", "--binary-mode=1"],
+      { stdio: ["pipe", "ignore", "pipe"], env: { ...process.env, MYSQL_PWD: rootPassword } },
+    );
+    perfChild.on("error", (err) => {
+      console.warn(`تنبيه: تعذر منح صلاحية القراءة على performance_schema (${err.message}).`);
+    });
+    let stderrBuf = "";
+    perfChild.stderr?.on("data", (chunk) => {
+      stderrBuf += String(chunk);
+    });
+    perfChild.stdin.end(perfGrantSql);
+    perfChild.on("exit", (perfCode) => {
+      if (perfCode !== 0) {
+        const reason = stderrBuf.trim().split(/\r?\n/)[0] || `code ${perfCode ?? "unknown"}`;
+        console.warn(`تنبيه: تعذر منح صلاحية القراءة على performance_schema (${reason}).`);
+      }
+    });
+  } catch (err) {
+    console.warn(`تنبيه: تعذر منح صلاحية القراءة على performance_schema (${err?.message ?? err}).`);
+  }
 });

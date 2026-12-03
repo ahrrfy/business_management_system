@@ -111,41 +111,38 @@ export async function readLiveZakatSnapshot(
       SELECT
         CAST(GREATEST(bs.quantity, 0) AS CHAR) AS qty,
         CAST(pv.costPrice AS CHAR) AS costPrice,
-        CAST((
-          SELECT pp.price
-          FROM productUnits pu
-          INNER JOIN productPrices pp ON pp.productUnitId = pu.id AND pp.priceTier = 'RETAIL'
-          WHERE pu.variantId = pv.id AND (pu.isActive IS NULL OR pu.isActive = TRUE)
-          ORDER BY pu.isBaseUnit DESC, pu.conversionFactor ASC, pu.id ASC
-          LIMIT 1
-        ) AS CHAR) AS retailPrice,
-        CAST((
-          SELECT pu.conversionFactor
-          FROM productUnits pu
-          INNER JOIN productPrices pp ON pp.productUnitId = pu.id AND pp.priceTier = 'RETAIL'
-          WHERE pu.variantId = pv.id AND (pu.isActive IS NULL OR pu.isActive = TRUE)
-          ORDER BY pu.isBaseUnit DESC, pu.conversionFactor ASC, pu.id ASC
-          LIMIT 1
-        ) AS CHAR) AS retailFactor,
-        CAST((
-          SELECT pp.price
-          FROM productUnits pu
-          INNER JOIN productPrices pp ON pp.productUnitId = pu.id AND pp.priceTier = 'WHOLESALE'
-          WHERE pu.variantId = pv.id AND (pu.isActive IS NULL OR pu.isActive = TRUE)
-          ORDER BY pu.isBaseUnit DESC, pu.conversionFactor ASC, pu.id ASC
-          LIMIT 1
-        ) AS CHAR) AS wholesalePrice,
-        CAST((
-          SELECT pu.conversionFactor
-          FROM productUnits pu
-          INNER JOIN productPrices pp ON pp.productUnitId = pu.id AND pp.priceTier = 'WHOLESALE'
-          WHERE pu.variantId = pv.id AND (pu.isActive IS NULL OR pu.isActive = TRUE)
-          ORDER BY pu.isBaseUnit DESC, pu.conversionFactor ASC, pu.id ASC
-          LIMIT 1
-        ) AS CHAR) AS wholesaleFactor
+        vp.retailPrice,
+        vp.retailFactor,
+        vp.wholesalePrice,
+        vp.wholesaleFactor
       FROM branchStock bs
       INNER JOIN productVariants pv ON pv.id = bs.variantId
       INNER JOIN products p ON p.id = pv.productId
+      LEFT JOIN (
+        SELECT
+          ranked.variantId,
+          MAX(CASE WHEN ranked.priceTier = 'RETAIL' THEN CAST(ranked.price AS CHAR) END) AS retailPrice,
+          MAX(CASE WHEN ranked.priceTier = 'RETAIL' THEN CAST(ranked.conversionFactor AS CHAR) END) AS retailFactor,
+          MAX(CASE WHEN ranked.priceTier = 'WHOLESALE' THEN CAST(ranked.price AS CHAR) END) AS wholesalePrice,
+          MAX(CASE WHEN ranked.priceTier = 'WHOLESALE' THEN CAST(ranked.conversionFactor AS CHAR) END) AS wholesaleFactor
+        FROM (
+          SELECT
+            pu.variantId,
+            pp.priceTier,
+            pp.price,
+            pu.conversionFactor,
+            ROW_NUMBER() OVER (
+              PARTITION BY pu.variantId, pp.priceTier
+              ORDER BY pu.isBaseUnit DESC, pu.conversionFactor ASC, pu.id ASC
+            ) AS rn
+          FROM productUnits pu
+          INNER JOIN productPrices pp ON pp.productUnitId = pu.id
+          WHERE pp.priceTier IN ('RETAIL', 'WHOLESALE')
+            AND (pu.isActive IS NULL OR pu.isActive = TRUE)
+        ) ranked
+        WHERE ranked.rn = 1
+        GROUP BY ranked.variantId
+      ) vp ON vp.variantId = pv.id
       WHERE p.isConsignment = FALSE
         AND p.isService = FALSE
         AND p.isBundle = FALSE
@@ -158,27 +155,33 @@ export async function readLiveZakatSnapshot(
       SELECT
         CAST((stl.quantitySent - COALESCE(stl.quantityReceived, 0)) * COALESCE(stlbc.componentBaseQuantity, 1) AS CHAR) AS qty,
         CAST(pv2.costPrice AS CHAR) AS costPrice,
-        CAST((
-          SELECT pp.price
-          FROM productUnits pu
-          INNER JOIN productPrices pp ON pp.productUnitId = pu.id AND pp.priceTier = 'RETAIL'
-          WHERE pu.variantId = pv2.id AND (pu.isActive IS NULL OR pu.isActive = TRUE)
-          ORDER BY pu.isBaseUnit DESC, pu.conversionFactor ASC, pu.id ASC
-          LIMIT 1
-        ) AS CHAR) AS retailPrice,
-        CAST((
-          SELECT pu.conversionFactor
-          FROM productUnits pu
-          INNER JOIN productPrices pp ON pp.productUnitId = pu.id AND pp.priceTier = 'RETAIL'
-          WHERE pu.variantId = pv2.id AND (pu.isActive IS NULL OR pu.isActive = TRUE)
-          ORDER BY pu.isBaseUnit DESC, pu.conversionFactor ASC, pu.id ASC
-          LIMIT 1
-        ) AS CHAR) AS retailFactor
+        vp2.retailPrice,
+        vp2.retailFactor
       FROM stockTransfers st
       INNER JOIN stockTransferLines stl ON stl.transferId = st.id
       LEFT JOIN stockTransferLineBundleComponents stlbc ON stlbc.transferLineId = stl.id
       INNER JOIN productVariants pv2 ON pv2.id = COALESCE(stlbc.componentVariantId, stl.variantId)
       INNER JOIN products p2 ON p2.id = pv2.productId
+      LEFT JOIN (
+        SELECT
+          ranked.variantId,
+          CAST(ranked.price AS CHAR) AS retailPrice,
+          CAST(ranked.conversionFactor AS CHAR) AS retailFactor
+        FROM (
+          SELECT
+            pu.variantId,
+            pp.price,
+            pu.conversionFactor,
+            ROW_NUMBER() OVER (
+              PARTITION BY pu.variantId
+              ORDER BY pu.isBaseUnit DESC, pu.conversionFactor ASC, pu.id ASC
+            ) AS rn
+          FROM productUnits pu
+          INNER JOIN productPrices pp ON pp.productUnitId = pu.id AND pp.priceTier = 'RETAIL'
+          WHERE pu.isActive IS NULL OR pu.isActive = TRUE
+        ) ranked
+        WHERE ranked.rn = 1
+      ) vp2 ON vp2.variantId = pv2.id
       WHERE st.transferStatus = 'IN_TRANSIT'
         AND p2.isConsignment = FALSE
         AND p2.isService = FALSE

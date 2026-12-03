@@ -32,7 +32,12 @@ import { DataTableColumnHeader, DataTableHeaderContext } from "@/components/data
 export { DataTableColumnHeader, DataTableHeaderContext } from "@/components/data-table/DataTableColumnHeader";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { CopyContextMenu } from "@/lib/copy/CopyContextMenu";
+import {
+  DelegatedCopyContextMenu,
+  hasCopyablePayload,
+  type DelegatedCopyContextMenuHandle,
+} from "@/lib/copy/CopyContextMenu";
+import { useIsMobile } from "@/hooks/useMobile";
 import { TableSkeleton, EmptyState } from "@/components/PageState";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
@@ -105,22 +110,41 @@ function extractNodePlainText(node: React.ReactNode): string {
   return "";
 }
 
+function extractDomPlainText(node: Node | null | undefined): string {
+  if (!node) return "";
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
+  if (node.nodeType !== Node.ELEMENT_NODE) return "";
+  const el = node as HTMLElement;
+  if (el.getAttribute("aria-hidden") === "true" || el.tagName === "BUTTON") return "";
+  let out = "";
+  for (let i = 0; i < el.childNodes.length; i += 1) {
+    const piece = extractDomPlainText(el.childNodes[i]);
+    if (piece) out = out ? `${out} ${piece}` : piece;
+  }
+  return out;
+}
+
 function resolveRowCellCopyValue<T>(
   row: import("@tanstack/react-table").Row<T>,
   col: import("@tanstack/react-table").Column<T, unknown>,
   renderedNode?: React.ReactNode,
+  domCell?: HTMLElement | null,
 ): string | number | null | undefined {
   const direct = cellPrimitive(row.getValue(col.id));
   if (direct !== undefined) return direct;
   const meta = col.columnDef.meta;
-  if (meta?.kind === "actions") return undefined;
+  if (meta?.kind === "actions" || col.id === "actions" || col.id === "action") return undefined;
   if (typeof meta?.exportValue === "function") {
     const exp = cellPrimitive(meta.exportValue(row.original));
     if (exp !== undefined) return exp;
   }
   if (renderedNode !== undefined) {
     const txt = extractNodePlainText(renderedNode).replace(/\s+/g, " ").trim();
-    return txt || undefined;
+    if (txt) return txt;
+  }
+  if (domCell) {
+    const domTxt = extractDomPlainText(domCell).replace(/\s+/g, " ").trim();
+    if (domTxt) return domTxt;
   }
   const targetCell = row.getAllCells().find((c) => c.column.id === col.id);
   if (targetCell && typeof col.columnDef.cell === "function") {
@@ -587,19 +611,51 @@ export function DataTable<T, K = string>({
     return visibleRows.map((r) => getRowId!(r.original));
   }, [visibleRows, selectionEnabled, getRowId]);
 
-  // تَرويسات الأَعمِدة كَنُصوص (لِلنَسخ كَ TSV) — مُشتَقَّة مَرّة واحِدة مِن تَعريف الأَعمِدة.
   const leafCols = table.getAllLeafColumns();
   const visibleColumnCount = leafCols.filter((column) => column.getIsVisible()).length;
-  const copyHeaders = useMemo<string[]>(() => leafCols.map(columnHeaderText), [leafCols]);
+  const isMobile = useIsMobile();
+  const copyMenuRef = useRef<DelegatedCopyContextMenuHandle>(null);
 
-  // قِيَم العَمود الظاهِرة لِكُل عَمود — لِخَيار «نَسخ العَمود كَ TSV».
-  const columnValuesByColId = useMemo<Record<string, (string | number | null | undefined)[]>>(() => {
-    const out: Record<string, (string | number | null | undefined)[]> = {};
-    for (const col of leafCols) {
-      out[col.id] = visibleRows.map((r) => resolveRowCellCopyValue(r, col));
+  const handleTableContextMenu = (e: React.MouseEvent<HTMLTableElement>) => {
+    if (e.defaultPrevented) return;
+    const td = (e.target as Element | null)?.closest?.(
+      "td[data-row-idx][data-col-idx]",
+    ) as HTMLTableCellElement | null;
+    if (!td || td.closest("table") !== e.currentTarget) return;
+    const rowIdx = Number(td.dataset.rowIdx);
+    const colIdx = Number(td.dataset.colIdx);
+    if (!Number.isInteger(rowIdx) || !Number.isInteger(colIdx)) return;
+    const row = visibleRows[rowIdx];
+    const visibleCells = row?.getVisibleCells();
+    const targetCell = visibleCells?.[colIdx];
+    if (!row || !visibleCells || !targetCell) return;
+
+    const col = targetCell.column;
+    const visibleColIndexById = new Map<string, number>();
+    for (let i = 0; i < visibleCells.length; i += 1) {
+      visibleColIndexById.set(visibleCells[i].column.id, i);
     }
-    return out;
-  }, [leafCols, visibleRows]);
+    const selectionOffset = selectionEnabled ? 1 : 0;
+    const tbodyRows = e.currentTarget.tBodies[0]?.rows;
+    const getDomCell = (rIdx: number, colId: string): HTMLTableCellElement | undefined => {
+      const cIdx = visibleColIndexById.get(colId);
+      return cIdx !== undefined ? tbodyRows?.[rIdx]?.cells[cIdx + selectionOffset] : undefined;
+    };
+
+    const value = resolveRowCellCopyValue(row, col, undefined, td);
+    const rowHeaders = leafCols.map(columnHeaderText);
+    const rowValues = leafCols.map((c) =>
+      resolveRowCellCopyValue(row, c, undefined, getDomCell(rowIdx, c.id)),
+    );
+    const columnHeader = columnHeaderText(col);
+    const columnValues = visibleRows.map((r, rIdx) =>
+      resolveRowCellCopyValue(r, col, undefined, getDomCell(rIdx, col.id)),
+    );
+    const payload = { value, rowHeaders, rowValues, columnHeader, columnValues };
+    if (!hasCopyablePayload(payload)) return;
+    e.preventDefault();
+    copyMenuRef.current?.openAt(e.clientX, e.clientY, payload, td);
+  };
 
   const allVisibleSelected = selectionEnabled && visibleIds.length > 0 && visibleIds.every((id) => selection!.isSelected(id));
   const someVisibleSelected = selectionEnabled && visibleIds.some((id) => selection!.isSelected(id)) && !allVisibleSelected;
@@ -779,345 +835,183 @@ export function DataTable<T, K = string>({
           )}
         </div>
       )}
-      {mobileCardRenderer ? (
-        <>
-          {/* عرض الكروت الذكية على شاشات الهاتف (<md) */}
-          <div className="md:hidden space-y-2.5">
-            {loading && Array.from({ length: 4 }).map((_, index) => (
-              <div key={index} className="space-y-3 rounded-lg border bg-card p-4" aria-hidden>
-                <Skeleton className="h-4 w-2/3" />
-                <Skeleton className="h-3 w-1/2" />
-                <Skeleton className="h-9 w-full" />
-              </div>
-            ))}
-            {!loading && visibleRows.map((row, idx) => (
-              <div key={row.id}>
-                {mobileCardRenderer(row.original, idx)}
-                {operation && (
-                  <div className="mt-1.5 rounded-lg border border-border/70 bg-card px-3 py-2.5">
-                    <OperationAttributionCell
-                      operation={operation.getOperation(row.original)}
-                      className="min-w-0"
-                    />
-                  </div>
-                )}
-              </div>
-            ))}
-            {!loading && visibleRows.length === 0 && (
-              <div className="p-8 text-center text-muted-foreground text-sm bg-card border border-border/60 rounded-xl">
-                {emptyOrError}
-              </div>
-            )}
-          </div>
-
-          {/* الجدول الكامل للشاشات المتوسطة والأكبر (>=md) */}
-          <div className="hidden md:block">
-            <TableShell bounded={bounded} maxHeightClass={maxHeightClass}>
-              <table className={cn("w-max min-w-full border-separate border-spacing-0 text-sm", grid && TABLE_GRID_FRAME_CLS)}>
-                <DataTableHeaderContext.Provider value={{ inTableTh: true }}>
-                  <thead className="bg-muted">
-                    {table.getHeaderGroups().map((hg) => (
-                      <tr key={hg.id} className="text-start">
-                        {selectionEnabled && (
-                          <th className={cn("p-2 w-10 text-center align-middle border-b border-border/80", grid && "border-e border-border/70")}>
-                            <input
-                              type="checkbox"
-                              aria-label="تَحديد كل المَرئي"
-                              className="size-4 cursor-pointer accent-primary"
-                              checked={allVisibleSelected}
-                              ref={(el) => {
-                                if (el) el.indeterminate = someVisibleSelected;
-                              }}
-                              onChange={toggleAllVisible}
-                            />
-                          </th>
-                        )}
-                        {hg.headers.map((h) => {
-                          const sortable = h.column.getCanSort();
-                          const dir = h.column.getIsSorted();
-                          return (
-                            <th
-                              key={h.id}
-                              className={cn(
-                                "border-b border-border/80 px-[var(--ui-table-cell-inline)] py-1.5 text-xs font-bold text-foreground align-middle",
-                                grid && TABLE_GRID_HEAD_BORDER_CLS,
-                                columnPresentationClass(h.column),
-                                sortable && "cursor-pointer select-none hover:bg-muted/80 group"
-                              )}
-                              aria-sort={sortable ? (dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none") : undefined}
-                              {...(sortable ? { role: "button" as const, tabIndex: 0 } : {})}
-                              onClick={sortable ? h.column.getToggleSortingHandler() : undefined}
-                              onKeyDown={
-                                sortable
-                                  ? (e) => {
-                                      if (e.key === "Enter" || e.key === " ") {
-                                        e.preventDefault();
-                                        h.column.getToggleSortingHandler()?.(e);
-                                      }
-                                    }
-                                  : undefined
-                              }
-                            >
-                              {renderHeaderContent(h)}
-                            </th>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </thead>
-                </DataTableHeaderContext.Provider>
-                <tbody>
-                  {loading && (
-                    <TableSkeleton rows={8} cols={effectiveColumns.length + (selectionEnabled ? 1 : 0)} />
-                  )}
-                  {!loading && visibleRows.map((row, rowIndex) => {
-                    const id = selectionEnabled ? visibleIds[rowIndex] : undefined;
-                    const isSelected = selectionEnabled && selection!.isSelected(id as K);
-                    return (
-                      <tr
-                        key={row.id}
-                        data-selected={isSelected || undefined}
-                        onMouseDown={handleSelectionMouseDown}
-                        className={`${rowShellClass(getRowClassName?.(row.original))} ${getRowClassName?.(row.original) ?? ""} ${selectionEnabled ? "cursor-default" : onRowClick ? "cursor-pointer" : ""}`}
-                        onClick={(e) => {
-                          const target = e.target as HTMLElement;
-                          /*
-                           * ⚠️ **حاجزُ البوّابة (portal) أوّلاً** (Codex P2 على PR #939):
-                           * React يُصعّد الحدثَ عبر شجرته لا شجرة DOM، فمحتوى Radix المُبوَّب
-                           * (Popover/DropdownMenu/قائمة النسخ) يُصعّد نقرتَه إلى هذا الصفّ رغم
-                           * أنّ عقدتَه **خارج** `<tr>` في DOM — و`closest` يمشي في DOM فلا يراه.
-                           * فنقرُ شرح التسوية في سجلّ الأصول كان يفتح تفاصيلَ الأصل ويُبعد
-                           * المستعمِلَ عمّا يقرأ. الاحتواءُ في DOM هو الفحص الصحيح.
-                           */
-                          if (!e.currentTarget.contains(target)) return;
-                          // ولا يبتلع النقرَ على عنصرٍ تفاعليّ داخل الصفّ (إجراءات/روابط/حقول).
-                          if (target.closest("button, a, input, select, textarea, [role=button]")) return;
-                          if (!selectionEnabled) {
-                            onRowClick?.(row.original);
-                            return;
-                          }
-                          if (e.shiftKey || rowClickSelects) {
-                            handleRowToggle(rowIndex, e);
-                          }
-                        }}
-                      >
-                        {selectionEnabled && (
-                          <td
-                            className={cn(
-                              "p-2 w-10 text-center align-middle cursor-pointer border-b border-border/55",
-                              grid && "border-e border-border/45"
-                            )}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRowToggle(rowIndex, e);
-                            }}
-                          >
-                            <input
-                              type="checkbox"
-                              aria-label={getRowSelectionLabel?.(row.original) ?? "تَحديد الصَفّ"}
-                              className="size-4 cursor-pointer accent-primary"
-                              checked={isSelected}
-                              onChange={() => { /* Selection cell handles clicks and keyboard activation. */ }}
-                            />
-                          </td>
-                        )}
-                        {row.getVisibleCells().map((cell) => {
-                          const colId = cell.column.id;
-                          const renderedCell = flexRender(cell.column.columnDef.cell, cell.getContext());
-                          const cellVal = resolveRowCellCopyValue(row, cell.column, renderedCell);
-                          const rowValues = leafCols.map((c) => resolveRowCellCopyValue(row, c, c.id === colId ? renderedCell : undefined));
-                          return (
-                            <td
-                              key={cell.id}
-                              className={cn(
-                                "border-b border-border/55 px-[var(--ui-table-cell-inline)] py-1.5 align-middle",
-                                grid && TABLE_GRID_CELL_BORDER_CLS,
-                                columnPresentationClass(cell.column)
-                              )}
-                            >
-                              <CopyContextMenu
-                                value={cellVal}
-                                rowHeaders={copyHeaders}
-                                rowValues={rowValues}
-                                columnHeader={columnHeaderText(cell.column)}
-                                columnValues={columnValuesByColId[colId]}
-                              >
-                                {resolveColumnPresentation(cell.column).kind === "money" ? (
-                                  <LiveValue value={cellVal} identity={getRowId?.(row.original) ?? (row.original as { id?: unknown })?.id ?? row.original}>
-                                    <bdi dir="ltr">{renderedCell}</bdi>
-                                  </LiveValue>
-                                ) : columnUsesLtrIsolate(cell.column) ? (
-                                  <bdi dir="ltr">{renderedCell}</bdi>
-                                ) : renderedCell}
-                              </CopyContextMenu>
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })}
-                  {!loading && visibleRows.length === 0 && (
-                    <tr>
-                      <td colSpan={effectiveColumns.length + (selectionEnabled ? 1 : 0)} className="p-6 text-center text-muted-foreground">
-                        {emptyOrError}
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-                {footerRows && <tfoot>{footerRows}</tfoot>}
-              </table>
-            </TableShell>
-          </div>
-        </>
-      ) : (
-        <TableShell bounded={bounded} maxHeightClass={maxHeightClass}>
-          <table className={cn("w-max min-w-full border-separate border-spacing-0 text-sm", grid && TABLE_GRID_FRAME_CLS)}>
-            <DataTableHeaderContext.Provider value={{ inTableTh: true }}>
-              <thead className="bg-muted">
-                {table.getHeaderGroups().map((hg) => (
-                  <tr key={hg.id} className="text-start">
-                    {selectionEnabled && (
-                      <th className={cn("p-2 w-10 text-center align-middle border-b border-border/80", grid && "border-e border-border/70")}>
-                        <input
-                          type="checkbox"
-                          aria-label="تَحديد كل المَرئي"
-                          className="size-4 cursor-pointer accent-primary"
-                          checked={allVisibleSelected}
-                          ref={(el) => {
-                            if (el) el.indeterminate = someVisibleSelected;
-                          }}
-                          onChange={toggleAllVisible}
-                        />
-                      </th>
-                    )}
-                    {hg.headers.map((h) => {
-                      const sortable = h.column.getCanSort();
-                      const dir = h.column.getIsSorted();
-                      return (
-                        <th
-                          key={h.id}
-                          className={cn(
-                            "border-b border-border/80 px-[var(--ui-table-cell-inline)] py-1.5 text-xs font-bold text-foreground align-middle",
-                            grid && TABLE_GRID_HEAD_BORDER_CLS,
-                            columnPresentationClass(h.column),
-                            sortable && "cursor-pointer select-none hover:bg-muted/80 group"
-                          )}
-                          aria-sort={sortable ? (dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none") : undefined}
-                          {...(sortable ? { role: "button" as const, tabIndex: 0 } : {})}
-                          onClick={sortable ? h.column.getToggleSortingHandler() : undefined}
-                          onKeyDown={
-                            sortable
-                              ? (e) => {
-                                  if (e.key === "Enter" || e.key === " ") {
-                                    e.preventDefault();
-                                    h.column.getToggleSortingHandler()?.(e);
-                                  }
-                                }
-                              : undefined
-                          }
-                        >
-                          {renderHeaderContent(h)}
-                        </th>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </thead>
-            </DataTableHeaderContext.Provider>
-            <tbody>
-              {loading && (
-                <TableSkeleton rows={8} cols={effectiveColumns.length + (selectionEnabled ? 1 : 0)} />
+      {mobileCardRenderer && isMobile ? (
+        <div className="md:hidden space-y-2.5">
+          {loading && Array.from({ length: 4 }).map((_, index) => (
+            <div key={index} className="space-y-3 rounded-lg border bg-card p-4" aria-hidden>
+              <Skeleton className="h-4 w-2/3" />
+              <Skeleton className="h-3 w-1/2" />
+              <Skeleton className="h-9 w-full" />
+            </div>
+          ))}
+          {!loading && visibleRows.map((row, idx) => (
+            <div key={row.id}>
+              {mobileCardRenderer(row.original, idx)}
+              {operation && (
+                <div className="mt-1.5 rounded-lg border border-border/70 bg-card px-3 py-2.5">
+                  <OperationAttributionCell
+                    operation={operation.getOperation(row.original)}
+                    className="min-w-0"
+                  />
+                </div>
               )}
-              {!loading && visibleRows.map((row, rowIndex) => {
-                const id = selectionEnabled ? visibleIds[rowIndex] : undefined;
-                const isSelected = selectionEnabled && selection!.isSelected(id as K);
-                return (
-                  <tr
-                    key={row.id}
-                    data-selected={isSelected || undefined}
-                    onMouseDown={handleSelectionMouseDown}
-                    className={`${rowShellClass(getRowClassName?.(row.original))} ${getRowClassName?.(row.original) ?? ""} ${selectionEnabled ? "cursor-default" : onRowClick ? "cursor-pointer" : ""}`}
-                    onClick={(e) => {
-                      const target = e.target as HTMLElement;
-                      // حاجزُ البوّابة أوّلاً — انظر شرحَ المسار الآخر أعلاه (Codex P2، PR #939).
-                      if (!e.currentTarget.contains(target)) return;
-                      // ولا يبتلع النقرَ على عنصرٍ تفاعليّ داخل الصفّ (إجراءات/روابط/حقول).
-                      if (target.closest("button, a, input, select, textarea, [role=button]")) return;
-                      if (!selectionEnabled) {
-                        onRowClick?.(row.original);
-                        return;
-                      }
-                      if (e.shiftKey || rowClickSelects) {
-                        handleRowToggle(rowIndex, e);
-                      }
-                    }}
-                  >
-                    {selectionEnabled && (
-                      <td
-                        className={cn(
-                          "p-2 w-10 text-center align-middle cursor-pointer border-b border-border/55",
-                          grid && "border-e border-border/45"
-                        )}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleRowToggle(rowIndex, e);
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          aria-label={getRowSelectionLabel?.(row.original) ?? "تَحديد الصَفّ"}
-                          className="size-4 cursor-pointer accent-primary"
-                          checked={isSelected}
-                          onChange={() => { /* Selection cell handles clicks and keyboard activation. */ }}
-                        />
-                      </td>
-                    )}
-                    {row.getVisibleCells().map((cell) => {
-                      const colId = cell.column.id;
-                      const renderedCell = flexRender(cell.column.columnDef.cell, cell.getContext());
-                      const cellVal = resolveRowCellCopyValue(row, cell.column, renderedCell);
-                      const rowValues = leafCols.map((c) => resolveRowCellCopyValue(row, c, c.id === colId ? renderedCell : undefined));
-                      return (
-                        <td
-                          key={cell.id}
-                          className={cn(
-                            "border-b border-border/55 px-[var(--ui-table-cell-inline)] py-1.5 align-middle",
-                            grid && TABLE_GRID_CELL_BORDER_CLS,
-                            columnPresentationClass(cell.column)
-                          )}
-                        >
-                          <CopyContextMenu
-                            value={cellVal}
-                            rowHeaders={copyHeaders}
-                            rowValues={rowValues}
-                            columnHeader={columnHeaderText(cell.column)}
-                            columnValues={columnValuesByColId[colId]}
+            </div>
+          ))}
+          {!loading && visibleRows.length === 0 && (
+            <div className="p-8 text-center text-muted-foreground text-sm bg-card border border-border/60 rounded-xl">
+              {emptyOrError}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          <TableShell bounded={bounded} maxHeightClass={maxHeightClass}>
+            <table
+              onContextMenu={handleTableContextMenu}
+              className={cn("w-max min-w-full border-separate border-spacing-0 text-sm", grid && TABLE_GRID_FRAME_CLS)}
+            >
+              <DataTableHeaderContext.Provider value={{ inTableTh: true }}>
+                <thead className="bg-muted">
+                  {table.getHeaderGroups().map((hg) => (
+                    <tr key={hg.id} className="text-start">
+                      {selectionEnabled && (
+                        <th className={cn("p-2 w-10 text-center align-middle border-b border-border/80", grid && "border-e border-border/70")}>
+                          <input
+                            type="checkbox"
+                            aria-label="تَحديد كل المَرئي"
+                            className="size-4 cursor-pointer accent-primary"
+                            checked={allVisibleSelected}
+                            ref={(el) => {
+                              if (el) el.indeterminate = someVisibleSelected;
+                            }}
+                            onChange={toggleAllVisible}
+                          />
+                        </th>
+                      )}
+                      {hg.headers.map((h) => {
+                        const sortable = h.column.getCanSort();
+                        const dir = h.column.getIsSorted();
+                        return (
+                          <th
+                            key={h.id}
+                            className={cn(
+                              "border-b border-border/80 px-[var(--ui-table-cell-inline)] py-1.5 text-xs font-bold text-foreground align-middle",
+                              grid && TABLE_GRID_HEAD_BORDER_CLS,
+                              columnPresentationClass(h.column),
+                              sortable && "cursor-pointer select-none hover:bg-muted/80 group"
+                            )}
+                            aria-sort={sortable ? (dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none") : undefined}
+                            {...(sortable ? { role: "button" as const, tabIndex: 0 } : {})}
+                            onClick={sortable ? h.column.getToggleSortingHandler() : undefined}
+                            onKeyDown={
+                              sortable
+                                ? (e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                      e.preventDefault();
+                                      h.column.getToggleSortingHandler()?.(e);
+                                    }
+                                  }
+                                : undefined
+                            }
                           >
-                            {resolveColumnPresentation(cell.column).kind === "money" ? (
-                              <LiveValue value={cellVal} identity={getRowId?.(row.original) ?? (row.original as { id?: unknown })?.id ?? row.original}>
+                            {renderHeaderContent(h)}
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </thead>
+              </DataTableHeaderContext.Provider>
+              <tbody>
+                {loading && (
+                  <TableSkeleton rows={8} cols={effectiveColumns.length + (selectionEnabled ? 1 : 0)} />
+                )}
+                {!loading && visibleRows.map((row, rowIndex) => {
+                  const id = selectionEnabled ? visibleIds[rowIndex] : undefined;
+                  const isSelected = selectionEnabled && selection!.isSelected(id as K);
+                  const customRowClass = getRowClassName?.(row.original);
+                  return (
+                    <tr
+                      key={row.id}
+                      data-selected={isSelected || undefined}
+                      onMouseDown={handleSelectionMouseDown}
+                      className={`${rowShellClass(customRowClass)} ${customRowClass ?? ""} ${selectionEnabled ? "cursor-default" : onRowClick ? "cursor-pointer" : ""}`}
+                      onClick={(e) => {
+                        const target = e.target as HTMLElement;
+                        if (!e.currentTarget.contains(target)) return;
+                        if (target.closest("button, a, input, select, textarea, [role=button]")) return;
+                        if (!selectionEnabled) {
+                          onRowClick?.(row.original);
+                          return;
+                        }
+                        if (e.shiftKey || rowClickSelects) {
+                          handleRowToggle(rowIndex, e);
+                        }
+                      }}
+                    >
+                      {selectionEnabled && (
+                        <td
+                          className={cn(
+                            "p-2 w-10 text-center align-middle cursor-pointer border-b border-border/55",
+                            grid && "border-e border-border/45"
+                          )}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRowToggle(rowIndex, e);
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            aria-label={getRowSelectionLabel?.(row.original) ?? "تَحديد الصَفّ"}
+                            className="size-4 cursor-pointer accent-primary"
+                            checked={isSelected}
+                            onChange={() => { /* Selection cell handles clicks and keyboard activation. */ }}
+                          />
+                        </td>
+                      )}
+                      {row.getVisibleCells().map((cell, cellIndex) => {
+                        const renderedCell = flexRender(cell.column.columnDef.cell, cell.getContext());
+                        const isMoney = resolveColumnPresentation(cell.column).kind === "money";
+                        return (
+                          <td
+                            key={cell.id}
+                            data-row-idx={rowIndex}
+                            data-col-idx={cellIndex}
+                            className={cn(
+                              "border-b border-border/55 px-[var(--ui-table-cell-inline)] py-1.5 align-middle",
+                              grid && TABLE_GRID_CELL_BORDER_CLS,
+                              columnPresentationClass(cell.column)
+                            )}
+                          >
+                            {isMoney ? (
+                              <LiveValue
+                                value={resolveRowCellCopyValue(row, cell.column, renderedCell)}
+                                identity={getRowId?.(row.original) ?? (row.original as { id?: unknown })?.id ?? row.original}
+                              >
                                 <bdi dir="ltr">{renderedCell}</bdi>
                               </LiveValue>
                             ) : columnUsesLtrIsolate(cell.column) ? (
                               <bdi dir="ltr">{renderedCell}</bdi>
                             ) : renderedCell}
-                          </CopyContextMenu>
-                        </td>
-                      );
-                    })}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+                {!loading && visibleRows.length === 0 && (
+                  <tr>
+                    <td colSpan={effectiveColumns.length + (selectionEnabled ? 1 : 0)} className="p-6 text-center text-muted-foreground">
+                      {emptyOrError}
+                    </td>
                   </tr>
-                );
-              })}
-              {!loading && visibleRows.length === 0 && (
-                <tr>
-                  <td colSpan={effectiveColumns.length + (selectionEnabled ? 1 : 0)} className="p-6 text-center text-muted-foreground">
-                    {emptyOrError}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-            {footerRows && <tfoot>{footerRows}</tfoot>}
-          </table>
-        </TableShell>
+                )}
+              </tbody>
+              {footerRows && <tfoot>{footerRows}</tfoot>}
+            </table>
+          </TableShell>
+          <DelegatedCopyContextMenu ref={copyMenuRef} />
+        </>
       )}
       {serverMode ? (
         /* شريط الترقيم الموحّد — نفس الصيغة والاتجاه في كل جداول النظام. */
@@ -1140,7 +1034,8 @@ export function DataTable<T, K = string>({
           actions={columnControls}
         />
       ) : (
-        !embedded && (data.length > 0 || columnControls || statusSummary) && (
+        ((!embedded && (data.length > 0 || columnControls || statusSummary)) ||
+          (paginated && table.getPageCount() > 1)) && (
           <WorkspaceStatusBar
             role={paginated && table.getPageCount() > 1 ? "navigation" : "group"}
             aria-label={paginated && table.getPageCount() > 1 ? "ترقيم صفحات الجدول" : "أدوات الجدول"}

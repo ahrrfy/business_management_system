@@ -183,10 +183,11 @@ export default function CustomerStatement() {
       ]
     : [];
 
-  const copyPayload = useMemo(() => {
-    if (!stmt.data || !ledger) return { plain: "", whatsapp: "", tsv: "" };
+  const canCopyStatement = Boolean(stmt.data && ledger);
+  const buildPlainCopy = () => {
+    if (!stmt.data || !ledger) return "";
     const d = stmt.data;
-    const plain = buildStatementMessage({
+    return buildStatementMessage({
       entityName: d.customer.name,
       entityType: "customer",
       currentBalance: d.summary.companyCurrentBalance,
@@ -196,7 +197,11 @@ export default function CustomerStatement() {
       totalPaid: d.summary.totalPaid,
       unpaid: d.summary.unpaid,
     });
-    const whatsapp = formatStatementAsWhatsApp({
+  };
+  const buildWhatsappCopy = () => {
+    if (!stmt.data || !ledger) return "";
+    const d = stmt.data;
+    return formatStatementAsWhatsApp({
       scopeLabel: reportScopeLabel,
       companyCurrentBalance: d.summary.companyCurrentBalance,
       entityName: d.customer.name,
@@ -211,7 +216,11 @@ export default function CustomerStatement() {
       closingBalance: statementClosingBalance(from, to, ledger.closingBalance, d.summary.currentBalance),
       asOfDate: to || undefined,
     });
-    const tsv =
+  };
+  const buildTsvCopy = () => {
+    if (!stmt.data || !ledger) return "";
+    const d = stmt.data;
+    return (
       `${reportScopeLabel}\nرصيد الشركة الحالي (كل الفروع): ${fmt(d.summary.companyCurrentBalance)}\n` +
       formatTableAsTSV(
         ["التاريخ", "المرجع", "البيان", "المنفذ", "مدين", "دائن", "قبل", "الرصيد"],
@@ -225,9 +234,9 @@ export default function CustomerStatement() {
           "قبل": r.balanceBefore,
           "الرصيد": r.balance,
         })),
-      );
-    return { plain, whatsapp, tsv };
-  }, [stmt.data, ledger, from, to, reportScopeLabel]);
+      )
+    );
+  };
 
   const exportStatement = (format?: "csv") => {
     if (!stmt.data || !ledger) return;
@@ -334,16 +343,16 @@ export default function CustomerStatement() {
             )}
             {stmt.data && (
               <CopyAsMenu
-                plain={copyPayload.plain}
-                whatsapp={copyPayload.whatsapp}
-                tsv={copyPayload.tsv}
+                plain={canCopyStatement ? buildPlainCopy : undefined}
+                whatsapp={canCopyStatement ? buildWhatsappCopy : undefined}
+                tsv={canCopyStatement ? buildTsvCopy : undefined}
                 label="نسخ الكشف"
               />
             )}
             {stmt.data && (
               <WhatsAppShare
                 phone={stmt.data.customer.phone}
-                message={copyPayload.plain}
+                message={buildPlainCopy}
                 label="إرسال كشف الحساب"
               />
             )}
@@ -412,7 +421,7 @@ export default function CustomerStatement() {
                 <PartyCommandBar
                   partyType="CUSTOMER"
                   partyName={stmt.data.customer.name}
-                  whatsappMessage={copyPayload.plain}
+                  whatsappMessage={canCopyStatement ? buildPlainCopy : undefined}
                   canWriteVoucher={canWriteVoucher}
                   onOpenQuickVoucher={(t) => setQuickVoucherType(t)}
                   onOpenDossier={() => setDossierCustomerId(customerId)}

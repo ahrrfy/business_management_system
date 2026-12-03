@@ -63,7 +63,6 @@ export function OfflineSyncChip({
     }),
     [utils],
   );
-  const api = useMemo(() => createOfflineReplayApi(routes), [routes]);
   const approvalApi = useCallback(
     (approval: OfflineManagerApproval) =>
       createOfflineReplayApi(routes, approval),
@@ -117,16 +116,46 @@ export function OfflineSyncChip({
   const flushNow = useCallback(
     async (force = false) => {
       if (connectivity.get() !== "online" || currentUserId == null) return;
+      if (!force) {
+        const preSummary = await readOutboxSummary();
+        setSummary(preSummary);
+        if (preSummary.queued <= 0) return;
+      }
       await runSync(async () => {
-        await flushOutbox(api, { force, currentUserId });
+        let replayedCount = 0;
+        const countedApi = createOfflineReplayApi({
+          SALE: async (input) => {
+            const res = await routes.SALE(input);
+            replayedCount += 1;
+            return res;
+          },
+          PRINT_SALE: async (input) => {
+            const res = await routes.PRINT_SALE(input);
+            replayedCount += 1;
+            return res;
+          },
+          RECEPTION: async (input) => {
+            const res = await routes.RECEPTION(input);
+            replayedCount += 1;
+            return res;
+          },
+          RETURN: async (input) => {
+            const res = await routes.RETURN(input);
+            replayedCount += 1;
+            return res;
+          },
+        });
+        await flushOutbox(countedApi, { force, currentUserId });
         refresh();
-        // Cache refresh belongs to its screen; it must not retain the replay lock.
-        void Promise.resolve(utils.catalog.posList.invalidate()).catch(
-          (error) => notify.err(error),
-        );
+        if (replayedCount > 0) {
+          // Cache refresh belongs to its screen; it must not retain the replay lock.
+          void Promise.resolve(utils.catalog.posList.invalidate()).catch(
+            (error) => notify.err(error),
+          );
+        }
       });
     },
-    [api, currentUserId, refresh, runSync, utils],
+    [currentUserId, refresh, routes, runSync, utils],
   );
   const runRow = useCallback(
     (id: string, task: () => Promise<void>) =>
