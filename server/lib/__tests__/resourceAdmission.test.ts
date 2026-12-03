@@ -71,9 +71,9 @@ describe("effective PM2 role wait with real admission", () => {
     vi.resetModules();
     const gate = (await import("../resourceAdmission")).storefrontResourceAdmission();
     expect(gate.policy).toMatchObject({
-      mode: "enforce", maxActiveCost: 18, publicMaxActiveCost: 14,
-      readMaxActiveCost: 12, orderMaxActiveCost: 2, maxQueued: 8,
-      maxQueuedCost: 24, readMaxQueued: 6, readMaxQueuedCost: 20,
+      mode: "enforce", maxActiveCost: 64, publicMaxActiveCost: 14,
+      readMaxActiveCost: 12, orderMaxActiveCost: 2, maxQueued: 32,
+      maxQueuedCost: 96, readMaxQueued: 6, readMaxQueuedCost: 20,
     });
     return gate;
   }

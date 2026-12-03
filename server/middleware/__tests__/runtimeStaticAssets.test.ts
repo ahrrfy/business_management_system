@@ -127,7 +127,9 @@ describe("runtime static assets before load shedding", () => {
     expect(result.status).toBe(200);
     expect(result.body).toEqual(font);
     expect(result.headers["content-type"]).toMatch(/font\/woff2/);
-    expect(result.headers["cache-control"]).toBe("no-cache");
+    expect(result.headers["cache-control"]).toBe(
+      "public, max-age=31536000, immutable",
+    );
   });
 
   it("serves HEAD without bytes even above the critical threshold", async () => {

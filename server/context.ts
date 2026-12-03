@@ -15,8 +15,20 @@ import {
 } from "@shared/atomicPermissions";
 import type { User } from "../drizzle/schema";
 import type { NativeClientId } from "./auth/deviceProof";
+import * as sessionModule from "./auth/session";
 import { getSessionContext } from "./auth/session";
+import * as roleModule from "./services/roleService";
 import { loadActiveCustomRole } from "./services/roleService";
+
+type SessionCacheHooks = {
+  isAuthSessionCacheEnabled?: () => boolean;
+  onAuthSessionCacheInvalidate?: (cb: (userId?: number) => void) => () => void;
+};
+type RoleCacheHooks = {
+  onRolePolicyCacheInvalidate?: (cb: (roleId?: number) => void) => () => void;
+};
+const sessionCacheHooks = sessionModule as unknown as Record<string, unknown> as SessionCacheHooks;
+const roleCacheHooks = roleModule as unknown as Record<string, unknown> as RoleCacheHooks;
 import {
   buildOperationPolicyFromLegacy,
   storedOperationPolicySchema,
@@ -144,6 +156,127 @@ export function normalizeOwnerAuthority(user: AuthUser): AuthUser {
   return user;
 }
 
+const AUTH_POLICY_CACHE_TTL_MS = 20_000;
+const AUTH_POLICY_CACHE_MAX_ENTRIES = 512;
+
+type ResolvedAuthPolicySnapshot = Pick<
+  AuthUser,
+  | "role"
+  | "permissionsOverride"
+  | "persistedPermissionsOverride"
+  | "customRoleLabel"
+  | "customRoleKey"
+  | "customRoleAtomicPermissions"
+  | "roleLockedByInactiveCustomRole"
+  | "resolvedAtomicPermissions"
+  | "resolvedOperationalCaps"
+  | "operationPolicyEnabled"
+  | "roleOperationPolicy"
+  | "inheritedOperationPolicy"
+  | "inheritedOperationPolicyRevision"
+  | "resolvedOperationPolicy"
+  | "courierShellOnly"
+>;
+
+type CachedResolvedAuthPolicy = {
+  at: number;
+  userId: number;
+  customRoleId: number | null;
+  snapshot: ResolvedAuthPolicySnapshot;
+};
+
+const resolvedAuthPolicyCache = new Map<string, CachedResolvedAuthPolicy>();
+let resolvedAuthPolicyEpoch = 0;
+
+const subscribeSessionInvalidate =
+  sessionCacheHooks["onAuthSessionCacheInvalidate"];
+subscribeSessionInvalidate?.((userId) => {
+  resolvedAuthPolicyEpoch += 1;
+  if (userId == null) {
+    resolvedAuthPolicyCache.clear();
+    return;
+  }
+  for (const [key, entry] of Array.from(resolvedAuthPolicyCache.entries())) {
+    if (entry.userId === userId) resolvedAuthPolicyCache.delete(key);
+  }
+});
+
+const subscribeRoleInvalidate = roleCacheHooks["onRolePolicyCacheInvalidate"];
+subscribeRoleInvalidate?.((roleId) => {
+  resolvedAuthPolicyEpoch += 1;
+  if (roleId == null) {
+    resolvedAuthPolicyCache.clear();
+    return;
+  }
+  for (const [key, entry] of Array.from(resolvedAuthPolicyCache.entries())) {
+    if (entry.customRoleId === roleId) resolvedAuthPolicyCache.delete(key);
+  }
+});
+
+function captureResolvedAuthPolicySnapshot(
+  user: AuthUser,
+): ResolvedAuthPolicySnapshot {
+  return {
+    role: user.role,
+    permissionsOverride: user.permissionsOverride
+      ? { ...(user.permissionsOverride as PermissionMap) }
+      : null,
+    persistedPermissionsOverride: user.persistedPermissionsOverride
+      ? { ...user.persistedPermissionsOverride }
+      : null,
+    customRoleLabel: user.customRoleLabel,
+    customRoleKey: user.customRoleKey,
+    customRoleAtomicPermissions: user.customRoleAtomicPermissions
+      ? { ...user.customRoleAtomicPermissions }
+      : user.customRoleAtomicPermissions,
+    roleLockedByInactiveCustomRole: user.roleLockedByInactiveCustomRole,
+    resolvedAtomicPermissions: user.resolvedAtomicPermissions
+      ? { ...user.resolvedAtomicPermissions }
+      : undefined,
+    resolvedOperationalCaps: user.resolvedOperationalCaps
+      ? { ...user.resolvedOperationalCaps }
+      : undefined,
+    operationPolicyEnabled: user.operationPolicyEnabled,
+    roleOperationPolicy: user.roleOperationPolicy,
+    inheritedOperationPolicy: user.inheritedOperationPolicy,
+    inheritedOperationPolicyRevision: user.inheritedOperationPolicyRevision,
+    resolvedOperationPolicy: user.resolvedOperationPolicy,
+    courierShellOnly: user.courierShellOnly,
+  };
+}
+
+function applyResolvedAuthPolicySnapshot(
+  user: AuthUser,
+  snapshot: ResolvedAuthPolicySnapshot,
+): void {
+  user.role = snapshot.role;
+  user.permissionsOverride = snapshot.permissionsOverride
+    ? { ...(snapshot.permissionsOverride as PermissionMap) }
+    : null;
+  user.persistedPermissionsOverride = snapshot.persistedPermissionsOverride
+    ? { ...snapshot.persistedPermissionsOverride }
+    : null;
+  user.customRoleLabel = snapshot.customRoleLabel;
+  user.customRoleKey = snapshot.customRoleKey;
+  user.customRoleAtomicPermissions = snapshot.customRoleAtomicPermissions
+    ? { ...snapshot.customRoleAtomicPermissions }
+    : snapshot.customRoleAtomicPermissions;
+  user.roleLockedByInactiveCustomRole = snapshot.roleLockedByInactiveCustomRole;
+  user.resolvedAtomicPermissions = snapshot.resolvedAtomicPermissions
+    ? { ...snapshot.resolvedAtomicPermissions }
+    : undefined;
+  user.resolvedOperationalCaps = snapshot.resolvedOperationalCaps
+    ? { ...snapshot.resolvedOperationalCaps }
+    : undefined;
+  user.operationPolicyEnabled = snapshot.operationPolicyEnabled;
+  user.roleOperationPolicy = snapshot.roleOperationPolicy;
+  user.inheritedOperationPolicy = snapshot.inheritedOperationPolicy;
+  user.inheritedOperationPolicyRevision =
+    snapshot.inheritedOperationPolicyRevision;
+  user.resolvedOperationPolicy = snapshot.resolvedOperationPolicy;
+  user.courierShellOnly = snapshot.courierShellOnly;
+}
+
 /**
  * يحلّ الدور المخصّص (إن وُجد) إلى آلية الصلاحيات القائمة:
  *  role ← baseRole (للبوّابات الخشنة + قاعدة requireModule)،
@@ -154,6 +287,41 @@ export function normalizeOwnerAuthority(user: AuthUser): AuthUser {
  */
 export async function resolveCustomRole(user: AuthUser): Promise<void> {
   if (!user || typeof user !== "object") return;
+  const checkEnabled = sessionCacheHooks["isAuthSessionCacheEnabled"];
+  const canCache =
+    Boolean(checkEnabled?.()) &&
+    Number.isSafeInteger(user.id) &&
+    user.id > 0;
+  const cacheKey = canCache
+    ? `${user.id}:${user.role ?? ""}:${user.customRoleId ?? "builtin"}:${user.operationPolicyRevision ?? 0}`
+    : "";
+  if (canCache) {
+    const cached = resolvedAuthPolicyCache.get(cacheKey);
+    if (cached && Date.now() - cached.at <= AUTH_POLICY_CACHE_TTL_MS) {
+      resolvedAuthPolicyCache.delete(cacheKey);
+      resolvedAuthPolicyCache.set(cacheKey, cached);
+      applyResolvedAuthPolicySnapshot(user, cached.snapshot);
+      return;
+    }
+  }
+  const startEpoch = resolvedAuthPolicyEpoch;
+  await resolveCustomRoleUncached(user);
+  if (canCache && resolvedAuthPolicyEpoch === startEpoch) {
+    resolvedAuthPolicyCache.delete(cacheKey);
+    resolvedAuthPolicyCache.set(cacheKey, {
+      at: Date.now(),
+      userId: user.id,
+      customRoleId: user.customRoleId ?? null,
+      snapshot: captureResolvedAuthPolicySnapshot(user),
+    });
+    if (resolvedAuthPolicyCache.size > AUTH_POLICY_CACHE_MAX_ENTRIES) {
+      const oldest = resolvedAuthPolicyCache.keys().next().value;
+      if (oldest !== undefined) resolvedAuthPolicyCache.delete(oldest);
+    }
+  }
+}
+
+async function resolveCustomRoleUncached(user: AuthUser): Promise<void> {
   const legacyIndividual = {
     permissionsOverride: user.permissionsOverride as PermissionMap | null,
     atomicPermissions: user.atomicPermissions as AtomicPermissionsMap | null,

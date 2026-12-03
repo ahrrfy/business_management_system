@@ -156,14 +156,29 @@ export function serveStatic(app: Express, distPathOverride?: string) {
 
   // بقية الملفات (index.html, sw.js, manifest, الأيقونات الجذرية) — لا تُخبَّأ طويلاً:
   // index.html و sw.js يجب إعادة التحقّق منهما كي يصل التحديث فور كل نشر.
+  const staticHandlersByRoot = new Map<string, ReturnType<typeof express.static>>();
+  const getRootStaticHandler = (root: string) => {
+    const key = path.resolve(root);
+    let handler = staticHandlersByRoot.get(key);
+    if (!handler) {
+      handler = express.static(key, {
+        // index:false — وإلا قدّم static ملف index.html الخام للجذر `/` قبل معالج حقن SEO أدناه.
+        index: false,
+        setHeaders: (res, filePath) => {
+          res.setHeader(
+            "Cache-Control",
+            filePath.toLowerCase().endsWith(".woff2")
+              ? "public, max-age=31536000, immutable"
+              : "no-cache",
+          );
+        },
+      });
+      staticHandlersByRoot.set(key, handler);
+    }
+    return handler;
+  };
   app.use((req, res, next) =>
-    express.static(runtimePublicRoot(req, distPath), {
-      // index:false — وإلا قدّم static ملف index.html الخام للجذر `/` قبل معالج حقن SEO أدناه.
-      index: false,
-      setHeaders: (res) => {
-        res.setHeader("Cache-Control", "no-cache");
-      },
-    })(req, res, next),
+    getRootStaticHandler(runtimePublicRoot(req, distPath))(req, res, next),
   );
 
   app.use(
