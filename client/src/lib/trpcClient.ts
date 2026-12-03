@@ -8,7 +8,13 @@ import {
   shouldRetryStorefrontCreateOrder,
 } from "@/lib/storefrontRequestPolicy";
 import { trpc } from "@/lib/trpc";
-import { httpBatchLink, httpLink, retryLink, splitLink } from "@trpc/client";
+import {
+  httpBatchLink,
+  httpBatchStreamLink,
+  httpLink,
+  retryLink,
+  splitLink,
+} from "@trpc/client";
 import superjson from "superjson";
 
 /**
@@ -53,6 +59,60 @@ const NON_BATCHED_STOREFRONT_PROCEDURES: ReadonlySet<string> = new Set([
 export function isNonBatchedStorefrontProcedure(path: string): boolean {
   return NON_BATCHED_STOREFRONT_PROCEDURES.has(path);
 }
+
+export type ErpTrpcLane =
+  | "storefront_single"
+  | "storefront_public"
+  | "erp_fast"
+  | "erp_heavy";
+
+const HEAVY_ERP_PROCEDURE_PREFIXES = [
+  "reports.",
+  "offline.",
+  "zakatSadaqah.",
+  "globalSearch.",
+] as const;
+
+const HEAVY_ERP_PROCEDURES: ReadonlySet<string> = new Set([
+  "vouchers.aggregate",
+  "sales.listSummary",
+  "inventory.planningSummary",
+  "inventory.movementsRich",
+  "inventory.lowStock",
+  "workOrders.counts",
+  "delivery.readyForDispatchCount",
+  "delivery.partyBoard",
+  "storeAdmin.orders.counts",
+  "count.mine",
+  "treasury.getCashFlowSeries",
+  "treasury.getKpiTrends",
+  "voucherCategories.unclassifiedOther",
+  "expenses.categories.unclassifiedCount",
+]);
+
+export function isPublicStorefrontProcedure(path: string): boolean {
+  return (
+    path.startsWith("storefront.") ||
+    path.startsWith("recruitment.") ||
+    path === "kiosk.publicBranches"
+  );
+}
+
+export function isHeavyErpProcedure(path: string): boolean {
+  if (HEAVY_ERP_PROCEDURES.has(path)) return true;
+  return HEAVY_ERP_PROCEDURE_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+export function resolveErpTrpcLane(path: string): ErpTrpcLane {
+  if (isNonBatchedStorefrontProcedure(path)) return "storefront_single";
+  if (isPublicStorefrontProcedure(path)) return "storefront_public";
+  if (isHeavyErpProcedure(path)) return "erp_heavy";
+  return "erp_fast";
+}
+
+const MAX_TRPC_URL_LENGTH = 2_083;
+const FAST_LANE_MAX_BATCH_ITEMS = 10;
+const HEAVY_LANE_MAX_BATCH_ITEMS = 6;
 
 /** ناقل tRPC الواحد للمتصفح؛ مفصول عن نقطة الرسم كي يُختبر بعقد HTTP حقيقي. */
 export function createErpTrpcClient(
@@ -119,7 +179,27 @@ export function createErpTrpcClient(
       splitLink({
         condition: (op) => isNonBatchedStorefrontProcedure(op.path),
         true: httpLink(sharedHttpOptions),
-        false: httpBatchLink(sharedHttpOptions),
+        false: splitLink({
+          condition: (op) => isPublicStorefrontProcedure(op.path),
+          true: httpBatchLink({
+            ...sharedHttpOptions,
+            maxURLLength: MAX_TRPC_URL_LENGTH,
+            maxItems: FAST_LANE_MAX_BATCH_ITEMS,
+          }),
+          false: splitLink({
+            condition: (op) => isHeavyErpProcedure(op.path),
+            true: httpBatchStreamLink({
+              ...sharedHttpOptions,
+              maxURLLength: MAX_TRPC_URL_LENGTH,
+              maxItems: HEAVY_LANE_MAX_BATCH_ITEMS,
+            }),
+            false: httpBatchStreamLink({
+              ...sharedHttpOptions,
+              maxURLLength: MAX_TRPC_URL_LENGTH,
+              maxItems: FAST_LANE_MAX_BATCH_ITEMS,
+            }),
+          }),
+        }),
       }),
     ],
   });

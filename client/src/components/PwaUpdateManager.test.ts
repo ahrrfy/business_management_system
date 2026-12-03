@@ -10,6 +10,7 @@ import {
   requestStorefrontPersistence,
   requiresStorefrontPersistence,
   resolveWaitingWorkerVersion,
+  scheduleDeferredSwRegistration,
   shouldAutoApplyWaitingVersion,
   shouldClearPwaAutoAttempt,
   shouldReloadAfterActivationTimeout,
@@ -380,6 +381,59 @@ describe("storefront save handshake", () => {
     const result = requestStorefrontPersistence(target);
     expect(result).toEqual({ attempted: 1, ok: true, inFlight: true });
     expect(automaticStorefrontPersistenceIsSafe(result)).toBe(false);
+  });
+});
+
+describe("deferred SW registration scheduling", () => {
+  it("waits for window.load then schedules via requestIdleCallback", () => {
+    const start = vi.fn();
+    let onLoad: (() => void) | null = null;
+    let idleCb: (() => void) | null = null;
+    const cancelIdle = vi.fn();
+
+    scheduleDeferredSwRegistration(start, {
+      readyState: "loading",
+      addLoadListener: (cb) => {
+        onLoad = cb;
+      },
+      removeLoadListener: vi.fn(),
+      requestIdleCallback: (cb, opts) => {
+        expect(opts?.timeout).toBe(2_500);
+        idleCb = cb;
+        return 42;
+      },
+      cancelIdleCallback: cancelIdle,
+    });
+
+    expect(start).not.toHaveBeenCalled();
+    expect(idleCb).toBeNull();
+    onLoad!();
+    expect(start).not.toHaveBeenCalled();
+    expect(idleCb).toBeTypeOf("function");
+    idleCb!();
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it("falls back to setTimeout when requestIdleCallback is unavailable and cleans up on cancel", () => {
+    const start = vi.fn();
+    let timerCb: (() => void) | null = null;
+    const clearTimer = vi.fn();
+
+    const cancel = scheduleDeferredSwRegistration(start, {
+      readyState: "complete",
+      setTimeoutFn: (cb, ms) => {
+        expect(ms).toBe(1_200);
+        timerCb = cb;
+        return 99;
+      },
+      clearTimeoutFn: clearTimer,
+    });
+
+    expect(timerCb).toBeTypeOf("function");
+    cancel();
+    expect(clearTimer).toHaveBeenCalledWith(99);
+    timerCb!();
+    expect(start).not.toHaveBeenCalled();
   });
 });
 
