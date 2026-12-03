@@ -20,7 +20,6 @@ import re
 import secrets
 import stat
 import subprocess
-from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 CORE_TABLE_REQUIRED_MEDIA_COLUMNS: Dict[str, Tuple[str, ...]] = {
@@ -431,11 +430,104 @@ class MySQLCliSocketConnection:
     def begin_consistent_snapshot_transaction(self) -> None:
         return None
 
+    @staticmethod
+    def _format_cli_param(val: Any) -> str:
+        if val is None:
+            return "NULL"
+        if isinstance(val, bool):
+            return "1" if val else "0"
+        if isinstance(val, int):
+            return str(val)
+        if isinstance(val, float):
+            if val != val or val in (float("inf"), float("-inf")):
+                raise ValueError(f"Non-finite float SQL parameter: {val!r}")
+            return repr(val)
+        if isinstance(val, (bytes, bytearray, memoryview)):
+            return f"X'{bytes(val).hex()}'"
+        if isinstance(val, str):
+            raw_hex = val.encode("utf-8", errors="strict").hex()
+            return f"CONVERT(X'{raw_hex}' USING utf8mb4)"
+        raw_hex = str(val).encode("utf-8", errors="strict").hex()
+        return f"CONVERT(X'{raw_hex}' USING utf8mb4)"
+
+    @classmethod
+    def _interpolate_sql_params(cls, sql: str, params: Sequence[Any]) -> str:
+        if not params:
+            return sql
+        out: List[str] = []
+        param_idx = 0
+        i = 0
+        n = len(sql)
+        in_single = False
+        in_double = False
+        in_backtick = False
+        while i < n:
+            ch = sql[i]
+            if in_single:
+                out.append(ch)
+                if ch == "\\" and i + 1 < n:
+                    i += 1
+                    out.append(sql[i])
+                elif ch == "'":
+                    if i + 1 < n and sql[i + 1] == "'":
+                        i += 1
+                        out.append(sql[i])
+                    else:
+                        in_single = False
+                i += 1
+                continue
+            if in_double:
+                out.append(ch)
+                if ch == "\\" and i + 1 < n:
+                    i += 1
+                    out.append(sql[i])
+                elif ch == '"':
+                    in_double = False
+                i += 1
+                continue
+            if in_backtick:
+                out.append(ch)
+                if ch == "`":
+                    in_backtick = False
+                i += 1
+                continue
+
+            if ch == "'":
+                in_single = True
+                out.append(ch)
+                i += 1
+            elif ch == '"':
+                in_double = True
+                out.append(ch)
+                i += 1
+            elif ch == "`":
+                in_backtick = True
+                out.append(ch)
+                i += 1
+            elif ch == "%" and i + 1 < n and sql[i + 1] == "s":
+                if param_idx >= len(params):
+                    raise ValueError("Not enough SQL parameters for placeholders")
+                out.append(cls._format_cli_param(params[param_idx]))
+                param_idx += 1
+                i += 2
+            elif ch == "?":
+                if param_idx >= len(params):
+                    raise ValueError("Not enough SQL parameters for placeholders")
+                out.append(cls._format_cli_param(params[param_idx]))
+                param_idx += 1
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+
+        if param_idx != len(params):
+            raise ValueError(f"Unused SQL parameters: consumed {param_idx} of {len(params)}")
+        return "".join(out)
+
     def query(self, sql: str, params: Tuple[Any, ...] = ()) -> List[Dict[str, Any]]:
         if self._closed:
             raise RuntimeError("MySQLCliSocketConnection is closed")
-        if params:
-            raise RuntimeError("Parameterized queries require pymysql driver")
+        rendered_sql = self._interpolate_sql_params(sql, params) if params else sql
         env = dict(os.environ)
         if self.password:
             env["MYSQL_PWD"] = self.password
@@ -449,7 +541,7 @@ class MySQLCliSocketConnection:
             "--default-character-set=utf8mb4",
             self.database,
             "-e",
-            f"SET SESSION TRANSACTION READ ONLY; {sql}",
+            f"SET SESSION TRANSACTION READ ONLY; {rendered_sql}",
         ]
         proc = subprocess.run(cmd, env=env, capture_output=True, text=True, check=True, timeout=30)
         lines = [ln for ln in proc.stdout.splitlines() if ln != ""]
@@ -640,27 +732,285 @@ class StorageClassificationAuditor:
 
         return result
 
+    _MANAGED_OBJECT_KEY_RE = re.compile(
+        r"^single/(?:studio|storefront-customizer)/[A-Za-z0-9._/-]+/[A-Fa-f0-9]{64}\.[A-Za-z0-9]+$"
+    )
+
+    _URL_BEARING_MEDIA_COLUMNS: Tuple[Tuple[str, str], ...] = (
+        ("receipts", "attachmentUrl"),
+        ("suppliers", "agreementAttachmentUrl"),
+        ("consignmentNotes", "attachmentUrl"),
+        ("stockAdjustmentRequests", "attachmentUrl"),
+        ("deliveryCompanyStatements", "attachmentUrl"),
+        ("workOrders", "paymentReceiptUrl"),
+        ("workOrderImages", "url"),
+        ("assetDocuments", "dataUrl"),
+        ("deliveryCodWriteOffRequests", "attachmentUrl"),
+        ("accrualCorrectionRequests", "attachmentUrl"),
+        ("payrollRemittanceRequests", "supportingDocumentUrl"),
+        ("deliveryRemittances", "statementAttachmentUrl"),
+        ("storeBanners", "imageUrl"),
+        ("storeBanners", "mobileImageUrl"),
+        ("productImages", "url"),
+    )
+
+    @classmethod
+    def _classify_media_string(
+        cls,
+        raw_val: str,
+        static_root: Optional[str],
+        rel_cache: Dict[str, Tuple[bool, Dict[str, Any]]],
+    ) -> Tuple[str, Optional[str], Optional[Dict[str, Any]]]:
+        s = raw_val.strip()
+        if not s:
+            return "EMPTY", None, None
+        lower = s.lower()
+        if lower.startswith("data:"):
+            return "DATA_URL", None, None
+        if cls._MANAGED_OBJECT_KEY_RE.match(s):
+            return "MANAGED_KEY", None, None
+        if lower.startswith(("http://", "https://", "//")):
+            return "EXTERNAL", s, None
+        clean_rel = s.split("?", 1)[0].split("#", 1)[0].strip()
+        if not clean_rel:
+            return "UNVERIFIED_RELATIVE", s, None
+        norm_rel = clean_rel.lstrip("/")
+        if norm_rel not in rel_cache:
+            ok_rel, _rsn, meta = verify_relative_app_path_under_static_root(static_root, norm_rel)
+            rel_cache[norm_rel] = (ok_rel, meta)
+        ok_cached, meta_cached = rel_cache[norm_rel]
+        if ok_cached:
+            return "VERIFIED_RELATIVE", norm_rel, meta_cached
+        return "UNVERIFIED_RELATIVE", norm_rel, None
+
+    def _validate_inline_data_url(
+        self,
+        data_url: str,
+        table: str,
+        row_id: Any,
+        column: str,
+    ) -> Optional[Dict[str, Any]]:
+        if callable(self.inline_validator):
+            try:
+                res = self.inline_validator(data_url)
+                if isinstance(res, tuple) and len(res) >= 1:
+                    if bool(res[0]):
+                        return None
+                    reason = str(res[1]) if len(res) > 1 else "INLINE_VALIDATOR_REJECTED"
+                    return {
+                        "category": "INVALID_INLINE_JSON_DATA_URL",
+                        "table": table,
+                        "rowId": row_id,
+                        "column": column,
+                        "reason": reason,
+                    }
+                if isinstance(res, dict):
+                    if res.get("valid") is True or res.get("ok") is True:
+                        return None
+                    return {
+                        "category": "INVALID_INLINE_JSON_DATA_URL",
+                        "table": table,
+                        "rowId": row_id,
+                        "column": column,
+                        "reason": str(res.get("reason") or res.get("error") or "INLINE_VALIDATOR_REJECTED"),
+                    }
+            except Exception as exc:
+                return {
+                    "category": "INVALID_INLINE_JSON_DATA_URL",
+                    "table": table,
+                    "rowId": row_id,
+                    "column": column,
+                    "reason": f"INLINE_VALIDATOR_ERROR:{exc}",
+                }
+
+        if ";base64," not in data_url:
+            return {
+                "category": "INVALID_INLINE_JSON_DATA_URL",
+                "table": table,
+                "rowId": row_id,
+                "column": column,
+                "reason": "MISSING_BASE64_DELIMITER",
+            }
+        return None
+
+    def _walk_json_media_values(
+        self,
+        node: Any,
+        table: str,
+        row_id: Any,
+        column: str,
+        rel_cache: Dict[str, Tuple[bool, Dict[str, Any]]],
+        counters: Dict[str, Any],
+    ) -> None:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if isinstance(v, str):
+                    s = v.strip()
+                    if s.lower().startswith("data:"):
+                        counters["inline_audited"] += 1
+                        disc = self._validate_inline_data_url(s, table, row_id, column)
+                        if disc is not None:
+                            counters["inline_discs"].append(disc)
+                    elif k in (
+                        "url",
+                        "imageUrl",
+                        "mobileImageUrl",
+                        "attachmentUrl",
+                        "dataUrl",
+                        "previewUrl",
+                        "logoUrl",
+                        "assetUrl",
+                    ) or s.lower().startswith(("http://", "https://", "//", "/uploads/", "/media/")):
+                        kind, norm_rel, meta = self._classify_media_string(s, self.static_root, rel_cache)
+                        if kind == "EXTERNAL":
+                            counters["ext_count"] += 1
+                        elif kind == "VERIFIED_RELATIVE" and norm_rel and meta:
+                            counters["rel_count"] += 1
+                            counters["verified_rel_count"] += 1
+                            counters["verified_rel_details"][norm_rel] = meta
+                        elif kind == "UNVERIFIED_RELATIVE":
+                            counters["rel_count"] += 1
+                            counters["unverified_rel_count"] += 1
+                elif isinstance(v, (dict, list)):
+                    self._walk_json_media_values(v, table, row_id, column, rel_cache, counters)
+        elif isinstance(node, list):
+            for item in node:
+                if isinstance(item, (dict, list)):
+                    self._walk_json_media_values(item, table, row_id, column, rel_cache, counters)
+
+    def _audit_urls_and_inline_json(
+        self,
+        existing_tables: Set[str],
+        db_references: Optional[Dict[str, Any]],
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        rel_cache: Dict[str, Tuple[bool, Dict[str, Any]]] = {}
+        counters: Dict[str, Any] = {
+            "ext_count": 0,
+            "rel_count": 0,
+            "verified_rel_count": 0,
+            "unverified_rel_count": 0,
+            "verified_rel_details": {},
+            "inline_audited": 0,
+            "inline_discs": [],
+            "corrupted_json_discs": [],
+        }
+
+        if isinstance(db_references, dict):
+            for ref_key in db_references.keys():
+                if not isinstance(ref_key, str):
+                    continue
+                kind, norm_rel, meta = self._classify_media_string(ref_key, self.static_root, rel_cache)
+                if kind == "EXTERNAL":
+                    counters["ext_count"] += 1
+                elif kind == "VERIFIED_RELATIVE" and norm_rel and meta:
+                    counters["rel_count"] += 1
+                    counters["verified_rel_count"] += 1
+                    counters["verified_rel_details"][norm_rel] = meta
+                elif kind == "UNVERIFIED_RELATIVE":
+                    counters["rel_count"] += 1
+                    counters["unverified_rel_count"] += 1
+
+        for tbl, col in self._URL_BEARING_MEDIA_COLUMNS:
+            if tbl not in existing_tables:
+                continue
+            cols = set(self.adapter.get_table_columns(tbl) or ())
+            if col not in cols:
+                continue
+            id_expr = "id" if "id" in cols else "NULL"
+            where_sql = f"{_quote_ident(col)} IS NOT NULL AND {_quote_ident(col)} != ''"
+            if tbl == "productImages" and col == "url" and "objectKey" in cols:
+                where_sql = f"objectKey IS NULL AND {_quote_ident(col)} IS NOT NULL AND {_quote_ident(col)} != ''"
+            for row in keyset_paginate_rows(
+                self.adapter,
+                tbl,
+                f"{id_expr} AS row_id, {_quote_ident(col)} AS media_val",
+                where_sql=where_sql,
+            ):
+                val = row.get("media_val")
+                if not isinstance(val, str) or not val.strip():
+                    continue
+                kind, norm_rel, meta = self._classify_media_string(val, self.static_root, rel_cache)
+                if kind == "EXTERNAL":
+                    counters["ext_count"] += 1
+                elif kind == "VERIFIED_RELATIVE" and norm_rel and meta:
+                    counters["rel_count"] += 1
+                    counters["verified_rel_count"] += 1
+                    counters["verified_rel_details"][norm_rel] = meta
+                elif kind == "UNVERIFIED_RELATIVE":
+                    counters["rel_count"] += 1
+                    counters["unverified_rel_count"] += 1
+
+        if "onlineOrderItems" in existing_tables:
+            ooi_cols = set(self.adapter.get_table_columns("onlineOrderItems") or ())
+            if "customizationSnapshot" in ooi_cols:
+                id_expr = "id" if "id" in ooi_cols else "NULL"
+                for row in keyset_paginate_rows(
+                    self.adapter,
+                    "onlineOrderItems",
+                    f"{id_expr} AS row_id, customizationSnapshot AS snap_val",
+                    where_sql="customizationSnapshot IS NOT NULL",
+                ):
+                    snap_val = row.get("snap_val")
+                    if snap_val is None or snap_val == "" or snap_val == b"":
+                        continue
+                    ok_json, parsed, json_err = strict_parse_media_json(snap_val, allowed_root_types=(dict, list))
+                    if not ok_json:
+                        counters["corrupted_json_discs"].append(
+                            {
+                                "category": "CORRUPTED_MEDIA_JSON_UNVERIFIED",
+                                "table": "onlineOrderItems",
+                                "rowId": row.get("row_id"),
+                                "column": "customizationSnapshot",
+                                "errorType": "CORRUPTED_MEDIA_JSON_UNVERIFIED",
+                                "reason": f"CORRUPTED_MEDIA_JSON_UNVERIFIED: {json_err}",
+                            }
+                        )
+                        continue
+                    self._walk_json_media_values(
+                        parsed,
+                        "onlineOrderItems",
+                        row.get("row_id"),
+                        "customizationSnapshot",
+                        rel_cache,
+                        counters,
+                    )
+
+        offline_guaranteed = bool(
+            counters["ext_count"] == 0
+            and counters["unverified_rel_count"] == 0
+            and counters["verified_rel_count"] == counters["rel_count"]
+            and len(counters["corrupted_json_discs"]) == 0
+            and len(counters["inline_discs"]) == 0
+        )
+
+        ext_and_rel = {
+            "external_http_https_count": counters["ext_count"],
+            "relative_app_path_count": counters["rel_count"],
+            "verified_relative_app_path_count": counters["verified_rel_count"],
+            "unverified_relative_app_path_count": counters["unverified_rel_count"],
+            "verified_relative_path_details": counters["verified_rel_details"],
+            "offline_availability_guaranteed": offline_guaranteed,
+        }
+        inline_json = {
+            "audited": counters["inline_audited"],
+            "discrepancies": counters["inline_discs"],
+            "corrupted_json_discrepancies": counters["corrupted_json_discs"],
+        }
+        return ext_and_rel, inline_json
+
     def audit(self, db_references: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         existing_tables = set(self.adapter.get_existing_tables() or ())
         schema_cov = self._audit_schema_coverage(existing_tables)
         in_db_blobs = self._audit_in_db_blobs(existing_tables)
+        ext_and_rel, inline_json = self._audit_urls_and_inline_json(existing_tables, db_references)
+        if not schema_cov.get("schema_complete"):
+            ext_and_rel["offline_availability_guaranteed"] = False
 
         return {
             "erp_schema_coverage": schema_cov,
-            "external_and_relative_urls": {
-                "external_http_https_count": 0,
-                "relative_app_path_count": 0,
-                "verified_relative_app_path_count": 0,
-                "unverified_relative_app_path_count": 0,
-                "verified_relative_path_details": {},
-                "offline_availability_guaranteed": True,
-            },
+            "external_and_relative_urls": ext_and_rel,
             "in_db_mediumblob_and_bytes": in_db_blobs,
-            "inline_json_data_urls": {
-                "audited": 0,
-                "discrepancies": [],
-                "corrupted_json_discrepancies": [],
-            },
+            "inline_json_data_urls": inline_json,
         }
 
 
@@ -863,10 +1213,10 @@ class MediaAuditTrustAndContract:
         raise RuntimeError("Ed25519 gate receipt signing is disabled without configured trust keys")
 
 
-@dataclass
 class PinnedEntrypointHandle:
-    fd: int
-    path: str
+    def __init__(self, fd: int, path: str) -> None:
+        self.fd = fd
+        self.path = path
 
     def close(self) -> None:
         if self.fd >= 0:

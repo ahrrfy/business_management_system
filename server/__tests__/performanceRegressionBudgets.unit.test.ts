@@ -129,6 +129,29 @@ describe("P0–P3 Automated Performance Regression Budgets", () => {
       const customMe = await customCaller.auth.me();
       expect(customMe?.operationPolicyEnabled).toBe(true);
       expect(customMe?.resolvedOperationPolicy).toEqual(customRolePolicy);
+
+      const legacyCustomRolePolicy = {
+        version: 1 as const,
+        grants: { "operation.sales.returnCreate": false },
+        dataVisibility: { purchaseCost: false, profitMargin: false },
+      };
+      const legacyCustomCaller = appRouter.createCaller(
+        makeCallerCtx({
+          id: 4,
+          name: "Legacy Custom Role Staff",
+          email: "legacy-custom@example.com",
+          role: "cashier",
+          isOwner: false,
+          branchId: 1,
+          customRoleId: 9,
+          operationPolicyEnabled: false,
+          resolvedOperationPolicy: legacyCustomRolePolicy,
+        }),
+      );
+
+      const legacyCustomMe = await legacyCustomCaller.auth.me();
+      expect(legacyCustomMe?.operationPolicyEnabled).toBe(false);
+      expect(legacyCustomMe?.resolvedOperationPolicy).toEqual(legacyCustomRolePolicy);
     });
   });
 
