@@ -104,13 +104,15 @@ export function InvoiceWorkOrderSection({
   const canReadWorkOrders = canUserReadModule(user, "workorders");
   const rawCustomization =
     wo?.customizationText?.trim() || firstSpec?.customizationText?.trim() || null;
+  const firstCapture = (m: RegExpMatchArray | null | undefined) =>
+    (m?.[1] ?? m?.[2])?.trim() || null;
   const dimChip =
     firstSpec?.dimensionsLabel ||
-    rawCustomization?.match(/\[(?:المقاس|الأبعاد|القياس)\]\s*([^\n]+)|\[(?:المقاس|الأبعاد|القياس)\s*:\s*([^\]]+)\]/)?.[1]?.trim() ||
+    firstCapture(rawCustomization?.match(/\[(?:المقاس|الأبعاد|القياس)\]\s*([^\n]+)|\[(?:المقاس|الأبعاد|القياس)\s*:\s*([^\]]+)\]/)) ||
     null;
   const mediaChip =
     firstSpec?.mediaName ||
-    rawCustomization?.match(/\[(?:الخامة|الوسيط)\]\s*([^\n]+)|\[(?:الخامة|الوسيط)\s*:\s*([^\]]+)\]/)?.[1]?.trim() ||
+    firstCapture(rawCustomization?.match(/\[(?:الخامة|الوسيط)\]\s*([^\n]+)|\[(?:الخامة|الوسيط)\s*:\s*([^\]]+)\]/)) ||
     null;
 
   return (

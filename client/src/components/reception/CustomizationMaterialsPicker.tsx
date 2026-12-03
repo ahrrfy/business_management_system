@@ -50,6 +50,12 @@ export function CustomizationMaterialsPicker({
         baseQuantity: nextQty,
         quantity: String(nextQty),
       };
+      // أسقط مسودة الإدخال القديمة كي يعرض الحقل الكمية المزادة فعلياً لا آخر ما كُتب.
+      setQtyDrafts((drafts) => {
+        if (!(cand.variantId in drafts)) return drafts;
+        const { [cand.variantId]: _stale, ...rest } = drafts;
+        return rest;
+      });
       onChange(next);
     } else {
       onChange([
