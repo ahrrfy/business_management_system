@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, gte, inArray, lt } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import {
   accountingEntries,
   branches,
@@ -111,7 +111,7 @@ export async function getCashRemediationDryRun(
           partyId: receipts.partyId,
           counterpartyName: receipts.counterpartyName,
           description: receipts.description,
-          attachmentUrl: receipts.attachmentUrl,
+          attachmentUrl: sql<string | null>`CASE WHEN ${receipts.attachmentUrl} IS NOT NULL AND ${receipts.attachmentUrl} <> '' THEN '[present]' ELSE NULL END`,
           status: receipts.status,
           approvalStatus: receipts.approvalStatus,
           createdBy: receipts.createdBy,

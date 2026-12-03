@@ -573,6 +573,37 @@ export function DataTable<T, K = string>({
   }
 
   const visibleRows = table.getRowModel().rows;
+  const UNBOUNDED_WINDOW_STEP = 100;
+  const shouldWindowUnbounded = !serverMode && !paginated && visibleRows.length > UNBOUNDED_WINDOW_STEP;
+  const [unboundedRenderLimit, setUnboundedRenderLimit] = useState(UNBOUNDED_WINDOW_STEP);
+  const windowSentinelRef = useRef<HTMLTableRowElement | HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setUnboundedRenderLimit(UNBOUNDED_WINDOW_STEP);
+  }, [data, globalFilter, effectiveSorting]);
+
+  const renderedRows = shouldWindowUnbounded
+    ? visibleRows.slice(0, unboundedRenderLimit)
+    : visibleRows;
+  const hasMoreWindowedRows = shouldWindowUnbounded && renderedRows.length < visibleRows.length;
+
+  useEffect(() => {
+    if (!hasMoreWindowedRows || typeof IntersectionObserver === "undefined") return;
+    const node = windowSentinelRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setUnboundedRenderLimit((prev) =>
+            Math.min(visibleRows.length, prev + UNBOUNDED_WINDOW_STEP),
+          );
+        }
+      },
+      { rootMargin: "320px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMoreWindowedRows, visibleRows.length, unboundedRenderLimit]);
 
   /**
    * صدق الخطأ: ما يُعرَض حين لا صفوف — رسالةُ الفشل الحقيقية (بزرّ إعادة) إن فشل الجلب،
@@ -844,7 +875,7 @@ export function DataTable<T, K = string>({
               <Skeleton className="h-9 w-full" />
             </div>
           ))}
-          {!loading && visibleRows.map((row, idx) => (
+          {!loading && renderedRows.map((row, idx) => (
             <div key={row.id}>
               {mobileCardRenderer(row.original, idx)}
               {operation && (
@@ -857,6 +888,24 @@ export function DataTable<T, K = string>({
               )}
             </div>
           ))}
+          {!loading && hasMoreWindowedRows && (
+            <div
+              ref={(el) => {
+                windowSentinelRef.current = el;
+              }}
+              className="flex items-center justify-center gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-xs text-muted-foreground"
+            >
+              <span>يُعرض {renderedRows.length} من {visibleRows.length}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setUnboundedRenderLimit(visibleRows.length)}
+              >
+                عرض الكل
+              </Button>
+            </div>
+          )}
           {!loading && visibleRows.length === 0 && (
             <div className="p-8 text-center text-muted-foreground text-sm bg-card border border-border/60 rounded-xl">
               {emptyOrError}
@@ -926,7 +975,7 @@ export function DataTable<T, K = string>({
                 {loading && (
                   <TableSkeleton rows={8} cols={effectiveColumns.length + (selectionEnabled ? 1 : 0)} />
                 )}
-                {!loading && visibleRows.map((row, rowIndex) => {
+                {!loading && renderedRows.map((row, rowIndex) => {
                   const id = selectionEnabled ? visibleIds[rowIndex] : undefined;
                   const isSelected = selectionEnabled && selection!.isSelected(id as K);
                   const customRowClass = getRowClassName?.(row.original);
@@ -999,6 +1048,31 @@ export function DataTable<T, K = string>({
                     </tr>
                   );
                 })}
+                {!loading && hasMoreWindowedRows && (
+                  <tr
+                    ref={(el) => {
+                      windowSentinelRef.current = el;
+                    }}
+                    data-testid="datatable-window-sentinel"
+                  >
+                    <td
+                      colSpan={effectiveColumns.length + (selectionEnabled ? 1 : 0)}
+                      className="border-b border-border/55 bg-muted/20 px-3 py-2 text-center text-xs text-muted-foreground"
+                    >
+                      <div className="inline-flex items-center gap-2">
+                        <span>يُعرض {renderedRows.length} من {visibleRows.length}</span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setUnboundedRenderLimit(visibleRows.length)}
+                        >
+                          عرض الكل
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                )}
                 {!loading && visibleRows.length === 0 && (
                   <tr>
                     <td colSpan={effectiveColumns.length + (selectionEnabled ? 1 : 0)} className="p-6 text-center text-muted-foreground">

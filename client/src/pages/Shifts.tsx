@@ -31,6 +31,7 @@ import { printCashDropReceipt } from "@/lib/printing/cashierLifecycleReceipts";
 import { printShiftClose } from "@/lib/printing/print";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { fetchAllPaged } from "@/lib/fetchAllRows";
+import { keepPreviousData } from "@tanstack/react-query";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { paymentMethodLabel } from "@/lib/paymentMethod";
@@ -156,7 +157,10 @@ export default function Shifts() {
     to: dateTo || undefined,
     limit: PAGE,
     offset: page * PAGE,
-  }, { enabled: treasuryOperationAllowed(me.data, "shifts.list", true) });
+  }, {
+    enabled: treasuryOperationAllowed(me.data, "shifts.list", true),
+    placeholderData: keepPreviousData,
+  });
   const fundingRequestsQ = trpc.shifts.fundingRequests.useQuery();
 
   const rows = list.data?.rows ?? [];

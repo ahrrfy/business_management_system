@@ -613,6 +613,26 @@ describe("Track 1 schema, treasury, and SQL hot-path optimizations", () => {
       expect(executedSql.some((s) => s.includes("r.cashBucket = 'TREASURY'"))).toBe(
         false,
       );
+      // Shift-funding exclusion must use materialized CTE + anti-join, never correlated NOT EXISTS
+      expect(executedSql.some((s) => s.includes("WITH sf_out AS"))).toBe(true);
+      expect(executedSql.some((s) => s.includes("AND sf_out.reqId IS NULL"))).toBe(true);
+      expect(executedSql.some((s) => s.includes("AND NOT ("))).toBe(false);
+    });
+
+    it("enforces online ALGORITHM=INPLACE, LOCK=NONE and covering-index guards in 0440", () => {
+      const sql0440 = readFileSync(
+        "drizzle/migrations/0440_drop_redundant_prefix_indexes.sql",
+        "utf8",
+      );
+      const blocks = sql0440
+        .split(/-->\s*statement-breakpoint/g)
+        .map((b) => b.trim())
+        .filter(Boolean);
+      expect(blocks.length).toBe(17);
+      for (const block of blocks) {
+        expect(block).toContain("ALGORITHM=INPLACE, LOCK=NONE");
+        expect(block).toContain("AND EXISTS(SELECT 1 FROM information_schema.STATISTICS");
+      }
     });
   });
 });

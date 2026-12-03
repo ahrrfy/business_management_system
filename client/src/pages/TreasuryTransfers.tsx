@@ -21,6 +21,7 @@ import {
   Plus,
   ArrowRight,
 } from "lucide-react";
+import { keepPreviousData } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { treasuryOperationAllowed } from "@/lib/treasuryOperationAccess";
 import { Link } from "wouter";
@@ -109,7 +110,10 @@ export default function TreasuryTransfers() {
     status: status || undefined,
     limit: PAGE + 1,
     offset: page * PAGE,
-  }, { enabled: canList });
+  }, {
+    enabled: canList,
+    placeholderData: keepPreviousData,
+  });
   const rows = ((list.data ?? []) as TransferRow[]).slice(0, PAGE);
   const hasMore = (list.data?.length ?? 0) > PAGE;
   useEffect(() => {
@@ -544,7 +548,7 @@ export default function TreasuryTransfers() {
             <Button
               variant="outline"
               size="sm"
-              disabled={page === 0}
+              disabled={page === 0 || list.isFetching}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
             >
               السابق
@@ -552,7 +556,7 @@ export default function TreasuryTransfers() {
             <Button
               variant="outline"
               size="sm"
-              disabled={!hasMore}
+              disabled={!hasMore || list.isFetching}
               onClick={() => setPage((p) => p + 1)}
             >
               التالي

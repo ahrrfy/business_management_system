@@ -1599,7 +1599,7 @@ export const inventoryMovements = mysqlTable(
   },
   (table) => ({
     variantIdx: index("idx_move_variant").on(table.variantId),
-    branchIdx: index("idx_move_branch").on(table.branchId),
+    // ملاحظة: idx_move_branch حُذف في 0440 — بادئة مكرّرة من idx_move_branch_date و idx_move_branch_variant_type.
     typeIdx: index("idx_move_type").on(table.movementType),
     refIdx: index("idx_move_ref").on(table.referenceType, table.referenceId),
     docNumIdx: index("idx_move_doc_number").on(table.documentNumber),
@@ -2344,12 +2344,7 @@ export const invoices = mysqlTable(
     updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   },
   (table) => ({
-    numberIdx: index("idx_invoice_number").on(table.invoiceNumber),
-    branchIdx: index("idx_invoice_branch").on(table.branchId),
-    customerIdx: index("idx_invoice_customer").on(table.customerId),
-    dateIdx: index("idx_invoice_date").on(table.invoiceDate),
-    statusIdx: index("idx_invoice_status").on(table.status),
-    sourceIdx: index("idx_invoice_source").on(table.sourceType),
+    // ملاحظة: الفهارس المفردة الستة (number/branch/customer/date/status/source) حُذفت في 0440 لأنها بادئات مكرّرة من الفهارس المركّبة/الفريدة أدناه.
     // تصحيح الفاتورة (0168): بحث نسب التصحيح (الأصل↔المصحّحة) بلا مسحٍ كامل.
     correctionOfIdx: index("idx_invoice_correction_of").on(
       table.correctionOfInvoiceId,
@@ -3433,15 +3428,11 @@ export const receipts = mysqlTable(
     ),
   },
   (table) => ({
-    invoiceIdx: index("idx_receipt_invoice").on(table.invoiceId),
+    // ملاحظة: idx_receipt_invoice و idx_receipt_branch و idx_receipt_voucher و idx_receipt_shift حُذفت في 0440 كبادئات مكرّرة.
     workOrderIdx: index("idx_receipt_wo").on(table.workOrderId),
     reservationIdx: index("idx_receipt_reservation").on(table.reservationId),
-    branchIdx: index("idx_receipt_branch").on(table.branchId),
     dateIdx: index("idx_receipt_date").on(table.createdAt),
-    voucherIdx: index("idx_receipt_voucher").on(table.voucherNumber),
     partyIdx: index("idx_receipt_party").on(table.partyType, table.partyId),
-    // G11 (١٩/٦/٢٦): فهرس shiftId حرج — Z-report لكل إغلاق وردية كان full scan على آلاف الإيصالات يومياً.
-    shiftIdx: index("idx_receipt_shift").on(table.shiftId),
     // S0 (٢٩/٦/٢٦): فهرس أُنشئ في 0013 على عمود `bucketId` ثم أسقطه 0017 (حذف نظام دلاء النقد) ⇒ بقي مفقوداً.
     // يُعاد على `cashBucket` عبر هجرة 0030 اليدوية. (snapshot مجمَّد عند 0019 ⇒ لا db:generate — توثيق فقط.)
     bucketStatusIdx: index("idx_receipt_bucket_status").on(
@@ -4423,20 +4414,14 @@ export const accountingEntries = mysqlTable(
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
   (table) => ({
-    typeIdx: index("idx_entry_type").on(table.entryType),
+    // ملاحظة: الفهارس المفردة الخمسة (type/supplier/customer/branch/exchange) حُذفت في 0440 كبادئات مكرّرة من الفهارس المركّبة بالتاريخ أدناه.
     postingCycleIdx: index("idx_entry_posting_cycle").on(table.postingCycleId),
     invoiceIdx: index("idx_entry_invoice").on(table.invoiceId),
     dateIdx: index("idx_entry_date").on(table.entryDate),
-    supplierIdx: index("idx_entry_supplier").on(table.supplierId),
-    customerIdx: index("idx_entry_customer").on(table.customerId),
-    // G11 (١٩/٦/٢٦): فهرس branchId حرج — GL/P&L/الميزانية/كشوف الحساب تستعلم على branchId،
-    // كان full scan على مليون قيد لكل تقرير.
-    branchIdx: index("idx_entry_branch").on(table.branchId),
     deliveryPartyIdx: index("idx_entry_delivery_party").on(
       table.deliveryPartyId,
     ),
     // exchange-house: كشف حساب الصيرفة + تقارير العمولة/فرق الصرف لكل صيرفة بالتاريخ.
-    exchangeIdx: index("idx_entry_exchange").on(table.exchangeHouseId),
     exchangeDateIdx: index("idx_entry_exchange_date").on(
       table.exchangeHouseId,
       table.entryDate,
@@ -9792,7 +9777,7 @@ export const auditLogs = mysqlTable(
     createdAt: timestamp("createdAt").defaultNow().notNull(),
   },
   (table) => ({
-    userIdx: index("idx_audit_user").on(table.userId),
+    // ملاحظة: idx_audit_user حُذف في 0440 — بادئة مكرّرة من idx_audit_user_action_date.
     branchIdx: index("idx_audit_branch").on(table.branchId),
     actionIdx: index("idx_audit_action").on(table.action),
     dateIdx: index("idx_audit_date").on(table.createdAt),

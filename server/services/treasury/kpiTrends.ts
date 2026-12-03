@@ -32,32 +32,43 @@ function computeDelta(currentStr: string, previousStr: string): number | null {
   return Number(cur.minus(prev).div(prev).times(100).toDecimalPlaces(1).toString());
 }
 
-function shiftFundingInternalReceiptSql() {
+function shiftFundingOutCteSql() {
   return sql`
-    r.refNorm LIKE 'STF-%'
-    AND EXISTS (
-      SELECT 1
+    WITH sf_out AS (
+      SELECT DISTINCT
+        sfRequest.id AS reqId,
+        sfRequest.branchId AS branchId,
+        sfRequest.refNorm AS refNorm,
+        sfRequest.signatureHash AS signatureHash,
+        sfRequest.internalNote AS internalNote
       FROM accountingEntries sfEntry
       INNER JOIN receipts sfRequest ON sfRequest.id = sfEntry.receiptId
       WHERE sfEntry.entryType = 'SHIFT_FLOAT_OUT'
-        AND sfRequest.branchId = r.branchId
         AND sfRequest.cashBucket = 'TREASURY'
         AND sfRequest.paymentMethod = 'CASH'
         AND sfRequest.receiptApprovalStatus = 'APPROVED'
         AND sfRequest.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
-        AND sfRequest.refNorm = r.refNorm
         AND sfRequest.direction = 'OUT'
-        AND (
-          r.id = sfRequest.id
-          OR (
-            r.direction = 'IN'
-            AND r.cashBucket = 'DRAWER'
-            AND r.signatureHash IS NOT NULL
-            AND r.signatureHash = sfRequest.signatureHash
-            AND r.internalNote = sfRequest.internalNote
-          )
-        )
+        AND sfRequest.refNorm LIKE 'STF-%'
     )
+  `;
+}
+
+function shiftFundingAntiJoinSql() {
+  return sql`
+    LEFT JOIN sf_out ON r.refNorm LIKE 'STF-%'
+      AND sf_out.branchId = r.branchId
+      AND sf_out.refNorm = r.refNorm
+      AND (
+        r.id = sf_out.reqId
+        OR (
+          r.direction = 'IN'
+          AND r.cashBucket = 'DRAWER'
+          AND r.signatureHash IS NOT NULL
+          AND r.signatureHash = sf_out.signatureHash
+          AND r.internalNote = sf_out.internalNote
+        )
+      )
   `;
 }
 
@@ -70,24 +81,28 @@ async function fetchDailySparkline(
   let q;
   if (kind === "receipts_in") {
     q = sql`
+      ${shiftFundingOutCteSql()}
       SELECT DATE(r.createdAt) AS day, CAST(COALESCE(SUM(r.amount), 0) AS CHAR) AS amount
       FROM receipts r
+      ${shiftFundingAntiJoinSql()}
       WHERE r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL} AND r.receiptApprovalStatus = 'APPROVED' AND r.direction = 'IN'
         AND r.createdAt >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
         AND COALESCE(r.referenceNumber, '') NOT REGEXP '^(CH|CD|SF|CT|TF)-|^CANCEL-CT-'
-        AND NOT (${shiftFundingInternalReceiptSql()})
+        AND sf_out.reqId IS NULL
         ${branchFilter}
         ${bucketFilter}
       GROUP BY DATE(r.createdAt) ORDER BY day ASC
     `;
   } else if (kind === "receipts_out") {
     q = sql`
+      ${shiftFundingOutCteSql()}
       SELECT DATE(r.createdAt) AS day, CAST(COALESCE(SUM(r.amount), 0) AS CHAR) AS amount
       FROM receipts r
+      ${shiftFundingAntiJoinSql()}
       WHERE r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL} AND r.receiptApprovalStatus = 'APPROVED' AND r.direction = 'OUT'
         AND r.createdAt >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
         AND COALESCE(r.referenceNumber, '') NOT REGEXP '^(CH|CD|SF|CT|TF)-|^CANCEL-CT-'
-        AND NOT (${shiftFundingInternalReceiptSql()})
+        AND sf_out.reqId IS NULL
         ${branchFilter}
         ${bucketFilter}
       GROUP BY DATE(r.createdAt) ORDER BY day ASC
@@ -162,17 +177,19 @@ export async function getKpiTrends(
     outflowSpark,
   ] = await Promise.all([
     db.execute(sql`
+      ${shiftFundingOutCteSql()}
       SELECT
         CAST(COALESCE(SUM(CASE WHEN r.createdAt >= CURDATE() AND r.createdAt < DATE_ADD(CURDATE(), INTERVAL 1 DAY) THEN r.amount ELSE 0 END), 0) AS CHAR) AS todayAmount,
         CAST(COALESCE(SUM(CASE WHEN r.createdAt >= DATE_SUB(CURDATE(), INTERVAL 1 DAY) AND r.createdAt < CURDATE() THEN r.amount ELSE 0 END), 0) AS CHAR) AS yesterdayAmount
       FROM receipts r
+      ${shiftFundingAntiJoinSql()}
       WHERE r.direction = 'IN'
         AND r.receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
         AND r.receiptApprovalStatus = 'APPROVED'
         AND r.createdAt >= DATE_SUB(CURDATE(), INTERVAL 1 DAY)
         AND r.createdAt < DATE_ADD(CURDATE(), INTERVAL 1 DAY)
         AND COALESCE(r.referenceNumber, '') NOT REGEXP '^(CH|CD|SF|CT|TF)-|^CANCEL-CT-'
-        AND NOT (${shiftFundingInternalReceiptSql()})
+        AND sf_out.reqId IS NULL
         ${branchFilterR} ${bucketFilterR}
     `),
     db.execute(sql`

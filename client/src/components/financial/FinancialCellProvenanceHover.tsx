@@ -76,18 +76,7 @@ function getDocIcon(type?: ProvenanceDocType): LucideIcon {
  * بطاقة كشف الهوية المالية والتفاصيل الفورية (Financial Cell Provenance Hover Card)
  * مكون عام وموحد يعرض أصل وتفاصيل كل رقم مالي بالدينار العراقي مع المطابقة المحاسبية 100%.
  */
-export function FinancialCellProvenanceHover({
-  data,
-  children,
-  align = "center",
-  side = "top",
-  className,
-  disabled = false,
-}: FinancialCellProvenanceHoverProps) {
-  if (!data || disabled) {
-    return <>{children}</>;
-  }
-
+function ProvenanceCardBody({ data }: { data: FinancialCellProvenancePayload }) {
   const movement = data.movementType || "balance";
   const config = MOVEMENT_CONFIG[movement] ?? MOVEMENT_CONFIG.balance;
   const MovementIcon = config.icon;
@@ -113,24 +102,8 @@ export function FinancialCellProvenanceHover({
     .join(" · ");
 
   return (
-    <HoverCard openDelay={100} closeDelay={150}>
-      <HoverCardTrigger asChild>
-        {React.isValidElement(children) ? (
-          children
-        ) : (
-          <span className="inline-block cursor-pointer">{children}</span>
-        )}
-      </HoverCardTrigger>
-      <HoverCardContent
-        dir="rtl"
-        align={align}
-        side={side}
-        className={cn(
-          "w-80 p-0 text-start overflow-hidden border border-border/80 shadow-xl rounded-lg bg-popover text-popover-foreground z-50",
-          className
-        )}
-      >
-        {/* رأس البطاقة */}
+    <>
+      {/* رأس البطاقة */}
         <div className="p-3 bg-muted/40 border-b border-border/60">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
@@ -286,6 +259,41 @@ export function FinancialCellProvenanceHover({
             </span>
           </div>
         )}
+    </>
+  );
+}
+
+export function FinancialCellProvenanceHover({
+  data,
+  children,
+  align = "center",
+  side = "top",
+  className,
+  disabled = false,
+}: FinancialCellProvenanceHoverProps) {
+  if (!data || disabled) {
+    return <>{children}</>;
+  }
+
+  return (
+    <HoverCard openDelay={100} closeDelay={150}>
+      <HoverCardTrigger asChild>
+        {React.isValidElement(children) ? (
+          children
+        ) : (
+          <span className="inline-block cursor-pointer">{children}</span>
+        )}
+      </HoverCardTrigger>
+      <HoverCardContent
+        dir="rtl"
+        align={align}
+        side={side}
+        className={cn(
+          "w-80 p-0 text-start overflow-hidden border border-border/80 shadow-xl rounded-lg bg-popover text-popover-foreground z-50",
+          className
+        )}
+      >
+        <ProvenanceCardBody data={data} />
       </HoverCardContent>
     </HoverCard>
   );
