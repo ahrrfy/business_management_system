@@ -255,7 +255,7 @@ export async function listVouchers(input: ListVouchersInput = {}) {
         FROM auditLogs AS alSnap
         WHERE alSnap.entityType = 'receipt'
           AND alSnap.action = 'voucher.balanceSnapshot'
-          AND alSnap.entityId = CAST(${page.id} AS CHAR)
+          AND alSnap.entityId = CONVERT(${page.id}, CHAR) COLLATE utf8mb4_unicode_ci
         ORDER BY alSnap.id DESC
         LIMIT 1
       )`,
@@ -264,7 +264,7 @@ export async function listVouchers(input: ListVouchersInput = {}) {
         FROM auditLogs AS alSnap
         WHERE alSnap.entityType = 'receipt'
           AND alSnap.action = 'voucher.balanceSnapshot'
-          AND alSnap.entityId = CAST(${page.id} AS CHAR)
+          AND alSnap.entityId = CONVERT(${page.id}, CHAR) COLLATE utf8mb4_unicode_ci
         ORDER BY alSnap.id DESC
         LIMIT 1
       )`,
@@ -273,7 +273,7 @@ export async function listVouchers(input: ListVouchersInput = {}) {
         FROM auditLogs AS alAdv
         WHERE alAdv.entityType = 'receipt'
           AND alAdv.action = ${ADVANCE_REFUND_ACTION}
-          AND alAdv.entityId = CAST(${page.id} AS CHAR)
+          AND alAdv.entityId = CONVERT(${page.id}, CHAR) COLLATE utf8mb4_unicode_ci
         LIMIT 1
       )`,
       _storedReceiptPurpose: sql<string | null>`(
@@ -281,7 +281,7 @@ export async function listVouchers(input: ListVouchersInput = {}) {
         FROM auditLogs AS alPur
         WHERE alPur.entityType = 'receipt'
           AND alPur.action = 'voucher.supplierReceiptPurpose'
-          AND alPur.entityId = CAST(${page.id} AS CHAR)
+          AND alPur.entityId = CONVERT(${page.id}, CHAR) COLLATE utf8mb4_unicode_ci
         ORDER BY alPur.id DESC
         LIMIT 1
       )`,
