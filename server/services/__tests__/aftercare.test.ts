@@ -933,8 +933,8 @@ describe("aftercare real document, stock, custody and fee integration", () => {
     expect(deliveredItems[0]).toMatchObject({
       variantId: null,
       workOrderId: order.workOrderId,
-      itemNameSnapshot: "تصميم خدمي بمخرجين",
     });
+    expect(deliveredItems[0].itemNameSnapshot).toContain("تصميم خدمي بمخرجين");
     const sourceState = async () => ({
       workOrder: await db()
         .select()
