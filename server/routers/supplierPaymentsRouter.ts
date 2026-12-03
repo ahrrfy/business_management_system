@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { positiveMoneyString, positiveRateString } from "../lib/schemas";
+import { listActiveBranches } from "../services/branchService";
 import {
   decideSupplierPayment,
   decideSupplierPaymentRefund,
@@ -39,10 +40,26 @@ const cashSource = z
   .strict()
   .nullish();
 const sourcePageCommon = {
-  branchId: z.number().int().positive(),
+  branchId: z.number().int().positive().optional(),
   supplierId: z.number().int().positive().optional(),
   limit: z.number().int().positive().max(200).default(100),
 } as const;
+
+async function resolveGovernanceReadBranchId(
+  inputBranchId: number | undefined,
+  ctx: {
+    user: { id: number; branchId?: number | null; role?: string; isOwner?: boolean | null };
+  },
+): Promise<number | null> {
+  if (inputBranchId != null && inputBranchId > 0) return inputBranchId;
+  if (ctx.user.branchId != null && Number(ctx.user.branchId) > 0) {
+    return Number(ctx.user.branchId);
+  }
+  const elevated = ctx.user.role === "admin" || Boolean(ctx.user.isOwner);
+  if (!elevated) return 0;
+  const activeBranches = await listActiveBranches();
+  return activeBranches[0]?.id != null ? Number(activeBranches[0].id) : null;
+}
 
 export const supplierPaymentsRouter = router({
   cashSources: supplierPaymentsSharedQueueProcedure
@@ -156,14 +173,16 @@ export const supplierPaymentsRouter = router({
       ),
     ),
   pendingPayments: supplierPaymentsSharedQueueProcedure
-    .input(z.object({ branchId: z.number().int().positive() }))
-    .query(({ input, ctx }) =>
-      listPendingSupplierPaymentRequests(input.branchId, actor(ctx)),
-    ),
+    .input(z.object({ branchId: z.number().int().positive().optional() }))
+    .query(async ({ input, ctx }) => {
+      const branchId = await resolveGovernanceReadBranchId(input.branchId, ctx);
+      if (branchId === null) return [];
+      return listPendingSupplierPaymentRequests(branchId, actor(ctx));
+    }),
   pendingRefunds: supplierPaymentsSharedQueueProcedure
     .input(
       z.object({
-        branchId: z.number().int().positive(),
+        branchId: z.number().int().positive().optional(),
         limit: z.number().int().min(1).max(200).default(50),
         cursor: z
           .object({
@@ -173,9 +192,14 @@ export const supplierPaymentsRouter = router({
           .optional(),
       }),
     )
-    .query(({ input, ctx }) =>
-      listPendingSupplierPaymentRefundRequests(input, actor(ctx)),
-    ),
+    .query(async ({ input, ctx }) => {
+      const branchId = await resolveGovernanceReadBranchId(input.branchId, ctx);
+      if (branchId === null) return { rows: [], nextCursor: null };
+      return listPendingSupplierPaymentRefundRequests(
+        { ...input, branchId },
+        actor(ctx),
+      );
+    }),
   paymentSources: supplierPaymentsSharedSourcesProcedure
     .input(
       z.object({
@@ -189,7 +213,11 @@ export const supplierPaymentsRouter = router({
           .optional(),
       }),
     )
-    .query(({ input, ctx }) => listSupplierPaymentSources(input, actor(ctx))),
+    .query(async ({ input, ctx }) => {
+      const branchId = await resolveGovernanceReadBranchId(input.branchId, ctx);
+      if (branchId === null) return { rows: [], total: 0, nextCursor: null };
+      return listSupplierPaymentSources({ ...input, branchId }, actor(ctx));
+    }),
   refundSources: supplierPaymentsSharedSourcesProcedure
     .input(
       z.object({
@@ -202,7 +230,12 @@ export const supplierPaymentsRouter = router({
           .optional(),
       }),
     )
-    .query(({ input, ctx }) =>
-      listSupplierPaymentRefundSources(input, actor(ctx)),
-    ),
+    .query(async ({ input, ctx }) => {
+      const branchId = await resolveGovernanceReadBranchId(input.branchId, ctx);
+      if (branchId === null) return { rows: [], total: 0, nextCursor: null };
+      return listSupplierPaymentRefundSources(
+        { ...input, branchId },
+        actor(ctx),
+      );
+    }),
 });

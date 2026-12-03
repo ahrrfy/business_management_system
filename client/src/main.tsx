@@ -16,6 +16,7 @@ import { createErpTrpcClient } from "@/lib/trpcClient";
 import { UNAUTHED_ERR_MSG } from "@shared/const";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TRPCClientError } from "@trpc/client";
+import { createTRPCQueryUtils } from "@trpc/react-query";
 import { ThemeProvider } from "next-themes";
 import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -335,6 +336,33 @@ function ErpRealtimeBoot() {
 }
 
 const trpcClient = createErpTrpcClient(() => screenAttributionHeaders());
+const trpcBootUtils = createTRPCQueryUtils({
+  queryClient,
+  client: trpcClient,
+});
+
+export function shouldPrefetchBootAuthMe(
+  pathname = typeof window !== "undefined" ? window.location.pathname : "/",
+  hostname = typeof window !== "undefined" ? window.location.hostname : "",
+  online = typeof navigator === "undefined" || navigator.onLine !== false,
+): boolean {
+  if (!online || typeof window === "undefined") return false;
+  const rawPath = (pathname || "/").split(/[?#]/, 1)[0] || "/";
+  const cleanPath =
+    rawPath.length > 1 ? rawPath.replace(/\/+$/, "") || "/" : rawPath;
+  if (
+    /^\/(login|reset-password|forgot-password|kiosk|cfd|price-checker|price-check|shelf-lookup|verify|store|apply|legal|count|s\/w)(\/|$)/.test(
+      cleanPath,
+    )
+  ) {
+    return false;
+  }
+  return !shouldBootStandalonePublicShell(cleanPath, hostname);
+}
+
+if (shouldPrefetchBootAuthMe()) {
+  void trpcBootUtils.auth.me.prefetch();
+}
 
 createRoot(document.getElementById("root")!).render(
   <trpc.Provider client={trpcClient} queryClient={queryClient}>

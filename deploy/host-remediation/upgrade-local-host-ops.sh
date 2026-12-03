@@ -8,8 +8,12 @@
 #    innodb_io_capacity=2000, innodb_io_capacity_max=4000, innodb_lock_wait_timeout=10,
 #    slow_query_log=ON, long_query_time=0.5, and performance_schema SELECT grant).
 # 4. Fixes alroya-mdns-alias.service crash loop and raises alroya-binlog-archiver MemoryHigh.
+# 5. Installs standalone root-owned /usr/local/libexec/alroya/media-db-audit/outbox_contract_verifier.py
+#    and verifies alroya-r2-reconcile.service.
 
 set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 DRY_RUN=0
 if [[ "${1:-}" == "--dry-run" ]]; then
@@ -447,8 +451,56 @@ SQL
   log "WARN: Could not connect to MySQL root non-interactively; run SQL tuning manually when credentials are mounted."
 }
 
+# ---------------------------------------------------------------------------
+# 5. Install standalone outbox_contract_verifier.py for alroya-r2-reconcile
+# ---------------------------------------------------------------------------
+install_r2_reconcile_verifier() {
+  local audit_dir="/usr/local/libexec/alroya/media-db-audit"
+  local audit_script="${audit_dir}/alroya-media-db-audit.py"
+  local target="${audit_dir}/outbox_contract_verifier.py"
+  local src="${SCRIPT_DIR}/outbox_contract_verifier.py"
+
+  if [[ ! -d "${audit_dir}" || ! -f "${audit_script}" ]]; then
+    log "SKIP: ${audit_script} not present on this host."
+    return 0
+  fi
+
+  if [[ ! -f "${src}" ]]; then
+    log "WARN: Companion source ${src} not found."
+    return 0
+  fi
+
+  if [[ -f "${target}" && ! -L "${target}" ]] && cmp -s "${src}" "${target}"; then
+    log "OK: ${target} is already installed and up to date."
+  else
+    log "Installing standalone ${target} (root:root, 0644)..."
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+      return 0
+    fi
+    backup_file "${target}"
+    local tmp_target="${target}.tmp.$$"
+    install -o root -g root -m 0644 "${src}" "${tmp_target}"
+    python3 -I -B -m py_compile "${tmp_target}"
+    rm -rf "${audit_dir}/__pycache__"
+    mv -f "${tmp_target}" "${target}"
+    chown root:root "${target}"
+    chmod 0644 "${target}"
+    log "OK: Installed ${target}."
+  fi
+
+  if [[ "${DRY_RUN}" -eq 0 ]] && systemctl list-unit-files alroya-r2-reconcile.service >/dev/null 2>&1; then
+    systemctl reset-failed alroya-r2-reconcile.service 2>/dev/null || true
+    if systemctl start alroya-r2-reconcile.service; then
+      log "OK: alroya-r2-reconcile.service completed cleanly."
+    else
+      log "WARN: alroya-r2-reconcile.service exited non-zero; inspect journalctl -u alroya-r2-reconcile.service."
+    fi
+  fi
+}
+
 upgrade_lan_https_proxy
 upgrade_ops_reconciler
 fix_systemd_aux_units
 tune_local_mysql
+install_r2_reconcile_verifier
 log "Completed local host remediation successfully."

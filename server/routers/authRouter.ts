@@ -191,10 +191,15 @@ export const authRouter = router({
       // safe fallback
     }
     // `companyId: null` ثابت للمنشأة الواحدة للتوافق الخلفي مع IndexedDB وPIN الأوفلاين على المتصفحات.
+    // لا نُرسل خريطة الـ 1,460 عملية كاملة (~68 KB JSON) إلا حين تكون سياسة العمليات مفعّلة فعلياً لغير المالك.
+    const operationPolicyEnabled = Boolean(ctx.user.operationPolicyEnabled);
     return {
       ...safe,
-      operationPolicyEnabled: ctx.user.operationPolicyEnabled ?? false,
-      resolvedOperationPolicy: ctx.user.resolvedOperationPolicy ?? null,
+      operationPolicyEnabled,
+      resolvedOperationPolicy:
+        operationPolicyEnabled && !safe.isOwner
+          ? (ctx.user.resolvedOperationPolicy ?? null)
+          : null,
       operationPolicyRevision: ctx.user.operationPolicyRevision,
       inheritedOperationPolicyRevision:
         ctx.user.inheritedOperationPolicyRevision ?? 0,
