@@ -43,10 +43,15 @@ interface VoucherActivityRow {
   postingRole: string | null;
   referenceNumber: string | null;
   internalNote: string | null;
+  dedupeKey?: string | null;
   representedExpense: number;
   returnSettlement: number;
   accrualSettlement: number;
   charitySettlement: number;
+  payrollSettlement?: number;
+  advanceRepayment?: number;
+  employeeAdvance?: number;
+  spotBonus?: number;
 }
 
 function rowsOf(result: unknown): VoucherActivityRow[] {
@@ -61,18 +66,64 @@ function cancellationOf(row: VoucherActivityRow) {
     : null;
 }
 
+function isSpotBonusMovement(row: VoucherActivityRow | undefined): boolean {
+  if (!row) return false;
+  const ref = row.referenceNumber?.trim().toUpperCase() ?? "";
+  const dedupe = row.dedupeKey?.trim().toUpperCase() ?? "";
+  return Boolean(
+    row.spotBonus ||
+      ref.startsWith("EMP-BONUS:") ||
+      ref.startsWith("EMP-BONUS-RETURN:") ||
+      row.postingProfile === "PAYMENT_IN_SPOT_BONUS_RETURN" ||
+      dedupe.startsWith("EMPLOYEE_SPOT_BONUS_CASH:") ||
+      dedupe.startsWith("EMPLOYEE_SPOT_BONUS_RETURN:") ||
+      dedupe.startsWith("SPOT_BONUS_RETURN:"),
+  );
+}
+
+function isHrBalanceSheetMovement(row: VoucherActivityRow): boolean {
+  const vNum = row.voucherNumber?.trim().toUpperCase() ?? "";
+  const ref = row.referenceNumber?.trim().toUpperCase() ?? "";
+  const dedupe = row.dedupeKey?.trim().toUpperCase() ?? "";
+  if (
+    row.advanceRepayment ||
+    row.employeeAdvance ||
+    vNum.startsWith("ADVREP-") ||
+    ref.startsWith("ADVREP-") ||
+    ref.startsWith("EMP-ADV-") ||
+    ref.startsWith("TERM-SETTLEMENT-") ||
+    ref.startsWith("TERM-RETURN-") ||
+    /^SV-[1-9]\d*$/.test(ref) ||
+    dedupe.startsWith("ADVREP:") ||
+    dedupe.startsWith("TERMINATION:") ||
+    dedupe.startsWith("SHIFT_VARIANCE_")
+  ) {
+    return true;
+  }
+  if (row.internalNote?.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(row.internalNote) as { kind?: unknown };
+      if (parsed.kind === "EMPLOYEE_ADVANCE_REPAYMENT") return true;
+    } catch {
+      // ignore non-JSON notes
+    }
+  }
+  return false;
+}
+
 /** Classifies persisted accounts first; present category configuration is a legacy fallback only. */
 export function voucherFinancialEffect(row: VoucherActivityRow): {
   expense: string;
   revenue: string;
 } {
   const zero = { expense: "0.00", revenue: "0.00" };
-  // These sources already recognise their result elsewhere. Paying/refunding is settlement.
+  // These sources already recognise their result elsewhere or are pure balance-sheet HR movements.
   if (
     row.representedExpense ||
     row.returnSettlement ||
     row.accrualSettlement ||
-    row.charitySettlement
+    row.charitySettlement ||
+    isHrBalanceSheetMovement(row)
   )
     return zero;
   if (row.postingIntentJson != null || row.postingIntentHash != null) {
@@ -92,6 +143,20 @@ export function voucherFinancialEffect(row: VoucherActivityRow): {
         revenue = revenue.plus(money(line.credit).minus(line.debit));
     }
     return { expense: toDbMoney(expense), revenue: toDbMoney(revenue) };
+  }
+  if (
+    row.payrollSettlement ||
+    row.dedupeKey?.startsWith("PAYROLL:") ||
+    row.dedupeKey?.startsWith("STATREMIT:")
+  ) {
+    return zero;
+  }
+  if (isSpotBonusMovement(row)) {
+    const outward = row.entryType === "PAYMENT_OUT";
+    return {
+      expense: toDbMoney(money(row.amount).times(outward ? 1 : -1)),
+      revenue: "0.00",
+    };
   }
   // A free voucher is the only legacy source for which its category selects the counter-account.
   // Anonymous return/drawer receipts and system payments must never become expenses via OTHER.
@@ -129,7 +194,7 @@ export async function readLegacyVoucherActivity(
 ) {
   const selection = sql`
     SELECT ae.receiptId, ae.entryType, CAST(ae.amount AS CHAR) AS amount,
-      ae.postingProfile, ae.postingIntentJson, ae.postingIntentHash,
+      ae.postingProfile, ae.postingIntentJson, ae.postingIntentHash, ae.dedupeKey,
       r.voucherPartyType AS partyType, r.invoiceId, r.workOrderId, r.voucherNumber,
       vc.name AS category, vc.postingRole, r.referenceNumber, r.internalNote,
       EXISTS(SELECT 1 FROM expenses e WHERE e.receiptId = r.id) AS representedExpense,
@@ -137,13 +202,17 @@ export async function readLegacyVoucherActivity(
         AND ret.entryType = 'RETURN' AND ret.supplierId IS NULL) AS returnSettlement,
       EXISTS(SELECT 1 FROM accrualObligationEvents aoe WHERE aoe.receiptId = r.id
         AND aoe.eventType IN ('PAYMENT_SETTLED','SETTLEMENT_REVERSED')) AS accrualSettlement,
-      EXISTS(SELECT 1 FROM charityDisbursements cd WHERE cd.receiptId = r.id) AS charitySettlement
+      EXISTS(SELECT 1 FROM charityDisbursements cd WHERE cd.receiptId = r.id) AS charitySettlement,
+      EXISTS(SELECT 1 FROM payrollAccountingEvents pae WHERE pae.receiptId = r.id) AS payrollSettlement,
+      EXISTS(SELECT 1 FROM employeeAdvanceRepaymentRequests ear WHERE ear.receiptId = r.id) AS advanceRepayment,
+      EXISTS(SELECT 1 FROM employeeAdvances ea WHERE ea.receiptId = r.id) AS employeeAdvance,
+      EXISTS(SELECT 1 FROM employeeSpotBonuses esb WHERE esb.voucherId = r.id OR esb.returnReceiptId = r.id) AS spotBonus
     FROM accountingEntries ae
     INNER JOIN receipts r ON r.id = ae.receiptId
     LEFT JOIN voucherCategories vc ON vc.id = r.voucherCategoryId
     WHERE ae.entryType IN ('PAYMENT_IN','PAYMENT_OUT')
       AND (r.voucherPartyType = 'OTHER' OR ae.postingProfile IN (
-        'PAYMENT_OUT_EXPENSE','PAYMENT_OUT_OTHER','PAYMENT_IN_OTHER',
+        'PAYMENT_OUT_EXPENSE','PAYMENT_OUT_OTHER','PAYMENT_IN_OTHER','PAYMENT_IN_SPOT_BONUS_RETURN',
         'PAYMENT_OUT_CATEGORY','PAYMENT_IN_CATEGORY','PAYMENT_OUT_CATEGORY_REVERSAL','PAYMENT_IN_CATEGORY_REVERSAL'
       ))
       AND r.receiptStatus IN ('COMPLETED','REVERSED') AND r.receiptApprovalStatus = 'APPROVED'
@@ -214,7 +283,9 @@ export async function readLegacyVoucherActivity(
     revenue = revenue.plus(effect.revenue);
     const amount = money(effect.expense);
     if (amount.isZero()) continue;
-    const label = original?.category ?? row.category ?? "مصروفات سندات متنوعة";
+    const label = isSpotBonusMovement(original ?? row)
+      ? "الرواتب والأجور"
+      : (original?.category ?? row.category ?? "مصروفات سندات متنوعة");
     expenseLines.set(label, (expenseLines.get(label) ?? money(0)).plus(amount));
   }
   return {

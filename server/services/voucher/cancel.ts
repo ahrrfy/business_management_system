@@ -37,6 +37,7 @@ import {
 
 import { pendingInstallmentTargetTx } from "../installment/receiptClaims";
 import { assertInstallmentReceiptNotReversedTx } from "../installment/receiptAllocations";
+import { detectNonCancellableHrSubledgerReceiptTx } from "../hr/receiptClassification";
 
 export interface CancelVoucherResult {
   receiptId: number;
@@ -86,6 +87,27 @@ export async function cancelVoucher(
           what: "لا يمكن إلغاء سند صرف الزكاة أو الصدقة من شاشة السندات العامة",
           why: "هذا السند مرتبط بسجل صرف خيري ومسيّر صدقة أو شهادة زكاة وقيد تسوية محاسبي مستقل",
           doThis: "راجع سجل دفعات الزكاة والصدقة في الوحدة المصدرية؛ لا يجوز إلغاء السند العام بمعزل عن التزام الصدقة أو الزكاة",
+        }),
+      });
+    }
+    const hrSubledgerKind = await detectNonCancellableHrSubledgerReceiptTx(tx, preview);
+    if (hrSubledgerKind === "ADVANCE_REPAYMENT") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء سند سداد السلفة من شاشة السندات العامة",
+          why: "هذا السند مرتبط بطلب وتخصيص سداد سلفة موظف في دفتر السلف الفرعي، وإلغاؤه العام يفصل رصيد السلفة عن النقد",
+          doThis: "افتح شاشة سداد سلف الموظفين واستخدم إجراء «إعادة سداد السلفة» المعتمد لعكس التخصيص والقيد معاً",
+        }),
+      });
+    }
+    if (hrSubledgerKind === "SPOT_BONUS" || hrSubledgerKind === "PAYROLL_EVENT") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء سند الموارد البشرية أو الرواتب من شاشة السندات العامة",
+          why: "هذا السند مرتبط بمكافأة موظف أو تسوية رواتب في وحدة الموارد البشرية وله قيد وحالة مصدرية مستقلة",
+          doThis: "ارجع إلى شاشة الموارد البشرية أو مسيّر الرواتب واستخدم مسار الاسترداد أو الإعادة الموثّق هناك",
         }),
       });
     }

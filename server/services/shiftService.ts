@@ -54,6 +54,7 @@ import {
   type ShiftVarianceCode,
 } from "@shared/shiftCashGovernance";
 import { validateCashBreakdown } from "./cash/countValidation";
+import { classifyHrReceipt } from "./hr/receiptClassification";
 
 /**
  * نوع الوردية — كلٌّ درجٌ/رصيد افتتاحي/Z-report مستقلّ:
@@ -817,6 +818,7 @@ export interface ShiftCashReconciliationItem {
     | "FAILED"
     | "REVERSED"
     | null;
+  classification?: string | null;
 }
 
 /** Z-report data: invoice headline + a receipt-level cash reconciliation for the shift. */
@@ -842,6 +844,8 @@ export async function getShiftReport(shiftId: number) {
       cashBucket: receipts.cashBucket,
       referenceNumber: receipts.referenceNumber,
       voucherNumber: receipts.voucherNumber,
+      internalNote: receipts.internalNote,
+      payrollEventKind: sql<string | null>`(SELECT pae.payrollAccountingEventKind FROM payrollAccountingEvents pae WHERE pae.receiptId = ${receipts.id} ORDER BY pae.id DESC LIMIT 1)`,
       description: receipts.description,
       status: receipts.status,
       approvalStatus: receipts.approvalStatus,
@@ -989,6 +993,7 @@ export async function getShiftReport(shiftId: number) {
     approvalStatus: null,
     pairedTreasuryReceiptId: null,
     pairedTreasuryReceiptStatus: null,
+    classification: null,
   };
 
   const makeItem = (
@@ -996,6 +1001,7 @@ export async function getShiftReport(shiftId: number) {
     category:
       | Exclude<CashReconciliationCategory, "opening">
       | "treasuryHandover",
+    classification: string | null = null,
   ): ShiftCashReconciliationItem => {
     const expense = expenseByReceipt.get(Number(row.id));
     const pair = pairedTransferByReceipt.get(Number(row.id));
@@ -1046,6 +1052,7 @@ export async function getShiftReport(shiftId: number) {
       approvalStatus: row.approvalStatus,
       pairedTreasuryReceiptId: pair ? Number(pair.id) : null,
       pairedTreasuryReceiptStatus: pair?.status ?? null,
+      classification,
     };
   };
 
@@ -1072,6 +1079,13 @@ export async function getShiftReport(shiftId: number) {
       treasuryHandovers.push(makeItem(row, "treasuryHandover"));
       continue;
     }
+    const hrClass = classifyHrReceipt({
+      direction: row.direction,
+      voucherNumber: row.voucherNumber,
+      referenceNumber: row.referenceNumber,
+      internalNote: row.internalNote,
+      payrollEventKind: row.payrollEventKind,
+    });
     if (row.direction === "IN") {
       if (row.invoiceId != null && Number(row.invoiceShiftId) === shiftId) {
         breakdown.cashSales.push(makeItem(row, "cashSales"));
@@ -1080,7 +1094,9 @@ export async function getShiftReport(shiftId: number) {
           makeItem(row, "priorInvoiceCollections"),
         );
       } else {
-        breakdown.otherCashIn.push(makeItem(row, "otherCashIn"));
+        breakdown.otherCashIn.push(
+          makeItem(row, "otherCashIn", hrClass?.label ?? null),
+        );
       }
       continue;
     }
@@ -1093,12 +1109,23 @@ export async function getShiftReport(shiftId: number) {
     ) {
       breakdown.cashRefunds.push(makeItem(row, "cashRefunds"));
     } else if (
+      hrClass?.isBalanceSheetSettlement === true &&
+      hrClass.kind !== "EMPLOYEE_ADVANCE"
+    ) {
+      breakdown.otherCashOut.push(
+        makeItem(row, "otherCashOut", hrClass.label),
+      );
+    } else if (
       row.voucherNumber != null ||
       expenseByReceipt.has(Number(row.id))
     ) {
-      breakdown.expenses.push(makeItem(row, "expenses"));
+      breakdown.expenses.push(
+        makeItem(row, "expenses", hrClass?.label ?? null),
+      );
     } else {
-      breakdown.otherCashOut.push(makeItem(row, "otherCashOut"));
+      breakdown.otherCashOut.push(
+        makeItem(row, "otherCashOut", hrClass?.label ?? null),
+      );
     }
   }
 

@@ -725,7 +725,13 @@ export async function paySpotBonusCash(
         .where(eq(receipts.id, pendingReceiptId));
       await tx
         .update(employeeSpotBonuses)
-        .set({ voucherId: pendingReceiptId })
+        .set({
+          voucherId: pendingReceiptId,
+          paymentMethod: "CASH",
+          cashBucket,
+          shiftId: cashBucket === "DRAWER" ? shiftId : null,
+          referenceNumber,
+        })
         .where(eq(employeeSpotBonuses.id, b.id));
       return {
         id: b.id,
@@ -805,6 +811,10 @@ export async function paySpotBonusCash(
       .set({
         status: "PAID",
         voucherId: receiptId,
+        paymentMethod: "CASH",
+        cashBucket,
+        shiftId: cashBucket === "DRAWER" ? shiftId : null,
+        referenceNumber,
         paidAt: new Date(),
       })
       .where(eq(employeeSpotBonuses.id, b.id));

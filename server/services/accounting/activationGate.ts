@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import {
   accounts,
   accountingEntries,
@@ -8,10 +8,14 @@ import {
   charityDisbursements,
   deliveryRemittances,
   doubleEntrySettings,
+  employeeAdvanceRepaymentRequests,
   employeeAdvances,
+  employeeSpotBonuses,
   employees,
   idempotencyKeys,
+  payrollAccountingEvents,
   receipts,
+  shifts,
   voucherCategories,
 } from "../../../drizzle/schema";
 import { getDb, type Tx } from "../../db";
@@ -389,6 +393,9 @@ export async function canActivate(options?: {
     allReceiptRows,
     deliveryRemittanceRows,
     charityDisbursementRows,
+    payrollEventRows,
+    advanceRepaymentRows,
+    spotBonusRows,
   ] = executor
     ? await Promise.all([
         executor
@@ -411,6 +418,8 @@ export async function canActivate(options?: {
         executor
           .select({
             id: receipts.id,
+            voucherNumber: receipts.voucherNumber,
+            shiftId: receipts.shiftId,
             internalNote: receipts.internalNote,
             referenceNumber: receipts.referenceNumber,
             status: receipts.status,
@@ -437,6 +446,8 @@ export async function canActivate(options?: {
         executor
           .select({
             id: receipts.id,
+            voucherNumber: receipts.voucherNumber,
+            shiftId: receipts.shiftId,
             internalNote: receipts.internalNote,
             referenceNumber: receipts.referenceNumber,
             status: receipts.status,
@@ -453,6 +464,7 @@ export async function canActivate(options?: {
             attachmentUrl: receipts.attachmentUrl,
             partyType: receipts.partyType,
             voucherCategoryId: receipts.voucherCategoryId,
+            invoiceId: receipts.invoiceId,
             createdBy: receipts.createdBy,
           })
           .from(receipts),
@@ -467,8 +479,47 @@ export async function canActivate(options?: {
             receiptId: charityDisbursements.receiptId,
           })
           .from(charityDisbursements),
+        executor
+          .select({
+            id: payrollAccountingEvents.id,
+            receiptId: payrollAccountingEvents.receiptId,
+            accountingEntryId: payrollAccountingEvents.accountingEntryId,
+            branchId: payrollAccountingEvents.branchIdSnapshot,
+            eventKind: payrollAccountingEvents.eventKind,
+            reversalOfId: payrollAccountingEvents.reversalOfId,
+          })
+          .from(payrollAccountingEvents),
+        executor
+          .select({
+            id: employeeAdvanceRepaymentRequests.id,
+            requestKind: employeeAdvanceRepaymentRequests.requestKind,
+            status: employeeAdvanceRepaymentRequests.status,
+            branchId: employeeAdvanceRepaymentRequests.branchId,
+            amount: employeeAdvanceRepaymentRequests.amount,
+            receiptId: employeeAdvanceRepaymentRequests.receiptId,
+            accountingEntryId: employeeAdvanceRepaymentRequests.accountingEntryId,
+          })
+          .from(employeeAdvanceRepaymentRequests)
+          .where(isNotNull(employeeAdvanceRepaymentRequests.receiptId)),
+        executor
+          .select({
+            id: employeeSpotBonuses.id,
+            branchId: employeeSpotBonuses.branchId,
+            amount: employeeSpotBonuses.amount,
+            status: employeeSpotBonuses.status,
+            disbursementType: employeeSpotBonuses.disbursementType,
+            voucherId: employeeSpotBonuses.voucherId,
+            returnReceiptId: employeeSpotBonuses.returnReceiptId,
+          })
+          .from(employeeSpotBonuses)
+          .where(
+            or(
+              isNotNull(employeeSpotBonuses.voucherId),
+              isNotNull(employeeSpotBonuses.returnReceiptId),
+            ),
+          ),
       ])
-    : [[], [], [], [], [], [], []];
+    : [[], [], [], [], [], [], [], [], [], []];
   const usedCategoryIds = new Set(
     usedCategoryRows
       .map((row) => row.categoryId)
@@ -495,19 +546,138 @@ export async function canActivate(options?: {
   const charityDisbursementReceiptIds = new Set(
     charityDisbursementRows.map((row) => Number(row.receiptId)),
   );
+  const spotBonusByVoucherId = new Map<number, (typeof spotBonusRows)[number]>();
+  const spotBonusByReturnReceiptId = new Map<number, (typeof spotBonusRows)[number]>();
+  for (const bonus of spotBonusRows) {
+    if (bonus.voucherId != null) {
+      spotBonusByVoucherId.set(Number(bonus.voucherId), bonus);
+    }
+    if (bonus.returnReceiptId != null) {
+      spotBonusByReturnReceiptId.set(Number(bonus.returnReceiptId), bonus);
+    }
+  }
+  const spotBonusCandidateRows = allReceiptRows.filter(
+    (row) =>
+      spotBonusByVoucherId.has(Number(row.id)) ||
+      spotBonusByReturnReceiptId.has(Number(row.id)) ||
+      Boolean(row.referenceNumber?.startsWith("EMP-BONUS:")) ||
+      Boolean(row.referenceNumber?.startsWith("EMP-BONUS-RETURN:")),
+  );
+  const spotBonusCandidateReceiptIdSet = new Set(
+    spotBonusCandidateRows.map((row) => Number(row.id)),
+  );
   const systemPaymentRows = allReceiptRows.filter(
     (row) =>
-      hasSystemPaymentRequestEnvelope(row.internalNote) ||
-      isSystemPaymentReference(row.referenceNumber),
+      !spotBonusCandidateReceiptIdSet.has(Number(row.id)) &&
+      (hasSystemPaymentRequestEnvelope(row.internalNote) ||
+        isSystemPaymentReference(row.referenceNumber)),
   );
   const systemPaymentReceiptIds = systemPaymentRows.map((row) => Number(row.id));
   const systemPaymentReceiptIdSet = new Set(systemPaymentReceiptIds);
+
+  const payrollEventsByReceiptId = new Map<number, typeof payrollEventRows>();
+  const reversedPayrollEventIdSet = new Set<number>();
+  for (const ev of payrollEventRows) {
+    if (ev.reversalOfId != null) {
+      reversedPayrollEventIdSet.add(Number(ev.reversalOfId));
+    }
+    if (ev.receiptId == null) continue;
+    const rid = Number(ev.receiptId);
+    const list = payrollEventsByReceiptId.get(rid) ?? [];
+    list.push(ev);
+    payrollEventsByReceiptId.set(rid, list);
+  }
+  const payrollCandidateRows = allReceiptRows.filter(
+    (row) =>
+      payrollEventsByReceiptId.has(Number(row.id)) &&
+      !systemPaymentReceiptIdSet.has(Number(row.id)) &&
+      !spotBonusCandidateReceiptIdSet.has(Number(row.id)),
+  );
+  const payrollCandidateReceiptIdSet = new Set(
+    payrollCandidateRows.map((row) => Number(row.id)),
+  );
+
+  const advanceRepaymentsByReceiptId = new Map<
+    number,
+    typeof advanceRepaymentRows
+  >();
+  for (const req of advanceRepaymentRows) {
+    if (req.receiptId == null) continue;
+    const rid = Number(req.receiptId);
+    const list = advanceRepaymentsByReceiptId.get(rid) ?? [];
+    list.push(req);
+    advanceRepaymentsByReceiptId.set(rid, list);
+  }
+  const advanceRepaymentCandidateRows = allReceiptRows.filter(
+    (row) =>
+      advanceRepaymentsByReceiptId.has(Number(row.id)) ||
+      Boolean(row.voucherNumber?.startsWith("ADVREP-")) ||
+      Boolean(row.referenceNumber?.startsWith("ADVREP-")),
+  );
+  const advanceRepaymentCandidateReceiptIdSet = new Set(
+    advanceRepaymentCandidateRows.map((row) => Number(row.id)),
+  );
+
+  const shiftVarianceCandidateRows = allReceiptRows.filter(
+    (row) =>
+      row.partyType === "OTHER" &&
+      row.voucherCategoryId == null &&
+      row.invoiceId == null &&
+      /^SV-[1-9]\d*$/.test(row.referenceNumber ?? ""),
+  );
+  const shiftVarianceCandidateReceiptIdSet = new Set(
+    shiftVarianceCandidateRows.map((row) => Number(row.id)),
+  );
+
+  const treasuryFundingCandidateRows = allReceiptRows.filter(
+    (row) =>
+      row.partyType === "OTHER" &&
+      row.voucherCategoryId == null &&
+      row.invoiceId == null &&
+      row.voucherNumber == null &&
+      Boolean(row.referenceNumber?.startsWith("TF-")),
+  );
+  const treasuryFundingCandidateReceiptIdSet = new Set(
+    treasuryFundingCandidateRows.map((row) => Number(row.id)),
+  );
+
+  const shiftFloatCandidateRows = allReceiptRows.filter(
+    (row) =>
+      row.partyType === "OTHER" &&
+      row.voucherCategoryId == null &&
+      row.invoiceId == null &&
+      row.voucherNumber == null &&
+      /^SF-[1-9]\d*-[1-9]\d*$/.test(row.referenceNumber ?? ""),
+  );
+  const shiftFloatCandidateReceiptIdSet = new Set(
+    shiftFloatCandidateRows.map((row) => Number(row.id)),
+  );
+
+  const cashHandoverCandidateRows = allReceiptRows.filter(
+    (row) =>
+      row.partyType === "OTHER" &&
+      row.voucherCategoryId == null &&
+      row.invoiceId == null &&
+      row.voucherNumber == null &&
+      /^CH-[1-9]\d*-\d{8}-\d+$/.test(row.referenceNumber ?? ""),
+  );
+  const cashHandoverCandidateReceiptIdSet = new Set(
+    cashHandoverCandidateRows.map((row) => Number(row.id)),
+  );
+
   const manualUnclassifiedOtherReceiptIds = unclassifiedOtherRows
     .filter(
       (row) =>
         !systemPaymentReceiptIdSet.has(Number(row.id)) &&
         !deliveryRemittanceReceiptIds.has(Number(row.id)) &&
-        !charityDisbursementReceiptIds.has(Number(row.id)),
+        !charityDisbursementReceiptIds.has(Number(row.id)) &&
+        !payrollCandidateReceiptIdSet.has(Number(row.id)) &&
+        !advanceRepaymentCandidateReceiptIdSet.has(Number(row.id)) &&
+        !spotBonusCandidateReceiptIdSet.has(Number(row.id)) &&
+        !shiftVarianceCandidateReceiptIdSet.has(Number(row.id)) &&
+        !treasuryFundingCandidateReceiptIdSet.has(Number(row.id)) &&
+        !shiftFloatCandidateReceiptIdSet.has(Number(row.id)) &&
+        !cashHandoverCandidateReceiptIdSet.has(Number(row.id)),
     )
     .map((row) => Number(row.id));
   const canonicalAdvanceRequests = systemPaymentRows
@@ -1061,9 +1231,450 @@ export async function canActivate(options?: {
       return !materializedSystemReceiptIds.has(Number(row.id));
     })
     .map((row) => Number(row.id));
+
+  const hrDomainReceiptIds = Array.from(
+    new Set([
+      ...Array.from(payrollCandidateReceiptIdSet),
+      ...Array.from(advanceRepaymentCandidateReceiptIdSet),
+      ...Array.from(spotBonusCandidateReceiptIdSet),
+      ...Array.from(shiftVarianceCandidateReceiptIdSet),
+      ...Array.from(treasuryFundingCandidateReceiptIdSet),
+      ...Array.from(shiftFloatCandidateReceiptIdSet),
+      ...Array.from(cashHandoverCandidateReceiptIdSet),
+    ]),
+  );
+  const shiftVarianceShiftIds = Array.from(
+    new Set(
+      shiftVarianceCandidateRows
+        .map((row) => Number((row.referenceNumber ?? "").slice(3)))
+        .filter((id) => Number.isInteger(id) && id > 0),
+    ),
+  );
+  const [hrDomainEntryRows, shiftVarianceShiftRows] =
+    executor && hrDomainReceiptIds.length > 0
+      ? await Promise.all([
+          executor
+            .select({
+              id: accountingEntries.id,
+              receiptId: accountingEntries.receiptId,
+              entryType: accountingEntries.entryType,
+              branchId: accountingEntries.branchId,
+              amount: accountingEntries.amount,
+              postingProfile: accountingEntries.postingProfile,
+              customerId: accountingEntries.customerId,
+              supplierId: accountingEntries.supplierId,
+            })
+            .from(accountingEntries)
+            .where(inArray(accountingEntries.receiptId, hrDomainReceiptIds)),
+          shiftVarianceShiftIds.length > 0
+            ? executor
+                .select({ id: shifts.id, branchId: shifts.branchId })
+                .from(shifts)
+                .where(inArray(shifts.id, shiftVarianceShiftIds))
+            : Promise.resolve([]),
+        ])
+      : [[], []];
+  const hrEntriesByReceiptId = new Map<
+    number,
+    typeof hrDomainEntryRows
+  >();
+  for (const entry of hrDomainEntryRows) {
+    if (entry.receiptId == null) continue;
+    const rid = Number(entry.receiptId);
+    const list = hrEntriesByReceiptId.get(rid) ?? [];
+    list.push(entry);
+    hrEntriesByReceiptId.set(rid, list);
+  }
+  const shiftBranchById = new Map(
+    shiftVarianceShiftRows.map((sRow) => [Number(sRow.id), Number(sRow.branchId)] as const),
+  );
+
+  const payrollIssueReceiptIds = payrollCandidateRows
+    .filter((row) => {
+      const events = payrollEventsByReceiptId.get(Number(row.id)) ?? [];
+      const entries = hrEntriesByReceiptId.get(Number(row.id)) ?? [];
+      if (events.length !== 1 || entries.length !== 1) return true;
+      const ev = events[0]!;
+      const entry = entries[0]!;
+      if (
+        ev.accountingEntryId == null ||
+        Number(ev.accountingEntryId) !== Number(entry.id) ||
+        Number(ev.branchId) !== Number(row.branchId) ||
+        Number(entry.branchId) !== Number(row.branchId) ||
+        entry.customerId != null ||
+        entry.supplierId != null ||
+        row.approvalStatus !== "APPROVED" ||
+        (row.status !== "COMPLETED" && row.status !== "REVERSED")
+      ) {
+        return true;
+      }
+      if (
+        row.status === "REVERSED" &&
+        !reversedPayrollEventIdSet.has(Number(ev.id))
+      ) {
+        return true;
+      }
+      let amountMatches = false;
+      try {
+        amountMatches = money(entry.amount).eq(money(row.amount));
+      } catch {
+        amountMatches = false;
+      }
+      if (!amountMatches) return true;
+
+      if (ev.eventKind === "SALARY_PAYMENT") {
+        return !(
+          row.direction === "OUT" &&
+          entry.entryType === "PAYMENT_OUT" &&
+          (entry.postingProfile == null ||
+            entry.postingProfile === "PAYMENT_OUT_PAYROLL_NET")
+        );
+      }
+      if (ev.eventKind === "SALARY_PAYMENT_RETURN") {
+        return !(
+          row.direction === "IN" &&
+          entry.entryType === "PAYMENT_IN" &&
+          (entry.postingProfile == null ||
+            entry.postingProfile === "PAYMENT_IN_PAYROLL_NET_RETURN")
+        );
+      }
+      if (ev.eventKind === "TAX_REMITTANCE") {
+        return !(
+          row.direction === "OUT" &&
+          entry.entryType === "PAYMENT_OUT" &&
+          (entry.postingProfile == null ||
+            entry.postingProfile === "PAYMENT_OUT_PAYROLL_TAX_REMIT")
+        );
+      }
+      if (ev.eventKind === "SOCIAL_SECURITY_REMITTANCE") {
+        return !(
+          row.direction === "OUT" &&
+          entry.entryType === "PAYMENT_OUT" &&
+          (entry.postingProfile == null ||
+            entry.postingProfile === "PAYMENT_OUT_PAYROLL_SS_REMIT")
+        );
+      }
+      if (ev.eventKind === "REMITTANCE_RETURN") {
+        return !(
+          row.direction === "IN" &&
+          entry.entryType === "PAYMENT_IN" &&
+          (entry.postingProfile == null ||
+            entry.postingProfile === "PAYMENT_IN_PAYROLL_TAX_RETURN" ||
+            entry.postingProfile === "PAYMENT_IN_PAYROLL_SS_RETURN")
+        );
+      }
+      return true;
+    })
+    .map((row) => Number(row.id));
+
+  const advanceRepaymentIssueReceiptIds = advanceRepaymentCandidateRows
+    .filter((row) => {
+      const reqs = advanceRepaymentsByReceiptId.get(Number(row.id)) ?? [];
+      const entries = hrEntriesByReceiptId.get(Number(row.id)) ?? [];
+      if (reqs.length !== 1 || entries.length !== 1) return true;
+      const req = reqs[0]!;
+      const entry = entries[0]!;
+      if (
+        req.status !== "APPROVED" ||
+        req.accountingEntryId == null ||
+        Number(req.accountingEntryId) !== Number(entry.id) ||
+        Number(req.branchId) !== Number(row.branchId) ||
+        Number(entry.branchId) !== Number(row.branchId) ||
+        entry.customerId != null ||
+        entry.supplierId != null ||
+        row.approvalStatus !== "APPROVED" ||
+        !(
+          row.status === "COMPLETED" ||
+          (req.requestKind === "REPAYMENT" && row.status === "REVERSED")
+        )
+      ) {
+        return true;
+      }
+      let amountsMatch = false;
+      try {
+        amountsMatch =
+          money(req.amount).eq(money(row.amount)) &&
+          money(entry.amount).eq(money(row.amount));
+      } catch {
+        amountsMatch = false;
+      }
+      if (!amountsMatch) return true;
+      if (req.requestKind === "REPAYMENT") {
+        return !(
+          row.direction === "IN" &&
+          entry.entryType === "PAYMENT_IN" &&
+          (entry.postingProfile == null ||
+            entry.postingProfile === "PAYMENT_IN_EMPLOYEE_ADVANCE_REPAYMENT")
+        );
+      }
+      return !(
+        row.direction === "OUT" &&
+        entry.entryType === "PAYMENT_OUT" &&
+        (entry.postingProfile == null ||
+          entry.postingProfile === "PAYMENT_OUT_EMPLOYEE_ADVANCE_REPAYMENT_RETURN")
+      );
+    })
+    .map((row) => Number(row.id));
+
+  const spotBonusIssueReceiptIds = spotBonusCandidateRows
+    .filter((row) => {
+      const entries = hrEntriesByReceiptId.get(Number(row.id)) ?? [];
+      const payoutBonus = spotBonusByVoucherId.get(Number(row.id));
+      const returnBonus = spotBonusByReturnReceiptId.get(Number(row.id));
+      if (payoutBonus) {
+        if (
+          payoutBonus.disbursementType !== "CASH_TREASURY" ||
+          Number(payoutBonus.branchId) !== Number(row.branchId) ||
+          row.direction !== "OUT"
+        ) {
+          return true;
+        }
+        let bonusAmtMatches = false;
+        try {
+          bonusAmtMatches = money(payoutBonus.amount).eq(money(row.amount));
+        } catch {
+          bonusAmtMatches = false;
+        }
+        if (!bonusAmtMatches) return true;
+        if (
+          row.status === "PENDING" &&
+          row.approvalStatus === "PENDING_APPROVAL"
+        ) {
+          return !(payoutBonus.status === "APPROVED" && entries.length === 0);
+        }
+        if (row.status === "FAILED" && row.approvalStatus === "REJECTED") {
+          return entries.length !== 0;
+        }
+        if (
+          (row.status === "COMPLETED" || row.status === "REVERSED") &&
+          row.approvalStatus === "APPROVED"
+        ) {
+          if (entries.length !== 1) return true;
+          const entry = entries[0]!;
+          let entryAmtMatches = false;
+          try {
+            entryAmtMatches = money(entry.amount).eq(money(row.amount));
+          } catch {
+            entryAmtMatches = false;
+          }
+          return !(
+            entryAmtMatches &&
+            entry.entryType === "PAYMENT_OUT" &&
+            Number(entry.branchId) === Number(row.branchId) &&
+            entry.customerId == null &&
+            entry.supplierId == null &&
+            (entry.postingProfile == null ||
+              entry.postingProfile === "PAYMENT_OUT_EXPENSE")
+          );
+        }
+        return true;
+      }
+      if (returnBonus) {
+        if (
+          Number(returnBonus.branchId) !== Number(row.branchId) ||
+          row.direction !== "IN" ||
+          row.status !== "COMPLETED" ||
+          row.approvalStatus !== "APPROVED" ||
+          entries.length !== 1
+        ) {
+          return true;
+        }
+        const entry = entries[0]!;
+        let amtMatches = false;
+        try {
+          amtMatches =
+            money(returnBonus.amount).eq(money(row.amount)) &&
+            money(entry.amount).eq(money(row.amount));
+        } catch {
+          amtMatches = false;
+        }
+        return !(
+          amtMatches &&
+          entry.entryType === "PAYMENT_IN" &&
+          Number(entry.branchId) === Number(row.branchId) &&
+          entry.customerId == null &&
+          entry.supplierId == null &&
+          (entry.postingProfile == null ||
+            entry.postingProfile === "PAYMENT_IN_SPOT_BONUS_RETURN")
+        );
+      }
+      return true;
+    })
+    .map((row) => Number(row.id));
+
+  const shiftVarianceIssueReceiptIds = shiftVarianceCandidateRows
+    .filter((row) => {
+      const parsedShiftId = Number((row.referenceNumber ?? "").slice(3));
+      const expectedBranchId = shiftBranchById.get(parsedShiftId);
+      const entries = hrEntriesByReceiptId.get(Number(row.id)) ?? [];
+      if (
+        expectedBranchId == null ||
+        expectedBranchId !== Number(row.branchId) ||
+        (row.shiftId != null && Number(row.shiftId) !== parsedShiftId) ||
+        row.paymentMethod !== "CASH" ||
+        row.cashBucket !== "DRAWER" ||
+        row.status !== "COMPLETED" ||
+        row.approvalStatus !== "APPROVED" ||
+        entries.length !== 1
+      ) {
+        return true;
+      }
+      const entry = entries[0]!;
+      let amtMatches = false;
+      try {
+        amtMatches = money(entry.amount).eq(money(row.amount));
+      } catch {
+        amtMatches = false;
+      }
+      if (
+        !amtMatches ||
+        Number(entry.branchId) !== Number(row.branchId) ||
+        entry.customerId != null ||
+        entry.supplierId != null
+      ) {
+        return true;
+      }
+      if (row.direction === "OUT") {
+        return !(
+          entry.entryType === "PAYMENT_OUT" &&
+          (entry.postingProfile == null ||
+            entry.postingProfile === "PAYMENT_OUT_EMPLOYEE_ADVANCE")
+        );
+      }
+      return !(
+        entry.entryType === "PAYMENT_IN" &&
+        (entry.postingProfile == null ||
+          entry.postingProfile === "PAYMENT_IN_OTHER")
+      );
+    })
+    .map((row) => Number(row.id));
+
+  const treasuryFundingIssueReceiptIds = treasuryFundingCandidateRows
+    .filter((row) => {
+      const entries = hrEntriesByReceiptId.get(Number(row.id)) ?? [];
+      if (
+        row.direction !== "IN" ||
+        row.paymentMethod !== "CASH" ||
+        row.cashBucket !== "TREASURY" ||
+        row.status !== "COMPLETED" ||
+        row.approvalStatus !== "APPROVED" ||
+        entries.length !== 1
+      ) {
+        return true;
+      }
+      const entry = entries[0]!;
+      let amtMatches = false;
+      try {
+        amtMatches = money(entry.amount).eq(money(row.amount));
+      } catch {
+        amtMatches = false;
+      }
+      return !(
+        amtMatches &&
+        entry.entryType === "TREASURY_FUNDING" &&
+        Number(entry.branchId) === Number(row.branchId) &&
+        entry.customerId == null &&
+        entry.supplierId == null
+      );
+    })
+    .map((row) => Number(row.id));
+
+  const shiftFloatIssueReceiptIds = shiftFloatCandidateRows
+    .filter((row) => {
+      const entries = hrEntriesByReceiptId.get(Number(row.id)) ?? [];
+      if (
+        row.direction !== "OUT" ||
+        row.paymentMethod !== "CASH" ||
+        row.cashBucket !== "TREASURY" ||
+        row.status !== "COMPLETED" ||
+        row.approvalStatus !== "APPROVED" ||
+        entries.length !== 1
+      ) {
+        return true;
+      }
+      const entry = entries[0]!;
+      let amtMatches = false;
+      try {
+        amtMatches = money(entry.amount).eq(money(row.amount));
+      } catch {
+        amtMatches = false;
+      }
+      return !(
+        amtMatches &&
+        entry.entryType === "SHIFT_FLOAT_OUT" &&
+        Number(entry.branchId) === Number(row.branchId) &&
+        entry.customerId == null &&
+        entry.supplierId == null
+      );
+    })
+    .map((row) => Number(row.id));
+
+  const cashHandoversByKey = new Map<
+    string,
+    typeof cashHandoverCandidateRows
+  >();
+  for (const row of cashHandoverCandidateRows) {
+    const key = `${row.branchId}:${row.referenceNumber}`;
+    const list = cashHandoversByKey.get(key) ?? [];
+    list.push(row);
+    cashHandoversByKey.set(key, list);
+  }
+  const validCashHandoverReceiptIdSet = new Set<number>();
+  for (const group of Array.from(cashHandoversByKey.values())) {
+    if (group.length !== 2) continue;
+    const outRow = group.find((r) => r.direction === "OUT");
+    const inRow = group.find((r) => r.direction === "IN");
+    if (!outRow || !inRow) continue;
+    const outEntries = hrEntriesByReceiptId.get(Number(outRow.id)) ?? [];
+    const inEntries = hrEntriesByReceiptId.get(Number(inRow.id)) ?? [];
+    if (
+      outRow.paymentMethod !== "CASH" ||
+      outRow.cashBucket !== "DRAWER" ||
+      outRow.status !== "COMPLETED" ||
+      outRow.approvalStatus !== "APPROVED" ||
+      inRow.paymentMethod !== "CASH" ||
+      inRow.cashBucket !== "TREASURY" ||
+      inRow.status !== "COMPLETED" ||
+      inRow.approvalStatus !== "APPROVED" ||
+      outEntries.length !== 1 ||
+      inEntries.length !== 0
+    ) {
+      continue;
+    }
+    const entry = outEntries[0]!;
+    let amtMatches = false;
+    try {
+      amtMatches =
+        money(outRow.amount).eq(money(inRow.amount)) &&
+        money(entry.amount).eq(money(outRow.amount));
+    } catch {
+      amtMatches = false;
+    }
+    if (
+      amtMatches &&
+      entry.entryType === "CASH_HANDOVER" &&
+      Number(entry.branchId) === Number(outRow.branchId) &&
+      entry.customerId == null &&
+      entry.supplierId == null
+    ) {
+      validCashHandoverReceiptIdSet.add(Number(outRow.id));
+      validCashHandoverReceiptIdSet.add(Number(inRow.id));
+    }
+  }
+  const cashHandoverIssueReceiptIds = cashHandoverCandidateRows
+    .filter((row) => !validCashHandoverReceiptIdSet.has(Number(row.id)))
+    .map((row) => Number(row.id));
+
   const unclassifiedOtherReceiptIds = [
     ...manualUnclassifiedOtherReceiptIds,
     ...systemPaymentIssueReceiptIds,
+    ...payrollIssueReceiptIds,
+    ...advanceRepaymentIssueReceiptIds,
+    ...spotBonusIssueReceiptIds,
+    ...shiftVarianceIssueReceiptIds,
+    ...treasuryFundingIssueReceiptIds,
+    ...shiftFloatIssueReceiptIds,
+    ...cashHandoverIssueReceiptIds,
   ];
   const voucherCategoryMappingIssueCount =
     voucherCategoryMappingIssues.length + unclassifiedOtherReceiptIds.length;

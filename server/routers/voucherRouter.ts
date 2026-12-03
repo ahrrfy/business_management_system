@@ -46,6 +46,7 @@ import {
   isSystemPaymentReference,
   parseSystemPaymentRequest,
 } from "../services/voucher/create";
+import { detectNonCancellableHrSubledgerReceiptTx } from "../services/hr/receiptClassification";
 import { withMysqlDeadlockRetry } from "../services/voucher/deadlockRetry";
 import { positiveMoneyString } from "../lib/schemas";
 import { listSupplierAdvanceRefundSources } from "../services/purchase/advanceRefund";
@@ -859,6 +860,17 @@ export const voucherCategoryRouter = router({
       eq(receipts.partyType, "OTHER"),
       sql`${receipts.voucherCategoryId} IS NULL`,
       isNotNull(receipts.voucherNumber),
+      sql`COALESCE(${receipts.voucherNumber}, '') NOT LIKE 'ADVREP-%'`,
+      sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'ADVREP-%'`,
+      sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'EMP-BONUS:%'`,
+      sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'EMP-BONUS-RETURN:%'`,
+      sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'EMP-ADV-%'`,
+      sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'TERM-SETTLEMENT-%'`,
+      sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'TERM-RETURN-%'`,
+      sql`NOT EXISTS (SELECT 1 FROM employeeAdvanceRepaymentRequests ear WHERE ear.receiptId = ${receipts.id})`,
+      sql`NOT EXISTS (SELECT 1 FROM employeeSpotBonuses esb WHERE esb.voucherId = ${receipts.id} OR esb.returnReceiptId = ${receipts.id})`,
+      sql`NOT EXISTS (SELECT 1 FROM employeeAdvances ea WHERE ea.receiptId = ${receipts.id})`,
+      sql`NOT EXISTS (SELECT 1 FROM payrollAccountingEvents pae WHERE pae.receiptId = ${receipts.id})`,
     ];
     if (ctx.user.role !== "admin") {
       if (ctx.user.branchId == null) return [];
@@ -959,20 +971,30 @@ export const voucherCategoryRouter = router({
           }
           throw new TRPCError({ code: "CONFLICT", message: "صُنّف السند بالفعل؛ لا يُعاد تصنيفه بعد الحفظ" });
         }
-        const [charityDisbLink] = await tx
-          .select({ id: charityDisbursements.id })
-          .from(charityDisbursements)
-          .where(eq(charityDisbursements.receiptId, Number(receipt.id)))
-          .limit(1);
+        const [charityDisbLink, hrSubledgerKind] = await Promise.all([
+          tx
+            .select({ id: charityDisbursements.id })
+            .from(charityDisbursements)
+            .where(eq(charityDisbursements.receiptId, Number(receipt.id)))
+            .limit(1)
+            .then((r) => r[0]),
+          detectNonCancellableHrSubledgerReceiptTx(tx, receipt),
+        ]);
         if (
           charityDisbLink != null ||
+          hrSubledgerKind != null ||
           receipt.internalNote?.startsWith("CHARITY_DISBURSEMENT:") ||
           hasSystemPaymentRequestEnvelope(receipt.internalNote) ||
           isSystemPaymentReference(receipt.referenceNumber)
         ) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: "هذا سند نظامي يحتاج مساراً تخصصياً من وحدته المصدرية، ولا يُصنّف يدوياً",
+            message: appErrorMessage({
+              what: "تعذّر تعيين فئة يدوية لهذا السند",
+              why: "هذا سند نظامي يحتاج مساراً تخصصياً من وحدته المصدرية، ولا يُصنّف يدوياً",
+              doThis:
+                "اترك السند مرتبطاً بدفتره الفرعي المصدري (رواتب/سلف/مكافآت/مشتريات) دون تعيين فئة سند عامة",
+            }),
           });
         }
         const [category] = await tx

@@ -52,6 +52,7 @@ import {
 } from "./cash/custodyBlindCount";
 import { money, toDbMoney } from "./money";
 import { expenseBucketLabel } from "../../shared/expenseCategories";
+import { classifyHrReceipt } from "./hr/receiptClassification";
 import { withTx } from "./tx";
 
 /** تفصيل حركة نقدية واحدة في درج الوردية (لتوضيح مصدر الإيراد ومستفيد المصروف). */
@@ -463,6 +464,9 @@ export async function getDayCloseReconciliation(opts: {
   // المسار ز (١٦/٨): كانت الشروط تُكتب هنا يدوياً بلا حالةٍ ولا اعتماد ⇒ إيصالٌ معلَّق أو
   // غير معتمَد يدخل «المتوقَّع» في التقرير ولا يدخله في حارس الوردية ⇒ فرقٌ يُتَّهم به الكاشير.
   // المصدر صار واحداً بالبناء: materializedDrawerCashConditions.
+  const isNotHrCollectionSql = sql`COALESCE(${receipts.voucherNumber}, '') NOT LIKE 'ADVREP-%' AND COALESCE(${receipts.refNorm}, '') NOT LIKE 'ADVREP-%' AND COALESCE(${receipts.refNorm}, '') NOT LIKE 'EMP-BONUS-RETURN:%' AND COALESCE(${receipts.refNorm}, '') NOT LIKE 'TERM-SETTLEMENT-%' AND COALESCE(${receipts.refNorm}, '') NOT LIKE 'TERM-RETURN-%'`;
+  const isNotHrBalanceSheetOutSql = sql`COALESCE(${receipts.voucherNumber}, '') NOT LIKE 'ADVREP-%' AND COALESCE(${receipts.refNorm}, '') NOT LIKE 'ADVREP-%' AND COALESCE(${receipts.refNorm}, '') NOT LIKE 'TERM-SETTLEMENT-%' AND COALESCE(${receipts.refNorm}, '') NOT LIKE 'TERM-RETURN-%'`;
+
   const aggByShift = new Map<number, ReceiptAgg>();
   if (shiftIds.length > 0) {
     const isDrawerCash = and(
@@ -476,10 +480,10 @@ export async function getDayCloseReconciliation(opts: {
         cashIn: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' THEN ${receipts.amount} ELSE 0 END), 0)`,
         cashOut: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' THEN ${receipts.amount} ELSE 0 END), 0)`,
         salesCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND ${receipts.voucherNumber} IS NULL AND ${receipts.invoiceId} IS NOT NULL THEN ${receipts.amount} ELSE 0 END), 0)`,
-        collectionsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND ${receipts.voucherNumber} IS NOT NULL THEN ${receipts.amount} ELSE 0 END), 0)`,
+        collectionsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND ${receipts.voucherNumber} IS NOT NULL AND ${isNotHrCollectionSql} THEN ${receipts.amount} ELSE 0 END), 0)`,
         handoversCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NOT NULL AND ${receipts.refNorm} LIKE 'CH-%' THEN ${receipts.amount} ELSE 0 END), 0)`,
         cashDropsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NOT NULL AND ${receipts.refNorm} LIKE 'CD-%' THEN ${receipts.amount} ELSE 0 END), 0)`,
-        expensesCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NULL AND (${receipts.voucherNumber} IS NOT NULL OR ${expenses.id} IS NOT NULL OR ${purchaseCharges.id} IS NOT NULL) THEN ${receipts.amount} ELSE 0 END), 0)`,
+        expensesCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NULL AND ((${receipts.voucherNumber} IS NOT NULL AND ${isNotHrBalanceSheetOutSql}) OR ${expenses.id} IS NOT NULL OR ${purchaseCharges.id} IS NOT NULL) THEN ${receipts.amount} ELSE 0 END), 0)`,
         returnsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${custodySourceEvidence.receiptId} IS NULL AND ${receipts.voucherNumber} IS NULL AND ${expenses.id} IS NULL AND ${purchaseCharges.id} IS NULL AND ${receipts.invoiceId} IS NOT NULL THEN ${receipts.amount} ELSE 0 END), 0)`,
       })
       .from(receipts)
@@ -556,8 +560,8 @@ export async function getDayCloseReconciliation(opts: {
       cashIn: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' THEN ${receipts.amount} ELSE 0 END), 0)`,
       cashOut: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' THEN ${receipts.amount} ELSE 0 END), 0)`,
       salesCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND ${receipts.voucherNumber} IS NULL AND ${receipts.invoiceId} IS NOT NULL THEN ${receipts.amount} ELSE 0 END), 0)`,
-      collectionsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND ${receipts.voucherNumber} IS NOT NULL THEN ${receipts.amount} ELSE 0 END), 0)`,
-      expensesCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND (${receipts.voucherNumber} IS NOT NULL OR ${expenses.id} IS NOT NULL OR ${purchaseCharges.id} IS NOT NULL) THEN ${receipts.amount} ELSE 0 END), 0)`,
+      collectionsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'IN' AND ${receipts.voucherNumber} IS NOT NULL AND ${isNotHrCollectionSql} THEN ${receipts.amount} ELSE 0 END), 0)`,
+      expensesCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ((${receipts.voucherNumber} IS NOT NULL AND ${isNotHrBalanceSheetOutSql}) OR ${expenses.id} IS NOT NULL OR ${purchaseCharges.id} IS NOT NULL) THEN ${receipts.amount} ELSE 0 END), 0)`,
       returnsCash: sql<string>`COALESCE(SUM(CASE WHEN ${receipts.direction} = 'OUT' AND ${receipts.voucherNumber} IS NULL AND ${expenses.id} IS NULL AND ${purchaseCharges.id} IS NULL AND ${receipts.invoiceId} IS NOT NULL THEN ${receipts.amount} ELSE 0 END), 0)`,
     })
     .from(receipts)
@@ -598,6 +602,8 @@ export async function getDayCloseReconciliation(opts: {
         amount: receipts.amount,
         referenceNumber: receipts.referenceNumber,
         voucherNumber: receipts.voucherNumber,
+        internalNote: receipts.internalNote,
+        payrollEventKind: sql<string | null>`(SELECT pae.payrollAccountingEventKind FROM payrollAccountingEvents pae WHERE pae.receiptId = ${receipts.id} ORDER BY pae.id DESC LIMIT 1)`,
         partyType: receipts.partyType,
         partyId: receipts.partyId,
         counterpartyName: receipts.counterpartyName,
@@ -688,6 +694,14 @@ export async function getDayCloseReconciliation(opts: {
     const isWorkOrderDeposit =
       r.direction === "IN" && r.workOrderId != null;
 
+    const hrClass = classifyHrReceipt({
+      direction: r.direction,
+      voucherNumber: r.voucherNumber,
+      referenceNumber: r.referenceNumber,
+      internalNote: r.internalNote,
+      payrollEventKind: r.payrollEventKind,
+    });
+
     let categoryType: DayCloseShiftMovementItem["categoryType"];
     let categoryLabel: string;
     let payee: string | null = null;
@@ -710,6 +724,35 @@ export async function getDayCloseReconciliation(opts: {
       partyName = r.counterpartyName || "عهدة السحب";
       description = r.description || "سحب نقد تشغيلي أثناء الوردية";
       documentNumber = r.referenceNumber;
+    } else if (hrClass) {
+      if (r.direction === "IN") {
+        categoryType = "OTHER_IN";
+        categoryLabel = hrClass.label;
+        partyName = r.counterpartyName || "موظف";
+        payee = partyName;
+        description = r.description || hrClass.label;
+        classification = hrClass.shortCategory;
+        documentNumber = r.voucherNumber || r.referenceNumber || null;
+      } else if (
+        hrClass.kind === "SPOT_BONUS" ||
+        (hrClass.kind === "EMPLOYEE_ADVANCE" && r.voucherNumber != null)
+      ) {
+        categoryType = "EXPENSE";
+        categoryLabel = hrClass.label;
+        payee = r.counterpartyName || "موظف";
+        partyName = payee;
+        description = r.description || hrClass.label;
+        classification = hrClass.shortCategory;
+        documentNumber = r.voucherNumber || r.referenceNumber || null;
+      } else {
+        categoryType = "OTHER_OUT";
+        categoryLabel = hrClass.label;
+        payee = r.counterpartyName || "موظف";
+        partyName = payee;
+        description = r.description || hrClass.label;
+        classification = hrClass.shortCategory;
+        documentNumber = r.voucherNumber || r.referenceNumber || null;
+      }
     } else if (isExpense) {
       categoryType = "EXPENSE";
       categoryLabel = r.voucherNumber

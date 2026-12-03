@@ -5,6 +5,7 @@ import { getDb } from "../../db";
 import { money, toDbMoney } from "../money";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "../cash/cashAvailability";
 import { isPotentialCashCustodyRecipient } from "../cash/custodyBlindCount";
+import { classifyHrReceipt } from "../hr/receiptClassification";
 import { PAY_METHOD_AR, isCashier, rowsOf } from "./helpers";
 import {
   expenseStockItems,
@@ -265,6 +266,8 @@ export async function getRecentMovements(
           ex.expenseCategory AS expenseCategory,
           ex.costCenter AS costCenter,
           (SELECT ae.id FROM accountingEntries ae WHERE ae.receiptId = r.id ORDER BY ae.id DESC LIMIT 1) AS ledgerEntryId,
+          r.internalNote AS internalNote,
+          (SELECT pae.payrollAccountingEventKind FROM payrollAccountingEvents pae WHERE pae.receiptId = r.id ORDER BY pae.id DESC LIMIT 1) AS payrollEventKind,
           COALESCE(ex.expenseDate, r.voucherDate, DATE(r.createdAt)) AS documentDate,
           r.cashEventAt AS createdAt
         FROM (
@@ -333,6 +336,8 @@ export async function getRecentMovements(
           e.expenseCategory AS expenseCategory,
           e.costCenter AS costCenter,
           (SELECT ae.id FROM accountingEntries ae WHERE ae.dedupeKey = CONCAT(e.expenseStockReason, ':', e.id) ORDER BY ae.id DESC LIMIT 1) AS ledgerEntryId,
+          NULL AS internalNote,
+          NULL AS payrollEventKind,
           e.expenseDate AS documentDate,
           e.createdAt AS createdAt
         FROM (
@@ -475,8 +480,34 @@ export async function getRecentMovements(
     const invItems = invoiceId != null ? invoiceItemMap.get(invoiceId) : undefined;
     const expStockItems = expenseId != null ? expenseStockItemMap.get(expenseId) : undefined;
 
+    const hrClass =
+      r.source === "RECEIPT"
+        ? classifyHrReceipt({
+            direction: r.direction == null ? null : String(r.direction),
+            voucherNumber: r.voucherNumber == null ? null : String(r.voucherNumber),
+            referenceNumber: r.referenceNumber == null ? null : String(r.referenceNumber),
+            internalNote: r.internalNote == null ? null : String(r.internalNote),
+            payrollEventKind: r.payrollEventKind == null ? null : String(r.payrollEventKind),
+          })
+        : null;
+
     let movementType: ProvenanceMovementType = "revenue";
-    if (r.direction === "OUT") {
+    if (hrClass) {
+      if (hrClass.kind === "SPOT_BONUS") {
+        movementType = "expense";
+      } else if (hrClass.kind === "ADVANCE_REPAYMENT") {
+        movementType = "collection";
+      } else if (
+        hrClass.kind === "PAYROLL_SALARY_RETURN" ||
+        hrClass.kind === "PAYROLL_REMITTANCE_RETURN" ||
+        hrClass.kind === "SPOT_BONUS_RETURN" ||
+        hrClass.kind === "SHIFT_VARIANCE"
+      ) {
+        movementType = "difference";
+      } else {
+        movementType = "delivery";
+      }
+    } else if (r.direction === "OUT") {
       movementType = r.partyType === "SUPPLIER" ? "delivery" : "expense";
     } else {
       movementType =
@@ -583,15 +614,18 @@ export async function getRecentMovements(
       movementType,
       title: r.description
         ? String(r.description)
-        : r.source === "EXPENSE"
-          ? "سند صرف / مصروف"
-          : "إيصال قبض",
+        : hrClass
+          ? hrClass.label
+          : r.source === "EXPENSE"
+            ? "سند صرف / مصروف"
+            : "إيصال قبض",
       totalAmount: rowAmount,
       party: r.partyName
         ? {
             name: String(r.partyName),
-            kind:
-              (r.partyType?.toLowerCase() as ProvenancePartyKind) || "entity",
+            kind: hrClass
+              ? hrClass.partyKind
+              : ((r.partyType?.toLowerCase() as ProvenancePartyKind) || "entity"),
             id: asId(r.partyId),
           }
         : r.expensePayee
@@ -602,11 +636,14 @@ export async function getRecentMovements(
           : null,
       documentRef: docRefs[0] ?? null,
       docRefs,
-      category: r.expenseCategory
-        ? String(r.expenseCategory)
-        : r.partyType
-          ? String(r.partyType)
-          : null,
+      category: hrClass
+        ? hrClass.shortCategory
+        : r.expenseCategory
+          ? String(r.expenseCategory)
+          : r.partyType
+            ? String(r.partyType)
+            : null,
+      classification: hrClass ? hrClass.label : undefined,
       paymentMethod,
       cashBucket,
       actorName: r.createdByName ? String(r.createdByName) : null,

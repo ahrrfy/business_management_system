@@ -15,8 +15,11 @@ import {
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import {
+  assertApprovedTreasuryOutAvailable,
   assertCashOutAvailable,
+  authorizeExternalTreasuryDisbursement,
   lockCashSourceForUpdate,
+  type LockedCashSource,
 } from "../cash/cashAvailability";
 import { baghdadToday } from "../businessDay";
 import { postEntry } from "../ledgerService";
@@ -25,6 +28,7 @@ import { lockFinancialPostingGate } from "../reports/monthCloseGate";
 import { assertPeriodOpen } from "../periodLockService";
 import { requireDb, type Actor, withTx } from "../tx";
 import { autoDecideForActiveOwner } from "../approval/ownerAutoDecision";
+import { computeSignature } from "../voucher/helpers";
 import {
   createPostingIntent,
   creditLine,
@@ -125,16 +129,6 @@ function normalizeEvidence(input: PaymentEvidenceInput) {
   const referenceNumber = input.referenceNumber?.trim().toUpperCase() || null;
   const cardLastFour = input.cardLastFour?.trim() || null;
   if (method === "CASH") {
-    if (input.cashBucket !== "DRAWER" || !Number.isInteger(input.shiftId) || Number(input.shiftId) <= 0) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: appErrorMessage({
-          what: "تعذّر تسجيل سداد السلفة نقداً",
-          why: "السداد النقدي يلزمه درج وردية مفتوحة، والطلب وصل بلا معرّف وردية أو خارج الدرج",
-          doThis: "افتح وردية مبيعات ثمّ اختر «الدرج» في شاشة السداد النقدي وأعد الحفظ",
-        }),
-      });
-    }
     if (referenceNumber || cardLastFour) {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -142,6 +136,38 @@ function normalizeEvidence(input: PaymentEvidenceInput) {
           what: "تعذّر تسجيل سداد السلفة نقداً",
           why: "الطلب النقديّ يحمل مرجع تأكيدٍ إلكترونيّاً أو آخر أربعة أرقامٍ للبطاقة، والنقد يُقبض بلا مرجعٍ إلكترونيّ",
           doThis: "امسح حقلَي المرجع وأرقام البطاقة إذا كان السداد نقداً، أو غيّر طريقة الدفع لغير النقد",
+        }),
+      });
+    }
+    if (input.cashBucket === "TREASURY") {
+      if (input.shiftId != null) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر تسجيل سداد السلفة نقداً في الخزينة",
+            why: "السداد النقدي في الخزينة الإدارية لا يرتبط بدرج وردية مفتوحة، والطلب وصل بمعرّف وردية",
+            doThis: "امسح معرّف الوردية عند اختيار «الخزينة»، أو غيّر مصدر النقد إلى «الدرج»",
+          }),
+        });
+      }
+      return {
+        paymentMethod: method,
+        cashBucket: "TREASURY" as const,
+        shiftId: null,
+        referenceNumber: null,
+        cardLastFour: null,
+        transactionDate: transactionDate(input.transactionDate),
+        evidenceNote: evidenceNote(input.evidenceNote),
+        clientRequestId: clientRequestId(input.clientRequestId),
+      };
+    }
+    if (input.cashBucket !== "DRAWER" || !Number.isInteger(input.shiftId) || Number(input.shiftId) <= 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تسجيل سداد السلفة نقداً",
+          why: "السداد النقدي يلزمه درج وردية مفتوحة، والطلب وصل بلا معرّف وردية أو خارج الدرج",
+          doThis: "افتح وردية مبيعات ثمّ اختر «الدرج» في شاشة السداد النقدي وأعد الحفظ",
         }),
       });
     }
@@ -512,8 +538,13 @@ export async function createAdvanceRepaymentReturnRequest(input: CreateAdvanceRe
   return approved ? { ...result, status: "APPROVED" as const } : result;
 }
 
-function paymentAssetRole(method: AdvanceRepaymentPaymentMethod): Extract<AccountRole, "CASH" | "CARD_BANK" | "PAYMENT_WALLET"> {
-  if (method === "CASH") return "CASH";
+function paymentAssetRole(
+  method: AdvanceRepaymentPaymentMethod,
+  cashBucket?: "DRAWER" | "TREASURY" | null,
+): Extract<AccountRole, "CASH" | "TREASURY_CASH" | "CARD_BANK" | "PAYMENT_WALLET"> {
+  if (method === "CASH") {
+    return cashBucket === "TREASURY" ? "TREASURY_CASH" : "CASH";
+  }
   if (method === "WALLET") return "PAYMENT_WALLET";
   return "CARD_BANK";
 }
@@ -521,10 +552,11 @@ function paymentAssetRole(method: AdvanceRepaymentPaymentMethod): Extract<Accoun
 export function advanceRepaymentPosting(input: {
   requestKind: AdvanceRepaymentRequestKind;
   paymentMethod: AdvanceRepaymentPaymentMethod;
+  cashBucket?: "DRAWER" | "TREASURY" | null;
   amount: string;
 }) {
   const amount = money(input.amount);
-  const asset = paymentAssetRole(input.paymentMethod);
+  const asset = paymentAssetRole(input.paymentMethod, input.cashBucket);
   const repayment = input.requestKind === "REPAYMENT";
   const profile: PostingProfile = repayment
     ? "PAYMENT_IN_EMPLOYEE_ADVANCE_REPAYMENT"
@@ -553,12 +585,14 @@ async function materializeReceiptAndEntry(
 ) {
   const incoming = request.requestKind === "REPAYMENT";
   const movementDate = toDateStr(request.transactionDate);
+  const voucherNumber = `ADVREP-${incoming ? "IN" : "OUT"}-${request.id}`;
+  const normalizedAmount = toDbMoney(money(request.amount));
   const receiptResult = await tx.insert(receipts).values({
     branchId: Number(request.branchId),
     shiftId: request.shiftId == null ? null : Number(request.shiftId),
     cashBucket: request.cashBucket,
     direction: incoming ? "IN" : "OUT",
-    amount: request.amount,
+    amount: normalizedAmount,
     paymentMethod: request.paymentMethod,
     referenceNumber: request.referenceNumber,
     cardLastFour: request.cardLastFour,
@@ -566,7 +600,7 @@ async function materializeReceiptAndEntry(
     approvalStatus: "APPROVED",
     approvedBy: actor.userId,
     approvedAt: new Date(),
-    voucherNumber: `ADVREP-${incoming ? "IN" : "OUT"}-${request.id}`,
+    voucherNumber,
     partyType: "OTHER",
     partyId: null,
     counterpartyName: employeeName,
@@ -584,6 +618,22 @@ async function materializeReceiptAndEntry(
     createdBy: actor.userId,
   });
   const receiptId = extractInsertId(receiptResult);
+  const signatureHash = computeSignature({
+    id: receiptId,
+    amount: normalizedAmount,
+    partyType: "OTHER",
+    partyId: null,
+    paymentMethod: request.paymentMethod,
+    voucherDate: movementDate,
+    voucherNumber,
+    createdBy: actor.userId,
+    approvedBy: actor.userId,
+    branchId: Number(request.branchId),
+  });
+  await tx
+    .update(receipts)
+    .set({ signatureHash })
+    .where(eq(receipts.id, receiptId));
   const posting = advanceRepaymentPosting(request);
   const sourceKey = `ADVREP:ENTRY:${request.id}`;
   const occurredAt = new Date(`${movementDate}T12:00:00.000Z`);
@@ -678,12 +728,24 @@ export async function approveAdvanceRepaymentRequest(id: number, actor: Actor) {
       }
       return { ...approved, replayed: true };
     }
+    let lockedCashSource: LockedCashSource | null = null;
+    let treasuryApproval: Awaited<ReturnType<typeof authorizeExternalTreasuryDisbursement>> | null = null;
     if (preview.paymentMethod === "CASH") {
-      await lockCashSourceForUpdate(tx, {
+      const previewBucket = preview.cashBucket === "TREASURY" ? "TREASURY" : "DRAWER";
+      lockedCashSource = await lockCashSourceForUpdate(tx, {
         branchId: Number(preview.branchId),
-        cashBucket: "DRAWER",
-        shiftId: Number(preview.shiftId),
+        cashBucket: previewBucket,
+        shiftId: previewBucket === "DRAWER" ? Number(preview.shiftId) : null,
       });
+      if (preview.requestKind === "RETURN" && previewBucket === "TREASURY") {
+        treasuryApproval = await authorizeExternalTreasuryDisbursement(tx, {
+          actor,
+          makerUserIds: forbiddenReviewers,
+          branchIds: [Number(preview.branchId)],
+          operation: "إعادة سداد سلفة الموظف",
+          prelockedTreasurySources: [lockedCashSource],
+        });
+      }
     }
     await assertPayrollActiveOwnerChecker(
       tx,
@@ -691,6 +753,18 @@ export async function approveAdvanceRepaymentRequest(id: number, actor: Actor) {
       forbiddenReviewers,
       "اعتماد سداد السلفة",
     );
+    // Global Lock Order: 1. monthCloseSequence -> 2. Cash Source -> 3. users -> 4. employees FOR UPDATE -> 7. HR Sub-ledgers
+    const [employee] = await tx
+      .select({
+        firstName: employees.firstName,
+        fatherName: employees.fatherName,
+        grandfatherName: employees.grandfatherName,
+        lastName: employees.lastName,
+      })
+      .from(employees)
+      .where(eq(employees.id, Number(preview.employeeId)))
+      .for("update")
+      .limit(1);
     const [request] = await tx
       .select()
       .from(employeeAdvanceRepaymentRequests)
@@ -730,17 +804,6 @@ export async function approveAdvanceRepaymentRequest(id: number, actor: Actor) {
         }),
       });
     }
-    const [employee] = await tx
-      .select({
-        firstName: employees.firstName,
-        fatherName: employees.fatherName,
-        grandfatherName: employees.grandfatherName,
-        lastName: employees.lastName,
-      })
-      .from(employees)
-      .where(eq(employees.id, Number(request.employeeId)))
-      .for("share")
-      .limit(1);
     if (!employee)
       throw new TRPCError({
         code: "CONFLICT",
@@ -892,13 +955,29 @@ export async function approveAdvanceRepaymentRequest(id: number, actor: Actor) {
         });
       }
       if (request.paymentMethod === "CASH") {
-        await assertCashOutAvailable(tx, {
-          branchId: Number(request.branchId),
-          cashBucket: "DRAWER",
-          shiftId: Number(request.shiftId),
-          amount: request.amount,
-          operation: "إعادة سداد سلفة الموظف",
-        });
+        if (request.cashBucket === "TREASURY") {
+          await assertApprovedTreasuryOutAvailable(
+            tx,
+            {
+              branchId: Number(request.branchId),
+              amount: request.amount,
+              operation: "إعادة سداد سلفة الموظف",
+            },
+            treasuryApproval!,
+          );
+        } else {
+          await assertCashOutAvailable(
+            tx,
+            {
+              branchId: Number(request.branchId),
+              cashBucket: "DRAWER",
+              shiftId: Number(request.shiftId),
+              amount: request.amount,
+              operation: "إعادة سداد سلفة الموظف",
+            },
+            lockedCashSource ? { prelockedSource: lockedCashSource } : undefined,
+          );
+        }
       }
     }
 
