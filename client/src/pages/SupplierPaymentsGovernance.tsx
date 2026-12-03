@@ -78,18 +78,31 @@ export default function SupplierPaymentsGovernance() {
   const canDecide = canLifecycleOperation(me.data, "supplierPayments.decidePayment", legacyDecide) || canLifecycleOperation(me.data, "supplierPayments.decideRefund", legacyDecide);
   const decisionBlockedReason =
     "يتطلب القرار تفويض اعتماد دفعة المورد أو اعتماد استرداد المورد بحسب نوع الطلب.";
-  const queryBranchId = branchId === null ? 0 : branchId;
-  const enabled = queryBranchId > 0 && !!me.data;
+  const queryBranchId = canSwitchBranch
+    ? pickedBranchId
+      ? Number(pickedBranchId)
+      : me.data?.branchId != null
+        ? Number(me.data.branchId)
+        : undefined
+    : me.data?.branchId != null
+      ? Number(me.data.branchId)
+      : 0;
+  const querySupplierId =
+    selectedSupplierFilter && Number(selectedSupplierFilter) > 0
+      ? Number(selectedSupplierFilter)
+      : undefined;
+  const enabled =
+    !!me.data && (queryBranchId === undefined ? canSwitchBranch : queryBranchId > 0);
   const canReadPaymentSources = canLifecycleOperation(me.data, "supplierPayments.paymentSources", true) || canDecide;
   const canReadRefundSources = canLifecycleOperation(me.data, "supplierPayments.refundSources", true) || canDecide;
   const canReadPendingPayments = canLifecycleOperation(me.data, "supplierPayments.pendingPayments", true) || canDecide;
   const canReadPendingRefunds = canLifecycleOperation(me.data, "supplierPayments.pendingRefunds", true) || canDecide;
   const paymentSourcesQuery = trpc.supplierPayments.paymentSources.useInfiniteQuery(
-    { branchId: queryBranchId, limit: 100 },
+    { branchId: queryBranchId, supplierId: querySupplierId, limit: 100 },
     { enabled: enabled && canReadPaymentSources, getNextPageParam: (last) => last.nextCursor ?? undefined },
   );
   const refundSourcesQuery = trpc.supplierPayments.refundSources.useInfiniteQuery(
-    { branchId: queryBranchId, limit: 100 },
+    { branchId: queryBranchId, supplierId: querySupplierId, limit: 100 },
     { enabled: enabled && canReadRefundSources, getNextPageParam: (last) => last.nextCursor ?? undefined },
   );
   const pendingPaymentsQuery = trpc.supplierPayments.pendingPayments.useQuery(
@@ -280,7 +293,7 @@ export default function SupplierPaymentsGovernance() {
         }
       />
       <DecideInInboxNotice />
-      {me.isLoading ? (
+      {me.isLoading || (canSwitchBranch && branchId == null && branches.isLoading) ? (
         <LoadingState />
       ) : branchId == null ? (
         <div

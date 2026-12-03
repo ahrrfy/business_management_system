@@ -4,6 +4,7 @@ import { assertOperationAuthorityTx } from "./authorization/operationAuthority";
 import { and, asc, desc, eq, gt, lt, or, sql } from "drizzle-orm";
 import {
   accountingEntries,
+  branches,
   cashCustodyCounts,
   cashDailyReconciliations,
   cashVarianceEvidenceDocuments,
@@ -1392,7 +1393,19 @@ export async function listCashVarianceCases(
 ) {
   return withTx(async (tx) => {
     await assertCashVarianceOperation(tx, actor, input.reviewOperation ?? "treasury.cashVariance.list");
-    const branchId = input.branchId ?? actor.branchId;
+    let branchId = input.branchId ?? actor.branchId;
+    if ((branchId == null || Number(branchId) <= 0) && actor.role === "admin") {
+      const [firstActiveBranch] = await tx
+        .select({ id: branches.id })
+        .from(branches)
+        .where(eq(branches.isActive, true))
+        .orderBy(asc(branches.id))
+        .limit(1);
+      if (!firstActiveBranch) {
+        return { rows: [], hasMore: false, nextCursor: null, total: 0 };
+      }
+      branchId = Number(firstActiveBranch.id);
+    }
     assertBranchScope(actor, branchId);
     const runner = tx;
     const latestVersions = runner

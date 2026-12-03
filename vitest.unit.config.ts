@@ -814,6 +814,7 @@ export const UNIT_TEST_FILES: string[] = [
   "server/services/workOrder/__tests__/historicalAttestation.unit.test.ts",
   "server/services/reports/__tests__/pnlAndWorkOrderReconciliation.unit.test.ts",
   "server/__tests__/rbacCostRedaction.unit.test.ts",
+  "server/__tests__/performanceRegressionBudgets.unit.test.ts",
 ];
 
 export default defineConfig({
