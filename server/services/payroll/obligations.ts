@@ -67,6 +67,15 @@ function canonicalItem(
     net: breakdown.net.toFixed(2),
     expenseTotal: breakdown.expenseTotal.toFixed(2),
   } as const;
+  if (Number(item.snapshotVersion ?? 2) >= 3) {
+    return {
+      ...canonical,
+      version: 3 as const,
+      spotBonus: money(item.spotBonus).toFixed(2),
+      leaveEncashment: money(item.leaveEncashment).toFixed(2),
+      penaltyAllocations,
+    };
+  }
   return item.penaltySnapshotComplete
     ? { ...canonical, version: 2 as const, penaltyAllocations }
     : canonical;
@@ -79,7 +88,7 @@ function canonicalApproval(input: {
   legalPolicyHash: string;
   items: PayrollApprovalItem[];
 }) {
-  return {
+  const base = {
     version: 1,
     runId: Number(input.run.id),
     period: input.run.period,
@@ -95,6 +104,14 @@ function canonicalApproval(input: {
     terminationWageCoverage: input.run.notes ?? null,
     itemHashes: input.items.map((item) => item.snapshotHash),
   } as const;
+  if (Number(input.run.snapshotVersion ?? 2) >= 3) {
+    return {
+      ...base,
+      version: 3 as const,
+      snapshotVersion: Number(input.run.snapshotVersion),
+    };
+  }
+  return base;
 }
 
 async function insertObligation(

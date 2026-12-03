@@ -104,7 +104,11 @@ export interface AdvanceProjection {
   amount: string;
   remaining: string;
   monthlyDeduction: string | null;
-  sourceType: "SALARY_ADVANCE" | "OTHER_DEDUCTION" | "LEGACY_UNCLASSIFIED";
+  sourceType:
+    | "SALARY_ADVANCE"
+    | "INSTALLMENT_LOAN"
+    | "OTHER_DEDUCTION"
+    | "LEGACY_UNCLASSIFIED";
   payrollPeriod: string | null;
   status:
     | "ACTIVE"

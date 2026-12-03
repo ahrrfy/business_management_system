@@ -2787,6 +2787,13 @@
       "when": 1788148899000,
       "tag": "0441_workorder_invoice_items_and_materials",
       "breakpoints": true
+    },
+    {
+      "idx": 442,
+      "version": "5",
+      "when": 1788148900000,
+      "tag": "0442_hr_salary_closed_loop",
+      "breakpoints": true
     }
   ]
 }

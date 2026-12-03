@@ -113,12 +113,33 @@ export function payrollBreakdown(item: {
   endOfServiceAccrual: unknown;
   net: unknown;
   penaltyDeduction?: unknown;
+  snapshotVersion?: unknown;
+  spotBonus?: unknown;
+  leaveEncashment?: unknown;
 }): PayrollBreakdown {
-  const grossEarned = round2(
-    money(item.gross as never)
-      .plus(money(item.overtime as never))
-      .plus(money(item.commission as never)),
-  );
+  const snapshotVersion = Number(item.snapshotVersion ?? 2);
+  const spotBonus =
+    snapshotVersion >= 3
+      ? round2(money((item.spotBonus ?? 0) as never))
+      : new Decimal(0);
+  const leaveEncashment =
+    snapshotVersion >= 3
+      ? round2(money((item.leaveEncashment ?? 0) as never))
+      : new Decimal(0);
+  const grossEarned =
+    snapshotVersion >= 3
+      ? round2(
+          money(item.gross as never)
+            .plus(spotBonus)
+            .plus(leaveEncashment)
+            .plus(money(item.overtime as never))
+            .plus(money(item.commission as never)),
+        )
+      : round2(
+          money(item.gross as never)
+            .plus(money(item.overtime as never))
+            .plus(money(item.commission as never)),
+        );
   const wageReduction = round2(money(item.wageReduction as never));
   const advance = round2(money(item.advanceDeduction as never));
   const incomeTax = round2(money(item.incomeTax as never));
@@ -148,6 +169,8 @@ export function payrollBreakdown(item: {
   if (
     [
       grossEarned,
+      spotBonus,
+      leaveEncashment,
       wageReduction,
       advance,
       incomeTax,
@@ -212,7 +235,10 @@ export function computeNet(
 export async function recomputeRunTotals(tx: Tx, runId: number): Promise<void> {
   const items = await tx
     .select({
+      snapshotVersion: payrollItems.snapshotVersion,
       gross: payrollItems.gross,
+      spotBonus: payrollItems.spotBonus,
+      leaveEncashment: payrollItems.leaveEncashment,
       overtime: payrollItems.overtime,
       commission: payrollItems.commission,
       deductions: payrollItems.deductions,
@@ -235,7 +261,11 @@ export async function recomputeRunTotals(tx: Tx, runId: number): Promise<void> {
   let ssr = new Decimal(0);
   let eos = new Decimal(0);
   for (const it of items) {
-    g = g.plus(money(it.gross));
+    const itemGross =
+      Number(it.snapshotVersion ?? 2) >= 3
+        ? money(it.gross).plus(money(it.spotBonus)).plus(money(it.leaveEncashment))
+        : money(it.gross);
+    g = g.plus(itemGross);
     ot = ot.plus(money(it.overtime));
     com = com.plus(money(it.commission));
     ded = ded.plus(money(it.deductions));

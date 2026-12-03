@@ -130,6 +130,7 @@ export type PostingProfile =
   | "PAYMENT_IN_PAYROLL_TAX_RETURN"
   | "PAYMENT_IN_PAYROLL_SS_RETURN"
   | "PAYMENT_IN_EMPLOYEE_ADVANCE_REPAYMENT"
+  | "PAYMENT_IN_SPOT_BONUS_RETURN"
   | "PAYMENT_OUT_SUPPLIER"
   | "PAYMENT_OUT_PURCHASE_CASH_CLEARING"
   | "PAYMENT_OUT_CUSTOMER_REFUND"
@@ -246,6 +247,7 @@ export type PostingProfile =
   | "DELIVERY_DISPATCH_COD"
   | "DELIVERY_REMIT_COD"
   | "DELIVERY_RETURN_CUSTODY"
+  | "DELIVERY_SHORTFALL_TO_EMPLOYEE_ADVANCE"
   | "DELIVERY_FEE_EXPENSE"
   | "DELIVERY_FEE_ACCRUAL"
   | "DELIVERY_FEE_SETTLEMENT"
@@ -323,6 +325,7 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "PAYMENT_IN_PAYROLL_TAX_RETURN",
     "PAYMENT_IN_PAYROLL_SS_RETURN",
     "PAYMENT_IN_EMPLOYEE_ADVANCE_REPAYMENT",
+    "PAYMENT_IN_SPOT_BONUS_RETURN",
   ],
   PAYMENT_OUT: [
     "FULFILLMENT_SERVICE_REFUND",
@@ -464,7 +467,11 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "TREASURY_FUNDING_LOAN",
   ],
   DELIVERY_DISPATCH: ["DELIVERY_DISPATCH_COD"],
-  DELIVERY_REMIT: ["DELIVERY_REMIT_COD", "DELIVERY_RETURN_CUSTODY"],
+  DELIVERY_REMIT: [
+    "DELIVERY_REMIT_COD",
+    "DELIVERY_RETURN_CUSTODY",
+    "DELIVERY_SHORTFALL_TO_EMPLOYEE_ADVANCE",
+  ],
   DELIVERY_FEE: [
     "DELIVERY_FEE_EXPENSE",
     "DELIVERY_FEE_ACCRUAL",
@@ -1389,6 +1396,18 @@ export const PROFILE_POLICIES = Object.freeze({
       requireRoleComponents: [...CASH_ASSETS, "EMPLOYEE_ADVANCES"],
     },
   ),
+  PAYMENT_IN_SPOT_BONUS_RETURN: profilePolicy(
+    "PAYMENT_IN",
+    CASH_ASSETS,
+    ["SALARIES"],
+    {
+      reversible: false,
+      sourceAssertions: [
+        sourceAssertion("amount", "DEBIT_MINUS_CREDIT", CASH_ASSETS),
+      ],
+      requireRoleComponents: [...CASH_ASSETS, "SALARIES"],
+    },
+  ),
   PAYMENT_OUT_SUPPLIER: profilePolicy("PAYMENT_OUT", ["AP"], CASH_ASSETS, {
     sourceAssertions: [
       sourceAssertion("amount", "CREDIT_MINUS_DEBIT", CASH_ASSETS),
@@ -2146,8 +2165,8 @@ export const PROFILE_POLICIES = Object.freeze({
   ),
   ADJUST_PAYROLL_ACCRUAL: profilePolicy(
     "ADJUST",
-    PAYROLL_EXPENSE_ROLES,
-    PAYROLL_LIABILITY_ROLES,
+    [...PAYROLL_EXPENSE_ROLES, "INTERBRANCH_CLEARING"],
+    [...PAYROLL_LIABILITY_ROLES, "INTERBRANCH_CLEARING"],
     {
       reversible: false,
       sourceAssertions: [
@@ -2156,13 +2175,14 @@ export const PROFILE_POLICIES = Object.freeze({
       requireRoleComponents: [
         ...PAYROLL_EXPENSE_ROLES,
         ...PAYROLL_LIABILITY_ROLES,
+        "INTERBRANCH_CLEARING",
       ],
     },
   ),
   ADJUST_PAYROLL_ACCRUAL_REVERSAL: profilePolicy(
     "ADJUST",
-    PAYROLL_LIABILITY_ROLES,
-    PAYROLL_EXPENSE_ROLES,
+    [...PAYROLL_LIABILITY_ROLES, "INTERBRANCH_CLEARING"],
+    [...PAYROLL_EXPENSE_ROLES, "INTERBRANCH_CLEARING"],
     {
       reversible: false,
       sourceAssertions: [
@@ -2171,6 +2191,7 @@ export const PROFILE_POLICIES = Object.freeze({
       requireRoleComponents: [
         ...PAYROLL_EXPENSE_ROLES,
         ...PAYROLL_LIABILITY_ROLES,
+        "INTERBRANCH_CLEARING",
       ],
     },
   ),
@@ -2190,6 +2211,7 @@ export const PROFILE_POLICIES = Object.freeze({
       "SOCIAL_SECURITY_PAYABLE",
       "EOS_EXPENSE",
       "INTERBRANCH_CLEARING",
+      "OTHER_REVENUE",
     ],
     {
       reversible: false,
@@ -2203,6 +2225,7 @@ export const PROFILE_POLICIES = Object.freeze({
         "PAYROLL_TAX_PAYABLE",
         "SOCIAL_SECURITY_PAYABLE",
         "INTERBRANCH_CLEARING",
+        "OTHER_REVENUE",
       ],
     },
   ),
@@ -2215,6 +2238,7 @@ export const PROFILE_POLICIES = Object.freeze({
       "SOCIAL_SECURITY_PAYABLE",
       "EOS_EXPENSE",
       "INTERBRANCH_CLEARING",
+      "OTHER_REVENUE",
     ],
     [
       "SALARIES",
@@ -2235,6 +2259,7 @@ export const PROFILE_POLICIES = Object.freeze({
         "PAYROLL_TAX_PAYABLE",
         "SOCIAL_SECURITY_PAYABLE",
         "INTERBRANCH_CLEARING",
+        "OTHER_REVENUE",
       ],
     },
   ),
@@ -2823,6 +2848,17 @@ export const PROFILE_POLICIES = Object.freeze({
       requireRoleComponents: ["AR", "DELIVERY_FLOAT"],
     },
   ),
+  DELIVERY_SHORTFALL_TO_EMPLOYEE_ADVANCE: profilePolicy(
+    "DELIVERY_REMIT",
+    ["EMPLOYEE_ADVANCES"],
+    ["DELIVERY_FLOAT"],
+    {
+      sourceAssertions: [
+        sourceAssertion("amount", "CREDIT_MINUS_DEBIT", ["DELIVERY_FLOAT"]),
+      ],
+      requireRoleComponents: ["EMPLOYEE_ADVANCES", "DELIVERY_FLOAT"],
+    },
+  ),
   DELIVERY_FEE_EXPENSE: profilePolicy(
     "DELIVERY_FEE",
     ["DELIVERY_EXPENSE"],
@@ -3168,6 +3204,8 @@ export const ACTIVATION_REQUIRED_POSTING_PROFILES = Object.freeze([
   "PAYMENT_IN_PAYROLL_SS_RETURN",
   "PAYMENT_IN_EMPLOYEE_ADVANCE_REPAYMENT",
   "PAYMENT_OUT_EMPLOYEE_ADVANCE_REPAYMENT_RETURN",
+  "PAYMENT_IN_SPOT_BONUS_RETURN",
+  "DELIVERY_SHORTFALL_TO_EMPLOYEE_ADVANCE",
   "ADJUST_EXPENSE_ACCRUAL",
   "ADJUST_EXPENSE_ACCRUAL_REVERSAL",
   "PAYMENT_OUT_ACCRUED_EXPENSE_SETTLEMENT",

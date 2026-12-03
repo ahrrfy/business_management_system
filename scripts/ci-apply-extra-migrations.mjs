@@ -265,6 +265,9 @@ const EXTRA_MIGRATIONS = [
   // تجسيد بنود فواتير أوامر الشغل المخصّصة: يضمن على قواعد CI الدائمة تحويل variantId إلى NULLABLE
   // وتطبيق fk_item_work_order (ON DELETE RESTRICT) وحارس CHECK chk_invoice_items_anchor بعد db:push.
   "drizzle/migrations/0441_workorder_invoice_items_and_materials.sql",
+  // حلقة الرواتب والموارد البشرية المغلقة (0442): توسعة enums وتحديث قيود CHECK القائمة وتحويل
+  // payrollPenaltyAllocations.runId/itemId إلى NULLABLE وتطبيق مفاتيح FK المسماة بعد db:push.
+  "drizzle/migrations/0442_hr_salary_closed_loop.sql",
 ];
 
 // Production deploys may need one narrowly-scoped, idempotent repair without

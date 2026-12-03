@@ -50,14 +50,15 @@ export async function readReversedPenaltyItemKeysTx(
 
 function isPenaltyAllocationActive(
   row: {
-    runId: number | string;
+    runId: number | string | null;
     revisionNo: number | string;
-    itemId: number | string;
+    itemId: number | string | null;
     runStatus: string;
     obligationStatus: string | null;
   },
   reversedItemKeys: Set<string>,
 ): boolean {
+  if (row.runId == null || row.itemId == null) return false;
   if (row.runStatus === "cancelled") return false;
   if (row.obligationStatus === "REVERSED") return false;
   return !reversedItemKeys.has(

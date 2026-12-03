@@ -881,6 +881,7 @@ export async function reconcileDeliveryFloat(): Promise<ReconcileResult[]> {
       partyId: accountingEntries.deliveryPartyId,
       float: sql<string>`COALESCE(SUM(CASE
         WHEN ${accountingEntries.entryType} = 'DELIVERY_DISPATCH' THEN  CAST(${accountingEntries.amount} AS DECIMAL(15,2))
+        WHEN ${accountingEntries.postingProfile} = 'DELIVERY_SHORTFALL_TO_EMPLOYEE_ADVANCE' THEN -CAST(${accountingEntries.amount} AS DECIMAL(15,2))
         WHEN ${accountingEntries.entryType} = 'DELIVERY_REMIT'    THEN -CAST(${accountingEntries.amount} AS DECIMAL(15,2))
         WHEN ${accountingEntries.entryType} = 'DELIVERY_WRITEOFF' THEN -CAST(${accountingEntries.amount} AS DECIMAL(15,2))
         ELSE 0 END), 0)`,

@@ -9569,6 +9569,14 @@ export const employees = mysqlTable(
     education: json("education"),
     annualLeaveBalance: decimal("annualLeaveBalance", { precision: 12, scale: 2 }).default("0.00"),
     sickLeaveBalance: decimal("sickLeaveBalance", { precision: 12, scale: 2 }).default("0.00"),
+    preferredPayoutMethod: mysqlEnum("preferredPayoutMethod", [
+      "CASH",
+      "CARD",
+      "TRANSFER",
+      "WALLET",
+    ])
+      .default("CASH")
+      .notNull(),
     terminationDate: date("terminationDate", { mode: "string" }),
     terminationReason: varchar("terminationReason", { length: 255 }),
 
@@ -11098,6 +11106,7 @@ export const payrollRuns = mysqlTable(
       .notNull(),
     /** Immutable approval generation. Reopen increments this before re-approval. */
     revisionNo: int("revisionNo").default(0).notNull(),
+    snapshotVersion: int("snapshotVersion").default(2).notNull(),
     /** Civil Baghdad service-period end date used for the accrual journal. */
     accrualDate: date("accrualDate", { mode: "string" }),
     /** Accountant-approved legal inputs, frozen with the run (automatic rates remain off). */
@@ -11190,9 +11199,29 @@ export const payrollItems = mysqlTable(
       () => branches.id,
     ),
     revisionNo: int("revisionNo").default(0).notNull(),
+    snapshotVersion: int("snapshotVersion").default(2).notNull(),
     payType: varchar("payType", { length: 10 }).notNull(), // monthly | hourly
     hours: decimal("hours", { precision: 8, scale: 2 }),
     gross: decimal("gross", { precision: 15, scale: 2 }).default("0").notNull(),
+    spotBonus: decimal("spotBonus", { precision: 15, scale: 2 })
+      .default("0.00")
+      .notNull(),
+    leaveEncashment: decimal("leaveEncashment", { precision: 15, scale: 2 })
+      .default("0.00")
+      .notNull(),
+    leaveDeduction: decimal("leaveDeduction", { precision: 15, scale: 2 })
+      .default("0.00")
+      .notNull(),
+    suspensionDeduction: decimal("suspensionDeduction", {
+      precision: 15,
+      scale: 2,
+    })
+      .default("0.00")
+      .notNull(),
+    contractSalarySnapshot: decimal("contractSalarySnapshot", {
+      precision: 15,
+      scale: 2,
+    }),
     allowances: decimal("allowances", { precision: 15, scale: 2 })
       .default("0")
       .notNull(),
@@ -12298,12 +12327,20 @@ export const employeePromotions = mysqlTable(
     toSalary: decimal("toSalary", { precision: 15, scale: 2 }),
     effectiveDate: date("effectiveDate", { mode: "string" }).notNull(),
     reason: varchar("reason", { length: 255 }),
-    status: mysqlEnum("promotionStatus", ["pending", "approved"])
+    status: mysqlEnum("promotionStatus", [
+      "pending",
+      "approved",
+      "cancelled",
+      "rejected",
+    ])
       .default("pending")
       .notNull(),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
     approvedAt: timestamp("approvedAt"),
     approvedBy: int("approvedBy").references(() => users.id),
+    cancelledBy: int("cancelledBy"),
+    cancelledAt: timestamp("cancelledAt"),
+    cancelReason: varchar("cancelReason", { length: 255 }),
     // SOD (تدقيق ١٧/٧): مُنشئ الترقية لفرض «المعتمِد ≠ المُنشئ»؛ appliedAt يميّز المطبَّقة على راتب
     // الموظف عن المؤجَّلة (effectiveDate مستقبليّ) التي تُطبَّق عند بلوغ تاريخها.
     createdBy: int("createdBy").references(() => users.id),
@@ -12315,7 +12352,15 @@ export const employeePromotions = mysqlTable(
     fromWage: json("fromWage"),
     toWage: json("toWage"),
   },
-  (t) => ({ empIdx: index("idx_promo_emp").on(t.employeeId) }),
+  (t) => ({
+    empIdx: index("idx_promo_emp").on(t.employeeId),
+    cancelledByIdx: index("idx_promo_cancelled_by").on(t.cancelledBy),
+    cancelledByFk: foreignKey({
+      columns: [t.cancelledBy],
+      foreignColumns: [users.id],
+      name: "fk_emp_promo_cancelled_by",
+    }).onDelete("no action"),
+  }),
 );
 export type EmployeePromotion = typeof employeePromotions.$inferSelect;
 export type InsertEmployeePromotion = typeof employeePromotions.$inferInsert;
@@ -12346,6 +12391,15 @@ export const employeeTerminations = mysqlTable(
       .notNull(),
     advanceRecovery: decimal("advanceRecovery", { precision: 15, scale: 2 })
       .default("0")
+      .notNull(),
+    penaltyRecovery: decimal("penaltyRecovery", { precision: 15, scale: 2 })
+      .default("0.00")
+      .notNull(),
+    commissionClawbackRecovery: decimal("commissionClawbackRecovery", {
+      precision: 15,
+      scale: 2,
+    })
+      .default("0.00")
       .notNull(),
     /** Immutable active-advance balance immediately after recognition; bound into settlementSnapshotHash. */
     remainingAdvanceAtRecognition: decimal("remainingAdvanceAtRecognition", {
@@ -12397,9 +12451,18 @@ export const employeeTerminations = mysqlTable(
     settlementPaymentMethod: varchar("settlementPaymentMethod", { length: 20 })
       .default("CASH")
       .notNull(),
+    settlementCashBucket: varchar("settlementCashBucket", { length: 20 }),
+    settlementShiftId: bigint("settlementShiftId", { mode: "number" }),
     settlementPaymentReference: varchar("settlementPaymentReference", {
       length: 120,
     }),
+    excessDebtHandling: varchar("excessDebtHandling", { length: 40 }),
+    excessDebtWaivedAmount: decimal("excessDebtWaivedAmount", {
+      precision: 15,
+      scale: 2,
+    })
+      .default("0.00")
+      .notNull(),
     settlementSnapshotHash: char("settlementSnapshotHash", { length: 64 }),
     // Frozen provision split at recognition: used for the award, released surplus, and expensed shortfall.
     eosProvisionAvailable: decimal("eosProvisionAvailable", {
@@ -12452,13 +12515,19 @@ export const employeeTerminations = mysqlTable(
   (t) => ({
     empIdx: index("idx_term_emp").on(t.employeeId),
     recognitionIdx: index("idx_term_recognition").on(t.status, t.recognizedAt),
+    settlementShiftIdx: index("idx_emp_term_shift").on(t.settlementShiftId),
+    settlementShiftFk: foreignKey({
+      columns: [t.settlementShiftId],
+      foreignColumns: [shifts.id],
+      name: "fk_emp_term_shift",
+    }).onDelete("no action"),
     grossToNetNonnegative: check(
       "chk_term_gross_net_nonnegative",
-      sql`${t.earnedGrossWages} >= 0 AND ${t.wageReductions} >= 0 AND ${t.advanceRecovery} >= 0 AND ${t.incomeTax} >= 0 AND ${t.employeeSocialSecurity} >= 0 AND ${t.employerSocialSecurity} >= 0`,
+      sql`${t.earnedGrossWages} >= 0 AND ${t.wageReductions} >= 0 AND ${t.advanceRecovery} >= 0 AND ${t.penaltyRecovery} >= 0 AND ${t.commissionClawbackRecovery} >= 0 AND ${t.incomeTax} >= 0 AND ${t.employeeSocialSecurity} >= 0 AND ${t.employerSocialSecurity} >= 0`,
     ),
     earnedNetNonnegative: check(
       "chk_term_earned_net_nonnegative",
-      sql`${t.earnedGrossWages} >= ${t.wageReductions} + ${t.advanceRecovery} + ${t.incomeTax} + ${t.employeeSocialSecurity}`,
+      sql`${t.earnedGrossWages} >= ${t.wageReductions} + ${t.incomeTax} + ${t.employeeSocialSecurity}`,
     ),
     advanceSnapshotNonnegative: check(
       "chk_term_advance_snapshot_nonnegative",
@@ -12466,7 +12535,7 @@ export const employeeTerminations = mysqlTable(
     ),
     payoutDerived: check(
       "chk_term_payout_derived",
-      sql`${t.settlement} = ${t.earnedGrossWages} - ${t.wageReductions} - ${t.advanceRecovery} - ${t.incomeTax} - ${t.employeeSocialSecurity} + ${t.leaveCompensation} + ${t.noticeCompensation} + ${t.eosBenefit} + ${t.otherSettlement}`,
+      sql`${t.settlement} >= 0 AND ${t.settlement} = ${t.earnedGrossWages} - ${t.wageReductions} - ${t.advanceRecovery} - ${t.penaltyRecovery} - ${t.commissionClawbackRecovery} - ${t.incomeTax} - ${t.employeeSocialSecurity} + ${t.leaveCompensation} + ${t.noticeCompensation} + ${t.eosBenefit} + ${t.otherSettlement}`,
     ),
     evidenceAttested: check(
       "chk_term_evidence_attested",
@@ -12578,6 +12647,14 @@ export const employeePenalties = mysqlTable(
     deductionAmount: decimal("deductionAmount", { precision: 15, scale: 2 })
       .default("0")
       .notNull(),
+    suspensionFrom: date("suspensionFrom", { mode: "string" }),
+    suspensionTo: date("suspensionTo", { mode: "string" }),
+    waivedAmount: decimal("waivedAmount", { precision: 15, scale: 2 })
+      .default("0.00")
+      .notNull(),
+    waivedById: int("waivedById"),
+    waivedAt: timestamp("waivedAt"),
+    waiverReason: varchar("waiverReason", { length: 255 }),
     payrollRunId: bigint("payrollRunId", { mode: "number" }).references(
       () => payrollRuns.id,
     ),
@@ -12601,12 +12678,18 @@ export const employeePenalties = mysqlTable(
     empIdx: index("idx_emp_penalty_employee").on(t.employeeId),
     statusIdx: index("idx_emp_penalty_status").on(t.status),
     payrollRunIdx: index("idx_emp_penalty_payroll_run").on(t.payrollRunId),
+    waivedByIdx: index("idx_emp_penalty_waived_by").on(t.waivedById),
+    waivedByFk: foreignKey({
+      columns: [t.waivedById],
+      foreignColumns: [users.id],
+      name: "fk_emp_penalty_waived_by",
+    }).onDelete("no action"),
   }),
 );
 export type EmployeePenalty = typeof employeePenalties.$inferSelect;
 export type InsertEmployeePenalty = typeof employeePenalties.$inferInsert;
 
-/** Captured penalty amount for one payroll item, including a considered zero. */
+/** Captured penalty amount for one payroll item or EOS termination, including a considered zero. */
 export const payrollPenaltyAllocations = mysqlTable(
   "payrollPenaltyAllocations",
   {
@@ -12614,12 +12697,15 @@ export const payrollPenaltyAllocations = mysqlTable(
     penaltyId: bigint("penaltyId", { mode: "number" })
       .notNull()
       .references(() => employeePenalties.id),
-    runId: bigint("runId", { mode: "number" })
-      .notNull()
-      .references(() => payrollRuns.id),
-    itemId: bigint("itemId", { mode: "number" })
-      .notNull()
-      .references(() => payrollItems.id),
+    runId: bigint("runId", { mode: "number" }).references(() => payrollRuns.id),
+    itemId: bigint("itemId", { mode: "number" }).references(
+      () => payrollItems.id,
+    ),
+    terminationId: bigint("terminationId", { mode: "number" }),
+    direction: mysqlEnum("paypenaltyDirection", ["APPLY", "REVERSE"])
+      .default("APPLY")
+      .notNull(),
+    reversalOfId: bigint("reversalOfId", { mode: "number" }),
     amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
     decisionNumberSnapshot: varchar("decisionNumberSnapshot", { length: 100 }).notNull(),
     decisionDateSnapshot: date("decisionDateSnapshot", { mode: "string" }).notNull(),
@@ -12627,9 +12713,34 @@ export const payrollPenaltyAllocations = mysqlTable(
   },
   (t) => ({
     penaltyRunUq: unique("uq_paypenalty_penalty_run").on(t.penaltyId, t.runId),
+    penaltyTermUq: unique("uq_paypenalty_penalty_term").on(
+      t.penaltyId,
+      t.terminationId,
+      t.direction,
+    ),
+    reversalUq: unique("uq_paypenalty_reversal").on(t.reversalOfId),
     runIdx: index("idx_paypenalty_run").on(t.runId),
     itemIdx: index("idx_paypenalty_item").on(t.itemId),
+    terminationIdx: index("idx_paypenalty_termination").on(t.terminationId),
+    terminationFk: foreignKey({
+      columns: [t.terminationId],
+      foreignColumns: [employeeTerminations.id],
+      name: "fk_paypenalty_termination",
+    }).onDelete("no action"),
+    reversalFk: foreignKey({
+      columns: [t.reversalOfId],
+      foreignColumns: [t.id],
+      name: "fk_paypenalty_reversal",
+    }).onDelete("no action"),
     amountNonnegative: check("chk_paypenalty_amount_nonnegative", sql`${t.amount} >= 0`),
+    ownerShape: check(
+      "chk_paypenalty_owner_shape",
+      sql`(${t.runId} IS NOT NULL AND ${t.itemId} IS NOT NULL AND ${t.terminationId} IS NULL) OR (${t.runId} IS NULL AND ${t.itemId} IS NULL AND ${t.terminationId} IS NOT NULL)`,
+    ),
+    reversalShape: check(
+      "chk_paypenalty_reversal_shape",
+      sql`(${t.direction} = 'APPLY' AND ${t.reversalOfId} IS NULL) OR (${t.direction} = 'REVERSE' AND ${t.reversalOfId} IS NOT NULL)`,
+    ),
   }),
 );
 export type PayrollPenaltyAllocation = typeof payrollPenaltyAllocations.$inferSelect;
@@ -12718,6 +12829,15 @@ export const employeeSpotBonuses = mysqlTable(
       .default("CASH_TREASURY")
       .notNull(),
     voucherId: bigint("voucherId", { mode: "number" }),
+    paymentMethod: varchar("paymentMethod", { length: 20 }),
+    cashBucket: varchar("cashBucket", { length: 20 }),
+    shiftId: bigint("shiftId", { mode: "number" }),
+    referenceNumber: varchar("referenceNumber", { length: 100 }),
+    cardLastFour: varchar("cardLastFour", { length: 4 }),
+    returnReceiptId: bigint("returnReceiptId", { mode: "number" }),
+    returnedAt: timestamp("returnedAt"),
+    returnedById: int("returnedById"),
+    returnReason: varchar("returnReason", { length: 255 }),
     payrollRunId: bigint("payrollRunId", { mode: "number" }).references(
       () => payrollRuns.id,
     ),
@@ -12742,6 +12862,26 @@ export const employeeSpotBonuses = mysqlTable(
     empIdx: index("idx_spot_bonus_employee").on(t.employeeId),
     branchIdx: index("idx_spot_bonus_branch").on(t.branchId),
     statusIdx: index("idx_spot_bonus_status").on(t.status),
+    shiftIdx: index("idx_spot_bonus_shift").on(t.shiftId),
+    returnReceiptIdx: index("idx_spot_bonus_return_receipt").on(
+      t.returnReceiptId,
+    ),
+    returnedByIdx: index("idx_spot_bonus_returned_by").on(t.returnedById),
+    shiftFk: foreignKey({
+      columns: [t.shiftId],
+      foreignColumns: [shifts.id],
+      name: "fk_spot_bonus_shift",
+    }).onDelete("no action"),
+    returnReceiptFk: foreignKey({
+      columns: [t.returnReceiptId],
+      foreignColumns: [receipts.id],
+      name: "fk_spot_bonus_return_receipt",
+    }).onDelete("no action"),
+    returnedByFk: foreignKey({
+      columns: [t.returnedById],
+      foreignColumns: [users.id],
+      name: "fk_spot_bonus_returned_by",
+    }).onDelete("no action"),
   }),
 );
 export type EmployeeSpotBonus = typeof employeeSpotBonuses.$inferSelect;
@@ -12840,6 +12980,11 @@ export const employeeLoanRequests = mysqlTable(
     receiptId: bigint("receiptId", { mode: "number" }).references(
       () => receipts.id,
     ),
+    paymentMethod: varchar("paymentMethod", { length: 20 }),
+    cashBucket: varchar("cashBucket", { length: 20 }),
+    shiftId: bigint("shiftId", { mode: "number" }),
+    referenceNumber: varchar("referenceNumber", { length: 100 }),
+    cardLastFour: varchar("cardLastFour", { length: 4 }),
     createdAt: timestamp("createdAt").defaultNow().notNull(),
     updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   },
@@ -12854,6 +12999,12 @@ export const employeeLoanRequests = mysqlTable(
       t.payrollPeriod,
       t.status,
     ),
+    shiftIdx: index("idx_emp_loan_req_shift").on(t.shiftId),
+    shiftFk: foreignKey({
+      columns: [t.shiftId],
+      foreignColumns: [shifts.id],
+      name: "fk_emp_loan_req_shift",
+    }).onDelete("no action"),
     clientRequestUq: unique("uq_emp_loan_req_client").on(t.clientRequestId),
     payrollPeriodShape: check(
       "chk_emp_loan_req_period",
@@ -14910,6 +15061,9 @@ export const payrollLegalSettings = mysqlTable("payrollLegalSettings", {
   })
     .default("0")
     .notNull(),
+  enforceTenPercentPenaltyCap: boolean("enforceTenPercentPenaltyCap")
+    .default(false)
+    .notNull(),
   updatedBy: int("updatedBy").references(() => users.id),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -15597,21 +15751,27 @@ export const employeeAdvances = mysqlTable(
       .references(() => branches.id),
     amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
     remaining: decimal("remaining", { precision: 15, scale: 2 }).notNull(),
+    installmentsCount: int("installmentsCount").default(1).notNull(),
     monthlyDeduction: decimal("monthlyDeduction", { precision: 15, scale: 2 }),
-    /** يميّز سلفة الراتب الشهرية عن ديون الموظف الأخرى (عجز درج/عهدة). */
+    /** يميّز سلفة الراتب الشهرية عن القروض المقسّطة وديون الموظف الأخرى (عجز درج/عهدة/توصيل). */
     sourceType: mysqlEnum("advanceSourceType", [
       "SALARY_ADVANCE",
+      "INSTALLMENT_LOAN",
       "OTHER_DEDUCTION",
       "LEGACY_UNCLASSIFIED",
     ])
       .default("LEGACY_UNCLASSIFIED")
       .notNull(),
-    /** شهر الخصم الكامل للسلفة الراتبية؛ nullable للديون الأخرى والصفوف التاريخية الغامضة. */
+    /** شهر الخصم الكامل للسلفة الراتبية؛ nullable للقروض المقسّطة والديون الأخرى والصفوف التاريخية. */
     payrollPeriod: varchar("payrollPeriod", { length: 7 }),
+    deferredForPeriod: varchar("deferredForPeriod", { length: 7 }),
     status: mysqlEnum("advanceStatus", ["ACTIVE", "SETTLED", "CANCELLED"])
       .default("ACTIVE")
       .notNull(),
+    cancelledAt: timestamp("cancelledAt"),
     receiptId: bigint("receiptId", { mode: "number" }),
+    sourceEntryId: bigint("sourceEntryId", { mode: "number" }),
+    originAdvanceId: bigint("originAdvanceId", { mode: "number" }),
     note: varchar("note", { length: 255 }),
     createdBy: bigint("createdBy", { mode: "number" }).notNull(),
     grantedAt: timestamp("grantedAt").defaultNow().notNull(),
@@ -15631,13 +15791,19 @@ export const employeeAdvances = mysqlTable(
       t.status,
       t.id,
     ),
+    originAdvanceIdx: index("idx_emp_adv_origin_adv").on(t.originAdvanceId),
+    originAdvanceFk: foreignKey({
+      columns: [t.originAdvanceId],
+      foreignColumns: [t.id],
+      name: "fk_emp_adv_origin_adv",
+    }).onDelete("no action"),
     payrollPeriodShape: check(
       "chk_employee_advance_period",
       sql`${t.payrollPeriod} IS NULL OR ${t.payrollPeriod} REGEXP '^[0-9]{4}-(0[1-9]|1[0-2])$'`,
     ),
     sourcePeriodShape: check(
       "chk_employee_advance_source_period",
-      sql`(${t.sourceType} = 'SALARY_ADVANCE' AND ${t.payrollPeriod} IS NOT NULL) OR (${t.sourceType} IN ('OTHER_DEDUCTION','LEGACY_UNCLASSIFIED') AND ${t.payrollPeriod} IS NULL)`,
+      sql`(${t.sourceType} = 'SALARY_ADVANCE' AND ${t.payrollPeriod} IS NOT NULL) OR (${t.sourceType} IN ('INSTALLMENT_LOAN','OTHER_DEDUCTION','LEGACY_UNCLASSIFIED') AND ${t.payrollPeriod} IS NULL)`,
     ),
   }),
 );
@@ -15836,6 +16002,7 @@ export const employeeAdvanceRepaymentRequests = mysqlTable(
       .notNull(),
     employeeId: bigint("employeeId", { mode: "number" }).notNull(),
     branchId: bigint("branchId", { mode: "number" }).notNull(),
+    targetAdvanceId: bigint("targetAdvanceId", { mode: "number" }),
     originalRequestId: bigint("originalRequestId", { mode: "number" }),
     amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
     paymentMethod: mysqlEnum("advanceRepaymentPaymentMethod", [
@@ -15882,6 +16049,7 @@ export const employeeAdvanceRepaymentRequests = mysqlTable(
       t.status,
     ),
     originalIdx: index("idx_advrep_req_original").on(t.originalRequestId),
+    targetAdvanceIdx: index("idx_advrep_req_target_adv").on(t.targetAdvanceId),
     employeeFk: foreignKey({
       columns: [t.employeeId],
       foreignColumns: [employees.id],
@@ -15891,6 +16059,11 @@ export const employeeAdvanceRepaymentRequests = mysqlTable(
       columns: [t.branchId],
       foreignColumns: [branches.id],
       name: "fk_advrep_req_branch",
+    }).onDelete("no action"),
+    targetAdvanceFk: foreignKey({
+      columns: [t.targetAdvanceId],
+      foreignColumns: [employeeAdvances.id],
+      name: "fk_advrep_req_target_adv",
     }).onDelete("no action"),
     originalFk: foreignKey({
       columns: [t.originalRequestId],
@@ -15931,6 +16104,8 @@ export const employeeAdvanceRepaymentRequests = mysqlTable(
       "chk_advrep_req_evidence",
       sql`(
       ${t.paymentMethod} = 'CASH' AND ${t.cashBucket} = 'DRAWER' AND ${t.shiftId} IS NOT NULL AND ${t.referenceNumber} IS NULL AND ${t.cardLastFour} IS NULL
+    ) OR (
+      ${t.paymentMethod} = 'CASH' AND ${t.cashBucket} = 'TREASURY' AND ${t.shiftId} IS NULL AND ${t.referenceNumber} IS NULL AND ${t.cardLastFour} IS NULL
     ) OR (
       ${t.paymentMethod} = 'CARD' AND ${t.cashBucket} IS NULL AND ${t.shiftId} IS NULL AND CHAR_LENGTH(TRIM(${t.referenceNumber})) > 0 AND ${t.cardLastFour} REGEXP '^[0-9]{4}$'
     ) OR (
@@ -16092,7 +16267,11 @@ export const advanceSettlements = mysqlTable(
     employeeId: bigint("employeeId", { mode: "number" }).notNull(),
     amount: decimal("amount", { precision: 15, scale: 2 }).notNull(),
     revisionNo: int("revisionNo").default(0).notNull(),
-    direction: mysqlEnum("advanceSettlementDirection", ["APPLY", "REVERSE"])
+    direction: mysqlEnum("advanceSettlementDirection", [
+      "APPLY",
+      "REVERSE",
+      "CARRYOVER_OUT",
+    ])
       .default("APPLY")
       .notNull(),
     reversalOfId: bigint("reversalOfId", { mode: "number" }).references(
@@ -16121,7 +16300,7 @@ export const advanceSettlements = mysqlTable(
       "chk_advsettle_reversal_shape",
       sql`(
         (${t.direction} = 'REVERSE' AND ${t.reversalOfId} IS NOT NULL) OR
-        (${t.direction} = 'APPLY' AND ${t.reversalOfId} IS NULL)
+        (${t.direction} IN ('APPLY', 'CARRYOVER_OUT') AND ${t.reversalOfId} IS NULL)
       )`,
     ),
   }),
