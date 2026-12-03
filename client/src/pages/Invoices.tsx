@@ -48,6 +48,7 @@ import { CancelDeliveryAssignmentDialog } from "@/components/delivery/CancelDeli
 import { buildInvoiceMessage } from "@/lib/whatsapp";
 import { normalizeKnownSystemBarcode } from "@/lib/barcodeScannerInput";
 import { InvoiceDetailDrawer } from "@/components/invoice/InvoiceDetailDrawer";
+import { canUserReadModule } from "@/components/invoice/InvoiceCrossLinksBar";
 import { QuickSalesPaymentDialog } from "@/components/invoice/QuickSalesPaymentDialog";
 
 import { QuickCancelInvoiceDialog } from "@/components/invoice/QuickCancelInvoiceDialog";
@@ -563,9 +564,11 @@ export default function Invoices() {
             <div className="flex min-w-0 flex-col items-start gap-0.5">
               <InvoiceChannelBadge row={r} />
               {r.workOrderNumber ? (
-                <button type="button" onClick={() => navigate(`/work-orders/${r.workOrderId}`)} className="font-mono text-[10px] text-muted-foreground underline-offset-2 hover:underline" dir="ltr" title="فتح أمر الشغل">
-                  {r.workOrderNumber}
-                </button>
+                canUserReadModule(me.data, "workorders") ? (
+                  <button type="button" onClick={() => navigate(`/work-orders/${r.workOrderId}`)} className="font-mono text-[10px] text-muted-foreground underline-offset-2 hover:underline" dir="ltr" title="فتح أمر الشغل">{r.workOrderNumber}</button>
+                ) : (
+                  <span className="font-mono text-[10px] text-muted-foreground" dir="ltr">{r.workOrderNumber}</span>
+                )
               ) : r.onlineOrderNumber ? (
                 <button type="button" onClick={() => navigate(`/store-admin?tab=orders&search=${encodeURIComponent(r.onlineOrderNumber!)}`)} className="font-mono text-[10px] text-muted-foreground underline-offset-2 hover:underline" dir="ltr" title="فتح طلب المتجر">
                   {r.onlineOrderNumber}
@@ -605,7 +608,7 @@ export default function Invoices() {
         meta: { kind: "code" },
         cell: ({ row }) => (
           <span className="text-xs">
-            {row.original.shiftId ? `#${row.original.shiftId}` : "—"}
+            {row.original.shiftId ? (canUserReadModule(me.data, "treasury") ? <Link href={`/treasury?tab=shifts&shiftId=${row.original.shiftId}`} className="text-primary hover:underline">#{row.original.shiftId}</Link> : `#${row.original.shiftId}`) : "—"}
             {row.original.deviceId ? <span className="block text-muted-foreground font-mono" dir="ltr">{row.original.deviceId}</span> : null}
           </span>
         ),

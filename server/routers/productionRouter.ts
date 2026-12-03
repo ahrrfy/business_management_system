@@ -611,7 +611,27 @@ export const productionRouter = router({
     /** وصفة منتج محدد (خدمة أو مادي) مع متغيّره الأساس ووحدته للعرض المباشر في بطاقة المنتج */
     forProduct: productsReadProcedure
       .input(z.object({ productId: z.number().int().positive() }))
-      .query(({ input }) => getRecipeForProduct(input.productId)),
+      .query(async ({ input, ctx }) => {
+        const res = await getRecipeForProduct(input.productId);
+        if (!res || canSeeCostForUser(ctx.user)) return res;
+        return {
+          ...res,
+          recipe: res.recipe
+            ? {
+                ...res.recipe,
+                laborPerOutputBase: "0",
+                lines: res.recipe.lines.map((l) => ({
+                  ...l,
+                  inputCostPrice: "0",
+                })),
+              }
+            : null,
+          allRecipes: res.allRecipes.map((r) => ({
+            ...r,
+            laborPerOutputBase: "0",
+          })),
+        };
+      }),
 
     /** خيارات المتغيّرات/الألوان القابلة للاختيار عند الطلب لأسطر الوصفات الفعّالة (تخفي الكلفة). */
     customizableLineOptions: productsReadProcedure
@@ -643,7 +663,16 @@ export const productionRouter = router({
           limit: z.number().int().min(1).max(20).optional(),
         }),
       )
-      .query(({ input }) => suggestSimilarRecipes(input.productId, input.limit)),
+      .query(async ({ input, ctx }) => {
+        const rows = await suggestSimilarRecipes(input.productId, input.limit);
+        if (canSeeCostForUser(ctx.user)) return rows;
+        return rows.map((r) => ({
+          ...r,
+          laborPerOutputBase: "0",
+          estimatedUnitCost: "0",
+          lines: r.lines.map((l) => ({ ...l, inputCostPrice: "0" })),
+        }));
+      }),
 
     /** قائمة وبحث الوصفات المتاحة للاستيراد كقالب تشغيلي */
     listForImport: productsReadProcedure
@@ -654,7 +683,16 @@ export const productionRouter = router({
           limit: z.number().int().min(1).max(50).optional(),
         }),
       )
-      .query(({ input }) => listRecipesForImport(input)),
+      .query(async ({ input, ctx }) => {
+        const rows = await listRecipesForImport(input);
+        if (canSeeCostForUser(ctx.user)) return rows;
+        return rows.map((r) => ({
+          ...r,
+          laborPerOutputBase: "0",
+          estimatedUnitCost: "0",
+          lines: r.lines.map((l) => ({ ...l, inputCostPrice: "0" })),
+        }));
+      }),
 
     /** فحص فوري لتوفر مواد الوصفة في مخزن الفرع وحساب الطاقة الإنتاجية الفورية */
     checkStockAvailability: productsReadProcedure
@@ -669,7 +707,7 @@ export const productionRouter = router({
           ),
         }),
       )
-      .query(({ input, ctx }) => {
+      .query(async ({ input, ctx }) => {
         const elevated = canCrossBranches(ctx.user);
         const effectiveBranchId = elevated
           ? Number(input.branchId ?? ctx.user.branchId ?? 0) || null
@@ -688,7 +726,12 @@ export const productionRouter = router({
             }),
           });
         }
-        return checkRecipeMaterialsAvailability({ branchId: effectiveBranchId, lines: input.lines });
+        const res = await checkRecipeMaterialsAvailability({ branchId: effectiveBranchId, lines: input.lines });
+        if (canSeeCostForUser(ctx.user)) return res;
+        return {
+          ...res,
+          components: res.components.map((c) => ({ ...c, costPrice: "0" })),
+        };
       }),
 
     create: inventoryManagerProcedure.input(recipeInput).mutation(async ({ input, ctx }) => {

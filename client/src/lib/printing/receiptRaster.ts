@@ -75,6 +75,17 @@ function drawReceipt(
   ctx.textBaseline = "alphabetic";
   let y = drawReceiptHeader(ctx, d, assets);
 
+  if (d.workOrderNumber) {
+    receiptRule(ctx, y);
+    y += 26;
+    ctx.font = "900 20px Cairo, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(`أمر الشغل: #${d.workOrderNumber}`, W / 2, y);
+    y += 10;
+    receiptRule(ctx, y);
+    y += 24;
+  }
+
   if (d.copyLabel) {
     receiptRule(ctx, y);
     y += 30;
@@ -116,6 +127,15 @@ function drawReceipt(
     ctx.font = "900 23px Cairo, sans-serif";
     ctx.fillText(fmt(item.total), COL_AMOUNT_X, y);
     y += Math.max(lines.length, 1) * 28;
+    if (item.specText) {
+      ctx.font = "600 18px Cairo, sans-serif";
+      const specLines = receiptTextLines(ctx, item.specText, COL_NAME_W);
+      ctx.textAlign = "right";
+      specLines.forEach((sLine, idx) =>
+        ctx.fillText(sLine, COL_NAME_R, y + idx * 23),
+      );
+      y += specLines.length * 23 + 4;
+    }
   }
   // ───── ٤-ب) تفاصيل الكروت الرقمية (ش١٠) ─────
   // نفس الأسطر التي يبنيها قالب المتصفّح (`digitalReceiptLines`) — مصدرٌ واحد فلا ينحرف المساران.
@@ -143,6 +163,19 @@ function drawReceipt(
       }
       y += 4;
     }
+  }
+
+  if (d.notes) {
+    y += 4;
+    receiptRule(ctx, y, true);
+    y += 25;
+    ctx.font = "700 19px Cairo, sans-serif";
+    ctx.textAlign = "right";
+    const noteLines = receiptTextLines(ctx, `ملاحظات: ${d.notes}`, W - PAD * 2);
+    noteLines.forEach((line, idx) =>
+      ctx.fillText(line, W - PAD, y + idx * 24),
+    );
+    y += noteLines.length * 24 + 4;
   }
 
   y += 2;

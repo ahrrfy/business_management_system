@@ -1,7 +1,11 @@
 import { readEconomicVariant, type EconomicInventoryScope } from "./economicOwnership";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { isMaterialStockUsage, isSellableStockUsage } from "@shared/stockUsage";
+import {
+  isMaterialStockUsage,
+  isOperatingSupplyStockUsage,
+  isSellableStockUsage,
+} from "@shared/stockUsage";
 import { asc, inArray } from "drizzle-orm";
 
 import { productVariants, products } from "../../../drizzle/schema";
@@ -19,7 +23,13 @@ export interface StockedOwnedMaterialOptions {
    */
   allowInactiveVariantIds?: readonly number[];
   economicScope?: EconomicInventoryScope;
-  usageCheck?: "material" | "sellable" | "none";
+  /**
+   * - `material` (افتراضي): المواد الخام والأصناف مزدوجة الاستخدام فقط (`MATERIAL_ONLY` / `SALE_AND_MATERIAL` / `NULL`).
+   * - `material_or_consumable`: يضمّ مستلزمات التشغيل (`OPERATING_SUPPLY`) عند الإقرار الصريح باستهلاك مستهلكات إنتاجية.
+   * - `sellable`: الأصناف القابلة للبيع.
+   * - `none`: يتخطّى فحص تصنيف الاستخدام مع الإبقاء على حراس الخدمة/البكج/الأمانة.
+   */
+  usageCheck?: "material" | "material_or_consumable" | "sellable" | "none";
 }
 
 /**
@@ -185,6 +195,21 @@ export async function assertStockedOwnedMaterials(
           what: `تعذّر استهلاك ${context} «${name}»`,
           why: "تصنيف استخدام الصنف المخزني لا يسمح باستهلاكه كمادة إنتاج (مخصّص للبيع فقط أو مستلزم تشغيل)",
           doThis: "اختر مادة خاماً أو صنفاً مزدوج الاستخدام، أو حدّث تصنيف الاستخدام للصنف",
+        }),
+      });
+    }
+    if (
+      !allowInactive.has(id) &&
+      usageCheck === "material_or_consumable" &&
+      !isMaterialStockUsage(product.stockUsage) &&
+      !isOperatingSupplyStockUsage(product.stockUsage)
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: `تعذّر استهلاك ${context} «${name}»`,
+          why: "تصنيف استخدام الصنف مخصّص للبيع المباشر فقط ولا يسمح باستهلاكه كمادة خام أو مستهلك إنتاج",
+          doThis: "اختر مادة خاماً أو مستلزم تشغيل أو صنفاً مزدوج الاستخدام",
         }),
       });
     }

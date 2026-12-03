@@ -176,6 +176,7 @@ export type PostingProfile =
   | "ADJUST_WIP_CONSUME"
   | "ADJUST_WIP_WASTE"
   | "ADJUST_WIP_CANCEL"
+  | "ADJUST_WO_RETRO_COGS"
   | "ADJUST_CASH"
   | "ADJUST_AR"
   | "ADJUST_AP"
@@ -386,6 +387,7 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "ADJUST_WIP_CONSUME",
     "ADJUST_WIP_CANCEL",
     "ADJUST_WIP_WASTE",
+    "ADJUST_WO_RETRO_COGS",
     "ADJUST_CASH",
     "ADJUST_AR",
     "ADJUST_AP",
@@ -2033,6 +2035,29 @@ export const PROFILE_POLICIES = Object.freeze({
     ],
     requireRoleComponents: ["LOSSES", "WORK_IN_PROGRESS"],
   }),
+  /**
+   * تسوية/توثيق تكلفة مواد أوامر الشغل بأثر رجعي في الفترة المفتوحة (`WO-RETRO-COGS:<invoiceId>:v<rev>`):
+   * - `STOCK_AND_COST`: دائن `INVENTORY` مقابل مدين `COGS` (المادة خُصمت للتوّ من المخزون).
+   * - `COST_ONLY`: دائن `LOSSES` مقابل مدين `COGS` (إعادة تصنيف فرق استهلاك امتصّه جرد سابق).
+   * - `Cohort A`: دائن `WORK_IN_PROGRESS` مقابل مدين `COGS` (إقفال رصيد تحت التشغيل لم يُقفل عند التسليم).
+   */
+  ADJUST_WO_RETRO_COGS: profilePolicy(
+    "ADJUST",
+    ["COGS"],
+    ["INVENTORY", "WORK_IN_PROGRESS", "LOSSES"],
+    {
+      sourceAssertions: [
+        sourceAssertion("cost", "DEBIT_MINUS_CREDIT", ["COGS"]),
+        sourceAssertion("profit", "CREDIT_MINUS_DEBIT", ["COGS"]),
+      ],
+      requireRoleComponents: [
+        "COGS",
+        "INVENTORY",
+        "WORK_IN_PROGRESS",
+        "LOSSES",
+      ],
+    },
+  ),
   ADJUST_CASH: profilePolicy("ADJUST", CASH_ASSETS, ["ROUNDING_DIFF"], {
     sourceAssertions: [
       sourceAssertion("amount", "DEBIT_MINUS_CREDIT", CASH_ASSETS),

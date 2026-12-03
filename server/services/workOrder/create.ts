@@ -666,6 +666,17 @@ export async function createWorkOrderInTx(
     }
   }
 
+  if (materials.length > 1) {
+    const dedup = new Map<number, number>();
+    for (const m of materials) {
+      dedup.set(m.variantId, addQuantities(dedup.get(m.variantId) ?? 0, m.baseQuantity));
+    }
+    materials = Array.from(dedup, ([variantId, baseQuantity]) => ({
+      variantId,
+      baseQuantity,
+    })).sort((a, b) => a.variantId - b.variantId);
+  }
+
   // الصنف الأساس المادي حصة إلزامية يشتقها الخادم من الوحدة المختارة. إن كانت الواجهة
   // قد أرسلته ضمن المواد فلا نضاعفه؛ نحفظ الأكبر كي تبقى الزيادة المقصودة مادةً إضافية.
   if (

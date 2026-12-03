@@ -12,7 +12,7 @@
 //  • كل الأموال عبر decimal.js + money/toDbMoney — ممنوع parseFloat/Number على المال.
 import { sql } from "drizzle-orm";
 import { getDb } from "../db";
-import { localDayStart, localNextDayStart } from "./dateRange";
+import { utcDayStart, utcNextDayStart } from "./businessDay";
 import { money, toDbMoney } from "./money";
 
 /** فكّ نتيجة mysql2 (الصفوف في الفهرس 0). */
@@ -85,6 +85,8 @@ export async function getProductionReport(opts: {
   if (!db) return empty;
 
   const branchPo = opts.branchId ? sql`AND po.branchId = ${opts.branchId}` : sql``;
+  const fromTs = utcDayStart(opts.from);
+  const toTs = utcNextDayStart(opts.to);
 
   // مستندات الإنتاج المؤكَّدة (CONFIRMED) ضمن النطاق. الأحدث أولاً.
   // outputsCost = po.totalCost (لا عمود منفصل لقيمة المخرجات؛ الكلفة الكلّية تُوزَّع كاملةً على المخرجات).
@@ -103,7 +105,7 @@ export async function getProductionReport(opts: {
       FROM productionOrders po
       LEFT JOIN branches b ON b.id = po.branchId
       WHERE po.productionStatus = 'CONFIRMED'
-        AND DATE(po.createdAt) >= ${opts.from} AND DATE(po.createdAt) <= ${opts.to}
+        AND po.createdAt >= ${fromTs} AND po.createdAt < ${toTs}
         ${branchPo}
       ORDER BY po.createdAt DESC, po.id DESC
     `),
@@ -173,6 +175,8 @@ export async function getProductionReportPage(opts: {
   const offset = opts.cursor ? 0 : Math.max(opts.offset ?? 0, 0);
   const branchPo = opts.branchId ? sql`AND po.branchId = ${opts.branchId}` : sql``;
   const cursorPo = opts.cursor ? sql`AND po.id < ${opts.cursor}` : sql``;
+  const fromTs = utcDayStart(opts.from);
+  const toTs = utcNextDayStart(opts.to);
 
   const rawRows = rowsOf(
     await db.execute(sql`
@@ -189,7 +193,7 @@ export async function getProductionReportPage(opts: {
       FROM productionOrders po
       LEFT JOIN branches b ON b.id = po.branchId
       WHERE po.productionStatus = 'CONFIRMED'
-        AND DATE(po.createdAt) >= ${opts.from} AND DATE(po.createdAt) <= ${opts.to}
+        AND po.createdAt >= ${fromTs} AND po.createdAt < ${toTs}
         ${branchPo}
         ${cursorPo}
       ORDER BY po.id DESC
@@ -209,7 +213,7 @@ export async function getProductionReportPage(opts: {
         CAST(COALESCE(SUM(po.totalCost), 0) AS CHAR) AS totalCost
       FROM productionOrders po
       WHERE po.productionStatus = 'CONFIRMED'
-        AND DATE(po.createdAt) >= ${opts.from} AND DATE(po.createdAt) <= ${opts.to}
+        AND po.createdAt >= ${fromTs} AND po.createdAt < ${toTs}
         ${branchPo}
     `),
   )[0] ?? {};
@@ -275,6 +279,11 @@ export interface WorkOrdersReportResult {
     totalLabor: string;
     grossProfit: string;
   };
+  pipeline: {
+    count: number;
+    totalValue: string;
+    materialsCommitted: string;
+  };
 }
 
 export async function getWorkOrdersReport(opts: {
@@ -287,12 +296,13 @@ export async function getWorkOrdersReport(opts: {
     statusDistribution: [],
     byChannel: [],
     delivered: { count: 0, totalRevenue: "0", totalMaterials: "0", totalLabor: "0", grossProfit: "0" },
+    pipeline: { count: 0, totalValue: "0.00", materialsCommitted: "0.00" },
   };
   if (!db) return empty;
 
   const branchWo = opts.branchId ? sql`AND wo.branchId = ${opts.branchId}` : sql``;
-  const fromTs = localDayStart(opts.from);
-  const toTs = localNextDayStart(opts.to);
+  const fromTs = utcDayStart(opts.from);
+  const toTs = utcNextDayStart(opts.to);
 
   // أ) توزيع الحالات — تجميع على كل الحالات (بما فيها الملغاة) ضمن النطاق المفهرس.
   const statusRaw = rowsOf(
@@ -329,8 +339,9 @@ export async function getWorkOrdersReport(opts: {
     count: Number(r.cnt ?? 0),
   }));
 
-  // ج) ربحية الأوامر المسلمة (DELIVERED) خلال نطاق التسليم المفهرس (deliveredAt) بعد خصومات ومرتجعات الفاتورة.
-  const grossExRoundSql = sql`GREATEST(COALESCE(inv.total, 0) - COALESCE(inv.cashRoundingAdjustment, 0), 0)`;
+  // ج) ربحية الأوامر المسلمة فعلياً فقط (DELIVERED + فاتورة غير مُبطَلة) خلال نطاق التسليم (deliveredAt).
+  const isVoidedInvSql = sql`(inv.id IS NOT NULL AND inv.invoiceStatus IN ('CANCELLED', 'SUPERSEDED'))`;
+  const grossExRoundSql = sql`GREATEST(COALESCE(inv.total, 0) - COALESCE(inv.cashRoundingAdjustment, 0) - COALESCE(inv.deliveryFee, 0), 0)`;
   const remGrossSql = sql`GREATEST(${grossExRoundSql} - COALESCE(inv.returnedTotal, 0), 0)`;
   const netInvoiceRevSql = sql`CASE
     WHEN inv.id IS NULL THEN ROUND(GREATEST(COALESCE(wo.salePrice, 0), 0), 2)
@@ -341,10 +352,10 @@ export async function getWorkOrdersReport(opts: {
   const delRaw = rowsOf(
     await db.execute(sql`
       SELECT
-        COUNT(*) AS cnt,
+        SUM(CASE WHEN ${isVoidedInvSql} THEN 0 ELSE 1 END) AS cnt,
         CAST(COALESCE(SUM(${netInvoiceRevSql}), 0) AS CHAR) AS totalRevenue,
-        CAST(COALESCE(SUM(wo.materialsCost), 0) AS CHAR) AS totalMaterials,
-        CAST(COALESCE(SUM(wo.laborCost), 0) AS CHAR) AS totalLabor
+        CAST(COALESCE(SUM(CASE WHEN ${isVoidedInvSql} THEN 0 ELSE wo.materialsCost END), 0) AS CHAR) AS totalMaterials,
+        CAST(COALESCE(SUM(CASE WHEN ${isVoidedInvSql} THEN 0 ELSE wo.laborCost END), 0) AS CHAR) AS totalLabor
       FROM workOrders wo
       LEFT JOIN invoices origInv ON origInv.id = wo.invoiceId
       LEFT JOIN invoices inv ON inv.id = COALESCE(origInv.correctedByInvoiceId, origInv.id)
@@ -353,6 +364,20 @@ export async function getWorkOrdersReport(opts: {
         ${branchWo}
     `),
   )[0] ?? { cnt: 0, totalRevenue: "0", totalMaterials: "0", totalLabor: "0" };
+
+  // د) خط العمل قيد التنفيذ (Pipeline) — أوامر RECEIVED/IN_PROGRESS/READY مفصولة عن الإيراد المحقق وبلا CANCELLED.
+  const pipeRaw = rowsOf(
+    await db.execute(sql`
+      SELECT
+        COUNT(*) AS cnt,
+        CAST(COALESCE(SUM(wo.salePrice), 0) AS CHAR) AS totalValue,
+        CAST(COALESCE(SUM(wo.materialsCost), 0) AS CHAR) AS materialsCommitted
+      FROM workOrders wo
+      WHERE wo.workOrderStatus IN ('RECEIVED', 'IN_PROGRESS', 'READY')
+        AND wo.createdAt >= ${fromTs} AND wo.createdAt < ${toTs}
+        ${branchWo}
+    `),
+  )[0] ?? { cnt: 0, totalValue: "0", materialsCommitted: "0" };
 
   const totalRevenue = money(delRaw.totalRevenue ?? 0);
   const totalMaterials = money(delRaw.totalMaterials ?? 0);
@@ -368,6 +393,11 @@ export async function getWorkOrdersReport(opts: {
       totalMaterials: toDbMoney(totalMaterials),
       totalLabor: toDbMoney(totalLabor),
       grossProfit: toDbMoney(grossProfit),
+    },
+    pipeline: {
+      count: Number(pipeRaw.cnt ?? 0),
+      totalValue: toDbMoney(money(pipeRaw.totalValue ?? 0)),
+      materialsCommitted: toDbMoney(money(pipeRaw.materialsCommitted ?? 0)),
     },
   };
 }

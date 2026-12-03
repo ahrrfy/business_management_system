@@ -2,6 +2,10 @@ import { allocateLineTax } from '@/components/invoice/totals';
 import { D, round2 } from '@/lib/money';
 import { paymentMethodLabel } from '@/lib/paymentMethod';
 import { variantDisplayName } from '@shared/variantDisplay';
+import {
+  buildWorkOrderInvoiceItemName,
+  type WorkOrderInvoiceSpecSnapshot,
+} from '@shared/workOrderInvoiceContract';
 import type { RouterOutputs } from '@/lib/trpc';
 import type { InvoicePrintData } from './printTemplates';
 import { invoiceRemaining, isDeadInvoice } from '@shared/predicates';
@@ -14,21 +18,78 @@ type PrintSource = Pick<SavedInvoice, 'invoiceNumber' | 'subtotal' | 'total' | '
     'customerId' | 'customerBalance' | 'salespersonName' | 'paymentMethod' | 'paymentMode' |
     'payments' | 'discountAmount' | 'taxAmount' | 'taxRatePercent' | 'paidAmount' | 'returnedTotal' |
     'qrPayload' | 'deliveryFee' | 'deliveryFree' | 'deliveryWaivedAmount' | 'courierName' |
-    'courierFee' | 'courierFeeCollection' | 'consignmentStatus' | 'collectCreditOnDelivery'>> & {
+    'courierFee' | 'courierFeeCollection' | 'consignmentStatus' | 'collectCreditOnDelivery' |
+    'notes' | 'workOrderNumber'>> & {
+      workOrder?: {
+        orderNumber?: string | null;
+        title?: string | null;
+        customizationText?: string | null;
+        quantity?: number | null;
+      } | null;
       items: (Pick<SavedItem, 'quantity' | 'unitPrice' | 'total'> &
         Partial<Pick<SavedItem, 'productName' | 'variantName' | 'color' | 'size' | 'variantKind' |
           'sku' | 'unitName' | 'isGift' | 'barcode' | 'promotionId' | 'promotionDiscount'> & {
+          itemNameSnapshot?: string | null;
+          specSnapshotJson?: WorkOrderInvoiceSpecSnapshot | null;
           promotionName?: string | null;
         }>)[];
     };
 
+function formatSpecSnapshotForPrint(
+  spec?: WorkOrderInvoiceSpecSnapshot | null,
+  fallbackCustomization?: string | null,
+): string | null {
+  if (spec) {
+    const parts = [
+      spec.dimensionsLabel ? `المقاس: ${spec.dimensionsLabel}` : null,
+      spec.mediaName ? `الخامة: ${spec.mediaName}` : null,
+      spec.finishingLabels?.length ? `التشطيب: ${spec.finishingLabels.join('، ')}` : null,
+      spec.customizationText &&
+      spec.customizationText !== spec.dimensionsLabel &&
+      spec.customizationText !== spec.mediaName
+        ? spec.customizationText
+        : null,
+    ].filter(Boolean);
+    if (parts.length > 0) return parts.join(' · ');
+  }
+  const cleanFallback = fallbackCustomization?.trim();
+  return cleanFallback || null;
+}
+
 export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string | null): InvoicePrintData {
+    const resolvedWoNumber =
+      data.workOrder?.orderNumber?.trim() || data.workOrderNumber?.trim() || null;
+
+    const effectiveRawItems =
+      data.items.length > 0
+        ? data.items
+        : resolvedWoNumber || data.workOrder?.title?.trim() || data.notes?.trim()
+          ? [
+              {
+                productName: buildWorkOrderInvoiceItemName({
+                  orderNumber: resolvedWoNumber,
+                  title: data.workOrder?.title ?? null,
+                  fallbackLabel: data.notes ?? null,
+                }),
+                specSnapshotJson: null,
+                quantity: String(Math.max(1, Number(data.workOrder?.quantity ?? 1))),
+                unitPrice: round2(
+                  D(data.subtotal).div(Math.max(1, Number(data.workOrder?.quantity ?? 1))),
+                ).toFixed(2),
+                total: String(data.subtotal),
+                unitName: 'طلب',
+                isGift: false,
+                barcode: resolvedWoNumber ? `WO-${resolvedWoNumber}` : null,
+              },
+            ]
+          : [];
+
     // توزيع ضريبة الفاتورة على السطور لعمود «الضريبة» في القالب الرسمي.
     const afterDisc = round2(
       D(data.subtotal).minus(D(data.discountAmount ?? "0")),
     ).toFixed(2);
     const shares = allocateLineTax(
-      data.items.map((it) => ({ total: String(it.total) })),
+      effectiveRawItems.map((it) => ({ total: String(it.total) })),
       String(data.taxAmount ?? "0"),
       afterDisc,
     );
@@ -43,6 +104,41 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
             reference: p.referenceNumber ?? null,
           }))
         : null;
+
+    const mappedItems = effectiveRawItems.map((it, i) => {
+      const displayName =
+        it.itemNameSnapshot?.trim() ||
+        variantDisplayName({
+          productName: it.productName ?? "",
+          variantName: it.variantName,
+          color: it.color,
+          size: it.size,
+          variantKind: it.variantKind,
+          sku: it.sku,
+        });
+      const specText = formatSpecSnapshotForPrint(
+        it.specSnapshotJson,
+        effectiveRawItems.length === 1 ? data.workOrder?.customizationText : null,
+      );
+      return {
+        productName: displayName,
+        specText,
+        unitName: it.unitName,
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+        total: it.total,
+        taxAmount: shares[i] ?? "0",
+        isGift: it.isGift,
+        barcode: it.barcode ?? it.sku ?? null,
+      };
+    });
+
+    const trimmedNotes = data.notes?.trim() || null;
+    const dedupedNotes =
+      trimmedNotes && mappedItems.length === 1 && mappedItems[0]!.productName.trim() === trimmedNotes
+        ? null
+        : trimmedNotes;
+
     return {
       invoiceNumber: data.invoiceNumber,
       invoiceDate: data.invoiceDate,
@@ -51,6 +147,8 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
       customerAddress: data.customerAddress,
       customerBalance: data.customerId ? data.customerBalance : null,
       salespersonName: data.salespersonName,
+      workOrderNumber: resolvedWoNumber,
+      notes: dedupedNotes,
       companyTaxId: companyTaxId,
       paymentMethod: paymentMethodLabel(data.paymentMethod),
       paymentLegs,
@@ -67,23 +165,7 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
       currentTotal: isDeadInvoice(data.status) ? '0.00' : round2(D(data.total).minus(D(data.returnedTotal))).clamp(0, Infinity).toFixed(2),
       remainingAmount: isDeadInvoice(data.status) ? '0.00' : round2(invoiceRemaining({ total: data.total, returnedTotal: data.returnedTotal, paidAmount: data.paidAmount })).clamp(0, Infinity).toFixed(2),
       qrPayload: data.qrPayload ?? null,
-      items: data.items.map((it, i) => ({
-        productName: variantDisplayName({
-          productName: it.productName ?? "",
-          variantName: it.variantName,
-          color: it.color,
-          size: it.size,
-          variantKind: it.variantKind,
-          sku: it.sku,
-        }),
-        unitName: it.unitName,
-        quantity: it.quantity,
-        unitPrice: it.unitPrice,
-        total: it.total,
-        taxAmount: shares[i] ?? "0",
-        isGift: it.isGift,
-        barcode: it.barcode ?? it.sku ?? null,
-      })),
+      items: mappedItems,
       deliveryFee: data.deliveryFee,
       deliveryFree: data.deliveryFree,
       deliveryWaivedAmount: data.deliveryWaivedAmount,

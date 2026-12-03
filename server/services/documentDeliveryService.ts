@@ -27,6 +27,11 @@ import {
 } from "./officialDocumentPdf";
 import { enqueueAndDispatch, getActiveWaIntegration } from "./whatsapp/outboxService";
 import { variantDisplayName } from "../../shared/variantDisplay";
+import {
+  buildWorkOrderInvoiceItemName,
+  type WorkOrderInvoiceSpecSnapshot,
+} from "../../shared/workOrderInvoiceContract";
+import { money, round2 } from "./money";
 
 export interface OfficialDocumentSnapshot {
   documentId: number;
@@ -109,6 +114,10 @@ export async function loadOfficialDocumentSnapshot(
     const woCustomer = alias(customers, "wo_doc_customer");
     const woRows = await db
       .select({
+        orderNumber: workOrders.orderNumber,
+        title: workOrders.title,
+        customizationText: workOrders.customizationText,
+        quantity: workOrders.quantity,
         createdBy: workOrders.createdBy,
         customerId: workOrders.customerId,
         woCustomerName: woCustomer.name,
@@ -157,6 +166,7 @@ export async function loadOfficialDocumentSnapshot(
       .select({
         productName: products.name,
         itemNameSnapshot: invoiceItems.itemNameSnapshot,
+        specSnapshotJson: invoiceItems.specSnapshotJson,
         variantName: productVariants.variantName,
         color: productVariants.color,
         size: productVariants.size,
@@ -173,6 +183,79 @@ export async function loadOfficialDocumentSnapshot(
       .leftJoin(products, eq(productVariants.productId, products.id))
       .leftJoin(productUnits, eq(invoiceItems.productUnitId, productUnits.id))
       .where(eq(invoiceItems.invoiceId, documentId));
+
+    const woPrimary = woRows[0] ?? null;
+    const formatPdfSpec = (
+      spec: WorkOrderInvoiceSpecSnapshot | null | undefined,
+      fallback: string | null | undefined,
+    ): string | null => {
+      if (spec) {
+        const parts = [
+          spec.dimensionsLabel ? `المقاس: ${spec.dimensionsLabel}` : null,
+          spec.mediaName ? `الخامة: ${spec.mediaName}` : null,
+          spec.finishingLabels?.length ? spec.finishingLabels.join("، ") : null,
+          spec.customizationText &&
+          spec.customizationText !== spec.dimensionsLabel &&
+          spec.customizationText !== spec.mediaName
+            ? spec.customizationText
+            : null,
+        ].filter(Boolean);
+        if (parts.length > 0) return parts.join(" · ");
+      }
+      return fallback?.trim() || null;
+    };
+
+    const mappedPdfItems: OfficialDocumentPdfData["items"] =
+      items.length > 0
+        ? items.map((item) => ({
+            productName:
+              item.itemNameSnapshot?.trim() ||
+              variantDisplayName({
+                productName: item.productName ?? "",
+                variantName: item.variantName,
+                color: item.color,
+                size: item.size,
+                variantKind: item.variantKind,
+                sku: item.sku,
+              }) ||
+              "أمر شغل مخصص",
+            specText: formatPdfSpec(
+              item.specSnapshotJson,
+              items.length === 1 ? woPrimary?.customizationText : null,
+            ),
+            unitName: item.unitName,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            total: item.total,
+          }))
+        : woPrimary || row.notes?.trim()
+          ? (() => {
+              const qty = Math.max(1, Number(woPrimary?.quantity ?? 1));
+              return [
+                {
+                  productName: buildWorkOrderInvoiceItemName({
+                    orderNumber: woPrimary?.orderNumber ?? null,
+                    title: woPrimary?.title ?? null,
+                    fallbackLabel: row.notes ?? null,
+                  }),
+                  specText: formatPdfSpec(null, woPrimary?.customizationText ?? null),
+                  unitName: "طلب",
+                  quantity: qty,
+                  unitPrice: round2(money(row.subtotal).div(qty)).toFixed(2),
+                  total: row.subtotal,
+                },
+              ];
+            })()
+          : [];
+
+    const cleanNotes = row.notes?.trim() || null;
+    const pdfNotes =
+      cleanNotes &&
+      mappedPdfItems.length === 1 &&
+      mappedPdfItems[0]!.productName.trim() === cleanNotes
+        ? null
+        : cleanNotes;
+
     return {
       documentId,
       kind,
@@ -186,6 +269,7 @@ export async function loadOfficialDocumentSnapshot(
       pdfData: {
         kind,
         number: row.number,
+        workOrderNumber: woPrimary?.orderNumber ?? null,
         date: row.date,
         customerName: resolvedCustomerName,
         customerPhone: resolvedCustomerPhone,
@@ -196,21 +280,8 @@ export async function loadOfficialDocumentSnapshot(
         paidAmount: row.paidAmount,
         status: row.status,
         returnedTotal: row.returnedTotal,
-        notes: row.notes,
-        items: items.map((item) => ({
-          productName: item.itemNameSnapshot ?? variantDisplayName({
-            productName: item.productName ?? "",
-            variantName: item.variantName,
-            color: item.color,
-            size: item.size,
-            variantKind: item.variantKind,
-            sku: item.sku,
-          }),
-          unitName: item.unitName,
-          quantity: item.quantity,
-          unitPrice: item.unitPrice,
-          total: item.total,
-        })),
+        notes: pdfNotes,
+        items: mappedPdfItems,
       },
     };
   }

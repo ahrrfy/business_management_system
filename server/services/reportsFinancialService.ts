@@ -116,10 +116,19 @@ export interface PLLine {
   amount: string;
 }
 
+export interface PLCogsBreakdown {
+  merchandiseCogs: string;
+  workOrderMaterialsCogs: string;
+  consignmentCogs: string;
+  manualJournalCogs: string;
+  workOrderWaste: string;
+}
+
 export interface PLSnapshot {
   accountingBasis: "DOUBLE_ENTRY_ACTIVE" | "LEGACY_DERIVED";
   revenue: string;
   cogs: string;
+  cogsBreakdown: PLCogsBreakdown;
   grossProfit: string;
   grossMarginPct: string;
   expenseLines: PLLine[]; // مصروفات تشغيلية مصنّفة + سطر الرواتب
@@ -155,6 +164,24 @@ async function activeJournalPlSnapshot(
   `),
   ) as Array<{ role: string; debit: string; credit: string }>;
 
+  const breakdownRows = rowsOf(
+    await db.execute(sql`
+    SELECT
+      jl.role AS role,
+      je.postingProfile AS postingProfile,
+      CAST(COALESCE(SUM(jl.debit - jl.credit), 0) AS CHAR) AS netDebit
+    FROM journalLines jl
+    INNER JOIN journalEntries je ON je.id = jl.journalId
+    WHERE je.status = 'POSTED'
+      ${financialActivityJournalSql()}
+      AND je.cycleId = ${cycleId}
+      AND jl.role IN ('COGS', 'LOSSES')
+      AND je.entryDate >= ${from} AND je.entryDate <= ${to}
+      ${branch}
+    GROUP BY jl.role, je.postingProfile
+  `),
+  ) as Array<{ role: string; postingProfile: string | null; netDebit: string }>;
+
   let revenue = money(0);
   let cogs = money(0);
   let totalExpenses = money(0);
@@ -178,12 +205,53 @@ async function activeJournalPlSnapshot(
       totalExpenses = totalExpenses.add(amount);
     }
   }
+
+  let merchandiseCogs = money(0);
+  let workOrderMaterialsCogs = money(0);
+  let consignmentCogs = money(0);
+  let manualJournalCogs = money(0);
+  let workOrderWaste = money(0);
+  for (const bRow of breakdownRows) {
+    const profile = String(bRow.postingProfile ?? "");
+    const netDebit = money(bRow.netDebit ?? 0);
+    if (bRow.role === "LOSSES") {
+      if (profile === "ADJUST_WIP_WASTE") {
+        workOrderWaste = workOrderWaste.add(netDebit);
+      }
+      continue;
+    }
+    if (profile === "MANUAL_JOURNAL") {
+      manualJournalCogs = manualJournalCogs.add(netDebit);
+    } else if (
+      profile === "PURCHASE_CONSIGNMENT" ||
+      profile === "PURCHASE_CONSIGNMENT_SHORTAGE"
+    ) {
+      consignmentCogs = consignmentCogs.add(netDebit);
+    } else if (
+      profile === "SALE_SERVICE_FLEX" ||
+      profile === "RETURN_SALE_FLEX" ||
+      profile === "RETURN_SALE_FLEX_WORKORDER" ||
+      profile === "ADJUST_WO_RETRO_COGS"
+    ) {
+      workOrderMaterialsCogs = workOrderMaterialsCogs.add(netDebit);
+    } else {
+      merchandiseCogs = merchandiseCogs.add(netDebit);
+    }
+  }
+
   const grossProfit = revenue.sub(cogs);
   const netProfit = grossProfit.sub(totalExpenses);
   return {
     accountingBasis: "DOUBLE_ENTRY_ACTIVE",
     revenue: toDbMoney(revenue),
     cogs: toDbMoney(cogs),
+    cogsBreakdown: {
+      merchandiseCogs: toDbMoney(merchandiseCogs),
+      workOrderMaterialsCogs: toDbMoney(workOrderMaterialsCogs),
+      consignmentCogs: toDbMoney(consignmentCogs),
+      manualJournalCogs: toDbMoney(manualJournalCogs),
+      workOrderWaste: toDbMoney(workOrderWaste),
+    },
     grossProfit: toDbMoney(grossProfit),
     grossMarginPct: marginPct(grossProfit, revenue),
     expenseLines,
@@ -212,6 +280,13 @@ export async function plSnapshot(
     accountingBasis: "LEGACY_DERIVED",
     revenue: "0",
     cogs: "0",
+    cogsBreakdown: {
+      merchandiseCogs: "0.00",
+      workOrderMaterialsCogs: "0.00",
+      consignmentCogs: "0.00",
+      manualJournalCogs: "0.00",
+      workOrderWaste: "0.00",
+    },
     grossProfit: "0",
     grossMarginPct: "0.00",
     expenseLines: [],
@@ -246,7 +321,8 @@ export async function plSnapshot(
             (ae.entryType = 'ADJUST' AND
               (ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_ACCRUAL:%'
                 OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_RECOGNITION:%'
-                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CREDIT:%')))
+                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CREDIT:%'
+                OR ae.dedupeKey LIKE 'WO-RETRO-COGS:%')))
             AND (ae.entryType <> 'RETURN' OR ae.supplierId IS NULL)
           THEN ae.revenue ELSE 0 END), 0) AS CHAR) AS revenue,
         CAST(COALESCE(SUM(CASE
@@ -254,10 +330,32 @@ export async function plSnapshot(
             (ae.entryType = 'ADJUST' AND
               (ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_ACCRUAL:%'
                 OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_RECOGNITION:%'
-                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CREDIT:%')))
+                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CREDIT:%'
+                OR ae.dedupeKey LIKE 'WO-RETRO-COGS:%')))
             AND (ae.entryType <> 'RETURN' OR ae.supplierId IS NULL)
           THEN ae.cost ELSE 0 END), 0) AS CHAR) AS cogs,
+        CAST(COALESCE(SUM(CASE
+          WHEN (ae.entryType IN ('SALE','RETURN') OR
+            (ae.entryType = 'ADJUST' AND
+              (ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_ACCRUAL:%'
+                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_RECOGNITION:%'
+                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CREDIT:%'
+                OR ae.dedupeKey LIKE 'WO-RETRO-COGS:%')))
+            AND (ae.entryType <> 'RETURN' OR ae.supplierId IS NULL)
+          THEN (CASE WHEN inv_ae.sourceType = 'WORKORDER' OR ae.dedupeKey LIKE 'WO-RETRO-COGS:%' THEN ae.cost ELSE 0 END)
+          ELSE 0 END), 0) AS CHAR) AS workOrderMaterialsCogs,
+        CAST(COALESCE(SUM(CASE
+          WHEN (ae.entryType IN ('SALE','RETURN') OR
+            (ae.entryType = 'ADJUST' AND
+              (ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_ACCRUAL:%'
+                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_RECOGNITION:%'
+                OR ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_CREDIT:%'
+                OR ae.dedupeKey LIKE 'WO-RETRO-COGS:%')))
+            AND (ae.entryType <> 'RETURN' OR ae.supplierId IS NULL)
+          THEN (CASE WHEN inv_ae.sourceType = 'WORKORDER' OR ae.dedupeKey LIKE 'WO-RETRO-COGS:%' THEN 0 ELSE ae.cost END)
+          ELSE 0 END), 0) AS CHAR) AS merchandiseCogs,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType IN ('INTERNAL_USE', 'WASTAGE') THEN ae.cost ELSE 0 END), 0) AS CHAR) AS stockLoss,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'WO-WIP-WASTE:%' OR ae.dedupeKey LIKE 'WO-REVERSE-WASTE:%') THEN ae.cost ELSE 0 END), 0) AS CHAR) AS woWaste,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'PURCHRET_LANDED:%' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS purchRetLanded,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'RETURN' AND ae.supplierId IS NOT NULL THEN ae.profit ELSE 0 END), 0) AS CHAR) AS purchRetPriceVar,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'ASSET_DISP_PL:%' THEN ae.revenue ELSE 0 END), 0) AS CHAR) AS assetDispPl,
@@ -267,13 +365,14 @@ export async function plSnapshot(
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'EXCHANGE_FX_DIFF' THEN ae.amount ELSE 0 END), 0) AS CHAR) AS exchangeFxDiff,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'STOCKTAKE:%' THEN ae.profit ELSE 0 END), 0) AS CHAR) AS stocktakeProfit,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'ADJUST:IQD:%' THEN ae.profit ELSE 0 END), 0) AS CHAR) AS iqdRoundingProfit,
-        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'REVAL:%' THEN ae.profit ELSE 0 END), 0) AS CHAR) AS revalProfit,
+        CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'REVAL:%' OR ae.dedupeKey LIKE 'COST_REVAL:%') THEN ae.profit ELSE 0 END), 0) AS CHAR) AS revalProfit,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'GIFT_OUT' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS giftCost,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'DIGITAL_WRITEOFF' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS digitalWriteoff,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND (ae.dedupeKey LIKE 'SADAQAH_ACCRUAL:%' OR ae.dedupeKey LIKE 'SADAQAH_REVERSAL:%') THEN ae.cost ELSE 0 END), 0) AS CHAR) AS sadaqahCost,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'AFTERCARE_ISSUE:%' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS aftercareQualityCost,
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COST:%' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS fulfillmentExternalCost
       FROM accountingEntries ae
+      LEFT JOIN invoices inv_ae ON inv_ae.id = ae.invoiceId
       WHERE ae.entryDate >= ${from} AND ae.entryDate <= ${to}
         ${branchAe}
     `),
@@ -290,7 +389,15 @@ export async function plSnapshot(
   ]);
   void headPlQueries.catch(() => {});
 
-  let tailPlQueries!: Promise<[Awaited<ReturnType<typeof db.execute>>, Awaited<ReturnType<typeof readConsignmentCogs>>]>;
+  let tailPlQueries!: Promise<
+    [
+      Awaited<ReturnType<typeof db.execute>>,
+      Awaited<ReturnType<typeof readConsignmentCogs>>,
+      Awaited<ReturnType<typeof db.execute>>,
+      Awaited<ReturnType<typeof db.execute>>,
+      Awaited<ReturnType<typeof db.execute>>,
+    ]
+  >;
   const launchTailWithPayroll = <T>(prExec: Promise<T>): Promise<T> => {
     tailPlQueries = Promise.all([
       db.execute(sql`
@@ -307,6 +414,52 @@ export async function plSnapshot(
         GROUP BY jl.role
       `),
       readConsignmentCogs(db, from, to, branchId),
+      // مصروفات الاستحقاق غير النقدية (شحن وكمرك المشتريات المستحق + صيانة الأصول الثابتة) وعكوس اعترافها
+      // وفق تاريخ القيد، على نمط payrollAccountingEvents دون ازدواج عند السداد النقدي اللاحق.
+      db.execute(sql`
+        SELECT ao.kind AS kind,
+          CAST(COALESCE(SUM(ae.amount), 0) AS CHAR) AS amount
+        FROM accrualObligationEvents aoe
+        INNER JOIN accrualObligations ao ON ao.id = aoe.obligationId
+        INNER JOIN accountingEntries ae ON ae.id = aoe.accountingEntryId
+        WHERE ao.kind IN ('PURCHASE_SHIPPING', 'ASSET_MAINTENANCE')
+          AND aoe.eventType IN ('RECOGNIZED', 'RECOGNITION_REVERSED')
+          AND ae.entryType = 'ADJUST'
+          AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
+          ${branchAe}
+        GROUP BY ao.kind
+      `),
+      // مصاريف الشراء المحكومة (شحن/كمرك/فحص/تأمين) وعكوسها المرتبطة بحساب المصروف المعتمد.
+      db.execute(sql`
+        SELECT COALESCE(a.systemRole, 'OTHER_EXPENSE') AS role,
+          CAST(COALESCE(SUM(CASE
+            WHEN ae.entryType = 'PAYMENT_OUT' THEN ae.amount
+            WHEN ae.entryType = 'PAYMENT_IN' THEN -ae.amount
+            ELSE ae.amount
+          END), 0) AS CHAR) AS amount
+        FROM purchaseCharges pc
+        INNER JOIN accountingEntries ae ON (pc.postingEntryId = ae.id OR pc.reversalEntryId = ae.id)
+        INNER JOIN accounts a ON a.id = pc.expenseAccountId
+        WHERE ae.dedupeKey LIKE 'PURCHASE_CHARGE_%'
+          AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
+          ${branchAe}
+        GROUP BY COALESCE(a.systemRole, 'OTHER_EXPENSE')
+      `),
+      // عجز الخزينة اليومي المعتمد كمصروف خسائر (LOSSES) من قضايا فروقات النقد.
+      db.execute(sql`
+        SELECT CAST(COALESCE(SUM(CASE
+          WHEN ae.entryType = 'PAYMENT_OUT' THEN ae.amount
+          WHEN ae.entryType = 'PAYMENT_IN' THEN -ae.amount
+          ELSE ae.amount
+        END), 0) AS CHAR) AS amount
+        FROM cashVarianceCaseEvents cve
+        INNER JOIN cashVarianceCases cvc ON cvc.id = cve.caseId
+        INNER JOIN accountingEntries ae ON ae.id = cve.accountingEntryId
+        WHERE cve.cashVarianceEventType = 'APPROVED'
+          AND cve.cashVarianceCounterAccountRole = 'LOSSES'
+          AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
+          ${branchAe}
+      `),
     ]);
     void tailPlQueries.catch(() => {});
     return prExec;
@@ -330,19 +483,34 @@ export async function plSnapshot(
 
   const [
     [aeScanRes, exRowsRes, voucherActivity],
-    [manualPlRes, consignmentCogsVal],
+    [
+      manualPlRes,
+      consignmentCogsVal,
+      accrualExpenseRes,
+      purchaseChargeRes,
+      cashVarianceLossRes,
+    ],
   ] = await Promise.all([headPlQueries, tailPlQueries]);
 
   const aeSummary = rowsOf(aeScanRes)[0] ?? {};
+  const rawCogsStr = String(aeSummary.cogs ?? "0");
+  const rawWoCogsStr = String(aeSummary.workOrderMaterialsCogs ?? "0");
+  const rawMerchCogsStr =
+    aeSummary.merchandiseCogs !== undefined && aeSummary.merchandiseCogs !== null
+      ? String(aeSummary.merchandiseCogs)
+      : money(rawCogsStr).sub(money(rawWoCogsStr)).toString();
   const rc = {
     revenue: String(aeSummary.revenue ?? "0"),
-    cogs: String(aeSummary.cogs ?? "0"),
+    cogs: rawCogsStr,
+    workOrderMaterialsCogs: rawWoCogsStr,
+    merchandiseCogs: rawMerchCogsStr,
   };
   const exRows = rowsOf(exRowsRes);
   const voucherExpenseRows = voucherActivity.expenseLines;
   const sl = rowsOf([[{ amount: String(aeSummary.stockLoss ?? "0") }]])[0] ?? {
     amount: "0",
   };
+  const woWasteRow = { amount: String(aeSummary.woWaste ?? "0") };
   const prl = { amount: String(aeSummary.purchRetLanded ?? "0") };
   const prv = { amount: String(aeSummary.purchRetPriceVar ?? "0") };
   const dpl = { amount: String(aeSummary.assetDispPl ?? "0") };
@@ -364,6 +532,17 @@ export async function plSnapshot(
       ? []
       : [{ category: "FULFILLMENT_EXTERNAL_COST", amount: String(aeSummary.fulfillmentExternalCost) }]),
   ];
+  const accrualExpenseRows = rowsOf(accrualExpenseRes) as Array<{
+    kind: string;
+    amount: string;
+  }>;
+  const purchaseChargeRows = rowsOf(purchaseChargeRes) as Array<{
+    role: string;
+    amount: string;
+  }>;
+  const cashVarianceLossRow = rowsOf(cashVarianceLossRes)[0] ?? {
+    amount: "0",
+  };
   const manualPlRows = rowsOf(manualPlRes) as Array<{
     role: string;
     debit: string;
@@ -397,11 +576,38 @@ export async function plSnapshot(
     }
   }
 
+  let purchaseChargeCogs = money(0);
+  const purchaseChargeExpenseLines: PLLine[] = [];
+  let purchaseChargeExpensesTotal = money(0);
+  for (const pcRow of purchaseChargeRows) {
+    const role = String(pcRow.role ?? "OTHER_EXPENSE");
+    const amt = money(pcRow.amount ?? 0);
+    if (amt.isZero()) continue;
+    if (role === "COGS") {
+      purchaseChargeCogs = purchaseChargeCogs.add(amt);
+    } else {
+      purchaseChargeExpenseLines.push({
+        key: `PURCHASE_CHARGE:${role}`,
+        label: JOURNAL_ROLE_AR[role] ?? "مصاريف شراء وشحن وكمرك",
+        amount: toDbMoney(amt),
+      });
+      purchaseChargeExpensesTotal = purchaseChargeExpensesTotal.add(amt);
+    }
+  }
+
+  const consignmentCogsAmount = money(consignmentCogsVal ?? 0);
+  const merchandiseCogsAmount = money(rc.merchandiseCogs ?? 0).plus(
+    purchaseChargeCogs,
+  );
+  const workOrderMaterialsCogsAmount = money(rc.workOrderMaterialsCogs ?? 0);
+  const workOrderWasteAmount = money(woWasteRow.amount ?? 0);
+
   const revenue = money(rc.revenue ?? 0)
     .plus(voucherActivity.revenue)
     .plus(manualRevenue);
   const cogs = money(rc.cogs ?? 0)
-    .plus(consignmentCogsVal)
+    .plus(purchaseChargeCogs)
+    .plus(consignmentCogsAmount)
     .plus(manualCogs);
   const grossProfit = revenue.sub(cogs);
 
@@ -414,6 +620,27 @@ export async function plSnapshot(
     (acc, r) => acc.add(money(r.amount ?? 0)),
     money(0),
   );
+
+  for (const ar of accrualExpenseRows) {
+    const amt = money(ar.amount ?? 0);
+    if (amt.isZero()) continue;
+    const isShipping = ar.kind === "PURCHASE_SHIPPING";
+    expenseLines.push({
+      key: isShipping
+        ? "ACCRUED_PURCHASE_SHIPPING"
+        : "ACCRUED_ASSET_MAINTENANCE",
+      label: isShipping
+        ? "شحن وكمرك مشتريات مستحق"
+        : "صيانة أصول ثابتة",
+      amount: toDbMoney(amt),
+    });
+    totalExpenses = totalExpenses.add(amt);
+  }
+
+  for (const pcl of purchaseChargeExpenseLines) {
+    expenseLines.push(pcl);
+  }
+  totalExpenses = totalExpenses.add(purchaseChargeExpensesTotal);
 
   for (const row of fulfillmentCostRows) {
     const amount = money(row.amount ?? 0);
@@ -462,6 +689,25 @@ export async function plSnapshot(
       amount: toDbMoney(stockLoss),
     });
     totalExpenses = totalExpenses.add(stockLoss);
+  }
+
+  if (!workOrderWasteAmount.isZero()) {
+    expenseLines.push({
+      key: "WORK_ORDER_WASTE",
+      label: "هدر وتلف أوامر الشغل",
+      amount: toDbMoney(workOrderWasteAmount),
+    });
+    totalExpenses = totalExpenses.add(workOrderWasteAmount);
+  }
+
+  const cashVarianceLoss = money(cashVarianceLossRow.amount ?? 0);
+  if (!cashVarianceLoss.isZero()) {
+    expenseLines.push({
+      key: "CASH_VARIANCE_LOSS",
+      label: "عجز خزينة معتمد",
+      amount: toDbMoney(cashVarianceLoss),
+    });
+    totalExpenses = totalExpenses.add(cashVarianceLoss);
   }
 
   // GIFT_OUT (G-م٢): هدايا وترويج للعملاء بالكلفة — سطر مصروف مستقلّ يَخفض صافي الربح.
@@ -624,6 +870,13 @@ export async function plSnapshot(
     accountingBasis: "LEGACY_DERIVED",
     revenue: toDbMoney(revenue),
     cogs: toDbMoney(cogs),
+    cogsBreakdown: {
+      merchandiseCogs: toDbMoney(merchandiseCogsAmount),
+      workOrderMaterialsCogs: toDbMoney(workOrderMaterialsCogsAmount),
+      consignmentCogs: toDbMoney(consignmentCogsAmount),
+      manualJournalCogs: toDbMoney(manualCogs),
+      workOrderWaste: toDbMoney(workOrderWasteAmount),
+    },
     grossProfit: toDbMoney(grossProfit),
     grossMarginPct: marginPct(grossProfit, revenue),
     expenseLines,

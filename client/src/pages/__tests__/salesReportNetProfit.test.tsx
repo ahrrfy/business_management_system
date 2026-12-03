@@ -44,6 +44,7 @@ const row = (id = 1): Row & { netRevenue: string; netCOGS: string; profit: strin
   status: "RETURNED", branchId: 1, branchName: "MAIN", shiftId: null, posDeviceId: null,
   salespersonName: null, paymentMethod: null, priceTier: "RETAIL", subtotal: "100000.00", discountAmount: "0.00", taxAmount: "0.00",
   total: "100000.00", paidAmount: "0.00", returnedTotal: "100000.00", costTotal: "60000.00", customerName: "Customer",
+  historicalCostStatus: null,
   netRevenue: "0.00", netCOGS: "0.00", profit: "0.00",
 });
 let root: Root, container: HTMLDivElement;

@@ -167,14 +167,25 @@ export function buildReceptionCheckoutPayload({
     // ⇒ بيعٌ بلا تكلفة، أرباح مُبالَغة، رصيدٌ مُبالَغ في المخزون.
     // الحل: لو المنتج Service (بلا مخزون) ⇒ لا مواد. غير ذلك ⇒ المنتج الأساس يَستهلك
     // baseQuantity = qty * conversionFactor (يُقرَّب لعدد صحيح لمطابقة فحص createWorkOrder).
-    const materials: { variantId: number; baseQuantity: number }[] = [];
-    if (!c.row.isService) {
+    const matByVariant = new Map<number, number>();
+    if (!c.row.isService && !c.manualService && c.row.variantId > 0) {
       const factor = new Decimal(c.row.conversionFactor || 1);
       const baseQty = new Decimal(c.qty).times(factor).toDecimalPlaces(4).toNumber();
       if (baseQty > 0) {
-        materials.push({ variantId: c.row.variantId, baseQuantity: baseQty });
+        matByVariant.set(c.row.variantId, baseQty);
       }
     }
+    for (const sm of custom.selectedMaterials ?? []) {
+      const vid = Number(sm.variantId);
+      const addQty = new Decimal(sm.baseQuantity || 0).toDecimalPlaces(4).toNumber();
+      if (vid > 0 && addQty > 0) {
+        const prevQty = matByVariant.get(vid) ?? 0;
+        matByVariant.set(vid, new Decimal(prevQty).plus(addQty).toDecimalPlaces(4).toNumber());
+      }
+    }
+    const materials: { variantId: number; baseQuantity: number }[] = Array.from(
+      matByVariant.entries(),
+    ).map(([variantId, baseQuantity]) => ({ variantId, baseQuantity }));
     const strippedSelections = stripRecipeSelectionMeta(custom.recipeSelections);
     return {
       baseVariantId: c.manualService ? null : c.row.variantId,

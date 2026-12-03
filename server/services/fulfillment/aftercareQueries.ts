@@ -533,7 +533,9 @@ export async function previewAftercareSource(
     assertEligibleAftercareSource(source);
     const variantIds = Array.from(
       new Set([
-        ...source.items.map((item) => item.variantId),
+        ...source.items.flatMap((item) =>
+          item.variantId != null ? [item.variantId] : [],
+        ),
         ...source.components.map((part) => part.componentVariantId),
       ]),
     );

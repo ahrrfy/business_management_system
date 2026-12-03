@@ -225,6 +225,7 @@ export interface SalesInvoiceV2Data {
   customerAddress?: string | null;
   customerPhone?: string | null;
   customerTaxId?: string | null;
+  workOrderNumber?: string | null;
   notes?: string | null;
   paymentMode?: string | null;
   collectCreditOnDelivery?: boolean | null;
@@ -243,6 +244,7 @@ export interface SalesInvoiceV2Data {
 
   items: {
     productName: string;
+    specText?: string | null;
     unitName?: string | null;
     quantity: string | number;
     unitPrice: string | number;
@@ -303,6 +305,7 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
     title: 'فاتورة مبيعات',
     fields: [
       { label: 'رقم الفاتورة', value: d.invoiceNumber },
+      ...(d.workOrderNumber ? [{ label: 'أمر الشغل', value: `#${d.workOrderNumber}` }] : []),
       { label: 'التاريخ', value: date },
     ],
     badge,
@@ -363,15 +366,19 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
         { key: 'tax', label: 'الضريبة', width: 62, color: B.orange },
         { key: 'total', label: 'الإجمالي', width: 88, emphasize: true },
       ];
-  const rows = d.items.map((it) => ({
-    name: it.isGift ? `${it.productName} (هدية)` : it.productName,
-    unit: it.unitName ?? '',
-    qty:  fmtQty(it.quantity),
-    price: it.isGift ? 'مجاناً' : fmtIQD(it.unitPrice),
-    barcode: renderItemBarcodeCell(it.barcode, it.barcodeSvg),
-    tax:  dMoney(it.taxAmount).gt(0) ? fmtIQD(it.taxAmount) : '—',
-    total: it.isGift ? 'مجاناً' : fmtIQD(it.total),
-  }));
+  const rows = d.items.map((it) => {
+    const baseLabel = it.isGift ? `${it.productName} (هدية)` : it.productName;
+    const specSuffix = it.specText?.trim() ? ` — ${it.specText.trim()}` : '';
+    return {
+      name: `${baseLabel}${specSuffix}`,
+      unit: it.unitName ?? '',
+      qty:  fmtQty(it.quantity),
+      price: it.isGift ? 'مجاناً' : fmtIQD(it.unitPrice),
+      barcode: renderItemBarcodeCell(it.barcode, it.barcodeSvg),
+      tax:  dMoney(it.taxAmount).gt(0) ? fmtIQD(it.taxAmount) : '—',
+      total: it.isGift ? 'مجاناً' : fmtIQD(it.total),
+    };
+  });
   const table = docTableV2(cols, rows);
   const promoBanner = renderA4PromoBannerHtml(d.promoSummary, fmtIQD, isDeadInvoice(d.status));
 

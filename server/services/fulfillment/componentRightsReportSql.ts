@@ -68,14 +68,23 @@ export function reportInvoiceGoodsRevenueSql(): SQL {
   return sql`GREATEST(${remainingGross} - (${remainingTax}), 0)`;
 }
 
-/** Work-order delivery lines may have no cost; use its recorded materials, including dated reversals. */
+/** Work-order delivery lines may have no cost; use its recorded materials, including dated reversals and historical cost attestations. */
 export function reportWorkOrderCogsSql(): SQL {
   return sql`CASE WHEN i.sourceType = 'WORKORDER' AND EXISTS (
     SELECT 1 FROM accountingEntries woSale WHERE woSale.invoiceId=i.id
       AND woSale.branchId=i.branchId AND woSale.entryType='SALE' AND woSale.supplierId IS NULL
   ) THEN (SELECT COALESCE(SUM(woCost.cost),0) FROM accountingEntries woCost
     WHERE woCost.invoiceId=i.id AND woCost.branchId=i.branchId AND woCost.supplierId IS NULL
-      AND woCost.entryType IN ('SALE','RETURN')) ELSE NULL END`;
+      AND (
+        woCost.entryType IN ('SALE','RETURN')
+        OR (
+          woCost.entryType = 'ADJUST'
+          AND (
+            woCost.dedupeKey LIKE 'WO-REVERSE-WASTE:%'
+            OR woCost.dedupeKey LIKE 'WO-RETRO-COGS:%'
+          )
+        )
+      )) ELSE NULL END`;
 }
 
 /**

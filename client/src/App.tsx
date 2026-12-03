@@ -588,7 +588,7 @@ export default function App() {
       <Route path="/reports"><Shell><ReportsHub /></Shell></Route>
       <Route path="/chart-of-accounts"><Shell><RequireRole operations={["accounts.tree"]} roles={["admin","manager","accountant","auditor"]} module="reports"><ChartOfAccounts /></RequireRole></Shell></Route>
       <Route path="/statutory-accounting"><Shell><RequireRole operations={["statutoryAccounting.profiles", "statutoryAccounting.readiness"]} roles={["admin","manager","accountant","auditor"]} module="reports"><StatutoryAccounting /></RequireRole></Shell></Route>
-      <Route path="/zakat-sadaqah"><Shell><RequireRole operations={["zakatSadaqah.overview"]} roles={["admin","manager","accountant","auditor"]} module="reports"><ZakatSadaqahHub /></RequireRole></Shell></Route>
+      <Route path="/zakat-sadaqah"><Shell><RequireRole operations={["zakatSadaqah.overview"]} roles={["admin","manager","accountant"]} module="reports"><ZakatSadaqahHub /></RequireRole></Shell></Route>
       <Route path="/journal"><Shell><RequireRole roles={["admin","manager","accountant","auditor"]} module="reports"><JournalEntriesList /></RequireRole></Shell></Route>
       <Route path="/journal/new"><Shell><RequireRole operations={["accounts.createManualJournal"]} roles={["admin","manager","accountant"]} module="reports"><JournalEntryNew /></RequireRole></Shell></Route>
       {/* مسارات التقارير: module="reports" ⇒ المنح الصريح للتقارير يفتحها لأي دور (مرآة

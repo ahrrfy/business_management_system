@@ -55,7 +55,14 @@ import {
   assertConsignmentStatusTransition,
 } from "./lifecycle";
 import { deliveryWorkOrderSaleIntent } from "./posting";
-import { titleForChannel } from "@shared/productChannelTitles";
+import {
+  materializeWorkOrderInvoiceItemsInTx,
+  repairWorkOrderBaseUnitSnapshotInTx,
+} from "../workOrder/materializeInvoiceItems";
+import {
+  recordInvoiceAttributionsInTx,
+  resolveSaleAttribution,
+} from "../commissions/attribution";
 import {
   workOrderInvoiceSourceId,
   resolveDeliveryInvoiceNumber,
@@ -530,6 +537,9 @@ async function runWorkOrderDispatchTx(
     });
   }
   const reusingInvoice = priorInvoice != null;
+  if (!reusingInvoice) {
+    await repairWorkOrderBaseUnitSnapshotInTx(tx, wo);
+  }
   const baseSnapshot = reusingInvoice ? null : requireWorkOrderBaseSnapshot(wo);
   if (baseSnapshot) await assertBaseProductUnitBinding(tx, baseSnapshot);
   // إخوةُ السلّة الواحدة — نفس حارس التسليم المباشر وإرسال الفاتورة.
@@ -643,42 +653,32 @@ async function runWorkOrderDispatchTx(
         contactPhone: wo.deliveryPhone ?? wo.contactPhone ?? null,
         salespersonNameSnapshot,
         createdBy: sellerUserId,
+        salesRepId: salespersonNameSnapshot ? sellerUserId : null,
+        attributionMode: "DIRECT",
       });
   const invoiceId = reusingInvoice
     ? Number(priorInvoice!.id)
     : extractInsertId(invRes!);
 
   // البنود والقيد والذمّة تُكتب **مرّةً واحدة** مع الفاتورة؛ إعادة التنشيط تتخطّاها كلّها.
-  if (!reusingInvoice && baseSnapshot != null) {
-    const productNameRow = (
-      await tx
-        .select({
-          name: products.name,
-          invoiceLabel: products.invoiceLabel,
-          shortTitle: products.shortTitle,
-        })
-        .from(productVariants)
-        .innerJoin(products, eq(productVariants.productId, products.id))
-        .where(eq(productVariants.id, baseSnapshot.variantId))
-        .limit(1)
-    )[0];
-    const itemNameSnapshot = productNameRow
-      ? titleForChannel(productNameRow, "invoice")
-      : null;
-    const unitPrice = round2(salePrice.dividedBy(quantity));
-    await tx.insert(invoiceItems).values({
+  if (!reusingInvoice) {
+    if (sellerUserId > 0 && salespersonNameSnapshot != null) {
+      const attributionPlan = resolveSaleAttribution({
+        branchId: Number(wo.branchId),
+        cashierUserId: sellerUserId,
+        salesRepId: sellerUserId,
+        baseAmount: salePrice,
+      });
+      await recordInvoiceAttributionsInTx(tx, {
+        branchId: Number(wo.branchId),
+        invoiceId,
+        plan: attributionPlan,
+      });
+    }
+    await materializeWorkOrderInvoiceItemsInTx(tx, {
+      wo,
       invoiceId,
-      variantId: baseSnapshot.variantId,
-      productUnitId: baseSnapshot.productUnitId,
-      workOrderId: Number(wo.id),
-      quantity: Number(quantity).toFixed(3),
-      baseQuantity: baseSnapshot.baseQuantity,
-      unitPrice: unitPrice.toFixed(2),
-      unitCost: round2(costTotal.dividedBy(quantity)).toFixed(2),
-      lineCost: costTotal.toFixed(2),
-      discountAmount: "0",
-      total: salePrice.toFixed(2),
-      itemNameSnapshot,
+      baseSnapshot,
     });
   }
 

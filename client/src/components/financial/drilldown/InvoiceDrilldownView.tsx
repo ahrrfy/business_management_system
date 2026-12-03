@@ -7,6 +7,7 @@ import { LoadingState, ErrorState } from "@/components/PageState";
 import { Button } from "@/components/ui/button";
 import { Link } from "wouter";
 import { CheckCircle2, Clock, ExternalLink } from "lucide-react";
+import { resolveInvoiceDisplayItems } from "@/components/invoice/InvoiceWorkOrderSection";
 
 export function InvoiceDrilldownView({ invoiceId }: { invoiceId: number }) {
   const q = trpc.sales.get.useQuery({ invoiceId });
@@ -82,35 +83,39 @@ export function InvoiceDrilldownView({ invoiceId }: { invoiceId: number }) {
         </div>
       </div>
 
-      {/* بنود الفاتورة إن وجدت */}
-      {inv.items && inv.items.length > 0 && (
-        <div className="space-y-2 border rounded-lg p-3">
-          <span className="font-semibold text-xs text-muted-foreground">بنود الفاتورة ({inv.items.length})</span>
-          <div className="space-y-1.5 max-h-48 overflow-y-auto">
-            {inv.items.map((it, idx) => (
-              <div
-                key={it.id ?? idx}
-                className="flex items-center justify-between gap-2 p-2 rounded bg-muted/20 text-xs"
-              >
-                <div className="flex-1 min-w-0">
-                  <p className="font-medium truncate">{it.productName ?? "بند خدمة / منتج"}</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    الكمية: <span className="font-mono">{formatQuantity(it.quantity)}</span> ×{" "}
-                    <span className="font-mono" dir="ltr">{fmt(it.unitPrice)}</span> د.ع
-                  </p>
+      {/* بنود الفاتورة */}
+      {(() => {
+        const displayItems = resolveInvoiceDisplayItems(inv);
+        if (displayItems.length === 0) return null;
+        return (
+          <div className="space-y-2 border rounded-lg p-3">
+            <span className="font-semibold text-xs text-muted-foreground">بنود الفاتورة ({displayItems.length})</span>
+            <div className="space-y-1.5 max-h-48 overflow-y-auto">
+              {displayItems.map((it, idx) => (
+                <div
+                  key={it.id ?? idx}
+                  className="flex items-center justify-between gap-2 p-2 rounded bg-muted/20 text-xs"
+                >
+                  <div className="flex-1 min-w-0">
+                    <p className="font-medium truncate">{it.productName ?? "بند خدمة / منتج"}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      الكمية: <span className="font-mono">{formatQuantity(it.quantity)}</span> ×{" "}
+                      <span className="font-mono" dir="ltr">{fmt(it.unitPrice)}</span> د.ع
+                    </p>
+                  </div>
+                  <div className="text-end font-bold tabular-nums" dir="ltr">
+                    {fmt(it.total)} د.ع
+                  </div>
                 </div>
-                <div className="text-left font-bold tabular-nums" dir="ltr">
-                  {fmt(it.total)} د.ع
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
-      {/* زر الانتقال لشاشة المبيعات الكاملة */}
+      {/* زر الانتقال لشاشة الفاتورة الكاملة */}
       <div className="flex justify-end pt-2 border-t">
-        <Link href={`/sales?invoiceId=${inv.id}`}>
+        <Link href={`/invoices/${inv.id}`}>
           <Button variant="outline" size="sm" className="gap-1.5">
             <ExternalLink className="size-3.5" />
             فتح الفاتورة الكاملة في المبيعات

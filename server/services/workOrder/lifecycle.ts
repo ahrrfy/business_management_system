@@ -23,6 +23,11 @@ import { recordWorkOrderEvent } from "../workOrderEvents";
 import { applyMovement } from "../inventoryService";
 import { exactRecipeMaterialQuantity } from "../serviceRecipeConsumption";
 import { assertStockedOwnedMaterials } from "../inventory/materialEligibility";
+import {
+  assertBaseMaterialInvariant,
+  requireWorkOrderBaseSnapshot,
+} from "./baseInventorySnapshot";
+import { repairWorkOrderBaseUnitSnapshotInTx } from "./materializeInvoiceItems";
 import { lockInventoryVariants } from "../inventory/stockLock";
 import { postEntry } from "../ledgerService";
 import {
@@ -158,10 +163,20 @@ function assertStartWorkOrderEligible(
   }
 }
 
+export interface StartWorkOrderOptions {
+  /** عند التفعيل (من الراوتر/الواجهة)، يرفض البدء بصفر مواد إلا إذا كان الصنف يسمح بذلك أو أُقرّ صراحةً. */
+  requireMaterialsOrConfirmation?: boolean;
+  /** إقرار صريح بأن الأمر خدمة خالصة بلا خامات مستهلكة — يُوثَّق في الأحداث والتدقيق. */
+  confirmZeroMaterials?: boolean;
+  /** عند التفعيل، يرفض صرف خامة مخزنية مملوكة بتكلفة صفرية (`costPrice <= 0`). */
+  requireCostedMaterials?: boolean;
+}
+
 /** Move RECEIVED → IN_PROGRESS: consume materials from stock (OUT movements) + snapshot unitCost. */
 export async function startWorkOrder(
   workOrderId: number,
   actor: Actor & { role?: string },
+  opts: StartWorkOrderOptions = {},
 ) {
   const result = await withTx(async (tx) => {
     const scope = await workOrderOperationScopeTx(tx, actor, "workOrders.start");
@@ -274,15 +289,21 @@ export async function startWorkOrder(
 
     // الشفاء الذاتي للأوامر القائمة: إن كان الصنف الأساس خدمة وموجوداً خطأً كمادة في workOrderMaterials
     let activeMats = mats;
+    let allowZeroMaterialsByProduct = false;
     if (wo.baseVariantId != null) {
       const baseProductRow = (
         await tx
-          .select({ isService: products.isService })
+          .select({
+            isService: products.isService,
+            allowZeroMaterialsWorkOrder: products.allowZeroMaterialsWorkOrder,
+          })
           .from(productVariants)
           .innerJoin(products, eq(productVariants.productId, products.id))
           .where(eq(productVariants.id, Number(wo.baseVariantId)))
           .limit(1)
       )[0];
+      allowZeroMaterialsByProduct =
+        baseProductRow?.allowZeroMaterialsWorkOrder === true;
 
       if (baseProductRow?.isService === true) {
         const invalidRows = mats.filter(
@@ -351,6 +372,29 @@ export async function startWorkOrder(
     // Deterministic lock order: ascending variantId.
     activeMats.sort((a, b) => Number(a.variantId) - Number(b.variantId));
 
+    // حارس الصنف الأساس المادي (0363): يمنع بدء تنفيذ أمر مادي حُذف أو فَسد سطر خامته الأساس.
+    if (wo.baseVariantId != null && wo.baseProductUnitId == null) {
+      await repairWorkOrderBaseUnitSnapshotInTx(tx, wo);
+    }
+    assertBaseMaterialInvariant(requireWorkOrderBaseSnapshot(wo), activeMats);
+
+    if (
+      activeMats.length === 0 &&
+      opts.requireMaterialsOrConfirmation === true &&
+      !allowZeroMaterialsByProduct &&
+      opts.confirmZeroMaterials !== true
+    ) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: `تعذّر بدء تنفيذ طلب الخدمة ${wo.orderNumber} بلا خامات محدّدة`,
+          why: "قائمة الخامات المستهلكة فارغة، وبدء التنفيذ بلا مواد يجعل تكلفة الأمر صفراً ويُضلّل صافي الربح ووعاء الصدقة",
+          doThis:
+            "أضف الخامات المستهلكة (مثل الفلكس أو الورق أو الفينيل) قبل البدء، أو أكّد صراحةً أن الأمر خدمة بلا مواد",
+        }),
+      });
+    }
+
     // ترتيب القفل الحاكم مع الشراء/WAVG: productVariants ثم branchStock، وكلاهما تصاعدي. نضمن
     // وجود صفّ الرصيد أولاً لأن FOR UPDATE لا يقفل صفاً مفقوداً، ثم نحجز لقطة التكلفة حتى الترحيل.
     const variantIds = Array.from(
@@ -399,6 +443,22 @@ export async function startWorkOrder(
     const costMap = new Map(
       Array.from(materialInfo, ([id, material]) => [id, material.costPrice]),
     );
+    if (opts.requireCostedMaterials === true) {
+      for (const vid of variantIds) {
+        const matCost = round2(money(costMap.get(vid) ?? "0"));
+        if (matCost.lte(0)) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: `تعذّر صرف الخامة #${vid} في أمر الشغل ${wo.orderNumber}`,
+              why: "تكلفة الخامة المسجّلة في النظام تساوي صفراً، وصرفها يُنتج تكلفة مبيعات كاذبة",
+              doThis:
+                "ثبّت تكلفة الاستلام أو تسوية قيمة المخزون للخامة أولاً ثم أعد بدء التنفيذ",
+            }),
+          });
+        }
+      }
+    }
 
     // وضع الافتتاح (قرار المالك ١٠/٨): أثناء النافذة الفعّالة يُسمح باستهلاك مواد صنفٍ **غير مُفتتَح**
     // بالسالب حتى يُجرَد افتتاحياً — وإلا توقّف كاشير التنفيذ إذ لا مواد مجرودة بعد. الحُرّاس الصنفية
@@ -535,6 +595,8 @@ export async function startWorkOrder(
     // تدقيقُ SEED للـEvent Store الاحتياطيّ — انتقالُ RECEIVED→IN_PROGRESS كان يُخصَم المخزون
     // ويكتب قيدَ WIP لكن يبقى بلا أثرٍ زمنيّ في `workOrderRouter.timeline` (ثغرة #5 من تدقيق ٢٨/٨).
     // materialsCost في newValue لأنّه رقمُ الاستهلاك المصمَّت (يُعزّز الأثر الماليّ حين يبحث المشرف).
+    const zeroMaterialsConfirmed =
+      activeMats.length === 0 && opts.confirmZeroMaterials === true;
     await logAuditTx(
       tx,
       {
@@ -550,6 +612,7 @@ export async function startWorkOrder(
         newValue: {
           status: "IN_PROGRESS",
           materialsCost: materialsCost.toFixed(2),
+          ...(zeroMaterialsConfirmed ? { zeroMaterialsConfirmed: true } : {}),
         },
       },
     );
@@ -561,7 +624,10 @@ export async function startWorkOrder(
       toStatus: "IN_PROGRESS",
       actorUserId: actor.userId,
       branchId: Number(wo.branchId),
-      payload: { materialsCost: materialsCost.toFixed(2) },
+      payload: {
+        materialsCost: materialsCost.toFixed(2),
+        ...(zeroMaterialsConfirmed ? { zeroMaterialsConfirmed: true } : {}),
+      },
     });
     return {
       workOrderId,

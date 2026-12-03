@@ -67,6 +67,12 @@ export function buildDraftPayload(ctx: DraftPayloadContext) {
           paymentReceiptImages: inlineReceipt,
           ...(receiptImg?.dataUrl && receiptImg.dataUrl.length <= 8_000 ? { paymentReceiptUrl: receiptImg.dataUrl } : {}),
         }),
+        ...(c.custom.selectedMaterials?.length
+          ? {
+              materials: c.custom.selectedMaterials,
+              materialsJson: c.custom.selectedMaterials,
+            }
+          : {}),
         dueDate: c.custom.dueDate || null,
         assignedTo: c.custom.assignedTo ?? null,
       };

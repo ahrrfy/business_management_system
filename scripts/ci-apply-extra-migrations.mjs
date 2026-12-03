@@ -262,6 +262,9 @@ const EXTRA_MIGRATIONS = [
   "drizzle/migrations/0429_redesign_promotions_and_discounts.sql",
   "drizzle/migrations/0439_hot_path_composite_indexes_and_receipt_generated_cols.sql",
   "drizzle/migrations/0440_drop_redundant_prefix_indexes.sql",
+  // تجسيد بنود فواتير أوامر الشغل المخصّصة: يضمن على قواعد CI الدائمة تحويل variantId إلى NULLABLE
+  // وتطبيق fk_item_work_order (ON DELETE RESTRICT) وحارس CHECK chk_invoice_items_anchor بعد db:push.
+  "drizzle/migrations/0441_workorder_invoice_items_and_materials.sql",
 ];
 
 // Production deploys may need one narrowly-scoped, idempotent repair without

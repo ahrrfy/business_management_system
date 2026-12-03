@@ -49,7 +49,7 @@ import {
   type InvoiceActionKind,
 } from "@/components/invoice";
 import { createPricingIntentEpoch } from "@/components/invoice/productSearchResolution";
-import { canSeeCost } from "@shared/permissions";
+import { canSeeCostClient } from "@shared/workOrderInvoiceContract";
 
 const INVOICE_TYPE = "QUOTATION" as const;
 
@@ -249,7 +249,7 @@ export default function QuotationNew() {
 
   // التكلفة حساسة — نفس دالة الخادم/الشاشات الأخرى (canSeeCost، لا مقارنة دور خام) كي لا تنحرف
   // شاشةٌ عن أخرى في تعريف «مَن يرى التكلفة» (نمط SalesReport.tsx). الراوتر يعيد null لبقية الأدوار.
-  const showCost = me.data ? canSeeCost(me.data.role) : true;
+  const showCost = canSeeCostClient(me.data);
 
   const create = trpc.quotations.create.useMutation({
     onSuccess: (r) => {

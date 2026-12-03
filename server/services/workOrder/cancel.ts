@@ -584,6 +584,7 @@ export async function cancelWorkOrderInTx(
           dedupeKey: `WO-WIP-WASTE:${workOrderId}`,
           branchId: Number(wo.branchId),
           cost: wastedCost,
+          profit: wastedCost.neg(),
           amount: wastedCost,
           notes: `هدر خامة أمر الشغل الملغى ${wo.orderNumber}`,
           postingIntent: createPostingIntent("ADJUST_WIP_WASTE", "ADJUST", [debitLine("LOSSES", wastedCost), creditLine("WORK_IN_PROGRESS", wastedCost)], { roleDebits: { LOSSES: wastedCost }, roleCredits: { WORK_IN_PROGRESS: wastedCost } }),

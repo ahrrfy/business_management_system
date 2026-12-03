@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import type { RouterOutputs } from "@/lib/trpc";
 import { variantDescriptor, variantDisplayName } from "@shared/variantDisplay";
 import { sanitizeAttachmentHref } from "@shared/attachmentUrl";
+import type { WorkOrderInvoiceSpecSnapshot } from "@shared/workOrderInvoiceContract";
 
 export type InvoiceDetailData = NonNullable<RouterOutputs["sales"]["get"]>;
 export type InvoiceReturnRow = NonNullable<InvoiceDetailData["returns"]>[number];
@@ -125,14 +126,27 @@ export function invoiceItemColumns(subtotal: string): ColumnDef<InvoiceItemRow, 
       footer: "مجموع البنود",
       cell: ({ row }) => {
         const it = row.original;
-        const desc = variantDescriptor({
-          productName: it.productName ?? "—",
-          variantName: it.variantName,
-          color: it.color,
-          size: it.size,
-          variantKind: it.variantKind,
-          sku: it.sku,
-        });
+        const spec = (it as { specSnapshotJson?: WorkOrderInvoiceSpecSnapshot | null }).specSnapshotJson;
+        const hasSnapshotTitle = Boolean((it as { itemNameSnapshot?: string | null }).itemNameSnapshot?.trim());
+        const desc = hasSnapshotTitle
+          ? ""
+          : variantDescriptor({
+              productName: it.productName ?? "—",
+              variantName: it.variantName,
+              color: it.color,
+              size: it.size,
+              variantKind: it.variantKind,
+              sku: it.sku,
+            });
+        const specSummary = spec
+          ? [
+              spec.dimensionsLabel ? `المقاس: ${spec.dimensionsLabel}` : null,
+              spec.mediaName ? `الخامة: ${spec.mediaName}` : null,
+              spec.finishingLabels?.length ? spec.finishingLabels.join("، ") : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : "";
         return (
           <div className="flex flex-col">
             <span className="font-semibold text-foreground">
@@ -144,6 +158,9 @@ export function invoiceItemColumns(subtotal: string): ColumnDef<InvoiceItemRow, 
                 </span>
               )}
             </span>
+            {specSummary ? (
+              <span className="text-xs text-muted-foreground">{specSummary}</span>
+            ) : null}
             {it.sku && <span className="text-xs text-muted-foreground font-mono" dir="ltr">{it.sku}</span>}
           </div>
         );

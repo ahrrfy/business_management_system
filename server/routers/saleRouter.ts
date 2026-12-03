@@ -59,6 +59,8 @@ import {
   auditLogs,
   deliveryConsignments,
   deliveryParties,
+  inventoryMovements,
+  invoiceItemServiceMaterials,
   invoiceItems,
   invoices,
   onlineOrders,
@@ -67,8 +69,10 @@ import {
   products,
   promotions,
   receipts,
+  sadaqahInvoiceAllocations,
   salesControlRequests,
   shifts,
+  workOrderMaterials,
   workOrders,
 } from "../../drizzle/schema";
 import { getDb } from "../db";
@@ -98,7 +102,11 @@ import {
   requestSalesControl,
 } from "../services/sale/controlRequests";
 import { cancelSale, isUnpaidCodCancellationSource } from "../services/sale/cancel";
-import { money, toDbMoney } from "../services/money";
+import { money, round2, toDbMoney } from "../services/money";
+import {
+  deriveWorkOrderHistoricalCostStatus,
+  type WorkOrderInvoiceSpecSnapshot,
+} from "@shared/workOrderInvoiceContract";
 import { loadRefundCaps } from "../services/returns/refundCaps";
 import { loadCustomerReceiptInvoicePayments } from "../services/customerReceiptProjection";
 import { OperationalApprovalRequiredError } from "@shared/operationalDecision";
@@ -2717,6 +2725,16 @@ export const saleRouter = router({
             onlineOrderStatus: onlineOrders.status,
             workOrderId: workOrders.id,
             workOrderNumber: workOrders.orderNumber,
+            workOrderTitle: workOrders.title,
+            workOrderCustomizationText: workOrders.customizationText,
+            workOrderQuantity: workOrders.quantity,
+            workOrderSalePrice: workOrders.salePrice,
+            workOrderStatus: workOrders.status,
+            workOrderPriority: workOrders.priority,
+            workOrderReceptionChannel: workOrders.receptionChannel,
+            workOrderDeposit: workOrders.deposit,
+            workOrderMaterialsCost: workOrders.materialsCost,
+            workOrderLaborCost: workOrders.laborCost,
             onlineOrderId: onlineOrders.id,
             onlineOrderNumber: onlineOrders.orderNumber,
             deliveryAddress: sql<
@@ -2797,11 +2815,13 @@ export const saleRouter = router({
           id: invoiceItems.id,
           variantId: invoiceItems.variantId,
           productUnitId: invoiceItems.productUnitId,
+          workOrderId: invoiceItems.workOrderId,
           quantity: invoiceItems.quantity,
           baseQuantity: invoiceItems.baseQuantity,
           returnedBaseQuantity: invoiceItems.returnedBaseQuantity,
           unitPrice: invoiceItems.unitPrice,
           unitCost: invoiceItems.unitCost,
+          lineCost: invoiceItems.lineCost,
           discountAmount: invoiceItems.discountAmount,
           total: invoiceItems.total,
           promotionId: invoiceItems.promotionId,
@@ -2810,9 +2830,12 @@ export const saleRouter = router({
           // هدايا الفاتورة (0149): تُوسَم في شاشة الفاتورة وطباعتها — «مجاناً» لا «صفر» (الصفر
           // يُقرأ خطأَ إدخالٍ، والوسم يُثبت أنّ المجّانيّة قرارٌ مسجَّلٌ بتكلفةٍ مُرحَّلة في الدفتر).
           isGift: invoiceItems.isGift,
+          itemNameSnapshot: invoiceItems.itemNameSnapshot,
+          specSnapshotJson: invoiceItems.specSnapshotJson,
+          serviceMaterialsSnapshotted: invoiceItems.serviceMaterialsSnapshotted,
           productId: products.id,
 
-          productName: products.name,
+          productName: sql<string>`COALESCE(NULLIF(${invoiceItems.itemNameSnapshot}, ''), ${products.name}, 'أمر شغل مخصص')`,
           sku: productVariants.sku,
           barcode: sql<
             string | null
@@ -3031,9 +3054,318 @@ export const saleRouter = router({
         total: inv.total,
         branchId: inv.branchId,
       }).qrPayload;
-      // حقل تفويض داخلي للاستعلام فقط؛ لا يكون جزءاً من عقد تفاصيل الفاتورة.
-      const { workOrderCreatedBy: _workOrderCreatedBy, ...invoiceForView } =
-        inv;
+
+      const showCost = canSeeCostForUser(ctx.user);
+      const matVariants = alias(productVariants, "inv_mat_pv");
+      const matProducts = alias(products, "inv_mat_p");
+      const matUnits = alias(productUnits, "inv_mat_pu");
+
+      const itemIds = items.map((it) => Number(it.id));
+      const snapMatRows = itemIds.length > 0
+        ? await db
+            .select({
+              id: invoiceItemServiceMaterials.id,
+              invoiceItemId: invoiceItemServiceMaterials.invoiceItemId,
+              variantId: invoiceItemServiceMaterials.materialVariantId,
+              productName: matProducts.name,
+              variantName: matVariants.variantName,
+              sku: matVariants.sku,
+              unitName: matUnits.unitName,
+              baseQuantity: invoiceItemServiceMaterials.baseQuantity,
+              unitCost: invoiceItemServiceMaterials.unitCost,
+              lineCost: invoiceItemServiceMaterials.lineCost,
+            })
+            .from(invoiceItemServiceMaterials)
+            .leftJoin(matVariants, eq(invoiceItemServiceMaterials.materialVariantId, matVariants.id))
+            .leftJoin(matProducts, eq(matVariants.productId, matProducts.id))
+            .leftJoin(
+              matUnits,
+              and(eq(matUnits.variantId, matVariants.id), eq(matUnits.isBaseUnit, true)),
+            )
+            .where(inArray(invoiceItemServiceMaterials.invoiceItemId, itemIds))
+            .orderBy(asc(invoiceItemServiceMaterials.id))
+        : [];
+
+      let serviceMaterialsFull: Array<{
+        id: number;
+        invoiceItemId: number | null;
+        variantId: number;
+        productName: string;
+        variantName: string | null;
+        sku: string | null;
+        unitName: string | null;
+        baseQuantity: string;
+        unitCost: string;
+        lineCost: string;
+        source: "INVOICE_SNAPSHOT" | "WORK_ORDER_MATERIALS";
+      }> = snapMatRows.map((m) => ({
+        id: Number(m.id),
+        invoiceItemId: Number(m.invoiceItemId),
+        variantId: Number(m.variantId),
+        productName: m.productName ?? `مادة #${m.variantId}`,
+        variantName: m.variantName ?? null,
+        sku: m.sku ?? null,
+        unitName: m.unitName ?? null,
+        baseQuantity: String(m.baseQuantity),
+        unitCost: String(m.unitCost ?? "0.00"),
+        lineCost: String(m.lineCost ?? "0.00"),
+        source: "INVOICE_SNAPSHOT",
+      }));
+
+      if (serviceMaterialsFull.length === 0 && inv.workOrderId != null) {
+        const woMatRows = await db
+          .select({
+            id: workOrderMaterials.id,
+            variantId: workOrderMaterials.variantId,
+            productName: matProducts.name,
+            variantName: matVariants.variantName,
+            sku: matVariants.sku,
+            unitName: matUnits.unitName,
+            baseQuantity: workOrderMaterials.baseQuantity,
+            unitCost: workOrderMaterials.unitCost,
+            lineCost: workOrderMaterials.lineCost,
+          })
+          .from(workOrderMaterials)
+          .leftJoin(matVariants, eq(workOrderMaterials.variantId, matVariants.id))
+          .leftJoin(matProducts, eq(matVariants.productId, matProducts.id))
+          .leftJoin(
+            matUnits,
+            and(eq(matUnits.variantId, matVariants.id), eq(matUnits.isBaseUnit, true)),
+          )
+          .where(eq(workOrderMaterials.workOrderId, Number(inv.workOrderId)))
+          .orderBy(asc(workOrderMaterials.id));
+
+        const groupedWoMats = new Map<
+          number,
+          {
+            id: number;
+            variantId: number;
+            productName: string;
+            variantName: string | null;
+            sku: string | null;
+            unitName: string | null;
+            qtyD: Decimal;
+            costD: Decimal;
+          }
+        >();
+        for (const wm of woMatRows) {
+          const vid = Number(wm.variantId);
+          const qtyD = new Decimal(wm.baseQuantity ?? 0);
+          if (qtyD.lte(0)) continue;
+          const lineCostD =
+            wm.lineCost != null
+              ? money(wm.lineCost)
+              : round2(qtyD.mul(money(wm.unitCost ?? 0)));
+          const prev = groupedWoMats.get(vid);
+          if (prev) {
+            prev.qtyD = prev.qtyD.plus(qtyD);
+            prev.costD = round2(prev.costD.plus(lineCostD));
+          } else {
+            groupedWoMats.set(vid, {
+              id: Number(wm.id),
+              variantId: vid,
+              productName: wm.productName ?? `مادة #${vid}`,
+              variantName: wm.variantName ?? null,
+              sku: wm.sku ?? null,
+              unitName: wm.unitName ?? null,
+              qtyD,
+              costD: lineCostD,
+            });
+          }
+        }
+        serviceMaterialsFull = Array.from(groupedWoMats.values()).map((g) => ({
+          id: g.id,
+          invoiceItemId: items[0] ? Number(items[0].id) : null,
+          variantId: g.variantId,
+          productName: g.productName,
+          variantName: g.variantName,
+          sku: g.sku,
+          unitName: g.unitName,
+          baseQuantity: g.qtyD.toFixed(4),
+          unitCost: g.qtyD.gt(0) ? round2(g.costD.div(g.qtyD)).toFixed(2) : "0.00",
+          lineCost: g.costD.toFixed(2),
+          source: "WORK_ORDER_MATERIALS",
+        }));
+      }
+
+      const [invoiceAccountingRows, movementCountRow, sadaqahRow] = await Promise.all([
+        db
+          .select({
+            id: accountingEntries.id,
+            entryType: accountingEntries.entryType,
+            amount: accountingEntries.amount,
+            revenue: accountingEntries.revenue,
+            cost: accountingEntries.cost,
+            profit: accountingEntries.profit,
+            entryDate: accountingEntries.entryDate,
+            dedupeKey: accountingEntries.dedupeKey,
+            notes: accountingEntries.notes,
+          })
+          .from(accountingEntries)
+          .where(eq(accountingEntries.invoiceId, Number(inv.id)))
+          .orderBy(asc(accountingEntries.id)),
+        db
+          .select({
+            cnt: sql<number>`COUNT(*)`,
+          })
+          .from(inventoryMovements)
+          .where(
+            inv.workOrderId != null
+              ? or(
+                  and(
+                    inArray(inventoryMovements.referenceType, ["INVOICE", "PRINT_SALE", "RETURN"]),
+                    eq(inventoryMovements.referenceId, Number(inv.id)),
+                  ),
+                  and(
+                    eq(inventoryMovements.referenceType, "WORK_ORDER"),
+                    eq(inventoryMovements.referenceId, Number(inv.workOrderId)),
+                  ),
+                )
+              : and(
+                  inArray(inventoryMovements.referenceType, ["INVOICE", "PRINT_SALE", "RETURN"]),
+                  eq(inventoryMovements.referenceId, Number(inv.id)),
+                ),
+          ),
+        showCost
+          ? db
+              .select({
+                id: sadaqahInvoiceAllocations.id,
+                accrualMonth: sadaqahInvoiceAllocations.accrualMonth,
+                netSaleAmount: sadaqahInvoiceAllocations.netSaleAmount,
+                realizedProfit: sadaqahInvoiceAllocations.realizedProfit,
+                allocatedAmount: sadaqahInvoiceAllocations.allocatedAmount,
+                status: sadaqahInvoiceAllocations.status,
+                settledInRunId: sadaqahInvoiceAllocations.settledInRunId,
+                reasonSnapshot: sadaqahInvoiceAllocations.reasonSnapshot,
+              })
+              .from(sadaqahInvoiceAllocations)
+              .where(eq(sadaqahInvoiceAllocations.invoiceId, Number(inv.id)))
+              .limit(1)
+          : Promise.resolve([]),
+      ]);
+
+      const inventoryMovementCount = Number(movementCountRow[0]?.cnt ?? 0);
+
+      // حقل تفويض داخلي وحقول انضمام أمر الشغل الداخلية لا تخرج مسطّحة؛ تُبنى ضمن `workOrder` المهيكل.
+      const {
+        workOrderCreatedBy: _workOrderCreatedBy,
+        workOrderTitle,
+        workOrderCustomizationText,
+        workOrderQuantity,
+        workOrderSalePrice,
+        workOrderStatus,
+        workOrderPriority,
+        workOrderReceptionChannel,
+        workOrderDeposit,
+        workOrderMaterialsCost,
+        workOrderLaborCost,
+        ...invoiceForView
+      } = inv;
+
+      const workOrderFull =
+        inv.workOrderId != null
+          ? {
+              id: Number(inv.workOrderId),
+              orderNumber: String(inv.workOrderNumber ?? ""),
+              title: workOrderTitle ?? null,
+              customizationText: workOrderCustomizationText ?? null,
+              quantity: Number(workOrderQuantity ?? 1),
+              salePrice: String(workOrderSalePrice ?? "0.00"),
+              status: workOrderStatus ?? null,
+              priority: workOrderPriority ?? null,
+              receptionChannel: workOrderReceptionChannel ?? null,
+              deposit: String(workOrderDeposit ?? "0.00"),
+              materialsCost: String(workOrderMaterialsCost ?? "0.00"),
+              laborCost: String(workOrderLaborCost ?? "0.00"),
+            }
+          : null;
+
+      const itemsLineCostSumD = items.reduce(
+        (acc, it) => acc.plus(money(it.lineCost ?? 0)),
+        money(0),
+      );
+      const firstSpec = items
+        .map((it) => it.specSnapshotJson)
+        .find((s): s is WorkOrderInvoiceSpecSnapshot => s != null);
+      const historicalCostStatus = deriveWorkOrderHistoricalCostStatus({
+        sourceType: inv.sourceType,
+        invoiceStatus: inv.status,
+        workOrderId: inv.workOrderId,
+        workOrderStatus,
+        materialsCost: workOrderMaterialsCost,
+        lineCost: itemsLineCostSumD.toFixed(2),
+        costTotal: inv.costTotal,
+        materialsCount: serviceMaterialsFull.length,
+        serviceMaterialsSnapshotted: items.some((it) => it.serviceMaterialsSnapshotted === true),
+        allowZeroMaterials: firstSpec?.allowZeroMaterials ?? false,
+        zeroMaterialsConfirmed: firstSpec?.zeroMaterialsConfirmed ?? false,
+      });
+
+      const materialsCostSumD = round2(
+        serviceMaterialsFull.reduce((acc, m) => acc.plus(money(m.lineCost)), money(0)),
+      );
+      const effectiveMaterialsCostD =
+        materialsCostSumD.gt(0)
+          ? materialsCostSumD
+          : inv.sourceType === "WORKORDER"
+            ? money(workOrderMaterialsCost ?? 0)
+            : money(0);
+      const ledgerCogsRows = invoiceAccountingRows.filter(
+        (ae) =>
+          ae.entryType === "SALE" ||
+          ae.entryType === "RETURN" ||
+          (ae.entryType === "ADJUST" &&
+            typeof ae.dedupeKey === "string" &&
+            (ae.dedupeKey.startsWith("WO-RETRO-COGS:") ||
+              ae.dedupeKey.startsWith("WO-REVERSE-WASTE:") ||
+              ae.dedupeKey.startsWith("WO-WIP-WASTE:"))),
+      );
+      const ledgerCogsD =
+        ledgerCogsRows.length > 0
+          ? round2(ledgerCogsRows.reduce((acc, ae) => acc.plus(money(ae.cost ?? 0)), money(0)))
+          : itemsLineCostSumD.gt(0)
+            ? round2(itemsLineCostSumD)
+            : money(inv.costTotal ?? 0);
+      const goodsCostD = Decimal.max(0, round2(ledgerCogsD.minus(effectiveMaterialsCostD)));
+      const netSaleD = Decimal.max(
+        0,
+        round2(
+          money(inv.total)
+            .minus(money(inv.returnedTotal ?? 0))
+            .minus(money(inv.taxAmount ?? 0)),
+        ),
+      );
+      const grossProfitD = round2(netSaleD.minus(ledgerCogsD));
+      const marginPctD = netSaleD.gt(0)
+        ? round2(grossProfitD.div(netSaleD).mul(100))
+        : money(0);
+
+      const costSummaryFull = {
+        netSale: netSaleD.toFixed(2),
+        goodsCost: goodsCostD.toFixed(2),
+        materialsCost: effectiveMaterialsCostD.toFixed(2),
+        costTotal: ledgerCogsD.toFixed(2),
+        invoiceHeaderCostTotal: money(inv.costTotal ?? 0).toFixed(2),
+        grossProfit: grossProfitD.toFixed(2),
+        marginPercent: marginPctD.toFixed(2),
+      };
+
+      const sadaqahAllocationFull = sadaqahRow[0]
+        ? {
+            id: Number(sadaqahRow[0].id),
+            accrualMonth: String(sadaqahRow[0].accrualMonth),
+            netSaleAmount: String(sadaqahRow[0].netSaleAmount),
+            realizedProfit: String(sadaqahRow[0].realizedProfit),
+            allocatedAmount: String(sadaqahRow[0].allocatedAmount),
+            status: String(sadaqahRow[0].status),
+            settledInRunId:
+              sadaqahRow[0].settledInRunId != null
+                ? Number(sadaqahRow[0].settledInRunId)
+                : null,
+            reasonSnapshot: sadaqahRow[0].reasonSnapshot ?? null,
+          }
+        : null;
+
       const [refundCaps, exchangeAudit] = await Promise.all([
         loadRefundCaps(db, Number(inv.id)),
         loadInvoiceExchangeAudit(Number(inv.id)),
@@ -3068,14 +3400,30 @@ export const saleRouter = router({
           ? nextActionTerminalReason("SALE_INVOICE", inv.status)
           : null;
 
-      // حجب التكلفة عن غير المدير (منع كشف هامش الربح).
-      if (!canSeeCostForUser(ctx.user)) {
+      // RBAC-10: حجب كامل ومُحكم للتكلفة والربح والهامش والصدقة المشتقة عن غير المخوّلين.
+      if (!showCost) {
         const { costTotal: _c, ...invNoCost } = invoiceForView;
-        const itemsNoCost = items.map(({ unitCost: _u, ...rest }) => rest);
+        const itemsNoCost = items.map(({ unitCost: _u, lineCost: _lc, ...rest }) => rest);
+        const materialsNoCost = serviceMaterialsFull.map(
+          ({ unitCost: _mu, lineCost: _mlc, ...rest }) => rest,
+        );
+        const workOrderNoCost = workOrderFull
+          ? (({ materialsCost: _wmc, laborCost: _wlc, ...rest }) => rest)(workOrderFull)
+          : null;
+        const accountingNoCost = invoiceAccountingRows.map(
+          ({ cost: _ac, profit: _ap, ...rest }) => rest,
+        );
         return {
           ...invNoCost,
           ...refundPreview,
           items: itemsNoCost,
+          serviceMaterials: materialsNoCost,
+          workOrder: workOrderNoCost,
+          accountingEntries: accountingNoCost,
+          inventoryMovementCount,
+          historicalCostStatus: null,
+          costSummary: null,
+          sadaqahAllocation: null,
           payments,
           returns,
           correctionAudit,
@@ -3089,6 +3437,13 @@ export const saleRouter = router({
         ...invoiceForView,
         ...refundPreview,
         items,
+        serviceMaterials: serviceMaterialsFull,
+        workOrder: workOrderFull,
+        accountingEntries: invoiceAccountingRows,
+        inventoryMovementCount,
+        historicalCostStatus,
+        costSummary: costSummaryFull,
+        sadaqahAllocation: sadaqahAllocationFull,
         payments,
         returns,
         correctionAudit,

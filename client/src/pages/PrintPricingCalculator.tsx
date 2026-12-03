@@ -13,11 +13,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { PageHeader } from "@/components/PageHeader";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import { CopyAsMenu } from "@/lib/copy/CopyAsMenu";
-import { formatIqd } from "@/lib/money";
+import { D, formatIqd, round2 } from "@/lib/money";
 import { formatQuantity } from "@shared/quantityFormat";
 import { openWhatsApp, buildPrintPricingMessage } from "@/lib/whatsapp";
 import { notify } from "@/lib/notify";
-import { canSeeCost } from "@shared/permissions";
+import {
+  canSeeCostClient,
+  type DraftMaterialInput,
+} from "@shared/workOrderInvoiceContract";
 import { trpc, type RouterInputs } from "@/lib/trpc";
 import {
   COLOR_MODE_AR,
@@ -45,7 +48,7 @@ export default function PrintPricingCalculator() {
   const [, navigate] = useLocation();
   const me = trpc.auth.me.useQuery();
   const canManageSettings = me.data?.isOwner === true || me.data?.role === "admin" || me.data?.role === "manager";
-  const showCostBreakdown = me.data ? (me.data.isOwner === true || canSeeCost(me.data.role)) : false;
+  const showCostBreakdown = canSeeCostClient(me.data);
   const bundle = trpc.printPricing.settings.useQuery();
   const promoteDraft = trpc.reception.draftPromote.useMutation({
     onSuccess: (r) => {
@@ -171,7 +174,15 @@ export default function PrintPricingCalculator() {
   }, [result, debounced, jobDescription]);
 
   function sendToReceptionCart() {
-    if (!result || !jobDescription) return;
+    if (!result || !debounced || !jobDescription) return;
+    const actualQty =
+      debounced.category === "SMALL"
+        ? Math.max(1, Math.round(Number(debounced.copies || 1)))
+        : Math.max(1, Math.round(Number(debounced.quantity || 1)));
+    const effectiveUnitPrice = round2(D(result.suggestedPrice).div(actualQty)).toFixed(2);
+    const derivedMaterials = (
+      result as typeof result & { derivedMaterials?: DraftMaterialInput[] | null }
+    ).derivedMaterials;
     promoteDraft.mutate({
       branchId: me.data?.branchId ?? undefined,
       clientRequestId: crypto.randomUUID(),
@@ -182,11 +193,14 @@ export default function PrintPricingCalculator() {
       lines: [
         {
           lineKind: "CUSTOM",
-          quantity: "1",
-          unitPrice: result.suggestedPrice,
+          quantity: String(actualQty),
+          unitPrice: effectiveUnitPrice,
           title: `طباعة رقمية — ${jobDescription.slice(0, 180)}`,
           customizationText: jobDescription,
-        },
+          ...(derivedMaterials && derivedMaterials.length > 0
+            ? { materialsJson: derivedMaterials }
+            : {}),
+        } as RouterInputs["reception"]["draftPromote"]["lines"][number],
       ],
     });
   }

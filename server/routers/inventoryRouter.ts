@@ -74,9 +74,15 @@ import {
 import { withTx } from "../services/tx";
 import { retryOnDup } from "../lib/retryDup";
 import { resolveActorBranchId } from "../lib/branchAuthority";
-import { canSeeCostForUser, inventoryManagerProcedure, inventoryReadProcedure, inventoryWarehouseProcedure, protectedProcedure, router } from "../trpc";
+import { assertCostAuthorized, canSeeCostForUser, inventoryManagerProcedure, inventoryReadProcedure, inventoryWarehouseProcedure, protectedProcedure, router } from "../trpc";
 import { listBackorderShortfall } from "../services/inventory/backorderShortfall";
 import { loadMovementStocktakeSources } from "../services/inventory/movementSources";
+
+function stripMovementCostSnapshot(notes: string | null | undefined): string | null {
+  if (notes == null) return null;
+  const cleaned = notes.replace(/\s*\[COST_SNAPSHOT:[^\]]*\]/g, "").trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
 
 const MOVEMENT_TYPES = ["IN", "OUT", "ADJUST", "RETURN", "TRANSFER_IN", "TRANSFER_OUT"] as const;
 
@@ -678,6 +684,7 @@ export const inventoryRouter = router({
         .optional()
     )
     .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user);
       if (ctx.user.role !== "admin" && ctx.user.branchId == null) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا فرع مُسنَد — لا يمكن عرض طلبات إعادة التقييم" });
       }
@@ -691,13 +698,14 @@ export const inventoryRouter = router({
   /** حالة الصنف قبل الطلب: التكلفة الحالية وكميّاته لكل فرع ⇒ أثر القيمة يُعرَض قبل الإرسال. */
   costRevaluationPreview: inventoryReadProcedure
     .input(z.object({ variantId: z.number().int().positive() }))
-    .query(async ({ input, ctx }) =>
-      getCostRevaluationPreview(input.variantId, {
+    .query(async ({ input, ctx }) => {
+      assertCostAuthorized(ctx.user);
+      return getCostRevaluationPreview(input.variantId, {
         userId: ctx.user.id,
         branchId: ctx.user.branchId ?? 1,
         role: ctx.user.role,
-      })
-    ),
+      });
+    }),
 
   /* ── موجات التكلفة: مستند جماعي + اعتمادان مستقلان + تطبيق ذري ─────────────── */
   previewCostWave: inventoryManagerProcedure
@@ -1016,7 +1024,9 @@ export const inventoryRouter = router({
       if (input.variantId) conds.push(eq(inventoryMovements.variantId, input.variantId));
       if (branchId) conds.push(eq(inventoryMovements.branchId, branchId));
       const q = db.select().from(inventoryMovements);
-      return (conds.length ? q.where(and(...conds)) : q).orderBy(desc(inventoryMovements.id)).limit(input.limit);
+      const rows = await (conds.length ? q.where(and(...conds)) : q).orderBy(desc(inventoryMovements.id)).limit(input.limit);
+      if (canSeeCostForUser(ctx.user)) return rows;
+      return rows.map((r) => ({ ...r, notes: stripMovementCostSnapshot(r.notes) }));
     }),
 
   /**
@@ -1354,6 +1364,7 @@ export const inventoryRouter = router({
         }
       }
 
+      const showCost = canSeeCostForUser(ctx.user);
       return {
         rows: rows.map((r) => {
           const signedQty = signedMoveQty(r.movementType, r.quantity, r.notes, r.signedDelta);
@@ -1361,6 +1372,7 @@ export const inventoryRouter = router({
           const branchBalanceAfter = branchBalanceAfterById.get(Number(r.id)) ?? null;
           return {
             ...r,
+            notes: showCost ? r.notes : stripMovementCostSnapshot(r.notes),
             stocktakeSource: stocktakeSources.get(Number(r.id)) ?? null,
             variantId: Number(r.variantId),
             branchId: Number(r.branchId),

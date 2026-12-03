@@ -10,11 +10,13 @@
 //  ق٤  — الفارغة تنقضي بعد ٢٤ ساعة (تتجدّد بكل نشاط)؛ المموّلة لا تُطوى أبداً.
 import type { WorkOrderChannel } from "@shared/receptionChannel";
 import { stripRecipeSelectionMeta, type RecipeLineSelection } from "@shared/recipeVariantSelection";
+import type { DraftMaterialInput } from "@shared/workOrderInvoiceContract";
 import type {CheckoutChargesInput} from "../../../shared/checkoutCharges";
 import {normalizeCheckoutChargesIntent} from "../checkoutCharges";
 import { appErrorMessage } from "@shared/errors";
 import { isMaterialStockUsage, isSellableStockUsage } from "@shared/stockUsage";
 import { TRPCError } from "@trpc/server";
+import Decimal from "decimal.js";
 import { and, asc, desc, eq, inArray, like, lt, or, sql, type SQL } from "drizzle-orm";
 import {
   auditLogs,
@@ -53,6 +55,8 @@ export interface DraftLineInput {
   designImages?: string | null; // JSON [{url,caption,sortOrder}] — لا يُنتقى في القوائم (I22)
   printSpec?: string | null; // JSON بنية CustomizationData عدا الصور
   recipeSelections?: RecipeLineSelection[] | null;
+  materials?: DraftMaterialInput[] | null;
+  materialsJson?: DraftMaterialInput[] | null;
   dueDate?: string | null;
   assignedTo?: number | null;
   priceOverride?: boolean;
@@ -158,6 +162,55 @@ function computeTotals(lines: DraftLineInput[]) {
   return { subtotal, discountTotal, total: round2(subtotal.minus(discountTotal)) };
 }
 
+function normalizeDraftMaterials(
+  raw: readonly DraftMaterialInput[] | null | undefined,
+): DraftMaterialInput[] | null {
+  if (!raw || raw.length === 0) return null;
+  const out: DraftMaterialInput[] = [];
+  for (const item of raw) {
+    const variantId = Number(item.variantId);
+    if (!Number.isInteger(variantId) || variantId <= 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر حفظ خامات بند الاستقبال",
+          why: `معرّف الخامة (${String(item.variantId)}) غير صالح`,
+          doThis: "اختر خامة صالحة من القائمة ثم أعد الحفظ",
+        }),
+      });
+    }
+    let qtyD: Decimal;
+    try {
+      qtyD = new Decimal(String(item.baseQuantity)).toDecimalPlaces(
+        4,
+        Decimal.ROUND_HALF_UP,
+      );
+    } catch {
+      qtyD = new Decimal(0);
+    }
+    if (!qtyD.isFinite() || qtyD.lte(0)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر حفظ خامات بند الاستقبال",
+          why: `كمية الخامة #${variantId} يجب أن تكون أكبر من صفر`,
+          doThis: "أدخل كمية موجبة للخامة المستهلكة أو احذف السطر",
+        }),
+      });
+    }
+    out.push({
+      variantId,
+      ...(item.productUnitId != null ? { productUnitId: Number(item.productUnitId) } : {}),
+      baseQuantity: qtyD.toNumber(),
+      ...(item.quantity != null ? { quantity: item.quantity } : {}),
+      ...(item.labelSnapshot ? { labelSnapshot: item.labelSnapshot } : {}),
+      ...(item.unitNameSnapshot ? { unitNameSnapshot: item.unitNameSnapshot } : {}),
+      ...(item.source ? { source: item.source } : {}),
+    });
+  }
+  return out.length > 0 ? out : null;
+}
+
 function lineRowValues(draftId: number, line: DraftLineInput, index: number) {
   const qty = money(line.quantity);
   const gross = round2(money(line.unitPrice).times(qty));
@@ -181,6 +234,9 @@ function lineRowValues(draftId: number, line: DraftLineInput, index: number) {
     cappedPromoDisc.gt(0)
       ? Number(line.promotionId)
       : null;
+  const normalizedMaterials = normalizeDraftMaterials(
+    line.materials ?? line.materialsJson,
+  );
   return {
     draftId,
     lineKind: line.lineKind,
@@ -199,6 +255,7 @@ function lineRowValues(draftId: number, line: DraftLineInput, index: number) {
       (line.recipeSelections?.length
         ? JSON.stringify({ recipeSelections: stripRecipeSelectionMeta(line.recipeSelections) })
         : null),
+    materialsJson: normalizedMaterials,
     dueDate: line.dueDate ? new Date(line.dueDate) : null,
     assignedTo: line.assignedTo ?? null,
     priceOverride: !!line.priceOverride,
@@ -215,10 +272,23 @@ function auditLineSummary(lines: Array<{ title: string | null; unitPrice: string
 
 export async function assertReceptionLinesEligibleTx(
   tx: Tx,
-  lines: ReadonlyArray<{ lineKind: "GOODS" | "PRINT" | "CUSTOM"; variantId?: number | null }>,
+  lines: ReadonlyArray<{
+    lineKind: "GOODS" | "PRINT" | "CUSTOM";
+    variantId?: number | null;
+    materials?: readonly DraftMaterialInput[] | null;
+    materialsJson?: readonly DraftMaterialInput[] | null;
+  }>,
 ): Promise<void> {
+  const explicitMaterialIds = lines.flatMap((l) =>
+    (l.materials ?? l.materialsJson ?? []).map((m) => Number(m.variantId)),
+  );
   const variantIds = Array.from(
-    new Set(lines.map((l) => (l.variantId != null ? Number(l.variantId) : 0)).filter((n) => n > 0)),
+    new Set(
+      [
+        ...lines.map((l) => (l.variantId != null ? Number(l.variantId) : 0)),
+        ...explicitMaterialIds,
+      ].filter((n) => n > 0),
+    ),
   ).sort((a, b) => a - b);
   if (!variantIds.length) return;
   const rows = await tx
@@ -295,6 +365,44 @@ export async function assertReceptionLinesEligibleTx(
             what: `تعذّر ربط «${r.productName}» كمادة لأمر الشغل`,
             why: "مادة أمر الشغل يجب أن تكون صنفاً مخزنياً مملوكاً مخصّصاً للإنتاج (خام أو مزدوج الاستخدام)",
             doThis: "اختر مادة خاماً أو صنفاً مزدوج الاستخدام لبند التخصيص",
+          }),
+        });
+      }
+    }
+  }
+  for (const line of lines) {
+    const rawMats = line.materials ?? line.materialsJson ?? [];
+    for (const mat of rawMats) {
+      const matVid = Number(mat.variantId);
+      if (!(matVid > 0)) continue;
+      const mr = byVariant.get(matVid);
+      if (!mr) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "تعذّر تثبيت خامات الاستقبال",
+            why: `الخامة #${matVid} غير موجودة`,
+            doThis: "حدّث قائمة الخامات واختر خامة صالحة مجدّداً",
+          }),
+        });
+      }
+      if (!mr.productActive || !mr.variantActive) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: `تعذّر ربط الخامة «${mr.productName}»`,
+            why: "الصنف أو متغيّره معطّل",
+            doThis: "فعّل الخامة أو اختر خامة بديلة نشطة",
+          }),
+        });
+      }
+      if (mr.isService || mr.isBundle || mr.isConsignment || !isMaterialStockUsage(mr.stockUsage)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: `تعذّر ربط «${mr.productName}» كخامة مستهلكة`,
+            why: "الخامة المستهلكة يجب أن تكون صنفاً مخزنياً مملوكاً مخصّصاً للإنتاج (خام أو مزدوج الاستخدام)",
+            doThis: "اختر مادة خاماً أو صنفاً مزدوج الاستخدام",
           }),
         });
       }

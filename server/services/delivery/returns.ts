@@ -656,11 +656,17 @@ export async function returnConsignment(
         productType: products.productType,
       })
       .from(invoiceItems)
-      .innerJoin(productVariants, eq(invoiceItems.variantId, productVariants.id))
-      .innerJoin(products, eq(productVariants.productId, products.id))
+      .leftJoin(productVariants, eq(invoiceItems.variantId, productVariants.id))
+      .leftJoin(products, eq(productVariants.productId, products.id))
       .where(eq(invoiceItems.invoiceId, Number(cn.invoiceId)));
 
-    const itemVariantIds = Array.from(new Set(items.map((item) => Number(item.variantId))));
+    const itemVariantIds = Array.from(
+      new Set(
+        items
+          .map((item) => (item.variantId != null ? Number(item.variantId) : 0))
+          .filter((id) => id > 0),
+      ),
+    );
     const savedPhysical = items.length ? await tx.select({ id: invoiceItemBundleComponents.componentVariantId }).from(invoiceItemBundleComponents).where(inArray(invoiceItemBundleComponents.invoiceItemId, items.map(i => Number(i.id)))) : [];
     const scope = await lockEconomicInventoryScope(tx, itemVariantIds.concat(savedPhysical.map(p => p.id)));
     const kindByVariant = new Map<number, "STOCKED" | "BUNDLE" | "SERVICE">();
@@ -711,6 +717,7 @@ export async function returnConsignment(
     const restockedItemIds = new Set<number>();
     if (inv.sourceType !== "WORKORDER") {
       for (const item of items) {
+        if (item.variantId == null) continue;
         const itemId = Number(item.id);
         const variantId = Number(item.variantId);
         const kind = kindByVariant.get(variantId) ?? "STOCKED";
@@ -908,10 +915,17 @@ export async function returnConsignment(
       ? money(0)
       : ownedInventoryCost.neg();
     const operationalReturnRevenue = revenueBeforeTax.neg();
-    const revenueRoleEntries = Array.from(revenueByRole.entries()).map(([role, amount]) => ({
+    const rawRevenueRoleEntries = Array.from(revenueByRole.entries()).map(([role, amount]) => ({
       role: role as "SALES_FLEX" | "SALES_PRINT" | "SALES_STATIONERY" | "OTHER_REVENUE",
       amount,
     }));
+    const revenueRoleEntries: Array<{
+      role: "SALES_FLEX" | "SALES_PRINT" | "SALES_STATIONERY" | "OTHER_REVENUE";
+      amount: Decimal;
+    }> =
+      inv.sourceType === "WORKORDER" && rawRevenueRoleEntries.length === 0 && sectorRevenue.gt(0)
+        ? [{ role: "SALES_FLEX", amount: sectorRevenue }]
+        : rawRevenueRoleEntries;
     const accountingReturnKind: DeliveryReturnSaleKind =
       returnKind === "SERVICE" && ownedInventoryCost.gt(0) ? "MIXED" : returnKind;
     const reversesOwnedInventory = accountingReturnKind === "INVENTORY" ||

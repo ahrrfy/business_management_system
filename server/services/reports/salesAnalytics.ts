@@ -10,6 +10,7 @@
 import Decimal from "decimal.js";
 import { sql } from "drizzle-orm";
 import { getDb } from "../../db";
+import { utcDayStart, utcNextDayStart } from "../businessDay";
 import { money, toDbMoney } from "../money";
 import {
   componentRightsRawCostSql,
@@ -98,17 +99,20 @@ export async function getTopProducts(
       ? sql`CASE WHEN SUM(${netLineRevenueSql}) > 0 THEN (SUM(${netLineRevenueSql}) - SUM(${netLineCostSql})) / SUM(${netLineRevenueSql}) ELSE -999999 END ASC`
       : sql`CASE WHEN SUM(${netLineRevenueSql}) > 0 THEN (SUM(${netLineRevenueSql}) - SUM(${netLineCostSql})) / SUM(${netLineRevenueSql}) ELSE -999999 END DESC`;
   }
-  const fromFilter = opts.from ? sql`AND i.invoiceDate >= ${opts.from + " 00:00:00"}` : sql``;
-  const toFilter = opts.to ? sql`AND i.invoiceDate <= ${opts.to + " 23:59:59"}` : sql``;
+  const fromFilter = opts.from ? sql`AND i.invoiceDate >= ${utcDayStart(opts.from)}` : sql``;
+  const toFilter = opts.to ? sql`AND i.invoiceDate < ${utcNextDayStart(opts.to)}` : sql``;
   const branchFilter = opts.branchId ? sql`AND i.branchId = ${opts.branchId}` : sql``;
   const where = sql`i.invoiceStatus NOT IN ${VOIDED_STATUS_SQL} ${fromFilter} ${toFilter} ${branchFilter}`;
   const projection = invoiceLineReportProjectionSql(where);
+  const productIdExpr = sql`COALESCE(p.id, 0)`;
+  const productNameExpr = sql`COALESCE(p.name, ii.itemNameSnapshot, 'أمر شغل مخصص')`;
+  const categoryNameExpr = sql`CASE WHEN p.id IS NULL THEN 'أوامر شغل وخدمات مخصصة' ELSE c.name END`;
 
   const rows = await db.execute(sql`
     SELECT
-      p.id AS productId,
-      p.name AS productName,
-      c.name AS categoryName,
+      ${productIdExpr} AS productId,
+      ${productNameExpr} AS productName,
+      ${categoryNameExpr} AS categoryName,
       CAST(COALESCE(SUM(${netBaseQuantitySql}), 0) AS CHAR) AS qtySold,
       -- #reports-1 (تدقيق التثبيت): كانت الإيرادات تُجمع gross (بلا تصافي المرتجعات) بينما التكلفة
       -- تُخفَّض بالمُعاد للمخزون ⇒ الربح مبالَغ. الآن نصافي الإيرادات على الوحدات المرتجعة تناسبياً
@@ -123,11 +127,11 @@ export async function getTopProducts(
     FROM invoiceItems ii
     INNER JOIN invoices i ON i.id = ii.invoiceId
     INNER JOIN (${projection}) rp ON rp.id = ii.id
-    INNER JOIN productVariants v ON v.id = ii.variantId
-    INNER JOIN products p ON p.id = v.productId
+    LEFT JOIN productVariants v ON v.id = ii.variantId
+    LEFT JOIN products p ON p.id = v.productId
     LEFT JOIN categories c ON c.id = p.categoryId
     WHERE ${where}
-    GROUP BY p.id, p.name, c.name
+    GROUP BY ${productIdExpr}, ${productNameExpr}, ${categoryNameExpr}
     -- المرتجع الكامل التالف: qty/revenue = 0 لكن COGS باقٍ، فيجب أن يظهر كخسارة.
     -- المرتجع الكامل المعاد للمخزون صفر الأثر اقتصادياً، فلا يزاحم المبيعات في ترتيب «الأكثر».
     HAVING SUM(${netBaseQuantitySql}) > 0 OR SUM(${netLineCostSql}) > 0
@@ -243,16 +247,17 @@ export interface CategoryProfitRow {
 export async function getProfitByCategory(opts: SalesAnalyticsFilters = {}): Promise<CategoryProfitRow[]> {
   const db = getDb();
   if (!db) return [];
-  const fromFilter = opts.from ? sql`AND i.invoiceDate >= ${opts.from + " 00:00:00"}` : sql``;
-  const toFilter = opts.to ? sql`AND i.invoiceDate <= ${opts.to + " 23:59:59"}` : sql``;
+  const fromFilter = opts.from ? sql`AND i.invoiceDate >= ${utcDayStart(opts.from)}` : sql``;
+  const toFilter = opts.to ? sql`AND i.invoiceDate < ${utcNextDayStart(opts.to)}` : sql``;
   const branchFilter = opts.branchId ? sql`AND i.branchId = ${opts.branchId}` : sql``;
   const where = sql`i.invoiceStatus NOT IN ${VOIDED_STATUS_SQL} ${fromFilter} ${toFilter} ${branchFilter}`;
   const projection = invoiceLineReportProjectionSql(where);
+  const categoryNameExpr = sql`CASE WHEN p.id IS NULL THEN 'أوامر شغل وخدمات مخصصة' ELSE COALESCE(c.name, 'بلا فئة') END`;
 
   const rows = await db.execute(sql`
     SELECT
       p.categoryId AS categoryId,
-      COALESCE(c.name, 'بلا فئة') AS categoryName,
+      ${categoryNameExpr} AS categoryName,
       -- #reports-1 (تدقيق التثبيت): مرآة إصلاح getTopProducts — الإيرادات تُصافى بالمرتجعات
       -- تناسبياً (باقي التفصيل هناك). ضروري لاتّساق تقرير الربح بالفئة مع تقرير المنتجات وP&L.
       CAST(COALESCE(SUM(${netLineRevenueSql}), 0) AS CHAR) AS revenue,
@@ -264,11 +269,11 @@ export async function getProfitByCategory(opts: SalesAnalyticsFilters = {}): Pro
     FROM invoiceItems ii
     INNER JOIN invoices i ON i.id = ii.invoiceId
     INNER JOIN (${projection}) rp ON rp.id = ii.id
-    INNER JOIN productVariants v ON v.id = ii.variantId
-    INNER JOIN products p ON p.id = v.productId
+    LEFT JOIN productVariants v ON v.id = ii.variantId
+    LEFT JOIN products p ON p.id = v.productId
     LEFT JOIN categories c ON c.id = p.categoryId
     WHERE ${where}
-    GROUP BY p.categoryId, c.name
+    GROUP BY p.categoryId, ${categoryNameExpr}
     ORDER BY SUM(${netLineRevenueSql}) DESC
   `);
   const data = (rows as any)[0] ?? rows;

@@ -529,14 +529,22 @@ async function resolveCustomRoleUncached(
     baseRole === "courier" &&
     role.operationPolicy == null &&
     individualPolicy == null;
-  const inherited =
-    rolePolicy ??
-    buildOperationPolicyFromLegacy(
-      baseRole,
-      customPermissions,
-      role.atomicPermissions as AtomicPermissionsMap | null,
-      diffFromTemplate(baseRole, customPermissions),
-    );
+  const legacyCustomInherited =
+    rolePolicy == null
+      ? {
+          ...buildOperationPolicyFromLegacy(
+            baseRole,
+            customPermissions,
+            role.atomicPermissions as AtomicPermissionsMap | null,
+            diffFromTemplate(baseRole, customPermissions),
+          ),
+          dataVisibility: {
+            purchaseCost: false,
+            profitMargin: false,
+          },
+        }
+      : null;
+  const inherited = rolePolicy ?? legacyCustomInherited!;
   user.roleOperationPolicy = rolePolicy;
   user.operationPolicyEnabled =
     rolePolicy != null || user.operationPolicy != null;
@@ -554,15 +562,22 @@ async function resolveCustomRoleUncached(
           inheritedModules: customPermissions,
         },
       )
-    : buildOperationPolicyFromLegacy(
-        baseRole,
-        effectivePermissions,
-        {
-          ...(role.atomicPermissions as AtomicPermissionsMap | null),
-          ...(user.atomicPermissions as AtomicPermissionsMap | null),
+    : {
+        ...buildOperationPolicyFromLegacy(
+          baseRole,
+          effectivePermissions,
+          {
+            ...(role.atomicPermissions as AtomicPermissionsMap | null),
+            ...(user.atomicPermissions as AtomicPermissionsMap | null),
+          },
+          user.permissionsOverride as PermissionMap | null,
+        ),
+        dataVisibility: {
+          purchaseCost: false,
+          profitMargin: false,
+          ...individualPolicy?.dataVisibility,
         },
-        user.permissionsOverride as PermissionMap | null,
-      );
+      };
   if (user.operationPolicyEnabled)
     user.permissionsOverride = diffFromTemplate(
       baseRole,

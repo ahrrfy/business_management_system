@@ -21,7 +21,7 @@ import Decimal from "decimal.js";
 import { getDb } from "../../db";
 import { logger } from "../../logger";
 import { money, toDbMoney } from "../money";
-import { localDayStart, localNextDayStart } from "../dateRange";
+import { utcDayStart, utcNextDayStart } from "../businessDay";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "../cash/cashAvailability";
 import { RETURN_EXECUTED_AUDIT_ACTION } from "../returns/auditActions";
 
@@ -325,9 +325,9 @@ export async function getAnomalyWatch(opts: {
   };
   if (!db) return empty;
 
-  // حدود timestamp: ‎[بداية from محلياً، بداية اليوم التالي لـto) — نمط dateRange المعتمد.
-  const fromTs = localDayStart(opts.from);
-  const toTs = localNextDayStart(opts.to);
+  // حدود timestamp: ‎[بداية from بتوقيت UTC، بداية اليوم التالي لـto) — مطابق businessDay المعتمد.
+  const fromTs = utcDayStart(opts.from);
+  const toTs = utcNextDayStart(opts.to);
   const branchId = opts.branchId;
   const branchInv = branchId ? sql`AND i.branchId = ${branchId}` : sql``;
   const branchShift = branchId ? sql`AND s.branchId = ${branchId}` : sql``;
@@ -378,15 +378,15 @@ export async function getAnomalyWatch(opts: {
     db.execute(sql`
       SELECT i.id AS invoiceId, i.invoiceNumber,
         DATE_FORMAT(i.invoiceDate, '%Y-%m-%d') AS invoiceDate,
-        u.name AS userName, p.name AS productName,
+        u.name AS userName, COALESCE(ii.itemNameSnapshot, p.name, 'أمر شغل مخصص') AS productName,
         CAST(ii.quantity AS CHAR) AS quantity,
         CAST(ii.total AS CHAR) AS lineTotal,
         CAST(ii.lineCost AS CHAR) AS lineCost,
         CAST(ii.lineCost - ii.total AS CHAR) AS lossValue
       FROM invoiceItems ii
       JOIN invoices i ON i.id = ii.invoiceId
-      JOIN productVariants v ON v.id = ii.variantId
-      JOIN products p ON p.id = v.productId
+      LEFT JOIN productVariants v ON v.id = ii.variantId
+      LEFT JOIN products p ON p.id = v.productId
       LEFT JOIN users u ON u.id = i.createdBy
       WHERE i.invoiceStatus NOT IN ('CANCELLED', 'SUPERSEDED')
         AND i.invoiceDate >= ${fromTs} AND i.invoiceDate < ${toTs}

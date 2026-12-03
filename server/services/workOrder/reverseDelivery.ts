@@ -17,8 +17,10 @@ import {
   receipts,
   shifts,
   users,
+  workOrderMaterials,
   workOrders,
 } from "../../../drizzle/schema";
+import { lockEconomicInventoryScope } from "../inventory/economicOwnership";
 import type { Tx } from "../../db";
 import { logAuditTx } from "../auditService";
 import { assertTreasuryOutException, lockMaterializedCashReceiptSourceForWrite } from "../cash/cashAvailability";
@@ -55,6 +57,12 @@ export interface WorkOrderRefundSourcePlan {
   counterRole: WorkOrderRefundCounterRole;
 }
 
+export interface ReverseDeliveryMaterialDecision {
+  workOrderMaterialId: number;
+  returnBase: number;
+  wasteBase: number;
+}
+
 export interface ReverseWorkOrderDeliveryInput {
   workOrderId: number;
   expectedVersion: number;
@@ -63,6 +71,7 @@ export interface ReverseWorkOrderDeliveryInput {
   refundShiftId?: number | null;
   forceTreasury?: boolean;
   refundSources: WorkOrderRefundSourcePlan[];
+  materials?: ReverseDeliveryMaterialDecision[];
   clientRequestId: string;
 }
 
@@ -615,6 +624,18 @@ export async function lockReverseDeliveryApprovalResourcesInTx(
       lock: true,
     });
   }
+  if (input.reopen !== true && input.materials && input.materials.length > 0) {
+    const matRows = await tx
+      .select({ variantId: workOrderMaterials.variantId })
+      .from(workOrderMaterials)
+      .where(eq(workOrderMaterials.workOrderId, Number(input.workOrderId)));
+    const matVids = Array.from(new Set(matRows.map((m) => Number(m.variantId)))).sort(
+      (a, b) => a - b,
+    );
+    if (matVids.length > 0) {
+      await lockEconomicInventoryScope(tx, matVids);
+    }
+  }
   const workOrder = await loadWorkOrder(tx, Number(input.workOrderId));
   assertWorkOrderBranch(workOrder, actor);
   return { workOrder, cashShiftId: cashSource?.shiftId ?? null, cashBucket: cashSource?.cashBucket ?? null };
@@ -666,6 +687,7 @@ export async function reverseWorkOrderDeliveryInTx(
     workOrderId, expectedVersion, reason, reopen: input.reopen === true,
     refundShiftId: input.refundShiftId ?? null,
     ...(input.forceTreasury ? { forceTreasury: true } : {}),
+    ...(input.materials && input.materials.length > 0 ? { materials: input.materials } : {}),
     refundSources: requestedPlans,
     approvedControlRequestId: control.approvedControlRequestId,
   });
@@ -741,7 +763,11 @@ export async function reverseWorkOrderDeliveryInTx(
   if (consignment && Number(consignment.invoiceId) !== invoiceId) {
     throw new TRPCError({ code: "CONFLICT", message: "الإرسالية المستقرة لا ترتبط بفاتورة أمر الشغل الحالية" });
   }
-  if (Number(wo.createdBy ?? 0) === actor.userId || Number(wo.assignedTo ?? 0) === actor.userId) {
+  if (
+    !actor.isOwner &&
+    actor.role !== "admin" &&
+    (Number(wo.createdBy ?? 0) === actor.userId || Number(wo.assignedTo ?? 0) === actor.userId)
+  ) {
     throw new TRPCError({ code: "FORBIDDEN", message: "منشئ الأمر أو الفنّي المسند إليه لا يعتمد عكس تسليمه" });
   }
 
@@ -766,6 +792,7 @@ export async function reverseWorkOrderDeliveryInTx(
     cashBucket,
     approvedControlRequestId: control.approvedControlRequestId,
     reopen: input.reopen === true,
+    ...(input.materials && input.materials.length > 0 ? { materials: input.materials } : {}),
     reason,
   }, actor);
   const total = effects.total;

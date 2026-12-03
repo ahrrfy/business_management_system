@@ -337,8 +337,8 @@ export async function convertReservationToSale(input: ConvertReservationInput, a
         .from(invoiceItems).where(eq(invoiceItems.invoiceId, sale.invoiceId));
       const expected = pricing.lines.map((line) => ({ variantId: line.variantId, productUnitId: line.productUnitId,
         baseQuantity: line.baseQuantity, unitPrice: line.unitPrice, total: line.lineTotal }));
-      const sort = <T extends { variantId: number; productUnitId: number | null }>(rows: T[]) =>
-        rows.sort((a, b) => a.variantId - b.variantId || (a.productUnitId ?? 0) - (b.productUnitId ?? 0));
+      const sort = <T extends { variantId: number | null; productUnitId: number | null }>(rows: T[]) =>
+        rows.sort((a, b) => (a.variantId ?? 0) - (b.variantId ?? 0) || (a.productUnitId ?? 0) - (b.productUnitId ?? 0));
       if (!money(sale.total).eq(pricing.total) || idempotencyHash(sort(billed)) !== idempotencyHash(sort(expected))) {
         throw conversionConflict("تغيّر تسعير الفاتورة أثناء التنفيذ؛ أُعيدت المعاملة كاملة دون أثر مالي أو مخزني");
       }
