@@ -1143,4 +1143,68 @@ describe("Task 2: Historical Balance Sheet (asOf), Waiver/Custody/Rounding P&L, 
     );
     expect(payrollReportSrc).toContain("row.active !== false");
   });
+
+  it("(e) monthCloseReadiness pendingLoanRequests blocks backdated payrollPeriod < month and null-period createdAt < upperExclusive while ignoring future payrollPeriod > month", async () => {
+    await db().insert(s.employeeLoanRequests).values([
+      {
+        employeeId: 10,
+        branchId: BRANCH_MAIN,
+        amount: "120000.00",
+        monthlyDeduction: "120000.00",
+        payrollPeriod: "2026-07",
+        status: "PENDING",
+        createdById: 4,
+        createdAt: new Date("2026-07-15T10:00:00.000Z"),
+      },
+      {
+        employeeId: 11,
+        branchId: BRANCH_MAIN,
+        amount: "90000.00",
+        monthlyDeduction: "90000.00",
+        payrollPeriod: "2026-09",
+        status: "APPROVED",
+        createdById: 4,
+        createdAt: new Date("2026-08-25T10:00:00.000Z"),
+      },
+    ]);
+
+    const readinessBackdated = await getMonthCloseReadiness({ month: "2026-08" });
+    const backdatedLoanItem = readinessBackdated.items.find(
+      (i) => i.key === "pendingLoanRequests",
+    );
+    expect(backdatedLoanItem?.status).toBe("BLOCK");
+    expect(backdatedLoanItem?.count).toBe(1);
+
+    await db().insert(s.employeeLoanRequests).values([
+      {
+        employeeId: 10,
+        branchId: BRANCH_MAIN,
+        amount: "180000.00",
+        installmentsCount: 3,
+        monthlyDeduction: "60000.00",
+        payrollPeriod: null,
+        status: "APPROVED",
+        createdById: 4,
+        createdAt: new Date("2026-08-20T10:00:00.000Z"),
+      },
+      {
+        employeeId: 11,
+        branchId: BRANCH_MAIN,
+        amount: "150000.00",
+        installmentsCount: 3,
+        monthlyDeduction: "50000.00",
+        payrollPeriod: null,
+        status: "PENDING",
+        createdById: 4,
+        createdAt: new Date("2026-09-05T10:00:00.000Z"),
+      },
+    ]);
+
+    const readinessCombined = await getMonthCloseReadiness({ month: "2026-08" });
+    const combinedLoanItem = readinessCombined.items.find(
+      (i) => i.key === "pendingLoanRequests",
+    );
+    expect(combinedLoanItem?.status).toBe("BLOCK");
+    expect(combinedLoanItem?.count).toBe(2);
+  });
 });

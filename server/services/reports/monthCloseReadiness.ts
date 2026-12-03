@@ -908,7 +908,10 @@ export async function getMonthCloseReadiness(
     and(
       inArray(employeeLoanRequests.status, ["PENDING", "APPROVED"]),
       or(
-        eq(employeeLoanRequests.payrollPeriod, input.month),
+        and(
+          isNotNull(employeeLoanRequests.payrollPeriod),
+          lte(employeeLoanRequests.payrollPeriod, input.month),
+        ),
         and(
           isNull(employeeLoanRequests.payrollPeriod),
           lt(employeeLoanRequests.createdAt, upperExclusive),
@@ -1083,7 +1086,7 @@ export async function getMonthCloseReadiness(
       label: "طلبات سلف وقروض معلّقة",
       status: "BLOCK",
       count: pendingLoanRequests,
-      detail: `${pendingLoanRequests} طلب سلفة/قرض بحالة معلّق أو معتمد غير مصروف في الفترة؛ احسمه قبل إقفال الشهر.`,
+      detail: `${pendingLoanRequests} طلب سلفة/قرض بحالة معلّق أو معتمد غير مصروف داخل الفترة أو قبلها؛ احسمه قبل إقفال الشهر.`,
     });
   }
   if (pendingTerminations > 0) {
