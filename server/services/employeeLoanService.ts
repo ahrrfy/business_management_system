@@ -320,12 +320,47 @@ function sameLoanRequestPayload(
   amount: Decimal,
   installmentsCount = 1,
 ): boolean {
-  return (
+  const baseMatches =
     Number(existing.employeeId) === input.employeeId &&
     money(existing.amount).eq(amount) &&
     Number(existing.installmentsCount ?? 1) === installmentsCount &&
-    (existing.reason ?? "") === (input.reason?.trim() ?? "")
-  );
+    (existing.reason ?? "") === (input.reason?.trim() ?? "");
+  if (!baseMatches) return false;
+
+  const hasRailComparison =
+    existing.paymentMethod != null ||
+    input.paymentMethod != null ||
+    input.cashBucket != null ||
+    input.referenceNumber != null ||
+    input.cardLastFour != null;
+  if (!hasRailComparison) return true;
+
+  const existingMethod = existing.paymentMethod ?? "CASH";
+  const inputMethod = input.paymentMethod ?? existingMethod;
+  if (existingMethod !== inputMethod) return false;
+
+  if (existingMethod === "CASH") {
+    if (
+      input.cashBucket != null &&
+      existing.cashBucket != null &&
+      input.cashBucket !== existing.cashBucket
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  const existingRef = (existing.referenceNumber ?? "").trim().toUpperCase();
+  const inputRef = (input.referenceNumber ?? "").trim().toUpperCase();
+  if (existingRef !== inputRef) return false;
+
+  if (existingMethod === "CARD") {
+    const existingLast4 = (existing.cardLastFour ?? "").trim();
+    const inputLast4 = (input.cardLastFour ?? "").trim();
+    if (existingLast4 !== inputLast4) return false;
+  }
+
+  return true;
 }
 
 function loanRequestReplay(
@@ -2335,14 +2370,14 @@ export async function requestAndDisburseEmployeeLoan(
       );
 
       let maxAvailable: string | null = null;
+      let capacity: Awaited<ReturnType<typeof getEmployeeAdvanceCapacityTx>> | null = null;
       if (!terms.isInstallmentLoan) {
-        const capacity = await getEmployeeAdvanceCapacityTx(tx, {
+        capacity = await getEmployeeAdvanceCapacityTx(tx, {
           employeeId: input.employeeId,
           scopedBranchId: scopedBranch(actor),
           period,
           lock: true,
         });
-        assertAdvanceWithinCapacity(amount, capacity);
         maxAvailable = capacity.maxAvailable;
       } else {
         const [lockedEmp] = await tx
@@ -2370,6 +2405,86 @@ export async function requestAndDisburseEmployeeLoan(
             }),
           });
         }
+      }
+
+      const [existingPendingAfterLock] = await tx
+        .select()
+        .from(employeeLoanRequests)
+        .where(eq(employeeLoanRequests.clientRequestId, clientRequestId))
+        .for("share")
+        .limit(1);
+      if (existingPendingAfterLock) {
+        if (
+          !sameLoanRequestPayload(
+            existingPendingAfterLock,
+            input,
+            amount,
+            terms.installmentsCount,
+          )
+        ) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تعذّر إعادة تنفيذ السلفة الفورية",
+              why: "مفتاح الإرسال استُعمل سابقاً ببيانات مختلفة",
+              doThis: "حدّث الصفحة وأنشئ عملية جديدة بمفتاح جديد",
+            }),
+          });
+        }
+        if (existingPendingAfterLock.status === "PENDING") {
+          return {
+            id: Number(existingPendingAfterLock.id),
+            advanceId: null,
+            receiptId: null,
+            status: "PENDING" as const,
+            payrollPeriod: existingPendingAfterLock.payrollPeriod,
+            paymentMethod:
+              (existingPendingAfterLock.paymentMethod as EmployeeMoneyPaymentMethod | null) ??
+              requestedRail.paymentMethod,
+            cashBucket:
+              (existingPendingAfterLock.cashBucket as LoanCashBucket | null) ??
+              null,
+            shiftId: existingPendingAfterLock.shiftId ?? null,
+            installmentsCount: Number(
+              existingPendingAfterLock.installmentsCount ?? 1,
+            ),
+            monthlyDeduction: String(existingPendingAfterLock.monthlyDeduction),
+            maxAvailable,
+            replayed: true,
+          };
+        }
+        if (existingPendingAfterLock.status === "DISBURSED") {
+          const replayed = await replayDisbursedLoanRequestTx(
+            tx,
+            existingPendingAfterLock,
+            {
+              paymentMethod: requestedRail.paymentMethod,
+              cashBucket: requestedRail.cashBucket,
+            },
+          );
+          return {
+            ...replayed,
+            payrollPeriod: existingPendingAfterLock.payrollPeriod,
+            paymentMethod: requestedRail.paymentMethod,
+            cashBucket: requestedRail.cashBucket,
+            installmentsCount: Number(
+              existingPendingAfterLock.installmentsCount ?? 1,
+            ),
+            monthlyDeduction: String(existingPendingAfterLock.monthlyDeduction),
+          };
+        }
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "طلب السلفة موجود بحالة غير مصروفة",
+            why: `يوجد طلب سلفة سابق بالمفتاح نفسه في الحالة (${existingPendingAfterLock.status})`,
+            doThis: "أكمل مراجعة وصرف الطلب القائم أو استخدم مفتاح إرسال جديداً",
+          }),
+        });
+      }
+
+      if (!terms.isInstallmentLoan && capacity) {
+        assertAdvanceWithinCapacity(amount, capacity);
       }
 
       const effectivePeriod = terms.isInstallmentLoan ? null : period;
@@ -2578,6 +2693,28 @@ export async function requestAndDisburseEmployeeLoan(
           cashBucket: rail.cashBucket,
           installmentsCount: Number(existingAfterLock.installmentsCount ?? 1),
           monthlyDeduction: String(existingAfterLock.monthlyDeduction),
+        };
+      }
+      if (
+        existingAfterLock.status === "PENDING" &&
+        authorityPath === "payroll.advanceGrant" &&
+        !isEffectiveOwner
+      ) {
+        return {
+          id: Number(existingAfterLock.id),
+          advanceId: null,
+          receiptId: null,
+          status: "PENDING" as const,
+          payrollPeriod: existingAfterLock.payrollPeriod,
+          paymentMethod:
+            (existingAfterLock.paymentMethod as EmployeeMoneyPaymentMethod | null) ??
+            rail.paymentMethod,
+          cashBucket:
+            (existingAfterLock.cashBucket as LoanCashBucket | null) ?? null,
+          shiftId: existingAfterLock.shiftId ?? null,
+          installmentsCount: Number(existingAfterLock.installmentsCount ?? 1),
+          monthlyDeduction: String(existingAfterLock.monthlyDeduction),
+          replayed: true,
         };
       }
       throw new TRPCError({

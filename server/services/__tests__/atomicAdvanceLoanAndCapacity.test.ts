@@ -406,6 +406,12 @@ describe("Task 5: Unified Employee Money Rail, recomputeDraftPayrollItemTx 5-Lev
   describe("2. Atomic 1-step SALARY_ADVANCE & multi-month INSTALLMENT_LOAN (3rd-installment dust absorption & H-07 dead grantAdvance removal)", () => {
     it("removes dead grantAdvance export & 1,000,000 cap, executes 1-step atomic SALARY_ADVANCE per Role Matrix, and creates zero orphan vouchers for non-owner CARD/TREASURY", async () => {
       expect("grantAdvance" in advancesBarrel).toBe(false);
+      await db().insert(s.doubleEntrySettings).values({
+        id: 1,
+        mode: "SHADOW",
+        shadowStartedAt: new Date("2026-01-01T00:00:00Z"),
+        shadowCycleId: "t5-shadow-cycle",
+      });
 
       // Owner grants > 1,000,000 (1,400,000 IQD within earned ~1,935,483 on 20/31 of 3,000,000) via TRANSFER with zero cash drawer impact
       const drawerBefore = await withTx((tx) => computeDrawerCashBalance(tx, 101, "800000.00"));
@@ -1067,6 +1073,95 @@ describe("Task 5: Unified Employee Money Rail, recomputeDraftPayrollItemTx 5-Lev
       });
       expect(cap.earnedCompensation).toBe("1600000.00");
       expect(cap.maxAvailable).toBe("1600000.00");
+    });
+
+    it("serializes concurrent PENDING fallbacks, replays capped DRAWER PENDING rows, and rejects rail mismatch replays with CONFLICT", async () => {
+      // 1) Concurrent non-owner !shouldAttemptDirectDisburse race (CARD) -> 1 PENDING row + 1 clean replay
+      const cardPayload = {
+        employeeId: 20,
+        branchId: 1,
+        amount: "120000.00",
+        paymentMethod: "CARD" as const,
+        cardLastFour: "4455",
+        referenceNumber: "RACE-CARD-1",
+        clientRequestId: "fix1-concurrent-card-pending",
+      };
+      const [r1, r2] = await Promise.all([
+        requestAndDisburseEmployeeLoan(
+          HR_MANAGER,
+          cardPayload,
+          "payroll.advanceGrant",
+        ),
+        requestAndDisburseEmployeeLoan(
+          HR_MANAGER,
+          cardPayload,
+          "payroll.advanceGrant",
+        ),
+      ]);
+      expect(r1.status).toBe("PENDING");
+      expect(r2.status).toBe("PENDING");
+      expect(r1.id).toBe(r2.id);
+      expect([r1.replayed, r2.replayed].filter(Boolean)).toHaveLength(1);
+
+      // Replaying the same clientRequestId with altered rail parameters MUST reject with CONFLICT
+      await expect(
+        requestAndDisburseEmployeeLoan(
+          HR_MANAGER,
+          { ...cardPayload, referenceNumber: "TAMPERED-REF-99" },
+          "payroll.advanceGrant",
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      await expect(
+        requestAndDisburseEmployeeLoan(
+          HR_MANAGER,
+          {
+            ...cardPayload,
+            paymentMethod: "TRANSFER",
+            cardLastFour: null,
+            referenceNumber: "RACE-CARD-1",
+          },
+          "payroll.advanceGrant",
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+
+      // 2) Non-owner exceeding explicit operational payment cap on own DRAWER -> PENDING + clean replay + rail conflict guard
+      await db()
+        .update(s.users)
+        .set({ operationalCaps: { maxPaymentVoucherAmountIqd: "50000.00" } })
+        .where(eq(s.users.id, HR_MANAGER.userId));
+
+      const cappedPayload = {
+        employeeId: 20,
+        branchId: 1,
+        amount: "100000.00",
+        paymentMethod: "CASH" as const,
+        cashBucket: "DRAWER" as const,
+        clientRequestId: "fix1-capped-drawer-pending",
+      };
+      const [c1, c2] = await Promise.all([
+        requestAndDisburseEmployeeLoan(
+          HR_MANAGER,
+          cappedPayload,
+          "payroll.advanceGrant",
+        ),
+        requestAndDisburseEmployeeLoan(
+          HR_MANAGER,
+          cappedPayload,
+          "payroll.advanceGrant",
+        ),
+      ]);
+      expect(c1.status).toBe("PENDING");
+      expect(c2.status).toBe("PENDING");
+      expect(c1.id).toBe(c2.id);
+      expect([c1.replayed, c2.replayed].filter(Boolean)).toHaveLength(1);
+
+      await expect(
+        requestAndDisburseEmployeeLoan(
+          HR_MANAGER,
+          { ...cappedPayload, cashBucket: "TREASURY" },
+          "payroll.advanceGrant",
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
     });
   });
 });

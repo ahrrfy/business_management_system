@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { CASH_BUCKET_LABELS } from "@shared/hr";
 import {
   INBOUND_ENABLED_PAYMENT_METHODS,
@@ -93,41 +93,26 @@ export function EmployeePaymentRailFields({
 
   const currentShiftQ = trpc.shifts.current.useQuery(
     { branchId: effectiveBranchId },
-    {
-      enabled:
-        can("shifts.current") &&
-        isCash &&
-        effectiveBucket === "DRAWER" &&
-        effectiveBranchId > 0,
-    },
+    { enabled: can("shifts.current") && isCash && effectiveBucket === "DRAWER" && effectiveBranchId > 0 },
   );
   const openShiftsQ = trpc.treasury.getOpenShifts.useQuery(
     { branchId: effectiveBranchId },
-    {
-      enabled:
-        can("treasury.getOpenShifts") &&
-        isCash &&
-        effectiveBucket === "DRAWER" &&
-        effectiveBranchId > 0,
-    },
+    { enabled: can("treasury.getOpenShifts") && isCash && effectiveBucket === "DRAWER" && effectiveBranchId > 0 },
   );
   const dashboardQ = trpc.treasury.getDashboard.useQuery(
     { branchId: effectiveBranchId },
-    {
-      enabled:
-        can("treasury.getDashboard") &&
-        isCash &&
-        effectiveBucket === "TREASURY" &&
-        effectiveBranchId > 0,
-    },
+    { enabled: can("treasury.getDashboard") && isCash && effectiveBucket === "TREASURY" && effectiveBranchId > 0 },
   );
 
-  const openShifts = (openShiftsQ.data ?? []).filter(
-    (s) => Number(s.branchId) === effectiveBranchId,
-  );
+  const openShifts = (openShiftsQ.data ?? []).filter((s) => Number(s.branchId) === effectiveBranchId);
   const ownShiftId = currentShiftQ.data?.id ? Number(currentShiftQ.data.id) : null;
+  const prevBranchRef = useRef<number>(effectiveBranchId);
 
   useEffect(() => {
+    const branchChanged = prevBranchRef.current !== effectiveBranchId;
+    if (branchChanged) {
+      prevBranchRef.current = effectiveBranchId;
+    }
     if (!isCash) {
       if (value.cashBucket !== null || value.shiftId !== null) {
         onChange({ ...value, cashBucket: null, shiftId: null });
@@ -148,18 +133,34 @@ export function EmployeePaymentRailFields({
       onChange({ ...value, shiftId: null });
       return;
     }
-    if (value.cashBucket === "DRAWER" && value.shiftId == null) {
+    if (value.cashBucket === "DRAWER") {
       const candidate =
         ownShiftId ??
         (isOwner && openShifts.length === 1 ? Number(openShifts[0]!.shiftId) : null);
-      if (candidate != null) {
+      const staleNonOwnerShift =
+        !isOwner && currentShiftQ.data !== undefined && value.shiftId !== ownShiftId;
+      const staleOwnerShift =
+        isOwner &&
+        value.shiftId != null &&
+        openShiftsQ.data !== undefined &&
+        !openShifts.some((s) => Number(s.shiftId) === Number(value.shiftId));
+      if (branchChanged || staleNonOwnerShift || staleOwnerShift) {
+        if (value.shiftId !== candidate) {
+          onChange({ ...value, shiftId: candidate });
+        }
+        return;
+      }
+      if (value.shiftId == null && candidate != null) {
         onChange({ ...value, shiftId: candidate });
       }
     }
   }, [
+    effectiveBranchId,
     isCash,
     effectiveBucket,
     ownShiftId,
+    currentShiftQ.data,
+    openShiftsQ.data,
     isOwner,
     openShifts,
     value,

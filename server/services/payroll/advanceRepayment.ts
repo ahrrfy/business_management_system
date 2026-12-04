@@ -59,7 +59,7 @@ interface PaymentEvidenceInput {
 
 export interface CreateAdvanceRepaymentInput extends PaymentEvidenceInput {
   employeeId: number;
-  branchId: number;
+  branchId?: number | null;
   targetAdvanceId?: number | null;
   amount: string;
 }
@@ -447,15 +447,35 @@ async function createRequestTx(
 
 export async function createAdvanceRepaymentRequest(input: CreateAdvanceRepaymentInput, actor: Actor) {
   const result = await withTx(async (tx) => {
-    const resolvedInput: CreateAdvanceRepaymentInput =
-      input.paymentMethod === "CASH" &&
-      input.cashBucket === "DRAWER" &&
-      input.shiftId == null
-        ? {
-            ...input,
-            shiftId: await openShiftIdTx(tx, actor.userId, input.branchId),
-          }
-        : input;
+    let effectiveBranchId = input.branchId != null ? Number(input.branchId) : null;
+    if (effectiveBranchId == null) {
+      const [empRow] = await tx
+        .select({ branchId: employees.branchId })
+        .from(employees)
+        .where(eq(employees.id, input.employeeId))
+        .limit(1);
+      if (!empRow || empRow.branchId == null) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "تعذّر تسجيل سداد السلفة",
+            why: "الموظف المطلوب غير موجود أو غير مسند إلى فرع صالح",
+            doThis: "اختر موظفاً صالحاً ثم أعد المحاولة",
+          }),
+        });
+      }
+      effectiveBranchId = Number(empRow.branchId);
+    }
+    const resolvedInput = {
+      ...input,
+      branchId: effectiveBranchId,
+      shiftId:
+        input.paymentMethod === "CASH" &&
+        input.cashBucket === "DRAWER" &&
+        input.shiftId == null
+          ? await openShiftIdTx(tx, actor.userId, effectiveBranchId)
+          : input.shiftId,
+    };
     const evidence = normalizeEvidence(resolvedInput);
     const amount = round2(money(resolvedInput.amount));
     if (!amount.isFinite() || amount.lte(0)) {

@@ -142,6 +142,24 @@ describe("عقد السلفة الشهرية عبر API", () => {
       monthlyDeduction: "1000.00",
       status: "PENDING",
     });
+
+    // D7: branchId is optional on payroll.advanceGrant and resolves from employee branch when omitted
+    await api.payroll.advanceGrant({
+      employeeId: EMPLOYEE_ID,
+      amount: "1500.00",
+      clientRequestId: "api-omitted-branch",
+    });
+    const [storedOmittedBranch] = await db()
+      .select()
+      .from(s.employeeLoanRequests)
+      .where(eq(s.employeeLoanRequests.clientRequestId, "api-omitted-branch"));
+    expect(storedOmittedBranch).toMatchObject({
+      branchId: 1,
+      amount: "1500.00",
+      installmentsCount: 1,
+      monthlyDeduction: "1500.00",
+      status: "PENDING",
+    });
   });
 
   it("يرفض hrEnterprise.loans.request فرعاً غير مطابق أو قسطاً شهرياً يخالف القسمة", async () => {

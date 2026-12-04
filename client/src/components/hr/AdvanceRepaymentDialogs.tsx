@@ -246,6 +246,7 @@ export function RepaymentEvidenceDialog({
                   setEmployeeScopeKey(nextKey);
                   setTargetAdvanceIdStr("");
                   setAmount("");
+                  setRail((prev) => ({ ...prev, shiftId: null }));
                 }}
                 className={`${selectClsSm} w-full h-9`}
               >

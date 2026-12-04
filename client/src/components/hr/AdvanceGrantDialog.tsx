@@ -115,15 +115,14 @@ export function AdvanceGrantDialog({
     !isInstallmentLoan && amountValid && amountValue.gt(maxAvailable);
 
   const nonOwnerFallbackToPending =
+    execMode === "REQUEST_AND_DISBURSE" &&
     !isOwner &&
     (isInstallmentLoan ||
       rail.paymentMethod !== "CASH" ||
       rail.cashBucket === "TREASURY");
 
   const railValid =
-    execMode === "REQUEST_ONLY" && !nonOwnerFallbackToPending
-      ? true
-      : isEmployeePaymentRailValid(rail);
+    execMode === "REQUEST_ONLY" || isEmployeePaymentRailValid(rail);
 
   const reqIdRef = useRef<string>(crypto.randomUUID());
   const grantM = trpc.payroll.advanceGrant.useMutation({
@@ -187,6 +186,7 @@ export function AdvanceGrantDialog({
                   setAmount("");
                   setInstallmentsInput("1");
                   setNote("");
+                  setRail((prev) => ({ ...prev, shiftId: null }));
                   reqIdRef.current = crypto.randomUUID();
                 }
                 setEmployeeId(next);
@@ -355,22 +355,27 @@ export function AdvanceGrantDialog({
                 installmentsCount,
                 note: note.trim() || null,
                 clientRequestId: reqIdRef.current,
-                disburseImmediately: immediate || undefined,
-                paymentMethod: rail.paymentMethod,
-                cashBucket:
-                  rail.paymentMethod === "CASH" ? rail.cashBucket : null,
-                shiftId:
-                  rail.paymentMethod === "CASH" && rail.cashBucket === "DRAWER"
-                    ? rail.shiftId
-                    : null,
-                referenceNumber:
-                  rail.paymentMethod !== "CASH"
-                    ? rail.referenceNumber.trim() || null
-                    : null,
-                cardLastFour:
-                  rail.paymentMethod === "CARD"
-                    ? rail.cardLastFour.trim() || null
-                    : null,
+                ...(immediate
+                  ? {
+                      disburseImmediately: true,
+                      paymentMethod: rail.paymentMethod,
+                      cashBucket:
+                        rail.paymentMethod === "CASH" ? rail.cashBucket : null,
+                      shiftId:
+                        rail.paymentMethod === "CASH" &&
+                        rail.cashBucket === "DRAWER"
+                          ? rail.shiftId
+                          : null,
+                      referenceNumber:
+                        rail.paymentMethod !== "CASH"
+                          ? rail.referenceNumber.trim() || null
+                          : null,
+                      cardLastFour:
+                        rail.paymentMethod === "CARD"
+                          ? rail.cardLastFour.trim() || null
+                          : null,
+                    }
+                  : {}),
               });
             }}
             disabled={!can("payroll.advanceGrant") || !canSave}

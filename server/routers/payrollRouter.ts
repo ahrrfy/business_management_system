@@ -772,24 +772,31 @@ export const payrollRouter = router({
   requestAdvanceRepayment: hrWrite
     .input(advanceRepaymentEvidence.extend({
       employeeId: z.number().int().positive(),
-      branchId: z.number().int().positive(),
+      branchId: z.number().int().positive().optional(),
       targetAdvanceId: z.number().int().positive().nullish(),
       amount: positiveMoneyString,
     }))
     .mutation(async ({ input, ctx }) => {
-      const result = await adv.createAdvanceRepaymentRequest(input, {
-        userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 0,
-        role: ctx.user.role,
-        isOwner: !!ctx.user.isOwner,
-      });
+      const scopedBranchId = scopedPayrollBranch(ctx.user);
+      const result = await adv.createAdvanceRepaymentRequest(
+        {
+          ...input,
+          branchId: input.branchId ?? scopedBranchId,
+        },
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId ?? 0,
+          role: ctx.user.role,
+          isOwner: !!ctx.user.isOwner,
+        },
+      );
       if (!result.replayed) await logAudit(ctx, {
         action: "payroll.advanceRepayment.request",
         entityType: "employeeAdvanceRepaymentRequest",
         entityId: Number(result.id),
         newValue: {
           employeeId: input.employeeId,
-          branchId: input.branchId,
+          branchId: Number(result.branchId),
           targetAdvanceId: input.targetAdvanceId ?? null,
           amount: input.amount,
         },
@@ -855,7 +862,7 @@ export const payrollRouter = router({
     .input(
       z.object({
         employeeId: z.number().int().positive(),
-        branchId: z.number().int().positive(),
+        branchId: z.number().int().positive().optional(),
         amount: moneyStr,
         installmentsCount: z.number().int().min(1).max(120).nullish(),
         monthlyDeduction: moneyStr.nullish(),
