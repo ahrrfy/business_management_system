@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { confirm } from "@/lib/confirm";
-import { fmtDate } from "@/lib/date";
+import { fmtDate, toDate, type DateInput } from "@/lib/date";
 import { iqd } from "@/lib/hr/ui";
 import { D } from "@/lib/money";
 import { notify } from "@/lib/notify";
@@ -53,11 +53,22 @@ function renderStatusBadge(status: string, payrollRunId: number | null) {
   );
 }
 
+const toYearMonth = (v: DateInput): string | null => {
+  const d = toDate(v);
+  return d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}` : null;
+};
+
 export function EmployeePenaltiesTab({
   employeeId,
+  employeeName,
+  branchName,
+  jobTitle,
   currentUserId,
 }: {
   employeeId: number;
+  employeeName?: string | null;
+  branchName?: string | null;
+  jobTitle?: string | null;
   branchId?: number;
   currentUserId?: number;
 }) {
@@ -232,6 +243,7 @@ export function EmployeePenaltiesTab({
                         <div className="flex flex-wrap items-center gap-1">
                           {(p.status === "APPROVED" || p.status === "APPLIED") && (
                             <Button
+                              type="button"
                               variant="ghost"
                               size="sm"
                               className="h-7 px-2 text-xs"
@@ -239,16 +251,22 @@ export function EmployeePenaltiesTab({
                               onClick={() =>
                                 printHrDecisionNotice({
                                   kind: p.penaltyType === "SUSPENSION" ? "SUSPENSION" : "PENALTY",
+                                  decisionId: p.id,
                                   decisionNumber: p.decisionNumber,
-                                  decisionDate: String(p.decisionDate).slice(0, 10),
-                                  employeeName: (p as { employeeName?: string }).employeeName ?? `موظف #${employeeId}`,
+                                  decisionDate: fmtDate(p.decisionDate),
+                                  employeeName:
+                                    employeeName ||
+                                    (p as { employeeName?: string }).employeeName ||
+                                    `موظف #${employeeId}`,
                                   employeeId,
+                                  branchName: branchName ?? null,
+                                  jobTitle: jobTitle ?? null,
                                   penaltyTypeLabel: PENALTY_TYPE_LABELS[p.penaltyType as keyof typeof PENALTY_TYPE_LABELS] ?? p.penaltyType,
                                   amount: String(p.deductionAmount ?? "0.00"),
                                   days: p.deductionDays,
                                   suspensionFrom: (p as { suspensionFrom?: string | null }).suspensionFrom ?? null,
                                   suspensionTo: (p as { suspensionTo?: string | null }).suspensionTo ?? null,
-                                  payrollPeriod: String(p.decisionDate).slice(0, 7),
+                                  payrollPeriod: toYearMonth(p.decisionDate),
                                   reason: p.reason,
                                 })
                               }

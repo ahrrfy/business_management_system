@@ -14,6 +14,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { confirm } from "@/lib/confirm";
+import { fmtDate, toDate, type DateInput } from "@/lib/date";
 import { fmt } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
@@ -48,13 +49,24 @@ function disbursementSummary(b: SpotBonusRow): string {
   return "صرف مباشر";
 }
 
+const toYearMonth = (v: DateInput): string | null => {
+  const d = toDate(v);
+  return d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}` : null;
+};
+
 export function EmployeeSpotBonusesPanel({
   employeeId,
+  employeeName,
+  branchName,
+  jobTitle,
   branchId,
   isOwner,
   can,
 }: {
   employeeId: number;
+  employeeName?: string | null;
+  branchName?: string | null;
+  jobTitle?: string | null;
   branchId?: number | null;
   isOwner: boolean;
   can: (path: string) => boolean;
@@ -152,6 +164,7 @@ export function EmployeeSpotBonusesPanel({
                   <TableCell>
                     <div className="flex items-center gap-1">
                       <Button
+                        type="button"
                         variant="ghost"
                         size="sm"
                         className="h-7 px-2 text-xs"
@@ -159,13 +172,19 @@ export function EmployeeSpotBonusesPanel({
                         onClick={() =>
                           printHrDecisionNotice({
                             kind: "SPOT_BONUS",
+                            decisionId: b.id,
                             decisionNumber: b.decisionNumber || `BON-${b.id}`,
-                            decisionDate: String(b.createdAt ?? "").slice(0, 10),
-                            employeeName: (b as { employeeName?: string }).employeeName ?? `موظف #${employeeId}`,
+                            decisionDate: fmtDate(b.createdAt),
+                            employeeName:
+                              employeeName ||
+                              (b as { employeeName?: string }).employeeName ||
+                              `موظف #${employeeId}`,
                             employeeId,
+                            branchName: branchName ?? null,
+                            jobTitle: jobTitle ?? null,
                             disbursementLabel: disbursementSummary(b),
                             amount: String(b.amount),
-                            payrollPeriod: String(b.createdAt ?? "").slice(0, 7) || null,
+                            payrollPeriod: toYearMonth(b.createdAt),
                             reason: b.reason,
                           })
                         }

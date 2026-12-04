@@ -19,6 +19,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { confirm } from "@/lib/confirm";
+import { fmtDate } from "@/lib/date";
 import { exportRows } from "@/lib/export";
 import { iqd } from "@/lib/hr/ui";
 import { D, round2 } from "@/lib/money";
@@ -28,6 +29,7 @@ import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { CASH_BUCKET_LABELS } from "@shared/hr";
+import { formatArabicMoneyWords } from "@shared/tafqit";
 import { paymentMethodProse } from "@shared/terms";
 import {
   Check,
@@ -76,10 +78,11 @@ function repaymentSummaryPrint(
   printReportDoc({
     title: requestKindLabel(request.requestKind),
     docNum: `ADVREP-${request.id}`,
+    barcode: `ADVREP-${request.id}`,
     headerExtra: [
       { label: "الحالة", value: REQUEST_STATUS_LABEL[request.status] ?? request.status },
       { label: "الموظف", value: request.employeeName || `موظف #${request.employeeId}` },
-      { label: "تاريخ الحركة", value: String(request.transactionDate).slice(0, 10) },
+      { label: "تاريخ الحركة", value: fmtDate(request.transactionDate) },
     ],
     columns: [
       { key: "amount", label: "المبلغ", align: "left" },
@@ -97,7 +100,9 @@ function repaymentSummaryPrint(
           : "—",
       },
     ],
-    summary: [{ label: "البيان والملاحظة", value: request.evidenceNote }],
+    note: request.evidenceNote,
+    summary: [{ label: "إجمالي المبلغ", value: `${iqd(request.amount)} د.ع`, bold: true, large: true }],
+    tafqit: formatArabicMoneyWords(request.amount),
     signatures: [{ label: "أمين الصندوق / المحاسب" }, { label: "توقيع الموظف" }],
   });
 }

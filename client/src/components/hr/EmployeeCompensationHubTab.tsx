@@ -24,6 +24,9 @@ import { SpotBonusGrantAndPayDialog } from "./SpotBonusGrantAndPayDialog";
 
 export interface EmployeeCompensationHubTabProps {
   employeeId: number;
+  employeeName?: string | null;
+  branchName?: string | null;
+  jobTitle?: string | null;
   branchId?: number | null;
   payType: string;
   basicSalary?: string | number | null;
@@ -35,6 +38,9 @@ export interface EmployeeCompensationHubTabProps {
 
 export function EmployeeCompensationHubTab({
   employeeId,
+  employeeName,
+  branchName,
+  jobTitle,
   branchId,
   payType,
   basicSalary,
@@ -220,11 +226,26 @@ export function EmployeeCompensationHubTab({
           <CardTitle className="text-sm font-bold">المكافآت الفورية الاستثنائية</CardTitle>
         </CardHeader>
         <CardContent>
-          <EmployeeSpotBonusesPanel employeeId={employeeId} branchId={branchId} isOwner={isOwner} can={can} />
+          <EmployeeSpotBonusesPanel
+            employeeId={employeeId}
+            employeeName={employeeName}
+            branchName={branchName}
+            jobTitle={jobTitle}
+            branchId={branchId}
+            isOwner={isOwner}
+            can={can}
+          />
         </CardContent>
       </Card>
 
-      <EmployeePenaltiesTab employeeId={employeeId} branchId={branchId ?? undefined} currentUserId={currentUserId} />
+      <EmployeePenaltiesTab
+        employeeId={employeeId}
+        employeeName={employeeName}
+        branchName={branchName}
+        jobTitle={jobTitle}
+        branchId={branchId ?? undefined}
+        currentUserId={currentUserId}
+      />
 
       <Card>
         <CardHeader className="py-3">

@@ -7,6 +7,7 @@ import {
   printHrDecisionNotice,
   printPayrollSignatureSheet,
 } from "../printHrDecisionAndPayrollSheet";
+import { printReportDoc } from "../reportDoc";
 
 function makeSampleDto(overrides: Partial<PayslipDto> = {}): PayslipDto {
   return {
@@ -293,5 +294,126 @@ describe("HR & Payroll Official Print Templates (Task 13)", () => {
     expect(html).toContain("خمسمئة وخمسة وسبعون ألف");
     expect(html).toContain("إقرار المخالصة الشاملة وإبراء الذمة");
     expect(html).toContain("توقيع وبصمة الموظف");
+  });
+
+  it("prints SPOT_BONUS and PENALTY with Arabic decisionNumber without throwing, using decisionId barcode fallback and separating tafqitLine", () => {
+    const bonusOk = printHrDecisionNotice({
+      kind: "SPOT_BONUS",
+      decisionId: 1,
+      decisionNumber: "تجريبي",
+      decisionDate: "04/12/2026",
+      employeeName: "أحمد علي",
+      employeeId: 23,
+      branchName: "الفرع الرئيسي",
+      jobTitle: "مبرمج",
+      disbursementLabel: "صرف مباشر (نقد)",
+      amount: "1000.00",
+      payrollPeriod: "2026-12",
+      reason: "تجريبي",
+    });
+    expect(bonusOk).toBe(true);
+    const bonusHtml = writtenHtml.at(-1) ?? "";
+    expect(bonusHtml).toContain("تجريبي");
+    expect(bonusHtml).toContain("أحمد علي (EMP-23)");
+    expect(bonusHtml).toContain("1,000 د.ع");
+    expect(bonusHtml).toContain("المبلغ كتابةً (تفقيطاً):");
+    expect(bonusHtml).toContain("فقط ألف دينار عراقي لا غير");
+    expect(bonusHtml).not.toContain("لا غير د.ع");
+    expect(bonusHtml).toContain('title="BON-1"');
+    expect(bonusHtml).not.toContain("INV-");
+
+    const penaltyWithIdOk = printHrDecisionNotice({
+      kind: "PENALTY",
+      decisionId: 13,
+      decisionNumber: "تجريبي",
+      decisionDate: "04/12/2026",
+      employeeName: "أحمد علي",
+      employeeId: 23,
+      penaltyTypeLabel: "حسم من الراتب",
+      amount: "600.00",
+      days: "0.00",
+      payrollPeriod: "2026-12",
+      reason: "تجريبي",
+    });
+    expect(penaltyWithIdOk).toBe(true);
+    const penaltyWithIdHtml = writtenHtml.at(-1) ?? "";
+    expect(penaltyWithIdHtml).toContain('title="PEN-13"');
+    expect(penaltyWithIdHtml).not.toContain("INV-");
+    expect(penaltyWithIdHtml).not.toContain("لا غير د.ع");
+
+    const penaltyNoIdOk = printHrDecisionNotice({
+      kind: "PENALTY",
+      decisionNumber: "تجريبي",
+      decisionDate: "04/12/2026",
+      employeeName: "أحمد علي",
+      employeeId: 23,
+      penaltyTypeLabel: "حسم من الراتب",
+      amount: "600.00",
+      reason: "تجريبي",
+    });
+    expect(penaltyNoIdOk).toBe(true);
+    const penaltyNoIdHtml = writtenHtml.at(-1) ?? "";
+    expect(penaltyNoIdHtml).toContain("تجريبي");
+    expect(penaltyNoIdHtml).not.toContain("<rect ");
+    expect(penaltyNoIdHtml).not.toContain("INV-");
+  });
+
+  it("renders ASCII decisionNumber BON-42 with Code128 SVG without INV- prefix", () => {
+    const ok = printHrDecisionNotice({
+      kind: "SPOT_BONUS",
+      decisionId: 42,
+      decisionNumber: "BON-42",
+      decisionDate: "04/12/2026",
+      employeeName: "سارة حسن",
+      employeeId: 10,
+      amount: "25000.00",
+      reason: "أداء متميز",
+    });
+    expect(ok).toBe(true);
+    const html = writtenHtml.at(-1) ?? "";
+    expect(html).toContain('title="BON-42"');
+    expect(html).toContain("<svg");
+    expect(html).toContain("<rect ");
+    expect(html).not.toContain("INV-BON-42");
+  });
+
+  it("catches non-ASCII docNum in generic printReportDoc gracefully without throwing", () => {
+    const ok = printReportDoc({
+      title: "تقرير اختباري",
+      docNum: "قرار-٢٠٢٦",
+      columns: [{ key: "col", label: "البيان" }],
+      rows: [{ col: "بند" }],
+    });
+    expect(ok).toBe(true);
+    const html = writtenHtml.at(-1) ?? "";
+    expect(html).toContain("قرار-٢٠٢٦");
+  });
+
+  it("uses PR- barcode on payroll signature sheet and keeps tafqit outside grandTotalBar", () => {
+    const ok = printPayrollSignatureSheet({
+      runId: 82,
+      period: "2026-08",
+      statusLabel: "مدفوع",
+      branchLabel: "الفرع الرئيسي",
+      items: [
+        {
+          employeeId: 12,
+          employeeName: "أحمد محمد علي",
+          jobTitle: "مسؤول مبيعات",
+          grossEarned: "500000.00",
+          deductionsWithoutAdvances: "600.00",
+          advanceDeduction: "0.00",
+          accountingNet: "499400.00",
+          netPaid: "499400.00",
+          paymentMethodLabel: "نقداً — الخزينة",
+        },
+      ],
+    });
+    expect(ok).toBe(true);
+    const html = writtenHtml.at(-1) ?? "";
+    expect(html).toContain('title="PR-82"');
+    expect(html).not.toContain("INV-PR-82");
+    expect(html).toContain("تفقيط الإجمالي:");
+    expect(html).not.toContain("لا غير د.ع");
   });
 });

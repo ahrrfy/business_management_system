@@ -193,6 +193,9 @@ export default function EmployeeDetail() {
         <TabsContent value="compensation" className="space-y-3">
           <EmployeeCompensationHubTab
             employeeId={id}
+            employeeName={e.fullName}
+            branchName={e.branchName ?? null}
+            jobTitle={e.position ?? null}
             branchId={e.branchId ?? null}
             payType={e.payType}
             basicSalary={e.salary}
