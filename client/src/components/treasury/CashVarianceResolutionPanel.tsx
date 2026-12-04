@@ -66,13 +66,23 @@ export default function CashVarianceResolutionPanel() {
   const canReject = treasuryOperationAllowed(meQ.data, "treasury.cashVariance.reject", true);
   const utils = trpc.useUtils();
 
-  const effectiveBranchId = !canUserCrossBranches(meQ.data)
+  const canCrossBranches = canUserCrossBranches(meQ.data);
+  const effectiveBranchId = !canCrossBranches
     ? Number(meQ.data?.branchId ?? 0)
     : filterBranchId > 0
       ? filterBranchId
       : meQ.data?.branchId != null
         ? Number(meQ.data.branchId)
         : Number(branchesQ.data?.[0]?.id ?? 0);
+  // عند دخول المالك/الأدمن بدون فرع مثبّت نُطلق الجلب في الموجة الأولى بلا انتظار branches.list
+  // مع إبقاء المفتاح ثابتاً (undefined) حتى يختار المستخدم فرعاً صريحاً لمنع ازدواج الجلب.
+  const listBranchId = !canCrossBranches
+    ? Number(meQ.data?.branchId ?? 0)
+    : filterBranchId > 0
+      ? filterBranchId
+      : meQ.data?.branchId != null
+        ? Number(meQ.data.branchId)
+        : undefined;
 
   const allowedReasons = CASH_VARIANCE_REASON_CODES_BY_SOURCE[sourceType];
   useEffect(() => {
@@ -82,9 +92,12 @@ export default function CashVarianceResolutionPanel() {
   }, [allowedReasons, reasonCode]);
 
   const listQ = trpc.treasury.cashVariance.list.useInfiniteQuery(
-    { branchId: effectiveBranchId, status: status === "ALL" ? undefined : status, limit: 50 },
+    { branchId: listBranchId, status: status === "ALL" ? undefined : status, limit: 50 },
     {
-      enabled: canList && effectiveBranchId > 0,
+      enabled:
+        Boolean(meQ.data) &&
+        canList &&
+        (listBranchId === undefined ? canCrossBranches : listBranchId > 0),
       getNextPageParam: (last) => last.nextCursor ?? undefined,
     },
   );

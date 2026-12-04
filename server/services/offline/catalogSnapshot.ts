@@ -107,67 +107,79 @@ async function catalogVersionParts(
   branchId?: number | null,
 ): Promise<string> {
   const posAutoPromoWhere = posAutoPromoPredicate(branchId);
-  const [prod] = await db
-    .select({
-      cnt: sql<number>`count(*)`,
-      crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${products.id}, coalesce(${products.categoryId}, ''), ${products.name}, coalesce(${products.posLabel}, ''), coalesce(${products.shortTitle}, ''), ${products.isActive}, ${products.isService}, ${products.isCustomizable}, ${products.isBundle}, coalesce(${products.productType}, ''), coalesce(${products.stockUsage}, ''), ${products.showInPrintPos}, ${products.showInQuotations}, ${products.showInAdvancedSales}, ${products.allowBackorder}))), 0)`,
-    })
-    .from(products);
-  const [vars] = await db
-    .select({
-      cnt: sql<number>`count(*)`,
-      crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${productVariants.id}, ${productVariants.productId}, coalesce(${productVariants.variantName}, ''), coalesce(${productVariants.color}, ''), coalesce(${productVariants.colorHex}, ''), coalesce(${productVariants.size}, ''), ${productVariants.sku}, ${productVariants.isActive}))), 0)`,
-    })
-    .from(productVariants);
-  const [prices] = await db
-    .select({
-      cnt: sql<number>`count(*)`,
-      crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${productPrices.productUnitId}, ${productPrices.priceTier}, ${productPrices.price}))), 0)`,
-    })
-    .from(productPrices);
-  const [units] = await db
-    .select({
-      cnt: sql<number>`count(*)`,
-      crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${productUnits.id}, ${productUnits.unitName}, ${productUnits.conversionFactor}, coalesce(${productUnits.barcode}, ''), ${productUnits.isBaseUnit}, ${productUnits.isActive}))), 0)`,
-    })
-    .from(productUnits);
-  const [aliases] = await db
-    .select({
-      cnt: sql<number>`count(*)`,
-      crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${productUnitBarcodes.productUnitId}, ${productUnitBarcodes.barcode}))), 0)`,
-    })
-    .from(productUnitBarcodes);
-  const [promo] = await db
-    .select({
-      cnt: sql<number>`count(*)`,
-      crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${promotions.id}, ${promotions.name}, ${promotions.type}, ${promotions.scope}, ${promotions.freeShipping}, coalesce(${promotions.discountPercent}, ''), coalesce(${promotions.discountAmount}, ''), coalesce(${promotions.fixedPrice}, ''), coalesce(${promotions.bundlePrice}, ''), coalesce(${promotions.bundleMode}, ''), coalesce(${promotions.bundleQuantity}, ''), coalesce(${promotions.bogoBuyQuantity}, ''), coalesce(${promotions.bogoGetQuantity}, ''), coalesce(${promotions.bogoGetDiscountPercent}, ''), coalesce(${promotions.tieredMode}, ''), coalesce(${promotions.minLineAmount}, ''), coalesce(${promotions.minOrderSpend}, ''), coalesce(${promotions.maxDiscountAmount}, ''), coalesce(${promotions.branchId}, ''), coalesce(${promotions.customerTier}, ''), ${promotions.channel}, ${promotions.priority}, ${promotions.allowBelowCost}, ${promotions.applyToBaseUnitOnly}, coalesce(cast(${promotions.activeDays} as char), ''), coalesce(${promotions.effectiveFrom}, ''), coalesce(${promotions.effectiveTo}, '')))), 0)`,
-    })
-    .from(promotions)
-    .where(posAutoPromoWhere);
-  const [promoTargets] = await db
-    .select({
-      cnt: sql<number>`count(*)`,
-      crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${promotionTargets.id}, ${promotionTargets.promotionId}, coalesce(${promotionTargets.categoryId}, ''), coalesce(${promotionTargets.productId}, ''), coalesce(${promotionTargets.variantId}, ''), coalesce(${promotionTargets.productUnitId}, '')))), 0)`,
-    })
-    .from(promotionTargets)
-    .innerJoin(promotions, eq(promotionTargets.promotionId, promotions.id))
-    .where(posAutoPromoWhere);
-  const [promoTiers] = await db
-    .select({
-      cnt: sql<number>`count(*)`,
-      crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${promotionTiers.id}, ${promotionTiers.promotionId}, ${promotionTiers.minQuantity}, ${promotionTiers.tierType}, coalesce(${promotionTiers.discountPercent}, ''), coalesce(${promotionTiers.discountAmount}, ''), coalesce(${promotionTiers.fixedPrice}, '')))), 0)`,
-    })
-    .from(promotionTiers)
-    .innerJoin(promotions, eq(promotionTiers.promotionId, promotions.id))
-    .where(posAutoPromoWhere);
-  const [contractCrc] = await db
-    .select({
-      cnt: sql<number>`count(*)`,
-      crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${customerContractPrices.id}, ${customerContractPrices.customerId}, ${customerContractPrices.productUnitId}, ${customerContractPrices.price}, ${customerContractPrices.isActive}))), 0)`,
-    })
-    .from(customerContractPrices)
-    .innerJoin(customers, eq(customerContractPrices.customerId, customers.id))
-    .where(and(eq(customerContractPrices.isActive, true), eq(customers.isActive, true)));
+  const [
+    [prod],
+    [vars],
+    [prices],
+    [units],
+    [aliases],
+    [promo],
+    [promoTargets],
+    [promoTiers],
+    [contractCrc],
+  ] = await Promise.all([
+    db
+      .select({
+        cnt: sql<number>`count(*)`,
+        crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${products.id}, coalesce(${products.categoryId}, ''), ${products.name}, coalesce(${products.posLabel}, ''), coalesce(${products.shortTitle}, ''), ${products.isActive}, ${products.isService}, ${products.isCustomizable}, ${products.isBundle}, coalesce(${products.productType}, ''), coalesce(${products.stockUsage}, ''), ${products.showInPrintPos}, ${products.showInQuotations}, ${products.showInAdvancedSales}, ${products.allowBackorder}))), 0)`,
+      })
+      .from(products),
+    db
+      .select({
+        cnt: sql<number>`count(*)`,
+        crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${productVariants.id}, ${productVariants.productId}, coalesce(${productVariants.variantName}, ''), coalesce(${productVariants.color}, ''), coalesce(${productVariants.colorHex}, ''), coalesce(${productVariants.size}, ''), ${productVariants.sku}, ${productVariants.isActive}))), 0)`,
+      })
+      .from(productVariants),
+    db
+      .select({
+        cnt: sql<number>`count(*)`,
+        crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${productPrices.productUnitId}, ${productPrices.priceTier}, ${productPrices.price}))), 0)`,
+      })
+      .from(productPrices),
+    db
+      .select({
+        cnt: sql<number>`count(*)`,
+        crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${productUnits.id}, ${productUnits.unitName}, ${productUnits.conversionFactor}, coalesce(${productUnits.barcode}, ''), ${productUnits.isBaseUnit}, ${productUnits.isActive}))), 0)`,
+      })
+      .from(productUnits),
+    db
+      .select({
+        cnt: sql<number>`count(*)`,
+        crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${productUnitBarcodes.productUnitId}, ${productUnitBarcodes.barcode}))), 0)`,
+      })
+      .from(productUnitBarcodes),
+    db
+      .select({
+        cnt: sql<number>`count(*)`,
+        crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${promotions.id}, ${promotions.name}, ${promotions.type}, ${promotions.scope}, ${promotions.freeShipping}, coalesce(${promotions.discountPercent}, ''), coalesce(${promotions.discountAmount}, ''), coalesce(${promotions.fixedPrice}, ''), coalesce(${promotions.bundlePrice}, ''), coalesce(${promotions.bundleMode}, ''), coalesce(${promotions.bundleQuantity}, ''), coalesce(${promotions.bogoBuyQuantity}, ''), coalesce(${promotions.bogoGetQuantity}, ''), coalesce(${promotions.bogoGetDiscountPercent}, ''), coalesce(${promotions.tieredMode}, ''), coalesce(${promotions.minLineAmount}, ''), coalesce(${promotions.minOrderSpend}, ''), coalesce(${promotions.maxDiscountAmount}, ''), coalesce(${promotions.branchId}, ''), coalesce(${promotions.customerTier}, ''), ${promotions.channel}, ${promotions.priority}, ${promotions.allowBelowCost}, ${promotions.applyToBaseUnitOnly}, coalesce(cast(${promotions.activeDays} as char), ''), coalesce(${promotions.effectiveFrom}, ''), coalesce(${promotions.effectiveTo}, '')))), 0)`,
+      })
+      .from(promotions)
+      .where(posAutoPromoWhere),
+    db
+      .select({
+        cnt: sql<number>`count(*)`,
+        crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${promotionTargets.id}, ${promotionTargets.promotionId}, coalesce(${promotionTargets.categoryId}, ''), coalesce(${promotionTargets.productId}, ''), coalesce(${promotionTargets.variantId}, ''), coalesce(${promotionTargets.productUnitId}, '')))), 0)`,
+      })
+      .from(promotionTargets)
+      .innerJoin(promotions, eq(promotionTargets.promotionId, promotions.id))
+      .where(posAutoPromoWhere),
+    db
+      .select({
+        cnt: sql<number>`count(*)`,
+        crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${promotionTiers.id}, ${promotionTiers.promotionId}, ${promotionTiers.minQuantity}, ${promotionTiers.tierType}, coalesce(${promotionTiers.discountPercent}, ''), coalesce(${promotionTiers.discountAmount}, ''), coalesce(${promotionTiers.fixedPrice}, '')))), 0)`,
+      })
+      .from(promotionTiers)
+      .innerJoin(promotions, eq(promotionTiers.promotionId, promotions.id))
+      .where(posAutoPromoWhere),
+    db
+      .select({
+        cnt: sql<number>`count(*)`,
+        crc: sql<string>`coalesce(sum(crc32(concat_ws('|', ${customerContractPrices.id}, ${customerContractPrices.customerId}, ${customerContractPrices.productUnitId}, ${customerContractPrices.price}, ${customerContractPrices.isActive}))), 0)`,
+      })
+      .from(customerContractPrices)
+      .innerJoin(customers, eq(customerContractPrices.customerId, customers.id))
+      .where(and(eq(customerContractPrices.isActive, true), eq(customers.isActive, true))),
+  ]);
   return [
     // بادئة نسخة الاشتقاق: تُرفَع يدوياً عند أي تغيير في **صيغة** اللقطة (حقول/searchText…)
     // — بصمة الـCRC تلتقط تغيّر البيانات فقط، لا تغيّر الكود المُشتِق.
