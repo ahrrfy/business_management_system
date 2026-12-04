@@ -25,6 +25,7 @@ export function PenaltyIssueDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   employeeId: number;
+  branchId?: number | null;
   canCreate: boolean;
 }) {
   const utils = trpc.useUtils();

@@ -39,7 +39,8 @@ import { DataTable } from "@/components/data-table/DataTable";
 import { EmpAvatar, iqd } from "@/lib/hr/ui";
 import { D } from "@/lib/money";
 import { cn } from "@/lib/utils";
-import { trpc, type RouterOutputs } from "@/lib/trpc";
+import { trpc } from "@/lib/trpc";
+import { employmentStatusLabel } from "@shared/hr";
 import { thisMonth } from "@/components/form/MonthPicker";
 
 // استيراد الأقسام الفرعية الأصلية للحفاظ على التوافق الكامل مع اختبارات الاعتماد والتشغيل
@@ -125,6 +126,12 @@ export default function UnifiedCommissionsHub() {
   });
   const targetRows = targetsQ.data ?? [];
 
+  const plansQ = trpc.commissions.plans.list.useQuery();
+  const plans = plansQ.data ?? [];
+
+  const assignmentBoardQ = trpc.commissions.plans.assignmentBoard.useQuery();
+  const assignmentRows = assignmentBoardQ.data ?? [];
+
   const employeesQ = trpc.employees.list.useQuery({
     status: "active",
     limit: 200,
@@ -137,23 +144,33 @@ export default function UnifiedCommissionsHub() {
       ? D(run.totalBaseSales || "0")
           .minus(D(run.totalBaseReturns || "0"))
           .toFixed(2)
-      : "0";
-    const totalCommissionDue = run?.totalCommission ?? "0";
+      : "0.00";
+    const lines = run?.lines ?? [];
+    const totalCommissionDue = run
+      ? lines.length > 0
+        ? lines
+            .reduce((sumD, l) => sumD.plus(D(l.commissionAmount || "0")), D(0))
+            .toFixed(2)
+        : (run.totalCommission ?? "0.00")
+      : "0.00";
     const negativeCarryover =
       run?.lines
-        ?.reduce((sumD, l) => sumD.plus(D(l.carryOut || "0")), D(0))
-        .toFixed(2) ?? "0";
+        ?.reduce((sumD, l) => {
+          const carry = D(l.carryOut || "0");
+          return carry.lt(0) ? sumD.plus(carry) : sumD;
+        }, D(0))
+        .toFixed(2) ?? "0.00";
 
-    const lines = run?.lines ?? [];
+    const targetedLines = lines.filter((l) => l.targetAmount != null);
     let avgPct = 0;
     let reachedCount = 0;
-    if (lines.length > 0) {
-      const sumD = lines.reduce(
+    if (targetedLines.length > 0) {
+      const sumD = targetedLines.reduce(
         (acc, l) => acc.plus(D(l.achievementPct || "0")),
         D(0),
       );
-      avgPct = sumD.div(lines.length).toNumber();
-      reachedCount = lines.filter((l) =>
+      avgPct = sumD.div(targetedLines.length).toNumber();
+      reachedCount = targetedLines.filter((l) =>
         D(l.achievementPct || "0").gte(100),
       ).length;
     }
@@ -172,11 +189,15 @@ export default function UnifiedCommissionsHub() {
       runStatus,
       negativeCarryover,
       reachedCount,
-      totalStaffCount: lines.length || targetRows.length || employees.length,
+      totalStaffCount:
+        targetedLines.length ||
+        lines.length ||
+        assignmentRows.length ||
+        targetRows.length,
       canSelfApprove,
       payrollRunId: run?.payrollRunId ?? null,
     };
-  }, [run, targetRows, employees, me.data]);
+  }, [run, assignmentRows.length, targetRows.length, me.data]);
 
   // تحديث البيانات الحية
   const handleRefreshAll = async () => {
@@ -185,21 +206,59 @@ export default function UnifiedCommissionsHub() {
       utils.commissions.runs.get.invalidate(),
       utils.commissions.targets.grid.invalidate(),
       utils.commissions.plans.list.invalidate(),
+      utils.commissions.plans.assignmentBoard.invalidate(),
       utils.employees.list.invalidate(),
     ]);
   };
 
   const staffRosterData: StaffRosterRow[] = useMemo(() => {
-    return employees.map((emp) => ({
-      id: Number(emp.id),
-      fullName: emp.fullName || `موظف #${emp.id}`,
-      jobTitle: emp.position || "موظف مبيعات",
-      branchName: emp.branchName || "الفرع الرئيسي",
-      roleType: emp.position || "كادر مبيعات",
-      defaultSharePct: "حسب خطة العمولة المسندة",
-      status: emp.employmentStatus === "active" ? "نشط" : "غير نشط",
-    }));
-  }, [employees]);
+    const planById = new Map(plans.map((p) => [Number(p.id), p]));
+    const targetByEmpId = new Map(
+      targetRows.map((t) => [Number(t.employeeId), t]),
+    );
+    const empById = new Map(employees.map((emp) => [Number(emp.id), emp]));
+
+    const sourceRows =
+      assignmentRows.length > 0
+        ? assignmentRows
+        : targetRows.map((t) => ({
+            employeeId: t.employeeId,
+            employeeName: t.employeeName,
+            position: t.position,
+            branchName: t.branchName,
+            employmentStatus: t.employmentStatus,
+            assignment: null,
+          }));
+
+    return sourceRows.map((row) => {
+      const emp = empById.get(Number(row.employeeId));
+      const targetRow = targetByEmpId.get(Number(row.employeeId));
+      const assignedPlan = row.assignment
+        ? planById.get(Number(row.assignment.planId))
+        : null;
+      const planSummary = row.assignment
+        ? `${row.assignment.planName}${
+            assignedPlan
+              ? ` (${assignedPlan.tierMode === "TARGET_PCT" ? "نسبة هدف" : "شرائح مبيعات"} · ${assignedPlan.tiers.length} شرائح)`
+              : ""
+          }${
+            targetRow?.target ? ` — هدف الشهر: ${iqd(targetRow.target)} د.ع` : ""
+          }`
+        : targetRow?.target
+          ? `بلا خطة مسندة — هدف الشهر: ${iqd(targetRow.target)} د.ع`
+          : "بلا خطة عمولة مسندة";
+
+      return {
+        id: Number(row.employeeId),
+        fullName: row.employeeName || emp?.fullName || `موظف #${row.employeeId}`,
+        jobTitle: row.position || emp?.position || "غير محدد",
+        branchName: row.branchName || emp?.branchName || "غير مسند لفرع",
+        roleType: row.position || emp?.department || "غير محدد",
+        defaultSharePct: planSummary,
+        status: employmentStatusLabel(row.employmentStatus),
+      };
+    });
+  }, [assignmentRows, targetRows, plans, employees]);
 
   const staffRosterColumns: ColumnDef<StaffRosterRow, unknown>[] = useMemo(
     () => [
@@ -258,7 +317,7 @@ export default function UnifiedCommissionsHub() {
           <span
             className={cn(
               "inline-block rounded-full px-2 py-0.5 text-xs font-semibold",
-              row.original.status === "نشط"
+              row.original.status === "على رأس العمل"
                 ? "badge-status-active"
                 : "badge-stock-low",
             )}

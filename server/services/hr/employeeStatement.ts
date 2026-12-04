@@ -14,11 +14,13 @@
  * أثراً رجعياً، وهذا الكشف يُطبَع ويُصدَّر ويُرسَل للموظف على واتساب ⇒ رقمٌ يخالف ما
  * قبضه بيده. النواةُ تبقى تعمل: صفوفُ الأيام تشرح **كيف** حُسِب، واللقطة تحكم **بكم**.
  * ========================================================================== */
+import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, desc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import {
   attendance,
+  employeeSpotBonuses,
   employees,
   hrAttendanceSettings,
   leaveRequests,
@@ -159,9 +161,14 @@ async function loadPayrollSnapshot(
   const itemQuery = db
     .select({
       revisionNo: payrollItems.revisionNo,
+      snapshotVersion: payrollItems.snapshotVersion,
       payType: payrollItems.payType,
       hours: payrollItems.hours,
       gross: payrollItems.gross,
+      spotBonus: payrollItems.spotBonus,
+      leaveEncashment: payrollItems.leaveEncashment,
+      leaveDeduction: payrollItems.leaveDeduction,
+      suspensionDeduction: payrollItems.suspensionDeduction,
       allowances: payrollItems.allowances,
       overtime: payrollItems.overtime,
       commission: payrollItems.commission,
@@ -193,6 +200,32 @@ async function loadPayrollSnapshot(
   // موظفٌ خارج المسيّر (عُيّن بعد اعتماده مثلاً) ⇒ لا لقطة له، والاشتقاق الحيّ هو الصحيح.
   if (!item) return { snapshot: null, hasDraftRun: false };
 
+  const snapVer = Number(item.snapshotVersion ?? 2);
+  let regularGrossStr = item.gross;
+  if (snapVer < 3 && !options.lockFinancialInputs) {
+    const linkedBonuses = await db
+      .select({ amount: employeeSpotBonuses.amount })
+      .from(employeeSpotBonuses)
+      .where(
+        and(
+          eq(employeeSpotBonuses.employeeId, employeeId),
+          eq(employeeSpotBonuses.payrollRunId, Number(run.id)),
+          eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+          ne(employeeSpotBonuses.status, "CANCELLED"),
+          isNull(employeeSpotBonuses.returnedAt),
+        ),
+      );
+    const bonusSum = round2(
+      linkedBonuses.reduce((s, b) => s.plus(money(b.amount)), new Decimal(0)),
+    );
+    if (bonusSum.gt(0)) {
+      regularGrossStr = Decimal.max(
+        0,
+        round2(money(item.gross).minus(bonusSum)),
+      ).toFixed(2);
+    }
+  }
+
   return {
     hasDraftRun: false,
     snapshot: {
@@ -203,7 +236,7 @@ async function loadPayrollSnapshot(
       paidAt: run.paidAt ?? null,
       payType: item.payType,
       hours: item.hours ?? null,
-      gross: item.gross,
+      gross: regularGrossStr,
       allowances: item.allowances,
       overtime: item.overtime,
       commission: item.commission,

@@ -357,6 +357,7 @@ const EXACT_LABELS = {
   "payroll.myAdvanceDashboard": "عرض رصيد السلف والمتاح للطلب الذاتي",
   "payroll.requestMyAdvance": "تقديم طلب سلفة شهرية ذاتي",
   "payroll.approveAndDisburseAdvanceRequest": "اعتماد وصرف طلب سلفة أو قرض ذرياً",
+  "payroll.employeePayslips": "عرض قسائم رواتب الموظف",
   "delivery.fulfillment.requests.cancel": "إلغاء طلب تجهيز توصيل",
   "delivery.fulfillment.requests.candidates": "عرض المستندات المؤهلة لطلب التجهيز",
   "delivery.fulfillment.requests.list": "عرض قائمة طلبات التجهيز",

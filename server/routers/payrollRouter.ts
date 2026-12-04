@@ -5,8 +5,8 @@
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { and, eq, inArray } from "drizzle-orm";
-import { employeePenalties, employees, payrollItems, payrollRuns } from "../../drizzle/schema";
+import { and, eq } from "drizzle-orm";
+import { employeePenalties, payrollItems, payrollRuns } from "../../drizzle/schema";
 import { logAudit } from "../services/auditService";
 import { createAppNotification } from "../services/appNotificationService";
 import { actorSuffix } from "@shared/notificationActorLabel";
@@ -24,11 +24,7 @@ import { requireDb } from "../services/tx";
 import * as loanSvc from "../services/employeeLoanService";
 import { getEmployeeAdvanceCapacity } from "../services/employeeAdvanceCapacityService";
 import { baghdadToday } from "../services/businessDay";
-import {
-  activeEmployeeSalaryPaidAtSql,
-  listActivePayrollNotificationRecipients,
-} from "../services/payroll/queries";
-import { readLockedPenaltyBreakdownsTx } from "../services/payroll/penaltyRead";
+import { listActivePayrollNotificationRecipients } from "../services/payroll/queries";
 import { listHistoricalAttendanceCandidates } from "../services/hr/payrollHistoricalAttendanceCandidates";
 import { attestHistoricalAttendanceExemption } from "../services/hr/payrollHistoricalAttendanceCorrection";
 import { attestHistoricalPenalty, previewHistoricalPenaltyAttestation } from "../services/payroll/historicalPenaltyAttestation";
@@ -138,123 +134,18 @@ async function notifyPayrollUsers(
 export const payrollRouter = router({
   myPayslip: selfServiceProcedure
     .input(z.object({ runId: z.number().int().positive() }))
-    .query(async ({ ctx, input }) => {
-      const db = requireDb();
-      return db.transaction(async (tx) => {
-        const [emp] = await tx
-          .select({
-            id: employees.id,
-            firstName: employees.firstName,
-            fatherName: employees.fatherName,
-            grandfatherName: employees.grandfatherName,
-            lastName: employees.lastName,
-            position: employees.position,
-            department: employees.department,
-            branchId: employees.branchId,
-          })
-          .from(employees)
-          .where(eq(employees.userId, ctx.user.id))
-          .for("share")
-          .limit(1);
-
-        if (!emp) {
-          throw new TRPCError({
-            code: "NOT_FOUND",
-            message: appErrorMessage({
-              what: "تعذّر الوصول إلى قسيمة الراتب",
-              why: "حساب المستخدم الحالي غير مربوط بملف موظف في النظام",
-              doThis: "يرجى مراجعة مسؤول الموارد البشرية لربط حسابك بسجلك الوظيفي",
-            }),
-          });
-        }
-
-        const [run] = await tx
-          .select()
-          .from(payrollRuns)
-          .where(
-            and(
-              eq(payrollRuns.id, input.runId),
-              inArray(payrollRuns.status, ["approved", "paid"]),
-            ),
-          )
-          .for("share")
-          .limit(1);
-        if (!run) throw new TRPCError({ code: "NOT_FOUND", message: appErrorMessage({
-          what: "تعذّر عرض قسيمة الراتب", why: "لم يعد مسيّر الفترة المطلوب متاحاً",
-          doThis: "تحقّق من الفترة أو راجع الموارد البشرية لتحديد المسيّر الصحيح",
-        }) });
-
-        const [row] = await tx
-          .select({
-            id: payrollItems.id,
-            runId: payrollRuns.id,
-            period: payrollRuns.period,
-            runStatus: payrollRuns.status,
-            accrualDate: payrollRuns.accrualDate,
-            paidAt: activeEmployeeSalaryPaidAtSql(),
-            revisionNo: payrollRuns.revisionNo,
-            legalPolicyHash: payrollRuns.legalPolicyHash,
-            approvalSnapshotHash: payrollRuns.approvalSnapshotHash,
-            snapshotHash: payrollItems.snapshotHash,
-            payType: payrollItems.payType,
-            hours: payrollItems.hours,
-            gross: payrollItems.gross,
-            allowances: payrollItems.allowances,
-            overtime: payrollItems.overtime,
-            commission: payrollItems.commission,
-            deductions: payrollItems.deductions,
-            penaltySnapshotComplete: payrollItems.penaltySnapshotComplete,
-            advanceDeduction: payrollItems.advanceDeduction,
-            socialSecurityEmployee: payrollItems.socialSecurityEmployee,
-            socialSecurityEmployer: payrollItems.socialSecurityEmployer,
-            endOfServiceAccrual: payrollItems.endOfServiceAccrual,
-            incomeTax: payrollItems.incomeTax,
-            net: payrollItems.net,
-            note: payrollItems.note,
-            branchIdSnapshot: payrollItems.branchIdSnapshot,
-          })
-          .from(payrollItems)
-          .innerJoin(payrollRuns, eq(payrollItems.runId, payrollRuns.id))
-          .where(
-            and(
-              eq(payrollItems.runId, input.runId),
-              eq(payrollItems.employeeId, emp.id),
-              eq(payrollItems.revisionNo, payrollRuns.revisionNo),
-            ),
-          )
-          .limit(1);
-
-        if (!row) {
-          throw new TRPCError({
-            code: "NOT_FOUND",
-            message: appErrorMessage({
-              what: "قسيمة الراتب غير متوفرة",
-              why: "لم يُعثر على بند راتب يخصك ضمن مسيّر الرواتب المحدد",
-              doThis: "تأكد من اختيار مسيّر الفترة المعتمدة أو راجع قسم الموارد البشرية",
-            }),
-          });
-        }
-
-        const penalty = (await readLockedPenaltyBreakdownsTx(tx, [run], [Number(row.id)])).get(Number(row.id));
-        const legalSettings = (run.legalPolicySnapshot as { settings?: { socialSecurityEmployeeRate?: string | number | null } } | null)?.settings;
-        const socialSecurityEmployeeRate =
-          legalSettings?.socialSecurityEmployeeRate != null
-            ? String(legalSettings.socialSecurityEmployeeRate)
-            : null;
-        return {
-          employee: emp,
-          item: {
-            ...row,
-            socialSecurityEmployeeRate,
-            penaltyDeduction: penalty?.penaltyDeduction ?? (row.penaltySnapshotComplete ? "0.00" : null),
-            penaltyLines: penalty?.penaltyLines ?? [],
-          },
-        };
-
-      });
-    }),
+    .query(({ ctx, input }) => svc.getMyPayslip(ctx.user.id, input.runId)),
 
   myPayslips: selfServiceProcedure.query(({ ctx }) => svc.listMyPayslips(ctx.user.id)),
+
+  employeePayslips: hrRead
+    .input(z.object({ employeeId: z.number().int().positive() }))
+    .query(({ input, ctx }) =>
+      svc.listEmployeePayslips(
+        input.employeeId,
+        scopedPayrollBranch(ctx.user, true),
+      ),
+    ),
 
   myAdvanceDashboard: selfServiceProcedure.query(({ ctx }) =>
     loanSvc.getMyAdvanceDashboard(ctx.user.id),

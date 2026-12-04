@@ -352,9 +352,11 @@ export default function Payroll() {
     }
     return result;
   }, [run]);
-  const slipPayment = slip && !slip.isReversed ? activePaymentByEmployee.get(Number(slip.employeeId)) ?? null : null;
   const itemStatusLabel = (item: RunItem): string => {
     if (item.isReversed) return "معكوس";
+    if (item.payslip?.statusKey === "settled_zero_net") {
+      return item.payslip.statusLabel;
+    }
     const payment = activePaymentByEmployee.get(Number(item.employeeId)) ?? null;
     if (payment) {
       return D(payment.amount).isZero() ? "تسوية تقريب بلا صرف نقدي" : "مدفوع";
@@ -364,7 +366,6 @@ export default function Payroll() {
     }
     return run?.status === "draft" ? "مسوّدة" : "مستحق غير مدفوع";
   };
-  const slipStatusLabel = !slip ? "مسوّدة" : itemStatusLabel(slip);
 
   // بحث/فلترة محلية في جدول البنود (اسم الموظف / نوع الأجر) — البيانات كلها محمَّلة مع المسيّر.
   const [itemQ, setItemQ] = useState("");
@@ -465,54 +466,50 @@ export default function Payroll() {
     });
   };
 
-  /** تجهيز بيانات قسيمة الراتب لبند موظف محدد لعرضها أو طباعتها. */
+  /** تجهيز بيانات قسيمة الراتب لبند موظف محدد لعرضها أو طباعتها عبر PayslipDto الموحد. */
   const getPayslipData = (item: RunItem): PayslipData | null => {
     if (!run || item.isReversed) return null;
+    const dto = item.payslip;
     const payment = activePaymentByEmployee.get(Number(item.employeeId)) ?? null;
-    const statusLabel = itemStatusLabel(item);
-
     return {
       runId: run.id,
       period: run.period,
-      statusLabel,
-      employeeName: item.employeeName,
+      statusLabel: dto?.statusLabel ?? itemStatusLabel(item),
+      employeeName: dto?.employeeName ?? item.employeeName,
       employeeId: Number(item.employeeId),
-      position: item.position,
-      department: item.department,
-      branchName: item.branchIdSnapshot
-        ? (branchName.get(Number(item.branchIdSnapshot)) ?? `فرع #${item.branchIdSnapshot}`)
-        : (empBranch.get(Number(item.employeeId)) ?? null),
+      position: dto?.jobTitle ?? item.position,
+      department: dto?.department ?? item.department,
+      branchName:
+        dto?.branchName ??
+        (item.branchIdSnapshot
+          ? (branchName.get(Number(item.branchIdSnapshot)) ?? `فرع #${item.branchIdSnapshot}`)
+          : (empBranch.get(Number(item.employeeId)) ?? null)),
       revisionNo: Number(item.revisionNo),
       accrualDate: run.accrualDate,
-      legalPolicyHash: run.legalPolicyHash,
-      approvalSnapshotHash: run.approvalSnapshotHash,
-      itemSnapshotHash: item.snapshotHash,
-      payTypeLabel: payTypeLabel(item.payType),
-      baseSalary: item.payType === "monthly" ? round2(D(item.gross).minus(D(item.allowances))).toFixed(2) : null,
-      allowances: item.allowances,
-      hours: item.hours,
-      gross: item.gross,
-      overtime: item.overtime,
-      commission: item.commission,
-      deductions: item.deductions,
-      advanceDeduction: item.advanceDeduction,
-      penaltyDeduction: penaltyProjection(item).penaltyDeduction,
-      socialSecurityEmployee: item.socialSecurityEmployee,
-      incomeTax: item.incomeTax,
-      socialSecurityEmployer: item.socialSecurityEmployer,
-      endOfServiceAccrual: item.endOfServiceAccrual,
-      net: item.net,
-      note: item.note,
-      paidAt: item.id === slip?.id ? paymentYmd(slipPayment?.paymentDate) : paymentYmd(payment?.paymentDate),
-      paidAmount: payment?.amount ?? null,
+      payTypeLabel: dto?.payTypeLabel ?? payTypeLabel(item.payType),
+      baseSalary: dto ? dto.baseEarned : (item.payType === "monthly" ? round2(D(item.gross).minus(D(item.allowances))).toFixed(2) : null),
+      allowances: dto?.allowancesEarned ?? item.allowances,
+      hours: dto?.workedHours ?? item.hours,
+      gross: dto ? dto.grossEarnedTotal : item.gross,
+      overtime: dto ? "0.00" : item.overtime,
+      commission: dto ? "0.00" : item.commission,
+      deductions: dto?.totalDeductionsAndAdvances ?? item.deductions,
+      advanceDeduction: dto?.advanceDeductionAmount ?? item.advanceDeduction,
+      penaltyDeduction: dto ? (dto.penaltyDeductionKnown ? dto.penaltyDeductionAmount : null) : penaltyProjection(item).penaltyDeduction,
+      socialSecurityEmployee: dto?.socialSecurityEmployee ?? item.socialSecurityEmployee,
+      incomeTax: dto?.incomeTax ?? item.incomeTax,
+      net: dto?.accountingNet ?? item.net,
+      note: dto?.note ?? item.note,
+      paidAt: dto?.paidAt ?? paymentYmd(payment?.paymentDate),
+      paidAmount: dto?.paidAt ? dto.netPaidAmount : (payment?.amount ?? null),
       entitlementSettled: payment?.entitlementSettled ?? null,
-      signedDifference: payment?.signedDifference ?? null,
+      signedDifference: dto?.paidAt ? dto.cashRoundingDiff : (payment?.signedDifference ?? null),
       settlementClassification: payment?.classification ?? null,
       settlementEventId: payment?.eventId ?? null,
       settlementEvidenceVersion: payment?.evidenceVersion ?? null,
       paymentMethod: payment ? (paymentMethodTerm(payment.paymentMethod)?.prose ?? payment.paymentMethod) : null,
-      paymentReference: payment?.referenceNumber ?? null,
-      receiptId: payment?.receiptId ?? null,
+      paymentReference: dto?.paymentReference ?? payment?.referenceNumber ?? null,
+      receiptId: dto?.receiptId ?? payment?.receiptId ?? null,
     };
   };
 
@@ -1158,12 +1155,6 @@ export default function Payroll() {
       <PayrollSlipPreviewDialog
         slip={slip}
         period={run?.period}
-        slipStatusLabel={slipStatusLabel}
-        slipReceiptMeta={
-          slipPayment
-            ? `REC-${slipPayment.receiptId} · ${paymentYmd(slipPayment.paymentDate) ?? "—"}`
-            : null
-        }
         onClose={() => setSlip(null)}
         onPrint={() => {
           const data = slip ? getPayslipData(slip) : null;

@@ -112,21 +112,27 @@ function repaymentPrint(
   });
 }
 
-export function EmployeeAdvanceRepaymentPanel() {
+export function EmployeeAdvanceRepaymentPanel({
+  employeeId,
+}: {
+  employeeId?: number;
+} = {}) {
   const { can } = useCatalogPeopleOperationAccess();
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
   const owner = me.data?.isOwner === true;
   const advancesQ = trpc.payroll.advancesList.useQuery(
-    { status: "ACTIVE" },
+    employeeId != null ? { status: "ACTIVE", employeeId } : { status: "ACTIVE" },
     { enabled: can("payroll.advancesList") },
   );
-  const requestsQ = trpc.payroll.advanceRepaymentRequests.useQuery(undefined, {
-    enabled: can("payroll.advanceRepaymentRequests"),
-  });
-  const ledgerQ = trpc.payroll.advanceRepaymentLedger.useQuery(undefined, {
-    enabled: can("payroll.advanceRepaymentLedger"),
-  });
+  const requestsQ = trpc.payroll.advanceRepaymentRequests.useQuery(
+    employeeId != null ? { employeeId } : undefined,
+    { enabled: can("payroll.advanceRepaymentRequests") },
+  );
+  const ledgerQ = trpc.payroll.advanceRepaymentLedger.useQuery(
+    employeeId != null ? { employeeId } : undefined,
+    { enabled: can("payroll.advanceRepaymentLedger") },
+  );
   const [dialog, setDialog] = useState<
     { kind: "REPAYMENT" } | { kind: "RETURN"; request: RepaymentRequestRow } | null
   >(null);

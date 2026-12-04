@@ -1,6 +1,8 @@
 // قراءة مسيّرات الرواتب: قائمة المسيّرات ومسيّر واحد ببنوده (مع بيانات الموظف المعروضة).
 import Decimal from "decimal.js";
+import { TRPCError } from "@trpc/server";
 import { and, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { appErrorMessage } from "@shared/errors";
 import { fullEmployeeName } from "@shared/hr";
 import {
   accountingEntries,
@@ -18,9 +20,16 @@ import { requireDb } from "../tx";
 import { money, round2, toDateStr, toDbMoney } from "../money";
 import { readLockedPenaltyBreakdownsTx } from "./penaltyRead";
 import {
+  buildPayslipDtosForRunTx,
+  buildPayslipDtoTx,
+  listEmployeePayslips,
+} from "./payslipDto";
+import {
   assertSalaryReceiptEvidence,
   readSalarySettlementEvidence,
 } from "./settlementEvidence";
+
+export { listEmployeePayslips };
 
 /**
  * وقت آخر دفعة راتب فعالة لبند الموظف في مراجعة المسيّر الحالية.
@@ -377,6 +386,7 @@ export async function getRun(id: number) {
         .map((event) => Number(event.reversalOfId)),
     );
     const penaltyBreakdowns = await readLockedPenaltyBreakdownsTx(tx, [run], items.map((item) => Number(item.id)));
+    const payslipByItemId = await buildPayslipDtosForRunTx(tx, { runId: id });
     const activeRevision = Number(run.revisionNo);
     const reversedSourceKeys = new Set(
       accountingEvents
@@ -411,6 +421,7 @@ export async function getRun(id: number) {
           penalty?.penaltyDeduction ??
           (it.penaltySnapshotComplete ? "0.00" : null),
         penaltyLines: penalty?.penaltyLines ?? [],
+        payslip: payslipByItemId.get(Number(it.id))!,
       };
     });
     const activeItems = mappedItems.filter((it) => !it.isReversed);
@@ -709,6 +720,145 @@ export async function getPayrollFinancialLedger(input?: { period?: string }) {
   });
 }
 
+export async function getMyPayslip(userId: number, runId: number) {
+  const db = requireDb();
+  return db.transaction(async (tx) => {
+    const [emp] = await tx
+      .select({
+        id: employees.id,
+        firstName: employees.firstName,
+        fatherName: employees.fatherName,
+        grandfatherName: employees.grandfatherName,
+        lastName: employees.lastName,
+        position: employees.position,
+        department: employees.department,
+        branchId: employees.branchId,
+      })
+      .from(employees)
+      .where(eq(employees.userId, userId))
+      .for("share")
+      .limit(1);
+
+    if (!emp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر الوصول إلى قسيمة الراتب",
+          why: "حساب المستخدم الحالي غير مربوط بملف موظف في النظام",
+          doThis: "يرجى مراجعة مسؤول الموارد البشرية لربط حسابك بسجلك الوظيفي",
+        }),
+      });
+    }
+
+    const [run] = await tx
+      .select()
+      .from(payrollRuns)
+      .where(
+        and(
+          eq(payrollRuns.id, runId),
+          inArray(payrollRuns.status, ["approved", "paid"]),
+        ),
+      )
+      .for("share")
+      .limit(1);
+    if (!run) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر عرض قسيمة الراتب",
+          why: "لم يعد مسيّر الفترة المطلوب متاحاً",
+          doThis: "تحقّق من الفترة أو راجع الموارد البشرية لتحديد المسيّر الصحيح",
+        }),
+      });
+    }
+
+    const [row] = await tx
+      .select({
+        id: payrollItems.id,
+        runId: payrollRuns.id,
+        period: payrollRuns.period,
+        runStatus: payrollRuns.status,
+        accrualDate: payrollRuns.accrualDate,
+        paidAt: activeEmployeeSalaryPaidAtSql(),
+        revisionNo: payrollRuns.revisionNo,
+        legalPolicyHash: payrollRuns.legalPolicyHash,
+        approvalSnapshotHash: payrollRuns.approvalSnapshotHash,
+        snapshotHash: payrollItems.snapshotHash,
+        payType: payrollItems.payType,
+        hours: payrollItems.hours,
+        gross: payrollItems.gross,
+        allowances: payrollItems.allowances,
+        overtime: payrollItems.overtime,
+        commission: payrollItems.commission,
+        deductions: payrollItems.deductions,
+        penaltySnapshotComplete: payrollItems.penaltySnapshotComplete,
+        advanceDeduction: payrollItems.advanceDeduction,
+        socialSecurityEmployee: payrollItems.socialSecurityEmployee,
+        socialSecurityEmployer: payrollItems.socialSecurityEmployer,
+        endOfServiceAccrual: payrollItems.endOfServiceAccrual,
+        incomeTax: payrollItems.incomeTax,
+        net: payrollItems.net,
+        note: payrollItems.note,
+        branchIdSnapshot: payrollItems.branchIdSnapshot,
+      })
+      .from(payrollItems)
+      .innerJoin(payrollRuns, eq(payrollItems.runId, payrollRuns.id))
+      .where(
+        and(
+          eq(payrollItems.runId, runId),
+          eq(payrollItems.employeeId, emp.id),
+          eq(payrollItems.revisionNo, payrollRuns.revisionNo),
+        ),
+      )
+      .limit(1);
+
+    if (!row) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "قسيمة الراتب غير متوفرة",
+          why: "لم يُعثر على بند راتب يخصك ضمن مسيّر الرواتب المحدد",
+          doThis: "تأكد من اختيار مسيّر الفترة المعتمدة أو راجع قسم الموارد البشرية",
+        }),
+      });
+    }
+
+    const payslip = await buildPayslipDtoTx(tx, {
+      runId,
+      employeeId: Number(emp.id),
+    });
+    if (payslip.isReversed) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "قسيمة الراتب غير متوفرة",
+          why: "عُكس استحقاق هذا البند في مسيّر الرواتب المحدد",
+          doThis: "راجع قسم الموارد البشرية للاطلاع على البند المحدّث",
+        }),
+      });
+    }
+
+    return {
+      employee: emp,
+      item: {
+        ...row,
+        socialSecurityEmployeeRate: payslip.socialSecurityEmployeeRate,
+        penaltyDeduction: payslip.penaltyDeductionKnown
+          ? payslip.penaltyDeductionAmount
+          : null,
+        penaltyLines: payslip.penaltyLines.map((pl) => ({
+          penaltyId: pl.penaltyId,
+          decisionNumber: pl.decisionNumber,
+          decisionDate: pl.decisionDate ?? "",
+          amount: pl.amount,
+        })),
+        settledZeroNetAt: payslip.settledZeroNetAt,
+      },
+      payslip,
+    };
+  });
+}
+
 export async function listMyPayslips(userId: number) {
   const db = requireDb();
   const [emp] = await db
@@ -717,13 +867,16 @@ export async function listMyPayslips(userId: number) {
     .where(eq(employees.userId, userId))
     .limit(1);
   if (!emp) return [];
-  return db
+  const rows = await db
     .select({
       runId: payrollRuns.id,
       period: payrollRuns.period,
       runStatus: payrollRuns.status,
       accrualDate: payrollRuns.accrualDate,
       net: payrollItems.net,
+      advanceDeduction: payrollItems.advanceDeduction,
+      runPaidAt: payrollRuns.paidAt,
+      runApprovedAt: payrollRuns.approvedAt,
       paidAt: activeEmployeeSalaryPaidAtSql(),
     })
     .from(payrollItems)
@@ -749,6 +902,25 @@ export async function listMyPayslips(userId: number) {
     )
     .orderBy(desc(payrollRuns.period), desc(payrollRuns.id))
     .limit(24);
+
+  return rows.map((r) => {
+    const isZeroNet = money(r.net).isZero();
+    const settledZeroNetAt =
+      isZeroNet && r.runStatus === "paid"
+        ? (r.runPaidAt ?? r.runApprovedAt ?? null)
+        : null;
+    return {
+      runId: r.runId,
+      period: r.period,
+      runStatus: r.runStatus,
+      accrualDate: r.accrualDate,
+      net: r.net,
+      paidAt: r.paidAt ?? settledZeroNetAt,
+      settledZeroNetAt,
+      settledByAdvancesFully:
+        settledZeroNetAt != null && money(r.advanceDeduction).gt(0),
+    };
+  });
 }
 
 /**

@@ -50,6 +50,12 @@ vi.mock("@/components/hr/EmployeeDocumentsTab", () => ({ EmployeeDocumentsTab: (
 vi.mock("@/components/hr/EmployeeContractsTab", () => ({ EmployeeContractsTab: () => null }));
 vi.mock("@/components/hr/EmployeeCustodyTab", () => ({ EmployeeCustodyTab: () => null }));
 vi.mock("@/components/hr/EmployeePenaltiesTab", () => ({ EmployeePenaltiesTab: () => null }));
+vi.mock("@/components/hr/EmployeeCompensationHubTab", () => ({
+  EmployeeCompensationHubTab: () => null,
+}));
+vi.mock("@/components/hr/EmployeeTransfersPanel", () => ({
+  EmployeeTransfersPanel: () => null,
+}));
 vi.mock("@/components/hr/EmployeeEnterpriseOperationsTab", () => ({
   EmployeeEnterpriseOperationsTab: () => null,
 }));

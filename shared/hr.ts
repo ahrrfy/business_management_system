@@ -580,5 +580,124 @@ export const PENALTY_TYPE_LABELS: Readonly<Record<string, string>> = {
   DISMISSAL: "فصل انضباطي (تاريخي)",
 };
 
+/* ===== عقد قسيمة الراتب الموحّد (PayslipDto — الخادم والعميل والطباعة) ===== */
+
+export interface PayslipSpotBonusLine {
+  id: number;
+  decisionRef: string | null;
+  reason: string;
+  amount: string;
+}
+
+export interface PayslipPenaltyLine {
+  penaltyId: number;
+  decisionNumber: string;
+  decisionDate: string | null;
+  penaltyType: string | null;
+  reason: string | null;
+  amount: string;
+  remainingAfter: string | null;
+}
+
+export interface PayslipAdvanceLine {
+  advanceId: number;
+  sourceType:
+    | "SALARY_ADVANCE"
+    | "INSTALLMENT_LOAN"
+    | "OTHER_DEDUCTION"
+    | "LEGACY_UNCLASSIFIED";
+  label: string;
+  voucherNumber: string | null;
+  installmentsCount: number;
+  installmentIndex: number | null;
+  previousBalance: string;
+  deductedNow: string;
+  remainingBalance: string;
+  carryoverAmount: string;
+  carryoverNote: string | null;
+}
+
+export interface PayslipPriorDirectPayoutLine {
+  kind: "SPOT_BONUS" | "LEAVE_ENCASHMENT";
+  voucherNumber: string | null;
+  referenceNumber: string | null;
+  amount: string;
+  reason: string;
+  paidAt: string;
+}
+
+export type PayslipStatusKey =
+  | "draft"
+  | "approved"
+  | "paid"
+  | "settled_zero_net"
+  | "reversed"
+  | "cancelled";
+
+export interface PayslipDto {
+  runId: number;
+  itemId: number;
+  revisionNo: number;
+  snapshotVersion: number;
+  period: string;
+  accrualDate: string | null;
+  runStatus: "draft" | "approved" | "paid" | "cancelled";
+  isReversed: boolean;
+  statusKey: PayslipStatusKey;
+  statusLabel: string;
+  employeeId: number;
+  employeeName: string;
+  branchId: number | null;
+  branchName: string | null;
+  department: string | null;
+  jobTitle: string | null;
+  payType: "monthly" | "hourly";
+  payTypeLabel: string;
+  contractSalary: string;
+  contractAllowances: string;
+  workedHours: string | null;
+  workedDays: number | null;
+  scheduledDays: number | null;
+  overtimeHours: string | null;
+
+  baseEarned: string;
+  allowancesEarned: string;
+  overtimeAmount: string;
+  spotBonusAmount: string;
+  spotBonusLines: PayslipSpotBonusLine[];
+  leaveEncashmentAmount: string;
+  commissionAmount: string;
+  grossEarnedTotal: string;
+
+  leaveDeductionAmount: string;
+  suspensionDeductionAmount: string;
+  manualWageReductionAmount: string;
+  socialSecurityEmployee: string;
+  socialSecurityEmployeeRate: string | null;
+  incomeTax: string;
+  penaltyDeductionAmount: string;
+  penaltyDeductionKnown: boolean;
+  penaltyLines: PayslipPenaltyLine[];
+  advanceDeductionAmount: string;
+  advanceLines: PayslipAdvanceLine[];
+  totalDeductionsAndAdvances: string;
+
+  accountingNet: string;
+  cashRoundingDiff: string;
+  netPaidAmount: string;
+  tafqitWords: string;
+  paymentMethod: "CASH" | "CARD" | "TRANSFER" | "WALLET" | null;
+  cashBucket: "TREASURY" | "DRAWER" | null;
+  paymentReference: string | null;
+  receiptId: number | null;
+  paidAt: string | null;
+  settledZeroNetAt: string | null;
+  settledByAdvancesFully: boolean;
+  note: string | null;
+
+  priorDirectPayouts: PayslipPriorDirectPayoutLine[];
+}
+
+
 
 

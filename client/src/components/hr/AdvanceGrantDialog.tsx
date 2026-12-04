@@ -32,6 +32,7 @@ export interface AdvanceGrantDialogProps {
   onDone: () => void;
   defaultEmployeeId?: number | null;
   lockedEmployeeId?: number | null;
+  defaultBranchId?: number | null;
 }
 
 export function AdvanceGrantDialog({

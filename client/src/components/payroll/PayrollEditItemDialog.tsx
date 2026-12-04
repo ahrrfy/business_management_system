@@ -9,10 +9,15 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { EmpAvatar, iqd } from "@/lib/hr/ui";
+import { iqd } from "@/lib/hr/ui";
 import { D, moneyInput, round2 } from "@/lib/money";
 import type { RouterOutputs } from "@/lib/trpc";
-import type { PayrollPenaltyProjection } from "@/lib/payrollPayslipBreakdown";
+import {
+  normalizeToPayslipDto,
+  type PayrollPenaltyProjection,
+  type PayslipDto,
+} from "@/lib/payrollPayslipBreakdown";
+import { PayslipDocument } from "@/components/payroll/PayslipDocument";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { Printer } from "lucide-react";
 
@@ -160,8 +165,6 @@ export function PayrollEditItemDialog({
 export interface PayrollSlipPreviewDialogProps {
   slip: PayrollRunItemRow | null;
   period: string | null | undefined;
-  slipStatusLabel: string;
-  slipReceiptMeta: string | null;
   onClose: () => void;
   onPrint: () => void;
 }
@@ -169,191 +172,49 @@ export interface PayrollSlipPreviewDialogProps {
 export function PayrollSlipPreviewDialog({
   slip,
   period,
-  slipStatusLabel,
-  slipReceiptMeta,
   onClose,
   onPrint,
 }: PayrollSlipPreviewDialogProps) {
-  const penalty = slip as (PayrollRunItemRow & PayrollPenaltyProjection) | null;
+  const dto: PayslipDto | null = slip
+    ? (slip as { payslip?: PayslipDto }).payslip ??
+      normalizeToPayslipDto({
+        employee: {
+          id: Number(slip.employeeId),
+          firstName: slip.employeeName,
+          position: slip.position,
+          department: slip.department,
+        },
+        item: {
+          id: Number(slip.id),
+          runId: Number(slip.runId),
+          period: period ?? "",
+          runStatus: "approved",
+          revisionNo: Number(slip.revisionNo),
+          payType: slip.payType,
+          hours: slip.hours,
+          gross: slip.gross,
+          allowances: slip.allowances,
+          overtime: slip.overtime,
+          commission: slip.commission,
+          deductions: slip.deductions,
+          advanceDeduction: slip.advanceDeduction,
+          penaltyDeduction: (slip as PayrollPenaltyProjection).penaltyDeduction,
+          penaltyLines: (slip as PayrollPenaltyProjection).penaltyLines,
+          socialSecurityEmployee: slip.socialSecurityEmployee,
+          incomeTax: slip.incomeTax,
+          net: slip.net,
+          note: slip.note,
+        },
+      })
+    : null;
+
   return (
     <Dialog open={!!slip} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-3xl max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>قسيمة راتب — {period}</DialogTitle>
+          <DialogTitle>ورقة دفع راتب الموظف — {dto?.period ?? period}</DialogTitle>
         </DialogHeader>
-        {slip && (
-          <div>
-            <div className="flex items-center gap-3 pb-3 border-b">
-              <EmpAvatar
-                name={slip.employeeName}
-                color={slip.colorTag}
-                photoUrl={slip.photoUrl}
-                sizePx={44}
-              />
-              <div className="flex-1">
-                <div className="font-bold">{slip.employeeName}</div>
-                <div className="text-xs text-muted-foreground">
-                  {[slip.position, slip.department].filter(Boolean).join(" · ") || "—"}
-                </div>
-              </div>
-              <div className="text-xs text-muted-foreground" dir="ltr">
-                #{slip.employeeId}
-              </div>
-            </div>
-            <div className="py-3 space-y-2 text-sm">
-              {slip.payType === "hourly" && (
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">ساعات العمل</span>
-                  <span className="tabular-nums">{slip.hours ?? "0"} ساعة</span>
-                </div>
-              )}
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">
-                  {slip.payType === "monthly" ? "الراتب الأساسي" : "أجر الساعات"}
-                </span>
-                <span className="tabular-nums" dir="ltr">
-                  {iqd(
-                    slip.payType === "monthly"
-                      ? round2(D(slip.gross).minus(D(slip.allowances))).toFixed(2)
-                      : slip.gross,
-                  )}
-                </span>
-              </div>
-              {slip.payType === "monthly" && (
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">البدلات</span>
-                  <span className="tabular-nums" dir="ltr">
-                    {iqd(slip.allowances)}
-                  </span>
-                </div>
-              )}
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">العمل الإضافي</span>
-                <span className="tabular-nums text-money-positive" dir="ltr">
-                  +{iqd(slip.overtime)}
-                </span>
-              </div>
-              {D(slip.commission).gt(0) && (
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">
-                    عمولة المبيعات (تشغيلة {period})
-                  </span>
-                  <span className="tabular-nums text-money-positive" dir="ltr">
-                    +{iqd(slip.commission)}
-                  </span>
-                </div>
-              )}
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">إجمالي الاستقطاعات</span>
-                <span className="tabular-nums text-money-negative" dir="ltr">
-                  −{iqd(slip.deductions)}
-                </span>
-              </div>
-              {D(slip.advanceDeduction || 0).gt(0) && (
-                <div className="flex justify-between text-xs">
-                  <span className="text-muted-foreground ps-3">منها استقطاع سلفة</span>
-                  <span className="tabular-nums text-money-negative" dir="ltr">
-                    −{iqd(slip.advanceDeduction)}
-                  </span>
-                </div>
-              )}
-              {D(penalty?.penaltyDeduction ?? 0).gt(0) && (
-                <div className="flex justify-between text-xs">
-                  <span className="text-muted-foreground ps-3">منها عقوبات انضباطية</span>
-                  <span className="tabular-nums text-money-negative" dir="ltr">
-                    −{iqd(penalty!.penaltyDeduction!)}
-                  </span>
-                </div>
-              )}
-              {penalty?.penaltyDeduction != null &&
-                penalty.penaltyLines?.map((line) => (
-                  <div key={line.penaltyId} className="flex justify-between text-xs">
-                    <span className="text-muted-foreground ps-6">
-                      منها قرار {line.decisionNumber}
-                    </span>
-                    <span className="tabular-nums" dir="ltr">
-                      {iqd(line.amount)}
-                    </span>
-                  </div>
-                ))}
-              {penalty?.penaltyDeduction == null && (
-                <p className="text-xs text-muted-foreground">
-                  تفصيل العقوبات لهذا المسير غير موثّق.
-                </p>
-              )}
-              {D(slip.socialSecurityEmployee || 0).gt(0) && (
-                <div className="flex justify-between text-xs">
-                  <span className="text-muted-foreground ps-3">
-                    منها ضمان اجتماعي (حصّة الموظف)
-                  </span>
-                  <span className="tabular-nums text-money-negative" dir="ltr">
-                    −{iqd(slip.socialSecurityEmployee)}
-                  </span>
-                </div>
-              )}
-              {D(slip.incomeTax || 0).gt(0) && (
-                <div className="flex justify-between text-xs">
-                  <span className="text-muted-foreground ps-3">
-                    منها ضريبة دخل مستقطعة
-                  </span>
-                  <span className="tabular-nums text-money-negative" dir="ltr">
-                    −{iqd(slip.incomeTax)}
-                  </span>
-                </div>
-              )}
-              {slip.note && (
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">ملاحظة</span>
-                  <span>{slip.note}</span>
-                </div>
-              )}
-            </div>
-            <div className="flex justify-between items-center py-3 border-t-2">
-              <span className="font-bold">الصافي المستحق</span>
-              <span
-                className="text-xl font-bold text-money-positive tabular-nums"
-                dir="ltr"
-              >
-                {iqd(slip.net)}
-              </span>
-            </div>
-            <div className="flex flex-wrap justify-between gap-2 text-xs">
-              <span className="text-muted-foreground">حالة الصرف الفردي</span>
-              <span className="font-medium">
-                {slipStatusLabel}
-                {slipReceiptMeta ? ` · ${slipReceiptMeta}` : ""}
-              </span>
-            </div>
-            {(D(slip.socialSecurityEmployer || 0).gt(0) ||
-              D(slip.endOfServiceAccrual || 0).gt(0)) && (
-              <div className="pt-2 space-y-1.5 text-xs border-t">
-                <div className="font-medium text-muted-foreground">
-                  التزامات على الشركة (لا تُخصَم من الموظف)
-                </div>
-                {D(slip.socialSecurityEmployer || 0).gt(0) && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">
-                      ضمان اجتماعي — حصّة رب العمل
-                    </span>
-                    <span className="tabular-nums" dir="ltr">
-                      {iqd(slip.socialSecurityEmployer)}
-                    </span>
-                  </div>
-                )}
-                {D(slip.endOfServiceAccrual || 0).gt(0) && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">
-                      استحقاق نهاية الخدمة (متراكم هذا الشهر)
-                    </span>
-                    <span className="tabular-nums" dir="ltr">
-                      {iqd(slip.endOfServiceAccrual)}
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+        {dto && <PayslipDocument dto={dto} />}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             إغلاق
