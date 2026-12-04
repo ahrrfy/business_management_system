@@ -18,6 +18,7 @@ import {
   approvePayrollAccrualTx,
   reopenPayrollAccrualTx,
   verifyApprovalSnapshotIfPresentTx,
+  type CarryOverUncoveredAdvanceInput,
 } from "./obligations";
 import { logAuditTx } from "../auditService";
 import { money } from "../money";
@@ -82,8 +83,26 @@ async function currentPayrollSourceRead<T>(read: PromiseLike<T>): Promise<T> {
 export async function approveRun(
   id: number,
   actor: Actor,
-  options?: { confirmedZeroAttendanceEmployeeIds?: number[] },
+  options?: {
+    confirmedZeroAttendanceEmployeeIds?: number[];
+    carryOverUncoveredAdvances?: CarryOverUncoveredAdvanceInput[];
+  },
 ) {
+  if (options?.carryOverUncoveredAdvances && options.carryOverUncoveredAdvances.length > 0) {
+    for (const co of options.carryOverUncoveredAdvances) {
+      const note = co.statementNote?.trim() ?? "";
+      if (note.length < 10 || note.length > 255) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "بيان ترحيل عجز السلفة غير مستوفٍ",
+            why: `يجب أن يتراوح طول البيان التوثيقي بين 10 و255 حرفاً (الحالي ${note.length})`,
+            doThis: "أدخل بياناً واضحاً لا يقل عن 10 أحرف لكل سلفة غير مغطاة",
+          }),
+        });
+      }
+    }
+  }
   const replayed = await withTx(async (tx) => {
     const [preview] = await tx
       .select()
@@ -535,7 +554,9 @@ export async function approveRun(
       run: runToApprove,
       items,
       actorUserId: actor.userId,
+      actorIsOwner: true,
       approvedAt: new Date(),
+      carryOverUncoveredAdvances: options?.carryOverUncoveredAdvances,
     });
     return false;
   });

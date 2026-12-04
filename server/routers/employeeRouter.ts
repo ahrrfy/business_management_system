@@ -76,6 +76,7 @@ const employeeInput = z.object({
   branchId: z.number().int().positive().nullish(),
   managerId: z.number().int().positive().nullish(), applicantId: z.number().int().positive().nullish(),
   payType: z.enum(PAY_TYPE_KEYS).default("monthly"),
+  preferredPayoutMethod: z.enum(["CASH", "CARD", "TRANSFER", "WALLET"]).optional(),
   salary: moneyStrOpt,
   allowances: moneyStrOpt,
   dayRates: z.record(z.string(), z.number()).nullish(),

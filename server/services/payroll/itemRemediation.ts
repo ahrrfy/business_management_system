@@ -34,12 +34,18 @@ import {
   type PostingSourceComponents,
 } from "../accounting/postingEngine";
 import { type Actor, withTx } from "../tx";
-import { payrollAccrualPosting, postPayrollAccountingEvent } from "./accounting";
+import {
+  payrollAccrualPosting,
+  postPayrollAccountingEvent,
+  type InterbranchAdvanceSplit,
+} from "./accounting";
 import { payrollBreakdown, recomputeRunTotals } from "./helpers";
 import {
   buildPayrollItemSnapshotHash,
+  readItemInterbranchAccrualEventsTx,
   refreshPayrollRunApprovalSnapshotTx,
   reverseAdvanceSettlementsTx,
+  reverseItemInterbranchAccrualEventsTx,
   verifyApprovalSnapshotIfPresentTx,
 } from "./obligations";
 import {
@@ -222,9 +228,19 @@ export async function resolveCashReturnLockSpecTx(
 
 function buildReceivableReversalPosting(
   breakdown: ReturnType<typeof payrollBreakdown>,
+  interbranch?: InterbranchAdvanceSplit,
 ) {
+  const localAdvance = interbranch
+    ? round2(interbranch.localAdvance)
+    : breakdown.advance;
+  const crossBranchTotal = interbranch
+    ? round2(interbranch.crossBranchTotal)
+    : money(0);
   const debits: Partial<Record<AccountRole, Decimal>> = {
-    EMPLOYEE_ADVANCES: round2(breakdown.net.plus(breakdown.advance)),
+    EMPLOYEE_ADVANCES: round2(breakdown.net.plus(localAdvance)),
+    ...(crossBranchTotal.gt(0)
+      ? { INTERBRANCH_CLEARING: crossBranchTotal }
+      : {}),
   };
   if (breakdown.incomeTax.gt(0)) {
     debits.PAYROLL_TAX_PAYABLE = breakdown.incomeTax;
@@ -667,6 +683,14 @@ export async function reversePayrollItemTx(
     originalAccrualEvent = accrualEv;
   }
 
+  const ibInfo = await readItemInterbranchAccrualEventsTx(
+    tx,
+    Number(run.id),
+    revisionNo,
+    Number(item.id),
+    breakdown.advance,
+  );
+
   let effectiveMode: PaidPayrollItemReversalMode | "UNPAID_ACCRUAL_REVERSAL";
   let salaryReturnEventId: number | null = null;
   let returnReceiptId: number | null = null;
@@ -677,7 +701,7 @@ export async function reversePayrollItemTx(
     // Unpaid approved item (or zero-net item)
     effectiveMode = "UNPAID_ACCRUAL_REVERSAL";
     if (breakdown.expenseTotal.gt(0) && originalAccrualEvent) {
-      const posting = payrollAccrualPosting(breakdown, true);
+      const posting = payrollAccrualPosting(breakdown, true, ibInfo.split);
       const revEvent = await postPayrollAccountingEvent(tx, {
         runId: Number(run.id),
         branchId,
@@ -699,6 +723,18 @@ export async function reversePayrollItemTx(
         notes: `عكس استحقاق بند راتب غير مدفوع — مسيّر ${run.period} — موظف #${item.employeeId} — ${reason}`,
       });
       accrualReversalEventId = revEvent.eventId;
+      await reverseItemInterbranchAccrualEventsTx(tx, {
+        runId: Number(run.id),
+        revisionNo,
+        itemId: Number(item.id),
+        employeeId: Number(item.employeeId),
+        period: run.period,
+        itemSnapshotHash: item.snapshotHash,
+        occurredAt: accrualOccurredAt,
+        actorUserId: actor.userId,
+        ibEvents: ibInfo.ibEvents,
+        modeNote: "عكس بند غير مدفوع",
+      });
     }
 
     await reverseAdvanceSettlementsTx(tx, {
@@ -745,7 +781,7 @@ export async function reversePayrollItemTx(
     returnReceiptId = returnRes.receiptId ?? null;
 
     if (breakdown.expenseTotal.gt(0) && originalAccrualEvent) {
-      const posting = payrollAccrualPosting(breakdown, true);
+      const posting = payrollAccrualPosting(breakdown, true, ibInfo.split);
       const revEvent = await postPayrollAccountingEvent(tx, {
         runId: Number(run.id),
         branchId,
@@ -768,6 +804,18 @@ export async function reversePayrollItemTx(
         notes: `عكس استحقاق بند راتب بعد إرجاع النقد — مسيّر ${run.period} — موظف #${item.employeeId} — ${reason}`,
       });
       accrualReversalEventId = revEvent.eventId;
+      await reverseItemInterbranchAccrualEventsTx(tx, {
+        runId: Number(run.id),
+        revisionNo,
+        itemId: Number(item.id),
+        employeeId: Number(item.employeeId),
+        period: run.period,
+        itemSnapshotHash: item.snapshotHash,
+        occurredAt: accrualOccurredAt,
+        actorUserId: actor.userId,
+        ibEvents: ibInfo.ibEvents,
+        modeNote: "إرجاع النقد",
+      });
     }
 
     await reverseAdvanceSettlementsTx(tx, {
@@ -806,7 +854,7 @@ export async function reversePayrollItemTx(
     }
 
     if (breakdown.expenseTotal.gt(0) && originalAccrualEvent) {
-      const posting = buildReceivableReversalPosting(breakdown);
+      const posting = buildReceivableReversalPosting(breakdown, ibInfo.split);
       const revEvent = await postPayrollAccountingEvent(tx, {
         runId: Number(run.id),
         branchId,
@@ -830,6 +878,18 @@ export async function reversePayrollItemTx(
         notes: `تحويل راتب مدفوع إلى ذمة موظف — مسيّر ${run.period} — موظف #${item.employeeId} — ${reason}`,
       });
       accrualReversalEventId = revEvent.eventId;
+      await reverseItemInterbranchAccrualEventsTx(tx, {
+        runId: Number(run.id),
+        revisionNo,
+        itemId: Number(item.id),
+        employeeId: Number(item.employeeId),
+        period: run.period,
+        itemSnapshotHash: item.snapshotHash,
+        occurredAt: accrualOccurredAt,
+        actorUserId: actor.userId,
+        ibEvents: ibInfo.ibEvents,
+        modeNote: "تحويل الراتب إلى ذمة",
+      });
     }
 
     await reverseAdvanceSettlementsTx(tx, {

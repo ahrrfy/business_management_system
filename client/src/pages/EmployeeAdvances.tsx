@@ -29,7 +29,7 @@ import {
   type PermissionMap,
   type RoleKey,
 } from "@shared/permissions";
-import { Check, HandCoins, Wallet, X } from "lucide-react";
+import { Check, CalendarClock, HandCoins, Wallet, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   AdvanceDisburseDialog,
@@ -37,6 +37,10 @@ import {
 } from "@/components/hr/AdvanceDisburseDialog";
 import { AdvanceGrantDialog } from "@/components/hr/AdvanceGrantDialog";
 import { AdvanceWorkflowStepper } from "@/components/hr/AdvanceWorkflowStepper";
+import {
+  DeferLoanInstallmentDialog,
+  type DeferLoanInstallmentTarget,
+} from "@/components/hr/DeferLoanInstallmentDialog";
 import {
   ExpiredAdvanceRemediationDialog,
   type ExpiredAdvanceTarget,
@@ -204,6 +208,10 @@ function advanceClassificationLabel(row: AdvanceRow): string {
       ? `ذمة أخرى — الاستقطاع المعتمد ${iqd(row.monthlyDeduction)}`
       : "ذمة أخرى — وفق الاستقطاع المعتمد";
   }
+  if (row.sourceType === "INSTALLMENT_LOAN") {
+    const base = `قرض مقسّط (${row.installmentsCount ?? "—"} شهر) — القسط ${iqd(row.monthlyDeduction ?? 0)}`;
+    return row.deferredForPeriod ? `${base} · مؤجل لشهر ${row.deferredForPeriod}` : base;
+  }
   return row.payrollPeriod
     ? `سلفة راتبية — شهر الخصم ${row.payrollPeriod}`
     : "سلفة راتبية — شهر الخصم غير محدد";
@@ -259,6 +267,8 @@ export default function EmployeeAdvances() {
     useState<AdvanceDisburseTarget | null>(null);
   const [expiredTarget, setExpiredTarget] =
     useState<ExpiredAdvanceTarget | null>(null);
+  const [deferTarget, setDeferTarget] =
+    useState<DeferLoanInstallmentTarget | null>(null);
 
   const empOpts = trpc.employees.formOptions.useQuery(undefined, {
     enabled: can("employees.formOptions"),
@@ -567,6 +577,12 @@ export default function EmployeeAdvances() {
             </div>
           );
         }
+        const canDeferLoan =
+          can("payroll.deferInstallment", canGrant) &&
+          r.financiallyDisbursed &&
+          r.status === "ACTIVE" &&
+          r.sourceType === "INSTALLMENT_LOAN" &&
+          D(r.remaining).gt(0);
         const cancellable =
           can("payroll.advanceCancel", canGrant) &&
           r.status === "ACTIVE" &&
@@ -574,32 +590,48 @@ export default function EmployeeAdvances() {
         // سلفةٌ نشطة بدأ الخصم فيها: نُظهر «—» بتوضيح — لا نتركها فارغة صامتاً.
         const partiallyDeducted =
           r.status === "ACTIVE" && !D(r.remaining).eq(D(r.amount));
-        if (cancellable) {
+        if (canDeferLoan || cancellable) {
           return (
-            <button
-              className="text-xs text-destructive font-medium hover:underline inline-flex items-center gap-1"
-              onClick={async () => {
-                /*
-                 * النصّ يطابق ما يفعله الخادم فعلياً — لا العكس. cancelAdvance (advancesService.ts)
-                 * ترفض حين يكون سند الصرف سارياً (الحالة المعتادة لسلفةٍ صُرفت نقداً بسند فعليّ)،
-                 * وتنجح مباشرةً فقط حين لا سريان له (بلا سندٍ أصلاً، أو معكوس/مرفوض مسبقاً). كان
-                 * النصّ السابق يَعِد بالعكس: «تُلغى السلفة الآن، ثمّ ألغِ السند بنفسك لاحقاً» — وعداً
-                 * لا يتحقّق في الحالة الشائعة، ورسالة الرفض الفعلية تصل المستخدم متناقضةً معه.
-                 */
-                const ok = await confirm({
-                  variant: "danger",
-                  title: `إلغاء سلفة ${r.employeeName}`,
-                  description: r.voucherNumber
-                    ? `تُلغى السلفة (${iqd(r.amount)} د.ع) مباشرةً فقط إن كان سند صرفها ${r.voucherNumber} غير سارٍ (معكوس أو مرفوض مسبقاً). إن كان السند سارياً (الحالة المعتادة لسلفةٍ صُرفت نقداً)، تُرفض المحاولة وتُطالَب بإلغاء السند ${r.voucherNumber} أولاً من شاشة السندات — يعتمده مراجعٌ آخر، وعندها تُلغى هذه السلفة تلقائياً معه.`
-                    : `تُلغى السلفة (${iqd(r.amount)} د.ع) قبل أي خصم — لا سند صرفٍ مرتبط بها.`,
-                  confirmText: "إلغاء السلفة",
-                });
-                if (ok) cancelM.mutate({ advanceId: Number(r.id) });
-              }}
-              disabled={!can("payroll.advanceCancel") || cancelM.isPending}
-            >
-              <X className="size-3.5" aria-hidden /> إلغاء
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {canDeferLoan && (
+                <button
+                  type="button"
+                  className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-1"
+                  onClick={() =>
+                    setDeferTarget({
+                      advanceId: Number(r.id),
+                      employeeName: r.employeeName,
+                      amount: String(r.amount),
+                      remaining: String(r.remaining),
+                      monthlyDeduction: r.monthlyDeduction,
+                      deferredForPeriod: r.deferredForPeriod ?? null,
+                    })
+                  }
+                >
+                  <CalendarClock className="size-3.5" aria-hidden /> تأجيل قسط شهر
+                </button>
+              )}
+              {cancellable && (
+                <button
+                  type="button"
+                  className="text-xs text-destructive font-medium hover:underline inline-flex items-center gap-1"
+                  onClick={async () => {
+                    const ok = await confirm({
+                      variant: "danger",
+                      title: `إلغاء سلفة ${r.employeeName}`,
+                      description: r.voucherNumber
+                        ? `تُلغى السلفة (${iqd(r.amount)} د.ع) مباشرةً فقط إن كان سند صرفها ${r.voucherNumber} غير سارٍ (معكوس أو مرفوض مسبقاً). إن كان السند سارياً (الحالة المعتادة لسلفةٍ صُرفت نقداً)، تُرفض المحاولة وتُطالَب بإلغاء السند ${r.voucherNumber} أولاً من شاشة السندات — يعتمده مراجعٌ آخر، وعندها تُلغى هذه السلفة تلقائياً معه.`
+                        : `تُلغى السلفة (${iqd(r.amount)} د.ع) قبل أي خصم — لا سند صرفٍ مرتبط بها.`,
+                      confirmText: "إلغاء السلفة",
+                    });
+                    if (ok) cancelM.mutate({ advanceId: Number(r.id) });
+                  }}
+                  disabled={!can("payroll.advanceCancel") || cancelM.isPending}
+                >
+                  <X className="size-3.5" aria-hidden /> إلغاء
+                </button>
+              )}
+            </div>
           );
         }
         if (partiallyDeducted) {
@@ -886,6 +918,14 @@ export default function EmployeeAdvances() {
           onResolved={refresh}
         />
       )}
+
+      <DeferLoanInstallmentDialog
+        open={!!deferTarget}
+        target={deferTarget}
+        defaultPeriod={period || undefined}
+        onClose={() => setDeferTarget(null)}
+        onDeferred={refresh}
+      />
     </div>
   );
 }

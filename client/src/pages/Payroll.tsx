@@ -20,6 +20,7 @@ import { PayrollHistoricalResolutionBar } from "@/components/hr/PayrollHistorica
 import { BiometricReadinessBanner } from "@/components/payroll/BiometricReadinessBanner";
 import { HistoricalAttendanceAttestation } from "@/components/payroll/HistoricalAttendanceAttestation";
 import { PayrollPreflightBanner } from "@/components/payroll/PayrollPreflightBanner";
+import { PayrollCarryoverShortfallDialog } from "@/components/payroll/PayrollCarryoverShortfallDialog";
 import { PayrollEditItemDialog, PayrollSlipPreviewDialog } from "@/components/payroll/PayrollEditItemDialog";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -163,6 +164,7 @@ export default function Payroll() {
   const [genOpen, setGenOpen] = useState(false);
   const [genPeriod, setGenPeriod] = useState(thisMonth());
   const [payOpen, setPayOpen] = useState(false);
+  const [carryoverOpen, setCarryoverOpen] = useState(false);
   const [zeroExemptConfirmation, setZeroExemptConfirmation] = useState<{
     runId: number | null;
     ids: number[];
@@ -303,12 +305,23 @@ export default function Payroll() {
           : unconfirmedZeroExemptCount > 0
             ? "يلزم تأكيد بقاء الموظفين المعفيين من الحضور بصفر بصمات على رأس العمل أولاً"
             : "توجد طلبات أو سندات سلف غير مصروفة/معلقة لهذا الشهر — قم بصرفها أو إلغائها أولاً";
-  const openSalaryObligations = (run?.obligations ?? []).filter((obligation) =>
-    obligation.kind === "SALARY_NET" &&
-    Number(obligation.revisionNo) === Number(run?.revisionNo ?? -1) &&
+  const activeRevisionSalaryObligations = (run?.obligations ?? []).filter(
+    (obligation) =>
+      obligation.kind === "SALARY_NET" &&
+      Number(obligation.revisionNo) === Number(run?.revisionNo ?? -1) &&
+      obligation.status !== "REVERSED",
+  );
+  const settledSalaryObligationCount = activeRevisionSalaryObligations.filter(
+    (obligation) => obligation.status === "SETTLED" && D(obligation.remainingAmount).isZero(),
+  ).length;
+  const openSalaryObligations = activeRevisionSalaryObligations.filter((obligation) =>
     (obligation.status === "OPEN" || obligation.status === "PARTIAL") &&
     D(obligation.remainingAmount).gt(0),
   );
+  const isPartiallyPaidRun =
+    settledSalaryObligationCount > 0 &&
+    settledSalaryObligationCount < activeRevisionSalaryObligations.length;
+  const uncoveredSalaryAdvances = run?.uncoveredSalaryAdvances ?? [];
   let openSalaryTotal = D(0);
   for (const obligation of openSalaryObligations) {
     openSalaryTotal = openSalaryTotal.plus(D(obligation.remainingAmount));
@@ -710,17 +723,27 @@ export default function Payroll() {
     {
       id: "status",
       header: "الحالة",
-      accessorFn: (p) => (p.isReversed ? "معكوس" : (run ? run.status : "")),
+      accessorFn: (p) => itemStatusLabel(p),
       enableSorting: false,
       meta: { kind: "status" },
-      cell: ({ row }) =>
-        row.original.isReversed ? (
-          <span className="inline-block rounded-full px-2 py-0.5 text-xs whitespace-nowrap badge-status-cancelled">
-            معكوس
-          </span>
-        ) : (
-          <StatusBadge status={run!.status} />
-        ),
+      cell: ({ row }) => {
+        if (row.original.isReversed) {
+          return (
+            <span className="inline-block rounded-full px-2 py-0.5 text-xs whitespace-nowrap badge-status-cancelled">
+              معكوس
+            </span>
+          );
+        }
+        const paidItem = activePaymentByEmployee.get(Number(row.original.employeeId)) ?? null;
+        if (paidItem || (D(row.original.net).isZero() && (run?.status === "approved" || run?.status === "paid"))) {
+          return (
+            <span className="inline-block rounded-full px-2 py-0.5 text-xs whitespace-nowrap badge-status-active">
+              {itemStatusLabel(row.original)}
+            </span>
+          );
+        }
+        return <StatusBadge status={run!.status} />;
+      },
     },
     {
       id: "actions",
@@ -817,6 +840,11 @@ export default function Payroll() {
       {run && (
         <div className="flex items-center gap-2 flex-wrap">
           <StatusBadge status={run.status} />
+          {isPartiallyPaidRun && (
+            <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium badge-stock-low">
+              مصروف جزئياً: {settledSalaryObligationCount} من {activeRevisionSalaryObligations.length} موظف · المتبقي {iqd(openSalaryAmount)} د.ع
+            </span>
+          )}
           <span className="text-sm text-muted-foreground">مسيّر {run.period} — {activeEmployeeCount} موظف</span>
           <div className="flex-1" />
           {isDraft && (
@@ -841,7 +869,14 @@ export default function Payroll() {
                         ? `${commissionBlock.title} — ${commissionBlock.body}`
                         : undefined
                   }
-                  onClick={async () => { if (!(await confirm({ variant: "warning", title: `اعتماد استحقاق رواتب ${run.period}`, description: "سيُثبّت مصروف الفترة والتزامات الصافي والضريبة والضمان ونهاية الخدمة بتاريخ نهاية الشهر، بلا حركة نقدية. تُقفل البنود وتُحفظ بصمات السياسة واللقطة.", confirmText: "اعتماد الاستحقاق" }))) return; approve.mutate({ id: Number(run.id), confirmedZeroAttendanceEmployeeIds: confirmedZeroExemptIds.length > 0 ? confirmedZeroExemptIds : undefined }); }}
+                  onClick={async () => {
+                    if (uncoveredSalaryAdvances.length > 0) {
+                      setCarryoverOpen(true);
+                      return;
+                    }
+                    if (!(await confirm({ variant: "warning", title: `اعتماد استحقاق رواتب ${run.period}`, description: "سيُثبّت مصروف الفترة والتزامات الصافي والضريبة والضمان ونهاية الخدمة بتاريخ نهاية الشهر، بلا حركة نقدية. تُقفل البنود وتُحفظ بصمات السياسة واللقطة.", confirmText: "اعتماد الاستحقاق" }))) return;
+                    approve.mutate({ id: Number(run.id), confirmedZeroAttendanceEmployeeIds: confirmedZeroExemptIds.length > 0 ? confirmedZeroExemptIds : undefined });
+                  }}
                   disabled={busy || !isOwner || commissionBlocking}
                 >
                   <Check className="size-4" /> اعتماد الاستحقاق
@@ -1026,17 +1061,55 @@ export default function Payroll() {
           const hasSalaryObligations = (run.obligations ?? []).some(
             (o) => o.kind === "SALARY_NET" && Number(o.revisionNo) === Number(run.revisionNo),
           );
+          const itemById = new Map(run.items.map((it) => [Number(it.id), it]));
+          const payableItems = openSalaryObligations
+            .filter((o) => o.itemId != null)
+            .map((o) => {
+              const it = itemById.get(Number(o.itemId));
+              return {
+                itemId: Number(o.itemId),
+                employeeId: Number(o.employeeId ?? it?.employeeId ?? 0),
+                employeeName: it?.employeeName ?? `موظف #${o.employeeId ?? "—"}`,
+                branchId: o.branchIdSnapshot != null ? Number(o.branchIdSnapshot) : null,
+                remainingAmount: String(o.remainingAmount),
+                preferredPayoutMethod:
+                  (it as { preferredPayoutMethod?: "CASH" | "CARD" | "TRANSFER" | "WALLET" | null } | undefined)
+                    ?.preferredPayoutMethod ?? "CASH",
+              };
+            });
           return {
             id: Number(run.id),
             period: run.period,
+            branchId: run.branchId ?? null,
             totalNet: hasSalaryObligations ? openSalaryAmount : (run.activeTotals?.totalNet ?? run.totalNet),
             originalTotalNet: run.activeTotals?.totalNet ?? run.totalNet,
             employeeCount: hasSalaryObligations ? openSalaryObligations.length : activeEmployeeCount,
             createdBy: run.createdBy,
+            items: payableItems,
           };
         })() : null}
         onClose={() => setPayOpen(false)}
         onPaid={refresh}
+      />
+
+      <PayrollCarryoverShortfallDialog
+        open={carryoverOpen}
+        period={run?.period ?? ""}
+        shortfalls={uncoveredSalaryAdvances}
+        submitting={approve.isPending}
+        onClose={() => setCarryoverOpen(false)}
+        onConfirm={(decisions) => {
+          if (!run) return;
+          approve.mutate(
+            {
+              id: Number(run.id),
+              confirmedZeroAttendanceEmployeeIds:
+                confirmedZeroExemptIds.length > 0 ? confirmedZeroExemptIds : undefined,
+              carryOverUncoveredAdvances: decisions,
+            },
+            { onSuccess: () => setCarryoverOpen(false) },
+          );
+        }}
       />
 
       {/* حوار توليد مسيّر */}

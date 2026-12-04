@@ -107,7 +107,9 @@ export interface AdvanceProjection {
   branchId: number;
   amount: string;
   remaining: string;
+  installmentsCount?: number;
   monthlyDeduction: string | null;
+  deferredForPeriod?: string | null;
   sourceType:
     | "SALARY_ADVANCE"
     | "INSTALLMENT_LOAN"
@@ -199,7 +201,9 @@ export async function listAdvances(filters?: ListAdvancesFilters) {
           branchId: employeeAdvances.branchId,
           amount: employeeAdvances.amount,
           remaining: employeeAdvances.remaining,
+          installmentsCount: employeeAdvances.installmentsCount,
           monthlyDeduction: employeeAdvances.monthlyDeduction,
+          deferredForPeriod: employeeAdvances.deferredForPeriod,
           sourceType: employeeAdvances.sourceType,
           payrollPeriod: employeeAdvances.payrollPeriod,
           status: employeeAdvances.status,

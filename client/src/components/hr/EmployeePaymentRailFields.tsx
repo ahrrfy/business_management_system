@@ -91,18 +91,24 @@ export function EmployeePaymentRailFields({
   const effectiveBucket: EmployeeCashBucket =
     value.cashBucket ?? (isOwner ? "TREASURY" : "DRAWER");
 
-  const currentShiftQ = trpc.shifts.current.useQuery(
-    { branchId: effectiveBranchId },
-    { enabled: can("shifts.current") && isCash && effectiveBucket === "DRAWER" && effectiveBranchId > 0 },
-  );
-  const openShiftsQ = trpc.treasury.getOpenShifts.useQuery(
-    { branchId: effectiveBranchId },
-    { enabled: can("treasury.getOpenShifts") && isCash && effectiveBucket === "DRAWER" && effectiveBranchId > 0 },
-  );
-  const dashboardQ = trpc.treasury.getDashboard.useQuery(
-    { branchId: effectiveBranchId },
-    { enabled: can("treasury.getDashboard") && isCash && effectiveBucket === "TREASURY" && effectiveBranchId > 0 },
-  );
+  const currentShiftQ = trpc.shifts?.current?.useQuery
+    ? trpc.shifts.current.useQuery(
+        { branchId: effectiveBranchId },
+        { enabled: can("shifts.current") && isCash && effectiveBucket === "DRAWER" && effectiveBranchId > 0 },
+      )
+    : { data: undefined, isLoading: false };
+  const openShiftsQ = trpc.treasury?.getOpenShifts?.useQuery
+    ? trpc.treasury.getOpenShifts.useQuery(
+        { branchId: effectiveBranchId },
+        { enabled: can("treasury.getOpenShifts") && isCash && effectiveBucket === "DRAWER" && effectiveBranchId > 0 },
+      )
+    : { data: undefined, isLoading: false };
+  const dashboardQ = trpc.treasury?.getDashboard?.useQuery
+    ? trpc.treasury.getDashboard.useQuery(
+        { branchId: effectiveBranchId },
+        { enabled: can("treasury.getDashboard") && isCash && effectiveBucket === "TREASURY" && effectiveBranchId > 0 },
+      )
+    : { data: undefined, isLoading: false };
 
   const openShifts = (openShiftsQ.data ?? []).filter((s) => Number(s.branchId) === effectiveBranchId);
   const ownShiftId = currentShiftQ.data?.id ? Number(currentShiftQ.data.id) : null;

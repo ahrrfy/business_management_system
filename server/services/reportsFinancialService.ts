@@ -2251,7 +2251,7 @@ export async function getFinancialPosition(
               ) THEN 0
               ELSE ea.amount
             - COALESCE((
-                SELECT SUM(CASE WHEN aset.advanceSettlementDirection = 'APPLY' THEN aset.amount ELSE -aset.amount END)
+                SELECT SUM(CASE WHEN aset.advanceSettlementDirection = 'APPLY' OR aset.advanceSettlementDirection = 'CARRYOVER_OUT' THEN aset.amount ELSE -aset.amount END)
                 FROM advanceSettlements aset
                 WHERE aset.advanceId = ea.id
                   AND DATE(aset.occurredAt) <= ${asOf}

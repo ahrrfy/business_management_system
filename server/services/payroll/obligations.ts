@@ -7,6 +7,7 @@ import {
   advanceSettlements,
   employeeAdvances,
   employeePenalties,
+  employees,
   payrollAccountingEvents,
   payrollItems,
   payrollObligations,
@@ -15,10 +16,17 @@ import {
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
+import type { PostingSourceComponents } from "../accounting/postingEngine";
+import { logAuditTx } from "../auditService";
 import { getPayrollLegalSettingsForUpdate } from "../payrollLegalService";
 import { money, round2, toDbMoney } from "../money";
 import { assertPeriodOpen } from "../periodLockService";
-import { payrollAccrualPosting, postPayrollAccountingEvent } from "./accounting";
+import {
+  payrollAccrualPosting,
+  payrollInterbranchAdvancePosting,
+  postPayrollAccountingEvent,
+  type InterbranchAdvanceSplit,
+} from "./accounting";
 import { buildPayrollLegalPolicyEvidence } from "./legalSnapshot";
 import { readPenaltySnapshotsTx } from "./penaltyAllocations";
 import {
@@ -156,21 +164,39 @@ async function insertObligation(
   return extractInsertId(result);
 }
 
+export interface CarryOverUncoveredAdvanceInput {
+  advanceId: number;
+  employeeId: number;
+  statementNote: string;
+}
+
+export interface ItemInterbranchAccrualEventInfo {
+  event: typeof payrollAccountingEvents.$inferSelect;
+  originBranchId: number;
+  amount: Decimal;
+}
+
 async function settleItemAdvanceTx(
   tx: Tx,
   input: {
     runId: number;
     revisionNo: number;
     itemId: number;
+    itemBranchId: number;
     employeeId: number;
     payrollPeriod: string;
     amount: Decimal;
     actorUserId: number;
     occurredAt: Date;
   },
-): Promise<void> {
+): Promise<{
+  localAdvance: Decimal;
+  byOriginBranch: Array<{ branchId: number; amount: Decimal }>;
+}> {
   let left = round2(input.amount);
-  if (left.isZero()) return;
+  if (left.isZero()) {
+    return { localAdvance: money(0), byOriginBranch: [] };
+  }
   const advances = await tx
     .select()
     .from(employeeAdvances)
@@ -272,10 +298,23 @@ async function settleItemAdvanceTx(
     }
   }
 
+  let localAdvance = money(0);
+  const crossByBranch = new Map<number, Decimal>();
+
   // تنفيذ التسوية الذرية بترتيب id ASC الحتمي: سطر تسوية واحد وتحديث واحد لكل سلفة نشطة
   for (const advance of advances) {
     const totalTake = toTakeByAdvance.get(Number(advance.id)) ?? new Decimal(0);
     if (totalTake.lte(0)) continue;
+
+    const advBranchId = Number(advance.branchId);
+    if (advBranchId === input.itemBranchId) {
+      localAdvance = round2(localAdvance.plus(totalTake));
+    } else {
+      crossByBranch.set(
+        advBranchId,
+        round2((crossByBranch.get(advBranchId) ?? money(0)).plus(totalTake)),
+      );
+    }
 
     const after = currentRemaining.get(Number(advance.id)) ?? new Decimal(0);
     await tx
@@ -306,6 +345,13 @@ async function settleItemAdvanceTx(
         "استقطاع السلفة يفوق الرصيد النشط وقت اعتماد المسيّر — أعد المسيّر لمسودة وحدّثه.",
     });
   }
+
+  return {
+    localAdvance,
+    byOriginBranch: Array.from(crossByBranch.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([branchId, amount]) => ({ branchId, amount })),
+  };
 }
 
 export async function approvePayrollAccrualTx(
@@ -314,9 +360,37 @@ export async function approvePayrollAccrualTx(
     run: PayrollRunRow;
     items: Array<PayrollItemRow & { currentBranchId: number | null }>;
     actorUserId: number;
+    actorIsOwner?: boolean;
     approvedAt: Date;
+    carryOverUncoveredAdvances?: CarryOverUncoveredAdvanceInput[];
   },
 ): Promise<{ approvalSnapshotHash: string; accrualDate: string }> {
+  if (input.carryOverUncoveredAdvances && input.carryOverUncoveredAdvances.length > 0) {
+    if (input.actorIsOwner === false) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "ترحيل عجز السلفة الشهرية محصور بالمالك",
+          why: "لا يملك المستخدم الحالي صلاحية المالك لتحويل الرصيد غير المغطى إلى ذمة مستقلة",
+          doThis: "اطلب من مالك النظام اعتماد المسيّر مع بيان الترحيل",
+        }),
+      });
+    }
+    for (const co of input.carryOverUncoveredAdvances) {
+      const note = co.statementNote?.trim() ?? "";
+      if (note.length < 10 || note.length > 255) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "بيان ترحيل عجز السلفة غير مستوفٍ",
+            why: `يجب أن يتراوح طول البيان التوثيقي بين 10 و255 حرفاً (الحالي ${note.length})`,
+            doThis: "أدخل بياناً واضحاً لا يقل عن 10 أحرف لكل سلفة غير مغطاة",
+          }),
+        });
+      }
+    }
+  }
+
   const revisionNo = Number(input.run.revisionNo);
   const accrualDate = periodAccrualDate(input.run.period);
   const occurrence = new Date(`${accrualDate}T12:00:00.000Z`);
@@ -376,6 +450,22 @@ export async function approvePayrollAccrualTx(
       })
       .where(eq(payrollItems.id, Number(item.row.id)));
 
+    const advanceSplit = await settleItemAdvanceTx(tx, {
+      runId: Number(input.run.id),
+      revisionNo,
+      itemId: Number(item.row.id),
+      itemBranchId: item.branchId,
+      employeeId: Number(item.row.employeeId),
+      payrollPeriod: input.run.period,
+      amount: item.breakdown.advance,
+      actorUserId: input.actorUserId,
+      occurredAt: input.approvedAt,
+    });
+    const crossBranchTotal = advanceSplit.byOriginBranch.reduce(
+      (sum, row) => round2(sum.plus(row.amount)),
+      money(0),
+    );
+
     const common = {
       runId: Number(input.run.id),
       itemId: Number(item.row.id),
@@ -408,7 +498,10 @@ export async function approvePayrollAccrualTx(
     });
 
     if (item.breakdown.expenseTotal.gt(0)) {
-      const posting = payrollAccrualPosting(item.breakdown);
+      const posting = payrollAccrualPosting(item.breakdown, false, {
+        localAdvance: advanceSplit.localAdvance,
+        crossBranchTotal,
+      });
       await postPayrollAccountingEvent(tx, {
         runId: Number(input.run.id),
         branchId: item.branchId,
@@ -428,48 +521,182 @@ export async function approvePayrollAccrualTx(
         postingSourceComponents: posting.source,
         notes: `استحقاق راتب — مسيّر ${input.run.period} — موظف #${item.row.employeeId}`,
       });
+
+      for (const cross of advanceSplit.byOriginBranch) {
+        if (!cross.amount.gt(0)) continue;
+        const ibPosting = payrollInterbranchAdvancePosting(cross.amount, false);
+        await postPayrollAccountingEvent(tx, {
+          runId: Number(input.run.id),
+          branchId: cross.branchId,
+          revisionNo,
+          eventKind: "ACCRUAL",
+          sourceKey: `PAYROLL:ACCRUAL:${Number(input.run.id)}:${revisionNo}:${Number(item.row.id)}:IB:${cross.branchId}`,
+          sourceHashPayload: {
+            kind: "ACCRUAL_INTERBRANCH_ADVANCE",
+            itemSnapshotHash: item.snapshotHash,
+            originBranchId: cross.branchId,
+            payrollBranchId: item.branchId,
+            amount: cross.amount.toFixed(2),
+            legalPolicyHash,
+          },
+          occurredAt: occurrence,
+          actorUserId: input.actorUserId,
+          entryType: "ADJUST",
+          amount: ibPosting.amount,
+          postingIntent: ibPosting.intent,
+          postingSourceComponents: ibPosting.source,
+          notes: `مقاصة استرداد سلفة بين الفروع — مسيّر ${input.run.period} — موظف #${item.row.employeeId} (فرع المنشأ #${cross.branchId} -> فرع المسيّر #${item.branchId})`,
+        });
+      }
     }
-    await settleItemAdvanceTx(tx, {
-      runId: Number(input.run.id),
-      revisionNo,
-      itemId: Number(item.row.id),
-      employeeId: Number(item.row.employeeId),
-      payrollPeriod: input.run.period,
-      amount: item.breakdown.advance,
-      actorUserId: input.actorUserId,
-      occurredAt: input.approvedAt,
-    });
   }
 
-  const [unsettledMonthlyAdvance] = await tx
-    .select({
-      id: employeeAdvances.id,
-      employeeId: employeeAdvances.employeeId,
-      remaining: employeeAdvances.remaining,
-    })
-    .from(employeeAdvances)
-    .where(
-      and(
-        eq(employeeAdvances.sourceType, "SALARY_ADVANCE"),
-        eq(employeeAdvances.payrollPeriod, input.run.period),
-        eq(employeeAdvances.status, "ACTIVE"),
-      ),
-    )
-    .orderBy(asc(employeeAdvances.id))
-    .for("update")
-    .limit(1);
-  if (unsettledMonthlyAdvance) {
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: appErrorMessage({
-        what: "لا يمكن اعتماد مسيّر الرواتب",
-        why:
-          `بقيت سلفة الشهر ${input.run.period} للموظف #${unsettledMonthlyAdvance.employeeId} ` +
-          `برصيد ${unsettledMonthlyAdvance.remaining} د.ع؛ يمنع ترحيلها للشهر التالي`,
-        doThis:
-          "سجّل إعادة المبلغ نقداً أو صحّح الحضور/المكافآت والاستقطاعات ثم أعد توليد المسيّر",
-      }),
+  const unsettledMonthlyAdvances = (
+    await tx
+      .select()
+      .from(employeeAdvances)
+      .where(
+        and(
+          eq(employeeAdvances.sourceType, "SALARY_ADVANCE"),
+          eq(employeeAdvances.payrollPeriod, input.run.period),
+          eq(employeeAdvances.status, "ACTIVE"),
+        ),
+      )
+      .orderBy(asc(employeeAdvances.id))
+      .for("update")
+  ).filter((adv) => money(adv.remaining).gt(0));
+
+  if (unsettledMonthlyAdvances.length > 0) {
+    const carryOverByAdvanceId = new Map(
+      (input.carryOverUncoveredAdvances ?? []).map((co) => [
+        Number(co.advanceId),
+        co,
+      ]),
+    );
+    const missingCarryOver = unsettledMonthlyAdvances.find((adv) => {
+      const decision = carryOverByAdvanceId.get(Number(adv.id));
+      return (
+        !decision ||
+        Number(decision.employeeId) !== Number(adv.employeeId) ||
+        (decision.statementNote?.trim().length ?? 0) < 10
+      );
     });
+    if (missingCarryOver || input.actorIsOwner === false) {
+      const empRows = await tx
+        .select({
+          id: employees.id,
+          firstName: employees.firstName,
+          fatherName: employees.fatherName,
+          grandfatherName: employees.grandfatherName,
+          lastName: employees.lastName,
+        })
+        .from(employees)
+        .where(
+          inArray(
+            employees.id,
+            Array.from(
+              new Set(unsettledMonthlyAdvances.map((a) => Number(a.employeeId))),
+            ),
+          ),
+        );
+      const empById = new Map(empRows.map((e) => [Number(e.id), e]));
+      const shortfallDetails = unsettledMonthlyAdvances.map((adv) => {
+        const emp = empById.get(Number(adv.employeeId));
+        const empName = emp
+          ? [emp.firstName, emp.fatherName, emp.grandfatherName, emp.lastName]
+              .filter(Boolean)
+              .join(" ")
+          : `#${adv.employeeId}`;
+        const origAmt = money(adv.amount);
+        const remAmt = money(adv.remaining);
+        const coveredAmt = Decimal.max(0, round2(origAmt.minus(remAmt)));
+        return {
+          advanceId: Number(adv.id),
+          employeeId: Number(adv.employeeId),
+          employeeName: empName,
+          advanceRemaining: toDbMoney(origAmt),
+          coveredAmount: toDbMoney(coveredAmt),
+          uncoveredShortfall: toDbMoney(remAmt),
+        };
+      });
+      const first = unsettledMonthlyAdvances[0]!;
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن اعتماد مسيّر الرواتب",
+          why:
+            `بقيت سلفة الشهر ${input.run.period} للموظف #${first.employeeId} ` +
+            `برصيد ${first.remaining} د.ع؛ يمنع ترحيلها للشهر التالي` +
+            (shortfallDetails.length > 1
+              ? ` (إجمالي ${shortfallDetails.length} سلف شهرية غير مغطاة)`
+              : ""),
+          doThis:
+            "سجّل إعادة المبلغ نقداً أو صحّح الحضور/المكافآت والاستقطاعات ثم أعد توليد المسيّر، أو اعتمد ترحيل العجز لذمة مستقلة ببيان توثيقي من المالك",
+        }),
+        cause: { uncoveredSalaryAdvances: shortfallDetails },
+      });
+    }
+
+    for (const adv of unsettledMonthlyAdvances) {
+      const decision = carryOverByAdvanceId.get(Number(adv.id))!;
+      const statementNote = decision.statementNote.trim();
+      const uncoveredShortfall = round2(money(adv.remaining));
+
+      await tx
+        .update(employeeAdvances)
+        .set({ remaining: "0.00", status: "SETTLED" })
+        .where(eq(employeeAdvances.id, Number(adv.id)));
+
+      await tx.insert(advanceSettlements).values({
+        runId: Number(input.run.id),
+        advanceId: Number(adv.id),
+        employeeId: Number(adv.employeeId),
+        amount: toDbMoney(uncoveredShortfall),
+        revisionNo,
+        direction: "CARRYOVER_OUT",
+        reversalOfId: null,
+        sourceKey: `PAYROLL:CARRYOVER:${Number(input.run.id)}:${revisionNo}:${Number(adv.id)}`,
+        createdBy: input.actorUserId,
+        occurredAt: input.approvedAt,
+      });
+
+      const childInsert = await tx.insert(employeeAdvances).values({
+        employeeId: Number(adv.employeeId),
+        branchId: Number(adv.branchId),
+        amount: toDbMoney(uncoveredShortfall),
+        remaining: toDbMoney(uncoveredShortfall),
+        installmentsCount: 1,
+        monthlyDeduction: toDbMoney(uncoveredShortfall),
+        sourceType: "OTHER_DEDUCTION",
+        payrollPeriod: null,
+        status: "ACTIVE",
+        originAdvanceId: Number(adv.id),
+        receiptId: null,
+        grantedAt: input.approvedAt,
+        note: statementNote,
+        createdBy: input.actorUserId,
+      });
+      const childAdvanceId = extractInsertId(childInsert);
+
+      await logAuditTx(
+        tx,
+        { userId: input.actorUserId, branchId: Number(adv.branchId) },
+        {
+          action: "payroll.advanceShortfall.carryover",
+          entityType: "employeeAdvance",
+          entityId: childAdvanceId,
+          newValue: {
+            runId: Number(input.run.id),
+            period: input.run.period,
+            revisionNo,
+            originAdvanceId: Number(adv.id),
+            employeeId: Number(adv.employeeId),
+            uncoveredShortfall: toDbMoney(uncoveredShortfall),
+            statementNote,
+          },
+        },
+      );
+    }
   }
 
   const approvalSnapshotHash = payrollHash(
@@ -667,6 +894,143 @@ export async function verifyApprovalSnapshotIfPresentTx(tx: Tx, run: PayrollRunR
   return false;
 }
 
+export async function readItemInterbranchAccrualEventsTx(
+  tx: Tx,
+  runId: number,
+  revisionNo: number,
+  itemId: number,
+  totalAdvance: Decimal,
+): Promise<{
+  split: InterbranchAdvanceSplit;
+  ibEvents: ItemInterbranchAccrualEventInfo[];
+}> {
+  const normalizedTotal = round2(totalAdvance);
+  if (normalizedTotal.lte(0)) {
+    return {
+      split: { localAdvance: money(0), crossBranchTotal: money(0) },
+      ibEvents: [],
+    };
+  }
+  const ibRows = await tx
+    .select()
+    .from(payrollAccountingEvents)
+    .where(
+      sql`${payrollAccountingEvents.sourceKey} LIKE ${`PAYROLL:ACCRUAL:${runId}:${revisionNo}:${itemId}:IB:%`}`,
+    )
+    .orderBy(asc(payrollAccountingEvents.id))
+    .for("update");
+  if (ibRows.length === 0) {
+    return {
+      split: { localAdvance: normalizedTotal, crossBranchTotal: money(0) },
+      ibEvents: [],
+    };
+  }
+  const ibEvents: ItemInterbranchAccrualEventInfo[] = [];
+  let crossBranchTotal = money(0);
+  for (const row of ibRows) {
+    const [entry] = await tx
+      .select({
+        postingIntentJson: accountingEntries.postingIntentJson,
+      })
+      .from(accountingEntries)
+      .where(eq(accountingEntries.dedupeKey, row.sourceKey))
+      .limit(1);
+    const intentObj = entry?.postingIntentJson as
+      | { lines?: Array<{ role?: string; debit?: string }> }
+      | null
+      | undefined;
+    const ibLine = intentObj?.lines?.find(
+      (line) => line.role === "INTERBRANCH_CLEARING",
+    );
+    let crossAmount = round2(money(ibLine?.debit ?? 0));
+    if (!crossAmount.gt(0)) {
+      const originSettlements = await tx
+        .select({ amount: advanceSettlements.amount })
+        .from(advanceSettlements)
+        .innerJoin(
+          employeeAdvances,
+          eq(advanceSettlements.advanceId, employeeAdvances.id),
+        )
+        .where(
+          and(
+            eq(advanceSettlements.runId, runId),
+            eq(advanceSettlements.revisionNo, revisionNo),
+            eq(advanceSettlements.direction, "APPLY"),
+            eq(employeeAdvances.branchId, Number(row.branchIdSnapshot)),
+            sql`${advanceSettlements.sourceKey} LIKE ${`PAYROLL:ADV:${runId}:${revisionNo}:${itemId}:%`}`,
+          ),
+        );
+      crossAmount = originSettlements.reduce(
+        (sum, st) => round2(sum.plus(money(st.amount))),
+        money(0),
+      );
+    }
+    if (!crossAmount.gt(0)) continue;
+    crossBranchTotal = round2(crossBranchTotal.plus(crossAmount));
+    ibEvents.push({
+      event: row,
+      originBranchId: Number(row.branchIdSnapshot),
+      amount: crossAmount,
+    });
+  }
+  const localAdvance = Decimal.max(
+    0,
+    round2(normalizedTotal.minus(crossBranchTotal)),
+  );
+  return {
+    split: { localAdvance, crossBranchTotal },
+    ibEvents,
+  };
+}
+
+export async function reverseItemInterbranchAccrualEventsTx(
+  tx: Tx,
+  input: {
+    runId: number;
+    revisionNo: number;
+    itemId: number;
+    employeeId: number;
+    period: string;
+    itemSnapshotHash: string | null;
+    occurredAt: Date;
+    actorUserId: number;
+    ibEvents: ItemInterbranchAccrualEventInfo[];
+    modeNote: string;
+  },
+): Promise<void> {
+  for (const ib of input.ibEvents) {
+    const [already] = await tx
+      .select({ id: payrollAccountingEvents.id })
+      .from(payrollAccountingEvents)
+      .where(eq(payrollAccountingEvents.reversalOfId, Number(ib.event.id)))
+      .limit(1);
+    if (already) continue;
+    const ibRevPosting = payrollInterbranchAdvancePosting(ib.amount, true);
+    await postPayrollAccountingEvent(tx, {
+      runId: input.runId,
+      branchId: ib.originBranchId,
+      revisionNo: input.revisionNo,
+      eventKind: "ACCRUAL_REVERSAL",
+      reversalOfId: Number(ib.event.id),
+      sourceKey: `PAYROLL:ACCRUAL-REV:${input.runId}:${input.revisionNo}:${input.itemId}:IB:${ib.originBranchId}`,
+      sourceHashPayload: {
+        kind: "ACCRUAL_INTERBRANCH_ADVANCE_REVERSAL",
+        originalEventHash: ib.event.sourceHash,
+        itemSnapshotHash: input.itemSnapshotHash,
+        originBranchId: ib.originBranchId,
+        amount: ib.amount.toFixed(2),
+      },
+      occurredAt: input.occurredAt,
+      actorUserId: input.actorUserId,
+      entryType: "ADJUST",
+      amount: ibRevPosting.amount,
+      postingIntent: ibRevPosting.intent,
+      postingSourceComponents: ibRevPosting.source,
+      notes: `عكس مقاصة استرداد سلفة بين الفروع (${input.modeNote}) — مسيّر ${input.period} — موظف #${input.employeeId}`,
+    });
+  }
+}
+
 export async function reverseAdvanceSettlementsTx(
   tx: Tx,
   input: {
@@ -682,17 +1046,41 @@ export async function reverseAdvanceSettlementsTx(
   const applyWhere = and(
     eq(advanceSettlements.runId, input.runId),
     eq(advanceSettlements.revisionNo, input.revisionNo),
-    eq(advanceSettlements.direction, "APPLY"),
+    inArray(advanceSettlements.direction, ["APPLY", "CARRYOVER_OUT"]),
     input.employeeId != null
       ? eq(advanceSettlements.employeeId, input.employeeId)
       : undefined,
   );
   const applicationPreview = await tx
-    .select({ advanceId: advanceSettlements.advanceId })
+    .select({
+      advanceId: advanceSettlements.advanceId,
+      direction: advanceSettlements.direction,
+    })
     .from(advanceSettlements)
     .where(applyWhere);
-  const advanceIds = Array.from(new Set(applicationPreview.map((row) => Number(row.advanceId))))
-    .sort((a, b) => a - b);
+  const parentAdvanceIds = Array.from(
+    new Set(applicationPreview.map((row) => Number(row.advanceId))),
+  ).sort((a, b) => a - b);
+  const carryoverOriginIds = Array.from(
+    new Set(
+      applicationPreview
+        .filter((row) => row.direction === "CARRYOVER_OUT")
+        .map((row) => Number(row.advanceId)),
+    ),
+  ).sort((a, b) => a - b);
+  const childPreview =
+    carryoverOriginIds.length > 0
+      ? await tx
+          .select({ id: employeeAdvances.id })
+          .from(employeeAdvances)
+          .where(inArray(employeeAdvances.originAdvanceId, carryoverOriginIds))
+      : [];
+  const advanceIds = Array.from(
+    new Set([
+      ...parentAdvanceIds,
+      ...childPreview.map((row) => Number(row.id)),
+    ]),
+  ).sort((a, b) => a - b);
   const lockedAdvances = advanceIds.length > 0
     ? await tx
         .select()
@@ -704,6 +1092,16 @@ export async function reverseAdvanceSettlementsTx(
   const advancesById = new Map(
     lockedAdvances.map((advance) => [Number(advance.id), advance]),
   );
+  const childrenByOriginId = new Map<
+    number,
+    Array<(typeof lockedAdvances)[number]>
+  >();
+  for (const adv of lockedAdvances) {
+    if (adv.originAdvanceId == null) continue;
+    const list = childrenByOriginId.get(Number(adv.originAdvanceId)) ?? [];
+    list.push(adv);
+    childrenByOriginId.set(Number(adv.originAdvanceId), list);
+  }
   const applications = await tx
     .select()
     .from(advanceSettlements)
@@ -738,6 +1136,49 @@ export async function reverseAdvanceSettlementsTx(
         message: "تعذّر العثور على السلفة المرتبطة بالعكس.",
       });
     }
+    if (application.direction === "CARRYOVER_OUT") {
+      const candidateChildren = (
+        childrenByOriginId.get(Number(application.advanceId)) ?? []
+      ).filter(
+        (c) =>
+          c.status !== "CANCELLED" &&
+          money(c.amount).eq(money(application.amount)),
+      );
+      const child = candidateChildren.at(-1);
+      if (!child) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر عكس ترحيل عجز السلفة",
+            why: `لم يُعثر على الذمة الفرعية المرتبطة بالسلفة #${application.advanceId}`,
+            doThis: "راجع سجل السلف والذمم قبل إعادة محاولة العكس",
+          }),
+        });
+      }
+      if (
+        child.status !== "ACTIVE" ||
+        !money(child.remaining).eq(money(child.amount))
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر عكس ترحيل عجز السلفة",
+            why: `الذمة المرحلة (#${child.id}) استُقطعت أو سُدّدت جزئياً أو كلياً في حركة لاحقة`,
+            doThis: "اعكس حركة تحصيل الذمة اللاحقة أولاً ثم أعد المحاولة",
+          }),
+        });
+      }
+      await tx
+        .update(employeeAdvances)
+        .set({
+          remaining: "0.00",
+          status: "CANCELLED",
+          cancelledAt: input.occurredAt,
+        })
+        .where(eq(employeeAdvances.id, Number(child.id)));
+      child.remaining = "0.00";
+      child.status = "CANCELLED";
+    }
     const restored = round2(
       money(advance.remaining).plus(money(application.amount)),
     );
@@ -751,6 +1192,8 @@ export async function reverseAdvanceSettlementsTx(
       .update(employeeAdvances)
       .set({ remaining: toDbMoney(restored), status: "ACTIVE" })
       .where(eq(employeeAdvances.id, Number(advance.id)));
+    advance.remaining = toDbMoney(restored);
+    advance.status = "ACTIVE";
     await tx.insert(advanceSettlements).values({
       runId: input.runId,
       advanceId: Number(application.advanceId),
@@ -846,9 +1289,16 @@ export async function reopenPayrollAccrualTx(
     )
     .orderBy(asc(payrollAccountingEvents.id))
     .for("update");
+  const primaryAccrualEvents = accrualEvents.filter(
+    (event) => !event.sourceKey.includes(":IB:"),
+  );
   const eventsByItem = new Map(
     await Promise.all(
-      accrualEvents.map(async (event) => {
+      primaryAccrualEvents.map(async (event) => {
+        const directItemId = Number(event.sourceKey.split(":").at(-1));
+        if (Number.isInteger(directItemId) && directItemId > 0) {
+          return [directItemId, event] as const;
+        }
         const [entry] = await tx
           .select({ dedupeKey: accountingEntries.dedupeKey })
           .from(accountingEntries)
@@ -885,7 +1335,14 @@ export async function reopenPayrollAccrualTx(
       .where(eq(payrollAccountingEvents.reversalOfId, Number(originalEvent.id)))
       .limit(1);
     if (already) continue;
-    const posting = payrollAccrualPosting(item.breakdown, true);
+    const ibInfo = await readItemInterbranchAccrualEventsTx(
+      tx,
+      runId,
+      revisionNo,
+      Number(item.row.id),
+      item.breakdown.advance,
+    );
+    const posting = payrollAccrualPosting(item.breakdown, true, ibInfo.split);
     await postPayrollAccountingEvent(tx, {
       runId,
       branchId: item.branchId,
@@ -905,6 +1362,18 @@ export async function reopenPayrollAccrualTx(
       postingIntent: posting.intent,
       postingSourceComponents: posting.source,
       notes: `عكس استحقاق راتب — مسيّر ${input.run.period} — موظف #${item.row.employeeId}`,
+    });
+    await reverseItemInterbranchAccrualEventsTx(tx, {
+      runId,
+      revisionNo,
+      itemId: Number(item.row.id),
+      employeeId: Number(item.row.employeeId),
+      period: input.run.period,
+      itemSnapshotHash: item.snapshotHash,
+      occurredAt: reversalEntryAt,
+      actorUserId: input.actorUserId,
+      ibEvents: ibInfo.ibEvents,
+      modeNote: "إعادة فتح المسيّر",
     });
   }
   await reverseAdvanceSettlementsTx(tx, {

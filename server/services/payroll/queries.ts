@@ -1,8 +1,10 @@
 // قراءة مسيّرات الرواتب: قائمة المسيّرات ومسيّر واحد ببنوده (مع بيانات الموظف المعروضة).
+import Decimal from "decimal.js";
 import { and, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { fullEmployeeName } from "@shared/hr";
 import {
   accountingEntries,
+  employeeAdvances,
   employees,
   payrollAccountingEvents,
   payrollItems,
@@ -13,7 +15,7 @@ import {
   users,
 } from "../../../drizzle/schema";
 import { requireDb } from "../tx";
-import { money, toDateStr } from "../money";
+import { money, round2, toDateStr, toDbMoney } from "../money";
 import { readLockedPenaltyBreakdownsTx } from "./penaltyRead";
 import {
   assertSalaryReceiptEvidence,
@@ -312,6 +314,7 @@ export async function getRun(id: number) {
         photoUrl: employees.photoUrl,
         employmentStatus: employees.employmentStatus,
         baseSalary: employees.salary,
+        preferredPayoutMethod: employees.preferredPayoutMethod,
       })
       .from(payrollItems)
       .leftJoin(employees, eq(payrollItems.employeeId, employees.id))
@@ -406,6 +409,63 @@ export async function getRun(id: number) {
       };
     });
     const activeItems = mappedItems.filter((it) => !it.isReversed);
+    const activeMonthlyAdvances =
+      run.status === "draft"
+        ? await tx
+            .select({
+              id: employeeAdvances.id,
+              employeeId: employeeAdvances.employeeId,
+              amount: employeeAdvances.amount,
+              remaining: employeeAdvances.remaining,
+              firstName: employees.firstName,
+              fatherName: employees.fatherName,
+              grandfatherName: employees.grandfatherName,
+              lastName: employees.lastName,
+            })
+            .from(employeeAdvances)
+            .leftJoin(employees, eq(employeeAdvances.employeeId, employees.id))
+            .where(
+              and(
+                eq(employeeAdvances.sourceType, "SALARY_ADVANCE"),
+                eq(employeeAdvances.payrollPeriod, run.period),
+                eq(employeeAdvances.status, "ACTIVE"),
+              ),
+            )
+            .orderBy(employeeAdvances.id)
+        : [];
+    const poolByEmp = new Map<number, Decimal>();
+    for (const it of activeItems) {
+      poolByEmp.set(Number(it.employeeId), money(it.advanceDeduction));
+    }
+    const uncoveredSalaryAdvances: Array<{
+      advanceId: number;
+      employeeId: number;
+      employeeName: string;
+      advanceAmount: string;
+      advanceRemaining: string;
+      coveredAmount: string;
+      uncoveredShortfall: string;
+    }> = [];
+    for (const adv of activeMonthlyAdvances) {
+      const rem = money(adv.remaining);
+      if (rem.lte(0)) continue;
+      const empId = Number(adv.employeeId);
+      const pool = poolByEmp.get(empId) ?? money(0);
+      const covered = round2(Decimal.min(rem, pool));
+      poolByEmp.set(empId, round2(pool.minus(covered)));
+      const shortfall = round2(rem.minus(covered));
+      if (shortfall.gt(0)) {
+        uncoveredSalaryAdvances.push({
+          advanceId: Number(adv.id),
+          employeeId: empId,
+          employeeName: fullEmployeeName(adv),
+          advanceAmount: toDbMoney(money(adv.amount)),
+          advanceRemaining: toDbMoney(rem),
+          coveredAmount: toDbMoney(covered),
+          uncoveredShortfall: toDbMoney(shortfall),
+        });
+      }
+    }
     const itemGross = (it: (typeof mappedItems)[number]) =>
       Number(it.snapshotVersion ?? 2) >= 3
         ? money(it.gross)
@@ -415,6 +475,7 @@ export async function getRun(id: number) {
     return {
       ...run,
       items: mappedItems,
+      uncoveredSalaryAdvances,
       activeTotals: {
         employeeCount: new Set(activeItems.map((it) => Number(it.employeeId))).size,
         totalGross: activeItems
@@ -692,7 +753,11 @@ export async function listMyPayslips(userId: number) {
 export async function listActivePayrollNotificationRecipients(
   runId: number,
   stage: "approved" | "paid",
+  options?: { employeeIds?: number[] },
 ): Promise<Array<{ employeeId: number; userId: number }>> {
+  if (options?.employeeIds && options.employeeIds.length === 0) {
+    return [];
+  }
   const db = requireDb();
   const rows = await db
     .select({
@@ -714,6 +779,9 @@ export async function listActivePayrollNotificationRecipients(
     .where(
       and(
         eq(payrollItems.runId, runId),
+        options?.employeeIds
+          ? inArray(payrollItems.employeeId, options.employeeIds)
+          : undefined,
         inArray(payrollRuns.status, ["approved", "paid"]),
         eq(employees.isActive, true),
         sql`${employees.employmentStatus} <> 'terminated'`,

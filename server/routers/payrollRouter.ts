@@ -112,8 +112,15 @@ function blockedAdvanceCapacity(
   };
 }
 
-async function notifyPayrollUsers(runId: number, periodValue: string, stage: "approved" | "paid", actorName?: string | null) {
-  const recipients = await listActivePayrollNotificationRecipients(runId, stage);
+async function notifyPayrollUsers(
+  runId: number,
+  periodValue: string,
+  stage: "approved" | "paid",
+  actorName?: string | null,
+  options?: { employeeIds?: number[] },
+) {
+  if (options?.employeeIds && options.employeeIds.length === 0) return;
+  const recipients = await listActivePayrollNotificationRecipients(runId, stage, options);
   await Promise.all(recipients.map((row) =>
     createAppNotification({
       userId: Number(row.userId),
@@ -426,6 +433,11 @@ export const payrollRouter = router({
     .input(z.object({
       id: z.number().int().positive(),
       confirmedZeroAttendanceEmployeeIds: z.array(z.number().int().positive()).max(500).optional(),
+      carryOverUncoveredAdvances: z.array(z.object({
+        advanceId: z.number().int().positive(),
+        employeeId: z.number().int().positive(),
+        statementNote: z.string().trim().min(10).max(255),
+      })).max(500).optional(),
     }))
     .mutation(async ({ input, ctx }) => {
       const run = await svc.approveRun(
@@ -436,7 +448,10 @@ export const payrollRouter = router({
           role: ctx.user.role,
           isOwner: !!ctx.user.isOwner,
         },
-        { confirmedZeroAttendanceEmployeeIds: input.confirmedZeroAttendanceEmployeeIds },
+        {
+          confirmedZeroAttendanceEmployeeIds: input.confirmedZeroAttendanceEmployeeIds,
+          carryOverUncoveredAdvances: input.carryOverUncoveredAdvances,
+        },
       );
       if (!run.replayed) await logAudit(ctx, { action: "payroll.approve", entityType: "payrollRun", entityId: input.id, newValue: { period: run?.period, approvedBy: ctx.user.id } });
       if (!run.replayed && run?.period) await notifyPayrollUsers(input.id, run.period, "approved", ctx.user.name);
@@ -449,8 +464,11 @@ export const payrollRouter = router({
       paymentMethod: payrollPaymentMethod.optional(),
       paymentDate: ymd.nullish(),
       referenceNumber: z.string().trim().max(100).nullish(),
+      cardLastFour: z.string().trim().max(4).nullish(),
       shiftId: z.number().int().positive().nullish(),
       cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+      itemIds: z.array(z.number().int().positive()).min(1).max(500).optional(),
+      clientRequestId: z.string().trim().min(1).max(80).nullish(),
     }))
     .mutation(async ({ input, ctx }) => {
       const run = await svc.payRun(input.id, {
@@ -462,11 +480,34 @@ export const payrollRouter = router({
         paymentMethod: input.paymentMethod,
         paymentDate: input.paymentDate,
         referenceNumber: input.referenceNumber,
+        cardLastFour: input.cardLastFour,
         shiftId: input.shiftId,
         cashBucket: input.cashBucket,
+        itemIds: input.itemIds,
+        clientRequestId: input.clientRequestId,
       });
-      if (!run.replayed) await logAudit(ctx, { action: "payroll.pay", entityType: "payrollRun", entityId: input.id, newValue: { period: run?.period, totalNet: run?.totalNet, cashBucket: input.cashBucket, shiftId: input.shiftId } });
-      if (!run.replayed && run?.period) await notifyPayrollUsers(input.id, run.period, "paid", ctx.user.name);
+      if (!run.replayed) {
+        await logAudit(ctx, {
+          action: "payroll.pay",
+          entityType: "payrollRun",
+          entityId: input.id,
+          newValue: {
+            period: run?.period,
+            totalNet: run?.totalNet,
+            paymentMethod: input.paymentMethod ?? "CASH",
+            cashBucket: input.cashBucket,
+            shiftId: input.shiftId,
+            itemIds: input.itemIds ?? null,
+          },
+        });
+      }
+      if (!run.replayed && run?.period) {
+        const notifyFilter =
+          input.itemIds && run.status !== "paid"
+            ? { employeeIds: run.paidEmployeeIds ?? [] }
+            : undefined;
+        await notifyPayrollUsers(input.id, run.period, "paid", ctx.user.name, notifyFilter);
+      }
       return run;
     }),
 
@@ -490,7 +531,9 @@ export const payrollRouter = router({
       accountingEventId: z.number().int().positive(),
       reason: z.string().trim().min(5).max(255),
       returnedAt: ymd.nullish(),
+      paymentMethod: payrollPaymentMethod.nullish(),
       referenceNumber: z.string().trim().max(100).nullish(),
+      cardLastFour: z.string().trim().max(4).nullish(),
       cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
       shiftId: z.number().int().positive().nullish(),
     }))
@@ -607,8 +650,11 @@ export const payrollRouter = router({
     .input(z.object({
       requestId: z.number().int().positive(),
       paymentMethod: payrollPaymentMethod,
+      cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+      shiftId: z.number().int().positive().nullish(),
       paymentDate: ymd.nullish(),
       referenceNumber: z.string().trim().max(100).nullish(),
+      cardLastFour: z.string().trim().max(4).nullish(),
     }))
     .mutation(async ({ input, ctx }) => {
       const result = await svc.payRemittanceRequest(input, {
@@ -626,7 +672,11 @@ export const payrollRouter = router({
       requestId: z.number().int().positive(),
       reason: z.string().trim().min(5).max(255),
       returnedAt: ymd.nullish(),
+      paymentMethod: payrollPaymentMethod.nullish(),
+      cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+      shiftId: z.number().int().positive().nullish(),
       referenceNumber: z.string().trim().max(100).nullish(),
+      cardLastFour: z.string().trim().max(4).nullish(),
     }))
     .mutation(async ({ input, ctx }) => {
       const result = await svc.returnRemittance(input.requestId, input.reason, {
@@ -966,5 +1016,25 @@ export const payrollRouter = router({
       const res = await adv.cancelAdvance(input, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 0, role: ctx.user.role });
       await logAudit(ctx, { action: "payroll.advanceCancel", entityType: "employeeAdvance", entityId: input.advanceId, newValue: { reason: input.reason ?? null } });
       return res;
+    }),
+
+  deferInstallment: hrWrite
+    .input(
+      z.object({
+        advanceId: z.number().int().positive(),
+        period,
+        reason: z.string().trim().min(5).max(255),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      return loanSvc.deferLoanInstallment(
+        {
+          userId: ctx.user.id,
+          branchId: scopedPayrollBranch(ctx.user) ?? null,
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner,
+        },
+        input,
+      );
     }),
 });

@@ -285,6 +285,7 @@ export interface EmployeeInput {
   managerId?: number | null;
   applicantId?: number | null;
   payType: "monthly" | "hourly";
+  preferredPayoutMethod?: "CASH" | "CARD" | "TRANSFER" | "WALLET";
   salary?: string | null;
   allowances?: string | null;
   dayRates?: Record<string, number> | null;
@@ -332,6 +333,7 @@ function toValues(input: EmployeeInput) {
     branchId: input.branchId ?? null,
     managerId: input.managerId ?? null,
     payType: input.payType,
+    preferredPayoutMethod: input.preferredPayoutMethod ?? "CASH",
     salary: input.salary != null && input.salary !== "" ? toDbMoney(input.salary) : null,
     allowances: toDbMoney(input.allowances ?? "0"),
     dayRates: input.dayRates ?? null,
@@ -481,6 +483,7 @@ export async function updateEmployee(
       ...(input.allowances === undefined ? { allowances: e.allowances } : {}),
       ...(input.dayRates === undefined ? { dayRates: e.dayRates } : {}),
       ...(input.workSchedule === undefined ? { workSchedule: e.workSchedule } : {}),
+      ...(input.preferredPayoutMethod === undefined ? { preferredPayoutMethod: e.preferredPayoutMethod } : {}),
       attendanceExempt: input.payType === "hourly" ? false : keptExempt,
     };
 

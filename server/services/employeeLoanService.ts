@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 import { appErrorMessage } from "@shared/errors";
@@ -12,16 +12,20 @@ import { levelSatisfies } from "@shared/permissions";
 import { isPaymentVoucherWithinCap } from "@shared/atomicPermissions";
 import {
   accountingEntries,
+  advanceSettlements,
   employeeAdvances,
   employeeDocuments,
   employeeLoanRequests,
   employees,
   idempotencyKeys,
+  payrollItems,
+  payrollRuns,
   receipts,
 } from "../../drizzle/schema";
 import { isRolloutOn } from "../config/rolloutFlags";
 import { assertValidImageDataUrl } from "../lib/imageValidation";
 import { planApproval } from "./approval/ownerGate";
+import { logAuditTx } from "./auditService";
 import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
 import {
   employeeMoneyAssetRole,
@@ -32,6 +36,7 @@ import {
 import {
   assertMakerCheckerOrOwner,
   assertNotSelfBeneficiary,
+  resolveSelfDealingActorTx,
 } from "./hr/selfDealingGuard";
 import { lockBranchMonthCloseGate } from "./reports/monthCloseGate";
 import { getDb, type Tx } from "../db";
@@ -2909,4 +2914,287 @@ export async function listEmployeeLoans(
     .from(employeeLoanRequests)
     .where(and(...conds))
     .orderBy(desc(employeeLoanRequests.createdAt));
+}
+
+export interface DeferLoanInstallmentInput {
+  advanceId: number;
+  period: string;
+  reason: string;
+}
+
+/**
+ * تأجيل قسط شهر واحد لقرض مقسّط (`INSTALLMENT_LOAN`) — قرار ٢.
+ * يحظر تأجيل السلف الراتبية الشهرية (`SALARY_ADVANCE`)، ويمنع التضارب الذاتي،
+ * ويعيد احتساب بند المسودة المفتوحة للشهر المستهدف فوراً.
+ */
+export async function deferLoanInstallment(
+  actor: MaybeScopedActor,
+  input: DeferLoanInstallmentInput,
+) {
+  const normalizedPeriod = input.period.trim();
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(normalizedPeriod)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "شهر التأجيل غير صالح",
+        why: "يجب أن يكون الشهر بصيغة YYYY-MM",
+        doThis: "اختر شهراً صالحاً للتأجيل وأعد المحاولة",
+      }),
+    });
+  }
+  const normalizedReason = input.reason.trim();
+  if (normalizedReason.length < 5 || normalizedReason.length > 255) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب تأجيل القسط غير صالح",
+        why: `يجب أن يتراوح طول السبب بين 5 و255 حرفاً (الحالي ${normalizedReason.length})`,
+        doThis: "اكتب سبباً واضحاً وموثقاً لتأجيل القسط ثم أعد المحاولة",
+      }),
+    });
+  }
+
+  return withTx(async (tx) => {
+    const [previewAdv] = await tx
+      .select({
+        id: employeeAdvances.id,
+        employeeId: employeeAdvances.employeeId,
+        branchId: employeeAdvances.branchId,
+      })
+      .from(employeeAdvances)
+      .where(eq(employeeAdvances.id, input.advanceId))
+      .limit(1);
+    if (!previewAdv) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "القرض غير موجود",
+          why: `لم يتم العثور على سجل سلفة أو قرض بالرقم #${input.advanceId}`,
+          doThis: "حدّث قائمة السلف والقروض واختر سجلاً نشطاً",
+        }),
+      });
+    }
+    const [previewEmp] = await tx
+      .select({
+        id: employees.id,
+        branchId: employees.branchId,
+      })
+      .from(employees)
+      .where(eq(employees.id, Number(previewAdv.employeeId)))
+      .limit(1);
+    if (!previewEmp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "سجل الموظف غير موجود",
+          why: "لم يتم العثور على الموظف المرتبط بالقرض",
+          doThis: "تحقق من ملف الموظف قبل إعادة المحاولة",
+        }),
+      });
+    }
+    const targetBranchId = Number(previewEmp.branchId ?? previewAdv.branchId);
+    assertRequestBranch(actor, targetBranchId);
+
+    // Global Total Lock Order:
+    // 1. monthCloseSequence -> 2. users (authority + self-dealing) -> 3. employees FOR UPDATE
+    // -> 4. draft payrollRuns/Items FOR UPDATE -> 5. employeeAdvances FOR UPDATE
+    await lockBranchMonthCloseGate(tx, targetBranchId);
+    await assertOperationAuthorityTx(
+      tx,
+      actor,
+      "payroll.deferInstallment",
+      currentHrWriteAllowed,
+    );
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+
+    const [emp] = await tx
+      .select({
+        id: employees.id,
+        userId: employees.userId,
+        branchId: employees.branchId,
+        firstName: employees.firstName,
+        fatherName: employees.fatherName,
+        grandfatherName: employees.grandfatherName,
+        lastName: employees.lastName,
+      })
+      .from(employees)
+      .where(eq(employees.id, Number(previewAdv.employeeId)))
+      .for("update")
+      .limit(1);
+    if (!emp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "سجل الموظف غير موجود",
+          why: "لم يتم العثور على الموظف أثناء تثبيت القفل",
+          doThis: "حدّث الصفحة وأعد المحاولة",
+        }),
+      });
+    }
+    const lockedBranchId = Number(emp.branchId ?? previewAdv.branchId);
+    assertRequestBranch(actor, lockedBranchId);
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "لا يجوز تأجيل قسط القرض الشخصي ذاتياً",
+      why: "قواعد الرقابة المالية تمنع الموظف أو المدير من تأجيل أقساط قروضه لنفسه",
+      doThis: "اطلب من مدير مفوض آخر أو مالك النظام تنفيذ التأجيل",
+    });
+
+    await prelockDraftPayrollRunsForEmployeeTx(
+      tx,
+      Number(emp.id),
+      normalizedPeriod,
+    );
+
+    const [advance] = await tx
+      .select()
+      .from(employeeAdvances)
+      .where(eq(employeeAdvances.id, input.advanceId))
+      .for("update")
+      .limit(1);
+    if (!advance) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "القرض غير موجود",
+          why: `لم يتم العثور على سجل القرض #${input.advanceId}`,
+          doThis: "حدّث الشاشة وأعد المحاولة",
+        }),
+      });
+    }
+    if (advance.sourceType !== "INSTALLMENT_LOAN") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يجوز تأجيل السلفة الشهرية",
+          why: "التأجيل الشهري متاح حصراً للقروض المقسّطة متعددة الأشهر ولا يشمل سلف الراتب الشهرية",
+          doThis: "السلفة الراتبية تُستقطع في شهرها المحدد ولا تقبل التأجيل",
+        }),
+      });
+    }
+    if (advance.status !== "ACTIVE" || !money(advance.remaining).gt(0)) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن تأجيل قسط قرض غير نشط",
+          why: `حالة القرض الحالية هي (${advance.status}) بالرصيد المتبقي ${advance.remaining}`,
+          doThis: "اختر قرضاً مقسّطاً نشطاً ذا رصيد متبقٍّ أكبر من صفر",
+        }),
+      });
+    }
+
+    const [finalizedRun] = await tx
+      .select({
+        runId: payrollRuns.id,
+        status: payrollRuns.status,
+      })
+      .from(payrollItems)
+      .innerJoin(
+        payrollRuns,
+        and(
+          eq(payrollItems.runId, payrollRuns.id),
+          eq(payrollItems.revisionNo, payrollRuns.revisionNo),
+        ),
+      )
+      .where(
+        and(
+          eq(payrollRuns.period, normalizedPeriod),
+          inArray(payrollRuns.status, ["approved", "paid"]),
+          eq(payrollItems.employeeId, Number(emp.id)),
+          sql`NOT EXISTS (
+            SELECT 1 FROM \`payrollAccountingEvents\` rev
+            WHERE rev.\`runId\` = ${payrollRuns.id}
+              AND rev.\`revisionNo\` = ${payrollRuns.revisionNo}
+              AND rev.\`payrollAccountingEventKind\` = 'ACCRUAL_REVERSAL'
+              AND rev.\`sourceKey\` = CONCAT('PAYROLL:ACCRUAL-REV:', ${payrollRuns.id}, ':', ${payrollRuns.revisionNo}, ':', ${payrollItems.id})
+          )`,
+        ),
+      )
+      .limit(1);
+    if (finalizedRun) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "لا يمكن تأجيل قسط شهر معتمد",
+          why: `مسيّر رواتب شهر ${normalizedPeriod} معتمد أو مصروف بالفعل (#${finalizedRun.runId})`,
+          doThis: "أعد فتح المسيّر إلى مسودة أولاً إن لزم أو اختر الشهر القادم للتأجيل",
+        }),
+      });
+    }
+
+    const [settledInPeriod] = await tx
+      .select({ id: advanceSettlements.id })
+      .from(advanceSettlements)
+      .innerJoin(payrollRuns, eq(advanceSettlements.runId, payrollRuns.id))
+      .where(
+        and(
+          eq(advanceSettlements.advanceId, Number(advance.id)),
+          eq(advanceSettlements.direction, "APPLY"),
+          eq(payrollRuns.period, normalizedPeriod),
+          sql`NOT EXISTS (
+            SELECT 1 FROM \`advanceSettlements\` rev
+            WHERE rev.\`advanceSettlementDirection\` = 'REVERSE'
+              AND rev.\`reversalOfId\` = ${advanceSettlements.id}
+          )`,
+        ),
+      )
+      .limit(1);
+    if (settledInPeriod) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تم استقطاع قسط هذا الشهر مسبقاً",
+          why: `يوجد استقطاع فعّال للقرض في مسيّر شهر ${normalizedPeriod}`,
+          doThis: "اختر شهراً لم يُعتمد مسيّره بعد",
+        }),
+      });
+    }
+
+    if (advance.deferredForPeriod === normalizedPeriod) {
+      return {
+        id: Number(advance.id),
+        employeeId: Number(emp.id),
+        deferredForPeriod: normalizedPeriod,
+        monthlyDeduction: String(advance.monthlyDeduction),
+        remaining: String(advance.remaining),
+        replayed: true,
+      };
+    }
+
+    await tx
+      .update(employeeAdvances)
+      .set({ deferredForPeriod: normalizedPeriod })
+      .where(eq(employeeAdvances.id, Number(advance.id)));
+
+    await logAuditTx(
+      tx,
+      { userId: actor.userId, branchId: lockedBranchId },
+      {
+        action: "payroll.deferInstallment",
+        entityType: "employeeAdvance",
+        entityId: Number(advance.id),
+        oldValue: { deferredForPeriod: advance.deferredForPeriod ?? null },
+        newValue: {
+          employeeId: Number(emp.id),
+          employeeName: fullEmployeeName(emp),
+          period: normalizedPeriod,
+          deferredForPeriod: normalizedPeriod,
+          reason: normalizedReason,
+        },
+      },
+    );
+
+    await recomputeDraftPayrollItemTx(tx, {
+      employeeId: Number(emp.id),
+      period: normalizedPeriod,
+    });
+
+    return {
+      id: Number(advance.id),
+      employeeId: Number(emp.id),
+      deferredForPeriod: normalizedPeriod,
+      monthlyDeduction: String(advance.monthlyDeduction),
+      remaining: String(advance.remaining),
+      replayed: false,
+    };
+  });
 }

@@ -42,6 +42,7 @@ export type {
   PayrollRemittanceKind,
   CreatePayrollRemittanceInput,
   PayrollRemittancePaymentInput,
+  PayrollRemittanceReturnInput,
 } from "./payroll/types";
 export { countDaysWithin } from "./payroll/helpers";
 export { listRuns, getRun, getPayrollFinancialLedger, listMyPayslips } from "./payroll/queries";

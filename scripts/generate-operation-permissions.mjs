@@ -1801,6 +1801,8 @@ Object.assign(WORDS, {
   disbursements: "دفعات الصرف",
   remediate: "معالجة تصحيحية",
   retroactive: "بأثر رجعي",
+  defer: "تأجيل",
+  installment: "قسط",
 });
 
 function labelFor(path, kind) {

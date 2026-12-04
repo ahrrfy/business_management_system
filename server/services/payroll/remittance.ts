@@ -9,16 +9,20 @@ import {
   payrollObligations,
   payrollRemittanceRequests,
   receipts,
+  shifts,
   users,
 } from "../../../drizzle/schema";
 import { extractInsertId } from "../../lib/insertId";
 import { assertValidImageDataUrl, parseImageDimensions } from "../../lib/imageValidation";
 import { isDupEntry } from "@shared/errorMap.ar";
 import {
-  assertApprovedTreasuryOutAvailable,
-  authorizeExternalTreasuryDisbursement,
   lockMaterializedCashReceiptSourceForWrite,
 } from "../cash/cashAvailability";
+import {
+  notifyForeignShiftOwnerIfApplicableTx,
+  resolveEmployeeMoneyRailTx,
+} from "../hr/employeeMoneyRail";
+import { lockBranchMonthCloseGate } from "../reports/monthCloseGate";
 import { baghdadToday } from "../businessDay";
 import { money, round2, toDateStr, toDbMoney } from "../money";
 import { requireDb, type Actor, withTx } from "../tx";
@@ -33,6 +37,7 @@ import type {
   PayrollPaymentMethod,
   PayrollRemittanceKind,
   PayrollRemittancePaymentInput,
+  PayrollRemittanceReturnInput,
 } from "./types";
 
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -465,12 +470,64 @@ export async function rejectRemittanceRequest(
   });
 }
 
+function normalizeRemittanceMethodEvidence(
+  method: PayrollPaymentMethod,
+  reference: string | null | undefined,
+  cardLastFour: string | null | undefined,
+): { referenceNumber: string | null; cardLastFour: string | null } {
+  if (method === "CASH") {
+    return { referenceNumber: null, cardLastFour: null };
+  }
+  const rawRef = reference?.trim() || null;
+  const rawLast4 = cardLastFour?.trim() || null;
+  if (method === "CARD") {
+    if (rawLast4 != null && !/^\d{4}$/.test(rawLast4)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر قبول دليل البطاقة",
+          why: "آخر أربعة أرقام للبطاقة يجب أن تتكون من 4 أرقام صحيحة",
+          doThis: "أدخل آخر أربعة أرقام من البطاقة (مثلاً 1234)",
+        }),
+      });
+    }
+    if (rawLast4 != null) {
+      return {
+        referenceNumber: rawRef || rawLast4,
+        cardLastFour: rawLast4,
+      };
+    }
+    if (rawRef != null && !/^\d{4}$/.test(rawRef) && cardLastFour !== undefined) {
+      return {
+        referenceNumber: rawRef,
+        cardLastFour: null,
+      };
+    }
+    const validated4 = payrollRemittancePaymentReference("CARD", rawRef);
+    return {
+      referenceNumber: validated4,
+      cardLastFour: validated4,
+    };
+  }
+  const validatedRef = payrollRemittancePaymentReference(method, rawRef);
+  return { referenceNumber: validatedRef, cardLastFour: null };
+}
+
 export async function payRemittanceRequest(
   input: PayrollRemittancePaymentInput,
   actor: Actor,
 ) {
   const ymd = paymentDate(input.paymentDate);
-  const referenceNumber = payrollRemittancePaymentReference(input.paymentMethod, input.referenceNumber);
+  const normalizedEvidence = normalizeRemittanceMethodEvidence(
+    input.paymentMethod,
+    input.referenceNumber,
+    input.cardLastFour,
+  );
+  const referenceNumber = normalizedEvidence.referenceNumber;
+  const cardLastFour = normalizedEvidence.cardLastFour;
+  const requestedCashBucket =
+    input.paymentMethod === "CASH" ? (input.cashBucket ?? "TREASURY") : null;
+
   return withTx(async (tx) => {
     const [preview] = await tx
       .select()
@@ -486,15 +543,24 @@ export async function payRemittanceRequest(
           doThis: "افتح قائمة طلبات التحويل واختر طلباً موجوداً، أو تحقّق من رقمه",
         }),
       });
-    let approval: Awaited<ReturnType<typeof authorizeExternalTreasuryDisbursement>> | null = null;
-    if (input.paymentMethod === "CASH") {
-      approval = await authorizeExternalTreasuryDisbursement(tx, {
-        actor,
-        makerUserIds: [preview.createdBy],
-        branchIds: [Number(preview.payingBranchId)],
-        operation: "تحويل الاستقطاعات القانونية",
-      });
-    } else {
+    const payingBranchId = Number(preview.payingBranchId);
+    if (input.paymentMethod === "CASH" && requestedCashBucket === "DRAWER") {
+      await lockBranchMonthCloseGate(tx, payingBranchId);
+    }
+    const rail = await resolveEmployeeMoneyRailTx(tx, actor, {
+      direction: "OUT",
+      branchId: payingBranchId,
+      amount: preview.requestedAmount,
+      paymentMethod: input.paymentMethod,
+      cashBucket: requestedCashBucket,
+      shiftId: input.shiftId,
+      referenceNumber,
+      cardLastFour,
+      makerUserIds: [preview.createdBy],
+      operation: "تحويل الاستقطاعات القانونية",
+      deferLiveCashCheck: true,
+    });
+    if (input.paymentMethod !== "CASH" || requestedCashBucket === "DRAWER") {
       await assertOwner(
         tx,
         actor,
@@ -523,6 +589,8 @@ export async function payRemittanceRequest(
         : await tx
             .select({
               paymentMethod: receipts.paymentMethod,
+              cashBucket: receipts.cashBucket,
+              shiftId: receipts.shiftId,
               referenceNumber: receipts.referenceNumber,
               voucherYmd: sql<string>`DATE_FORMAT(${receipts.voucherDate}, '%Y-%m-%d')`,
               status: receipts.status,
@@ -532,8 +600,11 @@ export async function payRemittanceRequest(
             .for("update")
             .limit(1);
       if (
-        !savedReceipt || savedReceipt.status !== "COMPLETED" ||
+        !savedReceipt ||
+        savedReceipt.status !== "COMPLETED" ||
         savedReceipt.paymentMethod !== input.paymentMethod ||
+        (savedReceipt.cashBucket ?? null) !== rail.cashBucket ||
+        (savedReceipt.shiftId ?? null) !== rail.shiftId ||
         (savedReceipt.referenceNumber?.trim() || null) !== referenceNumber ||
         savedReceipt.voucherYmd !== ymd
       ) {
@@ -570,21 +641,7 @@ export async function payRemittanceRequest(
     }
     const amount = money(request.requestedAmount);
     if (input.paymentMethod === "CASH") {
-      if (!approval) {
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: "إثبات اعتماد تحويل الاستقطاعات النقدي مفقود.",
-        });
-      }
-      await assertApprovedTreasuryOutAvailable(
-        tx,
-        {
-          branchId: Number(request.payingBranchId),
-          amount,
-          operation: "تحويل الاستقطاعات القانونية",
-        },
-        approval,
-      );
+      await rail.assertCashOutReadyTx(amount);
     }
     const obligations = await tx
       .select()
@@ -614,13 +671,13 @@ export async function payRemittanceRequest(
     }
     const receiptResult = await tx.insert(receipts).values({
       branchId: Number(request.payingBranchId),
-      shiftId: null,
-      cashBucket: input.paymentMethod === "CASH" ? "TREASURY" : null,
+      shiftId: rail.shiftId,
+      cashBucket: rail.cashBucket,
       direction: "OUT",
       amount: toDbMoney(amount),
-      paymentMethod: input.paymentMethod,
+      paymentMethod: rail.paymentMethod,
       referenceNumber,
-      cardLastFour: input.paymentMethod === "CARD" ? referenceNumber : null,
+      cardLastFour: rail.paymentMethod === "CARD" ? cardLastFour : null,
       status: "COMPLETED",
       approvalStatus: "APPROVED",
       approvedBy: actor.userId,
@@ -639,7 +696,8 @@ export async function payRemittanceRequest(
     const posting = payrollSettlementPosting({
       kind,
       direction: "OUT",
-      paymentMethod: input.paymentMethod,
+      paymentMethod: rail.paymentMethod,
+      cashBucket: rail.cashBucket,
       amount,
     });
     const sourceKey = `STATREMIT:PAY:${Number(request.id)}`;
@@ -654,7 +712,8 @@ export async function payRemittanceRequest(
         kind: "REMITTANCE",
         requestSourceKey: request.sourceKey,
         amount: amount.toFixed(2),
-        paymentMethod: input.paymentMethod,
+        paymentMethod: rail.paymentMethod,
+        ...(rail.cashBucket === "DRAWER" ? { cashBucket: rail.cashBucket, shiftId: rail.shiftId } : {}),
         referenceNumber,
         ymd,
       },
@@ -662,7 +721,7 @@ export async function payRemittanceRequest(
       actorUserId: actor.userId,
       entryType: posting.entryType,
       amount,
-      paymentMethod: input.paymentMethod,
+      paymentMethod: rail.paymentMethod,
       postingIntent: posting.intent,
       postingSourceComponents: posting.source,
       notes: `تحويل استقطاعات — ${request.authorityName} — ${request.referenceNumber}`,
@@ -717,6 +776,10 @@ export async function payRemittanceRequest(
         paidAt: new Date(),
       })
       .where(eq(payrollRemittanceRequests.id, Number(request.id)));
+    await notifyForeignShiftOwnerIfApplicableTx(tx, rail, {
+      actorUserId: actor.userId,
+      summary: `تحويل ${request.kind === "INCOME_TAX" ? "ضريبة الدخل" : "الضمان الاجتماعي"} (${request.authorityName}) بمبلغ ${toDbMoney(amount)} د.ع`,
+    });
     return { replayed: false, requestId: Number(request.id), receiptId, eventId: event.eventId };
   });
 }
@@ -725,7 +788,7 @@ export async function returnRemittance(
   requestId: number,
   reason: string,
   actor: Actor,
-  input?: { returnedAt?: string | null; referenceNumber?: string | null },
+  input?: PayrollRemittanceReturnInput,
 ) {
   const normalizedReason = reason.trim();
   if (normalizedReason.length < 5 || normalizedReason.length > 255) {
@@ -745,27 +808,100 @@ export async function returnRemittance(
         status: payrollRemittanceRequests.status,
         payingBranchId: payrollRemittanceRequests.payingBranchId,
         receiptId: payrollRemittanceRequests.receiptId,
+        requestedAmount: payrollRemittanceRequests.requestedAmount,
+        createdBy: payrollRemittanceRequests.createdBy,
+        paidBy: payrollRemittanceRequests.paidBy,
       })
       .from(payrollRemittanceRequests)
       .where(eq(payrollRemittanceRequests.id, requestId))
       .limit(1);
     let prelockedCashReceiptId: number | null = null;
+    let prelockedCashBucket: "TREASURY" | "DRAWER" | null = null;
+    let prelockedShiftId: number | null = null;
+    let resolvedInRail: Awaited<ReturnType<typeof resolveEmployeeMoneyRailTx>> | null = null;
     if (requestPreview?.status === "PAID" && requestPreview.receiptId != null) {
       const [receiptPreview] = await tx
-        .select({ paymentMethod: receipts.paymentMethod })
+        .select({
+          paymentMethod: receipts.paymentMethod,
+          referenceNumber: receipts.referenceNumber,
+          cardLastFour: receipts.cardLastFour,
+        })
         .from(receipts)
         .where(eq(receipts.id, Number(requestPreview.receiptId)))
         .limit(1);
-      if (receiptPreview?.paymentMethod === "CASH") {
-        prelockedCashReceiptId = Number(requestPreview.receiptId);
-        await lockMaterializedCashReceiptSourceForWrite(tx, {
-          branchId: Number(requestPreview.payingBranchId),
-          shiftId: null,
-          cashBucket: "TREASURY",
-          paymentMethod: "CASH",
-          status: "COMPLETED",
-          approvalStatus: "APPROVED",
-        });
+      const previewMethod = (input?.paymentMethod ??
+        receiptPreview?.paymentMethod) as PayrollPaymentMethod | undefined;
+      if (
+        previewMethod &&
+        ["CASH", "CARD", "TRANSFER", "WALLET"].includes(previewMethod)
+      ) {
+        const payingBranchId = Number(requestPreview.payingBranchId);
+        if (previewMethod === "CASH") {
+          const desiredBucket = input?.cashBucket ?? "TREASURY";
+          if (desiredBucket === "DRAWER") {
+            await lockBranchMonthCloseGate(tx, payingBranchId);
+            resolvedInRail = await resolveEmployeeMoneyRailTx(tx, actor, {
+              direction: "IN",
+              branchId: payingBranchId,
+              amount: requestPreview.requestedAmount,
+              paymentMethod: "CASH",
+              cashBucket: "DRAWER",
+              shiftId: input?.shiftId,
+              makerUserIds: [requestPreview.createdBy, requestPreview.paidBy],
+              operation: "إعادة تحويل قانوني",
+            });
+            prelockedCashBucket = "DRAWER";
+            prelockedShiftId = resolvedInRail.shiftId;
+          } else {
+            if (input?.shiftId != null) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: appErrorMessage({
+                  what: "تعارض في مصدر النقد",
+                  why: "إيداع النقد في الخزينة لا يقبل تحديد وردية مفتوحة",
+                  doThis: "امسح اختيار الوردية أو اختر درج الكاشير",
+                }),
+              });
+            }
+            prelockedCashBucket = "TREASURY";
+            prelockedShiftId = null;
+          }
+          prelockedCashReceiptId = Number(requestPreview.receiptId);
+          await lockMaterializedCashReceiptSourceForWrite(tx, {
+            branchId: payingBranchId,
+            shiftId: prelockedShiftId,
+            cashBucket: prelockedCashBucket,
+            paymentMethod: "CASH",
+            status: "COMPLETED",
+            approvalStatus: "APPROVED",
+          });
+        } else if (
+          input?.paymentMethod != null ||
+          input?.cardLastFour != null
+        ) {
+          const ev = normalizeRemittanceMethodEvidence(
+            previewMethod,
+            input?.referenceNumber ??
+              (previewMethod === receiptPreview?.paymentMethod
+                ? receiptPreview?.referenceNumber
+                : null),
+            input?.cardLastFour ??
+              (previewMethod === "CARD" &&
+              previewMethod === receiptPreview?.paymentMethod
+                ? receiptPreview?.cardLastFour
+                : undefined),
+          );
+          resolvedInRail = await resolveEmployeeMoneyRailTx(tx, actor, {
+            direction: "IN",
+            branchId: payingBranchId,
+            amount: requestPreview.requestedAmount,
+            paymentMethod: previewMethod,
+            referenceNumber: ev.referenceNumber,
+            cardLastFour: ev.cardLastFour,
+            makerUserIds: [requestPreview.createdBy, requestPreview.paidBy],
+            operation: "إعادة تحويل قانوني",
+          });
+        }
       }
     }
     const [request] = await tx
@@ -829,7 +965,8 @@ export async function returnRemittance(
           }),
         });
       }
-      const method = returnReceipt.paymentMethod as PayrollPaymentMethod;
+      const method = (input?.paymentMethod ??
+        returnReceipt.paymentMethod) as PayrollPaymentMethod;
       if (!["CASH", "CARD", "TRANSFER", "WALLET"].includes(method)) {
         throw new TRPCError({
           code: "CONFLICT",
@@ -840,15 +977,39 @@ export async function returnRemittance(
           }),
         });
       }
-      const referenceNumber = payrollRemittancePaymentReference(
+      if (
+        returnReceipt.paymentMethod !== method ||
+        (input?.cashBucket != null &&
+          (returnReceipt.cashBucket ?? null) !== input.cashBucket) ||
+        (input?.shiftId != null &&
+          (returnReceipt.shiftId ?? null) !== input.shiftId)
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر إعادة التحويل",
+            why: "المحاولة الجديدة لا تطابق دليل الإعادة المحفوظ (طريقة/وعاء نقدي/وردية مختلفة)",
+            doThis: "أعد الإرسال بنفس بيانات الإعادة المحفوظة",
+          }),
+        });
+      }
+      const replayEvidence = normalizeRemittanceMethodEvidence(
         method,
         input?.referenceNumber ?? returnReceipt.referenceNumber,
+        input?.cardLastFour,
       );
+      const referenceNumber = replayEvidence.referenceNumber;
       const expectedHash = payrollHash({
         kind: "REMITTANCE_RETURN",
         originalSourceHash: originalEvent.sourceHash,
         amount: money(request.requestedAmount).toFixed(2),
         method,
+        ...(returnReceipt.cashBucket === "DRAWER"
+          ? {
+              cashBucket: returnReceipt.cashBucket,
+              shiftId: returnReceipt.shiftId ?? null,
+            }
+          : {}),
         referenceNumber,
         ymd,
         reason: normalizedReason,
@@ -920,13 +1081,14 @@ export async function returnRemittance(
         }),
       });
     }
-    const method = originalReceipt.paymentMethod as PayrollPaymentMethod;
+    const method = (input?.paymentMethod ??
+      originalReceipt.paymentMethod) as PayrollPaymentMethod;
     if (!["CASH", "CARD", "TRANSFER", "WALLET"].includes(method)) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message: appErrorMessage({
           what: "تعذّر إعادة التحويل",
-          why: `طريقة التحويل الأصليّ غير مدعومة للإعادة (${method}) — يُقبل النقد/البطاقة/الحوالة/المحفظة`,
+          why: `طريقة التحويل غير مدعومة للإعادة (${method}) — يُقبل النقد/البطاقة/الحوالة/المحفظة`,
           doThis: "أبلغ الدعم الفنّي — الطريقة تحتاج تصحيحاً بيانياً قبل إعادة المحاولة",
         }),
       });
@@ -941,17 +1103,32 @@ export async function returnRemittance(
         }),
       });
     }
-    const referenceNumber = payrollRemittancePaymentReference(method, input?.referenceNumber ?? originalReceipt.referenceNumber);
+    const returnEvidence = normalizeRemittanceMethodEvidence(
+      method,
+      input?.referenceNumber ??
+        (method === originalReceipt.paymentMethod
+          ? originalReceipt.referenceNumber
+          : null),
+      input?.cardLastFour ??
+        (method === "CARD" && method === originalReceipt.paymentMethod
+          ? originalReceipt.cardLastFour
+          : undefined),
+    );
+    const referenceNumber = returnEvidence.referenceNumber;
+    const cardLastFour = returnEvidence.cardLastFour;
+    const targetCashBucket =
+      method === "CASH" ? (prelockedCashBucket ?? "TREASURY") : null;
+    const targetShiftId = method === "CASH" ? prelockedShiftId : null;
     const amount = money(request.requestedAmount);
     const receiptResult = await tx.insert(receipts).values({
       branchId: Number(request.payingBranchId),
-      shiftId: null,
-      cashBucket: method === "CASH" ? "TREASURY" : null,
+      shiftId: targetShiftId,
+      cashBucket: targetCashBucket,
       direction: "IN",
       amount: toDbMoney(amount),
       paymentMethod: method,
       referenceNumber,
-      cardLastFour: method === "CARD" ? referenceNumber : null,
+      cardLastFour: method === "CARD" ? cardLastFour : null,
       status: "COMPLETED",
       approvalStatus: "APPROVED",
       approvedBy: actor.userId,
@@ -966,7 +1143,13 @@ export async function returnRemittance(
     const receiptId = extractInsertId(receiptResult);
     const occurredAt = new Date(`${ymd}T12:00:00.000Z`);
     const kind = request.kind === "INCOME_TAX" ? "INCOME_TAX" : "SOCIAL_SECURITY";
-    const posting = payrollSettlementPosting({ kind, direction: "IN", paymentMethod: method, amount });
+    const posting = payrollSettlementPosting({
+      kind,
+      direction: "IN",
+      paymentMethod: method,
+      cashBucket: targetCashBucket,
+      amount,
+    });
     const sourceKey = `STATREMIT:RETURN:${requestId}`;
     const event = await postPayrollAccountingEvent(tx, {
       remittanceRequestId: requestId,
@@ -981,6 +1164,9 @@ export async function returnRemittance(
         originalSourceHash: originalEvent.sourceHash,
         amount: amount.toFixed(2),
         method,
+        ...(targetCashBucket === "DRAWER"
+          ? { cashBucket: targetCashBucket, shiftId: targetShiftId }
+          : {}),
         referenceNumber,
         ymd,
         reason: normalizedReason,
@@ -1061,6 +1247,12 @@ export async function returnRemittance(
         reversalReason: normalizedReason,
       })
       .where(eq(payrollRemittanceRequests.id, requestId));
+    if (resolvedInRail) {
+      await notifyForeignShiftOwnerIfApplicableTx(tx, resolvedInRail, {
+        actorUserId: actor.userId,
+        summary: `إعادة تحويل قانوني (${request.authorityName}) بمبلغ ${toDbMoney(amount)} د.ع`,
+      });
+    }
     return { replayed: false, requestId, receiptId, eventId: event.eventId };
   });
 }
