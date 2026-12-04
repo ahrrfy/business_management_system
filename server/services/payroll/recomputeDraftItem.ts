@@ -1,0 +1,768 @@
+import { TRPCError } from "@trpc/server";
+import Decimal from "decimal.js";
+import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { appErrorMessage } from "@shared/errors";
+import {
+  commissionRuns,
+  employeeAdvances,
+  employeeLoanRequests,
+  employeePenalties,
+  employees,
+  employeeSpotBonuses,
+  payrollItems,
+  payrollLegalSettings,
+  payrollObligations,
+  payrollPenaltyAllocations,
+  payrollRuns,
+} from "../../../drizzle/schema";
+import type { Tx } from "../../db";
+import { computeDueAdvanceAmountForPeriod } from "../advances/advancesService";
+import { money, round2, toDbMoney, type DecimalInput } from "../money";
+import {
+  computeLegalComponents,
+  getPayrollLegalSettings,
+} from "../payrollLegalService";
+import {
+  capPenaltyDeduction,
+  computeNet,
+  effectivePayrollItemGross,
+  recomputeRunTotals,
+} from "./helpers";
+import { buildPayrollLegalPolicyEvidence } from "./legalSnapshot";
+import {
+  allocatePenaltyCap,
+  readReversedPenaltyItemKeysTx,
+  savePenaltyAllocationsTx,
+  type PenaltySource,
+} from "./penaltyAllocations";
+
+const ZERO = new Decimal(0);
+
+export interface RecomputeDraftPayrollItemInput {
+  employeeId: number;
+  period?: string;
+  runId?: number;
+  itemId?: number;
+  /** Optional explicit override for manual non-leave, non-suspension wage reduction. */
+  manualWageReduction?: DecimalInput;
+}
+
+export interface RecomputedDraftPayrollItemSummary {
+  runId: number;
+  itemId: number;
+  period: string;
+  advanceDeduction: string;
+  penaltyDeduction: string;
+  wageReduction: string;
+  statutoryDeduction: string;
+  deductions: string;
+  net: string;
+}
+
+/**
+ * Acquires Step 6 locks (`payrollRuns FOR UPDATE` -> `payrollItems FOR UPDATE`) right after
+ * Step 4 (`employees FOR UPDATE`) and BEFORE Step 7 (`employeeLoanRequests` / `employeeAdvances`),
+ * guaranteeing strictly monotonic lock acquisition across multi-step HR transactions.
+ */
+export async function prelockDraftPayrollRunsForEmployeeTx(
+  tx: Tx,
+  employeeId: number,
+  period?: string | null,
+): Promise<number[]> {
+  const candidates = await tx
+    .selectDistinct({ id: payrollRuns.id })
+    .from(payrollRuns)
+    .innerJoin(
+      payrollItems,
+      and(
+        eq(payrollItems.runId, payrollRuns.id),
+        eq(payrollItems.employeeId, employeeId),
+      ),
+    )
+    .where(
+      and(
+        eq(payrollRuns.status, "draft"),
+        period != null ? eq(payrollRuns.period, period) : undefined,
+      ),
+    )
+    .orderBy(asc(payrollRuns.id));
+
+  if (candidates.length === 0) return [];
+  const candidateIds = candidates.map((r) => Number(r.id));
+
+  const runs = await tx
+    .select({ id: payrollRuns.id })
+    .from(payrollRuns)
+    .where(
+      and(
+        inArray(payrollRuns.id, candidateIds),
+        eq(payrollRuns.status, "draft"),
+      ),
+    )
+    .orderBy(asc(payrollRuns.id))
+    .for("update");
+
+  if (runs.length === 0) return [];
+  const runIds = runs.map((r) => Number(r.id));
+
+  await tx
+    .select({ id: payrollItems.id })
+    .from(payrollItems)
+    .where(inArray(payrollItems.runId, runIds))
+    .orderBy(asc(payrollItems.runId), asc(payrollItems.id))
+    .for("update");
+
+  return runIds;
+}
+
+function isPayrollAllocationActive(
+  row: {
+    runId: number | string | null;
+    revisionNo: number | string | null;
+    itemId: number | string | null;
+    runStatus: string | null;
+    obligationStatus: string | null;
+  },
+  reversedItemKeys: Set<string>,
+): boolean {
+  if (row.runId == null || row.itemId == null) return false;
+  if (row.runStatus === "cancelled") return false;
+  if (row.obligationStatus === "REVERSED") return false;
+  return !reversedItemKeys.has(
+    `PAYROLL:ACCRUAL-REV:${Number(row.runId)}:${Number(row.revisionNo ?? 0)}:${Number(row.itemId)}`,
+  );
+}
+
+async function lockAndReadPenaltySourcesForDraftItemTx(
+  tx: Tx,
+  employeeId: number,
+  runId: number,
+  itemId: number,
+  period: string,
+): Promise<{
+  sources: PenaltySource[];
+  previouslyAllocatedOnItem: Decimal;
+}> {
+  // Step 7 strict lock order: employeePenalties (ORDER BY id ASC) -> payrollPenaltyAllocations (ORDER BY id ASC)
+  const rawPenalties = await tx
+    .select({
+      id: employeePenalties.id,
+      employeeId: employeePenalties.employeeId,
+      decisionNumber: employeePenalties.decisionNumber,
+      decisionDate: employeePenalties.decisionDate,
+      deductionAmount: employeePenalties.deductionAmount,
+      waivedAmount: employeePenalties.waivedAmount,
+      status: employeePenalties.status,
+      payrollRunId: employeePenalties.payrollRunId,
+    })
+    .from(employeePenalties)
+    .where(
+      and(
+        eq(employeePenalties.employeeId, employeeId),
+        inArray(employeePenalties.status, ["APPROVED", "APPLIED"]),
+        sql`${employeePenalties.deductionAmount} > 0`,
+        sql`DATE_FORMAT(${employeePenalties.decisionDate}, '%Y-%m') <= ${period}`,
+      ),
+    )
+    .orderBy(asc(employeePenalties.id))
+    .for("update");
+
+  const existingItemAllocations = await tx
+    .select({
+      id: payrollPenaltyAllocations.id,
+      amount: payrollPenaltyAllocations.amount,
+    })
+    .from(payrollPenaltyAllocations)
+    .where(eq(payrollPenaltyAllocations.itemId, itemId))
+    .orderBy(asc(payrollPenaltyAllocations.id))
+    .for("update");
+
+  const previouslyAllocatedOnItem = round2(
+    existingItemAllocations.reduce(
+      (sum, row) => sum.plus(money(row.amount)),
+      ZERO,
+    ),
+  );
+
+  if (rawPenalties.length === 0) {
+    return { sources: [], previouslyAllocatedOnItem };
+  }
+
+  const penaltyIds = rawPenalties.map((p) => Number(p.id));
+  await tx
+    .select({ id: payrollPenaltyAllocations.id })
+    .from(payrollPenaltyAllocations)
+    .where(inArray(payrollPenaltyAllocations.penaltyId, penaltyIds))
+    .orderBy(asc(payrollPenaltyAllocations.id))
+    .for("update");
+
+  const joinedAllocations = await tx
+    .select({
+      id: payrollPenaltyAllocations.id,
+      penaltyId: payrollPenaltyAllocations.penaltyId,
+      runId: payrollPenaltyAllocations.runId,
+      itemId: payrollPenaltyAllocations.itemId,
+      terminationId: payrollPenaltyAllocations.terminationId,
+      direction: payrollPenaltyAllocations.direction,
+      amount: payrollPenaltyAllocations.amount,
+      revisionNo: payrollItems.revisionNo,
+      period: payrollRuns.period,
+      runStatus: payrollRuns.status,
+      obligationStatus: payrollObligations.status,
+    })
+    .from(payrollPenaltyAllocations)
+    .leftJoin(payrollRuns, eq(payrollPenaltyAllocations.runId, payrollRuns.id))
+    .leftJoin(payrollItems, eq(payrollPenaltyAllocations.itemId, payrollItems.id))
+    .leftJoin(
+      payrollObligations,
+      and(
+        eq(payrollObligations.itemId, payrollItems.id),
+        eq(payrollObligations.runId, payrollRuns.id),
+        eq(payrollObligations.revisionNo, payrollItems.revisionNo),
+        eq(payrollObligations.kind, "SALARY_NET"),
+      ),
+    )
+    .where(inArray(payrollPenaltyAllocations.penaltyId, penaltyIds))
+    .orderBy(asc(payrollPenaltyAllocations.id));
+
+  const reversedItemKeys = await readReversedPenaltyItemKeysTx(
+    tx,
+    joinedAllocations
+      .map((a) => (a.runId == null ? 0 : Number(a.runId)))
+      .filter((id) => id > 0),
+    true,
+  );
+
+  // Sort in business allocation order (decisionDate ASC, id ASC) in memory after locking by id ASC
+  const orderedPenalties = [...rawPenalties].sort((left, right) => {
+    const dLeft = String(left.decisionDate);
+    const dRight = String(right.decisionDate);
+    if (dLeft !== dRight) return dLeft.localeCompare(dRight);
+    return Number(left.id) - Number(right.id);
+  });
+
+  const sources: PenaltySource[] = [];
+  for (const source of orderedPenalties) {
+    const pAllocs = joinedAllocations.filter(
+      (a) => Number(a.penaltyId) === Number(source.id),
+    );
+    const activePayrollAllocs = pAllocs.filter((a) =>
+      isPayrollAllocationActive(a, reversedItemKeys),
+    );
+    const hasFuture = activePayrollAllocs.some(
+      (a) => a.period != null && String(a.period) > period,
+    );
+    const hasCurrent = activePayrollAllocs.some(
+      (a) => Number(a.runId) === runId,
+    );
+    if (hasFuture && !hasCurrent) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر إعادة احتساب استقطاع العقوبة في المسودة",
+          why: `العقوبة #${source.id} محجوزة مسبقاً في مسيّر شهر لاحق`,
+          doThis: "راجع المسيّر اللاحق واحذف مسودته أولاً إن لزم",
+        }),
+      });
+    }
+
+    const eligibleApproved =
+      source.status === "APPROVED" &&
+      (source.payrollRunId == null || Number(source.payrollRunId) === runId);
+    const eligibleSplitApplied =
+      source.status === "APPLIED" && hasCurrent && hasFuture;
+    if (!eligibleApproved && !eligibleSplitApplied) {
+      continue;
+    }
+
+    const allocatedOtherRuns = activePayrollAllocs
+      .filter((a) => Number(a.runId) !== runId)
+      .reduce((sum, a) => sum.plus(money(a.amount)), ZERO);
+
+    const allocatedTerminations = pAllocs
+      .filter((a) => a.terminationId != null)
+      .reduce(
+        (sum, a) =>
+          a.direction === "REVERSE"
+            ? sum.minus(money(a.amount))
+            : sum.plus(money(a.amount)),
+        ZERO,
+      );
+
+    const original = round2(
+      Decimal.max(
+        0,
+        money(source.deductionAmount).minus(money(source.waivedAmount ?? 0)),
+      ),
+    );
+    const allocatedElsewhere = Decimal.max(
+      0,
+      round2(allocatedOtherRuns.plus(allocatedTerminations)),
+    );
+    const remaining = Decimal.max(0, round2(original.minus(allocatedElsewhere)));
+
+    sources.push({
+      id: Number(source.id),
+      employeeId: Number(source.employeeId),
+      decisionNumber: source.decisionNumber,
+      decisionDate: String(source.decisionDate),
+      original,
+      remaining,
+      futureReserved: round2(
+        activePayrollAllocs
+          .filter((a) => a.period != null && String(a.period) > period)
+          .reduce((sum, a) => sum.plus(money(a.amount)), ZERO),
+      ),
+      capturedRunIds: activePayrollAllocs
+        .filter((a) => Number(a.runId) !== runId)
+        .map((a) => Number(a.runId)),
+    });
+  }
+
+  return { sources, previouslyAllocatedOnItem };
+}
+
+/**
+ * الدالة الذرّية الموحّدة لمزامنة وإعادة احتساب بند مسودة مسيّر الرواتب (`draft`):
+ * تطبق شلال الأولوية الخماسي (المستوى 0..5) وتحدّث الضمان والضريبة والعقوبات والسلف ومجاميع المسيّر
+ * تحت قانون الترتيب الكلي الصارم للأقفال.
+ */
+export async function recomputeDraftPayrollItemTx(
+  tx: Tx,
+  input: RecomputeDraftPayrollItemInput,
+): Promise<{
+  updated: boolean;
+  items: RecomputedDraftPayrollItemSummary[];
+}> {
+  const employeeId = Number(input.employeeId);
+  if (!Number.isInteger(employeeId) || employeeId <= 0) {
+    return { updated: false, items: [] };
+  }
+
+  // Step 4: employees(employeeId) FOR UPDATE
+  const [emp] = await tx
+    .select({ id: employees.id })
+    .from(employees)
+    .where(eq(employees.id, employeeId))
+    .for("update")
+    .limit(1);
+  if (!emp) {
+    return { updated: false, items: [] };
+  }
+
+  // Step 5: Read payrollLegalSettings (plain read — avoids locking conflict with approvePayrollAccrualTx)
+  const legalSettings = await getPayrollLegalSettings(tx);
+  const currentLegalEvidence = buildPayrollLegalPolicyEvidence(legalSettings);
+  const [rawLegalRow] = await tx
+    .select({
+      enforceTenPercentPenaltyCap:
+        payrollLegalSettings.enforceTenPercentPenaltyCap,
+    })
+    .from(payrollLegalSettings)
+    .where(eq(payrollLegalSettings.id, 1))
+    .limit(1);
+  const enforceTenPercentPenaltyCap = Boolean(
+    rawLegalRow?.enforceTenPercentPenaltyCap ?? false,
+  );
+
+  // Step 6: payrollRuns(id ASC) FOR UPDATE -> ALL payrollItems(runId ASC, id ASC) FOR UPDATE
+  const candidateRows = await tx
+    .selectDistinct({ id: payrollRuns.id })
+    .from(payrollRuns)
+    .innerJoin(
+      payrollItems,
+      and(
+        eq(payrollItems.runId, payrollRuns.id),
+        eq(payrollItems.employeeId, employeeId),
+      ),
+    )
+    .where(
+      and(
+        eq(payrollRuns.status, "draft"),
+        input.runId != null ? eq(payrollRuns.id, input.runId) : undefined,
+        input.period != null ? eq(payrollRuns.period, input.period) : undefined,
+        input.itemId != null ? eq(payrollItems.id, input.itemId) : undefined,
+      ),
+    )
+    .orderBy(asc(payrollRuns.id));
+
+  if (candidateRows.length === 0) {
+    return { updated: false, items: [] };
+  }
+  const candidateRunIds = candidateRows.map((r) => Number(r.id));
+
+  const draftRuns = await tx
+    .select({
+      id: payrollRuns.id,
+      period: payrollRuns.period,
+      status: payrollRuns.status,
+      snapshotVersion: payrollRuns.snapshotVersion,
+      legalPolicyHash: payrollRuns.legalPolicyHash,
+    })
+    .from(payrollRuns)
+    .where(
+      and(
+        inArray(payrollRuns.id, candidateRunIds),
+        eq(payrollRuns.status, "draft"),
+      ),
+    )
+    .orderBy(asc(payrollRuns.id))
+    .for("update");
+
+  if (draftRuns.length === 0) {
+    return { updated: false, items: [] };
+  }
+
+  const runIds = draftRuns.map((r) => Number(r.id));
+  const allLockedRunItems = await tx
+    .select()
+    .from(payrollItems)
+    .where(inArray(payrollItems.runId, runIds))
+    .orderBy(asc(payrollItems.runId), asc(payrollItems.id))
+    .for("update");
+
+  const targetItems = allLockedRunItems.filter(
+    (row) =>
+      Number(row.employeeId) === employeeId &&
+      (input.itemId == null || Number(row.id) === Number(input.itemId)),
+  );
+  if (targetItems.length === 0) {
+    return { updated: false, items: [] };
+  }
+
+  // Step 7.1: commissionRuns (ORDER BY id ASC)
+  const targetPeriods = Array.from(new Set(draftRuns.map((r) => r.period)));
+  if (targetPeriods.length > 0) {
+    await tx
+      .select({ id: commissionRuns.id })
+      .from(commissionRuns)
+      .where(
+        and(
+          inArray(commissionRuns.period, targetPeriods),
+          eq(commissionRuns.status, "approved"),
+        ),
+      )
+      .orderBy(asc(commissionRuns.id))
+      .for("share");
+  }
+
+  // Step 7.2: employeeSpotBonuses (ORDER BY id ASC FOR UPDATE)
+  const allEmpSpotBonuses = await tx
+    .select({
+      id: employeeSpotBonuses.id,
+      amount: employeeSpotBonuses.amount,
+      status: employeeSpotBonuses.status,
+      payrollRunId: employeeSpotBonuses.payrollRunId,
+      approvedAt: employeeSpotBonuses.approvedAt,
+    })
+    .from(employeeSpotBonuses)
+    .where(
+      and(
+        eq(employeeSpotBonuses.employeeId, employeeId),
+        eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+      ),
+    )
+    .orderBy(asc(employeeSpotBonuses.id))
+    .for("update");
+
+  const summaries: RecomputedDraftPayrollItemSummary[] = [];
+  const touchedRunIds = new Set<number>();
+  const runById = new Map(draftRuns.map((r) => [Number(r.id), r]));
+
+  for (const item of targetItems) {
+    const run = runById.get(Number(item.runId));
+    if (!run) continue;
+    const runId = Number(run.id);
+    const itemId = Number(item.id);
+    const period = run.period;
+    const snapshotVersion = Number(item.snapshotVersion ?? 2);
+
+    // Spot bonus sync for snapshotVersion >= 3 when employeeSpotBonuses rows exist
+    let spotBonus =
+      snapshotVersion >= 3 ? round2(money(item.spotBonus)) : ZERO;
+    if (snapshotVersion >= 3 && allEmpSpotBonuses.length > 0) {
+      const eligibleBonuses = allEmpSpotBonuses.filter((b) => {
+        if (b.status !== "APPROVED") return false;
+        if (b.payrollRunId != null && Number(b.payrollRunId) !== runId) {
+          return false;
+        }
+        if (b.approvedAt == null) return true;
+        const baghdadYm = new Date(
+          b.approvedAt.getTime() + 3 * 3_600_000,
+        )
+          .toISOString()
+          .slice(0, 7);
+        return baghdadYm <= period;
+      });
+      const unlinkedIds = eligibleBonuses
+        .filter((b) => b.payrollRunId == null)
+        .map((b) => Number(b.id));
+      if (unlinkedIds.length > 0) {
+        await tx
+          .update(employeeSpotBonuses)
+          .set({ payrollRunId: runId })
+          .where(inArray(employeeSpotBonuses.id, unlinkedIds));
+        for (const row of eligibleBonuses) {
+          if (row.payrollRunId == null) row.payrollRunId = runId;
+        }
+      }
+      const hadAnyLinkedOrEligible =
+        eligibleBonuses.length > 0 ||
+        allEmpSpotBonuses.some((b) => Number(b.payrollRunId) === runId);
+      if (hadAnyLinkedOrEligible) {
+        spotBonus = round2(
+          eligibleBonuses.reduce((sum, b) => sum.plus(money(b.amount)), ZERO),
+        );
+      }
+    }
+
+    // Step 7.3 & 7.4: employeePenalties -> payrollPenaltyAllocations (ORDER BY id ASC)
+    const { sources: penaltySources, previouslyAllocatedOnItem } =
+      await lockAndReadPenaltySourcesForDraftItemTx(
+        tx,
+        employeeId,
+        runId,
+        itemId,
+        period,
+      );
+
+    // Step 7.5 & 7.6: employeeLoanRequests -> employeeAdvances (ORDER BY id ASC)
+    await tx
+      .select({ id: employeeLoanRequests.id })
+      .from(employeeLoanRequests)
+      .where(
+        and(
+          eq(employeeLoanRequests.employeeId, employeeId),
+          inArray(employeeLoanRequests.status, ["PENDING", "APPROVED"]),
+        ),
+      )
+      .orderBy(asc(employeeLoanRequests.id))
+      .for("share");
+
+    const activeAdvances = await tx
+      .select()
+      .from(employeeAdvances)
+      .where(
+        and(
+          eq(employeeAdvances.employeeId, employeeId),
+          eq(employeeAdvances.status, "ACTIVE"),
+        ),
+      )
+      .orderBy(asc(employeeAdvances.id))
+      .for("update");
+
+    const priorEffectiveGross = effectivePayrollItemGross({
+      snapshotVersion,
+      gross: item.gross,
+      spotBonus: item.spotBonus,
+      leaveEncashment: item.leaveEncashment,
+    });
+    const effectiveGross = effectivePayrollItemGross({
+      snapshotVersion,
+      gross: item.gross,
+      spotBonus: toDbMoney(spotBonus),
+      leaveEncashment: item.leaveEncashment,
+    });
+    const overtime = round2(money(item.overtime));
+    const commission = round2(money(item.commission));
+    const grossEarned = round2(effectiveGross.plus(overtime).plus(commission));
+
+    // ── Level 0: Non-earned wage reductions (before statutory tax/SS) ──
+    const leaveDeduction = round2(money(item.leaveDeduction));
+    const suspensionDeduction = round2(money(item.suspensionDeduction));
+    const priorNonPenaltyWageReduction = Decimal.max(
+      0,
+      round2(money(item.wageReduction).minus(previouslyAllocatedOnItem)),
+    );
+    const manualWageReduction =
+      input.manualWageReduction != null
+        ? Decimal.max(0, round2(money(input.manualWageReduction)))
+        : Decimal.max(
+            0,
+            round2(
+              priorNonPenaltyWageReduction
+                .minus(leaveDeduction)
+                .minus(suspensionDeduction),
+            ),
+          );
+    const level0WageReduction = Decimal.min(
+      grossEarned,
+      round2(
+        leaveDeduction.plus(suspensionDeduction).plus(manualWageReduction),
+      ),
+    );
+
+    // ── Level 1: Statutory deductions on post-Level-0 taxable/insurable wage ──
+    const statutoryInputsUnchanged =
+      effectiveGross.eq(priorEffectiveGross) &&
+      level0WageReduction.eq(priorNonPenaltyWageReduction) &&
+      run.legalPolicyHash != null &&
+      run.legalPolicyHash === currentLegalEvidence.hash;
+    const monthly = item.payType === "monthly";
+    const basicForLegal = monthly
+      ? Decimal.max(0, round2(money(item.gross).minus(money(item.allowances))))
+      : effectiveGross;
+    const earnedGrossForLegal = Decimal.max(
+      0,
+      round2(effectiveGross.minus(level0WageReduction)),
+    );
+    const earnedBasicForLegal = Decimal.max(
+      0,
+      round2(basicForLegal.minus(level0WageReduction)),
+    );
+    const eosDailyRate = round2(basicForLegal.div(30));
+    const legal = statutoryInputsUnchanged
+      ? {
+          socialSecurityEmployee: round2(money(item.socialSecurityEmployee)),
+          socialSecurityEmployer: round2(money(item.socialSecurityEmployer)),
+          incomeTax: round2(money(item.incomeTax)),
+          endOfServiceAccrual: round2(money(item.endOfServiceAccrual)),
+        }
+      : effectiveGross.lte(0)
+        ? {
+            socialSecurityEmployee: ZERO,
+            socialSecurityEmployer: ZERO,
+            incomeTax: ZERO,
+            endOfServiceAccrual: ZERO,
+          }
+        : computeLegalComponents(legalSettings, {
+            basic: earnedBasicForLegal,
+            gross: earnedGrossForLegal,
+            dailyRate: eosDailyRate,
+          });
+    const statutoryDeduction = round2(
+      legal.socialSecurityEmployee.plus(legal.incomeTax),
+    );
+
+    // ── Absorbable Wage ──
+    const absorbableWage = Decimal.max(
+      0,
+      round2(
+        grossEarned.minus(level0WageReduction).minus(statutoryDeduction),
+      ),
+    );
+    let remainingWage = absorbableWage;
+
+    // ── Level 2: SALARY_ADVANCE for `period` (100% of remaining) ──
+    const salaryAdvanceDue = round2(
+      activeAdvances
+        .filter((adv) => adv.sourceType === "SALARY_ADVANCE")
+        .reduce(
+          (sum, adv) =>
+            sum.plus(computeDueAdvanceAmountForPeriod(adv, period)),
+          ZERO,
+        ),
+    );
+    const level2Advance = round2(Decimal.min(salaryAdvanceDue, remainingWage));
+    remainingWage = Decimal.max(0, round2(remainingWage.minus(level2Advance)));
+
+    // ── Level 3: INSTALLMENT_LOAN (skipping deferredForPeriod === period, absorbing dust on final installment) ──
+    const installmentLoanDue = round2(
+      activeAdvances
+        .filter((adv) => adv.sourceType === "INSTALLMENT_LOAN")
+        .reduce(
+          (sum, adv) =>
+            sum.plus(computeDueAdvanceAmountForPeriod(adv, period)),
+          ZERO,
+        ),
+    );
+    const level3Loan = round2(Decimal.min(installmentLoanDue, remainingWage));
+    remainingWage = Decimal.max(0, round2(remainingWage.minus(level3Loan)));
+
+    // ── Level 4: Approved Administrative Penalties ──
+    const rawPenaltyTotal = round2(
+      penaltySources.reduce((sum, src) => sum.plus(src.remaining), ZERO),
+    );
+    const penaltyCap = enforceTenPercentPenaltyCap
+      ? Decimal.min(
+          remainingWage,
+          capPenaltyDeduction(absorbableWage, rawPenaltyTotal),
+        )
+      : remainingWage;
+    const penaltyPlan = allocatePenaltyCap(penaltySources, penaltyCap);
+    const level4Penalty = round2(
+      penaltyPlan.reduce((sum, entry) => sum.plus(entry.amount), ZERO),
+    );
+    remainingWage = Decimal.max(0, round2(remainingWage.minus(level4Penalty)));
+
+    // ── Level 5: OTHER_DEDUCTION FIFO (id ASC, skipping LEGACY_UNCLASSIFIED) ──
+    const otherDeductionDue = round2(
+      activeAdvances
+        .filter((adv) => adv.sourceType === "OTHER_DEDUCTION")
+        .reduce(
+          (sum, adv) =>
+            sum.plus(computeDueAdvanceAmountForPeriod(adv, period)),
+          ZERO,
+        ),
+    );
+    const level5Other = round2(Decimal.min(otherDeductionDue, remainingWage));
+    remainingWage = Decimal.max(0, round2(remainingWage.minus(level5Other)));
+
+    const totalAdvanceDeduction = round2(
+      level2Advance.plus(level3Loan).plus(level5Other),
+    );
+    const storedWageReduction = round2(
+      level0WageReduction.plus(level4Penalty),
+    );
+    const totalDeductions = round2(
+      storedWageReduction
+        .plus(statutoryDeduction)
+        .plus(totalAdvanceDeduction),
+    );
+    const net = Decimal.max(
+      0,
+      computeNet(effectiveGross, overtime, commission, totalDeductions),
+    );
+
+    await tx
+      .delete(payrollPenaltyAllocations)
+      .where(
+        and(
+          eq(payrollPenaltyAllocations.runId, runId),
+          eq(payrollPenaltyAllocations.itemId, itemId),
+        ),
+      );
+
+    await tx
+      .update(payrollItems)
+      .set({
+        ...(snapshotVersion >= 3 ? { spotBonus: toDbMoney(spotBonus) } : {}),
+        penaltySnapshotComplete: true,
+        wageReduction: toDbMoney(storedWageReduction),
+        advanceDeduction: toDbMoney(totalAdvanceDeduction),
+        socialSecurityEmployee: toDbMoney(legal.socialSecurityEmployee),
+        socialSecurityEmployer: toDbMoney(legal.socialSecurityEmployer),
+        incomeTax: toDbMoney(legal.incomeTax),
+        endOfServiceAccrual: toDbMoney(legal.endOfServiceAccrual),
+        deductions: toDbMoney(totalDeductions),
+        net: toDbMoney(net),
+      })
+      .where(eq(payrollItems.id, itemId));
+
+    if (penaltyPlan.length > 0) {
+      await savePenaltyAllocationsTx(tx, runId, itemId, penaltyPlan);
+    }
+
+    touchedRunIds.add(runId);
+    summaries.push({
+      runId,
+      itemId,
+      period,
+      advanceDeduction: toDbMoney(totalAdvanceDeduction),
+      penaltyDeduction: toDbMoney(level4Penalty),
+      wageReduction: toDbMoney(storedWageReduction),
+      statutoryDeduction: toDbMoney(statutoryDeduction),
+      deductions: toDbMoney(totalDeductions),
+      net: toDbMoney(net),
+    });
+  }
+
+  for (const rId of Array.from(touchedRunIds).sort((a, b) => a - b)) {
+    await recomputeRunTotals(tx, rId, { lockForUpdate: true });
+  }
+
+  return {
+    updated: summaries.length > 0,
+    items: summaries,
+  };
+}

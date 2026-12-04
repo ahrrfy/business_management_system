@@ -144,7 +144,7 @@ describe("عقد السلفة الشهرية عبر API", () => {
     });
   });
 
-  it("يرفض hrEnterprise.loans.request التقسيط القديم غير الشهري", async () => {
+  it("يرفض hrEnterprise.loans.request فرعاً غير مطابق أو قسطاً شهرياً يخالف القسمة", async () => {
     const api = caller();
     await expect(
       api.hrEnterprise.loans.request({
@@ -162,8 +162,8 @@ describe("عقد السلفة الشهرية عبر API", () => {
         employeeId: EMPLOYEE_ID,
         amount: "1000.00",
         installmentsCount: 2,
-        monthlyDeduction: "500.00",
-        reason: "طلب مخالف لعقد الشهر الواحد",
+        monthlyDeduction: "600.00",
+        reason: "قسط شهري يخالف حاصل القسمة 500",
         clientRequestId: "hr-invalid-installments",
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });

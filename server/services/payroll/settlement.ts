@@ -51,6 +51,7 @@ import {
   lockPayrollEmployeesTx,
   payrollEmployeeMembership,
 } from "./employeeLocks";
+import { lockBranchMonthCloseGate } from "../reports/monthCloseGate";
 
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -545,6 +546,9 @@ export async function payRun(
               doThis: "اختر وردية مفتوحة حالياً للصرف منها",
             }),
           });
+        }
+        for (const b of [...branchIds].sort((x, y) => x - y)) {
+          await lockBranchMonthCloseGate(tx, b);
         }
         const [foundShift] = await tx
           .select()

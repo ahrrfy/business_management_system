@@ -11,13 +11,16 @@ import { approvePayrollAccrualTx } from "../payroll/obligations";
 import { payrollHash } from "../payroll/helpers";
 import { PAYROLL_LEGAL_DEFAULTS } from "../payrollLegalService";
 import { approveRun as approveCommissionRun } from "../commissions/runs";
-import { disburseEmployeeLoan, requestEmployeeLoan } from "../employeeLoanService";
+import {
+  disburseEmployeeLoan,
+  requestAndDisburseEmployeeLoan,
+  requestEmployeeLoan,
+} from "../employeeLoanService";
 import { approveEmployeePenalty, cancelEmployeePenalty, listEmployeePenalties } from "../employeePenaltyService";
 import { logAuditTx } from "../auditService";
 import { withTx } from "../tx";
 import {
   cancelLockedEmployeeAdvanceTx,
-  grantAdvance,
   lockUntouchedEmployeeAdvanceForCancellationTx,
 } from "../advances";
 import { buildPayrollLegalPolicyEvidence } from "../payroll/legalSnapshot";
@@ -2139,7 +2142,7 @@ describe("payroll accrual lifecycle — DB invariants", () => {
     await seedPayerShift();
     const barrier = pauseNextForUpdate("shifts");
     let payment: ReturnType<typeof payRun> | undefined;
-    let grant: ReturnType<typeof grantAdvance> | undefined;
+    let grant: ReturnType<typeof requestAndDisburseEmployeeLoan> | undefined;
     try {
       payment = payRun(runId, PAYER, {
         paymentMethod: "CASH",
@@ -2148,15 +2151,18 @@ describe("payroll accrual lifecycle — DB invariants", () => {
         paymentDate: "2026-10-31",
       });
       await barrier.lockReached;
-      grant = grantAdvance(
+      grant = requestAndDisburseEmployeeLoan(
+        { ...PAYER, isOwner: true },
         {
           employeeId: 10,
           branchId: 1,
           amount: "100.00",
           monthlyDeduction: "100.00",
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
           clientRequestId: "payroll-lock-legacy-grant",
         },
-        PAYER,
+        "payroll.advanceGrant",
       );
       await waitForPayrollLockWait();
       barrier.release();

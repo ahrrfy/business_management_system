@@ -773,6 +773,7 @@ export const payrollRouter = router({
     .input(advanceRepaymentEvidence.extend({
       employeeId: z.number().int().positive(),
       branchId: z.number().int().positive(),
+      targetAdvanceId: z.number().int().positive().nullish(),
       amount: positiveMoneyString,
     }))
     .mutation(async ({ input, ctx }) => {
@@ -786,7 +787,12 @@ export const payrollRouter = router({
         action: "payroll.advanceRepayment.request",
         entityType: "employeeAdvanceRepaymentRequest",
         entityId: Number(result.id),
-        newValue: { employeeId: input.employeeId, branchId: input.branchId, amount: input.amount },
+        newValue: {
+          employeeId: input.employeeId,
+          branchId: input.branchId,
+          targetAdvanceId: input.targetAdvanceId ?? null,
+          amount: input.amount,
+        },
       });
       return result;
     }),
@@ -851,16 +857,20 @@ export const payrollRouter = router({
         employeeId: z.number().int().positive(),
         branchId: z.number().int().positive(),
         amount: moneyStr,
-        installmentsCount: z.number().int().min(1).max(60).nullish(),
+        installmentsCount: z.number().int().min(1).max(120).nullish(),
         monthlyDeduction: moneyStr.nullish(),
         note: z.string().trim().max(255).nullish(),
         // مُرفق سند الصرف (صورة مضغوطة data URL أو رابط) — اختياريّ، نفس سقف voucherRouter.
         attachmentUrl: z.string().max(3_000_000).nullish(),
         // idempotency (تدقيق ١٧/٧): منع صرف نقدي مزدوج عند إعادة الإرسال.
         clientRequestId: z.string().trim().min(1).max(64),
-        // مسار المالك المختصر: صرف فوري من الخزينة أو درج الوردية في نفس المعاملة
+        // البوابة الذرية الموحدة: صرف فوري أو حفظ طلب معلق وفق صلاحية المنفذ وقناة الدفع
         disburseImmediately: z.boolean().optional(),
-        cashBucket: z.enum(["DRAWER", "TREASURY"]).optional(),
+        paymentMethod: payrollPaymentMethod.optional(),
+        cashBucket: z.enum(["DRAWER", "TREASURY"]).nullish(),
+        shiftId: z.number().int().positive().nullish(),
+        referenceNumber: z.string().trim().max(100).nullish(),
+        cardLastFour: z.string().trim().max(4).nullish(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -881,7 +891,11 @@ export const payrollRouter = router({
             monthlyDeduction: input.monthlyDeduction,
             reason: input.note,
             attachmentUrl: input.attachmentUrl,
-            cashBucket: input.cashBucket,
+            paymentMethod: input.paymentMethod,
+            cashBucket: input.cashBucket ?? undefined,
+            shiftId: input.shiftId,
+            referenceNumber: input.referenceNumber,
+            cardLastFour: input.cardLastFour,
             clientRequestId: input.clientRequestId,
           },
           "payroll.advanceGrant",
@@ -893,11 +907,17 @@ export const payrollRouter = router({
           newValue: {
             employeeId: input.employeeId,
             amount: input.amount,
+            installmentsCount: res.installmentsCount,
+            monthlyDeduction: res.monthlyDeduction,
             payrollPeriod: res.payrollPeriod,
+            paymentMethod: res.paymentMethod,
             cashBucket: res.cashBucket,
             advanceId: res.advanceId,
             receiptId: res.receiptId,
-            financialEffect: "DISBURSED",
+            financialEffect:
+              res.status === "DISBURSED"
+                ? "DISBURSED"
+                : "NONE_UNTIL_DISBURSEMENT",
           },
         });
         return res;
@@ -908,6 +928,11 @@ export const payrollRouter = router({
         amount: input.amount,
         installmentsCount: input.installmentsCount,
         monthlyDeduction: input.monthlyDeduction,
+        paymentMethod: input.paymentMethod,
+        cashBucket: input.cashBucket,
+        shiftId: input.shiftId,
+        referenceNumber: input.referenceNumber,
+        cardLastFour: input.cardLastFour,
         reason: input.note,
         attachmentUrl: input.attachmentUrl,
         clientRequestId: input.clientRequestId,
@@ -919,6 +944,8 @@ export const payrollRouter = router({
         newValue: {
           employeeId: input.employeeId,
           amount: input.amount,
+          installmentsCount: res.installmentsCount,
+          monthlyDeduction: res.monthlyDeduction,
           payrollPeriod: res.payrollPeriod,
           financialEffect: "NONE_UNTIL_DISBURSEMENT",
         },

@@ -12,12 +12,17 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MoneyInput } from "@/components/form/MoneyInput";
+import {
+  createInitialEmployeePaymentRailValue,
+  EmployeePaymentRailFields,
+  isEmployeePaymentRailValid,
+  type EmployeePaymentRailValue,
+} from "@/components/hr/EmployeePaymentRailFields";
 import { iqd } from "@/lib/hr/ui";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
-import { D, fmtAr, moneyInput } from "@/lib/money";
+import { D, fmtAr, moneyInput, round2 } from "@/lib/money";
 import { ACTION_LABELS } from "@shared/actionLabels";
-import { CASH_BUCKET_LABELS, type LoanCashBucket } from "@shared/hr";
 import { selectClsSm } from "@/lib/ui/formStyles";
 
 export interface AdvanceGrantDialogProps {
@@ -46,11 +51,14 @@ export function AdvanceGrantDialog({
         : "";
   const [employeeId, setEmployeeId] = useState<string>(initialId);
   const [amount, setAmount] = useState("");
+  const [installmentsInput, setInstallmentsInput] = useState("1");
   const [note, setNote] = useState("");
   const [execMode, setExecMode] = useState<
-    "REQUEST_ONLY" | "REQUEST_AND_DISBURSE"
-  >("REQUEST_ONLY");
-  const [cashBucket, setCashBucket] = useState<LoanCashBucket>("TREASURY");
+    "REQUEST_AND_DISBURSE" | "REQUEST_ONLY"
+  >("REQUEST_AND_DISBURSE");
+  const [rail, setRail] = useState<EmployeePaymentRailValue>(() =>
+    createInitialEmployeePaymentRailValue(isOwner),
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -60,6 +68,16 @@ export function AdvanceGrantDialog({
       setEmployeeId(String(defaultEmployeeId));
     }
   }, [open, lockedEmployeeId, defaultEmployeeId, employeeId]);
+
+  useEffect(() => {
+    setRail((prev) => ({
+      ...prev,
+      cashBucket:
+        prev.paymentMethod === "CASH"
+          ? (prev.cashBucket ?? (isOwner ? "TREASURY" : "DRAWER"))
+          : null,
+    }));
+  }, [isOwner]);
 
   const empsQ = trpc.employees.list.useQuery(
     { status: "active", limit: 200 },
@@ -80,7 +98,32 @@ export function AdvanceGrantDialog({
   const maxAvailable = D(capacity?.maxAvailable ?? 0);
   const amountValue = moneyInput(amount);
   const amountValid = amount.trim() !== "" && amountValue.gt(0);
-  const overAvailable = amountValid && amountValue.gt(maxAvailable);
+
+  const parsedInstallments = parseInt(installmentsInput, 10);
+  const installmentsValid =
+    Number.isInteger(parsedInstallments) &&
+    parsedInstallments >= 1 &&
+    parsedInstallments <= 120;
+  const installmentsCount = installmentsValid ? parsedInstallments : 1;
+  const isInstallmentLoan = installmentsCount > 1;
+  const computedMonthlyInstallment =
+    amountValid && installmentsValid
+      ? round2(amountValue.div(installmentsCount))
+      : D(0);
+
+  const overAvailable =
+    !isInstallmentLoan && amountValid && amountValue.gt(maxAvailable);
+
+  const nonOwnerFallbackToPending =
+    !isOwner &&
+    (isInstallmentLoan ||
+      rail.paymentMethod !== "CASH" ||
+      rail.cashBucket === "TREASURY");
+
+  const railValid =
+    execMode === "REQUEST_ONLY" && !nonOwnerFallbackToPending
+      ? true
+      : isEmployeePaymentRailValid(rail);
 
   const reqIdRef = useRef<string>(crypto.randomUUID());
   const grantM = trpc.payroll.advanceGrant.useMutation({
@@ -88,37 +131,48 @@ export function AdvanceGrantDialog({
       reqIdRef.current = crypto.randomUUID();
       notify.ok(
         res.status === "DISBURSED"
-          ? `تم طلب واعتماد وصرف السلفة #${res.id} وربطها بمسيّر الشهر`
-          : res.status === "APPROVED"
-            ? `سجل واعتمد طلب السلفة #${res.id} تلقائياً؛ جاهز للصرف`
-            : `سجل طلب السلفة #${res.id} بلا أثر نقدي؛ ينتظر الاعتماد ثم الصرف`,
+          ? isInstallmentLoan
+            ? `تم اعتماد وصرف القرض المقسّط #${res.id} ومزامنة مسيّر الرواتب`
+            : `تم اعتماد وصرف السلفة #${res.id} وربطها بمسيّر الشهر`
+          : `سُجّل الطلب #${res.id} بانتظار اعتماد المالك دون إنشاء سند معلّق`,
       );
       setEmployeeId(lockedEmployeeId != null ? String(lockedEmployeeId) : "");
       setAmount("");
+      setInstallmentsInput("1");
       setNote("");
-      setExecMode("REQUEST_ONLY");
+      setRail(createInitialEmployeePaymentRailValue(isOwner));
       onClose();
       onDone();
     },
     onError: (err) => notify.err(err),
   });
 
+  const singleMonthCapacityReady =
+    isInstallmentLoan ||
+    (!overAvailable &&
+      maxAvailable.gt(0) &&
+      !capacity?.blocked &&
+      !balQ.isFetching &&
+      !balQ.isError);
+
   const canSave =
     !!employeeId &&
     !!selected?.branchId &&
     amountValid &&
-    !overAvailable &&
-    maxAvailable.gt(0) &&
-    !capacity?.blocked &&
-    !balQ.isFetching &&
-    !balQ.isError &&
+    installmentsValid &&
+    singleMonthCapacityReady &&
+    railValid &&
     !grantM.isPending;
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>منح سلفة موظف</DialogTitle>
+          <DialogTitle>
+            {isInstallmentLoan
+              ? "صرف أو طلب قرض موظف مقسّط"
+              : "صرف أو طلب سلفة موظف"}
+          </DialogTitle>
         </DialogHeader>
         <div className="space-y-3 py-1">
           <div>
@@ -131,6 +185,7 @@ export function AdvanceGrantDialog({
               onValueChange={(next) => {
                 if (next !== employeeId) {
                   setAmount("");
+                  setInstallmentsInput("1");
                   setNote("");
                   reqIdRef.current = crypto.randomUUID();
                 }
@@ -147,14 +202,14 @@ export function AdvanceGrantDialog({
             </AppSelect>
             {!!employeeId && balQ.data && D(balQ.data.balance).gt(0) && (
               <p className="text-xs text-money-negative mt-1">
-                عليه ذمم سلف نشطة متبقّيها {iqd(balQ.data.balance)} د.ع (
+                عليه ذمم سلف وقروض نشطة متبقّيها {iqd(balQ.data.balance)} د.ع (
                 {balQ.data.activeCount} سجل).
               </p>
             )}
             {!!employeeId && capacity && (
               <div className="mt-2 rounded border bg-muted/30 p-2 text-xs space-y-1">
                 <div className="flex justify-between gap-3">
-                  <span>الحد المتاح حتى {capacity.asOf}</span>
+                  <span>حد السلفة الشهرية المتاح حتى {capacity.asOf}</span>
                   <strong dir="ltr">{fmtAr(capacity.maxAvailable)}</strong>
                 </div>
                 <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 border-t pt-2 text-muted-foreground">
@@ -166,63 +221,117 @@ export function AdvanceGrantDialog({
                   <dd dir="ltr">− {fmtAr(capacity.mandatoryDeductions)}</dd>
                   <dt>سلف راتبية مصروفة لهذا الشهر</dt>
                   <dd dir="ltr">− {fmtAr(capacity.existingSalaryAdvances)}</dd>
-                  <dt>ذمم أخرى وتاريخية محجوزة لحين المطابقة</dt>
+                  <dt>أقساط قروض وذمم أخرى مستحقة</dt>
                   <dd dir="ltr">− {fmtAr(capacity.otherEmployeeDeductions)}</dd>
-                  <dt>طلبات هذا الشهر المحجوزة</dt>
+                  <dt>طلبات محجوزة</dt>
                   <dd dir="ltr">− {fmtAr(capacity.reservedRequests)}</dd>
                 </dl>
-                {capacity.excludedAttendanceDates.length > 0 && (
-                  <p className="text-[var(--sem-warn)]" role="status">
-                    استُبعدت مؤقتاً مساهمة الحضور للأيام المفتوحة أو غير المحسومة (
-                    {capacity.excludedAttendanceDates.join("، ")})؛ وتبقى مصادر
-                    الأجر المؤكدة الأخرى محسوبة أعلاه.
-                  </p>
-                )}
-                {capacity.warnings.map((warning) => (
-                  <p key={warning} className="text-[var(--sem-warn)]" role="status">
-                    {warning}
-                  </p>
-                ))}
-                {capacity.blockers.map((blocker) => (
-                  <p key={blocker} className="text-money-negative" role="alert">
-                    {blocker}
-                  </p>
-                ))}
+                {!isInstallmentLoan &&
+                  capacity.blockers.map((blocker) => (
+                    <p
+                      key={blocker}
+                      className="text-money-negative"
+                      role="alert"
+                    >
+                      {blocker}
+                    </p>
+                  ))}
               </div>
             )}
-            {!!employeeId && selected && !selected.branchId && (
-              <p className="text-xs text-money-negative mt-1" role="alert">
-                الموظف غير مسند إلى فرع — يلزم إسناد الموظف إلى فرع من شاشة
-                الموظفين قبل صرف السلفة.
-              </p>
-            )}
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <Label htmlFor="adv-amount">المبلغ الإجمالي (د.ع)</Label>
+              <MoneyInput
+                id="adv-amount"
+                value={amount}
+                onChange={setAmount}
+                decimals={0}
+                placeholder="0"
+                ariaLabel="مبلغ السلفة أو القرض"
+                max={!isInstallmentLoan ? capacity?.maxAvailable : undefined}
+              />
+              {overAvailable && (
+                <p className="text-xs text-money-negative mt-1" role="alert">
+                  يتجاوز الحد المتاح للسلفة الشهرية (
+                  {fmtAr(capacity?.maxAvailable ?? 0)} د.ع). للقرض المقسّط زد عدد
+                  الأقساط.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <Label htmlFor="adv-installments">عدد الأقساط الشهرية</Label>
+              <Input
+                id="adv-installments"
+                type="number"
+                dir="ltr"
+                min={1}
+                max={120}
+                value={installmentsInput}
+                onChange={(ev) => {
+                  reqIdRef.current = crypto.randomUUID();
+                  setInstallmentsInput(ev.target.value);
+                }}
+              />
+              <p className="text-xs text-muted-foreground mt-1">
+                {isInstallmentLoan && amountValid
+                  ? `قرض مقسّط: القسط الشهري ${iqd(computedMonthlyInstallment.toFixed(2))} د.ع × ${installmentsCount} أشهر`
+                  : `قسط واحد (1) = سلفة راتبية تُستقطع كاملةً من راتب ${capacity?.period ?? "الشهر الجاري"}`}
+              </p>
+            </div>
+          </div>
+
           <div>
-            <Label htmlFor="adv-amount">المبلغ (د.ع)</Label>
-            <MoneyInput
-              id="adv-amount"
-              value={amount}
-              onChange={setAmount}
-              decimals={0}
-              placeholder="0"
-              ariaLabel="مبلغ السلفة"
-              max={capacity?.maxAvailable}
-              expectedRange={{ min: 1, max: maxAvailable.toNumber() }}
+            <Label htmlFor="adv-exec-mode">وضع التنفيذ</Label>
+            <AppSelect
+              id="adv-exec-mode"
+              className={`${selectClsSm} w-full h-9 mt-1`}
+              value={execMode}
+              onValueChange={(val) =>
+                setExecMode(val as "REQUEST_AND_DISBURSE" | "REQUEST_ONLY")
+              }
+            >
+              <option value="REQUEST_AND_DISBURSE">
+                {nonOwnerFallbackToPending
+                  ? "رفع طلب للاعتماد مع تثبيت قناة الدفع المطلوبة"
+                  : "تنفيذ وصرف فوري ذرّي"}
+              </option>
+              <option value="REQUEST_ONLY">
+                تسجيل طلب فقط (بلا صرف مالي الآن)
+              </option>
+            </AppSelect>
+          </div>
+
+          {execMode === "REQUEST_AND_DISBURSE" && (
+            <EmployeePaymentRailFields
+              idPrefix="adv-grant"
+              direction="OUT"
+              branchId={selected?.branchId ? Number(selected.branchId) : null}
+              amount={amount}
+              isOwner={isOwner}
+              value={rail}
+              onChange={(nextRail) => {
+                reqIdRef.current = crypto.randomUUID();
+                setRail(nextRail);
+              }}
             />
-            <p className="text-xs text-muted-foreground mt-1">
-              هذا يسجل طلباً فقط. لا يخرج النقد إلا بعد الاعتماد وعند تنفيذ
-              الصرف من درج وردية المنفّذ، ثم يُخصم كاملاً من راتب{" "}
-              {capacity?.period ?? "الشهر الجاري"}.
+          )}
+
+          {execMode === "REQUEST_AND_DISBURSE" && nonOwnerFallbackToPending && (
+            <p
+              className="rounded border bg-muted/40 p-2 text-xs text-muted-foreground"
+              role="status"
+            >
+              الصرف الفوري لغير المالك متاح لسلفة شهر واحد نقداً من درج ورديتك
+              المفتوحة؛ القرض المقسّط أو الصرف عبر الخزينة/البطاقة/التحويل/المحفظة
+              يُسجَّل كطلب معلّق لاعتماد المالك دون إنشاء سند معلّق.
             </p>
-            {overAvailable && (
-              <p className="text-xs text-money-negative mt-1" role="alert">
-                المبلغ يتجاوز الحد المتاح ({fmtAr(capacity?.maxAvailable ?? 0)}{" "}
-                د.ع).
-              </p>
-            )}
-          </div>
+          )}
+
           <div>
-            <Label htmlFor="adv-note">ملاحظة (اختياري)</Label>
+            <Label htmlFor="adv-note">السبب / الملاحظة (اختياري)</Label>
             <Input
               id="adv-note"
               value={note}
@@ -230,44 +339,6 @@ export function AdvanceGrantDialog({
               maxLength={200}
             />
           </div>
-          {isOwner && (
-            <div className="space-y-2 rounded border bg-muted/30 p-2.5 text-xs">
-              <div>
-                <Label htmlFor="adv-exec-mode">طريقة التنفيذ (صلاحية المالك)</Label>
-                <AppSelect
-                  id="adv-exec-mode"
-                  className={`${selectClsSm} w-full h-9 mt-1`}
-                  value={execMode}
-                  onValueChange={(val) =>
-                    setExecMode(val as "REQUEST_ONLY" | "REQUEST_AND_DISBURSE")
-                  }
-                >
-                  <option value="REQUEST_ONLY">
-                    تسجيل طلب سلفة فقط (بلا صرف نقدي)
-                  </option>
-                  <option value="REQUEST_AND_DISBURSE">
-                    طلب واعتماد وصرف فوري
-                  </option>
-                </AppSelect>
-              </div>
-              {execMode === "REQUEST_AND_DISBURSE" && (
-                <div>
-                  <Label htmlFor="adv-exec-bucket">مصدر الصرف الفوري</Label>
-                  <AppSelect
-                    id="adv-exec-bucket"
-                    className={`${selectClsSm} w-full h-9 mt-1`}
-                    value={cashBucket}
-                    onValueChange={(val) => setCashBucket(val as LoanCashBucket)}
-                  >
-                    <option value="TREASURY">
-                      {CASH_BUCKET_LABELS.TREASURY}
-                    </option>
-                    <option value="DRAWER">{CASH_BUCKET_LABELS.DRAWER}</option>
-                  </AppSelect>
-                </div>
-              )}
-            </div>
-          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
@@ -275,41 +346,41 @@ export function AdvanceGrantDialog({
           </Button>
           <Button
             onClick={() => {
-              if (!selected || !selected.branchId) {
-                notify.err(
-                  "الموظف غير مسند إلى فرع — يلزم إسناد الموظف إلى فرع أولاً.",
-                );
-                return;
-              }
-              if (
-                !amountValid ||
-                overAvailable ||
-                !capacity ||
-                capacity.blocked ||
-                balQ.isFetching ||
-                balQ.isError ||
-                !maxAvailable.gt(0)
-              ) {
-                return;
-              }
-              const immediate = isOwner && execMode === "REQUEST_AND_DISBURSE";
+              if (!selected?.branchId || !canSave) return;
+              const immediate = execMode === "REQUEST_AND_DISBURSE";
               grantM.mutate({
                 employeeId: Number(selected.id),
                 branchId: Number(selected.branchId),
                 amount: amountValue.toFixed(2),
+                installmentsCount,
                 note: note.trim() || null,
                 clientRequestId: reqIdRef.current,
                 disburseImmediately: immediate || undefined,
-                cashBucket: immediate ? cashBucket : undefined,
+                paymentMethod: rail.paymentMethod,
+                cashBucket:
+                  rail.paymentMethod === "CASH" ? rail.cashBucket : null,
+                shiftId:
+                  rail.paymentMethod === "CASH" && rail.cashBucket === "DRAWER"
+                    ? rail.shiftId
+                    : null,
+                referenceNumber:
+                  rail.paymentMethod !== "CASH"
+                    ? rail.referenceNumber.trim() || null
+                    : null,
+                cardLastFour:
+                  rail.paymentMethod === "CARD"
+                    ? rail.cardLastFour.trim() || null
+                    : null,
               });
             }}
             disabled={!can("payroll.advanceGrant") || !canSave}
           >
             {grantM.isPending
               ? ACTION_LABELS.saving
-              : isOwner && execMode === "REQUEST_AND_DISBURSE"
-                ? "طلب واعتماد وصرف فوري"
-                : "تسجيل طلب السلفة"}
+              : execMode === "REQUEST_AND_DISBURSE" &&
+                  !nonOwnerFallbackToPending
+                ? "اعتماد وصرف فوري"
+                : "تسجيل الطلب"}
           </Button>
         </DialogFooter>
       </DialogContent>

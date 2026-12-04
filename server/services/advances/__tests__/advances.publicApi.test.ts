@@ -14,8 +14,10 @@ describe("advances — السطح العامّ للبرميل", () => {
     expect(typeof advances.advanceThresholds).toBe("function");
     expect(typeof advances.listAdvances).toBe("function");
     expect(typeof advances.employeeBalance).toBe("function");
-    expect(typeof advances.grantAdvance).toBe("function");
+    expect("grantAdvance" in advances).toBe(false);
     expect(typeof advances.cancelAdvance).toBe("function");
+    expect(typeof advances.computeDueAdvanceAmountForPeriod).toBe("function");
+    expect(typeof advances.advanceWaterfallPriority).toBe("function");
     expect(typeof advances.suggestDeductionsTx).toBe("function");
     expect(typeof advances.suggestDeductionsForPeriod).toBe("function");
     expect(typeof advances.settleAdvancesOnPayTx).toBe("function");

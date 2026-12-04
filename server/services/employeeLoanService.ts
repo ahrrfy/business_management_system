@@ -3,6 +3,11 @@ import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 import { appErrorMessage } from "@shared/errors";
 import { fullEmployeeName, type LoanCashBucket } from "@shared/hr";
+import {
+  inboundPaymentRejectionMessage,
+  isInboundPaymentMethodEnabled,
+  type InboundEnabledPaymentMethod,
+} from "@shared/inboundPaymentPolicy";
 import { levelSatisfies } from "@shared/permissions";
 import { isPaymentVoucherWithinCap } from "@shared/atomicPermissions";
 import {
@@ -13,13 +18,17 @@ import {
   employees,
   idempotencyKeys,
   receipts,
-  shifts,
-  users,
 } from "../../drizzle/schema";
 import { isRolloutOn } from "../config/rolloutFlags";
 import { assertValidImageDataUrl } from "../lib/imageValidation";
 import { planApproval } from "./approval/ownerGate";
 import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
+import {
+  employeeMoneyAssetRole,
+  notifyForeignShiftOwnerIfApplicableTx,
+  resolveEmployeeMoneyRailTx,
+  type EmployeeMoneyPaymentMethod,
+} from "./hr/employeeMoneyRail";
 import {
   assertMakerCheckerOrOwner,
   assertNotSelfBeneficiary,
@@ -27,9 +36,9 @@ import {
 import { lockBranchMonthCloseGate } from "./reports/monthCloseGate";
 import { getDb, type Tx } from "../db";
 import { withTx, type MaybeScopedActor } from "./tx";
-import { money, toDbMoney } from "./money";
+import { money, round2, toDbMoney } from "./money";
 import { extractInsertId } from "../lib/insertId";
-import { openShiftIdTx, requireOpenShiftIdTx } from "./shiftService";
+import { openShiftIdTx } from "./shiftService";
 import { postEntry } from "./ledgerService";
 import {
   createPostingIntent,
@@ -37,13 +46,9 @@ import {
   type PostingSourceComponents,
 } from "./accounting/postingEngine";
 import {
-  assertApprovedTreasuryOutAvailable,
-  assertCashOutAvailable,
-  authorizeExternalTreasuryDisbursement,
   computeDrawerCashBalance,
   computeTreasuryCashBalance,
   lockCashSourceForUpdate,
-  type ExternalTreasuryDisbursementApproval,
 } from "./cash/cashAvailability";
 import { baghdadToday, todayUtcDate } from "./businessDay";
 import {
@@ -52,7 +57,10 @@ import {
 } from "./employeeAdvanceCapacityService";
 import { canCrossBranches } from "../lib/branchAuthority";
 import { computeSignature, nextVoucherNumber } from "./voucher/helpers";
-import { autoSyncEmployeeAdvanceToDraftPayrollTx } from "./payroll/syncAdvances";
+import {
+  prelockDraftPayrollRunsForEmployeeTx,
+  recomputeDraftPayrollItemTx,
+} from "./payroll/recomputeDraftItem";
 import {
   employeeAdvanceReference,
   employeeAdvanceSourceHash,
@@ -92,53 +100,197 @@ export interface RequestLoanInput {
   /** حقل توافق قديم؛ المرجع الحاكم هو فرع الموظف ويجب أن يطابقه إن أُرسل. */
   branchId?: number | null;
   amount: string | number;
-  /** حقول توافق قديمة مقبولة فقط إذا عبّرت صراحةً عن تسوية شهر واحد. */
+  /** عدد الأقساط الشهرية (>= 1): 1 = سلفة راتبية للشهر الجاري، > 1 = قرض مقسّط متعدد الأشهر. */
   installmentsCount?: number | null;
   monthlyDeduction?: string | number | null;
+  paymentMethod?: InboundEnabledPaymentMethod | string | null;
+  cashBucket?: LoanCashBucket | string | null;
+  shiftId?: number | null;
+  referenceNumber?: string | null;
+  cardLastFour?: string | null;
   reason?: string | null;
   attachmentUrl?: string | null;
   clientRequestId: string;
 }
 
-function assertSingleMonthAdvanceTerms(
-  input: RequestLoanInput,
-  amount: Decimal,
-): void {
-  if (input.installmentsCount != null && input.installmentsCount !== 1) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: appErrorMessage({
-        what: "شروط السلفة غير صالحة",
-        why: "السلفة الجديدة تُسوّى كاملةً في شهر الطلب ولا تقبل أكثر من قسط واحد",
-        doThis: "اجعل عدد الأقساط 1 أو احذف الحقل القديم",
-      }),
-    });
-  }
-  if (input.monthlyDeduction == null) return;
+interface ResolvedLoanInstallmentTerms {
+  installmentsCount: number;
+  isInstallmentLoan: boolean;
+  monthlyDeduction: Decimal;
+  sourceType: "SALARY_ADVANCE" | "INSTALLMENT_LOAN";
+}
 
-  let monthlyDeduction: Decimal;
-  try {
-    monthlyDeduction = money(input.monthlyDeduction);
-  } catch {
+function resolveLoanInstallmentTerms(
+  input: Pick<RequestLoanInput, "installmentsCount" | "monthlyDeduction">,
+  amount: Decimal,
+): ResolvedLoanInstallmentTerms {
+  const rawCount =
+    input.installmentsCount == null ? 1 : Number(input.installmentsCount);
+  if (
+    !Number.isInteger(rawCount) ||
+    rawCount < 1 ||
+    rawCount > 120
+  ) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
-        what: "قيمة تسوية السلفة غير صالحة",
-        why: "قيمة الخصم الشهري القديمة ليست مبلغاً مالياً صالحاً",
-        doThis: "اجعل الخصم الشهري مساوياً لمبلغ السلفة أو احذف الحقل القديم",
+        what: "عدد أقساط السلفة أو القرض غير صالح",
+        why: "يجب أن يكون عدد الأقساط عدداً صحيحاً بين 1 و120 شهراً",
+        doThis: "أدخل 1 للسلفة الراتبية الشهرية أو عدداً أكبر من 1 للقرض المقسّط",
       }),
     });
   }
-  if (!monthlyDeduction.eq(amount)) {
+  const isInstallmentLoan = rawCount > 1;
+  const expectedMonthly = isInstallmentLoan
+    ? round2(amount.div(rawCount))
+    : round2(amount);
+  if (expectedMonthly.lte(0)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: appErrorMessage({
-        what: "شروط السلفة غير صالحة",
-        why: "الخصم الشهري يجب أن يساوي مبلغ السلفة لأن التسوية تتم كاملةً في شهر الطلب",
-        doThis: "اجعل الخصم الشهري مساوياً لمبلغ السلفة أو احذف الحقل القديم",
+        what: "قيمة القسط الشهري غير صالحة",
+        why: "ناتج تقسيم مبلغ القرض على عدد الأقساط يجب أن يكون أكبر من صفر",
+        doThis: "قلّل عدد الأقساط أو أدخل مبلغاً أكبر",
       }),
     });
   }
+  if (input.monthlyDeduction != null && String(input.monthlyDeduction).trim() !== "") {
+    let parsedMonthly: Decimal;
+    try {
+      parsedMonthly = round2(money(input.monthlyDeduction));
+    } catch {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "قيمة القسط الشهري غير صالحة",
+          why: "القيمة المرسلة للخصم الشهري ليست مبلغاً مالياً صالحاً",
+          doThis: "احذف الحقل ليُحتسب القسط تلقائياً أو أدخل قيمة مطابقة للقسمة",
+        }),
+      });
+    }
+    if (!parsedMonthly.eq(expectedMonthly)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "شروط السلفة أو القرض غير صالحة",
+          why: isInstallmentLoan
+            ? `القسط الشهري يجب أن يساوي ${toDbMoney(expectedMonthly)} د.ع (المبلغ ÷ ${rawCount})`
+            : "الخصم الشهري للسلفة الراتبية يجب أن يساوي كامل مبلغ السلفة",
+          doThis: "احذف حقل الخصم الشهري ليُحتسب تلقائياً أو طابقه مع القسط المحسوب",
+        }),
+      });
+    }
+  }
+  return {
+    installmentsCount: rawCount,
+    isInstallmentLoan,
+    monthlyDeduction: expectedMonthly,
+    sourceType: isInstallmentLoan ? "INSTALLMENT_LOAN" : "SALARY_ADVANCE",
+  };
+}
+
+interface NormalizedRequestedLoanRail {
+  paymentMethod: EmployeeMoneyPaymentMethod;
+  cashBucket: LoanCashBucket | null;
+  shiftId: number | null;
+  referenceNumber: string | null;
+  cardLastFour: string | null;
+}
+
+function normalizeRequestedLoanRail(
+  input: Pick<
+    RequestLoanInput,
+    "paymentMethod" | "cashBucket" | "shiftId" | "referenceNumber" | "cardLastFour"
+  >,
+  defaultCashBucket: LoanCashBucket,
+): NormalizedRequestedLoanRail {
+  const rawMethod = input.paymentMethod ?? "CASH";
+  if (!isInboundPaymentMethodEnabled(rawMethod)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "طريقة الصرف غير مدعومة",
+        why: inboundPaymentRejectionMessage(rawMethod),
+        doThis: "استخدم النقد أو البطاقة أو التحويل المصرفي أو المحفظة الإلكترونية",
+      }),
+    });
+  }
+  const paymentMethod: EmployeeMoneyPaymentMethod = rawMethod;
+  if (paymentMethod !== "CASH") {
+    const rawRef = input.referenceNumber?.trim() || null;
+    const referenceNumber = rawRef ? rawRef.toUpperCase() : null;
+    const rawLast4 = input.cardLastFour?.trim() || null;
+    if (paymentMethod === "CARD") {
+      if (rawLast4 != null && !/^\d{4}$/.test(rawLast4)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "بيانات البطاقة غير صالحة",
+            why: "آخر أربعة أرقام للبطاقة يجب أن تتكون من 4 أرقام صحيحة",
+            doThis: "أدخل آخر 4 أرقام من البطاقة بشكل صحيح",
+          }),
+        });
+      }
+      if (!rawLast4 && !referenceNumber) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "مرجع حركة البطاقة مطلوب",
+            why: "الصرف بالبطاقة يتطلب آخر 4 أرقام للبطاقة أو رقم مرجع العملية",
+            doThis: "أدخل آخر 4 أرقام للبطاقة أو رقم المرجع الخارجي",
+          }),
+        });
+      }
+    } else if (!referenceNumber) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "مرجع العملية غير النقدية مطلوب",
+          why:
+            paymentMethod === "WALLET"
+              ? "الصرف عبر المحفظة الإلكترونية يتطلب رقم مرجع العملية"
+              : "الصرف عبر التحويل المصرفي يتطلب رقم الحوالة أو الإشعار",
+          doThis: "أدخل رقم المرجع الخارجي ثم أعد المحاولة",
+        }),
+      });
+    }
+    return {
+      paymentMethod,
+      cashBucket: null,
+      shiftId: null,
+      referenceNumber,
+      cardLastFour: paymentMethod === "CARD" ? rawLast4 : null,
+    };
+  }
+
+  const rawBucket = input.cashBucket ?? defaultCashBucket;
+  if (rawBucket !== "TREASURY" && rawBucket !== "DRAWER") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "مصدر النقد غير صالح",
+        why: "الحركة النقدية تتطلب تحديد الخزينة أو درج الوردية",
+        doThis: "اختر «خزينة الفرع» أو «درج الكاشير»",
+      }),
+    });
+  }
+  if (rawBucket === "TREASURY" && input.shiftId != null) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعارض في مصدر النقد",
+        why: "خزينة الفرع لا ترتبط بمعرّف وردية مفتوحة",
+        doThis: "امسح اختيار الوردية عند استخدام الخزينة",
+      }),
+    });
+  }
+  return {
+    paymentMethod: "CASH",
+    cashBucket: rawBucket,
+    shiftId: rawBucket === "DRAWER" ? (input.shiftId ?? null) : null,
+    referenceNumber: null,
+    cardLastFour: null,
+  };
 }
 
 function assertLegacyBranchMatchesEmployee(
@@ -166,10 +318,12 @@ function sameLoanRequestPayload(
   existing: typeof employeeLoanRequests.$inferSelect,
   input: RequestLoanInput,
   amount: Decimal,
+  installmentsCount = 1,
 ): boolean {
   return (
     Number(existing.employeeId) === input.employeeId &&
     money(existing.amount).eq(amount) &&
+    Number(existing.installmentsCount ?? 1) === installmentsCount &&
     (existing.reason ?? "") === (input.reason?.trim() ?? "")
   );
 }
@@ -179,8 +333,9 @@ function loanRequestReplay(
   existing: typeof employeeLoanRequests.$inferSelect,
   input: RequestLoanInput,
   amount: Decimal,
+  installmentsCount = 1,
 ) {
-  if (!sameLoanRequestPayload(existing, input, amount)) {
+  if (!sameLoanRequestPayload(existing, input, amount, installmentsCount)) {
     throw new TRPCError({
       code: "CONFLICT",
       message: appErrorMessage({
@@ -196,6 +351,8 @@ function loanRequestReplay(
     id: Number(existing.id),
     status: existing.status,
     payrollPeriod: existing.payrollPeriod,
+    installmentsCount: Number(existing.installmentsCount ?? 1),
+    monthlyDeduction: String(existing.monthlyDeduction),
     replayed: true,
   };
 }
@@ -255,7 +412,8 @@ export async function requestEmployeeLoan(
         }),
       });
     }
-    assertSingleMonthAdvanceTerms(input, amount);
+    const terms = resolveLoanInstallmentTerms(input, amount);
+    const requestedRail = normalizeRequestedLoanRail(input, "DRAWER");
 
     const clientRequestId = input.clientRequestId.trim();
     if (!clientRequestId) {
@@ -274,29 +432,94 @@ export async function requestEmployeeLoan(
       .where(eq(employeeLoanRequests.clientRequestId, clientRequestId))
       .limit(1);
     if (existingBeforeLock) {
-      return loanRequestReplay(actor, existingBeforeLock, input, amount);
+      return loanRequestReplay(
+        actor,
+        existingBeforeLock,
+        input,
+        amount,
+        terms.installmentsCount,
+      );
     }
 
     const period = baghdadToday().slice(0, 7);
-    const capacity = await getEmployeeAdvanceCapacityTx(tx, {
-      employeeId: input.employeeId,
-      scopedBranchId: scopedBranch(actor),
-      period,
-      lock: true,
-    });
-    // القراءة القافلة بعد قفل الموظف هي الحسم في سباق طلبين بالمفتاح نفسه:
-    // الخاسر يرى صف الفائز الحالي تحت REPEATABLE READ ويعيده بدل رفض السعة أو duplicate-key.
-    const [existingAfterLock] = await tx
-      .select()
-      .from(employeeLoanRequests)
-      .where(eq(employeeLoanRequests.clientRequestId, clientRequestId))
-      .for("share")
-      .limit(1);
-    if (existingAfterLock) {
-      return loanRequestReplay(actor, existingAfterLock, input, amount);
+    let branchId: number;
+    let maxAvailable: string | null = null;
+
+    if (!terms.isInstallmentLoan) {
+      const capacity = await getEmployeeAdvanceCapacityTx(tx, {
+        employeeId: input.employeeId,
+        scopedBranchId: scopedBranch(actor),
+        period,
+        lock: true,
+      });
+      const [existingAfterLock] = await tx
+        .select()
+        .from(employeeLoanRequests)
+        .where(eq(employeeLoanRequests.clientRequestId, clientRequestId))
+        .for("share")
+        .limit(1);
+      if (existingAfterLock) {
+        return loanRequestReplay(
+          actor,
+          existingAfterLock,
+          input,
+          amount,
+          terms.installmentsCount,
+        );
+      }
+      assertAdvanceWithinCapacity(amount, capacity);
+      branchId = capacity.branchId;
+      maxAvailable = capacity.maxAvailable;
+    } else {
+      const [emp] = await tx
+        .select({
+          id: employees.id,
+          branchId: employees.branchId,
+          isActive: employees.isActive,
+          employmentStatus: employees.employmentStatus,
+        })
+        .from(employees)
+        .where(eq(employees.id, input.employeeId))
+        .for("update")
+        .limit(1);
+      if (!emp || emp.branchId == null) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "تعذّر العثور على الموظف",
+            why: "الموظف المطلوب غير موجود أو غير مسند إلى فرع",
+            doThis: "اختر موظفاً صالحاً من الفرع الصحيح",
+          }),
+        });
+      }
+      assertRequestBranch(actor, Number(emp.branchId));
+      if (emp.isActive === false || emp.employmentStatus !== "active") {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يمكن تقديم طلب القرض",
+            why: "الموظف ليس على رأس العمل بحالة نشطة",
+            doThis: "تحقّق من الحالة الوظيفية للموظف أولاً",
+          }),
+        });
+      }
+      const [existingAfterLock] = await tx
+        .select()
+        .from(employeeLoanRequests)
+        .where(eq(employeeLoanRequests.clientRequestId, clientRequestId))
+        .for("share")
+        .limit(1);
+      if (existingAfterLock) {
+        return loanRequestReplay(
+          actor,
+          existingAfterLock,
+          input,
+          amount,
+          terms.installmentsCount,
+        );
+      }
+      branchId = Number(emp.branchId);
     }
-    assertAdvanceWithinCapacity(amount, capacity);
-    const branchId = capacity.branchId;
     assertLegacyBranchMatchesEmployee(input.branchId, branchId);
 
     const rawAttachment = input.attachmentUrl?.trim() || null;
@@ -304,13 +527,19 @@ export async function requestEmployeeLoan(
       assertValidImageDataUrl(rawAttachment, 3_000_000, false);
     }
 
+    const effectivePeriod = terms.isInstallmentLoan ? null : period;
     const [res] = await tx.insert(employeeLoanRequests).values({
       employeeId: input.employeeId,
       branchId,
       amount: toDbMoney(amount),
-      installmentsCount: 1,
-      monthlyDeduction: toDbMoney(amount),
-      payrollPeriod: period,
+      installmentsCount: terms.installmentsCount,
+      monthlyDeduction: toDbMoney(terms.monthlyDeduction),
+      payrollPeriod: effectivePeriod,
+      paymentMethod: requestedRail.paymentMethod,
+      cashBucket: requestedRail.cashBucket,
+      shiftId: requestedRail.shiftId,
+      referenceNumber: requestedRail.referenceNumber,
+      cardLastFour: requestedRail.cardLastFour,
       clientRequestId,
       reason: input.reason?.trim() || null,
       status: "PENDING",
@@ -330,8 +559,10 @@ export async function requestEmployeeLoan(
     return {
       id: res.insertId,
       status: "PENDING" as const,
-      payrollPeriod: period,
-      maxAvailable: capacity.maxAvailable,
+      payrollPeriod: effectivePeriod,
+      installmentsCount: terms.installmentsCount,
+      monthlyDeduction: toDbMoney(terms.monthlyDeduction),
+      maxAvailable,
       replayed: false,
     };
   });
@@ -380,8 +611,11 @@ export async function reviewEmployeeLoanRequest(
       });
     }
 
+    const isInstallmentLoan =
+      lr.payrollPeriod == null && Number(lr.installmentsCount ?? 1) > 1;
     if (
       input.action === "APPROVE" &&
+      !isInstallmentLoan &&
       lr.payrollPeriod !== baghdadToday().slice(0, 7)
     ) {
       throw new TRPCError({
@@ -683,15 +917,28 @@ export async function getEmployeeLoanDisbursementReadiness(
     assertRequestBranch(actor, Number(request.branchId));
 
     const amount = money(request.amount);
+    const isInstallmentLoan =
+      request.payrollPeriod == null &&
+      Number(request.installmentsCount ?? 1) > 1;
     const blockers: string[] = [];
     if (request.status !== "APPROVED") {
       blockers.push(`حالة الطلب ${request.status} وليست APPROVED`);
     }
     if (
-      request.payrollPeriod == null ||
-      request.payrollPeriod !== baghdadToday().slice(0, 7)
+      !isInstallmentLoan &&
+      (request.payrollPeriod == null ||
+        request.payrollPeriod !== baghdadToday().slice(0, 7))
     ) {
       blockers.push("الطلب لا يخص شهر بغداد الجاري");
+    }
+    if (isInstallmentLoan) {
+      const actorAuthority = await loadCurrentOperationalAuthorityTx(
+        tx,
+        actor.userId,
+      );
+      if (!actorAuthority.isOwner) {
+        blockers.push("صرف القرض المقسّط متعدد الأشهر محصور بحساب مالك نشط");
+      }
     }
 
     if (cashBucket === "TREASURY") {
@@ -923,12 +1170,16 @@ export async function allocateAdvanceVoucherClientRequestIdTx(
 
 export interface CompletedAdvanceDisbursementReceiptInput {
   branchId: number;
-  cashBucket: LoanCashBucket;
+  paymentMethod?: EmployeeMoneyPaymentMethod;
+  cashBucket: LoanCashBucket | null;
   shiftId: number | null;
   loanRequestId: number;
   employeeId: number;
   employeeName: string;
   loanAmount: Decimal;
+  monthlyDeduction?: Decimal;
+  externalReferenceNumber?: string | null;
+  cardLastFour?: string | null;
   reason: string | null;
   sourceClientRequestId: string;
   attachmentUrl: string | null;
@@ -941,13 +1192,22 @@ export interface CompletedAdvanceDisbursementReceiptInput {
 }
 
 /**
- * المُنشئ المشترك لسند الصرف النقدي المكتمل + القيد المحاسبي المزدوج لسلف الموظفين
- * (يدعم DRAWER و TREASURY، ويُستدعى من الصرف القياسي، والصرف الفوري للمالك، وصرف السلف المنتهية).
+ * المُنشئ المشترك لسند الصرف المكتمل + القيد المحاسبي المزدوج لسلف وقروض الموظفين
+ * (يدعم النقد DRAWER/TREASURY والبطاقة والتحويل والمحفظة مع الحفاظ على مرجع EMP-ADV القياسي).
  */
 export async function insertCompletedAdvanceDisbursementReceiptAndLedgerTx(
   tx: Tx,
   params: CompletedAdvanceDisbursementReceiptInput,
 ): Promise<{ receiptId: number }> {
+  const paymentMethod: EmployeeMoneyPaymentMethod =
+    params.paymentMethod ?? "CASH";
+  const effectiveCashBucket =
+    paymentMethod === "CASH" ? (params.cashBucket ?? "DRAWER") : null;
+  const effectiveShiftId =
+    paymentMethod === "CASH" && effectiveCashBucket === "DRAWER"
+      ? params.shiftId
+      : null;
+  const effectiveMonthly = params.monthlyDeduction ?? params.loanAmount;
   const voucherNumber = await nextVoucherNumber(tx, "PAYMENT", params.branchId);
   const voucherDateYmd = todayUtcDate();
   const voucherDate = new Date(`${voucherDateYmd}T00:00:00.000Z`);
@@ -955,7 +1215,7 @@ export async function insertCompletedAdvanceDisbursementReceiptAndLedgerTx(
     employeeId: params.employeeId,
     branchId: params.branchId,
     expectedAmount: toDbMoney(params.loanAmount),
-    monthlyDeduction: toDbMoney(params.loanAmount),
+    monthlyDeduction: toDbMoney(effectiveMonthly),
     note: params.reason?.trim() || null,
     sourceClientRequestId: params.sourceClientRequestId,
   };
@@ -972,13 +1232,19 @@ export async function insertCompletedAdvanceDisbursementReceiptAndLedgerTx(
     });
   }
 
+  const externalRefSuffix = params.externalReferenceNumber
+    ? ` [مرجع: ${params.externalReferenceNumber}]`
+    : "";
+
   const [receiptRes] = await tx.insert(receipts).values({
     branchId: params.branchId,
-    shiftId: params.cashBucket === "DRAWER" ? params.shiftId : null,
-    cashBucket: params.cashBucket,
+    shiftId: effectiveShiftId,
+    cashBucket: effectiveCashBucket,
     direction: "OUT",
     amount: toDbMoney(params.loanAmount),
-    paymentMethod: "CASH",
+    paymentMethod,
+    cardLastFour:
+      paymentMethod === "CARD" ? (params.cardLastFour ?? null) : null,
     referenceNumber,
     voucherNumber,
     voucherDate,
@@ -991,7 +1257,11 @@ export async function insertCompletedAdvanceDisbursementReceiptAndLedgerTx(
     createdBy: params.createdBy,
     partyType: "OTHER",
     counterpartyName: params.employeeName,
-    description: `صرف سلفة موظف #${params.loanRequestId} — ${params.employeeName}`,
+    description:
+      `صرف سلفة موظف #${params.loanRequestId} — ${params.employeeName}${externalRefSuffix}`.slice(
+        0,
+        255,
+      ),
     attachmentUrl: params.attachmentUrl,
     internalNote: encodeSystemPaymentRequest(systemRequest),
   });
@@ -1007,7 +1277,7 @@ export async function insertCompletedAdvanceDisbursementReceiptAndLedgerTx(
     amount: toDbMoney(params.loanAmount),
     partyType: "OTHER",
     partyId: null,
-    paymentMethod: "CASH",
+    paymentMethod,
     voucherDate: voucherDateYmd,
     voucherNumber,
     createdBy: params.createdBy,
@@ -1019,7 +1289,7 @@ export async function insertCompletedAdvanceDisbursementReceiptAndLedgerTx(
     .set({ signatureHash })
     .where(eq(receipts.id, receiptId));
 
-  const assetRole = params.cashBucket === "DRAWER" ? "CASH" : "TREASURY_CASH";
+  const assetRole = employeeMoneyAssetRole(paymentMethod, effectiveCashBucket);
   const sourceComponents: PostingSourceComponents = {
     roleDebits: { EMPLOYEE_ADVANCES: params.loanAmount },
     roleCredits: { [assetRole]: params.loanAmount },
@@ -1036,7 +1306,7 @@ export async function insertCompletedAdvanceDisbursementReceiptAndLedgerTx(
     branchId: params.branchId,
     receiptId,
     amount: params.loanAmount,
-    paymentMethod: "CASH",
+    paymentMethod,
     postingIntent,
     postingSourceComponents: sourceComponents,
     createdBy: params.executedBy,
@@ -1053,7 +1323,10 @@ export async function insertCompletedAdvanceDisbursementReceiptAndLedgerTx(
 async function replayDisbursedLoanRequestTx(
   tx: Tx,
   request: typeof employeeLoanRequests.$inferSelect,
-  expectedCashBucket?: LoanCashBucket,
+  expected?: {
+    paymentMethod?: string | null;
+    cashBucket?: LoanCashBucket | null;
+  },
 ) {
   const id = Number(request.id);
   if (request.advanceId == null || request.receiptId == null) {
@@ -1074,6 +1347,7 @@ async function replayDisbursedLoanRequestTx(
       receiptId: employeeAdvances.receiptId,
       amount: employeeAdvances.amount,
       remaining: employeeAdvances.remaining,
+      installmentsCount: employeeAdvances.installmentsCount,
       monthlyDeduction: employeeAdvances.monthlyDeduction,
       sourceType: employeeAdvances.sourceType,
       payrollPeriod: employeeAdvances.payrollPeriod,
@@ -1146,16 +1420,28 @@ async function replayDisbursedLoanRequestTx(
       remaining.gt(0) &&
       remaining.lte(request.amount)) ||
       (advance.status === "SETTLED" && remaining.eq(0)));
-  const bucketConsistent =
+  const isInstallmentLoan = Number(request.installmentsCount ?? 1) > 1;
+  const expectedSourceType = isInstallmentLoan
+    ? "INSTALLMENT_LOAN"
+    : "SALARY_ADVANCE";
+  const expectedMonthly = money(request.monthlyDeduction ?? request.amount);
+  const railConsistent =
     receipt != null &&
-    ((receipt.cashBucket === "DRAWER" && receipt.shiftId != null) ||
-      (receipt.cashBucket === "TREASURY" && receipt.shiftId == null)) &&
-    (expectedCashBucket == null || receipt.cashBucket === expectedCashBucket);
+    (receipt.paymentMethod === "CASH"
+      ? (receipt.cashBucket === "DRAWER" && receipt.shiftId != null) ||
+        (receipt.cashBucket === "TREASURY" && receipt.shiftId == null)
+      : isInboundPaymentMethodEnabled(receipt.paymentMethod) &&
+        receipt.cashBucket == null &&
+        receipt.shiftId == null) &&
+    (expected?.paymentMethod == null ||
+      receipt.paymentMethod === expected.paymentMethod) &&
+    (expected?.cashBucket === undefined ||
+      receipt.cashBucket === expected.cashBucket);
   if (
     !advance ||
     !receipt ||
     !entry ||
-    !bucketConsistent ||
+    !railConsistent ||
     systemRequest?.kind !== "EMPLOYEE_ADVANCE" ||
     !isCanonicalSystemPaymentRequest(
       systemRequest,
@@ -1168,19 +1454,18 @@ async function replayDisbursedLoanRequestTx(
     systemRequest.employeeId !== Number(request.employeeId) ||
     systemRequest.branchId !== Number(request.branchId) ||
     !money(systemRequest.expectedAmount).eq(request.amount) ||
-    !money(systemRequest.monthlyDeduction ?? 0).eq(request.amount) ||
+    !money(systemRequest.monthlyDeduction ?? 0).eq(expectedMonthly) ||
     provenance.length !== 1 ||
     Number(advance.employeeId) !== Number(request.employeeId) ||
     Number(advance.branchId) !== Number(request.branchId) ||
     Number(advance.receiptId) !== Number(request.receiptId) ||
-    advance.sourceType !== "SALARY_ADVANCE" ||
+    advance.sourceType !== expectedSourceType ||
     advance.payrollPeriod !== request.payrollPeriod ||
     !validAdvanceLifecycle ||
     !money(advance.amount).eq(request.amount) ||
-    !money(advance.monthlyDeduction ?? 0).eq(request.amount) ||
+    !money(advance.monthlyDeduction ?? 0).eq(expectedMonthly) ||
     Number(receipt.branchId) !== Number(request.branchId) ||
     receipt.direction !== "OUT" ||
-    receipt.paymentMethod !== "CASH" ||
     receipt.status !== "COMPLETED" ||
     receipt.approvalStatus !== "APPROVED" ||
     Number(receipt.createdBy) !== Number(request.createdById) ||
@@ -1215,13 +1500,20 @@ async function replayDisbursedLoanRequestTx(
   };
 }
 
-/** صرف السلفة المعتمدة وإنشاء سجل السلفة الفعالة رسمياً وربطها بالإيصال والقيد المحاسبي ومصدر النقد (DRAWER أو TREASURY). */
+export interface DisburseLoanOptions {
+  paymentMethod?: InboundEnabledPaymentMethod | string | null;
+  cashBucket?: LoanCashBucket | null;
+  shiftId?: number | null;
+  referenceNumber?: string | null;
+  cardLastFour?: string | null;
+}
+
+/** صرف السلفة أو القرض المعتمد وإنشاء السجل النشط رسمياً عبر المحلّل الموحد لمصدر الدفع والنقد. */
 export async function disburseEmployeeLoan(
   actor: MaybeScopedActor,
   id: number,
-  options?: { cashBucket?: LoanCashBucket },
+  options?: DisburseLoanOptions,
 ) {
-  const cashBucket: LoanCashBucket = options?.cashBucket ?? "DRAWER";
   return withTx(async (tx) => {
     const [preview] = await tx
       .select()
@@ -1239,6 +1531,15 @@ export async function disburseEmployeeLoan(
       });
     }
     assertRequestBranch(actor, Number(preview.branchId));
+
+    const effectivePaymentMethod =
+      options?.paymentMethod ?? preview.paymentMethod ?? "CASH";
+    const effectiveCashBucket =
+      effectivePaymentMethod === "CASH"
+        ? (options?.cashBucket ??
+            (preview.cashBucket as LoanCashBucket | null) ??
+            "DRAWER")
+        : null;
 
     if (preview.status === "DISBURSED") {
       await assertOperationAuthorityTx(
@@ -1263,14 +1564,25 @@ export async function disburseEmployeeLoan(
           }),
         });
       }
-      return replayDisbursedLoanRequestTx(tx, locked, options?.cashBucket);
+      return replayDisbursedLoanRequestTx(tx, locked, {
+        paymentMethod: options?.paymentMethod ?? undefined,
+        cashBucket:
+          options?.cashBucket !== undefined ? options.cashBucket : undefined,
+      });
     }
 
+    const previewInstallments = Math.max(
+      1,
+      Number(preview.installmentsCount ?? 1),
+    );
+    const previewIsInstallmentLoan =
+      preview.payrollPeriod == null && previewInstallments > 1;
     const period = preview.payrollPeriod ?? baghdadToday().slice(0, 7);
     if (
-      preview.payrollPeriod == null ||
-      preview.payrollPeriod !== baghdadToday().slice(0, 7) ||
-      preview.clientRequestId == null
+      preview.clientRequestId == null ||
+      (!previewIsInstallmentLoan &&
+        (preview.payrollPeriod == null ||
+          preview.payrollPeriod !== baghdadToday().slice(0, 7)))
     ) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
@@ -1286,64 +1598,46 @@ export async function disburseEmployeeLoan(
       });
     }
 
-    // ترتيب الأقفال الشامل: monthCloseSequence -> Cash Source -> users/roles -> employees FOR UPDATE -> employeeLoanRequests FOR UPDATE -> receipts FOR UPDATE
+    // ترتيب الأقفال الشامل: monthCloseSequence -> Cash Source -> users/roles -> employees FOR UPDATE -> draft payroll -> employeeLoanRequests FOR UPDATE -> receipts FOR UPDATE
     await lockBranchMonthCloseGate(tx, Number(preview.branchId));
-    let shiftId: number | null = null;
-    let treasuryApproval: ExternalTreasuryDisbursementApproval | null = null;
-    if (cashBucket === "TREASURY") {
-      treasuryApproval = await authorizeExternalTreasuryDisbursement(tx, {
-        actor: {
-          userId: actor.userId,
-          branchId: Number(preview.branchId),
-          role: actor.role,
-          isOwner: actor.isOwner,
-        },
+    const rail = await resolveEmployeeMoneyRailTx(
+      tx,
+      {
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.role,
+        isOwner: actor.isOwner,
+      },
+      {
+        direction: "OUT",
+        branchId: Number(preview.branchId),
+        amount: preview.amount,
+        paymentMethod: effectivePaymentMethod,
+        cashBucket: effectiveCashBucket,
+        shiftId:
+          options?.shiftId !== undefined
+            ? options.shiftId
+            : effectivePaymentMethod === "CASH" &&
+                effectiveCashBucket === "DRAWER"
+              ? preview.shiftId
+              : null,
+        referenceNumber:
+          options?.referenceNumber !== undefined
+            ? options.referenceNumber
+            : effectivePaymentMethod !== "CASH"
+              ? preview.referenceNumber
+              : null,
+        cardLastFour:
+          options?.cardLastFour !== undefined
+            ? options.cardLastFour
+            : effectivePaymentMethod === "CARD"
+              ? preview.cardLastFour
+              : null,
         makerUserIds: [preview.createdById],
-        branchIds: [Number(preview.branchId)],
-        operation: "صرف سلفة موظف من الخزينة",
-      });
-    } else {
-      try {
-        shiftId = await requireOpenShiftIdTx(
-          tx,
-          actor.userId,
-          Number(preview.branchId),
-          "صرف سلفة موظف من درج الوردية",
-        );
-        await lockCashSourceForUpdate(tx, {
-          branchId: Number(preview.branchId),
-          cashBucket: "DRAWER",
-          shiftId,
-        });
-        const [lockedShift] = await tx
-          .select({ userId: shifts.userId })
-          .from(shifts)
-          .where(eq(shifts.id, shiftId))
-          .limit(1);
-        if (!lockedShift || Number(lockedShift.userId) !== actor.userId) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: appErrorMessage({
-              what: "تعذر صرف السلفة من درج مستخدم اخر",
-              why: "الوردية المفتوحة لا تتبع حساب المنفذ الحالي",
-              doThis: "افتح ورديتك الخاصة واصرف السلفة من درجك المباشر",
-            }),
-          });
-        }
-      } catch (error) {
-        if (error instanceof TRPCError && error.code === "PRECONDITION_FAILED") {
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: appErrorMessage({
-              what: "لا يمكن صرف السلفة نقداً",
-              why: "لا توجد وردية مفتوحة مرتبطة بدرج المنفّذ في هذا الفرع",
-              doThis: "افتح ورديتك أولاً أو اختر الصرف من الخزينة (للمالك) ثم أعد تنفيذ الصرف",
-            }),
-          });
-        }
-        throw error;
-      }
-    }
+        operation: "صرف سلفة موظف",
+        deferLiveCashCheck: true,
+      },
+    );
 
     await assertOperationAuthorityTx(
       tx,
@@ -1355,13 +1649,27 @@ export async function disburseEmployeeLoan(
       tx,
       actor.userId,
     );
-    if (cashBucket === "TREASURY" && !actorAuthority.isOwner) {
+    const isEffectiveOwner = rail.isVerifiedOwner && actorAuthority.isOwner;
+    if (
+      !isEffectiveOwner &&
+      (rail.paymentMethod !== "CASH" ||
+        rail.cashBucket !== "DRAWER" ||
+        rail.isForeignShift ||
+        previewIsInstallmentLoan)
+    ) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: appErrorMessage({
-          what: "غير مصرّح بالصرف من الخزينة",
-          why: "الصرف النقدي من الخزينة محصور بحساب مالك نشط",
-          doThis: "استخدم درج وردية مفتوحة أو اطلب من مالك النظام التنفيذ من الخزينة",
+          what: "غير مصرّح بصرف هذه العملية",
+          why: previewIsInstallmentLoan
+            ? "صرف القروض المقسّطة متعددة الأشهر محصور بحساب مالك نشط"
+            : rail.paymentMethod !== "CASH"
+              ? "الصرف غير النقدي للسلف محصور بحساب مالك نشط"
+              : rail.cashBucket === "TREASURY"
+                ? "الصرف النقدي من الخزينة محصور بحساب مالك نشط"
+                : "لا يجوز لغير المالك الصرف من درج مستخدم آخر",
+          doThis:
+            "استخدم درج ورديتك المفتوحة لسلفة الشهر الجاري أو اطلب من مالك النظام التنفيذ",
         }),
       });
     }
@@ -1375,6 +1683,7 @@ export async function disburseEmployeeLoan(
         grandfatherName: employees.grandfatherName,
         lastName: employees.lastName,
         branchId: employees.branchId,
+        isActive: employees.isActive,
         employmentStatus: employees.employmentStatus,
       })
       .from(employees)
@@ -1382,13 +1691,22 @@ export async function disburseEmployeeLoan(
       .for("update")
       .limit(1);
 
-    const capacity = await getEmployeeAdvanceCapacityTx(tx, {
-      employeeId: Number(preview.employeeId),
-      scopedBranchId: scopedBranch(actor),
-      period,
-      excludeRequestId: id,
-      lock: true,
-    });
+    if (previewIsInstallmentLoan) {
+      await prelockDraftPayrollRunsForEmployeeTx(
+        tx,
+        Number(preview.employeeId),
+      );
+    }
+
+    const capacity = !previewIsInstallmentLoan
+      ? await getEmployeeAdvanceCapacityTx(tx, {
+          employeeId: Number(preview.employeeId),
+          scopedBranchId: scopedBranch(actor),
+          period,
+          excludeRequestId: id,
+          lock: true,
+        })
+      : null;
 
     const [lr] = await tx
       .select()
@@ -1433,7 +1751,11 @@ export async function disburseEmployeeLoan(
     }
 
     if (lr.status === "DISBURSED") {
-      return replayDisbursedLoanRequestTx(tx, lr, options?.cashBucket);
+      return replayDisbursedLoanRequestTx(tx, lr, {
+        paymentMethod: options?.paymentMethod ?? undefined,
+        cashBucket:
+          options?.cashBucket !== undefined ? options.cashBucket : undefined,
+      });
     }
 
     if (lr.status !== "APPROVED") {
@@ -1458,9 +1780,18 @@ export async function disburseEmployeeLoan(
         }),
       });
     }
-    assertAdvanceWithinCapacity(loanAmount, capacity);
+    const rawInstallments = Math.max(1, Number(lr.installmentsCount ?? 1));
+    const isInstallmentLoan = lr.payrollPeriod == null && rawInstallments > 1;
+    const installmentsCount = isInstallmentLoan ? rawInstallments : 1;
+    const monthlyDeduction = isInstallmentLoan
+      ? round2(loanAmount.div(installmentsCount))
+      : round2(loanAmount);
 
-    if (!emp || emp.employmentStatus !== "active") {
+    if (!isInstallmentLoan && capacity) {
+      assertAdvanceWithinCapacity(loanAmount, capacity);
+    }
+
+    if (!emp || emp.isActive === false || emp.employmentStatus !== "active") {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message: appErrorMessage({
@@ -1471,16 +1802,16 @@ export async function disburseEmployeeLoan(
       });
     }
     assertNotSelfBeneficiary(
-      { userId: actor.userId, isOwner: actorAuthority.isOwner === true },
+      { userId: actor.userId, isOwner: isEffectiveOwner },
       emp.userId,
       {
         what: "غير مصرّح بصرف سلفتك لنفسك",
-        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر على المستفيد صرف سلفته النقدية لنفسه لغير المالك النشط",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر على المستفيد صرف سلفته لنفسه لغير المالك النشط",
         doThis: "اطلب من أمين صندوق آخر أو مدير مخوّل مستقل أو المالك تنفيذ الصرف",
       },
     );
     assertMakerCheckerOrOwner(
-      { userId: actor.userId, isOwner: actorAuthority.isOwner === true },
+      { userId: actor.userId, isOwner: isEffectiveOwner },
       [lr.createdById, lr.reviewedById],
       {
         what: "غير مصرّح بصرف السلفة بنفس الفاعل",
@@ -1571,7 +1902,7 @@ export async function disburseEmployeeLoan(
         lockedLinkedReceipt.status === "PENDING" &&
         lockedLinkedReceipt.approvalStatus === "PENDING_APPROVAL"
       ) {
-        if (!actorAuthority.isOwner) {
+        if (!isEffectiveOwner) {
           return {
             id,
             advanceId: null,
@@ -1589,40 +1920,23 @@ export async function disburseEmployeeLoan(
     }
 
     const withinCap =
-      actorAuthority.isOwner ||
+      isEffectiveOwner ||
       isPaymentVoucherWithinCap(
         toDbMoney(loanAmount),
         actorAuthority.explicitCaps,
       );
     const ownerPlan = planApproval({
-      actor: { isOwner: actorAuthority.isOwner },
+      actor: { isOwner: isEffectiveOwner },
       trigger: "MONEY_OUT",
     });
     const requiresPendingApproval =
-      cashBucket === "DRAWER" &&
-      !actorAuthority.isOwner &&
+      rail.paymentMethod === "CASH" &&
+      rail.cashBucket === "DRAWER" &&
+      !isEffectiveOwner &&
       (!withinCap || (isRolloutOn("ownerOnlyApproval") && !ownerPlan.executeNow));
 
     // حراسة توفر النقد المادي ومنع الصرف من رصيد سالب أو يوم نقد مغلق
-    if (cashBucket === "TREASURY") {
-      await assertApprovedTreasuryOutAvailable(
-        tx,
-        {
-          branchId: Number(branchId),
-          amount: toDbMoney(loanAmount),
-          operation: "صرف سلفة موظف من الخزينة",
-        },
-        treasuryApproval!,
-      );
-    } else {
-      await assertCashOutAvailable(tx, {
-        branchId,
-        cashBucket: "DRAWER",
-        shiftId,
-        amount: toDbMoney(loanAmount),
-        operation: "صرف سلفة موظف",
-      });
-    }
+    await rail.assertCashOutReadyTx(loanAmount);
 
     if (pendingReceiptToSupersede) {
       await tx
@@ -1650,7 +1964,7 @@ export async function disburseEmployeeLoan(
         employeeId: Number(lr.employeeId),
         branchId: Number(branchId),
         expectedAmount: toDbMoney(loanAmount),
-        monthlyDeduction: toDbMoney(loanAmount),
+        monthlyDeduction: toDbMoney(monthlyDeduction),
         note: lr.reason?.trim() || null,
         sourceClientRequestId,
       };
@@ -1668,8 +1982,8 @@ export async function disburseEmployeeLoan(
       }
       const [pendingRes] = await tx.insert(receipts).values({
         branchId,
-        shiftId,
-        cashBucket,
+        shiftId: rail.shiftId,
+        cashBucket: rail.cashBucket,
         direction: "OUT",
         amount: toDbMoney(loanAmount),
         paymentMethod: "CASH",
@@ -1712,7 +2026,12 @@ export async function disburseEmployeeLoan(
         .where(eq(receipts.id, pendingReceiptId));
       await tx
         .update(employeeLoanRequests)
-        .set({ receiptId: pendingReceiptId })
+        .set({
+          receiptId: pendingReceiptId,
+          paymentMethod: rail.paymentMethod,
+          cashBucket: rail.cashBucket,
+          shiftId: rail.shiftId,
+        })
         .where(eq(employeeLoanRequests.id, lr.id));
       return {
         id,
@@ -1730,12 +2049,16 @@ export async function disburseEmployeeLoan(
       tx,
       {
         branchId: Number(branchId),
-        cashBucket,
-        shiftId,
+        paymentMethod: rail.paymentMethod,
+        cashBucket: rail.cashBucket,
+        shiftId: rail.shiftId,
         loanRequestId: Number(lr.id),
         employeeId: Number(lr.employeeId),
         employeeName: empName,
         loanAmount,
+        monthlyDeduction,
+        externalReferenceNumber: rail.referenceNumber,
+        cardLastFour: rail.cardLastFour,
         reason: lr.reason ?? null,
         sourceClientRequestId,
         attachmentUrl,
@@ -1746,32 +2069,37 @@ export async function disburseEmployeeLoan(
       },
     );
 
-    // 3. إنشاء سجل السلفة الفعالة في employeeAdvances بربط receiptId
+    const effectivePayrollPeriod = isInstallmentLoan ? null : period;
     const [advRes] = await tx.insert(employeeAdvances).values({
       employeeId: lr.employeeId,
       branchId,
       amount: toDbMoney(loanAmount),
       remaining: toDbMoney(loanAmount),
-      monthlyDeduction: toDbMoney(loanAmount),
-      sourceType: "SALARY_ADVANCE",
-      payrollPeriod: period,
+      installmentsCount,
+      monthlyDeduction: toDbMoney(monthlyDeduction),
+      sourceType: isInstallmentLoan ? "INSTALLMENT_LOAN" : "SALARY_ADVANCE",
+      payrollPeriod: effectivePayrollPeriod,
       status: "ACTIVE",
       receiptId,
-      note: `سلفة مصروفة بناءً على طلب رقم #${lr.id}${lr.reason ? ` — ${lr.reason}` : ""}`,
+      note: `${isInstallmentLoan ? "قرض مقسّط مصروف" : "سلفة مصروفة"} بناءً على طلب رقم #${lr.id}${lr.reason ? ` — ${lr.reason}` : ""}`,
       createdBy: actor.userId,
     });
     const advanceId = extractInsertId(advRes);
 
-    // 4. تحديث حالة طلب السلفة إلى DISBURSED وربط advanceId
     const [requestUpdate] = await tx
       .update(employeeLoanRequests)
       .set({
         status: "DISBURSED",
         advanceId,
         receiptId,
-        payrollPeriod: period,
-        installmentsCount: 1,
-        monthlyDeduction: toDbMoney(loanAmount),
+        payrollPeriod: effectivePayrollPeriod,
+        installmentsCount,
+        monthlyDeduction: toDbMoney(monthlyDeduction),
+        paymentMethod: rail.paymentMethod,
+        cashBucket: rail.cashBucket,
+        shiftId: rail.shiftId,
+        referenceNumber: rail.referenceNumber,
+        cardLastFour: rail.cardLastFour,
         disbursedById: actor.userId,
         disbursedAt: new Date(),
       })
@@ -1792,26 +2120,35 @@ export async function disburseEmployeeLoan(
       });
     }
 
-    await autoSyncEmployeeAdvanceToDraftPayrollTx(
-      tx,
-      Number(lr.employeeId),
-      period,
-    );
+    await notifyForeignShiftOwnerIfApplicableTx(tx, rail, {
+      actorUserId: actor.userId,
+      summary: `صرف سلفة للموظف «${empName}» (طلب #${lr.id})`,
+    });
 
-    return { id, advanceId, receiptId, status: "DISBURSED" as const };
+    await recomputeDraftPayrollItemTx(tx, {
+      employeeId: Number(lr.employeeId),
+      period: effectivePayrollPeriod ?? undefined,
+    });
+
+    return {
+      id,
+      advanceId,
+      receiptId,
+      status: "DISBURSED" as const,
+    };
   });
 }
 
 export const disburseLoan = disburseEmployeeLoan;
 
 export interface RequestAndDisburseLoanInput extends RequestLoanInput {
-  cashBucket?: LoanCashBucket;
+  cashBucket?: LoanCashBucket | null;
 }
 
 /**
- * مسار المالك المختصر (خطوة واحدة ذرية): إنشاء طلب سلفة + اعتماده + صرفه نقداً
- * (من الخزينة أو درج الوردية المفتوحة) وإنشاء السلفة الفعالة وربطها بالمسير في معاملة واحدة.
- * محصور بمالك النظام النشط صوناً لمبدأ فصل المهام (Maker-Checker) لغير المالك.
+ * البوّابة الذرّية الموحّدة لصرف السلف والقروض المقسّطة (Decision 2 & Role Matrix §3.4):
+ * - المالك النشط: ينفّذ الصرف الذرّي في خطوة واحدة على أي قناة دفع (الخزينة أو أي درج مفتوح في الفرع أو البطاقة/التحويل/المحفظة) ولأي عدد أقساط (>= 1).
+ * - غير المالك (بصلاحية hr=FULL عبر payroll.advanceGrant): ينفّذ الصرف الذرّي في خطوة واحدة لسلفة شهر واحد (installmentsCount = 1) نقداً من درجه الشخصي المفتوح ضمن السقف؛ وما عدا ذلك يُحفظ كطلب PENDING في employeeLoanRequests بلا أي سند معلّق يتيم.
  */
 export async function requestAndDisburseEmployeeLoan(
   actor: MaybeScopedActor,
@@ -1820,14 +2157,7 @@ export async function requestAndDisburseEmployeeLoan(
     | "payroll.advanceGrant"
     | "hrEnterprise.loans.requestAndDisburse" = "hrEnterprise.loans.requestAndDisburse",
 ) {
-  const cashBucket: LoanCashBucket = input.cashBucket ?? "TREASURY";
   return withTx(async (tx) => {
-    await assertOperationAuthorityTx(
-      tx,
-      actor,
-      authorityPath,
-      currentHrWriteAllowed,
-    );
     const amount = money(input.amount);
     if (amount.lte(0)) {
       throw new TRPCError({
@@ -1839,7 +2169,12 @@ export async function requestAndDisburseEmployeeLoan(
         }),
       });
     }
-    assertSingleMonthAdvanceTerms(input, amount);
+    const terms = resolveLoanInstallmentTerms(input, amount);
+    const defaultCashBucket: LoanCashBucket =
+      authorityPath === "payroll.advanceGrant" && !actor.isOwner
+        ? "DRAWER"
+        : "TREASURY";
+    const requestedRail = normalizeRequestedLoanRail(input, defaultCashBucket);
 
     const clientRequestId = input.clientRequestId.trim();
     if (!clientRequestId) {
@@ -1859,7 +2194,20 @@ export async function requestAndDisburseEmployeeLoan(
       .where(eq(employeeLoanRequests.clientRequestId, clientRequestId))
       .limit(1);
     if (existingBeforeLock) {
-      if (!sameLoanRequestPayload(existingBeforeLock, input, amount)) {
+      await assertOperationAuthorityTx(
+        tx,
+        actor,
+        authorityPath,
+        currentHrWriteAllowed,
+      );
+      if (
+        !sameLoanRequestPayload(
+          existingBeforeLock,
+          input,
+          amount,
+          terms.installmentsCount,
+        )
+      ) {
         throw new TRPCError({
           code: "CONFLICT",
           message: appErrorMessage({
@@ -1878,12 +2226,36 @@ export async function requestAndDisburseEmployeeLoan(
         const replayed = await replayDisbursedLoanRequestTx(
           tx,
           existingBeforeLock,
-          cashBucket,
+          {
+            paymentMethod: requestedRail.paymentMethod,
+            cashBucket: requestedRail.cashBucket,
+          },
         );
         return {
           ...replayed,
           payrollPeriod: existingBeforeLock.payrollPeriod,
-          cashBucket,
+          paymentMethod: requestedRail.paymentMethod,
+          cashBucket: requestedRail.cashBucket,
+          installmentsCount: Number(existingBeforeLock.installmentsCount ?? 1),
+          monthlyDeduction: String(existingBeforeLock.monthlyDeduction),
+        };
+      }
+      if (
+        existingBeforeLock.status === "PENDING" &&
+        authorityPath === "payroll.advanceGrant" &&
+        !actor.isOwner
+      ) {
+        return {
+          id: Number(existingBeforeLock.id),
+          advanceId: null,
+          receiptId: null,
+          status: "PENDING" as const,
+          payrollPeriod: existingBeforeLock.payrollPeriod,
+          paymentMethod: existingBeforeLock.paymentMethod as EmployeeMoneyPaymentMethod,
+          cashBucket: (existingBeforeLock.cashBucket as LoanCashBucket | null) ?? null,
+          installmentsCount: Number(existingBeforeLock.installmentsCount ?? 1),
+          monthlyDeduction: String(existingBeforeLock.monthlyDeduction),
+          replayed: true,
         };
       }
       throw new TRPCError({
@@ -1897,11 +2269,14 @@ export async function requestAndDisburseEmployeeLoan(
     }
 
     const [empPreview] = await tx
-      .select({ branchId: employees.branchId })
+      .select({
+        branchId: employees.branchId,
+        userId: employees.userId,
+      })
       .from(employees)
       .where(eq(employees.id, input.employeeId))
       .limit(1);
-    if (!empPreview) {
+    if (!empPreview || empPreview.branchId == null) {
       throw new TRPCError({
         code: "NOT_FOUND",
         message: appErrorMessage({
@@ -1915,75 +2290,229 @@ export async function requestAndDisburseEmployeeLoan(
     assertRequestBranch(actor, previewBranchId);
     assertLegacyBranchMatchesEmployee(input.branchId, previewBranchId);
 
-    // ترتيب الأقفال الصارم: monthCloseGate ثم CashSource / Users SHARE قبل employees FOR UPDATE
+    // Step 1 Lock: monthCloseSequence BEFORE CashSource / Users SHARE / employees FOR UPDATE
     await lockBranchMonthCloseGate(tx, previewBranchId);
-    let shiftId: number | null = null;
-    let treasuryApproval: ExternalTreasuryDisbursementApproval | null = null;
-    if (cashBucket === "TREASURY") {
-      treasuryApproval = await authorizeExternalTreasuryDisbursement(tx, {
-        actor: {
-          userId: actor.userId,
-          branchId: previewBranchId,
-          role: actor.role,
-          isOwner: actor.isOwner,
-        },
-        makerUserIds: [actor.userId],
-        branchIds: [previewBranchId],
-        operation: "طلب واعتماد وصرف سلفة موظف فورية من الخزينة",
-      });
-    } else {
-      const [owner] = await tx
-        .select({ id: users.id, isActive: users.isActive, isOwner: users.isOwner })
-        .from(users)
-        .where(eq(users.id, actor.userId))
-        .for("share")
-        .limit(1);
-      if (!owner?.isActive || !owner.isOwner) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: appErrorMessage({
-            what: "غير مصرّح بالطلب والصرف الفوري",
-            why: "الطلب والاعتماد والصرف في خطوة واحدة محصور بحساب مالك نشط صوناً لفصل المهام",
-            doThis: "استخدم مسار تقديم طلب السلفة ثم اعتماده من مراجع آخر",
-          }),
-        });
-      }
-      shiftId = await requireOpenShiftIdTx(
-        tx,
-        actor.userId,
-        previewBranchId,
-        "صرف سلفة موظف فورية من درج الوردية",
-      );
-      await lockCashSourceForUpdate(tx, {
-        branchId: previewBranchId,
-        cashBucket: "DRAWER",
-        shiftId,
-      });
-      const [lockedShift] = await tx
-        .select({ userId: shifts.userId })
-        .from(shifts)
-        .where(eq(shifts.id, shiftId))
-        .limit(1);
-      if (!lockedShift || Number(lockedShift.userId) !== actor.userId) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: appErrorMessage({
-            what: "تعذر صرف السلفة من درج مستخدم اخر",
-            why: "الوردية المفتوحة لا تتبع حساب المنفذ الحالي",
-            doThis: "افتح ورديتك الخاصة أو اختر الصرف من الخزينة",
-          }),
-        });
-      }
-    }
 
     const period = baghdadToday().slice(0, 7);
-    const capacity = await getEmployeeAdvanceCapacityTx(tx, {
-      employeeId: input.employeeId,
-      scopedBranchId: scopedBranch(actor),
-      period,
-      lock: true,
-    });
-    if (capacity.branchId !== previewBranchId) {
+    const rawAttachment = input.attachmentUrl?.trim() || null;
+    if (rawAttachment && rawAttachment.startsWith("data:")) {
+      assertValidImageDataUrl(rawAttachment, 3_000_000, false);
+    }
+
+    // Determine whether this call can execute 1-step atomic disbursement vs PENDING fallback
+    const nonOwnerCanAttemptDirectDrawer =
+      authorityPath === "payroll.advanceGrant" &&
+      !terms.isInstallmentLoan &&
+      requestedRail.paymentMethod === "CASH" &&
+      requestedRail.cashBucket === "DRAWER";
+
+    const shouldAttemptDirectDisburse =
+      Boolean(actor.isOwner) ||
+      authorityPath === "hrEnterprise.loans.requestAndDisburse" ||
+      nonOwnerCanAttemptDirectDrawer;
+
+    if (!shouldAttemptDirectDisburse) {
+      // Non-owner fallback via payroll.advanceGrant (multi-month loan, non-cash, or treasury):
+      // Save PENDING employeeLoanRequests row with requested rail metadata and ZERO orphan vouchers.
+      await assertOperationAuthorityTx(
+        tx,
+        actor,
+        authorityPath,
+        currentHrWriteAllowed,
+      );
+      const actorAuthority = await loadCurrentOperationalAuthorityTx(
+        tx,
+        actor.userId,
+      );
+      assertNotSelfBeneficiary(
+        { userId: actor.userId, isOwner: actorAuthority.isOwner === true },
+        empPreview.userId,
+        {
+          what: "غير مصرّح بطلب سلفة لنفسك عبر هذا المسار",
+          why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر إنشاء طلب سلفة لحسابك الشخصي لغير المالك النشط",
+          doThis: "اطلب من مدير الفرع أو مسؤول مخوّل آخر تقديم الطلب",
+        },
+      );
+
+      let maxAvailable: string | null = null;
+      if (!terms.isInstallmentLoan) {
+        const capacity = await getEmployeeAdvanceCapacityTx(tx, {
+          employeeId: input.employeeId,
+          scopedBranchId: scopedBranch(actor),
+          period,
+          lock: true,
+        });
+        assertAdvanceWithinCapacity(amount, capacity);
+        maxAvailable = capacity.maxAvailable;
+      } else {
+        const [lockedEmp] = await tx
+          .select({
+            id: employees.id,
+            branchId: employees.branchId,
+            isActive: employees.isActive,
+            employmentStatus: employees.employmentStatus,
+          })
+          .from(employees)
+          .where(eq(employees.id, input.employeeId))
+          .for("update")
+          .limit(1);
+        if (
+          !lockedEmp ||
+          lockedEmp.isActive === false ||
+          lockedEmp.employmentStatus !== "active"
+        ) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "لا يمكن تسجيل طلب القرض",
+              why: "الموظف ليس على رأس العمل بحالة نشطة",
+              doThis: "تحقّق من الحالة الوظيفية للموظف أولاً",
+            }),
+          });
+        }
+      }
+
+      const effectivePeriod = terms.isInstallmentLoan ? null : period;
+      const [pendingReqRes] = await tx.insert(employeeLoanRequests).values({
+        employeeId: input.employeeId,
+        branchId: previewBranchId,
+        amount: toDbMoney(amount),
+        installmentsCount: terms.installmentsCount,
+        monthlyDeduction: toDbMoney(terms.monthlyDeduction),
+        payrollPeriod: effectivePeriod,
+        paymentMethod: requestedRail.paymentMethod,
+        cashBucket: requestedRail.cashBucket,
+        shiftId: requestedRail.shiftId,
+        referenceNumber: requestedRail.referenceNumber,
+        cardLastFour: requestedRail.cardLastFour,
+        clientRequestId,
+        reason: input.reason?.trim() || null,
+        status: "PENDING",
+        createdById: actor.userId,
+      });
+      const pendingId = extractInsertId(pendingReqRes);
+      if (rawAttachment) {
+        await tx.insert(employeeDocuments).values({
+          employeeId: input.employeeId,
+          documentType: "OTHER",
+          title: `مرفق طلب سلفة #${pendingId}`,
+          documentNumber: `LOAN-REQ-ATT:${pendingId}`,
+          fileUrl: rawAttachment,
+          createdById: actor.userId,
+        });
+      }
+      return {
+        id: pendingId,
+        advanceId: null,
+        receiptId: null,
+        status: "PENDING" as const,
+        payrollPeriod: effectivePeriod,
+        paymentMethod: requestedRail.paymentMethod,
+        cashBucket: requestedRail.cashBucket,
+        shiftId: requestedRail.shiftId,
+        installmentsCount: terms.installmentsCount,
+        monthlyDeduction: toDbMoney(terms.monthlyDeduction),
+        maxAvailable,
+        replayed: false,
+      };
+    }
+
+    // Step 2 & 3 Locks: CashSource + users FOR SHARE via resolveEmployeeMoneyRailTx
+    const rail = await resolveEmployeeMoneyRailTx(
+      tx,
+      {
+        userId: actor.userId,
+        branchId: actor.branchId,
+        role: actor.role,
+        isOwner: actor.isOwner,
+      },
+      {
+        direction: "OUT",
+        branchId: previewBranchId,
+        amount,
+        paymentMethod: requestedRail.paymentMethod,
+        cashBucket: requestedRail.cashBucket,
+        shiftId: requestedRail.shiftId,
+        referenceNumber: requestedRail.referenceNumber,
+        cardLastFour: requestedRail.cardLastFour,
+        allowAnyOpenBranchShiftForOwner: true,
+        makerUserIds: [actor.userId],
+        operation: "صرف سلفة موظف فوري",
+        deferLiveCashCheck: true,
+      },
+    );
+
+    await assertOperationAuthorityTx(
+      tx,
+      actor,
+      authorityPath,
+      currentHrWriteAllowed,
+    );
+    const actorAuthority = await loadCurrentOperationalAuthorityTx(
+      tx,
+      actor.userId,
+    );
+    const isEffectiveOwner = rail.isVerifiedOwner && actorAuthority.isOwner;
+
+    if (
+      !isEffectiveOwner &&
+      authorityPath === "hrEnterprise.loans.requestAndDisburse"
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرّح بالطلب والصرف الفوري",
+          why: "مسار الطلب والاعتماد والصرف المباشر للمالك محصور بحساب مالك نشط",
+          doThis: "استخدم بوابة صرف السلفة الموحدة أو قدم طلب سلفة للاعتماد",
+        }),
+      });
+    }
+
+    assertNotSelfBeneficiary(
+      { userId: actor.userId, isOwner: isEffectiveOwner },
+      empPreview.userId,
+      {
+        what: "غير مصرّح بصرف سلفتك لنفسك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر على المستفيد صرف سلفته لنفسه لغير المالك النشط",
+        doThis: "اطلب من مسؤول مخوّل آخر أو مالك النظام تنفيذ العملية",
+      },
+    );
+
+    const withinCap =
+      isEffectiveOwner ||
+      isPaymentVoucherWithinCap(
+        toDbMoney(amount),
+        actorAuthority.explicitCaps,
+      );
+
+    // Step 4 Lock: employees FOR UPDATE
+    const [emp] = await tx
+      .select({
+        id: employees.id,
+        userId: employees.userId,
+        branchId: employees.branchId,
+        firstName: employees.firstName,
+        fatherName: employees.fatherName,
+        grandfatherName: employees.grandfatherName,
+        lastName: employees.lastName,
+        isActive: employees.isActive,
+        employmentStatus: employees.employmentStatus,
+      })
+      .from(employees)
+      .where(eq(employees.id, input.employeeId))
+      .for("update")
+      .limit(1);
+    if (!emp || emp.isActive === false || emp.employmentStatus !== "active") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن صرف السلفة",
+          why: "الموظف ليس على رأس العمل بحالة نشطة",
+          doThis: "تحقّق من الحالة الوظيفية للموظف أولاً",
+        }),
+      });
+    }
+    if (Number(emp.branchId) !== previewBranchId) {
       throw new TRPCError({
         code: "CONFLICT",
         message: appErrorMessage({
@@ -1994,6 +2523,21 @@ export async function requestAndDisburseEmployeeLoan(
       });
     }
 
+    // Step 6 Lock: draft payrollRuns/payrollItems FOR UPDATE BEFORE HR subledgers
+    const effectivePeriod = terms.isInstallmentLoan ? null : period;
+    if (terms.isInstallmentLoan) {
+      await prelockDraftPayrollRunsForEmployeeTx(tx, input.employeeId);
+    }
+
+    const capacity = !terms.isInstallmentLoan
+      ? await getEmployeeAdvanceCapacityTx(tx, {
+          employeeId: input.employeeId,
+          scopedBranchId: scopedBranch(actor),
+          period,
+          lock: true,
+        })
+      : null;
+
     const [existingAfterLock] = await tx
       .select()
       .from(employeeLoanRequests)
@@ -2001,7 +2545,14 @@ export async function requestAndDisburseEmployeeLoan(
       .for("share")
       .limit(1);
     if (existingAfterLock) {
-      if (!sameLoanRequestPayload(existingAfterLock, input, amount)) {
+      if (
+        !sameLoanRequestPayload(
+          existingAfterLock,
+          input,
+          amount,
+          terms.installmentsCount,
+        )
+      ) {
         throw new TRPCError({
           code: "CONFLICT",
           message: appErrorMessage({
@@ -2015,12 +2566,18 @@ export async function requestAndDisburseEmployeeLoan(
         const replayed = await replayDisbursedLoanRequestTx(
           tx,
           existingAfterLock,
-          cashBucket,
+          {
+            paymentMethod: rail.paymentMethod,
+            cashBucket: rail.cashBucket,
+          },
         );
         return {
           ...replayed,
           payrollPeriod: existingAfterLock.payrollPeriod,
-          cashBucket,
+          paymentMethod: rail.paymentMethod,
+          cashBucket: rail.cashBucket,
+          installmentsCount: Number(existingAfterLock.installmentsCount ?? 1),
+          monthlyDeduction: String(existingAfterLock.monthlyDeduction),
         };
       }
       throw new TRPCError({
@@ -2033,67 +2590,75 @@ export async function requestAndDisburseEmployeeLoan(
       });
     }
 
-    assertAdvanceWithinCapacity(amount, capacity);
-    const branchId = capacity.branchId;
-
-    const [emp] = await tx
-      .select({
-        id: employees.id,
-        firstName: employees.firstName,
-        fatherName: employees.fatherName,
-        grandfatherName: employees.grandfatherName,
-        lastName: employees.lastName,
-        employmentStatus: employees.employmentStatus,
-      })
-      .from(employees)
-      .where(eq(employees.id, input.employeeId))
-      .for("share")
-      .limit(1);
-    if (!emp || emp.employmentStatus !== "active") {
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message: appErrorMessage({
-          what: "لا يمكن صرف السلفة",
-          why: "الموظف ليس على رأس العمل بحالة نشطة",
-          doThis: "تحقّق من الحالة الوظيفية للموظف أولاً",
-        }),
-      });
+    if (!terms.isInstallmentLoan && capacity) {
+      assertAdvanceWithinCapacity(amount, capacity);
     }
+
+    // If a non-owner exceeds an explicit operational payment cap, store PENDING request cleanly (zero orphan vouchers)
+    if (!isEffectiveOwner && !withinCap) {
+      const [cappedReqRes] = await tx.insert(employeeLoanRequests).values({
+        employeeId: input.employeeId,
+        branchId: previewBranchId,
+        amount: toDbMoney(amount),
+        installmentsCount: terms.installmentsCount,
+        monthlyDeduction: toDbMoney(terms.monthlyDeduction),
+        payrollPeriod: effectivePeriod,
+        paymentMethod: rail.paymentMethod,
+        cashBucket: rail.cashBucket,
+        shiftId: rail.shiftId,
+        referenceNumber: rail.referenceNumber,
+        cardLastFour: rail.cardLastFour,
+        clientRequestId,
+        reason: input.reason?.trim() || null,
+        status: "PENDING",
+        createdById: actor.userId,
+      });
+      const cappedId = extractInsertId(cappedReqRes);
+      if (rawAttachment) {
+        await tx.insert(employeeDocuments).values({
+          employeeId: input.employeeId,
+          documentType: "OTHER",
+          title: `مرفق طلب سلفة #${cappedId}`,
+          documentNumber: `LOAN-REQ-ATT:${cappedId}`,
+          fileUrl: rawAttachment,
+          createdById: actor.userId,
+        });
+      }
+      return {
+        id: cappedId,
+        advanceId: null,
+        receiptId: null,
+        status: "PENDING" as const,
+        payrollPeriod: effectivePeriod,
+        paymentMethod: rail.paymentMethod,
+        cashBucket: rail.cashBucket,
+        shiftId: rail.shiftId,
+        installmentsCount: terms.installmentsCount,
+        monthlyDeduction: toDbMoney(terms.monthlyDeduction),
+        maxAvailable: capacity?.maxAvailable ?? null,
+        replayed: false,
+      };
+    }
+
+    const branchId = previewBranchId;
     const empName = fullEmployeeName(emp);
 
-    const rawAttachment = input.attachmentUrl?.trim() || null;
-    if (rawAttachment && rawAttachment.startsWith("data:")) {
-      assertValidImageDataUrl(rawAttachment, 3_000_000, false);
-    }
-
-    if (cashBucket === "TREASURY") {
-      await assertApprovedTreasuryOutAvailable(
-        tx,
-        {
-          branchId,
-          amount: toDbMoney(amount),
-          operation: "صرف سلفة موظف فورية من الخزينة",
-        },
-        treasuryApproval!,
-      );
-    } else {
-      await assertCashOutAvailable(tx, {
-        branchId,
-        cashBucket: "DRAWER",
-        shiftId,
-        amount: toDbMoney(amount),
-        operation: "صرف سلفة موظف فورية من الدرج",
-      });
-    }
+    // Step 8 Live Cash Check: receipts FOR UPDATE right before writing receipt + ledger
+    await rail.assertCashOutReadyTx(amount);
 
     const now = new Date();
     const [reqRes] = await tx.insert(employeeLoanRequests).values({
       employeeId: input.employeeId,
       branchId,
       amount: toDbMoney(amount),
-      installmentsCount: 1,
-      monthlyDeduction: toDbMoney(amount),
-      payrollPeriod: period,
+      installmentsCount: terms.installmentsCount,
+      monthlyDeduction: toDbMoney(terms.monthlyDeduction),
+      payrollPeriod: effectivePeriod,
+      paymentMethod: rail.paymentMethod,
+      cashBucket: rail.cashBucket,
+      shiftId: rail.shiftId,
+      referenceNumber: rail.referenceNumber,
+      cardLastFour: rail.cardLastFour,
       clientRequestId,
       reason: input.reason?.trim() || null,
       status: "APPROVED",
@@ -2118,12 +2683,16 @@ export async function requestAndDisburseEmployeeLoan(
       tx,
       {
         branchId,
-        cashBucket,
-        shiftId,
+        paymentMethod: rail.paymentMethod,
+        cashBucket: rail.cashBucket,
+        shiftId: rail.shiftId,
         loanRequestId: lrId,
         employeeId: input.employeeId,
         employeeName: empName,
         loanAmount: amount,
+        monthlyDeduction: terms.monthlyDeduction,
+        externalReferenceNumber: rail.referenceNumber,
+        cardLastFour: rail.cardLastFour,
         reason: input.reason?.trim() || null,
         sourceClientRequestId: clientRequestId,
         attachmentUrl: rawAttachment,
@@ -2139,12 +2708,13 @@ export async function requestAndDisburseEmployeeLoan(
       branchId,
       amount: toDbMoney(amount),
       remaining: toDbMoney(amount),
-      monthlyDeduction: toDbMoney(amount),
-      sourceType: "SALARY_ADVANCE",
-      payrollPeriod: period,
+      installmentsCount: terms.installmentsCount,
+      monthlyDeduction: toDbMoney(terms.monthlyDeduction),
+      sourceType: terms.sourceType,
+      payrollPeriod: effectivePeriod,
       status: "ACTIVE",
       receiptId,
-      note: `سلفة مصروفة فوريا (طلب #${lrId})${input.reason?.trim() ? ` — ${input.reason.trim()}` : ""}`,
+      note: `${terms.isInstallmentLoan ? "قرض مقسّط مصروف فورياً" : "سلفة مصروفة فورياً"} (طلب #${lrId})${input.reason?.trim() ? ` — ${input.reason.trim()}` : ""}`,
       createdBy: actor.userId,
     });
     const advanceId = extractInsertId(advRes);
@@ -2160,16 +2730,28 @@ export async function requestAndDisburseEmployeeLoan(
       })
       .where(eq(employeeLoanRequests.id, lrId));
 
-    await autoSyncEmployeeAdvanceToDraftPayrollTx(tx, input.employeeId, period);
+    await notifyForeignShiftOwnerIfApplicableTx(tx, rail, {
+      actorUserId: actor.userId,
+      summary: `${terms.isInstallmentLoan ? "صرف قرض مقسّط" : "صرف سلفة فورية"} للموظف «${empName}» (طلب #${lrId})`,
+    });
+
+    await recomputeDraftPayrollItemTx(tx, {
+      employeeId: input.employeeId,
+      period: effectivePeriod ?? undefined,
+    });
 
     return {
       id: lrId,
       advanceId,
       receiptId,
       status: "DISBURSED" as const,
-      payrollPeriod: period,
-      cashBucket,
-      maxAvailable: capacity.maxAvailable,
+      payrollPeriod: effectivePeriod,
+      paymentMethod: rail.paymentMethod,
+      cashBucket: rail.cashBucket,
+      shiftId: rail.shiftId,
+      installmentsCount: terms.installmentsCount,
+      monthlyDeduction: toDbMoney(terms.monthlyDeduction),
+      maxAvailable: capacity?.maxAvailable ?? null,
       replayed: false,
     };
   });

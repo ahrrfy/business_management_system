@@ -231,13 +231,13 @@ describe("دورة طلب سلفة الموظف", () => {
     expect(rows).toHaveLength(1);
   });
 
-  it("يفرض عقد شهر واحد ولا يتجاهل حقول التقسيط القديمة", async () => {
+  it("يتحقق من اتساق عدد الأقساط والقسط الشهري ويدعم شهر واحد أو التقسيط المتعدد", async () => {
     await expect(
       requestEmployeeLoan(
         maker,
         requestInput("loan-invalid-installments", EMPLOYEE_A, {
           installmentsCount: 2,
-          monthlyDeduction: "500.00",
+          monthlyDeduction: "600.00",
         }),
         "hrEnterprise.loans.request",
       ),
@@ -270,6 +270,24 @@ describe("دورة طلب سلفة الموظف", () => {
       installmentsCount: 1,
       monthlyDeduction: "1000.00",
       payrollPeriod: baghdadToday().slice(0, 7),
+    });
+
+    const multiMonth = await requestEmployeeLoan(
+      maker,
+      requestInput("loan-valid-multi-month", EMPLOYEE_A, {
+        installmentsCount: 2,
+        monthlyDeduction: "500.00",
+      }),
+      "hrEnterprise.loans.request",
+    );
+    const [storedMulti] = await db()
+      .select()
+      .from(s.employeeLoanRequests)
+      .where(eq(s.employeeLoanRequests.id, multiMonth.id));
+    expect(storedMulti).toMatchObject({
+      installmentsCount: 2,
+      monthlyDeduction: "500.00",
+      payrollPeriod: null,
     });
   });
 

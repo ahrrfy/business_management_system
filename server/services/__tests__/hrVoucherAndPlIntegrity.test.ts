@@ -29,7 +29,7 @@ import {
   replaceStatutoryAccounts,
   replaceStatutoryMappings,
 } from "../accounting/statutoryAccounting";
-import { grantAdvance } from "../advances";
+import { requestAndDisburseEmployeeLoan } from "../employeeLoanService";
 import { baghdadToday, todayUtcDate } from "../businessDay";
 import {
   approveSpotBonus,
@@ -169,6 +169,7 @@ async function resetAndSeed() {
     "employeeAdvanceRepaymentRequests",
     "advanceSettlements",
     "employeeSpotBonuses",
+    "employeeLoanRequests",
     "employeeAdvances",
     "cashCustodyCounts",
     "cashDailyReconciliations",
@@ -989,17 +990,19 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
       { branchId: BRANCH_MAIN, openingBalance: "500000.00", shiftType: "RETAIL" },
       OWNER,
     );
-    const advPending = await grantAdvance(
+    await requestAndDisburseEmployeeLoan(
+      OWNER,
       {
         employeeId: 10,
         branchId: BRANCH_MAIN,
         amount: "80000.00",
         monthlyDeduction: "80000.00",
+        paymentMethod: "CASH",
+        cashBucket: "DRAWER",
         clientRequestId: "act-adv-001",
       },
-      MAKER as never,
+      "payroll.advanceGrant",
     );
-    await approveVoucher(Number(advPending.receiptId), OWNER as never);
 
     const advRepReq = await createAdvanceRepaymentRequest(
       {
@@ -1212,19 +1215,20 @@ describe("Task 1: HR Voucher, ProfitLoss, ActivationGate & Treasury/Shift/Day-Cl
       OWNER,
     );
     const ownerShiftId = Number(ownerShift.shiftId);
-    const advDrawer = await grantAdvance(
+    await requestAndDisburseEmployeeLoan(
+      OWNER,
       {
         employeeId: 10,
         branchId: BRANCH_MAIN,
         amount: "80000.00",
         monthlyDeduction: "80000.00",
+        paymentMethod: "CASH",
+        cashBucket: "DRAWER",
+        shiftId: ownerShiftId,
         clientRequestId: "cls-adv-drawer-001",
       },
-      OWNER as never,
+      "payroll.advanceGrant",
     );
-    if (advDrawer.approvalStatus === "PENDING_APPROVAL") {
-      await approveVoucher(Number(advDrawer.receiptId), OWNER as never);
-    }
 
     // 2. Repay advance into DRAWER (cashierShiftId) — ADVREP-IN-*
     const advRepDrawer = await createAdvanceRepaymentRequest(

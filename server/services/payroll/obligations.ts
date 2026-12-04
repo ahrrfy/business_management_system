@@ -22,6 +22,10 @@ import { payrollAccrualPosting, postPayrollAccountingEvent } from "./accounting"
 import { buildPayrollLegalPolicyEvidence } from "./legalSnapshot";
 import { readPenaltySnapshotsTx } from "./penaltyAllocations";
 import {
+  advanceWaterfallPriority,
+  computeDueAdvanceAmountForPeriod,
+} from "../advances/advancesService";
+import {
   payrollBreakdown,
   payrollHash,
   periodAccrualDate,
@@ -179,6 +183,17 @@ async function settleItemAdvanceTx(
             eq(employeeAdvances.sourceType, "SALARY_ADVANCE"),
             eq(employeeAdvances.payrollPeriod, input.payrollPeriod),
           ),
+          and(
+            eq(employeeAdvances.sourceType, "INSTALLMENT_LOAN"),
+            or(
+              isNull(employeeAdvances.deferredForPeriod),
+              sql`${employeeAdvances.deferredForPeriod} <> ${input.payrollPeriod}`,
+            ),
+            or(
+              isNull(employeeAdvances.payrollPeriod),
+              sql`${employeeAdvances.payrollPeriod} <= ${input.payrollPeriod}`,
+            ),
+          ),
           // الدين الآخر ذو المصدر الموثّق يحتفظ بقسطه المخزن. أما التاريخي غير
           // المصنف فلا يدخل راتباً حتى تُطابق ذمته بمصدر موثّق.
           and(
@@ -193,26 +208,41 @@ async function settleItemAdvanceTx(
     )
     .orderBy(asc(employeeAdvances.id))
     .for("update");
+
+  // Lock order in DB stays strictly id ASC; waterfall settlement order in memory:
+  // Level 2 (SALARY_ADVANCE) -> Level 3 (INSTALLMENT_LOAN) -> Level 5 (OTHER_DEDUCTION), FIFO within each level.
+  const orderedAdvances = [...advances].sort((leftAdv, rightAdv) => {
+    const prioDiff =
+      advanceWaterfallPriority(leftAdv.sourceType) -
+      advanceWaterfallPriority(rightAdv.sourceType);
+    if (prioDiff !== 0) return prioDiff;
+    return Number(leftAdv.id) - Number(rightAdv.id);
+  });
+
   // تتبّع الرصيد المتبقّي والمستقطع لكل سلفة في الذاكرة لتطبيق التوزيع العادل على الأقساط
   const currentRemaining = new Map<number, Decimal>();
   const toTakeByAdvance = new Map<number, Decimal>();
-  for (const adv of advances) {
+  for (const adv of orderedAdvances) {
     currentRemaining.set(Number(adv.id), money(adv.remaining));
     toTakeByAdvance.set(Number(adv.id), new Decimal(0));
   }
 
-  // المرحلة الأولى: استقطاع القسط الشهري المستحق لكل سلفة نشطة بعدل ودقة
-  for (const advance of advances) {
+  // المرحلة الأولى: استقطاع القسط الشهري المستحق لكل سلفة نشطة بعدل ودقة وفق شلال الاستقطاع
+  for (const advance of orderedAdvances) {
     if (left.lte(0)) break;
     const rem = currentRemaining.get(Number(advance.id)) ?? money(0);
     if (rem.lte(0)) continue;
-    const installment =
-      advance.sourceType === "SALARY_ADVANCE"
-        ? rem
-        : advance.monthlyDeduction != null
-          ? money(advance.monthlyDeduction)
-          : rem;
-    const due = round2(Decimal.min(installment, rem));
+    const due = computeDueAdvanceAmountForPeriod(
+      {
+        sourceType: advance.sourceType,
+        remaining: toDbMoney(rem),
+        monthlyDeduction: advance.monthlyDeduction,
+        installmentsCount: advance.installmentsCount,
+        payrollPeriod: advance.payrollPeriod,
+        deferredForPeriod: advance.deferredForPeriod,
+      },
+      input.payrollPeriod,
+    );
     const take = round2(Decimal.min(due, left));
     if (take.lte(0)) continue;
 
@@ -224,9 +254,9 @@ async function settleItemAdvanceTx(
     left = round2(left.minus(take));
   }
 
-  // المرحلة الثانية: في حال وجود فائض استقطاع (تعديل يدوي بالزيادة)، يُستوفى من أقدم السلف المتبقية
+  // المرحلة الثانية: في حال وجود فائض استقطاع (تعديل يدوي بالزيادة)، يُستوفى وفق شلال الأولوية ثم الأقدم
   if (left.gt(0)) {
-    for (const advance of advances) {
+    for (const advance of orderedAdvances) {
       if (left.lte(0)) break;
       const rem = currentRemaining.get(Number(advance.id)) ?? money(0);
       if (rem.lte(0)) continue;
@@ -242,7 +272,7 @@ async function settleItemAdvanceTx(
     }
   }
 
-  // تنفيذ التسوية الذرية: سطر تسوية واحد وتحديث واحد لكل سلفة نشطة
+  // تنفيذ التسوية الذرية بترتيب id ASC الحتمي: سطر تسوية واحد وتحديث واحد لكل سلفة نشطة
   for (const advance of advances) {
     const totalTake = toTakeByAdvance.get(Number(advance.id)) ?? new Decimal(0);
     if (totalTake.lte(0)) continue;

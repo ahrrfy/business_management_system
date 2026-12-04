@@ -286,8 +286,15 @@ export const hrEnterpriseRouter = router({
           employeeId: z.number().int().positive(),
           branchId: z.number().int().positive().optional(),
           amount: positiveMoneyString,
-          installmentsCount: z.number().int().min(1).max(60).optional(),
+          installmentsCount: z.number().int().min(1).max(120).optional(),
           monthlyDeduction: positiveMoneyString.optional(),
+          paymentMethod: z
+            .enum(["CASH", "CARD", "TRANSFER", "WALLET"])
+            .optional(),
+          cashBucket: z.enum(["DRAWER", "TREASURY"]).nullish(),
+          shiftId: z.number().int().positive().nullish(),
+          referenceNumber: z.string().trim().max(100).nullish(),
+          cardLastFour: z.string().trim().max(4).nullish(),
           reason: z.string().trim().max(255).nullish(),
           clientRequestId: z
             .string()
@@ -345,12 +352,22 @@ export const hrEnterpriseRouter = router({
       .input(
         z.object({
           id: z.number().int().positive(),
-          cashBucket: z.enum(["DRAWER", "TREASURY"]).optional(),
+          paymentMethod: z
+            .enum(["CASH", "CARD", "TRANSFER", "WALLET"])
+            .optional(),
+          cashBucket: z.enum(["DRAWER", "TREASURY"]).nullish(),
+          shiftId: z.number().int().positive().nullish(),
+          referenceNumber: z.string().trim().max(100).nullish(),
+          cardLastFour: z.string().trim().max(4).nullish(),
         }),
       )
       .mutation(({ input, ctx }) =>
         loanSvc.disburseEmployeeLoan(toActor(ctx), input.id, {
-          cashBucket: input.cashBucket,
+          paymentMethod: input.paymentMethod,
+          cashBucket: input.cashBucket ?? undefined,
+          shiftId: input.shiftId,
+          referenceNumber: input.referenceNumber,
+          cardLastFour: input.cardLastFour,
         }),
       ),
 
@@ -360,11 +377,17 @@ export const hrEnterpriseRouter = router({
           employeeId: z.number().int().positive(),
           branchId: z.number().int().positive().optional(),
           amount: positiveMoneyString,
-          installmentsCount: z.number().int().min(1).max(60).optional(),
+          installmentsCount: z.number().int().min(1).max(120).optional(),
           monthlyDeduction: positiveMoneyString.optional(),
+          paymentMethod: z
+            .enum(["CASH", "CARD", "TRANSFER", "WALLET"])
+            .optional(),
+          cashBucket: z.enum(["DRAWER", "TREASURY"]).nullish(),
+          shiftId: z.number().int().positive().nullish(),
+          referenceNumber: z.string().trim().max(100).nullish(),
+          cardLastFour: z.string().trim().max(4).nullish(),
           reason: z.string().trim().max(255).nullish(),
           attachmentUrl: z.string().max(3_000_000).nullish(),
-          cashBucket: z.enum(["DRAWER", "TREASURY"]).optional(),
           clientRequestId: z
             .string()
             .trim()
@@ -376,7 +399,10 @@ export const hrEnterpriseRouter = router({
       .mutation(({ input, ctx }) =>
         loanSvc.requestAndDisburseEmployeeLoan(
           toActor(ctx),
-          input,
+          {
+            ...input,
+            cashBucket: input.cashBucket ?? undefined,
+          },
           "hrEnterprise.loans.requestAndDisburse",
         ),
       ),

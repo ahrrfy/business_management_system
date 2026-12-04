@@ -1,8 +1,9 @@
 import { TRPCError } from "@trpc/server";
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import Decimal from "decimal.js";
 import {
+  attendance,
   commissionRunLines,
   commissionRuns,
   employeeAdvances,
@@ -13,6 +14,7 @@ import {
   payrollRuns,
 } from "../../drizzle/schema";
 import type { Tx } from "../db";
+import { computeDueAdvanceAmountForPeriod } from "./advances/advancesService";
 import { baghdadToday } from "./businessDay";
 import { getEmployeeStatement } from "./hr/employeeStatement";
 import { money, round2, toDbMoney } from "./money";
@@ -24,6 +26,7 @@ import {
 import {
   capPenaltyDeduction,
   countScheduledDaysWithin,
+  expandSpans,
   periodAccrualDate,
 } from "./payroll/helpers";
 import { assertPeriodOpen } from "./periodLockService";
@@ -233,6 +236,14 @@ export async function getEmployeeAdvanceCapacityTx(
     runRows = await runQuery().limit(1);
   }
   const run = runRows[0];
+  if (options.lock && run && run.status === "draft") {
+    await tx
+      .select({ id: payrollItems.id })
+      .from(payrollItems)
+      .where(eq(payrollItems.runId, Number(run.id)))
+      .orderBy(asc(payrollItems.id))
+      .for("update");
+  }
   const blockers: string[] = [];
   if (run && (run.status === "approved" || run.status === "paid")) {
     blockers.push(
@@ -277,9 +288,10 @@ export async function getEmployeeAdvanceCapacityTx(
     ? [`استُبعدت من الحد أيام حضور غير محسومة: ${excludedAttendanceDates.join("، ")}`]
     : [];
   const confirmedPayrollComponents = statement.confirmedPayrollComponents;
-  const statementEarnedCompensation = round2(
+  let statementEarnedCompensation = round2(
     money(confirmedPayrollComponents.gross).plus(money(confirmedPayrollComponents.overtime)),
   );
+  let scheduleAwareBasic: Decimal | null = null;
 
   const bonusQuery = tx
     .select({ amount: employeeSpotBonuses.amount })
@@ -357,18 +369,58 @@ export async function getEmployeeAdvanceCapacityTx(
       (leave) =>
         !leave.paid && leave.from <= statement.to && leave.to >= statement.from,
     );
+    const paidLeaveDates = expandSpans(
+      statement.approvedLeaveSpans.filter((leave) => leave.paid),
+      statement.from,
+      statement.to,
+    );
+    const absentQuery = tx
+      .select({ date: attendance.attendanceDate })
+      .from(attendance)
+      .where(
+        and(
+          eq(attendance.employeeId, options.employeeId),
+          eq(attendance.status, "ABSENT"),
+          gte(attendance.attendanceDate, statement.from),
+          lte(attendance.attendanceDate, statement.to),
+        ),
+      );
+    const absentRows = options.lock
+      ? await currentFinancialRead(absentQuery.for("share", { noWait: true }))
+      : await absentQuery;
+    const absentSpans = absentRows
+      .map((row) => String(row.date).slice(0, 10))
+      .filter((ymd) => !paidLeaveDates.has(ymd))
+      .map((ymd) => ({ from: ymd, to: ymd }));
+
     const empSchedule =
       employee.workSchedule && typeof employee.workSchedule === "object"
         ? (employee.workSchedule as Record<string, { hours?: number } | number>)
         : null;
-    const unpaidLeaveDays = countScheduledDaysWithin(
-      unpaidLeaves,
-      statement.from,
-      statement.to,
+    const monthScheduledDays = countScheduledDaysWithin(
+      [{ from: periodStart, to: periodEnd }],
+      periodStart,
+      periodEnd,
       empSchedule,
     );
     const activeServiceDays = countScheduledDaysWithin(
       [{ from: statement.from, to: statement.to }],
+      statement.from,
+      statement.to,
+      empSchedule,
+    );
+    if (empSchedule != null && monthScheduledDays > 0) {
+      const activeRatio = new Decimal(activeServiceDays).div(monthScheduledDays);
+      scheduleAwareBasic = round2(money(employee.salary ?? 0).times(activeRatio));
+      const scheduleAwareAllowances = round2(
+        money(employee.allowances ?? 0).times(activeRatio),
+      );
+      statementEarnedCompensation = round2(
+        scheduleAwareBasic.plus(scheduleAwareAllowances),
+      );
+    }
+    const unpaidLeaveDays = countScheduledDaysWithin(
+      [...unpaidLeaves, ...absentSpans],
       statement.from,
       statement.to,
       empSchedule,
@@ -378,7 +430,10 @@ export async function getEmployeeAdvanceCapacityTx(
     );
     const fullyOnUnpaidLeave =
       activeServiceDays > 0 && unpaidLeaveDays >= activeServiceDays;
-    const dailyRate = round2(money(employee.salary ?? 0).div(30));
+    const dailyRate =
+      monthScheduledDays > 0
+        ? round2(money(employee.salary ?? 0).div(monthScheduledDays))
+        : ZERO;
     earnedLeaveDeduction = fullyOnUnpaidLeave
       ? grossSubjectToLeave
       : unpaidLeaveDays > 0
@@ -412,8 +467,12 @@ export async function getEmployeeAdvanceCapacityTx(
   const legalSettings = options.lock
     ? await currentFinancialRead(getPayrollLegalSettingsForUpdate(tx))
     : await getPayrollLegalSettings(tx);
+  const effectiveConfirmedGross =
+    scheduleAwareBasic != null
+      ? statementEarnedCompensation
+      : money(confirmedPayrollComponents.gross);
   const legalGrossBeforeLeave = round2(
-    money(confirmedPayrollComponents.gross).plus(approvedSpotBonuses),
+    effectiveConfirmedGross.plus(approvedSpotBonuses),
   );
   /*
    * generatePayroll يجعل basic للشهريّ أساس الحضور/الراتب وحده، وgross يضيف
@@ -423,7 +482,7 @@ export async function getEmployeeAdvanceCapacityTx(
    */
   const legalBasicBeforeLeave =
     statement.employee.payType === "monthly"
-      ? money(confirmedPayrollComponents.basic)
+      ? (scheduleAwareBasic ?? money(confirmedPayrollComponents.basic))
       : legalGrossBeforeLeave;
   const legal = computeLegalComponents(legalSettings, {
     basic: Decimal.max(0, legalBasicBeforeLeave.minus(earnedLeaveDeduction)),
@@ -443,7 +502,7 @@ export async function getEmployeeAdvanceCapacityTx(
   const penaltyAbsorbableWage = Decimal.max(
     0,
     round2(
-      money(confirmedPayrollComponents.gross)
+      effectiveConfirmedGross
         .plus(approvedSpotBonuses)
         .plus(money(confirmedPayrollComponents.overtime))
         .plus(approvedCommissions)
@@ -507,7 +566,9 @@ export async function getEmployeeAdvanceCapacityTx(
       sourceType: employeeAdvances.sourceType,
       payrollPeriod: employeeAdvances.payrollPeriod,
       remaining: employeeAdvances.remaining,
+      installmentsCount: employeeAdvances.installmentsCount,
       monthlyDeduction: employeeAdvances.monthlyDeduction,
+      deferredForPeriod: employeeAdvances.deferredForPeriod,
     })
     .from(employeeAdvances)
     .where(
@@ -536,14 +597,12 @@ export async function getEmployeeAdvanceCapacityTx(
           `توجد سلفة راتبية غير مسوّاة من شهر ${advance.payrollPeriod}`,
         );
       }
-    } else if (advance.sourceType === "OTHER_DEDUCTION") {
+    } else if (
+      advance.sourceType === "INSTALLMENT_LOAN" ||
+      advance.sourceType === "OTHER_DEDUCTION"
+    ) {
       otherEmployeeDeductions = otherEmployeeDeductions.plus(
-        Decimal.min(
-          money(advance.remaining),
-          advance.monthlyDeduction == null
-            ? money(advance.remaining)
-            : money(advance.monthlyDeduction),
-        ),
+        computeDueAdvanceAmountForPeriod(advance, period),
       );
     } else {
       blockers.push(
@@ -573,6 +632,8 @@ export async function getEmployeeAdvanceCapacityTx(
   let requestQuery = tx
     .select({
       amount: employeeLoanRequests.amount,
+      installmentsCount: employeeLoanRequests.installmentsCount,
+      monthlyDeduction: employeeLoanRequests.monthlyDeduction,
       payrollPeriod: employeeLoanRequests.payrollPeriod,
     })
     .from(employeeLoanRequests)
@@ -584,6 +645,12 @@ export async function getEmployeeAdvanceCapacityTx(
   let reservedRequests = ZERO;
   for (const row of reservedRows) {
     if (row.payrollPeriod == null) {
+      if (Number(row.installmentsCount ?? 1) > 1) {
+        reservedRequests = reservedRequests.plus(
+          money(row.monthlyDeduction ?? row.amount),
+        );
+        continue;
+      }
       blockers.push(
         "يوجد طلب سلفة تاريخي غير مصنف؛ ألغِه أو أعد تقديمه للشهر الجاري",
       );

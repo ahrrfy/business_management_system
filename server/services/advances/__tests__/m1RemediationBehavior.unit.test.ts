@@ -552,7 +552,7 @@ describe("M1 Iteration 2 behavioral invariants (F2 & F5)", () => {
         status: "APPROVED",
         receiptId: null,
         advanceId: null,
-        createdById: 2,
+        createdById: 3,
         reviewedById: 1,
         reviewedAt: new Date("2026-12-01T09:00:00Z"),
       },
@@ -569,7 +569,7 @@ describe("M1 Iteration 2 behavioral invariants (F2 & F5)", () => {
         status: "APPROVED",
         receiptId: null,
         advanceId: null,
-        createdById: 2,
+        createdById: 3,
       },
     );
 

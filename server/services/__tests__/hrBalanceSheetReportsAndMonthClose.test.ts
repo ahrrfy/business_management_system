@@ -21,7 +21,8 @@ import {
   replaceStatutoryAccounts,
   replaceStatutoryMappings,
 } from "../accounting/statutoryAccounting";
-import { cancelAdvance, grantAdvance } from "../advances";
+import { cancelAdvance } from "../advances";
+import { requestAndDisburseEmployeeLoan } from "../employeeLoanService";
 import { baghdadToday } from "../businessDay";
 import {
   assignEmployeeCustody,
@@ -560,15 +561,22 @@ describe("Task 2: Historical Balance Sheet (asOf), Waiver/Custody/Rounding P&L, 
       OWNER as never,
     );
     // 1. Grant an advance on 2026-07-05, reverse its voucher, and cancel it on 2026-07-20
-    const adv = await grantAdvance(
+    const disbursed = await requestAndDisburseEmployeeLoan(
+      OWNER as never,
       {
         employeeId: 10,
         branchId: BRANCH_MAIN,
         amount: "80000.00",
+        paymentMethod: "CASH",
+        cashBucket: "DRAWER",
         clientRequestId: "t2-adv-cancel-test-1",
       },
-      OWNER as never,
+      "payroll.advanceGrant",
     );
+    const adv = {
+      id: Number(disbursed.advanceId),
+      receiptId: Number(disbursed.receiptId),
+    };
     const [advReceipt] = await db()
       .select({ shiftId: s.receipts.shiftId })
       .from(s.receipts)
@@ -915,14 +923,17 @@ describe("Task 2: Historical Balance Sheet (asOf), Waiver/Custody/Rounding P&L, 
       OWNER as never,
     );
     // 1. Create August 2026 payroll run, approve, pay in September 2026, and reverse employee 11
-    await grantAdvance(
+    await requestAndDisburseEmployeeLoan(
+      OWNER as never,
       {
         employeeId: 11,
         branchId: BRANCH_MAIN,
         amount: "50000.00",
+        paymentMethod: "CASH",
+        cashBucket: "DRAWER",
         clientRequestId: "t2-adv-aug-emp11-1",
       },
-      OWNER as never,
+      "payroll.advanceGrant",
     );
     await db()
       .update(s.employeeAdvances)

@@ -15,19 +15,37 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
+import { fullEmployeeName } from "@shared/hr";
 import { baghdadToday } from "../businessDay";
 import {
   cancelAdvance,
   employeeBalance,
-  grantAdvance as grantAdvanceService,
   listAdvances,
   suggestDeductionsForPeriod,
-  type GrantAdvanceInput,
 } from "../advances";
 import { assignEmployeeCustody, returnEmployeeCustody } from "../employeeCustodyService";
+import { requestAndDisburseEmployeeLoan } from "../employeeLoanService";
 import { createEmployee } from "../employeeService";
+import { money, toDbMoney } from "../money";
 import { approveRun, cancelRun, generatePayroll, getRun, payRun, returnSalaryPayment, updateItem } from "../payrollService";
+import { withTx } from "../tx";
 import { approveVoucher } from "../voucherService";
+import {
+  createVoucherTx,
+  employeeAdvanceReference,
+  employeeAdvanceSourceHash,
+  type SystemPaymentRequest,
+} from "../voucher/create";
+
+interface LegacyTestGrantAdvanceInput {
+  employeeId: number;
+  branchId: number;
+  amount: string;
+  monthlyDeduction?: string | null;
+  note?: string | null;
+  attachmentUrl?: string | null;
+  clientRequestId?: string;
+}
 
 const ACTOR = { userId: 1, branchId: 1, role: "admin" };
 // SOD: المُعتمِد/الدافع يجب أن يختلف عن المُولِّد.
@@ -37,18 +55,102 @@ const CURRENT_PERIOD = baghdadToday().slice(0, 7);
 const [TEST_YEAR, TEST_MONTH] = CURRENT_PERIOD.split("-").map(Number);
 const TEST_MONTH_END = new Date(Date.UTC(TEST_YEAR, TEST_MONTH, 0, 12));
 let requestSeq = 0;
-async function grantAdvance(
-  input: Omit<GrantAdvanceInput, "clientRequestId"> & { clientRequestId?: string },
+
+async function grantAdvanceService(
+  input: LegacyTestGrantAdvanceInput & { clientRequestId: string },
   actor: typeof ACTOR,
 ) {
-  const requested = await grantAdvanceService(
-    { ...input, clientRequestId: input.clientRequestId ?? `advance-test-${++requestSeq}` },
-    actor,
+  return withTx(async (tx) => {
+    const [emp] = await tx
+      .select()
+      .from(s.employees)
+      .where(eq(s.employees.id, input.employeeId))
+      .limit(1);
+    const empName = emp ? fullEmployeeName(emp) : `موظف #${input.employeeId}`;
+    const expectedAmount = toDbMoney(money(input.amount));
+    const source = {
+      employeeId: input.employeeId,
+      branchId: input.branchId,
+      expectedAmount,
+      monthlyDeduction:
+        input.monthlyDeduction == null
+          ? null
+          : toDbMoney(money(input.monthlyDeduction)),
+      note: input.note?.trim() || null,
+      sourceClientRequestId: input.clientRequestId,
+    };
+    const systemRequest: Extract<
+      SystemPaymentRequest,
+      { kind: "EMPLOYEE_ADVANCE" }
+    > = {
+      kind: "EMPLOYEE_ADVANCE",
+      ...source,
+      sourceHash: employeeAdvanceSourceHash(source),
+    };
+    const referenceNumber = employeeAdvanceReference(systemRequest)!;
+    const voucher = await createVoucherTx(
+      tx,
+      {
+        voucherType: "PAYMENT",
+        branchId: input.branchId,
+        amount: expectedAmount,
+        paymentMethod: "CASH",
+        partyType: "OTHER",
+        counterpartyName: empName,
+        referenceNumber,
+        description: `سلفة موظف — ${empName}`,
+        attachmentUrl: input.attachmentUrl ?? null,
+        clientRequestId: `ADVANCE:${input.clientRequestId}`,
+      },
+      actor,
+      { systemRequest },
+    );
+    return {
+      id: null,
+      receiptId: voucher.receiptId,
+      voucherNumber: voucher.voucherNumber,
+      employeeName: empName,
+      status: "PENDING_APPROVAL" as const,
+    };
+  });
+}
+
+async function grantAdvance(
+  input: LegacyTestGrantAdvanceInput,
+  _actor: typeof ACTOR,
+) {
+  const disbursed = await requestAndDisburseEmployeeLoan(
+    { ...APPROVER, isOwner: true },
+    {
+      employeeId: input.employeeId,
+      branchId: input.branchId,
+      amount: input.amount,
+      monthlyDeduction: input.monthlyDeduction ?? undefined,
+      paymentMethod: "CASH",
+      cashBucket: "DRAWER",
+      reason: input.note ?? undefined,
+      attachmentUrl: input.attachmentUrl ?? undefined,
+      clientRequestId: input.clientRequestId ?? `advance-test-${++requestSeq}`,
+    },
+    "payroll.advanceGrant",
   );
-  if (requested.status !== "PENDING_APPROVAL") return requested;
-  await approveVoucher(Number(requested.receiptId), APPROVER);
-  const [row] = await db().select().from(s.employeeAdvances).where(eq(s.employeeAdvances.receiptId, Number(requested.receiptId)));
-  return { ...row!, employeeName: requested.employeeName, voucherNumber: requested.voucherNumber };
+  const [row] = await db()
+    .select()
+    .from(s.employeeAdvances)
+    .where(eq(s.employeeAdvances.id, Number(disbursed.advanceId)));
+  const [receipt] = await db()
+    .select({ voucherNumber: s.receipts.voucherNumber })
+    .from(s.receipts)
+    .where(eq(s.receipts.id, Number(disbursed.receiptId)));
+  const [emp] = await db()
+    .select()
+    .from(s.employees)
+    .where(eq(s.employees.id, input.employeeId));
+  return {
+    ...row!,
+    employeeName: emp ? fullEmployeeName(emp) : "",
+    voucherNumber: receipt?.voucherNumber ?? null,
+  };
 }
 
 const TABLES = [
@@ -59,6 +161,8 @@ const TABLES = [
   "employeeAdvanceRepaymentAllocations",
   "terminationAdvanceAllocations",
   "advanceSettlements",
+  "employeeDocuments",
+  "employeeLoanRequests",
   "employeeAdvances",
   "employeeCustody",
   "payrollItems",

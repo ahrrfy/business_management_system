@@ -7,7 +7,11 @@ import { eq } from "drizzle-orm";
 import { payrollItems, payrollRuns } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { type HrWorkSchedule } from "@shared/hr";
-import { daysBetween } from "../hr/attendancePay";
+import {
+  daysBetween,
+  hoursForDay,
+  type WorkSchedule,
+} from "../hr/attendancePay";
 import { money, round2, toDbMoney } from "../money";
 
 const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -347,9 +351,20 @@ export function countScheduledDaysWithin(
   spans: Array<{ from: string; to: string }>,
   windowFrom: string,
   windowTo: string,
-  _schedule?: HrWorkSchedule | null,
+  schedule?: HrWorkSchedule | null,
 ): number {
-  return countDaysWithin(spans, windowFrom, windowTo);
+  if (windowTo < windowFrom) return 0;
+  if (!schedule || typeof schedule !== "object") {
+    return countDaysWithin(spans, windowFrom, windowTo);
+  }
+  const uniqueDates = expandSpans(spans, windowFrom, windowTo);
+  let count = 0;
+  uniqueDates.forEach((ymd) => {
+    if (hoursForDay(schedule as WorkSchedule, ymd).gt(0)) {
+      count += 1;
+    }
+  });
+  return count;
 }
 
 /** يفرد فترات الإجازة إلى مجموعة تواريخ مقصوصة عند نافذة العمل (لنموذج الحضور). */

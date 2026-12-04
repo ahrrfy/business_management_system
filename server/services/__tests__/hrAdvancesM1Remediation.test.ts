@@ -191,7 +191,7 @@ describe("M1 HR Advances Lifecycle, Payroll Guards & Expired Remediation (F2-F5)
     const [receipt] = await d
       .select()
       .from(s.receipts)
-      .where(eq(s.receipts.id, oneStep.receiptId));
+      .where(eq(s.receipts.id, Number(oneStep.receiptId)));
     expect(receipt.cashBucket).toBe("TREASURY");
     expect(receipt.shiftId).toBeNull();
     expect(receipt.status).toBe("COMPLETED");

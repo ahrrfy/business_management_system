@@ -2,10 +2,12 @@ import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
-import { grantAdvance } from "../advances";
 import { createEmployee } from "../employeeService";
+import {
+  requestAndDisburseEmployeeLoan,
+  requestEmployeeLoan,
+} from "../employeeLoanService";
 import { approveRun, cancelRun, generatePayroll, payRun, updateItem } from "../payrollService";
-import { approveVoucher } from "../voucher/approval";
 
 const MAKER = { userId: 1, branchId: 1, role: "admin" };
 const CHECKER = { userId: 2, branchId: 1, role: "manager" };
@@ -17,6 +19,7 @@ const TABLES = [
   "shifts",
   "idempotencyKeys",
   "advanceSettlements",
+  "employeeLoanRequests",
   "employeeAdvances",
   "payrollItems",
   "payrollRuns",
@@ -206,10 +209,12 @@ describe("financial integrity — advances", () => {
       branchId: 1,
     });
     await expect(
-      grantAdvance(
-        { employeeId: employee!.id, branchId: 2, amount: "1000", clientRequestId: "wrong-branch" },
-        MAKER,
-      ),
+      requestEmployeeLoan(MAKER, {
+        employeeId: employee!.id,
+        branchId: 2,
+        amount: "1000",
+        clientRequestId: "wrong-branch",
+      }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
@@ -225,9 +230,15 @@ describe("financial integrity — advances", () => {
       employeeId: employee!.id,
       branchId: 1,
       amount: "1000",
+      paymentMethod: "CASH" as const,
+      cashBucket: "DRAWER" as const,
       clientRequestId: "same-advance-request",
     };
-    const results = await Promise.allSettled([grantAdvance(input, MAKER), grantAdvance(input, MAKER)]);
+    const ownerActor = { ...CHECKER, isOwner: true };
+    const results = await Promise.allSettled([
+      requestAndDisburseEmployeeLoan(ownerActor, input, "payroll.advanceGrant"),
+      requestAndDisburseEmployeeLoan(ownerActor, input, "payroll.advanceGrant"),
+    ]);
     if (!results.some((r) => r.status === "fulfilled")) {
       throw new Error(
         results
@@ -236,20 +247,11 @@ describe("financial integrity — advances", () => {
       );
     }
 
-    const fulfilled = results.find((r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof grantAdvance>>> => r.status === "fulfilled");
-    expect(fulfilled?.value.status).toBe("PENDING_APPROVAL");
-    expect(await db().select().from(s.employeeAdvances)).toHaveLength(0);
-    let receipts = await db().select().from(s.receipts).where(eq(s.receipts.direction, "OUT"));
-    expect(receipts).toHaveLength(1);
-    expect(Number(receipts[0].amount)).toBe(1000);
-    expect(receipts[0]).toMatchObject({ status: "PENDING", approvalStatus: "PENDING_APPROVAL", cashBucket: null });
-
-    await approveVoucher(Number(fulfilled!.value.receiptId), CHECKER);
-
     const advances = await db().select().from(s.employeeAdvances);
-    receipts = await db().select().from(s.receipts).where(eq(s.receipts.direction, "OUT"));
+    const receipts = await db().select().from(s.receipts).where(eq(s.receipts.direction, "OUT"));
     expect(advances).toHaveLength(1);
     expect(receipts).toHaveLength(1);
+    expect(Number(receipts[0].amount)).toBe(1000);
     expect(receipts[0]).toMatchObject({ status: "COMPLETED", approvalStatus: "APPROVED", cashBucket: "DRAWER" });
   });
 });
