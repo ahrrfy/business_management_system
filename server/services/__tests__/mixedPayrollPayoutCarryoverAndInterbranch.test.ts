@@ -1,4 +1,5 @@
 import { and, asc, eq, sql } from "drizzle-orm";
+import { MySql2PreparedQuery } from "drizzle-orm/mysql2/session";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
@@ -1026,5 +1027,661 @@ describe("Task 6: Mixed/Partial Payroll Payouts, Installment Deferral, Uncovered
     expect(
       opReconFinal.branchRows.filter((r) => r.role === "EMPLOYEE_ADVANCES" && !r.matches),
     ).toEqual([]);
+  });
+
+  it("5a. enforces Global Total Lock Order (monthCloseSequence/branches -> cash source + cashDailyReconciliations -> users FOR SHARE -> domain rows) and rejects stray shiftId/cashBucket", async () => {
+    async function captureLocks<T>(fn: () => Promise<T>): Promise<{ result: T; locks: string[] }> {
+      const locks: string[] = [];
+      const origExecute = MySql2PreparedQuery.prototype.execute;
+      const spy = vi
+        .spyOn(MySql2PreparedQuery.prototype, "execute")
+        .mockImplementation(async function (
+          this: typeof MySql2PreparedQuery.prototype,
+          values,
+        ) {
+          const querySql = (this as unknown as { query: { sql: string } }).query.sql;
+          const lower = querySql.toLowerCase();
+          const mode = lower.includes("for update")
+            ? "update"
+            : lower.includes("for share")
+              ? "share"
+              : null;
+          if (mode) {
+            const fromMatch = querySql.match(/from\s+`([^`]+)`/i);
+            if (fromMatch?.[1]) {
+              locks.push(`${fromMatch[1]}:${mode}`);
+            }
+          }
+          return origExecute.call(this, values);
+        });
+      try {
+        const result = await fn();
+        return { result, locks };
+      } finally {
+        spy.mockRestore();
+      }
+    }
+
+    await db().insert(s.employees).values([
+      {
+        id: 501,
+        userId: 11,
+        branchId: 1,
+        firstName: "رامي",
+        lastName: "الدرج",
+        payType: "monthly",
+        salary: "500000.00",
+        allowances: "0.00",
+        attendanceExempt: true,
+        hireDate: "2024-01-01",
+        employmentStatus: "active",
+        isActive: true,
+      },
+      {
+        id: 502,
+        userId: 12,
+        branchId: 1,
+        firstName: "سلمى",
+        lastName: "الخزينة",
+        payType: "monthly",
+        salary: "750000.00",
+        allowances: "0.00",
+        attendanceExempt: true,
+        hireDate: "2024-01-01",
+        employmentStatus: "active",
+        isActive: true,
+      },
+    ]);
+    await db().insert(s.payrollLegalSettings).values({
+      id: 1,
+      socialSecurityEnabled: false,
+      socialSecurityEmployeeRate: "5.00",
+      socialSecurityEmployerRate: "12.00",
+      socialSecurityBase: "basic",
+      incomeTaxEnabled: true,
+      incomeTaxExemption: "700000.00",
+      incomeTaxBrackets: [{ upTo: null, rate: "10.00" }],
+      endOfServiceEnabled: false,
+      endOfServiceDaysPerYear: "15.00",
+      enforceTenPercentPenaltyCap: false,
+    });
+
+    const draft = await generatePayroll("2026-08", OWNER);
+    const runId = Number(draft!.id);
+    const approved = await approveRun(runId, OWNER);
+    const item501 = (approved.items ?? []).find((i) => Number(i.employeeId) === 501)!;
+    const item502 = (approved.items ?? []).find((i) => Number(i.employeeId) === 502)!;
+
+    // Stray shiftId / cashBucket must reject cleanly with BAD_REQUEST
+    await expect(
+      payRun(runId, OWNER, {
+        itemIds: [Number(item501.id)],
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        shiftId: 102,
+        paymentDate: "2026-08-31",
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      payRun(runId, OWNER, {
+        itemIds: [Number(item501.id)],
+        paymentMethod: "CARD",
+        cardLastFour: "4821",
+        referenceNumber: "CARD-STRAY-SHIFT",
+        shiftId: 102,
+        paymentDate: "2026-08-31",
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      payRun(runId, OWNER, {
+        itemIds: [Number(item501.id)],
+        paymentMethod: "CARD",
+        cardLastFour: "4821",
+        referenceNumber: "CARD-STRAY-BUCKET",
+        cashBucket: "TREASURY",
+        paymentDate: "2026-08-31",
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // 1) payRun (CASH + DRAWER): branches:update -> shifts:update -> cashDailyReconciliations:update -> users:share -> employees:update -> payrollRuns:update -> payrollObligations:update
+    const drawerPayTrace = await captureLocks(() =>
+      payRun(runId, OWNER, {
+        itemIds: [Number(item501.id)],
+        paymentMethod: "CASH",
+        cashBucket: "DRAWER",
+        shiftId: 102,
+        paymentDate: "2026-08-31",
+        clientRequestId: "t6-lock-drawer-501",
+      }),
+    );
+    const dp = drawerPayTrace.locks;
+    expect(dp.indexOf("branches:update")).toBeGreaterThanOrEqual(0);
+    expect(dp.indexOf("shifts:update")).toBeGreaterThan(dp.indexOf("branches:update"));
+    expect(dp.indexOf("cashDailyReconciliations:update")).toBeGreaterThan(dp.indexOf("shifts:update"));
+    expect(dp.indexOf("users:share")).toBeGreaterThan(dp.lastIndexOf("cashDailyReconciliations:update"));
+    expect(dp.indexOf("employees:update")).toBeGreaterThan(dp.indexOf("users:share"));
+    expect(dp.indexOf("payrollRuns:update")).toBeGreaterThan(dp.indexOf("employees:update"));
+    expect(dp.indexOf("payrollObligations:update")).toBeGreaterThan(dp.indexOf("payrollRuns:update"));
+
+    // 2) payRun (CASH + TREASURY): branches:update -> cashDailyReconciliations:update -> users:share -> employees:update -> payrollRuns:update -> payrollObligations:update
+    const treasuryPayTrace = await captureLocks(() =>
+      payRun(runId, OWNER, {
+        itemIds: [Number(item502.id)],
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        paymentDate: "2026-08-31",
+        clientRequestId: "t6-lock-treasury-502",
+      }),
+    );
+    const tp = treasuryPayTrace.locks;
+    expect(tp.indexOf("branches:update")).toBeGreaterThanOrEqual(0);
+    expect(tp.indexOf("cashDailyReconciliations:update")).toBeGreaterThan(tp.indexOf("branches:update"));
+    expect(tp.indexOf("users:share")).toBeGreaterThan(tp.lastIndexOf("cashDailyReconciliations:update"));
+    expect(tp.indexOf("employees:update")).toBeGreaterThan(tp.indexOf("users:share"));
+
+    // 3) returnSalaryPayment (CASH + DRAWER): branches:update -> shifts:update -> cashDailyReconciliations:update -> users:share -> payrollAccountingEvents:update
+    const p501Snap = (drawerPayTrace.result.employeePaymentSnapshots ?? []).find(
+      (p) => p.active && p.employeeId === 501,
+    )!;
+    await expect(
+      returnSalaryPayment(
+        {
+          accountingEventId: p501Snap.eventId,
+          reason: "رفض وردية شاردة مع خزينة",
+          returnedAt: "2026-08-31",
+          paymentMethod: "CASH",
+          cashBucket: "TREASURY",
+          shiftId: 102,
+        },
+        OWNER,
+      ),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    const salReturnTrace = await captureLocks(() =>
+      returnSalaryPayment(
+        {
+          accountingEventId: p501Snap.eventId,
+          reason: "اختبار ترتيب الأقفال عند إعادة الراتب",
+          returnedAt: "2026-08-31",
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
+          shiftId: 102,
+        },
+        OWNER,
+      ),
+    );
+    const sr = salReturnTrace.locks;
+    expect(sr.indexOf("branches:update")).toBeGreaterThanOrEqual(0);
+    expect(sr.indexOf("shifts:update")).toBeGreaterThan(sr.indexOf("branches:update"));
+    expect(sr.indexOf("cashDailyReconciliations:update")).toBeGreaterThan(sr.indexOf("shifts:update"));
+    expect(sr.indexOf("users:share")).toBeGreaterThan(sr.lastIndexOf("cashDailyReconciliations:update"));
+    expect(sr.indexOf("payrollAccountingEvents:update")).toBeGreaterThan(sr.indexOf("users:share"));
+
+    // 4) returnRemittance (CASH + DRAWER & CASH + TREASURY): CashSource -> users:share -> payrollRemittanceRequests:update
+    const remit1 = await createRemittanceRequest(
+      {
+        kind: "INCOME_TAX",
+        payingBranchId: 1,
+        amount: "2000.00",
+        authorityName: "الهيئة العامة للضرائب",
+        referenceNumber: "TAX-LOCK-1",
+        supportingDocumentUrl:
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        clientRequestId: "t6-remit-lock-1",
+      },
+      HR_MGR_B1,
+    );
+    await approveRemittanceRequest(Number(remit1.id), OWNER);
+    await payRemittanceRequest(
+      {
+        requestId: Number(remit1.id),
+        paymentMethod: "CASH",
+        cashBucket: "DRAWER",
+        shiftId: 102,
+        paymentDate: "2026-08-31",
+      },
+      OWNER,
+    );
+    const remitRetDrawerTrace = await captureLocks(() =>
+      returnRemittance(
+        Number(remit1.id),
+        "إعادة تحويل للدرج مع فحص ترتيب الأقفال",
+        OWNER,
+        {
+          returnedAt: "2026-08-31",
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
+          shiftId: 102,
+        },
+      ),
+    );
+    const rrd = remitRetDrawerTrace.locks;
+    expect(rrd.indexOf("branches:update")).toBeGreaterThanOrEqual(0);
+    expect(rrd.indexOf("shifts:update")).toBeGreaterThan(rrd.indexOf("branches:update"));
+    expect(rrd.indexOf("cashDailyReconciliations:update")).toBeGreaterThan(rrd.indexOf("shifts:update"));
+    expect(rrd.indexOf("users:share")).toBeGreaterThan(rrd.lastIndexOf("cashDailyReconciliations:update"));
+    expect(rrd.indexOf("payrollRemittanceRequests:update")).toBeGreaterThan(rrd.indexOf("users:share"));
+
+    const remit2 = await createRemittanceRequest(
+      {
+        kind: "INCOME_TAX",
+        payingBranchId: 1,
+        amount: "2000.00",
+        authorityName: "الهيئة العامة للضرائب",
+        referenceNumber: "TAX-LOCK-2",
+        supportingDocumentUrl:
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        clientRequestId: "t6-remit-lock-2",
+      },
+      HR_MGR_B1,
+    );
+    await approveRemittanceRequest(Number(remit2.id), OWNER);
+    await payRemittanceRequest(
+      {
+        requestId: Number(remit2.id),
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        paymentDate: "2026-08-31",
+      },
+      OWNER,
+    );
+    const remitRetTreasuryTrace = await captureLocks(() =>
+      returnRemittance(
+        Number(remit2.id),
+        "إعادة تحويل للخزينة مع فحص ترتيب الأقفال",
+        OWNER,
+        {
+          returnedAt: "2026-08-31",
+          paymentMethod: "CASH",
+          cashBucket: "TREASURY",
+        },
+      ),
+    );
+    const rrt = remitRetTreasuryTrace.locks;
+    expect(rrt.indexOf("branches:update")).toBeGreaterThanOrEqual(0);
+    expect(rrt.indexOf("cashDailyReconciliations:update")).toBeGreaterThan(rrt.indexOf("branches:update"));
+    expect(rrt.indexOf("users:share")).toBeGreaterThan(rrt.lastIndexOf("cashDailyReconciliations:update"));
+    expect(rrt.indexOf("payrollRemittanceRequests:update")).toBeGreaterThan(rrt.indexOf("users:share"));
+  });
+
+  it("5b. rejects zero-net itemIds no-op payouts on approved runs (preserving spot bonus state) and blocks fresh or partial payRun calls on already-paid runs", async () => {
+    await db().insert(s.employees).values([
+      {
+        id: 511,
+        userId: 11,
+        branchId: 1,
+        firstName: "عادل",
+        lastName: "الموجب",
+        payType: "monthly",
+        salary: "500000.00",
+        allowances: "0.00",
+        attendanceExempt: true,
+        hireDate: "2024-01-01",
+        employmentStatus: "active",
+        isActive: true,
+      },
+      {
+        id: 512,
+        userId: 15,
+        branchId: 1,
+        firstName: "مازن",
+        lastName: "الصفري",
+        payType: "monthly",
+        salary: "250000.00",
+        allowances: "0.00",
+        attendanceExempt: true,
+        hireDate: "2024-01-01",
+        employmentStatus: "active",
+        isActive: true,
+      },
+    ]);
+
+    // Add APPROVED PAYROLL_ADDITION spot bonus (50,000) to emp 512 + 300,000 SALARY_ADVANCE => net = 0.00
+    await db().insert(s.employeeSpotBonuses).values({
+      employeeId: 512,
+      branchId: 1,
+      amount: "50000.00",
+      reason: "مكافأة أداء تضاف للمسيّر",
+      disbursementType: "PAYROLL_ADDITION",
+      status: "APPROVED",
+      createdById: 1,
+      approvedById: 1,
+      approvedAt: new Date("2026-08-15T10:00:00Z"),
+    });
+    await loanSvc.requestAndDisburseEmployeeLoan(
+      OWNER,
+      {
+        employeeId: 512,
+        branchId: 1,
+        amount: "300000.00",
+        installmentsCount: 1,
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        clientRequestId: "t6-adv-512-zero",
+      },
+      "payroll.advanceGrant",
+    );
+
+    const draft = await generatePayroll("2026-08", OWNER);
+    const runId = Number(draft!.id);
+    const approved = await approveRun(runId, OWNER);
+    const item511 = (approved.items ?? []).find((i) => Number(i.employeeId) === 511)!;
+    const zeroNetItem512 = (approved.items ?? []).find((i) => Number(i.employeeId) === 512)!;
+    expect(zeroNetItem512.net).toBe("0.00");
+
+    // 1) Passing itemIds: [zeroNetItemId] on an approved run MUST reject and MUST NOT mark spot bonus PAID
+    await expect(
+      payRun(runId, OWNER, {
+        itemIds: [Number(zeroNetItem512.id)],
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        paymentDate: "2026-08-31",
+        clientRequestId: "t6-noop-zero-net",
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    const [bonusAfterRejectedNoop] = await db()
+      .select()
+      .from(s.employeeSpotBonuses)
+      .where(eq(s.employeeSpotBonuses.employeeId, 512));
+    expect(bonusAfterRejectedNoop.status).toBe("APPROVED");
+
+    // 2) Pay positive-net employee 511 -> run closes as "paid"
+    await payRun(runId, OWNER, {
+      itemIds: [Number(item511.id)],
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+      paymentDate: "2026-08-31",
+      clientRequestId: "t6-pay-511-close",
+    });
+    const [paidRunRowBefore] = await db()
+      .select()
+      .from(s.payrollRuns)
+      .where(eq(s.payrollRuns.id, runId));
+    expect(paidRunRowBefore.status).toBe("paid");
+    const originalPaidAtMs = paidRunRowBefore.paidAt?.getTime();
+
+    // Advance clock to detect any accidental paidAt/paidBy overwrite
+    vi.setSystemTime(new Date("2026-08-31T11:30:00.000Z"));
+
+    await expect(
+      payRun(runId, OWNER_B2, {
+        itemIds: [Number(zeroNetItem512.id)],
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        paymentDate: "2026-08-31",
+        clientRequestId: "t6-zero-net-on-paid-run",
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    await expect(
+      payRun(runId, OWNER_B2, {
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        paymentDate: "2026-08-31",
+        clientRequestId: "t6-fresh-req-on-paid-run",
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    const [paidRunRowAfter] = await db()
+      .select()
+      .from(s.payrollRuns)
+      .where(eq(s.payrollRuns.id, runId));
+    expect(paidRunRowAfter.paidAt?.getTime()).toBe(originalPaidAtMs);
+    expect(paidRunRowAfter.paidBy).toBe(1);
+  });
+
+  it("5c. reports exact pre-settlement advanceAmount, advanceRemaining, and coveredAmount in approveRun shortfall cause after partial manual repayment", async () => {
+    await db().insert(s.employees).values([
+      {
+        id: 521,
+        userId: 11,
+        branchId: 1,
+        firstName: "حسام",
+        lastName: "السداد",
+        payType: "monthly",
+        salary: "500000.00",
+        allowances: "0.00",
+        attendanceExempt: true,
+        hireDate: "2024-01-01",
+        employmentStatus: "active",
+        isActive: true,
+      },
+    ]);
+
+    const advGrant = await loanSvc.requestAndDisburseEmployeeLoan(
+      OWNER,
+      {
+        employeeId: 521,
+        branchId: 1,
+        amount: "300000.00",
+        installmentsCount: 1,
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        clientRequestId: "t6-shortfall-repay-521",
+      },
+      "payroll.advanceGrant",
+    );
+    const advId = Number(advGrant.advanceId);
+
+    // Manually repay 50,000 IQD before generating payroll -> remaining = 250,000.00
+    const hrCaller = makeCaller({
+      id: 3,
+      name: "مدير الموارد",
+      role: "manager",
+      branchId: 1,
+      isOwner: false,
+    });
+    const ownerCaller = makeCaller({
+      id: 1,
+      name: "المالك الرئيسي",
+      role: "admin",
+      branchId: 1,
+      isOwner: true,
+    });
+    const repayReq = await hrCaller.requestAdvanceRepayment({
+      employeeId: 521,
+      branchId: 1,
+      targetAdvanceId: advId,
+      amount: "50000.00",
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+      transactionDate: "2026-08-20",
+      evidenceNote: "سداد نقدي جزئي من سلفة الشهر قبل الرواتب",
+      clientRequestId: "t6-partial-repay-50k",
+    });
+    await ownerCaller.approveAdvanceRepayment({ id: Number(repayReq.id) });
+
+    const [advAfterPartialRepay] = await db()
+      .select()
+      .from(s.employeeAdvances)
+      .where(eq(s.employeeAdvances.id, advId));
+    expect(advAfterPartialRepay.remaining).toBe("250000.00");
+
+    // 20 days unpaid leave so absorbable wage < 250,000.00
+    await db().insert(s.leaveRequests).values({
+      employeeId: 521,
+      leaveType: "unpaid",
+      paid: false,
+      fromDate: "2026-08-01",
+      toDate: "2026-08-20",
+      days: 20,
+      status: "approved",
+      decidedBy: 1,
+      decidedAt: new Date("2026-08-01T08:00:00Z"),
+    });
+
+    const draft = await generatePayroll("2026-08", OWNER);
+    const runId = Number(draft!.id);
+    const runView = await getRun(runId);
+    const sfItem = runView!.items.find((i) => Number(i.employeeId) === 521)!;
+    expect(runView!.uncoveredSalaryAdvances).toHaveLength(1);
+    expect(runView!.uncoveredSalaryAdvances[0]).toMatchObject({
+      advanceId: advId,
+      employeeId: 521,
+      advanceAmount: "300000.00",
+      advanceRemaining: "250000.00",
+      coveredAmount: sfItem.advanceDeduction,
+    });
+
+    let thrownError: unknown = null;
+    try {
+      await approveRun(runId, OWNER);
+    } catch (err) {
+      thrownError = err;
+    }
+    expect(thrownError).toMatchObject({ code: "PRECONDITION_FAILED" });
+    const cause = (thrownError as { cause?: { uncoveredSalaryAdvances?: unknown[] } }).cause;
+    expect(cause?.uncoveredSalaryAdvances).toEqual(runView!.uncoveredSalaryAdvances);
+  });
+
+  it("5d. rejects CARD replay with CONFLICT when cardLastFour mismatches across payRun, payRemittanceRequest, and returnRemittance", async () => {
+    await db().insert(s.employees).values([
+      {
+        id: 531,
+        userId: 11,
+        branchId: 1,
+        firstName: "دانا",
+        lastName: "البطاقة",
+        payType: "monthly",
+        salary: "800000.00",
+        allowances: "0.00",
+        preferredPayoutMethod: "CARD",
+        attendanceExempt: true,
+        hireDate: "2024-01-01",
+        employmentStatus: "active",
+        isActive: true,
+      },
+    ]);
+    await db().insert(s.payrollLegalSettings).values({
+      id: 1,
+      socialSecurityEnabled: false,
+      socialSecurityEmployeeRate: "5.00",
+      socialSecurityEmployerRate: "12.00",
+      socialSecurityBase: "basic",
+      incomeTaxEnabled: true,
+      incomeTaxExemption: "700000.00",
+      incomeTaxBrackets: [{ upTo: null, rate: "10.00" }],
+      endOfServiceEnabled: false,
+      endOfServiceDaysPerYear: "15.00",
+      enforceTenPercentPenaltyCap: false,
+    });
+
+    const draft = await generatePayroll("2026-08", OWNER);
+    const runId = Number(draft!.id);
+    await approveRun(runId, OWNER);
+
+    // 1) Whole-run payRun CARD replay verification (assertSalaryRetry)
+    await payRun(runId, OWNER, {
+      paymentMethod: "CARD",
+      cardLastFour: "4821",
+      referenceNumber: "BATCH-POS-77",
+      paymentDate: "2026-08-31",
+    });
+    const payReplayOk = await payRun(runId, OWNER, {
+      paymentMethod: "CARD",
+      cardLastFour: "4821",
+      referenceNumber: "BATCH-POS-77",
+      paymentDate: "2026-08-31",
+    });
+    expect(payReplayOk.replayed).toBe(true);
+
+    await expect(
+      payRun(runId, OWNER, {
+        paymentMethod: "CARD",
+        cardLastFour: "9999",
+        referenceNumber: "BATCH-POS-77",
+        paymentDate: "2026-08-31",
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // 2) payRemittanceRequest CARD replay verification
+    const remit = await createRemittanceRequest(
+      {
+        kind: "INCOME_TAX",
+        payingBranchId: 1,
+        amount: "5000.00",
+        authorityName: "الهيئة العامة للضرائب",
+        referenceNumber: "TAX-CARD-77",
+        supportingDocumentUrl:
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        clientRequestId: "t6-remit-card-77",
+      },
+      HR_MGR_B1,
+    );
+    await approveRemittanceRequest(Number(remit.id), OWNER);
+    await payRemittanceRequest(
+      {
+        requestId: Number(remit.id),
+        paymentMethod: "CARD",
+        cardLastFour: "4821",
+        referenceNumber: "REMIT-POS-77",
+        paymentDate: "2026-08-31",
+      },
+      OWNER,
+    );
+    const remitPayReplayOk = await payRemittanceRequest(
+      {
+        requestId: Number(remit.id),
+        paymentMethod: "CARD",
+        cardLastFour: "4821",
+        referenceNumber: "REMIT-POS-77",
+        paymentDate: "2026-08-31",
+      },
+      OWNER,
+    );
+    expect(remitPayReplayOk.replayed).toBe(true);
+
+    await expect(
+      payRemittanceRequest(
+        {
+          requestId: Number(remit.id),
+          paymentMethod: "CARD",
+          cardLastFour: "9999",
+          referenceNumber: "REMIT-POS-77",
+          paymentDate: "2026-08-31",
+        },
+        OWNER,
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // 3) returnRemittance CARD replay verification
+    await returnRemittance(
+      Number(remit.id),
+      "إعادة تحويل بطاقة لاختبار تطابق آخر 4 أرقام",
+      OWNER,
+      {
+        returnedAt: "2026-08-31",
+        paymentMethod: "CARD",
+        cardLastFour: "4821",
+        referenceNumber: "REMIT-RET-77",
+      },
+    );
+    const remitRetReplayOk = await returnRemittance(
+      Number(remit.id),
+      "إعادة تحويل بطاقة لاختبار تطابق آخر 4 أرقام",
+      OWNER,
+      {
+        returnedAt: "2026-08-31",
+        paymentMethod: "CARD",
+        cardLastFour: "4821",
+        referenceNumber: "REMIT-RET-77",
+      },
+    );
+    expect(remitRetReplayOk.replayed).toBe(true);
+
+    await expect(
+      returnRemittance(
+        Number(remit.id),
+        "إعادة تحويل بطاقة لاختبار تطابق آخر 4 أرقام",
+        OWNER,
+        {
+          returnedAt: "2026-08-31",
+          paymentMethod: "CARD",
+          cardLastFour: "9999",
+          referenceNumber: "REMIT-RET-77",
+        },
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
   });
 });

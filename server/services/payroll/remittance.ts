@@ -16,9 +16,6 @@ import { extractInsertId } from "../../lib/insertId";
 import { assertValidImageDataUrl, parseImageDimensions } from "../../lib/imageValidation";
 import { isDupEntry } from "@shared/errorMap.ar";
 import {
-  lockMaterializedCashReceiptSourceForWrite,
-} from "../cash/cashAvailability";
-import {
   notifyForeignShiftOwnerIfApplicableTx,
   resolveEmployeeMoneyRailTx,
 } from "../hr/employeeMoneyRail";
@@ -513,11 +510,46 @@ function normalizeRemittanceMethodEvidence(
   return { referenceNumber: validatedRef, cardLastFour: null };
 }
 
+function assertNoStrayRemittanceCashFields(
+  method: PayrollPaymentMethod,
+  cashBucket: string | null | undefined,
+  shiftId: number | null | undefined,
+): void {
+  if (method !== "CASH") {
+    if (cashBucket != null || shiftId != null) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعارض في طريقة الدفع ومصدر النقد",
+          why: "التحويل غير النقدي لا يرتبط بخزينة أو درج أو وردية كاشير",
+          doThis: "امسح اختيار مصدر النقد والوردية أو اختر النقد",
+        }),
+      });
+    }
+    return;
+  }
+  if ((cashBucket ?? "TREASURY") === "TREASURY" && shiftId != null) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعارض في مصدر النقد",
+        why: "خزينة الفرع لا ترتبط بمعرّف وردية مفتوحة",
+        doThis: "امسح اختيار الوردية عند استخدام الخزينة، أو اختر درج الكاشير",
+      }),
+    });
+  }
+}
+
 export async function payRemittanceRequest(
   input: PayrollRemittancePaymentInput,
   actor: Actor,
 ) {
   const ymd = paymentDate(input.paymentDate);
+  assertNoStrayRemittanceCashFields(
+    input.paymentMethod,
+    input.cashBucket,
+    input.shiftId,
+  );
   const normalizedEvidence = normalizeRemittanceMethodEvidence(
     input.paymentMethod,
     input.referenceNumber,
@@ -544,7 +576,7 @@ export async function payRemittanceRequest(
         }),
       });
     const payingBranchId = Number(preview.payingBranchId);
-    if (input.paymentMethod === "CASH" && requestedCashBucket === "DRAWER") {
+    if (input.paymentMethod === "CASH") {
       await lockBranchMonthCloseGate(tx, payingBranchId);
     }
     const rail = await resolveEmployeeMoneyRailTx(tx, actor, {
@@ -592,6 +624,7 @@ export async function payRemittanceRequest(
               cashBucket: receipts.cashBucket,
               shiftId: receipts.shiftId,
               referenceNumber: receipts.referenceNumber,
+              cardLastFour: receipts.cardLastFour,
               voucherYmd: sql<string>`DATE_FORMAT(${receipts.voucherDate}, '%Y-%m-%d')`,
               status: receipts.status,
             })
@@ -606,13 +639,15 @@ export async function payRemittanceRequest(
         (savedReceipt.cashBucket ?? null) !== rail.cashBucket ||
         (savedReceipt.shiftId ?? null) !== rail.shiftId ||
         (savedReceipt.referenceNumber?.trim() || null) !== referenceNumber ||
+        (input.paymentMethod === "CARD" &&
+          (savedReceipt.cardLastFour ?? null) !== cardLastFour) ||
         savedReceipt.voucherYmd !== ymd
       ) {
         throw new TRPCError({
           code: "CONFLICT",
           message: appErrorMessage({
             what: "تعذّر تسجيل تحويل التنفيذ",
-            why: "بيانات إعادة المحاولة (طريقة/مرجع/تاريخ) لا تطابق إيصال الدفع المحفوظ للطلب — لا يجوز تغيير إيصالٍ نافذ",
+            why: "بيانات إعادة المحاولة (طريقة/مرجع/بطاقة/تاريخ) لا تطابق إيصال الدفع المحفوظ للطلب — لا يجوز تغيير إيصالٍ نافذ",
             doThis: "أعد الإرسال بنفس بيانات الإيصال المحفوظ، أو راجع سجلّ الطلب للاطّلاع على القيم الصحيحة",
           }),
         });
@@ -715,6 +750,9 @@ export async function payRemittanceRequest(
         paymentMethod: rail.paymentMethod,
         ...(rail.cashBucket === "DRAWER" ? { cashBucket: rail.cashBucket, shiftId: rail.shiftId } : {}),
         referenceNumber,
+        ...(rail.paymentMethod === "CARD" && cardLastFour !== referenceNumber
+          ? { cardLastFour }
+          : {}),
         ymd,
       },
       occurredAt,
@@ -802,6 +840,15 @@ export async function returnRemittance(
     });
   }
   const ymd = paymentDate(input?.returnedAt);
+  if (input?.paymentMethod != null) {
+    assertNoStrayRemittanceCashFields(
+      input.paymentMethod,
+      input.cashBucket,
+      input.shiftId,
+    );
+  } else if (input?.cashBucket === "TREASURY" && input.shiftId != null) {
+    assertNoStrayRemittanceCashFields("CASH", input.cashBucket, input.shiftId);
+  }
   return withTx(async (tx) => {
     const [requestPreview] = await tx
       .select({
@@ -815,11 +862,20 @@ export async function returnRemittance(
       .from(payrollRemittanceRequests)
       .where(eq(payrollRemittanceRequests.id, requestId))
       .limit(1);
+    if (!requestPreview)
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر متابعة العملية",
+          why: `طلب التحويل بالرقم ${requestId} غير موجود — قد يكون حُذف أو الرقم مغلوط`,
+          doThis: "افتح قائمة طلبات التحويل واختر طلباً موجوداً، أو تحقّق من رقمه",
+        }),
+      });
     let prelockedCashReceiptId: number | null = null;
     let prelockedCashBucket: "TREASURY" | "DRAWER" | null = null;
     let prelockedShiftId: number | null = null;
     let resolvedInRail: Awaited<ReturnType<typeof resolveEmployeeMoneyRailTx>> | null = null;
-    if (requestPreview?.status === "PAID" && requestPreview.receiptId != null) {
+    if (requestPreview.status === "PAID" && requestPreview.receiptId != null) {
       const [receiptPreview] = await tx
         .select({
           paymentMethod: receipts.paymentMethod,
@@ -835,49 +891,35 @@ export async function returnRemittance(
         previewMethod &&
         ["CASH", "CARD", "TRANSFER", "WALLET"].includes(previewMethod)
       ) {
+        assertNoStrayRemittanceCashFields(
+          previewMethod,
+          input?.cashBucket,
+          input?.shiftId,
+        );
         const payingBranchId = Number(requestPreview.payingBranchId);
         if (previewMethod === "CASH") {
           const desiredBucket = input?.cashBucket ?? "TREASURY";
-          if (desiredBucket === "DRAWER") {
-            await lockBranchMonthCloseGate(tx, payingBranchId);
-            resolvedInRail = await resolveEmployeeMoneyRailTx(tx, actor, {
-              direction: "IN",
-              branchId: payingBranchId,
-              amount: requestPreview.requestedAmount,
-              paymentMethod: "CASH",
-              cashBucket: "DRAWER",
-              shiftId: input?.shiftId,
-              makerUserIds: [requestPreview.createdBy, requestPreview.paidBy],
-              operation: "إعادة تحويل قانوني",
-            });
-            prelockedCashBucket = "DRAWER";
-            prelockedShiftId = resolvedInRail.shiftId;
-          } else {
-            if (input?.shiftId != null) {
-              throw new TRPCError({
-                code: "BAD_REQUEST",
-                message: appErrorMessage({
-                  what: "تعارض في مصدر النقد",
-                  why: "إيداع النقد في الخزينة لا يقبل تحديد وردية مفتوحة",
-                  doThis: "امسح اختيار الوردية أو اختر درج الكاشير",
-                }),
-              });
-            }
-            prelockedCashBucket = "TREASURY";
-            prelockedShiftId = null;
-          }
-          prelockedCashReceiptId = Number(requestPreview.receiptId);
-          await lockMaterializedCashReceiptSourceForWrite(tx, {
+          // Step 1: monthCloseSequence + branches FOR UPDATE across BOTH TREASURY and DRAWER
+          await lockBranchMonthCloseGate(tx, payingBranchId);
+          // Step 2 + Step 3: CashSource (shifts/branches + cashDailyReconciliations FOR UPDATE) -> users FOR SHARE
+          resolvedInRail = await resolveEmployeeMoneyRailTx(tx, actor, {
+            direction: "IN",
             branchId: payingBranchId,
-            shiftId: prelockedShiftId,
-            cashBucket: prelockedCashBucket,
+            amount: requestPreview.requestedAmount,
             paymentMethod: "CASH",
-            status: "COMPLETED",
-            approvalStatus: "APPROVED",
+            cashBucket: desiredBucket,
+            shiftId: input?.shiftId,
+            makerUserIds: [requestPreview.createdBy, requestPreview.paidBy],
+            operation: "إعادة تحويل قانوني",
+            deferLiveCashCheck: true,
           });
+          prelockedCashBucket = resolvedInRail.cashBucket;
+          prelockedShiftId = resolvedInRail.shiftId;
+          prelockedCashReceiptId = Number(requestPreview.receiptId);
         } else if (
           input?.paymentMethod != null ||
-          input?.cardLastFour != null
+          input?.cardLastFour != null ||
+          input?.referenceNumber != null
         ) {
           const ev = normalizeRemittanceMethodEvidence(
             previewMethod,
@@ -900,10 +942,18 @@ export async function returnRemittance(
             cardLastFour: ev.cardLastFour,
             makerUserIds: [requestPreview.createdBy, requestPreview.paidBy],
             operation: "إعادة تحويل قانوني",
+            deferLiveCashCheck: true,
           });
         }
       }
     }
+    // Step 3: users FOR SHARE strictly BEFORE payrollRemittanceRequests FOR UPDATE
+    await assertOwner(
+      tx,
+      actor,
+      [requestPreview.createdBy, requestPreview.paidBy],
+      "إعادة تحويل قانوني",
+    );
     const [request] = await tx
       .select()
       .from(payrollRemittanceRequests)
@@ -919,7 +969,6 @@ export async function returnRemittance(
           doThis: "افتح قائمة طلبات التحويل واختر طلباً موجوداً، أو تحقّق من رقمه",
         }),
       });
-    await assertOwner(tx, actor, [request.createdBy, request.paidBy], "إعادة تحويل قانوني");
     if (request.status === "REVERSED") {
       if (request.reversalReason !== normalizedReason) {
         throw new TRPCError({
@@ -996,9 +1045,27 @@ export async function returnRemittance(
       const replayEvidence = normalizeRemittanceMethodEvidence(
         method,
         input?.referenceNumber ?? returnReceipt.referenceNumber,
-        input?.cardLastFour,
+        input?.cardLastFour !== undefined
+          ? input.cardLastFour
+          : input?.paymentMethod == null && input?.referenceNumber == null
+            ? (returnReceipt.cardLastFour ?? undefined)
+            : undefined,
       );
       const referenceNumber = replayEvidence.referenceNumber;
+      const replayCardLastFour = replayEvidence.cardLastFour;
+      if (
+        method === "CARD" &&
+        (returnReceipt.cardLastFour ?? null) !== replayCardLastFour
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: appErrorMessage({
+            what: "تعذّر إعادة التحويل",
+            why: "المحاولة الجديدة لا تطابق آخر 4 أرقام للبطاقة المحفوظة على إيصال الإعادة",
+            doThis: "أعد الإرسال بنفس بيانات البطاقة والمرجع المحفوظة",
+          }),
+        });
+      }
       const expectedHash = payrollHash({
         kind: "REMITTANCE_RETURN",
         originalSourceHash: originalEvent.sourceHash,
@@ -1011,6 +1078,9 @@ export async function returnRemittance(
             }
           : {}),
         referenceNumber,
+        ...(method === "CARD" && replayCardLastFour !== referenceNumber
+          ? { cardLastFour: replayCardLastFour }
+          : {}),
         ymd,
         reason: normalizedReason,
       });
@@ -1168,6 +1238,9 @@ export async function returnRemittance(
           ? { cashBucket: targetCashBucket, shiftId: targetShiftId }
           : {}),
         referenceNumber,
+        ...(method === "CARD" && cardLastFour !== referenceNumber
+          ? { cardLastFour }
+          : {}),
         ymd,
         reason: normalizedReason,
       },

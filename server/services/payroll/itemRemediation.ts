@@ -19,6 +19,7 @@ import { resolveApprovalActor } from "../approval/ownerGate";
 import { logAuditTx, noteIdempotentAuditReplay } from "../auditService";
 import { baghdadToday } from "../businessDay";
 import { lockMaterializedCashReceiptSourceForWrite } from "../cash/cashAvailability";
+import { lockBranchMonthCloseGate } from "../reports/monthCloseGate";
 import {
   checkIdempotency,
   idempotencyHash,
@@ -1399,6 +1400,7 @@ export async function reverseOrAdjustPaidPayrollItem(
             requestedShiftId: input.shiftId,
           });
           if (prelockedCashSource) {
+            await lockBranchMonthCloseGate(tx, prelockedCashSource.branchId);
             await lockMaterializedCashReceiptSourceForWrite(tx, {
               branchId: prelockedCashSource.branchId,
               shiftId: prelockedCashSource.shiftId,

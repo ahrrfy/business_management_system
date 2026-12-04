@@ -440,6 +440,26 @@ export async function approvePayrollAccrualTx(
     });
   }
 
+  const preSettlementMonthlyAdvances = await tx
+    .select({
+      id: employeeAdvances.id,
+      remaining: employeeAdvances.remaining,
+    })
+    .from(employeeAdvances)
+    .where(
+      and(
+        eq(employeeAdvances.sourceType, "SALARY_ADVANCE"),
+        eq(employeeAdvances.payrollPeriod, input.run.period),
+        eq(employeeAdvances.status, "ACTIVE"),
+      ),
+    );
+  const preSettlementRemainingByAdvanceId = new Map<number, Decimal>(
+    preSettlementMonthlyAdvances.map((adv) => [
+      Number(adv.id),
+      money(adv.remaining),
+    ]),
+  );
+
   for (const item of frozen) {
     await tx
       .update(payrollItems)
@@ -609,12 +629,15 @@ export async function approvePayrollAccrualTx(
           : `#${adv.employeeId}`;
         const origAmt = money(adv.amount);
         const remAmt = money(adv.remaining);
-        const coveredAmt = Decimal.max(0, round2(origAmt.minus(remAmt)));
+        const preRemAmt =
+          preSettlementRemainingByAdvanceId.get(Number(adv.id)) ?? remAmt;
+        const coveredAmt = Decimal.max(0, round2(preRemAmt.minus(remAmt)));
         return {
           advanceId: Number(adv.id),
           employeeId: Number(adv.employeeId),
           employeeName: empName,
-          advanceRemaining: toDbMoney(origAmt),
+          advanceAmount: toDbMoney(origAmt),
+          advanceRemaining: toDbMoney(preRemAmt),
           coveredAmount: toDbMoney(coveredAmt),
           uncoveredShortfall: toDbMoney(remAmt),
         };
@@ -1309,6 +1332,7 @@ export async function reopenPayrollAccrualTx(
       }),
     ),
   );
+
   for (const item of frozen) {
     if (item.breakdown.expenseTotal.isZero()) continue;
     const originalEvent = eventsByItem.get(Number(item.row.id));

@@ -21,7 +21,9 @@ import {
   assertApprovedTreasuryOutAvailable,
   assertCashOutAvailable,
   authorizeExternalTreasuryDisbursement,
+  lockCashSourceForUpdate,
   lockMaterializedCashReceiptSourceForWrite,
+  type LockedCashSource,
 } from "../cash/cashAvailability";
 import { notifyForeignShiftOwnerIfApplicableTx } from "../hr/employeeMoneyRail";
 import {
@@ -195,11 +197,52 @@ export function payrollSalaryPaymentSourceKey(
   return priorPaymentCount === 0 ? base : `${base}:r${priorPaymentCount}`;
 }
 
+function assertNoStrayCashSourceFields(
+  method: PayrollPaymentMethod,
+  cashBucket: string | null | undefined,
+  shiftId: number | null | undefined,
+): void {
+  if (method !== "CASH") {
+    if (cashBucket != null) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعارض في طريقة الدفع ومصدر النقد",
+          why: "الدفع غير النقدي لا يرتبط بخزينة أو درج نقدي",
+          doThis: "امسح اختيار مصدر النقد أو اختر الدفع النقدي",
+        }),
+      });
+    }
+    if (shiftId != null) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعارض في طريقة الدفع والوردية",
+          why: "الدفع غير النقدي لا يرتبط بوردية كاشير",
+          doThis: "امسح اختيار الوردية أو اختر الدفع النقدي من الدرج",
+        }),
+      });
+    }
+    return;
+  }
+  if ((cashBucket ?? "TREASURY") === "TREASURY" && shiftId != null) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "تعارض في مصدر النقد",
+        why: "خزينة الفرع لا ترتبط بمعرّف وردية مفتوحة",
+        doThis: "امسح اختيار الوردية عند استخدام الخزينة، أو اختر درج الكاشير",
+      }),
+    });
+  }
+}
+
 async function assertSalaryRetry(
   tx: Tx,
   run: typeof payrollRuns.$inferSelect,
   method: PayrollPaymentMethod,
   referenceNumber: string | null,
+  cardLastFour: string | null,
   paymentYmd: string,
   payment: PayrollPaymentInput,
 ) {
@@ -465,11 +508,19 @@ async function assertSalaryRetry(
     : [latest];
   for (const row of batch) {
     const evidence = row.evidence;
+    const savedCardLastFour =
+      evidence?.cardLastFour !== undefined
+        ? evidence.cardLastFour
+        : (row.receipt?.cardLastFour ??
+          (evidence?.referenceNumber && /^\d{4}$/.test(evidence.referenceNumber)
+            ? evidence.referenceNumber
+            : null));
     if (
       (row.receipt && row.receipt.status !== "COMPLETED") ||
       (evidence?.method ?? row.receipt?.paymentMethod) !== method ||
       (evidence?.referenceNumber ?? row.receipt?.referenceNumber ?? null) !==
         referenceNumber ||
+      (method === "CARD" && savedCardLastFour !== cardLastFour) ||
       (evidence?.paymentYmd ??
         toDateStr(
           new Date(row.receipt!.voucherDate ?? row.receipt!.createdAt),
@@ -594,7 +645,7 @@ export async function payRun(
         };
       }
     }
-    if (preview.status === "paid" && selectedItemIds == null) {
+    if (preview.status === "paid") {
       await assertPayrollActiveOwnerChecker(
         tx,
         actor,
@@ -608,6 +659,16 @@ export async function payRun(
         .for("update")
         .limit(1);
       if (locked?.status === "paid") {
+        if (selectedItemIds != null || clientRequestId != null) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تم صرف هذا المسيّر بالكامل مسبقاً",
+              why: "المسيّر في حالة مدفوع بالكامل ولا يقبل طلب صرف جزئي أو معرّف طلب جديد",
+              doThis: "حدّث شاشة المسيّر للتحقق من حالة الدفع المحفوظة",
+            }),
+          });
+        }
         await verifyApprovalSnapshotIfPresentTx(tx, locked);
         await assertRunPenaltyAllocationsTx(tx, id);
         await assertZeroNetPenaltySettlementTx(tx, locked);
@@ -616,6 +677,7 @@ export async function payRun(
           locked,
           method,
           referenceNumber,
+          cardLastFour,
           paymentYmd,
           payment,
         );
@@ -635,6 +697,7 @@ export async function payRun(
         }),
       });
     }
+    assertNoStrayCashSourceFields(method, payment.cashBucket, payment.shiftId);
     const previewObligations = await tx
       .select({
         id: payrollObligations.id,
@@ -657,7 +720,7 @@ export async function payRun(
           (row) => row.itemId != null && selectedSet.has(Number(row.itemId)),
         )
       : previewObligations;
-    const branchIds = Array.from(
+    const sortedBranchIds = Array.from(
       new Set(
         targetPreviewObligations
           .filter((row) =>
@@ -673,14 +736,15 @@ export async function payRun(
           .filter((branchId): branchId is number => branchId != null)
           .map(Number),
       ),
-    );
+    ).sort((x, y) => x - y);
     const cashBucket =
       method === "CASH" ? (payment.cashBucket ?? "TREASURY") : null;
     let shiftRow: typeof shifts.$inferSelect | null = null;
+    let prelockedDrawerSource: LockedCashSource | null = null;
     let approval: Awaited<
       ReturnType<typeof authorizeExternalTreasuryDisbursement>
     > | null = null;
-    if (branchIds.length > 0 && method === "CASH") {
+    if (sortedBranchIds.length > 0 && method === "CASH") {
       if (cashBucket === "DRAWER") {
         if (payment.shiftId == null) {
           throw new TRPCError({
@@ -692,36 +756,17 @@ export async function payRun(
             }),
           });
         }
-        for (const b of [...branchIds].sort((x, y) => x - y)) {
+        // Step 1: monthCloseSequence + branches FOR UPDATE sorted by branchId ASC
+        for (const b of sortedBranchIds) {
           await lockBranchMonthCloseGate(tx, b);
         }
-        const [foundShift] = await tx
-          .select()
-          .from(shifts)
-          .where(eq(shifts.id, Number(payment.shiftId)))
-          .for("update")
-          .limit(1);
-        if (!foundShift) {
-          throw new TRPCError({
-            code: "NOT_FOUND",
-            message: appErrorMessage({
-              what: "تعذّر صرف الرواتب من الدرج",
-              why: "وردية الصرف المحددة غير مسجلة في قاعدة البيانات",
-              doThis: "تحقّق من رقم الوردية وأعد المحاولة",
-            }),
-          });
-        }
-        if (foundShift.status !== "OPEN") {
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: appErrorMessage({
-              what: "تعذّر صرف الرواتب من الدرج",
-              why: "الوردية المحددة مغلقة",
-              doThis: "اختر وردية مفتوحة حالياً للصرف منها",
-            }),
-          });
-        }
-        if (branchIds.some((b) => b !== Number(foundShift.branchId))) {
+        // Step 2: shifts FOR UPDATE -> cashDailyReconciliations FOR UPDATE via lockCashSourceForUpdate
+        prelockedDrawerSource = await lockCashSourceForUpdate(tx, {
+          branchId: sortedBranchIds[0]!,
+          cashBucket: "DRAWER",
+          shiftId: Number(payment.shiftId),
+        });
+        if (sortedBranchIds.some((b) => b !== prelockedDrawerSource!.branchId)) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: appErrorMessage({
@@ -732,7 +777,13 @@ export async function payRun(
             }),
           });
         }
-        shiftRow = foundShift;
+        const [foundShift] = await tx
+          .select()
+          .from(shifts)
+          .where(eq(shifts.id, prelockedDrawerSource.shiftId!))
+          .limit(1);
+        shiftRow = foundShift ?? null;
+        // Step 3: users FOR SHARE
         await assertPayrollActiveOwnerChecker(
           tx,
           actor,
@@ -740,11 +791,28 @@ export async function payRun(
           "صرف صافي مسيّر الرواتب من الدرج",
         );
       } else {
+        // Step 1: monthCloseSequence + branches FOR UPDATE sorted by branchId ASC
+        for (const b of sortedBranchIds) {
+          await lockBranchMonthCloseGate(tx, b);
+        }
+        // Step 2: branches FOR UPDATE -> cashDailyReconciliations FOR UPDATE
+        const prelockedTreasurySources: LockedCashSource[] = [];
+        for (const b of sortedBranchIds) {
+          prelockedTreasurySources.push(
+            await lockCashSourceForUpdate(tx, {
+              branchId: b,
+              cashBucket: "TREASURY",
+              shiftId: null,
+            }),
+          );
+        }
+        // Step 3: users FOR SHARE + ExternalTreasuryDisbursementApproval bound to prelocked sources
         approval = await authorizeExternalTreasuryDisbursement(tx, {
           actor,
           makerUserIds: [preview.createdBy],
-          branchIds,
+          branchIds: sortedBranchIds,
           operation: "صرف صافي مسيّر الرواتب",
+          prelockedTreasurySources,
         });
       }
     } else {
@@ -876,7 +944,23 @@ export async function payRun(
     const reversedItemKeys = new Set(revItemEvents.map((e) => e.sourceKey));
     const itemById = new Map(activeRunItems.map((it) => [Number(it.id), it]));
 
+    const allPayable = obligations.filter(({ obligation }) =>
+      money(obligation.remainingAmount).gt(0),
+    );
     if (selectedSet) {
+      const activeUnreversedItemIds = activeRunItems
+        .filter(
+          (it) =>
+            !reversedItemKeys.has(
+              `PAYROLL:ACCRUAL-REV:${id}:${Number(run.revisionNo)}:${Number(it.id)}`,
+            ),
+        )
+        .map((it) => Number(it.id));
+      const selectsEntireZeroNetRun =
+        allPayable.length === 0 &&
+        activeUnreversedItemIds.length > 0 &&
+        activeUnreversedItemIds.every((itemId) => selectedSet.has(itemId));
+
       for (const selItemId of selectedItemIds!) {
         const runItem = itemById.get(selItemId);
         if (!runItem) {
@@ -905,34 +989,43 @@ export async function payRun(
         const ob = currentObligations.find(
           (o) => Number(o.itemId) === selItemId,
         );
-        if (ob) {
-          if (ob.status === "REVERSED") {
+        if (!ob) {
+          if (!selectsEntireZeroNetRun) {
             throw new TRPCError({
-              code: "CONFLICT",
+              code: "BAD_REQUEST",
               message: appErrorMessage({
-                what: "لا يمكن صرف التزام راتب معكوس",
-                why: `التزام صافي راتب البند #${selItemId} في حالة REVERSED`,
-                doThis: "استبعد البند المعكوس من التحديد ثم أعد المحاولة",
+                what: "لا يمكن صرف بند راتب بصافي صفري منفرداً",
+                why: `البند #${selItemId} صافي مستحقه صفر (0.00 د.ع) ولا ينشأ له التزام صرف مالي`,
+                doThis:
+                  "استبعد البنود ذات الصافي الصفري من التحديد؛ تُقفل البنود الصفرية تلقائياً عند إتمام صرف المسيّر",
               }),
             });
           }
-          if (ob.status === "SETTLED" || money(ob.remainingAmount).lte(0)) {
-            throw new TRPCError({
-              code: "CONFLICT",
-              message: appErrorMessage({
-                what: "تم صرف راتب الموظف المحدد مسبقاً",
-                why: `التزام صافي راتب البند #${selItemId} مسدّد بالكامل بالفعل`,
-                doThis: "حدّث شاشة المسيّر واختر الموظفين غير المصروفة رواتبهم فقط",
-              }),
-            });
-          }
+          continue;
+        }
+        if (ob.status === "REVERSED") {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "لا يمكن صرف التزام راتب معكوس",
+              why: `التزام صافي راتب البند #${selItemId} في حالة REVERSED`,
+              doThis: "استبعد البند المعكوس من التحديد ثم أعد المحاولة",
+            }),
+          });
+        }
+        if (ob.status === "SETTLED" || money(ob.remainingAmount).lte(0)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تم صرف راتب الموظف المحدد مسبقاً",
+              why: `التزام صافي راتب البند #${selItemId} مسدّد بالكامل بالفعل`,
+              doThis: "حدّث شاشة المسيّر واختر الموظفين غير المصروفة رواتبهم فقط",
+            }),
+          });
         }
       }
     }
 
-    const allPayable = obligations.filter(({ obligation }) =>
-      money(obligation.remainingAmount).gt(0),
-    );
     const payable = selectedSet
       ? allPayable.filter(
           ({ obligation }) =>
@@ -941,23 +1034,44 @@ export async function payRun(
         )
       : allPayable;
 
-    if (run.status === "paid" && allPayable.length === 0 && !selectedSet) {
-      await verifyApprovalSnapshotIfPresentTx(tx, run);
-      await assertRunPenaltyAllocationsTx(tx, id);
-      await assertZeroNetPenaltySettlementTx(tx, run);
-      await assertSalaryRetry(
-        tx,
-        run,
-        method,
-        referenceNumber,
-        paymentYmd,
-        payment,
-      );
-      return {
-        replayed: true,
-        paidItemIds: [] as number[],
-        paidEmployeeIds: [] as number[],
-      };
+    if (run.status === "paid") {
+      if (allPayable.length === 0 && !selectedSet && clientRequestId == null) {
+        await verifyApprovalSnapshotIfPresentTx(tx, run);
+        await assertRunPenaltyAllocationsTx(tx, id);
+        await assertZeroNetPenaltySettlementTx(tx, run);
+        await assertSalaryRetry(
+          tx,
+          run,
+          method,
+          referenceNumber,
+          cardLastFour,
+          paymentYmd,
+          payment,
+        );
+        return {
+          replayed: true,
+          paidItemIds: [] as number[],
+          paidEmployeeIds: [] as number[],
+        };
+      }
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تم صرف هذا المسيّر بالكامل مسبقاً",
+          why: "المسيّر في حالة مدفوع بالكامل ولا يقبل طلب صرف جزئي أو معرّف طلب جديد",
+          doThis: "حدّث شاشة المسيّر للتحقق من حالة الدفع المحفوظة",
+        }),
+      });
+    }
+    if (selectedSet && payable.length === 0 && allPayable.length > 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا توجد التزامات قابلة للصرف في التحديد الحالي",
+          why: "جميع البنود المحددة ذات صافي صفري بينما توجد التزامات رواتب أخرى غير مسددة في المسيّر",
+          doThis: "اختر موظفاً واحداً على الأقل ذا صافي راتب مستحق أكبر من صفر",
+        }),
+      });
     }
     await verifyApprovalSnapshotIfPresentTx(tx, run);
     await assertRunPenaltyAllocationsTx(tx, id);
@@ -991,17 +1105,44 @@ export async function payRun(
       );
     }
     if (method === "CASH") {
+      const prelockedBranchSet = new Set(sortedBranchIds);
+      for (const branchId of Array.from(byBranch.keys())) {
+        if (!prelockedBranchSet.has(branchId)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تغيّرت فروع التزامات الصرف أثناء القفل",
+              why: `الفرع #${branchId} ظهر في التزامات الصرف بعد معاينة أقفال النقد`,
+              doThis: "حدّث شاشة المسيّر ثم أعد تنفيذ عملية الصرف من جديد",
+            }),
+          });
+        }
+      }
       if (cashBucket === "DRAWER") {
+        if (!prelockedDrawerSource && byBranch.size > 0) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: appErrorMessage({
+              what: "تغيّرت حالة التزامات الدرج أثناء القفل",
+              why: "أصبح للمسيّر التزامات نقدية موجبة لم تُقفل لها وردية الدرج في المعاينة",
+              doThis: "حدّث شاشة المسيّر واختر الوردية المفتوحة ثم أعد المحاولة",
+            }),
+          });
+        }
         for (const [branchId, amount] of Array.from(byBranch.entries()).sort(
           ([left], [right]) => left - right,
         )) {
-          await assertCashOutAvailable(tx, {
-            branchId,
-            shiftId: shiftRow!.id,
-            cashBucket: "DRAWER",
-            amount,
-            operation: "صرف صافي مسيّر الرواتب من الدرج",
-          });
+          await assertCashOutAvailable(
+            tx,
+            {
+              branchId,
+              shiftId: prelockedDrawerSource!.shiftId!,
+              cashBucket: "DRAWER",
+              amount,
+              operation: "صرف صافي مسيّر الرواتب من الدرج",
+            },
+            { prelockedSource: prelockedDrawerSource! },
+          );
         }
       } else {
         if (!approval && byBranch.size > 0) {
@@ -1221,11 +1362,6 @@ export async function payRun(
         .update(payrollRuns)
         .set({ status: "paid", paidAt: new Date(), paidBy: actor.userId })
         .where(eq(payrollRuns.id, id));
-    } else if (run.status === "paid") {
-      await tx
-        .update(payrollRuns)
-        .set({ status: "approved", paidAt: null, paidBy: null })
-        .where(eq(payrollRuns.id, id));
     }
 
     await recordZeroNetPenaltySettlementTx(tx, run, actor.userId);
@@ -1337,9 +1473,28 @@ export async function returnSalaryPaymentTx(
 ) {
   const returnedYmd = actualDate(input.returnedAt, "تاريخ إعادة الراتب");
   const reason = validateReturnReason(input.reason);
+  if (input.paymentMethod != null) {
+    assertNoStrayCashSourceFields(
+      supportedReceiptMethod(input.paymentMethod),
+      input.cashBucket,
+      input.shiftId,
+    );
+  } else if (input.cashBucket === "TREASURY" && input.shiftId != null) {
+    assertNoStrayCashSourceFields("CASH", input.cashBucket, input.shiftId);
+  }
   const prelockedCashBranchId = options?.prelockedCash?.branchId ?? null;
   const prelockedCashBucket = options?.prelockedCash?.cashBucket ?? null;
   const prelockedShiftId = options?.prelockedCash?.shiftId ?? null;
+
+  // Step 3: users FOR SHARE MUST precede FOR UPDATE locks on payrollAccountingEvents / payrollObligations / payrollRuns
+  if (!options?.prelockedActorVerified) {
+    await assertPayrollActiveOwnerChecker(
+      tx,
+      actor,
+      [],
+      "إعادة راتب مدفوع",
+    );
+  }
 
   const [original] = await tx
     .select({
@@ -1363,14 +1518,6 @@ export async function returnSalaryPaymentTx(
       code: "NOT_FOUND",
       message: "حدث دفع الراتب غير موجود.",
     });
-  }
-  if (!options?.prelockedActorVerified) {
-    await assertPayrollActiveOwnerChecker(
-      tx,
-      actor,
-      [original.event.createdBy],
-      "إعادة راتب مدفوع",
-    );
   }
   await verifyApprovalSnapshotIfPresentTx(tx, original.run);
   await assertRunPenaltyAllocationsTx(tx, Number(original.run.id));
@@ -1865,6 +2012,15 @@ export async function returnSalaryPayment(
 ) {
   actualDate(input.returnedAt, "تاريخ إعادة الراتب");
   validateReturnReason(input.reason);
+  if (input.paymentMethod != null) {
+    assertNoStrayCashSourceFields(
+      supportedReceiptMethod(input.paymentMethod),
+      input.cashBucket,
+      input.shiftId,
+    );
+  } else if (input.cashBucket === "TREASURY" && input.shiftId != null) {
+    assertNoStrayCashSourceFields("CASH", input.cashBucket, input.shiftId);
+  }
   return withTx(async (tx) => {
     const [returnPreview] = await tx
       .select({ id: payrollAccountingEvents.id })
@@ -1873,6 +2029,10 @@ export async function returnSalaryPayment(
       .limit(1);
     const [cashPreview] = await tx
       .select({
+        eventKind: payrollAccountingEvents.eventKind,
+        createdBy: payrollAccountingEvents.createdBy,
+        settlementEvidence: payrollAccountingEvents.settlementEvidence,
+        sourceHash: payrollAccountingEvents.sourceHash,
         paymentMethod: receipts.paymentMethod,
         amount: receipts.amount,
         cashBucket: receipts.cashBucket,
@@ -1887,22 +2047,63 @@ export async function returnSalaryPayment(
       )
       .where(eq(payrollAccountingEvents.id, input.accountingEventId))
       .limit(1);
+    if (!cashPreview || cashPreview.eventKind !== "SALARY_PAYMENT") {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "حدث دفع الراتب غير موجود",
+          why: `لا يوجد حدث صرف راتب صالح بالرقم #${input.accountingEventId}`,
+          doThis: "حدّث شاشة عمليات الاستحقاق واختر دفعة راتب قائمة لإعادتها",
+        }),
+      });
+    }
+    let previewSavedEv: SalarySettlementEvidence | null = null;
+    try {
+      previewSavedEv = readSalarySettlementEvidence(
+        cashPreview.settlementEvidence,
+        cashPreview.sourceHash,
+      );
+    } catch {
+      previewSavedEv = null;
+    }
     let prelockedCash: ReturnSalaryPaymentTxOptions["prelockedCash"] = null;
     const effectiveReturnMethod =
-      input.paymentMethod ?? cashPreview?.paymentMethod ?? null;
+      input.paymentMethod ??
+      previewSavedEv?.method ??
+      cashPreview.paymentMethod ??
+      null;
+    if (
+      effectiveReturnMethod === "CASH" ||
+      effectiveReturnMethod === "CARD" ||
+      effectiveReturnMethod === "TRANSFER" ||
+      effectiveReturnMethod === "WALLET"
+    ) {
+      assertNoStrayCashSourceFields(
+        effectiveReturnMethod,
+        input.cashBucket,
+        input.shiftId,
+      );
+    }
+    const previewPayoutAmt = money(
+      previewSavedEv?.actualPayout ?? cashPreview.amount ?? 0,
+    );
     if (
       !returnPreview &&
       effectiveReturnMethod === "CASH" &&
-      money(cashPreview?.amount ?? 0).gt(0)
+      previewPayoutAmt.gt(0)
     ) {
-      const prelockedCashBranchId = Number(cashPreview!.branchId);
+      const prelockedCashBranchId = Number(cashPreview.branchId);
       let prelockedCashBucket: "TREASURY" | "DRAWER";
       let prelockedShiftId: number | null;
-      const desiredBucket =
-        input.cashBucket ??
-        (cashPreview!.cashBucket === "DRAWER" ? "DRAWER" : "TREASURY");
+      const origBucket =
+        previewSavedEv?.cashBucket ??
+        (cashPreview.cashBucket === "DRAWER" ? "DRAWER" : "TREASURY");
+      const origShiftId =
+        previewSavedEv?.shiftId ??
+        (cashPreview.shiftId != null ? Number(cashPreview.shiftId) : null);
+      const desiredBucket = input.cashBucket ?? origBucket;
       if (desiredBucket === "DRAWER") {
-        const candidateShiftId = input.shiftId ?? cashPreview!.shiftId ?? null;
+        const candidateShiftId = input.shiftId ?? origShiftId;
         if (candidateShiftId == null) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
@@ -1930,6 +2131,9 @@ export async function returnSalaryPayment(
         prelockedCashBucket = "TREASURY";
         prelockedShiftId = null;
       }
+      // Step 1: monthCloseSequence + branches FOR UPDATE
+      await lockBranchMonthCloseGate(tx, prelockedCashBranchId);
+      // Step 2: Cash Source (shifts/branches FOR UPDATE -> cashDailyReconciliations FOR UPDATE)
       await lockMaterializedCashReceiptSourceForWrite(tx, {
         branchId: prelockedCashBranchId,
         shiftId: prelockedShiftId,
@@ -1944,6 +2148,16 @@ export async function returnSalaryPayment(
         shiftId: prelockedShiftId,
       };
     }
-    return returnSalaryPaymentTx(tx, input, actor, { prelockedCash });
+    // Step 3: users FOR SHARE BEFORE domain rows FOR UPDATE
+    await assertPayrollActiveOwnerChecker(
+      tx,
+      actor,
+      [cashPreview.createdBy],
+      "إعادة راتب مدفوع",
+    );
+    return returnSalaryPaymentTx(tx, input, actor, {
+      prelockedCash,
+      prelockedActorVerified: true,
+    });
   });
 }
