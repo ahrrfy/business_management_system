@@ -25,6 +25,8 @@ import {
 } from "../accounting/statutoryAccounting";
 import { baghdadToday, todayUtcDate } from "../businessDay";
 import * as spotBonusSvc from "../employeeSpotBonusService";
+import { getEmployeeStatement } from "../hr/employeeStatement";
+import { getMonthlyAttendanceReport } from "../hr/monthlyAttendanceReport";
 import { postEntry } from "../ledgerService";
 import { money, round2 } from "../money";
 import { periodAccrualDate } from "../payroll/helpers";
@@ -1579,21 +1581,33 @@ describe("Task 8: Separate spotBonus (snapshotVersion = 3), Lifecycle Restoratio
         employmentStatus: "active",
         attendanceExempt: true,
       },
+      {
+        id: 703,
+        branchId: BRANCH_MAIN,
+        firstName: "عمر",
+        lastName: "مسوّى",
+        payType: "monthly",
+        salary: "600000.00",
+        allowances: "0.00",
+        hireDate: "2025-01-01",
+        employmentStatus: "active",
+        attendanceExempt: true,
+      },
     ]);
 
-    // Revision 0: generate + approve (creates payrollObligations referencing both payrollItems IDs)
+    // Revision 0: generate + approve (creates payrollObligations referencing all 3 payrollItems IDs)
     const gen0 = await generatePayroll(testPeriod, HR_MANAGER);
     const runId = Number(gen0.id);
     await approveRun(runId, OWNER);
 
-    // Reopen run -> status = "draft", revisionNo = 1 (payrollObligations from rev 0 stay REVERSED with FK to item 702)
+    // Reopen run -> status = "draft", revisionNo = 1 (payrollObligations from rev 0 stay REVERSED with FK to items 702 & 703)
     await cancelRun(
       runId,
       OWNER,
-      "إعادة فتح لاستبعاد موظف منتهية خدمته قبل الشهر",
+      "إعادة فتح لاستبعاد موظف منتهية خدمته قبل الشهر وموظف مسوّى وسط الشهر",
     );
 
-    // Employee 702 is marked terminated prior to testPeriod
+    // Employee 702 is marked terminated prior to testPeriod; Employee 703 is terminated mid-month with settled termination wages
     await db()
       .update(s.employees)
       .set({
@@ -1602,6 +1616,20 @@ describe("Task 8: Separate spotBonus (snapshotVersion = 3), Lifecycle Restoratio
         terminationDate: priorMonthLastDay,
       })
       .where(eq(s.employees.id, 702));
+
+    const [term703Res] = await db().insert(s.employeeTerminations).values({
+      employeeId: 703,
+      terminationType: "استقالة",
+      lastDay: "2026-11-15",
+      earnedGrossWages: "300000.00",
+      settlement: "300000.00",
+      settlementPaymentMethod: "CASH",
+      settlementEvidenceNote: "تسوية منتصف تشرين الثاني للموظف 703",
+      zeroAmountsAttested: true,
+      status: "pending",
+      createdBy: HR_MANAGER.userId,
+    });
+    await completeTermination(Number(term703Res.insertId), OWNER);
 
     // Regenerate reopened draft run -> ONLY employee 701 belongs to revisionNo = 1!
     await generatePayroll(testPeriod, HR_MANAGER);
@@ -1648,5 +1676,36 @@ describe("Task 8: Separate spotBonus (snapshotVersion = 3), Lifecycle Restoratio
       clientRequestId: "fr1-reopen-departed-pay",
     });
     expect(payRes.status).toBe("paid");
+
+    // Fix Round 2: getEmployeeStatement & getMonthlyAttendanceReport MUST NOT resurrect demoted revisionNo=0 snapshots for 702 or 703!
+    const stmt702 = await getEmployeeStatement({
+      employeeId: 702,
+      period: testPeriod,
+    });
+    expect(stmt702!.payrollSnapshot).toBeNull();
+    expect(stmt702!.dueBasis).not.toBe("payrollSnapshot");
+    expect(stmt702!.amountDue).toBe("0.00");
+
+    const stmt703 = await getEmployeeStatement({
+      employeeId: 703,
+      period: testPeriod,
+    });
+    expect(stmt703!.payrollSnapshot).toBeNull();
+    expect(stmt703!.dueBasis).not.toBe("payrollSnapshot");
+    expect(stmt703!.amountDue).toBe("300000.00");
+
+    const monthlyReport = await getMonthlyAttendanceReport({
+      period: testPeriod,
+    });
+    expect(
+      monthlyReport.rows.find((r) => r.employeeId === 702),
+    ).toBeUndefined();
+    const row703 = monthlyReport.rows.find((r) => r.employeeId === 703)!;
+    expect(row703.frozen).toBe(false);
+    expect(row703.dueBasis).not.toBe("payrollSnapshot");
+    expect(row703.totalDue).toBe("300000.00");
+    const row701 = monthlyReport.rows.find((r) => r.employeeId === 701)!;
+    expect(row701.frozen).toBe(true);
+    expect(row701.dueBasis).toBe("payrollSnapshot");
   });
 });

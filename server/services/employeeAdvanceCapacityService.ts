@@ -527,6 +527,7 @@ export async function getEmployeeAdvanceCapacityTx(
     .where(
       and(
         eq(payrollItems.runId, Number(run?.id ?? 0)),
+        eq(payrollItems.revisionNo, Number(run?.revisionNo ?? 0)),
         eq(payrollItems.employeeId, options.employeeId),
       ),
     );

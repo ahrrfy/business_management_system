@@ -8,13 +8,14 @@
  * عن الكشف الفرديّ ولا عن المسيّر. قراءة صرفة لا تكتب شيئاً.
  * معالجة GAP-23: استعلامات جماعية (Bulk Queries) تلغي مشكلة N+1 بالكامل.
  * ========================================================================== */
-import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import {
   attendance,
   branches,
   employees,
   hrAttendanceSettings,
   leaveRequests,
+  payrollAccountingEvents,
   payrollItems,
   payrollRuns,
 } from "../../../drizzle/schema";
@@ -197,18 +198,32 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
     .where(and(eq(payrollRuns.period, p), inArray(payrollRuns.status, ["approved", "paid"])))
     .limit(1);
 
-  // استعلام 6: بنود المسيّر للشهر إن وجد
+  // استعلام 6: بنود المسيّر الفعّالة (مراجعة الرأس الحالية غير المعكوسة) للشهر إن وجد
   const allItems = run
     ? await db
         .select({
+          id: payrollItems.id,
           employeeId: payrollItems.employeeId,
           revisionNo: payrollItems.revisionNo,
           gross: payrollItems.gross,
           overtime: payrollItems.overtime,
         })
         .from(payrollItems)
-        .where(and(eq(payrollItems.runId, Number(run.id)), inArray(payrollItems.employeeId, employeeIds)))
-        .orderBy(desc(payrollItems.revisionNo))
+        .where(
+          and(
+            eq(payrollItems.runId, Number(run.id)),
+            eq(payrollItems.revisionNo, Number(run.revisionNo)),
+            inArray(payrollItems.employeeId, employeeIds),
+            sql`NOT EXISTS (
+              SELECT 1 FROM ${payrollAccountingEvents} rev
+              WHERE rev.\`runId\` = ${payrollItems.runId}
+                AND rev.\`revisionNo\` = ${payrollItems.revisionNo}
+                AND rev.\`payrollAccountingEventKind\` = 'ACCRUAL_REVERSAL'
+                AND rev.\`sourceKey\` = CONCAT('PAYROLL:ACCRUAL-REV:', ${payrollItems.runId}, ':', ${payrollItems.revisionNo}, ':', ${payrollItems.id})
+            )`,
+          ),
+        )
+        .orderBy(payrollItems.id)
     : [];
 
   // الفهرسة في الذاكرة (In-Memory Indexing)
@@ -229,13 +244,7 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
   const itemsByEmp = new Map<number, (typeof allItems)[number]>();
   if (run) {
     for (const it of allItems) {
-      const eid = Number(it.employeeId);
-      const existing = itemsByEmp.get(eid);
-      if (!existing) {
-        itemsByEmp.set(eid, it);
-      } else if (Number(it.revisionNo) === Number(run.revisionNo)) {
-        itemsByEmp.set(eid, it);
-      }
+      itemsByEmp.set(Number(it.employeeId), it);
     }
   }
 

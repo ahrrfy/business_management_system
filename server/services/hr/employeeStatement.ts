@@ -23,6 +23,7 @@ import {
   hrAttendanceSettings,
   leaveRequests,
   branches,
+  payrollAccountingEvents,
   payrollItems,
   payrollRuns,
 } from "../../../drizzle/schema";
@@ -169,12 +170,25 @@ async function loadPayrollSnapshot(
       note: payrollItems.note,
     })
     .from(payrollItems)
-    .where(and(eq(payrollItems.runId, Number(run.id)), eq(payrollItems.employeeId, employeeId)))
-    .orderBy(desc(payrollItems.revisionNo));
+    .where(
+      and(
+        eq(payrollItems.runId, Number(run.id)),
+        eq(payrollItems.revisionNo, Number(run.revisionNo)),
+        eq(payrollItems.employeeId, employeeId),
+        sql`NOT EXISTS (
+          SELECT 1 FROM ${payrollAccountingEvents} rev
+          WHERE rev.\`runId\` = ${payrollItems.runId}
+            AND rev.\`revisionNo\` = ${payrollItems.revisionNo}
+            AND rev.\`payrollAccountingEventKind\` = 'ACCRUAL_REVERSAL'
+            AND rev.\`sourceKey\` = CONCAT('PAYROLL:ACCRUAL-REV:', ${payrollItems.runId}, ':', ${payrollItems.revisionNo}, ':', ${payrollItems.id})
+        )`,
+      ),
+    )
+    .orderBy(desc(payrollItems.id));
   const items = options.lockFinancialInputs
     ? await itemQuery.for("share", { noWait: true })
     : await itemQuery;
-  const item = items.find((i) => Number(i.revisionNo) === Number(run.revisionNo)) ?? items[0];
+  const item = items[0] ?? null;
   // موظفٌ خارج المسيّر (عُيّن بعد اعتماده مثلاً) ⇒ لا لقطة له، والاشتقاق الحيّ هو الصحيح.
   if (!item) return { snapshot: null, hasDraftRun: false };
 

@@ -381,7 +381,11 @@ export const payrollRouter = router({
         }) });
         const candidates = await db.select({ id: payrollItems.id }).from(payrollItems)
           .innerJoin(payrollRuns, eq(payrollItems.runId, payrollRuns.id))
-          .where(and(eq(payrollItems.employeeId, Number(penalty.employeeId)), eq(payrollRuns.period, String(penalty.decisionDate).slice(0, 7))))
+          .where(and(
+            eq(payrollItems.employeeId, Number(penalty.employeeId)),
+            eq(payrollItems.revisionNo, payrollRuns.revisionNo),
+            eq(payrollRuns.period, String(penalty.decisionDate).slice(0, 7)),
+          ))
           .limit(2);
         if (candidates.length !== 1) throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
           what: "تعذّر تحديد بند الراتب التاريخي", why: "لا يوجد بند مطابق فريد للموظف وشهر القرار",
