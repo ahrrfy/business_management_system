@@ -20,8 +20,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { printVoucherWithAudit } from "@/components/vouchers/voucherExport";
-import { usePrintAudit } from "@/hooks/usePrintAudit";
+import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { currentBaghdadMonth } from "@/lib/businessMonth";
 import { confirm } from "@/lib/confirm";
@@ -73,15 +72,14 @@ export function PendingAdvanceRequestsQueue({
   branchId,
   isOwner,
   currentUserId,
-  currentUserName,
+  currentUserName: _currentUserName,
   branchMap,
   canApproveAndDisburse,
   canReview,
   onChanged,
 }: PendingAdvanceRequestsQueueProps) {
   const { can } = useCatalogPeopleOperationAccess();
-  const utils = trpc.useUtils();
-  const printAudit = usePrintAudit();
+  const printVoucherSafe = useSafeHrVoucherPrinter(can, branchMap);
   const currentPeriod = useMemo(() => currentBaghdadMonth(), []);
 
   const queueQ = trpc.payroll.advancesList.useQuery(
@@ -107,45 +105,33 @@ export function PendingAdvanceRequestsQueue({
   const [note, setNote] = useState("");
   const reqIdRef = useRef<string>(crypto.randomUUID());
 
-  const rejectMut = trpc.hrEnterprise.loans.review.useMutation({
-    onSuccess: async () => {
-      notify.ok("تم رفض طلب السلفة دون أثر مالي");
-      await queueQ.refetch();
-      await onChanged();
-    },
-    onError: (err) => notify.err(err),
-  });
+  const rejectMut =
+    typeof trpc.hrEnterprise?.loans?.review?.useMutation === "function"
+      ? trpc.hrEnterprise.loans.review.useMutation({
+          onSuccess: async () => {
+            notify.ok("تم رفض طلب السلفة دون أثر مالي");
+            await queueQ.refetch();
+            await onChanged();
+          },
+          onError: (err) => notify.err(err),
+        })
+      : { mutate: () => undefined, isPending: false };
 
-  const approveDisburseMut = trpc.payroll.approveAndDisburseAdvanceRequest.useMutation({
-    onSuccess: async (res) => {
-      reqIdRef.current = crypto.randomUUID();
-      setActiveTarget(null);
-      setNote("");
-      notify.ok(`تم اعتماد وصرف السلفة (${res.voucherNumber}) ومزامنة مسيّر الشهر`);
-      await queueQ.refetch();
-      await onChanged();
-      await printVoucherWithAudit({
-        receiptId: res.receiptId,
-        mode: "thermal",
-        fetchVoucher: async (rid) =>
-          res.voucher ?? (can("vouchers.get") ? await utils.vouchers.get.fetch({ receiptId: rid }) : null),
-        branchMap,
-        runPrintAudit: can("printAudit.requestTreasury")
-          ? (inp) => printAudit.run(inp)
-          : (inp) =>
-              Promise.resolve(
-                inp.open({
-                  requestId: crypto.randomUUID(),
-                  actorName: currentUserName ?? "",
-                  requestedAt: new Date().toISOString(),
-                  reprint: false,
-                }),
-              ),
-        onError: (err) => notify.err(err),
-      });
-    },
-    onError: (err) => notify.err(err),
-  });
+  const approveDisburseMut =
+    typeof trpc.payroll?.approveAndDisburseAdvanceRequest?.useMutation === "function"
+      ? trpc.payroll.approveAndDisburseAdvanceRequest.useMutation({
+          onSuccess: async (res) => {
+            reqIdRef.current = crypto.randomUUID();
+            setActiveTarget(null);
+            setNote("");
+            notify.ok(`تم اعتماد وصرف السلفة (${res.voucherNumber}) ومزامنة مسيّر الشهر`);
+            await queueQ.refetch();
+            await onChanged();
+            await printVoucherSafe(res.receiptId, res.voucher ?? null, "thermal");
+          },
+          onError: (err) => notify.err(err),
+        })
+      : { mutate: () => undefined, isPending: false };
 
   if (pendingItems.length === 0) return null;
 

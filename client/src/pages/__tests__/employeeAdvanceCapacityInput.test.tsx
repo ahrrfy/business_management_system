@@ -55,6 +55,7 @@ vi.mock("@/components/ui/AppSelect", () => ({
 }));
 vi.mock("@/components/data-table/DataTable", () => ({ DataTable: () => null }));
 vi.mock("@/components/hr/EmployeeAdvanceRepaymentPanel", () => ({ EmployeeAdvanceRepaymentPanel: () => null }));
+vi.mock("@/components/hr/PendingAdvanceRequestsQueue", () => ({ PendingAdvanceRequestsQueue: () => null }));
 vi.mock("@/components/list", () => ({
   ListToolbar: ({ add }: { add?: { label: string; onClick: () => void } }) => add ? <button onClick={add.onClick}>{add.label}</button> : null,
   FilterField: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
@@ -67,7 +68,7 @@ vi.mock("@/components/ui/dialog", () => {
 let root: Root;
 let host: HTMLDivElement;
 const button = (text: string) => Array.from(host.querySelectorAll("button")).find((node) => node.textContent?.includes(text))!;
-const limitText = () => Array.from(host.querySelectorAll("span")).find((node) => node.textContent?.startsWith("الحد المتاح"))?.nextElementSibling?.textContent;
+const limitText = () => Array.from(host.querySelectorAll("span")).find((node) => node.textContent?.startsWith("حد السلفة الشهرية المتاح"))?.nextElementSibling?.textContent;
 const typeAmount = async (field: HTMLInputElement, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
   field.dispatchEvent(new Event("input", { bubbles: true }));
@@ -95,6 +96,8 @@ describe("EmployeeAdvances capacity money", () => {
     await act(async () => button("منح سلفة").click());
     const employee = host.querySelector<HTMLSelectElement>("#adv-emp")!;
     await act(async () => { employee.value = "7"; employee.dispatchEvent(new Event("change", { bubbles: true })); });
+    const execMode = host.querySelector<HTMLSelectElement>("#adv-exec-mode")!;
+    await act(async () => { execMode.value = "REQUEST_ONLY"; execMode.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(limitText()).toBe("414,108.21");
     const amount = host.querySelector<HTMLInputElement>("#adv-amount")!;
     await typeAmount(amount, ".");
@@ -104,9 +107,9 @@ describe("EmployeeAdvances capacity money", () => {
     await act(async () => root.render(<EmployeeAdvances />));
     expect(limitText()).toBe("1.5");
     await typeAmount(amount, "1");
-    expect(button("تسجيل طلب السلفة").hasAttribute("disabled")).toBe(false);
+    expect(button("تسجيل الطلب").hasAttribute("disabled")).toBe(false);
     await typeAmount(amount, "2");
-    expect(button("تسجيل طلب السلفة").hasAttribute("disabled")).toBe(true);
+    expect(button("تسجيل الطلب").hasAttribute("disabled")).toBe(true);
     expect(state.mutate).not.toHaveBeenCalled();
   });
 });

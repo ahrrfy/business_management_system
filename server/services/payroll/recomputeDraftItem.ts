@@ -453,51 +453,42 @@ export async function recomputeDraftPayrollItemTx(
   const attendancePayOn = Boolean(attSettingsRow?.attendancePayEnabled);
 
   // Step 6: payrollRuns(id ASC) FOR UPDATE -> ALL payrollItems(runId ASC, id ASC) FOR UPDATE
-  const candidateRows = await tx
-    .selectDistinct({ id: payrollRuns.id })
+  const matchingDraftRuns = await tx
+    .select({ id: payrollRuns.id })
     .from(payrollRuns)
-    .innerJoin(
-      payrollItems,
-      and(
-        eq(payrollItems.runId, payrollRuns.id),
-        eq(payrollItems.employeeId, employeeId),
-      ),
-    )
     .where(
       and(
         eq(payrollRuns.status, "draft"),
         input.runId != null ? eq(payrollRuns.id, input.runId) : undefined,
         input.period != null ? eq(payrollRuns.period, input.period) : undefined,
-        input.itemId != null ? eq(payrollItems.id, input.itemId) : undefined,
       ),
     )
     .orderBy(asc(payrollRuns.id));
 
-  const fallbackDraftRows =
-    candidateRows.length === 0 &&
-    input.itemId == null &&
-    (input.runId != null || input.period != null)
-      ? await tx
-          .select({ id: payrollRuns.id })
-          .from(payrollRuns)
-          .where(
-            and(
-              eq(payrollRuns.status, "draft"),
-              input.runId != null ? eq(payrollRuns.id, input.runId) : undefined,
-              input.period != null
-                ? eq(payrollRuns.period, input.period)
-                : undefined,
-            ),
-          )
-          .orderBy(asc(payrollRuns.id))
-      : [];
+  if (matchingDraftRuns.length === 0) {
+    return { updated: false, items: [] };
+  }
 
-  const candidateRunIds = Array.from(
-    new Set([
-      ...candidateRows.map((r) => Number(r.id)),
-      ...fallbackDraftRows.map((r) => Number(r.id)),
-    ]),
-  ).sort((a, b) => a - b);
+  const matchingDraftRunIds = matchingDraftRuns.map((r) => Number(r.id));
+  const empItemRows = await tx
+    .select({ runId: payrollItems.runId })
+    .from(payrollItems)
+    .where(
+      and(
+        eq(payrollItems.employeeId, employeeId),
+        inArray(payrollItems.runId, matchingDraftRunIds),
+        input.itemId != null ? eq(payrollItems.id, input.itemId) : undefined,
+      ),
+    );
+
+  const candidateRunIds =
+    empItemRows.length > 0
+      ? Array.from(new Set(empItemRows.map((r) => Number(r.runId)))).sort(
+          (a, b) => a - b,
+        )
+      : input.itemId == null && (input.runId != null || input.period != null)
+        ? matchingDraftRunIds
+        : [];
 
   if (candidateRunIds.length === 0) {
     return { updated: false, items: [] };

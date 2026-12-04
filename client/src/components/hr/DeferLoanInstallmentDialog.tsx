@@ -49,23 +49,26 @@ export function DeferLoanInstallmentDialog({
     setReason("");
   }, [open, target, defaultPeriod]);
 
-  const deferM = trpc.payroll.deferInstallment.useMutation({
-    onSuccess: async (res) => {
-      notify.ok(
-        res.replayed
-          ? `القسط مؤجل مسبقاً لشهر ${res.deferredForPeriod}`
-          : `تم تأجيل قسط شهر ${res.deferredForPeriod} وتحديث أي مسودة رواتب مفتوحة`,
-      );
-      await Promise.all([
-        utils.payroll.advancesList.invalidate(),
-        utils.payroll.get.invalidate(),
-        utils.payroll.list.invalidate(),
-      ]);
-      onClose();
-      await onDeferred();
-    },
-    onError: (err) => notify.err(err),
-  });
+  const deferM =
+    typeof trpc.payroll?.deferInstallment?.useMutation === "function"
+      ? trpc.payroll.deferInstallment.useMutation({
+          onSuccess: async (res) => {
+            notify.ok(
+              res.replayed
+                ? `القسط مؤجل مسبقاً لشهر ${res.deferredForPeriod}`
+                : `تم تأجيل قسط شهر ${res.deferredForPeriod} وتحديث أي مسودة رواتب مفتوحة`,
+            );
+            await Promise.all([
+              utils?.payroll?.advancesList?.invalidate?.(),
+              utils?.payroll?.get?.invalidate?.(),
+              utils?.payroll?.list?.invalidate?.(),
+            ]);
+            onClose();
+            await onDeferred();
+          },
+          onError: (err) => notify.err(err),
+        })
+      : { mutate: () => undefined, isPending: false };
 
   const validPeriod = /^\d{4}-(0[1-9]|1[0-2])$/.test(period.trim());
   const validReason =

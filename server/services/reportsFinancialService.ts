@@ -374,14 +374,14 @@ export async function plSnapshot(
         CAST(COALESCE(SUM(CASE WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'FULFILLMENT_CHARGE_COST:%' THEN ae.cost ELSE 0 END), 0) AS CHAR) AS fulfillmentExternalCost,
         CAST(COALESCE(SUM(CASE
           WHEN ae.entryType = 'ADJUST' AND (
-            ae.postingProfile = 'ADJUST_CUSTODY_RECOVERY'
-            OR (ae.postingProfile IS NULL AND (ae.dedupeKey LIKE 'CUSTODY_LOSS:%' OR ae.dedupeKey LIKE 'EXPIRED_ADVANCE_RECOVERY:%'))
-            OR (ae.postingProfile IS NULL AND ae.dedupeKey IS NULL AND (ae.notes LIKE 'تعويض عهدة %' OR ae.notes LIKE 'إثبات ذمة سلفة منتهية الشهر %'))
+            ae.dedupeKey LIKE 'CUSTODY_LOSS:%'
+            OR ae.dedupeKey LIKE 'EXPIRED_ADVANCE_RECOVERY:%'
+            OR (ae.dedupeKey IS NULL AND (ae.notes LIKE 'تعويض عهدة %' OR ae.notes LIKE 'إثبات ذمة سلفة منتهية الشهر %'))
           ) THEN ABS(ae.amount)
           WHEN ae.entryType = 'ADJUST' AND (
-            ae.postingProfile = 'ADJUST_CUSTODY_RECOVERY_REVERSAL'
-            OR (ae.postingProfile IS NULL AND (ae.dedupeKey LIKE 'CUSTODY_LOSS_WAIVER:%' OR ae.dedupeKey LIKE 'EXPIRED_ADVANCE_RECOVERY_WAIVER:%'))
-            OR (ae.postingProfile IS NULL AND ae.dedupeKey IS NULL AND (ae.notes LIKE 'إعفاء تعويض عهدة %' OR ae.notes LIKE 'إلغاء تسوية سلفة منتهية %'))
+            ae.dedupeKey LIKE 'CUSTODY_LOSS_WAIVER:%'
+            OR ae.dedupeKey LIKE 'EXPIRED_ADVANCE_RECOVERY_WAIVER:%'
+            OR (ae.dedupeKey IS NULL AND (ae.notes LIKE 'إعفاء تعويض عهدة %' OR ae.notes LIKE 'إلغاء تسوية سلفة منتهية %'))
           ) THEN -ABS(ae.amount)
           ELSE 0 END), 0) AS CHAR) AS custodyRecoveryNetRevenue,
         CAST(COALESCE(SUM(CASE
@@ -499,8 +499,8 @@ export async function plSnapshot(
           WHEN ae.entryType = 'PAYMENT_IN' THEN -ae.amount
           ELSE ae.amount
         END), 0) AS CHAR) AS amount
-        FROM cashVarianceCases cvc
-        INNER JOIN cashVarianceCaseEvents cve ON cvc.id = cve.caseId
+        FROM cashVarianceCaseEvents cve
+        INNER JOIN cashVarianceCases cvc ON cvc.id = cve.caseId
         INNER JOIN accountingEntries ae ON ae.id = cve.accountingEntryId
         WHERE cve.cashVarianceEventType = 'APPROVED'
           AND cve.cashVarianceCounterAccountRole = 'LOSSES'
@@ -511,28 +511,28 @@ export async function plSnapshot(
       db.execute(sql`
         SELECT CAST(COALESCE(SUM(
           CASE
-            WHEN pae.payrollAccountingEventKind = 'SALARY_PAYMENT' THEN
+            WHEN prnd.payrollAccountingEventKind = 'SALARY_PAYMENT' THEN
               COALESCE(
-                CAST(JSON_UNQUOTE(JSON_EXTRACT(pae.settlementEvidence, '$.signedDifference')) AS DECIMAL(15,2)),
+                CAST(JSON_UNQUOTE(JSON_EXTRACT(prnd.settlementEvidence, '$.signedDifference')) AS DECIMAL(15,2)),
                 ae.amount - COALESCE((
                   SELECT SUM(poa.amount) FROM payrollObligationAllocations poa
-                  WHERE poa.accountingEventId = pae.id AND poa.payrollAllocationDirection = 'APPLY'
+                  WHERE poa.accountingEventId = prnd.id AND poa.payrollAllocationDirection = 'APPLY'
                 ), ae.amount)
               )
-            WHEN pae.payrollAccountingEventKind = 'SALARY_PAYMENT_RETURN' THEN
+            WHEN prnd.payrollAccountingEventKind = 'SALARY_PAYMENT_RETURN' THEN
               -COALESCE(
-                CAST(JSON_UNQUOTE(JSON_EXTRACT(pae.settlementEvidence, '$.signedDifference')) AS DECIMAL(15,2)),
+                CAST(JSON_UNQUOTE(JSON_EXTRACT(prnd.settlementEvidence, '$.signedDifference')) AS DECIMAL(15,2)),
                 ae.amount - COALESCE((
                   SELECT SUM(poa.amount) FROM payrollObligationAllocations poa
-                  WHERE poa.accountingEventId = pae.id AND poa.payrollAllocationDirection = 'REVERSE'
+                  WHERE poa.accountingEventId = prnd.id AND poa.payrollAllocationDirection = 'REVERSE'
                 ), ae.amount)
               )
             ELSE 0
           END
         ), 0) AS CHAR) AS amount
-        FROM payrollAccountingEvents pae
-        INNER JOIN accountingEntries ae ON ae.id = pae.accountingEntryId
-        WHERE pae.payrollAccountingEventKind IN ('SALARY_PAYMENT', 'SALARY_PAYMENT_RETURN')
+        FROM payrollAccountingEvents prnd
+        INNER JOIN accountingEntries ae ON ae.id = prnd.accountingEntryId
+        WHERE prnd.payrollAccountingEventKind IN ('SALARY_PAYMENT', 'SALARY_PAYMENT_RETURN')
           AND ae.entryDate >= ${from} AND ae.entryDate <= ${to}
           ${branchAe}
       `),

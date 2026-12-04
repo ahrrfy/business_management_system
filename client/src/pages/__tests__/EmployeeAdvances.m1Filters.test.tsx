@@ -156,6 +156,9 @@ vi.mock("@/components/ui/dialog", () => {
     }),
   };
 });
+vi.mock("@/components/hr/PendingAdvanceRequestsQueue", () => ({
+  PendingAdvanceRequestsQueue: () => null,
+}));
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
