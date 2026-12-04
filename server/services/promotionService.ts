@@ -895,13 +895,10 @@ export async function createTermination(
     });
   }
   const effectivePaymentMethod = input.paymentMethod ?? "CASH";
-  const effectivePaymentReference =
-    effectivePaymentMethod === "CARD"
-      ? (input.cardLastFour?.trim() || input.paymentReference)
-      : input.paymentReference;
   const payment = assertTerminationPaymentMethod(
     effectivePaymentMethod,
-    effectivePaymentReference,
+    input.paymentReference,
+    input.cardLastFour,
   );
   const waiverReason =
     input.excessDebtWaiverReason?.trim() || input.waiverReason?.trim() || null;
@@ -981,6 +978,16 @@ export async function createTermination(
             what: "معالجة فائض ديون نهاية الخدمة محصورة بالمالك النشط",
             why: "تتجاوز ديون الموظف المفتوحة إجمالي مستحقات المخالصة، وقرار إبقاء الذمة أو إعفائها يتطلب صلاحية المالك النشط",
             doThis: "اطلب من مالك النظام النشط تسجيل واعتماد مخالصة نهاية الخدمة",
+          }),
+        });
+      }
+      if (!totalClassifiedDebts.gt(breakdown.netAbsorbableEntitlements)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "لا يوجد فائض دين فوق إجمالي مستحقات المخالصة",
+            why: `إجمالي السلف والعقوبات المفتوحة (${toDbMoney(totalClassifiedDebts)} د.ع) لا يتجاوز صافي المستحقات القابلة للمقاصة (${toDbMoney(breakdown.netAbsorbableEntitlements)} د.ع)`,
+            doThis: "أزل خيار معالجة فائض الدين وأدخل مبالغ الاسترداد المطلوبة ضمن مستحقات المخالصة",
           }),
         });
       }
@@ -1116,7 +1123,7 @@ export async function createTermination(
       settlementPaymentMethod: payment.method,
       settlementCashBucket: effectiveCashBucket,
       settlementShiftId: effectiveShiftId,
-      settlementPaymentReference: payment.referenceNumber,
+      settlementPaymentReference: payment.storedReference,
       excessDebtHandling: requestedExcessHandling,
       reason: input.reason?.trim() || null,
       status: "pending",
@@ -1939,7 +1946,7 @@ export async function completeTerminationTx(
       counterpartyName: fullEmployeeName(emp),
       description: `تسوية نهاية خدمة — ${t.terminationType}`,
       referenceNumber: `TERM-SETTLEMENT-${id}-A1`,
-      cardLastFour: payment.method === "CARD" ? payment.referenceNumber : null,
+      cardLastFour: payment.cardLastFour,
       voucherDate: baghdadToday(),
       clientRequestId: `termination-settlement-${id}`,
     }, { ...actor, branchId }, {
@@ -1949,7 +1956,7 @@ export async function completeTerminationTx(
       expectedAmount: toDbMoney(settlement),
       attempt: 1,
       originReturnEventId: null,
-      paymentEvidenceReference: payment.referenceNumber,
+      paymentEvidenceReference: payment.storedReference,
       settlementSnapshotHash: recognition.snapshotHash,
       obligationId: Number(recognition.obligationId),
       cashBucket: effectiveCashBucket,

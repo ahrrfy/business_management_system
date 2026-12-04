@@ -290,9 +290,7 @@ export default function Promotions() {
       cashBucket: tPaymentRail.paymentMethod === "CASH" ? tPaymentRail.cashBucket : null,
       shiftId: tPaymentRail.paymentMethod === "CASH" && tPaymentRail.cashBucket === "DRAWER" ? tPaymentRail.shiftId : null,
       cardLastFour: tPaymentRail.paymentMethod === "CARD" && tPaymentRail.cardLastFour.trim() ? tPaymentRail.cardLastFour.trim() : undefined,
-      paymentReference: tPaymentRail.paymentMethod === "CARD"
-        ? (tPaymentRail.cardLastFour.trim() || tPaymentRail.referenceNumber.trim() || undefined)
-        : (tPaymentRail.referenceNumber.trim() || undefined),
+      paymentReference: tPaymentRail.referenceNumber.trim() || undefined,
       excessDebtHandling: tExcessDebtHandling || undefined,
       excessDebtWaiverReason: tExcessDebtHandling === "WRITE_OFF_WITH_WAIVER" ? tExcessDebtWaiverReason.trim() : undefined,
       settlementEvidenceNote: tEvidenceNote.trim(),
@@ -502,7 +500,7 @@ export default function Promotions() {
                   mode: "reissue",
                 }),
               }] : []),
-              ...(t.status === "completed" && t.recognizedAt && t.recognitionEventId && !terminationPaymentIsOutstanding(t) && !t.recognitionReversedAt ? [{
+              ...(t.status === "completed" && t.recognizedAt && (t.recognitionEventId || D(t.excessDebtWaivedAmount ?? 0).gt(0)) && !terminationPaymentIsOutstanding(t) && !t.recognitionReversedAt ? [{
                 key: "reverse-recognition",
                 kind: "reverse" as const,
                 label: "عكس إثبات الاستحقاق",

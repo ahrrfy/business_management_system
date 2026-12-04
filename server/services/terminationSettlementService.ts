@@ -230,10 +230,18 @@ export function normalizeTerminationBreakdown(
   };
 }
 
+const CARD_EVIDENCE_COMBO_RE = /^(.*)\|CARD4:(\d{4})$/;
+
 export function assertTerminationPaymentMethod(
   method: string | null | undefined,
   referenceNumber?: string | null,
-): { method: PayrollPaymentMethod; referenceNumber: string | null } {
+  cardLastFour?: string | null,
+): {
+  method: PayrollPaymentMethod;
+  referenceNumber: string | null;
+  cardLastFour: string | null;
+  storedReference: string | null;
+} {
   if (
     method !== "CASH" &&
     method !== "CARD" &&
@@ -242,20 +250,68 @@ export function assertTerminationPaymentMethod(
   ) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "طريقة دفع التسوية غير صالحة." });
   }
+  if (method === "CASH") {
+    return {
+      method,
+      referenceNumber: null,
+      cardLastFour: null,
+      storedReference: null,
+    };
+  }
+  if (method === "CARD") {
+    const rawRef = referenceNumber?.trim() || null;
+    const explicitLast4 = cardLastFour?.trim() || null;
+    if (explicitLast4 != null && !/^\d{4}$/.test(explicitLast4)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "مرجع البطاقة يجب أن يكون آخر أربعة أرقام منها.",
+      });
+    }
+    let parsedRef: string | null = null;
+    let parsedLast4: string | null = explicitLast4;
+    if (!explicitLast4 && rawRef) {
+      const combo = rawRef.match(CARD_EVIDENCE_COMBO_RE);
+      if (combo) {
+        parsedRef = combo[1]?.trim() || null;
+        parsedLast4 = combo[2] ?? null;
+      } else if (/^\d{4}$/.test(rawRef)) {
+        parsedLast4 = rawRef;
+      } else {
+        parsedRef = rawRef;
+      }
+    } else {
+      parsedRef = rawRef;
+    }
+    if (!parsedLast4 && !parsedRef) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "رقم مرجع التحويل/البطاقة/المحفظة إلزامي للتسوية غير النقدية.",
+      });
+    }
+    const storedReference =
+      parsedRef && parsedLast4
+        ? `${parsedRef}|CARD4:${parsedLast4}`
+        : (parsedLast4 ?? parsedRef);
+    return {
+      method,
+      referenceNumber: parsedRef,
+      cardLastFour: parsedLast4,
+      storedReference,
+    };
+  }
   const reference = referenceNumber?.trim() || null;
-  if (method !== "CASH" && !reference) {
+  if (!reference) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "رقم مرجع التحويل/البطاقة/المحفظة إلزامي للتسوية غير النقدية.",
     });
   }
-  if (method === "CARD" && !/^\d{4}$/.test(reference ?? "")) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "مرجع البطاقة يجب أن يكون آخر أربعة أرقام منها.",
-    });
-  }
-  return { method, referenceNumber: reference };
+  return {
+    method,
+    referenceNumber: reference,
+    cardLastFour: null,
+    storedReference: reference,
+  };
 }
 
 function roleComponents(
@@ -326,6 +382,15 @@ function terminationRecognitionPosting(input: {
         .filter(([, value]) => money(value).gt(0))
         .map(([role, value]) => creditLine(role as AccountRole, value)),
     );
+  if (lines.length === 0) {
+    const emptySource: PostingSourceComponents = {};
+    return {
+      amount: money(0),
+      revenue: money(0),
+      source: emptySource,
+      intent: createPostingIntent("ADJUST_EOS_SETTLEMENT_ZERO", "ADJUST", []),
+    } as const;
+  }
   const profile = input.reverse
     ? "ADJUST_EOS_SETTLEMENT_REVERSAL"
     : "ADJUST_EOS_SETTLEMENT";
@@ -564,6 +629,16 @@ export async function recognizeTerminationSettlementTx(
           what: "تجاوز الديون لإجمالي مستحقات المخالصة يتطلب مالكاً نشطاً",
           why: "معالجة فائض ديون الموظف فوق إجمالي مستحقات نهاية الخدمة (إبقاء ذمة أو إعفاء) محصورة بمالك النظام النشط",
           doThis: "اطلب من مالك النظام النشط تحديد قرار معالجة فائض الدين واعتماد المخالصة",
+        }),
+      });
+    }
+    if (!totalClassifiedDebts.gt(input.breakdown.netAbsorbableEntitlements)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يوجد فائض دين فوق إجمالي مستحقات المخالصة",
+          why: `إجمالي السلف والعقوبات المفتوحة (${toDbMoney(totalClassifiedDebts)} د.ع) لا يتجاوز صافي المستحقات القابلة للمقاصة (${toDbMoney(input.breakdown.netAbsorbableEntitlements)} د.ع)`,
+          doThis: "أزل خيار معالجة فائض الدين وأدخل مبالغ الاسترداد المطلوبة ضمن مستحقات المخالصة",
         }),
       });
     }
@@ -933,7 +1008,8 @@ export async function recognizeTerminationSettlementTx(
     input.breakdown.employeeSocialSecurity.gt(0) ||
     input.breakdown.total.gt(0) ||
     input.breakdown.eosBenefit.gt(0) ||
-    provisionAvailable.gt(0);
+    provisionAvailable.gt(0) ||
+    effectiveExcessHandling === "WRITE_OFF_WITH_WAIVER";
   if (hasRecognitionEffect) {
     // Clear each historical branch's provision in that same branch and move
     // it through inter-branch clearing. Its event owns only that branch's EOS
@@ -1565,21 +1641,10 @@ export async function reverseTerminationPayment(
   if (reason.length < 5) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "سبب عكس الصرف التفصيلي إلزامي." });
   }
-  const effectiveCardLast4 =
-    input.paymentMethod === "CARD"
-      ? (input.cardLastFour?.trim() ||
-          (input.referenceNumber?.trim() &&
-          /^\d{4}$/.test(input.referenceNumber.trim())
-            ? input.referenceNumber.trim()
-            : null))
-      : null;
-  const effectiveReferenceInput =
-    input.paymentMethod === "CARD"
-      ? (effectiveCardLast4 ?? input.referenceNumber)
-      : input.referenceNumber;
   const evidence = assertTerminationPaymentMethod(
     input.paymentMethod,
-    effectiveReferenceInput,
+    input.referenceNumber,
+    input.cardLastFour,
   );
   const effectiveCashBucket =
     evidence.method === "CASH"
@@ -1637,8 +1702,8 @@ export async function reverseTerminationPayment(
           paymentMethod: evidence.method,
           cashBucket: effectiveCashBucket,
           shiftId: effectiveCashBucket === "DRAWER" ? (input.shiftId ?? null) : null,
-          referenceNumber: input.referenceNumber?.trim() || evidence.referenceNumber,
-          cardLastFour: effectiveCardLast4,
+          referenceNumber: evidence.referenceNumber,
+          cardLastFour: evidence.cardLastFour,
           allowAnyOpenBranchShiftForOwner: true,
           operation: "عكس صرف تسوية نهاية الخدمة",
           deferLiveCashCheck: true,
@@ -1737,7 +1802,7 @@ export async function reverseTerminationPayment(
               effectiveCashBucket === "DRAWER"
                 ? (input.shiftId ?? (returnReceipt.shiftId != null ? Number(returnReceipt.shiftId) : null))
                 : null,
-            referenceNumber: evidence.referenceNumber,
+            referenceNumber: evidence.storedReference,
             reversalDate,
             reason,
           }),
@@ -1826,7 +1891,7 @@ export async function reverseTerminationPayment(
       amount: toDbMoney(amount),
       paymentMethod: resolvedRail.paymentMethod,
       referenceNumber:
-        evidence.referenceNumber ?? `TERM-RETURN-${terminationId}`,
+        resolvedRail.referenceNumber ?? `TERM-RETURN-${terminationId}`,
       cardLastFour: resolvedRail.cardLastFour,
       status: "COMPLETED",
       approvalStatus: "APPROVED",
@@ -1853,7 +1918,7 @@ export async function reverseTerminationPayment(
       paymentMethod: resolvedRail.paymentMethod,
       cashBucket: resolvedRail.cashBucket,
       shiftId: resolvedRail.shiftId,
-      referenceNumber: evidence.referenceNumber,
+      referenceNumber: evidence.storedReference,
       reversalDate,
       reason,
     });
@@ -2108,7 +2173,7 @@ export async function reissueTerminationPayment(
         referenceNumber: originReturnEventId == null
           ? `TERM-SETTLEMENT-${terminationId}-A${attempt}`
           : `TERM-SETTLEMENT-${terminationId}-REPAY-${originReturnEventId}-A${attempt}`,
-        cardLastFour: payment.method === "CARD" ? payment.referenceNumber : null,
+        cardLastFour: payment.cardLastFour,
         voucherDate: baghdadToday(),
         clientRequestId: terminationReissueClientRequestId(
           terminationId,
@@ -2124,7 +2189,7 @@ export async function reissueTerminationPayment(
         expectedAmount: toDbMoney(obligation.remainingAmount),
         attempt,
         originReturnEventId,
-        paymentEvidenceReference: payment.referenceNumber,
+        paymentEvidenceReference: payment.storedReference,
         settlementSnapshotHash: termination.settlementSnapshotHash,
         obligationId: Number(obligation.id),
         cashBucket:
@@ -2352,14 +2417,6 @@ export async function reverseTerminationRecognition(
     if ((total.gt(0) || provisionAvailable.gt(0)) && !mainRecognitionEvent) {
       throw new TRPCError({ code: "CONFLICT", message: "حدث إثبات الاستحقاق مفقود." });
     }
-    if (!mainRecognitionEvent) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "لا يحمل الإجراء أثراً مالياً يمكن عكسه.",
-      });
-    }
-    const occurredAt = new Date(mainRecognitionEvent.occurredAt);
-    await assertPeriodOpen(tx, occurredAt);
 
     // Read optional waiver & leave-deduction audit records before locking subledgers.
     const termAuditRows = await tx
@@ -2422,6 +2479,23 @@ export async function reverseTerminationRecognition(
         ? leaveAudit.deductedLeaveDays
         : 0,
     );
+    const hasWaiverEffect =
+      termination.excessDebtHandling === "WRITE_OFF_WITH_WAIVER" ||
+      money(termination.excessDebtWaivedAmount ?? 0).gt(0) ||
+      waivedAdvances.length > 0 ||
+      waivedPenalties.length > 0;
+    if (!mainRecognitionEvent && !hasWaiverEffect && deductedLeaveDays.lte(0)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "لا يحمل الإجراء أثراً مالياً يمكن عكسه.",
+      });
+    }
+    const occurredAt = mainRecognitionEvent
+      ? new Date(mainRecognitionEvent.occurredAt)
+      : termination.recognizedAt
+        ? new Date(termination.recognizedAt)
+        : new Date(`${String(termination.lastDay).slice(0, 10)}T12:00:00.000Z`);
+    await assertPeriodOpen(tx, occurredAt);
 
     // Discover the immutable APPLY rows without locking their ledger first.
     // Every advance consumer/canceller must lock employeeAdvances (ascending
@@ -2572,8 +2646,9 @@ export async function reverseTerminationRecognition(
       advanceApplications
         .filter(
           (application) =>
+            mainRecognitionEvent != null &&
             Number(application.accountingEventId) ===
-            Number(mainRecognitionEvent.id),
+              Number(mainRecognitionEvent.id),
         )
         .reduce(
           (sum, application) => sum.plus(money(application.amount)),
@@ -2623,7 +2698,9 @@ export async function reverseTerminationRecognition(
           money(0),
         ),
       );
-      const isMain = Number(originalEvent.id) === Number(mainRecognitionEvent.id);
+      const isMain =
+        mainRecognitionEvent != null &&
+        Number(originalEvent.id) === Number(mainRecognitionEvent.id);
       const posting = isMain
         ? terminationRecognitionPosting({
             shortTermExpense,
@@ -2773,6 +2850,80 @@ export async function reverseTerminationRecognition(
         .set({ remainingAmount: "0.00", status: "REVERSED" })
         .where(eq(payrollObligations.terminationId, terminationId));
     }
+    if (reversalEventId == null) {
+      const [empBranchRow] = await tx
+        .select({ branchId: employees.branchId })
+        .from(employees)
+        .where(eq(employees.id, Number(termination.employeeId)))
+        .limit(1);
+      const fallbackBranchId = Number(
+        waivedAdvances[0]?.branchId ?? empBranchRow?.branchId ?? 1,
+      );
+      const memoPosting = terminationRecognitionPosting({
+        shortTermExpense: money(0),
+        nonAdvanceOffset: money(0),
+        localAdvanceRecovery: money(0),
+        transferredAdvanceRecovery: money(0),
+        incomeTax: money(0),
+        employeeSocialSecurity: money(0),
+        employerSocialSecurity: money(0),
+        total: money(0),
+        localProvision: money(0),
+        transferredProvision: money(0),
+        provisionShortfall: money(0),
+        provisionRelease: money(0),
+        reverse: true,
+      });
+      const memoAccrualEvent = await postPayrollAccountingEvent(tx, {
+        terminationId,
+        obligationId: null,
+        branchId: fallbackBranchId,
+        revisionNo: 0,
+        eventKind: "EOS_SETTLEMENT",
+        sourceKey: `TERMINATION:ACCRUAL:${terminationId}`,
+        sourceHashPayload: {
+          version: 1,
+          kind: "TERMINATION_ACCRUAL_MEMO",
+          terminationId,
+          settlementSnapshotHash: termination.settlementSnapshotHash,
+        },
+        occurredAt,
+        actorUserId: Number(termination.recognizedBy ?? actor.userId),
+        entryType: "ADJUST",
+        amount: money(0),
+        revenue: money(0),
+        postingIntent: memoPosting.intent,
+        postingSourceComponents: memoPosting.source,
+        notes: `مذكرة إثبات مخالصة نهاية خدمة صفرية #${terminationId}`,
+      });
+      const memoRevEvent = await postPayrollAccountingEvent(tx, {
+        terminationId,
+        obligationId: null,
+        branchId: fallbackBranchId,
+        revisionNo: 0,
+        eventKind: "EOS_SETTLEMENT_REVERSAL",
+        reversalOfId: memoAccrualEvent.eventId,
+        sourceKey: `TERMINATION:ACCRUAL_REVERSAL:${terminationId}`,
+        sourceHashPayload: {
+          version: 1,
+          kind: "TERMINATION_ACCRUAL_REVERSAL",
+          terminationId,
+          recognitionEventId: memoAccrualEvent.eventId,
+          settlementSnapshotHash: termination.settlementSnapshotHash,
+          amount: "0.00",
+          reason,
+        },
+        occurredAt,
+        actorUserId: actor.userId,
+        entryType: "ADJUST",
+        amount: money(0),
+        revenue: money(0),
+        postingIntent: memoPosting.intent,
+        postingSourceComponents: memoPosting.source,
+        notes: `عكس إعفاء ذمة مخالصة نهاية خدمة صفرية #${terminationId} — ${reason}`,
+      });
+      reversalEventId = memoRevEvent.eventId;
+    }
 
     // Reverse termination penalty allocations and any excess-debt penalty waivers.
     const termPenaltyApplies = await tx
@@ -2808,6 +2959,7 @@ export async function reverseTerminationRecognition(
         await tx
           .update(employeePenalties)
           .set({
+            status: "APPROVED",
             waivedAmount: toDbMoney(restoredWaived),
             waivedById: wPen.priorWaivedById ?? null,
             waivedAt: wPen.priorWaivedAt ? new Date(wPen.priorWaivedAt) : null,

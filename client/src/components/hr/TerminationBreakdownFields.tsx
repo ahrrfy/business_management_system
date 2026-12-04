@@ -10,6 +10,7 @@ import { iqd } from "@/lib/hr/ui";
 import { D, round2 } from "@/lib/money";
 import {
   computeFullOffsetDistribution,
+  resolvePrefilledLeaveCompensation,
   terminationEarnedNet,
   terminationNetAbsorbableEntitlements,
   terminationSettlementTotal,
@@ -67,28 +68,34 @@ export function TerminationBreakdownFields({
     { enabled: open && validEmp && can("hrEnterprise.leaveEncashment.preview") },
   );
 
-  const prefilledEmpRef = useRef<number | null>(null);
+  const prefillStateRef = useRef<{
+    employeeId: number | null;
+    autoValue: string | null;
+  }>({ employeeId: null, autoValue: null });
+
   useEffect(() => {
-    if (!open || !validEmp) {
-      prefilledEmpRef.current = null;
+    if (!open) {
+      prefillStateRef.current = { employeeId: null, autoValue: null };
       return;
     }
-    if (
-      prefilledEmpRef.current !== empNum &&
-      leavePreviewQ.data &&
-      D(leavePreviewQ.data.unusedDays || 0).gt(0)
-    ) {
-      prefilledEmpRef.current = empNum;
-      onChange((current) =>
-        current.leaveCompensation.trim() === ""
-          ? {
-              ...current,
-              leaveCompensation: leavePreviewQ.data.encashmentAmount,
-            }
-          : current,
-      );
-    }
-  }, [open, validEmp, empNum, leavePreviewQ.data, onChange]);
+    onChange((current) => {
+      const resolved = resolvePrefilledLeaveCompensation({
+        prevEmployeeId: prefillStateRef.current.employeeId,
+        prevAutoValue: prefillStateRef.current.autoValue,
+        employeeId: validEmp ? empNum : null,
+        currentLeaveCompensation: current.leaveCompensation,
+        preview:
+          validEmp && !leavePreviewQ.isLoading ? leavePreviewQ.data : null,
+      });
+      prefillStateRef.current = {
+        employeeId: resolved.nextEmployeeId,
+        autoValue: resolved.nextAutoValue,
+      };
+      return resolved.nextLeaveCompensation === current.leaveCompensation
+        ? current
+        : { ...current, leaveCompensation: resolved.nextLeaveCompensation };
+    });
+  }, [open, validEmp, empNum, leavePreviewQ.isLoading, leavePreviewQ.data, onChange]);
 
   const regularAdvanceStr =
     advanceBalance.data?.regularBalance ?? advanceBalance.data?.balance ?? "0";
@@ -113,6 +120,19 @@ export function TerminationBreakdownFields({
   const excessAmount = hasExcessDebt
     ? round2(totalOpenDebts.minus(netAbsorbable)).toFixed(2)
     : "0.00";
+
+  useEffect(() => {
+    if (!hasExcessDebt && (excessDebtHandling !== "" || excessDebtWaiverReason !== "")) {
+      if (excessDebtHandling !== "") onExcessDebtHandlingChange("");
+      if (excessDebtWaiverReason !== "") onExcessDebtWaiverReasonChange("");
+    }
+  }, [
+    hasExcessDebt,
+    excessDebtHandling,
+    excessDebtWaiverReason,
+    onExcessDebtHandlingChange,
+    onExcessDebtWaiverReasonChange,
+  ]);
 
   return (
     <div className="rounded-md border p-3 space-y-3" data-testid="termination-breakdown">

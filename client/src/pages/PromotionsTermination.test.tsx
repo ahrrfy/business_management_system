@@ -4,6 +4,7 @@ import { terminationSettlementHtml } from "@/lib/printing/printTerminationSettle
 import {
   computeFullOffsetDistribution,
   EMPTY_TERMINATION_SETTLEMENT,
+  resolvePrefilledLeaveCompensation,
   terminationSettlementTotal,
   validateTerminationSettlement,
 } from "@/lib/terminationSettlement";
@@ -142,5 +143,58 @@ describe("termination settlement vertical UI contract", () => {
     expect(html).toContain("رصيد السلفة بعد هذه التسوية — لقطة الاعتماد");
     expect(html).toContain("لا يتغيّر بسدادٍ لاحق");
     expect(printSource).not.toMatch(/Number\s*\(/);
+  });
+
+  it("switches prefilled leaveCompensation cleanly across employees, clears stale excessDebtHandling, preserves CARD referenceNumber, and shows recognition reversal on zero-entitlement waivers", () => {
+    // 1. Employee A (id=10) prefills 300,000.00
+    const stepA = resolvePrefilledLeaveCompensation({
+      prevEmployeeId: null,
+      prevAutoValue: null,
+      employeeId: 10,
+      currentLeaveCompensation: "",
+      preview: { unusedDays: "10.00", encashmentAmount: "300000.00" },
+    });
+    expect(stepA).toEqual({
+      nextLeaveCompensation: "300000.00",
+      nextEmployeeId: 10,
+      nextAutoValue: "300000.00",
+    });
+
+    // 2. Switching to Employee B (id=20) while preview is still loading clears Employee A's stale prefill immediately
+    const stepBLoading = resolvePrefilledLeaveCompensation({
+      prevEmployeeId: stepA.nextEmployeeId,
+      prevAutoValue: stepA.nextAutoValue,
+      employeeId: 20,
+      currentLeaveCompensation: stepA.nextLeaveCompensation,
+      preview: null,
+    });
+    expect(stepBLoading.nextLeaveCompensation).toBe("");
+
+    // 3. Employee B's preview arrives with 0 unused days -> stays ""
+    const stepBZero = resolvePrefilledLeaveCompensation({
+      prevEmployeeId: stepBLoading.nextEmployeeId,
+      prevAutoValue: stepBLoading.nextAutoValue,
+      employeeId: 20,
+      currentLeaveCompensation: stepBLoading.nextLeaveCompensation,
+      preview: { unusedDays: "0.00", encashmentAmount: "0.00" },
+    });
+    expect(stepBZero.nextLeaveCompensation).toBe("");
+
+    // 4. Switching from Employee A (300,000.00) directly to Employee C (120,000.00) updates to 120,000.00
+    const stepC = resolvePrefilledLeaveCompensation({
+      prevEmployeeId: stepA.nextEmployeeId,
+      prevAutoValue: stepA.nextAutoValue,
+      employeeId: 30,
+      currentLeaveCompensation: stepA.nextLeaveCompensation,
+      preview: { unusedDays: "6.00", encashmentAmount: "120000.00" },
+    });
+    expect(stepC.nextLeaveCompensation).toBe("120000.00");
+
+    // 5. UI contracts for Important 1, 2, 3
+    expect(pageSource).not.toContain("tPaymentRail.cardLastFour.trim() || tPaymentRail.referenceNumber.trim()");
+    expect(retroDialogSource).not.toContain("payoutRail.cardLastFour.trim() || payoutRail.referenceNumber.trim()");
+    expect(pageSource).toContain("excessDebtWaivedAmount");
+    expect(breakdownSource).toContain("resolvePrefilledLeaveCompensation");
+    expect(breakdownSource).toContain("!hasExcessDebt");
   });
 });

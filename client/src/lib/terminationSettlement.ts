@@ -104,6 +104,66 @@ export function computeFullOffsetDistribution(params: {
   };
 }
 
+export function resolvePrefilledLeaveCompensation(params: {
+  prevEmployeeId: number | null;
+  prevAutoValue: string | null;
+  employeeId: number | null;
+  currentLeaveCompensation: string;
+  preview: { unusedDays: number | string; encashmentAmount: string } | null | undefined;
+}): {
+  nextLeaveCompensation: string;
+  nextEmployeeId: number | null;
+  nextAutoValue: string | null;
+} {
+  const empNum = params.employeeId && params.employeeId > 0 ? Number(params.employeeId) : null;
+  if (empNum == null) {
+    return {
+      nextLeaveCompensation:
+        params.prevAutoValue != null &&
+        params.currentLeaveCompensation === params.prevAutoValue
+          ? ""
+          : params.currentLeaveCompensation,
+      nextEmployeeId: null,
+      nextAutoValue: null,
+    };
+  }
+  const switchedEmployee =
+    params.prevEmployeeId != null && params.prevEmployeeId !== empNum;
+  let baseLeave = params.currentLeaveCompensation;
+  let trackedEmpId = params.prevEmployeeId;
+  let trackedAutoValue = params.prevAutoValue;
+  if (switchedEmployee) {
+    if (
+      params.prevAutoValue != null &&
+      baseLeave === params.prevAutoValue
+    ) {
+      baseLeave = "";
+    }
+    trackedEmpId = null;
+    trackedAutoValue = null;
+  }
+  if (trackedEmpId !== empNum && params.preview != null) {
+    trackedEmpId = empNum;
+    if (D(params.preview.unusedDays || 0).gt(0) && baseLeave.trim() === "") {
+      return {
+        nextLeaveCompensation: params.preview.encashmentAmount,
+        nextEmployeeId: empNum,
+        nextAutoValue: params.preview.encashmentAmount,
+      };
+    }
+    return {
+      nextLeaveCompensation: baseLeave,
+      nextEmployeeId: empNum,
+      nextAutoValue: null,
+    };
+  }
+  return {
+    nextLeaveCompensation: baseLeave,
+    nextEmployeeId: trackedEmpId,
+    nextAutoValue: trackedAutoValue,
+  };
+}
+
 export function validateTerminationSettlement(
   value: TerminationSettlementBreakdown,
 ): string | null {

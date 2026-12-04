@@ -1559,13 +1559,10 @@ export async function remediateRetroactiveTerminationAndPayroll(
         });
       }
       const effectiveMethod = tIn.paymentMethod ?? "CASH";
-      const effectiveRef =
-        effectiveMethod === "CARD"
-          ? (tIn.cardLastFour?.trim() || tIn.paymentReference)
-          : tIn.paymentReference;
       const payment = assertTerminationPaymentMethod(
         effectiveMethod,
-        effectiveRef,
+        tIn.paymentReference,
+        tIn.cardLastFour,
       );
       const effectiveCashBucket =
         payment.method === "CASH"
@@ -1605,7 +1602,7 @@ export async function remediateRetroactiveTerminationAndPayroll(
           paymentMethod: payment.method,
           cashBucket: effectiveCashBucket,
           shiftId: effectiveShiftId,
-          paymentReference: payment.referenceNumber,
+          paymentReference: payment.storedReference,
         },
         lockedEmp,
       );
@@ -1654,7 +1651,7 @@ export async function remediateRetroactiveTerminationAndPayroll(
         settlementPaymentMethod: payment.method,
         settlementCashBucket: effectiveCashBucket,
         settlementShiftId: effectiveShiftId,
-        settlementPaymentReference: payment.referenceNumber,
+        settlementPaymentReference: payment.storedReference,
         excessDebtHandling: tIn.excessDebtHandling ?? null,
         reason: (tIn.reason ?? reason).trim() || null,
         status: "pending",

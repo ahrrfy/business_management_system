@@ -1064,4 +1064,310 @@ describe("Task 11 — المقاصة الشاملة في مخالصة نهاية
     expect(reconJuly.ok).toBe(true);
     expect(reconAug.ok).toBe(true);
   });
+
+  it("(5a) جولة المراجعة ١ [Important 1]: سكة CARD تقبل رقم مرجع فقط أو (cardLastFour + referenceNumber) معاً دون إسقاط أي منهما في الصرف والإعادة وإعادة الإصدار", async () => {
+    await seedChartAndFunds("SHADOW");
+    const d = db();
+
+    await d.insert(s.employees).values([
+      {
+        id: 51,
+        firstName: "مرتضى",
+        lastName: "العبيدي",
+        payType: "monthly",
+        salary: "500000.00",
+        attendanceExempt: true,
+        employmentStatus: "active",
+        isActive: true,
+        branchId: 1,
+        hireDate: "2025-01-01",
+      },
+      {
+        id: 52,
+        firstName: "حسام",
+        lastName: "الجنابي",
+        payType: "monthly",
+        salary: "500000.00",
+        attendanceExempt: true,
+        employmentStatus: "active",
+        isActive: true,
+        branchId: 1,
+        hireDate: "2025-01-01",
+      },
+    ]);
+
+    // Case A: Reference-only CARD payout (no cardLastFour) + CARD return with BOTH cardLastFour & referenceNumber
+    const refOnlyTerm = await createTermination(
+      {
+        employeeId: 51,
+        terminationType: "استقالة",
+        lastDay: "2026-08-25",
+        breakdown: { eosBenefit: "140000.00" },
+        paymentMethod: "CARD",
+        paymentReference: "POS-SLIP-9988",
+        settlementEvidenceNote: "تسوية عبر جهاز نقاط البيع بمرجع خارجي فقط",
+        zeroAmountsAttested: true,
+      },
+      HR_MAKER,
+    );
+    const refOnlyCompleted = await completeTermination(Number(refOnlyTerm!.id), OWNER_A);
+    const [refOnlyOutReceipt] = await d
+      .select()
+      .from(s.receipts)
+      .where(eq(s.receipts.id, Number(refOnlyCompleted.settlementVoucher!.receiptId)));
+    expect(refOnlyOutReceipt).toMatchObject({
+      paymentMethod: "CARD",
+      cashBucket: null,
+      cardLastFour: null,
+      status: "COMPLETED",
+      approvalStatus: "APPROVED",
+    });
+
+    const bothCardReturn = await reverseTerminationPayment(
+      Number(refOnlyTerm!.id),
+      OWNER_B,
+      {
+        reason: "إعادة مبلغ البطاقة بإيصال يحمل المرجع وآخر 4 أرقام معاً",
+        paymentMethod: "CARD",
+        cardLastFour: "7788",
+        referenceNumber: "pos-ret-7788",
+        reversalDate: "2026-08-29",
+      },
+    );
+    const [bothCardInReceipt] = await d
+      .select()
+      .from(s.receipts)
+      .where(eq(s.receipts.id, bothCardReturn.receiptId));
+    expect(bothCardInReceipt).toMatchObject({
+      direction: "IN",
+      paymentMethod: "CARD",
+      cashBucket: null,
+      cardLastFour: "7788",
+      referenceNumber: "POS-RET-7788",
+    });
+
+    // Case B: CARD payout with BOTH cardLastFour AND paymentReference -> preserves both & reissues cleanly
+    const bothOutTerm = await createTermination(
+      {
+        employeeId: 52,
+        terminationType: "انتهاء عقد",
+        lastDay: "2026-08-25",
+        breakdown: { eosBenefit: "160000.00" },
+        paymentMethod: "CARD",
+        cardLastFour: "5544",
+        paymentReference: "POS-OUT-5544",
+        settlementEvidenceNote: "تسوية بطاقة مع آخر 4 أرقام ورقم مرجع العملية معاً",
+        zeroAmountsAttested: true,
+      },
+      HR_MAKER,
+    );
+    expect(bothOutTerm?.settlementPaymentReference).toContain("POS-OUT-5544");
+    expect(bothOutTerm?.settlementPaymentReference).toContain("5544");
+
+    const bothOutCompleted = await completeTermination(Number(bothOutTerm!.id), OWNER_A);
+    const [bothOutReceipt] = await d
+      .select()
+      .from(s.receipts)
+      .where(eq(s.receipts.id, Number(bothOutCompleted.settlementVoucher!.receiptId)));
+    expect(bothOutReceipt).toMatchObject({
+      paymentMethod: "CARD",
+      cardLastFour: "5544",
+      status: "COMPLETED",
+    });
+
+    // Return via reference-only CARD, then reissue original CARD payout
+    const refOnlyReturn = await reverseTerminationPayment(
+      Number(bothOutTerm!.id),
+      OWNER_B,
+      {
+        reason: "إعادة عبر إيصال بطاقة بمرجع العملية فقط",
+        paymentMethod: "CARD",
+        referenceNumber: "POS-RET-ONLY-55",
+        reversalDate: "2026-08-29",
+      },
+    );
+    const [refOnlyInReceipt] = await d
+      .select()
+      .from(s.receipts)
+      .where(eq(s.receipts.id, refOnlyReturn.receiptId));
+    expect(refOnlyInReceipt).toMatchObject({
+      paymentMethod: "CARD",
+      cardLastFour: null,
+      referenceNumber: "POS-RET-ONLY-55",
+    });
+
+    const reissued = await reissueTerminationPayment(
+      Number(bothOutTerm!.id),
+      OWNER_C,
+      "إعادة إصدار صرف البطاقة المحفوظ",
+    );
+    const [reissuedReceipt] = await d
+      .select()
+      .from(s.receipts)
+      .where(eq(s.receipts.id, reissued.receiptId));
+    expect(reissuedReceipt).toMatchObject({
+      paymentMethod: "CARD",
+      cardLastFour: "5544",
+      status: "COMPLETED",
+    });
+  });
+
+  it("(5b) جولة المراجعة ١ [Important 2]: عكس مخالصة صفرية المستحقات مع WRITE_OFF_WITH_WAIVER يستعيد السلف والعقوبات المعفاة ويطابق الدفتر", async () => {
+    await seedChartAndFunds("SHADOW");
+    const d = db();
+
+    await d.insert(s.employees).values({
+      id: 53,
+      firstName: "مهند",
+      lastName: "السعدي",
+      payType: "monthly",
+      salary: "600000.00",
+      attendanceExempt: true,
+      employmentStatus: "active",
+      isActive: true,
+      branchId: 1,
+      hireDate: "2025-05-01",
+    });
+
+    const adv53 = await loanSvc.requestAndDisburseEmployeeLoan(
+      OWNER_A,
+      {
+        employeeId: 53,
+        branchId: 1,
+        amount: "120000.00",
+        installmentsCount: 1,
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        reason: "سلفة موظف 53",
+        clientRequestId: "task11-adv-53",
+      },
+      "payroll.advanceGrant",
+    );
+    const pen53 = await createEmployeePenalty(OWNER_A, {
+      employeeId: 53,
+      penaltyType: "SALARY_DEDUCTION",
+      decisionNumber: "PEN-2026-53",
+      decisionDate: "2026-08-05",
+      reason: "عقوبة موظف 53",
+      deductionAmount: "30000.00",
+      autoApprove: true,
+    });
+
+    // Zero entitlements (0 wages, 0 EOS) + 150,000 open debts -> WRITE_OFF_WITH_WAIVER
+    const zeroTerm = await createTermination(
+      {
+        employeeId: 53,
+        terminationType: "استقالة",
+        lastDay: "2026-08-25",
+        breakdown: {},
+        excessDebtHandling: "WRITE_OFF_WITH_WAIVER",
+        excessDebtWaiverReason: "إعفاء كامل الرصيد لمخالصة صفرية المستحقات",
+        settlementEvidenceNote: "مخالصة صفرية المستحقات مع إعفاء ذمة موثق",
+        zeroAmountsAttested: true,
+        wageDivergenceReason: "انقطاع بدون أجر مكتسب لشهر الإنهاء",
+      },
+      OWNER_A,
+    );
+    expect(zeroTerm).toMatchObject({
+      status: "completed",
+      settlement: "0.00",
+      excessDebtHandling: "WRITE_OFF_WITH_WAIVER",
+      excessDebtWaivedAmount: "150000.00",
+    });
+    expect(Number(zeroTerm?.recognitionEventId)).toBeGreaterThan(0);
+
+    // Reverse recognition by independent Owner B on zero-entitlement WRITE_OFF_WITH_WAIVER!
+    const reversed = await reverseTerminationRecognition(
+      Number(zeroTerm!.id),
+      OWNER_B,
+      "عكس إعفاء الذمة على المخالصة الصفرية بعد ظهور مستجدات",
+    );
+    expect(reversed.replayed).toBe(false);
+    expect(Number(reversed.eventId)).toBeGreaterThan(0);
+
+    const [adv53AfterRev] = await d
+      .select()
+      .from(s.employeeAdvances)
+      .where(eq(s.employeeAdvances.id, Number(adv53.advanceId)));
+    expect(adv53AfterRev).toMatchObject({
+      status: "ACTIVE",
+      remaining: "120000.00",
+      cancelledAt: null,
+    });
+
+    const [pen53AfterRev] = await d
+      .select()
+      .from(s.employeePenalties)
+      .where(eq(s.employeePenalties.id, Number(pen53!.id)));
+    expect(pen53AfterRev).toMatchObject({
+      status: "APPROVED",
+      waivedAmount: "0.00",
+    });
+
+    expect(await reconcileEmployeeAdvances()).toEqual([]);
+    const recon = await reconcileDoubleEntry({ month: "2026-08", branchId: 1 });
+    expect(recon.ok).toBe(true);
+
+    const plShadow = await plSnapshot("2026-08-01", "2026-08-31", 1);
+    await setDoubleEntryMode("OFF");
+    const plOff = await plSnapshot("2026-08-01", "2026-08-31", 1);
+    await setDoubleEntryMode("ACTIVE");
+    const plActive = await plSnapshot("2026-08-01", "2026-08-31", 1);
+    expect(plOff.netProfit).toBe(plActive.netProfit);
+    expect(plShadow.netProfit).toBe(plActive.netProfit);
+  });
+
+  it("(5c) جولة المراجعة ١ [Important 3]: رفض تمرير excessDebtHandling عندما لا تتجاوز الديون إجمالي المستحقات لمنع شطب ذمم بالخطأ", async () => {
+    await seedChartAndFunds("SHADOW");
+    const d = db();
+
+    await d.insert(s.employees).values({
+      id: 54,
+      firstName: "رامي",
+      lastName: "البياتي",
+      payType: "monthly",
+      salary: "600000.00",
+      attendanceExempt: true,
+      employmentStatus: "active",
+      isActive: true,
+      branchId: 1,
+      hireDate: "2025-01-01",
+    });
+
+    await loanSvc.requestAndDisburseEmployeeLoan(
+      OWNER_A,
+      {
+        employeeId: 54,
+        branchId: 1,
+        amount: "100000.00",
+        installmentsCount: 1,
+        paymentMethod: "CASH",
+        cashBucket: "TREASURY",
+        reason: "سلفة موظف 54",
+        clientRequestId: "task11-adv-54",
+      },
+      "payroll.advanceGrant",
+    );
+
+    // Debts = 100,000 <= Entitlements = 300,000 -> stale excessDebtHandling must be rejected!
+    await expect(
+      createTermination(
+        {
+          employeeId: 54,
+          terminationType: "استقالة",
+          lastDay: "2026-08-25",
+          breakdown: {
+            eosBenefit: "300000.00",
+            advanceRecovery: "0.00",
+          },
+          excessDebtHandling: "WRITE_OFF_WITH_WAIVER",
+          excessDebtWaiverReason: "قرار فائض دين متبقٍ بالخطأ بعد رفع المستحقات",
+          settlementEvidenceNote: "مخالصة مستحقاتها تغطي كامل الدين",
+          zeroAmountsAttested: true,
+          wageDivergenceReason: "أجر صفري متفق عليه",
+        },
+        OWNER_A,
+      ),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
 });

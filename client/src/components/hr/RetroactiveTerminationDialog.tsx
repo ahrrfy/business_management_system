@@ -344,9 +344,7 @@ export function RetroactiveTerminationDialog({
                   cashBucket: payoutRail.paymentMethod === "CASH" ? payoutRail.cashBucket : null,
                   shiftId: payoutRail.paymentMethod === "CASH" && payoutRail.cashBucket === "DRAWER" ? payoutRail.shiftId : null,
                   cardLastFour: payoutRail.paymentMethod === "CARD" && payoutRail.cardLastFour.trim() ? payoutRail.cardLastFour.trim() : undefined,
-                  paymentReference: payoutRail.paymentMethod === "CARD"
-                    ? (payoutRail.cardLastFour.trim() || payoutRail.referenceNumber.trim() || undefined)
-                    : (payoutRail.referenceNumber.trim() || undefined),
+                  paymentReference: payoutRail.referenceNumber.trim() || undefined,
                   excessDebtHandling: excessDebtHandling || undefined,
                   excessDebtWaiverReason: excessDebtHandling === "WRITE_OFF_WITH_WAIVER" ? excessDebtWaiverReason.trim() : undefined,
                 },

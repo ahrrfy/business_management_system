@@ -193,6 +193,7 @@ export type PostingProfile =
   | "ADJUST_PAYROLL_ACCRUAL_REVERSAL"
   | "ADJUST_EOS_SETTLEMENT"
   | "ADJUST_EOS_SETTLEMENT_REVERSAL"
+  | "ADJUST_EOS_SETTLEMENT_ZERO"
   | "ADJUST_EOS_PROVISION_TRANSFER_OUT"
   | "ADJUST_EOS_PROVISION_TRANSFER_REVERSAL"
   | "ADJUST_TERMINATION_ADVANCE_TRANSFER_OUT"
@@ -406,6 +407,7 @@ export const ENTRY_TYPE_PROFILES = freezeProfileRegistry({
     "ADJUST_PAYROLL_ACCRUAL_REVERSAL",
     "ADJUST_EOS_SETTLEMENT",
     "ADJUST_EOS_SETTLEMENT_REVERSAL",
+    "ADJUST_EOS_SETTLEMENT_ZERO",
     "ADJUST_EOS_PROVISION_TRANSFER_OUT",
     "ADJUST_EOS_PROVISION_TRANSFER_REVERSAL",
     "ADJUST_TERMINATION_ADVANCE_TRANSFER_OUT",
@@ -2263,6 +2265,7 @@ export const PROFILE_POLICIES = Object.freeze({
       ],
     },
   ),
+  ADJUST_EOS_SETTLEMENT_ZERO: memoPolicy("ADJUST"),
   // A provision accumulated in a previous branch cannot be debited in the
   // employee's current branch. Move only the liability through the explicit
   // inter-branch clearing role; the current branch then recognizes the single
