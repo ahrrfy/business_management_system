@@ -135,6 +135,7 @@ export async function generatePayroll(period: string, actor: Actor) {
     let targetRevisionNo = 0;
     const reusableItemIdByEmp = new Map<number, number>();
     const referencedReopenedItemIds = new Set<number>();
+    const historicalRevisionByRefItemId = new Map<number, number>();
     let allExistingReopenedItemIds: number[] = [];
     if (exists) {
       const [hasHistory] =
@@ -159,14 +160,22 @@ export async function generatePayroll(period: string, actor: Actor) {
           employeeId: payrollItems.employeeId,
         })
         .from(payrollItems)
-        .where(eq(payrollItems.runId, reopenedDraftRunId))
+        .where(
+          and(
+            eq(payrollItems.runId, reopenedDraftRunId),
+            eq(payrollItems.revisionNo, targetRevisionNo),
+          ),
+        )
         .orderBy(asc(payrollItems.id))
         .for("update");
       allExistingReopenedItemIds = existingReopenedItems.map((r) =>
         Number(r.id),
       );
       const obligationRefs = await tx
-        .selectDistinct({ itemId: payrollObligations.itemId })
+        .select({
+          itemId: payrollObligations.itemId,
+          revisionNo: payrollObligations.revisionNo,
+        })
         .from(payrollObligations)
         .where(
           and(
@@ -176,7 +185,13 @@ export async function generatePayroll(period: string, actor: Actor) {
         );
       for (const ref of obligationRefs) {
         if (ref.itemId != null) {
-          referencedReopenedItemIds.add(Number(ref.itemId));
+          const itId = Number(ref.itemId);
+          const rev = Number(ref.revisionNo);
+          referencedReopenedItemIds.add(itId);
+          const prevRev = historicalRevisionByRefItemId.get(itId);
+          if (prevRev == null || rev > prevRev) {
+            historicalRevisionByRefItemId.set(itId, rev);
+          }
         }
       }
       // Prefer reusing item IDs that are referenced by historical REVERSED payrollObligations
@@ -963,35 +978,15 @@ export async function generatePayroll(period: string, actor: Actor) {
         (itemId) =>
           !reusedItemIds.has(itemId) && referencedReopenedItemIds.has(itemId),
       );
-      if (leftoverReferencedIds.length > 0) {
-        // Zero out any historical referenced item whose employee left the period so totals & snapshot remain accurate
+      for (const leftoverId of leftoverReferencedIds) {
+        const historicalRev = Math.min(
+          historicalRevisionByRefItemId.get(leftoverId) ?? targetRevisionNo - 1,
+          Math.max(0, targetRevisionNo - 1),
+        );
         await tx
           .update(payrollItems)
-          .set({
-            snapshotVersion: 3,
-            snapshotHash: null,
-            revisionNo: targetRevisionNo,
-            hours: null,
-            gross: "0.00",
-            spotBonus: "0.00",
-            leaveEncashment: "0.00",
-            leaveDeduction: "0.00",
-            suspensionDeduction: "0.00",
-            allowances: "0.00",
-            overtime: "0.00",
-            commission: "0.00",
-            deductions: "0.00",
-            wageReduction: "0.00",
-            penaltySnapshotComplete: true,
-            advanceDeduction: "0.00",
-            socialSecurityEmployee: "0.00",
-            incomeTax: "0.00",
-            socialSecurityEmployer: "0.00",
-            endOfServiceAccrual: "0.00",
-            net: "0.00",
-            note: "بند تاريخي مصفّر بعد إعادة فتح المسيّر",
-          })
-          .where(inArray(payrollItems.id, leftoverReferencedIds));
+          .set({ revisionNo: historicalRev })
+          .where(eq(payrollItems.id, leftoverId));
       }
     }
 

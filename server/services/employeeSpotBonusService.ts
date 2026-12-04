@@ -35,8 +35,6 @@ import {
   idempotencyHash,
   recordIdempotencyKey,
 } from "./idempotency";
-import { isRolloutOn } from "../config/rolloutFlags";
-import { planApproval } from "./approval/ownerGate";
 import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
 import { baghdadToday, todayUtcDate } from "./businessDay";
 import {
@@ -799,6 +797,9 @@ export async function createSpotBonus(
             receiptId: existingBonus?.voucherId
               ? Number(existingBonus.voucherId)
               : null,
+            ...(existingBonus?.status === "APPROVED"
+              ? { queuedForOwner: true as const }
+              : {}),
           };
         }
       }
@@ -807,17 +808,12 @@ export async function createSpotBonus(
         isEffectiveOwner ||
         (isPaymentVoucherWithinCap(rail.amountDb, actorAuthority.explicitCaps) &&
           isExpenseWithinCap(rail.amountDb, actorAuthority.explicitCaps));
-      const ownerPlan = planApproval({
-        actor: { isOwner: isEffectiveOwner },
-        trigger: "MONEY_OUT",
-      });
       const mustQueueForOwner =
         !isEffectiveOwner &&
         (rail.paymentMethod !== "CASH" ||
           rail.cashBucket !== "DRAWER" ||
           rail.isForeignShift ||
-          !withinCap ||
-          (isRolloutOn("ownerOnlyApproval") && !ownerPlan.executeNow));
+          !withinCap);
 
       const now = new Date();
       if (mustQueueForOwner) {
@@ -962,6 +958,9 @@ export async function createSpotBonus(
           receiptId: existingBonus?.voucherId
             ? Number(existingBonus.voucherId)
             : null,
+          ...(existingBonus?.status === "APPROVED"
+            ? { queuedForOwner: true as const }
+            : {}),
         };
       }
     }
@@ -1434,18 +1433,6 @@ export async function paySpotBonusCash(
       });
     }
 
-    if (preview.status !== "APPROVED") {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: appErrorMessage({
-          what: "لا يمكن صرف المكافأة",
-          why: `حالة المكافأة الحالية هي (${preview.status}) وليست معتمدة`,
-          doThis:
-            "يجب اعتماد المكافأة أولاً قبل صرفها، أو قد تكون مصروفة مسبقاً",
-        }),
-      });
-    }
-
     if (preview.disbursementType !== "CASH_TREASURY") {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -1548,16 +1535,11 @@ export async function paySpotBonusCash(
       const withinCap =
         isPaymentVoucherWithinCap(rail.amountDb, actorAuthority.explicitCaps) &&
         isExpenseWithinCap(rail.amountDb, actorAuthority.explicitCaps);
-      const ownerPlan = planApproval({
-        actor: { isOwner: false },
-        trigger: "MONEY_OUT",
-      });
       if (
         rail.paymentMethod !== "CASH" ||
         rail.cashBucket !== "DRAWER" ||
         rail.isForeignShift ||
-        !withinCap ||
-        (isRolloutOn("ownerOnlyApproval") && !ownerPlan.executeNow)
+        !withinCap
       ) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -1614,17 +1596,6 @@ export async function paySpotBonusCash(
         }),
       });
     }
-    if (b.status !== "APPROVED") {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: appErrorMessage({
-          what: "لا يمكن صرف المكافأة",
-          why: `حالة المكافأة الحالية هي (${b.status}) وليست معتمدة`,
-          doThis:
-            "يجب اعتماد المكافأة أولاً قبل صرفها، أو قد تكون مصروفة مسبقاً",
-        }),
-      });
-    }
     if (b.disbursementType !== "CASH_TREASURY") {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -1672,6 +1643,18 @@ export async function paySpotBonusCash(
           receiptId: existingReceiptId,
         };
       }
+    }
+
+    if (b.status !== "APPROVED") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن صرف المكافأة",
+          why: `حالة المكافأة الحالية هي (${b.status}) وليست معتمدة`,
+          doThis:
+            "يجب اعتماد المكافأة أولاً قبل صرفها، أو قد تكون مصروفة مسبقاً",
+        }),
+      });
     }
 
     if (b.voucherId != null) {

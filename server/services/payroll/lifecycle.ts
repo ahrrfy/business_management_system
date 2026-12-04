@@ -120,7 +120,12 @@ export async function approveRun(
       await tx
         .select({ id: payrollItems.id, employeeId: payrollItems.employeeId })
         .from(payrollItems)
-        .where(eq(payrollItems.runId, id))
+        .where(
+          and(
+            eq(payrollItems.runId, id),
+            eq(payrollItems.revisionNo, Number(preview.revisionNo)),
+          ),
+        )
         .orderBy(payrollItems.id),
     );
     const lockedEmployees = await lockPayrollEmployeesTx(
@@ -198,7 +203,12 @@ export async function approveRun(
         spotBonus: payrollItems.spotBonus,
       })
       .from(payrollItems)
-      .where(eq(payrollItems.runId, id))
+      .where(
+        and(
+          eq(payrollItems.runId, id),
+          eq(payrollItems.revisionNo, Number(run.revisionNo)),
+        ),
+      )
       .orderBy(payrollItems.id)
       .for("share");
     const sourceEmployeeIds = sourceScope.map((item) =>
@@ -365,7 +375,12 @@ export async function approveRun(
     const currentItems = await tx
       .select()
       .from(payrollItems)
-      .where(eq(payrollItems.runId, id))
+      .where(
+        and(
+          eq(payrollItems.runId, id),
+          eq(payrollItems.revisionNo, Number(run.revisionNo)),
+        ),
+      )
       .orderBy(payrollItems.id)
       .for("update");
     assertPayrollEmployeeMembershipStable(
@@ -687,7 +702,12 @@ export async function cancelRun(
       await tx
         .select({ id: payrollItems.id, employeeId: payrollItems.employeeId })
         .from(payrollItems)
-        .where(eq(payrollItems.runId, id))
+        .where(
+          and(
+            eq(payrollItems.runId, id),
+            eq(payrollItems.revisionNo, Number(preview.revisionNo)),
+          ),
+        )
         .orderBy(payrollItems.id),
     );
     const obligationMembershipPreview = payrollEmployeeMembership(
@@ -772,7 +792,12 @@ export async function cancelRun(
     const currentItems = await tx
       .select({ id: payrollItems.id, employeeId: payrollItems.employeeId })
       .from(payrollItems)
-      .where(eq(payrollItems.runId, id))
+      .where(
+        and(
+          eq(payrollItems.runId, id),
+          eq(payrollItems.revisionNo, Number(run.revisionNo)),
+        ),
+      )
       .orderBy(payrollItems.id)
       .for("update");
     assertPayrollEmployeeMembershipStable(

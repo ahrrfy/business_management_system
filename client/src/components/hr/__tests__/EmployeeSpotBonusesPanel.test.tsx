@@ -6,10 +6,12 @@ import { EmployeeSpotBonusesPanel } from "../EmployeeSpotBonusesPanel";
 
 const mocks = vi.hoisted(() => ({
   createMutate: vi.fn(),
+  createOnSuccess: undefined as ((res: unknown) => Promise<void> | void) | undefined,
   payCashMutate: vi.fn(),
   returnCashMutate: vi.fn(),
   approveMutate: vi.fn(),
   cancelMutate: vi.fn(),
+  notifyOk: vi.fn(),
   rows: [] as Array<Record<string, unknown>>,
 }));
 
@@ -17,7 +19,9 @@ vi.mock("@/lib/catalogPeopleOperationAccess", () => ({
   useCatalogPeopleOperationAccess: () => ({ can: () => true }),
 }));
 
-vi.mock("@/lib/notify", () => ({ notify: { ok: vi.fn(), err: vi.fn() } }));
+vi.mock("@/lib/notify", () => ({
+  notify: { ok: mocks.notifyOk, err: vi.fn() },
+}));
 vi.mock("@/lib/confirm", () => ({ confirm: vi.fn(async () => true) }));
 
 vi.mock("@/components/ui/AppSelect", () => ({
@@ -80,10 +84,15 @@ vi.mock("@/lib/trpc", () => ({
           useQuery: () => ({ data: mocks.rows, isLoading: false }),
         },
         create: {
-          useMutation: () => ({
-            mutate: mocks.createMutate,
-            isPending: false,
-          }),
+          useMutation: (opts?: {
+            onSuccess?: (res: unknown) => Promise<void> | void;
+          }) => {
+            mocks.createOnSuccess = opts?.onSuccess;
+            return {
+              mutate: mocks.createMutate,
+              isPending: false,
+            };
+          },
         },
         approve: {
           useMutation: () => ({
@@ -297,6 +306,37 @@ describe("EmployeeSpotBonusesPanel 1-step & 4-rail payout UI", () => {
         referenceNumber: "WAL-7700",
         cardLastFour: null,
       }),
+    );
+  });
+
+  it("shows queued-for-owner toast when create returns queuedForOwner: true", async () => {
+    act(() =>
+      root.render(
+        <EmployeeSpotBonusesPanel
+          employeeId={5}
+          branchId={1}
+          isOwner={false}
+          can={() => true}
+        />,
+      ),
+    );
+
+    const openBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("منح مكافأة فورية"),
+    )!;
+    act(() => openBtn.click());
+
+    await act(async () => {
+      await mocks.createOnSuccess?.({
+        id: 88,
+        status: "APPROVED",
+        receiptId: null,
+        queuedForOwner: true,
+      });
+    });
+
+    expect(mocks.notifyOk).toHaveBeenCalledWith(
+      "تم اعتماد المكافأة الفورية وتوجيهها لصرف المالك",
     );
   });
 });

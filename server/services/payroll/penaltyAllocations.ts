@@ -355,8 +355,11 @@ export async function assertRunPenaltyAllocationsTx(tx: Tx, runId: number): Prom
 
 /** A changed wage may require a different reservation; force explicit regeneration. */
 export async function assertPenaltyCapAtApprovalTx(tx: Tx, runId: number, period: string): Promise<void> {
+  const [runRow] = await tx.select({ revisionNo: payrollRuns.revisionNo }).from(payrollRuns)
+    .where(eq(payrollRuns.id, runId)).limit(1);
   const items = await tx.select().from(payrollItems)
-    .where(eq(payrollItems.runId, runId)).orderBy(payrollItems.id).for("share");
+    .where(and(eq(payrollItems.runId, runId), eq(payrollItems.revisionNo, Number(runRow?.revisionNo ?? 0))))
+    .orderBy(payrollItems.id).for("share");
   const sources = await readPenaltySourcesTx(tx, items.map((item) => Number(item.employeeId)), period, true, runId);
   const allocations = items.length ? await tx.select().from(payrollPenaltyAllocations)
     .where(eq(payrollPenaltyAllocations.runId, runId)).orderBy(payrollPenaltyAllocations.id).for("share") : [];

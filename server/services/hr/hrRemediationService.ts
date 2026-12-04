@@ -1693,6 +1693,7 @@ export async function remediateRetroactiveTerminationAndPayroll(
           reversedItemId: itemId,
           actorUserId: actor.userId,
           reason,
+          preservedSpotBonusIds: reversed.restoredSpotBonusIds,
         });
         if (preserved) {
           reversed.runStatusAfter = preserved.runStatusAfter;

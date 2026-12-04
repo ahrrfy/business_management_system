@@ -790,7 +790,12 @@ export async function refreshPayrollRunApprovalSnapshotTx(
   const items = await tx
     .select()
     .from(payrollItems)
-    .where(eq(payrollItems.runId, runId))
+    .where(
+      and(
+        eq(payrollItems.runId, runId),
+        eq(payrollItems.revisionNo, Number(run.revisionNo)),
+      ),
+    )
     .orderBy(asc(payrollItems.id))
     .for("update");
   const penaltySnapshots = await readPenaltySnapshotsTx(
@@ -852,7 +857,12 @@ export async function verifyApprovalSnapshotTx(
   const itemQuery = tx
     .select()
     .from(payrollItems)
-    .where(eq(payrollItems.runId, Number(run.id)))
+    .where(
+      and(
+        eq(payrollItems.runId, Number(run.id)),
+        eq(payrollItems.revisionNo, Number(run.revisionNo)),
+      ),
+    )
     .orderBy(asc(payrollItems.id));
   const items = options?.readOnly ? await itemQuery.for("share") : await itemQuery.for("update");
   const penaltySnapshots = await readPenaltySnapshotsTx(tx, items.map((row) => Number(row.id)));
@@ -1428,7 +1438,12 @@ export async function reopenPayrollAccrualTx(
       branchIdSnapshot: null,
       snapshotHash: null,
     })
-    .where(eq(payrollItems.runId, runId));
+    .where(
+      and(
+        eq(payrollItems.runId, runId),
+        eq(payrollItems.revisionNo, revisionNo),
+      ),
+    );
   await tx
     .update(payrollRuns)
     .set({

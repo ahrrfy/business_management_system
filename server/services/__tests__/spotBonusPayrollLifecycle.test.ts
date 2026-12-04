@@ -28,7 +28,12 @@ import * as spotBonusSvc from "../employeeSpotBonusService";
 import { postEntry } from "../ledgerService";
 import { money, round2 } from "../money";
 import { periodAccrualDate } from "../payroll/helpers";
-import { reverseOrAdjustPaidPayrollItem } from "../payroll/itemRemediation";
+import {
+  preserveTerminationMonthCommissionItemTx,
+  reverseOrAdjustPaidPayrollItem,
+  reversePayrollItemTx,
+} from "../payroll/itemRemediation";
+import { recomputeDraftPayrollItemTx } from "../payroll/recomputeDraftItem";
 import { decodeTerminationWageCoverage } from "../payroll/terminationCoverage";
 import { computeLegalComponents } from "../payrollLegalService";
 import {
@@ -1295,5 +1300,353 @@ describe("Task 8: Separate spotBonus (snapshotVersion = 3), Lifecycle Restoratio
     expect(recon.imbalancedJournalCount).toBe(0);
     expect(money(recon.drift).toFixed(2)).toBe("0.00");
     expect(money(recon.journalImbalance).toFixed(2)).toBe("0.00");
+  });
+
+  it("(5) Fix Round 1 [Critical 1, Important 1 & 2]: ownerOnlyApproval=ON allows non-owner own-DRAWER 1-step & payCash within cap, queuedForOwner replays cleanly, and paySpotBonusCash clientRequestId replays PAID / rejects payload drift", async () => {
+    await db().insert(s.employees).values({
+      id: 501,
+      branchId: BRANCH_MAIN,
+      firstName: "سجاد",
+      lastName: "الدرج",
+      payType: "monthly",
+      salary: "900000.00",
+      allowances: "0.00",
+      hireDate: "2025-01-01",
+      employmentStatus: "active",
+      attendanceExempt: true,
+    });
+
+    await activateDoubleEntryLedger();
+    const mgrShiftId = hrManagerShiftId;
+
+    const prevRollout = process.env.ROLLOUT_OWNER_ONLY_APPROVAL;
+    process.env.ROLLOUT_OWNER_ONLY_APPROVAL = "ON";
+    try {
+      // [Critical 1]: Even with ROLLOUT_OWNER_ONLY_APPROVAL="ON", non-owner hr:FULL executes 1-step CASH + own DRAWER within cap!
+      const oneStepOwnDrawer = await spotBonusSvc.createSpotBonus(HR_MANAGER, {
+        employeeId: 501,
+        amount: "60000.00",
+        reason: "صرف فوري من درج الوردية تحت علم المالك حصراً",
+        disbursementType: "CASH_TREASURY",
+        executeNow: true,
+        paymentMethod: "CASH",
+        cashBucket: "DRAWER",
+        shiftId: mgrShiftId,
+        clientRequestId: "fr1-own-drawer-1step",
+      });
+      expect(oneStepOwnDrawer.status).toBe("PAID");
+      expect(oneStepOwnDrawer.receiptId).toBeGreaterThan(0);
+
+      // Also verify 2-step paySpotBonusCash via non-owner own DRAWER succeeds under ROLLOUT_OWNER_ONLY_APPROVAL="ON"
+      const draftByOwner = await spotBonusSvc.createSpotBonus(OWNER, {
+        employeeId: 501,
+        amount: "45000.00",
+        reason: "مكافأة معتمدة يصرفها المدير من درجه",
+        disbursementType: "CASH_TREASURY",
+      });
+      await spotBonusSvc.approveSpotBonus(OWNER, draftByOwner.id);
+      const paidByMgrDrawer = await spotBonusSvc.paySpotBonusCash(HR_MANAGER, {
+        id: draftByOwner.id,
+        paymentMethod: "CASH",
+        cashBucket: "DRAWER",
+        shiftId: mgrShiftId,
+        clientRequestId: "fr1-paycash-mgr-drawer",
+      });
+      expect(paidByMgrDrawer.status).toBe("PAID");
+      expect(paidByMgrDrawer.receiptId).toBeGreaterThan(0);
+
+      // [Important 1]: Replaying paySpotBonusCash with the SAME clientRequestId + payload returns PAID instead of BAD_REQUEST!
+      const replayedPay = await spotBonusSvc.paySpotBonusCash(HR_MANAGER, {
+        id: draftByOwner.id,
+        paymentMethod: "CASH",
+        cashBucket: "DRAWER",
+        shiftId: mgrShiftId,
+        clientRequestId: "fr1-paycash-mgr-drawer",
+      });
+      expect(replayedPay).toEqual({
+        id: draftByOwner.id,
+        status: "PAID",
+        receiptId: paidByMgrDrawer.receiptId,
+      });
+
+      // Replaying paySpotBonusCash with SAME clientRequestId + DIFFERENT payload throws CONFLICT!
+      await expect(
+        spotBonusSvc.paySpotBonusCash(OWNER, {
+          id: draftByOwner.id,
+          paymentMethod: "TRANSFER",
+          referenceNumber: "DIFF-TRX-999",
+          clientRequestId: "fr1-paycash-mgr-drawer",
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+
+      // [Important 2]: Queued-for-owner createSpotBonus returns queuedForOwner: true on initial call AND idempotency replay!
+      const queuedTransfer = await spotBonusSvc.createSpotBonus(HR_MANAGER, {
+        employeeId: 501,
+        amount: "70000.00",
+        reason: "تحويل موجه لصرف المالك",
+        disbursementType: "CASH_TREASURY",
+        executeNow: true,
+        paymentMethod: "TRANSFER",
+        referenceNumber: "QUEUE-TRX-101",
+        clientRequestId: "fr1-queued-transfer",
+      });
+      expect(queuedTransfer).toMatchObject({
+        status: "APPROVED",
+        receiptId: null,
+        queuedForOwner: true,
+      });
+
+      const queuedReplay = await spotBonusSvc.createSpotBonus(HR_MANAGER, {
+        employeeId: 501,
+        amount: "70000.00",
+        reason: "تحويل موجه لصرف المالك",
+        disbursementType: "CASH_TREASURY",
+        executeNow: true,
+        paymentMethod: "TRANSFER",
+        referenceNumber: "QUEUE-TRX-101",
+        clientRequestId: "fr1-queued-transfer",
+      });
+      expect(queuedReplay).toMatchObject({
+        id: queuedTransfer.id,
+        status: "APPROVED",
+        receiptId: null,
+        queuedForOwner: true,
+      });
+    } finally {
+      if (prevRollout === undefined) {
+        delete process.env.ROLLOUT_OWNER_ONLY_APPROVAL;
+      } else {
+        process.env.ROLLOUT_OWNER_ONLY_APPROVAL = prevRollout;
+      }
+    }
+  });
+
+  it("(6) Fix Round 1 [Important 3]: preserveTerminationMonthCommissionItemTx re-links ONLY the exact accrued spotBonus IDs and never hijacks post-approval unlinked bonuses", async () => {
+    const testPeriod = "2026-11";
+
+    await db().insert(s.employees).values([
+      {
+        id: 601,
+        branchId: BRANCH_MAIN,
+        firstName: "مرتضى",
+        lastName: "المستقيل",
+        payType: "monthly",
+        salary: "1000000.00",
+        allowances: "0.00",
+        hireDate: "2025-01-01",
+        employmentStatus: "active",
+        attendanceExempt: true,
+      },
+      {
+        id: 602,
+        branchId: BRANCH_MAIN,
+        firstName: "هدى",
+        lastName: "المستمرة",
+        payType: "monthly",
+        salary: "800000.00",
+        allowances: "0.00",
+        hireDate: "2025-01-01",
+        employmentStatus: "active",
+        attendanceExempt: true,
+      },
+    ]);
+
+    // Original 100,000 bonus included in the run before approval
+    await db().insert(s.employeeSpotBonuses).values({
+      id: 6101,
+      employeeId: 601,
+      branchId: BRANCH_MAIN,
+      amount: "100000.00",
+      reason: "مكافأة مدرجة في الاعتماد الأصلي",
+      disbursementType: "PAYROLL_ADDITION",
+      status: "APPROVED",
+      createdById: HR_MANAGER.userId,
+      approvedById: HR_MANAGER.userId,
+      approvedAt: new Date("2026-11-10T10:00:00.000Z"),
+    });
+    const accruedBonus = { id: 6101 };
+
+    const gen = await generatePayroll(testPeriod, HR_MANAGER);
+    const runId = Number(gen.id);
+    await approveRun(runId, OWNER);
+
+    // Post-approval unlinked 75,000 bonus (approvedAt <= testPeriod, payrollRunId = null)
+    await db().insert(s.employeeSpotBonuses).values({
+      id: 6102,
+      employeeId: 601,
+      branchId: BRANCH_MAIN,
+      amount: "75000.00",
+      reason: "مكافأة اعتمدت بعد اعتماد المسيّر ولم تدخل استحقاقه",
+      disbursementType: "PAYROLL_ADDITION",
+      status: "APPROVED",
+      createdById: HR_MANAGER.userId,
+      approvedById: HR_MANAGER.userId,
+      approvedAt: new Date("2026-11-20T10:00:00.000Z"),
+    });
+    const extraPostApprovalBonus = { id: 6102 };
+    const [extraBefore] = await db()
+      .select()
+      .from(s.employeeSpotBonuses)
+      .where(eq(s.employeeSpotBonuses.id, extraPostApprovalBonus.id));
+    expect(extraBefore!.payrollRunId).toBeNull();
+
+    const runBefore = await getRun(runId);
+    const item601 = runBefore!.items.find(
+      (i) => Number(i.employeeId) === 601,
+    )!;
+
+    // Reverse regular item + preserve termination-month spotBonus inside transaction (exact hrRemediationService flow)
+    const preserved = await withTx(async (tx) => {
+      const rev = await reversePayrollItemTx(
+        tx,
+        {
+          runId,
+          itemId: Number(item601.id),
+          mode: "UNPAID_ACCRUAL_REVERSAL" as never,
+          reason: "عكس راتب إنهاء خدمة بأثر رجعي مع حفظ مكافأة الشهر",
+          clientRequestId: "fr1-preserve-rev-1",
+        },
+        OWNER,
+      );
+      return preserveTerminationMonthCommissionItemTx(tx, {
+        runId,
+        reversedItemId: Number(item601.id),
+        actorUserId: OWNER.userId,
+        reason: "حفظ مكافأة شهر إنهاء الخدمة",
+        preservedSpotBonusIds: rev.restoredSpotBonusIds,
+      });
+    });
+    expect(preserved).not.toBeNull();
+
+    // ONLY accruedBonus.id is linked to runId; extraPostApprovalBonus.id MUST remain payrollRunId === null!
+    const [accruedAfterPreserve] = await db()
+      .select()
+      .from(s.employeeSpotBonuses)
+      .where(eq(s.employeeSpotBonuses.id, accruedBonus.id));
+    const [extraAfterPreserve] = await db()
+      .select()
+      .from(s.employeeSpotBonuses)
+      .where(eq(s.employeeSpotBonuses.id, extraPostApprovalBonus.id));
+    expect(Number(accruedAfterPreserve!.payrollRunId)).toBe(runId);
+    expect(extraAfterPreserve!.payrollRunId).toBeNull();
+
+    // Paying runId marks ONLY accruedBonus PAID; extraPostApprovalBonus stays APPROVED & unlinked!
+    await payRun(runId, OWNER, {
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+      clientRequestId: "fr1-preserve-pay-run",
+    });
+
+    const [accruedAfterPay] = await db()
+      .select()
+      .from(s.employeeSpotBonuses)
+      .where(eq(s.employeeSpotBonuses.id, accruedBonus.id));
+    const [extraAfterPay] = await db()
+      .select()
+      .from(s.employeeSpotBonuses)
+      .where(eq(s.employeeSpotBonuses.id, extraPostApprovalBonus.id));
+    expect(accruedAfterPay!.status).toBe("PAID");
+    expect(extraAfterPay!.status).toBe("APPROVED");
+    expect(extraAfterPay!.payrollRunId).toBeNull();
+  });
+
+  it("(7) Fix Round 1 [Important 4]: reopening + regenerating a run after an employee departs excludes historical FK-referenced items from employeeCount, draft recompute, getRun, and approveRun", async () => {
+    const testPeriod = "2026-11";
+    const priorMonthLastDay = "2026-10-28";
+
+    await db().insert(s.employees).values([
+      {
+        id: 701,
+        branchId: BRANCH_MAIN,
+        firstName: "نبيل",
+        lastName: "الباقي",
+        payType: "monthly",
+        salary: "1000000.00",
+        allowances: "0.00",
+        hireDate: "2025-01-01",
+        employmentStatus: "active",
+        attendanceExempt: true,
+      },
+      {
+        id: 702,
+        branchId: BRANCH_MAIN,
+        firstName: "فراس",
+        lastName: "المغادر",
+        payType: "monthly",
+        salary: "700000.00",
+        allowances: "0.00",
+        hireDate: "2025-01-01",
+        employmentStatus: "active",
+        attendanceExempt: true,
+      },
+    ]);
+
+    // Revision 0: generate + approve (creates payrollObligations referencing both payrollItems IDs)
+    const gen0 = await generatePayroll(testPeriod, HR_MANAGER);
+    const runId = Number(gen0.id);
+    await approveRun(runId, OWNER);
+
+    // Reopen run -> status = "draft", revisionNo = 1 (payrollObligations from rev 0 stay REVERSED with FK to item 702)
+    await cancelRun(
+      runId,
+      OWNER,
+      "إعادة فتح لاستبعاد موظف منتهية خدمته قبل الشهر",
+    );
+
+    // Employee 702 is marked terminated prior to testPeriod
+    await db()
+      .update(s.employees)
+      .set({
+        employmentStatus: "terminated",
+        isActive: false,
+        terminationDate: priorMonthLastDay,
+      })
+      .where(eq(s.employees.id, 702));
+
+    // Regenerate reopened draft run -> ONLY employee 701 belongs to revisionNo = 1!
+    await generatePayroll(testPeriod, HR_MANAGER);
+
+    const afterRegen = await getRun(runId);
+    expect(Number(afterRegen!.employeeCount)).toBe(1);
+    expect(afterRegen!.items).toHaveLength(1);
+    expect(Number(afterRegen!.items[0]!.employeeId)).toBe(701);
+
+    // Triggering recomputeDraftPayrollItemTx (both for active 701 with a Nov bonus AND departed 702) keeps employeeCount === 1 and 1 active item!
+    await db().insert(s.employeeSpotBonuses).values({
+      id: 7101,
+      employeeId: 701,
+      branchId: BRANCH_MAIN,
+      amount: "50000.00",
+      reason: "مكافأة بعد إعادة التوليد",
+      disbursementType: "PAYROLL_ADDITION",
+      status: "APPROVED",
+      createdById: HR_MANAGER.userId,
+      approvedById: HR_MANAGER.userId,
+      approvedAt: new Date("2026-11-25T10:00:00.000Z"),
+    });
+    await withTx(async (tx) => {
+      await recomputeDraftPayrollItemTx(tx, {
+        employeeId: 701,
+        runId,
+      });
+      await recomputeDraftPayrollItemTx(tx, {
+        employeeId: 702,
+        runId,
+      });
+    });
+
+    const afterRecompute = await getRun(runId);
+    expect(Number(afterRecompute!.employeeCount)).toBe(1);
+    expect(afterRecompute!.items).toHaveLength(1);
+    expect(money(afterRecompute!.totalNet).toFixed(2)).toBe("1050000.00");
+
+    // approveRun + payRun succeed cleanly with ZERO staleTerminatedItems or snapshot hash conflict!
+    await approveRun(runId, OWNER);
+    const payRes = await payRun(runId, OWNER, {
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+      clientRequestId: "fr1-reopen-departed-pay",
+    });
+    expect(payRes.status).toBe("paid");
   });
 });

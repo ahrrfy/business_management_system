@@ -318,7 +318,12 @@ export async function getRun(id: number) {
       })
       .from(payrollItems)
       .leftJoin(employees, eq(payrollItems.employeeId, employees.id))
-      .where(eq(payrollItems.runId, id))
+      .where(
+        and(
+          eq(payrollItems.runId, id),
+          eq(payrollItems.revisionNo, Number(run.revisionNo)),
+        ),
+      )
       .orderBy(payrollItems.id);
     const obligations = await tx
       .select()

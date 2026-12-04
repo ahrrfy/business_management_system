@@ -3,7 +3,7 @@
 import { TRPCError } from "@trpc/server";
 import { createHash } from "node:crypto";
 import Decimal from "decimal.js";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { payrollItems, payrollRuns } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { type HrWorkSchedule } from "@shared/hr";
@@ -257,6 +257,12 @@ export async function recomputeRunTotals(
   runId: number,
   options?: { lockForUpdate?: boolean },
 ): Promise<void> {
+  const [runHead] = await tx
+    .select({ revisionNo: payrollRuns.revisionNo })
+    .from(payrollRuns)
+    .where(eq(payrollRuns.id, runId))
+    .limit(1);
+  const activeRevisionNo = Number(runHead?.revisionNo ?? 0);
   const baseQuery = tx
     .select({
       snapshotVersion: payrollItems.snapshotVersion,
@@ -274,7 +280,12 @@ export async function recomputeRunTotals(
       eosAccrual: payrollItems.endOfServiceAccrual,
     })
     .from(payrollItems)
-    .where(eq(payrollItems.runId, runId))
+    .where(
+      and(
+        eq(payrollItems.runId, runId),
+        eq(payrollItems.revisionNo, activeRevisionNo),
+      ),
+    )
     .orderBy(payrollItems.id);
   const items = options?.lockForUpdate
     ? await baseQuery.for("update")

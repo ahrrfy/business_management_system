@@ -524,6 +524,7 @@ export async function recomputeDraftPayrollItemTx(
     const hasItem = allLockedRunItems.some(
       (row) =>
         Number(row.runId) === Number(run.id) &&
+        Number(row.revisionNo) === Number(run.revisionNo) &&
         Number(row.employeeId) === employeeId,
     );
     if (hasItem) continue;
@@ -593,18 +594,21 @@ export async function recomputeDraftPayrollItemTx(
     }
   }
 
-  const targetItems = allLockedRunItems.filter(
-    (row) =>
+  const runById = new Map(draftRuns.map((r) => [Number(r.id), r]));
+  const targetItems = allLockedRunItems.filter((row) => {
+    const run = runById.get(Number(row.runId));
+    if (!run || Number(row.revisionNo) !== Number(run.revisionNo)) return false;
+    return (
       Number(row.employeeId) === employeeId &&
-      (input.itemId == null || Number(row.id) === Number(input.itemId)),
-  );
+      (input.itemId == null || Number(row.id) === Number(input.itemId))
+    );
+  });
   if (targetItems.length === 0) {
     return { updated: false, items: [] };
   }
 
   const summaries: RecomputedDraftPayrollItemSummary[] = [];
   const touchedRunIds = new Set<number>();
-  const runById = new Map(draftRuns.map((r) => [Number(r.id), r]));
 
   for (const item of targetItems) {
     const run = runById.get(Number(item.runId));

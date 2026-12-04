@@ -30,6 +30,7 @@ export async function syncAllAdvancesForDraftRunTx(tx: Tx, runId: number): Promi
       id: payrollRuns.id,
       status: payrollRuns.status,
       period: payrollRuns.period,
+      revisionNo: payrollRuns.revisionNo,
     })
     .from(payrollRuns)
     .where(eq(payrollRuns.id, runId))
@@ -41,7 +42,12 @@ export async function syncAllAdvancesForDraftRunTx(tx: Tx, runId: number): Promi
   const items = await tx
     .select()
     .from(payrollItems)
-    .where(eq(payrollItems.runId, runId))
+    .where(
+      and(
+        eq(payrollItems.runId, runId),
+        eq(payrollItems.revisionNo, Number(run.revisionNo)),
+      ),
+    )
     .orderBy(payrollItems.id)
     .for("update");
 
@@ -125,7 +131,11 @@ export async function autoSyncEmployeeAdvanceToDraftPayrollTx(
   // The activating caller owns the employee aggregate. Lock run heads first,
   // then their items, then the advance rows: E → R → item → advances.
   const draftRuns = await tx
-    .select({ id: payrollRuns.id, period: payrollRuns.period })
+    .select({
+      id: payrollRuns.id,
+      period: payrollRuns.period,
+      revisionNo: payrollRuns.revisionNo,
+    })
     .from(payrollRuns)
     .where(
       and(
@@ -144,6 +154,7 @@ export async function autoSyncEmployeeAdvanceToDraftPayrollTx(
     .select({
       itemId: payrollItems.id,
       runId: payrollItems.runId,
+      revisionNo: payrollItems.revisionNo,
       employeeId: payrollItems.employeeId,
       snapshotVersion: payrollItems.snapshotVersion,
       gross: payrollItems.gross,
@@ -172,6 +183,7 @@ export async function autoSyncEmployeeAdvanceToDraftPayrollTx(
     const draftItems = lockedItems.filter(
       (item) =>
         Number(item.runId) === Number(run.id) &&
+        Number(item.revisionNo) === Number(run.revisionNo) &&
         Number(item.employeeId) === employeeId,
     );
     if (draftItems.length === 0) continue;

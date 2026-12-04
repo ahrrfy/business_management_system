@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import Decimal from "decimal.js";
 import {
   employeeAdvances,
@@ -91,6 +91,7 @@ export interface ReversePayrollItemResult {
   returnReceiptId: number | null;
   receivableAdvanceId: number | null;
   preservedCommissionItemId?: number | null;
+  restoredSpotBonusIds?: number[];
   reversedAmount: string;
   runStatusAfter: "draft" | "approved" | "paid" | "cancelled";
   replayed: boolean;
@@ -944,9 +945,9 @@ export async function reversePayrollItemTx(
   }
 
   // C-03: عند عكس استحقاق البند تُستعاد المكافآت الفورية المضافة للراتب إلى APPROVED وتُحرّر من المسيّر
-  await tx
-    .update(employeeSpotBonuses)
-    .set({ status: "APPROVED", paidAt: null, payrollRunId: null })
+  const linkedSpotBonuses = await tx
+    .select({ id: employeeSpotBonuses.id })
+    .from(employeeSpotBonuses)
     .where(
       and(
         eq(employeeSpotBonuses.payrollRunId, Number(run.id)),
@@ -954,7 +955,16 @@ export async function reversePayrollItemTx(
         eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
         inArray(employeeSpotBonuses.status, ["APPROVED", "PAID"]),
       ),
-    );
+    )
+    .orderBy(asc(employeeSpotBonuses.id))
+    .for("update");
+  const restoredSpotBonusIds = linkedSpotBonuses.map((b) => Number(b.id));
+  if (restoredSpotBonusIds.length > 0) {
+    await tx
+      .update(employeeSpotBonuses)
+      .set({ status: "APPROVED", paidAt: null, payrollRunId: null })
+      .where(inArray(employeeSpotBonuses.id, restoredSpotBonusIds));
+  }
 
   const itemPenaltyRows = await tx
     .select({ penaltyId: payrollPenaltyAllocations.penaltyId })
@@ -985,6 +995,7 @@ export async function reversePayrollItemTx(
     salaryReturnEventId,
     returnReceiptId,
     receivableAdvanceId,
+    restoredSpotBonusIds,
     reversedAmount: toDbMoney(breakdown.net),
     runStatusAfter,
     replayed: false,
@@ -998,6 +1009,7 @@ export async function preserveTerminationMonthCommissionItemTx(
     reversedItemId: number;
     actorUserId: number;
     reason: string;
+    preservedSpotBonusIds?: number[];
   },
 ): Promise<{
   itemId: number;
@@ -1140,34 +1152,61 @@ export async function preserveTerminationMonthCommissionItemTx(
   const commItemId = extractInsertId(itemInsert);
 
   if (spotBonus.gt(0)) {
-    const eligibleBonuses = await tx
-      .select({ id: employeeSpotBonuses.id })
+    const uniqueBonusIds = Array.from(
+      new Set(
+        (input.preservedSpotBonusIds ?? [])
+          .map(Number)
+          .filter((id) => Number.isInteger(id) && id > 0),
+      ),
+    ).sort((a, b) => a - b);
+    if (uniqueBonusIds.length === 0) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر حفظ مكافأة شهر إنهاء الخدمة",
+          why: "لم تُحدَّد معرّفات المكافآت الفورية الأصلية المستحقة ضمن البند المعكوس",
+          doThis: "أعد تنفيذ المعالجة التصحيحية بعد تحديث بيانات المسيّر",
+        }),
+      });
+    }
+    const lockedBonuses = await tx
+      .select({
+        id: employeeSpotBonuses.id,
+        amount: employeeSpotBonuses.amount,
+      })
       .from(employeeSpotBonuses)
       .where(
         and(
+          inArray(employeeSpotBonuses.id, uniqueBonusIds),
           eq(employeeSpotBonuses.employeeId, employeeId),
           eq(employeeSpotBonuses.status, "APPROVED"),
           eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
           isNull(employeeSpotBonuses.payrollRunId),
-          or(
-            isNull(employeeSpotBonuses.approvedAt),
-            sql`DATE_FORMAT(CONVERT_TZ(${employeeSpotBonuses.approvedAt}, '+00:00', '+03:00'), '%Y-%m') <= ${run.period}`,
-          ),
         ),
       )
       .orderBy(asc(employeeSpotBonuses.id))
       .for("update");
-    if (eligibleBonuses.length > 0) {
-      await tx
-        .update(employeeSpotBonuses)
-        .set({ payrollRunId: Number(run.id) })
-        .where(
-          inArray(
-            employeeSpotBonuses.id,
-            eligibleBonuses.map((b) => Number(b.id)),
-          ),
-        );
+    const lockedSum = lockedBonuses.reduce(
+      (acc, row) => round2(acc.plus(money(row.amount))),
+      money(0),
+    );
+    if (
+      lockedBonuses.length !== uniqueBonusIds.length ||
+      !lockedSum.eq(spotBonus)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعارض في مطابقة مكافآت شهر إنهاء الخدمة",
+          why: `مجموع المكافآت المستعادة (${toDbMoney(lockedSum)}) لا يطابق مكافأة البند الأصلي (${spotBonusMoney})`,
+          doThis: "تحقّق من سجل المكافآت الفورية للموظف ثم أعد المحاولة",
+        }),
+      });
     }
+    await tx
+      .update(employeeSpotBonuses)
+      .set({ payrollRunId: Number(run.id) })
+      .where(inArray(employeeSpotBonuses.id, uniqueBonusIds));
   }
 
   const [commItem] = await tx

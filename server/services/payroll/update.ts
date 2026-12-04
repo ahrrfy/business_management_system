@@ -38,7 +38,11 @@ export async function updateItem(itemId: number, input: UpdateItemInput, actor?:
       .where(eq(payrollItems.id, itemId))
       .for("update")
       .limit(1);
-    if (!item || Number(item.runId) !== Number(run.id)) {
+    if (
+      !item ||
+      Number(item.runId) !== Number(run.id) ||
+      Number(item.revisionNo) !== Number(run.revisionNo)
+    ) {
       throw new TRPCError({
         code: "CONFLICT",
         message: "تغيّر بند المسيّر أثناء بدء التعديل — أعد المحاولة.",

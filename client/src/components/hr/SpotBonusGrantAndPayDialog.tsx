@@ -109,11 +109,11 @@ export function SpotBonusGrantAndPayDialog({
     onSuccess: async (res) => {
       const result = res as {
         status?: string;
-        queuedForOwnerPayout?: boolean;
+        queuedForOwner?: boolean;
       };
       if (result.status === "PAID") {
         notify.ok("تم صرف المكافأة الفورية وإنشاء سند الصرف والقيد المحاسبي");
-      } else if (result.queuedForOwnerPayout) {
+      } else if (result.queuedForOwner) {
         notify.ok("تم اعتماد المكافأة الفورية وتوجيهها لصرف المالك");
       } else if (disbursementType === "PAYROLL_ADDITION") {
         notify.ok("تم اعتماد المكافأة الفورية وإدراجها لمسيّر الرواتب");
