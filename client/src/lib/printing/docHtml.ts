@@ -498,12 +498,16 @@ export function pageHeader(meta: DocHeaderMeta, cs?: CompanySettings): string {
     if (barcodeObj.svg) {
       barcodeSvg = barcodeObj.svg;
     } else if (barcodeObj.value) {
-      barcodeSvg = code128Svg(barcodeObj.value, {
-        moduleWidth: placement === "beside" ? 0.9 : 0.95,
-        height: 22,
-        quietZone: 4,
-        showText: false,
-      }).svg;
+      try {
+        barcodeSvg = code128Svg(barcodeObj.value, {
+          moduleWidth: placement === "beside" ? 0.9 : 0.95,
+          height: 22,
+          quietZone: 4,
+          showText: false,
+        }).svg;
+      } catch {
+        barcodeSvg = null;
+      }
     }
   }
 

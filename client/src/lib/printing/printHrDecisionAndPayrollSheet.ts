@@ -5,6 +5,7 @@ import { printReportDoc } from "./reportDoc";
 
 export interface HrDecisionNoticePrintInput {
   kind: "SPOT_BONUS" | "PENALTY" | "SUSPENSION";
+  decisionId?: number;
   decisionNumber: string;
   decisionDate: string;
   employeeName: string;
@@ -19,6 +20,21 @@ export interface HrDecisionNoticePrintInput {
   suspensionTo?: string | null;
   payrollPeriod?: string | null;
   reason: string;
+}
+
+const isAsciiPrintable = (s: string): boolean => /^[\x20-\x7E]+$/.test(s);
+
+function resolveDecisionBarcode(input: HrDecisionNoticePrintInput): string | false {
+  const prefix =
+    input.kind === "SPOT_BONUS" ? "BON" : input.kind === "SUSPENSION" ? "SUSP" : "PEN";
+  const trimmed = input.decisionNumber.trim();
+  if (trimmed && isAsciiPrintable(trimmed)) {
+    return /^\d+$/.test(trimmed) ? `${prefix}-${trimmed}` : trimmed;
+  }
+  if (input.decisionId != null) {
+    return `${prefix}-${input.decisionId}`;
+  }
+  return false;
 }
 
 export function printHrDecisionNotice(input: HrDecisionNoticePrintInput): boolean {
@@ -42,6 +58,7 @@ export function printHrDecisionNotice(input: HrDecisionNoticePrintInput): boolea
   return printReportDoc({
     title,
     docNum: input.decisionNumber,
+    barcode: resolveDecisionBarcode(input),
     docDate: input.decisionDate,
     headerExtra: [
       { label: "الموظف", value: `${input.employeeName} (EMP-${input.employeeId})` },
@@ -72,12 +89,9 @@ export function printHrDecisionNotice(input: HrDecisionNoticePrintInput): boolea
             bold: true,
             large: true,
           },
-          {
-            label: "المبلغ كتابةً",
-            value: formatArabicMoneyWords(amt.toFixed(2)),
-          },
         ]
       : undefined,
+    tafqit: amt.gt(0) ? formatArabicMoneyWords(amt.toFixed(2)) : null,
     note: "يُحفظ أصل هذا القرار في الملف الوظيفي للموظف وينعكس أثره المالي تلقائياً في مسيّر رواتب الشهر المعني.",
     signatures: [
       { label: "إدارة الموارد البشرية / المدير المفوّض" },
@@ -138,6 +152,7 @@ export function printPayrollSignatureSheet(input: PayrollSignatureSheetInput): b
   return printReportDoc({
     title: `كشف تسليم وتوقيع رواتب الموظفين — ${input.period}`,
     docNum: `PR-${input.runId}`,
+    barcode: `PR-${input.runId}`,
     orientation: "landscape",
     headerExtra: [
       { label: "شهر المسيّر", value: input.period },
@@ -160,8 +175,9 @@ export function printPayrollSignatureSheet(input: PayrollSignatureSheetInput): b
       { label: "إجمالي الاستقطاعات والجزاءات", value: `${fmt(round2(sumDed).toFixed(2))} د.ع` },
       { label: "إجمالي استرداد السلف والأقساط", value: `${fmt(round2(sumAdv).toFixed(2))} د.ع` },
       { label: "إجمالي المبالغ الصافية المسلّمة", value: `${fmt(totalPaidFixed)} د.ع`, bold: true, large: true },
-      { label: "تفقيط الإجمالي", value: formatArabicMoneyWords(totalPaidFixed) },
     ],
+    tafqit: formatArabicMoneyWords(totalPaidFixed),
+    tafqitLabel: "تفقيط الإجمالي:",
     note: "يُستثنى من هذا الكشف أي بند راتب معكوس استحقاقه (ACCRUAL_REVERSAL). توقيع الموظف في الخانة المخصصة إقرار باستلام صافي راتبه وتسوية سلفه واستقطاعاته للشهر المذكور.",
     signatures: [
       { label: "أمين الصندوق / المحاسب" },

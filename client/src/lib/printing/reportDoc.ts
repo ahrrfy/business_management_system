@@ -20,6 +20,7 @@ import {
   docMeta,
   docTable,
   docSummary,
+  tafqitLine,
   docFooter,
   type TableCol,
   type MetaSection,
@@ -54,6 +55,10 @@ export interface ReportDocInput {
   rows: Record<string, string>[];
   /** صندوق الملخّص المالي (يمين)؛ آخر عنصر بـlarge=true يأخذ الخلفية الخضراء. */
   summary?: SummaryItem[];
+  /** سطر التفقيط (المبلغ كتابةً) يُعرض أسفل صندوق الملخّص في إطاره المخصّص. */
+  tafqit?: string | null;
+  /** تسمية سطر التفقيط (الافتراضي: «المبلغ كتابةً (تفقيطاً):»). */
+  tafqitLabel?: string;
   /** خانات توقيع رسمية أسفل المستند (توقيع العميل / المخول بالمكتبة / الاعتماد). */
   signatures?: SignatureItem[];
   /** إظهار عمود التسلسل «م». الافتراضي true. */
@@ -131,9 +136,10 @@ export function printReportDoc(input: ReportDocInput): boolean {
   }
 
   const summary = input.summary && input.summary.length ? docSummary(input.summary) : "";
+  const tafqit = input.tafqit ? tafqitLine(input.tafqit, input.tafqitLabel) : "";
   const signatures = input.signatures && input.signatures.length ? docSignatures(input.signatures) : "";
 
-  const body = `${head}${note}${meta}${table}${summary}${signatures}${docFooter(input.companySettings)}`;
+  const body = `${head}${note}${meta}${table}${summary}${tafqit}${signatures}${docFooter(input.companySettings)}`;
   const ok = openPrintWindow(wrapA4Doc(input.title, body, { orientation: input.orientation }));
   if (!ok && input.notifyOnBlock !== false) {
     // رسالة عربية موحّدة عبر كل الشاشات — قبل هذا كان بعضها يعرض alert("popup blocked")،
