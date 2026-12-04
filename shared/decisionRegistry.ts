@@ -1037,6 +1037,25 @@ const HR: Record<string, DecisionSpec> = {
     href: () => "/hr?tab=advances",
   }),
 
+  /** [`payrollRouter.ts:1060`](../server/routers/payrollRouter.ts#L1060) ⇐ `approveAndDisburseAdvanceRequest`. */
+  "payroll.advanceRequest.approveAndDisburse": spec({
+    kind: "payroll.advanceRequest.approveAndDisburse",
+    title: "اعتماد وصرف طلب سلفة",
+    why: "الاعتماد هنا يخرج مالا فعليا فورا من الدرج او الخزينة او البطاقة ويثبت ذمة على راتب الموظف ويحدث مسودة الشهر. مروره بلا مراجعة السعة والقناة يخرج نقدا بلا غطاء اجر مكتسب او يسجل على وردية خاطئة.",
+    decidesOn: [
+      "اسم الموظف وفرعه",
+      "المبلغ المطلوب والاقساط",
+      "السعة المتاحة من الاجر المكتسب",
+      "سبب طلب السلفة",
+      "طريقة الصرف ومصدر النقد",
+      "من قدم الطلب",
+    ],
+    approver: "INDEPENDENT_REVIEWER",
+    withdrawable: false,
+    procedure: { router: "payroll", name: "approveAndDisburseAdvanceRequest" },
+    href: () => "/hr?tab=advances",
+  }),
+
   /**
    * [`leaveRouter.ts:180`](../server/routers/leaveRouter.ts#L180) ⇐ `decideLeave`.
    * ⭐ **قابلٌ للسحب**: للموظّف مخرجٌ ذاتيّ عبر `superApp.withdrawLeave`
@@ -1076,6 +1095,24 @@ const HR: Record<string, DecisionSpec> = {
     approver: "MANAGER",
     withdrawable: false,
     procedure: { router: "promotions", name: "approvePromotion" },
+    href: () => "/hr?tab=promotions",
+  }),
+
+  /** [`promotionRouter.ts:184`](../server/routers/promotionRouter.ts#L184) ⇐ `rejectPromotion`. */
+  "hr.promotion.reject": spec({
+    kind: "hr.promotion.reject",
+    title: "رفض ترقية موظف",
+    why: "رفض الترقية يغلق الطلب نهائيا ويثبت بقاء الموظف على اجره ومسماه الحاليين، وتوثيق سبب الرفض يمنع اعادة رفع الطلب نفسه بلا تعديل او مسوغ.",
+    decidesOn: [
+      "الموظف ومسماه الحالي",
+      "المسمى الجديد المطلوب",
+      "الاجر الحالي والاجر المقترح",
+      "تاريخ السريان المقترح",
+      "سبب الرفض ومن طلب",
+    ],
+    approver: "INDEPENDENT_REVIEWER",
+    withdrawable: false,
+    procedure: { router: "promotions", name: "rejectPromotion" },
     href: () => "/hr?tab=promotions",
   }),
 
@@ -1134,6 +1171,120 @@ const HR: Record<string, DecisionSpec> = {
     withdrawable: false,
     procedure: { router: "commissions", name: "rejectRequest" },
     href: () => "/hr?tab=commission-runs",
+  }),
+
+  /** [`hrEnterpriseRouter.ts:127`](../server/routers/hrEnterpriseRouter.ts#L127) ⇐ `approveEmployeePenalty`. */
+  "hrEnterprise.penalty.approve": spec({
+    kind: "hrEnterprise.penalty.approve",
+    title: "اعتماد عقوبة انضباطية او مالية",
+    why: "اعتماد العقوبة يحول القرار الى استقطاع واجب الخصم من راتب الموظف او من تسوية نهاية خدمته، فاعتماده دون تدقيق السبب وعدد الايام يقتطع اجرا بغير وجه حق.",
+    decidesOn: [
+      "الموظف وفرعه",
+      "نوع العقوبة ورقم القرار",
+      "عدد ايام الاستقطاع والمبلغ",
+      "سبب المخالفة وتاريخها",
+      "من اصدر القرار",
+    ],
+    approver: "INDEPENDENT_REVIEWER",
+    withdrawable: false,
+    procedure: { router: "hrEnterprise.penalties", name: "approve" },
+    mode: "OPEN_ONLY",
+    href: (id) => `/hr?tab=employees&penalty=${id}`,
+  }),
+
+  /** [`hrEnterpriseRouter.ts:166`](../server/routers/hrEnterpriseRouter.ts#L166) ⇐ `approveEmployeeContract`. */
+  "hrEnterprise.contract.approve": spec({
+    kind: "hrEnterprise.contract.approve",
+    title: "اعتماد عقد عمل موظف",
+    why: "اعتماد العقد يفعل الراتب الاساس والبدلات والمسمى الوظيفي على بطاقة الموظف فور حلول تاريخ السريان ويدخل في احتساب كل مسير رواتب لاحق.",
+    decidesOn: [
+      "الموظف وفرعه",
+      "نوع العقد ومدته وفترة التجربة",
+      "الراتب الاساس والبدلات المعتمدة",
+      "تاريخ بدء السريان والمسمى الوظيفي",
+      "من اعد مسودة العقد",
+    ],
+    approver: "INDEPENDENT_REVIEWER",
+    withdrawable: false,
+    procedure: { router: "hrEnterprise.contracts", name: "approve" },
+    mode: "OPEN_ONLY",
+    href: (id) => `/hr?tab=employees&contract=${id}`,
+  }),
+
+  /** [`hrEnterpriseRouter.ts:218`](../server/routers/hrEnterpriseRouter.ts#L218) ⇐ `approveSpotBonus`. */
+  "hrEnterprise.spotBonus.approve": spec({
+    kind: "hrEnterprise.spotBonus.approve",
+    title: "اعتماد مكافاة فورية لموظف",
+    why: "اعتماد المكافاة ينشئ حقا ماليا واجب الصرف للموظف عبر الخزينة او باضافته الى مسير الرواتب الجاري ويرفع مصروف الاجور المباشر للشركة.",
+    decidesOn: [
+      "الموظف وفرعه",
+      "مبلغ المكافاة وطريقة صرفها",
+      "سبب المنح ورقم القرار الاداري",
+      "شهر الراتب المتاثر عند الاضافة",
+      "من سجل المسودة",
+    ],
+    approver: "INDEPENDENT_REVIEWER",
+    withdrawable: false,
+    procedure: { router: "hrEnterprise.spotBonuses", name: "approve" },
+    mode: "OPEN_ONLY",
+    href: (id) => `/hr?tab=payroll&spotBonus=${id}`,
+  }),
+
+  /** [`hrEnterpriseRouter.ts:323`](../server/routers/hrEnterpriseRouter.ts#L323) ⇐ `approveEmployeeTransfer`. */
+  "hrEnterprise.transfer.approve": spec({
+    kind: "hrEnterprise.transfer.approve",
+    title: "اعتماد نقل اداري لموظف",
+    why: "اعتماد النقل يغير فرع الموظف وقسمه وصلاحية وصول حسابه بين الفروع فور حلول تاريخ السريان ويحول مركز تكلفة اجره في المسيرات التالية.",
+    decidesOn: [
+      "الموظف",
+      "الفرع والقسم الحاليان",
+      "الفرع والقسم المنقول اليهما",
+      "تاريخ سريان النقل ورقم القرار",
+      "سبب النقل ومن طلبه",
+    ],
+    approver: "INDEPENDENT_REVIEWER",
+    withdrawable: false,
+    procedure: { router: "hrEnterprise.transfers", name: "approve" },
+    mode: "OPEN_ONLY",
+    href: (id) => `/hr?tab=employees&transfer=${id}`,
+  }),
+
+  /** [`hrEnterpriseRouter.ts:338`](../server/routers/hrEnterpriseRouter.ts#L338) ⇐ `rejectEmployeeTransfer`. */
+  "hrEnterprise.transfer.reject": spec({
+    kind: "hrEnterprise.transfer.reject",
+    title: "رفض نقل اداري لموظف",
+    why: "رفض النقل يبقي الموظف على فرعه وقسمه وصلاحياته الحالية ويمنع نقل مركز تكلفته، وتوثيق سبب الرفض يحسم الخلاف التشغيلي بين ادارتي الفرعين.",
+    decidesOn: [
+      "الموظف",
+      "الفرع والقسم الحاليان",
+      "الفرع والقسم المطلوب النقل اليهما",
+      "تاريخ النفاذ ورقم القرار",
+      "سبب الرفض ومن طلبه",
+    ],
+    approver: "INDEPENDENT_REVIEWER",
+    withdrawable: false,
+    procedure: { router: "hrEnterprise.transfers", name: "reject" },
+    mode: "OPEN_ONLY",
+    href: (id) => `/hr?tab=employees&transfer=${id}`,
+  }),
+
+  /** [`hrEnterpriseRouter.ts:308`](../server/routers/hrEnterpriseRouter.ts#L308) ⇐ `reviewEmployeeLoanRequest`. */
+  "hrEnterprise.loan.review": spec({
+    kind: "hrEnterprise.loan.review",
+    title: "بت طلب سلفة موظف",
+    why: "اعتماد طلب السلفة يفتح باب صرفها النقدي من الدرج او الخزينة على حساب اجر الشهر الجاري ويلزم الموظف باستقطاع كامل المبلغ من راتبه.",
+    decidesOn: [
+      "الموظف وفرعه",
+      "مبلغ السلفة المطلوب",
+      "سقف السلفة المتاح من الاجر المكتسب",
+      "شهر الاستحقاق وسبب الطلب",
+      "من قدم الطلب",
+    ],
+    approver: "INDEPENDENT_REVIEWER",
+    withdrawable: true,
+    procedure: { router: "hrEnterprise.loans", name: "review" },
+    mode: "OPEN_ONLY",
+    href: (id) => `/hr?tab=advances&loanRequest=${id}`,
   }),
 };
 

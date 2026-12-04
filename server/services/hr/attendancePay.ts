@@ -182,6 +182,12 @@ export interface AttendancePayInput {
    * ولا تُعدّ غياباً ولا بصمة ناقصة معلّقة في الكشف الحيّ.
    */
   inProgressDates?: ReadonlySet<string>;
+  /**
+   * عند تقسيم الشهر إلى شرائح أجرية متتالية لموظف يعمل الشهر كاملاً، يُمرَّر مجموع الساعات
+   * المجدولة لكامل الشهر في الشريحة الأخيرة لحفظ تعويض الشهر القصير (28/29 يوماً).
+   */
+  wholeMonthScheduledHoursOverride?: Decimal;
+  hasPriorSegmentPayable?: boolean;
 }
 
 export type AttendanceDayRowState =
@@ -466,17 +472,24 @@ export function computeAttendancePay(input: AttendancePayInput): AttendancePayRe
     !isPartialMonth &&
     input.monthStart != null &&
     input.monthEnd != null &&
-    input.employmentStart <= input.monthStart &&
-    input.employmentEnd >= input.monthEnd;
+    (input.wholeMonthScheduledHoursOverride != null ||
+      (input.employmentStart <= input.monthStart &&
+        input.employmentEnd >= input.monthEnd));
+  const effectiveScheduledForShortMonth =
+    input.wholeMonthScheduledHoursOverride ?? scheduled;
+  const hasPayableInMonth =
+    payable.gt(0) || input.hasPriorSegmentPayable === true;
   /*
    * ⚠️ التعويض مشروطٌ بمستحقٍّ فعليّ (تدقيق ١٧/٨): كان يُمنح لمجرّد أن الشهر قصير، فيصير
-   * `payableHours` موجباً لموظفٍ **بلا بصمةٍ واحدة** في شباط ⇒ يُعمي حارسَ «صفر بصمات شهراً
+   * `payableHours` موجباً لمجرّد أن الشهر قصير لموظفٍ **بلا بصمةٍ واحدة** في شباط ⇒ يُعمي حارسَ «صفر بصمات شهراً
    * كاملاً» في المسيّر (شرطُه payableHours === 0) فيُصرف له أجرُ أيامٍ لم يحضرها.
    * والشرط `payable > 0` لا «حضورٌ فعليّ» عمداً: شهرٌ كلُّه إجازةٌ مدفوعة أو ما قبل السريان
    * يستحقّ التعويض فعلاً — المقصود استبعادُ الصفر المطلق وحده.
    */
   const shortMonth =
-    wholeMonth && payable.gt(0) ? Decimal.max(0, stdHours.minus(scheduled)) : new Decimal(0);
+    wholeMonth && hasPayableInMonth
+      ? Decimal.max(0, stdHours.minus(effectiveScheduledForShortMonth))
+      : new Decimal(0);
   const paidHours = payable.plus(shortMonth);
   const repDate = input.monthStart ?? input.employmentStart;
   // التعويض بسعرٍ صريحٍ إن وُجد: يُقاس بيوم الشهر الأوّل بوصفه ممثّلاً لجدوله.

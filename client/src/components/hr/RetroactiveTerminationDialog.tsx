@@ -6,7 +6,13 @@ import {
   TERMINATION_TYPES,
   type LoanCashBucket,
 } from "@shared/hr";
-import { MoneyInput } from "@/components/form/MoneyInput";
+import {
+  createInitialEmployeePaymentRailValue,
+  EmployeePaymentRailFields,
+  isEmployeePaymentRailValid,
+  type EmployeePaymentRailValue,
+} from "@/components/hr/EmployeePaymentRailFields";
+import { TerminationBreakdownFields } from "@/components/hr/TerminationBreakdownFields";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -23,12 +29,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { confirm } from "@/lib/confirm";
 import { newClientRequestId } from "@/lib/countQueue";
 import { iqd } from "@/lib/hr/ui";
+import { D } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import {
   EMPTY_TERMINATION_SETTLEMENT,
-  TERMINATION_PAYMENT_METHOD_LABEL,
-  TERMINATION_PAYMENT_METHODS,
   terminationSettlementTotal,
+  validateTerminationSettlement,
+  type ExcessDebtHandlingMode,
   type TerminationSettlementBreakdown,
 } from "@/lib/terminationSettlement";
 import { trpc } from "@/lib/trpc";
@@ -73,10 +80,13 @@ export function RetroactiveTerminationDialog({
   const [breakdown, setBreakdown] = useState<TerminationSettlementBreakdown>(
     EMPTY_TERMINATION_SETTLEMENT,
   );
-  const [paymentMethod, setPaymentMethod] = useState<
-    "CASH" | "CARD" | "TRANSFER" | "WALLET"
-  >("CASH");
-  const [paymentReference, setPaymentReference] = useState("");
+  const [payoutRail, setPayoutRail] = useState<EmployeePaymentRailValue>(() =>
+    createInitialEmployeePaymentRailValue(true),
+  );
+  const [excessDebtHandling, setExcessDebtHandling] = useState<
+    ExcessDebtHandlingMode | ""
+  >("");
+  const [excessDebtWaiverReason, setExcessDebtWaiverReason] = useState("");
   const [evidenceNote, setEvidenceNote] = useState("");
   const [zeroAttested, setZeroAttested] = useState(false);
   const [wageDivergenceReason, setWageDivergenceReason] = useState("");
@@ -106,8 +116,9 @@ export function RetroactiveTerminationDialog({
       setTermType(TERMINATION_TYPES[0]);
       setLastDay(target?.existingLastDay ?? baghdadTodayYmd());
       setBreakdown(EMPTY_TERMINATION_SETTLEMENT);
-      setPaymentMethod("CASH");
-      setPaymentReference("");
+      setPayoutRail(createInitialEmployeePaymentRailValue(true));
+      setExcessDebtHandling("");
+      setExcessDebtWaiverReason("");
       setEvidenceNote("");
       setZeroAttested(false);
       setWageDivergenceReason("");
@@ -129,10 +140,21 @@ export function RetroactiveTerminationDialog({
     });
 
   const totalSettlement = terminationSettlementTotal(breakdown);
+  const positiveSettlement = D(totalSettlement).gt(0);
+  const breakdownValidationError = isExisting
+    ? null
+    : validateTerminationSettlement(breakdown);
   const canSubmit =
     Boolean(target) &&
     reason.trim().length >= 5 &&
-    (isExisting || (Boolean(lastDay) && zeroAttested && evidenceNote.trim().length >= 10)) &&
+    (isExisting ||
+      (Boolean(lastDay) &&
+        !breakdownValidationError &&
+        (!positiveSettlement || isEmployeePaymentRailValid(payoutRail)) &&
+        (excessDebtHandling !== "WRITE_OFF_WITH_WAIVER" ||
+          excessDebtWaiverReason.trim().length >= 5) &&
+        zeroAttested &&
+        evidenceNote.trim().length >= 10)) &&
     !(needsDrawerShift && (!shiftId || Number(shiftId) <= 0)) &&
     !remediateMut.isPending;
 
@@ -178,48 +200,30 @@ export function RetroactiveTerminationDialog({
                     <Input id="rt-last-day" type="date" value={lastDay} onChange={(e) => setLastDay(e.target.value)} />
                   </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <div className="space-y-1">
-                    <Label htmlFor="rt-gross">أجور مكتسبة</Label>
-                    <MoneyInput id="rt-gross" value={breakdown.earnedGrossWages} onChange={(v) => setBreakdown((b) => ({ ...b, earnedGrossWages: v }))} />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="rt-adv">استرداد سلفة</Label>
-                    <MoneyInput id="rt-adv" value={breakdown.advanceRecovery} onChange={(v) => setBreakdown((b) => ({ ...b, advanceRecovery: v }))} />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="rt-eos">مكافأة نهاية الخدمة</Label>
-                    <MoneyInput id="rt-eos" value={breakdown.eosBenefit} onChange={(v) => setBreakdown((b) => ({ ...b, eosBenefit: v }))} />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="rt-leave">تعويض إجازات</Label>
-                    <MoneyInput id="rt-leave" value={breakdown.leaveCompensation} onChange={(v) => setBreakdown((b) => ({ ...b, leaveCompensation: v }))} />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="rt-notice">بدل إشعار</Label>
-                    <MoneyInput id="rt-notice" value={breakdown.noticeCompensation} onChange={(v) => setBreakdown((b) => ({ ...b, noticeCompensation: v }))} />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="rt-settle">إجمالي التسوية</Label>
-                    <Input id="rt-settle" disabled dir="ltr" className="tabular-nums" value={iqd(totalSettlement)} />
-                  </div>
-                </div>
-                {Number(totalSettlement) > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <Label htmlFor="rt-pay-method">وسيلة سداد التسوية</Label>
-                      <AppSelect id="rt-pay-method" value={paymentMethod} onValueChange={(v) => setPaymentMethod(v as typeof paymentMethod)} className="w-full">
-                        {TERMINATION_PAYMENT_METHODS.map((m) => (
-                          <option key={m} value={m}>{TERMINATION_PAYMENT_METHOD_LABEL[m]}</option>
-                        ))}
-                      </AppSelect>
-                    </div>
-                    {paymentMethod !== "CASH" && (
-                      <div className="space-y-1">
-                        <Label htmlFor="rt-pay-ref">مرجع الدفع</Label>
-                        <Input id="rt-pay-ref" value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} />
-                      </div>
-                    )}
+                <TerminationBreakdownFields
+                  idPrefix="rt"
+                  open={open}
+                  employeeId={target.employeeId}
+                  isOwner={true}
+                  value={breakdown}
+                  onChange={setBreakdown}
+                  excessDebtHandling={excessDebtHandling}
+                  onExcessDebtHandlingChange={setExcessDebtHandling}
+                  excessDebtWaiverReason={excessDebtWaiverReason}
+                  onExcessDebtWaiverReasonChange={setExcessDebtWaiverReason}
+                />
+                {positiveSettlement && (
+                  <div className="rounded-md border bg-background p-3">
+                    <EmployeePaymentRailFields
+                      idPrefix="rt-payout"
+                      direction="OUT"
+                      branchId={branchId}
+                      amount={totalSettlement}
+                      isOwner={true}
+                      value={payoutRail}
+                      onChange={setPayoutRail}
+                      disabled={remediateMut.isPending}
+                    />
                   </div>
                 )}
                 <div className="space-y-1">
@@ -323,6 +327,8 @@ export function RetroactiveTerminationDialog({
                   earnedGrossWages: breakdown.earnedGrossWages,
                   wageReductions: breakdown.wageReductions,
                   advanceRecovery: breakdown.advanceRecovery,
+                  penaltyRecovery: breakdown.penaltyRecovery,
+                  commissionClawbackRecovery: breakdown.commissionClawbackRecovery,
                   incomeTax: breakdown.incomeTax,
                   employeeSocialSecurity: breakdown.employeeSocialSecurity,
                   employerSocialSecurity: breakdown.employerSocialSecurity,
@@ -334,8 +340,13 @@ export function RetroactiveTerminationDialog({
                   settlementEvidenceNote: evidenceNote.trim(),
                   zeroAmountsAttested: zeroAttested,
                   wageDivergenceReason: wageDivergenceReason.trim() || undefined,
-                  paymentMethod,
-                  paymentReference: paymentReference.trim() || undefined,
+                  paymentMethod: payoutRail.paymentMethod,
+                  cashBucket: payoutRail.paymentMethod === "CASH" ? payoutRail.cashBucket : null,
+                  shiftId: payoutRail.paymentMethod === "CASH" && payoutRail.cashBucket === "DRAWER" ? payoutRail.shiftId : null,
+                  cardLastFour: payoutRail.paymentMethod === "CARD" && payoutRail.cardLastFour.trim() ? payoutRail.cardLastFour.trim() : undefined,
+                  paymentReference: payoutRail.referenceNumber.trim() || undefined,
+                  excessDebtHandling: excessDebtHandling || undefined,
+                  excessDebtWaiverReason: excessDebtHandling === "WRITE_OFF_WITH_WAIVER" ? excessDebtWaiverReason.trim() : undefined,
                 },
                 payrollReversalMode,
                 reason: reason.trim(),

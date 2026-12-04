@@ -1,12 +1,12 @@
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { BarcodeDisplay } from "@/components/BarcodeDisplay";
 import { DeviceLinkCard } from "@/components/hr/DeviceLinkCard";
+import { EmployeeCompensationHubTab } from "@/components/hr/EmployeeCompensationHubTab";
 import { EmployeeStatementCard } from "@/components/hr/EmployeeStatementCard";
 import { EmployeeDocumentsTab } from "@/components/hr/EmployeeDocumentsTab";
 import { EmployeeContractsTab } from "@/components/hr/EmployeeContractsTab";
 import { EmployeeCustodyTab } from "@/components/hr/EmployeeCustodyTab";
-import { EmployeePenaltiesTab } from "@/components/hr/EmployeePenaltiesTab";
-import { EmployeeEnterpriseOperationsTab } from "@/components/hr/EmployeeEnterpriseOperationsTab";
+import { EmployeeTransfersPanel } from "@/components/hr/EmployeeTransfersPanel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -15,23 +15,21 @@ import { DataTable } from "@/components/data-table/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { confirm } from "@/lib/confirm";
 import { fmtDate } from "@/lib/date";
-import { EmpAvatar, EmploymentStatusBadge, iqd } from "@/lib/hr/ui";
-import { D } from "@/lib/money";
+import { EmpAvatar, EmploymentStatusBadge } from "@/lib/hr/ui";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
-import { type EmployeeEducation, payTypeLabel, WEEK_DAYS } from "@shared/hr";
+import { type EmployeeEducation, payTypeLabel } from "@shared/hr";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { Link, useLocation, useParams } from "wouter";
 import { PageHeader } from "@/components/PageHeader";
 
-/** أعمدة المؤهلات الدراسية — قائمةُ صفوفٍ متجانسة داخل تبويب البطاقة. */
+/** أعمدة المؤهلات الدراسية — قائمةُ صفوفٍ متجانسة داخل تبويب البيانات الشخصية والوثائق. */
 const educationColumns: ColumnDef<EmployeeEducation, unknown>[] = [
   { id: "degree", header: "الشهادة", accessorFn: (r) => r.degree, cell: ({ row }) => row.original.degree },
   { id: "major", header: "التخصص", accessorFn: (r) => r.major ?? "—", cell: ({ row }) => row.original.major ?? "—" },
   { id: "school", header: "الجهة", accessorFn: (r) => r.school ?? "—", meta: { width: "wide" }, cell: ({ row }) => row.original.school ?? "—" },
-  // سَنَة: رقمٌ يُعزَل اتّجاهه بـkind، ومحاذاته تبقى بدايةً كما كانت في الجدول الخامّ.
   { id: "year", header: "السنة", accessorFn: (r) => r.year ?? "—", meta: { kind: "number", align: "start" }, cell: ({ row }) => row.original.year ?? "—" },
   { id: "gpa", header: "التقدير", accessorFn: (r) => r.gpa ?? "—", cell: ({ row }) => row.original.gpa ?? "—" },
 ];
@@ -51,19 +49,18 @@ export default function EmployeeDetail() {
   const id = Number(params.id);
   const [, navigate] = useLocation();
   const utils = trpc.useUtils();
-  const q = trpc.employees.get.useQuery({ id }, { enabled: can("employees.get") && (Number.isFinite(id)) });
-  const usage = trpc.employees.usage.useQuery({ id }, { enabled: can("employees.usage") && (Number.isFinite(id)) });
+  const q = trpc.employees.get.useQuery({ id }, { enabled: can("employees.get") && Number.isFinite(id) });
+  const usage = trpc.employees.usage.useQuery({ id }, { enabled: can("employees.usage") && Number.isFinite(id) });
   const me = trpc.auth.me.useQuery();
-  const isAdmin = me.data?.role === "admin"; // شاشة تعديل المستخدم admin-only ⇒ لا نربطها لغير الإدارة
-  const [tab, setTab] = useState("overview");
+  const isAdmin = me.data?.role === "admin";
+  const isOwner = me.data?.isOwner === true;
+  const [tab, setTab] = useState("compensation");
 
-  const refresh = async () => { await Promise.all([utils.employees.get.invalidate({ id }), utils.employees.list.invalidate()]); };
+  const refresh = async () => {
+    await Promise.all([utils.employees.get.invalidate({ id }), utils.employees.list.invalidate()]);
+  };
   const setStatus = trpc.employees.setStatus.useMutation({
     onSuccess: async (r) => {
-      // الخادم يرفض `terminated` من هذا الإجراء ويحيل للمسار الرسميّ ⇒ أثرا الفصل
-      // (تعطيلُ الحساب وحدُّ ربط الجهاز) لا يقعان هنا أبداً. الأثر الممكن الوحيد عكسيّ:
-      // إعادةُ العمل ترفع `effectiveTo` عن ربط جهاز الحضور (0207) — يُصرَّح به بدل أن
-      // يمرّ صامتاً، وإلّا ظنّ المستعمل أنّ بصمات العائد ما زالت مُهمَلة.
       const restored = r?.deviceLinksRestored ?? 0;
       notify.ok(`تم تحديث حالة التوظيف${restored ? ` — وأُعيد تفعيل ربطه بجهاز الحضور (${restored})` : ""}`);
       await refresh();
@@ -71,7 +68,11 @@ export default function EmployeeDetail() {
     onError: (e) => notify.err(e),
   });
   const del = trpc.employees.delete.useMutation({
-    onSuccess: async () => { notify.ok("تم حذف الموظف نهائياً"); await utils.employees.list.invalidate(); navigate("/hr/employees"); },
+    onSuccess: async () => {
+      notify.ok("تم حذف الموظف نهائياً");
+      await utils.employees.list.invalidate();
+      navigate("/hr/employees");
+    },
     onError: (e) => notify.err(e),
   });
 
@@ -82,7 +83,6 @@ export default function EmployeeDetail() {
 
   const dayRates = (e.dayRates && typeof e.dayRates === "object" ? e.dayRates : {}) as Record<string, number>;
   const education = (Array.isArray(e.education) ? e.education : []) as EmployeeEducation[];
-  const grossMonthly = D(e.salary ?? 0).plus(D(e.allowances ?? 0)).toFixed(2);
   const isTerminated = e.employmentStatus === "terminated";
 
   return (
@@ -116,7 +116,7 @@ export default function EmployeeDetail() {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={!can("employees.setStatus") || (setStatus.isPending)}
+                disabled={!can("employees.setStatus") || setStatus.isPending}
                 onClick={async () => {
                   if (!(await confirm({
                     variant: "warning",
@@ -131,7 +131,7 @@ export default function EmployeeDetail() {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={!can("employees.setStatus") || (setStatus.isPending)}
+                disabled={!can("employees.setStatus") || setStatus.isPending}
                 onClick={async () => {
                   if (!(await confirm({
                     variant: "info",
@@ -180,18 +180,28 @@ export default function EmployeeDetail() {
         </Card>
       )}
 
+      {/* 5 تبويبات مسطّحة نظيفة (قرار المالك 6) */}
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="flex flex-wrap">
-          <TabsTrigger value="overview">نظرة عامة</TabsTrigger>
-          <TabsTrigger value="personal">شخصية</TabsTrigger>
-          <TabsTrigger value="education">دراسية ({education.length})</TabsTrigger>
-          <TabsTrigger value="salary">الراتب</TabsTrigger>
-          <TabsTrigger value="documents">الوثائق</TabsTrigger>
-          <TabsTrigger value="contracts">العقود والتجربة</TabsTrigger>
+          <TabsTrigger value="compensation">الراتب والسلف والعمليات</TabsTrigger>
+          <TabsTrigger value="overview">نظرة عامة والحضور</TabsTrigger>
+          <TabsTrigger value="contracts">العقود والتنقلات</TabsTrigger>
           <TabsTrigger value="custody">العهد والمعدات</TabsTrigger>
-          <TabsTrigger value="penalties">العقوبات والإنذارات</TabsTrigger>
-          <TabsTrigger value="operations">العمليات والسلف</TabsTrigger>
+          <TabsTrigger value="profile">البيانات الشخصية والوثائق</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="compensation" className="space-y-3">
+          <EmployeeCompensationHubTab
+            employeeId={id}
+            branchId={e.branchId ?? null}
+            payType={e.payType}
+            basicSalary={e.salary}
+            allowances={e.allowances}
+            dayRates={dayRates}
+            annualLeaveBalance={e.annualLeaveBalance}
+            currentUserId={me.data?.id}
+          />
+        </TabsContent>
 
         <TabsContent value="overview" className="space-y-3">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
@@ -220,13 +230,10 @@ export default function EmployeeDetail() {
             </Card>
           </div>
 
-          {/* كشف الحضور اليوميّ — من ساعة إلى ساعة، سعر الساعة وأجر اليوم (قرار المالك ٣١/٧) */}
           <EmployeeStatementCard employeeId={id} phone={e.phone} />
 
-          {/* ربط جهاز الحضور — يُدار من بطاقة الموظف لا من شاشة الأجهزة وحدها */}
           <DeviceLinkCard employeeId={id} employeeName={e.fullName} hireDate={e.hireDate} links={e.deviceLinks ?? []} isTerminated={isTerminated} onChanged={refresh} />
 
-          {/* الوصول لحساب المستخدم المرتبط + الحذف النهائي */}
           <Card className="border-destructive/40">
             <CardHeader className="py-2.5"><CardTitle className="text-sm text-destructive">أدوات الموظف — الحذف النهائي</CardTitle></CardHeader>
             <CardContent className="space-y-2.5 p-3.5 pt-0">
@@ -251,7 +258,7 @@ export default function EmployeeDetail() {
                 variant="outline"
                 size="sm"
                 className="text-destructive border-destructive/50 hover:bg-destructive/10"
-                disabled={!can("employees.delete") || (usage.isLoading || !usage.data?.clean || del.isPending)}
+                disabled={!can("employees.delete") || usage.isLoading || !usage.data?.clean || del.isPending}
                 onClick={() => void (async () => {
                   if (!usage.data?.clean) return;
                   if (!(await confirm({ variant: "danger", title: "حذف الموظف نهائياً", description: `سيُحذف «${e.fullName}» نهائياً من القاعدة ولا يمكن التراجع. (متاح لأنّه نظيف بلا نشاط.) هل تتابع؟`, confirmText: "حذف نهائياً" }))) return;
@@ -264,94 +271,67 @@ export default function EmployeeDetail() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="personal">
-          <Card><CardContent className="p-4 grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
-            <Field label="الجنس" value={e.gender} />
-            <Field label="تاريخ الميلاد" value={fmtDate(e.birthDate)} dir="ltr" />
-            <Field label="الحالة الاجتماعية" value={e.maritalStatus} />
-            <Field label="الجنسية" value={e.nationality} />
-            <Field label="رقم الهوية الوطنية" value={e.nationalId} dir="ltr" />
-            <Field label="جهة الطوارئ" value={e.emergencyContactName} />
-            <Field label="هاتف الطوارئ" value={e.emergencyContactPhone} dir="ltr" />
-          </CardContent></Card>
-        </TabsContent>
-
-        <TabsContent value="education">
-          <Card><CardContent className="p-0">
-            {/* مُضمَّن: تبويبٌ داخل بطاقة الموظف يحمل عدَّه في رأس التبويب. */}
-            <DataTable<EmployeeEducation>
-              embedded
-              searchable={false}
-              bounded={false}
-              pageSize={Infinity}
-              data={education}
-              columns={educationColumns}
-              emptyText="لا مؤهلات مسجّلة."
-            />
-          </CardContent></Card>
-        </TabsContent>
-
-        <TabsContent value="salary">
-          <Card>
-            <CardHeader><CardTitle className="text-base">الأجر — {payTypeLabel(e.payType)}</CardTitle></CardHeader>
-            <CardContent className="text-sm">
-              {e.payType === "monthly" ? (
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                  <Field label="الراتب الأساس" value={<span dir="ltr" className="tabular-nums">{iqd(e.salary)}</span>} />
-                  <Field label="البدلات" value={<span dir="ltr" className="tabular-nums">{iqd(e.allowances)}</span>} />
-                  <Field label="الإجمالي الشهري" value={<span dir="ltr" className="tabular-nums font-bold">{iqd(grossMonthly)}</span>} />
-                </div>
-              ) : (
-                <div>
-                  <p className="text-muted-foreground mb-2">سعر الساعة لكل يوم (أجر اليوم = ساعات × سعر ذلك اليوم):</p>
-                  <div className="grid grid-cols-2 md:grid-cols-7 gap-2">
-                    {WEEK_DAYS.map((d) => (
-                      <div key={d} className="rounded-md border p-2 text-center">
-                        <div className="text-xs text-muted-foreground">{d}</div>
-                        <div className="tabular-nums font-medium" dir="ltr">{iqd(dayRates[d] ?? 0)}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="documents">
-          <EmployeeDocumentsTab employeeId={id} />
-        </TabsContent>
-
-        <TabsContent value="contracts">
+        <TabsContent value="contracts" className="space-y-3">
           <EmployeeContractsTab
             employeeId={id}
             defaultSalary={e.salary}
             defaultAllowances={e.allowances}
             defaultJobTitle={e.position}
           />
+          <Card>
+            <CardHeader className="py-3">
+              <CardTitle className="text-sm font-bold">التنقلات الإدارية بين الفروع والأقسام</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <EmployeeTransfersPanel
+                employeeId={id}
+                branchId={e.branchId ?? undefined}
+                effectiveUserId={me.data?.id}
+                isOwner={isOwner}
+                can={can}
+              />
+            </CardContent>
+          </Card>
         </TabsContent>
 
         <TabsContent value="custody">
           <EmployeeCustodyTab employeeId={id} branchId={e.branchId ?? undefined} />
         </TabsContent>
 
-        <TabsContent value="penalties">
-          <EmployeePenaltiesTab
-            employeeId={id}
-            branchId={e.branchId ?? undefined}
-            currentUserId={me.data?.id}
-          />
-        </TabsContent>
+        <TabsContent value="profile" className="space-y-3">
+          <Card>
+            <CardHeader className="py-3">
+              <CardTitle className="text-sm font-bold">البيانات الشخصية</CardTitle>
+            </CardHeader>
+            <CardContent className="p-4 pt-0 grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
+              <Field label="الجنس" value={e.gender} />
+              <Field label="تاريخ الميلاد" value={fmtDate(e.birthDate)} dir="ltr" />
+              <Field label="الحالة الاجتماعية" value={e.maritalStatus} />
+              <Field label="الجنسية" value={e.nationality} />
+              <Field label="رقم الهوية الوطنية" value={e.nationalId} dir="ltr" />
+              <Field label="جهة الطوارئ" value={e.emergencyContactName} />
+              <Field label="هاتف الطوارئ" value={e.emergencyContactPhone} dir="ltr" />
+            </CardContent>
+          </Card>
 
-        <TabsContent value="operations">
-          <EmployeeEnterpriseOperationsTab
-            employeeId={id}
-            branchId={e.branchId ?? undefined}
-            basicSalary={e.salary}
-            allowances={e.allowances}
-            annualLeaveBalance={e.annualLeaveBalance}
-            currentUserId={me.data?.id}
-          />
+          <Card>
+            <CardHeader className="py-3">
+              <CardTitle className="text-sm font-bold">المؤهلات الدراسية ({education.length})</CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              <DataTable<EmployeeEducation>
+                embedded
+                searchable={false}
+                bounded={false}
+                pageSize={Infinity}
+                data={education}
+                columns={educationColumns}
+                emptyText="لا مؤهلات مسجّلة."
+              />
+            </CardContent>
+          </Card>
+
+          <EmployeeDocumentsTab employeeId={id} />
         </TabsContent>
       </Tabs>
     </div>

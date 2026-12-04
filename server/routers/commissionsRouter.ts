@@ -103,7 +103,7 @@ const plansRouter = router({
     .input(z.object({ planId: z.number().int().positive(), isActive: z.boolean() }))
     .mutation(async ({ input, ctx }) => {
       assertCompanyCommissionAuthority(ctx.user);
-      await plansSvc.setPlanActive(input.planId, input.isActive);
+      await plansSvc.setPlanActive(input.planId, input.isActive, actorOf(ctx));
       await logAudit(ctx, {
         action: "commissions.planSetActive",
         entityType: "commissionPlan",
@@ -129,7 +129,11 @@ const plansRouter = router({
   endAssignment: commissionsWriteProcedure
     .input(z.object({ assignmentId: z.number().int().positive(), effectiveTo: period }))
     .mutation(async ({ input, ctx }) => {
-      await plansSvc.endAssignment(input, commissionWriteScope(ctx.user, "commissions.plans.endAssignment"));
+      await plansSvc.endAssignment(
+        input,
+        commissionWriteScope(ctx.user, "commissions.plans.endAssignment"),
+        actorOf(ctx),
+      );
       await logAudit(ctx, {
         action: "commissions.endAssignment",
         entityType: "commissionAssignment",

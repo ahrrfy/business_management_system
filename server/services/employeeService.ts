@@ -24,6 +24,10 @@ import { listEmployeeDeviceLinks } from "./hrDeviceService";
 import { WAGE_FIELD_LABELS, wageProfileDiff, wageProfileOf } from "./hr/wageProfile";
 import { appErrorMessage } from "@shared/errors";
 import { getEmployeeClearance } from "./hr/offboarding";
+import {
+  assertNotSelfBeneficiary,
+  resolveSelfDealingActorTx,
+} from "./hr/selfDealingGuard";
 import { companyBranchScope, resolveTargetBranch, type CompanyBranchScope } from "./companyBranchScope";
 import { assertOperationAuthorized } from "../operationAuthorization";
 import type { OperationUser } from "@shared/operationPermissions";
@@ -281,6 +285,7 @@ export interface EmployeeInput {
   managerId?: number | null;
   applicantId?: number | null;
   payType: "monthly" | "hourly";
+  preferredPayoutMethod?: "CASH" | "CARD" | "TRANSFER" | "WALLET";
   salary?: string | null;
   allowances?: string | null;
   dayRates?: Record<string, number> | null;
@@ -328,6 +333,7 @@ function toValues(input: EmployeeInput) {
     branchId: input.branchId ?? null,
     managerId: input.managerId ?? null,
     payType: input.payType,
+    preferredPayoutMethod: input.preferredPayoutMethod ?? "CASH",
     salary: input.salary != null && input.salary !== "" ? toDbMoney(input.salary) : null,
     allowances: toDbMoney(input.allowances ?? "0"),
     dayRates: input.dayRates ?? null,
@@ -449,12 +455,23 @@ export async function createEmployee(input: EmployeeInput, scope: CompanyBranchS
 export async function updateEmployee(
   id: number,
   input: EmployeeInput,
-  actor?: { userId: number; role: string },
+  actor?: { userId: number; role: string; isOwner?: boolean },
   scope: CompanyBranchScope = COMPANY_SCOPE,
 ) {
   return withTx(async (tx) => {
+    const verifiedActor = actor
+      ? await resolveSelfDealingActorTx(tx, actor)
+      : null;
     const [e] = await tx.select().from(employees).where(employeeByIdCondition(id, scope)).for("update").limit(1);
     if (!e) throw new TRPCError({ code: "NOT_FOUND", message: "الموظف غير موجود" });
+
+    if (verifiedActor) {
+      assertNotSelfBeneficiary(verifiedActor, e.userId, {
+        what: "غير مصرّح بتعديل سجلك الوظيفي أو بياناتك الأجرية بنفسك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تعديل رصيد الإجازات أو المسمّى أو الفرع أو الراتب والبدلات وجدول الدوام والحالة الوظيفية لنفسك لغير المالك النشط",
+        doThis: "اطلب من مالك النظام أو مسؤول مخوّل آخر مراجعة وتنفيذ التعديل (وتغييرات الأجر تمرّ عبر مسار الترقيات المعتمد)",
+      });
+    }
 
     if (input.managerId != null) await assertEmployeeInScope(input.managerId, scope, tx);
     const branchId = resolveTargetBranch(scope, input.branchId, { required: false });
@@ -466,6 +483,7 @@ export async function updateEmployee(
       ...(input.allowances === undefined ? { allowances: e.allowances } : {}),
       ...(input.dayRates === undefined ? { dayRates: e.dayRates } : {}),
       ...(input.workSchedule === undefined ? { workSchedule: e.workSchedule } : {}),
+      ...(input.preferredPayoutMethod === undefined ? { preferredPayoutMethod: e.preferredPayoutMethod } : {}),
       attendanceExempt: input.payType === "hourly" ? false : keptExempt,
     };
 
@@ -557,6 +575,10 @@ export async function deleteEmployee(
   });
 }
 
+export const OFFICIAL_TERMINATION_CALLER = Symbol.for(
+  "erp.hr.officialTerminationCaller",
+);
+
 /** تغيير حالة التوظيف: إنهاء خدمة (مع تاريخ وسبب) أو إعادة لرأس العمل أو وضعه بإجازة. */
 export async function setEmploymentStatus(
   id: number,
@@ -567,13 +589,42 @@ export async function setEmploymentStatus(
     actorUserId?: number;
     actorRole?: string;
     actorIsOwner?: boolean;
+    officialTerminationCaller?: symbol;
   },
   scope: CompanyBranchScope = COMPANY_SCOPE,
 ) {
+  if (
+    status === "terminated" &&
+    opts?.officialTerminationCaller !== OFFICIAL_TERMINATION_CALLER
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "لا يمكن إنهاء خدمة الموظف من مسار تبديل الحالة المباشر",
+        why: "إنهاء الخدمة يتطلّب احتساب المستحقات القانونية وإغلاق العهد والوصول عبر المسار الرسمي",
+        doThis: "استخدم شاشة «الترقيات وإنهاء الخدمة» لإصدار وإتمام قرار إنهاء الخدمة رسمياً",
+      }),
+    });
+  }
   const actorUserId = opts?.actorUserId ?? null;
   const effects = await withTx(async (tx) => {
+    const verifiedActor =
+      actorUserId != null
+        ? await resolveSelfDealingActorTx(tx, {
+            userId: actorUserId,
+            role: opts?.actorRole,
+            isOwner: opts?.actorIsOwner,
+          })
+        : null;
     const [e] = await tx.select().from(employees).where(employeeByIdCondition(id, scope)).for("update").limit(1);
     if (!e) throw new TRPCError({ code: "NOT_FOUND", message: "الموظف غير موجود" });
+    if (verifiedActor) {
+      assertNotSelfBeneficiary(verifiedActor, e.userId, {
+        what: "غير مصرّح بتغيير حالتك الوظيفية بنفسك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تعديل حالة توظيفك شخصياً لغير المالك النشط",
+        doThis: "اطلب من مالك النظام أو مسؤول الموارد البشرية المختص تنفيذ الإجراء",
+      });
+    }
     if (status === "terminated") {
       const clearance = await getEmployeeClearance(id, scope, tx);
       if (!clearance.clearedToExit) {

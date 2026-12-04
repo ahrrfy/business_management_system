@@ -25,6 +25,7 @@ import {
 } from "@shared/hr";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
+import { resolveSelfDealingActorTx } from "./hr/selfDealingGuard";
 import {
   attendance,
   employees,
@@ -38,6 +39,19 @@ import {
   lockLeaveEligibleEmployeeTx,
   queryLeaveEligibleEmployeeBalances,
 } from "./hr/leaveEmployeeEligibility";
+import {
+  DEFAULT_WORK_SCHEDULE,
+  hoursForDay,
+  type WorkSchedule,
+} from "./hr/attendancePay";
+import { projectAttendanceWage } from "./attendanceService";
+import {
+  computeEmployeeLeaveEncashmentRates,
+  LEAVE_ENCASHMENT_TYPE,
+  listLeaveEncashments,
+} from "./hr/leaveEncashmentEnvelope";
+import { executeLeaveEncashment } from "./hr/leaveEncashmentPayout";
+import { cancelLeaveEncashment } from "./hr/leaveEncashmentCancel";
 import type { Tx } from "../db";
 import { requireDb, withTx, type Actor } from "./tx";
 import { extractInsertId } from "../lib/insertId";
@@ -47,7 +61,13 @@ import { createAppNotification } from "./appNotificationService";
 import { autoDecideForActiveOwner } from "./approval/ownerAutoDecision";
 import { withIdempotency } from "./idempotency";
 import Decimal from "decimal.js";
-import { money, round2 } from "./money";
+import { money, round2, toDbMoney } from "./money";
+
+export {
+  executeLeaveEncashment,
+  cancelLeaveEncashment,
+  listLeaveEncashments,
+};
 
 export function getLeaveWorkingDates(
   from: string,
@@ -115,6 +135,7 @@ export async function listLeaves(filters?: LeaveFilters) {
     conds.push(eq(leaveRequests.employeeId, filters.employeeId));
   if (filters?.status) conds.push(eq(leaveRequests.status, filters.status));
   if (filters?.type) conds.push(eq(leaveRequests.leaveType, filters.type));
+  else conds.push(ne(leaveRequests.leaveType, LEAVE_ENCASHMENT_TYPE));
   const where = conds.length ? and(...conds) : undefined;
 
   const rows = await db
@@ -191,6 +212,16 @@ function validateLeaveRange(input: LeaveInput): void {
 }
 
 async function createLeaveInTx(tx: Tx, input: LeaveInput): Promise<number> {
+  if (input.leaveType === LEAVE_ENCASHMENT_TYPE) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "نوع الإجازة غير صالح في هذا المسار",
+        why: "تعويض رصيد الإجازات يُنفَّذ من مسار صرف/إضافة تعويض الإجازات المخصّص",
+        doThis: "استخدم لوحة تعويض الإجازات في بطاقة الموظف",
+      }),
+    });
+  }
   const emp = await lockLeaveEligibleEmployeeTx(tx, input.employeeId);
   if (!emp) throw new Error("الموظف غير موجود");
   if (input.scopedBranchId != null && Number(emp.branchId) !== Number(input.scopedBranchId)) {
@@ -220,6 +251,7 @@ async function createLeaveInTx(tx: Tx, input: LeaveInput): Promise<number> {
     .where(
       and(
         eq(leaveRequests.employeeId, input.employeeId),
+        ne(leaveRequests.leaveType, LEAVE_ENCASHMENT_TYPE),
         ne(leaveRequests.status, "rejected"),
         lte(leaveRequests.fromDate, input.toDate),
         gte(leaveRequests.toDate, input.fromDate),
@@ -336,7 +368,7 @@ async function assertNoLockedPayroll(
     .from(payrollRuns)
     .where(
       and(
-        inArray(payrollRuns.status, ["approved", "paid"]),
+        inArray(payrollRuns.status, ["draft", "approved", "paid"]),
         // تداخل الشهر مع مدى الإجازة: أوّل الشهر ≤ نهاية الإجازة، وآخره ≥ بدايتها.
         sql`CONCAT(${payrollRuns.period}, '-01') <= ${toDate}`,
         sql`LAST_DAY(CONCAT(${payrollRuns.period}, '-01')) >= ${fromDate}`,
@@ -344,6 +376,16 @@ async function assertNoLockedPayroll(
     )
     .limit(1);
   if (locked) {
+    if (locked.status === "draft") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن تعديل الإجازة لوجود مسودّة مسيّر رواتب مفتوحة",
+          why: `تتداخل فترة الإجازة مع مسودّة مسيّر رواتب شهر ${locked.period}`,
+          doThis: "احذف مسودّة المسيّر أولاً ثم اعتمد أو ألغِ الإجازة وأعد التوليد",
+        }),
+      });
+    }
     throw new Error(
       `مسيّر رواتب شهر ${locked.period} ${locked.status === "paid" ? "مدفوع" : "معتمَد"} ويتداخل مع مدّة الإجازة — ألغِ اعتماد المسيّر أولاً ليُعاد حسابه.`,
     );
@@ -356,6 +398,7 @@ export async function decideLeave(
   actor: { userId: number; scopedBranchId?: number | null; isOwner?: boolean },
 ) {
   return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
     const [lv] = await tx
       .select()
       .from(leaveRequests)
@@ -363,6 +406,16 @@ export async function decideLeave(
       .for("update")
       .limit(1);
     if (!lv) throw new Error("طلب الإجازة غير موجود");
+    if (lv.leaveType === LEAVE_ENCASHMENT_TYPE) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر البتّ في السجل",
+          why: "هذا السجل يمثّل عملية تعويض إجازات وليس طلب إجازة زمنية",
+          doThis: "استخدم لوحة تعويض الإجازات لإدارة هذا السجل",
+        }),
+      });
+    }
     if (lv.status !== "pending")
       throw new Error("لا يمكن البتّ إلا في طلب قيد الموافقة");
     // الاعتماد وحده يُغيّر أساس المسيّر؛ الرفض لا أثر ماليّ له فيمرّ دائماً.
@@ -376,6 +429,9 @@ export async function decideLeave(
       .select({
         userId: employees.userId,
         branchId: employees.branchId,
+        payType: employees.payType,
+        salary: employees.salary,
+        dayRates: employees.dayRates,
         workSchedule: employees.workSchedule,
       })
       .from(employees)
@@ -386,10 +442,50 @@ export async function decideLeave(
     if (actor.scopedBranchId != null && Number(reqEmp?.branchId) !== Number(actor.scopedBranchId)) {
       throw new Error("طلب الإجازة يخصّ موظفاً من فرعٍ آخر — لا صلاحية لك عليه");
     }
-    if (!actor.isOwner && reqEmp?.userId != null && Number(reqEmp.userId) === actor.userId) {
+    if (!verifiedActor.isOwner && reqEmp?.userId != null && Number(reqEmp.userId) === actor.userId) {
       throw new Error(
         "لا يجوز البتّ في إجازتك بنفسك — يلزم مُقرِّر آخر (فصل المهام).",
       );
+    }
+
+    const empSchedule =
+      reqEmp?.workSchedule && typeof reqEmp.workSchedule === "object"
+        ? (reqEmp.workSchedule as HrWorkSchedule)
+        : null;
+    const dates =
+      decision === "approved"
+        ? getLeaveWorkingDates(String(lv.fromDate), String(lv.toDate), empSchedule)
+        : [];
+
+    // SP-02: منع اعتماد إجازة تدهس يوم حضور فعلي مسجّل (PRESENT أو LATE)
+    if (decision === "approved" && dates.length > 0) {
+      const workedClashRows = await tx
+        .select({
+          attendanceDate: attendance.attendanceDate,
+          status: attendance.status,
+        })
+        .from(attendance)
+        .where(
+          and(
+            eq(attendance.employeeId, lv.employeeId),
+            inArray(attendance.attendanceDate, dates),
+            inArray(attendance.status, ["PRESENT", "LATE"]),
+          ),
+        );
+      if (workedClashRows.length > 0) {
+        const clashDates = workedClashRows
+          .map((r) => String(r.attendanceDate).slice(0, 10))
+          .sort()
+          .join("، ");
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يمكن اعتماد الإجازة لوجود حضور فعلي مسجّل",
+            why: `يوجد سجل حضور فعلي للموظف في التواريخ: ${clashDates}`,
+            doThis: "عدّل نطاق الإجازة ليستبعد أيام الدوام الفعلي أو ارفض الطلب وأنشئ طلباً بالتواريخ الصحيحة",
+          }),
+        });
+      }
     }
 
     if (
@@ -435,11 +531,8 @@ export async function decideLeave(
       if (leaveBranchId == null) {
         throw new Error("لا يمكن تحديد فرع الموظف لتسجيل الحضور");
       }
-      const empSchedule =
-        reqEmp?.workSchedule && typeof reqEmp.workSchedule === "object"
-          ? (reqEmp.workSchedule as HrWorkSchedule)
-          : null;
-      const dates = getLeaveWorkingDates(String(lv.fromDate), String(lv.toDate), empSchedule);
+      const isHourlyPaidLeave = reqEmp?.payType === "hourly" && Boolean(lv.paid);
+      const effectiveSchedule = (empSchedule ?? DEFAULT_WORK_SCHEDULE) as WorkSchedule;
       for (const dateStr of dates) {
         const [existing] = await tx
           .select({ id: attendance.id })
@@ -452,14 +545,32 @@ export async function decideLeave(
           )
           .limit(1);
 
+        let leaveHours = "0.00";
+        let leaveHourlyRate = "0.00";
+        let leaveAmount = "0.00";
+        if (isHourlyPaidLeave && reqEmp) {
+          const schedHrsRaw = hoursForDay(effectiveSchedule, dateStr);
+          const schedHrs = schedHrsRaw.gt(0) ? schedHrsRaw : new Decimal(8);
+          const projected = projectAttendanceWage({
+            employee: reqEmp,
+            date: dateStr,
+            hours: schedHrs,
+            storedHourlyRate: null,
+            status: "LEAVE",
+          });
+          leaveHours = toDbMoney(schedHrs);
+          leaveHourlyRate = toDbMoney(projected.rate);
+          leaveAmount = toDbMoney(projected.amount);
+        }
+
         const values = {
           employeeId: lv.employeeId,
           branchId: leaveBranchId,
           attendanceDate: dateStr,
           status: "LEAVE" as const,
-          hours: "0.00",
-          hourlyRate: "0.00",
-          amount: "0.00",
+          hours: leaveHours,
+          hourlyRate: leaveHourlyRate,
+          amount: leaveAmount,
           source: "leave",
           notes: `إجازة ${lv.leaveType} معتمدة #${lv.id}`,
           needsReview: false,
@@ -528,6 +639,7 @@ export async function cancelLeave(
   actor: { userId: number; scopedBranchId?: number | null; isOwner?: boolean },
 ) {
   const committed = await withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
     const [lv] = await tx
       .select()
       .from(leaveRequests)
@@ -535,6 +647,16 @@ export async function cancelLeave(
       .for("update")
       .limit(1);
     if (!lv) throw new Error("طلب الاجازة غير موجود");
+    if (lv.leaveType === LEAVE_ENCASHMENT_TYPE) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء تعويض الإجازة من هذا المسار",
+          why: "هذا السجل يمثّل عملية تعويض إجازات مالية وليس إجازة زمنية",
+          doThis: "استخدم زر إلغاء التعويض في لوحة تعويض الإجازات داخل بطاقة الموظف",
+        }),
+      });
+    }
     if (lv.status !== "approved")
       throw new Error("لا يلغى الا طلب اجازة موافق عليه");
 
@@ -546,7 +668,7 @@ export async function cancelLeave(
     if (actor.scopedBranchId != null && Number(reqEmp?.branchId) !== Number(actor.scopedBranchId)) {
       throw new Error("طلب الإجازة يخصّ موظفاً من فرعٍ آخر — لا صلاحية لك عليه");
     }
-    if (!actor.isOwner && reqEmp?.userId != null && Number(reqEmp.userId) === actor.userId) {
+    if (!verifiedActor.isOwner && reqEmp?.userId != null && Number(reqEmp.userId) === actor.userId) {
       throw new Error(
         "لا يجوز إلغاء إجازتك بنفسك — يلزم مقرر آخر (فصل المهام).",
       );
@@ -744,27 +866,18 @@ export async function balances(scopedBranchId?: number | null) {
  * بدل الإجازة = الأجر اليومي × رصيد الإجازات السنوية المتبقية.
  */
 export function calculateLeaveEncashment(employee: {
+  payType?: string | null;
   salary?: string | number | null;
   allowances?: string | number | null;
+  dayRates?: unknown;
+  workSchedule?: unknown;
   annualLeaveBalance?: string | number | null;
 }): {
   dailyWage: Decimal;
   unusedDays: number;
   encashmentAmount: Decimal;
 } {
-  const salary = money(employee.salary ?? 0);
-  const allowances = money(employee.allowances ?? 0);
-  const grossMonthly = salary.plus(allowances);
-  const dailyWage = round2(grossMonthly.div(30));
-  const balance = Decimal.max(0, new Decimal(employee.annualLeaveBalance ?? 0));
-  const unusedDays = balance.toNumber();
-  const encashmentAmount = round2(dailyWage.times(balance));
-
-  return {
-    dailyWage,
-    unusedDays,
-    encashmentAmount,
-  };
+  return computeEmployeeLeaveEncashmentRates(employee);
 }
 
 /**
@@ -779,8 +892,11 @@ export async function getLeaveEncashmentPreview(
     .select({
       id: employees.id,
       branchId: employees.branchId,
+      payType: employees.payType,
       salary: employees.salary,
       allowances: employees.allowances,
+      dayRates: employees.dayRates,
+      workSchedule: employees.workSchedule,
       annualLeaveBalance: employees.annualLeaveBalance,
     })
     .from(employees)

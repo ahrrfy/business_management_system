@@ -180,18 +180,22 @@ describe("صدق العدّاد والقفل والفصل", () => {
     await expect(recomputeMonthRates({ period: "2026-08" })).rejects.toThrow(/مسودّة/);
   });
 
-  it("ص١١) فصل مهام: لا يُعيد أحدٌ احتساب أجر نفسه (وadmin مُستثنى)", async () => {
+  it("ص١١) فصل مهام: لا يُعيد أحدٌ احتساب أجر نفسه إلا المالك النشط (ولا يُستثنى الأدمن غير المالك)", async () => {
     await db().update(s.employees).set({ userId: 1 }).where(eq(s.employees.id, 1));
     await seedStaleDay("2026-08-03");
 
     await expect(
       recomputeMonthRates({ period: "2026-08", actor: { userId: 1, role: "manager" } }),
     ).rejects.toThrow(/أجر نفسك/);
+    await expect(
+      recomputeMonthRates({ period: "2026-08", actor: { userId: 1, role: "admin", isOwner: false } }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
     // ولا شيء تغيّر — الرفض قبل أيّ كتابة.
     const [before] = await db().select().from(s.attendance).where(eq(s.attendance.employeeId, 1));
     expect(Number(before.hourlyRate)).toBe(6000);
 
-    const res = await recomputeMonthRates({ period: "2026-08", actor: { userId: 1, role: "admin" } });
+    await db().update(s.users).set({ isOwner: true }).where(eq(s.users.id, 1));
+    const res = await recomputeMonthRates({ period: "2026-08", actor: { userId: 1, role: "admin", isOwner: true } });
     expect(res.updated).toBe(1);
   });
 

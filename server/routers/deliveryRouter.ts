@@ -11,7 +11,9 @@ import { getDb } from "../db";
 import { deliveryAdminProcedure, deliveryCashierProcedure, deliveryManagerProcedure, deliveryReadProcedure, reportViewerProcedure, router, storeFulfillProcedure, storeManagerProcedure } from "../trpc";
 import { retryOnDup } from "../lib/retryDup";
 import { retryOnDeadlock } from "../lib/retryDeadlock";
+import { positiveMoneyString } from "../lib/schemas";
 import {
+  convertDeliveryShortfallToAdvance,
   createDeliveryParty,
   addDeliveryPartyMember,
   dispatchInvoiceToDelivery,
@@ -1353,6 +1355,42 @@ export const deliveryRouter = router({
       const res = await retryOnDup(() => settleDeliveryBalance({ branchId, partyId: input.partyId, amount: input.amount, shiftType: input.shiftType, targetShiftId: input.targetShiftId ?? null, notes: input.notes, clientRequestId: input.clientRequestId }, actorOf(ctx)));
       await logAudit(ctx, { action: "delivery.settle", entityType: "deliveryParty", entityId: input.partyId, newValue: { amount: input.amount } });
       return res;
+    }),
+
+  convertShortfallToAdvance: deliveryManagerProcedure
+    .input(
+      z.object({
+        partyId: z.number().int().positive(),
+        branchId: z.number().int().positive().nullish(),
+        amount: positiveMoneyString,
+        monthlyDeduction: positiveMoneyString.nullish(),
+        reason: z.string().trim().min(3).max(255),
+        clientRequestId: z.string().trim().min(8).max(64),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      await assertPartyInScope(input.partyId, scopedBranchOf(ctx));
+      const branchId = effectiveBranch(ctx, input.branchId);
+      return retryOnDeadlock(() =>
+        retryOnDup(() =>
+          convertDeliveryShortfallToAdvance(
+            {
+              userId: ctx.user.id,
+              branchId,
+              role: ctx.user.role,
+              isOwner: ctx.user.isOwner === true,
+            },
+            {
+              partyId: input.partyId,
+              branchId,
+              amount: input.amount,
+              monthlyDeduction: input.monthlyDeduction ?? null,
+              reason: input.reason,
+              clientRequestId: input.clientRequestId,
+            },
+          ),
+        ),
+      );
     }),
 
   // ينشئ طلب شطب صفر الأثر. لا يتغير رصيد/إرسالية/فاتورة قبل اعتماد مراجع مستقل مخول.

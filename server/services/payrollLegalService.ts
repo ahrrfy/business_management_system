@@ -19,6 +19,7 @@ import Decimal from "decimal.js";
 import { eq } from "drizzle-orm";
 import { payrollLegalSettings, users, type IncomeTaxBracket } from "../../drizzle/schema";
 import type { Tx } from "../db";
+import { retryOnDeadlock } from "../lib/retryDeadlock";
 import { money, round2 } from "./money";
 import { requireDb, withTx, type Actor } from "./tx";
 
@@ -49,6 +50,8 @@ export interface PayrollLegalSettingsView {
   endOfServiceEnabled: boolean;
   /** أيام آخر راتب لكل سنة خدمة (سلسلة). */
   endOfServiceDaysPerYear: string;
+  /** تفعيل السقف القانوني لاستقطاع الجزاءات الإدارية (10% شهرياً و3 أيام للقرار الواحد). افتراضياً معطّل (false = حسم كامل بالشهر نفسه). */
+  enforceTenPercentPenaltyCap: boolean;
   updatedBy: number | null;
   updatedAt: string | null;
 }
@@ -64,6 +67,7 @@ export const PAYROLL_LEGAL_DEFAULTS: PayrollLegalSettingsView = {
   incomeTaxExemption: "0",
   endOfServiceEnabled: false,
   endOfServiceDaysPerYear: "0",
+  enforceTenPercentPenaltyCap: false,
   updatedBy: null,
   updatedAt: null,
 };
@@ -90,6 +94,7 @@ function toView(row: typeof payrollLegalSettings.$inferSelect | undefined): Payr
     incomeTaxExemption: String(row.incomeTaxExemption),
     endOfServiceEnabled: row.endOfServiceEnabled,
     endOfServiceDaysPerYear: String(row.endOfServiceDaysPerYear),
+    enforceTenPercentPenaltyCap: Boolean(row.enforceTenPercentPenaltyCap),
     updatedBy: row.updatedBy ?? null,
     updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
   };
@@ -102,7 +107,18 @@ export async function getPayrollLegalSettings(runner?: Runner): Promise<PayrollL
   return toView(rows[0]);
 }
 
-/** Current locking read used by payroll approval to bind the generated figures to the policy in force. */
+/** يضمن وجود صفّ الإعدادات القانونية المفرد (id=1) خارج المعاملة (auto-commit) لمنع gap locks عند القفل بـ FOR UPDATE. */
+export async function ensurePayrollLegalSettingsSingleton(): Promise<void> {
+  const db = requireDb();
+  await retryOnDeadlock(async () => {
+    await db
+      .insert(payrollLegalSettings)
+      .values({ id: 1 })
+      .onDuplicateKeyUpdate({ set: { id: 1 } });
+  });
+}
+
+/** Current locking read used by payroll approval and penalty auto-numbering to serialize on Step 5. */
 export async function getPayrollLegalSettingsForUpdate(tx: Tx): Promise<PayrollLegalSettingsView> {
   const rows = await tx
     .select()
@@ -167,7 +183,10 @@ export function computeProgressiveTax(brackets: IncomeTaxBracket[], taxable: Dec
 }
 
 /** يحسب المكوّنات القانونية لموظف واحد وفق الإعدادات. كل مكوّن معطَّل ⇒ صفر ⇒ صفر أثر. نقيّة وحتمية. */
-export function computeLegalComponents(s: PayrollLegalSettingsView, inp: LegalComputeInputs): LegalComponents {
+export function computeLegalComponents(
+  s: Omit<PayrollLegalSettingsView, "enforceTenPercentPenaltyCap"> & { enforceTenPercentPenaltyCap?: boolean },
+  inp: LegalComputeInputs,
+): LegalComponents {
   const out = ZERO_COMPONENTS();
 
   // ١) الضمان الاجتماعي — على الوعاء المختار (أساسيّ/إجماليّ).
@@ -203,6 +222,7 @@ export interface UpdatePayrollLegalInput {
   incomeTaxExemption: string;
   endOfServiceEnabled: boolean;
   endOfServiceDaysPerYear: string;
+  enforceTenPercentPenaltyCap?: boolean;
 }
 
 export interface UpdatePayrollLegalResult {
@@ -322,6 +342,9 @@ export async function updatePayrollLegalSettings(
         incomeTaxExemption: input.incomeTaxExemption,
         endOfServiceEnabled: input.endOfServiceEnabled,
         endOfServiceDaysPerYear: input.endOfServiceDaysPerYear,
+        enforceTenPercentPenaltyCap:
+          input.enforceTenPercentPenaltyCap ??
+          before.enforceTenPercentPenaltyCap,
         updatedBy: actor.userId,
       })
       .where(eq(payrollLegalSettings.id, 1));

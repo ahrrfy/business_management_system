@@ -5,8 +5,8 @@
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { and, eq, inArray } from "drizzle-orm";
-import { employeePenalties, employees, payrollItems, payrollRuns } from "../../drizzle/schema";
+import { and, eq } from "drizzle-orm";
+import { employeePenalties, payrollItems, payrollRuns } from "../../drizzle/schema";
 import { logAudit } from "../services/auditService";
 import { createAppNotification } from "../services/appNotificationService";
 import { actorSuffix } from "@shared/notificationActorLabel";
@@ -24,8 +24,7 @@ import { requireDb } from "../services/tx";
 import * as loanSvc from "../services/employeeLoanService";
 import { getEmployeeAdvanceCapacity } from "../services/employeeAdvanceCapacityService";
 import { baghdadToday } from "../services/businessDay";
-import { activeEmployeeSalaryPaidAtSql } from "../services/payroll/queries";
-import { readLockedPenaltyBreakdownsTx } from "../services/payroll/penaltyRead";
+import { listActivePayrollNotificationRecipients } from "../services/payroll/queries";
 import { listHistoricalAttendanceCandidates } from "../services/hr/payrollHistoricalAttendanceCandidates";
 import { attestHistoricalAttendanceExemption } from "../services/hr/payrollHistoricalAttendanceCorrection";
 import { attestHistoricalPenalty, previewHistoricalPenaltyAttestation } from "../services/payroll/historicalPenaltyAttestation";
@@ -109,13 +108,16 @@ function blockedAdvanceCapacity(
   };
 }
 
-async function notifyPayrollUsers(runId: number, periodValue: string, stage: "approved" | "paid", actorName?: string | null) {
-  const recipients = await requireDb()
-    .select({ employeeId: payrollItems.employeeId, userId: employees.userId })
-    .from(payrollItems)
-    .innerJoin(employees, eq(payrollItems.employeeId, employees.id))
-    .where(eq(payrollItems.runId, runId));
-  await Promise.all(recipients.filter((row) => row.userId != null).map((row) =>
+async function notifyPayrollUsers(
+  runId: number,
+  periodValue: string,
+  stage: "approved" | "paid",
+  actorName?: string | null,
+  options?: { employeeIds?: number[] },
+) {
+  if (options?.employeeIds && options.employeeIds.length === 0) return;
+  const recipients = await listActivePayrollNotificationRecipients(runId, stage, options);
+  await Promise.all(recipients.map((row) =>
     createAppNotification({
       userId: Number(row.userId),
       kind: "PAYROLL_READY",
@@ -132,123 +134,37 @@ async function notifyPayrollUsers(runId: number, periodValue: string, stage: "ap
 export const payrollRouter = router({
   myPayslip: selfServiceProcedure
     .input(z.object({ runId: z.number().int().positive() }))
-    .query(async ({ ctx, input }) => {
-      const db = requireDb();
-      return db.transaction(async (tx) => {
-        const [emp] = await tx
-          .select({
-            id: employees.id,
-            firstName: employees.firstName,
-            fatherName: employees.fatherName,
-            grandfatherName: employees.grandfatherName,
-            lastName: employees.lastName,
-            position: employees.position,
-            department: employees.department,
-            branchId: employees.branchId,
-          })
-          .from(employees)
-          .where(eq(employees.userId, ctx.user.id))
-          .for("share")
-          .limit(1);
-
-        if (!emp) {
-          throw new TRPCError({
-            code: "NOT_FOUND",
-            message: appErrorMessage({
-              what: "تعذّر الوصول إلى قسيمة الراتب",
-              why: "حساب المستخدم الحالي غير مربوط بملف موظف في النظام",
-              doThis: "يرجى مراجعة مسؤول الموارد البشرية لربط حسابك بسجلك الوظيفي",
-            }),
-          });
-        }
-
-        const [run] = await tx
-          .select()
-          .from(payrollRuns)
-          .where(
-            and(
-              eq(payrollRuns.id, input.runId),
-              inArray(payrollRuns.status, ["approved", "paid"]),
-            ),
-          )
-          .for("share")
-          .limit(1);
-        if (!run) throw new TRPCError({ code: "NOT_FOUND", message: appErrorMessage({
-          what: "تعذّر عرض قسيمة الراتب", why: "لم يعد مسيّر الفترة المطلوب متاحاً",
-          doThis: "تحقّق من الفترة أو راجع الموارد البشرية لتحديد المسيّر الصحيح",
-        }) });
-
-        const [row] = await tx
-          .select({
-            id: payrollItems.id,
-            runId: payrollRuns.id,
-            period: payrollRuns.period,
-            runStatus: payrollRuns.status,
-            accrualDate: payrollRuns.accrualDate,
-            paidAt: activeEmployeeSalaryPaidAtSql(),
-            revisionNo: payrollRuns.revisionNo,
-            legalPolicyHash: payrollRuns.legalPolicyHash,
-            approvalSnapshotHash: payrollRuns.approvalSnapshotHash,
-            snapshotHash: payrollItems.snapshotHash,
-            payType: payrollItems.payType,
-            hours: payrollItems.hours,
-            gross: payrollItems.gross,
-            allowances: payrollItems.allowances,
-            overtime: payrollItems.overtime,
-            commission: payrollItems.commission,
-            deductions: payrollItems.deductions,
-            penaltySnapshotComplete: payrollItems.penaltySnapshotComplete,
-            advanceDeduction: payrollItems.advanceDeduction,
-            socialSecurityEmployee: payrollItems.socialSecurityEmployee,
-            socialSecurityEmployer: payrollItems.socialSecurityEmployer,
-            endOfServiceAccrual: payrollItems.endOfServiceAccrual,
-            incomeTax: payrollItems.incomeTax,
-            net: payrollItems.net,
-            note: payrollItems.note,
-            branchIdSnapshot: payrollItems.branchIdSnapshot,
-          })
-          .from(payrollItems)
-          .innerJoin(payrollRuns, eq(payrollItems.runId, payrollRuns.id))
-          .where(
-            and(
-              eq(payrollItems.runId, input.runId),
-              eq(payrollItems.employeeId, emp.id),
-              eq(payrollItems.revisionNo, payrollRuns.revisionNo),
-            ),
-          )
-          .limit(1);
-
-        if (!row) {
-          throw new TRPCError({
-            code: "NOT_FOUND",
-            message: appErrorMessage({
-              what: "قسيمة الراتب غير متوفرة",
-              why: "لم يُعثر على بند راتب يخصك ضمن مسيّر الرواتب المحدد",
-              doThis: "تأكد من اختيار مسيّر الفترة المعتمدة أو راجع قسم الموارد البشرية",
-            }),
-          });
-        }
-
-        const penalty = (await readLockedPenaltyBreakdownsTx(tx, [run], [Number(row.id)])).get(Number(row.id));
-        const legalSettings = (run.legalPolicySnapshot as { settings?: { socialSecurityEmployeeRate?: string | number | null } } | null)?.settings;
-        const socialSecurityEmployeeRate =
-          legalSettings?.socialSecurityEmployeeRate != null
-            ? String(legalSettings.socialSecurityEmployeeRate)
-            : null;
-        return {
-          employee: emp,
-          item: {
-            ...row,
-            socialSecurityEmployeeRate,
-            penaltyDeduction: penalty?.penaltyDeduction ?? (row.penaltySnapshotComplete ? "0.00" : null),
-            penaltyLines: penalty?.penaltyLines ?? [],
-          },
-        };
-
-      });
-    }),
+    .query(({ ctx, input }) => svc.getMyPayslip(ctx.user.id, input.runId)),
 
   myPayslips: selfServiceProcedure.query(({ ctx }) => svc.listMyPayslips(ctx.user.id)),
+
+  employeePayslips: hrRead
+    .input(z.object({ employeeId: z.number().int().positive() }))
+    .query(({ input, ctx }) =>
+      svc.listEmployeePayslips(
+        input.employeeId,
+        scopedPayrollBranch(ctx.user, true),
+      ),
+    ),
+
+  myAdvanceDashboard: selfServiceProcedure.query(({ ctx }) =>
+    loanSvc.getMyAdvanceDashboard(ctx.user.id),
+  ),
+
+  requestMyAdvance: selfServiceProcedure
+    .input(
+      z.object({
+        amount: positiveMoneyString,
+        reason: z.string().trim().min(3).max(255),
+        clientRequestId: z.string().trim().min(1).max(80),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      loanSvc.requestMyAdvance(
+        { userId: ctx.user.id, name: ctx.user.name },
+        input,
+      ),
+    ),
 
   list: ownerHrRead.query(() => svc.listRuns()),
 
@@ -356,7 +272,11 @@ export const payrollRouter = router({
         }) });
         const candidates = await db.select({ id: payrollItems.id }).from(payrollItems)
           .innerJoin(payrollRuns, eq(payrollItems.runId, payrollRuns.id))
-          .where(and(eq(payrollItems.employeeId, Number(penalty.employeeId)), eq(payrollRuns.period, String(penalty.decisionDate).slice(0, 7))))
+          .where(and(
+            eq(payrollItems.employeeId, Number(penalty.employeeId)),
+            eq(payrollItems.revisionNo, payrollRuns.revisionNo),
+            eq(payrollRuns.period, String(penalty.decisionDate).slice(0, 7)),
+          ))
           .limit(2);
         if (candidates.length !== 1) throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
           what: "تعذّر تحديد بند الراتب التاريخي", why: "لا يوجد بند مطابق فريد للموظف وشهر القرار",
@@ -408,6 +328,7 @@ export const payrollRouter = router({
         itemId: z.number().int().positive(),
         overtime: moneyStr.nullish(),
         deductions: moneyStr.nullish(),
+        manualWageReduction: moneyStr.nullish(),
         note: z.string().trim().max(255).nullish(),
       }),
     )
@@ -418,7 +339,11 @@ export const payrollRouter = router({
         action: "payroll.updateItem",
         entityType: "payrollItem",
         entityId: itemId,
-        newValue: { overtime: input.overtime ?? null, deductions: input.deductions ?? null },
+        newValue: {
+          overtime: input.overtime ?? null,
+          deductions: input.deductions ?? null,
+          manualWageReduction: input.manualWageReduction ?? null,
+        },
       });
       return run;
     }),
@@ -427,6 +352,11 @@ export const payrollRouter = router({
     .input(z.object({
       id: z.number().int().positive(),
       confirmedZeroAttendanceEmployeeIds: z.array(z.number().int().positive()).max(500).optional(),
+      carryOverUncoveredAdvances: z.array(z.object({
+        advanceId: z.number().int().positive(),
+        employeeId: z.number().int().positive(),
+        statementNote: z.string().trim().min(10).max(255),
+      })).max(500).optional(),
     }))
     .mutation(async ({ input, ctx }) => {
       const run = await svc.approveRun(
@@ -437,7 +367,10 @@ export const payrollRouter = router({
           role: ctx.user.role,
           isOwner: !!ctx.user.isOwner,
         },
-        { confirmedZeroAttendanceEmployeeIds: input.confirmedZeroAttendanceEmployeeIds },
+        {
+          confirmedZeroAttendanceEmployeeIds: input.confirmedZeroAttendanceEmployeeIds,
+          carryOverUncoveredAdvances: input.carryOverUncoveredAdvances,
+        },
       );
       if (!run.replayed) await logAudit(ctx, { action: "payroll.approve", entityType: "payrollRun", entityId: input.id, newValue: { period: run?.period, approvedBy: ctx.user.id } });
       if (!run.replayed && run?.period) await notifyPayrollUsers(input.id, run.period, "approved", ctx.user.name);
@@ -450,8 +383,11 @@ export const payrollRouter = router({
       paymentMethod: payrollPaymentMethod.optional(),
       paymentDate: ymd.nullish(),
       referenceNumber: z.string().trim().max(100).nullish(),
+      cardLastFour: z.string().trim().max(4).nullish(),
       shiftId: z.number().int().positive().nullish(),
       cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+      itemIds: z.array(z.number().int().positive()).min(1).max(500).optional(),
+      clientRequestId: z.string().trim().min(1).max(80).nullish(),
     }))
     .mutation(async ({ input, ctx }) => {
       const run = await svc.payRun(input.id, {
@@ -463,11 +399,34 @@ export const payrollRouter = router({
         paymentMethod: input.paymentMethod,
         paymentDate: input.paymentDate,
         referenceNumber: input.referenceNumber,
+        cardLastFour: input.cardLastFour,
         shiftId: input.shiftId,
         cashBucket: input.cashBucket,
+        itemIds: input.itemIds,
+        clientRequestId: input.clientRequestId,
       });
-      if (!run.replayed) await logAudit(ctx, { action: "payroll.pay", entityType: "payrollRun", entityId: input.id, newValue: { period: run?.period, totalNet: run?.totalNet, cashBucket: input.cashBucket, shiftId: input.shiftId } });
-      if (!run.replayed && run?.period) await notifyPayrollUsers(input.id, run.period, "paid", ctx.user.name);
+      if (!run.replayed) {
+        await logAudit(ctx, {
+          action: "payroll.pay",
+          entityType: "payrollRun",
+          entityId: input.id,
+          newValue: {
+            period: run?.period,
+            totalNet: run?.totalNet,
+            paymentMethod: input.paymentMethod ?? "CASH",
+            cashBucket: input.cashBucket,
+            shiftId: input.shiftId,
+            itemIds: input.itemIds ?? null,
+          },
+        });
+      }
+      if (!run.replayed && run?.period) {
+        const notifyFilter =
+          input.itemIds && run.status !== "paid"
+            ? { employeeIds: run.paidEmployeeIds ?? [] }
+            : undefined;
+        await notifyPayrollUsers(input.id, run.period, "paid", ctx.user.name, notifyFilter);
+      }
       return run;
     }),
 
@@ -491,7 +450,9 @@ export const payrollRouter = router({
       accountingEventId: z.number().int().positive(),
       reason: z.string().trim().min(5).max(255),
       returnedAt: ymd.nullish(),
+      paymentMethod: payrollPaymentMethod.nullish(),
       referenceNumber: z.string().trim().max(100).nullish(),
+      cardLastFour: z.string().trim().max(4).nullish(),
       cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
       shiftId: z.number().int().positive().nullish(),
     }))
@@ -608,8 +569,11 @@ export const payrollRouter = router({
     .input(z.object({
       requestId: z.number().int().positive(),
       paymentMethod: payrollPaymentMethod,
+      cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+      shiftId: z.number().int().positive().nullish(),
       paymentDate: ymd.nullish(),
       referenceNumber: z.string().trim().max(100).nullish(),
+      cardLastFour: z.string().trim().max(4).nullish(),
     }))
     .mutation(async ({ input, ctx }) => {
       const result = await svc.payRemittanceRequest(input, {
@@ -627,7 +591,11 @@ export const payrollRouter = router({
       requestId: z.number().int().positive(),
       reason: z.string().trim().min(5).max(255),
       returnedAt: ymd.nullish(),
+      paymentMethod: payrollPaymentMethod.nullish(),
+      cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+      shiftId: z.number().int().positive().nullish(),
       referenceNumber: z.string().trim().max(100).nullish(),
+      cardLastFour: z.string().trim().max(4).nullish(),
     }))
     .mutation(async ({ input, ctx }) => {
       const result = await svc.returnRemittance(input.requestId, input.reason, {
@@ -663,6 +631,7 @@ export const payrollRouter = router({
         incomeTaxExemption: nonNegMoneyString,
         endOfServiceEnabled: z.boolean(),
         endOfServiceDaysPerYear: z.string().trim().regex(/^\d+(\.\d{1,2})?$/, "عدد أيام غير صالح"),
+        enforceTenPercentPenaltyCap: z.boolean().optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -680,6 +649,7 @@ export const payrollRouter = router({
           socialSecurityEnabled: before.socialSecurityEnabled,
           incomeTaxEnabled: before.incomeTaxEnabled,
           endOfServiceEnabled: before.endOfServiceEnabled,
+          enforceTenPercentPenaltyCap: before.enforceTenPercentPenaltyCap,
         },
         newValue: {
           socialSecurityEnabled: after.socialSecurityEnabled,
@@ -691,6 +661,7 @@ export const payrollRouter = router({
           incomeTaxExemption: after.incomeTaxExemption,
           endOfServiceEnabled: after.endOfServiceEnabled,
           endOfServiceDaysPerYear: after.endOfServiceDaysPerYear,
+          enforceTenPercentPenaltyCap: after.enforceTenPercentPenaltyCap,
         },
       });
       return after;
@@ -773,21 +744,34 @@ export const payrollRouter = router({
   requestAdvanceRepayment: hrWrite
     .input(advanceRepaymentEvidence.extend({
       employeeId: z.number().int().positive(),
-      branchId: z.number().int().positive(),
+      branchId: z.number().int().positive().optional(),
+      targetAdvanceId: z.number().int().positive().nullish(),
       amount: positiveMoneyString,
     }))
     .mutation(async ({ input, ctx }) => {
-      const result = await adv.createAdvanceRepaymentRequest(input, {
-        userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 0,
-        role: ctx.user.role,
-        isOwner: !!ctx.user.isOwner,
-      });
+      const scopedBranchId = scopedPayrollBranch(ctx.user);
+      const result = await adv.createAdvanceRepaymentRequest(
+        {
+          ...input,
+          branchId: input.branchId ?? scopedBranchId,
+        },
+        {
+          userId: ctx.user.id,
+          branchId: ctx.user.branchId ?? 0,
+          role: ctx.user.role,
+          isOwner: !!ctx.user.isOwner,
+        },
+      );
       if (!result.replayed) await logAudit(ctx, {
         action: "payroll.advanceRepayment.request",
         entityType: "employeeAdvanceRepaymentRequest",
         entityId: Number(result.id),
-        newValue: { employeeId: input.employeeId, branchId: input.branchId, amount: input.amount },
+        newValue: {
+          employeeId: input.employeeId,
+          branchId: Number(result.branchId),
+          targetAdvanceId: input.targetAdvanceId ?? null,
+          amount: input.amount,
+        },
       });
       return result;
     }),
@@ -850,18 +834,22 @@ export const payrollRouter = router({
     .input(
       z.object({
         employeeId: z.number().int().positive(),
-        branchId: z.number().int().positive(),
+        branchId: z.number().int().positive().optional(),
         amount: moneyStr,
-        installmentsCount: z.number().int().min(1).max(60).nullish(),
+        installmentsCount: z.number().int().min(1).max(120).nullish(),
         monthlyDeduction: moneyStr.nullish(),
         note: z.string().trim().max(255).nullish(),
         // مُرفق سند الصرف (صورة مضغوطة data URL أو رابط) — اختياريّ، نفس سقف voucherRouter.
         attachmentUrl: z.string().max(3_000_000).nullish(),
         // idempotency (تدقيق ١٧/٧): منع صرف نقدي مزدوج عند إعادة الإرسال.
         clientRequestId: z.string().trim().min(1).max(64),
-        // مسار المالك المختصر: صرف فوري من الخزينة أو درج الوردية في نفس المعاملة
+        // البوابة الذرية الموحدة: صرف فوري أو حفظ طلب معلق وفق صلاحية المنفذ وقناة الدفع
         disburseImmediately: z.boolean().optional(),
-        cashBucket: z.enum(["DRAWER", "TREASURY"]).optional(),
+        paymentMethod: payrollPaymentMethod.optional(),
+        cashBucket: z.enum(["DRAWER", "TREASURY"]).nullish(),
+        shiftId: z.number().int().positive().nullish(),
+        referenceNumber: z.string().trim().max(100).nullish(),
+        cardLastFour: z.string().trim().max(4).nullish(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -882,7 +870,11 @@ export const payrollRouter = router({
             monthlyDeduction: input.monthlyDeduction,
             reason: input.note,
             attachmentUrl: input.attachmentUrl,
-            cashBucket: input.cashBucket,
+            paymentMethod: input.paymentMethod,
+            cashBucket: input.cashBucket ?? undefined,
+            shiftId: input.shiftId,
+            referenceNumber: input.referenceNumber,
+            cardLastFour: input.cardLastFour,
             clientRequestId: input.clientRequestId,
           },
           "payroll.advanceGrant",
@@ -894,11 +886,17 @@ export const payrollRouter = router({
           newValue: {
             employeeId: input.employeeId,
             amount: input.amount,
+            installmentsCount: res.installmentsCount,
+            monthlyDeduction: res.monthlyDeduction,
             payrollPeriod: res.payrollPeriod,
+            paymentMethod: res.paymentMethod,
             cashBucket: res.cashBucket,
             advanceId: res.advanceId,
             receiptId: res.receiptId,
-            financialEffect: "DISBURSED",
+            financialEffect:
+              res.status === "DISBURSED"
+                ? "DISBURSED"
+                : "NONE_UNTIL_DISBURSEMENT",
           },
         });
         return res;
@@ -909,6 +907,11 @@ export const payrollRouter = router({
         amount: input.amount,
         installmentsCount: input.installmentsCount,
         monthlyDeduction: input.monthlyDeduction,
+        paymentMethod: input.paymentMethod,
+        cashBucket: input.cashBucket,
+        shiftId: input.shiftId,
+        referenceNumber: input.referenceNumber,
+        cardLastFour: input.cardLastFour,
         reason: input.note,
         attachmentUrl: input.attachmentUrl,
         clientRequestId: input.clientRequestId,
@@ -920,6 +923,8 @@ export const payrollRouter = router({
         newValue: {
           employeeId: input.employeeId,
           amount: input.amount,
+          installmentsCount: res.installmentsCount,
+          monthlyDeduction: res.monthlyDeduction,
           payrollPeriod: res.payrollPeriod,
           financialEffect: "NONE_UNTIL_DISBURSEMENT",
         },
@@ -934,4 +939,51 @@ export const payrollRouter = router({
       await logAudit(ctx, { action: "payroll.advanceCancel", entityType: "employeeAdvance", entityId: input.advanceId, newValue: { reason: input.reason ?? null } });
       return res;
     }),
+
+  deferInstallment: hrWrite
+    .input(
+      z.object({
+        advanceId: z.number().int().positive(),
+        period,
+        reason: z.string().trim().min(5).max(255),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      return loanSvc.deferLoanInstallment(
+        {
+          userId: ctx.user.id,
+          branchId: scopedPayrollBranch(ctx.user) ?? null,
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner,
+        },
+        input,
+      );
+    }),
+
+  approveAndDisburseAdvanceRequest: hrWrite
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        branchId: z.number().int().positive().optional(),
+        paymentMethod: payrollPaymentMethod,
+        cashBucket: z.enum(["DRAWER", "TREASURY"]).nullish(),
+        shiftId: z.number().int().positive().nullish(),
+        referenceNumber: z.string().trim().max(100).nullish(),
+        cardLastFour: z.string().trim().max(4).nullish(),
+        clientRequestId: z.string().trim().min(1).max(80),
+        note: z.string().trim().max(255).nullish(),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      loanSvc.approveAndDisburseAdvanceRequest(
+        {
+          userId: ctx.user.id,
+          branchId: scopedPayrollBranch(ctx.user) ?? null,
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner,
+          name: ctx.user.name,
+        },
+        input,
+      ),
+    ),
 });

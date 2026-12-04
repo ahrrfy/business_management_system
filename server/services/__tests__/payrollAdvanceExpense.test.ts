@@ -14,8 +14,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { approveRun, cancelRun, generatePayroll, payRun } from "../payrollService";
-import { grantAdvance } from "../advances";
-import { approveVoucher } from "../voucher/approval";
+import { requestAndDisburseEmployeeLoan } from "../employeeLoanService";
 import { truncateTables } from "./__testUtils__";
 import { baghdadToday } from "../businessDay";
 
@@ -48,10 +47,28 @@ async function treasuryDelta(): Promise<number> {
     .reduce((sum, r) => sum + (r.direction === "OUT" ? -Number(r.amount) : Number(r.amount)), 0);
 }
 
-async function grantAndApproveAdvance(input: Parameters<typeof grantAdvance>[0]) {
-  const pending = await grantAdvance(input, MAKER as never);
-  await approveVoucher(Number(pending.receiptId), CHECKER as never);
-  return pending;
+async function grantAndApproveAdvance(input: {
+  employeeId: number;
+  branchId: number;
+  amount: string;
+  monthlyDeduction?: string | null;
+  note?: string | null;
+  clientRequestId: string;
+}) {
+  return requestAndDisburseEmployeeLoan(
+    { ...CHECKER, isOwner: true },
+    {
+      employeeId: input.employeeId,
+      branchId: input.branchId,
+      amount: input.amount,
+      monthlyDeduction: input.monthlyDeduction,
+      paymentMethod: "CASH",
+      cashBucket: "DRAWER",
+      reason: input.note,
+      clientRequestId: input.clientRequestId,
+    },
+    "payroll.advanceGrant",
+  );
 }
 
 beforeEach(async () => {
@@ -61,6 +78,7 @@ beforeEach(async () => {
     "payrollItems",
     "payrollRuns",
     "advanceSettlements",
+    "employeeLoanRequests",
     "employeeAdvances",
     "idempotencyKeys",
     "receipts",

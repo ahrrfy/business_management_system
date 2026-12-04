@@ -11,6 +11,8 @@ import { fullEmployeeName } from "@shared/hr";
 import type { Tx } from "../db";
 import { baghdadToday, todayUtcDate } from "./businessDay";
 import {
+  auditLogs,
+  employeeAdvances,
   employeePromotions,
   employees,
   employeeTerminations,
@@ -21,6 +23,9 @@ import {
   shifts,
   users,
 } from "../../drizzle/schema";
+import { logAuditTx } from "./auditService";
+import { openShiftIdTx } from "./shiftService";
+import { readOpenPenaltiesForTerminationTx } from "./payroll/penaltyAllocations";
 import { requireDb, withTx, type Actor } from "./tx";
 import { resolveApprovalActor } from "./approval/ownerGate";
 import { extractInsertId } from "../lib/insertId";
@@ -43,12 +48,18 @@ import { assertCanDisablePrivilegedUser } from "./userAdminPolicy";
 import { appErrorMessage } from "@shared/errors";
 import { getEmployeeClearance } from "./hr/offboarding";
 import {
+  assertNotSelfBeneficiary,
+  resolveSelfDealingActorTx,
+} from "./hr/selfDealingGuard";
+import {
   assertTerminationPaymentMethod,
+  isCommissionClawbackAdvanceMapTx,
   normalizeTerminationBreakdown,
   recognizeTerminationSettlementTx,
   reissueTerminationPayment,
   reverseTerminationPayment,
   reverseTerminationRecognition,
+  type ExcessDebtHandling,
   type TerminationBreakdownInput,
 } from "./terminationSettlementService";
 
@@ -84,6 +95,7 @@ async function promotionRows(actor: PromotionActor, id?: number) {
       reason: employeePromotions.reason,
       status: employeePromotions.status,
       createdAt: employeePromotions.createdAt,
+      createdBy: employeePromotions.createdBy,
       approvedAt: employeePromotions.approvedAt,
       approvedBy: employeePromotions.approvedBy,
       // حزمة الأجر (0143) — تُعرَض للمعتمِد ليرى ما سيتغيّر فعلاً قبل الاعتماد.
@@ -153,6 +165,7 @@ export async function createPromotion(
 ) {
   const scope = companyBranchScope(actor);
   const newId = await withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
     const [emp] = await tx
       .select()
       .from(employees)
@@ -168,6 +181,11 @@ export async function createPromotion(
       .limit(1);
     if (!emp)
       throw new TRPCError({ code: "NOT_FOUND", message: "الموظف غير موجود" });
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح بإنشاء ترقية لنفسك",
+      why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر إنشاء طلب ترقية أو تعديل أجر لملفك الوظيفي بنفسك لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مسؤول مخوّل آخر إنشاء طلب الترقية",
+    });
     // لقطة الحالة الحالية افتراضياً إن لم يمررها المستخدم.
     const fromTitle = input.fromTitle?.trim() || emp.position || null;
     const fromSalary =
@@ -230,7 +248,7 @@ export async function createPromotion(
       status: "pending",
       // SOD (تدقيق ١٧/٧): نُثبّت المُنشئ لفرض «المعتمِد ≠ المُنشئ» عند الاعتماد.
       createdBy: actor.userId,
-      fromWage: toWage ? fromWage : null,
+      fromWage: toWage || toSalary != null ? fromWage : null,
       toWage,
     });
     return extractInsertId(res);
@@ -253,6 +271,7 @@ async function getPromotion(id: number, actor: PromotionActor) {
 export async function approvePromotion(id: number, actor: PromotionActor) {
   const scope = companyBranchScope(actor);
   return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
     const [p] = await tx
       .select()
       .from(employeePromotions)
@@ -267,7 +286,10 @@ export async function approvePromotion(id: number, actor: PromotionActor) {
 
     // فحص الفرع يسبق أيّ كشفٍ لحالة السجل حتى لا يتحول المعرّف إلى مسبار IDOR.
     const [emp] = await tx
-      .select({ employmentStatus: employees.employmentStatus })
+      .select({
+        employmentStatus: employees.employmentStatus,
+        userId: employees.userId,
+      })
       .from(employees)
       .where(
         and(
@@ -284,12 +306,16 @@ export async function approvePromotion(id: number, actor: PromotionActor) {
         code: "NOT_FOUND",
         message: "سجل الترقية غير موجود",
       });
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح باعتماد ترقيتك بنفسك",
+      why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر اعتماد ترقية أو تعديل أجر يخصّك شخصياً لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مدير مخوّل مستقل مراجعة واعتماد الترقية",
+    });
     if (p.status === "approved") throw new Error("الترقية معتمدة مسبقاً");
 
-    // فصل المهام (تدقيق ١٧/٧): مرآةُ اعتماد الرواتب/السندات — المعتمِد ≠ المُنشئ (admin مُستثنى
-    // للتصحيح الإداري). كان اعتماد ترقيةٍ (زيادة راتب) بفاعلٍ واحد ممكناً ⇒ إثراءٌ ذاتيّ.
+    // فصل المهام: المعتمِد ≠ المُنشئ، والاستثناء الوحيد لمالك النظام النشط (isOwner === true).
     if (
-      actor.role !== "admin" &&
+      !verifiedActor.isOwner &&
       p.createdBy != null &&
       Number(p.createdBy) === actor.userId
     ) {
@@ -321,6 +347,230 @@ export async function approvePromotion(id: number, actor: PromotionActor) {
     if (due) await applyPromotionToEmployee(tx, p);
 
     return id;
+  });
+}
+
+/** إلغاء طلب ترقية معلق ("pending") قبل اعتماده. */
+export async function cancelPromotion(
+  id: number,
+  actor: PromotionActor,
+  reason?: string | null,
+) {
+  const scope = companyBranchScope(actor);
+  return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    // ترتيب الأقفال §1: استكشاف غير قافل ثم employees FOR UPDATE ثم employeePromotions FOR UPDATE
+    const [probe] = await tx
+      .select({
+        id: employeePromotions.id,
+        employeeId: employeePromotions.employeeId,
+      })
+      .from(employeePromotions)
+      .where(eq(employeePromotions.id, id))
+      .limit(1);
+    if (!probe) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء طلب الترقية",
+          why: "سجل الترقية المطلوب غير موجود",
+          doThis: "حدّث القائمة وتحقّق من الطلب قبل إعادة المحاولة",
+        }),
+      });
+    }
+    const [emp] = await tx
+      .select({
+        userId: employees.userId,
+      })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.id, probe.employeeId),
+          scope.branchId == null
+            ? undefined
+            : eq(employees.branchId, scope.branchId),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (!emp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء طلب الترقية",
+          why: "الموظف المرتبط بالترقية خارج نطاق الفرع المصرّح به أو غير موجود",
+          doThis: "تحقّق من صلاحيات الفرع وحدّث الصفحة",
+        }),
+      });
+    }
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح بإلغاء طلب ترقيتك بنفسك",
+      why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تعديل طلب ترقية يخصّك شخصياً لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مدير مخوّل آخر تنفيذ الإلغاء",
+    });
+    const [p] = await tx
+      .select()
+      .from(employeePromotions)
+      .where(eq(employeePromotions.id, id))
+      .for("update")
+      .limit(1);
+    if (!p || Number(p.employeeId) !== Number(probe.employeeId)) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء طلب الترقية",
+          why: "سجل الترقية المطلوب غير موجود",
+          doThis: "حدّث القائمة وتحقّق من الطلب قبل إعادة المحاولة",
+        }),
+      });
+    }
+    if (p.status !== "pending") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء طلب الترقية",
+          why: `حالة الترقية الحالية هي (${p.status}) ولا يُلغى إلا الطلب المعلّق`,
+          doThis: "يمكن إلغاء طلبات الترقية المعلقة فقط قبل اعتمادها",
+        }),
+      });
+    }
+
+    const cancelReason = reason?.trim().slice(0, 255) || "إلغاء طلب الترقية المعلق";
+    await tx
+      .update(employeePromotions)
+      .set({
+        status: "cancelled",
+        cancelledBy: actor.userId,
+        cancelledAt: new Date(),
+        cancelReason,
+      })
+      .where(eq(employeePromotions.id, id));
+
+    return { id, status: "cancelled" as const };
+  });
+}
+
+/** رفض طلب ترقية معلق ("pending") من مراجع مستقل وفق Maker-Checker. */
+export async function rejectPromotion(
+  id: number,
+  actor: PromotionActor,
+  reason: string,
+) {
+  const rejectReason = reason?.trim() ?? "";
+  if (!rejectReason) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب رفض الترقية مطلوب",
+        why: "يتطلّب رفض الترقية توثيق سبب القرار في السجل الإداري",
+        doThis: "أدخل سبب الرفض ثم أعد المحاولة",
+      }),
+    });
+  }
+  const scope = companyBranchScope(actor);
+  return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    // ترتيب الأقفال §1: استكشاف غير قافل ثم employees FOR UPDATE ثم employeePromotions FOR UPDATE
+    const [probe] = await tx
+      .select({
+        id: employeePromotions.id,
+        employeeId: employeePromotions.employeeId,
+      })
+      .from(employeePromotions)
+      .where(eq(employeePromotions.id, id))
+      .limit(1);
+    if (!probe) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر رفض طلب الترقية",
+          why: "سجل الترقية المطلوب غير موجود",
+          doThis: "حدّث القائمة وتحقّق من الطلب",
+        }),
+      });
+    }
+    const [emp] = await tx
+      .select({
+        userId: employees.userId,
+      })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.id, probe.employeeId),
+          scope.branchId == null
+            ? undefined
+            : eq(employees.branchId, scope.branchId),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (!emp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر رفض طلب الترقية",
+          why: "الموظف خارج نطاق الفرع المصرّح به أو غير موجود",
+          doThis: "تحقّق من صلاحيات الفرع وحدّث الصفحة",
+        }),
+      });
+    }
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح بالبتّ في طلب ترقيتك بنفسك",
+      why: "مبدأ فصل المهام يحظر البتّ في طلب ترقية يخصّك شخصياً لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مدير مخوّل مستقل مراجعة الطلب",
+    });
+    const [p] = await tx
+      .select()
+      .from(employeePromotions)
+      .where(eq(employeePromotions.id, id))
+      .for("update")
+      .limit(1);
+    if (!p || Number(p.employeeId) !== Number(probe.employeeId)) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر رفض طلب الترقية",
+          why: "سجل الترقية المطلوب غير موجود",
+          doThis: "حدّث القائمة وتحقّق من الطلب",
+        }),
+      });
+    }
+    if (p.status !== "pending") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن رفض طلب الترقية",
+          why: `حالة الترقية الحالية هي (${p.status}) وليست قيد المراجعة`,
+          doThis: "يمكن رفض طلبات الترقية المعلقة فقط",
+        }),
+      });
+    }
+    if (
+      !verifiedActor.isOwner &&
+      p.createdBy != null &&
+      Number(p.createdBy) === actor.userId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرّح برفض ترقية أنشأتها بنفسك كمراجع",
+          why: "مبدأ فصل المهام (Maker-Checker): لا يجوز لمنشئ طلب الترقية البتّ فيه كمراجع مستقل",
+          doThis: "استخدم «إلغاء الطلب» لسحب طلبك، أو اطلب من مدير آخر مراجعة القرار",
+        }),
+      });
+    }
+
+    await tx
+      .update(employeePromotions)
+      .set({
+        status: "rejected",
+        cancelledBy: actor.userId,
+        cancelledAt: new Date(),
+        cancelReason: rejectReason.slice(0, 255),
+      })
+      .where(eq(employeePromotions.id, id));
+
+    return { id, status: "rejected" as const };
   });
 }
 
@@ -427,6 +677,9 @@ async function terminationRows(actor: PromotionActor, id?: number, employeeId?: 
       earnedGrossWages: employeeTerminations.earnedGrossWages,
       wageReductions: employeeTerminations.wageReductions,
       advanceRecovery: employeeTerminations.advanceRecovery,
+      penaltyRecovery: employeeTerminations.penaltyRecovery,
+      commissionClawbackRecovery:
+        employeeTerminations.commissionClawbackRecovery,
       incomeTax: employeeTerminations.incomeTax,
       employeeSocialSecurity: employeeTerminations.employeeSocialSecurity,
       employerSocialSecurity: employeeTerminations.employerSocialSecurity,
@@ -438,7 +691,11 @@ async function terminationRows(actor: PromotionActor, id?: number, employeeId?: 
       settlementEvidenceNote: employeeTerminations.settlementEvidenceNote,
       zeroAmountsAttested: employeeTerminations.zeroAmountsAttested,
       settlementPaymentMethod: employeeTerminations.settlementPaymentMethod,
+      settlementCashBucket: employeeTerminations.settlementCashBucket,
+      settlementShiftId: employeeTerminations.settlementShiftId,
       settlementPaymentReference: employeeTerminations.settlementPaymentReference,
+      excessDebtHandling: employeeTerminations.excessDebtHandling,
+      excessDebtWaivedAmount: employeeTerminations.excessDebtWaivedAmount,
       settlementSnapshotHash: employeeTerminations.settlementSnapshotHash,
       eosProvisionAvailable: employeeTerminations.eosProvisionAvailable,
       eosProvisionConsumed: employeeTerminations.eosProvisionConsumed,
@@ -476,6 +733,22 @@ async function terminationRows(actor: PromotionActor, id?: number, employeeId?: 
           AND pae.\`payrollAccountingEventKind\` IN ('SALARY_PAYMENT', 'SALARY_PAYMENT_RETURN')
         ORDER BY pae.\`id\` DESC LIMIT 1
       )`,
+      latestSettlementVoucherApprovalStatus: sql<
+        "APPROVED" | "PENDING_APPROVAL" | "REJECTED" | null
+      >`(
+        SELECT r.\`receiptApprovalStatus\`
+        FROM \`receipts\` r
+        WHERE r.\`referenceNumber\` LIKE CONCAT('TERM-SETTLEMENT-', ${employeeTerminations.id}, '-%')
+        ORDER BY r.\`id\` DESC LIMIT 1
+      )`,
+      latestSettlementVoucherStatus: sql<
+        "PENDING" | "COMPLETED" | "FAILED" | "REVERSED" | null
+      >`(
+        SELECT r.\`receiptStatus\`
+        FROM \`receipts\` r
+        WHERE r.\`referenceNumber\` LIKE CONCAT('TERM-SETTLEMENT-', ${employeeTerminations.id}, '-%')
+        ORDER BY r.\`id\` DESC LIMIT 1
+      )`,
       currentRemainingAdvanceBalance: sql<string>`COALESCE((
         SELECT SUM(ea.\`remaining\`)
         FROM \`employeeAdvances\` ea
@@ -486,6 +759,7 @@ async function terminationRows(actor: PromotionActor, id?: number, employeeId?: 
       status: employeeTerminations.status,
       createdBy: employeeTerminations.createdBy,
       createdAt: employeeTerminations.createdAt,
+      branchId: employees.branchId,
       firstName: employees.firstName,
       fatherName: employees.fatherName,
       grandfatherName: employees.grandfatherName,
@@ -521,7 +795,13 @@ export interface TerminationInput {
   /** Legacy compatibility: zero only. Non-zero totals must be classified. */
   settlement?: string | null;
   paymentMethod?: "CASH" | "CARD" | "TRANSFER" | "WALLET";
+  cashBucket?: "TREASURY" | "DRAWER" | null;
+  shiftId?: number | null;
   paymentReference?: string | null;
+  cardLastFour?: string | null;
+  excessDebtHandling?: ExcessDebtHandling | null;
+  excessDebtWaiverReason?: string | null;
+  waiverReason?: string | null;
   settlementEvidenceNote: string;
   zeroAmountsAttested: boolean;
   reason?: string | null;
@@ -605,7 +885,7 @@ export async function createTermination(
         "لا تُقبل تسوية مجمّعة غير مصنفة. أدخل الأجور والإجازات والإشعار ومكافأة نهاية الخدمة والمستحق الآخر كلّاً على حدة.",
     });
   }
-  const breakdown = normalizeTerminationBreakdown(input.breakdown ?? {});
+  let breakdown = normalizeTerminationBreakdown(input.breakdown ?? {});
   const settlementEvidenceNote = input.settlementEvidenceNote.trim();
   if (!input.zeroAmountsAttested || settlementEvidenceNote.length < 10) {
     throw new TRPCError({
@@ -614,11 +894,21 @@ export async function createTermination(
         "مرجع المراجعة البشرية وإقرار أن كل قيمة صفرية مقصودة إلزاميان.",
     });
   }
+  const effectivePaymentMethod = input.paymentMethod ?? "CASH";
   const payment = assertTerminationPaymentMethod(
-    input.paymentMethod ?? "CASH",
+    effectivePaymentMethod,
     input.paymentReference,
+    input.cardLastFour,
   );
-  const newId = await withTx(async (tx) => {
+  const waiverReason =
+    input.excessDebtWaiverReason?.trim() || input.waiverReason?.trim() || null;
+
+  const { newId, isVerifiedOwner } = await withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    const resolvedOwnerActor = await resolveApprovalActor(tx, {
+      ...actor,
+      branchId: actor.branchId ?? 0,
+    });
     const [emp] = await tx
       .select()
       .from(employees)
@@ -634,17 +924,168 @@ export async function createTermination(
       .limit(1);
     if (!emp)
       throw new TRPCError({ code: "NOT_FOUND", message: "الموظف غير موجود" });
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح بإنشاء معاملة إنهاء خدمة لنفسك",
+      why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر إنشاء أو احتساب تسوية نهاية خدمتك بنفسك لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مسؤول الموارد البشرية المختص إنشاء معاملة إنهاء الخدمة",
+    });
 
-    /*
-     * ⚖️ **مطابقةُ أجر الشهر الأخير بمحرّك الحضور** (بند ٤٣، تدقيق ١٧/٨).
-     *
-     * `earnedGrossWages` كان مُدخَلاً يدوياً محضاً بلا أيّ مقارنة — والمسيّر يعتمده «تغطيةً»
-     * فلا يدفع الشهر مرّتين. أي أن رقماً مكتوباً بالغلط يصير **الأجر النهائيّ** بلا اعتراض،
-     * وهو نقيض ما أقرّته قرارات الحضور الثلاثة (المحرّك مرجعُ الأجر الشهريّ).
-     *
-     * الاشتقاق من الكشف نفسه — لا صيغةً ثالثة — **داخل المعاملة** وبحدّ نهايةٍ صريح، لأنّ
-     * `employees.terminationDate` لا يُضبط إلا في الإكمال لا في الإنشاء.
-     */
+    // فحص الديون المفتوحة مقابل صافي مستحقات المخالصة (قرار ٥)
+    const activeAdvances = await tx
+      .select()
+      .from(employeeAdvances)
+      .where(
+        and(
+          eq(employeeAdvances.employeeId, input.employeeId),
+          eq(employeeAdvances.status, "ACTIVE"),
+        ),
+      )
+      .orderBy(asc(employeeAdvances.id));
+    const clawbackIds = await isCommissionClawbackAdvanceMapTx(
+      tx,
+      activeAdvances,
+    );
+    const openPenalties = await readOpenPenaltiesForTerminationTx(
+      tx,
+      input.employeeId,
+      { lock: false },
+    );
+    const classifiedAdvances = activeAdvances.filter(
+      (adv) => adv.sourceType !== "LEGACY_UNCLASSIFIED",
+    );
+    const classifiedAdvBalance = round2(
+      classifiedAdvances.reduce(
+        (sum, adv) => sum.plus(money(adv.remaining)),
+        money(0),
+      ),
+    );
+    const openPenaltyBalance = round2(
+      openPenalties.reduce((sum, pen) => sum.plus(pen.remaining), money(0)),
+    );
+    const totalClassifiedDebts = round2(
+      classifiedAdvBalance.plus(openPenaltyBalance),
+    );
+    const requestedExcessHandling = input.excessDebtHandling ?? null;
+
+    if (
+      requestedExcessHandling != null ||
+      totalClassifiedDebts.gt(breakdown.netAbsorbableEntitlements)
+    ) {
+      if (!resolvedOwnerActor.isOwner) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "معالجة فائض ديون نهاية الخدمة محصورة بالمالك النشط",
+            why: "تتجاوز ديون الموظف المفتوحة إجمالي مستحقات المخالصة، وقرار إبقاء الذمة أو إعفائها يتطلب صلاحية المالك النشط",
+            doThis: "اطلب من مالك النظام النشط تسجيل واعتماد مخالصة نهاية الخدمة",
+          }),
+        });
+      }
+      if (!totalClassifiedDebts.gt(breakdown.netAbsorbableEntitlements)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "لا يوجد فائض دين فوق إجمالي مستحقات المخالصة",
+            why: `إجمالي السلف والعقوبات المفتوحة (${toDbMoney(totalClassifiedDebts)} د.ع) لا يتجاوز صافي المستحقات القابلة للمقاصة (${toDbMoney(breakdown.netAbsorbableEntitlements)} د.ع)`,
+            doThis: "أزل خيار معالجة فائض الدين وأدخل مبالغ الاسترداد المطلوبة ضمن مستحقات المخالصة",
+          }),
+        });
+      }
+      if (totalClassifiedDebts.gt(breakdown.netAbsorbableEntitlements)) {
+        if (
+          requestedExcessHandling !== "KEEP_AS_CLAIMABLE_RECEIVABLE" &&
+          requestedExcessHandling !== "WRITE_OFF_WITH_WAIVER"
+        ) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "قرار معالجة فائض ديون الموظف إلزامي",
+              why: `إجمالي السلف والعقوبات المفتوحة (${toDbMoney(totalClassifiedDebts)} د.ع) يتجاوز صافي مستحقات المخالصة (${toDbMoney(breakdown.netAbsorbableEntitlements)} د.ع)`,
+              doThis: "اختر إما إبقاء المتبقي ذمة قابلة للمطالبة أو إعفاءه بقرار موثق من المالك",
+            }),
+          });
+        }
+        // Auto-absorb 100% of netAbsorbableEntitlements when caller left offsets at 0.00
+        if (
+          breakdown.totalOffsets.isZero() &&
+          breakdown.netAbsorbableEntitlements.gt(0)
+        ) {
+          const regularAvail = round2(
+            classifiedAdvances
+              .filter((a) => !clawbackIds.has(Number(a.id)))
+              .reduce((sum, a) => sum.plus(money(a.remaining)), money(0)),
+          );
+          const clawbackAvail = round2(
+            classifiedAdvances
+              .filter((a) => clawbackIds.has(Number(a.id)))
+              .reduce((sum, a) => sum.plus(money(a.remaining)), money(0)),
+          );
+          let rem = breakdown.netAbsorbableEntitlements;
+          const autoAdv = round2(Decimal.min(regularAvail, rem));
+          rem = round2(rem.minus(autoAdv));
+          const autoClaw = round2(Decimal.min(clawbackAvail, rem));
+          rem = round2(rem.minus(autoClaw));
+          const autoPen = round2(Decimal.min(openPenaltyBalance, rem));
+          breakdown = normalizeTerminationBreakdown({
+            ...(input.breakdown ?? {}),
+            advanceRecovery: toDbMoney(autoAdv),
+            commissionClawbackRecovery: toDbMoney(autoClaw),
+            penaltyRecovery: toDbMoney(autoPen),
+          });
+        }
+        if (breakdown.total.gt(0)) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "يجب استيعاب كامل المستحقات قبل معالجة فائض الدين",
+              why: "عند تجاوز ديون الموظف لإجمالي مستحقاته يجب أن يكون صافي التسوية المدفوعة صفراً (0.00 د.ع)",
+              doThis: "وزّع كامل صافي المستحقات على الاستردادات بحيث يصبح صافي التسوية 0.00 د.ع",
+            }),
+          });
+        }
+      }
+      if (
+        requestedExcessHandling === "WRITE_OFF_WITH_WAIVER" &&
+        (!waiverReason || waiverReason.length < 5)
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "سبب إعفاء فائض الدين غير صالح",
+            why: "يجب إدخال سبب توثيقي واضح للإعفاء لا يقل عن 5 أحرف",
+            doThis: "أدخل سبب الإعفاء التفصيلي ثم أعد المحاولة",
+          }),
+        });
+      }
+    }
+
+    let effectiveCashBucket: "TREASURY" | "DRAWER" | null = null;
+    let effectiveShiftId: number | null = null;
+    if (payment.method === "CASH") {
+      effectiveCashBucket =
+        input.cashBucket === "DRAWER" ? "DRAWER" : "TREASURY";
+      if (effectiveCashBucket === "DRAWER") {
+        const empBranchId = Number(emp.branchId ?? actor.branchId ?? 0);
+        const resolvedShift =
+          input.shiftId != null
+            ? Number(input.shiftId)
+            : empBranchId > 0
+              ? await openShiftIdTx(tx, actor.userId, empBranchId)
+              : null;
+        if (resolvedShift == null || resolvedShift <= 0) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "لا توجد وردية مفتوحة لصرف التسوية من الدرج",
+              why: "تم اختيار الصرف النقدي من الدرج دون تحديد وردية مفتوحة صالحة في الفرع",
+              doThis: "اختر وردية مفتوحة أو اختر الصرف من خزينة الفرع",
+            }),
+          });
+        }
+        effectiveShiftId = resolvedShift;
+      }
+    }
+
     const wageCheck = await reconcileTerminationWage(tx, input, emp);
     if (wageCheck.enforced && wageCheck.diverged && !input.wageDivergenceReason?.trim()) {
       throw new TRPCError({
@@ -663,6 +1104,10 @@ export async function createTermination(
       earnedGrossWages: toDbMoney(breakdown.earnedGrossWages),
       wageReductions: toDbMoney(breakdown.wageReductions),
       advanceRecovery: toDbMoney(breakdown.advanceRecovery),
+      penaltyRecovery: toDbMoney(breakdown.penaltyRecovery),
+      commissionClawbackRecovery: toDbMoney(
+        breakdown.commissionClawbackRecovery,
+      ),
       incomeTax: toDbMoney(breakdown.incomeTax),
       employeeSocialSecurity: toDbMoney(breakdown.employeeSocialSecurity),
       employerSocialSecurity: toDbMoney(breakdown.employerSocialSecurity),
@@ -671,24 +1116,45 @@ export async function createTermination(
       eosBenefit: toDbMoney(breakdown.eosBenefit),
       otherSettlement: toDbMoney(breakdown.otherSettlement),
       otherSettlementLabel: breakdown.otherSettlementLabel,
-      // سببُ الانحراف يُلحَق بمستند الإثبات نفسه — أثرٌ واحدٌ مكتفٍ بذاته لا حقلٌ منفصل يُقرأ وحده.
       settlementEvidenceNote: wageCheck.evidenceSuffix
-        ? `${settlementEvidenceNote}${wageCheck.evidenceSuffix}`.slice(0, 1000)
+        ? `${settlementEvidenceNote}${wageCheck.evidenceSuffix}`.slice(0, 500)
         : settlementEvidenceNote,
       zeroAmountsAttested: input.zeroAmountsAttested,
       settlementPaymentMethod: payment.method,
-      settlementPaymentReference: payment.referenceNumber,
+      settlementCashBucket: effectiveCashBucket,
+      settlementShiftId: effectiveShiftId,
+      settlementPaymentReference: payment.storedReference,
+      excessDebtHandling: requestedExcessHandling,
       reason: input.reason?.trim() || null,
       status: "pending",
       createdBy: actor.userId,
     });
-    return extractInsertId(res);
+    const insertedId = extractInsertId(res);
+    if (requestedExcessHandling === "WRITE_OFF_WITH_WAIVER" && waiverReason) {
+      await logAuditTx(
+        tx,
+        { userId: actor.userId, branchId: emp.branchId ?? actor.branchId },
+        {
+          action: "termination.excessDebt.intent",
+          entityType: "employeeTermination",
+          entityId: insertedId,
+          newValue: {
+            excessDebtHandling: requestedExcessHandling,
+            waiverReason,
+          },
+        },
+      );
+    }
+    return { newId: insertedId, isVerifiedOwner: resolvedOwnerActor.isOwner };
   });
-  const resolvedActor = await withTx((tx) => resolveApprovalActor(tx, { ...actor, branchId: actor.branchId ?? 0 }));
   // الطلب المستقبلي يبقى مؤجلاً حتى يومه التشغيلي؛ تجاوز الاعتماد لا يعني تنفيذ
   // إنهاء الخدمة قبل آخر يوم عمل.
-  if (resolvedActor.isOwner && input.lastDay <= baghdadToday()) {
-    await completeTermination(newId, { ...actor, isOwner: true, role: "admin" });
+  if (isVerifiedOwner && input.lastDay <= baghdadToday()) {
+    await completeTermination(
+      newId,
+      { ...actor, isOwner: true, role: "admin" },
+      { excessDebtWaiverReason: waiverReason },
+    );
   }
   return getTermination(newId, actor);
 }
@@ -987,6 +1453,8 @@ export async function completeTerminationTx(
   actor: PromotionActor,
   options?: {
     skipRetroactivePayrollRunIds?: number[];
+    skipAutoCreatedAdvanceIds?: number[];
+    excessDebtWaiverReason?: string | null;
     prelockedLocks?: TerminationPrelockedLocks;
     prelockedVoucherContext?: PrelockedVoucherContext;
   },
@@ -996,14 +1464,18 @@ export async function completeTerminationTx(
     options?.prelockedVoucherContext?.monthCloseGateBranchId;
   let prelockedTreasuryCashSources: readonly LockedCashSource[] | undefined =
     options?.prelockedVoucherContext?.treasuryCashSources;
+  let prelockedDrawerCashSources: readonly LockedCashSource[] | undefined =
+    options?.prelockedVoucherContext?.drawerCashSources;
 
   if (!options?.prelockedLocks) {
-    // قراءة تمهيدية غير قافلة لاكتشاف التسوية الموجبة وقفل monthCloseGate/TREASURY قبل acquireTerminationLocksTx
+    // قراءة تمهيدية غير قافلة لاكتشاف التسوية الموجبة وقفل monthCloseGate/CashSource قبل acquireTerminationLocksTx
     const [termPreview] = await tx
       .select({
         employeeId: employeeTerminations.employeeId,
         settlement: employeeTerminations.settlement,
         settlementPaymentMethod: employeeTerminations.settlementPaymentMethod,
+        settlementCashBucket: employeeTerminations.settlementCashBucket,
+        settlementShiftId: employeeTerminations.settlementShiftId,
       })
       .from(employeeTerminations)
       .where(
@@ -1040,24 +1512,51 @@ export async function completeTerminationTx(
         await lockBranchMonthCloseGate(tx, previewBranchId);
         prelockedMonthCloseGateBranchId = previewBranchId;
       }
-      if (
-        termPreview.settlementPaymentMethod === "CASH" &&
-        !prelockedTreasuryCashSources?.some(
-          (s) =>
-            s.branchId === previewBranchId &&
-            s.cashBucket === "TREASURY" &&
-            s.shiftId == null,
-        )
-      ) {
-        const lockedTreasury = await lockCashSourceForUpdate(tx, {
-          branchId: previewBranchId,
-          cashBucket: "TREASURY",
-          shiftId: null,
-        });
-        prelockedTreasuryCashSources = [
-          ...(prelockedTreasuryCashSources ?? []),
-          lockedTreasury,
-        ];
+      if (termPreview.settlementPaymentMethod === "CASH") {
+        const previewBucket =
+          termPreview.settlementCashBucket === "DRAWER" ? "DRAWER" : "TREASURY";
+        if (previewBucket === "DRAWER") {
+          const previewShiftId =
+            termPreview.settlementShiftId != null
+              ? Number(termPreview.settlementShiftId)
+              : await openShiftIdTx(tx, actor.userId, previewBranchId);
+          if (
+            previewShiftId != null &&
+            !prelockedDrawerCashSources?.some(
+              (s) =>
+                s.branchId === previewBranchId &&
+                s.cashBucket === "DRAWER" &&
+                s.shiftId === previewShiftId,
+            )
+          ) {
+            const lockedDrawer = await lockCashSourceForUpdate(tx, {
+              branchId: previewBranchId,
+              cashBucket: "DRAWER",
+              shiftId: previewShiftId,
+            });
+            prelockedDrawerCashSources = [
+              ...(prelockedDrawerCashSources ?? []),
+              lockedDrawer,
+            ];
+          }
+        } else if (
+          !prelockedTreasuryCashSources?.some(
+            (s) =>
+              s.branchId === previewBranchId &&
+              s.cashBucket === "TREASURY" &&
+              s.shiftId == null,
+          )
+        ) {
+          const lockedTreasury = await lockCashSourceForUpdate(tx, {
+            branchId: previewBranchId,
+            cashBucket: "TREASURY",
+            shiftId: null,
+          });
+          prelockedTreasuryCashSources = [
+            ...(prelockedTreasuryCashSources ?? []),
+            lockedTreasury,
+          ];
+        }
       }
     }
   }
@@ -1096,11 +1595,12 @@ export async function completeTerminationTx(
       isActive: emp.isActive,
     },
   });
-  // تصفية البنود الحاجزة: السلف القائمة (OUTSTANDING_ADVANCE) تُعالجها تسوية نهاية الخدمة
-  // مباشرة وذرياً عبر recognizeTerminationSettlementTx وterminationAdvanceAllocations،
-  // بينما الورديات والعهد والأجهزة تظل حواجز ملزمة.
-  const blockingItems = clearance.items.filter(
-    (i) => i.severity === "BLOCKING" && i.key !== "OUTSTANDING_ADVANCE",
+  // تصفية البنود الحاجزة: البنود المصنّفة SETTLED_IN_TERMINATION (السلف القائمة والعقوبات القابلة للمقاصة)
+  // تُسوّى ذرياً داخل مخالصة نهاية الخدمة، بينما تظل العهد والورديات وذمم التوصيل حواجز ملزمة (BLOCKER).
+  const blockingItems = clearance.items.filter((i) =>
+    "classification" in i && i.classification != null
+      ? i.classification === "BLOCKER"
+      : i.severity === "BLOCKING" && i.key !== "OUTSTANDING_ADVANCE",
   );
   if (blockingItems.length > 0) {
     const summary = blockingItems.map((i) => i.label).join("، ");
@@ -1128,6 +1628,8 @@ export async function completeTerminationTx(
     earnedGrossWages: t.earnedGrossWages,
     wageReductions: t.wageReductions,
     advanceRecovery: t.advanceRecovery,
+    penaltyRecovery: t.penaltyRecovery,
+    commissionClawbackRecovery: t.commissionClawbackRecovery,
     incomeTax: t.incomeTax,
     employeeSocialSecurity: t.employeeSocialSecurity,
     employerSocialSecurity: t.employerSocialSecurity,
@@ -1323,6 +1825,42 @@ export async function completeTerminationTx(
     })
     .where(eq(employees.id, t.employeeId));
 
+  let resolvedWaiverReason = options?.excessDebtWaiverReason?.trim() || null;
+  if (
+    t.excessDebtHandling === "WRITE_OFF_WITH_WAIVER" &&
+    !resolvedWaiverReason
+  ) {
+    const [intentAudit] = await tx
+      .select({ newValue: auditLogs.newValue })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.entityType, "employeeTermination"),
+          eq(auditLogs.entityId, String(id)),
+          eq(auditLogs.action, "termination.excessDebt.intent"),
+        ),
+      )
+      .orderBy(desc(auditLogs.id))
+      .limit(1);
+    let parsed: Record<string, unknown> | null = null;
+    if (typeof intentAudit?.newValue === "string") {
+      try {
+        parsed = JSON.parse(intentAudit.newValue) as Record<string, unknown>;
+      } catch {
+        parsed = null;
+      }
+    } else if (intentAudit?.newValue && typeof intentAudit.newValue === "object") {
+      parsed = intentAudit.newValue as Record<string, unknown>;
+    }
+    resolvedWaiverReason =
+      (typeof parsed?.waiverReason === "string"
+        ? parsed.waiverReason.trim()
+        : null) ||
+      t.reason?.trim() ||
+      t.settlementEvidenceNote?.trim() ||
+      null;
+  }
+
   const recognition = await recognizeTerminationSettlementTx(tx, {
     terminationId: id,
     employeeId: Number(t.employeeId),
@@ -1333,15 +1871,16 @@ export async function completeTerminationTx(
     zeroAmountsAttested: t.zeroAmountsAttested,
     actorUserId: actor.userId,
     recognizedAt: new Date(`${t.lastDay}T12:00:00.000Z`),
+    excessDebtHandling: (t.excessDebtHandling as ExcessDebtHandling | null) ?? null,
+    excessDebtWaiverReason: resolvedWaiverReason,
+    actorIsOwner: recognizer.isOwner,
+    skipAutoCreatedAdvanceIds: options?.skipAutoCreatedAdvanceIds,
   });
   await tx
     .update(employeeTerminations)
     .set({ status: "completed" })
     .where(eq(employeeTerminations.id, id));
 
-  // تسوية المستحقات النهائية = صرفُ نقدٍ لموظف = **عملية حسّاسة** ⇒ فصل مهام إلزاميّ (المخاطرة الجهازية
-  // طلب التسوية يمرّ بباب السند المركزي. إن كان المنفّذ مالكاً نشطاً
-  // يُعتمد ويُرحّل داخل المعاملة نفسها؛ وغير المالك يبقى خاضعاً لمسار الاعتماد.
   const settlement = breakdown.total;
   let settlementVoucher: { receiptId: number; voucherNumber: string } | null =
     null;
@@ -1357,18 +1896,39 @@ export async function completeTerminationTx(
       t.settlementPaymentMethod,
       t.settlementPaymentReference,
     );
+    const effectiveCashBucket =
+      payment.method === "CASH"
+        ? (t.settlementCashBucket === "DRAWER" ? "DRAWER" : "TREASURY")
+        : null;
+    const effectiveShiftId =
+      effectiveCashBucket === "DRAWER"
+        ? (t.settlementShiftId != null
+            ? Number(t.settlementShiftId)
+            : (prelockedDrawerCashSources?.find((s) => s.branchId === branchId)
+                ?.shiftId ?? null))
+        : null;
     const hasPrelockedGate = prelockedMonthCloseGateBranchId === branchId;
-    const hasPrelockedTreasury =
+    const hasPrelockedCashSource =
       payment.method !== "CASH" ||
-      Boolean(
-        prelockedTreasuryCashSources?.some(
-          (s) =>
-            s.branchId === branchId &&
-            s.cashBucket === "TREASURY" &&
-            s.shiftId == null,
-        ),
-      );
-    if (!hasPrelockedGate || !hasPrelockedTreasury) {
+      (effectiveCashBucket === "TREASURY"
+        ? Boolean(
+            prelockedTreasuryCashSources?.some(
+              (s) =>
+                s.branchId === branchId &&
+                s.cashBucket === "TREASURY" &&
+                s.shiftId == null,
+            ),
+          )
+        : Boolean(
+            effectiveShiftId != null &&
+              prelockedDrawerCashSources?.some(
+                (s) =>
+                  s.branchId === branchId &&
+                  s.cashBucket === "DRAWER" &&
+                  s.shiftId === effectiveShiftId,
+              ),
+          ));
+    if (!hasPrelockedGate || !hasPrelockedCashSource) {
       throw new TRPCError({
         code: "CONFLICT",
         message: appErrorMessage({
@@ -1386,7 +1946,7 @@ export async function completeTerminationTx(
       counterpartyName: fullEmployeeName(emp),
       description: `تسوية نهاية خدمة — ${t.terminationType}`,
       referenceNumber: `TERM-SETTLEMENT-${id}-A1`,
-      cardLastFour: payment.method === "CARD" ? payment.referenceNumber : null,
+      cardLastFour: payment.cardLastFour,
       voucherDate: baghdadToday(),
       clientRequestId: `termination-settlement-${id}`,
     }, { ...actor, branchId }, {
@@ -1396,9 +1956,11 @@ export async function completeTerminationTx(
       expectedAmount: toDbMoney(settlement),
       attempt: 1,
       originReturnEventId: null,
-      paymentEvidenceReference: payment.referenceNumber,
+      paymentEvidenceReference: payment.storedReference,
       settlementSnapshotHash: recognition.snapshotHash,
       obligationId: Number(recognition.obligationId),
+      cashBucket: effectiveCashBucket,
+      shiftId: effectiveShiftId,
     }, {
       prelockedContext: {
         monthCloseGateBranchId: branchId,
@@ -1411,6 +1973,7 @@ export async function completeTerminationTx(
           accessExpiresAt: recognizer.accessExpiresAt,
         },
         treasuryCashSources: prelockedTreasuryCashSources,
+        drawerCashSources: prelockedDrawerCashSources,
       },
     });
     settlementVoucher = {
@@ -1428,11 +1991,11 @@ export async function completeTerminationTx(
   };
 }
 
-export async function completeTermination(id: number, actor: PromotionActor) {
-  // Discover the employee outside the accounting transaction. A plain SELECT
-  // inside MySQL's RR transaction would establish a stale snapshot before
-  // waiting for payroll's employee lock. The transaction below therefore
-  // starts with current locking reads and revalidates this preview.
+export async function completeTermination(
+  id: number,
+  actor: PromotionActor,
+  options?: { excessDebtWaiverReason?: string | null },
+) {
   const [candidate] = await requireDb()
     .select({ employeeId: employeeTerminations.employeeId })
     .from(employeeTerminations)
@@ -1445,6 +2008,8 @@ export async function completeTermination(id: number, actor: PromotionActor) {
     });
   }
   return withTx((tx) =>
-    completeTerminationTx(tx, id, Number(candidate.employeeId), actor),
+    completeTerminationTx(tx, id, Number(candidate.employeeId), actor, {
+      excessDebtWaiverReason: options?.excessDebtWaiverReason,
+    }),
   );
 }

@@ -49,6 +49,7 @@ const RECEIPT_INSERT_INVENTORY: Readonly<Record<string, number>> = {
   "expenseService.ts": 2,
   "fulfillment/aftercare.ts": 1,
   "fulfillment/charges.ts": 1,
+  "hr/leaveEncashmentPayout.ts": 1,
   "installment/bounce.ts": 1,
   "legacyNegativeShiftService.ts": 2,
   "payroll/advanceRepayment.ts": 1,
@@ -89,7 +90,7 @@ const NON_PHYSICAL_ONLY_WRITERS = new Set([
 ]);
 
 const CASH_WRITE_GUARD =
-  /lockMaterializedCashReceiptSourceForWrite\s*\(|lockCashSourceForUpdate\s*\(|assertCashOutAvailable\s*\(|assertApprovedTreasuryOutAvailable\s*\(|assertCashTransferAvailable\s*\(|authorizeExternalTreasuryDisbursement\s*\(/;
+  /lockMaterializedCashReceiptSourceForWrite\s*\(|lockCashSourceForUpdate\s*\(|assertCashOutAvailable\s*\(|assertApprovedTreasuryOutAvailable\s*\(|assertCashTransferAvailable\s*\(|authorizeExternalTreasuryDisbursement\s*\(|resolveEmployeeMoneyRailTx\s*\(/;
 
 describe("closed cash-day materialized write gate", () => {
   beforeEach(async () => {

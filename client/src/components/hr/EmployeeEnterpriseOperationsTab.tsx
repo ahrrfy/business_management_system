@@ -1,5 +1,8 @@
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { useEffect, useRef, useState } from "react";
+import { EmployeeLeaveEncashmentPanel } from "./EmployeeLeaveEncashmentPanel";
+import { EmployeeSpotBonusesPanel } from "./EmployeeSpotBonusesPanel";
+import { EmployeeTransfersPanel } from "./EmployeeTransfersPanel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -28,11 +31,9 @@ import { confirm } from "@/lib/confirm";
 import { currentBaghdadMonth } from "@/lib/businessMonth";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import {
-  baghdadTodayYmd,
   CASH_BUCKET_LABELS,
   type LoanCashBucket,
 } from "@shared/hr";
-import { fmtDate } from "@/lib/date";
 import { iqd } from "@/lib/hr/ui";
 import { newClientRequestId } from "@/lib/countQueue";
 import { D, fmtAr, moneyInput } from "@/lib/money";
@@ -109,23 +110,6 @@ export function EmployeeEnterpriseOperationsTab({
       staleTime: 0,
     },
   );
-  const transfersQ = trpc.hrEnterprise.transfers.list.useQuery(
-    { employeeId },
-    { enabled: can("hrEnterprise.transfers.list") },
-  );
-  const spotBonusesQ = trpc.hrEnterprise.spotBonuses.list.useQuery(
-    { employeeId },
-    { enabled: can("hrEnterprise.spotBonuses.list") },
-  );
-  const leaveEncashmentQ = trpc.hrEnterprise.leaveEncashment.preview.useQuery(
-    { employeeId },
-    { enabled: can("hrEnterprise.leaveEncashment.preview") },
-  );
-
-  // Modal Dialogs
-  const [openTransfer, setOpenTransfer] = useState(false);
-  const [openSpotBonus, setOpenSpotBonus] = useState(false);
-  const branchesQ = trpc.branches.list.useQuery(undefined, { enabled: openTransfer });
 
   // Loan State
   const [loanAmount, setLoanAmount] = useState("");
@@ -156,28 +140,6 @@ export function EmployeeEnterpriseOperationsTab({
     setLoanPeriod(currentBaghdadMonth());
     loanRequestIdRef.current = newClientRequestId();
   }, [employeeId]);
-
-  // Transfer State
-  const [toBranchId, setToBranchId] = useState<string>(() => (branchId ? String(branchId) : ""));
-  useEffect(() => {
-    setToBranchId(branchId ? String(branchId) : "");
-  }, [branchId, employeeId]);
-  const [toDepartment, setToDepartment] = useState("");
-  const [toPosition, setToPosition] = useState("");
-  const [transferDate, setTransferDate] = useState(() => baghdadTodayYmd());
-  const [transferEffectiveDate, setTransferEffectiveDate] = useState(() =>
-    baghdadTodayYmd(),
-  );
-  const [transferDecisionNo, setTransferDecisionNo] = useState("");
-  const [transferReason, setTransferReason] = useState("");
-
-  // Spot Bonus State
-  const [bonusAmount, setBonusAmount] = useState("");
-  const [bonusReason, setBonusReason] = useState("");
-  const [bonusDecisionNo, setBonusDecisionNo] = useState("");
-  const [bonusDisbursementType, setBonusDisbursementType] = useState<
-    "CASH_TREASURY" | "PAYROLL_ADDITION"
-  >("CASH_TREASURY");
 
   // Mutations
   const createLoanMut = trpc.hrEnterprise.loans.request.useMutation({
@@ -255,74 +217,6 @@ export function EmployeeEnterpriseOperationsTab({
       },
       onError: (err) => notify.err(err),
     });
-
-  const createTransferMut = trpc.hrEnterprise.transfers.request.useMutation({
-    onSuccess: async () => {
-      notify.ok("تم تسجيل قرار النقل بنجاح وهو بانتظار الاعتماد");
-      setOpenTransfer(false);
-      setTransferDecisionNo("");
-      setTransferReason("");
-      await utils.hrEnterprise.transfers.list.invalidate({ employeeId });
-    },
-    onError: (err) => notify.err(err),
-  });
-
-  const approveTransferMut = trpc.hrEnterprise.transfers.approve.useMutation({
-    onSuccess: async () => {
-      notify.ok(
-        "تم اعتماد قرار النقل، وسيتم تحديث فرع وقسم الموظف تلقائيا عند حلول تاريخ النفاذ",
-      );
-      await Promise.all([
-        utils.hrEnterprise.transfers.list.invalidate({ employeeId }),
-        utils.employees.get.invalidate({ id: employeeId }),
-        utils.employees.list.invalidate(),
-      ]);
-    },
-    onError: (err) => notify.err(err),
-  });
-
-  const createBonusMut = trpc.hrEnterprise.spotBonuses.create.useMutation({
-    onSuccess: async () => {
-      notify.ok("تم تسجيل المكافأة الفورية بنجاح");
-      setOpenSpotBonus(false);
-      setBonusAmount("");
-      setBonusReason("");
-      await utils.hrEnterprise.spotBonuses.list.invalidate({ employeeId });
-    },
-    onError: (err) => notify.err(err),
-  });
-
-  const approveBonusMut = trpc.hrEnterprise.spotBonuses.approve.useMutation({
-    onSuccess: async () => {
-      notify.ok("تم اعتماد المكافأة الفورية");
-      await utils.hrEnterprise.spotBonuses.list.invalidate({ employeeId });
-    },
-    onError: (err) => notify.err(err),
-  });
-
-  const payCashBonusMut = trpc.hrEnterprise.spotBonuses.payCash.useMutation({
-    onSuccess: async (res) => {
-      if ((res as { status?: string })?.status === "PENDING_APPROVAL") {
-        notify.ok(
-          "تم تسجيل سند صرف المكافأة بانتظار اعتماد المالك لتجاوز سقف الصرف",
-        );
-      } else {
-        notify.ok(
-          "تم صرف المكافأة الفورية وإنشاء سند الصرف والقيد المحاسبي",
-        );
-      }
-      await utils.hrEnterprise.spotBonuses.list.invalidate({ employeeId });
-    },
-    onError: (err) => notify.err(err),
-  });
-
-  const cancelBonusMut = trpc.hrEnterprise.spotBonuses.cancel.useMutation({
-    onSuccess: async () => {
-      notify.ok("تم إلغاء المكافأة الفورية");
-      await utils.hrEnterprise.spotBonuses.list.invalidate({ employeeId });
-    },
-    onError: (err) => notify.err(err),
-  });
 
   return (
     <Card>
@@ -611,296 +505,36 @@ export function EmployeeEnterpriseOperationsTab({
 
           {/* Sub-tab 2: Transfers */}
           <TabsContent value="transfers" className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">
-                توثيق حركة التنقلات بين الفروع والأقسام مع حفظ كامل الأرشيف
-                الوظيفي.
-              </span>
-              <Button
-                size="sm"
-                onClick={() => setOpenTransfer(true)}
-                className="gap-1"
-                disabled={!can("hrEnterprise.transfers.request")}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                تسجيل قرار نقل
-              </Button>
-            </div>
-
-            {transfersQ.isLoading ? (
-              <div className="p-6 text-center text-xs text-muted-foreground">
-                جاري تحميل التنقلات...
-              </div>
-            ) : !transfersQ.data || transfersQ.data.length === 0 ? (
-              <div className="p-6 text-center text-xs text-muted-foreground">
-                لا توجد تنقلات مسجلة للموظف.
-              </div>
-            ) : (
-              <ScrollTableShell>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>رقم القرار</TableHead>
-                    <TableHead>تاريخ النقل</TableHead>
-                    <TableHead>تاريخ النفاذ</TableHead>
-                    <TableHead>القسم الجديد</TableHead>
-                    <TableHead>المسمى الجديد</TableHead>
-                    <TableHead>الحالة</TableHead>
-                    <TableHead className="w-24">إجراء</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {transfersQ.data.map((t) => (
-                    <TableRow key={t.id}>
-                      <TableCell
-                        dir="ltr"
-                        className="text-start font-mono text-xs"
-                      >
-                        {t.decisionNumber}
-                      </TableCell>
-                      <TableCell dir="ltr" className="text-start text-xs">
-                        {fmtDate(t.transferDate)}
-                      </TableCell>
-                      <TableCell dir="ltr" className="text-start text-xs">
-                        {fmtDate(t.effectiveDate)}
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {t.toDepartment || "—"}
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {t.toPosition || "—"}
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-xs">{t.status}</span>
-                      </TableCell>
-                      <TableCell>
-                        {t.status === "PENDING" && (
-                          <div className="flex items-center gap-1">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 text-xs text-primary"
-                              disabled={
-                                !can("hrEnterprise.transfers.approve") ||
-                                approveTransferMut.isPending
-                              }
-                              onClick={() =>
-                                approveTransferMut.mutate({ id: t.id })
-                              }
-                            >
-                              اعتماد
-                            </Button>
-                          </div>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-              </ScrollTableShell>
-            )}
+            <EmployeeTransfersPanel
+              employeeId={employeeId}
+              branchId={branchId}
+              effectiveUserId={effectiveUserId}
+              isOwner={isOwner}
+              can={can}
+            />
           </TabsContent>
 
           {/* Sub-tab 3: Spot Bonuses */}
           <TabsContent value="bonuses" className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">
-                المكافآت الفورية الاستثنائية للتميز أو الإنجازات الخاصة.
-              </span>
-              <Button
-                size="sm"
-                onClick={() => setOpenSpotBonus(true)}
-                className="gap-1"
-                disabled={!can("hrEnterprise.spotBonuses.create")}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                منح مكافأة فورية
-              </Button>
-            </div>
-
-            {spotBonusesQ.isLoading ? (
-              <div className="p-6 text-center text-xs text-muted-foreground">
-                جاري تحميل المكافآت...
-              </div>
-            ) : !spotBonusesQ.data || spotBonusesQ.data.length === 0 ? (
-              <div className="p-6 text-center text-xs text-muted-foreground">
-                لا توجد مكافآت مسجلة.
-              </div>
-            ) : (
-              <ScrollTableShell>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>المبلغ</TableHead>
-                    <TableHead>سبب المكافأة</TableHead>
-                    <TableHead>طريقة الصرف</TableHead>
-                    <TableHead>الحالة</TableHead>
-                    <TableHead className="w-24">إجراء</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {spotBonusesQ.data.map((b) => (
-                    <TableRow key={b.id}>
-                      <TableCell
-                        dir="ltr"
-                        className="text-start tabular-nums font-medium text-xs"
-                      >
-                        {iqd(b.amount)}
-                      </TableCell>
-                      <TableCell className="text-xs">{b.reason}</TableCell>
-                      <TableCell className="text-xs">
-                        {b.disbursementType === "CASH_TREASURY"
-                          ? "سند صرف خزينة"
-                          : "إضافة لمسير الراتب"}
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-xs">{b.status}</span>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-1">
-                          {b.status === "DRAFT" && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 text-xs text-primary"
-                              disabled={
-                                !can("hrEnterprise.spotBonuses.approve") ||
-                                approveBonusMut.isPending
-                              }
-                              onClick={() =>
-                                approveBonusMut.mutate({ id: b.id })
-                              }
-                            >
-                              اعتماد
-                            </Button>
-                          )}
-                          {b.status === "APPROVED" &&
-                            b.disbursementType === "CASH_TREASURY" && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-7 text-xs text-primary"
-                                disabled={
-                                  !can("hrEnterprise.spotBonuses.payCash") ||
-                                  payCashBonusMut.isPending
-                                }
-                                onClick={async () => {
-                                  const cashBucket =
-                                    me.data?.isOwner === true
-                                      ? "TREASURY"
-                                      : "DRAWER";
-                                  const ok = await confirm({
-                                    title: "صرف مكافأة استثنائية",
-                                    description: `هل أنت متأكد من صرف المكافأة #${b.id} (${cashBucket === "TREASURY" ? "من الخزينة" : "من الدرج"}) بمبلغ ${iqd(b.amount)} د.ع؟`,
-                                    confirmText:
-                                      cashBucket === "TREASURY"
-                                        ? "صرف من الخزينة"
-                                        : "صرف من الدرج",
-                                  });
-                                  if (ok)
-                                    payCashBonusMut.mutate({
-                                      id: b.id,
-                                      cashBucket,
-                                    });
-                                }}
-                              >
-                                {me.data?.isOwner === true
-                                  ? "صرف من الخزينة"
-                                  : "صرف من الدرج"}
-                              </Button>
-                            )}
-                          {(b.status === "DRAFT" || b.status === "APPROVED") && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 text-xs text-destructive hover:text-destructive"
-                              disabled={
-                                !can("hrEnterprise.spotBonuses.approve") ||
-                                cancelBonusMut.isPending
-                              }
-                              onClick={async () => {
-                                const ok = await confirm({
-                                  title: "إلغاء المكافأة الفورية",
-                                  description: `هل أنت متأكد من إلغاء المكافأة #${b.id}؟`,
-                                  confirmText: "إلغاء المكافأة",
-                                  variant: "danger",
-                                });
-                                if (ok) cancelBonusMut.mutate({ id: b.id });
-                              }}
-                            >
-                              إلغاء
-                            </Button>
-                          )}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-              </ScrollTableShell>
-            )}
+            <EmployeeSpotBonusesPanel
+              employeeId={employeeId}
+              branchId={branchId}
+              isOwner={isOwner}
+              can={can}
+            />
           </TabsContent>
 
-          {/* Sub-tab 4: Leave Encashment Calculator */}
+          {/* Sub-tab 4: Leave Encashment */}
           <TabsContent value="leaveEncashment" className="space-y-4">
-            <div className="p-4 rounded-md border border-border bg-muted/30 space-y-3">
-              <div className="font-semibold text-sm">
-                حساب بدل الإجازات السنوية المستحقة (المادة 77 من قانون العمل رقم
-                37 لسنة 2015)
-              </div>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                يستحق العامل عند انتهاء خدمته تعويضاً نقدياً عن كامل رصيد
-                إجازاته السنوية غير المستعملة محسوباً على أساس آخر أجر شهري
-                تقاضاه مقسوماً على 30.
-              </p>
-
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2">
-                <div className="p-3 rounded border bg-background text-center">
-                  <div className="text-xs text-muted-foreground">
-                    الراتب الشهري الإجمالي
-                  </div>
-                  <div
-                    className="text-sm font-bold tabular-nums mt-1"
-                    dir="ltr"
-                  >
-                    {iqd(D(basicSalary ?? 0).plus(D(allowances ?? 0)).toFixed(2))}
-                  </div>
-                </div>
-
-                <div className="p-3 rounded border bg-background text-center">
-                  <div className="text-xs text-muted-foreground">
-                    معدل الأجر اليومي (÷ 30)
-                  </div>
-                  <div
-                    className="text-sm font-bold tabular-nums mt-1 text-primary"
-                    dir="ltr"
-                  >
-                    {iqd(leaveEncashmentQ.data?.dailyWage ?? 0)}
-                  </div>
-                </div>
-
-                <div className="p-3 rounded border bg-background text-center">
-                  <div className="text-xs text-muted-foreground">
-                    رصيد الإجازات المتبقي
-                  </div>
-                  <div className="text-sm font-bold tabular-nums mt-1">
-                    {annualLeaveBalance ?? 0} يوم
-                  </div>
-                </div>
-
-                <div className="p-3 rounded border bg-background text-center border-primary/40">
-                  <div className="text-xs text-muted-foreground">
-                    إجمالي التعويض المستحق
-                  </div>
-                  <div
-                    className="text-base font-bold tabular-nums mt-1 text-primary"
-                    dir="ltr"
-                  >
-                    {iqd(leaveEncashmentQ.data?.encashmentAmount ?? 0)}
-                  </div>
-                </div>
-              </div>
-            </div>
+            <EmployeeLeaveEncashmentPanel
+              employeeId={employeeId}
+              branchId={branchId}
+              basicSalary={basicSalary}
+              allowances={allowances}
+              annualLeaveBalance={annualLeaveBalance}
+              isOwner={isOwner}
+              can={can}
+            />
           </TabsContent>
         </Tabs>
       </CardContent>
@@ -1117,240 +751,6 @@ export function EmployeeEnterpriseOperationsTab({
                   : isOwner && loanExecMode === "REQUEST_AND_DISBURSE"
                     ? "طلب واعتماد وصرف فوري"
                     : "ارسال الطلب"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Transfer Dialog */}
-      <Dialog open={openTransfer} onOpenChange={setOpenTransfer}>
-        <DialogContent className="sm:max-w-md">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!transferDecisionNo.trim()) {
-                notify.err("يرجى إدخال رقم القرار الإداري");
-                return;
-              }
-              createTransferMut.mutate({
-                employeeId,
-                toBranchId: toBranchId ? Number(toBranchId) : undefined,
-                toDepartment: toDepartment.trim() || undefined,
-                toPosition: toPosition.trim() || undefined,
-                decisionNumber: transferDecisionNo.trim(),
-                transferDate,
-                effectiveDate: transferEffectiveDate,
-                reason: transferReason.trim() || undefined,
-              });
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle>تسجيل قرار نقل إداري</DialogTitle>
-            </DialogHeader>
-            <div className="space-y-3 py-4 text-sm">
-              <div className="space-y-1.5">
-                <Label htmlFor="transfer-dec">رقم القرار الإداري</Label>
-                <Input
-                  id="transfer-dec"
-                  placeholder="مثال: TRF-2026-05"
-                  value={transferDecisionNo}
-                  onChange={(e) => setTransferDecisionNo(e.target.value)}
-                  dir="ltr"
-                  required
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="trf-date">تاريخ القرار</Label>
-                  <Input
-                    id="trf-date"
-                    type="date"
-                    value={transferDate}
-                    onChange={(e) => setTransferDate(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="trf-eff">تاريخ النفاذ</Label>
-                  <Input
-                    id="trf-eff"
-                    type="date"
-                    value={transferEffectiveDate}
-                    onChange={(e) => setTransferEffectiveDate(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="to-branch">الفرع المنقول اليه</Label>
-                <AppSelect
-                  id="to-branch"
-                  value={toBranchId}
-                  onValueChange={setToBranchId}
-                >
-                  <option value="">الفرع الحالي دون تغيير</option>
-                  {(branchesQ.data ?? [])
-                    .filter((b) => b.isActive !== false)
-                    .map((b) => (
-                      <option key={b.id} value={String(b.id)}>
-                        {b.name}
-                      </option>
-                    ))}
-                </AppSelect>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="to-dept">القسم الجديد</Label>
-                  <Input
-                    id="to-dept"
-                    placeholder="مثال: الحسابات"
-                    value={toDepartment}
-                    onChange={(e) => setToDepartment(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="to-pos">المسمى الجديد</Label>
-                  <Input
-                    id="to-pos"
-                    placeholder="مثال: محاسب فرع"
-                    value={toPosition}
-                    onChange={(e) => setToPosition(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="trf-reason">أسباب ومبررات النقل</Label>
-                <Textarea
-                  id="trf-reason"
-                  placeholder="حاجة العمل، تدوير وظيفي..."
-                  value={transferReason}
-                  onChange={(e) => setTransferReason(e.target.value)}
-                  rows={2}
-                />
-              </div>
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setOpenTransfer(false)}
-              >
-                إلغاء
-              </Button>
-              <Button
-                type="submit"
-                disabled={
-                  !can("hrEnterprise.transfers.request") ||
-                  createTransferMut.isPending
-                }
-              >
-                {createTransferMut.isPending ? ACTION_LABELS.saving : "تسجيل القرار"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Spot Bonus Dialog */}
-      <Dialog open={openSpotBonus} onOpenChange={setOpenSpotBonus}>
-        <DialogContent className="sm:max-w-md">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (
-                !bonusAmount ||
-                Number(bonusAmount) <= 0 ||
-                !bonusReason.trim()
-              ) {
-                notify.err("يرجى إدخال مبلغ وسبب المكافأة");
-                return;
-              }
-              createBonusMut.mutate({
-                employeeId,
-                amount: bonusAmount,
-                reason: bonusReason.trim(),
-                decisionNumber: bonusDecisionNo.trim() || undefined,
-                disbursementType: bonusDisbursementType,
-              });
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle>منح مكافأة فورية استثنائية</DialogTitle>
-            </DialogHeader>
-            <div className="space-y-3 py-4 text-sm">
-              <div className="space-y-1.5">
-                <Label htmlFor="bonus-amt">مبلغ المكافأة (د.ع)</Label>
-                <MoneyInput
-                  id="bonus-amt"
-                  placeholder="150,000"
-                  value={bonusAmount}
-                  onChange={setBonusAmount}
-                  decimals={0}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="bonus-disb">قناة الصرف</Label>
-                <AppSelect
-                  id="bonus-disb"
-                  value={bonusDisbursementType}
-                  onValueChange={(v: any) => setBonusDisbursementType(v)}
-                >
-                  <option value="CASH_TREASURY">
-                    صرف نقدي مباشر (درج الوردية أو الخزينة)
-                  </option>
-                  <option value="PAYROLL_ADDITION">
-                    إضافة لبند مكافآت مسير الرواتب الشهري
-                  </option>
-                </AppSelect>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="bonus-dec">
-                  رقم كتاب الشكر والتقدير / القرار
-                </Label>
-                <Input
-                  id="bonus-dec"
-                  placeholder="مثال: APP-2026-11"
-                  value={bonusDecisionNo}
-                  onChange={(e) => setBonusDecisionNo(e.target.value)}
-                  dir="ltr"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="bonus-rsn">سبب الاستحقاق والإنجاز</Label>
-                <Textarea
-                  id="bonus-rsn"
-                  placeholder="جهود استثنائية في إتمام الجرد، تحقيق مستهدف قياسي..."
-                  value={bonusReason}
-                  onChange={(e) => setBonusReason(e.target.value)}
-                  rows={2}
-                  required
-                />
-              </div>
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setOpenSpotBonus(false)}
-              >
-                إلغاء
-              </Button>
-              <Button
-                type="submit"
-                disabled={
-                  !can("hrEnterprise.spotBonuses.create") ||
-                  createBonusMut.isPending
-                }
-              >
-                {createBonusMut.isPending ? "جاري الحفظ..." : "تسجيل المكافأة"}
               </Button>
             </DialogFooter>
           </form>

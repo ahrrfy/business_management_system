@@ -1,10 +1,11 @@
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import Decimal from "decimal.js";
 import {
   employeeAdvances,
   employees,
+  employeeSpotBonuses,
   payrollAccountingEvents,
   payrollItems,
   payrollObligations,
@@ -19,6 +20,7 @@ import { resolveApprovalActor } from "../approval/ownerGate";
 import { logAuditTx, noteIdempotentAuditReplay } from "../auditService";
 import { baghdadToday } from "../businessDay";
 import { lockMaterializedCashReceiptSourceForWrite } from "../cash/cashAvailability";
+import { lockBranchMonthCloseGate } from "../reports/monthCloseGate";
 import {
   checkIdempotency,
   idempotencyHash,
@@ -34,12 +36,18 @@ import {
   type PostingSourceComponents,
 } from "../accounting/postingEngine";
 import { type Actor, withTx } from "../tx";
-import { payrollAccrualPosting, postPayrollAccountingEvent } from "./accounting";
+import {
+  payrollAccrualPosting,
+  postPayrollAccountingEvent,
+  type InterbranchAdvanceSplit,
+} from "./accounting";
 import { payrollBreakdown, recomputeRunTotals } from "./helpers";
 import {
   buildPayrollItemSnapshotHash,
+  readItemInterbranchAccrualEventsTx,
   refreshPayrollRunApprovalSnapshotTx,
   reverseAdvanceSettlementsTx,
+  reverseItemInterbranchAccrualEventsTx,
   verifyApprovalSnapshotIfPresentTx,
 } from "./obligations";
 import {
@@ -47,6 +55,7 @@ import {
   assertZeroNetEvidenceIfPaymentExistsTx,
   refreshPenaltyStatesTx,
 } from "./penaltyAllocations";
+import { restorePayrollItemLeaveEncashmentsTx } from "../hr/leaveEncashmentCancel";
 import {
   assertPayrollActiveOwnerChecker,
   returnSalaryPaymentTx,
@@ -83,6 +92,7 @@ export interface ReversePayrollItemResult {
   returnReceiptId: number | null;
   receivableAdvanceId: number | null;
   preservedCommissionItemId?: number | null;
+  restoredSpotBonusIds?: number[];
   reversedAmount: string;
   runStatusAfter: "draft" | "approved" | "paid" | "cancelled";
   replayed: boolean;
@@ -222,9 +232,19 @@ export async function resolveCashReturnLockSpecTx(
 
 function buildReceivableReversalPosting(
   breakdown: ReturnType<typeof payrollBreakdown>,
+  interbranch?: InterbranchAdvanceSplit,
 ) {
+  const localAdvance = interbranch
+    ? round2(interbranch.localAdvance)
+    : breakdown.advance;
+  const crossBranchTotal = interbranch
+    ? round2(interbranch.crossBranchTotal)
+    : money(0);
   const debits: Partial<Record<AccountRole, Decimal>> = {
-    EMPLOYEE_ADVANCES: round2(breakdown.net.plus(breakdown.advance)),
+    EMPLOYEE_ADVANCES: round2(breakdown.net.plus(localAdvance)),
+    ...(crossBranchTotal.gt(0)
+      ? { INTERBRANCH_CLEARING: crossBranchTotal }
+      : {}),
   };
   if (breakdown.incomeTax.gt(0)) {
     debits.PAYROLL_TAX_PAYABLE = breakdown.incomeTax;
@@ -667,6 +687,14 @@ export async function reversePayrollItemTx(
     originalAccrualEvent = accrualEv;
   }
 
+  const ibInfo = await readItemInterbranchAccrualEventsTx(
+    tx,
+    Number(run.id),
+    revisionNo,
+    Number(item.id),
+    breakdown.advance,
+  );
+
   let effectiveMode: PaidPayrollItemReversalMode | "UNPAID_ACCRUAL_REVERSAL";
   let salaryReturnEventId: number | null = null;
   let returnReceiptId: number | null = null;
@@ -677,7 +705,7 @@ export async function reversePayrollItemTx(
     // Unpaid approved item (or zero-net item)
     effectiveMode = "UNPAID_ACCRUAL_REVERSAL";
     if (breakdown.expenseTotal.gt(0) && originalAccrualEvent) {
-      const posting = payrollAccrualPosting(breakdown, true);
+      const posting = payrollAccrualPosting(breakdown, true, ibInfo.split);
       const revEvent = await postPayrollAccountingEvent(tx, {
         runId: Number(run.id),
         branchId,
@@ -699,6 +727,18 @@ export async function reversePayrollItemTx(
         notes: `عكس استحقاق بند راتب غير مدفوع — مسيّر ${run.period} — موظف #${item.employeeId} — ${reason}`,
       });
       accrualReversalEventId = revEvent.eventId;
+      await reverseItemInterbranchAccrualEventsTx(tx, {
+        runId: Number(run.id),
+        revisionNo,
+        itemId: Number(item.id),
+        employeeId: Number(item.employeeId),
+        period: run.period,
+        itemSnapshotHash: item.snapshotHash,
+        occurredAt: accrualOccurredAt,
+        actorUserId: actor.userId,
+        ibEvents: ibInfo.ibEvents,
+        modeNote: "عكس بند غير مدفوع",
+      });
     }
 
     await reverseAdvanceSettlementsTx(tx, {
@@ -745,7 +785,7 @@ export async function reversePayrollItemTx(
     returnReceiptId = returnRes.receiptId ?? null;
 
     if (breakdown.expenseTotal.gt(0) && originalAccrualEvent) {
-      const posting = payrollAccrualPosting(breakdown, true);
+      const posting = payrollAccrualPosting(breakdown, true, ibInfo.split);
       const revEvent = await postPayrollAccountingEvent(tx, {
         runId: Number(run.id),
         branchId,
@@ -768,6 +808,18 @@ export async function reversePayrollItemTx(
         notes: `عكس استحقاق بند راتب بعد إرجاع النقد — مسيّر ${run.period} — موظف #${item.employeeId} — ${reason}`,
       });
       accrualReversalEventId = revEvent.eventId;
+      await reverseItemInterbranchAccrualEventsTx(tx, {
+        runId: Number(run.id),
+        revisionNo,
+        itemId: Number(item.id),
+        employeeId: Number(item.employeeId),
+        period: run.period,
+        itemSnapshotHash: item.snapshotHash,
+        occurredAt: accrualOccurredAt,
+        actorUserId: actor.userId,
+        ibEvents: ibInfo.ibEvents,
+        modeNote: "إرجاع النقد",
+      });
     }
 
     await reverseAdvanceSettlementsTx(tx, {
@@ -806,7 +858,7 @@ export async function reversePayrollItemTx(
     }
 
     if (breakdown.expenseTotal.gt(0) && originalAccrualEvent) {
-      const posting = buildReceivableReversalPosting(breakdown);
+      const posting = buildReceivableReversalPosting(breakdown, ibInfo.split);
       const revEvent = await postPayrollAccountingEvent(tx, {
         runId: Number(run.id),
         branchId,
@@ -830,6 +882,18 @@ export async function reversePayrollItemTx(
         notes: `تحويل راتب مدفوع إلى ذمة موظف — مسيّر ${run.period} — موظف #${item.employeeId} — ${reason}`,
       });
       accrualReversalEventId = revEvent.eventId;
+      await reverseItemInterbranchAccrualEventsTx(tx, {
+        runId: Number(run.id),
+        revisionNo,
+        itemId: Number(item.id),
+        employeeId: Number(item.employeeId),
+        period: run.period,
+        itemSnapshotHash: item.snapshotHash,
+        occurredAt: accrualOccurredAt,
+        actorUserId: actor.userId,
+        ibEvents: ibInfo.ibEvents,
+        modeNote: "تحويل الراتب إلى ذمة",
+      });
     }
 
     await reverseAdvanceSettlementsTx(tx, {
@@ -881,6 +945,36 @@ export async function reversePayrollItemTx(
     }
   }
 
+  // C-03: عند عكس استحقاق البند تُستعاد المكافآت الفورية المضافة للراتب إلى APPROVED وتُحرّر من المسيّر
+  const linkedSpotBonuses = await tx
+    .select({ id: employeeSpotBonuses.id })
+    .from(employeeSpotBonuses)
+    .where(
+      and(
+        eq(employeeSpotBonuses.payrollRunId, Number(run.id)),
+        eq(employeeSpotBonuses.employeeId, Number(item.employeeId)),
+        eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+        inArray(employeeSpotBonuses.status, ["APPROVED", "PAID"]),
+      ),
+    )
+    .orderBy(asc(employeeSpotBonuses.id))
+    .for("update");
+  const restoredSpotBonusIds = linkedSpotBonuses.map((b) => Number(b.id));
+  if (restoredSpotBonusIds.length > 0) {
+    await tx
+      .update(employeeSpotBonuses)
+      .set({ status: "APPROVED", paidAt: null, payrollRunId: null })
+      .where(inArray(employeeSpotBonuses.id, restoredSpotBonusIds));
+  }
+
+  // IL-02: عند عكس استحقاق البند (قبل الدفع أو مع استرداد النقد/تحويل الذمة) تُستردّ أيام تعويض الإجازة إلى رصيد الموظف
+  await restorePayrollItemLeaveEncashmentsTx(tx, {
+    runId: Number(run.id),
+    employeeId: Number(item.employeeId),
+    actorUserId: actor.userId,
+    reason,
+  });
+
   const itemPenaltyRows = await tx
     .select({ penaltyId: payrollPenaltyAllocations.penaltyId })
     .from(payrollPenaltyAllocations)
@@ -910,6 +1004,7 @@ export async function reversePayrollItemTx(
     salaryReturnEventId,
     returnReceiptId,
     receivableAdvanceId,
+    restoredSpotBonusIds,
     reversedAmount: toDbMoney(breakdown.net),
     runStatusAfter,
     replayed: false,
@@ -923,6 +1018,7 @@ export async function preserveTerminationMonthCommissionItemTx(
     reversedItemId: number;
     actorUserId: number;
     reason: string;
+    preservedSpotBonusIds?: number[];
   },
 ): Promise<{
   itemId: number;
@@ -949,8 +1045,11 @@ export async function preserveTerminationMonthCommissionItemTx(
     .limit(1);
   if (!origItem) return null;
 
+  const origSnapshotVer = Number(origItem.snapshotVersion ?? 2);
   const commission = round2(money(origItem.commission));
-  if (!commission.gt(0)) return null;
+  const spotBonus =
+    origSnapshotVer >= 3 ? round2(money(origItem.spotBonus ?? 0)) : money(0);
+  if (!commission.gt(0) && !spotBonus.gt(0)) return null;
 
   const revisionNo = Number(run.revisionNo);
   const employeeId = Number(origItem.employeeId);
@@ -1006,9 +1105,17 @@ export async function preserveTerminationMonthCommissionItemTx(
     };
   }
 
+  const targetSnapshotVer =
+    origSnapshotVer >= 3 || spotBonus.gt(0) ? 3 : origSnapshotVer;
   const commMoney = toDbMoney(commission);
+  const spotBonusMoney = toDbMoney(spotBonus);
+  const preservedNet = round2(commission.plus(spotBonus));
+  const preservedNetMoney = toDbMoney(preservedNet);
   const commBreakdown = payrollBreakdown({
+    snapshotVersion: targetSnapshotVer,
     gross: "0.00",
+    spotBonus: spotBonusMoney,
+    leaveEncashment: "0.00",
     overtime: "0.00",
     commission: commMoney,
     deductions: "0.00",
@@ -1018,7 +1125,7 @@ export async function preserveTerminationMonthCommissionItemTx(
     incomeTax: "0.00",
     socialSecurityEmployer: "0.00",
     endOfServiceAccrual: "0.00",
-    net: commMoney,
+    net: preservedNetMoney,
   });
 
   const itemInsert = await tx.insert(payrollItems).values({
@@ -1026,9 +1133,14 @@ export async function preserveTerminationMonthCommissionItemTx(
     employeeId,
     branchIdSnapshot: branchId,
     revisionNo,
+    snapshotVersion: targetSnapshotVer,
     payType: origItem.payType,
     hours: null,
     gross: "0.00",
+    spotBonus: spotBonusMoney,
+    leaveEncashment: "0.00",
+    leaveDeduction: "0.00",
+    suspensionDeduction: "0.00",
     allowances: "0.00",
     overtime: "0.00",
     commission: commMoney,
@@ -1040,13 +1152,71 @@ export async function preserveTerminationMonthCommissionItemTx(
     incomeTax: "0.00",
     socialSecurityEmployer: "0.00",
     endOfServiceAccrual: "0.00",
-    net: commMoney,
-    note: `استحقاق عمولة شهر إنهاء الخدمة بعد عكس الأجر — ${input.reason}`.slice(
+    net: preservedNetMoney,
+    note: `استحقاق عمولة/مكافأة شهر إنهاء الخدمة بعد عكس الأجر — ${input.reason}`.slice(
       0,
       255,
     ),
   });
   const commItemId = extractInsertId(itemInsert);
+
+  if (spotBonus.gt(0)) {
+    const uniqueBonusIds = Array.from(
+      new Set(
+        (input.preservedSpotBonusIds ?? [])
+          .map(Number)
+          .filter((id) => Number.isInteger(id) && id > 0),
+      ),
+    ).sort((a, b) => a - b);
+    if (uniqueBonusIds.length === 0) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر حفظ مكافأة شهر إنهاء الخدمة",
+          why: "لم تُحدَّد معرّفات المكافآت الفورية الأصلية المستحقة ضمن البند المعكوس",
+          doThis: "أعد تنفيذ المعالجة التصحيحية بعد تحديث بيانات المسيّر",
+        }),
+      });
+    }
+    const lockedBonuses = await tx
+      .select({
+        id: employeeSpotBonuses.id,
+        amount: employeeSpotBonuses.amount,
+      })
+      .from(employeeSpotBonuses)
+      .where(
+        and(
+          inArray(employeeSpotBonuses.id, uniqueBonusIds),
+          eq(employeeSpotBonuses.employeeId, employeeId),
+          eq(employeeSpotBonuses.status, "APPROVED"),
+          eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+          isNull(employeeSpotBonuses.payrollRunId),
+        ),
+      )
+      .orderBy(asc(employeeSpotBonuses.id))
+      .for("update");
+    const lockedSum = lockedBonuses.reduce(
+      (acc, row) => round2(acc.plus(money(row.amount))),
+      money(0),
+    );
+    if (
+      lockedBonuses.length !== uniqueBonusIds.length ||
+      !lockedSum.eq(spotBonus)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعارض في مطابقة مكافآت شهر إنهاء الخدمة",
+          why: `مجموع المكافآت المستعادة (${toDbMoney(lockedSum)}) لا يطابق مكافأة البند الأصلي (${spotBonusMoney})`,
+          doThis: "تحقّق من سجل المكافآت الفورية للموظف ثم أعد المحاولة",
+        }),
+      });
+    }
+    await tx
+      .update(employeeSpotBonuses)
+      .set({ payrollRunId: Number(run.id) })
+      .where(inArray(employeeSpotBonuses.id, uniqueBonusIds));
+  }
 
   const [commItem] = await tx
     .select()
@@ -1060,9 +1230,15 @@ export async function preserveTerminationMonthCommissionItemTx(
       employeeId,
       branchIdSnapshot: branchId,
       revisionNo,
+      snapshotVersion: targetSnapshotVer,
       payType: origItem.payType,
       hours: null,
       gross: "0.00",
+      spotBonus: spotBonusMoney,
+      leaveEncashment: "0.00",
+      leaveDeduction: "0.00",
+      suspensionDeduction: "0.00",
+      contractSalarySnapshot: null,
       allowances: "0.00",
       overtime: "0.00",
       commission: commMoney,
@@ -1074,7 +1250,7 @@ export async function preserveTerminationMonthCommissionItemTx(
       incomeTax: "0.00",
       socialSecurityEmployer: "0.00",
       endOfServiceAccrual: "0.00",
-      net: commMoney,
+      net: preservedNetMoney,
       snapshotHash: null,
       note: null,
       createdAt: new Date(),
@@ -1096,8 +1272,8 @@ export async function preserveTerminationMonthCommissionItemTx(
     branchIdSnapshot: branchId,
     revisionNo,
     kind: "SALARY_NET",
-    originalAmount: commMoney,
-    remainingAmount: commMoney,
+    originalAmount: preservedNetMoney,
+    remainingAmount: preservedNetMoney,
     dueDate: String(run.accrualDate),
     status: "OPEN",
     sourceType: "PAYROLL_APPROVAL",
@@ -1339,6 +1515,7 @@ export async function reverseOrAdjustPaidPayrollItem(
             requestedShiftId: input.shiftId,
           });
           if (prelockedCashSource) {
+            await lockBranchMonthCloseGate(tx, prelockedCashSource.branchId);
             await lockMaterializedCashReceiptSourceForWrite(tx, {
               branchId: prelockedCashSource.branchId,
               shiftId: prelockedCashSource.shiftId,

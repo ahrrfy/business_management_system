@@ -620,6 +620,7 @@ export async function readOperationalBalanceSnapshot(
       .from(receipts)
       .where(
         sql`${receipts.approvalStatus} = 'APPROVED'
+              AND ${receipts.status} IN ('COMPLETED', 'REVERSED')
               AND ${receipts.createdAt} < ${asOfExclusiveUtc}`,
       ),
     db

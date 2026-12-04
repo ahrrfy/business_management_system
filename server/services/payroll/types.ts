@@ -2,6 +2,7 @@
 export interface UpdateItemInput {
   overtime?: string | null;
   deductions?: string | null;
+  manualWageReduction?: string | null;
   note?: string | null;
 }
 
@@ -11,15 +12,20 @@ export interface PayrollPaymentInput {
   paymentMethod?: PayrollPaymentMethod;
   paymentDate?: string | null;
   referenceNumber?: string | null;
+  cardLastFour?: string | null;
   shiftId?: number | null;
   cashBucket?: "TREASURY" | "DRAWER" | null;
+  itemIds?: number[] | null;
+  clientRequestId?: string | null;
 }
 
 export interface PayrollReturnInput {
   accountingEventId: number;
   reason: string;
   returnedAt?: string | null;
+  paymentMethod?: PayrollPaymentMethod | null;
   referenceNumber?: string | null;
+  cardLastFour?: string | null;
   cashBucket?: "TREASURY" | "DRAWER" | null;
   shiftId?: number | null;
 }
@@ -39,6 +45,18 @@ export interface CreatePayrollRemittanceInput {
 export interface PayrollRemittancePaymentInput {
   requestId: number;
   paymentMethod: PayrollPaymentMethod;
+  cashBucket?: "TREASURY" | "DRAWER" | null;
+  shiftId?: number | null;
   paymentDate?: string | null;
   referenceNumber?: string | null;
+  cardLastFour?: string | null;
+}
+
+export interface PayrollRemittanceReturnInput {
+  returnedAt?: string | null;
+  paymentMethod?: PayrollPaymentMethod | null;
+  cashBucket?: "TREASURY" | "DRAWER" | null;
+  shiftId?: number | null;
+  referenceNumber?: string | null;
+  cardLastFour?: string | null;
 }

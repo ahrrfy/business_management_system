@@ -59,7 +59,7 @@ export async function getPayrollPreflightReadiness(
     ).filter((r) => !linkedReceiptIds.has(r.receiptId));
 
     const [draftRun] = await tx
-      .select({ id: payrollRuns.id })
+      .select({ id: payrollRuns.id, revisionNo: payrollRuns.revisionNo })
       .from(payrollRuns)
       .where(and(eq(payrollRuns.period, p), eq(payrollRuns.status, "draft")))
       .limit(1);
@@ -92,6 +92,7 @@ export async function getPayrollPreflightReadiness(
         .where(
           and(
             eq(payrollItems.runId, Number(draftRun.id)),
+            eq(payrollItems.revisionNo, Number(draftRun.revisionNo)),
             branchId != null ? eq(employees.branchId, branchId) : undefined,
           ),
         );

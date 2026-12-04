@@ -157,7 +157,7 @@ describe("promotionService — الترقيات", () => {
       },
       ACTOR,
     );
-    await approvePromotion(p!.id, ACTOR);
+    await approvePromotion(p!.id, MANAGER_A);
     const [e2] = await db()
       .select()
       .from(s.employees)
@@ -816,6 +816,14 @@ describe("promotionService — إنهاء الخدمة (تسوية بفصل مه
       .update(s.employees)
       .set({ userId: 1 })
       .where(eq(s.employees.id, adminEmployee!.id));
+    await db().insert(s.users).values({
+      id: 7,
+      openId: "termination-maker-non-owner",
+      name: "منشئ غير مالك",
+      role: "manager",
+      branchId: 1,
+      isOwner: false,
+    });
     const adminTermination = await createTermination(
       {
         employeeId: adminEmployee!.id,
@@ -823,7 +831,7 @@ describe("promotionService — إنهاء الخدمة (تسوية بفصل مه
         lastDay: "2026-06-30",
         settlement: "0",
       },
-      ACTOR,
+      { userId: 7, branchId: 1, role: "manager" },
     );
     await expect(
       completeTermination(adminTermination!.id, MANAGER_A),

@@ -1,12 +1,48 @@
 import { and, desc, eq, or, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { branches, employeeTransfers, employees, users } from "../../drizzle/schema";
+import { branches, employeeTransfers, employees, shifts, users } from "../../drizzle/schema";
 import { getDb, type Tx } from "../db";
-import { withTx, type Actor, type MaybeScopedActor } from "./tx";
+import { enqueuePostCommit, withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { baghdadToday } from "./businessDay";
 import { canCrossBranches } from "../lib/branchAuthority";
+import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
+import { logAuditTx } from "./auditService";
 import { assertHrBranch, lockHrEmployeeTx, resolveHrActorTx } from "./hr/resourceScope";
+import {
+  assertMakerCheckerOrOwner,
+  assertNotSelfBeneficiary,
+} from "./hr/selfDealingGuard";
+
+async function assertNoOpenShiftForBranchChangeTx(
+  tx: Tx,
+  userId: number | null | undefined,
+  fromBranchId: number | null | undefined,
+  toBranchId: number | null | undefined,
+): Promise<void> {
+  if (
+    userId == null ||
+    toBranchId == null ||
+    Number(toBranchId) === Number(fromBranchId ?? 0)
+  ) {
+    return;
+  }
+  const [openShift] = await tx
+    .select({ id: shifts.id, branchId: shifts.branchId })
+    .from(shifts)
+    .where(and(eq(shifts.userId, Number(userId)), eq(shifts.status, "OPEN")))
+    .limit(1);
+  if (openShift) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: appErrorMessage({
+        what: "لا يمكن نقل فرع الموظف أثناء وجود وردية مفتوحة باسمه",
+        why: `يوجد صندوق وردية مفتوح (#${openShift.id}) للمستخدم المرتبط بهذا الموظف في الفرع الحالي`,
+        doThis: "أغلق الوردية المفتوحة وسوِّ صندوقها أولاً ثم أعد اعتماد أو تنفيذ قرار النقل",
+      }),
+    });
+  }
+}
 
 function requireDb() {
   const db = getDb();
@@ -37,6 +73,15 @@ export async function requestEmployeeTransfer(
     const currentActor = await resolveHrActorTx(tx, actor, "hrEnterprise.transfers.request");
     const emp = await lockHrEmployeeTx(tx, currentActor, input.employeeId);
     assertHrBranch(currentActor, input.toBranchId ?? emp.branchId);
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      emp.userId,
+      {
+        what: "غير مصرّح بإنشاء أمر نقل لنفسك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر نقل ملفك الوظيفي بنفسك لغير المالك النشط",
+        doThis: "اطلب من مالك النظام أو مسؤول الموارد البشرية المختص تسجيل أمر النقل",
+      },
+    );
 
     if (input.toBranchId) {
       const [br] = await tx
@@ -102,8 +147,17 @@ export async function approveEmployeeTransfer(
       });
     }
 
-    await lockHrEmployeeTx(tx, currentActor, tr.employeeId, tr.fromBranchId);
+    const emp = await lockHrEmployeeTx(tx, currentActor, tr.employeeId, tr.fromBranchId);
     assertHrBranch(currentActor, tr.toBranchId);
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      emp.userId,
+      {
+        what: "غير مصرّح باعتماد أمر نقلك بنفسك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر اعتماد أمر نقل يخصّك شخصياً لغير المالك النشط",
+        doThis: "اطلب من مالك النظام أو مدير مخوّل مستقل اعتماد أمر النقل",
+      },
+    );
 
     if (tr.status !== "PENDING") {
       throw new TRPCError({
@@ -116,16 +170,22 @@ export async function approveEmployeeTransfer(
       });
     }
 
-    if (tr.createdById === currentActor.userId && !canCrossBranches(currentActor)) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: appErrorMessage({
-          what: "غير مصرّح باعتماد أمر النقل",
-          why: "مبدأ فصل المهام (Maker-Checker): لا يجوز لمنشئ أمر النقل اعتماده بنفسه",
-          doThis: "اطلب من مدير آخر أو الإدارة العليا مراجعة واعتماد القرار",
-        }),
-      });
-    }
+    assertMakerCheckerOrOwner(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      [tr.createdById],
+      {
+        what: "غير مصرّح باعتماد أمر النقل",
+        why: "مبدأ فصل المهام (Maker-Checker): لا يجوز لمنشئ أمر النقل اعتماده بنفسه",
+        doThis: "اطلب من مدير آخر أو مالك النظام مراجعة واعتماد القرار",
+      },
+    );
+
+    await assertNoOpenShiftForBranchChangeTx(
+      tx,
+      emp.userId,
+      emp.branchId,
+      tr.toBranchId,
+    );
 
     const today = baghdadToday();
     const isEffectiveNow = tr.effectiveDate <= today;
@@ -146,6 +206,228 @@ export async function approveEmployeeTransfer(
     }
 
     return { id, status: finalStatus };
+  });
+}
+
+/** إلغاء طلب نقل معلق (PENDING) قبل اعتماده. */
+export async function cancelEmployeeTransfer(
+  actor: MaybeScopedActor,
+  input: { id: number; reason?: string | null },
+) {
+  return withTx(async (tx) => {
+    const currentActor = await resolveHrActorTx(
+      tx,
+      actor,
+      "hrEnterprise.transfers.cancel",
+    );
+    const [preview] = await tx
+      .select({
+        id: employeeTransfers.id,
+        employeeId: employeeTransfers.employeeId,
+        fromBranchId: employeeTransfers.fromBranchId,
+      })
+      .from(employeeTransfers)
+      .where(eq(employeeTransfers.id, input.id))
+      .limit(1);
+    if (!preview) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء أمر النقل",
+          why: "أمر النقل المطلوب غير موجود في السجلات",
+          doThis: "حدّث القائمة وتحقّق من رقم القرار",
+        }),
+      });
+    }
+
+    const emp = await lockHrEmployeeTx(
+      tx,
+      currentActor,
+      preview.employeeId,
+      preview.fromBranchId,
+    );
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      emp.userId,
+      {
+        what: "غير مصرّح بإلغاء أمر نقل ذاتي",
+        why: "منع تعارض المصالح يحظر تعديل أو إلغاء أمر نقل يخصّ حساب المنفّذ نفسه لغير المالك النشط",
+        doThis: "اطلب من مسؤول موارد بشرية آخر أو من المالك تنفيذ الإلغاء",
+      },
+    );
+
+    const [tr] = await tx
+      .select()
+      .from(employeeTransfers)
+      .where(eq(employeeTransfers.id, input.id))
+      .for("update")
+      .limit(1);
+    if (!tr) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء أمر النقل",
+          why: "أمر النقل غير موجود",
+          doThis: "حدّث الصفحة وأعد المحاولة",
+        }),
+      });
+    }
+    if (tr.status !== "PENDING") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء أمر النقل",
+          why: `حالة أمر النقل الحالية هي (${tr.status}) ولا يُلغى إلا الطلب المعلّق`,
+          doThis: "يمكن إلغاء أوامر النقل المعلقة (PENDING) فقط قبل اعتمادها",
+        }),
+      });
+    }
+
+    const cancelReason = input.reason?.trim() || "إلغاء إداري للطلب المعلق";
+    const updatedNotes = `${tr.notes ? `${tr.notes}\n` : ""}[ملغى بتاريخ ${baghdadToday()}: ${cancelReason}]`;
+
+    await tx
+      .update(employeeTransfers)
+      .set({
+        status: "CANCELLED",
+        notes: updatedNotes,
+      })
+      .where(eq(employeeTransfers.id, tr.id));
+
+    await logAuditTx(
+      tx,
+      { userId: currentActor.userId, branchId: tr.fromBranchId },
+      {
+        action: "hrEnterprise.transfers.cancel",
+        entityType: "employeeTransfer",
+        entityId: Number(tr.id),
+        oldValue: { status: tr.status },
+        newValue: { status: "CANCELLED", reason: cancelReason },
+      },
+    );
+
+    return { id: Number(tr.id), status: "CANCELLED" as const };
+  });
+}
+
+/** رفض طلب نقل معلق (PENDING) من مراجع مستقل وفق Maker-Checker. */
+export async function rejectEmployeeTransfer(
+  actor: MaybeScopedActor,
+  input: { id: number; reason: string },
+) {
+  const rejectReason = input.reason?.trim() ?? "";
+  if (!rejectReason) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب رفض أمر النقل مطلوب",
+        why: "يتطلّب رفض القرار الإداري توثيق سبب الرفض في السجل",
+        doThis: "أدخل سبب الرفض بوضوح ثم أعد المحاولة",
+      }),
+    });
+  }
+
+  return withTx(async (tx) => {
+    const currentActor = await resolveHrActorTx(
+      tx,
+      actor,
+      "hrEnterprise.transfers.reject",
+    );
+    const [preview] = await tx
+      .select({
+        id: employeeTransfers.id,
+        employeeId: employeeTransfers.employeeId,
+        fromBranchId: employeeTransfers.fromBranchId,
+      })
+      .from(employeeTransfers)
+      .where(eq(employeeTransfers.id, input.id))
+      .limit(1);
+    if (!preview) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر رفض أمر النقل",
+          why: "أمر النقل المطلوب غير موجود",
+          doThis: "حدّث القائمة وتحقّق من السجل",
+        }),
+      });
+    }
+
+    const emp = await lockHrEmployeeTx(
+      tx,
+      currentActor,
+      preview.employeeId,
+      preview.fromBranchId,
+    );
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      emp.userId,
+      {
+        what: "غير مصرّح برفض أمر نقل ذاتي",
+        why: "مبدأ فصل المهام يحظر البتّ في أمر نقل يخصّ حسابك شخصياً لغير المالك النشط",
+        doThis: "اطلب من مدير مراجع آخر أو المالك البتّ في الطلب",
+      },
+    );
+
+    const [tr] = await tx
+      .select()
+      .from(employeeTransfers)
+      .where(eq(employeeTransfers.id, input.id))
+      .for("update")
+      .limit(1);
+    if (!tr) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر رفض أمر النقل",
+          why: "أمر النقل غير موجود",
+          doThis: "حدّث الصفحة وأعد المحاولة",
+        }),
+      });
+    }
+    if (tr.status !== "PENDING") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن رفض أمر النقل",
+          why: `حالة أمر النقل الحالية هي (${tr.status}) وليست معلقة`,
+          doThis: "يمكن البتّ بالرفض في أوامر النقل المعلقة (PENDING) فقط",
+        }),
+      });
+    }
+
+    assertMakerCheckerOrOwner(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      [tr.createdById],
+      {
+        what: "غير مصرّح برفض أمر النقل كمراجع",
+        why: "مبدأ فصل المهام (Maker-Checker): لا يجوز لمنشئ الطلب البتّ فيه كمراجع مستقل",
+        doThis: "استخدم «إلغاء الطلب» لسحب طلبك، أو اطلب من مراجع مستقل أو المالك البتّ فيه",
+      },
+    );
+
+    const updatedNotes = `${tr.notes ? `${tr.notes}\n` : ""}[مرفوض بتاريخ ${baghdadToday()}: ${rejectReason}]`;
+    await tx
+      .update(employeeTransfers)
+      .set({
+        status: "CANCELLED",
+        notes: updatedNotes,
+      })
+      .where(eq(employeeTransfers.id, tr.id));
+
+    await logAuditTx(
+      tx,
+      { userId: currentActor.userId, branchId: tr.fromBranchId },
+      {
+        action: "hrEnterprise.transfers.reject",
+        entityType: "employeeTransfer",
+        entityId: Number(tr.id),
+        oldValue: { status: tr.status },
+        newValue: { status: "CANCELLED", rejectedReason: rejectReason },
+      },
+    );
+
+    return { id: Number(tr.id), status: "CANCELLED" as const };
   });
 }
 
@@ -180,6 +462,13 @@ export async function executeTransferInTx(
   }
 
   if (emp) {
+    await assertNoOpenShiftForBranchChangeTx(
+      tx,
+      emp.userId,
+      emp.branchId,
+      transfer.toBranchId,
+    );
+
     await tx
       .update(employees)
       .set({
@@ -190,12 +479,18 @@ export async function executeTransferInTx(
       .where(eq(employees.id, transfer.employeeId));
 
     if (emp.userId && transfer.toBranchId) {
+      const linkedUserId = Number(emp.userId);
+      const branchChanged = Number(transfer.toBranchId) !== Number(emp.branchId ?? 0);
       await tx
         .update(users)
         .set({
           branchId: transfer.toBranchId,
         })
-        .where(eq(users.id, emp.userId));
+        .where(eq(users.id, linkedUserId));
+      if (branchChanged) {
+        invalidateAuthSessionCache(linkedUserId);
+        enqueuePostCommit(tx, () => invalidateAuthSessionCache(linkedUserId));
+      }
     }
   }
 

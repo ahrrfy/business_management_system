@@ -14,15 +14,18 @@
  * أثراً رجعياً، وهذا الكشف يُطبَع ويُصدَّر ويُرسَل للموظف على واتساب ⇒ رقمٌ يخالف ما
  * قبضه بيده. النواةُ تبقى تعمل: صفوفُ الأيام تشرح **كيف** حُسِب، واللقطة تحكم **بكم**.
  * ========================================================================== */
+import Decimal from "decimal.js";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import {
   attendance,
+  employeeSpotBonuses,
   employees,
   hrAttendanceSettings,
   leaveRequests,
   branches,
+  payrollAccountingEvents,
   payrollItems,
   payrollRuns,
 } from "../../../drizzle/schema";
@@ -51,6 +54,7 @@ import {
   computeAttendancePay,
   daysBetween,
   DEFAULT_WORK_SCHEDULE,
+  hoursForDay,
   type WorkSchedule,
 } from "./attendancePay";
 
@@ -157,9 +161,14 @@ async function loadPayrollSnapshot(
   const itemQuery = db
     .select({
       revisionNo: payrollItems.revisionNo,
+      snapshotVersion: payrollItems.snapshotVersion,
       payType: payrollItems.payType,
       hours: payrollItems.hours,
       gross: payrollItems.gross,
+      spotBonus: payrollItems.spotBonus,
+      leaveEncashment: payrollItems.leaveEncashment,
+      leaveDeduction: payrollItems.leaveDeduction,
+      suspensionDeduction: payrollItems.suspensionDeduction,
       allowances: payrollItems.allowances,
       overtime: payrollItems.overtime,
       commission: payrollItems.commission,
@@ -169,14 +178,53 @@ async function loadPayrollSnapshot(
       note: payrollItems.note,
     })
     .from(payrollItems)
-    .where(and(eq(payrollItems.runId, Number(run.id)), eq(payrollItems.employeeId, employeeId)))
-    .orderBy(desc(payrollItems.revisionNo));
+    .where(
+      and(
+        eq(payrollItems.runId, Number(run.id)),
+        eq(payrollItems.revisionNo, Number(run.revisionNo)),
+        eq(payrollItems.employeeId, employeeId),
+        sql`NOT EXISTS (
+          SELECT 1 FROM ${payrollAccountingEvents} rev
+          WHERE rev.\`runId\` = ${payrollItems.runId}
+            AND rev.\`revisionNo\` = ${payrollItems.revisionNo}
+            AND rev.\`payrollAccountingEventKind\` = 'ACCRUAL_REVERSAL'
+            AND rev.\`sourceKey\` = CONCAT('PAYROLL:ACCRUAL-REV:', ${payrollItems.runId}, ':', ${payrollItems.revisionNo}, ':', ${payrollItems.id})
+        )`,
+      ),
+    )
+    .orderBy(desc(payrollItems.id));
   const items = options.lockFinancialInputs
     ? await itemQuery.for("share", { noWait: true })
     : await itemQuery;
-  const item = items.find((i) => Number(i.revisionNo) === Number(run.revisionNo)) ?? items[0];
+  const item = items[0] ?? null;
   // موظفٌ خارج المسيّر (عُيّن بعد اعتماده مثلاً) ⇒ لا لقطة له، والاشتقاق الحيّ هو الصحيح.
   if (!item) return { snapshot: null, hasDraftRun: false };
+
+  const snapVer = Number(item.snapshotVersion ?? 2);
+  let regularGrossStr = item.gross;
+  if (snapVer < 3 && !options.lockFinancialInputs) {
+    const linkedBonuses = await db
+      .select({ amount: employeeSpotBonuses.amount })
+      .from(employeeSpotBonuses)
+      .where(
+        and(
+          eq(employeeSpotBonuses.employeeId, employeeId),
+          eq(employeeSpotBonuses.payrollRunId, Number(run.id)),
+          eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+          ne(employeeSpotBonuses.status, "CANCELLED"),
+          isNull(employeeSpotBonuses.returnedAt),
+        ),
+      );
+    const bonusSum = round2(
+      linkedBonuses.reduce((s, b) => s.plus(money(b.amount)), new Decimal(0)),
+    );
+    if (bonusSum.gt(0)) {
+      regularGrossStr = Decimal.max(
+        0,
+        round2(money(item.gross).minus(bonusSum)),
+      ).toFixed(2);
+    }
+  }
 
   return {
     hasDraftRun: false,
@@ -188,7 +236,7 @@ async function loadPayrollSnapshot(
       paidAt: run.paidAt ?? null,
       payType: item.payType,
       hours: item.hours ?? null,
-      gross: item.gross,
+      gross: regularGrossStr,
       allowances: item.allowances,
       overtime: item.overtime,
       commission: item.commission,
@@ -354,6 +402,8 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
   const confirmedAttendedHoursByDate = new Map<string, ReturnType<typeof money>>();
   const openDates = new Set<string>();
   const manualLeaveDates = new Set<string>();
+  const creditedHourlyDates = new Set<string>();
+  const leaveRowAmountsByDate = new Map<string, { hours: ReturnType<typeof money>; amount: ReturnType<typeof money>; hourlyRate: string | null }>();
   const meta = new Map<string, (typeof attRows)[number]>();
   const excludedAttendanceDates = new Map<string, Set<string>>();
   const confirmedAttendanceBlockers: string[] = [];
@@ -362,9 +412,20 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
     if (!maxAttDate || d > maxAttDate) maxAttDate = d;
     meta.set(d, r);
     if (r.status === "LEAVE") {
-      manualLeaveDates.add(d);
+      const isZeroLeavePlaceholder = r.source === "leave" && money(r.hours ?? 0).lte(0);
+      if (!isZeroLeavePlaceholder) {
+        manualLeaveDates.add(d);
+      }
+      if (money(r.hours ?? 0).gt(0) && money(r.amount ?? 0).gt(0)) {
+        leaveRowAmountsByDate.set(d, {
+          hours: money(r.hours ?? 0),
+          amount: money(r.amount ?? 0),
+          hourlyRate: r.hourlyRate ?? null,
+        });
+      }
     }
     if (r.status === "PRESENT" || r.status === "LATE") {
+      creditedHourlyDates.add(d);
       attendedHoursByDate.set(d, money(r.hours ?? 0));
       actualPaid = actualPaid.plus(money(r.amount ?? 0));
       // دخولٌ بلا انصراف (أو فترة دوام ثانية مفتوحة) ⇒ يومٌ مفتوح لا غائب.
@@ -447,6 +508,7 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
     .where(
       and(
         eq(leaveRequests.employeeId, input.employeeId),
+        ne(leaveRequests.leaveType, "LEAVE_ENCASHMENT"),
         eq(leaveRequests.status, "approved"),
         sql`${leaveRequests.fromDate} <= ${monthEnd} AND ${leaveRequests.toDate} >= ${monthStart}`,
       ),
@@ -468,6 +530,43 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
       (p > todayPeriod && attRows.length === 0))
       ? todayYmd
       : null;
+  if (emp.payType === "hourly") {
+    for (const [d, rowMeta] of Array.from(leaveRowAmountsByDate.entries())) {
+      if (unpaidLeaveDates.has(d) || creditedHourlyDates.has(d)) continue;
+      if (d < employmentStart || d > employmentEnd) continue;
+      if (asOfDate && d > asOfDate) continue;
+      actualPaid = actualPaid.plus(rowMeta.amount);
+      if (input.confirmedAttendanceOnly) {
+        const projected = projectAttendanceWage({
+          employee: emp,
+          date: d,
+          hours: rowMeta.hours,
+          storedHourlyRate: rowMeta.hourlyRate,
+          status: "LEAVE",
+        });
+        confirmedActualPaid = confirmedActualPaid.plus(projected.amount);
+      }
+      creditedHourlyDates.add(d);
+    }
+    for (const d of Array.from(paidLeaveDates).sort()) {
+      if (unpaidLeaveDates.has(d) || creditedHourlyDates.has(d)) continue;
+      if (asOfDate && d > asOfDate) continue;
+      const schedHrs = hoursForDay(schedule, d);
+      if (schedHrs.lte(0)) continue;
+      const projected = projectAttendanceWage({
+        employee: emp,
+        date: d,
+        hours: schedHrs,
+        storedHourlyRate: null,
+        status: "LEAVE",
+      });
+      actualPaid = actualPaid.plus(projected.amount);
+      if (input.confirmedAttendanceOnly) {
+        confirmedActualPaid = confirmedActualPaid.plus(projected.amount);
+      }
+      creditedHourlyDates.add(d);
+    }
+  }
   const inProgressDates = new Set<string>();
   if (!input.confirmedAttendanceOnly && openDates.has(todayYmd)) {
     inProgressDates.add(todayYmd);

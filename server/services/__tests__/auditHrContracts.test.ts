@@ -932,9 +932,13 @@ describe("audit26 contract renewal approval and effectivity", () => {
     expect((await snapshot()).salary).toBe("500000.00");
     vi.setSystemTime(new Date(`${period}-15T09:00:00Z`));
     const payroll = await generatePayroll(period, checker);
-    expect(payrollEmployee(payroll).gross).toBe(
-      "900000.00",
-    );
+    const [yr, mo] = period.split("-").map(Number);
+    const daysInMonth = new Date(Date.UTC(yr!, mo!, 0)).getUTCDate();
+    const expectedProratedGross = (
+      (14 * 500_000 + (daysInMonth - 14) * 900_000) /
+      daysInMonth
+    ).toFixed(2);
+    expect(payrollEmployee(payroll).gross).toBe(expectedProratedGross);
     expect(payrollEmployee(payroll, 102).gross).toBe(
       "500000.00",
     );

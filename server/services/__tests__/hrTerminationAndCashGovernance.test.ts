@@ -12,9 +12,12 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
-import { cancelAdvance, grantAdvance } from "../advances";
-import { setEmploymentStatus } from "../employeeService";
-import { approveVoucher } from "../voucher/approval";
+import { cancelAdvance } from "../advances";
+import { requestAndDisburseEmployeeLoan } from "../employeeLoanService";
+import {
+  OFFICIAL_TERMINATION_CALLER,
+  setEmploymentStatus,
+} from "../employeeService";
 import { truncateTables } from "./__testUtils__";
 
 function db() {
@@ -29,6 +32,7 @@ const HR = { userId: 2, branchId: 1, role: "manager" };
 beforeEach(async () => {
   await truncateTables([
     "advanceSettlements",
+    "employeeLoanRequests",
     "employeeAdvances",
     "idempotencyKeys",
     "receipts",
@@ -71,12 +75,28 @@ beforeEach(async () => {
   await d.insert(s.hrDeviceUsers).values({ deviceId: 10, enrollId: 7, name: "احمد", employeeId: 1, effectiveFrom: "2026-01-01" });
 });
 
-async function grantAndApprove(input: Parameters<typeof grantAdvance>[0]) {
-  const pending = await grantAdvance(input, ADMIN as never);
-  expect(pending.status).toBe("PENDING_APPROVAL");
-  await approveVoucher(Number(pending.receiptId), { userId: 9, branchId: 1, role: "admin" });
-  const [active] = await db().select().from(s.employeeAdvances)
-    .where(eq(s.employeeAdvances.receiptId, Number(pending.receiptId)));
+async function grantAndApprove(input: {
+  employeeId: number;
+  branchId: number;
+  amount: string;
+  clientRequestId: string;
+}) {
+  const disbursed = await requestAndDisburseEmployeeLoan(
+    { userId: 9, branchId: 1, role: "admin", isOwner: true },
+    {
+      employeeId: input.employeeId,
+      branchId: input.branchId,
+      amount: input.amount,
+      paymentMethod: "CASH",
+      cashBucket: "DRAWER",
+      clientRequestId: input.clientRequestId,
+    },
+    "payroll.advanceGrant",
+  );
+  const [active] = await db()
+    .select()
+    .from(s.employeeAdvances)
+    .where(eq(s.employeeAdvances.id, Number(disbursed.advanceId)));
   return active!;
 }
 
@@ -85,7 +105,11 @@ describe("حوكمة إنهاء الخدمة", () => {
     const before = (await db().select().from(s.users).where(eq(s.users.id, 2)))[0];
     const beforeValidFrom = new Date(before.sessionsValidFrom as unknown as string).getTime();
 
-    const r = await setEmploymentStatus(1, "terminated", { terminationDate: "2026-07-31", actorUserId: 1 });
+    const r = await setEmploymentStatus(1, "terminated", {
+      terminationDate: "2026-07-31",
+      actorUserId: 1,
+      officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+    });
 
     expect(r.userDisabled).toBe(true);
     expect(r.deviceLinksReleased).toBe(1);
@@ -110,7 +134,11 @@ describe("حوكمة إنهاء الخدمة", () => {
   });
 
   it("ط٢أ) بصمةُ **يوم الإنهاء نفسه** تُنسَب — وهي التي كانت تضيع (بند ٢١)", async () => {
-    await setEmploymentStatus(1, "terminated", { terminationDate: "2026-07-31", actorUserId: 1 });
+    await setEmploymentStatus(1, "terminated", {
+      terminationDate: "2026-07-31",
+      actorUserId: 1,
+      officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+    });
     const { ingestPunches } = await import("../hrDevices/punchStore");
     await ingestPunches({ id: 10, serialNumber: "SNTERM1" } as never, [
       { enrollId: 7, punchAt: "2026-07-31 16:00:00", mode: "face", inOut: null, raw: null },
@@ -120,7 +148,11 @@ describe("حوكمة إنهاء الخدمة", () => {
   });
 
   it("ط٢) بعد الفصل لا تُنسب بصمات الرقم نفسه لأحد (يُعاد استعماله لموظف جديد)", async () => {
-    await setEmploymentStatus(1, "terminated", { terminationDate: "2026-07-31", actorUserId: 1 });
+    await setEmploymentStatus(1, "terminated", {
+      terminationDate: "2026-07-31",
+      actorUserId: 1,
+      officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+    });
     const { ingestPunches } = await import("../hrDevices/punchStore");
     await ingestPunches({ id: 10, serialNumber: "SNTERM1" } as never, [
       { enrollId: 7, punchAt: "2026-08-05 08:00:00", mode: "face", inOut: null, raw: null },
@@ -130,7 +162,12 @@ describe("حوكمة إنهاء الخدمة", () => {
   });
 
   it("ط٣) لا يُنهي المستخدم خدمة سجلّه الشخصيّ (كان يُعطّل حسابه ويطرد نفسه)", async () => {
-    await expect(setEmploymentStatus(1, "terminated", { actorUserId: 2 })).rejects.toThrow(/سجلّك الشخصيّ/);
+    await expect(
+      setEmploymentStatus(1, "terminated", {
+        actorUserId: 2,
+        officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+      }),
+    ).rejects.toThrow(/بنفسك|سجلّك الشخصيّ/);
     // ولا شيء تغيّر — المعاملة رجعت كاملةً.
     const [e] = await db().select().from(s.employees).where(eq(s.employees.id, 1));
     expect(e.employmentStatus).toBe("active");
@@ -144,7 +181,11 @@ describe("حوكمة إنهاء الخدمة", () => {
     await db().update(s.employees).set({ userId: null }).where(eq(s.employees.id, 1));
 
     await expect(
-      setEmploymentStatus(2, "terminated", { actorUserId: 9, actorRole: "admin" }),
+      setEmploymentStatus(2, "terminated", {
+        actorUserId: 9,
+        actorRole: "admin",
+        officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+      }),
     ).rejects.toThrow(/آخر مدير/);
     const [e] = await db().select().from(s.employees).where(eq(s.employees.id, 2));
     expect(e.employmentStatus).toBe("active");
@@ -154,7 +195,11 @@ describe("حوكمة إنهاء الخدمة", () => {
     await db().update(s.employees).set({ userId: 1 }).where(eq(s.employees.id, 2));
 
     await expect(
-      setEmploymentStatus(2, "terminated", { actorUserId: 2, actorRole: "manager" }),
+      setEmploymentStatus(2, "terminated", {
+        actorUserId: 2,
+        actorRole: "manager",
+        officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+      }),
     ).rejects.toThrow(/غير المدير أو المالك/);
 
     const [employee] = await db().select().from(s.employees).where(eq(s.employees.id, 2));
@@ -168,7 +213,11 @@ describe("حوكمة إنهاء الخدمة", () => {
     await db().update(s.employees).set({ userId: 1 }).where(eq(s.employees.id, 2));
 
     await expect(
-      setEmploymentStatus(2, "terminated", { actorUserId: 9, actorRole: "admin" }),
+      setEmploymentStatus(2, "terminated", {
+        actorUserId: 9,
+        actorRole: "admin",
+        officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+      }),
     ).rejects.toThrow(/غير المالك/);
 
     const [employee] = await db().select().from(s.employees).where(eq(s.employees.id, 2));
@@ -190,12 +239,36 @@ describe("حوكمة إنهاء الخدمة", () => {
 
 describe("حوكمة نقد السلف", () => {
   it("ط٥) لا يمنح المستخدم سلفةً لنفسه", async () => {
-    // الموظف ١ مربوط بالمستخدم ٢ ⇒ المستخدم ٢ لا يمنحه.
+    // الموظف ١ مربوط بالمستخدم ٢ ⇒ المستخدم ٢ لا يمنحه حتى لو كان مديراً بصلاحية hr=FULL.
+    await db()
+      .update(s.users)
+      .set({ role: "manager", branchId: 1 })
+      .where(eq(s.users.id, 2));
+    await db().insert(s.shifts).values({
+      id: 902,
+      branchId: 1,
+      userId: 2,
+      openingBalance: "1000000.00",
+      status: "OPEN",
+      shiftType: "RETAIL",
+      openGuard: "1:2:RETAIL",
+    });
     await expect(
-      grantAdvance({ employeeId: 1, branchId: 1, amount: "100000", clientRequestId: "self-1" }, HR as never),
+      requestAndDisburseEmployeeLoan(
+        HR as never,
+        {
+          employeeId: 1,
+          branchId: 1,
+          amount: "100000",
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
+          clientRequestId: "self-1",
+        },
+        "payroll.advanceGrant",
+      ),
     ).rejects.toThrow(/لنفسك/);
     const rows = await db().select().from(s.employeeAdvances);
-    expect(rows).toHaveLength(0); // ولا سند صرف ولا صفّ سلفة
+    expect(rows).toHaveLength(0);
   });
 
   it("ط٤) لا تُلغى سلفة وسند صرفها سارٍ — والإلغاء يمرّ بعد عكس السند", async () => {
@@ -214,23 +287,33 @@ describe("حوكمة نقد السلف", () => {
     expect(res.status).toBe("CANCELLED");
   });
 
-  it("ط٦) السقف التراكميّ يمنع تقسيم السلف للالتفاف على عتبة الاعتماد", async () => {
-    // هجوم التقسيم الواقعيّ: مبالغ صغيرة متتالية تصل إلى ٨٠٠ ألف، ثم طلب يجعل
-    // الإجمالي يتجاوز سقف المليون بدينار واحد. الوصول إلى السقف نفسه مسموح؛ تجاوزه مرفوض.
-    for (let i = 1; i <= 4; i++) {
-      await grantAndApprove({ employeeId: 2, branchId: 1, amount: "200000", clientRequestId: `acc-${i}` });
-    }
-    const fifth = await grantAdvance(
-      { employeeId: 2, branchId: 1, amount: "200001", clientRequestId: "acc-5" },
-      ADMIN as never,
-    );
+  it("ط٦) السقف التراكميّ للسعة المكتسبة يمنع تقسيم السلف لتجاوز أجر الشهر", async () => {
+    await db()
+      .update(s.employees)
+      .set({ salary: "800000.00", hireDate: "2026-01-01" })
+      .where(eq(s.employees.id, 2));
+    // استنفاد كامل السعة المكتسبة المتاحة للموظف عبر دفعتين، ثم رفض ريال إضافي واحد
+    const { getEmployeeAdvanceCapacity } = await import("../employeeAdvanceCapacityService");
+    const cap = await getEmployeeAdvanceCapacity({ employeeId: 2, scopedBranchId: 1 });
+    const half = (Math.floor(Number(cap.maxAvailable) / 2)).toFixed(2);
+    const rest = (Number(cap.maxAvailable) - Number(half)).toFixed(2);
+    await grantAndApprove({ employeeId: 2, branchId: 1, amount: half, clientRequestId: "acc-1" });
+    await grantAndApprove({ employeeId: 2, branchId: 1, amount: rest, clientRequestId: "acc-2" });
     await expect(
-      approveVoucher(Number(fifth.receiptId), { userId: 9, branchId: 1, role: "admin" }),
-    ).rejects.toThrow(/غير المسدَّدة/);
-    const [stillPending] = await db().select().from(s.receipts)
-      .where(eq(s.receipts.id, Number(fifth.receiptId)));
-    expect(stillPending).toMatchObject({ status: "PENDING", approvalStatus: "PENDING_APPROVAL" });
+      requestAndDisburseEmployeeLoan(
+        { userId: 9, branchId: 1, role: "admin", isOwner: true },
+        {
+          employeeId: 2,
+          branchId: 1,
+          amount: "1.00",
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
+          clientRequestId: "acc-3",
+        },
+        "payroll.advanceGrant",
+      ),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     const rows = await db().select().from(s.employeeAdvances);
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(2);
   });
 });

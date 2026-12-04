@@ -159,6 +159,50 @@ export const promotionRouter = router({
       return { id };
     }),
 
+  cancelPromotion: hrWrite
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        reason: z.string().trim().max(255).nullish(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await svc.cancelPromotion(
+        input.id,
+        promotionActor(ctx.user),
+        input.reason,
+      );
+      await logAudit(ctx, {
+        action: "promotion.cancel",
+        entityType: "employeePromotion",
+        entityId: res.id,
+        newValue: { status: res.status, reason: input.reason ?? null },
+      });
+      return res;
+    }),
+
+  rejectPromotion: hrWrite
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        reason: z.string().trim().min(1).max(255),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await svc.rejectPromotion(
+        input.id,
+        promotionActor(ctx.user),
+        input.reason,
+      );
+      await logAudit(ctx, {
+        action: "promotion.reject",
+        entityType: "employeePromotion",
+        entityId: res.id,
+        newValue: { status: res.status, reason: input.reason },
+      });
+      return res;
+    }),
+
   /* ===== إنهاء الخدمات ===== */
   listTerminations: hrRead
     .input(z.object({ employeeId: z.number().int().positive().optional() }).optional())
@@ -177,6 +221,8 @@ export const promotionRouter = router({
           earnedGrossWages: moneyStrOpt,
           wageReductions: moneyStrOpt,
           advanceRecovery: moneyStrOpt,
+          penaltyRecovery: moneyStrOpt,
+          commissionClawbackRecovery: moneyStrOpt,
           incomeTax: moneyStrOpt,
           employeeSocialSecurity: moneyStrOpt,
           employerSocialSecurity: moneyStrOpt,
@@ -187,7 +233,18 @@ export const promotionRouter = router({
           otherSettlementLabel: z.string().trim().max(120).optional(),
         }),
         paymentMethod: paymentMethod.default("CASH"),
+        cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+        shiftId: z.number().int().positive().nullish(),
+        cardLastFour: z
+          .string()
+          .trim()
+          .regex(/^\d{4}$/, "أدخل آخر 4 أرقام للبطاقة")
+          .nullish(),
         paymentReference: z.string().trim().max(120).optional(),
+        excessDebtHandling: z
+          .enum(["KEEP_AS_CLAIMABLE_RECEIVABLE", "WRITE_OFF_WITH_WAIVER"])
+          .nullish(),
+        excessDebtWaiverReason: z.string().trim().min(5).max(255).nullish(),
         settlementEvidenceNote: z.string().trim().min(10).max(500),
         zeroAmountsAttested: z.literal(true),
         reason: z.string().trim().optional(),
@@ -210,6 +267,9 @@ export const promotionRouter = router({
           lastDay: input.lastDay,
           breakdown: input.breakdown,
           paymentMethod: input.paymentMethod,
+          cashBucket: input.cashBucket ?? null,
+          shiftId: input.shiftId ?? null,
+          excessDebtHandling: input.excessDebtHandling ?? null,
         },
       });
       return t;
@@ -251,6 +311,13 @@ export const promotionRouter = router({
         id: z.number().int().positive(),
         reason: z.string().trim().min(5).max(255),
         paymentMethod: paymentMethod,
+        cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+        shiftId: z.number().int().positive().nullish(),
+        cardLastFour: z
+          .string()
+          .trim()
+          .regex(/^\d{4}$/, "أدخل آخر 4 أرقام للبطاقة")
+          .nullish(),
         referenceNumber: z.string().trim().max(120).optional(),
         reversalDate: dateStr.optional(),
       }),
@@ -268,6 +335,8 @@ export const promotionRouter = router({
         newValue: {
           reason: input.reason,
           paymentMethod: input.paymentMethod,
+          cashBucket: input.cashBucket ?? null,
+          shiftId: input.shiftId ?? null,
           reversalDate: input.reversalDate ?? null,
           receiptId: result.receiptId,
         },

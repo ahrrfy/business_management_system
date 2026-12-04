@@ -77,6 +77,7 @@ const SYSTEM_REFERENCE_PREFIXES = [
   "TERM-SETTLEMENT-",
   "EMP-ADV-",
   "EMP-BONUS:",
+  "EMP-LEAVE-ENC:",
   "ACCRUAL-REFUND-",
 ] as const;
 
@@ -109,6 +110,8 @@ export type TerminationSettlementSystemPaymentRequest = {
   paymentEvidenceReference: string | null;
   settlementSnapshotHash: string;
   obligationId: number;
+  cashBucket?: "TREASURY" | "DRAWER" | null;
+  shiftId?: number | null;
 };
 
 export type ParsedTerminationSettlementReference = {
@@ -505,6 +508,7 @@ export interface PrelockedVoucherContext {
     accessExpiresAt?: Date | null;
   };
   treasuryCashSources?: readonly LockedCashSource[];
+  drawerCashSources?: readonly LockedCashSource[];
 }
 
 export async function createVoucherTx(
@@ -760,12 +764,14 @@ export async function createVoucherTx(
   if (input.paymentMethod === "CARD") {
     const tail = input.cardLastFour?.trim() ?? "";
     // A governed reversal may mirror a pre-governance CARD receipt that never
-    // stored the last four. The original evidence is revalidated from its
-    // locked system source; inventing "0000" here would corrupt the audit trail.
-    if (
-      !/^\d{4}$/.test(tail) &&
-      options?.systemRequest?.kind !== "VOUCHER_CANCELLATION"
-    ) {
+    // stored the last four, and TERMINATION_SETTLEMENT allows reference-only CARD
+    // when paymentEvidenceReference carries the external POS/bank slip reference.
+    const allowsMissingLastFour =
+      options?.systemRequest?.kind === "VOUCHER_CANCELLATION" ||
+      (options?.systemRequest?.kind === "TERMINATION_SETTLEMENT" &&
+        tail === "" &&
+        Boolean(options.systemRequest.paymentEvidenceReference?.trim()));
+    if (!/^\d{4}$/.test(tail) && !allowsMissingLastFour) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "آخر ٤ من البطاقة إلزامي لطريقة الدفع «بطاقة» (٤ أرقام)",

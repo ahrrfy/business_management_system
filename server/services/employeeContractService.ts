@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, lt, lte, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { auditLogs, employeeContracts, employees, type EmployeeContract } from "../../drizzle/schema";
@@ -6,8 +6,11 @@ import { getDb, type Tx } from "../db";
 import { withTx, type MaybeScopedActor } from "./tx";
 import { baghdadToday } from "./businessDay";
 import { money, toDbMoney } from "./money";
-import { canCrossBranches } from "../lib/branchAuthority";
 import { assertHrBranch, lockHrEmployeeTx, resolveHrActorTx } from "./hr/resourceScope";
+import {
+  assertMakerCheckerOrOwner,
+  assertNotSelfBeneficiary,
+} from "./hr/selfDealingGuard";
 import { wageProfileOf } from "./hr/wageProfile";
 
 function requireDb() {
@@ -34,20 +37,26 @@ function validateContractDates(input: { startDate: string; endDate?: string | nu
   }
 }
 
-function displayedContractStatus(c: Pick<EmployeeContract, "status" | "approvedAt" | "startDate">) {
-  return c.status === "DRAFT" && c.approvedAt != null
-    ? (c.startDate > baghdadToday() ? "SCHEDULED" : "DUE")
-    : c.status;
+function displayedContractStatus(
+  c: Pick<EmployeeContract, "status" | "approvedAt" | "startDate" | "endDate">,
+) {
+  if (c.status === "DRAFT" && c.approvedAt != null) {
+    return c.startDate > baghdadToday() ? "SCHEDULED" : "DUE";
+  }
+  if (c.status === "ACTIVE" && c.endDate != null && c.endDate < baghdadToday()) {
+    return "EXPIRED";
+  }
+  return c.status;
 }
 
 /** All contract writes share employee -> contract lock order, including lazy activation. */
 async function lockEmployeeContractTx(tx: Tx, actor: MaybeScopedActor, id: number) {
   const [probe] = await tx.select({ employeeId: employeeContracts.employeeId }).from(employeeContracts).where(eq(employeeContracts.id, id)).limit(1);
-  if (!probe) return undefined;
-  await lockHrEmployeeTx(tx, actor, probe.employeeId);
+  if (!probe) return { contract: undefined, employee: undefined };
+  const employee = await lockHrEmployeeTx(tx, actor, probe.employeeId);
   const [contract] = await tx.select().from(employeeContracts).where(eq(employeeContracts.id, id)).for("update").limit(1);
   if (contract) assertHrBranch(actor, contract.branchId);
-  return contract;
+  return { contract, employee };
 }
 
 /** The employee row is locked before this shared activation path changes wage fields. */
@@ -83,10 +92,11 @@ export async function applyDueEmployeeContracts(tx: Tx, asOf: string, employeeId
   for (const candidate of candidates) {
     try {
       const reviewer = await resolveHrActorTx(tx, { userId: candidate.approvedById! }, "hrEnterprise.contracts.approve");
-      const c = await lockEmployeeContractTx(tx, reviewer, candidate.id);
-      if (!c || c.status !== "DRAFT" || c.approvedAt == null || c.approvedById !== candidate.approvedById) continue;
-      const employee = await lockHrEmployeeTx(tx, reviewer, c.employeeId, c.branchId);
-      if (c.createdById === reviewer.userId && !canCrossBranches(reviewer)) continue;
+      const { contract: c, employee } = await lockEmployeeContractTx(tx, reviewer, candidate.id);
+      if (!c || !employee || c.status !== "DRAFT" || c.approvedAt == null || c.approvedById !== candidate.approvedById) continue;
+      assertHrBranch(reviewer, c.branchId);
+      if (!reviewer.isOwner && c.createdById === reviewer.userId) continue;
+      if (!reviewer.isOwner && employee.userId != null && Number(employee.userId) === reviewer.userId) continue;
       if (employee.employmentStatus === "terminated") continue;
       if (c.endDate != null && c.endDate < baghdadToday()) {
         continue;
@@ -97,6 +107,69 @@ export async function applyDueEmployeeContracts(tx: Tx, asOf: string, employeeId
       throw error;
     }
   }
+
+  // IL-05: تحويل العقود المحددة المدة التي انقضى تاريخ انتهائها تلقائياً من ACTIVE إلى EXPIRED مع توثيق التدقيق
+  const expiredCandidates = await tx
+    .select({
+      id: employeeContracts.id,
+      employeeId: employeeContracts.employeeId,
+    })
+    .from(employeeContracts)
+    .where(
+      and(
+        eq(employeeContracts.status, "ACTIVE"),
+        isNotNull(employeeContracts.endDate),
+        lt(employeeContracts.endDate, effectiveThrough),
+        ...(employeeId == null
+          ? []
+          : [eq(employeeContracts.employeeId, employeeId)]),
+      ),
+    )
+    .orderBy(employeeContracts.employeeId, employeeContracts.id);
+
+  for (const expCand of expiredCandidates) {
+    await tx
+      .select({ id: employees.id })
+      .from(employees)
+      .where(eq(employees.id, expCand.employeeId))
+      .for("update")
+      .limit(1);
+    const [lockedContract] = await tx
+      .select()
+      .from(employeeContracts)
+      .where(eq(employeeContracts.id, expCand.id))
+      .for("update")
+      .limit(1);
+    if (
+      !lockedContract ||
+      lockedContract.status !== "ACTIVE" ||
+      lockedContract.endDate == null ||
+      lockedContract.endDate >= effectiveThrough
+    ) {
+      continue;
+    }
+    await tx
+      .update(employeeContracts)
+      .set({ status: "EXPIRED" })
+      .where(eq(employeeContracts.id, lockedContract.id));
+    await tx.insert(auditLogs).values({
+      action: "employeeContract.expire",
+      entityType: "employeeContract",
+      entityId: String(lockedContract.id),
+      userId: lockedContract.approvedById ?? lockedContract.createdById ?? null,
+      branchId: lockedContract.branchId,
+      oldValue: {
+        status: "ACTIVE",
+        endDate: lockedContract.endDate,
+      },
+      newValue: {
+        employeeId: lockedContract.employeeId,
+        status: "EXPIRED",
+        endDate: lockedContract.endDate,
+      },
+    });
+  }
+
   return applied;
 }
 
@@ -122,6 +195,15 @@ export async function createEmployeeContract(
   return withTx(async (tx) => {
     const currentActor = await resolveHrActorTx(tx, actor, "hrEnterprise.contracts.create");
     const emp = await lockHrEmployeeTx(tx, currentActor, input.employeeId);
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      emp.userId,
+      {
+        what: "غير مصرّح بإنشاء عقد عمل لنفسك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر صياغة أو تعديل شروط عقدك الوظيفي وراتبك بنفسك لغير المالك النشط",
+        doThis: "اطلب من مالك النظام أو مسؤول الموارد البشرية المختص تسجيل العقد",
+      },
+    );
     validateContractDates(input);
 
     // التحقق من فترة التجربة: لا تتجاوز 3 أشهر (المادة 33 من قانون العمل العراقي)
@@ -169,9 +251,9 @@ export async function approveEmployeeContract(
 ) {
   return withTx(async (tx) => {
     const currentActor = await resolveHrActorTx(tx, actor, "hrEnterprise.contracts.approve");
-    const c = await lockEmployeeContractTx(tx, currentActor, id);
+    const { contract: c, employee } = await lockEmployeeContractTx(tx, currentActor, id);
 
-    if (!c) {
+    if (!c || !employee) {
       throw new TRPCError({
         code: "NOT_FOUND",
         message: appErrorMessage({
@@ -181,6 +263,16 @@ export async function approveEmployeeContract(
         }),
       });
     }
+
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      employee.userId,
+      {
+        what: "غير مصرّح باعتماد عقدك الشخصي",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر اعتماد عقد عمل يخصّك شخصياً لغير المالك النشط",
+        doThis: "اطلب من مالك النظام أو مدير مخوّل مستقل مراجعة واعتماد العقد",
+      },
+    );
 
     if (c.status !== "DRAFT" || c.approvedAt != null) {
       throw new TRPCError({
@@ -193,16 +285,15 @@ export async function approveEmployeeContract(
       });
     }
 
-    if (c.createdById === currentActor.userId && !canCrossBranches(currentActor)) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: appErrorMessage({
-          what: "غير مصرّح باعتماد العقد",
-          why: "مبدأ فصل المهام (Maker-Checker): لا يجوز لمنشئ العقد اعتماده بنفسه منعاً لتعارض المصالح",
-          doThis: "اطلب من مدير آخر أو مسؤول الصلاحيات مراجعة واعتماد العقد",
-        }),
-      });
-    }
+    assertMakerCheckerOrOwner(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      [c.createdById],
+      {
+        what: "غير مصرّح باعتماد العقد",
+        why: "مبدأ فصل المهام (Maker-Checker): لا يجوز لمنشئ العقد اعتماده بنفسه منعاً لتعارض المصالح",
+        doThis: "اطلب من مدير آخر أو مالك النظام مراجعة واعتماد العقد",
+      },
+    );
     validateContractDates(c);
 
     await tx
@@ -242,9 +333,9 @@ export async function renewEmployeeContract(
 ) {
   return withTx(async (tx) => {
     const currentActor = await resolveHrActorTx(tx, actor, "hrEnterprise.contracts.renew");
-    const old = await lockEmployeeContractTx(tx, currentActor, input.id);
+    const { contract: old, employee } = await lockEmployeeContractTx(tx, currentActor, input.id);
 
-    if (!old) {
+    if (!old || !employee) {
       throw new TRPCError({
         code: "NOT_FOUND",
         message: appErrorMessage({
@@ -254,6 +345,15 @@ export async function renewEmployeeContract(
         }),
       });
     }
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      employee.userId,
+      {
+        what: "غير مصرّح بتجديد عقدك الشخصي",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر إنشاء مسودة تجديد لعقدك الشخصي لغير المالك النشط",
+        doThis: "اطلب من مالك النظام أو مسؤول الموارد البشرية المختص إجراء التجديد",
+      },
+    );
 
     if (old.status !== "ACTIVE" && old.status !== "EXPIRED") {
       throw new TRPCError({
@@ -319,9 +419,9 @@ export async function terminateEmployeeContract(
 ) {
   return withTx(async (tx) => {
     const currentActor = await resolveHrActorTx(tx, actor, "hrEnterprise.contracts.terminate");
-    const c = await lockEmployeeContractTx(tx, currentActor, id);
+    const { contract: c, employee } = await lockEmployeeContractTx(tx, currentActor, id);
 
-    if (!c) {
+    if (!c || !employee) {
       throw new TRPCError({
         code: "NOT_FOUND",
         message: appErrorMessage({
@@ -331,6 +431,15 @@ export async function terminateEmployeeContract(
         }),
       });
     }
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      employee.userId,
+      {
+        what: "غير مصرّح بإنهاء عقدك الشخصي",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تعديل أو إنهاء عقدك الوظيفي بنفسك لغير المالك النشط",
+        doThis: "اطلب من مالك النظام أو مسؤول الموارد البشرية المختص تنفيذ الإجراء",
+      },
+    );
 
     const reviewedDraft = c.status === "DRAFT" && c.approvedById != null && c.approvedAt != null;
     if (cancelScheduledOnly && !reviewedDraft) {

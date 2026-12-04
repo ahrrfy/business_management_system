@@ -119,7 +119,7 @@ export async function cancelLockedEmployeeAdvanceTx(
 ): Promise<void> {
   const updateResult = await tx
     .update(employeeAdvances)
-    .set({ status: "CANCELLED", remaining: "0.00" })
+    .set({ status: "CANCELLED", cancelledAt: new Date(), remaining: "0.00" })
     .where(
       and(
         eq(employeeAdvances.id, Number(advance.id)),

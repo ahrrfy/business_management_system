@@ -11,21 +11,39 @@ import { syncInvoiceSadaqahInTx } from "../zakatSadaqah/invoiceHook";
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 import { fulfillmentError } from "../fulfillment/core";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
+import { hasModuleAccess } from "@shared/permissions";
 import {
   accountingEntries,
   deliveryConsignments,
   deliveryEvents,
   deliveryLedgerEntries,
   deliveryParties,
+  deliveryPartyMembers,
   deliveryRemittanceLines,
   deliveryRemittances,
+  employeeAdvances,
+  employees,
   invoices,
+  payrollItems,
+  payrollRuns,
   receipts,
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
+import { canCrossBranches } from "../../lib/branchAuthority";
 import { extractInsertId } from "../../lib/insertId";
+import {
+  createPostingIntent,
+  creditLine,
+  debitLine,
+  type PostingSourceComponents,
+} from "../accounting/postingEngine";
+import { logAuditTx } from "../auditService";
+import {
+  assertOperationAuthorityTx,
+  loadOperationUserTx,
+} from "../authorization/operationAuthority";
 import {
   checkIdempotency,
   idempotencyHash,
@@ -38,9 +56,11 @@ import {
   postEntry,
 } from "../ledgerService";
 import { money, round2, toDbMoney } from "../money";
+import { autoSyncEmployeeAdvanceToDraftPayrollTx } from "../payroll/syncAdvances";
+import { lockBranchMonthCloseGate } from "../reports/monthCloseGate";
 import { shiftIdForCashTx } from "../shiftService";
 import { lockCashSourceForUpdate } from "../cash/cashAvailability";
-import { withTx } from "../tx";
+import { withTx, type MaybeScopedActor } from "../tx";
 import { partyCashInHandTx } from "./cashSource";
 import { consignmentBackedBalance } from "./guards";
 import { shortfallAssignedForConsignmentTx } from "./openParcelPredicates";
@@ -1274,5 +1294,487 @@ export async function recoverDeliveryWriteOff(
         payloadHash,
       );
     return { receiptId, recovered: amount.toFixed(2) };
+  });
+}
+
+export interface ConvertDeliveryShortfallToAdvanceInput {
+  partyId: number;
+  branchId?: number | null;
+  amount: string | number;
+  monthlyDeduction?: string | number | null;
+  reason: string;
+  clientRequestId: string;
+}
+
+/**
+ * جسر محاسبي متزن لتحويل عجز مندوب التوصيل الداخلي (SHORTFALL_ASSIGNED) إلى سلفة/ذمة راتب
+ * (OTHER_DEDUCTION) بقيد DELIVERY_SHORTFALL_TO_EMPLOYEE_ADVANCE (Dr EMPLOYEE_ADVANCES / Cr DELIVERY_FLOAT)
+ * مع مزامنة فورية لمسودة مسيّر الرواتب ومنع التضارب الذاتي.
+ */
+export async function convertDeliveryShortfallToAdvance(
+  actor: MaybeScopedActor,
+  input: ConvertDeliveryShortfallToAdvanceInput,
+) {
+  return withTx(async (tx) => {
+    const reason = input.reason?.trim() ?? "";
+    if (reason.length < 3) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: "سبب التحويل إلزامي ويجب ألا يقل عن 3 أحرف",
+          doThis: "اكتب سبباً واضحاً وموثّقاً لتحويل العجز ثم أعد المحاولة",
+        }),
+      });
+    }
+    const clientRequestId = input.clientRequestId?.trim() ?? "";
+    if (clientRequestId.length < 4) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: "معرّف عدم التكرار (clientRequestId) مفقود أو غير صالح",
+          doThis: "حدّث الصفحة وأعد تنفيذ العملية",
+        }),
+      });
+    }
+
+    const amount = round2(money(input.amount));
+    if (amount.lte(0)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: "المبلغ المطلوب تحويله يجب أن يكون أكبر من صفر",
+          doThis: "أدخل مبلغاً موجباً ضمن حدود العجز المفتوح ثم أعد المحاولة",
+        }),
+      });
+    }
+    const monthlyDeduction =
+      input.monthlyDeduction != null
+        ? round2(money(input.monthlyDeduction))
+        : amount;
+    if (monthlyDeduction.lte(0) || monthlyDeduction.gt(amount)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: "القسط الشهري للاستقطاع يجب أن يكون موجباً وألا يتجاوز إجمالي المبلغ المحوّل",
+          doThis: "اضبط مبلغ الاستقطاع الشهري ليكون بين 1 د.ع وإجمالي العجز المحوّل",
+        }),
+      });
+    }
+
+    // Unlocked preview reads so we acquire locks strictly in Global Total Lock Order:
+    // monthCloseSequence -> users -> employees FOR UPDATE -> deliveryParties FOR UPDATE -> payrollRuns/Items -> employeeAdvances -> accountingEntries
+    const [partyPreview] = await tx
+      .select({
+        id: deliveryParties.id,
+        partyType: deliveryParties.partyType,
+        userId: deliveryParties.userId,
+        branchId: deliveryParties.branchId,
+      })
+      .from(deliveryParties)
+      .where(eq(deliveryParties.id, input.partyId))
+      .limit(1);
+    if (!partyPreview) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: `جهة التوصيل رقم ${input.partyId} غير موجودة`,
+          doThis: "اختر جهة توصيل صحيحة من شاشة جهات التوصيل",
+        }),
+      });
+    }
+    if (partyPreview.partyType !== "INDIVIDUAL") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: "شركات التوصيل الخارجية ليست موظفين داخليين على ملاك الرواتب",
+          doThis: "استخدم مسار تسوية عهدة الشركة أو كشف الشركة الرسمي بدلاً من سلف الموظفين",
+        }),
+      });
+    }
+
+    let previewLinkedUserId =
+      partyPreview.userId != null ? Number(partyPreview.userId) : null;
+    if (previewLinkedUserId == null) {
+      const [driverMember] = await tx
+        .select({ userId: deliveryPartyMembers.userId })
+        .from(deliveryPartyMembers)
+        .where(
+          and(
+            eq(deliveryPartyMembers.partyId, input.partyId),
+            eq(deliveryPartyMembers.memberRole, "DRIVER"),
+            eq(deliveryPartyMembers.isActive, true),
+          ),
+        )
+        .limit(1);
+      if (driverMember) previewLinkedUserId = Number(driverMember.userId);
+    }
+    if (previewLinkedUserId == null) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: "مندوب التوصيل غير مربوط بحساب مستخدم داخلي في النظام",
+          doThis: "اربط حساب المندوب بسجل موظف نشط أولاً أو سوِّ العهدة نقداً",
+        }),
+      });
+    }
+
+    const [empPreview] = await tx
+      .select({
+        id: employees.id,
+        branchId: employees.branchId,
+        employmentStatus: employees.employmentStatus,
+      })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.userId, previewLinkedUserId),
+          eq(employees.employmentStatus, "active"),
+        ),
+      )
+      .orderBy(desc(employees.id))
+      .limit(1);
+    if (!empPreview || empPreview.employmentStatus !== "active") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: "حساب المندوب غير مرتبط بسجل موظف نشط على رأس العمل في الموارد البشرية",
+          doThis: "تحقّق من ربط حساب المندوب بملف موظف نشط قبل تحويل العجز للراتب",
+        }),
+      });
+    }
+
+    const effectiveBranchId = Number(
+      input.branchId ??
+        partyPreview.branchId ??
+        empPreview.branchId ??
+        actor.branchId ??
+        0,
+    );
+    assertBranchAssigned(effectiveBranchId, "تحويل عجز التوصيل إلى سلفة موظف");
+
+    // 1. monthCloseSequence
+    await lockBranchMonthCloseGate(tx, effectiveBranchId);
+
+    // 2. users FOR SHARE + operation authority
+    await assertOperationAuthorityTx(
+      tx,
+      actor,
+      "delivery.convertShortfallToAdvance",
+      (current) =>
+        current.isOwner === true ||
+        hasModuleAccess(
+          current.role ?? "user",
+          current.persistedPermissionsOverride,
+          "store",
+          "FULL",
+        ) ||
+        hasModuleAccess(
+          current.role ?? "user",
+          current.persistedPermissionsOverride,
+          "hr",
+          "FULL",
+        ),
+    );
+    const currentActorSnap = await loadOperationUserTx(tx, actor.userId);
+    if (
+      !canCrossBranches({
+        role: currentActorSnap.role,
+        isOwner: currentActorSnap.isOwner,
+      }) &&
+      Number(currentActorSnap.branchId ?? 0) !== effectiveBranchId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: "جهة التوصيل تتبع فرعاً آخر خارج نطاق صلاحيتك",
+          doThis: "نفّذ العملية من فرع الجهة أو اطلب اعتماد الإدارة المركزية",
+        }),
+      });
+    }
+
+    // 3. employees FOR UPDATE
+    const [emp] = await tx
+      .select()
+      .from(employees)
+      .where(eq(employees.id, Number(empPreview.id)))
+      .for("update")
+      .limit(1);
+    if (!emp || emp.employmentStatus !== "active") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: "الموظف المرتبط بالمندوب لم يعد نشطاً على رأس العمل",
+          doThis: "راجع ملف الموظف في الموارد البشرية قبل تحويل الذمة",
+        }),
+      });
+    }
+    if (emp.branchId != null && Number(emp.branchId) !== effectiveBranchId) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: `فرع الموظف في الموارد البشرية (${emp.branchId}) يختلف عن فرع عهدة التوصيل (${effectiveBranchId})`,
+          doThis: "وحّد فرع الموظف وفرع جهة التوصيل قبل تحويل الذمة بين الدفترين",
+        }),
+      });
+    }
+
+    // 4. deliveryParties FOR UPDATE
+    const [party] = await tx
+      .select()
+      .from(deliveryParties)
+      .where(eq(deliveryParties.id, input.partyId))
+      .for("update")
+      .limit(1);
+    if (!party || party.partyType !== "INDIVIDUAL") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: "تغيّرت بيانات جهة التوصيل أثناء تنفيذ العملية",
+          doThis: "حدّث الشاشة وأعد المحاولة",
+        }),
+      });
+    }
+    if (
+      party.branchId != null &&
+      Number(party.branchId) !== effectiveBranchId
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: `جهة التوصيل تتبع فرع ${party.branchId} لا فرع العملية ${effectiveBranchId}`,
+          doThis: "اختر فرع جهة التوصيل الصحيح وأعد المحاولة",
+        }),
+      });
+    }
+
+    const lockedPartyUserId =
+      party.userId != null ? Number(party.userId) : previewLinkedUserId;
+    if (lockedPartyUserId !== previewLinkedUserId) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: "تغيّر ربط حساب المندوب أثناء تنفيذ المعاملة",
+          doThis: "حدّث الشاشة وأعد المحاولة",
+        }),
+      });
+    }
+
+    // Self-dealing ban: neither the courier user nor the linked employee user may convert their own shortfall unless Owner
+    if (
+      !currentActorSnap.isOwner &&
+      (lockedPartyUserId === actor.userId ||
+        (party.userId != null && Number(party.userId) === actor.userId) ||
+        (emp.userId != null && Number(emp.userId) === actor.userId))
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرّح بتحويل عجز التوصيل ذاتياً",
+          why: "منع تعارض المصالح يحظر على المندوب أو الموظف تحويل عجز عهدته الشخصية إلى سلفة بنفسه",
+          doThis: "اطلب من مدير الفرع أو المالك مراجعة العجز وتحويله",
+        }),
+      });
+    }
+
+    // 5. Pre-lock draft payrollRuns & payrollItems BEFORE touching employeeAdvances (Global Total Lock Order)
+    const draftRuns = await tx
+      .select({ id: payrollRuns.id })
+      .from(payrollRuns)
+      .where(eq(payrollRuns.status, "draft"))
+      .orderBy(payrollRuns.id)
+      .for("update");
+    if (draftRuns.length > 0) {
+      await tx
+        .select({ id: payrollItems.id })
+        .from(payrollItems)
+        .where(
+          inArray(
+            payrollItems.runId,
+            draftRuns.map((r) => Number(r.id)),
+          ),
+        )
+        .orderBy(payrollItems.runId, payrollItems.id)
+        .for("update");
+    }
+
+    const payloadHash = idempotencyHash({
+      partyId: Number(input.partyId),
+      branchId: effectiveBranchId,
+      amount: toDbMoney(amount),
+      monthlyDeduction: toDbMoney(monthlyDeduction),
+      reason,
+    });
+    const existingAdvanceId = await checkIdempotency(
+      tx,
+      "delivery.convertShortfallToAdvance",
+      clientRequestId,
+      payloadHash,
+    );
+    if (existingAdvanceId != null) {
+      const [existingAdv] = await tx
+        .select({
+          id: employeeAdvances.id,
+          sourceEntryId: employeeAdvances.sourceEntryId,
+        })
+        .from(employeeAdvances)
+        .where(eq(employeeAdvances.id, existingAdvanceId))
+        .limit(1);
+      return {
+        advanceId: existingAdvanceId,
+        accountingEntryId: Number(existingAdv?.sourceEntryId ?? 0),
+        partyBalanceAfter: round2(money(party.currentBalance)).toFixed(2),
+        idempotentReplay: true as const,
+      };
+    }
+
+    const balance = (await partyCashInHandTx(tx, party)).effective;
+    const backed = await consignmentBackedBalance(tx, input.partyId);
+    const loose = round2(balance.minus(backed));
+    const openShortfall = await openPartyShortfallTx(tx, input.partyId);
+    const storedBalance = round2(money(party.currentBalance));
+
+    if (openShortfall.lte(0) || amount.gt(openShortfall)) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: `المبلغ (${amount.toFixed(2)}) يتجاوز العجز المصنّف المفتوح على المندوب (${openShortfall.toFixed(2)})`,
+          doThis: "أدخل مبلغاً لا يتجاوز العجز المفتوح المسجّل على المندوب",
+        }),
+      });
+    }
+    if (amount.gt(loose) || amount.gt(storedBalance)) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "تعذّر تحويل عجز التوصيل إلى سلفة موظف",
+          why: `المبلغ (${amount.toFixed(2)}) يتجاوز العهدة السائبة القابلة للتسوية (${Decimal.min(loose, storedBalance).toFixed(2)})`,
+          doThis: "أكمل تسوية الإرساليات المفتوحة أولاً ثم حوّل العجز الصافي المتبقي",
+        }),
+      });
+    }
+
+    // 6. Decrement deliveryParties.currentBalance & record SHORTFALL_SETTLED
+    await adjustDeliveryBalance(tx, input.partyId, amount.neg());
+
+    const [advInsert] = await tx.insert(employeeAdvances).values({
+      employeeId: Number(emp.id),
+      branchId: effectiveBranchId,
+      amount: toDbMoney(amount),
+      remaining: toDbMoney(amount),
+      installmentsCount: 1,
+      monthlyDeduction: toDbMoney(monthlyDeduction),
+      sourceType: "OTHER_DEDUCTION",
+      payrollPeriod: null,
+      status: "ACTIVE",
+      receiptId: null,
+      note: `عجز توصيل محوّل من عهدة المندوب (#${input.partyId}): ${reason}`.slice(
+        0,
+        255,
+      ),
+      createdBy: actor.userId,
+    });
+    const advanceId = extractInsertId(advInsert);
+
+    await appendDeliveryLedgerEntry(tx, {
+      eventKey: `PARTY:${input.partyId}:SHORTFALL_SETTLED:ADVANCE:${advanceId}`,
+      partyId: input.partyId,
+      branchId: effectiveBranchId,
+      entryType: "SHORTFALL_SETTLED",
+      amount: toDbMoney(amount),
+      actorUserId: actor.userId,
+      notes: `تحويل عجز توصيل إلى سلفة موظف #${advanceId}: ${reason}`.slice(
+        0,
+        255,
+      ),
+    });
+
+    const bridgeComponents: PostingSourceComponents = {
+      roleDebits: { EMPLOYEE_ADVANCES: amount },
+      roleCredits: { DELIVERY_FLOAT: amount },
+    };
+    const bridgeIntent = createPostingIntent(
+      "DELIVERY_SHORTFALL_TO_EMPLOYEE_ADVANCE",
+      "DELIVERY_REMIT",
+      [
+        debitLine("EMPLOYEE_ADVANCES", amount),
+        creditLine("DELIVERY_FLOAT", amount),
+      ],
+      bridgeComponents,
+    );
+    const accountingEntryId = await postEntry(tx, {
+      entryType: "DELIVERY_REMIT",
+      dedupeKey: `DELIVERY_SHORTFALL_TO_ADVANCE:${advanceId}`,
+      postingIntent: bridgeIntent,
+      postingSourceComponents: bridgeComponents,
+      branchId: effectiveBranchId,
+      deliveryPartyId: input.partyId,
+      amount,
+      createdBy: actor.userId,
+      notes: `تحويل عجز توصيل المندوب #${input.partyId} إلى سلفة موظف #${advanceId} — ${reason}`.slice(
+        0,
+        255,
+      ),
+    });
+
+    await tx
+      .update(employeeAdvances)
+      .set({ sourceEntryId: accountingEntryId })
+      .where(eq(employeeAdvances.id, advanceId));
+
+    // Sync any open draft payroll run immediately
+    await autoSyncEmployeeAdvanceToDraftPayrollTx(tx, Number(emp.id));
+
+    await recordIdempotencyKey(
+      tx,
+      "delivery.convertShortfallToAdvance",
+      clientRequestId,
+      advanceId,
+      payloadHash,
+    );
+
+    await logAuditTx(
+      tx,
+      {
+        user: { id: actor.userId, branchId: effectiveBranchId },
+        req: undefined,
+      } as unknown as Parameters<typeof logAuditTx>[1],
+      {
+        action: "delivery.convertShortfallToAdvance",
+        entityType: "deliveryParty",
+        entityId: Number(input.partyId),
+        oldValue: { currentBalance: storedBalance.toFixed(2) },
+        newValue: {
+          currentBalance: storedBalance.minus(amount).toFixed(2),
+          advanceId,
+          employeeId: Number(emp.id),
+          amount: toDbMoney(amount),
+          monthlyDeduction: toDbMoney(monthlyDeduction),
+          accountingEntryId,
+          reason,
+        },
+      },
+    );
+
+    return {
+      advanceId,
+      accountingEntryId,
+      partyBalanceAfter: storedBalance.minus(amount).toFixed(2),
+      idempotentReplay: false as const,
+    };
   });
 }

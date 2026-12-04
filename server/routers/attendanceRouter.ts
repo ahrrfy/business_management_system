@@ -190,8 +190,13 @@ export const attendanceRouter = router({
         notes: input.notes ?? null,
         lateMinutes: input.lateMinutes ?? null, lateDeductionMinutes: input.lateDeductionMinutes ?? null,
         sessions: input.sessions ?? undefined, breakMinutes: input.breakMinutes ?? undefined,
-        // فصل مهام: الساعات تتحوّل أجراً مباشرةً ⇒ لا يسجّل أحدٌ ساعات نفسه.
-        actor: { userId: ctx.user.id, role: ctx.user.role },
+        // فصل مهام: الساعات تتحوّل أجراً مباشرةً ⇒ لا يسجّل أحدٌ ساعات نفسه إلا المالك النشط.
+        actor: {
+          userId: ctx.user.id,
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner === true,
+          branchId: ctx.user.branchId ?? null,
+        },
         // عزل الفرع على الكتابة — الخدمة ترفض موظف فرعٍ آخر (لا تصفية صامتة).
         scopedBranchId: ctx.scopedBranchId,
       });
@@ -220,7 +225,12 @@ export const attendanceRouter = router({
       // وعزل الفرع معه: إعادة التسعير تُعيد كتابة مبالغ **كل** صفٍّ مطابق في الشهر.
       const res = await svc.recomputeMonthRates({
         ...input,
-        actor: { userId: ctx.user.id, role: ctx.user.role },
+        actor: {
+          userId: ctx.user.id,
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner === true,
+          branchId: ctx.user.branchId ?? null,
+        },
         scopedBranchId: ctx.scopedBranchId,
       });
       await logAudit(ctx, {

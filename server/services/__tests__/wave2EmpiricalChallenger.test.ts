@@ -272,8 +272,9 @@ describe("Adversarial Empirical Verification — Wave 2 (GAP-03 & GAP-04)", () =
         .from(s.payrollItems)
         .where(eq(s.payrollItems.employeeId, emp!.id));
 
-      // Gross should be 1,000,000 + 500,000 = 1,500,000
-      expect(Number(item.gross)).toBe(1500000);
+      // In snapshotVersion = 3, base gross stays 1,000,000 and spotBonus is 500,000 (effectiveGross = 1,500,000)
+      expect(Number(item.gross)).toBe(1000000);
+      expect(Number(item.spotBonus)).toBe(500000);
       // Because absorbableWage is now 1,500,000, the 10% cap is 150,000, so full 150,000 penalty is absorbed!
       expect(Number(item.deductions)).toBe(150000);
       // Net is 1,500,000 - 150,000 = 1,350,000

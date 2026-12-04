@@ -1,9 +1,10 @@
-import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import Decimal from "decimal.js";
 import {
   auditLogs,
+  employeeAdvances,
   employeePenalties,
   payrollItems,
   payrollAccountingEvents,
@@ -12,10 +13,176 @@ import {
   payrollRuns,
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
+import { computeDueAdvanceAmountForPeriod } from "../advances";
 import { money, round2, toDbMoney } from "../money";
 import { logAuditTx } from "../auditService";
-import { capPenaltyDeduction } from "./helpers";
+import { getPayrollLegalSettings } from "../payrollLegalService";
+import {
+  effectivePayrollItemGross,
+  resolvePenaltyDeductionCap,
+} from "./helpers";
 
+export type OpenTerminationPenaltySource = {
+  id: number;
+  employeeId: number;
+  decisionNumber: string;
+  decisionDate: string;
+  deductionAmount: Decimal;
+  waivedAmount: Decimal;
+  effectiveOriginal: Decimal;
+  remaining: Decimal;
+  priorWaivedById: number | null;
+  priorWaivedAt: Date | null;
+  priorWaiverReason: string | null;
+};
+
+async function readActiveTerminationPenaltyTotalsTx(
+  tx: Tx,
+  penaltyIds: number[],
+  lock = true,
+  excludeTerminationId?: number,
+): Promise<Map<number, { amount: Decimal; employeeByPenalty: Map<number, number> }>> {
+  const result = new Map<number, { amount: Decimal; employeeByPenalty: Map<number, number> }>();
+  if (!penaltyIds.length) return result;
+  const query = tx
+    .select({
+      id: payrollPenaltyAllocations.id,
+      penaltyId: payrollPenaltyAllocations.penaltyId,
+      terminationId: payrollPenaltyAllocations.terminationId,
+      direction: payrollPenaltyAllocations.direction,
+      reversalOfId: payrollPenaltyAllocations.reversalOfId,
+      amount: payrollPenaltyAllocations.amount,
+    })
+    .from(payrollPenaltyAllocations)
+    .where(
+      and(
+        inArray(payrollPenaltyAllocations.penaltyId, penaltyIds),
+        sql`${payrollPenaltyAllocations.terminationId} IS NOT NULL`,
+      ),
+    )
+    .orderBy(asc(payrollPenaltyAllocations.id));
+  const rows = lock ? await query.for("share") : await query;
+  const reversedIds = new Set(
+    rows
+      .filter((r) => r.direction === "REVERSE" && r.reversalOfId != null)
+      .map((r) => Number(r.reversalOfId)),
+  );
+  for (const row of rows) {
+    if (row.direction !== "APPLY") continue;
+    if (reversedIds.has(Number(row.id))) continue;
+    if (
+      excludeTerminationId != null &&
+      Number(row.terminationId) === Number(excludeTerminationId)
+    ) {
+      continue;
+    }
+    const pid = Number(row.penaltyId);
+    const cur = result.get(pid) ?? {
+      amount: new Decimal(0),
+      employeeByPenalty: new Map<number, number>(),
+    };
+    cur.amount = round2(cur.amount.plus(money(row.amount)));
+    result.set(pid, cur);
+  }
+  return result;
+}
+
+export async function readOpenPenaltiesForTerminationTx(
+  tx: Tx,
+  employeeId: number,
+  options?: { lock?: boolean; excludeTerminationId?: number },
+): Promise<OpenTerminationPenaltySource[]> {
+  const lock = options?.lock !== false;
+  const query = tx
+    .select()
+    .from(employeePenalties)
+    .where(
+      and(
+        eq(employeePenalties.employeeId, employeeId),
+        ne(employeePenalties.penaltyType, "SUSPENSION"),
+        inArray(employeePenalties.status, ["APPROVED", "APPLIED"]),
+        sql`${employeePenalties.deductionAmount} > 0`,
+      ),
+    )
+    .orderBy(asc(employeePenalties.decisionDate), asc(employeePenalties.id));
+  const sources = lock ? await query.for("update") : await query;
+  if (!sources.length) return [];
+  const penaltyIds = sources.map((s) => Number(s.id));
+  const payrollQuery = tx
+    .select({
+      penaltyId: payrollPenaltyAllocations.penaltyId,
+      runId: payrollPenaltyAllocations.runId,
+      itemId: payrollPenaltyAllocations.itemId,
+      revisionNo: payrollItems.revisionNo,
+      amount: payrollPenaltyAllocations.amount,
+      runStatus: payrollRuns.status,
+      obligationStatus: payrollObligations.status,
+    })
+    .from(payrollPenaltyAllocations)
+    .innerJoin(payrollRuns, eq(payrollPenaltyAllocations.runId, payrollRuns.id))
+    .innerJoin(payrollItems, eq(payrollPenaltyAllocations.itemId, payrollItems.id))
+    .leftJoin(
+      payrollObligations,
+      and(
+        eq(payrollObligations.itemId, payrollItems.id),
+        eq(payrollObligations.runId, payrollRuns.id),
+        eq(payrollObligations.revisionNo, payrollItems.revisionNo),
+        eq(payrollObligations.kind, "SALARY_NET"),
+      ),
+    )
+    .where(inArray(payrollPenaltyAllocations.penaltyId, penaltyIds))
+    .orderBy(asc(payrollPenaltyAllocations.id));
+  const payrollRows = lock ? await payrollQuery.for("share") : await payrollQuery;
+  const reversedItemKeys = await readReversedPenaltyItemKeysTx(
+    tx,
+    payrollRows.map((r) => Number(r.runId)),
+    lock,
+  );
+  const activeTermTotals = await readActiveTerminationPenaltyTotalsTx(
+    tx,
+    penaltyIds,
+    lock,
+    options?.excludeTerminationId,
+  );
+  return sources.flatMap((source) => {
+    const pid = Number(source.id);
+    const activePayroll = payrollRows
+      .filter(
+        (r) =>
+          Number(r.penaltyId) === pid &&
+          isPenaltyAllocationActive(r, reversedItemKeys),
+      )
+      .reduce((sum, r) => sum.plus(money(r.amount)), new Decimal(0));
+    const activeTerm = activeTermTotals.get(pid)?.amount ?? new Decimal(0);
+    const allocated = round2(activePayroll.plus(activeTerm));
+    const deductionAmount = round2(money(source.deductionAmount));
+    const waivedAmount = round2(money(source.waivedAmount ?? 0));
+    const effectiveOriginal = Decimal.max(
+      0,
+      round2(deductionAmount.minus(waivedAmount)),
+    );
+    const remaining = Decimal.max(
+      0,
+      round2(effectiveOriginal.minus(allocated)),
+    );
+    if (remaining.lte(0)) return [];
+    return [
+      {
+        id: pid,
+        employeeId: Number(source.employeeId),
+        decisionNumber: source.decisionNumber,
+        decisionDate: String(source.decisionDate),
+        deductionAmount,
+        waivedAmount,
+        effectiveOriginal,
+        remaining,
+        priorWaivedById: source.waivedById == null ? null : Number(source.waivedById),
+        priorWaivedAt: source.waivedAt ?? null,
+        priorWaiverReason: source.waiverReason ?? null,
+      },
+    ];
+  });
+}
 export type PenaltySource = {
   id: number;
   employeeId: number;
@@ -50,14 +217,15 @@ export async function readReversedPenaltyItemKeysTx(
 
 function isPenaltyAllocationActive(
   row: {
-    runId: number | string;
+    runId: number | string | null;
     revisionNo: number | string;
-    itemId: number | string;
+    itemId: number | string | null;
     runStatus: string;
     obligationStatus: string | null;
   },
   reversedItemKeys: Set<string>,
 ): boolean {
+  if (row.runId == null || row.itemId == null) return false;
   if (row.runStatus === "cancelled") return false;
   if (row.obligationStatus === "REVERSED") return false;
   return !reversedItemKeys.has(
@@ -129,10 +297,12 @@ export async function readPenaltySourcesTx(
     decisionNumber: employeePenalties.decisionNumber,
     decisionDate: employeePenalties.decisionDate,
     amount: employeePenalties.deductionAmount,
+    waivedAmount: employeePenalties.waivedAmount,
     status: employeePenalties.status,
     payrollRunId: employeePenalties.payrollRunId,
   }).from(employeePenalties).where(and(
     inArray(employeePenalties.employeeId, employeeIds),
+    ne(employeePenalties.penaltyType, "SUSPENSION"),
     inArray(employeePenalties.status, ["APPROVED", "APPLIED"]),
     sql`${employeePenalties.deductionAmount} > 0`,
     sql`DATE_FORMAT(${employeePenalties.decisionDate}, '%Y-%m') <= ${period}`,
@@ -182,6 +352,11 @@ export async function readPenaltySourcesTx(
     allocations.map((allocation) => Number(allocation.runId)),
     lock,
   );
+  const activeTermTotals = await readActiveTerminationPenaltyTotalsTx(
+    tx,
+    sources.map((source) => Number(source.id)),
+    lock,
+  );
   return sources.flatMap((source) => {
     const allRows = allocations.filter((allocation) => Number(allocation.penaltyId) === Number(source.id));
     if (allRows.some((row) => !row.itemSnapshotComplete || Number(row.itemRunId) !== Number(row.runId) || Number(row.itemEmployeeId) !== Number(source.employeeId))) {
@@ -195,15 +370,24 @@ export async function readPenaltySourcesTx(
     }
     if (!(source.status === "APPROVED" && source.payrollRunId == null) &&
         !(source.status === "APPLIED" && hasCurrent && hasFuture)) return [];
-    const allocated = round2(rows.reduce((sum, row) => sum.plus(money(row.amount)), new Decimal(0)));
-    const original = money(source.amount);
+    const termAllocated = activeTermTotals.get(Number(source.id))?.amount ?? new Decimal(0);
+    const allocated = round2(
+      rows
+        .reduce((sum, row) => sum.plus(money(row.amount)), new Decimal(0))
+        .plus(termAllocated),
+    );
+    const original = Decimal.max(
+      0,
+      round2(money(source.amount).minus(money(source.waivedAmount ?? 0))),
+    );
+    if (original.lte(0) && !hasCurrent && !hasFuture) return [];
     if (allocated.gt(original)) {
       throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذّرت متابعة استقطاعات الرواتب", why: `تخصيصات العقوبة #${source.id} تتجاوز أصل القرار`, doThis: "راجع سجل القرار والتخصيصات قبل إعادة المحاولة" }) });
     }
     return [{
       id: Number(source.id), employeeId: Number(source.employeeId),
       decisionNumber: source.decisionNumber, decisionDate: String(source.decisionDate),
-      original, remaining: round2(original.minus(allocated)),
+      original, remaining: Decimal.max(0, round2(original.minus(allocated))),
       futureReserved: round2(rows.filter((row) => row.period > period)
         .reduce((sum, row) => sum.plus(money(row.amount)), new Decimal(0))),
       capturedRunIds: rows.map((row) => Number(row.runId)),
@@ -294,6 +478,7 @@ export async function assertRunPenaltyAllocationsTx(tx: Tx, runId: number): Prom
     sourceEmployeeId: employeePenalties.employeeId,
     itemSnapshotComplete: payrollItems.penaltySnapshotComplete,
     sourceAmount: employeePenalties.deductionAmount,
+    sourceWaivedAmount: employeePenalties.waivedAmount,
     sourceStatus: employeePenalties.status,
     sourceDecisionNumber: employeePenalties.decisionNumber,
     sourceDecisionDate: employeePenalties.decisionDate,
@@ -305,7 +490,11 @@ export async function assertRunPenaltyAllocationsTx(tx: Tx, runId: number): Prom
   const totals = new Map<number, Decimal>();
   for (const row of rows) {
     const a = row.allocation;
-    if (!row.itemSnapshotComplete || Number(row.itemRunId) !== runId || Number(a.runId) !== runId || Number(row.itemEmployeeId) !== Number(row.sourceEmployeeId) || !["APPROVED", "APPLIED"].includes(row.sourceStatus) || money(a.amount).gt(money(row.sourceAmount)) || a.decisionNumberSnapshot !== row.sourceDecisionNumber || String(a.decisionDateSnapshot) !== String(row.sourceDecisionDate)) {
+    const effectiveSourceAmount = Decimal.max(
+      0,
+      round2(money(row.sourceAmount).minus(money(row.sourceWaivedAmount ?? 0))),
+    );
+    if (!row.itemSnapshotComplete || Number(row.itemRunId) !== runId || Number(a.runId) !== runId || Number(row.itemEmployeeId) !== Number(row.sourceEmployeeId) || !["APPROVED", "APPLIED"].includes(row.sourceStatus) || money(a.amount).gt(effectiveSourceAmount) || a.decisionNumberSnapshot !== row.sourceDecisionNumber || String(a.decisionDateSnapshot) !== String(row.sourceDecisionDate)) {
       throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذّرت مطابقة العقوبات مع مسيّر الرواتب", why: `تخصيص العقوبة #${a.penaltyId} لا يطابق الموظف أو القرار`, doThis: "راجع تخصيصات القرار قبل اعتماد المسيّر" }) });
     }
     const id = Number(a.itemId);
@@ -341,10 +530,26 @@ export async function assertRunPenaltyAllocationsTx(tx: Tx, runId: number): Prom
       true,
     );
     const activeAll = all.filter((a) => isPenaltyAllocationActive(a, reversedItemKeys));
+    const activeTermTotals = await readActiveTerminationPenaltyTotalsTx(
+      tx,
+      penaltyIds,
+      true,
+    );
     for (const row of rows) {
-      const total = activeAll.filter((a) => Number(a.penaltyId) === Number(row.allocation.penaltyId))
-        .reduce((sum, a) => sum.plus(money(a.amount)), new Decimal(0));
-      if (total.gt(money(row.sourceAmount))) throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
+      const effectiveSourceAmount = Decimal.max(
+        0,
+        round2(
+          money(row.sourceAmount).minus(money(row.sourceWaivedAmount ?? 0)),
+        ),
+      );
+      const termPaid = activeTermTotals.get(Number(row.allocation.penaltyId))?.amount ?? new Decimal(0);
+      const total = round2(
+        activeAll
+          .filter((a) => Number(a.penaltyId) === Number(row.allocation.penaltyId))
+          .reduce((sum, a) => sum.plus(money(a.amount)), new Decimal(0))
+          .plus(termPaid),
+      );
+      if (total.gt(effectiveSourceAmount)) throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
         what: "تعذّرت مطابقة استقطاع العقوبة", why: `تجاوزت تخصيصات القرار #${row.allocation.penaltyId} أصل المبلغ`,
         doThis: "راجع تخصيصات القرار قبل متابعة الرواتب",
       }) });
@@ -354,21 +559,72 @@ export async function assertRunPenaltyAllocationsTx(tx: Tx, runId: number): Prom
 
 /** A changed wage may require a different reservation; force explicit regeneration. */
 export async function assertPenaltyCapAtApprovalTx(tx: Tx, runId: number, period: string): Promise<void> {
+  const legalSettings = await getPayrollLegalSettings(tx);
+  const [runRow] = await tx.select({ revisionNo: payrollRuns.revisionNo }).from(payrollRuns)
+    .where(eq(payrollRuns.id, runId)).limit(1);
   const items = await tx.select().from(payrollItems)
-    .where(eq(payrollItems.runId, runId)).orderBy(payrollItems.id).for("share");
-  const sources = await readPenaltySourcesTx(tx, items.map((item) => Number(item.employeeId)), period, true, runId);
+    .where(and(eq(payrollItems.runId, runId), eq(payrollItems.revisionNo, Number(runRow?.revisionNo ?? 0))))
+    .orderBy(payrollItems.id).for("share");
+  const employeeIds = items.map((item) => Number(item.employeeId));
+  const sources = await readPenaltySourcesTx(tx, employeeIds, period, true, runId);
   const allocations = items.length ? await tx.select().from(payrollPenaltyAllocations)
     .where(eq(payrollPenaltyAllocations.runId, runId)).orderBy(payrollPenaltyAllocations.id).for("share") : [];
+  const priorityAdvances = employeeIds.length
+    ? await tx
+        .select()
+        .from(employeeAdvances)
+        .where(
+          and(
+            inArray(employeeAdvances.employeeId, employeeIds),
+            eq(employeeAdvances.status, "ACTIVE"),
+            inArray(employeeAdvances.sourceType, [
+              "SALARY_ADVANCE",
+              "INSTALLMENT_LOAN",
+            ]),
+          ),
+        )
+        .orderBy(asc(employeeAdvances.id))
+        .for("share")
+    : [];
   for (const item of items) {
     if (!item.penaltySnapshotComplete) continue;
+    const empId = Number(item.employeeId);
     const current = round2(allocations.filter((a) => Number(a.itemId) === Number(item.id))
       .reduce((sum, a) => sum.plus(money(a.amount)), new Decimal(0)));
-    const remaining = round2(sources.filter((source) => source.employeeId === Number(item.employeeId))
+    const remaining = round2(sources.filter((source) => source.employeeId === empId)
       .reduce((sum, source) => sum.plus(source.remaining).plus(source.futureReserved), new Decimal(0)));
     const nonPenalty = round2(money(item.wageReduction).minus(current));
-    const base = money(item.gross).plus(money(item.overtime)).plus(money(item.commission))
-      .minus(money(item.socialSecurityEmployee)).minus(money(item.incomeTax)).minus(nonPenalty);
-    if (nonPenalty.isNegative() || !capPenaltyDeduction(base, round2(current.plus(remaining))).eq(current)) {
+    const absorbableWage = Decimal.max(
+      0,
+      round2(
+        effectivePayrollItemGross(item)
+          .plus(money(item.overtime))
+          .plus(money(item.commission))
+          .minus(money(item.socialSecurityEmployee))
+          .minus(money(item.incomeTax))
+          .minus(nonPenalty),
+      ),
+    );
+    const priorityDue = round2(
+      priorityAdvances
+        .filter((adv) => Number(adv.employeeId) === empId)
+        .reduce(
+          (sum, adv) => sum.plus(computeDueAdvanceAmountForPeriod(adv, period)),
+          new Decimal(0),
+        ),
+    );
+    const priorityTaken = round2(Decimal.min(absorbableWage, priorityDue));
+    const remainingWage = Decimal.max(
+      0,
+      round2(absorbableWage.minus(priorityTaken)),
+    );
+    const expected = resolvePenaltyDeductionCap({
+      remainingWage,
+      absorbableWage,
+      rawPenalty: round2(current.plus(remaining)),
+      enforceTenPercentPenaltyCap: legalSettings.enforceTenPercentPenaltyCap,
+    });
+    if (nonPenalty.isNegative() || !expected.eq(current)) {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
         what: "تعذّر اعتماد استقطاع العقوبة", why: `تغيّر الأجر أو الرصيد الواجب التقاطه للموظف #${item.employeeId}`,
         doThis: "احذف المسودة وأعد توليدها بعد مراجعة الأجر والقرارات",
@@ -378,7 +634,7 @@ export async function assertPenaltyCapAtApprovalTx(tx: Tx, runId: number, period
 }
 
 const ZERO_NET_ACTION = "payroll.penalty.zero_net_settled";
-type ZeroNetIdentity = { runId: number; itemId: number; revisionNo: number; itemSnapshotHash: string | null; approvalSnapshotHash: string | null };
+export type ZeroNetIdentity = { runId: number; itemId: number; revisionNo: number; itemSnapshotHash: string | null; approvalSnapshotHash: string | null };
 
 function parseZeroNetEvidence(value: unknown): Record<string, unknown> | null {
   let parsed = value;
@@ -396,7 +652,7 @@ function zeroNetEvidenceMatches(value: unknown, identity: ZeroNetIdentity): bool
     row.approvalSnapshotHash === identity.approvalSnapshotHash && row.version === 1;
 }
 
-async function zeroNetEvidenceTx(tx: Tx, identities: ZeroNetIdentity[]): Promise<Set<number>> {
+export async function zeroNetEvidenceTx(tx: Tx, identities: ZeroNetIdentity[]): Promise<Set<number>> {
   const result = new Set<number>();
   if (!identities.length) return result;
   const rows = await tx.select({ entityId: auditLogs.entityId, value: auditLogs.newValue }).from(auditLogs)
@@ -534,6 +790,11 @@ export async function refreshPenaltyStatesTx(tx: Tx, penaltyIds: number[]): Prom
       }) });
     }
   }
+  const activeTermTotals = await readActiveTerminationPenaltyTotalsTx(
+    tx,
+    ids,
+    true,
+  );
   for (const source of sources) {
     if (source.status !== "APPROVED" && source.status !== "APPLIED") {
       throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذّرت تسوية العقوبة", why: `تغيّرت حالة العقوبة #${source.id} أثناء معالجة الرواتب`, doThis: "حدّث السجل وراجع القرار قبل إعادة المحاولة" }) });
@@ -553,12 +814,35 @@ export async function refreshPenaltyStatesTx(tx: Tx, penaltyIds: number[]): Prom
         (money(row.net).isZero() && zeroEvidence.has(Number(row.itemId)))
       );
     });
-    const paid = round2(settled.reduce((sum, row) => sum.plus(money(row.amount)), new Decimal(0)));
-    if (paid.gt(money(source.deductionAmount))) throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذّرت تسوية العقوبة", why: `تسوية العقوبة #${source.id} تتجاوز أصلها`, doThis: "راجع التخصيصات قبل إعادة المحاولة" }) });
-    const complete = paid.eq(money(source.deductionAmount)) && paid.gt(0);
+    const termPaid = activeTermTotals.get(Number(source.id))?.amount ?? new Decimal(0);
+    const paid = round2(
+      settled
+        .reduce((sum, row) => sum.plus(money(row.amount)), new Decimal(0))
+        .plus(termPaid),
+    );
+    const effectiveOriginal = Decimal.max(
+      0,
+      round2(
+        money(source.deductionAmount).minus(money(source.waivedAmount ?? 0)),
+      ),
+    );
+    if (paid.gt(effectiveOriginal)) throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذّرت تسوية العقوبة", why: `تسوية العقوبة #${source.id} تتجاوز أصلها`, doThis: "راجع التخصيصات قبل إعادة المحاولة" }) });
+    const complete = paid.eq(effectiveOriginal) && paid.gt(0);
+    const fullyWaivedUnpaid =
+      effectiveOriginal.isZero() &&
+      paid.isZero() &&
+      money(source.waivedAmount ?? 0).gt(0);
+    const lastSettledRunRow = settled[settled.length - 1];
     await tx.update(employeePenalties).set({
-      status: complete ? "APPLIED" : "APPROVED",
-      payrollRunId: complete ? Number(settled[settled.length - 1].runId) : null,
+      status: complete
+        ? "APPLIED"
+        : fullyWaivedUnpaid
+          ? "CANCELLED"
+          : "APPROVED",
+      payrollRunId:
+        complete && lastSettledRunRow && termPaid.isZero()
+          ? Number(lastSettledRunRow.runId)
+          : null,
     }).where(eq(employeePenalties.id, Number(source.id)));
   }
 }

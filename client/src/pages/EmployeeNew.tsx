@@ -22,6 +22,11 @@ import { useSaveShortcuts } from "@/hooks/useSaveShortcuts";
 import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import {
+  INBOUND_ENABLED_PAYMENT_METHODS,
+  type InboundEnabledPaymentMethod,
+} from "@shared/inboundPaymentPolicy";
+import { paymentMethodProse } from "@shared/terms";
+import {
   DAY_RATES_DEFAULT, DEGREES, GENDERS, HR_DEPARTMENTS, MARITAL_STATUSES, PAY_TYPES,
   splitFullArabicName, type EmployeeEducation,
 } from "@shared/hr";
@@ -72,6 +77,7 @@ export default function EmployeeNew() {
     emergencyContactName: "", emergencyContactPhone: "",
     department: HR_DEPARTMENTS[0] as string, position: "", branchId: "", managerId: "", hireDate: "",
     payType: "monthly" as "monthly" | "hourly", salary: "", allowances: "0",
+    preferredPayoutMethod: "CASH" as InboundEnabledPaymentMethod,
     colorTag: COLORS[0], annualLeaveBalance: "0", sickLeaveBalance: "0",
   });
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
@@ -133,6 +139,7 @@ export default function EmployeeNew() {
       emergencyContactName: e.emergencyContactName ?? "", emergencyContactPhone: e.emergencyContactPhone ?? "",
       department: e.department ?? HR_DEPARTMENTS[0], position: e.position ?? "", branchId: e.branchId ? String(e.branchId) : "", managerId: e.managerId ? String(e.managerId) : "", hireDate: e.hireDate ?? "",
       payType: (e.payType as "monthly" | "hourly") ?? "monthly", salary: e.salary != null ? String(e.salary) : "", allowances: e.allowances != null ? String(e.allowances) : "0",
+      preferredPayoutMethod: (e.preferredPayoutMethod as InboundEnabledPaymentMethod) ?? "CASH",
       colorTag: e.colorTag ?? COLORS[0], annualLeaveBalance: String(e.annualLeaveBalance ?? 0), sickLeaveBalance: String(e.sickLeaveBalance ?? 0),
     }));
     // نفس المُطبِّع الذي تستعمله شاشة الترقيات: يقبل الشكل القديم (رقمٌ = ساعات) ويُكمل
@@ -323,6 +330,7 @@ export default function EmployeeNew() {
       department: form.department || undefined, position: form.position.trim() || undefined,
       branchId: form.branchId ? Number(form.branchId) : undefined, managerId: form.managerId ? Number(form.managerId) : undefined, hireDate: form.hireDate || undefined,
       payType: form.payType,
+      preferredPayoutMethod: form.preferredPayoutMethod,
       salary: payLocked ? undefined : form.payType === "monthly" ? (form.salary.trim() || undefined) : undefined,
       allowances: payLocked ? undefined : form.payType === "monthly" ? (form.allowances.trim() || "0") : (isEdit ? undefined : "0"),
       // حقول الحزمة **تُحذَف** حين تكون مقفلة: الخادم يفسّر الغياب «لا تُمسّ» ⇒ لا يُرسل
@@ -590,6 +598,11 @@ export default function EmployeeNew() {
           <div className="space-y-1"><Label htmlFor="pt">طريقة الأجر</Label>
             {/* جزءٌ من البصمة الأجرية (يبدّل نموذج الاحتساب كلَّه) ⇒ يتبع قفل الحزمة. */}
             <AppSelect id="pt" disabled={payLocked} value={form.payType} onValueChange={(next) => set({ payType: next as "monthly" | "hourly" })}>{PAY_TYPES.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}</AppSelect>
+          </div>
+          <div className="space-y-1"><Label htmlFor="pref-payout">طريقة صرف الراتب المفضلة</Label>
+            <AppSelect id="pref-payout" value={form.preferredPayoutMethod} onValueChange={(next) => set({ preferredPayoutMethod: next as InboundEnabledPaymentMethod })}>
+              {INBOUND_ENABLED_PAYMENT_METHODS.map((method) => <option key={method} value={method}>{paymentMethodProse(method)}</option>)}
+            </AppSelect>
           </div>
 
           {/*

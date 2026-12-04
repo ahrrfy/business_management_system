@@ -120,17 +120,32 @@ export default function PayrollReport() {
   const totals = {
     runs: rows.length,
     accruedRuns: accruedRows.length,
-    employees: accruedRows.reduce((total, row) => total + Number(row.employeeCount), 0),
-    gross: sum(accruedRows, (row) => row.totalGross),
-    net: sum(accruedRows, (row) => row.totalNet),
+    employees: accruedRows.reduce(
+      (total, row) => total + Number(row.activeEmployeeCount ?? row.employeeCount),
+      0,
+    ),
+    gross: sum(accruedRows, (row) => row.activeTotalGross ?? row.totalGross),
+    net: sum(accruedRows, (row) => row.activeTotalNet ?? row.totalNet),
     netPaid,
-    tax: sum(accruedRows, (row) => row.totalIncomeTax),
-    ssEmployee: sum(accruedRows, (row) => row.totalSocialSecurityEmployee),
-    ssEmployer: sum(accruedRows, (row) => row.totalSocialSecurityEmployer),
-    eos: sum(accruedRows, (row) => row.totalEndOfServiceAccrual),
+    tax: sum(accruedRows, (row) => row.activeTotalIncomeTax ?? row.totalIncomeTax),
+    ssEmployee: sum(
+      accruedRows,
+      (row) => row.activeTotalSocialSecurityEmployee ?? row.totalSocialSecurityEmployee,
+    ),
+    ssEmployer: sum(
+      accruedRows,
+      (row) => row.activeTotalSocialSecurityEmployer ?? row.totalSocialSecurityEmployer,
+    ),
+    eos: sum(
+      accruedRows,
+      (row) => row.activeTotalEndOfServiceAccrual ?? row.totalEndOfServiceAccrual,
+    ),
     advanceDeduction: sum(
       accruedRows,
-      (row) => advanceDeductionByRun.get(Number(row.id)) ?? "0.00",
+      (row) =>
+        advanceDeductionByRun.get(Number(row.id)) ??
+        row.activeTotalAdvanceDeduction ??
+        "0.00",
     ),
   };
   const legalOutstanding = outstanding
@@ -149,15 +164,15 @@ export default function PayrollReport() {
     { header: "الشهر", accessorKey: "period", cell: ({ row }) => <span dir="ltr" className="tabular-nums">{row.original.period}</span> },
     { header: "الحالة", accessorKey: "status", cell: ({ row }) => <span className={`inline-block rounded-full px-2 py-0.5 text-xs ${STATUS_CLS[row.original.status] ?? "bg-muted"}`}>{payrollStatusLabel(row.original.status)}</span> },
     { id: "revision", header: "المراجعة", accessorFn: (row) => Number(row.revisionNo), cell: ({ row }) => <span dir="ltr">R{row.original.revisionNo}</span> },
-    { id: "employees", header: "الموظفون", accessorFn: (row) => Number(row.employeeCount), cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtInt(row.original.employeeCount)}</span> },
-    { id: "gross", header: "الأساسي والمخصصات", accessorFn: (row) => row.totalGross, sortingFn: decimalSort, cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtAr(row.original.totalGross)}</span> },
-    { id: "deductions", header: "الاستقطاعات", accessorFn: (row) => row.totalDeductions, sortingFn: decimalSort, cell: ({ row }) => <span dir="ltr" className="tabular-nums text-money-negative">{fmtAr(row.original.totalDeductions)}</span> },
-    { id: "advanceDeduction", header: "منها سلف", accessorFn: (row) => advanceDeductionByRun.get(Number(row.id)) ?? "0.00", sortingFn: decimalSort, cell: ({ row }) => <span dir="ltr" className="tabular-nums text-money-negative">{fmtAr(advanceDeductionByRun.get(Number(row.original.id)) ?? "0.00")}</span> },
-    { id: "net", header: "صافي الموظفين", accessorFn: (row) => row.totalNet, sortingFn: decimalSort, cell: ({ row }) => <span dir="ltr" className="tabular-nums font-medium">{fmtAr(row.original.totalNet)}</span> },
+    { id: "employees", header: "الموظفون", accessorFn: (row) => Number(row.activeEmployeeCount ?? row.employeeCount), cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtInt(row.original.activeEmployeeCount ?? row.original.employeeCount)}</span> },
+    { id: "gross", header: "الأساسي والمخصصات", accessorFn: (row) => row.activeTotalGross ?? row.totalGross, sortingFn: decimalSort, cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtAr(row.original.activeTotalGross ?? row.original.totalGross)}</span> },
+    { id: "deductions", header: "الاستقطاعات", accessorFn: (row) => row.activeTotalDeductions ?? row.totalDeductions, sortingFn: decimalSort, cell: ({ row }) => <span dir="ltr" className="tabular-nums text-money-negative">{fmtAr(row.original.activeTotalDeductions ?? row.original.totalDeductions)}</span> },
+    { id: "advanceDeduction", header: "منها سلف", accessorFn: (row) => advanceDeductionByRun.get(Number(row.id)) ?? row.activeTotalAdvanceDeduction ?? "0.00", sortingFn: decimalSort, cell: ({ row }) => <span dir="ltr" className="tabular-nums text-money-negative">{fmtAr(advanceDeductionByRun.get(Number(row.original.id)) ?? row.original.activeTotalAdvanceDeduction ?? "0.00")}</span> },
+    { id: "net", header: "صافي الموظفين", accessorFn: (row) => row.activeTotalNet ?? row.totalNet, sortingFn: decimalSort, cell: ({ row }) => <span dir="ltr" className="tabular-nums font-medium">{fmtAr(row.original.activeTotalNet ?? row.original.totalNet)}</span> },
     { id: "netPaid", header: "المدفوع فعلاً", accessorFn: (row) => netPaidByRun.get(Number(row.id)) ?? "0", sortingFn: decimalSort, cell: ({ row }) => <span dir="ltr" className="tabular-nums text-money-positive">{fmtAr(netPaidByRun.get(Number(row.original.id)) ?? "0")}</span> },
-    { id: "tax", header: "ضريبة", accessorFn: (row) => row.totalIncomeTax, sortingFn: decimalSort, cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtAr(row.original.totalIncomeTax)}</span> },
-    { id: "ss", header: "ضمان الشركة", accessorFn: (row) => row.totalSocialSecurityEmployer, sortingFn: decimalSort, cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtAr(row.original.totalSocialSecurityEmployer)}</span> },
-    { id: "eos", header: "نهاية الخدمة", accessorFn: (row) => row.totalEndOfServiceAccrual, sortingFn: decimalSort, cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtAr(row.original.totalEndOfServiceAccrual)}</span> },
+    { id: "tax", header: "ضريبة", accessorFn: (row) => row.activeTotalIncomeTax ?? row.totalIncomeTax, sortingFn: decimalSort, cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtAr(row.original.activeTotalIncomeTax ?? row.original.totalIncomeTax)}</span> },
+    { id: "ss", header: "ضمان الشركة", accessorFn: (row) => row.activeTotalSocialSecurityEmployer ?? row.totalSocialSecurityEmployer, sortingFn: decimalSort, cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtAr(row.original.activeTotalSocialSecurityEmployer ?? row.original.totalSocialSecurityEmployer)}</span> },
+    { id: "eos", header: "نهاية الخدمة", accessorFn: (row) => row.activeTotalEndOfServiceAccrual ?? row.totalEndOfServiceAccrual, sortingFn: decimalSort, cell: ({ row }) => <span dir="ltr" className="tabular-nums">{fmtAr(row.original.activeTotalEndOfServiceAccrual ?? row.original.totalEndOfServiceAccrual)}</span> },
     { header: "تاريخ الاستحقاق", accessorKey: "accrualDate", cell: ({ row }) => <span dir="ltr" className="tabular-nums">{row.original.accrualDate ?? "—"}</span> },
   ], [advanceDeductionByRun, netPaidByRun]);
 
@@ -206,18 +221,18 @@ export default function PayrollReport() {
       status: payrollStatusLabel(row.status),
       revisionNo: Number(row.revisionNo),
       accrualDate: row.accrualDate ?? "",
-      employeeCount: Number(row.employeeCount),
-      gross: toExcelMoney(row.totalGross),
-      overtime: toExcelMoney(row.totalOvertime),
-      commission: toExcelMoney(row.totalCommission),
-      deductions: toExcelMoney(row.totalDeductions),
-      advanceDeduction: toExcelMoney(advanceDeductionByRun.get(Number(row.id))),
-      net: toExcelMoney(row.totalNet),
+      employeeCount: Number(row.activeEmployeeCount ?? row.employeeCount),
+      gross: toExcelMoney(row.activeTotalGross ?? row.totalGross),
+      overtime: toExcelMoney(row.activeTotalOvertime ?? row.totalOvertime),
+      commission: toExcelMoney(row.activeTotalCommission ?? row.totalCommission),
+      deductions: toExcelMoney(row.activeTotalDeductions ?? row.totalDeductions),
+      advanceDeduction: toExcelMoney(advanceDeductionByRun.get(Number(row.id)) ?? row.activeTotalAdvanceDeduction),
+      net: toExcelMoney(row.activeTotalNet ?? row.totalNet),
       netPaid: toExcelMoney(netPaidByRun.get(Number(row.id))),
-      tax: toExcelMoney(row.totalIncomeTax),
-      ssEmployee: toExcelMoney(row.totalSocialSecurityEmployee),
-      ssEmployer: toExcelMoney(row.totalSocialSecurityEmployer),
-      eos: toExcelMoney(row.totalEndOfServiceAccrual),
+      tax: toExcelMoney(row.activeTotalIncomeTax ?? row.totalIncomeTax),
+      ssEmployee: toExcelMoney(row.activeTotalSocialSecurityEmployee ?? row.totalSocialSecurityEmployee),
+      ssEmployer: toExcelMoney(row.activeTotalSocialSecurityEmployer ?? row.totalSocialSecurityEmployer),
+      eos: toExcelMoney(row.activeTotalEndOfServiceAccrual ?? row.totalEndOfServiceAccrual),
       legalPolicyHash: row.legalPolicyHash ?? "",
       approvalSnapshotHash: row.approvalSnapshotHash ?? "",
     }));
@@ -286,10 +301,10 @@ export default function PayrollReport() {
       ],
       rows: rows.map((row) => ({
         period: row.period, status: payrollStatusLabel(row.status), revision: `R${row.revisionNo}`,
-        employees: String(row.employeeCount), gross: fmtAr(row.totalGross), net: fmtAr(row.totalNet),
-        advanceDeduction: fmtAr(advanceDeductionByRun.get(Number(row.id)) ?? "0.00"),
+        employees: String(row.activeEmployeeCount ?? row.employeeCount), gross: fmtAr(row.activeTotalGross ?? row.totalGross), net: fmtAr(row.activeTotalNet ?? row.totalNet),
+        advanceDeduction: fmtAr(advanceDeductionByRun.get(Number(row.id)) ?? row.activeTotalAdvanceDeduction ?? "0.00"),
         netPaid: fmtAr(netPaidByRun.get(Number(row.id)) ?? "0"),
-        tax: fmtAr(row.totalIncomeTax), ss: fmtAr(row.totalSocialSecurityEmployer), eos: fmtAr(row.totalEndOfServiceAccrual), accrual: row.accrualDate ?? "—",
+        tax: fmtAr(row.activeTotalIncomeTax ?? row.totalIncomeTax), ss: fmtAr(row.activeTotalSocialSecurityEmployer ?? row.totalSocialSecurityEmployer), eos: fmtAr(row.activeTotalEndOfServiceAccrual ?? row.totalEndOfServiceAccrual), accrual: row.accrualDate ?? "—",
       })),
       summary: [
         { label: "عدد المسيّرات", value: String(totals.runs) },
@@ -303,10 +318,10 @@ export default function PayrollReport() {
 
   function printFinancialLedger() {
     const outgoing = ledger
-      .filter((row) => ledgerDirection(row) === "صرف")
+      .filter((row) => row.active !== false && ledgerDirection(row) === "صرف")
       .reduce((total, row) => total.plus(D(row.amount).abs()), D(0));
     const returned = ledger
-      .filter((row) => ledgerDirection(row) === "قبض/إعادة")
+      .filter((row) => row.active !== false && ledgerDirection(row) === "قبض/إعادة")
       .reduce((total, row) => total.plus(D(row.amount).abs()), D(0));
     printReportDoc({
       title: "سجل حركة أموال الرواتب والتحويلات",

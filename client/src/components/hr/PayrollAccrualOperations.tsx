@@ -1,17 +1,25 @@
-import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
-import { newClientRequestId } from "@/lib/countQueue";
-import { ImageUploader, type ImageItem } from "@/components/form/ImageUploader";
-import { MoneyInput } from "@/components/form/MoneyInput";
+import { useMemo, useState } from "react";
+import {
+  Check,
+  FilePlus2,
+  Link2,
+  RotateCcw,
+  ShieldCheck,
+  Wallet,
+  X,
+} from "lucide-react";
+import {
+  CreateRemittanceDialog,
+  PayrollFinancialActionDialog,
+  type PayrollFinancialActionTarget,
+} from "@/components/hr/PayrollAccrualActionDialog";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { AppSelect } from "@/components/ui/AppSelect";
+import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { confirm } from "@/lib/confirm";
 import { iqd } from "@/lib/hr/ui";
-import { D, moneyInput, round2 } from "@/lib/money";
+import { D } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import {
   OBLIGATION_KIND_LABEL,
@@ -22,14 +30,8 @@ import {
   type PayrollObligationKind,
 } from "@/lib/payrollAccrual";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
-import { Check, FilePlus2, Link2, RotateCcw, ShieldCheck, Wallet, X } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
 
 type RunDetail = NonNullable<RouterOutputs["payroll"]["get"]>;
-type Remittance = RouterOutputs["payroll"]["remittances"][number];
-type StatutorySummary = RouterOutputs["payroll"]["statutoryObligationSummary"][number];
-type PayrollEvent = RunDetail["accountingEvents"][number];
-type PaymentMethod = "CASH" | "CARD" | "TRANSFER" | "WALLET";
 
 const OBLIGATION_STATUS_LABEL: Record<string, string> = {
   OPEN: "مفتوح",
@@ -75,7 +77,12 @@ export function safeRemittanceDocumentUrl(value: string | null | undefined): str
 function RemittanceDocumentLink({ value }: { value: string | null | undefined }) {
   const safeUrl = safeRemittanceDocumentUrl(value);
   if (!safeUrl) return <span className="text-muted-foreground">مستند غير صالح</span>;
-  return <a className="inline-flex h-8 items-center rounded-md border px-2 text-primary" href={safeUrl} target="_blank" rel="noopener noreferrer" title="فتح المستند المؤيد"><Link2 className="size-3.5" aria-hidden /><span className="sr-only">فتح المستند</span></a>;
+  return (
+    <a className="inline-flex h-8 items-center rounded-md border px-2 text-primary" href={safeUrl} target="_blank" rel="noopener noreferrer" title="فتح المستند المؤيد">
+      <Link2 className="size-3.5" aria-hidden />
+      <span className="sr-only">فتح المستند</span>
+    </a>
+  );
 }
 
 export function PayrollAccrualOperations({
@@ -93,11 +100,7 @@ export function PayrollAccrualOperations({
   const statutorySummaryQ = trpc.payroll.statutoryObligationSummary.useQuery(undefined, { enabled: can("payroll.statutoryObligationSummary") });
   const remittancesQ = trpc.payroll.remittances.useQuery(undefined, { enabled: can("payroll.remittances") });
   const [createRemitOpen, setCreateRemitOpen] = useState(false);
-  const [action, setAction] = useState<{
-    type: "REJECT" | "PAY" | "RETURN" | "RETURN_SALARY";
-    request?: Remittance;
-    event?: PayrollEvent;
-  } | null>(null);
+  const [action, setAction] = useState<PayrollFinancialActionTarget | null>(null);
 
   const branchName = useMemo(
     () => new Map((branchesQ.data ?? []).map((branch) => [Number(branch.id), branch.name])),
@@ -111,6 +114,10 @@ export function PayrollAccrualOperations({
   const eventById = new Map(run.accountingEvents.map((event) => [Number(event.id), event]));
   const salaryPaymentLedger = [...run.employeePaymentSnapshots].sort((a, b) => Number(b.eventId) - Number(a.eventId));
   const currentObligations = run.obligations.filter((row) => Number(row.revisionNo) === Number(run.revisionNo));
+  const salaryNetObs = currentObligations.filter((row) => row.kind === "SALARY_NET" && row.status !== "REVERSED");
+  const settledSalaryCount = salaryNetObs.filter((row) => row.status === "SETTLED" && D(row.remainingAmount).isZero()).length;
+  const remainingSalaryTotal = salaryNetObs.reduce((sum, row) => sum.plus(D(row.remainingAmount)), D(0)).toFixed(2);
+  const isPartiallyPaid = settledSalaryCount > 0 && settledSalaryCount < salaryNetObs.length;
   const globalOpen = (obligationsQ.data ?? []).filter((row) => row.status === "OPEN" || row.status === "PARTIAL");
   const statutoryOpen = globalOpen.filter((row) => row.kind === "INCOME_TAX" || row.kind === "SOCIAL_SECURITY");
   const statutoryByBranch = Array.from(new Set(statutoryOpen.map((row) => Number(row.branchIdSnapshot ?? 0)))).flatMap((branchId) =>
@@ -139,9 +146,16 @@ export function PayrollAccrualOperations({
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader><CardTitle>الاستحقاق المحاسبي والتتبّع</CardTitle></CardHeader>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+          <CardTitle>الاستحقاق المحاسبي والتتبّع</CardTitle>
+          {isPartiallyPaid && (
+            <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium badge-stock-low">
+              مصروف جزئياً: {settledSalaryCount} من {salaryNetObs.length} موظف · المتبقي {iqd(remainingSalaryTotal)} د.ع
+            </span>
+          )}
+        </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
             <AuditField label="تاريخ الاستحقاق" value={run.accrualDate ?? "غير معتمد بعد"} ltr />
             <AuditField label="المراجعة" value={`R${run.revisionNo}`} ltr />
             <AuditField label="بصمة السياسة القانونية" value={shortHash(run.legalPolicyHash)} title={run.legalPolicyHash ?? undefined} ltr />
@@ -151,7 +165,7 @@ export function PayrollAccrualOperations({
             تكلفة الفترة المعترف بها من بنود المسيّر: <strong dir="ltr" className="tabular-nums">{iqd(payrollExpenseFromItems(run.items))} د.ع</strong>.
             الاعتماد يثبت المصروف والالتزامات بلا نقد؛ الصرف والتحويلات اللاحقة تسوّي الالتزامات فقط.
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {summary.map((row) => (
               <div key={row.kind} className="rounded-md border p-3">
                 <div className="text-xs text-muted-foreground">{OBLIGATION_KIND_LABEL[row.kind]}</div>
@@ -204,7 +218,7 @@ export function PayrollAccrualOperations({
                     <td className="p-2 tabular-nums" dir="ltr">{payment.paymentDate ? String(payment.paymentDate).slice(0, 10) : "—"}</td>
                     <td className="p-2 text-center"><Badge status={payment.active ? "SETTLED" : "REVERSED"} /></td>
                     <td className="p-2 tabular-nums" dir="ltr">USER-{event?.createdBy ?? "—"}</td>
-                    <td className="p-2 text-left">{payment.active && event && <Button size="sm" variant="outline" disabled={!owner} onClick={() => setAction({ type: "RETURN_SALARY", event })}><RotateCcw className="size-3.5" /> إعادة الدفعة</Button>}</td>
+                    <td className="p-2 text-left">{payment.active && event && <Button size="sm" variant="outline" disabled={!owner} onClick={() => setAction({ type: "RETURN_SALARY", event, payment })}><RotateCcw className="size-3.5" /> إعادة الدفعة</Button>}</td>
                   </tr>;
                 })}
               </tbody></table>
@@ -236,7 +250,6 @@ export function PayrollAccrualOperations({
               <th className="p-2 text-right">المبلغ</th><th className="p-2 text-center">الحالة</th><th className="p-2 text-left">الإجراء</th>
             </tr></thead><tbody>
               {(remittancesQ.data ?? []).map((request) => {
-                // ⭐ قرار المالك (٣/٩/٢٦): لا اعتماد ثانٍ بعد المالك — مالكٌ نشط يقرّر بنفسه.
                 const independent = owner;
                 const canReturn = owner;
                 return <tr key={request.id} className="border-t">
@@ -333,109 +346,4 @@ export function PayrollRemittanceRequestPanel() {
     </CardContent>
     <CreateRemittanceDialog open={createOpen} onClose={() => setCreateOpen(false)} branches={selectableBranches} obligations={statutoryOpen} onDone={refresh} />
   </Card>;
-}
-
-function CreateRemittanceDialog({
-  open,
-  onClose,
-  branches,
-  obligations,
-  onDone,
-}: {
-  open: boolean;
-  onClose: () => void;
-  branches: RouterOutputs["branches"]["list"];
-  obligations: StatutorySummary[];
-  onDone: () => Promise<void> | void;
-}) {
-  const { can } = useCatalogPeopleOperationAccess();
-  const me = trpc.auth.me.useQuery(undefined, { enabled: open });
-  const [kind, setKind] = useState<"INCOME_TAX" | "SOCIAL_SECURITY">("INCOME_TAX");
-  const [branchId, setBranchId] = useState("");
-  const [amount, setAmount] = useState("");
-  const [authority, setAuthority] = useState("");
-  const [reference, setReference] = useState("");
-  const [documents, setDocuments] = useState<ImageItem[]>([]);
-  const isOwner = me.data?.isOwner === true;
-  const requestId = useRef(newClientRequestId());
-  const create = trpc.payroll.createRemittance.useMutation({
-    onSuccess: async (result) => {
-      const autoApproved = (result as { status?: string }).status === "APPROVED" || isOwner;
-      notify.ok(
-        result.replayed
-          ? "الطلب موجود مسبقا ولم يتكرر"
-          : autoApproved
-            ? "تم انشاء طلب التحويل واعتماده تلقائيا للمالك؛ جاهز للدفع"
-            : "تم انشاء طلب التحويل بانتظار اعتماد مالك نشط",
-      );
-      requestId.current = newClientRequestId();
-      setAmount(""); setAuthority(""); setReference(""); setDocuments([]);
-      onClose(); await onDone();
-    },
-    onError: (error) => notify.err(error),
-  });
-  const selectedBranch = branchId || String(me.data?.branchId ?? branches[0]?.id ?? "");
-  const available = obligations.find((row) =>
-    row.kind === kind && Number(row.branchIdSnapshot) === Number(selectedBranch)
-  )?.remainingAmount ?? "0";
-  const parsedAmount = moneyInput(amount);
-  const valid = !!selectedBranch && !/[.,-]$/.test(amount.trim()) && parsedAmount.gt(0) && parsedAmount.lte(D(available)) && !!authority.trim() && !!reference.trim() && !!documents[0]?.dataUrl;
-
-  return <Dialog open={open} onOpenChange={(value) => !value && onClose()}><DialogContent>
-    <DialogHeader><DialogTitle>طلب تحويل استقطاعات قانونية</DialogTitle></DialogHeader>
-    <div className="space-y-3 py-1">
-      <div><Label htmlFor="remit-kind">نوع الالتزام</Label><AppSelect id="remit-kind" value={kind} onValueChange={(value) => setKind(value as typeof kind)} className="w-full"><option value="INCOME_TAX">ضريبة الدخل</option><option value="SOCIAL_SECURITY">الضمان الاجتماعي</option></AppSelect><p className="mt-1 text-xs text-muted-foreground">المتاح للتخصيص: {iqd(available)} د.ع</p></div>
-      <div><Label htmlFor="remit-branch">فرع الدفع</Label><AppSelect id="remit-branch" value={selectedBranch} onValueChange={setBranchId} className="w-full">{branches.map((branch) => <option key={branch.id} value={String(branch.id)}>{branch.name}</option>)}</AppSelect></div>
-      <div><Label htmlFor="remit-amount">المبلغ (د.ع)</Label><MoneyInput id="remit-amount" value={amount} onChange={setAmount} decimals={2} placeholder="0" ariaLabel="مبلغ التحويل" /></div>
-      <div><Label htmlFor="remit-authority">الجهة المستلمة</Label><Input id="remit-authority" value={authority} onChange={(event) => setAuthority(event.target.value)} maxLength={200} placeholder="الجهة الضريبية أو دائرة الضمان" /></div>
-      <div><Label htmlFor="remit-ref">رقم الكتاب/المطالبة</Label><Input id="remit-ref" value={reference} onChange={(event) => setReference(event.target.value)} maxLength={100} dir="ltr" /></div>
-      <div><Label>المستند المؤيد (إلزامي)</Label><ImageUploader value={documents} onChange={setDocuments} maxItems={1} maxSizeMB={2} singlePrimary={false} hint="صورة كتاب الجهة أو المطالبة الرسمية." /></div>
-      <p className="rounded-md border bg-muted/30 p-2 text-xs text-muted-foreground">{isOwner ? "بصفتك المالك النشط يعتمد طلب التحويل تلقائيا فور الحفظ بلا خروج نقدي حتى تنفذ الدفع." : "انشاء الطلب لا يخرج نقدا. يلزم مالك نشط للاعتماد ثم الدفع."}</p>
-    </div>
-    <DialogFooter><Button variant="outline" onClick={onClose}>إلغاء</Button><Button disabled={!can("payroll.createRemittance") || (!valid || create.isPending)} onClick={() => create.mutate({ kind, payingBranchId: Number(selectedBranch), amount: round2(moneyInput(amount)).toFixed(2), authorityName: authority.trim(), referenceNumber: reference.trim(), supportingDocumentUrl: documents[0]!.dataUrl!, clientRequestId: requestId.current })}>{create.isPending ? "جارٍ الإنشاء…" : "إنشاء الطلب"}</Button></DialogFooter>
-  </DialogContent></Dialog>;
-}
-
-function PayrollFinancialActionDialog({
-  action,
-  onClose,
-  onDone,
-}: {
-  action: { type: "REJECT" | "PAY" | "RETURN" | "RETURN_SALARY"; request?: Remittance; event?: PayrollEvent } | null;
-  onClose: () => void;
-  onDone: () => Promise<void> | void;
-}) {
-  const [reason, setReason] = useState("");
-  const [method, setMethod] = useState<PaymentMethod>("CASH");
-  const [date, setDate] = useState("");
-  const [reference, setReference] = useState("");
-  const done = async (message: string) => { notify.ok(message); setReason(""); setReference(""); setDate(""); onClose(); await onDone(); };
-  const rejected = trpc.payroll.rejectRemittance.useMutation({ onSuccess: () => done("تم رفض الطلب مع حفظ السبب"), onError: (error) => notify.err(error) });
-  const paid = trpc.payroll.payRemittance.useMutation({ onSuccess: () => done("تم دفع التحويل وتخصيصه على الالتزامات"), onError: (error) => notify.err(error) });
-  const returned = trpc.payroll.returnRemittance.useMutation({ onSuccess: () => done("تمت إعادة التحويل وإعادة فتح الالتزامات"), onError: (error) => notify.err(error) });
-  const salaryReturned = trpc.payroll.returnSalaryPayment.useMutation({ onSuccess: () => done("تم إثبات إعادة دفعة الراتب بإيصال قبض وقيد معاكس"), onError: (error) => notify.err(error) });
-  const busy = rejected.isPending || paid.isPending || returned.isPending || salaryReturned.isPending;
-  const nonCash = method !== "CASH";
-  const requiresReason = action?.type === "REJECT" || action?.type === "RETURN" || action?.type === "RETURN_SALARY";
-  const valid = !requiresReason || reason.trim().length >= 5;
-  const paymentValid = action?.type !== "PAY" || !nonCash || (method === "CARD" ? /^\d{4}$/.test(reference.trim()) : !!reference.trim());
-  const title = action?.type === "REJECT" ? "رفض طلب التحويل" : action?.type === "PAY" ? "دفع طلب التحويل" : action?.type === "RETURN" ? "إعادة تحويل مدفوع" : "إعادة دفعة راتب";
-
-  return <Dialog open={!!action} onOpenChange={(value) => !value && onClose()}><DialogContent>
-    <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
-    <div className="space-y-3 py-1">
-      {requiresReason && <div><Label htmlFor="payroll-action-reason">السبب (إلزامي، 5 أحرف على الأقل)</Label><Input id="payroll-action-reason" value={reason} onChange={(event) => setReason(event.target.value)} minLength={5} maxLength={255} /></div>}
-      {action?.type === "PAY" && <div><Label htmlFor="payroll-remit-method">طريقة الدفع</Label><AppSelect id="payroll-remit-method" value={method} onValueChange={(value) => setMethod(value as PaymentMethod)} className="w-full"><option value="CASH">نقداً</option><option value="TRANSFER">تحويل مصرفي</option><option value="CARD">بطاقة/حساب مصرفي</option><option value="WALLET">محفظة دفع</option></AppSelect></div>}
-      {action?.type !== "REJECT" && <div><Label htmlFor="payroll-action-date">تاريخ الحركة الفعلي</Label><Input id="payroll-action-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} dir="ltr" /><p className="mt-1 text-xs text-muted-foreground">فارغ = تاريخ بغداد اليوم.</p></div>}
-      {action?.type !== "REJECT" && <div><Label htmlFor="payroll-action-ref">{action?.type === "PAY" && method === "CARD" ? "آخر أربعة أرقام للبطاقة (إلزامي)" : `مرجع الحركة ${action?.type === "PAY" && nonCash ? "(إلزامي)" : "(اختياري)"}`}</Label><Input id="payroll-action-ref" value={reference} onChange={(event) => setReference(action?.type === "PAY" && method === "CARD" ? event.target.value.replace(/\D/g, "").slice(0, 4) : event.target.value)} inputMode={action?.type === "PAY" && method === "CARD" ? "numeric" : undefined} maxLength={action?.type === "PAY" && method === "CARD" ? 4 : 100} dir="ltr" placeholder={action?.type === "PAY" && method === "CARD" ? "آخر 4 أرقام" : undefined} /></div>}
-      <p className="rounded-md border bg-muted/30 p-2 text-xs text-muted-foreground">الخادم يعيد التحقق من الملكية وفصل الصانع عن المعتمد/الدافع داخل المعاملة الذرية.</p>
-    </div>
-    <DialogFooter><Button variant="outline" onClick={onClose}>إلغاء</Button><Button disabled={!valid || !paymentValid || busy} onClick={() => {
-      if (!action) return;
-      if (action.type === "REJECT" && action.request) rejected.mutate({ id: Number(action.request.id), reason: reason.trim() });
-      if (action.type === "PAY" && action.request) paid.mutate({ requestId: Number(action.request.id), paymentMethod: method, paymentDate: date || null, referenceNumber: reference.trim() || null });
-      if (action.type === "RETURN" && action.request) returned.mutate({ requestId: Number(action.request.id), reason: reason.trim(), returnedAt: date || null, referenceNumber: reference.trim() || null });
-      if (action.type === "RETURN_SALARY" && action.event) salaryReturned.mutate({ accountingEventId: Number(action.event.id), reason: reason.trim(), returnedAt: date || null, referenceNumber: reference.trim() || null });
-    }}>{busy ? "جارٍ التنفيذ…" : "تنفيذ"}</Button></DialogFooter>
-  </DialogContent></Dialog>;
 }

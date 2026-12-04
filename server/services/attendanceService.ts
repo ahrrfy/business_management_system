@@ -5,8 +5,10 @@
  * (employeeId, attendanceDate). المبالغ عبر money.ts (toDbMoney) — لا parseFloat.
  * القراءة hr/READ والكتابة hr/FULL (تُفرض في الموجّه).
  * ========================================================================== */
+import { TRPCError } from "@trpc/server";
 import { and, desc, eq, getTableColumns, gte, inArray, like, lte, or, sql, type SQL } from "drizzle-orm";
 import Decimal from "decimal.js";
+import { appErrorMessage } from "@shared/errors";
 import { WEEK_DAYS, fullEmployeeName } from "@shared/hr";
 import {
   attendanceHoursViolation,
@@ -16,8 +18,15 @@ import {
   stripAttendanceSystemTags,
   type AttendanceSessionInput,
 } from "@shared/attendanceHours";
-import { attendance, employees, hrAttendanceSettings, payrollRuns } from "../../drizzle/schema";
+import {
+  attendance,
+  employeePenalties,
+  employees,
+  hrAttendanceSettings,
+  payrollRuns,
+} from "../../drizzle/schema";
 import { escLike } from "../lib/sqlLike";
+import { canCrossBranches } from "../lib/branchAuthority";
 import { logger } from "../logger";
 import { requireDb, withTx } from "./tx";
 import type { Tx } from "../db";
@@ -25,8 +34,15 @@ import { extractInsertId } from "../lib/insertId";
 import { money, round2, toDbMoney } from "./money";
 import { assertPeriodOpen } from "./periodLockService";
 import { DEFAULT_WORK_SCHEDULE, standardMonthlyHours, type WorkSchedule } from "./hr/attendancePay";
+import { resolveSelfDealingActorTx } from "./hr/selfDealingGuard";
 import { refoldMonthFingerprintAttendance } from "./hrDevices/attendanceFold";
-import type { PayrollWageRow } from "./hr/payrollWageBasis";
+import {
+  projectIntraMonthWageSegmentsTx,
+  resolveEmployeeWageOnDate,
+  type IntraMonthWageSegment,
+  type PayrollWageRow,
+} from "./hr/payrollWageBasis";
+import { periodAccrualDate } from "./payroll/helpers";
 
 /** اسم اليوم العربي من تاريخ "YYYY-MM-DD" (الأحد=0). يُحسب بتقويم UTC ثابت من مكوّنات السلسلة
  *  حتى لا تنزلق التسمية (ومعها سعر الساعة) بمنطقة الخادم الزمنية — تكامل مالي مستقلّ عن TZ. */
@@ -140,7 +156,12 @@ export function projectAttendanceWage(input: {
   const computedRate = round2(money(rateForDay(input.employee, input.date)));
   const storedRate = money(input.storedHourlyRate ?? 0);
   const rate = computedRate.gt(0) ? computedRate : storedRate.gt(0) ? storedRate : computedRate;
-  const paid = input.status === "PRESENT" || input.status === "LATE";
+  const paid =
+    input.status === "PRESENT" ||
+    input.status === "LATE" ||
+    (input.status === "LEAVE" &&
+      input.employee.payType === "hourly" &&
+      money(input.hours ?? 0).gt(0));
   const amount = paid
     ? round2(money(input.hours ?? 0).times(rate)).toDecimalPlaces(0)
     : money(0);
@@ -541,11 +562,15 @@ export async function recomputeMonthRates(
   input: {
     period: string;
     employeeId?: number;
-    actor?: { userId: number; role: string };
+    actor?: { userId: number; role: string; isOwner?: boolean; branchId?: number | null };
     /** عزل الفرع: إعادة التسعير تمسّ صفوفاً ومبالغ ⇒ تُقصَر على فرع الفاعل المُسنَد. */
     scopedBranchId?: number | null;
     skipRunLockCheck?: boolean;
     projectedWages?: ReadonlyMap<number, PayrollWageRow>;
+    wageSegmentsByEmployee?: ReadonlyMap<
+      number,
+      ReadonlyArray<IntraMonthWageSegment<PayrollWageRow>>
+    >;
   },
   existingTx?: Tx,
 ) {
@@ -569,18 +594,32 @@ export async function recomputeMonthRates(
       );
     }
     await assertPeriodOpen(db as unknown as Tx, new Date(`${period}-01`));
-    if (input.actor && input.actor.role !== "admin") {
-      const preConds: SQL[] = [like(attendance.attendanceDate, `${period}%`)];
-      if (input.scopedBranchId != null) preConds.push(eq(employees.branchId, input.scopedBranchId));
-      if (input.employeeId) preConds.push(eq(attendance.employeeId, input.employeeId));
-      const preRows = await db
-        .select({ employeeUserId: employees.userId })
-        .from(attendance)
-        .leftJoin(employees, eq(attendance.employeeId, employees.id))
-        .where(and(...preConds));
-      const own = preRows.some((r) => r.employeeUserId != null && Number(r.employeeUserId) === Number(input.actor!.userId));
-      if (own) {
-        throw new Error("لا تُعِد احتساب أجر نفسك — يلزم أن يُنفّذها مستخدمٌ آخر (فصل المهام).");
+    if (input.actor) {
+      const verifiedActor = await resolveSelfDealingActorTx(
+        db as unknown as Tx,
+        input.actor,
+        { lockShare: false },
+      );
+      if (!verifiedActor.isOwner) {
+        const preConds: SQL[] = [like(attendance.attendanceDate, `${period}%`)];
+        if (input.scopedBranchId != null) preConds.push(eq(employees.branchId, input.scopedBranchId));
+        if (input.employeeId) preConds.push(eq(attendance.employeeId, input.employeeId));
+        const preRows = await db
+          .select({ employeeUserId: employees.userId })
+          .from(attendance)
+          .leftJoin(employees, eq(attendance.employeeId, employees.id))
+          .where(and(...preConds));
+        const own = preRows.some((r) => r.employeeUserId != null && Number(r.employeeUserId) === Number(input.actor!.userId));
+        if (own) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "لا تُعِد احتساب أجر نفسك",
+              why: "مبدأ فصل المهام يحظر على الموظف إعادة تسعير حضوره بنفسه لغير المالك النشط",
+              doThis: "اطلب من مسؤول مخوّل آخر أو من مالك النظام تنفيذ إعادة احتساب الشهر",
+            }),
+          });
+        }
       }
     }
 
@@ -636,6 +675,12 @@ export async function recomputeMonthRates(
   }
 
   const runBody = async (tx: Tx) => {
+    const verifiedActorInTx = input.actor
+      ? await resolveSelfDealingActorTx(tx, input.actor, {
+          lockShare: !existingTx,
+        })
+      : null;
+
     if (!input.skipRunLockCheck) {
       const [run] = await tx
         .select({ id: payrollRuns.id, status: payrollRuns.status })
@@ -686,20 +731,77 @@ export async function recomputeMonthRates(
       .leftJoin(employees, eq(attendance.employeeId, employees.id))
       .where(and(...conds));
 
-    // فصل المهام: صفٌّ واحدٌ يخصّ الفاعل نفسه يُبطل العملية كلَّها (لا تصفيةٌ صامتة).
-    if (input.actor && input.actor.role !== "admin") {
-      const own = rows.some((r) => r.employeeUserId != null && Number(r.employeeUserId) === Number(input.actor!.userId));
+    // فصل المهام ومنع التضارب الذاتي: صفٌّ واحدٌ يخصّ الفاعل نفسه يُبطل العملية كلَّها لغير المالك النشط.
+    if (verifiedActorInTx && !verifiedActorInTx.isOwner) {
+      const own = rows.some(
+        (r) =>
+          r.employeeUserId != null &&
+          Number(r.employeeUserId) === Number(verifiedActorInTx.userId),
+      );
       if (own) {
-        throw new Error("لا تُعِد احتساب أجر نفسك — يلزم أن يُنفّذها مستخدمٌ آخر (فصل المهام).");
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا تُعِد احتساب أجر نفسك",
+            why: "مبدأ فصل المهام يحظر على الموظف إعادة تسعير حضوره بنفسه لغير المالك النشط",
+            doThis: "اطلب من مسؤول مخوّل آخر أو من مالك النظام تنفيذ إعادة احتساب الشهر",
+          }),
+        });
+      }
+    }
+
+    let resolvedWageSegments = input.wageSegmentsByEmployee ?? null;
+    if (!resolvedWageSegments && !input.projectedWages && rows.length > 0) {
+      const distinctEmpIds = Array.from(
+        new Set(rows.map((row) => Number(row.employeeId)).filter((id) => id > 0)),
+      );
+      if (distinctEmpIds.length > 0) {
+        const empRows = await tx
+          .select({
+            id: employees.id,
+            hireDate: employees.hireDate,
+            payType: employees.payType,
+            salary: employees.salary,
+            allowances: employees.allowances,
+            workSchedule: employees.workSchedule,
+            dayRates: employees.dayRates,
+            attendanceExempt: employees.attendanceExempt,
+          })
+          .from(employees)
+          .where(inArray(employees.id, distinctEmpIds));
+        try {
+          const segRes = await projectIntraMonthWageSegmentsTx(
+            tx,
+            empRows,
+            `${period}-01`,
+            periodAccrualDate(period),
+          );
+          resolvedWageSegments = segRes.segmentsByEmployee;
+        } catch {
+          // في حال غياب مرساة تاريخية لعقد مستقبلي على شاشة الحضور المنفردة، تبقى صفوف الحضور على ملف الموظف المخزّن
+          resolvedWageSegments = null;
+        }
       }
     }
 
     let updated = 0;
     for (const stored of rows) {
-      const projected = input.projectedWages?.get(stored.employeeId);
+      const dateStr = toDateStr(stored.attendanceDate);
+      const segWage = resolveEmployeeWageOnDate(
+        resolvedWageSegments?.get(stored.employeeId),
+        dateStr,
+      );
+      const projected = segWage ?? input.projectedWages?.get(stored.employeeId);
       if (input.projectedWages && !projected) continue;
-      const r = projected ? { ...stored, payType: projected.payType, salary: projected.salary, workSchedule: projected.workSchedule, dayRates: projected.dayRates } : stored;
-      const dateStr = toDateStr(r.attendanceDate);
+      const r = projected
+        ? {
+            ...stored,
+            payType: projected.payType,
+            salary: projected.salary,
+            workSchedule: projected.workSchedule,
+            dayRates: projected.dayRates,
+          }
+        : stored;
       let nextHours = money(r.hours ?? 0);
       let nextStatus = r.status ?? "PRESENT";
       let nextNotes = r.notes ?? null;
@@ -791,7 +893,15 @@ export async function recomputeMonthRates(
  */
 export async function healAndRefoldMonthAttendance(
   period: string,
-  opts?: { employeeId?: number; scopedBranchId?: number | null; projectedWages?: ReadonlyMap<number, PayrollWageRow> },
+  opts?: {
+    employeeId?: number;
+    scopedBranchId?: number | null;
+    projectedWages?: ReadonlyMap<number, PayrollWageRow>;
+    wageSegmentsByEmployee?: ReadonlyMap<
+      number,
+      ReadonlyArray<IntraMonthWageSegment<PayrollWageRow>>
+    >;
+  },
 ): Promise<{ period: string; refoldedDays: number; cleanedGhostDays: number; updatedRates: number }> {
   const p = String(period).slice(0, 7);
   const db = requireDb();
@@ -817,6 +927,7 @@ export async function healAndRefoldMonthAttendance(
       scopedBranchId: opts?.scopedBranchId,
       skipRunLockCheck: true,
       projectedWages: opts?.projectedWages,
+      wageSegmentsByEmployee: opts?.wageSegmentsByEmployee,
     });
     updatedRates = rateRes.updated;
   } catch (err) {
@@ -971,7 +1082,7 @@ export interface RecordAttendanceInput {
   needsReview?: boolean;
   reviewReason?: string | null;
   /** فاعل الإدخال اليدوي — لفرض «لا يسجّل أحدٌ ساعات نفسه». الطيّ التلقائي يمرّره null. */
-  actor?: { userId: number; role: string } | null;
+  actor?: { userId: number; role: string; isOwner?: boolean; branchId?: number | null } | null;
   /** عزل الفرع: رقمٌ = يُرفَض موظفُ فرعٍ آخر؛ null/غياب = عبورٌ (أدمن/مالك أو الطيّ التلقائي). */
   scopedBranchId?: number | null;
   /**
@@ -1019,27 +1130,54 @@ function timeToTimestamp(dateStr: string, time?: string | null): Date | null {
  */
 export async function recordAttendance(input: RecordAttendanceInput) {
   return withTx(async (tx) => {
+    const verifiedActor = input.actor
+      ? await resolveSelfDealingActorTx(tx, input.actor)
+      : null;
     const [emp] = await tx.select().from(employees).where(eq(employees.id, input.employeeId)).limit(1);
     if (!emp) throw new Error("الموظف غير موجود");
-    /*
-     * عزل وحفظ الفرع (GAP-07): يدعم النظام تسجيل حضور موظف لتغطية فرع آخر،
-     * ويُسجَّل الحضور بفرع الحضور الفعلي دون رفض عابر للفروع.
-     */
-    const branchId = input.scopedBranchId ?? input.branchId ?? emp.branchId;
-    if (branchId == null) {
-      throw new Error("لا يمكن تسجيل الحضور: لم يتم تحديد فرع الحضور ولا يملك الموظف فرعاً مسنداً");
-    }
     // لا يُسجَّل حضور لموظف منتهي الخدمة (الحضور بعد الإنهاء يولّد أجراً وهمياً عند توليد المسيّر).
     if (emp.employmentStatus === "terminated") {
       throw new Error("لا يمكن تسجيل حضور لموظف منتهي الخدمة");
     }
     /*
-     * فصل مهام على الإدخال اليدوي: ساعاتُ الموظف الساعيّ تتحوّل أجراً مباشرةً
-     * (amount = hours × سعر الساعة)، فتسجيلُ المرء ساعاتِ نفسه مسارُ زيادةِ أجرٍ بفاعلٍ واحد.
-     * الطيّ التلقائي من الجهاز لا يمرّر actor (لا فاعل بشريّ) فلا يتأثّر. admin مُستثنى للتصحيح الإداري.
+     * فصل مهام على الإدخال اليدوي: ساعاتُ الموظف تتحوّل أجراً مباشرةً،
+     * فلا يسجّل أحدٌ حضور نفسه إلا المالك النشط حصراً (isOwner === true).
      */
-    if (input.actor && input.actor.role !== "admin" && emp.userId != null && Number(emp.userId) === Number(input.actor.userId)) {
+    if (
+      verifiedActor &&
+      !verifiedActor.isOwner &&
+      emp.userId != null &&
+      Number(emp.userId) === Number(verifiedActor.userId)
+    ) {
       throw new Error("لا تسجّل حضور نفسك — يلزم أن يُدخِله مستخدمٌ آخر (فصل المهام).");
+    }
+    /*
+     * H-11: في الإدخال اليدوي البشري، يُحظر على غير العابرين للفروع (مديري الفروع المقيّدين بفرعهم)
+     * حقن بصمات أو ساعات يدوية لموظف يتبع فرعاً آخر أو على فرعٍ آخر، بينما يبقى الطيّ التلقائي
+     * وتغطية الفروع المصرّح بها للمركز/المالك قائمين (GAP-07).
+     */
+    if (
+      verifiedActor &&
+      !verifiedActor.isOwner &&
+      !canCrossBranches({
+        role: verifiedActor.role ?? input.actor?.role,
+        isOwner: verifiedActor.isOwner,
+      })
+    ) {
+      const allowedBranchId = input.scopedBranchId ?? verifiedActor.branchId;
+      if (
+        allowedBranchId != null &&
+        ((emp.branchId != null && Number(emp.branchId) !== Number(allowedBranchId)) ||
+          (input.branchId != null && Number(input.branchId) !== Number(allowedBranchId)))
+      ) {
+        throw new Error(
+          "لا يمكن تسجيل حضور يدوي لموظف من فرعٍ آخر خارج نطاق صلاحيتك.",
+        );
+      }
+    }
+    const branchId = input.scopedBranchId ?? input.branchId ?? emp.branchId;
+    if (branchId == null) {
+      throw new Error("لا يمكن تسجيل الحضور: لم يتم تحديد فرع الحضور ولا يملك الموظف فرعاً مسنداً");
     }
     // أي مسيّر قائم يجمّد مصدر الحضور الذي بُنيت منه بنوده. السماح بتعديل الحضور مع مسودة
     // يجعل approveRun يعتمد رقماً قديماً؛ احذف المسودة الأولى قبل التصحيح. المعادة من اعتماد
@@ -1070,6 +1208,38 @@ export async function recordAttendance(input: RecordAttendanceInput) {
 
     let status = input.status ?? "PRESENT";
     const isPaidInitial = status === "PRESENT" || status === "LATE";
+    if (isPaidInitial) {
+      const [activeSuspension] = await tx
+        .select({
+          id: employeePenalties.id,
+          decisionNumber: employeePenalties.decisionNumber,
+          suspensionFrom: employeePenalties.suspensionFrom,
+          suspensionTo: employeePenalties.suspensionTo,
+        })
+        .from(employeePenalties)
+        .where(
+          and(
+            eq(employeePenalties.employeeId, input.employeeId),
+            eq(employeePenalties.penaltyType, "SUSPENSION"),
+            inArray(employeePenalties.status, ["APPROVED", "APPLIED"]),
+            sql`${employeePenalties.suspensionFrom} <= ${input.attendanceDate}`,
+            sql`${employeePenalties.suspensionTo} >= ${input.attendanceDate}`,
+          ),
+        )
+        .for("share")
+        .limit(1);
+      if (activeSuspension) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يمكن تسجيل حضور لموظف موقوف عن العمل",
+            why: `الموظف خاضع لقرار إيقاف مؤقت معتمد (#${activeSuspension.decisionNumber}) للفترة من ${activeSuspension.suspensionFrom} إلى ${activeSuspension.suspensionTo}`,
+            doThis:
+              "انتظر انتهاء فترة الإيقاف أو ألغِ قرار الإيقاف رسمياً قبل تسجيل الحضور",
+          }),
+        });
+      }
+    }
     const sessionsSummary =
       input.sessions && input.sessions.length > 0 ? computeSessionsSummary(input.sessions) : null;
     if (isPaidInitial && sessionsSummary?.violation) {
@@ -1214,7 +1384,11 @@ export async function recordAttendance(input: RecordAttendanceInput) {
 
     let savedId: number;
     if (existing) {
-      if ((input.source ?? "manual") === "fingerprint" && existing.source !== "fingerprint") {
+      if (
+        (input.source ?? "manual") === "fingerprint" &&
+        existing.source !== "fingerprint" &&
+        existing.source !== "leave"
+      ) {
         const [preserved] = await tx.select().from(attendance).where(eq(attendance.id, existing.id)).limit(1);
         return {
           ...preserved,

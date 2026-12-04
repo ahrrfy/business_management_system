@@ -2,7 +2,8 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
-import { cancelAdvance, grantAdvance } from "../advances";
+import { cancelAdvance } from "../advances";
+import { requestAndDisburseEmployeeLoan } from "../employeeLoanService";
 import { approveVoucher, rejectVoucher } from "../voucher/approval";
 import { cancelVoucher } from "../voucher/cancel";
 import { parseSystemPaymentRequest } from "../voucher/create";
@@ -19,25 +20,27 @@ function db() {
 }
 
 async function requestAndApproveAdvance(clientRequestId: string) {
-  const requested = await grantAdvance(
+  const disbursed = await requestAndDisburseEmployeeLoan(
+    { ...FIRST_OWNER, isOwner: true },
     {
       employeeId: 1,
       branchId: 1,
       amount: "100000.00",
       monthlyDeduction: "100000.00",
-      note: "اختبار إلغاء ذري",
+      paymentMethod: "CASH",
+      cashBucket: "DRAWER",
+      reason: "اختبار إلغاء ذري",
       clientRequestId,
     },
-    MAKER,
+    "payroll.advanceGrant",
   );
-  expect(requested.status).toBe("PENDING_APPROVAL");
-  await approveVoucher(Number(requested.receiptId), FIRST_OWNER);
+  expect(disbursed.status).toBe("DISBURSED");
   const [advance] = await db()
     .select()
     .from(s.employeeAdvances)
-    .where(eq(s.employeeAdvances.receiptId, Number(requested.receiptId)));
+    .where(eq(s.employeeAdvances.receiptId, Number(disbursed.receiptId)));
   expect(advance).toMatchObject({ status: "ACTIVE", remaining: "100000.00" });
-  return { receiptId: Number(requested.receiptId), advance: advance! };
+  return { receiptId: Number(disbursed.receiptId), advance: advance! };
 }
 
 async function materializePartialPayrollDeduction(
@@ -81,6 +84,7 @@ beforeEach(async () => {
     "employeeAdvanceRepaymentRequests",
     "terminationAdvanceAllocations",
     "advanceSettlements",
+    "employeeLoanRequests",
     "employeeAdvances",
     "payrollItems",
     "payrollRuns",

@@ -15,16 +15,19 @@ import {
 import type { Tx } from "../../db";
 import { extractInsertId } from "../../lib/insertId";
 import {
-  assertCashOutAvailable,
-  lockCashSourceForUpdate,
-} from "../cash/cashAvailability";
+  employeeMoneyAssetRole,
+  notifyForeignShiftOwnerIfApplicableTx,
+  resolveEmployeeMoneyRailTx,
+} from "../hr/employeeMoneyRail";
 import { baghdadToday } from "../businessDay";
 import { postEntry } from "../ledgerService";
 import { money, round2, toDateStr, toDbMoney } from "../money";
 import { lockFinancialPostingGate } from "../reports/monthCloseGate";
 import { assertPeriodOpen } from "../periodLockService";
+import { openShiftIdTx } from "../shiftService";
 import { requireDb, type Actor, withTx } from "../tx";
 import { autoDecideForActiveOwner } from "../approval/ownerAutoDecision";
+import { computeSignature } from "../voucher/helpers";
 import {
   createPostingIntent,
   creditLine,
@@ -34,6 +37,10 @@ import {
   type PostingSourceComponents,
 } from "../accounting/postingEngine";
 import { payrollHash } from "./helpers";
+import {
+  prelockDraftPayrollRunsForEmployeeTx,
+  recomputeDraftPayrollItemTx,
+} from "./recomputeDraftItem";
 import { assertPayrollActiveOwnerChecker } from "./settlement";
 
 export type AdvanceRepaymentRequestKind = "REPAYMENT" | "RETURN";
@@ -52,7 +59,8 @@ interface PaymentEvidenceInput {
 
 export interface CreateAdvanceRepaymentInput extends PaymentEvidenceInput {
   employeeId: number;
-  branchId: number;
+  branchId?: number | null;
+  targetAdvanceId?: number | null;
   amount: string;
 }
 
@@ -125,16 +133,6 @@ function normalizeEvidence(input: PaymentEvidenceInput) {
   const referenceNumber = input.referenceNumber?.trim().toUpperCase() || null;
   const cardLastFour = input.cardLastFour?.trim() || null;
   if (method === "CASH") {
-    if (input.cashBucket !== "DRAWER" || !Number.isInteger(input.shiftId) || Number(input.shiftId) <= 0) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: appErrorMessage({
-          what: "تعذّر تسجيل سداد السلفة نقداً",
-          why: "السداد النقدي يلزمه درج وردية مفتوحة، والطلب وصل بلا معرّف وردية أو خارج الدرج",
-          doThis: "افتح وردية مبيعات ثمّ اختر «الدرج» في شاشة السداد النقدي وأعد الحفظ",
-        }),
-      });
-    }
     if (referenceNumber || cardLastFour) {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -142,6 +140,38 @@ function normalizeEvidence(input: PaymentEvidenceInput) {
           what: "تعذّر تسجيل سداد السلفة نقداً",
           why: "الطلب النقديّ يحمل مرجع تأكيدٍ إلكترونيّاً أو آخر أربعة أرقامٍ للبطاقة، والنقد يُقبض بلا مرجعٍ إلكترونيّ",
           doThis: "امسح حقلَي المرجع وأرقام البطاقة إذا كان السداد نقداً، أو غيّر طريقة الدفع لغير النقد",
+        }),
+      });
+    }
+    if (input.cashBucket === "TREASURY") {
+      if (input.shiftId != null) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "تعذّر تسجيل سداد السلفة نقداً في الخزينة",
+            why: "السداد النقدي في الخزينة الإدارية لا يرتبط بدرج وردية مفتوحة، والطلب وصل بمعرّف وردية",
+            doThis: "امسح معرّف الوردية عند اختيار «الخزينة»، أو غيّر مصدر النقد إلى «الدرج»",
+          }),
+        });
+      }
+      return {
+        paymentMethod: method,
+        cashBucket: "TREASURY" as const,
+        shiftId: null,
+        referenceNumber: null,
+        cardLastFour: null,
+        transactionDate: transactionDate(input.transactionDate),
+        evidenceNote: evidenceNote(input.evidenceNote),
+        clientRequestId: clientRequestId(input.clientRequestId),
+      };
+    }
+    if (input.cashBucket !== "DRAWER" || !Number.isInteger(input.shiftId) || Number(input.shiftId) <= 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "تعذّر تسجيل سداد السلفة نقداً",
+          why: "السداد النقدي يلزمه درج وردية مفتوحة، والطلب وصل بلا معرّف وردية أو خارج الدرج",
+          doThis: "افتح وردية مبيعات ثمّ اختر «الدرج» في شاشة السداد النقدي وأعد الحفظ",
         }),
       });
     }
@@ -242,6 +272,7 @@ function canonicalPayload(input: {
   requestKind: AdvanceRepaymentRequestKind;
   employeeId: number;
   branchId: number;
+  targetAdvanceId?: number | null;
   originalRequestId: number | null;
   amount: string;
   evidence: ReturnType<typeof normalizeEvidence>;
@@ -252,6 +283,9 @@ function canonicalPayload(input: {
     requestKind: input.requestKind,
     employeeId: input.employeeId,
     branchId: input.branchId,
+    ...(input.targetAdvanceId != null
+      ? { targetAdvanceId: Number(input.targetAdvanceId) }
+      : {}),
     originalRequestId: input.originalRequestId,
     amount: input.amount,
     paymentMethod: input.evidence.paymentMethod,
@@ -265,12 +299,47 @@ function canonicalPayload(input: {
   };
 }
 
+function resolveEligibleRepaymentAdvances<
+  T extends { id: number | string; sourceType: string; remaining: string },
+>(allActiveAdvances: T[], targetAdvanceId: number | null): T[] {
+  if (targetAdvanceId != null) {
+    const targeted = allActiveAdvances.find(
+      (adv) => Number(adv.id) === targetAdvanceId,
+    );
+    if (!targeted) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "السلفة المستهدفة غير متاحة للسداد",
+          why: "السلفة المحددة غير نشطة أو لا تتبع هذا الموظف والفرع",
+          doThis: "اختر سلفة أو قرضاً نشطاً من قائمة ذمم الموظف ثم أعد المحاولة",
+        }),
+      });
+    }
+    if (targeted.sourceType === "LEGACY_UNCLASSIFIED") {
+      return [targeted];
+    }
+    return [
+      targeted,
+      ...allActiveAdvances.filter(
+        (adv) =>
+          Number(adv.id) !== targetAdvanceId &&
+          adv.sourceType !== "LEGACY_UNCLASSIFIED",
+      ),
+    ];
+  }
+  return allActiveAdvances.filter(
+    (adv) => adv.sourceType !== "LEGACY_UNCLASSIFIED",
+  );
+}
+
 async function createRequestTx(
   tx: Tx,
   input: {
     requestKind: AdvanceRepaymentRequestKind;
     employeeId: number;
     branchId: number;
+    targetAdvanceId?: number | null;
     originalRequestId: number | null;
     amount: string;
     evidence: ReturnType<typeof normalizeEvidence>;
@@ -345,6 +414,7 @@ async function createRequestTx(
       requestKind: input.requestKind,
       employeeId: input.employeeId,
       branchId: input.branchId,
+      targetAdvanceId: input.targetAdvanceId ?? null,
       originalRequestId: input.originalRequestId,
       amount: normalizedAmount,
       ...input.evidence,
@@ -376,9 +446,38 @@ async function createRequestTx(
 }
 
 export async function createAdvanceRepaymentRequest(input: CreateAdvanceRepaymentInput, actor: Actor) {
-  const evidence = normalizeEvidence(input);
   const result = await withTx(async (tx) => {
-    const amount = round2(money(input.amount));
+    let effectiveBranchId = input.branchId != null ? Number(input.branchId) : null;
+    if (effectiveBranchId == null) {
+      const [empRow] = await tx
+        .select({ branchId: employees.branchId })
+        .from(employees)
+        .where(eq(employees.id, input.employeeId))
+        .limit(1);
+      if (!empRow || empRow.branchId == null) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: appErrorMessage({
+            what: "تعذّر تسجيل سداد السلفة",
+            why: "الموظف المطلوب غير موجود أو غير مسند إلى فرع صالح",
+            doThis: "اختر موظفاً صالحاً ثم أعد المحاولة",
+          }),
+        });
+      }
+      effectiveBranchId = Number(empRow.branchId);
+    }
+    const resolvedInput = {
+      ...input,
+      branchId: effectiveBranchId,
+      shiftId:
+        input.paymentMethod === "CASH" &&
+        input.cashBucket === "DRAWER" &&
+        input.shiftId == null
+          ? await openShiftIdTx(tx, actor.userId, effectiveBranchId)
+          : input.shiftId,
+    };
+    const evidence = normalizeEvidence(resolvedInput);
+    const amount = round2(money(resolvedInput.amount));
     if (!amount.isFinite() || amount.lte(0)) {
       throw new TRPCError({
       code: "BAD_REQUEST",
@@ -389,6 +488,10 @@ export async function createAdvanceRepaymentRequest(input: CreateAdvanceRepaymen
       }),
     });
     }
+    const targetAdvanceId =
+      resolvedInput.targetAdvanceId != null
+        ? Number(resolvedInput.targetAdvanceId)
+        : null;
     const [replayCandidate] = await tx
       .select({ id: employeeAdvanceRepaymentRequests.id })
       .from(employeeAdvanceRepaymentRequests)
@@ -397,8 +500,9 @@ export async function createAdvanceRepaymentRequest(input: CreateAdvanceRepaymen
     if (replayCandidate) {
       return createRequestTx(tx, {
         requestKind: "REPAYMENT",
-        employeeId: input.employeeId,
-        branchId: input.branchId,
+        employeeId: resolvedInput.employeeId,
+        branchId: resolvedInput.branchId,
+        targetAdvanceId,
         originalRequestId: null,
         amount: toDbMoney(amount),
         evidence,
@@ -406,31 +510,56 @@ export async function createAdvanceRepaymentRequest(input: CreateAdvanceRepaymen
     }
     await lockFinancialPostingGate(tx);
     await assertPeriodOpen(tx, new Date(`${evidence.transactionDate}T12:00:00.000Z`));
+    await tx
+      .select({ id: employees.id })
+      .from(employees)
+      .where(eq(employees.id, resolvedInput.employeeId))
+      .for("share")
+      .limit(1);
     {
       const advances = await tx
-        .select({ remaining: employeeAdvances.remaining })
+        .select({
+          id: employeeAdvances.id,
+          sourceType: employeeAdvances.sourceType,
+          remaining: employeeAdvances.remaining,
+        })
         .from(employeeAdvances)
         .where(and(
-          eq(employeeAdvances.employeeId, input.employeeId),
-          eq(employeeAdvances.branchId, input.branchId),
+          eq(employeeAdvances.employeeId, resolvedInput.employeeId),
+          eq(employeeAdvances.branchId, resolvedInput.branchId),
           eq(employeeAdvances.status, "ACTIVE"),
-        ));
-      const outstanding = advances.reduce((sum, row) => sum.plus(money(row.remaining)), money(0));
+        ))
+        .orderBy(asc(employeeAdvances.id));
+      const eligible = resolveEligibleRepaymentAdvances(
+        advances,
+        targetAdvanceId,
+      );
+      const outstanding = eligible.reduce(
+        (sum, row) => sum.plus(money(row.remaining)),
+        money(0),
+      );
       if (outstanding.lt(amount)) {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: appErrorMessage({
             what: "تعذّر تسجيل سداد السلفة",
-            why: "المبلغ المُرسَل أكبر من إجمالي الرصيد المتبقّي لسلف الموظّف النشطة في فرعه",
-            doThis: "افتح شاشة سلف الموظّف وتحقّق من الرصيد الفعليّ، ثمّ قسّم السداد أو خفّض المبلغ ليطابق الرصيد",
+            why:
+              targetAdvanceId == null && advances.length > eligible.length
+                ? "التوزيع التلقائي يستثني الذمم التاريخية غير المصنفة، والمبلغ يفوق رصيد السلف والقروض المصنّفة النشطة"
+                : "المبلغ المُرسَل أكبر من إجمالي الرصيد المتبقّي القابل للسداد في فرع الموظّف",
+            doThis:
+              targetAdvanceId == null && advances.length > eligible.length
+                ? "حدّد السلفة التاريخية صراحةً عبر خيار الاستهداف أو طابق مصدرها أولاً"
+                : "افتح شاشة سلف الموظّف وتحقّق من الرصيد الفعليّ، ثمّ خفّض المبلغ ليطابق الرصيد",
           }),
         });
       }
     }
     return createRequestTx(tx, {
       requestKind: "REPAYMENT",
-      employeeId: input.employeeId,
-      branchId: input.branchId,
+      employeeId: resolvedInput.employeeId,
+      branchId: resolvedInput.branchId,
+      targetAdvanceId,
       originalRequestId: null,
       amount: toDbMoney(amount),
       evidence,
@@ -445,7 +574,6 @@ export async function createAdvanceRepaymentRequest(input: CreateAdvanceRepaymen
 }
 
 export async function createAdvanceRepaymentReturnRequest(input: CreateAdvanceRepaymentReturnInput, actor: Actor) {
-  const evidence = normalizeEvidence(input);
   const result = await withTx(async (tx) => {
     await lockFinancialPostingGate(tx);
     const [original] = await tx
@@ -464,6 +592,20 @@ export async function createAdvanceRepaymentReturnRequest(input: CreateAdvanceRe
         }),
       });
     }
+    const resolvedInput: CreateAdvanceRepaymentReturnInput =
+      input.paymentMethod === "CASH" &&
+      input.cashBucket === "DRAWER" &&
+      input.shiftId == null
+        ? {
+            ...input,
+            shiftId: await openShiftIdTx(
+              tx,
+              actor.userId,
+              Number(original.branchId),
+            ),
+          }
+        : input;
+    const evidence = normalizeEvidence(resolvedInput);
     const requestInput = {
       requestKind: "RETURN" as const,
       employeeId: Number(original.employeeId),
@@ -512,19 +654,21 @@ export async function createAdvanceRepaymentReturnRequest(input: CreateAdvanceRe
   return approved ? { ...result, status: "APPROVED" as const } : result;
 }
 
-function paymentAssetRole(method: AdvanceRepaymentPaymentMethod): Extract<AccountRole, "CASH" | "CARD_BANK" | "PAYMENT_WALLET"> {
-  if (method === "CASH") return "CASH";
-  if (method === "WALLET") return "PAYMENT_WALLET";
-  return "CARD_BANK";
+function paymentAssetRole(
+  method: AdvanceRepaymentPaymentMethod,
+  cashBucket?: "DRAWER" | "TREASURY" | null,
+): Extract<AccountRole, "CASH" | "TREASURY_CASH" | "CARD_BANK" | "PAYMENT_WALLET"> {
+  return employeeMoneyAssetRole(method, cashBucket ?? null);
 }
 
 export function advanceRepaymentPosting(input: {
   requestKind: AdvanceRepaymentRequestKind;
   paymentMethod: AdvanceRepaymentPaymentMethod;
+  cashBucket?: "DRAWER" | "TREASURY" | null;
   amount: string;
 }) {
   const amount = money(input.amount);
-  const asset = paymentAssetRole(input.paymentMethod);
+  const asset = paymentAssetRole(input.paymentMethod, input.cashBucket);
   const repayment = input.requestKind === "REPAYMENT";
   const profile: PostingProfile = repayment
     ? "PAYMENT_IN_EMPLOYEE_ADVANCE_REPAYMENT"
@@ -553,12 +697,14 @@ async function materializeReceiptAndEntry(
 ) {
   const incoming = request.requestKind === "REPAYMENT";
   const movementDate = toDateStr(request.transactionDate);
+  const voucherNumber = `ADVREP-${incoming ? "IN" : "OUT"}-${request.id}`;
+  const normalizedAmount = toDbMoney(money(request.amount));
   const receiptResult = await tx.insert(receipts).values({
     branchId: Number(request.branchId),
     shiftId: request.shiftId == null ? null : Number(request.shiftId),
     cashBucket: request.cashBucket,
     direction: incoming ? "IN" : "OUT",
-    amount: request.amount,
+    amount: normalizedAmount,
     paymentMethod: request.paymentMethod,
     referenceNumber: request.referenceNumber,
     cardLastFour: request.cardLastFour,
@@ -566,7 +712,7 @@ async function materializeReceiptAndEntry(
     approvalStatus: "APPROVED",
     approvedBy: actor.userId,
     approvedAt: new Date(),
-    voucherNumber: `ADVREP-${incoming ? "IN" : "OUT"}-${request.id}`,
+    voucherNumber,
     partyType: "OTHER",
     partyId: null,
     counterpartyName: employeeName,
@@ -584,6 +730,22 @@ async function materializeReceiptAndEntry(
     createdBy: actor.userId,
   });
   const receiptId = extractInsertId(receiptResult);
+  const signatureHash = computeSignature({
+    id: receiptId,
+    amount: normalizedAmount,
+    partyType: "OTHER",
+    partyId: null,
+    paymentMethod: request.paymentMethod,
+    voucherDate: movementDate,
+    voucherNumber,
+    createdBy: actor.userId,
+    approvedBy: actor.userId,
+    branchId: Number(request.branchId),
+  });
+  await tx
+    .update(receipts)
+    .set({ signatureHash })
+    .where(eq(receipts.id, receiptId));
   const posting = advanceRepaymentPosting(request);
   const sourceKey = `ADVREP:ENTRY:${request.id}`;
   const occurredAt = new Date(`${movementDate}T12:00:00.000Z`);
@@ -678,19 +840,46 @@ export async function approveAdvanceRepaymentRequest(id: number, actor: Actor) {
       }
       return { ...approved, replayed: true };
     }
-    if (preview.paymentMethod === "CASH") {
-      await lockCashSourceForUpdate(tx, {
+    const rail = await resolveEmployeeMoneyRailTx(
+      tx,
+      actor,
+      {
+        direction: preview.requestKind === "REPAYMENT" ? "IN" : "OUT",
         branchId: Number(preview.branchId),
-        cashBucket: "DRAWER",
-        shiftId: Number(preview.shiftId),
-      });
-    }
+        amount: preview.amount,
+        paymentMethod: preview.paymentMethod,
+        cashBucket: preview.cashBucket,
+        shiftId: preview.shiftId == null ? null : Number(preview.shiftId),
+        referenceNumber: preview.referenceNumber,
+        cardLastFour: preview.cardLastFour,
+        allowAnyOpenBranchShiftForOwner: true,
+        makerUserIds: forbiddenReviewers,
+        operation:
+          preview.requestKind === "REPAYMENT"
+            ? "قبض سداد سلفة الموظف"
+            : "إعادة سداد سلفة الموظف",
+        deferLiveCashCheck: true,
+      },
+    );
     await assertPayrollActiveOwnerChecker(
       tx,
       actor,
       forbiddenReviewers,
       "اعتماد سداد السلفة",
     );
+    // Global Lock Order: 1. monthCloseSequence -> 2. Cash Source -> 3. users -> 4. employees FOR UPDATE -> 6. draft payroll -> 7. HR Sub-ledgers
+    const [employee] = await tx
+      .select({
+        firstName: employees.firstName,
+        fatherName: employees.fatherName,
+        grandfatherName: employees.grandfatherName,
+        lastName: employees.lastName,
+      })
+      .from(employees)
+      .where(eq(employees.id, Number(preview.employeeId)))
+      .for("update")
+      .limit(1);
+    await prelockDraftPayrollRunsForEmployeeTx(tx, Number(preview.employeeId));
     const [request] = await tx
       .select()
       .from(employeeAdvanceRepaymentRequests)
@@ -730,17 +919,6 @@ export async function approveAdvanceRepaymentRequest(id: number, actor: Actor) {
         }),
       });
     }
-    const [employee] = await tx
-      .select({
-        firstName: employees.firstName,
-        fatherName: employees.fatherName,
-        grandfatherName: employees.grandfatherName,
-        lastName: employees.lastName,
-      })
-      .from(employees)
-      .where(eq(employees.id, Number(request.employeeId)))
-      .for("share")
-      .limit(1);
     if (!employee)
       throw new TRPCError({
         code: "CONFLICT",
@@ -753,6 +931,7 @@ export async function approveAdvanceRepaymentRequest(id: number, actor: Actor) {
     const employeeName = fullEmployeeName(employee) || `موظف #${request.employeeId}`;
 
     let applyAdvances: Array<typeof employeeAdvances.$inferSelect> = [];
+    let orderedApplyAdvances: Array<typeof employeeAdvances.$inferSelect> = [];
     let reverseAllocations: Array<typeof employeeAdvanceRepaymentAllocations.$inferSelect> = [];
     let originalReceiptId: number | null = null;
     if (request.requestKind === "REPAYMENT") {
@@ -766,17 +945,25 @@ export async function approveAdvanceRepaymentRequest(id: number, actor: Actor) {
         ))
         .orderBy(asc(employeeAdvances.id))
         .for("update");
-      const outstanding = applyAdvances.reduce((sum, row) => sum.plus(money(row.remaining)), money(0));
+      orderedApplyAdvances = resolveEligibleRepaymentAdvances(
+        applyAdvances,
+        request.targetAdvanceId != null ? Number(request.targetAdvanceId) : null,
+      );
+      const outstanding = orderedApplyAdvances.reduce(
+        (sum, row) => sum.plus(money(row.remaining)),
+        money(0),
+      );
       if (outstanding.lt(money(request.amount))) {
         throw new TRPCError({
           code: "CONFLICT",
           message: appErrorMessage({
             what: "تعذّر اعتماد طلب سداد السلفة",
-            why: "الرصيد المتبقّي لسلف الموظّف تراجع بعد إنشاء الطلب فصار أقلّ من المبلغ المطلوب سداده",
+            why: "الرصيد المتبقّي لسلف الموظّف القابلة للسداد تراجع بعد إنشاء الطلب فصار أقلّ من المبلغ المطلوب سداده",
             doThis: "ارفض هذا الطلب وأنشئ طلباً جديداً بالرصيد الحاليّ من شاشة سداد السلف",
           }),
         });
       }
+      await rail.assertCashOutReadyTx(request.amount);
     } else {
       const [original] = await tx
         .select()
@@ -891,21 +1078,13 @@ export async function approveAdvanceRepaymentRequest(id: number, actor: Actor) {
           }),
         });
       }
-      if (request.paymentMethod === "CASH") {
-        await assertCashOutAvailable(tx, {
-          branchId: Number(request.branchId),
-          cashBucket: "DRAWER",
-          shiftId: Number(request.shiftId),
-          amount: request.amount,
-          operation: "إعادة سداد سلفة الموظف",
-        });
-      }
+      await rail.assertCashOutReadyTx(request.amount);
     }
 
     const materialized = await materializeReceiptAndEntry(tx, request, employeeName, actor);
     if (request.requestKind === "REPAYMENT") {
       let left = money(request.amount);
-      for (const advance of applyAdvances) {
+      for (const advance of orderedApplyAdvances) {
         if (left.lte(0)) break;
         const before = money(advance.remaining);
         if (before.lte(0)) continue;
@@ -987,6 +1166,16 @@ export async function approveAdvanceRepaymentRequest(id: number, actor: Actor) {
       reviewedBy: actor.userId,
       reviewedAt,
     }).where(eq(employeeAdvanceRepaymentRequests.id, Number(request.id)));
+
+    await notifyForeignShiftOwnerIfApplicableTx(tx, rail, {
+      actorUserId: actor.userId,
+      summary: `${request.requestKind === "REPAYMENT" ? "قبض سداد سلفة" : "إعادة سداد سلفة"} للموظف «${employeeName}» (طلب #${request.id})`,
+    });
+
+    await recomputeDraftPayrollItemTx(tx, {
+      employeeId: Number(request.employeeId),
+    });
+
     return {
       ...request,
       status: "APPROVED" as const,
@@ -1116,6 +1305,7 @@ export async function listAdvanceRepaymentRequests(filters?: AdvanceRepaymentFil
       status: employeeAdvanceRepaymentRequests.status,
       employeeId: employeeAdvanceRepaymentRequests.employeeId,
       branchId: employeeAdvanceRepaymentRequests.branchId,
+      targetAdvanceId: employeeAdvanceRepaymentRequests.targetAdvanceId,
       originalRequestId: employeeAdvanceRepaymentRequests.originalRequestId,
       amount: employeeAdvanceRepaymentRequests.amount,
       paymentMethod: employeeAdvanceRepaymentRequests.paymentMethod,

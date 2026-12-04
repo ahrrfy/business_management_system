@@ -76,6 +76,7 @@ const employeeInput = z.object({
   branchId: z.number().int().positive().nullish(),
   managerId: z.number().int().positive().nullish(), applicantId: z.number().int().positive().nullish(),
   payType: z.enum(PAY_TYPE_KEYS).default("monthly"),
+  preferredPayoutMethod: z.enum(["CASH", "CARD", "TRANSFER", "WALLET"]).optional(),
   salary: moneyStrOpt,
   allowances: moneyStrOpt,
   dayRates: z.record(z.string(), z.number()).nullish(),
@@ -266,7 +267,7 @@ export const employeeRouter = router({
         const e = await svc.updateEmployee(
           id,
           { ...rest, branchId } as svc.EmployeeInput,
-          { userId: ctx.user.id, role: ctx.user.role },
+          { userId: ctx.user.id, role: ctx.user.role, isOwner: ctx.user.isOwner === true },
           scope,
         );
         // تغيير الأجر يُسجَّل ببصمته كاملةً (قبل/بعد) لا بالاسم وحده — وإلا صار تغييرُ أجرٍ

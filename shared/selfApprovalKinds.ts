@@ -21,7 +21,14 @@ export type SelfApprovalKind =
   | "advanceRepayment"
   | "advanceRepaymentReturn"
   | "payrollRemittanceApproval"
-  | "payrollRemittancePayment";
+  | "payrollRemittancePayment"
+  | "hrContractApproval"
+  | "hrPromotionApproval"
+  | "hrPenaltyApproval"
+  | "hrSpotBonusApproval"
+  | "hrLoanApproval"
+  | "hrTransferApproval"
+  | "hrTerminationRecognition";
 
 export const SELF_APPROVAL_KIND_LABEL_AR: Record<SelfApprovalKind, string> = {
   voucher: "سند مالي",
@@ -41,4 +48,11 @@ export const SELF_APPROVAL_KIND_LABEL_AR: Record<SelfApprovalKind, string> = {
   advanceRepaymentReturn: "إرجاع تقسيط سلفة",
   payrollRemittanceApproval: "اعتماد تحويل استقطاعات",
   payrollRemittancePayment: "دفع تحويل استقطاعات",
+  hrContractApproval: "اعتماد عقد عمل",
+  hrPromotionApproval: "اعتماد ترقية موظف",
+  hrPenaltyApproval: "اعتماد عقوبة موظف",
+  hrSpotBonusApproval: "اعتماد مكافأة فورية",
+  hrLoanApproval: "اعتماد طلب سلفة",
+  hrTransferApproval: "اعتماد نقل موظف",
+  hrTerminationRecognition: "إثبات إنهاء خدمة",
 };

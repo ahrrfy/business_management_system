@@ -306,7 +306,7 @@ async function plan() {
       tierMode: "AMOUNT_SLAB",
       tiers: [{ threshold: "0", ratePct: "10", fixedBonus: "0" }],
     },
-    manager,
+    approver,
   );
   await assignPlan({ employeeId: 1, planId, effectiveFrom: PERIOD }, manager);
 }

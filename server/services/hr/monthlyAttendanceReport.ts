@@ -8,24 +8,27 @@
  * عن الكشف الفرديّ ولا عن المسيّر. قراءة صرفة لا تكتب شيئاً.
  * معالجة GAP-23: استعلامات جماعية (Bulk Queries) تلغي مشكلة N+1 بالكامل.
  * ========================================================================== */
-import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import {
   attendance,
   branches,
   employees,
   hrAttendanceSettings,
   leaveRequests,
+  payrollAccountingEvents,
   payrollItems,
   payrollRuns,
 } from "../../../drizzle/schema";
 import { baghdadTodayYmd, fullEmployeeName } from "@shared/hr";
 import { hasUnclosedAttendancePunch } from "@shared/attendanceHours";
+import { projectAttendanceWage } from "../attendanceService";
 import { money, round2 } from "../money";
 import { requireDb } from "../tx";
 import {
   computeAttendancePay,
   daysBetween,
   DEFAULT_WORK_SCHEDULE,
+  hoursForDay,
   type WorkSchedule,
 } from "./attendancePay";
 import type { StatementDueBasis } from "./employeeStatement";
@@ -181,6 +184,7 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
     .where(
       and(
         inArray(leaveRequests.employeeId, employeeIds),
+        ne(leaveRequests.leaveType, "LEAVE_ENCASHMENT"),
         eq(leaveRequests.status, "approved"),
         sql`${leaveRequests.fromDate} <= ${monthEnd} AND ${leaveRequests.toDate} >= ${monthStart}`,
       ),
@@ -197,18 +201,32 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
     .where(and(eq(payrollRuns.period, p), inArray(payrollRuns.status, ["approved", "paid"])))
     .limit(1);
 
-  // استعلام 6: بنود المسيّر للشهر إن وجد
+  // استعلام 6: بنود المسيّر الفعّالة (مراجعة الرأس الحالية غير المعكوسة) للشهر إن وجد
   const allItems = run
     ? await db
         .select({
+          id: payrollItems.id,
           employeeId: payrollItems.employeeId,
           revisionNo: payrollItems.revisionNo,
           gross: payrollItems.gross,
           overtime: payrollItems.overtime,
         })
         .from(payrollItems)
-        .where(and(eq(payrollItems.runId, Number(run.id)), inArray(payrollItems.employeeId, employeeIds)))
-        .orderBy(desc(payrollItems.revisionNo))
+        .where(
+          and(
+            eq(payrollItems.runId, Number(run.id)),
+            eq(payrollItems.revisionNo, Number(run.revisionNo)),
+            inArray(payrollItems.employeeId, employeeIds),
+            sql`NOT EXISTS (
+              SELECT 1 FROM ${payrollAccountingEvents} rev
+              WHERE rev.\`runId\` = ${payrollItems.runId}
+                AND rev.\`revisionNo\` = ${payrollItems.revisionNo}
+                AND rev.\`payrollAccountingEventKind\` = 'ACCRUAL_REVERSAL'
+                AND rev.\`sourceKey\` = CONCAT('PAYROLL:ACCRUAL-REV:', ${payrollItems.runId}, ':', ${payrollItems.revisionNo}, ':', ${payrollItems.id})
+            )`,
+          ),
+        )
+        .orderBy(payrollItems.id)
     : [];
 
   // الفهرسة في الذاكرة (In-Memory Indexing)
@@ -229,13 +247,7 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
   const itemsByEmp = new Map<number, (typeof allItems)[number]>();
   if (run) {
     for (const it of allItems) {
-      const eid = Number(it.employeeId);
-      const existing = itemsByEmp.get(eid);
-      if (!existing) {
-        itemsByEmp.set(eid, it);
-      } else if (Number(it.revisionNo) === Number(run.revisionNo)) {
-        itemsByEmp.set(eid, it);
-      }
+      itemsByEmp.set(Number(it.employeeId), it);
     }
   }
 
@@ -278,15 +290,24 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
     const attendedHoursByDate = new Map<string, ReturnType<typeof money>>();
     const openDates = new Set<string>();
     const manualLeaveDates = new Set<string>();
+    const creditedHourlyDates = new Set<string>();
+    const leaveRowAmountsByDate = new Map<string, ReturnType<typeof money>>();
     const meta = new Map<string, (typeof empAtt)[number]>();
 
     for (const r of empAtt) {
       const d = String(r.date).slice(0, 10);
       meta.set(d, r);
       if (r.status === "LEAVE") {
-        manualLeaveDates.add(d);
+        const isZeroLeavePlaceholder = r.source === "leave" && money(r.hours ?? 0).lte(0);
+        if (!isZeroLeavePlaceholder) {
+          manualLeaveDates.add(d);
+        }
+        if (money(r.hours ?? 0).gt(0) && money(r.amount ?? 0).gt(0)) {
+          leaveRowAmountsByDate.set(d, money(r.amount ?? 0));
+        }
       }
       if (r.status === "PRESENT" || r.status === "LATE") {
+        creditedHourlyDates.add(d);
         attendedHoursByDate.set(d, money(r.hours ?? 0));
         actualPaid = actualPaid.plus(money(r.amount ?? 0));
         if (hasUnclosedAttendancePunch(r)) openDates.add(d);
@@ -299,6 +320,30 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
     const unpaidLeaveDates = expand(unpaidSpans, employmentStart, employmentEnd);
     for (const d of Array.from(manualLeaveDates)) {
       if (!unpaidLeaveDates.has(d)) paidLeaveDates.add(d);
+    }
+    if (emp.payType === "hourly") {
+      for (const [d, amt] of Array.from(leaveRowAmountsByDate.entries())) {
+        if (unpaidLeaveDates.has(d) || creditedHourlyDates.has(d)) continue;
+        if (d < employmentStart || d > employmentEnd) continue;
+        if (asOfDate && d > asOfDate) continue;
+        actualPaid = actualPaid.plus(amt);
+        creditedHourlyDates.add(d);
+      }
+      for (const d of Array.from(paidLeaveDates).sort()) {
+        if (unpaidLeaveDates.has(d) || creditedHourlyDates.has(d)) continue;
+        if (asOfDate && d > asOfDate) continue;
+        const schedHrs = hoursForDay(schedule, d);
+        if (schedHrs.lte(0)) continue;
+        const projected = projectAttendanceWage({
+          employee: emp,
+          date: d,
+          hours: schedHrs,
+          storedHourlyRate: null,
+          status: "LEAVE",
+        });
+        actualPaid = actualPaid.plus(projected.amount);
+        creditedHourlyDates.add(d);
+      }
     }
 
     const dayRates =

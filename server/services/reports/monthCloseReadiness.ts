@@ -34,11 +34,16 @@ import {
   commissionRuns,
   cashDailyReconciliations,
   employeeAdvanceRepaymentRequests,
+  employeeLoanRequests,
+  employeePenalties,
+  employeeSpotBonuses,
   employeeTerminations,
   employees,
   journalEntries,
   payrollAccountingEvents,
   payrollItems,
+  payrollObligations,
+  payrollRemittanceRequests,
   payrollRuns,
   receipts,
   sadaqahInvoiceAllocations,
@@ -843,6 +848,131 @@ export async function getMonthCloseReadiness(
     cutoffDate: to,
   });
 
+  const upperExclusive = baghdadMonthUpperExclusive(to);
+  const unappliedSpotBonusWhere = withBranch(
+    and(
+      eq(employeeSpotBonuses.status, "APPROVED"),
+      or(
+        and(
+          eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+          sql`NOT EXISTS (
+            SELECT 1 FROM payrollRuns pr_b
+            WHERE pr_b.id = ${employeeSpotBonuses.payrollRunId}
+              AND pr_b.payrollStatus IN ('approved', 'paid')
+          )`,
+          or(
+            isNull(employeeSpotBonuses.approvedAt),
+            sql`DATE_FORMAT(CONVERT_TZ(${employeeSpotBonuses.approvedAt}, '+00:00', '+03:00'), '%Y-%m') <= ${input.month}`,
+          ),
+        ),
+        and(
+          eq(employeeSpotBonuses.disbursementType, "CASH_TREASURY"),
+          isNull(employeeSpotBonuses.paidAt),
+          or(
+            isNull(employeeSpotBonuses.approvedAt),
+            lt(employeeSpotBonuses.approvedAt, upperExclusive),
+          ),
+        ),
+      ),
+    ) as SQL,
+    employeeSpotBonuses.branchId,
+  );
+  const unappliedSpotBonuses =
+    options?.tx && options.lockBlockers
+      ? await lockedCountOf(options.tx, employeeSpotBonuses, unappliedSpotBonusWhere)
+      : await countOf(db, employeeSpotBonuses, unappliedSpotBonusWhere);
+
+  const unappliedPenaltyWhere = withBranch(
+    and(
+      eq(employeePenalties.status, "APPROVED"),
+      sql`${employeePenalties.penaltyType} <> 'SUSPENSION'`,
+      sql`${employeePenalties.decisionDate} <= ${to}`,
+      sql`(${employeePenalties.deductionAmount} - ${employeePenalties.waivedAmount}) > 0`,
+      sql`NOT EXISTS (
+        SELECT 1 FROM payrollPenaltyAllocations ppa
+        LEFT JOIN payrollRuns pr_p ON pr_p.id = ppa.runId
+        WHERE ppa.penaltyId = ${employeePenalties.id}
+          AND (
+            ppa.terminationId IS NOT NULL
+            OR pr_p.payrollStatus IN ('approved', 'paid')
+          )
+      )`,
+    ) as SQL,
+    employeePenalties.branchId,
+  );
+  const unappliedPenalties =
+    options?.tx && options.lockBlockers
+      ? await lockedCountOf(options.tx, employeePenalties, unappliedPenaltyWhere)
+      : await countOf(db, employeePenalties, unappliedPenaltyWhere);
+
+  const pendingLoanRequestWhere = withBranch(
+    and(
+      inArray(employeeLoanRequests.status, ["PENDING", "APPROVED"]),
+      or(
+        and(
+          isNotNull(employeeLoanRequests.payrollPeriod),
+          lte(employeeLoanRequests.payrollPeriod, input.month),
+        ),
+        and(
+          isNull(employeeLoanRequests.payrollPeriod),
+          lt(employeeLoanRequests.createdAt, upperExclusive),
+        ),
+      ),
+    ) as SQL,
+    employeeLoanRequests.branchId,
+  );
+  const pendingLoanRequests =
+    options?.tx && options.lockBlockers
+      ? await lockedCountOf(options.tx, employeeLoanRequests, pendingLoanRequestWhere)
+      : await countOf(db, employeeLoanRequests, pendingLoanRequestWhere);
+
+  const pendingTerminationWhere = and(
+    eq(employeeTerminations.status, "pending"),
+    sql`${employeeTerminations.lastDay} <= ${to}`,
+    branchId == null
+      ? undefined
+      : sql`EXISTS (
+          SELECT 1 FROM employees e_t
+          WHERE e_t.id = ${employeeTerminations.employeeId}
+            AND e_t.branchId = ${branchId}
+        )`,
+  ) as SQL;
+  const pendingTerminations =
+    options?.tx && options.lockBlockers
+      ? await lockedCountOf(options.tx, employeeTerminations, pendingTerminationWhere)
+      : await countOf(db, employeeTerminations, pendingTerminationWhere);
+
+  const pendingRemittanceWhere = withBranch(
+    and(
+      inArray(payrollRemittanceRequests.status, ["PENDING", "APPROVED"]),
+      lt(payrollRemittanceRequests.createdAt, upperExclusive),
+    ) as SQL,
+    payrollRemittanceRequests.payingBranchId,
+  );
+  const pendingRemittanceRequests =
+    options?.tx && options.lockBlockers
+      ? await lockedCountOf(
+          options.tx,
+          payrollRemittanceRequests,
+          pendingRemittanceWhere,
+        )
+      : await countOf(db, payrollRemittanceRequests, pendingRemittanceWhere);
+
+  const unsettledStatutoryWhere = withBranch(
+    and(
+      inArray(payrollObligations.kind, ["INCOME_TAX", "SOCIAL_SECURITY"]),
+      inArray(payrollObligations.status, ["OPEN", "PARTIAL"]),
+      sql`${payrollObligations.remainingAmount} > 0`,
+      sql`COALESCE(${payrollObligations.dueDate}, DATE(${payrollObligations.createdAt})) <= ${to}`,
+    ) as SQL,
+    payrollObligations.branchIdSnapshot,
+  );
+  const unsettledStatutoryRemittances = await countOf(
+    db,
+    payrollObligations,
+    unsettledStatutoryWhere,
+  );
+
   const items: ReadinessItem[] = [
     mk(
       "openShifts",
@@ -932,6 +1062,61 @@ export async function getMonthCloseReadiness(
       detail: `${blocker.message} (${blocker.count}).`,
     })),
   );
+
+  if (unappliedSpotBonuses > 0) {
+    items.push({
+      key: "unappliedSpotBonuses",
+      label: "مكافآت معتمدة غير مسواة في الفترة",
+      status: "BLOCK",
+      count: unappliedSpotBonuses,
+      detail: `${unappliedSpotBonuses} مكافأة معتمدة لم تُضمَّن في مسيّر معتمد أو تُصرف قبل إقفال الشهر.`,
+    });
+  }
+  if (unappliedPenalties > 0) {
+    items.push({
+      key: "unappliedPenalties",
+      label: "جزاءات مالية معتمدة غير مطبّقة",
+      status: "BLOCK",
+      count: unappliedPenalties,
+      detail: `${unappliedPenalties} جزاء مالي معتمد في الفترة لم يُخصم ضمن مسيّر معتمد أو مخالصة.`,
+    });
+  }
+  if (pendingLoanRequests > 0) {
+    items.push({
+      key: "pendingLoanRequests",
+      label: "طلبات سلف وقروض معلّقة",
+      status: "BLOCK",
+      count: pendingLoanRequests,
+      detail: `${pendingLoanRequests} طلب سلفة/قرض بحالة معلّق أو معتمد غير مصروف داخل الفترة أو قبلها؛ احسمه قبل إقفال الشهر.`,
+    });
+  }
+  if (pendingTerminations > 0) {
+    items.push({
+      key: "pendingTerminations",
+      label: "معاملات إنهاء خدمة معلّقة",
+      status: "BLOCK",
+      count: pendingTerminations,
+      detail: `${pendingTerminations} معاملة إنهاء خدمة معلّقة بآخر يوم عمل داخل الفترة أو قبلها؛ استكمل إخلاء الطرف والمخالصة قبل الإقفال.`,
+    });
+  }
+  if (pendingRemittanceRequests > 0) {
+    items.push({
+      key: "pendingRemittanceRequests",
+      label: "طلبات توريد ضريبة/ضمان قيد الإجراء",
+      status: "BLOCK",
+      count: pendingRemittanceRequests,
+      detail: `${pendingRemittanceRequests} طلب توريد ضريبة أو ضمان قيد الاعتماد/الصرف؛ أتمّه أو ارفضه قبل الإقفال.`,
+    });
+  }
+  if (unsettledStatutoryRemittances > 0) {
+    items.push({
+      key: "unsettledStatutoryRemittances",
+      label: "التزامات ضريبة دخل وضمان اجتماعي غير مورّدة",
+      status: "WARN",
+      count: unsettledStatutoryRemittances,
+      detail: `${unsettledStatutoryRemittances} التزام ضريبة دخل أو ضمان اجتماعي مثبت استحقاقياً لم يُورَّد نقداً بعد.`,
+    });
+  }
 
   return {
     month: input.month,

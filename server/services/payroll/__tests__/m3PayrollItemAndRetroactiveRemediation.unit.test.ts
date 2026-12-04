@@ -462,8 +462,22 @@ function makeFakeTx(): Tx {
               return chain;
             },
             limit(n: number) {
-              recordLock();
-              return Promise.resolve(filterRows(primaryTable, cond, joined).slice(0, n));
+              const limited = {
+                for(mode: string) {
+                  lockMode = mode;
+                  return limited;
+                },
+                then<T1 = Row[], T2 = never>(
+                  onfulfilled?: ((v: Row[]) => T1 | PromiseLike<T1>) | null,
+                  onrejected?: ((r: unknown) => T2 | PromiseLike<T2>) | null,
+                ) {
+                  recordLock();
+                  return Promise.resolve(
+                    filterRows(primaryTable, cond, joined).slice(0, n),
+                  ).then(onfulfilled, onrejected);
+                },
+              };
+              return limited;
             },
             then<T1 = Row[], T2 = never>(
               onfulfilled?: ((v: Row[]) => T1 | PromiseLike<T1>) | null,

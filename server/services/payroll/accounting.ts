@@ -72,15 +72,27 @@ function sourceComponents(
   };
 }
 
+export interface InterbranchAdvanceSplit {
+  localAdvance: Decimal;
+  crossBranchTotal: Decimal;
+}
+
 export function payrollAccrualPosting(
   value: PayrollBreakdown,
   reverse = false,
+  interbranch?: InterbranchAdvanceSplit,
 ): {
   profile: PostingProfile;
   intent: PostingIntent;
   source: PostingSourceComponents;
   amount: Decimal;
 } {
+  const localAdvance = interbranch
+    ? round2(interbranch.localAdvance)
+    : value.advance;
+  const crossBranchTotal = interbranch
+    ? round2(interbranch.crossBranchTotal)
+    : money(0);
   const debits: Partial<Record<AccountRole, Decimal>> = {
     SALARIES: value.earnedWage,
     SOCIAL_SECURITY_EXPENSE: value.socialSecurityEmployer,
@@ -88,7 +100,10 @@ export function payrollAccrualPosting(
   };
   const credits: Partial<Record<AccountRole, Decimal>> = {
     ACCRUED_SALARY: value.net,
-    EMPLOYEE_ADVANCES: value.advance,
+    EMPLOYEE_ADVANCES: localAdvance,
+    ...(crossBranchTotal.gt(0)
+      ? { INTERBRANCH_CLEARING: crossBranchTotal }
+      : {}),
     PAYROLL_TAX_PAYABLE: value.incomeTax,
     SOCIAL_SECURITY_PAYABLE: value.socialSecurityEmployee.plus(
       value.socialSecurityEmployer,
@@ -115,6 +130,39 @@ export function payrollAccrualPosting(
     intent: createPostingIntent(profile, "ADJUST", lines, source),
     source,
     amount,
+  };
+}
+
+export function payrollInterbranchAdvancePosting(
+  amount: Decimal,
+  reverse = false,
+): {
+  profile: PostingProfile;
+  intent: PostingIntent;
+  source: PostingSourceComponents;
+  amount: Decimal;
+} {
+  const crossAmount = round2(amount);
+  const debits: Partial<Record<AccountRole, Decimal>> = {
+    INTERBRANCH_CLEARING: crossAmount,
+  };
+  const credits: Partial<Record<AccountRole, Decimal>> = {
+    EMPLOYEE_ADVANCES: crossAmount,
+  };
+  const source = reverse
+    ? sourceComponents(credits, debits)
+    : sourceComponents(debits, credits);
+  const profile: PostingProfile = reverse
+    ? "ADJUST_PAYROLL_ACCRUAL_REVERSAL"
+    : "ADJUST_PAYROLL_ACCRUAL";
+  const lines = reverse
+    ? signedPostingLines("EMPLOYEE_ADVANCES", "INTERBRANCH_CLEARING", crossAmount)
+    : signedPostingLines("INTERBRANCH_CLEARING", "EMPLOYEE_ADVANCES", crossAmount);
+  return {
+    profile,
+    intent: createPostingIntent(profile, "ADJUST", lines, source),
+    source,
+    amount: money(0),
   };
 }
 
@@ -241,6 +289,7 @@ export async function postPayrollAccountingEvent(
     actorUserId: number;
     entryType: Extract<EntryType, "ADJUST" | "PAYMENT_OUT" | "PAYMENT_IN">;
     amount: Decimal;
+    revenue?: Decimal;
     paymentMethod?: PayrollPaymentMethod | null;
     postingIntent: PostingIntent;
     postingSourceComponents: PostingSourceComponents;
@@ -291,7 +340,7 @@ export async function postPayrollAccountingEvent(
     branchId: input.branchId,
     receiptId: input.receiptId ?? null,
     amount: round2(input.amount),
-    revenue: money(0),
+    revenue: round2(input.revenue ?? 0),
     cost: money(0),
     profit: money(0),
     entryDate: input.occurredAt,

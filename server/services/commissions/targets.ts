@@ -11,6 +11,10 @@ import { fullEmployeeName } from "@shared/hr";
 import { branches, employees, salesTargets } from "../../../drizzle/schema";
 import { money, toDbMoney } from "../money";
 import { requireDb, withTx, type Actor } from "../tx";
+import {
+  assertNotSelfBeneficiary,
+  resolveSelfDealingActorTx,
+} from "../hr/selfDealingGuard";
 import { computeNetSalesByUser } from "./base";
 import { assertCommissionPeriodMutableTx, assertPeriod, prevPeriod } from "./period";
 
@@ -90,6 +94,7 @@ export async function saveTargets(
     throw new TRPCError({ code: "BAD_REQUEST", message: "لا صفوف للحفظ." });
   }
   return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
     await assertCommissionPeriodMutableTx(tx, p);
     let saved = 0;
     let removed = 0;
@@ -104,6 +109,11 @@ export async function saveTargets(
       if (scopedBranchId != null && Number(emp.branchId) !== scopedBranchId) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن تعديل هدف موظف في فرع آخر." });
       }
+      assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+        what: "غير مصرّح بتحديد أو تعديل هدف مبيعاتك الشخصي بنفسك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تحديد أو خفض هدف المبيعات الخاص بك لرفع نسبة عمولتك بنفسك لغير المالك النشط",
+        doThis: "اطلب من مالك النظام أو مسؤول مخوّل أعلى تحديد هدف المبيعات",
+      });
       if (row.target == null || row.target.trim() === "") {
         const res = await tx
           .delete(salesTargets)

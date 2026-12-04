@@ -234,6 +234,15 @@ vi.mock("@/components/list", () => ({
 vi.mock("@/components/hr/EmployeeAdvanceRepaymentPanel", () => ({
   EmployeeAdvanceRepaymentPanel: () => null,
 }));
+vi.mock("@/components/hr/PendingAdvanceRequestsQueue", () => ({
+  PendingAdvanceRequestsQueue: () => null,
+}));
+vi.mock("@/components/hr/EmployeeCompensationHubTab", () => ({
+  EmployeeCompensationHubTab: () => null,
+}));
+vi.mock("@/components/hr/EmployeeTransfersPanel", () => ({
+  EmployeeTransfersPanel: () => null,
+}));
 vi.mock("@/components/hr/PayrollAccrualOperations", () => ({
   PayrollAccrualOperations: () => null,
   PayrollRemittanceRequestPanel: () => null,
@@ -401,6 +410,9 @@ vi.mock("@/lib/trpc", () => ({
         }),
       },
       advanceCancel: {
+        useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+      },
+      deferInstallment: {
         useMutation: () => ({ mutate: vi.fn(), isPending: false }),
       },
       list: {
@@ -693,8 +705,8 @@ describe("HR Advances, Payroll, Termination & Remediation UI E2E (Layer 1)", () 
     expect(nonOwnerButtons).not.toContain("رفض");
   });
 
-  it("T1-F2-05: EmployeeAdvances dialog preserves capacity contract (#adv-emp, #adv-amount, الحد المتاح, تسجيل طلب السلفة) and shows Owner 1-step TREASURY option", async () => {
-    // 1) Non-owner view: request only, no 1-step TREASURY mode
+  it("T1-F2-05: EmployeeAdvances dialog preserves capacity contract (#adv-emp, #adv-amount, حد السلفة الشهرية المتاح, تسجيل الطلب) and shows Owner 1-step TREASURY option", async () => {
+    // 1) Non-owner view: request-only mode yields "تسجيل الطلب"
     uiState.me = {
       id: 20,
       role: "manager",
@@ -711,17 +723,19 @@ describe("HR Advances, Payroll, Termination & Remediation UI E2E (Layer 1)", () 
     const empSelect = host.querySelector("#adv-emp") as HTMLSelectElement;
     expect(empSelect).not.toBeNull();
     await act(async () => setControlValue(empSelect, "5"));
-    expect(host.textContent).toContain("الحد المتاح");
+    expect(host.textContent).toContain("حد السلفة الشهرية المتاح");
     expect(host.textContent).toContain("374,275");
     expect(host.querySelector("#adv-amount")).not.toBeNull();
-    expect(host.querySelector("#adv-exec-mode")).toBeNull();
+    const nonOwnerModeSelect = host.querySelector("#adv-exec-mode") as HTMLSelectElement;
+    expect(nonOwnerModeSelect).not.toBeNull();
+    await act(async () => setControlValue(nonOwnerModeSelect, "REQUEST_ONLY"));
     expect(
       Array.from(host.querySelectorAll("button")).some((b) =>
-        b.textContent?.includes("تسجيل طلب السلفة"),
+        b.textContent?.includes("تسجيل الطلب"),
       ),
     ).toBe(true);
 
-    // 2) Owner view: shows #adv-exec-mode + #adv-exec-bucket with TREASURY option
+    // 2) Owner view: shows #adv-exec-mode + #adv-grant-bucket with TREASURY option & immediate disbursement
     uiState.me = {
       id: 1,
       role: "admin",
@@ -733,21 +747,22 @@ describe("HR Advances, Payroll, Termination & Remediation UI E2E (Layer 1)", () 
 
     const modeSelect = host.querySelector("#adv-exec-mode") as HTMLSelectElement;
     expect(modeSelect).not.toBeNull();
-    expect(modeSelect.textContent).toContain("تسجيل طلب سلفة فقط");
-    expect(modeSelect.textContent).toContain("طلب واعتماد وصرف فوري");
+    expect(modeSelect.textContent).toContain("تسجيل طلب فقط");
+    expect(modeSelect.textContent).toContain("تنفيذ وصرف فوري ذرّي");
 
     await act(async () => setControlValue(modeSelect, "REQUEST_AND_DISBURSE"));
     const bucketSelect = host.querySelector(
-      "#adv-exec-bucket",
+      "#adv-grant-bucket",
     ) as HTMLSelectElement;
     expect(bucketSelect).not.toBeNull();
     expect(bucketSelect.textContent).toContain("خزينة الفرع (صلاحية المالك)");
     expect(bucketSelect.textContent).toContain("درج ورديتي المفتوحة");
+    await act(async () => setControlValue(bucketSelect, "TREASURY"));
 
     const amtField = host.querySelector("#adv-amount") as HTMLInputElement;
     await act(async () => setControlValue(amtField, "50000"));
     const submitImmediateBtn = Array.from(host.querySelectorAll("button")).find(
-      (b) => b.textContent?.includes("طلب واعتماد وصرف فوري"),
+      (b) => b.textContent?.includes("اعتماد وصرف فوري"),
     );
     expect(submitImmediateBtn).toBeDefined();
     expect(submitImmediateBtn?.hasAttribute("disabled")).toBe(false);
@@ -1090,9 +1105,15 @@ describe("HR Advances, Payroll, Termination & Remediation UI E2E (Layer 1)", () 
 
   it("T3-10: preserves cross-screen UI contracts across EmployeeDetail, EmployeeAdvances, Payroll, Promotions, HrHub, and HrRemediation", () => {
     const employeeDetail = readUiSource("pages/EmployeeDetail.tsx");
-    const employeeAdvances = readUiSource("pages/EmployeeAdvances.tsx");
+    const employeeAdvances =
+      readUiSource("pages/EmployeeAdvances.tsx") +
+      "\n" +
+      readUiSource("components/hr/AdvanceGrantDialog.tsx");
     const payroll = readUiSource("pages/Payroll.tsx");
-    const promotions = readUiSource("pages/Promotions.tsx");
+    const promotions =
+      readUiSource("pages/Promotions.tsx") +
+      "\n" +
+      readUiSource("components/hr/TerminationBreakdownFields.tsx");
     const hrHub = readUiSource("pages/HrHub.tsx");
     const hrRemediation = readUiSource("pages/HrRemediation.tsx");
 
@@ -1106,8 +1127,8 @@ describe("HR Advances, Payroll, Termination & Remediation UI E2E (Layer 1)", () 
     expect(employeeAdvances).toContain("summarizeEmployeeAdvances");
     expect(employeeAdvances).toContain('id="adv-emp"');
     expect(employeeAdvances).toContain('id="adv-amount"');
-    expect(employeeAdvances).toContain("الحد المتاح");
-    expect(employeeAdvances).toContain("تسجيل طلب السلفة");
+    expect(employeeAdvances).toContain("حد السلفة الشهرية المتاح");
+    expect(employeeAdvances).toContain("تسجيل الطلب");
 
     // Payroll
     expect(payroll).toContain("trpc.payroll.commissionReadiness.useQuery");
@@ -1116,7 +1137,8 @@ describe("HR Advances, Payroll, Termination & Remediation UI E2E (Layer 1)", () 
 
     // Promotions
     expect(promotions).toContain('data-testid="termination-preflight"');
-    expect(promotions).toContain('id="t-earned-gross"');
+    expect(promotions).toContain('idPrefix="t"');
+    expect(promotions).toContain("`${idPrefix}-earned-gross`");
     expect(promotions).toContain('id="t-evidence"');
     expect(promotions).toContain("RetroactiveTerminationBanner");
 

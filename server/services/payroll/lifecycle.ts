@@ -7,6 +7,7 @@ import {
   employeePenalties,
   employeeSpotBonuses,
   employeeTerminations,
+  leaveRequests,
   payrollAccountingEvents,
   payrollItems,
   payrollObligations,
@@ -18,9 +19,10 @@ import {
   approvePayrollAccrualTx,
   reopenPayrollAccrualTx,
   verifyApprovalSnapshotIfPresentTx,
+  type CarryOverUncoveredAdvanceInput,
 } from "./obligations";
 import { logAuditTx } from "../auditService";
-import { money } from "../money";
+import { money, round2 } from "../money";
 import { periodAccrualDate } from "./helpers";
 import { getRun } from "./queries";
 import {
@@ -42,6 +44,13 @@ import {
   lockPayrollEmployeesTx,
   payrollEmployeeMembership,
 } from "./employeeLocks";
+import { unlinkPayrollRunLeaveEncashmentsTx } from "../hr/leaveEncashmentCancel";
+import { assertNoOpenAttendanceForEmployeesTx } from "./openAttendanceGuard";
+import {
+  encodeLeaveEncashmentEnvelope,
+  LEAVE_ENCASHMENT_TYPE,
+  parseLeaveEncashmentEnvelope,
+} from "../hr/leaveEncashmentEnvelope";
 
 function isNowaitConflict(error: unknown): boolean {
   let current: unknown = error;
@@ -82,8 +91,26 @@ async function currentPayrollSourceRead<T>(read: PromiseLike<T>): Promise<T> {
 export async function approveRun(
   id: number,
   actor: Actor,
-  options?: { confirmedZeroAttendanceEmployeeIds?: number[] },
+  options?: {
+    confirmedZeroAttendanceEmployeeIds?: number[];
+    carryOverUncoveredAdvances?: CarryOverUncoveredAdvanceInput[];
+  },
 ) {
+  if (options?.carryOverUncoveredAdvances && options.carryOverUncoveredAdvances.length > 0) {
+    for (const co of options.carryOverUncoveredAdvances) {
+      const note = co.statementNote?.trim() ?? "";
+      if (note.length < 10 || note.length > 255) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "بيان ترحيل عجز السلفة غير مستوفٍ",
+            why: `يجب أن يتراوح طول البيان التوثيقي بين 10 و255 حرفاً (الحالي ${note.length})`,
+            doThis: "أدخل بياناً واضحاً لا يقل عن 10 أحرف لكل سلفة غير مغطاة",
+          }),
+        });
+      }
+    }
+  }
   const replayed = await withTx(async (tx) => {
     const [preview] = await tx
       .select()
@@ -101,7 +128,12 @@ export async function approveRun(
       await tx
         .select({ id: payrollItems.id, employeeId: payrollItems.employeeId })
         .from(payrollItems)
-        .where(eq(payrollItems.runId, id))
+        .where(
+          and(
+            eq(payrollItems.runId, id),
+            eq(payrollItems.revisionNo, Number(preview.revisionNo)),
+          ),
+        )
         .orderBy(payrollItems.id),
     );
     const lockedEmployees = await lockPayrollEmployeesTx(
@@ -173,36 +205,232 @@ export async function approveRun(
     // التوليد يلتقط المكافآت والعقوبات لموظفي بنود المسير فقط؛ ذمم الموظفين
     // المستبعدين تبقى معلّقة بمصادرها ولا تعطل اعتماد رواتب موظفين آخرين.
     const sourceScope = await tx
-      .select({ employeeId: payrollItems.employeeId })
+      .select({
+        employeeId: payrollItems.employeeId,
+        snapshotVersion: payrollItems.snapshotVersion,
+        spotBonus: payrollItems.spotBonus,
+        leaveEncashment: payrollItems.leaveEncashment,
+      })
       .from(payrollItems)
-      .where(eq(payrollItems.runId, id))
+      .where(
+        and(
+          eq(payrollItems.runId, id),
+          eq(payrollItems.revisionNo, Number(run.revisionNo)),
+        ),
+      )
       .orderBy(payrollItems.id)
       .for("share");
     const sourceEmployeeIds = sourceScope.map((item) =>
       Number(item.employeeId),
     );
-    const [uncapturedBonus] = await currentPayrollSourceRead(
-      tx
-        .select({ id: employeeSpotBonuses.id })
-        .from(employeeSpotBonuses)
-        .where(
-          and(
-            inArray(employeeSpotBonuses.employeeId, sourceEmployeeIds),
-            eq(employeeSpotBonuses.status, "APPROVED"),
-            eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
-            isNull(employeeSpotBonuses.payrollRunId),
-            // نفس أهلية التوليد: الالتزام القديم/الإرثي غير الملتقط يمنع اعتماد مسودة
-            // لا تحتويه، أما اعتماد شهر مستقبلي فلا يخص مسيّر الفترة الحالية.
-            or(
-              isNull(employeeSpotBonuses.approvedAt),
-              sql`DATE_FORMAT(CONVERT_TZ(${employeeSpotBonuses.approvedAt}, '+00:00', '+03:00'), '%Y-%m') <= ${run.period}`,
-            ),
-          ),
-        )
-        .orderBy(employeeSpotBonuses.id)
-        .for("update", { noWait: true })
-        .limit(1),
-    );
+    if (Number(run.snapshotVersion ?? 2) >= 3 && sourceEmployeeIds.length > 0) {
+      const v3ItemsWithSpotBonus = sourceScope.filter(
+        (it) =>
+          Number(it.snapshotVersion ?? 2) >= 3 && money(it.spotBonus ?? 0).gt(0),
+      );
+      if (v3ItemsWithSpotBonus.length > 0) {
+        const bonusEmpIds = Array.from(
+          new Set(v3ItemsWithSpotBonus.map((it) => Number(it.employeeId))),
+        );
+        const empBonuses = await currentPayrollSourceRead(
+          tx
+            .select({
+              id: employeeSpotBonuses.id,
+              employeeId: employeeSpotBonuses.employeeId,
+              amount: employeeSpotBonuses.amount,
+              status: employeeSpotBonuses.status,
+              payrollRunId: employeeSpotBonuses.payrollRunId,
+              approvedAt: employeeSpotBonuses.approvedAt,
+            })
+            .from(employeeSpotBonuses)
+            .where(
+              and(
+                inArray(employeeSpotBonuses.employeeId, bonusEmpIds),
+                eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+              ),
+            )
+            .orderBy(employeeSpotBonuses.id)
+            .for("update", { noWait: true }),
+        );
+        for (const it of v3ItemsWithSpotBonus) {
+          const empId = Number(it.employeeId);
+          const itemBonus = round2(money(it.spotBonus ?? 0));
+          const rowsForEmp = empBonuses.filter(
+            (b) => Number(b.employeeId) === empId,
+          );
+          if (rowsForEmp.length === 0) continue;
+          const linkedApproved = rowsForEmp.filter(
+            (b) => b.status === "APPROVED" && Number(b.payrollRunId) === id,
+          );
+          const linkedSum = round2(
+            linkedApproved.reduce((s, b) => s.plus(money(b.amount)), money(0)),
+          );
+          if (linkedSum.eq(itemBonus)) continue;
+          if (linkedSum.isZero() && Number(run.revisionNo) > 0) {
+            const unlinkedEligible = rowsForEmp.filter((b) => {
+              if (b.status !== "APPROVED" || b.payrollRunId != null)
+                return false;
+              if (b.approvedAt == null) return true;
+              const baghdadYm = new Date(
+                b.approvedAt.getTime() + 3 * 3_600_000,
+              )
+                .toISOString()
+                .slice(0, 7);
+              return baghdadYm <= run.period;
+            });
+            const unlinkedSum = round2(
+              unlinkedEligible.reduce(
+                (s, b) => s.plus(money(b.amount)),
+                money(0),
+              ),
+            );
+            if (unlinkedSum.eq(itemBonus) && unlinkedEligible.length > 0) {
+              const relinkIds = unlinkedEligible.map((b) => Number(b.id));
+              await tx
+                .update(employeeSpotBonuses)
+                .set({ payrollRunId: id })
+                .where(inArray(employeeSpotBonuses.id, relinkIds));
+              continue;
+            }
+          }
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "تغيّرت المكافآت الفورية المدرجة في المسودة",
+              why: `بند الموظف #${empId} يحمل مكافأة فورية (${itemBonus.toFixed(2)}) لم تعد تطابق المكافآت المعتمدة المتاحة`,
+              doThis: "أعد توليد مسودة المسيّر لتحديث لقطة المكافآت قبل الاعتماد",
+            }),
+          });
+        }
+      }
+    }
+    const [uncapturedBonus] =
+      sourceEmployeeIds.length > 0
+        ? await currentPayrollSourceRead(
+            tx
+              .select({ id: employeeSpotBonuses.id })
+              .from(employeeSpotBonuses)
+              .where(
+                and(
+                  inArray(employeeSpotBonuses.employeeId, sourceEmployeeIds),
+                  eq(employeeSpotBonuses.status, "APPROVED"),
+                  eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+                  isNull(employeeSpotBonuses.payrollRunId),
+                  // نفس أهلية التوليد: الالتزام القديم/الإرثي غير الملتقط يمنع اعتماد مسودة
+                  // لا تحتويه، أما اعتماد شهر مستقبلي فلا يخص مسيّر الفترة الحالية.
+                  or(
+                    isNull(employeeSpotBonuses.approvedAt),
+                    sql`DATE_FORMAT(CONVERT_TZ(${employeeSpotBonuses.approvedAt}, '+00:00', '+03:00'), '%Y-%m') <= ${run.period}`,
+                  ),
+                ),
+              )
+              .orderBy(employeeSpotBonuses.id)
+              .for("update", { noWait: true })
+              .limit(1),
+          )
+        : [];
+    // Step 7.2b: جميع تعويضات الإجازات (LEAVE_ENCASHMENT) لموظفي المسيّر في قفل واحد منضبط الترتيب بعد employeeSpotBonuses وقبل employeePenalties
+    const allRunEmpEncashments =
+      sourceEmployeeIds.length > 0
+        ? await currentPayrollSourceRead(
+            tx
+              .select({
+                id: leaveRequests.id,
+                employeeId: leaveRequests.employeeId,
+                status: leaveRequests.status,
+                reason: leaveRequests.reason,
+              })
+              .from(leaveRequests)
+              .where(
+                and(
+                  inArray(leaveRequests.employeeId, sourceEmployeeIds),
+                  eq(leaveRequests.leaveType, LEAVE_ENCASHMENT_TYPE),
+                ),
+              )
+              .orderBy(leaveRequests.id)
+              .for("update", { noWait: true }),
+          )
+        : [];
+    if (Number(run.snapshotVersion ?? 2) >= 3 && sourceEmployeeIds.length > 0) {
+      const v3ItemsWithEncashment = sourceScope.filter(
+        (it) =>
+          Number(it.snapshotVersion ?? 2) >= 3 &&
+          money(it.leaveEncashment ?? 0).gt(0),
+      );
+      for (const it of v3ItemsWithEncashment) {
+        const empId = Number(it.employeeId);
+        const itemEnc = round2(money(it.leaveEncashment ?? 0));
+        const rowsForEmp = allRunEmpEncashments.filter(
+          (r) => Number(r.employeeId) === empId,
+        );
+        if (rowsForEmp.length === 0) continue;
+        const linkedApproved = rowsForEmp.filter((r) => {
+          if (r.status !== "approved") return false;
+          const env = parseLeaveEncashmentEnvelope(r.reason);
+          return (
+            env?.disbursementType === "PAYROLL_ADDITION" &&
+            Number(env.payrollRunId) === id
+          );
+        });
+        const linkedSum = round2(
+          linkedApproved.reduce((s, r) => {
+            const env = parseLeaveEncashmentEnvelope(r.reason);
+            return s.plus(money(env?.amount ?? 0));
+          }, money(0)),
+        );
+        if (linkedSum.eq(itemEnc)) continue;
+        if (linkedSum.isZero() && Number(run.revisionNo) > 0) {
+          const unlinkedEligible = rowsForEmp.filter((r) => {
+            if (r.status !== "approved") return false;
+            const env = parseLeaveEncashmentEnvelope(r.reason);
+            if (
+              !env ||
+              env.disbursementType !== "PAYROLL_ADDITION" ||
+              env.payrollRunId != null
+            ) {
+              return false;
+            }
+            return env.payrollPeriod == null || env.payrollPeriod <= run.period;
+          });
+          const unlinkedSum = round2(
+            unlinkedEligible.reduce((s, r) => {
+              const env = parseLeaveEncashmentEnvelope(r.reason);
+              return s.plus(money(env?.amount ?? 0));
+            }, money(0)),
+          );
+          if (unlinkedSum.eq(itemEnc) && unlinkedEligible.length > 0) {
+            for (const row of unlinkedEligible) {
+              const env = parseLeaveEncashmentEnvelope(row.reason)!;
+              const updatedReason = encodeLeaveEncashmentEnvelope({
+                ...env,
+                payrollRunId: id,
+              });
+              await tx
+                .update(leaveRequests)
+                .set({ reason: updatedReason })
+                .where(eq(leaveRequests.id, row.id));
+              row.reason = updatedReason;
+            }
+            continue;
+          }
+        }
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تغيّرت تعويضات الإجازات المدرجة في المسودة",
+            why: `بند الموظف #${empId} يحمل تعويض إجازات (${itemEnc.toFixed(2)}) لم يعد يطابق التعويضات المعتمدة المتاحة`,
+            doThis: "أعد توليد مسودة المسيّر لتحديث لقطة التعويضات قبل الاعتماد",
+          }),
+        });
+      }
+    }
+    const uncapturedEncashment = allRunEmpEncashments.find((r) => {
+      if (r.status !== "approved") return false;
+      const env = parseLeaveEncashmentEnvelope(r.reason);
+      if (!env || env.disbursementType !== "PAYROLL_ADDITION") return false;
+      if (env.payrollRunId != null) return false;
+      return env.payrollPeriod == null || env.payrollPeriod <= run.period;
+    });
     const penaltySources = await readPenaltySourcesTx(tx, sourceEmployeeIds, run.period, true, id);
     const uncapturedPenalty = penaltySources.find((source) => source.remaining.gt(0) && !source.capturedRunIds.includes(id));
     const [unprovenLegacyPenalty] = await tx.select({ id: employeePenalties.id })
@@ -220,13 +448,14 @@ export async function approveRun(
         doThis: "احذف المسودة غير المعتمدة ثم أعد توليدها لتثبيت تخصيص العقوبة",
       }) });
     }
-    if (uncapturedBonus || uncapturedPenalty) {
+    if (uncapturedBonus || uncapturedEncashment || uncapturedPenalty) {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message: appErrorMessage({
           what: "لا يمكن اعتماد مسيّر لا يلتقط كل إضافات واستقطاعات الموظفين",
           why: [
             uncapturedBonus ? `مكافأة #${uncapturedBonus.id}` : null,
+            uncapturedEncashment ? `تعويض إجازات #${uncapturedEncashment.id}` : null,
             uncapturedPenalty ? `عقوبة #${uncapturedPenalty.id}` : null,
           ]
             .filter(Boolean)
@@ -261,7 +490,12 @@ export async function approveRun(
     const currentItems = await tx
       .select()
       .from(payrollItems)
-      .where(eq(payrollItems.runId, id))
+      .where(
+        and(
+          eq(payrollItems.runId, id),
+          eq(payrollItems.revisionNo, Number(run.revisionNo)),
+        ),
+      )
       .orderBy(payrollItems.id)
       .for("update");
     assertPayrollEmployeeMembershipStable(
@@ -432,6 +666,12 @@ export async function approveRun(
         message: "عدد بنود المسيّر لا يطابق رأسه — أعد توليده.",
       });
     }
+    await assertNoOpenAttendanceForEmployeesTx(
+      tx,
+      items.map((item) => Number(item.employeeId)),
+      run.period,
+      "لا يمكن اعتماد المسيّر",
+    );
     const flaggedItem = items.find((item) => payrollItemNeedsAttention(item.note));
     if (flaggedItem) {
       throw new TRPCError({
@@ -467,9 +707,17 @@ export async function approveRun(
       const byId = new Map(coveredRows.map((row) => [Number(row.terminationId), row]));
       for (const coverage of terminationCoverage) {
         const row = byId.get(coverage.terminationId);
-        const commissionItem = items.find(
+        const additionItem = items.find(
           (item) => Number(item.employeeId) === coverage.employeeId,
         );
+        const expectedCommission = money(coverage.payrollCommission);
+        const expectedSpotBonus = money(coverage.payrollSpotBonus ?? 0);
+        const expectsZeroBaseAdditionItem =
+          expectedCommission.gt(0) || expectedSpotBonus.gt(0);
+        const actualItemSpotBonus =
+          additionItem && Number(additionItem.snapshotVersion ?? 2) >= 3
+            ? money(additionItem.spotBonus ?? 0)
+            : money(0);
         if (
           !row ||
           Number(row.employeeId) !== coverage.employeeId ||
@@ -479,12 +727,13 @@ export async function approveRun(
           money(row.earnedGrossWages).toFixed(2) !== coverage.earnedGrossWages ||
           row.settlementSnapshotHash !== coverage.settlementSnapshotHash ||
           String(row.lastDay).slice(0, 7) !== run.period ||
-          (money(coverage.payrollCommission).gt(0) &&
-            (!commissionItem ||
-              !money(commissionItem.gross).isZero() ||
-              !money(commissionItem.overtime).isZero() ||
-              !money(commissionItem.commission).eq(coverage.payrollCommission))) ||
-          (money(coverage.payrollCommission).isZero() && commissionItem != null)
+          (expectsZeroBaseAdditionItem &&
+            (!additionItem ||
+              !money(additionItem.gross).isZero() ||
+              !money(additionItem.overtime).isZero() ||
+              !money(additionItem.commission).eq(expectedCommission) ||
+              !actualItemSpotBonus.eq(expectedSpotBonus))) ||
+          (!expectsZeroBaseAdditionItem && additionItem != null)
         ) {
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
@@ -496,7 +745,7 @@ export async function approveRun(
       }
     }
     const employeeIds = items.map((item) => Number(item.employeeId));
-    const [recognizedTerminationWages] = await tx
+    const recognizedTerminationWagesList = await tx
       .select({
         terminationId: employeeTerminations.id,
         employeeId: employeeTerminations.employeeId,
@@ -511,18 +760,21 @@ export async function approveRun(
           sql`DATE_FORMAT(${employeeTerminations.lastDay}, '%Y-%m') = ${run.period}`,
         ),
       )
-      .for("share")
-      .limit(1);
-    if (recognizedTerminationWages) {
+      .for("share");
+    for (const recognizedTerminationWages of recognizedTerminationWagesList) {
       const coveredItem = items.find(
         (item) => Number(item.employeeId) === Number(recognizedTerminationWages.employeeId),
       );
-      const isCommissionOnly =
+      const itemSpotBonus =
+        coveredItem && Number(coveredItem.snapshotVersion ?? 2) >= 3
+          ? money(coveredItem.spotBonus ?? 0)
+          : money(0);
+      const isZeroBaseAdditionOnly =
         coveredItem != null &&
         money(coveredItem.gross).isZero() &&
         money(coveredItem.overtime).isZero() &&
-        money(coveredItem.commission).gt(0);
-      if (!isCommissionOnly) {
+        (money(coveredItem.commission).gt(0) || itemSpotBonus.gt(0));
+      if (!isZeroBaseAdditionOnly) {
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
           message:
@@ -535,7 +787,9 @@ export async function approveRun(
       run: runToApprove,
       items,
       actorUserId: actor.userId,
+      actorIsOwner: true,
       approvedAt: new Date(),
+      carryOverUncoveredAdvances: options?.carryOverUncoveredAdvances,
     });
     return false;
   });
@@ -569,7 +823,12 @@ export async function cancelRun(
       await tx
         .select({ id: payrollItems.id, employeeId: payrollItems.employeeId })
         .from(payrollItems)
-        .where(eq(payrollItems.runId, id))
+        .where(
+          and(
+            eq(payrollItems.runId, id),
+            eq(payrollItems.revisionNo, Number(preview.revisionNo)),
+          ),
+        )
         .orderBy(payrollItems.id),
     );
     const obligationMembershipPreview = payrollEmployeeMembership(
@@ -654,7 +913,12 @@ export async function cancelRun(
     const currentItems = await tx
       .select({ id: payrollItems.id, employeeId: payrollItems.employeeId })
       .from(payrollItems)
-      .where(eq(payrollItems.runId, id))
+      .where(
+        and(
+          eq(payrollItems.runId, id),
+          eq(payrollItems.revisionNo, Number(run.revisionNo)),
+        ),
+      )
       .orderBy(payrollItems.id)
       .for("update");
     assertPayrollEmployeeMembershipStable(
@@ -693,8 +957,19 @@ export async function cancelRun(
         .where(eq(employeePenalties.payrollRunId, id));
       await tx
         .update(employeeSpotBonuses)
+        .set({ status: "APPROVED", paidAt: null, payrollRunId: null })
+        .where(
+          and(
+            eq(employeeSpotBonuses.payrollRunId, id),
+            eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+            inArray(employeeSpotBonuses.status, ["APPROVED", "PAID"]),
+          ),
+        );
+      await tx
+        .update(employeeSpotBonuses)
         .set({ payrollRunId: null })
         .where(eq(employeeSpotBonuses.payrollRunId, id));
+      await unlinkPayrollRunLeaveEncashmentsTx(tx, id);
       await refreshPenaltyStatesTx(tx, penaltyAllocations.map((row) => Number(row.penaltyId)));
       await tx.delete(payrollItems).where(eq(payrollItems.runId, id));
       await tx.delete(payrollRuns).where(eq(payrollRuns.id, id));
@@ -712,8 +987,19 @@ export async function cancelRun(
     const reopenedPenalties = await tx.select({ penaltyId: payrollPenaltyAllocations.penaltyId })
       .from(payrollPenaltyAllocations).where(eq(payrollPenaltyAllocations.runId, id)).for("share");
     await refreshPenaltyStatesTx(tx, reopenedPenalties.map((row) => Number(row.penaltyId)));
-    // إعادة الفتح لا تعيد توليد البنود؛ إبقاء المصادر مربوطة يمنع التقاط المكافأة/العقوبة
-    // مرة ثانية في مسيّر لاحق، ويجعل إعادة الاعتماد/الدفع تسوّي المصدر نفسه.
+    // C-03: إعادة المكافآت الفورية المرتبطة بالمسيّر إلى APPROVED وفكّ ارتباطها (paidAt = null, payrollRunId = null)
+    // حتى لا تبقى عالقة بحالة PAID أو محجوزة لمسودة مفتوحة، مع التحقق الذكي عند إعادة الاعتماد.
+    await tx
+      .update(employeeSpotBonuses)
+      .set({ status: "APPROVED", paidAt: null, payrollRunId: null })
+      .where(
+        and(
+          eq(employeeSpotBonuses.payrollRunId, id),
+          eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+          inArray(employeeSpotBonuses.status, ["APPROVED", "PAID"]),
+        ),
+      );
+    await unlinkPayrollRunLeaveEncashmentsTx(tx, id);
     await tx
       .update(payrollRuns)
       .set({

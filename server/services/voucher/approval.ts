@@ -888,6 +888,13 @@ export async function approveVoucherTx(
             cashBucket: "DRAWER" as const,
             shiftId: Number(preview.shiftId),
           }
+      : systemRequestPreview?.kind === "TERMINATION_SETTLEMENT" &&
+          systemRequestPreview.cashBucket === "DRAWER"
+        ? {
+            branchId: Number(preview.branchId),
+            cashBucket: "DRAWER" as const,
+            shiftId: systemRequestPreview.shiftId ?? null,
+          }
         : {
             branchId: Number(preview.branchId),
             cashBucket: "TREASURY" as const,
@@ -984,6 +991,15 @@ export async function approveVoucherTx(
         .where(eq(shifts.id, source.shiftId))
         .for("update")
         .limit(1);
+    } else if (
+      options?.prelockedContext?.drawerCashSources?.some(
+        (s) =>
+          s.branchId === source.branchId &&
+          s.cashBucket === "DRAWER" &&
+          s.shiftId === source.shiftId,
+      )
+    ) {
+      // Drawer cash source was already locked FOR UPDATE before employees FOR UPDATE.
     } else {
       await lockCashSourceForUpdate(tx, source);
     }
@@ -1760,6 +1776,29 @@ export async function approveVoucherTx(
       .where(eq(employees.id, systemRequest.employeeId))
       .for("update")
       .limit(1);
+    const expectedTermCashBucket =
+      paymentMethod === "CASH"
+        ? (termination?.settlementCashBucket ?? "TREASURY")
+        : null;
+    const requestedTermCashBucket =
+      paymentMethod === "CASH"
+        ? (systemRequest.cashBucket ?? "TREASURY")
+        : null;
+    const expectedTermShiftId =
+      expectedTermCashBucket === "DRAWER" &&
+      termination?.settlementShiftId != null
+        ? Number(termination.settlementShiftId)
+        : null;
+    const requestedTermShiftId =
+      requestedTermCashBucket === "DRAWER" && systemRequest.shiftId != null
+        ? Number(systemRequest.shiftId)
+        : null;
+    const cardLast4Trim = r.cardLastFour?.trim() || null;
+    const validCardEvidence =
+      paymentMethod !== "CARD" ||
+      ((cardLast4Trim == null || /^\d{4}$/.test(cardLast4Trim)) &&
+        (cardLast4Trim != null || evidence != null) &&
+        (cardLast4Trim === evidence || Boolean(evidence)));
     if (
       !termination ||
       termination.status !== "completed" ||
@@ -1769,6 +1808,8 @@ export async function approveVoucherTx(
       Number(employee.branchId) !== branchId ||
       employee.employmentStatus !== "terminated" ||
       termination.settlementPaymentMethod !== paymentMethod ||
+      expectedTermCashBucket !== requestedTermCashBucket ||
+      expectedTermShiftId !== requestedTermShiftId ||
       (termination.settlementPaymentReference?.trim() || null) !== evidence ||
       termination.settlementSnapshotHash !==
         systemRequest.settlementSnapshotHash ||
@@ -1776,9 +1817,7 @@ export async function approveVoucherTx(
       !money(systemRequest.expectedAmount).eq(amount) ||
       (paymentMethod === "CASH" && evidence !== null) ||
       (paymentMethod !== "CASH" && evidence === null) ||
-      (paymentMethod === "CARD" &&
-        (!/^\d{4}$/.test(evidence ?? "") ||
-          (r.cardLastFour?.trim() || null) !== evidence)) ||
+      !validCardEvidence ||
       (paymentMethod !== "CARD" && r.cardLastFour != null) ||
       r.checkNumber != null
     ) {
@@ -1958,6 +1997,45 @@ export async function approveVoucherTx(
         });
       }
       shiftId = Number(r.shiftId);
+      cashBucket = "DRAWER";
+    } else if (
+      systemRequest?.kind === "TERMINATION_SETTLEMENT" &&
+      systemRequest.cashBucket === "DRAWER"
+    ) {
+      if (systemRequest.shiftId == null) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر اعتماد صرف تسوية نهاية الخدمة من الدرج",
+            why: "لم يُحدَّد معرّف وردية مفتوحة على طلب صرف التسوية",
+            doThis: "اختر وردية مفتوحة صالحة أو اصرف التسوية من خزينة الفرع",
+          }),
+        });
+      }
+      const [pinnedShift] = await tx
+        .select({
+          id: shifts.id,
+          status: shifts.status,
+          branchId: shifts.branchId,
+        })
+        .from(shifts)
+        .where(eq(shifts.id, Number(systemRequest.shiftId)))
+        .limit(1);
+      if (
+        !pinnedShift ||
+        pinnedShift.status !== "OPEN" ||
+        Number(pinnedShift.branchId) !== branchId
+      ) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "تعذّر اعتماد صرف تسوية نهاية الخدمة من درج الوردية",
+            why: "الوردية المثبتة على طلب صرف التسوية أُغلقت أو لا تتبع فرع الموظف",
+            doThis: "افتح وردية صالحة أو أعد إصدار الصرف من خزينة الفرع",
+          }),
+        });
+      }
+      shiftId = Number(systemRequest.shiftId);
       cashBucket = "DRAWER";
     } else if (
       (systemRequest?.kind === "PURCHASE_SHIPPING" &&
@@ -2393,6 +2471,7 @@ export async function approveVoucherTx(
       receiptId,
       amount,
       paymentMethod: terminationSettlementPlan.paymentMethod,
+      cashBucket,
       actorUserId: actor.userId,
       occurredAt: approvedAt,
       attempt: terminationSettlementPlan.attempt,

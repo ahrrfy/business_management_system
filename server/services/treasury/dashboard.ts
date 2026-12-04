@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import { getDb } from "../../db";
 import { money, toDbMoney } from "../money";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "../cash/cashAvailability";
+import { classifyHrReceipt } from "../hr/receiptClassification";
 import { isCashier, rowsOf } from "./helpers";
 
 export interface DrawerBalanceRow {
@@ -20,12 +21,21 @@ export interface TreasuryBalanceRow {
   balance: string; // SUM(IN - OUT) لـcashBucket=TREASURY (تراكمي)
 }
 
+export interface TodayHrMovementSummaryRow {
+  key: string;
+  label: string;
+  direction: "IN" | "OUT";
+  total: string;
+  count: number;
+}
+
 export interface DashboardOutput {
   drawerBalances: DrawerBalanceRow[];
   treasuryBalances: TreasuryBalanceRow[];
   openShiftsCount: number;
-  todayReceiptsTotal: string; // مجموع receipts IN اليوم (كل طرق الدفع)
+  todayReceiptsTotal: string; // مجموع receipts IN اليوم (كل طرق الدفع، بلا الحركات الداخلية واستردادات HR/الرواتب)
   todayExpensesTotal: string; // مجموع expenses الفعّالة اليوم
+  todayHrMovements?: TodayHrMovementSummaryRow[];
   // pendingIncomingTransfers يَظهر في المرحلة ٢ — حالياً 0 ثابت.
   pendingIncomingTransfers: number;
   // علم بصري: هل يجب إخفاء TREASURY في الواجهة (الكاشير).
@@ -172,7 +182,11 @@ export async function getDashboard(
         AND receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
         AND receiptApprovalStatus = 'APPROVED'
         AND createdAt >= CURDATE() AND createdAt < DATE_ADD(CURDATE(), INTERVAL 1 DAY)
-        AND COALESCE(referenceNumber, '') NOT REGEXP '^(CH|CD|SF|CT|TF)-|^CANCEL-CT-'
+        AND COALESCE(referenceNumber, '') NOT REGEXP '^(CH|CD|SF|CT|TF|SV|ADVREP|TERM-SETTLEMENT)-|^CANCEL-CT-|^EMP-BONUS-RETURN:'
+        AND COALESCE(voucherNumber, '') NOT LIKE 'ADVREP-%'
+        AND NOT EXISTS (SELECT 1 FROM employeeAdvanceRepaymentRequests ear WHERE ear.receiptId = receipts.id)
+        AND NOT EXISTS (SELECT 1 FROM employeeSpotBonuses esb WHERE esb.returnReceiptId = receipts.id)
+        AND NOT EXISTS (SELECT 1 FROM payrollAccountingEvents pae WHERE pae.receiptId = receipts.id)
         AND NOT (
           COALESCE(receipts.referenceNumber, '') LIKE 'STF-%'
           AND EXISTS (
@@ -213,12 +227,77 @@ export async function getDashboard(
     `),
   );
 
+  const todayHrCandidateRows = rowsOf(
+    await db.execute(sql`
+      SELECT
+        receipts.direction AS direction,
+        CAST(receipts.amount AS CHAR) AS amount,
+        receipts.voucherNumber AS voucherNumber,
+        receipts.referenceNumber AS referenceNumber,
+        receipts.internalNote AS internalNote,
+        (SELECT pae.payrollAccountingEventKind FROM payrollAccountingEvents pae WHERE pae.receiptId = receipts.id ORDER BY pae.id DESC LIMIT 1) AS payrollEventKind
+      FROM receipts
+      WHERE receiptStatus ${MATERIALIZED_RECEIPT_STATUS_SQL}
+        AND receiptApprovalStatus = 'APPROVED'
+        AND createdAt >= CURDATE() AND createdAt < DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+        AND (
+          COALESCE(receipts.voucherNumber, '') LIKE 'ADVREP-%'
+          OR COALESCE(receipts.referenceNumber, '') LIKE 'ADVREP-%'
+          OR COALESCE(receipts.referenceNumber, '') LIKE 'EMP-ADV-%'
+          OR COALESCE(receipts.referenceNumber, '') LIKE 'EMP-BONUS:%'
+          OR COALESCE(receipts.referenceNumber, '') LIKE 'EMP-BONUS-RETURN:%'
+          OR COALESCE(receipts.referenceNumber, '') LIKE 'EMP-LEAVE-ENC:%'
+          OR COALESCE(receipts.referenceNumber, '') LIKE 'TERM-SETTLEMENT-%'
+          OR EXISTS (SELECT 1 FROM payrollAccountingEvents pae2 WHERE pae2.receiptId = receipts.id)
+        )
+        ${branchFilterRaw}
+        ${cashierReceiptFilter}
+    `),
+  );
+
+  const hrGroupMap = new Map<
+    string,
+    { key: string; label: string; direction: "IN" | "OUT"; total: ReturnType<typeof money>; count: number }
+  >();
+  for (const row of todayHrCandidateRows) {
+    const dir: "IN" | "OUT" = row.direction === "IN" ? "IN" : "OUT";
+    const classified = classifyHrReceipt({
+      direction: dir,
+      voucherNumber: row.voucherNumber ?? null,
+      referenceNumber: row.referenceNumber ?? null,
+      internalNote: row.internalNote ?? null,
+      payrollEventKind: row.payrollEventKind ?? null,
+    });
+    if (!classified) continue;
+    const mapKey = `${classified.kind}:${dir}`;
+    const current = hrGroupMap.get(mapKey) ?? {
+      key: classified.kind,
+      label: classified.label,
+      direction: dir,
+      total: money(0),
+      count: 0,
+    };
+    current.total = current.total.plus(money(row.amount ?? 0));
+    current.count += 1;
+    hrGroupMap.set(mapKey, current);
+  }
+  const todayHrMovements: TodayHrMovementSummaryRow[] = Array.from(
+    hrGroupMap.values(),
+  ).map((g) => ({
+    key: g.key,
+    label: g.label,
+    direction: g.direction,
+    total: toDbMoney(g.total),
+    count: g.count,
+  }));
+
   return {
     drawerBalances,
     treasuryBalances,
     openShiftsCount,
     todayReceiptsTotal: toDbMoney(money(todayReceipts[0]?.total ?? 0)),
     todayExpensesTotal: toDbMoney(money(todayExpenses[0]?.total ?? 0)),
+    todayHrMovements,
     pendingIncomingTransfers: 0,
     hideTreasury: isCashier(scope.role),
     generatedAt: new Date().toISOString(),

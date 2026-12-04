@@ -10,6 +10,7 @@ import { getDb } from "../db";
 import { money, toDbMoney } from "./money";
 import { MATERIALIZED_RECEIPT_STATUS_SQL } from "./cash/cashAvailability";
 import { receiptCashEventAtSql } from "./cash/cashEventAt";
+import { classifyHrReceipt } from "./hr/receiptClassification";
 
 /** فكّ نتيجة mysql2 (الصفوف في الفهرس 0). */
 function rowsOf(res: unknown): any[] {
@@ -298,6 +299,8 @@ function treasuryMovementReason(row: {
   direction: "IN" | "OUT";
   referenceNumber: string | null;
   voucherNumber: string | null;
+  internalNote?: string | null;
+  payrollEventKind?: string | null;
   expenseId: number | null;
   expenseCategory: string | null;
 }): { key: string; label: string } {
@@ -313,6 +316,16 @@ function treasuryMovementReason(row: {
   if (/^CD-/.test(ref)) return { key: "CASH_DROP", label: "تسليم نقديّ من الدرج" };
   if (/^CT-/.test(ref)) return { key: "CASH_TRANSFER", label: row.direction === "IN" ? "تحويل وارد بين الفروع" : "تحويل صادر بين الفروع" };
   if (/^TF-/.test(ref)) return { key: "TREASURY_FUNDING", label: "تمويل الخزينة" };
+  const hrClass = classifyHrReceipt({
+    direction: row.direction,
+    voucherNumber: row.voucherNumber,
+    referenceNumber: row.referenceNumber,
+    internalNote: row.internalNote,
+    payrollEventKind: row.payrollEventKind,
+  });
+  if (hrClass) {
+    return { key: hrClass.kind, label: hrClass.label };
+  }
   if (row.expenseId != null) {
     const cat = row.expenseCategory ? (EXPENSE_CATEGORY_AR[row.expenseCategory] ?? row.expenseCategory) : null;
     return { key: "EXPENSE", label: cat ? `مصروف — ${cat}` : "مصروف" };
@@ -400,6 +413,8 @@ async function queryTreasuryStatement(
           b.name AS branchName,
           cu.name AS createdByName,
           au.name AS approvedByName,
+          r.internalNote AS internalNote,
+          (SELECT pae.payrollAccountingEventKind FROM payrollAccountingEvents pae WHERE pae.receiptId = r.id ORDER BY pae.id DESC LIMIT 1) AS payrollEventKind,
           e.id AS expenseId,
           e.expenseCategory AS expenseCategory
         FROM receipts r
@@ -438,6 +453,8 @@ async function queryTreasuryStatement(
       direction: dir,
       referenceNumber: r.referenceNumber ?? null,
       voucherNumber: r.voucherNumber ?? null,
+      internalNote: r.internalNote ?? null,
+      payrollEventKind: r.payrollEventKind ?? null,
       expenseId: r.expenseId != null ? Number(r.expenseId) : null,
       expenseCategory: r.expenseCategory ?? null,
     });

@@ -1,13 +1,14 @@
 import { TRPCError } from "@trpc/server";
 import { hasCashVariance } from "@shared/cashDailyReconciliation";
 import { appErrorMessage } from "@shared/errors";
-import { and, desc, eq, gt, inArray, isNull, like, notExists, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, like, ne, notExists, notInArray, or, sql } from "drizzle-orm";
 import {
   accountingEntries,
   accrualObligationEvents,
   accrualObligations,
   digitalSaleIntents,
   employeeAdvances,
+  employeePenalties,
   employees,
   expenses,
   invoices,
@@ -45,7 +46,7 @@ import {
   type ProvenanceSubItem,
   computeProvenanceReconciliation,
 } from "@shared/financialProvenance";
-import { utcTodayStart } from "./businessDay";
+import { baghdadToday, utcTodayStart } from "./businessDay";
 import { assertPeriodOpen } from "./periodLockService";
 import { lockBranchMonthCloseGate } from "./reports/monthCloseGate";
 import {
@@ -54,6 +55,7 @@ import {
   type ShiftVarianceCode,
 } from "@shared/shiftCashGovernance";
 import { validateCashBreakdown } from "./cash/countValidation";
+import { classifyHrReceipt } from "./hr/receiptClassification";
 
 /**
  * نوع الوردية — كلٌّ درجٌ/رصيد افتتاحي/Z-report مستقلّ:
@@ -117,6 +119,57 @@ export async function openShift(
       cashBucket: "TREASURY",
       shiftId: null,
     });
+
+    // حارس الإيقاف الانضباطي عن العمل (IL-01): الموظف الموقوف بقرار معتمد يغطي اليوم لا يفتح وردية كاشير.
+    const todayYmd = baghdadToday();
+    const linkedActiveEmps = await tx
+      .select({ id: employees.id })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.userId, actor.userId),
+          eq(employees.isActive, true),
+          ne(employees.employmentStatus, "terminated"),
+        ),
+      )
+      .orderBy(asc(employees.id))
+      .for("share");
+    if (linkedActiveEmps.length > 0) {
+      const [activeSuspension] = await tx
+        .select({
+          id: employeePenalties.id,
+          decisionNumber: employeePenalties.decisionNumber,
+          suspensionFrom: employeePenalties.suspensionFrom,
+          suspensionTo: employeePenalties.suspensionTo,
+        })
+        .from(employeePenalties)
+        .where(
+          and(
+            inArray(
+              employeePenalties.employeeId,
+              linkedActiveEmps.map((e) => Number(e.id)),
+            ),
+            eq(employeePenalties.penaltyType, "SUSPENSION"),
+            inArray(employeePenalties.status, ["APPROVED", "APPLIED"]),
+            sql`${employeePenalties.suspensionFrom} <= ${todayYmd}`,
+            sql`${employeePenalties.suspensionTo} >= ${todayYmd}`,
+          ),
+        )
+        .orderBy(asc(employeePenalties.id))
+        .for("share")
+        .limit(1);
+      if (activeSuspension) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يمكن فتح وردية كاشير أثناء فترة الإيقاف عن العمل",
+            why: `ملفك الوظيفي خاضع لقرار إيقاف مؤقت معتمد (#${activeSuspension.decisionNumber}) من ${activeSuspension.suspensionFrom} إلى ${activeSuspension.suspensionTo}`,
+            doThis:
+              "سلّم العمل للمسؤول المخوّل ولا يمكن فتح وردية حتى انتهاء فترة الإيقاف أو إلغاء القرار رسمياً",
+          }),
+        });
+      }
+    }
     // ترتيب الأقفال الحاكم هو مصدر النقد ثم المستند. إدراج الوردية أولاً يأخذ قفل FK مشتركاً
     // على الفرع، فتستطيع معاملتا فتح متزامنتان أن تتعطلا كلتاهما عند محاولة ترقيته إلى X.
     // لذلك نتحقق من تمويل الخزينة ونقفل حسابها قبل إنشاء صف الوردية نفسه.
@@ -608,7 +661,7 @@ export async function closeShift(
           signedPostingLines("EMPLOYEE_ADVANCES", "CASH", shortageAmount),
           sourceComponents,
         );
-        await postEntry(tx, {
+        const shortageEntryId = await postEntry(tx, {
           entryType: "PAYMENT_OUT",
           branchId: Number(sh.branchId),
           receiptId: outReceiptId,
@@ -633,6 +686,7 @@ export async function closeShift(
           payrollPeriod: null,
           status: "ACTIVE",
           receiptId: outReceiptId,
+          sourceEntryId: shortageEntryId,
           note: `ذمة عجز وردية #${input.shiftId} — معتمد (${reasonCode}: ${reason})`.slice(0, 255),
           createdBy: actor.userId,
           grantedAt: new Date(),
@@ -817,6 +871,7 @@ export interface ShiftCashReconciliationItem {
     | "FAILED"
     | "REVERSED"
     | null;
+  classification?: string | null;
 }
 
 /** Z-report data: invoice headline + a receipt-level cash reconciliation for the shift. */
@@ -842,6 +897,8 @@ export async function getShiftReport(shiftId: number) {
       cashBucket: receipts.cashBucket,
       referenceNumber: receipts.referenceNumber,
       voucherNumber: receipts.voucherNumber,
+      internalNote: receipts.internalNote,
+      payrollEventKind: sql<string | null>`(SELECT pae.payrollAccountingEventKind FROM payrollAccountingEvents pae WHERE pae.receiptId = ${receipts.id} ORDER BY pae.id DESC LIMIT 1)`,
       description: receipts.description,
       status: receipts.status,
       approvalStatus: receipts.approvalStatus,
@@ -989,6 +1046,7 @@ export async function getShiftReport(shiftId: number) {
     approvalStatus: null,
     pairedTreasuryReceiptId: null,
     pairedTreasuryReceiptStatus: null,
+    classification: null,
   };
 
   const makeItem = (
@@ -996,6 +1054,7 @@ export async function getShiftReport(shiftId: number) {
     category:
       | Exclude<CashReconciliationCategory, "opening">
       | "treasuryHandover",
+    classification: string | null = null,
   ): ShiftCashReconciliationItem => {
     const expense = expenseByReceipt.get(Number(row.id));
     const pair = pairedTransferByReceipt.get(Number(row.id));
@@ -1046,6 +1105,7 @@ export async function getShiftReport(shiftId: number) {
       approvalStatus: row.approvalStatus,
       pairedTreasuryReceiptId: pair ? Number(pair.id) : null,
       pairedTreasuryReceiptStatus: pair?.status ?? null,
+      classification,
     };
   };
 
@@ -1072,6 +1132,13 @@ export async function getShiftReport(shiftId: number) {
       treasuryHandovers.push(makeItem(row, "treasuryHandover"));
       continue;
     }
+    const hrClass = classifyHrReceipt({
+      direction: row.direction,
+      voucherNumber: row.voucherNumber,
+      referenceNumber: row.referenceNumber,
+      internalNote: row.internalNote,
+      payrollEventKind: row.payrollEventKind,
+    });
     if (row.direction === "IN") {
       if (row.invoiceId != null && Number(row.invoiceShiftId) === shiftId) {
         breakdown.cashSales.push(makeItem(row, "cashSales"));
@@ -1080,7 +1147,9 @@ export async function getShiftReport(shiftId: number) {
           makeItem(row, "priorInvoiceCollections"),
         );
       } else {
-        breakdown.otherCashIn.push(makeItem(row, "otherCashIn"));
+        breakdown.otherCashIn.push(
+          makeItem(row, "otherCashIn", hrClass?.label ?? null),
+        );
       }
       continue;
     }
@@ -1093,12 +1162,23 @@ export async function getShiftReport(shiftId: number) {
     ) {
       breakdown.cashRefunds.push(makeItem(row, "cashRefunds"));
     } else if (
+      hrClass?.isBalanceSheetSettlement === true &&
+      hrClass.kind !== "EMPLOYEE_ADVANCE"
+    ) {
+      breakdown.otherCashOut.push(
+        makeItem(row, "otherCashOut", hrClass.label),
+      );
+    } else if (
       row.voucherNumber != null ||
       expenseByReceipt.has(Number(row.id))
     ) {
-      breakdown.expenses.push(makeItem(row, "expenses"));
+      breakdown.expenses.push(
+        makeItem(row, "expenses", hrClass?.label ?? null),
+      );
     } else {
-      breakdown.otherCashOut.push(makeItem(row, "otherCashOut"));
+      breakdown.otherCashOut.push(
+        makeItem(row, "otherCashOut", hrClass?.label ?? null),
+      );
     }
   }
 

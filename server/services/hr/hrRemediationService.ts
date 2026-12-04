@@ -58,7 +58,9 @@ import {
 import {
   assertTerminationPaymentMethod,
   normalizeTerminationBreakdown,
+  type ExcessDebtHandling,
 } from "../terminationSettlementService";
+import { openShiftIdTx } from "../shiftService";
 import { type Actor, type MaybeScopedActor, withTx } from "../tx";
 
 const RETROACTIVE_TERM_OP = "hr.term.retroactive";
@@ -193,6 +195,8 @@ export interface RemediateRetroactiveTerminationInput {
     earnedGrossWages?: string;
     wageReductions?: string;
     advanceRecovery?: string;
+    penaltyRecovery?: string;
+    commissionClawbackRecovery?: string;
     incomeTax?: string;
     employeeSocialSecurity?: string;
     employerSocialSecurity?: string;
@@ -205,7 +209,12 @@ export interface RemediateRetroactiveTerminationInput {
     zeroAmountsAttested: boolean;
     wageDivergenceReason?: string;
     paymentMethod?: "CASH" | "CARD" | "TRANSFER" | "WALLET";
+    cashBucket?: "TREASURY" | "DRAWER" | null;
+    shiftId?: number | null;
     paymentReference?: string;
+    cardLastFour?: string | null;
+    excessDebtHandling?: ExcessDebtHandling | null;
+    excessDebtWaiverReason?: string | null;
   };
   payrollReversalMode: PaidPayrollItemReversalMode;
   reason: string;
@@ -1111,6 +1120,8 @@ export async function remediateRetroactiveTerminationAndPayroll(
     let previewLastDay: string;
     let previewSettlement = money(0);
     let previewSettlementMethod: string | null = null;
+    let previewSettlementCashBucket: "TREASURY" | "DRAWER" | null = null;
+    let previewSettlementShiftId: number | null = null;
     if (input.existingTerminationId != null) {
       const [termPreview] = await tx
         .select({
@@ -1119,6 +1130,8 @@ export async function remediateRetroactiveTerminationAndPayroll(
           lastDay: employeeTerminations.lastDay,
           settlement: employeeTerminations.settlement,
           settlementPaymentMethod: employeeTerminations.settlementPaymentMethod,
+          settlementCashBucket: employeeTerminations.settlementCashBucket,
+          settlementShiftId: employeeTerminations.settlementShiftId,
         })
         .from(employeeTerminations)
         .where(eq(employeeTerminations.id, input.existingTerminationId))
@@ -1136,10 +1149,27 @@ export async function remediateRetroactiveTerminationAndPayroll(
       previewLastDay = String(termPreview.lastDay).slice(0, 10);
       previewSettlement = money(termPreview.settlement);
       previewSettlementMethod = termPreview.settlementPaymentMethod;
+      previewSettlementCashBucket =
+        termPreview.settlementCashBucket === "DRAWER" ? "DRAWER" : "TREASURY";
+      previewSettlementShiftId =
+        termPreview.settlementShiftId != null
+          ? Number(termPreview.settlementShiftId)
+          : null;
     } else {
       previewLastDay = input.terminationInput!.lastDay;
       previewSettlement = normalizeTerminationBreakdown(input.terminationInput!).total;
       previewSettlementMethod = input.terminationInput!.paymentMethod ?? "CASH";
+      previewSettlementCashBucket =
+        previewSettlementMethod === "CASH"
+          ? (input.terminationInput!.cashBucket === "DRAWER"
+              ? "DRAWER"
+              : "TREASURY")
+          : null;
+      previewSettlementShiftId =
+        previewSettlementCashBucket === "DRAWER" &&
+        input.terminationInput!.shiftId != null
+          ? Number(input.terminationInput!.shiftId)
+          : null;
     }
     const [empBranchPreview] = await tx
       .select({ branchId: employees.branchId })
@@ -1167,8 +1197,10 @@ export async function remediateRetroactiveTerminationAndPayroll(
         itemId: payrollItems.id,
         period: payrollRuns.period,
         revisionNo: payrollRuns.revisionNo,
+        snapshotVersion: payrollItems.snapshotVersion,
         status: payrollRuns.status,
         gross: payrollItems.gross,
+        spotBonus: payrollItems.spotBonus,
         overtime: payrollItems.overtime,
         commission: payrollItems.commission,
         net: payrollItems.net,
@@ -1341,6 +1373,7 @@ export async function remediateRetroactiveTerminationAndPayroll(
     }
 
     const prelockedTreasuryCashSources: LockedCashSource[] = [];
+    const prelockedDrawerCashSources: LockedCashSource[] = [];
     if (
       previewSettlement.gt(0) &&
       previewBranchId != null &&
@@ -1348,12 +1381,35 @@ export async function remediateRetroactiveTerminationAndPayroll(
       previewBranchId > 0 &&
       previewSettlementMethod === "CASH"
     ) {
-      const lockedTreasury = await lockCashSourceForUpdate(tx, {
-        branchId: previewBranchId,
-        cashBucket: "TREASURY",
-        shiftId: null,
-      });
-      prelockedTreasuryCashSources.push(lockedTreasury);
+      if (previewSettlementCashBucket === "DRAWER") {
+        const resolvedPreviewShift =
+          previewSettlementShiftId ??
+          (await openShiftIdTx(tx, actor.userId, previewBranchId));
+        if (resolvedPreviewShift == null) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "لا توجد وردية مفتوحة لصرف تسوية نهاية الخدمة من الدرج",
+              why: "تم اختيار الصرف من الدرج دون تحديد وردية مفتوحة صالحة",
+              doThis: "اختر وردية مفتوحة أو اختر الصرف من خزينة الفرع",
+            }),
+          });
+        }
+        previewSettlementShiftId = resolvedPreviewShift;
+        const lockedDrawer = await lockCashSourceForUpdate(tx, {
+          branchId: previewBranchId,
+          cashBucket: "DRAWER",
+          shiftId: resolvedPreviewShift,
+        });
+        prelockedDrawerCashSources.push(lockedDrawer);
+      } else {
+        const lockedTreasury = await lockCashSourceForUpdate(tx, {
+          branchId: previewBranchId,
+          cashBucket: "TREASURY",
+          shiftId: null,
+        });
+        prelockedTreasuryCashSources.push(lockedTreasury);
+      }
     }
     const prelockedMonthCloseGateBranchId =
       previewSettlement.gt(0) &&
@@ -1480,6 +1536,8 @@ export async function remediateRetroactiveTerminationAndPayroll(
         earnedGrossWages: tIn.earnedGrossWages,
         wageReductions: tIn.wageReductions,
         advanceRecovery: tIn.advanceRecovery,
+        penaltyRecovery: tIn.penaltyRecovery,
+        commissionClawbackRecovery: tIn.commissionClawbackRecovery,
         incomeTax: tIn.incomeTax,
         employeeSocialSecurity: tIn.employeeSocialSecurity,
         employerSocialSecurity: tIn.employerSocialSecurity,
@@ -1500,10 +1558,22 @@ export async function remediateRetroactiveTerminationAndPayroll(
           }),
         });
       }
+      const effectiveMethod = tIn.paymentMethod ?? "CASH";
       const payment = assertTerminationPaymentMethod(
-        tIn.paymentMethod ?? "CASH",
+        effectiveMethod,
         tIn.paymentReference,
+        tIn.cardLastFour,
       );
+      const effectiveCashBucket =
+        payment.method === "CASH"
+          ? (tIn.cashBucket === "DRAWER" ? "DRAWER" : "TREASURY")
+          : null;
+      const effectiveShiftId =
+        effectiveCashBucket === "DRAWER"
+          ? (tIn.shiftId != null
+              ? Number(tIn.shiftId)
+              : previewSettlementShiftId)
+          : null;
       const wageCheck = await reconcileTerminationWage(
         tx,
         {
@@ -1514,6 +1584,8 @@ export async function remediateRetroactiveTerminationAndPayroll(
             earnedGrossWages: tIn.earnedGrossWages,
             wageReductions: tIn.wageReductions,
             advanceRecovery: tIn.advanceRecovery,
+            penaltyRecovery: tIn.penaltyRecovery,
+            commissionClawbackRecovery: tIn.commissionClawbackRecovery,
             incomeTax: tIn.incomeTax,
             employeeSocialSecurity: tIn.employeeSocialSecurity,
             employerSocialSecurity: tIn.employerSocialSecurity,
@@ -1528,7 +1600,9 @@ export async function remediateRetroactiveTerminationAndPayroll(
           reason: tIn.reason ?? reason,
           wageDivergenceReason: tIn.wageDivergenceReason,
           paymentMethod: payment.method,
-          paymentReference: payment.referenceNumber,
+          cashBucket: effectiveCashBucket,
+          shiftId: effectiveShiftId,
+          paymentReference: payment.storedReference,
         },
         lockedEmp,
       );
@@ -1555,6 +1629,10 @@ export async function remediateRetroactiveTerminationAndPayroll(
         earnedGrossWages: toDbMoney(breakdown.earnedGrossWages),
         wageReductions: toDbMoney(breakdown.wageReductions),
         advanceRecovery: toDbMoney(breakdown.advanceRecovery),
+        penaltyRecovery: toDbMoney(breakdown.penaltyRecovery),
+        commissionClawbackRecovery: toDbMoney(
+          breakdown.commissionClawbackRecovery,
+        ),
         incomeTax: toDbMoney(breakdown.incomeTax),
         employeeSocialSecurity: toDbMoney(breakdown.employeeSocialSecurity),
         employerSocialSecurity: toDbMoney(breakdown.employerSocialSecurity),
@@ -1566,12 +1644,15 @@ export async function remediateRetroactiveTerminationAndPayroll(
         settlementEvidenceNote: wageCheck.evidenceSuffix
           ? `${settlementEvidenceNote}${wageCheck.evidenceSuffix}`.slice(
               0,
-              1000,
+              500,
             )
-          : settlementEvidenceNote,
+          : settlementEvidenceNote.slice(0, 500),
         zeroAmountsAttested: tIn.zeroAmountsAttested,
         settlementPaymentMethod: payment.method,
-        settlementPaymentReference: payment.referenceNumber,
+        settlementCashBucket: effectiveCashBucket,
+        settlementShiftId: effectiveShiftId,
+        settlementPaymentReference: payment.storedReference,
+        excessDebtHandling: tIn.excessDebtHandling ?? null,
         reason: (tIn.reason ?? reason).trim() || null,
         status: "pending",
         createdBy: actor.userId,
@@ -1592,8 +1673,10 @@ export async function remediateRetroactiveTerminationAndPayroll(
         itemId: payrollItems.id,
         period: payrollRuns.period,
         revisionNo: payrollRuns.revisionNo,
+        snapshotVersion: payrollItems.snapshotVersion,
         status: payrollRuns.status,
         gross: payrollItems.gross,
+        spotBonus: payrollItems.spotBonus,
         overtime: payrollItems.overtime,
         commission: payrollItems.commission,
         net: payrollItems.net,
@@ -1680,13 +1763,16 @@ export async function remediateRetroactiveTerminationAndPayroll(
       );
       if (
         String(conflict.period) === lastPeriod &&
-        money(conflict.commission).gt(0)
+        (money(conflict.commission).gt(0) ||
+          (Number(conflict.snapshotVersion ?? 2) >= 3 &&
+            money(conflict.spotBonus ?? 0).gt(0)))
       ) {
         const preserved = await preserveTerminationMonthCommissionItemTx(tx, {
           runId,
           reversedItemId: itemId,
           actorUserId: actor.userId,
           reason,
+          preservedSpotBonusIds: reversed.restoredSpotBonusIds,
         });
         if (preserved) {
           reversed.runStatusAfter = preserved.runStatusAfter;
@@ -1699,6 +1785,9 @@ export async function remediateRetroactiveTerminationAndPayroll(
     const reversedRunIds = Array.from(
       new Set(reversedItems.map((r) => r.runId)),
     );
+    const autoCreatedAdvanceIds = reversedItems
+      .map((r) => r.receivableAdvanceId)
+      .filter((id): id is number => id != null);
     const prelockedVoucherContext: PrelockedVoucherContext | undefined =
       prelockedMonthCloseGateBranchId != null
         ? {
@@ -1712,6 +1801,7 @@ export async function remediateRetroactiveTerminationAndPayroll(
               accessExpiresAt: termLocks.recognizer.accessExpiresAt,
             },
             treasuryCashSources: prelockedTreasuryCashSources,
+            drawerCashSources: prelockedDrawerCashSources,
           }
         : undefined;
     const completion = await completeTerminationTx(
@@ -1721,6 +1811,9 @@ export async function remediateRetroactiveTerminationAndPayroll(
       { ...fullActor, isOwner: true, role: "admin" },
       {
         skipRetroactivePayrollRunIds: reversedRunIds,
+        skipAutoCreatedAdvanceIds: autoCreatedAdvanceIds,
+        excessDebtWaiverReason:
+          input.terminationInput?.excessDebtWaiverReason ?? null,
         prelockedLocks: termLocks,
         prelockedVoucherContext,
       },

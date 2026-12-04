@@ -13,7 +13,7 @@
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { fullEmployeeName } from "@shared/hr";
 import {
   commissionPlans,
@@ -24,6 +24,10 @@ import {
   payrollRuns,
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
+import { money } from "../money";
+import { prelockDraftPayrollRunsForEmployeeTx } from "../payroll/recomputeDraftItem";
+import { lockFinancialPostingGate } from "../reports/monthCloseGate";
+import { materializeCommissionClawbacksTx } from "./clawbackPosting";
 import { assertDigitalCommissionPayoutReady } from "./digitalReconciliation";
 import { assertPeriodOpen } from "../periodLockService";
 import { requireDb, withTx, type Actor } from "../tx";
@@ -165,6 +169,43 @@ export async function approveRunInTx(
     .where(eq(commissionRuns.id, id))
     .limit(1);
   if (!preview) throw new TRPCError({ code: "NOT_FOUND", message: "التشغيلة غير موجودة." });
+
+  // C-05: معاينة الأسطر ذات الصافي السالب لقفل الموظفين والمسودات وفق ترتيب الأقفال الكلي (Step 1 -> Step 4 -> Step 6 -> Step 7)
+  const previewLines = await tx
+    .select({
+      employeeId: commissionRunLines.employeeId,
+      commissionAmount: commissionRunLines.commissionAmount,
+    })
+    .from(commissionRunLines)
+    .where(eq(commissionRunLines.runId, id));
+  const previewNegativeEmpIds = Array.from(
+    new Set(
+      previewLines
+        .filter((l) => money(l.commissionAmount).lt(0))
+        .map((l) => Number(l.employeeId)),
+    ),
+  ).sort((a, b) => a - b);
+
+  const empBranchById = new Map<number, number | null>();
+  if (previewNegativeEmpIds.length > 0) {
+    await lockFinancialPostingGate(tx);
+    const lockedEmps = await tx
+      .select({ id: employees.id, branchId: employees.branchId })
+      .from(employees)
+      .where(inArray(employees.id, previewNegativeEmpIds))
+      .orderBy(asc(employees.id))
+      .for("update");
+    for (const emp of lockedEmps) {
+      empBranchById.set(
+        Number(emp.id),
+        emp.branchId != null ? Number(emp.branchId) : null,
+      );
+    }
+    for (const empId of previewNegativeEmpIds) {
+      await prelockDraftPayrollRunsForEmployeeTx(tx, empId, preview.period);
+    }
+  }
+
   // Global lock order shared with payroll approval: payroll(period) → commission.
   // The unique payroll period index also gap-locks a missing run.
   const [payroll] = await tx
@@ -220,10 +261,54 @@ export async function approveRunInTx(
 
   await assertDigitalCommissionPayoutReady(tx, run);
   await options.beforeApply?.(run);
+
+  const lockedRunLines = await tx
+    .select({
+      id: commissionRunLines.id,
+      employeeId: commissionRunLines.employeeId,
+      branchId: commissionRunLines.branchId,
+      commissionAmount: commissionRunLines.commissionAmount,
+    })
+    .from(commissionRunLines)
+    .where(eq(commissionRunLines.runId, id))
+    .orderBy(asc(commissionRunLines.id));
+  const negativeLines = lockedRunLines
+    .filter((l) => money(l.commissionAmount).lt(0))
+    .map((l) => ({
+      id: Number(l.id),
+      employeeId: Number(l.employeeId),
+      branchId: l.branchId != null ? Number(l.branchId) : null,
+      commissionAmount: String(l.commissionAmount),
+    }));
+  if (
+    negativeLines.some(
+      (nl) => !previewNegativeEmpIds.includes(nl.employeeId),
+    )
+  ) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تغيّرت أسطر تشغيلة العمولات أثناء الاعتماد",
+        why: "تم تعديل الأسطر ذات الصافي السالب بالتزامن مع طلب الاعتماد",
+        doThis: "حدّث الصفحة وأعد المحاولة",
+      }),
+    });
+  }
+
   await tx
     .update(commissionRuns)
     .set({ status: "approved", approvedBy: actor.userId, approvedAt: new Date() })
     .where(eq(commissionRuns.id, id));
+
+  if (negativeLines.length > 0) {
+    await materializeCommissionClawbacksTx(tx, {
+      runId: id,
+      period: run.period,
+      negativeLines,
+      empBranchById,
+      actorUserId: actor.userId,
+    });
+  }
 
   return {
     id,

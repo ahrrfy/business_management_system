@@ -11,6 +11,8 @@ import {
   safeRemittanceDocumentUrl,
 } from "@/components/hr/PayrollAccrualOperations";
 import { PayrollPaymentDialog } from "@/components/hr/PayrollPaymentDialog";
+import { PayrollCarryoverShortfallDialog } from "@/components/payroll/PayrollCarryoverShortfallDialog";
+import { DeferLoanInstallmentDialog } from "@/components/hr/DeferLoanInstallmentDialog";
 import { printPayslip, printBatchPayslips, type PayslipData } from "@/lib/printing/printPayslip";
 import { openPrintWindow } from "@/lib/printing/brand";
 import { OBLIGATION_KIND_LABEL } from "@/lib/payrollAccrual";
@@ -101,6 +103,22 @@ vi.mock("@/lib/trpc", () => ({
       },
       returnSalaryPayment: {
         useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+      },
+      deferInstallment: {
+        useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+      },
+    },
+    shifts: {
+      current: {
+        useQuery: () => ({ data: { id: 12 }, isLoading: false }),
+      },
+    },
+    treasury: {
+      getOpenShifts: {
+        useQuery: () => ({ data: [{ shiftId: 12, branchId: 1, userId: 1, userName: "كاشير", expectedCash: "950000.00" }], isLoading: false }),
+      },
+      getDashboard: {
+        useQuery: () => ({ data: { hideTreasury: false, treasuryBalances: [{ branchId: 1, balance: "5000000.00" }] }, isLoading: false }),
       },
     },
     hrEnterprise: {
@@ -515,5 +533,135 @@ describe("PayrollAccrual UI Components & Logic", () => {
     expect(openPrintWindow('<div class="doc-toolbar"><button id="doc-btn-save-pdf">حفظ</button></div>')).toBe(true);
     popupDoc.getElementById("doc-btn-save-pdf")!.click();
     expect(print).toHaveBeenCalledOnce();
+  });
+
+  it("renders mixed/partial PayrollPaymentDialog with quick-select Card vs Cash buttons and 250-IQD vs exact totals", () => {
+    const mockRun = {
+      id: 14,
+      period: "2026-08",
+      branchId: 1,
+      totalNet: "1209703.00",
+      originalTotalNet: "1209703.00",
+      employeeCount: 2,
+      createdBy: 1,
+      items: [
+        {
+          itemId: 1001,
+          employeeId: 101,
+          employeeName: "سارة البطاقة",
+          branchId: 1,
+          remainingAmount: "666583.00",
+          preferredPayoutMethod: "CARD" as const,
+        },
+        {
+          itemId: 1002,
+          employeeId: 103,
+          employeeName: "عمر النقد",
+          branchId: 1,
+          remainingAmount: "543120.00",
+          preferredPayoutMethod: "CASH" as const,
+        },
+      ],
+    };
+
+    act(() => {
+      root.render(
+        <PayrollPaymentDialog
+          open={true}
+          onClose={vi.fn()}
+          run={mockRun}
+          onPaid={vi.fn()}
+        />,
+      );
+    });
+
+    expect(document.body.textContent).toContain("2 من 2 موظف");
+    expect(document.body.textContent).toContain("تحديد موظفي البطاقة");
+    expect(document.body.textContent).toContain("تحديد موظفي النقد");
+
+    const cardBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("تحديد موظفي البطاقة"),
+    );
+    act(() => cardBtn!.click());
+    expect(document.body.textContent).toContain("1 من 2 موظف");
+    expect(document.body.textContent).toContain("مطابق بلا تقريب");
+    expect(document.body.textContent).toContain("666,583");
+
+    const cashBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("تحديد موظفي النقد"),
+    );
+    act(() => cashBtn!.click());
+    expect(document.body.textContent).toContain("1 من 2 موظف");
+    expect(document.body.textContent).toContain("مقرب لفئة 250 د.ع");
+    expect(document.body.textContent).toContain("543,000");
+  });
+
+  it("renders partial payout badge in PayrollAccrualOperations and validates Carryover & Defer dialogs", () => {
+    const partialRun = {
+      id: 15,
+      period: "2026-08",
+      status: "approved",
+      revisionNo: 0,
+      legalPolicyHash: "policy-hash-12345678",
+      approvalSnapshotHash: "approval-hash-87654321",
+      items: [],
+      employeePaymentSnapshots: [],
+      obligations: [
+        { id: 1, kind: "SALARY_NET", status: "SETTLED", originalAmount: "666583.00", remainingAmount: "0.00", revisionNo: 0 },
+        { id: 2, kind: "SALARY_NET", status: "OPEN", originalAmount: "543120.00", remainingAmount: "543120.00", revisionNo: 0 },
+      ],
+      accountingEvents: [],
+    };
+    act(() => {
+      root.render(<PayrollAccrualOperations run={partialRun as any} onChanged={vi.fn()} />);
+    });
+    expect(host.textContent).toContain("مصروف جزئياً: 1 من 2 موظف");
+    expect(host.textContent).toContain("543,120");
+
+    const onCarryConfirm = vi.fn();
+    act(() => {
+      root.render(
+        <PayrollCarryoverShortfallDialog
+          open={true}
+          period="2026-08"
+          submitting={false}
+          onClose={vi.fn()}
+          onConfirm={onCarryConfirm}
+          shortfalls={[
+            {
+              advanceId: 77,
+              employeeId: 301,
+              employeeName: "حيدر العاجز",
+              advanceAmount: "300000.00",
+              advanceRemaining: "300000.00",
+              coveredAmount: "180000.00",
+              uncoveredShortfall: "120000.00",
+            },
+          ]}
+        />,
+      );
+    });
+    expect(document.body.textContent).toContain("حيدر العاجز");
+    expect(document.body.textContent).toContain("120,000");
+
+    act(() => {
+      root.render(
+        <DeferLoanInstallmentDialog
+          open={true}
+          defaultPeriod="2026-08"
+          onClose={vi.fn()}
+          onDeferred={vi.fn()}
+          target={{
+            advanceId: 88,
+            employeeName: "كرم المقسط",
+            amount: "600000.00",
+            remaining: "600000.00",
+            monthlyDeduction: "200000.00",
+          }}
+        />,
+      );
+    });
+    expect(document.body.textContent).toContain("تأجيل قسط قرض شهر واحد");
+    expect(document.body.textContent).toContain("كرم المقسط");
   });
 });

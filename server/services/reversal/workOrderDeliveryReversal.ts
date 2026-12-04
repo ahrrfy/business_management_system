@@ -17,6 +17,7 @@ import type { WorkOrderRefundSourcePlan } from "../workOrder/reverseDelivery";
 import { DEFAULT_EXECUTORS } from "./registry";
 import {
   readWorkOrderRefundState,
+  workOrderDeliveryCustodyExecutor,
   workOrderDeliveryFigures,
   workOrderDeliveryLedgerExecutor,
   workOrderDeliveryRefundExecutor,
@@ -34,6 +35,7 @@ export const WORK_ORDER_DELIVERY_EXECUTORS: ExecutorRegistry = {
   ...DEFAULT_EXECUTORS,
   LEDGER_ENTRY: workOrderDeliveryLedgerExecutor,
   PAID_AMOUNT: workOrderDeliveryRefundExecutor,
+  DELIVERY_CUSTODY: workOrderDeliveryCustodyExecutor,
 };
 
 export const WORK_ORDER_DELIVERY_REVERSAL_SCOPE: ReversalScope = { kind: "ALL", operationScopes: [WORK_ORDER_DELIVERY_SCOPE] };

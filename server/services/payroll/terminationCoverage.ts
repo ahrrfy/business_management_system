@@ -9,7 +9,10 @@ export interface TerminationWageCoverageItem {
   settlementSnapshotHash: string;
   earnedGrossWages: string;
   payrollCommission: string;
+  payrollSpotBonus?: string;
 }
+
+export type TerminationWageCoverageEntry = TerminationWageCoverageItem;
 
 interface TerminationWageCoverageSnapshot {
   version: 1;
@@ -27,11 +30,16 @@ export function encodeTerminationWageCoverage(
     version: 1,
     period,
     // The approved termination earned-wage breakdown is the authoritative final-pay source.
-    // Approved commission is recorded here and remains a separate zero-base payroll item.
+    // Approved commission and PAYROLL_ADDITION spot bonus are recorded here and remain a separate zero-base payroll item.
     policy: "TERMINATION_EARNED_WAGES_AUTHORITATIVE",
-    items: [...items].sort(
-      (a, b) => a.employeeId - b.employeeId || a.terminationId - b.terminationId,
-    ),
+    items: items
+      .map((item) => ({
+        ...item,
+        payrollSpotBonus: item.payrollSpotBonus ?? "0.00",
+      }))
+      .sort(
+        (a, b) => a.employeeId - b.employeeId || a.terminationId - b.terminationId,
+      ),
   };
   return `${PREFIX}${JSON.stringify(snapshot)}`;
 }
@@ -70,6 +78,9 @@ export function decodeTerminationWageCoverage(
         !MONEY.test(item.earnedGrossWages) ||
         typeof item.payrollCommission !== "string" ||
         !MONEY.test(item.payrollCommission) ||
+        (item.payrollSpotBonus !== undefined &&
+          (typeof item.payrollSpotBonus !== "string" ||
+            !MONEY.test(item.payrollSpotBonus))) ||
         employeeIds.has(item.employeeId) ||
         terminationIds.has(item.terminationId)
       ) {
@@ -77,7 +88,10 @@ export function decodeTerminationWageCoverage(
       }
       employeeIds.add(item.employeeId);
       terminationIds.add(item.terminationId);
-      return item as TerminationWageCoverageItem;
+      return {
+        ...(item as TerminationWageCoverageItem),
+        payrollSpotBonus: item.payrollSpotBonus ?? "0.00",
+      };
     });
     return items;
   } catch {

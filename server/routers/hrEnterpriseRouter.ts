@@ -13,7 +13,12 @@ import {
   listExpiredLoanRequests,
   resolveExpiredLoanRequest,
 } from "../services/advances";
-import { getLeaveEncashmentPreview } from "../services/leaveService";
+import {
+  cancelLeaveEncashment,
+  executeLeaveEncashment,
+  getLeaveEncashmentPreview,
+  listLeaveEncashments,
+} from "../services/leaveService";
 
 const hrRead = branchScopedProcedure.use(requireModule("hr", "READ"));
 const hrWrite = branchScopedProcedure.use(requireModule("hr", "FULL"));
@@ -108,15 +113,24 @@ export const hrEnterpriseRouter = router({
       .input(
         z.object({
           employeeId: z.number().int().positive(),
-          penaltyType: z.enum(["ATTENTION", "WARNING", "SALARY_DEDUCTION", "SUSPENSION", "DISMISSAL"]),
-          decisionNumber: z.string().trim().min(1).max(100),
+          penaltyType: z.enum(["ATTENTION", "WARNING", "SALARY_DEDUCTION", "SUSPENSION"]),
+          decisionNumber: z.string().trim().max(100).nullish(),
           decisionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
           reason: z.string().trim().min(1),
-          deductionDays: z.number().min(0).max(3).optional(),
+          deductionDays: z.number().min(0).max(31).optional(),
           deductionAmount: nonNegMoneyString.optional(),
+          suspensionFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+          suspensionTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+          autoApprove: z.boolean().optional(),
+          clientRequestId: z.string().trim().min(4).max(100).nullish(),
         }),
       )
-      .mutation(({ input, ctx }) => penaltySvc.createEmployeePenalty(toActor(ctx), input)),
+      .mutation(({ input, ctx }) =>
+        penaltySvc.createEmployeePenalty(toActor(ctx), {
+          ...input,
+          autoApprove: input.autoApprove ?? true,
+        }),
+      ),
 
     approve: hrWrite
       .input(z.object({ id: z.number().int().positive() }))
@@ -125,6 +139,18 @@ export const hrEnterpriseRouter = router({
     cancel: hrWrite
       .input(z.object({ id: z.number().int().positive(), reason: z.string().trim().min(1) }))
       .mutation(({ input, ctx }) => penaltySvc.cancelEmployeePenalty(toActor(ctx), input.id, input.reason)),
+
+    waiveRemaining: ownerHrWrite
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          amount: positiveMoneyString.nullish(),
+          reason: z.string().trim().min(5).max(255),
+        }),
+      )
+      .mutation(({ input, ctx }) =>
+        penaltySvc.waiveRemainingPenalty(toActor(ctx), input),
+      ),
   }),
 
   // —— عقود العمل ومتابعة فترة التجربة ——
@@ -193,6 +219,20 @@ export const hrEnterpriseRouter = router({
           reason: z.string().trim().min(1).max(255),
           decisionNumber: z.string().trim().max(100).nullish(),
           disbursementType: z.enum(["CASH_TREASURY", "PAYROLL_ADDITION"]).optional(),
+          autoApprove: z.boolean().optional(),
+          executeNow: z.boolean().optional(),
+          paymentMethod: z
+            .enum(["CASH", "CARD", "TRANSFER", "WALLET"])
+            .optional(),
+          cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+          shiftId: z.number().int().positive().nullish(),
+          referenceNumber: z.string().trim().max(100).nullish(),
+          cardLastFour: z
+            .string()
+            .trim()
+            .regex(/^\d{4}$/)
+            .nullish(),
+          clientRequestId: z.string().trim().min(4).max(100).nullish(),
         }),
       )
       .mutation(({ input, ctx }) => bonusSvc.createSpotBonus(toActor(ctx), input)),
@@ -205,8 +245,18 @@ export const hrEnterpriseRouter = router({
       .input(
         z.object({
           id: z.number().int().positive(),
+          paymentMethod: z
+            .enum(["CASH", "CARD", "TRANSFER", "WALLET"])
+            .optional(),
           shiftId: z.number().int().positive().nullish(),
-          cashBucket: z.enum(["TREASURY", "DRAWER"]).optional(),
+          cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+          referenceNumber: z.string().trim().max(100).nullish(),
+          cardLastFour: z
+            .string()
+            .trim()
+            .regex(/^\d{4}$/)
+            .nullish(),
+          clientRequestId: z.string().trim().min(4).max(100).nullish(),
         }),
       )
       .mutation(({ input, ctx }) =>
@@ -222,6 +272,29 @@ export const hrEnterpriseRouter = router({
       )
       .mutation(({ input, ctx }) =>
         bonusSvc.cancelSpotBonus(toActor(ctx), input),
+      ),
+
+    returnCash: hrWrite
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          paymentMethod: z
+            .enum(["CASH", "CARD", "TRANSFER", "WALLET"])
+            .optional(),
+          cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+          shiftId: z.number().int().positive().nullish(),
+          referenceNumber: z.string().trim().max(100).nullish(),
+          cardLastFour: z
+            .string()
+            .trim()
+            .regex(/^\d{4}$/)
+            .nullish(),
+          reason: z.string().trim().min(3).max(255),
+          clientRequestId: z.string().trim().min(4).max(100).nullish(),
+        }),
+      )
+      .mutation(({ input, ctx }) =>
+        bonusSvc.returnSpotBonusCash(toActor(ctx), input),
       ),
   }),
 
@@ -251,6 +324,28 @@ export const hrEnterpriseRouter = router({
       .input(z.object({ id: z.number().int().positive() }))
       .mutation(({ input, ctx }) => transferSvc.approveEmployeeTransfer(toActor(ctx), input.id)),
 
+    cancel: hrWrite
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          reason: z.string().trim().max(255).nullish(),
+        }),
+      )
+      .mutation(({ input, ctx }) =>
+        transferSvc.cancelEmployeeTransfer(toActor(ctx), input),
+      ),
+
+    reject: hrWrite
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          reason: z.string().trim().min(1).max(255),
+        }),
+      )
+      .mutation(({ input, ctx }) =>
+        transferSvc.rejectEmployeeTransfer(toActor(ctx), input),
+      ),
+
     executePending: hrWrite
       .mutation(({ ctx }) => transferSvc.executePendingTransfers(toActor(ctx))),
   }),
@@ -263,8 +358,15 @@ export const hrEnterpriseRouter = router({
           employeeId: z.number().int().positive(),
           branchId: z.number().int().positive().optional(),
           amount: positiveMoneyString,
-          installmentsCount: z.number().int().min(1).max(60).optional(),
+          installmentsCount: z.number().int().min(1).max(120).optional(),
           monthlyDeduction: positiveMoneyString.optional(),
+          paymentMethod: z
+            .enum(["CASH", "CARD", "TRANSFER", "WALLET"])
+            .optional(),
+          cashBucket: z.enum(["DRAWER", "TREASURY"]).nullish(),
+          shiftId: z.number().int().positive().nullish(),
+          referenceNumber: z.string().trim().max(100).nullish(),
+          cardLastFour: z.string().trim().max(4).nullish(),
           reason: z.string().trim().max(255).nullish(),
           clientRequestId: z
             .string()
@@ -322,12 +424,22 @@ export const hrEnterpriseRouter = router({
       .input(
         z.object({
           id: z.number().int().positive(),
-          cashBucket: z.enum(["DRAWER", "TREASURY"]).optional(),
+          paymentMethod: z
+            .enum(["CASH", "CARD", "TRANSFER", "WALLET"])
+            .optional(),
+          cashBucket: z.enum(["DRAWER", "TREASURY"]).nullish(),
+          shiftId: z.number().int().positive().nullish(),
+          referenceNumber: z.string().trim().max(100).nullish(),
+          cardLastFour: z.string().trim().max(4).nullish(),
         }),
       )
       .mutation(({ input, ctx }) =>
         loanSvc.disburseEmployeeLoan(toActor(ctx), input.id, {
-          cashBucket: input.cashBucket,
+          paymentMethod: input.paymentMethod,
+          cashBucket: input.cashBucket ?? undefined,
+          shiftId: input.shiftId,
+          referenceNumber: input.referenceNumber,
+          cardLastFour: input.cardLastFour,
         }),
       ),
 
@@ -337,11 +449,17 @@ export const hrEnterpriseRouter = router({
           employeeId: z.number().int().positive(),
           branchId: z.number().int().positive().optional(),
           amount: positiveMoneyString,
-          installmentsCount: z.number().int().min(1).max(60).optional(),
+          installmentsCount: z.number().int().min(1).max(120).optional(),
           monthlyDeduction: positiveMoneyString.optional(),
+          paymentMethod: z
+            .enum(["CASH", "CARD", "TRANSFER", "WALLET"])
+            .optional(),
+          cashBucket: z.enum(["DRAWER", "TREASURY"]).nullish(),
+          shiftId: z.number().int().positive().nullish(),
+          referenceNumber: z.string().trim().max(100).nullish(),
+          cardLastFour: z.string().trim().max(4).nullish(),
           reason: z.string().trim().max(255).nullish(),
           attachmentUrl: z.string().max(3_000_000).nullish(),
-          cashBucket: z.enum(["DRAWER", "TREASURY"]).optional(),
           clientRequestId: z
             .string()
             .trim()
@@ -353,7 +471,10 @@ export const hrEnterpriseRouter = router({
       .mutation(({ input, ctx }) =>
         loanSvc.requestAndDisburseEmployeeLoan(
           toActor(ctx),
-          input,
+          {
+            ...input,
+            cashBucket: input.cashBucket ?? undefined,
+          },
           "hrEnterprise.loans.requestAndDisburse",
         ),
       ),
@@ -418,6 +539,7 @@ export const hrEnterpriseRouter = router({
           handoverDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
           expectedReturnDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
           notes: z.string().nullish(),
+          clientRequestId: z.string().trim().min(4).max(120).regex(/^[A-Za-z0-9._:-]+$/).nullish(),
         }),
       )
       .mutation(({ input, ctx }) => custodySvc.assignEmployeeCustody(toActor(ctx), input)),
@@ -431,15 +553,58 @@ export const hrEnterpriseRouter = router({
           returnNotes: z.string().nullish(),
           status: z.enum(["RETURNED", "DAMAGED", "LOST"]).optional(),
           damageAmount: nonNegMoneyString.nullish(),
+          waiveDamage: z.boolean().optional(),
+          waiverReason: z.string().trim().max(255).nullish(),
         }),
       )
       .mutation(({ input, ctx }) => custodySvc.returnEmployeeCustody(toActor(ctx), input)),
   }),
 
-  // —— احتساب بدل الإجازات السنوية القانوني (المادة 77) ——
+  // —— احتساب وصرف بدل الإجازات السنوية القانوني (المادة 77) ——
   leaveEncashment: router({
     preview: hrRead
       .input(z.object({ employeeId: z.number().int().positive() }))
       .query(({ input, ctx }) => getLeaveEncashmentPreview(input.employeeId, ctx.scopedBranchId)),
+
+    list: hrRead
+      .input(z.object({ employeeId: z.number().int().positive() }))
+      .query(({ input, ctx }) => listLeaveEncashments(input.employeeId, ctx.scopedBranchId)),
+
+    execute: hrWrite
+      .input(
+        z.object({
+          employeeId: z.number().int().positive(),
+          days: z.number().int().positive().max(365),
+          disbursementType: z.enum(["PAYROLL_ADDITION", "DIRECT_PAYOUT"]),
+          payrollPeriod: z
+            .string()
+            .trim()
+            .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+            .nullish(),
+          reason: z.string().trim().max(255).nullish(),
+          paymentMethod: z
+            .enum(["CASH", "CARD", "TRANSFER", "WALLET"])
+            .optional(),
+          cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+          shiftId: z.number().int().positive().nullish(),
+          referenceNumber: z.string().trim().max(100).nullish(),
+          cardLastFour: z
+            .string()
+            .trim()
+            .regex(/^\d{4}$/)
+            .nullish(),
+          clientRequestId: z.string().trim().min(4).max(100).nullish(),
+        }),
+      )
+      .mutation(({ input, ctx }) => executeLeaveEncashment(toActor(ctx), input)),
+
+    cancel: hrWrite
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          reason: z.string().trim().max(255).nullish(),
+        }),
+      )
+      .mutation(({ input, ctx }) => cancelLeaveEncashment(toActor(ctx), input)),
   }),
 });

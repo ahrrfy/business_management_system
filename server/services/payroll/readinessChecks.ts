@@ -1,5 +1,5 @@
 import Decimal from "decimal.js";
-import { and, asc, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lte, ne, sql } from "drizzle-orm";
 import { hasUnclosedAttendancePunch } from "@shared/attendanceHours";
 import {
   fullEmployeeName,
@@ -250,6 +250,7 @@ export async function findZeroAttendanceExemptEmployeesTx(
       .where(
         and(
           inArray(leaveRequests.employeeId, exemptIds),
+          ne(leaveRequests.leaveType, "LEAVE_ENCASHMENT"),
           eq(leaveRequests.status, "approved"),
           sql`${leaveRequests.fromDate} <= ${periodEndYmd} AND ${leaveRequests.toDate} >= ${monthStart}`,
         ),

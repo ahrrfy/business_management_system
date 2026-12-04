@@ -15,6 +15,8 @@ describe("termination settlement breakdown", () => {
         earnedGrossWages: "200.10",
         wageReductions: "10.00",
         advanceRecovery: "40.00",
+        penaltyRecovery: "0.00",
+        commissionClawbackRecovery: "0.00",
         incomeTax: "25.00",
         employeeSocialSecurity: "25.00",
         employerSocialSecurity: "30.00",

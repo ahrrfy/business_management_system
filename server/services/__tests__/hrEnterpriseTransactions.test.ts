@@ -67,10 +67,18 @@ async function seedEmp(opts: {
   }).onDuplicateKeyUpdate({ set: { name: opts.branchName ?? "فرع الكرادة" } });
 
   await db.insert(s.users).values([
-    { id: 1, openId: "hr-tx-admin", name: "Admin", role: "admin", branchId, isActive: true },
-    ...[5, 6, 7, 8].map(id => ({ id, openId: `hr-tx-manager-${id}`, name: "Manager", role: "manager" as const, branchId: 101, isActive: true, permissionsOverride: { hr: "FULL" as const } })),
-    { id: 9, openId: "hr-tx-foreign-manager", name: "Foreign manager", role: "manager", branchId: 102, isActive: true, permissionsOverride: { hr: "FULL" } },
-  ]).onDuplicateKeyUpdate({ set: { isActive: true } });
+    { id: 1, openId: "hr-tx-admin", name: "Owner Admin", role: "admin", branchId, isActive: true, isOwner: true },
+    { id: 2, openId: "hr-tx-non-owner-admin", name: "Non-owner Admin", role: "admin", branchId, isActive: true, isOwner: false },
+    ...[5, 6, 7, 8].map(id => ({ id, openId: `hr-tx-manager-${id}`, name: "Manager", role: "manager" as const, branchId: 101, isActive: true, isOwner: false, permissionsOverride: { hr: "FULL" as const } })),
+    { id: 9, openId: "hr-tx-foreign-manager", name: "Foreign manager", role: "manager", branchId: 102, isActive: true, isOwner: false, permissionsOverride: { hr: "FULL" } },
+  ]).onDuplicateKeyUpdate({
+    set: {
+      isActive: true,
+      role: sql`VALUES(role)`,
+      isOwner: sql`VALUES(isOwner)`,
+      branchId: sql`VALUES(branchId)`,
+    },
+  });
 
   await db.insert(s.employees).values({
     id: employeeId,
@@ -308,16 +316,24 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
       await expect(approveEmployeeContract(creator, res.id)).rejects.toThrow();
     });
 
-    it("approveContract:admin_override permits admin creator to self-approve", async () => {
+    it("approveContract:owner_override permits only active owner (not non-owner admin) to self-approve", async () => {
       await seedEmp({ employeeId: 9101 });
-      const admin = { userId: 1, role: "admin", branchId: 101 } as any;
-      const res = await createEmployeeContract(admin, {
+      const nonOwnerAdmin = { userId: 2, role: "admin", branchId: 101, isOwner: false } as any;
+      const nonOwnerDraft = await createEmployeeContract(nonOwnerAdmin, {
         employeeId: 9101,
         contractType: "FIXED_TERM",
         startDate: "2026-01-01",
       });
+      await expect(approveEmployeeContract(nonOwnerAdmin, nonOwnerDraft.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
 
-      const approved = await approveEmployeeContract(admin, res.id);
+      const owner = { userId: 1, role: "admin", branchId: 101, isOwner: true } as any;
+      const res = await createEmployeeContract(owner, {
+        employeeId: 9101,
+        contractType: "FIXED_TERM",
+        startDate: "2026-02-01",
+      });
+
+      const approved = await approveEmployeeContract(owner, res.id);
       expect(approved.status).toBe("ACTIVE");
     });
 
@@ -449,6 +465,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         reason: "إنذار أولي بسبب التأخر",
         deductionDays: 2,
         deductionAmount: 50000,
+        autoApprove: false,
       });
 
       const [p] = await db.select().from(s.employeePenalties).where(eq(s.employeePenalties.id, res.id));
@@ -469,6 +486,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         decisionDate: "2026-06-01",
         reason: "خصم يومين بسبب غياب غير مبرر",
         deductionDays: 2,
+        autoApprove: false,
       });
 
       const [p] = await db.select().from(s.employeePenalties).where(eq(s.employeePenalties.id, res.id));
@@ -478,18 +496,30 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
     });
 
     it("createPenalty:art139_legal_ceiling rejects deductions exceeding 3 days (Iraqi Labor Law)", async () => {
-      await seedEmp({ employeeId: 9202 });
+      const { db } = await seedEmp({ employeeId: 9202 });
+      await db
+        .insert(s.payrollLegalSettings)
+        .values({ id: 1, enforceTenPercentPenaltyCap: true })
+        .onDuplicateKeyUpdate({ set: { enforceTenPercentPenaltyCap: true } });
       const actor = { userId: 1, role: "admin", branchId: 101 } as any;
-      await expect(
-        createEmployeePenalty(actor, {
-          employeeId: 9202,
-          penaltyType: "SALARY_DEDUCTION",
-          decisionNumber: "PEN-ILLEGAL",
-          decisionDate: "2026-06-01",
-          reason: "خصم 4 أيام غير قانوني",
-          deductionDays: 4,
-        }),
-      ).rejects.toThrow();
+      try {
+        await expect(
+          createEmployeePenalty(actor, {
+            employeeId: 9202,
+            penaltyType: "SALARY_DEDUCTION",
+            decisionNumber: "PEN-ILLEGAL",
+            decisionDate: "2026-06-01",
+            reason: "خصم 4 أيام غير قانوني",
+            deductionDays: 4,
+            autoApprove: false,
+          }),
+        ).rejects.toThrow();
+      } finally {
+        await db
+          .update(s.payrollLegalSettings)
+          .set({ enforceTenPercentPenaltyCap: false })
+          .where(eq(s.payrollLegalSettings.id, 1));
+      }
     });
 
     it("createPenalty:employee_not_found throws NOT_FOUND for non-existent employee", async () => {
@@ -501,6 +531,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
           decisionNumber: "PEN-NONE",
           decisionDate: "2026-06-01",
           reason: "تجربة",
+          autoApprove: false,
         }),
       ).rejects.toThrow();
     });
@@ -515,6 +546,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         decisionNumber: "PEN-APP-1",
         decisionDate: "2026-06-01",
         reason: "لفت نظر رسمي",
+        autoApprove: false,
       });
 
       const approved = await approveEmployeePenalty(admin, res.id);
@@ -535,23 +567,36 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         decisionNumber: "PEN-MK-1",
         decisionDate: "2026-06-01",
         reason: "مخالفة انضباطية",
+        autoApprove: false,
       });
 
       await expect(approveEmployeePenalty(creator, res.id)).rejects.toThrow();
     });
 
-    it("approvePenalty:admin_bypass allows admin creator to approve own penalty", async () => {
+    it("approvePenalty:owner_bypass allows only active owner (not non-owner admin) to approve own penalty", async () => {
       await seedEmp({ employeeId: 9201 });
-      const admin = { userId: 1, role: "admin", branchId: 101 } as any;
-      const res = await createEmployeePenalty(admin, {
+      const nonOwnerAdmin = { userId: 2, role: "admin", branchId: 101, isOwner: false } as any;
+      const blocked = await createEmployeePenalty(nonOwnerAdmin, {
+        employeeId: 9201,
+        penaltyType: "WARNING",
+        decisionNumber: "PEN-NON-OWNER-1",
+        decisionDate: "2026-06-01",
+        reason: "إنذار من أدمن غير مالك",
+        autoApprove: false,
+      });
+      await expect(approveEmployeePenalty(nonOwnerAdmin, blocked.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      const owner = { userId: 1, role: "admin", branchId: 101, isOwner: true } as any;
+      const res = await createEmployeePenalty(owner, {
         employeeId: 9201,
         penaltyType: "WARNING",
         decisionNumber: "PEN-ADM-1",
         decisionDate: "2026-06-01",
         reason: "إنذار إداري معتمد",
+        autoApprove: false,
       });
 
-      const approved = await approveEmployeePenalty(admin, res.id);
+      const approved = await approveEmployeePenalty(owner, res.id);
       expect(approved.status).toBe("APPROVED");
     });
 
@@ -564,6 +609,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         decisionNumber: "PEN-DBL-1",
         decisionDate: "2026-06-01",
         reason: "لفت نظر",
+        autoApprove: false,
       });
       await approveEmployeePenalty(admin, res.id);
 
@@ -580,6 +626,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         decisionNumber: "PEN-CAN-1",
         decisionDate: "2026-06-01",
         reason: "قرار صادر بحاجة للإلغاء",
+        autoApprove: false,
       });
 
       const cancelled = await cancelEmployeePenalty(admin, res.id, "إلغاء لثبوت براءة الموظف");
@@ -601,6 +648,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         decisionDate: "2026-06-01",
         reason: "خصم مطبق",
         deductionDays: 1,
+        autoApprove: false,
       });
       await approveEmployeePenalty(admin, res.id);
 
@@ -720,12 +768,22 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
       await expect(approveEmployeeTransfer(creator, res.id)).rejects.toThrow();
     });
 
-    it("approveTransfer:admin_bypass allows admin creator to approve own transfer", async () => {
+    it("approveTransfer:owner_bypass allows only active owner (not non-owner admin) to approve own transfer", async () => {
       const { db } = await seedEmp({ employeeId: 9301, branchId: 101 });
       await db.insert(s.branches).values({ id: 102, name: "فرع المنصور", code: "MN102" }).onDuplicateKeyUpdate({ set: { name: "فرع المنصور" } });
-      const admin = { userId: 1, role: "admin", branchId: 101 } as any;
+      const nonOwnerAdmin = { userId: 2, role: "admin", branchId: 101, isOwner: false } as any;
+      const blocked = await requestEmployeeTransfer(nonOwnerAdmin, {
+        employeeId: 9301,
+        toBranchId: 102,
+        decisionNumber: "TR-NON-OWNER-BLOCK",
+        transferDate: "2026-06-01",
+        effectiveDate: "2026-06-01",
+      });
+      await expect(approveEmployeeTransfer(nonOwnerAdmin, blocked.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
 
-      const res = await requestEmployeeTransfer(admin, {
+      const owner = { userId: 1, role: "admin", branchId: 101, isOwner: true } as any;
+
+      const res = await requestEmployeeTransfer(owner, {
         employeeId: 9301,
         toBranchId: 102,
         decisionNumber: "TR-ADM-OK",
@@ -733,7 +791,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         effectiveDate: "2026-06-01",
       });
 
-      const approved = await approveEmployeeTransfer(admin, res.id);
+      const approved = await approveEmployeeTransfer(owner, res.id);
       expect(approved.status).toBe("EFFECTIVE");
     });
 
@@ -941,16 +999,24 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
       await expect(approveSpotBonus(creator, res.id)).rejects.toThrow();
     });
 
-    it("approveSpotBonus:admin_bypass allows admin creator to self-approve", async () => {
+    it("approveSpotBonus:owner_bypass allows only active owner (not non-owner admin) to self-approve", async () => {
       await seedEmp({ employeeId: 9401 });
-      const admin = { userId: 1, role: "admin", branchId: 101 } as any;
-      const res = await createSpotBonus(admin, {
+      const nonOwnerAdmin = { userId: 2, role: "admin", branchId: 101, isOwner: false } as any;
+      const blocked = await createSpotBonus(nonOwnerAdmin, {
         employeeId: 9401,
         amount: "60000.00",
-        reason: "مكافأة أدمن ذاتية",
+        reason: "مكافأة أدمن غير مالك",
+      });
+      await expect(approveSpotBonus(nonOwnerAdmin, blocked.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      const owner = { userId: 1, role: "admin", branchId: 101, isOwner: true } as any;
+      const res = await createSpotBonus(owner, {
+        employeeId: 9401,
+        amount: "60000.00",
+        reason: "مكافأة مالك ذاتية",
       });
 
-      const approved = await approveSpotBonus(admin, res.id);
+      const approved = await approveSpotBonus(owner, res.id);
       expect(approved.status).toBe("APPROVED");
     });
 
@@ -1189,15 +1255,6 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
 
     it("paySpotBonusCash:revoked_owner_cross_branch_drawer_rejection rejects stale owner session on cross-branch DRAWER payout", async () => {
       const { db } = await seedEmp({ employeeId: 9404, branchId: 102, branchName: "فرع المنصور" });
-      await db.insert(s.users).values({
-        id: 1,
-        openId: "test-revoked-owner",
-        name: "مالك مسحوب الصلاحية",
-        role: "manager",
-        branchId: 101,
-        isOwner: false,
-        isActive: true,
-      }).onDuplicateKeyUpdate({ set: { isOwner: false, isActive: true, branchId: 101 } });
 
       const admin = { userId: 1, role: "admin", branchId: 102, isOwner: true } as any;
       const bonus = await createSpotBonus(admin, {
@@ -1207,6 +1264,9 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         disbursementType: "CASH_TREASURY",
       });
       await approveSpotBonus(admin, bonus.id);
+
+      // سحب صلاحية المالك بعد اعتماد المكافأة وقبل محاولة الصرف بجلسة قديمة
+      await db.update(s.users).set({ role: "manager", isOwner: false, branchId: 101 }).where(eq(s.users.id, 1));
 
       const staleOwnerSession = { userId: 1, role: "manager", branchId: null, isOwner: true } as any;
       await expect(
@@ -1353,9 +1413,9 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
       expect(c.receivedById).toBe(1);
     });
 
-    it("returnCustody:damaged_return updates status to DAMAGED with damage notes", async () => {
+    it("returnCustody:damaged_return blocks silent zero closure and requires owner waiver or damageAmount", async () => {
       const { db } = await seedEmp({ employeeId: 9501, branchId: 101 });
-      const actor = { userId: 1, role: "admin", branchId: 101 } as any;
+      const actor = { userId: 1, role: "admin", branchId: 101, isOwner: true } as any;
 
       const res = await assignEmployeeCustody(actor, {
         employeeId: 9501,
@@ -1364,12 +1424,24 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         handoverDate: "2026-06-01",
       });
 
+      await expect(
+        returnEmployeeCustody(actor, {
+          id: res.id,
+          actualReturnDate: "2026-06-11",
+          conditionAtReturn: "كسر في الشاشة الزجاجية",
+          returnNotes: "تلف ناتج عن سوء الاستخدام",
+          status: "DAMAGED",
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
       const ret = await returnEmployeeCustody(actor, {
         id: res.id,
         actualReturnDate: "2026-06-11",
         conditionAtReturn: "كسر في الشاشة الزجاجية",
         returnNotes: "تلف ناتج عن سوء الاستخدام",
         status: "DAMAGED",
+        waiveDamage: true,
+        waiverReason: "إعفاء بقرار المالك لانتهاء العمر التشغيلي",
       });
 
       expect(ret.status).toBe("DAMAGED");
@@ -1379,9 +1451,9 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
       expect(c.returnNotes).toContain("سوء الاستخدام");
     });
 
-    it("returnCustody:lost_report marks custody as LOST", async () => {
+    it("returnCustody:lost_report blocks silent zero closure and marks custody as LOST on owner waiver", async () => {
       const { db } = await seedEmp({ employeeId: 9501, branchId: 101 });
-      const actor = { userId: 1, role: "admin", branchId: 101 } as any;
+      const actor = { userId: 1, role: "admin", branchId: 101, isOwner: true } as any;
 
       const res = await assignEmployeeCustody(actor, {
         employeeId: 9501,
@@ -1390,11 +1462,22 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         handoverDate: "2026-06-01",
       });
 
+      await expect(
+        returnEmployeeCustody(actor, {
+          id: res.id,
+          actualReturnDate: "2026-06-12",
+          returnNotes: "تم الإبلاغ عن فقدان السجل خارج الفرع",
+          status: "LOST",
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
       const ret = await returnEmployeeCustody(actor, {
         id: res.id,
         actualReturnDate: "2026-06-12",
         returnNotes: "تم الإبلاغ عن فقدان السجل خارج الفرع",
         status: "LOST",
+        waiveDamage: true,
+        waiverReason: "دفتر وصولات قديم ملغى دفترياً",
       });
 
       expect(ret.status).toBe("LOST");

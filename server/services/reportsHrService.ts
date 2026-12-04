@@ -65,7 +65,11 @@ export async function getPayrollSummary(opts: { period?: string } = {}): Promise
   };
   if (!db) return empty;
 
-  const periodCond = opts.period ? sql`WHERE pr.period = ${opts.period}` : sql``;
+  const whereParts = [
+    sql`pr.payrollStatus <> 'cancelled'`,
+    opts.period ? sql`pr.period = ${opts.period}` : null,
+  ].filter(Boolean);
+  const periodCond = sql`WHERE ${sql.join(whereParts as ReturnType<typeof sql>[], sql` AND `)}`;
 
   const raw = rowsOf(
     await db.execute(sql`
@@ -73,16 +77,77 @@ export async function getPayrollSummary(opts: { period?: string } = {}): Promise
         pr.id AS id,
         pr.period AS period,
         pr.payrollStatus AS status,
-        pr.employeeCount AS employees,
-        CAST(pr.totalGross AS CHAR) AS gross,
+        CASE
+          WHEN (SELECT COUNT(*) FROM payrollItems pi_all WHERE pi_all.runId = pr.id AND pi_all.revisionNo = pr.revisionNo) > 0
+          THEN (
+            SELECT COUNT(DISTINCT pi_cnt.employeeId)
+            FROM payrollItems pi_cnt
+            WHERE pi_cnt.runId = pr.id
+              AND pi_cnt.revisionNo = pr.revisionNo
+              AND NOT EXISTS (
+                SELECT 1 FROM payrollAccountingEvents rev
+                WHERE rev.runId = pr.id
+                  AND rev.revisionNo = pr.revisionNo
+                  AND rev.payrollAccountingEventKind = 'ACCRUAL_REVERSAL'
+                  AND rev.sourceKey = CONCAT('PAYROLL:ACCRUAL-REV:', pr.id, ':', pr.revisionNo, ':', pi_cnt.id)
+              )
+          )
+          ELSE pr.employeeCount
+        END AS employees,
+        CAST(CASE
+          WHEN (SELECT COUNT(*) FROM payrollItems pi_all WHERE pi_all.runId = pr.id AND pi_all.revisionNo = pr.revisionNo) > 0
+          THEN COALESCE((
+            SELECT SUM(
+              pi_g.gross + CASE
+                WHEN COALESCE(pi_g.snapshotVersion, 2) >= 3
+                THEN COALESCE(pi_g.spotBonus, 0) + COALESCE(pi_g.leaveEncashment, 0)
+                ELSE 0
+              END
+            )
+            FROM payrollItems pi_g
+            WHERE pi_g.runId = pr.id
+              AND pi_g.revisionNo = pr.revisionNo
+              AND NOT EXISTS (
+                SELECT 1 FROM payrollAccountingEvents rev
+                WHERE rev.runId = pr.id
+                  AND rev.revisionNo = pr.revisionNo
+                  AND rev.payrollAccountingEventKind = 'ACCRUAL_REVERSAL'
+                  AND rev.sourceKey = CONCAT('PAYROLL:ACCRUAL-REV:', pr.id, ':', pr.revisionNo, ':', pi_g.id)
+              )
+          ), 0)
+          ELSE pr.totalGross
+        END AS CHAR) AS gross,
         CAST(pr.totalOvertime AS CHAR) AS overtime,
         CAST(pr.totalDeductions AS CHAR) AS deductions,
-        CAST(pr.totalNet AS CHAR) AS net,
+        CAST(CASE
+          WHEN (SELECT COUNT(*) FROM payrollItems pi_all WHERE pi_all.runId = pr.id AND pi_all.revisionNo = pr.revisionNo) > 0
+          THEN COALESCE((
+            SELECT SUM(pi_n.net)
+            FROM payrollItems pi_n
+            WHERE pi_n.runId = pr.id
+              AND pi_n.revisionNo = pr.revisionNo
+              AND NOT EXISTS (
+                SELECT 1 FROM payrollAccountingEvents rev
+                WHERE rev.runId = pr.id
+                  AND rev.revisionNo = pr.revisionNo
+                  AND rev.payrollAccountingEventKind = 'ACCRUAL_REVERSAL'
+                  AND rev.sourceKey = CONCAT('PAYROLL:ACCRUAL-REV:', pr.id, ':', pr.revisionNo, ':', pi_n.id)
+              )
+          ), 0)
+          ELSE pr.totalNet
+        END AS CHAR) AS net,
         CAST(COALESCE((
           SELECT SUM(pi.advanceDeduction)
           FROM payrollItems pi
           WHERE pi.runId = pr.id
             AND pi.revisionNo = pr.revisionNo
+            AND NOT EXISTS (
+              SELECT 1 FROM payrollAccountingEvents rev
+              WHERE rev.runId = pr.id
+                AND rev.revisionNo = pr.revisionNo
+                AND rev.payrollAccountingEventKind = 'ACCRUAL_REVERSAL'
+                AND rev.sourceKey = CONCAT('PAYROLL:ACCRUAL-REV:', pr.id, ':', pr.revisionNo, ':', pi.id)
+            )
         ), 0) AS CHAR) AS totalAdvanceDeduction
       FROM payrollRuns pr
       ${periodCond}
@@ -267,9 +332,14 @@ export interface LeaveBalancesResult {
  * لكل موظف نشِط: مجموع أيام الإجازات المعتمدة (leaveStatus='approved') = usedDays،
  * والمعلّقة (pending) = pendingDays. الموظفون بلا طلبات يظهرون بأصفار (LEFT JOIN).
  */
-export async function getLeaveBalances(): Promise<LeaveBalancesResult> {
+export async function getLeaveBalances(
+  opts: { branchId?: number } = {},
+): Promise<LeaveBalancesResult> {
   const db = getDb();
   if (!db) return { rows: [] };
+  const branchCond = opts.branchId
+    ? sql`AND e.branchId = ${opts.branchId}`
+    : sql``;
 
   const raw = rowsOf(
     await db.execute(sql`
@@ -281,6 +351,8 @@ export async function getLeaveBalances(): Promise<LeaveBalancesResult> {
       FROM employees e
       LEFT JOIN leaveRequests lr ON lr.employeeId = e.id
       WHERE e.isActive = TRUE
+        AND e.employmentStatus <> 'terminated'
+        ${branchCond}
       GROUP BY e.id, e.firstName, e.fatherName, e.lastName
       ORDER BY usedDays DESC, e.id ASC
     `),
@@ -323,9 +395,20 @@ export interface HrChangesResult {
  * قائمتا الترقيات وإنهاء الخدمات (مع اسم الموظف لكل سطر). status بقيم DB
  * (promotionStatus: pending/approved، terminationStatus: pending/completed) تُعرَّب في الواجهة.
  */
-export async function getHrChanges(): Promise<HrChangesResult> {
+export async function getHrChanges(
+  opts: { branchId?: number; from?: string; to?: string } = {},
+): Promise<HrChangesResult> {
   const db = getDb();
   if (!db) return { promotions: [], terminations: [] };
+  const branchCond = opts.branchId
+    ? sql`AND e.branchId = ${opts.branchId}`
+    : sql``;
+  const promoFromCond = opts.from
+    ? sql`AND p.effectiveDate >= ${opts.from}`
+    : sql``;
+  const promoToCond = opts.to ? sql`AND p.effectiveDate <= ${opts.to}` : sql``;
+  const termFromCond = opts.from ? sql`AND t.lastDay >= ${opts.from}` : sql``;
+  const termToCond = opts.to ? sql`AND t.lastDay <= ${opts.to}` : sql``;
 
   const promoRaw = rowsOf(
     await db.execute(sql`
@@ -337,6 +420,10 @@ export async function getHrChanges(): Promise<HrChangesResult> {
         p.promotionStatus AS status
       FROM employeePromotions p
       JOIN employees e ON e.id = p.employeeId
+      WHERE p.promotionStatus NOT IN ('cancelled', 'rejected')
+        ${branchCond}
+        ${promoFromCond}
+        ${promoToCond}
       ORDER BY p.effectiveDate DESC, p.id DESC
     `),
   );
@@ -351,6 +438,10 @@ export async function getHrChanges(): Promise<HrChangesResult> {
         t.terminationStatus AS status
       FROM employeeTerminations t
       JOIN employees e ON e.id = t.employeeId
+      WHERE 1 = 1
+        ${branchCond}
+        ${termFromCond}
+        ${termToCond}
       ORDER BY t.lastDay DESC, t.id DESC
     `),
   );

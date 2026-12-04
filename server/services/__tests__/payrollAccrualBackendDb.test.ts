@@ -11,13 +11,16 @@ import { approvePayrollAccrualTx } from "../payroll/obligations";
 import { payrollHash } from "../payroll/helpers";
 import { PAYROLL_LEGAL_DEFAULTS } from "../payrollLegalService";
 import { approveRun as approveCommissionRun } from "../commissions/runs";
-import { disburseEmployeeLoan, requestEmployeeLoan } from "../employeeLoanService";
+import {
+  disburseEmployeeLoan,
+  requestAndDisburseEmployeeLoan,
+  requestEmployeeLoan,
+} from "../employeeLoanService";
 import { approveEmployeePenalty, cancelEmployeePenalty, listEmployeePenalties } from "../employeePenaltyService";
 import { logAuditTx } from "../auditService";
 import { withTx } from "../tx";
 import {
   cancelLockedEmployeeAdvanceTx,
-  grantAdvance,
   lockUntouchedEmployeeAdvanceForCancellationTx,
 } from "../advances";
 import { buildPayrollLegalPolicyEvidence } from "../payroll/legalSnapshot";
@@ -558,6 +561,7 @@ describe("payroll accrual lifecycle — DB invariants", () => {
 
   it("allocates capped penalties across paid months and reverses/replays their state without double counting", async () => {
     const runner = db();
+    await runner.insert(s.payrollLegalSettings).values({ id: 1, enforceTenPercentPenaltyCap: true });
     await runner.insert(s.employeePenalties).values({
       id: 901, employeeId: 10, branchId: 1, penaltyType: "SALARY_DEDUCTION",
       decisionNumber: "PEN-SPLIT", decisionDate: "2026-07-01", reason: "قرار اختبار توزيع الخصم",
@@ -598,6 +602,7 @@ describe("payroll accrual lifecycle — DB invariants", () => {
 
   it("keeps allocation reservations ordered and restores them when an isolated draft is deleted", async () => {
     const runner = db();
+    await runner.insert(s.payrollLegalSettings).values({ id: 1, enforceTenPercentPenaltyCap: true });
     await runner.insert(s.employeePenalties).values({ id: 902, employeeId: 10, branchId: 1,
       penaltyType: "SALARY_DEDUCTION", decisionNumber: "PEN-ORDER", decisionDate: "2026-07-01",
       reason: "قرار اختبار ترتيب الأشهر", deductionAmount: "250.00", status: "APPROVED", createdById: 1, approvedById: 2 });
@@ -668,6 +673,7 @@ describe("payroll accrual lifecycle — DB invariants", () => {
 
   it("does not allocate an earlier period after the same penalty is reserved in a later period", async () => {
     const runner = db();
+    await runner.insert(s.payrollLegalSettings).values({ id: 1, enforceTenPercentPenaltyCap: true });
     await runner.insert(s.employeePenalties).values({ id: 906, employeeId: 10, branchId: 1,
       penaltyType: "SALARY_DEDUCTION", decisionNumber: "PEN-FUTURE-RUN", decisionDate: "2026-07-01",
       reason: "قرار اختبار إنشاء أشهر بترتيب عكسي", deductionAmount: "250.00", status: "APPROVED", createdById: 1, approvedById: 2 });
@@ -680,6 +686,7 @@ describe("payroll accrual lifecycle — DB invariants", () => {
 
   it("reapproves an earlier frozen allocation after a later month was paid, without changing the later allocation", async () => {
     const runner = db();
+    await runner.insert(s.payrollLegalSettings).values({ id: 1, enforceTenPercentPenaltyCap: true });
     await runner.delete(s.employeeAdvances).where(eq(s.employeeAdvances.id, 20));
     await runner.insert(s.employeePenalties).values({ id: 909, employeeId: 10, branchId: 1,
       penaltyType: "SALARY_DEDUCTION", decisionNumber: "PEN-REOPEN", decisionDate: "2026-07-01",
@@ -710,6 +717,7 @@ describe("payroll accrual lifecycle — DB invariants", () => {
 
   it("fails closed when a later settlement encounters missing proof of an earlier zero-net penalty", async () => {
     const runner = db();
+    await runner.insert(s.payrollLegalSettings).values({ id: 1, enforceTenPercentPenaltyCap: true });
     await runner.update(s.employeeAdvances).set({ amount: "900.00", remaining: "900.00", monthlyDeduction: "900.00" }).where(eq(s.employeeAdvances.id, 20));
     await runner.insert(s.employeePenalties).values({ id: 911, employeeId: 10, branchId: 1,
       penaltyType: "SALARY_DEDUCTION", decisionNumber: "PEN-ZERO-PRIOR", decisionDate: "2026-07-01",
@@ -2139,7 +2147,7 @@ describe("payroll accrual lifecycle — DB invariants", () => {
     await seedPayerShift();
     const barrier = pauseNextForUpdate("shifts");
     let payment: ReturnType<typeof payRun> | undefined;
-    let grant: ReturnType<typeof grantAdvance> | undefined;
+    let grant: ReturnType<typeof requestAndDisburseEmployeeLoan> | undefined;
     try {
       payment = payRun(runId, PAYER, {
         paymentMethod: "CASH",
@@ -2148,15 +2156,18 @@ describe("payroll accrual lifecycle — DB invariants", () => {
         paymentDate: "2026-10-31",
       });
       await barrier.lockReached;
-      grant = grantAdvance(
+      grant = requestAndDisburseEmployeeLoan(
+        { ...PAYER, isOwner: true },
         {
           employeeId: 10,
           branchId: 1,
           amount: "100.00",
           monthlyDeduction: "100.00",
+          paymentMethod: "CASH",
+          cashBucket: "DRAWER",
           clientRequestId: "payroll-lock-legacy-grant",
         },
-        PAYER,
+        "payroll.advanceGrant",
       );
       await waitForPayrollLockWait();
       barrier.release();
@@ -2424,7 +2435,9 @@ describe("payroll accrual lifecycle — DB invariants", () => {
       (item) => Number(item.employeeId) === 10,
     );
     expect(firstItem).toMatchObject({
-      gross: "1125.00",
+      snapshotVersion: 3,
+      gross: "1000.00",
+      spotBonus: "125.00",
       net: "1025.00",
     });
     let bonuses = await runner
@@ -2449,7 +2462,9 @@ describe("payroll accrual lifecycle — DB invariants", () => {
       (item) => Number(item.employeeId) === 10,
     );
     expect(regeneratedItem).toMatchObject({
-      gross: "1125.00",
+      snapshotVersion: 3,
+      gross: "1000.00",
+      spotBonus: "125.00",
       net: "1025.00",
     });
     bonuses = await runner
@@ -2646,6 +2661,10 @@ describe("payroll accrual lifecycle — DB invariants", () => {
       cancelRun(staleDraftId, MAKER, "إعادة توليد لالتقاط عقوبة معلقة"),
     ).resolves.toMatchObject({ deleted: true });
 
+    await runner.insert(s.payrollLegalSettings).values({
+      id: 1,
+      enforceTenPercentPenaltyCap: true,
+    });
     const first = await generatePayroll("2026-07", NON_OWNER_HR);
     expect(first?.status).toBe("draft");
     const firstItem = first?.items?.find(
@@ -2705,6 +2724,10 @@ describe("payroll accrual lifecycle — DB invariants", () => {
 
   it("serializes cancellation against a locked historical penalty during generation", async () => {
     const runner = db();
+    await runner.insert(s.payrollLegalSettings).values({
+      id: 1,
+      enforceTenPercentPenaltyCap: true,
+    });
     await runner.insert(s.payrollRuns).values({
       period: "2026-06",
       status: "paid",

@@ -741,7 +741,7 @@ describe("cash-nonnegative-core — عقد أبواب CASH OUT", () => {
       !receiptInOnlyWriters.includes(file) && !unreachableOutWriters.includes(file))) {
       const source = readFileSync(path.join(root, relative), "utf8");
       expect(
-        /createSystemPaymentRequestTx\s*\(|assertApprovedTreasuryOutAvailable\s*\(|assertCashOutAvailable\s*\(|assertCashTransferAvailable\s*\(|assertNonPhysicalOutReceipt\s*\(/.test(source),
+        /createSystemPaymentRequestTx\s*\(|assertApprovedTreasuryOutAvailable\s*\(|assertCashOutAvailable\s*\(|assertCashTransferAvailable\s*\(|assertNonPhysicalOutReceipt\s*\(|resolveEmployeeMoneyRailTx\s*\(/.test(source),
         `${relative} must guard/classify OUT in the same service`,
       ).toBe(true);
     }
@@ -773,7 +773,7 @@ describe("cash-nonnegative-core — عقد أبواب CASH OUT", () => {
     for (const relative of externalLifecycleFiles) {
       const source = readFileSync(path.join(root, relative), "utf8");
       expect(
-        /createSystemPaymentRequestTx\s*\(|authorizeExternalTreasuryDisbursement\s*\(/.test(source),
+        /createSystemPaymentRequestTx\s*\(|authorizeExternalTreasuryDisbursement\s*\(|resolveEmployeeMoneyRailTx\s*\(/.test(source),
         `${relative} must defer external Treasury OUT or prove owner approval`,
       ).toBe(true);
     }

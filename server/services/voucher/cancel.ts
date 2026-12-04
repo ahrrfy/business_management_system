@@ -3,16 +3,23 @@ import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { componentRightsRefunds } from "../../../drizzle/fulfillmentRightsSchema";
 import { withdrawSupplierVoucherSettlementTx } from "./supplierSettlement";
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import {
   accountingEntries,
   charityDisbursements,
+  employeeLoanRequests,
+  employeeSpotBonuses,
+  employees,
   invoices,
   purchaseOrders,
   receipts,
   shifts,
   suppliers,
 } from "../../../drizzle/schema";
+import {
+  assertNotSelfBeneficiary,
+  resolveSelfDealingActorTx,
+} from "../hr/selfDealingGuard";
 import { money, toDbMoney } from "../money";
 import { getActiveLock } from "../periodLockService";
 import { type Actor } from "../tx";
@@ -37,6 +44,7 @@ import {
 
 import { pendingInstallmentTargetTx } from "../installment/receiptClaims";
 import { assertInstallmentReceiptNotReversedTx } from "../installment/receiptAllocations";
+import { detectNonCancellableHrSubledgerReceiptTx } from "../hr/receiptClassification";
 
 export interface CancelVoucherResult {
   receiptId: number;
@@ -86,6 +94,27 @@ export async function cancelVoucher(
           what: "لا يمكن إلغاء سند صرف الزكاة أو الصدقة من شاشة السندات العامة",
           why: "هذا السند مرتبط بسجل صرف خيري ومسيّر صدقة أو شهادة زكاة وقيد تسوية محاسبي مستقل",
           doThis: "راجع سجل دفعات الزكاة والصدقة في الوحدة المصدرية؛ لا يجوز إلغاء السند العام بمعزل عن التزام الصدقة أو الزكاة",
+        }),
+      });
+    }
+    const hrSubledgerKind = await detectNonCancellableHrSubledgerReceiptTx(tx, preview);
+    if (hrSubledgerKind === "ADVANCE_REPAYMENT") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء سند سداد السلفة من شاشة السندات العامة",
+          why: "هذا السند مرتبط بطلب وتخصيص سداد سلفة موظف في دفتر السلف الفرعي، وإلغاؤه العام يفصل رصيد السلفة عن النقد",
+          doThis: "افتح شاشة سداد سلف الموظفين واستخدم إجراء «إعادة سداد السلفة» المعتمد لعكس التخصيص والقيد معاً",
+        }),
+      });
+    }
+    if (hrSubledgerKind === "SPOT_BONUS" || hrSubledgerKind === "PAYROLL_EVENT") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء سند الموارد البشرية أو الرواتب من شاشة السندات العامة",
+          why: "هذا السند مرتبط بمكافأة موظف أو تسوية رواتب في وحدة الموارد البشرية وله قيد وحالة مصدرية مستقلة",
+          doThis: "ارجع إلى شاشة الموارد البشرية أو مسيّر الرواتب واستخدم مسار الاسترداد أو الإعادة الموثّق هناك",
         }),
       });
     }
@@ -290,12 +319,46 @@ export async function cancelVoucher(
 
     const voucherNumber = String(r.voucherNumber);
 
-    // سند مُعلَّق غير مُعتمَد ⇒ لا أثَر مالي لعَكسه. نَكتفي بتَعليمه REVERSED.
+    if (originalSystemRequest?.kind === "EMPLOYEE_ADVANCE") {
+      const verifiedCancelActor = await resolveSelfDealingActorTx(tx, actor, {
+        lockShare: false,
+      });
+      const [beneficiaryEmp] = await tx
+        .select({ userId: employees.userId })
+        .from(employees)
+        .where(eq(employees.id, Number(originalSystemRequest.employeeId)))
+        .limit(1);
+      assertNotSelfBeneficiary(verifiedCancelActor, beneficiaryEmp?.userId, {
+        what: "غير مصرّح بإلغاء سند سلفتك بنفسك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر على الموظف المستفيد إلغاء سند صرف سلفته بنفسه لغير المالك النشط",
+        doThis: "اطلب من مسؤول مالي مخوّل آخر أو من مالك النظام إلغاء السند",
+      });
+    }
+
+    // سند مُعلَّق غير مُعتمَد ⇒ لا أثَر مالي لعَكسه. نَكتفي بتَعليمه REVERSED وفكّ أي رابط حيّ في طلبات السلف/المكافآت.
     if (
       r.approvalStatus === "PENDING_APPROVAL" ||
       r.approvalStatus === "REJECTED"
     ) {
       await pendingInstallmentTargetTx(tx, r.invoiceId, r, true);
+      await tx
+        .update(employeeLoanRequests)
+        .set({ receiptId: null })
+        .where(
+          and(
+            eq(employeeLoanRequests.receiptId, receiptId),
+            inArray(employeeLoanRequests.status, ["PENDING", "APPROVED"]),
+          ),
+        );
+      await tx
+        .update(employeeSpotBonuses)
+        .set({ voucherId: null })
+        .where(
+          and(
+            eq(employeeSpotBonuses.voucherId, receiptId),
+            eq(employeeSpotBonuses.status, "APPROVED"),
+          ),
+        );
       await tx
         .update(receipts)
         .set({ status: "REVERSED" })

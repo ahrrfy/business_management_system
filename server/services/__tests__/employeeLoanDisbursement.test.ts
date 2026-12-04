@@ -55,6 +55,7 @@ async function resetDb() {
 
 const adminActor: Actor = { userId: 1, branchId: 1, role: "admin" };
 const cashierActor: Actor = { userId: 2, branchId: 1, role: "cashier" };
+const requesterActor: Actor = { userId: 3, branchId: 1, role: "sales_rep" };
 
 function monthlyRequestIdentity(key: string) {
   return {
@@ -104,6 +105,20 @@ async function seedBaseData() {
       },
     },
     {
+      id: 3,
+      openId: "test-loan-requester",
+      name: "علي الساعدي",
+      role: "sales_rep",
+      branchId: 1,
+      operationPolicy: {
+        version: 1,
+        grants: {
+          "operation.payroll.advanceGrant": true,
+          "operation.hrEnterprise.loans.request": true,
+        },
+      },
+    },
+    {
       id: 99,
       openId: "test-loan-other-branch",
       name: "مستخدم فرع آخر",
@@ -119,7 +134,7 @@ async function seedBaseData() {
   await d.insert(s.employees).values([
     {
       id: 10,
-      userId: 2,
+      userId: 3,
       branchId: 1,
       firstName: "علي",
       fatherName: "حسين",
@@ -508,7 +523,7 @@ describe("GAP-02: صرف سلف الموظفين والحوكمة النقدية
     const d = db();
 
     // 1. تقديم الطلب بواسطة الموظف
-    const requestRes = await requestEmployeeLoan(cashierActor, {
+    const requestRes = await requestEmployeeLoan(requesterActor, {
       employeeId: 10,
       amount: "240000.00",
       installmentsCount: 1,
@@ -545,7 +560,7 @@ describe("GAP-02: صرف سلف الموظفين والحوكمة النقدية
 
   it("يعكس سلفة ذاتية مصروفة حتى بعد نقل الموظف وإنهاء خدمته دون حبس النقد", async () => {
     const d = db();
-    const request = await requestEmployeeLoan(cashierActor, {
+    const request = await requestEmployeeLoan(requesterActor, {
       employeeId: 10,
       amount: "180000.00",
       reason: "سلفة ذاتية قابلة للعكس",

@@ -3,11 +3,16 @@
 import { TRPCError } from "@trpc/server";
 import { createHash } from "node:crypto";
 import Decimal from "decimal.js";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { payrollItems, payrollRuns } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { type HrWorkSchedule } from "@shared/hr";
-import { daysBetween } from "../hr/attendancePay";
+import {
+  daysBetween,
+  hoursForDay,
+  type WorkSchedule,
+} from "../hr/attendancePay";
+import { wageProfileOf } from "../hr/wageProfile";
 import { money, round2, toDbMoney } from "../money";
 
 const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -82,6 +87,141 @@ export function capPenaltyDeduction(netSalaryBeforePenalty: Decimal, rawPenalty:
   return Decimal.min(penalty, cap);
 }
 
+/**
+ * سقف استقطاع الجزاء الإداري في المستوى 4 من الشلال الخماسي (قرار ٤):
+ * - عند `enforceTenPercentPenaltyCap === false` (الافتراضي): السقف = كامل `remainingWage` المتاح حتى `net = 0`.
+ * - عند `enforceTenPercentPenaltyCap === true`: السقف = `min(remainingWage, 10% × absorbableWage)`.
+ */
+export function resolvePenaltyDeductionCap(input: {
+  remainingWage: Decimal;
+  absorbableWage: Decimal;
+  rawPenalty: Decimal;
+  enforceTenPercentPenaltyCap: boolean;
+}): Decimal {
+  const rem = Decimal.max(0, round2(money(input.remainingWage)));
+  const raw = round2(money(input.rawPenalty));
+  if (raw.lte(0) || rem.lte(0)) {
+    return new Decimal(0);
+  }
+  if (!input.enforceTenPercentPenaltyCap) {
+    return Decimal.min(raw, rem);
+  }
+  return Decimal.min(rem, capPenaltyDeduction(input.absorbableWage, raw));
+}
+
+/**
+ * احتساب الأجر اليومي المرجعي للاستقطاع/الإيقاف (`SP-05`):
+ * - للموظف الشهري: `(الراتب الأساس + البدلات الثابتة) ÷ عدد أيام الدوام المجدولة بالشهر`
+ *   (عند ضبط `workSchedule` صريح على الموظف)، أو `÷ 30` عند غياب جدول مخصص.
+ * - للموظف الساعي (`payType === "hourly"`): متوسط أجر يوم العمل الفعلي `hourlyRate × scheduledDailyHours`
+ *   مشتقاً من `dayRates` و`workSchedule` (8 ساعات افتراضياً عند غياب جدول مخصص) بدلاً من قراءة `salary` الصفري.
+ */
+export function computeEmployeePenaltyDailyRate(
+  emp: {
+    payType?: string | null;
+    salary?: unknown;
+    allowances?: unknown;
+    dayRates?: unknown;
+    workSchedule?: unknown;
+    hourlyRate?: unknown;
+  },
+  periodOrDate: string,
+): Decimal {
+  const period = String(periodOrDate).slice(0, 7);
+  const hasValidPeriod = PERIOD_RE.test(period);
+  const profile = wageProfileOf(emp);
+
+  if (emp.payType !== "hourly") {
+    const contractualGross = round2(
+      money((emp.salary ?? 0) as never).plus(
+        money((emp.allowances ?? 0) as never),
+      ),
+    );
+    if (contractualGross.gt(0)) {
+      const customSchedule =
+        emp.workSchedule && typeof emp.workSchedule === "object"
+          ? (emp.workSchedule as HrWorkSchedule)
+          : null;
+      if (customSchedule && hasValidPeriod) {
+        const periodStart = `${period}-01`;
+        const periodEnd = periodAccrualDate(period);
+        const scheduledDays = countScheduledDaysWithin(
+          [{ from: periodStart, to: periodEnd }],
+          periodStart,
+          periodEnd,
+          customSchedule,
+        );
+        if (scheduledDays > 0) {
+          return round2(contractualGross.div(scheduledDays));
+        }
+      }
+      return round2(contractualGross.div(30));
+    }
+  }
+
+  // مسار الموظف الساعي (أو الشهري المعتمد كلياً على أسعار ساعات الجدول)
+  const workingEntries = Object.entries(profile.workSchedule).filter(
+    ([, sched]) => sched.hours > 0,
+  );
+  const positiveDayRates = Object.values(profile.dayRates).filter((r) => r > 0);
+  const positiveSchedRates = workingEntries
+    .map(([, sched]) => Number(sched.rate ?? 0))
+    .filter((r) => Number.isFinite(r) && r > 0);
+  const explicitHourlyField =
+    emp.hourlyRate != null && emp.hourlyRate !== ""
+      ? money(emp.hourlyRate as never)
+      : new Decimal(0);
+
+  const fallbackHourly =
+    positiveDayRates.length > 0
+      ? positiveDayRates
+          .reduce((acc, r) => acc.plus(money(r)), new Decimal(0))
+          .div(positiveDayRates.length)
+      : positiveSchedRates.length > 0
+        ? positiveSchedRates
+            .reduce((acc, r) => acc.plus(money(r)), new Decimal(0))
+            .div(positiveSchedRates.length)
+        : explicitHourlyField.gt(0)
+          ? explicitHourlyField
+          : new Decimal(0);
+
+  let totalScheduledDayPay = new Decimal(0);
+  let workingDaysCount = 0;
+  for (const [dayName, sched] of workingEntries) {
+    const dayRate =
+      emp.payType === "hourly"
+        ? profile.dayRates[dayName] > 0
+          ? money(profile.dayRates[dayName])
+          : sched.rate != null && sched.rate > 0
+            ? money(sched.rate)
+            : fallbackHourly
+        : sched.rate != null && sched.rate > 0
+          ? money(sched.rate)
+          : profile.dayRates[dayName] > 0
+            ? money(profile.dayRates[dayName])
+            : fallbackHourly;
+    if (dayRate.gt(0)) {
+      totalScheduledDayPay = totalScheduledDayPay.plus(
+        dayRate.times(sched.hours),
+      );
+      workingDaysCount += 1;
+    }
+  }
+
+  if (workingDaysCount > 0) {
+    return round2(totalScheduledDayPay.div(workingDaysCount));
+  }
+  if (fallbackHourly.gt(0)) {
+    const avgHours =
+      workingEntries.length > 0
+        ? workingEntries.reduce((s, [, sc]) => s + sc.hours, 0) /
+          workingEntries.length
+        : 8;
+    return round2(fallbackHourly.times(avgHours > 0 ? avgHours : 8));
+  }
+  return new Decimal(0);
+}
+
 export interface PayrollBreakdown {
   earnedWage: Decimal;
   wageReduction: Decimal;
@@ -113,12 +253,33 @@ export function payrollBreakdown(item: {
   endOfServiceAccrual: unknown;
   net: unknown;
   penaltyDeduction?: unknown;
+  snapshotVersion?: unknown;
+  spotBonus?: unknown;
+  leaveEncashment?: unknown;
 }): PayrollBreakdown {
-  const grossEarned = round2(
-    money(item.gross as never)
-      .plus(money(item.overtime as never))
-      .plus(money(item.commission as never)),
-  );
+  const snapshotVersion = Number(item.snapshotVersion ?? 2);
+  const spotBonus =
+    snapshotVersion >= 3
+      ? round2(money((item.spotBonus ?? 0) as never))
+      : new Decimal(0);
+  const leaveEncashment =
+    snapshotVersion >= 3
+      ? round2(money((item.leaveEncashment ?? 0) as never))
+      : new Decimal(0);
+  const grossEarned =
+    snapshotVersion >= 3
+      ? round2(
+          money(item.gross as never)
+            .plus(spotBonus)
+            .plus(leaveEncashment)
+            .plus(money(item.overtime as never))
+            .plus(money(item.commission as never)),
+        )
+      : round2(
+          money(item.gross as never)
+            .plus(money(item.overtime as never))
+            .plus(money(item.commission as never)),
+        );
   const wageReduction = round2(money(item.wageReduction as never));
   const advance = round2(money(item.advanceDeduction as never));
   const incomeTax = round2(money(item.incomeTax as never));
@@ -148,6 +309,8 @@ export function payrollBreakdown(item: {
   if (
     [
       grossEarned,
+      spotBonus,
+      leaveEncashment,
       wageReduction,
       advance,
       incomeTax,
@@ -208,11 +371,40 @@ export function computeNet(
   return clampNonNegative ? Decimal.max(0, val) : val;
 }
 
+/** الإجمالي الفعّال للبند: يشمل spotBonus وleaveEncashment عند snapshotVersion >= 3 ويحفظ التوافق الرجعي لـ < 3. */
+export function effectivePayrollItemGross(item: {
+  snapshotVersion?: unknown;
+  gross: unknown;
+  spotBonus?: unknown;
+  leaveEncashment?: unknown;
+}): Decimal {
+  return Number(item.snapshotVersion ?? 2) >= 3
+    ? round2(
+        money(item.gross as never)
+          .plus(money((item.spotBonus ?? 0) as never))
+          .plus(money((item.leaveEncashment ?? 0) as never)),
+      )
+    : round2(money(item.gross as never));
+}
+
 /** يجمع بنود المسيّر (داخل tx) ويحدّث رأس المسيّر بالمجاميع وعدد الموظفين. */
-export async function recomputeRunTotals(tx: Tx, runId: number): Promise<void> {
-  const items = await tx
+export async function recomputeRunTotals(
+  tx: Tx,
+  runId: number,
+  options?: { lockForUpdate?: boolean },
+): Promise<void> {
+  const [runHead] = await tx
+    .select({ revisionNo: payrollRuns.revisionNo })
+    .from(payrollRuns)
+    .where(eq(payrollRuns.id, runId))
+    .limit(1);
+  const activeRevisionNo = Number(runHead?.revisionNo ?? 0);
+  const baseQuery = tx
     .select({
+      snapshotVersion: payrollItems.snapshotVersion,
       gross: payrollItems.gross,
+      spotBonus: payrollItems.spotBonus,
+      leaveEncashment: payrollItems.leaveEncashment,
       overtime: payrollItems.overtime,
       commission: payrollItems.commission,
       deductions: payrollItems.deductions,
@@ -224,7 +416,16 @@ export async function recomputeRunTotals(tx: Tx, runId: number): Promise<void> {
       eosAccrual: payrollItems.endOfServiceAccrual,
     })
     .from(payrollItems)
-    .where(eq(payrollItems.runId, runId));
+    .where(
+      and(
+        eq(payrollItems.runId, runId),
+        eq(payrollItems.revisionNo, activeRevisionNo),
+      ),
+    )
+    .orderBy(payrollItems.id);
+  const items = options?.lockForUpdate
+    ? await baseQuery.for("update")
+    : await baseQuery;
   let g = new Decimal(0);
   let ot = new Decimal(0);
   let com = new Decimal(0);
@@ -235,7 +436,7 @@ export async function recomputeRunTotals(tx: Tx, runId: number): Promise<void> {
   let ssr = new Decimal(0);
   let eos = new Decimal(0);
   for (const it of items) {
-    g = g.plus(money(it.gross));
+    g = g.plus(effectivePayrollItemGross(it));
     ot = ot.plus(money(it.overtime));
     com = com.plus(money(it.commission));
     ded = ded.plus(money(it.deductions));
@@ -297,9 +498,20 @@ export function countScheduledDaysWithin(
   spans: Array<{ from: string; to: string }>,
   windowFrom: string,
   windowTo: string,
-  _schedule?: HrWorkSchedule | null,
+  schedule?: HrWorkSchedule | null,
 ): number {
-  return countDaysWithin(spans, windowFrom, windowTo);
+  if (windowTo < windowFrom) return 0;
+  if (!schedule || typeof schedule !== "object") {
+    return countDaysWithin(spans, windowFrom, windowTo);
+  }
+  const uniqueDates = expandSpans(spans, windowFrom, windowTo);
+  let count = 0;
+  uniqueDates.forEach((ymd) => {
+    if (hoursForDay(schedule as WorkSchedule, ymd).gt(0)) {
+      count += 1;
+    }
+  });
+  return count;
 }
 
 /** يفرد فترات الإجازة إلى مجموعة تواريخ مقصوصة عند نافذة العمل (لنموذج الحضور). */

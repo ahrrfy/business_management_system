@@ -15,7 +15,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { ErrorState, LoadingState } from "@/components/PageState";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
-import { AlertTriangle, Coins, Plus, Receipt, Save, ShieldCheck, Trash2 } from "lucide-react";
+import { AlertTriangle, Coins, Plus, Receipt, Save, Scale, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ACTION_LABELS } from "@shared/actionLabels";
 
@@ -43,6 +43,7 @@ export default function PayrollLegalSettings() {
 
   const [eosEnabled, setEosEnabled] = useState(false);
   const [eosDays, setEosDays] = useState("0");
+  const [enforceTenPercentPenaltyCap, setEnforceTenPercentPenaltyCap] = useState(false);
 
   useEffect(() => {
     const d = settingsQ.data;
@@ -56,6 +57,7 @@ export default function PayrollLegalSettings() {
     setBrackets(d.incomeTaxBrackets.map((b) => ({ upTo: b.upTo ?? "", rate: b.rate })));
     setEosEnabled(d.endOfServiceEnabled);
     setEosDays(d.endOfServiceDaysPerYear);
+    setEnforceTenPercentPenaltyCap(Boolean(d.enforceTenPercentPenaltyCap));
   }, [settingsQ.data]);
 
   const updateM = trpc.payroll.updateLegalSettings.useMutation({
@@ -89,6 +91,7 @@ export default function PayrollLegalSettings() {
       incomeTaxExemption: exemption.trim() || "0",
       endOfServiceEnabled: eosEnabled,
       endOfServiceDaysPerYear: eosDays.trim() || "0",
+      enforceTenPercentPenaltyCap,
     });
   }
 
@@ -248,6 +251,34 @@ export default function PayrollLegalSettings() {
           <p className="text-[11px] text-muted-foreground">
             هذا استحقاقٌ يُعرَض ويُتراكم (التزام على الشركة) — <b>لا يُخصَم من الموظف ولا يُصرَف هنا</b>؛
             الصرف الفعليّ عند الفصل عبر تسوية نهاية الخدمة القائمة (بلا ازدواج).
+          </p>
+        </CardContent>
+      </Card>
+
+      {/* سقف استقطاع الجزاءات الإدارية */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Scale className="size-4 text-primary" aria-hidden /> سقف استقطاع الجزاءات الإدارية (10% شهرياً / 3 أيام)
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex items-center justify-between">
+            <Label htmlFor="penalty-cap-enabled" className="text-sm">
+              تفعيل سقف الـ 10% الشهري وحدّ الـ 3 أيام للقرار الواحد
+            </Label>
+            <Switch
+              id="penalty-cap-enabled"
+              checked={enforceTenPercentPenaltyCap}
+              disabled={!canEdit}
+              onCheckedChange={setEnforceTenPercentPenaltyCap}
+              aria-label="تفعيل سقف استقطاع الجزاءات بنسبة 10%"
+            />
+          </div>
+          <p className="text-[11px] text-muted-foreground leading-relaxed">
+            عند التعطيل (الافتراضي): يُقتطع كامل مبلغ الجزاء الإداري المعتمد في الشهر نفسه من الأجر المتاح بعد السلف
+            والأقساط حتى صافي 0 د.ع، ويُرحَّل ما فاض فقط للشهر التالي مع إتاحة إعفاء الرصيد المتبقي للمالك. وعند
+            التفعيل: يُطبَّق حد أجر 3 أيام للقرار الواحد وسقف 10% من الأجر المتاح شهرياً.
           </p>
         </CardContent>
       </Card>

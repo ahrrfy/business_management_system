@@ -35,6 +35,7 @@ const salaryEvidence = z
     cashBucket: z.enum(["TREASURY", "DRAWER"]).nullable(),
     shiftId: z.number().int().positive().nullable(),
     referenceNumber: z.string().nullable(),
+    cardLastFour: z.string().regex(/^\d{4}$/).nullable().optional(),
     paymentYmd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     postingProfile: z.enum([
       "PAYMENT_OUT_PAYROLL_NET",
@@ -65,6 +66,12 @@ export function assertSalaryReceiptEvidence(
   const { event, receipt, obligation, entryAmount, reversed } = source;
   const actual = money(evidence.actualPayout);
   const expectedStatus = reversed ? "REVERSED" : "COMPLETED";
+  const expectedCardLastFour =
+    evidence.cardLastFour !== undefined
+      ? evidence.cardLastFour
+      : evidence.method === "CARD"
+        ? evidence.referenceNumber
+        : null;
   if (
     evidence.sourceKey !== event.sourceKey ||
     evidence.kind !== event.eventKind ||
@@ -92,7 +99,7 @@ export function assertSalaryReceiptEvidence(
         (receipt.referenceNumber?.trim() || null) !==
           evidence.referenceNumber ||
         (evidence.method === "CARD" &&
-          receipt.cardLastFour !== evidence.referenceNumber) ||
+          receipt.cardLastFour !== expectedCardLastFour) ||
         toDateStr(receipt.voucherDate ?? receipt.createdAt) !==
           evidence.paymentYmd ||
         receipt.status !== expectedStatus ||

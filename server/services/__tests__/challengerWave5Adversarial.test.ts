@@ -240,11 +240,11 @@ describe("Empirical Challenger Wave 5 — GAP-20 & GAP-19 Verification", () => {
       expect(adv.note).toContain("تعويض عهدة تالفة");
     });
 
-    it("Backward compatibility: returning DAMAGED with 0 or null damageAmount creates NO accounting entry or advance", async () => {
+    it("GAP-19 C-07 contract: returning DAMAGED/LOST with 0 or null damage requires active Owner waiveDamage + reason", async () => {
       const { db, employeeId, branchId } = await seedEmp({ employeeId: 7705, branchId: 701 });
-      const actor = { userId: 1, role: "admin", branchId } as any;
+      const actor = { userId: 1, role: "admin", branchId, isOwner: true } as any;
 
-      // 1. Test with damageAmount = 0
+      // 1. Test with damageAmount = 0 without waiveDamage -> rejected
       const res1 = await assignEmployeeCustody(actor, {
         employeeId,
         itemType: "DEVICE",
@@ -252,11 +252,24 @@ describe("Empirical Challenger Wave 5 — GAP-20 & GAP-19 Verification", () => {
         handoverDate: "2026-06-01",
       });
 
+      await expect(
+        returnEmployeeCustody(actor, {
+          id: res1.id,
+          actualReturnDate: "2026-06-16",
+          status: "DAMAGED",
+          damageAmount: "0",
+        }),
+      ).rejects.toThrow();
+
+      // Explicit Owner waiveDamage succeeds without creating an accounting entry or advance
+      await db.update(s.users).set({ isOwner: true }).where(eq(s.users.id, 1));
       const ret1 = await returnEmployeeCustody(actor, {
         id: res1.id,
         actualReturnDate: "2026-06-16",
         status: "DAMAGED",
         damageAmount: "0",
+        waiveDamage: true,
+        waiverReason: "إعفاء موثق من المالك لاختبار العهدة",
       });
 
       expect(ret1.status).toBe("DAMAGED");
@@ -270,7 +283,7 @@ describe("Empirical Challenger Wave 5 — GAP-20 & GAP-19 Verification", () => {
         .where(eq(s.accountingEntries.dedupeKey, `CUSTODY_LOSS:${res1.id}`));
       expect(entries1.length).toBe(0);
 
-      // 2. Test with damageAmount = null / undefined
+      // 2. Test with damageAmount = null + Owner waiveDamage
       const res2 = await assignEmployeeCustody(actor, {
         employeeId,
         itemType: "KEY",
@@ -283,6 +296,8 @@ describe("Empirical Challenger Wave 5 — GAP-20 & GAP-19 Verification", () => {
         actualReturnDate: "2026-06-16",
         status: "DAMAGED",
         damageAmount: null,
+        waiveDamage: true,
+        waiverReason: "إعفاء موثق من المالك لاختبار العهدة",
       });
 
       expect(ret2.status).toBe("DAMAGED");

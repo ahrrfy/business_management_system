@@ -51,14 +51,55 @@ const NON_PO_SYSTEM_PAYMENT_PREFIXES = [
   "DIGITAL-WALLET-DEP-",
   "CANCEL-VCH-",
   "TERM-SETTLEMENT-",
+  "TERM-RETURN-",
   "ACCRUAL-REFUND-",
+  "EMP-BONUS:",
+  "EMP-BONUS-RETURN:",
+  "ADVREP-",
 ] as const;
+
+export function voucherSystemOriginLabel(input: {
+  voucherNumber?: string | null;
+  referenceNumber?: string | null;
+  direction?: string | null;
+}): string | null {
+  const vNum = (input.voucherNumber ?? "").trim().toUpperCase();
+  const ref = (input.referenceNumber ?? "").trim().toUpperCase();
+  const dir = input.direction === "IN" ? "IN" : "OUT";
+  if (vNum.startsWith("ADVREP-IN-") || (ref.startsWith("ADVREP-") && dir === "IN")) {
+    return "سداد سلفة موظف";
+  }
+  if (vNum.startsWith("ADVREP-OUT-") || (ref.startsWith("ADVREP-") && dir === "OUT")) {
+    return "إعادة سداد سلفة موظف";
+  }
+  if (ref.startsWith("EMP-BONUS-RETURN:")) {
+    return "استرداد مكافأة فورية";
+  }
+  if (ref.startsWith("EMP-BONUS:")) {
+    return "مكافأة استثنائية فورية";
+  }
+  if (ref.startsWith("EMP-ADV-")) {
+    return "سلفة موظف";
+  }
+  if (ref.startsWith("TERM-SETTLEMENT-") || ref.startsWith("TERM-RETURN-")) {
+    return dir === "IN" || ref.startsWith("TERM-RETURN-")
+      ? "استرداد تسوية نهاية خدمة"
+      : "تسوية نهاية خدمة";
+  }
+  return null;
+}
 
 export function isPurchaseSupplierVoucherRef(ref?: string | null): boolean {
   return Boolean(ref && (ref.startsWith("PO-PAY-") || ref.startsWith("PO-USD-PAY-")));
 }
 
-export function isNonPoVoucherSystemRef(ref?: string | null): boolean {
+export function isNonPoVoucherSystemRef(
+  ref?: string | null,
+  voucherNumber?: string | null,
+): boolean {
+  if (voucherNumber && voucherNumber.trim().toUpperCase().startsWith("ADVREP-")) {
+    return true;
+  }
   if (!ref || isPurchaseSupplierVoucherRef(ref)) return false;
   return NON_PO_SYSTEM_PAYMENT_PREFIXES.some((prefix) => ref.startsWith(prefix));
 }
@@ -130,12 +171,15 @@ export function toVoucherPrintPayload(
     checkNumber: v.checkNumber,
     cardLastFour: v.cardLastFour,
     partyType: pt,
-    partyTypeLabel: voucherPartyKindText(v.partyType),
+    partyTypeLabel:
+      v.partyType === "OTHER" && voucherSystemOriginLabel(v) != null
+        ? "موظف"
+        : voucherPartyKindText(v.partyType),
     partyName: v.partyName ?? v.counterpartyName ?? "—",
     partyBalance: extra.partyBalanceBefore != null ? fmt(extra.partyBalanceBefore) : null,
     partyBalanceBefore: extra.partyBalanceBefore ?? null,
     partyBalanceAfter: extra.partyBalanceAfter ?? null,
-    categoryName: v.categoryName,
+    categoryName: v.categoryName ?? voucherSystemOriginLabel(v),
     description: [v.description, advanceRefundLinkText(v.advanceRefund)]
       .filter(Boolean)
       .join("\n"),
@@ -181,14 +225,17 @@ export function listRowToBatchPrintPayload(
     checkNumber: r.checkNumber,
     cardLastFour: r.cardLastFour,
     partyType: pt,
-    partyTypeLabel: voucherPartyKindText(r.partyType),
+    partyTypeLabel:
+      r.partyType === "OTHER" && voucherSystemOriginLabel(r) != null
+        ? "موظف"
+        : voucherPartyKindText(r.partyType),
     partyName: r.partyName ?? r.counterpartyName ?? "—",
     partyBalance: extra.partyBalanceBefore != null ? fmt(extra.partyBalanceBefore) : null,
     partyBalanceBefore: extra.partyBalanceBefore ?? null,
     partyBalanceAfter: extra.partyBalanceAfter ?? null,
     categoryName: r.voucherCategoryId
       ? (ctx.categoryMap.get(Number(r.voucherCategoryId)) ?? null)
-      : null,
+      : voucherSystemOriginLabel(r),
     description: r.description ?? "",
     counterpartyName: r.counterpartyName,
     approvalStatus: r.approvalStatus as
@@ -293,7 +340,10 @@ export function getVoucherExportColumns(ctx: {
     {
       key: "partyType",
       header: "نوع الطرف",
-      map: (r) => voucherPartyKindText(r.partyType),
+      map: (r) =>
+        r.partyType === "OTHER" && voucherSystemOriginLabel(r) != null
+          ? "موظف"
+          : voucherPartyKindText(r.partyType),
     },
     {
       key: "partyName",
@@ -313,7 +363,7 @@ export function getVoucherExportColumns(ctx: {
       map: (r) =>
         r.voucherCategoryId
           ? (ctx.categoryMap.get(Number(r.voucherCategoryId)) ?? "—")
-          : "—",
+          : (voucherSystemOriginLabel(r) ?? "—"),
     },
     { key: "description", header: "الوصف" },
     {

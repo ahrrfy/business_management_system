@@ -28,6 +28,7 @@
  */
 import { and, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import * as s from "../../../drizzle/schema";
+import { money, toDbMoney } from "../money";
 import { requireDb } from "../tx";
 import {
   SELF_APPROVAL_KIND_LABEL_AR,
@@ -96,6 +97,13 @@ export async function listSelfApprovalRecords(
     advanceRepaymentRows,
     remittanceApprovedRows,
     remittancePaidRows,
+    hrContractRows,
+    hrPromotionRows,
+    hrPenaltyRows,
+    hrSpotBonusRows,
+    hrLoanRows,
+    hrTransferRows,
+    hrTerminationRows,
   ] = await Promise.all([
     db
       .select({
@@ -132,6 +140,11 @@ export async function listSelfApprovalRecords(
       .leftJoin(s.purchaseReturns, eq(s.purchaseReturns.cashRefundReceiptId, s.receipts.id))
       .leftJoin(s.purchaseReturnReversals, eq(s.purchaseReturnReversals.cashRepaymentReceiptId, s.receipts.id))
       .leftJoin(s.employeeAdvanceRepaymentRequests, eq(s.employeeAdvanceRepaymentRequests.receiptId, s.receipts.id))
+      .leftJoin(
+        s.employeeSpotBonuses,
+        sql`${s.employeeSpotBonuses.voucherId} = ${s.receipts.id} OR ${s.employeeSpotBonuses.returnReceiptId} = ${s.receipts.id}`,
+      )
+      .leftJoin(s.employeeLoanRequests, eq(s.employeeLoanRequests.receiptId, s.receipts.id))
       .where(
         and(
           eq(s.receipts.approvalStatus, "APPROVED"),
@@ -143,6 +156,8 @@ export async function listSelfApprovalRecords(
           isNull(s.purchaseReturns.id),
           isNull(s.purchaseReturnReversals.id),
           isNull(s.employeeAdvanceRepaymentRequests.id),
+          isNull(s.employeeSpotBonuses.id),
+          isNull(s.employeeLoanRequests.id),
           ...dateBound(sql`COALESCE(${s.receipts.approvedAt}, ${s.receipts.createdAt})`, from, to),
         ),
       ),
@@ -536,6 +551,227 @@ export async function listSelfApprovalRecords(
           ),
         ),
       ),
+    db
+      .select({
+        id: s.employeeContracts.id,
+        employeeId: s.employeeContracts.employeeId,
+        employeeFirstName: s.employees.firstName,
+        employeeLastName: s.employees.lastName,
+        basicSalary: s.employeeContracts.basicSalary,
+        allowances: s.employeeContracts.allowances,
+        contractType: s.employeeContracts.contractType,
+        branchId: s.employeeContracts.branchId,
+        approvedById: s.employeeContracts.approvedById,
+        approvedAt: s.employeeContracts.approvedAt,
+        createdAt: s.employeeContracts.createdAt,
+        approverName: s.users.name,
+        approverUsername: s.users.username,
+        approverEmail: s.users.email,
+      })
+      .from(s.employeeContracts)
+      .leftJoin(s.employees, eq(s.employees.id, s.employeeContracts.employeeId))
+      .leftJoin(s.users, eq(s.users.id, s.employeeContracts.approvedById))
+      .where(
+        and(
+          isNotNull(s.employeeContracts.approvedById),
+          sql`${s.employeeContracts.createdById} = ${s.employeeContracts.approvedById}`,
+          ...dateBound(
+            sql`COALESCE(${s.employeeContracts.approvedAt}, ${s.employeeContracts.createdAt})`,
+            from,
+            to,
+          ),
+        ),
+      ),
+    db
+      .select({
+        id: s.employeePromotions.id,
+        employeeId: s.employeePromotions.employeeId,
+        employeeFirstName: s.employees.firstName,
+        employeeLastName: s.employees.lastName,
+        employeeBranchId: s.employees.branchId,
+        toTitle: s.employeePromotions.toTitle,
+        toSalary: s.employeePromotions.toSalary,
+        reason: s.employeePromotions.reason,
+        approvedBy: s.employeePromotions.approvedBy,
+        approvedAt: s.employeePromotions.approvedAt,
+        createdAt: s.employeePromotions.createdAt,
+        approverName: s.users.name,
+        approverUsername: s.users.username,
+        approverEmail: s.users.email,
+      })
+      .from(s.employeePromotions)
+      .leftJoin(s.employees, eq(s.employees.id, s.employeePromotions.employeeId))
+      .leftJoin(s.users, eq(s.users.id, s.employeePromotions.approvedBy))
+      .where(
+        and(
+          eq(s.employeePromotions.status, "approved"),
+          isNotNull(s.employeePromotions.approvedBy),
+          sql`${s.employeePromotions.createdBy} = ${s.employeePromotions.approvedBy}`,
+          ...dateBound(
+            sql`COALESCE(${s.employeePromotions.approvedAt}, ${s.employeePromotions.createdAt})`,
+            from,
+            to,
+          ),
+        ),
+      ),
+    db
+      .select({
+        id: s.employeePenalties.id,
+        employeeId: s.employeePenalties.employeeId,
+        employeeFirstName: s.employees.firstName,
+        employeeLastName: s.employees.lastName,
+        decisionNumber: s.employeePenalties.decisionNumber,
+        reason: s.employeePenalties.reason,
+        deductionAmount: s.employeePenalties.deductionAmount,
+        branchId: s.employeePenalties.branchId,
+        approvedById: s.employeePenalties.approvedById,
+        approvedAt: s.employeePenalties.approvedAt,
+        createdAt: s.employeePenalties.createdAt,
+        approverName: s.users.name,
+        approverUsername: s.users.username,
+        approverEmail: s.users.email,
+      })
+      .from(s.employeePenalties)
+      .leftJoin(s.employees, eq(s.employees.id, s.employeePenalties.employeeId))
+      .leftJoin(s.users, eq(s.users.id, s.employeePenalties.approvedById))
+      .where(
+        and(
+          sql`${s.employeePenalties.status} IN ('APPROVED', 'APPLIED')`,
+          isNotNull(s.employeePenalties.approvedById),
+          sql`${s.employeePenalties.createdById} = ${s.employeePenalties.approvedById}`,
+          ...dateBound(
+            sql`COALESCE(${s.employeePenalties.approvedAt}, ${s.employeePenalties.createdAt})`,
+            from,
+            to,
+          ),
+        ),
+      ),
+    db
+      .select({
+        id: s.employeeSpotBonuses.id,
+        employeeId: s.employeeSpotBonuses.employeeId,
+        employeeFirstName: s.employees.firstName,
+        employeeLastName: s.employees.lastName,
+        amount: s.employeeSpotBonuses.amount,
+        reason: s.employeeSpotBonuses.reason,
+        branchId: s.employeeSpotBonuses.branchId,
+        approvedById: s.employeeSpotBonuses.approvedById,
+        approvedAt: s.employeeSpotBonuses.approvedAt,
+        createdAt: s.employeeSpotBonuses.createdAt,
+        approverName: s.users.name,
+        approverUsername: s.users.username,
+        approverEmail: s.users.email,
+      })
+      .from(s.employeeSpotBonuses)
+      .leftJoin(s.employees, eq(s.employees.id, s.employeeSpotBonuses.employeeId))
+      .leftJoin(s.users, eq(s.users.id, s.employeeSpotBonuses.approvedById))
+      .where(
+        and(
+          sql`${s.employeeSpotBonuses.status} IN ('APPROVED', 'PAID')`,
+          isNotNull(s.employeeSpotBonuses.approvedById),
+          sql`${s.employeeSpotBonuses.createdById} = ${s.employeeSpotBonuses.approvedById}`,
+          ...dateBound(
+            sql`COALESCE(${s.employeeSpotBonuses.approvedAt}, ${s.employeeSpotBonuses.createdAt})`,
+            from,
+            to,
+          ),
+        ),
+      ),
+    db
+      .select({
+        id: s.employeeLoanRequests.id,
+        employeeId: s.employeeLoanRequests.employeeId,
+        employeeFirstName: s.employees.firstName,
+        employeeLastName: s.employees.lastName,
+        amount: s.employeeLoanRequests.amount,
+        reason: s.employeeLoanRequests.reason,
+        branchId: s.employeeLoanRequests.branchId,
+        reviewedById: s.employeeLoanRequests.reviewedById,
+        reviewedAt: s.employeeLoanRequests.reviewedAt,
+        createdAt: s.employeeLoanRequests.createdAt,
+        approverName: s.users.name,
+        approverUsername: s.users.username,
+        approverEmail: s.users.email,
+      })
+      .from(s.employeeLoanRequests)
+      .leftJoin(s.employees, eq(s.employees.id, s.employeeLoanRequests.employeeId))
+      .leftJoin(s.users, eq(s.users.id, s.employeeLoanRequests.reviewedById))
+      .where(
+        and(
+          sql`${s.employeeLoanRequests.status} IN ('APPROVED', 'DISBURSED')`,
+          isNotNull(s.employeeLoanRequests.reviewedById),
+          sql`${s.employeeLoanRequests.createdById} = ${s.employeeLoanRequests.reviewedById}`,
+          ...dateBound(
+            sql`COALESCE(${s.employeeLoanRequests.reviewedAt}, ${s.employeeLoanRequests.createdAt})`,
+            from,
+            to,
+          ),
+        ),
+      ),
+    db
+      .select({
+        id: s.employeeTransfers.id,
+        employeeId: s.employeeTransfers.employeeId,
+        employeeFirstName: s.employees.firstName,
+        employeeLastName: s.employees.lastName,
+        decisionNumber: s.employeeTransfers.decisionNumber,
+        reason: s.employeeTransfers.reason,
+        toBranchId: s.employeeTransfers.toBranchId,
+        fromBranchId: s.employeeTransfers.fromBranchId,
+        approvedById: s.employeeTransfers.approvedById,
+        approvedAt: s.employeeTransfers.approvedAt,
+        createdAt: s.employeeTransfers.createdAt,
+        approverName: s.users.name,
+        approverUsername: s.users.username,
+        approverEmail: s.users.email,
+      })
+      .from(s.employeeTransfers)
+      .leftJoin(s.employees, eq(s.employees.id, s.employeeTransfers.employeeId))
+      .leftJoin(s.users, eq(s.users.id, s.employeeTransfers.approvedById))
+      .where(
+        and(
+          sql`${s.employeeTransfers.status} IN ('APPROVED', 'EFFECTIVE')`,
+          isNotNull(s.employeeTransfers.approvedById),
+          sql`${s.employeeTransfers.createdById} = ${s.employeeTransfers.approvedById}`,
+          ...dateBound(
+            sql`COALESCE(${s.employeeTransfers.approvedAt}, ${s.employeeTransfers.createdAt})`,
+            from,
+            to,
+          ),
+        ),
+      ),
+    db
+      .select({
+        id: s.employeeTerminations.id,
+        employeeId: s.employeeTerminations.employeeId,
+        employeeFirstName: s.employees.firstName,
+        employeeLastName: s.employees.lastName,
+        employeeBranchId: s.employees.branchId,
+        terminationType: s.employeeTerminations.terminationType,
+        settlement: s.employeeTerminations.settlement,
+        reason: s.employeeTerminations.reason,
+        recognizedBy: s.employeeTerminations.recognizedBy,
+        recognizedAt: s.employeeTerminations.recognizedAt,
+        createdAt: s.employeeTerminations.createdAt,
+        approverName: s.users.name,
+        approverUsername: s.users.username,
+        approverEmail: s.users.email,
+      })
+      .from(s.employeeTerminations)
+      .leftJoin(s.employees, eq(s.employees.id, s.employeeTerminations.employeeId))
+      .leftJoin(s.users, eq(s.users.id, s.employeeTerminations.recognizedBy))
+      .where(
+        and(
+          eq(s.employeeTerminations.status, "completed"),
+          isNotNull(s.employeeTerminations.recognizedBy),
+          sql`${s.employeeTerminations.createdBy} = ${s.employeeTerminations.recognizedBy}`,
+          ...dateBound(
+            sql`COALESCE(${s.employeeTerminations.recognizedAt}, ${s.employeeTerminations.createdAt})`,
+            from,
+            to,
+          ),
+        ),
+      ),
   ]);
 
   const records: SelfApprovalRecord[] = [];
@@ -822,6 +1058,143 @@ export async function listSelfApprovalRecords(
     });
   }
 
-  records.sort((a, b) => Number(b.amount ?? 0) - Number(a.amount ?? 0));
+  const empLabel = (first?: string | null, last?: string | null, id?: number | null) =>
+    `${first ?? ""} ${last ?? ""}`.trim() || `موظف #${id ?? 0}`;
+
+  for (const row of hrContractRows) {
+    const pkg = money(row.basicSalary ?? 0).plus(money(row.allowances ?? 0));
+    const bId = row.branchId == null ? null : Number(row.branchId);
+    records.push({
+      kind: "hrContractApproval",
+      kindLabel: SELF_APPROVAL_KIND_LABEL_AR.hrContractApproval,
+      id: Number(row.id),
+      subject: `عقد ${empLabel(row.employeeFirstName, row.employeeLastName, row.employeeId)}`,
+      detail: row.contractType,
+      amount: pkg.gt(0) ? toDbMoney(pkg) : null,
+      direction: "OUT",
+      actorUserId: Number(row.approvedById),
+      actorName: displayName({ name: row.approverName, username: row.approverUsername, email: row.approverEmail }),
+      decidedAt: row.approvedAt ?? row.createdAt,
+      branchId: bId,
+      branchName: bId == null ? null : (branchName.get(bId) ?? null),
+      href: `/hr/employees/${row.employeeId}`,
+    });
+  }
+
+  for (const row of hrPromotionRows) {
+    const bId = row.employeeBranchId == null ? null : Number(row.employeeBranchId);
+    records.push({
+      kind: "hrPromotionApproval",
+      kindLabel: SELF_APPROVAL_KIND_LABEL_AR.hrPromotionApproval,
+      id: Number(row.id),
+      subject: `ترقية ${empLabel(row.employeeFirstName, row.employeeLastName, row.employeeId)}`,
+      detail: row.toTitle || row.reason,
+      amount: row.toSalary ?? null,
+      direction: "OUT",
+      actorUserId: Number(row.approvedBy),
+      actorName: displayName({ name: row.approverName, username: row.approverUsername, email: row.approverEmail }),
+      decidedAt: row.approvedAt ?? row.createdAt,
+      branchId: bId,
+      branchName: bId == null ? null : (branchName.get(bId) ?? null),
+      href: "/hr?tab=promotions",
+    });
+  }
+
+  for (const row of hrPenaltyRows) {
+    const bId = row.branchId == null ? null : Number(row.branchId);
+    records.push({
+      kind: "hrPenaltyApproval",
+      kindLabel: SELF_APPROVAL_KIND_LABEL_AR.hrPenaltyApproval,
+      id: Number(row.id),
+      subject: `عقوبة ${row.decisionNumber} — ${empLabel(row.employeeFirstName, row.employeeLastName, row.employeeId)}`,
+      detail: row.reason,
+      amount: money(row.deductionAmount).gt(0) ? row.deductionAmount : null,
+      direction: "IN",
+      actorUserId: Number(row.approvedById),
+      actorName: displayName({ name: row.approverName, username: row.approverUsername, email: row.approverEmail }),
+      decidedAt: row.approvedAt ?? row.createdAt,
+      branchId: bId,
+      branchName: bId == null ? null : (branchName.get(bId) ?? null),
+      href: `/hr/employees/${row.employeeId}`,
+    });
+  }
+
+  for (const row of hrSpotBonusRows) {
+    const bId = row.branchId == null ? null : Number(row.branchId);
+    records.push({
+      kind: "hrSpotBonusApproval",
+      kindLabel: SELF_APPROVAL_KIND_LABEL_AR.hrSpotBonusApproval,
+      id: Number(row.id),
+      subject: `مكافأة ${empLabel(row.employeeFirstName, row.employeeLastName, row.employeeId)}`,
+      detail: row.reason,
+      amount: row.amount,
+      direction: "OUT",
+      actorUserId: Number(row.approvedById),
+      actorName: displayName({ name: row.approverName, username: row.approverUsername, email: row.approverEmail }),
+      decidedAt: row.approvedAt ?? row.createdAt,
+      branchId: bId,
+      branchName: bId == null ? null : (branchName.get(bId) ?? null),
+      href: `/hr/employees/${row.employeeId}`,
+    });
+  }
+
+  for (const row of hrLoanRows) {
+    const bId = row.branchId == null ? null : Number(row.branchId);
+    records.push({
+      kind: "hrLoanApproval",
+      kindLabel: SELF_APPROVAL_KIND_LABEL_AR.hrLoanApproval,
+      id: Number(row.id),
+      subject: `طلب سلفة #${row.id} — ${empLabel(row.employeeFirstName, row.employeeLastName, row.employeeId)}`,
+      detail: row.reason,
+      amount: row.amount,
+      direction: "OUT",
+      actorUserId: Number(row.reviewedById),
+      actorName: displayName({ name: row.approverName, username: row.approverUsername, email: row.approverEmail }),
+      decidedAt: row.reviewedAt ?? row.createdAt,
+      branchId: bId,
+      branchName: bId == null ? null : (branchName.get(bId) ?? null),
+      href: "/hr?tab=advances",
+    });
+  }
+
+  for (const row of hrTransferRows) {
+    const bId = row.toBranchId != null ? Number(row.toBranchId) : row.fromBranchId != null ? Number(row.fromBranchId) : null;
+    records.push({
+      kind: "hrTransferApproval",
+      kindLabel: SELF_APPROVAL_KIND_LABEL_AR.hrTransferApproval,
+      id: Number(row.id),
+      subject: `نقل ${row.decisionNumber} — ${empLabel(row.employeeFirstName, row.employeeLastName, row.employeeId)}`,
+      detail: row.reason,
+      amount: null,
+      direction: "OUT",
+      actorUserId: Number(row.approvedById),
+      actorName: displayName({ name: row.approverName, username: row.approverUsername, email: row.approverEmail }),
+      decidedAt: row.approvedAt ?? row.createdAt,
+      branchId: bId,
+      branchName: bId == null ? null : (branchName.get(bId) ?? null),
+      href: `/hr/employees/${row.employeeId}`,
+    });
+  }
+
+  for (const row of hrTerminationRows) {
+    const bId = row.employeeBranchId == null ? null : Number(row.employeeBranchId);
+    records.push({
+      kind: "hrTerminationRecognition",
+      kindLabel: SELF_APPROVAL_KIND_LABEL_AR.hrTerminationRecognition,
+      id: Number(row.id),
+      subject: `إنهاء خدمة ${empLabel(row.employeeFirstName, row.employeeLastName, row.employeeId)}`,
+      detail: row.terminationType || row.reason,
+      amount: row.settlement,
+      direction: "OUT",
+      actorUserId: Number(row.recognizedBy),
+      actorName: displayName({ name: row.approverName, username: row.approverUsername, email: row.approverEmail }),
+      decidedAt: row.recognizedAt ?? row.createdAt,
+      branchId: bId,
+      branchName: bId == null ? null : (branchName.get(bId) ?? null),
+      href: "/hr?tab=promotions&sub=terminations",
+    });
+  }
+
+  records.sort((a, b) => money(b.amount ?? 0).comparedTo(money(a.amount ?? 0)));
   return records;
 }

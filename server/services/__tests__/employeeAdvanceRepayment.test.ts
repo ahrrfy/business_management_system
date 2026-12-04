@@ -77,9 +77,9 @@ async function seed() {
     openGuard: "1:1:RETAIL",
   });
   await runner.insert(s.employeeAdvances).values([
-    { id: 20, employeeId: 10, branchId: 1, amount: "300.00", remaining: "300.00", status: "ACTIVE", createdBy: 1 },
-    { id: 21, employeeId: 10, branchId: 1, amount: "400.00", remaining: "400.00", status: "ACTIVE", createdBy: 1 },
-    { id: 22, employeeId: 11, branchId: 2, amount: "200.00", remaining: "200.00", status: "ACTIVE", createdBy: 5 },
+    { id: 20, employeeId: 10, branchId: 1, amount: "300.00", remaining: "300.00", sourceType: "INSTALLMENT_LOAN", status: "ACTIVE", createdBy: 1 },
+    { id: 21, employeeId: 10, branchId: 1, amount: "400.00", remaining: "400.00", sourceType: "INSTALLMENT_LOAN", status: "ACTIVE", createdBy: 1 },
+    { id: 22, employeeId: 11, branchId: 2, amount: "200.00", remaining: "200.00", sourceType: "INSTALLMENT_LOAN", status: "ACTIVE", createdBy: 5 },
   ]);
 }
 

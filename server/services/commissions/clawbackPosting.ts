@@ -1,0 +1,580 @@
+import Decimal from "decimal.js";
+import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/mysql-core";
+import {
+  accountingEntries,
+  commissionRunLines,
+  commissionRuns,
+  employeeAdvances,
+  employees,
+  invoiceAttributions,
+  invoiceItems,
+  invoices,
+  workOrderEvents,
+  workOrders,
+} from "../../../drizzle/schema";
+import type { DB, Tx } from "../../db";
+import { extractInsertId } from "../../lib/insertId";
+import {
+  createPostingIntent,
+  creditLine,
+  debitLine,
+  type PostingSourceComponents,
+} from "../accounting/postingEngine";
+import { postEntry } from "../ledgerService";
+import { money, round2, toDbMoney } from "../money";
+import { recomputeDraftPayrollItemTx } from "../payroll/recomputeDraftItem";
+import {
+  applyPlanTier,
+  loadPlans,
+  type EligibleRow,
+  type PlanWithTiers,
+} from "./engine";
+import { periodDateRange } from "./period";
+
+export interface ClawbackBreakdownEntry {
+  originPeriod: string;
+  originRunId: number;
+  originLineId: number;
+  returnedBaseInPeriod: string;
+  priorReturnedBase: string;
+  commissionBefore: string;
+  commissionAfter: string;
+  clawbackDelta: string;
+}
+
+export interface EmployeeHistoricalClawback {
+  employeeId: number;
+  userId: number;
+  clawedReturnBase: Decimal;
+  clawbackCommission: Decimal;
+  breakdown: ClawbackBreakdownEntry[];
+}
+
+export interface EligibleWithClawbackFlag extends EligibleRow {
+  clawbackOnly?: boolean;
+}
+
+interface RawAttributedReturnRow {
+  invoiceId: number;
+  sellerId: number;
+  returnBase: Decimal;
+  returnPeriod: string;
+}
+
+async function queryAttributedReturnRows(
+  runner: DB | Tx,
+  fromDate: string,
+  toExclusiveDate: string,
+  invoiceFilter?: number[],
+): Promise<RawAttributedReturnRow[]> {
+  if (invoiceFilter && invoiceFilter.length === 0) return [];
+
+  const effectiveShare = sql`COALESCE(${invoiceAttributions.sharePct}, 1)`;
+  const woByDirectInvoice = runner
+    .select({
+      invoiceId: workOrders.invoiceId,
+      createdBy: sql<number | null>`MIN(${workOrders.createdBy})`.as(
+        "clawWoDirectCreatedBy",
+      ),
+    })
+    .from(workOrders)
+    .where(isNotNull(workOrders.invoiceId))
+    .groupBy(workOrders.invoiceId)
+    .as("clawWorkOrdersDirect");
+  const woByItemInvoice = runner
+    .select({
+      invoiceId: invoiceItems.invoiceId,
+      createdBy: sql<number | null>`MIN(${workOrders.createdBy})`.as(
+        "clawWoItemCreatedBy",
+      ),
+    })
+    .from(invoiceItems)
+    .innerJoin(workOrders, eq(workOrders.id, invoiceItems.workOrderId))
+    .where(isNotNull(invoiceItems.workOrderId))
+    .groupBy(invoiceItems.invoiceId)
+    .as("clawWorkOrdersByItem");
+  const reversedEventInvoiceId = sql<number>`CAST(SUBSTRING_INDEX(${workOrderEvents.eventKey}, ':', -1) AS UNSIGNED)`;
+  const woByReversedEvent = runner
+    .select({
+      invoiceId: reversedEventInvoiceId.as("clawRevInvoiceId"),
+      createdBy: sql<number | null>`MIN(${workOrders.createdBy})`.as(
+        "clawWoEventCreatedBy",
+      ),
+    })
+    .from(workOrderEvents)
+    .innerJoin(workOrders, eq(workOrders.id, workOrderEvents.workOrderId))
+    .where(
+      and(
+        eq(workOrderEvents.eventType, "REVERSED"),
+        sql`${workOrderEvents.eventKey} REGEXP ':[0-9]+$'`,
+      ),
+    )
+    .groupBy(reversedEventInvoiceId)
+    .as("clawWorkOrdersByEvent");
+  const woBySourceId = alias(workOrders, "clawWorkOrdersBySource");
+  const resolvedWorkOrderCreatorSql = sql<number | null>`COALESCE(
+    ${woByDirectInvoice.createdBy},
+    ${woByItemInvoice.createdBy},
+    ${woByReversedEvent.createdBy},
+    ${woBySourceId.createdBy}
+  )`;
+  const isDigitalReturn = sql`(COALESCE(${accountingEntries.postingProfile}, '') = 'RETURN_SALE_DIGITAL'
+    OR COALESCE(${accountingEntries.dedupeKey}, '') LIKE 'DIGITAL:REV:%')`;
+
+  const rows = await runner
+    .select({
+      invoiceId: accountingEntries.invoiceId,
+      sellerId: sql<number | null>`COALESCE(
+        ${invoiceAttributions.userId},
+        CASE WHEN ${invoices.sourceType} = 'WORKORDER' THEN ${resolvedWorkOrderCreatorSql} END,
+        ${invoices.createdBy}
+      )`.as("clawSellerId"),
+      returnNeg: sql<string>`CAST(COALESCE(SUM(${accountingEntries.revenue} * ${effectiveShare}), 0) AS CHAR)`,
+      returnPeriod: sql<string>`DATE_FORMAT(${accountingEntries.entryDate}, '%Y-%m')`.as(
+        "clawReturnPeriod",
+      ),
+    })
+    .from(accountingEntries)
+    .innerJoin(invoices, eq(invoices.id, accountingEntries.invoiceId))
+    .leftJoin(
+      invoiceAttributions,
+      eq(invoiceAttributions.invoiceId, invoices.id),
+    )
+    .leftJoin(woByDirectInvoice, eq(woByDirectInvoice.invoiceId, invoices.id))
+    .leftJoin(woByItemInvoice, eq(woByItemInvoice.invoiceId, invoices.id))
+    .leftJoin(woByReversedEvent, eq(woByReversedEvent.invoiceId, invoices.id))
+    .leftJoin(
+      woBySourceId,
+      and(
+        eq(invoices.sourceType, "WORKORDER"),
+        sql`${invoices.sourceId} REGEXP '^(WO-)?[0-9]+(:R[0-9]+)?$'`,
+        eq(
+          woBySourceId.id,
+          sql`CAST(SUBSTRING_INDEX(CASE WHEN ${invoices.sourceId} LIKE 'WO-%' THEN SUBSTRING(${invoices.sourceId}, 4) ELSE ${invoices.sourceId} END, ':', 1) AS UNSIGNED)`,
+        ),
+      ),
+    )
+    .where(
+      and(
+        eq(accountingEntries.entryType, "RETURN"),
+        sql`${accountingEntries.supplierId} IS NULL`,
+        isNotNull(accountingEntries.invoiceId),
+        sql`NOT ${isDigitalReturn}`,
+        sql`${accountingEntries.entryDate} >= ${fromDate}`,
+        sql`${accountingEntries.entryDate} < ${toExclusiveDate}`,
+        invoiceFilter ? inArray(accountingEntries.invoiceId, invoiceFilter) : undefined,
+      ),
+    )
+    .groupBy(
+      accountingEntries.invoiceId,
+      sql`clawSellerId`,
+      sql`clawReturnPeriod`,
+    );
+
+  const out: RawAttributedReturnRow[] = [];
+  for (const r of rows) {
+    if (r.invoiceId == null || r.sellerId == null) continue;
+    const absRet = round2(money(r.returnNeg).abs());
+    if (absRet.lte(0)) continue;
+    out.push({
+      invoiceId: Number(r.invoiceId),
+      sellerId: Number(r.sellerId),
+      returnBase: absRet,
+      returnPeriod: String(r.returnPeriod),
+    });
+  }
+  return out;
+}
+
+/**
+ * C-05: يتتبع الفواتير المرتجعة في الشهر `period` إلى تشغيلة شهر بيعها الأصلي المعتمدة (`M1 < period`)
+ * ليحسب الهبوط الهامشي الحقيقي في عمولة `M1` (شاملاً كسر الشريحة أو فقدان `fixedBonus`) دون خصم مزدوج عبر الأشهر.
+ */
+export async function computeHistoricalReturnClawbacksTx(
+  tx: DB | Tx,
+  period: string,
+  scopedBranchId: number | null,
+  existingEligibleIds: Set<number>,
+  loadedPlans?: Map<number, PlanWithTiers>,
+): Promise<{
+  extraEligible: EligibleWithClawbackFlag[];
+  clawbackByEmployee: Map<number, EmployeeHistoricalClawback>;
+}> {
+  const { from, toExclusive } = periodDateRange(period);
+  const currentReturns = await queryAttributedReturnRows(tx, from, toExclusive);
+  if (currentReturns.length === 0) {
+    return { extraEligible: [], clawbackByEmployee: new Map() };
+  }
+
+  const distinctInvoiceIds = Array.from(
+    new Set(currentReturns.map((r) => r.invoiceId)),
+  );
+  const saleOriginRows = await tx
+    .select({
+      invoiceId: accountingEntries.invoiceId,
+      salePeriod: sql<string>`DATE_FORMAT(MIN(${accountingEntries.entryDate}), '%Y-%m')`,
+    })
+    .from(accountingEntries)
+    .where(
+      and(
+        eq(accountingEntries.entryType, "SALE"),
+        inArray(accountingEntries.invoiceId, distinctInvoiceIds),
+      ),
+    )
+    .groupBy(accountingEntries.invoiceId);
+
+  const originPeriodByInvoice = new Map<number, string>();
+  for (const row of saleOriginRows) {
+    if (row.invoiceId == null || !row.salePeriod) continue;
+    if (String(row.salePeriod) < period) {
+      originPeriodByInvoice.set(Number(row.invoiceId), String(row.salePeriod));
+    }
+  }
+  if (originPeriodByInvoice.size === 0) {
+    return { extraEligible: [], clawbackByEmployee: new Map() };
+  }
+
+  // تجميع مرتجعات الشهر الحالي حسب (sellerUserId, originPeriod)
+  const currentBySellerAndOrigin = new Map<
+    string,
+    { sellerId: number; originPeriod: string; returnBase: Decimal; invoiceIds: number[] }
+  >();
+  for (const ret of currentReturns) {
+    const originPeriod = originPeriodByInvoice.get(ret.invoiceId);
+    if (!originPeriod) continue;
+    const key = `${ret.sellerId}|${originPeriod}`;
+    const prev = currentBySellerAndOrigin.get(key) ?? {
+      sellerId: ret.sellerId,
+      originPeriod,
+      returnBase: new Decimal(0),
+      invoiceIds: [],
+    };
+    prev.returnBase = round2(prev.returnBase.plus(ret.returnBase));
+    if (!prev.invoiceIds.includes(ret.invoiceId)) {
+      prev.invoiceIds.push(ret.invoiceId);
+    }
+    currentBySellerAndOrigin.set(key, prev);
+  }
+  if (currentBySellerAndOrigin.size === 0) {
+    return { extraEligible: [], clawbackByEmployee: new Map() };
+  }
+
+  const originPeriods = Array.from(
+    new Set(Array.from(currentBySellerAndOrigin.values()).map((v) => v.originPeriod)),
+  ).sort();
+  const sellerUserIds = Array.from(
+    new Set(Array.from(currentBySellerAndOrigin.values()).map((v) => v.sellerId)),
+  );
+
+  // جلب أسطر العمولات المعتمدة في الأشهر الأصلية M1
+  const approvedOriginLines = await tx
+    .select({
+      lineId: commissionRunLines.id,
+      runId: commissionRunLines.runId,
+      period: commissionRuns.period,
+      employeeId: commissionRunLines.employeeId,
+      userId: commissionRunLines.userId,
+      lineBranchId: commissionRunLines.branchId,
+      empBranchId: employees.branchId,
+      effectiveBase: commissionRunLines.effectiveBase,
+      targetAmount: commissionRunLines.targetAmount,
+      planId: commissionRunLines.planId,
+      commissionAmount: commissionRunLines.commissionAmount,
+      detail: commissionRunLines.detail,
+    })
+    .from(commissionRunLines)
+    .innerJoin(commissionRuns, eq(commissionRuns.id, commissionRunLines.runId))
+    .innerJoin(employees, eq(employees.id, commissionRunLines.employeeId))
+    .where(
+      and(
+        eq(commissionRuns.status, "approved"),
+        inArray(commissionRuns.period, originPeriods),
+        inArray(commissionRunLines.userId, sellerUserIds),
+      ),
+    );
+
+  if (approvedOriginLines.length === 0) {
+    return { extraEligible: [], clawbackByEmployee: new Map() };
+  }
+
+  const neededPlanIds = Array.from(
+    new Set(approvedOriginLines.map((l) => Number(l.planId))),
+  ).filter((pid) => !loadedPlans?.has(pid));
+  const extraPlans =
+    neededPlanIds.length > 0 ? await loadPlans(tx, neededPlanIds) : new Map<number, PlanWithTiers>();
+  const allPlans = new Map<number, PlanWithTiers>([
+    ...(loadedPlans ? Array.from(loadedPlans.entries()) : []),
+    ...Array.from(extraPlans.entries()),
+  ]);
+
+  // جلب جميع الفواتير المباعة في الأشهر الأصلية لحساب المرتجعات التراكمية الوسيطة (بين M1 و period) بدقة
+  const earliestOriginStart = periodDateRange(originPeriods[0]!).from;
+  const intermediateReturnsRaw = await queryAttributedReturnRows(
+    tx,
+    earliestOriginStart,
+    from,
+  );
+  const intermediateInvoiceIds = Array.from(
+    new Set(intermediateReturnsRaw.map((r) => r.invoiceId)),
+  );
+  const intermediateSaleOrigins =
+    intermediateInvoiceIds.length > 0
+      ? await tx
+          .select({
+            invoiceId: accountingEntries.invoiceId,
+            salePeriod: sql<string>`DATE_FORMAT(MIN(${accountingEntries.entryDate}), '%Y-%m')`,
+          })
+          .from(accountingEntries)
+          .where(
+            and(
+              eq(accountingEntries.entryType, "SALE"),
+              inArray(accountingEntries.invoiceId, intermediateInvoiceIds),
+            ),
+          )
+          .groupBy(accountingEntries.invoiceId)
+      : [];
+  const intermediateOriginByInv = new Map<number, string>();
+  for (const row of intermediateSaleOrigins) {
+    if (row.invoiceId != null && row.salePeriod) {
+      intermediateOriginByInv.set(Number(row.invoiceId), String(row.salePeriod));
+    }
+  }
+
+  // مجموع المرتجعات الوسيطة اللاحقة لشهر البيع الأصلي (salePeriod < returnPeriod < period)
+  const priorPostOriginReturns = new Map<string, Decimal>();
+  for (const ir of intermediateReturnsRaw) {
+    const sPeriod = intermediateOriginByInv.get(ir.invoiceId);
+    if (!sPeriod || ir.returnPeriod <= sPeriod || ir.returnPeriod >= period) {
+      continue;
+    }
+    const key = `${ir.sellerId}|${sPeriod}`;
+    priorPostOriginReturns.set(
+      key,
+      round2((priorPostOriginReturns.get(key) ?? new Decimal(0)).plus(ir.returnBase)),
+    );
+  }
+
+  const clawbackByEmployee = new Map<number, EmployeeHistoricalClawback>();
+  const extraEligibleByEmp = new Map<number, EligibleWithClawbackFlag>();
+
+  for (const origLine of approvedOriginLines) {
+    const key = `${Number(origLine.userId)}|${origLine.period}`;
+    const currentRet = currentBySellerAndOrigin.get(key);
+    if (!currentRet || currentRet.returnBase.lte(0)) continue;
+
+    const effectiveBranchId =
+      origLine.empBranchId != null
+        ? Number(origLine.empBranchId)
+        : origLine.lineBranchId != null
+          ? Number(origLine.lineBranchId)
+          : null;
+    if (scopedBranchId != null && effectiveBranchId !== scopedBranchId) {
+      continue;
+    }
+
+    const detailObj =
+      origLine.detail && typeof origLine.detail === "object"
+        ? (origLine.detail as {
+            tierCommission?: string;
+            planName?: string;
+            tierMode?: "TARGET_PCT" | "AMOUNT_SLAB";
+            planTiers?: Array<{
+              sort: number;
+              threshold: string | number;
+              ratePct: string | number;
+              fixedBonus?: string | number;
+            }>;
+          })
+        : null;
+    const origTierCommission =
+      detailObj?.tierCommission != null
+        ? money(detailObj.tierCommission)
+        : money(origLine.commissionAmount);
+    // إذا لم يُمنح البائع أي عمولة شريحة في الشهر الأصلي (مثل غياب الهدف)، يبقى المرتجع في سلسلة الترحيل السالب العادية
+    if (origTierCommission.lte(0)) continue;
+
+    const snapshottedPlan: PlanWithTiers | undefined =
+      Array.isArray(detailObj?.planTiers) &&
+      detailObj.planTiers.length > 0 &&
+      (detailObj.tierMode === "TARGET_PCT" || detailObj.tierMode === "AMOUNT_SLAB")
+        ? {
+            id: Number(origLine.planId),
+            name: String(detailObj.planName ?? ""),
+            basis: "NET_SALES",
+            tierMode: detailObj.tierMode,
+            tiers: [...detailObj.planTiers]
+              .map((t) => ({
+                sort: Number(t.sort),
+                threshold: money(t.threshold),
+                ratePct: new Decimal(t.ratePct ?? 0),
+                fixedBonus: money(t.fixedBonus ?? 0),
+              }))
+              .sort((a, b) => a.sort - b.sort),
+          }
+        : undefined;
+    const plan = snapshottedPlan ?? allPlans.get(Number(origLine.planId));
+    if (!plan) continue;
+
+    const priorRet = priorPostOriginReturns.get(key) ?? new Decimal(0);
+    const origEffBase = money(origLine.effectiveBase);
+    const origTarget =
+      origLine.targetAmount != null ? money(origLine.targetAmount) : null;
+
+    const baseBefore = Decimal.max(0, round2(origEffBase.minus(priorRet)));
+    const baseAfter = Decimal.max(
+      0,
+      round2(baseBefore.minus(currentRet.returnBase)),
+    );
+
+    const achBefore =
+      origTarget && origTarget.gt(0)
+        ? round2(baseBefore.div(origTarget).times(100))
+        : null;
+    const achAfter =
+      origTarget && origTarget.gt(0)
+        ? round2(baseAfter.div(origTarget).times(100))
+        : null;
+
+    const commBefore = Decimal.min(
+      origTierCommission,
+      applyPlanTier(plan, baseBefore, achBefore).commission,
+    );
+    const commAfter = Decimal.min(
+      commBefore,
+      applyPlanTier(plan, baseAfter, achAfter).commission,
+    );
+    const clawbackDelta = Decimal.max(0, round2(commBefore.minus(commAfter)));
+
+    const empId = Number(origLine.employeeId);
+    const existingEntry = clawbackByEmployee.get(empId) ?? {
+      employeeId: empId,
+      userId: Number(origLine.userId),
+      clawedReturnBase: new Decimal(0),
+      clawbackCommission: new Decimal(0),
+      breakdown: [],
+    };
+    existingEntry.clawedReturnBase = round2(
+      existingEntry.clawedReturnBase.plus(currentRet.returnBase),
+    );
+    existingEntry.clawbackCommission = round2(
+      existingEntry.clawbackCommission.plus(clawbackDelta),
+    );
+    existingEntry.breakdown.push({
+      originPeriod: origLine.period,
+      originRunId: Number(origLine.runId),
+      originLineId: Number(origLine.lineId),
+      returnedBaseInPeriod: toDbMoney(currentRet.returnBase),
+      priorReturnedBase: toDbMoney(priorRet),
+      commissionBefore: toDbMoney(commBefore),
+      commissionAfter: toDbMoney(commAfter),
+      clawbackDelta: toDbMoney(clawbackDelta),
+    });
+    clawbackByEmployee.set(empId, existingEntry);
+
+    if (!existingEligibleIds.has(empId) && !extraEligibleByEmp.has(empId)) {
+      extraEligibleByEmp.set(empId, {
+        employeeId: empId,
+        userId: Number(origLine.userId),
+        branchId: effectiveBranchId,
+        planId: Number(origLine.planId),
+        clawbackOnly: true,
+      });
+    }
+  }
+
+  return {
+    extraEligible: Array.from(extraEligibleByEmp.values()).sort(
+      (a, b) => a.employeeId - b.employeeId,
+    ),
+    clawbackByEmployee,
+  };
+}
+
+/**
+ * C-05 & Ruling #1: عند اعتماد تشغيلة العمولات، يُحوَّل أي صافي عمولة سالب على السطر إلى:
+ * 1) قيد محاسبي متوازن `ADJUST` (`Dr EMPLOYEE_ADVANCES / Cr SALARIES`) ببصمة `COMMISSION_CLAWBACK:<runId>:<lineId>`.
+ * 2) ذمة `OTHER_DEDUCTION` نشطة في `employeeAdvances` (`sourceEntryId` مرتبط بالقيد) تُخصم في المستوى 5.
+ * 3) مزامنة فورية لأي مسودة مسيّر رواتب مفتوحة لنفس الشهر عبر `recomputeDraftPayrollItemTx`.
+ */
+export async function materializeCommissionClawbacksTx(
+  tx: Tx,
+  params: {
+    runId: number;
+    period: string;
+    negativeLines: Array<{
+      id: number;
+      employeeId: number;
+      branchId: number | null;
+      commissionAmount: string;
+    }>;
+    empBranchById: ReadonlyMap<number, number | null>;
+    actorUserId: number;
+  },
+): Promise<number[]> {
+  const createdAdvanceIds: number[] = [];
+  for (const line of params.negativeLines) {
+    const clawbackAmount = round2(money(line.commissionAmount).abs());
+    if (clawbackAmount.lte(0)) continue;
+
+    const empId = Number(line.employeeId);
+    const branchId = Number(
+      line.branchId ?? params.empBranchById.get(empId) ?? 1,
+    );
+    const dedupeKey = `COMMISSION_CLAWBACK:${params.runId}:${line.id}`;
+
+    const postingSourceComponents: PostingSourceComponents = {
+      roleDebits: { EMPLOYEE_ADVANCES: clawbackAmount },
+      roleCredits: { SALARIES: clawbackAmount },
+    };
+    const postingIntent = createPostingIntent(
+      "ADJUST_PAYROLL_ACCRUAL_REVERSAL",
+      "ADJUST",
+      [
+        debitLine("EMPLOYEE_ADVANCES", clawbackAmount),
+        creditLine("SALARIES", clawbackAmount),
+      ],
+      postingSourceComponents,
+    );
+
+    const entryId = await postEntry(tx, {
+      entryType: "ADJUST",
+      branchId,
+      dedupeKey,
+      amount: clawbackAmount.neg(),
+      notes:
+        `استرداد عمولة مبيعات مرتجعة (COMMISSION_CLAWBACK) — تشغيلة ${params.period} (#${params.runId} / سطر #${line.id})`.slice(
+          0,
+          255,
+        ),
+      createdBy: params.actorUserId,
+      postingIntent,
+      postingSourceComponents,
+    });
+
+    const [advRes] = await tx.insert(employeeAdvances).values({
+      employeeId: empId,
+      branchId,
+      amount: toDbMoney(clawbackAmount),
+      remaining: toDbMoney(clawbackAmount),
+      monthlyDeduction: toDbMoney(clawbackAmount),
+      sourceType: "OTHER_DEDUCTION",
+      payrollPeriod: null,
+      status: "ACTIVE",
+      receiptId: null,
+      sourceEntryId: entryId ? Number(entryId) : null,
+      note: `استرداد عمولة مبيعات مرتجعة (COMMISSION_CLAWBACK) — تشغيلة ${params.period} (#${params.runId} / سطر #${line.id})`.slice(
+        0,
+        250,
+      ),
+      createdBy: params.actorUserId,
+    });
+    createdAdvanceIds.push(extractInsertId(advRes));
+
+    await recomputeDraftPayrollItemTx(tx, {
+      employeeId: empId,
+      period: params.period,
+    });
+  }
+  return createdAdvanceIds;
+}

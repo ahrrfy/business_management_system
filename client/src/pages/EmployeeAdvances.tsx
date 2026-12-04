@@ -8,16 +8,7 @@ import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAcc
 import { Button } from "@/components/ui/button";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { MoneyInput } from "@/components/form/MoneyInput";
 import {
   ScopedBranchSelect,
   canUserCrossBranches,
@@ -32,31 +23,32 @@ import { fmtDate } from "@/lib/date";
 import { EmpAvatar, iqd } from "@/lib/hr/ui";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
-import { D, fmtAr, moneyInput } from "@/lib/money";
-import { ACTION_LABELS } from "@shared/actionLabels";
-import {
-  CASH_BUCKET_LABELS,
-  type LoanCashBucket,
-} from "@shared/hr";
+import { D } from "@/lib/money";
 import {
   moduleAccessAllowed,
   type PermissionMap,
   type RoleKey,
 } from "@shared/permissions";
-import { Check, HandCoins, Plus, Wallet, X } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { Check, CalendarClock, HandCoins, Printer, Wallet, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import {
   AdvanceDisburseDialog,
   type AdvanceDisburseTarget,
 } from "@/components/hr/AdvanceDisburseDialog";
+import { AdvanceGrantDialog } from "@/components/hr/AdvanceGrantDialog";
 import { AdvanceWorkflowStepper } from "@/components/hr/AdvanceWorkflowStepper";
+import {
+  DeferLoanInstallmentDialog,
+  type DeferLoanInstallmentTarget,
+} from "@/components/hr/DeferLoanInstallmentDialog";
 import {
   ExpiredAdvanceRemediationDialog,
   type ExpiredAdvanceTarget,
 } from "@/components/hr/ExpiredAdvanceRemediationDialog";
 import { EmployeeAdvanceRepaymentPanel } from "@/components/hr/EmployeeAdvanceRepaymentPanel";
+import { PendingAdvanceRequestsQueue } from "@/components/hr/PendingAdvanceRequestsQueue";
 import { toExcelMoney } from "@/lib/payrollAccrual";
-import { selectClsSm } from "@/lib/ui/formStyles";
 
 const STATUS_LABEL: Record<string, string> = {
   ACTIVE: "نشطة",
@@ -218,6 +210,10 @@ function advanceClassificationLabel(row: AdvanceRow): string {
       ? `ذمة أخرى — الاستقطاع المعتمد ${iqd(row.monthlyDeduction)}`
       : "ذمة أخرى — وفق الاستقطاع المعتمد";
   }
+  if (row.sourceType === "INSTALLMENT_LOAN") {
+    const base = `قرض مقسّط (${row.installmentsCount ?? "—"} شهر) — القسط ${iqd(row.monthlyDeduction ?? 0)}`;
+    return row.deferredForPeriod ? `${base} · مؤجل لشهر ${row.deferredForPeriod}` : base;
+  }
   return row.payrollPeriod
     ? `سلفة راتبية — شهر الخصم ${row.payrollPeriod}`
     : "سلفة راتبية — شهر الخصم غير محدد";
@@ -273,6 +269,8 @@ export default function EmployeeAdvances() {
     useState<AdvanceDisburseTarget | null>(null);
   const [expiredTarget, setExpiredTarget] =
     useState<ExpiredAdvanceTarget | null>(null);
+  const [deferTarget, setDeferTarget] =
+    useState<DeferLoanInstallmentTarget | null>(null);
 
   const empOpts = trpc.employees.formOptions.useQuery(undefined, {
     enabled: can("employees.formOptions"),
@@ -297,6 +295,19 @@ export default function EmployeeAdvances() {
   const branchesQ = trpc.branches.list.useQuery(undefined, {
     enabled: can("branches.list"),
   });
+  const branchMap = useMemo(
+    () =>
+      new Map(
+        (branchesQ.data ?? []).map((b) => [Number(b.id), String(b.name)]),
+      ),
+    [branchesQ.data],
+  );
+  const printVoucher = useSafeHrVoucherPrinter(can, branchMap);
+  const canApproveAndDisburse = can(
+    "payroll.approveAndDisburseAdvanceRequest",
+    canGrant,
+  );
+  const canReviewQueue = can("hrEnterprise.loans.review", canGrant);
 
   const ignorePeriodFilter = status === "LEGACY_UNCLASSIFIED" || status === "EXPIRED";
   const listInput = useMemo(
@@ -581,6 +592,14 @@ export default function EmployeeAdvances() {
             </div>
           );
         }
+        const canPrintReceipt =
+          r.financiallyDisbursed && r.receiptId != null && Number(r.receiptId) > 0;
+        const canDeferLoan =
+          can("payroll.deferInstallment", canGrant) &&
+          r.financiallyDisbursed &&
+          r.status === "ACTIVE" &&
+          r.sourceType === "INSTALLMENT_LOAN" &&
+          D(r.remaining).gt(0);
         const cancellable =
           can("payroll.advanceCancel", canGrant) &&
           r.status === "ACTIVE" &&
@@ -588,32 +607,58 @@ export default function EmployeeAdvances() {
         // سلفةٌ نشطة بدأ الخصم فيها: نُظهر «—» بتوضيح — لا نتركها فارغة صامتاً.
         const partiallyDeducted =
           r.status === "ACTIVE" && !D(r.remaining).eq(D(r.amount));
-        if (cancellable) {
+        if (canPrintReceipt || canDeferLoan || cancellable) {
           return (
-            <button
-              className="text-xs text-destructive font-medium hover:underline inline-flex items-center gap-1"
-              onClick={async () => {
-                /*
-                 * النصّ يطابق ما يفعله الخادم فعلياً — لا العكس. cancelAdvance (advancesService.ts)
-                 * ترفض حين يكون سند الصرف سارياً (الحالة المعتادة لسلفةٍ صُرفت نقداً بسند فعليّ)،
-                 * وتنجح مباشرةً فقط حين لا سريان له (بلا سندٍ أصلاً، أو معكوس/مرفوض مسبقاً). كان
-                 * النصّ السابق يَعِد بالعكس: «تُلغى السلفة الآن، ثمّ ألغِ السند بنفسك لاحقاً» — وعداً
-                 * لا يتحقّق في الحالة الشائعة، ورسالة الرفض الفعلية تصل المستخدم متناقضةً معه.
-                 */
-                const ok = await confirm({
-                  variant: "danger",
-                  title: `إلغاء سلفة ${r.employeeName}`,
-                  description: r.voucherNumber
-                    ? `تُلغى السلفة (${iqd(r.amount)} د.ع) مباشرةً فقط إن كان سند صرفها ${r.voucherNumber} غير سارٍ (معكوس أو مرفوض مسبقاً). إن كان السند سارياً (الحالة المعتادة لسلفةٍ صُرفت نقداً)، تُرفض المحاولة وتُطالَب بإلغاء السند ${r.voucherNumber} أولاً من شاشة السندات — يعتمده مراجعٌ آخر، وعندها تُلغى هذه السلفة تلقائياً معه.`
-                    : `تُلغى السلفة (${iqd(r.amount)} د.ع) قبل أي خصم — لا سند صرفٍ مرتبط بها.`,
-                  confirmText: "إلغاء السلفة",
-                });
-                if (ok) cancelM.mutate({ advanceId: Number(r.id) });
-              }}
-              disabled={!can("payroll.advanceCancel") || cancelM.isPending}
-            >
-              <X className="size-3.5" aria-hidden /> إلغاء
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {canPrintReceipt && (
+                <button
+                  type="button"
+                  className="text-xs text-foreground font-medium hover:underline inline-flex items-center gap-1"
+                  title="طباعة سند الصرف"
+                  onClick={() => void printVoucher(Number(r.receiptId))}
+                >
+                  <Printer className="size-3.5" aria-hidden /> طباعة السند
+                </button>
+              )}
+              {canDeferLoan && (
+                <button
+                  type="button"
+                  className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-1"
+                  onClick={() =>
+                    setDeferTarget({
+                      advanceId: Number(r.id),
+                      employeeName: r.employeeName,
+                      amount: String(r.amount),
+                      remaining: String(r.remaining),
+                      monthlyDeduction: r.monthlyDeduction,
+                      deferredForPeriod: r.deferredForPeriod ?? null,
+                    })
+                  }
+                >
+                  <CalendarClock className="size-3.5" aria-hidden /> تأجيل قسط شهر
+                </button>
+              )}
+              {cancellable && (
+                <button
+                  type="button"
+                  className="text-xs text-destructive font-medium hover:underline inline-flex items-center gap-1"
+                  onClick={async () => {
+                    const ok = await confirm({
+                      variant: "danger",
+                      title: `إلغاء سلفة ${r.employeeName}`,
+                      description: r.voucherNumber
+                        ? `تُلغى السلفة (${iqd(r.amount)} د.ع) مباشرةً فقط إن كان سند صرفها ${r.voucherNumber} غير سارٍ (معكوس أو مرفوض مسبقاً). إن كان السند سارياً (الحالة المعتادة لسلفةٍ صُرفت نقداً)، تُرفض المحاولة وتُطالَب بإلغاء السند ${r.voucherNumber} أولاً من شاشة السندات — يعتمده مراجعٌ آخر، وعندها تُلغى هذه السلفة تلقائياً معه.`
+                        : `تُلغى السلفة (${iqd(r.amount)} د.ع) قبل أي خصم — لا سند صرفٍ مرتبط بها.`,
+                      confirmText: "إلغاء السلفة",
+                    });
+                    if (ok) cancelM.mutate({ advanceId: Number(r.id) });
+                  }}
+                  disabled={!can("payroll.advanceCancel") || cancelM.isPending}
+                >
+                  <X className="size-3.5" aria-hidden /> إلغاء
+                </button>
+              )}
+            </div>
           );
         }
         if (partiallyDeducted) {
@@ -636,6 +681,17 @@ export default function EmployeeAdvances() {
 
   return (
     <div className="space-y-4">
+      <PendingAdvanceRequestsQueue
+        branchId={effectiveBranchId}
+        isOwner={isOwner}
+        currentUserId={me.data?.id != null ? Number(me.data.id) : null}
+        currentUserName={me.data?.name ?? null}
+        branchMap={branchMap}
+        canApproveAndDisburse={canApproveAndDisburse}
+        canReview={canReviewQueue}
+        onChanged={refresh}
+      />
+
       <Card>
         <CardHeader>
           <ListToolbar
@@ -871,7 +927,7 @@ export default function EmployeeAdvances() {
 
       <EmployeeAdvanceRepaymentPanel />
 
-      <GrantDialog
+      <AdvanceGrantDialog
         open={grantOpen}
         isOwner={isOwner}
         onClose={() => setGrantOpen(false)}
@@ -900,282 +956,14 @@ export default function EmployeeAdvances() {
           onResolved={refresh}
         />
       )}
+
+      <DeferLoanInstallmentDialog
+        open={!!deferTarget}
+        target={deferTarget}
+        defaultPeriod={period || undefined}
+        onClose={() => setDeferTarget(null)}
+        onDeferred={refresh}
+      />
     </div>
-  );
-}
-
-function GrantDialog({
-  open,
-  isOwner,
-  onClose,
-  onDone,
-}: {
-  open: boolean;
-  isOwner: boolean;
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  const { can } = useCatalogPeopleOperationAccess();
-  const [employeeId, setEmployeeId] = useState<string>("");
-  const [amount, setAmount] = useState("");
-  const [note, setNote] = useState("");
-  const [execMode, setExecMode] = useState<
-    "REQUEST_ONLY" | "REQUEST_AND_DISBURSE"
-  >("REQUEST_ONLY");
-  const [cashBucket, setCashBucket] = useState<LoanCashBucket>("TREASURY");
-
-  const empsQ = trpc.employees.list.useQuery(
-    { status: "active", limit: 200 },
-    { enabled: can("employees.list") && open },
-  );
-  const emps = empsQ.data?.rows ?? [];
-  const selected = emps.find((e) => String(e.id) === employeeId);
-
-  const balQ = trpc.payroll.advanceBalance.useQuery(
-    { employeeId: Number(employeeId) },
-    {
-      enabled: can("payroll.advanceBalance") && open && !!employeeId,
-      staleTime: 0,
-    },
-  );
-
-  const capacity = balQ.data?.capacity;
-  const maxAvailable = D(capacity?.maxAvailable ?? 0);
-  const amountValue = moneyInput(amount);
-  const amountValid = amount.trim() !== "" && amountValue.gt(0);
-  const overAvailable = amountValid && amountValue.gt(maxAvailable);
-
-  // مفتاح ثابت لكل محاولة طلب؛ إعادة الإرسال تعيد الطلب نفسه بلا تكرار.
-  const reqIdRef = useRef<string>(crypto.randomUUID());
-  const grantM = trpc.payroll.advanceGrant.useMutation({
-    onSuccess: (res) => {
-      reqIdRef.current = crypto.randomUUID();
-      notify.ok(
-        res.status === "DISBURSED"
-          ? `تم طلب واعتماد وصرف السلفة #${res.id} وربطها بمسيّر الشهر`
-          : res.status === "APPROVED"
-            ? `سجل واعتمد طلب السلفة #${res.id} تلقائياً؛ جاهز للصرف`
-            : `سجل طلب السلفة #${res.id} بلا أثر نقدي؛ ينتظر الاعتماد ثم الصرف`,
-      );
-      setEmployeeId("");
-      setAmount("");
-      setNote("");
-      setExecMode("REQUEST_ONLY");
-      onClose();
-      onDone();
-    },
-    onError: (e) => notify.err(e),
-  });
-
-  const canSave =
-    !!employeeId &&
-    !!selected?.branchId &&
-    amountValid &&
-    !overAvailable &&
-    maxAvailable.gt(0) &&
-    !capacity?.blocked &&
-    !balQ.isFetching &&
-    !balQ.isError &&
-    !grantM.isPending;
-
-  return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>منح سلفة موظف</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-3 py-1">
-          <div>
-            <Label htmlFor="adv-emp">الموظف</Label>
-            <AppSelect
-              id="adv-emp"
-              className={`${selectClsSm} w-full h-9`}
-              value={employeeId}
-              onValueChange={(next) => {
-                if (next !== employeeId) {
-                  setAmount("");
-                  setNote("");
-                  reqIdRef.current = crypto.randomUUID();
-                }
-                setEmployeeId(next);
-              }}
-            >
-              <option value="">اختر موظفاً…</option>
-              {emps.map((e) => (
-                <option key={e.id} value={String(e.id)}>
-                  {e.fullName}
-                  {e.branchName ? ` — ${e.branchName}` : ""}
-                </option>
-              ))}
-            </AppSelect>
-            {!!employeeId && balQ.data && D(balQ.data.balance).gt(0) && (
-              <p className="text-xs text-money-negative mt-1">
-                عليه ذمم سلف نشطة متبقّيها {iqd(balQ.data.balance)} د.ع (
-                {balQ.data.activeCount} سجل).
-              </p>
-            )}
-            {!!employeeId && capacity && (
-              <div className="mt-2 rounded border bg-muted/30 p-2 text-xs space-y-1">
-                <div className="flex justify-between gap-3">
-                  <span>الحد المتاح حتى {capacity.asOf}</span>
-                  <strong dir="ltr">{fmtAr(capacity.maxAvailable)}</strong>
-                </div>
-                <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 border-t pt-2 text-muted-foreground">
-                  <dt>الأجر المؤكد حتى اليوم</dt>
-                  <dd dir="ltr">{fmtAr(capacity.earnedCompensation)}</dd>
-                  <dt>إضافات معتمدة</dt>
-                  <dd dir="ltr">+ {fmtAr(capacity.approvedAdditions)}</dd>
-                  <dt>استقطاعات إلزامية</dt>
-                  <dd dir="ltr">− {fmtAr(capacity.mandatoryDeductions)}</dd>
-                  <dt>سلف راتبية مصروفة لهذا الشهر</dt>
-                  <dd dir="ltr">− {fmtAr(capacity.existingSalaryAdvances)}</dd>
-                  <dt>ذمم أخرى وتاريخية محجوزة لحين المطابقة</dt>
-                  <dd dir="ltr">− {fmtAr(capacity.otherEmployeeDeductions)}</dd>
-                  <dt>طلبات هذا الشهر المحجوزة</dt>
-                  <dd dir="ltr">− {fmtAr(capacity.reservedRequests)}</dd>
-                </dl>
-                {capacity.excludedAttendanceDates.length > 0 && (
-                  <p className="text-[var(--sem-warn)]" role="status">
-                    استُبعدت مؤقتاً مساهمة الحضور للأيام المفتوحة أو غير المحسومة (
-                    {capacity.excludedAttendanceDates.join("، ")})؛ وتبقى مصادر
-                    الأجر المؤكدة الأخرى محسوبة أعلاه.
-                  </p>
-                )}
-                {capacity.warnings.map((warning) => (
-                  <p key={warning} className="text-[var(--sem-warn)]" role="status">
-                    {warning}
-                  </p>
-                ))}
-                {capacity.blockers.map((blocker) => (
-                  <p key={blocker} className="text-money-negative" role="alert">
-                    {blocker}
-                  </p>
-                ))}
-              </div>
-            )}
-            {!!employeeId && selected && !selected.branchId && (
-              <p className="text-xs text-money-negative mt-1" role="alert">
-                الموظف غير مسند إلى فرع — يلزم إسناد الموظف إلى فرع من شاشة
-                الموظفين قبل صرف السلفة.
-              </p>
-            )}
-          </div>
-          <div>
-            <Label htmlFor="adv-amount">المبلغ (د.ع)</Label>
-            <MoneyInput
-              id="adv-amount"
-              value={amount}
-              onChange={setAmount}
-              decimals={0}
-              placeholder="0"
-              ariaLabel="مبلغ السلفة"
-              max={capacity?.maxAvailable}
-              expectedRange={{ min: 1, max: maxAvailable.toNumber() }}
-            />
-            <p className="text-xs text-muted-foreground mt-1">
-              هذا يسجل طلباً فقط. لا يخرج النقد إلا بعد الاعتماد وعند تنفيذ
-              الصرف من درج وردية المنفّذ، ثم يُخصم كاملاً من راتب{" "}
-              {capacity?.period ?? "الشهر الجاري"}.
-            </p>
-            {overAvailable && (
-              <p className="text-xs text-money-negative mt-1" role="alert">
-                المبلغ يتجاوز الحد المتاح ({fmtAr(capacity?.maxAvailable ?? 0)}{" "}
-                د.ع).
-              </p>
-            )}
-          </div>
-          <div>
-            <Label htmlFor="adv-note">ملاحظة (اختياري)</Label>
-            <Input
-              id="adv-note"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              maxLength={200}
-            />
-          </div>
-          {isOwner && (
-            <div className="space-y-2 rounded border bg-muted/30 p-2.5 text-xs">
-              <div>
-                <Label htmlFor="adv-exec-mode">طريقة التنفيذ (صلاحية المالك)</Label>
-                <AppSelect
-                  id="adv-exec-mode"
-                  className={`${selectClsSm} w-full h-9 mt-1`}
-                  value={execMode}
-                  onValueChange={(v) =>
-                    setExecMode(v as "REQUEST_ONLY" | "REQUEST_AND_DISBURSE")
-                  }
-                >
-                  <option value="REQUEST_ONLY">
-                    تسجيل طلب سلفة فقط (بلا صرف نقدي)
-                  </option>
-                  <option value="REQUEST_AND_DISBURSE">
-                    طلب واعتماد وصرف فوري
-                  </option>
-                </AppSelect>
-              </div>
-              {execMode === "REQUEST_AND_DISBURSE" && (
-                <div>
-                  <Label htmlFor="adv-exec-bucket">مصدر الصرف الفوري</Label>
-                  <AppSelect
-                    id="adv-exec-bucket"
-                    className={`${selectClsSm} w-full h-9 mt-1`}
-                    value={cashBucket}
-                    onValueChange={(v) => setCashBucket(v as LoanCashBucket)}
-                  >
-                    <option value="TREASURY">
-                      {CASH_BUCKET_LABELS.TREASURY}
-                    </option>
-                    <option value="DRAWER">{CASH_BUCKET_LABELS.DRAWER}</option>
-                  </AppSelect>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            إلغاء
-          </Button>
-          <Button
-            onClick={() => {
-              if (!selected || !selected.branchId) {
-                notify.err(
-                  "الموظف غير مسند إلى فرع — يلزم إسناد الموظف إلى فرع أولاً.",
-                );
-                return;
-              }
-              if (
-                !amountValid ||
-                overAvailable ||
-                !capacity ||
-                capacity.blocked ||
-                balQ.isFetching ||
-                balQ.isError ||
-                !maxAvailable.gt(0)
-              ) {
-                return;
-              }
-              const immediate = isOwner && execMode === "REQUEST_AND_DISBURSE";
-              grantM.mutate({
-                employeeId: Number(selected.id),
-                branchId: Number(selected.branchId),
-                amount: amountValue.toFixed(2),
-                note: note.trim() || null,
-                clientRequestId: reqIdRef.current,
-                disburseImmediately: immediate || undefined,
-                cashBucket: immediate ? cashBucket : undefined,
-              });
-            }}
-            disabled={!can("payroll.advanceGrant") || !canSave}
-          >
-            {grantM.isPending
-              ? ACTION_LABELS.saving
-              : isOwner && execMode === "REQUEST_AND_DISBURSE"
-                ? "طلب واعتماد وصرف فوري"
-                : "تسجيل طلب السلفة"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

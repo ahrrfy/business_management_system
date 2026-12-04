@@ -142,9 +142,27 @@ describe("عقد السلفة الشهرية عبر API", () => {
       monthlyDeduction: "1000.00",
       status: "PENDING",
     });
+
+    // D7: branchId is optional on payroll.advanceGrant and resolves from employee branch when omitted
+    await api.payroll.advanceGrant({
+      employeeId: EMPLOYEE_ID,
+      amount: "1500.00",
+      clientRequestId: "api-omitted-branch",
+    });
+    const [storedOmittedBranch] = await db()
+      .select()
+      .from(s.employeeLoanRequests)
+      .where(eq(s.employeeLoanRequests.clientRequestId, "api-omitted-branch"));
+    expect(storedOmittedBranch).toMatchObject({
+      branchId: 1,
+      amount: "1500.00",
+      installmentsCount: 1,
+      monthlyDeduction: "1500.00",
+      status: "PENDING",
+    });
   });
 
-  it("يرفض hrEnterprise.loans.request التقسيط القديم غير الشهري", async () => {
+  it("يرفض hrEnterprise.loans.request فرعاً غير مطابق أو قسطاً شهرياً يخالف القسمة", async () => {
     const api = caller();
     await expect(
       api.hrEnterprise.loans.request({
@@ -162,8 +180,8 @@ describe("عقد السلفة الشهرية عبر API", () => {
         employeeId: EMPLOYEE_ID,
         amount: "1000.00",
         installmentsCount: 2,
-        monthlyDeduction: "500.00",
-        reason: "طلب مخالف لعقد الشهر الواحد",
+        monthlyDeduction: "600.00",
+        reason: "قسط شهري يخالف حاصل القسمة 500",
         clientRequestId: "hr-invalid-installments",
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
