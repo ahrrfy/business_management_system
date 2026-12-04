@@ -1613,11 +1613,12 @@ export async function disburseEmployeeLoan(
           }),
         });
       }
-      return replayDisbursedLoanRequestTx(tx, locked, {
+      const { voucherNumber: _v, ...replay } = await replayDisbursedLoanRequestTx(tx, locked, {
         paymentMethod: options?.paymentMethod ?? undefined,
         cashBucket:
           options?.cashBucket !== undefined ? options.cashBucket : undefined,
       });
+      return replay;
     }
 
     const previewInstallments = Math.max(
@@ -1800,11 +1801,12 @@ export async function disburseEmployeeLoan(
     }
 
     if (lr.status === "DISBURSED") {
-      return replayDisbursedLoanRequestTx(tx, lr, {
+      const { voucherNumber: _v, ...replay } = await replayDisbursedLoanRequestTx(tx, lr, {
         paymentMethod: options?.paymentMethod ?? undefined,
         cashBucket:
           options?.cashBucket !== undefined ? options.cashBucket : undefined,
       });
+      return replay;
     }
 
     if (lr.status !== "APPROVED") {
@@ -2268,7 +2270,7 @@ export async function requestAndDisburseEmployeeLoan(
         Number(existingBeforeLock.branchId),
       );
       if (existingBeforeLock.status === "DISBURSED") {
-        const replayed = await replayDisbursedLoanRequestTx(
+        const { voucherNumber: _v, ...replayed } = await replayDisbursedLoanRequestTx(
           tx,
           existingBeforeLock,
           {
@@ -2464,7 +2466,7 @@ export async function requestAndDisburseEmployeeLoan(
           };
         }
         if (existingPendingAfterLock.status === "DISBURSED") {
-          const replayed = await replayDisbursedLoanRequestTx(
+          const { voucherNumber: _v, ...replayed } = await replayDisbursedLoanRequestTx(
             tx,
             existingPendingAfterLock,
             {
@@ -2688,7 +2690,7 @@ export async function requestAndDisburseEmployeeLoan(
         });
       }
       if (existingAfterLock.status === "DISBURSED") {
-        const replayed = await replayDisbursedLoanRequestTx(
+        const { voucherNumber: _v, ...replayed } = await replayDisbursedLoanRequestTx(
           tx,
           existingAfterLock,
           {

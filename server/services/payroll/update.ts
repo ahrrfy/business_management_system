@@ -15,7 +15,7 @@ import {
   payrollRuns,
   users,
 } from "../../../drizzle/schema";
-import { computeDueAdvanceAmountForPeriod } from "../advances/advancesService";
+import { computeDueAdvanceAmountForPeriod } from "../advances";
 import { LEAVE_ENCASHMENT_TYPE } from "../hr/leaveEncashmentEnvelope";
 import { money, round2, toDbMoney } from "../money";
 import {
@@ -376,10 +376,14 @@ export async function updateItem(
           round2(money(item.gross).minus(money(item.allowances))),
         )
       : round2(money(item.gross));
+    const preserveLegacyV2Statutory =
+      Number(run.snapshotVersion ?? 2) <= 2 &&
+      input.manualWageReduction == null;
     const statutoryInputsUnchanged =
-      candidateLevel0.eq(priorNonPenaltyReduction) &&
-      run.legalPolicyHash != null &&
-      run.legalPolicyHash === currentLegalEvidence.hash;
+      preserveLegacyV2Statutory ||
+      (candidateLevel0.eq(priorNonPenaltyReduction) &&
+        run.legalPolicyHash != null &&
+        run.legalPolicyHash === currentLegalEvidence.hash);
     const candidateLegal = isZeroBaseTerminated
       ? {
           socialSecurityEmployee: money(0),
@@ -507,6 +511,7 @@ export async function updateItem(
       runId: Number(run.id),
       itemId,
       manualWageReduction: targetManualWageReduction,
+      preserveStatutory: preserveLegacyV2Statutory,
     });
 
     if (actor) {

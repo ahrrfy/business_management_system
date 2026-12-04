@@ -41,7 +41,7 @@ import type { Tx } from "../../db";
 import {
   advanceWaterfallPriority,
   computeDueAdvanceAmountForPeriod,
-} from "../advances/advancesService";
+} from "../advances";
 import {
   LEAVE_ENCASHMENT_TYPE,
   parseLeaveEncashmentEnvelope,

@@ -17,7 +17,7 @@ import {
   payrollRuns,
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
-import { computeDueAdvanceAmountForPeriod } from "../advances/advancesService";
+import { computeDueAdvanceAmountForPeriod } from "../advances";
 import { hoursForDay, type WorkSchedule } from "../hr/attendancePay";
 import { money, round2, toDbMoney, type DecimalInput } from "../money";
 import {
@@ -64,6 +64,8 @@ export interface RecomputeDraftPayrollItemInput {
   itemId?: number;
   /** Optional explicit override for manual non-leave, non-suspension wage reduction. */
   manualWageReduction?: DecimalInput;
+  /** Legacy v2 updateItem preserves pre-existing statutory deductions when manualWageReduction is not explicitly requested. */
+  preserveStatutory?: boolean;
 }
 
 export interface RecomputedDraftPayrollItemSummary {
@@ -1033,10 +1035,11 @@ export async function recomputeDraftPayrollItemTx(
 
     // ── Level 1: Statutory deductions on post-Level-0 taxable/insurable wage ──
     const statutoryInputsUnchanged =
-      effectiveGross.eq(priorEffectiveGross) &&
-      level0WageReduction.eq(priorNonPenaltyWageReduction) &&
-      run.legalPolicyHash != null &&
-      run.legalPolicyHash === currentLegalEvidence.hash;
+      Boolean(input.preserveStatutory) ||
+      (effectiveGross.eq(priorEffectiveGross) &&
+        level0WageReduction.eq(priorNonPenaltyWageReduction) &&
+        run.legalPolicyHash != null &&
+        run.legalPolicyHash === currentLegalEvidence.hash);
     const basicForLegal = monthly
       ? Decimal.max(0, round2(money(item.gross).minus(money(item.allowances))))
       : round2(money(item.gross));

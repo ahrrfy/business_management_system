@@ -32,7 +32,7 @@ import { readPenaltySnapshotsTx } from "./penaltyAllocations";
 import {
   advanceWaterfallPriority,
   computeDueAdvanceAmountForPeriod,
-} from "../advances/advancesService";
+} from "../advances";
 import {
   payrollBreakdown,
   payrollHash,

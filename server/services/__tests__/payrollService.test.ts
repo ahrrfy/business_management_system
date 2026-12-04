@@ -11,6 +11,7 @@ import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { baghdadToday } from "../businessDay";
 import { createEmployee } from "../employeeService";
+import { effectivePayrollItemGross } from "../payroll/helpers";
 import { approveRun, cancelRun, generatePayroll, getRun, payRun, returnSalaryPayment } from "../payrollService";
 import { appRouter } from "../../routers";
 
@@ -523,7 +524,9 @@ describe("payrollService: GAP-03 Spot bonuses inclusion in payroll run", () => {
     expect(bonusInDb.payrollRunId).toBe(run!.id);
 
     const [item] = await db().select().from(s.payrollItems).where(eq(s.payrollItems.employeeId, emp!.id));
-    expect(Number(item.gross)).toBe(1200000);
+    expect(Number(item.gross)).toBe(1000000);
+    expect(Number(item.spotBonus)).toBe(200000);
+    expect(Number(effectivePayrollItemGross(item))).toBe(1200000);
     expect(Number(item.net)).toBe(1200000);
     expect(item.note).toContain("مكافأة فورية");
 

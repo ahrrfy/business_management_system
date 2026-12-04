@@ -33,7 +33,7 @@ import {
   listPendingAdvanceReceiptsForPeriodTx,
   listUnmaterializedLoanRequestsForPeriodTx,
 } from "../advances";
-import { computeDueAdvanceAmountForPeriod } from "../advances/advancesService";
+import { computeDueAdvanceAmountForPeriod } from "../advances";
 import { healAndRefoldMonthAttendance, recomputeMonthRates } from "../attendanceService";
 import { computeAttendancePay, DEFAULT_WORK_SCHEDULE, hoursForDay, type AttendancePayResult, type WorkSchedule } from "../hr/attendancePay";
 import { money, round2, toDbMoney } from "../money";

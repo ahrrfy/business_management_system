@@ -13,7 +13,7 @@ import {
   payrollRuns,
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
-import { computeDueAdvanceAmountForPeriod } from "../advances/advancesService";
+import { computeDueAdvanceAmountForPeriod } from "../advances";
 import { money, round2, toDbMoney } from "../money";
 import { logAuditTx } from "../auditService";
 import { getPayrollLegalSettings } from "../payrollLegalService";

@@ -14,7 +14,7 @@ import {
   payrollRuns,
 } from "../../drizzle/schema";
 import type { Tx } from "../db";
-import { computeDueAdvanceAmountForPeriod } from "./advances/advancesService";
+import { computeDueAdvanceAmountForPeriod } from "./advances";
 import { baghdadToday } from "./businessDay";
 import { getEmployeeStatement } from "./hr/employeeStatement";
 import { money, round2, toDbMoney } from "./money";
