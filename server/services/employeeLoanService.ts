@@ -470,14 +470,25 @@ export async function cancelEmployeeLoanRequest(
   input: { id: number; reason?: string | null },
 ) {
   return withTx(async (tx) => {
+    // ترتيب الأقفال الشامل: users/roles FOR SHARE -> employees FOR UPDATE -> employeeLoanRequests FOR UPDATE -> receipts FOR UPDATE
     await assertOperationAuthorityTx(
       tx,
       actor,
       "hrEnterprise.loans.cancel",
       currentHrWriteAllowed,
     );
+    const actorAuthority = await loadCurrentOperationalAuthorityTx(
+      tx,
+      actor.userId,
+    );
+
     const [preview] = await tx
-      .select({ id: employeeLoanRequests.id, receiptId: employeeLoanRequests.receiptId })
+      .select({
+        id: employeeLoanRequests.id,
+        employeeId: employeeLoanRequests.employeeId,
+        branchId: employeeLoanRequests.branchId,
+        receiptId: employeeLoanRequests.receiptId,
+      })
       .from(employeeLoanRequests)
       .where(eq(employeeLoanRequests.id, input.id))
       .limit(1);
@@ -491,30 +502,14 @@ export async function cancelEmployeeLoanRequest(
         }),
       });
     }
+    assertRequestBranch(actor, Number(preview.branchId));
 
-    // ترتيب الأقفال: receipts أولاً ثم employeeLoanRequests لمطابقة مسار اعتماد/رفض السندات
-    let linkedReceipt: {
-      id: number;
-      status: string;
-      approvalStatus: string;
-      voucherNumber: string | null;
-      description: string | null;
-    } | null = null;
-    if (preview.receiptId != null) {
-      const [r] = await tx
-        .select({
-          id: receipts.id,
-          status: receipts.status,
-          approvalStatus: receipts.approvalStatus,
-          voucherNumber: receipts.voucherNumber,
-          description: receipts.description,
-        })
-        .from(receipts)
-        .where(eq(receipts.id, Number(preview.receiptId)))
-        .for("update")
-        .limit(1);
-      linkedReceipt = r ?? null;
-    }
+    const [beneficiary] = await tx
+      .select({ id: employees.id, userId: employees.userId })
+      .from(employees)
+      .where(eq(employees.id, Number(preview.employeeId)))
+      .for("update")
+      .limit(1);
 
     const [request] = await tx
       .select()
@@ -529,6 +524,16 @@ export async function cancelEmployeeLoanRequest(
           what: "تعذّر إلغاء طلب السلفة",
           why: "طلب السلفة غير موجود ضمن السجلات المتاحة",
           doThis: "حدّث قائمة السلف واختر الطلب من فرعه الصحيح",
+        }),
+      });
+    }
+    if (Number(request.employeeId) !== Number(preview.employeeId)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّر ارتباط طلب السلفة بالموظف",
+          why: "تعدّل سجل طلب السلفة أثناء محاولة الإلغاء",
+          doThis: "حدّث القائمة وأعد المحاولة",
         }),
       });
     }
@@ -559,25 +564,37 @@ export async function cancelEmployeeLoanRequest(
         }),
       });
     }
-    if (request.status === "APPROVED") {
-      const actorAuthority = await loadCurrentOperationalAuthorityTx(
-        tx,
-        actor.userId,
-      );
-      const [beneficiary] = await tx
-        .select({ userId: employees.userId })
-        .from(employees)
-        .where(eq(employees.id, request.employeeId))
+    assertNotSelfBeneficiary(
+      { userId: actor.userId, isOwner: actorAuthority.isOwner === true },
+      beneficiary?.userId,
+      {
+        what: "غير مصرّح بإلغاء طلب سلفتك بنفسك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر على المستفيد إلغاء طلب سلفته المعلّق أو المعتمد عبر المسار الإداري لغير المالك النشط",
+        doThis: "اطلب من مدير الفرع أو مسؤول مخوّل آخر أو مالك النظام إلغاء الطلب قبل الصرف",
+      },
+    );
+
+    let linkedReceipt: {
+      id: number;
+      status: string;
+      approvalStatus: string;
+      voucherNumber: string | null;
+      description: string | null;
+    } | null = null;
+    if (request.receiptId != null) {
+      const [r] = await tx
+        .select({
+          id: receipts.id,
+          status: receipts.status,
+          approvalStatus: receipts.approvalStatus,
+          voucherNumber: receipts.voucherNumber,
+          description: receipts.description,
+        })
+        .from(receipts)
+        .where(eq(receipts.id, Number(request.receiptId)))
+        .for("update")
         .limit(1);
-      assertNotSelfBeneficiary(
-        { userId: actor.userId, isOwner: actorAuthority.isOwner === true },
-        beneficiary?.userId,
-        {
-          what: "غير مصرّح بإلغاء طلب سلفتك المعتمد بنفسك",
-          why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تعديل أو إلغاء طلب سلفة بعد اعتماده من الإدارة لغير المالك النشط",
-          doThis: "اطلب من مدير الفرع أو مالك النظام إلغاء الطلب قبل الصرف",
-        },
-      );
+      linkedReceipt = r ?? null;
     }
     if (linkedReceipt) {
       if (
@@ -1222,14 +1239,14 @@ export async function disburseEmployeeLoan(
       });
     }
     assertRequestBranch(actor, Number(preview.branchId));
-    await assertOperationAuthorityTx(
-      tx,
-      actor,
-      "hrEnterprise.loans.disburse",
-      currentHrWriteAllowed,
-    );
 
     if (preview.status === "DISBURSED") {
+      await assertOperationAuthorityTx(
+        tx,
+        actor,
+        "hrEnterprise.loans.disburse",
+        currentHrWriteAllowed,
+      );
       const [locked] = await tx
         .select()
         .from(employeeLoanRequests)
@@ -1269,7 +1286,7 @@ export async function disburseEmployeeLoan(
       });
     }
 
-    // بوابة إغلاق الشهر أولاً، ثم مصدر النقد (خزينة أو درج)، ثم السند، ثم الموظف فالطلب.
+    // ترتيب الأقفال الشامل: monthCloseSequence -> Cash Source -> users/roles -> employees FOR UPDATE -> employeeLoanRequests FOR UPDATE -> receipts FOR UPDATE
     await lockBranchMonthCloseGate(tx, Number(preview.branchId));
     let shiftId: number | null = null;
     let treasuryApproval: ExternalTreasuryDisbursementApproval | null = null;
@@ -1328,28 +1345,42 @@ export async function disburseEmployeeLoan(
       }
     }
 
-    let lockedLinkedReceipt: {
-      id: number;
-      status: string;
-      approvalStatus: string;
-      voucherNumber: string | null;
-      description: string | null;
-    } | null = null;
-    if (preview.receiptId != null) {
-      const [r] = await tx
-        .select({
-          id: receipts.id,
-          status: receipts.status,
-          approvalStatus: receipts.approvalStatus,
-          voucherNumber: receipts.voucherNumber,
-          description: receipts.description,
-        })
-        .from(receipts)
-        .where(eq(receipts.id, Number(preview.receiptId)))
-        .for("update")
-        .limit(1);
-      lockedLinkedReceipt = r ?? null;
+    await assertOperationAuthorityTx(
+      tx,
+      actor,
+      "hrEnterprise.loans.disburse",
+      currentHrWriteAllowed,
+    );
+    const actorAuthority = await loadCurrentOperationalAuthorityTx(
+      tx,
+      actor.userId,
+    );
+    if (cashBucket === "TREASURY" && !actorAuthority.isOwner) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرّح بالصرف من الخزينة",
+          why: "الصرف النقدي من الخزينة محصور بحساب مالك نشط",
+          doThis: "استخدم درج وردية مفتوحة أو اطلب من مالك النظام التنفيذ من الخزينة",
+        }),
+      });
     }
+
+    const [emp] = await tx
+      .select({
+        id: employees.id,
+        userId: employees.userId,
+        firstName: employees.firstName,
+        fatherName: employees.fatherName,
+        grandfatherName: employees.grandfatherName,
+        lastName: employees.lastName,
+        branchId: employees.branchId,
+        employmentStatus: employees.employmentStatus,
+      })
+      .from(employees)
+      .where(eq(employees.id, Number(preview.employeeId)))
+      .for("update")
+      .limit(1);
 
     const capacity = await getEmployeeAdvanceCapacityTx(tx, {
       employeeId: Number(preview.employeeId),
@@ -1372,6 +1403,16 @@ export async function disburseEmployeeLoan(
           what: "تعذّر صرف السلفة",
           why: "طلب السلفة المطلوب غير موجود في النظام",
           doThis: "حدّث قائمة الطلبات وتحقق من رقم الطلب",
+        }),
+      });
+    }
+    if (Number(lr.employeeId) !== Number(preview.employeeId)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّر ارتباط طلب السلفة بالموظف أثناء الصرف",
+          why: "تعدّل سجل طلب السلفة بالتزامن مع عملية الصرف",
+          doThis: "حدّث القائمة وأعد المحاولة",
         }),
       });
     }
@@ -1419,37 +1460,6 @@ export async function disburseEmployeeLoan(
     }
     assertAdvanceWithinCapacity(loanAmount, capacity);
 
-    const actorAuthority = await loadCurrentOperationalAuthorityTx(
-      tx,
-      actor.userId,
-    );
-    if (cashBucket === "TREASURY" && !actorAuthority.isOwner) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: appErrorMessage({
-          what: "غير مصرّح بالصرف من الخزينة",
-          why: "الصرف النقدي من الخزينة محصور بحساب مالك نشط",
-          doThis: "استخدم درج وردية مفتوحة أو اطلب من مالك النظام التنفيذ من الخزينة",
-        }),
-      });
-    }
-
-    const [emp] = await tx
-      .select({
-        id: employees.id,
-        userId: employees.userId,
-        firstName: employees.firstName,
-        fatherName: employees.fatherName,
-        grandfatherName: employees.grandfatherName,
-        lastName: employees.lastName,
-        branchId: employees.branchId,
-        employmentStatus: employees.employmentStatus,
-      })
-      .from(employees)
-      .where(eq(employees.id, lr.employeeId))
-      .for("share")
-      .limit(1);
-
     if (!emp || emp.employmentStatus !== "active") {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
@@ -1478,6 +1488,29 @@ export async function disburseEmployeeLoan(
         doThis: "اطلب من أمين صندوق مستقل أو مدير آخر أو مالك النظام تنفيذ الصرف",
       },
     );
+
+    let lockedLinkedReceipt: {
+      id: number;
+      status: string;
+      approvalStatus: string;
+      voucherNumber: string | null;
+      description: string | null;
+    } | null = null;
+    if (lr.receiptId != null) {
+      const [r] = await tx
+        .select({
+          id: receipts.id,
+          status: receipts.status,
+          approvalStatus: receipts.approvalStatus,
+          voucherNumber: receipts.voucherNumber,
+          description: receipts.description,
+        })
+        .from(receipts)
+        .where(eq(receipts.id, Number(lr.receiptId)))
+        .for("update")
+        .limit(1);
+      lockedLinkedReceipt = r ?? null;
+    }
 
     const empName = fullEmployeeName(emp);
 

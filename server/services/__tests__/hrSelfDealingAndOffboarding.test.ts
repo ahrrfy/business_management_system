@@ -1,11 +1,11 @@
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { DECISION_REGISTRY } from "../../../shared/decisionRegistry";
-import { getDb } from "../../db";
+import { getDb, getPool } from "../../db";
 import { withTx } from "../tx";
 import { cancelAdvance } from "../advances";
-import { recordAttendance } from "../attendanceService";
+import { recomputeMonthRates, recordAttendance } from "../attendanceService";
 import { listSelfApprovalRecords } from "../audit/selfApprovalReport";
 import {
   assignPlan,
@@ -1350,6 +1350,371 @@ describe("Task 4 — Self-Dealing, Strict Owner Maker-Checker, Custody Waiver, V
       expect(kinds.has("hrPenaltyApproval" as any)).toBe(true);
       expect(kinds.has("hrSpotBonusApproval" as any)).toBe(true);
       expect(kinds.has("hrLoanApproval" as any)).toBe(true);
+    });
+  });
+
+  describe("Fix Round 1: سد ثغرات جولة المراجعة الأولى وترتيب الأقفال الشامل", () => {
+    async function captureRowLocksDuring<T>(fn: () => Promise<T>): Promise<{
+      result: T;
+      locks: string[];
+    }> {
+      const locks: string[] = [];
+      const pool = getPool();
+      const origGetConn = pool.getConnection.bind(pool);
+      const recordSql = (sqlArg: unknown) => {
+        const text =
+          typeof sqlArg === "string"
+            ? sqlArg
+            : sqlArg &&
+                typeof sqlArg === "object" &&
+                "sql" in sqlArg &&
+                typeof (sqlArg as { sql?: unknown }).sql === "string"
+              ? ((sqlArg as { sql: string }).sql ?? "")
+              : "";
+        if (!text) return;
+        const lockMatch = /\bfor\s+(update|share)\b/i.exec(text);
+        const fromMatch = /\bfrom\s+`?([A-Za-z0-9_]+)`?/i.exec(text);
+        if (lockMatch && fromMatch) {
+          locks.push(`${fromMatch[1]}:FOR ${lockMatch[1].toUpperCase()}`);
+        }
+      };
+      const spy = vi
+        .spyOn(pool, "getConnection")
+        .mockImplementation((async () => {
+          const conn = await origGetConn();
+          const origQuery = conn.query.bind(conn);
+          const origExecute = conn.execute.bind(conn);
+          conn.query = ((sqlArg: unknown, ...rest: unknown[]) => {
+            recordSql(sqlArg);
+            return (origQuery as (...args: unknown[]) => unknown)(
+              sqlArg,
+              ...rest,
+            );
+          }) as typeof conn.query;
+          conn.execute = ((sqlArg: unknown, ...rest: unknown[]) => {
+            recordSql(sqlArg);
+            return (origExecute as (...args: unknown[]) => unknown)(
+              sqlArg,
+              ...rest,
+            );
+          }) as typeof conn.execute;
+          const origRelease = conn.release.bind(conn);
+          conn.release = () => {
+            conn.query = origQuery;
+            conn.execute = origExecute;
+            conn.release = origRelease;
+            return origRelease();
+          };
+          return conn;
+        }) as typeof pool.getConnection);
+      try {
+        const result = await fn();
+        return { result, locks };
+      } finally {
+        spy.mockRestore();
+      }
+    }
+
+    it("[Critical 1] يمنع الأدمن غير المالك من إعادة احتساب أجر حضوره حتى عند تمرير skipRunLockCheck=true أو existingTx", async () => {
+      await db().insert(s.attendance).values({
+        employeeId: 102, // userId = 2 (ADMIN_NON_OWNER)
+        branchId: 1,
+        attendanceDate: "2026-07-10",
+        hours: "8.00",
+        hourlyRate: "5000.00",
+        amount: "40000.00",
+        status: "PRESENT",
+        source: "manual",
+      });
+
+      await expect(
+        recomputeMonthRates({
+          period: "2026-07",
+          skipRunLockCheck: true,
+          actor: ADMIN_NON_OWNER,
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      await expect(
+        withTx((tx) =>
+          recomputeMonthRates(
+            {
+              period: "2026-07",
+              actor: ADMIN_NON_OWNER,
+            },
+            tx,
+          ),
+        ),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      // المالك النشط مسموح له
+      await db().insert(s.attendance).values({
+        employeeId: 101, // userId = 1 (OWNER)
+        branchId: 1,
+        attendanceDate: "2026-07-10",
+        hours: "8.00",
+        hourlyRate: "5000.00",
+        amount: "40000.00",
+        status: "PRESENT",
+        source: "manual",
+      });
+      const ownerRes = await recomputeMonthRates({
+        period: "2026-07",
+        employeeId: 101,
+        skipRunLockCheck: true,
+        actor: OWNER,
+      });
+      expect(ownerRes.scanned).toBe(1);
+    });
+
+    it("[Critical 2] يلتزم returnEmployeeCustody بترتيب الأقفال القانوني (employees FOR UPDATE قبل employeeCustody FOR UPDATE)", async () => {
+      const assigned = await assignEmployeeCustody(OWNER, {
+        employeeId: 105,
+        itemType: "DEVICE",
+        itemName: "هاتف ميداني",
+        handoverDate: "2026-07-01",
+      });
+
+      const { result, locks } = await captureRowLocksDuring(() =>
+        returnEmployeeCustody(MANAGER_B1, {
+          id: assigned.id,
+          actualReturnDate: "2026-07-05",
+          status: "RETURNED",
+          returnNotes: "أعيد بحالة سليمة",
+        }),
+      );
+      expect(result.status).toBe("RETURNED");
+      const empLockIdx = locks.indexOf("employees:FOR UPDATE");
+      const custodyLockIdx = locks.indexOf("employeeCustody:FOR UPDATE");
+      expect(empLockIdx).toBeGreaterThanOrEqual(0);
+      expect(custodyLockIdx).toBeGreaterThan(empLockIdx);
+    });
+
+    it("[Important 1] يمنع الأدمن غير المالك من تضخيم رصيد إجازته السنوية أو المرضية أو تعديل بطاقته الوظيفية لنفسه عبر updateEmployee", async () => {
+      await expect(
+        updateEmployee(
+          102,
+          {
+            firstName: "سامر",
+            lastName: "الإداري",
+            payType: "monthly",
+            salary: "2000000.00",
+            allowances: "100000.00",
+            annualLeaveBalance: 90,
+          },
+          ADMIN_NON_OWNER,
+        ),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      await expect(
+        updateEmployee(
+          102,
+          {
+            firstName: "سامر",
+            lastName: "الإداري",
+            payType: "monthly",
+            salary: "2000000.00",
+            allowances: "100000.00",
+            position: "المدير التنفيذي",
+          },
+          ADMIN_NON_OWNER,
+        ),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
+    it("[Important 2] يمنع إلغاء طلب السلفة المعلّق (PENDING) ذاتياً ويحترم ترتيب الأقفال (users -> employees -> employeeLoanRequests -> receipts) في الإلغاء والصرف", async () => {
+      // طلب معلّق أنشأه مدير لمصلحة مدير آخر (MANAGER_B1 / employeeId=103)
+      const pendingSelfLoan = await requestEmployeeLoan(MANAGER_B1_PEER, {
+        employeeId: 103, // userId = 3 (MANAGER_B1)
+        amount: "100000.00",
+        installmentsCount: 1,
+        clientRequestId: "r1-pending-self-cancel-1",
+      });
+
+      // لا يجوز للمستفيد غير المالك إلغاء طلبه الإداري حتى وهو PENDING
+      await expect(
+        cancelEmployeeLoanRequest(MANAGER_B1, {
+          id: pendingSelfLoan.id,
+          reason: "محاولة إلغاء ذاتي لطلب معلّق",
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      // فحص ترتيب الأقفال في disburseEmployeeLoan و cancelEmployeeLoanRequest مع سند مرتبط
+      await db()
+        .update(s.users)
+        .set({
+          operationalCaps: {
+            maxPaymentVoucherAmountIqd: "0.00",
+          } as any,
+        })
+        .where(eq(s.users.id, MANAGER_B1_PEER.userId));
+
+      await db().insert(s.shifts).values({
+        id: 77,
+        branchId: 1,
+        userId: MANAGER_B1_PEER.userId,
+        openingBalance: "5000000.00",
+        status: "OPEN",
+        shiftType: "RETAIL",
+        openGuard: "1:4:RETAIL",
+      });
+
+      const loanWithPendingVoucher = await requestEmployeeLoan(OWNER, {
+        employeeId: 105,
+        amount: "120000.00",
+        installmentsCount: 1,
+        clientRequestId: "r1-lock-order-loan-1",
+      });
+      await reviewEmployeeLoanRequest(OWNER, {
+        id: loanWithPendingVoucher.id,
+        action: "APPROVE",
+      });
+
+      // أول صرف فوق سقف المدير يُنشئ سنداً معلّقاً ويربطه بـ receiptId
+      await disburseEmployeeLoan(MANAGER_B1_PEER, loanWithPendingVoucher.id, {
+        cashBucket: "DRAWER",
+      });
+
+      // الصرف اللاحق على طلب مرتبط بـ receiptId يجب أن يقفل users قبل employees قبل employeeLoanRequests قبل receipts
+      const { locks: disburseLocks } = await captureRowLocksDuring(() =>
+        disburseEmployeeLoan(MANAGER_B1_PEER, loanWithPendingVoucher.id, {
+          cashBucket: "DRAWER",
+        }),
+      );
+      const dLastUserIdx = disburseLocks.lastIndexOf("users:FOR SHARE");
+      const dFirstEmpIdx = disburseLocks.indexOf("employees:FOR UPDATE");
+      const dLoanIdx = disburseLocks.indexOf("employeeLoanRequests:FOR UPDATE");
+      const dReceiptIdx = disburseLocks.indexOf("receipts:FOR UPDATE");
+      expect(dLastUserIdx).toBeGreaterThanOrEqual(0);
+      expect(dFirstEmpIdx).toBeGreaterThan(dLastUserIdx);
+      expect(dLoanIdx).toBeGreaterThan(dFirstEmpIdx);
+      expect(dReceiptIdx).toBeGreaterThan(dLoanIdx);
+
+      // وكذلك الإلغاء على طلب مرتبط بـ receiptId
+      const { locks: cancelLocks } = await captureRowLocksDuring(() =>
+        cancelEmployeeLoanRequest(MANAGER_B1_PEER, {
+          id: loanWithPendingVoucher.id,
+          reason: "فحص ترتيب أقفال الإلغاء",
+        }),
+      );
+      const cLastUserIdx = cancelLocks.lastIndexOf("users:FOR SHARE");
+      const cEmpIdx = cancelLocks.indexOf("employees:FOR UPDATE");
+      const cLoanIdx = cancelLocks.indexOf("employeeLoanRequests:FOR UPDATE");
+      const cReceiptIdx = cancelLocks.indexOf("receipts:FOR UPDATE");
+      expect(cLastUserIdx).toBeGreaterThanOrEqual(0);
+      expect(cEmpIdx).toBeGreaterThan(cLastUserIdx);
+      expect(cLoanIdx).toBeGreaterThan(cEmpIdx);
+      expect(cReceiptIdx).toBeGreaterThan(cLoanIdx);
+    });
+
+    it("[Important 3] لا يُحمّل الموظف الذي كان عضواً سابقاً في شركة توصيل متعددة السائقين (COMPANY) رصيد الشركة أو طرود سائق آخر، بينما يُحجَب على جهة INDIVIDUAL المعطّلة وعلى طروده المسندة لشخصه", async () => {
+      // شركة توصيل COMPANY لها رصيد قائم وطرد مسند لسائق آخر (userId = 6)، وعضوية الموظف (userId = 5) فيها معطّلة
+      await db().insert(s.deliveryParties).values({
+        id: 21,
+        partyType: "COMPANY",
+        name: "شركة توصيل متعددة السائقين",
+        isActive: true,
+        currentBalance: "450000.00",
+      });
+      await db().insert(s.deliveryPartyMembers).values({
+        partyId: 21,
+        userId: 5, // STAFF_B1 -> employeeId = 105
+        memberRole: "DRIVER",
+        isActive: false,
+      });
+      await db().insert(s.invoices).values({
+        id: 801,
+        invoiceNumber: "INV-COMP-801",
+        branchId: 1,
+        subtotal: "95000.00",
+        total: "95000.00",
+        paidAmount: "0.00",
+        createdBy: 1,
+      } as any);
+      await db().insert(s.deliveryConsignments).values({
+        id: 901,
+        consignmentNumber: "CN-COMP-OTHER-DRIVER",
+        branchId: 1,
+        sourceType: "INVOICE",
+        sourceId: 801,
+        invoiceId: 801,
+        partyId: 21,
+        assignedUserId: 6, // سائق آخر!
+        dispatchedByUserId: 1,
+        codAmount: "95000.00",
+        collectedAmount: "0.00",
+        parcelStatus: "OUT_FOR_DELIVERY",
+        moneyStatus: "UNSETTLED",
+        status: "DISPATCHED",
+      } as any);
+
+      // لا يجب أن يُحجَب الموظف 105 بسبب رصيد شركة COMPANY أو طرد السائق الآخر
+      const cleanFromCompany = await getEmployeeClearance(105, { branchId: 1 });
+      expect(
+        cleanFromCompany.items.find((i) => i.key === "DELIVERY_COD_BALANCE"),
+      ).toBeUndefined();
+      expect(
+        cleanFromCompany.items.find((i) => i.key === "OPEN_DELIVERY_PARCELS"),
+      ).toBeUndefined();
+
+      // أمّا إذا أُسند طرد داخل شركة COMPANY مباشرةً إلى الموظف نفسه (assignedUserId = 5) فيجب أن يُحجَب
+      await db().insert(s.invoices).values({
+        id: 802,
+        invoiceNumber: "INV-COMP-802",
+        branchId: 1,
+        subtotal: "60000.00",
+        total: "60000.00",
+        paidAmount: "0.00",
+        createdBy: 1,
+      } as any);
+      await db().insert(s.deliveryConsignments).values({
+        id: 902,
+        consignmentNumber: "CN-COMP-OWN-ASSIGNED",
+        branchId: 1,
+        sourceType: "INVOICE",
+        sourceId: 802,
+        invoiceId: 802,
+        partyId: 21,
+        assignedUserId: 5, // مسند للموظف نفسه!
+        dispatchedByUserId: 1,
+        codAmount: "60000.00",
+        collectedAmount: "0.00",
+        parcelStatus: "OUT_FOR_DELIVERY",
+        moneyStatus: "UNSETTLED",
+        status: "DISPATCHED",
+      } as any);
+
+      const blockedByOwnAssigned = await getEmployeeClearance(105, {
+        branchId: 1,
+      });
+      const ownParcelItem = blockedByOwnAssigned.items.find(
+        (i) => i.key === "OPEN_DELIVERY_PARCELS",
+      );
+      expect(ownParcelItem).toBeDefined();
+      expect(ownParcelItem?.count).toBe(1);
+      expect(ownParcelItem?.amount).toBe("60000.00");
+
+      // وكذلك إذا كان عضواً معطّلاً في جهة INDIVIDUAL تحمل رصيد COD قائم، يظل محجوباً
+      await db().insert(s.deliveryParties).values({
+        id: 22,
+        partyType: "INDIVIDUAL",
+        name: "مندوب فردي معطّل",
+        isActive: false,
+        currentBalance: "135000.00",
+      });
+      await db()
+        .update(s.deliveryPartyMembers)
+        .set({ partyId: 22, isActive: false })
+        .where(eq(s.deliveryPartyMembers.userId, 5));
+
+      const blockedByIndividual = await getEmployeeClearance(105, {
+        branchId: 1,
+      });
+      const codItem = blockedByIndividual.items.find(
+        (i) => i.key === "DELIVERY_COD_BALANCE",
+      );
+      expect(codItem).toBeDefined();
+      expect(codItem?.amount).toBe("135000.00");
     });
   });
 });

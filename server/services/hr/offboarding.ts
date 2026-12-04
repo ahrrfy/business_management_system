@@ -457,10 +457,15 @@ export async function getEmployeeClearance(
 
   if (userId != null) {
     // IL-06: نجمع كل جهات التوصيل المرتبطة بالمستخدم سواء عبر deliveryParties.userId أو
-    // عبر deliveryPartyMembers **حتى لو عُطّلت العضوية أو الجهة (`isActive = false`)**!
+    // عبر deliveryPartyMembers **حتى لو عُطّلت العضوية أو الجهة (`isActive = false`)**،
+    // مع قصر تحميل رصيد الجهة (`currentBalance`) وطرود الجهة بالـ `partyId` على جهات
+    // المندوب الفردي (`partyType === "INDIVIDUAL"`) حتى لا يُحمّل سائق في شركة توصيل
+    // متعددة السائقين (`COMPANY`) رصيد الشركة أو طرود سائقين آخرين (بينما تظل الطرود
+    // المسندة لشخصه `assignedUserId === userId` محجوبةً دائماً أياً كان نوع الجهة).
     const allMemberPartiesQuery = db
       .select({
         partyId: deliveryParties.id,
+        partyType: deliveryParties.partyType,
         partyName: deliveryParties.name,
         currentBalance: deliveryParties.currentBalance,
         partyIsActive: deliveryParties.isActive,
@@ -473,6 +478,7 @@ export async function getEmployeeClearance(
     const directPartiesQuery = db
       .select({
         partyId: deliveryParties.id,
+        partyType: deliveryParties.partyType,
         partyName: deliveryParties.name,
         currentBalance: deliveryParties.currentBalance,
         partyIsActive: deliveryParties.isActive,
@@ -485,26 +491,28 @@ export async function getEmployeeClearance(
       tx ? directPartiesQuery.for("share") : directPartiesQuery,
     ]);
 
-    const linkedPartiesById = new Map<
+    const individualPartiesById = new Map<
       number,
       { id: number; name: string; currentBalance: string }
     >();
     for (const mp of memberParties) {
-      linkedPartiesById.set(Number(mp.partyId), {
+      if (mp.partyType !== "INDIVIDUAL") continue;
+      individualPartiesById.set(Number(mp.partyId), {
         id: Number(mp.partyId),
         name: mp.partyName,
         currentBalance: mp.currentBalance,
       });
     }
     for (const dp of directParties) {
-      linkedPartiesById.set(Number(dp.partyId), {
+      if (dp.partyType !== "INDIVIDUAL") continue;
+      individualPartiesById.set(Number(dp.partyId), {
         id: Number(dp.partyId),
         name: dp.partyName,
         currentBalance: dp.currentBalance,
       });
     }
 
-    const codParties = Array.from(linkedPartiesById.values()).filter((p) =>
+    const codParties = Array.from(individualPartiesById.values()).filter((p) =>
       money(p.currentBalance).gt(0),
     );
     if (codParties.length > 0) {
@@ -527,12 +535,12 @@ export async function getEmployeeClearance(
       });
     }
 
-    const linkedPartyIds = Array.from(linkedPartiesById.keys());
+    const individualPartyIds = Array.from(individualPartiesById.keys());
     const parcelOwnerPredicate =
-      linkedPartyIds.length > 0
+      individualPartyIds.length > 0
         ? or(
             eq(deliveryConsignments.assignedUserId, userId),
-            inArray(deliveryConsignments.partyId, linkedPartyIds),
+            inArray(deliveryConsignments.partyId, individualPartyIds),
           )
         : eq(deliveryConsignments.assignedUserId, userId);
 

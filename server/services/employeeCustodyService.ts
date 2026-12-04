@@ -202,14 +202,17 @@ export async function returnEmployeeCustody(
 ) {
   return withTx(async (tx) => {
     const currentActor = await resolveHrActorTx(tx, actor, "hrEnterprise.custody.return");
-    const [c] = await tx
-      .select()
+    const [probe] = await tx
+      .select({
+        id: employeeCustody.id,
+        employeeId: employeeCustody.employeeId,
+        branchId: employeeCustody.branchId,
+      })
       .from(employeeCustody)
       .where(eq(employeeCustody.id, input.id))
-      .limit(1)
-      .for("update");
+      .limit(1);
 
-    if (!c) {
+    if (!probe) {
       throw new TRPCError({
         code: "NOT_FOUND",
         message: appErrorMessage({
@@ -220,7 +223,36 @@ export async function returnEmployeeCustody(
       });
     }
 
-    const employee = await lockHrEmployeeTx(tx, currentActor, c.employeeId, c.branchId);
+    // ترتيب الأقفال الشامل: users (resolveHrActorTx) -> employees FOR UPDATE -> employeeCustody FOR UPDATE
+    const employee = await lockHrEmployeeTx(
+      tx,
+      currentActor,
+      probe.employeeId,
+      probe.branchId,
+    );
+
+    const [c] = await tx
+      .select()
+      .from(employeeCustody)
+      .where(eq(employeeCustody.id, input.id))
+      .limit(1)
+      .for("update");
+
+    if (
+      !c ||
+      Number(c.employeeId) !== Number(probe.employeeId) ||
+      Number(c.branchId) !== Number(probe.branchId)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: appErrorMessage({
+          what: "تغيّر سجل العهدة أثناء الاسترجاع",
+          why: "تعدّل ارتباط العهدة بالموظف أو الفرع بالتزامن مع العملية",
+          doThis: "حدّث الصفحة وأعد المحاولة",
+        }),
+      });
+    }
+
     assertNotSelfBeneficiary(
       { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
       employee.userId,

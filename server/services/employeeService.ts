@@ -463,6 +463,14 @@ export async function updateEmployee(
     const [e] = await tx.select().from(employees).where(employeeByIdCondition(id, scope)).for("update").limit(1);
     if (!e) throw new TRPCError({ code: "NOT_FOUND", message: "الموظف غير موجود" });
 
+    if (verifiedActor) {
+      assertNotSelfBeneficiary(verifiedActor, e.userId, {
+        what: "غير مصرّح بتعديل سجلك الوظيفي أو بياناتك الأجرية بنفسك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تعديل رصيد الإجازات أو المسمّى أو الفرع أو الراتب والبدلات وجدول الدوام والحالة الوظيفية لنفسك لغير المالك النشط",
+        doThis: "اطلب من مالك النظام أو مسؤول مخوّل آخر مراجعة وتنفيذ التعديل (وتغييرات الأجر تمرّ عبر مسار الترقيات المعتمد)",
+      });
+    }
+
     if (input.managerId != null) await assertEmployeeInScope(input.managerId, scope, tx);
     const branchId = resolveTargetBranch(scope, input.branchId, { required: false });
     const base = toValues({ ...input, branchId });
@@ -479,16 +487,6 @@ export async function updateEmployee(
     const fromWage = wageProfileOf(e);
     const toWage = wageProfileOf(next);
     const changedWage = wageProfileDiff(fromWage, toWage);
-    const requestedStatus = (input as { employmentStatus?: string }).employmentStatus;
-    const changedEmploymentStatus =
-      requestedStatus !== undefined && requestedStatus !== e.employmentStatus;
-    if ((changedWage.length > 0 || changedEmploymentStatus) && verifiedActor) {
-      assertNotSelfBeneficiary(verifiedActor, e.userId, {
-        what: "غير مصرّح بتعديل بياناتك الأجرية أو التعاقدية بنفسك",
-        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تعديل راتبك أو بدلاتك أو إعفائك من الحضور أو جدول دوامك أو حالتك الوظيفية بنفسك لغير المالك النشط",
-        doThis: "اطلب من مالك النظام أو مسؤول مخوّل آخر مراجعة وتنفيذ التعديل عبر مسار الترقيات المعتمد",
-      });
-    }
     if (changedWage.length && actor && actor.role !== "admin") {
       throw new TRPCError({
         code: "FORBIDDEN",

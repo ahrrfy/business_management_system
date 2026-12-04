@@ -5,8 +5,10 @@
  * (employeeId, attendanceDate). المبالغ عبر money.ts (toDbMoney) — لا parseFloat.
  * القراءة hr/READ والكتابة hr/FULL (تُفرض في الموجّه).
  * ========================================================================== */
+import { TRPCError } from "@trpc/server";
 import { and, desc, eq, getTableColumns, gte, inArray, like, lte, or, sql, type SQL } from "drizzle-orm";
 import Decimal from "decimal.js";
+import { appErrorMessage } from "@shared/errors";
 import { WEEK_DAYS, fullEmployeeName } from "@shared/hr";
 import {
   attendanceHoursViolation,
@@ -588,7 +590,14 @@ export async function recomputeMonthRates(
           .where(and(...preConds));
         const own = preRows.some((r) => r.employeeUserId != null && Number(r.employeeUserId) === Number(input.actor!.userId));
         if (own) {
-          throw new Error("لا تُعِد احتساب أجر نفسك — يلزم أن يُنفّذها مستخدمٌ آخر (فصل المهام).");
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: appErrorMessage({
+              what: "لا تُعِد احتساب أجر نفسك",
+              why: "مبدأ فصل المهام يحظر على الموظف إعادة تسعير حضوره بنفسه لغير المالك النشط",
+              doThis: "اطلب من مسؤول مخوّل آخر أو من مالك النظام تنفيذ إعادة احتساب الشهر",
+            }),
+          });
         }
       }
     }
@@ -645,6 +654,12 @@ export async function recomputeMonthRates(
   }
 
   const runBody = async (tx: Tx) => {
+    const verifiedActorInTx = input.actor
+      ? await resolveSelfDealingActorTx(tx, input.actor, {
+          lockShare: !existingTx,
+        })
+      : null;
+
     if (!input.skipRunLockCheck) {
       const [run] = await tx
         .select({ id: payrollRuns.id, status: payrollRuns.status })
@@ -695,11 +710,22 @@ export async function recomputeMonthRates(
       .leftJoin(employees, eq(attendance.employeeId, employees.id))
       .where(and(...conds));
 
-    // فصل المهام: صفٌّ واحدٌ يخصّ الفاعل نفسه يُبطل العملية كلَّها (لا تصفيةٌ صامتة).
-    if (input.actor && input.actor.role !== "admin") {
-      const own = rows.some((r) => r.employeeUserId != null && Number(r.employeeUserId) === Number(input.actor!.userId));
+    // فصل المهام ومنع التضارب الذاتي: صفٌّ واحدٌ يخصّ الفاعل نفسه يُبطل العملية كلَّها لغير المالك النشط.
+    if (verifiedActorInTx && !verifiedActorInTx.isOwner) {
+      const own = rows.some(
+        (r) =>
+          r.employeeUserId != null &&
+          Number(r.employeeUserId) === Number(verifiedActorInTx.userId),
+      );
       if (own) {
-        throw new Error("لا تُعِد احتساب أجر نفسك — يلزم أن يُنفّذها مستخدمٌ آخر (فصل المهام).");
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "لا تُعِد احتساب أجر نفسك",
+            why: "مبدأ فصل المهام يحظر على الموظف إعادة تسعير حضوره بنفسه لغير المالك النشط",
+            doThis: "اطلب من مسؤول مخوّل آخر أو من مالك النظام تنفيذ إعادة احتساب الشهر",
+          }),
+        });
       }
     }
 

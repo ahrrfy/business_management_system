@@ -63,8 +63,7 @@ beforeEach(async () => {
     { id: 3, openId: "c", name: "مدير آخر", role: "manager", loginMethod: "local" },
   ]);
   await d.insert(s.employees).values([
-    // الموظف ١ مربوط بحساب المدير نفسه (مسار المنح الذاتي).
-    { id: 1, firstName: "أحمد", lastName: "الجبوري", payType: "monthly", salary: "900000", allowances: "50000", employmentStatus: "active", isActive: true, branchId: 1, userId: 2, hireDate: "2026-01-01", position: "محاسب" },
+    { id: 1, firstName: "أحمد", lastName: "الجبوري", payType: "monthly", salary: "900000", allowances: "50000", employmentStatus: "active", isActive: true, branchId: 1, userId: null, hireDate: "2026-01-01", position: "محاسب" },
     { id: 2, firstName: "زينب", lastName: "الربيعي", payType: "hourly", dayRates: { ...DAY_RATES }, employmentStatus: "active", isActive: true, branchId: 1, hireDate: "2026-01-01" },
   ]);
 });
@@ -355,6 +354,10 @@ describe("الترقية تحمل حزمة الأجر كاملةً (ل٨)", () =
 });
 
 describe("تسجيل الحضور اليدوي (ل٤–ل٥)", () => {
+  beforeEach(async () => {
+    await db().update(s.employees).set({ userId: 2 }).where(eq(s.employees.id, 1));
+  });
+
   it("ل٤) لا يسجّل المستخدم ساعات نفسه", async () => {
     await expect(
       recordAttendance({ employeeId: 1, attendanceDate: "2026-07-15", hours: "12", source: "manual", actor: MANAGER }),

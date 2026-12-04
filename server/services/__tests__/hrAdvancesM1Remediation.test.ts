@@ -493,7 +493,7 @@ describe("M1 HR Advances Lifecycle, Payroll Guards & Expired Remediation (F2-F5)
       createdBy: 2,
     });
 
-    const reqApprove = await requestEmployeeLoan(managerActor, {
+    const reqApprove = await requestEmployeeLoan(ownerActor, {
       employeeId: 5,
       amount: "100000.00",
       reason: "طلب يمر بسند معلق ثم يصرفه المالك",
@@ -522,7 +522,7 @@ describe("M1 HR Advances Lifecycle, Payroll Guards & Expired Remediation (F2-F5)
     }
 
     // إلغاء طلب مرتبط بسند معلق يغلق السند ولا يحجب approveRun
-    const reqCancel = await requestEmployeeLoan(managerActor, {
+    const reqCancel = await requestEmployeeLoan(ownerActor, {
       employeeId: 32,
       amount: "90000.00",
       reason: "طلب يُلغى مع سند معلق",
