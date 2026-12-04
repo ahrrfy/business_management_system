@@ -130,6 +130,8 @@ export const hrRemediationRouter = router({
             earnedGrossWages: z.string().trim().optional(),
             wageReductions: z.string().trim().optional(),
             advanceRecovery: z.string().trim().optional(),
+            penaltyRecovery: z.string().trim().optional(),
+            commissionClawbackRecovery: z.string().trim().optional(),
             incomeTax: z.string().trim().optional(),
             employeeSocialSecurity: z.string().trim().optional(),
             employerSocialSecurity: z.string().trim().optional(),
@@ -144,7 +146,23 @@ export const hrRemediationRouter = router({
             paymentMethod: z
               .enum(["CASH", "CARD", "TRANSFER", "WALLET"])
               .optional(),
+            cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+            shiftId: z.number().int().positive().nullish(),
+            cardLastFour: z
+              .string()
+              .trim()
+              .regex(/^\d{4}$/, "أدخل آخر 4 أرقام للبطاقة")
+              .nullish(),
             paymentReference: z.string().trim().max(120).optional(),
+            excessDebtHandling: z
+              .enum(["KEEP_AS_CLAIMABLE_RECEIVABLE", "WRITE_OFF_WITH_WAIVER"])
+              .nullish(),
+            excessDebtWaiverReason: z
+              .string()
+              .trim()
+              .min(5)
+              .max(255)
+              .nullish(),
           })
           .optional(),
         payrollReversalMode: z.enum([

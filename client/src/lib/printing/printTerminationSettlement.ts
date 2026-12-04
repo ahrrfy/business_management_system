@@ -9,6 +9,8 @@ export interface TerminationSettlementPrintInput {
   earnedGrossWages: string;
   wageReductions: string;
   advanceRecovery: string;
+  penaltyRecovery?: string;
+  commissionClawbackRecovery?: string;
   incomeTax: string;
   employeeSocialSecurity: string;
   employerSocialSecurity: string;
@@ -37,27 +39,33 @@ export function terminationSettlementHtml(
   const earnedNet = round2(
     D(input.earnedGrossWages)
       .minus(D(input.wageReductions))
-      .minus(D(input.advanceRecovery))
       .minus(D(input.incomeTax))
       .minus(D(input.employeeSocialSecurity)),
   ).toFixed(2);
-  const rows = [
+  const rows: Array<[string, string]> = [
     ["إجمالي الأجور المكتسبة حتى آخر يوم", input.earnedGrossWages],
     ["تخفيضات الأجر (تُخصم)", input.wageReductions],
     ["استرداد السلفة (يُخصم)", input.advanceRecovery],
+    ...(D(input.penaltyRecovery || "0").gt(0)
+      ? ([["استرداد العقوبات المعتمدة (يُخصم)", input.penaltyRecovery ?? "0"]] as Array<[string, string]>)
+      : []),
+    ...(D(input.commissionClawbackRecovery || "0").gt(0)
+      ? ([["استرداد العمولات المستردة (يُخصم)", input.commissionClawbackRecovery ?? "0"]] as Array<[string, string]>)
+      : []),
     [
       "رصيد السلفة بعد هذه التسوية — لقطة الاعتماد",
       input.remainingAdvanceAtRecognition,
     ],
     ["ضريبة الدخل (تُخصم)", input.incomeTax],
     ["حصة الموظف من الضمان (تُخصم)", input.employeeSocialSecurity],
-    ["صافي الأجور المكتسبة", earnedNet],
+    ["صافي الأجور المكتسبة قبل المقاصة", earnedNet],
     ["حصة الشركة من الضمان — مصروف مستقل", input.employerSocialSecurity],
     ["تعويض رصيد الإجازات", input.leaveCompensation],
     ["بدل الإشعار", input.noticeCompensation],
     ["مكافأة نهاية الخدمة", input.eosBenefit],
     [input.otherSettlementLabel?.trim() || "مستحق آخر مصنّف", input.otherSettlement],
-  ]
+  ];
+  const rowsHtml = rows
     .map(
       ([label, value]) =>
         `<tr><td>${esc(label)}</td><td class="num">${esc(amount(value))}</td></tr>`,
@@ -78,7 +86,7 @@ export function terminationSettlementHtml(
 <div class="head"><img src="${esc(logoUrl())}" alt=""><div class="company">${esc(CO.name)}<div style="font-size:11px;color:${BRAND.text}">${esc(CO.sub)}</div></div></div>
 <h1>بيان تفكيك تسوية نهاية الخدمة</h1>${documentState}
 <div class="meta"><div><b>رقم الإجراء:</b> ${input.id}</div><div><b>الموظف:</b> ${esc(input.employeeName)}</div><div><b>نوع الإنهاء:</b> ${esc(input.terminationType)}</div><div><b>آخر يوم عمل:</b> ${esc(input.lastDay)}</div><div><b>طريقة الدفع المتوقعة:</b> ${esc(input.paymentMethod)}</div><div><b>الحالة:</b> ${esc(input.status)}</div></div>
-<table><thead><tr><th>${draft ? "التصنيف المُدخل بانتظار الاعتماد" : "التصنيف المعتمد يدوياً"}</th><th>المبلغ</th></tr></thead><tbody>${rows}<tr class="total"><td>إجمالي التسوية المشتق</td><td class="num">${esc(amount(input.total))}</td></tr></tbody></table>
+<table><thead><tr><th>${draft ? "التصنيف المُدخل بانتظار الاعتماد" : "التصنيف المعتمد يدوياً"}</th><th>المبلغ</th></tr></thead><tbody>${rowsHtml}<tr class="total"><td>إجمالي التسوية المشتق</td><td class="num">${esc(amount(input.total))}</td></tr></tbody></table>
 <div class="disclosure">بيان تسوية مُعتمد بإدخال ومراجعة بشرية؛ رصيد السلفة الظاهر لقطة ثابتة وقت الاعتماد لا يتغيّر بسدادٍ لاحق، ويُصرف المبلغ باعتماد مستقل.</div>
 <div class="note"><b>مرجع المراجعة ومصدر القيم:</b> ${esc(input.evidenceNote)}</div>
 <div class="note"><b>السبب / الملاحظات:</b> ${esc(input.reason?.trim() || "—")}</div>${fingerprint}

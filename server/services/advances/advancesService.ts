@@ -512,22 +512,61 @@ export async function listAdvances(filters?: ListAdvancesFilters) {
 }
 
 /** رصيد السلف المتبقّي على موظف = مجموع remaining لسلفه النشطة. */
-export async function employeeBalance(employeeId: number, branchId?: number): Promise<{ employeeId: number; balance: string; activeCount: number }> {
+export async function employeeBalance(
+  employeeId: number,
+  branchId?: number,
+): Promise<{
+  employeeId: number;
+  balance: string;
+  regularBalance: string;
+  clawbackBalance: string;
+  activeCount: number;
+}> {
   const db = requireDb();
   if (branchId != null && (!Number.isInteger(branchId) || branchId <= 0)) {
     throw new TRPCError({ code: "FORBIDDEN", message: "نطاق الفرع مطلوب." });
   }
   const rows = await db
-    .select({ remaining: employeeAdvances.remaining })
+    .select({
+      remaining: employeeAdvances.remaining,
+      sourceType: employeeAdvances.sourceType,
+      note: employeeAdvances.note,
+      sourceEntryId: employeeAdvances.sourceEntryId,
+      dedupeKey: accountingEntries.dedupeKey,
+    })
     .from(employeeAdvances)
-    .where(and(
-      eq(employeeAdvances.employeeId, employeeId),
-      eq(employeeAdvances.status, "ACTIVE"),
-      branchId != null ? eq(employeeAdvances.branchId, branchId) : undefined,
-    ));
+    .leftJoin(
+      accountingEntries,
+      eq(employeeAdvances.sourceEntryId, accountingEntries.id),
+    )
+    .where(
+      and(
+        eq(employeeAdvances.employeeId, employeeId),
+        eq(employeeAdvances.status, "ACTIVE"),
+        branchId != null ? eq(employeeAdvances.branchId, branchId) : undefined,
+      ),
+    );
   let sum = new Decimal(0);
-  for (const r of rows) sum = sum.plus(money(r.remaining));
-  return { employeeId, balance: toDbMoney(round2(sum)), activeCount: rows.length };
+  let clawback = new Decimal(0);
+  for (const r of rows) {
+    const rem = money(r.remaining);
+    sum = sum.plus(rem);
+    const isClawback =
+      r.sourceType === "OTHER_DEDUCTION" &&
+      ((r.dedupeKey?.startsWith("COMMISSION_CLAWBACK:") ?? false) ||
+        Boolean(r.note?.includes("COMMISSION_CLAWBACK")));
+    if (isClawback) {
+      clawback = clawback.plus(rem);
+    }
+  }
+  const regular = Decimal.max(0, round2(sum.minus(clawback)));
+  return {
+    employeeId,
+    balance: toDbMoney(round2(sum)),
+    regularBalance: toDbMoney(regular),
+    clawbackBalance: toDbMoney(round2(clawback)),
+    activeCount: rows.length,
+  };
 }
 
 /* ─────────────────────────── تفعيل سلفة لسند معتمد تاريخي ─────────────────────────── */

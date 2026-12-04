@@ -110,6 +110,8 @@ export type TerminationSettlementSystemPaymentRequest = {
   paymentEvidenceReference: string | null;
   settlementSnapshotHash: string;
   obligationId: number;
+  cashBucket?: "TREASURY" | "DRAWER" | null;
+  shiftId?: number | null;
 };
 
 export type ParsedTerminationSettlementReference = {
@@ -506,6 +508,7 @@ export interface PrelockedVoucherContext {
     accessExpiresAt?: Date | null;
   };
   treasuryCashSources?: readonly LockedCashSource[];
+  drawerCashSources?: readonly LockedCashSource[];
 }
 
 export async function createVoucherTx(

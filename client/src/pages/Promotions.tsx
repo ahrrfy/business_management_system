@@ -1,8 +1,7 @@
 /* ============================================================================
  * شاشة الترقيات وإنهاء الخدمات — وحدة الموارد البشرية (client/src/pages/Promotions.tsx)
  * تبويبان: «الترقيات» (جدول + اعتماد المعلّقة + نافذة ترقية) و«إنهاء الخدمات»
- * (جدول + إكمال المعلّق + نافذة إنهاء). الموظف يُختار من trpc.employees.list،
- * والمبالغ تُعرض بـ iqd(). الموجّه مركَّب تحت trpc.promotions.
+ * (جدول + إكمال المعلّق + نافذة إنهاء بالمقاصة الشاملة وسكك الدفع الموحدة).
  * ========================================================================== */
 import { Button } from "@/components/ui/button";
 import { AppSelect } from "@/components/ui/AppSelect";
@@ -10,7 +9,6 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { MoneyInput } from "@/components/form/MoneyInput";
 import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorState } from "@/components/PageState";
@@ -28,43 +26,37 @@ import { trpc, type RouterOutputs } from "@/lib/trpc";
 import {
   EMPTY_TERMINATION_SETTLEMENT,
   TERMINATION_PAYMENT_METHOD_LABEL,
-  TERMINATION_PAYMENT_METHODS,
-  terminationPaymentMethodLabel,
-  terminationEarnedNet,
   terminationSettlementTotal,
   validateTerminationSettlement,
+  type ExcessDebtHandlingMode,
   type TerminationSettlementBreakdown,
 } from "@/lib/terminationSettlement";
 import { printTerminationSettlement } from "@/lib/printing/printTerminationSettlement";
 import { printReportDoc } from "@/lib/printing/reportDoc";
+import {
+  createInitialEmployeePaymentRailValue,
+  EmployeePaymentRailFields,
+  isEmployeePaymentRailValid,
+  type EmployeePaymentRailValue,
+} from "@/components/hr/EmployeePaymentRailFields";
 import { PromotionFormDialog } from "@/components/hr/PromotionFormDialog";
+import { PromotionsListSection } from "@/components/hr/PromotionsListSection";
 import { RetroactiveTerminationBanner } from "@/components/hr/RetroactiveTerminationBanner";
-import { ACTION_LABELS } from "@shared/actionLabels";
+import { TerminationBreakdownFields } from "@/components/hr/TerminationBreakdownFields";
+import {
+  TerminationReversalDialog,
+  type TerminationReverseTarget,
+} from "@/components/hr/TerminationReversalDialog";
 import { baghdadTodayYmd, TERMINATION_TYPES } from "@shared/hr";
-import { describeWageDiff, type WageProfileShape } from "@shared/wageDiff";
 import { CheckCircle2, Printer, RotateCcw, TrendingUp, UserMinus, Wallet } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearch } from "wouter";
 
 const today = () => baghdadTodayYmd();
 
-const promoStatusCls: Record<string, string> = {
-  approved: "badge-status-active",
-  pending: "badge-status-pending",
-  rejected: "badge-status-cancelled",
-  cancelled: "badge-status-cancelled",
-};
 type PromoRow = RouterOutputs["promotions"]["listPromotions"][number];
 type TermRow = RouterOutputs["promotions"]["listTerminations"][number];
 
-const promoStatusLabel = (s: string) =>
-  s === "approved"
-    ? "معتمدة"
-    : s === "rejected"
-      ? "مرفوضة"
-      : s === "cancelled"
-        ? "ملغاة"
-        : "قيد الاعتماد";
 const termStatusCls: Record<string, string> = { completed: "badge-status-cancelled", pending: "badge-status-pending" };
 const termStatusLabel = (s: string) => (s === "completed" ? "مكتملة" : "قيد التنفيذ");
 const eventTime = (value?: Date | string | null) => (value ? new Date(value).getTime() : Number.NEGATIVE_INFINITY);
@@ -101,28 +93,6 @@ const terminationFinancialStatus = (t: {
   return "مكتملة تاريخياً — تحتاج مراجعة";
 };
 
-/**
- * تفصيل حزمة الأجر قبل/بعد — **شرطُ جدوى الاعتماد الثاني**: من يعتمد تغييراً أجرياً
- * دون رؤية قيمه القديمة والجديدة يُوقّع على ما لم يره، فتصير البوّابة إجراءً شكلياً
- * (مراجعة Codex P1 على PR #449 — كان الصفّ يعرض وسماً عامّاً «حزمة أجر» فحسب).
- */
-function WageDiffList({ from, to }: { from: unknown; to: unknown }) {
-  const rows = describeWageDiff(from as WageProfileShape | null, to as WageProfileShape | null);
-  if (!rows.length) return null;
-  return (
-    <ul className="mt-1 space-y-0.5 text-[11px]">
-      {rows.map((r, i) => (
-        <li key={`${r.key}-${i}`} className="flex flex-wrap items-baseline justify-end gap-1">
-          <span className="text-muted-foreground">{r.label}:</span>
-          <span className="tabular-nums line-through text-muted-foreground" dir="auto">{r.before}</span>
-          <span aria-hidden>←</span>
-          <span className="tabular-nums font-medium text-money-positive" dir="auto">{r.after}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 function EmpCell({ name, color, photoUrl }: { name: string; color?: string | null; photoUrl?: string | null }) {
   return (
     <div className="flex items-center gap-2">
@@ -133,8 +103,6 @@ function EmpCell({ name, color, photoUrl }: { name: string; color?: string | nul
 }
 
 export default function Promotions() {
-  // `sub` تُميَّز عن `tab` عمداً: الأخيرة يستهلكها `PageTabs` للـhub، فتسميةٌ واحدة
-  // للاثنين تجعل تبويبَ الشاشة يبتلع تبويبَ الوحدة أو العكس.
   const search = useSearch();
   const [tab, setTab] = useState(() =>
     new URLSearchParams(search).get("sub") === "terminations" ? "terminations" : "promotions",
@@ -142,33 +110,14 @@ export default function Promotions() {
   const [query, setQuery] = useState("");
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
+  const isOwner = me.data?.isOwner === true;
 
   const promotions = trpc.promotions.listPromotions.useQuery();
   const terminations = trpc.promotions.listTerminations.useQuery();
   const employees = trpc.employees.list.useQuery({ status: "active", limit: 500 });
   const activeEmps = employees.data?.rows ?? [];
 
-  /* ===== نافذة الترقية ===== */
   const [promoOpen, setPromoOpen] = useState(false);
-  const [rejectPromoTarget, setRejectPromoTarget] = useState<PromoRow | null>(null);
-  const [rejectPromoReason, setRejectPromoReason] = useState("");
-  const approvePromo = trpc.promotions.approvePromotion.useMutation({
-    onSuccess: async () => { notify.ok("اعتُمدت الترقية وحُدّث الموظف"); await Promise.all([utils.promotions.listPromotions.invalidate(), utils.employees.list.invalidate()]); },
-    onError: (e) => notify.err(e),
-  });
-  const cancelPromo = trpc.promotions.cancelPromotion.useMutation({
-    onSuccess: async () => { notify.ok("أُلغي طلب الترقية المعلّق"); await utils.promotions.listPromotions.invalidate(); },
-    onError: (e) => notify.err(e),
-  });
-  const rejectPromo = trpc.promotions.rejectPromotion.useMutation({
-    onSuccess: async () => {
-      notify.ok("رُفض طلب الترقية ووثّق السبب");
-      setRejectPromoTarget(null);
-      setRejectPromoReason("");
-      await utils.promotions.listPromotions.invalidate();
-    },
-    onError: (e) => notify.err(e),
-  });
 
   /* ===== نافذة إنهاء الخدمة ===== */
   const [termOpen, setTermOpen] = useState(false);
@@ -178,17 +127,16 @@ export default function Promotions() {
   const [tBreakdown, setTBreakdown] = useState<TerminationSettlementBreakdown>(
     EMPTY_TERMINATION_SETTLEMENT,
   );
-  const [tPaymentMethod, setTPaymentMethod] = useState<"CASH" | "CARD" | "TRANSFER" | "WALLET">("CASH");
-  const [tPaymentReference, setTPaymentReference] = useState("");
+  const [tPaymentRail, setTPaymentRail] = useState<EmployeePaymentRailValue>(() =>
+    createInitialEmployeePaymentRailValue(false),
+  );
+  const [tExcessDebtHandling, setTExcessDebtHandling] = useState<ExcessDebtHandlingMode | "">("");
+  const [tExcessDebtWaiverReason, setTExcessDebtWaiverReason] = useState("");
   const [tEvidenceNote, setTEvidenceNote] = useState("");
   const [tZeroAmountsAttested, setTZeroAmountsAttested] = useState(false);
   const [tReason, setTReason] = useState("");
   const selectedTermEmp = useMemo(() => activeEmps.find((e) => String(e.id) === tEmp), [activeEmps, tEmp]);
-  /**
-   * نيّةُ الإنهاء القادمة من بطاقة الموظف (Codex P2، ٣١/٨) — تُطبَّق على مرحلتين لأنّ
-   * القائمة تصل لاحقاً: التبويب فوراً، وانتقاءُ الموظف بعد وصول `employees`.
-   * `useSearch` تفاعليّ ⇒ يُطبَّق بلا remount أيضاً (نمط DeliveryHub، Codex P1 ٢٣/٨).
-   */
+
   const subIntentRef = useRef<string | null>(null);
   const empIntentRef = useRef<string | null>(null);
   useEffect(() => {
@@ -197,32 +145,30 @@ export default function Promotions() {
     if (subIntentRef.current !== search) { subIntentRef.current = search; setTab("terminations"); }
     const wanted = params.get("employee");
     if (!wanted || empIntentRef.current === search) return;
-    // لا يُحكَم بالغياب قبل وصول القائمة، وإلّا صار كلّ رابطٍ «موظفاً غير مُدرَج».
     if (!employees.isSuccess) return;
     empIntentRef.current = search;
     const match = activeEmps.find((e) => String(e.id) === wanted);
     if (!match) {
-      // ⛔ لا تُفتَح النافذة بموظفٍ غير مُنتقى: المستعمل جاء بنيّةِ «هذا الموظف»، ونافذةٌ
-      // بقائمةٍ فارغة الاختيار تدعوه لانتقاء الاسم المجاور — وهو الخطر عينه الذي جاء
-      // الرابط ليُغلقه. الغيابُ يُقال صراحةً (القائمة تقتصر على الفعّالين، ٢٠٠ سقفاً).
       notify.err("هذا الموظف غير مُدرَج في قائمة إنهاء الخدمة (تشمل الفعّالين فقط) — راجع حالته أو اختره يدوياً.");
       return;
     }
     setTEmp(String(match.id));
     setTermOpen(true);
   }, [search, employees.isSuccess, activeEmps]);
-  const tSettlement = terminationSettlementTotal(tBreakdown);
-  const tEarnedNet = terminationEarnedNet(tBreakdown);
-  const advanceBalance = trpc.payroll.advanceBalance.useQuery(
-    { employeeId: Number(tEmp) },
-    { enabled: termOpen && !!tEmp },
-  );
 
-  /*
-   * مطابقةُ أجر الشهر الأخير بمحرّك الحضور (بند ٤٣). الخادم يُنفّذها عند الالتزام؛ وهذه
-   * معاينةٌ تُري الرقم **قبل** الإرسال بدل أن يُردّ النموذج بخطأ بعد ملئه كاملاً.
-   * `employmentEndOverride` ضروريّ: بدونه يُحسب الشهر كاملاً فيُقارَن جزءُ شهرٍ بشهرٍ تامّ.
-   */
+  useEffect(() => {
+    if (termOpen) {
+      setTPaymentRail((prev) =>
+        prev.paymentMethod === "CASH" && prev.shiftId == null && prev.cashBucket == null
+          ? createInitialEmployeePaymentRailValue(isOwner)
+          : prev,
+      );
+    }
+  }, [termOpen, isOwner]);
+
+  const tSettlement = terminationSettlementTotal(tBreakdown);
+  const tPositiveSettlement = D(tSettlement).gt(0);
+
   const wageStatement = trpc.attendance.employeeStatement.useQuery(
     { employeeId: Number(tEmp), period: tLastDay.slice(0, 7), employmentEndOverride: tLastDay },
     { enabled: Boolean(tEmp) && /^\d{4}-\d{2}-\d{2}$/.test(tLastDay) },
@@ -230,23 +176,19 @@ export default function Promotions() {
   const expectedWage = wageStatement.data?.expectedEarnedGrossWages ?? null;
   const enteredWage = tBreakdown.earnedGrossWages.trim();
   const wageGap = expectedWage && enteredWage ? D(expectedWage).minus(D(enteredWage)).abs() : null;
-  // نفس عتبة الخادم — مرآةٌ تمنع رحلةً بلا طائل، والإنفاذ يبقى خادمياً.
   const wageDiverged = wageGap != null && wageGap.gt(1000);
-  // إنهاءٌ مخطَّط: بصماتُ الأيام الباقية لم تصل بعد فالاشتقاق ناقصٌ بطبيعته — يُعرَض ولا يُلزم.
   const wagePlannedAhead = tLastDay > today();
   const wageEnforced = wageDiverged && !wagePlannedAhead && wageStatement.data?.dueBasis === "attendance";
   const [tWageReason, setTWageReason] = useState("");
-  const [reverseTarget, setReverseTarget] = useState<{ id: number; employeeName: string; mode: "payment" | "recognition" | "reissue" } | null>(null);
-  const [reverseReason, setReverseReason] = useState("");
-  const [reverseMethod, setReverseMethod] = useState<"CASH" | "CARD" | "TRANSFER" | "WALLET">("CASH");
-  const [reverseReference, setReverseReference] = useState("");
-  const [reverseDate, setReverseDate] = useState(today());
+  const [reverseTarget, setReverseTarget] = useState<TerminationReverseTarget | null>(null);
   const [retroConflict, setRetroConflict] = useState<{ employeeId: number; lastPeriod: string; message: string } | null>(null);
   const completingTermRef = useRef<{ employeeId: number; lastPeriod: string } | null>(null);
 
   const resetTerm = () => {
     setTEmp(""); setTType(TERMINATION_TYPES[0]); setTLastDay(today()); setTBreakdown(EMPTY_TERMINATION_SETTLEMENT);
-    setTPaymentMethod("CASH"); setTPaymentReference(""); setTEvidenceNote(""); setTZeroAmountsAttested(false); setTReason("");
+    setTPaymentRail(createInitialEmployeePaymentRailValue(isOwner));
+    setTExcessDebtHandling(""); setTExcessDebtWaiverReason("");
+    setTEvidenceNote(""); setTZeroAmountsAttested(false); setTReason(""); setTWageReason("");
   };
   const createTerm = trpc.promotions.createTermination.useMutation({
     onSuccess: async () => { notify.ok("سُجّل إجراء إنهاء الخدمة (قيد التنفيذ)"); setTermOpen(false); resetTerm(); await utils.promotions.listTerminations.invalidate(); },
@@ -255,7 +197,6 @@ export default function Promotions() {
   const completeTerm = trpc.promotions.completeTermination.useMutation({
     onSuccess: async (data) => {
       setRetroConflict(null);
-      // الأثران الأمنيّان يُصرَّح بهما بدل أن يمرّا صامتين — الخدمة تُرجعهما فعلاً.
       const sideEffects = [
         data?.userDisabled ? "وعُطِّل حساب دخوله للنظام" : null,
         data?.deviceLinksReleased ? `وحُدَّ ربطه بجهاز الحضور بيوم العمل الأخير (${data.deviceLinksReleased})` : null,
@@ -280,7 +221,7 @@ export default function Promotions() {
       notify.ok(data.replayed
         ? "إعادة مبلغ التسوية مسجّلة مسبقاً."
         : "سُجّلت إعادة المبلغ وأعيد فتح الالتزام. يمكنك إعادة إصدار الصرف أو عكس الاستحقاق.");
-      setReverseTarget(null); setReverseReason("");
+      setReverseTarget(null);
       await utils.promotions.listTerminations.invalidate();
     },
     onError: (e) => notify.err(e),
@@ -288,7 +229,7 @@ export default function Promotions() {
   const reverseRecognition = trpc.promotions.reverseTerminationRecognition.useMutation({
     onSuccess: async () => {
       notify.ok("عُكس استحقاق التسوية بقيد مستقل وأعيد مخصص نهاية الخدمة إلى مصادره.");
-      setReverseTarget(null); setReverseReason("");
+      setReverseTarget(null);
       await utils.promotions.listTerminations.invalidate();
     },
     onError: (e) => notify.err(e),
@@ -298,7 +239,7 @@ export default function Promotions() {
       notify.ok(data.replayed
         ? `طلب الصرف ما زال معلقاً (${data.voucherNumber}).`
         : `أُعيد إصدار سند الصرف واعتمده المالك تلقائياً (${data.voucherNumber}).`);
-      setReverseTarget(null); setReverseReason("");
+      setReverseTarget(null);
       await utils.promotions.listTerminations.invalidate();
     },
     onError: (e) => notify.err(e),
@@ -308,19 +249,17 @@ export default function Promotions() {
     if (!tEmp) return notify.warn("اختر الموظف");
     const breakdownError = validateTerminationSettlement(tBreakdown);
     if (breakdownError) return notify.warn(breakdownError);
-    if (
-      advanceBalance.data &&
-      D(tBreakdown.advanceRecovery || 0).gt(advanceBalance.data.balance)
-    ) {
+    if (tPositiveSettlement && !isEmployeePaymentRailValid(tPaymentRail)) {
       return notify.warn(
-        `استرداد السلفة يتجاوز الرصيد النشط ${iqd(advanceBalance.data.balance)} د.ع.`,
+        tPaymentRail.paymentMethod === "CASH"
+          ? "حدّد مصدر النقد (خزينة الفرع أو درج وردية مفتوحة صالحة)."
+          : tPaymentRail.paymentMethod === "CARD"
+            ? "مرجع البطاقة يجب أن يكون آخر أربعة أرقام منها."
+            : "رقم مرجع التحويل/المحفظة إلزامي للتسوية غير النقدية.",
       );
     }
-    if (tPaymentMethod !== "CASH" && !tPaymentReference.trim()) {
-      return notify.warn("رقم مرجع التحويل/البطاقة/المحفظة إلزامي للتسوية غير النقدية.");
-    }
-    if (tPaymentMethod === "CARD" && !/^\d{4}$/.test(tPaymentReference.trim())) {
-      return notify.warn("مرجع البطاقة يجب أن يكون آخر أربعة أرقام منها.");
+    if (tExcessDebtHandling === "WRITE_OFF_WITH_WAIVER" && tExcessDebtWaiverReason.trim().length < 5) {
+      return notify.warn("اكتب سبب الإعفاء المعتمد لفائض الدين (5 أحرف على الأقل).");
     }
     if (tEvidenceNote.trim().length < 10) {
       return notify.warn("اكتب مرجع المراجعة البشرية ومصدر القيم (10 أحرف على الأقل).");
@@ -336,6 +275,8 @@ export default function Promotions() {
         earnedGrossWages: tBreakdown.earnedGrossWages.trim() || undefined,
         wageReductions: tBreakdown.wageReductions.trim() || undefined,
         advanceRecovery: tBreakdown.advanceRecovery.trim() || undefined,
+        penaltyRecovery: tBreakdown.penaltyRecovery.trim() || undefined,
+        commissionClawbackRecovery: tBreakdown.commissionClawbackRecovery.trim() || undefined,
         incomeTax: tBreakdown.incomeTax.trim() || undefined,
         employeeSocialSecurity: tBreakdown.employeeSocialSecurity.trim() || undefined,
         employerSocialSecurity: tBreakdown.employerSocialSecurity.trim() || undefined,
@@ -345,8 +286,15 @@ export default function Promotions() {
         otherSettlement: tBreakdown.otherSettlement.trim() || undefined,
         otherSettlementLabel: tBreakdown.otherSettlementLabel.trim() || undefined,
       },
-      paymentMethod: tPaymentMethod,
-      paymentReference: tPaymentReference.trim() || undefined,
+      paymentMethod: tPaymentRail.paymentMethod,
+      cashBucket: tPaymentRail.paymentMethod === "CASH" ? tPaymentRail.cashBucket : null,
+      shiftId: tPaymentRail.paymentMethod === "CASH" && tPaymentRail.cashBucket === "DRAWER" ? tPaymentRail.shiftId : null,
+      cardLastFour: tPaymentRail.paymentMethod === "CARD" && tPaymentRail.cardLastFour.trim() ? tPaymentRail.cardLastFour.trim() : undefined,
+      paymentReference: tPaymentRail.paymentMethod === "CARD"
+        ? (tPaymentRail.cardLastFour.trim() || tPaymentRail.referenceNumber.trim() || undefined)
+        : (tPaymentRail.referenceNumber.trim() || undefined),
+      excessDebtHandling: tExcessDebtHandling || undefined,
+      excessDebtWaiverReason: tExcessDebtHandling === "WRITE_OFF_WITH_WAIVER" ? tExcessDebtWaiverReason.trim() : undefined,
       settlementEvidenceNote: tEvidenceNote.trim(),
       zeroAmountsAttested: true,
       reason: tReason.trim() || undefined,
@@ -354,80 +302,12 @@ export default function Promotions() {
     });
   };
 
-  const submitReversal = () => {
-    if (!reverseTarget || reverseReason.trim().length < 5) {
-      return notify.warn("اكتب سبباً واضحاً للعكس (خمسة أحرف على الأقل).");
-    }
-    if (reverseTarget.mode === "payment") {
-      if (reverseMethod !== "CASH" && !reverseReference.trim()) {
-        return notify.warn("مرجع إعادة المبلغ إلزامي للطريقة غير النقدية.");
-      }
-      if (reverseMethod === "CARD" && !/^\d{4}$/.test(reverseReference.trim())) {
-        return notify.warn("مرجع البطاقة يجب أن يكون آخر أربعة أرقام منها.");
-      }
-      reversePayment.mutate({
-        id: reverseTarget.id,
-        reason: reverseReason.trim(),
-        paymentMethod: reverseMethod,
-        referenceNumber: reverseReference.trim() || undefined,
-        reversalDate: reverseDate,
-      });
-    } else if (reverseTarget.mode === "recognition") {
-      reverseRecognition.mutate({ id: reverseTarget.id, reason: reverseReason.trim() });
-    } else {
-      reissuePayment.mutate({ id: reverseTarget.id, reason: reverseReason.trim() });
-    }
-  };
-
   const promoRows: PromoRow[] = promotions.data ?? [];
   const termRows: TermRow[] = terminations.data ?? [];
-  const filteredPromos = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase("ar");
-    return q ? promoRows.filter((p) => [p.employeeName, p.fromTitle, p.toTitle, p.reason, promoStatusLabel(p.status)].some((v) => String(v ?? "").toLocaleLowerCase("ar").includes(q))) : promoRows;
-  }, [promoRows, query]);
   const filteredTerms = useMemo(() => {
     const q = query.trim().toLocaleLowerCase("ar");
     return q ? termRows.filter((t) => [t.employeeName, t.terminationType, t.reason, termStatusLabel(t.status)].some((v) => String(v ?? "").toLocaleLowerCase("ar").includes(q))) : termRows;
   }, [termRows, query]);
-
-  // طباعة A4 بهوية المستند بدل window.print() (كان يطبع الشاشة بالتبويبات وشريط الأدوات
-  // وأزرار الاعتماد، وبكلا الجدولين معاً أحياناً). لكلّ تبويبٍ مستنده، وصفوفُه هي المعروضة
-  // نفسها (بعد البحث) بلا استعلامٍ جديد.
-  function printPromotions() {
-    printReportDoc({
-      title: "سجل الترقيات",
-      orientation: "landscape",
-      headerExtra: [
-        { label: "عدد الترقيات", value: filteredPromos.length.toLocaleString("ar-IQ-u-nu-latn") },
-        { label: "البحث", value: query.trim() || "بلا بحث" },
-      ],
-      columns: [
-        { key: "employeeName", label: "الموظف" },
-        { key: "fromTitle", label: "من مسمّى" },
-        { key: "toTitle", label: "إلى مسمّى" },
-        { key: "salaryChange", label: "تغيّر الراتب" },
-        { key: "effectiveDate", label: "التاريخ" },
-        { key: "reason", label: "السبب" },
-        { key: "status", label: "الحالة", align: "center" },
-      ],
-      rows: filteredPromos.map((p) => {
-        // تفكيك حزمة الأجر معروضٌ تحت الرقمين على الشاشة (WageDiffList) — يبقى على الورق نصّاً.
-        const wageDiff = describeWageDiff(p.fromWage as WageProfileShape | null, p.toWage as WageProfileShape | null);
-        return {
-          employeeName: p.employeeName,
-          fromTitle: p.fromTitle ?? "—",
-          toTitle: p.toTitle || "—",
-          salaryChange:
-            `${iqd(p.fromSalary)} ← ${p.toSalary != null ? iqd(p.toSalary) : "—"}` +
-            (wageDiff.length ? ` · حزمة أجر: ${wageDiff.map((r) => `${r.label}: ${r.before} ← ${r.after}`).join(" · ")}` : ""),
-          effectiveDate: p.effectiveDate,
-          reason: p.reason ?? "—",
-          status: promoStatusLabel(p.status),
-        };
-      }),
-      emptyText: "لا ترقيات مطابقة.",
-    });
-  }
 
   function printTerminations() {
     printReportDoc({
@@ -451,9 +331,8 @@ export default function Promotions() {
         terminationType: t.terminationType,
         lastDay: t.lastDay,
         settlement: iqd(t.settlement),
-        // نفس أسطر التفكيك المعروضة تحت المبلغ في خليّة الشاشة — بلا حذفٍ ولا إضافة.
         breakdown:
-          `إجمالي أجر ${iqd(t.earnedGrossWages)} · تخفيض ${iqd(t.wageReductions)} · سلفة ${iqd(t.advanceRecovery)} · ` +
+          `إجمالي أجر ${iqd(t.earnedGrossWages)} · تخفيض ${iqd(t.wageReductions)} · سلفة ${iqd(t.advanceRecovery)} · عقوبات ${iqd(t.penaltyRecovery)} · عمولات ${iqd(t.commissionClawbackRecovery)} · ` +
           `ضريبة ${iqd(t.incomeTax)} · ضمان موظف ${iqd(t.employeeSocialSecurity)} · ضمان شركة ${iqd(t.employerSocialSecurity)} · ` +
           `رصيد السلفة بعد التسوية ${iqd(t.remainingAdvanceAtRecognition)} · الرصيد الحالي وقت العرض ${iqd(t.currentRemainingAdvanceBalance)} · ` +
           `إجازات ${iqd(t.leaveCompensation)} · إشعار ${iqd(t.noticeCompensation)} · ` +
@@ -468,141 +347,6 @@ export default function Promotions() {
     });
   }
 
-  /** أعمدة سجلّ الترقيات — تُغلِق على `approvePromo` وحوار الاعتماد. */
-  const promoColumns: ColumnDef<PromoRow, unknown>[] = [
-    {
-      id: "employeeName",
-      header: "الموظف",
-      accessorFn: (p) => p.employeeName,
-      meta: { width: "actor" },
-      cell: ({ row }) => <EmpCell name={row.original.employeeName} color={row.original.colorTag} photoUrl={row.original.photoUrl} />,
-    },
-    {
-      id: "fromTitle",
-      header: "من مسمّى",
-      accessorFn: (p) => p.fromTitle ?? "—",
-      cell: ({ row }) => <span className="text-xs text-muted-foreground">{row.original.fromTitle ?? "—"}</span>,
-    },
-    {
-      // مسمّى فارغ = تغييرٌ أجريٌّ بحت لا ترقيةَ مسمّى.
-      id: "toTitle",
-      header: "إلى مسمّى",
-      accessorFn: (p) => p.toTitle || "—",
-      cell: ({ row }) => <span className="text-[13px] font-medium">{row.original.toTitle || "—"}</span>,
-    },
-    {
-      /*
-       * خليّةٌ مركّبة (رقمان + قائمة فروق الأجر بالعربية) ⇒ بلا `kind: "money"`:
-       * عزلُ الخليّة كلّها LTR كان سيقلب اتّجاه سطور الأجر العربية. الاتّجاه يبقى
-       * كما كان: غلافٌ LTR للرقمين وكتلةٌ RTL لحزمة الأجر.
-       */
-      id: "salaryChange",
-      header: "تغيّر الراتب",
-      accessorFn: (p) => `${iqd(p.fromSalary)} → ${p.toSalary != null ? iqd(p.toSalary) : "—"}`,
-      meta: { width: "wide", wrap: true },
-      cell: ({ row }) => {
-        const p = row.original;
-        return (
-          <div className="text-xs tabular-nums" dir="ltr">
-            <span className="text-muted-foreground">{iqd(p.fromSalary)}</span> →{" "}
-            <span className="font-medium text-money-positive">{p.toSalary != null ? iqd(p.toSalary) : "—"}</span>
-            {/* «الراتب لم يتغيّر» لا يعني «الأجر لم يتغيّر»: الجدول وأسعار الساعات
-                تُغيّر المدفوع فعلياً، فيلزم أن يراها المعتمِد قبل الاعتماد. */}
-            {p.toWage != null && (
-              <div dir="rtl">
-                <span className="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-muted-foreground">
-                  <Wallet aria-hidden className="size-3" /> حزمة أجر
-                </span>
-                <WageDiffList from={p.fromWage} to={p.toWage} />
-              </div>
-            )}
-          </div>
-        );
-      },
-    },
-    { id: "effectiveDate", header: "التاريخ", accessorFn: (p) => p.effectiveDate, meta: { kind: "date" }, cell: ({ row }) => row.original.effectiveDate },
-    {
-      id: "reason",
-      header: "السبب",
-      accessorFn: (p) => p.reason ?? "—",
-      meta: { wrap: true },
-      cell: ({ row }) => <span className="text-xs">{row.original.reason ?? "—"}</span>,
-    },
-    {
-      id: "status",
-      header: "الحالة",
-      accessorFn: (p) => promoStatusLabel(p.status),
-      meta: { kind: "status" },
-      cell: ({ row }) => (
-        <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${promoStatusCls[row.original.status] ?? "bg-muted text-muted-foreground"}`}>
-          {promoStatusLabel(row.original.status)}
-        </span>
-      ),
-    },
-    {
-      id: "actions",
-      header: "إجراء",
-      enableSorting: false,
-      meta: { kind: "actions" },
-      cell: ({ row }) => {
-        const p = row.original;
-        if (p.status !== "pending") return <span className="text-xs text-muted-foreground">—</span>;
-        const canReviewPromo = me.data?.isOwner === true || Number(p.createdBy) !== Number(me.data?.id);
-        return (
-          <RowActions
-            mode="auto"
-            actions={[
-              {
-                key: "approve",
-                kind: "approve",
-                label: "اعتماد",
-                gate: { module: "hr", level: "FULL" },
-                disabled: approvePromo.isPending || !canReviewPromo,
-                disabledReason: !canReviewPromo ? "لا يمكن للطالب اعتماد طلبه بنفسه" : "جارٍ اعتماد الترقية",
-                onSelect: async () => {
-                  // الحوار يسرد التغييرات بقيمها لا بوصفٍ عامّ — المعتمِد يقرّ ما يراه.
-                  const diff = describeWageDiff(p.fromWage as WageProfileShape | null, p.toWage as WageProfileShape | null);
-                  const wageNote = diff.length
-                    ? `\n\nتغييرات حزمة الأجر:\n${diff.map((r) => `• ${r.label}: ${r.before} ← ${r.after}`).join("\n")}`
-                    : "";
-                  const titleNote = p.toTitle ? ` إلى «${p.toTitle}»` : "";
-                  if (!(await confirm({ variant: "warning", title: "اعتماد الترقية", description: `اعتماد طلب «${p.employeeName}»${titleNote} يحدّث بيانات الموظف المالية.${wageNote}`, confirmText: "اعتماد" }))) return;
-                  approvePromo.mutate({ id: p.id });
-                },
-              },
-              {
-                key: "reject",
-                kind: "cancel",
-                label: "رفض",
-                variant: "destructive",
-                gate: { module: "hr", level: "FULL" },
-                disabled: rejectPromo.isPending || !canReviewPromo,
-                disabledReason: !canReviewPromo ? "لا يمكن للطالب رفض طلبه بنفسه — استخدم الإلغاء" : ACTION_LABELS.rejecting,
-                onSelect: () => {
-                  setRejectPromoTarget(p);
-                  setRejectPromoReason("");
-                },
-              },
-              {
-                key: "cancel",
-                kind: "cancel",
-                label: "إلغاء الطلب",
-                gate: { module: "hr", level: "FULL" },
-                disabled: cancelPromo.isPending,
-                disabledReason: ACTION_LABELS.cancelling,
-                onSelect: async () => {
-                  if (!(await confirm({ variant: "danger", title: "إلغاء طلب الترقية", description: `سيُلغى طلب ترقية «${p.employeeName}» قبل الاعتماد دون تعديل بيانات الموظف.`, confirmText: "إلغاء الطلب" }))) return;
-                  cancelPromo.mutate({ id: p.id, reason: "أُلغي طلب الترقية قبل الاعتماد" });
-                },
-              },
-            ]}
-          />
-        );
-      },
-    },
-  ];
-
-  /** أعمدة سجلّ إنهاء الخدمات — تُغلِق على صلاحيات المالك وحوارات العكس. */
   const termColumns: ColumnDef<TermRow, unknown>[] = [
     {
       id: "employeeName",
@@ -619,7 +363,6 @@ export default function Promotions() {
     },
     { id: "lastDay", header: "آخر يوم عمل", accessorFn: (t) => t.lastDay, meta: { kind: "date" }, cell: ({ row }) => row.original.lastDay },
     {
-      /* خليّةٌ مركّبة: مبلغٌ واحدٌ معزولٌ LTR فوق تفكيكٍ عربيّ متعدّد السطور ⇒ بلا `kind`. */
       id: "settlement",
       header: "التسوية النهائية",
       accessorFn: (t) => iqd(t.settlement),
@@ -630,7 +373,7 @@ export default function Promotions() {
           <>
             <div className="tabular-nums font-medium" dir="ltr">{iqd(t.settlement)}</div>
             <div className="mt-1 text-[10px] leading-4 text-muted-foreground">
-              إجمالي أجر {iqd(t.earnedGrossWages)} · تخفيض {iqd(t.wageReductions)} · سلفة {iqd(t.advanceRecovery)}<br />
+              إجمالي أجر {iqd(t.earnedGrossWages)} · تخفيض {iqd(t.wageReductions)} · سلفة {iqd(t.advanceRecovery)} · عقوبات {iqd(t.penaltyRecovery)} · عمولات {iqd(t.commissionClawbackRecovery)}<br />
               ضريبة {iqd(t.incomeTax)} · ضمان موظف {iqd(t.employeeSocialSecurity)} · ضمان شركة {iqd(t.employerSocialSecurity)}<br />
               رصيد السلفة بعد التسوية {iqd(t.remainingAdvanceAtRecognition)}<br />
               <span className="text-muted-foreground">الرصيد الحالي وقت العرض {iqd(t.currentRemainingAdvanceBalance)}</span><br />
@@ -689,6 +432,8 @@ export default function Promotions() {
                   earnedGrossWages: t.earnedGrossWages,
                   wageReductions: t.wageReductions,
                   advanceRecovery: t.advanceRecovery,
+                  penaltyRecovery: t.penaltyRecovery,
+                  commissionClawbackRecovery: t.commissionClawbackRecovery,
                   incomeTax: t.incomeTax,
                   employeeSocialSecurity: t.employeeSocialSecurity,
                   employerSocialSecurity: t.employerSocialSecurity,
@@ -733,10 +478,13 @@ export default function Promotions() {
                 disabledReason: me.data?.isOwner !== true
                   ? "عكس الصرف يتطلب مالكاً نشطاً"
                   : "يلزم مالك مستقل عن منشئ ومثبت التسوية",
-                onSelect: () => {
-                  setReverseTarget({ id: t.id, employeeName: t.employeeName, mode: "payment" });
-                  setReverseReason(""); setReverseMethod("CASH"); setReverseReference(""); setReverseDate(today());
-                },
+                onSelect: () => setReverseTarget({
+                  id: t.id,
+                  employeeName: t.employeeName,
+                  branchId: t.branchId ?? null,
+                  settlementAmount: t.settlement,
+                  mode: "payment",
+                }),
               }] : []),
               ...(t.status === "completed" && t.recognizedAt && D(t.settlement).gt(0) && !terminationPaymentIsOutstanding(t) && !t.recognitionReversedAt ? [{
                 key: "reissue-payment",
@@ -746,10 +494,13 @@ export default function Promotions() {
                 gate: { module: "hr" as const, level: "FULL" as const },
                 disabled: me.data?.isOwner !== true,
                 disabledReason: "إعادة الإصدار تتطلب مالكاً نشطاً",
-                onSelect: () => {
-                  setReverseTarget({ id: t.id, employeeName: t.employeeName, mode: "reissue" });
-                  setReverseReason("");
-                },
+                onSelect: () => setReverseTarget({
+                  id: t.id,
+                  employeeName: t.employeeName,
+                  branchId: t.branchId ?? null,
+                  settlementAmount: t.settlement,
+                  mode: "reissue",
+                }),
               }] : []),
               ...(t.status === "completed" && t.recognizedAt && t.recognitionEventId && !terminationPaymentIsOutstanding(t) && !t.recognitionReversedAt ? [{
                 key: "reverse-recognition",
@@ -761,10 +512,13 @@ export default function Promotions() {
                 disabledReason: me.data?.isOwner !== true
                   ? "عكس الاستحقاق يتطلب مالكاً نشطاً"
                   : "يلزم مالك مستقل عن منشئ ومثبت التسوية",
-                onSelect: () => {
-                  setReverseTarget({ id: t.id, employeeName: t.employeeName, mode: "recognition" });
-                  setReverseReason("");
-                },
+                onSelect: () => setReverseTarget({
+                  id: t.id,
+                  employeeName: t.employeeName,
+                  branchId: t.branchId ?? null,
+                  settlementAmount: t.settlement,
+                  mode: "recognition",
+                }),
               }] : []),
             ]}
           />
@@ -793,50 +547,20 @@ export default function Promotions() {
           <TabsTrigger value="terminations">إنهاء الخدمات ({termRows.length})</TabsTrigger>
         </TabsList>
 
-        {/* ===== الترقيات ===== */}
         <TabsContent value="promotions">
-          <Card>
-            <CardHeader>
-              <ListToolbar
-                title="سجل الترقيات"
-                count={filteredPromos.length}
-                loading={promotions.isLoading}
-                search={{ value: query, onChange: setQuery, placeholder: "الموظف، المسمّى، السبب أو الحالة…" }}
-                onResetFilters={() => setQuery("")}
-                onRefresh={() => void promotions.refetch()}
-                refreshing={promotions.isFetching}
-                onPrint={printPromotions}
-                exportSpec={{
-                  filename: "ترقيات-الموظفين",
-                  rows: filteredPromos,
-                  formats: ["xlsx", "csv"],
-                  columns: [
-                    { key: "employeeName", header: "الموظف" }, { key: "fromTitle", header: "من مسمّى" },
-                    { key: "toTitle", header: "إلى مسمّى" }, { key: "fromSalary", header: "الراتب السابق", money: true },
-                    { key: "toSalary", header: "الراتب الجديد", money: true }, { key: "effectiveDate", header: "التاريخ" },
-                    { key: "reason", header: "السبب" }, { key: "status", header: "الحالة", map: (p) => promoStatusLabel(p.status) },
-                  ],
-                }}
-              />
-            </CardHeader>
-            <CardContent className="p-0">
-              {/* البحث في ListToolbar أعلاه (يغذّي filteredPromos) ⇒ لا بحثَ داخليّ،
-                  ونُعلم الجدولَ بنشاط الفلتر كي لا يقول «لا ترقيات بعد» وهي محجوبةٌ ببحث. */}
-              <DataTable<PromoRow>
-                columns={promoColumns}
-                data={filteredPromos}
-                searchable={false}
-                externalFiltersActive={query.trim() !== ""}
-                loading={promotions.isLoading}
-                errorState={{ isError: promotions.isError, message: "تعذّر تحميل الترقيات.", onRetry: () => void promotions.refetch() }}
-                emptyText="لا ترقيات مسجّلة بعد."
-                emptyFilteredState="لا ترقيات مطابقة للبحث."
-              />
-            </CardContent>
-          </Card>
+          <PromotionsListSection
+            promoRows={promoRows}
+            isLoading={promotions.isLoading}
+            isFetching={promotions.isFetching}
+            isError={promotions.isError}
+            onRefetch={() => void promotions.refetch()}
+            query={query}
+            onQueryChange={setQuery}
+            currentUserId={me.data?.id ?? null}
+            isOwner={isOwner}
+          />
         </TabsContent>
 
-        {/* ===== إنهاء الخدمات ===== */}
         <TabsContent value="terminations" className="space-y-3">
           {retroConflict && <RetroactiveTerminationBanner {...retroConflict} onDismiss={() => setRetroConflict(null)} />}
           {terminations.isError ? (
@@ -870,6 +594,8 @@ export default function Promotions() {
                       { key: "earnedGrossWages", header: "إجمالي أجور مكتسبة", money: true },
                       { key: "wageReductions", header: "تخفيضات الأجر", money: true },
                       { key: "advanceRecovery", header: "استرداد سلفة", money: true },
+                      { key: "penaltyRecovery", header: "استرداد عقوبات", money: true },
+                      { key: "commissionClawbackRecovery", header: "استرداد عمولات", money: true },
                       { key: "remainingAdvanceAtRecognition", header: "رصيد السلفة بعد التسوية", money: true },
                       { key: "currentRemainingAdvanceBalance", header: "رصيد السلفة الحالي", money: true },
                       { key: "incomeTax", header: "ضريبة دخل", money: true },
@@ -907,16 +633,10 @@ export default function Promotions() {
         </TabsContent>
       </Tabs>
 
-      {/* ===== نافذة الترقية ===== */}
-      <PromotionFormDialog
-        open={promoOpen}
-        onOpenChange={setPromoOpen}
-        activeEmps={activeEmps}
-      />
+      <PromotionFormDialog open={promoOpen} onOpenChange={setPromoOpen} activeEmps={activeEmps} />
 
-      {/* ===== نافذة إنهاء الخدمة ===== */}
       <Dialog open={termOpen} onOpenChange={(o) => { setTermOpen(o); if (!o) resetTerm(); }}>
-        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-2xl max-h-[90dvh] overflow-y-auto">
           <DialogHeader><DialogTitle>إنهاء خدمة موظف</DialogTitle></DialogHeader>
           <div className="rounded-md p-3 mb-1 text-xs flex items-start gap-2 bg-destructive/10 text-destructive">
             <UserMinus className="size-4 mt-0.5 shrink-0" />
@@ -930,7 +650,7 @@ export default function Promotions() {
                 {activeEmps.map((e) => <option key={e.id} value={String(e.id)}>{e.fullName}{e.position ? ` — ${e.position}` : ""}</option>)}
               </AppSelect>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label htmlFor="t-type">نوع الإنهاء</Label>
                 <AppSelect id="t-type" className="h-9" value={tType} onValueChange={(next) => setTType(next)}>
@@ -945,25 +665,24 @@ export default function Promotions() {
                 <ul className="list-disc ps-4 space-y-0.5 text-muted-foreground">
                   {selectedTermEmp.userId != null && <li>تعطيل حساب دخوله للنظام وإنهاء جلساته المفتوحة فوراً.</li>}
                   {selectedTermEmp.deviceLinked && (
-                    // حدٌّ لا قطع (0207): الإكمال يقع بعد يوم العمل الأخير، فقطعُ الربط
-                    // يمحو نسبةَ بصمات ذلك اليوم إن لم تُطوَ بعد — وهو يومُ أجرٍ كامل.
                     <li>حدُّ ربطه بجهاز الحضور بيوم العمل الأخير ({tLastDay}) — بصماتُ ذلك اليوم تُنسَب إليه، وما بعده لا يُنسب. أيام حضوره المسجّلة تبقى.</li>
                   )}
                 </ul>
               </div>
             )}
-            <div className="rounded-md border p-3 space-y-3" data-testid="termination-breakdown">
-              <div>
-                <div className="text-sm font-medium">تفكيك التسوية اليدوي المعتمد</div>
-                <div className="mt-1 text-xs leading-5 text-muted-foreground">
-                  لا يحسب النظام نسبة أو استحقاقاً قانونياً تلقائياً. تُدخل الموارد البشرية القيم
-                  التي حُسبت وراجعتها الجهة المختصة، ويعتمدها المالك تلقائياً عند الإكمال.
-                </div>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <Label htmlFor="t-earned-gross">إجمالي الأجور المكتسبة حتى آخر يوم (د.ع)</Label>
-                  <MoneyInput id="t-earned-gross" value={tBreakdown.earnedGrossWages} onChange={(value) => setTBreakdown((current) => ({ ...current, earnedGrossWages: value }))} decimals={2} placeholder="0" />
+            <TerminationBreakdownFields
+              idPrefix="t"
+              open={termOpen}
+              employeeId={tEmp ? Number(tEmp) : null}
+              isOwner={isOwner}
+              value={tBreakdown}
+              onChange={setTBreakdown}
+              excessDebtHandling={tExcessDebtHandling}
+              onExcessDebtHandlingChange={setTExcessDebtHandling}
+              excessDebtWaiverReason={tExcessDebtWaiverReason}
+              onExcessDebtWaiverReasonChange={setTExcessDebtWaiverReason}
+              earnedGrossFooter={
+                <>
                   {expectedWage != null && (
                     <div className={`text-[11px] rounded-md border p-2 leading-relaxed ${wageDiverged ? "border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)]" : "text-muted-foreground"}`}>
                       <span className="font-medium">سجلّ الحضور يقول {iqd(expectedWage)} د.ع</span>
@@ -990,71 +709,9 @@ export default function Promotions() {
                       />
                     </div>
                   )}
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="t-wage-reductions">تخفيضات الأجر المعتمدة (د.ع)</Label>
-                  <MoneyInput id="t-wage-reductions" value={tBreakdown.wageReductions} onChange={(value) => setTBreakdown((current) => ({ ...current, wageReductions: value }))} decimals={2} placeholder="0" />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="t-advance-recovery">استرداد السلفة من الأجر (د.ع)</Label>
-                  <MoneyInput id="t-advance-recovery" value={tBreakdown.advanceRecovery} onChange={(value) => setTBreakdown((current) => ({ ...current, advanceRecovery: value }))} decimals={2} placeholder="0" />
-                  {/* استعلامٌ ساقط كان يُعرَض «0 د.ع» — رقمٌ ملفَّق يوحي بلا سلفةٍ قائمة على
-                    * موظفٍ تُنهى خدمته، وحارسُ التجاوز (`advanceBalance.data &&`) معطَّلٌ معه
-                    * أصلاً ⇒ سلفةٌ لا تُسترَدّ. الفشل يُعلَن بدل أن يُلفَّق صفر. */}
-                  <div className="text-[11px] text-muted-foreground">
-                    الرصيد النشط:{" "}
-                    {advanceBalance.isLoading ? (
-                      ACTION_LABELS.loading
-                    ) : advanceBalance.isError ? (
-                      <span className="text-destructive">تعذّر جلب رصيد السلفة — أعد فتح النافذة قبل اعتماد أيّ استرداد.</span>
-                    ) : (
-                      `${iqd(advanceBalance.data?.balance ?? "0")} د.ع`
-                    )}
-                    ؛ يبقى غير المسترد ذمةً على الموظف.
-                  </div>
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="t-income-tax">ضريبة الدخل المعتمدة (د.ع)</Label>
-                  <MoneyInput id="t-income-tax" value={tBreakdown.incomeTax} onChange={(value) => setTBreakdown((current) => ({ ...current, incomeTax: value }))} decimals={2} placeholder="0" />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="t-ss-employee">حصة الموظف من الضمان (د.ع)</Label>
-                  <MoneyInput id="t-ss-employee" value={tBreakdown.employeeSocialSecurity} onChange={(value) => setTBreakdown((current) => ({ ...current, employeeSocialSecurity: value }))} decimals={2} placeholder="0" />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="t-ss-employer">حصة الشركة من الضمان (د.ع)</Label>
-                  <MoneyInput id="t-ss-employer" value={tBreakdown.employerSocialSecurity} onChange={(value) => setTBreakdown((current) => ({ ...current, employerSocialSecurity: value }))} decimals={2} placeholder="0" />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="t-leave">تعويض رصيد الإجازات (د.ع)</Label>
-                  <MoneyInput id="t-leave" value={tBreakdown.leaveCompensation} onChange={(value) => setTBreakdown((current) => ({ ...current, leaveCompensation: value }))} decimals={2} placeholder="0" />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="t-notice">تعويض مدة الإشعار (د.ع)</Label>
-                  <MoneyInput id="t-notice" value={tBreakdown.noticeCompensation} onChange={(value) => setTBreakdown((current) => ({ ...current, noticeCompensation: value }))} decimals={2} placeholder="0" />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="t-eos">استحقاق نهاية الخدمة المعتمد (د.ع)</Label>
-                  <MoneyInput id="t-eos" value={tBreakdown.eosBenefit} onChange={(value) => setTBreakdown((current) => ({ ...current, eosBenefit: value }))} decimals={2} placeholder="0" />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="t-other">مستحق آخر مصنّف (د.ع)</Label>
-                  <MoneyInput id="t-other" value={tBreakdown.otherSettlement} onChange={(value) => setTBreakdown((current) => ({ ...current, otherSettlement: value }))} decimals={2} placeholder="0" />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="t-other-label">تصنيف المستحق الآخر</Label>
-                  <Input id="t-other-label" value={tBreakdown.otherSettlementLabel} onChange={(event) => setTBreakdown((current) => ({ ...current, otherSettlementLabel: event.target.value }))} placeholder="مثال: مكافأة تعاقدية معتمدة" />
-                </div>
-              </div>
-              <div className="rounded-md border bg-background px-3 py-2 flex items-center justify-between gap-3">
-                <span className="text-xs text-muted-foreground">صافي الأجور بعد التخفيض والسلفة والضريبة وحصة الموظف</span>
-                <span className="tabular-nums font-semibold" dir="ltr">{iqd(tEarnedNet)}</span>
-              </div>
-              <div className="rounded-md bg-muted/60 px-3 py-2 flex items-center justify-between gap-3">
-                <Label htmlFor="t-settle">إجمالي التسوية المشتق</Label>
-                <MoneyInput id="t-settle" className="max-w-48 text-left font-semibold" value={tSettlement} onChange={() => undefined} decimals={2} disabled />
-              </div>
-            </div>
+                </>
+              }
+            />
             <div className="space-y-2 rounded-md border p-3">
               <div className="space-y-1">
                 <Label htmlFor="t-evidence">مرجع المراجعة البشرية ومصدر القيم</Label>
@@ -1065,18 +722,20 @@ export default function Promotions() {
                 <span>أقرّ بأن جميع القيم، بما فيها الأصفار، أُدخلت عمداً بعد مراجعة بشرية ولا تمثل احتساباً قانونياً تلقائياً.</span>
               </label>
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label htmlFor="t-payment-method">طريقة صرف التسوية بعد الاعتماد</Label>
-                <AppSelect id="t-payment-method" className="h-9" value={tPaymentMethod} onValueChange={(next) => setTPaymentMethod(next as typeof tPaymentMethod)}>
-                  {Object.entries(TERMINATION_PAYMENT_METHOD_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </AppSelect>
+            {tPositiveSettlement && (
+              <div className="rounded-md border p-3">
+                <EmployeePaymentRailFields
+                  idPrefix="t-payout"
+                  direction="OUT"
+                  branchId={selectedTermEmp?.branchId ?? null}
+                  amount={tSettlement}
+                  isOwner={isOwner}
+                  value={tPaymentRail}
+                  onChange={setTPaymentRail}
+                  disabled={createTerm.isPending}
+                />
               </div>
-              <div className="space-y-1">
-                <Label htmlFor="t-payment-reference">مرجع وسيلة الدفع</Label>
-                <Input id="t-payment-reference" value={tPaymentReference} onChange={(event) => setTPaymentReference(event.target.value)} disabled={tPaymentMethod === "CASH"} inputMode={tPaymentMethod === "CARD" ? "numeric" : undefined} maxLength={tPaymentMethod === "CARD" ? 4 : undefined} placeholder={tPaymentMethod === "CASH" ? "لا يلزم للدفع النقدي" : tPaymentMethod === "CARD" ? "آخر 4 أرقام" : "إلزامي قبل الحفظ"} />
-              </div>
-            </div>
+            )}
             <div className="space-y-1"><Label htmlFor="t-reason">السبب / ملاحظات</Label><Textarea id="t-reason" rows={2} value={tReason} onChange={(e) => setTReason(e.target.value)} /></div>
           </div>
           <DialogFooter>
@@ -1086,98 +745,15 @@ export default function Promotions() {
         </DialogContent>
       </Dialog>
 
-      {/* عكس الصرف مستقل عن عكس الاستحقاق: يُعاد المال أولاً ثم يُتاح عكس القيد. */}
-      <Dialog open={reverseTarget !== null} onOpenChange={(open) => { if (!open) { setReverseTarget(null); setReverseReason(""); } }}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{reverseTarget?.mode === "payment"
-              ? "عكس صرف تسوية نهاية الخدمة"
-              : reverseTarget?.mode === "reissue"
-                ? "إعادة إصدار طلب صرف التسوية"
-                : "عكس إثبات استحقاق نهاية الخدمة"}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs leading-5">
-              {reverseTarget?.mode === "payment"
-                ? `ستُسجّل إعادة المبلغ من «${reverseTarget.employeeName}» بإيصال قبض وقيد مستقل، ويُعاد فتح الالتزام قبل السماح بعكس الاستحقاق.`
-                : reverseTarget?.mode === "reissue"
-                  ? `سيُنشأ سند صرف جديد للالتزام المفتوح الخاص بـ«${reverseTarget.employeeName}». لا يُعاد إثبات الاستحقاق، وسيعتمده المالك تلقائياً.`
-                  : `سيُعكس قيد الاستحقاق الخاص بـ«${reverseTarget?.employeeName ?? "الموظف"}» بقيد مستقل مع إبقاء سجل إنهاء الخدمة؛ لا يُعاد تفعيل حساب الموظف تلقائياً.`}
-            </div>
-            {reverseTarget?.mode === "payment" && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <Label htmlFor="termination-reversal-method">طريقة إعادة المبلغ</Label>
-                  <AppSelect id="termination-reversal-method" className="h-9" value={reverseMethod} onValueChange={(next) => setReverseMethod(next as typeof reverseMethod)}>
-                    {TERMINATION_PAYMENT_METHODS.map((value) => <option key={value} value={value}>{terminationPaymentMethodLabel(value, "IN")}</option>)}
-                  </AppSelect>
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="termination-reversal-date">تاريخ إعادة المبلغ</Label>
-                  <Input id="termination-reversal-date" type="date" dir="ltr" value={reverseDate} onChange={(event) => setReverseDate(event.target.value)} />
-                </div>
-                <div className="space-y-1 sm:col-span-2">
-                  <Label htmlFor="termination-reversal-reference">مرجع وسيلة الدفع</Label>
-                  <Input id="termination-reversal-reference" value={reverseReference} onChange={(event) => setReverseReference(event.target.value)} disabled={reverseMethod === "CASH"} placeholder={reverseMethod === "CASH" ? "لا يلزم للإعادة النقدية" : "إلزامي"} />
-                </div>
-              </div>
-            )}
-            <div className="space-y-1">
-              <Label htmlFor="termination-reversal-reason">سبب العكس الموثق</Label>
-              <Textarea id="termination-reversal-reason" rows={3} value={reverseReason} onChange={(event) => setReverseReason(event.target.value)} placeholder="سبب واضح يظهر في الأثر التدقيقي" />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setReverseTarget(null)}>إلغاء</Button>
-            <Button variant={reverseTarget?.mode === "reissue" ? "default" : "destructive"} disabled={reversePayment.isPending || reverseRecognition.isPending || reissuePayment.isPending} onClick={submitReversal}>
-              {reversePayment.isPending || reverseRecognition.isPending || reissuePayment.isPending
-                ? "جارٍ التسجيل…"
-                : reverseTarget?.mode === "reissue" ? "إصدار طلب جديد" : "تسجيل العكس"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={rejectPromoTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setRejectPromoTarget(null);
-            setRejectPromoReason("");
-          }
-        }}
-      >
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>رفض طلب الترقية — {rejectPromoTarget?.employeeName}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-2 py-2">
-            <Label htmlFor="promo-reject-reason">سبب الرفض</Label>
-            <Textarea
-              id="promo-reject-reason"
-              rows={3}
-              value={rejectPromoReason}
-              onChange={(e) => setRejectPromoReason(e.target.value)}
-              placeholder="سبب واضح يُوثَّق في سجل الترقيات..."
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setRejectPromoTarget(null)}>
-              {ACTION_LABELS.cancel}
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={rejectPromo.isPending || !rejectPromoReason.trim()}
-              onClick={() => {
-                if (!rejectPromoTarget || !rejectPromoReason.trim()) return;
-                rejectPromo.mutate({ id: rejectPromoTarget.id, reason: rejectPromoReason.trim() });
-              }}
-            >
-              {rejectPromo.isPending ? ACTION_LABELS.saving : "تأكيد الرفض"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <TerminationReversalDialog
+        target={reverseTarget}
+        isOwner={isOwner}
+        isPending={reversePayment.isPending || reverseRecognition.isPending || reissuePayment.isPending}
+        onClose={() => setReverseTarget(null)}
+        onSubmitPaymentReturn={(payload) => reversePayment.mutate(payload)}
+        onSubmitRecognitionReversal={(payload) => reverseRecognition.mutate(payload)}
+        onSubmitReissue={(payload) => reissuePayment.mutate(payload)}
+      />
     </div>
   );
 }

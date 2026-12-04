@@ -22,6 +22,167 @@ import {
   resolvePenaltyDeductionCap,
 } from "./helpers";
 
+export type OpenTerminationPenaltySource = {
+  id: number;
+  employeeId: number;
+  decisionNumber: string;
+  decisionDate: string;
+  deductionAmount: Decimal;
+  waivedAmount: Decimal;
+  effectiveOriginal: Decimal;
+  remaining: Decimal;
+  priorWaivedById: number | null;
+  priorWaivedAt: Date | null;
+  priorWaiverReason: string | null;
+};
+
+async function readActiveTerminationPenaltyTotalsTx(
+  tx: Tx,
+  penaltyIds: number[],
+  lock = true,
+  excludeTerminationId?: number,
+): Promise<Map<number, { amount: Decimal; employeeByPenalty: Map<number, number> }>> {
+  const result = new Map<number, { amount: Decimal; employeeByPenalty: Map<number, number> }>();
+  if (!penaltyIds.length) return result;
+  const query = tx
+    .select({
+      id: payrollPenaltyAllocations.id,
+      penaltyId: payrollPenaltyAllocations.penaltyId,
+      terminationId: payrollPenaltyAllocations.terminationId,
+      direction: payrollPenaltyAllocations.direction,
+      reversalOfId: payrollPenaltyAllocations.reversalOfId,
+      amount: payrollPenaltyAllocations.amount,
+    })
+    .from(payrollPenaltyAllocations)
+    .where(
+      and(
+        inArray(payrollPenaltyAllocations.penaltyId, penaltyIds),
+        sql`${payrollPenaltyAllocations.terminationId} IS NOT NULL`,
+      ),
+    )
+    .orderBy(asc(payrollPenaltyAllocations.id));
+  const rows = lock ? await query.for("share") : await query;
+  const reversedIds = new Set(
+    rows
+      .filter((r) => r.direction === "REVERSE" && r.reversalOfId != null)
+      .map((r) => Number(r.reversalOfId)),
+  );
+  for (const row of rows) {
+    if (row.direction !== "APPLY") continue;
+    if (reversedIds.has(Number(row.id))) continue;
+    if (
+      excludeTerminationId != null &&
+      Number(row.terminationId) === Number(excludeTerminationId)
+    ) {
+      continue;
+    }
+    const pid = Number(row.penaltyId);
+    const cur = result.get(pid) ?? {
+      amount: new Decimal(0),
+      employeeByPenalty: new Map<number, number>(),
+    };
+    cur.amount = round2(cur.amount.plus(money(row.amount)));
+    result.set(pid, cur);
+  }
+  return result;
+}
+
+export async function readOpenPenaltiesForTerminationTx(
+  tx: Tx,
+  employeeId: number,
+  options?: { lock?: boolean; excludeTerminationId?: number },
+): Promise<OpenTerminationPenaltySource[]> {
+  const lock = options?.lock !== false;
+  const query = tx
+    .select()
+    .from(employeePenalties)
+    .where(
+      and(
+        eq(employeePenalties.employeeId, employeeId),
+        ne(employeePenalties.penaltyType, "SUSPENSION"),
+        inArray(employeePenalties.status, ["APPROVED", "APPLIED"]),
+        sql`${employeePenalties.deductionAmount} > 0`,
+      ),
+    )
+    .orderBy(asc(employeePenalties.decisionDate), asc(employeePenalties.id));
+  const sources = lock ? await query.for("update") : await query;
+  if (!sources.length) return [];
+  const penaltyIds = sources.map((s) => Number(s.id));
+  const payrollQuery = tx
+    .select({
+      penaltyId: payrollPenaltyAllocations.penaltyId,
+      runId: payrollPenaltyAllocations.runId,
+      itemId: payrollPenaltyAllocations.itemId,
+      revisionNo: payrollItems.revisionNo,
+      amount: payrollPenaltyAllocations.amount,
+      runStatus: payrollRuns.status,
+      obligationStatus: payrollObligations.status,
+    })
+    .from(payrollPenaltyAllocations)
+    .innerJoin(payrollRuns, eq(payrollPenaltyAllocations.runId, payrollRuns.id))
+    .innerJoin(payrollItems, eq(payrollPenaltyAllocations.itemId, payrollItems.id))
+    .leftJoin(
+      payrollObligations,
+      and(
+        eq(payrollObligations.itemId, payrollItems.id),
+        eq(payrollObligations.runId, payrollRuns.id),
+        eq(payrollObligations.revisionNo, payrollItems.revisionNo),
+        eq(payrollObligations.kind, "SALARY_NET"),
+      ),
+    )
+    .where(inArray(payrollPenaltyAllocations.penaltyId, penaltyIds))
+    .orderBy(asc(payrollPenaltyAllocations.id));
+  const payrollRows = lock ? await payrollQuery.for("share") : await payrollQuery;
+  const reversedItemKeys = await readReversedPenaltyItemKeysTx(
+    tx,
+    payrollRows.map((r) => Number(r.runId)),
+    lock,
+  );
+  const activeTermTotals = await readActiveTerminationPenaltyTotalsTx(
+    tx,
+    penaltyIds,
+    lock,
+    options?.excludeTerminationId,
+  );
+  return sources.flatMap((source) => {
+    const pid = Number(source.id);
+    const activePayroll = payrollRows
+      .filter(
+        (r) =>
+          Number(r.penaltyId) === pid &&
+          isPenaltyAllocationActive(r, reversedItemKeys),
+      )
+      .reduce((sum, r) => sum.plus(money(r.amount)), new Decimal(0));
+    const activeTerm = activeTermTotals.get(pid)?.amount ?? new Decimal(0);
+    const allocated = round2(activePayroll.plus(activeTerm));
+    const deductionAmount = round2(money(source.deductionAmount));
+    const waivedAmount = round2(money(source.waivedAmount ?? 0));
+    const effectiveOriginal = Decimal.max(
+      0,
+      round2(deductionAmount.minus(waivedAmount)),
+    );
+    const remaining = Decimal.max(
+      0,
+      round2(effectiveOriginal.minus(allocated)),
+    );
+    if (remaining.lte(0)) return [];
+    return [
+      {
+        id: pid,
+        employeeId: Number(source.employeeId),
+        decisionNumber: source.decisionNumber,
+        decisionDate: String(source.decisionDate),
+        deductionAmount,
+        waivedAmount,
+        effectiveOriginal,
+        remaining,
+        priorWaivedById: source.waivedById == null ? null : Number(source.waivedById),
+        priorWaivedAt: source.waivedAt ?? null,
+        priorWaiverReason: source.waiverReason ?? null,
+      },
+    ];
+  });
+}
 export type PenaltySource = {
   id: number;
   employeeId: number;
@@ -191,6 +352,11 @@ export async function readPenaltySourcesTx(
     allocations.map((allocation) => Number(allocation.runId)),
     lock,
   );
+  const activeTermTotals = await readActiveTerminationPenaltyTotalsTx(
+    tx,
+    sources.map((source) => Number(source.id)),
+    lock,
+  );
   return sources.flatMap((source) => {
     const allRows = allocations.filter((allocation) => Number(allocation.penaltyId) === Number(source.id));
     if (allRows.some((row) => !row.itemSnapshotComplete || Number(row.itemRunId) !== Number(row.runId) || Number(row.itemEmployeeId) !== Number(source.employeeId))) {
@@ -204,7 +370,12 @@ export async function readPenaltySourcesTx(
     }
     if (!(source.status === "APPROVED" && source.payrollRunId == null) &&
         !(source.status === "APPLIED" && hasCurrent && hasFuture)) return [];
-    const allocated = round2(rows.reduce((sum, row) => sum.plus(money(row.amount)), new Decimal(0)));
+    const termAllocated = activeTermTotals.get(Number(source.id))?.amount ?? new Decimal(0);
+    const allocated = round2(
+      rows
+        .reduce((sum, row) => sum.plus(money(row.amount)), new Decimal(0))
+        .plus(termAllocated),
+    );
     const original = Decimal.max(
       0,
       round2(money(source.amount).minus(money(source.waivedAmount ?? 0))),
@@ -359,6 +530,11 @@ export async function assertRunPenaltyAllocationsTx(tx: Tx, runId: number): Prom
       true,
     );
     const activeAll = all.filter((a) => isPenaltyAllocationActive(a, reversedItemKeys));
+    const activeTermTotals = await readActiveTerminationPenaltyTotalsTx(
+      tx,
+      penaltyIds,
+      true,
+    );
     for (const row of rows) {
       const effectiveSourceAmount = Decimal.max(
         0,
@@ -366,8 +542,13 @@ export async function assertRunPenaltyAllocationsTx(tx: Tx, runId: number): Prom
           money(row.sourceAmount).minus(money(row.sourceWaivedAmount ?? 0)),
         ),
       );
-      const total = activeAll.filter((a) => Number(a.penaltyId) === Number(row.allocation.penaltyId))
-        .reduce((sum, a) => sum.plus(money(a.amount)), new Decimal(0));
+      const termPaid = activeTermTotals.get(Number(row.allocation.penaltyId))?.amount ?? new Decimal(0);
+      const total = round2(
+        activeAll
+          .filter((a) => Number(a.penaltyId) === Number(row.allocation.penaltyId))
+          .reduce((sum, a) => sum.plus(money(a.amount)), new Decimal(0))
+          .plus(termPaid),
+      );
       if (total.gt(effectiveSourceAmount)) throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({
         what: "تعذّرت مطابقة استقطاع العقوبة", why: `تجاوزت تخصيصات القرار #${row.allocation.penaltyId} أصل المبلغ`,
         doThis: "راجع تخصيصات القرار قبل متابعة الرواتب",
@@ -609,6 +790,11 @@ export async function refreshPenaltyStatesTx(tx: Tx, penaltyIds: number[]): Prom
       }) });
     }
   }
+  const activeTermTotals = await readActiveTerminationPenaltyTotalsTx(
+    tx,
+    ids,
+    true,
+  );
   for (const source of sources) {
     if (source.status !== "APPROVED" && source.status !== "APPLIED") {
       throw new TRPCError({ code: "CONFLICT", message: appErrorMessage({ what: "تعذّرت تسوية العقوبة", why: `تغيّرت حالة العقوبة #${source.id} أثناء معالجة الرواتب`, doThis: "حدّث السجل وراجع القرار قبل إعادة المحاولة" }) });
@@ -628,7 +814,12 @@ export async function refreshPenaltyStatesTx(tx: Tx, penaltyIds: number[]): Prom
         (money(row.net).isZero() && zeroEvidence.has(Number(row.itemId)))
       );
     });
-    const paid = round2(settled.reduce((sum, row) => sum.plus(money(row.amount)), new Decimal(0)));
+    const termPaid = activeTermTotals.get(Number(source.id))?.amount ?? new Decimal(0);
+    const paid = round2(
+      settled
+        .reduce((sum, row) => sum.plus(money(row.amount)), new Decimal(0))
+        .plus(termPaid),
+    );
     const effectiveOriginal = Decimal.max(
       0,
       round2(
@@ -641,13 +832,17 @@ export async function refreshPenaltyStatesTx(tx: Tx, penaltyIds: number[]): Prom
       effectiveOriginal.isZero() &&
       paid.isZero() &&
       money(source.waivedAmount ?? 0).gt(0);
+    const lastSettledRunRow = settled[settled.length - 1];
     await tx.update(employeePenalties).set({
       status: complete
         ? "APPLIED"
         : fullyWaivedUnpaid
           ? "CANCELLED"
           : "APPROVED",
-      payrollRunId: complete ? Number(settled[settled.length - 1].runId) : null,
+      payrollRunId:
+        complete && lastSettledRunRow && termPaid.isZero()
+          ? Number(lastSettledRunRow.runId)
+          : null,
     }).where(eq(employeePenalties.id, Number(source.id)));
   }
 }

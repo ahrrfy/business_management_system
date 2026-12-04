@@ -395,7 +395,22 @@ export async function plSnapshot(
               WHERE pae_w.accountingEntryId = ae.id
             )
           THEN ABS(ae.amount)
+          WHEN ae.entryType = 'ADJUST'
+            AND ae.dedupeKey LIKE 'PAYROLL_RECEIVABLE_WAIVER_REV:%'
+            AND NOT EXISTS (
+              SELECT 1 FROM payrollAccountingEvents pae_w
+              WHERE pae_w.accountingEntryId = ae.id
+            )
+          THEN -ABS(ae.amount)
           ELSE 0 END), 0) AS CHAR) AS payrollReceivableWaiver,
+        CAST(COALESCE(SUM(CASE
+          WHEN ae.entryType = 'ADJUST'
+            AND (
+              ae.dedupeKey LIKE 'TERMINATION:ACCRUAL:%'
+              OR ae.dedupeKey LIKE 'TERMINATION:ACCRUAL_REVERSAL:%'
+            )
+          THEN ae.revenue
+          ELSE 0 END), 0) AS CHAR) AS eosOffsetNetRevenue,
         CAST(COALESCE(SUM(CASE
           WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'COMMISSION_CLAWBACK:%'
           THEN -ABS(ae.amount)
@@ -614,6 +629,9 @@ export async function plSnapshot(
   const custodyRecoveryNetRevenue = money(
     String(aeSummary.custodyRecoveryNetRevenue ?? "0"),
   );
+  const eosOffsetNetRevenue = money(
+    String(aeSummary.eosOffsetNetRevenue ?? "0"),
+  );
   const payrollReceivableWaiverAmt = money(
     String(aeSummary.payrollReceivableWaiver ?? "0"),
   );
@@ -681,6 +699,7 @@ export async function plSnapshot(
 
   const revenue = money(rc.revenue ?? 0)
     .plus(custodyRecoveryNetRevenue)
+    .plus(eosOffsetNetRevenue)
     .plus(voucherActivity.revenue)
     .plus(manualRevenue);
   const cogs = money(rc.cogs ?? 0)

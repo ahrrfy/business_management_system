@@ -1,10 +1,17 @@
+import Decimal from "decimal.js";
 import { D, round2 } from "@/lib/money";
 import { paymentMethodProse } from "@shared/terms";
+
+export type ExcessDebtHandlingMode =
+  | "KEEP_AS_CLAIMABLE_RECEIVABLE"
+  | "WRITE_OFF_WITH_WAIVER";
 
 export type TerminationSettlementBreakdown = {
   earnedGrossWages: string;
   wageReductions: string;
   advanceRecovery: string;
+  penaltyRecovery: string;
+  commissionClawbackRecovery: string;
   incomeTax: string;
   employeeSocialSecurity: string;
   employerSocialSecurity: string;
@@ -19,6 +26,8 @@ export const EMPTY_TERMINATION_SETTLEMENT: TerminationSettlementBreakdown = {
   earnedGrossWages: "",
   wageReductions: "",
   advanceRecovery: "",
+  penaltyRecovery: "",
+  commissionClawbackRecovery: "",
   incomeTax: "",
   employeeSocialSecurity: "",
   employerSocialSecurity: "",
@@ -29,21 +38,70 @@ export const EMPTY_TERMINATION_SETTLEMENT: TerminationSettlementBreakdown = {
   otherSettlementLabel: "",
 };
 
-export function terminationSettlementTotal(
+export function terminationEarnedNet(
   value: TerminationSettlementBreakdown,
 ): string {
-  const earnedNet = D(value.earnedGrossWages || 0)
-    .minus(D(value.wageReductions || 0))
-    .minus(D(value.advanceRecovery || 0))
-    .minus(D(value.incomeTax || 0))
-    .minus(D(value.employeeSocialSecurity || 0));
   return round2(
-    earnedNet
+    D(value.earnedGrossWages || 0)
+      .minus(D(value.wageReductions || 0))
+      .minus(D(value.incomeTax || 0))
+      .minus(D(value.employeeSocialSecurity || 0)),
+  ).toFixed(2);
+}
+
+export function terminationNetAbsorbableEntitlements(
+  value: TerminationSettlementBreakdown,
+): string {
+  return round2(
+    D(terminationEarnedNet(value))
       .plus(D(value.leaveCompensation || 0))
       .plus(D(value.noticeCompensation || 0))
       .plus(D(value.eosBenefit || 0))
       .plus(D(value.otherSettlement || 0)),
   ).toFixed(2);
+}
+
+export function terminationTotalOffsets(
+  value: TerminationSettlementBreakdown,
+): string {
+  return round2(
+    D(value.advanceRecovery || 0)
+      .plus(D(value.penaltyRecovery || 0))
+      .plus(D(value.commissionClawbackRecovery || 0)),
+  ).toFixed(2);
+}
+
+export function terminationSettlementTotal(
+  value: TerminationSettlementBreakdown,
+): string {
+  return round2(
+    D(terminationNetAbsorbableEntitlements(value)).minus(
+      D(terminationTotalOffsets(value)),
+    ),
+  ).toFixed(2);
+}
+
+export function computeFullOffsetDistribution(params: {
+  netAbsorbableEntitlements: string;
+  regularAdvanceBalance: string;
+  clawbackBalance: string;
+  openPenaltyBalance: string;
+}): {
+  advanceRecovery: string;
+  commissionClawbackRecovery: string;
+  penaltyRecovery: string;
+} {
+  let rem = Decimal.max(0, round2(D(params.netAbsorbableEntitlements || 0)));
+  const regAdv = Decimal.min(rem, Decimal.max(0, round2(D(params.regularAdvanceBalance || 0))));
+  rem = round2(rem.minus(regAdv));
+  const clawback = Decimal.min(rem, Decimal.max(0, round2(D(params.clawbackBalance || 0))));
+  rem = round2(rem.minus(clawback));
+  const penalty = Decimal.min(rem, Decimal.max(0, round2(D(params.openPenaltyBalance || 0))));
+  return {
+    advanceRecovery: regAdv.gt(0) ? regAdv.toFixed(2) : "",
+    commissionClawbackRecovery: clawback.gt(0) ? clawback.toFixed(2) : "",
+    penaltyRecovery: penalty.gt(0) ? penalty.toFixed(2) : "",
+  };
 }
 
 export function validateTerminationSettlement(
@@ -53,6 +111,8 @@ export function validateTerminationSettlement(
     ["إجمالي الأجور المكتسبة", value.earnedGrossWages],
     ["تخفيضات الأجر", value.wageReductions],
     ["استرداد السلفة", value.advanceRecovery],
+    ["استرداد العقوبات المعتمدة", value.penaltyRecovery],
+    ["استرداد العمولات المستردة", value.commissionClawbackRecovery],
     ["ضريبة الدخل", value.incomeTax],
     ["حصة الموظف من الضمان", value.employeeSocialSecurity],
     ["حصة الشركة من الضمان", value.employerSocialSecurity],
@@ -67,30 +127,18 @@ export function validateTerminationSettlement(
       return `${label}: أدخل مبلغاً غير سالب بمنزلتين عشريتين كحد أقصى.`;
     }
   }
-  const earnedNet = D(value.earnedGrossWages || 0)
-    .minus(D(value.wageReductions || 0))
-    .minus(D(value.advanceRecovery || 0))
-    .minus(D(value.incomeTax || 0))
-    .minus(D(value.employeeSocialSecurity || 0));
+  const earnedNet = D(terminationEarnedNet(value));
   if (earnedNet.isNegative()) {
     return "صافي الأجور المكتسبة لا يجوز أن يكون سالباً.";
+  }
+  const totalSettlement = D(terminationSettlementTotal(value));
+  if (totalSettlement.isNegative()) {
+    return "إجمالي مقاصة السلف والعقوبات والعمولات يتجاوز إجمالي المستحقات القابلة للمقاصة.";
   }
   if (D(value.otherSettlement || 0).gt(0) && !value.otherSettlementLabel.trim()) {
     return "تصنيف المستحق الآخر إلزامي عندما تكون له قيمة.";
   }
   return null;
-}
-
-export function terminationEarnedNet(
-  value: TerminationSettlementBreakdown,
-): string {
-  return round2(
-    D(value.earnedGrossWages || 0)
-      .minus(D(value.wageReductions || 0))
-      .minus(D(value.advanceRecovery || 0))
-      .minus(D(value.incomeTax || 0))
-      .minus(D(value.employeeSocialSecurity || 0)),
-  ).toFixed(2);
 }
 
 export const TERMINATION_PAYMENT_METHODS = ["CASH", "CARD", "TRANSFER", "WALLET"] as const;

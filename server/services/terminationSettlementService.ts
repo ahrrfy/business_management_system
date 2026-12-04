@@ -1,20 +1,26 @@
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
+import { appErrorMessage } from "@shared/errors";
 import { fullEmployeeName } from "@shared/hr";
 import {
+  accountingEntries,
+  auditLogs,
   employeeAdvances,
+  employeePenalties,
   employeeTerminations,
   employees,
   payrollAccountingEvents,
   payrollObligationAllocations,
   payrollObligations,
+  payrollPenaltyAllocations,
   receipts,
   terminationAdvanceAllocations,
   users,
 } from "../../drizzle/schema";
 import type { Tx } from "../db";
 import { extractInsertId } from "../lib/insertId";
+import { logAuditTx } from "./auditService";
 import { baghdadToday } from "./businessDay";
 import {
   createPostingIntent,
@@ -23,24 +29,42 @@ import {
   type AccountRole,
   type PostingSourceComponents,
 } from "./accounting/postingEngine";
+import { resolveEmployeeMoneyRailTx } from "./hr/employeeMoneyRail";
+import { calculateLeaveEncashment } from "./leaveService";
+import { postEntry } from "./ledgerService";
 import { money, round2, toDbMoney } from "./money";
 import {
   payrollSettlementPosting,
   postPayrollAccountingEvent,
 } from "./payroll/accounting";
 import { payrollHash } from "./payroll/helpers";
+import {
+  readOpenPenaltiesForTerminationTx,
+  refreshPenaltyStatesTx,
+} from "./payroll/penaltyAllocations";
 import type { PayrollPaymentMethod } from "./payroll/types";
 import { assertPeriodOpen } from "./periodLockService";
+import { lockBranchMonthCloseGate } from "./reports/monthCloseGate";
+import { openShiftIdTx } from "./shiftService";
 import { withTx, type Actor } from "./tx";
 import { createSystemPaymentRequestTx } from "./voucher/create";
-import { lockMaterializedCashReceiptSourceForWrite } from "./cash/cashAvailability";
+import {
+  lockCashSourceForUpdate,
+  type LockedCashSource,
+} from "./cash/cashAvailability";
 
 type TerminationActor = Omit<Actor, "branchId"> & { branchId: number | null };
+
+export type ExcessDebtHandling =
+  | "KEEP_AS_CLAIMABLE_RECEIVABLE"
+  | "WRITE_OFF_WITH_WAIVER";
 
 export interface TerminationBreakdownInput {
   earnedGrossWages?: string | null;
   wageReductions?: string | null;
   advanceRecovery?: string | null;
+  penaltyRecovery?: string | null;
+  commissionClawbackRecovery?: string | null;
   incomeTax?: string | null;
   employeeSocialSecurity?: string | null;
   employerSocialSecurity?: string | null;
@@ -55,6 +79,8 @@ export interface TerminationBreakdown {
   earnedGrossWages: Decimal;
   wageReductions: Decimal;
   advanceRecovery: Decimal;
+  penaltyRecovery: Decimal;
+  commissionClawbackRecovery: Decimal;
   incomeTax: Decimal;
   employeeSocialSecurity: Decimal;
   employerSocialSecurity: Decimal;
@@ -65,6 +91,8 @@ export interface TerminationBreakdown {
   otherSettlement: Decimal;
   otherSettlementLabel: string | null;
   shortTermExpense: Decimal;
+  netAbsorbableEntitlements: Decimal;
+  totalOffsets: Decimal;
   total: Decimal;
 }
 
@@ -73,7 +101,11 @@ function explicitAmount(value: string | null | undefined, label: string): Decima
   if (!raw.isFinite() || raw.isNegative() || !raw.eq(round2(raw))) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: `${label}: المبلغ يجب أن يكون غير سالب وبمنزلتين عشريتين كحد أقصى.`,
+      message: appErrorMessage({
+        what: `${label}: المبلغ غير صالح`,
+        why: `${label}: المبلغ يجب أن يكون غير سالب وبمنزلتين عشريتين كحد أقصى.`,
+        doThis: "أدخل مبلغاً غير سالب بمنزلتين عشريتين كحد أقصى ثم أعد المحاولة",
+      }),
     });
   }
   return round2(raw);
@@ -89,6 +121,14 @@ export function normalizeTerminationBreakdown(
   );
   const wageReductions = explicitAmount(input.wageReductions, "تخفيضات الأجر");
   const advanceRecovery = explicitAmount(input.advanceRecovery, "استرداد السلفة");
+  const penaltyRecovery = explicitAmount(
+    input.penaltyRecovery,
+    "استرداد العقوبات",
+  );
+  const commissionClawbackRecovery = explicitAmount(
+    input.commissionClawbackRecovery,
+    "استرداد العمولات السالبة",
+  );
   const incomeTax = explicitAmount(input.incomeTax, "ضريبة الدخل");
   const employeeSocialSecurity = explicitAmount(
     input.employeeSocialSecurity,
@@ -112,23 +152,55 @@ export function normalizeTerminationBreakdown(
   if (otherSettlement.gt(0) && !otherSettlementLabel) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: "تصنيف المستحق الآخر إلزامي عندما تكون له قيمة.",
+      message: appErrorMessage({
+        what: "تصنيف المستحق الآخر مطلوب",
+        why: "تصنيف المستحق الآخر إلزامي عندما تكون له قيمة.",
+        doThis: "أدخل وصفاً واضحاً لتصنيف المستحق الآخر ثم أعد المحاولة",
+      }),
     });
   }
-  const earnedNetWages = round2(
+  const earnedWagesAfterStatutory = round2(
     earnedGrossWages
       .minus(wageReductions)
-      .minus(advanceRecovery)
       .minus(incomeTax)
       .minus(employeeSocialSecurity),
   );
-  if (earnedNetWages.isNegative()) {
+  if (earnedWagesAfterStatutory.isNegative()) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message:
-        "صافي الأجور المكتسبة لا يجوز أن يكون سالباً؛ راجع التخفيضات والسلفة والضريبة والضمان المدخلة.",
+      message: appErrorMessage({
+        what: "صافي الأجور المكتسبة سالب",
+        why: "صافي الأجور المكتسبة لا يجوز أن يكون سالباً؛ راجع التخفيضات والسلفة والضريبة والضمان المدخلة.",
+        doThis: "خفّض التخفيضات أو الضريبة أو الضمان بحيث لا تتجاوز إجمالي الأجور المكتسبة",
+      }),
     });
   }
+  const netAbsorbableEntitlements = round2(
+    earnedWagesAfterStatutory
+      .plus(leaveCompensation)
+      .plus(noticeCompensation)
+      .plus(eosBenefit)
+      .plus(otherSettlement),
+  );
+  const totalOffsets = round2(
+    advanceRecovery.plus(penaltyRecovery).plus(commissionClawbackRecovery),
+  );
+  if (totalOffsets.gt(netAbsorbableEntitlements)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "إجمالي الاستقطاعات يتجاوز مستحقات المخالصة",
+        why:
+          "صافي الأجور المكتسبة لا يجوز أن يكون سالباً؛ مجموع استرداد السلفة والعقوبات والعمولات يتجاوز إجمالي المستحقات القابلة للمقاصة.",
+        doThis:
+          "اجعل مجموع الاستردادات لا يتجاوز صافي المستحقات، وحدد معالجة فائض الدين عند تجاوز الديون للمستحقات",
+      }),
+    });
+  }
+  const earnedNetWages = Decimal.max(
+    0,
+    round2(earnedWagesAfterStatutory.minus(totalOffsets)),
+  );
   const shortTermExpense = round2(
     earnedGrossWages
       .minus(wageReductions)
@@ -140,6 +212,8 @@ export function normalizeTerminationBreakdown(
     earnedGrossWages,
     wageReductions,
     advanceRecovery,
+    penaltyRecovery,
+    commissionClawbackRecovery,
     incomeTax,
     employeeSocialSecurity,
     employerSocialSecurity,
@@ -150,13 +224,9 @@ export function normalizeTerminationBreakdown(
     otherSettlement,
     otherSettlementLabel,
     shortTermExpense,
-    total: round2(
-      earnedNetWages
-        .plus(leaveCompensation)
-        .plus(noticeCompensation)
-        .plus(otherSettlement)
-        .plus(eosBenefit),
-    ),
+    netAbsorbableEntitlements,
+    totalOffsets,
+    total: round2(netAbsorbableEntitlements.minus(totalOffsets)),
   };
 }
 
@@ -204,6 +274,7 @@ function roleComponents(
 
 function terminationRecognitionPosting(input: {
   shortTermExpense: Decimal;
+  nonAdvanceOffset?: Decimal;
   localAdvanceRecovery: Decimal;
   transferredAdvanceRecovery: Decimal;
   incomeTax: Decimal;
@@ -216,11 +287,18 @@ function terminationRecognitionPosting(input: {
   provisionRelease: Decimal;
   reverse?: boolean;
 }) {
+  const nonAdvanceOffset = round2(input.nonAdvanceOffset ?? 0);
+  const salariesDebit = round2(
+    Decimal.max(0, input.shortTermExpense.minus(nonAdvanceOffset)),
+  );
+  const excessOffsetRevenue = round2(
+    Decimal.max(0, nonAdvanceOffset.minus(input.shortTermExpense)),
+  );
   const netTransferredClearing = round2(
     input.transferredProvision.minus(input.transferredAdvanceRecovery),
   );
   const normalDebits: Partial<Record<AccountRole, Decimal>> = {
-    SALARIES: input.shortTermExpense,
+    SALARIES: salariesDebit,
     SOCIAL_SECURITY_EXPENSE: input.employerSocialSecurity,
     EOS_PROVISION: input.localProvision,
     EOS_EXPENSE: input.provisionShortfall,
@@ -235,6 +313,7 @@ function terminationRecognitionPosting(input: {
     ),
     EOS_EXPENSE: input.provisionRelease,
     INTERBRANCH_CLEARING: Decimal.max(netTransferredClearing.neg(), 0),
+    OTHER_REVENUE: excessOffsetRevenue,
   };
   const debits = input.reverse ? normalCredits : normalDebits;
   const credits = input.reverse ? normalDebits : normalCredits;
@@ -251,16 +330,16 @@ function terminationRecognitionPosting(input: {
     ? "ADJUST_EOS_SETTLEMENT_REVERSAL"
     : "ADJUST_EOS_SETTLEMENT";
   const expenseImpact = round2(
-    input.shortTermExpense
+    salariesDebit
       .plus(input.employerSocialSecurity)
       .plus(input.provisionShortfall)
       .minus(input.provisionRelease),
   );
   return {
     // Simplified P&L reports sum accountingEntries.amount for payroll accrual
-    // events. The payable total lives in the obligation; only the new expense
-    // (or released prior expense) belongs in this field.
+    // events and accountingEntries.revenue for OTHER_REVENUE excess offsets.
     amount: input.reverse ? expenseImpact.neg() : expenseImpact,
+    revenue: input.reverse ? excessOffsetRevenue.neg() : excessOffsetRevenue,
     source,
     intent: createPostingIntent(profile, "ADJUST", lines, source),
   } as const;
@@ -322,6 +401,51 @@ function terminationProvisionTransferPosting(amount: Decimal, reverse = false) {
   } as const;
 }
 
+export async function isCommissionClawbackAdvanceMapTx(
+  tx: Tx,
+  advances: Array<{
+    id: number;
+    sourceType: string;
+    sourceEntryId: number | null;
+    note: string | null;
+  }>,
+): Promise<Set<number>> {
+  const sourceEntryIds = Array.from(
+    new Set(
+      advances
+        .map((a) => (a.sourceEntryId != null ? Number(a.sourceEntryId) : null))
+        .filter((id): id is number => id != null && id > 0),
+    ),
+  );
+  const entries =
+    sourceEntryIds.length > 0
+      ? await tx
+          .select({
+            id: accountingEntries.id,
+            dedupeKey: accountingEntries.dedupeKey,
+          })
+          .from(accountingEntries)
+          .where(inArray(accountingEntries.id, sourceEntryIds))
+      : [];
+  const clawbackEntryIds = new Set(
+    entries
+      .filter((e) => e.dedupeKey?.startsWith("COMMISSION_CLAWBACK:") ?? false)
+      .map((e) => Number(e.id)),
+  );
+  const result = new Set<number>();
+  for (const adv of advances) {
+    if (
+      adv.sourceType === "OTHER_DEDUCTION" &&
+      ((adv.sourceEntryId != null &&
+        clawbackEntryIds.has(Number(adv.sourceEntryId))) ||
+        Boolean(adv.note?.includes("COMMISSION_CLAWBACK")))
+    ) {
+      result.add(Number(adv.id));
+    }
+  }
+  return result;
+}
+
 export async function recognizeTerminationSettlementTx(
   tx: Tx,
   input: {
@@ -334,6 +458,10 @@ export async function recognizeTerminationSettlementTx(
     zeroAmountsAttested: boolean;
     actorUserId: number;
     recognizedAt: Date;
+    excessDebtHandling?: ExcessDebtHandling | null;
+    excessDebtWaiverReason?: string | null;
+    actorIsOwner?: boolean;
+    skipAutoCreatedAdvanceIds?: number[];
   },
 ): Promise<{
   obligationId: number | null;
@@ -343,6 +471,9 @@ export async function recognizeTerminationSettlementTx(
   provisionConsumed: string;
   provisionReleased: string;
   expenseRecognized: string;
+  excessDebtHandling: ExcessDebtHandling | null;
+  excessDebtWaivedAmount: string;
+  deductedLeaveDays: string;
 }> {
   const duplicate = await tx
     .select({ id: payrollAccountingEvents.id })
@@ -381,41 +512,205 @@ export async function recognizeTerminationSettlementTx(
     )
     .orderBy(asc(employeeAdvances.id))
     .for("update");
+  const clawbackAdvanceIds = await isCommissionClawbackAdvanceMapTx(
+    tx,
+    activeAdvances,
+  );
+  const openPenalties = await readOpenPenaltiesForTerminationTx(
+    tx,
+    input.employeeId,
+    { lock: true, excludeTerminationId: input.terminationId },
+  );
+
   const activeAdvanceBalance = round2(
     activeAdvances.reduce(
       (sum, advance) => sum.plus(money(advance.remaining)),
       money(0),
     ),
   );
-  if (input.breakdown.advanceRecovery.gt(activeAdvanceBalance)) {
+  const openPenaltyBalance = round2(
+    openPenalties.reduce((sum, pen) => sum.plus(pen.remaining), money(0)),
+  );
+  const skipAdvanceIdSet = new Set(
+    (input.skipAutoCreatedAdvanceIds ?? []).map(Number),
+  );
+  const classifiedAdvances = activeAdvances.filter(
+    (adv) =>
+      adv.sourceType !== "LEGACY_UNCLASSIFIED" &&
+      !skipAdvanceIdSet.has(Number(adv.id)),
+  );
+  const classifiedAdvanceBalance = round2(
+    classifiedAdvances.reduce(
+      (sum, adv) => sum.plus(money(adv.remaining)),
+      money(0),
+    ),
+  );
+  const totalClassifiedDebts = round2(
+    classifiedAdvanceBalance.plus(openPenaltyBalance),
+  );
+
+  let effectiveExcessHandling: ExcessDebtHandling | null =
+    input.excessDebtHandling ?? null;
+  const waiverReason = input.excessDebtWaiverReason?.trim() || null;
+
+  if (
+    effectiveExcessHandling != null ||
+    totalClassifiedDebts.gt(input.breakdown.netAbsorbableEntitlements)
+  ) {
+    if (input.actorIsOwner === false) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تجاوز الديون لإجمالي مستحقات المخالصة يتطلب مالكاً نشطاً",
+          why: "معالجة فائض ديون الموظف فوق إجمالي مستحقات نهاية الخدمة (إبقاء ذمة أو إعفاء) محصورة بمالك النظام النشط",
+          doThis: "اطلب من مالك النظام النشط تحديد قرار معالجة فائض الدين واعتماد المخالصة",
+        }),
+      });
+    }
+    if (totalClassifiedDebts.gt(input.breakdown.netAbsorbableEntitlements)) {
+      if (
+        effectiveExcessHandling !== "KEEP_AS_CLAIMABLE_RECEIVABLE" &&
+        effectiveExcessHandling !== "WRITE_OFF_WITH_WAIVER"
+      ) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "يلزم قرار المالك لمعالجة فائض ديون الموظف",
+            why: `إجمالي السلف والعقوبات المفتوحة (${toDbMoney(totalClassifiedDebts)} د.ع) يتجاوز صافي مستحقات المخالصة (${toDbMoney(input.breakdown.netAbsorbableEntitlements)} د.ع)`,
+            doThis: "اختر إبقاء المتبقي ذمة قابلة للمطالبة أو إعفاءه بقرار موثق من المالك",
+          }),
+        });
+      }
+      if (input.breakdown.total.gt(0)) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "يجب استيعاب كامل المستحقات قبل معالجة فائض الدين",
+            why: "لا يجوز صرف مبلغ نقدي لموظف تتجاوز ديونه إجمالي مستحقات المخالصة (صافي التسوية يجب أن يساوي 0.00 د.ع)",
+            doThis: "استوعب 100% من مستحقات المخالصة في خانات الاسترداد بحيث يصبح صافي التسوية صفراً",
+          }),
+        });
+      }
+    }
+    if (
+      effectiveExcessHandling === "WRITE_OFF_WITH_WAIVER" &&
+      (!waiverReason || waiverReason.length < 5)
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: appErrorMessage({
+          what: "سبب إعفاء فائض الدين مطلوب",
+          why: "إعفاء الرصيد المتبقي من السلف أو العقوبات يتطلب سبباً موثقاً لا يقل عن 5 أحرف",
+          doThis: "أدخل سبب الإعفاء التفصيلي (5 أحرف فأكثر) ثم أعد المحاولة",
+        }),
+      });
+    }
+  } else if (
+    skipAdvanceIdSet.size > 0 &&
+    activeAdvanceBalance.plus(openPenaltyBalance).gt(input.breakdown.netAbsorbableEntitlements)
+  ) {
+    effectiveExcessHandling = "KEEP_AS_CLAIMABLE_RECEIVABLE";
+  }
+
+  // Allocate commissionClawbackRecovery against COMMISSION_CLAWBACK employeeAdvances first;
+  // any un-materialized remainder behaves like penaltyRecovery (expense reduction / OTHER_REVENUE).
+  const remainingByAdvanceId = new Map(
+    activeAdvances.map((adv) => [Number(adv.id), money(adv.remaining)]),
+  );
+  const appliedByAdvanceId = new Map<number, Decimal>();
+  let unplannedClawback = input.breakdown.commissionClawbackRecovery;
+  let advanceBackedClawback = money(0);
+  for (const advance of activeAdvances) {
+    if (unplannedClawback.lte(0)) break;
+    if (!clawbackAdvanceIds.has(Number(advance.id))) continue;
+    const avail = remainingByAdvanceId.get(Number(advance.id)) ?? money(0);
+    const amount = round2(Decimal.min(avail, unplannedClawback));
+    if (amount.lte(0)) continue;
+    appliedByAdvanceId.set(
+      Number(advance.id),
+      round2((appliedByAdvanceId.get(Number(advance.id)) ?? money(0)).plus(amount)),
+    );
+    remainingByAdvanceId.set(Number(advance.id), round2(avail.minus(amount)));
+    advanceBackedClawback = round2(advanceBackedClawback.plus(amount));
+    unplannedClawback = round2(unplannedClawback.minus(amount));
+  }
+  const unmaterializedClawback = round2(unplannedClawback);
+
+  let unplannedAdvanceRecovery = input.breakdown.advanceRecovery;
+  const orderedForRegular = [
+    ...activeAdvances.filter((a) => !clawbackAdvanceIds.has(Number(a.id))),
+    ...activeAdvances.filter((a) => clawbackAdvanceIds.has(Number(a.id))),
+  ];
+  for (const advance of orderedForRegular) {
+    if (unplannedAdvanceRecovery.lte(0)) break;
+    const avail = remainingByAdvanceId.get(Number(advance.id)) ?? money(0);
+    const amount = round2(Decimal.min(avail, unplannedAdvanceRecovery));
+    if (amount.lte(0)) continue;
+    appliedByAdvanceId.set(
+      Number(advance.id),
+      round2((appliedByAdvanceId.get(Number(advance.id)) ?? money(0)).plus(amount)),
+    );
+    remainingByAdvanceId.set(Number(advance.id), round2(avail.minus(amount)));
+    unplannedAdvanceRecovery = round2(unplannedAdvanceRecovery.minus(amount));
+  }
+  if (unplannedAdvanceRecovery.gt(0)) {
     throw new TRPCError({
       code: "CONFLICT",
       message:
         "مبلغ استرداد السلفة في التسوية يتجاوز الرصيد النشط المقفل للموظف.",
     });
   }
+
   const advanceApplicationPlan: Array<{
     advance: (typeof activeAdvances)[number];
     amount: Decimal;
-  }> = [];
-  let unplannedAdvanceRecovery = input.breakdown.advanceRecovery;
-  for (const advance of activeAdvances) {
-    if (unplannedAdvanceRecovery.lte(0)) break;
-    const amount = round2(
-      Decimal.min(money(advance.remaining), unplannedAdvanceRecovery),
-    );
-    if (amount.lte(0)) continue;
-    advanceApplicationPlan.push({ advance, amount });
-    unplannedAdvanceRecovery = round2(
-      unplannedAdvanceRecovery.minus(amount),
-    );
-  }
-  if (unplannedAdvanceRecovery.gt(0)) {
+  }> = activeAdvances
+    .map((advance) => ({
+      advance,
+      amount: appliedByAdvanceId.get(Number(advance.id)) ?? money(0),
+    }))
+    .filter((entry) => entry.amount.gt(0));
+
+  if (input.breakdown.penaltyRecovery.gt(openPenaltyBalance)) {
     throw new TRPCError({
       code: "CONFLICT",
-      message: "تعذر تخطيط كامل استرداد السلفة على الأرصدة المقفلة.",
+      message: appErrorMessage({
+        what: "استرداد العقوبات يتجاوز الرصيد المعتمد المتبقي",
+        why: `مبلغ استرداد العقوبات (${toDbMoney(input.breakdown.penaltyRecovery)} د.ع) يتجاوز رصيد العقوبات المعتمدة المتبقي للموظف (${toDbMoney(openPenaltyBalance)} د.ع)`,
+        doThis: "راجع قرارات العقوبات المعتمدة للموظف وعدّل مبلغ استرداد العقوبات",
+      }),
     });
   }
+  const penaltyApplicationPlan: Array<{
+    penalty: (typeof openPenalties)[number];
+    amount: Decimal;
+  }> = [];
+  let unplannedPenaltyRecovery = input.breakdown.penaltyRecovery;
+  for (const penalty of openPenalties) {
+    if (unplannedPenaltyRecovery.lte(0)) break;
+    const amount = round2(Decimal.min(penalty.remaining, unplannedPenaltyRecovery));
+    if (amount.lte(0)) continue;
+    penaltyApplicationPlan.push({ penalty, amount });
+    unplannedPenaltyRecovery = round2(unplannedPenaltyRecovery.minus(amount));
+  }
+  if (unplannedPenaltyRecovery.gt(0)) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: appErrorMessage({
+        what: "تعذّر تخطيط استرداد العقوبات",
+        why: "تعذّر توزيع كامل مبلغ استرداد العقوبات على القرارات المقفلة",
+        doThis: "حدّث الشاشة وأعد المحاولة",
+      }),
+    });
+  }
+
+  const totalAdvanceAssetRecovery = round2(
+    input.breakdown.advanceRecovery.plus(advanceBackedClawback),
+  );
+  const nonAdvanceOffset = round2(
+    input.breakdown.penaltyRecovery.plus(unmaterializedClawback),
+  );
+
   const advanceRecoveryByBranch = new Map<
     number,
     typeof advanceApplicationPlan
@@ -445,11 +740,41 @@ export async function recognizeTerminationSettlementTx(
     advanceRecoveryByBranch.get(input.branchId),
   );
   const transferredAdvanceRecovery = round2(
-    input.breakdown.advanceRecovery.minus(localAdvanceRecovery),
+    totalAdvanceAssetRecovery.minus(localAdvanceRecovery),
   );
-  const remainingAdvanceAtRecognition = round2(
-    activeAdvanceBalance.minus(input.breakdown.advanceRecovery),
+  let remainingAdvanceAtRecognition = round2(
+    activeAdvanceBalance.minus(totalAdvanceAssetRecovery),
   );
+
+  const [empLeaveRow] = await tx
+    .select({
+      annualLeaveBalance: employees.annualLeaveBalance,
+      payType: employees.payType,
+      salary: employees.salary,
+      allowances: employees.allowances,
+      dayRates: employees.dayRates,
+      workSchedule: employees.workSchedule,
+    })
+    .from(employees)
+    .where(eq(employees.id, input.employeeId))
+    .limit(1);
+  let deductedLeaveDays = new Decimal(0);
+  if (empLeaveRow && input.breakdown.leaveCompensation.gt(0)) {
+    const availableLeaveDays = new Decimal(
+      empLeaveRow.annualLeaveBalance ?? 0,
+    ).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    if (availableLeaveDays.gt(0)) {
+      const leaveCalc = calculateLeaveEncashment(empLeaveRow);
+      deductedLeaveDays = leaveCalc.dailyWage.gt(0)
+        ? Decimal.min(
+            availableLeaveDays,
+            input.breakdown.leaveCompensation
+              .div(leaveCalc.dailyWage)
+              .toDecimalPlaces(2, Decimal.ROUND_HALF_UP),
+          )
+        : availableLeaveDays;
+    }
+  }
 
   const eosObligations = await tx
     .select()
@@ -503,7 +828,7 @@ export async function recognizeTerminationSettlementTx(
   const localProvision = branchAmount(provisionByBranch.get(input.branchId));
   const transferredProvision = round2(provisionAvailable.minus(localProvision));
   const canonical = {
-    version: 2,
+    version: 3,
     basis: "EXPLICIT_HUMAN_APPROVED_GROSS_TO_NET",
     terminationId: input.terminationId,
     employeeId: input.employeeId,
@@ -512,6 +837,11 @@ export async function recognizeTerminationSettlementTx(
     earnedGrossWages: input.breakdown.earnedGrossWages.toFixed(2),
     wageReductions: input.breakdown.wageReductions.toFixed(2),
     advanceRecovery: input.breakdown.advanceRecovery.toFixed(2),
+    penaltyRecovery: input.breakdown.penaltyRecovery.toFixed(2),
+    commissionClawbackRecovery:
+      input.breakdown.commissionClawbackRecovery.toFixed(2),
+    advanceBackedClawback: advanceBackedClawback.toFixed(2),
+    nonAdvanceOffset: nonAdvanceOffset.toFixed(2),
     incomeTax: input.breakdown.incomeTax.toFixed(2),
     employeeSocialSecurity:
       input.breakdown.employeeSocialSecurity.toFixed(2),
@@ -519,6 +849,7 @@ export async function recognizeTerminationSettlementTx(
       input.breakdown.employerSocialSecurity.toFixed(2),
     earnedNetWages: input.breakdown.earnedNetWages.toFixed(2),
     leaveCompensation: input.breakdown.leaveCompensation.toFixed(2),
+    deductedLeaveDays: deductedLeaveDays.toFixed(2),
     noticeCompensation: input.breakdown.noticeCompensation.toFixed(2),
     eosBenefit: input.breakdown.eosBenefit.toFixed(2),
     otherSettlement: input.breakdown.otherSettlement.toFixed(2),
@@ -534,9 +865,15 @@ export async function recognizeTerminationSettlementTx(
     remainingAdvanceAtRecognition: remainingAdvanceAtRecognition.toFixed(2),
     localAdvanceRecovery: localAdvanceRecovery.toFixed(2),
     transferredAdvanceRecovery: transferredAdvanceRecovery.toFixed(2),
+    excessDebtHandling: effectiveExcessHandling,
     advanceSources: advanceApplicationPlan.map(({ advance, amount }) => ({
       id: Number(advance.id),
       sourceBranchId: Number(advance.branchId),
+      amount: amount.toFixed(2),
+    })),
+    penaltySources: penaltyApplicationPlan.map(({ penalty, amount }) => ({
+      id: penalty.id,
+      decisionNumber: penalty.decisionNumber,
       amount: amount.toFixed(2),
     })),
     provisionSources: eosObligations.map((row) => ({
@@ -590,10 +927,12 @@ export async function recognizeTerminationSettlementTx(
   const hasRecognitionEffect =
     input.breakdown.shortTermExpense.gt(0) ||
     input.breakdown.employerSocialSecurity.gt(0) ||
-    input.breakdown.advanceRecovery.gt(0) ||
+    totalAdvanceAssetRecovery.gt(0) ||
+    nonAdvanceOffset.gt(0) ||
     input.breakdown.incomeTax.gt(0) ||
     input.breakdown.employeeSocialSecurity.gt(0) ||
     input.breakdown.total.gt(0) ||
+    input.breakdown.eosBenefit.gt(0) ||
     provisionAvailable.gt(0);
   if (hasRecognitionEffect) {
     // Clear each historical branch's provision in that same branch and move
@@ -698,6 +1037,7 @@ export async function recognizeTerminationSettlementTx(
     }
     const posting = terminationRecognitionPosting({
       shortTermExpense: input.breakdown.shortTermExpense,
+      nonAdvanceOffset,
       localAdvanceRecovery,
       transferredAdvanceRecovery,
       incomeTax: input.breakdown.incomeTax,
@@ -721,6 +1061,7 @@ export async function recognizeTerminationSettlementTx(
       actorUserId: input.actorUserId,
       entryType: "ADJUST",
       amount: posting.amount,
+      revenue: posting.revenue,
       postingIntent: posting.intent,
       postingSourceComponents: posting.source,
       notes: `إثبات استحقاق تسوية نهاية خدمة موظف #${input.employeeId}`,
@@ -767,6 +1108,172 @@ export async function recognizeTerminationSettlementTx(
     }
   }
 
+  const affectedPenaltyIds = new Set<number>();
+  const appliedByPenaltyId = new Map<number, Decimal>();
+  if (penaltyApplicationPlan.length > 0) {
+    await tx.insert(payrollPenaltyAllocations).values(
+      penaltyApplicationPlan.map(({ penalty, amount }) => {
+        affectedPenaltyIds.add(penalty.id);
+        appliedByPenaltyId.set(penalty.id, amount);
+        return {
+          penaltyId: penalty.id,
+          runId: null,
+          itemId: null,
+          terminationId: input.terminationId,
+          direction: "APPLY" as const,
+          reversalOfId: null,
+          amount: toDbMoney(amount),
+          decisionNumberSnapshot: penalty.decisionNumber,
+          decisionDateSnapshot: penalty.decisionDate,
+        };
+      }),
+    );
+  }
+
+  let totalExcessWaived = money(0);
+  if (effectiveExcessHandling === "WRITE_OFF_WITH_WAIVER") {
+    const waivedAdvances: Array<{
+      advanceId: number;
+      branchId: number;
+      waivedAmount: string;
+    }> = [];
+    for (const adv of classifiedAdvances) {
+      const advId = Number(adv.id);
+      const afterAlloc = remainingByAdvanceId.get(advId) ?? money(0);
+      if (afterAlloc.lte(0)) continue;
+      const advBranchId = Number(adv.branchId);
+      const waiverSourceComponents: PostingSourceComponents = {
+        roleDebits: { SALARIES: toDbMoney(afterAlloc) },
+        roleCredits: { EMPLOYEE_ADVANCES: toDbMoney(afterAlloc) },
+      };
+      const waiverIntent = createPostingIntent(
+        "ADJUST_PAYROLL_ACCRUAL",
+        "ADJUST",
+        [
+          debitLine("SALARIES", afterAlloc),
+          creditLine("EMPLOYEE_ADVANCES", afterAlloc),
+        ],
+        waiverSourceComponents,
+      );
+      await postEntry(tx, {
+        entryType: "ADJUST",
+        branchId: advBranchId,
+        dedupeKey: `PAYROLL_RECEIVABLE_WAIVER:TERM:${input.terminationId}:${advId}`,
+        amount: afterAlloc,
+        entryDate: input.recognizedAt,
+        notes: `إعفاء فائض ذمة موظف عند مخالصة نهاية الخدمة #${input.terminationId} (سلفة #${advId}): ${waiverReason}`.slice(
+          0,
+          255,
+        ),
+        createdBy: input.actorUserId,
+        postingIntent: waiverIntent,
+        postingSourceComponents: waiverSourceComponents,
+      });
+      await tx
+        .update(employeeAdvances)
+        .set({
+          remaining: "0.00",
+          status: "CANCELLED",
+          cancelledAt: input.recognizedAt,
+        })
+        .where(eq(employeeAdvances.id, advId));
+      remainingAdvanceAtRecognition = Decimal.max(
+        0,
+        round2(remainingAdvanceAtRecognition.minus(afterAlloc)),
+      );
+      totalExcessWaived = round2(totalExcessWaived.plus(afterAlloc));
+      waivedAdvances.push({
+        advanceId: advId,
+        branchId: advBranchId,
+        waivedAmount: toDbMoney(afterAlloc),
+      });
+    }
+
+    const waivedPenalties: Array<{
+      penaltyId: number;
+      waivedDelta: string;
+      priorWaivedAmount: string;
+      priorWaivedById: number | null;
+      priorWaivedAt: string | null;
+      priorWaiverReason: string | null;
+    }> = [];
+    for (const pen of openPenalties) {
+      const appliedPen = appliedByPenaltyId.get(pen.id) ?? money(0);
+      const uncoveredPen = round2(pen.remaining.minus(appliedPen));
+      if (uncoveredPen.lte(0)) continue;
+      const newWaived = round2(pen.waivedAmount.plus(uncoveredPen));
+      await tx
+        .update(employeePenalties)
+        .set({
+          waivedAmount: toDbMoney(newWaived),
+          waivedById: input.actorUserId,
+          waivedAt: input.recognizedAt,
+          waiverReason,
+        })
+        .where(eq(employeePenalties.id, pen.id));
+      affectedPenaltyIds.add(pen.id);
+      totalExcessWaived = round2(totalExcessWaived.plus(uncoveredPen));
+      waivedPenalties.push({
+        penaltyId: pen.id,
+        waivedDelta: toDbMoney(uncoveredPen),
+        priorWaivedAmount: toDbMoney(pen.waivedAmount),
+        priorWaivedById: pen.priorWaivedById,
+        priorWaivedAt: pen.priorWaivedAt ? pen.priorWaivedAt.toISOString() : null,
+        priorWaiverReason: pen.priorWaiverReason,
+      });
+    }
+
+    await logAuditTx(
+      tx,
+      { userId: input.actorUserId, branchId: input.branchId },
+      {
+        action: "termination.excessDebt.waive",
+        entityType: "employeeTermination",
+        entityId: input.terminationId,
+        newValue: {
+          version: 1,
+          terminationId: input.terminationId,
+          employeeId: input.employeeId,
+          waiverReason,
+          totalWaived: toDbMoney(totalExcessWaived),
+          waivedAdvances,
+          waivedPenalties,
+        },
+      },
+    );
+  }
+
+  if (affectedPenaltyIds.size > 0) {
+    await refreshPenaltyStatesTx(tx, Array.from(affectedPenaltyIds));
+  }
+
+  if (deductedLeaveDays.gt(0) && empLeaveRow) {
+    const priorLeave = new Decimal(
+      empLeaveRow.annualLeaveBalance ?? 0,
+    ).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    const nextLeave = Decimal.max(0, round2(priorLeave.minus(deductedLeaveDays)));
+    await tx
+      .update(employees)
+      .set({ annualLeaveBalance: toDbMoney(nextLeave) })
+      .where(eq(employees.id, input.employeeId));
+    await logAuditTx(
+      tx,
+      { userId: input.actorUserId, branchId: input.branchId },
+      {
+        action: "termination.leaveBalance.deduct",
+        entityType: "employeeTermination",
+        entityId: input.terminationId,
+        newValue: {
+          version: 1,
+          employeeId: input.employeeId,
+          deductedLeaveDays: deductedLeaveDays.toFixed(2),
+          priorLeaveBalance: priorLeave.toFixed(2),
+          nextLeaveBalance: nextLeave.toFixed(2),
+        },
+      },
+    );
+  }
+
   await tx
     .update(employeeTerminations)
     .set({
@@ -778,6 +1285,8 @@ export async function recognizeTerminationSettlementTx(
       remainingAdvanceAtRecognition: toDbMoney(
         remainingAdvanceAtRecognition,
       ),
+      excessDebtHandling: effectiveExcessHandling,
+      excessDebtWaivedAmount: toDbMoney(totalExcessWaived),
       recognizedAt: input.recognizedAt,
       recognizedBy: input.actorUserId,
       recognitionEventId: eventId,
@@ -791,6 +1300,9 @@ export async function recognizeTerminationSettlementTx(
     provisionConsumed: provisionConsumed.toFixed(2),
     provisionReleased: provisionReleased.toFixed(2),
     expenseRecognized: expenseRecognized.toFixed(2),
+    excessDebtHandling: effectiveExcessHandling,
+    excessDebtWaivedAmount: toDbMoney(totalExcessWaived),
+    deductedLeaveDays: deductedLeaveDays.toFixed(2),
   };
 }
 
@@ -803,6 +1315,7 @@ export async function settleTerminationVoucherTx(
     receiptId: number;
     amount: Decimal;
     paymentMethod: PayrollPaymentMethod;
+    cashBucket?: "TREASURY" | "DRAWER" | null;
     actorUserId: number;
     occurredAt: Date;
     attempt: number;
@@ -918,6 +1431,7 @@ export async function settleTerminationVoucherTx(
     kind: "SALARY",
     direction: "OUT",
     paymentMethod: input.paymentMethod,
+    cashBucket: input.cashBucket ?? (input.paymentMethod === "CASH" ? "TREASURY" : null),
     amount: input.amount,
   });
   const attempt = priorPayments.length + 1;
@@ -997,6 +1511,8 @@ function terminationPaymentReturnHashPayload(input: {
   originalEventId: number;
   amount: Decimal;
   paymentMethod: PayrollPaymentMethod;
+  cashBucket?: "TREASURY" | "DRAWER" | null;
+  shiftId?: number | null;
   referenceNumber: string | null;
   reversalDate: string;
   reason: string;
@@ -1008,6 +1524,9 @@ function terminationPaymentReturnHashPayload(input: {
     originalEventId: input.originalEventId,
     amount: input.amount.toFixed(2),
     paymentMethod: input.paymentMethod,
+    ...(input.cashBucket === "DRAWER"
+      ? { cashBucket: "DRAWER" as const, shiftId: input.shiftId ?? null }
+      : {}),
     referenceNumber: input.referenceNumber,
     reversalDate: input.reversalDate,
     reason: input.reason,
@@ -1035,7 +1554,10 @@ export async function reverseTerminationPayment(
   input: {
     reason: string;
     paymentMethod: PayrollPaymentMethod;
+    cashBucket?: "TREASURY" | "DRAWER" | null;
+    shiftId?: number | null;
     referenceNumber?: string | null;
+    cardLastFour?: string | null;
     reversalDate?: string | null;
   },
 ) {
@@ -1043,21 +1565,37 @@ export async function reverseTerminationPayment(
   if (reason.length < 5) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "سبب عكس الصرف التفصيلي إلزامي." });
   }
+  const effectiveCardLast4 =
+    input.paymentMethod === "CARD"
+      ? (input.cardLastFour?.trim() ||
+          (input.referenceNumber?.trim() &&
+          /^\d{4}$/.test(input.referenceNumber.trim())
+            ? input.referenceNumber.trim()
+            : null))
+      : null;
+  const effectiveReferenceInput =
+    input.paymentMethod === "CARD"
+      ? (effectiveCardLast4 ?? input.referenceNumber)
+      : input.referenceNumber;
   const evidence = assertTerminationPaymentMethod(
     input.paymentMethod,
-    input.referenceNumber,
+    effectiveReferenceInput,
   );
+  const effectiveCashBucket =
+    evidence.method === "CASH"
+      ? (input.cashBucket ?? "TREASURY")
+      : null;
   const reversalDate = input.reversalDate?.trim() || baghdadToday();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(reversalDate) || reversalDate > baghdadToday()) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "تاريخ عكس الصرف غير صالح أو مستقبلي." });
   }
   return withTx(async (tx) => {
-    // اعتماد الصرف يقفل treasury قبل termination/payroll rows. عكس الاتجاه هنا كان
-    // سيصنع دورة أقفال؛ لذلك نعاين آخر حدث أولاً ونقفل المصدر قبل أي صف عمل.
+    // اعتماد الصرف يقفل cash source + users قبل termination/payroll rows.
     const [latestPaymentPreview] = await tx
       .select({
         eventKind: payrollAccountingEvents.eventKind,
         branchId: payrollObligations.branchIdSnapshot,
+        amount: payrollObligations.originalAmount,
       })
       .from(payrollAccountingEvents)
       .leftJoin(
@@ -1076,20 +1614,36 @@ export async function reverseTerminationPayment(
       .orderBy(desc(payrollAccountingEvents.id))
       .limit(1);
     let prelockedCashBranchId: number | null = null;
+    let resolvedRail: Awaited<ReturnType<typeof resolveEmployeeMoneyRailTx>> | null =
+      null;
     if (
-      evidence.method === "CASH" &&
       latestPaymentPreview?.eventKind === "SALARY_PAYMENT" &&
       latestPaymentPreview.branchId != null
     ) {
       prelockedCashBranchId = Number(latestPaymentPreview.branchId);
-      await lockMaterializedCashReceiptSourceForWrite(tx, {
-        branchId: prelockedCashBranchId,
-        shiftId: null,
-        cashBucket: "TREASURY",
-        paymentMethod: "CASH",
-        status: "COMPLETED",
-        approvalStatus: "APPROVED",
-      });
+      await lockBranchMonthCloseGate(tx, prelockedCashBranchId);
+      resolvedRail = await resolveEmployeeMoneyRailTx(
+        tx,
+        {
+          userId: actor.userId,
+          branchId: actor.branchId,
+          role: actor.role,
+          isOwner: actor.isOwner,
+        },
+        {
+          direction: "IN",
+          branchId: prelockedCashBranchId,
+          amount: latestPaymentPreview.amount ?? "1.00",
+          paymentMethod: evidence.method,
+          cashBucket: effectiveCashBucket,
+          shiftId: effectiveCashBucket === "DRAWER" ? (input.shiftId ?? null) : null,
+          referenceNumber: input.referenceNumber?.trim() || evidence.referenceNumber,
+          cardLastFour: effectiveCardLast4,
+          allowAnyOpenBranchShiftForOwner: true,
+          operation: "عكس صرف تسوية نهاية الخدمة",
+          deferLiveCashCheck: true,
+        },
+      );
     }
     const [termination] = await tx
       .select()
@@ -1147,7 +1701,11 @@ export async function reverseTerminationPayment(
           });
         }
         const [returnReceipt] = await tx
-          .select({ amount: receipts.amount })
+          .select({
+            amount: receipts.amount,
+            cashBucket: receipts.cashBucket,
+            shiftId: receipts.shiftId,
+          })
           .from(receipts)
           .where(eq(receipts.id, Number(latestReturn.receiptId)))
           .for("share")
@@ -1174,6 +1732,11 @@ export async function reverseTerminationPayment(
             originalEventId: Number(originalPayment.id),
             amount: money(returnReceipt.amount),
             paymentMethod: evidence.method,
+            cashBucket: effectiveCashBucket,
+            shiftId:
+              effectiveCashBucket === "DRAWER"
+                ? (input.shiftId ?? (returnReceipt.shiftId != null ? Number(returnReceipt.shiftId) : null))
+                : null,
             referenceNumber: evidence.referenceNumber,
             reversalDate,
             reason,
@@ -1246,7 +1809,7 @@ export async function reverseTerminationPayment(
       });
     }
     if (
-      evidence.method === "CASH" &&
+      !resolvedRail ||
       prelockedCashBranchId !== Number(obligation.branchIdSnapshot)
     ) {
       throw new TRPCError({
@@ -1254,16 +1817,17 @@ export async function reverseTerminationPayment(
         message: "تغيّر مصدر صرف تسوية نهاية الخدمة أثناء القفل؛ أعد المحاولة",
       });
     }
+    await resolvedRail.assertCashOutReadyTx(amount);
     const receiptResult = await tx.insert(receipts).values({
       branchId: Number(obligation.branchIdSnapshot),
-      shiftId: null,
-      cashBucket: evidence.method === "CASH" ? "TREASURY" : null,
+      shiftId: resolvedRail.shiftId,
+      cashBucket: resolvedRail.cashBucket,
       direction: "IN",
       amount: toDbMoney(amount),
-      paymentMethod: evidence.method,
+      paymentMethod: resolvedRail.paymentMethod,
       referenceNumber:
         evidence.referenceNumber ?? `TERM-RETURN-${terminationId}`,
-      cardLastFour: evidence.method === "CARD" ? evidence.referenceNumber : null,
+      cardLastFour: resolvedRail.cardLastFour,
       status: "COMPLETED",
       approvalStatus: "APPROVED",
       approvedBy: actor.userId,
@@ -1278,14 +1842,17 @@ export async function reverseTerminationPayment(
     const posting = payrollSettlementPosting({
       kind: "SALARY",
       direction: "IN",
-      paymentMethod: evidence.method,
+      paymentMethod: resolvedRail.paymentMethod,
+      cashBucket: resolvedRail.cashBucket,
       amount,
     });
     const returnHashPayload = terminationPaymentReturnHashPayload({
       terminationId,
       originalEventId: Number(paymentEvent.id),
       amount,
-      paymentMethod: evidence.method,
+      paymentMethod: resolvedRail.paymentMethod,
+      cashBucket: resolvedRail.cashBucket,
+      shiftId: resolvedRail.shiftId,
       referenceNumber: evidence.referenceNumber,
       reversalDate,
       reason,
@@ -1363,6 +1930,61 @@ export async function reissueTerminationPayment(
     });
   }
   return withTx(async (tx) => {
+    const [reissuePreview] = await tx
+      .select({
+        settlementPaymentMethod: employeeTerminations.settlementPaymentMethod,
+        settlementCashBucket: employeeTerminations.settlementCashBucket,
+        settlementShiftId: employeeTerminations.settlementShiftId,
+        branchId: payrollObligations.branchIdSnapshot,
+      })
+      .from(employeeTerminations)
+      .leftJoin(
+        payrollObligations,
+        and(
+          eq(payrollObligations.terminationId, employeeTerminations.id),
+          eq(payrollObligations.kind, "SALARY_NET"),
+        ),
+      )
+      .where(eq(employeeTerminations.id, terminationId))
+      .limit(1);
+    const prelockedTreasurySources: LockedCashSource[] = [];
+    const prelockedDrawerSources: LockedCashSource[] = [];
+    let prelockedGateBranchId: number | undefined;
+    if (
+      reissuePreview?.branchId != null &&
+      Number.isInteger(Number(reissuePreview.branchId)) &&
+      Number(reissuePreview.branchId) > 0
+    ) {
+      prelockedGateBranchId = Number(reissuePreview.branchId);
+      await lockBranchMonthCloseGate(tx, prelockedGateBranchId);
+      if (reissuePreview.settlementPaymentMethod === "CASH") {
+        const bucket =
+          reissuePreview.settlementCashBucket === "DRAWER"
+            ? "DRAWER"
+            : "TREASURY";
+        if (bucket === "DRAWER") {
+          const shiftId =
+            reissuePreview.settlementShiftId != null
+              ? Number(reissuePreview.settlementShiftId)
+              : await openShiftIdTx(tx, actor.userId, prelockedGateBranchId);
+          if (shiftId != null) {
+            const lockedDrawer = await lockCashSourceForUpdate(tx, {
+              branchId: prelockedGateBranchId,
+              cashBucket: "DRAWER",
+              shiftId,
+            });
+            prelockedDrawerSources.push(lockedDrawer);
+          }
+        } else {
+          const lockedTreasury = await lockCashSourceForUpdate(tx, {
+            branchId: prelockedGateBranchId,
+            cashBucket: "TREASURY",
+            shiftId: null,
+          });
+          prelockedTreasurySources.push(lockedTreasury);
+        }
+      }
+    }
     const [termination] = await tx
       .select()
       .from(employeeTerminations)
@@ -1505,7 +2127,29 @@ export async function reissueTerminationPayment(
         paymentEvidenceReference: payment.referenceNumber,
         settlementSnapshotHash: termination.settlementSnapshotHash,
         obligationId: Number(obligation.id),
+        cashBucket:
+          payment.method === "CASH"
+            ? (termination.settlementCashBucket === "DRAWER"
+                ? "DRAWER"
+                : "TREASURY")
+            : null,
+        shiftId:
+          payment.method === "CASH" &&
+          termination.settlementCashBucket === "DRAWER"
+            ? (termination.settlementShiftId != null
+                ? Number(termination.settlementShiftId)
+                : (prelockedDrawerSources[0]?.shiftId ?? null))
+            : null,
       },
+      prelockedGateBranchId === Number(obligation.branchIdSnapshot)
+        ? {
+            prelockedContext: {
+              monthCloseGateBranchId: prelockedGateBranchId,
+              treasuryCashSources: prelockedTreasurySources,
+              drawerCashSources: prelockedDrawerSources,
+            },
+          }
+        : undefined,
     );
     return {
       terminationId,
@@ -1527,6 +2171,29 @@ export async function reverseTerminationRecognition(
     throw new TRPCError({ code: "BAD_REQUEST", message: "سبب عكس الاستحقاق التفصيلي إلزامي." });
   }
   return withTx(async (tx) => {
+    const [termPreview] = await tx
+      .select({
+        employeeId: employeeTerminations.employeeId,
+        createdBy: employeeTerminations.createdBy,
+        recognizedBy: employeeTerminations.recognizedBy,
+      })
+      .from(employeeTerminations)
+      .where(eq(employeeTerminations.id, terminationId))
+      .limit(1);
+    if (termPreview) {
+      await assertActiveOwner(
+        tx,
+        actor,
+        [termPreview.createdBy, termPreview.recognizedBy],
+        "عكس استحقاق تسوية نهاية الخدمة",
+      );
+      await tx
+        .select({ id: employees.id })
+        .from(employees)
+        .where(eq(employees.id, Number(termPreview.employeeId)))
+        .for("update")
+        .limit(1);
+    }
     const [termination] = await tx
       .select()
       .from(employeeTerminations)
@@ -1536,12 +2203,14 @@ export async function reverseTerminationRecognition(
     if (!termination?.recognizedAt || !termination.settlementSnapshotHash) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "لا يوجد استحقاق مثبت لعكسه." });
     }
-    await assertActiveOwner(
-      tx,
-      actor,
-      [termination.createdBy, termination.recognizedBy],
-      "عكس استحقاق تسوية نهاية الخدمة",
-    );
+    if (!termPreview || Number(termPreview.employeeId) !== Number(termination.employeeId)) {
+      await assertActiveOwner(
+        tx,
+        actor,
+        [termination.createdBy, termination.recognizedBy],
+        "عكس استحقاق تسوية نهاية الخدمة",
+      );
+    }
     if (termination.recognitionReversedAt && termination.recognitionReversalEventId) {
       const [reversalEvent] = await tx
         .select()
@@ -1629,8 +2298,7 @@ export async function reverseTerminationRecognition(
         ),
       )
       .orderBy(asc(payrollAccountingEvents.id))
-      .for("update")
-      ;
+      .for("update");
     const settlementObligations = await tx
       .select()
       .from(payrollObligations)
@@ -1645,16 +2313,17 @@ export async function reverseTerminationRecognition(
         ),
       )
       .orderBy(asc(payrollObligations.id))
-      .for("update")
-      ;
+      .for("update");
     const salaryObligation = settlementObligations.find(
       (obligation) => obligation.kind === "SALARY_NET",
     );
-    if (settlementObligations.some(
-      (obligation) =>
-        !money(obligation.remainingAmount).eq(obligation.originalAmount) ||
-        obligation.status !== "OPEN",
-    )) {
+    if (
+      settlementObligations.some(
+        (obligation) =>
+          !money(obligation.remainingAmount).eq(obligation.originalAmount) ||
+          obligation.status !== "OPEN",
+      )
+    ) {
       throw new TRPCError({
         code: "CONFLICT",
         message: "أعد مبلغ الصرف أولاً ثم اعكس إثبات الاستحقاق.",
@@ -1667,6 +2336,10 @@ export async function reverseTerminationRecognition(
       .plus(money(termination.otherSettlement));
     const total = money(termination.settlement);
     const advanceRecovery = money(termination.advanceRecovery);
+    const penaltyRecovery = money(termination.penaltyRecovery);
+    const commissionClawbackRecovery = money(
+      termination.commissionClawbackRecovery,
+    );
     const incomeTax = money(termination.incomeTax);
     const employeeSocialSecurity = money(termination.employeeSocialSecurity);
     const employerSocialSecurity = money(termination.employerSocialSecurity);
@@ -1687,6 +2360,69 @@ export async function reverseTerminationRecognition(
     }
     const occurredAt = new Date(mainRecognitionEvent.occurredAt);
     await assertPeriodOpen(tx, occurredAt);
+
+    // Read optional waiver & leave-deduction audit records before locking subledgers.
+    const termAuditRows = await tx
+      .select({
+        action: auditLogs.action,
+        newValue: auditLogs.newValue,
+      })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.entityType, "employeeTermination"),
+          eq(auditLogs.entityId, String(terminationId)),
+          inArray(auditLogs.action, [
+            "termination.excessDebt.waive",
+            "termination.leaveBalance.deduct",
+          ]),
+        ),
+      )
+      .orderBy(asc(auditLogs.id));
+    const parseAuditObj = (raw: unknown): Record<string, unknown> | null => {
+      let val = raw;
+      if (typeof val === "string") {
+        try {
+          val = JSON.parse(val);
+        } catch {
+          return null;
+        }
+      }
+      return val && typeof val === "object"
+        ? (val as Record<string, unknown>)
+        : null;
+    };
+    const waiveAudit = parseAuditObj(
+      termAuditRows.find((r) => r.action === "termination.excessDebt.waive")
+        ?.newValue,
+    );
+    const waivedAdvances = Array.isArray(waiveAudit?.waivedAdvances)
+      ? (waiveAudit.waivedAdvances as Array<{
+          advanceId: number;
+          branchId: number;
+          waivedAmount: string;
+        }>)
+      : [];
+    const waivedPenalties = Array.isArray(waiveAudit?.waivedPenalties)
+      ? (waiveAudit.waivedPenalties as Array<{
+          penaltyId: number;
+          waivedDelta: string;
+          priorWaivedAmount: string;
+          priorWaivedById: number | null;
+          priorWaivedAt: string | null;
+          priorWaiverReason: string | null;
+        }>)
+      : [];
+    const leaveAudit = parseAuditObj(
+      termAuditRows.find((r) => r.action === "termination.leaveBalance.deduct")
+        ?.newValue,
+    );
+    const deductedLeaveDays = money(
+      typeof leaveAudit?.deductedLeaveDays === "string"
+        ? leaveAudit.deductedLeaveDays
+        : 0,
+    );
+
     // Discover the immutable APPLY rows without locking their ledger first.
     // Every advance consumer/canceller must lock employeeAdvances (ascending
     // id) before terminationAdvanceAllocations, otherwise voucher cancellation
@@ -1708,11 +2444,12 @@ export async function reverseTerminationRecognition(
         asc(terminationAdvanceAllocations.id),
       );
     const advanceIds = Array.from(
-      new Set(
-        advanceApplicationPreview.map((application) =>
+      new Set([
+        ...advanceApplicationPreview.map((application) =>
           Number(application.advanceId),
         ),
-      ),
+        ...waivedAdvances.map((w) => Number(w.advanceId)),
+      ]),
     ).sort((left, right) => left - right);
     const lockedTerminationAdvances = advanceIds.length > 0
       ? await tx
@@ -1766,6 +2503,71 @@ export async function reverseTerminationRecognition(
         message: "تعذّر تثبيت السلف وتخصيصات تسوية نهاية الخدمة أثناء العكس؛ أعد المحاولة.",
       });
     }
+
+    // Reverse any excess-debt advance waivers before restoring APPLY allocations.
+    for (const wAdv of waivedAdvances) {
+      const advId = Number(wAdv.advanceId);
+      const waiverAmt = round2(money(wAdv.waivedAmount));
+      if (waiverAmt.lte(0)) continue;
+      const lockedAdv = lockedAdvanceById.get(advId);
+      if (!lockedAdv) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "سجل السلفة المعفاة مفقود أثناء عكس استحقاق المخالصة.",
+        });
+      }
+      const curRem = restoredAdvanceBalanceById.get(advId) ?? money(0);
+      const nextRem = round2(curRem.plus(waiverAmt));
+      if (nextRem.gt(lockedAdv.amount)) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "رصيد السلفة المعفاة تغيّر بعد التسوية؛ أوقف العكس.",
+        });
+      }
+      const revWaiverSource: PostingSourceComponents = {
+        roleDebits: { EMPLOYEE_ADVANCES: toDbMoney(waiverAmt) },
+        roleCredits: { SALARIES: toDbMoney(waiverAmt) },
+      };
+      const revWaiverIntent = createPostingIntent(
+        "ADJUST_PAYROLL_ACCRUAL_REVERSAL",
+        "ADJUST",
+        [
+          debitLine("EMPLOYEE_ADVANCES", waiverAmt),
+          creditLine("SALARIES", waiverAmt),
+        ],
+        revWaiverSource,
+      );
+      await postEntry(tx, {
+        entryType: "ADJUST",
+        branchId: Number(wAdv.branchId),
+        dedupeKey: `PAYROLL_RECEIVABLE_WAIVER_REV:TERM:${terminationId}:${advId}`,
+        amount: waiverAmt.neg(),
+        entryDate: occurredAt,
+        notes: `عكس إعفاء فائض ذمة مخالصة نهاية الخدمة #${terminationId} (سلفة #${advId}): ${reason}`.slice(
+          0,
+          255,
+        ),
+        createdBy: actor.userId,
+        postingIntent: revWaiverIntent,
+        postingSourceComponents: revWaiverSource,
+      });
+      await tx
+        .update(employeeAdvances)
+        .set({
+          remaining: toDbMoney(nextRem),
+          status: "ACTIVE",
+          cancelledAt: null,
+        })
+        .where(eq(employeeAdvances.id, advId));
+      restoredAdvanceBalanceById.set(advId, nextRem);
+    }
+
+    const totalAdvanceAssetRecovery = round2(
+      advanceApplications.reduce(
+        (sum, application) => sum.plus(money(application.amount)),
+        money(0),
+      ),
+    );
     const localAdvanceRecovery = round2(
       advanceApplications
         .filter(
@@ -1779,7 +2581,18 @@ export async function reverseTerminationRecognition(
         ),
     );
     const transferredAdvanceRecovery = round2(
-      advanceRecovery.minus(localAdvanceRecovery),
+      totalAdvanceAssetRecovery.minus(localAdvanceRecovery),
+    );
+    const advanceBackedClawback = Decimal.max(
+      0,
+      round2(totalAdvanceAssetRecovery.minus(advanceRecovery)),
+    );
+    const unmaterializedClawback = Decimal.max(
+      0,
+      round2(commissionClawbackRecovery.minus(advanceBackedClawback)),
+    );
+    const nonAdvanceOffset = round2(
+      penaltyRecovery.plus(unmaterializedClawback),
     );
     let reversalEventId: number | null = null;
     for (const originalEvent of recognitionEvents) {
@@ -1814,6 +2627,7 @@ export async function reverseTerminationRecognition(
       const posting = isMain
         ? terminationRecognitionPosting({
             shortTermExpense,
+            nonAdvanceOffset,
             localAdvanceRecovery,
             transferredAdvanceRecovery,
             incomeTax,
@@ -1828,12 +2642,14 @@ export async function reverseTerminationRecognition(
           })
         : allocatedProvision.gt(0)
           ? {
-            ...terminationProvisionTransferPosting(allocatedProvision, true),
-            amount: money(0),
-          }
+              ...terminationProvisionTransferPosting(allocatedProvision, true),
+              amount: money(0),
+              revenue: money(0),
+            }
           : {
               ...terminationAdvanceTransferPosting(allocatedAdvance, true),
               amount: money(0),
+              revenue: money(0),
             };
       if (!isMain && allocatedProvision.lte(0) && allocatedAdvance.lte(0)) {
         throw new TRPCError({
@@ -1871,6 +2687,7 @@ export async function reverseTerminationRecognition(
         actorUserId: actor.userId,
         entryType: "ADJUST",
         amount: isMain ? posting.amount : money(0),
+        revenue: isMain ? posting.revenue : money(0),
         postingIntent: posting.intent,
         postingSourceComponents: posting.source,
         notes: isMain
@@ -1941,7 +2758,11 @@ export async function reverseTerminationRecognition(
         });
         await tx
           .update(employeeAdvances)
-          .set({ remaining: toDbMoney(restored), status: "ACTIVE" })
+          .set({
+            remaining: toDbMoney(restored),
+            status: "ACTIVE",
+            cancelledAt: null,
+          })
           .where(eq(employeeAdvances.id, Number(advance.id)));
         restoredAdvanceBalanceById.set(advanceId, restored);
       }
@@ -1952,6 +2773,84 @@ export async function reverseTerminationRecognition(
         .set({ remainingAmount: "0.00", status: "REVERSED" })
         .where(eq(payrollObligations.terminationId, terminationId));
     }
+
+    // Reverse termination penalty allocations and any excess-debt penalty waivers.
+    const termPenaltyApplies = await tx
+      .select()
+      .from(payrollPenaltyAllocations)
+      .where(
+        and(
+          eq(payrollPenaltyAllocations.terminationId, terminationId),
+          eq(payrollPenaltyAllocations.direction, "APPLY"),
+        ),
+      )
+      .orderBy(asc(payrollPenaltyAllocations.penaltyId), asc(payrollPenaltyAllocations.id))
+      .for("update");
+    const affectedPenaltyIds = Array.from(
+      new Set([
+        ...termPenaltyApplies.map((a) => Number(a.penaltyId)),
+        ...waivedPenalties.map((w) => Number(w.penaltyId)),
+      ]),
+    ).sort((a, b) => a - b);
+    if (affectedPenaltyIds.length > 0) {
+      await tx
+        .select({ id: employeePenalties.id })
+        .from(employeePenalties)
+        .where(inArray(employeePenalties.id, affectedPenaltyIds))
+        .orderBy(asc(employeePenalties.id))
+        .for("update");
+      for (const wPen of waivedPenalties) {
+        const pid = Number(wPen.penaltyId);
+        const restoredWaived = Decimal.max(
+          0,
+          round2(money(wPen.priorWaivedAmount ?? 0)),
+        );
+        await tx
+          .update(employeePenalties)
+          .set({
+            waivedAmount: toDbMoney(restoredWaived),
+            waivedById: wPen.priorWaivedById ?? null,
+            waivedAt: wPen.priorWaivedAt ? new Date(wPen.priorWaivedAt) : null,
+            waiverReason: wPen.priorWaiverReason ?? null,
+          })
+          .where(eq(employeePenalties.id, pid));
+      }
+      if (termPenaltyApplies.length > 0) {
+        await tx.insert(payrollPenaltyAllocations).values(
+          termPenaltyApplies.map((applyRow) => ({
+            penaltyId: Number(applyRow.penaltyId),
+            runId: null,
+            itemId: null,
+            terminationId,
+            direction: "REVERSE" as const,
+            reversalOfId: Number(applyRow.id),
+            amount: applyRow.amount,
+            decisionNumberSnapshot: applyRow.decisionNumberSnapshot,
+            decisionDateSnapshot: String(applyRow.decisionDateSnapshot),
+          })),
+        );
+      }
+      await refreshPenaltyStatesTx(tx, affectedPenaltyIds);
+    }
+
+    // Restore annualLeaveBalance if it was deducted upon termination recognition.
+    if (deductedLeaveDays.gt(0)) {
+      const [empRow] = await tx
+        .select({ annualLeaveBalance: employees.annualLeaveBalance })
+        .from(employees)
+        .where(eq(employees.id, Number(termination.employeeId)))
+        .limit(1);
+      if (empRow) {
+        const restoredLeave = round2(
+          money(empRow.annualLeaveBalance ?? 0).plus(deductedLeaveDays),
+        );
+        await tx
+          .update(employees)
+          .set({ annualLeaveBalance: toDbMoney(restoredLeave) })
+          .where(eq(employees.id, Number(termination.employeeId)));
+      }
+    }
+
     await tx
       .update(employeeTerminations)
       .set({

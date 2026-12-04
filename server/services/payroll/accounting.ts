@@ -289,6 +289,7 @@ export async function postPayrollAccountingEvent(
     actorUserId: number;
     entryType: Extract<EntryType, "ADJUST" | "PAYMENT_OUT" | "PAYMENT_IN">;
     amount: Decimal;
+    revenue?: Decimal;
     paymentMethod?: PayrollPaymentMethod | null;
     postingIntent: PostingIntent;
     postingSourceComponents: PostingSourceComponents;
@@ -339,7 +340,7 @@ export async function postPayrollAccountingEvent(
     branchId: input.branchId,
     receiptId: input.receiptId ?? null,
     amount: round2(input.amount),
-    revenue: money(0),
+    revenue: round2(input.revenue ?? 0),
     cost: money(0),
     profit: money(0),
     entryDate: input.occurredAt,
