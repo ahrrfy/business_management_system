@@ -52,6 +52,7 @@ import {
   computeAttendancePay,
   daysBetween,
   DEFAULT_WORK_SCHEDULE,
+  hoursForDay,
   type WorkSchedule,
 } from "./attendancePay";
 
@@ -368,6 +369,8 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
   const confirmedAttendedHoursByDate = new Map<string, ReturnType<typeof money>>();
   const openDates = new Set<string>();
   const manualLeaveDates = new Set<string>();
+  const creditedHourlyDates = new Set<string>();
+  const leaveRowAmountsByDate = new Map<string, { hours: ReturnType<typeof money>; amount: ReturnType<typeof money>; hourlyRate: string | null }>();
   const meta = new Map<string, (typeof attRows)[number]>();
   const excludedAttendanceDates = new Map<string, Set<string>>();
   const confirmedAttendanceBlockers: string[] = [];
@@ -376,9 +379,20 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
     if (!maxAttDate || d > maxAttDate) maxAttDate = d;
     meta.set(d, r);
     if (r.status === "LEAVE") {
-      manualLeaveDates.add(d);
+      const isZeroLeavePlaceholder = r.source === "leave" && money(r.hours ?? 0).lte(0);
+      if (!isZeroLeavePlaceholder) {
+        manualLeaveDates.add(d);
+      }
+      if (money(r.hours ?? 0).gt(0) && money(r.amount ?? 0).gt(0)) {
+        leaveRowAmountsByDate.set(d, {
+          hours: money(r.hours ?? 0),
+          amount: money(r.amount ?? 0),
+          hourlyRate: r.hourlyRate ?? null,
+        });
+      }
     }
     if (r.status === "PRESENT" || r.status === "LATE") {
+      creditedHourlyDates.add(d);
       attendedHoursByDate.set(d, money(r.hours ?? 0));
       actualPaid = actualPaid.plus(money(r.amount ?? 0));
       // دخولٌ بلا انصراف (أو فترة دوام ثانية مفتوحة) ⇒ يومٌ مفتوح لا غائب.
@@ -483,6 +497,43 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
       (p > todayPeriod && attRows.length === 0))
       ? todayYmd
       : null;
+  if (emp.payType === "hourly") {
+    for (const [d, rowMeta] of Array.from(leaveRowAmountsByDate.entries())) {
+      if (unpaidLeaveDates.has(d) || creditedHourlyDates.has(d)) continue;
+      if (d < employmentStart || d > employmentEnd) continue;
+      if (asOfDate && d > asOfDate) continue;
+      actualPaid = actualPaid.plus(rowMeta.amount);
+      if (input.confirmedAttendanceOnly) {
+        const projected = projectAttendanceWage({
+          employee: emp,
+          date: d,
+          hours: rowMeta.hours,
+          storedHourlyRate: rowMeta.hourlyRate,
+          status: "LEAVE",
+        });
+        confirmedActualPaid = confirmedActualPaid.plus(projected.amount);
+      }
+      creditedHourlyDates.add(d);
+    }
+    for (const d of Array.from(paidLeaveDates).sort()) {
+      if (unpaidLeaveDates.has(d) || creditedHourlyDates.has(d)) continue;
+      if (asOfDate && d > asOfDate) continue;
+      const schedHrs = hoursForDay(schedule, d);
+      if (schedHrs.lte(0)) continue;
+      const projected = projectAttendanceWage({
+        employee: emp,
+        date: d,
+        hours: schedHrs,
+        storedHourlyRate: null,
+        status: "LEAVE",
+      });
+      actualPaid = actualPaid.plus(projected.amount);
+      if (input.confirmedAttendanceOnly) {
+        confirmedActualPaid = confirmedActualPaid.plus(projected.amount);
+      }
+      creditedHourlyDates.add(d);
+    }
+  }
   const inProgressDates = new Set<string>();
   if (!input.confirmedAttendanceOnly && openDates.has(todayYmd)) {
     inProgressDates.add(todayYmd);

@@ -114,7 +114,7 @@ export async function generatePayroll(period: string, actor: Actor) {
         ));
       const coveredIds = new Set(covered.map((row) => Number(row.employeeId)));
       const wageRows = (await tx.select({
-        id: employees.id, payType: employees.payType, salary: employees.salary,
+        id: employees.id, hireDate: employees.hireDate, payType: employees.payType, salary: employees.salary,
         allowances: employees.allowances, workSchedule: employees.workSchedule,
         dayRates: employees.dayRates, attendanceExempt: employees.attendanceExempt,
       }).from(employees).where(and(
@@ -636,6 +636,40 @@ export async function generatePayroll(period: string, actor: Actor) {
     const maxDaily = Number(attSettings?.maxDailyHours ?? 12);
     const payFrom = attSettings?.attendancePayFrom ? String(attSettings.attendancePayFrom) : null;
 
+    /*
+     * تُجلب الفترات غير المدفوعة أولاً قبل مسح صفوف الحضور حتى لا تندمج صفوف LEAVE
+     * الخاصة بإجازات بلا راتب ضمن الإجازات المدفوعة للساعيين أو الشهريين (Critical 1 / SP-02).
+     */
+    const leaveRows = await tx
+      .select({
+        employeeId: leaveRequests.employeeId,
+        fromDate: leaveRequests.fromDate,
+        toDate: leaveRequests.toDate,
+      })
+      .from(leaveRequests)
+      .where(
+        and(
+          ne(leaveRequests.leaveType, LEAVE_ENCASHMENT_TYPE),
+          eq(leaveRequests.paid, false),
+          eq(leaveRequests.status, "approved"),
+          sql`${leaveRequests.fromDate} <= LAST_DAY(${monthStart}) AND ${leaveRequests.toDate} >= ${monthStart}`,
+        ),
+      );
+    const unpaidLeaveSpans = new Map<number, Array<{ from: string; to: string }>>();
+    const unpaidLeaveDatesByEmp = new Map<number, Set<string>>();
+    for (const r of leaveRows) {
+      const k = Number(r.employeeId);
+      const arr = unpaidLeaveSpans.get(k) ?? [];
+      arr.push({ from: String(r.fromDate), to: String(r.toDate) });
+      unpaidLeaveSpans.set(k, arr);
+    }
+    for (const [empIdKey, spans] of Array.from(unpaidLeaveSpans.entries())) {
+      unpaidLeaveDatesByEmp.set(
+        empIdKey,
+        expandSpans(spans, `${p}-01`, periodEndYmd),
+      );
+    }
+
     // مجاميع حضور الشهر لموظفي الساعة (amount + hours) + ساعات الحضور لكل يوم — مع استبعاد أيام الإيقاف المؤقت عن العمل.
     const attMap = new Map<number, { amount: string; hours: string }>();
     const attTotalsAcc = new Map<number, { amount: Decimal; hours: Decimal }>();
@@ -652,6 +686,7 @@ export async function generatePayroll(period: string, actor: Actor) {
         employeeId: attendance.employeeId,
         date: attendance.attendanceDate,
         status: attendance.status,
+        source: attendance.source,
         hours: attendance.hours,
         amount: attendance.amount,
         checkIn: attendance.checkIn,
@@ -669,8 +704,17 @@ export async function generatePayroll(period: string, actor: Actor) {
         continue;
       }
       if (r.status === "LEAVE") {
-        manualLeaveAttendance.push({ employeeId: k, date: ymd });
-        if (money(r.hours ?? 0).gt(0) && money(r.amount ?? 0).gt(0)) {
+        const isUnpaidLeaveDate = unpaidLeaveDatesByEmp.get(k)?.has(ymd) === true;
+        const isZeroLeavePlaceholder =
+          r.source === "leave" && money(r.hours ?? 0).lte(0);
+        if (!isUnpaidLeaveDate && !isZeroLeavePlaceholder) {
+          manualLeaveAttendance.push({ employeeId: k, date: ymd });
+        }
+        if (
+          !isUnpaidLeaveDate &&
+          money(r.hours ?? 0).gt(0) &&
+          money(r.amount ?? 0).gt(0)
+        ) {
           const prevAcc = attTotalsAcc.get(k) ?? {
             amount: new Decimal(0),
             hours: new Decimal(0),
@@ -736,39 +780,12 @@ export async function generatePayroll(period: string, actor: Actor) {
       }
       if (attendancePayOn) {
         for (const ml of manualLeaveAttendance) {
+          if (unpaidLeaveDatesByEmp.get(ml.employeeId)?.has(ml.date)) continue;
           const arr = paidLeaveSpans.get(ml.employeeId) ?? [];
           arr.push({ from: ml.date, to: ml.date });
           paidLeaveSpans.set(ml.employeeId, arr);
         }
       }
-    }
-    /*
-     * تُجلب الفترات خاماً (لا SUM في SQL) لأن التقاطع الصحيح ليس مع حدود الشهر وحدها بل مع
-     * **نافذة عمل الموظف** داخل الشهر. كان الخصم يُحسب على حدود الشهر فقط ⇒ ازدواج في شهر
-     * الفصل/التعيين: موظف عمل ١–٢٠ تموز وأُنهيت خدمته، وله إجازة بلا راتب ٢١–٣١، كان
-     * التناسب الوظيفيّ يستبعد أيام ٢١–٣١ أصلاً ثم يُخصم عنها ثانيةً كإجازة.
-     */
-    const leaveRows = await tx
-      .select({
-        employeeId: leaveRequests.employeeId,
-        fromDate: leaveRequests.fromDate,
-        toDate: leaveRequests.toDate,
-      })
-      .from(leaveRequests)
-      .where(
-        and(
-          ne(leaveRequests.leaveType, LEAVE_ENCASHMENT_TYPE),
-          eq(leaveRequests.paid, false),
-          eq(leaveRequests.status, "approved"),
-          sql`${leaveRequests.fromDate} <= LAST_DAY(${monthStart}) AND ${leaveRequests.toDate} >= ${monthStart}`,
-        ),
-      );
-    const unpaidLeaveSpans = new Map<number, Array<{ from: string; to: string }>>();
-    for (const r of leaveRows) {
-      const k = Number(r.employeeId);
-      const arr = unpaidLeaveSpans.get(k) ?? [];
-      arr.push({ from: String(r.fromDate), to: String(r.toDate) });
-      unpaidLeaveSpans.set(k, arr);
     }
 
     // ترتيب الأقفال الكلي §1: العقوبات وتخصيصاتها قبل السلف.
@@ -957,6 +974,10 @@ export async function generatePayroll(period: string, actor: Actor) {
           segEmp: typeof e,
           segFrom: string,
           segTo: string,
+          extra?: {
+            wholeMonthScheduledHoursOverride?: Decimal;
+            hasPriorSegmentPayable?: boolean;
+          },
         ): AttendancePayResult =>
           computeAttendancePay({
             salary: money(segEmp.salary ?? 0),
@@ -990,14 +1011,54 @@ export async function generatePayroll(period: string, actor: Actor) {
             monthStart: periodStart,
             monthEnd: periodEndYmd,
             maxDailyHours: maxDaily,
+            ...extra,
           });
 
         const pay: AttendancePayResult = hasMultiWageSegments
           ? (() => {
-              const segPays = activeWageSegments.map((seg) =>
+              const priorSegs = activeWageSegments.slice(0, -1);
+              const lastSeg = activeWageSegments[activeWageSegments.length - 1]!;
+              const priorPays = priorSegs.map((seg) =>
                 computeOneSegPay(seg.employee, seg.from, seg.to),
               );
-              const lastPay = segPays[segPays.length - 1]!;
+              const coversFullMonth =
+                employmentStart <= periodStart &&
+                employmentEnd >= periodEndYmd &&
+                lastSeg.to >= periodEndYmd;
+              let lastExtra:
+                | {
+                    wholeMonthScheduledHoursOverride?: Decimal;
+                    hasPriorSegmentPayable?: boolean;
+                  }
+                | undefined;
+              if (coversFullMonth) {
+                const priorScheduled = priorPays.reduce(
+                  (s, pItem) => s.plus(money(pItem.scheduledHours)),
+                  new Decimal(0),
+                );
+                const priorPayable = priorPays.reduce(
+                  (s, pItem) => s.plus(money(pItem.payableHours)),
+                  new Decimal(0),
+                );
+                const probeLast = computeOneSegPay(
+                  lastSeg.employee,
+                  lastSeg.from,
+                  lastSeg.to,
+                );
+                lastExtra = {
+                  wholeMonthScheduledHoursOverride: priorScheduled.plus(
+                    money(probeLast.scheduledHours),
+                  ),
+                  hasPriorSegmentPayable: priorPayable.gt(0),
+                };
+              }
+              const lastPay = computeOneSegPay(
+                lastSeg.employee,
+                lastSeg.from,
+                lastSeg.to,
+                lastExtra,
+              );
+              const segPays = [...priorPays, lastPay];
               return {
                 ...lastPay,
                 scheduledHours: segPays
@@ -1116,11 +1177,22 @@ export async function generatePayroll(period: string, actor: Actor) {
           employmentStart,
           employmentEnd,
         );
+        const empUnpaidLeaveDates = expandSpans(
+          unpaidLeaveSpans.get(Number(e.id)) ?? [],
+          employmentStart,
+          employmentEnd,
+        );
         if (empPaidLeaveDates.size > 0) {
           const empCredited = creditedHourlyDatesByEmp.get(Number(e.id)) ?? new Set<string>();
           const empSuspended = suspendedDatesByEmp.get(Number(e.id)) ?? new Set<string>();
           for (const ymd of Array.from(empPaidLeaveDates).sort()) {
-            if (empCredited.has(ymd) || empSuspended.has(ymd)) continue;
+            if (
+              empCredited.has(ymd) ||
+              empSuspended.has(ymd) ||
+              empUnpaidLeaveDates.has(ymd)
+            ) {
+              continue;
+            }
             const dayWageEmp = resolveEmployeeWageOnDate(rawEmpSegments, ymd) ?? e;
             const empSched = (
               dayWageEmp.workSchedule && typeof dayWageEmp.workSchedule === "object"
@@ -1173,16 +1245,29 @@ export async function generatePayroll(period: string, actor: Actor) {
           : 0;
       const dailyRate = round2(money(e.salary ?? 0).div(30));
       const fullyOnLeave = activeDays > 0 && unpaidLeaveDays >= activeDays;
+      const rawLeaveDeduction =
+        unpaidLeaveDays > 0
+          ? hasMultiWageSegments
+            ? round2(
+                Array.from(unpaidLeaveDateSet)
+                  .sort()
+                  .reduce((sum, ymd) => {
+                    const dayEmp = resolveEmployeeWageOnDate(rawEmpSegments, ymd) ?? e;
+                    return sum.plus(round2(money(dayEmp.salary ?? 0).div(30)));
+                  }, new Decimal(0)),
+              )
+            : round2(dailyRate.times(unpaidLeaveDays))
+          : new Decimal(0);
       const leaveDeduction = fullyOnLeave
         ? gross
         : unpaidLeaveDays > 0
-          ? Decimal.min(round2(dailyRate.times(unpaidLeaveDays)), gross)
+          ? Decimal.min(rawLeaveDeduction, gross)
           : new Decimal(0);
       const empScheduleForSusp =
         e.workSchedule && typeof e.workSchedule === "object"
           ? (e.workSchedule as WorkSchedule)
           : null;
-      const netSuspensionDays =
+      const netSuspensionDates =
         monthly && !zeroGross && !onAttendancePath
           ? Array.from(
               expandSpans(
@@ -1190,27 +1275,41 @@ export async function generatePayroll(period: string, actor: Actor) {
                 employmentStart,
                 employmentEnd,
               ),
-            ).filter(
-              (ymd) =>
-                !unpaidLeaveDateSet.has(ymd) &&
-                (!empScheduleForSusp ||
-                  hoursForDay(empScheduleForSusp, ymd).gt(0)),
-            ).length
-          : 0;
+            ).filter((ymd) => {
+              if (unpaidLeaveDateSet.has(ymd)) return false;
+              const dayEmp = hasMultiWageSegments
+                ? (resolveEmployeeWageOnDate(rawEmpSegments, ymd) ?? e)
+                : e;
+              const sched =
+                dayEmp.workSchedule && typeof dayEmp.workSchedule === "object"
+                  ? (dayEmp.workSchedule as WorkSchedule)
+                  : empScheduleForSusp;
+              return !sched || hoursForDay(sched, ymd).gt(0);
+            })
+          : [];
+      const netSuspensionDays = netSuspensionDates.length;
       const suspensionDailyRate = computeEmployeePenaltyDailyRate(
         e,
         periodStart,
       );
+      const rawSuspensionDeduction =
+        netSuspensionDays > 0
+          ? hasMultiWageSegments
+            ? round2(
+                netSuspensionDates.reduce((sum, ymd) => {
+                  const dayEmp = resolveEmployeeWageOnDate(rawEmpSegments, ymd) ?? e;
+                  return sum.plus(computeEmployeePenaltyDailyRate(dayEmp, ymd));
+                }, new Decimal(0)),
+              )
+            : round2(suspensionDailyRate.times(netSuspensionDays))
+          : new Decimal(0);
       const remainingGrossAfterLeave = Decimal.max(
         0,
         round2(gross.minus(leaveDeduction)),
       );
       const suspensionDeduction =
         netSuspensionDays > 0
-          ? Decimal.min(
-              remainingGrossAfterLeave,
-              round2(suspensionDailyRate.times(netSuspensionDays)),
-            )
+          ? Decimal.min(remainingGrossAfterLeave, rawSuspensionDeduction)
           : new Decimal(0);
       const level0WageReduction = round2(
         leaveDeduction.plus(suspensionDeduction),

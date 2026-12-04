@@ -50,6 +50,10 @@ import {
   LEAVE_ENCASHMENT_TYPE,
   parseLeaveEncashmentEnvelope,
 } from "../hr/leaveEncashmentEnvelope";
+import {
+  projectIntraMonthWageSegmentsTx,
+  resolveEmployeeWageOnDate,
+} from "../hr/payrollWageBasis";
 
 const ZERO = new Decimal(0);
 
@@ -956,28 +960,60 @@ export async function recomputeDraftPayrollItemTx(
           employmentStart,
           employmentEnd,
         );
+        let empSegments: Awaited<
+          ReturnType<typeof projectIntraMonthWageSegmentsTx<typeof emp>>
+        >["segmentsByEmployee"] extends Map<number, infer V>
+          ? V
+          : never = [];
+        try {
+          const projectedSegs = await projectIntraMonthWageSegmentsTx(
+            tx,
+            [emp],
+            periodStart,
+            periodEnd,
+          );
+          empSegments = projectedSegs.segmentsByEmployee.get(Number(emp.id)) ?? [];
+        } catch {
+          empSegments = [];
+        }
+        const hasMultiSegs = empSegments.length > 1;
         const empSchedule =
           emp.workSchedule && typeof emp.workSchedule === "object"
             ? (emp.workSchedule as WorkSchedule)
             : null;
-        const netSuspDays = Array.from(
+        const netSuspDates = Array.from(
           expandSpans(activeSuspensionSpans, employmentStart, employmentEnd),
-        ).filter(
-          (ymd) =>
-            !unpaidLeaveSet.has(ymd) &&
-            (!empSchedule || hoursForDay(empSchedule, ymd).gt(0)),
-        ).length;
+        ).filter((ymd) => {
+          if (unpaidLeaveSet.has(ymd)) return false;
+          const dayEmp = hasMultiSegs
+            ? (resolveEmployeeWageOnDate(empSegments, ymd) ?? emp)
+            : emp;
+          const sched =
+            dayEmp.workSchedule && typeof dayEmp.workSchedule === "object"
+              ? (dayEmp.workSchedule as WorkSchedule)
+              : empSchedule;
+          return !sched || hoursForDay(sched, ymd).gt(0);
+        });
+        const netSuspDays = netSuspDates.length;
         const suspDailyRate = computeEmployeePenaltyDailyRate(emp, periodStart);
+        const rawSuspDeduction =
+          netSuspDays > 0
+            ? hasMultiSegs
+              ? round2(
+                  netSuspDates.reduce((sum, ymd) => {
+                    const dayEmp = resolveEmployeeWageOnDate(empSegments, ymd) ?? emp;
+                    return sum.plus(computeEmployeePenaltyDailyRate(dayEmp, ymd));
+                  }, ZERO),
+                )
+              : round2(suspDailyRate.times(netSuspDays))
+            : ZERO;
         const remainingGrossAfterLeave = Decimal.max(
           0,
           round2(money(item.gross).minus(leaveDeduction)),
         );
         suspensionDeduction =
           netSuspDays > 0
-            ? Decimal.min(
-                remainingGrossAfterLeave,
-                round2(suspDailyRate.times(netSuspDays)),
-              )
+            ? Decimal.min(remainingGrossAfterLeave, rawSuspDeduction)
             : ZERO;
       }
     }

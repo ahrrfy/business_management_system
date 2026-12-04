@@ -148,8 +148,11 @@ async function queryAttributedReturnRows(
       woBySourceId,
       and(
         eq(invoices.sourceType, "WORKORDER"),
-        sql`${invoices.sourceId} REGEXP '^[0-9]+$'`,
-        sql`${woBySourceId.id} = CAST(${invoices.sourceId} AS UNSIGNED)`,
+        sql`${invoices.sourceId} REGEXP '^(WO-)?[0-9]+(:R[0-9]+)?$'`,
+        eq(
+          woBySourceId.id,
+          sql`CAST(SUBSTRING_INDEX(CASE WHEN ${invoices.sourceId} LIKE 'WO-%' THEN SUBSTRING(${invoices.sourceId}, 4) ELSE ${invoices.sourceId} END, ':', 1) AS UNSIGNED)`,
+        ),
       ),
     )
     .where(

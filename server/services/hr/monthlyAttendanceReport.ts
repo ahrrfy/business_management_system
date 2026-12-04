@@ -21,12 +21,14 @@ import {
 } from "../../../drizzle/schema";
 import { baghdadTodayYmd, fullEmployeeName } from "@shared/hr";
 import { hasUnclosedAttendancePunch } from "@shared/attendanceHours";
+import { projectAttendanceWage } from "../attendanceService";
 import { money, round2 } from "../money";
 import { requireDb } from "../tx";
 import {
   computeAttendancePay,
   daysBetween,
   DEFAULT_WORK_SCHEDULE,
+  hoursForDay,
   type WorkSchedule,
 } from "./attendancePay";
 import type { StatementDueBasis } from "./employeeStatement";
@@ -288,15 +290,24 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
     const attendedHoursByDate = new Map<string, ReturnType<typeof money>>();
     const openDates = new Set<string>();
     const manualLeaveDates = new Set<string>();
+    const creditedHourlyDates = new Set<string>();
+    const leaveRowAmountsByDate = new Map<string, ReturnType<typeof money>>();
     const meta = new Map<string, (typeof empAtt)[number]>();
 
     for (const r of empAtt) {
       const d = String(r.date).slice(0, 10);
       meta.set(d, r);
       if (r.status === "LEAVE") {
-        manualLeaveDates.add(d);
+        const isZeroLeavePlaceholder = r.source === "leave" && money(r.hours ?? 0).lte(0);
+        if (!isZeroLeavePlaceholder) {
+          manualLeaveDates.add(d);
+        }
+        if (money(r.hours ?? 0).gt(0) && money(r.amount ?? 0).gt(0)) {
+          leaveRowAmountsByDate.set(d, money(r.amount ?? 0));
+        }
       }
       if (r.status === "PRESENT" || r.status === "LATE") {
+        creditedHourlyDates.add(d);
         attendedHoursByDate.set(d, money(r.hours ?? 0));
         actualPaid = actualPaid.plus(money(r.amount ?? 0));
         if (hasUnclosedAttendancePunch(r)) openDates.add(d);
@@ -309,6 +320,30 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
     const unpaidLeaveDates = expand(unpaidSpans, employmentStart, employmentEnd);
     for (const d of Array.from(manualLeaveDates)) {
       if (!unpaidLeaveDates.has(d)) paidLeaveDates.add(d);
+    }
+    if (emp.payType === "hourly") {
+      for (const [d, amt] of Array.from(leaveRowAmountsByDate.entries())) {
+        if (unpaidLeaveDates.has(d) || creditedHourlyDates.has(d)) continue;
+        if (d < employmentStart || d > employmentEnd) continue;
+        if (asOfDate && d > asOfDate) continue;
+        actualPaid = actualPaid.plus(amt);
+        creditedHourlyDates.add(d);
+      }
+      for (const d of Array.from(paidLeaveDates).sort()) {
+        if (unpaidLeaveDates.has(d) || creditedHourlyDates.has(d)) continue;
+        if (asOfDate && d > asOfDate) continue;
+        const schedHrs = hoursForDay(schedule, d);
+        if (schedHrs.lte(0)) continue;
+        const projected = projectAttendanceWage({
+          employee: emp,
+          date: d,
+          hours: schedHrs,
+          storedHourlyRate: null,
+          status: "LEAVE",
+        });
+        actualPaid = actualPaid.plus(projected.amount);
+        creditedHourlyDates.add(d);
+      }
     }
 
     const dayRates =

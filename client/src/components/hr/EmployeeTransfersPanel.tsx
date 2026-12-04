@@ -23,7 +23,7 @@ import {
 function transferStatusText(status: string): string {
   if (status === "PENDING") return "بانتظار الاعتماد";
   if (status === "APPROVED") return "معتمد — بانتظار النفاذ";
-  if (status === "COMPLETED") return "منفّذ";
+  if (status === "COMPLETED" || status === "EFFECTIVE") return "منفّذ";
   if (status === "REJECTED") return "مرفوض";
   if (status === "CANCELLED") return "ملغى";
   return status;

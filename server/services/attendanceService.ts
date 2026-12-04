@@ -759,6 +759,7 @@ export async function recomputeMonthRates(
         const empRows = await tx
           .select({
             id: employees.id,
+            hireDate: employees.hireDate,
             payType: employees.payType,
             salary: employees.salary,
             allowances: employees.allowances,

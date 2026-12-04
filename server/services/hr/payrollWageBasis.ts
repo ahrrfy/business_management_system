@@ -26,7 +26,9 @@ export type PayrollWageRow = Pick<
   | "workSchedule"
   | "dayRates"
   | "attendanceExempt"
->;
+> & {
+  hireDate?: string | Date | null;
+};
 type WageKey = keyof WageProfile;
 const WAGE_KEYS: WageKey[] = [
   "payType",
@@ -530,12 +532,22 @@ export async function projectIntraMonthWageSegmentsTx<T extends PayrollWageRow>(
       });
     }
 
+    const empHireYmd = endRow.hireDate
+      ? String(endRow.hireDate).slice(0, 10)
+      : null;
+    const effectiveWindowStart =
+      empHireYmd && empHireYmd > periodStart
+        ? empHireYmd <= periodEnd
+          ? empHireYmd
+          : periodEnd
+        : periodStart;
+
     const intraEvents = events
       .filter(
         (ev) =>
           (ev.source === "contract" || ev.source === "promotion") &&
           ev.applied !== false &&
-          ev.day > periodStart &&
+          ev.day > effectiveWindowStart &&
           ev.day <= periodEnd &&
           Object.keys(ev.values).length > 0,
       )
@@ -543,14 +555,14 @@ export async function projectIntraMonthWageSegmentsTx<T extends PayrollWageRow>(
 
     if (intraEvents.length === 0) {
       segmentsByEmployee.set(endRow.id, [
-        { from: periodStart, to: periodEnd, employee: endRow },
+        { from: effectiveWindowStart, to: periodEnd, employee: endRow },
       ]);
       continue;
     }
 
     const cutDays = Array.from(new Set(intraEvents.map((ev) => ev.day))).sort();
     const rawRanges: Array<{ from: string; to: string }> = [];
-    let cursor = periodStart;
+    let cursor = effectiveWindowStart;
     for (const cut of cutDays) {
       const prevEnd = shiftIsoDay(cut, -1);
       if (prevEnd >= cursor) {

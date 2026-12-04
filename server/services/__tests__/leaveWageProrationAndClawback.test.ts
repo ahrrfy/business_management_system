@@ -19,6 +19,12 @@ import * as loanSvc from "../employeeLoanService";
 import { createEmployeePenalty } from "../employeePenaltyService";
 import { setEmploymentStatus } from "../employeeService";
 import * as transferSvc from "../employeeTransferService";
+import { getEmployeeStatement } from "../hr/employeeStatement";
+import {
+  encodeLeaveEncashmentEnvelope,
+  LEAVE_ENCASHMENT_TYPE,
+} from "../hr/leaveEncashmentEnvelope";
+import { getMonthlyAttendanceReport } from "../hr/monthlyAttendanceReport";
 import { processPendingFolds } from "../hrDevices/attendanceFold";
 import * as leaveSvc from "../leaveService";
 import { reverseOrAdjustPaidPayrollItem } from "../payroll/itemRemediation";
@@ -914,5 +920,276 @@ describe("Task 10 — إغلاق حلقات الإجازات وتعويض الإ
     expect(m3Line.carryIn).toBe("0.00");
     expect(m3Line.effectiveBase).toBe("4000000.00"); // 80% ⇒ عمولة M3 = 40,000 ناقص فرق M1 الإضافي (2,000) = 38,000!
     expect(m3Line.commissionAmount).toBe("38000.00");
+  });
+
+  it("(6) [Critical 1] الإجازة غير المدفوعة للساعي مع تفعيل الأجر بالحضور (attendancePayEnabled=true) لا تُدفع كإجازة مدفوعة", async () => {
+    const d = db();
+    await d
+      .insert(s.hrAttendanceSettings)
+      .values({ id: 1, attendancePayEnabled: true, maxDailyHours: "12.00" })
+      .onDuplicateKeyUpdate({ set: { attendancePayEnabled: true } });
+
+    await d.insert(s.employees).values({
+      id: 60,
+      firstName: "نبيل",
+      lastName: "الساعي",
+      payType: "hourly",
+      salary: "0.00",
+      allowances: "0.00",
+      dayRates: { الأحد: 5000, الاثنين: 5000, الثلاثاء: 5000, الأربعاء: 5000, الخميس: 5000, الجمعة: 0, السبت: 5000 },
+      employmentStatus: "active",
+      isActive: true,
+      branchId: 1,
+      hireDate: "2025-01-01",
+    });
+
+    const unpaidReq = await leaveSvc.createLeave({
+      employeeId: 60,
+      leaveType: "بدون راتب",
+      fromDate: "2026-06-02",
+      toDate: "2026-06-03",
+    });
+    await leaveSvc.decideLeave(Number(unpaidReq!.id), "approved", CHECKER);
+
+    const run = await generatePayroll("2026-06", MAKER);
+    const item = run!.items!.find((i) => Number(i.employeeId) === 60)!;
+    expect(item.gross).toBe("0.00");
+    expect(item.hours).toBe("0.00");
+  });
+
+  it("(7) [Important 1] كشف الموظف والتقرير الشهري الحيان يشملان أجر الإجازة المدفوعة للساعي مطابقاً لتوليد المسيّر", async () => {
+    const d = db();
+    await d.insert(s.employees).values({
+      id: 61,
+      firstName: "فراس",
+      lastName: "الساعي",
+      payType: "hourly",
+      salary: "0.00",
+      allowances: "0.00",
+      annualLeaveBalance: "10.00",
+      dayRates: { الأحد: 5000, الاثنين: 5000, الثلاثاء: 5000, الأربعاء: 5000, الخميس: 5000, الجمعة: 0, السبت: 5000 },
+      employmentStatus: "active",
+      isActive: true,
+      branchId: 1,
+      hireDate: "2025-01-01",
+    });
+
+    // يوم دوام فعلي (40,000) + يومان إجازة سنوية مدفوعة (80,000) = 120,000
+    await recordAttendance({
+      employeeId: 61,
+      attendanceDate: "2026-06-01",
+      checkIn: "08:00",
+      checkOut: "16:00",
+      hours: "8",
+      status: "PRESENT",
+      source: "manual",
+    });
+    const paidReq = await leaveSvc.createLeave({
+      employeeId: 61,
+      leaveType: "سنوية",
+      fromDate: "2026-06-02",
+      toDate: "2026-06-03",
+    });
+    await leaveSvc.decideLeave(Number(paidReq!.id), "approved", CHECKER);
+
+    const stmt = await getEmployeeStatement({ employeeId: 61, period: "2026-06" });
+    expect(stmt!.amountDue).toBe("120000.00");
+    expect(stmt!.livePayrollComponents.gross).toBe("120000.00");
+
+    const monthlyRep = await getMonthlyAttendanceReport({ period: "2026-06", branchId: 1 });
+    const repRow = monthlyRep.rows.find((r) => Number(r.employeeId) === 61)!;
+    expect(repRow.totalDue).toBe("120000.00");
+    expect(monthlyRep.totals.totalDue).toBe("120000.00");
+
+    const draft = await generatePayroll("2026-06", MAKER);
+    const item = draft!.items!.find((i) => Number(i.employeeId) === 61)!;
+    expect(item.gross).toBe("120000.00");
+  });
+
+  it("(8) [Important 2] ترقية وسط شهر شباط (28 يوماً) تحفظ تعويض الشهر القصير (shortMonthHours=16)، وخصم الإجازة/الإيقاف يتبع شريحة يومه", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-02-15T09:00:00Z"));
+    const d = db();
+    await d
+      .insert(s.hrAttendanceSettings)
+      .values({ id: 1, attendancePayEnabled: true, attendancePayFrom: "2026-01-01", maxDailyHours: "12.00" })
+      .onDuplicateKeyUpdate({ set: { attendancePayEnabled: true, attendancePayFrom: "2026-01-01" } });
+
+    await d.insert(s.employees).values([
+      {
+        id: 62,
+        firstName: "قاسم",
+        lastName: "شباط",
+        payType: "monthly",
+        salary: "600000.00",
+        allowances: "0.00",
+        attendanceExempt: false,
+        employmentStatus: "active",
+        isActive: true,
+        branchId: 1,
+        hireDate: "2025-01-01",
+      },
+      {
+        id: 63,
+        firstName: "أنس",
+        lastName: "الثابت",
+        payType: "monthly",
+        salary: "600000.00",
+        allowances: "0.00",
+        attendanceExempt: true,
+        employmentStatus: "active",
+        isActive: true,
+        branchId: 1,
+        hireDate: "2025-01-01",
+      },
+    ]);
+
+    // قاسم حضر كل أيام الدوام في شباط 2026 (24 يوماً، كل جمع راحة: 6 و13 و20 و27 شباط)
+    for (let day = 1; day <= 28; day++) {
+      if (day === 6 || day === 13 || day === 20 || day === 27) continue;
+      const ymd = `2026-02-${String(day).padStart(2, "0")}`;
+      await recordAttendance({
+        employeeId: 62,
+        attendanceDate: ymd,
+        checkIn: "08:00",
+        checkOut: "16:00",
+        hours: "8",
+        status: "PRESENT",
+        source: "manual",
+      });
+    }
+
+    const p62 = await promoSvc.createPromotion(
+      {
+        employeeId: 62,
+        effectiveDate: "2026-02-15",
+        wage: { payType: "monthly", salary: "900000.00", allowances: "0.00", attendanceExempt: false },
+      },
+      MAKER,
+    );
+    await promoSvc.approvePromotion(Number(p62!.id), CHECKER);
+
+    const p63 = await promoSvc.createPromotion(
+      {
+        employeeId: 63,
+        effectiveDate: "2026-02-15",
+        wage: { payType: "monthly", salary: "900000.00", allowances: "0.00", attendanceExempt: true },
+      },
+      MAKER,
+    );
+    await promoSvc.approvePromotion(Number(p63!.id), CHECKER);
+
+    // أنس أخذ يومين إجازة بلا راتب في الشريحة الأولى (600,000 ÷ 30 = 20,000/يوم ⇒ خصم 40,000 لا 60,000!)
+    const unpaidEarly = await leaveSvc.createLeave({
+      employeeId: 63,
+      leaveType: "بدون راتب",
+      fromDate: "2026-02-04",
+      toDate: "2026-02-05",
+    });
+    await leaveSvc.decideLeave(Number(unpaidEarly!.id), "approved", CHECKER);
+
+    vi.setSystemTime(new Date("2026-02-28T18:00:00Z"));
+    const febRun = await generatePayroll("2026-02", MAKER);
+    const item62 = febRun!.items!.find((i) => Number(i.employeeId) === 62)!;
+    const item63 = febRun!.items!.find((i) => Number(i.employeeId) === 63)!;
+
+    // 96 ساعة في الشريحة الأولى + (96 + 16 تعويض شباط القصير = 112 ساعة) في الشريحة الثانية = 208.00 ساعة
+    expect(item62.hours).toBe("208.00");
+    // (96 * 600,000 / 208) + (112 * 900,000 / 208) = 276,923.08 + 484,615.38 = 761,538.46
+    expect(item62.gross).toBe("761538.46");
+    expect(item63.leaveDeduction).toBe("40000.00");
+  });
+
+  it("(9) [Important 3] موظف معيّن وسط الشهر بعقد ابتدائي مطابق لتاريخ التعيين لا يفشل بـ missing() ويُحتسب تناسباً", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-15T09:00:00Z"));
+    const d = db();
+
+    await d.insert(s.employees).values({
+      id: 64,
+      firstName: "زيد",
+      lastName: "الجديد",
+      payType: "monthly",
+      salary: "900000.00",
+      allowances: "0.00",
+      attendanceExempt: true,
+      employmentStatus: "active",
+      isActive: true,
+      branchId: 1,
+      hireDate: "2026-06-15",
+    });
+
+    await d.insert(s.employeeContracts).values({
+      employeeId: 64,
+      branchId: 1,
+      contractNumber: "CNT-INIT-64",
+      contractType: "FIXED_TERM",
+      status: "ACTIVE",
+      startDate: "2026-06-15",
+      endDate: "2027-06-14",
+      basicSalary: "900000.00",
+      allowances: "0.00",
+      createdById: 2,
+      approvedById: 3,
+      approvedAt: new Date("2026-06-15T09:00:00Z"),
+    });
+
+    vi.setSystemTime(new Date("2026-06-30T12:00:00Z"));
+    const run = await generatePayroll("2026-06", MAKER);
+    const item = run!.items!.find((i) => Number(i.employeeId) === 64)!;
+    // 16 يوماً من أصل 30 (15 حزيران .. 30 حزيران) × 900,000 = 480,000.00
+    expect(item.gross).toBe("480000.00");
+  });
+
+  it("(10) [Important 5] حارس approveRun يمنع اعتماد مسودة أغفلت تعويض إجازة PAYROLL_ADDITION معتمداً غير ملتقط", async () => {
+    const d = db();
+    await d.insert(s.employees).values({
+      id: 65,
+      firstName: "باسم",
+      lastName: "التعويض",
+      payType: "monthly",
+      salary: "900000.00",
+      allowances: "0.00",
+      annualLeaveBalance: "15.00",
+      attendanceExempt: true,
+      employmentStatus: "active",
+      isActive: true,
+      branchId: 1,
+      hireDate: "2025-01-01",
+    });
+
+    const draft = await generatePayroll("2026-06", MAKER);
+    // إدراج تعويض إجازة معتمد غير مربوط بالمسيّر (مثلاً من ترحيل أو فك ربط) بينما بند المسودة يحمل 0.00
+    await d.insert(s.leaveRequests).values({
+      employeeId: 65,
+      leaveType: LEAVE_ENCASHMENT_TYPE,
+      paid: true,
+      fromDate: "2026-06-20",
+      toDate: "2026-06-20",
+      days: 3,
+      status: "approved",
+      reason: encodeLeaveEncashmentEnvelope({
+        kind: "LEAVE_ENCASHMENT_V1",
+        disbursementType: "PAYROLL_ADDITION",
+        dailyWage: "30000.00",
+        amount: "90000.00",
+        payrollPeriod: "2026-06",
+        payrollRunId: null,
+        receiptId: null,
+        paymentMethod: null,
+        cashBucket: null,
+        shiftId: null,
+        referenceNumber: null,
+        cardLastFour: null,
+        userReason: "تعويض غير ملتقط",
+        createdBy: 2,
+      }),
+      decidedBy: 3,
+      decidedAt: new Date("2026-06-20T10:00:00Z"),
+    });
+
+    await expect(
+      approvePayrollRun(Number(draft!.id), OWNER),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
   });
 });

@@ -1,18 +1,22 @@
 // تحرير بند مسيّر رواتب — يعمل فقط أثناء الحالة draft؛ يعيد حساب الضمان والضريبة وشلال الاستقطاعات ومجاميع المسيّر.
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
   employeeAdvances,
+  employeeLoanRequests,
   employeePenalties,
   employees,
+  employeeSpotBonuses,
+  leaveRequests,
   payrollItems,
   payrollPenaltyAllocations,
   payrollRuns,
   users,
 } from "../../../drizzle/schema";
 import { computeDueAdvanceAmountForPeriod } from "../advances/advancesService";
+import { LEAVE_ENCASHMENT_TYPE } from "../hr/leaveEncashmentEnvelope";
 import { money, round2, toDbMoney } from "../money";
 import {
   computeLegalComponents,
@@ -173,17 +177,31 @@ export async function updateItem(
       input.deductions != null ||
       input.manualWageReduction != null;
 
-    // Step 7.3 & 7.4: employeePenalties -> payrollPenaltyAllocations BEFORE Step 7.6 employeeAdvances
-    const allocations = await tx
-      .select({ amount: payrollPenaltyAllocations.amount })
-      .from(payrollPenaltyAllocations)
-      .where(eq(payrollPenaltyAllocations.itemId, itemId))
-      .orderBy(asc(payrollPenaltyAllocations.id))
-      .for("share");
-    const penaltyPart = round2(
-      allocations.reduce((sum, row) => sum.plus(money(row.amount)), money(0)),
-    );
-    await assertRunPenaltyAllocationsTx(tx, Number(run.id));
+    // Step 7.2 & 7.2b: قفل المكافآت الفورية وتعويضات الإجازات بالترتيب الرتيب نفسه المعتمد في recomputeDraftPayrollItemTx
+    await tx
+      .select({ id: employeeSpotBonuses.id })
+      .from(employeeSpotBonuses)
+      .where(
+        and(
+          eq(employeeSpotBonuses.employeeId, Number(item.employeeId)),
+          eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+        ),
+      )
+      .orderBy(asc(employeeSpotBonuses.id))
+      .for("update");
+    await tx
+      .select({ id: leaveRequests.id })
+      .from(leaveRequests)
+      .where(
+        and(
+          eq(leaveRequests.employeeId, Number(item.employeeId)),
+          eq(leaveRequests.leaveType, LEAVE_ENCASHMENT_TYPE),
+        ),
+      )
+      .orderBy(asc(leaveRequests.id))
+      .for("update");
+
+    // Step 7.3 -> Step 7.4: employeePenalties FOR UPDATE قبل payrollPenaltyAllocations FOR UPDATE
     if (!item.penaltySnapshotComplete && hasAmountChange) {
       const [legacy] = await tx
         .select({ id: employeePenalties.id })
@@ -194,7 +212,8 @@ export async function updateItem(
             eq(employeePenalties.employeeId, Number(item.employeeId)),
           ),
         )
-        .for("share")
+        .orderBy(asc(employeePenalties.id))
+        .for("update")
         .limit(1);
       if (legacy) {
         throw new TRPCError({
@@ -207,19 +226,36 @@ export async function updateItem(
         });
       }
     }
+    const penaltySources = await readPenaltySourcesTx(
+      tx,
+      [Number(item.employeeId)],
+      run.period,
+      true,
+      Number(run.id),
+    );
+    const allocations = await tx
+      .select({ amount: payrollPenaltyAllocations.amount })
+      .from(payrollPenaltyAllocations)
+      .where(eq(payrollPenaltyAllocations.itemId, itemId))
+      .orderBy(asc(payrollPenaltyAllocations.id))
+      .for("update");
+    const penaltyPart = round2(
+      allocations.reduce((sum, row) => sum.plus(money(row.amount)), money(0)),
+    );
+    await assertRunPenaltyAllocationsTx(tx, Number(run.id));
 
-    const penaltySources =
-      item.penaltySnapshotComplete && hasAmountChange
-        ? await readPenaltySourcesTx(
-            tx,
-            [Number(item.employeeId)],
-            run.period,
-            true,
-            Number(run.id),
-          )
-        : [];
-
-    // Step 7.6: employeeAdvances AFTER penalty sources
+    // Step 7.5 -> Step 7.6: employeeLoanRequests FOR SHARE قبل employeeAdvances FOR UPDATE
+    await tx
+      .select({ id: employeeLoanRequests.id })
+      .from(employeeLoanRequests)
+      .where(
+        and(
+          eq(employeeLoanRequests.employeeId, Number(item.employeeId)),
+          inArray(employeeLoanRequests.status, ["PENDING", "APPROVED"]),
+        ),
+      )
+      .orderBy(asc(employeeLoanRequests.id))
+      .for("share");
     const priorityAdvances = await tx
       .select()
       .from(employeeAdvances)
@@ -230,7 +266,7 @@ export async function updateItem(
         ),
       )
       .orderBy(asc(employeeAdvances.id))
-      .for("share");
+      .for("update");
 
     const overtime =
       input.overtime != null ? money(input.overtime) : money(item.overtime);

@@ -352,13 +352,16 @@ export async function cancelPromotion(
   const scope = companyBranchScope(actor);
   return withTx(async (tx) => {
     const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
-    const [p] = await tx
-      .select()
+    // ترتيب الأقفال §1: استكشاف غير قافل ثم employees FOR UPDATE ثم employeePromotions FOR UPDATE
+    const [probe] = await tx
+      .select({
+        id: employeePromotions.id,
+        employeeId: employeePromotions.employeeId,
+      })
       .from(employeePromotions)
       .where(eq(employeePromotions.id, id))
-      .for("update")
       .limit(1);
-    if (!p) {
+    if (!probe) {
       throw new TRPCError({
         code: "NOT_FOUND",
         message: appErrorMessage({
@@ -375,7 +378,7 @@ export async function cancelPromotion(
       .from(employees)
       .where(
         and(
-          eq(employees.id, p.employeeId),
+          eq(employees.id, probe.employeeId),
           scope.branchId == null
             ? undefined
             : eq(employees.branchId, scope.branchId),
@@ -398,6 +401,22 @@ export async function cancelPromotion(
       why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تعديل طلب ترقية يخصّك شخصياً لغير المالك النشط",
       doThis: "اطلب من مالك النظام أو مدير مخوّل آخر تنفيذ الإلغاء",
     });
+    const [p] = await tx
+      .select()
+      .from(employeePromotions)
+      .where(eq(employeePromotions.id, id))
+      .for("update")
+      .limit(1);
+    if (!p || Number(p.employeeId) !== Number(probe.employeeId)) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء طلب الترقية",
+          why: "سجل الترقية المطلوب غير موجود",
+          doThis: "حدّث القائمة وتحقّق من الطلب قبل إعادة المحاولة",
+        }),
+      });
+    }
     if (p.status !== "pending") {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
@@ -444,13 +463,16 @@ export async function rejectPromotion(
   const scope = companyBranchScope(actor);
   return withTx(async (tx) => {
     const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
-    const [p] = await tx
-      .select()
+    // ترتيب الأقفال §1: استكشاف غير قافل ثم employees FOR UPDATE ثم employeePromotions FOR UPDATE
+    const [probe] = await tx
+      .select({
+        id: employeePromotions.id,
+        employeeId: employeePromotions.employeeId,
+      })
       .from(employeePromotions)
       .where(eq(employeePromotions.id, id))
-      .for("update")
       .limit(1);
-    if (!p) {
+    if (!probe) {
       throw new TRPCError({
         code: "NOT_FOUND",
         message: appErrorMessage({
@@ -467,7 +489,7 @@ export async function rejectPromotion(
       .from(employees)
       .where(
         and(
-          eq(employees.id, p.employeeId),
+          eq(employees.id, probe.employeeId),
           scope.branchId == null
             ? undefined
             : eq(employees.branchId, scope.branchId),
@@ -490,6 +512,22 @@ export async function rejectPromotion(
       why: "مبدأ فصل المهام يحظر البتّ في طلب ترقية يخصّك شخصياً لغير المالك النشط",
       doThis: "اطلب من مالك النظام أو مدير مخوّل مستقل مراجعة الطلب",
     });
+    const [p] = await tx
+      .select()
+      .from(employeePromotions)
+      .where(eq(employeePromotions.id, id))
+      .for("update")
+      .limit(1);
+    if (!p || Number(p.employeeId) !== Number(probe.employeeId)) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر رفض طلب الترقية",
+          why: "سجل الترقية المطلوب غير موجود",
+          doThis: "حدّث القائمة وتحقّق من الطلب",
+        }),
+      });
+    }
     if (p.status !== "pending") {
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
