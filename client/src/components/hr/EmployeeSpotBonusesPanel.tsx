@@ -1,19 +1,9 @@
 import { useState } from "react";
 import { Plus, RotateCcw } from "lucide-react";
 import { ACTION_LABELS } from "@shared/actionLabels";
-import { MoneyInput } from "@/components/form/MoneyInput";
+import { paymentMethodProse } from "@shared/terms";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
-import { AppSelect } from "@/components/ui/AppSelect";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Table,
   TableBody,
@@ -22,11 +12,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
 import { confirm } from "@/lib/confirm";
-import { fmt, moneyInput } from "@/lib/money";
+import { fmt } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
+import { SpotBonusGrantAndPayDialog } from "./SpotBonusGrantAndPayDialog";
 import { SpotBonusReturnDialog } from "./SpotBonusReturnDialog";
 
 type SpotBonusRow = RouterOutputs["hrEnterprise"]["spotBonuses"]["list"][number];
@@ -35,60 +25,62 @@ function iqd(v: string | number | null | undefined): string {
   return fmt(v ?? 0);
 }
 
+const BONUS_STATUS_LABELS: Record<string, string> = {
+  DRAFT: "مسودة",
+  APPROVED: "معتمدة",
+  PAID: "مصروفة",
+  CANCELLED: "ملغاة",
+};
+
+function disbursementSummary(b: SpotBonusRow): string {
+  if (b.disbursementType === "PAYROLL_ADDITION") {
+    return "إضافة لمسيّر الراتب";
+  }
+  if (
+    b.paymentMethod === "CASH" ||
+    b.paymentMethod === "CARD" ||
+    b.paymentMethod === "TRANSFER" ||
+    b.paymentMethod === "WALLET"
+  ) {
+    return `صرف مباشر (${paymentMethodProse(b.paymentMethod)})`;
+  }
+  return "صرف مباشر";
+}
+
 export function EmployeeSpotBonusesPanel({
   employeeId,
+  branchId,
   isOwner,
   can,
 }: {
   employeeId: number;
+  branchId?: number | null;
   isOwner: boolean;
   can: (path: string) => boolean;
 }) {
   const utils = trpc.useUtils();
   const [openCreate, setOpenCreate] = useState(false);
+  const [payTarget, setPayTarget] = useState<SpotBonusRow | null>(null);
   const [returnTarget, setReturnTarget] = useState<SpotBonusRow | null>(null);
-  const [bonusAmount, setBonusAmount] = useState("");
-  const [bonusReason, setBonusReason] = useState("");
-  const [bonusDecisionNo, setBonusDecisionNo] = useState("");
-  const [bonusDisbursementType, setBonusDisbursementType] = useState<
-    "CASH_TREASURY" | "PAYROLL_ADDITION"
-  >("CASH_TREASURY");
+
+  const refreshSpotBonusesAndPayroll = async () => {
+    await Promise.all([
+      utils.hrEnterprise.spotBonuses.list.invalidate({ employeeId }),
+      utils.payroll?.list?.invalidate?.(),
+      utils.payroll?.get?.invalidate?.(),
+      utils.payroll?.preflightReadiness?.invalidate?.(),
+    ]);
+  };
 
   const spotBonusesQ = trpc.hrEnterprise.spotBonuses.list.useQuery(
     { employeeId },
     { enabled: can("hrEnterprise.spotBonuses.list") },
   );
 
-  const createBonusMut = trpc.hrEnterprise.spotBonuses.create.useMutation({
-    onSuccess: async () => {
-      notify.ok("تم تسجيل المكافأة الفورية بنجاح");
-      setOpenCreate(false);
-      setBonusAmount("");
-      setBonusReason("");
-      setBonusDecisionNo("");
-      await utils.hrEnterprise.spotBonuses.list.invalidate({ employeeId });
-    },
-    onError: (err) => notify.err(err),
-  });
-
   const approveBonusMut = trpc.hrEnterprise.spotBonuses.approve.useMutation({
     onSuccess: async () => {
       notify.ok("تم اعتماد المكافأة الفورية");
-      await utils.hrEnterprise.spotBonuses.list.invalidate({ employeeId });
-    },
-    onError: (err) => notify.err(err),
-  });
-
-  const payCashBonusMut = trpc.hrEnterprise.spotBonuses.payCash.useMutation({
-    onSuccess: async (res) => {
-      if ((res as { status?: string })?.status === "PENDING_APPROVAL") {
-        notify.ok(
-          "تم تسجيل سند صرف المكافأة بانتظار اعتماد المالك لتجاوز سقف الصرف",
-        );
-      } else {
-        notify.ok("تم صرف المكافأة الفورية وإنشاء سند الصرف والقيد المحاسبي");
-      }
-      await utils.hrEnterprise.spotBonuses.list.invalidate({ employeeId });
+      await refreshSpotBonusesAndPayroll();
     },
     onError: (err) => notify.err(err),
   });
@@ -96,7 +88,7 @@ export function EmployeeSpotBonusesPanel({
   const cancelBonusMut = trpc.hrEnterprise.spotBonuses.cancel.useMutation({
     onSuccess: async () => {
       notify.ok("تم إلغاء المكافأة الفورية");
-      await utils.hrEnterprise.spotBonuses.list.invalidate({ employeeId });
+      await refreshSpotBonusesAndPayroll();
     },
     onError: (err) => notify.err(err),
   });
@@ -135,7 +127,7 @@ export function EmployeeSpotBonusesPanel({
                 <TableHead>سبب المكافأة</TableHead>
                 <TableHead>طريقة الصرف</TableHead>
                 <TableHead>الحالة</TableHead>
-                <TableHead className="w-32">إجراء</TableHead>
+                <TableHead className="w-36">إجراء</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -149,12 +141,12 @@ export function EmployeeSpotBonusesPanel({
                   </TableCell>
                   <TableCell className="text-xs">{b.reason}</TableCell>
                   <TableCell className="text-xs">
-                    {b.disbursementType === "CASH_TREASURY"
-                      ? "سند صرف خزينة"
-                      : "إضافة لمسير الراتب"}
+                    {disbursementSummary(b)}
                   </TableCell>
                   <TableCell>
-                    <span className="text-xs">{b.status}</span>
+                    <span className="text-xs">
+                      {BONUS_STATUS_LABELS[b.status] ?? b.status}
+                    </span>
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-1">
@@ -178,29 +170,10 @@ export function EmployeeSpotBonusesPanel({
                             variant="outline"
                             size="sm"
                             className="h-7 text-xs text-primary"
-                            disabled={
-                              !can("hrEnterprise.spotBonuses.payCash") ||
-                              payCashBonusMut.isPending
-                            }
-                            onClick={async () => {
-                              const cashBucket = isOwner ? "TREASURY" : "DRAWER";
-                              const ok = await confirm({
-                                title: "صرف مكافأة استثنائية",
-                                description: `هل أنت متأكد من صرف المكافأة #${b.id} (${cashBucket === "TREASURY" ? "من الخزينة" : "من الدرج"}) بمبلغ ${iqd(b.amount)} د.ع؟`,
-                                confirmText:
-                                  cashBucket === "TREASURY"
-                                    ? "صرف من الخزينة"
-                                    : "صرف من الدرج",
-                              });
-                              if (ok) {
-                                payCashBonusMut.mutate({
-                                  id: b.id,
-                                  cashBucket,
-                                });
-                              }
-                            }}
+                            disabled={!can("hrEnterprise.spotBonuses.payCash")}
+                            onClick={() => setPayTarget(b)}
                           >
-                            {isOwner ? "صرف من الخزينة" : "صرف من الدرج"}
+                            صرف المكافأة
                           </Button>
                         )}
                       {b.status === "PAID" &&
@@ -249,111 +222,28 @@ export function EmployeeSpotBonusesPanel({
         </ScrollTableShell>
       )}
 
-      <Dialog open={openCreate} onOpenChange={setOpenCreate}>
-        <DialogContent className="sm:max-w-md">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (
-                !bonusAmount.trim() ||
-                moneyInput(bonusAmount).lte(0) ||
-                !bonusReason.trim()
-              ) {
-                notify.err("يرجى إدخال مبلغ وسبب المكافأة");
-                return;
-              }
-              createBonusMut.mutate({
-                employeeId,
-                amount: bonusAmount,
-                reason: bonusReason.trim(),
-                decisionNumber: bonusDecisionNo.trim() || undefined,
-                disbursementType: bonusDisbursementType,
-              });
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle>منح مكافأة فورية استثنائية</DialogTitle>
-            </DialogHeader>
-            <div className="space-y-3 py-4 text-sm">
-              <div className="space-y-1.5">
-                <Label htmlFor="bonus-amt">مبلغ المكافأة (د.ع)</Label>
-                <MoneyInput
-                  id="bonus-amt"
-                  placeholder="150,000"
-                  value={bonusAmount}
-                  onChange={setBonusAmount}
-                  decimals={0}
-                />
-              </div>
+      <SpotBonusGrantAndPayDialog
+        mode="create"
+        open={openCreate}
+        employeeId={employeeId}
+        branchId={branchId}
+        isOwner={isOwner}
+        can={can}
+        onClose={() => setOpenCreate(false)}
+        onCompleted={refreshSpotBonusesAndPayroll}
+      />
 
-              <div className="space-y-1.5">
-                <Label htmlFor="bonus-disb">قناة الصرف</Label>
-                <AppSelect
-                  id="bonus-disb"
-                  value={bonusDisbursementType}
-                  onValueChange={(v) =>
-                    setBonusDisbursementType(
-                      v as "CASH_TREASURY" | "PAYROLL_ADDITION",
-                    )
-                  }
-                >
-                  <option value="CASH_TREASURY">
-                    صرف نقدي مباشر (درج الوردية أو الخزينة)
-                  </option>
-                  <option value="PAYROLL_ADDITION">
-                    إضافة لبند مكافآت مسير الرواتب الشهري
-                  </option>
-                </AppSelect>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="bonus-dec">
-                  رقم كتاب الشكر والتقدير / القرار
-                </Label>
-                <Input
-                  id="bonus-dec"
-                  placeholder="مثال: APP-2026-11"
-                  value={bonusDecisionNo}
-                  onChange={(e) => setBonusDecisionNo(e.target.value)}
-                  dir="ltr"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="bonus-rsn">سبب الاستحقاق والإنجاز</Label>
-                <Textarea
-                  id="bonus-rsn"
-                  placeholder="جهود استثنائية في إتمام الجرد، تحقيق مستهدف قياسي..."
-                  value={bonusReason}
-                  onChange={(e) => setBonusReason(e.target.value)}
-                  rows={2}
-                  required
-                />
-              </div>
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setOpenCreate(false)}
-              >
-                إلغاء
-              </Button>
-              <Button
-                type="submit"
-                disabled={
-                  !can("hrEnterprise.spotBonuses.create") ||
-                  createBonusMut.isPending
-                }
-              >
-                {createBonusMut.isPending
-                  ? ACTION_LABELS.saving
-                  : "تسجيل المكافأة"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <SpotBonusGrantAndPayDialog
+        mode="pay"
+        open={Boolean(payTarget)}
+        employeeId={employeeId}
+        branchId={branchId}
+        target={payTarget}
+        isOwner={isOwner}
+        can={can}
+        onClose={() => setPayTarget(null)}
+        onCompleted={refreshSpotBonusesAndPayroll}
+      />
 
       {returnTarget && (
         <SpotBonusReturnDialog

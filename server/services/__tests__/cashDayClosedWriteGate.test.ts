@@ -89,7 +89,7 @@ const NON_PHYSICAL_ONLY_WRITERS = new Set([
 ]);
 
 const CASH_WRITE_GUARD =
-  /lockMaterializedCashReceiptSourceForWrite\s*\(|lockCashSourceForUpdate\s*\(|assertCashOutAvailable\s*\(|assertApprovedTreasuryOutAvailable\s*\(|assertCashTransferAvailable\s*\(|authorizeExternalTreasuryDisbursement\s*\(/;
+  /lockMaterializedCashReceiptSourceForWrite\s*\(|lockCashSourceForUpdate\s*\(|assertCashOutAvailable\s*\(|assertApprovedTreasuryOutAvailable\s*\(|assertCashTransferAvailable\s*\(|authorizeExternalTreasuryDisbursement\s*\(|resolveEmployeeMoneyRailTx\s*\(/;
 
 describe("closed cash-day materialized write gate", () => {
   beforeEach(async () => {

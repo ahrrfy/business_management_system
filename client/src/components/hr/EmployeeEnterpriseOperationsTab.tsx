@@ -650,6 +650,7 @@ export function EmployeeEnterpriseOperationsTab({
           <TabsContent value="bonuses" className="space-y-3">
             <EmployeeSpotBonusesPanel
               employeeId={employeeId}
+              branchId={branchId}
               isOwner={isOwner}
               can={can}
             />

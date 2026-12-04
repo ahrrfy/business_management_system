@@ -26,9 +26,15 @@ import {
   capPenaltyDeduction,
   computeNet,
   effectivePayrollItemGross,
+  periodAccrualDate,
   recomputeRunTotals,
 } from "./helpers";
 import { buildPayrollLegalPolicyEvidence } from "./legalSnapshot";
+import {
+  decodeTerminationWageCoverage,
+  encodeTerminationWageCoverage,
+} from "./terminationCoverage";
+import { extractInsertId } from "../../lib/insertId";
 import {
   allocatePenaltyCap,
   readReversedPenaltyItemKeysTx,
@@ -69,7 +75,7 @@ export async function prelockDraftPayrollRunsForEmployeeTx(
   employeeId: number,
   period?: string | null,
 ): Promise<number[]> {
-  const candidates = await tx
+  const itemCandidates = await tx
     .selectDistinct({ id: payrollRuns.id })
     .from(payrollRuns)
     .innerJoin(
@@ -87,8 +93,28 @@ export async function prelockDraftPayrollRunsForEmployeeTx(
     )
     .orderBy(asc(payrollRuns.id));
 
-  if (candidates.length === 0) return [];
-  const candidateIds = candidates.map((r) => Number(r.id));
+  const periodCandidates =
+    period != null
+      ? await tx
+          .select({ id: payrollRuns.id })
+          .from(payrollRuns)
+          .where(
+            and(
+              eq(payrollRuns.status, "draft"),
+              eq(payrollRuns.period, period),
+            ),
+          )
+          .orderBy(asc(payrollRuns.id))
+      : [];
+
+  const candidateIds = Array.from(
+    new Set([
+      ...itemCandidates.map((r) => Number(r.id)),
+      ...periodCandidates.map((r) => Number(r.id)),
+    ]),
+  ).sort((a, b) => a - b);
+
+  if (candidateIds.length === 0) return [];
 
   const runs = await tx
     .select({ id: payrollRuns.id })
@@ -341,7 +367,14 @@ export async function recomputeDraftPayrollItemTx(
 
   // Step 4: employees(employeeId) FOR UPDATE
   const [emp] = await tx
-    .select({ id: employees.id })
+    .select({
+      id: employees.id,
+      branchId: employees.branchId,
+      payType: employees.payType,
+      hireDate: employees.hireDate,
+      terminationDate: employees.terminationDate,
+      employmentStatus: employees.employmentStatus,
+    })
     .from(employees)
     .where(eq(employees.id, employeeId))
     .for("update")
@@ -386,18 +419,46 @@ export async function recomputeDraftPayrollItemTx(
     )
     .orderBy(asc(payrollRuns.id));
 
-  if (candidateRows.length === 0) {
+  const fallbackDraftRows =
+    candidateRows.length === 0 &&
+    input.itemId == null &&
+    (input.runId != null || input.period != null)
+      ? await tx
+          .select({ id: payrollRuns.id })
+          .from(payrollRuns)
+          .where(
+            and(
+              eq(payrollRuns.status, "draft"),
+              input.runId != null ? eq(payrollRuns.id, input.runId) : undefined,
+              input.period != null
+                ? eq(payrollRuns.period, input.period)
+                : undefined,
+            ),
+          )
+          .orderBy(asc(payrollRuns.id))
+      : [];
+
+  const candidateRunIds = Array.from(
+    new Set([
+      ...candidateRows.map((r) => Number(r.id)),
+      ...fallbackDraftRows.map((r) => Number(r.id)),
+    ]),
+  ).sort((a, b) => a - b);
+
+  if (candidateRunIds.length === 0) {
     return { updated: false, items: [] };
   }
-  const candidateRunIds = candidateRows.map((r) => Number(r.id));
 
   const draftRuns = await tx
     .select({
       id: payrollRuns.id,
       period: payrollRuns.period,
+      branchId: payrollRuns.branchId,
+      revisionNo: payrollRuns.revisionNo,
       status: payrollRuns.status,
       snapshotVersion: payrollRuns.snapshotVersion,
       legalPolicyHash: payrollRuns.legalPolicyHash,
+      notes: payrollRuns.notes,
     })
     .from(payrollRuns)
     .where(
@@ -420,15 +481,6 @@ export async function recomputeDraftPayrollItemTx(
     .where(inArray(payrollItems.runId, runIds))
     .orderBy(asc(payrollItems.runId), asc(payrollItems.id))
     .for("update");
-
-  const targetItems = allLockedRunItems.filter(
-    (row) =>
-      Number(row.employeeId) === employeeId &&
-      (input.itemId == null || Number(row.id) === Number(input.itemId)),
-  );
-  if (targetItems.length === 0) {
-    return { updated: false, items: [] };
-  }
 
   // Step 7.1: commissionRuns (ORDER BY id ASC)
   const targetPeriods = Array.from(new Set(draftRuns.map((r) => r.period)));
@@ -465,6 +517,91 @@ export async function recomputeDraftPayrollItemTx(
     .orderBy(asc(employeeSpotBonuses.id))
     .for("update");
 
+  // SP-01: If a draft run (snapshotVersion >= 3) has no item yet for a non-future-hire terminated employee
+  // who now has an eligible APPROVED PAYROLL_ADDITION bonus, materialize a zero-base item cleanly.
+  for (const run of draftRuns) {
+    if (Number(run.snapshotVersion ?? 2) < 3 || input.itemId != null) continue;
+    const hasItem = allLockedRunItems.some(
+      (row) =>
+        Number(row.runId) === Number(run.id) &&
+        Number(row.employeeId) === employeeId,
+    );
+    if (hasItem) continue;
+    const periodEndYmd = periodAccrualDate(run.period);
+    if (
+      emp.hireDate != null &&
+      String(emp.hireDate).slice(0, 10) > periodEndYmd
+    ) {
+      continue;
+    }
+    const eligibleSum = round2(
+      allEmpSpotBonuses
+        .filter((b) => {
+          if (b.status !== "APPROVED") return false;
+          if (b.payrollRunId != null && Number(b.payrollRunId) !== Number(run.id))
+            return false;
+          if (b.approvedAt == null) return true;
+          const baghdadYm = new Date(b.approvedAt.getTime() + 3 * 3_600_000)
+            .toISOString()
+            .slice(0, 7);
+          return baghdadYm <= run.period;
+        })
+        .reduce((sum, b) => sum.plus(money(b.amount)), ZERO),
+    );
+    if (eligibleSum.lte(0)) continue;
+    const insertedRes = await tx.insert(payrollItems).values({
+      runId: Number(run.id),
+      employeeId,
+      branchIdSnapshot:
+        emp.branchId != null
+          ? Number(emp.branchId)
+          : run.branchId != null
+            ? Number(run.branchId)
+            : null,
+      revisionNo: Number(run.revisionNo),
+      snapshotVersion: 3,
+      payType: emp.payType === "hourly" ? "hourly" : "monthly",
+      hours: null,
+      gross: "0.00",
+      spotBonus: toDbMoney(eligibleSum),
+      leaveEncashment: "0.00",
+      leaveDeduction: "0.00",
+      suspensionDeduction: "0.00",
+      allowances: "0.00",
+      overtime: "0.00",
+      commission: "0.00",
+      deductions: "0.00",
+      wageReduction: "0.00",
+      penaltySnapshotComplete: true,
+      advanceDeduction: "0.00",
+      socialSecurityEmployee: "0.00",
+      incomeTax: "0.00",
+      socialSecurityEmployer: "0.00",
+      endOfServiceAccrual: "0.00",
+      net: toDbMoney(eligibleSum),
+      note: `مكافأة فورية: ${toDbMoney(eligibleSum)} د.ع`,
+    });
+    const insertedId = extractInsertId(insertedRes);
+    const [insertedRow] = await tx
+      .select()
+      .from(payrollItems)
+      .where(eq(payrollItems.id, insertedId))
+      .for("update")
+      .limit(1);
+    if (insertedRow) {
+      allLockedRunItems.push(insertedRow);
+    }
+  }
+
+  const targetItems = allLockedRunItems.filter(
+    (row) =>
+      Number(row.employeeId) === employeeId &&
+      (input.itemId == null || Number(row.id) === Number(input.itemId)),
+  );
+  if (targetItems.length === 0) {
+    return { updated: false, items: [] };
+  }
+
   const summaries: RecomputedDraftPayrollItemSummary[] = [];
   const touchedRunIds = new Set<number>();
   const runById = new Map(draftRuns.map((r) => [Number(r.id), r]));
@@ -494,6 +631,23 @@ export async function recomputeDraftPayrollItemTx(
           .slice(0, 7);
         return baghdadYm <= period;
       });
+      const staleLinkedIds = allEmpSpotBonuses
+        .filter(
+          (b) => Number(b.payrollRunId) === runId && b.status !== "APPROVED",
+        )
+        .map((b) => Number(b.id));
+      const hadStaleLinked = staleLinkedIds.length > 0;
+      if (hadStaleLinked) {
+        await tx
+          .update(employeeSpotBonuses)
+          .set({ payrollRunId: null })
+          .where(inArray(employeeSpotBonuses.id, staleLinkedIds));
+        for (const row of allEmpSpotBonuses) {
+          if (staleLinkedIds.includes(Number(row.id))) {
+            row.payrollRunId = null;
+          }
+        }
+      }
       const unlinkedIds = eligibleBonuses
         .filter((b) => b.payrollRunId == null)
         .map((b) => Number(b.id));
@@ -507,12 +661,33 @@ export async function recomputeDraftPayrollItemTx(
         }
       }
       const hadAnyLinkedOrEligible =
+        hadStaleLinked ||
         eligibleBonuses.length > 0 ||
         allEmpSpotBonuses.some((b) => Number(b.payrollRunId) === runId);
       if (hadAnyLinkedOrEligible) {
         spotBonus = round2(
           eligibleBonuses.reduce((sum, b) => sum.plus(money(b.amount)), ZERO),
         );
+      }
+      if (run.notes != null && run.notes !== "") {
+        try {
+          const cov = decodeTerminationWageCoverage(run.notes, period);
+          const idx = cov.findIndex((c) => c.employeeId === employeeId);
+          if (idx >= 0 && cov[idx]!.payrollSpotBonus !== toDbMoney(spotBonus)) {
+            cov[idx] = {
+              ...cov[idx]!,
+              payrollSpotBonus: toDbMoney(spotBonus),
+            };
+            const updatedNotes = encodeTerminationWageCoverage(period, cov);
+            await tx
+              .update(payrollRuns)
+              .set({ notes: updatedNotes })
+              .where(eq(payrollRuns.id, runId));
+            run.notes = updatedNotes;
+          }
+        } catch {
+          // Non-coverage notes remain untouched
+        }
       }
     }
 
@@ -599,9 +774,14 @@ export async function recomputeDraftPayrollItemTx(
       run.legalPolicyHash != null &&
       run.legalPolicyHash === currentLegalEvidence.hash;
     const monthly = item.payType === "monthly";
+    const isZeroBaseTerminated =
+      money(item.gross).isZero() &&
+      (emp.employmentStatus === "terminated" ||
+        (emp.terminationDate != null &&
+          String(emp.terminationDate).slice(0, 7) <= period));
     const basicForLegal = monthly
       ? Decimal.max(0, round2(money(item.gross).minus(money(item.allowances))))
-      : effectiveGross;
+      : round2(money(item.gross));
     const earnedGrossForLegal = Decimal.max(
       0,
       round2(effectiveGross.minus(level0WageReduction)),
@@ -611,25 +791,32 @@ export async function recomputeDraftPayrollItemTx(
       round2(basicForLegal.minus(level0WageReduction)),
     );
     const eosDailyRate = round2(basicForLegal.div(30));
-    const legal = statutoryInputsUnchanged
+    const legal = isZeroBaseTerminated
       ? {
-          socialSecurityEmployee: round2(money(item.socialSecurityEmployee)),
-          socialSecurityEmployer: round2(money(item.socialSecurityEmployer)),
-          incomeTax: round2(money(item.incomeTax)),
-          endOfServiceAccrual: round2(money(item.endOfServiceAccrual)),
+          socialSecurityEmployee: ZERO,
+          socialSecurityEmployer: ZERO,
+          incomeTax: ZERO,
+          endOfServiceAccrual: ZERO,
         }
-      : effectiveGross.lte(0)
+      : statutoryInputsUnchanged
         ? {
-            socialSecurityEmployee: ZERO,
-            socialSecurityEmployer: ZERO,
-            incomeTax: ZERO,
-            endOfServiceAccrual: ZERO,
+            socialSecurityEmployee: round2(money(item.socialSecurityEmployee)),
+            socialSecurityEmployer: round2(money(item.socialSecurityEmployer)),
+            incomeTax: round2(money(item.incomeTax)),
+            endOfServiceAccrual: round2(money(item.endOfServiceAccrual)),
           }
-        : computeLegalComponents(legalSettings, {
-            basic: earnedBasicForLegal,
-            gross: earnedGrossForLegal,
-            dailyRate: eosDailyRate,
-          });
+        : effectiveGross.lte(0)
+          ? {
+              socialSecurityEmployee: ZERO,
+              socialSecurityEmployer: ZERO,
+              incomeTax: ZERO,
+              endOfServiceAccrual: ZERO,
+            }
+          : computeLegalComponents(legalSettings, {
+              basic: earnedBasicForLegal,
+              gross: earnedGrossForLegal,
+              dailyRate: eosDailyRate,
+            });
     const statutoryDeduction = round2(
       legal.socialSecurityEmployee.plus(legal.incomeTax),
     );

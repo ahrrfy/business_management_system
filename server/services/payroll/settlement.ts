@@ -1401,19 +1401,17 @@ export async function payRun(
       .map((r) => (r.obligation.itemId != null ? Number(r.obligation.itemId) : 0))
       .filter((n) => n > 0);
 
-    // GAP-03: تحديث حالة المكافآت الفورية المرتبطة بالمسير إلى PAID للموظفين المسددين
-    if (allSettledAfter) {
-      await tx
-        .update(employeeSpotBonuses)
-        .set({ status: "PAID", paidAt: new Date() })
-        .where(eq(employeeSpotBonuses.payrollRunId, id));
-    } else if (paidEmployeeIds.length > 0) {
+    // GAP-03 & C-03: تحديث حالة المكافآت الفورية المرتبطة بالمسير إلى PAID للموظفين المسددين فقط في هذه الدفعة
+    // (شاملةً البنود ذات الصافي الصفري التي تُقفل عند إتمام صرف المسيّر بالكامل).
+    if (paidEmployeeIds.length > 0) {
       await tx
         .update(employeeSpotBonuses)
         .set({ status: "PAID", paidAt: new Date() })
         .where(
           and(
             eq(employeeSpotBonuses.payrollRunId, id),
+            eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+            eq(employeeSpotBonuses.status, "APPROVED"),
             inArray(employeeSpotBonuses.employeeId, paidEmployeeIds),
           ),
         );
@@ -1997,6 +1995,21 @@ export async function returnSalaryPaymentTx(
   const returnedPenaltyRows = await tx.select({ penaltyId: payrollPenaltyAllocations.penaltyId })
     .from(payrollPenaltyAllocations).where(eq(payrollPenaltyAllocations.runId, Number(original.run.id))).for("share");
   await refreshPenaltyStatesTx(tx, returnedPenaltyRows.map((row) => Number(row.penaltyId)));
+  // C-03: إعادة المكافآت الفورية المضافة للراتب للموظف المُعاد راتبه إلى APPROVED (مع بقاء payrollRunId طالما المسيّر معتمداً)
+  await tx
+    .update(employeeSpotBonuses)
+    .set({ status: "APPROVED", paidAt: null })
+    .where(
+      and(
+        eq(employeeSpotBonuses.payrollRunId, Number(original.run.id)),
+        eq(
+          employeeSpotBonuses.employeeId,
+          Number(original.obligation.employeeId),
+        ),
+        eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+        eq(employeeSpotBonuses.status, "PAID"),
+      ),
+    );
   return {
     replayed: false,
     eventId: event.eventId,

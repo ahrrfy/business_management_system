@@ -1167,8 +1167,10 @@ export async function remediateRetroactiveTerminationAndPayroll(
         itemId: payrollItems.id,
         period: payrollRuns.period,
         revisionNo: payrollRuns.revisionNo,
+        snapshotVersion: payrollItems.snapshotVersion,
         status: payrollRuns.status,
         gross: payrollItems.gross,
+        spotBonus: payrollItems.spotBonus,
         overtime: payrollItems.overtime,
         commission: payrollItems.commission,
         net: payrollItems.net,
@@ -1592,8 +1594,10 @@ export async function remediateRetroactiveTerminationAndPayroll(
         itemId: payrollItems.id,
         period: payrollRuns.period,
         revisionNo: payrollRuns.revisionNo,
+        snapshotVersion: payrollItems.snapshotVersion,
         status: payrollRuns.status,
         gross: payrollItems.gross,
+        spotBonus: payrollItems.spotBonus,
         overtime: payrollItems.overtime,
         commission: payrollItems.commission,
         net: payrollItems.net,
@@ -1680,7 +1684,9 @@ export async function remediateRetroactiveTerminationAndPayroll(
       );
       if (
         String(conflict.period) === lastPeriod &&
-        money(conflict.commission).gt(0)
+        (money(conflict.commission).gt(0) ||
+          (Number(conflict.snapshotVersion ?? 2) >= 3 &&
+            money(conflict.spotBonus ?? 0).gt(0)))
       ) {
         const preserved = await preserveTerminationMonthCommissionItemTx(tx, {
           runId,

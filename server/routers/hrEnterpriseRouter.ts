@@ -193,6 +193,20 @@ export const hrEnterpriseRouter = router({
           reason: z.string().trim().min(1).max(255),
           decisionNumber: z.string().trim().max(100).nullish(),
           disbursementType: z.enum(["CASH_TREASURY", "PAYROLL_ADDITION"]).optional(),
+          autoApprove: z.boolean().optional(),
+          executeNow: z.boolean().optional(),
+          paymentMethod: z
+            .enum(["CASH", "CARD", "TRANSFER", "WALLET"])
+            .optional(),
+          cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+          shiftId: z.number().int().positive().nullish(),
+          referenceNumber: z.string().trim().max(100).nullish(),
+          cardLastFour: z
+            .string()
+            .trim()
+            .regex(/^\d{4}$/)
+            .nullish(),
+          clientRequestId: z.string().trim().min(4).max(100).nullish(),
         }),
       )
       .mutation(({ input, ctx }) => bonusSvc.createSpotBonus(toActor(ctx), input)),
@@ -205,8 +219,18 @@ export const hrEnterpriseRouter = router({
       .input(
         z.object({
           id: z.number().int().positive(),
+          paymentMethod: z
+            .enum(["CASH", "CARD", "TRANSFER", "WALLET"])
+            .optional(),
           shiftId: z.number().int().positive().nullish(),
-          cashBucket: z.enum(["TREASURY", "DRAWER"]).optional(),
+          cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+          referenceNumber: z.string().trim().max(100).nullish(),
+          cardLastFour: z
+            .string()
+            .trim()
+            .regex(/^\d{4}$/)
+            .nullish(),
+          clientRequestId: z.string().trim().min(4).max(100).nullish(),
         }),
       )
       .mutation(({ input, ctx }) =>

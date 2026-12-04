@@ -1,10 +1,11 @@
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import Decimal from "decimal.js";
 import {
   employeeAdvances,
   employees,
+  employeeSpotBonuses,
   payrollAccountingEvents,
   payrollItems,
   payrollObligations,
@@ -942,6 +943,19 @@ export async function reversePayrollItemTx(
     }
   }
 
+  // C-03: عند عكس استحقاق البند تُستعاد المكافآت الفورية المضافة للراتب إلى APPROVED وتُحرّر من المسيّر
+  await tx
+    .update(employeeSpotBonuses)
+    .set({ status: "APPROVED", paidAt: null, payrollRunId: null })
+    .where(
+      and(
+        eq(employeeSpotBonuses.payrollRunId, Number(run.id)),
+        eq(employeeSpotBonuses.employeeId, Number(item.employeeId)),
+        eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+        inArray(employeeSpotBonuses.status, ["APPROVED", "PAID"]),
+      ),
+    );
+
   const itemPenaltyRows = await tx
     .select({ penaltyId: payrollPenaltyAllocations.penaltyId })
     .from(payrollPenaltyAllocations)
@@ -1010,8 +1024,11 @@ export async function preserveTerminationMonthCommissionItemTx(
     .limit(1);
   if (!origItem) return null;
 
+  const origSnapshotVer = Number(origItem.snapshotVersion ?? 2);
   const commission = round2(money(origItem.commission));
-  if (!commission.gt(0)) return null;
+  const spotBonus =
+    origSnapshotVer >= 3 ? round2(money(origItem.spotBonus ?? 0)) : money(0);
+  if (!commission.gt(0) && !spotBonus.gt(0)) return null;
 
   const revisionNo = Number(run.revisionNo);
   const employeeId = Number(origItem.employeeId);
@@ -1067,9 +1084,17 @@ export async function preserveTerminationMonthCommissionItemTx(
     };
   }
 
+  const targetSnapshotVer =
+    origSnapshotVer >= 3 || spotBonus.gt(0) ? 3 : origSnapshotVer;
   const commMoney = toDbMoney(commission);
+  const spotBonusMoney = toDbMoney(spotBonus);
+  const preservedNet = round2(commission.plus(spotBonus));
+  const preservedNetMoney = toDbMoney(preservedNet);
   const commBreakdown = payrollBreakdown({
+    snapshotVersion: targetSnapshotVer,
     gross: "0.00",
+    spotBonus: spotBonusMoney,
+    leaveEncashment: "0.00",
     overtime: "0.00",
     commission: commMoney,
     deductions: "0.00",
@@ -1079,7 +1104,7 @@ export async function preserveTerminationMonthCommissionItemTx(
     incomeTax: "0.00",
     socialSecurityEmployer: "0.00",
     endOfServiceAccrual: "0.00",
-    net: commMoney,
+    net: preservedNetMoney,
   });
 
   const itemInsert = await tx.insert(payrollItems).values({
@@ -1087,9 +1112,14 @@ export async function preserveTerminationMonthCommissionItemTx(
     employeeId,
     branchIdSnapshot: branchId,
     revisionNo,
+    snapshotVersion: targetSnapshotVer,
     payType: origItem.payType,
     hours: null,
     gross: "0.00",
+    spotBonus: spotBonusMoney,
+    leaveEncashment: "0.00",
+    leaveDeduction: "0.00",
+    suspensionDeduction: "0.00",
     allowances: "0.00",
     overtime: "0.00",
     commission: commMoney,
@@ -1101,13 +1131,44 @@ export async function preserveTerminationMonthCommissionItemTx(
     incomeTax: "0.00",
     socialSecurityEmployer: "0.00",
     endOfServiceAccrual: "0.00",
-    net: commMoney,
-    note: `استحقاق عمولة شهر إنهاء الخدمة بعد عكس الأجر — ${input.reason}`.slice(
+    net: preservedNetMoney,
+    note: `استحقاق عمولة/مكافأة شهر إنهاء الخدمة بعد عكس الأجر — ${input.reason}`.slice(
       0,
       255,
     ),
   });
   const commItemId = extractInsertId(itemInsert);
+
+  if (spotBonus.gt(0)) {
+    const eligibleBonuses = await tx
+      .select({ id: employeeSpotBonuses.id })
+      .from(employeeSpotBonuses)
+      .where(
+        and(
+          eq(employeeSpotBonuses.employeeId, employeeId),
+          eq(employeeSpotBonuses.status, "APPROVED"),
+          eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+          isNull(employeeSpotBonuses.payrollRunId),
+          or(
+            isNull(employeeSpotBonuses.approvedAt),
+            sql`DATE_FORMAT(CONVERT_TZ(${employeeSpotBonuses.approvedAt}, '+00:00', '+03:00'), '%Y-%m') <= ${run.period}`,
+          ),
+        ),
+      )
+      .orderBy(asc(employeeSpotBonuses.id))
+      .for("update");
+    if (eligibleBonuses.length > 0) {
+      await tx
+        .update(employeeSpotBonuses)
+        .set({ payrollRunId: Number(run.id) })
+        .where(
+          inArray(
+            employeeSpotBonuses.id,
+            eligibleBonuses.map((b) => Number(b.id)),
+          ),
+        );
+    }
+  }
 
   const [commItem] = await tx
     .select()
@@ -1121,9 +1182,15 @@ export async function preserveTerminationMonthCommissionItemTx(
       employeeId,
       branchIdSnapshot: branchId,
       revisionNo,
+      snapshotVersion: targetSnapshotVer,
       payType: origItem.payType,
       hours: null,
       gross: "0.00",
+      spotBonus: spotBonusMoney,
+      leaveEncashment: "0.00",
+      leaveDeduction: "0.00",
+      suspensionDeduction: "0.00",
+      contractSalarySnapshot: null,
       allowances: "0.00",
       overtime: "0.00",
       commission: commMoney,
@@ -1135,7 +1202,7 @@ export async function preserveTerminationMonthCommissionItemTx(
       incomeTax: "0.00",
       socialSecurityEmployer: "0.00",
       endOfServiceAccrual: "0.00",
-      net: commMoney,
+      net: preservedNetMoney,
       snapshotHash: null,
       note: null,
       createdAt: new Date(),
@@ -1157,8 +1224,8 @@ export async function preserveTerminationMonthCommissionItemTx(
     branchIdSnapshot: branchId,
     revisionNo,
     kind: "SALARY_NET",
-    originalAmount: commMoney,
-    remainingAmount: commMoney,
+    originalAmount: preservedNetMoney,
+    remainingAmount: preservedNetMoney,
     dueDate: String(run.accrualDate),
     status: "OPEN",
     sourceType: "PAYROLL_APPROVAL",

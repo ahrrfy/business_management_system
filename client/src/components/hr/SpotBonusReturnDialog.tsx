@@ -1,8 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ACTION_LABELS } from "@shared/actionLabels";
-import { CASH_BUCKET_LABELS } from "@shared/hr";
-import { paymentMethodProse } from "@shared/terms";
-import { AppSelect } from "@/components/ui/AppSelect";
+import {
+  createInitialEmployeePaymentRailValue,
+  EmployeePaymentRailFields,
+  isEmployeePaymentRailValid,
+  type EmployeePaymentRailValue,
+} from "@/components/hr/EmployeePaymentRailFields";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -11,7 +14,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { fmt } from "@/lib/money";
@@ -19,7 +21,6 @@ import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 
 type SpotBonusRow = RouterOutputs["hrEnterprise"]["spotBonuses"]["list"][number];
-type ReturnPaymentMethod = "CASH" | "CARD" | "TRANSFER" | "WALLET";
 
 export function SpotBonusReturnDialog({
   bonus,
@@ -33,16 +34,11 @@ export function SpotBonusReturnDialog({
   onClose: () => void;
 }) {
   const utils = trpc.useUtils();
-  const [paymentMethod, setPaymentMethod] =
-    useState<ReturnPaymentMethod>("CASH");
-  const [cashBucket, setCashBucket] = useState<"TREASURY" | "DRAWER">(
-    isOwner ? "TREASURY" : "DRAWER",
+  const [rail, setRail] = useState<EmployeePaymentRailValue>(() =>
+    createInitialEmployeePaymentRailValue(isOwner),
   );
-  const [shiftIdText, setShiftIdText] = useState("");
-  const [referenceNumber, setReferenceNumber] = useState("");
-  const [cardLastFour, setCardLastFour] = useState("");
   const [reason, setReason] = useState("");
-  const [clientRequestId] = useState(() => crypto.randomUUID());
+  const reqIdRef = useRef<string>(crypto.randomUUID());
 
   const returnCashMut = trpc.hrEnterprise.spotBonuses.returnCash.useMutation({
     onSuccess: async () => {
@@ -53,6 +49,10 @@ export function SpotBonusReturnDialog({
     onError: (err) => notify.err(err),
   });
 
+  const railValid = isEmployeePaymentRailValid(rail);
+  const canSubmit =
+    railValid && reason.trim().length >= 3 && !returnCashMut.isPending;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedReason = reason.trim();
@@ -60,25 +60,24 @@ export function SpotBonusReturnDialog({
       notify.err("يرجى إدخال سبب الاسترداد (3 أحرف على الأقل)");
       return;
     }
-    const parsedShift =
-      paymentMethod === "CASH" && cashBucket === "DRAWER" && shiftIdText.trim()
-        ? Number(shiftIdText.trim())
-        : null;
+    if (!railValid) return;
+
     returnCashMut.mutate({
       id: Number(bonus.id),
-      paymentMethod,
-      cashBucket: paymentMethod === "CASH" ? cashBucket : null,
+      paymentMethod: rail.paymentMethod,
+      cashBucket: rail.paymentMethod === "CASH" ? rail.cashBucket : null,
       shiftId:
-        parsedShift != null && Number.isInteger(parsedShift) && parsedShift > 0
-          ? parsedShift
+        rail.paymentMethod === "CASH" && rail.cashBucket === "DRAWER"
+          ? rail.shiftId
           : null,
-      referenceNumber: referenceNumber.trim() || null,
+      referenceNumber:
+        rail.paymentMethod !== "CASH"
+          ? rail.referenceNumber.trim() || null
+          : null,
       cardLastFour:
-        paymentMethod === "CARD" && cardLastFour.trim()
-          ? cardLastFour.trim()
-          : null,
+        rail.paymentMethod === "CARD" ? rail.cardLastFour.trim() || null : null,
       reason: trimmedReason,
-      clientRequestId,
+      clientRequestId: reqIdRef.current,
     });
   };
 
@@ -92,85 +91,18 @@ export function SpotBonusReturnDialog({
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-4 text-sm">
-            <div className="space-y-1.5">
-              <Label htmlFor="bonus-ret-method">طريقة قبض المبلغ المسترد</Label>
-              <AppSelect
-                id="bonus-ret-method"
-                value={paymentMethod}
-                onValueChange={(v) => setPaymentMethod(v as ReturnPaymentMethod)}
-              >
-                <option value="CASH">{paymentMethodProse("CASH")}</option>
-                <option value="CARD">{paymentMethodProse("CARD")}</option>
-                <option value="TRANSFER">
-                  {paymentMethodProse("TRANSFER")}
-                </option>
-                <option value="WALLET">{paymentMethodProse("WALLET")}</option>
-              </AppSelect>
-            </div>
-
-            {paymentMethod === "CASH" && (
-              <>
-                <div className="space-y-1.5">
-                  <Label htmlFor="bonus-ret-bucket">وعاء النقد المستلم</Label>
-                  <AppSelect
-                    id="bonus-ret-bucket"
-                    value={cashBucket}
-                    onValueChange={(v) =>
-                      setCashBucket(v as "TREASURY" | "DRAWER")
-                    }
-                  >
-                    <option value="TREASURY">
-                      {CASH_BUCKET_LABELS.TREASURY}
-                    </option>
-                    <option value="DRAWER">{CASH_BUCKET_LABELS.DRAWER}</option>
-                  </AppSelect>
-                </div>
-                {cashBucket === "DRAWER" && (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="bonus-ret-shift">
-                      رقم الوردية المفتوحة (اتركه فارغاً لورديتك الحالية)
-                    </Label>
-                    <Input
-                      id="bonus-ret-shift"
-                      dir="ltr"
-                      inputMode="numeric"
-                      value={shiftIdText}
-                      onChange={(e) => setShiftIdText(e.target.value)}
-                      placeholder="تلقائي من ورديتك المفتوحة"
-                    />
-                  </div>
-                )}
-              </>
-            )}
-
-            {paymentMethod === "CARD" && (
-              <div className="space-y-1.5">
-                <Label htmlFor="bonus-ret-last4">آخر 4 أرقام من البطاقة</Label>
-                <Input
-                  id="bonus-ret-last4"
-                  dir="ltr"
-                  maxLength={4}
-                  inputMode="numeric"
-                  value={cardLastFour}
-                  onChange={(e) => setCardLastFour(e.target.value)}
-                  placeholder="1234"
-                />
-              </div>
-            )}
-
-            {paymentMethod !== "CASH" && (
-              <div className="space-y-1.5">
-                <Label htmlFor="bonus-ret-ref">رقم مرجع العملية</Label>
-                <Input
-                  id="bonus-ret-ref"
-                  dir="ltr"
-                  value={referenceNumber}
-                  onChange={(e) => setReferenceNumber(e.target.value)}
-                  placeholder="TRX-..."
-                  required={paymentMethod !== "CARD"}
-                />
-              </div>
-            )}
+            <EmployeePaymentRailFields
+              idPrefix="bonus-ret"
+              direction="IN"
+              branchId={bonus.branchId}
+              amount={String(bonus.amount ?? 0)}
+              isOwner={isOwner}
+              value={rail}
+              onChange={(nextRail) => {
+                reqIdRef.current = crypto.randomUUID();
+                setRail(nextRail);
+              }}
+            />
 
             <div className="space-y-1.5">
               <Label htmlFor="bonus-ret-reason">سبب الاسترداد الموثّق</Label>
@@ -186,9 +118,9 @@ export function SpotBonusReturnDialog({
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
-              إلغاء
+              {ACTION_LABELS.cancel}
             </Button>
-            <Button type="submit" disabled={returnCashMut.isPending}>
+            <Button type="submit" disabled={!canSubmit}>
               {returnCashMut.isPending
                 ? ACTION_LABELS.saving
                 : "تأكيد الاسترداد"}

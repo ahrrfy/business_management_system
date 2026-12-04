@@ -5,7 +5,12 @@ import { appErrorMessage } from "@shared/errors";
 import { employeePenalties, payrollItems, payrollPenaltyAllocations, payrollRuns } from "../../../drizzle/schema";
 import { money, round2, toDbMoney } from "../money";
 import { type Actor, withTx } from "../tx";
-import { capPenaltyDeduction, computeNet, recomputeRunTotals } from "./helpers";
+import {
+  capPenaltyDeduction,
+  computeNet,
+  effectivePayrollItemGross,
+  recomputeRunTotals,
+} from "./helpers";
 import { getRun } from "./queries";
 import { assertRunPenaltyAllocationsTx, readPenaltySourcesTx } from "./penaltyAllocations";
 import type { UpdateItemInput } from "./types";
@@ -81,9 +86,10 @@ export async function updateItem(itemId: number, input: UpdateItemInput, actor?:
           : `الاستقطاع لا يقلّ عن استقطاع السلفة المولَّد (${toDbMoney(advancePart)}) — لتغييره ألغِ المسودة وعدِّل السلفة ثم أعد التوليد`,
       });
     }
+    const effectiveGross = effectivePayrollItemGross(item);
     const wageReduction = round2(deductions.minus(advancePart).minus(statutoryPart));
     const nonPenaltyReduction = round2(wageReduction.minus(penaltyPart));
-    const capBase = money(item.gross).plus(overtime).plus(money(item.commission)).minus(statutoryPart).minus(nonPenaltyReduction);
+    const capBase = effectiveGross.plus(overtime).plus(money(item.commission)).minus(statutoryPart).minus(nonPenaltyReduction);
     if (capPenaltyDeduction(capBase, penaltyPart).lt(penaltyPart)) {
       throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({
         what: "لا يمكن حفظ تغيير الأجر", why: "يصبح استقطاع العقوبة المثبت أعلى من الحد المطبق في النظام",
@@ -102,7 +108,7 @@ export async function updateItem(itemId: number, input: UpdateItemInput, actor?:
       }
     }
     // العمولة قراءة فقط هنا — تعديلها = إعادة احتساب تشغيلة العمولات قبل توليد المسيّر.
-    const net = computeNet(money(item.gross), overtime, money(item.commission), deductions);
+    const net = computeNet(effectiveGross, overtime, money(item.commission), deductions);
     if (net.isNegative()) {
       throw new TRPCError({
         code: "BAD_REQUEST",

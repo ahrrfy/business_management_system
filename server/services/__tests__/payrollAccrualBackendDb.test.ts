@@ -2430,7 +2430,9 @@ describe("payroll accrual lifecycle — DB invariants", () => {
       (item) => Number(item.employeeId) === 10,
     );
     expect(firstItem).toMatchObject({
-      gross: "1125.00",
+      snapshotVersion: 3,
+      gross: "1000.00",
+      spotBonus: "125.00",
       net: "1025.00",
     });
     let bonuses = await runner
@@ -2455,7 +2457,9 @@ describe("payroll accrual lifecycle — DB invariants", () => {
       (item) => Number(item.employeeId) === 10,
     );
     expect(regeneratedItem).toMatchObject({
-      gross: "1125.00",
+      snapshotVersion: 3,
+      gross: "1000.00",
+      spotBonus: "125.00",
       net: "1025.00",
     });
     bonuses = await runner

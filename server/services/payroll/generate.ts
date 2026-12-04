@@ -4,7 +4,7 @@ import { assertDigitalCommissionPayoutReady } from "../commissions/digitalReconc
 // استقطاع السلفة المقترح، وخصم الإجازة بلا راتب (أو نموذج الأجر بالحضور عند تفعيله).
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import { hasUnclosedAttendancePunch } from "@shared/attendanceHours";
 import { PAYROLL_ITEM_ATTENTION_PREFIX, fullEmployeeName, type PayrollPreflightPendingTermination } from "@shared/hr";
@@ -21,6 +21,7 @@ import {
   leaveRequests,
   payrollAccountingEvents,
   payrollItems,
+  payrollObligations,
   payrollPenaltyAllocations,
   payrollRuns,
 } from "../../../drizzle/schema";
@@ -132,6 +133,9 @@ export async function generatePayroll(period: string, actor: Actor) {
       .limit(1);
     let reopenedDraftRunId: number | null = null;
     let targetRevisionNo = 0;
+    const reusableItemIdByEmp = new Map<number, number>();
+    const referencedReopenedItemIds = new Set<number>();
+    let allExistingReopenedItemIds: number[] = [];
     if (exists) {
       const [hasHistory] =
         exists.status === "draft" && Number(exists.revisionNo) > 0
@@ -149,6 +153,45 @@ export async function generatePayroll(period: string, actor: Actor) {
       }
       reopenedDraftRunId = Number(exists.id);
       targetRevisionNo = Number(exists.revisionNo);
+      const existingReopenedItems = await tx
+        .select({
+          id: payrollItems.id,
+          employeeId: payrollItems.employeeId,
+        })
+        .from(payrollItems)
+        .where(eq(payrollItems.runId, reopenedDraftRunId))
+        .orderBy(asc(payrollItems.id))
+        .for("update");
+      allExistingReopenedItemIds = existingReopenedItems.map((r) =>
+        Number(r.id),
+      );
+      const obligationRefs = await tx
+        .selectDistinct({ itemId: payrollObligations.itemId })
+        .from(payrollObligations)
+        .where(
+          and(
+            eq(payrollObligations.runId, reopenedDraftRunId),
+            isNotNull(payrollObligations.itemId),
+          ),
+        );
+      for (const ref of obligationRefs) {
+        if (ref.itemId != null) {
+          referencedReopenedItemIds.add(Number(ref.itemId));
+        }
+      }
+      // Prefer reusing item IDs that are referenced by historical REVERSED payrollObligations
+      for (const row of existingReopenedItems) {
+        const empId = Number(row.employeeId);
+        const itId = Number(row.id);
+        const prev = reusableItemIdByEmp.get(empId);
+        if (
+          prev == null ||
+          (!referencedReopenedItemIds.has(prev) &&
+            referencedReopenedItemIds.has(itId))
+        ) {
+          reusableItemIdByEmp.set(empId, itId);
+        }
+      }
       const penaltyAllocations = await tx
         .select({ penaltyId: payrollPenaltyAllocations.penaltyId })
         .from(payrollPenaltyAllocations)
@@ -177,6 +220,16 @@ export async function generatePayroll(period: string, actor: Actor) {
         .where(eq(employeePenalties.payrollRunId, reopenedDraftRunId));
       await tx
         .update(employeeSpotBonuses)
+        .set({ status: "APPROVED", paidAt: null, payrollRunId: null })
+        .where(
+          and(
+            eq(employeeSpotBonuses.payrollRunId, reopenedDraftRunId),
+            eq(employeeSpotBonuses.disbursementType, "PAYROLL_ADDITION"),
+            inArray(employeeSpotBonuses.status, ["APPROVED", "PAID"]),
+          ),
+        );
+      await tx
+        .update(employeeSpotBonuses)
         .set({ payrollRunId: null })
         .where(eq(employeeSpotBonuses.payrollRunId, reopenedDraftRunId));
       await tx
@@ -186,9 +239,16 @@ export async function generatePayroll(period: string, actor: Actor) {
       if (penaltyIds.length) {
         await refreshPenaltyStatesTx(tx, penaltyIds);
       }
-      await tx
-        .delete(payrollItems)
-        .where(eq(payrollItems.runId, reopenedDraftRunId));
+      const unreferencedOldItemIds = allExistingReopenedItemIds.filter(
+        (itemId) =>
+          !referencedReopenedItemIds.has(itemId) &&
+          !Array.from(reusableItemIdByEmp.values()).includes(itemId),
+      );
+      if (unreferencedOldItemIds.length > 0) {
+        await tx
+          .delete(payrollItems)
+          .where(inArray(payrollItems.id, unreferencedOldItemIds));
+      }
     }
 
     // كنسة الترقيات المستحقّة (تدقيق ١٧/٧): تُطبّق الترقيات المعتمَدة المؤجَّلة (effectiveDate مستقبليّ
@@ -272,10 +332,23 @@ export async function generatePayroll(period: string, actor: Actor) {
       for (const l of cLines) commissionByEmp.set(Number(l.employeeId), money(l.commissionAmount));
     }
 
-    // GAP-03: استعلام المكافآت الفورية الاستثنائية المعتمدة للإضافة إلى الراتب (PAYROLL_ADDITION)
-    const eligiblePayrollEmployeeIds = emps.map((employee) =>
-      Number(employee.id),
-    );
+    // GAP-03 & SP-01: استعلام المكافآت الفورية المعتمدة للإضافة إلى الراتب (PAYROLL_ADDITION)
+    // يشمل الموظفين المشمولين بتسوية إنهاء خدمة وسط الشهر أو المفصولين سابقاً متى كان تاريخ تعيينهم <= نهاية الشهر،
+    // مع استبعاد التعيينات المستقبلية التي لم تبدأ بعد.
+    const allPeriodHiredEmployees = await tx
+      .select({ id: employees.id, hireDate: employees.hireDate })
+      .from(employees)
+      .where(
+        sql`(${employees.hireDate} IS NULL OR ${employees.hireDate} <= ${periodEndYmd})`,
+      )
+      .orderBy(asc(employees.id));
+    const eligiblePayrollEmployeeIds = allPeriodHiredEmployees
+      .filter(
+        (e) =>
+          e.hireDate == null ||
+          String(e.hireDate).slice(0, 10) <= periodEndYmd,
+      )
+      .map((employee) => Number(employee.id));
     const approvedSpotBonuses =
       eligiblePayrollEmployeeIds.length > 0
         ? await tx
@@ -306,6 +379,7 @@ export async function generatePayroll(period: string, actor: Actor) {
                 ),
               ),
             )
+            .orderBy(asc(employeeSpotBonuses.id))
             .for("update")
         : [];
 
@@ -563,6 +637,7 @@ export async function generatePayroll(period: string, actor: Actor) {
           settlementSnapshotHash: row.settlementSnapshotHash,
           earnedGrossWages: money(row.earnedGrossWages).toFixed(2),
           payrollCommission: money(commissionByEmp.get(Number(row.employeeId)) ?? 0).toFixed(2),
+          payrollSpotBonus: round2(spotBonusByEmp.get(Number(row.employeeId))?.total ?? 0).toFixed(2),
         };
       }),
     );
@@ -573,6 +648,7 @@ export async function generatePayroll(period: string, actor: Actor) {
         .set({
           branchId: actor.branchId ?? null,
           status: "draft",
+          snapshotVersion: 3,
           employeeCount: 0,
           totalGross: "0",
           totalOvertime: "0",
@@ -591,6 +667,7 @@ export async function generatePayroll(period: string, actor: Actor) {
         period: p,
         branchId: actor.branchId ?? null,
         status: "draft",
+        snapshotVersion: 3,
         employeeCount: 0,
         totalGross: "0",
         totalOvertime: "0",
@@ -615,6 +692,7 @@ export async function generatePayroll(period: string, actor: Actor) {
       openDates: string[];
     }> = [];
 
+    const reusedItemIds = new Set<number>();
     for (const e of emps) {
       const monthly = e.payType === "monthly";
       const zeroGross = zeroGrossIds.has(Number(e.id));
@@ -733,21 +811,16 @@ export async function generatePayroll(period: string, actor: Actor) {
         gross = round2(money(att?.amount ?? 0));
         hours = new Decimal(att?.hours ?? 0).toFixed(2);
       }
-      // GAP-03: إضافة المكافآت الفورية المعتمدة إلى إجمالي الأجر (gross)
+      // C-10 & H-02 (snapshotVersion = 3): حفظ المكافآت الفورية المعتمدة في عمود spotBonus المستقل
+      // دون دمجها في gross حتى لا تبتلعها الإجازة الكاملة ولا تضخّم وعاء نهاية خدمة الساعي.
       const empSpotBonus = spotBonusByEmp.get(Number(e.id));
-      const spotBonusTotal = empSpotBonus ? empSpotBonus.total : new Decimal(0);
-      if (spotBonusTotal.gt(0)) {
-        gross = round2(gross.plus(spotBonusTotal));
-      }
+      const spotBonusTotal = empSpotBonus ? round2(empSpotBonus.total) : new Decimal(0);
+      const effectiveGross = round2(gross.plus(spotBonusTotal));
       const overtime = autoOvertime;
       const commission = commissionByEmp.get(Number(e.id)) ?? new Decimal(0);
       // خصم الإجازة بلا راتب (الشهريّ فقط — الساعيّ يُخصَم بغياب الحضور): المعدّل اليوميّ = الراتب
       // الأساسيّ ÷ ٣٠ (قرار المالك؛ الشائع إقليمياً)، والخصم = المعدّل × أيام الإجازة غير المدفوعة،
-      // مقصوصاً عند gross (لا يتجاوز الأجر المكتسَب). يُطوى في deductions، ويُوثَّق في note للشفافية.
-      // يُحسب **قبل** استقطاع السلفة كي يُقصّ الأخيرُ عند الأجر المتاح بعد الإجازة (انظر أدناه).
-      // أيام الإجازة بلا راتب **داخل نافذة العمل** فقط — ما يقع خارجها استُبعد بالتناسب أصلاً.
-      // في نموذج الحضور الخصمُ مطبَّقٌ أصلاً داخل computeAttendancePay (يوم الإجازة بلا
-      // راتب لا يُحتسب ساعاته) ⇒ لا يُخصم هنا ثانيةً.
+      // مقصوصاً عند gross (لا يتجاوز الأجر المكتسَب ولا يمسّ المكافأة الفورية spotBonus).
       const unpaidLeaveDays =
         monthly && !zeroGross && !onAttendancePath
           ? countDaysWithin(unpaidLeaveSpans.get(Number(e.id)) ?? [], employmentStart, employmentEnd)
@@ -765,42 +838,21 @@ export async function generatePayroll(period: string, actor: Actor) {
           : `خصم إجازة بلا راتب: ${unpaidLeaveDays} يوم (الراتب÷٣٠ = ${toDbMoney(dailyRate)}/يوم)`
         : null;
       // المكوّنات القانونية (البند ④): تُحسب **قبل** استقطاع السلفة كي يُقصّ الأخير عند الأجر المتاح بعدها.
-      // معطَّلة افتراضياً ⇒ كلها صفر ⇒ صفر أثر. لا مكوّنات على تسوية المفصول ذي الأجر الصفريّ (نهاية خدمته
-      // تُسوّى عند الفصل — لا ازدواج، ولا خصم ضمان/ضريبة على أجرٍ صفريّ).
-      // الوعاء الأساسيّ للشهريّ = الراتب الأساس (بلا مخصّصات)، وللساعيّ = أجر الفترة (gross).
-      // الوعاء الأساسي هو الأجر الأساسي المكتسب داخل نافذة العمل الفعلية، لا راتب
-      // الشهر الكامل. هذا يحمي التعيين/الإنهاء منتصف الشهر من ضمان وEOS شهر كامل.
+      // الوعاء الأساسيّ للشهريّ = الراتب الأساس (بلا مخصّصات)، وللساعيّ = أجر الحضور الفعلي (gross دون spotBonus).
       const basicForLegal = monthly
         ? round2(money(e.salary ?? 0).times(employmentRatio))
         : gross;
-      // Codex P2: ضمان/ضريبة على **الأجر المكتسَب فعلاً بعد الإجازة بلا راتب** لا على الإجماليّ الكامل —
-      // (١) لا استقطاع على أجرٍ لم يُكتسَب، و(٢) يمنع تجاوز الاستقطاع للأجر ⇒ net سالباً يتعذّر اعتماده
-      // (إجازةٌ تستهلك الشهر كان يُنتج net سالباً). الإجازة تخصّ الشهريّ فقط ⇒ للساعيّ leaveDeduction=0
-      // فالوعاء = gross بلا تغيير. صفر إجازة ⇒ earnedGross=gross وearnedBasic=basicForLegal ⇒ صفر انحدار.
-      const earnedGross = Decimal.max(0, gross.minus(leaveDeduction));
+      const earnedGross = Decimal.max(0, round2(effectiveGross.minus(leaveDeduction)));
       const earnedBasic = onAttendancePath
         ? Decimal.max(0, money(attendancePayByEmp.get(Number(e.id))?.basePay ?? 0))
         : Decimal.max(0, basicForLegal.minus(leaveDeduction));
-      // Codex P2: معدّل نهاية الخدمة اليوميّ من وعاء الأجر لا من e.salary — الساعيّ راتبه 0 لكنه يكتسب
-      // gross، فكان استحقاقه يُسجَّل صفراً رغم كسبه. للشهريّ يُقسَّط الوعاء بنسبة أيام
-      // العمل في الشهر، وللساعيّ = gross. الإجازة لا تخفض EOS لكن قِصر نافذة العمل يخفضه.
       const eosDailyRate = round2(basicForLegal.div(30));
       const legal = zeroGross
         ? { socialSecurityEmployee: new Decimal(0), socialSecurityEmployer: new Decimal(0), incomeTax: new Decimal(0), endOfServiceAccrual: new Decimal(0) }
         : computeLegalComponents(legalSettings, { basic: earnedBasic, gross: earnedGross, dailyRate: eosDailyRate });
-      // حصّتا الموظف القانونيّتان (ضمان الموظف + ضريبة الدخل) استقطاعاتٌ إلزاميّة تُضاف إلى deductions
-      // وتسبق السلفة في أولوية استيعاب الأجر. حصّة رب العمل واستحقاق نهاية الخدمة خارج deductions/net.
       const statutoryDeduction = round2(legal.socialSecurityEmployee.plus(legal.incomeTax));
 
-      // advances (بند 12ج): استقطاع السلفة المقترح من أقدم سلفة نشطة، جزءٌ من deductions ابتداءً
-      // (يُحرَّر لاحقاً عبر updateItem لكن لا يهبط الاستقطاع الكلي دون جزء السلفة — انظر الحارس هناك).
-      // ⚠️ سقف السلامة المالية (حاسم — يمنع خسارة نقدية حقيقية): الاستقطاع لا يتجاوز الأجرَ المتاح
-      // لاستيعابه فعلاً = gross + overtime + commission − إجازة − الاستقطاعات القانونية الإلزامية.
-      // بدونه: سلفةٌ تفوق الأجر المتاح تُنتج net سالباً فيتخطّى payRun صرفَها النقديّ (net ≤ 0) بينما
-      // settleAdvancesOnPayTx تُسوّي **كامل** advanceDeduction ⇒ تُشطَب السلفة بلا استردادٍ نقديّ =
-      // خسارة على الشركة. القصّ يضمن net ≥ 0 ⇒ المُسوّى = المُقتطَع فعلاً، وتُستكمَل البقيّة لاحقاً.
-      // (حين المكوّنات القانونية معطَّلة statutoryDeduction=0 ⇒ الصيغة مطابقة لما كانت — صفر انحدار.)
-      const absorbableWage = Decimal.max(0, round2(gross.plus(overtime).plus(commission).minus(leaveDeduction).minus(statutoryDeduction)));
+      const absorbableWage = Decimal.max(0, round2(effectiveGross.plus(overtime).plus(commission).minus(leaveDeduction).minus(statutoryDeduction)));
       const empPenalties = penaltySources.filter((source) => source.employeeId === Number(e.id));
       const rawPenalty = round2(empPenalties.reduce((sum, source) => sum.plus(source.remaining), new Decimal(0)));
       const penaltyDeduction = capPenaltyDeduction(absorbableWage, rawPenalty);
@@ -809,9 +861,11 @@ export async function generatePayroll(period: string, actor: Actor) {
       const suggestedAdvance = advanceByEmp.get(Number(e.id))?.suggested ?? new Decimal(0);
       const advanceDeduction = round2(Decimal.min(suggestedAdvance, remainingForAdvance));
       const deductions = round2(advanceDeduction.plus(leaveDeduction).plus(statutoryDeduction).plus(penaltyDeduction));
-      const net = Decimal.max(0, computeNet(gross, overtime, commission, deductions));
-      const itemResult = await tx.insert(payrollItems).values({
+      const net = Decimal.max(0, computeNet(effectiveGross, overtime, commission, deductions));
+      const itemValues = {
         runId,
+        snapshotVersion: 3,
+        snapshotHash: null,
         // شفافية الأجر بالحضور: الموظف يرى لماذا نقص أجرُه بالضبط (ساعات/أيام لا مبلغاً غامضاً).
         note: (() => {
           const bonusNote = spotBonusTotal.gt(0)
@@ -830,11 +884,7 @@ export async function generatePayroll(period: string, actor: Actor) {
           if (ap.unpaidLeaveDays > 0) parts.push(`إجازة بلا راتب ${ap.unpaidLeaveDays} يوم`);
           if (Number(ap.shortHours) > 0) parts.push(`نقص ${ap.shortHours} ساعة`);
           if (bonusNote) parts.push(bonusNote);
-          // اليوم المفتوح **أوّلُ ما يُقرأ** في السطر: ساعاته مجهولة لا صفر، وتصحيحُه قبل
-          // الاعتماد يستردّ أجره. تُسمّى التواريخ لأن «N يوم» وحدها لا تدلّ على ما يُصحَّح.
           if (ap.openDays > 0) {
-            // التواريخ مقصوصةٌ عند ٦ **بإفصاح** («+N أخرى»): سقفُ ٢٥٥ محرفاً أدناه يقصّ صامتاً،
-            // فقائمةٌ طويلة كانت تبتلع نفسها وتُخفي أنها ابتُلعت. الكاملة في نتيجة التوليد والكشف.
             const shown = ap.openDates.slice(0, 6);
             const rest = ap.openDates.length - shown.length;
             parts.unshift(
@@ -854,6 +904,12 @@ export async function generatePayroll(period: string, actor: Actor) {
         payType: monthly ? "monthly" : "hourly",
         hours,
         gross: toDbMoney(gross),
+        spotBonus: toDbMoney(spotBonusTotal),
+        leaveEncashment: "0.00",
+        leaveDeduction: toDbMoney(leaveDeduction),
+        suspensionDeduction: "0.00",
+        contractSalarySnapshot:
+          e.salary != null ? toDbMoney(money(e.salary)) : null,
         // مخصّصات لقطة العرض في القسيمة؛ مضمَّنة أصلاً في gross للشهري (gross = أساسي + مخصّصات).
         allowances: toDbMoney(monthly && !zeroGross ? allowances : 0),
         overtime: toDbMoney(overtime),
@@ -869,16 +925,74 @@ export async function generatePayroll(period: string, actor: Actor) {
         socialSecurityEmployer: toDbMoney(legal.socialSecurityEmployer),
         endOfServiceAccrual: toDbMoney(legal.endOfServiceAccrual),
         net: toDbMoney(net),
-      });
-      await savePenaltyAllocationsTx(tx, runId, extractInsertId(itemResult), penaltyPlan);
+      };
+      const existingReusableItemId = reusableItemIdByEmp.get(Number(e.id));
+      let savedItemId: number;
+      if (existingReusableItemId != null) {
+        await tx
+          .update(payrollItems)
+          .set(itemValues)
+          .where(eq(payrollItems.id, existingReusableItemId));
+        savedItemId = existingReusableItemId;
+        reusedItemIds.add(existingReusableItemId);
+      } else {
+        const itemResult = await tx.insert(payrollItems).values(itemValues);
+        savedItemId = extractInsertId(itemResult);
+      }
+      await savePenaltyAllocationsTx(tx, runId, savedItemId, penaltyPlan);
       const correction = correctionByEmployee.get(e.id);
       if (correction) await logAuditTx(tx, { userId: actor.userId, branchId: e.branchId }, {
         action: "payroll.attendanceExemption.applied", entityType: "payrollItem",
-        entityId: extractInsertId(itemResult),
+        entityId: savedItemId,
         newValue: { runId, employeeId: e.id, period: p, attestationAuditId: correction.auditId,
           sourceAuditId: correction.sourceAuditId, sourceHash: correction.sourceHash,
           evidenceHash: correction.evidenceHash, correctionHash: correction.correctionHash },
       });
+    }
+    if (reopenedDraftRunId != null) {
+      const deletableUnusedIds = allExistingReopenedItemIds.filter(
+        (itemId) =>
+          !reusedItemIds.has(itemId) && !referencedReopenedItemIds.has(itemId),
+      );
+      if (deletableUnusedIds.length > 0) {
+        await tx
+          .delete(payrollItems)
+          .where(inArray(payrollItems.id, deletableUnusedIds));
+      }
+      const leftoverReferencedIds = allExistingReopenedItemIds.filter(
+        (itemId) =>
+          !reusedItemIds.has(itemId) && referencedReopenedItemIds.has(itemId),
+      );
+      if (leftoverReferencedIds.length > 0) {
+        // Zero out any historical referenced item whose employee left the period so totals & snapshot remain accurate
+        await tx
+          .update(payrollItems)
+          .set({
+            snapshotVersion: 3,
+            snapshotHash: null,
+            revisionNo: targetRevisionNo,
+            hours: null,
+            gross: "0.00",
+            spotBonus: "0.00",
+            leaveEncashment: "0.00",
+            leaveDeduction: "0.00",
+            suspensionDeduction: "0.00",
+            allowances: "0.00",
+            overtime: "0.00",
+            commission: "0.00",
+            deductions: "0.00",
+            wageReduction: "0.00",
+            penaltySnapshotComplete: true,
+            advanceDeduction: "0.00",
+            socialSecurityEmployee: "0.00",
+            incomeTax: "0.00",
+            socialSecurityEmployer: "0.00",
+            endOfServiceAccrual: "0.00",
+            net: "0.00",
+            note: "بند تاريخي مصفّر بعد إعادة فتح المسيّر",
+          })
+          .where(inArray(payrollItems.id, leftoverReferencedIds));
+      }
     }
 
     if (attendanceFlagged.length > 0) {
