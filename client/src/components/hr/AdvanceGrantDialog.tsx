@@ -303,7 +303,7 @@ export function AdvanceGrantDialog({
             <EmployeePaymentRailFields
               idPrefix="adv-grant"
               direction="OUT"
-              branchId={selected?.branchId ? Number(selected.branchId) : null}
+              branchId={effectiveBranchId != null ? Number(effectiveBranchId) : null}
               amount={amount}
               isOwner={isOwner}
               value={rail}

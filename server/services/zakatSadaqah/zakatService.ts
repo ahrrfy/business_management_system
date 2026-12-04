@@ -321,10 +321,11 @@ export async function readLiveZakatSnapshot(
             )
         ), 0)
         + COALESCE((
-          SELECT SUM(cr.totalCommission)
-          FROM commissionRuns cr
+          SELECT SUM(crl.commissionAmount)
+          FROM commissionRunLines crl
+          INNER JOIN commissionRuns cr ON cr.id = crl.runId
           WHERE cr.commissionRunStatus = 'approved'
-            AND cr.totalCommission > 0
+            AND crl.commissionAmount > 0
             AND (
               cr.payrollRunId IS NULL
               OR NOT EXISTS (

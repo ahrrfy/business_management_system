@@ -375,7 +375,17 @@ export async function computeHistoricalReturnClawbacksTx(
 
     const detailObj =
       origLine.detail && typeof origLine.detail === "object"
-        ? (origLine.detail as { tierCommission?: string })
+        ? (origLine.detail as {
+            tierCommission?: string;
+            planName?: string;
+            tierMode?: "TARGET_PCT" | "AMOUNT_SLAB";
+            planTiers?: Array<{
+              sort: number;
+              threshold: string | number;
+              ratePct: string | number;
+              fixedBonus?: string | number;
+            }>;
+          })
         : null;
     const origTierCommission =
       detailObj?.tierCommission != null
@@ -384,7 +394,26 @@ export async function computeHistoricalReturnClawbacksTx(
     // إذا لم يُمنح البائع أي عمولة شريحة في الشهر الأصلي (مثل غياب الهدف)، يبقى المرتجع في سلسلة الترحيل السالب العادية
     if (origTierCommission.lte(0)) continue;
 
-    const plan = allPlans.get(Number(origLine.planId));
+    const snapshottedPlan: PlanWithTiers | undefined =
+      Array.isArray(detailObj?.planTiers) &&
+      detailObj.planTiers.length > 0 &&
+      (detailObj.tierMode === "TARGET_PCT" || detailObj.tierMode === "AMOUNT_SLAB")
+        ? {
+            id: Number(origLine.planId),
+            name: String(detailObj.planName ?? ""),
+            basis: "NET_SALES",
+            tierMode: detailObj.tierMode,
+            tiers: [...detailObj.planTiers]
+              .map((t) => ({
+                sort: Number(t.sort),
+                threshold: money(t.threshold),
+                ratePct: new Decimal(t.ratePct ?? 0),
+                fixedBonus: money(t.fixedBonus ?? 0),
+              }))
+              .sort((a, b) => a.sort - b.sort),
+          }
+        : undefined;
+    const plan = snapshottedPlan ?? allPlans.get(Number(origLine.planId));
     if (!plan) continue;
 
     const priorRet = priorPostOriginReturns.get(key) ?? new Decimal(0);

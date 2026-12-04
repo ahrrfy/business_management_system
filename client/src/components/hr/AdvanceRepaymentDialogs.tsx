@@ -139,7 +139,7 @@ export function RepaymentEvidenceDialog({
   const maxRepayable = useMemo(() => {
     if (returning) return D(mode?.request.amount ?? 0);
     if (!selected) return D(0);
-    if (selectedTargetAdvance?.sourceType === "LEGACY_UNCLASSIFIED") {
+    if (selectedTargetAdvance) {
       return D(selectedTargetAdvance.remaining);
     }
     return classifiedRemaining;

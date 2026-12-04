@@ -635,10 +635,8 @@ export async function computeCommissionRun(
           )
           .minus(historicalClawback),
       );
-      // C-05: إذا تحوّل صافي عمولة الشهر إلى سالب فسيُنشأ له استقطاع OTHER_DEDUCTION عند الاعتماد — نُصفّر الترحيل السالب لمنع الخصم المزدوج في الشهر التالي!
-      const carryOut = totalLineCommission.lt(0)
-        ? new Decimal(0)
-        : rawCarryOut;
+      // unclawedReturns استبعدت المرتجع التاريخي المسترد مسبقاً، لذا يعكس rawCarryOut الترحيل السالب المستقل وحده ويجب صونه.
+      const carryOut = rawCarryOut;
 
       await tx.insert(commissionRunLines).values({
         runId,
@@ -663,6 +661,12 @@ export async function computeCommissionRun(
           digitalExclusionPolicy: DIGITAL_COMMISSION_POLICY,
           planName: plan.name,
           tierMode: plan.tierMode,
+          planTiers: plan.tiers.map((t) => ({
+            sort: t.sort,
+            threshold: toDbMoney(t.threshold),
+            ratePct: t.ratePct.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
+            fixedBonus: toDbMoney(t.fixedBonus),
+          })),
           tierThreshold: tier ? tier.threshold.toFixed(2) : null,
           saleEntryCount: base?.saleEntryCount ?? 0,
           returnEntryCount: base?.returnEntryCount ?? 0,

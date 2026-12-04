@@ -52,6 +52,7 @@ export function ConvertShortfallToAdvanceDialog({
 
   const amountVal = moneyInput(amount);
   const deductionVal = moneyInput(monthlyDeduction);
+  const missingLinkedUser = party.userId == null;
   const amountValid =
     /^\d+(\.\d{1,2})?$/.test(amount) && amountVal.gt(0);
   const deductionValid =
@@ -62,6 +63,10 @@ export function ConvertShortfallToAdvanceDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (missingLinkedUser) {
+      notify.err("هذا المندوب غير مرتبط بحساب مستخدم/ملف موظف");
+      return;
+    }
     if (!amountValid || !deductionValid || reason.trim().length < 3) {
       notify.err("يرجى التحقق من المبلغ والقسط الشهري وكتابة سبب موثّق");
       return;
@@ -103,6 +108,11 @@ export function ConvertShortfallToAdvanceDialog({
               . يُحوَّل العجز المصنّف المفتوح فقط إلى سلفة موظف دون حركة نقد في
               الدرج.
             </p>
+            {missingLinkedUser && (
+              <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert">
+                هذا المندوب غير مرتبط بحساب مستخدم/ملف موظف؛ اربط المندوب بملف موظف أولاً قبل تحويل العجز إلى سلفة راتب.
+              </p>
+            )}
 
             <div className="space-y-1.5">
               <Label htmlFor="conv-shortfall-amt">
@@ -152,6 +162,7 @@ export function ConvertShortfallToAdvanceDialog({
             <Button
               type="submit"
               disabled={
+                missingLinkedUser ||
                 convertMut.isPending ||
                 !amountValid ||
                 !deductionValid ||

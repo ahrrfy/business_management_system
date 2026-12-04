@@ -1192,4 +1192,121 @@ describe("Task 10 — إغلاق حلقات الإجازات وتعويض الإ
       approvePayrollRun(Number(draft!.id), OWNER),
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
   });
+
+  it("(11) PR Review regression: historical clawback uses immutable Month 1 planTiers snapshot even after plan tiers change, and preserves unrelated negative carry", async () => {
+    const d = db();
+    await d.insert(s.employees).values({
+      id: 66,
+      userId: 4,
+      firstName: "رائد",
+      lastName: "العمولة",
+      payType: "monthly",
+      salary: "1000000.00",
+      allowances: "0.00",
+      attendanceExempt: true,
+      employmentStatus: "active",
+      isActive: true,
+      branchId: 1,
+      hireDate: "2025-01-01",
+    });
+
+    const { planId } = await createPlan(
+      {
+        name: "خطة بمستويين للعمولة",
+        tierMode: "AMOUNT_SLAB",
+        tiers: [{ threshold: "0", ratePct: "10", fixedBonus: "0" }],
+      },
+      OWNER,
+    );
+    await assignPlan({ employeeId: 66, planId, effectiveFrom: "2026-05" }, CHECKER);
+
+    await d.insert(s.invoices).values([
+      {
+        id: 960,
+        invoiceNumber: "INV-CLAW-960",
+        sourceType: "POS",
+        sourceId: "claw-960",
+        branchId: 1,
+        subtotal: "1000000.00",
+        total: "1000000.00",
+        paidAmount: "1000000.00",
+        status: "PAID",
+        createdBy: 4,
+      },
+      {
+        id: 961,
+        invoiceNumber: "INV-CLAW-961",
+        sourceType: "POS",
+        sourceId: "claw-961",
+        branchId: 1,
+        subtotal: "500000.00",
+        total: "500000.00",
+        paidAmount: "500000.00",
+        status: "PAID",
+        createdBy: 4,
+      },
+    ]);
+    await d.insert(s.accountingEntries).values({
+      entryType: "SALE",
+      branchId: 1,
+      invoiceId: 960,
+      revenue: "1000000.00",
+      cost: "0.00",
+      profit: "1000000.00",
+      amount: "1000000.00",
+      entryDate: new Date("2026-05-10T10:00:00Z"),
+    });
+
+    // Month 1 (2026-05): earned 100,000 at 10%
+    vi.setSystemTime(new Date("2026-05-25T12:00:00Z"));
+    const m1 = await computeCommissionRun("2026-05", CHECKER);
+    await approveCommissionRun(m1.runId, OWNER);
+
+    // Edit plan to 1% AFTER Month 1 was approved — Month 2 clawback must still use Month 1's snapshotted 10% tier!
+    const { updatePlan } = await import("../commissions/plans");
+    await updatePlan(
+      {
+        planId,
+        name: "خطة معدلة",
+        tierMode: "AMOUNT_SLAB",
+        tiers: [{ threshold: "0", ratePct: "1", fixedBonus: "0" }],
+      },
+      OWNER,
+    );
+
+    // Month 2 (2026-06): return 300,000 in current period creates negative sales-base carryOut = -300,000
+    await d.insert(s.accountingEntries).values({
+      entryType: "RETURN",
+      branchId: 1,
+      invoiceId: 961,
+      revenue: "-300000.00",
+      cost: "0.00",
+      profit: "-300000.00",
+      amount: "-300000.00",
+      entryDate: new Date("2026-06-15T10:00:00Z"),
+    });
+    vi.setSystemTime(new Date("2026-06-25T12:00:00Z"));
+    const m2 = await computeCommissionRun("2026-06", CHECKER);
+    await approveCommissionRun(m2.runId, OWNER);
+
+    // Month 3 (2026-07): unrelated carryIn = -300,000 + historical return of 200,000 from Month 1 (#960)
+    // Historical clawback uses Month 1's snapshotted 10% rate (= 20,000), and carryOut preserves the -300,000 deficit!
+    await d.insert(s.accountingEntries).values({
+      entryType: "RETURN",
+      branchId: 1,
+      invoiceId: 960,
+      revenue: "-200000.00",
+      cost: "0.00",
+      profit: "-200000.00",
+      amount: "-200000.00",
+      entryDate: new Date("2026-07-15T10:00:00Z"),
+    });
+    vi.setSystemTime(new Date("2026-07-25T12:00:00Z"));
+    const m3 = await computeCommissionRun("2026-07", CHECKER);
+    const m3Run = await getCommissionRun(m3.runId);
+    const m3Line = m3Run!.lines.find((l) => Number(l.employeeId) === 66)!;
+    expect(m3Line.carryIn).toBe("-300000.00");
+    expect(m3Line.commissionAmount).toBe("-20000.00");
+    expect(m3Line.carryOut).toBe("-300000.00");
+  });
 });
