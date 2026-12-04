@@ -88,6 +88,7 @@ async function promotionRows(actor: PromotionActor, id?: number) {
       reason: employeePromotions.reason,
       status: employeePromotions.status,
       createdAt: employeePromotions.createdAt,
+      createdBy: employeePromotions.createdBy,
       approvedAt: employeePromotions.approvedAt,
       approvedBy: employeePromotions.approvedBy,
       // حزمة الأجر (0143) — تُعرَض للمعتمِد ليرى ما سيتغيّر فعلاً قبل الاعتماد.
@@ -240,7 +241,7 @@ export async function createPromotion(
       status: "pending",
       // SOD (تدقيق ١٧/٧): نُثبّت المُنشئ لفرض «المعتمِد ≠ المُنشئ» عند الاعتماد.
       createdBy: actor.userId,
-      fromWage: toWage ? fromWage : null,
+      fromWage: toWage || toSalary != null ? fromWage : null,
       toWage,
     });
     return extractInsertId(res);
@@ -339,6 +340,192 @@ export async function approvePromotion(id: number, actor: PromotionActor) {
     if (due) await applyPromotionToEmployee(tx, p);
 
     return id;
+  });
+}
+
+/** إلغاء طلب ترقية معلق ("pending") قبل اعتماده. */
+export async function cancelPromotion(
+  id: number,
+  actor: PromotionActor,
+  reason?: string | null,
+) {
+  const scope = companyBranchScope(actor);
+  return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    const [p] = await tx
+      .select()
+      .from(employeePromotions)
+      .where(eq(employeePromotions.id, id))
+      .for("update")
+      .limit(1);
+    if (!p) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء طلب الترقية",
+          why: "سجل الترقية المطلوب غير موجود",
+          doThis: "حدّث القائمة وتحقّق من الطلب قبل إعادة المحاولة",
+        }),
+      });
+    }
+    const [emp] = await tx
+      .select({
+        userId: employees.userId,
+      })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.id, p.employeeId),
+          scope.branchId == null
+            ? undefined
+            : eq(employees.branchId, scope.branchId),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (!emp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر إلغاء طلب الترقية",
+          why: "الموظف المرتبط بالترقية خارج نطاق الفرع المصرّح به أو غير موجود",
+          doThis: "تحقّق من صلاحيات الفرع وحدّث الصفحة",
+        }),
+      });
+    }
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح بإلغاء طلب ترقيتك بنفسك",
+      why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تعديل طلب ترقية يخصّك شخصياً لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مدير مخوّل آخر تنفيذ الإلغاء",
+    });
+    if (p.status !== "pending") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن إلغاء طلب الترقية",
+          why: `حالة الترقية الحالية هي (${p.status}) ولا يُلغى إلا الطلب المعلّق`,
+          doThis: "يمكن إلغاء طلبات الترقية المعلقة فقط قبل اعتمادها",
+        }),
+      });
+    }
+
+    const cancelReason = reason?.trim().slice(0, 255) || "إلغاء طلب الترقية المعلق";
+    await tx
+      .update(employeePromotions)
+      .set({
+        status: "cancelled",
+        cancelledBy: actor.userId,
+        cancelledAt: new Date(),
+        cancelReason,
+      })
+      .where(eq(employeePromotions.id, id));
+
+    return { id, status: "cancelled" as const };
+  });
+}
+
+/** رفض طلب ترقية معلق ("pending") من مراجع مستقل وفق Maker-Checker. */
+export async function rejectPromotion(
+  id: number,
+  actor: PromotionActor,
+  reason: string,
+) {
+  const rejectReason = reason?.trim() ?? "";
+  if (!rejectReason) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "سبب رفض الترقية مطلوب",
+        why: "يتطلّب رفض الترقية توثيق سبب القرار في السجل الإداري",
+        doThis: "أدخل سبب الرفض ثم أعد المحاولة",
+      }),
+    });
+  }
+  const scope = companyBranchScope(actor);
+  return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    const [p] = await tx
+      .select()
+      .from(employeePromotions)
+      .where(eq(employeePromotions.id, id))
+      .for("update")
+      .limit(1);
+    if (!p) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر رفض طلب الترقية",
+          why: "سجل الترقية المطلوب غير موجود",
+          doThis: "حدّث القائمة وتحقّق من الطلب",
+        }),
+      });
+    }
+    const [emp] = await tx
+      .select({
+        userId: employees.userId,
+      })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.id, p.employeeId),
+          scope.branchId == null
+            ? undefined
+            : eq(employees.branchId, scope.branchId),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (!emp) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: appErrorMessage({
+          what: "تعذّر رفض طلب الترقية",
+          why: "الموظف خارج نطاق الفرع المصرّح به أو غير موجود",
+          doThis: "تحقّق من صلاحيات الفرع وحدّث الصفحة",
+        }),
+      });
+    }
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح بالبتّ في طلب ترقيتك بنفسك",
+      why: "مبدأ فصل المهام يحظر البتّ في طلب ترقية يخصّك شخصياً لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مدير مخوّل مستقل مراجعة الطلب",
+    });
+    if (p.status !== "pending") {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: appErrorMessage({
+          what: "لا يمكن رفض طلب الترقية",
+          why: `حالة الترقية الحالية هي (${p.status}) وليست قيد المراجعة`,
+          doThis: "يمكن رفض طلبات الترقية المعلقة فقط",
+        }),
+      });
+    }
+    if (
+      !verifiedActor.isOwner &&
+      p.createdBy != null &&
+      Number(p.createdBy) === actor.userId
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "غير مصرّح برفض ترقية أنشأتها بنفسك كمراجع",
+          why: "مبدأ فصل المهام (Maker-Checker): لا يجوز لمنشئ طلب الترقية البتّ فيه كمراجع مستقل",
+          doThis: "استخدم «إلغاء الطلب» لسحب طلبك، أو اطلب من مدير آخر مراجعة القرار",
+        }),
+      });
+    }
+
+    await tx
+      .update(employeePromotions)
+      .set({
+        status: "rejected",
+        cancelledBy: actor.userId,
+        cancelledAt: new Date(),
+        cancelReason: rejectReason.slice(0, 255),
+      })
+      .where(eq(employeePromotions.id, id));
+
+    return { id, status: "rejected" as const };
   });
 }
 

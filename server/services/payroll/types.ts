@@ -2,6 +2,7 @@
 export interface UpdateItemInput {
   overtime?: string | null;
   deductions?: string | null;
+  manualWageReduction?: string | null;
   note?: string | null;
 }
 

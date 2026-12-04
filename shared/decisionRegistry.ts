@@ -1098,6 +1098,24 @@ const HR: Record<string, DecisionSpec> = {
     href: () => "/hr?tab=promotions",
   }),
 
+  /** [`promotionRouter.ts:184`](../server/routers/promotionRouter.ts#L184) ⇐ `rejectPromotion`. */
+  "hr.promotion.reject": spec({
+    kind: "hr.promotion.reject",
+    title: "رفض ترقية موظف",
+    why: "رفض الترقية يغلق الطلب نهائيا ويثبت بقاء الموظف على اجره ومسماه الحاليين، وتوثيق سبب الرفض يمنع اعادة رفع الطلب نفسه بلا تعديل او مسوغ.",
+    decidesOn: [
+      "الموظف ومسماه الحالي",
+      "المسمى الجديد المطلوب",
+      "الاجر الحالي والاجر المقترح",
+      "تاريخ السريان المقترح",
+      "سبب الرفض ومن طلب",
+    ],
+    approver: "INDEPENDENT_REVIEWER",
+    withdrawable: false,
+    procedure: { router: "promotions", name: "rejectPromotion" },
+    href: () => "/hr?tab=promotions",
+  }),
+
   /** [`hrDeviceRouter.ts:297`](../server/routers/hrDeviceRouter.ts#L297) ⇐ `svc.getDevice`. */
   "hr.device.approve": spec({
     kind: "hr.device.approve",
@@ -1212,7 +1230,7 @@ const HR: Record<string, DecisionSpec> = {
     href: (id) => `/hr?tab=payroll&spotBonus=${id}`,
   }),
 
-  /** [`hrEnterpriseRouter.ts:273`](../server/routers/hrEnterpriseRouter.ts#L273) ⇐ `approveEmployeeTransfer`. */
+  /** [`hrEnterpriseRouter.ts:323`](../server/routers/hrEnterpriseRouter.ts#L323) ⇐ `approveEmployeeTransfer`. */
   "hrEnterprise.transfer.approve": spec({
     kind: "hrEnterprise.transfer.approve",
     title: "اعتماد نقل اداري لموظف",
@@ -1227,6 +1245,25 @@ const HR: Record<string, DecisionSpec> = {
     approver: "INDEPENDENT_REVIEWER",
     withdrawable: false,
     procedure: { router: "hrEnterprise.transfers", name: "approve" },
+    mode: "OPEN_ONLY",
+    href: (id) => `/hr?tab=employees&transfer=${id}`,
+  }),
+
+  /** [`hrEnterpriseRouter.ts:338`](../server/routers/hrEnterpriseRouter.ts#L338) ⇐ `rejectEmployeeTransfer`. */
+  "hrEnterprise.transfer.reject": spec({
+    kind: "hrEnterprise.transfer.reject",
+    title: "رفض نقل اداري لموظف",
+    why: "رفض النقل يبقي الموظف على فرعه وقسمه وصلاحياته الحالية ويمنع نقل مركز تكلفته، وتوثيق سبب الرفض يحسم الخلاف التشغيلي بين ادارتي الفرعين.",
+    decidesOn: [
+      "الموظف",
+      "الفرع والقسم الحاليان",
+      "الفرع والقسم المطلوب النقل اليهما",
+      "تاريخ النفاذ ورقم القرار",
+      "سبب الرفض ومن طلبه",
+    ],
+    approver: "INDEPENDENT_REVIEWER",
+    withdrawable: false,
+    procedure: { router: "hrEnterprise.transfers", name: "reject" },
     mode: "OPEN_ONLY",
     href: (id) => `/hr?tab=employees&transfer=${id}`,
   }),

@@ -221,6 +221,7 @@ export async function projectPayrollWageBasisTx<T extends PayrollWageRow>(
         applied:
           proof != null ||
           c.status === "ACTIVE" ||
+          c.status === "EXPIRED" ||
           c.status === "RENEWED" ||
           c.status === "TERMINATED",
         pending: c.status === "DRAFT",
@@ -337,4 +338,283 @@ export async function projectPayrollWageBasisTx<T extends PayrollWageRow>(
     }
     return { ...row, ...patch, ...(correction ? { payrollAttendanceCorrection: correction } : {}) } as T & { payrollAttendanceCorrection?: AttendanceCorrectionEvidence };
   });
+}
+
+export interface IntraMonthWageSegment<T extends PayrollWageRow = PayrollWageRow> {
+  from: string;
+  to: string;
+  employee: T & { payrollAttendanceCorrection?: AttendanceCorrectionEvidence };
+}
+
+function shiftIsoDay(ymd: string, deltaDays: number): string {
+  const ms = Date.parse(`${ymd}T00:00:00Z`) + deltaDays * 86_400_000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+export function resolveEmployeeWageOnDate<T extends PayrollWageRow>(
+  segments: ReadonlyArray<IntraMonthWageSegment<T>> | undefined,
+  dateYmd: string,
+): (T & { payrollAttendanceCorrection?: AttendanceCorrectionEvidence }) | undefined {
+  if (!segments || segments.length === 0) return undefined;
+  const hit = segments.find((seg) => dateYmd >= seg.from && dateYmd <= seg.to);
+  if (hit) return hit.employee;
+  if (dateYmd < segments[0]!.from) return segments[0]!.employee;
+  return segments[segments.length - 1]!.employee;
+}
+
+/**
+ * SP-04: يقسم الشهر إلى شرائح أجرية زمنية متصلة داخل [periodStart, periodEnd] متى دخل عقد عمل جديد
+ * أو ترقية معتمدة حيز السريان وسط الشهر (day > periodStart && day <= periodEnd)، دون المساس بالتدقيق
+ * الصارم لـ projectPayrollWageBasisTx عند نهاية الشهر.
+ */
+export async function projectIntraMonthWageSegmentsTx<T extends PayrollWageRow>(
+  tx: Tx,
+  rows: T[],
+  periodStart: string,
+  periodEnd: string,
+): Promise<{
+  projectedEndRows: Array<T & { payrollAttendanceCorrection?: AttendanceCorrectionEvidence }>;
+  segmentsByEmployee: Map<number, Array<IntraMonthWageSegment<T>>>;
+}> {
+  const projectedEndRows = await projectPayrollWageBasisTx(tx, rows, periodEnd);
+  const segmentsByEmployee = new Map<number, Array<IntraMonthWageSegment<T>>>();
+  if (!rows.length) {
+    return { projectedEndRows, segmentsByEmployee };
+  }
+
+  const ids = rows.map((r) => r.id);
+  const contracts = await tx
+    .select()
+    .from(employeeContracts)
+    .where(inArray(employeeContracts.employeeId, ids));
+  const promotions = await tx
+    .select()
+    .from(employeePromotions)
+    .where(
+      and(
+        inArray(employeePromotions.employeeId, ids),
+        eq(employeePromotions.status, "approved"),
+      ),
+    );
+  const contractIds = contracts.map((row) => String(row.id));
+  const audits = await tx
+    .select()
+    .from(auditLogs)
+    .where(
+      or(
+        and(
+          eq(auditLogs.action, "employee.update"),
+          eq(auditLogs.entityType, "employee"),
+          inArray(auditLogs.entityId, ids.map(String)),
+        ),
+        ...(contractIds.length
+          ? [
+              and(
+                inArray(auditLogs.action, [
+                  "employeeContract.activate",
+                  "employeeContract.terminate",
+                ]),
+                inArray(auditLogs.entityId, contractIds),
+              ),
+            ]
+          : []),
+      ),
+    )
+    .orderBy(auditLogs.id);
+
+  const activation = new Map(
+    audits
+      .filter((row) => row.action === "employeeContract.activate")
+      .map((row) => [row.entityId, row]),
+  );
+  const knownContracts = new Map(
+    contracts.map((contract) => [String(contract.id), contract]),
+  );
+  const cancelled = new Set<string>();
+  for (const audit of audits.filter(
+    (row) => row.action === "employeeContract.terminate",
+  )) {
+    const parentId = contractId(audit.entityId);
+    const parent = parentId == null ? undefined : knownContracts.get(parentId);
+    const value = object(audit.newValue);
+    if (!parent || !parentId || value?.status !== "TERMINATED") continue;
+    if (value.mode === "CANCEL_SCHEDULED") cancelled.add(parentId);
+    if (!Array.isArray(value.cancelledPendingContractIds)) continue;
+    for (const candidate of value.cancelledPendingContractIds) {
+      const id = contractId(candidate);
+      const child = id == null ? undefined : knownContracts.get(id);
+      if (
+        id &&
+        id !== parentId &&
+        child?.employeeId === parent.employeeId &&
+        child.status === "TERMINATED"
+      ) {
+        cancelled.add(id);
+      }
+    }
+  }
+
+  for (const endRow of projectedEndRows) {
+    const events: Event[] = [];
+    for (const c of contracts.filter(
+      (c) =>
+        c.employeeId === endRow.id &&
+        c.approvedById != null &&
+        c.approvedAt != null &&
+        !cancelled.has(String(c.id)) &&
+        c.status !== "DRAFT",
+    )) {
+      if (c.endDate != null && c.endDate < c.startDate) continue;
+      const values: Partial<WageProfile> = {};
+      if (c.basicSalary != null) values.salary = c.basicSalary;
+      if (c.allowances != null) values.allowances = c.allowances;
+      const proof = activation.get(String(c.id));
+      const before = profile(object(proof?.oldValue)?.wage);
+      events.push({
+        day: c.startDate,
+        end: c.endDate,
+        id: c.id,
+        source: "contract",
+        values,
+        before,
+        applied:
+          proof != null ||
+          c.status === "ACTIVE" ||
+          c.status === "EXPIRED" ||
+          c.status === "RENEWED" ||
+          c.status === "TERMINATED",
+      });
+    }
+    for (const p of promotions.filter(
+      (p) => p.employeeId === endRow.id && p.appliedAt != null,
+    )) {
+      const from = profile(p.fromWage);
+      const to = profile(p.toWage);
+      const values: Partial<WageProfile> = {};
+      if (to) {
+        for (const key of from ? wageProfileDiff(from, to) : WAGE_KEYS) {
+          Object.assign(values, { [key]: to[key] });
+        }
+      } else if (p.toSalary != null) {
+        values.salary = p.toSalary;
+      }
+      const before: Partial<WageProfile> | undefined =
+        from ??
+        (p.fromSalary != null ? { salary: String(p.fromSalary) } : undefined);
+      events.push({
+        day: p.effectiveDate,
+        id: p.id,
+        source: "promotion",
+        values,
+        before,
+        applied: true,
+      });
+    }
+    for (const a of audits.filter(
+      (a) => a.action === "employee.update" && a.entityId === String(endRow.id),
+    )) {
+      const after = profile(object(a.newValue)?.wage);
+      const before = profile(a.oldValue);
+      if (!after) continue;
+      const values: Partial<WageProfile> = {};
+      for (const key of before ? wageProfileDiff(before, after) : WAGE_KEYS) {
+        Object.assign(values, { [key]: after[key] });
+      }
+      events.push({
+        day: baghdadToday(a.createdAt),
+        id: a.id,
+        source: "admin",
+        values,
+        before,
+        applied: true,
+      });
+    }
+
+    const intraEvents = events
+      .filter(
+        (ev) =>
+          (ev.source === "contract" || ev.source === "promotion") &&
+          ev.applied !== false &&
+          ev.day > periodStart &&
+          ev.day <= periodEnd &&
+          Object.keys(ev.values).length > 0,
+      )
+      .sort((a, b) => a.day.localeCompare(b.day) || a.id - b.id);
+
+    if (intraEvents.length === 0) {
+      segmentsByEmployee.set(endRow.id, [
+        { from: periodStart, to: periodEnd, employee: endRow },
+      ]);
+      continue;
+    }
+
+    const cutDays = Array.from(new Set(intraEvents.map((ev) => ev.day))).sort();
+    const rawRanges: Array<{ from: string; to: string }> = [];
+    let cursor = periodStart;
+    for (const cut of cutDays) {
+      const prevEnd = shiftIsoDay(cut, -1);
+      if (prevEnd >= cursor) {
+        rawRanges.push({ from: cursor, to: prevEnd });
+      }
+      cursor = cut;
+    }
+    rawRanges.push({ from: cursor, to: periodEnd });
+
+    const builtSegments: Array<IntraMonthWageSegment<T>> = new Array(
+      rawRanges.length,
+    );
+    builtSegments[rawRanges.length - 1] = {
+      from: rawRanges[rawRanges.length - 1]!.from,
+      to: rawRanges[rawRanges.length - 1]!.to,
+      employee: endRow,
+    };
+
+    for (let idx = rawRanges.length - 2; idx >= 0; idx--) {
+      const range = rawRanges[idx]!;
+      const nextCutDay = rawRanges[idx + 1]!.from;
+      const nextSegProfile = wageProfileOf(builtSegments[idx + 1]!.employee);
+      const steppedProfile: Record<string, unknown> = { ...nextSegProfile };
+
+      const dayEvents = intraEvents
+        .filter((ev) => ev.day === nextCutDay)
+        .sort((a, b) => b.id - a.id);
+
+      for (const ev of dayEvents) {
+        for (const field of WAGE_KEYS) {
+          if (!Object.hasOwn(ev.values, field)) continue;
+          const priorAnchors = events
+            .filter(
+              (cand) =>
+                cand.applied !== false &&
+                cand.day <= range.to &&
+                Object.hasOwn(cand.values, field) &&
+                (cand.source !== "contract" ||
+                  cand.end == null ||
+                  cand.end >= range.to),
+            )
+            .sort((a, b) => a.day.localeCompare(b.day) || a.id - b.id);
+          if (priorAnchors.length > 0) {
+            steppedProfile[field] = priorAnchors.at(-1)!.values[field];
+          } else if (ev.before && Object.hasOwn(ev.before, field)) {
+            steppedProfile[field] = ev.before[field];
+          } else {
+            missing(endRow.id, range.to, field);
+          }
+        }
+      }
+
+      builtSegments[idx] = {
+        from: range.from,
+        to: range.to,
+        employee: {
+          ...endRow,
+          ...(steppedProfile as unknown as WageProfile),
+        },
+      };
+    }
+
+    segmentsByEmployee.set(endRow.id, builtSegments);
+  }
+
+  return { projectedEndRows, segmentsByEmployee };
 }

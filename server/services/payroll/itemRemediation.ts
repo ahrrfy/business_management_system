@@ -55,6 +55,7 @@ import {
   assertZeroNetEvidenceIfPaymentExistsTx,
   refreshPenaltyStatesTx,
 } from "./penaltyAllocations";
+import { restorePayrollItemLeaveEncashmentsTx } from "../hr/leaveEncashmentCancel";
 import {
   assertPayrollActiveOwnerChecker,
   returnSalaryPaymentTx,
@@ -965,6 +966,14 @@ export async function reversePayrollItemTx(
       .set({ status: "APPROVED", paidAt: null, payrollRunId: null })
       .where(inArray(employeeSpotBonuses.id, restoredSpotBonusIds));
   }
+
+  // IL-02: عند عكس استحقاق البند (قبل الدفع أو مع استرداد النقد/تحويل الذمة) تُستردّ أيام تعويض الإجازة إلى رصيد الموظف
+  await restorePayrollItemLeaveEncashmentsTx(tx, {
+    runId: Number(run.id),
+    employeeId: Number(item.employeeId),
+    actorUserId: actor.userId,
+    reason,
+  });
 
   const itemPenaltyRows = await tx
     .select({ penaltyId: payrollPenaltyAllocations.penaltyId })

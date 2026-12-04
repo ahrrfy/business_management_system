@@ -437,6 +437,7 @@ export const payrollRouter = router({
         itemId: z.number().int().positive(),
         overtime: moneyStr.nullish(),
         deductions: moneyStr.nullish(),
+        manualWageReduction: moneyStr.nullish(),
         note: z.string().trim().max(255).nullish(),
       }),
     )
@@ -447,7 +448,11 @@ export const payrollRouter = router({
         action: "payroll.updateItem",
         entityType: "payrollItem",
         entityId: itemId,
-        newValue: { overtime: input.overtime ?? null, deductions: input.deductions ?? null },
+        newValue: {
+          overtime: input.overtime ?? null,
+          deductions: input.deductions ?? null,
+          manualWageReduction: input.manualWageReduction ?? null,
+        },
       });
       return run;
     }),

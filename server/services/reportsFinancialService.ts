@@ -395,7 +395,13 @@ export async function plSnapshot(
               WHERE pae_w.accountingEntryId = ae.id
             )
           THEN ABS(ae.amount)
-          ELSE 0 END), 0) AS CHAR) AS payrollReceivableWaiver
+          ELSE 0 END), 0) AS CHAR) AS payrollReceivableWaiver,
+        CAST(COALESCE(SUM(CASE
+          WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'COMMISSION_CLAWBACK:%'
+          THEN -ABS(ae.amount)
+          WHEN ae.entryType = 'ADJUST' AND ae.dedupeKey LIKE 'COMMISSION_CLAWBACK_WAIVER:%'
+          THEN ABS(ae.amount)
+          ELSE 0 END), 0) AS CHAR) AS commissionClawbackNetExpense
       FROM accountingEntries ae
       LEFT JOIN invoices inv_ae ON inv_ae.id = ae.invoiceId
       WHERE ae.entryDate >= ${from} AND ae.entryDate <= ${to}
@@ -611,6 +617,9 @@ export async function plSnapshot(
   const payrollReceivableWaiverAmt = money(
     String(aeSummary.payrollReceivableWaiver ?? "0"),
   );
+  const commissionClawbackNetAmt = money(
+    String(aeSummary.commissionClawbackNetExpense ?? "0"),
+  );
   const manualPlRows = rowsOf(manualPlRes) as Array<{
     role: string;
     debit: string;
@@ -774,6 +783,25 @@ export async function plSnapshot(
       amount: toDbMoney(payrollReceivableWaiverAmt),
     });
     totalExpenses = totalExpenses.add(payrollReceivableWaiverAmt);
+  }
+
+  if (!commissionClawbackNetAmt.isZero()) {
+    const existingSalaries = expenseLines.find((l) => l.key === "SALARIES");
+    if (existingSalaries) {
+      const merged = money(existingSalaries.amount).add(commissionClawbackNetAmt);
+      if (merged.isZero()) {
+        expenseLines.splice(expenseLines.indexOf(existingSalaries), 1);
+      } else {
+        existingSalaries.amount = toDbMoney(merged);
+      }
+    } else {
+      expenseLines.push({
+        key: "SALARIES",
+        label: "الرواتب والأجور",
+        amount: toDbMoney(commissionClawbackNetAmt),
+      });
+    }
+    totalExpenses = totalExpenses.add(commissionClawbackNetAmt);
   }
 
   const payrollCashRounding = money(payrollCashRoundingRow.amount ?? 0);

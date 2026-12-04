@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import {
   commissionRuns,
@@ -45,6 +45,11 @@ import {
   savePenaltyAllocationsTx,
   type PenaltySource,
 } from "./penaltyAllocations";
+import {
+  encodeLeaveEncashmentEnvelope,
+  LEAVE_ENCASHMENT_TYPE,
+  parseLeaveEncashmentEnvelope,
+} from "../hr/leaveEncashmentEnvelope";
 
 const ZERO = new Decimal(0);
 
@@ -562,8 +567,25 @@ export async function recomputeDraftPayrollItemTx(
     .orderBy(asc(employeeSpotBonuses.id))
     .for("update");
 
+  // Step 7.2b: leaveRequests (LEAVE_ENCASHMENT) FOR UPDATE (ORDER BY id ASC)
+  const allEmpLeaveEncashments = await tx
+    .select({
+      id: leaveRequests.id,
+      status: leaveRequests.status,
+      reason: leaveRequests.reason,
+    })
+    .from(leaveRequests)
+    .where(
+      and(
+        eq(leaveRequests.employeeId, employeeId),
+        eq(leaveRequests.leaveType, LEAVE_ENCASHMENT_TYPE),
+      ),
+    )
+    .orderBy(asc(leaveRequests.id))
+    .for("update");
+
   // SP-01: If a draft run (snapshotVersion >= 3) has no item yet for a non-future-hire terminated employee
-  // who now has an eligible APPROVED PAYROLL_ADDITION bonus, materialize a zero-base item cleanly.
+  // who now has an eligible APPROVED PAYROLL_ADDITION bonus or leave encashment, materialize a zero-base item cleanly.
   for (const run of draftRuns) {
     if (Number(run.snapshotVersion ?? 2) < 3 || input.itemId != null) continue;
     const hasItem = allLockedRunItems.some(
@@ -594,7 +616,26 @@ export async function recomputeDraftPayrollItemTx(
         })
         .reduce((sum, b) => sum.plus(money(b.amount)), ZERO),
     );
-    if (eligibleSum.lte(0)) continue;
+    const eligibleEncSum = round2(
+      allEmpLeaveEncashments
+        .filter((enc) => {
+          if (enc.status !== "approved") return false;
+          const env = parseLeaveEncashmentEnvelope(enc.reason);
+          if (!env || env.disbursementType !== "PAYROLL_ADDITION") return false;
+          if (env.payrollRunId != null && Number(env.payrollRunId) !== Number(run.id))
+            return false;
+          return env.payrollPeriod == null || env.payrollPeriod <= run.period;
+        })
+        .reduce((sum, enc) => {
+          const env = parseLeaveEncashmentEnvelope(enc.reason);
+          return sum.plus(money(env?.amount ?? 0));
+        }, ZERO),
+    );
+    const combinedZeroBase = round2(eligibleSum.plus(eligibleEncSum));
+    if (combinedZeroBase.lte(0)) continue;
+    const noteParts: string[] = [];
+    if (eligibleSum.gt(0)) noteParts.push(`مكافأة فورية: ${toDbMoney(eligibleSum)} د.ع`);
+    if (eligibleEncSum.gt(0)) noteParts.push(`تعويض إجازات: ${toDbMoney(eligibleEncSum)} د.ع`);
     const insertedRes = await tx.insert(payrollItems).values({
       runId: Number(run.id),
       employeeId,
@@ -610,7 +651,7 @@ export async function recomputeDraftPayrollItemTx(
       hours: null,
       gross: "0.00",
       spotBonus: toDbMoney(eligibleSum),
-      leaveEncashment: "0.00",
+      leaveEncashment: toDbMoney(eligibleEncSum),
       leaveDeduction: "0.00",
       suspensionDeduction: "0.00",
       allowances: "0.00",
@@ -624,8 +665,8 @@ export async function recomputeDraftPayrollItemTx(
       incomeTax: "0.00",
       socialSecurityEmployer: "0.00",
       endOfServiceAccrual: "0.00",
-      net: toDbMoney(eligibleSum),
-      note: `مكافأة فورية: ${toDbMoney(eligibleSum)} د.ع`,
+      net: toDbMoney(combinedZeroBase),
+      note: noteParts.join(" — ").slice(0, 255) || null,
     });
     const insertedId = extractInsertId(insertedRes);
     const [insertedRow] = await tx
@@ -740,6 +781,70 @@ export async function recomputeDraftPayrollItemTx(
       }
     }
 
+    // Leave encashment sync for snapshotVersion >= 3 when LEAVE_ENCASHMENT rows exist
+    let leaveEncashment =
+      snapshotVersion >= 3 ? round2(money(item.leaveEncashment)) : ZERO;
+    if (snapshotVersion >= 3 && allEmpLeaveEncashments.length > 0) {
+      let hadStaleLinkedEnc = false;
+      const eligibleEncRows: Array<{
+        row: (typeof allEmpLeaveEncashments)[number];
+        env: NonNullable<ReturnType<typeof parseLeaveEncashmentEnvelope>>;
+      }> = [];
+      for (const encRow of allEmpLeaveEncashments) {
+        const env = parseLeaveEncashmentEnvelope(encRow.reason);
+        if (!env || env.disbursementType !== "PAYROLL_ADDITION") continue;
+        if (Number(env.payrollRunId) === runId && encRow.status !== "approved") {
+          hadStaleLinkedEnc = true;
+          const unlinkedReason = encodeLeaveEncashmentEnvelope({
+            ...env,
+            payrollRunId: null,
+          });
+          await tx
+            .update(leaveRequests)
+            .set({ reason: unlinkedReason })
+            .where(eq(leaveRequests.id, encRow.id));
+          encRow.reason = unlinkedReason;
+          continue;
+        }
+        if (encRow.status !== "approved") continue;
+        if (env.payrollRunId != null && Number(env.payrollRunId) !== runId) {
+          continue;
+        }
+        if (env.payrollPeriod != null && env.payrollPeriod > period) {
+          continue;
+        }
+        eligibleEncRows.push({ row: encRow, env });
+      }
+      for (const eligible of eligibleEncRows) {
+        if (eligible.env.payrollRunId == null) {
+          const linkedReason = encodeLeaveEncashmentEnvelope({
+            ...eligible.env,
+            payrollRunId: runId,
+          });
+          await tx
+            .update(leaveRequests)
+            .set({ reason: linkedReason })
+            .where(eq(leaveRequests.id, eligible.row.id));
+          eligible.row.reason = linkedReason;
+        }
+      }
+      const hadAnyLinkedOrEligibleEnc =
+        hadStaleLinkedEnc ||
+        eligibleEncRows.length > 0 ||
+        allEmpLeaveEncashments.some((encRow) => {
+          const env = parseLeaveEncashmentEnvelope(encRow.reason);
+          return env != null && Number(env.payrollRunId) === runId;
+        });
+      if (hadAnyLinkedOrEligibleEnc || allEmpLeaveEncashments.length > 0) {
+        leaveEncashment = round2(
+          eligibleEncRows.reduce(
+            (sum, entry) => sum.plus(money(entry.env.amount)),
+            ZERO,
+          ),
+        );
+      }
+    }
+
     // Step 7.3 & 7.4: employeePenalties -> payrollPenaltyAllocations (ORDER BY id ASC)
     const {
       sources: penaltySources,
@@ -789,7 +894,7 @@ export async function recomputeDraftPayrollItemTx(
       snapshotVersion,
       gross: item.gross,
       spotBonus: toDbMoney(spotBonus),
-      leaveEncashment: item.leaveEncashment,
+      leaveEncashment: toDbMoney(leaveEncashment),
     });
     const overtime = round2(money(item.overtime));
     const commission = round2(money(item.commission));
@@ -837,6 +942,7 @@ export async function recomputeDraftPayrollItemTx(
           .where(
             and(
               eq(leaveRequests.employeeId, employeeId),
+              ne(leaveRequests.leaveType, LEAVE_ENCASHMENT_TYPE),
               eq(leaveRequests.paid, false),
               eq(leaveRequests.status, "approved"),
               sql`${leaveRequests.fromDate} <= ${periodEnd} AND ${leaveRequests.toDate} >= ${periodStart}`,
@@ -1041,6 +1147,7 @@ export async function recomputeDraftPayrollItemTx(
         ...(snapshotVersion >= 3
           ? {
               spotBonus: toDbMoney(spotBonus),
+              leaveEncashment: toDbMoney(leaveEncashment),
               suspensionDeduction: toDbMoney(suspensionDeduction),
             }
           : {}),

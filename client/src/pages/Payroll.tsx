@@ -1143,7 +1143,15 @@ export default function Payroll() {
       <PayrollEditItemDialog
         item={editItem}
         onClose={() => setEditItem(null)}
-        onSave={(overtime, deductions, note) => editItem && updateItemM.mutate({ itemId: Number(editItem.id), overtime, deductions, note })}
+        onSave={(overtime, manualWageReduction, note) =>
+          editItem &&
+          updateItemM.mutate({
+            itemId: Number(editItem.id),
+            overtime,
+            manualWageReduction,
+            note,
+          })
+        }
         saving={updateItemM.isPending}
       />
 

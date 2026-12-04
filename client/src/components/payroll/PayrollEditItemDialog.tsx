@@ -22,7 +22,7 @@ export type PayrollRunItemRow =
 export interface PayrollEditItemDialogProps {
   item: PayrollRunItemRow | null;
   onClose: () => void;
-  onSave: (overtime: string, deductions: string, note: string) => void;
+  onSave: (overtime: string, manualWageReduction: string, note: string) => void;
   saving: boolean;
 }
 
@@ -33,39 +33,41 @@ export function PayrollEditItemDialog({
   saving,
 }: PayrollEditItemDialogProps) {
   const [overtime, setOvertime] = useState("0");
-  const [deductions, setDeductions] = useState("0");
+  const [manualWageReduction, setManualWageReduction] = useState("0");
   const [note, setNote] = useState("");
+
+  const penaltyAmt = D((item as (PayrollRunItemRow & PayrollPenaltyProjection) | null)?.penaltyDeduction ?? 0);
+  const leaveAmt = D(item?.leaveDeduction ?? 0);
+  const suspensionAmt = D(item?.suspensionDeduction ?? 0);
+  const statutoryAmt = D(item?.socialSecurityEmployee ?? 0).plus(D(item?.incomeTax ?? 0));
+  const advanceAmt = D(item?.advanceDeduction ?? 0);
+  const fixedAutoDeductions = round2(leaveAmt.plus(suspensionAmt).plus(penaltyAmt).plus(statutoryAmt).plus(advanceAmt));
 
   const itemId = item?.id ?? null;
   const [lastId, setLastId] = useState<number | null>(null);
   if (item && itemId !== lastId) {
     setLastId(Number(itemId));
     setOvertime(round2(D(item.overtime)).toFixed(2));
-    setDeductions(round2(D(item.deductions)).toFixed(2));
+    const rawManual = round2(D(item.wageReduction ?? 0).minus(leaveAmt).minus(suspensionAmt).minus(penaltyAmt));
+    setManualWageReduction((rawManual.gt(0) ? rawManual : D(0)).toFixed(2));
     setNote(item.note ?? "");
   }
 
   const otValid = !/[.,-]$/.test(overtime.trim()) && moneyInput(overtime).gte(0);
-  const dedValid = !/[.,-]$/.test(deductions.trim()) && moneyInput(deductions).gte(0);
+  const dedValid = !/[.,-]$/.test(manualWageReduction.trim()) && moneyInput(manualWageReduction).gte(0);
   const itemGrossEarned = item
     ? Number(item.snapshotVersion ?? 2) >= 3
-      ? D(item.gross)
-          .plus(D(item.spotBonus ?? 0))
-          .plus(D(item.leaveEncashment ?? 0))
+      ? D(item.gross).plus(D(item.spotBonus ?? 0)).plus(D(item.leaveEncashment ?? 0))
       : D(item.gross)
     : D(0);
-  const newNet = item
-    ? round2(
-        itemGrossEarned
-          .plus(moneyInput(overtime))
-          .plus(D(item.commission || 0))
-          .minus(moneyInput(deductions)),
-      ).toFixed(2)
-    : "0";
+  const rawNewNet = item
+    ? round2(itemGrossEarned.plus(moneyInput(overtime)).plus(D(item.commission || 0)).minus(fixedAutoDeductions).minus(moneyInput(manualWageReduction)))
+    : D(0);
+  const newNet = item ? (rawNewNet.gt(0) ? rawNewNet : D(0)).toFixed(2) : "0";
 
   return (
     <Dialog open={!!item} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>تعديل بند — {item?.employeeName}</DialogTitle>
         </DialogHeader>
@@ -100,18 +102,19 @@ export function PayrollEditItemDialog({
               />
             </div>
             <div>
-              <Label htmlFor="edit-ded">الاستقطاع — سلف/غياب (د.ع)</Label>
+              <Label htmlFor="edit-ded">استقطاع أجر يدوي إضافي (د.ع)</Label>
               <Input
                 id="edit-ded"
                 inputMode="decimal"
-                value={deductions}
-                onChange={(ev) => setDeductions(ev.target.value)}
+                value={manualWageReduction}
+                onChange={(ev) => setManualWageReduction(ev.target.value)}
                 dir="ltr"
                 className="tabular-nums"
               />
-              {D(item.advanceDeduction || 0).gt(0) && (
+              {fixedAutoDeductions.gt(0) && (
                 <p className="text-xs text-muted-foreground mt-1">
-                  منه استقطاع سلفة مولَّد تلقائياً: {iqd(item.advanceDeduction)} د.ع — لا يقلّ الاستقطاع الكلي عنه.
+                  استقطاعات تلقائية محفوظة منفصلة (سلف/عقوبات/إجازات/ضمان):{" "}
+                  {iqd(fixedAutoDeductions.toFixed(2))} د.ع — يُعاد احتساب الشلال تلقائياً.
                 </p>
               )}
             </div>
@@ -125,7 +128,7 @@ export function PayrollEditItemDialog({
               />
             </div>
             <div className="flex justify-between items-center pt-2 border-t">
-              <span className="font-bold text-sm">الصافي بعد التعديل</span>
+              <span className="font-bold text-sm">الصافي التقديري بعد التعديل</span>
               <span className="text-lg font-bold tabular-nums" dir="ltr">
                 {iqd(newNet)}
               </span>
@@ -140,7 +143,7 @@ export function PayrollEditItemDialog({
             onClick={() =>
               onSave(
                 round2(moneyInput(overtime)).toFixed(2),
-                round2(moneyInput(deductions)).toFixed(2),
+                round2(moneyInput(manualWageReduction)).toFixed(2),
                 note,
               )
             }

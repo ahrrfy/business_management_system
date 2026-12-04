@@ -6,7 +6,13 @@ import { sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
-import { createEmployee, listEmployees, setEmploymentStatus, updateEmployee } from "../employeeService";
+import {
+  createEmployee,
+  listEmployees,
+  OFFICIAL_TERMINATION_CALLER,
+  setEmploymentStatus,
+  updateEmployee,
+} from "../employeeService";
 
 const TABLES = ["assetMaintenance", "assetCustodyLog", "assetDocuments", "fixedAssets", "attendance", "employees", "auditLogs", "branches", "users"];
 
@@ -85,7 +91,11 @@ describe("employeeService — list + update + status", () => {
 
   it("إنهاء الخدمة يضبط الحالة والتاريخ ويعطّل، والإعادة تُفعّل", async () => {
     const e = await createEmployee({ firstName: "كرار", lastName: "البديري", payType: "hourly", dayRates: { "الأحد": 5000 } });
-    const term = await setEmploymentStatus(e!.id, "terminated", { terminationDate: "2026-04-30", terminationReason: "انتهاء عقد" });
+    const term = await setEmploymentStatus(e!.id, "terminated", {
+      terminationDate: "2026-04-30",
+      terminationReason: "انتهاء عقد",
+      officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+    });
     expect(term!.employmentStatus).toBe("terminated");
     expect(term!.isActive).toBe(false);
     expect(String(term!.terminationDate)).toBe("2026-04-30");

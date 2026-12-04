@@ -48,11 +48,23 @@ import { useSearch } from "wouter";
 
 const today = () => baghdadTodayYmd();
 
-const promoStatusCls: Record<string, string> = { approved: "badge-status-active", pending: "badge-status-pending" };
+const promoStatusCls: Record<string, string> = {
+  approved: "badge-status-active",
+  pending: "badge-status-pending",
+  rejected: "badge-status-cancelled",
+  cancelled: "badge-status-cancelled",
+};
 type PromoRow = RouterOutputs["promotions"]["listPromotions"][number];
 type TermRow = RouterOutputs["promotions"]["listTerminations"][number];
 
-const promoStatusLabel = (s: string) => (s === "approved" ? "معتمدة" : "قيد الاعتماد");
+const promoStatusLabel = (s: string) =>
+  s === "approved"
+    ? "معتمدة"
+    : s === "rejected"
+      ? "مرفوضة"
+      : s === "cancelled"
+        ? "ملغاة"
+        : "قيد الاعتماد";
 const termStatusCls: Record<string, string> = { completed: "badge-status-cancelled", pending: "badge-status-pending" };
 const termStatusLabel = (s: string) => (s === "completed" ? "مكتملة" : "قيد التنفيذ");
 const eventTime = (value?: Date | string | null) => (value ? new Date(value).getTime() : Number.NEGATIVE_INFINITY);
@@ -138,8 +150,23 @@ export default function Promotions() {
 
   /* ===== نافذة الترقية ===== */
   const [promoOpen, setPromoOpen] = useState(false);
+  const [rejectPromoTarget, setRejectPromoTarget] = useState<PromoRow | null>(null);
+  const [rejectPromoReason, setRejectPromoReason] = useState("");
   const approvePromo = trpc.promotions.approvePromotion.useMutation({
     onSuccess: async () => { notify.ok("اعتُمدت الترقية وحُدّث الموظف"); await Promise.all([utils.promotions.listPromotions.invalidate(), utils.employees.list.invalidate()]); },
+    onError: (e) => notify.err(e),
+  });
+  const cancelPromo = trpc.promotions.cancelPromotion.useMutation({
+    onSuccess: async () => { notify.ok("أُلغي طلب الترقية المعلّق"); await utils.promotions.listPromotions.invalidate(); },
+    onError: (e) => notify.err(e),
+  });
+  const rejectPromo = trpc.promotions.rejectPromotion.useMutation({
+    onSuccess: async () => {
+      notify.ok("رُفض طلب الترقية ووثّق السبب");
+      setRejectPromoTarget(null);
+      setRejectPromoReason("");
+      await utils.promotions.listPromotions.invalidate();
+    },
     onError: (e) => notify.err(e),
   });
 
@@ -520,27 +547,55 @@ export default function Promotions() {
       cell: ({ row }) => {
         const p = row.original;
         if (p.status !== "pending") return <span className="text-xs text-muted-foreground">—</span>;
+        const canReviewPromo = me.data?.isOwner === true || Number(p.createdBy) !== Number(me.data?.id);
         return (
           <RowActions
-            mode="inline"
-            actions={[{
-              key: "approve",
-              kind: "approve",
-              label: "اعتماد",
-              gate: { module: "hr", level: "FULL" },
-              disabled: approvePromo.isPending,
-              disabledReason: "جارٍ اعتماد الترقية",
-              onSelect: async () => {
-                // الحوار يسرد التغييرات بقيمها لا بوصفٍ عامّ — المعتمِد يقرّ ما يراه.
-                const diff = describeWageDiff(p.fromWage as WageProfileShape | null, p.toWage as WageProfileShape | null);
-                const wageNote = diff.length
-                  ? `\n\nتغييرات حزمة الأجر:\n${diff.map((r) => `• ${r.label}: ${r.before} ← ${r.after}`).join("\n")}`
-                  : "";
-                const titleNote = p.toTitle ? ` إلى «${p.toTitle}»` : "";
-                if (!(await confirm({ variant: "warning", title: "اعتماد الترقية", description: `اعتماد طلب «${p.employeeName}»${titleNote} يحدّث بيانات الموظف المالية.${wageNote}`, confirmText: "اعتماد" }))) return;
-                approvePromo.mutate({ id: p.id });
+            mode="auto"
+            actions={[
+              {
+                key: "approve",
+                kind: "approve",
+                label: "اعتماد",
+                gate: { module: "hr", level: "FULL" },
+                disabled: approvePromo.isPending || !canReviewPromo,
+                disabledReason: !canReviewPromo ? "لا يمكن للطالب اعتماد طلبه بنفسه" : "جارٍ اعتماد الترقية",
+                onSelect: async () => {
+                  // الحوار يسرد التغييرات بقيمها لا بوصفٍ عامّ — المعتمِد يقرّ ما يراه.
+                  const diff = describeWageDiff(p.fromWage as WageProfileShape | null, p.toWage as WageProfileShape | null);
+                  const wageNote = diff.length
+                    ? `\n\nتغييرات حزمة الأجر:\n${diff.map((r) => `• ${r.label}: ${r.before} ← ${r.after}`).join("\n")}`
+                    : "";
+                  const titleNote = p.toTitle ? ` إلى «${p.toTitle}»` : "";
+                  if (!(await confirm({ variant: "warning", title: "اعتماد الترقية", description: `اعتماد طلب «${p.employeeName}»${titleNote} يحدّث بيانات الموظف المالية.${wageNote}`, confirmText: "اعتماد" }))) return;
+                  approvePromo.mutate({ id: p.id });
+                },
               },
-            }]}
+              {
+                key: "reject",
+                kind: "cancel",
+                label: "رفض",
+                variant: "destructive",
+                gate: { module: "hr", level: "FULL" },
+                disabled: rejectPromo.isPending || !canReviewPromo,
+                disabledReason: !canReviewPromo ? "لا يمكن للطالب رفض طلبه بنفسه — استخدم الإلغاء" : ACTION_LABELS.rejecting,
+                onSelect: () => {
+                  setRejectPromoTarget(p);
+                  setRejectPromoReason("");
+                },
+              },
+              {
+                key: "cancel",
+                kind: "cancel",
+                label: "إلغاء الطلب",
+                gate: { module: "hr", level: "FULL" },
+                disabled: cancelPromo.isPending,
+                disabledReason: ACTION_LABELS.cancelling,
+                onSelect: async () => {
+                  if (!(await confirm({ variant: "danger", title: "إلغاء طلب الترقية", description: `سيُلغى طلب ترقية «${p.employeeName}» قبل الاعتماد دون تعديل بيانات الموظف.`, confirmText: "إلغاء الطلب" }))) return;
+                  cancelPromo.mutate({ id: p.id, reason: "أُلغي طلب الترقية قبل الاعتماد" });
+                },
+              },
+            ]}
           />
         );
       },
@@ -1078,6 +1133,47 @@ export default function Promotions() {
               {reversePayment.isPending || reverseRecognition.isPending || reissuePayment.isPending
                 ? "جارٍ التسجيل…"
                 : reverseTarget?.mode === "reissue" ? "إصدار طلب جديد" : "تسجيل العكس"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={rejectPromoTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRejectPromoTarget(null);
+            setRejectPromoReason("");
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>رفض طلب الترقية — {rejectPromoTarget?.employeeName}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="promo-reject-reason">سبب الرفض</Label>
+            <Textarea
+              id="promo-reject-reason"
+              rows={3}
+              value={rejectPromoReason}
+              onChange={(e) => setRejectPromoReason(e.target.value)}
+              placeholder="سبب واضح يُوثَّق في سجل الترقيات..."
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRejectPromoTarget(null)}>
+              {ACTION_LABELS.cancel}
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={rejectPromo.isPending || !rejectPromoReason.trim()}
+              onClick={() => {
+                if (!rejectPromoTarget || !rejectPromoReason.trim()) return;
+                rejectPromo.mutate({ id: rejectPromoTarget.id, reason: rejectPromoReason.trim() });
+              }}
+            >
+              {rejectPromo.isPending ? ACTION_LABELS.saving : "تأكيد الرفض"}
             </Button>
           </DialogFooter>
         </DialogContent>

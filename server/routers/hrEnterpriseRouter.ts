@@ -13,7 +13,12 @@ import {
   listExpiredLoanRequests,
   resolveExpiredLoanRequest,
 } from "../services/advances";
-import { getLeaveEncashmentPreview } from "../services/leaveService";
+import {
+  cancelLeaveEncashment,
+  executeLeaveEncashment,
+  getLeaveEncashmentPreview,
+  listLeaveEncashments,
+} from "../services/leaveService";
 
 const hrRead = branchScopedProcedure.use(requireModule("hr", "READ"));
 const hrWrite = branchScopedProcedure.use(requireModule("hr", "FULL"));
@@ -319,6 +324,28 @@ export const hrEnterpriseRouter = router({
       .input(z.object({ id: z.number().int().positive() }))
       .mutation(({ input, ctx }) => transferSvc.approveEmployeeTransfer(toActor(ctx), input.id)),
 
+    cancel: hrWrite
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          reason: z.string().trim().max(255).nullish(),
+        }),
+      )
+      .mutation(({ input, ctx }) =>
+        transferSvc.cancelEmployeeTransfer(toActor(ctx), input),
+      ),
+
+    reject: hrWrite
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          reason: z.string().trim().min(1).max(255),
+        }),
+      )
+      .mutation(({ input, ctx }) =>
+        transferSvc.rejectEmployeeTransfer(toActor(ctx), input),
+      ),
+
     executePending: hrWrite
       .mutation(({ ctx }) => transferSvc.executePendingTransfers(toActor(ctx))),
   }),
@@ -533,10 +560,51 @@ export const hrEnterpriseRouter = router({
       .mutation(({ input, ctx }) => custodySvc.returnEmployeeCustody(toActor(ctx), input)),
   }),
 
-  // —— احتساب بدل الإجازات السنوية القانوني (المادة 77) ——
+  // —— احتساب وصرف بدل الإجازات السنوية القانوني (المادة 77) ——
   leaveEncashment: router({
     preview: hrRead
       .input(z.object({ employeeId: z.number().int().positive() }))
       .query(({ input, ctx }) => getLeaveEncashmentPreview(input.employeeId, ctx.scopedBranchId)),
+
+    list: hrRead
+      .input(z.object({ employeeId: z.number().int().positive() }))
+      .query(({ input, ctx }) => listLeaveEncashments(input.employeeId, ctx.scopedBranchId)),
+
+    execute: hrWrite
+      .input(
+        z.object({
+          employeeId: z.number().int().positive(),
+          days: z.number().int().positive().max(365),
+          disbursementType: z.enum(["PAYROLL_ADDITION", "DIRECT_PAYOUT"]),
+          payrollPeriod: z
+            .string()
+            .trim()
+            .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+            .nullish(),
+          reason: z.string().trim().max(255).nullish(),
+          paymentMethod: z
+            .enum(["CASH", "CARD", "TRANSFER", "WALLET"])
+            .optional(),
+          cashBucket: z.enum(["TREASURY", "DRAWER"]).nullish(),
+          shiftId: z.number().int().positive().nullish(),
+          referenceNumber: z.string().trim().max(100).nullish(),
+          cardLastFour: z
+            .string()
+            .trim()
+            .regex(/^\d{4}$/)
+            .nullish(),
+          clientRequestId: z.string().trim().min(4).max(100).nullish(),
+        }),
+      )
+      .mutation(({ input, ctx }) => executeLeaveEncashment(toActor(ctx), input)),
+
+    cancel: hrWrite
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          reason: z.string().trim().max(255).nullish(),
+        }),
+      )
+      .mutation(({ input, ctx }) => cancelLeaveEncashment(toActor(ctx), input)),
   }),
 });

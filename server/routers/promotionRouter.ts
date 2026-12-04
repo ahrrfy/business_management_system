@@ -159,6 +159,50 @@ export const promotionRouter = router({
       return { id };
     }),
 
+  cancelPromotion: hrWrite
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        reason: z.string().trim().max(255).nullish(),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await svc.cancelPromotion(
+        input.id,
+        promotionActor(ctx.user),
+        input.reason,
+      );
+      await logAudit(ctx, {
+        action: "promotion.cancel",
+        entityType: "employeePromotion",
+        entityId: res.id,
+        newValue: { status: res.status, reason: input.reason ?? null },
+      });
+      return res;
+    }),
+
+  rejectPromotion: hrWrite
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        reason: z.string().trim().min(1).max(255),
+      }),
+    )
+    .mutation(async ({ input, ctx }) => {
+      const res = await svc.rejectPromotion(
+        input.id,
+        promotionActor(ctx.user),
+        input.reason,
+      );
+      await logAudit(ctx, {
+        action: "promotion.reject",
+        entityType: "employeePromotion",
+        entityId: res.id,
+        newValue: { status: res.status, reason: input.reason },
+      });
+      return res;
+    }),
+
   /* ===== إنهاء الخدمات ===== */
   listTerminations: hrRead
     .input(z.object({ employeeId: z.number().int().positive().optional() }).optional())

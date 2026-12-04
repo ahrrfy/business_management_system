@@ -14,7 +14,10 @@ import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { cancelAdvance } from "../advances";
 import { requestAndDisburseEmployeeLoan } from "../employeeLoanService";
-import { setEmploymentStatus } from "../employeeService";
+import {
+  OFFICIAL_TERMINATION_CALLER,
+  setEmploymentStatus,
+} from "../employeeService";
 import { truncateTables } from "./__testUtils__";
 
 function db() {
@@ -102,7 +105,11 @@ describe("حوكمة إنهاء الخدمة", () => {
     const before = (await db().select().from(s.users).where(eq(s.users.id, 2)))[0];
     const beforeValidFrom = new Date(before.sessionsValidFrom as unknown as string).getTime();
 
-    const r = await setEmploymentStatus(1, "terminated", { terminationDate: "2026-07-31", actorUserId: 1 });
+    const r = await setEmploymentStatus(1, "terminated", {
+      terminationDate: "2026-07-31",
+      actorUserId: 1,
+      officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+    });
 
     expect(r.userDisabled).toBe(true);
     expect(r.deviceLinksReleased).toBe(1);
@@ -127,7 +134,11 @@ describe("حوكمة إنهاء الخدمة", () => {
   });
 
   it("ط٢أ) بصمةُ **يوم الإنهاء نفسه** تُنسَب — وهي التي كانت تضيع (بند ٢١)", async () => {
-    await setEmploymentStatus(1, "terminated", { terminationDate: "2026-07-31", actorUserId: 1 });
+    await setEmploymentStatus(1, "terminated", {
+      terminationDate: "2026-07-31",
+      actorUserId: 1,
+      officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+    });
     const { ingestPunches } = await import("../hrDevices/punchStore");
     await ingestPunches({ id: 10, serialNumber: "SNTERM1" } as never, [
       { enrollId: 7, punchAt: "2026-07-31 16:00:00", mode: "face", inOut: null, raw: null },
@@ -137,7 +148,11 @@ describe("حوكمة إنهاء الخدمة", () => {
   });
 
   it("ط٢) بعد الفصل لا تُنسب بصمات الرقم نفسه لأحد (يُعاد استعماله لموظف جديد)", async () => {
-    await setEmploymentStatus(1, "terminated", { terminationDate: "2026-07-31", actorUserId: 1 });
+    await setEmploymentStatus(1, "terminated", {
+      terminationDate: "2026-07-31",
+      actorUserId: 1,
+      officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+    });
     const { ingestPunches } = await import("../hrDevices/punchStore");
     await ingestPunches({ id: 10, serialNumber: "SNTERM1" } as never, [
       { enrollId: 7, punchAt: "2026-08-05 08:00:00", mode: "face", inOut: null, raw: null },
@@ -147,7 +162,12 @@ describe("حوكمة إنهاء الخدمة", () => {
   });
 
   it("ط٣) لا يُنهي المستخدم خدمة سجلّه الشخصيّ (كان يُعطّل حسابه ويطرد نفسه)", async () => {
-    await expect(setEmploymentStatus(1, "terminated", { actorUserId: 2 })).rejects.toThrow(/بنفسك|سجلّك الشخصيّ/);
+    await expect(
+      setEmploymentStatus(1, "terminated", {
+        actorUserId: 2,
+        officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+      }),
+    ).rejects.toThrow(/بنفسك|سجلّك الشخصيّ/);
     // ولا شيء تغيّر — المعاملة رجعت كاملةً.
     const [e] = await db().select().from(s.employees).where(eq(s.employees.id, 1));
     expect(e.employmentStatus).toBe("active");
@@ -161,7 +181,11 @@ describe("حوكمة إنهاء الخدمة", () => {
     await db().update(s.employees).set({ userId: null }).where(eq(s.employees.id, 1));
 
     await expect(
-      setEmploymentStatus(2, "terminated", { actorUserId: 9, actorRole: "admin" }),
+      setEmploymentStatus(2, "terminated", {
+        actorUserId: 9,
+        actorRole: "admin",
+        officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+      }),
     ).rejects.toThrow(/آخر مدير/);
     const [e] = await db().select().from(s.employees).where(eq(s.employees.id, 2));
     expect(e.employmentStatus).toBe("active");
@@ -171,7 +195,11 @@ describe("حوكمة إنهاء الخدمة", () => {
     await db().update(s.employees).set({ userId: 1 }).where(eq(s.employees.id, 2));
 
     await expect(
-      setEmploymentStatus(2, "terminated", { actorUserId: 2, actorRole: "manager" }),
+      setEmploymentStatus(2, "terminated", {
+        actorUserId: 2,
+        actorRole: "manager",
+        officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+      }),
     ).rejects.toThrow(/غير المدير أو المالك/);
 
     const [employee] = await db().select().from(s.employees).where(eq(s.employees.id, 2));
@@ -185,7 +213,11 @@ describe("حوكمة إنهاء الخدمة", () => {
     await db().update(s.employees).set({ userId: 1 }).where(eq(s.employees.id, 2));
 
     await expect(
-      setEmploymentStatus(2, "terminated", { actorUserId: 9, actorRole: "admin" }),
+      setEmploymentStatus(2, "terminated", {
+        actorUserId: 9,
+        actorRole: "admin",
+        officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+      }),
     ).rejects.toThrow(/غير المالك/);
 
     const [employee] = await db().select().from(s.employees).where(eq(s.employees.id, 2));

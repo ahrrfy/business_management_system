@@ -973,7 +973,12 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
       const isExpiredRecoveryBySource =
         linkedSourceEntry?.dedupeKey?.startsWith("EXPIRED_ADVANCE_RECOVERY:") ??
         false;
+      const isCommissionClawbackBySource =
+        (linkedSourceEntry?.dedupeKey?.startsWith("COMMISSION_CLAWBACK:") ??
+          false) ||
+        trimmedNote.includes("COMMISSION_CLAWBACK");
       const isPayrollReceivableBySource =
+        !isCommissionClawbackBySource &&
         linkedSourceEntry != null &&
         ((linkedSourceEntry.dedupeKey?.startsWith("PAYROLL:ACCRUAL-REV:") ??
           false) ||
@@ -1114,6 +1119,43 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
               postingSourceComponents,
             });
           }
+        } else if (isCommissionClawbackBySource) {
+          assertOwnerOnly(verifiedActor, {
+            what: "إعفاء استرداد العمولة محصور بمالك النظام النشط",
+            why: "إسقاط ذمة استرداد عمولة مبيعات مرتجعة يعكس قيد تخفيض الأجور المحاسبي ويتطلب صلاحية المالك النشط حصراً",
+            doThis: "اطلب من مالك النظام النشط مراجعة سبب الإعفاء وتنفيذه",
+          });
+          if (waiverAmount.gt(0)) {
+            const postingSourceComponents = {
+              roleDebits: { SALARIES: waiverAmount },
+              roleCredits: { EMPLOYEE_ADVANCES: waiverAmount },
+            };
+            const postingIntent = createPostingIntent(
+              "ADJUST_PAYROLL_ACCRUAL",
+              "ADJUST",
+              [
+                debitLine("SALARIES", waiverAmount),
+                creditLine("EMPLOYEE_ADVANCES", waiverAmount),
+              ],
+              postingSourceComponents,
+            );
+            await postEntry(tx, {
+              entryType: "ADJUST",
+              branchId: Number(adv.branchId),
+              dedupeKey: `COMMISSION_CLAWBACK_WAIVER:${adv.id}`,
+              amount: waiverAmount,
+              notes:
+                `إعفاء استرداد عمولة مبيعات مرتجعة — إلغاء استقطاع #${adv.id}${reason ? `: ${reason}` : ""}`.slice(
+                  0,
+                  255,
+                ),
+              createdBy: actor.userId,
+              postingIntent,
+              postingSourceComponents,
+            });
+          }
+          voucherNotice =
+            "أُعفيت ذمة استرداد العمولة بقيد محاسبي متوازن وبُرّئت ذمة الموظف.";
         } else {
           const payrollRecoveryMatch =
             /^ذمة استرداد راتب مدفوع — مسيّر \d{4}-\d{2} \((?:#(\d+) \/ )?بند #(\d+)\)/.exec(

@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, lt, lte, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
 import { auditLogs, employeeContracts, employees, type EmployeeContract } from "../../drizzle/schema";
@@ -37,10 +37,16 @@ function validateContractDates(input: { startDate: string; endDate?: string | nu
   }
 }
 
-function displayedContractStatus(c: Pick<EmployeeContract, "status" | "approvedAt" | "startDate">) {
-  return c.status === "DRAFT" && c.approvedAt != null
-    ? (c.startDate > baghdadToday() ? "SCHEDULED" : "DUE")
-    : c.status;
+function displayedContractStatus(
+  c: Pick<EmployeeContract, "status" | "approvedAt" | "startDate" | "endDate">,
+) {
+  if (c.status === "DRAFT" && c.approvedAt != null) {
+    return c.startDate > baghdadToday() ? "SCHEDULED" : "DUE";
+  }
+  if (c.status === "ACTIVE" && c.endDate != null && c.endDate < baghdadToday()) {
+    return "EXPIRED";
+  }
+  return c.status;
 }
 
 /** All contract writes share employee -> contract lock order, including lazy activation. */
@@ -101,6 +107,69 @@ export async function applyDueEmployeeContracts(tx: Tx, asOf: string, employeeId
       throw error;
     }
   }
+
+  // IL-05: تحويل العقود المحددة المدة التي انقضى تاريخ انتهائها تلقائياً من ACTIVE إلى EXPIRED مع توثيق التدقيق
+  const expiredCandidates = await tx
+    .select({
+      id: employeeContracts.id,
+      employeeId: employeeContracts.employeeId,
+    })
+    .from(employeeContracts)
+    .where(
+      and(
+        eq(employeeContracts.status, "ACTIVE"),
+        isNotNull(employeeContracts.endDate),
+        lt(employeeContracts.endDate, effectiveThrough),
+        ...(employeeId == null
+          ? []
+          : [eq(employeeContracts.employeeId, employeeId)]),
+      ),
+    )
+    .orderBy(employeeContracts.employeeId, employeeContracts.id);
+
+  for (const expCand of expiredCandidates) {
+    await tx
+      .select({ id: employees.id })
+      .from(employees)
+      .where(eq(employees.id, expCand.employeeId))
+      .for("update")
+      .limit(1);
+    const [lockedContract] = await tx
+      .select()
+      .from(employeeContracts)
+      .where(eq(employeeContracts.id, expCand.id))
+      .for("update")
+      .limit(1);
+    if (
+      !lockedContract ||
+      lockedContract.status !== "ACTIVE" ||
+      lockedContract.endDate == null ||
+      lockedContract.endDate >= effectiveThrough
+    ) {
+      continue;
+    }
+    await tx
+      .update(employeeContracts)
+      .set({ status: "EXPIRED" })
+      .where(eq(employeeContracts.id, lockedContract.id));
+    await tx.insert(auditLogs).values({
+      action: "employeeContract.expire",
+      entityType: "employeeContract",
+      entityId: String(lockedContract.id),
+      userId: lockedContract.approvedById ?? lockedContract.createdById ?? null,
+      branchId: lockedContract.branchId,
+      oldValue: {
+        status: "ACTIVE",
+        endDate: lockedContract.endDate,
+      },
+      newValue: {
+        employeeId: lockedContract.employeeId,
+        status: "EXPIRED",
+        endDate: lockedContract.endDate,
+      },
+    });
+  }
+
   return applied;
 }
 

@@ -316,7 +316,7 @@ async function foldOneBatch(): Promise<{ days: number; parked: number; processed
   let days = 0;
   let parked = 0;
   for (const g of sortedGroups) {
-    // حارس التصحيح اليدوي: لا نطمس يوماً كتبه المدير (تصحيح/إجازة). نوسمه معالَجاً كي لا يعيد المحاولة.
+    // حارس التصحيح اليدوي: لا نطمس يوماً كتبه المدير يدوياً، لكن بصمة الحضور الفعلية تعلو على صف الإجازة المبدئي (SP-02).
     const [manual] = await db
       .select({ id: attendance.id })
       .from(attendance)
@@ -324,7 +324,8 @@ async function foldOneBatch(): Promise<{ days: number; parked: number; processed
         and(
           eq(attendance.employeeId, g.employeeId),
           eq(attendance.attendanceDate, g.date),
-          ne(attendance.source, "fingerprint")
+          ne(attendance.source, "fingerprint"),
+          ne(attendance.source, "leave"),
         )
       )
       .limit(1);
@@ -754,6 +755,7 @@ export async function refoldMonthFingerprintAttendance(
           inArray(attendance.employeeId, distinctEmpIds),
           sql`${attendance.attendanceDate} LIKE ${`${p}%`}`,
           ne(attendance.source, "fingerprint"),
+          ne(attendance.source, "leave"),
         ),
       );
     for (const mr of manualRows) {

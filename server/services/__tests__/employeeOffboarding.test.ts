@@ -9,7 +9,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { getEmployeeClearance } from "../hr/offboarding";
-import { setEmploymentStatus, updateEmployee } from "../employeeService";
+import {
+  OFFICIAL_TERMINATION_CALLER,
+  setEmploymentStatus,
+  updateEmployee,
+} from "../employeeService";
 
 function db() {
   const d = getDb();
@@ -164,7 +168,11 @@ describe("تصفية خروج الموظّف", () => {
       branchId: 1, userId: 2, openingBalance: "50000.00", status: "OPEN", openedAt: new Date(),
     });
     await expect(
-      setEmploymentStatus(10, "terminated", { actorRole: "admin", actorIsOwner: true }),
+      setEmploymentStatus(10, "terminated", {
+        actorRole: "admin",
+        actorIsOwner: true,
+        officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+      }),
     ).rejects.toMatchObject({
       code: "PRECONDITION_FAILED",
     });
@@ -172,7 +180,11 @@ describe("تصفية خروج الموظّف", () => {
 
   it("إعادة التفعيل تُعيد تفعيل حساب المستخدم المرتبط (GAP-11)", async () => {
     // إنهاء خدمة موظف نظيف
-    await setEmploymentStatus(10, "terminated", { actorRole: "admin", actorIsOwner: true });
+    await setEmploymentStatus(10, "terminated", {
+      actorRole: "admin",
+      actorIsOwner: true,
+      officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+    });
     const [u1] = await db().select().from(s.users).where(eq(s.users.id, 2));
     expect(u1.isActive).toBe(false);
 

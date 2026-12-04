@@ -7,6 +7,7 @@ import {
   employeePenalties,
   employeeSpotBonuses,
   employeeTerminations,
+  leaveRequests,
   payrollAccountingEvents,
   payrollItems,
   payrollObligations,
@@ -43,6 +44,13 @@ import {
   lockPayrollEmployeesTx,
   payrollEmployeeMembership,
 } from "./employeeLocks";
+import { unlinkPayrollRunLeaveEncashmentsTx } from "../hr/leaveEncashmentCancel";
+import { assertNoOpenAttendanceForEmployeesTx } from "./openAttendanceGuard";
+import {
+  encodeLeaveEncashmentEnvelope,
+  LEAVE_ENCASHMENT_TYPE,
+  parseLeaveEncashmentEnvelope,
+} from "../hr/leaveEncashmentEnvelope";
 
 function isNowaitConflict(error: unknown): boolean {
   let current: unknown = error;
@@ -201,6 +209,7 @@ export async function approveRun(
         employeeId: payrollItems.employeeId,
         snapshotVersion: payrollItems.snapshotVersion,
         spotBonus: payrollItems.spotBonus,
+        leaveEncashment: payrollItems.leaveEncashment,
       })
       .from(payrollItems)
       .where(
@@ -290,6 +299,101 @@ export async function approveRun(
               what: "تغيّرت المكافآت الفورية المدرجة في المسودة",
               why: `بند الموظف #${empId} يحمل مكافأة فورية (${itemBonus.toFixed(2)}) لم تعد تطابق المكافآت المعتمدة المتاحة`,
               doThis: "أعد توليد مسودة المسيّر لتحديث لقطة المكافآت قبل الاعتماد",
+            }),
+          });
+        }
+      }
+
+      const v3ItemsWithEncashment = sourceScope.filter(
+        (it) =>
+          Number(it.snapshotVersion ?? 2) >= 3 &&
+          money(it.leaveEncashment ?? 0).gt(0),
+      );
+      if (v3ItemsWithEncashment.length > 0) {
+        const encEmpIds = Array.from(
+          new Set(v3ItemsWithEncashment.map((it) => Number(it.employeeId))),
+        );
+        const empEncashments = await currentPayrollSourceRead(
+          tx
+            .select({
+              id: leaveRequests.id,
+              employeeId: leaveRequests.employeeId,
+              status: leaveRequests.status,
+              reason: leaveRequests.reason,
+            })
+            .from(leaveRequests)
+            .where(
+              and(
+                inArray(leaveRequests.employeeId, encEmpIds),
+                eq(leaveRequests.leaveType, LEAVE_ENCASHMENT_TYPE),
+              ),
+            )
+            .orderBy(leaveRequests.id)
+            .for("update", { noWait: true }),
+        );
+        for (const it of v3ItemsWithEncashment) {
+          const empId = Number(it.employeeId);
+          const itemEnc = round2(money(it.leaveEncashment ?? 0));
+          const rowsForEmp = empEncashments.filter(
+            (r) => Number(r.employeeId) === empId,
+          );
+          if (rowsForEmp.length === 0) continue;
+          const linkedApproved = rowsForEmp.filter((r) => {
+            if (r.status !== "approved") return false;
+            const env = parseLeaveEncashmentEnvelope(r.reason);
+            return (
+              env?.disbursementType === "PAYROLL_ADDITION" &&
+              Number(env.payrollRunId) === id
+            );
+          });
+          const linkedSum = round2(
+            linkedApproved.reduce((s, r) => {
+              const env = parseLeaveEncashmentEnvelope(r.reason);
+              return s.plus(money(env?.amount ?? 0));
+            }, money(0)),
+          );
+          if (linkedSum.eq(itemEnc)) continue;
+          if (linkedSum.isZero() && Number(run.revisionNo) > 0) {
+            const unlinkedEligible = rowsForEmp.filter((r) => {
+              if (r.status !== "approved") return false;
+              const env = parseLeaveEncashmentEnvelope(r.reason);
+              if (
+                !env ||
+                env.disbursementType !== "PAYROLL_ADDITION" ||
+                env.payrollRunId != null
+              ) {
+                return false;
+              }
+              return env.payrollPeriod == null || env.payrollPeriod <= run.period;
+            });
+            const unlinkedSum = round2(
+              unlinkedEligible.reduce((s, r) => {
+                const env = parseLeaveEncashmentEnvelope(r.reason);
+                return s.plus(money(env?.amount ?? 0));
+              }, money(0)),
+            );
+            if (unlinkedSum.eq(itemEnc) && unlinkedEligible.length > 0) {
+              for (const row of unlinkedEligible) {
+                const env = parseLeaveEncashmentEnvelope(row.reason)!;
+                await tx
+                  .update(leaveRequests)
+                  .set({
+                    reason: encodeLeaveEncashmentEnvelope({
+                      ...env,
+                      payrollRunId: id,
+                    }),
+                  })
+                  .where(eq(leaveRequests.id, row.id));
+              }
+              continue;
+            }
+          }
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: appErrorMessage({
+              what: "تغيّرت تعويضات الإجازات المدرجة في المسودة",
+              why: `بند الموظف #${empId} يحمل تعويض إجازات (${itemEnc.toFixed(2)}) لم يعد يطابق التعويضات المعتمدة المتاحة`,
+              doThis: "أعد توليد مسودة المسيّر لتحديث لقطة التعويضات قبل الاعتماد",
             }),
           });
         }
@@ -551,6 +655,12 @@ export async function approveRun(
         message: "عدد بنود المسيّر لا يطابق رأسه — أعد توليده.",
       });
     }
+    await assertNoOpenAttendanceForEmployeesTx(
+      tx,
+      items.map((item) => Number(item.employeeId)),
+      run.period,
+      "لا يمكن اعتماد المسيّر",
+    );
     const flaggedItem = items.find((item) => payrollItemNeedsAttention(item.note));
     if (flaggedItem) {
       throw new TRPCError({
@@ -848,6 +958,7 @@ export async function cancelRun(
         .update(employeeSpotBonuses)
         .set({ payrollRunId: null })
         .where(eq(employeeSpotBonuses.payrollRunId, id));
+      await unlinkPayrollRunLeaveEncashmentsTx(tx, id);
       await refreshPenaltyStatesTx(tx, penaltyAllocations.map((row) => Number(row.penaltyId)));
       await tx.delete(payrollItems).where(eq(payrollItems.runId, id));
       await tx.delete(payrollRuns).where(eq(payrollRuns.id, id));
@@ -877,6 +988,7 @@ export async function cancelRun(
           inArray(employeeSpotBonuses.status, ["APPROVED", "PAID"]),
         ),
       );
+    await unlinkPayrollRunLeaveEncashmentsTx(tx, id);
     await tx
       .update(payrollRuns)
       .set({

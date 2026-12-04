@@ -246,6 +246,7 @@ export async function getDashboard(
           OR COALESCE(receipts.referenceNumber, '') LIKE 'EMP-ADV-%'
           OR COALESCE(receipts.referenceNumber, '') LIKE 'EMP-BONUS:%'
           OR COALESCE(receipts.referenceNumber, '') LIKE 'EMP-BONUS-RETURN:%'
+          OR COALESCE(receipts.referenceNumber, '') LIKE 'EMP-LEAVE-ENC:%'
           OR COALESCE(receipts.referenceNumber, '') LIKE 'TERM-SETTLEMENT-%'
           OR EXISTS (SELECT 1 FROM payrollAccountingEvents pae2 WHERE pae2.receiptId = receipts.id)
         )

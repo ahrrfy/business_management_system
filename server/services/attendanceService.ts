@@ -36,7 +36,13 @@ import { assertPeriodOpen } from "./periodLockService";
 import { DEFAULT_WORK_SCHEDULE, standardMonthlyHours, type WorkSchedule } from "./hr/attendancePay";
 import { resolveSelfDealingActorTx } from "./hr/selfDealingGuard";
 import { refoldMonthFingerprintAttendance } from "./hrDevices/attendanceFold";
-import type { PayrollWageRow } from "./hr/payrollWageBasis";
+import {
+  projectIntraMonthWageSegmentsTx,
+  resolveEmployeeWageOnDate,
+  type IntraMonthWageSegment,
+  type PayrollWageRow,
+} from "./hr/payrollWageBasis";
+import { periodAccrualDate } from "./payroll/helpers";
 
 /** اسم اليوم العربي من تاريخ "YYYY-MM-DD" (الأحد=0). يُحسب بتقويم UTC ثابت من مكوّنات السلسلة
  *  حتى لا تنزلق التسمية (ومعها سعر الساعة) بمنطقة الخادم الزمنية — تكامل مالي مستقلّ عن TZ. */
@@ -150,7 +156,12 @@ export function projectAttendanceWage(input: {
   const computedRate = round2(money(rateForDay(input.employee, input.date)));
   const storedRate = money(input.storedHourlyRate ?? 0);
   const rate = computedRate.gt(0) ? computedRate : storedRate.gt(0) ? storedRate : computedRate;
-  const paid = input.status === "PRESENT" || input.status === "LATE";
+  const paid =
+    input.status === "PRESENT" ||
+    input.status === "LATE" ||
+    (input.status === "LEAVE" &&
+      input.employee.payType === "hourly" &&
+      money(input.hours ?? 0).gt(0));
   const amount = paid
     ? round2(money(input.hours ?? 0).times(rate)).toDecimalPlaces(0)
     : money(0);
@@ -556,6 +567,10 @@ export async function recomputeMonthRates(
     scopedBranchId?: number | null;
     skipRunLockCheck?: boolean;
     projectedWages?: ReadonlyMap<number, PayrollWageRow>;
+    wageSegmentsByEmployee?: ReadonlyMap<
+      number,
+      ReadonlyArray<IntraMonthWageSegment<PayrollWageRow>>
+    >;
   },
   existingTx?: Tx,
 ) {
@@ -735,12 +750,57 @@ export async function recomputeMonthRates(
       }
     }
 
+    let resolvedWageSegments = input.wageSegmentsByEmployee ?? null;
+    if (!resolvedWageSegments && !input.projectedWages && rows.length > 0) {
+      const distinctEmpIds = Array.from(
+        new Set(rows.map((row) => Number(row.employeeId)).filter((id) => id > 0)),
+      );
+      if (distinctEmpIds.length > 0) {
+        const empRows = await tx
+          .select({
+            id: employees.id,
+            payType: employees.payType,
+            salary: employees.salary,
+            allowances: employees.allowances,
+            workSchedule: employees.workSchedule,
+            dayRates: employees.dayRates,
+            attendanceExempt: employees.attendanceExempt,
+          })
+          .from(employees)
+          .where(inArray(employees.id, distinctEmpIds));
+        try {
+          const segRes = await projectIntraMonthWageSegmentsTx(
+            tx,
+            empRows,
+            `${period}-01`,
+            periodAccrualDate(period),
+          );
+          resolvedWageSegments = segRes.segmentsByEmployee;
+        } catch {
+          // في حال غياب مرساة تاريخية لعقد مستقبلي على شاشة الحضور المنفردة، تبقى صفوف الحضور على ملف الموظف المخزّن
+          resolvedWageSegments = null;
+        }
+      }
+    }
+
     let updated = 0;
     for (const stored of rows) {
-      const projected = input.projectedWages?.get(stored.employeeId);
+      const dateStr = toDateStr(stored.attendanceDate);
+      const segWage = resolveEmployeeWageOnDate(
+        resolvedWageSegments?.get(stored.employeeId),
+        dateStr,
+      );
+      const projected = segWage ?? input.projectedWages?.get(stored.employeeId);
       if (input.projectedWages && !projected) continue;
-      const r = projected ? { ...stored, payType: projected.payType, salary: projected.salary, workSchedule: projected.workSchedule, dayRates: projected.dayRates } : stored;
-      const dateStr = toDateStr(r.attendanceDate);
+      const r = projected
+        ? {
+            ...stored,
+            payType: projected.payType,
+            salary: projected.salary,
+            workSchedule: projected.workSchedule,
+            dayRates: projected.dayRates,
+          }
+        : stored;
       let nextHours = money(r.hours ?? 0);
       let nextStatus = r.status ?? "PRESENT";
       let nextNotes = r.notes ?? null;
@@ -832,7 +892,15 @@ export async function recomputeMonthRates(
  */
 export async function healAndRefoldMonthAttendance(
   period: string,
-  opts?: { employeeId?: number; scopedBranchId?: number | null; projectedWages?: ReadonlyMap<number, PayrollWageRow> },
+  opts?: {
+    employeeId?: number;
+    scopedBranchId?: number | null;
+    projectedWages?: ReadonlyMap<number, PayrollWageRow>;
+    wageSegmentsByEmployee?: ReadonlyMap<
+      number,
+      ReadonlyArray<IntraMonthWageSegment<PayrollWageRow>>
+    >;
+  },
 ): Promise<{ period: string; refoldedDays: number; cleanedGhostDays: number; updatedRates: number }> {
   const p = String(period).slice(0, 7);
   const db = requireDb();
@@ -858,6 +926,7 @@ export async function healAndRefoldMonthAttendance(
       scopedBranchId: opts?.scopedBranchId,
       skipRunLockCheck: true,
       projectedWages: opts?.projectedWages,
+      wageSegmentsByEmployee: opts?.wageSegmentsByEmployee,
     });
     updatedRates = rateRes.updated;
   } catch (err) {
@@ -1314,7 +1383,11 @@ export async function recordAttendance(input: RecordAttendanceInput) {
 
     let savedId: number;
     if (existing) {
-      if ((input.source ?? "manual") === "fingerprint" && existing.source !== "fingerprint") {
+      if (
+        (input.source ?? "manual") === "fingerprint" &&
+        existing.source !== "fingerprint" &&
+        existing.source !== "leave"
+      ) {
         const [preserved] = await tx.select().from(attendance).where(eq(attendance.id, existing.id)).limit(1);
         return {
           ...preserved,

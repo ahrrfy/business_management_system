@@ -17,6 +17,7 @@ export type HrReceiptMovementKind =
   | "ADVANCE_REPAYMENT_RETURN"
   | "SPOT_BONUS"
   | "SPOT_BONUS_RETURN"
+  | "LEAVE_ENCASHMENT"
   | "TERMINATION_SETTLEMENT"
   | "SHIFT_VARIANCE";
 
@@ -113,6 +114,19 @@ export function classifyHrReceipt(
       kind: "SPOT_BONUS_RETURN",
       label: "استرداد مكافأة استثنائية فورية",
       shortCategory: "الرواتب والأجور — استرداد مكافآت فورية",
+      partyKind: "employee",
+      isBalanceSheetSettlement: false,
+    };
+  }
+
+  if (
+    ref.startsWith("EMP-LEAVE-ENC:") ||
+    noteKind === "EMPLOYEE_LEAVE_ENCASHMENT"
+  ) {
+    return {
+      kind: "LEAVE_ENCASHMENT",
+      label: "صرف تعويض إجازات فوري",
+      shortCategory: "الرواتب والأجور — تعويض إجازات",
       partyKind: "employee",
       isBalanceSheetSettlement: false,
     };
@@ -256,8 +270,10 @@ export async function detectNonCancellableHrSubledgerReceiptTx(
   if (
     ref.startsWith("EMP-BONUS:") ||
     ref.startsWith("EMP-BONUS-RETURN:") ||
+    ref.startsWith("EMP-LEAVE-ENC:") ||
     noteKind === "EMPLOYEE_SPOT_BONUS" ||
-    noteKind === "EMPLOYEE_SPOT_BONUS_RETURN"
+    noteKind === "EMPLOYEE_SPOT_BONUS_RETURN" ||
+    noteKind === "EMPLOYEE_LEAVE_ENCASHMENT"
   ) {
     return "SPOT_BONUS";
   }

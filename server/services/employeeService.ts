@@ -575,6 +575,10 @@ export async function deleteEmployee(
   });
 }
 
+export const OFFICIAL_TERMINATION_CALLER = Symbol.for(
+  "erp.hr.officialTerminationCaller",
+);
+
 /** تغيير حالة التوظيف: إنهاء خدمة (مع تاريخ وسبب) أو إعادة لرأس العمل أو وضعه بإجازة. */
 export async function setEmploymentStatus(
   id: number,
@@ -585,9 +589,23 @@ export async function setEmploymentStatus(
     actorUserId?: number;
     actorRole?: string;
     actorIsOwner?: boolean;
+    officialTerminationCaller?: symbol;
   },
   scope: CompanyBranchScope = COMPANY_SCOPE,
 ) {
+  if (
+    status === "terminated" &&
+    opts?.officialTerminationCaller !== OFFICIAL_TERMINATION_CALLER
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "لا يمكن إنهاء خدمة الموظف من مسار تبديل الحالة المباشر",
+        why: "إنهاء الخدمة يتطلّب احتساب المستحقات القانونية وإغلاق العهد والوصول عبر المسار الرسمي",
+        doThis: "استخدم شاشة «الترقيات وإنهاء الخدمة» لإصدار وإتمام قرار إنهاء الخدمة رسمياً",
+      }),
+    });
+  }
   const actorUserId = opts?.actorUserId ?? null;
   const effects = await withTx(async (tx) => {
     const verifiedActor =

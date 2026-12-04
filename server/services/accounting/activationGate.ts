@@ -13,6 +13,7 @@ import {
   employeeSpotBonuses,
   employees,
   idempotencyKeys,
+  leaveRequests,
   payrollAccountingEvents,
   receipts,
   shifts,
@@ -43,6 +44,10 @@ import {
 } from "../voucher/create";
 import { money } from "../money";
 import { getStatutoryActivationReadiness } from "./statutoryAccounting";
+import {
+  LEAVE_ENCASHMENT_TYPE,
+  parseLeaveEncashmentEnvelope,
+} from "../hr/leaveEncashmentEnvelope";
 
 export const REQUIRED_SHADOW_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -396,6 +401,7 @@ export async function canActivate(options?: {
     payrollEventRows,
     advanceRepaymentRows,
     spotBonusRows,
+    leaveEncashmentRows,
   ] = executor
     ? await Promise.all([
         executor
@@ -518,8 +524,18 @@ export async function canActivate(options?: {
               isNotNull(employeeSpotBonuses.returnReceiptId),
             ),
           ),
+        executor
+          .select({
+            id: leaveRequests.id,
+            status: leaveRequests.status,
+            reason: leaveRequests.reason,
+            branchId: employees.branchId,
+          })
+          .from(leaveRequests)
+          .innerJoin(employees, eq(leaveRequests.employeeId, employees.id))
+          .where(eq(leaveRequests.leaveType, LEAVE_ENCASHMENT_TYPE)),
       ])
-    : [[], [], [], [], [], [], [], [], [], []];
+    : [[], [], [], [], [], [], [], [], [], [], []];
   const usedCategoryIds = new Set(
     usedCategoryRows
       .map((row) => row.categoryId)
@@ -556,12 +572,34 @@ export async function canActivate(options?: {
       spotBonusByReturnReceiptId.set(Number(bonus.returnReceiptId), bonus);
     }
   }
+  const leaveEncashmentByReceiptId = new Map<
+    number,
+    {
+      id: number;
+      status: string;
+      branchId: number | null;
+      amount: string;
+    }
+  >();
+  for (const enc of leaveEncashmentRows) {
+    const env = parseLeaveEncashmentEnvelope(enc.reason);
+    if (env?.disbursementType === "DIRECT_PAYOUT" && env.receiptId != null) {
+      leaveEncashmentByReceiptId.set(Number(env.receiptId), {
+        id: Number(enc.id),
+        status: enc.status,
+        branchId: enc.branchId != null ? Number(enc.branchId) : null,
+        amount: env.amount,
+      });
+    }
+  }
   const spotBonusCandidateRows = allReceiptRows.filter(
     (row) =>
       spotBonusByVoucherId.has(Number(row.id)) ||
       spotBonusByReturnReceiptId.has(Number(row.id)) ||
+      leaveEncashmentByReceiptId.has(Number(row.id)) ||
       Boolean(row.referenceNumber?.startsWith("EMP-BONUS:")) ||
-      Boolean(row.referenceNumber?.startsWith("EMP-BONUS-RETURN:")),
+      Boolean(row.referenceNumber?.startsWith("EMP-BONUS-RETURN:")) ||
+      Boolean(row.referenceNumber?.startsWith("EMP-LEAVE-ENC:")),
   );
   const spotBonusCandidateReceiptIdSet = new Set(
     spotBonusCandidateRows.map((row) => Number(row.id)),
@@ -1421,6 +1459,37 @@ export async function canActivate(options?: {
       const entries = hrEntriesByReceiptId.get(Number(row.id)) ?? [];
       const payoutBonus = spotBonusByVoucherId.get(Number(row.id));
       const returnBonus = spotBonusByReturnReceiptId.get(Number(row.id));
+      const payoutEncashment = leaveEncashmentByReceiptId.get(Number(row.id));
+      if (payoutEncashment) {
+        if (
+          payoutEncashment.status !== "approved" ||
+          Number(payoutEncashment.branchId) !== Number(row.branchId) ||
+          row.direction !== "OUT" ||
+          row.status !== "COMPLETED" ||
+          row.approvalStatus !== "APPROVED" ||
+          entries.length !== 1
+        ) {
+          return true;
+        }
+        const entry = entries[0]!;
+        let amtMatches = false;
+        try {
+          amtMatches =
+            money(payoutEncashment.amount).eq(money(row.amount)) &&
+            money(entry.amount).eq(money(row.amount));
+        } catch {
+          amtMatches = false;
+        }
+        return !(
+          amtMatches &&
+          entry.entryType === "PAYMENT_OUT" &&
+          Number(entry.branchId) === Number(row.branchId) &&
+          entry.customerId == null &&
+          entry.supplierId == null &&
+          (entry.postingProfile == null ||
+            entry.postingProfile === "PAYMENT_OUT_EXPENSE")
+        );
+      }
       if (payoutBonus) {
         if (
           payoutBonus.disbursementType !== "CASH_TREASURY" ||

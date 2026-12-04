@@ -8,7 +8,7 @@
  * عن الكشف الفرديّ ولا عن المسيّر. قراءة صرفة لا تكتب شيئاً.
  * معالجة GAP-23: استعلامات جماعية (Bulk Queries) تلغي مشكلة N+1 بالكامل.
  * ========================================================================== */
-import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import {
   attendance,
   branches,
@@ -182,6 +182,7 @@ export async function getMonthlyAttendanceReport(input: MonthlyAttendanceReportI
     .where(
       and(
         inArray(leaveRequests.employeeId, employeeIds),
+        ne(leaveRequests.leaveType, "LEAVE_ENCASHMENT"),
         eq(leaveRequests.status, "approved"),
         sql`${leaveRequests.fromDate} <= ${monthEnd} AND ${leaveRequests.toDate} >= ${monthStart}`,
       ),

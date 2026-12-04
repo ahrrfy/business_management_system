@@ -38,6 +38,10 @@ import { extractInsertId } from "../../lib/insertId";
 import { money, round2, toDbMoney } from "../money";
 import { withTx, type Actor } from "../tx";
 import { computeNetSalesByUser } from "./base";
+import {
+  computeHistoricalReturnClawbacksTx,
+  type EligibleWithClawbackFlag,
+} from "./clawbackPosting";
 import { assertPeriod, periodDateRange } from "./period";
 import { DIGITAL_COMMISSION_POLICY } from "./digitalReconciliation";
 
@@ -418,8 +422,31 @@ export async function computeCommissionRun(
       runId = extractInsertId(res);
     }
 
-    // ٣) الأهلية والمدخلات.
-    const eligible = await loadEligible(tx, p, scopedBranchId);
+    // ٣) الأهلية والمدخلات (شاملاً البائعين ذوي مرتجعات فواتير أشهر سابقة معتمدة C-05 حتى لو انتهى إسنادهم أو كانت مبيعاتهم صفرية).
+    const activeEligible: EligibleWithClawbackFlag[] = await loadEligible(
+      tx,
+      p,
+      scopedBranchId,
+    );
+    const activeEligibleIds = new Set(
+      activeEligible.map((e) => e.employeeId),
+    );
+    const initialPlans = await loadPlans(
+      tx,
+      Array.from(new Set(activeEligible.map((e) => e.planId))),
+    );
+    const { extraEligible, clawbackByEmployee } =
+      await computeHistoricalReturnClawbacksTx(
+        tx,
+        p,
+        scopedBranchId,
+        activeEligibleIds,
+        initialPlans,
+      );
+    const eligible: EligibleWithClawbackFlag[] = [
+      ...activeEligible,
+      ...extraEligible,
+    ];
     if (eligible.length === 0) {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -427,10 +454,17 @@ export async function computeCommissionRun(
           "لا موظفين بإسناد خطة فعّال لهذا الشهر — أسند الخطط أولاً من «خطط العمولات».",
       });
     }
-    const plans = await loadPlans(
-      tx,
-      Array.from(new Set(eligible.map((e) => e.planId))),
-    );
+    const missingExtraPlanIds = Array.from(
+      new Set(extraEligible.map((e) => e.planId)),
+    ).filter((pid) => !initialPlans.has(pid));
+    const extraPlans =
+      missingExtraPlanIds.length > 0
+        ? await loadPlans(tx, missingExtraPlanIds)
+        : new Map<number, PlanWithTiers>();
+    const plans = new Map<number, PlanWithTiers>([
+      ...Array.from(initialPlans.entries()),
+      ...Array.from(extraPlans.entries()),
+    ]);
     const baseByUser = await computeNetSalesByUser(tx, p);
     const carryByEmployee = await loadCarryIn(tx, p);
     const targetRows = await tx
@@ -523,17 +557,30 @@ export async function computeCommissionRun(
       // بضاعة الأمانة (ش٣): حصص المودِعين تُخصَم من الوعاء (العمولة على الهامش فقط — قرار المالك ٤).
       const consigDeduction = base?.consigDeduction ?? new Decimal(0);
       const carryIn = carryByEmployee.get(e.employeeId) ?? new Decimal(0);
+      const clawbackInfo = clawbackByEmployee.get(e.employeeId);
+      const clawedReturnBase = clawbackInfo?.clawedReturnBase ?? new Decimal(0);
+      const historicalClawback =
+        clawbackInfo?.clawbackCommission ?? new Decimal(0);
+      const unclawedReturns = Decimal.max(0, returns.minus(clawedReturnBase));
 
-      const grossBase = sales
-        .minus(returns)
-        .minus(consigDeduction)
-        .plus(carryIn);
-      const effectiveBase = Decimal.max(0, grossBase);
-      const carryOut = Decimal.min(0, grossBase);
+      const grossBase = e.clawbackOnly
+        ? new Decimal(0)
+        : sales
+            .minus(unclawedReturns)
+            .minus(consigDeduction)
+            .plus(carryIn);
+      const effectiveBase = e.clawbackOnly
+        ? new Decimal(0)
+        : Decimal.max(0, grossBase);
+      const rawCarryOut = e.clawbackOnly
+        ? carryIn
+        : Decimal.min(0, grossBase);
 
-      const target = targetByEmployee.get(e.employeeId) ?? null;
+      const target = e.clawbackOnly
+        ? null
+        : (targetByEmployee.get(e.employeeId) ?? null);
       let achievementPct: Decimal | null = null;
-      if (target && target.gt(0))
+      if (!e.clawbackOnly && target && target.gt(0))
         achievementPct = round2(effectiveBase.div(target).times(100));
 
       // ١) شريحة المبيعات الصافية
@@ -542,29 +589,56 @@ export async function computeCommissionRun(
         ratePct,
         fixedBonus,
         commission: tierCommission,
-      } = applyPlanTier(plan, effectiveBase, achievementPct);
+      } = e.clawbackOnly
+        ? {
+            tier: null,
+            ratePct: new Decimal(0),
+            fixedBonus: new Decimal(0),
+            commission: new Decimal(0),
+          }
+        : applyPlanTier(plan, effectiveBase, achievementPct);
 
       // ٢) حوافز الأنشطة (تجهيز طلبات المتجر واستقبال أوامر الشغل)
-      const activityBounties = calculateActivityBounties({
-        completedWorkOrdersCount: base?.workOrderCount ?? 0,
-        bountyPerWorkOrder,
-        dispatchedOnlineOrdersCount: base?.fulfilledOrderCount ?? 0,
-        bountyPerOnlineOrder,
-      });
+      const activityBounties = e.clawbackOnly
+        ? {
+            workOrderBounty: new Decimal(0),
+            fulfillerBounty: new Decimal(0),
+            totalBounties: new Decimal(0),
+          }
+        : calculateActivityBounties({
+            completedWorkOrdersCount: base?.workOrderCount ?? 0,
+            bountyPerWorkOrder,
+            dispatchedOnlineOrdersCount: base?.fulfilledOrderCount ?? 0,
+            bountyPerOnlineOrder,
+          });
 
       // ٣) حافز دقة إقفال درج الكاشير
       const userShifts = cashierShiftsMap.get(e.userId) ?? [];
-      const cashierBonus = evaluateCashierBalancingBonus({
-        shifts: userShifts,
-        balancingAllowance: cashierAllowance,
-        disqualificationThreshold: cashierThreshold,
-      });
+      const cashierBonus = e.clawbackOnly
+        ? {
+            eligible: false,
+            bonusAmount: new Decimal(0),
+            reason: null,
+            disqualificationReason: null,
+          }
+        : evaluateCashierBalancingBonus({
+            shifts: userShifts,
+            balancingAllowance: cashierAllowance,
+            disqualificationThreshold: cashierThreshold,
+          });
 
-      const totalLineCommission = tierCommission
-        .plus(activityBounties.totalBounties)
-        .plus(
-          cashierBonus.eligible ? cashierBonus.bonusAmount : new Decimal(0),
-        );
+      const totalLineCommission = round2(
+        tierCommission
+          .plus(activityBounties.totalBounties)
+          .plus(
+            cashierBonus.eligible ? cashierBonus.bonusAmount : new Decimal(0),
+          )
+          .minus(historicalClawback),
+      );
+      // C-05: إذا تحوّل صافي عمولة الشهر إلى سالب فسيُنشأ له استقطاع OTHER_DEDUCTION عند الاعتماد — نُصفّر الترحيل السالب لمنع الخصم المزدوج في الشهر التالي!
+      const carryOut = totalLineCommission.lt(0)
+        ? new Decimal(0)
+        : rawCarryOut;
 
       await tx.insert(commissionRunLines).values({
         runId,
@@ -594,8 +668,15 @@ export async function computeCommissionRun(
           returnEntryCount: base?.returnEntryCount ?? 0,
           fulfilledOrderCount: base?.fulfilledOrderCount ?? 0,
           workOrderCount: base?.workOrderCount ?? 0,
-          noTarget: plan.tierMode === "TARGET_PCT" && !target,
+          noTarget: !e.clawbackOnly && plan.tierMode === "TARGET_PCT" && !target,
           tierCommission: toDbMoney(tierCommission),
+          ...(clawbackInfo
+            ? {
+                historicalClawback: toDbMoney(historicalClawback),
+                clawedReturnBase: toDbMoney(clawedReturnBase),
+                clawbackBreakdown: clawbackInfo.breakdown,
+              }
+            : {}),
           activityBounties: {
             workOrderBounty: toDbMoney(activityBounties.workOrderBounty),
             fulfillerBounty: toDbMoney(activityBounties.fulfillerBounty),

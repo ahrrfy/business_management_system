@@ -16,7 +16,10 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
-import { setEmploymentStatus } from "../employeeService";
+import {
+  OFFICIAL_TERMINATION_CALLER,
+  setEmploymentStatus,
+} from "../employeeService";
 import { baghdadToday } from "../businessDay";
 import { truncateTables } from "./__testUtils__";
 
@@ -52,21 +55,32 @@ beforeEach(async () => {
 
 describe("إنهاء الخدمة يَحدُّ ربطَ الجهاز ولا يقطعه", () => {
   it("د١) بتاريخٍ صريح ⇒ الحدُّ ذلك التاريخ والربط باقٍ", async () => {
-    await setEmploymentStatus(1, "terminated", { terminationDate: "2026-08-17", actorUserId: 1 });
+    await setEmploymentStatus(1, "terminated", {
+      terminationDate: "2026-08-17",
+      actorUserId: 1,
+      officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+    });
     const link = await linkRow();
     expect(Number(link.employeeId)).toBe(1); // ← جوهر الإصلاح: لم يُقطع
     expect(String(link.effectiveTo)).toBe("2026-08-17");
   });
 
   it("د٢) بلا تاريخ ⇒ يقع على اليوم التجاريّ ببغداد لا يبقى مفتوحاً", async () => {
-    await setEmploymentStatus(1, "terminated", { actorUserId: 1 });
+    await setEmploymentStatus(1, "terminated", {
+      actorUserId: 1,
+      officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+    });
     const link = await linkRow();
     expect(link.effectiveTo).not.toBeNull();
     expect(String(link.effectiveTo)).toBe(baghdadToday());
   });
 
   it("د٣) إعادةُ التفعيل ترفع الحدّ — وإلّا أُهملت بصماتُ العائد صامتةً", async () => {
-    await setEmploymentStatus(1, "terminated", { terminationDate: "2026-08-17", actorUserId: 1 });
+    await setEmploymentStatus(1, "terminated", {
+      terminationDate: "2026-08-17",
+      actorUserId: 1,
+      officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+    });
     expect(String((await linkRow()).effectiveTo)).toBe("2026-08-17");
 
     await setEmploymentStatus(1, "active", { actorUserId: 1 });
@@ -76,7 +90,11 @@ describe("إنهاء الخدمة يَحدُّ ربطَ الجهاز ولا يق
   });
 
   it("د٤) الإنهاء لا يمسّ حدَّ المباشرة", async () => {
-    await setEmploymentStatus(1, "terminated", { terminationDate: "2026-08-17", actorUserId: 1 });
+    await setEmploymentStatus(1, "terminated", {
+      terminationDate: "2026-08-17",
+      actorUserId: 1,
+      officialTerminationCaller: OFFICIAL_TERMINATION_CALLER,
+    });
     expect(String((await linkRow()).effectiveFrom)).toBe(HIRE);
   });
 });

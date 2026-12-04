@@ -16,7 +16,7 @@
  * ========================================================================== */
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import {
   attendance,
   employees,
@@ -461,6 +461,7 @@ export async function getEmployeeStatement(input: EmployeeStatementInput) {
     .where(
       and(
         eq(leaveRequests.employeeId, input.employeeId),
+        ne(leaveRequests.leaveType, "LEAVE_ENCASHMENT"),
         eq(leaveRequests.status, "approved"),
         sql`${leaveRequests.fromDate} <= ${monthEnd} AND ${leaveRequests.toDate} >= ${monthStart}`,
       ),

@@ -4,7 +4,7 @@ import { assertDigitalCommissionPayoutReady } from "../commissions/digitalReconc
 // استقطاع السلفة المقترح، وخصم الإجازة بلا راتب (أو نموذج الأجر بالحضور عند تفعيله).
 import { TRPCError } from "@trpc/server";
 import Decimal from "decimal.js";
-import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
 import { hasUnclosedAttendancePunch } from "@shared/attendanceHours";
 import { PAYROLL_ITEM_ATTENTION_PREFIX, fullEmployeeName, type PayrollPreflightPendingTermination } from "@shared/hr";
@@ -42,7 +42,10 @@ import { assertPeriodOpen } from "../periodLockService";
 import { applyDuePromotions } from "../promotionService";
 import { applyDueEmployeeTransfersTx } from "../employeeTransferService";
 import { applyDueEmployeeContracts } from "../employeeContractService";
-import { projectPayrollWageBasisTx } from "../hr/payrollWageBasis";
+import {
+  projectIntraMonthWageSegmentsTx,
+  resolveEmployeeWageOnDate,
+} from "../hr/payrollWageBasis";
 import { type Actor, requireDb, withTx } from "../tx";
 import { baghdadToday } from "../businessDay";
 import {
@@ -63,6 +66,12 @@ import {
   findZeroAttendanceExemptEmployeesTx,
   listPendingTerminationsForPeriodTx,
 } from "./readinessChecks";
+import {
+  encodeLeaveEncashmentEnvelope,
+  LEAVE_ENCASHMENT_TYPE,
+  parseLeaveEncashmentEnvelope,
+} from "../hr/leaveEncashmentEnvelope";
+import { projectAttendanceWage } from "../attendanceService";
 
 export async function generatePayroll(period: string, actor: Actor) {
   const p = assertPeriod(period);
@@ -95,7 +104,7 @@ export async function generatePayroll(period: string, actor: Actor) {
   if (!preExists) {
     await assertPeriodOpen(db as never, new Date(`${p}-01`));
     // Reject an unprovable historical wage before independent attendance healing can write rates.
-    const preflightWages = await withTx(async (tx) => {
+    const preflightProjection = await withTx(async (tx) => {
       const covered = await tx.select({ employeeId: employeeTerminations.employeeId })
         .from(employeeTerminations).where(and(
           eq(employeeTerminations.status, "completed"),
@@ -113,16 +122,23 @@ export async function generatePayroll(period: string, actor: Actor) {
         sql`(${employees.terminationDate} IS NULL OR ${employees.terminationDate} >= ${`${p}-01`})`,
         sql`(${employees.employmentStatus} <> 'terminated' OR ${employees.terminationDate} IS NOT NULL)`,
       ))).filter((row) => !coveredIds.has(Number(row.id)));
-      const projected = await projectPayrollWageBasisTx(tx, wageRows, periodEndYmd);
+      const { projectedEndRows: projected, segmentsByEmployee } =
+        await projectIntraMonthWageSegmentsTx(tx, wageRows, `${p}-01`, periodEndYmd);
       preflightCorrections = new Map(projected.filter((row) => row.payrollAttendanceCorrection).map((row) => [row.id, JSON.stringify(row.payrollAttendanceCorrection)]));
-      return new Map(projected.map((row) => [row.id, row]));
+      return {
+        projectedWages: new Map(projected.map((row) => [row.id, row])),
+        segmentsByEmployee,
+      };
     });
     // طيّ كافة البصمات المعلقة وتصحيح وطيّ سجلات الشهر قبل توليد المسيّر:
     // يضمن دمج جميع البصمات الحديثة (بما فيها البصمات العابرة لمنتصف الليل) وإزالة الخصومات التراكمية القديمة.
     await processPendingFolds().catch((err) => {
       logger.warn({ err }, "payroll: تعذّر استكمال طيّ البصمات المعلقة قبل التوليد");
     });
-    await healAndRefoldMonthAttendance(p, { projectedWages: preflightWages }).catch((err) => {
+    await healAndRefoldMonthAttendance(p, {
+      projectedWages: preflightProjection.projectedWages,
+      wageSegmentsByEmployee: preflightProjection.segmentsByEmployee,
+    }).catch((err) => {
       logger.warn({ err }, "payroll: تعذّر استكمال تصحيح وطيّ سجلات الحضور قبل التوليد");
     });
   }
@@ -353,7 +369,9 @@ export async function generatePayroll(period: string, actor: Actor) {
         .select({ employeeId: commissionRunLines.employeeId, commissionAmount: commissionRunLines.commissionAmount })
         .from(commissionRunLines)
         .where(eq(commissionRunLines.runId, Number(commissionRun.id)));
-      for (const l of cLines) commissionByEmp.set(Number(l.employeeId), money(l.commissionAmount));
+      for (const l of cLines) {
+        commissionByEmp.set(Number(l.employeeId), Decimal.max(0, money(l.commissionAmount)));
+      }
     }
 
     // GAP-03 & SP-01: استعلام المكافآت الفورية المعتمدة للإضافة إلى الراتب (PAYROLL_ADDITION)
@@ -418,18 +436,71 @@ export async function generatePayroll(period: string, actor: Actor) {
       spotBonusByEmp.set(empId, curr);
     }
 
-    // اكتمال التسوية: موظف له سطر عمولة أو مكافأة فورية لكنه خارج قائمة التوليد (فُصل بعد أن باع أو استحق)
+    // IL-02: استعلام تعويضات الإجازات المعتمدة للإضافة إلى الراتب (PAYROLL_ADDITION)
+    const rawLeaveEncashments =
+      eligiblePayrollEmployeeIds.length > 0
+        ? await tx
+            .select({
+              id: leaveRequests.id,
+              employeeId: leaveRequests.employeeId,
+              reason: leaveRequests.reason,
+            })
+            .from(leaveRequests)
+            .where(
+              and(
+                inArray(leaveRequests.employeeId, eligiblePayrollEmployeeIds),
+                eq(leaveRequests.leaveType, LEAVE_ENCASHMENT_TYPE),
+                eq(leaveRequests.status, "approved"),
+              ),
+            )
+            .orderBy(asc(leaveRequests.id))
+            .for("update")
+        : [];
+    const leaveEncashmentByEmp = new Map<
+      number,
+      {
+        total: Decimal;
+        rows: Array<{
+          id: number;
+          env: NonNullable<ReturnType<typeof parseLeaveEncashmentEnvelope>>;
+        }>;
+      }
+    >();
+    for (const encRow of rawLeaveEncashments) {
+      const env = parseLeaveEncashmentEnvelope(encRow.reason);
+      if (!env || env.disbursementType !== "PAYROLL_ADDITION") continue;
+      if (
+        env.payrollRunId != null &&
+        (reopenedDraftRunId == null ||
+          Number(env.payrollRunId) !== Number(reopenedDraftRunId))
+      ) {
+        continue;
+      }
+      if (env.payrollPeriod != null && env.payrollPeriod > p) continue;
+      const empId = Number(encRow.employeeId);
+      const curr = leaveEncashmentByEmp.get(empId) ?? {
+        total: new Decimal(0),
+        rows: [],
+      };
+      curr.total = curr.total.plus(money(env.amount));
+      curr.rows.push({ id: Number(encRow.id), env });
+      leaveEncashmentByEmp.set(empId, curr);
+    }
+
+    // اكتمال التسوية: موظف له سطر عمولة أو مكافأة فورية أو تعويض إجازة لكنه خارج قائمة التوليد (فُصل بعد أن باع أو استحق)
     // يُلحق ببند أجرٍ صفري كي تُصرف مستحقاته مرّة واحدة ولا تضيع.
     const listedIds = new Set(emps.map((e) => Number(e.id)));
     const zeroGrossIds = new Set<number>();
     const missingCandidateIds = new Set([
       ...Array.from(commissionByEmp.keys()),
       ...Array.from(spotBonusByEmp.keys()),
+      ...Array.from(leaveEncashmentByEmp.keys()),
     ]);
     const missingIds = Array.from(missingCandidateIds).filter(
       (id) =>
         (money(commissionByEmp.get(id) ?? 0).gt(0) ||
-          (spotBonusByEmp.get(id)?.total.gt(0) ?? false)) &&
+          (spotBonusByEmp.get(id)?.total.gt(0) ?? false) ||
+          (leaveEncashmentByEmp.get(id)?.total.gt(0) ?? false)) &&
         !listedIds.has(id),
     );
     if (missingIds.length > 0) {
@@ -484,7 +555,13 @@ export async function generatePayroll(period: string, actor: Actor) {
       });
     }
 
-    const projected = await projectPayrollWageBasisTx(tx, emps.filter((employee) => !zeroGrossIds.has(Number(employee.id))), periodEndYmd);
+    const { projectedEndRows: projected, segmentsByEmployee: wageSegmentsByEmployee } =
+      await projectIntraMonthWageSegmentsTx(
+        tx,
+        emps.filter((employee) => !zeroGrossIds.has(Number(employee.id))),
+        `${p}-01`,
+        periodEndYmd,
+      );
     const currentCorrections = new Map(projected.filter((row) => row.payrollAttendanceCorrection).map((row) => [row.id, JSON.stringify(row.payrollAttendanceCorrection)]));
     if (preflightCorrections && (preflightCorrections.size !== currentCorrections.size ||
         Array.from(preflightCorrections.entries()).some(([id, evidence]) => currentCorrections.get(id) !== evidence)))
@@ -497,8 +574,11 @@ export async function generatePayroll(period: string, actor: Actor) {
     const projectedWages = new Map(projected.map((employee) => [employee.id, employee]));
     const effectiveEmployees = emps.map((employee) => projectedWages.get(employee.id) ?? employee);
     emps.splice(0, emps.length, ...effectiveEmployees);
-    // Attendance and the payroll lines must use the same period-specific wage basis.
-    await recomputeMonthRates({ period: p, skipRunLockCheck: true, projectedWages }, tx);
+    // Attendance and the payroll lines must use the same period-specific (and intra-month segment) wage basis.
+    await recomputeMonthRates(
+      { period: p, skipRunLockCheck: true, projectedWages, wageSegmentsByEmployee },
+      tx,
+    );
 
     const monthStart = `${p}-01`;
     const activeSuspensionRows = emps.length
@@ -566,6 +646,7 @@ export async function generatePayroll(period: string, actor: Actor) {
      */
     const openAttendance = new Map<number, Set<string>>();
     const manualLeaveAttendance: Array<{ employeeId: number; date: string }> = [];
+    const creditedHourlyDatesByEmp = new Map<number, Set<string>>();
     const rows = await tx
       .select({
         employeeId: attendance.employeeId,
@@ -589,8 +670,24 @@ export async function generatePayroll(period: string, actor: Actor) {
       }
       if (r.status === "LEAVE") {
         manualLeaveAttendance.push({ employeeId: k, date: ymd });
+        if (money(r.hours ?? 0).gt(0) && money(r.amount ?? 0).gt(0)) {
+          const prevAcc = attTotalsAcc.get(k) ?? {
+            amount: new Decimal(0),
+            hours: new Decimal(0),
+          };
+          attTotalsAcc.set(k, {
+            amount: prevAcc.amount.plus(money(r.amount ?? 0)),
+            hours: prevAcc.hours.plus(money(r.hours ?? 0)),
+          });
+          const credSet = creditedHourlyDatesByEmp.get(k) ?? new Set<string>();
+          credSet.add(ymd);
+          creditedHourlyDatesByEmp.set(k, credSet);
+        }
         continue;
       }
+      const credSet = creditedHourlyDatesByEmp.get(k) ?? new Set<string>();
+      credSet.add(ymd);
+      creditedHourlyDatesByEmp.set(k, credSet);
       const prevAcc = attTotalsAcc.get(k) ?? {
         amount: new Decimal(0),
         hours: new Decimal(0),
@@ -617,14 +714,15 @@ export async function generatePayroll(period: string, actor: Actor) {
       });
     }
 
-    // أيام الإجازات المعتمدة **المدفوعة** (بلا راتب تُجلب أدناه مع الفترات).
+    // أيام الإجازات المعتمدة **المدفوعة** (تُجلب دائماً لاحتساب أجر إجازة الساعي SP-02 وكذلك مسار الحضور).
     const paidLeaveSpans = new Map<number, Array<{ from: string; to: string }>>();
-    if (attendancePayOn) {
+    {
       const rows = await tx
         .select({ employeeId: leaveRequests.employeeId, fromDate: leaveRequests.fromDate, toDate: leaveRequests.toDate })
         .from(leaveRequests)
         .where(
           and(
+            ne(leaveRequests.leaveType, LEAVE_ENCASHMENT_TYPE),
             eq(leaveRequests.paid, true),
             eq(leaveRequests.status, "approved"),
             sql`${leaveRequests.fromDate} <= LAST_DAY(${monthStart}) AND ${leaveRequests.toDate} >= ${monthStart}`,
@@ -636,10 +734,12 @@ export async function generatePayroll(period: string, actor: Actor) {
         arr.push({ from: String(r.fromDate), to: String(r.toDate) });
         paidLeaveSpans.set(k, arr);
       }
-      for (const ml of manualLeaveAttendance) {
-        const arr = paidLeaveSpans.get(ml.employeeId) ?? [];
-        arr.push({ from: ml.date, to: ml.date });
-        paidLeaveSpans.set(ml.employeeId, arr);
+      if (attendancePayOn) {
+        for (const ml of manualLeaveAttendance) {
+          const arr = paidLeaveSpans.get(ml.employeeId) ?? [];
+          arr.push({ from: ml.date, to: ml.date });
+          paidLeaveSpans.set(ml.employeeId, arr);
+        }
       }
     }
     /*
@@ -657,6 +757,7 @@ export async function generatePayroll(period: string, actor: Actor) {
       .from(leaveRequests)
       .where(
         and(
+          ne(leaveRequests.leaveType, LEAVE_ENCASHMENT_TYPE),
           eq(leaveRequests.paid, false),
           eq(leaveRequests.status, "approved"),
           sql`${leaveRequests.fromDate} <= LAST_DAY(${monthStart}) AND ${leaveRequests.toDate} >= ${monthStart}`,
@@ -790,7 +891,56 @@ export async function generatePayroll(period: string, actor: Actor) {
             ) + 1;
       const daysInPeriod = Number(periodEndYmd.slice(8, 10));
       const employmentRatio = new Decimal(activeDays).div(daysInPeriod);
-      const allowances = zeroGross ? new Decimal(0) : round2(money(e.allowances ?? 0).times(employmentRatio));
+      const rawEmpSegments = wageSegmentsByEmployee.get(Number(e.id));
+      const activeWageSegments =
+        !zeroGross && rawEmpSegments && rawEmpSegments.length > 1 && employmentEnd >= employmentStart
+          ? rawEmpSegments
+              .map((seg) => ({
+                from: seg.from > employmentStart ? seg.from : employmentStart,
+                to: seg.to < employmentEnd ? seg.to : employmentEnd,
+                employee: seg.employee,
+              }))
+              .filter((seg) => seg.to >= seg.from)
+          : [];
+      const hasMultiWageSegments = activeWageSegments.length > 1;
+      const proratedSegmentAllowances = hasMultiWageSegments
+        ? round2(
+            activeWageSegments.reduce((sum, seg) => {
+              const segDays =
+                Math.floor(
+                  (Date.parse(`${seg.to}T00:00:00Z`) -
+                    Date.parse(`${seg.from}T00:00:00Z`)) /
+                    86_400_000,
+                ) + 1;
+              return sum.plus(
+                money(seg.employee.allowances ?? 0)
+                  .times(segDays)
+                  .div(daysInPeriod),
+              );
+            }, new Decimal(0)),
+          )
+        : null;
+      const proratedSegmentBasic = hasMultiWageSegments
+        ? round2(
+            activeWageSegments.reduce((sum, seg) => {
+              const segDays =
+                Math.floor(
+                  (Date.parse(`${seg.to}T00:00:00Z`) -
+                    Date.parse(`${seg.from}T00:00:00Z`)) /
+                    86_400_000,
+                ) + 1;
+              return sum.plus(
+                money(seg.employee.salary ?? 0)
+                  .times(segDays)
+                  .div(daysInPeriod),
+              );
+            }, new Decimal(0)),
+          )
+        : null;
+      const allowances = zeroGross
+        ? new Decimal(0)
+        : (proratedSegmentAllowances ??
+          round2(money(e.allowances ?? 0).times(employmentRatio)));
       let gross: Decimal;
       let hours: string | null;
       if (zeroGross) {
@@ -803,31 +953,96 @@ export async function generatePayroll(period: string, actor: Actor) {
          * الغياب بلا أجر، والإجازة المدفوعة يوم دوامٍ كامل، وبلا راتب لا تُحتسب —
          * ولذلك لا يُطبَّق عليه خصمُ الإجازة القديم أدناه (وإلا خُصمت مرّتين).
          */
-        const pay = computeAttendancePay({
-          salary: money(e.salary ?? 0),
-          employmentStart,
-          employmentEnd,
-          // جدول الموظف الخاصّ يتقدّم على العامّ — والجمعة قد تكون قصيرةً لا راحة.
-          schedule: e.workSchedule && typeof e.workSchedule === "object" ? (e.workSchedule as WorkSchedule) : defaultSchedule,
-          dayRates: e.dayRates && typeof e.dayRates === "object" ? (e.dayRates as Record<string, number>) : null,
-          payType: e.payType,
-          attendedHoursByDate: dailyAttendance.get(Number(e.id)) ?? new Map(),
-          openDates: openAttendance.get(Number(e.id)) ?? new Set(),
-          paidLeaveDates: expandSpans(paidLeaveSpans.get(Number(e.id)) ?? [], employmentStart, employmentEnd),
-          unpaidLeaveDates: expandSpans(
-            [
-              ...(unpaidLeaveSpans.get(Number(e.id)) ?? []),
-              ...(suspensionSpans.get(Number(e.id)) ?? []),
-            ],
-            employmentStart,
-            employmentEnd,
-          ),
-          payFrom,
-          // حدّا الشهر — شرط منح تعويض الشهر القصير لمن عمله كاملاً.
-          monthStart: periodStart,
-          monthEnd: periodEndYmd,
-          maxDailyHours: maxDaily,
-        });
+        const computeOneSegPay = (
+          segEmp: typeof e,
+          segFrom: string,
+          segTo: string,
+        ): AttendancePayResult =>
+          computeAttendancePay({
+            salary: money(segEmp.salary ?? 0),
+            employmentStart: segFrom,
+            employmentEnd: segTo,
+            schedule:
+              segEmp.workSchedule && typeof segEmp.workSchedule === "object"
+                ? (segEmp.workSchedule as WorkSchedule)
+                : defaultSchedule,
+            dayRates:
+              segEmp.dayRates && typeof segEmp.dayRates === "object"
+                ? (segEmp.dayRates as Record<string, number>)
+                : null,
+            payType: segEmp.payType,
+            attendedHoursByDate: dailyAttendance.get(Number(e.id)) ?? new Map(),
+            openDates: openAttendance.get(Number(e.id)) ?? new Set(),
+            paidLeaveDates: expandSpans(
+              paidLeaveSpans.get(Number(e.id)) ?? [],
+              segFrom,
+              segTo,
+            ),
+            unpaidLeaveDates: expandSpans(
+              [
+                ...(unpaidLeaveSpans.get(Number(e.id)) ?? []),
+                ...(suspensionSpans.get(Number(e.id)) ?? []),
+              ],
+              segFrom,
+              segTo,
+            ),
+            payFrom,
+            monthStart: periodStart,
+            monthEnd: periodEndYmd,
+            maxDailyHours: maxDaily,
+          });
+
+        const pay: AttendancePayResult = hasMultiWageSegments
+          ? (() => {
+              const segPays = activeWageSegments.map((seg) =>
+                computeOneSegPay(seg.employee, seg.from, seg.to),
+              );
+              const lastPay = segPays[segPays.length - 1]!;
+              return {
+                ...lastPay,
+                scheduledHours: segPays
+                  .reduce((s, pItem) => s.plus(money(pItem.scheduledHours)), new Decimal(0))
+                  .toFixed(2),
+                payableHours: segPays
+                  .reduce((s, pItem) => s.plus(money(pItem.payableHours)), new Decimal(0))
+                  .toFixed(2),
+                shortMonthHours: segPays
+                  .reduce((s, pItem) => s.plus(money(pItem.shortMonthHours)), new Decimal(0))
+                  .toFixed(2),
+                restWorkedHours: segPays
+                  .reduce((s, pItem) => s.plus(money(pItem.restWorkedHours)), new Decimal(0))
+                  .toFixed(2),
+                shortHours: segPays
+                  .reduce((s, pItem) => s.plus(money(pItem.shortHours)), new Decimal(0))
+                  .toFixed(2),
+                basePay: toDbMoney(
+                  round2(
+                    segPays.reduce(
+                      (s, pItem) => s.plus(money(pItem.basePay)),
+                      new Decimal(0),
+                    ),
+                  ),
+                ),
+                overtimePay: toDbMoney(
+                  round2(
+                    segPays.reduce(
+                      (s, pItem) => s.plus(money(pItem.overtimePay)),
+                      new Decimal(0),
+                    ),
+                  ),
+                ),
+                absentDays: segPays.reduce((s, pItem) => s + pItem.absentDays, 0),
+                unpaidLeaveDays: segPays.reduce(
+                  (s, pItem) => s + pItem.unpaidLeaveDays,
+                  0,
+                ),
+                openDays: segPays.reduce((s, pItem) => s + pItem.openDays, 0),
+                openDates: Array.from(
+                  new Set(segPays.flatMap((pItem) => pItem.openDates)),
+                ).sort(),
+              };
+            })()
+          : computeOneSegPay(e, employmentStart, employmentEnd);
         /*
          * حارس «صفر بصمات شهراً كاملاً» (قرار المالك ٣١/٧): لا أحد يغيب الشهر كلَّه ويبقى
          * موظفاً — هذا ربطٌ ناقص بالجهاز أو جهازٌ معطَّل، لا غياب. والفرق بين الحالتين
@@ -876,7 +1091,9 @@ export async function generatePayroll(period: string, actor: Actor) {
         // الساعات فوق المقرَّر اليوميّ تدخل بند «الإضافي» تلقائياً (قرار المالك) لا الأساس.
         autoOvertime = money(pay.overtimePay);
       } else if (monthly) {
-        gross = round2(money(e.salary ?? 0).times(employmentRatio).plus(allowances));
+        const monthlyBasic =
+          proratedSegmentBasic ?? round2(money(e.salary ?? 0).times(employmentRatio));
+        gross = round2(monthlyBasic.plus(allowances));
         hours = null;
       } else {
         const hourlyOpen = Array.from(openAttendance.get(Number(e.id)) ?? []).filter(
@@ -891,14 +1108,52 @@ export async function generatePayroll(period: string, actor: Actor) {
           });
         }
         const att = attMap.get(Number(e.id));
-        gross = round2(money(att?.amount ?? 0));
-        hours = new Decimal(att?.hours ?? 0).toFixed(2);
+        let hourlyGross = round2(money(att?.amount ?? 0));
+        let hourlyHours = new Decimal(att?.hours ?? 0);
+        // SP-02: إن وُجدت إجازة مدفوعة معتمدة للساعي لم يُسجَّل لها صف حضور مدفوع في جدول attendance بعد، تُحتسب ساعاتها وأجرها لمرّة واحدة دون ازدواج
+        const empPaidLeaveDates = expandSpans(
+          paidLeaveSpans.get(Number(e.id)) ?? [],
+          employmentStart,
+          employmentEnd,
+        );
+        if (empPaidLeaveDates.size > 0) {
+          const empCredited = creditedHourlyDatesByEmp.get(Number(e.id)) ?? new Set<string>();
+          const empSuspended = suspendedDatesByEmp.get(Number(e.id)) ?? new Set<string>();
+          for (const ymd of Array.from(empPaidLeaveDates).sort()) {
+            if (empCredited.has(ymd) || empSuspended.has(ymd)) continue;
+            const dayWageEmp = resolveEmployeeWageOnDate(rawEmpSegments, ymd) ?? e;
+            const empSched = (
+              dayWageEmp.workSchedule && typeof dayWageEmp.workSchedule === "object"
+                ? dayWageEmp.workSchedule
+                : defaultSchedule
+            ) as WorkSchedule;
+            const schedHrs = hoursForDay(empSched, ymd);
+            if (schedHrs.lte(0)) continue;
+            const projectedLeavePay = projectAttendanceWage({
+              employee: dayWageEmp,
+              date: ymd,
+              hours: schedHrs,
+              storedHourlyRate: null,
+              status: "LEAVE",
+            });
+            hourlyGross = round2(hourlyGross.plus(projectedLeavePay.amount));
+            hourlyHours = hourlyHours.plus(schedHrs);
+          }
+        }
+        gross = hourlyGross;
+        hours = hourlyHours.toFixed(2);
       }
-      // C-10 & H-02 (snapshotVersion = 3): حفظ المكافآت الفورية المعتمدة في عمود spotBonus المستقل
+      // C-10 & H-02 & IL-02 (snapshotVersion = 3): حفظ المكافآت الفورية وتعويضات الإجازات في أعمدتها المستقلة
       // دون دمجها في gross حتى لا تبتلعها الإجازة الكاملة ولا تضخّم وعاء نهاية خدمة الساعي.
       const empSpotBonus = spotBonusByEmp.get(Number(e.id));
       const spotBonusTotal = empSpotBonus ? round2(empSpotBonus.total) : new Decimal(0);
-      const effectiveGross = round2(gross.plus(spotBonusTotal));
+      const empLeaveEncashment = leaveEncashmentByEmp.get(Number(e.id));
+      const leaveEncashmentTotal = empLeaveEncashment
+        ? round2(empLeaveEncashment.total)
+        : new Decimal(0);
+      const effectiveGross = round2(
+        gross.plus(spotBonusTotal).plus(leaveEncashmentTotal),
+      );
       const overtime = autoOvertime;
       const commission = commissionByEmp.get(Number(e.id)) ?? new Decimal(0);
       // خصم الإجازة بلا راتب (الشهريّ فقط — الساعيّ يُخصَم بغياب الحضور): المعدّل اليوميّ = الراتب
@@ -970,7 +1225,7 @@ export async function generatePayroll(period: string, actor: Actor) {
         : null;
       // المكوّنات القانونية (البند ④): تُحسب بعد تخفيضات المستوى 0 (إجازة + إيقاف) وقبل السلف والعقوبات.
       const basicForLegal = monthly
-        ? round2(money(e.salary ?? 0).times(employmentRatio))
+        ? (proratedSegmentBasic ?? round2(money(e.salary ?? 0).times(employmentRatio)))
         : gross;
       const earnedGross = Decimal.max(
         0,
@@ -1071,6 +1326,9 @@ export async function generatePayroll(period: string, actor: Actor) {
           const bonusNote = spotBonusTotal.gt(0)
             ? `مكافأة فورية: ${toDbMoney(spotBonusTotal)} د.ع`
             : null;
+          const encashmentNote = leaveEncashmentTotal.gt(0)
+            ? `تعويض إجازات: ${toDbMoney(leaveEncashmentTotal)} د.ع`
+            : null;
           const correctionNote = correctionByEmployee.has(e.id) ? "إعفاء حضور تاريخي موثق" : null;
           const ap = attendancePayByEmp.get(Number(e.id));
           if (!ap) {
@@ -1079,6 +1337,7 @@ export async function generatePayroll(period: string, actor: Actor) {
               leaveNote,
               suspensionNote,
               bonusNote,
+              encashmentNote,
             ].filter(Boolean);
             return parts.length > 0 ? parts.join(" — ").slice(0, 255) : null;
           }
@@ -1089,6 +1348,7 @@ export async function generatePayroll(period: string, actor: Actor) {
           if (ap.unpaidLeaveDays > 0) parts.push(`إجازة بلا راتب ${ap.unpaidLeaveDays} يوم`);
           if (Number(ap.shortHours) > 0) parts.push(`نقص ${ap.shortHours} ساعة`);
           if (bonusNote) parts.push(bonusNote);
+          if (encashmentNote) parts.push(encashmentNote);
           if (ap.openDays > 0) {
             const shown = ap.openDates.slice(0, 6);
             const rest = ap.openDates.length - shown.length;
@@ -1110,7 +1370,7 @@ export async function generatePayroll(period: string, actor: Actor) {
         hours,
         gross: toDbMoney(gross),
         spotBonus: toDbMoney(spotBonusTotal),
-        leaveEncashment: "0.00",
+        leaveEncashment: toDbMoney(leaveEncashmentTotal),
         leaveDeduction: toDbMoney(leaveDeduction),
         suspensionDeduction: toDbMoney(suspensionDeduction),
         contractSalarySnapshot:
@@ -1205,13 +1465,27 @@ export async function generatePayroll(period: string, actor: Actor) {
       await tx.update(commissionRuns).set({ payrollRunId: runId }).where(eq(commissionRuns.id, Number(commissionRun.id)));
     }
 
-    // GAP-03: ربط المكافآت الفورية المستحقة برقم المسيّر
+    // GAP-03 & IL-02: ربط المكافآت الفورية وتعويضات الإجازات المستحقة برقم المسيّر
     const allAppliedBonusIds = Array.from(spotBonusByEmp.values()).flatMap((b) => b.ids);
     if (allAppliedBonusIds.length > 0) {
       await tx
         .update(employeeSpotBonuses)
         .set({ payrollRunId: runId })
         .where(inArray(employeeSpotBonuses.id, allAppliedBonusIds));
+    }
+    const allAppliedEncashments = Array.from(
+      leaveEncashmentByEmp.values(),
+    ).flatMap((entry) => entry.rows);
+    for (const enc of allAppliedEncashments) {
+      await tx
+        .update(leaveRequests)
+        .set({
+          reason: encodeLeaveEncashmentEnvelope({
+            ...enc.env,
+            payrollRunId: runId,
+          }),
+        })
+        .where(eq(leaveRequests.id, enc.id));
     }
 
     // حصر البصمات غير المربوطة بموظف في شهر المسيّر (إن وجدت) للتنبيه الرقابي الشفاف

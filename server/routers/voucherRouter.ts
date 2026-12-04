@@ -864,6 +864,7 @@ export const voucherCategoryRouter = router({
       sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'ADVREP-%'`,
       sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'EMP-BONUS:%'`,
       sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'EMP-BONUS-RETURN:%'`,
+      sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'EMP-LEAVE-ENC:%'`,
       sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'EMP-ADV-%'`,
       sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'TERM-SETTLEMENT-%'`,
       sql`COALESCE(${receipts.referenceNumber}, '') NOT LIKE 'TERM-RETURN-%'`,

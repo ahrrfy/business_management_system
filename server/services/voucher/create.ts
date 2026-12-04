@@ -77,6 +77,7 @@ const SYSTEM_REFERENCE_PREFIXES = [
   "TERM-SETTLEMENT-",
   "EMP-ADV-",
   "EMP-BONUS:",
+  "EMP-LEAVE-ENC:",
   "ACCRUAL-REFUND-",
 ] as const;
 
