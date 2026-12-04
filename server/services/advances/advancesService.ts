@@ -140,6 +140,15 @@ export interface AdvanceProjection {
   branchName: string | null;
   voucherNumber: string | null;
   employeeName?: string;
+  employeeUserId?: number | null;
+  preferredPayoutMethod?: "CASH" | "CARD" | "TRANSFER" | "WALLET" | null;
+  reason?: string | null;
+  rejectionReason?: string | null;
+  requestedPaymentMethod?: "CASH" | "CARD" | "TRANSFER" | "WALLET" | null;
+  requestedCashBucket?: "DRAWER" | "TREASURY" | null;
+  requestedShiftId?: number | null;
+  requestedReferenceNumber?: string | null;
+  requestedCardLastFour?: string | null;
 }
 
 export async function listAdvances(filters?: ListAdvancesFilters) {
@@ -367,9 +376,16 @@ export async function listAdvances(filters?: ListAdvancesFilters) {
         payrollPeriod: employeeLoanRequests.payrollPeriod,
         reason: employeeLoanRequests.reason,
         rejectionReason: employeeLoanRequests.rejectionReason,
+        paymentMethod: employeeLoanRequests.paymentMethod,
+        cashBucket: employeeLoanRequests.cashBucket,
+        shiftId: employeeLoanRequests.shiftId,
+        referenceNumber: employeeLoanRequests.referenceNumber,
+        cardLastFour: employeeLoanRequests.cardLastFour,
         status: employeeLoanRequests.status,
         createdById: employeeLoanRequests.createdById,
         createdAt: employeeLoanRequests.createdAt,
+        employeeUserId: employees.userId,
+        preferredPayoutMethod: employees.preferredPayoutMethod,
         firstName: employees.firstName,
         fatherName: employees.fatherName,
         grandfatherName: employees.grandfatherName,
@@ -418,6 +434,7 @@ export async function listAdvances(filters?: ListAdvancesFilters) {
         branchId: Number(request.branchId),
         amount: String(request.amount),
         remaining: "0.00",
+        installmentsCount: Number(request.installmentsCount ?? 1),
         monthlyDeduction: String(request.monthlyDeduction ?? request.amount),
         sourceType: isInstallmentLoanRequest
           ? "INSTALLMENT_LOAN"
@@ -433,6 +450,22 @@ export async function listAdvances(filters?: ListAdvancesFilters) {
             : [request.reason, request.rejectionReason]
                 .filter(Boolean)
                 .join(" — "),
+        reason: request.reason ?? null,
+        rejectionReason: request.rejectionReason ?? null,
+        requestedPaymentMethod:
+          (request.paymentMethod as AdvanceProjection["requestedPaymentMethod"]) ??
+          null,
+        requestedCashBucket:
+          (request.cashBucket as AdvanceProjection["requestedCashBucket"]) ??
+          null,
+        requestedShiftId: request.shiftId == null ? null : Number(request.shiftId),
+        requestedReferenceNumber: request.referenceNumber ?? null,
+        requestedCardLastFour: request.cardLastFour ?? null,
+        employeeUserId:
+          request.employeeUserId == null ? null : Number(request.employeeUserId),
+        preferredPayoutMethod:
+          (request.preferredPayoutMethod as AdvanceProjection["preferredPayoutMethod"]) ??
+          "CASH",
         createdBy: request.createdById,
         grantedAt: request.createdAt,
         firstName: request.firstName,

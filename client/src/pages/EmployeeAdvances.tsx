@@ -46,6 +46,7 @@ import {
   type ExpiredAdvanceTarget,
 } from "@/components/hr/ExpiredAdvanceRemediationDialog";
 import { EmployeeAdvanceRepaymentPanel } from "@/components/hr/EmployeeAdvanceRepaymentPanel";
+import { PendingAdvanceRequestsQueue } from "@/components/hr/PendingAdvanceRequestsQueue";
 import { toExcelMoney } from "@/lib/payrollAccrual";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -293,6 +294,18 @@ export default function EmployeeAdvances() {
   const branchesQ = trpc.branches.list.useQuery(undefined, {
     enabled: can("branches.list"),
   });
+  const branchMap = useMemo(
+    () =>
+      new Map(
+        (branchesQ.data ?? []).map((b) => [Number(b.id), String(b.name)]),
+      ),
+    [branchesQ.data],
+  );
+  const canApproveAndDisburse = can(
+    "payroll.approveAndDisburseAdvanceRequest",
+    canGrant,
+  );
+  const canReviewQueue = can("hrEnterprise.loans.review", canGrant);
 
   const ignorePeriodFilter = status === "LEGACY_UNCLASSIFIED" || status === "EXPIRED";
   const listInput = useMemo(
@@ -654,6 +667,17 @@ export default function EmployeeAdvances() {
 
   return (
     <div className="space-y-4">
+      <PendingAdvanceRequestsQueue
+        branchId={effectiveBranchId}
+        isOwner={isOwner}
+        currentUserId={me.data?.id != null ? Number(me.data.id) : null}
+        currentUserName={me.data?.name ?? null}
+        branchMap={branchMap}
+        canApproveAndDisburse={canApproveAndDisburse}
+        canReview={canReviewQueue}
+        onChanged={refresh}
+      />
+
       <Card>
         <CardHeader>
           <ListToolbar

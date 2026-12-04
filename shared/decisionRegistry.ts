@@ -1037,6 +1037,25 @@ const HR: Record<string, DecisionSpec> = {
     href: () => "/hr?tab=advances",
   }),
 
+  /** [`payrollRouter.ts:1060`](../server/routers/payrollRouter.ts#L1060) ⇐ `approveAndDisburseAdvanceRequest`. */
+  "payroll.advanceRequest.approveAndDisburse": spec({
+    kind: "payroll.advanceRequest.approveAndDisburse",
+    title: "اعتماد وصرف طلب سلفة",
+    why: "الاعتماد هنا يخرج مالا فعليا فورا من الدرج او الخزينة او البطاقة ويثبت ذمة على راتب الموظف ويحدث مسودة الشهر. مروره بلا مراجعة السعة والقناة يخرج نقدا بلا غطاء اجر مكتسب او يسجل على وردية خاطئة.",
+    decidesOn: [
+      "اسم الموظف وفرعه",
+      "المبلغ المطلوب والاقساط",
+      "السعة المتاحة من الاجر المكتسب",
+      "سبب طلب السلفة",
+      "طريقة الصرف ومصدر النقد",
+      "من قدم الطلب",
+    ],
+    approver: "INDEPENDENT_REVIEWER",
+    withdrawable: false,
+    procedure: { router: "payroll", name: "approveAndDisburseAdvanceRequest" },
+    href: () => "/hr?tab=advances",
+  }),
+
   /**
    * [`leaveRouter.ts:180`](../server/routers/leaveRouter.ts#L180) ⇐ `decideLeave`.
    * ⭐ **قابلٌ للسحب**: للموظّف مخرجٌ ذاتيّ عبر `superApp.withdrawLeave`

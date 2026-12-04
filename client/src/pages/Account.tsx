@@ -18,6 +18,7 @@ import { AlertTriangle, Copy, FileText, Monitor, Bell, BellOff, ShieldCheck, Shi
 import { formatIqd } from "@/lib/money";
 import { PageHeader } from "@/components/PageHeader";
 import { MyPerformanceCard } from "@/components/account/MyPerformanceCard";
+import { MyAdvanceSelfServiceCard } from "@/components/hr/MyAdvanceSelfServiceCard";
 import { notify } from "@/lib/notify";
 import { isPushSupported, getPermissionState, subscribeToPush, unsubscribeFromPushBrowser } from "@/lib/push";
 import { ROLE_LABEL } from "@/lib/roles";
@@ -170,6 +171,9 @@ export default function Account() {
           </div>
         </CardContent>
       </Card>
+
+      {/* سلفي وطلب سلفة شهرية — خدمة ذاتية تظهر فقط للموظف المرتبط بسجل وظيفي نشط */}
+      <MyAdvanceSelfServiceCard />
 
       {/* أدائي — ذاتي بحت (وحدة الأهداف والعمولات)؛ تختفي لمن لا موظف/خطة/هدف له. */}
       <MyPerformanceCard />

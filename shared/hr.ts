@@ -447,6 +447,37 @@ export const CASH_BUCKET_LABELS: Readonly<Record<LoanCashBucket, string>> = {
   TREASURY: "خزينة الفرع (صلاحية المالك)",
 };
 
+export function loanRequestStatusLabel(status: string): string {
+  switch (status) {
+    case "PENDING":
+    case "PENDING_APPROVAL":
+      return "بانتظار الاعتماد والصرف";
+    case "APPROVED":
+      return "معتمدة بانتظار الصرف";
+    case "DISBURSED":
+      return "مصروفة";
+    case "REJECTED":
+      return "مرفوضة";
+    case "CANCELLED":
+      return "ملغاة";
+    default:
+      return status;
+  }
+}
+
+export function advanceSourceTypeLabel(sourceType: string): string {
+  switch (sourceType) {
+    case "INSTALLMENT_LOAN":
+      return "قرض مقسّط";
+    case "OTHER_DEDUCTION":
+      return "ذمة أخرى";
+    case "SALARY_ADVANCE":
+      return "سلفة راتبية شهرية";
+    default:
+      return sourceType;
+  }
+}
+
 export const EXPIRED_LOAN_REMEDIATION_ACTIONS = [
   "CANCEL",
   "REISSUE_CURRENT_PERIOD",

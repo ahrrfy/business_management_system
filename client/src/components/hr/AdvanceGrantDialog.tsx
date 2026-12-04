@@ -62,12 +62,11 @@ export function AdvanceGrantDialog({
 
   useEffect(() => {
     if (!open) return;
-    if (lockedEmployeeId != null) {
-      setEmployeeId(String(lockedEmployeeId));
-    } else if (defaultEmployeeId != null && !employeeId) {
-      setEmployeeId(String(defaultEmployeeId));
+    if (lockedEmployeeId != null) setEmployeeId(String(lockedEmployeeId));
+    else if (defaultEmployeeId != null) {
+      setEmployeeId((prev) => prev || String(defaultEmployeeId));
     }
-  }, [open, lockedEmployeeId, defaultEmployeeId, employeeId]);
+  }, [open, lockedEmployeeId, defaultEmployeeId]);
 
   useEffect(() => {
     setRail((prev) => ({

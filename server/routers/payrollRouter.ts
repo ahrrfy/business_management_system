@@ -256,6 +256,25 @@ export const payrollRouter = router({
 
   myPayslips: selfServiceProcedure.query(({ ctx }) => svc.listMyPayslips(ctx.user.id)),
 
+  myAdvanceDashboard: selfServiceProcedure.query(({ ctx }) =>
+    loanSvc.getMyAdvanceDashboard(ctx.user.id),
+  ),
+
+  requestMyAdvance: selfServiceProcedure
+    .input(
+      z.object({
+        amount: positiveMoneyString,
+        reason: z.string().trim().min(3).max(255),
+        clientRequestId: z.string().trim().min(1).max(80),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      loanSvc.requestMyAdvance(
+        { userId: ctx.user.id, name: ctx.user.name },
+        input,
+      ),
+    ),
+
   list: ownerHrRead.query(() => svc.listRuns()),
 
   get: ownerHrRead
@@ -1037,4 +1056,31 @@ export const payrollRouter = router({
         input,
       );
     }),
+
+  approveAndDisburseAdvanceRequest: hrWrite
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        branchId: z.number().int().positive().optional(),
+        paymentMethod: payrollPaymentMethod,
+        cashBucket: z.enum(["DRAWER", "TREASURY"]).nullish(),
+        shiftId: z.number().int().positive().nullish(),
+        referenceNumber: z.string().trim().max(100).nullish(),
+        cardLastFour: z.string().trim().max(4).nullish(),
+        clientRequestId: z.string().trim().min(1).max(80),
+        note: z.string().trim().max(255).nullish(),
+      }),
+    )
+    .mutation(({ input, ctx }) =>
+      loanSvc.approveAndDisburseAdvanceRequest(
+        {
+          userId: ctx.user.id,
+          branchId: scopedPayrollBranch(ctx.user) ?? null,
+          role: ctx.user.role,
+          isOwner: ctx.user.isOwner,
+          name: ctx.user.name,
+        },
+        input,
+      ),
+    ),
 });
