@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Plus, RotateCcw } from "lucide-react";
+import { Plus, Printer, RotateCcw } from "lucide-react";
+import { printHrDecisionNotice } from "@/lib/printing/printHrDecisionAndPayrollSheet";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { paymentMethodProse } from "@shared/terms";
 import { ScrollTableShell } from "@/components/table/ScrollTableShell";
@@ -150,6 +151,27 @@ export function EmployeeSpotBonusesPanel({
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        title="طباعة قرار المكافأة"
+                        onClick={() =>
+                          printHrDecisionNotice({
+                            kind: "SPOT_BONUS",
+                            decisionNumber: b.decisionNumber || `BON-${b.id}`,
+                            decisionDate: String(b.createdAt ?? "").slice(0, 10),
+                            employeeName: (b as { employeeName?: string }).employeeName ?? `موظف #${employeeId}`,
+                            employeeId,
+                            disbursementLabel: disbursementSummary(b),
+                            amount: String(b.amount),
+                            payrollPeriod: String(b.createdAt ?? "").slice(0, 7) || null,
+                            reason: b.reason,
+                          })
+                        }
+                      >
+                        <Printer aria-hidden className="size-3.5" />
+                      </Button>
                       {b.status === "DRAFT" && (
                         <Button
                           variant="ghost"

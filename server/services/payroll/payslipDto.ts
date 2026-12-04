@@ -193,6 +193,7 @@ export async function buildPayslipDtosForRunTx(
   const allPenaltyAllocRows = allPenaltyIds.length
     ? await tx
         .select({
+          id: payrollPenaltyAllocations.id,
           penaltyId: payrollPenaltyAllocations.penaltyId,
           allocRunId: payrollPenaltyAllocations.runId,
           allocItemId: payrollPenaltyAllocations.itemId,
@@ -781,10 +782,7 @@ export async function buildPayslipDtosForRunTx(
             .filter((a) => {
               if (Number(a.penaltyId) !== Number(pl.penaltyId)) return false;
               if (a.direction !== "APPLY") return false;
-              if (
-                a.terminationId != null &&
-                reversedPenAllocIds.has(Number(a.allocItemId ?? 0))
-              ) {
+              if (reversedPenAllocIds.has(Number(a.id))) {
                 return false;
               }
               if (a.allocRunId != null) {

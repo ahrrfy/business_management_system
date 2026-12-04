@@ -13,7 +13,8 @@ import { payrollStatusLabel } from "@/lib/payrollAccrual";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { PENALTY_TYPE_LABELS } from "@shared/hr";
-import { AlertTriangle, CheckCircle, Plus, ShieldOff, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle, Plus, Printer, ShieldOff, XCircle } from "lucide-react";
+import { printHrDecisionNotice } from "@/lib/printing/printHrDecisionAndPayrollSheet";
 import { PenaltyCancelDialog, PenaltyHistoricalAttestationDialog } from "./PenaltyHistoricalAndCancelDialogs";
 import { PenaltyIssueDialog } from "./PenaltyIssueDialog";
 import { PenaltyWaiveDialog, type PenaltyWaiveTarget } from "./PenaltyWaiveDialog";
@@ -227,8 +228,34 @@ export function EmployeePenaltiesTab({
                       {p.status === "DRAFT" && hist?.status === "NEEDS_RECONCILIATION" && (
                         <span className="text-xs text-muted-foreground">لا تتاح الإجراءات قبل المطابقة</span>
                       )}
-                      {(canCancelRow || canWaiveRow) && (
+                      {(canCancelRow || canWaiveRow || p.status === "APPROVED" || p.status === "APPLIED") && (
                         <div className="flex flex-wrap items-center gap-1">
+                          {(p.status === "APPROVED" || p.status === "APPLIED") && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 px-2 text-xs"
+                              title="طباعة إشعار القرار"
+                              onClick={() =>
+                                printHrDecisionNotice({
+                                  kind: p.penaltyType === "SUSPENSION" ? "SUSPENSION" : "PENALTY",
+                                  decisionNumber: p.decisionNumber,
+                                  decisionDate: String(p.decisionDate).slice(0, 10),
+                                  employeeName: (p as { employeeName?: string }).employeeName ?? `موظف #${employeeId}`,
+                                  employeeId,
+                                  penaltyTypeLabel: PENALTY_TYPE_LABELS[p.penaltyType as keyof typeof PENALTY_TYPE_LABELS] ?? p.penaltyType,
+                                  amount: String(p.deductionAmount ?? "0.00"),
+                                  days: p.deductionDays,
+                                  suspensionFrom: (p as { suspensionFrom?: string | null }).suspensionFrom ?? null,
+                                  suspensionTo: (p as { suspensionTo?: string | null }).suspensionTo ?? null,
+                                  payrollPeriod: String(p.decisionDate).slice(0, 7),
+                                  reason: p.reason,
+                                })
+                              }
+                            >
+                              <Printer className="h-3.5 w-3.5" aria-hidden />
+                            </Button>
+                          )}
                           {p.status === "DRAFT" && !hist && (
                             <Button
                               variant="ghost"

@@ -442,6 +442,8 @@ export default function Promotions() {
                   otherSettlementLabel: t.otherSettlementLabel,
                   evidenceNote: t.settlementEvidenceNote,
                   remainingAdvanceAtRecognition: t.remainingAdvanceAtRecognition,
+                  excessDebtHandling: t.excessDebtHandling,
+                  excessDebtWaivedAmount: t.excessDebtWaivedAmount,
                   total: t.settlement,
                   paymentMethod: TERMINATION_PAYMENT_METHOD_LABEL[t.settlementPaymentMethod] ?? t.settlementPaymentMethod,
                   status: terminationFinancialStatus(t),

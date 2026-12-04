@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { MoneyInput } from "@/components/form/MoneyInput";
 import {
@@ -105,11 +106,13 @@ export function SpotBonusGrantAndPayDialog({
     }
   }, [open, mode, target, isOwner]);
 
+  const printVoucher = useSafeHrVoucherPrinter(can);
   const createMut = trpc.hrEnterprise.spotBonuses.create.useMutation({
     onSuccess: async (res) => {
       const result = res as {
         status?: string;
         queuedForOwner?: boolean;
+        receiptId?: number | null;
       };
       if (result.status === "PAID") {
         notify.ok("تم صرف المكافأة الفورية وإنشاء سند الصرف والقيد المحاسبي");
@@ -122,15 +125,18 @@ export function SpotBonusGrantAndPayDialog({
       }
       await onCompleted();
       onClose();
+      if (result.status === "PAID" && result.receiptId) await printVoucher(result.receiptId);
     },
     onError: (err) => notify.err(err),
   });
 
   const payMut = trpc.hrEnterprise.spotBonuses.payCash.useMutation({
-    onSuccess: async () => {
+    onSuccess: async (res) => {
       notify.ok("تم صرف المكافأة الفورية وإنشاء سند الصرف والقيد المحاسبي");
       await onCompleted();
       onClose();
+      const rid = (res as { receiptId?: number | null })?.receiptId;
+      if (rid) await printVoucher(rid);
     },
     onError: (err) => notify.err(err),
   });

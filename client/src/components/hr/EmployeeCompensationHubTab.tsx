@@ -73,38 +73,7 @@ export function EmployeeCompensationHubTab({
   };
 
   const handlePrintSlip = (dto: PayslipDto) => {
-    printPayslip({
-      runId: dto.runId,
-      period: dto.period,
-      statusLabel: dto.statusLabel,
-      employeeName: dto.employeeName,
-      employeeId: dto.employeeId,
-      position: dto.jobTitle,
-      department: dto.department,
-      branchName: dto.branchName,
-      revisionNo: dto.revisionNo,
-      accrualDate: dto.accrualDate,
-      paidAt: dto.paidAt,
-      payTypeLabel: dto.payTypeLabel,
-      baseSalary: dto.baseEarned,
-      allowances: dto.allowancesEarned,
-      hours: dto.workedHours,
-      gross: dto.grossEarnedTotal,
-      overtime: "0.00",
-      commission: "0.00",
-      deductions: dto.totalDeductionsAndAdvances,
-      advanceDeduction: dto.advanceDeductionAmount,
-      penaltyDeduction: dto.penaltyDeductionKnown ? dto.penaltyDeductionAmount : null,
-      socialSecurityEmployee: dto.socialSecurityEmployee,
-      incomeTax: dto.incomeTax,
-      net: dto.accountingNet,
-      paidAmount: dto.paidAt ? dto.netPaidAmount : null,
-      signedDifference: dto.paidAt ? dto.cashRoundingDiff : null,
-      paymentMethod: dto.paymentMethod,
-      paymentReference: dto.paymentReference,
-      receiptId: dto.receiptId,
-      note: dto.note,
-    });
+    printPayslip(dto);
   };
 
   return (

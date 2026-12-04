@@ -24,6 +24,7 @@ import { iqd } from "@/lib/hr/ui";
 import { D, round2 } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { toExcelMoney } from "@/lib/payrollAccrual";
+import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import { printReportDoc } from "@/lib/printing/reportDoc";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { CASH_BUCKET_LABELS } from "@shared/hr";
@@ -68,47 +69,36 @@ function formatRepaymentMethod(
   return paymentMethodProse(method);
 }
 
-function repaymentPrint(
+function repaymentSummaryPrint(
   request: RepaymentRequestRow,
   allocations: RepaymentLedger["allocations"],
 ) {
   printReportDoc({
     title: requestKindLabel(request.requestKind),
+    docNum: `ADVREP-${request.id}`,
     headerExtra: [
-      { label: "رقم الطلب", value: `#${request.id}` },
       { label: "الحالة", value: REQUEST_STATUS_LABEL[request.status] ?? request.status },
       { label: "الموظف", value: request.employeeName || `موظف #${request.employeeId}` },
       { label: "تاريخ الحركة", value: String(request.transactionDate).slice(0, 10) },
     ],
     columns: [
       { key: "amount", label: "المبلغ", align: "left" },
-      { key: "method", label: "الطريقة" },
+      { key: "method", label: "الطريقة ومصدر النقد" },
       { key: "reference", label: "المرجع" },
-      { key: "receipt", label: "الإيصال" },
-      { key: "entry", label: "القيد" },
-      { key: "allocation", label: "التخصيصات" },
-      { key: "maker", label: "الصانع" },
-      { key: "checker", label: "المعتمد" },
+      { key: "allocation", label: "تفصيل تسوية السلف" },
     ],
     rows: [
       {
         amount: `${iqd(request.amount)} د.ع`,
         method: formatRepaymentMethod(request.paymentMethod, request.cashBucket),
         reference: request.referenceNumber ?? (request.cardLastFour ? `**** ${request.cardLastFour}` : "—"),
-        receipt: request.receiptId ? `REC-${request.receiptId}` : "غير منفذ",
-        entry: request.accountingEntryId ? `AE-${request.accountingEntryId}` : "غير منفذ",
         allocation: allocations.length
-          ? allocations.map((row) => `ADV-${row.advanceId}:${row.direction}:${iqd(row.amount)} د.ع:REC-${row.receiptId}:AE-${row.accountingEntryId}`).join("، ")
+          ? allocations.map((row) => `سلفة #${row.advanceId}: ${iqd(row.amount)} د.ع`).join("، ")
           : "—",
-        maker: `USER-${request.createdBy}`,
-        checker: request.reviewedBy ? `USER-${request.reviewedBy}` : "—",
       },
     ],
-    summary: [
-      { label: "وصف الدليل", value: request.evidenceNote },
-      { label: "بصمة المصدر", value: request.sourceHash },
-      { label: "بصمة الدليل", value: request.evidenceHash },
-    ],
+    summary: [{ label: "البيان والملاحظة", value: request.evidenceNote }],
+    signatures: [{ label: "أمين الصندوق / المحاسب" }, { label: "توقيع الموظف" }],
   });
 }
 
@@ -185,10 +175,12 @@ export function EmployeeAdvanceRepaymentPanel({
       utils.payroll.advanceRepaymentLedger.invalidate(),
     ]);
   };
+  const printVoucher = useSafeHrVoucherPrinter(can);
   const approve = trpc.payroll.approveAdvanceRepayment.useMutation({
     onSuccess: async (result) => {
       notify.ok(result.replayed ? "الحركة منفذة سابقاً ولم تتكرر" : "تم الاعتماد وإنشاء الإيصال والقيد والتخصيصات");
       await refresh();
+      if (!result.replayed && result.receiptId) await printVoucher(result.receiptId);
     },
     onError: (error) => notify.err(error),
   });
@@ -322,7 +314,21 @@ export function EmployeeAdvanceRepaymentPanel({
                           </>
                         )}
                         {canRequestReturn && <Button size="sm" variant="outline" onClick={() => setDialog({ kind: "RETURN", request })}><RotateCcw className="size-3.5" aria-hidden /> طلب إعادة</Button>}
-                        {request.status === "APPROVED" && <Button size="icon" variant="outline" title="طباعة مستند الحركة" onClick={() => repaymentPrint(request, allocations)}><Printer className="size-3.5" aria-hidden /><span className="sr-only">طباعة</span></Button>}
+                        {request.status === "APPROVED" && (
+                          <Button
+                            size="icon"
+                            variant="outline"
+                            title="طباعة سند الحركة"
+                            onClick={() =>
+                              request.receiptId
+                                ? void printVoucher(request.receiptId)
+                                : repaymentSummaryPrint(request, allocations)
+                            }
+                          >
+                            <Printer className="size-3.5" aria-hidden />
+                            <span className="sr-only">طباعة</span>
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>

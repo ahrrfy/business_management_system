@@ -34,7 +34,8 @@ import { notify } from "@/lib/notify";
 import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { D, round2 } from "@/lib/money";
 import { PAY_TYPES, payTypeLabel, payrollItemNeedsAttention } from "@shared/hr";
-import { printPayslip, printBatchPayslips, type PayslipData } from "@/lib/printing/printPayslip";
+import { printPayslip, printBatchPayslips, type PrintablePayslipInput } from "@/lib/printing/printPayslip";
+import { printPayrollSignatureSheet } from "@/lib/printing/printHrDecisionAndPayrollSheet";
 import { payrollStatusLabel as accrualStatusLabel, toExcelMoney } from "@/lib/payrollAccrual";
 import type { PayrollPenaltyProjection } from "@/lib/payrollPayslipBreakdown";
 import { AlarmClock, Banknote, Check, FileSpreadsheet, FileText, Minus, Plus, Printer, ShieldCheck, TriangleAlert, Wallet, X } from "lucide-react";
@@ -417,99 +418,67 @@ export default function Payroll() {
         },
         { key: "hours", header: "الساعات", map: (p) => (p.payType === "hourly" ? (p.hours ?? "0") : "") },
         { key: "allowances", header: "البدلات", money: true, map: (p) => (p.payType === "monthly" ? toExcelMoney(p.allowances) : null) },
+        { key: "spotBonus", header: "مكافأة الشهر", money: true, map: (p) => toExcelMoney(p.payslip?.spotBonusAmount ?? p.spotBonus ?? "0") },
+        { key: "leaveEncashment", header: "تعويض الإجازات", money: true, map: (p) => toExcelMoney(p.payslip?.leaveEncashmentAmount ?? p.leaveEncashment ?? "0") },
         { key: "overtime", header: "الإضافي", money: true, map: (p) => toExcelMoney(p.overtime) },
         { key: "commission", header: "العمولة", money: true, map: (p) => toExcelMoney(p.commission) },
-        { key: "wageReduction", header: "تخفيض الأجر المصنف", money: true, map: (p) => toExcelMoney(p.wageReduction) },
+        { key: "wageReduction", header: "تخفيض الأجر (غياب/إيقاف/يدوي)", money: true, map: (p) => toExcelMoney(p.wageReduction) },
         { key: "deductions", header: "إجمالي الاستقطاع", money: true, map: (p) => toExcelMoney(p.deductions) },
-        { key: "advanceDeduction", header: "منه سلفة", money: true, map: (p) => toExcelMoney(p.advanceDeduction) },
+        { key: "advanceDeduction", header: "منه سلفة وأقساط", money: true, map: (p) => toExcelMoney(p.advanceDeduction) },
         { key: "penaltyDeduction", header: "منه عقوبات انضباطية", money: true, map: (p) => penaltyProjection(p).penaltyDeduction == null ? null : toExcelMoney(penaltyProjection(p).penaltyDeduction!) },
-        { key: "penaltySnapshotStatus", header: "حالة تفصيل العقوبات", map: (p) => penaltyProjection(p).penaltyDeduction == null ? "غير موثّق" : "موثّق" },
         { key: "incomeTax", header: "منه ضريبة دخل", money: true, map: (p) => toExcelMoney(p.incomeTax) },
         { key: "socialSecurityEmployee", header: "ضمان الموظف", money: true, map: (p) => toExcelMoney(p.socialSecurityEmployee) },
-        { key: "socialSecurityEmployer", header: "ضمان رب العمل", money: true, map: (p) => toExcelMoney(p.socialSecurityEmployer) },
-        { key: "endOfServiceAccrual", header: "استحقاق نهاية الخدمة", money: true, map: (p) => toExcelMoney(p.endOfServiceAccrual) },
         { key: "net", header: "الصافي المستحق", money: true, map: (p) => toExcelMoney(p.net) },
-        {
-          key: "actualPaid",
-          header: "المبلغ المدفوع فعلياً",
-          money: true,
-          map: (p) => {
-            const pay = activePaymentByEmployee.get(Number(p.employeeId));
-            return pay ? toExcelMoney(pay.amount) : null;
-          },
-        },
-        {
-          key: "roundingDiff",
-          header: "فرق تقريب 250 د.ع",
-          money: true,
-          map: (p) => {
-            const pay = activePaymentByEmployee.get(Number(p.employeeId));
-            return pay?.signedDifference != null ? toExcelMoney(pay.signedDifference) : null;
-          },
-        },
-        {
-          key: "receiptNumber",
-          header: "رقم الإيصال",
-          map: (p) => {
-            const pay = activePaymentByEmployee.get(Number(p.employeeId));
-            return pay?.receiptId != null ? `REC-${pay.receiptId}` : "";
-          },
-        },
-        {
-          key: "itemStatus",
-          header: "حالة البند",
-          map: (p) => itemStatusLabel(p),
-        },
-        { key: "snapshotHash", header: "بصمة البند", map: (p) => p.snapshotHash ?? "" },
+        { key: "actualPaid", header: "المبلغ المدفوع فعلياً", money: true, map: (p) => { const pay = activePaymentByEmployee.get(Number(p.employeeId)); return p.payslip?.paidAt ? toExcelMoney(p.payslip.netPaidAmount) : pay ? toExcelMoney(pay.amount) : null; } },
+        { key: "roundingDiff", header: "فرق تقريب 250 د.ع", money: true, map: (p) => { const pay = activePaymentByEmployee.get(Number(p.employeeId)); return p.payslip?.paidAt ? toExcelMoney(p.payslip.cashRoundingDiff) : pay?.signedDifference != null ? toExcelMoney(pay.signedDifference) : null; } },
+        { key: "paymentMethod", header: "طريقة الصرف", map: (p) => { const pay = activePaymentByEmployee.get(Number(p.employeeId)); const m = p.payslip?.paymentMethod ?? pay?.paymentMethod; return m ? (paymentMethodTerm(m)?.prose ?? m) : ""; } },
+        { key: "receiptNumber", header: "مرجع / رقم الإيصال", map: (p) => { const pay = activePaymentByEmployee.get(Number(p.employeeId)); return p.payslip?.paymentReference ?? (pay?.receiptId != null ? `REC-${pay.receiptId}` : ""); } },
+        { key: "itemStatus", header: "حالة البند", map: (p) => p.payslip?.statusLabel ?? itemStatusLabel(p) },
         { key: "note", header: "ملاحظة", map: (p) => p.note ?? "" },
       ],
     });
   };
 
   /** تجهيز بيانات قسيمة الراتب لبند موظف محدد لعرضها أو طباعتها عبر PayslipDto الموحد. */
-  const getPayslipData = (item: RunItem): PayslipData | null => {
+  const getPayslipData = (item: RunItem): PrintablePayslipInput | null => {
     if (!run || item.isReversed) return null;
-    const dto = item.payslip;
+    if (item.payslip) return item.payslip;
     const payment = activePaymentByEmployee.get(Number(item.employeeId)) ?? null;
     return {
       runId: run.id,
       period: run.period,
-      statusLabel: dto?.statusLabel ?? itemStatusLabel(item),
-      employeeName: dto?.employeeName ?? item.employeeName,
+      statusLabel: itemStatusLabel(item),
+      employeeName: item.employeeName,
       employeeId: Number(item.employeeId),
-      position: dto?.jobTitle ?? item.position,
-      department: dto?.department ?? item.department,
-      branchName:
-        dto?.branchName ??
-        (item.branchIdSnapshot
-          ? (branchName.get(Number(item.branchIdSnapshot)) ?? `فرع #${item.branchIdSnapshot}`)
-          : (empBranch.get(Number(item.employeeId)) ?? null)),
+      position: item.position,
+      department: item.department,
+      branchName: item.branchIdSnapshot ? (branchName.get(Number(item.branchIdSnapshot)) ?? `فرع #${item.branchIdSnapshot}`) : (empBranch.get(Number(item.employeeId)) ?? null),
       revisionNo: Number(item.revisionNo),
       accrualDate: run.accrualDate,
-      payTypeLabel: dto?.payTypeLabel ?? payTypeLabel(item.payType),
-      baseSalary: dto ? dto.baseEarned : (item.payType === "monthly" ? round2(D(item.gross).minus(D(item.allowances))).toFixed(2) : null),
-      allowances: dto?.allowancesEarned ?? item.allowances,
-      hours: dto?.workedHours ?? item.hours,
-      gross: dto ? dto.grossEarnedTotal : item.gross,
-      overtime: dto ? "0.00" : item.overtime,
-      commission: dto ? "0.00" : item.commission,
-      deductions: dto?.totalDeductionsAndAdvances ?? item.deductions,
-      advanceDeduction: dto?.advanceDeductionAmount ?? item.advanceDeduction,
-      penaltyDeduction: dto ? (dto.penaltyDeductionKnown ? dto.penaltyDeductionAmount : null) : penaltyProjection(item).penaltyDeduction,
-      socialSecurityEmployee: dto?.socialSecurityEmployee ?? item.socialSecurityEmployee,
-      incomeTax: dto?.incomeTax ?? item.incomeTax,
-      net: dto?.accountingNet ?? item.net,
-      note: dto?.note ?? item.note,
-      paidAt: dto?.paidAt ?? paymentYmd(payment?.paymentDate),
-      paidAmount: dto?.paidAt ? dto.netPaidAmount : (payment?.amount ?? null),
+      payTypeLabel: payTypeLabel(item.payType),
+      baseSalary: item.payType === "monthly" ? round2(D(item.gross).minus(D(item.allowances))).toFixed(2) : null,
+      allowances: item.allowances,
+      hours: item.hours,
+      gross: item.gross,
+      overtime: item.overtime,
+      commission: item.commission,
+      deductions: item.deductions,
+      advanceDeduction: item.advanceDeduction,
+      penaltyDeduction: penaltyProjection(item).penaltyDeduction,
+      socialSecurityEmployee: item.socialSecurityEmployee,
+      incomeTax: item.incomeTax,
+      net: item.net,
+      note: item.note,
+      paidAt: paymentYmd(payment?.paymentDate),
+      paidAmount: payment?.amount ?? null,
       entitlementSettled: payment?.entitlementSettled ?? null,
-      signedDifference: dto?.paidAt ? dto.cashRoundingDiff : (payment?.signedDifference ?? null),
+      signedDifference: payment?.signedDifference ?? null,
       settlementClassification: payment?.classification ?? null,
       settlementEventId: payment?.eventId ?? null,
       settlementEvidenceVersion: payment?.evidenceVersion ?? null,
       paymentMethod: payment ? (paymentMethodTerm(payment.paymentMethod)?.prose ?? payment.paymentMethod) : null,
-      paymentReference: dto?.paymentReference ?? payment?.referenceNumber ?? null,
-      receiptId: dto?.receiptId ?? payment?.receiptId ?? null,
+      paymentReference: payment?.referenceNumber ?? null,
+      receiptId: payment?.receiptId ?? null,
     };
   };
 
@@ -518,7 +487,7 @@ export default function Payroll() {
     if (!run || activeVisibleItems.length === 0) return;
     const slips = activeVisibleItems
       .map(getPayslipData)
-      .filter((s): s is PayslipData => s !== null);
+      .filter((s): s is PrintablePayslipInput => s !== null);
     if (!slips.length) return;
     const ok = printBatchPayslips(slips, {
       period: run.period,
@@ -527,6 +496,37 @@ export default function Payroll() {
     if (!ok) {
       notify.err("لم تُفتح نافذة الطباعة — افسح مانع النوافذ المنبثقة في متصفّحك وأعد المحاولة.");
     }
+  };
+
+  const onPrintSignatureSheet = () => {
+    if (!run || activeVisibleItems.length === 0) return;
+    printPayrollSignatureSheet({
+      runId: Number(run.id),
+      period: run.period,
+      statusLabel: accrualStatusLabel(run.status),
+      branchLabel: run.branchId ? (branchName.get(Number(run.branchId)) ?? `فرع #${run.branchId}`) : "كل الفروع",
+      items: activeVisibleItems.map((it) => {
+        const dto = it.payslip;
+        const pay = activePaymentByEmployee.get(Number(it.employeeId));
+        const grossEarned = dto?.grossEarnedTotal ?? round2(D(it.gross).plus(D(it.overtime)).plus(D(it.commission))).toFixed(2);
+        const totalDed = D(dto?.totalDeductionsAndAdvances ?? it.deductions);
+        const advDed = D(dto?.advanceDeductionAmount ?? it.advanceDeduction);
+        const netPaid = dto?.paidAt ? dto.netPaidAmount : (pay?.amount ?? dto?.accountingNet ?? it.net);
+        const method = dto?.paymentMethod ?? pay?.paymentMethod;
+        return {
+          employeeId: Number(it.employeeId),
+          employeeName: it.employeeName,
+          jobTitle: it.position,
+          isReversed: Boolean(it.isReversed),
+          grossEarned,
+          deductionsWithoutAdvances: totalDed.minus(advDed).gt(0) ? round2(totalDed.minus(advDed)).toFixed(2) : "0.00",
+          advanceDeduction: round2(advDed).toFixed(2),
+          accountingNet: dto?.accountingNet ?? it.net,
+          netPaid,
+          paymentMethodLabel: method ? (paymentMethodTerm(method)?.prose ?? method) : "—",
+        };
+      }),
+    });
   };
 
   const activeItems = useMemo(() => items.filter((it) => !it.isReversed), [items]);
@@ -1016,6 +1016,9 @@ export default function Payroll() {
             </AppSelect>
             <Button variant="outline" size="sm" disabled={!activeVisibleItems.length} onClick={onExportItems}>
               <FileSpreadsheet className="size-4" /> تصدير Excel
+            </Button>
+            <Button variant="outline" size="sm" disabled={!activeVisibleItems.length} onClick={onPrintSignatureSheet}>
+              <Printer className="size-4" /> كشف التوقيع
             </Button>
             <Button
               variant="outline"

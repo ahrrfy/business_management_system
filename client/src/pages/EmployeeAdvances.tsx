@@ -29,8 +29,9 @@ import {
   type PermissionMap,
   type RoleKey,
 } from "@shared/permissions";
-import { Check, CalendarClock, HandCoins, Wallet, X } from "lucide-react";
+import { Check, CalendarClock, HandCoins, Printer, Wallet, X } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import {
   AdvanceDisburseDialog,
   type AdvanceDisburseTarget,
@@ -301,6 +302,7 @@ export default function EmployeeAdvances() {
       ),
     [branchesQ.data],
   );
+  const printVoucher = useSafeHrVoucherPrinter(can, branchMap);
   const canApproveAndDisburse = can(
     "payroll.approveAndDisburseAdvanceRequest",
     canGrant,
@@ -590,6 +592,8 @@ export default function EmployeeAdvances() {
             </div>
           );
         }
+        const canPrintReceipt =
+          r.financiallyDisbursed && r.receiptId != null && Number(r.receiptId) > 0;
         const canDeferLoan =
           can("payroll.deferInstallment", canGrant) &&
           r.financiallyDisbursed &&
@@ -603,9 +607,19 @@ export default function EmployeeAdvances() {
         // سلفةٌ نشطة بدأ الخصم فيها: نُظهر «—» بتوضيح — لا نتركها فارغة صامتاً.
         const partiallyDeducted =
           r.status === "ACTIVE" && !D(r.remaining).eq(D(r.amount));
-        if (canDeferLoan || cancellable) {
+        if (canPrintReceipt || canDeferLoan || cancellable) {
           return (
             <div className="flex flex-wrap items-center gap-2">
+              {canPrintReceipt && (
+                <button
+                  type="button"
+                  className="text-xs text-foreground font-medium hover:underline inline-flex items-center gap-1"
+                  title="طباعة سند الصرف"
+                  onClick={() => void printVoucher(Number(r.receiptId))}
+                >
+                  <Printer className="size-3.5" aria-hidden /> طباعة السند
+                </button>
+              )}
               {canDeferLoan && (
                 <button
                   type="button"

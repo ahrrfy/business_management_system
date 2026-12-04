@@ -31,9 +31,7 @@ import {
 } from "../../drizzle/schema";
 import { createAppNotification } from "./appNotificationService";
 import { getVoucher } from "./voucher/queries";
-import { isRolloutOn } from "../config/rolloutFlags";
 import { assertValidImageDataUrl } from "../lib/imageValidation";
-import { planApproval } from "./approval/ownerGate";
 import { logAuditTx } from "./auditService";
 import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
 import {
@@ -1976,15 +1974,11 @@ export async function disburseEmployeeLoan(
         toDbMoney(loanAmount),
         actorAuthority.explicitCaps,
       );
-    const ownerPlan = planApproval({
-      actor: { isOwner: isEffectiveOwner },
-      trigger: "MONEY_OUT",
-    });
     const requiresPendingApproval =
       rail.paymentMethod === "CASH" &&
       rail.cashBucket === "DRAWER" &&
       !isEffectiveOwner &&
-      (!withinCap || (isRolloutOn("ownerOnlyApproval") && !ownerPlan.executeNow));
+      !withinCap;
 
     // حراسة توفر النقد المادي ومنع الصرف من رصيد سالب أو يوم نقد مغلق
     await rail.assertCashOutReadyTx(loanAmount);
@@ -3957,14 +3951,7 @@ export async function approveAndDisburseAdvanceRequest(
         toDbMoney(previewLoanAmount),
         actorAuthority.explicitCaps,
       );
-      const ownerPlan = planApproval({
-        actor: { isOwner: false },
-        trigger: "MONEY_OUT",
-      });
-      if (
-        !withinCap ||
-        (isRolloutOn("ownerOnlyApproval") && !ownerPlan.executeNow)
-      ) {
+      if (!withinCap) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: appErrorMessage({

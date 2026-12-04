@@ -1,3 +1,4 @@
+import { formatArabicMoneyWords } from "@shared/tafqit";
 import { BRAND, CAIRO_FONT, CO, FONT_ORIGIN, esc, logoUrl, openPrintWindow } from "./brand";
 import { D, round2 } from "@/lib/money";
 
@@ -21,6 +22,8 @@ export interface TerminationSettlementPrintInput {
   otherSettlementLabel?: string | null;
   evidenceNote: string;
   remainingAdvanceAtRecognition: string;
+  excessDebtHandling?: string | null;
+  excessDebtWaivedAmount?: string | null;
   total: string;
   paymentMethod: string;
   status: string;
@@ -42,6 +45,7 @@ export function terminationSettlementHtml(
       .minus(D(input.incomeTax))
       .minus(D(input.employeeSocialSecurity)),
   ).toFixed(2);
+  const waivedAmt = round2(D(input.excessDebtWaivedAmount || "0"));
   const rows: Array<[string, string]> = [
     ["إجمالي الأجور المكتسبة حتى آخر يوم", input.earnedGrossWages],
     ["تخفيضات الأجر (تُخصم)", input.wageReductions],
@@ -51,6 +55,9 @@ export function terminationSettlementHtml(
       : []),
     ...(D(input.commissionClawbackRecovery || "0").gt(0)
       ? ([["استرداد العمولات المستردة (يُخصم)", input.commissionClawbackRecovery ?? "0"]] as Array<[string, string]>)
+      : []),
+    ...(waivedAmt.gt(0)
+      ? ([["إعفاء وشطب فائض مديونية الموظف بقرار المالك", waivedAmt.toFixed(2)]] as Array<[string, string]>)
       : []),
     [
       "رصيد السلفة بعد هذه التسوية — لقطة الاعتماد",
@@ -71,9 +78,13 @@ export function terminationSettlementHtml(
         `<tr><td>${esc(label)}</td><td class="num">${esc(amount(value))}</td></tr>`,
     )
     .join("");
-  const fingerprint = input.snapshotHash
-    ? `<div class="hash">بصمة لقطة الاعتماد: ${esc(input.snapshotHash)}</div>`
-    : "";
+  const totalWords = formatArabicMoneyWords(round2(D(input.total || "0")).toFixed(2));
+  const excessDecisionNote =
+    input.excessDebtHandling === "WRITE_OFF_WITH_WAIVER"
+      ? `<div class="note"><b>معالجة فائض الذمة:</b> إعفاء وشطب محاسبي معتمد من المالك بمبلغ ${esc(amount(waivedAmt.toFixed(2)))}.</div>`
+      : input.excessDebtHandling === "KEEP_AS_CLAIMABLE_RECEIVABLE"
+        ? `<div class="note"><b>معالجة فائض الذمة:</b> إبقاء الرصيد المتبقي ذمة مالية قابلة للمطالبة والتحصيل اللاحق.</div>`
+        : "";
   const draft = !input.snapshotHash;
   const documentState = draft
     ? `<div class="draft">مسودة غير معتمدة — لا تصلح سنداً للصرف</div>`
@@ -81,16 +92,19 @@ export function terminationSettlementHtml(
   return `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8">
 <title>بيان تسوية نهاية خدمة #${input.id}</title>${CAIRO_FONT}
 <style>
-*{box-sizing:border-box}body{margin:0;background:${BRAND.page};color:${BRAND.text};font-family:'Cairo',sans-serif;font-size:12px}.page{width:210mm;min-height:297mm;margin:auto;background:#fff;padding:15mm}.head{display:flex;align-items:center;gap:12px;border-bottom:2px solid ${BRAND.green};padding-bottom:9px}.head img{width:48px;height:48px;object-fit:contain}.company{font-size:16px;font-weight:800;color:${BRAND.green}}h1{text-align:center;font-size:19px;margin:16px 0 12px}.draft{border:2px solid #991b1b;color:#991b1b;text-align:center;font-weight:800;padding:6px;margin:0 0 12px}.meta{display:grid;grid-template-columns:1fr 1fr;gap:7px 20px;border:1px solid ${BRAND.border};padding:10px;margin-bottom:12px}.meta b{color:${BRAND.green}}table{width:100%;border-collapse:collapse}th,td{border:1px solid ${BRAND.borderDk};padding:8px}th{background:${BRAND.greenPale}}.num{text-align:left;direction:ltr;font-weight:700}.total td{font-size:14px;font-weight:900;background:${BRAND.orangePale}}.note{margin-top:12px;border:1px solid ${BRAND.border};padding:9px;min-height:42px}.disclosure{margin-top:10px;padding:8px;background:${BRAND.greenPale};border-right:3px solid ${BRAND.green};line-height:1.8}.hash{margin-top:8px;direction:ltr;text-align:left;font:9px monospace;overflow-wrap:anywhere;color:${BRAND.textFaint}}.sign{display:grid;grid-template-columns:1fr 1fr;gap:45px;margin-top:35px}.sign div{border-top:1px solid #222;text-align:center;padding-top:6px}.footer{margin-top:22px;border-top:1px solid ${BRAND.border};padding-top:8px;text-align:center;color:${BRAND.textFaint};font-size:10px}@media print{body{background:#fff}.page{margin:0}@page{size:A4;margin:0}}
+*{box-sizing:border-box}body{margin:0;background:${BRAND.page};color:${BRAND.text};font-family:'Cairo',sans-serif;font-size:12px}.page{width:210mm;min-height:297mm;margin:auto;background:#fff;padding:13mm}.head{display:flex;align-items:center;gap:12px;border-bottom:2px solid ${BRAND.green};padding-bottom:9px}.head img{width:48px;height:48px;object-fit:contain}.company{font-size:16px;font-weight:800;color:${BRAND.green}}h1{text-align:center;font-size:18px;margin:12px 0 10px}.draft{border:2px solid #991b1b;color:#991b1b;text-align:center;font-weight:800;padding:6px;margin:0 0 10px}.meta{display:grid;grid-template-columns:1fr 1fr;gap:6px 20px;border:1px solid ${BRAND.border};padding:9px;margin-bottom:10px}.meta b{color:${BRAND.green}}table{width:100%;border-collapse:collapse}th,td{border:1px solid ${BRAND.borderDk};padding:6px 8px}th{background:${BRAND.greenPale}}.num{text-align:left;direction:ltr;font-weight:700}.total td{font-size:14px;font-weight:900;background:${BRAND.orangePale}}.tafqit{margin-top:8px;padding:7px 10px;border:1px solid ${BRAND.border};font-weight:700;background:#f8fafc}.note{margin-top:8px;border:1px solid ${BRAND.border};padding:8px}.disclosure{margin-top:8px;padding:8px;background:${BRAND.greenPale};border-right:3px solid ${BRAND.green};line-height:1.7}.release{margin-top:10px;padding:9px;border:1px solid ${BRAND.borderDk};background:#fffbeb;line-height:1.8;font-size:11px}.sign{display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:24px;margin-top:28px}.sign div{border-top:1px solid #222;text-align:center;padding-top:6px;font-weight:700}.thumb{margin-top:6px;border:1px dashed #64748b;height:42px;display:flex;align-items:center;justify-content:center;font-size:10px;color:#64748b;font-weight:400}.footer{margin-top:16px;border-top:1px solid ${BRAND.border};padding-top:7px;text-align:center;color:${BRAND.textFaint};font-size:10px}@media print{body{background:#fff}.page{margin:0}@page{size:A4;margin:0}}
 </style></head><body data-auto-print="true" data-print-delay="250"><div class="page">
 <div class="head"><img src="${esc(logoUrl())}" alt=""><div class="company">${esc(CO.name)}<div style="font-size:11px;color:${BRAND.text}">${esc(CO.sub)}</div></div></div>
-<h1>بيان تفكيك تسوية نهاية الخدمة</h1>${documentState}
-<div class="meta"><div><b>رقم الإجراء:</b> ${input.id}</div><div><b>الموظف:</b> ${esc(input.employeeName)}</div><div><b>نوع الإنهاء:</b> ${esc(input.terminationType)}</div><div><b>آخر يوم عمل:</b> ${esc(input.lastDay)}</div><div><b>طريقة الدفع المتوقعة:</b> ${esc(input.paymentMethod)}</div><div><b>الحالة:</b> ${esc(input.status)}</div></div>
-<table><thead><tr><th>${draft ? "التصنيف المُدخل بانتظار الاعتماد" : "التصنيف المعتمد يدوياً"}</th><th>المبلغ</th></tr></thead><tbody>${rowsHtml}<tr class="total"><td>إجمالي التسوية المشتق</td><td class="num">${esc(amount(input.total))}</td></tr></tbody></table>
+<h1>بيان تفكيك ومخالصة تسوية نهاية الخدمة</h1>${documentState}
+<div class="meta"><div><b>رقم الإجراء:</b> ${input.id}</div><div><b>الموظف:</b> ${esc(input.employeeName)}</div><div><b>نوع الإنهاء:</b> ${esc(input.terminationType)}</div><div><b>آخر يوم عمل:</b> ${esc(input.lastDay)}</div><div><b>طريقة الدفع:</b> ${esc(input.paymentMethod)}</div><div><b>الحالة:</b> ${esc(input.status)}</div></div>
+<table><thead><tr><th>${draft ? "التصنيف المُدخل بانتظار الاعتماد" : "التصنيف المعتمد يدوياً"}</th><th>المبلغ</th></tr></thead><tbody>${rowsHtml}<tr class="total"><td>إجمالي التسوية الصافي للمخالصة</td><td class="num">${esc(amount(input.total))}</td></tr></tbody></table>
+<div class="tafqit">المبلغ كتابةً: ${esc(totalWords)}.</div>
 <div class="disclosure">بيان تسوية مُعتمد بإدخال ومراجعة بشرية؛ رصيد السلفة الظاهر لقطة ثابتة وقت الاعتماد لا يتغيّر بسدادٍ لاحق، ويُصرف المبلغ باعتماد مستقل.</div>
+${excessDecisionNote}
 <div class="note"><b>مرجع المراجعة ومصدر القيم:</b> ${esc(input.evidenceNote)}</div>
-<div class="note"><b>السبب / الملاحظات:</b> ${esc(input.reason?.trim() || "—")}</div>${fingerprint}
-<div class="sign"><div>معدّ البيان</div><div>${draft ? "مساحة اعتماد المراجع" : "المراجع / المعتمد"}</div></div><div class="footer">${esc(CO.footerLine)}</div>
+<div class="note"><b>السبب / الملاحظات:</b> ${esc(input.reason?.trim() || "—")}</div>
+<div class="release"><b>إقرار المخالصة الشاملة وإبراء الذمة القانوني:</b> أقرّ أنا الموظف المذكور أعلاه باستلامي كامل حقوقي ومستحقاتي المالية والعمالية وصحة مقاصة السلف والالتزامات المبينة في هذا الكشف حتى تاريخ انتهاء خدمتي، وبذلك أبرئ ذمة الشركة إبراءً شاملاً ونهائياً لا رجعة فيه عن فترة عملي لديها.</div>
+<div class="sign"><div>معدّ البيان / المحاسب</div><div>${draft ? "مساحة اعتماد المراجع" : "المراجع / المدير المفوّض"}</div><div>توقيع وبصمة الموظف المستلم<p class="thumb">مكان البصمة والتوقيع الحي</p></div></div><div class="footer">${esc(CO.footerLine)}</div>
 </div><script src="${FONT_ORIGIN}/vendor/doc-toolbar.js"></script></body></html>`;
 }
 

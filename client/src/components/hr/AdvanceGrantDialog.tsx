@@ -2,24 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { useCatalogPeopleOperationAccess } from "@/lib/catalogPeopleOperationAccess";
 import { Button } from "@/components/ui/button";
 import { AppSelect } from "@/components/ui/AppSelect";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MoneyInput } from "@/components/form/MoneyInput";
-import {
-  createInitialEmployeePaymentRailValue,
-  EmployeePaymentRailFields,
-  isEmployeePaymentRailValid,
-  type EmployeePaymentRailValue,
-} from "@/components/hr/EmployeePaymentRailFields";
+import { createInitialEmployeePaymentRailValue, EmployeePaymentRailFields, isEmployeePaymentRailValid, type EmployeePaymentRailValue } from "@/components/hr/EmployeePaymentRailFields";
 import { iqd } from "@/lib/hr/ui";
 import { notify } from "@/lib/notify";
+import { useSafeHrVoucherPrinter } from "@/lib/printing/triggerHrVoucherPrint";
 import { trpc } from "@/lib/trpc";
 import { D, fmtAr, moneyInput, round2 } from "@/lib/money";
 import { ACTION_LABELS } from "@shared/actionLabels";
@@ -42,8 +32,10 @@ export function AdvanceGrantDialog({
   onDone,
   defaultEmployeeId = null,
   lockedEmployeeId = null,
+  defaultBranchId = null,
 }: AdvanceGrantDialogProps) {
   const { can } = useCatalogPeopleOperationAccess();
+  const printVoucher = useSafeHrVoucherPrinter(can);
   const initialId =
     lockedEmployeeId != null
       ? String(lockedEmployeeId)
@@ -125,8 +117,9 @@ export function AdvanceGrantDialog({
     execMode === "REQUEST_ONLY" || isEmployeePaymentRailValid(rail);
 
   const reqIdRef = useRef<string>(crypto.randomUUID());
+  const effectiveBranchId = selected?.branchId ?? defaultBranchId ?? null;
   const grantM = trpc.payroll.advanceGrant.useMutation({
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
       reqIdRef.current = crypto.randomUUID();
       notify.ok(
         res.status === "DISBURSED"
@@ -142,6 +135,8 @@ export function AdvanceGrantDialog({
       setRail(createInitialEmployeePaymentRailValue(isOwner));
       onClose();
       onDone();
+      const rid = (res as { receiptId?: number | null })?.receiptId;
+      if (res.status === "DISBURSED" && rid) await printVoucher(rid);
     },
     onError: (err) => notify.err(err),
   });
@@ -156,7 +151,7 @@ export function AdvanceGrantDialog({
 
   const canSave =
     !!employeeId &&
-    !!selected?.branchId &&
+    effectiveBranchId != null &&
     amountValid &&
     installmentsValid &&
     singleMonthCapacityReady &&
@@ -346,11 +341,11 @@ export function AdvanceGrantDialog({
           </Button>
           <Button
             onClick={() => {
-              if (!selected?.branchId || !canSave) return;
+              if (effectiveBranchId == null || !canSave) return;
               const immediate = execMode === "REQUEST_AND_DISBURSE";
               grantM.mutate({
-                employeeId: Number(selected.id),
-                branchId: Number(selected.branchId),
+                employeeId: Number(employeeId),
+                branchId: Number(effectiveBranchId),
                 amount: amountValue.toFixed(2),
                 installmentsCount,
                 note: note.trim() || null,
