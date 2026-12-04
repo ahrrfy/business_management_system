@@ -572,4 +572,13 @@ export interface PayrollPreflightReadiness {
   hasBlockers: boolean;
 }
 
+export const PENALTY_TYPE_LABELS: Readonly<Record<string, string>> = {
+  ATTENTION: "لفت نظر",
+  WARNING: "إنذار أولي / نهائي",
+  SALARY_DEDUCTION: "استقطاع من الراتب",
+  SUSPENSION: "إيقاف مؤقت عن العمل",
+  DISMISSAL: "فصل انضباطي (تاريخي)",
+};
+
+
 

@@ -885,6 +885,7 @@ export async function getMonthCloseReadiness(
   const unappliedPenaltyWhere = withBranch(
     and(
       eq(employeePenalties.status, "APPROVED"),
+      sql`${employeePenalties.penaltyType} <> 'SUSPENSION'`,
       sql`${employeePenalties.decisionDate} <= ${to}`,
       sql`(${employeePenalties.deductionAmount} - ${employeePenalties.waivedAmount}) > 0`,
       sql`NOT EXISTS (

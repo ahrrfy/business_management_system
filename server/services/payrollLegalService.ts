@@ -49,6 +49,8 @@ export interface PayrollLegalSettingsView {
   endOfServiceEnabled: boolean;
   /** أيام آخر راتب لكل سنة خدمة (سلسلة). */
   endOfServiceDaysPerYear: string;
+  /** تفعيل السقف القانوني لاستقطاع الجزاءات الإدارية (10% شهرياً و3 أيام للقرار الواحد). افتراضياً معطّل (false = حسم كامل بالشهر نفسه). */
+  enforceTenPercentPenaltyCap: boolean;
   updatedBy: number | null;
   updatedAt: string | null;
 }
@@ -64,6 +66,7 @@ export const PAYROLL_LEGAL_DEFAULTS: PayrollLegalSettingsView = {
   incomeTaxExemption: "0",
   endOfServiceEnabled: false,
   endOfServiceDaysPerYear: "0",
+  enforceTenPercentPenaltyCap: false,
   updatedBy: null,
   updatedAt: null,
 };
@@ -90,6 +93,7 @@ function toView(row: typeof payrollLegalSettings.$inferSelect | undefined): Payr
     incomeTaxExemption: String(row.incomeTaxExemption),
     endOfServiceEnabled: row.endOfServiceEnabled,
     endOfServiceDaysPerYear: String(row.endOfServiceDaysPerYear),
+    enforceTenPercentPenaltyCap: Boolean(row.enforceTenPercentPenaltyCap),
     updatedBy: row.updatedBy ?? null,
     updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
   };
@@ -167,7 +171,10 @@ export function computeProgressiveTax(brackets: IncomeTaxBracket[], taxable: Dec
 }
 
 /** يحسب المكوّنات القانونية لموظف واحد وفق الإعدادات. كل مكوّن معطَّل ⇒ صفر ⇒ صفر أثر. نقيّة وحتمية. */
-export function computeLegalComponents(s: PayrollLegalSettingsView, inp: LegalComputeInputs): LegalComponents {
+export function computeLegalComponents(
+  s: Omit<PayrollLegalSettingsView, "enforceTenPercentPenaltyCap"> & { enforceTenPercentPenaltyCap?: boolean },
+  inp: LegalComputeInputs,
+): LegalComponents {
   const out = ZERO_COMPONENTS();
 
   // ١) الضمان الاجتماعي — على الوعاء المختار (أساسيّ/إجماليّ).
@@ -203,6 +210,7 @@ export interface UpdatePayrollLegalInput {
   incomeTaxExemption: string;
   endOfServiceEnabled: boolean;
   endOfServiceDaysPerYear: string;
+  enforceTenPercentPenaltyCap?: boolean;
 }
 
 export interface UpdatePayrollLegalResult {
@@ -322,6 +330,9 @@ export async function updatePayrollLegalSettings(
         incomeTaxExemption: input.incomeTaxExemption,
         endOfServiceEnabled: input.endOfServiceEnabled,
         endOfServiceDaysPerYear: input.endOfServiceDaysPerYear,
+        enforceTenPercentPenaltyCap:
+          input.enforceTenPercentPenaltyCap ??
+          before.enforceTenPercentPenaltyCap,
         updatedBy: actor.userId,
       })
       .where(eq(payrollLegalSettings.id, 1));

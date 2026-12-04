@@ -17,6 +17,7 @@ import { and, asc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import {
   attendance,
   branches,
+  employeePenalties,
   employees,
   hrAttendancePunches,
   hrAttendanceSettings,
@@ -256,6 +257,7 @@ function isTerminalFoldError(msg: string): boolean {
     msg.includes("منتهي الخدمة") ||
     msg.includes("غير موجود") ||
     msg.includes("سالبة") ||
+    msg.includes("موقوف عن العمل") ||
     // شهرٌ مسيّرُه معتمد/مدفوع (تدقيق ١٧/٨): كان **عابراً** فتبقى البصمة processedAt=NULL
     // بلا وسمٍ ولا سبب — «بالانتظار» صامتةً تضيع فعلياً — ومعها إعادةُ محاولةٍ أبدية كل ١٥ث.
     // نهائيٌّ **موسوم**: المدير يراه ويستأنفه بإلغاء اعتماد المسيّر ثم إعادة الطيّ.
@@ -518,7 +520,15 @@ async function foldOneBatch(): Promise<{ days: number; parked: number; processed
     } catch (e) {
       const note = e instanceof Error ? e.message.slice(0, 200) : "تعذر الطي";
       if (isTerminalFoldError(note)) {
-        // نهائيّ (منتهي خدمة/غير موجود): يوسَم فلا يعيد المحاولة عبثاً.
+        // نهائيّ (منتهي خدمة/غير موجود/موقوف عن العمل): يوسَم فلا يعيد المحاولة عبثاً.
+        if (note.includes("موقوف عن العمل")) {
+          await cleanupGhostFingerprintDayTx({
+            employeeId: g.employeeId,
+            date: g.date,
+            punchIds: [],
+            parkIfLocked: false,
+          }).catch(() => undefined);
+        }
         if (g.ids.length > 0) {
           await db
             .update(hrAttendancePunches)
@@ -756,6 +766,47 @@ export async function refoldMonthFingerprintAttendance(
 
   for (const g of sortedGroups) {
     if (manualKeys.has(`${g.employeeId}|${g.date}`)) continue;
+
+    const [activeSuspension] = await db
+      .select({
+        id: employeePenalties.id,
+        decisionNumber: employeePenalties.decisionNumber,
+      })
+      .from(employeePenalties)
+      .where(
+        and(
+          eq(employeePenalties.employeeId, g.employeeId),
+          eq(employeePenalties.penaltyType, "SUSPENSION"),
+          inArray(employeePenalties.status, ["APPROVED", "APPLIED"]),
+          sql`${employeePenalties.suspensionFrom} <= ${g.date}`,
+          sql`${employeePenalties.suspensionTo} >= ${g.date}`,
+        ),
+      )
+      .limit(1);
+    if (activeSuspension) {
+      const outcome = await cleanupGhostFingerprintDayTx({
+        employeeId: g.employeeId,
+        date: g.date,
+        punchIds: [],
+        parkIfLocked: false,
+      }).catch(() => "locked" as const);
+      if (outcome === "cleaned") {
+        cleanedGhostDays++;
+      }
+      if (g.ids.length > 0) {
+        await db
+          .update(hrAttendancePunches)
+          .set({
+            processedAt: sql`CURRENT_TIMESTAMP`,
+            processNote: `موقوف عن العمل بقرار ${activeSuspension.decisionNumber}`.slice(
+              0,
+              200,
+            ),
+          })
+          .where(inArray(hrAttendancePunches.id, g.ids));
+      }
+      continue;
+    }
 
     const times = await punchTimesOf(g.employeeId, g.date);
     if (times.length === 0) continue;

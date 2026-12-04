@@ -18,7 +18,13 @@ import {
   stripAttendanceSystemTags,
   type AttendanceSessionInput,
 } from "@shared/attendanceHours";
-import { attendance, employees, hrAttendanceSettings, payrollRuns } from "../../drizzle/schema";
+import {
+  attendance,
+  employeePenalties,
+  employees,
+  hrAttendanceSettings,
+  payrollRuns,
+} from "../../drizzle/schema";
 import { escLike } from "../lib/sqlLike";
 import { canCrossBranches } from "../lib/branchAuthority";
 import { logger } from "../logger";
@@ -1132,6 +1138,38 @@ export async function recordAttendance(input: RecordAttendanceInput) {
 
     let status = input.status ?? "PRESENT";
     const isPaidInitial = status === "PRESENT" || status === "LATE";
+    if (isPaidInitial) {
+      const [activeSuspension] = await tx
+        .select({
+          id: employeePenalties.id,
+          decisionNumber: employeePenalties.decisionNumber,
+          suspensionFrom: employeePenalties.suspensionFrom,
+          suspensionTo: employeePenalties.suspensionTo,
+        })
+        .from(employeePenalties)
+        .where(
+          and(
+            eq(employeePenalties.employeeId, input.employeeId),
+            eq(employeePenalties.penaltyType, "SUSPENSION"),
+            inArray(employeePenalties.status, ["APPROVED", "APPLIED"]),
+            sql`${employeePenalties.suspensionFrom} <= ${input.attendanceDate}`,
+            sql`${employeePenalties.suspensionTo} >= ${input.attendanceDate}`,
+          ),
+        )
+        .for("share")
+        .limit(1);
+      if (activeSuspension) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يمكن تسجيل حضور لموظف موقوف عن العمل",
+            why: `الموظف خاضع لقرار إيقاف مؤقت معتمد (#${activeSuspension.decisionNumber}) للفترة من ${activeSuspension.suspensionFrom} إلى ${activeSuspension.suspensionTo}`,
+            doThis:
+              "انتظر انتهاء فترة الإيقاف أو ألغِ قرار الإيقاف رسمياً قبل تسجيل الحضور",
+          }),
+        });
+      }
+    }
     const sessionsSummary =
       input.sessions && input.sessions.length > 0 ? computeSessionsSummary(input.sessions) : null;
     if (isPaidInitial && sessionsSummary?.violation) {

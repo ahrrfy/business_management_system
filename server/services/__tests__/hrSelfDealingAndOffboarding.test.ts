@@ -471,6 +471,7 @@ describe("Task 4 — Self-Dealing, Strict Owner Maker-Checker, Custody Waiver, V
           reason: "تأخير متكرر",
           deductionDays: 1,
           deductionAmount: "40000.00",
+          autoApprove: false,
         },
       );
       await expect(
@@ -486,6 +487,7 @@ describe("Task 4 — Self-Dealing, Strict Owner Maker-Checker, Custody Waiver, V
         reason: "مخالفة إدارية",
         deductionDays: 1,
         deductionAmount: "50000.00",
+        autoApprove: false,
       });
       const approvedByOwner = await approveEmployeePenalty(
         OWNER,
@@ -1317,6 +1319,7 @@ describe("Task 4 — Self-Dealing, Strict Owner Maker-Checker, Custody Waiver, V
         reason: "اختبار تقرير الاعتماد الذاتي",
         deductionDays: 1,
         deductionAmount: "55000.00",
+        autoApprove: false,
       });
       await approveEmployeePenalty(OWNER, pen.id);
 

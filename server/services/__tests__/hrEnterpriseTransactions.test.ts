@@ -465,6 +465,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         reason: "إنذار أولي بسبب التأخر",
         deductionDays: 2,
         deductionAmount: 50000,
+        autoApprove: false,
       });
 
       const [p] = await db.select().from(s.employeePenalties).where(eq(s.employeePenalties.id, res.id));
@@ -485,6 +486,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         decisionDate: "2026-06-01",
         reason: "خصم يومين بسبب غياب غير مبرر",
         deductionDays: 2,
+        autoApprove: false,
       });
 
       const [p] = await db.select().from(s.employeePenalties).where(eq(s.employeePenalties.id, res.id));
@@ -494,18 +496,30 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
     });
 
     it("createPenalty:art139_legal_ceiling rejects deductions exceeding 3 days (Iraqi Labor Law)", async () => {
-      await seedEmp({ employeeId: 9202 });
+      const { db } = await seedEmp({ employeeId: 9202 });
+      await db
+        .insert(s.payrollLegalSettings)
+        .values({ id: 1, enforceTenPercentPenaltyCap: true })
+        .onDuplicateKeyUpdate({ set: { enforceTenPercentPenaltyCap: true } });
       const actor = { userId: 1, role: "admin", branchId: 101 } as any;
-      await expect(
-        createEmployeePenalty(actor, {
-          employeeId: 9202,
-          penaltyType: "SALARY_DEDUCTION",
-          decisionNumber: "PEN-ILLEGAL",
-          decisionDate: "2026-06-01",
-          reason: "خصم 4 أيام غير قانوني",
-          deductionDays: 4,
-        }),
-      ).rejects.toThrow();
+      try {
+        await expect(
+          createEmployeePenalty(actor, {
+            employeeId: 9202,
+            penaltyType: "SALARY_DEDUCTION",
+            decisionNumber: "PEN-ILLEGAL",
+            decisionDate: "2026-06-01",
+            reason: "خصم 4 أيام غير قانوني",
+            deductionDays: 4,
+            autoApprove: false,
+          }),
+        ).rejects.toThrow();
+      } finally {
+        await db
+          .update(s.payrollLegalSettings)
+          .set({ enforceTenPercentPenaltyCap: false })
+          .where(eq(s.payrollLegalSettings.id, 1));
+      }
     });
 
     it("createPenalty:employee_not_found throws NOT_FOUND for non-existent employee", async () => {
@@ -517,6 +531,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
           decisionNumber: "PEN-NONE",
           decisionDate: "2026-06-01",
           reason: "تجربة",
+          autoApprove: false,
         }),
       ).rejects.toThrow();
     });
@@ -531,6 +546,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         decisionNumber: "PEN-APP-1",
         decisionDate: "2026-06-01",
         reason: "لفت نظر رسمي",
+        autoApprove: false,
       });
 
       const approved = await approveEmployeePenalty(admin, res.id);
@@ -551,6 +567,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         decisionNumber: "PEN-MK-1",
         decisionDate: "2026-06-01",
         reason: "مخالفة انضباطية",
+        autoApprove: false,
       });
 
       await expect(approveEmployeePenalty(creator, res.id)).rejects.toThrow();
@@ -565,6 +582,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         decisionNumber: "PEN-NON-OWNER-1",
         decisionDate: "2026-06-01",
         reason: "إنذار من أدمن غير مالك",
+        autoApprove: false,
       });
       await expect(approveEmployeePenalty(nonOwnerAdmin, blocked.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
 
@@ -575,6 +593,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         decisionNumber: "PEN-ADM-1",
         decisionDate: "2026-06-01",
         reason: "إنذار إداري معتمد",
+        autoApprove: false,
       });
 
       const approved = await approveEmployeePenalty(owner, res.id);
@@ -590,6 +609,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         decisionNumber: "PEN-DBL-1",
         decisionDate: "2026-06-01",
         reason: "لفت نظر",
+        autoApprove: false,
       });
       await approveEmployeePenalty(admin, res.id);
 
@@ -606,6 +626,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         decisionNumber: "PEN-CAN-1",
         decisionDate: "2026-06-01",
         reason: "قرار صادر بحاجة للإلغاء",
+        autoApprove: false,
       });
 
       const cancelled = await cancelEmployeePenalty(admin, res.id, "إلغاء لثبوت براءة الموظف");
@@ -627,6 +648,7 @@ describe("HR Enterprise Transactions — Atomic Logic & Legal Compliance", () =>
         decisionDate: "2026-06-01",
         reason: "خصم مطبق",
         deductionDays: 1,
+        autoApprove: false,
       });
       await approveEmployeePenalty(admin, res.id);
 

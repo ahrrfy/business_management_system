@@ -108,15 +108,24 @@ export const hrEnterpriseRouter = router({
       .input(
         z.object({
           employeeId: z.number().int().positive(),
-          penaltyType: z.enum(["ATTENTION", "WARNING", "SALARY_DEDUCTION", "SUSPENSION", "DISMISSAL"]),
-          decisionNumber: z.string().trim().min(1).max(100),
+          penaltyType: z.enum(["ATTENTION", "WARNING", "SALARY_DEDUCTION", "SUSPENSION"]),
+          decisionNumber: z.string().trim().max(100).nullish(),
           decisionDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
           reason: z.string().trim().min(1),
-          deductionDays: z.number().min(0).max(3).optional(),
+          deductionDays: z.number().min(0).max(31).optional(),
           deductionAmount: nonNegMoneyString.optional(),
+          suspensionFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+          suspensionTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+          autoApprove: z.boolean().optional(),
+          clientRequestId: z.string().trim().min(4).max(100).nullish(),
         }),
       )
-      .mutation(({ input, ctx }) => penaltySvc.createEmployeePenalty(toActor(ctx), input)),
+      .mutation(({ input, ctx }) =>
+        penaltySvc.createEmployeePenalty(toActor(ctx), {
+          ...input,
+          autoApprove: input.autoApprove ?? true,
+        }),
+      ),
 
     approve: hrWrite
       .input(z.object({ id: z.number().int().positive() }))
@@ -125,6 +134,18 @@ export const hrEnterpriseRouter = router({
     cancel: hrWrite
       .input(z.object({ id: z.number().int().positive(), reason: z.string().trim().min(1) }))
       .mutation(({ input, ctx }) => penaltySvc.cancelEmployeePenalty(toActor(ctx), input.id, input.reason)),
+
+    waiveRemaining: ownerHrWrite
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          amount: positiveMoneyString.nullish(),
+          reason: z.string().trim().min(5).max(255),
+        }),
+      )
+      .mutation(({ input, ctx }) =>
+        penaltySvc.waiveRemainingPenalty(toActor(ctx), input),
+      ),
   }),
 
   // —— عقود العمل ومتابعة فترة التجربة ——

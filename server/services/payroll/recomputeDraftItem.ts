@@ -9,25 +9,29 @@ import {
   employeePenalties,
   employees,
   employeeSpotBonuses,
+  hrAttendanceSettings,
+  leaveRequests,
   payrollItems,
-  payrollLegalSettings,
   payrollObligations,
   payrollPenaltyAllocations,
   payrollRuns,
 } from "../../../drizzle/schema";
 import type { Tx } from "../../db";
 import { computeDueAdvanceAmountForPeriod } from "../advances/advancesService";
+import { hoursForDay, type WorkSchedule } from "../hr/attendancePay";
 import { money, round2, toDbMoney, type DecimalInput } from "../money";
 import {
   computeLegalComponents,
   getPayrollLegalSettings,
 } from "../payrollLegalService";
 import {
-  capPenaltyDeduction,
+  computeEmployeePenaltyDailyRate,
   computeNet,
   effectivePayrollItemGross,
+  expandSpans,
   periodAccrualDate,
   recomputeRunTotals,
+  resolvePenaltyDeductionCap,
 } from "./helpers";
 import { buildPayrollLegalPolicyEvidence } from "./legalSnapshot";
 import {
@@ -168,30 +172,56 @@ async function lockAndReadPenaltySourcesForDraftItemTx(
 ): Promise<{
   sources: PenaltySource[];
   previouslyAllocatedOnItem: Decimal;
+  hasAnySuspensionRecord: boolean;
+  activeSuspensionSpans: Array<{ from: string; to: string }>;
 }> {
+  const periodStart = `${period}-01`;
+  const periodEnd = periodAccrualDate(period);
   // Step 7 strict lock order: employeePenalties (ORDER BY id ASC) -> payrollPenaltyAllocations (ORDER BY id ASC)
-  const rawPenalties = await tx
+  const allPenalties = await tx
     .select({
       id: employeePenalties.id,
       employeeId: employeePenalties.employeeId,
+      penaltyType: employeePenalties.penaltyType,
       decisionNumber: employeePenalties.decisionNumber,
       decisionDate: employeePenalties.decisionDate,
       deductionAmount: employeePenalties.deductionAmount,
       waivedAmount: employeePenalties.waivedAmount,
+      suspensionFrom: employeePenalties.suspensionFrom,
+      suspensionTo: employeePenalties.suspensionTo,
       status: employeePenalties.status,
       payrollRunId: employeePenalties.payrollRunId,
     })
     .from(employeePenalties)
-    .where(
-      and(
-        eq(employeePenalties.employeeId, employeeId),
-        inArray(employeePenalties.status, ["APPROVED", "APPLIED"]),
-        sql`${employeePenalties.deductionAmount} > 0`,
-        sql`DATE_FORMAT(${employeePenalties.decisionDate}, '%Y-%m') <= ${period}`,
-      ),
-    )
+    .where(eq(employeePenalties.employeeId, employeeId))
     .orderBy(asc(employeePenalties.id))
     .for("update");
+
+  const hasAnySuspensionRecord = allPenalties.some(
+    (p) => p.penaltyType === "SUSPENSION",
+  );
+  const activeSuspensionSpans = allPenalties
+    .filter(
+      (p) =>
+        p.penaltyType === "SUSPENSION" &&
+        (p.status === "APPROVED" || p.status === "APPLIED") &&
+        p.suspensionFrom != null &&
+        p.suspensionTo != null &&
+        String(p.suspensionFrom).slice(0, 10) <= periodEnd &&
+        String(p.suspensionTo).slice(0, 10) >= periodStart,
+    )
+    .map((p) => ({
+      from: String(p.suspensionFrom).slice(0, 10),
+      to: String(p.suspensionTo).slice(0, 10),
+    }));
+
+  const rawPenalties = allPenalties.filter(
+    (p) =>
+      p.penaltyType !== "SUSPENSION" &&
+      (p.status === "APPROVED" || p.status === "APPLIED") &&
+      money(p.deductionAmount).gt(0) &&
+      String(p.decisionDate).slice(0, 7) <= period,
+  );
 
   const existingItemAllocations = await tx
     .select({
@@ -211,7 +241,12 @@ async function lockAndReadPenaltySourcesForDraftItemTx(
   );
 
   if (rawPenalties.length === 0) {
-    return { sources: [], previouslyAllocatedOnItem };
+    return {
+      sources: [],
+      previouslyAllocatedOnItem,
+      hasAnySuspensionRecord,
+      activeSuspensionSpans,
+    };
   }
 
   const penaltyIds = rawPenalties.map((p) => Number(p.id));
@@ -345,7 +380,12 @@ async function lockAndReadPenaltySourcesForDraftItemTx(
     });
   }
 
-  return { sources, previouslyAllocatedOnItem };
+  return {
+    sources,
+    previouslyAllocatedOnItem,
+    hasAnySuspensionRecord,
+    activeSuspensionSpans,
+  };
 }
 
 /**
@@ -371,6 +411,11 @@ export async function recomputeDraftPayrollItemTx(
       id: employees.id,
       branchId: employees.branchId,
       payType: employees.payType,
+      salary: employees.salary,
+      allowances: employees.allowances,
+      dayRates: employees.dayRates,
+      workSchedule: employees.workSchedule,
+      attendanceExempt: employees.attendanceExempt,
       hireDate: employees.hireDate,
       terminationDate: employees.terminationDate,
       employmentStatus: employees.employmentStatus,
@@ -383,20 +428,18 @@ export async function recomputeDraftPayrollItemTx(
     return { updated: false, items: [] };
   }
 
-  // Step 5: Read payrollLegalSettings (plain read — avoids locking conflict with approvePayrollAccrualTx)
+  // Step 5: Read payrollLegalSettings + hrAttendanceSettings (plain read — avoids locking conflict with approvePayrollAccrualTx)
   const legalSettings = await getPayrollLegalSettings(tx);
   const currentLegalEvidence = buildPayrollLegalPolicyEvidence(legalSettings);
-  const [rawLegalRow] = await tx
-    .select({
-      enforceTenPercentPenaltyCap:
-        payrollLegalSettings.enforceTenPercentPenaltyCap,
-    })
-    .from(payrollLegalSettings)
-    .where(eq(payrollLegalSettings.id, 1))
-    .limit(1);
   const enforceTenPercentPenaltyCap = Boolean(
-    rawLegalRow?.enforceTenPercentPenaltyCap ?? false,
+    legalSettings.enforceTenPercentPenaltyCap,
   );
+  const [attSettingsRow] = await tx
+    .select({ attendancePayEnabled: hrAttendanceSettings.attendancePayEnabled })
+    .from(hrAttendanceSettings)
+    .where(eq(hrAttendanceSettings.id, 1))
+    .limit(1);
+  const attendancePayOn = Boolean(attSettingsRow?.attendancePayEnabled);
 
   // Step 6: payrollRuns(id ASC) FOR UPDATE -> ALL payrollItems(runId ASC, id ASC) FOR UPDATE
   const candidateRows = await tx
@@ -696,14 +739,18 @@ export async function recomputeDraftPayrollItemTx(
     }
 
     // Step 7.3 & 7.4: employeePenalties -> payrollPenaltyAllocations (ORDER BY id ASC)
-    const { sources: penaltySources, previouslyAllocatedOnItem } =
-      await lockAndReadPenaltySourcesForDraftItemTx(
-        tx,
-        employeeId,
-        runId,
-        itemId,
-        period,
-      );
+    const {
+      sources: penaltySources,
+      previouslyAllocatedOnItem,
+      hasAnySuspensionRecord,
+      activeSuspensionSpans,
+    } = await lockAndReadPenaltySourcesForDraftItemTx(
+      tx,
+      employeeId,
+      runId,
+      itemId,
+      period,
+    );
 
     // Step 7.5 & 7.6: employeeLoanRequests -> employeeAdvances (ORDER BY id ASC)
     await tx
@@ -746,9 +793,87 @@ export async function recomputeDraftPayrollItemTx(
     const commission = round2(money(item.commission));
     const grossEarned = round2(effectiveGross.plus(overtime).plus(commission));
 
+    const monthly = item.payType === "monthly";
+    const isZeroBaseTerminated =
+      money(item.gross).isZero() &&
+      (emp.employmentStatus === "terminated" ||
+        (emp.terminationDate != null &&
+          String(emp.terminationDate).slice(0, 7) <= period));
+    const onAttendancePath =
+      monthly && attendancePayOn && !emp.attendanceExempt && !isZeroBaseTerminated;
+
     // ── Level 0: Non-earned wage reductions (before statutory tax/SS) ──
     const leaveDeduction = round2(money(item.leaveDeduction));
-    const suspensionDeduction = round2(money(item.suspensionDeduction));
+    const priorSuspensionDeduction = round2(money(item.suspensionDeduction));
+    let suspensionDeduction = priorSuspensionDeduction;
+    if (
+      snapshotVersion >= 3 &&
+      monthly &&
+      !isZeroBaseTerminated &&
+      !onAttendancePath &&
+      hasAnySuspensionRecord
+    ) {
+      const periodStart = `${period}-01`;
+      const periodEnd = periodAccrualDate(period);
+      const empHireStr = emp.hireDate ? String(emp.hireDate).slice(0, 10) : null;
+      const empTermStr = emp.terminationDate
+        ? String(emp.terminationDate).slice(0, 10)
+        : null;
+      const employmentStart =
+        empHireStr && empHireStr > periodStart ? empHireStr : periodStart;
+      const employmentEnd =
+        empTermStr && empTermStr < periodEnd ? empTermStr : periodEnd;
+      if (activeSuspensionSpans.length === 0 || employmentEnd < employmentStart) {
+        suspensionDeduction = ZERO;
+      } else {
+        const leaveRows = await tx
+          .select({
+            fromDate: leaveRequests.fromDate,
+            toDate: leaveRequests.toDate,
+          })
+          .from(leaveRequests)
+          .where(
+            and(
+              eq(leaveRequests.employeeId, employeeId),
+              eq(leaveRequests.paid, false),
+              eq(leaveRequests.status, "approved"),
+              sql`${leaveRequests.fromDate} <= ${periodEnd} AND ${leaveRequests.toDate} >= ${periodStart}`,
+            ),
+          );
+        const unpaidLeaveSet = expandSpans(
+          leaveRows.map((lr) => ({
+            from: String(lr.fromDate).slice(0, 10),
+            to: String(lr.toDate).slice(0, 10),
+          })),
+          employmentStart,
+          employmentEnd,
+        );
+        const empSchedule =
+          emp.workSchedule && typeof emp.workSchedule === "object"
+            ? (emp.workSchedule as WorkSchedule)
+            : null;
+        const netSuspDays = Array.from(
+          expandSpans(activeSuspensionSpans, employmentStart, employmentEnd),
+        ).filter(
+          (ymd) =>
+            !unpaidLeaveSet.has(ymd) &&
+            (!empSchedule || hoursForDay(empSchedule, ymd).gt(0)),
+        ).length;
+        const suspDailyRate = computeEmployeePenaltyDailyRate(emp, periodStart);
+        const remainingGrossAfterLeave = Decimal.max(
+          0,
+          round2(money(item.gross).minus(leaveDeduction)),
+        );
+        suspensionDeduction =
+          netSuspDays > 0
+            ? Decimal.min(
+                remainingGrossAfterLeave,
+                round2(suspDailyRate.times(netSuspDays)),
+              )
+            : ZERO;
+      }
+    }
+
     const priorNonPenaltyWageReduction = Decimal.max(
       0,
       round2(money(item.wageReduction).minus(previouslyAllocatedOnItem)),
@@ -761,7 +886,7 @@ export async function recomputeDraftPayrollItemTx(
             round2(
               priorNonPenaltyWageReduction
                 .minus(leaveDeduction)
-                .minus(suspensionDeduction),
+                .minus(priorSuspensionDeduction),
             ),
           );
     const level0WageReduction = Decimal.min(
@@ -777,12 +902,6 @@ export async function recomputeDraftPayrollItemTx(
       level0WageReduction.eq(priorNonPenaltyWageReduction) &&
       run.legalPolicyHash != null &&
       run.legalPolicyHash === currentLegalEvidence.hash;
-    const monthly = item.payType === "monthly";
-    const isZeroBaseTerminated =
-      money(item.gross).isZero() &&
-      (emp.employmentStatus === "terminated" ||
-        (emp.terminationDate != null &&
-          String(emp.terminationDate).slice(0, 7) <= period));
     const basicForLegal = monthly
       ? Decimal.max(0, round2(money(item.gross).minus(money(item.allowances))))
       : round2(money(item.gross));
@@ -864,12 +983,12 @@ export async function recomputeDraftPayrollItemTx(
     const rawPenaltyTotal = round2(
       penaltySources.reduce((sum, src) => sum.plus(src.remaining), ZERO),
     );
-    const penaltyCap = enforceTenPercentPenaltyCap
-      ? Decimal.min(
-          remainingWage,
-          capPenaltyDeduction(absorbableWage, rawPenaltyTotal),
-        )
-      : remainingWage;
+    const penaltyCap = resolvePenaltyDeductionCap({
+      remainingWage,
+      absorbableWage,
+      rawPenalty: rawPenaltyTotal,
+      enforceTenPercentPenaltyCap,
+    });
     const penaltyPlan = allocatePenaltyCap(penaltySources, penaltyCap);
     const level4Penalty = round2(
       penaltyPlan.reduce((sum, entry) => sum.plus(entry.amount), ZERO),
@@ -917,7 +1036,12 @@ export async function recomputeDraftPayrollItemTx(
     await tx
       .update(payrollItems)
       .set({
-        ...(snapshotVersion >= 3 ? { spotBonus: toDbMoney(spotBonus) } : {}),
+        ...(snapshotVersion >= 3
+          ? {
+              spotBonus: toDbMoney(spotBonus),
+              suspensionDeduction: toDbMoney(suspensionDeduction),
+            }
+          : {}),
         penaltySnapshotComplete: true,
         wageReduction: toDbMoney(storedWageReduction),
         advanceDeduction: toDbMoney(totalAdvanceDeduction),

@@ -289,6 +289,7 @@ export async function getEmployeeClearance(
       and(
         eq(employeePenalties.employeeId, employeeId),
         eq(employeePenalties.status, "APPROVED"),
+        sql`${employeePenalties.penaltyType} <> 'SUSPENSION'`,
         gt(employeePenalties.deductionAmount, "0"),
       ),
     );

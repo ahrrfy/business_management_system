@@ -735,6 +735,7 @@ export const payrollRouter = router({
         incomeTaxExemption: nonNegMoneyString,
         endOfServiceEnabled: z.boolean(),
         endOfServiceDaysPerYear: z.string().trim().regex(/^\d+(\.\d{1,2})?$/, "عدد أيام غير صالح"),
+        enforceTenPercentPenaltyCap: z.boolean().optional(),
       }),
     )
     .mutation(async ({ input, ctx }) => {
@@ -752,6 +753,7 @@ export const payrollRouter = router({
           socialSecurityEnabled: before.socialSecurityEnabled,
           incomeTaxEnabled: before.incomeTaxEnabled,
           endOfServiceEnabled: before.endOfServiceEnabled,
+          enforceTenPercentPenaltyCap: before.enforceTenPercentPenaltyCap,
         },
         newValue: {
           socialSecurityEnabled: after.socialSecurityEnabled,
@@ -763,6 +765,7 @@ export const payrollRouter = router({
           incomeTaxExemption: after.incomeTaxExemption,
           endOfServiceEnabled: after.endOfServiceEnabled,
           endOfServiceDaysPerYear: after.endOfServiceDaysPerYear,
+          enforceTenPercentPenaltyCap: after.enforceTenPercentPenaltyCap,
         },
       });
       return after;

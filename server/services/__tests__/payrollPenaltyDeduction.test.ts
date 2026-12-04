@@ -34,6 +34,7 @@ const TABLES = [
   "payrollObligations",
   "payrollItems",
   "payrollRuns",
+  "payrollLegalSettings",
   "attendance",
   "leaveRequests",
   "employeePenalties",
@@ -313,7 +314,7 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
       });
       const actor = { userId: 1, role: "admin", branchId: 1 };
       const ownerApprover = { userId: 2, role: "manager", branchId: 1, isOwner: true };
-      for (const penaltyType of ["ATTENTION", "WARNING", "SUSPENSION", "DISMISSAL"] as const) {
+      for (const penaltyType of ["ATTENTION", "WARNING"] as const) {
         const penalty = await createEmployeePenalty(actor, {
           employeeId: employee.id,
           penaltyType,
@@ -322,11 +323,12 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
           reason: "قرار انضباطي لا يغير استحقاق الراتب",
           deductionDays: 1,
           deductionAmount: "50000.00",
+          autoApprove: false,
         });
         await expect(approveEmployeePenalty(ownerApprover, penalty.id)).resolves.toMatchObject({ status: "APPROVED" });
       }
       const rows = await db().select().from(s.employeePenalties);
-      expect(rows).toHaveLength(4);
+      expect(rows).toHaveLength(2);
       expect(rows.every(row => row.status === "APPROVED" && row.deductionAmount === "0.00")).toBe(true);
       const [run] = await db().select().from(s.payrollRuns).where(eq(s.payrollRuns.id, 1000));
       expect(run.status).toBe(status);
@@ -354,6 +356,7 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
         decisionDate: "2026-06-15",
         reason: "استقطاع مالي لم تلتقطه لقطة المسير",
         deductionAmount: "50000.00",
+        autoApprove: false,
       });
       await db().insert(s.payrollRuns).values({
         id: 1000, period: "2026-06", status, createdBy: 1,
@@ -388,6 +391,7 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
       decisionDate: "2026-06-15",
       reason: originalReason,
       deductionAmount: "50000.00",
+      autoApprove: false,
     });
 
     const barrier = pauseNextEmployeeForUpdate();
@@ -459,6 +463,7 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
       decisionDate: "2026-07-15",
       reason: "استقطاع لا يجوز إلغاؤه فوق مصدر مشغول",
       deductionAmount: "50000.00",
+      autoApprove: false,
     });
     const [runResult] = await db().insert(s.payrollRuns).values({
       period: "2026-07",
@@ -594,6 +599,7 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
   });
 
   it("caps penalties using the current 10% policy and preserves the unpaid remainder", async () => {
+    await db().insert(s.payrollLegalSettings).values({ id: 1, enforceTenPercentPenaltyCap: true });
     const emp = await createEmployee({
       firstName: "حيدر",
       lastName: "الكرخي",
@@ -652,6 +658,7 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
   });
 
   it("guarantees net salary is never negative even when raw penalty exceeds total salary", async () => {
+    await db().insert(s.payrollLegalSettings).values({ id: 1, enforceTenPercentPenaltyCap: true });
     const emp = await createEmployee({
       firstName: "سلمان",
       lastName: "النجفي",
@@ -699,6 +706,7 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
   });
 
   it("correctly aggregates multiple penalties for the same employee and enforces the 10% cap on total", async () => {
+    await db().insert(s.payrollLegalSettings).values({ id: 1, enforceTenPercentPenaltyCap: true });
     const emp = await createEmployee({
       firstName: "كرار",
       lastName: "العامري",
@@ -769,6 +777,7 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
   });
 
   it("integrates penalties with unpaid leave deductions and advances without collision", async () => {
+    await db().insert(s.payrollLegalSettings).values({ id: 1, enforceTenPercentPenaltyCap: true });
     const emp = await createEmployee({
       firstName: "يوسف",
       lastName: "السعدي",

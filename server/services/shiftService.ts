@@ -1,13 +1,14 @@
 import { TRPCError } from "@trpc/server";
 import { hasCashVariance } from "@shared/cashDailyReconciliation";
 import { appErrorMessage } from "@shared/errors";
-import { and, desc, eq, gt, inArray, isNull, like, notExists, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, like, ne, notExists, notInArray, or, sql } from "drizzle-orm";
 import {
   accountingEntries,
   accrualObligationEvents,
   accrualObligations,
   digitalSaleIntents,
   employeeAdvances,
+  employeePenalties,
   employees,
   expenses,
   invoices,
@@ -45,7 +46,7 @@ import {
   type ProvenanceSubItem,
   computeProvenanceReconciliation,
 } from "@shared/financialProvenance";
-import { utcTodayStart } from "./businessDay";
+import { baghdadToday, utcTodayStart } from "./businessDay";
 import { assertPeriodOpen } from "./periodLockService";
 import { lockBranchMonthCloseGate } from "./reports/monthCloseGate";
 import {
@@ -118,6 +119,57 @@ export async function openShift(
       cashBucket: "TREASURY",
       shiftId: null,
     });
+
+    // حارس الإيقاف الانضباطي عن العمل (IL-01): الموظف الموقوف بقرار معتمد يغطي اليوم لا يفتح وردية كاشير.
+    const todayYmd = baghdadToday();
+    const linkedActiveEmps = await tx
+      .select({ id: employees.id })
+      .from(employees)
+      .where(
+        and(
+          eq(employees.userId, actor.userId),
+          eq(employees.isActive, true),
+          ne(employees.employmentStatus, "terminated"),
+        ),
+      )
+      .orderBy(asc(employees.id))
+      .for("share");
+    if (linkedActiveEmps.length > 0) {
+      const [activeSuspension] = await tx
+        .select({
+          id: employeePenalties.id,
+          decisionNumber: employeePenalties.decisionNumber,
+          suspensionFrom: employeePenalties.suspensionFrom,
+          suspensionTo: employeePenalties.suspensionTo,
+        })
+        .from(employeePenalties)
+        .where(
+          and(
+            inArray(
+              employeePenalties.employeeId,
+              linkedActiveEmps.map((e) => Number(e.id)),
+            ),
+            eq(employeePenalties.penaltyType, "SUSPENSION"),
+            inArray(employeePenalties.status, ["APPROVED", "APPLIED"]),
+            sql`${employeePenalties.suspensionFrom} <= ${todayYmd}`,
+            sql`${employeePenalties.suspensionTo} >= ${todayYmd}`,
+          ),
+        )
+        .orderBy(asc(employeePenalties.id))
+        .for("share")
+        .limit(1);
+      if (activeSuspension) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: appErrorMessage({
+            what: "لا يمكن فتح وردية كاشير أثناء فترة الإيقاف عن العمل",
+            why: `ملفك الوظيفي خاضع لقرار إيقاف مؤقت معتمد (#${activeSuspension.decisionNumber}) من ${activeSuspension.suspensionFrom} إلى ${activeSuspension.suspensionTo}`,
+            doThis:
+              "سلّم العمل للمسؤول المخوّل ولا يمكن فتح وردية حتى انتهاء فترة الإيقاف أو إلغاء القرار رسمياً",
+          }),
+        });
+      }
+    }
     // ترتيب الأقفال الحاكم هو مصدر النقد ثم المستند. إدراج الوردية أولاً يأخذ قفل FK مشتركاً
     // على الفرع، فتستطيع معاملتا فتح متزامنتان أن تتعطلا كلتاهما عند محاولة ترقيته إلى X.
     // لذلك نتحقق من تمويل الخزينة ونقفل حسابها قبل إنشاء صف الوردية نفسه.

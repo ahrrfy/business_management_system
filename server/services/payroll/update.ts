@@ -1,15 +1,24 @@
 // تحرير بند مسيّر رواتب — يعمل فقط أثناء الحالة draft؛ يعيد حساب صافي البند ومجاميع المسيّر.
 import { TRPCError } from "@trpc/server";
+import Decimal from "decimal.js";
 import { and, eq } from "drizzle-orm";
 import { appErrorMessage } from "@shared/errors";
-import { employeePenalties, payrollItems, payrollPenaltyAllocations, payrollRuns } from "../../../drizzle/schema";
+import {
+  employeeAdvances,
+  employeePenalties,
+  payrollItems,
+  payrollPenaltyAllocations,
+  payrollRuns,
+} from "../../../drizzle/schema";
+import { computeDueAdvanceAmountForPeriod } from "../advances/advancesService";
 import { money, round2, toDbMoney } from "../money";
+import { getPayrollLegalSettings } from "../payrollLegalService";
 import { type Actor, withTx } from "../tx";
 import {
-  capPenaltyDeduction,
   computeNet,
   effectivePayrollItemGross,
   recomputeRunTotals,
+  resolvePenaltyDeductionCap,
 } from "./helpers";
 import { getRun } from "./queries";
 import { assertRunPenaltyAllocationsTx, readPenaltySourcesTx } from "./penaltyAllocations";
@@ -90,11 +99,56 @@ export async function updateItem(itemId: number, input: UpdateItemInput, actor?:
           : `الاستقطاع لا يقلّ عن استقطاع السلفة المولَّد (${toDbMoney(advancePart)}) — لتغييره ألغِ المسودة وعدِّل السلفة ثم أعد التوليد`,
       });
     }
+    const legalSettings = await getPayrollLegalSettings(tx);
+    const priorityAdvances = await tx
+      .select()
+      .from(employeeAdvances)
+      .where(
+        and(
+          eq(employeeAdvances.employeeId, Number(item.employeeId)),
+          eq(employeeAdvances.status, "ACTIVE"),
+        ),
+      )
+      .for("share");
+    const priorityAdvanceDue = round2(
+      priorityAdvances
+        .filter(
+          (adv) =>
+            adv.sourceType === "SALARY_ADVANCE" ||
+            adv.sourceType === "INSTALLMENT_LOAN",
+        )
+        .reduce(
+          (sum, adv) =>
+            sum.plus(computeDueAdvanceAmountForPeriod(adv, run.period)),
+          money(0),
+        ),
+    );
     const effectiveGross = effectivePayrollItemGross(item);
     const wageReduction = round2(deductions.minus(advancePart).minus(statutoryPart));
     const nonPenaltyReduction = round2(wageReduction.minus(penaltyPart));
-    const capBase = effectiveGross.plus(overtime).plus(money(item.commission)).minus(statutoryPart).minus(nonPenaltyReduction);
-    if (capPenaltyDeduction(capBase, penaltyPart).lt(penaltyPart)) {
+    const capBase = Decimal.max(
+      0,
+      round2(
+        effectiveGross
+          .plus(overtime)
+          .plus(money(item.commission))
+          .minus(statutoryPart)
+          .minus(nonPenaltyReduction),
+      ),
+    );
+    const priorityTaken = round2(Decimal.min(capBase, priorityAdvanceDue));
+    const remainingForPenalty = Decimal.max(
+      0,
+      round2(capBase.minus(priorityTaken)),
+    );
+    if (
+      resolvePenaltyDeductionCap({
+        remainingWage: remainingForPenalty,
+        absorbableWage: capBase,
+        rawPenalty: penaltyPart,
+        enforceTenPercentPenaltyCap: legalSettings.enforceTenPercentPenaltyCap,
+      }).lt(penaltyPart)
+    ) {
       throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({
         what: "لا يمكن حفظ تغيير الأجر", why: "يصبح استقطاع العقوبة المثبت أعلى من الحد المطبق في النظام",
         doThis: "أعد توليد المسودة بعد تصحيح الأجر والقرار",
@@ -103,7 +157,12 @@ export async function updateItem(itemId: number, input: UpdateItemInput, actor?:
     if (item.penaltySnapshotComplete && (input.overtime != null || input.deductions != null)) {
       const sources = await readPenaltySourcesTx(tx, [Number(item.employeeId)], run.period, true, Number(run.id));
       const stillDue = sources.reduce((sum, source) => sum.plus(source.remaining).plus(source.futureReserved), money(0));
-      const expected = capPenaltyDeduction(capBase, round2(stillDue.plus(penaltyPart)));
+      const expected = resolvePenaltyDeductionCap({
+        remainingWage: remainingForPenalty,
+        absorbableWage: capBase,
+        rawPenalty: round2(stillDue.plus(penaltyPart)),
+        enforceTenPercentPenaltyCap: legalSettings.enforceTenPercentPenaltyCap,
+      });
       if (!expected.eq(penaltyPart)) {
         throw new TRPCError({ code: "PRECONDITION_FAILED", message: appErrorMessage({
           what: "تعذّر تعديل بند الراتب", why: "سيغيّر الأجر أو الاستقطاع مقدار العقوبة الواجب التقاطها لهذه الفترة",

@@ -12,6 +12,7 @@ import {
   hoursForDay,
   type WorkSchedule,
 } from "../hr/attendancePay";
+import { wageProfileOf } from "../hr/wageProfile";
 import { money, round2, toDbMoney } from "../money";
 
 const PERIOD_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -84,6 +85,141 @@ export function capPenaltyDeduction(netSalaryBeforePenalty: Decimal, rawPenalty:
     return new Decimal(0);
   }
   return Decimal.min(penalty, cap);
+}
+
+/**
+ * سقف استقطاع الجزاء الإداري في المستوى 4 من الشلال الخماسي (قرار ٤):
+ * - عند `enforceTenPercentPenaltyCap === false` (الافتراضي): السقف = كامل `remainingWage` المتاح حتى `net = 0`.
+ * - عند `enforceTenPercentPenaltyCap === true`: السقف = `min(remainingWage, 10% × absorbableWage)`.
+ */
+export function resolvePenaltyDeductionCap(input: {
+  remainingWage: Decimal;
+  absorbableWage: Decimal;
+  rawPenalty: Decimal;
+  enforceTenPercentPenaltyCap: boolean;
+}): Decimal {
+  const rem = Decimal.max(0, round2(money(input.remainingWage)));
+  const raw = round2(money(input.rawPenalty));
+  if (raw.lte(0) || rem.lte(0)) {
+    return new Decimal(0);
+  }
+  if (!input.enforceTenPercentPenaltyCap) {
+    return Decimal.min(raw, rem);
+  }
+  return Decimal.min(rem, capPenaltyDeduction(input.absorbableWage, raw));
+}
+
+/**
+ * احتساب الأجر اليومي المرجعي للاستقطاع/الإيقاف (`SP-05`):
+ * - للموظف الشهري: `(الراتب الأساس + البدلات الثابتة) ÷ عدد أيام الدوام المجدولة بالشهر`
+ *   (عند ضبط `workSchedule` صريح على الموظف)، أو `÷ 30` عند غياب جدول مخصص.
+ * - للموظف الساعي (`payType === "hourly"`): متوسط أجر يوم العمل الفعلي `hourlyRate × scheduledDailyHours`
+ *   مشتقاً من `dayRates` و`workSchedule` (8 ساعات افتراضياً عند غياب جدول مخصص) بدلاً من قراءة `salary` الصفري.
+ */
+export function computeEmployeePenaltyDailyRate(
+  emp: {
+    payType?: string | null;
+    salary?: unknown;
+    allowances?: unknown;
+    dayRates?: unknown;
+    workSchedule?: unknown;
+    hourlyRate?: unknown;
+  },
+  periodOrDate: string,
+): Decimal {
+  const period = String(periodOrDate).slice(0, 7);
+  const hasValidPeriod = PERIOD_RE.test(period);
+  const profile = wageProfileOf(emp);
+
+  if (emp.payType !== "hourly") {
+    const contractualGross = round2(
+      money((emp.salary ?? 0) as never).plus(
+        money((emp.allowances ?? 0) as never),
+      ),
+    );
+    if (contractualGross.gt(0)) {
+      const customSchedule =
+        emp.workSchedule && typeof emp.workSchedule === "object"
+          ? (emp.workSchedule as HrWorkSchedule)
+          : null;
+      if (customSchedule && hasValidPeriod) {
+        const periodStart = `${period}-01`;
+        const periodEnd = periodAccrualDate(period);
+        const scheduledDays = countScheduledDaysWithin(
+          [{ from: periodStart, to: periodEnd }],
+          periodStart,
+          periodEnd,
+          customSchedule,
+        );
+        if (scheduledDays > 0) {
+          return round2(contractualGross.div(scheduledDays));
+        }
+      }
+      return round2(contractualGross.div(30));
+    }
+  }
+
+  // مسار الموظف الساعي (أو الشهري المعتمد كلياً على أسعار ساعات الجدول)
+  const workingEntries = Object.entries(profile.workSchedule).filter(
+    ([, sched]) => sched.hours > 0,
+  );
+  const positiveDayRates = Object.values(profile.dayRates).filter((r) => r > 0);
+  const positiveSchedRates = workingEntries
+    .map(([, sched]) => Number(sched.rate ?? 0))
+    .filter((r) => Number.isFinite(r) && r > 0);
+  const explicitHourlyField =
+    emp.hourlyRate != null && emp.hourlyRate !== ""
+      ? money(emp.hourlyRate as never)
+      : new Decimal(0);
+
+  const fallbackHourly =
+    positiveDayRates.length > 0
+      ? positiveDayRates
+          .reduce((acc, r) => acc.plus(money(r)), new Decimal(0))
+          .div(positiveDayRates.length)
+      : positiveSchedRates.length > 0
+        ? positiveSchedRates
+            .reduce((acc, r) => acc.plus(money(r)), new Decimal(0))
+            .div(positiveSchedRates.length)
+        : explicitHourlyField.gt(0)
+          ? explicitHourlyField
+          : new Decimal(0);
+
+  let totalScheduledDayPay = new Decimal(0);
+  let workingDaysCount = 0;
+  for (const [dayName, sched] of workingEntries) {
+    const dayRate =
+      emp.payType === "hourly"
+        ? profile.dayRates[dayName] > 0
+          ? money(profile.dayRates[dayName])
+          : sched.rate != null && sched.rate > 0
+            ? money(sched.rate)
+            : fallbackHourly
+        : sched.rate != null && sched.rate > 0
+          ? money(sched.rate)
+          : profile.dayRates[dayName] > 0
+            ? money(profile.dayRates[dayName])
+            : fallbackHourly;
+    if (dayRate.gt(0)) {
+      totalScheduledDayPay = totalScheduledDayPay.plus(
+        dayRate.times(sched.hours),
+      );
+      workingDaysCount += 1;
+    }
+  }
+
+  if (workingDaysCount > 0) {
+    return round2(totalScheduledDayPay.div(workingDaysCount));
+  }
+  if (fallbackHourly.gt(0)) {
+    const avgHours =
+      workingEntries.length > 0
+        ? workingEntries.reduce((s, [, sc]) => s + sc.hours, 0) /
+          workingEntries.length
+        : 8;
+    return round2(fallbackHourly.times(avgHours > 0 ? avgHours : 8));
+  }
+  return new Decimal(0);
 }
 
 export interface PayrollBreakdown {
