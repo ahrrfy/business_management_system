@@ -314,15 +314,14 @@ export async function approveSpotBonus(
     }
     if (
       !currentActor.isOwner &&
-      b.createdById === currentActor.userId &&
-      currentActor.role !== "admin"
+      b.createdById === currentActor.userId
     ) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: appErrorMessage({
           what: "غير مصرّح باعتماد المكافأة",
           why: "مبدأ فصل المهام (Maker-Checker): لا يجوز لمنشئ المكافأة اعتمادها بنفسه",
-          doThis: "اطلب من مدير آخر أو مسؤول الصلاحيات اعتماد المكافأة",
+          doThis: "اطلب من مدير آخر أو مالك النظام اعتماد المكافأة",
         }),
       });
     }

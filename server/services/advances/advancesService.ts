@@ -54,6 +54,11 @@ import {
   type StoredOperationSnapshot,
 } from "../authorization/operationAuthority";
 import { planApproval, resolveApprovalActor } from "../approval/ownerGate";
+import {
+  assertNotSelfBeneficiary,
+  assertOwnerOnly,
+  resolveSelfDealingActorTx,
+} from "../hr/selfDealingGuard";
 import { requireOpenShiftIdTx } from "../shiftService";
 import { lockCashSourceForUpdate } from "../cash/cashAvailability";
 import { postEntry } from "../ledgerService";
@@ -1013,6 +1018,7 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
       "payroll.advanceCancel",
       currentHrWriteAllowed,
     );
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
     const scopedCondition = canCrossBranches(actor)
       ? eq(employeeAdvances.id, input.advanceId)
       : and(
@@ -1027,6 +1033,16 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
       .limit(1);
     if (!adv)
       throw new TRPCError({ code: "NOT_FOUND", message: "السلفة غير موجودة" });
+    const [advEmployee] = await tx
+      .select({ userId: employees.userId })
+      .from(employees)
+      .where(eq(employees.id, Number(adv.employeeId)))
+      .limit(1);
+    assertNotSelfBeneficiary(verifiedActor, advEmployee?.userId, {
+      what: "غير مصرّح بإلغاء أو إعفاء سلفتك بنفسك",
+      why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر إسقاط ذمة أو سلفة مسجّلة على حسابك الشخصي لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مسؤول مخوّل آخر مراجعة الذمة وتنفيذ المعالجة",
+    });
     if (adv.status !== "ACTIVE")
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -1093,6 +1109,11 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
             "ADJUST_PAYROLL_ACCRUAL_REVERSAL");
 
       if (isCustodyBySource || (adv.sourceEntryId == null && custodyMatch)) {
+        assertOwnerOnly(verifiedActor, {
+          what: "إعفاء تعويض العهدة محصور بمالك النظام النشط",
+          why: "إسقاط ذمة تعويض عهدة تالفة أو مفقودة يعكس قيد إيراد التعويض في الدفتر ويتطلب صلاحية المالك النشط حصراً",
+          doThis: "اطلب من مالك النظام النشط مراجعة سبب الإعفاء وتنفيذ المعالجة",
+        });
         const custodyId = isCustodyBySource
           ? Number(linkedSourceEntry!.dedupeKey!.split(":")[1])
           : Number(custodyMatch![1]);
@@ -1156,6 +1177,11 @@ export async function cancelAdvance(input: { advanceId: number; reason?: string 
           isExpiredRecoveryBySource ||
           (adv.sourceEntryId == null && expiredRecoveryMatch)
         ) {
+          assertOwnerOnly(verifiedActor, {
+            what: "إعفاء ذمة السلفة المنتهية محصور بمالك النظام النشط",
+            why: "إسقاط ذمة سلفة منتهية مستردة يعكس قيد التسوية المحاسبي ويتطلب صلاحية المالك النشط حصراً",
+            doThis: "اطلب من مالك النظام النشط مراجعة المستند وتنفيذ الإعفاء",
+          });
           const loanReqId = isExpiredRecoveryBySource
             ? Number(linkedSourceEntry!.dedupeKey!.split(":")[1])
             : Number(expiredRecoveryMatch![1]);

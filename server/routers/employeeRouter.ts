@@ -266,7 +266,7 @@ export const employeeRouter = router({
         const e = await svc.updateEmployee(
           id,
           { ...rest, branchId } as svc.EmployeeInput,
-          { userId: ctx.user.id, role: ctx.user.role },
+          { userId: ctx.user.id, role: ctx.user.role, isOwner: ctx.user.isOwner === true },
           scope,
         );
         // تغيير الأجر يُسجَّل ببصمته كاملةً (قبل/بعد) لا بالاسم وحده — وإلا صار تغييرُ أجرٍ

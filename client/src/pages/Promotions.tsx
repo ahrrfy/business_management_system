@@ -37,7 +37,7 @@ import {
 } from "@/lib/terminationSettlement";
 import { printTerminationSettlement } from "@/lib/printing/printTerminationSettlement";
 import { printReportDoc } from "@/lib/printing/reportDoc";
-import { WagePackageFields, wageValueFromEmployee, type WagePackageValue } from "@/components/form/WagePackageFields";
+import { PromotionFormDialog } from "@/components/hr/PromotionFormDialog";
 import { RetroactiveTerminationBanner } from "@/components/hr/RetroactiveTerminationBanner";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { baghdadTodayYmd, TERMINATION_TYPES } from "@shared/hr";
@@ -47,7 +47,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearch } from "wouter";
 
 const today = () => baghdadTodayYmd();
-const selectCls = "h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 const promoStatusCls: Record<string, string> = { approved: "badge-status-active", pending: "badge-status-pending" };
 type PromoRow = RouterOutputs["promotions"]["listPromotions"][number];
@@ -69,6 +68,8 @@ const terminationFinancialStatus = (t: {
   status: string;
   recognizedAt?: Date | string | null;
   latestSettlementPaymentEventKind?: "SALARY_PAYMENT" | "SALARY_PAYMENT_RETURN" | null;
+  latestSettlementVoucherApprovalStatus?: "APPROVED" | "PENDING_APPROVAL" | "REJECTED" | null;
+  latestSettlementVoucherStatus?: "PENDING" | "COMPLETED" | "FAILED" | "REVERSED" | null;
   settlementPaidAt?: Date | string | null;
   settlementPaymentReturnedAt?: Date | string | null;
   recognitionReversedAt?: Date | string | null;
@@ -77,6 +78,13 @@ const terminationFinancialStatus = (t: {
   if (t.recognitionReversedAt) return "عُكس الاستحقاق";
   if (terminationPaymentIsOutstanding(t)) return "مصروفة";
   if (t.settlementPaymentReturnedAt) return "أُعيد مبلغ الصرف";
+  if (
+    t.latestSettlementVoucherApprovalStatus === "REJECTED" ||
+    t.latestSettlementVoucherStatus === "REVERSED" ||
+    t.latestSettlementVoucherStatus === "FAILED"
+  ) {
+    return "رُفض أو أُلغي سند الصرف — بانتظار إعادة الإصدار";
+  }
   if (t.recognizedAt) return "مثبتة — بانتظار الصرف";
   return "مكتملة تاريخياً — تحتاج مراجعة";
 };
@@ -130,61 +138,10 @@ export default function Promotions() {
 
   /* ===== نافذة الترقية ===== */
   const [promoOpen, setPromoOpen] = useState(false);
-  const [pEmp, setPEmp] = useState("");
-  const [pToTitle, setPToTitle] = useState("");
-  const [pToSalary, setPToSalary] = useState("");
-  const [pDate, setPDate] = useState(today());
-  const [pReason, setPReason] = useState("");
-  const selectedEmp = useMemo(() => activeEmps.find((e) => String(e.id) === pEmp), [activeEmps, pEmp]);
-
-  /*
-   * حزمة الأجر (0143): الترقية هي **المسار الوحيد** لتغيير أيّ حقلٍ حاملٍ للأجر بعد
-   * التعيين لغير الأدمن — الراتب والبدلات وجدول الدوام وأسعار ساعات الأيام والإعفاء
-   * من الحضور. كانت تحمل الراتب وحده، فبقيت البقية تُعدَّل من شاشة الموظف بفاعلٍ واحد.
-   * القيم تُملأ من حالة الموظف المختار عبر نفس المُطبِّع الذي يستعمله نموذج الموظف.
-   */
-  const [pWageOn, setPWageOn] = useState(false);
-  const [pWage, setPWage] = useState<WagePackageValue>(() => wageValueFromEmployee(null));
-
-  const resetPromo = () => { setPEmp(""); setPToTitle(""); setPToSalary(""); setPDate(today()); setPReason(""); setPWageOn(false); setPWage(wageValueFromEmployee(null)); };
-  const createPromo = trpc.promotions.createPromotion.useMutation({
-    onSuccess: async () => { notify.ok("سُجّلت الترقية (قيد الاعتماد)"); setPromoOpen(false); resetPromo(); await utils.promotions.listPromotions.invalidate(); },
-    onError: (e) => notify.err(e),
-  });
   const approvePromo = trpc.promotions.approvePromotion.useMutation({
     onSuccess: async () => { notify.ok("اعتُمدت الترقية وحُدّث الموظف"); await Promise.all([utils.promotions.listPromotions.invalidate(), utils.employees.list.invalidate()]); },
     onError: (e) => notify.err(e),
   });
-
-  const submitPromo = () => {
-    if (!pEmp) return notify.warn("اختر الموظف");
-    // المسمّى لم يعد إلزامياً: تغييرٌ أجريٌّ بحت (جدول/أسعار) يبقي المسمّى الحاليّ —
-    // لكن طلباً بلا مسمّى ولا حزمةٍ ولا راتبٍ لا يغيّر شيئاً فلا يُستهلَك عليه اعتماد.
-    if (!pToTitle.trim() && !pWageOn && !pToSalary.trim()) {
-      return notify.warn("حدّد مسمّى جديداً أو فعّل «تغيير حزمة الأجر»");
-    }
-    if (pWageOn && pWage.payType === "monthly" && !pWage.salary.trim()) {
-      return notify.warn("الراتب الأساس مطلوب لذوي الراتب الشهري");
-    }
-    createPromo.mutate({
-      employeeId: Number(pEmp),
-      toTitle: pToTitle.trim() || undefined,
-      // الراتب المستقلّ يُهمَل عند تفعيل الحزمة — الحزمة تحمله فلا مصدران متعارضان.
-      toSalary: pWageOn ? undefined : pToSalary.trim() || undefined,
-      effectiveDate: pDate,
-      reason: pReason.trim() || undefined,
-      wage: pWageOn
-        ? {
-            payType: pWage.payType,
-            salary: pWage.payType === "monthly" ? pWage.salary.trim() || null : null,
-            allowances: pWage.allowances.trim() || "0",
-            attendanceExempt: pWage.payType === "monthly" && pWage.attendanceExempt,
-            dayRates: pWage.payType === "hourly" ? pWage.dayRates : undefined,
-            workSchedule: pWage.schedule,
-          }
-        : undefined,
-    });
-  };
 
   /* ===== نافذة إنهاء الخدمة ===== */
   const [termOpen, setTermOpen] = useState(false);
@@ -896,77 +853,11 @@ export default function Promotions() {
       </Tabs>
 
       {/* ===== نافذة الترقية ===== */}
-      <Dialog open={promoOpen} onOpenChange={(o) => { setPromoOpen(o); if (!o) resetPromo(); }}>
-        <DialogContent className="sm:max-w-3xl max-h-[85vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>ترقية / تغيير أجر</DialogTitle></DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <Label htmlFor="p-emp">الموظف</Label>
-              <AppSelect
-                id="p-emp"
-                className="h-9"
-                value={pEmp}
-                onValueChange={(next) => {
-                  setPEmp(next);
-                  // تعبئة الحزمة من حالة الموظف الحالية: الطلب يُخزَّن **هدفاً كاملاً**،
-                  // فبدءُ التحرير من قيمه الفعلية يمنع تصفير جدولٍ لم يُقصَد تغييره.
-                  setPWage(wageValueFromEmployee(activeEmps.find((x) => String(x.id) === next) ?? null));
-                }}
-              >
-                <option value="">— اختر موظفاً —</option>
-                {activeEmps.map((e) => <option key={e.id} value={String(e.id)}>{e.fullName}{e.position ? ` — ${e.position}` : ""}</option>)}
-              </AppSelect>
-              {selectedEmp && (
-                <div className="text-xs text-muted-foreground" dir="ltr">
-                  المسمّى الحالي: <span dir="rtl">{selectedEmp.position ?? "—"}</span> · الراتب الحالي: <span className="tabular-nums">{iqd(selectedEmp.salary)}</span>
-                </div>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1"><Label htmlFor="p-title">المسمّى الجديد</Label><Input id="p-title" value={pToTitle} onChange={(e) => setPToTitle(e.target.value)} placeholder="اتركه فارغاً ليبقى كما هو" /></div>
-              {!pWageOn && (
-                <div className="space-y-1"><Label htmlFor="p-salary">الراتب الجديد (د.ع)</Label><MoneyInput id="p-salary" value={pToSalary} onChange={setPToSalary} decimals={0} placeholder="1,100,000" /></div>
-              )}
-            </div>
-
-            {/* حزمة الأجر — المسار المزدوج الاعتماد لتغيير ما لا تسمح به شاشة الموظف. */}
-            <div className="rounded-md border p-3 space-y-3">
-              <label className="flex items-start gap-2">
-                <input type="checkbox" className="size-4 mt-0.5" checked={pWageOn} disabled={!pEmp} onChange={(ev) => setPWageOn(ev.target.checked)} />
-                <span>
-                  <span className="font-medium flex items-center gap-1"><Wallet aria-hidden className="size-4" /> تغيير حزمة الأجر</span>
-                  <span className="block text-xs text-muted-foreground mt-0.5 leading-relaxed">
-                    الراتب والبدلات وجدول الدوام وأسعار ساعات الأيام والإعفاء من الحضور — كلُّها تُغيَّر من هنا
-                    فقط (باعتماد مديرٍ آخر)، لأنها تحدّد المبلغ المدفوع فعلياً لا الراتب وحده.
-                    {!pEmp && <span className="block mt-0.5">اختر الموظف أولاً لتُملأ حزمته الحالية.</span>}
-                  </span>
-                </span>
-              </label>
-              {pWageOn && (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 border-t pt-3">
-                  <div className="space-y-1">
-                    <Label htmlFor="p-paytype">طريقة الأجر</Label>
-                    <AppSelect id="p-paytype" className="h-9" value={pWage.payType} onValueChange={(next) => setPWage((w) => ({ ...w, payType: next as "monthly" | "hourly" }))}>
-                      <option value="monthly">راتب شهري</option>
-                      <option value="hourly">بالساعة</option>
-                    </AppSelect>
-                  </div>
-                  <div className="hidden md:block" aria-hidden />
-                  <div className="hidden md:block" aria-hidden />
-                  <WagePackageFields value={pWage} onChange={(patch) => setPWage((w) => ({ ...w, ...patch }))} />
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-1"><Label htmlFor="p-date">تاريخ النفاذ</Label><Input id="p-date" type="date" dir="ltr" value={pDate} onChange={(e) => setPDate(e.target.value)} /></div>
-            <div className="space-y-1"><Label htmlFor="p-reason">سبب الترقية / التغيير</Label><Textarea id="p-reason" rows={2} value={pReason} onChange={(e) => setPReason(e.target.value)} placeholder="أداء متميز، إكمال فترة تدريب، تعديل جدول دوام…" /></div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPromoOpen(false)}>إلغاء</Button>
-            <Button disabled={createPromo.isPending} onClick={submitPromo}>{createPromo.isPending ? "جارٍ…" : "حفظ الترقية"}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <PromotionFormDialog
+        open={promoOpen}
+        onOpenChange={setPromoOpen}
+        activeEmps={activeEmps}
+      />
 
       {/* ===== نافذة إنهاء الخدمة ===== */}
       <Dialog open={termOpen} onOpenChange={(o) => { setTermOpen(o); if (!o) resetTerm(); }}>

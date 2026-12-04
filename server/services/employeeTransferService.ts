@@ -7,6 +7,10 @@ import { withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { baghdadToday } from "./businessDay";
 import { canCrossBranches } from "../lib/branchAuthority";
 import { assertHrBranch, lockHrEmployeeTx, resolveHrActorTx } from "./hr/resourceScope";
+import {
+  assertMakerCheckerOrOwner,
+  assertNotSelfBeneficiary,
+} from "./hr/selfDealingGuard";
 
 function requireDb() {
   const db = getDb();
@@ -37,6 +41,15 @@ export async function requestEmployeeTransfer(
     const currentActor = await resolveHrActorTx(tx, actor, "hrEnterprise.transfers.request");
     const emp = await lockHrEmployeeTx(tx, currentActor, input.employeeId);
     assertHrBranch(currentActor, input.toBranchId ?? emp.branchId);
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      emp.userId,
+      {
+        what: "غير مصرّح بإنشاء أمر نقل لنفسك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر نقل ملفك الوظيفي بنفسك لغير المالك النشط",
+        doThis: "اطلب من مالك النظام أو مسؤول الموارد البشرية المختص تسجيل أمر النقل",
+      },
+    );
 
     if (input.toBranchId) {
       const [br] = await tx
@@ -102,8 +115,17 @@ export async function approveEmployeeTransfer(
       });
     }
 
-    await lockHrEmployeeTx(tx, currentActor, tr.employeeId, tr.fromBranchId);
+    const emp = await lockHrEmployeeTx(tx, currentActor, tr.employeeId, tr.fromBranchId);
     assertHrBranch(currentActor, tr.toBranchId);
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      emp.userId,
+      {
+        what: "غير مصرّح باعتماد أمر نقلك بنفسك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر اعتماد أمر نقل يخصّك شخصياً لغير المالك النشط",
+        doThis: "اطلب من مالك النظام أو مدير مخوّل مستقل اعتماد أمر النقل",
+      },
+    );
 
     if (tr.status !== "PENDING") {
       throw new TRPCError({
@@ -116,16 +138,15 @@ export async function approveEmployeeTransfer(
       });
     }
 
-    if (tr.createdById === currentActor.userId && !canCrossBranches(currentActor)) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: appErrorMessage({
-          what: "غير مصرّح باعتماد أمر النقل",
-          why: "مبدأ فصل المهام (Maker-Checker): لا يجوز لمنشئ أمر النقل اعتماده بنفسه",
-          doThis: "اطلب من مدير آخر أو الإدارة العليا مراجعة واعتماد القرار",
-        }),
-      });
-    }
+    assertMakerCheckerOrOwner(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      [tr.createdById],
+      {
+        what: "غير مصرّح باعتماد أمر النقل",
+        why: "مبدأ فصل المهام (Maker-Checker): لا يجوز لمنشئ أمر النقل اعتماده بنفسه",
+        doThis: "اطلب من مدير آخر أو مالك النظام مراجعة واعتماد القرار",
+      },
+    );
 
     const today = baghdadToday();
     const isEffectiveNow = tr.effectiveDate <= today;

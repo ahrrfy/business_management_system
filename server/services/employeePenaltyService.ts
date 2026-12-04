@@ -8,6 +8,10 @@ import { withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { money, round2, toDbMoney } from "./money";
 import { canCrossBranches } from "../lib/branchAuthority";
 import { lockHrEmployeeTx, resolveHrActorTx } from "./hr/resourceScope";
+import {
+  assertMakerCheckerOrOwner,
+  assertNotSelfBeneficiary,
+} from "./hr/selfDealingGuard";
 import { wageProfileOf } from "./hr/wageProfile";
 import { readLockedPenaltyBreakdownsTx } from "./payroll/penaltyRead";
 import { historicalPenaltyAttestationMatches } from "./payroll/historicalPenaltyAttestation";
@@ -134,6 +138,15 @@ export async function createEmployeePenalty(
   return withTx(async (tx) => {
     const currentActor = await resolveHrActorTx(tx, actor, "hrEnterprise.penalties.create");
     const emp = await lockHrEmployeeTx(tx, currentActor, input.employeeId);
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      emp.userId,
+      {
+        what: "غير مصرّح بإصدار عقوبة على ملفك الوظيفي",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تسجيل قرارات انضباطية أو مالية على حسابك الشخصي لغير المالك",
+        doThis: "اطلب من مسؤول آخر مخوّل أو من مالك النظام تسجيل القرار",
+      },
+    );
 
     let deductionDays = new Decimal(input.deductionDays ?? 0);
     let deductionAmount = money(input.deductionAmount ?? 0);
@@ -249,7 +262,16 @@ export async function approveEmployeePenalty(
       });
     }
     // نفس قفل التجميع في السلف والمسيّر: الموظف قبل رأس الشهر ثم القرار.
-    await lockHrEmployeeTx(tx, currentActor, preview.employeeId, preview.branchId);
+    const emp = await lockHrEmployeeTx(tx, currentActor, preview.employeeId, preview.branchId);
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      emp.userId,
+      {
+        what: "غير مصرّح باعتماد عقوبة تخصك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر اعتماد قرار صادر بحقك لغير المالك النشط",
+        doThis: "اطلب من مدير آخر مخوّل أو من مالك النظام مراجعة واعتماد القرار",
+      },
+    );
     await assertNoHistoricalAttestationTx(tx, Number(preview.employeeId), id);
     const penaltyPeriod = String(preview.decisionDate).slice(0, 7);
     const [existingRun] = money(preview.deductionAmount).gt(0)
@@ -329,16 +351,15 @@ export async function approveEmployeePenalty(
       });
     }
 
-    if (p.createdById === currentActor.userId && !canCrossBranches(currentActor)) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: appErrorMessage({
-          what: "غير مصرّح باعتماد العقوبة",
-          why: "مبدأ فصل المهام (Maker-Checker): لا يجوز لمنشئ القرار اعتماده بنفسه منعاً لتعارض المصالح",
-          doThis: "اطلب من مدير آخر أو مدقق إداري اعتماد القرار",
-        }),
-      });
-    }
+    assertMakerCheckerOrOwner(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      [p.createdById],
+      {
+        what: "غير مصرّح باعتماد العقوبة",
+        why: "مبدأ فصل المهام (Maker-Checker): لا يجوز لمنشئ القرار اعتماده بنفسه منعاً لتعارض المصالح",
+        doThis: "اطلب من مدير آخر أو مالك النظام اعتماد القرار",
+      },
+    );
 
     await tx
       .update(employeePenalties)
@@ -379,7 +400,16 @@ export async function cancelEmployeePenalty(
     }
 
     // الموظف ثم رأس المسيّر ثم المصدر؛ NOWAIT يمنع الانتظار العكسي أمام التوليد.
-    await lockHrEmployeeTx(tx, currentActor, preview.employeeId, preview.branchId);
+    const emp = await lockHrEmployeeTx(tx, currentActor, preview.employeeId, preview.branchId);
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      emp.userId,
+      {
+        what: "غير مصرّح بإلغاء عقوبة صادرة بحقك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر إلغاء قرار انضباطي أو مالي صادر ضدك شخصياً لغير المالك النشط",
+        doThis: "اطلب من مالك النظام أو مدير مخوّل مستقل مراجعة القرار",
+      },
+    );
     await assertNoHistoricalAttestationTx(tx, Number(preview.employeeId), id);
     if (money(preview.deductionAmount).gt(0) || preview.payrollRunId != null) {
       const runPredicate =

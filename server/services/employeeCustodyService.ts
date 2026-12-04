@@ -1,10 +1,15 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
-import { employeeAdvances, employeeCustody, employees } from "../../drizzle/schema";
+import { auditLogs, employeeAdvances, employeeCustody, employees } from "../../drizzle/schema";
 import { getDb } from "../db";
 import { withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { baghdadToday } from "./businessDay";
+import {
+  checkIdempotency,
+  idempotencyHash,
+  recordIdempotencyKey,
+} from "./idempotency";
 import { postEntry } from "./ledgerService";
 import {
   createPostingIntent,
@@ -14,6 +19,13 @@ import {
 import { money, toDbMoney } from "./money";
 import { extractInsertId } from "../lib/insertId";
 import { lockHrEmployeeTx, resolveHrActorTx } from "./hr/resourceScope";
+import {
+  assertNotSelfBeneficiary,
+  assertOwnerOnly,
+} from "./hr/selfDealingGuard";
+
+const CUSTODY_ASSIGN_IDEM_OP = "hr.custody.assign";
+const CLIENT_REQUEST_ID_RE = /^[A-Za-z0-9._:-]+$/;
 
 function requireDb() {
   const db = getDb();
@@ -43,6 +55,7 @@ export interface AssignCustodyInput {
   handoverDate: string;
   expectedReturnDate?: string | null;
   notes?: string | null;
+  clientRequestId?: string | null;
 }
 
 export interface ReturnCustodyInput {
@@ -52,6 +65,8 @@ export interface ReturnCustodyInput {
   returnNotes?: string | null;
   status?: "RETURNED" | "DAMAGED" | "LOST";
   damageAmount?: string | number | null;
+  waiveDamage?: boolean;
+  waiverReason?: string | null;
 }
 
 /** تسليم عهدة عينية أو أداة عمل لموظف. */
@@ -59,9 +74,73 @@ export async function assignEmployeeCustody(
   actor: MaybeScopedActor,
   input: AssignCustodyInput,
 ) {
+  const rawReqId = input.clientRequestId?.trim() || null;
+  if (
+    rawReqId != null &&
+    (rawReqId.length < 4 ||
+      rawReqId.length > 120 ||
+      !CLIENT_REQUEST_ID_RE.test(rawReqId))
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: appErrorMessage({
+        what: "مفتاح الطلب غير صالح",
+        why: "يجب أن يتكون مفتاح منع التكرار من 4 إلى 120 محرفاً قياسياً",
+        doThis: "أعد فتح النموذج وأعد المحاولة",
+      }),
+    });
+  }
+
   return withTx(async (tx) => {
     const currentActor = await resolveHrActorTx(tx, actor, "hrEnterprise.custody.assign");
     const emp = await lockHrEmployeeTx(tx, currentActor, input.employeeId);
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      emp.userId,
+      {
+        what: "غير مصرّح بتسليم عهدة عينية لنفسك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر إثبات تسليم عهدة لملفك الوظيفي بنفسك لغير المالك النشط",
+        doThis: "اطلب من مسؤول المخزن أو مدير مخوّل آخر أو المالك تسجيل تسليم العهدة",
+      },
+    );
+
+    const payloadDigest =
+      rawReqId != null
+        ? idempotencyHash({
+            employeeId: input.employeeId,
+            itemType: input.itemType,
+            itemName: input.itemName.trim(),
+            itemCode: input.itemCode?.trim() || null,
+            serialNumber: input.serialNumber?.trim() || null,
+            quantity: input.quantity ?? 1,
+            handoverDate: input.handoverDate,
+            expectedReturnDate: input.expectedReturnDate || null,
+          })
+        : undefined;
+
+    if (rawReqId != null) {
+      const existingRefId = await checkIdempotency(
+        tx,
+        CUSTODY_ASSIGN_IDEM_OP,
+        rawReqId,
+        payloadDigest,
+        { requireStoredHash: true },
+      );
+      if (existingRefId != null) {
+        const [existingRow] = await tx
+          .select({ id: employeeCustody.id, status: employeeCustody.status })
+          .from(employeeCustody)
+          .where(eq(employeeCustody.id, existingRefId))
+          .limit(1);
+        if (existingRow) {
+          return {
+            id: Number(existingRow.id),
+            status: existingRow.status,
+            replayed: true,
+          };
+        }
+      }
+    }
 
     if (emp.employmentStatus !== "active") {
       throw new TRPCError({
@@ -101,8 +180,18 @@ export async function assignEmployeeCustody(
       notes: input.notes?.trim() || null,
       createdById: actor.userId,
     });
+    const insertedId = extractInsertId(res);
+    if (rawReqId != null) {
+      await recordIdempotencyKey(
+        tx,
+        CUSTODY_ASSIGN_IDEM_OP,
+        rawReqId,
+        insertedId,
+        payloadDigest,
+      );
+    }
 
-    return { id: res.insertId, status: "HELD" };
+    return { id: insertedId, status: "HELD" as const, replayed: false };
   });
 }
 
@@ -132,6 +221,15 @@ export async function returnEmployeeCustody(
     }
 
     const employee = await lockHrEmployeeTx(tx, currentActor, c.employeeId, c.branchId);
+    assertNotSelfBeneficiary(
+      { userId: currentActor.userId, isOwner: currentActor.isOwner === true },
+      employee.userId,
+      {
+        what: "غير مصرّح بإبراء أو استلام عهدتك بنفسك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر إثبات استرجاع أو تسوية عهدة مسلّمة لك شخصياً لغير المالك النشط",
+        doThis: "اطلب من مسؤول المخزن أو مدير آخر مخوّل أو المالك فحص العهدة واستلامها",
+      },
+    );
     if (c.status !== "HELD") {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -147,9 +245,69 @@ export async function returnEmployeeCustody(
 
     let accountingEntryId: number | null = null;
     let advanceId: number | null = null;
+    let returnNotesToSave = input.returnNotes?.trim() || null;
 
     if (finalStatus === "DAMAGED" || finalStatus === "LOST") {
-      const lossAmount = money(input.damageAmount);
+      const lossAmount = money(input.damageAmount ?? 0);
+      if (lossAmount.lt(0)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: appErrorMessage({
+            what: "مبلغ التعويض غير صالح",
+            why: "لا يجوز إدخال مبلغ تعويض سالب للعهدة التالفة أو المفقودة",
+            doThis: "أدخل مبلغ تعويض موجب أو استخدم إعفاء المالك الموثّق",
+          }),
+        });
+      }
+      if (lossAmount.eq(0)) {
+        if (input.waiveDamage !== true) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "تعذّر إغلاق العهدة التالفة أو المفقودة بلا تعويض",
+              why: "إغلاق عهدة تالفة أو مفقودة بمبلغ صفر يطيح بذمة الأصل دون قيد تعويض أو قرار إعفاء موثق",
+              doThis: "أدخل مبلغ التعويض المستحق على الموظف أو اطلب من مالك النظام اعتماد إعفاء مسبّب",
+            }),
+          });
+        }
+        assertOwnerOnly(
+          { isOwner: currentActor.isOwner === true },
+          {
+            what: "إعفاء تعويض العهدة التالفة أو المفقودة محصور بمالك النظام النشط",
+            why: "التنازل عن تعويض أصل تالف أو مفقود يترتب عليه إسقاط حق مالي للشركة ولا يُجاز لغير المالك النشط",
+            doThis: "اطلب من مالك النظام النشط مراجعة الحالة وتنفيذ الإعفاء المسبّب",
+          },
+        );
+        const waiverReason = input.waiverReason?.trim() ?? "";
+        if (waiverReason.length < 5) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: appErrorMessage({
+              what: "سبب إعفاء العهدة مطلوب",
+              why: "يلزم توثيق سبب واضح لا يقل عن 5 أحرف لإعفاء الموظف من تعويض العهدة التالفة أو المفقودة",
+              doThis: "اكتب سبب الإعفاء التفصيلي ثم أعد الحفظ",
+            }),
+          });
+        }
+        const waiverTag = `[إعفاء مالك موثق: ${waiverReason}]`;
+        returnNotesToSave = returnNotesToSave
+          ? `${returnNotesToSave} — ${waiverTag}`
+          : waiverTag;
+        await tx.insert(auditLogs).values({
+          action: "employeeCustody.damageWaiver",
+          entityType: "employeeCustody",
+          entityId: String(c.id),
+          userId: currentActor.userId,
+          branchId: c.branchId ?? employee.branchId ?? null,
+          oldValue: { status: c.status, itemName: c.itemName, employeeId: c.employeeId },
+          newValue: {
+            status: finalStatus,
+            waiveDamage: true,
+            waiverReason,
+            damageAmount: "0.00",
+          },
+        });
+      }
       if (lossAmount.gt(0)) {
         const branchId = c.branchId ?? employee.branchId;
         if (branchId == null) throw new TRPCError({ code: "BAD_REQUEST", message: appErrorMessage({
@@ -198,6 +356,7 @@ export async function returnEmployeeCustody(
           amount: toDbMoney(lossAmount),
           remaining: toDbMoney(lossAmount),
           sourceType: "OTHER_DEDUCTION",
+          sourceEntryId: accountingEntryId,
           payrollPeriod: null,
           status: "ACTIVE",
           note: custodyAdvanceNote,
@@ -212,7 +371,7 @@ export async function returnEmployeeCustody(
       .set({
         actualReturnDate: input.actualReturnDate,
         conditionAtReturn: input.conditionAtReturn?.trim() || null,
-        returnNotes: input.returnNotes?.trim() || null,
+        returnNotes: returnNotesToSave,
         status: finalStatus,
         receivedById: actor.userId,
       })

@@ -25,6 +25,7 @@ import {
 } from "@shared/hr";
 import { TRPCError } from "@trpc/server";
 import { appErrorMessage } from "@shared/errors";
+import { resolveSelfDealingActorTx } from "./hr/selfDealingGuard";
 import {
   attendance,
   employees,
@@ -356,6 +357,7 @@ export async function decideLeave(
   actor: { userId: number; scopedBranchId?: number | null; isOwner?: boolean },
 ) {
   return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
     const [lv] = await tx
       .select()
       .from(leaveRequests)
@@ -386,7 +388,7 @@ export async function decideLeave(
     if (actor.scopedBranchId != null && Number(reqEmp?.branchId) !== Number(actor.scopedBranchId)) {
       throw new Error("طلب الإجازة يخصّ موظفاً من فرعٍ آخر — لا صلاحية لك عليه");
     }
-    if (!actor.isOwner && reqEmp?.userId != null && Number(reqEmp.userId) === actor.userId) {
+    if (!verifiedActor.isOwner && reqEmp?.userId != null && Number(reqEmp.userId) === actor.userId) {
       throw new Error(
         "لا يجوز البتّ في إجازتك بنفسك — يلزم مُقرِّر آخر (فصل المهام).",
       );
@@ -528,6 +530,7 @@ export async function cancelLeave(
   actor: { userId: number; scopedBranchId?: number | null; isOwner?: boolean },
 ) {
   const committed = await withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
     const [lv] = await tx
       .select()
       .from(leaveRequests)
@@ -546,7 +549,7 @@ export async function cancelLeave(
     if (actor.scopedBranchId != null && Number(reqEmp?.branchId) !== Number(actor.scopedBranchId)) {
       throw new Error("طلب الإجازة يخصّ موظفاً من فرعٍ آخر — لا صلاحية لك عليه");
     }
-    if (!actor.isOwner && reqEmp?.userId != null && Number(reqEmp.userId) === actor.userId) {
+    if (!verifiedActor.isOwner && reqEmp?.userId != null && Number(reqEmp.userId) === actor.userId) {
       throw new Error(
         "لا يجوز إلغاء إجازتك بنفسك — يلزم مقرر آخر (فصل المهام).",
       );

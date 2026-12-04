@@ -43,6 +43,10 @@ import { assertCanDisablePrivilegedUser } from "./userAdminPolicy";
 import { appErrorMessage } from "@shared/errors";
 import { getEmployeeClearance } from "./hr/offboarding";
 import {
+  assertNotSelfBeneficiary,
+  resolveSelfDealingActorTx,
+} from "./hr/selfDealingGuard";
+import {
   assertTerminationPaymentMethod,
   normalizeTerminationBreakdown,
   recognizeTerminationSettlementTx,
@@ -153,6 +157,7 @@ export async function createPromotion(
 ) {
   const scope = companyBranchScope(actor);
   const newId = await withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
     const [emp] = await tx
       .select()
       .from(employees)
@@ -168,6 +173,11 @@ export async function createPromotion(
       .limit(1);
     if (!emp)
       throw new TRPCError({ code: "NOT_FOUND", message: "الموظف غير موجود" });
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح بإنشاء ترقية لنفسك",
+      why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر إنشاء طلب ترقية أو تعديل أجر لملفك الوظيفي بنفسك لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مسؤول مخوّل آخر إنشاء طلب الترقية",
+    });
     // لقطة الحالة الحالية افتراضياً إن لم يمررها المستخدم.
     const fromTitle = input.fromTitle?.trim() || emp.position || null;
     const fromSalary =
@@ -253,6 +263,7 @@ async function getPromotion(id: number, actor: PromotionActor) {
 export async function approvePromotion(id: number, actor: PromotionActor) {
   const scope = companyBranchScope(actor);
   return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
     const [p] = await tx
       .select()
       .from(employeePromotions)
@@ -267,7 +278,10 @@ export async function approvePromotion(id: number, actor: PromotionActor) {
 
     // فحص الفرع يسبق أيّ كشفٍ لحالة السجل حتى لا يتحول المعرّف إلى مسبار IDOR.
     const [emp] = await tx
-      .select({ employmentStatus: employees.employmentStatus })
+      .select({
+        employmentStatus: employees.employmentStatus,
+        userId: employees.userId,
+      })
       .from(employees)
       .where(
         and(
@@ -284,12 +298,16 @@ export async function approvePromotion(id: number, actor: PromotionActor) {
         code: "NOT_FOUND",
         message: "سجل الترقية غير موجود",
       });
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح باعتماد ترقيتك بنفسك",
+      why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر اعتماد ترقية أو تعديل أجر يخصّك شخصياً لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مدير مخوّل مستقل مراجعة واعتماد الترقية",
+    });
     if (p.status === "approved") throw new Error("الترقية معتمدة مسبقاً");
 
-    // فصل المهام (تدقيق ١٧/٧): مرآةُ اعتماد الرواتب/السندات — المعتمِد ≠ المُنشئ (admin مُستثنى
-    // للتصحيح الإداري). كان اعتماد ترقيةٍ (زيادة راتب) بفاعلٍ واحد ممكناً ⇒ إثراءٌ ذاتيّ.
+    // فصل المهام: المعتمِد ≠ المُنشئ، والاستثناء الوحيد لمالك النظام النشط (isOwner === true).
     if (
-      actor.role !== "admin" &&
+      !verifiedActor.isOwner &&
       p.createdBy != null &&
       Number(p.createdBy) === actor.userId
     ) {
@@ -476,6 +494,22 @@ async function terminationRows(actor: PromotionActor, id?: number, employeeId?: 
           AND pae.\`payrollAccountingEventKind\` IN ('SALARY_PAYMENT', 'SALARY_PAYMENT_RETURN')
         ORDER BY pae.\`id\` DESC LIMIT 1
       )`,
+      latestSettlementVoucherApprovalStatus: sql<
+        "APPROVED" | "PENDING_APPROVAL" | "REJECTED" | null
+      >`(
+        SELECT r.\`receiptApprovalStatus\`
+        FROM \`receipts\` r
+        WHERE r.\`referenceNumber\` LIKE CONCAT('TERM-SETTLEMENT-', ${employeeTerminations.id}, '-%')
+        ORDER BY r.\`id\` DESC LIMIT 1
+      )`,
+      latestSettlementVoucherStatus: sql<
+        "PENDING" | "COMPLETED" | "FAILED" | "REVERSED" | null
+      >`(
+        SELECT r.\`receiptStatus\`
+        FROM \`receipts\` r
+        WHERE r.\`referenceNumber\` LIKE CONCAT('TERM-SETTLEMENT-', ${employeeTerminations.id}, '-%')
+        ORDER BY r.\`id\` DESC LIMIT 1
+      )`,
       currentRemainingAdvanceBalance: sql<string>`COALESCE((
         SELECT SUM(ea.\`remaining\`)
         FROM \`employeeAdvances\` ea
@@ -619,6 +653,7 @@ export async function createTermination(
     input.paymentReference,
   );
   const newId = await withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
     const [emp] = await tx
       .select()
       .from(employees)
@@ -634,6 +669,11 @@ export async function createTermination(
       .limit(1);
     if (!emp)
       throw new TRPCError({ code: "NOT_FOUND", message: "الموظف غير موجود" });
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح بإنشاء معاملة إنهاء خدمة لنفسك",
+      why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر إنشاء أو احتساب تسوية نهاية خدمتك بنفسك لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مسؤول الموارد البشرية المختص إنشاء معاملة إنهاء الخدمة",
+    });
 
     /*
      * ⚖️ **مطابقةُ أجر الشهر الأخير بمحرّك الحضور** (بند ٤٣، تدقيق ١٧/٨).
@@ -1096,11 +1136,12 @@ export async function completeTerminationTx(
       isActive: emp.isActive,
     },
   });
-  // تصفية البنود الحاجزة: السلف القائمة (OUTSTANDING_ADVANCE) تُعالجها تسوية نهاية الخدمة
-  // مباشرة وذرياً عبر recognizeTerminationSettlementTx وterminationAdvanceAllocations،
-  // بينما الورديات والعهد والأجهزة تظل حواجز ملزمة.
-  const blockingItems = clearance.items.filter(
-    (i) => i.severity === "BLOCKING" && i.key !== "OUTSTANDING_ADVANCE",
+  // تصفية البنود الحاجزة: البنود المصنّفة SETTLED_IN_TERMINATION (السلف القائمة والعقوبات القابلة للمقاصة)
+  // تُسوّى ذرياً داخل مخالصة نهاية الخدمة، بينما تظل العهد والورديات وذمم التوصيل حواجز ملزمة (BLOCKER).
+  const blockingItems = clearance.items.filter((i) =>
+    "classification" in i && i.classification != null
+      ? i.classification === "BLOCKER"
+      : i.severity === "BLOCKING" && i.key !== "OUTSTANDING_ADVANCE",
   );
   if (blockingItems.length > 0) {
     const summary = blockingItems.map((i) => i.label).join("، ");

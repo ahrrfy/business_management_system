@@ -18,6 +18,7 @@ import {
 } from "@shared/attendanceHours";
 import { attendance, employees, hrAttendanceSettings, payrollRuns } from "../../drizzle/schema";
 import { escLike } from "../lib/sqlLike";
+import { canCrossBranches } from "../lib/branchAuthority";
 import { logger } from "../logger";
 import { requireDb, withTx } from "./tx";
 import type { Tx } from "../db";
@@ -25,6 +26,7 @@ import { extractInsertId } from "../lib/insertId";
 import { money, round2, toDbMoney } from "./money";
 import { assertPeriodOpen } from "./periodLockService";
 import { DEFAULT_WORK_SCHEDULE, standardMonthlyHours, type WorkSchedule } from "./hr/attendancePay";
+import { resolveSelfDealingActorTx } from "./hr/selfDealingGuard";
 import { refoldMonthFingerprintAttendance } from "./hrDevices/attendanceFold";
 import type { PayrollWageRow } from "./hr/payrollWageBasis";
 
@@ -541,7 +543,7 @@ export async function recomputeMonthRates(
   input: {
     period: string;
     employeeId?: number;
-    actor?: { userId: number; role: string };
+    actor?: { userId: number; role: string; isOwner?: boolean; branchId?: number | null };
     /** عزل الفرع: إعادة التسعير تمسّ صفوفاً ومبالغ ⇒ تُقصَر على فرع الفاعل المُسنَد. */
     scopedBranchId?: number | null;
     skipRunLockCheck?: boolean;
@@ -569,18 +571,25 @@ export async function recomputeMonthRates(
       );
     }
     await assertPeriodOpen(db as unknown as Tx, new Date(`${period}-01`));
-    if (input.actor && input.actor.role !== "admin") {
-      const preConds: SQL[] = [like(attendance.attendanceDate, `${period}%`)];
-      if (input.scopedBranchId != null) preConds.push(eq(employees.branchId, input.scopedBranchId));
-      if (input.employeeId) preConds.push(eq(attendance.employeeId, input.employeeId));
-      const preRows = await db
-        .select({ employeeUserId: employees.userId })
-        .from(attendance)
-        .leftJoin(employees, eq(attendance.employeeId, employees.id))
-        .where(and(...preConds));
-      const own = preRows.some((r) => r.employeeUserId != null && Number(r.employeeUserId) === Number(input.actor!.userId));
-      if (own) {
-        throw new Error("لا تُعِد احتساب أجر نفسك — يلزم أن يُنفّذها مستخدمٌ آخر (فصل المهام).");
+    if (input.actor) {
+      const verifiedActor = await resolveSelfDealingActorTx(
+        db as unknown as Tx,
+        input.actor,
+        { lockShare: false },
+      );
+      if (!verifiedActor.isOwner) {
+        const preConds: SQL[] = [like(attendance.attendanceDate, `${period}%`)];
+        if (input.scopedBranchId != null) preConds.push(eq(employees.branchId, input.scopedBranchId));
+        if (input.employeeId) preConds.push(eq(attendance.employeeId, input.employeeId));
+        const preRows = await db
+          .select({ employeeUserId: employees.userId })
+          .from(attendance)
+          .leftJoin(employees, eq(attendance.employeeId, employees.id))
+          .where(and(...preConds));
+        const own = preRows.some((r) => r.employeeUserId != null && Number(r.employeeUserId) === Number(input.actor!.userId));
+        if (own) {
+          throw new Error("لا تُعِد احتساب أجر نفسك — يلزم أن يُنفّذها مستخدمٌ آخر (فصل المهام).");
+        }
       }
     }
 
@@ -971,7 +980,7 @@ export interface RecordAttendanceInput {
   needsReview?: boolean;
   reviewReason?: string | null;
   /** فاعل الإدخال اليدوي — لفرض «لا يسجّل أحدٌ ساعات نفسه». الطيّ التلقائي يمرّره null. */
-  actor?: { userId: number; role: string } | null;
+  actor?: { userId: number; role: string; isOwner?: boolean; branchId?: number | null } | null;
   /** عزل الفرع: رقمٌ = يُرفَض موظفُ فرعٍ آخر؛ null/غياب = عبورٌ (أدمن/مالك أو الطيّ التلقائي). */
   scopedBranchId?: number | null;
   /**
@@ -1019,27 +1028,54 @@ function timeToTimestamp(dateStr: string, time?: string | null): Date | null {
  */
 export async function recordAttendance(input: RecordAttendanceInput) {
   return withTx(async (tx) => {
+    const verifiedActor = input.actor
+      ? await resolveSelfDealingActorTx(tx, input.actor)
+      : null;
     const [emp] = await tx.select().from(employees).where(eq(employees.id, input.employeeId)).limit(1);
     if (!emp) throw new Error("الموظف غير موجود");
-    /*
-     * عزل وحفظ الفرع (GAP-07): يدعم النظام تسجيل حضور موظف لتغطية فرع آخر،
-     * ويُسجَّل الحضور بفرع الحضور الفعلي دون رفض عابر للفروع.
-     */
-    const branchId = input.scopedBranchId ?? input.branchId ?? emp.branchId;
-    if (branchId == null) {
-      throw new Error("لا يمكن تسجيل الحضور: لم يتم تحديد فرع الحضور ولا يملك الموظف فرعاً مسنداً");
-    }
     // لا يُسجَّل حضور لموظف منتهي الخدمة (الحضور بعد الإنهاء يولّد أجراً وهمياً عند توليد المسيّر).
     if (emp.employmentStatus === "terminated") {
       throw new Error("لا يمكن تسجيل حضور لموظف منتهي الخدمة");
     }
     /*
-     * فصل مهام على الإدخال اليدوي: ساعاتُ الموظف الساعيّ تتحوّل أجراً مباشرةً
-     * (amount = hours × سعر الساعة)، فتسجيلُ المرء ساعاتِ نفسه مسارُ زيادةِ أجرٍ بفاعلٍ واحد.
-     * الطيّ التلقائي من الجهاز لا يمرّر actor (لا فاعل بشريّ) فلا يتأثّر. admin مُستثنى للتصحيح الإداري.
+     * فصل مهام على الإدخال اليدوي: ساعاتُ الموظف تتحوّل أجراً مباشرةً،
+     * فلا يسجّل أحدٌ حضور نفسه إلا المالك النشط حصراً (isOwner === true).
      */
-    if (input.actor && input.actor.role !== "admin" && emp.userId != null && Number(emp.userId) === Number(input.actor.userId)) {
+    if (
+      verifiedActor &&
+      !verifiedActor.isOwner &&
+      emp.userId != null &&
+      Number(emp.userId) === Number(verifiedActor.userId)
+    ) {
       throw new Error("لا تسجّل حضور نفسك — يلزم أن يُدخِله مستخدمٌ آخر (فصل المهام).");
+    }
+    /*
+     * H-11: في الإدخال اليدوي البشري، يُحظر على غير العابرين للفروع (مديري الفروع المقيّدين بفرعهم)
+     * حقن بصمات أو ساعات يدوية لموظف يتبع فرعاً آخر أو على فرعٍ آخر، بينما يبقى الطيّ التلقائي
+     * وتغطية الفروع المصرّح بها للمركز/المالك قائمين (GAP-07).
+     */
+    if (
+      verifiedActor &&
+      !verifiedActor.isOwner &&
+      !canCrossBranches({
+        role: verifiedActor.role ?? input.actor?.role,
+        isOwner: verifiedActor.isOwner,
+      })
+    ) {
+      const allowedBranchId = input.scopedBranchId ?? verifiedActor.branchId;
+      if (
+        allowedBranchId != null &&
+        ((emp.branchId != null && Number(emp.branchId) !== Number(allowedBranchId)) ||
+          (input.branchId != null && Number(input.branchId) !== Number(allowedBranchId)))
+      ) {
+        throw new Error(
+          "لا يمكن تسجيل حضور يدوي لموظف من فرعٍ آخر خارج نطاق صلاحيتك.",
+        );
+      }
+    }
+    const branchId = input.scopedBranchId ?? input.branchId ?? emp.branchId;
+    if (branchId == null) {
+      throw new Error("لا يمكن تسجيل الحضور: لم يتم تحديد فرع الحضور ولا يملك الموظف فرعاً مسنداً");
     }
     // أي مسيّر قائم يجمّد مصدر الحضور الذي بُنيت منه بنوده. السماح بتعديل الحضور مع مسودة
     // يجعل approveRun يعتمد رقماً قديماً؛ احذف المسودة الأولى قبل التصحيح. المعادة من اعتماد

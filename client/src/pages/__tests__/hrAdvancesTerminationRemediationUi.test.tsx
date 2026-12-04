@@ -1090,7 +1090,10 @@ describe("HR Advances, Payroll, Termination & Remediation UI E2E (Layer 1)", () 
 
   it("T3-10: preserves cross-screen UI contracts across EmployeeDetail, EmployeeAdvances, Payroll, Promotions, HrHub, and HrRemediation", () => {
     const employeeDetail = readUiSource("pages/EmployeeDetail.tsx");
-    const employeeAdvances = readUiSource("pages/EmployeeAdvances.tsx");
+    const employeeAdvances =
+      readUiSource("pages/EmployeeAdvances.tsx") +
+      "\n" +
+      readUiSource("components/hr/AdvanceGrantDialog.tsx");
     const payroll = readUiSource("pages/Payroll.tsx");
     const promotions = readUiSource("pages/Promotions.tsx");
     const hrHub = readUiSource("pages/HrHub.tsx");

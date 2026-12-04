@@ -202,6 +202,12 @@ describe("الحارس يقارن القيم الفعّالة لا الحمول�
 });
 
 describe("الترقية تحمل حزمة الأجر كاملةً (ل٨)", () => {
+  beforeEach(async () => {
+    // في مجموعة فحص حزمة أجر الترقية وفصل المهام بين المديرين (MANAGER وMANAGER2)،
+    // نجعل الموظف #1 موظفاً مستقلاً غير مرتبط بحساب المنشئ (حظر الترقية الذاتية C-09).
+    await db().update(s.employees).set({ userId: null }).where(eq(s.employees.id, 1));
+  });
+
   it("ل٨) مديرٌ يطلب تغيير الجدول/الأسعار/البدلات/الإعفاء، ومديرٌ آخر يعتمد فيُطبَّق", async () => {
     const p = await createPromotion(
       {
@@ -363,9 +369,14 @@ describe("تسجيل الحضور اليدوي (ل٤–ل٥)", () => {
     expect(String(row.hours)).toBe("8.00");
   });
 
-  it("ل٤) الأدمن مُستثنى للتصحيح الإداري", async () => {
+  it("ل٤) المالك النشط وحده مُستثنى للتصحيح الإداري دون الأدمن غير المالك", async () => {
     await db().update(s.employees).set({ userId: 1 }).where(eq(s.employees.id, 2));
-    await recordAttendance({ employeeId: 2, attendanceDate: "2026-07-16", hours: "8", source: "manual", actor: ADMIN });
+    await expect(
+      recordAttendance({ employeeId: 2, attendanceDate: "2026-07-16", hours: "8", source: "manual", actor: ADMIN }),
+    ).rejects.toThrow(/حضور نفسك/);
+
+    await db().update(s.users).set({ isOwner: true }).where(eq(s.users.id, 1));
+    await recordAttendance({ employeeId: 2, attendanceDate: "2026-07-16", hours: "8", source: "manual", actor: { ...ADMIN, isOwner: true } });
     const [row] = await db().select().from(s.attendance).where(eq(s.attendance.employeeId, 2));
     expect(String(row.hours)).toBe("8.00");
   });

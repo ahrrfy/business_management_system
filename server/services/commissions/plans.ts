@@ -31,7 +31,12 @@ import {
 import { extractInsertId } from "../../lib/insertId";
 import { money, toDbMoney } from "../money";
 import { requireDb, withTx, type Actor } from "../tx";
+import {
+  assertNotSelfBeneficiary,
+  resolveSelfDealingActorTx,
+} from "../hr/selfDealingGuard";
 import { assertCommissionPeriodMutableTx, assertPeriod, prevPeriod } from "./period";
+import { assertCompanyCommissionAuthority } from "./scope";
 
 export type TierMode = "TARGET_PCT" | "AMOUNT_SLAB";
 
@@ -189,6 +194,12 @@ export async function createPlan(input: CreatePlanInput, actor: Actor): Promise<
     throw new TRPCError({ code: "BAD_REQUEST", message: "الملاحظات أطول من ٢٥٥ حرفاً." });
   }
   return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    assertCompanyCommissionAuthority({
+      role: verifiedActor.role ?? actor.role ?? "user",
+      branchId: verifiedActor.branchId ?? actor.branchId,
+      isOwner: verifiedActor.isOwner,
+    });
     const res = await tx.insert(commissionPlans).values({
       name,
       basis: "NET_SALES",
@@ -214,7 +225,6 @@ export async function createPlan(input: CreatePlanInput, actor: Actor): Promise<
 }
 
 export async function updatePlan(input: UpdatePlanInput, actor: Actor): Promise<{ planId: number }> {
-  void actor; // التدقيق في الراوتر (logAudit) — الخدمة تبقى نقيّة.
   const name = assertPlanName(input.name);
   const tiers = validateTiers(input.tierMode, input.tiers);
   const notes = input.notes?.trim() || null;
@@ -222,6 +232,12 @@ export async function updatePlan(input: UpdatePlanInput, actor: Actor): Promise<
     throw new TRPCError({ code: "BAD_REQUEST", message: "الملاحظات أطول من ٢٥٥ حرفاً." });
   }
   return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+    assertCompanyCommissionAuthority({
+      role: verifiedActor.role ?? actor.role ?? "user",
+      branchId: verifiedActor.branchId ?? actor.branchId,
+      isOwner: verifiedActor.isOwner,
+    });
     const [plan] = await tx.select().from(commissionPlans).where(eq(commissionPlans.id, input.planId)).for("update");
     if (!plan) throw new TRPCError({ code: "NOT_FOUND", message: "الخطة غير موجودة." });
 
@@ -247,8 +263,20 @@ export async function updatePlan(input: UpdatePlanInput, actor: Actor): Promise<
   });
 }
 
-export async function setPlanActive(planId: number, isActive: boolean): Promise<void> {
+export async function setPlanActive(
+  planId: number,
+  isActive: boolean,
+  actor?: Actor,
+): Promise<void> {
   await withTx(async (tx) => {
+    if (actor) {
+      const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
+      assertCompanyCommissionAuthority({
+        role: verifiedActor.role ?? actor.role ?? "user",
+        branchId: verifiedActor.branchId ?? actor.branchId,
+        isOwner: verifiedActor.isOwner,
+      });
+    }
     const [plan] = await tx.select().from(commissionPlans).where(eq(commissionPlans.id, planId)).for("update");
     if (!plan) throw new TRPCError({ code: "NOT_FOUND", message: "الخطة غير موجودة." });
     await tx.update(commissionPlans).set({ isActive }).where(eq(commissionPlans.id, planId));
@@ -345,9 +373,15 @@ export async function assignPlan(
 ): Promise<AssignPlanResult> {
   const from = assertPeriod(input.effectiveFrom);
   return withTx(async (tx) => {
+    const verifiedActor = await resolveSelfDealingActorTx(tx, actor);
     await assertCommissionPeriodMutableTx(tx, from, { checkOnOrAfter: true });
     const [emp] = await tx.select().from(employees).where(eq(employees.id, input.employeeId)).for("update");
     if (!emp) throw new TRPCError({ code: "NOT_FOUND", message: "الموظف غير موجود." });
+    assertNotSelfBeneficiary(verifiedActor, emp.userId, {
+      what: "غير مصرّح بإسناد خطة عمولة لنفسك",
+      why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تغيير خطة عمولاتك الشخصية بنفسك لغير المالك النشط",
+      doThis: "اطلب من مالك النظام أو مسؤول مخوّل آخر إسناد خطة العمولة",
+    });
     if (scopedBranchId != null && Number(emp.branchId) !== scopedBranchId) {
       throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن تعديل إسناد موظف في فرع آخر." });
     }
@@ -413,23 +447,37 @@ export interface EndAssignmentInput {
   effectiveTo: string;
 }
 
-export async function endAssignment(input: EndAssignmentInput, scopedBranchId: number | null = null): Promise<void> {
+export async function endAssignment(
+  input: EndAssignmentInput,
+  scopedBranchId: number | null = null,
+  actor?: Actor,
+): Promise<void> {
   const to = assertPeriod(input.effectiveTo);
   await withTx(async (tx) => {
+    const verifiedActor = actor
+      ? await resolveSelfDealingActorTx(tx, actor)
+      : null;
     const [a] = await tx
       .select()
       .from(commissionAssignments)
       .where(eq(commissionAssignments.id, input.assignmentId))
       .for("update");
     if (!a) throw new TRPCError({ code: "NOT_FOUND", message: "الإسناد غير موجود." });
-    if (scopedBranchId != null) {
+    if (scopedBranchId != null || verifiedActor != null) {
       const [emp] = await tx
-        .select({ branchId: employees.branchId })
+        .select({ branchId: employees.branchId, userId: employees.userId })
         .from(employees)
         .where(eq(employees.id, a.employeeId))
         .limit(1);
-      if (!emp || Number(emp.branchId) !== scopedBranchId) {
+      if (scopedBranchId != null && (!emp || Number(emp.branchId) !== scopedBranchId)) {
         throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن إنهاء إسناد موظف في فرع آخر." });
+      }
+      if (verifiedActor) {
+        assertNotSelfBeneficiary(verifiedActor, emp?.userId, {
+          what: "غير مصرّح بإنهاء إسناد خطة عمولتك بنفسك",
+          why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تعديل أو إنهاء إسناد خطة عمولتك الشخصية بنفسك لغير المالك النشط",
+          doThis: "اطلب من مالك النظام أو مسؤول مخوّل آخر تعديل الإسناد",
+        });
       }
     }
     if (a.effectiveTo != null) throw new TRPCError({ code: "BAD_REQUEST", message: "الإسناد مُنهى فعلاً." });

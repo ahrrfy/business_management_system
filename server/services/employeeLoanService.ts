@@ -20,6 +20,10 @@ import { isRolloutOn } from "../config/rolloutFlags";
 import { assertValidImageDataUrl } from "../lib/imageValidation";
 import { planApproval } from "./approval/ownerGate";
 import { loadCurrentOperationalAuthorityTx } from "./authorization/currentOperationalAuthority";
+import {
+  assertMakerCheckerOrOwner,
+  assertNotSelfBeneficiary,
+} from "./hr/selfDealingGuard";
 import { lockBranchMonthCloseGate } from "./reports/monthCloseGate";
 import { getDb, type Tx } from "../db";
 import { withTx, type MaybeScopedActor } from "./tx";
@@ -554,6 +558,26 @@ export async function cancelEmployeeLoanRequest(
           doThis: "إن صُرفت السلفة فاستخدم عكس سند الصرف أو تسوية السلفة المرتبطة بها",
         }),
       });
+    }
+    if (request.status === "APPROVED") {
+      const actorAuthority = await loadCurrentOperationalAuthorityTx(
+        tx,
+        actor.userId,
+      );
+      const [beneficiary] = await tx
+        .select({ userId: employees.userId })
+        .from(employees)
+        .where(eq(employees.id, request.employeeId))
+        .limit(1);
+      assertNotSelfBeneficiary(
+        { userId: actor.userId, isOwner: actorAuthority.isOwner === true },
+        beneficiary?.userId,
+        {
+          what: "غير مصرّح بإلغاء طلب سلفتك المعتمد بنفسك",
+          why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر تعديل أو إلغاء طلب سلفة بعد اعتماده من الإدارة لغير المالك النشط",
+          doThis: "اطلب من مدير الفرع أو مالك النظام إلغاء الطلب قبل الصرف",
+        },
+      );
     }
     if (linkedReceipt) {
       if (
@@ -1436,6 +1460,24 @@ export async function disburseEmployeeLoan(
         }),
       });
     }
+    assertNotSelfBeneficiary(
+      { userId: actor.userId, isOwner: actorAuthority.isOwner === true },
+      emp.userId,
+      {
+        what: "غير مصرّح بصرف سلفتك لنفسك",
+        why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر على المستفيد صرف سلفته النقدية لنفسه لغير المالك النشط",
+        doThis: "اطلب من أمين صندوق آخر أو مدير مخوّل مستقل أو المالك تنفيذ الصرف",
+      },
+    );
+    assertMakerCheckerOrOwner(
+      { userId: actor.userId, isOwner: actorAuthority.isOwner === true },
+      [lr.createdById, lr.reviewedById],
+      {
+        what: "غير مصرّح بصرف السلفة بنفس الفاعل",
+        why: "مبدأ فصل المهام (Maker-Checker): لا يجوز لمقدم طلب السلفة أو لمعتمدها صرفها بنفسه لغير المالك النشط",
+        doThis: "اطلب من أمين صندوق مستقل أو مدير آخر أو مالك النظام تنفيذ الصرف",
+      },
+    );
 
     const empName = fullEmployeeName(emp);
 

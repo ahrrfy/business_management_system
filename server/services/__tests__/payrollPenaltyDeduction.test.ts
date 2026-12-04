@@ -312,6 +312,7 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
         id: 1000, period: "2026-06", status, createdBy: 1,
       });
       const actor = { userId: 1, role: "admin", branchId: 1 };
+      const ownerApprover = { userId: 2, role: "manager", branchId: 1, isOwner: true };
       for (const penaltyType of ["ATTENTION", "WARNING", "SUSPENSION", "DISMISSAL"] as const) {
         const penalty = await createEmployeePenalty(actor, {
           employeeId: employee.id,
@@ -322,7 +323,7 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
           deductionDays: 1,
           deductionAmount: "50000.00",
         });
-        await expect(approveEmployeePenalty(actor, penalty.id)).resolves.toMatchObject({ status: "APPROVED" });
+        await expect(approveEmployeePenalty(ownerApprover, penalty.id)).resolves.toMatchObject({ status: "APPROVED" });
       }
       const rows = await db().select().from(s.employeePenalties);
       expect(rows).toHaveLength(4);
@@ -357,7 +358,12 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
       await db().insert(s.payrollRuns).values({
         id: 1000, period: "2026-06", status, createdBy: 1,
       });
-      await expect(approveEmployeePenalty(actor, penalty.id)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+      await expect(
+        approveEmployeePenalty(
+          { userId: 2, role: "manager", branchId: 1, isOwner: true },
+          penalty.id,
+        ),
+      ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
       const [row] = await db().select().from(s.employeePenalties).where(eq(s.employeePenalties.id, penalty.id));
       expect(row.status).toBe("DRAFT");
       expect(row.approvedById).toBeNull();
@@ -388,7 +394,10 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
     let approval: ReturnType<typeof approveEmployeePenalty> | undefined;
     let cancellation: ReturnType<typeof cancelEmployeePenalty> | undefined;
     try {
-      approval = approveEmployeePenalty(actor, penalty.id);
+      approval = approveEmployeePenalty(
+        { userId: 2, role: "manager", branchId: 1, isOwner: true },
+        penalty.id,
+      );
       await barrier.lockReached;
       cancellation = cancelEmployeePenalty(actor, penalty.id, "إلغاء متزامن");
       await waitForEmployeeLockWait();
@@ -423,7 +432,7 @@ describe("Payroll Generation & Approval with Penalties — Integration DB Tests"
       .where(eq(s.employeePenalties.id, penalty.id));
     expect(stored).toMatchObject({
       status: "APPROVED",
-      approvedById: actor.userId,
+      approvedById: 2,
       payrollRunId: null,
       reason: originalReason,
     });

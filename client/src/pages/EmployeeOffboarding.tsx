@@ -95,7 +95,9 @@ export default function EmployeeOffboarding() {
                 <div className="text-sm font-bold">
                   {clearance.data.clearedToExit
                     ? "لا يوجد ما يمنع إنهاء الخدمة."
-                    : `${clearance.data.blockingCount} بند يمنع إنهاء الخدمة — عالِجها أولاً.`}
+                    : clearance.data.clearedForTerminationSettlement
+                      ? `لا توجد حواجز صلبة — ${clearance.data.settledInTerminationCount} بند يُقاصّ ذرّياً عند إتمام مخالصة نهاية الخدمة.`
+                      : `${clearance.data.hardBlockingCount} حاجز صلب يمنع إتمام المخالصة — عالِجها أولاً.`}
                 </div>
                 {clearance.data.userId == null && (
                   <div className="text-xs text-muted-foreground">
@@ -115,17 +117,32 @@ export default function EmployeeOffboarding() {
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
               {clearance.data.items.map((item) => {
-                const blocking = item.severity === "BLOCKING";
+                const isHardBlocker = item.classification === "BLOCKER";
+                const isSettledInTerm = item.classification === "SETTLED_IN_TERMINATION";
                 return (
                   <Card
                     key={item.key}
-                    className={cn("border-r-4", blocking ? "border-r-destructive" : "border-r-[var(--sem-warn)]")}
+                    className={cn(
+                      "border-r-4",
+                      isHardBlocker
+                        ? "border-r-destructive"
+                        : isSettledInTerm
+                          ? "border-r-primary"
+                          : "border-r-[var(--sem-warn)]",
+                    )}
                   >
                     <CardHeader className="flex flex-row items-start justify-between gap-2 pb-2">
                       <CardTitle className="flex items-center gap-2 text-sm font-extrabold">
                         <AlertTriangle
                           aria-hidden
-                          className={cn("size-4", blocking ? "text-destructive" : "text-[var(--sem-warn)]")}
+                          className={cn(
+                            "size-4",
+                            isHardBlocker
+                              ? "text-destructive"
+                              : isSettledInTerm
+                                ? "text-primary"
+                                : "text-[var(--sem-warn)]",
+                          )}
                         />
                         {item.label}
                         <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs tabular-nums">{item.count}</span>
@@ -133,10 +150,18 @@ export default function EmployeeOffboarding() {
                       <span
                         className={cn(
                           "shrink-0 rounded-md px-2 py-0.5 text-[10px] font-extrabold",
-                          blocking ? "bg-destructive/15 text-destructive" : "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]",
+                          isHardBlocker
+                            ? "bg-destructive/15 text-destructive"
+                            : isSettledInTerm
+                              ? "bg-primary/10 text-primary"
+                              : "bg-[var(--sem-warn-bg)] text-[var(--sem-warn)]",
                         )}
                       >
-                        {blocking ? "يمنع الخروج" : "تنبيه"}
+                        {isHardBlocker
+                          ? "يمنع الخروج"
+                          : isSettledInTerm
+                            ? "يُقاصّ في المخالصة"
+                            : "تنبيه"}
                       </span>
                     </CardHeader>
                     <CardContent className="space-y-2 pt-0">

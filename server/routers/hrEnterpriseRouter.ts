@@ -441,6 +441,7 @@ export const hrEnterpriseRouter = router({
           handoverDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
           expectedReturnDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
           notes: z.string().nullish(),
+          clientRequestId: z.string().trim().min(4).max(120).regex(/^[A-Za-z0-9._:-]+$/).nullish(),
         }),
       )
       .mutation(({ input, ctx }) => custodySvc.assignEmployeeCustody(toActor(ctx), input)),
@@ -454,6 +455,8 @@ export const hrEnterpriseRouter = router({
           returnNotes: z.string().nullish(),
           status: z.enum(["RETURNED", "DAMAGED", "LOST"]).optional(),
           damageAmount: nonNegMoneyString.nullish(),
+          waiveDamage: z.boolean().optional(),
+          waiverReason: z.string().trim().max(255).nullish(),
         }),
       )
       .mutation(({ input, ctx }) => custodySvc.returnEmployeeCustody(toActor(ctx), input)),

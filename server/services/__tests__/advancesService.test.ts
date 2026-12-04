@@ -590,9 +590,16 @@ describe("advancesService — الإلغاء وتعدّد السلف", () => {
     const [sourceEntryBefore] = await db().select().from(s.accountingEntries)
       .where(eq(s.accountingEntries.id, Number(loss.accountingEntryId)));
 
+    await expect(
+      cancelAdvance(
+        { advanceId: Number(loss.advanceId), reason: "محاولة إعفاء من أدمن غير مالك" },
+        ACTOR,
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
     const cancelled = await cancelAdvance(
       { advanceId: Number(loss.advanceId), reason: "اعتماد إعفاء الموظف من التعويض" },
-      ACTOR,
+      APPROVER,
     );
     expect(cancelled).toMatchObject({
       status: "CANCELLED",
@@ -628,7 +635,7 @@ describe("advancesService — الإلغاء وتعدّد السلف", () => {
       amount: sourceEntryBefore.amount,
     });
 
-    await expect(cancelAdvance({ advanceId: Number(loss.advanceId) }, ACTOR))
+    await expect(cancelAdvance({ advanceId: Number(loss.advanceId) }, APPROVER))
       .rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(await db().select({ id: s.receipts.id }).from(s.receipts)).toHaveLength(receiptsBefore.length);
     expect(await db().select({ id: s.accountingEntries.id }).from(s.accountingEntries)).toHaveLength(entriesBefore.length + 1);
