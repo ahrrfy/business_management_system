@@ -19,6 +19,7 @@ import Decimal from "decimal.js";
 import { eq } from "drizzle-orm";
 import { payrollLegalSettings, users, type IncomeTaxBracket } from "../../drizzle/schema";
 import type { Tx } from "../db";
+import { retryOnDeadlock } from "../lib/retryDeadlock";
 import { money, round2 } from "./money";
 import { requireDb, withTx, type Actor } from "./tx";
 
@@ -106,7 +107,18 @@ export async function getPayrollLegalSettings(runner?: Runner): Promise<PayrollL
   return toView(rows[0]);
 }
 
-/** Current locking read used by payroll approval to bind the generated figures to the policy in force. */
+/** يضمن وجود صفّ الإعدادات القانونية المفرد (id=1) خارج المعاملة (auto-commit) لمنع gap locks عند القفل بـ FOR UPDATE. */
+export async function ensurePayrollLegalSettingsSingleton(): Promise<void> {
+  const db = requireDb();
+  await retryOnDeadlock(async () => {
+    await db
+      .insert(payrollLegalSettings)
+      .values({ id: 1 })
+      .onDuplicateKeyUpdate({ set: { id: 1 } });
+  });
+}
+
+/** Current locking read used by payroll approval and penalty auto-numbering to serialize on Step 5. */
 export async function getPayrollLegalSettingsForUpdate(tx: Tx): Promise<PayrollLegalSettingsView> {
   const rows = await tx
     .select()

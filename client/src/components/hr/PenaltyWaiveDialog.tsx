@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { iqd } from "@/lib/hr/ui";
-import { D } from "@/lib/money";
+import { D, moneyInput } from "@/lib/money";
 import { notify } from "@/lib/notify";
 import { trpc } from "@/lib/trpc";
 import { ACTION_LABELS } from "@shared/actionLabels";
@@ -53,8 +53,10 @@ export function PenaltyWaiveDialog({
   });
 
   const maxRem = target ? D(target.remainingAmount) : D(0);
-  const entered = amount.trim() === "" ? maxRem : D(amount);
-  const validAmount = entered.gt(0) && entered.lte(maxRem);
+  const trimmedAmount = amount.trim();
+  const isAmountFormatValid = trimmedAmount === "" || /^\d+(\.\d{1,2})?$/.test(trimmedAmount);
+  const entered = trimmedAmount === "" ? maxRem : moneyInput(trimmedAmount);
+  const validAmount = isAmountFormatValid && entered.gt(0) && entered.lte(maxRem);
   const validReason = reason.trim().length >= 5;
 
   return (

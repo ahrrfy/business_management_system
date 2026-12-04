@@ -453,7 +453,7 @@ export async function assertPenaltyCapAtApprovalTx(tx: Tx, runId: number, period
 }
 
 const ZERO_NET_ACTION = "payroll.penalty.zero_net_settled";
-type ZeroNetIdentity = { runId: number; itemId: number; revisionNo: number; itemSnapshotHash: string | null; approvalSnapshotHash: string | null };
+export type ZeroNetIdentity = { runId: number; itemId: number; revisionNo: number; itemSnapshotHash: string | null; approvalSnapshotHash: string | null };
 
 function parseZeroNetEvidence(value: unknown): Record<string, unknown> | null {
   let parsed = value;
@@ -471,7 +471,7 @@ function zeroNetEvidenceMatches(value: unknown, identity: ZeroNetIdentity): bool
     row.approvalSnapshotHash === identity.approvalSnapshotHash && row.version === 1;
 }
 
-async function zeroNetEvidenceTx(tx: Tx, identities: ZeroNetIdentity[]): Promise<Set<number>> {
+export async function zeroNetEvidenceTx(tx: Tx, identities: ZeroNetIdentity[]): Promise<Set<number>> {
   const result = new Set<number>();
   if (!identities.length) return result;
   const rows = await tx.select({ entityId: auditLogs.entityId, value: auditLogs.newValue }).from(auditLogs)

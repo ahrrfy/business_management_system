@@ -30,7 +30,11 @@ import {
   assertNotSelfBeneficiary,
   resolveSelfDealingActorTx,
 } from "./hr/selfDealingGuard";
-import { getPayrollLegalSettings } from "./payrollLegalService";
+import {
+  ensurePayrollLegalSettingsSingleton,
+  getPayrollLegalSettings,
+  getPayrollLegalSettingsForUpdate,
+} from "./payrollLegalService";
 import { assertPeriodOpen } from "./periodLockService";
 import { lockFinancialPostingGate } from "./reports/monthCloseGate";
 import {
@@ -38,7 +42,11 @@ import {
   computeEmployeePenaltyDailyRate,
   countScheduledDaysWithin,
 } from "./payroll/helpers";
-import { readReversedPenaltyItemKeysTx } from "./payroll/penaltyAllocations";
+import {
+  readReversedPenaltyItemKeysTx,
+  zeroNetEvidenceTx,
+  type ZeroNetIdentity,
+} from "./payroll/penaltyAllocations";
 import { readLockedPenaltyBreakdownsTx } from "./payroll/penaltyRead";
 import {
   prelockDraftPayrollRunsForEmployeeTx,
@@ -93,10 +101,13 @@ async function generateNextPenaltyDecisionNumberTx(
 ): Promise<string> {
   const yyyymm = decisionDate.slice(0, 7).replace("-", "");
   const prefix = `PEN-${yyyymm}-`;
+  // Current read (`for("share")`) under Step 5 `payrollLegalSettings(id=1) FOR UPDATE`
+  // guarantees visibility of committed rows from prior serialized transactions even under REPEATABLE READ.
   const rows = await tx
     .select({ decisionNumber: employeePenalties.decisionNumber })
     .from(employeePenalties)
-    .where(sql`${employeePenalties.decisionNumber} LIKE ${`${prefix}%`}`);
+    .where(sql`${employeePenalties.decisionNumber} LIKE ${`${prefix}%`}`)
+    .for("share");
   let maxSeq = 0;
   const re = new RegExp(`^PEN-${yyyymm}-(\\d+)$`);
   for (const row of rows) {
@@ -429,6 +440,10 @@ export async function createEmployeePenalty(
   actor: MaybeScopedActor,
   input: CreatePenaltyInput,
 ) {
+  const explicitDecisionNo = input.decisionNumber?.trim() || null;
+  if (!explicitDecisionNo) {
+    await ensurePayrollLegalSettingsSingleton();
+  }
   return withTx(async (tx) => {
     if ((input.penaltyType as string) === "DISMISSAL") {
       throw new TRPCError({
@@ -500,8 +515,10 @@ export async function createEmployeePenalty(
       doThis: "اطلب من مسؤول آخر مخوّل أو من مالك النظام تسجيل القرار",
     });
 
-    // Step 5: Read payrollLegalSettings
-    const legalSettings = await getPayrollLegalSettings(tx);
+    // Step 5: Read/lock payrollLegalSettings (locks singleton id=1 FOR UPDATE when auto-numbering to serialize PEN-YYYYMM-XXXX)
+    const legalSettings = explicitDecisionNo
+      ? await getPayrollLegalSettings(tx)
+      : await getPayrollLegalSettingsForUpdate(tx);
 
     let deductionDays = new Decimal(input.deductionDays ?? 0);
     let deductionAmount = money(input.deductionAmount ?? 0);
@@ -579,7 +596,6 @@ export async function createEmployeePenalty(
 
     const shouldAutoApprove = input.autoApprove !== false;
     const clientRequestId = input.clientRequestId?.trim() || null;
-    const explicitDecisionNo = input.decisionNumber?.trim() || null;
     const payloadHash = idempotencyHash({
       employeeId: emp.id,
       penaltyType: input.penaltyType,
@@ -884,6 +900,26 @@ export async function cancelEmployeePenalty(
       });
     }
 
+    // Step 1: Month-close & period-lock gate (M-02)
+    await lockPenaltyPeriodGateTx(tx);
+    const suspensionPeriods =
+      preview.penaltyType === "SUSPENSION" &&
+      preview.suspensionFrom &&
+      preview.suspensionTo
+        ? periodsBetweenInclusive(
+            String(preview.suspensionFrom).slice(0, 10),
+            String(preview.suspensionTo).slice(0, 10),
+          )
+        : [];
+    await assertPeriodOpen(
+      tx,
+      new Date(`${String(preview.decisionDate).slice(0, 10)}T12:00:00.000Z`),
+    );
+    for (const sp of suspensionPeriods) {
+      await assertPeriodOpen(tx, new Date(`${sp}-15T12:00:00.000Z`));
+    }
+
+    // Step 3 & Step 4: Actor + Employee FOR UPDATE
     const currentActor = await resolveHrActorTx(
       tx,
       actor,
@@ -901,23 +937,13 @@ export async function cancelEmployeePenalty(
       why: "مبدأ فصل المهام ومنع التضارب الذاتي يحظر إلغاء قرار انضباطي أو مالي صادر ضدك شخصياً لغير المالك النشط",
       doThis: "اطلب من مالك النظام أو مدير مخوّل مستقل مراجعة القرار",
     });
-    await assertNoHistoricalAttestationTx(tx, Number(preview.employeeId), id);
 
-    const suspensionPeriods =
-      preview.penaltyType === "SUSPENSION" &&
-      preview.suspensionFrom &&
-      preview.suspensionTo
-        ? periodsBetweenInclusive(
-            String(preview.suspensionFrom).slice(0, 10),
-            String(preview.suspensionTo).slice(0, 10),
-          )
-        : [];
-
-    if (
+    // Step 6: Prelock ALL open draft runs for employee + any affected payroll periods in ascending id order BEFORE Step 7
+    const needsPeriodRunCheck =
       money(preview.deductionAmount).gt(0) ||
       preview.payrollRunId != null ||
-      suspensionPeriods.length > 0
-    ) {
+      suspensionPeriods.length > 0;
+    if (needsPeriodRunCheck) {
       const targetPeriods =
         suspensionPeriods.length > 0
           ? suspensionPeriods
@@ -929,20 +955,43 @@ export async function cancelEmployeePenalty(
               inArray(payrollRuns.period, targetPeriods),
             )
           : inArray(payrollRuns.period, targetPeriods);
-      const lockedRuns = await currentPenaltySourceLock(
+      const [periodRunCandidates, draftItemCandidates] = await Promise.all([
+        tx.select({ id: payrollRuns.id }).from(payrollRuns).where(runPredicate),
         tx
-          .select({
-            id: payrollRuns.id,
-            period: payrollRuns.period,
-            status: payrollRuns.status,
-            revisionNo: payrollRuns.revisionNo,
-          })
+          .selectDistinct({ id: payrollRuns.id })
           .from(payrollRuns)
-          .where(runPredicate)
-          .orderBy(asc(payrollRuns.id))
-          .for("update", { noWait: true }),
-        "إلغاء",
-      );
+          .innerJoin(
+            payrollItems,
+            and(
+              eq(payrollItems.runId, payrollRuns.id),
+              eq(payrollItems.employeeId, emp.id),
+            ),
+          )
+          .where(eq(payrollRuns.status, "draft")),
+      ]);
+      const candidateRunIds = Array.from(
+        new Set([
+          ...periodRunCandidates.map((r) => Number(r.id)),
+          ...draftItemCandidates.map((r) => Number(r.id)),
+        ]),
+      ).sort((a, b) => a - b);
+      const lockedRuns =
+        candidateRunIds.length > 0
+          ? await currentPenaltySourceLock(
+              tx
+                .select({
+                  id: payrollRuns.id,
+                  period: payrollRuns.period,
+                  status: payrollRuns.status,
+                  revisionNo: payrollRuns.revisionNo,
+                })
+                .from(payrollRuns)
+                .where(inArray(payrollRuns.id, candidateRunIds))
+                .orderBy(asc(payrollRuns.id))
+                .for("update", { noWait: true }),
+              "إلغاء",
+            )
+          : [];
       const draftRunIds = lockedRuns
         .filter((r) => r.status === "draft")
         .map((r) => Number(r.id));
@@ -959,7 +1008,9 @@ export async function cancelEmployeePenalty(
       }
       if (suspensionPeriods.length > 0 && preview.status === "APPROVED") {
         const finalizedSuspRun = lockedRuns.find(
-          (r) => r.status === "approved" || r.status === "paid",
+          (r) =>
+            suspensionPeriods.includes(r.period) &&
+            (r.status === "approved" || r.status === "paid"),
         );
         if (finalizedSuspRun) {
           throw new TRPCError({
@@ -972,7 +1023,17 @@ export async function cancelEmployeePenalty(
           });
         }
       }
+    } else {
+      await currentPenaltySourceLock(
+        prelockDraftPayrollRunsForEmployeeTx(tx, emp.id, null, {
+          noWait: true,
+        }),
+        "إلغاء",
+      );
     }
+
+    // Step 7: Historical attestation check + employeePenalties FOR UPDATE NOWAIT
+    await assertNoHistoricalAttestationTx(tx, Number(preview.employeeId), id);
 
     const [p] = await currentPenaltySourceLock(
       tx
@@ -1190,6 +1251,8 @@ export async function waiveRemainingPenalty(
         amount: payrollPenaltyAllocations.amount,
         revisionNo: payrollItems.revisionNo,
         itemNet: payrollItems.net,
+        itemSnapshotHash: payrollItems.snapshotHash,
+        approvalSnapshotHash: payrollRuns.approvalSnapshotHash,
         runStatus: payrollRuns.status,
         obligationStatus: payrollObligations.status,
       })
@@ -1219,6 +1282,26 @@ export async function waiveRemainingPenalty(
       true,
     );
 
+    const zeroIdentities: ZeroNetIdentity[] = allocRows
+      .filter(
+        (r) =>
+          r.runId != null &&
+          r.itemId != null &&
+          r.runStatus !== "cancelled" &&
+          r.runStatus !== "draft" &&
+          money(r.itemNet ?? 0).isZero() &&
+          money(r.amount).gt(0) &&
+          Boolean(r.itemSnapshotHash && r.approvalSnapshotHash),
+      )
+      .map((r) => ({
+        runId: Number(r.runId),
+        itemId: Number(r.itemId),
+        revisionNo: Number(r.revisionNo ?? 0),
+        itemSnapshotHash: r.itemSnapshotHash,
+        approvalSnapshotHash: r.approvalSnapshotHash,
+      }));
+    const zeroEvidence = await zeroNetEvidenceTx(tx, zeroIdentities);
+
     let settledPayroll = new Decimal(0);
     let frozenApprovedPayroll = new Decimal(0);
     let lastSettledRunId: number | null = null;
@@ -1242,10 +1325,10 @@ export async function waiveRemainingPenalty(
       }
       const amt = money(row.amount);
       if (amt.lte(0)) continue;
-      const isSettled =
-        row.runStatus === "paid" ||
-        row.obligationStatus === "SETTLED" ||
-        money(row.itemNet ?? 0).isZero();
+      const isZeroNet = money(row.itemNet ?? 0).isZero();
+      const isSettled = isZeroNet
+        ? zeroEvidence.has(Number(row.itemId))
+        : row.runStatus === "paid" || row.obligationStatus === "SETTLED";
       if (isSettled) {
         settledPayroll = round2(settledPayroll.plus(amt));
         lastSettledRunId = Number(row.runId);

@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { MySql2PreparedQuery } from "drizzle-orm/mysql2/session";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
 import { hrEnterpriseRouter } from "../../routers/hrEnterpriseRouter";
@@ -755,5 +756,182 @@ describe("Task 9: Atomic Same-Month Penalty Deduction, Waiver, SP-05 Daily Rate 
       SUSPENDED_USER,
     );
     expect(openedShift.shiftId).toBeGreaterThan(0);
+  });
+
+  it("(6) [Important 1] cancelEmployeePenalty blocks closed financial periods and prelocks draft payroll runs BEFORE employeePenalties FOR UPDATE even on ATTENTION/WARNING penalties", async () => {
+    // 1. Issue APPROVED ATTENTION penalty in 2026-06 while period is open, then close 2026-06 -> cancel must fail
+    const junPenalty = await penaltySvc.createEmployeePenalty(HR_MANAGER, {
+      employeeId: 101,
+      penaltyType: "ATTENTION",
+      decisionDate: "2026-06-15",
+      reason: "لفت نظر في شهر سيُقفل محاسبياً",
+    });
+    await withTx(async (tx) => {
+      await lockPeriod(tx, {
+        cutoffDate: "2026-06-30",
+        lockedBy: OWNER.userId,
+        notes: "إقفال حزيران 2026",
+      });
+    });
+    await expect(
+      penaltySvc.cancelEmployeePenalty(
+        OWNER,
+        junPenalty.id,
+        "محاولة إلغاء قرار داخل فترة مقفلة",
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // 2. Open draft payroll run in 2026-08 and issue APPROVED ATTENTION penalty (deductionAmount = 0.00)
+    await generatePayroll("2026-08", OWNER);
+    const augAttention = await penaltySvc.createEmployeePenalty(HR_MANAGER, {
+      employeeId: 101,
+      penaltyType: "ATTENTION",
+      decisionDate: "2026-08-15",
+      reason: "لفت نظر مع وجود مسودة راتب مفتوحة",
+    });
+
+    const lockEvents: string[] = [];
+    const origExecute = MySql2PreparedQuery.prototype.execute;
+    const spy = vi
+      .spyOn(MySql2PreparedQuery.prototype, "execute")
+      .mockImplementation(async function (
+        this: typeof MySql2PreparedQuery.prototype,
+        values,
+      ) {
+        const q = (
+          this as unknown as { query: { sql: string } }
+        ).query.sql.toLowerCase();
+        if (q.includes("for update")) {
+          if (q.includes("from `employees`")) lockEvents.push("employees");
+          else if (q.includes("from `payrollruns`"))
+            lockEvents.push("payrollRuns");
+          else if (q.includes("from `payrollitems`"))
+            lockEvents.push("payrollItems");
+          else if (q.includes("from `employeepenalties`"))
+            lockEvents.push("employeePenalties");
+        }
+        return origExecute.call(this, values);
+      });
+    try {
+      await penaltySvc.cancelEmployeePenalty(
+        OWNER,
+        augAttention.id,
+        "إلغاء مع فحص ترتيب الأقفال الصارم",
+      );
+    } finally {
+      spy.mockRestore();
+    }
+
+    const runIdx = lockEvents.indexOf("payrollRuns");
+    const itemIdx = lockEvents.indexOf("payrollItems");
+    const penIdx = lockEvents.indexOf("employeePenalties");
+    expect(runIdx).toBeGreaterThan(-1);
+    expect(itemIdx).toBeGreaterThan(runIdx);
+    expect(penIdx).toBeGreaterThan(itemIdx);
+  });
+
+  it("(7) [Important 2] waiveRemainingPenalty keeps unpaid approved zero-net run allocation in frozenApprovedPayroll (status stays APPROVED) until payRun settles zero-net evidence", async () => {
+    const runner = db();
+    // Employee 101 has 1,000,000 salary and 900,000 SALARY_ADVANCE in 2026-08 -> remainingWage = 100,000
+    await runner.insert(s.employeeAdvances).values({
+      employeeId: 101,
+      branchId: BRANCH_MAIN,
+      amount: "900000.00",
+      remaining: "900000.00",
+      monthlyDeduction: "900000.00",
+      sourceType: "SALARY_ADVANCE",
+      payrollPeriod: "2026-08",
+      status: "ACTIVE",
+      createdBy: OWNER.userId,
+    });
+
+    // Issue 250,000 penalty -> 100,000 allocated in 2026-08 (net = 0.00), 150,000 unallocated remainder
+    const pen = await penaltySvc.createEmployeePenalty(OWNER, {
+      employeeId: 101,
+      penaltyType: "SALARY_DEDUCTION",
+      decisionDate: "2026-08-05",
+      reason: "عقوبة جزئية على مسير صافي صفر معتمد غير مصروف بعد",
+      deductionAmount: "250000.00",
+    });
+
+    const augDraft = await generatePayroll("2026-08", OWNER);
+    const augItem = (augDraft?.items ?? []).find(
+      (i) => Number(i.employeeId) === 101,
+    )!;
+    expect(augItem.net).toBe("0.00");
+    expect(augItem.penaltyDeduction).toBe("100000.00");
+
+    // Approve 2026-08 WITHOUT calling payRun yet!
+    await approveRun(Number(augDraft!.id), OWNER);
+
+    // Owner waives the 150,000 unallocated carried-over remainder while 2026-08 is still UNPAID approved!
+    const waived = await penaltySvc.waiveRemainingPenalty(OWNER, {
+      id: pen.id,
+      reason: "إعفاء الفائض المرحّل قبل صرف مسير آب",
+    });
+    expect(waived).toMatchObject({
+      id: pen.id,
+      waivedAmount: "150000.00",
+      remainingAmount: "0.00",
+      status: "APPROVED",
+    });
+
+    const [beforePay] = await runner
+      .select()
+      .from(s.employeePenalties)
+      .where(eq(s.employeePenalties.id, pen.id));
+    expect(beforePay.status).toBe("APPROVED");
+    expect(beforePay.payrollRunId).toBeNull();
+
+    // Trying to waive again while the remaining 100,000 is frozen in the unpaid approved run rejects cleanly
+    await expect(
+      penaltySvc.waiveRemainingPenalty(OWNER, {
+        id: pen.id,
+        reason: "محاولة إعفاء مبلغ محجوز بمسير معتمد",
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    // Now payRun closes 2026-08 and records zero-net settlement evidence -> status transitions to APPLIED!
+    await payRun(Number(augDraft!.id), OWNER, {
+      paymentMethod: "CASH",
+      cashBucket: "TREASURY",
+      paymentDate: "2026-08-31",
+    });
+    const [afterPay] = await runner
+      .select()
+      .from(s.employeePenalties)
+      .where(eq(s.employeePenalties.id, pen.id));
+    expect(afterPay.status).toBe("APPLIED");
+    expect(Number(afterPay.payrollRunId)).toBe(Number(augDraft!.id));
+  });
+
+  it("(8) [Important 4] serializes concurrent auto-generated PEN-YYYYMM-XXXX decision numbers via Step 5 lock without duplicates", async () => {
+    const results = await Promise.all([
+      penaltySvc.createEmployeePenalty(HR_MANAGER, {
+        employeeId: 101,
+        penaltyType: "ATTENTION",
+        decisionDate: "2026-08-15",
+        reason: "قرار متزامن أول بدون رقم يدوي",
+      }),
+      penaltySvc.createEmployeePenalty(OWNER, {
+        employeeId: 102,
+        penaltyType: "WARNING",
+        decisionDate: "2026-08-16",
+        reason: "قرار متزامن ثانٍ بدون رقم يدوي",
+      }),
+      penaltySvc.createEmployeePenalty(OWNER, {
+        employeeId: 101,
+        penaltyType: "SALARY_DEDUCTION",
+        decisionDate: "2026-08-17",
+        reason: "قرار متزامن ثالث بدون رقم يدوي",
+        deductionAmount: "25000.00",
+      }),
+    ]);
+
+    expect(results.map((r) => r.decisionNumber).sort()).toEqual([
+      "PEN-202608-0001",
+      "PEN-202608-0002",
+      "PEN-202608-0003",
+    ]);
   });
 });

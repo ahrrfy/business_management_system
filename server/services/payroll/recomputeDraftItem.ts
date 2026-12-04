@@ -78,7 +78,9 @@ export async function prelockDraftPayrollRunsForEmployeeTx(
   tx: Tx,
   employeeId: number,
   period?: string | null,
+  options?: { noWait?: boolean },
 ): Promise<number[]> {
+  const lockOpts = options?.noWait ? ({ noWait: true } as const) : undefined;
   const itemCandidates = await tx
     .selectDistinct({ id: payrollRuns.id })
     .from(payrollRuns)
@@ -130,7 +132,7 @@ export async function prelockDraftPayrollRunsForEmployeeTx(
       ),
     )
     .orderBy(asc(payrollRuns.id))
-    .for("update");
+    .for("update", lockOpts);
 
   if (runs.length === 0) return [];
   const runIds = runs.map((r) => Number(r.id));
@@ -140,7 +142,7 @@ export async function prelockDraftPayrollRunsForEmployeeTx(
     .from(payrollItems)
     .where(inArray(payrollItems.runId, runIds))
     .orderBy(asc(payrollItems.runId), asc(payrollItems.id))
-    .for("update");
+    .for("update", lockOpts);
 
   return runIds;
 }

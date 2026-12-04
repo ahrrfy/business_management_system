@@ -75,6 +75,15 @@ export function PenaltyIssueDialog({
       notify.err("السقف القانوني المفعّل حالياً يحدّ أيام الاستقطاع بـ 3 أيام");
       return;
     }
+    const cleanAmount = deductionAmount.trim();
+    if (
+      penaltyType === "SALARY_DEDUCTION" &&
+      cleanAmount !== "" &&
+      !/^\d+(\.\d{1,2})?$/.test(cleanAmount)
+    ) {
+      notify.err("أدخل مبلغ الاستقطاع بصيغة رقمية صحيحة");
+      return;
+    }
     if (penaltyType === "SUSPENSION") {
       if (!suspensionFrom || !suspensionTo || suspensionTo < suspensionFrom) {
         notify.err("حدد تاريخ بداية ونهاية صالحين لفترة الإيقاف بحيث لا يسبق الانتهاء البداية");
@@ -88,7 +97,7 @@ export function PenaltyIssueDialog({
       decisionDate,
       reason: reason.trim(),
       deductionDays: penaltyType === "SALARY_DEDUCTION" ? days : undefined,
-      deductionAmount: penaltyType === "SALARY_DEDUCTION" && deductionAmount ? deductionAmount : undefined,
+      deductionAmount: penaltyType === "SALARY_DEDUCTION" && cleanAmount ? cleanAmount : undefined,
       suspensionFrom: penaltyType === "SUSPENSION" ? suspensionFrom : undefined,
       suspensionTo: penaltyType === "SUSPENSION" ? suspensionTo : undefined,
       autoApprove: true,
