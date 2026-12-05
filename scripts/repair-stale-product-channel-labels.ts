@@ -6,7 +6,8 @@
  * الكاشير يعرض الاسم القديم (titleForChannel "pos") بينما البحث يطابق الاسم الجديد (searchNorm)،
  * والفواتير تطبع الاسم القديم (invoiceLabel). الكود أُصلح؛ هذا السكربت يعالج الصفوف المتأثرة سلفاً.
  *
- * المعيار (محافظ — لا يمسّ العناوين المخصّصة): منتجٌ نشط، وعنوانٌ غير فارغ ≠ الاسم الحالي، و**يساوي
+ * المعيار (محافظ — لا يمسّ العناوين المخصّصة): أيّ منتج (نشط أو معطَّل — كي لا يعود العنوان القديم
+ * عند إعادة التفعيل)، وعنوانٌ غير فارغ ≠ الاسم الحالي، و**يساوي
  * اسماً سابقاً للمنتج نفسه** مسجّلاً في auditLogs (product.create/product.update، old/new `$.name`).
  * القيمة الجديدة = الاسم الحالي مقتطعاً لحدّ العمود (نفس قاعدة المزامنة على الخادم).
  *
@@ -15,7 +16,8 @@
  *   DATABASE_URL=… pnpm exec tsx scripts/repair-stale-product-channel-labels.ts --json     (معاينة بصيغة JSON)
  *   DATABASE_URL=… pnpm exec tsx scripts/repair-stale-product-channel-labels.ts --apply [--backup-dir=DIR]
  *
- * --apply: يكتب نسخة JSON احتياطية بالقيم القديمة أولاً، ثم معاملة واحدة: قفل الصفوف (FOR UPDATE)،
+ * --apply: يكتب نسخة JSON احتياطية بالقيم القديمة أولاً، ثم معاملة واحدة: قفل الصفوف المعنيّة فقط
+ * بالمفتاح الأساسيّ (FOR UPDATE … WHERE id IN)،
  * إعادة التحقّق، UPDATE مشروط بالقيمة القديمة (compare-and-set)، وصفّ auditLogs لكل منتج. أيّ صفٍّ
  * تغيّر أثناء التشغيل ⇒ ROLLBACK كامل. يُشغَّل مرّة واحدة على قاعدة الكتابة الرئيسية فقط.
  */
@@ -59,19 +61,35 @@ function staleChanges(p: ProductRow, priorNames: Set<string>): Change[] {
   return out;
 }
 
-async function loadCandidates(conn: mysql.Connection, lock: boolean): Promise<ProductRow[]> {
-  const [rows] = await conn.query(
-    `SELECT id, name, posLabel, invoiceLabel, storeTitle, shortTitle
-       FROM products
-      WHERE isActive = 1
-        AND (
+const LABEL_DIVERGES_SQL = `(
           (posLabel IS NOT NULL AND TRIM(posLabel) <> '' AND TRIM(posLabel) <> TRIM(name)) OR
           (invoiceLabel IS NOT NULL AND TRIM(invoiceLabel) <> '' AND TRIM(invoiceLabel) <> TRIM(name)) OR
           (storeTitle IS NOT NULL AND TRIM(storeTitle) <> '' AND TRIM(storeTitle) <> TRIM(name)) OR
           (shortTitle IS NOT NULL AND TRIM(shortTitle) <> '' AND TRIM(shortTitle) <> TRIM(name))
-        )
-      ORDER BY id${lock ? " FOR UPDATE" : ""}`,
-  );
+        )`;
+
+/**
+ * Candidate rows: every product, active or not (a reactivated product must not bring back a
+ * stale label). With `lockIds` the read is `FOR UPDATE` on the primary key only, so no other
+ * product rows are locked.
+ */
+async function loadCandidates(conn: mysql.Connection, lockIds?: number[]): Promise<ProductRow[]> {
+  if (lockIds && !lockIds.length) return [];
+  const [rows] = lockIds
+    ? await conn.query(
+        `SELECT id, name, posLabel, invoiceLabel, storeTitle, shortTitle
+           FROM products
+          WHERE id IN (?)
+          ORDER BY id
+          FOR UPDATE`,
+        [lockIds],
+      )
+    : await conn.query(
+        `SELECT id, name, posLabel, invoiceLabel, storeTitle, shortTitle
+           FROM products
+          WHERE ${LABEL_DIVERGES_SQL}
+          ORDER BY id`,
+      );
   return (rows as Array<Record<string, unknown>>).map((r) => ({
     id: Number(r.id),
     name: String(r.name ?? ""),
@@ -107,8 +125,8 @@ async function loadPriorNames(conn: mysql.Connection, ids: number[]): Promise<Ma
   return out;
 }
 
-async function buildPlan(conn: mysql.Connection, lock: boolean): Promise<Plan[]> {
-  const candidates = await loadCandidates(conn, lock);
+async function buildPlan(conn: mysql.Connection, lockIds?: number[]): Promise<Plan[]> {
+  const candidates = await loadCandidates(conn, lockIds);
   const prior = await loadPriorNames(conn, candidates.map((c) => c.id));
   const plans: Plan[] = [];
   for (const p of candidates) {
@@ -145,14 +163,14 @@ async function main(): Promise<number> {
     if (!APPLY) {
       await conn.query("SET SESSION TRANSACTION READ ONLY");
       await conn.query("START TRANSACTION READ ONLY");
-      const plans = await buildPlan(conn, false);
+      const plans = await buildPlan(conn);
       await conn.query("ROLLBACK");
       printPlan(plans);
       return 0;
     }
 
     // نسخة احتياطية قبل أيّ كتابة (من قراءة غير مقفلة؛ المعاملة أدناه تتحقّق مجدّداً).
-    const preview = await buildPlan(conn, false);
+    const preview = await buildPlan(conn);
     if (!preview.length) {
       console.log("لا صفوف بحاجة إلى إصلاح.");
       return 0;
@@ -164,13 +182,13 @@ async function main(): Promise<number> {
 
     await conn.beginTransaction();
     try {
-      const plans = await buildPlan(conn, true);
+      const plans = await buildPlan(conn, preview.map((p) => p.productId));
       const sig = (ps: Plan[]) => JSON.stringify(ps.map((p) => [p.productId, p.changes]));
       if (sig(plans) !== sig(preview)) throw new Error("تغيّرت الصفوف بين النسخة الاحتياطية والقفل — أعد التشغيل.");
       for (const p of plans) {
         for (const c of p.changes) {
           const [res] = await conn.query(
-            `UPDATE products SET \`${c.column}\` = ? WHERE id = ? AND isActive = 1 AND \`${c.column}\` = ?`,
+            `UPDATE products SET \`${c.column}\` = ? WHERE id = ? AND \`${c.column}\` = ?`,
             [c.to, p.productId, c.from],
           );
           if (Number((res as mysql.ResultSetHeader).affectedRows) !== 1) {

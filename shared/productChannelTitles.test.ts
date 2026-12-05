@@ -77,6 +77,14 @@ describe("resolveChannelLabelsOnUpdate — round-tripped labels", () => {
     expect(r.patch.posLabel).toBeNull();
   });
 
+  it("rename + empty label: explicit null stays null, omitted (undefined) follows the new name", () => {
+    expect(resolveChannelLabelsOnUpdate({ name: newName, shortTitle: null }, mirrored).patch).not.toHaveProperty("shortTitle");
+    // edit forms (changedChannelLabel) omit an unchanged empty label ⇒ existing isAutoSynced(null) fills it
+    const omitted = resolveChannelLabelsOnUpdate({ name: newName }, mirrored);
+    expect(omitted.shortTitle).toBe(newName);
+    expect(omitted.patch.shortTitle).toBe(newName);
+  });
+
   it("rename with a custom label (never equal to the old name) sent back ⇒ custom label kept", () => {
     const existing = { name: oldName, posLabel: "خرائط فلكس", invoiceLabel: "فاتورة: خرائط", storeTitle: oldName, shortTitle: "فلكس" };
     const r = resolveChannelLabelsOnUpdate(
