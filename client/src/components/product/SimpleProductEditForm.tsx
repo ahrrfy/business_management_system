@@ -157,6 +157,13 @@ export default function SimpleProductEditForm({
   const [shortTitle, setShortTitle] = useState("");
   const [posLabel, setPosLabel] = useState("");
   const [invoiceLabel, setInvoiceLabel] = useState("");
+  // عناوين القنوات كما حُمّلت لحظة التعبئة (لا product.data الحيّة التي قد تُجلَب مجدّداً دون إعادة تعبئة).
+  const loadedChannelLabels = useRef<{
+    posLabel: string | null;
+    invoiceLabel: string | null;
+    storeTitle: string | null;
+    shortTitle: string | null;
+  } | null>(null);
   const [marketingCopy, setMarketingCopy] = useState("");
   const [subDirty, setSubDirty] = useState({ customization: false, related: false });
   const [categoryId, setCategoryId] = useState<number | "">("");
@@ -211,6 +218,12 @@ export default function SimpleProductEditForm({
       setShortTitle(d.shortTitle ?? "");
       setPosLabel(d.posLabel ?? "");
       setInvoiceLabel(d.invoiceLabel ?? "");
+      loadedChannelLabels.current = {
+        posLabel: d.posLabel ?? null,
+        invoiceLabel: d.invoiceLabel ?? null,
+        storeTitle: d.storeTitle ?? null,
+        shortTitle: d.shortTitle ?? null,
+      };
       setMarketingCopy(d.marketingCopy ?? "");
       setCategoryId(d.categoryId ?? "");
       setIsCustomizable(d.isCustomizable);
@@ -468,12 +481,12 @@ export default function SimpleProductEditForm({
       modelName: modelName.trim() || null,
       description: description.trim() || null,
       internalName: internalName.trim() || null,
-      storeTitle: changedChannelLabel(storeTitle, product.data?.storeTitle),
+      storeTitle: changedChannelLabel(storeTitle, loadedChannelLabels.current?.storeTitle),
       seoTitle: seoTitle.trim() || null,
-      shortTitle: changedChannelLabel(shortTitle, product.data?.shortTitle),
+      shortTitle: changedChannelLabel(shortTitle, loadedChannelLabels.current?.shortTitle),
       // العناوين غير المعدَّلة تُرسَل undefined فتسري مزامنة إعادة التسمية على الخادم (٥/١٢/٢٦).
-      posLabel: changedChannelLabel(posLabel, product.data?.posLabel),
-      invoiceLabel: changedChannelLabel(invoiceLabel, product.data?.invoiceLabel),
+      posLabel: changedChannelLabel(posLabel, loadedChannelLabels.current?.posLabel),
+      invoiceLabel: changedChannelLabel(invoiceLabel, loadedChannelLabels.current?.invoiceLabel),
       marketingCopy: marketingCopy.trim() || null,
       categoryId: categoryId === "" ? null : Number(categoryId),
       isConsignment: consignment.isConsignment,

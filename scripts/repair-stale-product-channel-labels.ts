@@ -61,11 +61,12 @@ function staleChanges(p: ProductRow, priorNames: Set<string>): Change[] {
   return out;
 }
 
+// BINARY: the column collation (utf8mb4_unicode_ci) ignores case/accents — «glossy»→«Glossy» must still count.
 const LABEL_DIVERGES_SQL = `(
-          (posLabel IS NOT NULL AND TRIM(posLabel) <> '' AND TRIM(posLabel) <> TRIM(name)) OR
-          (invoiceLabel IS NOT NULL AND TRIM(invoiceLabel) <> '' AND TRIM(invoiceLabel) <> TRIM(name)) OR
-          (storeTitle IS NOT NULL AND TRIM(storeTitle) <> '' AND TRIM(storeTitle) <> TRIM(name)) OR
-          (shortTitle IS NOT NULL AND TRIM(shortTitle) <> '' AND TRIM(shortTitle) <> TRIM(name))
+          (posLabel IS NOT NULL AND TRIM(posLabel) <> '' AND BINARY TRIM(posLabel) <> BINARY TRIM(name)) OR
+          (invoiceLabel IS NOT NULL AND TRIM(invoiceLabel) <> '' AND BINARY TRIM(invoiceLabel) <> BINARY TRIM(name)) OR
+          (storeTitle IS NOT NULL AND TRIM(storeTitle) <> '' AND BINARY TRIM(storeTitle) <> BINARY TRIM(name)) OR
+          (shortTitle IS NOT NULL AND TRIM(shortTitle) <> '' AND BINARY TRIM(shortTitle) <> BINARY TRIM(name))
         )`;
 
 /**

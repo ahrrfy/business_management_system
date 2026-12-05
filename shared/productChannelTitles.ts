@@ -53,17 +53,20 @@ export function titleForChannel(
 }
 
 /**
- * Client-side helper for edit forms: send a channel label only when the user actually changed it
- * from the value loaded from the server. If it is unchanged, return undefined so the server
- * applies its rename sync (resolveChannelLabelsOnUpdate). Otherwise return the trimmed value,
- * or null when it was cleared.
+ * Client-side helper for edit forms: decide what to send for a channel label, compared with the
+ * value loaded from the server.
+ * - changed: the trimmed value (or null when cleared) => honored as an explicit edit;
+ * - unchanged and non-empty: undefined => the server applies its rename sync (resolveChannelLabelsOnUpdate);
+ * - unchanged and empty: explicit null => the server leaves it empty, so titleForChannel keeps falling back
+ *   (e.g. pos -> custom shortTitle -> name) instead of being filled with the new name.
  */
 export function changedChannelLabel(
   current: string | null | undefined,
   loaded: string | null | undefined,
 ): string | null | undefined {
   const next = current?.trim() || null;
-  return next === (loaded?.trim() || null) ? undefined : next;
+  if (next !== (loaded?.trim() || null)) return next;
+  return next === null ? null : undefined;
 }
 
 export type ProductChannelLabelsUpdateInput = {
@@ -112,9 +115,9 @@ export type ResolvedProductChannelLabels = {
  *   السبب (٥/١٢/٢٦): نماذج التعديل تُعبّئ هذه العناوين المخفيّة من القاعدة ثم تعيد إرسالها كما هي،
  *   فكانت إعادة التسمية لا تصل أبداً إلى posLabel/invoiceLabel ⇒ الكاشير يعرض الاسم القديم
  *   بينما البحث يطابق الاسم الجديد (searchNorm)، والفاتورة تطبع الاسم القديم.
- *   الاستثناء: عنوان فارغ مخزّن ومُعاد **صراحةً** فارغاً (null/"") يبقى فارغاً (titleForChannel يرجع إلى name).
- *   أمّا الفارغ المحذوف من الحمولة (undefined — سلوك النماذج بعد ٥/١٢/٢٦) فيمتلئ بالاسم الجديد عند
- *   إعادة التسمية وفق قاعدة isAutoSynced القائمة؛ العرض واحد في الحالتين.
+ *   الاستثناء: عنوان فارغ مخزّن ومُعاد **صراحةً** فارغاً (null/"") يبقى فارغاً ⇒ titleForChannel يواصل
+ *   الرجوع (pos ← shortTitle المخصّص ← name). النماذج ترسل الفارغ غير المعدَّل null صراحةً (changedChannelLabel).
+ *   أمّا الفارغ المحذوف من الحمولة (undefined — عملاء API قدامى) فيمتلئ بالاسم الجديد وفق isAutoSynced القائمة.
  * - يُنتج كائن patch يحتوي الحقول التي تتطلب التحديث فقط في قاعدة البيانات.
  */
 export function resolveChannelLabelsOnUpdate(

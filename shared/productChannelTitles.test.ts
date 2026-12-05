@@ -79,10 +79,27 @@ describe("resolveChannelLabelsOnUpdate — round-tripped labels", () => {
 
   it("rename + empty label: explicit null stays null, omitted (undefined) follows the new name", () => {
     expect(resolveChannelLabelsOnUpdate({ name: newName, shortTitle: null }, mirrored).patch).not.toHaveProperty("shortTitle");
-    // edit forms (changedChannelLabel) omit an unchanged empty label ⇒ existing isAutoSynced(null) fills it
+    // legacy API callers that omit the field: existing isAutoSynced(null) fills it
     const omitted = resolveChannelLabelsOnUpdate({ name: newName }, mirrored);
     expect(omitted.shortTitle).toBe(newName);
     expect(omitted.patch.shortTitle).toBe(newName);
+  });
+
+  it("Codex P2: empty posLabel/invoiceLabel inheriting a custom shortTitle survive a rename from the edit forms", () => {
+    const existing = { name: oldName, posLabel: null, invoiceLabel: null, storeTitle: oldName, shortTitle: "خرائط فلكس" };
+    const r = resolveChannelLabelsOnUpdate(
+      {
+        name: newName,
+        posLabel: changedChannelLabel("", existing.posLabel),
+        invoiceLabel: changedChannelLabel("", existing.invoiceLabel),
+        storeTitle: changedChannelLabel(oldName, existing.storeTitle),
+        shortTitle: changedChannelLabel("خرائط فلكس", existing.shortTitle),
+      },
+      existing,
+    );
+    expect(r.patch).toEqual({ storeTitle: newName });
+    expect(titleForChannel({ name: r.name, posLabel: r.posLabel, shortTitle: r.shortTitle }, "pos")).toBe("خرائط فلكس");
+    expect(titleForChannel({ name: r.name, invoiceLabel: r.invoiceLabel, shortTitle: r.shortTitle }, "invoice")).toBe("خرائط فلكس");
   });
 
   it("rename with a custom label (never equal to the old name) sent back ⇒ custom label kept", () => {
@@ -117,10 +134,11 @@ describe("resolveChannelLabelsOnUpdate — round-tripped labels", () => {
 });
 
 describe("changedChannelLabel", () => {
-  it("unchanged (after trim) ⇒ undefined; changed ⇒ trimmed; cleared ⇒ null", () => {
+  it("unchanged non-empty ⇒ undefined; unchanged empty ⇒ null; changed ⇒ trimmed; cleared ⇒ null", () => {
     expect(changedChannelLabel("اسم ", "اسم")).toBeUndefined();
-    expect(changedChannelLabel("", null)).toBeUndefined();
-    expect(changedChannelLabel("  ", undefined)).toBeUndefined();
+    // unchanged empty ⇒ explicit null (server keeps it empty)
+    expect(changedChannelLabel("", null)).toBeNull();
+    expect(changedChannelLabel("  ", undefined)).toBeNull();
     expect(changedChannelLabel(" جديد ", "قديم")).toBe("جديد");
     expect(changedChannelLabel("", "قديم")).toBeNull();
     expect(changedChannelLabel("جديد", null)).toBe("جديد");

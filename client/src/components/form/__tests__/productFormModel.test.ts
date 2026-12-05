@@ -142,7 +142,7 @@ describe("buildUpdateProductPayload — channel labels (٥/١٢/٢٦)", () => {
     expect(p.name).toBe("قلم جاف أزرق");
     expect(p.posLabel).toBeUndefined();
     expect(p.invoiceLabel).toBeUndefined();
-    expect(p.storeTitle).toBeUndefined();
+    expect(p.storeTitle).toBeNull(); // unchanged empty ⇒ explicit null (stays empty on the server)
     expect(p.shortTitle).toBeUndefined();
     const edited = buildUpdateProductPayload({ ...renamed, posLabel: " قلم أزرق ", shortTitle: "" }, 7, undefined, base);
     expect(edited.posLabel).toBe("قلم أزرق");
