@@ -52,6 +52,23 @@ export function titleForChannel(
   }
 }
 
+/**
+ * Client-side helper for edit forms: decide what to send for a channel label, compared with the
+ * value loaded from the server.
+ * - changed: the trimmed value (or null when cleared) => honored as an explicit edit;
+ * - unchanged and non-empty: undefined => the server applies its rename sync (resolveChannelLabelsOnUpdate);
+ * - unchanged and empty: explicit null => the server leaves it empty, so titleForChannel keeps falling back
+ *   (e.g. pos -> custom shortTitle -> name) instead of being filled with the new name.
+ */
+export function changedChannelLabel(
+  current: string | null | undefined,
+  loaded: string | null | undefined,
+): string | null | undefined {
+  const next = current?.trim() || null;
+  if (next !== (loaded?.trim() || null)) return next;
+  return next === null ? null : undefined;
+}
+
 export type ProductChannelLabelsUpdateInput = {
   name?: string | null;
   posLabel?: string | null;
@@ -94,6 +111,13 @@ export type ResolvedProductChannelLabels = {
  *   - invoiceLabel: مقتطع إلى 255 محرفاً (حد جدول products).
  *   - storeTitle: مقتطع إلى 255 محرفاً (حد جدول products).
  * - إذا لم يتغير اسم المنتج وكانت المدخلات undefined، تُترك القيم كما هي حفظاً للتخصيص القائم.
+ * - قيمة صريحة **مساوية** (بعد التقليم) للقيمة المخزّنة = «لم تُعدَّل» ⇒ تُعامَل كـundefined.
+ *   السبب (٥/١٢/٢٦): نماذج التعديل تُعبّئ هذه العناوين المخفيّة من القاعدة ثم تعيد إرسالها كما هي،
+ *   فكانت إعادة التسمية لا تصل أبداً إلى posLabel/invoiceLabel ⇒ الكاشير يعرض الاسم القديم
+ *   بينما البحث يطابق الاسم الجديد (searchNorm)، والفاتورة تطبع الاسم القديم.
+ *   الاستثناء: عنوان فارغ مخزّن ومُعاد **صراحةً** فارغاً (null/"") يبقى فارغاً ⇒ titleForChannel يواصل
+ *   الرجوع (pos ← shortTitle المخصّص ← name). النماذج ترسل الفارغ غير المعدَّل null صراحةً (changedChannelLabel).
+ *   أمّا الفارغ المحذوف من الحمولة (undefined — عملاء API قدامى) فيمتلئ بالاسم الجديد وفق isAutoSynced القائمة.
  * - يُنتج كائن patch يحتوي الحقول التي تتطلب التحديث فقط في قاعدة البيانات.
  */
 export function resolveChannelLabelsOnUpdate(
@@ -108,33 +132,27 @@ export function resolveChannelLabelsOnUpdate(
     return !trimmed || trimmed === oldName || trimmed === oldName.slice(0, limit);
   };
 
-  const posLabel =
-    input.posLabel !== undefined
-      ? input.posLabel?.trim() || null
-      : isNameUpdated && isAutoSynced(existing.posLabel, 120)
-        ? newName.slice(0, 120)
-        : undefined;
+  const resolveLabel = (
+    requested: string | null | undefined,
+    current: string | null | undefined,
+    limit: number,
+  ): string | null | undefined => {
+    const stored = current?.trim() || null;
+    if (requested !== undefined) {
+      const explicit = requested?.trim() || null;
+      // تعديلٌ حقيقيّ (أو تصفير صريح لقيمة قائمة) ⇒ يُحترَم كما هو.
+      if (explicit !== stored) return explicit;
+      // فارغ صريح ⇐ فارغ: لا شيء يُزامَن، والعرض يرجع إلى name تلقائياً.
+      if (stored === null) return undefined;
+      // ذهابٌ وإيابٌ للقيمة المخزّنة نفسها ⇒ «لم تُعدَّل»: تسري قاعدة المزامنة أدناه.
+    }
+    return isNameUpdated && isAutoSynced(current, limit) ? newName.slice(0, limit) : undefined;
+  };
 
-  const invoiceLabel =
-    input.invoiceLabel !== undefined
-      ? input.invoiceLabel?.trim() || null
-      : isNameUpdated && isAutoSynced(existing.invoiceLabel, 255)
-        ? newName.slice(0, 255)
-        : undefined;
-
-  const storeTitle =
-    input.storeTitle !== undefined
-      ? input.storeTitle?.trim() || null
-      : isNameUpdated && isAutoSynced(existing.storeTitle, 255)
-        ? newName.slice(0, 255)
-        : undefined;
-
-  const shortTitle =
-    input.shortTitle !== undefined
-      ? input.shortTitle?.trim() || null
-      : isNameUpdated && isAutoSynced(existing.shortTitle, 160)
-        ? newName.slice(0, 160)
-        : undefined;
+  const posLabel = resolveLabel(input.posLabel, existing.posLabel, 120);
+  const invoiceLabel = resolveLabel(input.invoiceLabel, existing.invoiceLabel, 255);
+  const storeTitle = resolveLabel(input.storeTitle, existing.storeTitle, 255);
+  const shortTitle = resolveLabel(input.shortTitle, existing.shortTitle, 160);
 
   return {
     name: newName,

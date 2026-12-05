@@ -28,6 +28,7 @@ import {
   type ParsedVariantRow,
 } from "@/lib/variants";
 import { checkVariantSanity, classifySeverity } from "@shared/priceSanity";
+import { changedChannelLabel } from "@shared/productChannelTitles";
 import {
   canCarryStockUsage,
   isSellableStockUsage,
@@ -461,7 +462,26 @@ export function buildCreateProductPayload(
   };
 }
 
-export function buildUpdateProductPayload(m: ProductFormModel, productId: number, updateReason?: string | null): UpdatePayload {
+/** عناوين القنوات كما حُمّلت من الخادم — خطّ الأساس لاكتشاف تعديلها فعلاً. */
+export type ChannelLabelBaseline = Pick<ProductFormModel, "posLabel" | "invoiceLabel" | "storeTitle" | "shortTitle">;
+
+export function channelLabelBaseline(m: ProductFormModel): ChannelLabelBaseline {
+  return { posLabel: m.posLabel, invoiceLabel: m.invoiceLabel, storeTitle: m.storeTitle, shortTitle: m.shortTitle };
+}
+
+/**
+ * `loaded` (٥/١٢/٢٦): عناوين القنوات المحمّلة — العنوان غير المعدَّل يُرسَل undefined فتسري مزامنة
+ * إعادة التسمية على الخادم (posLabel/invoiceLabel مخفيّة لا يراها المستخدم، وإعادة إرسالها كما هي
+ * كانت تُجمّد الاسم القديم في الكاشير والفاتورة). بلا `loaded` يبقى السلوك القديم.
+ */
+export function buildUpdateProductPayload(
+  m: ProductFormModel,
+  productId: number,
+  updateReason?: string | null,
+  loaded?: ChannelLabelBaseline,
+): UpdatePayload {
+  const label = (current: string, base: string | undefined) =>
+    loaded ? changedChannelLabel(current, base) : current.trim() || null;
   const ownedStock = canCarryStockUsage({
     isService: m.isService,
     isBundle: m.isBundle,
@@ -487,11 +507,11 @@ export function buildUpdateProductPayload(m: ProductFormModel, productId: number
     modelName: m.modelName.trim() || null,
     description: m.description.trim() || null,
     internalName: m.internalName.trim() || null,
-    storeTitle: m.storeTitle.trim() || null,
+    storeTitle: label(m.storeTitle, loaded?.storeTitle),
     seoTitle: m.seoTitle.trim() || null,
-    shortTitle: m.shortTitle.trim() || null,
-    posLabel: m.posLabel.trim() || null,
-    invoiceLabel: m.invoiceLabel.trim() || null,
+    shortTitle: label(m.shortTitle, loaded?.shortTitle),
+    posLabel: label(m.posLabel, loaded?.posLabel),
+    invoiceLabel: label(m.invoiceLabel, loaded?.invoiceLabel),
     marketingCopy: m.marketingCopy.trim() || null,
     categoryId: m.categoryId === "" ? null : Number(m.categoryId),
     isCustomizable: m.isCustomizable,

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildCreateProductPayload,
   buildUpdateProductPayload,
+  channelLabelBaseline,
   emptyProductFormModel,
   generateVariants,
   productFormModelFromDocument,
@@ -129,6 +130,29 @@ describe("الحمولتان — الحقولُ التي كانت منحرفة �
     const svcConsign = { ...m, isService: true, allowBackorder: true, consignment: { isConsignment: true, consignorId: 5 } };
     expect(buildCreateProductPayload(svcConsign, [{ id: 1 }])).toMatchObject({ isService: true, isConsignment: false, consignorId: null, allowBackorder: false });
     expect(buildUpdateProductPayload(svcConsign, 7)).toMatchObject({ isConsignment: false, consignorId: null, allowBackorder: false });
+  });
+});
+
+describe("buildUpdateProductPayload — channel labels (٥/١٢/٢٦)", () => {
+  it("with a loaded baseline: unchanged labels are omitted (server rename sync applies), edited ones sent", () => {
+    const loaded = { ...productFormModelFromDocument(serverDoc()), posLabel: "قلم جاف", invoiceLabel: "قلم جاف", storeTitle: "", shortTitle: "قلم" };
+    const base = channelLabelBaseline(loaded);
+    const renamed = { ...loaded, productName: "قلم جاف أزرق" };
+    const p = buildUpdateProductPayload(renamed, 7, undefined, base);
+    expect(p.name).toBe("قلم جاف أزرق");
+    expect(p.posLabel).toBeUndefined();
+    expect(p.invoiceLabel).toBeUndefined();
+    expect(p.storeTitle).toBeNull(); // unchanged empty ⇒ explicit null (stays empty on the server)
+    expect(p.shortTitle).toBeUndefined();
+    const edited = buildUpdateProductPayload({ ...renamed, posLabel: " قلم أزرق ", shortTitle: "" }, 7, undefined, base);
+    expect(edited.posLabel).toBe("قلم أزرق");
+    expect(edited.shortTitle).toBeNull();
+    expect(edited.invoiceLabel).toBeUndefined();
+  });
+
+  it("without a baseline the legacy payload is unchanged", () => {
+    const m = { ...productFormModelFromDocument(serverDoc()), posLabel: "قلم جاف" };
+    expect(buildUpdateProductPayload(m, 7).posLabel).toBe("قلم جاف");
   });
 });
 

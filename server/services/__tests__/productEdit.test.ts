@@ -1693,6 +1693,42 @@ describe("تطبيع معامل التحويل — تعديل متعدّد ال�
     expect(updated.shortTitle).toBe("دفتر جامعي فاخر"); // غير محدّد صراحةً ⇒ زُومن مع الاسم الجديد
   });
 
+  it("⭐ (٥/١٢/٢٦) إعادة إرسال العناوين المخزّنة كما هي مع إعادة التسمية ⇒ تتبع الاسم الجديد", async () => {
+    // نموذج التعديل يُعيد إرسال posLabel/invoiceLabel المخفيّة كما حُمّلت — كانت تُجمِّد الاسم القديم.
+    await db().update(s.products).set({
+      name: "طباعة فلكس خرائط 120 سم",
+      posLabel: "طباعة فلكس خرائط 120 سم",
+      invoiceLabel: "طباعة فلكس خرائط 120 سم",
+      storeTitle: "عنوان متجر مخصص",
+      shortTitle: null,
+    }).where(eq(s.products.id, 1));
+    const template = [
+      { unitName: "قطعة", conversionFactor: "1", isBaseUnit: true, prices: [{ priceTier: "RETAIL" as const, price: "1500.00" }] },
+      { unitName: "درزن", conversionFactor: "12", isBaseUnit: false, prices: [{ priceTier: "RETAIL" as const, price: "16000.00" }] },
+    ];
+
+    await updateProductWithVariants(
+      {
+        productId: 1,
+        name: "طباعة خرائط ورق صور 120 سم",
+        posLabel: "طباعة فلكس خرائط 120 سم",
+        invoiceLabel: "طباعة فلكس خرائط 120 سم",
+        storeTitle: "عنوان متجر مخصص",
+        shortTitle: null,
+        unitTemplate: template,
+        variants: [{ id: 1, sku: "NB-100", costPrice: "500", unitBarcodes: { قطعة: "BC-PIECE-1", درزن: "BC-DOZEN-1" } }],
+      },
+      actor,
+    );
+
+    const [updated] = await db().select().from(s.products).where(eq(s.products.id, 1));
+    expect(updated.name).toBe("طباعة خرائط ورق صور 120 سم");
+    expect(updated.posLabel).toBe("طباعة خرائط ورق صور 120 سم");
+    expect(updated.invoiceLabel).toBe("طباعة خرائط ورق صور 120 سم");
+    expect(updated.storeTitle).toBe("عنوان متجر مخصص"); // مخصّص لم يساوِ الاسم القديم ⇒ محفوظ
+    expect(updated.shortTitle).toBeNull(); // فارغ مُرسَل صراحةً null ⇒ يبقى فارغاً (العرض يرجع إلى name)
+  });
+
   it("⭐ عدم طمس العناوين المخصصة القائمة إذا لم يتغير اسم المنتج", async () => {
     // اضبط أولاً عناوين مخصصة في القاعدة
     await db().update(s.products).set({

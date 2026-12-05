@@ -26,6 +26,7 @@ import { ProductCustomizationTemplateEditor } from "@/components/product/Product
 import { ProductRelatedProductsEditor } from "@/components/product/ProductRelatedProductsEditor";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { classifySeverity } from "@shared/priceSanity";
+import { changedChannelLabel } from "@shared/productChannelTitles";
 import { RecordForm } from "@/components/form/RecordForm";
 import { trpc } from "@/lib/trpc";
 import { confirm } from "@/lib/confirm";
@@ -156,6 +157,13 @@ export default function SimpleProductEditForm({
   const [shortTitle, setShortTitle] = useState("");
   const [posLabel, setPosLabel] = useState("");
   const [invoiceLabel, setInvoiceLabel] = useState("");
+  // عناوين القنوات كما حُمّلت لحظة التعبئة (لا product.data الحيّة التي قد تُجلَب مجدّداً دون إعادة تعبئة).
+  const loadedChannelLabels = useRef<{
+    posLabel: string | null;
+    invoiceLabel: string | null;
+    storeTitle: string | null;
+    shortTitle: string | null;
+  } | null>(null);
   const [marketingCopy, setMarketingCopy] = useState("");
   const [subDirty, setSubDirty] = useState({ customization: false, related: false });
   const [categoryId, setCategoryId] = useState<number | "">("");
@@ -210,6 +218,12 @@ export default function SimpleProductEditForm({
       setShortTitle(d.shortTitle ?? "");
       setPosLabel(d.posLabel ?? "");
       setInvoiceLabel(d.invoiceLabel ?? "");
+      loadedChannelLabels.current = {
+        posLabel: d.posLabel ?? null,
+        invoiceLabel: d.invoiceLabel ?? null,
+        storeTitle: d.storeTitle ?? null,
+        shortTitle: d.shortTitle ?? null,
+      };
       setMarketingCopy(d.marketingCopy ?? "");
       setCategoryId(d.categoryId ?? "");
       setIsCustomizable(d.isCustomizable);
@@ -467,11 +481,12 @@ export default function SimpleProductEditForm({
       modelName: modelName.trim() || null,
       description: description.trim() || null,
       internalName: internalName.trim() || null,
-      storeTitle: storeTitle.trim() || null,
+      storeTitle: changedChannelLabel(storeTitle, loadedChannelLabels.current?.storeTitle),
       seoTitle: seoTitle.trim() || null,
-      shortTitle: shortTitle.trim() || null,
-      posLabel: posLabel.trim() || null,
-      invoiceLabel: invoiceLabel.trim() || null,
+      shortTitle: changedChannelLabel(shortTitle, loadedChannelLabels.current?.shortTitle),
+      // العناوين غير المعدَّلة تُرسَل undefined فتسري مزامنة إعادة التسمية على الخادم (٥/١٢/٢٦).
+      posLabel: changedChannelLabel(posLabel, loadedChannelLabels.current?.posLabel),
+      invoiceLabel: changedChannelLabel(invoiceLabel, loadedChannelLabels.current?.invoiceLabel),
       marketingCopy: marketingCopy.trim() || null,
       categoryId: categoryId === "" ? null : Number(categoryId),
       isConsignment: consignment.isConsignment,
