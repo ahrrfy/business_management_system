@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { titleForChannel } from "./productChannelTitles";
+import { changedChannelLabel, resolveChannelLabelsOnUpdate, titleForChannel } from "./productChannelTitles";
 
 describe("titleForChannel", () => {
   const product = {
@@ -41,5 +41,80 @@ describe("titleForChannel", () => {
         "card",
       ),
     ).toBe("مختصر");
+  });
+});
+
+// ٥/١٢/٢٦: نماذج التعديل تُعيد إرسال العناوين المخفيّة كما حُمّلت ⇒ كانت إعادة التسمية لا تصل
+// posLabel/invoiceLabel (الكاشير يعرض «طباعة فلكس خرائط glossy…» والبحث يطابق «طباعة خرائط ورق صور…»).
+describe("resolveChannelLabelsOnUpdate — round-tripped labels", () => {
+  const oldName = "طباعة فلكس خرائط glossy كيج 140 غرام 120 سم";
+  const newName = "طباعة خرائط ورق صور  120 سم";
+  const mirrored = { name: oldName, posLabel: oldName, invoiceLabel: oldName, storeTitle: oldName, shortTitle: null };
+
+  it("rename with labels sent back unchanged ⇒ labels follow the new name", () => {
+    const r = resolveChannelLabelsOnUpdate(
+      { name: newName, posLabel: oldName, invoiceLabel: ` ${oldName} `, storeTitle: oldName, shortTitle: null },
+      mirrored,
+    );
+    expect(r.posLabel).toBe(newName);
+    expect(r.invoiceLabel).toBe(newName);
+    expect(r.storeTitle).toBe(newName);
+    expect(r.patch).toEqual({ posLabel: newName, invoiceLabel: newName, storeTitle: newName });
+    // empty stays empty: titleForChannel already falls back to name
+    expect(r.shortTitle).toBeNull();
+    expect(titleForChannel({ name: r.name, posLabel: r.posLabel }, "pos")).toBe(newName.trim());
+  });
+
+  it("rename + genuinely edited label ⇒ the edited label is kept", () => {
+    const r = resolveChannelLabelsOnUpdate({ name: newName, posLabel: "خرائط صور 120", invoiceLabel: oldName }, mirrored);
+    expect(r.posLabel).toBe("خرائط صور 120");
+    expect(r.invoiceLabel).toBe(newName);
+  });
+
+  it("rename + explicit clear of a stored label ⇒ cleared (null)", () => {
+    const r = resolveChannelLabelsOnUpdate({ name: newName, posLabel: null }, mirrored);
+    expect(r.posLabel).toBeNull();
+    expect(r.patch.posLabel).toBeNull();
+  });
+
+  it("rename with a custom label (never equal to the old name) sent back ⇒ custom label kept", () => {
+    const existing = { name: oldName, posLabel: "خرائط فلكس", invoiceLabel: "فاتورة: خرائط", storeTitle: oldName, shortTitle: "فلكس" };
+    const r = resolveChannelLabelsOnUpdate(
+      { name: newName, posLabel: "خرائط فلكس", invoiceLabel: "فاتورة: خرائط", storeTitle: oldName, shortTitle: "فلكس" },
+      existing,
+    );
+    expect(r.posLabel).toBe("خرائط فلكس");
+    expect(r.invoiceLabel).toBe("فاتورة: خرائط");
+    expect(r.shortTitle).toBe("فلكس");
+    expect(r.storeTitle).toBe(newName);
+    expect(r.patch).toEqual({ storeTitle: newName });
+  });
+
+  it("no rename + labels sent back ⇒ nothing changes", () => {
+    const existing = { name: oldName, posLabel: "خرائط فلكس", invoiceLabel: oldName, storeTitle: null, shortTitle: null };
+    const r = resolveChannelLabelsOnUpdate(
+      { name: oldName, posLabel: "خرائط فلكس", invoiceLabel: oldName, storeTitle: null, shortTitle: null },
+      existing,
+    );
+    expect(r.isNameUpdated).toBe(false);
+    expect(r.patch).toEqual({});
+    expect(r.posLabel).toBe("خرائط فلكس");
+    expect(r.invoiceLabel).toBe(oldName);
+  });
+
+  it("no rename + edited label ⇒ only that label is patched", () => {
+    const r = resolveChannelLabelsOnUpdate({ name: oldName, posLabel: "جديد", invoiceLabel: oldName }, mirrored);
+    expect(r.patch).toEqual({ posLabel: "جديد" });
+  });
+});
+
+describe("changedChannelLabel", () => {
+  it("unchanged (after trim) ⇒ undefined; changed ⇒ trimmed; cleared ⇒ null", () => {
+    expect(changedChannelLabel("اسم ", "اسم")).toBeUndefined();
+    expect(changedChannelLabel("", null)).toBeUndefined();
+    expect(changedChannelLabel("  ", undefined)).toBeUndefined();
+    expect(changedChannelLabel(" جديد ", "قديم")).toBe("جديد");
+    expect(changedChannelLabel("", "قديم")).toBeNull();
+    expect(changedChannelLabel("جديد", null)).toBe("جديد");
   });
 });

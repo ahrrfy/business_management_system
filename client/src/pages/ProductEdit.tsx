@@ -9,10 +9,12 @@ import { ProductFormFields, type ProductModelPatch } from "@/components/form/pro
 import {
   allBarcodes,
   buildUpdateProductPayload,
+  channelLabelBaseline,
   emptyProductFormModel,
   productFormModelFromDocument,
   productFormSignature,
   validateProductForm,
+  type ChannelLabelBaseline,
   type ProductFormModel,
 } from "@/components/form/product/productFormModel";
 import { hydrateProductImages } from "@/lib/productImages";
@@ -60,6 +62,8 @@ export default function ProductEdit() {
   modelRef.current = model;
 
   const originalBarcodeCodes = useRef(new Map<string, string | null>());
+  // عناوين القنوات المحمّلة: العنوان غير المعدَّل لا يُعاد إرساله فتسري مزامنة الاسم على الخادم.
+  const loadedChannelLabels = useRef<ChannelLabelBaseline | undefined>(undefined);
   const [savedSignature, setSavedSignature] = useState<string>("");
   const productIsDirty = savedSignature ? productFormSignature(model) !== savedSignature : false;
   const [hydrated, setHydrated] = useState(false);
@@ -74,6 +78,7 @@ export default function ProductEdit() {
         .join("|");
       setModel(initial);
       setSavedSignature(productFormSignature(initial));
+      loadedChannelLabels.current = channelLabelBaseline(initial);
 
       const initialCodes = new Map<string, string | null>();
       for (const v of product.data.variants) {
@@ -195,11 +200,12 @@ export default function ProductEdit() {
     const submitted = productFormSignature(model);
     const recipeSubmission = recipeSave.prepare();
     const res = await update.mutateAsync({
-      ...buildUpdateProductPayload(model, productId),
+      ...buildUpdateProductPayload(model, productId, undefined, loadedChannelLabels.current),
       ...(recipeSubmission ? { recipeChange: recipeSubmission.change } : {}),
     });
     await recipeSubmission?.complete(res);
     setSavedSignature(submitted);
+    loadedChannelLabels.current = channelLabelBaseline(model);
     await Promise.all([
       utils.catalog.posList.invalidate(),
       utils.catalog.adminList.invalidate(),

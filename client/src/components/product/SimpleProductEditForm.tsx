@@ -26,6 +26,7 @@ import { ProductCustomizationTemplateEditor } from "@/components/product/Product
 import { ProductRelatedProductsEditor } from "@/components/product/ProductRelatedProductsEditor";
 import { ACTION_LABELS } from "@shared/actionLabels";
 import { classifySeverity } from "@shared/priceSanity";
+import { changedChannelLabel } from "@shared/productChannelTitles";
 import { RecordForm } from "@/components/form/RecordForm";
 import { trpc } from "@/lib/trpc";
 import { confirm } from "@/lib/confirm";
@@ -467,11 +468,12 @@ export default function SimpleProductEditForm({
       modelName: modelName.trim() || null,
       description: description.trim() || null,
       internalName: internalName.trim() || null,
-      storeTitle: storeTitle.trim() || null,
+      storeTitle: changedChannelLabel(storeTitle, product.data?.storeTitle),
       seoTitle: seoTitle.trim() || null,
-      shortTitle: shortTitle.trim() || null,
-      posLabel: posLabel.trim() || null,
-      invoiceLabel: invoiceLabel.trim() || null,
+      shortTitle: changedChannelLabel(shortTitle, product.data?.shortTitle),
+      // العناوين غير المعدَّلة تُرسَل undefined فتسري مزامنة إعادة التسمية على الخادم (٥/١٢/٢٦).
+      posLabel: changedChannelLabel(posLabel, product.data?.posLabel),
+      invoiceLabel: changedChannelLabel(invoiceLabel, product.data?.invoiceLabel),
       marketingCopy: marketingCopy.trim() || null,
       categoryId: categoryId === "" ? null : Number(categoryId),
       isConsignment: consignment.isConsignment,
