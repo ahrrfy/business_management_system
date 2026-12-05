@@ -1726,7 +1726,7 @@ describe("تطبيع معامل التحويل — تعديل متعدّد ال�
     expect(updated.posLabel).toBe("طباعة خرائط ورق صور 120 سم");
     expect(updated.invoiceLabel).toBe("طباعة خرائط ورق صور 120 سم");
     expect(updated.storeTitle).toBe("عنوان متجر مخصص"); // مخصّص لم يساوِ الاسم القديم ⇒ محفوظ
-    expect(updated.shortTitle).toBeNull(); // فارغ ⇒ يبقى فارغاً (العرض يرجع إلى name)
+    expect(updated.shortTitle).toBeNull(); // فارغ مُرسَل صراحةً null ⇒ يبقى فارغاً (العرض يرجع إلى name)
   });
 
   it("⭐ عدم طمس العناوين المخصصة القائمة إذا لم يتغير اسم المنتج", async () => {
