@@ -78,7 +78,7 @@ export function usePOSExternalPayment(options: UsePOSExternalPaymentOptions) {
     if (
       leg
         ? parsePosLegAmountD(leg.amount).lte(0)
-        : activeTab.payInput.trim() !== "" && D(activeTab.payInput).lte(0)
+        : D(externalPaymentAmount).lte(0)
     ) {
       notify.err("مبلغ الدفع يجب أن يكون موجباً قبل تأكيد العملية الخارجية.");
       return;

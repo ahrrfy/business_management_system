@@ -365,6 +365,11 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
     prevCustomerIdRef.current = customer.customerId;
     setTierOverride(null);
     setHydratedAutomaticTier(null);
+    setCheckoutCharges((prev) =>
+      prev.approvedChargeAllocations?.length
+        ? { ...prev, approvedChargeAllocations: [] }
+        : prev,
+    );
     if (couponCode) {
       setCouponCode(null);
       setCouponLabel(null);
@@ -416,7 +421,7 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
   const { expectedNow, sumDirectNetD, sumCustomD, hasCustom, heldD, hasDigitalCards, rawInvoiceDiscountPctD, paidD, expectedNowD, mixedRoundEligible, effectiveGrandD, mixedDeltaD, cashRoundActive, regularSumRawD, printSumRawD, invoiceDiscountAmountD, saleInvoiceDiscountD, printInvoiceDiscountD, woInvoiceDiscountD, mixedCarrier, orderFeeHeldD, grandTotalD, heldDelivery, sumDirectD, cartCount, grandTotal, deferredAvailable, deferredDisabledReason, needPaymentRef, cashRoundingDelta, sumDirect, sumCustom, cashDueNow, deliveryDisclosure, paid, invoiceDiscountAmount, invoiceDiscountAllowed, CASHIER_INVOICE_DISCOUNT_MAX_PCT, effectiveHeaderCapPct, regularSumRaw, discountableSumRaw, change, remaining, isChange, isOwing, underpaidExtra, combinedExpectedNow } = useReceptionAmounts({ cart, orderDelivery, activeDraft, offline, invoiceDiscountPct, draftHeld, method, payInput: splitPayInput, splitPayment: splitTender.active ? { hasCash: splitTender.hasCash, hasNonCash: splitTender.hasNonCash } : undefined, customer, phoneResolution, deferred, setDeferred, extraCharges: checkoutCharges });
   useEffect(() => { setDigitalCaptureConfirmed(false); }, [cart, method, paymentReference, payInput, branchId, customer.customerId, shift?.id]);
   const paymentPreview = receptionPaymentAmounts({ paid: paidD.toFixed(2), expectedNow: expectedNowD.toFixed(2), hasExplicitAmount: Boolean(splitPayInput), directNet: sumDirectNetD.toFixed(2), deferred, quickFullPay: false, isReservation: false, method: splitTender.active ? "CASH" : method });
-  const feePayment = useDeliveryFeeTender({ branchId,ownerId:me.data?.id, method, goodsAmount: splitTender.active ? "0.00" : paymentPreview.appliedPaidD.toFixed(2), feeHeld: D(heldDelivery).plus(!splitTender.active?extraChargeAmount:0).toFixed(2), reference: paymentReference, clientRequestId: reqIdRef.current });
+  const feePayment = useDeliveryFeeTender({ branchId,ownerId:me.data?.id, method, goodsAmount: splitTender.active ? "0.00" : paymentPreview.appliedPaidD.toFixed(2), feeHeld: D(heldDelivery).plus(!splitTender.active?extraChargeAmount:0).toFixed(2), reference: paymentReference, clientRequestId: reqIdRef.current, hasCombinedExtraCharges: !splitTender.active && extraChargeAmount.gt(0) });
 
   useEffect(()=>{if(feePayment.restoredReference&&!paymentReference)setPaymentReference(feePayment.restoredReference);},[feePayment.restoredReference,paymentReference]);
   const extraCheckout=useReceptionCheckoutCharges({branchId,shiftId:shift?.id,customerId:customer.customerId??null,token:reqIdRef.current,value:checkoutCharges,setValue:setCheckoutCharges,disabled:offline||submitting||hasDigitalCards||!canAction("workOrders.receptionCheckout")||draftTransitionPending||draftPromotionPending||detachedRecoveryPending,goodsTender:paymentPreview.appliedPaidD.toFixed(2),cartLength:cart.length,onSubmit:()=>void handleSubmit({quickFullPay:true}),onSplit:()=>{if(!splitTender.active)splitTender.enable(extraChargeAmount.toFixed(2));splitTender.setEditorOpen(true);},resetCommitted:resetAfterCommittedWorkspace});

@@ -31,6 +31,7 @@ export interface SplitPaymentSectionProps {
   confirmingLegId: string | null;
   splitNonCashOverpay?: boolean;
   deliveryFeeHeld?: number;
+  extraChargeAmount?: number;
 }
 
 export function SplitPaymentSection({
@@ -45,6 +46,7 @@ export function SplitPaymentSection({
   confirmingLegId,
   splitNonCashOverpay = false,
   deliveryFeeHeld = 0,
+  extraChargeAmount = 0,
 }: SplitPaymentSectionProps) {
   useEffect(() => {
     for (const leg of paymentLegs) {
@@ -146,7 +148,8 @@ export function SplitPaymentSection({
       </div>
 
       {paymentLegs.map((leg, idx) => {
-        const confirmed = isSplitLegExternalConfirmed(leg, D(idx === 0 ? deliveryFeeHeld : 0));
+        const legExtraD = idx === 0 ? D(deliveryFeeHeld).plus(extraChargeAmount) : D(0);
+        const confirmed = isSplitLegExternalConfirmed(leg, legExtraD);
         const confirming = confirmingLegId === leg.id;
         const isCash = leg.method === "CASH";
         const tone = isCash ? C.cash : C.cardPay;

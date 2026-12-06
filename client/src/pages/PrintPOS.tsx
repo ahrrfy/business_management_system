@@ -413,9 +413,9 @@ export default function PrintPOS() {
     }
     patch({ splitMode: true, splitLegs: buildInitialPrintSplitLegs({ payInput: tab.payInput, total:cart.length?total:checkoutExtraTotal(tab.extraCharges).toNumber(), method: tab.method, paymentRef: tab.paymentRef }) });
   }
-  const addSplitLeg = () => patch({ splitLegs: appendPrintSplitLeg(tab.splitLegs ?? [], total, splitTotalPaidD.toNumber()) });
+  const addSplitLeg = () => patch({ splitLegs: appendPrintSplitLeg(tab.splitLegs ?? [], cart.length ? total : extraChargeD.toNumber(), splitTotalPaidD.toNumber()) });
   const updateSplitLeg = (legId: string, legPatch: Partial<Pick<PosPaymentLegDraft, "method" | "amount" | "paymentRef">>) =>
-    patch({ splitLegs: patchPrintSplitLeg(tab.splitLegs ?? [], legId, legPatch, total) });
+    patch({ splitLegs: patchPrintSplitLeg(tab.splitLegs ?? [], legId, legPatch, cart.length ? total : extraChargeD.toNumber()) });
   function removeSplitLeg(legId: string) {
     const remaining = (tab.splitLegs ?? []).filter((l) => l.id !== legId);
     if (remaining.length <= 1) {
@@ -605,8 +605,7 @@ export default function PrintPOS() {
       return;
     }
     const legAmtD = leg ? parsePosLegAmountD(leg.amount) : null;
-    if (leg ? legAmtD!.lte(0) : tab.payInput.trim() !== "" && Number(tab.payInput) <= 0
-    ) {
+    if (leg ? legAmtD!.lte(0) : Number(externalPaymentAmount) <= 0) {
       setMessage({ kind: "err", text: "مبلغ الدفع يجب أن يكون موجباً قبل تأكيد العملية الخارجية." });
       return;
     }
@@ -918,7 +917,7 @@ export default function PrintPOS() {
     // Quick pay or empty payInput (for non-reservation) means full payment, matching Retail POS.
     const method: PaymentMethod = tab.method;
     const confirmedForAmount = implicitFull ? externalFullPaymentConfirmed : externalPaymentConfirmed;
-    if (method !== "CASH" && !confirmedForAmount && !isReservation) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "أدخل مرجع العملية وثبّت نجاح الدفع لدى المزوّد للمبلغ الحالي قبل الإتمام." }); return; }
+    if (method !== "CASH" && !confirmedForAmount && (!isReservation || extraChargeD.gt(0))) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: "أدخل مرجع العملية وثبّت نجاح الدفع لدى المزوّد للمبلغ الحالي قبل الإتمام." }); return; }
     const cashTotal = method === "CASH" ? riqd(total) : total;
     const submitSplit = splitCombinedCashierPaid({ payInput: forceFullPayment ? "" : tab.payInput, extraCharges: tab.extraCharges, goodsDue: cashTotal.toFixed(2), codMode: Boolean(isReservation) });
     if (submitSplit.underpaidExtra) { releaseReservedPrintWindow(); setMessage({ kind: "err", text: UNDERPAID_EXTRA_CHARGES_ERROR }); return; }
@@ -995,7 +994,7 @@ export default function PrintPOS() {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (creditPrompt) { if (e.key === "Escape") { setCreditPrompt(null); pendingSubmitIntentRef.current = { forceFullPayment: false, isReservation: false }; } return; }
-      if (receipt) { if (e.key === "Escape" || e.key === "Enter") { setReceipt(null); setTimeout(() => searchRef.current?.focus(), 0); } return; }
+      if (receipt) { if (e.key === "F9") { e.preventDefault(); void printAuthorizedReceipt(receipt, true); } else if (e.key === "Escape" || e.key === "Enter") { setReceipt(null); setTimeout(() => searchRef.current?.focus(), 0); } return; }
       if (shifting) { if (e.key === "Escape") setShifting(false); return; }
       if (e.key === "F2") { e.preventDefault(); searchRef.current?.focus(); }
       else if (e.key === "F4") { e.preventDefault(); submit(false); }
@@ -1011,7 +1010,7 @@ export default function PrintPOS() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cart, sale.isPending, receipt, creditPrompt, shifting, tab.method, tab.payInput, total, externalPaymentConfirmed, externalFullPaymentConfirmed, isSplitPayment, splitLegsValid]);
+  }, [cart, sale.isPending, receipt, creditPrompt, shifting, tab.method, tab.payInput, tab.extraCharges, total, externalPaymentConfirmed, externalFullPaymentConfirmed, isSplitPayment, splitLegsValid]);
 
   // ── الطابعة الحرارية (WebUSB) + جسر الخادم ──
   const connectPrinter = async () => {
@@ -1243,6 +1242,7 @@ export default function PrintPOS() {
             onConfirmLegExternalPayment={(legId) => { void confirmCurrentExternalPayment(legId); }}
             confirmingLegId={confirmingLegId}
             splitNonCashOverpay={splitNonCashOverpay}
+            extraChargeAmount={cart.length ? extraChargeD.toNumber() : 0}
           />
         </div>
       )}

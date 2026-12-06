@@ -18,6 +18,7 @@ export interface UsePOSKeyboardShortcutsParams {
   cardsOpen: boolean;
   setCardsOpen: (val: boolean) => void;
   cart: CartItem[];
+  hasExtraCharges?: boolean;
   isSalePending: boolean;
   offline: boolean;
   externalPaymentConfirmed: boolean;
@@ -41,6 +42,7 @@ export function usePOSKeyboardShortcuts({
   cardsOpen,
   setCardsOpen,
   cart,
+  hasExtraCharges = false,
   isSalePending,
   offline,
   externalPaymentConfirmed,
@@ -53,7 +55,18 @@ export function usePOSKeyboardShortcuts({
     function onKey(e: KeyboardEvent) {
       if (isDigitalCheckoutPending ? isDigitalCheckoutPending() : digitalCheckoutPending) return;
       if (creditPrompt) { if (e.key === "Escape") setCreditPrompt(null); return; }
-      if (receipt)      { if (e.key === "Escape" || e.key === "Enter") { setReceipt(null); setTimeout(() => searchRef.current?.focus(), 0); } return; }
+      if (receipt) {
+        if (e.key === "F9") {
+          e.preventDefault();
+          void printReceipt(buildBrandedReceipt(receipt)).then((printed) => {
+            if (!printed.ok) notify.err("تعذّرت الطباعة", "حجب المتصفح نافذة الطباعة البديلة؛ اسمح بالنوافذ المنبثقة ثم أعد المحاولة");
+          }).catch((error) => notify.err(error));
+        } else if (e.key === "Escape" || e.key === "Enter") {
+          setReceipt(null);
+          setTimeout(() => searchRef.current?.focus(), 0);
+        }
+        return;
+      }
       if (shifting)     { if (e.key === "Escape") setShifting(false); return; }
       if (cashDropping) { if (e.key === "Escape") setCashDropping(false); return; }
       if (cardsOpen)    { if (e.key === "Escape") setCardsOpen(false); return; }
@@ -69,7 +82,7 @@ export function usePOSKeyboardShortcuts({
           break;
         case "F4":
           e.preventDefault();
-          if (cart.length && !isSalePending) onSubmitSale();
+          if ((cart.length || hasExtraCharges) && !isSalePending) onSubmitSale();
           break;
         case "F9":
           e.preventDefault();
