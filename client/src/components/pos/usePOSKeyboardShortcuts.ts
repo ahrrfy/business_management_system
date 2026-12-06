@@ -24,6 +24,7 @@ export interface UsePOSKeyboardShortcutsParams {
   externalPaymentConfirmed: boolean;
   searchRef: React.RefObject<HTMLInputElement | null>;
   onSubmitSale: () => void;
+  onReprintReceipt?: (receipt: Receipt) => void;
   onClearCart: () => void;
   setShowDrop: (val: boolean) => void;
 }
@@ -48,6 +49,7 @@ export function usePOSKeyboardShortcuts({
   externalPaymentConfirmed,
   searchRef,
   onSubmitSale,
+  onReprintReceipt,
   onClearCart,
   setShowDrop,
 }: UsePOSKeyboardShortcutsParams) {
@@ -58,9 +60,13 @@ export function usePOSKeyboardShortcuts({
       if (receipt) {
         if (e.key === "F9") {
           e.preventDefault();
-          void printReceipt(buildBrandedReceipt(receipt)).then((printed) => {
-            if (!printed.ok) notify.err("تعذّرت الطباعة", "حجب المتصفح نافذة الطباعة البديلة؛ اسمح بالنوافذ المنبثقة ثم أعد المحاولة");
-          }).catch((error) => notify.err(error));
+          if (onReprintReceipt) {
+            onReprintReceipt(receipt);
+          } else {
+            void printReceipt(buildBrandedReceipt(receipt)).then((printed) => {
+              if (!printed.ok) notify.err("تعذّرت الطباعة", "حجب المتصفح نافذة الطباعة البديلة؛ اسمح بالنوافذ المنبثقة ثم أعد المحاولة");
+            }).catch((error) => notify.err(error));
+          }
         } else if (e.key === "Escape" || e.key === "Enter") {
           setReceipt(null);
           setTimeout(() => searchRef.current?.focus(), 0);
@@ -122,5 +128,5 @@ export function usePOSKeyboardShortcuts({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cart, isSalePending, receipt, creditPrompt, shifting, cashDropping, cardsOpen, offline, externalPaymentConfirmed]);
+  }, [cart, hasExtraCharges, isSalePending, receipt, creditPrompt, shifting, cashDropping, cardsOpen, offline, externalPaymentConfirmed, onReprintReceipt]);
 }

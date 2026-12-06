@@ -1052,7 +1052,7 @@ export default function POS() {
     offline,
     externalPaymentConfirmed,
     searchRef,
-    onSubmitSale: () => submitSaleRef.current(),
+    onSubmitSale: () => submitSaleRef.current(), onReprintReceipt: (rec) => { void printAuthorizedReceipt(rec, true).catch((e) => notify.err(e)); },
     onClearCart: () => {
       if (preflight.hasBlockingConflict) {
         notify.errBig("لا يمكن مسح السلة أثناء وجود فاتورة غير مؤكدة بانتظار التحقق التلقائي من الخادم.");
