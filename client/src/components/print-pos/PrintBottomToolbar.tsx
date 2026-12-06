@@ -174,11 +174,11 @@ export function PrintBottomToolbar({
   const grandDue = D(cashTotal).plus(extraChargeAmount).toNumber();
   const cashTotalD = D(grandDue);
   const change = paid - grandDue;
-  const creditD = splitMode ? D(cashTotal).minus(splitPaidD) : D(grandDue - paid);
+  const creditD = splitMode ? cashTotalD.minus(splitPaidD) : D(grandDue).minus(paid);
   const credit = creditD.toNumber();
   const isChange = !splitMode && paid > 0 && paid >= grandDue;
   const isOwing = splitMode
-    ? splitPaidD.plus(0.005).lt(D(cashTotal))
+    ? splitPaidD.plus(0.005).lt(cashTotalD)
     : payInput !== "" && paid < grandDue;
   const hasZeroLine = cart.some((c) => c.price <= 0);
 

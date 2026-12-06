@@ -151,8 +151,13 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
     cashRoundedTotalD.gt(0);
   const isCredit = isSplitPayment
     ? cashRoundedTotalD.gt(0) && paidD.lt(cashRoundedTotalD)
-    : !underpaidExtra && (isZeroPayCredit || (combinedSplit?.hasExplicit === true && paidD.lt(cashRoundedTotalD)));
-  const isChange = !underpaidExtra && (isSplitPayment ? paidD.gt(0) : Boolean(combinedSplit?.hasExplicit)) && paidD.gte(cashRoundedTotalD);
+    : !underpaidExtra && (isZeroPayCredit || (paidD.gt(0) && paidD.lt(cashRoundedTotalD)));
+  const isChange =
+    !underpaidExtra &&
+    (isSplitPayment
+      ? paidD.gt(0)
+      : Boolean(combinedSplit?.hasExplicit) && (serviceChargeD.gt(0) || paidD.gt(0))) &&
+    paidD.gte(cashRoundedTotalD);
 
   const effectiveTotalD =
     (isSplitPayment ? splitHasCash && !splitHasNonCash

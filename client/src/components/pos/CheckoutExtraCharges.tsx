@@ -30,7 +30,13 @@ export function CheckoutExtraCharges(props: {
     approved = value.approvedChargeAllocations ?? [];
   const total = checkoutExtraTotal(value);
   return (
-    <div className="shrink-0 border-b border-border px-3 py-2 space-y-2 text-xs">
+    <div
+      className={
+        props.channel === "RECEPTION"
+          ? "shrink-0 max-h-56 overflow-y-auto border-b border-border px-3 py-2 space-y-2 text-xs"
+          : "shrink-0 border-b border-border px-3 py-2 space-y-2 text-xs"
+      }
+    >
       <Button
         type="button"
         variant={total.gt(0) ? "secondary" : "outline"}

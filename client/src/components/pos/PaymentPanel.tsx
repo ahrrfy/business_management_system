@@ -11,6 +11,7 @@ import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
 import { POS_EXTERNAL_PAYMENT_PROOF_HINT, isPosPaymentMethodEnabled } from "@shared/posPaymentPolicy";
 import { normalizeNumberInput } from "@shared/numberNormalize";
+import { D } from "@/lib/money";
 import { type PaymentMethod, type NumMode, QUICK_AMTS, fmt, type PosColors as C } from "./posShared";
 import { PaymentTotals } from "./PaymentTotals";
 import { Numpad } from "./Numpad";
@@ -266,7 +267,7 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
             </button>
           ))}
           {(cartLen > 0 || extraChargeAmount > 0) && (
-            <button type="button" onClick={() => setPayInput(String(total + extraChargeAmount))}
+            <button type="button" onClick={() => setPayInput(D(total).plus(extraChargeAmount).toDecimalPlaces(2).toString())}
               style={{ height: fluid(24, 3.8, 30), padding: "0 8px", background: C.card, border: `1px solid ${C.primary}`, borderRadius: 6, cursor: "pointer", fontSize: 11.5, fontWeight: 700, color: C.primary, fontFamily: "inherit" }}>
               = الكل
             </button>

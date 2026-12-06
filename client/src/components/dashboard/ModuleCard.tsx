@@ -167,9 +167,9 @@ export function ModuleCard({
       <span
         aria-hidden
         style={{
-          width: 52,
-          height: 52,
-          borderRadius: 14,
+          width: 34,
+          height: 34,
+          borderRadius: 10,
           display: "inline-flex",
           alignItems: "center",
           justifyContent: "center",
@@ -200,12 +200,12 @@ export function ModuleCard({
       {/* اسم الوحدة: تباين لوني دقيق ومبهج */}
       <span
         style={{
-          fontSize: "0.84375rem",
+          fontSize: "0.78rem",
           fontWeight: isHovered ? 900 : 800,
-          lineHeight: 1.25,
+          lineHeight: 1.2,
           letterSpacing: "-0.01em",
           color: isHovered ? accent : "var(--dash-text)",
-          marginTop: 6,
+          marginTop: 4,
           display: "-webkit-box",
           WebkitLineClamp: 1,
           WebkitBoxOrient: "vertical",

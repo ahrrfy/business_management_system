@@ -192,7 +192,11 @@ export function PaymentPanel(props: PaymentPanelProps) {
     splitTender,
     splitDisabledReason,
   } = props;
-  const splitDue = String(props.chargesOnly ? (props.extraChargeAmount ?? 0) : expectedNow);
+  const splitDue = String(
+    props.chargesOnly
+      ? (props.extraChargeAmount ?? 0)
+      : Math.max(0, expectedNow - (props.extraChargeAmount ?? 0)),
+  );
   const submitAllowed =
     suppliedSubmitAllowed &&
     (deliveryFeePayment?.confirmed ?? true) &&

@@ -69,10 +69,14 @@ export function splitCombinedCashierPaid(input: {
   const goodsDueD = D(input.goodsDue || 0);
   const combinedDueD = goodsDueD.plus(extraD);
   const trimmed = input.payInput.trim();
-  const hasExplicit = trimmed !== "" && /^\d+(\.\d{0,2})?$/.test(trimmed);
+  const hasExplicit = trimmed !== "";
+  const parseExplicitD = (raw: string) => {
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw)) return D(0);
+    return D(raw);
+  };
   if (!extraD.gt(0)) {
     const goodsTenderD = hasExplicit
-      ? D(trimmed)
+      ? parseExplicitD(trimmed)
       : input.codMode
         ? D(0)
         : goodsDueD;
@@ -82,7 +86,7 @@ export function splitCombinedCashierPaid(input: {
     const goodsTenderD = input.codMode ? D(0) : goodsDueD;
     return { goodsTenderD, extraD, combinedDueD, hasExplicit: false, underpaidExtra: false };
   }
-  const combinedD = D(trimmed);
+  const combinedD = parseExplicitD(trimmed);
   if (combinedD.lt(extraD)) {
     return { goodsTenderD: D(0), extraD, combinedDueD, hasExplicit: true, underpaidExtra: true };
   }

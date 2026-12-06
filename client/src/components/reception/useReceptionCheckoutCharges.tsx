@@ -29,7 +29,7 @@ export function useReceptionCheckoutCharges(input:{branchId:number;shiftId?:numb
       const tender=buildChargeOnlyTender(input.value,actual);
       const result=await mutation.mutateAsync({branchId:input.branchId,shiftId:input.shiftId,customerId:input.customerId,clientRequestId:input.token,...checkoutExtraPayload(input.value),...tender});
       if(current.current.token!==snapshot.token||current.current.branchId!==snapshot.branchId||current.current.shiftId!==snapshot.shiftId){releaseReservedPrintWindow();notify.ok("تم قبض الأجور للطلب السابق؛ استخدم مفتاحه لاسترجاع الإيصالات");return;}
-      committed(result,snapshot.token,true,false,snapshot.value);void utils.shifts.current.invalidate();input.resetCommitted();notify.ok("تم قبض الأجور وحفظ إيصالها");
+      committed(result,snapshot.token,true,false,snapshot.value);void utils.shifts?.current?.invalidate?.();input.resetCommitted();notify.ok("تم قبض الأجور وحفظ إيصالها");
     }catch(error){releaseReservedPrintWindow();notify.err(error);}
   }
   async function recoverDraft(draftId:number){

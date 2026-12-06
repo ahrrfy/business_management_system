@@ -184,7 +184,7 @@ function SystemModulesPanel({
   return (
     <section
       aria-label="وحدات النظام"
-      style={{ maxWidth: 1648, width: "100%", margin: "0 auto", padding: "6px 16px 2px", flex: 1, minHeight: 0 }}
+      style={{ maxWidth: 1648, width: "100%", margin: "0 auto", padding: "6px 16px 2px", flex: 1, minHeight: 0, overflowY: "auto" }}
     >
       <SystemModulesGrid modules={visibleModules} telemetrySource={telemetrySource} />
     </section>

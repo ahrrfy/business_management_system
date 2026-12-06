@@ -5,6 +5,7 @@
 
 import { X, Percent, Tag } from "lucide-react";
 import { type FluidFn, fmt, type PosColors as C } from "./posShared";
+import { D } from "@/lib/money";
 
 export interface PaymentTotalsProps {
   C: C;
@@ -258,7 +259,7 @@ export function PaymentTotals({
           {extraChargeAmount > 0 ? "الإجمالي شامل الأجور" : invoiceDiscountAmount > 0 || cashRoundingDelta !== 0 ? "الصافي المستحقّ" : "إجمالي الفاتورة"}
         </span>
         <div style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
-          <span style={{ fontSize: fluid(24, 3.6, 32), fontWeight: 900, direction: "ltr", letterSpacing: "-1px", color: C.fg }}>{fmt(total + extraChargeAmount)}</span>
+          <span style={{ fontSize: fluid(24, 3.6, 32), fontWeight: 900, direction: "ltr", letterSpacing: "-1px", color: C.fg }}>{fmt(D(total).plus(extraChargeAmount).toDecimalPlaces(2).toNumber())}</span>
           <span style={{ fontSize: 12.5, color: C.mutedFg }}>د.ع</span>
         </div>
       </div>

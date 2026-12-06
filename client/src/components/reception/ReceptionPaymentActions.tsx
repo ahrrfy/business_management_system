@@ -29,7 +29,7 @@ export function ReceptionPaymentActions(
     !hasShift ||
     (deferred && !deferredAvailable);
   const implicitQuickFull =
-    !splitTender?.active && !deferred && !hasCustom && paid <= 0;
+    !splitTender?.active && !deferred && !hasCustom && paid <= 0 && !props.payInput.trim();
   const showCodButton = !splitTender?.active && !deferred;
   const codBlockedByDirectDeposit = !hasCustom && paid > 0;
   const canCod = !baseDisabled && !codBlockedByDirectDeposit;
