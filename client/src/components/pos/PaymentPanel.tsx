@@ -188,7 +188,7 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
       )}
 
       {splitPayment && (
-        <SplitPaymentSection C={C} total={chargeOnlyDue??total} cartLen={cartLen||(chargeOnlyDue?1:0)} {...splitPayment} deliveryFeeHeld={deliveryFeeHeld} />
+        <SplitPaymentSection C={C} total={chargeOnlyDue??total} cartLen={cartLen||(chargeOnlyDue?1:0)} {...splitPayment} deliveryFeeHeld={deliveryFeeHeld} extraChargeAmount={cartLen > 0 ? extraChargeAmount : 0} />
       )}
 
       {/* Amount display — حقل إدخال المبلغ وزر طي النمباد */}

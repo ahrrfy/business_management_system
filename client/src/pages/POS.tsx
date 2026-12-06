@@ -794,7 +794,7 @@ export default function POS() {
   preflightRef.current = preflight;
 
   const extraCheckout=useCashierExtraCharges({
-    channel:"POS",branchId,shiftId:shift?.id,token:activeTab.clientRequestId,tab:activeTab,splitLegs:isSplitPayment?activeTab.paymentLegs:undefined,
+    channel:"POS",branchId,shiftId:shift?.id,token:activeTab.clientRequestId,tab:activeTab,splitLegs:isSplitPayment?activeTab.paymentLegs:undefined,onSplitChargeOnly:()=>enableSplitPayment(checkoutExtraTotal(activeTab.extraCharges).toNumber()),
     enabled:canSubmitSale && !cartHasDigital && (!me.data || lifecycleActionAllowed(me.data, "sales.checkoutCharges", true)),connected:!offline,confirmed:externalPaymentConfirmed,cartLength:cart.length,
     goodsTender:(isSplitPayment?activeTab.paymentLegs?.[0]?.amount:checkoutGoodsTenderAmount({extraCharges:activeTab.extraCharges,method:activeTab.method,paidAmount:paidD.toFixed(2),codMode,fallbackAmount:activeTab.payInput.trim()?paidD.toFixed(2):String(total)}))??"0",busy:sale.isPending,
     onChange:extraCharges=>patchActive({extraCharges,externalPayment:null,paymentLegs:(activeTab.paymentLegs??[]).map(leg=>({...leg,externalPayment:null}))}),
@@ -1047,11 +1047,12 @@ export default function POS() {
     cardsOpen,
     setCardsOpen,
     cart,
+    hasExtraCharges: serviceCharge > 0,
     isSalePending: sale.isPending,
     offline,
     externalPaymentConfirmed,
     searchRef,
-    onSubmitSale: () => submitSaleRef.current(),
+    onSubmitSale: () => submitSaleRef.current(), onReprintReceipt: (rec) => { void printAuthorizedReceipt(rec, true).catch((e) => notify.err(e)); },
     onClearCart: () => {
       if (preflight.hasBlockingConflict) {
         notify.errBig("لا يمكن مسح السلة أثناء وجود فاتورة غير مؤكدة بانتظار التحقق التلقائي من الخادم.");
@@ -1251,7 +1252,7 @@ export default function POS() {
           couponPending={couponPreview.isPending || cartHasDigital}
           splitPayment={!cartHasDigital ? {
             paymentLegs: activeTab.paymentLegs ?? [], onEnableSplit: () => enableSplitPayment(cart.length?total:checkoutExtraTotal(activeTab.extraCharges).toNumber()), onDisableSplit: disableSplitPayment,
-            onAddLeg: () => addPaymentLeg(credit), onUpdateLeg: (legId, patch) => updatePaymentLeg(legId, patch, total), onRemoveLeg: removePaymentLeg,
+            onAddLeg: () => addPaymentLeg(cart.length ? credit : Math.max(0, serviceCharge - paid)), onUpdateLeg: (legId, patch) => updatePaymentLeg(legId, patch, cart.length ? total : serviceCharge), onRemoveLeg: removePaymentLeg,
             onConfirmLegExternalPayment: (legId) => { void confirmCurrentExternalPayment(legId); }, confirmingLegId, splitNonCashOverpay,
           } : undefined}
         />

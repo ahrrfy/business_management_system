@@ -9,7 +9,7 @@ export type ReceptionDeliveryFeeTender = {method:Rail;externalPaymentAttemptId?:
 const storagePrefix="reception-fee-proof:";
 function restore(key:string):Proof|null {try{return JSON.parse(localStorage.getItem(key)??"null");}catch{return null;}}
 /** Proof survives a DB rollback/remount; call reset only after the checkout is confirmed saved. */
-export function useDeliveryFeeTender(input:{branchId:number;ownerId?:number;method:string;goodsAmount:string;feeHeld:string;reference:string;clientRequestId:string}) {
+export function useDeliveryFeeTender(input:{branchId:number;ownerId?:number;method:string;goodsAmount:string;feeHeld:string;reference:string;clientRequestId:string;hasCombinedExtraCharges?:boolean}) {
   const initiate=trpc.reception.initiateExternalPayment.useMutation();
   const confirmMutation=trpc.reception.confirmExternalPayment.useMutation();
   const [current,setCurrent]=useState<Proof|null>(null);
@@ -46,7 +46,7 @@ export function useDeliveryFeeTender(input:{branchId:number;ownerId?:number;meth
   }
   const tender:ReceptionDeliveryFeeTender|null=!enabled||!confirmed||!supported?null:{method:input.method as Rail,
     ...(input.method!=="CASH"?{externalPaymentAttemptId:proof!.attemptId!,externalPaymentDeviceId:proof!.deviceId}:{}),
-    ...(fee.gt(0)&&goods.gt(0)?{combinedWithPaymentIndex:0}:{}),
+    ...(fee.gt(0)&&(goods.gt(0)||input.hasCombinedExtraCharges)?{combinedWithPaymentIndex:0}:{}),
   };
   function reset(){try{localStorage.removeItem(storageKey);localStorage.removeItem(recoveryKey);}catch{}setCurrent(null);setError(null);}
   return {capturedAmount,goodsAmount:goods.toFixed(2),restoredReference,tender,confirmed,error,confirm,reset,pending:initiate.isPending||confirmMutation.isPending};

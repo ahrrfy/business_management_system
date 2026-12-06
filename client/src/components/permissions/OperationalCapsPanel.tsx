@@ -76,14 +76,15 @@ export const OperationalCapsPanel = memo(function OperationalCapsPanel({
             }
             placeholder={
               inheritOnClear
-                ? `يرث: ${inheritedCaps?.maxServiceChargeAmountIqd ?? "0.00"}`
-                : "0 = اعتماد مستقل"
+                ? `يرث: ${inheritedLabel("maxServiceChargeAmountIqd")}`
+                : "بلا سقف (مفتوح)"
             }
             className="h-8 text-xs font-mono"
           />
           <p className="text-[10px] text-muted-foreground">
-            مجموع أجور الخدمة للعملية الواحدة، بلا تكلفة خارجية أو مستفيد. الصفر
-            أو غير المحدد يحتاج اعتماداً مستقلاً.
+            مجموع أجور الخدمة للعملية الواحدة، بلا تكلفة خارجية أو مستفيد. اتركه
+            فارغاً ليبقى مفتوحاً ضمن صلاحية العملية، أو حدد سقفاً رقمياً (والصفر
+            يمنع الإضافة الفورية).
           </p>
         </div>
         {/* سقف نسبة الخصم */}
