@@ -2,6 +2,8 @@ import type { OrderDeliveryValue } from "@/components/reception/ReceptionTypes";
 import { useEffect } from "react";
 import Decimal from "decimal.js";
 import { D, round2, roundCashIQD } from "@/lib/money";
+import { checkoutExtraTotal, splitCombinedCashierPaid } from "@/components/pos/checkoutExtraAmounts";
+import type { CheckoutChargesInput } from "@shared/checkoutCharges";
 import {
   allocateProportionalDiscount,
   customLineGrand,
@@ -27,6 +29,7 @@ export interface ReceptionAmountsInput {
   phoneResolution: import("@/components/customers/customerByPhoneMachine").PhoneResolution;
   deferred: boolean;
   setDeferred: React.Dispatch<React.SetStateAction<boolean>>;
+  extraCharges?: CheckoutChargesInput;
 }
 export function useReceptionAmounts({
   cart,
@@ -42,6 +45,7 @@ export function useReceptionAmounts({
   phoneResolution,
   deferred,
   setDeferred,
+  extraCharges,
 }: ReceptionAmountsInput) {
   const allCash = splitPayment ? splitPayment.hasCash && !splitPayment.hasNonCash : method === "CASH";
   const cartCount = cart.reduce((s, c) => s + c.qty, 0);
@@ -269,15 +273,39 @@ export function useReceptionAmounts({
   const expectedNowD = dueNowRawD.lt(0) ? D(0) : dueNowRawD;
   const expectedNow = round2(expectedNowD).toNumber();
 
-  // ما أدخله الكاشير في لوحة الأرقام (مع تكيّف Quick Pay).
-  const paidD = D(payInput || 0);
+  // ما أدخله الكاشير في لوحة الأرقام (شاملاً الأجور الإضافية؛ يُفصَل تلقائياً بدقة Decimal).
+  const extraChargeD = checkoutExtraTotal(extraCharges);
+  const combinedExpectedNowD = expectedNowD.plus(extraChargeD);
+  const combinedExpectedNow = round2(combinedExpectedNowD).toNumber();
+  const combinedSplit = !splitPayment
+    ? splitCombinedCashierPaid({
+        payInput,
+        extraCharges,
+        goodsDue: expectedNowD.toFixed(2),
+      })
+    : null;
+  const underpaidExtra = Boolean(combinedSplit?.underpaidExtra);
+  const paidD = splitPayment
+    ? D(payInput || 0)
+    : combinedSplit?.hasExplicit
+      ? combinedSplit.goodsTenderD
+      : D(0);
   const paid = round2(paidD).toNumber();
-  const changeD = paidD.minus(expectedNowD);
+  const changeD = underpaidExtra ? D(0) : paidD.minus(expectedNowD);
   const change = round2(changeD).toNumber();
-  const remainingD = expectedNowD.minus(paidD);
+  const remainingD = underpaidExtra
+    ? extraChargeD.minus(D(payInput || 0))
+    : expectedNowD.minus(paidD);
   const remaining = round2(remainingD).toNumber();
-  const isChange = (splitPayment ? splitPayment.hasCash : method === "CASH") && paidD.gt(0) && paidD.gte(expectedNowD);
-  const isOwing = paidD.gt(0) && paidD.lt(expectedNowD);
+  const isChange =
+    !underpaidExtra &&
+    (splitPayment ? splitPayment.hasCash : method === "CASH") &&
+    (splitPayment ? paidD.gt(0) : Boolean(combinedSplit?.hasExplicit)) &&
+    paidD.gte(expectedNowD);
+  const isOwing =
+    underpaidExtra ||
+    (splitPayment ? paidD.gt(0) : Boolean(combinedSplit?.hasExplicit)) &&
+      paidD.lt(expectedNowD);
 
   const hasCustom = cart.some(isCustomKind);
   // البيع متاح لكل عميل مرتبط بلا قيود حد ائتمان — التحصيل والنقود لها شاشات مستقلة
@@ -353,5 +381,7 @@ export function useReceptionAmounts({
     remaining,
     isChange,
     isOwing,
+    underpaidExtra,
+    combinedExpectedNow,
   };
 }

@@ -2951,7 +2951,7 @@ export const DEFAULT_ZERO_CAPS: Required<OperationalCaps> = {
 };
 
 export const DEFAULT_UNLIMITED_CAPS: Required<OperationalCaps> = {
-  maxServiceChargeAmountIqd: "0.00",
+  maxServiceChargeAmountIqd: null,
   maxDiscountPercent: 100,
   maxDiscountAmountIqd: null,
   maxCreditSaleLimitIqd: null,
@@ -3326,7 +3326,7 @@ export const ROLE_DEFAULT_OPERATIONAL_CAPS: Record<string, Required<OperationalC
     maxPaymentVoucherAmountIqd: "10000000.00",
     maxExpenseVoucherAmountIqd: "2500000.00",
     maxRefundAmountIqd: "1000000.00",
-    maxServiceChargeAmountIqd: "0.00",
+    maxServiceChargeAmountIqd: null,
   },
   accountant: {
     maxDiscountPercent: 0,
@@ -3344,7 +3344,7 @@ export const ROLE_DEFAULT_OPERATIONAL_CAPS: Record<string, Required<OperationalC
     maxPaymentVoucherAmountIqd: "0.00",
     maxExpenseVoucherAmountIqd: "0.00",
     maxRefundAmountIqd: "25000.00",
-    maxServiceChargeAmountIqd: "0.00",
+    maxServiceChargeAmountIqd: null,
   },
   retail_cashier: {
     maxDiscountPercent: 5,
@@ -3353,7 +3353,7 @@ export const ROLE_DEFAULT_OPERATIONAL_CAPS: Record<string, Required<OperationalC
     maxPaymentVoucherAmountIqd: "0.00",
     maxExpenseVoucherAmountIqd: "0.00",
     maxRefundAmountIqd: "25000.00",
-    maxServiceChargeAmountIqd: "0.00",
+    maxServiceChargeAmountIqd: null,
   },
   print_cashier: {
     maxDiscountPercent: 5,
@@ -3362,7 +3362,7 @@ export const ROLE_DEFAULT_OPERATIONAL_CAPS: Record<string, Required<OperationalC
     maxPaymentVoucherAmountIqd: "0.00",
     maxExpenseVoucherAmountIqd: "0.00",
     maxRefundAmountIqd: "25000.00",
-    maxServiceChargeAmountIqd: "0.00",
+    maxServiceChargeAmountIqd: null,
   },
   reception_clerk: {
     maxDiscountPercent: 10,
@@ -3371,7 +3371,7 @@ export const ROLE_DEFAULT_OPERATIONAL_CAPS: Record<string, Required<OperationalC
     maxPaymentVoucherAmountIqd: "0.00",
     maxExpenseVoucherAmountIqd: "0.00",
     maxRefundAmountIqd: "50000.00",
-    maxServiceChargeAmountIqd: "0.00",
+    maxServiceChargeAmountIqd: null,
   },
   sales_rep: {
     maxDiscountPercent: 15,
@@ -3435,13 +3435,10 @@ export function resolveOperationalCaps(
     DEFAULT_ZERO_CAPS;
   const resolved: Required<OperationalCaps> = { ...baseCaps };
 
-  // SERVICE is opt-in even for privileged templates; null never means unlimited.
-  resolved.maxServiceChargeAmountIqd =
-    userCapsOverrides?.maxServiceChargeAmountIqd !== undefined
-      ? userCapsOverrides.maxServiceChargeAmountIqd
-      : (roleCaps?.maxServiceChargeAmountIqd ?? "0.00");
-
   if (roleCaps && typeof roleCaps === "object") {
+    if (roleCaps.maxServiceChargeAmountIqd !== undefined) {
+      resolved.maxServiceChargeAmountIqd = roleCaps.maxServiceChargeAmountIqd;
+    }
     if (roleCaps.maxDiscountPercent !== undefined) {
       resolved.maxDiscountPercent = roleCaps.maxDiscountPercent;
     }
@@ -3463,6 +3460,9 @@ export function resolveOperationalCaps(
   }
 
   if (userCapsOverrides && typeof userCapsOverrides === "object") {
+    if (userCapsOverrides.maxServiceChargeAmountIqd !== undefined) {
+      resolved.maxServiceChargeAmountIqd = userCapsOverrides.maxServiceChargeAmountIqd;
+    }
     if (userCapsOverrides.maxDiscountPercent !== undefined) {
       resolved.maxDiscountPercent = userCapsOverrides.maxDiscountPercent;
     }
@@ -4086,7 +4086,7 @@ export function isServiceChargeWithinCap(
   if (!num) return false;
   if (num.eq(0)) return true;
   if (isOwner) return true;
-  if (!caps || caps.maxServiceChargeAmountIqd == null) return false;
+  if (!caps || caps.maxServiceChargeAmountIqd == null) return true;
   const cap = parseMoneyDecimal(caps.maxServiceChargeAmountIqd);
   if (!cap || !cap.gt(0)) return false;
   return num.lte(cap);

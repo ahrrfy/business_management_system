@@ -2,7 +2,7 @@ import {useRef,useState} from "react";
 import {trpc} from "@/lib/trpc";
 import {notify} from "@/lib/notify";
 import {CheckoutExtraCharges} from "@/components/pos/CheckoutExtraCharges";
-import {buildChargeOnlyTender,checkoutExtraPayload,checkoutExtraTotal} from "@/components/pos/checkoutExtraAmounts";
+import {buildChargeOnlyTender,checkoutExtraPayload,checkoutExtraTotal,validateCheckoutExtraCharges} from "@/components/pos/checkoutExtraAmounts";
 import {releaseReservedPrintWindow,reservePrintWindow} from "@/lib/printing/brand";
 import {printCheckoutAllocationReceipt} from "@/components/pos/printChargeReceipt";
 import {savedCheckout,type SavedCheckout} from "@/components/pos/useCashierExtraCharges";
@@ -15,18 +15,21 @@ export function useReceptionCheckoutCharges(input:{branchId:number;shiftId?:numb
   const [last,setLast]=useState<SavedCheckout>();
   const current=useRef(input);current.current=input;
   const amount=checkoutExtraTotal(input.value);
-  function committed(result:Partial<CheckoutChargesResult>,token:string,ownReservation=false,skipPrint=false){const saved=savedCheckout(result,token);if(saved){setLast(saved);if(!skipPrint){const p=Promise.resolve(printCheckoutAllocationReceipt(saved.result,token));if(ownReservation)void p.catch(()=>{}).finally(()=>releaseReservedPrintWindow());else void p.catch(()=>{});}else if(ownReservation)releaseReservedPrintWindow();}else if(ownReservation)releaseReservedPrintWindow();}
+  function committed(result:Partial<CheckoutChargesResult>,token:string,ownReservation=false,skipPrint=false,chargesSnapshot?:CheckoutChargesInput){const saved=savedCheckout(result,token,chargesSnapshot??input.value);if(saved){setLast(saved);if(!skipPrint){const p=Promise.resolve(printCheckoutAllocationReceipt(saved.result,token));if(ownReservation)void p.catch(()=>{}).finally(()=>releaseReservedPrintWindow());else void p.catch(()=>{});}else if(ownReservation)releaseReservedPrintWindow();}else if(ownReservation)releaseReservedPrintWindow();return saved;}
   async function submitOnly(args:{payments?:TenderPayment[];method:string;payInput:string;proof:ReceptionDeliveryFeeTender|null;confirmed:boolean}){
     if(input.disabled||mutation.isPending||!input.shiftId)return;
+    const extraErr=validateCheckoutExtraCharges(input.value);
+    if(extraErr){notify.err(extraErr);return;}
     if(!args.confirmed){notify.err("أكّد نجاح عملية القبض الحالية لدى المزوّد أولاً");return;}
     const snapshot=input;
     reservePrintWindow();
     try{
-      const actual=args.payments??[{method:args.method as TenderPayment["method"],amount:args.payInput||amount.toFixed(2),externalPaymentAttemptId:args.proof?.externalPaymentAttemptId,externalPaymentDeviceId:args.proof?.externalPaymentDeviceId}];
+      const singleAmt=args.method!=="CASH"?amount.toFixed(2):(args.payInput||amount.toFixed(2));
+      const actual=args.payments??[{method:args.method as TenderPayment["method"],amount:singleAmt,externalPaymentAttemptId:args.proof?.externalPaymentAttemptId,externalPaymentDeviceId:args.proof?.externalPaymentDeviceId}];
       const tender=buildChargeOnlyTender(input.value,actual);
       const result=await mutation.mutateAsync({branchId:input.branchId,shiftId:input.shiftId,customerId:input.customerId,clientRequestId:input.token,...checkoutExtraPayload(input.value),...tender});
       if(current.current.token!==snapshot.token||current.current.branchId!==snapshot.branchId||current.current.shiftId!==snapshot.shiftId){releaseReservedPrintWindow();notify.ok("تم قبض الأجور للطلب السابق؛ استخدم مفتاحه لاسترجاع الإيصالات");return;}
-      committed(result,snapshot.token,true);input.resetCommitted();notify.ok("تم قبض الأجور وحفظ إيصالها");
+      committed(result,snapshot.token,true,false,snapshot.value);void utils.shifts.current.invalidate();input.resetCommitted();notify.ok("تم قبض الأجور وحفظ إيصالها");
     }catch(error){releaseReservedPrintWindow();notify.err(error);}
   }
   async function recoverDraft(draftId:number){

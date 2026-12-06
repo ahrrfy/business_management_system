@@ -4,14 +4,14 @@ import {notify} from "@/lib/notify";
 import type {CheckoutChargesInput,CheckoutChargesResult} from "@shared/checkoutCharges";
 import type {ExternalPaymentDraft,PaymentMethod,PosPaymentLegDraft} from "./posShared";
 import {CheckoutExtraCharges} from "./CheckoutExtraCharges";
-import {buildChargeOnlyTender,checkoutExtraPayload,checkoutExtraTotal} from "./checkoutExtraAmounts";
+import {buildChargeOnlyTender,checkoutExtraPayload,checkoutExtraTotal,extractExtraChargeLines,validateCheckoutExtraCharges} from "./checkoutExtraAmounts";
 import {computeSplitLegFingerprint} from "./posTotals";
 import {releaseReservedPrintWindow,reservePrintWindow} from "@/lib/printing/brand";
 import {printCheckoutAllocationReceipt} from "./printChargeReceipt";
-export type SavedCheckout={result:CheckoutChargesResult;recoveryToken:string};
-export function savedCheckout(result:Partial<CheckoutChargesResult>,token:string):SavedCheckout|undefined{
+export type SavedCheckout={result:CheckoutChargesResult;recoveryToken:string;serviceLines?:Array<{description:string;amount:string}>};
+export function savedCheckout(result:Partial<CheckoutChargesResult>,token:string,extraCharges?:CheckoutChargesInput):SavedCheckout|undefined{
   return result.checkoutPaymentSummary&&result.checkoutReceipts&&result.chargeAllocations
-    ?{recoveryToken:token,result:{checkoutPaymentSummary:result.checkoutPaymentSummary,checkoutReceipts:result.checkoutReceipts,chargeAllocations:result.chargeAllocations}}:undefined;
+    ?{recoveryToken:token,serviceLines:extractExtraChargeLines(extraCharges),result:{checkoutPaymentSummary:result.checkoutPaymentSummary,checkoutReceipts:result.checkoutReceipts,chargeAllocations:result.chargeAllocations}}:undefined;
 }
 export function useCashierExtraCharges(props:{
   channel:"POS"|"PRINT_POS";branchId:number;shiftId?:number;token:string;
@@ -25,21 +25,28 @@ export function useCashierExtraCharges(props:{
   const latest=useRef(props);latest.current=props;
   const mutation=props.channel==="POS"?retail:print;
   async function submitChargesOnly(){
-    if(!props.shiftId||!props.enabled||!props.connected||mutation.isPending||props.busy)return;
+    if(mutation.isPending||props.busy)return;
+    if(!props.shiftId){notify.err("افتح وردية كاشير أولاً لقبض الأجور الإضافية");return;}
+    if(!props.connected){notify.err("قبض الأجور الإضافية يتطلب اتصالاً مباشراً بالخادم");return;}
+    if(!props.enabled){notify.err("ليست لديك صلاحية قبض الأجور الإضافية في هذه الشاشة");return;}
+    const extraErr=validateCheckoutExtraCharges(props.tab.extraCharges);
+    if(extraErr){notify.err(extraErr);return;}
     const split=props.splitLegs?.length?props.splitLegs:null;
     if(split?split.some(leg=>leg.method!=="CASH"&&(leg.externalPayment?.state!=="CONFIRMED"||!leg.externalPayment.attemptId||leg.externalPayment.fingerprint!==computeSplitLegFingerprint(leg))):props.tab.method!=="CASH"&&!props.confirmed){notify.err("ثبّت نجاح كل دفعة لدى المزوّد بالمبلغ الحالي أولاً؛ لا تكرر تمرير البطاقة");return;}
     if(split?split.some(leg=>leg.method==="CHECK"):props.tab.method==="CHECK"){notify.err("طريقة القبض غير مفعلة للأجور");return;}
     const snapshot=props.tab,token=props.token,branchId=props.branchId,shiftId=props.shiftId;
     reservePrintWindow();
     try{
+      const totalExtra = checkoutExtraTotal(snapshot.extraCharges).toFixed(2);
+      const singleAmount = snapshot.method !== "CASH" ? totalExtra : (snapshot.payInput || totalExtra);
       const actual=split?split.map(leg=>({amount:leg.amount,method:leg.method as "CASH"|"CARD"|"TRANSFER"|"WALLET",externalPaymentAttemptId:leg.method!=="CASH"?leg.externalPayment?.attemptId:undefined,externalPaymentDeviceId:leg.method!=="CASH"?leg.externalPayment?.deviceId:undefined})):
-        [{amount:snapshot.payInput||checkoutExtraTotal(snapshot.extraCharges).toFixed(2),method:snapshot.method as "CASH"|"CARD"|"TRANSFER"|"WALLET",externalPaymentAttemptId:snapshot.method!=="CASH"?snapshot.externalPayment?.attemptId:undefined,externalPaymentDeviceId:snapshot.method!=="CASH"?snapshot.externalPayment?.deviceId:undefined}];
+        [{amount:singleAmount,method:snapshot.method as "CASH"|"CARD"|"TRANSFER"|"WALLET",externalPaymentAttemptId:snapshot.method!=="CASH"?snapshot.externalPayment?.attemptId:undefined,externalPaymentDeviceId:snapshot.method!=="CASH"?snapshot.externalPayment?.deviceId:undefined}];
       const tender=buildChargeOnlyTender(snapshot.extraCharges,actual);
       const result=await mutation.mutateAsync({branchId:props.branchId,shiftId:props.shiftId,customerId:snapshot.customerId,clientRequestId:token,deviceId:actual.find(leg=>leg.method!=="CASH")?.externalPaymentDeviceId??snapshot.externalPayment?.deviceId,
         ...checkoutExtraPayload(snapshot.extraCharges),...tender});
       const current=latest.current,originActive=current.tab.id===snapshot.id;
       if(current.branchId!==branchId||current.shiftId!==shiftId||current.channel!==props.channel||(originActive&&current.token!==token)){releaseReservedPrintWindow();notify.ok("تم قبض الأجور للطلب السابق؛ عُد إليه لاسترجاع إيصالاته");return;}
-      props.onCommitted(snapshot.id,{result,recoveryToken:token});props.refresh();
+      props.onCommitted(snapshot.id,{result,recoveryToken:token,serviceLines:extractExtraChargeLines(snapshot.extraCharges)});props.refresh();
       if(!originActive){releaseReservedPrintWindow();notify.ok("تم قبض الأجور للطلب السابق؛ عُد إليه لاسترجاع إيصالاته");return;}
       notify.ok("تم قبض الأجور وحفظ الإيصال");void Promise.resolve(printCheckoutAllocationReceipt(result,token)).catch(()=>{}).finally(()=>releaseReservedPrintWindow());
     }catch(error){releaseReservedPrintWindow();notify.err(error);}

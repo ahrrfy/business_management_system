@@ -75,17 +75,18 @@ export function SystemModulesGrid({
       if (isMobile) return "repeat(3, minmax(0, 1fr))";
       if (isTablet) return "repeat(auto-fit, minmax(160px, 1fr))";
 
-      // سطح المكتب الكبير: توزيع هندسي كامل ومتناظر يملأ عرض الشاشة 100%
+      // سطح المكتب الكبير: توزيع هندسي كامل ومتناظر بصف واحد لكل قسم لتجنب التمرير
       if (moduleCount === 5) return "repeat(5, minmax(0, 1fr))";
       if (moduleCount === 6) return "repeat(6, minmax(0, 1fr))";
-      if (moduleCount === 8) return "repeat(4, minmax(0, 1fr))";
-      return "repeat(auto-fit, minmax(180px, 1fr))";
+      if (moduleCount === 7) return "repeat(7, minmax(0, 1fr))";
+      if (moduleCount === 8) return "repeat(8, minmax(0, 1fr))";
+      return "repeat(auto-fit, minmax(150px, 1fr))";
     },
     [isNarrowMobile, isMobile, isTablet],
   );
 
   return (
-    <div style={{ display: "grid", gap: 16 }}>
+    <div style={{ display: "grid", gap: 7 }}>
       {SYSTEM_SECTIONS.map((section) => {
         const sectionModules = modules.filter((m) => m.section === section.id);
         if (sectionModules.length === 0) return null;
@@ -96,15 +97,15 @@ export function SystemModulesGrid({
           <section
             key={section.id}
             aria-labelledby={`dashboard-section-${section.id}`}
-            style={{ display: "grid", gap: 8 }}
+            style={{ display: "grid", gap: 4 }}
           >
-            <header style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <header style={{ display: "flex", alignItems: "center", gap: 6 }}>
               <span
                 aria-hidden
                 style={{
-                  width: 26,
-                  height: 26,
-                  borderRadius: 7,
+                  width: 20,
+                  height: 20,
+                  borderRadius: 6,
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -158,7 +159,7 @@ export function SystemModulesGrid({
               style={{
                 display: "grid",
                 gridTemplateColumns: gridTemplate,
-                gap: 10,
+                gap: 7,
               }}
             >
               {sectionModules.map((module) => (

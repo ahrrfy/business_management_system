@@ -943,6 +943,11 @@ export interface ReceiptBrowserData {
     feeCollection: "COURIER" | "COUNTER" | "SHOP";
     address?: string | null;
   } | null;
+  /** الأجور الإضافية المقبوضة ضمن نفس العملية (إفصاح على الإيصال الحراري دون تعديل invoices.total). */
+  extraCharges?: {
+    total: string | number;
+    lines: Array<{ description: string; amount: string | number }>;
+  } | null;
   /** G3 (١١/٨): رقم الوردية التي أُنشئت أو قُبضت عليها الفاتورة — مرجعٌ تشغيليّ في الترويسة.
    *  اختياريٌّ للتوافق الرجعي؛ يُمرَّر من كل بناة الإيصالات (POS/PrintPOS/Reception/reprint). */
   shiftId?: number | null;

@@ -85,7 +85,7 @@ function DashboardHeader({
   const dateLabel = new Intl.DateTimeFormat("ar-IQ-u-nu-latn", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date());
 
   return (
-    <header style={{ background: T.cardBg, borderBottom: `1px solid ${T.cardBord}`, padding: "12px 20px 10px" }}>
+    <header style={{ background: T.cardBg, borderBottom: `1px solid ${T.cardBord}`, padding: "6px 16px", flexShrink: 0 }}>
       <div style={{ maxWidth: 1600, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14, flexWrap: "wrap" }}>
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: "0.6875rem", fontWeight: 700, color: T.secLabel, marginBottom: 2 }}>الشاشة الرئيسية</div>
@@ -184,7 +184,7 @@ function SystemModulesPanel({
   return (
     <section
       aria-label="وحدات النظام"
-      style={{ maxWidth: 1648, margin: "0 auto", padding: "12px 20px 4px" }}
+      style={{ maxWidth: 1648, width: "100%", margin: "0 auto", padding: "6px 16px 2px", flex: 1, minHeight: 0 }}
     >
       <SystemModulesGrid modules={visibleModules} telemetrySource={telemetrySource} />
     </section>
@@ -424,7 +424,7 @@ function MetricsBar({
     (canSeeStocktakes && stk.isError);
 
   return (
-    <section aria-label="مؤشرات اليوم" style={{ maxWidth: 1648, margin: "0 auto", padding: "10px 20px 4px" }}>
+    <section aria-label="مؤشرات اليوم" style={{ maxWidth: 1648, width: "100%", margin: "0 auto", padding: "4px 16px 2px", flexShrink: 0 }}>
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, marginBottom: 6 }}>
         <h2 style={{ margin: 0, color: T.text, fontSize: "0.8125rem", fontWeight: 900 }}>مؤشرات اليوم</h2>
         <span style={{ color: T.muted, fontSize: "0.6875rem" }}>تتحدث تلقائياً حسب صلاحياتك ونطاق فرعك</span>
@@ -451,7 +451,7 @@ function MetricsBar({
               transition={{ delay: i * 0.04, duration: 0.3, ease: "easeOut" }}
               whileHover={{ y: -2, boxShadow: "0 4px 12px oklch(0 0 0 / 0.08)" }}
               className="group"
-              style={{ minWidth: 0, minHeight: 62, borderRadius: 10, padding: "8px 10px", display: "flex", alignItems: "center", gap: 8, background: abg, border: `1px solid ${abd}`, boxShadow: "0 1px 4px oklch(0 0 0 / 0.04)", cursor: s.href ? "pointer" : "default", textDecoration: "none" }}
+              style={{ minWidth: 0, minHeight: 46, borderRadius: 9, padding: "5px 8px", display: "flex", alignItems: "center", gap: 7, background: abg, border: `1px solid ${abd}`, boxShadow: "0 1px 4px oklch(0 0 0 / 0.04)", cursor: s.href ? "pointer" : "default", textDecoration: "none" }}
             >
               <div style={{ width: 30, height: 30, borderRadius: 7, flexShrink: 0, background: s.iBg, display: "flex", alignItems: "center", justifyContent: "center" }}>{s.ico}</div>
               <div>
@@ -510,8 +510,8 @@ function BriefCard({
       style={{
         display: "flex",
         alignItems: "center",
-        gap: 10,
-        padding: "9px 12px",
+        gap: 8,
+        padding: "6px 10px",
         borderRadius: 10,
         background: T.cardBg,
         border: `1px solid ${T.cardBord}`,
@@ -662,11 +662,13 @@ function MorningBrief({
     <section
       style={{
         maxWidth: 1648,
+        width: "100%",
         margin: "0 auto",
-        padding: "16px 24px 4px",
+        padding: "4px 16px 6px",
         display: "flex",
         flexDirection: "column",
-        gap: 10,
+        gap: 6,
+        flexShrink: 0,
       }}
       aria-label="برنامج اليوم"
     >
@@ -827,7 +829,7 @@ export default function Dashboard() {
     : profile.primaryNav;
   const branchScope = isAdmin ? adminBranchScope : dashboardActionBranchId(me.data.branchId);
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.25 }} style={{ minHeight: "100vh", background: T.bg, direction: "rtl", fontFamily: "'Cairo', sans-serif", margin: "-24px" }}>
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.25 }} className="min-h-full lg:h-full lg:overflow-hidden flex flex-col justify-between" style={{ background: T.bg, direction: "rtl", fontFamily: "'Cairo', sans-serif" }}>
       <DashboardHeader branchScope={branchScope} isAdmin={isAdmin} onBranchScopeChange={setAdminBranchScope} />
       <SystemModulesPanel
         user={me.data}

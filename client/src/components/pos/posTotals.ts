@@ -16,7 +16,7 @@ import {
 } from "./posShared";
 
 import { toNormalizedNumber } from "@shared/numberNormalize";
-import { checkoutExtraTotal } from "./checkoutExtraAmounts";
+import { checkoutExtraTotal, splitCombinedCashierPaid } from "./checkoutExtraAmounts";
 
 export function parsePosLegAmountD(rawAmount: string): Decimal {
   const norm = toNormalizedNumber(rawAmount ?? "").trim();
@@ -108,8 +108,6 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
       )
     : D(0);
 
-  const paidD = isSplitPayment ? rawLegsPaidD : D(activeTab.payInput || 0);
-
   const cashRoundedTotalD =
     (isSplitPayment ? splitHasCash && !splitHasNonCash
       : activeTab.method === "CASH") &&
@@ -117,6 +115,22 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
     !codMode
       ? roundCashIQD(netAfterHeaderD.toFixed(2))
       : netAfterHeaderD;
+
+  const combinedSplit = !isSplitPayment
+    ? splitCombinedCashierPaid({
+        payInput: activeTab.payInput,
+        extraCharges: activeTab.extraCharges,
+        goodsDue: cashRoundedTotalD.toFixed(2),
+        codMode,
+      })
+    : null;
+  const underpaidExtra = Boolean(combinedSplit?.underpaidExtra);
+  const paidD = isSplitPayment
+    ? rawLegsPaidD
+    : combinedSplit?.hasExplicit
+      ? combinedSplit.goodsTenderD
+      : D(0);
+
   const cashRoundedPaidD =
     (isSplitPayment ? splitHasCash && !splitHasNonCash
       : activeTab.method === "CASH") &&
@@ -130,14 +144,15 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
 
   const isZeroPayCredit =
     !isSplitPayment &&
+    !underpaidExtra &&
     activeTab.customerId != null &&
     activeTab.payInput.trim() !== "" &&
     paidD.eq(0) &&
     cashRoundedTotalD.gt(0);
   const isCredit = isSplitPayment
     ? cashRoundedTotalD.gt(0) && paidD.lt(cashRoundedTotalD)
-    : isZeroPayCredit || (paidD.gt(0) && paidD.lt(cashRoundedTotalD));
-  const isChange = paidD.gt(0) && paidD.gte(cashRoundedTotalD);
+    : !underpaidExtra && (isZeroPayCredit || (combinedSplit?.hasExplicit === true && paidD.lt(cashRoundedTotalD)));
+  const isChange = !underpaidExtra && (isSplitPayment ? paidD.gt(0) : Boolean(combinedSplit?.hasExplicit)) && paidD.gte(cashRoundedTotalD);
 
   const effectiveTotalD =
     (isSplitPayment ? splitHasCash && !splitHasNonCash
@@ -199,6 +214,9 @@ export function computePOSTotals({ cart, activeTab }: ComputePOSTotalsParams) {
     isChange,
     effectiveTotalD,
     total,
+    serviceChargeD,
+    serviceCharge: round2(serviceChargeD).toNumber(),
+    underpaidExtra,
     paid,
     change,
     credit,

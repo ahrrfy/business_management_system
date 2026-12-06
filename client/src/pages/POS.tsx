@@ -68,7 +68,7 @@ import { TabBar } from "@/components/pos/TabBar";
 import { CartPanel } from "@/components/pos/CartPanel";
 import { PaymentPanel } from "@/components/pos/PaymentPanel";
 import { useCashierExtraCharges, savedCheckout } from "@/components/pos/useCashierExtraCharges";
-import {checkoutExtraTotal,checkoutExtraPayload,clearedChargeOnlyTender,checkoutGoodsTenderAmount} from "@/components/pos/checkoutExtraAmounts";
+import {checkoutExtraTotal,checkoutExtraPayload,clearedChargeOnlyTender,checkoutGoodsTenderAmount,extractExtraChargeLines,validateCheckoutExtraCharges,UNDERPAID_EXTRA_CHARGES_ERROR} from "@/components/pos/checkoutExtraAmounts";
 import { POSOverlays } from "@/components/pos/POSOverlays";
 import { RetailPosHeaderActions } from "@/components/pos/RetailPosHeaderActions";
 import type { ManagerApprovalInput } from "@shared/managerApproval";
@@ -328,6 +328,8 @@ export default function POS() {
     isChange,
     effectiveTotalD,
     total,
+    serviceCharge,
+    underpaidExtra,
     paid,
     change,
     credit,
@@ -636,7 +638,7 @@ export default function POS() {
   // يكرّر الفاتورة، ولا يتصادم بيع تبويب مع آخر. يتجدّد مفتاح التبويب بعد نجاح بيعه فقط.
   // لقطة البيع (تُلتقط لحظة الإرسال) تجمّد التبويب المُباع وأرقامه ⇒ يُبنى الإيصال ويُفرَّغ
   // التبويب الصحيح في onSuccess حتى لو بدّل الكاشير التبويب أثناء جريان البيع — عزل مالي تام.
-  const saleCtxRef = useRef<(POSSaleReceiptContext & { skipPrint?: boolean }) | null>(null);
+  const saleCtxRef = useRef<(POSSaleReceiptContext & { skipPrint?: boolean; extraChargesSnapshot?: import("@shared/checkoutCharges").CheckoutChargesInput }) | null>(null);
   const saleLabelWinRef = useRef<Window | null>(null);
   const creditSkipPrintRef = useRef(false);
 
@@ -678,8 +680,10 @@ export default function POS() {
       const ctx = saleCtxRef.current;
       saleCtxRef.current = null;
       if (!ctx) return; // أمان — لا لقطة (لا يُفترض حدوثه)
-      const completedCheckout=savedCheckout(r,submitted.clientRequestId??" ");
+      const completedCheckout=savedCheckout(r,submitted.clientRequestId??" ",ctx.extraChargesSnapshot);
       if(completedCheckout)patchTab(ctx.tabId,{lastCheckout:completedCheckout});
+      const extraLinesSnapshot = extractExtraChargeLines(ctx.extraChargesSnapshot);
+      const extraTotalSnapshot = checkoutExtraTotal(ctx.extraChargesSnapshot);
       const now = new Date();
       const srvPromo = (r as { promotionSummary?: Parameters<typeof buildPosReceiptPromoSummary>[0]["serverSummary"] }).promotionSummary ?? null;
       const effDelivery = ctx.delivery && srvPromo?.freeShippingPromo ? { ...ctx.delivery, feeCollection: "SHOP" as const } : (ctx.delivery ?? null);
@@ -705,6 +709,15 @@ export default function POS() {
         qrPayload: r.qrPayload ?? null,
         promoSummary: buildPosReceiptPromoSummary({ cart: ctx.cartSnapshot, invoiceDiscount: ctx.invoiceDiscount, delivery: effDelivery, freeShippingPromoName: ctx.freeShippingPromoName, couponLabel: ctx.couponLabel, serverSummary: srvPromo }),
         bounceBackCoupon: (r as { bounceBackCoupon?: Receipt["bounceBackCoupon"] }).bounceBackCoupon ?? null,
+        ...(extraTotalSnapshot.gt(0)
+          ? {
+              extraCharges: {
+                total: extraTotalSnapshot.toFixed(2),
+                lines: extraLinesSnapshot,
+              },
+              extraCheckout: completedCheckout ?? null,
+            }
+          : {}),
       };
       const serverTotal = r.total != null ? Number(r.total) : ctx.total;
       const alignedRec: Receipt = { ...rec, total: serverTotal };
@@ -782,8 +795,8 @@ export default function POS() {
 
   const extraCheckout=useCashierExtraCharges({
     channel:"POS",branchId,shiftId:shift?.id,token:activeTab.clientRequestId,tab:activeTab,splitLegs:isSplitPayment?activeTab.paymentLegs:undefined,
-    enabled:canSubmitSale,connected:!offline,confirmed:externalPaymentConfirmed,cartLength:cart.length,
-    goodsTender:(isSplitPayment?activeTab.paymentLegs?.[0]?.amount:checkoutGoodsTenderAmount({extraCharges:activeTab.extraCharges,method:activeTab.method,paidAmount:paidD.toFixed(2),codMode,fallbackAmount:activeTab.payInput||String(total)}))??"0",busy:sale.isPending,
+    enabled:canSubmitSale && !cartHasDigital && (!me.data || lifecycleActionAllowed(me.data, "sales.checkoutCharges", true)),connected:!offline,confirmed:externalPaymentConfirmed,cartLength:cart.length,
+    goodsTender:(isSplitPayment?activeTab.paymentLegs?.[0]?.amount:checkoutGoodsTenderAmount({extraCharges:activeTab.extraCharges,method:activeTab.method,paidAmount:paidD.toFixed(2),codMode,fallbackAmount:activeTab.payInput.trim()?paidD.toFixed(2):String(total)}))??"0",busy:sale.isPending,
     onChange:extraCharges=>patchActive({extraCharges,externalPayment:null,paymentLegs:(activeTab.paymentLegs??[]).map(leg=>({...leg,externalPayment:null}))}),
     onCommitted:(id,lastCheckout)=>patchTab(id,{extraCharges:undefined,...clearedChargeOnlyTender("POS"),clientRequestId:newClientRequestId(),lastCheckout}),
     refresh:()=>void shiftQ.refetch(),
@@ -835,6 +848,9 @@ export default function POS() {
     setSaleError(null);
     if (!shift) return;
     if (!cart.length) { await submitChargesOnly(); return; }
+    const extraValidationErr = validateCheckoutExtraCharges(activeTab.extraCharges);
+    if (extraValidationErr) { notify.err(extraValidationErr); return; }
+    if (underpaidExtra) { notify.err(UNDERPAID_EXTRA_CHARGES_ERROR); return; }
     if (checkoutExtraTotal(activeTab.extraCharges).gt(0) && cartHasDigital) {
       notify.err(
         "أكمل عملية الكروت الرقمية قبل إضافة أجر الخدمة إلى عملية مستقلة",
@@ -870,7 +886,7 @@ export default function POS() {
       return;
     }
     // §٩: التقريب النقدي IQD يُحسب على الخادم للبيع النقدي الكامل (يُسجَّل ADJUST لفرق التقريب).
-    const submittedCtx = { ...captureSaleCtx(), skipPrint };
+    const submittedCtx = { ...captureSaleCtx(), skipPrint, extraChargesSnapshot: activeTab.extraCharges };
     saleCtxRef.current = submittedCtx;
     if (!skipPrint) { reservePrintWindow(); if (deliveryPayload) saleLabelWinRef.current = preopenShippingLabelWindow(); }
     const splitLegs = activeTab.paymentLegs ?? [];
@@ -1044,7 +1060,7 @@ export default function POS() {
       setCart([]);
       setPayInput("");
       setSelId(null);
-      patchActive({ invoiceDiscountPct: "", paymentLegs: [] });
+      patchActive({ invoiceDiscountPct: "", paymentLegs: [], extraCharges: undefined });
     },
     setShowDrop,
   });
@@ -1184,6 +1200,7 @@ export default function POS() {
         {/* Payment Panel (right in RTL) */}
         <PaymentPanel
           extraChargesSlot={extraCheckout.slot} chargeOnlyDue={!cart.length?checkoutExtraTotal(activeTab.extraCharges).toNumber():undefined}
+          extraChargeAmount={serviceCharge}
           C={C}
           stacked={stacked}
           codMode={codMode}
@@ -1281,7 +1298,7 @@ export default function POS() {
               description: "ستُفقد كل المنتجات المُضافة في هذه السلّة. هل تتابع؟",
               confirmText: "تفريغ",
             }))) return;
-            setCart([]); setSelId(null); setPayInput(""); patchActive({ invoiceDiscountPct: "" });
+            setCart([]); setSelId(null); setPayInput(""); patchActive({ invoiceDiscountPct: "", extraCharges: undefined });
           })()}
         />
       </div>

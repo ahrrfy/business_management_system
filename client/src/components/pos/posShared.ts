@@ -184,6 +184,9 @@ export type Receipt = {
   bounceBackCoupon?: ReceiptBrowserData["bounceBackCoupon"];
   /** ملخص المزايا والعروض الترويجية للطباعة التسويقية على الإيصال الحراري وملصق الطرد */
   promoSummary?: PromoPrintSummary | null;
+  /** الأجور الإضافية المقبوضة مع الفاتورة (تُطبع وتُعرض في ReceiptOverlay). */
+  extraCharges?: ReceiptBrowserData["extraCharges"];
+  extraCheckout?: import("./useCashierExtraCharges").SavedCheckout | null;
 };
 
 // ─── Colour Tokens — مَربوطة بـtokens.css لِتَتنفّس مع .dark بِلا MutationObserver ─
@@ -525,6 +528,7 @@ export function buildBrandedReceipt(r: Receipt): ReceiptBrowserData {
     delivery: r.delivery ?? null,
     promoSummary: r.promoSummary ?? null,
     bounceBackCoupon: r.bounceBackCoupon ?? null,
+    extraCharges: r.extraCharges ?? null,
   };
 }
 
