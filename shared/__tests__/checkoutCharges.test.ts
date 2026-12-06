@@ -1,7 +1,10 @@
 import {describe,expect,it} from "vitest";
 import {operationalCapsSchema,resolveOperationalCaps} from "../atomicPermissions";
 describe("delegated SERVICE cap",()=>{
-  it.each(["admin","manager","cashier","retail_cashier","print_cashier","reception_clerk"])("%s requires explicit delegation by default",role=>{
+  it.each(["admin","manager","cashier","retail_cashier","print_cashier","reception_clerk"])("%s defaults to unlimited (null) unless explicitly capped",role=>{
+    expect(resolveOperationalCaps(role).maxServiceChargeAmountIqd).toBeNull();
+  });
+  it.each(["user","auditor","warehouse","courier","purchasing","print_operator"])("%s stays fail-closed (0.00) by default",role=>{
     expect(resolveOperationalCaps(role).maxServiceChargeAmountIqd).toBe("0.00");
   });
   it("uses current user override before role cap and never converts null to unlimited",()=>{

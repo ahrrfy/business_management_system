@@ -13,3 +13,8 @@ reason = "the reported globparts amplification code is absent from the remaining
 id = "GHSA-fc5q-39xc-vjpf"
 ignoreUntil = 2027-02-28
 reason = "picomatch 4.0.7 is currently the latest version on npm with no upstream patch yet; all consumers in this repo are dev/build-time tools (vite, vitest, typescript-eslint, @tailwindcss/vite, vite-plugin-pwa) and no runtime path passes untrusted input to picomatch"
+
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+ignoreUntil = 2027-02-28
+reason = "all glob >=9 consumers are pinned to 14.0.6; remaining legacy glob@7.2.3 is used only by archiver-utils and rimraf@2 (CJS v7 callback API) on repository-controlled paths and cannot be major-overridden to ESM v14 without breaking archiver"

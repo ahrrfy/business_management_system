@@ -28,6 +28,8 @@ export type LastSaleSummary = {
   receipts: ReceiptBrowserData[];
   workOrders: WorkOrderReceiptData[];
   printFailures: number;
+  extraCharges?: { total: string; lines: Array<{ description: string; amount: string }> } | null;
+  extraCheckout?: import("@/components/pos/useCashierExtraCharges").SavedCheckout | null;
 };
 export const PAY_METHOD_LABEL: Record<PayMethod, string> = paymentMethodLabels(["CASH", "CARD", "TRANSFER", "WALLET", "TELECOM"] as const);
 export type Tier = "RETAIL" | "WHOLESALE" | "GOVERNMENT";

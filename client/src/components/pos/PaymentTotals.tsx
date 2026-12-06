@@ -5,6 +5,7 @@
 
 import { X, Percent, Tag } from "lucide-react";
 import { type FluidFn, fmt, type PosColors as C } from "./posShared";
+import { D } from "@/lib/money";
 
 export interface PaymentTotalsProps {
   C: C;
@@ -22,13 +23,14 @@ export interface PaymentTotalsProps {
   invoiceDiscountValue?: string;
   onInvoiceDiscountChange?: (value: string, type: "percent" | "amount") => void;
   maxDiscountAmount?: number;
+  extraChargeAmount?: number;
 }
 
 /** رأس الإجماليّات: المجموع قبل الخصم · خصم رأس الفاتورة (نسبة/مبلغ) · التقريب النقديّ · الصافي. */
 export function PaymentTotals({
   C, ultra, fluid, total, subtotal, invoiceDiscountAmount, invoiceDiscountPct, setInvoiceDiscountPct,
   invoiceDiscountAllowed, effectiveHeaderCapPct, cashRoundingDelta,
-  invoiceDiscountType = "percent", invoiceDiscountValue, onInvoiceDiscountChange, maxDiscountAmount = 0,
+  invoiceDiscountType = "percent", invoiceDiscountValue, onInvoiceDiscountChange, maxDiscountAmount = 0, extraChargeAmount = 0,
 }: PaymentTotalsProps) {
   const currentType = invoiceDiscountType;
   const currentValue = invoiceDiscountValue ?? invoiceDiscountPct;
@@ -240,13 +242,24 @@ export function PaymentTotals({
           </div>
         </div>
       )}
-      {/* الصافي — الرقم الكبير هو ما يقبضه الكاشير فعلياً من الزبون (بعد التقريب النقديّ). */}
+      {extraChargeAmount > 0 && (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 }}>
+          <span style={{ fontSize: 11.5, color: C.primary, fontWeight: 700 }}>أجور إضافية</span>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
+            <span style={{ fontSize: 13.5, fontWeight: 800, direction: "ltr", color: C.primary }}>
+              +{fmt(extraChargeAmount)}
+            </span>
+            <span style={{ fontSize: 11, color: C.primary }}>د.ع</span>
+          </div>
+        </div>
+      )}
+      {/* الصافي — الرقم الكبير هو ما يقبضه الكاشير فعلياً من الزبون (شاملاً الأجور الإضافية). */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <span style={{ fontSize: 12.5, color: C.mutedFg, fontWeight: 600 }}>
-          {invoiceDiscountAmount > 0 || cashRoundingDelta !== 0 ? "الصافي المستحقّ" : "إجمالي الفاتورة"}
+          {extraChargeAmount > 0 ? "الإجمالي شامل الأجور" : invoiceDiscountAmount > 0 || cashRoundingDelta !== 0 ? "الصافي المستحقّ" : "إجمالي الفاتورة"}
         </span>
         <div style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
-          <span style={{ fontSize: fluid(24, 3.6, 32), fontWeight: 900, direction: "ltr", letterSpacing: "-1px", color: C.fg }}>{fmt(total)}</span>
+          <span style={{ fontSize: fluid(24, 3.6, 32), fontWeight: 900, direction: "ltr", letterSpacing: "-1px", color: C.fg }}>{fmt(D(total).plus(extraChargeAmount).toDecimalPlaces(2).toNumber())}</span>
           <span style={{ fontSize: 12.5, color: C.mutedFg }}>د.ع</span>
         </div>
       </div>

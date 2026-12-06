@@ -664,7 +664,7 @@ async function lockTenderTx(
       true,
     );
   }
-  if (bucket === "DRAWER") {
+  if (bucket === "DRAWER" || (bucket === null && tender.shiftId != null)) {
     const [shift] = await tx
       .select()
       .from(shifts)
@@ -742,7 +742,7 @@ async function writeReceiptTx(
   );
   const result = await tx.insert(receipts).values({
     branchId: row.branchId,
-    shiftId: bucket === "DRAWER" ? tender.shiftId : null,
+    shiftId: bucket === "TREASURY" ? null : (tender.shiftId ?? null),
     direction,
     amount: toDbMoney(amount),
     paymentMethod: tender.method,

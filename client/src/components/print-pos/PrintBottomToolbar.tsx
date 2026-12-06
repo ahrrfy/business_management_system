@@ -32,6 +32,7 @@ export interface PrintBottomToolbarProps {
   };
   cart: CartLine[];
   total: number;
+  extraChargeAmount?: number;
   payInput: string;
   setPayInput: (u: string | ((s: string) => string)) => void;
   method: PaymentMethod;
@@ -122,6 +123,7 @@ export function PrintBottomToolbar({
   C,
   cart,
   total,
+  extraChargeAmount = 0,
   payInput,
   setPayInput,
   method,
@@ -169,14 +171,15 @@ export function PrintBottomToolbar({
   const splitPaidD = splitMode ? D(splitTotalPaidExact ?? splitTotalPaid) : D(0);
   const paid = splitMode ? splitPaidD.toNumber() : Number(payInput || 0);
   const cashTotal = !splitMode && method === "CASH" ? riqd(total) : total;
-  const cashTotalD = D(cashTotal);
-  const change = paid - cashTotal;
-  const creditD = splitMode ? cashTotalD.minus(splitPaidD) : D(cashTotal - paid);
+  const grandDue = D(cashTotal).plus(extraChargeAmount).toNumber();
+  const cashTotalD = D(grandDue);
+  const change = paid - grandDue;
+  const creditD = splitMode ? cashTotalD.minus(splitPaidD) : D(grandDue).minus(paid);
   const credit = creditD.toNumber();
-  const isChange = !splitMode && paid > 0 && paid >= cashTotal;
+  const isChange = !splitMode && paid > 0 && paid >= grandDue;
   const isOwing = splitMode
     ? splitPaidD.plus(0.005).lt(cashTotalD)
-    : payInput !== "" && paid < cashTotal;
+    : payInput !== "" && paid < grandDue;
   const hasZeroLine = cart.some((c) => c.price <= 0);
 
   const hasCustomerInfo =
@@ -231,9 +234,11 @@ export function PrintBottomToolbar({
             boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
           }}
         >
-          <span style={{ fontSize: 12.5, fontWeight: 700, opacity: 0.9 }}>الإجمالي:</span>
+          <span style={{ fontSize: 12.5, fontWeight: 700, opacity: 0.9 }}>
+            {extraChargeAmount > 0 ? "الإجمالي + الأجور:" : "الإجمالي:"}
+          </span>
           <span style={{ fontSize: 21, fontWeight: 900, direction: "ltr", letterSpacing: "-0.5px" }}>
-            {fmt(!splitMode && method === "CASH" ? cashTotal : total)}
+            {fmt(grandDue)}
           </span>
           <span style={{ fontSize: 11, opacity: 0.85 }}>د.ع</span>
           {!splitMode && method === "CASH" && cashTotal !== total && (
@@ -339,8 +344,8 @@ export function PrintBottomToolbar({
             />
             <button
               type="button"
-              onClick={() => setPayInput(String(cashTotal))}
-              disabled={!cartLen}
+              onClick={() => setPayInput(String(grandDue))}
+              disabled={!cartLen && !(extraChargeAmount > 0)}
               title="ملء المبلغ الإجمالي"
               style={{
                 height: 26,

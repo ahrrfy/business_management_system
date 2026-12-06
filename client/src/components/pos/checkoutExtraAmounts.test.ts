@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {buildChargeOnlyTender,clearedChargeOnlyTender,checkoutGoodsTenderAmount,checkoutExtraPayload} from "./checkoutExtraAmounts";
+import {buildChargeOnlyTender,clearedChargeOnlyTender,checkoutGoodsTenderAmount,checkoutExtraPayload,splitCombinedCashierPaid,validateCheckoutExtraCharges,extractExtraChargeLines} from "./checkoutExtraAmounts";
 const service={serviceCharges:[{description:"تغليف",amount:"3000"}]};
 describe("charge-only actual tender mapping",()=>{
   it("completed POS charge-only split removes consumed proof legs before the next checkout",()=>{
@@ -36,5 +36,30 @@ describe("charge-only actual tender mapping",()=>{
     const result=buildChargeOnlyTender(service,[{method:"CARD",amount:"1000",externalPaymentAttemptId:81},{method:"TRANSFER",amount:"2000",externalPaymentAttemptId:82}]);
     expect(result.payments.map(row=>row.method)).toEqual(["CARD","TRANSFER"]);
     expect(result.chargePayments.map(row=>row.amount)).toEqual(["1000.00","2000.00"]);
+  });
+  it("splits combined cashier payInput without double-counting goods and extra charges",()=>{
+    const full = splitCombinedCashierPaid({ payInput: "13000", extraCharges: service, goodsDue: "10000" });
+    expect(full.underpaidExtra).toBe(false);
+    expect(full.goodsTenderD.toFixed(2)).toBe("10000.00");
+    expect(full.combinedDueD.toFixed(2)).toBe("13000.00");
+
+    const blankDefault = splitCombinedCashierPaid({ payInput: "", extraCharges: service, goodsDue: "10000" });
+    expect(blankDefault.underpaidExtra).toBe(false);
+    expect(blankDefault.goodsTenderD.toFixed(2)).toBe("10000.00");
+
+    const underpaid = splitCombinedCashierPaid({ payInput: "2000", extraCharges: service, goodsDue: "10000" });
+    expect(underpaid.underpaidExtra).toBe(true);
+    expect(underpaid.goodsTenderD.toFixed(2)).toBe("0.00");
+
+    const chargeOnlyExact = splitCombinedCashierPaid({ payInput: "3000", extraCharges: service, goodsDue: "0" });
+    expect(chargeOnlyExact.underpaidExtra).toBe(false);
+    expect(chargeOnlyExact.goodsTenderD.toFixed(2)).toBe("0.00");
+  });
+  it("rejects blank description, zero amount, or trailing dot before submit",()=>{
+    expect(validateCheckoutExtraCharges({ serviceCharges: [{ description: "   ", amount: "3000" }] })).toMatch(/بيان/);
+    expect(validateCheckoutExtraCharges({ serviceCharges: [{ description: "تغليف", amount: "0" }] })).toMatch(/مبلغاً موجباً/);
+    expect(validateCheckoutExtraCharges({ serviceCharges: [{ description: "تغليف", amount: "100." }] })).toMatch(/مبلغاً موجباً/);
+    expect(validateCheckoutExtraCharges(service)).toBeNull();
+    expect(extractExtraChargeLines(service)).toEqual([{ description: "تغليف", amount: "3000.00" }]);
   });
 });

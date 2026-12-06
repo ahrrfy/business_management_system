@@ -28,7 +28,7 @@ describe("charge-only cashier UI command",()=>{
     const mutation=channel==="POS"?mocks.retail:mocks.printing;
     expect(mutation).toHaveBeenCalledTimes(1);
     expect(mutation.mock.calls[0][0]).toMatchObject({payments:[{method:"CARD",amount:"0.00",externalPaymentAttemptId:81,externalPaymentDeviceId:"TERMINAL"},{method:"CASH",amount:"500.00"}],chargePayments:[{paymentIndex:0,amount:"1500.00"},{paymentIndex:1,amount:"1500.00"}]});
-    expect(input.onCommitted).toHaveBeenCalledWith(7,{result,recoveryToken:"CHECKOUT-TEST-KEY"});
+    expect(input.onCommitted).toHaveBeenCalledWith(7,{result,recoveryToken:"CHECKOUT-TEST-KEY",serviceLines:[{description:"تغليف",amount:"3000.00"}]});
   });
   it("does not clear the draft or create cash when a card proof no longer matches",async()=>{
     const input=props();input.splitLegs[0].amount="1600";
@@ -49,7 +49,7 @@ describe("charge-only cashier UI command",()=>{
     const next={...props(channel),token:"OTHER-TAB-KEY",tab:{...props(channel).tab,id:8}};hook.rerender(()=>useCashierExtraCharges(next));
     await act(async()=>{resolve(result);await pending;});
     expect(mutation).toHaveBeenCalledTimes(1);
-    expect(input.onCommitted).toHaveBeenCalledExactlyOnceWith(7,{result,recoveryToken:"CHECKOUT-TEST-KEY"});
+    expect(input.onCommitted).toHaveBeenCalledExactlyOnceWith(7,{result,recoveryToken:"CHECKOUT-TEST-KEY",serviceLines:[{description:"تغليف",amount:"3000.00"}]});
     expect(next.onCommitted).not.toHaveBeenCalled();expect(mocks.print).not.toHaveBeenCalled();expect(input.refresh).toHaveBeenCalledTimes(1);
   });
   it.each([{branchId:2},{shiftId:2},{token:"NEXT-CHECKOUT-KEY"}])("never clears or prints after a changed branch, shift or originating request: %j",async changed=>{

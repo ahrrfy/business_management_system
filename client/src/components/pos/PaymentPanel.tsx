@@ -11,6 +11,7 @@ import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { PaymentReferenceField } from "@/components/pos/PaymentReferenceField";
 import { POS_EXTERNAL_PAYMENT_PROOF_HINT, isPosPaymentMethodEnabled } from "@shared/posPaymentPolicy";
 import { normalizeNumberInput } from "@shared/numberNormalize";
+import { D } from "@/lib/money";
 import { type PaymentMethod, type NumMode, QUICK_AMTS, fmt, type PosColors as C } from "./posShared";
 import { PaymentTotals } from "./PaymentTotals";
 import { Numpad } from "./Numpad";
@@ -18,7 +19,7 @@ import { PaymentActions } from "./PaymentActions";
 import { SplitPaymentSection, type SplitPaymentSectionProps } from "./SplitPaymentSection";
 
 export interface PaymentPanelProps {
-  extraChargesSlot?: import("react").ReactNode; chargeOnlyDue?:number;
+  extraChargesSlot?: import("react").ReactNode; chargeOnlyDue?:number; extraChargeAmount?: number;
   C: C;
   total: number; payInput: string;
   subtotal: number;
@@ -57,7 +58,7 @@ export interface PaymentPanelProps {
 }
 
 export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoiceDiscountPct, setInvoiceDiscountPct, invoiceDiscountAllowed, effectiveHeaderCapPct, cashRoundingDelta, payInput, setPayInput, paid, change, credit, isChange, isOwing, method, setMethod, paymentRef, setPaymentRef, externalPaymentConfirmed, externalPaymentPending, onConfirmExternalPayment, dueDate, setDueDate, numMode, setNumMode, numPress, onPay, onQuickPay, onSaveOnly, saveOnlyDisabled, saveOnlyDisabledReason, cartLen, isPending, canPay, hasCustomer, isCreditBlocked = false, saleError, onDismissError, stacked, couponInput, couponCode, couponLabel, setCouponInput, onApplyCoupon, onClearCoupon, couponPending, deliveryFeeHeld = 0, feeMethod, codMode = false, invoiceDiscountType, invoiceDiscountValue, onInvoiceDiscountChange, maxDiscountAmount, splitPayment,
-  extraChargesSlot,chargeOnlyDue,
+  extraChargesSlot,chargeOnlyDue, extraChargeAmount = 0,
 }: PaymentPanelProps) {
   const isSplitPayment = (splitPayment?.paymentLegs.length ?? 0) > 0;
   const dense = useMediaQuery("(max-height: 820px)");
@@ -156,6 +157,7 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
         invoiceDiscountValue={invoiceDiscountValue}
         onInvoiceDiscountChange={onInvoiceDiscountChange}
         maxDiscountAmount={maxDiscountAmount}
+        extraChargeAmount={extraChargeAmount}
       />
 
       {/* منطقة الإدخال — الوحيدة القابلة للتمرير. شبكة الأمان: مهما ضاق الارتفاع
@@ -264,8 +266,8 @@ export function PaymentPanel({ C, total, subtotal, invoiceDiscountAmount, invoic
               {fmt(a)}
             </button>
           ))}
-          {cartLen > 0 && (
-            <button type="button" onClick={() => setPayInput(String(total))}
+          {(cartLen > 0 || extraChargeAmount > 0) && (
+            <button type="button" onClick={() => setPayInput(D(total).plus(extraChargeAmount).toDecimalPlaces(2).toString())}
               style={{ height: fluid(24, 3.8, 30), padding: "0 8px", background: C.card, border: `1px solid ${C.primary}`, borderRadius: 6, cursor: "pointer", fontSize: 11.5, fontWeight: 700, color: C.primary, fontFamily: "inherit" }}>
               = الكل
             </button>

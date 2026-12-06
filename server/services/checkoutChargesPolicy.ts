@@ -63,8 +63,9 @@ export async function authorizeCheckoutServicesTx(
       );
     return sum.plus(money(line.amount));
   }, money("0"));
-  const cap = money(authority.caps.maxServiceChargeAmountIqd ?? "0");
-  if (!cap.isFinite() || !cap.gt(0) || total.gt(cap))
+  const rawCap = authority.caps.maxServiceChargeAmountIqd;
+  const cap = rawCap == null ? null : money(rawCap);
+  if (cap != null && (!cap.isFinite() || !cap.gt(0) || total.gt(cap)))
     throw fulfillmentError(
       "مجموع أجور الخدمة يتجاوز سقف التنفيذ الحالي أو أن السقف غير مفعل؛ أنشئ طلب أجر لاعتماد مستقل",
       "FORBIDDEN",
@@ -73,7 +74,7 @@ export async function authorizeCheckoutServicesTx(
     actorUserId: actor.userId,
     role: authority.role,
     branchId,
-    cap: toDbMoney(cap),
+    cap: cap == null ? null : toDbMoney(cap),
     operationAmount: toDbMoney(total),
     policy: "SERVICE_ZERO_EXTERNAL_COST_V1" as const,
     authorityPath:path,

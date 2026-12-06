@@ -39,6 +39,8 @@ export interface presentReceptionCheckoutInput {
   utils: ReturnType<typeof trpc.useUtils>;
   skipPrint?: boolean;
   deferFirstPrint?: (invoiceId: number | null | undefined) => void;
+  extraCharges?: LastSaleSummary["extraCharges"];
+  extraCheckout?: LastSaleSummary["extraCheckout"];
 }
 export async function presentReceptionCheckout({
   receiptsToPrint,
@@ -58,6 +60,8 @@ export async function presentReceptionCheckout({
   utils,
   skipPrint = false,
   deferFirstPrint,
+  extraCharges,
+  extraCheckout,
 }: presentReceptionCheckoutInput) {
   let browserFallbacks = 0;
   let printFailures = 0;
@@ -126,6 +130,8 @@ export async function presentReceptionCheckout({
     receipts: receiptsToPrint,
     workOrders: workOrdersToPrint,
     printFailures,
+    extraCharges: extraCharges ?? null,
+    extraCheckout: extraCheckout ?? null,
   });
   if (!skipPrint) setShowReceiptOverlay(true);
   resetAfterCommittedWorkspace();

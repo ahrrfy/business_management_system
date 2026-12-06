@@ -18,6 +18,8 @@ import { useModalFocus } from "./useModalFocus";
 import { VirtualCashDrawer } from "./VirtualCashDrawer";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { isCardPaymentMethod } from "@/lib/printing/cardBrandLogos";
+import { printCheckoutAllocationReceipt } from "./printChargeReceipt";
+import type { SavedCheckout } from "./useCashierExtraCharges";
 
 export interface GenericReceiptLine {
   name: string;
@@ -41,6 +43,8 @@ export interface GenericReceipt {
   change: number;
   method: string;
   paymentLegs?: Array<{ method: string; amount: string | number; reference?: string | null }> | null;
+  extraCharges?: { total: string | number; lines: Array<{ description: string; amount: string | number }> } | null;
+  extraCheckout?: SavedCheckout | null;
 }
 
 export interface GenericPosColors {
@@ -74,6 +78,9 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
   const credit = "credit" in receipt ? receipt.credit : 0;
   const customerName = "customerName" in receipt ? receipt.customerName : null;
   const paymentLegs = "paymentLegs" in receipt ? receipt.paymentLegs : undefined;
+  const extraCharges = "extraCharges" in receipt ? receipt.extraCharges : null;
+  const extraCheckout = "extraCheckout" in receipt ? receipt.extraCheckout : null;
+  const extraTotalD = extraCharges ? D(extraCharges.total || 0) : D(0);
   const hasCardPayment =
     isCardPaymentMethod(receipt.method) ||
     Boolean(paymentLegs?.some((leg) => isCardPaymentMethod(leg.method)));
@@ -326,6 +333,33 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
                   {fmt(receipt.total)} <span style={{ fontSize: 12, fontWeight: 700 }}>د.ع</span>
                 </span>
               </div>
+              {extraTotalD.gt(0) && extraCharges && (
+                <div style={{ margin: "6px 0", padding: "6px 8px", borderRadius: 6, background: "#f8fafc", border: "1px solid #cbd5e1", fontSize: 11.5 }}>
+                  <div style={{ fontWeight: 800, color: "#0f172a", marginBottom: 3 }}>الأجور الإضافية المقبوضة:</div>
+                  {extraCharges.lines.map((line, i) => (
+                    <div key={i} style={{ display: "flex", justifyContent: "space-between", color: "#334155", marginBottom: 2 }}>
+                      <span>• {line.description}</span>
+                      <span style={{ fontWeight: 700, direction: "ltr" }}>{fmt(D(line.amount).toNumber())} د.ع</span>
+                    </div>
+                  ))}
+                  <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 900, color: "#0f172a", borderTop: "1px dashed #cbd5e1", paddingTop: 4, marginTop: 4 }}>
+                    <span>الإجمالي الشامل مع الأجور:</span>
+                    <span style={{ direction: "ltr" }}>{fmt(D(receipt.total).plus(extraTotalD).toNumber())} د.ع</span>
+                  </div>
+                  {extraCheckout && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void printCheckoutAllocationReceipt(extraCheckout.result, extraCheckout.recoveryToken);
+                      }}
+                      style={{ marginTop: 5, width: "100%", padding: "4px 8px", borderRadius: 5, border: "1px solid #94a3b8", background: "#fff", color: "#0f172a", fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+                    >
+                      طباعة إيصال التخصيصات المستقل
+                    </button>
+                  )}
+                </div>
+              )}
               {revised && <div className="space-y-1 text-sm"><div className="flex justify-between"><span>المرتجع:</span><bdi>{fmt(D(facts!.returnedTotal).toNumber())} د.ع</bdi></div><div className="flex justify-between font-semibold"><span>القيمة الحالية للفاتورة:</span><bdi>{fmt(D(facts!.currentTotal).toNumber())} د.ع</bdi></div></div>}
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11.5, color: "#475569" }}>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>

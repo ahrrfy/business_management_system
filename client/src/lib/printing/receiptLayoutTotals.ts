@@ -45,6 +45,17 @@ export function drawReceiptTotals(
     const val = moneyInput(d.cashRounding);
     totRow("تقريب نقديّ:", `${val.gt(0) ? "+" : ""}${fmt(d.cashRounding)}`);
   }
+  if (d.extraCharges && moneyInput(d.extraCharges.total).gt(0)) {
+    for (const line of d.extraCharges.lines) {
+      totRow(`• ${line.description}:`, fmt(line.amount));
+    }
+    totRow("مجموع الأجور الإضافية:", `${fmt(d.extraCharges.total)} د.ع`, true);
+    totRow(
+      "الإجمالي الشامل مع الأجور:",
+      `${fmt(D(d.total).plus(moneyInput(d.extraCharges.total)).toFixed(2))} د.ع`,
+      true,
+    );
+  }
 
   if (D(facts.returnedTotal).gt(0))
     totRow("المرتجع:", fmt(facts.returnedTotal));

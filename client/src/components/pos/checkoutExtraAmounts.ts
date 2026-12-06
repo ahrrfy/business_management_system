@@ -22,6 +22,85 @@ export function checkoutExtraTotal(input?: CheckoutChargesInput) {
     ...(input?.approvedChargeAllocations ?? []),
   ].reduce((sum, row) => sum.plus(/^\d+(\.\d{0,2})?$/.test(row.amount)?D(row.amount):D(0)), D(0));
 }
+
+const STRICT_MONEY_RE = /^\d{1,13}(\.\d{1,2})?$/;
+
+export function validateCheckoutExtraCharges(input?: CheckoutChargesInput): string | null {
+  for (const row of input?.serviceCharges ?? []) {
+    const desc = row.description.trim();
+    const amt = row.amount.trim();
+    if (!desc) return "أدخل بيان الخدمة الإضافية أو احذف السطر الفارغ";
+    if (!STRICT_MONEY_RE.test(amt) || !D(amt).gt(0))
+      return `أدخل مبلغاً موجباً صحيحاً للخدمة «${desc}»`;
+  }
+  for (const row of input?.approvedChargeAllocations ?? []) {
+    const amt = row.amount.trim();
+    if (!STRICT_MONEY_RE.test(amt) || !D(amt).gt(0))
+      return `مبلغ التخصيص CHG-${row.chargeId} غير صالح`;
+  }
+  return null;
+}
+
+export function extractExtraChargeLines(
+  input?: CheckoutChargesInput,
+): Array<{ description: string; amount: string }> {
+  return [
+    ...(input?.serviceCharges ?? [])
+      .filter((r) => r.description.trim() && STRICT_MONEY_RE.test(r.amount.trim()) && D(r.amount.trim()).gt(0))
+      .map((r) => ({ description: r.description.trim(), amount: D(r.amount.trim()).toFixed(2) })),
+    ...(input?.approvedChargeAllocations ?? [])
+      .filter((r) => STRICT_MONEY_RE.test(r.amount.trim()) && D(r.amount.trim()).gt(0))
+      .map((r) => ({ description: `أجر معتمد CHG-${r.chargeId}`, amount: D(r.amount.trim()).toFixed(2) })),
+  ];
+}
+
+/**
+ * Splits a combined cashier tender input (`payInput` = goods + extra charges)
+ * into the goods-only tender share and extra-charge share using Decimal math.
+ * Prevents double-counting in `checkoutTenderGroups` and rejects underpaid extras.
+ */
+export function splitCombinedCashierPaid(input: {
+  payInput: string;
+  extraCharges?: CheckoutChargesInput;
+  goodsDue: string | number;
+  codMode?: boolean;
+}) {
+  const extraD = checkoutExtraTotal(input.extraCharges);
+  const goodsDueD = D(input.goodsDue || 0);
+  const combinedDueD = goodsDueD.plus(extraD);
+  const trimmed = input.payInput.trim();
+  const hasExplicit = trimmed !== "";
+  const parseExplicitD = (raw: string) => {
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw)) return D(0);
+    return D(raw);
+  };
+  if (!extraD.gt(0)) {
+    const goodsTenderD = hasExplicit
+      ? parseExplicitD(trimmed)
+      : input.codMode
+        ? D(0)
+        : goodsDueD;
+    return { goodsTenderD, extraD, combinedDueD, hasExplicit, underpaidExtra: false };
+  }
+  if (!hasExplicit) {
+    const goodsTenderD = input.codMode ? D(0) : goodsDueD;
+    return { goodsTenderD, extraD, combinedDueD, hasExplicit: false, underpaidExtra: false };
+  }
+  const combinedD = parseExplicitD(trimmed);
+  if (combinedD.lt(extraD)) {
+    return { goodsTenderD: D(0), extraD, combinedDueD, hasExplicit: true, underpaidExtra: true };
+  }
+  return {
+    goodsTenderD: combinedD.minus(extraD),
+    extraD,
+    combinedDueD,
+    hasExplicit: true,
+    underpaidExtra: false,
+  };
+}
+
+export const UNDERPAID_EXTRA_CHARGES_ERROR =
+  "المبلغ المقبوض لا يغطي الأجور الإضافية الفورية؛ يجب قبض الأجور كاملة الآن";
 export function checkoutExtraPayload(input?: CheckoutChargesInput) {
   const amount = checkoutExtraTotal(input);
   return amount.gt(0)
