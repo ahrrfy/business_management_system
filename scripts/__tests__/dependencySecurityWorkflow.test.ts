@@ -37,17 +37,18 @@ describe("dependency security coverage", () => {
     expect(rootOverrides["qs@<6.16.1"]).toBe("6.16.1");
     expect(rootOverrides["esbuild@>=0.26.0 <0.28.2"]).toBe("0.28.2");
     expect(rootOverrides["@imgly/background-removal>zod"]).toBe("$zod");
-    expect(rootOverrides["cross-spawn@<7.1.0"]).toBe("7.1.0");
+    expect(rootOverrides["cross-spawn@<7.1.1"]).toBe("7.1.1");
     expect(rootOverrides["glob@>=9.0.0 <14.0.6"]).toBe("14.0.6");
-    expect(rootOverrides["@eslint/config-array>minimatch"]).toBe("11.0.9");
-    expect(rootOverrides["minimatch@>=9.0.0 <11.0.9"]).toBe("11.0.9");
+    expect(rootOverrides["@eslint/config-array>minimatch"]).toBe("11.0.10");
+    expect(rootOverrides["minimatch@>=9.0.0 <11.0.10"]).toBe("11.0.10");
     expect(rootOverrides.deepmerge).toBe("npm:@stackline/deepmerge@1.1.0");
 
     const osvConfig = read("osv-scanner.toml");
     expect(osvConfig).toContain('id = "GHSA-g3hv-75wg-m249"');
     expect(osvConfig).toContain('id = "GHSA-fc5q-39xc-vjpf"');
+    expect(osvConfig).toContain('id = "GHSA-c6wh-w8c3-cv3g"');
     expect(osvConfig).toContain("ignoreUntil = 2027-02-28");
-    expect(osvConfig.match(/\[\[IgnoredVulns\]\]/g)).toHaveLength(2);
+    expect(osvConfig.match(/\[\[IgnoredVulns\]\]/g)).toHaveLength(3);
     for (const retiredIgnore of [
       "GHSA-86w9-cpqp-85rv",
       "GHSA-vfj7-8cjw-p6xm",
@@ -154,7 +155,7 @@ describe("dependency security coverage", () => {
           expect(isAtLeastSemver(globVer, 14, 0, 6)).toBe(true);
         }
         const mmVer = /^      minimatch:\s*(.+)$/.exec(line)?.[1]?.trim();
-        if (mmVer && !isAtLeastSemver(mmVer, 11, 0, 9)) {
+        if (mmVer && !isAtLeastSemver(mmVer, 11, 0, 10)) {
           expect(["3.1.5", "5.1.9"]).toContain(mmVer);
           expect(
             allowedLegacyMinimatchPrefixes.some((p) => parent.startsWith(p)),
