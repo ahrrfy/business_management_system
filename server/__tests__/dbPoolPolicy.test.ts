@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  applyConnectionStatementTimeout,
   buildDbPoolOptions,
   dbPoolPolicy,
   resolveDbSslOption,
@@ -121,5 +122,30 @@ describe("single-company DB pool policy", () => {
     });
     expect(opts.ssl).toEqual({ rejectUnauthorized: true });
     expect(opts.connectionLimit).toBe(10);
+  });
+
+  it("never invokes .then/.catch on mysql2 callback Query objects inside pool.on('connection')", () => {
+    const executedSql: string[] = [];
+    const mysql2QueryLike = {
+      then() {
+        throw new Error(
+          "You have tried to call .then(), .catch(), or invoked await on the result of query that is not a promise",
+        );
+      },
+      catch() {
+        throw new Error(
+          "You have tried to call .then(), .catch(), or invoked await on the result of query that is not a promise",
+        );
+      },
+    };
+    const fakeCallbackConn = {
+      query(sql: string, cb?: (err: unknown) => void) {
+        executedSql.push(sql);
+        cb?.(null);
+        return mysql2QueryLike;
+      },
+    };
+    expect(() => applyConnectionStatementTimeout(fakeCallbackConn, 30_000)).not.toThrow();
+    expect(executedSql).toEqual(["SET SESSION max_execution_time = 30000"]);
   });
 });
