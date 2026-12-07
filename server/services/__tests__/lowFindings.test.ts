@@ -8,6 +8,7 @@ import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import { getDb } from "../../db";
+import { deriveDomainJwtKey } from "../../auth/jwtKeys";
 import { signSession } from "../../auth/session";
 import { hashPassword } from "../../auth/password";
 import { appRouter } from "../../routers";
@@ -49,7 +50,10 @@ beforeEach(async () => { await reset(); await seed(); });
 describe("signSession — nbf = iat في التوكن المُصدَر", () => {
   it("التوكن يحمل nbf مساوياً لـiat", async () => {
     const token = await signSession(1, 3600_000);
-    const secret = new TextEncoder().encode(process.env.JWT_SECRET ?? "test_secret_32bytes_padding1234!");
+    const secret = deriveDomainJwtKey(
+      process.env.JWT_SECRET ?? "test_secret_32bytes_padding1234!",
+      "session",
+    );
     const { payload } = await jwtVerify(token, secret);
     expect(typeof payload.nbf).toBe("number");
     expect(payload.nbf).toBe(payload.iat);
@@ -59,7 +63,10 @@ describe("signSession — nbf = iat في التوكن المُصدَر", () => {
     // أصدر توكن بـiat = الآن + 300 ثانية (في المستقبل)
     const futureSec = Math.floor(Date.now() / 1000) + 300;
     const token = await signSession(1, 3600_000, null, futureSec);
-    const secret = new TextEncoder().encode(process.env.JWT_SECRET ?? "test_secret_32bytes_padding1234!");
+    const secret = deriveDomainJwtKey(
+      process.env.JWT_SECRET ?? "test_secret_32bytes_padding1234!",
+      "session",
+    );
     // nbf مستقبلي → يُرفض الآن ("nbf" claim timestamp check failed)
     await expect(jwtVerify(token, secret)).rejects.toThrow(/"nbf" claim/i);
   });
