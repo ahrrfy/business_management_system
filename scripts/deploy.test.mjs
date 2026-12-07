@@ -1418,6 +1418,7 @@ try {
           workflow_runs: [
             { id: 101, check_suite_id: 501, name: "CI", event: "push", head_branch: "main", head_sha: "abc123" },
             { id: 102, check_suite_id: 502, name: "Security Audit", event: "push", head_branch: "main", head_sha: "abc123" },
+            { id: 103, check_suite_id: 503, name: "npm_and_yarn in /.", event: "dynamic", head_branch: "main", head_sha: "abc123" },
           ],
         });
       }

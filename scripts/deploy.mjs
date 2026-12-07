@@ -2316,6 +2316,7 @@ export function evaluateDeployCiCheckRuns(headCheckRuns) {
     "pull_request",
     "pull_request_target",
     "merge_group",
+    "dynamic",
   ]);
   const isExplicitNonMainOrPrRun = (r) => {
     if (r.hasPullRequests) return true;
@@ -2456,7 +2457,9 @@ async function fetchWorkflowRunJobsFallback(
   const collected = [];
   for (const wfRun of workflowRuns) {
     const runId = wfRun?.id;
-    if (runId == null) continue;
+    if (runId == null || String(wfRun?.event ?? "").trim() === "dynamic") {
+      continue;
+    }
     let page = 1;
     while (page <= 5) {
       const response = await fetchImpl(
