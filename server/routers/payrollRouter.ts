@@ -750,10 +750,24 @@ export const payrollRouter = router({
     }))
     .mutation(async ({ input, ctx }) => {
       const scopedBranchId = scopedPayrollBranch(ctx.user);
+      if (
+        scopedBranchId != null &&
+        input.branchId != null &&
+        Number(input.branchId) !== scopedBranchId
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر تسجيل سداد السلفة",
+            why: "لا يمكن تسجيل طلب سداد سلفة على فرع مختلف عن فرعك المُسنَد",
+            doThis: "اختر فرعك الحالي أو نفّذ العملية من حساب إداري مخوّل بعبور الفروع",
+          }),
+        });
+      }
       const result = await adv.createAdvanceRepaymentRequest(
         {
           ...input,
-          branchId: input.branchId ?? scopedBranchId,
+          branchId: scopedBranchId ?? input.branchId,
         },
         {
           userId: ctx.user.id,

@@ -10,7 +10,8 @@
  * الرمز الخام للجهاز لا يُوقَّع هنا؛ هذا التوكن يُصدَر **بعد** التحقّق من رمز الجهاز
  * (kioskDeviceService.deviceLogin) ويُحفظ في كوكي الجهاز قصير-متوسط العمر.
  */
-import { SignJWT, jwtVerify } from "jose";
+import { SignJWT } from "jose";
+import { getJwtSigningMaterial, verifyDomainJwt } from "./jwtKeys";
 
 /** كوكي جهاز الكشك — مستقلّ عن كوكي جلسة المستخدم. */
 export const KIOSK_COOKIE_NAME = "app_kiosk_id";
@@ -18,10 +19,11 @@ export const KIOSK_COOKIE_NAME = "app_kiosk_id";
 /** عمر توكن الجهاز: ٣٠ يوماً. المُشغّل يُعيد الدخول بالرمز عند كل إقلاع ⇒ تجديد ذاتي. */
 export const KIOSK_TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 
-function getSecret(): Uint8Array {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) throw new Error("JWT_SECRET is required for kiosk sessions");
-  return new TextEncoder().encode(secret);
+function getSigningMaterial() {
+  return getJwtSigningMaterial(
+    "kiosk-session",
+    "JWT_SECRET is required for kiosk sessions",
+  );
 }
 
 /**
@@ -40,11 +42,12 @@ export async function signKioskSession(
   expiresInMs: number = KIOSK_TOKEN_TTL_MS
 ): Promise<string> {
   const exp = Math.floor((Date.now() + expiresInMs) / 1000);
+  const { key, kid } = getSigningMaterial();
   return new SignJWT({ kid: deviceId, bid: branchId, scope: "kiosk", ver: tokenPrefix })
-    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT", kid })
     .setIssuedAt()
     .setExpirationTime(exp)
-    .sign(getSecret());
+    .sign(key);
 }
 
 /** التحقّق من توكن جهاز. يُعيد null عند أي فشل (مفقود/غير صالح/منتهٍ/نطاق خاطئ). */
@@ -53,7 +56,12 @@ export async function verifyKioskSession(
 ): Promise<{ deviceId: number; branchId: number; ver: string } | null> {
   if (!token) return null;
   try {
-    const { payload } = await jwtVerify(token, getSecret(), { algorithms: ["HS256"] });
+    const { payload } = await verifyDomainJwt(
+      token,
+      "kiosk-session",
+      { algorithms: ["HS256"] },
+      "JWT_SECRET is required for kiosk sessions",
+    );
     if (payload.scope !== "kiosk") return null;
     const deviceId = Number(payload.kid);
     const branchId = Number(payload.bid);

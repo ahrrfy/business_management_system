@@ -15,6 +15,9 @@ import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { logger } from "../logger";
+import { hasDangerousEscPosSequence } from "./escPosGuard";
+
+export { hasDangerousEscPosSequence };
 
 const execFileP = promisify(execFile);
 
@@ -255,10 +258,10 @@ export function sendTcp(
 
 let tmpCounter = 0;
 
-export const SAFE_PRINTER_NAME = /^[a-zA-Z0-9 _.,\-()/#$]+$/;
+export const SAFE_PRINTER_NAME = /^[a-zA-Z0-9 _.,\-()]+$/;
 
 export function validatePrinterName(name: string): boolean {
-  return Boolean(name) && SAFE_PRINTER_NAME.test(name);
+  return Boolean(name) && !name.includes("..") && SAFE_PRINTER_NAME.test(name);
 }
 
 /**
@@ -383,6 +386,9 @@ export async function sendWindowsShare(shareName: string, bytes: Buffer): Promis
  * أو فشل الإرسال (ليتراجع العميل للبديل أو يُظهر خطأً واضحاً).
  */
 export async function sendToPrinter(bytes: Buffer, override?: PrintTarget | null): Promise<PrintTarget> {
+  if (hasDangerousEscPosSequence(bytes)) {
+    throw new Error("أوامر ESC/POS غير مسموحة (محاولة تعديل ذاكرة الطابعة غير المتطايرة).");
+  }
   const target = override ?? getConfiguredTarget();
   if (!target) {
     throw new Error("جسر الطباعة غير مفعّل (لم يتم العثور على طابعة حرارية متصلة بالخادم).");

@@ -20,9 +20,9 @@ export function deliverySearchSql(
 ): { where: SQL | undefined; score: SQL<number> } {
   const normalize = (field: SQLWrapper): SQL => {
     let value: SQL = sql`LOWER(COALESCE(${field}, ''))`;
-    // These literals come from the fixed normalization alphabet, never user input.
+    // Bound parameters keep normalization literals safe from SQL string interpolation.
     for (const [from, to] of ARABIC_NORMALIZATION_PAIRS)
-      value = sql`REPLACE(${value}, ${sql.raw(`'${from}'`)}, ${sql.raw(`'${to}'`)})`;
+      value = sql`REPLACE(${value}, ${from}, ${to})`;
     return sql`TRIM(REGEXP_REPLACE(REGEXP_REPLACE(REPLACE(${value}, 'ـ', ''), '[ً-ٰٟ]', ''), '[[:space:]]+', ' '))`;
   };
   const texts = [...(fields.names ?? []), ...(fields.addresses ?? [])].map(

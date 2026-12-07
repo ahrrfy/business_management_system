@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { dbPoolPolicy, validateDbConnectionBudget } from "../db";
+import {
+  buildDbPoolOptions,
+  dbPoolPolicy,
+  resolveDbSslOption,
+  resolveDbStatementTimeoutMs,
+  validateDbConnectionBudget,
+} from "../db";
 
 const ENV_KEYS = [
   "WEB_RUNTIME_MODE",
@@ -85,5 +91,35 @@ describe("single-company DB pool policy", () => {
     process.env.MYSQL_MAX_CONNECTIONS = "151";
     process.env.DB_CONNECTION_RESERVE = "20";
     expect(() => validateDbConnectionBudget()).toThrow(/exceeds MySQL capacity/);
+  });
+
+  it("CRYPTO-07: configures optional DB_SSL and production statement timeout cleanly", () => {
+    expect(
+      resolveDbSslOption("mysql://erp_app:pw@127.0.0.1:3306/erp", {}),
+    ).toBeUndefined();
+    expect(
+      resolveDbSslOption("mysql://erp_app:pw@127.0.0.1:3306/erp", { DB_SSL: "1" }),
+    ).toEqual({ rejectUnauthorized: true });
+    expect(
+      resolveDbSslOption("mysql://erp_app:pw@127.0.0.1:3306/erp?ssl=true", {}),
+    ).toEqual({ rejectUnauthorized: true });
+    expect(
+      resolveDbSslOption("mysql://erp_app:pw@127.0.0.1:3306/erp?ssl=true", {
+        DB_SSL: "false",
+      }),
+    ).toBeUndefined();
+
+    expect(resolveDbStatementTimeoutMs({ NODE_ENV: "production" })).toBe(30_000);
+    expect(resolveDbStatementTimeoutMs({ NODE_ENV: "test" })).toBe(0);
+    expect(resolveDbStatementTimeoutMs({ DB_STATEMENT_TIMEOUT_MS: "15000" })).toBe(15_000);
+    expect(() =>
+      resolveDbStatementTimeoutMs({ DB_STATEMENT_TIMEOUT_MS: "-1" }),
+    ).toThrow(/DB_STATEMENT_TIMEOUT_MS/);
+
+    const opts = buildDbPoolOptions("mysql://erp_app:pw@127.0.0.1:3306/erp", 10, {
+      DB_SSL: "true",
+    });
+    expect(opts.ssl).toEqual({ rejectUnauthorized: true });
+    expect(opts.connectionLimit).toBe(10);
   });
 });

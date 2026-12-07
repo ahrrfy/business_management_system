@@ -193,6 +193,12 @@ export async function submitCount(
           message: IDENTITY_EXPIRED_MSG,
         });
       }
+      if (asg.lockedUntil && new Date(asg.lockedUntil).getTime() > Date.now()) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: IDENTITY_EXPIRED_MSG,
+        });
+      }
       if (asg.status !== "ACTIVE") {
         throw new TRPCError({
           code: "BAD_REQUEST",

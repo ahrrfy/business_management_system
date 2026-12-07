@@ -19,6 +19,7 @@
 //      فنُصرّح بالشرط.) الأصل REVERSED يبقى approvalStatus='APPROVED' فيَتصافى مع تعويضيّه — سليم.
 import { and, sql, type SQL } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
+import { appErrorMessage } from "@shared/errors";
 import { getDb } from "../db";
 import { cardReconciliations, receipts } from "../../drizzle/schema";
 import { extractInsertId } from "../lib/insertId";
@@ -39,20 +40,41 @@ function rowsOf(res: unknown): any[] {
 /** نطاق المستخدم كما يمرّره الراوتر بعد reportViewerProcedure (يَرفض طلب فرعٍ غير فرع غير-الأدمن). */
 export interface CardScope {
   role: string;
-  /** ctx.user.branchId — الفرع المُسنَد (null للأدمن أو المدير متعدّد الفروع). */
+  /** ctx.user.branchId — الفرع المُسنَد (null للأدمن/المالك العابر للفروع فقط). */
   branchId: number | null;
+  isOwner?: boolean;
 }
 
 /**
  * الفرع الفعليّ للاستعلام:
- *   • admin: الفرع المطلوب صراحةً (input.branchId) أو null = كل الفروع.
- *   • غير-الأدمن ذو فرعٍ مُسنَد: فرعه حصراً (reportViewerProcedure رفض بالفعل أيّ فرعٍ آخر).
- *   • غير-الأدمن متعدّد الفروع (branchId=null، مدير عامّ): كل الفروع (لا يستطيع تقييد فرعٍ بعينه — مرفوض upstream).
+ *   • admin/owner: الفرع المطلوب صراحةً (input.branchId) أو null = كل الفروع.
+ *   • غير-العابر ذو فرعٍ مُسنَد: فرعه حصراً (يُرفض أيّ فرعٍ آخر).
+ *   • غير-العابر بلا فرع مُسنَد (branchId=null): fail-closed برفض FORBIDDEN.
  */
 function resolveBranch(scope: CardScope, inputBranchId?: number | null): number | null {
-  if (scope.role === "admin") return inputBranchId ?? null;
-  if (scope.branchId != null) return scope.branchId;
-  return inputBranchId ?? null;
+  if (scope.role === "admin" || scope.isOwner === true) return inputBranchId ?? null;
+  if (scope.branchId == null) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر عرض حساب البطاقة",
+        why: "حسابك غير مرتبط بفرع مُسنَد",
+        doThis: "راجع الإدارة لإسناد فرع لحسابك ثم أعد المحاولة",
+      }),
+    });
+  }
+  const scopedBranchId = Number(scope.branchId);
+  if (inputBranchId != null && Number(inputBranchId) !== scopedBranchId) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: appErrorMessage({
+        what: "تعذّر عرض حساب البطاقة",
+        why: "لا يمكن قراءة بيانات فرع مختلف عن فرعك المُسنَد",
+        doThis: "اختر فرعك الحالي أو استعن بحساب إداري مخوّل بعبور الفروع",
+      }),
+    });
+  }
+  return scopedBranchId;
 }
 
 /** ش٥ — نوع الحساب المشتقّ: بطاقة/بنك أو رصيد زين (نواة واحدة معمَّمة لا مرآة منسوخة). */

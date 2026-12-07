@@ -36,7 +36,11 @@ import {
   regenerateRecoveryCodes,
   startTwoFactorSetup,
 } from "../services/twoFactorService";
-import { recordAccountAuthenticationFailure } from "../services/accountAuthenticationLockout";
+import {
+  clearAccountAuthenticationFailures,
+  isAccountAuthenticationLocked,
+  recordAccountAuthenticationFailure,
+} from "../services/accountAuthenticationLockout";
 import { getDb } from "../db";
 import { logger } from "../logger";
 import { logAudit } from "../services/auditService";
@@ -677,16 +681,46 @@ export const authRouter = router({
     getTwoFactorStatus(ctx.user.id),
   ),
 
-  /** بدء التفعيل: كلمة المرور الحالية إلزامية (دفاع ضد جلسة متروكة مفتوحة). */
+  /** بدء التفعيل: كلمة المرور الحالية إلزامية (دفاع ضد جلسة متروكة مفتوحة) + قفل الحساب عند الإخفاق. */
   twoFactorSetupStart: protectedProcedure
     .input(z.object({ password: z.string().min(1).max(128) }))
     .mutation(async ({ input, ctx }) => {
-      if (!(await verifyPassword(input.password, ctx.user.passwordHash))) {
+      const db = getDb();
+      const fresh = db
+        ? (
+            await db
+              .select({
+                id: users.id,
+                passwordHash: users.passwordHash,
+                lockedUntil: users.lockedUntil,
+              })
+              .from(users)
+              .where(eq(users.id, ctx.user.id))
+              .limit(1)
+          )[0]
+        : null;
+      const subject = fresh ?? ctx.user;
+      if (isAccountAuthenticationLocked(subject)) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "تعذّر التحقق — أعد المحاولة لاحقاً.",
+        });
+      }
+      if (!(await verifyPassword(input.password, subject.passwordHash))) {
+        await recordAccountAuthenticationFailure(ctx.user.id);
+        invalidateAuthSessionCache(ctx.user.id);
+        await logAudit(ctx, {
+          action: "auth.2fa.setup_start_failed",
+          entityType: "user",
+          entityId: ctx.user.id,
+          outcome: "FAILURE",
+        });
         throw new TRPCError({
           code: "UNAUTHORIZED",
           message: "كلمة المرور غير صحيحة",
         });
       }
+      await clearAccountAuthenticationFailures(ctx.user.id);
       const r = await startTwoFactorSetup(ctx.user); invalidateAuthSessionCache(ctx.user.id);
       await logAudit(ctx, {
         action: "auth.2fa.setup_start",
@@ -767,7 +801,7 @@ export const authRouter = router({
           message: "كلمة المرور أو رمز التحقق غير صحيح",
         });
       }
-      await reissueCurrentUserSession(ctx, (await disableTwoFactor(fresh.id)).validFrom); invalidateAuthSessionCache(fresh.id);
+      await reissueCurrentUserSession(ctx, (await disableTwoFactor(fresh.id)).validFrom); invalidateAuthSessionCache(fresh.id); evictUserRealtimeStreams(fresh.id);
       await logAudit(ctx, {
         action: "auth.2fa.disabled",
         entityType: "user",
@@ -956,7 +990,7 @@ export const authRouter = router({
         entityType: "user",
         entityId: ctx.user.id,
       });
-      invalidateAuthSessionCache(ctx.user.id); return { success: true };
+      invalidateAuthSessionCache(ctx.user.id); evictUserRealtimeStreams(ctx.user.id); return { success: true };
     }),
 
   /** إبطال كل جلسات المستخدم الحالي (تسجيل خروج من كل الأجهزة). */
@@ -1015,7 +1049,7 @@ export const authRouter = router({
       if (ctx.sessionId != null && input.sessionId === ctx.sessionId) {
         ctx.res.clearCookie(COOKIE_NAME, getSessionCookieOptions(ctx.req));
       }
-      invalidateAuthSessionCache(ctx.user.id); return { success: true };
+      invalidateAuthSessionCache(ctx.user.id); evictUserRealtimeStreams(ctx.user.id); return { success: true };
     }),
 });
 

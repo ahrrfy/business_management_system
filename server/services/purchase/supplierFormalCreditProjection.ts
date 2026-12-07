@@ -368,14 +368,33 @@ export async function loadSupplierFormalCreditTotals(
 const linksSql = sql`(SELECT id AS invoiceId, legacyPurchaseOrderId AS poId FROM supplierInvoices WHERE legacyPurchaseOrderId IS NOT NULL
   UNION SELECT sil.supplierInvoiceId, por.purchaseOrderId FROM supplierInvoiceLines sil INNER JOIN purchaseOrderRevisionItems pori ON pori.id=sil.purchaseOrderRevisionItemId INNER JOIN purchaseOrderRevisions por ON por.id=pori.revisionId
   UNION SELECT simr.supplierInvoiceId, poi.purchaseOrderId FROM supplierInvoiceMatchAllocations sima INNER JOIN supplierInvoiceMatchRuns simr ON simr.id=sima.matchRunId INNER JOIN goodsReceiptItems gri ON gri.id=sima.goodsReceiptItemId INNER JOIN purchaseOrderItems poi ON poi.id=gri.purchaseOrderItemId)`;
-const netReturnSql = (alias: string) =>
-  sql`GREATEST(${sql.raw(alias)}.creditOffsetAmount-COALESCE((SELECT SUM(fcr.totalAmount) FROM purchaseReturnReversals fcr WHERE fcr.purchaseReturnId=${sql.raw(alias)}.id),0),0)`;
+type AllowedProjectionAlias = "fprd" | "fprs" | "fpr" | "fpr2" | "fci" | "fcown";
+const ALLOWED_PROJECTION_ALIASES = new Set<AllowedProjectionAlias>([
+  "fprd",
+  "fprs",
+  "fpr",
+  "fpr2",
+  "fci",
+  "fcown",
+]);
+
+function safeProjectionAlias(alias: AllowedProjectionAlias) {
+  if (!ALLOWED_PROJECTION_ALIASES.has(alias)) {
+    throw new Error(`Unsupported SQL projection alias: ${String(alias)}`);
+  }
+  return sql.raw(alias);
+}
+
+const netReturnSql = (alias: "fprd" | "fprs" | "fpr" | "fpr2") => {
+  const row = safeProjectionAlias(alias);
+  return sql`GREATEST(${row}.creditOffsetAmount-COALESCE((SELECT SUM(fcr.totalAmount) FROM purchaseReturnReversals fcr WHERE fcr.purchaseReturnId=${row}.id),0),0)`;
+};
 const directCreditSql = (invId: SQLWrapper) =>
   sql`COALESCE((SELECT SUM(${netReturnSql("fprd")}) FROM purchaseReturns fprd INNER JOIN supplierInvoices fcdir ON fcdir.id=${invId} WHERE fprd.settlement='CREDIT' AND fprd.origin<>'OWNER_EXCEPTION' AND fprd.supplierInvoiceId=${invId} AND fprd.supplierId=fcdir.supplierId AND fprd.branchId=fcdir.branchId),0)`;
 
 // Aliases are internal literals from the projections below.
 function poCreditCapacitySql(alias: "fci" | "fcown") {
-  const row = sql.raw(alias);
+  const row = safeProjectionAlias(alias);
   const id = sql`${row}.id`;
   const book = supplierBookInvoiceTotalsSql(id);
   return sql`GREATEST(${row}.totalAmount-(${directCreditSql(id)})-

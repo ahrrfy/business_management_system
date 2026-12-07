@@ -584,6 +584,7 @@ export default function PrintStudio() {
                 title="Print Document Live Preview"
                 data-preview-only="1"
                 srcDoc={generatedHtml}
+                sandbox=""
                 className="w-full border-0 block"
                 style={{
                   height:

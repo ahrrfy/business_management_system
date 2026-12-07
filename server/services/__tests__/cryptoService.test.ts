@@ -8,10 +8,12 @@ import { __resetKeyCacheForTests, decryptSecret, encryptSecret, isCryptoReady, m
  */
 
 const ORIGINAL_KEY = process.env.INTEGRATIONS_ENCRYPTION_KEY;
+const ORIGINAL_KEYRING = process.env.INTEGRATIONS_ENCRYPTION_KEYRING;
 const TEST_KEY_HEX = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 beforeEach(() => {
   process.env.INTEGRATIONS_ENCRYPTION_KEY = TEST_KEY_HEX;
+  delete process.env.INTEGRATIONS_ENCRYPTION_KEYRING;
   __resetKeyCacheForTests();
 });
 
@@ -105,12 +107,47 @@ describe("cryptoService — AES-256-GCM", () => {
     const long = "x".repeat(50);
     expect(maskSecret(long)).toBe("•".repeat(8) + long.slice(-4));
   });
+
+  it("CRYPTO-02 v2+AAD: يمنع زرع النص المشفّر بين سياقين مختلفين (cross-row/column transplant)", () => {
+    const aadUser1 = "users:totpSecretEncrypted:1";
+    const aadUser2 = "users:totpSecretEncrypted:2";
+    const enc = encryptSecret("JBSWY3DPEHPK3PXP", { aad: aadUser1 })!;
+    expect(enc).toMatch(/^v2:k1:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/);
+    expect(decryptSecret(enc, { aad: aadUser1 })).toBe("JBSWY3DPEHPK3PXP");
+    expect(() => decryptSecret(enc, { aad: aadUser2 })).toThrow();
+    expect(() => decryptSecret(enc)).toThrow();
+  });
+
+  it("CRYPTO-02 Keyring: يدور المفتاح النشط بسلاسة مع الحفاظ على فك تشفير v1 و v2 القديمة", () => {
+    const legacyV1 = encryptSecret("legacy-v1-secret")!;
+    expect(legacyV1.startsWith("v1:")).toBe(true);
+
+    const k2Hex = crypto.randomBytes(32).toString("hex");
+    process.env.INTEGRATIONS_ENCRYPTION_KEYRING = `k2:${k2Hex},k1:${TEST_KEY_HEX}`;
+    delete process.env.INTEGRATIONS_ENCRYPTION_KEY;
+    __resetKeyCacheForTests();
+
+    const rotatedV2 = encryptSecret("new-secret", { aad: "users:totpSecretEncrypted:42" })!;
+    expect(rotatedV2.startsWith("v2:k2:")).toBe(true);
+    expect(decryptSecret(rotatedV2, { aad: "users:totpSecretEncrypted:42" })).toBe("new-secret");
+    // Legacy v1 remains readable even when caller supplies AAD context
+    expect(decryptSecret(legacyV1, { aad: "users:totpSecretEncrypted:42" })).toBe("legacy-v1-secret");
+  });
+
+  it("CRYPTO-02: يرفض مفتاح base64 مشوّه يحتوي محارف غير صالحة", () => {
+    process.env.INTEGRATIONS_ENCRYPTION_KEY = "not!valid@base64#string$with%junk^chars&to*32b";
+    __resetKeyCacheForTests();
+    expect(isCryptoReady()).toBe(false);
+  });
 });
 
 // إعادة المُفتاح الأَصلي بَعد كل الاختبارات.
 afterAll(() => {
   if (ORIGINAL_KEY) process.env.INTEGRATIONS_ENCRYPTION_KEY = ORIGINAL_KEY;
   else delete process.env.INTEGRATIONS_ENCRYPTION_KEY;
+  if (ORIGINAL_KEYRING) process.env.INTEGRATIONS_ENCRYPTION_KEYRING = ORIGINAL_KEYRING;
+  else delete process.env.INTEGRATIONS_ENCRYPTION_KEYRING;
+  __resetKeyCacheForTests();
 });
 
 function afterAll(fn: () => void) {

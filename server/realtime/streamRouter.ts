@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { parse as parseCookie } from "cookie";
 import { COOKIE_NAME } from "@shared/const";
@@ -160,6 +161,15 @@ realtimeRouter.get("/stream", async (req: Request, res: Response) => {
       scopedBranchId = user.branchId ?? null;
     }
 
+    if (!sseManager.canAccept(user.id)) {
+      res.setHeader("Retry-After", "5");
+      res.status(503).json({
+        error: "SSE_CAPACITY_EXCEEDED",
+        message: "وصلت قناة الأحداث اللحظية إلى سعتها القصوى مؤقتاً؛ أعد المحاولة بعد لحظات.",
+      });
+      return;
+    }
+
     // 4. ضبط ترويسات تدفق الـ Server-Sent Events وفق معايير Nginx و HTTP
     res.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
@@ -169,12 +179,12 @@ realtimeRouter.get("/stream", async (req: Request, res: Response) => {
     });
     res.flushHeaders();
 
-    // 5. توليد معرّف اتصال فريد وتسجيل العميل في sseManager
+    // 5. توليد معرّف اتصال فريد آمن تشفيرياً وتسجيل العميل في sseManager
     const companyId = resolveStreamCompanyId(
       req,
       user as { companyId?: unknown },
     );
-    const connectionId = `conn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const connectionId = `conn_${randomUUID()}`;
     sseManager.registerClient({
       id: connectionId,
       userId: user.id,

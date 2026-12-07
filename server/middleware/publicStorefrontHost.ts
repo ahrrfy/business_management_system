@@ -3,10 +3,9 @@ import { webRuntimeRole } from "../lib/clusterRole";
 
 const PUBLIC_HOSTS = new Set(["alarabiya.online", "www.alarabiya.online"]);
 
+// أُغلقت نقاط إدارة 2FA والجلسات الإدارية على النطاق العام (EDGE-04) مع إبقاء الحد الأدنى المتوافق مع عقد /login و/account.
 const PUBLIC_AUTH = new Set([
-  "me", "resetPasswordWithToken", "login", "twoFactorVerify",
-  "changePassword", "revokeMySessions", "mySessions", "revokeSession", "twoFactorStatus",
-  "twoFactorSetupStart", "twoFactorSetupConfirm", "twoFactorDisable", "twoFactorRegenerateCodes",
+  "me", "resetPasswordWithToken", "login", "twoFactorVerify", "changePassword",
 ]);
 const PUBLIC_RECRUITMENT = new Set(["submit", "openVacancies"]);
 

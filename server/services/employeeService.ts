@@ -11,6 +11,7 @@ import { branches, employees, employeeTerminations, employeeTransfers, hrDeviceU
 // بيومٍ سابقٍ ويضيع يومُ الإنهاء نفسه — وهو عين ما جاء هذا التغيير لينقذه.
 import { baghdadToday } from "./businessDay";
 import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
+import { evictUserRealtimeStreams } from "../realtime";
 import type { Tx } from "../db";
 import { enqueuePostCommit, requireDb, withTx, type Actor, type MaybeScopedActor } from "./tx";
 import { toDbMoney } from "./money";
@@ -504,7 +505,10 @@ export async function updateEmployee(
       const linkedUserId = e.userId;
       await tx.update(users).set({ branchId: next.branchId }).where(eq(users.id, linkedUserId));
       invalidateAuthSessionCache(linkedUserId);
-      enqueuePostCommit(tx, () => invalidateAuthSessionCache(linkedUserId));
+      enqueuePostCommit(tx, () => {
+        invalidateAuthSessionCache(linkedUserId);
+        evictUserRealtimeStreams(linkedUserId);
+      });
     }
     const updated = await getEmployee(id, scope, tx);
     return {
@@ -715,7 +719,10 @@ export async function setEmploymentStatus(
               const linkedUserId = e.userId;
               await tx.update(users).set({ isActive: true }).where(eq(users.id, linkedUserId));
               invalidateAuthSessionCache(linkedUserId);
-              enqueuePostCommit(tx, () => invalidateAuthSessionCache(linkedUserId));
+              enqueuePostCommit(tx, () => {
+                invalidateAuthSessionCache(linkedUserId);
+                evictUserRealtimeStreams(linkedUserId);
+              });
               userReactivated = true;
             }
           }
@@ -841,7 +848,10 @@ export async function setEmploymentStatus(
         const linkedUserId = e.userId;
         await tx.update(users).set({ isActive: false, sessionsValidFrom: new Date() }).where(eq(users.id, linkedUserId));
         invalidateAuthSessionCache(linkedUserId);
-        enqueuePostCommit(tx, () => invalidateAuthSessionCache(linkedUserId));
+        enqueuePostCommit(tx, () => {
+          invalidateAuthSessionCache(linkedUserId);
+          evictUserRealtimeStreams(linkedUserId);
+        });
         userDisabled = true;
       }
     }

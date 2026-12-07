@@ -32,6 +32,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request_target' &&
        github.event.label.name == 'ci-autofix' &&
+       github.event.sender.login == github.repository_owner &&
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -49,20 +50,30 @@ jobs:
             exit 1
           fi
 
+      - name: Checkout trusted default branch for formatting tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .autofix-trusted
+          fetch-depth: 1
+          persist-credentials: false
+
       - name: Checkout the requested same-repository branch
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.PR_CHECKOUT_REF }}
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: .node-version
+          node-version-file: .autofix-trusted/.node-version
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --ignore-scripts
+          cache-dependency-path: .autofix-trusted/pnpm-lock.yaml
+      - name: Install trusted formatting toolchain from default branch only
+        run: pnpm --dir .autofix-trusted install --frozen-lockfile --ignore-scripts
 
       - name: Determine changed source files
         id: changed
@@ -82,16 +93,24 @@ jobs:
             echo "لا توجد ملفات مصدر قابلة للإصلاح التلقائي."
           fi
 
-      - name: Apply formatting-only fixes
+      - name: Apply formatting-only fixes (trusted Prettier, no untrusted PR configs/plugins)
         if: steps.changed.outputs.has_files == 'true'
-        run: xargs -0 -r pnpm exec prettier --write -- < /tmp/ci-autofix-files.bin
+        run: >-
+          xargs -0 -r ./.autofix-trusted/node_modules/.bin/prettier
+          --no-config --no-editorconfig --ignore-path /dev/null --write --
+          < /tmp/ci-autofix-files.bin
 
       - name: Verify the generated patch
         if: steps.changed.outputs.has_files == 'true'
         run: |
           set -euo pipefail
           git diff --check
-          pnpm check:emoji
+          # Verify emoji guard matches trusted default branch before running (prevents PPE)
+          if cmp -s scripts/check-no-emoji-ui.mjs .autofix-trusted/scripts/check-no-emoji-ui.mjs; then
+            node scripts/check-no-emoji-ui.mjs
+          else
+            echo "::notice::Skipped emoji guard in autofix because PR modified scripts/check-no-emoji-ui.mjs; standard read-only CI will verify it."
+          fi
           if git diff --quiet; then
             echo "لم ينتج Prettier أي تغيير."
           else
@@ -111,6 +130,15 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs'
           git commit -m "chore(ci): apply deterministic formatting fixes"
-          AUTH_B64="$(printf 'x-access-token:%s' "${GH_PUSH_TOKEN}" | base64 | tr -d '\n')"
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" \
-            push origin "HEAD:refs/heads/${PR_HEAD_REF}"
+          ASKPASS_FILE="$(mktemp)"
+          trap 'rm -f "${ASKPASS_FILE}"' EXIT
+          chmod 0700 "${ASKPASS_FILE}"
+          printf '%s\n' \
+            '#!/usr/bin/env bash' \
+            'case "${1:-}" in' \
+            '  *Username*) printf "%s\n" "x-access-token" ;;' \
+            '  *Password*) printf "%s\n" "${GH_PUSH_TOKEN}" ;;' \
+            '  *) printf "\n" ;;' \
+            'esac' > "${ASKPASS_FILE}"
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${ASKPASS_FILE}" \
+            git push origin "HEAD:refs/heads/${PR_HEAD_REF}"

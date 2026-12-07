@@ -2,8 +2,13 @@ import { COOKIE_NAME, SESSION_DEFAULT_MS } from "@shared/const";
 import { parse as parseCookie } from "cookie";
 import { and, eq, inArray, isNull, lt } from "drizzle-orm";
 import type { Request } from "express";
-import { SignJWT, jwtVerify } from "jose";
+import { SignJWT } from "jose";
 import { createHash } from "node:crypto";
+import {
+  getJwtSigningMaterial,
+  safeEqualUtf8,
+  verifyDomainJwt,
+} from "./jwtKeys";
 import {
   idempotencyKeys,
   userSessions,
@@ -189,12 +194,8 @@ async function consumeNativeProofReplayToken(
   return true;
 }
 
-function getSecret(): Uint8Array {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) {
-    throw new Error("JWT_SECRET is required for sessions");
-  }
-  return new TextEncoder().encode(secret);
+function getSigningMaterial() {
+  return getJwtSigningMaterial("session", "JWT_SECRET is required for sessions");
 }
 
 /**
@@ -281,6 +282,8 @@ export type SessionPayload = {
   iat: number;
   fp?: string;
   sid?: number;
+  /** Optional explicit token version bound to users.tokenVersion. */
+  tokenVersion?: number;
   /** Explicit reissue watermark matching users.sessionsValidFrom (seconds) on self password change. */
   rvw?: number;
   /** SHA-256 thumbprint of the native app's non-exportable EC public key. */
@@ -343,14 +346,15 @@ export async function signSession(
       claims.rvw = issuedAtSeconds;
     }
   }
+  const { key, kid } = getSigningMaterial();
   return (
     new SignJWT(claims)
-      .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+      .setProtectedHeader({ alg: "HS256", typ: "JWT", kid })
       .setIssuedAt(issuedAtSeconds)
       // nbf = iat: التوكن لا يُقبَل قبل لحظة إصداره (يقطع replay من مزامنة ساعة عكسية).
       .setNotBefore(issuedAtSeconds)
       .setExpirationTime(expirationSeconds)
-      .sign(getSecret())
+      .sign(key)
   );
 }
 
@@ -376,15 +380,21 @@ export async function verifySession(
 ): Promise<SessionPayload | null> {
   if (!token) return null;
   try {
-    const { payload } = await jwtVerify(token, getSecret(), {
-      algorithms: ["HS256"],
-      // هامش ٦٠ث لـnbf/exp: نمط إعادة الإصدار عند تغيير كلمة المرور يضع nbf=iat=validFromSec+1
-      clockTolerance: 60,
-    });
-    // تذكرة التحدّي 2FA (twoFactorTicket) تُوقَّع بنفس السرّ/الخوارزمية وتحمل uid/iat/fp — لكنها
-    // تحمل `purpose` صريحاً. جلسة signSession لا تحمل purpose إطلاقاً ⇒ رفض أي توكن يحمله يمنع
-    // استعمال تذكرة 2FA كوكيَ جلسة (تجاوز التحقّق الثاني عند تسريب كلمة المرور — P1، مراجعة Codex).
-    if (payload.purpose != null) return null;
+    const { payload } = await verifyDomainJwt(
+      token,
+      "session",
+      {
+        algorithms: ["HS256"],
+        // هامش ٦٠ث لـnbf/exp: نمط إعادة الإصدار عند تغيير كلمة المرور يضع nbf=iat=validFromSec+1
+        clockTolerance: 60,
+      },
+      "JWT_SECRET is required for sessions",
+    );
+    // تذكرة التحدّي 2FA (twoFactorTicket) أو توكنات النطاقات الأخرى تحمل purpose/scope/k صراحةً.
+    // جلسة signSession لا تحمل أياً منها ⇒ رفضها يمنع الخلط حتى على التوكنات الإرثية قبل HKDF.
+    if (payload.purpose != null || payload.scope != null || payload.k != null) {
+      return null;
+    }
     // Reject legacy multi-tenant tokens minted for an isolated company DB so their
     // local `uid`/`sid` values can never authenticate against `DATABASE_URL`.
     if (payload.companyId != null) return null;
@@ -416,6 +426,11 @@ export async function verifySession(
       payload.rvw > 0
         ? payload.rvw
         : undefined;
+    const rawTv = payload.tv ?? payload.tokenVersion;
+    const tokenVersion =
+      typeof rawTv === "number" && Number.isInteger(rawTv) && rawTv > 0
+        ? rawTv
+        : undefined;
     const dpk =
       typeof payload.dpk === "string" && /^[A-Za-z0-9_-]{43}$/.test(payload.dpk)
         ? payload.dpk
@@ -442,11 +457,11 @@ export async function verifySession(
         // Browser sessions retain their existing fingerprint behavior unchanged.
         if (isNativeClientRequest(req)) return null;
         const current = computeSessionFingerprint(req);
-        if (!fp || current !== fp) return null;
+        if (!fp || !safeEqualUtf8(current, fp)) return null;
       }
     }
 
-    return { uid, iat, fp, sid, rvw, dpk, dpc };
+    return { uid, iat, fp, sid, tokenVersion, rvw, dpk, dpc };
   } catch {
     return null;
   }
@@ -473,7 +488,14 @@ export function isLegacySessionAllowed(
   hasSid: boolean,
   env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
 ): boolean {
-  if (!hasSid && (env.ALLOW_LEGACY_SESSIONS === "false" || env.DISABLE_LEGACY_SESSIONS === "true")) {
+  if (hasSid) return true;
+  if (
+    env.ALLOW_LEGACY_SESSIONS === "false" ||
+    env.DISABLE_LEGACY_SESSIONS === "true"
+  ) {
+    return false;
+  }
+  if (env.NODE_ENV === "production" && env.ALLOW_LEGACY_SESSIONS !== "true") {
     return false;
   }
   return true;
@@ -636,7 +658,7 @@ export async function getSessionContext(req: Request): Promise<SessionContext> {
   }
 
   const user = rows[0];
-  if (!validateUserForSession(user, (session as any).tokenVersion))
+  if (!validateUserForSession(user, session.tokenVersion))
     return { user: null, sessionId: null, nativeClientId: null };
 
   // إبطال فردي (AUTH-03): توكن يحمل sid ⇒ يجب أن يقابل سطراً حيّاً (غير مُبطَل/منتهٍ)
@@ -755,15 +777,6 @@ export async function getSessionContext(req: Request): Promise<SessionContext> {
             "session.touch_last_seen_failed",
           ),
         );
-    }
-  } else {
-    // VULN-RBAC-04: جلسات legacy (بلا sid) تخضع للتحقق الإضافي من عدم تطابق إصدار التوكن
-    if (
-      (user as any).tokenVersion != null &&
-      (session as any).tokenVersion != null &&
-      (session as any).tokenVersion !== (user as any).tokenVersion
-    ) {
-      return { user: null, sessionId: null, nativeClientId: null };
     }
   }
 

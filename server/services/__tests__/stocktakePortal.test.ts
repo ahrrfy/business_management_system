@@ -299,7 +299,7 @@ describe("مصادقة البوابة", () => {
 
     await expectTrpc(
       authenticatePin(null, { sessionCode: "CNT-2099-9999", pin: pinA }),
-      "NOT_FOUND",
+      "UNAUTHORIZED",
     );
     await expectTrpc(
       resolvePortalIdentity(
@@ -985,11 +985,11 @@ describe("التسليم (finish)", () => {
     await submit(idA, 1, 10);
     await submit(idB, 2, 50);
 
-    // تسليم أ: الجلسة ما زالت قيد العدّ.
+    // تسليم أ: الجلسة ما زالت قيد العدّ لأن تكليف ب لا يزال ACTIVE.
     const f1 = await finishAssignment(idA);
     expect(f1).toMatchObject({
       ok: true,
-      sessionMovedToReview: true,
+      sessionMovedToReview: false,
       alreadySubmitted: false,
     });
     let sess = (
@@ -998,7 +998,7 @@ describe("التسليم (finish)", () => {
         .from(s.stocktakeSessions)
         .where(eq(s.stocktakeSessions.id, r.sessionId))
     )[0];
-    expect(sess.status).toBe("REVIEW");
+    expect(sess.status).toBe("COUNTING");
 
     // أ سلّم ⇒ لا يعدّل عدّاته بعد التسليم.
     await expectTrpc(submit(idA, 1, 11), "BAD_REQUEST");
@@ -1007,8 +1007,8 @@ describe("التسليم (finish)", () => {
     const f2 = await finishAssignment(idB);
     expect(f2).toMatchObject({
       ok: true,
-      sessionMovedToReview: false,
-      alreadySubmitted: true,
+      sessionMovedToReview: true,
+      alreadySubmitted: false,
     });
     sess = (
       await db()
@@ -1037,7 +1037,7 @@ describe("التسليم (finish)", () => {
         sessionCode: r.code,
         pin: r.assignments[0].pin!,
       }),
-      "NOT_FOUND",
+      "UNAUTHORIZED",
     );
 
     // state يبقى متاحاً بعد REVIEW (يعرض «سلّمت العدّ»): الهوية تُحلّ من الكوكي في كل طلب

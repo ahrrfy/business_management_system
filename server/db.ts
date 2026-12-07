@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import * as schema from "../drizzle/schema";
@@ -88,10 +89,64 @@ export function validateDbConnectionBudget(policy = dbPoolPolicy()): {
   return { projected, available };
 }
 
-function createDb(url: string) {
-  if (process.env.WEB_RUNTIME_MODE === "split") validateDbConnectionBudget();
-  const { connectionLimit } = dbPoolPolicy();
-  const pool = mysql.createPool({
+export function resolveDbStatementTimeoutMs(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.DB_STATEMENT_TIMEOUT_MS?.trim();
+  if (!raw) {
+    return env.NODE_ENV === "production" ? 30_000 : 0;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0 || value > 600_000) {
+    throw new Error("DB_STATEMENT_TIMEOUT_MS must be an integer between 0 and 600000");
+  }
+  return value;
+}
+
+export function resolveDbSslOption(
+  url: string,
+  env: NodeJS.ProcessEnv = process.env,
+): mysql.SslOptions | undefined {
+  const flag = env.DB_SSL?.trim().toLowerCase();
+  const explicitDisable = flag === "0" || flag === "false" || flag === "off";
+  if (explicitDisable) return undefined;
+
+  let urlRequestsSsl = false;
+  try {
+    const parsed = new URL(url);
+    const sslParam =
+      parsed.searchParams.get("ssl")?.toLowerCase() ??
+      parsed.searchParams.get("sslmode")?.toLowerCase();
+    urlRequestsSsl = Boolean(
+      sslParam && !["0", "false", "disable", "off"].includes(sslParam),
+    );
+  } catch {
+    urlRequestsSsl = false;
+  }
+
+  const explicitEnable =
+    flag === "1" || flag === "true" || flag === "required" || flag === "on";
+  if (!explicitEnable && !urlRequestsSsl) {
+    return undefined;
+  }
+
+  const rejectUnauthorized =
+    env.DB_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() !== "false";
+  const caPath = env.DB_SSL_CA?.trim();
+  const ssl: mysql.SslOptions = { rejectUnauthorized };
+  if (caPath) {
+    ssl.ca = fs.readFileSync(caPath, "utf8");
+  }
+  return ssl;
+}
+
+export function buildDbPoolOptions(
+  url: string,
+  connectionLimit: number,
+  env: NodeJS.ProcessEnv = process.env,
+): mysql.PoolOptions {
+  const ssl = resolveDbSslOption(url, env);
+  return {
     uri: url,
     timezone: "Z",
     connectionLimit,
@@ -100,7 +155,44 @@ function createDb(url: string) {
     connectTimeout: 10_000,
     waitForConnections: true,
     queueLimit: 100,
-  });
+    ...(ssl ? { ssl } : {}),
+  };
+}
+
+function createDb(url: string) {
+  if (process.env.WEB_RUNTIME_MODE === "split") validateDbConnectionBudget();
+  const { connectionLimit } = dbPoolPolicy();
+  const statementTimeoutMs = resolveDbStatementTimeoutMs();
+  const pool = mysql.createPool(buildDbPoolOptions(url, connectionLimit));
+  if (statementTimeoutMs > 0) {
+    pool.on("connection", (conn) => {
+      const rawConn = conn as unknown as {
+        query: (sql: string, cb?: (err: unknown) => void) => unknown;
+      };
+      const maybePromise = rawConn.query(
+        `SET SESSION max_execution_time = ${statementTimeoutMs}`,
+        (err: unknown) => {
+          if (err) {
+            logger.warn(
+              { err, statementTimeoutMs },
+              "db.set_statement_timeout_failed",
+            );
+          }
+        },
+      );
+      if (
+        maybePromise &&
+        typeof (maybePromise as Promise<unknown>).catch === "function"
+      ) {
+        void (maybePromise as Promise<unknown>).catch((err: unknown) => {
+          logger.warn(
+            { err, statementTimeoutMs },
+            "db.set_statement_timeout_failed",
+          );
+        });
+      }
+    });
+  }
   return { pool, db: drizzle(pool, { schema, mode: "default" }) };
 }
 

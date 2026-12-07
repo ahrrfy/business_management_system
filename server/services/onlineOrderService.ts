@@ -16,6 +16,7 @@ import { withTxNamedLock } from "../lib/mysqlNamedLock";
 import {
   createHash,
   createHmac,
+  hkdfSync,
   randomBytes,
   randomUUID,
   timingSafeEqual,
@@ -90,7 +91,11 @@ const MAX_CUSTOMIZATION_VALUE_LENGTH = 10_000;
 const MAX_ONLINE_ORDER_MONEY = money("9999999999999.99");
 
 function guestTrackingSecret(): string {
-  const secret = process.env.BARCODE_SECRET || (process.env.NODE_ENV !== "production" ? "default_dev_barcode_secret_32_bytes_ok" : undefined);
+  const isDevOrTest =
+    process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
+  const secret =
+    process.env.BARCODE_SECRET?.trim() ||
+    (isDevOrTest ? "default_dev_barcode_secret_32_bytes_ok" : undefined);
   if (!secret)
     throw new Error("BARCODE_SECRET غير مُعيَّن لتوقيع تتبّع طلب الضيف");
   return secret;
@@ -2711,11 +2716,22 @@ export interface OnlineOrderTracking {
  * يزود به الزبون يداً بيد للمندوب لإثبات التسليم الفعلي وتحصين أموال COD ضد الاحتيال.
  */
 export function computeOrderDeliveryOtp(orderNumber: string, createdAt: Date | string | number): string {
-  const baseSecret = process.env.DELIVERY_OTP_SECRET || process.env.JWT_SECRET;
-  if (!baseSecret && process.env.NODE_ENV === "production") {
+  const isDevOrTest =
+    process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
+  const baseSecret =
+    process.env.DELIVERY_OTP_SECRET?.trim() || process.env.JWT_SECRET?.trim();
+  if (!baseSecret && !isDevOrTest) {
     throw new Error("JWT_SECRET or DELIVERY_OTP_SECRET is required to generate delivery handshake OTP");
   }
-  const secretKey = (baseSecret || "alroya_delivery_secret_dev") + ":delivery_handshake_otp_domain_v1";
+  const secretKey = Buffer.from(
+    hkdfSync(
+      "sha256",
+      Buffer.from(baseSecret || "alroya_delivery_secret_dev", "utf8"),
+      Buffer.from("alroya.delivery.otp.salt.v1", "utf8"),
+      Buffer.from("alroya:delivery-handshake-otp:v1", "utf8"),
+      32,
+    ),
+  );
   const ts = new Date(createdAt).getTime();
   const hmac = createHmac("sha256", secretKey).update(`${orderNumber}:${ts}`).digest("hex");
   const num = (parseInt(hmac.slice(0, 8), 16) % 9000) + 1000;

@@ -49,7 +49,7 @@ export const roleRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      const res = await createRole(input, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1 });
+      const res = await createRole(input, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 0 });
       await logAudit(ctx, {
         action: "role.create",
         entityType: "role",
@@ -93,7 +93,7 @@ export const roleRouter = router({
       // ثم يَعيدها، فالسجلّ يُظهر «تعديل عنوان» فقط. الآن نَلتقط لقطة كاملة قبل/بعد ⇒ نافذة
       // الإساءة كاشفة (audit log diff).
       const before = await getRole(input.id);
-      const res = await updateRole(input, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1 });
+      const res = await updateRole(input, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 0 });
       await logAudit(ctx, {
         action: "role.update",
         entityType: "role",
@@ -122,7 +122,7 @@ export const roleRouter = router({
   setActive: adminProcedure
     .input(z.object({ id: z.number().int().positive(), isActive: z.boolean() }))
     .mutation(async ({ input, ctx }) => {
-      const res = await setRoleActive(input.id, input.isActive, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1 });
+      const res = await setRoleActive(input.id, input.isActive, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 0 });
       await logAudit(ctx, {
         action: input.isActive ? "role.activate" : "role.deactivate",
         entityType: "role",
@@ -134,7 +134,7 @@ export const roleRouter = router({
   remove: adminProcedure
     .input(z.object({ id: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
-      const res = await deleteRole(input.id, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1 });
+      const res = await deleteRole(input.id, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 0 });
       await logAudit(ctx, { action: "role.delete", entityType: "role", entityId: input.id });
       return res;
     }),

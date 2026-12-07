@@ -238,7 +238,7 @@ export const userRouter = router({
   delete: adminProcedure
     .input(z.object({ userId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
-      const res = await deleteUser(input.userId, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1, role: ctx.user.role, isOwner: ctx.user.isOwner === true });
+      const res = await deleteUser(input.userId, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 0, role: ctx.user.role, isOwner: ctx.user.isOwner === true });
       await logAudit(ctx, { action: "user.delete", entityType: "user", entityId: input.userId });
       return res;
     }),
@@ -247,7 +247,7 @@ export const userRouter = router({
     .input(z.object({ userId: z.number().int().positive(), isActive: z.boolean() }))
     .mutation(async ({ input, ctx }) => {
       const res = await setUserActive(input.userId, input.isActive, {
-        userId: ctx.user.id, branchId: ctx.user.branchId ?? 1, role: ctx.user.role, isOwner: ctx.user.isOwner === true,
+        userId: ctx.user.id, branchId: ctx.user.branchId ?? 0, role: ctx.user.role, isOwner: ctx.user.isOwner === true,
       });
       await logAudit(ctx, {
         action: input.isActive ? "user.activate" : "user.deactivate",
@@ -264,7 +264,7 @@ export const userRouter = router({
     .mutation(async ({ input, ctx }) => {
       const result = await issuePasswordResetToken(input.userId, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner === true,
       });
@@ -284,7 +284,7 @@ export const userRouter = router({
     .mutation(async ({ input, ctx }) => {
       return resetUserTwoFactor(
         input.userId,
-        { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1, role: ctx.user.role, isOwner: ctx.user.isOwner === true },
+        { userId: ctx.user.id, branchId: ctx.user.branchId ?? 0, role: ctx.user.role, isOwner: ctx.user.isOwner === true },
         ctx,
       );
     }),
@@ -293,7 +293,7 @@ export const userRouter = router({
   revokeSessions: adminProcedure
     .input(z.object({ userId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
-      const res = await revokeUserSessions(input.userId, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 1, role: ctx.user.role, isOwner: ctx.user.isOwner === true });
+      const res = await revokeUserSessions(input.userId, { userId: ctx.user.id, branchId: ctx.user.branchId ?? 0, role: ctx.user.role, isOwner: ctx.user.isOwner === true });
       await logAudit(ctx, {
         action: "user.revokeSessions",
         entityType: "user",
@@ -310,7 +310,7 @@ export const userRouter = router({
     .query(({ input, ctx }) =>
       listUserSessions(input.userId, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner === true,
       }),
@@ -322,7 +322,7 @@ export const userRouter = router({
     .mutation(async ({ input, ctx }) => {
       await revokeUserSessionRow(input.sessionId, input.userId, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner === true,
       });
@@ -346,7 +346,7 @@ export const userRouter = router({
     .mutation(async ({ input, ctx }) => {
       const res = await setUserPin(input.userId, input.pin, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner === true,
       });
@@ -364,7 +364,7 @@ export const userRouter = router({
     .mutation(async ({ input, ctx }) => {
       const res = await clearUserPin(input.userId, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner === true,
       });
@@ -382,7 +382,7 @@ export const userRouter = router({
     .mutation(async ({ input, ctx }) => {
       const res = await generateUserBadgeBarcode(input.userId, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner === true,
       });
@@ -401,7 +401,7 @@ export const userRouter = router({
     .mutation(async ({ input, ctx }) => {
       const res = await clearUserBadgeBarcode(input.userId, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
         role: ctx.user.role,
         isOwner: ctx.user.isOwner === true,
       });

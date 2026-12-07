@@ -139,9 +139,10 @@ describe("حساب البطاقة — الرصيد المشتقّ", () => {
     const b2 = await getCardSummary({}, MGR2);
     expect(b2.balance).toBe("800.00"); // فرع ٢ فقط
 
-    // مدير فرع ١ يطلب فرع ٢ صراحةً ⇒ يُتجاهَل الطلب ويُحبَس بفرعه (البوّابة ترفض upstream؛ الخدمة تُثبّت فرعه).
-    const b1forced = await getCardSummary({ branchId: 2 }, MGR1);
-    expect(b1forced.balance).toBe("300.00");
+    // مدير فرع ١ يطلب فرع ٢ صراحةً ⇒ يُرفَض صراحةً بـ FORBIDDEN (APP-02 fail-closed cross-branch isolation).
+    await expect(getCardSummary({ branchId: 2 }, MGR1)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
 
     // الأدمن: كل الفروع (null) أو فرعٌ محدَّد.
     const all = await getCardSummary({}, ADMIN);
@@ -235,9 +236,16 @@ describe("حساب البطاقة — المطابقة", () => {
   it("عزل الفرع في المطابقة: المدير يُثبَّت بفرعه ولا يطابق فرعاً آخر", async () => {
     await seedReceipt({ branchId: 2, direction: "IN", amount: "600.00", paymentMethod: "CARD", createdAt: new Date("2026-01-10T10:00:00Z") });
 
-    // مدير فرع ١ يطلب مطابقة فرع ٢ ⇒ الخدمة تُثبّته على فرعه (١) لا فرع ٢.
+    // مدير فرع ١ يطلب مطابقة فرع ٢ ⇒ يُرفَض صراحةً بـ FORBIDDEN (APP-02 fail-closed)؛ ويمكنه فقط مطابقة فرعه (١).
+    await expect(
+      createCardReconciliation(
+        { branchId: 2, asOfDate: "2026-06-01", statementBalance: "0.00" },
+        { userId: 1, role: "manager", branchId: 1 },
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
     const rec = await createCardReconciliation(
-      { branchId: 2, asOfDate: "2026-06-01", statementBalance: "0.00" },
+      { branchId: 1, asOfDate: "2026-06-01", statementBalance: "0.00" },
       { userId: 1, role: "manager", branchId: 1 },
     );
     expect(rec.branchId).toBe(1);

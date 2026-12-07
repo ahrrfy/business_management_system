@@ -203,15 +203,43 @@ function toKioskProduct(r: any, imageRow: KioskImageRow | null): KioskProduct {
   };
 }
 
+export const KIOSK_BANNER_MAX_LIMIT = 500;
+
+export type KioskReadOptions = {
+  /** عند true (وصول عام بلا جهاز مقترن أو جلسة موظف): يقتصر على المنتجات المعروضة في المتجر فقط. */
+  publicOnly?: boolean;
+  /** سقف عدد المنتجات المعادة في البنر (افتراضياً KIOSK_BANNER_MAX_LIMIT). */
+  limit?: number;
+};
+
 /**
  * بنر الجذب (وضع «معرض تسويقي»): كل منتج بوحدة أساس فعّالة وسعر مفرد صريح — صفّ لكل منتج
  * مع الصورة، مرتّبة: ذوات الصور أولاً ثم أبجدياً. لا تُعيد الكمية.
  */
-export async function kioskBanner(branchId: number): Promise<KioskProduct[]> {
+export async function kioskBanner(
+  branchId: number,
+  options?: KioskReadOptions,
+): Promise<KioskProduct[]> {
   const db = getDb();
   if (!db) return [];
+  const effectiveLimit = Math.max(
+    1,
+    Math.min(options?.limit ?? KIOSK_BANNER_MAX_LIMIT, KIOSK_BANNER_MAX_LIMIT),
+  );
+  const whereClause = options?.publicOnly
+    ? and(
+        activeOnly,
+        eq(products.showInStore, true),
+        eq(productUnits.isBaseUnit, true),
+        sql`${productPrices.price} is not null`,
+      )
+    : and(
+        activeOnly,
+        eq(productUnits.isBaseUnit, true),
+        sql`${productPrices.price} is not null`,
+      );
   const rows = await kioskSelect(db, branchId)
-    .where(and(activeOnly, eq(productUnits.isBaseUnit, true), sql`${productPrices.price} is not null`))
+    .where(whereClause)
     .orderBy(asc(products.name));
 
   const imagesByProduct = await loadKioskImagesByProduct(
@@ -230,14 +258,18 @@ export async function kioskBanner(branchId: number): Promise<KioskProduct[]> {
   }
   const out = Array.from(byProduct.values()).map(({ row, imageRow }) => toKioskProduct(row, imageRow));
   out.sort((a, b) => Number(Boolean(b.imageUrl)) - Number(Boolean(a.imageUrl)));
-  return out;
+  return out.slice(0, effectiveLimit);
 }
 
 /**
  * بحث الباركود (المسح): يُطابق باركود أي وحدة (قطعة/درزن/كرتون) ويُعيد سعرها بفئة المفرد
  * مع اسم وحدتها — أو null إن لم يُعرَف الباركود. لا يشترط التوفّر (الزبون يريد السعر).
  */
-export async function kioskLookup(barcode: string, branchId: number): Promise<KioskProduct | null> {
+export async function kioskLookup(
+  barcode: string,
+  branchId: number,
+  options?: Pick<KioskReadOptions, "publicOnly">,
+): Promise<KioskProduct | null> {
   const db = getDb();
   if (!db) return null;
   const code = String(barcode ?? "").trim();
@@ -245,8 +277,11 @@ export async function kioskLookup(barcode: string, branchId: number): Promise<Ki
   // البحث يمرّ على الأساسيّ والبديل معاً — البديل يعطي نفس السعر/الوحدة كالأساسيّ.
   const owner = await resolveBarcodeOwner(db, code);
   if (!owner) return null;
+  const lookupWhere = options?.publicOnly
+    ? and(activeOnly, eq(products.showInStore, true), eq(productUnits.id, owner.productUnitId))
+    : and(activeOnly, eq(productUnits.id, owner.productUnitId));
   const rows = await kioskSelect(db, branchId)
-    .where(and(activeOnly, eq(productUnits.id, owner.productUnitId)))
+    .where(lookupWhere)
     .limit(1);
   if (!rows.length) return null;
 

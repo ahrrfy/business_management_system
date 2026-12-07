@@ -1,7 +1,7 @@
 // راوتر النظام: معلومات + إدارة النسخ/الاستعادة/التصفير داخل النظام (للمدير فقط).
 // العمليات المدمّرة (restore/reset) محصّنة: adminProcedure + إعادة كلمة مرور المدير + رمز تأكيد
 // (اسم القاعدة) + نسخة أمان تلقائية (داخل السكربتات) + تدقيق. CSRF مغطّى عبر csrfGuard على /api/trpc.
-import { count } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { adminProcedure, companyProfileReadProcedure, ownerProcedure, protectedProcedure, publicProcedure, router, settingsAdminProcedure } from "../trpc";
@@ -9,7 +9,13 @@ import type { TrpcContext } from "../context";
 import { getDb } from "../db";
 import { branches, users, products, customers, invoices } from "../../drizzle/schema";
 import { verifyPassword } from "../auth/password";
+import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
 import { appErrorMessage } from "../../shared/errors";
+import {
+  clearAccountAuthenticationFailures,
+  isAccountAuthenticationLocked,
+  recordAccountAuthenticationFailure,
+} from "../services/accountAuthenticationLockout";
 import { logAudit } from "../services/auditService";
 import { getConfiguredTarget, describeTarget } from "../services/printService";
 import * as maint from "../services/maintenanceService";
@@ -19,11 +25,48 @@ import { getCompanyProfile, updateCompanyProfile } from "../services/companyProf
 import { ownerProductionRestoreAvailable, startOwnerProductionRestore } from "../services/ownerRestoreService";
 import { ownerRestoreConfirmation, ownerRestoreName } from "../../shared/ownerRestore";
 
-/** يتحقّق من كلمة مرور المدير الحالية (دفاع ضد النقر الخاطئ/جلسة مسروقة). */
+/** يتحقّق من كلمة مرور المدير الحالية مع قفل الحساب عند تكرار الإخفاق (دفاع ضد النقر الخاطئ/جلسة مسروقة). */
 async function assertPassword(ctx: TrpcContext, password: string) {
-  if (!ctx.user || !(await verifyPassword(password, ctx.user.passwordHash))) {
+  if (!ctx.user) {
     throw new TRPCError({ code: "UNAUTHORIZED", message: "كلمة المرور غير صحيحة." });
   }
+  const db = getDb();
+  const fresh = db
+    ? (
+        await db
+          .select({
+            id: users.id,
+            passwordHash: users.passwordHash,
+            lockedUntil: users.lockedUntil,
+          })
+          .from(users)
+          .where(eq(users.id, ctx.user.id))
+          .limit(1)
+      )[0]
+    : null;
+  const subject = fresh ?? ctx.user;
+  if (isAccountAuthenticationLocked(subject)) {
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: appErrorMessage({
+        what: "تعذّر إتمام التحقق الأمني",
+        why: "تم قفل التحقق مؤقتاً بعد محاولات كلمة مرور خاطئة متكررة",
+        doThis: "انتظر انقضاء مدة القفل المؤقت ثم أعد المحاولة بكلمة المرور الصحيحة",
+      }),
+    });
+  }
+  if (!(await verifyPassword(password, subject.passwordHash))) {
+    await recordAccountAuthenticationFailure(ctx.user.id);
+    invalidateAuthSessionCache(ctx.user.id);
+    await logAudit(ctx, {
+      action: "system.password_check_failed",
+      entityType: "user",
+      entityId: ctx.user.id,
+      outcome: "FAILURE",
+    });
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "كلمة المرور غير صحيحة." });
+  }
+  await clearAccountAuthenticationFailures(ctx.user.id);
 }
 
 /** يتحقّق أن رمز التأكيد يطابق اسم القاعدة بالضبط. */

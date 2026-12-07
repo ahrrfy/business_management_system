@@ -657,14 +657,27 @@ describe("Storefront Wave 2 — Customizer Asset Upload, Staff Image Gate, custo
       expect(numericRes.status).toBe(200);
       expect(Buffer.from(await numericRes.arrayBuffer()).equals(servedBytes)).toBe(true);
 
-      // 5) Unconfigured production ImageStore -> 503 (never 500)
+      // 5) Unconfigured production ImageStore -> 503 (never 500) with DB-backed production session
+      const [prodSessionInsert] = await db().insert(s.userSessions).values({
+        userId: 1,
+        userAgent: staffUa,
+        expiresAt: new Date(Date.now() + 3600_000),
+      });
+      const prodAdminCookie = `${COOKIE_NAME}=${await signSession(
+        1,
+        undefined,
+        { headers: { "user-agent": staffUa } },
+        undefined,
+        undefined,
+        Number(prodSessionInsert.insertId),
+      )}`;
       const prevNodeEnv = process.env.NODE_ENV;
       try {
         process.env.NODE_ENV = "production";
         delete process.env.IMAGE_STORE_DRIVER;
         __resetImageStoreForTest();
         const unavailRes = await fetch(targetUrl, {
-          headers: { cookie: adminCookie, "user-agent": staffUa },
+          headers: { cookie: prodAdminCookie, "user-agent": staffUa },
         });
         expect(unavailRes.status).toBe(503);
       } finally {
@@ -1120,9 +1133,16 @@ describe("Storefront Wave 2 — Customizer Asset Upload, Staff Image Gate, custo
           dataBase64: VALID_PNG_BASE64,
         }),
       ]);
-      expect(firstOutcome.status).toBe("rejected");
-      expect(secondOutcome.status).toBe("fulfilled");
-      const succeededAsset = (secondOutcome as PromiseFulfilledResult<{ assetKey: string }>).value;
+      const outcomes = [firstOutcome, secondOutcome];
+      const rejectedOutcomes = outcomes.filter((o) => o.status === "rejected");
+      const fulfilledOutcomes = outcomes.filter((o) => o.status === "fulfilled");
+      expect(rejectedOutcomes).toHaveLength(1);
+      expect(fulfilledOutcomes).toHaveLength(1);
+      const fulfilled = fulfilledOutcomes[0];
+      if (!fulfilled || fulfilled.status !== "fulfilled") {
+        throw new Error("Expected one fulfilled concurrent customization upload");
+      }
+      const succeededAsset = fulfilled.value;
 
       const quote = await quoteOnlineOrder({
         governorate: "baghdad",

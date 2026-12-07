@@ -1,14 +1,27 @@
 /**
+ * نقاط المصادقة والتحقق الحرجة التي لا يجوز خلطها إطلاقاً في دفعة tRPC متعددة العمليات (EDGE-03 / APP-04):
+ * خلط إجراء مصادقة فاشل مع إجراء قراءة ناجح يعيد HTTP 207 ويسمح بتضخيم محاولات التخمين عبر batch.
+ */
+const ISOLATED_SENSITIVE_PROCEDURES: ReadonlySet<string> = new Set([
+  "auth.login",
+  "auth.twoFactorVerify",
+  "auth.resetPasswordWithToken",
+  "auth.twoFactorSetupStart",
+  "platformAdmin.login",
+  "count.auth",
+  "kiosk.deviceLogin",
+  "kiosk.banner",
+  "periodLock.unlock",
+  "system.assertPassword",
+  "recruitment.submit",
+]);
+
+/**
  * نقاط tRPC العامة التي تُغيّر حالة أو تُسهّل الاستنزاف لا تقبل أكثر من عملية واحدة في HTTP batch.
  * حد المعدّل في Express يحسب الطلبات؛ من دون هذا الحارس تصبح الدفعة وسيلة لمضاعفة المحاولات.
  */
 const PUBLIC_SENSITIVE_PROCEDURES: ReadonlySet<string> = new Set([
-  "auth.login",
-  "auth.twoFactorVerify",
-  "auth.resetPasswordWithToken",
-  "count.auth",
-  "kiosk.deviceLogin",
-  "recruitment.submit",
+  ...Array.from(ISOLATED_SENSITIVE_PROCEDURES),
   "storefront.createOrder",
   "storefront.createQuoteRequest",
   "storefront.quoteOrder",
@@ -59,11 +72,14 @@ export function parseCanonicalTrpcProcedures(path: string): string[] | null {
   return procedures;
 }
 
-/** true عندما يحوي مسار tRPC batch أكثر من عملية عامة حساسة واحدة. */
+/** true عندما يحوي مسار tRPC batch أكثر من عملية عامة حساسة أو يخلط بوابة مصادقة/تحقق مع عمليات أخرى. */
 export function hasOverfilledPublicSensitiveBatch(path: string): boolean {
   const procedures = parseCanonicalTrpcProcedures(path);
   if (!procedures) return true;
   if (procedures.length === 1) return false;
+  if (procedures.some((procedure) => ISOLATED_SENSITIVE_PROCEDURES.has(procedure))) {
+    return true;
+  }
   const sensitiveCount = procedures.filter((procedure) => PUBLIC_SENSITIVE_PROCEDURES.has(procedure)).length;
   return sensitiveCount > 1;
 }

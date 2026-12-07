@@ -8,6 +8,7 @@
 import { eq } from "drizzle-orm";
 
 import { users } from "../../drizzle/schema";
+import { getDb } from "../db";
 import { logger } from "../logger";
 import { requireDb, withTx } from "./tx";
 
@@ -20,6 +21,26 @@ export function isAccountAuthenticationLocked(user: {
   return Boolean(
     user?.lockedUntil && new Date(user.lockedUntil).getTime() > Date.now(),
   );
+}
+
+/** يجلب حالة كلمة المرور والقفل الطازجة من القاعدة (يعيد null عند عدم توفّر اتصال القاعدة في اختبارات الوحدة). */
+export async function loadAccountPasswordAuthState(userId: number): Promise<{
+  id: number;
+  passwordHash: string | null;
+  lockedUntil: Date | null;
+} | null> {
+  const db = getDb();
+  if (!db) return null;
+  const rows = await db
+    .select({
+      id: users.id,
+      passwordHash: users.passwordHash,
+      lockedUntil: users.lockedUntil,
+    })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return rows[0] ?? null;
 }
 
 /** يسجّل إخفاقاً واحداً بصورة ذرّية. عطل كتابة القفل لا يحجب رسالة التحقق الأصلية. */

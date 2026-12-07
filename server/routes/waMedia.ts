@@ -28,7 +28,6 @@ const INLINE_ALLOWED_MIME = new Set([
   "image/png",
   "image/webp",
   "image/gif",
-  "application/pdf",
   "audio/ogg",
   "audio/mpeg",
   "audio/mp4",
@@ -40,7 +39,10 @@ const INLINE_ALLOWED_MIME = new Set([
 
 /** دالة نقية: تقرّر ترويستي الاستجابة من نوع الوسائط الخام — مُصدَّرة للاختبار المباشر. */
 export function resolveMediaHeaders(mimeType: string): { contentType: string; disposition: "inline" | "attachment" } {
-  if (INLINE_ALLOWED_MIME.has(mimeType)) return { contentType: mimeType, disposition: "inline" };
+  const normalized = mimeType.trim().toLowerCase();
+  if (INLINE_ALLOWED_MIME.has(normalized)) return { contentType: normalized, disposition: "inline" };
+  // مستندات PDF القادمة من أطراف خارجية عبر واتساب تُنزَّل كمرفق دائماً (EDGE-06) لمنع عرضها inline على أصل ERP.
+  if (normalized === "application/pdf") return { contentType: "application/pdf", disposition: "attachment" };
   return { contentType: "application/octet-stream", disposition: "attachment" };
 }
 
@@ -77,19 +79,25 @@ export function waMediaRouter(): Router {
     try {
       const media = await getMediaForServing(messageId);
       if (!media) return res.status(404).end();
-      // عزل الفرع: غير المرتفع (كاشير/مندوب…) يقرأ وسائط فرعه فقط. 404 (لا 403) كي لا يكشف وجود
-      // الوسائط في فرع آخر — مطابقٌ لـassertConversationBranch في conversationRouter.
-      if (!elevated && media.branchId != null && Number(authUser.branchId) !== media.branchId) {
+      // عزل الفرع (Fail-closed — EDGE-06): غير المرتفع لا يقرأ وسائط فرع آخر أو محادثة بلا فرع مسند.
+      if (
+        !elevated &&
+        (authUser.branchId == null ||
+          media.branchId == null ||
+          Number(authUser.branchId) !== media.branchId)
+      ) {
         return res.status(404).end();
       }
       const bytes = Buffer.from(media.bytesBase64, "base64");
       const { contentType, disposition } = resolveMediaHeaders(media.mimeType);
       res.setHeader("Content-Type", contentType);
-      // الوسائط ليست مستنداً موثوقاً: نمنع أيّ محاولة تفسيرٍ كـHTML مهما كان المحتوى (نمط imageRoute.ts).
+      // الوسائط ليست مستنداً موثوقاً: نمنع أيّ محاولة تفسيرٍ كـHTML أو تنفيذٍ نشط مهما كان المحتوى.
       res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
       if (disposition === "attachment") {
         // اسمٌ ثابتٌ آمن — لا مدخلات خارجية (اسم ملف واتساب الأصلي) داخل الترويسة.
-        res.setHeader("Content-Disposition", `attachment; filename="media-${messageId}"`);
+        const ext = contentType === "application/pdf" ? ".pdf" : "";
+        res.setHeader("Content-Disposition", `attachment; filename="media-${messageId}${ext}"`);
       }
       // منع تخزين وسائط محادثات العملاء في كاش المتصفح المشترك بعد تسجيل الخروج.
       res.setHeader("Cache-Control", "private, no-store");

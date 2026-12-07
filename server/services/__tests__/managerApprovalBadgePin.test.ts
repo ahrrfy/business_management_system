@@ -282,7 +282,7 @@ describe("اعتماد المدير الشامل — باركود الشارة،
       ).rejects.toThrow(/غير صحيح/);
     });
 
-    it("يوضّح الخطأ إذا كان حساب المدير غير معيّن له رمز PIN بعد", async () => {
+    it("يعيد رسالة موحّدة إذا كان حساب المدير غير معيّن له رمز PIN (إغلاق oracle)", async () => {
       const cashier = await userById(2);
       const caller = appRouter.createCaller(makeCtx(cashier));
 
@@ -295,7 +295,7 @@ describe("اعتماد المدير الشامل — باركود الشارة،
           },
           branchId: 1,
         }),
-      ).rejects.toThrow(/لم يتم تعيين رمز PIN/);
+      ).rejects.toThrow(/رمز PIN للمدير غير صحيح/);
     });
   });
 

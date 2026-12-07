@@ -375,14 +375,24 @@ export const printPosRouter = router({
       });
     }),
 
-  /** جلب فاتورة برقمها أو بالباركود للبحث أو التسليم/التعديل السريع. */
+  /** جلب فاتورة برقمها أو بالباركود للبحث أو التسليم/التعديل السريع (محصور بورديات خدمات الطباعة). */
   getSaleByNumber: posCashierProcedure
     .input(z.object({ orderNumber: z.string().trim().min(1) }))
     .query(async ({ input, ctx }) => {
       const db = getDb();
       if (!db) return null;
-      const elevated = ctx.user.role === "admin";
-      const branchId = elevated ? null : ctx.user.branchId != null ? Number(ctx.user.branchId) : null;
+      const elevated = ctx.user.role === "admin" || ctx.user.isOwner === true;
+      if (!elevated && ctx.user.branchId == null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: appErrorMessage({
+            what: "تعذّر جلب فاتورة خدمات الطباعة",
+            why: "حسابك غير مرتبط بفرع مُسنَد",
+            doThis: "راجع الإدارة لإسناد فرع لحسابك ثم أعد المحاولة",
+          }),
+        });
+      }
+      const branchId = elevated ? null : Number(ctx.user.branchId);
       const raw = input.orderNumber.trim();
       const stripped = raw.replace(/^INV-/i, "");
       const isNumeric = /^\d+$/.test(raw);
@@ -407,9 +417,11 @@ export const printPosRouter = router({
           customerPhone: sql<string | null>`COALESCE(${customers.phone}, ${customers.whatsapp})`,
         })
         .from(invoices)
+        .innerJoin(shifts, eq(invoices.shiftId, shifts.id))
         .leftJoin(customers, eq(invoices.customerId, customers.id))
         .where(
           and(
+            eq(shifts.shiftType, "PRINT_SERVICES"),
             branchId != null ? eq(invoices.branchId, branchId) : sql`1=1`,
             or(
               eq(invoices.invoiceNumber, raw),

@@ -597,16 +597,27 @@ export const reportViewerProcedure = auditedProcedure
         },
       });
     }
+    if (ctx.user.branchId == null) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: appErrorMessage({
+          what: "تعذّر عرض التقارير",
+          why: "حسابك غير مرتبط بفرع مُسنَد",
+          doThis: "راجع الإدارة لإسناد فرع لحسابك ثم أعد المحاولة",
+        }),
+      });
+    }
+    const userBranchId = Number(ctx.user.branchId);
     const raw = (await getRawInput()) as { branchId?: number | string | null } | undefined;
     const requestedBranch = raw?.branchId;
-    if (requestedBranch != null && Number(requestedBranch) !== Number(ctx.user.branchId)) {
+    if (requestedBranch != null && Number(requestedBranch) !== userBranchId) {
       throw new TRPCError({ code: "FORBIDDEN", message: "لا يمكن قراءة بيانات فرع آخر" });
     }
     return next({
       ctx: {
         ...ctx,
         canCrossBranches: false,
-        scopedBranchId: ctx.user.branchId != null ? Number(ctx.user.branchId) : undefined,
+        scopedBranchId: userBranchId,
       },
     });
   });
@@ -773,7 +784,7 @@ export const returnsProcedure = auditedProcedure
     t.middleware(async ({ ctx, next, path }) => {
       if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: UNAUTHED_ERR_MSG });
       if (canonicalOperationAllowed(ctx.user, path)) {
-        assertTwoFactorEnrolled(ctx.user, path);
+        assertSessionSecurityReady(ctx.user, path);
         return next({ ctx: { ...ctx, user: ctx.user } });
       }
       if (!returnOperationsAllowed(ctx.user)) {
@@ -833,7 +844,7 @@ export const returnsProcedure = auditedProcedure
           });
         }
       }
-      assertTwoFactorEnrolled(ctx.user, path);
+      assertSessionSecurityReady(ctx.user, path);
       return next({ ctx: { ...ctx, user: ctx.user } });
     }),
   )
