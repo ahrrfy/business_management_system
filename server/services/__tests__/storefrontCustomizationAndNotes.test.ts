@@ -1133,9 +1133,16 @@ describe("Storefront Wave 2 — Customizer Asset Upload, Staff Image Gate, custo
           dataBase64: VALID_PNG_BASE64,
         }),
       ]);
-      expect(firstOutcome.status).toBe("rejected");
-      expect(secondOutcome.status).toBe("fulfilled");
-      const succeededAsset = (secondOutcome as PromiseFulfilledResult<{ assetKey: string }>).value;
+      const outcomes = [firstOutcome, secondOutcome];
+      const rejectedOutcomes = outcomes.filter((o) => o.status === "rejected");
+      const fulfilledOutcomes = outcomes.filter((o) => o.status === "fulfilled");
+      expect(rejectedOutcomes).toHaveLength(1);
+      expect(fulfilledOutcomes).toHaveLength(1);
+      const fulfilled = fulfilledOutcomes[0];
+      if (!fulfilled || fulfilled.status !== "fulfilled") {
+        throw new Error("Expected one fulfilled concurrent customization upload");
+      }
+      const succeededAsset = fulfilled.value;
 
       const quote = await quoteOnlineOrder({
         governorate: "baghdad",
