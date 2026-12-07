@@ -159,6 +159,35 @@ export function buildDbPoolOptions(
   };
 }
 
+export function applyConnectionStatementTimeout(
+  conn: unknown,
+  statementTimeoutMs: number,
+): void {
+  if (statementTimeoutMs <= 0) return;
+  try {
+    const rawConn = conn as {
+      query?: (sql: string, cb?: (err: unknown) => void) => unknown;
+    };
+    if (typeof rawConn?.query !== "function") return;
+    // mysql2/promise emits callback PoolConnection instances on pool.on("connection");
+    // rawConn.query(..., cb) returns a mysql2 Query object (NOT a Promise) whose
+    // .then()/.catch() deliberately throws. Handle errors strictly via the callback.
+    rawConn.query(
+      `SET SESSION max_execution_time = ${statementTimeoutMs}`,
+      (err: unknown) => {
+        if (err) {
+          logger.warn(
+            { err, statementTimeoutMs },
+            "db.set_statement_timeout_failed",
+          );
+        }
+      },
+    );
+  } catch (err) {
+    logger.warn({ err, statementTimeoutMs }, "db.set_statement_timeout_failed");
+  }
+}
+
 function createDb(url: string) {
   if (process.env.WEB_RUNTIME_MODE === "split") validateDbConnectionBudget();
   const { connectionLimit } = dbPoolPolicy();
@@ -166,31 +195,7 @@ function createDb(url: string) {
   const pool = mysql.createPool(buildDbPoolOptions(url, connectionLimit));
   if (statementTimeoutMs > 0) {
     pool.on("connection", (conn) => {
-      const rawConn = conn as unknown as {
-        query: (sql: string, cb?: (err: unknown) => void) => unknown;
-      };
-      const maybePromise = rawConn.query(
-        `SET SESSION max_execution_time = ${statementTimeoutMs}`,
-        (err: unknown) => {
-          if (err) {
-            logger.warn(
-              { err, statementTimeoutMs },
-              "db.set_statement_timeout_failed",
-            );
-          }
-        },
-      );
-      if (
-        maybePromise &&
-        typeof (maybePromise as Promise<unknown>).catch === "function"
-      ) {
-        void (maybePromise as Promise<unknown>).catch((err: unknown) => {
-          logger.warn(
-            { err, statementTimeoutMs },
-            "db.set_statement_timeout_failed",
-          );
-        });
-      }
+      applyConnectionStatementTimeout(conn, statementTimeoutMs);
     });
   }
   return { pool, db: drizzle(pool, { schema, mode: "default" }) };
