@@ -2407,11 +2407,12 @@ export function evaluateDeployCiCheckRuns(headCheckRuns) {
   };
 }
 
-async function fetchWorkflowSuiteProvenanceBySha(sha, headers) {
+async function fetchWorkflowRunsBySha(sha, headers, fetchImpl = fetch) {
+  const workflowRuns = [];
   const suiteMap = new Map();
   let page = 1;
   while (page <= 5) {
-    const response = await fetch(
+    const response = await fetchImpl(
       `https://api.github.com/repos/ahrrfy/business_management_system/actions/runs?head_sha=${encodeURIComponent(sha)}&per_page=100&page=${page}`,
       {
         headers,
@@ -2424,10 +2425,11 @@ async function fetchWorkflowSuiteProvenanceBySha(sha, headers) {
       );
     }
     const payload = await response.json();
-    const workflowRuns = Array.isArray(payload?.workflow_runs)
+    const batch = Array.isArray(payload?.workflow_runs)
       ? payload.workflow_runs
       : [];
-    for (const wfRun of workflowRuns) {
+    for (const wfRun of batch) {
+      workflowRuns.push(wfRun);
       if (wfRun?.check_suite_id != null) {
         suiteMap.set(Number(wfRun.check_suite_id), {
           event: String(wfRun.event ?? "").trim(),
@@ -2437,51 +2439,123 @@ async function fetchWorkflowSuiteProvenanceBySha(sha, headers) {
       }
     }
     const totalCount = Number(payload?.total_count ?? workflowRuns.length);
-    if (workflowRuns.length < 100 || page * 100 >= totalCount) {
+    if (batch.length < 100 || workflowRuns.length >= totalCount) {
       break;
     }
     page += 1;
   }
-  return suiteMap;
+  return { workflowRuns, suiteMap };
 }
 
-async function fetchCommitCheckRuns(sha, { env = process.env } = {}) {
+async function fetchWorkflowRunJobsFallback(
+  sha,
+  workflowRuns,
+  headers,
+  fetchImpl = fetch,
+) {
+  const collected = [];
+  for (const wfRun of workflowRuns) {
+    const runId = wfRun?.id;
+    if (runId == null) continue;
+    let page = 1;
+    while (page <= 5) {
+      const response = await fetchImpl(
+        `https://api.github.com/repos/ahrrfy/business_management_system/actions/runs/${encodeURIComponent(String(runId))}/jobs?per_page=100&page=${page}`,
+        {
+          headers,
+          signal: AbortSignal.timeout(15_000),
+        },
+      );
+      if (!response.ok) {
+        throw new Error(`DEPLOY_CI_JOBS_FETCH_FAILED:${response.status}`);
+      }
+      const payload = await response.json();
+      const jobs = Array.isArray(payload?.jobs) ? payload.jobs : [];
+      for (const job of jobs) {
+        collected.push({
+          id: job?.id,
+          name: job?.name,
+          status: job?.status,
+          conclusion: job?.conclusion ?? null,
+          head_sha: job?.head_sha ?? wfRun?.head_sha ?? sha,
+          started_at: job?.started_at ?? null,
+          completed_at: job?.completed_at ?? null,
+          check_suite:
+            wfRun?.check_suite_id != null
+              ? {
+                  id: Number(wfRun.check_suite_id),
+                  event: String(wfRun.event ?? "").trim(),
+                  head_branch: String(wfRun.head_branch ?? "").trim(),
+                }
+              : undefined,
+          event: String(wfRun.event ?? "").trim(),
+          head_branch: String(wfRun.head_branch ?? "").trim(),
+          workflow_name: String(wfRun.name ?? "").trim(),
+        });
+      }
+      const totalCount = Number(payload?.total_count ?? jobs.length);
+      if (jobs.length < 100 || page * 100 >= totalCount) {
+        break;
+      }
+      page += 1;
+    }
+  }
+  return collected;
+}
+
+export async function fetchCommitCheckRuns(
+  sha,
+  { env = process.env, fetchImpl = fetch } = {},
+) {
   const token = String(env?.GITHUB_TOKEN || env?.GH_TOKEN || "").trim();
   const headers = {
     Accept: "application/vnd.github+json",
     "User-Agent": "alroya-erp-safe-deploy-gate",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(token
+      ? {
+          Authorization: `Bearer ${token}`,
+          "X-GitHub-Api-Version": "2022-11-28",
+        }
+      : {}),
   };
-  const [suiteMap, allRuns] = await Promise.all([
-    fetchWorkflowSuiteProvenanceBySha(sha, headers),
-    (async () => {
-      const collected = [];
-      let page = 1;
-      while (page <= 10) {
-        const response = await fetch(
-          `https://api.github.com/repos/ahrrfy/business_management_system/commits/${encodeURIComponent(sha)}/check-runs?per_page=100&page=${page}`,
-          {
-            headers,
-            signal: AbortSignal.timeout(15_000),
-          },
-        );
-        if (!response.ok) {
-          throw new Error(`DEPLOY_CI_STATUS_FETCH_FAILED:${response.status}`);
-        }
-        const payload = await response.json();
-        const runs = Array.isArray(payload?.check_runs)
-          ? payload.check_runs
-          : [];
-        collected.push(...runs);
-        const totalCount = Number(payload?.total_count ?? collected.length);
-        if (runs.length < 100 || collected.length >= totalCount) {
-          break;
-        }
-        page += 1;
-      }
-      return collected;
-    })(),
-  ]);
+  const { workflowRuns, suiteMap } = await fetchWorkflowRunsBySha(
+    sha,
+    headers,
+    fetchImpl,
+  );
+  const allRuns = [];
+  let checkRunsForbidden = false;
+  let page = 1;
+  while (page <= 10) {
+    const response = await fetchImpl(
+      `https://api.github.com/repos/ahrrfy/business_management_system/commits/${encodeURIComponent(sha)}/check-runs?per_page=100&page=${page}`,
+      {
+        headers,
+        signal: AbortSignal.timeout(15_000),
+      },
+    );
+    if (response.status === 403 && page === 1 && token) {
+      checkRunsForbidden = true;
+      break;
+    }
+    if (!response.ok) {
+      throw new Error(`DEPLOY_CI_STATUS_FETCH_FAILED:${response.status}`);
+    }
+    const payload = await response.json();
+    const runs = Array.isArray(payload?.check_runs)
+      ? payload.check_runs
+      : [];
+    allRuns.push(...runs);
+    const totalCount = Number(payload?.total_count ?? allRuns.length);
+    if (runs.length < 100 || allRuns.length >= totalCount) {
+      break;
+    }
+    page += 1;
+  }
+
+  if (checkRunsForbidden) {
+    return fetchWorkflowRunJobsFallback(sha, workflowRuns, headers, fetchImpl);
+  }
 
   return allRuns.map((run) => {
     const suiteId = Number(run?.check_suite?.id ?? NaN);
