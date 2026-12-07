@@ -265,6 +265,7 @@ async function startServer() {
   app.use(
     helmet({
       crossOriginEmbedderPolicy: false,
+      frameguard: { action: "deny" },
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
@@ -577,7 +578,8 @@ async function startServer() {
       standardHeaders: "draft-7",
       legacyHeaders: false,
       skip: (req) => !req.path.includes("auth.login"),
-      skipSuccessfulRequests: true,
+      // لا نفعّل skipSuccessfulRequests هنا لأن دفعات tRPC (?batch=1) المختلطة قد تعيد HTTP 207 (<400) فتُعفى من العدّ (EDGE-03).
+      skipSuccessfulRequests: false,
       handler: rateLimitHandler(
         "محاولات دخول كثيرة، انتظر ١٥ دقيقة ثم أعد المحاولة.",
       ),

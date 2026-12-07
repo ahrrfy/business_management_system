@@ -71,21 +71,52 @@ export function workflowEventDocument(snapshot: WorkflowDocumentSnapshot): Print
   };
 }
 
+function sanitizeCssText(css: string): string {
+  return css
+    .replace(/@import\b[^;{}]*(?:;|$)/gi, "")
+    .replace(/expression\s*\(/gi, "blocked(")
+    .replace(/url\s*\(\s*(['"]?)\s*(?:javascript|vbscript|data:(?!image\/(?:png|jpe?g|webp|gif);base64,)|https?:|\/\/)/gi, "url($1about:invalid#")
+    .replace(/-moz-binding\s*:/gi, "blocked:")
+    .replace(/behavior\s*:/gi, "blocked:");
+}
+
 function sanitizePrintPackDocument(doc: Document): void {
+  // حذف العناصر النشطة أو الحاملة لمحتوى غير مُفحوص بـ querySelectorAll (مثل <template>) أو القادرة على التحميل الخارجي.
   doc
-    .querySelectorAll("script, iframe, object, embed, base, meta[http-equiv], link[rel='import']")
+    .querySelectorAll(
+      "script, iframe, object, embed, base, meta, link, template, form, noscript, foreignObject, animate, set",
+    )
     .forEach((node) => node.remove());
+  // إزالة <style> من الجسم وتعقيم <style> في <head> فقط لمنع حقن CSS/التسريب عبر @import أو url().
+  doc.body?.querySelectorAll("style").forEach((node) => node.remove());
+  doc.head?.querySelectorAll("style").forEach((styleEl) => {
+    styleEl.textContent = sanitizeCssText(styleEl.textContent ?? "");
+  });
   doc.querySelectorAll("*").forEach((el) => {
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase();
-      const val = attr.value.trim();
-      if (name.startsWith("on")) {
+      // إزالة محارف التحكم ASCII C0 والمسافات قبل فحص المخطط (تجاوز trim() في EDGE-07).
+      const normalizedVal = attr.value.replace(/[\u0000-\u0020]+/g, "");
+      if (
+        name.startsWith("on") ||
+        name === "srcdoc" ||
+        name === "action" ||
+        name === "formaction" ||
+        name === "poster" ||
+        name === "background"
+      ) {
         el.removeAttribute(attr.name);
         continue;
       }
+      if (name === "style") {
+        el.setAttribute(attr.name, sanitizeCssText(attr.value));
+        continue;
+      }
       if (
-        (name === "src" || name === "href" || name === "xlink:href" || name === "formaction") &&
-        /^(?:javascript|vbscript|data:(?!image\/(?:png|jpe?g|webp|gif);base64,))/i.test(val)
+        (name === "src" || name === "href" || name === "xlink:href") &&
+        /^(?:javascript|vbscript|data:(?!image\/(?:png|jpe?g|webp|gif);base64,))/i.test(
+          normalizedVal,
+        )
       ) {
         el.removeAttribute(attr.name);
       }

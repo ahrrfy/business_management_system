@@ -1,5 +1,5 @@
 import type { Request } from "express";
-import { SignJWT, jwtVerify } from "jose";
+import { SignJWT } from "jose";
 import {
   createHash,
   createPublicKey,
@@ -7,6 +7,7 @@ import {
   verify as verifySignature,
   type KeyObject,
 } from "node:crypto";
+import { getJwtSigningMaterial, verifyDomainJwt } from "./jwtKeys";
 
 export const NATIVE_CLIENT_ID = "android-native";
 export const NATIVE_CLIENT_VERSION = "2";
@@ -61,11 +62,11 @@ export class NativeDeviceProofError extends Error {
   }
 }
 
-function getSecret(): Uint8Array {
-  const secret = process.env.JWT_SECRET;
-  if (!secret)
-    throw new Error("JWT_SECRET is required for native device proof");
-  return new TextEncoder().encode(secret);
+function getSigningMaterial() {
+  return getJwtSigningMaterial(
+    "native-device-challenge",
+    "JWT_SECRET is required for native device proof",
+  );
 }
 
 function header(
@@ -183,31 +184,37 @@ export async function issueNativeDeviceChallenge(
 ): Promise<NativeDeviceChallenge> {
   const issuedAt = Math.floor(nowMs / 1000);
   const expiresAt = Math.floor((nowMs + NATIVE_CHALLENGE_TTL_MS) / 1000);
+  const { key, kid } = getSigningMaterial();
   const ticket = await new SignJWT({
     purpose: "native-device-register",
     version: NATIVE_PROOF_VERSION,
     nonce: randomBytes(32).toString("base64url"),
   })
-    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT", kid })
     .setIssuer(CHALLENGE_ISSUER)
     .setAudience(CHALLENGE_AUDIENCE)
     .setIssuedAt(issuedAt)
     .setNotBefore(issuedAt)
     .setExpirationTime(expiresAt)
     .setJti(randomBytes(16).toString("base64url"))
-    .sign(getSecret());
+    .sign(key);
   return { ticket, expiresAt };
 }
 
 async function verifyChallenge(ticket: string, nowMs: number): Promise<void> {
   try {
-    const { payload } = await jwtVerify(ticket, getSecret(), {
-      algorithms: ["HS256"],
-      issuer: CHALLENGE_ISSUER,
-      audience: CHALLENGE_AUDIENCE,
-      currentDate: new Date(nowMs),
-      clockTolerance: 5,
-    });
+    const { payload } = await verifyDomainJwt(
+      ticket,
+      "native-device-challenge",
+      {
+        algorithms: ["HS256"],
+        issuer: CHALLENGE_ISSUER,
+        audience: CHALLENGE_AUDIENCE,
+        currentDate: new Date(nowMs),
+        clockTolerance: 5,
+      },
+      "JWT_SECRET is required for native device proof",
+    );
     if (
       payload.purpose !== "native-device-register" ||
       payload.version !== NATIVE_PROOF_VERSION

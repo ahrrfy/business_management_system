@@ -24,6 +24,7 @@ const FORBIDDEN_PDF_ACTIVE_NAMES = new Set([
   "javascript",
   "js",
   "launch",
+  "objstm",
   "openaction",
   "richmedia",
   "xfa",
@@ -221,6 +222,40 @@ function assertDocx(bytes: Buffer): void {
     contentTypes.includes("vbaproject")
   ) {
     return badCv("يسمح بمستند DOCX عادي فقط، بلا DOCM أو ماكرو");
+  }
+
+  // فحص ملفات العلاقات *.rels لصدّ حقن القوالب الخارجية (TargetMode="External" / attachedTemplate — EDGE-10).
+  const relsEntries = Array.from(entries.values()).filter((entry) =>
+    entry.name.toLowerCase().endsWith(".rels"),
+  );
+  if (relsEntries.length > 64) {
+    return badCv("بنية علاقات DOCX غير مدعومة");
+  }
+  const relTagRe = /<Relationship\b[^>]*>/gi;
+  const attrRe = /\b([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  const ALLOWED_EXTERNAL_REL_TYPES = new Set([
+    "http://schemas.openxmlformats.org/officedocument/2006/relationships/hyperlink",
+  ]);
+  for (const relEntry of relsEntries) {
+    const relXml = readZipEntry(bytes, relEntry, 128 * 1024).toString("utf8");
+    let tagMatch: RegExpExecArray | null;
+    while ((tagMatch = relTagRe.exec(relXml)) !== null) {
+      const attrs = new Map<string, string>();
+      let attrMatch: RegExpExecArray | null;
+      attrRe.lastIndex = 0;
+      while ((attrMatch = attrRe.exec(tagMatch[0])) !== null) {
+        attrs.set(attrMatch[1]!.toLowerCase(), (attrMatch[2] ?? attrMatch[3] ?? "").trim());
+      }
+      if (attrs.get("targetmode")?.toLowerCase() !== "external") continue;
+      const relType = (attrs.get("type") ?? "").toLowerCase();
+      const target = attrs.get("target") ?? "";
+      const isSafeHyperlink =
+        ALLOWED_EXTERNAL_REL_TYPES.has(relType) &&
+        /^(?:https?:\/\/|mailto:)/i.test(target);
+      if (!isSafeHyperlink) {
+        return badCv("ملف DOCX يحتوي على مراجع أو قوالب خارجية غير مسموحة");
+      }
+    }
   }
 }
 

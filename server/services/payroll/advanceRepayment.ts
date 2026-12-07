@@ -466,6 +466,7 @@ export async function createAdvanceRepaymentRequest(input: CreateAdvanceRepaymen
       }
       effectiveBranchId = Number(empRow.branchId);
     }
+    await assertActiveMaker(tx, actor, effectiveBranchId);
     const resolvedInput = {
       ...input,
       branchId: effectiveBranchId,

@@ -40,15 +40,31 @@ import { adminProcedure, middleware, publicProcedure, requireAtomicPermission, r
  * حيث يجب أن يُرسل العميل branchId صراحةً.
  * إن وُجد كوكي جهاز لكنّه فشل في التحقق (ملغى/مُدوَّر/فرع معطّل) ⇒ يُرفض فوراً بـUNAUTHORIZED لمنع الالتفاف.
  */
+const KIOSK_PUBLIC_BANNER_LIMIT = 100;
+
 const kioskRead = middleware(async ({ ctx, next }) => {
   if (ctx.user) {
-    return next({ ctx: { ...ctx, deviceBranchId: null as number | null } });
+    const canCross = ctx.user.role === "admin" || ctx.user.isOwner === true;
+    const lockedBranch = !canCross && ctx.user.branchId != null ? Number(ctx.user.branchId) : null;
+    return next({
+      ctx: {
+        ...ctx,
+        deviceBranchId: lockedBranch as number | null,
+        isPublicFallback: false,
+      },
+    });
   }
   const cookies = parseCookie(ctx.req.headers.cookie ?? "");
   const hasKioskCookie = Boolean(cookies[KIOSK_COOKIE_NAME]);
   const device = await resolveKioskDevice(ctx.req);
   if (device) {
-    return next({ ctx: { ...ctx, deviceBranchId: device.branchId as number | null } });
+    return next({
+      ctx: {
+        ...ctx,
+        deviceBranchId: device.branchId as number | null,
+        isPublicFallback: false,
+      },
+    });
   }
   if (hasKioskCookie) {
     throw new TRPCError({
@@ -60,8 +76,14 @@ const kioskRead = middleware(async ({ ctx, next }) => {
       }),
     });
   }
-  // وصول عام (قارئ الأسعار بلا دخول) — branchId من المدخل إلزامي
-  return next({ ctx: { ...ctx, deviceBranchId: null as number | null } });
+  // وصول عام (قارئ الأسعار بلا دخول) — يُقيَّد بمنتجات المتجر العامة (showInStore=true) وسقف صارم.
+  return next({
+    ctx: {
+      ...ctx,
+      deviceBranchId: null as number | null,
+      isPublicFallback: true,
+    },
+  });
 });
 const kioskReadProcedure = publicProcedure.use(kioskRead);
 
@@ -88,15 +110,28 @@ export const kioskRouter = router({
       .orderBy(asc(branches.id));
   }),
 
-  /** منتجات البنر المتوفّرة في الفرع (كامل الكتالوج — بلا سقف). */
+  /** منتجات البنر المتوفّرة في الفرع (للوصول العام بدون جهاز مقترن: showInStore=true وسقف 100 منتج). */
   banner: kioskReadProcedure
     .input(z.object({ branchId: z.number().int().positive().optional() }))
-    .query(({ input, ctx }) => kioskBanner(effectiveBranchId(ctx.deviceBranchId, input.branchId))),
+    .query(({ input, ctx }) =>
+      kioskBanner(
+        effectiveBranchId(ctx.deviceBranchId, input.branchId),
+        ctx.isPublicFallback
+          ? { publicOnly: true, limit: KIOSK_PUBLIC_BANNER_LIMIT }
+          : undefined,
+      ),
+    ),
 
-  /** بحث سعر بالباركود (المسح). يعيد null إن لم يُعرَف الباركود. */
+  /** بحث سعر بالباركود (المسح). يعيد null إن لم يُعرَف الباركود (الوصول العام يقتصر على showInStore=true). */
   lookup: kioskReadProcedure
     .input(z.object({ branchId: z.number().int().positive().optional(), barcode: barcodeString }))
-    .query(({ input, ctx }) => kioskLookup(input.barcode, effectiveBranchId(ctx.deviceBranchId, input.branchId))),
+    .query(({ input, ctx }) =>
+      kioskLookup(
+        input.barcode,
+        effectiveBranchId(ctx.deviceBranchId, input.branchId),
+        ctx.isPublicFallback ? { publicOnly: true } : undefined,
+      ),
+    ),
 
   /** البنرات الإعلانية والترويجية الفعّالة لشاشة الكشك. */
   promotions: kioskReadProcedure

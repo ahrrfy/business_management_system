@@ -59,7 +59,7 @@ import {
 } from "../trpc";
 import { verifyManagerApproval } from "./saleRouter";
 
-/** نفس حارس IDOR في catalogRouter: غير المرتفعين محصورون بفرعهم المُسنَد. */
+/** نفس حارس IDOR في catalogRouter: غير المرتفعين محصورون بفرعهم المُسنَد (fail-closed عند غياب الفرع). */
 function scopeBranch(
   ctx: {
     user: { role: string; branchId?: number | null; isOwner?: boolean | null };
@@ -68,7 +68,10 @@ function scopeBranch(
 ): number {
   const elevated = canCrossBranches(ctx.user);
   if (elevated) return requested;
-  return ctx.user.branchId != null ? Number(ctx.user.branchId) : requested;
+  if (ctx.user.branchId == null) {
+    throwNoAssignedBranchError();
+  }
+  return Number(ctx.user.branchId);
 }
 
 /** عزل الفرع + بناء الفاعل — مرآة `saleRouter.create` حرفياً (منع IDOR). */

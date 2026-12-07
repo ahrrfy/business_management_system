@@ -31,7 +31,9 @@ function readHashToken(): string | null {
 
 function getStoredToken(): string | null {
   try {
-    const val = localStorage.getItem(KIOSK_DEVICE_TOKEN_KEY);
+    // تنظيف أي نسخة قديمة كانت محفوظة في localStorage (EDGE-12)؛ الاعتماد على كوكي HttpOnly بعد الإقران.
+    localStorage.removeItem(KIOSK_DEVICE_TOKEN_KEY);
+    const val = sessionStorage.getItem(KIOSK_DEVICE_TOKEN_KEY);
     return val && val.trim() ? val.trim() : null;
   } catch {
     return null;
@@ -40,13 +42,15 @@ function getStoredToken(): string | null {
 
 function setStoredToken(t: string) {
   try {
-    localStorage.setItem(KIOSK_DEVICE_TOKEN_KEY, t.trim());
+    localStorage.removeItem(KIOSK_DEVICE_TOKEN_KEY);
+    sessionStorage.setItem(KIOSK_DEVICE_TOKEN_KEY, t.trim());
   } catch {/* ignore */}
 }
 
 function clearStoredToken() {
   try {
     localStorage.removeItem(KIOSK_DEVICE_TOKEN_KEY);
+    sessionStorage.removeItem(KIOSK_DEVICE_TOKEN_KEY);
   } catch {/* ignore */}
 }
 
@@ -88,9 +92,9 @@ export default function Kiosk() {
   const login = trpc.kiosk.deviceLogin.useMutation({
     onSuccess: () => {
       setRetryAttempt(0);
-      if (tokenRef.current) {
-        setStoredToken(tokenRef.current);
-      }
+      // بعد إصدار كوكي الجهاز HttpOnly نمسح الرمز الخام من التخزين المتاح لـ JS (EDGE-12).
+      clearStoredToken();
+      tokenRef.current = null;
       stripHash();
       void utils.kiosk.deviceMe.invalidate();
     },

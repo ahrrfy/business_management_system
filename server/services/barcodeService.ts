@@ -42,14 +42,16 @@ import type {
 // -------------------------------------------------------------------
 
 function getSecret(): string {
+  const isDevOrTest =
+    process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
   const s =
-    process.env.BARCODE_SECRET ||
-    (process.env.NODE_ENV !== "production" ? "default_dev_barcode_secret_32_bytes_ok" : undefined);
+    process.env.BARCODE_SECRET?.trim() ||
+    (isDevOrTest ? "default_dev_barcode_secret_32_bytes_ok" : undefined);
   if (!s) throw new Error("BARCODE_SECRET غير مُعيَّن في .env");
   return s;
 }
 
-/** يوقّع قائمة حقول بـ HMAC-SHA256 ويُعيد أول 12 حرفاً hex (للتوافق مع QR المطبوعة سابقاً) أو 32 حرفاً */
+/** يوقّع قائمة حقول بـ HMAC-SHA256 ويُعيد 32 حرفاً hex (128-bit) للإصدارات الجديدة أو 12 حرفاً (48-bit) للتحقق الإرثي. */
 function signHex(fields: string[], hexLength: 12 | 32): string {
   const message = fields.join("|");
   return createHmac("sha256", getSecret())
@@ -59,7 +61,7 @@ function signHex(fields: string[], hexLength: 12 | 32): string {
 }
 
 function sign(fields: string[]): string {
-  return signHex(fields, 12);
+  return signHex(fields, 32);
 }
 
 function verifySignedPayloadFields(fields: string[], receivedSig: string): boolean {
@@ -72,7 +74,7 @@ function verifySignedPayloadFields(fields: string[], receivedSig: string): boole
 }
 
 /**
- * رابط ملصق طلب المتجر: التوقيع يجعل رقم الطلب المتسلسل غير قابل للتخمين أو التزوير.
+ * رابط ملصق طلب المتجر: التوقيع (128-bit HMAC-SHA256) يجعل رقم الطلب المتسلسل غير قابل للتخمين أو التزوير.
  * الرمز يوضع في QR فقط، ولا يحمل بيانات العميل نفسها.
  */
 export function onlineOrderLabelToken(orderNumber: string): string {
@@ -80,9 +82,13 @@ export function onlineOrderLabelToken(orderNumber: string): string {
 }
 
 export function verifyOnlineOrderLabelToken(orderNumber: string, token: string): boolean {
+  const cleanOrder = orderNumber.trim();
   const cleanToken = token.trim().toLowerCase();
-  if (!orderNumber.trim() || !/^[a-f0-9]{12}$/.test(cleanToken)) return false;
-  const expected = Buffer.from(onlineOrderLabelToken(orderNumber), "utf8");
+  if (!cleanOrder || !/^(?:[a-f0-9]{12}|[a-f0-9]{32})$/.test(cleanToken)) return false;
+  const expected = Buffer.from(
+    signHex(["STORE_LABEL", cleanOrder], cleanToken.length === 32 ? 32 : 12),
+    "utf8",
+  );
   const provided = Buffer.from(cleanToken, "utf8");
   return expected.length === provided.length && timingSafeEqual(expected, provided);
 }

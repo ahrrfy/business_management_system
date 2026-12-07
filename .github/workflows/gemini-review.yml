@@ -50,7 +50,7 @@ jobs:
     steps:
       - name: Resolve target pull request metadata
         id: pr
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const prNum = Number(
@@ -81,17 +81,20 @@ jobs:
               context.eventName === "pull_request" ? "auto" : "manual"
             );
 
-      - name: Checkout PR commits (read-only diff inspection)
-        uses: actions/checkout@v7
+      - name: Checkout trusted default branch (never execute untrusted PR scripts)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.pr.outputs.head_sha }}
+          ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Fetch PR base SHA
-        run: git fetch origin "${{ steps.pr.outputs.base_sha }}"
+      - name: Fetch PR base and head SHAs (git objects only, no untrusted checkout)
+        env:
+          BASE_SHA: ${{ steps.pr.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+        run: git fetch --no-tags origin "${BASE_SHA}" "${HEAD_SHA}"
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
 

@@ -364,9 +364,11 @@ async function verifyWhatsAppConnection(phoneNumberId: string | null, accessToke
 /** يَضرب Instagram Graph API بـtoken لِلتَأكّد. */
 async function verifyInstagramConnection(accessToken: string | null): Promise<VerifyResult> {
   if (!accessToken) return { ok: false, message: "accessToken مَطلوب" };
-  const url = `https://graph.facebook.com/v18.0/me?fields=id,name&access_token=${encodeURIComponent(accessToken)}`;
+  // تمرير التوكن في ترويسة Authorization بدل URL query string لمنع تسريبه في السجلات (EDGE-12).
+  const url = "https://graph.facebook.com/v18.0/me?fields=id,name";
   const res = await fetch(url, {
     method: "GET",
+    headers: { Authorization: `Bearer ${accessToken}` },
     redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });

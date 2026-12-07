@@ -11,8 +11,8 @@ describe("resolveMediaHeaders", () => {
     expect(resolveMediaHeaders("image/jpeg")).toEqual({ contentType: "image/jpeg", disposition: "inline" });
   });
 
-  it("يسمح ببقيّة أنواع وسائط واتساب المعروفة كـinline", () => {
-    expect(resolveMediaHeaders("application/pdf")).toEqual({ contentType: "application/pdf", disposition: "inline" });
+  it("يسمح ببقيّة أنواع وسائط واتساب المعروفة كـinline ويفرض attachment على PDF (EDGE-06)", () => {
+    expect(resolveMediaHeaders("application/pdf")).toEqual({ contentType: "application/pdf", disposition: "attachment" });
     expect(resolveMediaHeaders("audio/ogg")).toEqual({ contentType: "audio/ogg", disposition: "inline" });
     expect(resolveMediaHeaders("video/mp4")).toEqual({ contentType: "video/mp4", disposition: "inline" });
   });

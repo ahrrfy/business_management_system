@@ -7,6 +7,7 @@ import { enqueuePostCommit, withTx, type Actor, type MaybeScopedActor } from "./
 import { baghdadToday } from "./businessDay";
 import { canCrossBranches } from "../lib/branchAuthority";
 import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
+import { evictUserRealtimeStreams } from "../realtime";
 import { logAuditTx } from "./auditService";
 import { assertHrBranch, lockHrEmployeeTx, resolveHrActorTx } from "./hr/resourceScope";
 import {
@@ -489,7 +490,10 @@ export async function executeTransferInTx(
         .where(eq(users.id, linkedUserId));
       if (branchChanged) {
         invalidateAuthSessionCache(linkedUserId);
-        enqueuePostCommit(tx, () => invalidateAuthSessionCache(linkedUserId));
+        enqueuePostCommit(tx, () => {
+          invalidateAuthSessionCache(linkedUserId);
+          evictUserRealtimeStreams(linkedUserId);
+        });
       }
     }
   }

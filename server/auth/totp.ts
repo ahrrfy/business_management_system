@@ -3,7 +3,7 @@
  * متوافق مع Google Authenticator وأشباهه: HMAC-SHA1، خطوة ٣٠ ثانية، ٦ أرقام.
  * وحدة خالصة (بلا DB/شبكة) — التخزين والتشفير مسؤولية twoFactorService.
  */
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 
 /** أبجدية base32 (RFC 4648) — تطبيقات Authenticator تتوقّع السرّ بها. */
 const B32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -109,12 +109,10 @@ const RECOVERY_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
 /** رمز استرداد بصيغة XXXXX-XXXXX (~٤٩ بت عشوائية) — يُعرَض مرّة واحدة ثم يُخزَّن مُجزّأً. */
 export function generateRecoveryCode(): string {
-  const bytes = randomBytes(10);
   let out = "";
   for (let i = 0; i < 10; i++) {
-    // rejection-free: 31 قيمة أبجدية من بايت 256 ⇒ انحياز modulo ضئيل (~0.4%) ومقبول
-    // لرمز استرداد ٤٩+ بت؛ التبسيط أولى من قارئ crypto.randomInt في حلقة hot-path نادرة.
-    out += RECOVERY_ALPHABET[bytes[i] % RECOVERY_ALPHABET.length];
+    // rejection-sampled CSPRNG (crypto.randomInt): صفر انحياز modulo مع أبجدية 31 محرفاً.
+    out += RECOVERY_ALPHABET[randomInt(0, RECOVERY_ALPHABET.length)];
     if (i === 4) out += "-";
   }
   return out;

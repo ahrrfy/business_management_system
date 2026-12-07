@@ -233,17 +233,20 @@ export function verifyOfflineCaptureProofServer(
     .createHmac("sha256", captureKeyBuf)
     .update(buildOfflineCaptureProofPreimageV5(fields), "utf8")
     .digest("hex");
-  const expectedProofHexV4 = crypto
-    .createHmac("sha256", captureKeyBuf)
-    .update(buildOfflineCaptureProofPreimageV4(fields), "utf8")
-    .digest("hex");
   const prfA = Buffer.from(providedProofHex.toLowerCase(), "hex");
   const prfV5 = Buffer.from(expectedProofHexV5.toLowerCase(), "hex");
-  const prfV4 = Buffer.from(expectedProofHexV4.toLowerCase(), "hex");
   const matchesV5 =
     prfA.length === prfV5.length && crypto.timingSafeEqual(prfA, prfV5);
-  const matchesV4 =
-    prfA.length === prfV4.length && crypto.timingSafeEqual(prfA, prfV4);
+  let matchesV4 = false;
+  if (!matchesV5 && process.env.ALLOW_LEGACY_OFFLINE_PROOF_V4 === "true") {
+    const expectedProofHexV4 = crypto
+      .createHmac("sha256", captureKeyBuf)
+      .update(buildOfflineCaptureProofPreimageV4(fields), "utf8")
+      .digest("hex");
+    const prfV4 = Buffer.from(expectedProofHexV4.toLowerCase(), "hex");
+    matchesV4 =
+      prfA.length === prfV4.length && crypto.timingSafeEqual(prfA, prfV4);
+  }
   if (!matchesV5 && !matchesV4) {
     return {
       ok: false,

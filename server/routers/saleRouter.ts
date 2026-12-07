@@ -582,10 +582,8 @@ export async function verifyManagerApproval(
       msg =
         "رمز باركود المدير غير صالح (تأكّد من مسح شارة مدير صالحة لهذا الفرع ومفعّلة).";
     } else if (method === "PIN") {
-      msg =
-        failureReason === "no_pin_configured"
-          ? "لم يتم تعيين رمز PIN لهذا المدير بعد — يرجى استخدام كلمة المرور أو تعيين PIN من ملف المستخدم."
-          : "رمز PIN للمدير غير صحيح (تأكّد من اسم المستخدم والرمز المخصص).";
+      // رسالة موحّدة دائماً لإغلاق oracle كشف وجود PIN مُعيَّن من عدمه.
+      msg = "رمز PIN للمدير غير صحيح (تأكّد من اسم المستخدم والرمز المخصص).";
     }
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -616,11 +614,12 @@ export async function verifyManagerApproval(
     });
   }
 
-  // عزل الفرع: admin يَعبر؛ manager يَجب أن يَخدم فرع الفاتورة نفسه.
+  // عزل الفرع: admin/owner يَعبران؛ أي معتمد غير عابر للفروع يَجب أن يَخدم فرع الفاتورة نفسه.
   if (
-    u.role === "manager" &&
+    u.isOwner !== true &&
+    u.role !== "admin" &&
     branchId != null &&
-    Number(u.branchId) !== branchId
+    (u.branchId == null || Number(u.branchId) !== branchId)
   ) {
     await logAudit(ctx as any, {
       action: "sale.creditOverride.fail",

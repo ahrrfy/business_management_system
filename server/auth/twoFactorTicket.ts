@@ -4,15 +4,18 @@
  * auth.twoFactorVerify الذي يُصدر الجلسة الحقيقية عند نجاح الرمز.
  */
 import type { Request } from "express";
-import { SignJWT, jwtVerify } from "jose";
+import { SignJWT } from "jose";
+import {
+  getJwtSigningMaterial,
+  safeEqualUtf8,
+  verifyDomainJwt,
+} from "./jwtKeys";
 import { computeSessionFingerprint } from "./session";
 
 export const TWO_FACTOR_TICKET_TTL_MS = 5 * 60 * 1000;
 
-function getSecret(): Uint8Array {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) throw new Error("JWT_SECRET is required for sessions");
-  return new TextEncoder().encode(secret);
+function getSigningMaterial() {
+  return getJwtSigningMaterial("2fa-ticket", "JWT_SECRET is required for sessions");
 }
 
 export type TwoFactorTicketPayload = {
@@ -39,12 +42,13 @@ export async function signTwoFactorTicket(
     remember: payload.remember,
     fp: computeSessionFingerprint(req),
   };
+  const { key, kid } = getSigningMaterial();
   return new SignJWT(claims)
-    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT", kid })
     .setIssuedAt(nowSec)
     .setNotBefore(nowSec)
     .setExpirationTime(nowSec + Math.floor(TWO_FACTOR_TICKET_TTL_MS / 1000))
-    .sign(getSecret());
+    .sign(key);
 }
 
 /** يعيد الحمولة أو null عند أي فشل (انتهاء/غرض خاطئ/بصمة جهاز مغايرة/توقيع فاسد). */
@@ -54,10 +58,15 @@ export async function verifyTwoFactorTicket(
 ): Promise<TwoFactorTicketPayload | null> {
   if (!ticket) return null;
   try {
-    const { payload } = await jwtVerify(ticket, getSecret(), {
-      algorithms: ["HS256"],
-      clockTolerance: 60,
-    });
+    const { payload } = await verifyDomainJwt(
+      ticket,
+      "2fa-ticket",
+      {
+        algorithms: ["HS256"],
+        clockTolerance: 60,
+      },
+      "JWT_SECRET is required for sessions",
+    );
     if (payload.purpose !== "2fa") return null;
     if (payload.companyId != null) return null;
     if (
@@ -69,7 +78,7 @@ export async function verifyTwoFactorTicket(
     const uid = Number(payload.uid);
     if (!Number.isInteger(uid) || uid <= 0) return null;
     const fp = typeof payload.fp === "string" ? payload.fp : "";
-    if (!fp || fp !== computeSessionFingerprint(req)) return null;
+    if (!fp || !safeEqualUtf8(fp, computeSessionFingerprint(req))) return null;
     const iat = Number(payload.iat);
     if (!Number.isInteger(iat) || iat <= 0) return null;
     return {

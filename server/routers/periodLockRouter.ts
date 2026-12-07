@@ -4,10 +4,18 @@
 import { TRPCError } from "@trpc/server";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
+import { appErrorMessage } from "@shared/errors";
 import { auditLogs, users } from "../../drizzle/schema";
 import { verifyPassword } from "../auth/password";
+import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
 import { retryOnDeadlock } from "../lib/retryDeadlock";
-import { logAuditTx } from "../services/auditService";
+import {
+  clearAccountAuthenticationFailures,
+  isAccountAuthenticationLocked,
+  loadAccountPasswordAuthState,
+  recordAccountAuthenticationFailure,
+} from "../services/accountAuthenticationLockout";
+import { logAudit, logAuditTx } from "../services/auditService";
 import {
   getActiveLock,
   unlockLatestPeriod,
@@ -213,12 +221,33 @@ export const periodLockRouter = router({
       }),
     )
     .mutation(async ({ input, ctx }) => {
-      if (!(await verifyPassword(input.password, ctx.user.passwordHash))) {
+      const fresh = await loadAccountPasswordAuthState(ctx.user.id);
+      const subject = fresh ?? ctx.user;
+      if (isAccountAuthenticationLocked(subject)) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: appErrorMessage({
+            what: "تعذّر فتح الفترة المالية حالياً",
+            why: "تم قفل التحقق مؤقتاً بعد تكرار إدخال كلمة مرور خاطئة",
+            doThis: "انتظر انقضاء مدة القفل المؤقت ثم أعد المحاولة بكلمة المرور الصحيحة",
+          }),
+        });
+      }
+      if (!(await verifyPassword(input.password, subject.passwordHash))) {
+        await recordAccountAuthenticationFailure(ctx.user.id);
+        invalidateAuthSessionCache(ctx.user.id);
+        await logAudit(ctx, {
+          action: "period.unlock_failed",
+          entityType: "financialPeriod",
+          entityId: input.expectedPeriodId,
+          outcome: "FAILURE",
+        });
         throw new TRPCError({
           code: "UNAUTHORIZED",
           message: "كلمة مرور المدير غير صحيحة",
         });
       }
+      await clearAccountAuthenticationFailures(ctx.user.id);
 
       // فتح الفترة وتسجيل مَن فتحها ولماذا ينجحان أو يتراجعان معاً.
       return retryOnDeadlock(() =>

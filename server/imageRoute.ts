@@ -36,8 +36,6 @@ import { hasOperationPolicy, operationDecision } from "@shared/operationPermissi
 import { authenticateExpressRequest } from "./auth/expressAuth";
 import { getSessionContext } from "./auth/session";
 import {
-  normalizeOwnerAuthority,
-  resolveCustomRole,
   type AuthUser,
 } from "./context";
 import { getDb } from "./db";
@@ -953,19 +951,17 @@ export function imageRouter(): Router {
     res.once("close", abortOnEarlyClose);
 
     try {
-      const { user: rawUser } = await getSessionContext(req);
-      if (!rawUser) {
+      const auth = await authenticateExpressRequest(req);
+      if (!auth.ok) {
         preventCachingStoredImageFailure(res);
-        return res.status(401).end();
+        return res.status(auth.status).end();
       }
 
-      const user = rawUser as AuthUser;
+      const user = auth.user;
       if (isStudioTempUser(user)) {
         preventCachingStoredImageFailure(res);
         return res.status(403).end();
       }
-      if (user.isOwner) normalizeOwnerAuthority(user);
-      else await resolveCustomRole(user);
 
       let allowOrderAssets = true;
       let allowQuoteAssets = true;

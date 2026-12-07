@@ -13,9 +13,22 @@
 
 services:
   mysql:
-    image: mysql:8.0
+    # إصدار فرعي صريح بدل الوسم العائم mysql:8.0؛ يمكن تثبيته ببصمة sha256 عبر DB_MYSQL_IMAGE في الإنتاج:
+    # مثال: DB_MYSQL_IMAGE=mysql:8.0.40@sha256:<verified-manifest-digest>
+    image: ${DB_MYSQL_IMAGE:-mysql:8.0.40}
     container_name: ${DB_CONTAINER:-erp-mysql}
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    pids_limit: 256
     environment:
       # لا كلمة مرور افتراضية مَخبوءة: يجب ضبط DB_ROOT_PW (في .env) وإلا يفشل الإقلاع بوضوح
       # بدل تشغيل قاعدة بكلمة مرور معروفة. راجع .env.example.
@@ -38,7 +51,9 @@ services:
         max-size: "10m"
         max-file: "3"
     command:
-      - --default-authentication-plugin=mysql_native_password
+      # الافتراضي caching_sha2_password (SHA-256 مملّح وتكراري) بدل mysql_native_password (SHA-1 المهمل).
+      # يمكن ضبط DB_AUTH_PLUGIN=mysql_native_password مؤقتاً فقط أثناء الترحيل من قواعد قديمة.
+      - --default-authentication-plugin=${DB_AUTH_PLUGIN:-caching_sha2_password}
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
       # 512M للتطوير المحلي؛ الإنتاج يضبط DB_BUFFER_POOL=2G في .env (خادم مشترك — لا نلتهم ذاكرة الغير).

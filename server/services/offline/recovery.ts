@@ -568,7 +568,15 @@ export async function postRecoveryItem(
       );
       invoiceId = payload.invoiceId;
     } else if (item.channel === "PRINT") {
-      const printPayload = payload as unknown as ReplayOfflinePrintSaleInput;
+      const printPayload = payload as unknown as ReplayOfflinePrintSaleInput & {
+        legacyMissingProof?: boolean;
+        quarantineClassification?: string | null;
+        cryptoProofVerifiedAtQuarantine?: boolean;
+      };
+      const allowPriceOverride = canAutoApproveRecoveryPriceOverride(
+        item,
+        printPayload,
+      );
       const printRes = await createPrintSaleInTx(
         tx,
         {
@@ -589,8 +597,8 @@ export async function postRecoveryItem(
             offlineReceiptNumber: printPayload.offlineReceiptNumber,
             deviceId: printPayload.deviceId ?? null,
           },
-          priceOverrideApproved: true,
-          priceApprovedBy: actor.userId,
+          priceOverrideApproved: allowPriceOverride,
+          priceApprovedBy: allowPriceOverride ? actor.userId : null,
         },
         actor,
         OFFLINE_PRINT_REPLAY_CAPABILITY,
@@ -600,7 +608,14 @@ export async function postRecoveryItem(
       const recPayload = payload as unknown as ReplayOfflineReceptionInput & {
         payment?: { amount?: string };
         payments?: Array<{ amount?: string }>;
+        legacyMissingProof?: boolean;
+        quarantineClassification?: string | null;
+        cryptoProofVerifiedAtQuarantine?: boolean;
       };
+      const allowPriceOverride = canAutoApproveRecoveryPriceOverride(
+        item,
+        recPayload,
+      );
       const recPaid =
         recPayload.paidAmount ??
         recPayload.payment?.amount ??
@@ -623,8 +638,8 @@ export async function postRecoveryItem(
           regularSale: recPayload.regularSale ?? null,
           printSale: recPayload.printSale ?? null,
           workOrders: [],
-          priceOverrideApproved: true,
-          priceApprovedBy: actor.userId,
+          priceOverrideApproved: allowPriceOverride,
+          priceApprovedBy: allowPriceOverride ? actor.userId : null,
           offlineCapture: {
             capturedAt: new Date(recPayload.capturedAt),
             offlineReceiptNumber: recPayload.offlineReceiptNumber,
@@ -636,13 +651,21 @@ export async function postRecoveryItem(
       const primary = recRes.regularSale ?? recRes.printSale;
       invoiceId = primary?.invoiceId ?? 0;
     } else {
+      const allowPriceOverride = canAutoApproveRecoveryPriceOverride(
+        item,
+        payload as {
+          legacyMissingProof?: boolean;
+          quarantineClassification?: string | null;
+          cryptoProofVerifiedAtQuarantine?: boolean;
+        },
+      );
       const saleInput = offlineSaleInput(
         {
           ...payload,
           branchId: Number(item.branchId),
           shiftId: targetShiftId,
-          priceOverrideApproved: true,
-          priceApprovedBy: actor.userId,
+          priceOverrideApproved: allowPriceOverride,
+          priceApprovedBy: allowPriceOverride ? actor.userId : null,
         },
         {
           skipCaptureWindow: true,
@@ -659,6 +682,30 @@ export async function postRecoveryItem(
     }
     return complete(invoiceId, targetShiftId, priceOverride);
   });
+}
+
+/**
+ * APP-10: لا يُمنح اعتماد تجاوز السعر تلقائياً عند ترحيل عنصر محتجَز إذا كان سبب الحجر
+ * غياب أو فشل الإثبات التشفيري للالتقاط الأوفلايني.
+ */
+export function canAutoApproveRecoveryPriceOverride(
+  item: { rejectCode?: string | null },
+  payload: {
+    legacyMissingProof?: boolean;
+    quarantineClassification?: string | null;
+    cryptoProofVerifiedAtQuarantine?: boolean;
+  },
+): boolean {
+  if (payload.cryptoProofVerifiedAtQuarantine === true) return true;
+  if (payload.legacyMissingProof === true) return false;
+  if (item.rejectCode === "FORBIDDEN") return false;
+  if (
+    typeof payload.quarantineClassification === "string" &&
+    payload.quarantineClassification.length > 0
+  ) {
+    return false;
+  }
+  return true;
 }
 
 /** إهمال عنصرٍ محتجَز (إيصال فحصٍ/تجربة) — **بسببٍ إلزاميّ وأثرٍ تدقيقيّ**: إسقاط بيعٍ مدفوع قرارٌ يُنسَب. */

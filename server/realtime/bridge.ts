@@ -76,7 +76,7 @@ export class RealtimeBridgeManager {
   private port = REALTIME_BRIDGE_PORT;
   private isConnectedToHub = false;
   private needsResync = false;
-  private workerId = `w_${process.pid}_${Math.random().toString(36).slice(2, 6)}`;
+  private workerId = `w_${process.pid}_${randomUUID().slice(0, 8)}`;
   private pendingOutbound: Array<Record<string, unknown>> = [];
   private static readonly MAX_PENDING_OUTBOUND = 500;
   private expectedWorkerCount: number | null = null;
@@ -132,8 +132,29 @@ export class RealtimeBridgeManager {
             process.env.INTERNAL_PROXY_SECRET?.trim() ||
             process.env.JWT_SECRET?.trim() ||
             "";
+    const forceInMemory = options?.inMemoryOnly ?? false;
+    const multi = options?.isMultiWorker ?? isMultiWorker();
+    const isHub = options?.isHub ?? isBackgroundJobRunner();
+    if (
+      multi &&
+      !forceInMemory &&
+      !rawSecret &&
+      process.env.NODE_ENV !== "test"
+    ) {
+      throw new Error(
+        "REALTIME_BRIDGE_SECRET, INTERNAL_PROXY_SECRET, or JWT_SECRET is required for multi-worker realtime bridge",
+      );
+    }
     this.authKey = rawSecret
-      ? Buffer.from(hkdfSync("sha256", rawSecret, "", "alroya:realtime-bridge:v1", 32))
+      ? Buffer.from(
+          hkdfSync(
+            "sha256",
+            rawSecret,
+            "alroya.realtime.bridge.salt.v1",
+            "alroya:realtime-bridge:v1",
+            32,
+          ),
+        )
       : null;
     this.seenNonces.clear();
     if (options?.workerId) {
@@ -145,9 +166,6 @@ export class RealtimeBridgeManager {
     this.requireSharedBridge = webRuntimeRole() !== "legacy";
     if (this.requireSharedBridge) runtimeWorkerCounts();
 
-    const forceInMemory = options?.inMemoryOnly ?? false;
-    const multi = options?.isMultiWorker ?? isMultiWorker();
-    const isHub = options?.isHub ?? isBackgroundJobRunner();
     if (this.requireSharedBridge && (forceInMemory || !multi || isHub !== isBackgroundJobRunner()))
       throw new Error("Split runtime requires the shared admin hub and process-role bridge membership");
     const expected =

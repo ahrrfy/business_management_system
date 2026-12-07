@@ -75,6 +75,17 @@ client/public/imgly-assets/
 /.recovered-secrets/
 *.jks
 *.keystore
+*.pem
+*.key
+*.p12
+*.pfx
+*.sql.gz
+*.sql.gpg
+google-services.json
+GoogleService-Info.plist
+*service-account*.json
+*service_account*.json
+*firebase-adminsdk*.json
 *.aab
 *.apk
 /twa/

@@ -76,6 +76,17 @@ export const REGISTERED_GUARDS = [
   "check:layer-imports",
 ];
 
+/**
+ * حرّاس أمن سلسلة التوريد المدمجين محلياً (GH-12): تُشغَّل تلقائياً ضمن `run-guards.mjs`
+ * في `pre-commit` بالإضافة إلى `security.yml` دون كسر عدّاد الحرّاس في `package.json`/`ci.yml`.
+ */
+export const BUILTIN_SECURITY_GUARDS = new Map([
+  [
+    "security:zod-boundary",
+    "node scripts/check-zod-security-boundary.mjs --selftest && node scripts/check-zod-security-boundary.mjs",
+  ],
+]);
+
 /** الحرّاس الأثقل حسابياً تبدأ في مقدّمة الطابور لتفادي ذيل الانتظار (LPT Scheduling). */
 const HEAVY_FIRST_PRIORITY = new Map([
   ["check:test-types", 1],
@@ -258,12 +269,13 @@ async function main() {
     ? Math.min(requestedConcurrency, 12)
     : Math.max(2, Math.min(os.cpus().length, 6));
 
-  const queue = orderGuardsForPool(REGISTERED_GUARDS);
+  const allGuards = [...REGISTERED_GUARDS, ...BUILTIN_SECURITY_GUARDS.keys()];
+  const queue = orderGuardsForPool(allGuards);
   const resultsByGuard = new Map();
   const wallStart = Date.now();
 
   console.log(
-    `▶ تشغيل ${REGISTERED_GUARDS.length} حارساً بالتوازي المحكوم (${concurrency} عمّال)…`,
+    `▶ تشغيل ${allGuards.length} حارساً بالتوازي المحكوم (${concurrency} عمّال)…`,
   );
 
   let cursor = 0;
@@ -272,7 +284,8 @@ async function main() {
       const idx = cursor;
       cursor += 1;
       const guardName = queue[idx];
-      const res = await runSingleGuard(guardName, scripts[guardName]);
+      const cmd = scripts[guardName] ?? BUILTIN_SECURITY_GUARDS.get(guardName);
+      const res = await runSingleGuard(guardName, cmd);
       resultsByGuard.set(guardName, res);
     }
   };
@@ -280,7 +293,7 @@ async function main() {
   await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, () => worker()));
 
   const wallSeconds = ((Date.now() - wallStart) / 1000).toFixed(1);
-  const orderedResults = REGISTERED_GUARDS.map((g) => resultsByGuard.get(g)).filter(Boolean);
+  const orderedResults = allGuards.map((g) => resultsByGuard.get(g)).filter(Boolean);
   const failed = orderedResults.filter((r) => !r.ok);
 
   if (failed.length > 0) {

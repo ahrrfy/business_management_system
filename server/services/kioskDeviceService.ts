@@ -252,7 +252,8 @@ export async function resolveKioskDevice(
   // نبض ظهور مُخفَّف (best-effort) — لا يُفشل القراءة إن تعثّر.
   const last = d.lastSeenAt ? new Date(d.lastSeenAt).getTime() : 0;
   if (Date.now() - last > LAST_SEEN_THROTTLE_MS) {
-    const ip = (req.headers["x-forwarded-for"] as string | undefined)?.split(",")[0]?.trim() || req.socket?.remoteAddress || null;
+    // الاعتماد على req.ip المحكوم بسياسة trust proxy بدل ترويسة X-Forwarded-For الخام القابلة للتزوير.
+    const ip = req.ip || req.socket?.remoteAddress || null;
     await db.update(kioskDevices).set({ lastSeenAt: new Date(), lastSeenIp: ip ? ip.slice(0, 64) : null }).where(eq(kioskDevices.id, d.id)).catch(() => {});
   }
 

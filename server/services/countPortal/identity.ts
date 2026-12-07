@@ -3,6 +3,7 @@
 // ملاحظة: قفل تكليفات PIN عند الفشل الجماعي أُزيل (كان DoS تشغيلي). الحماية من التخمين
 // عبر حدّ معدّل IP لـcount.auth في server/index.ts (COUNT_RATE_LIMIT_MAX = 10/15د).
 // lockedUntil يبقى مدعوماً للقفل اليدوي الإداري من إدارة الجرد.
+import { appErrorMessage } from "@shared/errors";
 import { TRPCError } from "@trpc/server";
 import { parse as parseCookie } from "cookie";
 import { and, eq, ne } from "drizzle-orm";
@@ -66,10 +67,17 @@ export async function authenticatePin(
   const session = await findSessionByCode(input.sessionCode);
 
   if (!session || session.status !== "COUNTING") {
-    // توحيد التوقيت مع مسار PIN الفاشل: scrypt على تجزئة وهمية كي لا يكشف زمنُ
-    // الردّ وجودَ الجلسة من عدمه لمن يخمّن رموز الجلسات.
+    // توحيد التوقيت والرمز (UNAUTHORIZED) مع مسار PIN الفاشل كي لا يكشف وجود الجلسة
+    // أو حالتها لمن يخمّن رموز الجلسات.
     if (input.pin) await verifyPassword(input.pin, DUMMY_STORED);
-    throw new TRPCError({ code: "NOT_FOUND", message: SESSION_UNAVAILABLE_MSG });
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: appErrorMessage({
+        what: "تعذّر الدخول إلى جلسة الجرد",
+        why: "بيانات الدخول للجلسة غير صحيحة أو الجلسة غير متاحة حالياً",
+        doThis: "تأكد من رمز الجلسة ورمز الدخول (PIN) أو راجع مسؤول الجرد",
+      }),
+    });
   }
 
   if (input.pin) {
@@ -116,7 +124,14 @@ export async function authenticatePin(
       // فتشلّ يوم الجرد كلّه — DoS تشغيلي. الحماية من التخمين موكولة الآن لحدّ المعدّل على IP
       // (COUNT_RATE_LIMIT_MAX=10/15د في server/index.ts) — لا قفل صفوف جماعي على PIN خاطئ
       // غير منسوب لتكليف بعينه. القفل اليدوي (lockedUntil) يبقى متاحاً لحالات إدارية صريحة.
-      throw new TRPCError({ code: "UNAUTHORIZED", message: "رمز الدخول غير صحيح — حاول مجدداً." });
+      throw new TRPCError({
+        code: "UNAUTHORIZED",
+        message: appErrorMessage({
+          what: "تعذّر الدخول إلى جلسة الجرد",
+          why: "بيانات الدخول للجلسة غير صحيحة أو الجلسة غير متاحة حالياً",
+          doThis: "تأكد من رمز الجلسة ورمز الدخول (PIN) أو راجع مسؤول الجرد",
+        }),
+      });
     }
 
     // نجاح ⇒ صفّر العدّاد والقفل (دون إفشال الدخول إن تعثّر التحديث) وأصدر التوكن.
@@ -170,9 +185,10 @@ export async function resolvePortalIdentity(
 ): Promise<PortalIdentity> {
   const db = requireDb();
   const session = await findSessionByCode(sessionCode);
-  if (!session) throw new TRPCError({ code: "NOT_FOUND", message: SESSION_UNAVAILABLE_MSG });
+  if (!session) throw new TRPCError({ code: "UNAUTHORIZED", message: IDENTITY_EXPIRED_MSG });
 
-  // ١) كوكي بوابة العدّ (وضع PIN) — يجب أن يطابق sid جلسةَ الرابط نفسها.
+  const nowMs = Date.now();
+  // ١) كوكي بوابة العدّ (وضع PIN) — يجب أن يطابق sid جلسةَ الرابط نفسها وأن لا يكون التكليف مقفلاً إدارياً.
   const cookies = parseCookie(ctx.req.headers.cookie ?? "");
   const payload = await verifyCountToken(cookies[COUNT_COOKIE_NAME]);
   if (payload && payload.sid === Number(session.id)) {
@@ -189,6 +205,9 @@ export async function resolvePortalIdentity(
       .limit(1);
     const assignment = rows[0];
     if (assignment) {
+      if (assignment.lockedUntil && new Date(assignment.lockedUntil).getTime() > nowMs) {
+        throw new TRPCError({ code: "UNAUTHORIZED", message: IDENTITY_EXPIRED_MSG });
+      }
       return {
         session,
         assignment,
@@ -215,6 +234,9 @@ export async function resolvePortalIdentity(
       .limit(1);
     const assignment = rows[0];
     if (assignment) {
+      if (assignment.lockedUntil && new Date(assignment.lockedUntil).getTime() > nowMs) {
+        throw new TRPCError({ code: "UNAUTHORIZED", message: IDENTITY_EXPIRED_MSG });
+      }
       return {
         session,
         assignment,

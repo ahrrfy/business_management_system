@@ -14,7 +14,12 @@ id = "GHSA-fc5q-39xc-vjpf"
 ignoreUntil = 2027-02-28
 reason = "picomatch 4.0.7 is currently the latest version on npm with no upstream patch yet; all consumers in this repo are dev/build-time tools (vite, vitest, typescript-eslint, @tailwindcss/vite, vite-plugin-pwa) and no runtime path passes untrusted input to picomatch"
 
+# Reassessed 2026-12-07 (ignoreUntil = 2027-02-28 is 83 days, within the 90-day ceiling):
+# Runtime transitive paths reaching legacy glob@7.2.3 are:
+#   1) archiver@8.0.0 -> archiver-utils@3.0.4 -> glob@7.2.3 (used by productStudioImageExport.ts via ZipArchive stream API only)
+#   2) exceljs@4.4.0 -> archiver@5.3.2 -> archiver-utils@2.1.0 -> glob@7.2.3 (buffer/stream export only)
+# Neither runtime consumer calls archiver.glob() on untrusted filesystem paths; reassess before 2027-02-28 or replace exceljs/archiver-utils when upstream drops glob@7.
 [[IgnoredVulns]]
 id = "GHSA-c6wh-w8c3-cv3g"
 ignoreUntil = 2027-02-28
-reason = "all glob >=9 consumers are pinned to 14.0.6; remaining legacy glob@7.2.3 is used only by archiver-utils and rimraf@2 (CJS v7 callback API) on repository-controlled paths and cannot be major-overridden to ESM v14 without breaking archiver"
+reason = "all glob >=9 consumers are pinned to 14.0.6; remaining legacy glob@7.2.3 is reached via archiver@8.0.0->archiver-utils@3.0.4, exceljs@4.4.0->archiver@5.3.2->archiver-utils@2.1.0, and rimraf@2 (CJS v7 callback API) on repository/stream-controlled paths only (no untrusted archiver.glob calls) and cannot be major-overridden to ESM v14 without breaking archiver/exceljs"

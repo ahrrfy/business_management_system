@@ -960,7 +960,7 @@ export const catalogRouter = router({
     .mutation(async ({ input, ctx }) => {
       const result = await saveProductCustomizationTemplate(input, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
         role: ctx.user.role,
       });
       await logAudit(ctx, {
@@ -992,7 +992,7 @@ export const catalogRouter = router({
     .mutation(async ({ input, ctx }) => {
       const result = await copyProductCustomizationTemplate(input, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
         role: ctx.user.role,
       });
       await logAudit(ctx, {
@@ -1027,7 +1027,7 @@ export const catalogRouter = router({
         input.isActive,
         {
           userId: ctx.user.id,
-          branchId: ctx.user.branchId ?? 1,
+          branchId: ctx.user.branchId ?? 0,
           role: ctx.user.role,
         },
         input.expectedTemplateId,
@@ -1429,7 +1429,7 @@ export const catalogRouter = router({
     .mutation(async ({ input, ctx }) => {
       const res = await createCategory(input, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
       });
       await logAudit(ctx, {
         action: "category.create",
@@ -1454,7 +1454,7 @@ export const catalogRouter = router({
     .mutation(async ({ input, ctx }) => {
       const res = await updateCategory(input, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
       });
       await logAudit(ctx, {
         action: "category.update",
@@ -1480,7 +1480,7 @@ export const catalogRouter = router({
     .mutation(async ({ input, ctx }) => {
       const res = await deleteCategory(input, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
       });
       await logAudit(ctx, {
         action: "category.delete",
@@ -1504,7 +1504,7 @@ export const catalogRouter = router({
     .mutation(async ({ input, ctx }) => {
       const res = await mergeCategories(input, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
       });
       await logAudit(ctx, {
         action: "category.merge",
@@ -1531,7 +1531,7 @@ export const catalogRouter = router({
     .mutation(async ({ input, ctx }) => {
       const res = await reassignProducts(input, {
         userId: ctx.user.id,
-        branchId: ctx.user.branchId ?? 1,
+        branchId: ctx.user.branchId ?? 0,
       });
       await logAudit(ctx, {
         action: "product.reassignCategory",

@@ -889,6 +889,7 @@ export default function BarcodeLabels() {
                 <iframe
                   title="معاينة الملصق"
                   srcDoc={previewHtml}
+                  sandbox=""
                   scrolling="no"
                   style={{
                     width: pxW, height: pxH, border: 0, display: "block", background: "#fff",

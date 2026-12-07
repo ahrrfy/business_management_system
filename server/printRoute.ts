@@ -14,6 +14,7 @@ import {
   sendToPrinter,
   buildTestTicket,
 } from "./services/printService";
+import { hasDangerousEscPosSequence } from "./services/escPosGuard";
 import { assertDirectPrintBridgeAuthorized } from "./services/invoicePrintAuthorization";
 import { logAudit } from "./services/auditService";
 import { logger } from "./logger";
@@ -195,6 +196,20 @@ export function printRouter(): Router {
       return res
         .status(400)
         .json({ ok: false, error: "بيانات الطباعة فارغة." });
+    }
+    if (hasDangerousEscPosSequence(bytes)) {
+      await logAudit(
+        { user, req },
+        {
+          action: "print.raw",
+          entityType: "printer",
+          outcome: "FAILURE",
+          newValue: { bytes: bytes.length, reason: "dangerous_escpos_nvram" },
+        },
+      );
+      return res
+        .status(400)
+        .json({ ok: false, error: "بيانات الطباعة تحتوي على أوامر تعديل ذاكرة الطابعة غير المسموحة." });
     }
     try {
       const target = await sendToPrinter(bytes);

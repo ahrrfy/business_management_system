@@ -33,11 +33,49 @@ export interface RegisterClientOptions {
   res: Response;
 }
 
+export interface SseManagerLimits {
+  maxPerUser?: number;
+  maxTotal?: number;
+}
+
+export class SseCapacityError extends Error {
+  constructor(message = "وصلت قناة الأحداث اللحظية إلى سعتها القصوى مؤقتاً.") {
+    super(message);
+    this.name = "SseCapacityError";
+  }
+}
+
+function parsePositiveLimit(raw: string | undefined, fallback: number): number {
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : fallback;
+}
+
 export class SseManager {
   private clients = new Map<string, SseClient>();
+  private readonly maxPerUser: number;
+  private readonly maxTotal: number;
+
+  constructor(limits: SseManagerLimits = {}) {
+    this.maxPerUser =
+      limits.maxPerUser ??
+      parsePositiveLimit(process.env.SSE_MAX_CONNECTIONS_PER_USER, 6);
+    this.maxTotal =
+      limits.maxTotal ??
+      parsePositiveLimit(process.env.SSE_MAX_TOTAL_CONNECTIONS, 500);
+  }
+
+  /** يفحص هل يوجد مقعد متاح على هذا العامل قبل إرسال ترويسات 200 (بما يشمل إخلاء أقدم اتصال للمستخدم نفسه). */
+  canAccept(userId: number): boolean {
+    if (this.clients.size < this.maxTotal) return true;
+    let userCount = 0;
+    for (const client of Array.from(this.clients.values())) {
+      if (client.userId === userId) userCount += 1;
+    }
+    return userCount >= this.maxPerUser;
+  }
 
   /**
-   * تسجيل اتصال SSE جديد مع ضبط الترويسات ومؤقت النبضات.
+   * تسجيل اتصال SSE جديد مع ضبط الترويسات ومؤقت النبضات وسقوف الحماية (EDGE-09).
    * خالي تماماً من أي اتصال بقاعدة البيانات (Zero-DB Idle Footprint).
    */
   registerClient(opts: RegisterClientOptions): SseClient {
@@ -46,6 +84,21 @@ export class SseManager {
     // تنظيف أي اتصال قديم بنفس المعرّف إن وُجد
     if (this.clients.has(id)) {
       this.removeClient(id);
+    }
+
+    // سقف اتصالات المستخدم الواحد: إغلاق أقدم اتصال (FIFO) لتفادي تراكم التبويبات/الاستنزاف.
+    const existingForUser = Array.from(this.clients.values())
+      .filter((client) => client.userId === userId)
+      .sort((a, b) => a.connectedAt - b.connectedAt);
+    while (existingForUser.length >= this.maxPerUser) {
+      const oldest = existingForUser.shift();
+      if (!oldest) break;
+      this.removeClient(oldest.id);
+    }
+
+    // سقف إجمالي للعامل: يمنع إنهاك المقابس والذاكرة عبر حسابات متعددة.
+    if (this.clients.size >= this.maxTotal) {
+      throw new SseCapacityError();
     }
 
     // إعداد نبضات الحفاظ على الاتصال كل 15 ثانية لمقاومة CGNAT و Nginx proxy_read_timeout (120s)

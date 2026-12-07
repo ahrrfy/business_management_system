@@ -509,7 +509,7 @@ async function enrichJournalLinesProvenance<
             FROM journalLines jl
             INNER JOIN accounts a ON a.id = jl.accountId
             LEFT JOIN statutoryAccounts sa ON sa.id = jl.statutoryAccountId
-            WHERE jl.journalId IN (${sql.raw(journalIds.join(","))})
+            WHERE jl.journalId IN (${sql.join(journalIds.map((id) => sql`${id}`), sql`, `)})
           `),
         );
 
@@ -544,7 +544,7 @@ async function enrichJournalLinesProvenance<
             LEFT JOIN receipts r ON r.id = ae.receiptId
             LEFT JOIN customers c ON c.id = ae.customerId
             LEFT JOIN suppliers s ON s.id = ae.supplierId
-            WHERE ae.id IN (${sql.raw(sourceIds.join(","))})
+            WHERE ae.id IN (${sql.join(sourceIds.map((id) => sql`${id}`), sql`, `)})
           `),
         );
 

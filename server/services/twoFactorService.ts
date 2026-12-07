@@ -33,6 +33,10 @@ import { requireDb, withTx } from "./tx";
 
 const RECOVERY_CODES_COUNT = 10;
 
+function totpSecretAad(userId: number): string {
+  return `users:totpSecretEncrypted:${userId}`;
+}
+
 const CRYPTO_NOT_READY_MSG =
   "المصادقة الثنائية تتطلّب ضبط مفتاح التشفير (INTEGRATIONS_ENCRYPTION_KEY) على الخادم — راجع مدير النظام.";
 
@@ -79,7 +83,11 @@ export async function startTwoFactorSetup(user: User): Promise<{ secretB32: stri
   const db = requireDb();
   await db
     .update(users)
-    .set({ totpSecretEncrypted: encryptSecret(secret), totpEnabledAt: null, totpLastUsedStep: null })
+    .set({
+      totpSecretEncrypted: encryptSecret(secret, { aad: totpSecretAad(user.id) }),
+      totpEnabledAt: null,
+      totpLastUsedStep: null,
+    })
     .where(eq(users.id, user.id));
   const account = user.email ?? user.username ?? `user-${user.id}`;
   return { secretB32: secret, otpauthUri: buildOtpauthUri(account, secret) };
@@ -110,7 +118,7 @@ export async function confirmTwoFactorSetup(userId: number, code: string): Promi
     }
     let secret: string | null = null;
     try {
-      secret = decryptSecret(u.totpSecretEncrypted);
+      secret = decryptSecret(u.totpSecretEncrypted, { aad: totpSecretAad(userId) });
     } catch {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: CRYPTO_NOT_READY_MSG });
     }
@@ -138,7 +146,7 @@ export async function consumeTotpCode(userId: number, code: string): Promise<boo
     if (!u?.totpEnabledAt || !u.totpSecretEncrypted) return false;
     let secret: string | null = null;
     try {
-      secret = decryptSecret(u.totpSecretEncrypted);
+      secret = decryptSecret(u.totpSecretEncrypted, { aad: totpSecretAad(userId) });
     } catch (e) {
       // #18 (تدقيق التثبيت): كان فشل فكّ التشفير (مفتاح مفقود/مُدوَّر) يُعامَل كرمز خاطئ ⇒ يُسجَّل
       // كمحاولة دخول فاشلة يقفل الحساب بعد ٥ محاولات — كلّ مستخدمي 2FA يُقفَلون خارج حساباتهم لعطلٍ
