@@ -40,6 +40,7 @@ const {
   restoreInventoryWebArtifact,
   snapshotWebArtifact,
   assertRemoteCiGreenForDeploy,
+  fetchCommitCheckRuns,
   assertInventoryPrePullReconciliationAllowed,
   reconcileCommittedBridge,
   settleReleasedInventoryBridgeBaseline,
@@ -1401,6 +1402,58 @@ try {
       }),
     (err) => err?.code === "DEPLOY_CI_NOT_GREEN",
   );
+
+  // Fine-grained PAT fallback: /commits/{sha}/check-runs returns 403 (no checks:read),
+  // so fetchCommitCheckRuns falls back to /actions/runs/{id}/jobs with identical provenance.
+  {
+    const mkRes = (status, body) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+    });
+    const fakeFetch = async (url) => {
+      if (url.includes("/actions/runs?head_sha=")) {
+        return mkRes(200, {
+          total_count: 2,
+          workflow_runs: [
+            { id: 101, check_suite_id: 501, name: "CI", event: "push", head_branch: "main", head_sha: "abc123" },
+            { id: 102, check_suite_id: 502, name: "Security Audit", event: "push", head_branch: "main", head_sha: "abc123" },
+            { id: 103, check_suite_id: 503, name: "npm_and_yarn in /.", event: "dynamic", head_branch: "main", head_sha: "abc123" },
+          ],
+        });
+      }
+      if (url.includes("/check-runs")) {
+        return mkRes(403, { message: "Resource not accessible by personal access token" });
+      }
+      if (url.includes("/actions/runs/101/jobs")) {
+        return mkRes(200, {
+          total_count: 1,
+          jobs: [{ id: 1, name: "check-test-build", status: "completed", conclusion: "success", head_sha: "abc123" }],
+        });
+      }
+      if (url.includes("/actions/runs/102/jobs")) {
+        return mkRes(200, {
+          total_count: 1,
+          jobs: [{ id: 2, name: "audit", status: "completed", conclusion: "success", head_sha: "abc123" }],
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+    const runs = await fetchCommitCheckRuns("abc123", {
+      env: { GITHUB_TOKEN: "github_pat_unit_test_fixture" },
+      fetchImpl: fakeFetch,
+    });
+    assert.deepEqual(evaluateDeployCiCheckRuns(runs), {
+      ok: true,
+      code: "OK",
+      source: "head",
+    });
+    // Without a token, 403 must still fail closed.
+    await assert.rejects(
+      () => fetchCommitCheckRuns("abc123", { env: {}, fetchImpl: fakeFetch }),
+      /DEPLOY_CI_STATUS_FETCH_FAILED:403/,
+    );
+  }
 }
 
 {
