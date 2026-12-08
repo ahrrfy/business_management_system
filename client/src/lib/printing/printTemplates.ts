@@ -42,6 +42,7 @@ export type {
 export type { DocHeaderBarcode } from './docHtml';
 export type { PromoPrintSummary } from './promoPrintSummary';
 import type { PromoPrintSummary } from './promoPrintSummary';
+import type { InvoiceExtraChargesSummary } from '@shared/checkoutCharges';
 import { qrCodeSvg, qrSvgSync } from './qr';
 import { code128Svg } from './barcode';
 import { resolveQrUrl } from './render';
@@ -175,6 +176,8 @@ export interface InvoicePrintData {
   copyLabel?: string | null;
   /** ملخص المزايا والعروض الترويجية للطباعة التسويقية على الفاتورة. */
   promoSummary?: PromoPrintSummary | null;
+  /** الأجور الإضافية المقبوضة ضمن نفس العملية. */
+  extraCharges?: InvoiceExtraChargesSummary | null;
 }
 
 export async function printInvoiceA4(d: InvoicePrintData, options?: PrintWindowOptions): Promise<boolean> {
@@ -241,6 +244,7 @@ export async function printInvoiceA4(d: InvoicePrintData, options?: PrintWindowO
     remainingAmount: facts.remainingAmount,
     status: d.status,
     paidAmount: d.paidAmount ?? null,
+    extraCharges: d.extraCharges ?? null,
     qrSvg: qrSvg || null,
     settings: {
       taxId: d.companyTaxId ?? COMPANY_SETTINGS.taxId,
@@ -943,11 +947,8 @@ export interface ReceiptBrowserData {
     feeCollection: "COURIER" | "COUNTER" | "SHOP";
     address?: string | null;
   } | null;
-  /** الأجور الإضافية المقبوضة ضمن نفس العملية (إفصاح على الإيصال الحراري دون تعديل invoices.total). */
-  extraCharges?: {
-    total: string | number;
-    lines: Array<{ description: string; amount: string | number }>;
-  } | null;
+  /** الأجور الإضافية المقبوضة ضمن نفس العملية (تُدمج في الإجمالي النهائي المطبوع دون تعديل invoices.total). */
+  extraCharges?: InvoiceExtraChargesSummary | null;
   /** G3 (١١/٨): رقم الوردية التي أُنشئت أو قُبضت عليها الفاتورة — مرجعٌ تشغيليّ في الترويسة.
    *  اختياريٌّ للتوافق الرجعي؛ يُمرَّر من كل بناة الإيصالات (POS/PrintPOS/Reception/reprint). */
   shiftId?: number | null;

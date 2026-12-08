@@ -16,6 +16,10 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import QRCode from "qrcode";
 import { resolveCompanyIdentity, type CompanyIdentityData } from "@shared/companyIdentity";
+import {
+  resolvePrintedExtraChargesTotals,
+  type InvoiceExtraChargesSummary,
+} from "@shared/checkoutCharges";
 import { isDeadInvoiceStatus, invoiceStatusLabel } from "@shared/invoiceStatus";
 import { formatArabicMoneyWords } from "@shared/tafqit";
 
@@ -48,6 +52,7 @@ export interface OfficialDocumentPdfData {
    * لأنّ المرتجع الجزئيّ لفاتورة حيّة يُنقص المطالبة كذلك (لا يمسّ `paidAmount` أبداً).
    */
   returnedTotal?: string | number | null;
+  extraCharges?: InvoiceExtraChargesSummary | null;
   notes?: string | null;
   items: Array<{
     productName: string;
@@ -96,6 +101,31 @@ export interface InvoiceClaimSummary {
 
 const HISTORICAL_BANNER_TEXT = "نسخة تاريخية — غير صالحة للمطالبة";
 
+function resolvePdfExtraChargesTotals(
+  data: OfficialDocumentPdfData,
+  isDead: boolean,
+) {
+  if (data.kind !== "INVOICE") {
+    return resolvePrintedExtraChargesTotals({
+      goodsTotal: data.total ?? 0,
+      isDead: false,
+      extraCharges: null,
+    });
+  }
+  const totalD = new Decimal(data.total ?? 0);
+  const returnedRaw =
+    data.returnedTotal != null ? String(data.returnedTotal) : "0";
+  const returnedD = new Decimal(returnedRaw || "0");
+  const goodsCurrentD = Decimal.max(0, totalD.minus(returnedD));
+  return resolvePrintedExtraChargesTotals({
+    goodsTotal: data.total ?? 0,
+    goodsCurrentTotal: goodsCurrentD.toFixed(2),
+    goodsPaid: data.paidAmount,
+    isDead,
+    extraCharges: data.extraCharges,
+  });
+}
+
 /**
  * يحسب ملخّص المطالبة والقرارات البصريّة. **نقيّة** — بلا آثار جانبيّة، بلا رسم.
  *
@@ -139,15 +169,19 @@ export function computeInvoiceClaim(data: OfficialDocumentPdfData): InvoiceClaim
   const currentClaim = historical ? 0 : Math.round(claim.toNumber());
   const returnedPositive = returned.gt(0);
   const paidKnown = data.paidAmount != null;
+  const extra = resolvePdfExtraChargesTotals(data, dead);
+  const effectivePaidAmount = extra.hasExtraCharges
+    ? (extra.combinedPaid ?? paidRaw)
+    : paidRaw;
 
   return {
     isDead: dead,
     statusLabel: unknownStatus ? "" : invoiceStatusLabel(data.status),
     currentClaim,
-    paidAmount: paidRaw,
+    paidAmount: effectivePaidAmount,
     returnedTotal: returnedRaw,
     showHistoricalBanner: historical,
-    showPaidRow: paidKnown,
+    showPaidRow: paidKnown || extra.hasExtraCharges,
     showReturnedRow: returnedPositive,
     showRedOutstandingRow: !historical && currentClaim > 0,
     showDeadZeroClaimRow: historical,
@@ -237,6 +271,8 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
   const helvBold = await pdf.embedFont(StandardFonts.HelveticaBold);
 
   const docLabel = data.kind === "INVOICE" ? "فاتورة مبيعات" : "عرض سعر";
+  const claim = computeInvoiceClaim(data);
+  const extra = resolvePdfExtraChargesTotals(data, claim.isDead);
 
   // QR حقيقي قابل للمسح — بيانات المستند نصاً (يطابق حمولة QR فاتورة المتصفح A4).
   let qrImage: PDFImage | null = null;
@@ -245,7 +281,7 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
       co.sub,
       `${docLabel}: ${data.number}`,
       `التاريخ: ${dateText(data.date)}`,
-      `الإجمالي: ${money(data.total)} د.ع`,
+      `الإجمالي: ${money(extra.combinedTotal)} د.ع`,
     ].join("\n");
     const qrPng = await QRCode.toBuffer(qrPayload, {
       type: "png",
@@ -371,9 +407,6 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
 
   drawHeader();
 
-  // ── حساب ملخّص المطالبة (يقرّر ما يُرسَم لاحقاً في الإجماليات + الشريط التاريخيّ) ──
-  const claim = computeInvoiceClaim(data);
-
   // ── شريط «نسخة تاريخية» للفواتير الميّتة (أعلى المستند، أعلى بطاقة المعلومات) ──
   if (claim.showHistoricalBanner) {
     const bannerH = 30;
@@ -492,16 +525,39 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
   ];
   if (Number(data.discountAmount ?? 0) > 0) totals.push({ label: "الخصم", value: money(data.discountAmount), sign: "-" });
   if (Number(data.taxAmount ?? 0) > 0) totals.push({ label: "الضريبة", value: money(data.taxAmount), sign: "+" });
+  if (data.kind === "INVOICE" && extra.hasExtraCharges) {
+    const positiveLines = (data.extraCharges?.lines ?? []).filter((l) =>
+      new Decimal(l.amount ?? 0).gt(0),
+    );
+    if (positiveLines.length > 0) {
+      for (const line of positiveLines) {
+        totals.push({
+          label: `أجور إضافية — ${line.description}`,
+          value: money(line.amount),
+          sign: "+",
+        });
+      }
+    } else {
+      totals.push({
+        label: "أجور إضافية",
+        value: money(extra.extraTotal),
+        sign: "+",
+      });
+    }
+  }
 
   const grandBarLabel = data.kind === "INVOICE" ? claim.grandBarLabel : "الإجمالي";
 
   const LINE_H = 22;
-  const GRAND_H = 32;
+  const GRAND_H = 36;
   const totalsBoxW = 250;
   const totalsBoxX = MARGIN;
+  const showExtraRefundedRow =
+    data.kind === "INVOICE" && new Decimal(extra.extraRefunded).gt(0);
   const extraLines =
     (claim.showPaidRow ? 1 : 0)
     + (claim.showReturnedRow ? 1 : 0)
+    + (showExtraRefundedRow ? 1 : 0)
     + (claim.showDeadZeroClaimRow ? 1 : 0);
   const outstandingBarH = claim.showRedOutstandingRow ? LINE_H + 4 : 0;
   const totalsH = totals.length * LINE_H + GRAND_H + extraLines * LINE_H + outstandingBarH;
@@ -511,7 +567,7 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
 
   let ty = y;
   for (const line of totals) {
-    drawAr(page, line.label, totalsBoxX + totalsBoxW - 6, ty - 15, 10);
+    drawAr(page, fitAr(line.label, 10, 136), totalsBoxX + totalsBoxW - 6, ty - 15, 10);
     const valueText = line.sign ? `${line.sign} ${line.value}` : line.value;
     drawNumRight(page, valueText, totalsBoxX + 104, ty - 15, 10.5, { bold: true, color: line.color });
     page.drawLine({ start: { x: totalsBoxX, y: ty - LINE_H }, end: { x: totalsBoxX + totalsBoxW, y: ty - LINE_H }, color: BORDER, thickness: 0.4 });
@@ -519,9 +575,9 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
   }
   // شريط الإجمالي الأخضر الداكن — «الإجمالي المستحق» للحيّة، «الإجمالي الأصلي» للميّتة.
   page.drawRectangle({ x: totalsBoxX, y: ty - GRAND_H, width: totalsBoxW, height: GRAND_H, color: GREEN_DARK });
-  drawAr(page, grandBarLabel, totalsBoxX + totalsBoxW - 10, ty - 21, 10.5, { color: GREEN_ACCENT, bold: true });
-  drawAr(page, "د.ع", totalsBoxX + 42, ty - 21, 8.5, { color: GREEN_ACCENT });
-  drawNumRight(page, money(data.total), totalsBoxX + 108 + 28, ty - 21.5, 13.5, { bold: true, color: WHITE });
+  drawAr(page, grandBarLabel, totalsBoxX + totalsBoxW - 10, ty - 23, 10.5, { color: GREEN_ACCENT, bold: true });
+  drawAr(page, "د.ع", totalsBoxX + 36, ty - 23, 8.5, { color: GREEN_ACCENT });
+  drawNumRight(page, money(extra.combinedTotal), totalsBoxX + 108 + 36, ty - 23.5, 15.5, { bold: true, color: WHITE });
   ty -= GRAND_H;
   if (claim.showPaidRow) {
     drawAr(page, "المدفوع", totalsBoxX + totalsBoxW - 6, ty - 16, 9.5);
@@ -531,6 +587,11 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
   if (claim.showReturnedRow) {
     drawAr(page, "المرتجَع", totalsBoxX + totalsBoxW - 6, ty - 16, 9.5);
     drawNumRight(page, `- ${money(claim.returnedTotal)}`, totalsBoxX + 104, ty - 16, 10, { bold: true });
+    ty -= LINE_H;
+  }
+  if (showExtraRefundedRow) {
+    drawAr(page, "مسترد الأجور", totalsBoxX + totalsBoxW - 6, ty - 16, 9.5);
+    drawNumRight(page, `- ${money(extra.extraRefunded)}`, totalsBoxX + 104, ty - 16, 10, { bold: true });
     ty -= LINE_H;
   }
   if (claim.showRedOutstandingRow) {
@@ -577,7 +638,11 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
       color: rgb(252 / 255, 252 / 255, 250 / 255),
       borderColor: rgb(201 / 255, 202 / 255, 194 / 255), borderWidth: 0.7, borderDashArray: [3, 2],
     });
-    drawAr(page, `المبلغ كتابةً: ${formatArabicMoneyWords(data.total)}`, PAGE_W - MARGIN - 12, y - 16, 9.5, { bold: true });
+    const tafqitAmount =
+      data.kind === "INVOICE"
+        ? (claim.isDead ? extra.combinedTotal : extra.combinedCurrentTotal)
+        : extra.combinedTotal;
+    drawAr(page, `المبلغ كتابةً: ${formatArabicMoneyWords(tafqitAmount)}`, PAGE_W - MARGIN - 12, y - 16, 9.5, { bold: true });
     y -= tafqitH;
   }
 
@@ -597,3 +662,5 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
   pdf.setProducer("Business Management System");
   return pdf.save({ useObjectStreams: false });
 }
+
+export const renderOfficialDocumentPdf = generateOfficialDocumentPdf;

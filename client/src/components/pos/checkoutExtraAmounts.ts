@@ -1,5 +1,9 @@
 import { D } from "@/lib/money";
-import type { CheckoutChargesInput } from "@shared/checkoutCharges";
+import type {
+  CheckoutChargesInput,
+  CheckoutReceiptAllocation,
+  InvoiceExtraChargesSummary,
+} from "@shared/checkoutCharges";
 import type {PosPaymentLegDraft} from "./posShared";
 
 /** Confirmed charge-only tenders are consumed and cannot remain on the next checkout. */
@@ -52,6 +56,27 @@ export function extractExtraChargeLines(
       .filter((r) => STRICT_MONEY_RE.test(r.amount.trim()) && D(r.amount.trim()).gt(0))
       .map((r) => ({ description: `أجر معتمد CHG-${r.chargeId}`, amount: D(r.amount.trim()).toFixed(2) })),
   ];
+}
+
+export function buildPrintedExtraCharges(
+  input?: CheckoutChargesInput,
+  checkoutReceipts?: CheckoutReceiptAllocation[] | null,
+): InvoiceExtraChargesSummary | null {
+  const totalD = checkoutExtraTotal(input);
+  if (!totalD.gt(0)) return null;
+  const payments = (checkoutReceipts ?? [])
+    .filter((r) => (r.kind === "SERVICE" || r.kind === "CHARGE") && D(r.amount || 0).gt(0))
+    .map((r) => ({
+      method: r.method,
+      amount: D(r.amount).toFixed(2),
+      reference: r.reference ?? null,
+      paymentIndex: r.paymentIndex,
+    }));
+  return {
+    total: totalD.toFixed(2),
+    lines: extractExtraChargeLines(input),
+    ...(payments.length > 0 ? { payments } : {}),
+  };
 }
 
 /**

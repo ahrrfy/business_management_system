@@ -20,6 +20,7 @@ import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
 import { isCardPaymentMethod } from "@/lib/printing/cardBrandLogos";
 import { printCheckoutAllocationReceipt } from "./printChargeReceipt";
 import type { SavedCheckout } from "./useCashierExtraCharges";
+import type { InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
 
 export interface GenericReceiptLine {
   name: string;
@@ -43,7 +44,7 @@ export interface GenericReceipt {
   change: number;
   method: string;
   paymentLegs?: Array<{ method: string; amount: string | number; reference?: string | null }> | null;
-  extraCharges?: { total: string | number; lines: Array<{ description: string; amount: string | number }> } | null;
+  extraCharges?: InvoiceExtraChargesSummary | null;
   extraCheckout?: SavedCheckout | null;
 }
 
@@ -81,9 +82,14 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
   const extraCharges = "extraCharges" in receipt ? receipt.extraCharges : null;
   const extraCheckout = "extraCheckout" in receipt ? receipt.extraCheckout : null;
   const extraTotalD = extraCharges ? D(extraCharges.total || 0) : D(0);
+  const extraRefundedD =
+    extraCharges?.refundedTotal != null
+      ? D(extraCharges.refundedTotal || 0).clamp(0, extraTotalD)
+      : D(0);
   const hasCardPayment =
     isCardPaymentMethod(receipt.method) ||
-    Boolean(paymentLegs?.some((leg) => isCardPaymentMethod(leg.method)));
+    Boolean(paymentLegs?.some((leg) => isCardPaymentMethod(leg.method))) ||
+    Boolean(extraCharges?.payments?.some((p) => isCardPaymentMethod(p.method)));
 
   // تشغيل تلقائي متزامن: فتح درج النقود وتوليد رمز QR للمتجر الإنتاجي الحقيقي
   useEffect(() => {
@@ -327,24 +333,25 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
 
             {/* الملخص المالي للفاتورة */}
             <div style={{ borderTop: "1.5px dashed #94a3b8", paddingTop: 8, marginBottom: 8 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 }}>
-                <span style={{ fontSize: 13, fontWeight: 800, color: "#0f172a" }}>إجمالي الفاتورة:</span>
-                <span style={{ fontSize: 20, fontWeight: 900, color: "#0f172a", direction: "ltr" }}>
-                  {fmt(receipt.total)} <span style={{ fontSize: 12, fontWeight: 700 }}>د.ع</span>
-                </span>
-              </div>
-              {extraTotalD.gt(0) && extraCharges && (
-                <div style={{ margin: "6px 0", padding: "6px 8px", borderRadius: 6, background: "#f8fafc", border: "1px solid #cbd5e1", fontSize: 11.5 }}>
-                  <div style={{ fontWeight: 800, color: "#0f172a", marginBottom: 3 }}>الأجور الإضافية المقبوضة:</div>
-                  {extraCharges.lines.map((line, i) => (
-                    <div key={i} style={{ display: "flex", justifyContent: "space-between", color: "#334155", marginBottom: 2 }}>
-                      <span>• {line.description}</span>
-                      <span style={{ fontWeight: 700, direction: "ltr" }}>{fmt(D(line.amount).toNumber())} د.ع</span>
+              {extraTotalD.gt(0) && extraCharges ? (
+                <>
+                  <div style={{ margin: "0 0 6px", padding: "6px 8px", borderRadius: 6, background: "#f8fafc", border: "1px solid #cbd5e1", fontSize: 11.5 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, color: "#0f172a", marginBottom: 3 }}>
+                      <span>مجموع الأصناف:</span>
+                      <span style={{ direction: "ltr" }}>{fmt(receipt.total)} د.ع</span>
                     </div>
-                  ))}
-                  <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 900, color: "#0f172a", borderTop: "1px dashed #cbd5e1", paddingTop: 4, marginTop: 4 }}>
-                    <span>الإجمالي الشامل مع الأجور:</span>
-                    <span style={{ direction: "ltr" }}>{fmt(D(receipt.total).plus(extraTotalD).toNumber())} د.ع</span>
+                    {extraCharges.lines.map((line, i) => (
+                      <div key={i} style={{ display: "flex", justifyContent: "space-between", color: "#334155", marginBottom: 2 }}>
+                        <span>• {line.description}</span>
+                        <span style={{ fontWeight: 700, direction: "ltr" }}>+{fmt(D(line.amount).toNumber())} د.ع</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 6, padding: "4px 0", borderBottom: "1px dashed #cbd5e1" }}>
+                    <span style={{ fontSize: 14, fontWeight: 900, color: "#0f172a" }}>الإجمالي النهائي:</span>
+                    <span style={{ fontSize: 24, fontWeight: 900, color: "#0f172a", direction: "ltr" }}>
+                      {fmt(D(receipt.total).plus(extraTotalD).toNumber())} <span style={{ fontSize: 12, fontWeight: 700 }}>د.ع</span>
+                    </span>
                   </div>
                   {extraCheckout && (
                     <button
@@ -353,20 +360,27 @@ export function ReceiptOverlay({ C, receipt, onDismiss, onPrint, onPrintLabel }:
                         e.stopPropagation();
                         void printCheckoutAllocationReceipt(extraCheckout.result, extraCheckout.recoveryToken);
                       }}
-                      style={{ marginTop: 5, width: "100%", padding: "4px 8px", borderRadius: 5, border: "1px solid #94a3b8", background: "#fff", color: "#0f172a", fontSize: 11, fontWeight: 700, cursor: "pointer" }}
+                      style={{ marginBottom: 6, width: "100%", padding: "4px 8px", borderRadius: 5, border: "1px solid #94a3b8", background: "#fff", color: "#0f172a", fontSize: 11, fontWeight: 700, cursor: "pointer" }}
                     >
                       طباعة إيصال التخصيصات المستقل
                     </button>
                   )}
+                </>
+              ) : (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 }}>
+                  <span style={{ fontSize: 13, fontWeight: 800, color: "#0f172a" }}>إجمالي الفاتورة:</span>
+                  <span style={{ fontSize: 22, fontWeight: 900, color: "#0f172a", direction: "ltr" }}>
+                    {fmt(receipt.total)} <span style={{ fontSize: 12, fontWeight: 700 }}>د.ع</span>
+                  </span>
                 </div>
               )}
-              {revised && <div className="space-y-1 text-sm"><div className="flex justify-between"><span>المرتجع:</span><bdi>{fmt(D(facts!.returnedTotal).toNumber())} د.ع</bdi></div><div className="flex justify-between font-semibold"><span>القيمة الحالية للفاتورة:</span><bdi>{fmt(D(facts!.currentTotal).toNumber())} د.ع</bdi></div></div>}
+              {revised && <div className="space-y-1 text-sm"><div className="flex justify-between"><span>المرتجع:</span><bdi>{fmt(D(facts!.returnedTotal).toNumber())} د.ع</bdi></div><div className="flex justify-between font-semibold"><span>القيمة الحالية للفاتورة:</span><bdi>{fmt(facts!.dead ? 0 : D(facts!.currentTotal).plus(extraTotalD.minus(extraRefundedD)).toNumber())} د.ع</bdi></div></div>}
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11.5, color: "#475569" }}>
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                   <span>المبلغ المدفوع ({receipt.method}):</span>
                   {hasCardPayment && <CardBrandLogos size="xs" pill={false} />}
                 </span>
-                <span style={{ fontWeight: 700, direction: "ltr" }}>{fmt(receipt.received)} د.ع</span>
+                <span style={{ fontWeight: 700, direction: "ltr" }}>{fmt(D(receipt.received).plus(extraTotalD).toNumber())} د.ع</span>
               </div>
               {receipt.change > 0 && (
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12, color: "#16a34a", fontWeight: 700, marginTop: 3 }}>

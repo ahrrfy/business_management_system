@@ -1,4 +1,6 @@
 import { D, moneyInput } from "@/lib/money";
+import { paymentMethodLabel } from "@/lib/paymentMethod";
+import { resolvePrintedExtraChargesTotals } from "@shared/checkoutCharges";
 import { invoicePrintAmounts } from "./receiptLayoutInvoiceAmounts";
 import { fmt } from "./brand";
 import { isCardPaymentMethod } from "./cardBrandLogos";
@@ -29,13 +31,25 @@ export function drawReceiptTotals(
     paymentMode: d.paymentMode,
     collectCreditOnDelivery: d.collectCreditOnDelivery,
   });
+  const extra = resolvePrintedExtraChargesTotals({
+    goodsTotal: d.total,
+    goodsCurrentTotal: facts.currentTotal,
+    goodsPaid: d.paid,
+    isDead: facts.dead,
+    paymentMethod: d.paymentMethod,
+    paymentLegs: d.paymentLegs,
+    extraCharges: d.extraCharges,
+    formatMethod: paymentMethodLabel,
+  });
   const revised =
-    D(facts.returnedTotal).gt(0) || !D(facts.currentTotal).eq(D(d.total));
+    D(facts.returnedTotal).gt(0) ||
+    !D(facts.currentTotal).eq(D(d.total)) ||
+    D(extra.extraRefunded).gt(0);
   let y = top;
   const totRow = (label: string, value: string, strong = false) => {
     y = receiptPair(ctx, y, label, value, strong);
   };
-  totRow("المجموع:", fmt(d.subtotal));
+  totRow(extra.hasExtraCharges ? "مجموع الأصناف:" : "المجموع:", fmt(d.subtotal));
   if (moneyInput(d.discount).gt(0)) totRow("الخصم:", `-${fmt(d.discount)}`);
   if (moneyInput(d.tax).gt(0)) totRow("الضريبة:", fmt(d.tax));
   // تقريب نقديّ IQD (٢٢/٨) — إفصاحٌ عن تعديل التقريب كي يطابق حساب الإيصال إجماليه المطبوع:
@@ -45,53 +59,79 @@ export function drawReceiptTotals(
     const val = moneyInput(d.cashRounding);
     totRow("تقريب نقديّ:", `${val.gt(0) ? "+" : ""}${fmt(d.cashRounding)}`);
   }
-  if (d.extraCharges && moneyInput(d.extraCharges.total).gt(0)) {
+  if (extra.hasExtraCharges && d.extraCharges) {
     for (const line of d.extraCharges.lines) {
       totRow(`• ${line.description}:`, fmt(line.amount));
     }
-    totRow("مجموع الأجور الإضافية:", `${fmt(d.extraCharges.total)} د.ع`, true);
-    totRow(
-      "الإجمالي الشامل مع الأجور:",
-      `${fmt(D(d.total).plus(moneyInput(d.extraCharges.total)).toFixed(2))} د.ع`,
-      true,
-    );
+    totRow("مجموع الأجور الإضافية:", `+${fmt(extra.extraTotal)} د.ع`, true);
   }
 
   if (D(facts.returnedTotal).gt(0))
     totRow("المرتجع:", fmt(facts.returnedTotal));
-  if (revised) totRow("القيمة الحالية:", fmt(facts.currentTotal), true);
+  if (D(extra.extraRefunded).gt(0))
+    totRow("مسترد الأجور:", fmt(extra.extraRefunded));
+  if (revised) totRow("القيمة الحالية:", fmt(extra.combinedCurrentTotal), true);
   if (facts.dead) totRow("الحالة:", facts.statusLabel, true);
 
   y += 2;
-  receiptRule(ctx, y);
-  y += 26;
+  ctx.save();
+  ctx.strokeStyle = "#000";
+  ctx.lineWidth = 2;
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(PAD, y);
+  ctx.lineTo(W - PAD, y);
+  ctx.stroke();
+  ctx.restore();
+  y += 32;
+  const grandLabel = revised
+    ? "الإجمالي الأصلي:"
+    : extra.hasExtraCharges
+      ? "الإجمالي النهائي:"
+      : "الإجمالي:";
+  const grandValue = `${fmt(extra.combinedTotal)} د.ع`;
   ctx.font = "900 32px Cairo, sans-serif";
-  ctx.textAlign = "right";
-  ctx.fillText(revised ? "الإجمالي الأصلي:" : "الإجمالي:", W - PAD, y);
-  ctx.textAlign = "left";
-  ctx.fillText(`${fmt(d.total)} د.ع`, PAD, y);
+  const labelW = ctx.measureText(grandLabel).width;
+  ctx.font = "900 38px Cairo, sans-serif";
+  const valW = ctx.measureText(grandValue).width;
+  if (labelW + valW <= W - PAD * 2 - 16) {
+    ctx.font = "900 32px Cairo, sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText(grandLabel, W - PAD, y);
+    ctx.font = "900 38px Cairo, sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(grandValue, PAD, y);
+  } else {
+    ctx.font = "900 32px Cairo, sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText(grandLabel, W - PAD, y);
+    y += 42;
+    ctx.font = "900 38px Cairo, sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(grandValue, PAD, y);
+  }
   if (!facts.dead) {
     ctx.font = "700 17px Cairo, sans-serif";
     ctx.textAlign = "center";
     for (const wordLine of receiptTextLines(
       ctx,
-      formatArabicMoneyWords(revised ? facts.currentTotal : d.total),
+      formatArabicMoneyWords(revised ? extra.combinedCurrentTotal : extra.combinedTotal),
     )) {
       y += 20;
       ctx.fillText(wordLine, W / 2, y);
     }
   }
-  y += 8;
+  y += 6;
   receiptRule(ctx, y);
-  y += 22;
+  y += 19;
 
   const cardImg = assets.card;
-  if (d.paymentMethod) {
+  if (extra.combinedPaymentMethod) {
     const displayMethod =
-      d.paymentMethod.trim().toUpperCase() === "CARD"
+      extra.combinedPaymentMethod.trim().toUpperCase() === "CARD"
         ? "بطاقة"
-        : d.paymentMethod;
-    if (isCardPaymentMethod(d.paymentMethod)) {
+        : extra.combinedPaymentMethod;
+    if (isCardPaymentMethod(extra.combinedPaymentMethod)) {
       ctx.font = "900 22px Cairo, sans-serif";
       ctx.textAlign = "right";
       ctx.fillText("طريقة الدفع:", W - PAD, y);
@@ -110,8 +150,8 @@ export function drawReceiptTotals(
       totRow("طريقة الدفع:", displayMethod, true);
     }
   }
-  if (d.paymentLegs && d.paymentLegs.length > 1) {
-    for (const leg of d.paymentLegs) {
+  if (extra.combinedPaymentLegs && extra.combinedPaymentLegs.length > 1) {
+    for (const leg of extra.combinedPaymentLegs) {
       const legLabel = `  • ${leg.method}${leg.reference ? ` (${leg.reference})` : ""}:`;
       if (isCardPaymentMethod(leg.method) && cardImg) {
         const logoW = 54;
@@ -129,7 +169,8 @@ export function drawReceiptTotals(
       }
     }
   }
-  if (d.paid != null) totRow("المدفوع:", fmt(d.paid), true);
+  if (extra.combinedPaid != null && (d.paid != null || extra.hasExtraCharges))
+    totRow("المدفوع:", fmt(extra.combinedPaid), true);
   if (d.change != null) totRow("الباقي:", fmt(d.change), true);
   if (moneyInput(d.heldDeposits).gt(0))
     totRow("عربون محتجز:", fmt(d.heldDeposits), true);

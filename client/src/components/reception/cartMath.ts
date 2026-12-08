@@ -1,4 +1,5 @@
 import { paymentMethodLabels } from "@shared/terms";
+import type { InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
 import type { RecipeLineSelectionWithMeta } from "@shared/recipeVariantSelection";
 import type { CustomizationData } from "@/components/CustomizationDialog";
 import type { DigitalCheckoutLineMeta } from "@/components/pos/digitalBasket";
@@ -28,7 +29,7 @@ export type LastSaleSummary = {
   receipts: ReceiptBrowserData[];
   workOrders: WorkOrderReceiptData[];
   printFailures: number;
-  extraCharges?: { total: string; lines: Array<{ description: string; amount: string }> } | null;
+  extraCharges?: InvoiceExtraChargesSummary | null;
   extraCheckout?: import("@/components/pos/useCashierExtraCharges").SavedCheckout | null;
 };
 export const PAY_METHOD_LABEL: Record<PayMethod, string> = paymentMethodLabels(["CASH", "CARD", "TRANSFER", "WALLET", "TELECOM"] as const);

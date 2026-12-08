@@ -180,25 +180,22 @@ export function ReceiptOverlay({
                 </span>
               </div>
             ))}
-            <div className="flex items-center justify-between border-t border-slate-200 pt-1.5 mt-1">
-              <span className="font-extrabold text-slate-700">الإجمالي الكلي</span>
-              <span className="text-base font-black tabular-nums text-slate-900" dir="ltr">
-                {fmt(lastSale.totalStr)} <span className="text-xs font-normal">د.ع</span>
-              </span>
-            </div>
-            {lastSale.extraCharges && D(lastSale.extraCharges.total).gt(0) && (
+            {lastSale.extraCharges && D(lastSale.extraCharges.total).gt(0) ? (
               <div className="mt-1.5 space-y-1 border-t border-dashed border-slate-300 pt-1.5">
-                <div className="font-bold text-slate-700">الأجور الإضافية المقبوضة:</div>
+                <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                  <span>مجموع الأصناف / الطلبات</span>
+                  <span className="tabular-nums" dir="ltr">{fmt(lastSale.totalStr)} د.ع</span>
+                </div>
                 {lastSale.extraCharges.lines.map((line, i) => (
                   <div key={i} className="flex items-center justify-between text-[11px] text-slate-600">
                     <span>• {line.description}</span>
-                    <span className="font-bold tabular-nums" dir="ltr">{fmt(line.amount)} د.ع</span>
+                    <span className="font-bold tabular-nums" dir="ltr">+{fmt(line.amount)} د.ع</span>
                   </div>
                 ))}
-                <div className="flex items-center justify-between font-black text-slate-900 pt-0.5">
-                  <span>الإجمالي الشامل مع الأجور</span>
-                  <span className="tabular-nums" dir="ltr">
-                    {fmt(D(lastSale.totalStr).plus(lastSale.extraCharges.total).toFixed(2))} د.ع
+                <div className="flex items-center justify-between border-t border-slate-300 pt-1.5 mt-1">
+                  <span className="text-sm font-black text-slate-900">الإجمالي النهائي</span>
+                  <span className="text-xl font-black tabular-nums text-slate-900" dir="ltr">
+                    {fmt(D(lastSale.totalStr).plus(lastSale.extraCharges.total).toFixed(2))} <span className="text-xs font-bold">د.ع</span>
                   </span>
                 </div>
                 {lastSale.extraCheckout && (
@@ -210,6 +207,13 @@ export function ReceiptOverlay({
                     طباعة إيصال التخصيصات المستقل
                   </button>
                 )}
+              </div>
+            ) : (
+              <div className="flex items-center justify-between border-t border-slate-200 pt-1.5 mt-1">
+                <span className="font-extrabold text-slate-700">الإجمالي الكلي</span>
+                <span className="text-xl font-black tabular-nums text-slate-900" dir="ltr">
+                  {fmt(lastSale.totalStr)} <span className="text-xs font-normal">د.ع</span>
+                </span>
               </div>
             )}
           </div>

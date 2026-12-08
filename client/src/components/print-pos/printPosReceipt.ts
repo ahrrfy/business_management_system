@@ -2,7 +2,7 @@ import type {Receipt} from "@/components/pos/posShared";
 import type {PaymentMethod} from "./PrintPosCheckout";
 import {fmtDate,fmtDateTime,fmtTime} from "@/lib/date";
 import {METHOD_LABEL} from "@/lib/paymentMethod";
-import {checkoutExtraTotal,extractExtraChargeLines} from "@/components/pos/checkoutExtraAmounts";
+import {buildPrintedExtraCharges} from "@/components/pos/checkoutExtraAmounts";
 import type {SavedCheckout} from "@/components/pos/useCashierExtraCharges";
 export type PrintReceiptSnapshot={
   tabId?:number;
@@ -12,8 +12,7 @@ export type PrintReceiptSnapshot={
 };
 export function buildPrintPosReceipt(input:{invoiceId:number;invoiceNumber:string;shiftId?:number|null},snapshot:PrintReceiptSnapshot|null,cashierName:string|undefined,currentShiftId:number|null,completedCheckout?:SavedCheckout|null):Receipt{
   const now=new Date();
-  const extraTotal=checkoutExtraTotal(snapshot?.extraChargesSnapshot);
-  const extraLines=extraTotal.gt(0)?extractExtraChargeLines(snapshot?.extraChargesSnapshot):[];
+  const printedExtra=buildPrintedExtraCharges(snapshot?.extraChargesSnapshot,completedCheckout?.result.checkoutReceipts);
   return {
     invoiceId:input.invoiceId,invoiceNumber:input.invoiceNumber,num:input.invoiceNumber,
     date:fmtDateTime(now),printDate:fmtDate(now),printTime:fmtTime(now),cashierName,customerName:snapshot?.customerName,customerPhone:snapshot?.customerPhone,
@@ -22,6 +21,6 @@ export function buildPrintPosReceipt(input:{invoiceId:number;invoiceNumber:strin
     ...(snapshot?.invoiceDiscount&&snapshot.invoiceDiscount>0?{invoiceDiscount:snapshot.invoiceDiscount}:{}),
     cashRounding:snapshot?.cashRounding,total:snapshot?.cashTotal??0,received:snapshot?.received??0,change:snapshot?.change??0,
     credit:snapshot?.credit??0,method:METHOD_LABEL[snapshot?.method??"CASH"],methodCode:snapshot?.method,paymentLegs:snapshot?.paymentLegs,isCredit:snapshot?.isCredit??false,
-    ...(extraTotal.gt(0)?{extraCharges:{total:extraTotal.toFixed(2),lines:extraLines},extraCheckout:completedCheckout??null}:{}),
+    ...(printedExtra?{extraCharges:printedExtra,extraCheckout:completedCheckout??null}:{}),
   };
 }

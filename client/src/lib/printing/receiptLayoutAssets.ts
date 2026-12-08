@@ -40,7 +40,8 @@ export async function receiptAssets(
 ): Promise<ReceiptAssets> {
   const needsCard =
     isCardPaymentMethod(data.paymentMethod) ||
-    data.paymentLegs?.some((leg) => isCardPaymentMethod(leg.method));
+    data.paymentLegs?.some((leg) => isCardPaymentMethod(leg.method)) ||
+    data.extraCharges?.payments?.some((p) => isCardPaymentMethod(p.method));
   const [logo, barcode, storefront, card] = await Promise.all([
     loadImage(logoUrl()),
     barcodeImage(data.receiptNumber),

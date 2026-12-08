@@ -7,7 +7,7 @@
 import { confirm } from "@/lib/confirm";
 import { AppSelect } from "@/components/ui/AppSelect";
 import { fmtDate, fmtDateTime, fmtTime } from "@/lib/date";
-import { D, roundCashIQD, formatIqd } from "@/lib/money";
+import { D, round2, roundCashIQD, formatIqd } from "@/lib/money";
 import { printShiftOpen, openCashDrawer, isPaired, isWebUsbSupported, pairPrinter, tryReconnectPrinter, getServerBridgeStatus, serverPrintTest } from "@/lib/printing/print";
 import { reservePrintWindow, releaseReservedPrintWindow } from "@/lib/printing/brand";
 import { isCustomPriceSku } from "@/lib/printServices";
@@ -537,7 +537,7 @@ export default function PrintPOS() {
       if(completedCheckout)patchTab(p?.tabId??tab.id,{lastCheckout:completedCheckout});
       const rec=buildPrintPosReceipt(r,p,me.data?.name??undefined,shift?.id??null,completedCheckout);
       const wasSkipPrint = Boolean(pendingSubmitIntentRef.current.skipPrint);
-      setLastInv({ num: r.invoiceNumber, total: p?.cashTotal ?? 0 });
+      setLastInv({ num: r.invoiceNumber, total: round2(D(p?.cashTotal ?? 0).plus(checkoutExtraTotal(p?.extraChargesSnapshot))).toNumber() });
       patchTab(p?.tabId??tab.id,{cart:[],payInput:"",extraCharges:undefined,checkoutRequestId:undefined,customerId:null,contactName:"",contactPhone:"",channel:"WALK_IN",selUid:null,paymentRef:"",externalPayment:null,splitMode:false,splitLegs:[],invoiceDiscountType:"percent",invoiceDiscountValue:""});
       setClientRequestId(crypto.randomUUID());
       if (wasSkipPrint) {

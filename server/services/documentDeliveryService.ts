@@ -32,6 +32,11 @@ import {
   type WorkOrderInvoiceSpecSnapshot,
 } from "../../shared/workOrderInvoiceContract";
 import { money, round2 } from "./money";
+import {
+  resolvePrintedExtraChargesTotals,
+  type InvoiceExtraChargesSummary,
+} from "@shared/checkoutCharges";
+import { loadInvoiceExtraCharges } from "./invoiceExtraChargesRead";
 
 export interface OfficialDocumentSnapshot {
   documentId: number;
@@ -43,6 +48,7 @@ export interface OfficialDocumentSnapshot {
   customerId: number | null;
   customerPhone: string | null;
   customerConsent: "UNKNOWN" | "OPTED_IN" | "OPTED_OUT";
+  extraCharges?: InvoiceExtraChargesSummary | null;
   pdfData: OfficialDocumentPdfData;
 }
 
@@ -104,6 +110,8 @@ export async function loadOfficialDocumentSnapshot(
           status: invoices.status,
           returnedTotal: invoices.returnedTotal,
           notes: invoices.notes,
+          sourceId: invoices.sourceId,
+          correctionOfInvoiceId: invoices.correctionOfInvoiceId,
         })
         .from(invoices)
         .leftJoin(customers, eq(invoices.customerId, customers.id))
@@ -256,6 +264,13 @@ export async function loadOfficialDocumentSnapshot(
         ? null
         : cleanNotes;
 
+    const extraCharges = await loadInvoiceExtraCharges(db, {
+      id: row.id,
+      branchId: row.branchId,
+      sourceId: row.sourceId,
+      correctionOfInvoiceId: row.correctionOfInvoiceId,
+    });
+
     return {
       documentId,
       kind,
@@ -266,6 +281,7 @@ export async function loadOfficialDocumentSnapshot(
       customerId: resolvedCustomerId,
       customerPhone: resolvedCustomerPhone,
       customerConsent: resolvedCustomerConsent,
+      extraCharges,
       pdfData: {
         kind,
         number: row.number,
@@ -280,6 +296,7 @@ export async function loadOfficialDocumentSnapshot(
         paidAmount: row.paidAmount,
         status: row.status,
         returnedTotal: row.returnedTotal,
+        extraCharges,
         notes: pdfNotes,
         items: mappedPdfItems,
       },
@@ -608,7 +625,12 @@ export async function enqueueOfficialDocumentWhatsApp(input: {
     const values = [
       input.document.pdfData.customerName || "عميلنا الكريم",
       input.document.pdfData.number,
-      moneyForMessage(input.document.pdfData.total),
+      moneyForMessage(
+        resolvePrintedExtraChargesTotals({
+          goodsTotal: input.document.pdfData.total,
+          extraCharges: input.document.pdfData.extraCharges,
+        }).combinedTotal,
+      ),
     ];
     bodyParams = values.slice(0, template.variableCount);
     if (bodyParams.length !== template.variableCount) {
