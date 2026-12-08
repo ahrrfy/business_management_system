@@ -328,6 +328,7 @@ export async function cancelStorefrontPushCampaign(campaignId: number) {
 export async function queueDueStorefrontPushCampaigns(limit = 8): Promise<number> {
   if (!storefrontMobilePushEnabled()) return 0;
   const connection = await requirePool().getConnection();
+  let brokenConnection = false;
   try {
     await connection.beginTransaction();
     const [campaigns] = await connection.execute<CampaignRow[]>(
@@ -355,15 +356,22 @@ export async function queueDueStorefrontPushCampaigns(limit = 8): Promise<number
     await connection.commit();
     return campaigns.length;
   } catch (error) {
-    await connection.rollback();
+    await connection.rollback().catch(() => {
+      brokenConnection = true;
+    });
     throw error;
   } finally {
-    connection.release();
+    if (brokenConnection) {
+      connection.destroy();
+    } else {
+      connection.release();
+    }
   }
 }
 
 async function claimDeliveries(limit: number): Promise<DeliveryRow[]> {
   const connection = await requirePool().getConnection();
+  let brokenConnection = false;
   try {
     await connection.beginTransaction();
     await connection.execute(
@@ -444,10 +452,16 @@ async function claimDeliveries(limit: number): Promise<DeliveryRow[]> {
     await connection.commit();
     return rows;
   } catch (error) {
-    await connection.rollback();
+    await connection.rollback().catch(() => {
+      brokenConnection = true;
+    });
     throw error;
   } finally {
-    connection.release();
+    if (brokenConnection) {
+      connection.destroy();
+    } else {
+      connection.release();
+    }
   }
 }
 

@@ -54,6 +54,7 @@ const NON_BATCHED_STOREFRONT_PROCEDURES: ReadonlySet<string> = new Set([
   "storefront.requestAccountDeletion",
   "storefront.uploadCustomizationAsset",
   "storefront.redeemLoyaltyPoints",
+  "kiosk.banner",
 ]);
 
 export function isNonBatchedStorefrontProcedure(path: string): boolean {

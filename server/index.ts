@@ -319,6 +319,30 @@ async function startServer() {
     }),
   );
 
+  // توحيد Permissions-Policy وحجب ملفات النقطة (عدا /.well-known/) على البروكسي المحلي والمنافذ المباشرة
+  // دون تكرار الترويسة على مضيفي Nginx السحابيين اللذين يضيفانها عند الحافة.
+  const CLOUD_NGINX_MANAGED_HOSTS = new Set([
+    "alarabiya.online",
+    "www.alarabiya.online",
+    "srv1548487.hstgr.cloud",
+  ]);
+  app.use((req, res, next) => {
+    const reqHost = (req.hostname || "").trim().toLowerCase();
+    if (
+      !CLOUD_NGINX_MANAGED_HOSTS.has(reqHost) &&
+      !res.getHeader("Permissions-Policy")
+    ) {
+      res.setHeader(
+        "Permissions-Policy",
+        "camera=(self), microphone=(), geolocation=(self), payment=(), usb=(self)",
+      );
+    }
+    if (/\/\.(?!well-known(?:\/|$))/i.test(req.path || "")) {
+      return res.status(403).end();
+    }
+    next();
+  });
+
   // CORS يُفعَّل فقط عند ضبط أصول مسموحة (التشغيل أحادي الأصل لا يحتاجه).
   const origins = (process.env.ALLOWED_ORIGINS ?? "")
     .split(",")
@@ -557,6 +581,9 @@ async function startServer() {
   // يجعل دفعة إجراءات تبدو طلباً واحداً للمحدد ثم تتحول إلى batch لاحقاً؛ لذلك أي ترميز أو
   // slash/حبيبة غير معيارية يُرفض fail-closed ولا يصل إلى أي عمل قاعدة أو عدّاد.
   app.use("/api/trpc", (req, res, next) => {
+    if (!res.getHeader("Cache-Control")) {
+      res.setHeader("Cache-Control", "no-store");
+    }
     if (!parseCanonicalTrpcProcedures(req.path || "")) {
       return res.status(404).json({ error: "non-canonical tRPC path" });
     }

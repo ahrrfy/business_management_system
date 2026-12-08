@@ -1,8 +1,60 @@
 import { execFileSync as runFile } from "node:child_process";
+import mysqlCore from "mysql2";
 import mysql from "mysql2/promise";
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
+const DOCKER_BRIDGE_V4 = /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/;
 const IDENTITY_SQL = "SELECT @@server_uuid, DATABASE(), @@version";
+
+export function supportsMysql2PublicKeyRetrieval(
+  connectionConfig = mysqlCore?.ConnectionConfig,
+) {
+  return typeof connectionConfig?.parseSecurityFlag === "function";
+}
+
+export function withLocalPublicKeyRetrievalUrl(
+  rawUrl,
+  env = process.env,
+  supportsOption = supportsMysql2PublicKeyRetrieval(),
+) {
+  if (!supportsOption || typeof rawUrl !== "string" || !rawUrl.trim()) {
+    return rawUrl;
+  }
+  const envFlag = env?.DB_ALLOW_PUBLIC_KEY_RETRIEVAL?.trim().toLowerCase();
+  if (envFlag === "0" || envFlag === "false" || envFlag === "off") {
+    return rawUrl;
+  }
+  const sslEnv = env?.DB_SSL?.trim().toLowerCase();
+  if (sslEnv === "1" || sslEnv === "true" || sslEnv === "required" || sslEnv === "on") {
+    return rawUrl;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.searchParams.has("allowPublicKeyRetrieval")) {
+      return rawUrl;
+    }
+    const sslParam = (
+      parsed.searchParams.get("ssl") ??
+      parsed.searchParams.get("sslmode") ??
+      ""
+    )
+      .trim()
+      .toLowerCase();
+    if (sslParam && !["0", "false", "disable", "off"].includes(sslParam)) {
+      return rawUrl;
+    }
+    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    const explicitAllow =
+      envFlag === "1" || envFlag === "true" || envFlag === "on";
+    if (explicitAllow || LOOPBACK.has(host) || DOCKER_BRIDGE_V4.test(host)) {
+      parsed.searchParams.set("allowPublicKeyRetrieval", "true");
+      return parsed.toString();
+    }
+  } catch {
+    return rawUrl;
+  }
+  return rawUrl;
+}
 
 export function identitySql(target) {
   return target.allowMissingDatabase
@@ -50,7 +102,9 @@ async function readIdentity(target) {
   try {
     const connectionUrl = new URL(target.url);
     if (target.allowMissingDatabase) connectionUrl.pathname = "/";
-    connection = await mysql.createConnection(connectionUrl.toString());
+    connection = await mysql.createConnection(
+      withLocalPublicKeyRetrievalUrl(connectionUrl.toString()),
+    );
     const [rows, fields] = await connection.query(identitySql(target));
     return {
       serverUuid: rows[0]?.[fields[0]?.name],

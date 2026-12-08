@@ -34,6 +34,7 @@ const ALL_PUBLIC_SENSITIVE_STOREFRONT_PROCEDURES = [
   "storefront.requestAccountDeletion",
   "storefront.uploadCustomizationAsset",
   "storefront.redeemLoyaltyPoints",
+  "kiosk.banner",
 ] as const;
 
 describe("tRPC splitLink non-batched sensitive storefront transport", () => {

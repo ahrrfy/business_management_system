@@ -165,12 +165,31 @@ export function serveStatic(app: Express, distPathOverride?: string) {
         // index:false — وإلا قدّم static ملف index.html الخام للجذر `/` قبل معالج حقن SEO أدناه.
         index: false,
         setHeaders: (res, filePath) => {
-          res.setHeader(
-            "Cache-Control",
-            filePath.toLowerCase().endsWith(".woff2")
-              ? "public, max-age=31536000, immutable"
-              : "no-cache",
-          );
+          const lower = filePath.toLowerCase();
+          if (lower.endsWith(".woff2")) {
+            res.setHeader(
+              "Cache-Control",
+              "public, max-age=31536000, immutable",
+            );
+            return;
+          }
+          if (
+            lower.endsWith(`${path.sep}sw.js`) ||
+            lower.endsWith("/sw.js") ||
+            lower.endsWith(`${path.sep}pwa-update-worker.js`) ||
+            lower.endsWith("/pwa-update-worker.js") ||
+            lower.endsWith(`${path.sep}push-handler.js`) ||
+            lower.endsWith("/push-handler.js")
+          ) {
+            res.setHeader(
+              "Cache-Control",
+              "no-store, no-cache, must-revalidate",
+            );
+            res.setHeader("CDN-Cache-Control", "no-store");
+            res.setHeader("Cloudflare-CDN-Cache-Control", "no-store");
+            return;
+          }
+          res.setHeader("Cache-Control", "no-cache");
         },
       });
       staticHandlersByRoot.set(key, handler);

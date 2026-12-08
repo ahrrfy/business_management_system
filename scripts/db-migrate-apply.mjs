@@ -5,7 +5,10 @@ import "dotenv/config";
 import { drizzle } from "drizzle-orm/mysql2";
 import { migrate } from "drizzle-orm/mysql2/migrator";
 import { createConnection } from "mysql2/promise";
-import { assertConnectionTarget } from "./lib/db-target.mjs";
+import {
+  assertConnectionTarget,
+  withLocalPublicKeyRetrievalUrl,
+} from "./lib/db-target.mjs";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -17,7 +20,10 @@ if (!url) {
 // EXECUTE؛ DEALLOCATE بَين breakpoints. drizzle migrator يَنفّذ كل كَتلة كَquery واحد فيَفشل
 // مَع multipleStatements:false (mysql2 يَرفض الكَتلة). الـconnection مَحلّي للإعداد فقط
 // (لا يَستقبل input مُستخدم) ⇒ تَفعيل multipleStatements آمن. (نَفس نَهج ci-apply-extra-migrations.mjs.)
-const conn = await createConnection({ uri: url, multipleStatements: true });
+const conn = await createConnection({
+  uri: withLocalPublicKeyRetrievalUrl(url),
+  multipleStatements: true,
+});
 const db = drizzle(conn);
 
 try {
