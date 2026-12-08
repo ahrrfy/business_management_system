@@ -1,5 +1,5 @@
 import {useReceptionCheckoutCharges} from "@/components/reception/useReceptionCheckoutCharges";
-import {checkoutExtraPayload,checkoutExtraTotal,extractExtraChargeLines,validateCheckoutExtraCharges,UNDERPAID_EXTRA_CHARGES_ERROR} from "@/components/pos/checkoutExtraAmounts";
+import {buildPrintedExtraCharges,checkoutExtraPayload,checkoutExtraTotal,validateCheckoutExtraCharges,UNDERPAID_EXTRA_CHARGES_ERROR} from "@/components/pos/checkoutExtraAmounts";
 import type {CheckoutChargesInput} from "@shared/checkoutCharges";
 import { useSplitTender } from "@/components/payments/useSplitTender";
 import { FulfillmentShortcuts } from "@/components/fulfillment/FulfillmentShortcuts";
@@ -926,13 +926,10 @@ function ReceptionWorkspace({ branchId }: { branchId: number }) {
             return committed;
           })()
         : await checkoutM.mutateAsync(directCheckoutPayload);
-      const extraLinesSnap = extractExtraChargeLines(checkoutCharges);
-      const extraChargesSummary = extraChargeAmount.gt(0)
-        ? { total: extraChargeAmount.toFixed(2), lines: extraLinesSnap }
-        : null;
       const hasMainReceipts = Boolean(result.regularSale || result.printSale);
       checkoutCommitted = true;
       const savedExtraCheckout = extraCheckout.committed(result, reqIdRef.current, false, Boolean(opts.skipPrint) || hasMainReceipts, checkoutCharges);
+      const extraChargesSummary = buildPrintedExtraCharges(checkoutCharges, savedExtraCheckout?.result.checkoutReceipts);
 
       const invoiceId = result.regularSale?.invoiceId ?? result.printSale?.invoiceId ?? null;
       const createdWoIds = result.workOrders.map((order) => order.workOrderId);

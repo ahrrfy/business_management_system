@@ -824,9 +824,9 @@ export function totalsBox(t: TotalsBox): string {
     <span style="font-weight:${l.color ? "700" : "800"};color:${l.color ?? "#000"};font-size:12.75px;direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums">${l.sign ? `${l.sign} ` : ""}${esc(l.value)}</span>
   </div>`;
 
-  const grandBar = `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;margin-top:7px;background:${B.greenDark};border-radius:4px">
-    <span style="font-size:12.75px;font-weight:700;color:${B.greenAccentText}">${esc(t.grandTotal.label)}</span>
-    <span style="font-size:18.5px;font-weight:900;color:#fff;direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums">${esc(t.grandTotal.value)} <span style="font-size:11.75px;font-weight:700">د.ع</span></span>
+  const grandBar = `<div style="display:flex;justify-content:space-between;align-items:center;padding:11px 14px;margin-top:7px;background:${B.greenDark};border-radius:4px">
+    <span style="font-size:13.5px;font-weight:700;color:${B.greenAccentText}">${esc(t.grandTotal.label)}</span>
+    <span style="font-size:21px;font-weight:900;color:#fff;direction:ltr;unicode-bidi:isolate;white-space:nowrap;font-variant-numeric:tabular-nums">${esc(t.grandTotal.value)} <span style="font-size:11.75px;font-weight:700">د.ع</span></span>
   </div>`;
 
   const paidLine = t.paid

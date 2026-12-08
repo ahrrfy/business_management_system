@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import type { CheckoutChargesInput } from "@shared/checkoutCharges";
 import { variantDisplayName } from "@shared/variantDisplay";
 import { deliveryBlocksOfflineCapture, OFFLINE_DELIVERY_BLOCK } from "@/components/pos/deliveryMode";
 import { checkoutExtraTotal } from "@/components/pos/checkoutExtraAmounts";
@@ -53,6 +54,8 @@ export interface POSSaleReceiptContext {
     recipientPhone?: string | null;
     externalTrackingRef?: string | null;
   } | null;
+  skipPrint?: boolean;
+  extraChargesSnapshot?: CheckoutChargesInput;
 }
 
 /** Captures immutable Decimal receipt metadata snapshot at submit time for the active POS tab. */
@@ -167,8 +170,27 @@ export function restorePosReceiptContextFromPreflightIntent(
   },
   fallbackCashierName?: string,
 ): POSSaleReceiptContext {
+  const fallbackExtraFromSaleInput = (() => {
+    const sc = intent.saleInput?.serviceCharges;
+    const aca = intent.saleInput?.approvedChargeAllocations;
+    const cp = intent.saleInput?.chargePayments;
+    if (Array.isArray(sc) || Array.isArray(aca) || Array.isArray(cp)) {
+      return {
+        ...(Array.isArray(sc) ? { serviceCharges: sc as CheckoutChargesInput["serviceCharges"] } : {}),
+        ...(Array.isArray(aca)
+          ? { approvedChargeAllocations: aca as CheckoutChargesInput["approvedChargeAllocations"] }
+          : {}),
+        ...(Array.isArray(cp) ? { chargePayments: cp as CheckoutChargesInput["chargePayments"] } : {}),
+      } satisfies CheckoutChargesInput;
+    }
+    return undefined;
+  })();
   const saved = intent.receiptContext as Partial<POSSaleReceiptContext> | null | undefined;
   if (saved && typeof saved.tabId === "number" && Array.isArray(saved.lines)) {
+    const resolvedExtraSnapshot =
+      saved.extraChargesSnapshot !== undefined
+        ? saved.extraChargesSnapshot
+        : fallbackExtraFromSaleInput;
     return {
       tabId: saved.tabId,
       lines: saved.lines,
@@ -191,6 +213,8 @@ export function restorePosReceiptContextFromPreflightIntent(
       freeShippingPromoName: saved.freeShippingPromoName ?? null,
       couponLabel: saved.couponLabel ?? null,
       labelMeta: saved.labelMeta ?? null,
+      ...(typeof saved.skipPrint === "boolean" ? { skipPrint: saved.skipPrint } : {}),
+      ...(resolvedExtraSnapshot !== undefined ? { extraChargesSnapshot: resolvedExtraSnapshot } : {}),
     };
   }
   const rawPayment = intent.saleInput?.payment as { amount?: string; method?: string } | undefined;
@@ -212,6 +236,9 @@ export function restorePosReceiptContextFromPreflightIntent(
     cashierName: fallbackCashierName,
     delivery: null,
     cartSnapshot: [],
+    ...(fallbackExtraFromSaleInput !== undefined
+      ? { extraChargesSnapshot: fallbackExtraFromSaleInput }
+      : {}),
   };
 }
 

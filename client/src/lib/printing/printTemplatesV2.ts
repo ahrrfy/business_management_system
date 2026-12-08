@@ -38,6 +38,11 @@ import {
 import { formatArabicMoneyWords } from './tafqit';
 import { formatPaymentMethodPrintHtml } from './cardBrandLogos';
 import { isDeadInvoice } from '@shared/predicates';
+import {
+  resolvePrintedExtraChargesTotals,
+  type InvoiceExtraChargesSummary,
+} from '@shared/checkoutCharges';
+import { paymentMethodLabel } from '../paymentMethod';
 import { renderA4PromoBannerHtml, type PromoPrintSummary } from './promoPrintSummary';
 import {
   balanceDirectionLabel,
@@ -293,6 +298,8 @@ export interface SalesInvoiceV2Data {
   qrCaption?: string | null;
   /** ملخص المزايا والعروض الترويجية للطباعة التسويقية على الفاتورة الرسمية. */
   promoSummary?: PromoPrintSummary | null;
+  /** الأجور الإضافية المقبوضة مع الفاتورة. */
+  extraCharges?: InvoiceExtraChargesSummary | null;
 
   settings?: CompanySettings;
 }
@@ -300,6 +307,17 @@ export interface SalesInvoiceV2Data {
 export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
   const date = fmtDate(d.invoiceDate);
   const badge = d.statusLabel ? { label: d.statusLabel, color: d.statusColor ?? B.orange } : null;
+  const amounts = invoicePrintAmounts(d);
+  const extra = resolvePrintedExtraChargesTotals({
+    goodsTotal: d.total,
+    goodsCurrentTotal: amounts.currentTotal,
+    goodsPaid: d.paidAmount,
+    isDead: amounts.dead,
+    paymentMethod: d.paymentMethod,
+    paymentLegs: d.paymentLegs,
+    extraCharges: d.extraCharges,
+    formatMethod: paymentMethodLabel,
+  });
 
   const header = pageHeader({
     title: 'فاتورة مبيعات',
@@ -327,9 +345,9 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
       title: 'تفاصيل الدفع',
       variant: 'gray',
       fields: [
-        ...(d.paymentMethod ? [{ label: 'طريقة الدفع', value: d.paymentMethod }] : []),
-        ...(d.paymentLegs && d.paymentLegs.length > 1
-          ? d.paymentLegs.map((leg) => ({
+        ...(extra.combinedPaymentMethod ? [{ label: 'طريقة الدفع', value: extra.combinedPaymentMethod }] : []),
+        ...(extra.combinedPaymentLegs && extra.combinedPaymentLegs.length > 1
+          ? extra.combinedPaymentLegs.map((leg) => ({
               label: `دفعة (${leg.method})`,
               value: `${fmtIQD(leg.amount)} د.ع${leg.reference ? ` — مرجع: ${leg.reference}` : ''}`,
             }))
@@ -398,8 +416,7 @@ export function buildSalesInvoiceV2Body(d: SalesInvoiceV2Data): string {
     });
   }
 
-  const netSalesTotal = invoicePrintAmounts(d).currentTotal;
-  const tafqit = tafqitLine(formatArabicMoneyWords(netSalesTotal));
+  const tafqit = tafqitLine(formatArabicMoneyWords(extra.combinedCurrentTotal));
 
   const sig = signaturesBlock({
     qrSvg: d.qrSvg ?? null,

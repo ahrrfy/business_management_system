@@ -108,6 +108,7 @@ import {
   type WorkOrderInvoiceSpecSnapshot,
 } from "@shared/workOrderInvoiceContract";
 import { loadRefundCaps } from "../services/returns/refundCaps";
+import { loadInvoiceExtraCharges } from "../services/invoiceExtraChargesRead";
 import { loadCustomerReceiptInvoicePayments } from "../services/customerReceiptProjection";
 import { OperationalApprovalRequiredError } from "@shared/operationalDecision";
 import { RETURN_EXECUTED_AUDIT_ACTION } from "../services/returns/auditActions";
@@ -3399,6 +3400,7 @@ export const saleRouter = router({
         loadRefundCaps(db, Number(inv.id)),
         loadInvoiceExchangeAudit(Number(inv.id)),
       ]);
+      const extraCharges = await loadInvoiceExtraCharges(db, inv);
       const refundPreview = {
         refundablePaidAmount: refundCaps.pool.toFixed(2),
         refundableByMethod: Object.fromEntries(
@@ -3462,6 +3464,7 @@ export const saleRouter = router({
           returns,
           correctionAudit,
           exchangeAudit,
+          extraCharges,
           qrPayload,
           nextAction,
           nextActionReason,
@@ -3482,6 +3485,7 @@ export const saleRouter = router({
         returns,
         correctionAudit,
         exchangeAudit,
+        extraCharges,
         qrPayload,
         nextAction,
         nextActionReason,

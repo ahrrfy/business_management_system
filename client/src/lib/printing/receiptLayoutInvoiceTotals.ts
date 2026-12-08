@@ -1,4 +1,8 @@
 import { D } from "@/lib/money";
+import {
+  resolvePrintedExtraChargesTotals,
+  type InvoiceExtraChargesSummary,
+} from "@shared/checkoutCharges";
 import { BRAND as B } from "./brand";
 import { totalsBox } from "./docHtml";
 import {
@@ -19,6 +23,7 @@ export interface InvoiceTotalsPrintInput extends InvoicePrintAmountsInput {
     fee: string | number;
     feeCollection: "COURIER" | "COUNTER" | "SHOP";
   } | null;
+  extraCharges?: InvoiceExtraChargesSummary | null;
 }
 type MoneyFormat = (value: string | number | null | undefined) => string;
 type TaxLabel = (
@@ -34,24 +39,47 @@ export function salesInvoiceTotals(
   taxLabel: TaxLabel,
 ): string {
   const facts = invoicePrintAmounts(data);
+  const extra = resolvePrintedExtraChargesTotals({
+    goodsTotal: data.total,
+    goodsCurrentTotal: facts.currentTotal,
+    goodsPaid: data.paidAmount,
+    isDead: facts.dead,
+    extraCharges: data.extraCharges,
+  });
   const remaining = D(facts.remainingAmount);
   const courierGoodsDue = D(facts.courierGoodsDue);
   const hasCredit = D(facts.creditDue).gt(0);
   const returned = D(facts.returnedTotal);
+  const extraRefunded = D(extra.extraRefunded);
   const after = facts.balanceAfter == null ? null : D(facts.balanceAfter);
   const courier = data.courierDelivery;
   const fee = D(courier?.fee ?? 0);
+  const hasGoodsRevision =
+    returned.gt(0) || !D(facts.currentTotal).eq(D(data.total));
   const returnedLines =
-    returned.gt(0) || !D(facts.currentTotal).eq(D(data.total))
+    hasGoodsRevision || extraRefunded.gt(0)
       ? [
-          {
-            label: "المرتجع",
-            value: money(facts.returnedTotal),
-            color: B.orange,
-          },
+          ...(hasGoodsRevision
+            ? [
+                {
+                  label: "المرتجع",
+                  value: money(facts.returnedTotal),
+                  color: B.orange,
+                },
+              ]
+            : []),
+          ...(extraRefunded.gt(0)
+            ? [
+                {
+                  label: "مسترد الأجور الإضافية",
+                  value: money(extra.extraRefunded),
+                  color: B.orange,
+                },
+              ]
+            : []),
           {
             label: "القيمة الحالية للفاتورة",
-            value: money(facts.currentTotal),
+            value: money(extra.combinedCurrentTotal),
           },
         ]
       : [];
@@ -81,6 +109,13 @@ export function salesInvoiceTotals(
               sign: "+" as const,
             },
           ]
+        : []),
+      ...(extra.hasExtraCharges && data.extraCharges
+        ? data.extraCharges.lines.map((line) => ({
+            label: `أجور إضافية — ${line.description}`,
+            value: money(line.amount),
+            sign: "+" as const,
+          }))
         : []),
       ...returnedLines,
       ...(D(data.deliveryFee ?? 0).gt(0)
@@ -164,11 +199,11 @@ export function salesInvoiceTotals(
       label: returnedLines.length
         ? "إجمالي الفاتورة الأصلي"
         : "الإجمالي المستحق",
-      value: money(data.total),
+      value: money(extra.combinedTotal),
     },
     paid:
-      data.paidAmount != null
-        ? { label: "المدفوع", value: money(data.paidAmount) }
+      data.paidAmount != null || extra.hasExtraCharges
+        ? { label: "المدفوع", value: money(extra.combinedPaid) }
         : null,
     remaining: remaining.gt(0)
       ? { label: hasCredit ? "المتبقّي (حساب آجل)" : "المتبقّي", value: money(facts.remainingAmount) }

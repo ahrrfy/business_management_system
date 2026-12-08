@@ -9,6 +9,7 @@ import {
 } from "@shared/workOrderInvoiceContract";
 import { invoicePrintAmounts } from "./receiptLayoutInvoiceAmounts";
 import { deriveInvoicePromoSummary } from "./promoPrintSummary";
+import type { InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
 
 export interface InvoiceReceiptSource {
   id?: number;
@@ -74,6 +75,8 @@ export interface InvoiceReceiptSource {
     promotionName?: string | null;
   }[];
   bounceBackCoupon?: ReceiptBrowserData["bounceBackCoupon"];
+  /** الأجور الإضافية المقبوضة مع الفاتورة (اختياري) */
+  extraCharges?: InvoiceExtraChargesSummary | null;
   /** تفصيل دفعات الفاتورة جاهز للعرض (اختياري) */
   paymentLegs?: ReceiptBrowserData["paymentLegs"];
   /** سجل إيصالات الفاتورة من `sales.get` لبناء تفصيل الدفعات تلقائياً عند الطباعة */
@@ -240,5 +243,6 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
       : null,
     promoSummary: deriveInvoicePromoSummary(d),
     bounceBackCoupon: d.bounceBackCoupon ?? null,
+    extraCharges: d.extraCharges ?? null,
   };
 }

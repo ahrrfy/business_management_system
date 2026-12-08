@@ -14,9 +14,14 @@ import { shiftTypeLabel, sourceTypeLabel } from "@/lib/labels";
 import { fmtDate, fmtDateTime } from "@/lib/date";
 import { D, fmt, round2 } from "@/lib/money";
 import { CardBrandLogos } from "@/components/ui/CardBrandLogos";
+import {
+  resolvePrintedExtraChargesTotals,
+  type InvoiceExtraChargesSummary,
+} from "@shared/checkoutCharges";
+import { isDeadInvoice } from "@shared/predicates";
 
 interface InvoiceHeaderCardProps {
-  data: InvoiceDetailData;
+  data: InvoiceDetailData & { extraCharges?: InvoiceExtraChargesSummary | null };
   remaining: ReturnType<typeof round2>;
   canOpenStatement: boolean;
   canReadWorkOrders?: boolean;
@@ -32,6 +37,12 @@ export function InvoiceHeaderCard({
 }: InvoiceHeaderCardProps) {
   const hasDiscount = D(data.discountAmount ?? "0").gt(0);
   const hasTax = D(data.taxAmount ?? "0").gt(0);
+  const extra = resolvePrintedExtraChargesTotals({
+    goodsTotal: data.total,
+    goodsPaid: data.paidAmount,
+    isDead: isDeadInvoice(data.status),
+    extraCharges: data.extraCharges,
+  });
   const partialLabel = partialDeliveryStatusLabel({ status: data.consignmentStatus, parcelStatus: data.consignmentParcelStatus, partialReturnReceived: data.consignmentPartialReturnReceived, hasPartialReturn: D(data.returnedTotal ?? 0).gt(0) && D(data.returnedTotal ?? 0).lt(D(data.total)) });
   const awaitingDelivery = !["DELIVERED", "RETURNED", "CANCELLED"].includes(data.consignmentParcelStatus ?? "");
   const collection = invoiceDeliveryCollection({ remainingAmount: remaining.toFixed(2), paymentMode: data.paymentMode, collectCreditOnDelivery: data.collectCreditOnDelivery, fee: data.courierFee, feeCollection: data.courierFeeCollection, status: data.status });
@@ -196,8 +207,16 @@ export function InvoiceHeaderCard({
                 </span>
               </div>
             ) : null}
+            {extra.hasExtraCharges &&
+              (data.extraCharges?.lines ?? []).map((line, idx) => (
+                <SummaryRow
+                  key={`${idx}-${line.description}`}
+                  label={`أجور إضافية — ${line.description}`}
+                  value={D(line.amount).toFixed(2)}
+                />
+              ))}
             <div className="border-t pt-2.5">
-              <SummaryRow label="الإجمالي" value={data.total} strong />
+              <SummaryRow label="الإجمالي" value={extra.combinedTotal} strong />
             </div>
             {data.courierName && Number(data.courierFee ?? 0) > 0 && data.consignmentStatus !== "CANCELLED" && (
               <div className="mt-1.5 rounded-md border border-[var(--sem-warn)]/40 bg-[var(--sem-warn-bg)] px-2.5 py-2 text-sm">
@@ -246,7 +265,8 @@ export function InvoiceHeaderCard({
             )}
             {partialLabel && data.consignmentId && data.consignmentParcelStatus !== "DELIVERED" && <PartialDeliverySettlementButton consignmentId={data.consignmentId} />}
             {D(data.returnedTotal ?? 0).gt(0) && <SummaryRow label="المرتجع التجاري" value={data.returnedTotal} />}
-            <SummaryRow label="المدفوع" value={data.paidAmount} />
+            {D(extra.extraRefunded).gt(0) && <SummaryRow label="مسترد الأجور الإضافية" value={extra.extraRefunded} />}
+            <SummaryRow label="المدفوع" value={extra.combinedPaid ?? data.paidAmount} />
             <SummaryRow
               label="المتبقّي"
               value={remaining.toFixed(2)}

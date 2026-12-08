@@ -68,7 +68,7 @@ import { TabBar } from "@/components/pos/TabBar";
 import { CartPanel } from "@/components/pos/CartPanel";
 import { PaymentPanel } from "@/components/pos/PaymentPanel";
 import { useCashierExtraCharges, savedCheckout } from "@/components/pos/useCashierExtraCharges";
-import {checkoutExtraTotal,checkoutExtraPayload,clearedChargeOnlyTender,checkoutGoodsTenderAmount,extractExtraChargeLines,validateCheckoutExtraCharges,UNDERPAID_EXTRA_CHARGES_ERROR} from "@/components/pos/checkoutExtraAmounts";
+import {buildPrintedExtraCharges,checkoutExtraTotal,checkoutExtraPayload,clearedChargeOnlyTender,checkoutGoodsTenderAmount,validateCheckoutExtraCharges,UNDERPAID_EXTRA_CHARGES_ERROR} from "@/components/pos/checkoutExtraAmounts";
 import { POSOverlays } from "@/components/pos/POSOverlays";
 import { RetailPosHeaderActions } from "@/components/pos/RetailPosHeaderActions";
 import type { ManagerApprovalInput } from "@shared/managerApproval";
@@ -638,7 +638,7 @@ export default function POS() {
   // يكرّر الفاتورة، ولا يتصادم بيع تبويب مع آخر. يتجدّد مفتاح التبويب بعد نجاح بيعه فقط.
   // لقطة البيع (تُلتقط لحظة الإرسال) تجمّد التبويب المُباع وأرقامه ⇒ يُبنى الإيصال ويُفرَّغ
   // التبويب الصحيح في onSuccess حتى لو بدّل الكاشير التبويب أثناء جريان البيع — عزل مالي تام.
-  const saleCtxRef = useRef<(POSSaleReceiptContext & { skipPrint?: boolean; extraChargesSnapshot?: import("@shared/checkoutCharges").CheckoutChargesInput }) | null>(null);
+  const saleCtxRef = useRef<POSSaleReceiptContext | null>(null);
   const saleLabelWinRef = useRef<Window | null>(null);
   const creditSkipPrintRef = useRef(false);
 
@@ -682,7 +682,7 @@ export default function POS() {
       if (!ctx) return; // أمان — لا لقطة (لا يُفترض حدوثه)
       const completedCheckout=savedCheckout(r,submitted.clientRequestId??" ",ctx.extraChargesSnapshot);
       if(completedCheckout)patchTab(ctx.tabId,{lastCheckout:completedCheckout});
-      const extraLinesSnapshot = extractExtraChargeLines(ctx.extraChargesSnapshot);
+      const printedExtra = buildPrintedExtraCharges(ctx.extraChargesSnapshot, completedCheckout?.result.checkoutReceipts);
       const extraTotalSnapshot = checkoutExtraTotal(ctx.extraChargesSnapshot);
       const now = new Date();
       const srvPromo = (r as { promotionSummary?: Parameters<typeof buildPosReceiptPromoSummary>[0]["serverSummary"] }).promotionSummary ?? null;
@@ -709,19 +709,11 @@ export default function POS() {
         qrPayload: r.qrPayload ?? null,
         promoSummary: buildPosReceiptPromoSummary({ cart: ctx.cartSnapshot, invoiceDiscount: ctx.invoiceDiscount, delivery: effDelivery, freeShippingPromoName: ctx.freeShippingPromoName, couponLabel: ctx.couponLabel, serverSummary: srvPromo }),
         bounceBackCoupon: (r as { bounceBackCoupon?: Receipt["bounceBackCoupon"] }).bounceBackCoupon ?? null,
-        ...(extraTotalSnapshot.gt(0)
-          ? {
-              extraCharges: {
-                total: extraTotalSnapshot.toFixed(2),
-                lines: extraLinesSnapshot,
-              },
-              extraCheckout: completedCheckout ?? null,
-            }
-          : {}),
+        ...(printedExtra ? { extraCharges: printedExtra, extraCheckout: completedCheckout ?? null } : {}),
       };
       const serverTotal = r.total != null ? Number(r.total) : ctx.total;
       const alignedRec: Receipt = { ...rec, total: serverTotal };
-      setLastInv({ num: r.invoiceNumber, total: serverTotal });
+      setLastInv({ num: r.invoiceNumber, total: round2(D(serverTotal).plus(extraTotalSnapshot)).toNumber() });
       const saleMsg = r.consignmentNumber
         ? `أُسند الطرد ${r.consignmentNumber} للتوصيل`
         : alignedRec.bounceBackCoupon ? `قسيمة هدية صادرة: ${alignedRec.bounceBackCoupon.code} (خصم ${alignedRec.bounceBackCoupon.discountText})` : "افتح من شريط «آخر فاتورة» أعلاه";

@@ -226,7 +226,7 @@ export function buildReceptionCheckoutReceipts({
       change: printedChange,
       credit: regularSettlement!.credit,
       paymentMode: checkoutPaymentMode,
-      paymentLegs: receptionDocumentPaymentLegs(result, { invoiceId: result.regularSale.invoiceId }, regularSettlement!.paid),
+      paymentLegs: receptionDocumentPaymentLegs(result, { invoiceId: result.regularSale.invoiceId }, regularSettlement!.paid, { includePaymentIndex: true }),
       paymentMethod: receptionReceiptMethodLabel({
         settlement: regularSettlement!,
         methodLabel: result.paymentAllocations ? "موضح في تفصيل الدفعات" : PAY_METHOD_LABEL[method],
@@ -260,7 +260,7 @@ export function buildReceptionCheckoutReceipts({
       change: result.regularSale ? null : printedChange,
       credit: printSettlement!.credit,
       paymentMode: checkoutPaymentMode,
-      paymentLegs: receptionDocumentPaymentLegs(result, { invoiceId: result.printSale.invoiceId }, printSettlement!.paid),
+      paymentLegs: receptionDocumentPaymentLegs(result, { invoiceId: result.printSale.invoiceId }, printSettlement!.paid, { includePaymentIndex: true }),
       paymentMethod: receptionReceiptMethodLabel({
         settlement: printSettlement!,
         methodLabel: result.paymentAllocations ? "موضح في تفصيل الدفعات" : PAY_METHOD_LABEL[method],

@@ -1,4 +1,6 @@
 import { D, moneyInput } from "@/lib/money";
+import { paymentMethodLabel } from "@/lib/paymentMethod";
+import { resolvePrintedExtraChargesTotals } from "@shared/checkoutCharges";
 import { invoicePrintAmounts } from "./receiptLayoutInvoiceAmounts";
 import { esc, fmt } from "./brand";
 import { fmtQty } from "@shared/quantityFormat";
@@ -23,8 +25,20 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
     paymentMode: d.paymentMode,
     collectCreditOnDelivery: d.collectCreditOnDelivery,
   });
+  const extra = resolvePrintedExtraChargesTotals({
+    goodsTotal: d.total,
+    goodsCurrentTotal: facts.currentTotal,
+    goodsPaid: d.paid,
+    isDead: facts.dead,
+    paymentMethod: d.paymentMethod,
+    paymentLegs: d.paymentLegs,
+    extraCharges: d.extraCharges,
+    formatMethod: paymentMethodLabel,
+  });
   const revised =
-    D(facts.returnedTotal).gt(0) || !D(facts.currentTotal).eq(D(d.total));
+    D(facts.returnedTotal).gt(0) ||
+    !D(facts.currentTotal).eq(D(d.total)) ||
+    D(extra.extraRefunded).gt(0);
   let barSvg = "";
   try {
     const bc = code128Svg(d.receiptNumber, {
@@ -191,29 +205,30 @@ export function buildBrowserReceiptHtml(d: ReceiptBrowserData): string {
   <!-- جدول الإجماليات والتفقيط -->
   <table style="width:100%;font-size:11px;border-collapse:collapse;border:1.5px solid #000;margin:2mm 0;color:#000;">
     <tbody>
-      <tr><td style="width:55%;font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">المجموع</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.subtotal)}</td></tr>
+      <tr><td style="width:55%;font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">${extra.hasExtraCharges ? "مجموع الأصناف" : "المجموع"}</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.subtotal)}</td></tr>
       ${moneyInput(d.discount).gt(0) ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">الخصم</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">-${fmt(d.discount)}</td></tr>` : ""}
       ${moneyInput(d.tax).gt(0) ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">الضريبة</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.tax)}</td></tr>` : ""}
       ${cashRoundingVal && !cashRoundingVal.isZero() ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">تقريب نقدي</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${cashRoundingVal.gt(0) ? "+" : ""}${fmt(d.cashRounding)}</td></tr>` : ""}
-      ${d.extraCharges && moneyInput(d.extraCharges.total).gt(0) ? `${d.extraCharges.lines.map((l) => `<tr><td style="font-weight:800;border:1px solid #000;padding:0.8mm 1.5mm;font-size:10.5px;">• ${esc(l.description)}</td><td style="font-weight:900;border:1px solid #000;padding:0.8mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;font-size:10.5px;">${fmt(l.amount)}</td></tr>`).join("")}<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">مجموع الأجور الإضافية</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.extraCharges.total)} د.ع</td></tr><tr style="background:#f1f5f9;font-weight:900;"><td style="border:1px solid #000;padding:1mm 1.5mm;">الإجمالي الشامل مع الأجور</td><td style="border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(D(d.total).plus(moneyInput(d.extraCharges.total)).toFixed(2))} د.ع</td></tr>` : ""}
+      ${extra.hasExtraCharges && d.extraCharges ? `${d.extraCharges.lines.map((l) => `<tr><td style="font-weight:800;border:1px solid #000;padding:0.8mm 1.5mm;font-size:10.5px;">• ${esc(l.description)}</td><td style="font-weight:900;border:1px solid #000;padding:0.8mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;font-size:10.5px;">${fmt(l.amount)}</td></tr>`).join("")}<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">مجموع الأجور الإضافية</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">+${fmt(extra.extraTotal)} د.ع</td></tr>` : ""}
       ${D(facts.returnedTotal).gt(0) ? `<tr><td style="border:1px solid #000;padding:1mm 1.5mm;">المرتجع</td><td dir="ltr" style="border:1px solid #000;padding:1mm 1.5mm;">${fmt(facts.returnedTotal)}</td></tr>` : ""}
-      ${revised ? `<tr><td style="border:1px solid #000;padding:1mm 1.5mm;">القيمة الحالية للفاتورة</td><td dir="ltr" style="border:1px solid #000;padding:1mm 1.5mm;">${fmt(facts.currentTotal)}</td></tr>` : ""}
+      ${D(extra.extraRefunded).gt(0) ? `<tr><td style="border:1px solid #000;padding:1mm 1.5mm;">مسترد الأجور</td><td dir="ltr" style="border:1px solid #000;padding:1mm 1.5mm;">${fmt(extra.extraRefunded)}</td></tr>` : ""}
+      ${revised ? `<tr><td style="border:1px solid #000;padding:1mm 1.5mm;">القيمة الحالية للفاتورة</td><td dir="ltr" style="border:1px solid #000;padding:1mm 1.5mm;">${fmt(extra.combinedCurrentTotal)}</td></tr>` : ""}
       <tr style="background:#000;color:#fff;font-weight:900;">
-        <td style="border:1px solid #000;padding:1.5mm;font-size:13px;">${revised ? "الإجمالي الأصلي" : "الإجمالي النهائي"}</td>
-        <td style="border:1px solid #000;padding:1.5mm;direction:ltr;text-align:left;font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap;">${fmt(d.total)} د.ع</td>
+        <td style="border:1px solid #000;padding: 2.2mm 1.8mm; font-size: 14px;">${revised ? "الإجمالي الأصلي" : "الإجمالي النهائي"}</td>
+        <td style="border:1px solid #000;padding: 2.2mm 1.8mm; font-size: 18.5px; font-weight: 900;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap;">${fmt(extra.combinedTotal)} د.ع</td>
       </tr>
       ${
         facts.dead
           ? ""
           : `<tr>
         <td colspan="2" style="text-align:center;font-weight:900;font-size:10px;padding:1.2mm;border:1px solid #000;">
-          ${formatArabicMoneyWords(revised ? facts.currentTotal : d.total)}
+          ${formatArabicMoneyWords(revised ? extra.combinedCurrentTotal : extra.combinedTotal)}
         </td>
       </tr>`
       }
-      ${d.paymentMethod ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">طريقة الدفع</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">${formatPaymentMethodPrintHtml(d.paymentMethod, esc, { heightPx: 14 })}</td></tr>` : ""}
-      ${d.paymentLegs && d.paymentLegs.length > 1 ? d.paymentLegs.map((leg) => `<tr><td style="font-weight:800;border:1px solid #000;padding:0.8mm 1.5mm;font-size:10.5px;">• ${formatPaymentMethodPrintHtml(`${leg.method}${leg.reference ? ` (${leg.reference})` : ""}`, esc, { heightPx: 12 })}</td><td style="font-weight:900;border:1px solid #000;padding:0.8mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;font-size:10.5px;">${fmt(leg.amount)}</td></tr>`).join("") : ""}
-      ${d.paid != null ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">المبلغ المدفوع</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.paid)}</td></tr>` : ""}
+      ${extra.combinedPaymentMethod ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">طريقة الدفع</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">${formatPaymentMethodPrintHtml(extra.combinedPaymentMethod, esc, { heightPx: 14 })}</td></tr>` : ""}
+      ${extra.combinedPaymentLegs && extra.combinedPaymentLegs.length > 1 ? extra.combinedPaymentLegs.map((leg) => `<tr><td style="font-weight:800;border:1px solid #000;padding:0.8mm 1.5mm;font-size:10.5px;">• ${formatPaymentMethodPrintHtml(`${leg.method}${leg.reference ? ` (${leg.reference})` : ""}`, esc, { heightPx: 12 })}</td><td style="font-weight:900;border:1px solid #000;padding:0.8mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;font-size:10.5px;">${fmt(leg.amount)}</td></tr>`).join("") : ""}
+      ${extra.combinedPaid != null && (d.paid != null || extra.hasExtraCharges) ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">المبلغ المدفوع</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(extra.combinedPaid)}</td></tr>` : ""}
       ${d.change != null ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">المبلغ المتبقي (الفكة)</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.change)}</td></tr>` : ""}
       ${moneyInput(d.heldDeposits).gt(0) ? `<tr><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;">عربون محتجز</td><td style="font-weight:900;border:1px solid #000;padding:1mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(d.heldDeposits)}</td></tr>` : ""}
       ${D(facts.remainingAmount).gt(0) ? `<tr style="border:2px solid #000;"><td style="font-weight:900;border:1px solid #000;padding:1.2mm 1.5mm;">${(d.paymentMode === "COD" || d.collectCreditOnDelivery === true) ? "المطلوب عند الاستلام (COD)" : "متبقٍّ (حساب آجل)"}</td><td style="font-weight:900;border:1px solid #000;padding:1.2mm 1.5mm;direction:ltr;text-align:left;font-variant-numeric:tabular-nums;">${fmt(facts.remainingAmount)} د.ع</td></tr>` : ""}

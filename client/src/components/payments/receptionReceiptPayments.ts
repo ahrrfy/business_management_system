@@ -8,6 +8,7 @@ export function receptionDocumentPaymentLegs(
   metadata: ReceptionPaymentMetadata,
   target: { invoiceId?: number; workOrderId?: number },
   paid: string,
+  options?: { includePaymentIndex?: boolean },
 ): ReceiptBrowserData["paymentLegs"] {
   if (!metadata.paymentAllocations) return null;
   const allocations = metadata.paymentAllocations.filter((a) =>
@@ -19,6 +20,9 @@ export function receptionDocumentPaymentLegs(
     method: paymentMethodCompact(a.method),
     amount: a.amount,
     reference: a.reference,
+    ...(options?.includePaymentIndex && a.paymentIndex != null
+      ? { paymentIndex: a.paymentIndex }
+      : {}),
   }));
   const newPaid = rows.reduce((sum, row) => sum.plus(D(row.amount)), D(0));
   const prior = round2(D(paid).minus(newPaid));
