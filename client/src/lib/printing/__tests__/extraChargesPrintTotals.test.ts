@@ -117,6 +117,8 @@ function htmlTablePairs(html: string): Array<[string, string]> {
   return pairs;
 }
 
+const REMOVED_INTERMEDIATE_TOTAL_LABEL = ["الإجمالي الشامل", "مع الأجور"].join(" ");
+
 describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm HTML", () => {
   const sampleExtra: InvoiceExtraChargesSummary = {
     total: "3000.00",
@@ -150,7 +152,7 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     expect(fixture.rules.some((r) => r.lineWidth === 2)).toBe(true);
 
     const html = buildBrowserReceiptHtml(plainData);
-    expect(html).toContain(">المجموع<");
+    expect(htmlTablePairs(html)).toContainEqual(["المجموع", "10,000"]);
     expect(html).not.toContain("مجموع الأصناف");
     expect(html).toContain("font-size: 18.5px; font-weight: 900;");
   });
@@ -176,7 +178,7 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     expect(rasterContent).toContain("• أجر معتمد CHG-15:");
     expect(rasterContent).toContain("مجموع الأجور الإضافية:");
     expect(rasterContent).toContain("+3,000 د.ع");
-    expect(rasterContent).not.toContain("الإجمالي الشامل مع الأجور");
+    expect(rasterContent).not.toContain(REMOVED_INTERMEDIATE_TOTAL_LABEL);
     expect(rasterContent).toContain("الإجمالي النهائي:");
 
     const grandEntry = fixture.text.find((t) => t.value === "13,000 د.ع");
@@ -191,7 +193,7 @@ describe("Extra Charges Unified Grand Total across Thermal Raster & Browser 80mm
     const html = buildBrowserReceiptHtml(receiptData);
     const pairs = htmlTablePairs(html);
     const text = htmlSpacedText(html);
-    expect(text).not.toContain("الإجمالي الشامل مع الأجور");
+    expect(text).not.toContain(REMOVED_INTERMEDIATE_TOTAL_LABEL);
     expect(pairs).toContainEqual(["مجموع الأصناف", "10,000"]);
     expect(pairs).toContainEqual(["• تغليف هدايا فاخر", "2,000"]);
     expect(pairs).toContainEqual(["• أجر معتمد CHG-15", "1,000"]);
@@ -531,7 +533,7 @@ describe("Post-sale ReceiptOverlays & Cashier Helpers SSR verification", () => {
 
     const text = htmlSpacedText(codOverlayHtml);
     expect(codOverlayHtml).toContain("font-size:24px");
-    expect(text).not.toContain("الإجمالي الشامل مع الأجور");
+    expect(text).not.toContain(REMOVED_INTERMEDIATE_TOTAL_LABEL);
     expect(text).toContain("مجموع الأصناف: 20,000 د.ع");
     expect(text).toContain("• تغليف حماية +3,000 د.ع");
     expect(text).toContain("الإجمالي النهائي: 23,000 د.ع");
@@ -593,7 +595,7 @@ describe("Post-sale ReceiptOverlays & Cashier Helpers SSR verification", () => {
 
     const text = htmlSpacedText(receptionHtml);
     expect(receptionHtml).toContain("text-xl font-black");
-    expect(text).not.toContain("الإجمالي الشامل مع الأجور");
+    expect(text).not.toContain(REMOVED_INTERMEDIATE_TOTAL_LABEL);
     expect(text).toContain("مجموع الأصناف / الطلبات 20,000 د.ع");
     expect(text).toContain("• قص وتغليف +3,000 د.ع");
     expect(text).toContain("الإجمالي النهائي 23,000 د.ع");
