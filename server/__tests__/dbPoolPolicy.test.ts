@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  applyConnectionStatementTimeout,
   buildDbPoolOptions,
   dbPoolPolicy,
+  resolveDbPublicKeyRetrieval,
   resolveDbSslOption,
   resolveDbStatementTimeoutMs,
   validateDbConnectionBudget,
@@ -121,5 +123,80 @@ describe("single-company DB pool policy", () => {
     });
     expect(opts.ssl).toEqual({ rejectUnauthorized: true });
     expect(opts.connectionLimit).toBe(10);
+  });
+
+  it("never invokes .then/.catch on mysql2 callback Query objects inside pool.on('connection')", () => {
+    const executedSql: string[] = [];
+    const mysql2QueryLike = {
+      then() {
+        throw new Error(
+          "You have tried to call .then(), .catch(), or invoked await on the result of query that is not a promise",
+        );
+      },
+      catch() {
+        throw new Error(
+          "You have tried to call .then(), .catch(), or invoked await on the result of query that is not a promise",
+        );
+      },
+    };
+    const fakeCallbackConn = {
+      query(sql: string, cb?: (err: unknown) => void) {
+        executedSql.push(sql);
+        cb?.(null);
+        return mysql2QueryLike;
+      },
+    };
+    expect(() => applyConnectionStatementTimeout(fakeCallbackConn, 30_000)).not.toThrow();
+    expect(executedSql).toEqual(["SET SESSION max_execution_time = 30000"]);
+  });
+
+  it("enables allowPublicKeyRetrieval on mysql2 >= 3.26 only for non-TLS loopback and local Docker bridge hosts", () => {
+    expect(
+      resolveDbPublicKeyRetrieval("mysql://erp_app:pw@127.0.0.1:3306/erp", undefined, {}, false),
+    ).toBeUndefined();
+    expect(
+      resolveDbPublicKeyRetrieval("mysql://erp_app:pw@127.0.0.1:3306/erp", undefined, {}, true),
+    ).toBe(true);
+    expect(
+      resolveDbPublicKeyRetrieval("mysql://erp_app:pw@172.18.0.1:3307/erp", undefined, {}, true),
+    ).toBe(true);
+    expect(
+      resolveDbPublicKeyRetrieval("mysql://erp_app:pw@db.example.com:3306/erp", undefined, {}, true),
+    ).toBeUndefined();
+    expect(
+      resolveDbPublicKeyRetrieval("mysql://erp_app:pw@192.168.100.50:3306/erp", undefined, {}, true),
+    ).toBeUndefined();
+    expect(
+      resolveDbPublicKeyRetrieval(
+        "mysql://erp_app:pw@127.0.0.1:3306/erp",
+        { rejectUnauthorized: true },
+        {},
+        true,
+      ),
+    ).toBeUndefined();
+    expect(
+      resolveDbPublicKeyRetrieval(
+        "mysql://erp_app:pw@127.0.0.1:3306/erp",
+        undefined,
+        { DB_ALLOW_PUBLIC_KEY_RETRIEVAL: "false" },
+        true,
+      ),
+    ).toBe(false);
+
+    const legacyPoolOpts = buildDbPoolOptions(
+      "mysql://erp_app:pw@127.0.0.1:3306/erp",
+      10,
+      {},
+      false,
+    );
+    expect(legacyPoolOpts.allowPublicKeyRetrieval).toBeUndefined();
+
+    const modernPoolOpts = buildDbPoolOptions(
+      "mysql://erp_app:pw@127.0.0.1:3306/erp",
+      10,
+      {},
+      true,
+    );
+    expect(modernPoolOpts.allowPublicKeyRetrieval).toBe(true);
   });
 });

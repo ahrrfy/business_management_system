@@ -107,6 +107,7 @@ function boundedBatchSize(value: number): number {
 async function claimDueRows(batchSize: number): Promise<WebPushOutboxRow[]> {
   if (!getDb()) throw new Error("قاعدة البيانات غير متاحة.");
   const connection = await getPool().getConnection();
+  let brokenConnection = false;
   try {
     await connection.beginTransaction();
     await connection.execute(
@@ -135,10 +136,16 @@ async function claimDueRows(batchSize: number): Promise<WebPushOutboxRow[]> {
     await connection.commit();
     return rows;
   } catch (error) {
-    await connection.rollback();
+    await connection.rollback().catch(() => {
+      brokenConnection = true;
+    });
     throw error;
   } finally {
-    connection.release();
+    if (brokenConnection) {
+      connection.destroy();
+    } else {
+      connection.release();
+    }
   }
 }
 

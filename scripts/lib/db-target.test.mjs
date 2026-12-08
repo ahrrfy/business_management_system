@@ -503,6 +503,7 @@ async function childDatabasePhase(
   const context = vm.createContext({
     URL,
     assertConnectionTarget: helpers.assertConnectionTarget,
+    withLocalPublicKeyRetrievalUrl: helpers.withLocalPublicKeyRetrievalUrl,
     createConnection: async () => connection,
     drizzle: (value) => value,
     migrate: async () => {

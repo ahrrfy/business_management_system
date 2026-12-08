@@ -9,7 +9,10 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { assertConnectionTarget } from "./lib/db-target.mjs";
+import {
+  assertConnectionTarget,
+  withLocalPublicKeyRetrievalUrl,
+} from "./lib/db-target.mjs";
 import { assertMaterialCostSnapshotColumn, readFractionalInventorySchema } from "./lib/fractional-inventory-schema.mjs";
 
 const META_DIR = "./drizzle/migrations/meta";
@@ -707,7 +710,7 @@ if (!url) {
   process.exit(1);
 }
 
-const conn = await createConnection(url);
+const conn = await createConnection(withLocalPublicKeyRetrievalUrl(url));
 const dbName = new URL(url).pathname.replace(/^\//, "");
 
 try {

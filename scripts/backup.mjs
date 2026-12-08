@@ -26,7 +26,12 @@ import { createWriteStream, mkdirSync, statSync, unlinkSync, renameSync, writeFi
 import { fileURLToPath } from "node:url";
 import { basename, dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { assertDbTarget, parseDbTarget, targetEnvironment } from "./lib/db-target.mjs";
+import {
+  assertDbTarget,
+  parseDbTarget,
+  targetEnvironment,
+  withLocalPublicKeyRetrievalUrl,
+} from "./lib/db-target.mjs";
 import { resolveBackupClient, backupDumpCommand, completeBackupDump } from "./lib/backup-client.mjs";
 
 function assertMountpointIfRequired(mountRoot) {
@@ -61,7 +66,9 @@ if (allCompanies && process.env.BACKUP_ALL_COMPANIES_CHILD !== "1") {
   let controlConn;
   try {
     const mysql = await import("mysql2/promise");
-    controlConn = await mysql.default.createConnection(controlUrl);
+    controlConn = await mysql.default.createConnection(
+      withLocalPublicKeyRetrievalUrl(controlUrl),
+    );
     const [rows] = await controlConn.query(
       "SELECT slug, dbName, databaseUrl FROM companies WHERE isActive = 1 ORDER BY id ASC",
     );

@@ -47,7 +47,7 @@ export async function authorizeCheckoutServicesTx(
       ...actor,
       role: authority.role,
       isOwner: authority.isOwner,
-      branchId: authority.branchId ?? actor.branchId,
+      branchId: authority.branchId ?? 0,
     },
     branchId,
   );

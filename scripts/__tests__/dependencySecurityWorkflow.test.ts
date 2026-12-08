@@ -41,6 +41,7 @@ describe("dependency security coverage", () => {
     expect(rootOverrides["glob@>=9.0.0 <14.0.6"]).toBe("14.0.6");
     expect(rootOverrides["@eslint/config-array>minimatch"]).toBe("11.0.10");
     expect(rootOverrides["minimatch@>=9.0.0 <11.0.10"]).toBe("11.0.10");
+    expect(rootOverrides["unzipper@<0.12.4"]).toBe("0.12.4");
     expect(rootOverrides.deepmerge).toBe("npm:@stackline/deepmerge@1.1.0");
 
     const osvConfig = read("osv-scanner.toml");
