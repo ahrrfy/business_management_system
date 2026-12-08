@@ -13,6 +13,7 @@ import "dotenv/config";
 import { createConnection } from "mysql2/promise";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { withLocalPublicKeyRetrievalUrl } from "./lib/db-target.mjs";
 
 // قائمة الهَجرات اليَدوية التي يُطبِّقها هذا السكريبت (بَعد db:push). تُضاف هُنا فقط
 // الهَجرات التي drizzle-kit يَعجز عن تَمثيلها (GENERATED columns، FULLTEXT indexes، إلخ).
@@ -296,7 +297,10 @@ if (!url) {
 // (SET @var؛ PREPARE؛ EXECUTE؛ DEALLOCATE) — كلها تَستعمل مُتغيّر مُستخدم مُشترَك فيَجب
 // تَنفيذها على نَفس الاتصال بَالتَتابع. هذا سكريبت إعداد لا يَستقبل مُدخلات مُستخدم،
 // فلا خطر SQL injection من تَفعيل الخاصية.
-const conn = await createConnection({ uri: url, multipleStatements: true });
+const conn = await createConnection({
+  uri: withLocalPublicKeyRetrievalUrl(url),
+  multipleStatements: true,
+});
 
 try {
   // Align receipts.approvedBy FK with RESTRICT before 0036 runs on db:push schemas where

@@ -31,12 +31,19 @@ export function sendTrpcError(
   res: Response,
   opts: { httpStatus: number; code: TrpcHttpErrorCode; message: string }
 ): void {
+  const reqId = res.getHeader?.("x-request-id");
+  const correlationId =
+    typeof reqId === "string" && reqId.length > 0 ? reqId : undefined;
   res.status(opts.httpStatus).json({
     error: {
       json: {
         message: opts.message,
         code: TRPC_ERROR_CODES[opts.code],
-        data: { code: opts.code, httpStatus: opts.httpStatus },
+        data: {
+          code: opts.code,
+          httpStatus: opts.httpStatus,
+          ...(correlationId ? { correlationId } : {}),
+        },
       },
     },
   });

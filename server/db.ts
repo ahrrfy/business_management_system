@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { drizzle } from "drizzle-orm/mysql2";
+import mysqlCore from "mysql2";
 import mysql from "mysql2/promise";
 import * as schema from "../drizzle/schema";
 import { logger } from "./logger";
@@ -140,12 +141,65 @@ export function resolveDbSslOption(
   return ssl;
 }
 
+export function isLocalOrBridgeDbHost(rawHost: string): boolean {
+  const host = rawHost.replace(/^\[|\]$/g, "").trim().toLowerCase();
+  return (
+    host === "127.0.0.1" ||
+    host === "localhost" ||
+    host === "::1" ||
+    /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(host)
+  );
+}
+
+export function supportsMysql2PublicKeyRetrievalOption(
+  connectionConfig: unknown = (mysqlCore as { ConnectionConfig?: unknown })
+    .ConnectionConfig,
+): boolean {
+  return (
+    typeof (connectionConfig as { parseSecurityFlag?: unknown })
+      ?.parseSecurityFlag === "function"
+  );
+}
+
+export function resolveDbPublicKeyRetrieval(
+  url: string,
+  ssl: mysql.SslOptions | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+  supportsOption = supportsMysql2PublicKeyRetrievalOption(),
+): boolean | undefined {
+  if (!supportsOption) return undefined;
+  const flag = env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL?.trim().toLowerCase();
+  if (flag === "1" || flag === "true" || flag === "on") return true;
+  if (flag === "0" || flag === "false" || flag === "off") return false;
+  if (ssl) return undefined;
+  try {
+    const parsed = new URL(url);
+    const urlFlag = parsed.searchParams
+      .get("allowPublicKeyRetrieval")
+      ?.trim()
+      .toLowerCase();
+    if (urlFlag === "true") return true;
+    if (urlFlag === "false") return false;
+    if (isLocalOrBridgeDbHost(parsed.hostname)) return true;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 export function buildDbPoolOptions(
   url: string,
   connectionLimit: number,
   env: NodeJS.ProcessEnv = process.env,
-): mysql.PoolOptions {
+  supportsPublicKeyRetrieval = supportsMysql2PublicKeyRetrievalOption(),
+): mysql.PoolOptions & { allowPublicKeyRetrieval?: boolean } {
   const ssl = resolveDbSslOption(url, env);
+  const allowPublicKeyRetrieval = resolveDbPublicKeyRetrieval(
+    url,
+    ssl,
+    env,
+    supportsPublicKeyRetrieval,
+  );
   return {
     uri: url,
     timezone: "Z",
@@ -156,6 +210,9 @@ export function buildDbPoolOptions(
     waitForConnections: true,
     queueLimit: 100,
     ...(ssl ? { ssl } : {}),
+    ...(allowPublicKeyRetrieval !== undefined
+      ? { allowPublicKeyRetrieval }
+      : {}),
   };
 }
 

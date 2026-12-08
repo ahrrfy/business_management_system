@@ -2766,7 +2766,7 @@ async function deploy(expectedHead, { forwardRecovery = null } = {}) {
       }),
     );
     const { executeInventoryDeployment } = await import("./lib/inventory-activation-host.mjs");
-    const { resolveDbTarget } = await import("./lib/db-target.mjs");
+    const { resolveDbTarget, withLocalPublicKeyRetrievalUrl } = await import("./lib/db-target.mjs");
     const dotenvModule = await import("dotenv");
     const parsedDeploymentEnvironment = readDeploymentEnvironmentFile(
       dotenvModule.config,
@@ -2775,7 +2775,9 @@ async function deploy(expectedHead, { forwardRecovery = null } = {}) {
     if (forwardRecovery) assertForwardSchemaRecovery(forwardRecovery, { database: pinnedDeploymentTarget.db, serverUuid: pinnedDeploymentTarget.serverUuid });
     const mysql = await import("mysql2/promise");
     const inspectFractionalSchema = async () => {
-      const connection = await mysql.createConnection(parsedDeploymentEnvironment.DATABASE_URL);
+      const connection = await mysql.createConnection(
+        withLocalPublicKeyRetrievalUrl(parsedDeploymentEnvironment.DATABASE_URL),
+      );
       try { return await readFractionalInventorySchema(connection, PROJECT_ROOT, pinnedDeploymentTarget.db); }
       finally { await connection.end(); }
     };
@@ -3191,7 +3193,7 @@ export async function recoverNonschemaActivation({
   const webHealthEnv = normalizeWebHealthEnvironment(parsedEnv);
 
   const [
-    { parseDbTarget },
+    { parseDbTarget, withLocalPublicKeyRetrievalUrl },
     {
       buildAllowedUidProcesses,
       processInventory,
@@ -3222,7 +3224,9 @@ export async function recoverNonschemaActivation({
   const connect =
     createConnection ??
     (await import("mysql2/promise")).default.createConnection;
-  const connection = withInventoryConnectionDeadline(await connect(url));
+  const connection = withInventoryConnectionDeadline(
+    await connect(createConnection ? url : withLocalPublicKeyRetrievalUrl(url)),
+  );
   try {
     const [[target]] = await connection.query(
       "SELECT DATABASE() AS databaseName, @@server_uuid AS serverUuid",
