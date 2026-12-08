@@ -560,18 +560,38 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
     + (showExtraRefundedRow ? 1 : 0)
     + (claim.showDeadZeroClaimRow ? 1 : 0);
   const outstandingBarH = claim.showRedOutstandingRow ? LINE_H + 4 : 0;
-  const totalsH = totals.length * LINE_H + GRAND_H + extraLines * LINE_H + outstandingBarH;
+  const summaryBlockH = GRAND_H + extraLines * LINE_H + outstandingBarH;
   const qrSize = 74;
-  const regionH = Math.max(totalsH, qrImage ? qrSize + 18 : 0);
-  if (y - regionH < 120) addPage();
+  const minInitialRegionH = Math.max(
+    totals.length > 0 ? LINE_H : summaryBlockH,
+    qrImage ? qrSize + 18 : 0,
+  );
+  if (y - minInitialRegionH < 100) addPage();
+
+  // QR على يمين بداية منطقة الإجماليات (يبقى على الصفحة التي بدأت فيها الإجماليات حتى لو امتدّت السطور لصفحة تالية)
+  const qrFloorPage = page;
+  const qrFloorY = qrImage ? y - (qrSize + 18) : y;
+  if (qrImage) {
+    const qrX = PAGE_W - MARGIN - qrSize - 6;
+    page.drawImage(qrImage, { x: qrX, y: y - qrSize, width: qrSize, height: qrSize });
+    drawArCentered(page, "امسح للتحقق من بيانات المستند", qrX + qrSize / 2, y - qrSize - 12, 7, { color: INK });
+  }
 
   let ty = y;
   for (const line of totals) {
+    if (ty - LINE_H < 96) {
+      addPage();
+      ty = y;
+    }
     drawAr(page, fitAr(line.label, 10, 136), totalsBoxX + totalsBoxW - 6, ty - 15, 10);
     const valueText = line.sign ? `${line.sign} ${line.value}` : line.value;
     drawNumRight(page, valueText, totalsBoxX + 104, ty - 15, 10.5, { bold: true, color: line.color });
     page.drawLine({ start: { x: totalsBoxX, y: ty - LINE_H }, end: { x: totalsBoxX + totalsBoxW, y: ty - LINE_H }, color: BORDER, thickness: 0.4 });
     ty -= LINE_H;
+  }
+  if (ty - summaryBlockH < 96) {
+    addPage();
+    ty = y;
   }
   // شريط الإجمالي الأخضر الداكن — «الإجمالي المستحق» للحيّة، «الإجمالي الأصلي» للميّتة.
   page.drawRectangle({ x: totalsBoxX, y: ty - GRAND_H, width: totalsBoxW, height: GRAND_H, color: GREEN_DARK });
@@ -607,13 +627,7 @@ export async function generateOfficialDocumentPdf(data: OfficialDocumentPdfData)
     ty -= LINE_H;
   }
 
-  // QR على يمين منطقة الإجماليات
-  if (qrImage) {
-    const qrX = PAGE_W - MARGIN - qrSize - 6;
-    page.drawImage(qrImage, { x: qrX, y: y - qrSize, width: qrSize, height: qrSize });
-    drawArCentered(page, "امسح للتحقق من بيانات المستند", qrX + qrSize / 2, y - qrSize - 12, 7, { color: INK });
-  }
-  y -= regionH + 14;
+  y = (page === qrFloorPage ? Math.min(ty, qrFloorY) : ty) - 14;
 
   // ── الشروط والملاحظات (ملفوفة لا مبتورة) ─────────────────────────────────
   if (data.notes) {

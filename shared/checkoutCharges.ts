@@ -96,6 +96,7 @@ export function resolvePrintedExtraChargesTotals(input: {
     method: string;
     amount: string | number;
     reference?: string | null;
+    paymentIndex?: number | null;
   }> | null;
   extraCharges?: InvoiceExtraChargesSummary | null;
   formatMethod?: (rawMethod: string) => string;
@@ -157,12 +158,18 @@ export function resolvePrintedExtraChargesTotals(input: {
       paymentIndex: p.paymentIndex ?? null,
     }));
 
-  const workingLegs = (input.paymentLegs ?? [])
+  const workingLegs: Array<{
+    method: string;
+    amountD: Decimal;
+    reference: string | null;
+    paymentIndex: number | null;
+  }> = (input.paymentLegs ?? [])
     .filter((l) => toMoneyDec(l.amount).gt(0))
     .map((l) => ({
       method: l.method,
       amountD: toMoneyDec(l.amount),
       reference: l.reference ?? null,
+      paymentIndex: l.paymentIndex ?? null,
     }));
 
   const cleanInputMethod =
@@ -173,34 +180,95 @@ export function resolvePrintedExtraChargesTotals(input: {
       ? input.paymentMethod
       : null;
 
+  const insertLegOrdered = (newLeg: {
+    method: string;
+    amountD: Decimal;
+    reference: string | null;
+    paymentIndex: number | null;
+  }) => {
+    if (newLeg.paymentIndex != null) {
+      const insertAt = workingLegs.findIndex(
+        (l) => l.paymentIndex != null && l.paymentIndex > newLeg.paymentIndex!,
+      );
+      if (insertAt >= 0) {
+        workingLegs.splice(insertAt, 0, newLeg);
+        return;
+      }
+    }
+    workingLegs.push(newLeg);
+  };
+
   if (workingLegs.length > 0) {
+    const hasExplicitLegIndices = workingLegs.some((l) => l.paymentIndex != null);
     if (extraPays.length > 0) {
       for (const ep of extraPays) {
+        const epRef = ep.reference?.trim() ? ep.reference : null;
+        // 1) Exact non-empty reference match always wins over array position
+        if (epRef) {
+          const exactRefMatch = workingLegs.find(
+            (l) => l.method === ep.method && l.reference === epRef,
+          );
+          if (exactRefMatch) {
+            exactRefMatch.amountD = exactRefMatch.amountD.plus(ep.amountD);
+            continue;
+          }
+        }
+        // 2) When workingLegs preserve original paymentIndex (e.g. filtered Reception allocations),
+        //    match strictly by original paymentIndex rather than shifted array position.
+        if (hasExplicitLegIndices) {
+          const explicitIdxMatch =
+            ep.paymentIndex != null
+              ? workingLegs.find(
+                  (l) =>
+                    l.paymentIndex === ep.paymentIndex &&
+                    l.method === ep.method &&
+                    (!epRef || !l.reference || l.reference === epRef),
+                )
+              : undefined;
+          if (explicitIdxMatch) {
+            explicitIdxMatch.amountD = explicitIdxMatch.amountD.plus(ep.amountD);
+            if (!explicitIdxMatch.reference && epRef) {
+              explicitIdxMatch.reference = epRef;
+            }
+          } else {
+            insertLegOrdered({
+              method: ep.method,
+              amountD: ep.amountD,
+              reference: epRef,
+              paymentIndex: ep.paymentIndex,
+            });
+          }
+          continue;
+        }
+        // 3) Unindexed legs (POS / PrintPOS / sales.get): only use positional merge if references do not conflict
         const idx = ep.paymentIndex;
         if (
           idx != null &&
           idx >= 0 &&
           idx < workingLegs.length &&
-          workingLegs[idx]!.method === ep.method
+          workingLegs[idx]!.method === ep.method &&
+          (!epRef ||
+            !workingLegs[idx]!.reference ||
+            workingLegs[idx]!.reference === epRef)
         ) {
           workingLegs[idx]!.amountD = workingLegs[idx]!.amountD.plus(ep.amountD);
-          if (!workingLegs[idx]!.reference && ep.reference) {
-            workingLegs[idx]!.reference = ep.reference;
+          if (!workingLegs[idx]!.reference && epRef) {
+            workingLegs[idx]!.reference = epRef;
           }
           continue;
         }
-        const match =
-          workingLegs.find(
-            (l) => l.method === ep.method && (l.reference ?? null) === ep.reference,
-          ) ?? workingLegs.find((l) => l.method === ep.method && l.reference == null);
-        if (match) {
-          match.amountD = match.amountD.plus(ep.amountD);
-          if (!match.reference && ep.reference) match.reference = ep.reference;
+        const unrefMatch = workingLegs.find(
+          (l) => l.method === ep.method && l.reference == null,
+        );
+        if (unrefMatch) {
+          unrefMatch.amountD = unrefMatch.amountD.plus(ep.amountD);
+          if (!unrefMatch.reference && epRef) unrefMatch.reference = epRef;
         } else {
           workingLegs.push({
             method: ep.method,
             amountD: ep.amountD,
-            reference: ep.reference,
+            reference: epRef,
+            paymentIndex: ep.paymentIndex,
           });
         }
       }
@@ -213,22 +281,25 @@ export function resolvePrintedExtraChargesTotals(input: {
         method: cleanInputMethod,
         amountD: goodsPaidD,
         reference: null,
+        paymentIndex: null,
       });
     }
     for (const ep of extraPays) {
+      const epRef = ep.reference?.trim() ? ep.reference : null;
       const match = workingLegs.find(
         (l) =>
           l.method === ep.method &&
-          (l.reference == null || ep.reference == null || l.reference === ep.reference),
+          (l.reference == null || epRef == null || l.reference === epRef),
       );
       if (match) {
         match.amountD = match.amountD.plus(ep.amountD);
-        if (!match.reference && ep.reference) match.reference = ep.reference;
+        if (!match.reference && epRef) match.reference = epRef;
       } else {
         workingLegs.push({
           method: ep.method,
           amountD: ep.amountD,
-          reference: ep.reference,
+          reference: epRef,
+          paymentIndex: ep.paymentIndex,
         });
       }
     }

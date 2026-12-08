@@ -28,26 +28,27 @@ async function inspectPdfStream(bytes: Uint8Array): Promise<{
   decodedTokens: string;
 }> {
   const doc = await PDFDocument.load(bytes);
-  const pageRef = doc.getPage(0).ref;
-  const pageNode = doc.context.lookup(pageRef) as {
-    Contents?: () => { array?: unknown[] } | unknown;
-  };
-  const contents = pageNode.Contents?.();
-  const streams: unknown[] =
-    contents && typeof contents === "object" && "array" in contents && Array.isArray(contents.array)
-      ? contents.array
-      : contents
-        ? [contents]
-        : [];
-
   let rawStream = "";
-  for (const ref of streams) {
-    const stream = doc.context.lookup(ref as never) as { contents?: Uint8Array } | undefined;
-    if (!stream?.contents) continue;
-    try {
-      rawStream += zlib.inflateSync(Buffer.from(stream.contents)).toString("binary");
-    } catch {
-      rawStream += Buffer.from(stream.contents).toString("binary");
+  for (const pdfPage of doc.getPages()) {
+    const pageNode = doc.context.lookup(pdfPage.ref) as {
+      Contents?: () => { array?: unknown[] } | unknown;
+    };
+    const contents = pageNode.Contents?.();
+    const streams: unknown[] =
+      contents && typeof contents === "object" && "array" in contents && Array.isArray(contents.array)
+        ? contents.array
+        : contents
+          ? [contents]
+          : [];
+
+    for (const ref of streams) {
+      const stream = doc.context.lookup(ref as never) as { contents?: Uint8Array } | undefined;
+      if (!stream?.contents) continue;
+      try {
+        rawStream += zlib.inflateSync(Buffer.from(stream.contents)).toString("binary");
+      } catch {
+        rawStream += Buffer.from(stream.contents).toString("binary");
+      }
     }
   }
 
@@ -602,5 +603,112 @@ describe("computeInvoiceClaim & renderOfficialDocumentPdf مع extraCharges", ()
     const { decodedTokens } = await inspectPdfStream(bytes);
     expect(decodedTokens).toContain("(13,000)");
     expect(decodedTokens).toContain("(- 1,000)");
+  });
+
+  it("Codex P2 #1: يعزو استرداد الأجر المعتمد إلى originalPaymentId الخاص بالعملية دون تلويث فاتورة أخرى", () => {
+    const sharedCharges = new Map([
+      [501, { description: "أجر تصميم مشترك", refundedAmount: "500.00" }],
+    ]);
+    const noteCheckout1 = JSON.stringify({
+      checkoutResult: {
+        result: { invoiceId: 901 },
+        chargeAllocations: [
+          { chargeId: 501, paymentId: 10, receiptId: 1001, paymentIndex: 0, amount: "1000.00" },
+        ],
+        checkoutReceipts: [],
+      },
+    });
+    const noteCheckout2 = JSON.stringify({
+      checkoutResult: {
+        result: { invoiceId: 902 },
+        chargeAllocations: [
+          { chargeId: 501, paymentId: 20, receiptId: 1002, paymentIndex: 0, amount: "1000.00" },
+        ],
+        checkoutReceipts: [],
+      },
+    });
+    // Refund of 500 was against paymentId=10 (Checkout 1), NOT paymentId=20 (Checkout 2)
+    const inv1Summary = extractExtraChargesFromCheckoutNote({
+      internalNote: noteCheckout1,
+      targetInvoiceId: 901,
+      chargesById: sharedCharges,
+      refundedByPaymentId: new Map([[10, "500.00"]]),
+    });
+    const inv2Summary = extractExtraChargesFromCheckoutNote({
+      internalNote: noteCheckout2,
+      targetInvoiceId: 902,
+      chargesById: sharedCharges,
+      refundedByPaymentId: new Map(),
+    });
+    expect(inv1Summary?.refundedTotal).toBe("500.00");
+    expect(inv2Summary?.refundedTotal).toBeUndefined();
+  });
+
+  it("Codex P2 #2: يرقّم 50 سطر أجور إضافية عبر صفحات PDF دون سقوط شريط الإجمالي خارج الصفحة", async () => {
+    const fiftyLines = Array.from({ length: 50 }, (_, i) => ({
+      description: `خدمة إضافية رقم ${i + 1}`,
+      amount: "1000.00",
+    }));
+    const data = makePdfInvoice({
+      status: "PAID",
+      paidAmount: "10000",
+      notes: "ملاحظة ختامية للتحقق من بقاء الإجماليات والتفقيط داخل حدود الصفحة",
+      extraCharges: {
+        total: "50000.00",
+        lines: fiftyLines,
+      },
+    });
+    const bytes = await renderOfficialDocumentPdf(data);
+    const loaded = await (await import("pdf-lib")).PDFDocument.load(bytes);
+    expect(loaded.getPageCount()).toBeGreaterThanOrEqual(2);
+    const { rawStream, decodedTokens } = await inspectPdfStream(bytes);
+    expect(rawStream).toContain("15.5 Tf");
+    expect(decodedTokens).toContain("(60,000)");
+  });
+
+  it("Codex P2 #3: يطابق مرجع الدفعة وpaymentIndex الأصلي قبل الدمج الموضعي فلا يضخّم مرجع بطاقة أخرى", () => {
+    // Reception dual-invoice: CARD A (index 0) consumed by sibling print invoice; regular invoice carries CARD B (index 1) & CARD C (index 2), while extra charge was paid on CARD A (index 0).
+    const withIndices = resolvePrintedExtraChargesTotals({
+      goodsTotal: "10000.00",
+      goodsPaid: "10000.00",
+      paymentMethod: "موضح في تفصيل الدفعات",
+      paymentLegs: [
+        { method: "بطاقة", amount: "6000.00", reference: "REF-B", paymentIndex: 1 },
+        { method: "بطاقة", amount: "4000.00", reference: "REF-C", paymentIndex: 2 },
+      ],
+      extraCharges: {
+        total: "3000.00",
+        lines: [{ description: "تغليف", amount: "3000.00" }],
+        payments: [{ method: "CARD", amount: "3000.00", reference: "REF-A", paymentIndex: 0 }],
+      },
+      formatMethod: (m) => (m === "CARD" ? "بطاقة" : m),
+    });
+    expect(withIndices.combinedPaymentLegs).toEqual([
+      { method: "بطاقة", amount: "3000.00", reference: "REF-A" },
+      { method: "بطاقة", amount: "6000.00", reference: "REF-B" },
+      { method: "بطاقة", amount: "4000.00", reference: "REF-C" },
+    ]);
+
+    // Same scenario on sales.get reprint where directPayments lacks paymentIndex: REF-A must NOT merge into REF-B!
+    const withoutIndices = resolvePrintedExtraChargesTotals({
+      goodsTotal: "10000.00",
+      goodsPaid: "10000.00",
+      paymentMethod: "بطاقة",
+      paymentLegs: [
+        { method: "بطاقة", amount: "6000.00", reference: "REF-B" },
+        { method: "بطاقة", amount: "4000.00", reference: "REF-C" },
+      ],
+      extraCharges: {
+        total: "3000.00",
+        lines: [{ description: "تغليف", amount: "3000.00" }],
+        payments: [{ method: "CARD", amount: "3000.00", reference: "REF-A", paymentIndex: 0 }],
+      },
+      formatMethod: (m) => (m === "CARD" ? "بطاقة" : m),
+    });
+    expect(withoutIndices.combinedPaymentLegs).toEqual([
+      { method: "بطاقة", amount: "6000.00", reference: "REF-B" },
+      { method: "بطاقة", amount: "4000.00", reference: "REF-C" },
+      { method: "بطاقة", amount: "3000.00", reference: "REF-A" },
+    ]);
   });
 });

@@ -4,7 +4,10 @@ import type {
   InvoiceExtraChargePaymentLeg,
   InvoiceExtraChargesSummary,
 } from "@shared/checkoutCharges";
-import { fulfillmentCharges } from "../../drizzle/fulfillmentSchema";
+import {
+  fulfillmentChargePayments,
+  fulfillmentCharges,
+} from "../../drizzle/fulfillmentSchema";
 import { idempotencyKeys, invoices, receipts } from "../../drizzle/schema";
 import type { getDb } from "../db";
 import { toDbMoney } from "./money";
@@ -77,42 +80,60 @@ function resolveCarrierInvoiceId(
   return null;
 }
 
-function extractChargeIdsFromCheckoutNote(
+function extractIdsFromCheckoutNote(
   internalNote: string | null | undefined,
   targetInvoiceId: number,
-): number[] {
+): { chargeIds: number[]; paymentIds: number[] } {
   const checkoutResult = parseSavedCheckoutResult(internalNote);
-  if (!checkoutResult) return [];
+  if (!checkoutResult) return { chargeIds: [], paymentIds: [] };
   const carrier = resolveCarrierInvoiceId(checkoutResult);
-  if (carrier !== targetInvoiceId) return [];
+  if (carrier !== targetInvoiceId) return { chargeIds: [], paymentIds: [] };
   const rawAllocations = checkoutResult.chargeAllocations;
-  if (!Array.isArray(rawAllocations)) return [];
-  const ids: number[] = [];
-  const seen = new Set<number>();
+  if (!Array.isArray(rawAllocations)) return { chargeIds: [], paymentIds: [] };
+  const chargeIds: number[] = [];
+  const seenCharges = new Set<number>();
+  const paymentIds: number[] = [];
+  const seenPayments = new Set<number>();
   for (const item of rawAllocations) {
     if (!item || typeof item !== "object") continue;
     const chargeId = Number((item as { chargeId?: unknown }).chargeId);
-    if (Number.isInteger(chargeId) && chargeId > 0 && !seen.has(chargeId)) {
-      seen.add(chargeId);
-      ids.push(chargeId);
+    if (
+      Number.isInteger(chargeId) &&
+      chargeId > 0 &&
+      !seenCharges.has(chargeId)
+    ) {
+      seenCharges.add(chargeId);
+      chargeIds.push(chargeId);
+    }
+    const paymentId = Number((item as { paymentId?: unknown }).paymentId);
+    if (
+      Number.isInteger(paymentId) &&
+      paymentId > 0 &&
+      !seenPayments.has(paymentId)
+    ) {
+      seenPayments.add(paymentId);
+      paymentIds.push(paymentId);
     }
   }
-  return ids;
+  return { chargeIds, paymentIds };
 }
 
 /**
  * Pure parser helper: extracts checkout extra-charges summary for `targetInvoiceId`
  * from a receipt's `internalNote` JSON payload (`saved.checkoutResult`).
  * Enforces single-carrier attribution on dual-invoice Reception checkouts
- * (`regularSale` carries extra charges when both `regularSale` and `printSale` exist).
+ * (`regularSale` carries extra charges when both `regularSale` and `printSale` exist)
+ * and attributes refunds via `refundedByPaymentId` (`fulfillmentChargePayments.originalPaymentId`)
+ * when provided so partial collections across separate checkouts never cross-contaminate refunds.
  */
 export function extractExtraChargesFromCheckoutNote(params: {
   internalNote: string | null | undefined;
   targetInvoiceId: number;
   chargesById: ReadonlyMap<
     number,
-    { description: string; refundedAmount: string | number | null }
+    { description: string; refundedAmount?: string | number | null }
   >;
+  refundedByPaymentId?: ReadonlyMap<number, string | number>;
 }): InvoiceExtraChargesSummary | null {
   const checkoutResult = parseSavedCheckoutResult(params.internalNote);
   if (!checkoutResult) return null;
@@ -124,6 +145,8 @@ export function extractExtraChargesFromCheckoutNote(params: {
   if (!Array.isArray(rawAllocations) || rawAllocations.length === 0) return null;
 
   const allocatedByChargeId = new Map<number, Decimal>();
+  const refundedAttributedByChargeId = new Map<number, Decimal>();
+  const consumedRefundByPaymentId = new Map<number, Decimal>();
   for (const item of rawAllocations) {
     if (!item || typeof item !== "object") continue;
     const chargeId = Number((item as { chargeId?: unknown }).chargeId);
@@ -134,6 +157,34 @@ export function extractExtraChargesFromCheckoutNote(params: {
       chargeId,
       (allocatedByChargeId.get(chargeId) ?? new Decimal(0)).plus(amountD),
     );
+    if (params.refundedByPaymentId) {
+      const paymentId = Number((item as { paymentId?: unknown }).paymentId);
+      if (Number.isInteger(paymentId) && paymentId > 0) {
+        const totalPaymentRefundD = Decimal.max(
+          0,
+          safeMoney(params.refundedByPaymentId.get(paymentId) ?? 0),
+        );
+        const alreadyConsumedD =
+          consumedRefundByPaymentId.get(paymentId) ?? new Decimal(0);
+        const remainingPaymentRefundD = Decimal.max(
+          0,
+          totalPaymentRefundD.minus(alreadyConsumedD),
+        );
+        const attributedD = Decimal.min(amountD, remainingPaymentRefundD);
+        if (attributedD.gt(0)) {
+          consumedRefundByPaymentId.set(
+            paymentId,
+            alreadyConsumedD.plus(attributedD),
+          );
+          refundedAttributedByChargeId.set(
+            chargeId,
+            (
+              refundedAttributedByChargeId.get(chargeId) ?? new Decimal(0)
+            ).plus(attributedD),
+          );
+        }
+      }
+    }
   }
 
   let totalD = new Decimal(0);
@@ -149,10 +200,12 @@ export function extractExtraChargesFromCheckoutNote(params: {
       amount: toDbMoney(allocatedD),
     });
     totalD = totalD.plus(allocatedD);
-    const chargeRefundedD = Decimal.max(
-      0,
-      safeMoney(charge?.refundedAmount ?? 0),
-    );
+    const chargeRefundedD = params.refundedByPaymentId
+      ? Decimal.max(
+          0,
+          refundedAttributedByChargeId.get(chargeId) ?? new Decimal(0),
+        )
+      : Decimal.max(0, safeMoney(charge?.refundedAmount ?? 0));
     refundedTotalD = refundedTotalD.plus(
       Decimal.min(allocatedD, chargeRefundedD),
     );
@@ -318,7 +371,7 @@ export async function loadInvoiceExtraCharges(
         .limit(1);
 
       if (!receiptRow?.internalNote) continue;
-      const chargeIds = extractChargeIdsFromCheckoutNote(
+      const { chargeIds, paymentIds } = extractIdsFromCheckoutNote(
         receiptRow.internalNote,
         candidate.invoiceId,
       );
@@ -338,6 +391,37 @@ export async function loadInvoiceExtraCharges(
           ),
         );
 
+      const refundRows =
+        paymentIds.length > 0
+          ? await db
+              .select({
+                originalPaymentId: fulfillmentChargePayments.originalPaymentId,
+                amount: fulfillmentChargePayments.amount,
+              })
+              .from(fulfillmentChargePayments)
+              .where(
+                and(
+                  eq(fulfillmentChargePayments.branchId, branchId),
+                  eq(fulfillmentChargePayments.kind, "REFUND"),
+                  inArray(
+                    fulfillmentChargePayments.originalPaymentId,
+                    paymentIds,
+                  ),
+                ),
+              )
+          : [];
+
+      const refundedByPaymentId = new Map<number, string>();
+      for (const r of refundRows) {
+        const origId = Number(r.originalPaymentId);
+        if (!Number.isInteger(origId) || origId <= 0) continue;
+        const prev = safeMoney(refundedByPaymentId.get(origId) ?? 0);
+        refundedByPaymentId.set(
+          origId,
+          toDbMoney(prev.plus(safeMoney(r.amount))),
+        );
+      }
+
       const chargesById = new Map(
         chargeRows.map((c) => [
           Number(c.id),
@@ -352,6 +436,7 @@ export async function loadInvoiceExtraCharges(
         internalNote: receiptRow.internalNote,
         targetInvoiceId: candidate.invoiceId,
         chargesById,
+        ...(paymentIds.length > 0 ? { refundedByPaymentId } : {}),
       });
       if (summary) return summary;
     }

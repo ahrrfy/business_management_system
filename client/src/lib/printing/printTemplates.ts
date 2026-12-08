@@ -171,6 +171,7 @@ export interface InvoicePrintData {
     method: string;
     amount: string | number;
     reference?: string | null;
+    paymentIndex?: number | null;
   }> | null;
   /** وسم ظاهر يميّز النسخة الأصلية من إعادة الطباعة المبنية على القيم الحالية. */
   copyLabel?: string | null;
@@ -934,6 +935,7 @@ export interface ReceiptBrowserData {
     method: string;
     amount: string | number;
     reference?: string | null;
+    paymentIndex?: number | null;
   }> | null;
   /** البطاقات الرقمية (ش١٠): تفاصيل كل كرت — بلا أيّ حقلٍ ماليّ داخليّ (§١٢.٢). */
   digitalDetails?: DigitalReceiptDetail[] | null;
