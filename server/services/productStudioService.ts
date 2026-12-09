@@ -10017,22 +10017,76 @@ async function runSweepLegacyStudioOriginalsPass(
       );
 
       if (keysToStage.length > 0) {
-        await tx
-          .insert(productImageObjectStaging)
-          .values(
-            keysToStage.map((objectKey) => ({
-              objectKey,
-              state: "PENDING" as const,
+        const existingStagingRows = await tx
+          .select({
+            objectKey: productImageObjectStaging.objectKey,
+            state: productImageObjectStaging.state,
+            referencedAt: productImageObjectStaging.referencedAt,
+          })
+          .from(productImageObjectStaging)
+          .where(inArray(productImageObjectStaging.objectKey, keysToStage))
+          .for("update");
+        const existingByKey = new Map(
+          existingStagingRows.map((row) => [row.objectKey, row]),
+        );
+
+        const newKeysToInsert: string[] = [];
+        const keysResettingRetention: string[] = [];
+        const keysPreservingPendingRetention: string[] = [];
+        for (const objectKey of keysToStage) {
+          const existing = existingByKey.get(objectKey);
+          if (!existing) {
+            newKeysToInsert.push(objectKey);
+          } else if (existing.state === "PENDING" && existing.referencedAt != null) {
+            keysPreservingPendingRetention.push(objectKey);
+          } else {
+            keysResettingRetention.push(objectKey);
+          }
+        }
+
+        if (newKeysToInsert.length > 0) {
+          await tx
+            .insert(productImageObjectStaging)
+            .values(
+              newKeysToInsert.map((objectKey) => ({
+                objectKey,
+                state: "PENDING" as const,
+                referencedAt: detachNow,
+                touchedAt: DETACHED_ORIGINAL_QUEUE_HEAD_AT,
+              })),
+            )
+            .onDuplicateKeyUpdate({
+              set: {
+                state: "PENDING",
+                referencedAt: detachNow,
+                touchedAt: DETACHED_ORIGINAL_QUEUE_HEAD_AT,
+              },
+            });
+        }
+        if (keysResettingRetention.length > 0) {
+          await tx
+            .update(productImageObjectStaging)
+            .set({
+              state: "PENDING",
               referencedAt: detachNow,
               touchedAt: DETACHED_ORIGINAL_QUEUE_HEAD_AT,
-            })),
-          )
-          .onDuplicateKeyUpdate({
-            set: {
+            })
+            .where(inArray(productImageObjectStaging.objectKey, keysResettingRetention));
+        }
+        if (keysPreservingPendingRetention.length > 0) {
+          await tx
+            .update(productImageObjectStaging)
+            .set({
               state: "PENDING",
               touchedAt: DETACHED_ORIGINAL_QUEUE_HEAD_AT,
-            },
-          });
+            })
+            .where(
+              inArray(
+                productImageObjectStaging.objectKey,
+                keysPreservingPendingRetention,
+              ),
+            );
+        }
       }
 
       if (validImages.length > 0) {
@@ -10089,28 +10143,14 @@ async function runSweepLegacyStudioOriginalsPass(
       ),
     )
     .limit(5000);
-  const rawReferencedRows = referencedOriginalStaging.filter((r) =>
-    isRawOriginalKey(r.objectKey),
-  );
-  const rawReferencedWithDate = rawReferencedRows
-    .filter((r) => r.referencedAt != null)
-    .map((r) => r.objectKey);
-  const rawReferencedWithoutDate = rawReferencedRows
-    .filter((r) => r.referencedAt == null)
+  const rawReferencedKeys = referencedOriginalStaging
+    .filter((r) => isRawOriginalKey(r.objectKey))
     .map((r) => r.objectKey);
 
-  for (let i = 0; i < rawReferencedWithDate.length; i += LEGACY_ORIGINALS_DETACH_BATCH_SIZE) {
-    const chunk = rawReferencedWithDate.slice(i, i + LEGACY_ORIGINALS_DETACH_BATCH_SIZE);
-    await db
-      .update(productImageObjectStaging)
-      .set({
-        state: "PENDING",
-        touchedAt: DETACHED_ORIGINAL_QUEUE_HEAD_AT,
-      })
-      .where(inArray(productImageObjectStaging.objectKey, chunk));
-  }
-  for (let i = 0; i < rawReferencedWithoutDate.length; i += LEGACY_ORIGINALS_DETACH_BATCH_SIZE) {
-    const chunk = rawReferencedWithoutDate.slice(i, i + LEGACY_ORIGINALS_DETACH_BATCH_SIZE);
+  // بدء نافذة الاحتفاظ (90 يوماً) يبدأ من لحظة فقد المرجع والانتقال من REFERENCED إلى PENDING،
+  // لا من تاريخ الإشارة الأصلي عندما كان الكائن مرتبطاً، بينما تحتفظ الصفوف التي هي PENDING أصلاً بتاريخها.
+  for (let i = 0; i < rawReferencedKeys.length; i += LEGACY_ORIGINALS_DETACH_BATCH_SIZE) {
+    const chunk = rawReferencedKeys.slice(i, i + LEGACY_ORIGINALS_DETACH_BATCH_SIZE);
     await db
       .update(productImageObjectStaging)
       .set({

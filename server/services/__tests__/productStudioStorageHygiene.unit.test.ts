@@ -1109,4 +1109,85 @@ describe("Product Studio R2 Edited-Only Policy & Retroactive Storage Hygiene", (
       process.env.R2_GC_DELETE_CONFIRM = prevGcConfirm;
     }
   });
+
+  it("resets 90-day retention start when detaching REFERENCED originals while preserving retention start on already-PENDING originals", async () => {
+    const t0 = new Date("2026-12-09T15:00:00.000Z");
+    const hundredTwentyDaysBefore = new Date(t0.getTime() - 120 * 24 * 60 * 60_000);
+    const attachedReferencedKey = "single/studio/original/77/attached-referenced.png";
+    const standaloneReferencedKey = "single/studio/original/88/standalone-referenced.png";
+    const alreadyPendingOldKey = "single/studio/original/99/already-pending-old.png";
+
+    for (const k of [attachedReferencedKey, standaloneReferencedKey, alreadyPendingOldKey]) {
+      storedObjects.set(k, { bytes: Buffer.from(k), mime: "image/png" });
+      deleteOutcomes.set(k, "DELETED");
+    }
+
+    state.productImages.push({
+      id: 901,
+      productId: 100,
+      url: "/api/img/product/901",
+      objectKey: "single/studio/candidate/99/published-901.webp",
+      originalKey: attachedReferencedKey,
+      reviewStatus: "APPROVED",
+    });
+    state.productImageObjectStaging.push(
+      {
+        objectKey: attachedReferencedKey,
+        state: "REFERENCED",
+        referencedAt: hundredTwentyDaysBefore,
+        touchedAt: hundredTwentyDaysBefore,
+      },
+      {
+        objectKey: standaloneReferencedKey,
+        state: "REFERENCED",
+        referencedAt: hundredTwentyDaysBefore,
+        touchedAt: hundredTwentyDaysBefore,
+      },
+      {
+        objectKey: alreadyPendingOldKey,
+        state: "PENDING",
+        referencedAt: hundredTwentyDaysBefore,
+        touchedAt: hundredTwentyDaysBefore,
+      },
+    );
+
+    const gcEnv = {
+      R2_GC_MODE: "delete",
+      R2_GC_DELETE_CONFIRM: "DELETE_RETAINED_R2_OBJECTS",
+    };
+
+    // Pass 1 at t0: alreadyPendingOldKey (>=90d unreferenced) is deleted immediately,
+    // whereas both REFERENCED keys reset referencedAt to t0 upon detaching to PENDING and are deferred!
+    const pass1 = await sweepLegacyStudioOriginalsSystem(50, {
+      env: gcEnv,
+      now: t0,
+      loadDeletionAuthorization: async () => ({ authorize: () => {} }),
+    });
+    expect(pass1.detachedImageRefs).toBe(1);
+    expect(pass1.deletedFromR2).toBe(1);
+    expect(storedObjects.has(alreadyPendingOldKey)).toBe(false);
+    expect(storedObjects.has(attachedReferencedKey)).toBe(true);
+    expect(storedObjects.has(standaloneReferencedKey)).toBe(true);
+
+    const stagedAttached = state.productImageObjectStaging.find(
+      (r) => r.objectKey === attachedReferencedKey,
+    );
+    const stagedStandalone = state.productImageObjectStaging.find(
+      (r) => r.objectKey === standaloneReferencedKey,
+    );
+    expect(stagedAttached?.state).toBe("PENDING");
+    expect(stagedAttached?.referencedAt).toEqual(t0);
+    expect(stagedStandalone?.state).toBe("PENDING");
+    expect(stagedStandalone?.referencedAt).toEqual(t0);
+
+    // Pass 2 at t0 + 91 days: both detached keys have completed their 90-day post-detach window and are deleted
+    const pass2 = await sweepLegacyStudioOriginalsSystem(50, {
+      env: gcEnv,
+      now: new Date(t0.getTime() + 91 * 24 * 60 * 60_000),
+      loadDeletionAuthorization: async () => ({ authorize: () => {} }),
+    });
+    expect(pass2.deletedFromR2).toBe(2);
+    expect(storedObjects.has(attachedReferencedKey)).toBe(false);
+    expect(storedObjects.has(standaloneReferencedKey)).toBe(false);
+  });
 });
