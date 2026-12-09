@@ -23,6 +23,7 @@ import {
   backgroundOperationEffectCount,
   configureBackgroundAuditCoalescingForTests,
   flushCoalescedBackgroundAudits,
+  pendingCoalescedBackgroundAuditCount,
   runBackgroundJob,
 } from "../../lib/backgroundJobRunner";
 import {
@@ -461,6 +462,27 @@ describe("العقد العام لتتبّع الحركات", () => {
       actor: { source: "system", label: "عامل النظام" },
       outcome: "FAILURE",
     });
+
+    // ٣) عند تعثّر القاعدة في المحاولة الأولى أثناء الإغلاق: يُحفظ الدلو ويُعاد تفريغه بلا فقدان
+    auditSpy.mockClear();
+    await runBackgroundJob("web_push_outbox", async () => ({ sent: 11 }));
+    expect(pendingCoalescedBackgroundAuditCount()).toBe(1);
+
+    auditSpy.mockResolvedValueOnce(false);
+    const failedOnce = await flushCoalescedBackgroundAudits(nowMs, {
+      maxAttempts: 1,
+      retryDelayMs: 0,
+    });
+    expect(failedOnce).toBe(0);
+    expect(pendingCoalescedBackgroundAuditCount()).toBe(1);
+
+    auditSpy.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const recoveredOnRetry = await flushCoalescedBackgroundAudits(nowMs, {
+      maxAttempts: 2,
+      retryDelayMs: 1,
+    });
+    expect(recoveredOnRetry).toBe(1);
+    expect(pendingCoalescedBackgroundAuditCount()).toBe(0);
   });
 
   it("يكتم السطر الاحتياطي الناجح لمسارات الأقفال والمعاينات العابرة بينما يدقّق كل فشل أو رفض صلاحية فيها", async () => {

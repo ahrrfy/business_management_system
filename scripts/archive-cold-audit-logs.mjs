@@ -56,9 +56,17 @@ export const DEFAULT_SLEEP_MS = 50;
 export const MAX_SLEEP_MS = 5000;
 
 export const AUDIT_HOT_DELETE_TRIGGER_NAME = "trg_auditLogs_immutable_delete";
+export const AUDIT_ARCHIVE_UPDATE_TRIGGER_NAME = "trg_auditLogsArchive_immutable_update";
+export const AUDIT_ARCHIVE_DELETE_TRIGGER_NAME = "trg_auditLogsArchive_immutable_delete";
 
 export const RESTORE_AUDIT_HOT_DELETE_TRIGGER_SQL =
   "CREATE DEFINER='root'@'localhost' TRIGGER `trg_auditLogs_immutable_delete` BEFORE DELETE ON `auditLogs` FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'auditLogs is append-only and immutable'; END";
+
+export const CREATE_AUDIT_ARCHIVE_UPDATE_TRIGGER_SQL =
+  "CREATE DEFINER='root'@'localhost' TRIGGER `trg_auditLogsArchive_immutable_update` BEFORE UPDATE ON `auditLogsArchive` FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'auditLogsArchive is append-only and immutable'; END";
+
+export const CREATE_AUDIT_ARCHIVE_DELETE_TRIGGER_SQL =
+  "CREATE DEFINER='root'@'localhost' TRIGGER `trg_auditLogsArchive_immutable_delete` BEFORE DELETE ON `auditLogsArchive` FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'auditLogsArchive is append-only and immutable'; END";
 
 export const CLI_HELP_AR = `
 أداة أرشفة سجلّ التدقيق البارد (auditLogs -> auditLogsArchive)
@@ -429,6 +437,36 @@ export async function createMysqlArchiverAdapter(connectionUri) {
       return rows;
     },
 
+    async hasArchiveImmutabilityTriggers() {
+      const [rows] = await conn.query(
+        `SELECT COUNT(DISTINCT TRIGGER_NAME) AS cnt
+         FROM information_schema.TRIGGERS
+         WHERE TRIGGER_SCHEMA = DATABASE()
+           AND EVENT_OBJECT_TABLE = 'auditLogsArchive'
+           AND TRIGGER_NAME IN (?, ?)`,
+        [AUDIT_ARCHIVE_UPDATE_TRIGGER_NAME, AUDIT_ARCHIVE_DELETE_TRIGGER_NAME],
+      );
+      return Number(rows[0]?.cnt ?? 0) === 2;
+    },
+
+    async ensureArchiveImmutabilityTriggers() {
+      const [existingRows] = await conn.query(
+        `SELECT TRIGGER_NAME
+         FROM information_schema.TRIGGERS
+         WHERE TRIGGER_SCHEMA = DATABASE()
+           AND EVENT_OBJECT_TABLE = 'auditLogsArchive'
+           AND TRIGGER_NAME IN (?, ?)`,
+        [AUDIT_ARCHIVE_UPDATE_TRIGGER_NAME, AUDIT_ARCHIVE_DELETE_TRIGGER_NAME],
+      );
+      const existing = new Set(existingRows.map((r) => String(r.TRIGGER_NAME)));
+      if (!existing.has(AUDIT_ARCHIVE_UPDATE_TRIGGER_NAME)) {
+        await conn.query(CREATE_AUDIT_ARCHIVE_UPDATE_TRIGGER_SQL);
+      }
+      if (!existing.has(AUDIT_ARCHIVE_DELETE_TRIGGER_NAME)) {
+        await conn.query(CREATE_AUDIT_ARCHIVE_DELETE_TRIGGER_SQL);
+      }
+    },
+
     async hasHotDeleteTrigger() {
       const [rows] = await conn.query(
         `SELECT COUNT(*) AS cnt
@@ -507,6 +545,22 @@ export async function runColdAuditArchiver(options, deps = {}) {
     throw new Error(
       "جدول الأرشيف البارد `auditLogsArchive` غير موجود بعد — طبّق الهجرة 0443 أولاً قبل تشغيل الأرشيف.",
     );
+  }
+
+  if (options.manageDeleteTrigger && typeof adapter.ensureArchiveImmutabilityTriggers === "function") {
+    await adapter.ensureArchiveImmutabilityTriggers();
+  }
+
+  if (options.purgeHot) {
+    const archiveImmutable =
+      typeof adapter.hasArchiveImmutabilityTriggers === "function"
+        ? await adapter.hasArchiveImmutabilityTriggers()
+        : false;
+    if (!archiveImmutable) {
+      throw new Error(
+        "رفض تفريغ الصفوف الحيّة (`--purge-hot`): جدول الأرشيف البارد `auditLogsArchive` غير محصّن بمشغّلَي منع التعديل والحذف (`trg_auditLogsArchive_immutable_update` و `trg_auditLogsArchive_immutable_delete`). ثبّتهما عبر `scripts/ensure-db-app-user.mjs` أو شغّل الأداة باتصال DBA ممتاز مع `--manage-delete-trigger`.",
+      );
+    }
   }
 
   if (options.purgeHot && !options.manageDeleteTrigger) {

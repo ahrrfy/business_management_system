@@ -284,11 +284,12 @@ export const auditRouter = router({
         }
       }
 
-      // عزل ضجيج المهام الدورية الآلية والنبضات التقنية في < 1ms عبر الفهرس المولّد افتراضياً idx_audit_scope_id / idx_audit_scope_outcome_id بلا مسح JSON.
+      // عزل ضجيج المهام الدورية الآلية والنبضات التقنية في < 1ms عبر الفهارس المولّدة افتراضياً idx_audit_scope_* / idx_audit_auto_* بلا مسح JSON،
+      // مع الحفاظ على عضوية تبويب «المهام الآلية للنظام» كاملةً (بما يشمل المهام الفاشلة وأحداث actor.source='system').
       if (i.scope === "operational") {
         conds.push(eq(auditLogs.isOperational, 1));
       } else if (i.scope === "automation") {
-        conds.push(eq(auditLogs.isOperational, 0));
+        conds.push(eq(auditLogs.isAutomation, 1));
       }
 
       if (i.outcome === "FAILURE" || i.outcome === "SUCCESS" || i.outcome === "UNKNOWN") {

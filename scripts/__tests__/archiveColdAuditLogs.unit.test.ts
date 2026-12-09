@@ -52,6 +52,8 @@ interface ColdCandidateSummary {
 
 interface ArchiverDbAdapter {
   ensureArchiveTableExists(): Promise<boolean>;
+  hasArchiveImmutabilityTriggers?(): Promise<boolean>;
+  ensureArchiveImmutabilityTriggers?(): Promise<void>;
   inspectColdCandidates(cutoffDate: Date): Promise<ColdCandidateSummary>;
   fetchHotBatch(cutoffDate: Date, afterId: number, limit: number): Promise<unknown[]>;
   copyBatchToArchive(ids: number[]): Promise<number>;
@@ -142,6 +144,8 @@ function createInMemoryArchiverAdapter(
   initialHotRows: SimAuditRow[],
   opts: {
     archiveTableExists?: boolean;
+    archiveTriggersActive?: boolean;
+    canInstallArchiveTriggers?: boolean;
     hotDeleteTriggerActive?: boolean;
     corruptArchiveRowId?: number;
     failDeleteOnBatch?: number;
@@ -152,6 +156,8 @@ function createInMemoryArchiverAdapter(
   );
   const archiveMap = new Map<number, SimAuditRow>();
   let archiveExists = opts.archiveTableExists ?? true;
+  let archiveTriggersActive = opts.archiveTriggersActive ?? true;
+  const canInstallArchiveTriggers = opts.canInstallArchiveTriggers ?? true;
   let triggerActive = opts.hotDeleteTriggerActive ?? true;
   let deleteCalls = 0;
 
@@ -159,9 +165,20 @@ function createInMemoryArchiverAdapter(
     getHotMap: () => hotMap,
     getArchiveMap: () => archiveMap,
     isTriggerActive: () => triggerActive,
+    areArchiveTriggersActive: () => archiveTriggersActive,
 
     async ensureArchiveTableExists() {
       return archiveExists;
+    },
+
+    async hasArchiveImmutabilityTriggers() {
+      return archiveTriggersActive;
+    },
+
+    async ensureArchiveImmutabilityTriggers() {
+      if (canInstallArchiveTriggers) {
+        archiveTriggersActive = true;
+      }
     },
 
     async inspectColdCandidates(cutoffDate: Date) {
@@ -513,5 +530,20 @@ describe("archive-cold-audit-logs CLI & forensic SHA-256 parity engine", () => {
     expect(cleanAdapter.getHotMap().size).toBe(30);
     expect(Array.from(cleanAdapter.getHotMap().keys())[0]).toBe(251);
     expect(cleanAdapter.isTriggerActive()).toBe(true);
+    expect(cleanAdapter.areArchiveTriggersActive()).toBe(true);
+
+    // ٤) رفض --purge-hot بحزم إذا كان جدول auditLogsArchive بلا مشغّلات حصانة وتعذّر تثبيتها
+    const unprotectedArchiveAdapter = createInMemoryArchiverAdapter(buildSampleRows(now.getTime()), {
+      archiveTriggersActive: false,
+      canInstallArchiveTriggers: false,
+      hotDeleteTriggerActive: false,
+    });
+    await expect(
+      runColdAuditArchiver(
+        parseArchiverCliArgs(["--execute", "--older-than-days=365", "--purge-hot"]),
+        { adapter: unprotectedArchiveAdapter, now, logger: { log: () => {} } },
+      ),
+    ).rejects.toThrow(/trg_auditLogsArchive_immutable_update/);
+    expect(unprotectedArchiveAdapter.getHotMap().size).toBe(280);
   });
 });

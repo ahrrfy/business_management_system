@@ -138,20 +138,36 @@ async function flushSingleCoalescedJob(job: string, nowMs = backgroundAuditClock
   }
 }
 
-/** يفرّغ كافة دلاء الطوابير الخلفية المجمّعة قبل إغلاق مجمع اتصالات القاعدة (صفر فقدان). */
+export function pendingCoalescedBackgroundAuditCount(): number {
+  return coalescedOutboxBuckets.size;
+}
+
+/** يفرّغ كافة دلاء الطوابير الخلفية المجمّعة قبل إغلاق مجمع اتصالات القاعدة مع استعادة أي دلو متعثر وإعادة المحاولة (صفر فقدان). */
 export async function flushCoalescedBackgroundAudits(
   nowMs = backgroundAuditClock(),
+  opts?: { maxAttempts?: number; retryDelayMs?: number },
 ): Promise<number> {
-  if (coalescedOutboxBuckets.size === 0) return 0;
-  const pendingEntries = Array.from(coalescedOutboxBuckets.entries());
-  coalescedOutboxBuckets.clear();
+  const maxAttempts = Math.max(1, opts?.maxAttempts ?? 2);
+  const retryDelayMs = Math.max(0, opts?.retryDelayMs ?? 120);
   let flushed = 0;
-  for (const [job, bucket] of pendingEntries) {
-    try {
-      const ok = await writeCoalescedBucketAudit(job, bucket, nowMs);
-      if (ok) flushed += 1;
-    } catch {
-      // استمرار تفريغ بقية الدلاء عند الإغلاق بلا تعطيل closeDb
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (coalescedOutboxBuckets.size === 0) break;
+    const pendingEntries = Array.from(coalescedOutboxBuckets.entries());
+    coalescedOutboxBuckets.clear();
+    for (const [job, bucket] of pendingEntries) {
+      try {
+        const ok = await writeCoalescedBucketAudit(job, bucket, nowMs);
+        if (ok) {
+          flushed += 1;
+        } else {
+          restoreUnsentBucket(job, bucket);
+        }
+      } catch {
+        restoreUnsentBucket(job, bucket);
+      }
+    }
+    if (coalescedOutboxBuckets.size > 0 && attempt < maxAttempts && retryDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
     }
   }
   return flushed;

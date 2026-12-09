@@ -9813,6 +9813,13 @@ export const auditLogs = mysqlTable(
       ),
       { mode: "virtual" },
     ),
+    /** عمود مولّد افتراضياً (0 بايت) لتبويب «المهام الآلية للنظام» شاملاً كل system.job.* (الناجحة والفاشلة) وأحداث actor.source='system'. */
+    isAutomation: tinyint("isAutomation").generatedAlwaysAs(
+      sql.raw(
+        "(CASE WHEN `action` LIKE 'system.job.%' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(`operation`, '$.actor.source')), '') = 'system' THEN 1 ELSE 0 END)",
+      ),
+      { mode: "virtual" },
+    ),
     /** عمود مولّد افتراضياً (0 بايت) لتصفية نتيجة العملية (SUCCESS / FAILURE / UNKNOWN) بفهرس مباشر. */
     outcomeCode: varchar("outcomeCode", { length: 10 }).generatedAlwaysAs(
       sql.raw(
@@ -9850,6 +9857,12 @@ export const auditLogs = mysqlTable(
     scopeIdIdx: index("idx_audit_scope_id").on(table.isOperational, table.id),
     scopeOutcomeIdIdx: index("idx_audit_scope_outcome_id").on(
       table.isOperational,
+      table.outcomeCode,
+      table.id,
+    ),
+    autoIdIdx: index("idx_audit_auto_id").on(table.isAutomation, table.id),
+    autoOutcomeIdIdx: index("idx_audit_auto_outcome_id").on(
+      table.isAutomation,
       table.outcomeCode,
       table.id,
     ),
