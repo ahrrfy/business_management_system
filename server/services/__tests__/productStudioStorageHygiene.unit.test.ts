@@ -938,31 +938,47 @@ describe("Product Studio R2 Edited-Only Policy & Retroactive Storage Hygiene", (
     expect(storedObjects.has(rawLocked)).toBe(true);
 
     const ninetyOneDaysLater = new Date(Date.now() + 91 * 24 * 60 * 60_000);
+    // Global manifest/DR proof failure fails closed without deleting anything
     await expect(
       sweepLegacyStudioOriginalsSystem(200, {
         env: { R2_GC_MODE: "delete", R2_GC_DELETE_CONFIRM: "DELETE_RETAINED_R2_OBJECTS" },
         now: ninetyOneDaysLater,
-        loadDeletionAuthorization: async () => ({
-          authorize: () => {
-            throw new Error("R2_GC_MIRROR_OBJECT_UNPROVEN");
-          },
-        }),
+        loadDeletionAuthorization: async () => {
+          throw new Error("R2_GC_MIRROR_MANIFEST_REQUIRED");
+        },
       }),
-    ).rejects.toThrow("R2_GC_MIRROR_OBJECT_UNPROVEN");
+    ).rejects.toThrow("R2_GC_MIRROR_MANIFEST_REQUIRED");
     expect(storedObjects.has(rawLocked)).toBe(true);
 
+    // Historical company-N/studio/original/* keys and per-key unproven keys are deferred + rescheduled
+    // without blocking eligible single/studio/original/* keys in the same batch!
     const authorizedKeys: string[] = [];
     const sweptCount = await sweepProductStudioStagingOnce({
       env: { R2_GC_MODE: "delete", R2_GC_DELETE_CONFIRM: "DELETE_RETAINED_R2_OBJECTS" },
       now: ninetyOneDaysLater,
       loadDeletionAuthorization: async () => ({
         authorize: (objectKey: string) => {
+          if (!objectKey.startsWith("single/studio/")) {
+            throw new Error("R2_GC_OBJECT_TENANT_SCOPE_MISMATCH");
+          }
           authorizedKeys.push(objectKey);
         },
       }),
     });
-    expect(sweptCount).toBe(2);
-    expect(authorizedKeys.sort()).toEqual([rawLocked, rawTransient].sort());
+    expect(sweptCount).toBe(1);
+    expect(authorizedKeys).toEqual([rawLocked]);
+    expect(storedObjects.has(rawLocked)).toBe(false);
+    // Out-of-scope company-2/studio/original/* key remains preserved & rescheduled in PENDING staging until explicit manager purge
+    expect(storedObjects.has(rawTransient)).toBe(true);
+    const rescheduledCompanyRow = state.productImageObjectStaging.find(
+      (r) => r.objectKey === rawTransient,
+    );
+    expect(rescheduledCompanyRow?.touchedAt).toEqual(ninetyOneDaysLater);
+
+    // Explicit manager purge reclaims the remaining company-2/studio/original/* key
+    const finalManagerPurge = await purgeLegacyStudioOriginals(manager, { batchLimit: 50 });
+    expect(finalManagerPurge.deletedFromR2).toBe(1);
+    expect(storedObjects.has(rawTransient)).toBe(false);
 
     const afterStatus = await getStudioStorageHygieneStatus(manager);
     expect(afterStatus).toEqual({

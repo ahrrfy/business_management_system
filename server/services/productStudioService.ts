@@ -35,7 +35,7 @@ export {
 import { hashPassword } from "../auth/password";
 import { logger } from "../logger";
 import { mysqlCodeFrom } from "@shared/errorMap.ar";
-import { evaluateStagingRetention, loadR2GcDeletionAuthorization, resolveR2GcMode } from "../lib/imageStore/r2RetentionPolicy";
+import { evaluateStagingRetention, loadR2GcDeletionAuthorization, R2RetentionPolicyError, resolveR2GcMode } from "../lib/imageStore/r2RetentionPolicy";
 import { studioObjectRoot } from "../lib/imageStore/tenantNamespace";
 import { canCrossBranches } from "../lib/branchAuthority";
 import { invalidateAuthSessionCache } from "../auth/sessionCacheHooks";
@@ -4315,7 +4315,30 @@ export async function cleanupStudioStaging(
         await tx.update(productImageObjectStaging).set({ state: "REFERENCED", referencedAt: now, touchedAt: now }).where(eq(productImageObjectStaging.objectKey, candidate.objectKey));
         return false;
       }
-      authorization.authorize(candidate.objectKey);
+      if (isRawOrig && !candidate.objectKey.startsWith(studioObjectRoot())) {
+        await tx
+          .update(productImageObjectStaging)
+          .set({ state: "PENDING", touchedAt: now })
+          .where(eq(productImageObjectStaging.objectKey, candidate.objectKey));
+        return false;
+      }
+      try {
+        authorization.authorize(candidate.objectKey);
+      } catch (err) {
+        if (
+          isRawOrig &&
+          err instanceof R2RetentionPolicyError &&
+          (err.code === "R2_GC_OBJECT_TENANT_SCOPE_MISMATCH" ||
+            err.code === "R2_GC_MIRROR_OBJECT_UNPROVEN")
+        ) {
+          await tx
+            .update(productImageObjectStaging)
+            .set({ state: "PENDING", touchedAt: now })
+            .where(eq(productImageObjectStaging.objectKey, candidate.objectKey));
+          return false;
+        }
+        throw err;
+      }
       if (isRawOrig) {
         await tx
           .update(productImages)
@@ -9931,11 +9954,22 @@ async function runSweepLegacyStudioOriginalsPass(
     }
   }
 
+  const tenantRoot = studioObjectRoot();
+  const automaticTenantOriginalCondition = (
+    col:
+      | typeof productImages.originalKey
+      | typeof productImageJobs.originalObjectKey
+      | typeof productImageObjectStaging.objectKey,
+  ) =>
+    automaticGc
+      ? like(col, `${studioObjectPrefix("original")}/%`)
+      : rawStudioOriginalPrefixCondition(col);
+
   const loadDeletionAuthorization =
     options.loadDeletionAuthorization ?? loadR2GcDeletionAuthorization;
   let authorizationOnce: Promise<{ authorize(objectKey: string): void }> | null = null;
   const deletionAuthorization = () =>
-    (authorizationOnce ??= loadDeletionAuthorization(env, sweepNow, studioObjectRoot()));
+    (authorizationOnce ??= loadDeletionAuthorization(env, sweepNow, tenantRoot));
 
   const effectiveBatchLimit = Math.max(1, Math.min(1000, Math.trunc(batchLimit) || 200));
   let detachedImageRefs = 0;
@@ -9953,7 +9987,7 @@ async function runSweepLegacyStudioOriginalsPass(
             originalKey: productImages.originalKey,
           })
           .from(productImages)
-          .where(rawStudioOriginalPrefixCondition(productImages.originalKey))
+          .where(automaticTenantOriginalCondition(productImages.originalKey))
           .orderBy(asc(productImages.id))
           .limit(LEGACY_ORIGINALS_DETACH_BATCH_SIZE)
           .for("update"),
@@ -9963,7 +9997,7 @@ async function runSweepLegacyStudioOriginalsPass(
             originalObjectKey: productImageJobs.originalObjectKey,
           })
           .from(productImageJobs)
-          .where(rawStudioOriginalPrefixCondition(productImageJobs.originalObjectKey))
+          .where(automaticTenantOriginalCondition(productImageJobs.originalObjectKey))
           .orderBy(asc(productImageJobs.id))
           .limit(LEGACY_ORIGINALS_DETACH_BATCH_SIZE)
           .for("update"),
@@ -10050,7 +10084,7 @@ async function runSweepLegacyStudioOriginalsPass(
     .from(productImageObjectStaging)
     .where(
       and(
-        rawStudioOriginalPrefixCondition(productImageObjectStaging.objectKey),
+        automaticTenantOriginalCondition(productImageObjectStaging.objectKey),
         eq(productImageObjectStaging.state, "REFERENCED"),
       ),
     )
@@ -10126,8 +10160,26 @@ async function runSweepLegacyStudioOriginalsPass(
       let eligibleKeys: string[] = [];
 
       if (automaticGc) {
+        const outOfScopeRows = nonProtectedRows.filter(
+          (r) => !r.objectKey.startsWith(tenantRoot),
+        );
+        if (outOfScopeRows.length > 0) {
+          await db
+            .update(productImageObjectStaging)
+            .set({ state: "PENDING", touchedAt: now })
+            .where(
+              inArray(
+                productImageObjectStaging.objectKey,
+                outOfScopeRows.map((r) => r.objectKey),
+              ),
+            );
+        }
+
+        const tenantScopedRows = nonProtectedRows.filter((r) =>
+          r.objectKey.startsWith(tenantRoot),
+        );
         const retentionEligible: string[] = [];
-        for (const row of nonProtectedRows) {
+        for (const row of tenantScopedRows) {
           const decision = evaluateStagingRetention({
             state: row.state,
             touchedAt: row.touchedAt,
@@ -10154,8 +10206,15 @@ async function runSweepLegacyStudioOriginalsPass(
         if (retentionEligible.length > 0) {
           const authorization = await deletionAuthorization();
           for (const key of retentionEligible) {
-            authorization.authorize(key);
-            eligibleKeys.push(key);
+            try {
+              authorization.authorize(key);
+              eligibleKeys.push(key);
+            } catch {
+              await db
+                .update(productImageObjectStaging)
+                .set({ state: "PENDING", touchedAt: now })
+                .where(eq(productImageObjectStaging.objectKey, key));
+            }
           }
         }
       } else {
