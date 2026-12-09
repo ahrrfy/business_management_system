@@ -29,6 +29,7 @@ import {
   setContractPriceActive,
   upsertContractPrice,
 } from "../services/contractPriceService";
+import { noteIdempotentAuditReplay } from "../services/ambientAuditContext";
 import { logAudit } from "../services/auditService";
 import { customerBarcodeSet } from "../services/barcodeService";
 import { maskCustomerSensitive, isElevated } from "../lib/redact";
@@ -236,6 +237,8 @@ export const customerRouter = router({
             deferredEligible: result.deferredEligible,
           },
         });
+      } else if (!result.created) {
+        noteIdempotentAuditReplay();
       }
       return result;
     }),

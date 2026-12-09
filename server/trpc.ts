@@ -143,6 +143,32 @@ const PUBLIC_STOREFRONT_AUDIT_EXEMPT_PATHS = new Set<string>([
   "storefront.resolveLocationUrl",
 ]);
 
+/**
+ * مسارات أقفال الواجهة العابرة، والمعاينات غير الكاتبة، وعلامات قراءة التنبيهات، ونبضات سجل الطباعة
+ * (الموثّقة بنيوياً في `documentPrintEvents`). يُكتَم لها السطر العام الاحتياطي `rpc.*` عند النجاح فقط
+ * منعاً لتضخّم `auditLogs` بنبضات عابرة، بينما يبقى كل فشل أو رفض صلاحية مدقَّقاً بنسبة 100%.
+ */
+export const EPHEMERAL_NOOP_SUCCESS_AUDIT_EXEMPT_PATHS = new Set<string>([
+  "productStudio.acquireOrCheckLock",
+  "productStudio.heartbeatLock",
+  "productStudio.releaseLock",
+  "workOrders.acquireOrCheckLock",
+  "workOrders.heartbeatLock",
+  "workOrders.releaseLock",
+  "priceWaves.preview",
+  "superApp.markNotificationRead",
+  "superApp.markAllNotificationsRead",
+  "notifications.markRead",
+  "notifications.markAllRead",
+  "delivery.documents.prepareShipmentPrintBundle",
+  "printAudit.requestPurchase",
+  "printAudit.outcomePurchase",
+  "printAudit.requestTreasury",
+  "printAudit.outcomeTreasury",
+  "printAudit.requestReport",
+  "printAudit.outcomeReport",
+]);
+
 const auditMutationOperation = t.middleware(async ({ ctx, type, path, input, getRawInput, next }) => {
   return runWithAmbientAuditContext(
     ambientAuditContextFromRequest(ctx.req, { user: ctx.user, sessionId: ctx.sessionId }),
@@ -170,7 +196,7 @@ const auditMutationOperation = t.middleware(async ({ ctx, type, path, input, get
         // فشل المستخدم الموثّق يُسجّل دائماً: قد يكون logAuditTx قد عُلّم ثم تراجعت معاملته.
         // الفشل غير الموثّق لا يكتب سطراً عاماً كي لا يتحول رفض batch رخيص إلى تضخيم I/O عن بُعد.
         const shouldWriteAutomatic = result.ok ? !specializedAuditWritten : ctx.user != null && !isPublicAuthEntry;
-        if (shouldWriteAutomatic) {
+        if (shouldWriteAutomatic && !(result.ok && EPHEMERAL_NOOP_SUCCESS_AUDIT_EXEMPT_PATHS.has(path))) {
           const outcome = result.ok ? "SUCCESS" : "FAILURE";
           const actorId = isPublicAuthEntry ? null : (ctx.user?.id ?? null);
           const auditCtx = isPublicAuthEntry || actorId == null ? { ...ctx, user: null } : ctx;

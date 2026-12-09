@@ -3,6 +3,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
   auditLogs,
+  auditLogsArchive,
   branches,
   deliveryConsignments,
   fulfillmentRequests,
@@ -48,14 +49,120 @@ function auditBranch(user: OperationUser & { branchId?: number | null }): number
 
 const escLike = (s: string) => s.replace(/[!%_]/g, "!$&");
 
+export type AuditStorageHealth = {
+  dataMb: number;
+  indexMb: number;
+  totalMb: number;
+  archiveRows: number;
+  coalescingActive: true;
+};
+
 type FacetsPayload = {
   entityTypes: string[];
   actions: string[];
   users: Array<{ id: number; name: string }>;
+  storageHealth: AuditStorageHealth;
+};
+
+const DEFAULT_STORAGE_HEALTH: AuditStorageHealth = {
+  dataMb: 0,
+  indexMb: 0,
+  totalMb: 0,
+  archiveRows: 0,
+  coalescingActive: true,
 };
 
 const FACETS_CACHE_TTL_MS = 30_000;
 const facetsCache = new Map<string, { expiresAt: number; data: FacetsPayload }>();
+
+const COUNT_CACHE_TTL_MS = 20_000;
+const MAX_COUNT_CACHE = 64;
+const countCache = new Map<string, { expiresAt: number; total: number }>();
+
+function readCachedAuditCount(key: string): number | null {
+  const entry = countCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    countCache.delete(key);
+    return null;
+  }
+  // تحديث ترتيب LRU
+  countCache.delete(key);
+  countCache.set(key, entry);
+  return entry.total;
+}
+
+function writeCachedAuditCount(key: string, total: number): void {
+  const now = Date.now();
+  if (countCache.size >= MAX_COUNT_CACHE) {
+    countCache.forEach((v, k) => {
+      if (v.expiresAt <= now) countCache.delete(k);
+    });
+  }
+  if (countCache.size >= MAX_COUNT_CACHE) {
+    const oldestKey = countCache.keys().next().value;
+    if (oldestKey !== undefined) countCache.delete(oldestKey);
+  }
+  countCache.set(key, { expiresAt: now + COUNT_CACHE_TTL_MS, total });
+}
+
+export function clearAuditRouterCaches(): void {
+  facetsCache.clear();
+  countCache.clear();
+}
+
+async function readAuditStorageHealth(
+  db: NonNullable<ReturnType<typeof getDb>>,
+  scopedBranchId: number | null,
+): Promise<AuditStorageHealth> {
+  let dataMb = 0;
+  let indexMb = 0;
+  let totalMb = 0;
+  let archiveRows = 0;
+  await Promise.all([
+    (async () => {
+      try {
+        const [sizeRows] = (await db.execute(sql`
+          SELECT
+            ROUND(COALESCE(DATA_LENGTH, 0) / 1048576, 2) AS dataMb,
+            ROUND(COALESCE(INDEX_LENGTH, 0) / 1048576, 2) AS indexMb,
+            ROUND((COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0)) / 1048576, 2) AS totalMb
+          FROM information_schema.TABLES
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'auditLogs'
+          LIMIT 1
+        `)) as unknown as [Array<{ dataMb?: unknown; indexMb?: unknown; totalMb?: unknown }>, unknown];
+        const row = Array.isArray(sizeRows) ? sizeRows[0] : undefined;
+        if (row) {
+          dataMb = Number(row.dataMb ?? 0) || 0;
+          indexMb = Number(row.indexMb ?? 0) || 0;
+          totalMb = Number(row.totalMb ?? 0) || 0;
+        }
+      } catch {
+        // تجاهل آمن في بيئات الاختبار المصغّرة
+      }
+    })(),
+    (async () => {
+      try {
+        const archiveWhere =
+          scopedBranchId == null ? undefined : eq(auditLogsArchive.branchId, scopedBranchId);
+        const [cntRow] = await db
+          .select({ n: sql<number>`COUNT(*)` })
+          .from(auditLogsArchive)
+          .where(archiveWhere);
+        archiveRows = Number(cntRow?.n ?? 0) || 0;
+      } catch {
+        archiveRows = 0;
+      }
+    })(),
+  ]);
+  return {
+    dataMb,
+    indexMb,
+    totalMb,
+    archiveRows,
+    coalescingActive: true,
+  };
+}
 
 async function resolveDocumentCodeToEntityIds(
   db: NonNullable<ReturnType<typeof getDb>>,
@@ -177,33 +284,16 @@ export const auditRouter = router({
         }
       }
 
-      // عزل ضجيج المهام الدورية الآلية عن سجلّ العمليات البشرية والإدارية (مع إبقاء أي فشل لمهمّة آلية ظاهراً فوراً!).
+      // عزل ضجيج المهام الدورية الآلية والنبضات التقنية في < 1ms عبر الفهارس المولّدة افتراضياً idx_audit_scope_* / idx_audit_auto_* بلا مسح JSON،
+      // مع الحفاظ على عضوية تبويب «المهام الآلية للنظام» كاملةً (بما يشمل المهام الفاشلة وأحداث actor.source='system').
       if (i.scope === "operational") {
-        conds.push(
-          sql`NOT (${auditLogs.action} LIKE 'system.job.%' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.operation}, '$.outcome')), 'SUCCESS') <> 'FAILURE')`,
-        );
-        conds.push(
-          sql`${auditLogs.action} NOT IN ('rpc.push.subscribe', 'rpc.workOrders.heartbeatLock')`,
-        );
-        conds.push(sql`${auditLogs.action} NOT LIKE 'rpc.storefront.track%'`);
+        conds.push(eq(auditLogs.isOperational, 1));
       } else if (i.scope === "automation") {
-        conds.push(
-          sql`(${auditLogs.action} LIKE 'system.job.%' OR ${auditLogs.action} IN ('rpc.push.subscribe', 'push.subscribed', 'push.unsubscribed', 'rpc.workOrders.heartbeatLock') OR ${auditLogs.action} LIKE 'rpc.storefront.track%' OR JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.operation}, '$.actor.source')) = 'system')`,
-        );
+        conds.push(eq(auditLogs.isAutomation, 1));
       }
 
-      if (i.outcome === "FAILURE") {
-        conds.push(
-          sql`(JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.operation}, '$.outcome')) = 'FAILURE' OR ${auditLogs.action} LIKE '%.failed')`,
-        );
-      } else if (i.outcome === "SUCCESS") {
-        conds.push(
-          sql`(JSON_UNQUOTE(JSON_EXTRACT(${auditLogs.operation}, '$.outcome')) = 'SUCCESS' AND ${auditLogs.action} NOT LIKE '%.failed')`,
-        );
-      } else if (i.outcome === "UNKNOWN") {
-        conds.push(
-          sql`(${auditLogs.operation} IS NULL OR JSON_EXTRACT(${auditLogs.operation}, '$.outcome') IS NULL)`,
-        );
+      if (i.outcome === "FAILURE" || i.outcome === "SUCCESS" || i.outcome === "UNKNOWN") {
+        conds.push(eq(auditLogs.outcomeCode, i.outcome));
       }
 
       if (i.q?.trim()) {
@@ -336,22 +426,40 @@ export const auditRouter = router({
           return ordered.map((id) => byId.get(id)).filter((r): r is NonNullable<ReturnType<typeof byId.get>> => r != null);
         },
       });
+      const countCacheKey = JSON.stringify({
+        branchId: branchId ?? i.branchId ?? null,
+        userId: i.userId ?? null,
+        entityType: i.entityType || null,
+        entityId: i.entityId || null,
+        action: i.action?.trim() || null,
+        screenPath: i.screenPath || null,
+        scope: i.scope ?? "all",
+        outcome: i.outcome ?? null,
+        q: i.q?.trim() || null,
+        from: i.from || null,
+        to: i.to || null,
+      });
+
       const total = await countIfOffset(
         usingCursor,
         async () => {
+          const cachedTotal = readCachedAuditCount(countCacheKey);
+          if (cachedTotal != null) return cachedTotal;
           const baseWhere = conds.length ? and(...conds) : undefined;
           const totalRow = (await db.select({ n: sql<number>`COUNT(*)` }).from(auditLogs).where(baseWhere))[0];
-          return Number(totalRow?.n ?? 0);
+          const computed = Number(totalRow?.n ?? 0);
+          writeCachedAuditCount(countCacheKey, computed);
+          return computed;
         },
         { rowsLength: rows.length, limit: i.limit ?? 50, offset: i.offset },
       );
       return { rows, total, hasMore, nextCursor };
     }),
 
-  /** قيم مميّزة للفلاتر (كل الأفعال الـ 679+ بدون بتر الـ 200 الأبجدي + أنواع الكيانات + المستخدمون). */
+  /** قيم مميّزة للفلاتر (كل الأفعال الـ 679+ بدون بتر الـ 200 الأبجدي + أنواع الكيانات + المستخدمون + صحّة التخزين). */
   facets: auditReadProcedure.query(async ({ ctx }) => {
     const db = getDb();
-    if (!db) return { entityTypes: [], actions: [], users: [] };
+    if (!db) return { entityTypes: [], actions: [], users: [], storageHealth: DEFAULT_STORAGE_HEALTH };
     const branchId = auditBranch(ctx.user);
     const cacheKey = branchId == null ? "global" : `branch:${branchId}`;
     const cached = facetsCache.get(cacheKey);
@@ -364,7 +472,7 @@ export const auditRouter = router({
     const USER_FACET_LIMIT = 500;
     const where = branchId == null ? undefined : eq(auditLogs.branchId, branchId);
 
-    const [ets, acts, distinctUserIds] = await Promise.all([
+    const [ets, acts, distinctUserIds, storageHealth] = await Promise.all([
       db
         .selectDistinct({ v: auditLogs.entityType })
         .from(auditLogs)
@@ -382,6 +490,7 @@ export const auditRouter = router({
         .from(auditLogs)
         .where(where)
         .limit(USER_FACET_LIMIT),
+      readAuditStorageHealth(db, branchId),
     ]);
 
     const userIds = distinctUserIds
@@ -398,6 +507,7 @@ export const auditRouter = router({
       users: userIds
         .map((id) => ({ id, name: nameById.get(id) ?? `#${id}` }))
         .sort((a, b) => a.name.localeCompare(b.name, "ar")),
+      storageHealth,
     };
     facetsCache.set(cacheKey, { expiresAt: Date.now() + FACETS_CACHE_TTL_MS, data: payload });
     return payload;

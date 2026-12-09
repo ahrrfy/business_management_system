@@ -2794,6 +2794,13 @@
       "when": 1788148900000,
       "tag": "0442_hr_salary_closed_loop",
       "breakpoints": true
+    },
+    {
+      "idx": 443,
+      "version": "5",
+      "when": 1788148901000,
+      "tag": "0443_audit_scale_virtual_index_and_cold_archive",
+      "breakpoints": true
     }
   ]
 }

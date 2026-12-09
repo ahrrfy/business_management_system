@@ -2142,6 +2142,8 @@ export const AUDIT_FIELD_AR: Readonly<Record<string, string>> = {
   "correlationId": "رمز المتابعة التقني",
   "outcome": "نتيجة التنفيذ",
   "effectCount": "عدد السجلات المعالجة",
+  "runsCount": "عدد دورات التشغيل المجمّعة",
+  "windowMinutes": "مدّة التجميع (بالدقائق)",
   "target": "الكيان المستهدف",
   "procedure": "المسار البرمجي",
   "requestId": "معرّف الطلب التقني",
@@ -4161,5 +4163,7 @@ export const AUDIT_PRIORITY_SUMMARY_FIELDS: readonly string[] = [
   "blockedReason",
   "notes",
   "description",
-  "effectCount"
+  "effectCount",
+  "runsCount",
+  "windowMinutes"
 ];

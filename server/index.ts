@@ -96,6 +96,10 @@ import {
   ambientAuditContextFromRequest,
   runWithAmbientAuditContext,
 } from "./services/ambientAuditContext";
+import {
+  flushCoalescedBackgroundAudits,
+  pendingCoalescedBackgroundAuditCount,
+} from "./lib/backgroundJobRunner";
 import { sweepStaleRestoreArtifacts } from "./services/maintenanceService";
 import { assertImageStoreStartupConfiguration } from "./lib/imageStore";
 import { assertStorefrontOrderingReadiness } from "./services/storefrontTurnstile";
@@ -1171,6 +1175,14 @@ async function startServer() {
       stopHybridImageOutboxWorker?.();
       await Promise.all([listenerClosed, appNotificationsStopped, campaignsStopped]);
       await runtimeWorkDrain.wait(Math.max(1, deadline - Date.now()));
+      await flushCoalescedBackgroundAudits();
+      const remainingCoalescedAudits = pendingCoalescedBackgroundAuditCount();
+      if (remainingCoalescedAudits > 0) {
+        logger.warn(
+          { remainingCoalescedAudits },
+          "تبقّت دلاء تدقيق طوابير مجمّعة تعذّر تفريغها إلى القاعدة قبل الإغلاق",
+        );
+      }
       // Split requires peer ACK; legacy pre-ACK peers use a flushed TCP close only.
       await stopRealtimeBridge({ drain: true, timeoutMs: Math.max(1, deadline - Date.now()) });
       await closeDb({ permanent: true });

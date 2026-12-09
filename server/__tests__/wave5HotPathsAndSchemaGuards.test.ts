@@ -59,7 +59,9 @@ describe("Wave 5 — Hot-path authorization memoization, 4-schema drift coverage
       [path.join(root, "scripts/check-migration-schema-drift.mjs")],
       { cwd: root, encoding: "utf8" },
     );
-    expect(out).toContain("363 جدولاً");
+    const tableCountMatch = out.match(/عبر (\d+) جدولاً/);
+    expect(out).toContain("✓ لا انحراف في أسماء الأعمدة أو الجداول");
+    expect(Number(tableCountMatch?.[1] ?? 0)).toBeGreaterThanOrEqual(364);
 
     const ddl0434 = fs.readFileSync(
       path.join(

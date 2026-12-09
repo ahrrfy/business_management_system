@@ -1,5 +1,12 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { TRPCError } from "@trpc/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import {
+  AUDIT_FIELD_AR,
+  AUDIT_PRIORITY_SUMMARY_FIELDS,
+} from "@shared/auditTaxonomyData";
+import * as auditService from "../auditService";
 import {
   ambientAuditContextFromRequest,
   auditScreenPath,
@@ -10,7 +17,25 @@ import {
   runWithAmbientAuditContext,
   withMutationAuditScope,
 } from "../auditService";
-import { backgroundOperationEffectCount } from "../../lib/backgroundJobRunner";
+import {
+  COALESCED_OUTBOX_JOBS,
+  OUTBOX_ROLLUP_WINDOW_MS,
+  backgroundOperationEffectCount,
+  configureBackgroundAuditCoalescingForTests,
+  flushCoalescedBackgroundAudits,
+  pendingCoalescedBackgroundAuditCount,
+  runBackgroundJob,
+} from "../../lib/backgroundJobRunner";
+import {
+  EPHEMERAL_NOOP_SUCCESS_AUDIT_EXEMPT_PATHS,
+  protectedProcedure,
+  router,
+} from "../../trpc";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  configureBackgroundAuditCoalescingForTests({ reset: true });
+});
 
 describe("العقد العام لتتبّع الحركات", () => {
   it("ينسب الحركة إلى هدف النتيجة قبل معرّفات الأطراف في الإدخال", () => {
@@ -303,5 +328,276 @@ describe("العقد العام لتتبّع الحركات", () => {
     expect(auditSource.slice(auditSource.indexOf("export async function logAuditTx"))).toContain("ipAddress: ip,");
     expect(backgroundSource).toContain("auditBackgroundFailure");
     expect(backgroundSource).toContain('outcome: "FAILURE"');
+
+    const indexSource = readFileSync("server/index.ts", "utf8");
+    const flushIdx = indexSource.indexOf("await flushCoalescedBackgroundAudits()");
+    const closeDbIdx = indexSource.indexOf("await closeDb({ permanent: true })");
+    expect(flushIdx).toBeGreaterThan(-1);
+    expect(closeDbIdx).toBeGreaterThan(flushIdx);
+  });
+
+  it("يجمّع نبضات الطوابير عالية التردّد في نافذة ساعية بينما يبقي الكنّاسات منخفضة التردّد فورية", async () => {
+    let nowMs = 1_700_000_000_000;
+    configureBackgroundAuditCoalescingForTests({
+      reset: true,
+      clock: () => nowMs,
+    });
+    const auditSpy = vi.spyOn(auditService, "logAudit").mockResolvedValue(true);
+
+    expect(COALESCED_OUTBOX_JOBS.has("web_push_outbox")).toBe(true);
+    expect(COALESCED_OUTBOX_JOBS.has("online_order_reservation_expiry")).toBe(false);
+
+    // نبضتان خلال نفس الساعة: تبقى في الذاكرة بلا كتابة للقاعدة
+    await runBackgroundJob("web_push_outbox", async () => ({ sent: 3 }));
+    nowMs += 20 * 60 * 1000;
+    await runBackgroundJob("web_push_outbox", async () => ({ sent: 5 }));
+    expect(auditSpy).not.toHaveBeenCalled();
+
+    // كنّاس حالة منخفض التردّد: يكتب فوراً بلا انتظار
+    nowMs += 5 * 60 * 1000;
+    await runBackgroundJob("online_order_reservation_expiry", async () => ({ expired: 2 }));
+    expect(auditSpy).toHaveBeenCalledTimes(1);
+    expect(auditSpy).toHaveBeenLastCalledWith(
+      { user: null },
+      expect.objectContaining({
+        action: "system.job.online_order_reservation_expiry",
+        entityType: "systemJob",
+        entityId: "online_order_reservation_expiry",
+        actor: { source: "system", label: "عامل النظام" },
+        newValue: { effectCount: 2 },
+      }),
+    );
+
+    // عند اكتمال نافذة الساعة (60 دقيقة): يُكتب صفٌّ مجمّع واحد بكامل الحصيلة
+    nowMs = 1_700_000_000_000 + OUTBOX_ROLLUP_WINDOW_MS;
+    await runBackgroundJob("web_push_outbox", async () => ({ sent: 4 }));
+    expect(auditSpy).toHaveBeenCalledTimes(2);
+    expect(auditSpy).toHaveBeenLastCalledWith(
+      { user: null },
+      expect.objectContaining({
+        action: "system.job.web_push_outbox",
+        entityType: "systemJob",
+        entityId: "web_push_outbox",
+        actor: { source: "system", label: "عامل النظام" },
+        newValue: {
+          effectCount: 12,
+          runsCount: 3,
+          windowMinutes: 60,
+        },
+      }),
+    );
+
+    expect(AUDIT_FIELD_AR.runsCount).toBe("عدد دورات التشغيل المجمّعة");
+    expect(AUDIT_FIELD_AR.windowMinutes).toBe("مدّة التجميع (بالدقائق)");
+    const effectIdx = AUDIT_PRIORITY_SUMMARY_FIELDS.indexOf("effectCount");
+    expect(effectIdx).toBeGreaterThan(-1);
+    expect(AUDIT_PRIORITY_SUMMARY_FIELDS[effectIdx + 1]).toBe("runsCount");
+    expect(AUDIT_PRIORITY_SUMMARY_FIELDS[effectIdx + 2]).toBe("windowMinutes");
+  });
+
+  it("يفرّغ الدلاء المجمّعة بلا فقدان عند الإغلاق الرشيق أو قبل تسجيل أي فشل فوري بترتيب زمني سليم", async () => {
+    let nowMs = 1_700_010_000_000;
+    configureBackgroundAuditCoalescingForTests({
+      reset: true,
+      clock: () => nowMs,
+    });
+    const auditSpy = vi.spyOn(auditService, "logAudit").mockResolvedValue(true);
+
+    // ١) تفريغ الإغلاق الرشيق قبل انتهاء الساعة
+    await runBackgroundJob("delivery_outbox", async () => ({ dispatched: 4 }));
+    nowMs += 10 * 60 * 1000;
+    await runBackgroundJob("delivery_outbox", async () => ({ dispatched: 2 }));
+    await runBackgroundJob("whatsapp_outbox", async () => ({ sent: 7 }));
+    expect(auditSpy).not.toHaveBeenCalled();
+
+    nowMs += 5 * 60 * 1000;
+    const flushedCount = await flushCoalescedBackgroundAudits();
+    expect(flushedCount).toBe(2);
+    expect(auditSpy).toHaveBeenCalledTimes(2);
+    expect(auditSpy).toHaveBeenNthCalledWith(
+      1,
+      { user: null },
+      expect.objectContaining({
+        action: "system.job.delivery_outbox",
+        newValue: { effectCount: 6, runsCount: 2, windowMinutes: 15 },
+      }),
+    );
+    expect(auditSpy).toHaveBeenNthCalledWith(
+      2,
+      { user: null },
+      expect.objectContaining({
+        action: "system.job.whatsapp_outbox",
+        newValue: { effectCount: 7, runsCount: 1, windowMinutes: 5 },
+      }),
+    );
+    // تفريغ ثانٍ مباشر لا يكرر أي كتابة
+    expect(await flushCoalescedBackgroundAudits()).toBe(0);
+    expect(auditSpy).toHaveBeenCalledTimes(2);
+
+    // ٢) الفشل الفوري (0ms): يفرّغ النجاحات المجمّعة أولاً ثم يكتب صفّ FAILURE بالترتيب
+    auditSpy.mockClear();
+    await runBackgroundJob("app_notification_outbox", async () => ({ sent: 9 }));
+    expect(auditSpy).not.toHaveBeenCalled();
+
+    nowMs += 3 * 60 * 1000;
+    await expect(
+      runBackgroundJob("app_notification_outbox", async () => {
+        throw new Error("انقطاع قناة الإرسال");
+      }),
+    ).rejects.toThrow("انقطاع قناة الإرسال");
+
+    expect(auditSpy).toHaveBeenCalledTimes(2);
+    expect(auditSpy.mock.calls[0]?.[1]).toMatchObject({
+      action: "system.job.app_notification_outbox",
+      entityType: "systemJob",
+      entityId: "app_notification_outbox",
+      actor: { source: "system", label: "عامل النظام" },
+      newValue: { effectCount: 9, runsCount: 1, windowMinutes: 3 },
+    });
+    expect(auditSpy.mock.calls[0]?.[1]?.outcome).toBeUndefined();
+    expect(auditSpy.mock.calls[1]?.[1]).toMatchObject({
+      action: "system.job.app_notification_outbox",
+      entityType: "systemJob",
+      entityId: "app_notification_outbox",
+      actor: { source: "system", label: "عامل النظام" },
+      outcome: "FAILURE",
+    });
+
+    // ٣) عند تعثّر القاعدة في المحاولة الأولى أثناء الإغلاق: يُحفظ الدلو ويُعاد تفريغه بلا فقدان
+    auditSpy.mockClear();
+    await runBackgroundJob("web_push_outbox", async () => ({ sent: 11 }));
+    expect(pendingCoalescedBackgroundAuditCount()).toBe(1);
+
+    auditSpy.mockResolvedValueOnce(false);
+    const failedOnce = await flushCoalescedBackgroundAudits(nowMs, {
+      maxAttempts: 1,
+      retryDelayMs: 0,
+    });
+    expect(failedOnce).toBe(0);
+    expect(pendingCoalescedBackgroundAuditCount()).toBe(1);
+
+    auditSpy.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const recoveredOnRetry = await flushCoalescedBackgroundAudits(nowMs, {
+      maxAttempts: 2,
+      retryDelayMs: 1,
+    });
+    expect(recoveredOnRetry).toBe(1);
+    expect(pendingCoalescedBackgroundAuditCount()).toBe(0);
+  });
+
+  it("يكتم السطر الاحتياطي الناجح لمسارات الأقفال والمعاينات العابرة بينما يدقّق كل فشل أو رفض صلاحية فيها", async () => {
+    const auditSpy = vi.spyOn(auditService, "logAudit").mockResolvedValue(true);
+
+    expect(EPHEMERAL_NOOP_SUCCESS_AUDIT_EXEMPT_PATHS.size).toBe(18);
+    expect(EPHEMERAL_NOOP_SUCCESS_AUDIT_EXEMPT_PATHS.has("workOrders.heartbeatLock")).toBe(true);
+    expect(
+      EPHEMERAL_NOOP_SUCCESS_AUDIT_EXEMPT_PATHS.has("delivery.documents.prepareShipmentPrintBundle"),
+    ).toBe(true);
+    expect(EPHEMERAL_NOOP_SUCCESS_AUDIT_EXEMPT_PATHS.has("printAudit.requestPurchase")).toBe(true);
+    expect(EPHEMERAL_NOOP_SUCCESS_AUDIT_EXEMPT_PATHS.has("printAudit.requestReport")).toBe(true);
+
+    const testAppRouter = router({
+      workOrders: router({
+        heartbeatLock: protectedProcedure
+          .input(z.object({ workOrderId: z.number(), fail: z.boolean().optional() }))
+          .mutation(async ({ input }) => {
+            if (input.fail) {
+              throw new TRPCError({ code: "CONFLICT", message: "القفل مملوك لموظف آخر" });
+            }
+            return { locked: true };
+          }),
+      }),
+      delivery: router({
+        documents: router({
+          prepareShipmentPrintBundle: protectedProcedure
+            .input(z.object({ consignmentId: z.number() }))
+            .mutation(async ({ input }) => ({ consignmentId: input.consignmentId, ready: true })),
+        }),
+      }),
+      customers: router({
+        receptionResolveByPhone: protectedProcedure
+          .input(z.object({ phone: z.string(), createNew: z.boolean() }))
+          .mutation(async ({ input, ctx }) => {
+            if (input.createNew) {
+              await auditService.logAudit(ctx, {
+                action: "customer.receptionResolveCreate",
+                entityType: "customer",
+                entityId: 88,
+                newValue: { phone: input.phone },
+              });
+              return { created: true, customerId: 88 };
+            }
+            noteIdempotentAuditReplay();
+            return { created: false, customerId: 12 };
+          }),
+      }),
+    });
+
+    const ownerCaller = testAppRouter.createCaller({
+      req: { id: "req-ephemeral-1", ip: "169.224.9.234", headers: { "x-erp-screen-path": "/work-orders" } },
+      res: {},
+      sessionId: 77,
+      nativeClientId: null,
+      user: {
+        id: 22,
+        role: "admin",
+        branchId: 1,
+        isOwner: true,
+        operationPolicyEnabled: false,
+      },
+    } as never);
+
+    // ١) نجاح قفل عابر + نجاح تحضير حزمة الطباعة + بحث هاتف بدون إنشاء: صفر صفوف rpc.*
+    await expect(ownerCaller.workOrders.heartbeatLock({ workOrderId: 501 })).resolves.toEqual({
+      locked: true,
+    });
+    await expect(
+      ownerCaller.delivery.documents.prepareShipmentPrintBundle({ consignmentId: 3097 }),
+    ).resolves.toEqual({ consignmentId: 3097, ready: true });
+    await expect(
+      ownerCaller.customers.receptionResolveByPhone({ phone: "07701234567", createNew: false }),
+    ).resolves.toEqual({ created: false, customerId: 12 });
+    expect(auditSpy).not.toHaveBeenCalled();
+
+    // ٢) فشل على مسار قفل عابر (CONFLICT): يُدقَّق فوراً بنسبة 100%
+    await expect(
+      ownerCaller.workOrders.heartbeatLock({ workOrderId: 501, fail: true }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(auditSpy).toHaveBeenCalledTimes(1);
+    expect(auditSpy.mock.calls[0]?.[1]).toMatchObject({
+      action: "rpc.workOrders.heartbeatLock",
+      entityType: "workOrders",
+      entityId: "501",
+      outcome: "FAILURE",
+      error: expect.objectContaining({ code: "CONFLICT" }),
+    });
+
+    // ٣) رفض صلاحية FORBIDDEN على prepareShipmentPrintBundle لموظف مقيّد: يُدقَّق فوراً بنسبة 100%
+    auditSpy.mockClear();
+    const deniedCaller = testAppRouter.createCaller({
+      req: { id: "req-denied-1", ip: "169.224.9.234", headers: { "x-erp-screen-path": "/reception/workflow" } },
+      res: {},
+      sessionId: 78,
+      nativeClientId: null,
+      user: {
+        id: 22,
+        role: "cashier",
+        branchId: 1,
+        isOwner: false,
+        operationPolicyEnabled: true,
+        resolvedOperationPolicy: { version: 1, grants: {} },
+      },
+    } as never);
+    await expect(
+      deniedCaller.delivery.documents.prepareShipmentPrintBundle({ consignmentId: 3097 }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(auditSpy).toHaveBeenCalledTimes(1);
+    expect(auditSpy.mock.calls[0]?.[1]).toMatchObject({
+      action: "rpc.delivery.documents.prepareShipmentPrintBundle",
+      entityType: "delivery",
+      entityId: "3097",
+      outcome: "FAILURE",
+      error: expect.objectContaining({ code: "FORBIDDEN" }),
+    });
   });
 });

@@ -152,7 +152,7 @@ export function buildAppUserProvisioningPlan(env = process.env) {
 
   statements.push("FLUSH PRIVILEGES;");
 
-  // حصانة سجل التدقيق `auditLogs` على مستوى محرك MySQL (مملوكة لـ root؛ حساب التطبيق لا يملك TRIGGER/SUPER):
+  // حصانة سجل التدقيق `auditLogs` وأرشيفه البارد `auditLogsArchive` على مستوى محرك MySQL (مملوكة لـ root؛ حساب التطبيق لا يملك TRIGGER/SUPER):
   const auditImmutabilitySql = [
     `USE \`${db}\`;`,
     "DROP TRIGGER IF EXISTS `trg_auditLogs_immutable_update`;",
@@ -160,6 +160,35 @@ export function buildAppUserProvisioningPlan(env = process.env) {
     "DELIMITER $$",
     "CREATE DEFINER='root'@'localhost' TRIGGER `trg_auditLogs_immutable_update` BEFORE UPDATE ON `auditLogs` FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'auditLogs is append-only and immutable'; END$$",
     "CREATE DEFINER='root'@'localhost' TRIGGER `trg_auditLogs_immutable_delete` BEFORE DELETE ON `auditLogs` FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'auditLogs is append-only and immutable'; END$$",
+    "DELIMITER ;",
+    [
+      "CREATE TABLE IF NOT EXISTS `auditLogsArchive` (",
+      "  `id` BIGINT NOT NULL,",
+      "  `userId` INT NULL,",
+      "  `branchId` BIGINT NULL,",
+      "  `action` VARCHAR(100) NOT NULL,",
+      "  `entityType` VARCHAR(50) NOT NULL,",
+      "  `entityId` VARCHAR(50) NULL,",
+      "  `oldValue` JSON NULL,",
+      "  `newValue` JSON NULL,",
+      "  `operation` JSON NULL,",
+      "  `screenPath` VARCHAR(255) NULL,",
+      "  `ipAddress` VARCHAR(45) NULL,",
+      "  `createdAt` TIMESTAMP NOT NULL,",
+      "  `archivedAt` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,",
+      "  PRIMARY KEY (`id`),",
+      "  INDEX `idx_audit_archive_created_id` (`createdAt`, `id`),",
+      "  INDEX `idx_audit_archive_action_id` (`action`, `id`),",
+      "  INDEX `idx_audit_archive_entity_id` (`entityType`, `entityId`, `id`),",
+      "  INDEX `idx_audit_archive_user_id` (`userId`, `id`),",
+      "  INDEX `idx_audit_archive_branch_id` (`branchId`, `id`)",
+      ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;",
+    ].join("\n"),
+    "DROP TRIGGER IF EXISTS `trg_auditLogsArchive_immutable_update`;",
+    "DROP TRIGGER IF EXISTS `trg_auditLogsArchive_immutable_delete`;",
+    "DELIMITER $$",
+    "CREATE DEFINER='root'@'localhost' TRIGGER `trg_auditLogsArchive_immutable_update` BEFORE UPDATE ON `auditLogsArchive` FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'auditLogsArchive is append-only and immutable'; END$$",
+    "CREATE DEFINER='root'@'localhost' TRIGGER `trg_auditLogsArchive_immutable_delete` BEFORE DELETE ON `auditLogsArchive` FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'auditLogsArchive is append-only and immutable'; END$$",
     "DELIMITER ;",
   ].join("\n");
 

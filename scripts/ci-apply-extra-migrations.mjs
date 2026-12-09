@@ -269,6 +269,8 @@ const EXTRA_MIGRATIONS = [
   // حلقة الرواتب والموارد البشرية المغلقة (0442): توسعة enums وتحديث قيود CHECK القائمة وتحويل
   // payrollPenaltyAllocations.runId/itemId إلى NULLABLE وتطبيق مفاتيح FK المسماة بعد db:push.
   "drizzle/migrations/0442_hr_salary_closed_loop.sql",
+  // أعمدة auditLogs المولّدة افتراضياً (isOperational, outcomeCode) وفهارسها المركّبة + جدول الأرشيف البارد auditLogsArchive (0443).
+  "drizzle/migrations/0443_audit_scale_virtual_index_and_cold_archive.sql",
 ];
 
 // Production deploys may need one narrowly-scoped, idempotent repair without
