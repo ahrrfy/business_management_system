@@ -651,6 +651,24 @@ export async function correctSaleInTx(
         money(0),
       ),
     );
+    const chargesPaidNet = round2(
+      originalCharges.reduce(
+        (sum, row) =>
+          sum.plus(
+            Decimal.max(0, money(row.paidAmount).minus(money(row.refundedAmount))),
+          ),
+        money(0),
+      ),
+    );
+    const chargesTotalNet = round2(
+      originalCharges.reduce(
+        (sum, row) =>
+          sum.plus(
+            Decimal.max(0, money(row.amount).minus(money(row.refundedAmount))),
+          ),
+        money(0),
+      ),
+    );
     if (
       customerChanged &&
       unpaidChargesTotal.gt(0) &&
@@ -845,12 +863,15 @@ export async function correctSaleInTx(
         : inv.paymentMode === "COD"
           ? { paymentMode: "COD" as const }
           : {}),
-      extraChargeExposure: unpaidChargesTotal.gt(0)
-        ? {
-            totalUnpaid: toDbMoney(unpaidChargesTotal),
-            newServiceUnpaid: customerChanged ? toDbMoney(unpaidChargesTotal) : "0.00",
-          }
-        : null,
+      extraChargeExposure:
+        unpaidChargesTotal.gt(0) || chargesTotalNet.gt(0)
+          ? {
+              totalUnpaid: toDbMoney(unpaidChargesTotal),
+              newServiceUnpaid: customerChanged ? toDbMoney(unpaidChargesTotal) : "0.00",
+              totalCharges: toDbMoney(chargesTotalNet),
+              totalPaidUpfront: toDbMoney(chargesPaidNet),
+            }
+          : null,
       // حفظ منشئ البيع الأصلي؛ خطة المشاركين والأدوار تُورَّث كاملةً بعد الإنشاء أدناه.
       // هويّة المصحِّح محفوظةٌ في auditLogs (`sale.correctReissue`).
       attributeToUserId: inv.createdBy ?? null,

@@ -151,6 +151,10 @@ export interface DispatchInvoiceInput {
   fulfillmentRequestId?: number;
   /** Inline checkout passes pre-computed unpaid extra charges before fulfillmentCharges rows are inserted. */
   extraChargeUnpaid?: string | null;
+  /** Inline checkout passes pre-computed total net extra charges before fulfillmentCharges rows are inserted. */
+  extraChargeTotal?: string | null;
+  /** Inline checkout passes pre-computed paid net extra charges before fulfillmentCharges rows are inserted. */
+  extraChargePaid?: string | null;
 }
 
 export async function dispatchInvoiceToDelivery(
@@ -271,6 +275,12 @@ export async function dispatchInvoiceInTx(
         : {}),
       ...(input.extraChargeUnpaid != null && money(input.extraChargeUnpaid).gt(0)
         ? { extraChargeUnpaid: toDbMoney(round2(money(input.extraChargeUnpaid))) }
+        : {}),
+      ...(input.extraChargeTotal != null && money(input.extraChargeTotal).gt(0)
+        ? { extraChargeTotal: toDbMoney(round2(money(input.extraChargeTotal))) }
+        : {}),
+      ...(input.extraChargePaid != null && money(input.extraChargePaid).gt(0)
+        ? { extraChargePaid: toDbMoney(round2(money(input.extraChargePaid))) }
         : {}),
     });
     if (input.clientRequestId) {
@@ -630,7 +640,14 @@ export async function dispatchInvoiceInTx(
     let invoiceChargePaidNet = money(0);
     if (input.extraChargeUnpaid != null) {
       extraUnpaid = round2(Decimal.max(0, money(input.extraChargeUnpaid)));
-      invoiceChargeTotalNet = extraUnpaid;
+      invoiceChargeTotalNet =
+        input.extraChargeTotal != null
+          ? round2(Decimal.max(0, money(input.extraChargeTotal)))
+          : extraUnpaid;
+      invoiceChargePaidNet =
+        input.extraChargePaid != null
+          ? round2(Decimal.max(0, money(input.extraChargePaid)))
+          : round2(Decimal.max(0, invoiceChargeTotalNet.minus(extraUnpaid)));
     } else {
       const invChargeRows = await tx
         .select()

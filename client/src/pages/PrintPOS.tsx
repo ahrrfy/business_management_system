@@ -270,10 +270,17 @@ export default function PrintPOS() {
     checkoutExtraTotal(tab.extraCharges),
   );
   const combinedDue = round2(D(total).plus(extraChargeD)).toNumber();
+  const printSplitGoodsDue =
+    tab.method === "CASH" &&
+    (tab.payInput.trim() === "" ||
+      (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(tab.payInput.trim()) &&
+        D(tab.payInput.trim()).gte(D(riqd(total)).plus(extraChargeD))))
+      ? riqd(total)
+      : total;
   const printSplit = resolvePosCheckoutSplit({
     payInput: tab.payInput,
     extraCharges: tab.editingInvoice ? undefined : tab.extraCharges,
-    goodsDue: tab.method === "CASH" ? riqd(total) : total,
+    goodsDue: printSplitGoodsDue,
     codMode: false, isSplitPayment, splitLegs, method: tab.method,
   });
   const externalPaymentAmount = tab.editingInvoice

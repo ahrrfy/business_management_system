@@ -278,18 +278,38 @@ export function computePosSaleReceiptSnapshot(params: {
   const { received: finalReceivedD, change: finalChangeD, credit: finalCreditD } =
     saleReceiptAmounts({ codMode, method: receiptCalcMethod, paidNow: displayPaidD, total: effectiveTotalD, isCredit });
   const extraTotalD = checkoutExtraTotal(activeTab.extraCharges);
-  const paymentLegs: Receipt["paymentLegs"] = splitActive
+  const activeSplitLegs = splitActive ? legs.filter((l) => parsePosLegAmountD(l.amount).gt(0)) : [];
+  const splitSnapPlan = splitActive
     ? allocateCombinedPaymentLegs({
         goodsDue: effectiveTotalD,
         extraTotal: extraTotalD,
-        legs: legs.map((l) => ({
+        legs: activeSplitLegs.map((l) => ({
           ...l,
           amount: parsePosLegAmountD(l.amount).toFixed(2),
         })),
       })
-        .goodsLegs.map((l) => ({
+    : null;
+  const chargeBySnapIdx = new Map(
+    (splitSnapPlan?.chargePayments ?? []).map((cp) => [cp.paymentIndex, D(cp.amount)]),
+  );
+  let snapCashChangeRemD = splitSnapPlan ? D(splitSnapPlan.split.changeAmount) : D(0);
+  const snapReceiptAmounts = activeSplitLegs.map((l, idx) => {
+    const rawD = parsePosLegAmountD(l.amount);
+    const chargeD = chargeBySnapIdx.get(idx) ?? D(0);
+    return rawD.gt(chargeD) ? rawD.minus(chargeD) : D(0);
+  });
+  for (let i = activeSplitLegs.length - 1; i >= 0 && snapCashChangeRemD.gt(0); i--) {
+    if (activeSplitLegs[i]!.method === "CASH") {
+      const deduct = snapCashChangeRemD.gt(snapReceiptAmounts[i]!) ? snapReceiptAmounts[i]! : snapCashChangeRemD;
+      snapReceiptAmounts[i] = snapReceiptAmounts[i]!.minus(deduct);
+      snapCashChangeRemD = snapCashChangeRemD.minus(deduct);
+    }
+  }
+  const paymentLegs: Receipt["paymentLegs"] = splitActive
+    ? activeSplitLegs
+        .map((l, idx) => ({
           method: paymentMethodLabel(l.method),
-          amount: D(l.amount).toNumber(),
+          amount: snapReceiptAmounts[idx]!.toNumber(),
           reference: l.paymentRef.trim() || null,
         }))
         .filter((l) => l.amount > 0)

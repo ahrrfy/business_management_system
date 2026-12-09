@@ -902,7 +902,7 @@ export default function POS() {
       ...(activeTab.salesRepId ? { salesRepId: activeTab.salesRepId, attribution: { repId: activeTab.salesRepId, mode: "DIRECT" as const } } : {}),
       deviceId, customerId: activeTab.customerId ?? undefined, priceTier: effectiveTier, lines: cart.map(buildSaleLine),
       ...(invoiceDiscountAmountD.gt(0) ? { invoiceDiscount: invoiceDiscountAmountD.toFixed(2) } : {}),
-      ...buildPosSingleOrSplitPaymentFields({ isSplitPayment, splitLegs: isSplitPayment ? posSplit.splitGoodsLegs : splitLegs, sendsGoodsPayment, payAmount, method: activeTab.method, attemptId: activeTab.externalPayment?.attemptId }),
+      ...buildPosSingleOrSplitPaymentFields({ isSplitPayment, splitLegs: isSplitPayment ? posSplit.splitGoodsLegs : splitLegs, chargePayments: isSplitPayment ? posSplit.chargePayments : undefined, sendsGoodsPayment, payAmount, method: activeTab.method, attemptId: activeTab.externalPayment?.attemptId }),
       ...(deliveryPayload ? { delivery: deliveryPayload, ...(deliveryPayload.feeCollection === "COUNTER" ? { deliveryFeeHeld: deliveryPayload.fee, deliveryFeeTender: { ...deliveryFeeTenderForGoods(isSplitPayment ? splitLegs[0].method : activeTab.method, sendsGoodsPayment), ...(!isSplitPayment && !sendsGoodsPayment && activeTab.method !== "CASH" && activeTab.externalPayment?.attemptId ? { externalPaymentAttemptId: activeTab.externalPayment.attemptId, externalPaymentDeviceId: activeTab.externalPayment.deviceId } : {}) } } : {}) } : {}),
       ...(isCredit && activeTab.dueDate ? { dueDate: activeTab.dueDate } : {}),
       ...(activeTab.couponCode ? { couponCode: activeTab.couponCode } : {}),

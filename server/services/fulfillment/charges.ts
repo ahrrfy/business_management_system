@@ -640,10 +640,14 @@ async function lockTenderTx(
   actor: Actor,
   direction: "IN" | "OUT",
   amount: Decimal,
+  opts?: {
+    skipDrawerOwnerCheck?: boolean;
+    skipTreasuryAuthorization?: boolean;
+  },
 ) {
   const bucket =
     tender.method === "CASH" ? (tender.cashBucket ?? "DRAWER") : null;
-  if (bucket === "TREASURY") {
+  if (bucket === "TREASURY" && !opts?.skipTreasuryAuthorization) {
     const current = await loadOperationUserTx(tx, actor.userId);
     if (
       !current ||
@@ -675,7 +679,7 @@ async function lockTenderTx(
       !shift ||
       shift.status !== "OPEN" ||
       shift.branchId !== branchId ||
-      shift.userId !== actor.userId
+      (!opts?.skipDrawerOwnerCheck && shift.userId !== actor.userId)
     )
       throw fulfillmentError(
         "اختر ورديتك المفتوحة في فرع المستند لتنفيذ حركة الدرج",
@@ -689,7 +693,11 @@ async function lockTenderTx(
       cashBucket: bucket,
       status: "COMPLETED",
     });
-    if (direction === "OUT" && bucket === "TREASURY") {
+    if (
+      direction === "OUT" &&
+      bucket === "TREASURY" &&
+      !opts?.skipTreasuryAuthorization
+    ) {
       const approval = await authorizeExternalTreasuryDisbursement(tx, {
         actor,
         makerUserIds: [],
@@ -732,6 +740,10 @@ async function writeReceiptTx(
   description: string,
   customer = true,
   invoiceId: number | null = row.invoiceId ?? null,
+  tenderOpts?: {
+    skipDrawerOwnerCheck?: boolean;
+    skipTreasuryAuthorization?: boolean;
+  },
 ) {
   const bucket = await lockTenderTx(
     tx,
@@ -740,6 +752,7 @@ async function writeReceiptTx(
     actor,
     direction,
     amount,
+    tenderOpts,
   );
   const result = await tx.insert(receipts).values({
     branchId: row.branchId,
@@ -1409,6 +1422,8 @@ export async function refundFulfillmentChargeInTx(
     tenderOverride?: ChargeTender;
     skipExternalRefundConfirmation?: boolean;
     skipBranchCheck?: boolean;
+    skipDrawerOwnerCheck?: boolean;
+    skipTreasuryAuthorization?: boolean;
   },
   actor: Actor,
 ): Promise<{ receiptId: number }> {
@@ -1533,6 +1548,10 @@ export async function refundFulfillmentChargeInTx(
     `رد أجر ${row.id} من تخصيص ${original.id} / إيصال ${receipt.id}: ${input.reason}`,
     true,
     resolvedInvoiceId,
+    {
+      skipDrawerOwnerCheck: input.skipDrawerOwnerCheck,
+      skipTreasuryAuthorization: input.skipTreasuryAuthorization,
+    },
   );
   if (!input.skipExternalRefundConfirmation) {
     await reserveChargeRefundConfirmationTx(tx, receiptId, tender);

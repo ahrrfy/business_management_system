@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as s from "../../../drizzle/schema";
 import {
+  deliveryDocumentSnapshots,
   fulfillmentChargePayments,
   fulfillmentCharges,
 } from "../../../drizzle/fulfillmentSchema";
@@ -43,6 +44,10 @@ import {
   loadInvoiceExtraHandoverSummaries,
   resolveWorkOrderHandoverFinancials,
 } from "../workOrder/kanbanQueries";
+import {
+  getWorkOrderReverseDeliveryPreflight,
+  reverseWorkOrderDelivery,
+} from "../workOrder/reverseDelivery";
 import { deliverWorkOrder } from "../workOrder/deliver";
 import { createDeliveryParty } from "../deliveryService";
 import { closeShift, computeExpectedCash } from "../shiftService";
@@ -72,6 +77,11 @@ async function assertAllJournalsBalanced() {
   const lines = await db().select().from(s.journalLines);
   for (const entry of entries) {
     const entryLines = lines.filter((l) => Number(l.journalId) === Number(entry.id));
+    if (entry.status === "MEMO") {
+      expect(entryLines).toHaveLength(0);
+      continue;
+    }
+    if (entry.status !== "POSTED") continue;
     expect(entryLines.length).toBeGreaterThan(0);
     const totalDr = entryLines.reduce((sum, l) => sum.plus(money(l.debit)), money(0));
     const totalCr = entryLines.reduce((sum, l) => sum.plus(money(l.credit)), money(0));
@@ -103,6 +113,10 @@ beforeEach(async () => {
     "journalLines",
     "journalEntries",
     "doubleEntrySettings",
+    "documentEffects",
+    "deliveryDocumentPrints",
+    "deliveryDocumentSnapshots",
+    "workOrderControlRequests",
     "fulfillmentChargePayments",
     "fulfillmentCharges",
     "fulfillmentRequestItems",
@@ -290,6 +304,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         serviceCharges: [{ description: "تصميم وغلاف", amount: "45000.00" }],
         delivery: {
           partyId,
+          assignedUserId: 3,
           fee: "2000.00",
           feeCollection: "COURIER",
           recipientName: "عابر استقبال",
@@ -1211,6 +1226,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
           reason: "رد جزئي للأجر قبل التصحيح",
           tenderOverride: { method: "CASH", cashBucket: "DRAWER", shiftId: 1 },
           skipBranchCheck: true,
+          skipDrawerOwnerCheck: true,
           clientRequestId: key("amend-charge-refund-20"),
         },
         MANAGER,
@@ -1341,6 +1357,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         {
           originalInvoiceId: transferSrcSale.invoiceId,
           customerId: 4,
+          priorPaymentReceivedAmount: "45000.00",
           lines: [{ variantId: 1, productUnitId: 1, quantity: "1", unitPriceOverride: "45000.00" }],
           notes: "محاولة نقل أجر آجل لعميل نقدي",
           clientRequestId: key("corr-cash-only-reject"),
@@ -1353,6 +1370,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       {
         originalInvoiceId: transferSrcSale.invoiceId,
         customerId: 4,
+        priorPaymentReceivedAmount: "45000.00",
         lines: [{ variantId: 1, productUnitId: 1, quantity: "1", unitPriceOverride: "45000.00" }],
         notes: "نقل أجر آجل لعميل نقدي بموافقة مدير",
         creditApproved: true,
@@ -1412,6 +1430,145 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       "workOrders.receptionCheckout",
     );
     expect(optsAfterRetire.find((o) => o.id === retiredCharge.id)).toBeUndefined();
+
+    await assertAllJournalsBalanced();
+  });
+
+  it("(j) Codex P1/P2 regressions: reverseWorkOrderDelivery refunds handover extra charges cleanly and inline dispatch freezes unified currentTotal/paidAmount snapshot", async () => {
+    // 1) Work-order reversal with handover-collected extra charges (45,000 + 15,000)
+    const revWoCheckout = await checkoutReception(
+      {
+        branchId: 1,
+        shiftId: 2,
+        customerId: 1,
+        clientRequestId: key("wo-rev-checkout"),
+        paidAmount: "0.00",
+        deferredDirect: true,
+        paymentMode: "COD",
+        workOrders: [{ title: "أمر شغل لعكس التسليم", quantity: 1, salePrice: "45000.00" }],
+        serviceCharges: [{ description: "أجر تسليم للعكس", amount: "15000.00" }],
+      },
+      CASHIER,
+    );
+    const revWoId = revWoCheckout.workOrders[0]!.workOrderId;
+    await db().update(s.workOrders).set({ status: "READY" }).where(eq(s.workOrders.id, revWoId));
+
+    const revDelivered = await deliverWorkOrder(
+      {
+        workOrderId: revWoId,
+        payment: { amount: "60000.00", method: "CASH" },
+        clientRequestId: key("wo-rev-deliver"),
+      },
+      CASHIER,
+    );
+    const preflight = await getWorkOrderReverseDeliveryPreflight(revWoId, MANAGER);
+    if (!preflight.eligible) throw new Error(preflight.ineligibleReason ?? "preflight not eligible");
+
+    await reverseWorkOrderDelivery(
+      {
+        workOrderId: revWoId,
+        expectedVersion: preflight.version,
+        reason: "عكس تسليم أمر شغل مع استرداد الأجر الإضافي",
+        reopen: false,
+        refundShiftId: 2,
+        refundSources: preflight.refundSources,
+        clientRequestId: key("wo-rev-exec"),
+      },
+      MANAGER,
+      { approvedControlRequestId: 999901 },
+    );
+
+    const [revChargeAfter] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, revDelivered.invoiceId));
+    expect(revChargeAfter.refundedAmount).toBe("15000.00");
+    expect(revChargeAfter.status).toBe("CANCELLED");
+
+    const revChargePayments = await db()
+      .select()
+      .from(fulfillmentChargePayments)
+      .where(eq(fulfillmentChargePayments.chargeId, revChargeAfter.id));
+    const origColl = revChargePayments.find((p) => p.kind === "COLLECTION");
+    const revRefund = revChargePayments.find((p) => p.kind === "REFUND");
+    expect(origColl).toBeDefined();
+    expect(revRefund).toBeDefined();
+    expect(revRefund!.amount).toBe("15000.00");
+
+    // Subsequent refund attempt must reject (double-refund blocked)
+    await expect(
+      withTx((tx) =>
+        refundFulfillmentChargeInTx(
+          tx,
+          {
+            id: revChargeAfter.id,
+            expectedVersion: revChargeAfter.version,
+            originalPaymentId: origColl!.id,
+            amount: "15000.00",
+            reason: "محاولة رد مكررة",
+            tenderOverride: { method: "CASH", cashBucket: "DRAWER", shiftId: 2 },
+            skipBranchCheck: true,
+            skipDrawerOwnerCheck: true,
+            clientRequestId: key("wo-rev-double-refund-block"),
+          },
+          MANAGER,
+        ),
+      ),
+    ).rejects.toThrow();
+
+    // 2) Inline checkout dispatch snapshot with partial upfront extra (100 goods + 100 extra, paid 50 + 50 = 100)
+    await db().insert(s.products).values({ id: 6, name: "منتج لقطة إسناد 100" });
+    await db().insert(s.productVariants).values({ id: 6, productId: 6, sku: "LC-SNAP-100", costPrice: "40.00" });
+    await db().insert(s.productUnits).values({ id: 6, variantId: 6, unitName: "قطعة", conversionFactor: "1", isBaseUnit: true });
+    await db().insert(s.productPrices).values({ productUnitId: 6, priceTier: "RETAIL", price: "100.00" });
+    await db().insert(s.branchStock).values({ variantId: 6, branchId: 1, quantity: 10 });
+
+    const snapSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("inline-dispatch-snapshot"),
+        customerId: 1,
+        paymentMode: "COD",
+        lines: [{ variantId: 6, productUnitId: 6, quantity: "1" }],
+        payment: { method: "CASH", amount: "50.00" },
+        serviceCharges: [{ description: "أجر لقطة الإسناد", amount: "100.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "50.00" }],
+        delivery: {
+          partyId,
+          assignedUserId: 3,
+          fee: "2000",
+          feeCollection: "COURIER",
+          recipientName: "عميل اللقطة",
+          recipientPhone: "07701234567",
+          address: "بغداد",
+        },
+      },
+      CASHIER,
+    );
+    const [snapCn] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, snapSale.invoiceId));
+    const snapRows = await db()
+      .select()
+      .from(deliveryDocumentSnapshots)
+      .where(
+        and(
+          eq(deliveryDocumentSnapshots.sourceType, "SHIPMENT"),
+          eq(deliveryDocumentSnapshots.sourceId, snapCn!.id),
+          eq(deliveryDocumentSnapshots.documentType, "DISPATCH_SLIP"),
+        ),
+      );
+    expect(snapRows.length).toBeGreaterThan(0);
+    const snapPayload = snapRows[0]!.payload as {
+      money?: { currentTotal?: string | null; paidAmount?: string | null; codAmount?: string | null };
+    };
+    expect(snapPayload.money?.currentTotal).toBe("200.00");
+    expect(snapPayload.money?.paidAmount).toBe("100.00");
+    expect(snapPayload.money?.codAmount).toBe("100.00");
 
     await assertAllJournalsBalanced();
   });

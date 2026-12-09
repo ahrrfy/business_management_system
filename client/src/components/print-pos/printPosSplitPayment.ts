@@ -166,10 +166,11 @@ export function buildPrintSplitSubmitPayload(params: {
   const cashFull = allCashSplit && !isReservation && splitTotalPaidD.gte(cashCombinedD);
   const isCredit = !isReservation && !cashFull && splitTotalPaidD.plus(0.005).lt(combinedTotalD);
   const finalTotal = cashFull ? cashTotal : total;
+  const activeLegs = splitLegs.filter((l) => parsePosLegAmountD(l.amount).gt(0));
   const splitPlan = allocateCombinedPaymentLegs({
     goodsDue: finalTotal,
     extraTotal: extraChargeD,
-    legs: splitLegs.map((l) => ({
+    legs: activeLegs.map((l) => ({
       ...l,
       amount: parsePosLegAmountD(l.amount).toFixed(2),
     })),
@@ -188,11 +189,30 @@ export function buildPrintSplitSubmitPayload(params: {
       ? "دفع عند الاستلام (COD)"
       : "آجل"
     : METHOD_LABEL[effectiveMethod];
-  const receiptLegs: Receipt["paymentLegs"] = splitPlan.goodsLegs
-    .map((l) => ({
-      method: paymentMethodLabel(l.method),
-      amount: D(l.amount).toNumber(),
-      reference: l.paymentRef.trim() || null,
+  const chargeByIndex = new Map(splitPlan.chargePayments.map((cp) => [cp.paymentIndex, D(cp.amount)]));
+  const tenderedGoodsLegs = activeLegs.map((l, idx) => {
+    const rawD = parsePosLegAmountD(l.amount);
+    const chargeD = chargeByIndex.get(idx) ?? D(0);
+    const goodsD =
+      l.method === "CASH"
+        ? D(Math.max(0, rawD.minus(chargeD).toNumber()))
+        : D(splitPlan.goodsLegs[idx]?.amount ?? Math.max(0, rawD.minus(chargeD).toNumber()));
+    return { leg: l, idx, goodsD, chargeD };
+  });
+  let cashChangeRemD = D(splitPlan.split.changeAmount);
+  const netReceiptAmounts = tenderedGoodsLegs.map((item) => item.goodsD);
+  for (let i = tenderedGoodsLegs.length - 1; i >= 0 && cashChangeRemD.gt(0); i--) {
+    if (tenderedGoodsLegs[i]!.leg.method === "CASH") {
+      const deduct = cashChangeRemD.gt(netReceiptAmounts[i]!) ? netReceiptAmounts[i]! : cashChangeRemD;
+      netReceiptAmounts[i] = netReceiptAmounts[i]!.minus(deduct);
+      cashChangeRemD = cashChangeRemD.minus(deduct);
+    }
+  }
+  const receiptLegs: Receipt["paymentLegs"] = tenderedGoodsLegs
+    .map((item, i) => ({
+      method: paymentMethodLabel(item.leg.method),
+      amount: netReceiptAmounts[i]!.toNumber(),
+      reference: item.leg.paymentRef.trim() || null,
     }))
     .filter((l) => l.amount > 0);
   const pendingSnapshot = {
@@ -219,16 +239,18 @@ export function buildPrintSplitSubmitPayload(params: {
     isCredit: Boolean(isCredit || isReservation),
   };
   const splitDeviceId = splitLegs.find((l) => l.method !== "CASH")?.externalPayment?.deviceId;
-  const paymentsPayload = splitPlan.goodsLegs.map((l) => ({
-    amount: l.amount,
-    method: l.method,
-    ...(l.method !== "CASH"
-      ? {
-          reference: l.paymentRef.trim(),
-          externalPaymentAttemptId: l.externalPayment!.attemptId!,
-        }
-      : {}),
-  }));
+  const paymentsPayload = tenderedGoodsLegs
+    .filter((item) => item.goodsD.gt(0) || item.chargeD.gt(0))
+    .map(({ leg: l, goodsD }) => ({
+      amount: goodsD.toFixed(2),
+      method: l.method,
+      ...(l.method !== "CASH"
+        ? {
+            reference: l.paymentRef.trim(),
+            externalPaymentAttemptId: l.externalPayment!.attemptId!,
+          }
+        : {}),
+    }));
   return {
     isCredit,
     cashFull,

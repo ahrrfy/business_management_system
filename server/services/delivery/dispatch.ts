@@ -1057,13 +1057,31 @@ async function runWorkOrderDispatchTx(
     operationId:
       input.clientRequestId ?? `delivery.dispatchWorkOrder:${consignmentId}`,
   });
+  const woChargeTotalNet = round2(
+    lockedWoCharges.reduce(
+      (sum, r) =>
+        sum.plus(
+          Decimal.max(0, money(r.amount).minus(r.refundedAmount ?? "0")),
+        ),
+      money(0),
+    ),
+  );
+  const woChargePaidNet = round2(
+    lockedWoCharges.reduce(
+      (sum, r) =>
+        sum.plus(
+          Decimal.max(0, money(r.paidAmount).minus(r.refundedAmount ?? "0")),
+        ),
+      money(0),
+    ),
+  );
   const invoiceCurrentTotal = reusingInvoice
     ? round2(
-        money(priorInvoice!.total).minus(
-          money(priorInvoice!.returnedTotal ?? "0"),
-        ),
+        money(priorInvoice!.total)
+          .minus(money(priorInvoice!.returnedTotal ?? "0"))
+          .plus(woChargeTotalNet),
       )
-    : round2(salePrice);
+    : round2(salePrice.plus(woChargeTotalNet));
   const invoicePaidAmount = reusingInvoice
     ? round2(money(priorInvoice!.paidAmount ?? "0"))
     : depositPaid;
@@ -1110,7 +1128,7 @@ async function runWorkOrderDispatchTx(
       feeCollection,
       customerCollectionAtDispatch: "0.00" as const,
       currentTotal: invoiceCurrentTotal.toFixed(2),
-      paidAmount: invoicePaidAmount.toFixed(2),
+      paidAmount: round2(invoicePaidAmount.plus(woChargePaidNet)).toFixed(2),
     },
     invoiceIds: [invoiceId],
     invoices: [

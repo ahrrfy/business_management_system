@@ -199,23 +199,36 @@ export function preparePrintSingleSubmit(input: {
   cart: CartLine[];
   externalAttemptId?: number | null;
 }): { error?: string; pendingSnapshot?: any; upfrontExtraD?: ReturnType<typeof D>; cashFull?: boolean; hasUpfrontPayment?: boolean; goodsPaymentAmount?: string } {
-  const cashTotal = input.method === "CASH" ? roundCashIQD(input.total).toNumber() : input.total;
+  const extraChargeD = checkoutExtraTotal(input.extraCharges);
+  const rawGoodsTotal = input.total;
+  const roundedCashGoods =
+    input.method === "CASH" && !input.isReservation
+      ? roundCashIQD(rawGoodsTotal).toNumber()
+      : rawGoodsTotal;
+  const trimmedPay = input.forceFullPayment ? "" : input.payInput.trim();
+  const useCashRoundedSplit =
+    input.method === "CASH" &&
+    !input.isReservation &&
+    (input.implicitFull ||
+      (trimmedPay !== "" &&
+        /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(trimmedPay) &&
+        D(trimmedPay).gte(D(roundedCashGoods).plus(extraChargeD))));
+  const splitGoodsDue = useCashRoundedSplit ? roundedCashGoods : rawGoodsTotal;
   const submitSplit = splitCombinedCashierPaid({
     payInput: input.forceFullPayment ? "" : input.payInput,
     extraCharges: input.extraCharges,
-    goodsDue: cashTotal.toFixed(2),
+    goodsDue: splitGoodsDue.toFixed(2),
     codMode: input.isReservation,
   });
   if (submitSplit.underpaidExtra) return { error: UNDERPAID_EXTRA_CHARGES_ERROR };
-  const extraChargeD = checkoutExtraTotal(input.extraCharges);
-  const upfrontGoodsD = input.implicitFull ? D(cashTotal) : submitSplit.goodsTenderD;
+  const upfrontGoodsD = input.implicitFull ? D(splitGoodsDue) : submitSplit.goodsTenderD;
   const upfrontExtraD = input.implicitFull ? extraChargeD : submitSplit.extraTenderD;
   const hasUpfrontPayment = upfrontGoodsD.gt(0) || upfrontExtraD.gt(0);
   if (input.method !== "CASH" && hasUpfrontPayment && !input.confirmedForAmount) {
     return { error: "أدخل مرجع العملية وثبّت نجاح الدفع لدى المزوّد للمبلغ الحالي قبل الإتمام." };
   }
-  const appliedGoodsPaid = Math.min(upfrontGoodsD.toNumber(), cashTotal);
-  const isCredit = !input.implicitFull && !input.isReservation && appliedGoodsPaid < cashTotal;
+  const appliedGoodsPaid = Math.min(upfrontGoodsD.toNumber(), splitGoodsDue);
+  const isCredit = !input.implicitFull && !input.isReservation && appliedGoodsPaid < splitGoodsDue;
   if (input.isReservation) {
     if (input.customerId == null && !input.contactName.trim() && !input.contactPhone.trim()) {
       return { error: "الدفع عند الاستلام يتطلّب تحديد عميل مسجل أو إدخال اسم/هاتف الزبون." };
@@ -223,9 +236,9 @@ export function preparePrintSingleSubmit(input: {
   } else if (isCredit && input.customerId == null) {
     return { error: "البيع الآجل يتطلّب اختيار عميل مسجّل ذو ذمة وحساب." };
   }
-  const cashFull = input.method === "CASH" && !isCredit && !input.isReservation;
+  const cashFull = useCashRoundedSplit && !isCredit && !input.isReservation;
   const goodsPaymentAmount = cashFull ? upfrontGoodsD.toFixed(2) : D(appliedGoodsPaid).toFixed(2);
-  const finalTotal = cashFull ? cashTotal : input.total;
+  const finalTotal = cashFull ? roundedCashGoods : rawGoodsTotal;
   const isZeroUpfront = appliedGoodsPaid <= 0 && upfrontExtraD.lte(0);
   const paymentMode: "COD" | "CREDIT" | "PREPAID" = input.isReservation
     ? "COD"
@@ -255,7 +268,7 @@ export function preparePrintSingleSubmit(input: {
       cashTotal: finalTotal,
       rawTotal: input.rawTotal,
       ...(input.invoiceDiscountAmount > 0 ? { invoiceDiscount: input.invoiceDiscountAmount } : {}),
-      cashRounding: cashFull ? cashTotal - input.total : 0,
+      cashRounding: cashFull ? roundedCashGoods - rawGoodsTotal : 0,
       received: input.isReservation || isCredit ? appliedGoodsPaid : finalTotal,
       change: input.isReservation || isCredit ? 0 : Math.max(0, tenderedGoodsNum - finalTotal),
       credit: input.isReservation || isCredit ? Math.max(0, input.total - appliedGoodsPaid) : 0,

@@ -3506,6 +3506,8 @@ async function createSaleInTxInner(
         governorate: input.delivery.governorate ?? null,
         externalTrackingRef: input.delivery.externalTrackingRef ?? null,
         extraChargeUnpaid: input.extraChargeExposure?.totalUnpaid ?? null,
+        extraChargeTotal: input.extraChargeExposure?.totalCharges ?? null,
+        extraChargePaid: input.extraChargeExposure?.totalPaidUpfront ?? null,
         clientRequestId: input.clientRequestId
           ? `${input.clientRequestId}-dispatch`
           : null,

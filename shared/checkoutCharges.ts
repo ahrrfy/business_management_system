@@ -334,10 +334,12 @@ export function allocateCombinedUpfrontSplit(
 /**
  * Allocates `upfrontExtra` across real non-zero payment legs using post-change applied amounts so:
  * - Zero upfront emits empty `goodsLegs` and `chargePayments` (never synthetic `0.00` CASH legs).
- * - For every active leg `i`, `goodsAmount[i] + chargeAmount[i] === appliedLegAmounts[i]`,
- *   `Σ goodsAmount === split.upfrontGoods`, and `Σ chargeAmount === split.upfrontExtra`.
- * - Cash change (when `Σ leg.amount > combinedTotal`) is excluded from `appliedLegAmounts` on `CASH` legs
- *   and reported in `split.changeAmount`.
+ * - In `allocations[i]`, `goodsAmount` is the net applied goods (`Σ goodsAmount === split.upfrontGoods`),
+ *   `chargeAmount` is the charge portion (`Σ chargeAmount === split.upfrontExtra`), and
+ *   `totalAmount` is the post-change applied amount (`goodsAmount + chargeAmount === totalAmount`).
+ * - In `goodsLegs[i]`, `CASH` legs preserve any deducted cash change (`goodsAmount + cashChangeDeducted`)
+ *   so `Σ goodsLegs === split.upfrontGoods + cashChange` and `goodsLegs[i] + chargePayments[i] === leg[i].amount`
+ *   for `createSaleInTxInner` / `composeCheckoutChargesInTx` without producing `0.00` tendered CASH legs.
  */
 export function allocateCombinedPaymentLegs<T extends CombinedPaymentLegInput>(input: {
   goodsDue: MoneyInput;
@@ -368,12 +370,14 @@ export function allocateCombinedPaymentLegs<T extends CombinedPaymentLegInput>(i
   }
 
   const appliedLegAmounts = activeLegs.map((item) => item.amountD);
+  const cashChangeDeductedD = activeLegs.map(() => new Decimal(0));
   let remainingChangeD = toMoneyDec(split.changeAmount);
   if (remainingChangeD.gt(0)) {
     for (let i = activeLegs.length - 1; i >= 0 && remainingChangeD.gt(0); i--) {
       if (activeLegs[i]!.leg.method === "CASH") {
         const deduct = Decimal.min(appliedLegAmounts[i]!, remainingChangeD);
         appliedLegAmounts[i] = appliedLegAmounts[i]!.minus(deduct);
+        cashChangeDeductedD[i] = cashChangeDeductedD[i]!.plus(deduct);
         remainingChangeD = remainingChangeD.minus(deduct);
       }
     }
@@ -400,6 +404,7 @@ export function allocateCombinedPaymentLegs<T extends CombinedPaymentLegInput>(i
     const goodsD = Decimal.max(0, appliedD.minus(chargeD));
     const totalAmount = fmtDec2(appliedD);
     const goodsAmount = fmtDec2(goodsD);
+    const goodsTenderAmount = fmtDec2(goodsD.plus(cashChangeDeductedD[i]!));
     const chargeAmount = fmtDec2(chargeD);
 
     allocations.push({
@@ -411,7 +416,7 @@ export function allocateCombinedPaymentLegs<T extends CombinedPaymentLegInput>(i
     });
     goodsLegs.push({
       ...leg,
-      amount: goodsAmount,
+      amount: goodsTenderAmount,
       paymentIndex: i,
     });
     if (chargeD.gt(0)) {

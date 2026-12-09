@@ -11,9 +11,11 @@ import {
   splitCombinedCashierPaid,
 } from "../checkoutExtraAmounts";
 import { CheckoutExtraCharges } from "../CheckoutExtraCharges";
-import { computePOSTotals } from "../posTotals";
-import type { CartItem, PosRow, POSTab } from "../posShared";
+import { computePosSaleReceiptSnapshot, computePOSTotals } from "../posTotals";
+import type { CartItem, PosPaymentLegDraft, PosRow, POSTab } from "../posShared";
 import { buildPrintPosReceipt } from "@/components/print-pos/printPosReceipt";
+import { preparePrintSingleSubmit } from "@/components/print-pos/PrintPosCheckout";
+import { buildPrintSplitSubmitPayload } from "@/components/print-pos/printPosSplitPayment";
 import { buildReceptionCheckoutPayload } from "@/components/reception/ReceptionCheckoutPayload";
 import { D } from "@/lib/money";
 import type { CheckoutChargesInput } from "@shared/checkoutCharges";
@@ -514,5 +516,282 @@ describe("Unified COD, Partial-Upfront & Credit Extra Charges across POS, PrintP
     // 5) Non-cash (CARD) full upfront: no delivery, empty payInput
     const fullUpfront = computePOSTotals({ cart, activeTab: makeTab({ payInput: "" }) });
     expect(fullUpfront.externalPaymentAmount).toBe("90000.00");
+  });
+
+  it("PrintPOS preparePrintSingleSubmit handles non-250 CASH totals (45200, 45100) across COD, partial credit, exact unrounded, and full rounded cash", () => {
+    const baseInput = {
+      tabId: 1,
+      method: "CASH" as const,
+      rawTotal: 45200,
+      invoiceDiscountAmount: 0,
+      forceFullPayment: false,
+      confirmedForAmount: true,
+      customerId: 7,
+      contactName: "زبون",
+      contactPhone: "07701234567",
+      cart: [],
+    };
+    const matchExtra: CheckoutChargesInput = {
+      serviceCharges: [{ description: "خدمة", amount: "45200" }],
+    };
+
+    // 1) COD (isReservation=true) with total=45200 never rounds or splits against 45250
+    const codZero = preparePrintSingleSubmit({
+      ...baseInput,
+      total: 45200,
+      payInput: "",
+      implicitFull: false,
+      isReservation: true,
+      extraCharges: matchExtra,
+    });
+    expect(codZero.error).toBeUndefined();
+    expect(codZero.cashFull).toBe(false);
+    expect(codZero.hasUpfrontPayment).toBe(false);
+    expect(codZero.pendingSnapshot.cashTotal).toBe(45200);
+    expect(codZero.pendingSnapshot.credit).toBe(45200);
+    expect(codZero.pendingSnapshot.paymentMode).toBe("COD");
+
+    const codPartial = preparePrintSingleSubmit({
+      ...baseInput,
+      total: 45200,
+      payInput: "20000",
+      implicitFull: false,
+      isReservation: true,
+      extraCharges: matchExtra,
+    });
+    expect(codPartial.goodsPaymentAmount).toBe("10000.00");
+    expect(codPartial.upfrontExtraD?.toFixed(2)).toBe("10000.00");
+    expect(codPartial.pendingSnapshot.cashTotal).toBe(45200);
+
+    const codExact = preparePrintSingleSubmit({
+      ...baseInput,
+      total: 45200,
+      payInput: "45200",
+      implicitFull: false,
+      isReservation: true,
+    });
+    expect(codExact.goodsPaymentAmount).toBe("45200.00");
+    expect(codExact.pendingSnapshot.credit).toBe(0);
+
+    // 2) Partial credit (isReservation=false) on 45200 splits against 45200, not 45250
+    const partialCredit = preparePrintSingleSubmit({
+      ...baseInput,
+      total: 45200,
+      payInput: "20000",
+      implicitFull: false,
+      isReservation: false,
+      extraCharges: matchExtra,
+    });
+    expect(partialCredit.cashFull).toBe(false);
+    expect(partialCredit.goodsPaymentAmount).toBe("10000.00");
+    expect(partialCredit.upfrontExtraD?.toFixed(2)).toBe("10000.00");
+    expect(partialCredit.pendingSnapshot.cashTotal).toBe(45200);
+    expect(partialCredit.pendingSnapshot.cashRounding).toBe(0);
+
+    // 3) Explicit unrounded full payment (45200 on 45200) is NOT marked credit
+    const exactUnrounded = preparePrintSingleSubmit({
+      ...baseInput,
+      total: 45200,
+      payInput: "45200",
+      implicitFull: false,
+      isReservation: false,
+    });
+    expect(exactUnrounded.cashFull).toBe(false);
+    expect(exactUnrounded.goodsPaymentAmount).toBe("45200.00");
+    expect(exactUnrounded.pendingSnapshot.isCredit).toBe(false);
+    expect(exactUnrounded.pendingSnapshot.credit).toBe(0);
+    expect(exactUnrounded.pendingSnapshot.cashTotal).toBe(45200);
+
+    // 4) Full cash on 45100 (implicitFull=true or payInput="45000") applies -100 IQD cash rounding
+    const implicitRounded = preparePrintSingleSubmit({
+      ...baseInput,
+      total: 45100,
+      rawTotal: 45100,
+      payInput: "",
+      implicitFull: true,
+      isReservation: false,
+    });
+    expect(implicitRounded.cashFull).toBe(true);
+    expect(implicitRounded.goodsPaymentAmount).toBe("45000.00");
+    expect(implicitRounded.pendingSnapshot.cashTotal).toBe(45000);
+    expect(implicitRounded.pendingSnapshot.cashRounding).toBe(-100);
+
+    const explicitRounded = preparePrintSingleSubmit({
+      ...baseInput,
+      total: 45100,
+      rawTotal: 45100,
+      payInput: "45000",
+      implicitFull: false,
+      isReservation: false,
+    });
+    expect(explicitRounded.cashFull).toBe(true);
+    expect(explicitRounded.goodsPaymentAmount).toBe("45000.00");
+    expect(explicitRounded.pendingSnapshot.isCredit).toBe(false);
+    expect(explicitRounded.pendingSnapshot.cashRounding).toBe(-100);
+  });
+
+  it("POS and PrintPOS split-payment preserve tendered CASH legs (no 0.00 legs) while keeping receipt paymentLegs net of change", () => {
+    const sampleRow: PosRow = {
+      productUnitId: 1,
+      variantId: 1,
+      productId: 1,
+      productName: "منتج",
+      unitName: "قطعة",
+      sku: "P-1",
+      barcode: null,
+      price: "10000.00",
+      costPrice: "5000.00",
+      conversionFactor: "1",
+      stock: 10,
+      isService: false,
+      productType: "PHYSICAL",
+      priceTier: "RETAIL",
+    } as unknown as PosRow;
+    const cashLegs: PosPaymentLegDraft[] = [
+      { id: "l1", method: "CASH", amount: "10000", paymentRef: "", externalPayment: null },
+      { id: "l2", method: "CASH", amount: "10000", paymentRef: "", externalPayment: null },
+    ];
+
+    // [CASH 10000, CASH 10000] on goods=10000, extra=0
+    const posCashOver = resolvePosCheckoutSplit({
+      payInput: "",
+      goodsDue: "10000.00",
+      codMode: false,
+      isSplitPayment: true,
+      splitLegs: cashLegs,
+      method: "CASH",
+    });
+    const cashFields = buildPosSingleOrSplitPaymentFields({
+      isSplitPayment: true,
+      splitLegs: posCashOver.splitGoodsLegs,
+      chargePayments: posCashOver.chargePayments,
+      sendsGoodsPayment: posCashOver.sendsPayment,
+      payAmount: "0.00",
+      method: "CASH",
+    });
+    expect(cashFields.payments).toEqual([
+      { amount: "10000.00", method: "CASH" },
+      { amount: "10000.00", method: "CASH" },
+    ]);
+
+    const cashTab: POSTab = {
+      id: 1,
+      label: "1",
+      cart: [{ row: sampleRow, qty: 1 }],
+      payInput: "",
+      method: "CASH",
+      selId: null,
+      numMode: "PAY",
+      customerId: null,
+      tierOverride: null,
+      clientRequestId: "split-cash-over",
+      couponInput: "",
+      couponCode: null,
+      couponLabel: null,
+      paymentRef: "",
+      externalPayment: null,
+      paymentLegs: cashLegs,
+      dueDate: "",
+      invoiceDiscountPct: "",
+    };
+    const cashSnap = computePosSaleReceiptSnapshot({
+      activeTab: cashTab,
+      effectiveTotalD: D(10000),
+      cashRoundedPaidD: D(20000),
+      paidD: D(20000),
+      isCredit: false,
+      codMode: false,
+    });
+    expect(cashSnap.received).toBe(10000);
+    expect(cashSnap.change).toBe(10000);
+    expect(cashSnap.paymentLegs).toEqual([{ method: "نقدي", amount: 10000, reference: null }]);
+
+    const printCashOver = buildPrintSplitSubmitPayload({
+      cart: [],
+      splitLegs: cashLegs,
+      total: 10000,
+      isReservation: false,
+    });
+    expect(printCashOver.paymentsPayload).toEqual([
+      { amount: "10000.00", method: "CASH" },
+      { amount: "10000.00", method: "CASH" },
+    ]);
+    expect(printCashOver.pendingSnapshot.change).toBe(10000);
+    expect(printCashOver.pendingSnapshot.paymentLegs).toEqual([{ method: "نقدي", amount: 10000, reference: null }]);
+
+    // [CARD 10000, CASH 10000] on goods=10000, extra=5000
+    const mixedLegs: PosPaymentLegDraft[] = [
+      {
+        id: "m1",
+        method: "CARD",
+        amount: "10000",
+        paymentRef: "AUTH-1",
+        externalPayment: { attemptId: 701, requestId: "r1", fingerprint: "CARD|10000.00|AUTH-1", state: "CONFIRMED", deviceId: "DEV-1" },
+      },
+      { id: "m2", method: "CASH", amount: "10000", paymentRef: "", externalPayment: null },
+    ];
+    const mixedExtra: CheckoutChargesInput = {
+      serviceCharges: [{ description: "تغليف", amount: "5000" }],
+    };
+    const posMixedOver = resolvePosCheckoutSplit({
+      payInput: "",
+      extraCharges: mixedExtra,
+      goodsDue: "10000.00",
+      codMode: false,
+      isSplitPayment: true,
+      splitLegs: mixedLegs,
+      method: "CASH",
+      splitExternalConfirmed: true,
+    });
+    const mixedFields = buildPosSingleOrSplitPaymentFields({
+      isSplitPayment: true,
+      splitLegs: posMixedOver.splitGoodsLegs,
+      chargePayments: posMixedOver.chargePayments,
+      sendsGoodsPayment: posMixedOver.sendsPayment,
+      payAmount: "0.00",
+      method: "CASH",
+    });
+    expect(posMixedOver.chargePayments).toEqual([
+      { paymentIndex: 0, amount: "3333.33" },
+      { paymentIndex: 1, amount: "1666.67" },
+    ]);
+    expect(mixedFields.payments).toEqual([
+      { amount: "6666.67", method: "CARD", reference: "AUTH-1", externalPaymentAttemptId: 701 },
+      { amount: "8333.33", method: "CASH" },
+    ]);
+
+    const printMixedOver = buildPrintSplitSubmitPayload({
+      cart: [],
+      splitLegs: mixedLegs,
+      extraCharges: mixedExtra,
+      total: 10000,
+      isReservation: false,
+    });
+    expect(printMixedOver.chargePayments).toEqual([
+      { paymentIndex: 0, amount: "3333.33" },
+      { paymentIndex: 1, amount: "1666.67" },
+    ]);
+    expect(printMixedOver.paymentsPayload).toEqual([
+      { amount: "6666.67", method: "CARD", reference: "AUTH-1", externalPaymentAttemptId: 701 },
+      { amount: "8333.33", method: "CASH" },
+    ]);
+    expect(printMixedOver.pendingSnapshot.change).toBe(5000);
+    expect(printMixedOver.pendingSnapshot.paymentLegs).toEqual([
+      { method: "بطاقة", amount: 6666.67, reference: "AUTH-1" },
+      { method: "نقدي", amount: 3333.33, reference: null },
+    ]);
+
+    // Guard filters out stray non-positive leg without charge payment
+    const guarded = buildPosSingleOrSplitPaymentFields({
+      isSplitPayment: true,
+      splitLegs: [
+        { amount: "10000.00", method: "CASH" },
+        { amount: "0.00", method: "CASH" },
+      ],
+      sendsGoodsPayment: true,
+      payAmount: "0.00",
+      method: "CASH",
+    });
+    expect(guarded.payments).toEqual([{ amount: "10000.00", method: "CASH" }]);
   });
 });

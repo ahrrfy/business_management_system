@@ -1220,6 +1220,8 @@ async function checkoutReceptionCoreInTx(
             deliveryAddress: input.delivery.address ?? null,
             externalTrackingRef: input.delivery.externalTrackingRef ?? null,
             extraChargeUnpaid: input.extraChargeExposure?.totalUnpaid ?? null,
+            extraChargeTotal: input.extraChargeExposure?.totalCharges ?? null,
+            extraChargePaid: input.extraChargeExposure?.totalPaidUpfront ?? null,
             clientRequestId: `${input.clientRequestId}-dispatch`,
           },
           {

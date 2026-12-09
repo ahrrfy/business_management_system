@@ -251,7 +251,7 @@ describe("allocateCombinedPaymentLegs", () => {
     }
   });
 
-  it("excludes cash overpayment change from applied CASH goods leg so Σ goodsLegs === upfrontGoods", () => {
+  it("keeps cash overpayment change in CASH goodsLegs while allocations keep net applied goodsAmount", () => {
     const res = allocateCombinedPaymentLegs({
       goodsDue: "10000",
       extraTotal: "3000",
@@ -267,15 +267,16 @@ describe("allocateCombinedPaymentLegs", () => {
       { paymentIndex: 0, amount: "1384.62" },
       { paymentIndex: 1, amount: "1615.38" },
     ]);
-    expect(res.goodsLegs.map((l) => l.amount)).toEqual(["4615.38", "5384.62"]);
+    expect(res.allocations.map((a) => a.goodsAmount)).toEqual(["4615.38", "5384.62"]);
     expect(
-      res.goodsLegs.reduce((sum, l) => sum.plus(l.amount), new Decimal(0)).toFixed(2),
+      res.allocations.reduce((sum, a) => sum.plus(a.goodsAmount), new Decimal(0)).toFixed(2),
     ).toBe(res.split.upfrontGoods);
+    expect(res.goodsLegs.map((l) => l.amount)).toEqual(["4615.38", "7384.62"]);
     expect(new Decimal(res.goodsLegs[0]!.amount).plus("1384.62").toFixed(2)).toBe("6000.00");
-    expect(new Decimal(res.goodsLegs[1]!.amount).plus("1615.38").toFixed(2)).toBe("7000.00");
+    expect(new Decimal(res.goodsLegs[1]!.amount).plus("1615.38").toFixed(2)).toBe("9000.00");
   });
 
-  it("Challenger #4 regression: multi-leg overpayment (CARD 15000 + CASH 80000 on 45000+45000) keeps goodsLegs === 45000 and changeAmount === 5000", () => {
+  it("Challenger #4 regression: multi-leg overpayment (CARD 15000 + CASH 80000 on 45000+45000) keeps allocations.goodsAmount === 45000, CASH goodsLegs preserves change, and changeAmount === 5000", () => {
     const res = allocateCombinedPaymentLegs({
       goodsDue: "45000",
       extraTotal: "45000",
@@ -287,10 +288,11 @@ describe("allocateCombinedPaymentLegs", () => {
     expect(res.split.changeAmount).toBe("5000.00");
     expect(res.split.upfrontGoods).toBe("45000.00");
     expect(res.split.upfrontExtra).toBe("45000.00");
-    expect(res.goodsLegs.map((l) => l.amount)).toEqual(["7500.00", "37500.00"]);
+    expect(res.allocations.map((a) => a.goodsAmount)).toEqual(["7500.00", "37500.00"]);
     expect(
-      res.goodsLegs.reduce((sum, l) => sum.plus(l.amount), new Decimal(0)).toFixed(2),
+      res.allocations.reduce((sum, a) => sum.plus(a.goodsAmount), new Decimal(0)).toFixed(2),
     ).toBe("45000.00");
+    expect(res.goodsLegs.map((l) => l.amount)).toEqual(["7500.00", "42500.00"]);
     expect(res.chargePayments).toEqual([
       { paymentIndex: 0, amount: "7500.00" },
       { paymentIndex: 1, amount: "37500.00" },
@@ -299,6 +301,44 @@ describe("allocateCombinedPaymentLegs", () => {
       res.chargePayments.reduce((sum, c) => sum.plus(c.amount), new Decimal(0)).toFixed(2),
     ).toBe("45000.00");
     expect(res.allocations.map((a) => a.totalAmount)).toEqual(["15000.00", "75000.00"]);
+  });
+
+  it("Codex P2 regression: CASH 10000 + CASH 10000 on goods=10000, extra=0 preserves positive goodsLegs [10000.00, 10000.00] and changeAmount=10000.00", () => {
+    const res = allocateCombinedPaymentLegs({
+      goodsDue: "10000",
+      extraTotal: "0",
+      legs: [
+        { method: "CASH", amount: "10000" },
+        { method: "CASH", amount: "10000" },
+      ],
+    });
+    expect(res.split.changeAmount).toBe("10000.00");
+    expect(res.split.upfrontGoods).toBe("10000.00");
+    expect(res.goodsLegs.map((l) => l.amount)).toEqual(["10000.00", "10000.00"]);
+    expect(res.allocations.map((a) => a.goodsAmount)).toEqual(["10000.00", "0.00"]);
+    expect(res.chargePayments).toEqual([]);
+  });
+
+  it("Codex P2 regression: CARD 10000 + CASH 10000 on goods=10000, extra=5000 keeps goods+charge === leg.amount and change=5000.00", () => {
+    const res = allocateCombinedPaymentLegs({
+      goodsDue: "10000",
+      extraTotal: "5000",
+      legs: [
+        { method: "CARD", amount: "10000", externalPaymentAttemptId: 101 },
+        { method: "CASH", amount: "10000" },
+      ],
+    });
+    expect(res.split.changeAmount).toBe("5000.00");
+    expect(res.split.upfrontGoods).toBe("10000.00");
+    expect(res.split.upfrontExtra).toBe("5000.00");
+    expect(res.goodsLegs.map((l) => l.amount)).toEqual(["6666.67", "8333.33"]);
+    expect(res.chargePayments).toEqual([
+      { paymentIndex: 0, amount: "3333.33" },
+      { paymentIndex: 1, amount: "1666.67" },
+    ]);
+    expect(res.allocations.map((a) => a.goodsAmount)).toEqual(["6666.67", "3333.33"]);
+    expect(new Decimal(res.goodsLegs[0]!.amount).plus("3333.33").toFixed(2)).toBe("10000.00");
+    expect(new Decimal(res.goodsLegs[1]!.amount).plus("1666.67").toFixed(2)).toBe("10000.00");
   });
 
   it("filters out zero-amount legs before indexing so chargePayments indices match goodsLegs", () => {

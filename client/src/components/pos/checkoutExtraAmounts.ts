@@ -215,16 +215,31 @@ export function resolvePosCheckoutSplit<
   const refNorm = (input.paymentRef ?? "").trim().toUpperCase();
   const newServicesD = checkoutExtraTotal({ serviceCharges: input.extraCharges?.serviceCharges });
   if (input.isSplitPayment) {
+    const activeLegs = (input.splitLegs ?? []).filter((l) => D(l.amount || 0).gt(0));
     const splitPlan = allocateCombinedPaymentLegs({
       goodsDue: goodsDueD,
       extraTotal: extraD,
-      legs: (input.splitLegs ?? []).map((l) => ({
+      legs: activeLegs.map((l) => ({
         ...l,
         method: l.method as "CASH" | "CARD" | "TRANSFER" | "WALLET" | "CHECK",
         amount: l.amount || "0",
       })),
     });
-    const legsPaidD = (input.splitLegs ?? []).reduce(
+    const chargeByIndex = new Map(splitPlan.chargePayments.map((cp) => [cp.paymentIndex, D(cp.amount)]));
+    const splitGoodsLegs = activeLegs.map((leg, idx) => {
+      const tenderedD = D(leg.amount || 0).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+      const chargeShareD = chargeByIndex.get(idx) ?? D(0);
+      const goodsShareD =
+        leg.method === "CASH"
+          ? Decimal.max(0, tenderedD.minus(chargeShareD))
+          : D(splitPlan.goodsLegs[idx]?.amount ?? Decimal.max(0, tenderedD.minus(chargeShareD)));
+      return {
+        ...leg,
+        amount: goodsShareD.toFixed(2),
+        paymentIndex: idx,
+      };
+    });
+    const legsPaidD = activeLegs.reduce(
       (sum, l) => sum.plus(D(l.amount || 0)),
       D(0),
     );
@@ -261,7 +276,7 @@ export function resolvePosCheckoutSplit<
       externalFingerprint,
       externalConfirmed: Boolean(input.splitExternalConfirmed),
       collectionMode,
-      splitGoodsLegs: splitPlan.goodsLegs,
+      splitGoodsLegs,
       chargePayments: splitPlan.chargePayments,
     };
   }
@@ -331,19 +346,25 @@ export function resolvePosCheckoutSplit<
 export function buildPosSingleOrSplitPaymentFields(input: {
   isSplitPayment: boolean;
   splitLegs: ReadonlyArray<{ amount: string; method: "CASH" | "CARD" | "TRANSFER" | "WALLET" | "CHECK"; paymentRef?: string; externalPayment?: { attemptId?: number | null } | null }>;
+  chargePayments?: ReadonlyArray<{ paymentIndex: number; amount: string }>;
   sendsGoodsPayment: boolean;
   payAmount: string;
   method: "CASH" | "CARD" | "TRANSFER" | "WALLET" | "CHECK";
   attemptId?: number | null;
 }) {
   if (input.isSplitPayment) {
-    return {
-      payments: input.splitLegs.map((l) => ({
+    const payments = input.splitLegs
+      .filter((l, idx) => {
+        const amtD = D(l.amount || 0);
+        const chargeD = D(input.chargePayments?.find((cp) => cp.paymentIndex === idx)?.amount ?? 0);
+        return amtD.gt(0) || chargeD.gt(0);
+      })
+      .map((l) => ({
         amount: D(l.amount || 0).toFixed(2),
         method: l.method,
         ...(l.method !== "CASH" ? { reference: (l.paymentRef ?? "").trim(), externalPaymentAttemptId: l.externalPayment!.attemptId! } : {}),
-      })),
-    };
+      }));
+    return payments.length > 0 ? { payments } : {};
   }
   if (!input.sendsGoodsPayment) return {};
   return {

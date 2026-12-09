@@ -24,6 +24,8 @@ import type {
 export type ExtraChargeExposure = {
   totalUnpaid: string;
   newServiceUnpaid: string;
+  totalCharges?: string;
+  totalPaidUpfront?: string;
 };
 import { logAuditTx } from "./auditService";
 import { money, toDbMoney } from "./money";
@@ -575,6 +577,8 @@ export async function composeCheckoutChargesInTx<T>(
   const extraChargeExposure: ExtraChargeExposure = {
     totalUnpaid: toDbMoney(unpaidExtra),
     newServiceUnpaid: toDbMoney(newServiceUnpaid),
+    totalCharges: toDbMoney(requested),
+    totalPaidUpfront: toDbMoney(extraTotal),
   };
   const proof = Object.freeze({ [proofMarker]: true as const });
   activeProofs.set(proof, {
@@ -586,14 +590,17 @@ export async function composeCheckoutChargesInTx<T>(
     fee: toDbMoney(money(input.deliveryFeeHeld ?? "0")),
     references: new Map(references),
   });
+  const positiveGoodsLegs = resolvedLegs.filter((l) => money(l.amount).gt(0));
   let goods: Awaited<ReturnType<typeof executeGoods>>;
   try {
     goods = await executeGoods(
       {
         ...(input.payments?.length
-          ? { payments: resolvedLegs }
-          : resolvedLegs[0]
-            ? { payment: resolvedLegs[0] }
+          ? positiveGoodsLegs.length
+            ? { payments: positiveGoodsLegs }
+            : {}
+          : positiveGoodsLegs[0]
+            ? { payment: positiveGoodsLegs[0] }
             : {}),
         deliveryFeeTender: resolvedFee,
         extraChargeExposure,
