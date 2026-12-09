@@ -1,7 +1,9 @@
 import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import os from "node:os";
+import path from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { __resetImageStoreForTest, getImageStore } from "..";
+import { __resetImageStoreForTest, FsImageStore, getImageStore, tryDeleteUnlockedStudioObject } from "..";
 import { ImageStoreClientAbortError } from "../resilience";
 import { R2ImageStore, readR2ImageStoreConfig } from "../r2Store";
 
@@ -222,6 +224,88 @@ describe("R2ImageStore", () => {
     const store = new R2ImageStore(config, { client: { send: vi.fn().mockResolvedValue({ Body: body, ContentLength: 5 }) } });
     await expect(store.getBuffer(KEY, 5)).resolves.toEqual(Buffer.from("image"));
     expect(store.resilienceSnapshot()).toMatchObject({ inFlight: 0, succeeded: 1 });
+  });
+
+  it("deleteIfUnlocked يعيد DELETED عند 204/404 وLOCKED_OR_DENIED عند 403/ObjectLock ويرمي عند 503", async () => {
+    const locked403 = Object.assign(new Error("Object under WORM retention"), {
+      name: "AccessDenied",
+      Code: "AccessDenied",
+      $metadata: { httpStatusCode: 403 },
+    });
+    const objectLock400 = Object.assign(new Error("Object Lock retention prevents deletion"), {
+      name: "InvalidRequest",
+      Code: "InvalidRequest",
+      $metadata: { httpStatusCode: 400 },
+    });
+    const transient503 = Object.assign(new Error("Service Unavailable"), {
+      name: "ServiceUnavailable",
+      $metadata: { httpStatusCode: 503 },
+    });
+
+    const send = vi.fn()
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(missing())
+      .mockRejectedValueOnce(locked403)
+      .mockRejectedValueOnce(objectLock400)
+      .mockRejectedValueOnce(transient503);
+
+    const store = new R2ImageStore(config, {
+      client: { send },
+      resilienceConfig: { maxConcurrency: 2, maxQueue: 2, queueTimeoutMs: 1_000, failureThreshold: 3, openMs: 1_000 },
+    });
+
+    const rawKey = "single/studio/original/ab/abcdef.jpg";
+    await expect(store.deleteIfUnlocked(rawKey)).resolves.toBe("DELETED");
+    await expect(store.deleteIfUnlocked(rawKey)).resolves.toBe("DELETED");
+    await expect(store.deleteIfUnlocked(rawKey)).resolves.toBe("LOCKED_OR_DENIED");
+    await expect(store.deleteIfUnlocked(rawKey)).resolves.toBe("LOCKED_OR_DENIED");
+    expect(store.resilienceSnapshot().state).toBe("closed");
+
+    await expect(store.deleteIfUnlocked(rawKey)).rejects.toMatchObject({
+      name: "ImageStoreUnavailableError",
+      reason: "upstream",
+    });
+  });
+
+  it("tryDeleteUnlockedStudioObject يصنّف الحذف والقفل والأعطال العابرة بأمان دون رمي", async () => {
+    const locked403 = Object.assign(new Error("Access Denied by Bucket Lock"), {
+      Code: "AccessDenied",
+      $metadata: { httpStatusCode: 403 },
+    });
+    const transient503 = Object.assign(new Error("Upstream 503"), {
+      name: "ServiceUnavailable",
+      $metadata: { httpStatusCode: 503 },
+    });
+    const send = vi.fn()
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(locked403)
+      .mockRejectedValueOnce(transient503);
+    const store = new R2ImageStore(config, { client: { send } });
+
+    const rawKey = "single/studio/original/ab/abcdef.jpg";
+    await expect(tryDeleteUnlockedStudioObject(store, rawKey)).resolves.toEqual({ outcome: "DELETED" });
+    await expect(tryDeleteUnlockedStudioObject(store, rawKey)).resolves.toEqual({ outcome: "LOCKED_OR_DENIED" });
+    await expect(tryDeleteUnlockedStudioObject(store, rawKey)).resolves.toEqual({
+      outcome: "TRANSIENT_ERROR",
+      errorCode: "HTTP_503",
+    });
+
+    // Fallback path when a custom ImageStore does not implement deleteIfUnlocked
+    const legacyStore = {
+      put: vi.fn(),
+      head: vi.fn(),
+      getStream: vi.fn(),
+      getBuffer: vi.fn(),
+      delete: vi.fn().mockRejectedValueOnce(locked403),
+    };
+    await expect(tryDeleteUnlockedStudioObject(legacyStore, rawKey)).resolves.toEqual({
+      outcome: "LOCKED_OR_DENIED",
+    });
+
+    // FsImageStore deleteIfUnlocked returns DELETED idempotently even for absent key
+    const fsStore = new FsImageStore(path.join(os.tmpdir(), `fs-unlocked-del-${process.pid}`));
+    await expect(fsStore.deleteIfUnlocked(rawKey)).resolves.toBe("DELETED");
+    await expect(tryDeleteUnlockedStudioObject(fsStore, rawKey)).resolves.toEqual({ outcome: "DELETED" });
   });
 });
 

@@ -184,15 +184,17 @@ describe("quickBarcodeLookup & quickSaveBarcodeProductImage", () => {
     expect(images).toHaveLength(1);
     expect(images[0].reviewStatus).toBe("APPROVED");
     expect(images[0].isPrimary).toBe(true);
+    expect(images[0].originalKey).toBeNull();
     expect(images[0].publishedStudioJobId).toBe(saveResult.jobId);
 
-    // Verify productImageJobs record has APPROVED status
+    // Verify productImageJobs record has APPROVED status and zero raw originalObjectKey
     const jobs = await db()
       .select()
       .from(s.productImageJobs)
       .where(eq(s.productImageJobs.id, saveResult.jobId));
     expect(jobs).toHaveLength(1);
     expect(jobs[0].status).toBe("APPROVED");
+    expect(jobs[0].originalObjectKey).toBeNull();
     expect(jobs[0].reviewedBy).toBe(manager.userId);
 
     // After approval, quickBarcodeLookup should return this newly approved image
@@ -234,6 +236,7 @@ describe("quickBarcodeLookup & quickSaveBarcodeProductImage", () => {
       .where(eq(s.productImageJobs.id, saveResult.jobId));
     expect(jobs).toHaveLength(1);
     expect(jobs[0].status).toBe("PENDING_REVIEW");
+    expect(jobs[0].originalObjectKey).toBeNull();
     expect(jobs[0].submittedBy).toBe(photographer.userId);
   });
 

@@ -97,4 +97,9 @@ export class FsImageStore implements ImageStore {
       /* غياب الكائن ليس خطأً (حذف متعادِل) */
     }
   }
+
+  async deleteIfUnlocked(key: string): Promise<"DELETED" | "LOCKED_OR_DENIED"> {
+    await this.delete(key);
+    return "DELETED";
+  }
 }

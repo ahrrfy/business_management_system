@@ -17,6 +17,16 @@ export function isCurrentTenantCandidateKey(key: string): boolean {
   return key.startsWith(`${studioObjectPrefix("candidate")}/`);
 }
 
+/** يتحقّق أنّ المفتاح يمثّل أصلاً خاماً قديماً تحت studio/original (نطاق single أو company-N التاريخي). */
+export function isLegacyRawStudioOriginalKey(key: string | null | undefined): boolean {
+  if (typeof key !== "string") return false;
+  if (key.includes("..") || key.includes("\\")) return false;
+  return (
+    key.startsWith(`${studioObjectPrefix("original")}/`) ||
+    /^company-[1-9][0-9]*\/studio\/original\//.test(key)
+  );
+}
+
 /** جذر مرفقات تخصيص طلبات المتجر (شعارات ومعاينات العملاء الخاصة — لا تُخدَم علناً). */
 export function customizerObjectRoot(): string {
   return `${imageStoreTenantPrefix()}/storefront-customizer/`;
