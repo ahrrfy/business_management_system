@@ -665,7 +665,7 @@ export async function loadWorkflowPreviewTx(
       : order
         ? money(order.salePrice)
         : charge
-          ? money(charge.amount)
+          ? positive(money(charge.amount).minus(charge.refundedAmount))
           : online
             ? money(online.total).minus(online.shippingCost)
             : money(0);
@@ -676,7 +676,7 @@ export async function loadWorkflowPreviewTx(
       : order
         ? money(order.deposit ?? "0")
         : charge
-          ? money(charge.paidAmount)
+          ? positive(money(charge.paidAmount).minus(charge.refundedAmount))
           : money(0);
   const linkedCharges = request
     ? await tx
@@ -702,7 +702,7 @@ export async function loadWorkflowPreviewTx(
     amount: string;
     refundedAmount: string;
     paidAmount: string;
-  }) => positive(chargeNet(row).minus(row.paidAmount));
+  }) => positive(money(row.amount).minus(row.paidAmount));
   let serviceCharges = linkedCharges.reduce(
     (sum, row) => sum.plus(chargeRem(row)),
     money(0),
@@ -1082,7 +1082,11 @@ export async function loadWorkflowPreviewTx(
       allPreviewCharges.reduce((sum, row) => sum.plus(chargeNet(row)), money(0)),
     );
     paid = paid.plus(
-      allPreviewCharges.reduce((sum, row) => sum.plus(row.paidAmount), money(0)),
+      allPreviewCharges.reduce(
+        (sum, row) =>
+          sum.plus(positive(money(row.paidAmount).minus(row.refundedAmount))),
+        money(0),
+      ),
     );
   }
   const [activeLinkedCase] =

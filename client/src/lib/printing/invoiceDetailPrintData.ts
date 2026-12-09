@@ -21,10 +21,11 @@ type SavedItem = SavedInvoice['items'][number];
 type PrintSource = Pick<SavedInvoice, 'invoiceNumber' | 'subtotal' | 'total' | 'status'> &
   Partial<Pick<SavedInvoice, 'invoiceDate' | 'customerName' | 'customerPhone' | 'customerAddress' |
     'customerId' | 'customerBalance' | 'salespersonName' | 'paymentMethod' | 'paymentMode' |
-    'payments' | 'discountAmount' | 'taxAmount' | 'taxRatePercent' | 'paidAmount' | 'returnedTotal' |
+    'discountAmount' | 'taxAmount' | 'taxRatePercent' | 'paidAmount' | 'returnedTotal' |
     'qrPayload' | 'deliveryFee' | 'deliveryFree' | 'deliveryWaivedAmount' | 'courierName' |
     'courierFee' | 'courierFeeCollection' | 'consignmentStatus' | 'collectCreditOnDelivery' |
     'notes' | 'workOrderNumber'>> & {
+      payments?: Array<SavedInvoice['payments'][number] & { isExtraCharge?: boolean | null }> | null;
       extraCharges?: InvoiceExtraChargesSummary | null;
       workOrder?: {
         orderNumber?: string | null;
@@ -100,7 +101,11 @@ export function invoiceDetailPrintData(data: PrintSource, companyTaxId: string |
       afterDisc,
     );
     const inPayments = (data.payments ?? []).filter(
-      (p) => p.direction === "IN" && p.status === "COMPLETED" && D(p.amount ?? "0").gt(0),
+      (p) =>
+        p.direction === "IN" &&
+        p.status === "COMPLETED" &&
+        p.isExtraCharge !== true &&
+        D(p.amount ?? "0").gt(0),
     );
     const paymentLegs =
       inPayments.length > 1 || (data.paymentMethod === "MIXED" && inPayments.length > 0)

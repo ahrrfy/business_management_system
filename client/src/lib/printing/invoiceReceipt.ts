@@ -92,6 +92,7 @@ export interface InvoiceReceiptSource {
     amount: string | number;
     paymentMethod?: string | null;
     referenceNumber?: string | null;
+    isExtraCharge?: boolean | null;
   }> | null;
 }
 
@@ -150,7 +151,11 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
     ? d.paymentLegs
     : (() => {
         const inPayments = (d.payments ?? []).filter(
-          (p) => (p.direction ?? "IN") === "IN" && (!p.status || p.status === "COMPLETED") && D(p.amount ?? 0).gt(0),
+          (p) =>
+            (p.direction ?? "IN") === "IN" &&
+            (!p.status || p.status === "COMPLETED") &&
+            p.isExtraCharge !== true &&
+            D(p.amount ?? 0).gt(0),
         );
         if (inPayments.length <= 1 && d.paymentMethod !== "MIXED") return null;
         return inPayments.map((p) => ({
@@ -243,7 +248,7 @@ export function invoiceToReceipt(d: InvoiceReceiptSource): ReceiptBrowserData {
     paymentMode: d.paymentMode ?? null,
     collectCreditOnDelivery: d.collectCreditOnDelivery,
     paymentMethod: paymentMethodDisplay,
-    ...(derivedLegs && derivedLegs.length > 1 ? { paymentLegs: derivedLegs } : {}),
+    ...(derivedLegs && derivedLegs.length > 0 ? { paymentLegs: derivedLegs } : {}),
     revision: d.correctionAudit ? {
       originalReceiptNumber: d.correctionAudit.originalInvoiceNumber,
       revisedAt: d.correctionAudit.requestedAt ? fmtDateTime(d.correctionAudit.requestedAt) : "غير موثّق",

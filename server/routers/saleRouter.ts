@@ -2372,6 +2372,7 @@ export const saleRouter = router({
               // التوصيل (٩/٨): شارة «توصيل — بيد فلان» وفلترها في شاشة الفواتير. صفّ واحد كحدّ
               // أقصى لكل فاتورة (uq_consignment_invoice) ⇒ لا مضاعفة صفوف.
               consignmentCodAmount: deliveryConsignments.codAmount, collectCreditOnDelivery: consignmentCreditCollectionSql,
+              extraUnpaidAmount: sql<string>`COALESCE((SELECT SUM(GREATEST(0, fc.amount - fc.paidAmount)) FROM fulfillmentCharges fc WHERE fc.invoiceId = ${invoices.id} AND fc.status IN ('APPROVED', 'COMPLETED')), 0)`,
               consignmentId: deliveryConsignments.id,
               consignmentParcelStatus: deliveryConsignments.parcelStatus,
               consignmentPartialReturnReceived: partialReturnReceivedSql(),
@@ -2490,6 +2491,7 @@ export const saleRouter = router({
               deviceId: invoices.posDeviceId,
               // التوصيل (٩/٨) — مرآة list حرفياً (نفس الشروط تتطلّب نفس الـjoin).
               consignmentCodAmount: deliveryConsignments.codAmount, collectCreditOnDelivery: consignmentCreditCollectionSql,
+              extraUnpaidAmount: sql<string>`COALESCE((SELECT SUM(GREATEST(0, fc.amount - fc.paidAmount)) FROM fulfillmentCharges fc WHERE fc.invoiceId = ${invoices.id} AND fc.status IN ('APPROVED', 'COMPLETED')), 0)`,
               consignmentId: deliveryConsignments.id,
               consignmentParcelStatus: deliveryConsignments.parcelStatus,
               consignmentPartialReturnReceived: partialReturnReceivedSql(),
@@ -2880,6 +2882,7 @@ export const saleRouter = router({
           // attachment-upload (٥/٧): سند مربوط بهذه الفاتورة (اختياري) — رقمه + مرفقه إن وُجدا.
           voucherNumber: receipts.voucherNumber,
           attachmentUrl: receipts.attachmentUrl,
+          isExtraCharge: sql<number>`EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
         })
         .from(receipts)
         .where(eq(receipts.invoiceId, input.invoiceId))
@@ -2887,8 +2890,16 @@ export const saleRouter = router({
       const allocatedPayments = await loadCustomerReceiptInvoicePayments(db, input.invoiceId);
       const directPaymentIds = new Set(directPayments.map((payment) => Number(payment.id)));
       const payments = [
-        ...directPayments,
-        ...allocatedPayments.filter((payment) => !directPaymentIds.has(payment.id)),
+        ...directPayments.map((payment) => ({
+          ...payment,
+          isExtraCharge: Boolean(Number(payment.isExtraCharge)),
+        })),
+        ...allocatedPayments
+          .filter((payment) => !directPaymentIds.has(payment.id))
+          .map((payment) => ({
+            ...payment,
+            isExtraCharge: false,
+          })),
       ].sort((left, right) => Number(left.id) - Number(right.id));
       const returnEntries = await db
         .select({

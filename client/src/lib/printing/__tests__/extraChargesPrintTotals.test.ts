@@ -16,7 +16,8 @@ import { POS_COLORS } from "@/components/pos/posShared";
 import { buildPrintPosReceipt } from "@/components/print-pos/printPosReceipt";
 import { restorePosReceiptContextFromPreflightIntent } from "@/components/pos/usePOSOfflineCapture";
 import type { SavedCheckout } from "@/components/pos/useCashierExtraCharges";
-import type { InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
+import { paymentMethodLabel } from "@/lib/paymentMethod";
+import { resolvePrintedExtraChargesTotals, type InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
 
 beforeAll(() => {
   (globalThis as Record<string, unknown>).React = React;
@@ -491,6 +492,131 @@ describe("A4 Sales Invoice & Reprint Converters (invoiceToReceipt / invoiceDetai
     });
     const creditHtml = buildBrowserReceiptHtml(creditReprinted);
     expect(htmlSpacedText(creditHtml)).toContain("بطاقة · آجل");
+  });
+
+  it("filters out isExtraCharge receipts from sales.get payments in invoiceDetailPrintData & invoiceToReceipt so legs total 200 instead of 300", () => {
+    const savedWithMixedReceipts = {
+      id: 777,
+      invoiceNumber: "INV-P2-777",
+      invoiceDate: new Date("2026-12-09T12:00:00.000Z"),
+      status: "PAID" as const,
+      customerName: "عميل نقدي",
+      paymentMethod: "CASH",
+      paymentMode: "PREPAID" as const,
+      subtotal: "100.00",
+      discountAmount: "0.00",
+      taxAmount: "0.00",
+      taxRatePercent: "0",
+      total: "100.00",
+      paidAmount: "100.00",
+      returnedTotal: "0.00",
+      payments: [
+        {
+          id: 1,
+          direction: "IN",
+          status: "COMPLETED",
+          amount: "100.00",
+          paymentMethod: "CASH",
+          referenceNumber: null,
+          isExtraCharge: false,
+        },
+        {
+          id: 2,
+          direction: "IN",
+          status: "COMPLETED",
+          amount: "100.00",
+          paymentMethod: "CASH",
+          referenceNumber: null,
+          isExtraCharge: true,
+        },
+      ],
+      extraCharges: {
+        total: "100.00",
+        paidAmount: "100.00",
+        unpaidAmount: "0.00",
+        lines: [{ description: "تغليف", amount: "100.00" }],
+        payments: [{ method: "CASH", amount: "100.00", reference: null, paymentIndex: 0 }],
+      },
+      items: [
+        {
+          productName: "منتج",
+          unitName: "قطعة",
+          quantity: "1",
+          unitPrice: "100.00",
+          total: "100.00",
+        },
+      ],
+    };
+
+    const printData = invoiceDetailPrintData(savedWithMixedReceipts as never, null);
+    expect(printData.paymentLegs).toBeNull();
+    const a4Resolved = resolvePrintedExtraChargesTotals({
+      goodsTotal: printData.total,
+      goodsPaid: printData.paidAmount,
+      paymentMethod: printData.paymentMethod,
+      paymentLegs: printData.paymentLegs,
+      extraCharges: printData.extraCharges,
+      formatMethod: paymentMethodLabel,
+    });
+    expect(a4Resolved.combinedPaid).toBe("200.00");
+    expect(a4Resolved.combinedPaymentLegs).toBeNull();
+    const a4Text = htmlSpacedText(buildSalesInvoiceV2Html(printData));
+    expect(a4Text).toContain("الإجمالي المستحق 200 د.ع");
+    expect(a4Text).toContain("المدفوع 200");
+    expect(a4Text).not.toMatch(/(?<!\d)300(?!\d)/);
+
+    const receiptData = invoiceToReceipt(savedWithMixedReceipts);
+    expect(receiptData.paymentLegs).toBeUndefined();
+    const receiptHtml = buildBrowserReceiptHtml(receiptData);
+    expect(htmlTablePairs(receiptHtml)).toContainEqual(["المبلغ المدفوع", "200"]);
+    expect(htmlSpacedText(receiptHtml)).not.toMatch(/(?<!\d)300(?!\d)/);
+
+    // Also verify MIXED mode (goods CASH 100 + extra CARD 100 marked isExtraCharge: true) emits exactly 200 across legs
+    const mixedSaved = {
+      ...savedWithMixedReceipts,
+      paymentMethod: "MIXED",
+      payments: [
+        {
+          id: 1,
+          direction: "IN",
+          status: "COMPLETED",
+          amount: "100.00",
+          paymentMethod: "CASH",
+          referenceNumber: null,
+          isExtraCharge: false,
+        },
+        {
+          id: 2,
+          direction: "IN",
+          status: "COMPLETED",
+          amount: "100.00",
+          paymentMethod: "CARD",
+          referenceNumber: "CARD-200",
+          isExtraCharge: true,
+        },
+      ],
+      extraCharges: {
+        total: "100.00",
+        paidAmount: "100.00",
+        unpaidAmount: "0.00",
+        lines: [{ description: "تغليف", amount: "100.00" }],
+        payments: [{ method: "CARD", amount: "100.00", reference: "CARD-200", paymentIndex: 1 }],
+      },
+    };
+    const mixedPrintData = invoiceDetailPrintData(mixedSaved as never, null);
+    expect(mixedPrintData.paymentLegs).toEqual([
+      { method: "نقدي", amount: "100.00", reference: null },
+    ]);
+    const mixedReceipt = invoiceToReceipt(mixedSaved);
+    expect(mixedReceipt.paymentLegs).toEqual([
+      { method: "نقدي", amount: "100.00", reference: null },
+    ]);
+    const mixedReceiptHtml = buildBrowserReceiptHtml(mixedReceipt);
+    const mixedPairs = htmlTablePairs(mixedReceiptHtml);
+    expect(mixedPairs).toContainEqual(["• نقدي", "100"]);
+    expect(mixedPairs).toContainEqual(["• بطاقة (CARD-200)", "100"]);
+    expect(mixedPairs).toContainEqual(["المبلغ المدفوع", "200"]);
+    expect(htmlSpacedText(mixedReceiptHtml)).not.toMatch(/(?<!\d)300(?!\d)/);
   });
 });
 

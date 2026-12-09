@@ -46,7 +46,7 @@ vi.mock("@/components/form/MoneyInput", () => ({ MoneyInput: ({ onChange, ariaLa
   <input {...props} aria-label={ariaLabel} onChange={event => onChange(event.target.value)} />,
 }));
 
-import { QuickSalesPaymentDialog } from "./QuickSalesPaymentDialog";
+import { QuickSalesPaymentDialog, resolveInvoiceListPayState } from "./QuickSalesPaymentDialog";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, React });
 
 describe("quick payment uses the current invoice obligation", () => {
@@ -191,5 +191,37 @@ describe("quick payment uses the current invoice obligation", () => {
         remainingAfter: "0.00",
       }),
     );
+  });
+
+  it("resolveInvoiceListPayState surfaces unpaid extraCharges and extraUnpaidAmount on PAID invoices with zero consignment", () => {
+    const withNestedExtra = resolveInvoiceListPayState({
+      status: "PAID",
+      total: "45000.00",
+      paidAmount: "45000.00",
+      returnedTotal: "0.00",
+      consignmentStatus: null,
+      consignmentCodAmount: null,
+      extraCharges: { unpaidAmount: "45000.00" },
+    });
+    expect(withNestedExtra).toEqual({ settled: false, remainingAmount: "45000.00" });
+
+    const withFlatExtra = resolveInvoiceListPayState({
+      status: "PAID",
+      total: "45000.00",
+      paidAmount: "45000.00",
+      returnedTotal: "0.00",
+      consignmentStatus: null,
+      consignmentCodAmount: null,
+      extraUnpaidAmount: "45000.00",
+    });
+    expect(withFlatExtra).toEqual({ settled: false, remainingAmount: "45000.00" });
+
+    const deadInvoice = resolveInvoiceListPayState({
+      status: "CANCELLED",
+      total: "45000.00",
+      paidAmount: "0.00",
+      extraUnpaidAmount: "45000.00",
+    });
+    expect(deadInvoice).toEqual({ settled: true, remainingAmount: "0.00" });
   });
 });

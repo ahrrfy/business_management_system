@@ -14,7 +14,7 @@ import { CheckoutExtraCharges } from "../CheckoutExtraCharges";
 import { computePosSaleReceiptSnapshot, computePOSTotals } from "../posTotals";
 import type { CartItem, PosPaymentLegDraft, PosRow, POSTab } from "../posShared";
 import { buildPrintPosReceipt } from "@/components/print-pos/printPosReceipt";
-import { preparePrintSingleSubmit } from "@/components/print-pos/PrintPosCheckout";
+import { computePrintEditFinancials, preparePrintSingleSubmit } from "@/components/print-pos/PrintPosCheckout";
 import { buildPrintSplitSubmitPayload } from "@/components/print-pos/printPosSplitPayment";
 import { buildReceptionCheckoutPayload } from "@/components/reception/ReceptionCheckoutPayload";
 import { D } from "@/lib/money";
@@ -828,5 +828,27 @@ describe("Unified COD, Partial-Upfront & Credit Extra Charges across POS, PrintP
       { amount: "3000.00", method: "WALLET", reference: "WLT-20" },
       { amount: "3000.00", method: "CARD", reference: "MAN-30" },
     ]);
+  });
+
+  it("computePrintEditFinancials keeps editRemainingDueD goods-only while exposing editCombinedRemainingDueD when unpaid extras exist", () => {
+    const res = computePrintEditFinancials(
+      {
+        id: 12,
+        invoiceNumber: "PRT-12",
+        preCollected: "50.00",
+        originalTotal: "150.00",
+        extraCharges: {
+          total: "100.00",
+          paidAmount: "0.00",
+          unpaidAmount: "100.00",
+          lines: [{ description: "تجليد", amount: "100.00" }],
+          payments: [],
+        },
+      },
+      150,
+    );
+    expect(res.editExtraUnpaidD.toFixed(2)).toBe("100.00");
+    expect(res.editRemainingDueD.toFixed(2)).toBe("100.00");
+    expect(res.editCombinedRemainingDueD.toFixed(2)).toBe("200.00");
   });
 });

@@ -118,9 +118,20 @@ export function computePrintEditFinancials(
   const effectiveExtraD = editingInvoice ? editExtraTotalD : extraTotalFallback;
   const editPreCollectedD = editingInvoice ? D(editingInvoice.preCollected || 0) : D(0);
   const editRemainingDueD = editingInvoice
-    ? D(Math.max(0, D(total).minus(editPreCollectedD).toNumber())).plus(editExtraUnpaidD)
+    ? D(Math.max(0, D(total).minus(editPreCollectedD).toNumber()))
     : D(0);
-  return { editExtra, editExtraTotalD, editExtraPaidD, editExtraUnpaidD, effectiveExtraD, editRemainingDueD };
+  const editCombinedRemainingDueD = editingInvoice
+    ? editRemainingDueD.plus(editExtraUnpaidD)
+    : D(0);
+  return {
+    editExtra,
+    editExtraTotalD,
+    editExtraPaidD,
+    editExtraUnpaidD,
+    effectiveExtraD,
+    editRemainingDueD,
+    editCombinedRemainingDueD,
+  };
 }
 
 export function buildCorrectedPrintReceipt(input: {

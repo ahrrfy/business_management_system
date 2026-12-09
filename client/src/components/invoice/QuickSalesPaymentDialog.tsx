@@ -61,11 +61,20 @@ export function resolveInvoiceListPayState(row: {
   returnedTotal?: string | number | null;
   consignmentStatus?: string | null;
   consignmentCodAmount?: string | number | null;
+  extraUnpaidAmount?: string | number | null;
+  extraCharges?: { unpaidAmount?: string | number | null } | null;
 }) {
+  const isDead = isDeadInvoiceStatus(row.status);
   const codRem = row.consignmentStatus !== "CANCELLED" ? D(row.consignmentCodAmount ?? "0") : D(0);
-  const goodsRem = D(row.total).minus(D(row.paidAmount)).minus(D(row.returnedTotal ?? "0")).clamp(0, Infinity);
-  const settled = (row.status === "PAID" && !codRem.gt(0)) || row.status === "CANCELLED" || row.status === "RETURNED" || row.status === "SUPERSEDED";
-  const remainingAmount = round2(goodsRem.gte(codRem) ? goodsRem : codRem).toFixed(2);
+  const goodsRem = isDead
+    ? D(0)
+    : D(row.total).minus(D(row.paidAmount)).minus(D(row.returnedTotal ?? "0")).clamp(0, Infinity);
+  const extraUnpaid = isDead
+    ? D(0)
+    : D(row.extraCharges?.unpaidAmount ?? row.extraUnpaidAmount ?? "0").clamp(0, Infinity);
+  const directRem = goodsRem.plus(extraUnpaid);
+  const settled = (row.status === "PAID" && !codRem.gt(0) && !extraUnpaid.gt(0)) || isDead;
+  const remainingAmount = round2(directRem.gte(codRem) ? directRem : codRem).toFixed(2);
   return { settled, remainingAmount };
 }
 

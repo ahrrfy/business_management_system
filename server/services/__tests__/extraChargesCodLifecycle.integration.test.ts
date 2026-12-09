@@ -23,6 +23,7 @@ import { loadRefundCaps } from "../returns/refundCaps";
 import { cancelDeliveryAssignment } from "../delivery/cancellation";
 import { dispatchToDelivery } from "../delivery/dispatch";
 import { dispatchInvoiceToDelivery } from "../delivery/dispatchInvoice";
+import { previewWorkflowSource } from "../delivery/workflow/preview";
 import { listCheckoutChargeOptions } from "../checkoutCharges";
 import {
   approveFulfillmentCharge,
@@ -1570,6 +1571,110 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
     expect(snapPayload.money?.currentTotal).toBe("200.00");
     expect(snapPayload.money?.paidAmount).toBe("100.00");
     expect(snapPayload.money?.codAmount).toBe("100.00");
+
+    // 3) COD goods+extra courier-collected correction (100 goods + 100 extra, courier collected 200) -> correctSale separates deliveryPaid=100 cleanly
+    const courierPaidSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("courier-paid-cod-corr"),
+        customerId: 1,
+        paymentMode: "COD",
+        lines: [{ variantId: 6, productUnitId: 6, quantity: "1" }],
+        serviceCharges: [{ description: "أجر محصل عند التسليم للتصحيح", amount: "100.00" }],
+        delivery: {
+          partyId,
+          assignedUserId: 3,
+          fee: "2000",
+          feeCollection: "COURIER",
+          recipientName: "عميل تحصيل مندوب",
+          recipientPhone: "07701234567",
+          address: "بغداد",
+        },
+      },
+      CASHIER,
+    );
+    const [courierPaidCn] = await db()
+      .select()
+      .from(s.deliveryConsignments)
+      .where(eq(s.deliveryConsignments.invoiceId, courierPaidSale.invoiceId));
+    await confirmAndDeliverByCourier(courierPaidCn!.id, "200.00");
+    const correctedCourierPaid = await correctSale(
+      {
+        originalInvoiceId: courierPaidSale.invoiceId,
+        customerId: 3,
+        priorPaymentReceivedAmount: "100.00",
+        lines: [{ variantId: 6, productUnitId: 6, quantity: "1", unitPriceOverride: "100.00" }],
+        notes: "تصحيح بعد تحصيل المندوب للبضاعة والأجر",
+        clientRequestId: key("corr-courier-collected-goods-extra"),
+      },
+      MANAGER,
+    );
+    const [correctedCourierInv] = await db()
+      .select()
+      .from(s.invoices)
+      .where(eq(s.invoices.id, correctedCourierPaid.correctedInvoiceId));
+    const [correctedCourierCharge] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, correctedCourierPaid.correctedInvoiceId));
+    expect(correctedCourierInv.paidAmount).toBe("100.00");
+    expect(correctedCourierCharge.customerId).toBe(3);
+    expect(correctedCourierCharge.paidAmount).toBe("100.00");
+
+    // 4) Workflow dispatch preview after partial charge refund (amount=100, paid=50, refunded=20 -> 50.00 collectible remaining, not 30.00)
+    const previewRefundSale = await createConfirmedPosSale(
+      {
+        branchId: 1,
+        shiftId: 1,
+        deviceId: DEVICE,
+        sourceType: "POS",
+        clientRequestId: key("preview-partial-refund"),
+        customerId: 1,
+        paymentMode: "COD",
+        lines: [{ variantId: 6, productUnitId: 6, quantity: "1" }],
+        payment: { method: "CASH", amount: "50.00" },
+        serviceCharges: [{ description: "أجر معاينة بعد رد جزئي", amount: "100.00" }],
+        chargePayments: [{ paymentIndex: 0, amount: "50.00" }],
+      },
+      CASHIER,
+    );
+    const [previewCharge] = await db()
+      .select()
+      .from(fulfillmentCharges)
+      .where(eq(fulfillmentCharges.invoiceId, previewRefundSale.invoiceId));
+    const [previewChargePay] = await db()
+      .select()
+      .from(fulfillmentChargePayments)
+      .where(eq(fulfillmentChargePayments.chargeId, previewCharge!.id));
+    await withTx(async (tx) => {
+      await refundFulfillmentChargeInTx(
+        tx,
+        {
+          id: previewCharge!.id,
+          expectedVersion: previewCharge!.version,
+          originalPaymentId: previewChargePay!.id,
+          amount: "20.00",
+          reason: "رد جزئي قبل معاينة الإرسال",
+          tenderOverride: { method: "CASH", cashBucket: "DRAWER", shiftId: 1 },
+          skipBranchCheck: true,
+          skipDrawerOwnerCheck: true,
+          clientRequestId: key("preview-charge-refund-20"),
+        },
+        MANAGER,
+      );
+    });
+    const dispatchPreview = await previewWorkflowSource(
+      {
+        source: { kind: "invoice", id: previewRefundSale.invoiceId },
+        station: "dispatch",
+        branchId: 1,
+      },
+      MANAGER,
+    );
+    expect(dispatchPreview.money.serviceCharges).toBe("50.00");
 
     await assertAllJournalsBalanced();
   });

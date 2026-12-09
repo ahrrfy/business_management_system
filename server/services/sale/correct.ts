@@ -577,7 +577,11 @@ export async function correctSaleInTx(
         sql`NOT EXISTS (SELECT 1 FROM accountingEntries ae WHERE ae.receiptId=${receipts.id} AND ae.entryType='DELIVERY_FEE_HELD')`,
         sql`NOT EXISTS (SELECT 1 FROM fulfillmentChargePayments fcp WHERE fcp.receiptId = ${receipts.id})`,
       )).for("update");
-    const refundAllocation = allocateCorrectionRefunds(payRcpts, priorRefunds, deliveryAmendment?.grossSettled ?? money(0));
+    const refundAllocation = allocateCorrectionRefunds(
+      payRcpts,
+      priorRefunds,
+      deliveryAmendment?.goodsGrossSettled ?? deliveryAmendment?.grossSettled ?? money(0),
+    );
     const priorRefundAmount = refundAllocation.receiptRefundAmount;
     // Historical IN/OUT keep their amounts, shifts and actors. Only their net
     // paid pool is carried; a previous actual refund must never be paid twice.
