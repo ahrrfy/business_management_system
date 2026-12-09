@@ -24,6 +24,7 @@ import { getDeviceCode } from "@/lib/offline/outbox";
 import { isPosPaymentMethodEnabled, posPaymentRejectionMessage } from "@shared/posPaymentPolicy";
 import { invoiceStatusLabel, isDeadInvoiceStatus } from "@shared/invoiceStatus";
 import { invoiceRemaining } from "@shared/predicates/invoiceRemaining";
+import { resolvePrintedExtraChargesTotals, type InvoiceExtraChargesSummary } from "@shared/checkoutCharges";
 import { financialIntentScopeKey, isDefinitiveIntentRejection, loadFinancialIntent, reserveFinancialIntent, resolveFinancialIntent, type FinancialIntent, type FinancialIntentScope } from "@/lib/persistedFinancialIntent";
 
 import {
@@ -53,6 +54,52 @@ export interface QuickSalesPaymentDialogProps {
   onSuccess?: () => void;
 }
 
+export function resolveInvoiceListPayState(row: {
+  status: string;
+  total: string | number;
+  paidAmount: string | number;
+  returnedTotal?: string | number | null;
+  consignmentStatus?: string | null;
+  consignmentCodAmount?: string | number | null;
+}) {
+  const codRem = row.consignmentStatus !== "CANCELLED" ? D(row.consignmentCodAmount ?? "0") : D(0);
+  const goodsRem = D(row.total).minus(D(row.paidAmount)).minus(D(row.returnedTotal ?? "0")).clamp(0, Infinity);
+  const settled = (row.status === "PAID" && !codRem.gt(0)) || row.status === "CANCELLED" || row.status === "RETURNED" || row.status === "SUPERSEDED";
+  const remainingAmount = round2(goodsRem.gte(codRem) ? goodsRem : codRem).toFixed(2);
+  return { settled, remainingAmount };
+}
+
+function resolveDialogInvoiceBalances(doc: {
+  total: string | number;
+  paidAmount: string | number;
+  returnedTotal?: string | number | null;
+  status?: string | null;
+  paymentMode?: string | null;
+  collectCreditOnDelivery?: boolean | null;
+  extraCharges?: InvoiceExtraChargesSummary | null;
+}) {
+  const dead = isDeadInvoiceStatus(doc.status);
+  const goodsCurrentD = dead
+    ? D(0)
+    : round2(D(doc.total).minus(D(doc.returnedTotal ?? "0")).clamp(0, Infinity));
+  const goodsRemainingD = dead ? D(0) : round2(invoiceRemaining(doc));
+  const resolved = resolvePrintedExtraChargesTotals({
+    goodsTotal: doc.total,
+    goodsCurrentTotal: goodsCurrentD.toFixed(2),
+    goodsPaid: doc.paidAmount,
+    goodsRemaining: goodsRemainingD.toFixed(2),
+    paymentMode: doc.paymentMode,
+    collectCreditOnDelivery: doc.collectCreditOnDelivery,
+    isDead: dead,
+    extraCharges: doc.extraCharges,
+  });
+  return {
+    total: resolved.hasExtraCharges ? D(resolved.combinedTotal) : D(doc.total),
+    paid: resolved.hasExtraCharges ? D(resolved.combinedPaid ?? doc.paidAmount) : D(doc.paidAmount),
+    remaining: dead ? D(0) : round2(D(resolved.combinedRemaining)),
+  };
+}
+
 export function QuickSalesPaymentDialog({
   open,
   onClose,
@@ -72,12 +119,11 @@ export function QuickSalesPaymentDialog({
     { enabled: open && invoiceId > 0 },
   );
   const inv = invoiceQuery.data;
-  const total = inv ? D(inv.total) : D(totalAmount || "0");
-  const paid = inv ? D(inv.paidAmount) : D(paidAmount || "0");
+  const balances = inv ? resolveDialogInvoiceBalances(inv) : null;
+  const total = balances ? balances.total : D(totalAmount || "0");
+  const paid = balances ? balances.paid : D(paidAmount || "0");
   const isInvoiceDead = isDeadInvoiceStatus(inv?.status);
-  const liveRemaining = isInvoiceDead ? "0.00" : round2(invoiceRemaining(inv ?? {
-    total: total.toString(), paidAmount: paid.toString(),
-  })).toFixed(2);
+  const liveRemaining = balances ? balances.remaining.toFixed(2) : "0.00";
   const effectiveRemaining = inv ? liveRemaining : remainingAmount;
 
   const [amount, setAmount] = useState(effectiveRemaining);
@@ -289,7 +335,7 @@ export function QuickSalesPaymentDialog({
           notify.err("فاتورة مقفلة", "لا يمكن تسجيل دفعة على فاتورة ملغاة أو مرتجعة أو مستبدلة.");
           return;
         }
-        currentLiveRemaining = round2(invoiceRemaining(fresh));
+        currentLiveRemaining = resolveDialogInvoiceBalances(fresh).remaining;
       }
     } catch {
       // الاعتماد على الحالة المحلية إذا تعذّر الاستعلام

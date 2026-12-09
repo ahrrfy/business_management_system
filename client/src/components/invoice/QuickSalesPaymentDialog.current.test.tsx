@@ -156,4 +156,40 @@ describe("quick payment uses the current invoice obligation", () => {
     await act(async () => submit().click());
     expect(state.pay.mock.calls[1][0]).toEqual(savedB.payload.command);
   });
+
+  it("allows collecting unpaid extraCharges when goods are already PAID", async () => {
+    state.invoice = {
+      id: 1,
+      status: "PAID",
+      total: "45000",
+      paidAmount: "45000",
+      returnedTotal: "0",
+      extraCharges: {
+        total: "45000.00",
+        paidAmount: "0.00",
+        unpaidAmount: "45000.00",
+        lines: [{ description: "تغليف", amount: "45000.00" }],
+        payments: [],
+      },
+    };
+    await render();
+    expect(remaining()).toContain("45,000");
+    expect(host.textContent).toContain("90,000");
+    expect(host.querySelector<HTMLInputElement>('[aria-label="المبلغ المقبوض"]')!.value).toBe("45000.00");
+    expect(submit().disabled).toBe(false);
+    await act(async () => submit().click());
+    expect(state.pay).toHaveBeenCalledTimes(1);
+    expect(state.pay.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ invoiceId: 1, amount: "45000.00", method: "CASH" }),
+    );
+    await act(async () => state.callbacks.onSuccess({ status: "PAID" }));
+    expect(state.print).toHaveBeenCalledWith(
+      expect.objectContaining({
+        invoiceTotal: "90000.00",
+        paidBefore: "45000.00",
+        amountPaid: "45000.00",
+        remainingAfter: "0.00",
+      }),
+    );
+  });
 });

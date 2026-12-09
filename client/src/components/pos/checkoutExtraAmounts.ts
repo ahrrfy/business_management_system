@@ -362,7 +362,10 @@ export function buildPosSingleOrSplitPaymentFields(input: {
       .map((l) => ({
         amount: D(l.amount || 0).toFixed(2),
         method: l.method,
-        ...(l.method !== "CASH" ? { reference: (l.paymentRef ?? "").trim(), externalPaymentAttemptId: l.externalPayment!.attemptId! } : {}),
+        ...(l.method !== "CASH" ? { reference: (l.paymentRef ?? "").trim() } : {}),
+        ...(l.method !== "CASH" && l.externalPayment?.attemptId != null
+          ? { externalPaymentAttemptId: l.externalPayment.attemptId }
+          : {}),
       }));
     return payments.length > 0 ? { payments } : {};
   }

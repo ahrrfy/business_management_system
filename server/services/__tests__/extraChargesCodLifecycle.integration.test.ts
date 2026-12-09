@@ -1236,6 +1236,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
       {
         originalInvoiceId: amendSale.invoiceId,
         customerId: 3,
+        priorPaymentReceivedAmount: "50.00",
         lines: [{ variantId: 4, productUnitId: 4, quantity: "1", unitPriceOverride: "100.00" }],
         notes: "تصحيح بعد رد جزئي للأجر",
         clientRequestId: key("correct-after-partial-charge-refund"),
@@ -1377,7 +1378,7 @@ describe("Extra Charges Unified COD, Delivery, Remittance, Z-Report & Legacy Lif
         managerOverrideByUserId: MANAGER.userId,
         clientRequestId: key("corr-cash-only-approved"),
       },
-      MANAGER,
+      CASHIER,
     );
     const [cust4After] = await db().select().from(s.customers).where(eq(s.customers.id, 4));
     expect(cust4After.currentBalance).toBe("100.00");

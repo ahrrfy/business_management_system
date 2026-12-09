@@ -590,17 +590,20 @@ export async function composeCheckoutChargesInTx<T>(
     fee: toDbMoney(money(input.deliveryFeeHeld ?? "0")),
     references: new Map(references),
   });
-  const positiveGoodsLegs = resolvedLegs.filter((l) => money(l.amount).gt(0));
+  const goodsLegs =
+    authorityPath === "workOrders.receptionCheckout"
+      ? resolvedLegs
+      : resolvedLegs.filter((l) => money(l.amount).gt(0));
   let goods: Awaited<ReturnType<typeof executeGoods>>;
   try {
     goods = await executeGoods(
       {
         ...(input.payments?.length
-          ? positiveGoodsLegs.length
-            ? { payments: positiveGoodsLegs }
+          ? goodsLegs.length
+            ? { payments: goodsLegs }
             : {}
-          : positiveGoodsLegs[0]
-            ? { payment: positiveGoodsLegs[0] }
+          : goodsLegs[0]
+            ? { payment: goodsLegs[0] }
             : {}),
         deliveryFeeTender: resolvedFee,
         extraChargeExposure,

@@ -793,5 +793,40 @@ describe("Unified COD, Partial-Upfront & Credit Extra Charges across POS, PrintP
       method: "CASH",
     });
     expect(guarded.payments).toEqual([{ amount: "10000.00", method: "CASH" }]);
+
+    // Regression: non-cash split legs without an externalPayment attempt (TRANSFER/WALLET/CHECK/manual CARD) do not throw
+    const manualNonCashLegs: PosPaymentLegDraft[] = [
+      { id: "n1", method: "TRANSFER", amount: "4000", paymentRef: "TRX-10", externalPayment: null },
+      { id: "n2", method: "WALLET", amount: "3000", paymentRef: "WLT-20", externalPayment: null },
+      { id: "n3", method: "CARD", amount: "3000", paymentRef: "MAN-30", externalPayment: null },
+    ];
+    const manualPosFields = buildPosSingleOrSplitPaymentFields({
+      isSplitPayment: true,
+      splitLegs: [
+        ...manualNonCashLegs,
+        { amount: "2000", method: "CHECK", paymentRef: "CHK-40", externalPayment: null },
+      ],
+      sendsGoodsPayment: true,
+      payAmount: "0.00",
+      method: "TRANSFER",
+    });
+    expect(manualPosFields.payments).toEqual([
+      { amount: "4000.00", method: "TRANSFER", reference: "TRX-10" },
+      { amount: "3000.00", method: "WALLET", reference: "WLT-20" },
+      { amount: "3000.00", method: "CARD", reference: "MAN-30" },
+      { amount: "2000.00", method: "CHECK", reference: "CHK-40" },
+    ]);
+
+    const manualPrintSplit = buildPrintSplitSubmitPayload({
+      cart: [],
+      splitLegs: manualNonCashLegs,
+      total: 10000,
+      isReservation: false,
+    });
+    expect(manualPrintSplit.paymentsPayload).toEqual([
+      { amount: "4000.00", method: "TRANSFER", reference: "TRX-10" },
+      { amount: "3000.00", method: "WALLET", reference: "WLT-20" },
+      { amount: "3000.00", method: "CARD", reference: "MAN-30" },
+    ]);
   });
 });

@@ -244,11 +244,9 @@ export function buildPrintSplitSubmitPayload(params: {
     .map(({ leg: l, goodsD }) => ({
       amount: goodsD.toFixed(2),
       method: l.method,
-      ...(l.method !== "CASH"
-        ? {
-            reference: l.paymentRef.trim(),
-            externalPaymentAttemptId: l.externalPayment!.attemptId!,
-          }
+      ...(l.method !== "CASH" ? { reference: l.paymentRef.trim() } : {}),
+      ...(l.method !== "CASH" && l.externalPayment?.attemptId != null
+        ? { externalPaymentAttemptId: l.externalPayment.attemptId }
         : {}),
     }));
   return {

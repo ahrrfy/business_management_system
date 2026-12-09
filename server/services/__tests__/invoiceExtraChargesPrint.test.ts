@@ -504,6 +504,113 @@ describe("extractExtraChargesFromCheckoutNote & loadInvoiceExtraCharges", () => 
       payments: [{ method: "CASH", amount: "3000.00", reference: null, paymentIndex: 0 }],
     });
   });
+
+  it("Codex P2: يدمج تخصيص الأجر المعتمد الجزئي (غير المربوط) مع الأجر الخدمي المربوط دون مضاعفة أو إسقاط", async () => {
+    const mixedNote = JSON.stringify({
+      checkoutResult: {
+        result: { invoiceId: 300, invoiceNumber: "INV-300" },
+        chargeAllocations: [
+          { chargeId: 101, paymentId: 10, receiptId: 55, paymentIndex: 0, amount: "40.00" },
+          { chargeId: 201, paymentId: 11, receiptId: 55, paymentIndex: 0, amount: "20.00" },
+        ],
+        checkoutReceipts: [
+          {
+            receiptId: 55,
+            paymentIndex: 0,
+            method: "CASH",
+            amount: "60.00",
+            reference: null,
+            kind: "SERVICE",
+          },
+        ],
+      },
+    });
+
+    let step = 0;
+    const fakeDb = {
+      select: () => ({
+        from: () => ({
+          leftJoin: () => ({
+            where: () =>
+              Promise.resolve([
+                {
+                  id: 11,
+                  kind: "COLLECTION",
+                  originalPaymentId: null,
+                  amount: "20.00",
+                  receiptId: 55,
+                  paymentMethod: "CASH",
+                  referenceNumber: null,
+                },
+              ]),
+          }),
+          where: () => {
+            step += 1;
+            if (step === 1) {
+              return Promise.resolve([{ id: 1, refId: 55 }]);
+            }
+            if (step === 2) {
+              return { limit: async () => [{ id: 55, internalNote: mixedNote }] };
+            }
+            if (step === 3) {
+              return Promise.resolve([
+                {
+                  id: 101,
+                  description: "أجر معتمد جزئي",
+                  amount: "100.00",
+                  paidAmount: "40.00",
+                  refundedAmount: "0.00",
+                  status: "APPROVED",
+                },
+                {
+                  id: 201,
+                  description: "خدمة تغليف مربوطة",
+                  amount: "20.00",
+                  paidAmount: "20.00",
+                  refundedAmount: "0.00",
+                  status: "COMPLETED",
+                },
+              ]);
+            }
+            if (step === 4) {
+              return Promise.resolve([]);
+            }
+            // relationalRows (charge 201 only; charge 101 remains unbound invoiceId=null)
+            return Promise.resolve([
+              {
+                id: 201,
+                description: "خدمة تغليف مربوطة",
+                amount: "20.00",
+                paidAmount: "20.00",
+                refundedAmount: "0.00",
+                status: "COMPLETED",
+              },
+            ]);
+          },
+        }),
+      }),
+    };
+
+    const resolved = await loadInvoiceExtraCharges(fakeDb as never, {
+      id: 300,
+      branchId: 1,
+      sourceId: "req-mix-300",
+    });
+
+    expect(resolved).toEqual({
+      total: "60.00",
+      paidAmount: "60.00",
+      unpaidAmount: "0.00",
+      lines: [
+        { description: "خدمة تغليف مربوطة", amount: "20.00" },
+        { description: "أجر معتمد جزئي", amount: "40.00" },
+      ],
+      payments: [
+        { method: "CASH", amount: "20.00", reference: null, paymentIndex: null },
+        { method: "CASH", amount: "40.00", reference: null, paymentIndex: 0 },
+      ],
+    });
+  });
 });
 
 describe("computeInvoiceClaim & renderOfficialDocumentPdf مع extraCharges", () => {
